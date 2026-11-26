@@ -5,7 +5,7 @@ import {hitTableDivider} from "../features/table-geometry.ts";
 import {CanvasTables} from "./table-editor.ts";
 import {markdownState} from "../features/markdown-format.ts";
 import type {MarkdownAction} from "../features/markdown-format.ts";
-import {isCard} from "../core/document.ts";
+import {isCard,isRecord} from "../core/document.ts";
 import type {CardObject} from "../core/document.ts";
 import {MAX_CARD_TEXT} from "../core/card.ts";
 import type {CardKind} from "../core/card.ts";
@@ -2912,11 +2912,30 @@ async function openProjectFile(file:File){
 async function openDesktopProject(fileName:string,encoded:string):Promise<CanvasToolPayload>{
   const blockers=canvasBlockers();
   if(blockers.length)return {ok:false,code:"BUSY",message:"请先结束当前编辑或文件操作。",blockingReasons:blockers};
-  const message="放弃当前编辑并打开这个项目？";
-  if(!(confirmRecoveredWorkspace?window.confirm(message):canReplace(message))){
+  if(!confirmRecoveredWorkspace&&!canReplace("放弃当前编辑并打开这个项目？")){
     return {ok:false,code:"CANCELLED",message:"已取消打开项目。"};
   }
   return importProject(fileName,()=>encoded,true);
+}
+function sameProjectData(left:unknown,right:unknown):boolean{
+  if(left===right)return true;
+  if(Array.isArray(left))return Array.isArray(right)&&left.length===right.length&&
+    left.every((value,index)=>sameProjectData(value,right[index]));
+  if(!isRecord(left)||!isRecord(right))return false;
+  // Optional fields set to undefined are omitted by the project format.
+  const leftKeys=Object.keys(left).filter(key=>left[key]!==undefined);
+  const rightKeys=Object.keys(right).filter(key=>right[key]!==undefined);
+  return leftKeys.length===rightKeys.length&&leftKeys.every(key=>
+    Object.hasOwn(right,key)&&sameProjectData(left[key],right[key]));
+}
+function matchesRecoveredProject(project:ProjectPackage):boolean{
+  if(editor.history.revision!==0||textOverlay.recoverable||!sameProjectData(project.document,editor.doc))return false;
+  return project.assets.every(({meta,bytes})=>{
+    const current=vault.get(meta.id)?.bytes;
+    if(current?.length!==bytes.length)return false;
+    for(let index=0;index<bytes.length;index++)if(bytes[index]!==current[index])return false;
+    return true;
+  });
 }
 async function importProject(fileName:string,read:()=>string|Promise<string>,external=false):Promise<CanvasToolPayload>{
   const generation=editor.generation, revision=editor.history.revision;
@@ -2934,6 +2953,10 @@ async function importProject(fileName:string,read:()=>string|Promise<string>,ext
     const bytes=await read();
     if(!stillCurrent())return changed();
     const project=decodeProject(bytes.charCodeAt(0)===0xfeff?bytes.slice(1):bytes);
+    if(external&&confirmRecoveredWorkspace&&!matchesRecoveredProject(project)&&
+      !window.confirm("放弃当前编辑并打开这个项目？")){
+      return {ok:false,code:"CANCELLED",message:"已取消打开项目。"};
+    }
     for(const {meta,bytes} of project.assets){
       if(!stillCurrent())return changed();
       const decoded=await decodeBrowserImage(bytes,{mime:meta.mime,width:meta.pixelWidth,height:meta.pixelHeight});

@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import zlib
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -166,10 +167,11 @@ def verify_desktop_bridge(context, url):
     layer.click()
     page.locator("#text-format-bar").get_by_role("button", name="节点文字", exact=True).click()
     label = page.get_by_role("textbox", name="节点文字", exact=True)
+    current_project = json.dumps(snapshot()[1])
     label.focus()
     label.dispatch_event("compositionstart")
     label.fill("桌面手动草稿")
-    busy = invoke("open", fileName="other.mgcanvas", encoded=encoded)
+    busy = invoke("open", fileName=FIXTURE.name, encoded=current_project)
     assert busy["code"] == "BUSY" and "INSPECTOR_DRAFT" in busy["blockingReasons"], busy
     assert snapshot()[1]["document"]["objects"]["flow-submit"]["label"] == "桌面 API 修改"
     label.dispatch_event("compositionend")
@@ -200,18 +202,50 @@ def verify_desktop_bridge(context, url):
     assert latest["assets"] == saved["assets"] == expected["assets"]
     expect(page.locator("#status")).to_have_attribute("data-workspace", "saved")
 
-    # The next navigation queues a request before the workbench bundle runs.
-    page.evaluate("args => sessionStorage.setItem('desktop-test-startup', JSON.stringify(args))",
-                  {"fileName": "next.mgcanvas", "encoded": encoded})
+    def startup_open(file_name, project_bytes):
+        # Queue the request before the workbench bundle runs.
+        page.evaluate("args => sessionStorage.setItem('desktop-test-startup', JSON.stringify(args))",
+                      {"fileName": file_name, "encoded": project_bytes})
+        page.reload()
+        return page.evaluate("""() => Promise.race([
+          window.startupOpen,
+          new Promise((_, reject) => setTimeout(() => reject(Error("Startup open timed out")), 10000))
+        ])""")
+
     page.once("dialog", lambda dialog: dialog.dismiss())
-    page.reload()
-    assert page.evaluate("""() => Promise.race([
-      window.startupOpen,
-      new Promise((_, reject) => setTimeout(() => reject(Error("Startup open timed out")), 10000))
-    ])""")["code"] == "CANCELLED"
+    assert startup_open("next.mgcanvas", encoded)["code"] == "CANCELLED"
     restored = read()
     assert restored["objects"][0]["label"] == "桌面 API 修改" and restored["revision"] != latest_revision
     assert snapshot()[1]["assets"] == expected["assets"]
+
+    # Change only the PNG bytes by inserting a valid ancillary chunk.
+    changed_asset = json.loads(json.dumps(latest))
+    asset_id, image = next(iter(changed_asset["assets"].items()))
+    png = base64.b64decode(image)
+    assert png[-8:-4] == b"IEND"
+    text = b"tEXtComment\x00Different image bytes"
+    chunk = (len(text) - 4).to_bytes(4, "big") + text + zlib.crc32(text).to_bytes(4, "big")
+    changed_asset["assets"][asset_id] = base64.b64encode(png[:-12] + chunk + png[-12:]).decode()
+    page.once("dialog", lambda dialog: dialog.dismiss())
+    assert invoke("open", fileName=FIXTURE.name, encoded=json.dumps(changed_asset))["code"] == "CANCELLED"
+    assert snapshot()[1] == latest
+
+    renamed = {**latest, "title": "同一画板的新标题"}
+    # Property order and the filename/title can differ without changing the board.
+    filename = "同一画板 新路径.mgcanvas"
+    matching = startup_open(filename, json.dumps(renamed, sort_keys=True))
+    assert matching["ok"] and matching["fileName"] == filename, matching
+    expect(page.locator("#project-title")).to_have_text(renamed["title"])
+    snapshot_after_match = invoke("snapshot")
+    assert snapshot_after_match["fileName"] == filename
+    matched_project = json.loads(snapshot_after_match["encoded"])
+    assert matched_project["document"] == latest["document"] and matched_project["assets"] == latest["assets"]
+    # A separate, differing request after the same-content open still follows normal replacement rules.
+    revision_after_match = read()["revision"]
+    edited = invoke("call", name="canvas_edit", arguments={
+        "baseRevision": revision_after_match, "operationId": "edit-after-restore",
+        "operations": [{"op": "update", "id": "flow-submit", "fields": {"label": "冷启动后的编辑"}}]})
+    assert edited["ok"], edited
     page.once("dialog", lambda dialog: dialog.accept())
     replaced = invoke("open", fileName="next.mgcanvas", encoded=encoded)
     assert replaced["ok"] and replaced["fileName"] == "next.mgcanvas", replaced
