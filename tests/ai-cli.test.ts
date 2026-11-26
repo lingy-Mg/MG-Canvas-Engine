@@ -8,7 +8,7 @@ import test from "node:test";
 import { AssetVault } from "../features/image-assets.ts";
 import { commitBatch, executeBatch } from "../features/board-commands.ts";
 import { arrangeCommands, arrangeSelection } from "../features/arrange.ts";
-import { decodeProject, encodeProject } from "../platform/project.ts";
+import { decodeProject, encodePagedProject, encodeProject } from "../platform/project.ts";
 import { EditorSession } from "../session/editor.ts";
 import { createLiveCommands } from "../platform/live-commands.ts";
 import { layoutSelectedFlow } from "../features/flow-layout.ts";
@@ -63,6 +63,26 @@ test("legacy raw snapshots, path, cubic and group projects reopen through CLI ex
     writeFileSync(file,fixture(name));const out=join(dir,name+".mgcanvas");
     run(["export","--file",file,"--out",out]);assert.deepEqual(decodeProject(readFileSync(out,"utf8")),decodeProject(fixture(name)));
   }
+});
+test("disk CLI lists pages and preserves inactive data when editing or exporting the active page",t=>{
+  const dir=temp(t),file=join(dir,"pages.mgcanvas"),out=join(dir,"copy.mgcanvas");
+  const cover=decodeProject(fixture("MG-Canvas-Edit-Lifecycle")),review=decodeProject(initial);
+  const pages=[{...cover,id:"cover",title:"封面"},{...review,id:"review",title:"校阅"}];
+  writeFileSync(file,encodePagedProject(pages,"review"));
+  const listed=run(["pages","--file",file]);
+  assert.deepEqual(listed.pages,[{id:"cover",index:1,title:"封面"},{id:"review",index:2,title:"校阅"}]);
+  assert.equal(listed.activePageId,"review");
+  assert.equal(run(["page","1","--file",file],2).code,"USAGE");
+  assert.equal(run(["page","0","--session",file],2).code,"INVALID");
+  assert.equal(run(["page","1","--id","review","--session",file],2).code,"USAGE");
+  run(["apply","--file",file,"--batch","-"],0,batch(listed.revision,[update("reviewed")]));
+  run(["export","--file",file,"--out",out]);
+  const saved=decodeProject(readFileSync(out,"utf8"));
+  assert.equal(saved.activePageId,"review");
+  assert.deepEqual(saved.pages?.[0],{id:"cover",title:"封面",document:cover.document,assets:cover.assets});
+  assert.equal(saved.document.objects["flow-submit"].label,"reviewed");
+  assert.deepEqual(saved.assets,review.assets);
+  assert.deepEqual(saved,decodeProject(readFileSync(file,"utf8")));
 });
 test("simultaneous conditional saves from independent CLI processes produce one winner",async t=>{
   const file=join(temp(t),"race.mgcanvas");writeFileSync(file,initial);

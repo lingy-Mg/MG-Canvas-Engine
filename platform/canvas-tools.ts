@@ -47,6 +47,10 @@ const graph=schemaObject({
   groups:{type:"array",maxItems:1000,items:schemaObject({id:stableId,label,nodeIds:{type:"array",minItems:1,maxItems:1000,uniqueItems:true,items:stableId}},["id","nodeIds"])},
 },["nodes","edges"]);
 export const canvasToolDefinitions=[
+  {name:"canvas_pages",description:"List the open project's pages in order, with their stable IDs and active page. Page indices start at 1.",
+    inputSchema:schemaObject({}),annotations:{readOnlyHint:true}},
+  {name:"canvas_switch_page",description:"Switch the active page in the open project. Supply exactly one of a stable page id or a 1-based index. Use the returned revision for edits on the new page.",
+    inputSchema:{...schemaObject({id:stableId,index:size}),oneOf:[schemaObject({id:stableId},["id"]),schemaObject({index:size},["index"])]},annotations:{readOnlyHint:false}},
   {name:"canvas_read",description:"Inspect the open board, selection and camera. Use ids, a text query, or selection/viewport scope to get screenText (font sizes in CSS pixels by ID) with each result page. Filter by kind and page with nextOffset. Full native objects are limited to 10 per page.",
     inputSchema:schemaObject({scope:choice("board","selection","viewport"),ids,kind:choice("shape","connector","text","mindmap","ink","image","path","table"),
       query:text(256),detail:choice("summary","full"),offset:{type:"integer",minimum:0},limit:{type:"integer",minimum:1,maximum:100}}),

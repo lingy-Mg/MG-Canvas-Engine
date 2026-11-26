@@ -117,7 +117,7 @@ def verify_desktop_bridge(context, url):
     expect(page.locator("#canvas")).to_be_focused()
     expect(page.locator("#project-title")).to_have_text(expected.get("title", FIXTURE.stem))
     assert {tool["name"] for tool in invoke("tools")["tools"]} == {
-        "canvas_read", "canvas_edit", "canvas_draw_flow", "canvas_history", "canvas_view"}
+        "canvas_read", "canvas_edit", "canvas_draw_flow", "canvas_history", "canvas_view", "canvas_pages", "canvas_switch_page"}
 
     def snapshot():
         reply = invoke("snapshot")

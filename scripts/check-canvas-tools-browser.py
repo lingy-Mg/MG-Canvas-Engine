@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DIAGRAM = ROOT / "docs/fixtures/MG-Canvas-Edit-Lifecycle.mgcanvas"
 ORIGINAL_LAYOUT = ROOT / "tests/fixtures/edit-lifecycle-horizontal-fields.json"
 SAMPLE = ["session-drag", "change-note", "change-set"]
-TOOL_NAMES = {"canvas_read", "canvas_edit", "canvas_draw_flow", "canvas_history", "canvas_view"}
+TOOL_NAMES = {"canvas_read", "canvas_edit", "canvas_draw_flow", "canvas_history", "canvas_view", "canvas_pages", "canvas_switch_page"}
 
 
 class StaticFiles(SimpleHTTPRequestHandler):
@@ -176,7 +176,7 @@ def discover_native(page):
     for _ in range(100):
         tools = page.evaluate("""async () => {
           const tools = await document.modelContext.getTools();
-          if (tools.length !== 5) return null;
+          if (tools.length !== 7) return null;
           window.qaTools = tools;
           return tools.map(({name,description,inputSchema}) => ({name,description,inputSchema}));
         }""")
@@ -194,7 +194,7 @@ def verify(chromium, url, native, replay_dir, group_board, evidence_dir):
         page.add_init_script(PAINT)
         page.on("dialog", lambda dialog: dialog.accept())
         page.goto(url)
-        page.wait_for_function("window.mgCanvasTools?.listTools().length === 5")
+        page.wait_for_function("window.mgCanvasTools?.listTools().length === 7")
         page.locator("#project-picker").set_input_files(DIAGRAM)
         page.wait_for_function("document.querySelector('#layers [data-id=session-drag]') !== null")
         if native:
@@ -276,7 +276,7 @@ def verify(chromium, url, native, replay_dir, group_board, evidence_dir):
         assert call("canvas_read", {"ids": ["session-drag"], "detail": "full"})["objects"] == before["objects"]
         page.wait_for_function("document.querySelector('#status').dataset.workspace === 'saved'")
         page.reload()
-        page.wait_for_function("window.mgCanvasTools?.listTools().length === 5")
+        page.wait_for_function("window.mgCanvasTools?.listTools().length === 7")
         if native:
             discover_native(page)
         restored = call("canvas_read", {"ids": [first["nodeIdMap"]["B"], second["nodeIdMap"]["B"]]})

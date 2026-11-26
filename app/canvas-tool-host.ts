@@ -20,8 +20,25 @@ import {FlowDrawingError} from "../features/flow-drawing.ts";
 
 type Args=Record<string,unknown>;
 type Live=ReturnType<typeof createLiveCommands>;
+type PageSelector={id:string}|{index:number};
+type PageList={pages:{id:string;title:string;index:number}[];activePageId:string};
 type Hooks={editor:EditorSession;live:()=>Live;vault:()=>AssetVault;scene:SceneProjection;boardTitle?:()=>string;
+  listPages?:()=>PageList;switchPage?:(selector:PageSelector)=>void;
   size:(action?:"view"|"placement")=>CanvasViewport;focusedTopic?:()=>{mapId:string;topicId:string}|undefined};
+function listPages(h:Hooks):PageList{
+  return h.listPages?.()??{activePageId:h.editor.doc.id,pages:[{id:h.editor.doc.id,title:h.boardTitle?.()??"",index:1}]};
+}
+function switchPage(h:Hooks,args:PageSelector,live:Live){
+  const before=listPages(h);
+  const target=before.pages.find(page=>"id" in args?page.id===args.id:page.index===args.index);
+  if(!target)reject("NOT_FOUND","Unknown page: "+("id" in args?args.id:args.index));
+  if(target.id===before.activePageId)return {...live.status(),...before,changed:false};
+  const reasons=live.blockers();
+  if(reasons.length)reject("BUSY","Finish the active edit first: "+reasons.join(", "));
+  if(!h.switchPage)reject("INVALID","Page switching is unavailable");
+  h.switchPage({id:target.id});
+  return {...h.live().status(),...listPages(h),changed:true};
+}
 function title(item:BoardObject):string{
   switch(item.kind){
     case "shape":case "connector":return item.label;
@@ -78,7 +95,7 @@ function read(h:Hooks,args:Args,live:Live){
     topicCount+=topicIds.size;
     if(topics.length<50)for(const topicId of topicIds){topics.push({mapId,topicId});if(topics.length===50)break;}
   }
-  return {...live.status(),board:{id:doc.id,title:h.boardTitle?.(),schemaVersion:doc.schemaVersion,objectCount:doc.order.length},
+  return {...live.status(),activePageId:h.listPages?.().activePageId??doc.id,board:{id:doc.id,title:h.boardTitle?.(),schemaVersion:doc.schemaVersion,objectCount:doc.order.length},
     selection:{count:selected.length,ids:selected.slice(0,100),focusedTopic:h.focusedTopic?.()??null,topicCount,topics},
     blockingReasons:live.blockers(),viewport:view,total:pool.length,offset,nextOffset:offset+page.length<pool.length?offset+page.length:null,objects,
     ...(args.ids||query||args.scope==="viewport"||args.scope==="selection"?{screenText:screenText(page.flatMap(id=>scene.group(id)??[]),view.zoom)}:{})};
@@ -123,6 +140,8 @@ export function createCanvasTools(h:Hooks):CanvasTools{
         if(!isRecord(args))reject("INVALID","Expected an object");
         let data:Record<string,unknown>;
         if(name==="canvas_read")data=read(h,args,live);
+        else if(name==="canvas_pages")data={...live.status(),...listPages(h)};
+        else if(name==="canvas_switch_page")data=switchPage(h,args as PageSelector,live);
         else if(name==="canvas_view")data=view(h,args,live);
         else data=await live.mutate(name,args,()=>{
           if(name==="canvas_history")return live!.stepHistory(args.action as "undo"|"redo");

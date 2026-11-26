@@ -13,6 +13,14 @@ $state = & $mg read | ConvertFrom-Json
 $state.objects | Format-Table id,kind,label
 ```
 
+```powershell
+(& $mg pages | ConvertFrom-Json).pages | Format-Table index,id,title
+& $mg page 05
+$state = & $mg read | ConvertFrom-Json
+```
+
+`pages` 列出当前工程的页面顺序和 `activePageId`。`page 05` 在当前工作台切换到工程的第 5 页。也可传页面 ID，例如 `mgcanvas page review`。数字 ID 请指定 `mgcanvas page --id 05`。切页后用返回的 `revision` 编辑目标页。索引从 1 开始，选择已在显示的页会返回 `changed:false`，编辑草稿尚未确认时切到其他页会返回 `BUSY`。
+
 Explorer 双击已关联的 `.mgcanvas` 文件会打开桌面工作台。已有工作台时，文件交给当前窗口。`mgcanvas open` 同样沿用打开项目的流程，包括对活动编辑和未保存内容的检查。`NO_WINDOW` 表示需要先打开工作台。
 
 `tools` 返回实时工具目录、输入 Schema 和注解。`read` 等同于 `call canvas_read`。每次 `call` 接受一个 JSON 参数对象，省略时使用 `{}`。中文参数可通过 UTF-8 文件 `--args-file PATH` 传入，支持 BOM。自动化也可用 `--stdin` 或 `--args-file -` 写入 UTF-8 标准输入，再关闭输入流。单次命令在标准输出返回一行 JSON，中文和其他非 ASCII 字符用 JSON 转义保留。
@@ -44,7 +52,7 @@ $drawing = & $mg call canvas_draw_flow --args-file $argsPath | ConvertFrom-Json
 & $mg png --file 'C:\Boards\会议室副本.mgcanvas' --id flow-submit --scale 2 --out 'C:\Boards\提交节点.png'
 ```
 
-`export` 导出工作台当前已提交的工程和原始图片。`png --active` 读取同一快照及其 `revision`，`png --file` 可以在关掉工作台后运行。桌面 PNG 使用系统 WebView2。省略 `--id` 时渲染全图，缩放默认为 `auto`，也可以指定 `0.05` 至 `8`。成功的输出包含绝对 `path`、`bytes`、`sha256`，PNG 还包含像素宽高、实际倍率、世界坐标范围和偏移。工程和 PNG 的输出都要求目标路径尚不存在。打开工程的 UTF-8 文件上限为 72 MiB，工具参数上限为 1 MiB。
+`export` 导出所有页面已提交的内容和原始图片，并记下当前页。`png --active` 渲染工作台当前页及其 `revision`。`png --file` 渲染文件内记录的当前页，可以在关掉工作台后运行。桌面 PNG 使用系统 WebView2。省略 `--id` 时渲染当前页全图，缩放默认为 `auto`，也可以指定 `0.05` 至 `8`。成功的输出包含绝对 `path`、`bytes`、`sha256`，PNG 还包含 `activePageId`、像素宽高、实际倍率、世界坐标范围和偏移。工程和 PNG 的输出都要求目标路径尚不存在。打开工程的 UTF-8 文件上限为 72 MiB，工具参数上限为 1 MiB。
 
 | 退出码 | 含义 |
 | --- | --- |
@@ -68,6 +76,7 @@ $board = 'docs/fixtures/Meeting-Room-Mobile-QA.mgcanvas'
 node scripts/mgcanvas.mjs inspect --file $board --kind connector
 node scripts/mgcanvas.mjs inspect --file $board --map mind-booking
 node scripts/mgcanvas.mjs inspect --file $board --id flow-submit
+node scripts/mgcanvas.mjs pages --file $board
 ```
 
 ## 在打开的 HTML 中编辑
@@ -86,6 +95,8 @@ node scripts/mgcanvas.mjs serve --file "$demo\board.mgcanvas" --session "$demo\s
 ```powershell
 $demo = Join-Path $env:TEMP 'mgcanvas-first-session'
 $session = Join-Path $demo 'session.json'
+node scripts/mgcanvas.mjs pages --session $session
+node scripts/mgcanvas.mjs page 1 --session $session
 $state = node scripts/mgcanvas.mjs status --session $session | ConvertFrom-Json
 $batch = @{
   baseRevision = $state.revision
@@ -151,6 +162,8 @@ WebMCP 和本地 MCP 共用页面工具目录、当前工程和撤销历史。�
 | `canvas_draw_flow` | 传入 `mermaid` 源码，或含 `nodes`、`edges` 和可选 `direction`、`groups` 的 `graph`。可用 `origin:{x,y}` 指定位置。省略时结合当前视口和已有空位选择摆放位置，并返回实际 `origin`。Mermaid 名字在每张图内有效，通过 `nodeIdMap`、`edgeIdMap` 取得文档 ID。单层 `subgraph` 成为原生流程组，返回的 `groups` 含实际组 ID、标题 ID 和成员节点 ID。 |
 | `canvas_history` | 用 `action:"undo"` 或 `"redo"` 操作页面的共享历史。一个批次或一张新图对应一次撤销。 |
 | `canvas_view` | `action:"fit"` 适配全图或指定 `ids`；`action:"locate"` 保持倍率并居中指定对象。用 `measureIds` 可以适配整张图并只测量关键标签。 |
+| `canvas_pages` | 返回当前工程的 `pages` 和 `activePageId`。每项含稳定 `id`、`title` 和从 1 开始的 `index`。 |
+| `canvas_switch_page` | 传 `{index:5}` 或 `{id:"review"}` 切换工作台的当前页。返回 `changed`、`activePageId` 和本页可用的 `revision`。 |
 
 一次查询即可同时获得对象和文字尺寸。例如 `canvas_read({query:"撤销",limit:8})` 的 `objects` 与 `screenText` 通过同一组 ID 对应。`minFontPx` 和 `maxFontPx` 是对象文字按当前倍率换算的 CSS 字号，多种字号时报告两端。显式 ID、文字搜索、选区和视口读取只计量当前结果页。`viewport.width/height` 表示画布，`windowWidth/windowHeight` 表示浏览器窗口，`usableWidth` 是扣除侧栏后的适配宽度，`zoom` 给出最终倍率。`occlusions` 列出当前工具栏相对画布左上角占用的 CSS 像素矩形。工具的 `fit` 和键盘 `0` 都会避开这些浮栏。可以用 `canvas_edit` 调整节点的整数位置、宽高或节点与连线的 `labelFontSize`，再用 `canvas_view({action:"fit",measureIds:[...]})` 复核整图效果。只需看一个区域时，将区域内的对象 ID 传给 `fit` 的 `ids`。
 
