@@ -45,6 +45,13 @@ checkCsp(app.security.csp, [
   "object-src 'none'", "base-uri 'none'", "frame-src 'none'",
 ]);
 const renderer = await read(resolve(host, "src/desktop_png.rs"));
+const nativeContext = await read(resolve(host, "src/lib.rs"));
+const workbench = await read(resolve(host, "src/main.rs"));
+assert.equal((nativeContext.match(/tauri::generate_context!\(/g) ?? []).length, 1);
+for (const source of [workbench, renderer]) {
+  assert.match(source, /mg_canvas_desktop::desktop_context\(\)/);
+  assert.doesNotMatch(source, /generate_context!\(/);
+}
 assert.match(renderer, /const WEBVIEW: &str = "png-render";/);
 assert.match(renderer, /const SCHEME: &str = "mgcanvas-render";/);
 const renderCsp = renderer.match(/const CSP: &str = "([^"]+)";/)?.[1];

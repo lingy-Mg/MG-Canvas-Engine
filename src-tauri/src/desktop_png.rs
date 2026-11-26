@@ -35,7 +35,7 @@ pub fn render(project: String, options: Value) -> Result<(Vec<u8>, Value), Strin
         .tempdir()
         .map_err(dependency_error)?;
     let data_directory = profile.path().to_path_buf();
-    let mut context = tauri::generate_context!();
+    let mut context = mg_canvas_desktop::desktop_context();
     context.config_mut().app.windows.clear();
     let packaged = |path: &str| {
         context

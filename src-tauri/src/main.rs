@@ -272,7 +272,7 @@ mod workbench {
                 start_server.send(app.handle().clone())?;
                 Ok(())
             })
-            .run(tauri::generate_context!());
+            .run(mg_canvas_desktop::desktop_context());
         let _ = stop_server.send(());
         let _ = worker.join();
         result.map_err(Into::into)
@@ -290,6 +290,6 @@ fn main() {
 #[cfg(not(windows))]
 fn main() {
     tauri::Builder::default()
-        .run(tauri::generate_context!())
+        .run(mg_canvas_desktop::desktop_context())
         .expect("could not start MG Canvas");
 }
