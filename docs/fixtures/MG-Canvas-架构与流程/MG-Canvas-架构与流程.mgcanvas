@@ -173,7 +173,7 @@
         "width": 150,
         "height": 26,
         "rotation": 0,
-        "text": "自动化接入",
+        "text": "CLI／MCP 接入",
         "fontSize": 17,
         "fontFamily": "yahei",
         "fontWeight": 700,
@@ -235,7 +235,7 @@
         "stroke": "mgcanvas:card-style/1:[\"#6C88B1\",{\"kind\":\"markdown\",\"fontSize\":15.5,\"fontFamily\":\"yahei\",\"color\":\"#1B3B63\"}]",
         "strokeWidth": 1.7,
         "cornerRadius": 12,
-        "label": "## 提交联机批次\nCLI／MCP 走回环桥接\n页面工具／WebMCP"
+        "label": "## 提交联机批次\n桌面 CLI 走命名管道\n浏览器会话走回环"
       },
       "mg-one-known": {
         "id": "mg-one-known",
@@ -371,7 +371,7 @@
         "stroke": "mgcanvas:card-style/1:[\"#BD8970\",{\"kind\":\"markdown\",\"fontSize\":15.5,\"fontFamily\":\"yahei\",\"color\":\"#693D2D\"}]",
         "strokeWidth": 1.7,
         "cornerRadius": 12,
-        "label": "## 退回新请求\nSTALE → 重读再规划\nBUSY → 等编辑结束"
+        "label": "## 退回本次请求\nSTALE → 重读再规划\nBUSY → 等编辑结束"
       },
       "mg-one-nochange": {
         "id": "mg-one-nochange",
