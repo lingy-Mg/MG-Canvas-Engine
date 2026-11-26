@@ -18,7 +18,7 @@
         "height": 104,
         "rotation": 0,
         "fill": "transparent",
-        "stroke": "mgcanvas:card-style/1:[\"transparent\",{\"kind\":\"markdown\",\"fontSize\":18,\"fontFamily\":\"yahei\",\"color\":\"#1F3651\"}]",
+        "stroke": "mgcanvas:card-style/1:[\"transparent\",{\"kind\":\"markdown\",\"fontSize\":18,\"fontFamily\":\"yahei\"}]",
         "strokeWidth": 0,
         "cornerRadius": 0,
         "label": "# MG Canvas 核心架构与编辑流程\n从手势或自动化请求出发，沿箭头追踪文档提交、屏幕重绘、现场恢复及 PNG 输出。"
@@ -38,7 +38,7 @@
         "fontFamily": "yahei",
         "fontWeight": 700,
         "color": "#315679",
-        "colorMode": "custom",
+        "colorMode": "auto",
         "align": "left",
         "heightMode": "fixed"
       },
@@ -57,7 +57,7 @@
         "fontFamily": "yahei",
         "fontWeight": 700,
         "color": "#315679",
-        "colorMode": "custom",
+        "colorMode": "auto",
         "align": "left",
         "heightMode": "fixed"
       },
@@ -178,7 +178,7 @@
         "fontFamily": "yahei",
         "fontWeight": 700,
         "color": "#315679",
-        "colorMode": "custom",
+        "colorMode": "auto",
         "align": "left",
         "heightMode": "fixed"
       },
@@ -197,7 +197,7 @@
         "fontFamily": "yahei",
         "fontWeight": 700,
         "color": "#315679",
-        "colorMode": "custom",
+        "colorMode": "auto",
         "align": "left",
         "heightMode": "fixed"
       },
@@ -216,7 +216,7 @@
         "fontFamily": "yahei",
         "fontWeight": 700,
         "color": "#315679",
-        "colorMode": "custom",
+        "colorMode": "auto",
         "align": "left",
         "heightMode": "fixed"
       },
