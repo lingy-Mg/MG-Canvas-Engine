@@ -13,10 +13,8 @@ type Options = {
   names?:ProjectNames;
   focusedTopic?:()=>{mapId:string;topicId:string}|undefined;
   save?:(project:string, revision:string)=>Promise<{diskRevision:string}>;
-  project?:{encode:()=>string;dirty:()=>boolean;captureSave:()=>()=>void};
-  receipts?:Map<string,LiveReceipt>;
 };
-export type LiveReceipt = {digest:string; appliedRevision:string; outcome:Record<string,unknown>};
+type Receipt = {digest:string; appliedRevision:string; outcome:Record<string,unknown>};
 function sorted(value:unknown):unknown {
   if (Array.isArray(value)) return value.map(sorted);
   if (isRecord(value)) return Object.fromEntries(Object.keys(value).sort().map(key=>[key,sorted(value[key])]));
@@ -29,12 +27,11 @@ async function fingerprint(value:unknown) {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(canonical));
   return Array.from(new Uint8Array(digest), b=>b.toString(16).padStart(2,"0")).join("");
 }
-export function createLiveCommands({editor,vault,epoch,busy,focusedTopic,save,names,project,receipts=new Map()}:Options) {
-  const opened = editor.generation;
+export function createLiveCommands({editor,vault,epoch,busy,focusedTopic,save,names}:Options) {
+  const opened = editor.generation, receipts = new Map<string,Receipt>();
   let saving = false;
   const revision = () => epoch + "." + editor.history.revision;
   const stateRevision=()=>revision()+"."+editor.lockRevision+"."+editor.visibilityRevision;
-  const encode=project?.encode??(()=>encodeProject(editor.doc,vault,names));
   function blockers(skipSaving=false):BlockReason[]{
     const external=busy();
     const reasons=new Set<BlockReason>(typeof external==="boolean"?(external?["EDITOR_BUSY"]:[]):external);
@@ -43,10 +40,10 @@ export function createLiveCommands({editor,vault,epoch,busy,focusedTopic,save,na
     return [...reasons];
   }
   function status(skipSaving=false) {
-    return {source:"session",revision:revision(),dirty:project?.dirty()??editor.dirty,busy:blockers(skipSaving).length>0,canUndo:editor.canUndo,canRedo:editor.canRedo};
+    return {source:"session",revision:revision(),dirty:editor.dirty,busy:blockers(skipSaving).length>0,canUndo:editor.canUndo,canRedo:editor.canRedo};
   }
   function snapshot() {
-    return {...status(),project:encode()};
+    return {...status(),project:encodeProject(editor.doc,vault,names)};
   }
   function layer(id:string){
     const item=objectById(editor.doc,id);
@@ -146,11 +143,10 @@ export function createLiveCommands({editor,vault,epoch,busy,focusedTopic,save,na
         if(!save)reject("INVALID","This page uses browser autosave");
         guard(args.baseRevision);
         const captured=editor.history.revision, appliedRevision=revision();
-        const markSaved=project?.captureSave()??(()=>editor.markSaved(opened,captured));
         saving=true;
         try {
-          const stored=await save(encode(),appliedRevision);
-          markSaved();
+          const stored=await save(encodeProject(editor.doc,vault,names),appliedRevision);
+          editor.markSaved(opened,captured);
           return {...status(true),appliedRevision,...stored};
         } finally { saving=false; }
       }

@@ -26,8 +26,7 @@ export async function exposeCanvasTools(host:Window,doc:Document,tools:CanvasToo
     if(typeof context?.registerTool!=="function")return;
     for(const tool of tools.listTools()){
       if(controller.signal.aborted)return;
-      await context.registerTool({...tool,annotations:{...tool.annotations,
-        untrustedContentHint:tool.name==="canvas_read"||tool.name==="canvas_pages"||tool.name==="canvas_switch_page"},
+      await context.registerTool({...tool,annotations:{...tool.annotations,untrustedContentHint:tool.name==="canvas_read"},
         execute:async(args:unknown,client?:{signal?:AbortSignal})=>{
           const reply=await facade.callTool(tool.name,args,client?.signal);
           // Chrome hides thrown error details behind OperationError. Keep repairable failures readable.

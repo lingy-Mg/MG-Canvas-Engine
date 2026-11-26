@@ -9,8 +9,8 @@ import {onGrid,ZOOM} from "../core/geometry.ts";
 import type {Camera,Point} from "../core/geometry.ts";
 import {assertAsset,AssetVault,MAX_TOTAL_ASSET_BYTES} from "../features/image-assets.ts";
 import type {AssetPayload} from "../features/image-assets.ts";
-import {decodeProject,encodeProjectWithPages,readProjectNames} from "./project.ts";
-import type {ProjectNames,ProjectPackage,ProjectPages} from "./project.ts";
+import {decodeProject,encodeProject,readProjectNames} from "./project.ts";
+import type {ProjectNames,ProjectPackage} from "./project.ts";
 
 export type DraftTarget =
   | {kind:"text";id:string;at?:Point}
@@ -24,11 +24,8 @@ export type DraftStyle=TextFace&TextPaint&Readonly<{fontSize:number;align:"left"
 export type TextDraft = Readonly<{target:DraftTarget;value:string;start:number;end:number;style?:DraftStyle}>;
 export type WorkspaceHead = Readonly<{version:1;token:string;camera:Camera;draft?:TextDraft;lineage?:BoardDocument["schemaVersion"];names?:ProjectNames}>;
 export type WorkspaceData = Readonly<{head:WorkspaceHead;project:ProjectPackage}>;
-export type WorkspaceFrame = Readonly<{doc:BoardDocument;vault:AssetVault;camera:Camera;draft?:TextDraft;lineage?:BoardDocument["schemaVersion"];names?:ProjectNames}>&ProjectPages;
-export type WorkspaceChanges = Readonly<{document:boolean;assets:boolean;pages?:boolean}>;
-export function encodeWorkspaceProject(frame:WorkspaceFrame):string {
-  return encodeProjectWithPages(frame.doc,frame.vault,frame.names,frame.pages,frame.activePageId);
-}
+export type WorkspaceFrame = Readonly<{doc:BoardDocument;vault:AssetVault;camera:Camera;draft?:TextDraft;lineage?:BoardDocument["schemaVersion"];names?:ProjectNames}>;
+export type WorkspaceChanges = Readonly<{document:boolean;assets:boolean}>;
 export interface WorkspaceStore {
   read():Promise<WorkspaceData|undefined>;
   write(base:string|null,head:WorkspaceHead,frame:WorkspaceFrame,changes:WorkspaceChanges):Promise<boolean>;
@@ -90,12 +87,10 @@ export function indexedWorkspace(factory:IDBFactory,entry:string):Promise<Worksp
         read:()=>new Promise((done,fail)=>{
           const tx=db.transaction("sessions","readonly"),s=tx.objectStore("sessions");
           const head=s.get(key("head")),doc=s.get(key("document")),assets=s.get(key("assets"));
-          const paged=s.get(key("paged-project"));
           tx.onabort=()=>fail(tx.error);
           tx.oncomplete=()=>{try{
-            if(head.result===undefined&&doc.result===undefined&&assets.result===undefined&&paged.result===undefined){done(undefined);return;}
-            const project=paged.result===undefined?checkedProject(doc.result,assets.result):decodeProject(paged.result);
-            done({head:checkedHead(head.result),project});
+            if(head.result===undefined&&doc.result===undefined&&assets.result===undefined){done(undefined);return;}
+            done({head:checkedHead(head.result),project:checkedProject(doc.result,assets.result)});
           }catch(error){fail(error);}};
         }),
         write:(base,head,frame,changes)=>new Promise((done,fail)=>{
@@ -103,14 +98,8 @@ export function indexedWorkspace(factory:IDBFactory,entry:string):Promise<Worksp
           let matched=false;
           prior.onsuccess=()=>{try{
             if((prior.result===undefined?null:checkedHead(prior.result).token)!==base)return;
-            if(frame.pages){
-              if(changes.pages||changes.document||changes.assets)s.put(encodeWorkspaceProject(frame),key("paged-project"));
-              if(changes.pages){s.delete(key("document"));s.delete(key("assets"));}
-            }else{
-              if(changes.pages)s.delete(key("paged-project"));
-              if(changes.pages||changes.document)s.put(frame.doc,key("document"));
-              if(changes.pages||changes.assets)s.put(imageRows(frame),key("assets"));
-            }
+            if(changes.document)s.put(frame.doc,key("document"));
+            if(changes.assets)s.put(imageRows(frame),key("assets"));
             s.put(head,key("head"));matched=true;
           }catch(error){tx.abort();fail(error);}};
           tx.onabort=()=>fail(tx.error??new Error("现场写入中止。"));tx.oncomplete=()=>done(matched);
@@ -144,8 +133,8 @@ export function localWorkspace(storage:Storage,locks:LockManager,entry:string):W
     write:(base,head,frame,changes)=>locks.request(key,()=>{
       const prior=load();if((prior?.head.token??null)!==base)return false;
       let slot=prior?.slot??1,docSlot=prior?.docSlot;
-      if(!prior||changes.pages||changes.assets||frame.pages&&changes.document){
-        slot=1-slot;docSlot=undefined;storage.setItem(key+":"+slot,encodeWorkspaceProject(frame));
+      if(!prior||changes.assets){
+        slot=1-slot;docSlot=undefined;storage.setItem(key+":"+slot,encodeProject(frame.doc,frame.vault));
       }else if(changes.document){
         docSlot=1-(docSlot??1);storage.setItem(key+":doc:"+docSlot,JSON.stringify(frame.doc));
       }

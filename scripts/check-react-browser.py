@@ -31,8 +31,17 @@ def verify(context, url):
     page.locator("#project-picker").set_input_files(FIXTURE)
     expect(page.locator("#status")).to_contain_text("项目已打开")
     expected = json.loads(FIXTURE.read_bytes())
-    actual = page.evaluate("mgCanvasTools.callTool('canvas_read')")
-    assert actual["structuredContent"]["board"]["id"] == expected["document"]["id"]
+    actual = page.evaluate("async () => (await mgCanvasTools.callTool('canvas_read')).structuredContent")
+    assert actual["board"]["id"] == expected["document"]["id"]
+    expect(page.get_by_role("navigation", name="工程页面")).to_have_count(0)
+    withdrawn = {"format": expected["format"], "version": 2, "activePageId": "review",
+                 "pages": [expected | {"id": "review", "title": "校阅"}]}
+    page.locator("#project-picker").set_input_files({
+        "name": "withdrawn.mgcanvas", "mimeType": "application/json", "buffer": json.dumps(withdrawn).encode(),
+    })
+    expect(page.locator("#status")).to_contain_text("不支持此项目格式")
+    after = page.evaluate("async () => (await mgCanvasTools.callTool('canvas_read')).structuredContent")
+    assert (after["revision"], after["board"], after["objects"]) == (actual["revision"], actual["board"], actual["objects"])
     page.locator("#fit").click()
     layer = page.locator('#layers [data-id="flow-submit"]')
     if not layer.is_visible():
@@ -53,6 +62,7 @@ def verify(context, url):
     with page.expect_download() as downloaded:
         page.locator("#project-export").click()
     saved = json.loads(downloaded.value.path().read_bytes())
+    assert saved["version"] == 1 and "pages" not in saved and "activePageId" not in saved
     assert saved["document"] == expected["document"] and saved["assets"] == expected["assets"]
     assert not errors, errors
     page.close()
@@ -117,7 +127,7 @@ def verify_desktop_bridge(context, url):
     expect(page.locator("#canvas")).to_be_focused()
     expect(page.locator("#project-title")).to_have_text(expected.get("title", FIXTURE.stem))
     assert {tool["name"] for tool in invoke("tools")["tools"]} == {
-        "canvas_read", "canvas_edit", "canvas_draw_flow", "canvas_history", "canvas_view", "canvas_pages", "canvas_switch_page"}
+        "canvas_read", "canvas_edit", "canvas_draw_flow", "canvas_history", "canvas_view"}
 
     def snapshot():
         reply = invoke("snapshot")

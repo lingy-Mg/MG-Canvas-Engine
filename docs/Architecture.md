@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | 项目总体架构 | [打开 HTML](fixtures/MG-Canvas-Project-Architecture.html) | [打开工程](fixtures/MG-Canvas-Project-Architecture.mgcanvas) |
 | 核心渲染引擎 | [打开 HTML](fixtures/MG-Canvas-Rendering-Engine.html) | [打开工程](fixtures/MG-Canvas-Rendering-Engine.mgcanvas) |
-| MG Canvas 架构与流程（七页） | | [打开工程](fixtures/MG-Canvas-架构与流程/MG-Canvas-架构与流程.mgcanvas) |
+| MG Canvas 架构与流程（单张画布） | | [打开工程](fixtures/MG-Canvas-架构与流程/MG-Canvas-架构与流程.mgcanvas) |
 
 ## 项目总体架构
 
@@ -24,7 +24,7 @@
 
 一次提交经 `editor.listen` 更新场景、图片引用、控件和绘制失效。文档变更与可恢复草稿变更同时进入保存调度。手动保存和现场恢复各有自己的存储键与并发检查。手动保存按工程格式及来源版本选择副本槽位，保留 v1–v6 工程与旧存储键的读取路径。现场恢复按入口路径记录文档、相机、图片和文字草稿，使用 IndexedDB，或在具备 Web Locks 时降级到本地存储，并用退出日志保护待写入现场。[运行时订阅](../app/editor-runtime.ts) · [手动副本](../platform/local-board-copies.ts) · [保存调度](../platform/workspace-recovery.ts) · [存储后端](../platform/workspace-store.ts)
 
-工程文件由 `decodeProject` 校验。资源字节由 `AssetVault` 持有，并按当前文档及撤销、重做引用保留。工作台导入项目时还会验证浏览器实际解码的图片尺寸。位图缓存随可见区域加载资源，释放已淘汰的位图；原始字节仍可用于工程导出。[工程格式](../platform/project.ts) · [图片资源](../features/image-assets.ts) · [位图缓存](../app/image-cache.ts)
+每个工程文件保存一张无限画布。v1 工程容器保存一份 `BoardDocument` 和它的图片资源，文档结构的版本由 `schemaVersion` 单独标记。`decodeProject` 校验工程。资源字节由 `AssetVault` 持有，并按当前文档及撤销、重做引用保留。工作台导入项目时还会验证浏览器实际解码的图片尺寸。位图缓存随可见区域加载资源，释放已淘汰的位图，原始字节仍可用于工程导出。[工程格式](../platform/project.ts) · [图片资源](../features/image-assets.ts) · [位图缓存](../app/image-cache.ts)
 
 CLI 与 stdio MCP 可读取磁盘工程，或通过回环桥接操作授权浏览器页。联机命令通过活跃会话执行，使用修订号、操作 ID 和编辑阻塞条件保护批量事务。CLI 页以磁盘工程启动，手动保存发回桥接服务。本地页从内置样板或内嵌工程启动，再尝试恢复现场或打开手动副本。WebMCP 与页面工具复用同一批工具定义和会话操作。[CLI](../scripts/mgcanvas.mjs) · [联机会话](../app/cli-bridge.ts) · [页面工具](../app/canvas-tool-host.ts) · [MCP 用法](AI-CLI.md)
 

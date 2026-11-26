@@ -15,7 +15,6 @@ FIXTURE = ROOT / "docs/fixtures/Meeting-Room-Mobile-QA.mgcanvas"
 IDS = ["flow-submit", "flow-review"]
 EXPECTED_TOOLS = {
     "canvas_read", "canvas_edit", "canvas_draw_flow", "canvas_history", "canvas_view",
-    "canvas_pages", "canvas_switch_page",
 }
 
 
@@ -43,7 +42,7 @@ async def wait_for(page, expression, argument=None):
             await asyncio.sleep(0.05)
 
 
-async def verify(session, page, node, descriptor):
+async def verify(session, page):
     initialized = await session.initialize()
     catalog = (await session.list_tools()).tools
     assert {tool.name for tool in catalog} == EXPECTED_TOOLS
@@ -59,13 +58,6 @@ async def verify(session, page, node, descriptor):
         data = result["structuredContent"]
         assert bool(result.get("isError")) is error and data["ok"] is (not error), (name, data)
         return data
-
-    async def cli(*args):
-        process = await asyncio.create_subprocess_exec(node, "scripts/mgcanvas.mjs", *args,
-            "--session", descriptor, cwd=ROOT, stdout=asyncio.subprocess.PIPE)
-        stdout, _ = await asyncio.wait_for(process.communicate(), 20)
-        assert process.returncode == 0, stdout
-        return json.loads(stdout)
 
     read = {"ids": IDS, "detail": "full"}
     before = await call("canvas_read", read)
@@ -110,16 +102,6 @@ async def verify(session, page, node, descriptor):
     assert [node["label"] for node in nodes] == ["QA start", "QA finish"]
     assert [edge[end]["objectId"] for end in ("from", "to")] == node_ids
     await wait_for(page, "names => names.every(name => qaPainted.has(name))", ["QA start", "QA finish"])
-    listing = await call("canvas_pages", {})
-    assert listing["activePageId"] == "main" and listing["pages"][1]["title"] == "校阅"
-    assert (await cli("pages"))["pages"] == listing["pages"]
-    blank = await cli("page", "02")
-    assert blank["activePageId"] == "review" and blank["changed"]
-    assert blank["revision"] != drawn["revision"]
-    assert (await call("canvas_read", {}))["total"] == 0
-    back = await call("canvas_switch_page", {"id": "main"})
-    assert back["activePageId"] == "main" and back["changed"]
-    await call("canvas_read", {"ids": node_ids})
     return {"protocol": initialized.model_dump(by_alias=True)["protocolVersion"], "tools": len(catalog), "calls": calls,
             "passed": calls - 1, "expectedErrors": 1, "staleCode": stale["code"],
             "drawnNodes": len(node_ids), "drawnEdges": len(edge_ids),
@@ -131,13 +113,7 @@ async def main():
         folder = Path(directory)
         project = folder / "board.mgcanvas"
         descriptor = folder / "session.json"
-        fixture = json.loads(FIXTURE.read_bytes())
-        data = json.dumps({"format": "mg-canvas.project", "version": 2, "activePageId": "main", "pages": [
-            fixture | {"id": "main", "title": "主画板"},
-            {"id": "review", "title": "校阅", "document": fixture["document"] | {
-                "id": "review-board", "order": [], "objects": {}, "assets": {},
-            }, "assets": {}},
-        ]}).encode("utf-8")
+        data = FIXTURE.read_bytes()
         project.write_bytes(data)
         node = shutil.which("node")
         bridge = await asyncio.create_subprocess_exec(
@@ -175,7 +151,7 @@ async def main():
                 ])
                 async with stdio_client(parameters) as (receive, send):
                     async with ClientSession(receive, send) as session:
-                        result = await verify(session, page, node, descriptor)
+                        result = await verify(session, page)
                 await browser.close()
             assert project.read_bytes() == data
             print(json.dumps({**result, "secondTabStatus": 409, "fixtureUnchanged": True}))

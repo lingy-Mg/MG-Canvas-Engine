@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DIAGRAM = ROOT / "docs/fixtures/MG-Canvas-Edit-Lifecycle.mgcanvas"
 ORIGINAL_LAYOUT = ROOT / "tests/fixtures/edit-lifecycle-horizontal-fields.json"
 SAMPLE = ["session-drag", "change-note", "change-set"]
-TOOL_NAMES = {"canvas_read", "canvas_edit", "canvas_draw_flow", "canvas_history", "canvas_view", "canvas_pages", "canvas_switch_page"}
+TOOL_NAMES = {"canvas_read", "canvas_edit", "canvas_draw_flow", "canvas_history", "canvas_view"}
 
 
 class StaticFiles(SimpleHTTPRequestHandler):
@@ -52,29 +52,6 @@ def verify_groups(page, call):
     call("canvas_history", {"baseRevision": old["revision"], "operationId": "undo-partitions", "action": "undo"})
     after = call("canvas_read", {"ids": ids, "detail": "full"})
     assert after["board"] == before["board"] and after["objects"] == before["objects"]
-
-
-def verify_pages(page, call):
-    first = json.loads(DIAGRAM.read_bytes())
-    empty = {"id": "review", "title": "校阅", "assets": {}, "document": first["document"] | {
-        "id": "review-board", "order": [], "objects": {}, "assets": {},
-    }}
-    project = {"format": "mg-canvas.project", "version": 2, "activePageId": "main",
-               "pages": [first | {"id": "main", "title": "主画板"}, empty]}
-    page.locator("#project-picker").set_input_files({
-        "name": "pages.mgcanvas", "mimeType": "application/json", "buffer": json.dumps(project).encode("utf-8"),
-    })
-    page.wait_for_function("document.querySelector('#layers [data-id=session-drag]') !== null")
-    before = call("canvas_pages", {})
-    assert before["activePageId"] == "main"
-    assert before["pages"][1] == {"id": "review", "index": 2, "title": "校阅"}
-    switched = call("canvas_switch_page", {"index": 2})
-    assert switched["activePageId"] == "review" and switched["revision"] != before["revision"]
-    assert call("canvas_read", {})["total"] == 0
-    page.wait_for_function("document.querySelector('#layers [data-id=session-drag]') === null")
-    restored = call("canvas_switch_page", {"id": "main"})
-    assert restored["revision"] != before["revision"] and restored["activePageId"] == "main"
-    page.wait_for_function("document.querySelector('#layers [data-id=session-drag]') !== null")
 
 
 def replay_append(page, call, directory):
@@ -199,7 +176,7 @@ def discover_native(page):
     for _ in range(100):
         tools = page.evaluate("""async () => {
           const tools = await document.modelContext.getTools();
-          if (tools.length !== 7) return null;
+          if (tools.length !== 5) return null;
           window.qaTools = tools;
           return tools.map(({name,description,inputSchema}) => ({name,description,inputSchema}));
         }""")
@@ -217,7 +194,7 @@ def verify(chromium, url, native, replay_dir, group_board, evidence_dir):
         page.add_init_script(PAINT)
         page.on("dialog", lambda dialog: dialog.accept())
         page.goto(url)
-        page.wait_for_function("window.mgCanvasTools?.listTools().length === 7")
+        page.wait_for_function("window.mgCanvasTools?.listTools().length === 5")
         page.locator("#project-picker").set_input_files(DIAGRAM)
         page.wait_for_function("document.querySelector('#layers [data-id=session-drag]') !== null")
         if native:
@@ -308,7 +285,7 @@ def verify(chromium, url, native, replay_dir, group_board, evidence_dir):
         assert call("canvas_read", {"ids": ["session-drag"], "detail": "full"})["objects"] == before["objects"]
         page.wait_for_function("document.querySelector('#status').dataset.workspace === 'saved'")
         page.reload()
-        page.wait_for_function("window.mgCanvasTools?.listTools().length === 7")
+        page.wait_for_function("window.mgCanvasTools?.listTools().length === 5")
         if native:
             discover_native(page)
         restored = call("canvas_read", {"ids": [first["nodeIdMap"]["B"], second["nodeIdMap"]["B"]]})
@@ -318,10 +295,9 @@ def verify(chromium, url, native, replay_dir, group_board, evidence_dir):
         verify_resize_fit(page)
         replay = replay_append(page, call, replay_dir) if replay_dir else None
         toolbar = verify_toolbar_fit(page, call, group_board, evidence_dir if native else None) if group_board else None
-        verify_pages(page, call)
         return {"chrome": browser.version, "transport": "WebMCP" if native else "page",
                 "horizontal": horizontal, "portrait": portrait, "searchCalls": 1, "searchFontCssPx": found,
-                "restoredObjects": restored["board"]["objectCount"], "originalAndNewGroups": 4, "pageSwitches": 2,
+                "restoredObjects": restored["board"]["objectCount"], "originalAndNewGroups": 4,
                 "replay": replay, "toolbar": toolbar}
 
 

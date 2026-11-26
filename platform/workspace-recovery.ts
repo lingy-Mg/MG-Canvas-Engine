@@ -1,17 +1,16 @@
 import {AssetVault} from "../features/image-assets.ts";
-import {decodeProject} from "./project.ts";
-import {checkedHead,checkedProject,encodeWorkspaceProject} from "./workspace-store.ts";
+import {decodeProject,encodeProject} from "./project.ts";
+import {checkedHead,checkedProject} from "./workspace-store.ts";
 import type {WorkspaceChanges,WorkspaceData,WorkspaceFrame,WorkspaceHead,WorkspaceStore} from "./workspace-store.ts";
 
 const delay=280,maxDelay=1400;
 const unique=()=>Array.from(crypto.getRandomValues(new Uint32Array(4)),n=>n.toString(16).padStart(8,"0")).join("");
 type State="starting"|"ready"|"pending"|"saved"|"failed"|"conflict"|"startup-edited"|"unavailable";
 function changes(frame:WorkspaceFrame,prior?:WorkspaceFrame):WorkspaceChanges {
-  const pages=frame.pages!==prior?.pages||frame.activePageId!==prior?.activePageId;
-  return {document:frame.doc!==prior?.doc,assets:frame.vault!==prior?.vault||frame.doc.assets!==prior?.doc.assets,...(pages?{pages:true}:{})};
+  return {document:frame.doc!==prior?.doc,assets:frame.vault!==prior?.vault||frame.doc.assets!==prior?.doc.assets};
 }
 function sameFrame(a:WorkspaceFrame,b:WorkspaceFrame|undefined):boolean {
-  if(!b||a.doc!==b.doc||a.vault!==b.vault||a.pages!==b.pages||a.activePageId!==b.activePageId||a.lineage!==b.lineage||a.names?.title!==b.names?.title||a.names?.fileName!==b.names?.fileName||a.camera.zoom!==b.camera.zoom||
+  if(!b||a.doc!==b.doc||a.vault!==b.vault||a.lineage!==b.lineage||a.names?.title!==b.names?.title||a.names?.fileName!==b.names?.fileName||a.camera.zoom!==b.camera.zoom||
     a.camera.offset.x!==b.camera.offset.x||a.camera.offset.y!==b.camera.offset.y)return false;
   const d=a.draft,p=b.draft;
   return d===p||Boolean(d&&p&&d.value===p.value&&d.start===p.start&&d.end===p.end&&
@@ -58,12 +57,10 @@ export class WorkspaceRecovery {
         if(Date.now()-row.time>7*86400000)s.removeItem(key);
         continue;
       }
-      const full=typeof row.project==="string";
-      if(row.document!==undefined&&saved?.project.pages&&!full)continue;
-      const project=full?decodeProject(row.project):row.document&&saved?
+      const project=typeof row.project==="string"?decodeProject(row.project):row.document&&saved?
         checkedProject(row.document,saved.project.assets):saved?.project;
       if(project&&Number.isFinite(row.time))found.push({key,time:row.time,data:{head,project},
-        changes:{document:full||row.document!==undefined,assets:full,...(full&&(project.pages||saved?.project.pages)?{pages:true}:{})}});
+        changes:{document:typeof row.project==="string"||row.document!==undefined,assets:typeof row.project==="string"}});
     }catch{/* A torn or unavailable exit record cannot displace a verified checkpoint. */}}
     return found.sort((a,b)=>b.time-a.time||b.key.localeCompare(a.key));
   }
@@ -78,8 +75,7 @@ export class WorkspaceRecovery {
         this.base=saved?.head.token??null;
         const journal=this.journals(saved)[0];if(!journal)return saved;
         const {project,head}=journal.data;
-        const frame={doc:project.document,vault:new AssetVault(project.assets),camera:head.camera,names:head.names,
-          pages:project.pages,activePageId:project.activePageId};
+        const frame={doc:project.document,vault:new AssetVault(project.assets),camera:head.camera};
         try{
           if(!await store.write(this.base,head,frame,journal.changes))continue;
           this.base=head.token;
@@ -163,9 +159,8 @@ export class WorkspaceRecovery {
         const base=changes(frame,this.last),active=this.writing;
         const flight=active?changes(frame,active.frame):undefined;
         if(active)parents.push(active.head.token);
-        const document=base.document||flight?.document;
-        const full=base.pages||flight?.pages||base.assets||flight?.assets||frame.pages&&document;
-        const data=full?{project:encodeWorkspaceProject(frame)}:document?{document:frame.doc}:{};
+        const data=base.assets||flight?.assets?{project:encodeProject(frame.doc,frame.vault)}:
+          base.document||flight?.document?{document:frame.doc}:{};
         this.storage.setItem(this.ownKey,JSON.stringify({parents,head,time:Date.now(),...data}));
         this.journal={serial:this.serial,parents};written=true;
       }

@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { AssetVault } from "../features/image-assets.ts";
 import { arrangeSchema, executeBatch, CommandError, operationFields, readBoard, reject } from "../features/board-commands.ts";
-import { encodeProject, encodeProjectWithPages } from "../platform/project.ts";
+import { encodeProject } from "../platform/project.ts";
 import { EditorSession } from "../session/editor.ts";
 import { startBridge, sessionCall } from "./ai/bridge.mjs";
 import { newOutput, openProject, preview, saveProject } from "./ai/files.mjs";
@@ -11,7 +11,7 @@ import { renderPng } from "./ai/png.mjs";
 
 const flags={
   help:[], capabilities:[], new:["out","id"], serve:["file","session","port"],
-  inspect:["file","session","id","map","kind"], status:["file","session"], pages:["file","session"], page:["session","id"],
+  inspect:["file","session","id","map","kind"], status:["file","session"],
   "edit-state":["session","id"], "set-layer":["session","id","rev","locked","visible"],
   apply:["file","session","batch"], save:["session","rev"], undo:["session","rev"], redo:["session","rev"],
   receipt:["session","id"], export:["file","session","out"], preview:["file","session","out"],
@@ -21,7 +21,6 @@ const exits={USAGE:2,INVALID:2,NOT_FOUND:2,TOO_LARGE:2,STALE:3,CONFLICT:3,ID_CON
   IO:4,OFFLINE:4,FORBIDDEN:4,RENDER_DEPENDENCY:4,BROWSER_UNAVAILABLE:4,RENDER_FAILED:4,UNKNOWN_OUTCOME:5};
 const help={protocol:"mgcanvas-cli/1",usage:"node scripts/mgcanvas.mjs COMMAND --file PATH | --session DESCRIPTOR [options]",
   commands:flags,operations:operationFields,objectKinds:["shape","connector","mindmap","text","image","ink","path"],
-  pageNavigation:{list:"pages --file PATH or --session DESCRIPTOR",switch:"page INDEX or ID --session DESCRIPTOR. For numeric IDs, use page --id ID --session DESCRIPTOR."},
   operationDetails:{
     arrange:{inputSchema:arrangeSchema,
       align:"left/center/right/top/middle/bottom: align the selection bounds along one axis. Requires two movable units.",
@@ -70,7 +69,6 @@ const print=data=>console.log(jsonLine({ok:true,...data}));
 function parse(argv) {
   const [name="help",...tail]=argv, command=name==="--help"||name==="-h"?"help":name;
   if(!Object.hasOwn(flags,command))reject("USAGE","Unknown command. Run help.");
-  const selector=command==="page"&&tail[0]!==undefined&&!tail[0].startsWith("--")?tail.shift():undefined;
   const opts=Object.create(null);
   for(let i=0;i<tail.length;i+=2){
     const flag=tail[i],value=tail[i+1],key=flag.slice(2);
@@ -78,18 +76,9 @@ function parse(argv) {
       reject("USAGE","Unexpected, missing or duplicate option: "+flag);
     opts[key]=value;
   }
-  return {command,opts,selector};
+  return {command,opts};
 }
 function required(opts,key){return opts[key]??reject("USAGE","Missing --"+key);}
-function pageSelector(selector,id) {
-  if((selector===undefined)===(id===undefined))reject("USAGE","Supply an index or ID, or use --id ID");
-  if(id!==undefined)return {id};
-  if(selector.startsWith("-"))reject("INVALID","Expected a page ID or positive index");
-  if(!/^\d+$/.test(selector))return {id:selector};
-  const index=Number(selector);
-  if(index<1||index>0xffffffff)reject("INVALID","Page index must be a positive integer");
-  return {index};
-}
 async function batchData(path) {
   let raw;
   if(path==="-"){const chunks=[];for await(const c of process.stdin)chunks.push(c);raw=Buffer.concat(chunks).toString("utf8");}
@@ -103,7 +92,7 @@ async function batchData(path) {
   return b;
 }
 async function main() {
-  const {command,opts,selector}=parse(process.argv.slice(2));
+  const {command,opts}=parse(process.argv.slice(2));
   if(command==="help"||command==="capabilities"){print(help);return;}
   if(command==="new"){
     const document={schemaVersion:1,id:opts.id??"board-"+randomUUID(),theme:"paper",order:[],objects:{},assets:{}};
@@ -127,17 +116,6 @@ async function main() {
   const disk=opts.file?await openProject(opts.file):undefined, project=disk?.project;
   const source=disk?"disk":"session", revision=disk?.revision;
   const call=(name,args={})=>sessionCall(required(opts,"session"),name,args);
-  if(command==="pages"||command==="page"){
-    if(disk){
-      const pages=project.pages?.map(({id,title},index)=>({id,title,index:index+1}))??
-        [{id:project.document.id,title:project.title??"",index:1}];
-      print({source,revision,pages,activePageId:project.activePageId??project.document.id});return;
-    }
-    const {structuredContent:data}=await call("tools/call",command==="pages"?{name:"canvas_pages"}:
-      {name:"canvas_switch_page",arguments:pageSelector(selector,opts.id)});
-    if(!data.ok){const error=new CommandError(data.code,data.message);error.revision=data.revision;throw error;}
-    print(data);return;
-  }
   if(command==="status"){
     print(disk?{source,revision,documentId:project.document.id,schemaVersion:project.document.schemaVersion,objectCount:project.document.order.length,assetCount:project.assets.length}:await call("status"));return;
   }
@@ -157,15 +135,13 @@ async function main() {
     if(batch.baseRevision!==revision)reject("STALE","Disk revision has changed");
     const editor=new EditorSession(project.document,{offset:{x:0,y:0},zoom:1}),vault=new AssetVault(project.assets);
     const {changed,results}=executeBatch(editor,vault,batch.operations,batch.label);
-    const next=await saveProject(disk.path,revision,changed?
-      encodeProjectWithPages(editor.doc,vault,project,project.pages,project.activePageId):disk.text);
+    const next=await saveProject(disk.path,revision,changed?encodeProject(editor.doc,vault,project):disk.text);
     print({source,revision:next,appliedRevision:next,operationId:batch.operationId,changed,results});return;
   }
   if(command==="receipt"){print(await call("receipt",{operationId:required(opts,"id")}));return;}
   if(["undo","redo","save"].includes(command)){print(await call(command,{baseRevision:required(opts,"rev")}));return;}
   const path=required(opts,"out");
-  const snap=disk?{revision,project:encodeProjectWithPages(project.document,new AssetVault(project.assets),project,project.pages,project.activePageId)}:
-    await call("snapshot");
+  const snap=disk?{revision,project:encodeProject(project.document,new AssetVault(project.assets),project)}:await call("snapshot");
   let artifact;
   if(command==="png")artifact=await renderPng(path,snap.project,opts);
   else if(command==="pack")artifact=await pack(path,snap.project);

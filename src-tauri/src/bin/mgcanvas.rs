@@ -25,8 +25,6 @@ mod cli {
 
     const USAGE: &[&str] = &[
         "mgcanvas tools",
-        "mgcanvas pages",
-        "mgcanvas page INDEX | ID | --id ID",
         "mgcanvas read [--args-file PATH | --stdin]",
         "mgcanvas call canvas_TOOL [--args-file PATH | --stdin]",
         "mgcanvas open PATH",
@@ -37,30 +35,6 @@ mod cli {
 
     fn invalid(message: impl Into<String>) -> Failure {
         Failure::new("INVALID", message)
-    }
-
-    fn select_page(args: &mut impl Iterator<Item = OsString>) -> Result<Value> {
-        let selector = positional(args, "INDEX or ID")?;
-        if selector == "--id" {
-            let id = positional(args, "ID")?;
-            let id = id.to_str().ok_or_else(|| invalid("Expected a page ID"))?;
-            return Ok(json!({"id": id}));
-        }
-        let selector = selector
-            .to_str()
-            .ok_or_else(|| invalid("Expected a page selector"))?;
-        if selector.starts_with('-') {
-            return Err(invalid("Expected a page ID or positive index"));
-        }
-        if selector.bytes().all(|byte| byte.is_ascii_digit()) {
-            let index = selector
-                .parse::<u32>()
-                .ok()
-                .filter(|index| *index > 0)
-                .ok_or_else(|| invalid("Page index must be a positive integer"))?;
-            return Ok(json!({"index": index}));
-        }
-        Ok(json!({"id": selector}))
     }
 
     enum Command {
@@ -144,28 +118,12 @@ mod cli {
             .ok_or_else(|| invalid("Expected a command name"))?;
         if matches!(
             command,
-            "help"
-                | "--help"
-                | "-h"
-                | "--version"
-                | "tools"
-                | "capabilities"
-                | "open"
-                | "pages"
-                | "page"
+            "help" | "--help" | "-h" | "--version" | "tools" | "capabilities" | "open"
         ) {
             let parsed = match command {
                 "help" | "--help" | "-h" => Command::Help,
                 "--version" => Command::Version,
                 "tools" | "capabilities" => Command::Workbench(Request::Tools),
-                "pages" => Command::Workbench(Request::Call {
-                    name: "canvas_pages".into(),
-                    arguments: json!({}),
-                }),
-                "page" => Command::Workbench(Request::Call {
-                    name: "canvas_switch_page".into(),
-                    arguments: select_page(&mut args)?,
-                }),
                 "open" => Command::Workbench(Request::Open {
                     path: absolute(positional(&mut args, "PATH")?)?,
                 }),
@@ -416,35 +374,6 @@ mod cli {
     #[cfg(test)]
     mod tests {
         use super::*;
-
-        #[test]
-        fn page_commands_use_existing_canvas_tools() {
-            let parse_page = |args: &str| parse(args.split_whitespace().map(OsString::from));
-            for (args, expected_name, expected_arguments) in [
-                ("pages", "canvas_pages", json!({})),
-                ("page 05", "canvas_switch_page", json!({"index": 5})),
-                ("page review", "canvas_switch_page", json!({"id": "review"})),
-                ("page --id 05", "canvas_switch_page", json!({"id": "05"})),
-            ] {
-                let Command::Workbench(Request::Call { name, arguments }) =
-                    parse_page(args).unwrap_or_else(|error| panic!("{error}"))
-                else {
-                    panic!("Expected canvas tool call")
-                };
-                assert_eq!(name, expected_name);
-                assert_eq!(arguments, expected_arguments);
-            }
-            for args in [
-                "pages 2",
-                "page",
-                "page 0",
-                "page -1",
-                "page 2 extra",
-                "page --id",
-            ] {
-                assert!(parse_page(args).is_err(), "{args}");
-            }
-        }
 
         #[test]
         fn png_validates_input_and_scale() {

@@ -1,4 +1,4 @@
-import { assertDocument, freezeData, isBranchColors, isId, isRecord, objectById, readDocument, validFlowLabelSize } from "../core/document.ts";
+import { assertDocument, freezeData, isBranchColors, isRecord, objectById, readDocument, validFlowLabelSize } from "../core/document.ts";
 import type { BoardDocument, BoardObject, Id, MindMap } from "../core/document.ts";
 import {MAX_CARD_TEXT,validCardStyle} from "../core/card.ts";
 import type {ShapeObject} from "../core/document.ts";
@@ -6,12 +6,9 @@ import { assertAsset, AssetVault, MAX_IMAGE_BYTES, MAX_TOTAL_ASSET_BYTES } from 
 import type { AssetPayload } from "../features/image-assets.ts";
 
 export type ProjectNames=Readonly<{title?:string;fileName?:string}>;
-export type ProjectPage=Readonly<{id:string;title:string;document:BoardDocument;assets:readonly AssetPayload[]}>;
-export type ProjectPages=Readonly<{pages?:readonly ProjectPage[];activePageId?:string}>;
-export type ProjectPackage=Readonly<{ document:BoardDocument; assets:readonly AssetPayload[] }>&ProjectNames&ProjectPages;
+export type ProjectPackage=Readonly<{ document:BoardDocument; assets:readonly AssetPayload[] }>&ProjectNames;
 export const PROJECT_NAME="mg-canvas.project";
 export const MAX_PROJECT_CHARS=72*1024*1024;
-export const MAX_PROJECT_PAGES=100;
 
 export function readProjectNames(source:unknown):ProjectNames {
   if(!isRecord(source))return {};
@@ -114,10 +111,10 @@ function decodeBytes(src:unknown):Uint8Array {
   for(let i=0;i<binary.length;i++)result[i]=binary.charCodeAt(i);
   return result;
 }
-function packProjectPage(doc:BoardDocument,vault:AssetVault) {
+export function encodeProject(doc:BoardDocument,vault:AssetVault,names?:ProjectNames):string {
   assertDocument(doc);
   const captured=vault.capture(doc), assets=Object.create(null) as Record<Id,string>;
-  for(const [id,bytes] of captured){assertAsset(doc.assets[id],bytes);assets[id]=encodeBytes(bytes);}
+  for(const [id,bytes] of captured)assets[id]=encodeBytes(bytes);
   // Legacy readers validate object keys, and ignore optional package metadata.
   const uneditedConnectors:Id[]=[],shadowlessImages:Id[]=[],portCurves:Id[]=[],autoFrom:Id[]=[],autoTo:Id[]=[];
   const flowLabelSizes:Record<Id,number>=Object.create(null);
@@ -140,95 +137,38 @@ function packProjectPage(doc:BoardDocument,vault:AssetVault) {
     }
     return item;
   });
-  return {document,assets,...(Object.keys(flowLabelSizes).length?{flowLabelSizes}:{}),
+  const result=JSON.stringify({format:PROJECT_NAME,version:1,document,assets,...readProjectNames(names),...(Object.keys(flowLabelSizes).length?{flowLabelSizes}:{}),
     ...(uneditedConnectors.length?{uneditedConnectors}:{}),...(shadowlessImages.length?{shadowlessImages}:{}),...(portCurves.length?{portCurves}:{}),
-    ...(autoFrom.length?{autoFrom}:{}),...(autoTo.length?{autoTo}:{})};
-}
-function stringifyProject(data:unknown):string {
-  const result=JSON.stringify(data);
+    ...(autoFrom.length?{autoFrom}:{}),...(autoTo.length?{autoTo}:{})});
   if(result.length>MAX_PROJECT_CHARS)throw new Error("项目过大。");
   return result;
 }
-export function encodeProject(doc:BoardDocument,vault:AssetVault,names?:ProjectNames):string {
-  const {document,assets,...fields}=packProjectPage(doc,vault);
-  return stringifyProject({format:PROJECT_NAME,version:1,document,assets,...readProjectNames(names),...fields});
-}
-
-function checkPages(pages:unknown,activePageId:unknown):asserts pages is (Record<string,unknown>&{id:string;title:string})[]{
-  if(!Array.isArray(pages)||pages.length===0||pages.length>MAX_PROJECT_PAGES||!isId(activePageId))throw new Error("工程的页面清单无效。");
-  const seen=new Set<string>();
-  for(const page of pages){
-    if(!isRecord(page)||!isId(page.id)||seen.has(page.id))throw new Error("工程包含无效或重复的页面 ID。");
-    if(typeof page.title!=="string"||!page.title.trim()||page.title.length>256)throw new Error("工程的页面名称无效。");
-    seen.add(page.id);
+export function decodeProject(json:string):ProjectPackage {
+  if(json.length>MAX_PROJECT_CHARS)throw new Error("项目过大。");
+  const data=JSON.parse(json) as unknown;
+  if(data&&typeof data==="object"&&"schemaVersion" in data){
+    // M1/M2A demo snapshots had no image data. Do not accept broken external references.
+    const doc=readProjectDocument(data);
+    if(Object.keys(doc.assets).length)throw new Error("旧格式没有可恢复的图片数据。");
+    return {document:doc,assets:[]};
   }
-  if(!seen.has(activePageId))throw new Error("工程中的活动页不存在。");
-}
-function encodePages(pages:readonly ProjectPage[],activePageId:string,names?:ProjectNames,current?:{doc:BoardDocument;vault:AssetVault}):string {
-  checkPages(pages,activePageId);
-  const header=JSON.stringify({format:PROJECT_NAME,version:2,activePageId,...readProjectNames(names)});
-  const prefix=header.slice(0,-1)+',"pages":[';
-  let length=prefix.length+2;
-  const rows:string[]=[];
-  for(const page of pages){
-    const content=current&&page.id===activePageId?packProjectPage(current.doc,current.vault):packStoredPage(page);
-    const row=JSON.stringify({id:page.id,title:page.title,...content});
-    length+=row.length+(rows.length?1:0);
-    if(length>MAX_PROJECT_CHARS)throw new Error("项目过大。");
-    rows.push(row);
-  }
-  return prefix+rows.join(",")+"]}";
-}
-function packStoredPage(page:ProjectPage) {
-  const packed=packProjectPage(page.document,new AssetVault(page.assets));
-  if(Object.keys(packed.assets).length!==page.assets.length)throw new Error("项目图片清单不一致。");
-  return packed;
-}
-export function encodePagedProject(pages:readonly ProjectPage[],activePageId:string,names?:ProjectNames):string {
-  return encodePages(pages,activePageId,names);
-}
-export function encodeProjectWithPages(doc:BoardDocument,vault:AssetVault,names?:ProjectNames,pages?:readonly ProjectPage[],activePageId?:string):string {
-  if(pages===undefined&&activePageId===undefined)return encodeProject(doc,vault,names);
-  if(pages===undefined||activePageId===undefined)throw new Error("工程的页面清单无效。");
-  return encodePages(pages,activePageId,names,{doc,vault});
-}
-function unpackProjectPage(data:Record<string,unknown>):Pick<ProjectPage,"document"|"assets"> {
-  if(!isRecord(data.assets))throw new Error("不支持此项目格式。");
-  const document=readProjectDocument(data.document,data.uneditedConnectors,data.shadowlessImages,data.portCurves,
-    data.autoFrom,data.autoTo,data.flowLabelSizes);
-  const payload=data.assets;
+  if(!data||typeof data!=="object"||!("format" in data)||data.format!==PROJECT_NAME||
+      !("version" in data)||data.version!==1||!("document" in data)||!("assets" in data)||
+      !data.assets||typeof data.assets!=="object"||Array.isArray(data.assets))throw new Error("不支持此项目格式。");
+  const doc=readProjectDocument(data.document,"uneditedConnectors" in data?data.uneditedConnectors:undefined,
+    "shadowlessImages" in data?data.shadowlessImages:undefined,"portCurves" in data?data.portCurves:undefined,
+    "autoFrom" in data?data.autoFrom:undefined,"autoTo" in data?data.autoTo:undefined,"flowLabelSizes" in data?data.flowLabelSizes:undefined), payload=data.assets as Record<Id,unknown>;
   const keys=Object.keys(payload);
-  if(keys.length!==Object.keys(document.assets).length)throw new Error("项目图片清单不一致。");
+  if(keys.length!==Object.keys(doc.assets).length)throw new Error("项目图片清单不一致。");
   let total=0;
   const assets:AssetPayload[]=[];
   for(const id of keys){
-    if(!Object.hasOwn(document.assets,id))throw new Error("项目包含未知图片数据。");
-    const bytes=decodeBytes(payload[id]), meta=document.assets[id];
+    if(!Object.hasOwn(doc.assets,id))throw new Error("项目包含未知图片数据。");
+    const bytes=decodeBytes(payload[id]), meta=doc.assets[id];
     total+=bytes.length;
     if(total>MAX_TOTAL_ASSET_BYTES)throw new Error("项目图片总容量超过 48 MiB。");
     assertAsset(meta,bytes);
     assets.push({ meta,bytes });
   }
-  return {document,assets};
-}
-export function decodeProject(json:string):ProjectPackage {
-  if(json.length>MAX_PROJECT_CHARS)throw new Error("项目过大。");
-  const data=JSON.parse(json) as unknown;
-  if(!isRecord(data))throw new Error("不支持此项目格式。");
-  if("schemaVersion" in data){
-    // M1/M2A demo snapshots had no image data. Do not accept broken external references.
-    const document=readProjectDocument(data);
-    if(Object.keys(document.assets).length)throw new Error("旧格式没有可恢复的图片数据。");
-    return {document,assets:[]};
-  }
-  if(data.format!==PROJECT_NAME)throw new Error("不支持此项目格式。");
-  const names=readProjectNames(data);
-  if(data.version===1)return {...unpackProjectPage(data),...names};
-  if(data.version!==2)throw new Error("不支持此项目格式。");
-  const {pages:rows,activePageId}=data;
-  if(!isId(activePageId))throw new Error("工程的活动页 ID 无效。");
-  checkPages(rows,activePageId);
-  const pages=rows.map(row=>({id:row.id,title:row.title,...unpackProjectPage(row)}));
-  const active=pages.find(page=>page.id===activePageId)!;
-  return {document:active.document,assets:active.assets,pages,activePageId,...names};
+  return {document:doc,assets,...readProjectNames(data)};
 }

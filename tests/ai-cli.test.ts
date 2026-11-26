@@ -8,7 +8,7 @@ import test from "node:test";
 import { AssetVault } from "../features/image-assets.ts";
 import { commitBatch, executeBatch } from "../features/board-commands.ts";
 import { arrangeCommands, arrangeSelection } from "../features/arrange.ts";
-import { decodeProject, encodePagedProject, encodeProject } from "../platform/project.ts";
+import { decodeProject, encodeProject } from "../platform/project.ts";
 import { EditorSession } from "../session/editor.ts";
 import { createLiveCommands } from "../platform/live-commands.ts";
 import { layoutSelectedFlow } from "../features/flow-layout.ts";
@@ -48,6 +48,10 @@ test("disk CLI rejects partial, fractional and stale batches; saved edits retain
   assert.equal(run([...inspect,"--map","mind-booking"]).data.topics[0].text,"edited tree");
   assert.deepEqual(run([...inspect,"--kind","connector"]).data,before.data.order.map((id:string)=>before.data.objects[id]).filter((v:{kind:string})=>v.kind==="connector"));
   const changed=readFileSync(file,"utf8");
+  const saved=JSON.parse(changed);
+  assert.equal(saved.version,1);
+  assert.equal(saved.document.id,before.data.id);
+  assert.ok(!("pages" in saved)&&!("activePageId" in saved));
   assert.deepEqual(decodeProject(changed).assets,decodeProject(initial).assets);
   assert.equal(run(apply,3,batch(before.revision,[update("stale")],"late")).code,"STALE");
   assert.equal(readFileSync(file,"utf8"),changed);
@@ -64,25 +68,19 @@ test("legacy raw snapshots, path, cubic and group projects reopen through CLI ex
     run(["export","--file",file,"--out",out]);assert.deepEqual(decodeProject(readFileSync(out,"utf8")),decodeProject(fixture(name)));
   }
 });
-test("disk CLI lists pages and preserves inactive data when editing or exporting the active page",t=>{
-  const dir=temp(t),file=join(dir,"pages.mgcanvas"),out=join(dir,"copy.mgcanvas");
-  const cover=decodeProject(fixture("MG-Canvas-Edit-Lifecycle")),review=decodeProject(initial);
-  const pages=[{...cover,id:"cover",title:"封面"},{...review,id:"review",title:"校阅"}];
-  writeFileSync(file,encodePagedProject(pages,"review"));
-  const listed=run(["pages","--file",file]);
-  assert.deepEqual(listed.pages,[{id:"cover",index:1,title:"封面"},{id:"review",index:2,title:"校阅"}]);
-  assert.equal(listed.activePageId,"review");
-  assert.equal(run(["page","1","--file",file],2).code,"USAGE");
-  assert.equal(run(["page","0","--session",file],2).code,"INVALID");
-  assert.equal(run(["page","1","--id","review","--session",file],2).code,"USAGE");
-  run(["apply","--file",file,"--batch","-"],0,batch(listed.revision,[update("reviewed")]));
-  run(["export","--file",file,"--out",out]);
-  const saved=decodeProject(readFileSync(out,"utf8"));
-  assert.equal(saved.activePageId,"review");
-  assert.deepEqual(saved.pages?.[0],{id:"cover",title:"封面",document:cover.document,assets:cover.assets});
-  assert.equal(saved.document.objects["flow-submit"].label,"reviewed");
-  assert.deepEqual(saved.assets,review.assets);
-  assert.deepEqual(saved,decodeProject(readFileSync(file,"utf8")));
+test("disk CLI rejects the withdrawn project format and page navigation commands",t=>{
+  const file=join(temp(t),"withdrawn.mgcanvas");
+  const original=JSON.parse(initial);
+  const withdrawn=JSON.stringify({format:original.format,version:2,activePageId:"review",
+    pages:[{...original,id:"review",title:"校阅"}]});
+  writeFileSync(file,withdrawn);
+  assert.equal(run(["inspect","--file",file],2).code,"INVALID");
+  assert.equal(readFileSync(file,"utf8"),withdrawn);
+  const help=run(["help"]);
+  for(const name of ["pages","page"]){
+    assert.ok(!Object.hasOwn(help.commands,name));
+    assert.equal(run([name,"--file",file],2).code,"USAGE");
+  }
 });
 test("simultaneous conditional saves from independent CLI processes produce one winner",async t=>{
   const file=join(temp(t),"race.mgcanvas");writeFileSync(file,initial);

@@ -75,6 +75,9 @@ def verify(cli, gui, directory, check_png):
         shutil.copyfile(fixtures / "Meeting-Room-Mobile-QA.mgcanvas", meeting)
         cargo = tomllib.loads((ROOT / "src-tauri" / "Cargo.toml").read_text(encoding="utf-8"))
         assert command("--version")["version"] == cargo["package"]["version"]
+        for disabled in [("pages",), ("page", "1")]:
+            removed = command(*disabled, status=2)
+            assert removed["code"] == "INVALID" and "Unknown command" in removed["message"], removed
         assert command("tools", status=4)["code"] == "NO_WINDOW"
         assert command("call", "canvas_read", "--stdin", status=2, payload=[])["code"] == "INVALID"
 
@@ -96,7 +99,6 @@ def verify(cli, gui, directory, check_png):
         tools = command("tools")["tools"]
         assert {tool["name"] for tool in tools} == {
             "canvas_read", "canvas_edit", "canvas_history", "canvas_view", "canvas_draw_flow",
-            "canvas_pages", "canvas_switch_page",
         }
         assert launch(meeting).wait(timeout=45) == 0
         assert command("read")["board"]["id"] == "meeting-room-mobile-qa"
@@ -161,58 +163,12 @@ def verify(cli, gui, directory, check_png):
                 process.wait(timeout=10)
         assert command("tools", status=4)["code"] == "NO_WINDOW"
 
-        # Use a fresh workbench for a disposable two-page project.
-        paged = directory / "分页工程.mgcanvas"
-        cover_data = json.loads(first.read_bytes())
-        review_data = json.loads(meeting.read_bytes())
-        paged.write_text(json.dumps({"format": "mg-canvas.project", "version": 2, "activePageId": "cover", "pages": [
-            cover_data | {"id": "cover", "title": "封面"},
-            review_data | {"id": "review", "title": "校阅"},
-        ]}), encoding="utf-8")
-        env["MGCANVAS_INSTANCE"] += "-pages"
-        gui_env.update(MGCANVAS_INSTANCE=env["MGCANVAS_INSTANCE"], WEBVIEW2_USER_DATA_FOLDER=str(directory / "webview-pages"))
-        page_window = launch(paged)
-        deadline = time.monotonic() + 45
-        while time.monotonic() < deadline:
-            pages = command("pages", allow_other_status=True)
-            if pages.get("activePageId") == "cover":
-                break
-            time.sleep(0.15)
-        else:
-            raise AssertionError(f"Workbench did not load the paged project: {pages}")
-        assert pages["activePageId"] == "cover"
-        assert [(p["index"], p["id"]) for p in pages["pages"]] == [(1, "cover"), (2, "review")]
-        assert command("page", "0", status=2)["code"] == "INVALID"
-        assert command("page", "3", status=2)["code"] == "NOT_FOUND"
-        assert command("page", "cover")["revision"] == pages["revision"]
-        selected = command("page", "02")
-        assert selected["changed"] and selected["activePageId"] == "review"
-        assert selected["revision"] != pages["revision"]
-        assert command("read")["board"]["id"] == "meeting-room-mobile-qa"
-        paged_export = directory / "分页导出.mgcanvas"
-        project_data = json.loads(check_output(command("export", "--out", paged_export), paged_export))
-        assert project_data["activePageId"] == "review"
-        assert [p["id"] for p in project_data["pages"]] == ["cover", "review"]
-        if check_png:
-            selected_png = directory / "校阅.png"
-            metadata = command("png", "--active", "--out", selected_png, "--id", "flow-submit", "--scale", "2")
-            assert metadata["activePageId"] == "review" and metadata["objectCount"] == 1
-            assert check_output(metadata, selected_png) == png_bytes
-
-        page_window.terminate()
-        page_window.wait(timeout=10)
-        assert command("tools", status=4)["code"] == "NO_WINDOW"
-
         if check_png:
             disk_png = directory / "磁盘项目.png"
             from_file = command("png", "--file", exported, "--out", disk_png, "--id", "flow-submit", "--scale", "2")
             assert check_output(from_file, disk_png) == png_bytes
             assert command("png", "--file", exported, "--out", disk_png, status=3)["code"] == "EXISTS"
             assert disk_png.read_bytes() == png_bytes
-            paged_png = directory / "分页磁盘.png"
-            metadata = command("png", "--file", paged_export, "--out", paged_png, "--id", "flow-submit", "--scale", "2")
-            assert metadata["activePageId"] == "review" and metadata["objectCount"] == 1
-            assert check_output(metadata, paged_png) == png_bytes
 
         print("Verified isolated Windows startup, forwarding, CLI and MCP tools, edits, history and export"
               + (", plus active and offline PNG." if check_png else "."))

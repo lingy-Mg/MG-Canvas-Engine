@@ -191,7 +191,7 @@ def verify_bridge(browser, bundle, folder):
                 page.goto(address)
                 page.evaluate("mountEditor()")
                 page.wait_for_function("!document.body.inert && !!window.mgCanvasTools")
-                assert len(call("tools/list", {})["tools"]) == 7
+                assert len(call("tools/list", {})["tools"]) == 5
                 initial = call("status", {})
                 edit = {"baseRevision": initial["revision"], "operationId": "mounted-bridge",
                         "operations": [{"op": "update", "id": "flow-submit", "fields": {"label": "重挂载的桥接工程"}}]}

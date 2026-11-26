@@ -1,7 +1,6 @@
 import {initialMeter} from "../frame-meter.ts";
 import type {CSSProperties} from "react";
 import type {TopicTreeView} from "../topic-tree.ts";
-import type {PageList} from "../workspace-project.ts";
 
 export type ControlState = {
   caption?:string; selected?:boolean; hidden?:boolean; disabled?:boolean; inert?:boolean;
@@ -31,7 +30,6 @@ export class WorkspaceUI {
   readonly searchVersion=new ViewState(0);
   readonly topics=new ViewState<TopicTreeView|undefined>(undefined);
   readonly menu=new ViewState<readonly MenuEntry[]>([]);
-  readonly pages=new ViewState<(PageList&{choose:(id:string)=>void})|undefined>(undefined);
   private controls=new Map<string,ViewState<Readonly<ControlState>>>();
   private actions=new Map<string,Map<string,(event:Event)=>void>>();
   control(id:string){
@@ -48,5 +46,5 @@ export class WorkspaceUI {
     events.set(event,action as (e:Event)=>void);
   }
   dispatch(id:string,event:string,native:Event){this.actions.get(id)?.get(event)?.(native);}
-  reset(){this.actions.clear();this.pages.set(undefined);}
+  reset(){this.actions.clear();}
 }

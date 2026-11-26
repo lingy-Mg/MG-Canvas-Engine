@@ -38,44 +38,6 @@ const edge=(id:string,from:string,to:string)=>({op:"edge",id,from,to});
 const update=(id:string,fields:Record<string,unknown>)=>({op:"update",id,fields});
 const batch=(baseRevision:string,operationId:string,operations:unknown[])=>({baseRevision,operationId,operations});
 
-test("page tools select by index or stable ID, protect drafts and issue a fresh edit revision",async()=>{
-  const editor=new EditorSession(blank,{offset:{x:0,y:0},zoom:1}),vault=new AssetVault(),scene=new SceneProjection(blank);
-  const pages=[{id:"cover",title:"封面",index:1},{id:"review",title:"校阅",index:2}];
-  const reasons:BlockReason[]=["TEXT_EDITOR"];
-  let activePageId="cover",epoch=1;
-  const createLive=()=>createLiveCommands({editor,vault,epoch:`page-${epoch}`,busy:()=>reasons});
-  let live=createLive();
-  const tools=createCanvasTools({editor,vault:()=>vault,live:()=>live,scene,size:()=>({width:800,height:600}),
-    listPages:()=>({pages,activePageId}),switchPage:selector=>{
-      assert.ok("id" in selector);
-      activePageId=selector.id;
-      editor.open({...blank,id:activePageId+"-board"},true);
-      epoch++;
-      live=createLive();
-    }});
-  const call=async(name:string,args?:object)=>(await tools.callTool(name,args)).structuredContent;
-  const initial=await call("canvas_pages");
-  assert.deepEqual(initial.pages,pages);
-  assert.equal(initial.activePageId,"cover");
-  for(const args of [{},{index:0},{index:1.5},{index:1,id:"cover"},{id:"cover",extra:true}])
-    assert.equal((await call("canvas_switch_page",args)).code,"INVALID");
-  assert.equal((await call("canvas_switch_page",{index:3})).code,"NOT_FOUND");
-  assert.equal((await call("canvas_switch_page",{id:"review"})).code,"BUSY");
-  const same=await call("canvas_switch_page",{index:1});
-  assert.equal(same.changed,false);
-  assert.equal(same.revision,initial.revision);
-  reasons.length=0;
-  const switched=await call("canvas_switch_page",{index:2});
-  assert.equal(switched.activePageId,"review");
-  assert.equal(switched.changed,true);
-  assert.equal(switched.canUndo,false);
-  assert.notEqual(switched.revision,initial.revision);
-  assert.equal((await call("canvas_read")).activePageId,"review");
-  assert.equal((await call("canvas_edit",batch(initial.revision as string,"old-edit",[node("wrong-page")]))).code,"STALE");
-  assert.equal((await call("canvas_edit",batch(switched.revision as string,"edit",[node("right-page")]))).ok,true);
-  assert.equal((await call("canvas_switch_page",{id:"cover"})).activePageId,"cover");
-});
-
 test("camera fit translates clear of the dock at the original zoom and shrinks only between overlapping controls",()=>{
   const groups=[{id:"column",items:[],picks:[],bounds:{min:{x:0,y:0},max:{x:100,y:480}}}];
   const canvas={width:650,height:640},original=fitCanvas(groups,canvas);
@@ -126,7 +88,10 @@ test("session snapshots and disk saves carry the open project's name after an ed
 
 test("page catalog, bounded read, visible scope and query text measurements share the native projection",async()=>{
   const b=board(),catalog=b.tools.listTools();
-  assert.equal(catalog.length,7);catalog[0].description="changed";assert.notEqual(b.tools.listTools()[0].description,"changed");
+  assert.deepEqual(catalog.map(tool=>tool.name),["canvas_read","canvas_edit","canvas_draw_flow","canvas_history","canvas_view"]);
+  catalog[0].description="changed";assert.notEqual(b.tools.listTools()[0].description,"changed");
+  await b.call("canvas_pages",{},"NOT_FOUND");
+  await b.call("canvas_switch_page",{index:1},"NOT_FOUND");
   const ops=Array.from({length:110},(_,i)=>({...node("item"+i,i*180),label:i<12?"撤销 "+i:"别的对象"}));
   await b.call("canvas_edit",batch(b.revision(),"setup",ops));
   const first=await b.call("canvas_read",{limit:2});

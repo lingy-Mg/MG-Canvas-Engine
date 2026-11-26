@@ -55,8 +55,7 @@ export async function renderPng(canvas:HTMLCanvasElement,encodedProject:string,o
     const png=await new Promise<Blob|null>(resolve=>canvas.toBlob(resolve,"image/png"));
     if(!png)throw new Error("Canvas PNG encoding failed");
     return {png,metadata:{width,height,scale,offset,bounds:bounds??null,background:canvasThemes.light.bg,
-      scope:id===undefined?{kind:"board"}:{kind:"object",id},activePageId:project.activePageId??project.document.id,
-      objectCount:scene.length,imageCount:bitmaps.size}};
+      scope:id===undefined?{kind:"board"}:{kind:"object",id},objectCount:scene.length,imageCount:bitmaps.size}};
   }finally{for(const bitmap of bitmaps.values())releaseBitmap(bitmap);}
 }
 export function renderPngFailure(error:unknown) {
