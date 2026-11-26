@@ -54,6 +54,29 @@ def verify_groups(page, call):
     assert after["board"] == before["board"] and after["objects"] == before["objects"]
 
 
+def verify_pages(page, call):
+    first = json.loads(DIAGRAM.read_bytes())
+    empty = {"id": "review", "title": "校阅", "assets": {}, "document": first["document"] | {
+        "id": "review-board", "order": [], "objects": {}, "assets": {},
+    }}
+    project = {"format": "mg-canvas.project", "version": 2, "activePageId": "main",
+               "pages": [first | {"id": "main", "title": "主画板"}, empty]}
+    page.locator("#project-picker").set_input_files({
+        "name": "pages.mgcanvas", "mimeType": "application/json", "buffer": json.dumps(project).encode("utf-8"),
+    })
+    page.wait_for_function("document.querySelector('#layers [data-id=session-drag]') !== null")
+    before = call("canvas_pages", {})
+    assert before["activePageId"] == "main"
+    assert before["pages"][1] == {"id": "review", "index": 2, "title": "校阅"}
+    switched = call("canvas_switch_page", {"index": 2})
+    assert switched["activePageId"] == "review" and switched["revision"] != before["revision"]
+    assert call("canvas_read", {})["total"] == 0
+    page.wait_for_function("document.querySelector('#layers [data-id=session-drag]') === null")
+    restored = call("canvas_switch_page", {"id": "main"})
+    assert restored["revision"] != before["revision"] and restored["activePageId"] == "main"
+    page.wait_for_function("document.querySelector('#layers [data-id=session-drag]') !== null")
+
+
 def replay_append(page, call, directory):
     records = json.loads((directory / "calls.json").read_text(encoding="utf-8"))
     page.set_viewport_size({"width": 1280, "height": 840})
@@ -237,15 +260,24 @@ def verify(chromium, url, native, replay_dir, group_board, evidence_dir):
             sizes = {v["id"]: v["minFontPx"] for v in result["screenText"]}
             assert set(sizes) == set(SAMPLE)
             page.wait_for_function("expected => qaText.some(t => Math.abs(t.size - expected) < .012)", arg=sizes[SAMPLE[0]])
-            return {"canvasCss": [view["width"], view["height"]], "zoom": view["zoom"], "fontCssPx": sizes}
+            return {"canvasCss": [view["width"], view["height"]], "zoom": view["zoom"], "fontCssPx": sizes}, view
 
-        horizontal = fit()
+        horizontal, _ = fit()
         assert round(100 * horizontal["zoom"]) == 45, horizontal
         call("canvas_history", {"action": "undo", "operationId": "restore-portrait", "baseRevision": edit["revision"]})
-        portrait = fit()
-        # The unconstrained 119% fit puts content under the HUD. The usable portrait layout still fits at 114% or higher.
-        assert 1.14 <= portrait["zoom"] <= 1.19, portrait
+        portrait, view = fit()
+        assert portrait["zoom"] >= 1.14, portrait
         assert portrait["fontCssPx"][SAMPLE[0]] > horizontal["fontCssPx"][SAMPLE[0]] * 2
+        # Check the actual viewport and HUD rectangles instead of assuming the height of browser controls.
+        assert view["occlusions"]
+        for item in call("canvas_read", {"limit": 100})["objects"]:
+            bounds = item["bounds"]
+            left, top = (view["offset"][axis] + bounds["min"][axis] * view["zoom"] for axis in ("x", "y"))
+            right, bottom = (view["offset"][axis] + bounds["max"][axis] * view["zoom"] for axis in ("x", "y"))
+            assert 0 <= left <= right <= view["usableWidth"] and 0 <= top <= bottom <= view["height"], (item["id"], view)
+            for control in view["occlusions"]:
+                assert (right <= control["left"] or left >= control["right"] or
+                        bottom <= control["top"] or top >= control["bottom"]), (item["id"], control)
         # A caller can measure all matches in one search, including labels on different native object types.
         call("canvas_view", {"action": "fit", "ids": ["undo", "change-note"]})
         search = call("canvas_read", {"query": "撤销", "limit": 8})
@@ -286,9 +318,11 @@ def verify(chromium, url, native, replay_dir, group_board, evidence_dir):
         verify_resize_fit(page)
         replay = replay_append(page, call, replay_dir) if replay_dir else None
         toolbar = verify_toolbar_fit(page, call, group_board, evidence_dir if native else None) if group_board else None
+        verify_pages(page, call)
         return {"chrome": browser.version, "transport": "WebMCP" if native else "page",
                 "horizontal": horizontal, "portrait": portrait, "searchCalls": 1, "searchFontCssPx": found,
-                "restoredObjects": restored["board"]["objectCount"], "originalAndNewGroups": 4, "replay": replay, "toolbar": toolbar}
+                "restoredObjects": restored["board"]["objectCount"], "originalAndNewGroups": 4, "pageSwitches": 2,
+                "replay": replay, "toolbar": toolbar}
 
 
 if __name__ == "__main__":
