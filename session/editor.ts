@@ -30,6 +30,9 @@ import type { ChangeSet, History, Transaction } from "../core/history.ts";
 
 export type Tool = "select" | "hand";
 export type DragSetup={plan:MovePlan;alignment?:DragAlignment;copies?:ObjectCopies};
+export type PageSessionState=Readonly<{
+  history:History; savedRevision:number; camera?:Camera; locked:readonly Id[]; hidden:readonly Id[];
+}>;
 type PrepareDrag=(ids:readonly Id[],camera:Camera,copy:boolean)=>DragSetup|undefined;
 type MarqueeHit=(world:Rect,topics:Map<Id,Set<Id>>)=>readonly Id[];
 type MarqueeSelection={ids:readonly Id[];topics:Map<Id,Set<Id>>;count:number};
@@ -244,11 +247,22 @@ export class EditorSession {
     if (zoom) this.zoomAt(screen, Math.exp(Math.max(-1, Math.min(1, -delta.y * 0.003))));
     else this.pan({ x:-delta.x, y:-delta.y });
   }
-  open(doc: BoardDocument, saved: boolean): void {
+  open(doc: BoardDocument, saved: boolean, camera?:Camera): void {
+    this.loadPage({history:createHistory(doc),savedRevision:saved?0:-1,camera,locked:[],hidden:[]});
+  }
+  capturePage(keepCamera=true):PageSessionState{
+    return {history:this.state,savedRevision:this.savedRevision,camera:keepCamera?this.camera:undefined,
+      locked:[...this.locked],hidden:this.visibility.capture()};
+  }
+  restorePage(state:PageSessionState):void{
+    this.loadPage(state);
+  }
+  private loadPage({history,savedRevision,camera,locked,hidden}:PageSessionState):void{
     this.resetPointers();
-    const state=createHistory(doc);
-    this.state=state;this.groupScope=undefined;this.visibility.clear();this.locked.clear();this.locksRevision++;this.historyAccess=undefined;
-    this.savedRevision = saved ? 0 : -1;
+    this.state=history;this.groupScope=undefined;this.visibility.restore(hidden);this.locked=new Set(locked);
+    this.locksRevision++;this.historyAccess=undefined;
+    if(camera)this.camera=camera;
+    this.savedRevision=savedRevision;
     this.sessionId = Symbol("board session");
     this.keep([]);
     this.emit();

@@ -47,4 +47,9 @@ export class LayerVisibility {
     if(!this.direct.size)return false;
     this.direct.clear();this.document=undefined;this.revision++;return true;
   }
+  capture():readonly Id[]{return [...this.direct];}
+  restore(ids:readonly Id[]):void{
+    if(!this.direct.size&&!ids.length)return;
+    this.direct=new Set(ids);this.document=undefined;this.revision++;
+  }
 }

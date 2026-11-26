@@ -1,4 +1,23 @@
-import {Control} from "./Controls.tsx";
+import {useLayoutEffect,useRef} from "react";
+import {Control,useView,useWorkspace} from "./Controls.tsx";
+
+function WorkspacePages(){
+  const model=useView(useWorkspace().pages),active=useRef<HTMLButtonElement>(null);
+  useLayoutEffect(()=>{
+    active.current?.scrollIntoView({block:"nearest",inline:"nearest"});
+  },[model]);
+  if(!model||model.pages.length<2)return null;
+  return <nav className="project-pages" aria-label="工程页面">
+    <span className="project-pages-label">页面</span>
+    <div className="project-page-buttons">
+      {model.pages.map(({id,title})=>{
+        const current=id===model.activePageId;
+        return <button key={id} ref={current?active:null} type="button" data-page-id={id} aria-current={current?"page":undefined}
+          title={title} dir="auto" onClick={()=>model.choose(id)}>{title}</button>;
+      })}
+    </div>
+  </nav>;
+}
 
 export function WorkspaceHeader({version}:{version:string}){
   return (
@@ -34,6 +53,7 @@ export function WorkspaceHeader({version}:{version:string}){
         <Control as="button" id="toggle-layers" className="panel-toggle" type="button" aria-label="图层" title="图层" aria-controls="layers-panel" aria-expanded="false"><svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-layers"/></svg><span>图层</span></Control>
       </div>
     </div>
+    <WorkspacePages/>
   </header>
   );
 }

@@ -41,6 +41,16 @@ button:disabled{cursor:default;opacity:.45}
   grid-area:header;position:relative;z-index:6;display:grid;grid-template-columns:minmax(0,1fr) auto auto;
   align-items:center;gap:20px;min-height:64px;padding:9px 20px;border-bottom:1px solid var(--line);background:var(--surface)
 }
+.project-pages{grid-column:1/-1;min-width:0;display:flex;align-items:center;gap:8px;align-self:start}
+.header:has(.project-pages){row-gap:5px}
+.project-pages-label{color:var(--muted);font-size:12px;white-space:nowrap}
+.project-page-buttons{display:flex;min-width:0;gap:4px;overflow-x:auto;padding:2px;scrollbar-width:thin;overscroll-behavior-inline:contain}
+.project-page-buttons button{flex:none;max-width:min(240px,75vw);min-height:32px;padding:4px 10px;border:1px solid transparent;border-radius:7px;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;background:transparent;color:var(--secondary);font-weight:550}
+.project-page-buttons button:hover{background:var(--hover)}
+.project-page-buttons button[aria-current=page]{border-color:var(--line);background:var(--soft);color:var(--accent-ink);font-weight:650}
+.project-page-buttons button:focus-visible{outline-offset:-2px}
+@media(pointer:coarse){.project-page-buttons button{min-height:44px}}
 .doc,.doc-meta,.document-actions,.workspace-actions,.panel-switch,.workspace-theme{display:flex;align-items:center}
 .doc{gap:10px;min-width:0}.doc-info{min-width:0}
 .doc strong{display:block;font-size:16px;font-weight:680;line-height:1.4;color:var(--head);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
