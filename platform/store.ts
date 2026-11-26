@@ -1,6 +1,6 @@
 import { parseDocument } from "../core/document.ts";
-import { decodeProject, encodeProject } from "./project.ts";
-import type { ProjectNames, ProjectPackage } from "./project.ts";
+import { decodeProject, encodeProjectWithPages } from "./project.ts";
+import type { ProjectNames, ProjectPackage, ProjectPages } from "./project.ts";
 import type { AssetVault } from "../features/image-assets.ts";
 import type { BoardDocument } from "../core/document.ts";
 
@@ -30,7 +30,7 @@ export class LocalDocumentStore implements DocumentStore {
   async read(key: string): Promise<string | undefined> { return this.storage.getItem(key) ?? undefined; }
 }
 
-export type SaveSnapshot = Readonly<{ document: BoardDocument; generation: symbol; revision: number; names?:ProjectNames }>;
+export type SaveSnapshot = Readonly<{ document: BoardDocument; generation: symbol; revision: number; names?:ProjectNames }>&ProjectPages;
 export type SaveCommit = Readonly<{ generation: symbol; revision: number }>;
 
 /** One coordinator per host store. Equal destination keys share an ordered write boundary. */
@@ -43,11 +43,11 @@ export class SaveCoordinator {
   }
   saveProject(key:string,snapshot:SaveSnapshot,vault:AssetVault):Promise<SaveCommit> {
     // Encode immediately: queued writes retain their own exact bytes even if undo prunes live assets.
-    return this.queue(key,snapshot,encodeProject(snapshot.document,vault,snapshot.names));
+    return this.queue(key,snapshot,encodeProjectWithPages(snapshot.document,vault,snapshot.names,snapshot.pages,snapshot.activePageId));
   }
   saveProtectedProject(key:string,snapshot:SaveSnapshot,vault:AssetVault,expected:()=>string|undefined,
     advanced:(encoded:string)=>void,store:AtomicDocumentStore):Promise<SaveCommit> {
-    const encoded=encodeProject(snapshot.document,vault,snapshot.names);
+    const encoded=encodeProjectWithPages(snapshot.document,vault,snapshot.names,snapshot.pages,snapshot.activePageId);
     return this.queue(key,snapshot,encoded,async()=>{
       if(!await store.compareAndSet(key,expected(),encoded))throw new SaveConflictError();
       // Advance to our own committed bytes only, before the next same-tab

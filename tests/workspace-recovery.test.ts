@@ -3,9 +3,11 @@ import {setImmediate as turn} from "node:timers/promises";
 import test from "node:test";
 import {AssetVault} from "../features/image-assets.ts";
 import {mixed} from "./fixtures/mixed.ts";
+import {png} from "./fixtures/images.ts";
 import {openLocalBoardCopies} from "../platform/local-board-copies.ts";
+import type {ProjectPage} from "../platform/project.ts";
 import {WorkspaceRecovery} from "../platform/workspace-recovery.ts";
-import {checkedHead} from "../platform/workspace-store.ts";
+import {checkedHead,localWorkspace} from "../platform/workspace-store.ts";
 import type {WorkspaceChanges,WorkspaceData,WorkspaceFrame,WorkspaceHead,WorkspaceStore} from "../platform/workspace-store.ts";
 
 function memoryStorage(){
@@ -187,4 +189,44 @@ test("malformed workspace metadata never authorizes a write over an unreadable s
   let writes=0;
   await assert.rejects(()=>w.prepare(Promise.resolve({read:async()=>{throw Error("corrupt");},write:async()=>{writes++;return true;}})));
   w.activate(false,true);w.flush();assert.equal(writes,0);assert.equal(w.protectExit(),false);
+});
+
+test("paged recovery keeps the active page, inactive images and last-moment edits",async()=>{
+  const storage=memoryStorage();
+  const locks={request:async(_key:string,action:()=>unknown)=>action()} as LockManager;
+  const store=localWorkspace(storage,locks,"/paged");
+  let f=frame(),fail=false;
+  const unreliable={...store,write:async(...args:Parameters<WorkspaceStore["write"]>)=>{
+    if(fail)throw new Error("write interrupted");
+    return store.write(...args);
+  }};
+  const writer=new WorkspaceRecovery("/paged",storage,()=>f,()=>{},()=>false);
+  await writer.prepare(Promise.resolve(unreliable));writer.activate(false,true);writer.flush();await turn();
+  const meta={...mixed.assets["asset-1"],pixelWidth:8,pixelHeight:5};
+  const picture={meta,bytes:Uint8Array.from(atob(png),c=>c.charCodeAt(0))};
+  const pages:ProjectPage[]=[
+    {id:"a",title:"A",document:f.doc,assets:[]},
+    {id:"b",title:"B",document:{...mixed,assets:{[meta.id]:meta}},assets:[picture]},
+  ];
+  f={...f,pages,activePageId:"a",doc:{...f.doc,theme:"edited"}};
+  writer.changed();writer.flush();await turn();
+  const first=await store.read();
+  assert.equal(first?.project.activePageId,"a");
+  assert.equal(first?.project.document.theme,"edited");
+  assert.deepEqual(first?.project.pages?.[1].assets,[picture]);
+  // Simulate the window closing after the synchronous exit journal but before its durable transaction.
+  fail=true;
+  f={...f,activePageId:"b",doc:{...pages[1].document,theme:"recovered"},vault:new AssetVault([picture])};
+  writer.changed();assert(writer.protectExit());await turn();writer.conflict();
+  const reload=new WorkspaceRecovery("/paged",storage,()=>f,()=>{},()=>false);
+  const restored=await reload.prepare(Promise.resolve(store));
+  assert.equal(restored?.project.activePageId,"b");
+  assert.equal(restored?.project.document.theme,"recovered");
+  assert.deepEqual(restored?.project.assets,[picture]);
+  // Closing the paged project and starting a plain board must replace the whole checkpoint.
+  reload.activate(true);
+  f=frame();reload.changed();reload.flush();await turn();
+  assert.equal((await store.read())?.project.pages,undefined);
+  assert.deepEqual((await store.read())?.project.document,f.doc);
+  reload.dispose();writer.dispose();
 });

@@ -6,6 +6,7 @@
 | --- | --- | --- |
 | 项目总体架构 | [打开 HTML](fixtures/MG-Canvas-Project-Architecture.html) | [打开工程](fixtures/MG-Canvas-Project-Architecture.mgcanvas) |
 | 核心渲染引擎 | [打开 HTML](fixtures/MG-Canvas-Rendering-Engine.html) | [打开工程](fixtures/MG-Canvas-Rendering-Engine.mgcanvas) |
+| MG Canvas 架构与流程（七页） | | [打开工程](fixtures/MG-Canvas-架构与流程/MG-Canvas-架构与流程.mgcanvas) |
 
 ## 项目总体架构
 
