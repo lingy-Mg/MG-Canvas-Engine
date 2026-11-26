@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
+from workspace_browser_controls import set_workspace_theme
 
 
 def check(page, preview, shots):
@@ -216,7 +217,7 @@ def check(page, preview, shots):
     assert current()["topics"]["root"]["text"] == "会议室计划"
     page.locator("#undo").click()
     assert current()["topics"]["root"]["text"] == "会议室预约"
-    page.locator('label:has(#theme-dark)').click()
+    set_workspace_theme(page, "dark")
     page.set_viewport_size({"width":390,"height":780})
     page.locator("#fit").click()
     frame()

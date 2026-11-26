@@ -7,6 +7,7 @@ from pathlib import Path
 
 from PIL import Image
 from playwright.sync_api import expect, sync_playwright
+from workspace_browser_controls import set_workspace_theme
 
 
 def check_rich_size(page,rich,frame):
@@ -598,7 +599,7 @@ def check(page, url, shots=None):
     assert len(empty["order"])==2 and all(o["label"]=="" for o in empty["objects"].values())
     assert all(h not in page.evaluate("projectWire") for h in [hint,"写点什么…"])
     for theme in ["dark","light"]:
-        page.locator('label:has(#theme-'+theme+')').click()
+        set_workspace_theme(page, theme)
         frame()
         displayed=page.evaluate("paintedText.join('')")
         assert hint in displayed and "写点什么…" in displayed

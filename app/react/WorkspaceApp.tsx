@@ -7,7 +7,6 @@ import {WorkspaceUI} from "./workspace-ui.ts";
 import {Control,WorkspaceContext,useView,useWorkspace} from "./Controls.tsx";
 import {WorkspaceHeader} from "./WorkspaceHeader.tsx";
 import {LayersPanel} from "./LayersPanel.tsx";
-import {ViewportControls} from "./ViewportControls.tsx";
 import {ToolDock} from "./ToolDock.tsx";
 import {GlyphLibrary} from "./GlyphLibrary.tsx";
 import {ObjectEditingLayer} from "./ObjectEditingLayer.tsx";
@@ -24,16 +23,17 @@ function ContextMenu(){
       </button>)}
   </Control>;
 }
-export function WorkspaceApp({source,version}:{source:WorkspaceSource;version:string}){
+export function WorkspaceApp({source}:{source:WorkspaceSource}){
   const [ui]=useState(()=>new WorkspaceUI());
   const bind=useCallback<BindCanvasViewport>(hosts=>startEditor(hosts,ui,source),[ui,source]);
   return <WorkspaceContext.Provider value={ui}>
     <GlyphLibrary/>
     <div id="workspace">
-      <WorkspaceHeader version={version}/>
+      <WorkspaceHeader/>
       <LayersPanel/>
       <CanvasViewport bind={bind}>
-        <ViewportControls/>
+        <span id="selection-count" role="status" aria-atomic="true" hidden></span>
+        <Control as="output" id="flow-help" className="flow-help" aria-live="polite" hidden/>
         <ToolDock/>
         <ObjectEditingLayer/>
       </CanvasViewport>

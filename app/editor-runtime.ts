@@ -132,10 +132,8 @@ const required = <T extends HTMLElement>(id:string):T => {
   return el as T;
 };
 const {canvas,viewport}=hosts;
-const topControls=root.querySelectorAll<HTMLElement>("#view-zoom, #diagnostics-toggle, #frame-meter, #viewport .frame-rate");
+const headerPopovers=root.querySelectorAll<HTMLElement>(".header-popover");
 const mainDock=required("main-tools"),creationTools=required("creation-tools"),creationToggle=required("toggle-creation");
-const diagnostics=required<HTMLDetailsElement>("diagnostics");
-const diagnosticsToggle=required("diagnostics-toggle");
 const compactTools=window.matchMedia("(max-width: 800px)");
 const compactProperties=window.matchMedia("(max-width: 760px), (max-height: 520px)");
 const bottomControls=root.querySelectorAll<HTMLElement>(".tool-strip");
@@ -204,7 +202,7 @@ const formatBar=new TextFormatBar(viewport,inspector,redo=>{
 });
 formatBar.bindEditor(editor);
 const selectionBadge=required("selection-count");
-const selectionObstacles=[formatBar.root,inspector,...["format-options","view-zoom","flow-help","frame-meter","main-tools","layers-panel"].map(id=>root.querySelector<HTMLElement>("#"+id))];
+const selectionObstacles=[formatBar.root,inspector,...["format-options","flow-help","main-tools","layers-panel"].map(id=>root.querySelector<HTMLElement>("#"+id))];
 listen(formatBar.root,"click",()=>{if(!selectionBadge.hidden)invalidate();});
 const tables=new CanvasTables(editor,textOverlay,canvas,viewport,()=>{if(tables.table)updateSelectionControls();updateChrome();invalidate();},clipboardStatus);
 formatBar.register(()=>{
@@ -630,7 +628,7 @@ function updateStatus() {
   if(lifetime.signal.aborted)return;
   const selected=activeCopy??defaultCopy;
   const alternates=alternateCopies(selected),target=writeSlot();
-  const auto=recovery?.state==="saved"?"已自动保存到此浏览器":recovery?.state==="pending"?"正在自动保存…":undefined;
+  const auto=recovery?.state==="saved"?(desktop?"本机恢复点已保存":"已自动保存到此浏览器"):recovery?.state==="pending"?"正在自动保存…":undefined;
   const caption=saving?"保存中…":reopening?"正在打开…":importing?"导入图片…":(recovery?.state==="conflict"?"另一标签页已更新现场，请先导出当前修改，再刷新。":
     recovery?.state==="startup-edited"?"读取上次现场时已有新编辑，请先导出当前修改，再刷新恢复。":
     recovery?.state==="failed"?"自动保存失败，正在重试。可导出工程备份。":
@@ -654,12 +652,12 @@ function updateStatus() {
     editor.doc.schemaVersion===2&&!localCopies?.hasIndexed()?"浏览器不能保存手写副本，请导出项目":
     activeCopy&&activeCopy!==writeSlot()&&localCopies?.hasIndexed()&&!localCopies!.vacant(writeSlot()==="ink"?"ink":"protected")?(writeSlot()==="ink"?"手写副本已存在，请打开它或导出当前画板":"旧副本可以查看或导出，不会覆盖当前副本"):
     activeCopy&&activeCopy!==writeSlot()&&localCopies?.hasIndexed()?(writeSlot()==="ink"?"首次保存会另建手写副本，保留原件":"旧副本；首次保存会另建当前副本"):
-    editor.dirty?"未保存":"已保存到此浏览器");
+    editor.dirty?"未保存":desktop?"本机副本已保存":"已保存到此浏览器");
   ui.patch("status",{caption,title:caption,"data-workspace":recovery?.state});
   ui.patch("save",{disabled:Boolean(reopening||ink.drawing||(bridgePage?!liveCommands:!canSaveLocally())),
     ...(bridgePage?{title:"保存到工程文件（Ctrl+S）","aria-label":"保存到工程文件"}:{})});
   const labeled=Boolean(alternates.length&&selected);
-  ui.patch("open",{disabled:reopening||storageRead==="checking"||!selected,caption:labeled?copyLabels[selected!]:"重开",
+  ui.patch("open",{disabled:reopening||storageRead==="checking"||!selected,caption:labeled?copyLabels[selected!]:"重开最近保存",
     title:labeled?"打开本地"+copyLabels[selected!]:"打开当前使用的本地画板"});
   for(const [index,button] of alternateButtons.entries()){
     const slot=alternates[index];
@@ -1029,7 +1027,7 @@ function displayFrame(timestamp:number){
       const count=editor.marquee?editor.marqueeElementCount(hitCanvasMarquee):
         editor.preview?outlined.length+(mindDecor?.range?.length??0):editor.selectedElementCount;
       const rect=viewport.getBoundingClientRect();
-      placeSelectionCount(selectionBadge,frame,count,overlayViewport(rect),rect,selectionObstacles);
+      placeSelectionCount(selectionBadge,frame,count,overlayViewport(rect),rect,[...selectionObstacles,openHeaderPopover()]);
     }else selectionBadge.hidden=true;
     if(menuDrop)placeArrange();
     frameTrace.record(timestamp,frameRequest,{start:traceStart,scene:traceScene,cache:traceCache,query:traceQuery,canvas:traceCanvas,end:performance.now()},
@@ -1048,6 +1046,9 @@ function overlayViewport(rect:DOMRect):ScreenArea{
     bottom:Math.min(height,y+(visual?.height??height)),
   };
 }
+function openHeaderPopover(){
+  return root.querySelector<HTMLElement>(".header-disclosure[open] > .header-popover");
+}
 function placeOverlay(previewingConnection=false){
   if(previewingConnection||editor.marquee){formatBar.hide();return;}
   const external=formatBar.activeTarget();
@@ -1060,9 +1061,8 @@ function placeOverlay(previewingConnection=false){
   const barSpace={...available,bottom:Math.min(available.bottom,dockTop-6)};
   formatBar.docked=Boolean(panel&&compactPanels?.matches);
   formatBar.sheet=compactProperties.matches;
-  formatBar.sheetRight=formatBar.sheet?diagnosticsToggle.getBoundingClientRect().left-rect.left-4:undefined;
-  const zoom=required("view-zoom").getBoundingClientRect();
-  formatBar.occupied={left:zoom.left-rect.left,right:zoom.left+zoom.width-rect.left,top:zoom.top-rect.top,bottom:zoom.top+zoom.height-rect.top};
+  const popover=openHeaderPopover()?.getBoundingClientRect();
+  formatBar.occupied=popover&&{left:popover.left-rect.left,right:popover.right-rect.left,top:popover.top-rect.top,bottom:popover.bottom-rect.top};
   if(external){
     const frame=textOverlay.card?.frame.getBoundingClientRect();
     const anchor=frame?{left:frame.left-rect.left,top:frame.top-rect.top,right:frame.right-rect.left,bottom:frame.bottom-rect.top}:external.anchor;
@@ -1136,13 +1136,14 @@ function canvasViewport(revealCanvas=false):CanvasViewport{
   const usableWidth=unobstructedWidth(w),occlusions:CanvasControl[]=[];
   function measure(elements:Iterable<HTMLElement>,edge:CanvasControl["edge"]){
     for(const el of elements){
-      if(!el.getClientRects().length||el.closest(".diagnostic-controls")&&!diagnostics.open)continue;
+      if(!el.getClientRects().length)continue;
       const r=el.getBoundingClientRect(),left=Math.max(0,r.left-rect.left),right=Math.min(usableWidth,r.right-rect.left);
       const top=Math.max(0,r.top-rect.top),bottom=Math.min(h,r.bottom-rect.top);
-      if(right>left&&bottom>top)occlusions.push({id:el.id||"frame-rate",edge,left,right,top,bottom});
+      if(right>left&&bottom>top)occlusions.push({id:el.id,edge,left,right,top,bottom});
     }
   }
-  measure(topControls,"top");
+  const popover=openHeaderPopover();
+  if(popover)measure([popover],"top");
   measure(bottomControls,"bottom");
   if(creationOpen())measure([creationTools],"bottom");
   return {width:w,height:h,usableWidth,windowWidth:window.innerWidth,windowHeight:window.innerHeight,occlusions};
@@ -2315,24 +2316,28 @@ function dismissCanvasPanel(){
   });
 }
 listen(compactPanels,"change",invalidate);
-const historyMenu=required<HTMLDetailsElement>("file-history");
-const historyToggle=historyMenu.querySelector("summary")!;
-function closeHistory(){
-  historyToggle.focus({preventScroll:true});
-  historyMenu.open=false;
+for(const popover of headerPopovers){
+  const disclosure=popover.parentElement as HTMLDetailsElement;
+  const summary=disclosure.querySelector("summary")!;
+  const close=()=>{summary.focus({preventScroll:true});disclosure.open=false;};
+  listen(disclosure,"keydown",event=>{
+    if(event.key!=="Escape"||event.defaultPrevented||event.isComposing||!disclosure.open)return;
+    event.preventDefault();close();
+  });
+  listen(disclosure,"focusout",event=>{
+    if(event.relatedTarget instanceof Node&&!disclosure.contains(event.relatedTarget))disclosure.open=false;
+  });
+  listen(document,"pointerdown",event=>{
+    if(disclosure.open&&event.target instanceof Node&&!disclosure.contains(event.target))disclosure.open=false;
+  });
+  listen(disclosure,"toggle",()=>{
+    if(disclosure.open&&compactProperties.matches)formatBar.close();
+    invalidate();
+  });
+  if(disclosure.id==="file-history")ui.on(disclosure.id,"click",event=>{
+    if(disclosure.open&&event.target instanceof Element&&event.target.closest("button"))close();
+  });
 }
-ui.on("file-history","keydown",event=>{
-  if(event.key==="Escape"&&historyMenu.open){event.preventDefault();closeHistory();}
-});
-ui.on("file-history","click",event=>{
-  if(event.target instanceof Element&&event.target.closest("button"))closeHistory();
-});
-ui.on("file-history","focusout",event=>{
-  if(event.relatedTarget instanceof Node&&!historyMenu.contains(event.relatedTarget))historyMenu.open=false;
-});
-listen(document,"pointerdown",event=>{
-  if(historyMenu.open&&event.target instanceof Node&&!historyMenu.contains(event.target))historyMenu.open=false;
-});
 function setCreationTools(open:boolean,restoreFocus=false){
   if(restoreFocus)creationToggle.focus({preventScroll:true});
   present(()=>{
@@ -2370,32 +2375,6 @@ listen(document,"pointerdown",event=>{
 });
 listen(compactTools,"change",()=>{
   setCreationTools(false,compactTools.matches&&creationTools.contains(document.activeElement));
-});
-
-function updateDiagnostics(){
-  diagnostics.open=!compactProperties.matches;
-  invalidate();
-}
-updateDiagnostics();
-listen(compactProperties,"change",updateDiagnostics);
-listen(diagnostics,"toggle",()=>{
-  if(compactProperties.matches&&diagnostics.open)formatBar.close();
-  invalidate();
-});
-listen(diagnostics,"keydown",event=>{
-  if(event.key==="Escape"&&diagnostics.open&&compactProperties.matches){
-    event.preventDefault();diagnosticsToggle.focus({preventScroll:true});diagnostics.open=false;
-  }
-});
-listen(diagnostics,"focusout",event=>{
-  if(compactProperties.matches&&event.relatedTarget instanceof Node&&!diagnostics.contains(event.relatedTarget)){
-    diagnostics.open=false;
-  }
-});
-listen(document,"pointerdown",event=>{
-  if(compactProperties.matches&&event.target instanceof Node&&!diagnostics.contains(event.target)){
-    diagnostics.open=false;
-  }
 });
 
 for(const strip of bottomControls){

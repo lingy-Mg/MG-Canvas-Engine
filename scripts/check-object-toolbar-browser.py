@@ -7,6 +7,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 
 from playwright.sync_api import expect, sync_playwright
+from workspace_browser_controls import set_workspace_theme
 
 
 def ticks(p):
@@ -66,7 +67,7 @@ def run(page,preview,shots):
     }""")
     p.goto(preview.as_uri());expect(p.locator("#layers .layer").first).to_be_attached()
     assert p.locator("#inspector-panel,#toggle-inspector,#close-inspector").count()==0
-    p.locator("#theme-light").check();doc=sample(p)
+    set_workspace_theme(p, "light");doc=sample(p)
     bar=p.locator("#text-format-bar");strip=bar.locator(".format-strip")
     widths={}
     for id,kind in (("title","text"),("memo","sticky"),("guide","markdown")):
@@ -153,7 +154,7 @@ def run(page,preview,shots):
     rich.press("Control+Enter")
     saved=export(p,disk=True);load(p,saved);assert export(p)["document"]==saved["document"]
     for theme in ("dark","light"):
-        p.set_viewport_size({"width":375,"height":650});p.locator("#theme-"+theme).check();p.locator("#fit").click()
+        p.set_viewport_size({"width":375,"height":650});set_workspace_theme(p, theme);p.locator("#fit").click()
         for id,kind,menu in [("title","text","选择字体"),("memo","sticky","更多纸色"),("guide","markdown","段落样式")]:
             choose(p,id);bar.get_by_role("button",name=menu,exact=True).click();panel=bar.locator("#format-options")
             expect(panel).to_be_visible()
@@ -188,7 +189,7 @@ def check_table_switch(p,memo):
     p.locator("#undo").click();assert grid()["cells"][1][1]["style"]=={"fontSize":14}
     p.locator("#redo").click();assert grid()==cell
     for theme in ("dark","light"):
-        p.set_viewport_size({"width":375,"height":650});p.locator("#theme-"+theme).check();p.locator("#fit").click()
+        p.set_viewport_size({"width":375,"height":650});set_workspace_theme(p, theme);p.locator("#fit").click()
         choose(p,"memo");expect(bar).to_have_attribute("data-layout","sticky");click("便签纸色 · 天蓝")
         choose(p,"grid");expect(bar).to_have_attribute("data-layout","table")
         assert strip.evaluate("s=>s.scrollWidth<=s.clientWidth+1")

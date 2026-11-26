@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 from urllib.request import url2pathname
 
 from playwright.sync_api import expect, sync_playwright
+from workspace_browser_controls import open_header_disclosure
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -556,6 +557,7 @@ def test_browser(chromium, root, channel, entry):
     p.locator("#undo").click()
     latest(p, "s.doc.objects[" + text_id + "]?.at.x === " + str(moved["doc"]["objects"][target["id"]]["at"]["x"]))
     with p.expect_download() as dl:
+        open_header_disclosure(p, "file-history")
         p.locator("#project-export").click()
     file = root / "restored.mgcanvas"
     dl.value.save_as(file)

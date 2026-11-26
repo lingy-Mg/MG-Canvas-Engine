@@ -11,6 +11,7 @@ import tempfile
 import zipfile
 
 from playwright.sync_api import expect, sync_playwright
+from workspace_browser_controls import open_header_disclosure
 
 ROOT = Path(__file__).resolve().parents[1]
 ENTRY = ROOT / "scripts" / "mgcanvas.mjs"
@@ -67,6 +68,7 @@ def set_label(page, value, obj="flow-submit"):
 
 def export_page(page, path):
     with page.expect_download() as download:
+        open_header_disclosure(page, "file-history")
         page.locator("#project-export").click()
     download.value.save_as(path)
     return json.loads(path.read_text(encoding="utf-8"))

@@ -25,9 +25,9 @@ import {WorkspaceApp} from './app/react/WorkspaceApp.tsx';
 import {readWorkspaceSource} from './app/workspace-source.ts';
 const source=readWorkspaceSource(document);
 let root;
-window.renderEditor = version => flushSync(()=>root.render(<StrictMode><WorkspaceApp source={source} version={version}/></StrictMode>));
+window.renderEditor = () => flushSync(()=>root.render(<StrictMode><WorkspaceApp source={source}/></StrictMode>));
 window.mountEditor = () => {
-  root=createRoot(document.querySelector('#root'));renderEditor('QA');
+  root=createRoot(document.querySelector('#root'));renderEditor();
 };
 window.unmountEditor = () => root.unmount();
 """
@@ -94,7 +94,7 @@ def check(page, session):
     live = listeners(session)
     assert page.evaluate("""() => {
       const canvas=document.querySelector('#canvas'),tools=mgCanvasTools;
-      renderEditor('QA update');
+      renderEditor();
       return canvas===document.querySelector('#canvas') && tools===mgCanvasTools && viewportObservers.size===1;
     }""")
     assert listeners(session) == live

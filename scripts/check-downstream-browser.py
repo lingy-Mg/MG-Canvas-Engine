@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
+from workspace_browser_controls import set_workspace_theme
 
 
 def fixture():
@@ -197,7 +198,7 @@ def check(page, preview, shots):
 
     labels = ["审批", "通过", "退回", "汇合", "上游", "独立"]
     page.set_viewport_size({"width": 390, "height": 780})
-    page.locator("label:has(#theme-dark)").click()
+    set_workspace_theme(page, "dark")
     load(original)
     # At fit-to-board on a narrow phone the renderer omits labels smaller than five pixels.
     for _ in range(2):

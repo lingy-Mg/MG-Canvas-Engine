@@ -8,6 +8,7 @@ from pathlib import Path
 
 from PIL import Image
 from playwright.sync_api import expect, sync_playwright
+from workspace_browser_controls import open_header_disclosure, set_workspace_theme
 
 
 def png(image):
@@ -31,6 +32,7 @@ def frame(page):
 
 def board(page):
     with page.expect_download() as dl:
+        open_header_disclosure(page, "file-history")
         page.locator("#project-export").click()
     return json.loads(Path(dl.value.path()).read_bytes())
 
@@ -147,7 +149,7 @@ def run(browser, preview, seed_clipboard=None, output=None, routes=((1,"file"),(
                     moved=board(p)["document"]["objects"][iid]
                     assert moved["at"]!=obj["at"] and moved["width"]==165 and abs(moved["rotation"]-math.radians(32))<1e-5
                 for theme in (("dark","light") if kind=="clear" else (("light",) if kind=="white" else ("dark",))):
-                    p.locator("#theme-"+theme).check()
+                    set_workspace_theme(p, theme)
                     canvas.click(position={"x":12,"y":135});frame(p)
                     expect(p.locator('#layers .layer[aria-pressed=true]')).to_have_count(0)
                     painted=picture(p);matrix=p.evaluate("frameBox")

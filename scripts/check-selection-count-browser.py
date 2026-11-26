@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
+from workspace_browser_controls import set_workspace_theme
 
 
 def project(rows):
@@ -113,7 +114,7 @@ def check(page, preview):
         page.locator("#zoom-out").click()
     expect(page.locator("#zoom-read")).to_have_text("5%")
     for theme in ("dark", "light"):
-        page.locator("#theme-"+theme).check()
+        set_workspace_theme(page, theme)
         box = count(3)
         assert (box["width"], box["height"]) == (normal["width"], normal["height"])
         contrast = badge.evaluate(r"""el=>{

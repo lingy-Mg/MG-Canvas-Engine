@@ -8,6 +8,7 @@ import subprocess
 from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
+from workspace_browser_controls import open_header_disclosure, set_workspace_theme
 
 
 FIXTURE = r"""
@@ -179,6 +180,7 @@ def check_cap(page):
     ]
     expect(control).to_have_value("unlimited")
     for value in ("30", "60", "120", "140", "170", "unlimited"):
+        open_header_disclosure(page, "diagnostics")
         control.select_option(value)
         assert page.evaluate("localStorage.getItem('mg-canvas:workspace-frame-rate')") == value
         page.evaluate(GESTURE, {"kind": "pan", "count": 16})
@@ -192,6 +194,7 @@ def check_cap(page):
         else:
             expect(page.locator("#frame-meter-budget")).to_have_attribute("visibility", "hidden")
         print(json.dumps({"cap": value, "presented_updates_per_second": round(fps, 1)}), flush=True)
+    open_header_disclosure(page, "diagnostics")
     control.select_option("30")
     page.evaluate(GESTURE, {"kind": "pan", "count": 45})
     page.wait_for_timeout(440)
@@ -204,6 +207,7 @@ def check_cap(page):
     gap = float(MINIMUM.fullmatch(minimum.inner_text()).group(2))
     assert gap >= 430
     print(json.dumps({"cap": "30", "injected_pause_ms": 441, "longest_queued_frame_ms": gap}), flush=True)
+    open_header_disclosure(page, "diagnostics")
     control.select_option("140")
     page.reload()
     expect(control).to_have_value("140")
@@ -245,9 +249,9 @@ def check_camera(page):
 def sequence(page, label, profiler=None):
     result = []
     # Force a cold camera cache once without changing the board or its final appearance.
-    page.locator("#theme-dark").check()
+    set_workspace_theme(page, "dark")
     page.wait_for_timeout(60)
-    page.locator("#theme-light").check()
+    set_workspace_theme(page, "light")
     for action in ("pan", "zoom", "drag-single", "drag-multi"):
         page.wait_for_timeout(720)
         page.evaluate("""() => {

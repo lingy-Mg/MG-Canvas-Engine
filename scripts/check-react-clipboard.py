@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 
 from playwright.sync_api import expect, sync_playwright
+from workspace_browser_controls import open_header_disclosure
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -98,6 +99,7 @@ def verify(page):
     assert state()["board"]["objectCount"] == len(ids) + 1 and item["kind"] == "image"
     assert item["at"] == world(view, {"x": 358, "y": 224})
     with page.expect_download() as downloaded:
+        open_header_disclosure(page, "file-history")
         page.locator("#project-export").click()
     assert json.loads(downloaded.value.path().read_bytes())["assets"][item["assetId"]] == encoded
     undo()

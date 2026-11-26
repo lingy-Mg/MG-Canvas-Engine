@@ -53,7 +53,6 @@ export class TextFormatBar{
   occupied?:ScreenArea;
   docked=false;
   sheet=false;
-  sheetRight?:number;
   private history:(redo:boolean)=>boolean;
   constructor(mount:HTMLElement,fields:HTMLElement,history:(redo:boolean)=>boolean){
     this.fields=fields;this.history=history;this.view=objectEditingView(mount);
@@ -202,20 +201,19 @@ export class TextFormatBar{
     const panel=op.fields?this.fields:this.popup,margin=6;
     const sheet=op.fields&&this.sheet;
     panel.toggleAttribute("data-sheet",sheet);
-    const right=sheet?Math.min(v.right,this.sheetRight??v.right):v.right;
-    panel.style.maxWidth=Math.max(1,right-v.left-margin*2)+"px";
+    panel.style.maxWidth=Math.max(1,v.right-v.left-margin*2)+"px";
     panel.style.width=sheet?"440px":"";
     if(sheet){
       const top=v.top+margin;
       panel.style.maxHeight=Math.max(1,y-top-4)+"px";
       panel.style.top=top-y+"px";panel.style.bottom="auto";
-      panel.style.left=(v.left+right-panel.offsetWidth)/2-x+"px";
+      panel.style.left=(v.left+v.right-panel.offsetWidth)/2-x+"px";
       return;
     }
     const trigger=op.trigger.getBoundingClientRect(),bar=this.root.getBoundingClientRect();
     const left=clamp(x+trigger.left-bar.left,v.left+margin,v.right-margin-panel.offsetWidth);
-    const zoom=this.occupied,acrossZoom=zoom&&left<zoom.right+margin&&left+panel.offsetWidth>zoom.left-margin;
-    const ceiling=acrossZoom?Math.max(v.top+margin,zoom.bottom+margin):v.top+margin;
+    const obstacle=this.occupied,overlaps=obstacle&&left<obstacle.right+margin&&left+panel.offsetWidth>obstacle.left-margin;
+    const ceiling=overlaps?Math.max(v.top+margin,obstacle.bottom+margin):v.top+margin;
     const belowTop=Math.max(y+barHeight+4,ceiling);
     const above=y-4-ceiling,below=v.bottom-margin-belowTop;
     const up=above>=Math.min(panel.scrollHeight,245)||above>below;

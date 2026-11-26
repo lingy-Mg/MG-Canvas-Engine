@@ -10,6 +10,7 @@ import sys
 import zlib
 
 from playwright.sync_api import expect, sync_playwright
+from workspace_browser_controls import open_header_disclosure
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -61,6 +62,7 @@ def verify(context, url):
     page.locator("#undo").click()
     expect(layer).to_contain_text(expected["document"]["objects"]["flow-submit"]["label"])
     with page.expect_download() as downloaded:
+        open_header_disclosure(page, "file-history")
         page.locator("#project-export").click()
     saved = json.loads(downloaded.value.path().read_bytes())
     assert saved["version"] == 1 and "pages" not in saved and "activePageId" not in saved
@@ -194,6 +196,7 @@ def verify_desktop_bridge(context, url):
     cancelled = invoke("open", fileName="other.mgcanvas", encoded=encoded)
     assert cancelled["code"] == "CANCELLED" and read()["objects"][0]["label"] == "桌面 API 修改", cancelled
     with page.expect_download() as downloaded:
+        open_header_disclosure(page, "file-history")
         page.locator("#project-export").click()
     saved = json.loads(downloaded.value.path().read_bytes())
     latest_revision, latest = snapshot()

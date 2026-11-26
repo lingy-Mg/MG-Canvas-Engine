@@ -8,6 +8,7 @@ from pathlib import Path
 
 from PIL import Image
 from playwright.sync_api import sync_playwright, expect
+from workspace_browser_controls import open_header_disclosure
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -154,6 +155,7 @@ def run(browser, opts):
         edit = Image.open(io.BytesIO(field.screenshot())).convert("RGB")
         edit.save(opts.output/(family+"-edit.png"))
         field.press("Escape")
+        open_header_disclosure(p, "file-history")
         p.locator("#project-export").click()
         saved=p.evaluate("async()=>JSON.parse(await qaProject.text())")
         saved_item=saved["document"]["objects"]["sample"]

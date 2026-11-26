@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
+from workspace_browser_controls import open_header_disclosure, set_workspace_theme
 
 
 def show(page, panel):
@@ -76,17 +77,17 @@ def check_layout(page, entry, width, height, output):
     expect(page.locator("#inspector-panel,#toggle-inspector")).to_have_count(0)
     initial = page.locator("#inspector")
     for theme in ("light", "dark"):
-        page.locator("#theme-" + theme).check()
+        set_workspace_theme(page, theme)
         expect(page.locator("html")).to_have_attribute("data-workspace-theme", theme)
         assert page.evaluate("document.documentElement.scrollWidth === innerWidth")
-        for control in ("#save", "#project-open", "#project-export", "#file-history summary",
-                        "#theme-system", "#toggle-layers"):
+        for control in ("#save", "#file-history summary", "#diagnostics-toggle", "#toggle-layers"):
             assert page.locator(control).evaluate("""n=>{
               const r=n.getBoundingClientRect(), p=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);
               return r.x>=0 && r.right<=innerWidth && n.contains(p);
             }"""), (width, control)
-        page.locator("#file-history summary").click()
-        expect(page.locator("#open")).to_be_visible()
+        open_header_disclosure(page, "file-history")
+        for control in ("#project-open", "#project-export", "#open"):
+            expect(page.locator(control)).to_be_visible()
         page.keyboard.press("Escape")
         expect(page.locator("#file-history")).not_to_have_attribute("open", "")
         select(page, "flow-source")
@@ -122,7 +123,7 @@ def check_layout(page, entry, width, height, output):
     select(page, "mind-room")
     if width==1440:
         for theme in ("light","dark"):
-            page.locator("#theme-"+theme).check()
+            set_workspace_theme(page, theme)
             shot(page,output,"workspace-map-"+theme)
         style = page.locator(".mind-style")
         expect(style.locator("select")).to_have_count(0)
@@ -186,6 +187,7 @@ def check_text(page, entry):
     }""")
     page.keyboard.press("Escape")
     with page.expect_download() as downloading:
+        open_header_disclosure(page, "file-history")
         page.locator("#project-export").click()
     exported = json.loads(Path(downloading.value.path()).read_text(encoding="utf8"))
     assert exported["document"]["objects"][item["id"]] == item

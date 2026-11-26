@@ -8,6 +8,7 @@ from pathlib import Path
 
 from PIL import Image
 from playwright.sync_api import expect, sync_playwright
+from workspace_browser_controls import set_workspace_theme
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -141,7 +142,7 @@ def check_hover(board):
     data["assets"]=prior["assets"]; data["document"]["assets"]=prior["document"]["assets"]
     board.load(data)
     for theme in ["light","dark"]:
-        page.locator("#theme-"+theme).check()
+        set_workspace_theme(page, theme)
         for x,y,op in [(7,25,"roundRect"),(85,35,"lineTo"),(250,30,"roundRect"),(165,28,"lineTo"),(450,11,"roundRect"),
                        (651,25,"roundRect"),(0,140,"bezierCurveTo"),(228,163,"lineTo"),(455,165,"roundRect"),
                        (648,162,"roundRect"),(45,325,"roundRect"),(337,337,"roundRect")]:
@@ -166,7 +167,7 @@ def record_motion(board, output):
     page=board.page
     rows=[shape("start",-260,-60,"收集需求"),shape("review",-25,90,"评审","#e1f0e9"),
           shape("deliver",250,-65,"交付","#f6e5d0"),link("a","start","review"),link("b","review","deliver")]
-    board.load(project(rows));page.locator("#theme-light").check()
+    board.load(project(rows));set_workspace_theme(page, "light")
     for _ in range(2):page.locator("#zoom-out").click()
     board.frame()
     # Capture presented browser frames, including the editor controls, at their actual presentation times.

@@ -6,6 +6,10 @@ from pathlib import Path
 import subprocess
 
 from playwright.sync_api import expect, sync_playwright
+from workspace_browser_controls import open_header_disclosure, set_workspace_theme
+
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def check(page, entry):
@@ -58,7 +62,7 @@ def check(page, entry):
     expect(canvas).to_be_focused()
 
     for theme in ("dark", "light"):
-        page.locator("#theme-" + theme).check()
+        set_workspace_theme(page, theme)
         expect(page.locator("html")).to_have_attribute("data-workspace-theme", theme)
         canvas.click(position={"x": 50, "y": 200}, button="right")
         expect(menu).to_have_accessible_name("画布操作")
@@ -111,6 +115,76 @@ def hit_test(control):
     }""")
 
 
+def check_header(page, entry, screenshots):
+    page.goto(entry)
+    status = page.locator("#status")
+    expect(status).to_have_attribute("data-workspace", "ready")
+    fixture = ROOT / "docs/fixtures/MG-Canvas-架构与流程/MG-Canvas-架构与流程.mgcanvas"
+    page.locator("#project-picker").set_input_files(fixture)
+    expect(status).to_contain_text("项目已打开")
+    page.locator("#fit").click()
+
+    def viewport():
+        return page.evaluate("async()=> (await mgCanvasTools.callTool('canvas_read',{limit:1})).structuredContent.viewport")
+
+    header = page.locator(".header")
+    files = page.locator("#file-history summary")
+    settings = page.locator("#diagnostics-toggle")
+    canvas = page.locator("#canvas")
+    assert header.bounding_box()["height"] == canvas.bounding_box()["y"] <= 58
+    assert page.evaluate("document.documentElement.scrollWidth===innerWidth")
+    for control in ("#project-title", "#save", "#zoom-out", "#fit", "#zoom-in", "#drag-snap", "#toggle-layers"):
+        assert hit_test(page.locator(control)), control
+    assert hit_test(files) and hit_test(settings)
+    expect(page.locator("#file-actions")).to_be_hidden()
+    expect(page.locator("#view-settings")).to_be_hidden()
+    assert not any(r["edge"] == "top" for r in viewport()["occlusions"])
+
+    fitted = viewport()["zoom"]
+    page.locator("#zoom-in").click()
+    assert viewport()["zoom"] > fitted
+    page.locator("#zoom-out").click()
+    page.locator("#fit").click()
+    assert viewport()["zoom"] == fitted
+    snap = page.locator("#drag-snap")
+    expect(snap).to_have_attribute("aria-pressed", "false")
+    snap.click()
+    expect(snap).to_have_attribute("aria-pressed", "true")
+    snap.click()
+    page.locator("#toggle-layers").click()
+    expect(page.locator("#layers-panel")).to_be_visible()
+    page.locator("#close-layers").click()
+
+    size = f'{page.viewport_size["width"]}x{page.viewport_size["height"]}'
+    for theme in ("dark", "light"):
+        set_workspace_theme(page, theme)
+        expect(page.locator("html")).to_have_attribute("data-workspace-theme", theme)
+        page.locator("#fit").click()
+        if screenshots:
+            page.screenshot(path=screenshots / f"top-{size}-{theme}.png")
+    files.click()
+    for control in ("#project-open", "#project-export", "#open"):
+        assert hit_test(page.locator(control)), control
+    assert [r["id"] for r in viewport()["occlusions"] if r["edge"] == "top"] == ["file-actions"]
+    if screenshots:
+        page.screenshot(path=screenshots / f"top-{size}-file.png")
+    settings.click()
+    expect(page.locator("#file-actions")).to_be_hidden()
+    expect(page.locator("#view-settings")).to_be_visible()
+    assert [r["id"] for r in viewport()["occlusions"] if r["edge"] == "top"] == ["view-settings"]
+    page.locator("#frame-rate").select_option("60")
+    assert page.evaluate("localStorage.getItem('mg-canvas:workspace-frame-rate')") == "60"
+    if screenshots:
+        page.screenshot(path=screenshots / f"top-{size}-view.png")
+    canvas.click(position={"x": 10, "y": 245})
+    expect(page.locator("#view-settings")).to_be_hidden()
+    assert not any(r["edge"] == "top" for r in viewport()["occlusions"])
+    set_workspace_theme(page, "system")
+    expect(page.locator("html")).to_have_attribute("data-workspace-theme", "dark")
+    return {"headerHeight": header.bounding_box()["height"], "canvasHeight": canvas.bounding_box()["height"],
+            "fitZoom": fitted, "popoverOcclusion": True}
+
+
 def check_compact(page, entry, screenshots):
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
@@ -143,7 +217,7 @@ def check_compact(page, entry, screenshots):
       const c=document.querySelector('#canvas');
       return devicePixelRatio===2 && c.height===c.clientHeight*2;
     }""")
-    for id in ("save", "project-open", "project-export", "tool-select", "toggle-creation", "undo", "redo"):
+    for id in ("save", "diagnostics-toggle", "fit", "drag-snap", "tool-select", "toggle-creation", "undo", "redo"):
         assert hit_test(page.locator("#" + id)), id
 
     save = page.locator("#save")
@@ -153,7 +227,9 @@ def check_compact(page, entry, screenshots):
     history = page.locator("#file-history summary")
     history.focus()
     page.keyboard.press("Enter")
-    page.keyboard.press("Tab")
+    for id in ("project-open", "project-export", "open"):
+        page.keyboard.press("Tab")
+        expect(page.locator("#" + id)).to_be_focused()
     expect(page.locator("#open")).to_be_focused()
     page.keyboard.press("Enter")
     expect(page.locator("#file-history")).not_to_have_attribute("open", "")
@@ -178,6 +254,8 @@ def check_compact(page, entry, screenshots):
     diagnostics.focus()
     page.keyboard.press("Enter")
     expect(page.locator("#frame-rate")).to_be_visible()
+    page.keyboard.press("Tab")
+    expect(page.locator("#theme-system")).to_be_focused()
     page.keyboard.press("Tab")
     expect(page.locator("#frame-rate")).to_be_focused()
     page.keyboard.press("Escape")
@@ -236,13 +314,14 @@ def check_compact(page, entry, screenshots):
     page.keyboard.press("Escape")
     expect(diagnostics).to_be_focused()
 
-    fixture = Path(__file__).resolve().parents[1] / "docs/fixtures/Meeting-Room-Mobile-QA.mgcanvas"
+    fixture = ROOT / "docs/fixtures/Meeting-Room-Mobile-QA.mgcanvas"
     picker = page.locator("#project-picker")
     # Leave the native dialog to the platform. Verify the visible action requests
     # that picker before supplying the same file through Playwright.
     picker.evaluate("""field=>field.addEventListener('click',event=>{
       event.preventDefault();field.dataset.requested='true';
     },{once:true})""")
+    open_header_disclosure(page, "file-history")
     page.locator("#project-open").focus()
     page.keyboard.press("Enter")
     expect(picker).to_have_attribute("data-requested", "true")
@@ -266,6 +345,7 @@ def check_compact(page, entry, screenshots):
     expect(node).to_contain_text("小窗编辑")
     page.locator("#undo").click()
 
+    open_header_disclosure(page, "file-history")
     page.locator("#project-export").focus()
     with page.expect_download() as download:
         page.keyboard.press("Enter")
@@ -290,8 +370,10 @@ def check_compact(page, entry, screenshots):
 def check_compact_touch(page, entry, screenshots):
     page.goto(entry)
     toggle = page.locator("#toggle-creation")
+    page.locator("#diagnostics-toggle").tap()
     page.locator("#theme-dark").tap()
     expect(page.locator("html")).to_have_attribute("data-workspace-theme", "dark")
+    page.locator("#diagnostics-toggle").tap()
     assert hit_test(page.locator("#save")) and hit_test(page.locator("#redo"))
     toggle.tap()
     ink = page.locator("#tool-ink")
@@ -302,8 +384,10 @@ def check_compact_touch(page, entry, screenshots):
     expect(toggle).to_have_attribute("aria-expanded", "false")
     expect(page.locator("#ink-pen")).to_be_visible()
     assert page.locator("#ink-pen").bounding_box()["height"] >= 44
+    page.locator("#diagnostics-toggle").tap()
     page.locator("#theme-light").tap()
     expect(page.locator("html")).to_have_attribute("data-workspace-theme", "light")
+    page.locator("#diagnostics-toggle").tap()
     page.locator("#tool-select").tap()
     page.locator("#toggle-layers").tap()
     page.locator('#layers [data-id="flow-heading"]').tap()
@@ -327,16 +411,18 @@ if __name__ == "__main__":
     parser.add_argument("--evidence", type=Path)
     parser.add_argument("--screenshots", type=Path)
     args = parser.parse_args()
-    root = Path(__file__).resolve().parents[1]
     result = {}
     if args.screenshots:
         args.screenshots.mkdir(parents=True, exist_ok=True)
-    with subprocess.Popen(["node", "scripts/serve.mjs"], cwd=root, text=True,
+    with subprocess.Popen(["node", "scripts/serve.mjs"], cwd=ROOT, text=True,
                           stdout=subprocess.PIPE, env={**os.environ, "PORT": "0"}) as server:
         try:
             url = server.stdout.readline().strip().removeprefix("Local preview ")
             assert url.startswith("http://127.0.0.1:")
             with sync_playwright() as pw, pw.chromium.launch(channel="chrome") as browser:
+                for width, height in ((1354, 890), (1280, 800), (400, 420)):
+                    with browser.new_context(viewport={"width": width, "height": height}, color_scheme="dark") as context:
+                        result[f"header{width}"] = check_header(context.new_page(), url, args.screenshots)
                 for mode, entry in (("http", url), ("offline", args.preview.resolve().as_uri())):
                     with browser.new_context(viewport={"width": 1280, "height": 800}, offline=mode=="offline") as context:
                         page = context.new_page()

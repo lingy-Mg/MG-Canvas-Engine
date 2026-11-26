@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
+from workspace_browser_controls import open_header_disclosure, set_workspace_theme
 
 
 FIXTURES = Path(__file__).resolve().parents[1] / "docs/fixtures"
@@ -17,6 +18,7 @@ def export_board(page, preserve_focus=False):
         if preserve_focus:
             button.evaluate("el=>el.click()")
         else:
+            open_header_disclosure(page, "file-history")
             button.click()
     return json.loads(Path(event.value.path()).read_text(encoding="utf8"))
 
@@ -83,7 +85,7 @@ def compare_theme(page, output, baseline):
     load(page,board,"digits")
     page.locator("#fit").click()
     for theme in ("light","dark","light"):
-        page.locator("#theme-"+theme).check()
+        set_workspace_theme(page, theme)
         page.evaluate("window.paints={};window.outlines={}")
         page.locator("#fit").click()
         ticks(page)
@@ -115,7 +117,7 @@ def text_panel(page,board,output):
     radio=lambda name,value: form.locator(f'[name="{name}"][value="{value}"]')
     expect(form.get_by_role("button",name="应用文字属性")).to_have_count(0)
     for theme in ("light","dark"):
-        page.locator("#theme-"+theme).check()
+        set_workspace_theme(page, theme)
         group(page,"变换")
         expect(field("textHeight")).to_be_disabled()
         expect(field("textBackground")).to_be_disabled()
@@ -252,7 +254,7 @@ def other_panels(page):
     project=json.loads((FIXTURES/"M5S-Cubic-Paths.mgcanvas").read_text(encoding="utf8"))
     load(page,project,"qa-picture")
     for theme in ("light","dark"):
-        page.locator("#theme-"+theme).check()
+        set_workspace_theme(page, theme)
         for key,name in [("qa-label","textSize"),("flow-submit","width"),("flow-review","strokeWidth"),("flow-first","connectorRoute"),
                          ("open-path","pathWidth"),("closed-path","pathFilled"),("sample-ink","selectedInkWidth"),("qa-picture","imageAspectLock")]:
             select(page,key)
@@ -283,7 +285,7 @@ def shape_palette(page,project,output):
     expect(clear).to_have_attribute("aria-pressed","true")
     assert export_board(page)["document"]["objects"]["front"]==dict(shape,fill="transparent")
     for theme in ("light","dark"):
-        page.locator("#theme-"+theme).check();ticks(page)
+        set_workspace_theme(page, theme);ticks(page)
         painted=page.evaluate("window.shapeBox")
         x,y,w,h=[painted[k] for k in ("x","y","w","h")]
         sample=page.locator("#canvas").evaluate("(c,p)=>[...c.getContext('2d').getImageData(p[0],p[1],1,1).data].slice(0,3)",[int(x+w*.22),int(y+h*.25)])
@@ -328,7 +330,7 @@ def shape_palette(page,project,output):
         canvas_el.click(position={"x":12,"y":140})
         expect(bar).to_be_hidden();ticks(page)
     for theme in ("light","dark"):
-        page.locator("#theme-"+theme).check()
+        set_workspace_theme(page, theme)
         deselect()
         rect=page.evaluate("shapeBox")
         assert sample(rect["x"]+rect["w"]*.4,rect["y"])==[189,64,84]
@@ -440,7 +442,7 @@ def live_field_recovery(page):
 
 def new_text_theme(page):
     page.emulate_media(color_scheme="light")
-    page.locator("#theme-system").check()
+    set_workspace_theme(page, "system")
     page.locator("#tool-text").click()
     page.locator("#canvas").click(position={"x":82,"y":165})
     edit=page.locator("textarea.inline-text")

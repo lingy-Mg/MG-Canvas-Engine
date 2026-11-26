@@ -9,6 +9,7 @@ import tempfile
 from pathlib import Path
 
 from playwright.sync_api import sync_playwright
+from workspace_browser_controls import open_header_disclosure
 
 ROOT = Path(__file__).resolve().parents[1]
 HOOK = """(() => {
@@ -106,6 +107,7 @@ def mouse_pan(page, paced=False):
 
     def export():
         with page.expect_download() as download:
+            open_header_disclosure(page, "file-history")
             page.locator("#project-export").click()
         return download.value.path().read_bytes()
 
@@ -245,6 +247,7 @@ def capture_zooms(page, url):
 
     def export():
         with page.expect_download() as waiting:
+            open_header_disclosure(page, "file-history")
             page.locator("#project-export").click()
         return waiting.value.path().read_bytes()
 
@@ -309,6 +312,7 @@ def frame_pace(browser, file):
     for rate,gap in [("unlimited",0),("30",0),("30",80)]:
         context=browser.new_context(viewport={"width":1280,"height":820},device_scale_factor=1.5)
         page=editor_page(context,file,True)
+        open_header_disclosure(page, "diagnostics")
         page.locator("#frame-rate").select_option(rate)
         page.evaluate("ms=>pacedInk.gap=ms",gap)
         pan=mouse_pan(page,True)
@@ -320,6 +324,7 @@ def frame_pace(browser, file):
         drawing=page.evaluate("async u=>(await import(u)).runPacedInk()",url)
         def export():
             with page.expect_download() as waiting:
+                open_header_disclosure(page, "file-history")
                 page.locator("#project-export").click()
             return waiting.value.path().read_bytes()
         saved=export()
