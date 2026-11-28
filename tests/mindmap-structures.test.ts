@@ -14,6 +14,7 @@ import {buildScene,hitDetail,hitTest} from "../scene/board.ts";
 import type {DrawGroup} from "../scene/board.ts";
 import {SceneProjection} from "../scene/projector.ts";
 import {EditorSession} from "../session/editor.ts";
+import {mindViewportBoard} from "./fixtures/mind-viewport.ts";
 import {mixed} from "./fixtures/mixed.ts";
 
 const topic=(id:Id,childIds:Id[]=[],extra?:Partial<Topic>):Topic=>({id,text:id,childIds,collapsed:false,...extra});
@@ -166,18 +167,83 @@ test("brackets enclose only the visible direct children of each parent, includin
   }
 });
 
+test("tree table uses a hierarchy column and a separate topic column in pre-order rows",()=>{
+  const map={...source,layout:"tree-table"} as const,rows=layoutMap(map);
+  assert.deepEqual(rows.map(row=>row.topic.id),visible);
+  assert(rows.every(row=>row.box.at.x===rows[0].box.at.x));
+  const [group]=buildScene({...board,objects:{map},order:[map.id]});
+  const [frame,divider,...paths]=incoming(group);
+  assert.equal(frame.points.length,5);
+  assert.deepEqual(frame.points[0],frame.points[4]);
+  const [north,south]=divider.points,x=north.x;
+  assert.equal(south.x,x);
+  assert(rows.every(({topic})=>x<topicBox(map,topic.id)!.box.at.x));
+  for(let i=1;i<rows.length;i++){
+    const above=topicBox(map,rows[i-1].topic.id)!.box,below=topicBox(map,rows[i].topic.id)!.box;
+    const [a,b]=paths[i-1].points;
+    assert(a.y>above.at.y+above.height&&a.y<below.at.y&&a.y===b.y&&a.x<x&&b.x>x);
+  }
+  assert.equal(group.picks.length,rows.length);
+  assert.equal(hitDetail([group],{x:x-1,y:center(topicBox(map,"a1")!.box).y}),undefined);
+  assert.equal(hitDetail([group],center(topicBox(map,"a1")!.box))?.topicId,"a1");
+});
+
+test("grid wraps siblings into rows, reserves space for descendants and routes wrapped links around the cells",()=>{
+  const map={...source,layout:"grid"} as const,rows=layoutMap(map),index=layoutIndex(rows);
+  const a=index.get("a")!,b=index.get("b")!,c=index.get("c")!,deep=index.get("detail")!;
+  assert.equal(a.box.at.y,b.box.at.y);
+  assert.equal(center(a.box).x,center(c.box).x);
+  assert(c.box.at.y>deep.box.at.y+deep.box.height);
+  assert.equal(index.get("a1")!.box.at.y,index.get("a2")!.box.at.y);
+  for(const [i,{box}] of rows.entries())for(const other of rows.slice(i+1).map(row=>row.box))
+    assert(box.at.x+box.width<=other.at.x||other.at.x+other.width<=box.at.x||
+      box.at.y+box.height<=other.at.y||other.at.y+other.height<=box.at.y);
+  const [group]=buildScene({...board,objects:{map},order:[map.id]});
+  const paths=incoming(group),wrapped=paths[rows.indexOf(c)-1],points=wrapped.points;
+  assert.equal(paths.length,rows.length-1);
+  assert.equal(points.length,6);
+  assert(points[2].x<Math.min(...rows.slice(1).map(row=>row.box.at.x+map.origin.x)));
+  assert(points[3].y>deep.box.at.y+deep.box.height+map.origin.y);
+  assert.deepEqual(points.at(-1),{x:center(c.box).x+map.origin.x,y:c.box.at.y+map.origin.y});
+  const {editor,mind}=setup();
+  assert(setMindStyle(editor,source.id,"grid",source.theme));
+  assert(mind.focus(source.id,"b"));
+  assert(mind.navigate("arrowright"));
+  assert.deepEqual(mind.selected,ref("c"));
+});
+
+test("tree table and grid keep a deep tree fully editable without truncating its layout",()=>{
+  const deep=mindViewportBoard(220);
+  for(const layout of ["tree-table","grid"] as const){
+    const map={...deep.objects.map as MindMap,layout};
+    const editor=new EditorSession({...deep,objects:{map}},camera);
+    const id="t219",last=topicBox(map,id)!;
+    assert.equal(last.depth,219);
+    assert(Number.isFinite(last.box.at.x)&&Number.isFinite(last.box.at.y));
+    const [group]=buildScene(editor.doc);
+    assert.equal(group.picks.length,220);
+    assert.equal(hitDetail([group],center(last.box))?.topicId,id);
+    const draft=topicDraft(editor,{mapId:map.id,topicId:id},"child","deeper")!;
+    assert(finishTopicDraft(editor,draft,"更深的主题"));
+    assert.equal(topicBox(getMap(editor,map.id)!,"deeper")!.depth,220);
+    editor.undo();
+    assert.equal(getMap(editor,map.id)?.topics.deeper,undefined);
+  }
+});
+
 test("structured layouts navigate, edit, fold and keep root branch preferences on reorder",()=>{
   for(const layout of STRUCTURED_MIND_LAYOUTS){
     const {editor,mind}=setup();
+    const vertical=layout==="org"||layout==="grid",reading=layout==="tree"||layout==="tree-table";
     assert(setMindStyle(editor,source.id,layout,source.theme));
     assert(mind.focus(source.id,"a"));
-    assert(mind.navigate(layout==="org"?"arrowdown":"arrowright"));
+    assert(mind.navigate(vertical?"arrowdown":"arrowright"));
     assert.deepEqual(mind.selected,ref("a1"));
-    assert(mind.navigate(layout==="org"?"arrowright":"arrowdown"));
-    assert.deepEqual(mind.selected,ref(layout==="tree"?"detail":"a2"));
-    assert(mind.navigate(layout==="org"?"arrowleft":"arrowup"));
+    assert(mind.navigate(vertical?"arrowright":"arrowdown"));
+    assert.deepEqual(mind.selected,ref(reading?"detail":"a2"));
+    assert(mind.navigate(vertical?"arrowleft":"arrowup"));
     assert.deepEqual(mind.selected,ref("a1"));
-    assert(mind.navigate(layout==="org"?"arrowup":"arrowleft"));
+    assert(mind.navigate(vertical?"arrowup":"arrowleft"));
     assert.deepEqual(mind.selected,ref("a"));
     const draft=topicDraft(editor,ref("a1"))!;
     assert(finishTopicDraft(editor,draft,"已更新的主题"));
@@ -197,11 +263,11 @@ test("structured layouts navigate, edit, fold and keep root branch preferences o
 });
 
 test("dragging at a near edge reorders sibling topics along the displayed layout axis",()=>{
-  for(const layout of ["tree","logic","org","bracket"] as const){
+  for(const layout of STRUCTURED_MIND_LAYOUTS){
     const {editor,mind}=setup();
     assert(setMindStyle(editor,source.id,layout,source.theme));
     const map=getMap(editor,source.id)!,before=editor.doc,target=topicBox(map,"a")!.box;
-    const axis=layout==="org"?"x":"y",point={...center(target),[axis]:target.at[axis]+2};
+    const axis=layout==="org"||layout==="grid"?"x":"y",point={...center(target),[axis]:target.at[axis]+2};
     assert(mind.down(1,"mouse",center(topicBox(map,"c")!.box)));
     assert(mind.move(1,point));
     assert.equal(mind.decor().drop?.axis,axis);

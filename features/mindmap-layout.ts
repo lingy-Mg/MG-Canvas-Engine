@@ -7,7 +7,8 @@ import type { Box,Point } from "../core/geometry.ts";
 import {completedTopicIds} from "./mindmap-completion.ts";
 import {structuredLayout} from "./mindmap-structures.ts";
 
-export type LocalTopic=Readonly<{topic:Topic;box:Box;depth:number;branch:number;side:"left"|"right";parent?:Id;lines:readonly string[];fontSize:number;checkLabelWidth?:number}>;
+export type LocalTopic=Readonly<{topic:Topic;box:Box;depth:number;branch:number;side:"left"|"right";parent?:Id;
+  lines:readonly string[];fontSize:number;checkLabelWidth?:number;gridRow?:number;gridRail?:number}>;
 export type TopicSize=Readonly<{width:number;height:number;lines:readonly string[];fontSize:number;checkLabelWidth?:number}>;
 const layouts=new WeakMap<MindMap["topics"],{context?:CanvasRenderingContext2D;entries:Map<string,readonly LocalTopic[]>}>();
 // Immutable topics survive sibling style edits. Reflow the visible tree, but measure only changed topics.

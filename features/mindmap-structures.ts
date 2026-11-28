@@ -3,7 +3,7 @@ import type {LocalTopic,TopicSize} from "./mindmap-layout.ts";
 
 type MeasuredTopic={
   topic:Topic;size:TopicSize;depth:number;branch:number;parent?:Id;
-  children:MeasuredTopic[];x:number;y:number;
+  children:MeasuredTopic[];x:number;y:number;gridRow?:number;gridRail?:number;
 };
 type Measure=(topic:Topic,depth:number)=>TopicSize;
 
@@ -23,9 +23,11 @@ function visibleTree(map:MindMap,measure:Measure):MeasuredTopic[]{
 }
 
 export const treeIndent=(scale:number,spacing:number)=>(27+spacing/3)*scale;
+export const treeTableStep=(scale:number,spacing:number)=>(16+spacing/5)*scale;
+export const gridLevelGap=(scale:number,spacing:number)=>(30+spacing)*scale;
 
-function placeTree(rows:readonly MeasuredTopic[],scale:number,spacing:number){
-  const root=rows[0],left=-root.size.width/2,indent=treeIndent(scale,spacing),gap=spacing*scale;
+function placeRows(rows:readonly MeasuredTopic[],indent:number,gap:number){
+  const root=rows[0],left=-root.size.width/2;
   let top=-root.size.height/2;
   for(const row of rows){
     row.x=left+row.depth*indent;
@@ -59,15 +61,62 @@ function placeLevels(rows:readonly MeasuredTopic[],vertical:boolean,levelGap:num
   }
 }
 
+type GridCell={x:number;y:number;row:number};
+type GridBlock={width:number;height:number;cells:GridCell[];rail?:number};
+function cellStarts(sizes:readonly number[],gap:number){
+  const starts=[0];
+  for(const size of sizes)starts.push(starts.at(-1)!+size+gap);
+  return starts;
+}
+
+function placeGrid(rows:readonly MeasuredTopic[],scale:number,spacing:number){
+  const blocks=new Map<MeasuredTopic,GridBlock>(),verticalGap=gridLevelGap(scale,spacing),horizontalGap=(14+spacing)*scale;
+  for(let i=rows.length-1;i>=0;i--){
+    const parent=rows[i],children=parent.children;
+    if(!children.length){blocks.set(parent,{width:parent.size.width,height:parent.size.height,cells:[]});continue;}
+    const columns=Math.min(4,Math.ceil(Math.sqrt(children.length)));
+    const widths:number[]=[],heights:number[]=[];
+    const childBlocks=children.map(child=>blocks.get(child)!);
+    childBlocks.forEach((child,j)=>{
+      const col=j%columns,row=Math.floor(j/columns);
+      widths[col]=Math.max(widths[col]??0,child.width);
+      heights[row]=Math.max(heights[row]??0,child.height);
+    });
+    const xs=cellStarts(widths,horizontalGap),ys=cellStarts(heights,verticalGap);
+    const gridWidth=xs.at(-1)!-horizontalGap,railSize=heights.length>1?horizontalGap:0;
+    const width=Math.max(parent.size.width,gridWidth+railSize),height=parent.size.height+ys.at(-1)!;
+    const start=(width-gridWidth-railSize)/2+railSize;
+    const rail=railSize?start-railSize/2-width/2:undefined;
+    const cells=childBlocks.map((child,j)=>{
+      const column=j%columns,row=Math.floor(j/columns);
+      return {x:start+xs[column]+(widths[column]-child.width)/2,y:parent.size.height+verticalGap+ys[row],row};
+    });
+    blocks.set(parent,{width,height,cells,rail});
+  }
+  const root=rows[0];
+  root.x=-root.size.width/2;root.y=-root.size.height/2;
+  for(const parent of rows){
+    const block=blocks.get(parent)!,left=parent.x+(parent.size.width-block.width)/2;
+    parent.gridRail=block.rail;
+    parent.children.forEach((child,i)=>{
+      const cell=block.cells[i],width=blocks.get(child)!.width;
+      child.x=left+cell.x+(width-child.size.width)/2;
+      child.y=parent.y+cell.y;child.gridRow=cell.row;
+    });
+  }
+}
+
 export function structuredLayout(map:MindMap,layout:StructuredMindLayout,measure:Measure,scale:number,spacing:number):readonly LocalTopic[]{
   const rows=visibleTree(map,measure);
   switch(layout){
-    case "tree":placeTree(rows,scale,spacing);break;
+    case "tree":placeRows(rows,treeIndent(scale,spacing),spacing*scale);break;
     case "logic":placeLevels(rows,false,(36+spacing)*scale,spacing*scale);break;
     case "org":placeLevels(rows,true,(26+spacing)*scale,spacing*scale);break;
     case "bracket":placeLevels(rows,false,(54+spacing)*scale,spacing*scale);break;
+    case "tree-table":placeRows(rows,0,(18+spacing/2)*scale);break;
+    case "grid":placeGrid(rows,scale,spacing);break;
   }
-  return rows.map(({topic,depth,branch,parent,x,y,size:{width,height,lines,fontSize,checkLabelWidth}})=>({
-    topic,depth,branch,parent,side:"right",box:{at:{x,y},width,height,rotation:0},lines,fontSize,checkLabelWidth,
+  return rows.map(({topic,depth,branch,parent,x,y,gridRow,gridRail,size:{width,height,lines,fontSize,checkLabelWidth}})=>({
+    topic,depth,branch,parent,side:"right",box:{at:{x,y},width,height,rotation:0},lines,fontSize,checkLabelWidth,gridRow,gridRail,
   }));
 }

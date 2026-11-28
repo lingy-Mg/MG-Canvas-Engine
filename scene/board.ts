@@ -173,12 +173,12 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
       const local:readonly PaintedTopic[]=preview?.topicLayouts?.get(id)??layoutMap(object),cached=topicGeometry.get(local);
       if(cached?.id===id&&cached.theme===object.theme&&cached.skin===object.skin&&cached.colors===object.branchColors){groups.push(placeTopics(cached.group,object.origin));continue;}
       const light=mindPalette(object.theme),dark=mindPalette(object.theme,"dark");
-      for(const {map,branch,alpha,points,width,curved,junction} of mindBranches(object,local)){
+      for(const {map,branch,alpha,points,width,curved,junction,rule} of mindBranches(object,local)){
         const colors=map.theme===object.theme?light:mindPalette(map.theme);
         const darkColors=map.theme===object.theme?dark:mindPalette(map.theme,"dark");
         const slot=map.branchColors?.[branch]??branch;
-        const color=slot<0?colors.root.stroke:colors.branches[slot%colors.branches.length].line;
-        const darkColor=slot<0?darkColors.root.stroke:darkColors.branches[slot%darkColors.branches.length].line;
+        const color=rule?canvasThemes.light.tableGrid:slot<0?colors.root.stroke:colors.branches[slot%colors.branches.length].line;
+        const darkColor=rule?canvasThemes.dark.tableGrid:slot<0?darkColors.root.stroke:darkColors.branches[slot%darkColors.branches.length].line;
         line(points,color,width,undefined,curved,false,
           junction?Math.max(width,junction.end)/2:curved?0:width/2,{darkColor,...(junction?{junction}:{})});
         if(alpha!==undefined&&alpha<1)items[items.length-1]={...items[items.length-1],topicAlpha:alpha};

@@ -141,16 +141,21 @@ export class MindMapInput {
     if(!focused||!map||this.editor.isLocked(map.id)||this.editor.isHidden(map.id))return;
     const rows=layoutMap(this.displayMap(map)),index=layoutIndex(rows),from=index.get(focused.topicId);
     if(!from)return;
-    const vertical=key==="arrowup"||key==="arrowdown",org=map.layout==="org";
+    const vertical=key==="arrowup"||key==="arrowdown",grid=map.layout==="grid";
+    const verticalBranches=map.layout==="org"||grid;
     if(!vertical&&key!=="arrowleft"&&key!=="arrowright")return;
-    const direction=key==="arrowup"||key==="arrowleft"?-1:1,coordinate=org?centerX:centerY;
+    const direction=key==="arrowup"||key==="arrowleft"?-1:1,coordinate=verticalBranches?centerX:centerY;
     let next:LocalTopic|undefined;
-    if(vertical===org){
+    if(vertical===verticalBranches){
       this.branchNavigation??={coordinate:coordinate(from),lastChild:{left:new Map(),right:new Map()}};
       next=branchTopic(from,direction<0?"left":"right",index,this.branchNavigation,coordinate);
     }else{
       this.branchNavigation=undefined;
-      next=map.layout==="tree"?rows[rows.indexOf(from)+direction]:peerTopic(from,rows,direction,coordinate,!org);
+      if(map.layout==="tree"||map.layout==="tree-table")next=rows[rows.indexOf(from)+direction];
+      else if(grid&&from.parent){
+        const siblings=map.topics[from.parent].childIds;
+        next=index.get(siblings[siblings.indexOf(from.topic.id)+direction]);
+      }else if(!grid)next=peerTopic(from,rows,direction,coordinate,!verticalBranches);
     }
     if(next){
       this.selectTopic(map,next.topic.id);
@@ -210,7 +215,7 @@ export class MindMapInput {
       this.editor.isLocked(map.id)||this.editor.isHidden(map.id)){this.clearDrop();return true;}
     const shown=this.displayMap(map),topicId=pointer.ref.topicId,parents=parentIndex(map);
     const primary=isDirectionalMindLayout(map.layout)&&pointer.branches.every(id=>parents.get(id)===map.rootId);
-    const rows=this.displayedRows?.(map.id)??layoutMap(shown),axis=map.layout==="org"?"x":"y";
+    const rows=this.displayedRows?.(map.id)??layoutMap(shown),axis=map.layout==="org"||map.layout==="grid"?"x":"y";
     const drop=topicDropAt(shown,rows,topicId,pointer.branches,world,zoom,primary,axis);
     if(!drop){this.clearDrop();return true;}
     const last=this.target?.drop;
