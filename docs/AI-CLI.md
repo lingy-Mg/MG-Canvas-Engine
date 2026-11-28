@@ -13,7 +13,7 @@ $state = & $mg read | ConvertFrom-Json
 $state.objects | Format-Table id,kind,label
 ```
 
-Explorer 双击已关联的 `.mgcanvas` 文件会打开桌面工作台。已有工作台时，文件交给当前窗口。`mgcanvas open` 同样沿用打开项目的流程，包括对活动编辑和未保存内容的检查。`NO_WINDOW` 表示需要先打开工作台。
+Explorer 双击已关联的 `.mgcanvas` 文件会打开桌面工作台。已打开多个窗口时，桌面 CLI 和 Explorer 打开请求使用最近获得焦点的工作台窗口。`mgcanvas open` 同样沿用打开项目的流程，包括对活动编辑和未保存内容的检查。`NO_WINDOW` 表示需要先打开工作台。
 
 `tools` 返回实时工具目录、输入 Schema 和注解。`read` 等同于 `call canvas_read`。每次 `call` 接受一个 JSON 参数对象，省略时使用 `{}`。中文参数可通过 UTF-8 文件 `--args-file PATH` 传入，支持 BOM。自动化也可用 `--stdin` 或 `--args-file -` 写入 UTF-8 标准输入，再关闭输入流。单次命令在标准输出返回一行 JSON，中文和其他非 ASCII 字符用 JSON 转义保留。
 

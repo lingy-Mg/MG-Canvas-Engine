@@ -27,12 +27,12 @@ assert.equal(config.plugins, undefined);
 assert.deepEqual(await readdir(resolve(host, "capabilities")), ["workbench.json"]);
 assert.deepEqual(await json(resolve(host, "capabilities/workbench.json")), {
   identifier: "workbench",
-  webviews: ["main"],
+  webviews: ["main", "project-*"],
   permissions: ["allow-desktop-bridge"],
 });
 assert.deepEqual(await readdir(resolve(host, "permissions")), ["desktop-bridge.toml"]);
 assert.match(await read(resolve(host, "permissions/desktop-bridge.toml")),
-  /^\[\[permission\]\]\s+identifier = "allow-desktop-bridge"\s+description = "[^"\r\n]+"\s+commands\.allow = \["desktop_next", "desktop_complete"\]\s*$/);
+  /^\[\[permission\]\]\s+identifier = "allow-desktop-bridge"\s+description = "[^"\r\n]+"\s+commands\.allow = \["desktop_next", "desktop_complete", "desktop_new_project", "desktop_close_project", "desktop_save_project"\]\s*$/);
 
 function checkCsp(csp, expected) {
   assert.deepEqual(csp.split(";").map((entry) => entry.trim()).filter(Boolean).sort(),

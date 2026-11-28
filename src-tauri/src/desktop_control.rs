@@ -13,7 +13,7 @@ use windows_sys::Win32::Storage::FileSystem::{
 #[cfg(windows)]
 pub mod pipe;
 
-const PROJECT_LIMIT: usize = 72 * 1024 * 1024;
+pub const PROJECT_LIMIT: usize = 72 * 1024 * 1024;
 pub const ARGUMENT_LIMIT: usize = 1024 * 1024;
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -115,7 +115,7 @@ pub fn read_utf8(reader: impl Read, limit: usize) -> Result<String, Failure> {
     Ok(input)
 }
 
-pub fn write_new(path: &Path, data: &[u8]) -> Result<(), Failure> {
+pub fn stage_output(path: &Path, data: &[u8]) -> Result<tempfile::NamedTempFile, Failure> {
     let parent = path
         .parent()
         .filter(|path| !path.as_os_str().is_empty())
@@ -123,6 +123,11 @@ pub fn write_new(path: &Path, data: &[u8]) -> Result<(), Failure> {
     let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(Failure::io)?;
     temp.write_all(data).map_err(Failure::io)?;
     temp.as_file().sync_all().map_err(Failure::io)?;
+    Ok(temp)
+}
+
+pub fn write_new(path: &Path, data: &[u8]) -> Result<(), Failure> {
+    let temp = stage_output(path, data)?;
     temp.persist_noclobber(path).map_err(|failure| {
         if failure.error.kind() == io::ErrorKind::AlreadyExists {
             Failure::new("EXISTS", "Output already exists")

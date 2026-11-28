@@ -42,8 +42,8 @@ export function createLiveCommands({editor,vault,epoch,busy,focusedTopic,save,na
   function status(skipSaving=false) {
     return {source:"session",revision:revision(),dirty:editor.dirty,busy:blockers(skipSaving).length>0,canUndo:editor.canUndo,canRedo:editor.canRedo};
   }
-  function snapshot() {
-    return {...status(),project:encodeProject(editor.doc,vault,names)};
+  function snapshot(projectNames=names) {
+    return {...status(),project:encodeProject(editor.doc,vault,projectNames)};
   }
   function layer(id:string){
     const item=objectById(editor.doc,id);

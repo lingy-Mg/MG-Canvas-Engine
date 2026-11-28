@@ -11,13 +11,14 @@ export function WorkspaceHeader(){
           <HeaderGlyph name="file"/><span className="header-command-label">文件</span><HeaderGlyph name="chevron"/>
         </summary>
         <div id="file-actions" className="header-popover header-file-actions">
+          <Control as="button" id="project-new" className="header-file-action" type="button" hidden title="在新窗口新建文件（Ctrl+N）" aria-keyshortcuts="Control+N"><HeaderGlyph name="plus"/>新建文件</Control>
           <Control as="button" id="project-open" className="header-file-action" type="button" title="导入项目文件" aria-label="导入"><HeaderGlyph name="import"/>导入文件…</Control>
           <Control as="button" id="project-export" className="header-file-action" type="button" title="导出项目文件" aria-label="导出"><HeaderGlyph name="upload"/>导出工程文件…</Control>
-          <div className="header-file-history">
+          <Control id="file-recovery" className="header-file-history">
             <div className="header-section-label">保存历史</div>
             <Control as="button" id="open" className="header-file-action" type="button" title="打开最近保存的画板">重开最近保存</Control>
             {localCopies.map(copy=><Control key={copy} as="button" id={"open-"+copy} className="header-file-action" type="button" hidden/>)}
-          </div>
+          </Control>
         </div>
       </Control>
       <div className="header-project">

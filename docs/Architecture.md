@@ -34,7 +34,7 @@ CLI 与 stdio MCP 可读取磁盘工程，或通过回环桥接操作授权浏�
 | --- | --- |
 | Web | `npm run build` 生成 `dist/app` 的 HTML、CSS 和本地 React bundle。`npm run preview` 提供 HTTP 入口，存储由该来源提供。 |
 | 离线 HTML | 构建将同一 bundle 和 CSS 内嵌。CLI 可向 HTML 加入工程。文件来源的存储可用性由浏览器决定，工程导入和导出用于跨来源迁移。 |
-| Tauri | `npm run desktop:assets` 以严格 CSP 所需的外链形式暂存同一 bundle、CSS 和入口。Rust 启动器加载本地 WebView2，现有工程导入、导出和现场恢复沿用 Web API。Web 预览与桌面各有自己的存储来源。 |
+| Tauri | `npm run desktop:assets` 以严格 CSP 所需的外链形式暂存同一 bundle、CSS 和入口。Rust 启动器加载本地 WebView2。每个工作台窗口持有自己的会话和文件关联。原生保存由 Rust 打开 Windows 文件对话框、检查磁盘修订并写入同一工程格式。启动窗口的现场恢复沿用 Web API。 |
 
 [构建脚本](../scripts/build.mjs) · [预览服务器](../scripts/serve.mjs) · [Tauri 启动器](../src-tauri/src/main.rs) · [Tauri 配置](../src-tauri/tauri.conf.json)
 
@@ -47,7 +47,7 @@ CLI 与 stdio MCP 可读取磁盘工程，或通过回环桥接操作授权浏�
 ## 迁移顺序与验收
 
 1. **启动和持久化边界（已实施）。** 工作台通过 `WorkspaceSource` 接收本地或授权会话的启动方式。只有本地工作台打开本地画板存储。平台层持有手动副本的历史键、探测结果、并发比较基线与连接；卸载时已受理的手动保存按序完成，迟到的打开连接会关闭。工作台负责确认切换、应用保存回执及恢复焦点。验收覆盖 Web 和离线编辑、撤销、剪贴板、旧工程回读、手动重开、自动恢复冲突、组合输入，以及 CLI 页的磁盘操作。
-2. **Tauri 封装和工作台 UI。** 桌面继续使用 `WorkspaceSource` 的本地入口、`WorkspaceApp` 及现有控件动作，沿用同一工程格式。布局调整须照顾画布可用区域、窗口最小尺寸、高 DPI、主题、面板焦点和快捷键。若增加系统文件对话框或原生保存，先将相应 I/O 交给平台适配，复用 `decodeProject`、图片校验和文档代次检查。仅授权实际使用的 Tauri 能力。验收先运行 `npm run desktop:assets` 和 `npm run check:desktop`，再在 Windows 安装和启动 NSIS 产物，用 WebView2 实测重开及导出、跨重启恢复、IME、剪贴板、触控板和手写笔。
+2. **Tauri 封装和工作台 UI。** 桌面继续使用 `WorkspaceSource` 的本地入口、`WorkspaceApp` 及现有控件动作，沿用同一工程格式。布局调整须照顾画布可用区域、窗口最小尺寸、高 DPI、主题、面板焦点和快捷键。原生打开复用 `decodeProject`、图片校验和文档代次检查。原生保存只接受 Windows 对话框选择或本机打开命令提供的路径，界面通过当前窗口的文件标识保存。验收先运行 `npm run desktop:assets` 和 `npm run check:desktop`，再在 Windows 安装和启动 NSIS 产物，用 WebView2 实测新建及保存、重开及导出、跨重启恢复、IME、剪贴板、触控板和手写笔。
 3. **按交互边界继续拆分运行时。** `editor-runtime.ts` 仍同时协调手势、文件／剪贴板、工具状态和选区浮层。后续优先提取需要接入原生宿主的 I/O 及其生命周期，然后按独立的工具或面板迁移。每次从正常应用入口覆盖触发、取消、提交和卸载；以同一份带图片的工程验证重开，以单次撤销验证事务边界。场景失效和坐标转换在修改前后应由现有渲染与设备回归对照。
 
 [设备验收](Device-Testing.md) · [项目验证命令](../package.json)

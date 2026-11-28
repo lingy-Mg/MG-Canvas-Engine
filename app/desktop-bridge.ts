@@ -1,4 +1,5 @@
 import {invoke,isTauri} from "@tauri-apps/api/core";
+import {getCurrentWebview} from "@tauri-apps/api/webview";
 import {isRecord} from "../core/document.ts";
 import {CommandError} from "../features/board-commands.ts";
 import type {CanvasToolPayload,CanvasTools} from "../platform/canvas-tools.ts";
@@ -10,7 +11,7 @@ type Hooks={
   signal:AbortSignal;
   ready:Promise<void>;
   tools:CanvasTools;
-  open:(fileName:string,encoded:string)=>Promise<CanvasToolPayload>;
+  open:(fileName:string,encoded:string,fileId?:string)=>Promise<CanvasToolPayload>;
   snapshot:()=>CanvasToolPayload;
 };
 
@@ -26,7 +27,7 @@ async function dispatch(job:Job,hooks:Hooks):Promise<CanvasToolPayload>{
       case "open":{
         const {fileName}=readProjectNames(args);
         if(!fileName||typeof args.encoded!=="string")return {ok:false,code:"INVALID",message:"桌面打开请求缺少项目名称或内容。"};
-        return await hooks.open(fileName,args.encoded);
+        return await hooks.open(fileName,args.encoded,typeof args.fileId==="string"?args.fileId:undefined);
       }
       case "snapshot":return hooks.snapshot();
       default:return {ok:false,code:"INVALID",message:"未知的桌面操作。"};
@@ -105,3 +106,8 @@ function pause(ms:number,signal:AbortSignal):Promise<void>{
 
 export const isDesktopWorkbench=isTauri;
 export const attachDesktopBridge=createDesktopBridge(invoke);
+export const isNewDesktopProject=()=>getCurrentWebview().label.startsWith("project-");
+export const newDesktopProject=()=>invoke<void>("desktop_new_project");
+export const closeDesktopProject=()=>invoke<void>("desktop_close_project");
+export const saveDesktopProject=(encoded:string,fileId:string|undefined,suggestedName:string)=>
+  invoke<{fileId:string;fileName:string}|null>("desktop_save_project",{encoded,fileId,suggestedName});

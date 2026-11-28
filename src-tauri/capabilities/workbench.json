@@ -1,5 +1,5 @@
 {
   "identifier": "workbench",
-  "webviews": ["main"],
+  "webviews": ["main", "project-*"],
   "permissions": ["allow-desktop-bridge"]
 }

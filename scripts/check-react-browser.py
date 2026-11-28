@@ -82,8 +82,33 @@ def verify_desktop_bridge(context, url):
     # Exercise the official Tauri JS wrapper against a queue in this isolated context.
     context.add_init_script("""{
       const state = {next: null, serial: 0, jobs: [], replies: new Map()};
+      const currentView = () => ({label: new URLSearchParams(location.search).get("window") || "main"});
+      const files = window.desktopTestFiles = {
+        saves: [], closeRequests: 0,
+        finish(result, error) {
+          const save = state.save;
+          state.save = undefined;
+          if (error) save.reject(error);
+          else save.resolve(result);
+        },
+      };
       window.isTauri = true;
-      window.__TAURI_INTERNALS__ = {invoke: (command, args) => {
+      window.__TAURI_INTERNALS__ = {
+        metadata: {get currentWebview() { return currentView(); }, get currentWindow() { return currentView(); }},
+        invoke: (command, args) => {
+        if (command === "desktop_new_project") {
+          window.open("/index.html?window=project-" + crypto.randomUUID(), "_blank");
+          return Promise.resolve();
+        }
+        if (command === "desktop_close_project") {
+          files.closeRequests++;
+          return Promise.resolve();
+        }
+        if (command === "desktop_save_project") {
+          if (state.save) throw Error("Overlapping desktop saves");
+          files.saves.push(args);
+          return new Promise((resolve, reject) => { state.save = {resolve, reject}; });
+        }
         if (command === "desktop_next") {
           if (state.next) throw Error("Overlapping desktop polls");
           return state.jobs.length ? state.jobs.shift() : new Promise(resolve => { state.next = resolve; });
@@ -115,20 +140,28 @@ def verify_desktop_bridge(context, url):
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.goto(url)
 
-    def invoke(action, **args):
-        return page.evaluate("""request => Promise.race([
+    def invoke_on(target, action, **args):
+        return target.evaluate("""request => Promise.race([
           window.desktopTest(request),
           new Promise((_, reject) => setTimeout(() => reject(Error("Desktop request timed out: " + request[0])), 10000))
         ])""", [action, args])
 
+    def invoke(action, **args):
+        return invoke_on(page, action, **args)
+
     encoded = FIXTURE.read_text(encoding="utf-8")
     expected = json.loads(encoded)
     original = expected["document"]["objects"]["flow-submit"]["label"]
-    opened = invoke("open", fileName=FIXTURE.name, encoded="\ufeff" + encoded)
+    opened = invoke("open", fileName=FIXTURE.name, encoded="\ufeff" + encoded, fileId="original-file")
     assert opened["ok"], opened
     expect(page.locator("#status")).to_contain_text("项目已打开")
     expect(page.locator("#canvas")).to_be_focused()
     expect(page.locator("#project-title")).to_have_text(expected.get("title", FIXTURE.stem))
+    page.locator("#save").click()
+    expect(page.locator("#status")).to_have_text("保存中…")
+    assert page.evaluate("desktopTestFiles.saves[0].fileId") == "original-file"
+    page.evaluate("fileName => desktopTestFiles.finish({fileId: 'original-file', fileName})", FIXTURE.name)
+    expect(page.locator("#status")).to_have_text("已保存到工程文件")
     assert {tool["name"] for tool in invoke("tools")["tools"]} == {
         "canvas_read", "canvas_edit", "canvas_draw_flow", "canvas_history", "canvas_view"}
 
@@ -144,6 +177,8 @@ def verify_desktop_bridge(context, url):
     assert revision == opened["revision"] == read()["revision"]
     assert project["document"] == expected["document"] and project["assets"] == expected["assets"]
     assert {item["kind"] for item in read()["objects"]} == {"shape", "connector", "mindmap", "image"}
+    verify_new_desktop_project(page, invoke_on)
+    assert snapshot() == (revision, project)
     assert invoke("open", fileName="invalid.mgcanvas", encoded="{}")["code"] == "INVALID"
     # Preserve PNG container framing but corrupt its compressed image payload.
     corrupt = json.loads(encoded)
@@ -258,6 +293,74 @@ def verify_desktop_bridge(context, url):
     page.close()
 
 
+def verify_new_desktop_project(main, invoke):
+    open_header_disclosure(main, "file-history")
+    with main.expect_popup() as opened:
+        main.locator("#project-new").click()
+    project = opened.value
+    title, status, save = (project.locator("#" + id) for id in ["project-title", "status", "save"])
+    expect(title).to_have_text("未命名")
+    expect(status).to_have_text("未保存")
+    initial = invoke(project, "snapshot")
+    empty = json.loads(initial["encoded"])
+    assert not empty["document"]["order"] and not empty["assets"], initial
+    assert empty["document"]["id"] != json.loads(invoke(main, "snapshot")["encoded"])["document"]["id"]
+
+    with project.expect_popup() as opened:
+        project.keyboard.press("Control+n")
+    another = opened.value
+    expect(another.locator("#project-title")).to_have_text("未命名")
+    other = json.loads(invoke(another, "snapshot")["encoded"])
+    assert not other["document"]["order"] and other["document"]["id"] != empty["document"]["id"]
+    another.close()
+
+    edited = invoke(project, "call", name="canvas_edit", arguments={
+        "baseRevision": initial["revision"], "operationId": "new-shape",
+        "operations": [{"op": "node", "id": "flow-submit", "label": "独立窗口草稿", "x": 0, "y": 0}],
+    })
+    assert edited["ok"], edited
+    save.click()
+    expect(status).to_have_text("未保存 · 请选择保存位置")
+    expect(save).to_be_disabled()
+    calls = project.evaluate("desktopTestFiles.saves")
+    assert len(calls) == 1 and calls[0].get("fileId") is None and calls[0]["suggestedName"] == "未命名"
+    assert json.loads(calls[0]["encoded"])["document"]["objects"]["flow-submit"]["label"] == "独立窗口草稿"
+    project.evaluate("desktopTestFiles.finish(null)")
+    expect(status).to_have_text("未保存 · 已取消选择保存位置")
+    expect(title).to_have_text("未命名")
+    project.once("dialog", lambda dialog: dialog.dismiss())
+    project.evaluate("window.dispatchEvent(new Event('mgcanvas-close-request'))")
+    assert project.evaluate("desktopTestFiles.closeRequests") == 0
+
+    project.keyboard.press("Control+s")
+    expect(status).to_have_text("未保存 · 请选择保存位置")
+    project.evaluate("desktopTestFiles.finish({fileId: 'first-save', fileName: '巡检 初稿.mgcanvas'})")
+    expect(title).to_have_text("巡检 初稿")
+    expect(status).to_have_text("已保存到工程文件")
+    saved = invoke(project, "snapshot")
+    assert saved["fileName"] == "巡检 初稿.mgcanvas" and saved["revision"] == edited["revision"]
+    assert json.loads(saved["encoded"])["fileName"] == saved["fileName"]
+
+    edited_again = invoke(project, "call", name="canvas_edit", arguments={
+        "baseRevision": saved["revision"], "operationId": "rename-shape",
+        "operations": [{"op": "update", "id": "flow-submit", "fields": {"label": "再次编辑"}}],
+    })
+    assert edited_again["ok"], edited_again
+    expect(status).to_have_text("未保存")
+    save.click()
+    expect(status).to_have_text("保存中…")
+    assert project.evaluate("desktopTestFiles.saves.at(-1).fileId") == "first-save"
+    project.evaluate("desktopTestFiles.finish(null, '磁盘上的工程文件已更改')")
+    expect(status).to_have_text("未保存 · 保存失败：磁盘上的工程文件已更改")
+    save.click()
+    expect(status).to_have_text("保存中…")
+    project.evaluate("desktopTestFiles.finish({fileId: 'first-save', fileName: '巡检 初稿.mgcanvas'})")
+    expect(status).to_have_text("已保存到工程文件")
+    project.evaluate("window.dispatchEvent(new Event('mgcanvas-close-request'))")
+    assert project.evaluate("desktopTestFiles.closeRequests") == 1
+    project.close()
+
+
 def verify_desktop(browser):
     config = json.loads((ROOT / "src-tauri/tauri.conf.json").read_bytes())
     csp = config["app"]["security"]["csp"]
@@ -266,7 +369,7 @@ def verify_desktop(browser):
     content_types = {"/index.html": "text/html", "/app/main.js": "text/javascript", "/app/style.css": "text/css"}
 
     def request(route):
-        path = route.request.url.removeprefix(origin)
+        path = route.request.url.removeprefix(origin).split("?", 1)[0]
         if path in content_types:
             route.fulfill(path=assets / path[1:], content_type=content_types[path],
                           headers={"Content-Security-Policy": csp})
@@ -279,7 +382,7 @@ def verify_desktop(browser):
     with browser.new_context(accept_downloads=True) as context:
         context.route("**/*", request)
         verify_desktop_bridge(context, f"{origin}/index.html")
-    print("React desktop assets opened, edited, undid and round-tripped a project in Chrome with the Tauri CSP.")
+    print("React desktop assets verified separate workbenches, project saves, undo and round-trip in Chrome with the Tauri CSP.")
 
 
 def verify_web(browser):

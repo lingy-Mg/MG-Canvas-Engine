@@ -96,7 +96,7 @@ import type { TopicDraft,TopicRelation,TopicRef } from "../features/mindmap.ts";
 import { topicBox,topicTier } from "../features/mindmap-layout.ts";
 import { demo,demoTitle } from "./demo.ts";
 import { attachBridge, watchInspector } from "./cli-bridge.ts";
-import {attachDesktopBridge,isDesktopWorkbench} from "./desktop-bridge.ts";
+import {attachDesktopBridge,closeDesktopProject,isDesktopWorkbench,isNewDesktopProject,newDesktopProject,saveDesktopProject} from "./desktop-bridge.ts";
 import {createCanvasTools} from "./canvas-tool-host.ts";
 import type {CanvasToolPayload} from "../platform/canvas-tools.ts";
 import {fitCanvas} from "./canvas-fit.ts";
@@ -116,7 +116,7 @@ import type {WorkspaceSource} from "./workspace-source.ts";
 export function startEditor(hosts:{viewport:HTMLElement;canvas:HTMLCanvasElement;feedback:HTMLCanvasElement},ui:WorkspaceUI,source:WorkspaceSource){
 const root=hosts.viewport.closest<HTMLElement>("#workspace")!.parentElement!;
 const lifetime=new AbortController();
-type NativeEvents=HTMLElementEventMap&WindowEventMap&DocumentEventMap&{pointerrawupdate:PointerEvent};
+type NativeEvents=HTMLElementEventMap&WindowEventMap&DocumentEventMap&{pointerrawupdate:PointerEvent;"mgcanvas-close-request":Event};
 function listen<K extends keyof NativeEvents>(target:EventTarget|undefined|null,type:K,callback:(event:NativeEvents[K])=>void,options:boolean|AddEventListenerOptions={}){
   if(!target)return;
   const opts=typeof options==="boolean"?{capture:options}:options;
@@ -152,17 +152,24 @@ const fitButton=required<HTMLButtonElement>("fit");
 const bridgePage=source.kind==="cli";
 const embeddedProject=source.kind==="local"?source.embeddedProject:undefined;
 const desktop=!bridgePage&&!embeddedProject&&isDesktopWorkbench();
+const newProjectWindow=desktop&&isNewDesktopProject();
+const startingBoard:BoardDocument=newProjectWindow?
+  {schemaVersion:1,id:allocateId("board"),theme:"paper",assets:{},objects:{},order:[]}:demo;
+ui.patch("project-new",{hidden:!desktop});
+ui.patch("file-recovery",{hidden:newProjectWindow});
 let liveCommands: Awaited<ReturnType<typeof attachBridge>>|undefined;
 const view = new CanvasView(canvas,{cardPlaceholders:true,overviewDetail:true});
 const pointerFeedback=new PointerFeedback(hosts.feedback);
 const motion=new SceneMotion(),motionPreference=window.matchMedia?.("(prefers-reduced-motion: no-preference)");
 listen(motionPreference,"change",()=>{if(!motionPreference.matches){motion.clear();scenePatchDirty=true;invalidate();}});
 const frameMeter=new FrameMeter(next=>ui.frameMeter.set(next));
-const editor = new EditorSession(demo,{ offset:{ x:0,y:0 },zoom:1 },prepareObjectDrag);
+const editor = new EditorSession(startingBoard,{ offset:{ x:0,y:0 },zoom:1 },prepareObjectDrag);
 let projectNames:ProjectNames={};
+let desktopFileId:string|undefined;
 function updateProjectHeading(){
   const stem=projectNames.fileName?.replace(/\.(mgcanvas|json)$/i,"").trim();
-  const name=projectNames.title||stem||(editor.doc.id===demo.id?demoTitle:editor.doc.id);
+  const fallback=editor.doc.id===demo.id?demoTitle:editor.doc.id===startingBoard.id&&newProjectWindow?"未命名":editor.doc.id;
+  const name=projectNames.title||stem||fallback;
   ui.patch("project-title",{caption:name,title:name});
   if(desktop)document.title=name+" · MG Canvas";
 }
@@ -304,7 +311,7 @@ let importedVersion:BoardDocument["schemaVersion"]|undefined;
 let hasStorage=false, requireChoice=false, unreadableCopy=false;
 let recoveryChoices:CopySlot[]=[];
 let saveConflict=false;
-const localCopies=bridgePage?undefined:openLocalBoardCopies(window,lifetime.signal);
+const localCopies=bridgePage||newProjectWindow?undefined:openLocalBoardCopies(window,lifetime.signal);
 
 async function inspectCopies():Promise<Copies>{
   const result=await localCopies!.inspect();
@@ -628,8 +635,11 @@ function updateStatus() {
   if(lifetime.signal.aborted)return;
   const selected=activeCopy??defaultCopy;
   const alternates=alternateCopies(selected),target=writeSlot();
-  const auto=recovery?.state==="saved"?(desktop?"本机恢复点已保存":"已自动保存到此浏览器"):recovery?.state==="pending"?"正在自动保存…":undefined;
-  const caption=saving?"保存中…":reopening?"正在打开…":importing?"导入图片…":(recovery?.state==="conflict"?"另一标签页已更新现场，请先导出当前修改，再刷新。":
+  const auto=recovery?.state==="saved"?"已自动保存到此浏览器":recovery?.state==="pending"?"正在自动保存…":undefined;
+  const desktopStatus=desktopFileId&&!editor.dirty?"已保存到工程文件":"未保存";
+  const caption=saving?(desktop&&!desktopFileId?"未保存 · 请选择保存位置":"保存中…"):
+    reopening?"正在打开…":importing?"导入图片…":desktop?
+    (savedHint?desktopStatus+" · "+savedHint:desktopStatus):(recovery?.state==="conflict"?"另一标签页已更新现场，请先导出当前修改，再刷新。":
     recovery?.state==="startup-edited"?"读取上次现场时已有新编辑，请先导出当前修改，再刷新恢复。":
     recovery?.state==="failed"?"自动保存失败，正在重试。可导出工程备份。":
     recovery?.state==="unavailable"?"现场存储不可用，可手动保存或导出工程。":undefined) ?? (savedHint&&auto?savedHint+" · "+auto:savedHint) ?? (
@@ -652,19 +662,21 @@ function updateStatus() {
     editor.doc.schemaVersion===2&&!localCopies?.hasIndexed()?"浏览器不能保存手写副本，请导出项目":
     activeCopy&&activeCopy!==writeSlot()&&localCopies?.hasIndexed()&&!localCopies!.vacant(writeSlot()==="ink"?"ink":"protected")?(writeSlot()==="ink"?"手写副本已存在，请打开它或导出当前画板":"旧副本可以查看或导出，不会覆盖当前副本"):
     activeCopy&&activeCopy!==writeSlot()&&localCopies?.hasIndexed()?(writeSlot()==="ink"?"首次保存会另建手写副本，保留原件":"旧副本；首次保存会另建当前副本"):
-    editor.dirty?"未保存":desktop?"本机副本已保存":"已保存到此浏览器");
+    editor.dirty?"未保存":"已保存到此浏览器");
   ui.patch("status",{caption,title:caption,"data-workspace":recovery?.state});
-  ui.patch("save",{disabled:Boolean(reopening||ink.drawing||(bridgePage?!liveCommands:!canSaveLocally())),
-    ...(bridgePage?{title:"保存到工程文件（Ctrl+S）","aria-label":"保存到工程文件"}:{})});
+  ui.patch("save",{disabled:Boolean(reopening||ink.drawing||(bridgePage?!liveCommands:desktop?
+    storageRead==="checking"||saving||importing:!canSaveLocally())),
+    ...(bridgePage||desktop?{title:"保存到工程文件（Ctrl+S）","aria-label":"保存到工程文件"}:{})});
+  const switching=reopening||Boolean(desktop&&saving);
   const labeled=Boolean(alternates.length&&selected);
-  ui.patch("open",{disabled:reopening||storageRead==="checking"||!selected,caption:labeled?copyLabels[selected!]:"重开最近保存",
+  ui.patch("open",{disabled:switching||storageRead==="checking"||!selected,caption:labeled?copyLabels[selected!]:"重开最近保存",
     title:labeled?"打开本地"+copyLabels[selected!]:"打开当前使用的本地画板"});
   for(const [index,button] of alternateButtons.entries()){
     const slot=alternates[index];
-    ui.patch(button.id,{hidden:!slot,disabled:reopening||storageRead==="checking",
+    ui.patch(button.id,{hidden:!slot,disabled:switching||storageRead==="checking",
       ...(slot?{caption:copyLabels[slot],title:"打开本地"+copyLabels[slot]}:{})});
   }
-  ui.patch("project-open",{disabled:reopening||bridgePage});
+  ui.patch("project-open",{disabled:switching||bridgePage});
   ui.patch("project-export",{disabled:reopening});
   ui.patch("tool-image",{disabled:reopening});
 }
@@ -1806,10 +1818,18 @@ listen(document,"keydown",event=>{
     (event.target===canvas||event.target===textOverlay.field)&&formatBar.focus()){event.preventDefault();event.stopPropagation();}
 },true);
 listen(document,"keydown",event=>{
-  if(!textOverlay.active||textOverlay.inComposition||event.isComposing||event.keyCode===229||
-    !(event.ctrlKey||event.metaKey)||event.shiftKey||event.altKey||event.key.toLowerCase()!=="s")return;
+  if(textOverlay.inComposition||event.isComposing||event.keyCode===229||
+    !(event.ctrlKey||event.metaKey)||event.shiftKey||event.altKey)return;
+  const key=event.key.toLowerCase();
+  if(desktop&&key==="n"){
+    event.preventDefault();event.stopPropagation();if(!event.repeat)void createProjectWindow();
+    return;
+  }
+  if(key!=="s")return;
+  if(!textOverlay.active&&(!desktop||event.target===canvas||keyboardLayer(event.target)||ignoreShortcut(event.target)))return;
   event.preventDefault();event.stopPropagation();if(event.repeat)return;
-  textOverlay.finishOutside(null);canvas.focus({preventScroll:true});void save();
+  if(textOverlay.active){textOverlay.finishOutside(null);canvas.focus({preventScroll:true});}
+  void save();
 },true);
 listen(window,"blur",()=>{hoverPoint=undefined;flow.clearHover();requestPointerFeedback();dismissArrange();});
 listen(window,"resize",placeArrange);
@@ -2524,7 +2544,32 @@ function navigateTopic(key:string):boolean{
   return true;
 }
 
+async function saveToProjectFile(){
+  if(storageRead==="checking"||reopening||saving||importing||textOverlay.active||ink.drawing)return;
+  const generation=editor.generation,revision=editor.history.revision;
+  const suggestedName=projectNames.fileName?.replace(/\.(mgcanvas|json)$/i,"")||projectNames.title||
+    (editor.doc.id===demo.id?demoTitle:"未命名");
+  saving++;savedHint=undefined;updateStatus();
+  try{
+    const result=await saveDesktopProject(encodeProject(editor.doc,vault,{title:projectNames.title}),desktopFileId,suggestedName);
+    if(lifetime.signal.aborted||generation!==editor.generation)return;
+    if(!result){savedHint="已取消选择保存位置";return;}
+    const renamed=result.fileName!==projectNames.fileName;
+    desktopFileId=result.fileId;
+    projectNames={...projectNames,fileName:result.fileName};
+    updateProjectHeading();
+    editor.markSaved(generation,revision);
+    if(renamed)recovery?.changed();
+    recovery?.flush();
+  }catch(error){
+    if(generation===editor.generation)savedHint="保存失败："+(error instanceof Error?error.message:String(error));
+  }finally{
+    saving--;updateStatus();
+  }
+}
+
 async function save(){
+  if(desktop)return saveToProjectFile();
   if(bridgePage){
     if(!liveCommands)return;
     try{await liveCommands.request("save",{baseRevision:liveCommands.status().revision},lifetime.signal);savedHint=editor.dirty?"已保存快照，页面仍有新修改":"已保存到工程文件";}
@@ -2563,7 +2608,7 @@ async function save(){
   }
 }
 async function reopen(slot=activeCopy??defaultCopy){
-  if(reopening||storageRead==="checking"||!slot||!canReplace("放弃当前未保存的修改，打开本地画板？"))return;
+  if(reopening||desktop&&saving||storageRead==="checking"||!slot||!canReplace("放弃当前未保存的修改，打开本地画板？"))return;
   const startRevision=editor.history.revision, startGeneration=editor.generation;
   const priorChoice=requireChoice;
   applyInkActions(ink.interrupt());reopening=true;savedHint=undefined;updateStatus();
@@ -2642,6 +2687,7 @@ function restoreTextDraft(draft:TextDraft){
   textOverlay.restoreDraft(draft);
 }
 async function startBrowserWorkspace(){
+  if(newProjectWindow){storageRead="ready";return;}
   const generation=editor.generation;
   const path=window.location?.pathname;
   let readyRecovery:Promise<WorkspaceData|undefined>|undefined;
@@ -2689,13 +2735,14 @@ async function startBrowserWorkspace(){
 function canReplace(message:string):boolean {
   return (!(editor.dirty&&editor.history.revision>0)&&!textOverlay.active)||window.confirm(message);
 }
-function adopt(project:ProjectPackage,saved:boolean,names:ProjectNames=project,draft?:TextDraft){
+function adopt(project:ProjectPackage,saved:boolean,names:ProjectNames=project,draft?:TextDraft,fileId?:string){
   if(lifetime.signal.aborted)return;
   const staged=new AssetVault(project.assets);
   dismissArrange();
   applyInkActions(ink.interrupt(true));setInkMode(false);
   textOverlay.close();armText(false);setFlowMode();exitMind();imageCache.reset();
   importedVersion=saved?undefined:project.document.schemaVersion;
+  desktopFileId=fileId;
   vault=staged;editor.open(project.document,saved);
   confirmRecoveredWorkspace=false;
   projectNames=readProjectNames(names);updateProjectHeading();
@@ -2878,23 +2925,37 @@ listen(canvas,"paste",event=>{
     savedHint=recovery?"文字已粘贴":"文字已粘贴，画板未保存";updateStatus();
   }
 });
-ui.on("project-open","click",()=>{if(!reopening)projectPicker.click();});
+async function createProjectWindow(){
+  if(!desktop)return;
+  try{await newDesktopProject();}
+  catch(error){savedHint="无法新建文件："+(error instanceof Error?error.message:String(error));updateStatus();}
+}
+ui.on("project-new","click",()=>void createProjectWindow());
+if(newProjectWindow)listen(window,"mgcanvas-close-request",()=>{
+  if(saving||reopening||importing)return;
+  if((editor.dirty&&editor.history.revision>0||textOverlay.active||mindDraft||paths.points.length)&&
+    !window.confirm("当前画板有未保存的修改。确定关闭窗口？"))return;
+  void closeDesktopProject().catch(error=>{
+    savedHint="无法关闭窗口："+(error instanceof Error?error.message:String(error));updateStatus();
+  });
+});
+ui.on("project-open","click",()=>{if(!reopening&&(!desktop||!saving))projectPicker.click();});
 ui.on("project-picker","change",()=>{
   const file=projectPicker.files?.[0];projectPicker.value="";
   if(file){if(markdownFile(file))void importMarkdown(file,markdownOrigin());else void openProjectFile(file);}
 });
 async function openProjectFile(file:File){
-  if(bridgePage||reopening||!canReplace("放弃当前编辑并打开这个项目？"))return;
+  if(bridgePage||reopening||desktop&&saving||!canReplace("放弃当前编辑并打开这个项目？"))return;
   if(file.size>MAX_PROJECT_CHARS){savedHint="项目文件过大。";updateStatus();return;}
   await importProject(file.name,()=>file.text());
 }
-async function openDesktopProject(fileName:string,encoded:string):Promise<CanvasToolPayload>{
+async function openDesktopProject(fileName:string,encoded:string,fileId?:string):Promise<CanvasToolPayload>{
   const blockers=canvasBlockers();
   if(blockers.length)return {ok:false,code:"BUSY",message:"请先结束当前编辑或文件操作。",blockingReasons:blockers};
   if(!confirmRecoveredWorkspace&&!canReplace("放弃当前编辑并打开这个项目？")){
     return {ok:false,code:"CANCELLED",message:"已取消打开项目。"};
   }
-  return importProject(fileName,()=>encoded,true);
+  return importProject(fileName,()=>encoded,true,fileId);
 }
 function sameProjectData(left:unknown,right:unknown):boolean{
   if(left===right)return true;
@@ -2916,7 +2977,7 @@ function matchesRecoveredProject(project:ProjectPackage):boolean{
     return true;
   });
 }
-async function importProject(fileName:string,read:()=>string|Promise<string>,external=false):Promise<CanvasToolPayload>{
+async function importProject(fileName:string,read:()=>string|Promise<string>,external=false,fileId?:string):Promise<CanvasToolPayload>{
   const generation=editor.generation, revision=editor.history.revision;
   applyInkActions(ink.interrupt());reopening=true;savedHint=undefined;updateStatus();
   function stillCurrent(){
@@ -2943,7 +3004,7 @@ async function importProject(fileName:string,read:()=>string|Promise<string>,ext
       if(decoded.width!==meta.pixelWidth||decoded.height!==meta.pixelHeight)throw new Error("项目图片尺寸不一致。");
     }
     if(!stillCurrent())return changed();
-    adopt(project,false,{title:project.title,fileName});
+    adopt(project,Boolean(fileId),{title:project.title,fileName},undefined,fileId);
     if((activeCopy==="table"&&importedVersion===6||activeCopy==="group"&&importedVersion===5||activeCopy==="path"&&importedVersion===3||activeCopy==="curve"&&importedVersion===4)&&
       localCopies!.baseline(activeCopy)!==undefined&&localCopies!.baseline(activeCopy)!==bytes)unopenedLocalBoard=true;
     if(external)canvas.focus({preventScroll:true});
@@ -3010,7 +3071,7 @@ if(embeddedProject)adopt(decodeProject(embeddedProject),false);
 if(!bridgePage){
   const ready=startBrowserWorkspace().finally(()=>{if(lifetime.signal.aborted)return;updateStatus();void exposeCanvasTools(window,document,canvasTools,lifetime.signal);});
   if(desktop)attachDesktopBridge({signal:lifetime.signal,ready,tools:canvasTools,open:openDesktopProject,snapshot:()=>{
-    const {project,revision}=currentLocalCommands().snapshot();
+    const {project,revision}=currentLocalCommands().snapshot(projectNames);
     return {ok:true,encoded:project,revision,...(projectNames.fileName?{fileName:projectNames.fileName}:{})};
   }});
 }
