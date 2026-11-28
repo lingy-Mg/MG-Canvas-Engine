@@ -52,7 +52,21 @@ function Invoke-MgTool([string]$Name, [hashtable]$Arguments) {
 - `BUSY` 后用 `canvas_read` 查 `blockingReasons`，让前台用户提交或取消手中的草稿，或等待项目操作结束；不要用按键替用户清理草稿。`STALE` 说明观察基线已变，从目标窗口重读并复核意图。若仍需提交，用新读取版本和新 ID 组一个新请求。`ID_CONFLICT` 表示原 ID 已用于不同内容，先调查原请求。`operationIndex` 从零开始。
 - 超时或退出码 5（`UNKNOWN_OUTCOME`）时先重读目标和版本，确认结果和窗口。需要取回同一次结果时，仅向原窗口和同一打开会话重发同名工具及完整原参数，包括旧的 `baseRevision` 和 `operationId`。`appliedRevision` 是首次应用版本，重放的 `revision` 是当时的当前版本，`replayed` 表明回执来自重放。会话切换、重开或目标不明时停止重发并核对当前状态。对 UI 粘贴，先在版面、选区和重读中查找实际新对象再决定是否重做。
 
-## 交付与复查
+## 无头渲染磁盘工程
+
+已创建或保存的 `.mgcanvas` 可以直接渲染。`png --file` 在 CLI 进程中使用隐藏且不激活的 WebView2 渲染器，无需启动桌面工作台。用完整 PNG 检查布局，用 `--id` 和 `--scale` 补拍关键对象。PowerShell 中直接调用 CLI。由 GUI 或 Python 启动而没有现成控制台时，可用 Windows 的 `CREATE_NO_WINDOW` 运行 CLI，避免弹出控制台窗口。
+
+```powershell
+$project = 'C:\Boards\会议室预约.mgcanvas'
+$out = Join-Path $env:TEMP ('mg-render-' + [guid]::NewGuid() + '.png')
+$result = & $mg png --file $project --out $out | ConvertFrom-Json
+if (!$result.ok) { throw ($result | ConvertTo-Json -Compress) }
+$result
+```
+
+仅在需要测试窗口交互时使用桌面工作台。独立 `MGCANVAS_INSTANCE` 可隔离工程会话，同一 Windows 桌面中的可见窗口仍可能获得焦点。
+
+## 交付与复查工作台快照
 
 用一个已经存在的输出目录，每次选尚不存在的文件名。以下三条命令可分别按需执行。
 
