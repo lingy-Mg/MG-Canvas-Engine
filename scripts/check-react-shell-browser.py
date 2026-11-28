@@ -255,6 +255,8 @@ def check_compact(page, entry, screenshots):
     page.keyboard.press("Enter")
     expect(page.locator("#frame-rate")).to_be_visible()
     page.keyboard.press("Tab")
+    expect(page.get_by_role("button", name="关闭视图设置")).to_be_focused()
+    page.keyboard.press("Tab")
     expect(page.locator("#theme-system")).to_be_focused()
     page.keyboard.press("Tab")
     expect(page.locator("#frame-rate")).to_be_focused()

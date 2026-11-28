@@ -6,7 +6,7 @@ export function NativeCanvasControls(){
   return <>
     <div id="canvas-utilities" data-canvas-top role="group" aria-label="画布设置">
       <WorkspaceViewMenu floating/>
-      <Control as="button" id="desktop-settings-open" type="button" className="workspace-command" aria-label="设置" title="设置" aria-haspopup="dialog">
+      <Control as="button" id="desktop-settings-open" type="button" className="workspace-command" aria-label="设置" title="设置" aria-haspopup="dialog" aria-controls="desktop-settings">
         <HeaderGlyph name="settings"/>
       </Control>
     </div>

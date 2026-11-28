@@ -4,29 +4,38 @@ import {HeaderGlyph} from "./HeaderCanvasActions.tsx";
 export function WorkspaceDialogs({native}:{native:boolean}){
   const drafts=useView(useWorkspace().desktopDrafts);
   return <>
-    <dialog id="desktop-settings" className={native?"workspace-dialog canvas-settings":"workspace-dialog"} aria-labelledby="desktop-settings-title">
-      <div className="workspace-dialog-heading">
+    <dialog id="desktop-settings" className={"workspace-dialog workspace-overlay"+(native?" canvas-settings":"")} aria-labelledby="desktop-settings-title">
+      <div className="overlay-heading">
         <h2 id="desktop-settings-title">设置</h2>
-        <form method="dialog"><button className="icon-button dialog-close" aria-label="关闭设置"><HeaderGlyph name="close"/></button></form>
+        <form method="dialog"><button className="icon-button overlay-close" aria-label="关闭设置"><HeaderGlyph name="close"/></button></form>
       </div>
       {native&&<div className="settings-project">
-        <Control as="strong" id="project-title" dir="auto">画板</Control>
-        <Control as="span" id="status" role="status" aria-live="polite"/>
+        <HeaderGlyph name="file"/>
+        <div>
+          <Control as="strong" id="project-title" dir="auto">画板</Control>
+          <Control as="span" id="status" role="status" aria-live="polite"/>
+        </div>
       </div>}
       <Control as="section" id="desktop-save-settings" className="settings-section" aria-labelledby="desktop-save-title">
-        <h3 id="desktop-save-title">自动保存</h3>
-        <p>编辑时保存恢复文件。正常关闭时将最新内容写入工程。</p>
+        <h3 id="desktop-save-title" className="overlay-label">自动保存</h3>
+        <p className="settings-description">编辑时保存恢复文件，正常关闭时写入工程。</p>
         <fieldset className="save-options">
-          <legend>未命名画板的保存位置</legend>
-          <label><Control as="input" id="close-to-desktop" type="radio" name="untitled-close" value="desktop" defaultChecked/>
-            <span><strong>自动保存到桌面</strong><small>重名时自动使用下一个可用文件名。</small></span></label>
-          <label><Control as="input" id="close-choose-path" type="radio" name="untitled-close" value="choose"/>
-            <span><strong>询问保存位置</strong><small>保存或关闭时选择文件夹和文件名。</small></span></label>
+          <legend className="overlay-label">未命名画板保存位置</legend>
+          <div className="save-option-list">
+            <label><Control as="input" id="close-to-desktop" type="radio" name="untitled-close" value="desktop" defaultChecked aria-labelledby="close-to-desktop-label" aria-describedby="close-to-desktop-hint"/>
+              <span><strong id="close-to-desktop-label">自动保存到桌面</strong><small id="close-to-desktop-hint">文件名重复时自动另取名称。</small></span>
+              <HeaderGlyph name="check"/>
+            </label>
+            <label><Control as="input" id="close-choose-path" type="radio" name="untitled-close" value="choose" aria-labelledby="close-choose-path-label" aria-describedby="close-choose-path-hint"/>
+              <span><strong id="close-choose-path-label">询问保存位置</strong><small id="close-choose-path-hint">保存或关闭时选择文件夹和文件名。</small></span>
+              <HeaderGlyph name="check"/>
+            </label>
+          </div>
         </fieldset>
         <Control id="desktop-settings-status" role="status" hidden/>
       </Control>
       <section className="settings-section" aria-labelledby="draft-recovery-title" hidden={!drafts?.length}>
-        <h3 id="draft-recovery-title">恢复未命名画板</h3>
+        <h3 id="draft-recovery-title" className="overlay-label">恢复未命名画板</h3>
         <ul className="draft-list">{drafts?.map(draft=><li key={draft.id}>
           <span>未命名画板<small>{new Date(draft.modified).toLocaleString()}</small></span>
           <button className="button" type="button" onClick={draft.restore}>恢复</button>
@@ -49,11 +58,14 @@ export function WorkspaceDialogs({native}:{native:boolean}){
         <Control as="button" id="restore-project" className="button primary" value="restore">恢复编辑</Control>
       </form>
     </dialog>
-    <dialog id="mind-outline-dialog" className="workspace-dialog outline-dialog" aria-labelledby="mind-outline-title">
-      <div className="workspace-dialog-heading"><h2 id="mind-outline-title">粘贴导入脑图</h2></div>
+    <dialog id="mind-outline-dialog" className="workspace-dialog workspace-overlay outline-dialog" aria-labelledby="mind-outline-title">
       <form id="mind-outline-form">
-        <label className="outline-field" htmlFor="mind-outline-text">粘贴按缩进排列的文本，每行开头可以带有短横线。</label>
-        <textarea id="mind-outline-text" spellCheck={false} placeholder={"会议室预约\n  - 服务器\n    服务器迁移"} aria-describedby="mind-outline-status"/>
+        <div className="overlay-heading">
+          <h2 id="mind-outline-title">粘贴导入脑图</h2>
+          <button className="icon-button overlay-close" formMethod="dialog" value="cancel" aria-label="关闭脑图导入"><HeaderGlyph name="close"/></button>
+        </div>
+        <p id="mind-outline-hint">每行一个主题，缩进分层，行首可加「-」。</p>
+        <textarea id="mind-outline-text" aria-label="脑图大纲" spellCheck={false} placeholder={"产品发布\n  - 准备\n    - 检查清单\n  - 宣传"} aria-describedby="mind-outline-hint mind-outline-status"/>
         <Control id="mind-outline-status" className="dialog-error" role="status"/>
         <div className="workspace-dialog-actions">
           <button className="button" formMethod="dialog" value="cancel">取消</button>

@@ -2298,11 +2298,14 @@ function changeHistory(redo:boolean){
 ui.on("undo","click",()=>changeHistory(false));
 ui.on("redo","click",()=>changeHistory(true));
 ui.on("fit","click",fit);
-setPressed("drag-snap",snapMoves);
+const snapState=nativeWorkspace?"aria-checked":"aria-pressed";
+ui.patch("drag-snap",{[snapState]:snapMoves});
 ui.on("drag-snap","click",event=>{
-  snapMoves=!snapMoves;setPressed("drag-snap",snapMoves);
+  snapMoves=!snapMoves;ui.patch("drag-snap",{[snapState]:snapMoves});
   try{window.localStorage?.setItem(snapStorageKey,snapMoves?"on":"off");}catch{/* Session selection still applies. */}
-  editor.setMoveBypass(bypassAlignment(event));canvas.focus({preventScroll:true});updateChrome();
+  editor.setMoveBypass(bypassAlignment(event));
+  if(!nativeWorkspace)canvas.focus({preventScroll:true});
+  updateChrome();
 });
 function zoomBy(factor:number){if(!editor.busy&&!ink.drawing)editor.zoomAt({x:width/2,y:height/2},factor);}
 ui.on("zoom-in","click",()=>zoomBy(1.25));
@@ -2429,6 +2432,7 @@ for(const popover of headerPopovers){
   const disclosure=popover.parentElement as HTMLDetailsElement;
   const summary=disclosure.querySelector("summary")!;
   const close=()=>{summary.focus({preventScroll:true});disclosure.open=false;};
+  if(disclosure.id==="diagnostics")ui.on("view-settings-close","click",close);
   listen(disclosure,"keydown",event=>{
     if(event.key!=="Escape"||event.defaultPrevented||event.isComposing||!disclosure.open)return;
     event.preventDefault();close();

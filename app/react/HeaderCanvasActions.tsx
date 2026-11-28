@@ -28,9 +28,13 @@ export function WorkspaceViewMenu({floating=false}:{floating?:boolean}){
       <summary id="diagnostics-toggle" className="workspace-command" title="视图设置" aria-label="视图设置" aria-controls="view-settings">
         <HeaderGlyph name="sliders"/>{!floating&&<><span className="header-command-label">视图</span><HeaderGlyph name="chevron"/></>}
       </summary>
-      <div id="view-settings" className="header-popover header-view-settings">
+      <div id="view-settings" className="header-popover header-view-settings workspace-overlay" role="group" aria-labelledby="view-settings-title">
+        <div className="overlay-heading">
+          <h2 id="view-settings-title">视图设置</h2>
+          <Control as="button" id="view-settings-close" className="icon-button overlay-close" type="button" aria-label="关闭视图设置"><HeaderGlyph name="close"/></Control>
+        </div>
         <div className="view-appearance">
-          <div id="appearance-label" className="header-section-label">工作区外观</div>
+          <div id="appearance-label" className="overlay-label">外观</div>
           <Control as="div" id="workspace-theme" className="workspace-theme" role="radiogroup" aria-labelledby="appearance-label">
             <label><Control as="input" id="theme-light" type="radio" name="appearance" value="light"/><span><HeaderGlyph name="sun"/>浅色</span></label>
             <label><Control as="input" id="theme-dark" type="radio" name="appearance" value="dark"/><span><HeaderGlyph name="moon"/>深色</span></label>
@@ -38,16 +42,22 @@ export function WorkspaceViewMenu({floating=false}:{floating?:boolean}){
           </Control>
         </div>
         <div className="view-performance">
-          <label className="frame-rate"><span className="header-section-label">最大帧率</span>
-            <Control as="select" id="frame-rate" defaultValue="unlimited">
-              <option value="30">30 FPS</option><option value="60">60 FPS</option><option value="120">120 FPS</option>
-              <option value="140">140 FPS</option><option value="170">170 FPS</option><option value="unlimited">无限制</option>
-            </Control>
+          <label className="frame-rate"><span className="overlay-label">最大帧率</span>
+            <span className="frame-rate-control">
+              <Control as="select" id="frame-rate" defaultValue="unlimited">
+                <option value="30">30 FPS</option><option value="60">60 FPS</option><option value="120">120 FPS</option>
+                <option value="140">140 FPS</option><option value="170">170 FPS</option><option value="unlimited">无限制</option>
+              </Control>
+              <HeaderGlyph name="chevron"/>
+            </span>
           </label>
           <FrameMeterDisplay/>
         </div>
-        {floating&&<Control as="button" id="drag-snap" className="workspace-command view-snap" type="button" aria-pressed="false"
-          aria-label="拖动对齐与等距吸附" title="按住 Alt / Option 暂停吸附"><HeaderGlyph name="snap"/>拖动吸附</Control>}
+        {floating&&<div className="view-interaction">
+          <Control as="button" id="drag-snap" className="view-snap" type="button" role="switch" aria-checked="false" title="按住 Alt / Option 暂停吸附">
+            <HeaderGlyph name="snap"/><span>拖动吸附</span><span className="view-switch" aria-hidden="true"/>
+          </Control>
+        </div>}
       </div>
     </details>;
 }
@@ -56,12 +66,14 @@ function FrameMeterDisplay(){
   const view=useView(useWorkspace().frameMeter);
   return <div id="frame-meter" role="group" aria-label="画布性能，最近六秒。限帧时虚线表示估算的正常慢帧间隔。">
     <div className="frame-meter-heading"><span>近 6 秒最低帧率</span><span id="frame-meter-state">{view.state}</span></div>
-    <strong id="frame-meter-min">{view.minimum}</strong>
-    <svg viewBox="0 0 148 24" preserveAspectRatio="none" aria-hidden="true">
-      <path className="frame-meter-grid" d="M0 8H148M0 16H148"/>
-      <path id="frame-meter-budget" visibility={view.budget?"visible":"hidden"} d={view.budget}/>
-      <path id="frame-meter-line" d={view.line}/>
-      <circle id="frame-meter-low" r="1.8" cx={view.marker?.x} cy={view.marker?.y} data-late={view.marker&&String(view.marker.late)} visibility={view.marker?"visible":"hidden"}/>
-    </svg>
+    <div className="frame-meter-reading">
+      <strong id="frame-meter-min">{view.minimum}</strong>
+      <svg viewBox="0 0 148 24" preserveAspectRatio="none" aria-hidden="true">
+        <path className="frame-meter-grid" d="M0 8H148M0 16H148"/>
+        <path id="frame-meter-budget" visibility={view.budget?"visible":"hidden"} d={view.budget}/>
+        <path id="frame-meter-line" d={view.line}/>
+        <circle id="frame-meter-low" r="1.8" cx={view.marker?.x} cy={view.marker?.y} data-late={view.marker&&String(view.marker.late)} visibility={view.marker?"visible":"hidden"}/>
+      </svg>
+    </div>
   </div>;
 }

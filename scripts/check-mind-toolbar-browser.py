@@ -269,8 +269,9 @@ def check(page, preview, shots):
     topic("其他")
     action(structure, "粘贴导入")
     importer = page.get_by_role("dialog", name="粘贴导入脑图")
-    expect(importer.get_by_role("textbox")).to_be_focused()
-    importer.get_by_role("textbox").fill("- 服务器\n  Linux 环境\n  - 迁移\n    完成验证")
+    outline = importer.get_by_role("textbox", name="脑图大纲")
+    expect(outline).to_be_focused()
+    outline.fill("- 服务器\n  Linux 环境\n  - 迁移\n    完成验证")
     importer.get_by_role("button", name="导入", exact=True).click()
     expect(importer).to_be_hidden()
     imported = current()["topics"]
@@ -282,7 +283,17 @@ def check(page, preview, shots):
     page.locator("#undo").click()
     page.locator("#canvas").press("M")
     page.locator("#mind-outline").click()
-    importer.get_by_role("textbox").fill("独立脑图\n  一级主题\n    二级主题")
+    expect(outline).to_be_focused()
+    outline.press("Enter")
+    assert outline.input_value() == "\n"
+    importer.get_by_role("button", name="导入", exact=True).click()
+    expect(importer.get_by_role("status")).to_have_text("请粘贴至少一行主题文字。")
+    importer.get_by_role("button", name="关闭脑图导入").click()
+    expect(importer).to_be_hidden()
+    expect(page.locator("#canvas")).to_be_focused()
+    page.locator("#mind-outline").click()
+    expect(importer.get_by_role("status")).to_be_empty()
+    outline.fill("独立脑图\n  一级主题\n    二级主题")
     importer.get_by_role("button", name="导入", exact=True).click()
     whole_doc = project()["document"]
     added_map = whole_doc["objects"][whole_doc["order"][-1]]
