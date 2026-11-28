@@ -98,7 +98,7 @@ import type { TopicDraft,TopicRelation,TopicRef } from "../features/mindmap.ts";
 import { topicBox,topicTier } from "../features/mindmap-layout.ts";
 import { demo,demoTitle } from "./demo.ts";
 import { attachBridge, watchInspector } from "./cli-bridge.ts";
-import {attachDesktopBridge,bindDesktopProject,checkpointDesktop,closeDesktopProject,isDesktopWorkbench,listDesktopDrafts,newDesktopProject,openDesktopFile,readDesktopDraft,saveDesktopProject} from "./desktop-bridge.ts";
+import {attachDesktopBridge,bindDesktopProject,checkpointDesktop,closeDesktopProject,desktopFullscreen,isNewNativeWindow,listDesktopDrafts,newDesktopProject,openDesktopFile,readDesktopDraft,saveDesktopProject,setDesktopFullscreen,usesNativeWorkspace,usesWindowsProjectFiles} from "./desktop-bridge.ts";
 import type {DesktopOpen,DesktopRecovery,DesktopSaveMode} from "./desktop-bridge.ts";
 import {DESKTOP_CLOSE_SETTING,DesktopAutosave,untitledClose} from "./desktop-autosave.ts";
 import {createCanvasTools} from "./canvas-tool-host.ts";
@@ -120,7 +120,7 @@ import type {WorkspaceSource} from "./workspace-source.ts";
 export function startEditor(hosts:{viewport:HTMLElement;canvas:HTMLCanvasElement;feedback:HTMLCanvasElement},ui:WorkspaceUI,source:WorkspaceSource){
 const root=hosts.viewport.closest<HTMLElement>("#workspace")!.parentElement!;
 const lifetime=new AbortController();
-type NativeEvents=HTMLElementEventMap&WindowEventMap&DocumentEventMap&{pointerrawupdate:PointerEvent;"mgcanvas-close-request":Event};
+type NativeEvents=HTMLElementEventMap&WindowEventMap&DocumentEventMap&{pointerrawupdate:PointerEvent;"mgcanvas-close-request":Event;"mgcanvas-menu":CustomEvent<string>};
 function listen<K extends keyof NativeEvents>(target:EventTarget|undefined|null,type:K,callback:(event:NativeEvents[K])=>void,options:boolean|AddEventListenerOptions={}){
   if(!target)return;
   const opts=typeof options==="boolean"?{capture:options}:options;
@@ -140,27 +140,26 @@ const headerPopovers=root.querySelectorAll<HTMLElement>(".header-popover");
 const mainDock=required("main-tools"),creationTools=required("creation-tools"),creationToggle=required("toggle-creation");
 const compactTools=window.matchMedia("(max-width: 800px)");
 const compactProperties=window.matchMedia("(max-width: 760px), (max-height: 520px)");
-const bottomControls=root.querySelectorAll<HTMLElement>(".tool-strip");
-const layers = required("layers");
+const bottomControls=root.querySelectorAll<HTMLElement>(".tool-strip,[data-canvas-bottom]");
+const topControls=root.querySelectorAll<HTMLElement>("[data-canvas-top]");
+const layers=root.querySelector<HTMLElement>("#layers");
 const inspector=required("inspector");
-const otherCopyButton = required<HTMLButtonElement>("open-other");
-const legacyCopyButton = required<HTMLButtonElement>("open-legacy");
-const fourthCopyButton = required<HTMLButtonElement>("open-fourth");
-const fifthCopyButton = required<HTMLButtonElement>("open-fifth");
-const sixthCopyButton = required<HTMLButtonElement>("open-sixth");
-const alternateButtons=[otherCopyButton,legacyCopyButton,fourthCopyButton,fifthCopyButton,sixthCopyButton,required<HTMLButtonElement>("open-seventh"),required<HTMLButtonElement>("open-eighth")];
+const alternateButtons=["open-other","open-legacy","open-fourth","open-fifth","open-sixth","open-seventh","open-eighth"];
 const appleKeys=appleShortcuts(navigator);
 const undoTitle=dockTitle("undo","撤销",appleKeys),redoTitle=dockTitle("redo","重做",appleKeys);
 const segmentPicker=required<HTMLInputElement>("path-segment");
 const fitButton=required<HTMLButtonElement>("fit");
 const bridgePage=source.kind==="cli";
 const embeddedProject=source.kind==="local"?source.embeddedProject:undefined;
-const desktop=!bridgePage&&!embeddedProject&&isDesktopWorkbench();
-const startingBoard:BoardDocument=desktop?
+const nativeWorkspace=usesNativeWorkspace(source);
+const desktop=nativeWorkspace&&usesWindowsProjectFiles();
+const newNativeWindow=nativeWorkspace&&isNewNativeWindow();
+const startingBoard:BoardDocument=desktop||newNativeWindow?
   {schemaVersion:1,id:allocateId("board"),theme:"paper",assets:{},objects:{},order:[]}:demo;
 ui.patch("project-new",{hidden:!desktop});
 ui.patch("file-recovery",{hidden:desktop});
-for(const id of ["desktop-open","desktop-settings-open","desktop-save-as","desktop-legacy-open"])ui.patch(id,{hidden:!desktop});
+for(const id of ["desktop-open","desktop-save-as","desktop-legacy-open","desktop-save-settings"])ui.patch(id,{hidden:!desktop});
+ui.patch("desktop-settings-open",{hidden:!nativeWorkspace});
 if(desktop)ui.patch("project-open",{caption:"导入为副本…",title:"导入为未命名画板", "aria-label":"导入为副本"});
 let liveCommands: Awaited<ReturnType<typeof attachBridge>>|undefined;
 const view = new CanvasView(canvas,{cardPlaceholders:true,overviewDetail:true});
@@ -173,10 +172,10 @@ let projectNames:ProjectNames={};
 let desktopFileId:string|undefined;
 function updateProjectHeading(){
   const stem=projectNames.fileName?.replace(/\.(mgcanvas|json)$/i,"").trim();
-  const fallback=editor.doc.id===demo.id?demoTitle:desktop?"未命名":editor.doc.id;
+  const fallback=editor.doc.id===demo.id?demoTitle:nativeWorkspace?"未命名":editor.doc.id;
   const name=projectNames.title||stem||fallback;
   ui.patch("project-title",{caption:name,title:name});
-  if(desktop)document.title=name+" · MG Canvas";
+  if(nativeWorkspace)document.title=name+" · MG Canvas";
 }
 updateProjectHeading();
 const flow = new FlowInput(editor,targetAt,flowCandidates);
@@ -291,14 +290,15 @@ let lastRevealed:MindMap|undefined;
 let layersDoc:typeof editor.doc|undefined;
 let layerSelection:readonly string[]=[];
 let layerRows=new Map<Id,LayerEntry>(),rowSerial=0;
-function layerElement(id:Id){return layers.querySelector<HTMLButtonElement>('[data-id="'+CSS.escape(id)+'"]');}
+function layerElement(id:Id){return layers?.querySelector<HTMLButtonElement>('[data-id="'+CSS.escape(id)+'"]');}
 let renderedLocks=-1,renderedVisibility=-1;
-const lockButton=required<HTMLButtonElement>("layer-lock"),unlockButton=required<HTMLButtonElement>("layer-unlock");
-const layerSearch=new LayerSearch(),layerPanel=required("layers-panel"),searchClear=required<HTMLButtonElement>("layer-search-clear");
+const lockButton=root.querySelector<HTMLButtonElement>("#layer-lock"),unlockButton=root.querySelector<HTMLButtonElement>("#layer-unlock");
+const layerSearch=layers&&new LayerSearch(),layerPanel=root.querySelector<HTMLElement>("#layers-panel"),searchClear=root.querySelector<HTMLButtonElement>("#layer-search-clear");
 let listedLayers:readonly Id[]=[],layerTerm="",searchInput:HTMLInputElement;
 let composingLayerSearch=false,layerCompositionEnd=-Infinity;
 let searchMapId:Id|undefined;
-const topicTree=new TopicTree(required("topic-tree"),model=>present(()=>ui.topics.set(model)),{
+const treeHost=root.querySelector<HTMLElement>("#topic-tree");
+const topicTree=treeHost&&new TopicTree(treeHost,model=>present(()=>ui.topics.set(model)),{
   choose:chooseTreeTopic,
   history:redo=>{if(!lockControlsBusy())changeHistory(redo);},
   reorder:(ref,delta)=>{if(!lockControlsBusy()&&mind.selected?.mapId===ref.mapId&&mind.selected.topicId===ref.topicId)reorderTopic(editor,ref,delta);},
@@ -359,6 +359,7 @@ function showLayer(id:Id,focus=false){
   row?.scrollIntoView?.({block:"nearest",inline:"nearest"});
 }
 function applyLayerSearch(raw:string,locate?:Id){
+  if(!layerPanel)return;
   ui.patch("layer-search-clear",{hidden:!raw});
   const query=layerQuery(raw);if(query===layerTerm)return;
   let reveal:Id|undefined,scroll=0;
@@ -408,6 +409,7 @@ function clearLayerInput(){
   if(composingLayerSearch)mountLayerSearch();else searchInput.value="";
 }
 function updateLayers(change?:ChangeSet){
+  if(!layerPanel||!topicTree||!layerSearch)return;
   const newBoard=layerSession!==editor.generation,locksChanged=renderedLocks!==editor.lockRevision;
   const visibilityChanged=renderedVisibility!==editor.visibilityRevision;
   renderedLocks=editor.lockRevision;renderedVisibility=editor.visibilityRevision;
@@ -558,7 +560,8 @@ function updateSelectionControls(change?:ChangeSet) {
       owner=JSON.stringify([item.id,selected?.topicId??null]);
       const properties=mindProperties(editor,item,selected,row,activeTheme,
         ()=>focusedMapTopic(item)?.topicId===selected?.topicId&&!lockControlsBusy()&&!mindDraft,
-        {focus:enterMind,rename:ref=>{enterMind(ref);requestTopic();},remove:deleteFocusedTopic,pasteOutline:openMindOutline});
+        {focus:enterMind,rename:ref=>{enterMind(ref);requestTopic();},remove:deleteFocusedTopic,pasteOutline:openMindOutline,
+          selectMap:nativeWorkspace?ref=>{exitMind();editor.select(ref.mapId);canvas.focus({preventScroll:true});}:undefined});
       inspectorDraft=properties;sections.push(...properties.sections);
     }
     if(inspectorDraft&&!inside.contains(inspectorDraft.form))inside.append(inspectorDraft.form);
@@ -567,6 +570,7 @@ function updateSelectionControls(change?:ChangeSet) {
       const current=()=>inspector.contains(actions)&&editor.selection===item.id&&!editor.selectionLocked;
       for(const [key,label,fn] of [["copy","复制",()=>duplicateStandalone(editor)],["delete","删除",()=>deleteStandalone(editor)],
         ["up","上移一层",()=>moveStandaloneLayer(editor,1)],["down","下移一层",()=>moveStandaloneLayer(editor,-1)]] as const){
+        if(!layers&&(key==="up"||key==="down"))continue;
         const i=editor.doc.order.indexOf(item.id);
         actionButton(actions,inside,label,()=>{if(current())fn();},{disabled:key==="up"&&i===editor.doc.order.length-1||key==="down"&&i===0}).dataset.action=key;
       }
@@ -679,6 +683,9 @@ function updateStatus() {
     activeCopy&&activeCopy!==writeSlot()&&localCopies?.hasIndexed()?(writeSlot()==="ink"?"首次保存会另建手写副本，保留原件":"旧副本；首次保存会另建当前副本"):
     editor.dirty?"未保存":"已保存到此浏览器");
   ui.patch("status",{caption,title:caption,"data-workspace":recovery?.state});
+  const notice=desktopSaveError??(journal?.error?"自动保存失败 · "+journal.error:journal?.fallback?"已保存在恢复副本 · "+journal.fallback:
+    savedHint?.includes("失败")?savedHint:undefined);
+  if(nativeWorkspace)ui.patch("canvas-notice",{hidden:!notice,caption:notice});
   ui.patch("save",{disabled:Boolean(reopening||ink.drawing||(bridgePage?!liveCommands:desktop?
     storageRead==="checking"||saving||importing:!canSaveLocally())),
     ...(bridgePage||desktop?{title:"保存到工程文件（Ctrl+S）","aria-label":"保存到工程文件"}:{})});
@@ -688,7 +695,7 @@ function updateStatus() {
     title:labeled?"打开本地"+copyLabels[selected!]:"打开当前使用的本地画板"});
   for(const [index,button] of alternateButtons.entries()){
     const slot=alternates[index];
-    ui.patch(button.id,{hidden:!slot,disabled:switching||storageRead==="checking",
+    ui.patch(button,{hidden:!slot,disabled:switching||storageRead==="checking",
       ...(slot?{caption:copyLabels[slot],title:"打开本地"+copyLabels[slot]}:{})});
   }
   ui.patch("project-open",{disabled:switching||bridgePage});
@@ -798,11 +805,13 @@ function updateChrome() {
   const undoDisabled=!editor.canUndo&&!textOverlay.active,redoDisabled=!editor.canRedo;
   ui.patch("undo",{disabled:undoDisabled,title:undoDisabled&&editor.history.past.length?dockTitle("undo","解锁相关图层后可撤销",appleKeys):undoTitle});
   ui.patch("redo",{disabled:redoDisabled,title:redoDisabled&&editor.history.future.length?dockTitle("redo","解锁相关图层后可重做",appleKeys):redoTitle});
-  const restricted=lockControlsBusy(),ids=editor.selectedIds;
-  ui.patch("layer-hide",{disabled:restricted||!ids.length});
-  ui.patch("layer-show-all",{hidden:!editor.hiddenIds.size,disabled:restricted});
-  ui.patch("layer-unlock",{hidden:!editor.selectionLocked,disabled:restricted});
-  ui.patch("layer-lock",{hidden:ids.length>0&&editor.lockedSelectionCount===ids.length,disabled:!ids.length||restricted});
+  if(layers){
+    const restricted=lockControlsBusy(),ids=editor.selectedIds;
+    ui.patch("layer-hide",{disabled:restricted||!ids.length});
+    ui.patch("layer-show-all",{hidden:!editor.hiddenIds.size,disabled:restricted});
+    ui.patch("layer-unlock",{hidden:!editor.selectionLocked,disabled:restricted});
+    ui.patch("layer-lock",{hidden:ids.length>0&&editor.lockedSelectionCount===ids.length,disabled:!ids.length||restricted});
+  }
   ui.patch("zoom-read",{caption:editor.camera.zoom<.01?"<1%":Math.round(editor.camera.zoom*100)+"%"});
   updateStatus();
 }
@@ -1191,6 +1200,7 @@ function canvasViewport(revealCanvas=false):CanvasViewport{
   }
   const popover=openHeaderPopover();
   if(popover)measure([popover],"top");
+  measure(topControls,"top");
   measure(bottomControls,"bottom");
   if(creationOpen())measure([creationTools],"bottom");
   return {width:w,height:h,usableWidth,windowWidth:window.innerWidth,windowHeight:window.innerHeight,occlusions};
@@ -1656,7 +1666,7 @@ listen(canvas,"dblclick",event=>{
 });
 const arrangeMenu=required("arrange-menu");
 const arrangeGroups:readonly (readonly (readonly [ArrangeCommand,string,string])[])[]=[
-  [["front","置于顶层","Shift+]"],["forward","上移一层","]"],["backward","下移一层","["],["back","置于底层","Shift+["]],
+  ...(layers?[[["front","置于顶层","Shift+]"],["forward","上移一层","]"],["backward","下移一层","["],["back","置于底层","Shift+["]] as const]:[]),
   [["left","左对齐","Alt+A"],["center","水平居中","Alt+H"],["right","右对齐","Alt+D"],
     ["top","顶对齐","Alt+W"],["middle","垂直居中","Alt+V"],["bottom","底对齐","Alt+S"]],
   [["distribute-x","水平等距分布","Alt+Shift+H"],["distribute-y","垂直等距分布","Alt+Shift+V"]],
@@ -1737,7 +1747,7 @@ function openArrange(id:Id|undefined,client:Point,source:HTMLElement,pinIndex?:n
   if(lockControlsBusy())return false;
   if(id!==undefined){
     if(!objectById(editor.doc,id))return false;
-    showArrange(source,objectMenu(id,pinIndex),"图层、对齐与流程整理",client);
+    showArrange(source,objectMenu(id,pinIndex),layers?"图层、对齐与流程整理":"对齐与流程整理",client);
   }else{
     if(source!==canvas)return false;
     const rect=canvas.getBoundingClientRect();
@@ -1767,7 +1777,7 @@ function objectMenu(id:Id,pinIndex?:number):MenuEntry[]{
     items.push({key:"group-"+action,group:action,label:groupLabels[action],shortcut:groupKeys[action],hidden:!enabled,disabled:!enabled,
       run:end(()=>invokeGroup(action,action==="enter"?id:undefined))});
   }
-  items.push({key:"visibility",label:hidden?restoreCaption(id):"隐藏此层",disabled:lockControlsBusy(),run:end(()=>changeVisibility([id],editor.isHidden(id)))});
+  if(layers)items.push({key:"visibility",label:hidden?restoreCaption(id):"隐藏此层",disabled:lockControlsBusy(),run:end(()=>changeVisibility([id],editor.isHidden(id)))});
   for(const [i,group] of arrangeGroups.entries()){
     if(i)items.push({key:"separator-"+i,separator:true,hidden});
     for(const [command,label,shortcut] of group)items.push({key:command,arrange:command,label,shortcut,hidden,disabled:hidden||!canArrange(editor,command),
@@ -1817,7 +1827,7 @@ function finishForControl(event:Event){
     return;
   }
   const control=event.target instanceof Element?event.target.closest<HTMLElement>("input,select,textarea,button"):null;
-  const host=control&&(inspector.contains(control)?inspector:required("topic-tree").contains(control)?required("topic-tree"):undefined);
+  const host=control&&(inspector.contains(control)?inspector:treeHost?.contains(control)?treeHost:undefined);
   if(!textOverlay.finishOutside(event.target)||!control||!host||host.contains(control))return;
   const controls=Array.from(host.querySelectorAll<HTMLElement>(control.tagName));
   const next=controls.find(el=>control.dataset.topicId?el.dataset.topicId===control.dataset.topicId:control.id?el.id===control.id:
@@ -2294,8 +2304,29 @@ ui.on("drag-snap","click",event=>{
   try{window.localStorage?.setItem(snapStorageKey,snapMoves?"on":"off");}catch{/* Session selection still applies. */}
   editor.setMoveBypass(bypassAlignment(event));canvas.focus({preventScroll:true});updateChrome();
 });
-ui.on("zoom-in","click",()=>{if(!ink.drawing)editor.zoomAt({x:width/2,y:height/2},1.25);});
-ui.on("zoom-out","click",()=>{if(!ink.drawing)editor.zoomAt({x:width/2,y:height/2},.8);});
+function zoomBy(factor:number){if(!editor.busy&&!ink.drawing)editor.zoomAt({x:width/2,y:height/2},factor);}
+ui.on("zoom-in","click",()=>zoomBy(1.25));
+ui.on("zoom-out","click",()=>zoomBy(.8));
+ui.on("zoom-reset","click",()=>zoomBy(1/editor.camera.zoom));
+if(nativeWorkspace){
+  let switchingFullscreen=false;
+  const showFullscreen=(enabled:boolean)=>{
+    const label=enabled?"退出全屏":"进入全屏";
+    ui.patch("fullscreen",{selected:enabled,"aria-label":label,title:label});
+  };
+  const syncFullscreen=()=>void desktopFullscreen().then(showFullscreen,()=>{});
+  listen(window,"resize",syncFullscreen);
+  syncFullscreen();
+  ui.on("fullscreen","click",()=>void (async()=>{
+    if(switchingFullscreen||lockControlsBusy())return;
+    switchingFullscreen=true;
+    try{
+      const current=await desktopFullscreen();
+      await setDesktopFullscreen(!current);syncFullscreen();
+    }catch(error){savedHint="切换全屏失败 · "+String(error);updateStatus();}
+    finally{switchingFullscreen=false;}
+  })());
+}
 function lockControlsBusy(){
   return reopening||editor.busy||ink.drawing||Boolean(flow.pointer||mind.pointer||paths.pointer||textPointer);
 }
@@ -2324,7 +2355,7 @@ function toggleLayerLocks(on:boolean){
   inspectorDraft?.reset();flow.cancel();paths.cancel();mind.cancelPointer();nodeTap=undefined;
   if(editor.setLayerLocks(editor.selectedIds,on)){
     savedHint=on?"所选图层已锁定，仅限本次打开":"所选图层已解锁";
-    (on?unlockButton:lockButton).focus({preventScroll:true});
+    (on?unlockButton:lockButton)?.focus({preventScroll:true});
   }
   refreshPath();
 }
@@ -2335,10 +2366,10 @@ ui.on("layer-search-clear","click",()=>{
   clearLayerInput();searchInput.focus({preventScroll:true});applyLayerSearch("");
 });
 ui.on("layer-newer","click",()=>{
-  if(layerPage>0){layerPage--;updateLayers();layerPanel.scrollTop=0;}
+  if(layerPanel&&layerPage>0){layerPage--;updateLayers();layerPanel.scrollTop=0;}
 });
 ui.on("layer-older","click",()=>{
-  if((layerPage+1)*LAYER_PAGE_SIZE<listedLayers.length){layerPage++;updateLayers();layerPanel.scrollTop=0;}
+  if(layerPanel&&(layerPage+1)*LAYER_PAGE_SIZE<listedLayers.length){layerPage++;updateLayers();layerPanel.scrollTop=0;}
 });
 ui.on("layer-locate","click",()=>{
   const id=editor.selection;if(!id)return;
@@ -2374,7 +2405,7 @@ function setPanel(open:WorkspacePanel|undefined) {
 function dismissCanvasPanel(){
   if(panel)setPanel(undefined);
 }
-{
+if(layerPanel){
   const toggle=required("toggle-layers"),sheet=layerPanel;
   const close=()=>{setPanel(undefined);toggle.focus({preventScroll:true});};
   ui.on("toggle-layers","click",event=>{
@@ -2585,7 +2616,7 @@ function startTopic(draft:TopicDraft,fromTree=false){
     }
     refreshMind();
     if(!outside){
-      if(fromTree&&draft.generation===editor.generation)topicTree.restoreFocus();else canvas.focus({preventScroll:true});
+      if(fromTree&&draft.generation===editor.generation&&topicTree)topicTree.restoreFocus();else canvas.focus({preventScroll:true});
     }
   },{kind:"topic",fill:paint.fill,darkFill:paint.darkFill,darkColor:paint.darkColor,weight:topicTier(frame.depth).weight,autoWidth:topic.appearance?.width===undefined,layout,
     present:()=>{
@@ -2742,7 +2773,7 @@ async function reopen(slot=activeCopy??defaultCopy){
 }
 ui.on("save","click",()=>void save());
 ui.on("open","click",()=>void reopen());
-for(const [index,button] of alternateButtons.entries())ui.on(button.id,"click",()=>{
+for(const [index,button] of alternateButtons.entries())ui.on(button,"click",()=>{
   const slot=alternateCopies(activeCopy??defaultCopy)[index];
   if(slot)void reopen(slot);
 });
@@ -2783,7 +2814,7 @@ async function startBrowserWorkspace(){
   const path=window.location?.pathname;
   let readyRecovery:Promise<WorkspaceData|undefined>|undefined;
   if(path){
-    const entry=embeddedProject?path+"#"+editor.doc.id:path;
+    const entry=embeddedProject||newNativeWindow?path+"#"+editor.doc.id:path;
     const prepared=prepareBrowserRecovery(window,entry,()=>({
       doc:editor.doc,vault,camera:editor.camera,draft:textOverlay.recoverable,names:projectNames,
       lineage:importedVersion??(activeCopy==="table"?6:activeCopy==="group"?5:activeCopy==="curve"?4:activeCopy==="path"?3:activeCopy==="ink"?2:undefined),
@@ -2816,7 +2847,7 @@ async function startBrowserWorkspace(){
     importedVersion=stored.head.lineage??stored.project.document.schemaVersion;
     recovery!.activate(true);return;
   }
-  if(manual&&!embeddedProject&&canRestore){adopt(manual,true);unopenedLocalBoard=false;}
+  if(manual&&!embeddedProject&&!newNativeWindow&&canRestore){adopt(manual,true);unopenedLocalBoard=false;}
   // Manual copies have their own keys and explicit overwrite checks. New edits can be
   // recovered even while the user decides between old copies or retries a manual read.
   recovery?.activate(false,edited);
@@ -3088,24 +3119,36 @@ async function refreshDesktopDrafts(){
   }catch(error){if(desktopSettings.open)ui.patch("desktop-settings-status",{hidden:false,caption:"无法读取恢复文件 · "+String(error)});}
 }
 function openDesktopSettings(){
-  if(!desktop||desktopSettings.open||closingDesktop||reopening)return;
-  readDesktopCloseMode();ui.patch("desktop-settings-status",{hidden:true});
-  desktopSettings.showModal();void refreshDesktopDrafts();
+  if(!nativeWorkspace||desktopSettings.open||closingDesktop||reopening)return;
+  textOverlay.finishOutside(null);if(textOverlay.active)return;
+  required<HTMLDetailsElement>("diagnostics").open=false;
+  if(desktop)readDesktopCloseMode();
+  ui.patch("desktop-settings-status",{hidden:true});
+  desktopSettings.showModal();if(desktop)void refreshDesktopDrafts();
 }
+listen(desktopSettings,"click",event=>{
+  if(!nativeWorkspace||event.target!==desktopSettings)return;
+  const bounds=desktopSettings.getBoundingClientRect();
+  if(event.clientX<bounds.left||event.clientX>=bounds.right||event.clientY<bounds.top||event.clientY>=bounds.bottom)desktopSettings.close();
+});
 ui.on("desktop-settings-open","click",openDesktopSettings);
 ui.on("desktop-drafts-open","click",openDesktopSettings);
 ui.on("desktop-legacy-open","click",()=>void openLegacyDesktop());
 ui.on("desktop-save-as","click",()=>void saveToProjectFile("choose"));
 let choosingDesktopFile=false;
-ui.on("desktop-open","click",()=>void (async()=>{
+async function chooseDesktopProject(copy=false){
   if(!desktop||choosingDesktopFile||reopening||saving||closingDesktop)return;
   choosingDesktopFile=true;
   try{
-    const result=await openDesktopFile();
+    const result=await openDesktopFile(copy);
     if(!result.ok&&result.code!=="CANCELLED")savedHint=result.message;
+    if(copy&&result.ok&&typeof result.fileName==="string"&&typeof result.encoded==="string"){
+      receiveProjectFile(new File([result.encoded],result.fileName));
+    }
   }catch(error){savedHint="打开失败 · "+String(error);}
   finally{choosingDesktopFile=false;updateStatus();}
-})());
+}
+ui.on("desktop-open","click",()=>void chooseDesktopProject());
 if(desktop)listen(window,"mgcanvas-close-request",()=>void requestDesktopClose());
 async function requestDesktopClose(){
   if(closingDesktop)return;
@@ -3132,11 +3175,21 @@ async function requestDesktopClose(){
   }catch(error){savedHint="无法关闭窗口 · "+String(error);}
   finally{closingDesktop=false;workspace.inert=false;desktopAutosave?.schedule();updateStatus();}
 }
-ui.on("project-open","click",()=>{if(!reopening&&(!desktop||!saving))projectPicker.click();});
+const nativeProjectPicker=root.querySelector<HTMLDialogElement>("#native-project-picker");
+ui.on("project-open","click",()=>{
+  if(reopening)return;
+  if(desktop)void chooseDesktopProject(true);
+  else if(nativeProjectPicker){if(!nativeProjectPicker.open)nativeProjectPicker.showModal();}
+  else projectPicker.click();
+});
+ui.on("pick-native-project-file","click",()=>projectPicker.click());
 ui.on("project-picker","change",()=>{
   const file=projectPicker.files?.[0];projectPicker.value="";
-  if(file){if(markdownFile(file))void importMarkdown(file,markdownOrigin());else void openProjectFile(file);}
+  if(file){nativeProjectPicker?.close();receiveProjectFile(file);}
 });
+function receiveProjectFile(file:File){
+  if(markdownFile(file))void importMarkdown(file,markdownOrigin());else void openProjectFile(file);
+}
 async function openProjectFile(file:File){
   if(bridgePage||reopening||desktop&&(closingDesktop||Boolean(saving))||!desktop&&!canReplace("放弃当前编辑并打开这个项目？"))return;
   if(file.size>MAX_PROJECT_CHARS){savedHint="项目文件过大。";updateStatus();return;}
@@ -3283,6 +3336,27 @@ ui.on("project-export","click",()=>{
   }catch(error){savedHint=error instanceof Error?error.message:"无法导出项目。";}
   updateStatus();
 });
+
+if(nativeWorkspace){
+  const fileActions=new Set(["open-project","save","desktop-save-as","project-open","project-export","reopen-local","desktop-legacy-open"]);
+  const actions=new Set([...fileActions,"project-new","desktop-settings-open","desktop-drafts-open","view-options","fit","zoom-in","zoom-out","zoom-reset","fullscreen","undo","redo"]);
+  listen(window,"mgcanvas-menu",event=>{
+    const action=event.detail;
+    if(!actions.has(action)||closingDesktop)return;
+    if(fileActions.has(action)){
+      textOverlay.finishOutside(null);
+      if(textOverlay.active)return;
+    }
+    if(action==="view-options"){
+      const view=required<HTMLDetailsElement>("diagnostics");
+      view.open=true;required("diagnostics-toggle").focus({preventScroll:true});
+      return;
+    }
+    if((action==="undo"||action==="redo")&&(textOverlay.active||ignoreShortcut(document.activeElement)))return;
+    const id=action==="open-project"?(desktop?"desktop-open":"project-open"):action==="reopen-local"?"open":action;
+    if(!ui.control(id).read().disabled)ui.dispatch(id,"click",new Event("click"));
+  });
+}
 
 const inspectorBlocker=watchInspector(inspector,lifetime.signal);
 function canvasBlockers(){

@@ -280,6 +280,12 @@ fn read_file(path: &Path, limit: usize) -> Result<Option<Vec<u8>>, Failure> {
     }
 }
 
+pub fn read_import(path: &Path) -> Result<String, Failure> {
+    let bytes = read_file(path, PROJECT_LIMIT)?
+        .ok_or_else(|| Failure::new("IO", "找不到要导入的文件。"))?;
+    String::from_utf8(bytes).map_err(|_| Failure::new("INVALID", "导入文件不是有效的 UTF-8。"))
+}
+
 fn disk_revision(path: &Path, limit: usize) -> Result<Option<Revision>, Failure> {
     Ok(read_file(path, limit)?.as_deref().map(digest))
 }
@@ -401,25 +407,31 @@ fn project_changed() -> Failure {
     )
 }
 
+pub enum ProjectDialog {
+    Open,
+    Import,
+    Save(String),
+}
+
 pub async fn choose_path(
     window: Window,
-    suggested_name: Option<String>,
+    purpose: ProjectDialog,
 ) -> Result<Option<PathBuf>, String> {
     let (send, reply) = tokio::sync::oneshot::channel();
     let owner = window.clone();
     window
         .run_on_main_thread(move || {
             // The Windows event loop owns the STA and the dialog's parent window.
-            let _ = send.send(show_dialog(&owner, suggested_name.as_deref()));
+            let _ = send.send(show_dialog(&owner, purpose));
         })
         .map_err(|error| error.to_string())?;
     reply.await.map_err(|error| error.to_string())?
 }
 
-fn show_dialog(owner: &Window, suggested_name: Option<&str>) -> Result<Option<PathBuf>, String> {
+fn show_dialog(owner: &Window, purpose: ProjectDialog) -> Result<Option<PathBuf>, String> {
     let owner = owner.hwnd().map_err(|error| error.to_string())?;
     let path = (|| unsafe {
-        let dialog: IFileDialog = if suggested_name.is_some() {
+        let dialog: IFileDialog = if matches!(purpose, ProjectDialog::Save(_)) {
             let save: IFileSaveDialog =
                 CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER)?;
             save.into()
@@ -429,24 +441,31 @@ fn show_dialog(owner: &Window, suggested_name: Option<&str>) -> Result<Option<Pa
             open.into()
         };
         let options = dialog.GetOptions()? | FOS_FORCEFILESYSTEM | FOS_STRICTFILETYPES;
-        if let Some(name) = suggested_name {
+        if let ProjectDialog::Save(name) = &purpose {
             dialog.SetOptions(options | FOS_OVERWRITEPROMPT)?;
             dialog.SetTitle(w!("选择工程文件的保存位置"))?;
-            dialog.SetFileName(&HSTRING::from(name))?;
+            dialog.SetFileName(&HSTRING::from(name.as_str()))?;
         } else {
             dialog.SetOptions(options | FOS_FILEMUSTEXIST)?;
-            dialog.SetTitle(w!("打开 MG Canvas 工程"))?;
+            dialog.SetTitle(if matches!(purpose, ProjectDialog::Import) {
+                w!("导入文件为副本")
+            } else {
+                w!("打开 MG Canvas 工程")
+            })?;
         }
-        let filter = if suggested_name.is_some() {
-            COMDLG_FILTERSPEC {
+        let filter = match purpose {
+            ProjectDialog::Save(_) => COMDLG_FILTERSPEC {
                 pszName: w!("MG Canvas 工程 (*.mgcanvas)"),
                 pszSpec: w!("*.mgcanvas"),
-            }
-        } else {
-            COMDLG_FILTERSPEC {
+            },
+            ProjectDialog::Open => COMDLG_FILTERSPEC {
                 pszName: w!("MG Canvas 工程和恢复文件"),
                 pszSpec: w!("*.mgcanvas;*.mgcanvas-recovery"),
-            }
+            },
+            ProjectDialog::Import => COMDLG_FILTERSPEC {
+                pszName: w!("MG Canvas 工程和 Markdown 文档"),
+                pszSpec: w!("*.mgcanvas;*.json;*.md;*.markdown"),
+            },
         };
         dialog.SetFileTypes(&[filter])?;
         dialog.SetDefaultExtension(w!("mgcanvas"))?;
@@ -462,15 +481,21 @@ fn show_dialog(owner: &Window, suggested_name: Option<&str>) -> Result<Option<Pa
         }
     })()
     .map_err(|error| error.to_string())?;
+    let allowed: &[&str] = match purpose {
+        ProjectDialog::Save(_) => &["mgcanvas"],
+        ProjectDialog::Open => &["mgcanvas", RECOVERY_EXT],
+        ProjectDialog::Import => &["mgcanvas", "json", "md", "markdown"],
+    };
     if path.as_ref().is_some_and(|path| {
         !path.is_absolute()
             || path.file_name().and_then(|name| name.to_str()).is_none()
             || !path.extension().is_some_and(|ext| {
-                ext.eq_ignore_ascii_case("mgcanvas")
-                    || suggested_name.is_none() && ext.eq_ignore_ascii_case(RECOVERY_EXT)
+                allowed
+                    .iter()
+                    .any(|allowed| ext.eq_ignore_ascii_case(allowed))
             })
     }) {
-        return Err("请选择有效的 .mgcanvas 文件名。".into());
+        return Err("请选择有效的文件名及扩展名。".into());
     }
     Ok(path)
 }

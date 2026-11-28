@@ -28,7 +28,7 @@ assert.deepEqual(await readdir(resolve(host, "capabilities")), ["workbench.json"
 assert.deepEqual(await json(resolve(host, "capabilities/workbench.json")), {
   identifier: "workbench",
   webviews: ["main", "project-*"],
-  permissions: ["allow-desktop-bridge"],
+  permissions: ["allow-desktop-bridge", "core:window:allow-is-fullscreen", "core:window:allow-set-fullscreen"],
 });
 assert.deepEqual(await readdir(resolve(host, "permissions")), ["desktop-bridge.toml"]);
 assert.match(await read(resolve(host, "permissions/desktop-bridge.toml")),
@@ -83,10 +83,12 @@ assert.doesNotMatch(hooks, /(?:WriteReg\w+|DeleteReg\w+)[^\r\n]*\bUserChoice\b/)
 const crate = await read(resolve(host, "Cargo.toml"));
 assert.match(crate, /^\s*default-run = "mg-canvas-desktop"\s*$/m);
 assert.deepEqual(await readdir(resolve(host, "src/bin")), ["mgcanvas.rs"]);
-assert.deepEqual(bundle.icon, ["icons/icon.ico"]);
+assert.deepEqual(bundle.icon, ["icons/icon.ico", "icons/icon.png"]);
 const icon = await readFile(resolve(host, bundle.icon[0]));
 assert.equal(icon.readUInt16LE(2), 1);
 assert(icon.readUInt16LE(4) >= 1);
+const macIcon = await readFile(resolve(host, bundle.icon[1]));
+assert.equal(macIcon.subarray(0, 8).toString("hex"), "89504e470d0a1a0a");
 
 const staged = resolve(host, build.frontendDist);
 assert.deepEqual((await readdir(staged)).sort(), ["app", "index.html", "png-render.html"]);

@@ -1,8 +1,10 @@
 import {invoke,isTauri} from "@tauri-apps/api/core";
+import {getCurrentWindow} from "@tauri-apps/api/window";
 import {isRecord} from "../core/document.ts";
 import {CommandError} from "../features/board-commands.ts";
 import type {CanvasToolPayload,CanvasTools} from "../platform/canvas-tools.ts";
 import {readProjectNames} from "../platform/project.ts";
+import type {WorkspaceSource} from "./workspace-source.ts";
 
 type Job={id:string;action:string;args:unknown};
 type Invoke=typeof invoke;
@@ -110,11 +112,15 @@ function pause(ms:number,signal:AbortSignal):Promise<void>{
   });
 }
 
-export const isDesktopWorkbench=isTauri;
+export const usesNativeWorkspace=(source:WorkspaceSource)=>source.kind==="local"&&!source.embeddedProject&&isTauri();
+export const usesWindowsProjectFiles=()=>/^Win/i.test(navigator.platform)||/Windows NT/i.test(navigator.userAgent);
+export const isNewNativeWindow=()=>getCurrentWindow().label.startsWith("project-");
+export const desktopFullscreen=()=>getCurrentWindow().isFullscreen();
+export const setDesktopFullscreen=(enabled:boolean)=>getCurrentWindow().setFullscreen(enabled);
 export const attachDesktopBridge=createDesktopBridge(invoke);
 export const newDesktopProject=()=>invoke<void>("desktop_new_project");
 export const closeDesktopProject=()=>invoke<void>("desktop_close_project");
-export const openDesktopFile=()=>invoke<CanvasToolPayload>("desktop_open_project");
+export const openDesktopFile=(copy=false)=>invoke<CanvasToolPayload>("desktop_open_project",{copy});
 export const saveDesktopProject=(encoded:string,fileId:string|undefined,suggestedName:string,mode:DesktopSaveMode)=>
   invoke<{fileId:string;fileName:string}|null>("desktop_save_project",{encoded,fileId,suggestedName,mode});
 export const checkpointDesktop=(encoded:string,fileId:string|undefined,draftId:string,draft?:unknown)=>

@@ -13,7 +13,7 @@ npm run desktop:build
 
 默认安装包在 `src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/`，实际路径以构建输出为准。包按当前用户安装，并内嵌微软 WebView2 Evergreen 离线安装器。需要调试原生宿主时，可用 `npm exec -- tauri build --debug --no-bundle --target x86_64-pc-windows-msvc -- --locked` 单独构建调试程序。
 
-已有 Windows 桌面和命令行二进制时，可运行 `python scripts/check-desktop-recovery.py --gui 路径/mg-canvas-desktop.exe --cli 路径/mgcanvas.exe`，在隔离实例中验证自动保存、强制结束、启动空白画板、恢复和正常关闭。脚本使用 Python Playwright 连接测试实例的 WebView2。
+已有 Windows 桌面和命令行二进制时，可运行 `python scripts/check-desktop-recovery.py --gui 路径/mg-canvas-desktop.exe --cli 路径/mgcanvas.exe`。脚本在隔离实例中检查原生菜单、画布导航、强制结束后的恢复和正常关闭时的保存，并通过 Python Playwright 连接 WebView2。
 
 安装目录包含 [MG Canvas 软件许可](../LICENSE)、[第三方声明](../THIRD-PARTY-NOTICES.md) 和 [Rust 依赖许可](../THIRD-PARTY-RUST.txt)。
 
@@ -36,7 +36,8 @@ pwsh -File scripts/check-installed-desktop.ps1 -Installer "安装包路径.exe" 
 - 打开或导入混排画板，移动图形、调整绑定连线并撤销。用实体触控板平移、缩放，在不同 DPI 的显示器间移动窗口，核对指针命中与文字清晰度。
 - 用中文输入法编辑流程节点和脑图主题，检查候选词确认、Tab、Enter、Esc 和失焦。用系统剪贴板复制文字、图片和混合选区。
 - 用压感笔试写轻重笔画，让手掌和笔尖同时接触，再测试橡皮和撤销。用鼠标复查等宽笔迹。
-- 通过「文件 → 新建文件」打开独立空白窗口，确认原窗口仍可操作。分别检查「文件 → 设置」中的两种未命名关闭策略。桌面自动保存遇到重名时应创建新文件。询问路径时，取消应回到当前画板，确认后应保存并关闭。
+- 在窄窗口检查左下角四组画布导航和底部绘图工具的位置。切换深浅色主题和全屏，再用右上角「设置」确认面板的位置与内容。
+- 通过「文件 → 新建画板」打开独立空白窗口，确认原窗口仍可操作。分别检查右上角「设置」中的两种未命名关闭策略。桌面自动保存遇到重名时应创建新文件。询问路径时，取消应回到当前画板，确认后应保存并关闭。
 - 从含中文及空格的路径打开工程，编辑后在工程旁核对同名 `.mgcanvas-recovery`。结束桌面进程，再启动并检查空白画板。重新打开原工程时选择恢复，核对最新已写入的内容、图片和文字草稿。正常关闭后确认工程可直接重开并核对恢复文件清理。用副本模拟主文件已由外部修改，检查能否单独恢复草稿。
 
 ## 手机浏览器调试

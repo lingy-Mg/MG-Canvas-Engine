@@ -4,14 +4,16 @@
 mod desktop_project;
 #[cfg(windows)]
 mod desktop_queue;
+mod workbench_menu;
 
 #[cfg(windows)]
 mod workbench {
     use super::desktop_project::{
-        choose_path, draft_path, list_drafts, project_path, read_draft, save_draft,
-        unused_desktop_project, ProjectFile,
+        choose_path, draft_path, list_drafts, project_path, read_draft, read_import, save_draft,
+        unused_desktop_project, ProjectDialog, ProjectFile,
     };
     use super::desktop_queue::{Job, Queue};
+    use super::workbench_menu::{self, workbench_page};
     use mg_canvas_desktop::desktop_control::{pipe, Failure, Request, PROJECT_LIMIT};
     use serde::{Deserialize, Serialize};
     use serde_json::{json, Value};
@@ -145,14 +147,6 @@ mod workbench {
         Ok(files.current.clone())
     }
 
-    fn workbench_page(url: &tauri::Url) -> bool {
-        matches!(
-            (url.scheme(), url.host_str()),
-            ("http" | "https", Some("tauri.localhost")) | ("tauri", Some("localhost"))
-        ) && url.port().is_none()
-            && matches!(url.path(), "/" | "/index.html")
-    }
-
     fn authorize(webview: &Webview) -> Result<Arc<ProjectWindow>, String> {
         if webview.url().is_ok_and(|url| workbench_page(&url)) {
             if let Some(state) = webview.state::<Workbenches>().get(webview.label()) {
@@ -277,7 +271,8 @@ mod workbench {
         let selected = match mode {
             SaveMode::Current => None,
             SaveMode::Choose => {
-                let Some(path) = choose_path(webview.window(), Some(suggested.clone())).await?
+                let Some(path) =
+                    choose_path(webview.window(), ProjectDialog::Save(suggested.clone())).await?
                 else {
                     return Ok(None);
                 };
@@ -446,11 +441,29 @@ mod workbench {
     }
 
     #[tauri::command]
-    async fn desktop_open_project(webview: Webview) -> Result<Value, String> {
+    async fn desktop_open_project(webview: Webview, copy: Option<bool>) -> Result<Value, String> {
         let state = authorize(&webview)?;
-        let Some(path) = choose_path(webview.window(), None).await? else {
+        let copy = copy.unwrap_or(false);
+        let purpose = if copy {
+            ProjectDialog::Import
+        } else {
+            ProjectDialog::Open
+        };
+        let Some(path) = choose_path(webview.window(), purpose).await? else {
             return Ok(json!({"ok":false,"code":"CANCELLED"}));
         };
+        if copy {
+            let file_name = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .ok_or("无法识别文件名。")?
+                .to_owned();
+            let encoded = tokio::task::spawn_blocking(move || read_import(&path))
+                .await
+                .map_err(|error| error.to_string())?
+                .map_err(|failure| failure.message)?;
+            return Ok(json!({"ok":true,"fileName":file_name,"encoded":encoded}));
+        }
         let window = webview
             .app_handle()
             .get_webview_window(webview.label())
@@ -688,6 +701,8 @@ mod workbench {
         });
 
         let result = tauri::Builder::default()
+            .menu(workbench_menu::build)
+            .on_menu_event(workbench_menu::dispatch)
             .manage(workbenches)
             .on_page_load(|webview, payload| {
                 if matches!(payload.event(), tauri::webview::PageLoadEvent::Started) {
@@ -762,6 +777,8 @@ fn main() {
 #[cfg(not(windows))]
 fn main() {
     tauri::Builder::default()
+        .menu(workbench_menu::build)
+        .on_menu_event(workbench_menu::dispatch)
         .run(mg_canvas_desktop::desktop_context())
         .expect("could not start MG Canvas");
 }

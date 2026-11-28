@@ -1,4 +1,4 @@
-"""Verify Windows desktop checkpoints, forced termination, recovery and clean close."""
+"""Verify the Windows native menu, canvas controls and interrupted-save recovery."""
 import argparse
 import ctypes
 from ctypes import wintypes
@@ -14,7 +14,6 @@ import time
 import uuid
 
 from playwright.sync_api import expect, sync_playwright
-from workspace_browser_controls import open_header_disclosure
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -30,7 +29,7 @@ def wait_for(check, timeout=20):
     raise AssertionError(f"Timed out waiting for {check.__name__}")
 
 
-def close_native_window(pid):
+def native_menu(pid):
     user32 = ctypes.WinDLL("user32", use_last_error=True)
     handles = []
     callback = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
@@ -49,8 +48,51 @@ def close_native_window(pid):
     user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
     user32.EnumWindows.argtypes = [callback, wintypes.LPARAM]
     user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    user32.GetMenu.argtypes = [wintypes.HWND]
+    user32.GetMenu.restype = wintypes.HMENU
+    user32.GetMenuItemCount.argtypes = [wintypes.HMENU]
+    user32.GetMenuStringW.argtypes = [wintypes.HMENU, wintypes.UINT, wintypes.LPWSTR, ctypes.c_int, wintypes.UINT]
+    user32.GetSubMenu.argtypes = [wintypes.HMENU, ctypes.c_int]
+    user32.GetSubMenu.restype = wintypes.HMENU
+    user32.GetMenuItemID.argtypes = [wintypes.HMENU, ctypes.c_int]
+    user32.GetMenuItemID.restype = wintypes.UINT
     assert user32.EnumWindows(owned_window, 0) and len(handles) == 1, handles
-    assert user32.PostMessageW(handles[0], 0x0010, 0, 0)
+    hwnd = handles[0]
+
+    def labels(menu):
+        result = []
+        for index in range(user32.GetMenuItemCount(menu)):
+            label = ctypes.create_unicode_buffer(128)
+            user32.GetMenuStringW(menu, index, label, len(label), 0x0400)  # MF_BYPOSITION
+            result.append(label.value.partition("\t")[0].replace("&", ""))
+        return result
+
+    menu = user32.GetMenu(hwnd)
+    assert labels(menu) == ["文件", "编辑", "视图"], labels(menu)
+
+    def select(top, action):
+        submenu = user32.GetSubMenu(menu, labels(menu).index(top))
+        item = user32.GetMenuItemID(submenu, labels(submenu).index(action))
+        assert item != 0xFFFFFFFF and user32.PostMessageW(hwnd, 0x0111, item, 0)  # WM_COMMAND
+
+    return select
+
+
+def dismiss_file_dialog(pid, title):
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    user32.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
+    user32.FindWindowW.restype = wintypes.HWND
+    user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+
+    def find():
+        hwnd = user32.FindWindowW("#32770", title)
+        owner = wintypes.DWORD()
+        if hwnd and user32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner)) and owner.value == pid:
+            return hwnd
+
+    assert user32.PostMessageW(wait_for(find), 0x0010, 0, 0)  # WM_CLOSE
+    wait_for(lambda: not find())
 
 
 def verify(cli, gui, directory, shots):
@@ -109,6 +151,21 @@ def verify(cli, gui, directory, shots):
             page = browser.contexts[0].pages[0]
             page.set_default_timeout(8000)
             expect(page.locator("#project-title")).to_have_text("未命名")
+            expect(page.locator(".header, #layers-panel, #save")).to_have_count(0)
+            select = native_menu(running.pid)
+            select("视图", "放大")
+            expect(page.locator("#zoom-read")).to_have_text("125%")
+            fullscreen = page.locator("#fullscreen")
+            fullscreen.press("Enter")
+            expect(fullscreen).to_have_attribute("aria-pressed", "true")
+            fullscreen.press("Enter")
+            expect(fullscreen).to_have_attribute("aria-pressed", "false")
+            select("视图", "视图设置…")
+            expect(page.locator("#view-settings")).to_be_visible()
+            page.locator("#diagnostics-toggle").press("Escape")
+            expect(page.locator("#view-settings")).to_be_hidden()
+            select("文件", "打开工程…")
+            dismiss_file_dialog(running.pid, "打开 MG Canvas 工程")
             with subprocess.Popen([cli, "open", project], cwd=directory, env=env, stdout=subprocess.PIPE) as opening:
                 dialog = page.locator("#desktop-project-recovery")
                 expect(dialog).to_be_visible()
@@ -120,20 +177,28 @@ def verify(cli, gui, directory, shots):
                 response, _ = opening.communicate(timeout=20)
                 assert json.loads(response)["ok"], response
             assert state(True)["objects"][0]["label"] == text
+            select("文件", "导入为副本…")
+            dismiss_file_dialog(running.pid, "导入文件为副本")
+            page.locator('#desktop-settings-open').press("Enter")
+            settings = page.locator("#desktop-settings")
+            expect(settings).to_be_visible()
             if shots:
-                open_header_disclosure(page, "file-history")
-                page.locator('#desktop-settings-open').press("Enter")
-                settings = page.locator("#desktop-settings")
-                expect(settings).to_be_visible()
                 page.screenshot(path=shots / "settings.png")
-                settings.locator(".dialog-close").press("Enter")
-            close_native_window(running.pid)
+            settings.locator(".dialog-close").press("Enter")
+            if shots:
+                page.screenshot(path=shots / "canvas.png")
+                select("视图", "视图设置…")
+                page.locator("#theme-dark").check()
+                page.locator("#diagnostics-toggle").press("Escape")
+                expect(page.locator("html")).to_have_attribute("data-workspace-theme", "dark")
+                page.screenshot(path=shots / "canvas-dark.png")
+            select("文件", "关闭窗口")
             assert running.wait(timeout=20) == 0
         assert not sidecar.exists()
         reopened = json.loads(project.read_bytes())
         assert reopened["document"]["objects"]["flow-submit"]["label"] == text
         assert reopened["assets"] == json.loads(original)["assets"]
-        print("Verified a real Windows desktop checkpoint, forced exit, blank restart, recovery selection and save on native close.")
+        print("Verified the native Windows menu, zoom, fullscreen, settings, forced-exit recovery and save on menu close.")
     finally:
         for process in processes:
             if process.poll() is None:

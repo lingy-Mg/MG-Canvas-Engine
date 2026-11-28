@@ -11,6 +11,8 @@ import {ToolDock} from "./ToolDock.tsx";
 import {GlyphLibrary} from "./GlyphLibrary.tsx";
 import {ObjectEditingLayer} from "./ObjectEditingLayer.tsx";
 import {WorkspaceDialogs} from "./WorkspaceDialogs.tsx";
+import {NativeCanvasControls} from "./NativeCanvasControls.tsx";
+import {usesNativeWorkspace} from "../desktop-bridge.ts";
 
 function ContextMenu(){
   const items=useView(useWorkspace().menu);
@@ -27,12 +29,13 @@ function ContextMenu(){
 export function WorkspaceApp({source}:{source:WorkspaceSource}){
   const [ui]=useState(()=>new WorkspaceUI());
   const bind=useCallback<BindCanvasViewport>(hosts=>startEditor(hosts,ui,source),[ui,source]);
+  const native=usesNativeWorkspace(source);
   return <WorkspaceContext.Provider value={ui}>
     <GlyphLibrary/>
-    <div id="workspace">
-      <WorkspaceHeader/>
-      <LayersPanel/>
+    <div id="workspace" className={native?"native-workspace":undefined}>
+      {!native&&<><WorkspaceHeader/><LayersPanel/></>}
       <CanvasViewport bind={bind}>
+        {native&&<NativeCanvasControls/>}
         <span id="selection-count" role="status" aria-atomic="true" hidden></span>
         <Control as="output" id="flow-help" className="flow-help" aria-live="polite" hidden/>
         <ToolDock/>
@@ -43,6 +46,6 @@ export function WorkspaceApp({source}:{source:WorkspaceSource}){
     <Control as="input" id="project-picker" type="file" accept=".mgcanvas,.md,.markdown,application/json,text/markdown" hidden/>
     <Control as="input" id="markdown-picker" type="file" accept=".md,.markdown,text/markdown,text/plain" hidden/>
     <ContextMenu/>
-    <WorkspaceDialogs/>
+    <WorkspaceDialogs native={native}/>
   </WorkspaceContext.Provider>;
 }

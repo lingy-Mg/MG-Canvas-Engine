@@ -19,9 +19,14 @@ export function HeaderCanvasActions(){
     <Control as="button" id="toggle-layers" className="workspace-command" type="button" aria-label="图层" title="图层" aria-controls="layers-panel" aria-expanded="false">
       <HeaderGlyph name="layers"/><span className="header-command-label">图层</span>
     </Control>
-    <details id="diagnostics" className="header-disclosure" name="workspace-header">
+    <WorkspaceViewMenu/>
+  </div>;
+}
+
+export function WorkspaceViewMenu({floating=false}:{floating?:boolean}){
+  return <details id="diagnostics" className="header-disclosure" name="workspace-header">
       <summary id="diagnostics-toggle" className="workspace-command" title="视图设置" aria-label="视图设置" aria-controls="view-settings">
-        <HeaderGlyph name="sliders"/><span className="header-command-label">视图</span><HeaderGlyph name="chevron"/>
+        <HeaderGlyph name="sliders"/>{!floating&&<><span className="header-command-label">视图</span><HeaderGlyph name="chevron"/></>}
       </summary>
       <div id="view-settings" className="header-popover header-view-settings">
         <div className="view-appearance">
@@ -41,9 +46,10 @@ export function HeaderCanvasActions(){
           </label>
           <FrameMeterDisplay/>
         </div>
+        {floating&&<Control as="button" id="drag-snap" className="workspace-command view-snap" type="button" aria-pressed="false"
+          aria-label="拖动对齐与等距吸附" title="按住 Alt / Option 暂停吸附"><HeaderGlyph name="snap"/>拖动吸附</Control>}
       </div>
-    </details>
-  </div>;
+    </details>;
 }
 
 function FrameMeterDisplay(){

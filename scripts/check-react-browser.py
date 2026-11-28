@@ -77,13 +77,63 @@ def preview_file():
     return ROOT / "dist" / name
 
 
+def native_menu(page, action):
+    page.evaluate("action => window.dispatchEvent(new CustomEvent('mgcanvas-menu', {detail: action}))", action)
+
+
+def verify_native_shell(page):
+    expect(page.locator(".native-workspace #viewport")).to_be_visible()
+    expect(page.locator(".header, #layers-panel, #toggle-layers, #save")).to_have_count(0)
+    window = page.viewport_size
+    for width in (1280, 1261, 1152, 800, 480, 400):
+        page.set_viewport_size({"width": width, "height": 420 if width <= 480 else window["height"]})
+        bottom = page.locator("#canvas-navigation")
+        zoom, ratio, fit, fullscreen = (control.bounding_box() for control in bottom.locator(".canvas-navigation-unit").all())
+        assert zoom["x"] < 20 and zoom["x"] + zoom["width"] < ratio["x"]
+        assert ratio["x"] + ratio["width"] < fit["x"] < fullscreen["x"]
+        dock = page.locator(".main-tools").bounding_box()
+        assert (fullscreen["x"] + fullscreen["width"] < dock["x"] or
+                dock["y"] + dock["height"] < fullscreen["y"]), (width, fullscreen, dock)
+    page.locator("#toggle-creation").click()
+    expect(page.locator("#creation-tools")).to_be_visible()
+    creation = page.locator("#creation-tools").bounding_box()
+    assert creation["y"] + creation["height"] < fullscreen["y"], (creation, fullscreen)
+    page.locator("#toggle-creation").click()
+    page.set_viewport_size(window)
+    page.locator("#zoom-reset").click()
+    expect(page.locator("#zoom-read")).to_have_text("100%")
+    native_menu(page, "zoom-in")
+    expect(page.locator("#zoom-read")).to_have_text("125%")
+    page.locator("#zoom-out").click()
+    expect(page.locator("#zoom-read")).to_have_text("100%")
+    fullscreen = page.locator("#fullscreen")
+    fullscreen.click()
+    expect(fullscreen).to_have_attribute("aria-pressed", "true")
+    native_menu(page, "fullscreen")
+    expect(fullscreen).to_have_attribute("aria-pressed", "false")
+    native_menu(page, "view-options")
+    expect(page.locator("#view-settings")).to_be_visible()
+    page.locator("#theme-dark").check()
+    expect(page.locator("html")).to_have_attribute("data-workspace-theme", "dark")
+    page.locator("#theme-system").check()
+    page.locator("#desktop-settings-open").click()
+    expect(page.locator("#view-settings")).to_be_hidden()
+    settings = page.get_by_role("dialog", name="设置")
+    expect(settings).to_be_visible()
+    panel = settings.bounding_box()
+    assert panel["y"] < 80 and panel["x"] + panel["width"] > window["width"] - 32
+    page.keyboard.press("Escape")
+    expect(settings).to_be_hidden()
+    expect(page.locator("#desktop-settings-open")).to_be_focused()
+
+
 def verify_desktop_bridge(context, url):
     # Exercise the official Tauri JS wrapper against a queue in this isolated context.
     context.add_init_script("""{
       const state = {next: null, serial: 0, jobs: [], replies: new Map()};
       const currentView = () => ({label: new URLSearchParams(location.search).get("window") || "main"});
       const files = window.desktopTestFiles = {
-        saves: [], checkpoints: [], bindings: [], closeRequests: 0,
+        saves: [], checkpoints: [], bindings: [], closeRequests: 0, fullscreen: false,
         finish(result, error) {
           const save = state.save;
           state.save = undefined;
@@ -95,9 +145,18 @@ def verify_desktop_bridge(context, url):
       window.__TAURI_INTERNALS__ = {
         metadata: {get currentWebview() { return currentView(); }, get currentWindow() { return currentView(); }},
         invoke: (command, args) => {
+        if (command === "plugin:window|is_fullscreen") return Promise.resolve(files.fullscreen);
+        if (command === "plugin:window|set_fullscreen") {
+          files.fullscreen = args.value;
+          return Promise.resolve();
+        }
         if (command === "desktop_new_project") {
           window.open("/index.html?window=project-" + crypto.randomUUID(), "_blank");
           return Promise.resolve();
+        }
+        if (command === "desktop_open_project") {
+          if (!args.copy) throw Error("Expected the native import picker");
+          return Promise.resolve(files.imported);
         }
         if (command === "desktop_close_project") {
           files.closeRequests++;
@@ -158,12 +217,13 @@ def verify_desktop_bridge(context, url):
     expected = json.loads(encoded)
     original = expected["document"]["objects"]["flow-submit"]["label"]
     assert not json.loads(invoke("snapshot")["encoded"])["document"]["order"]
+    verify_native_shell(page)
     opened = invoke("open", fileName=FIXTURE.name, encoded="\ufeff" + encoded, fileId="original-file")
     assert opened["ok"], opened
     expect(page.locator("#status")).to_contain_text("项目已打开")
     expect(page.locator("#canvas")).to_be_focused()
     expect(page.locator("#project-title")).to_have_text(expected.get("title", FIXTURE.stem))
-    page.locator("#save").click()
+    native_menu(page, "save")
     expect(page.locator("#status")).to_have_text("保存中…")
     assert page.evaluate("desktopTestFiles.saves[0].fileId") == "original-file"
     page.evaluate("fileName => desktopTestFiles.finish({fileId: 'original-file', fileName})", FIXTURE.name)
@@ -196,18 +256,20 @@ def verify_desktop_bridge(context, url):
     assert invoke("open", fileName="invalid-image.mgcanvas", encoded=json.dumps(corrupt), fileId="invalid-image")["code"] == "INVALID"
     assert snapshot() == (revision, project)
 
-    layer = page.locator('#layers [data-id="flow-submit"]')
-    if not layer.is_visible():
-        page.locator("#toggle-layers").click()
     ops = [{"op": "update", "id": "flow-submit", "fields": {"label": "桌面 API 修改"}}]
     batch = {"baseRevision": revision, "operationId": "desktop-edit", "operations": ops}
     remote = invoke("call", name="canvas_edit", arguments=batch)
     assert remote["ok"] and not remote["replayed"], remote
-    expect(layer).to_contain_text("桌面 API 修改")
+    assert read()["objects"][0]["label"] == "桌面 API 修改"
     stale = invoke("call", name="canvas_edit", arguments={**batch, "operationId": "desktop-stale"})
     assert stale["code"] == "STALE", stale
 
-    layer.click()
+    view = invoke("call", name="canvas_view", arguments={"action": "locate", "ids": ["flow-submit"]})["viewport"]
+    node = project["document"]["objects"]["flow-submit"]
+    page.locator("#canvas").click(position={
+        "x": view["offset"]["x"] + view["zoom"] * (node["at"]["x"] + node["width"] / 2),
+        "y": view["offset"]["y"] + view["zoom"] * (node["at"]["y"] + node["height"] / 2),
+    })
     page.locator("#text-format-bar").get_by_role("button", name="节点文字", exact=True).click()
     label = page.get_by_role("textbox", name="节点文字", exact=True)
     current_project = json.dumps(snapshot()[1])
@@ -219,7 +281,7 @@ def verify_desktop_bridge(context, url):
     assert snapshot()[1]["document"]["objects"]["flow-submit"]["label"] == "桌面 API 修改"
     label.dispatch_event("compositionend")
     label.press("Enter")
-    expect(layer).to_contain_text("桌面手动草稿")
+    assert read()["objects"][0]["label"] == "桌面手动草稿"
     current = read()["revision"]
     replay = invoke("call", name="canvas_edit", arguments=batch)
     assert replay["replayed"] and replay["revision"] == current and replay["appliedRevision"] == remote["appliedRevision"]
@@ -228,14 +290,13 @@ def verify_desktop_bridge(context, url):
     history = invoke("call", name="canvas_history", arguments={
         "baseRevision": current, "operationId": "desktop-undo", "action": "undo"})
     assert history["ok"], history
-    expect(layer).to_contain_text("桌面 API 修改")
-    page.locator("#undo").click()
-    expect(layer).to_contain_text(original)
-    page.locator("#redo").click()
-    expect(layer).to_contain_text("桌面 API 修改")
+    assert read()["objects"][0]["label"] == "桌面 API 修改"
+    native_menu(page, "undo")
+    assert read()["objects"][0]["label"] == original
+    native_menu(page, "redo")
+    assert read()["objects"][0]["label"] == "桌面 API 修改"
     with page.expect_download() as downloaded:
-        open_header_disclosure(page, "file-history")
-        page.locator("#project-export").click()
+        native_menu(page, "project-export")
     saved = json.loads(downloaded.value.path().read_bytes())
     latest_revision, latest = snapshot()
     assert latest_revision == read()["revision"]
@@ -281,20 +342,24 @@ def verify_desktop_bridge(context, url):
     legacy = context.new_page()
     legacy.goto(url)
     assert not json.loads(invoke_on(legacy, "snapshot")["encoded"])["document"]["order"]
-    open_header_disclosure(legacy, "file-history")
-    legacy.locator("#desktop-legacy-open").click()
+    native_menu(legacy, "desktop-legacy-open")
     expect(legacy.locator("#status")).to_contain_text("项目已打开")
     assert json.loads(invoke_on(legacy, "snapshot")["encoded"])["document"] == expected["document"]
     assert legacy.evaluate("localStorage.getItem('mg-canvas-engine:m1:board')") == encoded
+    legacy.evaluate("encoded => { desktopTestFiles.imported = {ok: true, fileName: '导入副本.mgcanvas', encoded}; }", encoded)
+    native_menu(legacy, "project-open")
+    legacy.wait_for_function("desktopTestFiles.bindings.length === 2")
+    copied = invoke_on(legacy, "snapshot")
+    assert copied["fileName"] == "导入副本.mgcanvas" and json.loads(copied["encoded"])["document"] == expected["document"]
+    assert legacy.evaluate("desktopTestFiles.bindings.at(-1).fileId") is None
     legacy.close()
 
 
 def verify_new_desktop_project(main, invoke):
-    open_header_disclosure(main, "file-history")
     with main.expect_popup() as opened:
-        main.locator("#project-new").click()
+        native_menu(main, "project-new")
     project = opened.value
-    title, status, save = (project.locator("#" + id) for id in ["project-title", "status", "save"])
+    title, status = project.locator("#project-title"), project.locator("#status")
     expect(title).to_have_text("未命名")
     expect(status).to_have_text("新建画板")
     initial = invoke(project, "snapshot")
@@ -317,7 +382,6 @@ def verify_new_desktop_project(main, invoke):
     assert edited["ok"], edited
     expect(status).to_have_text("已自动保存恢复文件")
     assert project.evaluate("desktopTestFiles.checkpoints[0].draftId.startsWith('draft-')")
-    open_header_disclosure(project, "file-history")
     project.locator("#desktop-settings-open").click()
     settings = project.get_by_role("dialog", name="设置")
     expect(settings).to_be_visible()
@@ -326,7 +390,6 @@ def verify_new_desktop_project(main, invoke):
     settings.get_by_role("button", name="关闭设置").click()
     project.evaluate("window.dispatchEvent(new Event('mgcanvas-close-request'))")
     expect(status).to_have_text("保存中…")
-    expect(save).to_be_disabled()
     project.wait_for_function("desktopTestFiles.saves.length === 1")
     calls = project.evaluate("desktopTestFiles.saves")
     assert calls[0].get("fileId") is None and calls[0]["suggestedName"] == "未命名" and calls[0]["mode"] == "choose"
@@ -335,7 +398,6 @@ def verify_new_desktop_project(main, invoke):
     expect(status).to_contain_text("已取消选择保存位置")
     expect(title).to_have_text("未命名")
     assert project.evaluate("desktopTestFiles.closeRequests") == 0
-    open_header_disclosure(project, "file-history")
     project.locator("#desktop-settings-open").click()
     expect(settings.locator("#close-choose-path")).to_be_checked()
     settings.locator("#close-to-desktop").check()
@@ -357,18 +419,50 @@ def verify_new_desktop_project(main, invoke):
     })
     assert edited_again["ok"], edited_again
     expect(status).to_have_text("已自动保存恢复文件")
-    save.click()
+    native_menu(project, "save")
     expect(status).to_have_text("保存中…")
     assert project.evaluate("desktopTestFiles.saves.at(-1).fileId") == "first-save"
     project.evaluate("desktopTestFiles.finish(null, '磁盘上的工程文件已更改')")
     expect(status).to_contain_text("保存失败 · 磁盘上的工程文件已更改")
-    save.click()
+    native_menu(project, "save")
     expect(status).to_have_text("保存中…")
     project.evaluate("desktopTestFiles.finish({fileId: 'first-save', fileName: '巡检 初稿.mgcanvas'})")
     expect(status).to_have_text("已保存到工程文件")
     project.evaluate("window.dispatchEvent(new Event('mgcanvas-close-request'))")
     project.wait_for_function("desktopTestFiles.closeRequests === 2")
     project.close()
+
+
+def verify_macos_frontend(context, url):
+    context.add_init_script("""{
+      Object.defineProperty(navigator, 'platform', {value: 'MacIntel'});
+      window.isTauri = true;
+      window.__TAURI_INTERNALS__ = {
+        metadata: {currentWindow: {label: 'project-macos-qa'}},
+        invoke(command) {
+          if (command === 'plugin:window|is_fullscreen') return Promise.resolve(false);
+          throw Error(command);
+        },
+      };
+    }""")
+    page = context.new_page()
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.goto(url)
+    expect(page.locator("#project-title")).to_have_text("未命名")
+    native_menu(page, "desktop-settings-open")
+    expect(page.locator("#desktop-settings")).to_be_visible()
+    expect(page.locator("#desktop-save-settings")).to_be_hidden()
+    page.keyboard.press("Escape")
+    native_menu(page, "open-project")
+    picker = page.get_by_role("dialog", name="打开工程")
+    expect(picker).to_be_visible()
+    with page.expect_file_chooser() as chosen:
+        picker.get_by_role("button", name="选择文件…").click()
+    chosen.value.set_files(FIXTURE)
+    expect(picker).to_be_hidden()
+    expect(page.locator("#status")).to_contain_text("项目已打开")
+    assert not errors, errors
 
 
 def verify_desktop(browser):
@@ -392,7 +486,10 @@ def verify_desktop(browser):
     with browser.new_context(accept_downloads=True) as context:
         context.route("**/*", request)
         verify_desktop_bridge(context, f"{origin}/index.html")
-    print("React desktop assets verified separate workbenches, project saves, undo and round-trip in Chrome with the Tauri CSP.")
+    with browser.new_context(user_agent="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)") as context:
+        context.route("**/*", request)
+        verify_macos_frontend(context, f"{origin}/index.html")
+    print("React desktop assets verified canvas controls, menu actions, separate workbenches, saves and round-trip in Chrome with the Tauri CSP.")
 
 
 def verify_web(browser):
