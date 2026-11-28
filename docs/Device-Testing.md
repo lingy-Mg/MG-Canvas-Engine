@@ -1,5 +1,17 @@
 # Windows 验收与手机调试
 
+## 安装版后台自检
+
+从终端运行安装目录里的 `mgcanvas.exe self-test`。默认安装位置如下。若安装时选择了其他路径，请用该目录中的 `mgcanvas.exe`。
+
+```powershell
+$mg = "$env:LOCALAPPDATA\MG Canvas\mgcanvas.exe"
+& $mg self-test
+& $mg self-test --out '.\MG Canvas 自检.png'
+```
+
+自检在隐藏且不激活的 WebView2 中运行。它使用内置样例检查图形创建、撤销重做、工程编码与重新读取，以及 PNG 尺寸和像素。成功返回一行含 `ok: true` 和检查项的 JSON，退出码为 0。可选的 `--out` 要求目标文件尚不存在。安装包提供 WebView2 离线安装器，运行自检只需 MG Canvas 及其 WebView2 运行时。
+
 ## 桌面前端与安装包
 
 在项目根目录执行 `npm run desktop:assets` 和 `npm run check:desktop`。检查会核对工作台与独立 PNG 渲染页的本地资源、工作台的 IPC 权限，以及 Chrome 中的工程导出结果。[Tauri 配置](../src-tauri/tauri.conf.json)
@@ -23,13 +35,7 @@ npm run desktop:build
 
 如果 Windows 尚未为 `.mgcanvas` 选择打开程序，安装后可在资源管理器中双击打开画板。已有默认程序时，右键文件并从「打开方式」选择 MG Canvas，或在 Windows 设置中更改默认程序。卸载只移除 MG Canvas 注册的文件关联。
 
-安装目录中的 `mgcanvas.exe` 是命令行入口。默认安装位置可用以下命令验证。如果安装时选择了其他位置，请使用该目录中的 `mgcanvas.exe`。
-
-```powershell
-& "$env:LOCALAPPDATA\MG Canvas\mgcanvas.exe" --help
-```
-
-在未注册 MG Canvas 的 Windows 测试账户中，使用 PowerShell 7.4 或更新版本运行下面的安装包检查。脚本使用临时安装和独立 WebView2 数据目录，并核对含中文与空格路径的冷启动和热打开、安装版 CLI 编辑与撤销、两种 PNG 导出、卸载及默认关联。可以用 `-PreviousInstaller` 先在同一个临时目录装入上一版，以测试升级。
+在未注册 MG Canvas 的 Windows 测试账户中，使用 PowerShell 7.4 或更新版本运行下面的安装包检查。脚本使用临时安装和独立 WebView2 数据目录，并核对后台自检、含中文与空格路径的冷启动和热打开、安装版 CLI 编辑与撤销、两种 PNG 导出、卸载及默认关联。可以用 `-PreviousInstaller` 先在同一个临时目录装入上一版，以测试升级。
 
 ```powershell
 pwsh -File scripts/check-installed-desktop.ps1 -Installer "安装包路径.exe" -EvidenceDirectory dist/qa/windows-installed

@@ -54,6 +54,7 @@ for (const source of [workbench, renderer]) {
 }
 assert.match(renderer, /const WEBVIEW: &str = "png-render";/);
 assert.match(renderer, /const SCHEME: &str = "mgcanvas-render";/);
+assert.match(renderer, /\.visible\(false\)\s*\.focused\(false\)\s*\.focusable\(false\)\s*\.skip_taskbar\(true\)/);
 const renderCsp = renderer.match(/const CSP: &str = "([^"]+)";/)?.[1];
 assert(renderCsp, "missing PNG renderer CSP");
 checkCsp(renderCsp, [

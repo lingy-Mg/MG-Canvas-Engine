@@ -29,7 +29,7 @@ const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
 type RenderResult = Result<(Vec<u8>, Value), String>;
 
 /// Run one offline render on the Windows CLI's main thread.
-pub fn render(project: String, options: Value) -> Result<(Vec<u8>, Value), String> {
+pub fn render(project: Option<String>, options: Value) -> RenderResult {
     let profile = tempfile::Builder::new()
         .prefix("mgcanvas-webview-")
         .tempdir()
@@ -49,7 +49,7 @@ pub fn render(project: String, options: Value) -> Result<(Vec<u8>, Value), Strin
     let page = packaged(PAGE)?;
     let script = packaged(SCRIPT)?;
 
-    let project = Mutex::new(Some(project.into_bytes()));
+    let project = Mutex::new(project.map(String::into_bytes));
     let options = options.to_string().into_bytes();
     let (result_tx, result_rx) = mpsc::sync_channel(1);
     let protocol_result = result_tx.clone();
@@ -122,6 +122,7 @@ pub fn render(project: String, options: Value) -> Result<(Vec<u8>, Value), Strin
             let window = WebviewWindowBuilder::new(app, WEBVIEW, WebviewUrl::CustomProtocol(page))
                 .visible(false)
                 .focused(false)
+                .focusable(false)
                 .skip_taskbar(true)
                 .disable_drag_drop_handler()
                 .devtools(false)

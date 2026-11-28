@@ -28,6 +28,8 @@ React 入口为 `app/main.tsx`。浏览器、CLI 导出和 Tauri 桌面前端共
 
 ## 验证与清理
 
+安装 Windows 版后，可运行安装目录里的 `mgcanvas.exe self-test` 自检，并用 `--out` 保存样例 PNG。自检和项目 PNG 渲染使用安装包配套的 WebView2 运行时，在后台完成。[安装版自检命令](docs/Device-Testing.md#安装版后台自检)
+
 | 命令 | 用途 |
 | --- | --- |
 | `npm test` | 运行 Node 回归，包含旧工程读取、编辑事务、撤销和剪贴板 |

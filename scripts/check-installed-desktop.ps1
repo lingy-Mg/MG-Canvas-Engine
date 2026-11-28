@@ -217,6 +217,12 @@ try {
   $withoutWindow = Invoke-Canvas -Arguments @('read') -AllowFailure
   Assert-Canvas (!$withoutWindow.ok -and $withoutWindow.code -eq 'NO_WINDOW') 'The test instance unexpectedly had a workbench before startup.'
   Add-Type -AssemblyName System.Drawing.Common
+  $selfTestPng = Join-Path $evidence 'self-test.png'
+  $selfTest = Invoke-Canvas -Arguments @('self-test', '--out', $selfTestPng)
+  Assert-Canvas ($selfTest.version -eq $version.version -and
+    ($selfTest.checks -join ',') -eq 'edit-undo-redo,project-round-trip,png-pixels') 'The installed self-test did not report all checks.'
+  Assert-Png $selfTestPng $selfTest
+  Write-Host "PASS: standalone self-test checked edit history, project round-trip and PNG pixels ($($selfTest.width)x$($selfTest.height))."
   $filePng = Join-Path $evidence 'project-file.png'
   $file = Invoke-Canvas -Arguments @('png', '--file', $hotFile, '--out', $filePng)
   Assert-Png $filePng $file

@@ -30,6 +30,7 @@ mod cli {
         "mgcanvas open PATH",
         "mgcanvas export --out PATH",
         "mgcanvas png (--file PATH | --active) --out PATH [--id ID] [--scale auto|NUMBER]",
+        "mgcanvas self-test [--out PATH]",
         "mgcanvas mcp [--stdio]",
     ];
 
@@ -47,6 +48,7 @@ mod cli {
             output: PathBuf,
             options: Value,
         },
+        SelfTest(Option<PathBuf>),
     }
 
     fn required_path(options: &mut BTreeMap<String, OsString>, flag: &str) -> Result<PathBuf> {
@@ -199,6 +201,11 @@ mod cli {
                     options: Value::Object(options),
                 })
             }
+            "self-test" => {
+                let mut options = flags(args, &["--out"], &[])?;
+                let output = options.remove("--out").map(absolute).transpose()?;
+                Ok(Command::SelfTest(output))
+            }
             _ => Err(invalid(format!(
                 "Unknown command {command}. See mgcanvas --help"
             ))),
@@ -246,6 +253,24 @@ mod cli {
         }
     }
 
+    fn render_output(
+        project: Option<String>,
+        options: Value,
+        output: Option<&Path>,
+    ) -> Result<Map<String, Value>> {
+        // WebView2/COM rendering owns the console process's main thread.
+        let (bytes, metadata) = desktop_png::render(project, options).map_err(render_failure)?;
+        let mut metadata = metadata.as_object().cloned().ok_or_else(|| {
+            Failure::new("RENDER_FAILED", "The renderer returned invalid metadata")
+        })?;
+        if let Some(path) = output {
+            metadata.extend(output_metadata(path, &bytes)?);
+        } else {
+            metadata.insert("ok".into(), Value::Bool(true));
+        }
+        Ok(metadata)
+    }
+
     fn execute(command: Command) -> Result<Value> {
         match command {
             Command::Help => Ok(
@@ -277,15 +302,14 @@ mod cli {
                     }
                     (encoded(&mut snapshot)?, snapshot)
                 };
-                // WebView2/COM rendering owns the console process's main thread.
-                let (bytes, metadata) =
-                    desktop_png::render(project, options).map_err(render_failure)?;
-                let mut metadata = metadata.as_object().cloned().ok_or_else(|| {
-                    Failure::new("RENDER_FAILED", "The renderer returned invalid metadata")
-                })?;
-                metadata.extend(output_metadata(&output, &bytes)?);
+                let mut metadata = render_output(Some(project), options, Some(&output))?;
                 add_snapshot_metadata(&mut metadata, &snapshot);
                 Ok(Value::Object(metadata))
+            }
+            Command::SelfTest(output) => {
+                let mut report = render_output(None, json!({"selfTest":true}), output.as_deref())?;
+                report.insert("version".into(), json!(env!("CARGO_PKG_VERSION")));
+                Ok(Value::Object(report))
             }
         }
     }
@@ -391,6 +415,18 @@ mod cli {
             assert!(
                 parse_png("png --file board.mgcanvas --out result.png --scale 2 --id 节点").is_ok()
             );
+        }
+
+        #[test]
+        fn self_test_accepts_an_optional_png_path() {
+            let command = |args: &str| parse(args.split_whitespace().map(OsString::from));
+            assert!(matches!(command("self-test"), Ok(Command::SelfTest(None))));
+            assert!(matches!(
+                command("self-test --out sample.png"),
+                Ok(Command::SelfTest(Some(path))) if path.is_absolute() && path.ends_with("sample.png")
+            ));
+            assert!(command("self-test --out").is_err());
+            assert!(command("self-test --active").is_err());
         }
 
         #[test]
