@@ -1,0 +1,6 @@
+flowchart TD
+    start([提交预约]) --> gate{需要审批？}
+    gate reviewRoute@-->|是| review[人工审批]
+    gate directRoute@-->|否| direct[核对时段]
+    review reviewJoin@--> book([确认预约])
+    direct directJoin@--> book

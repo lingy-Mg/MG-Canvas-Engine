@@ -45,5 +45,6 @@ React 入口为 `app/main.tsx`。浏览器、CLI 导出和 Tauri 桌面前端共
 - [画布操作与快捷键](docs/Editing.md) · [手写与笔压](docs/Ink.md) · [图文精确属性](docs/Precise-text-image-properties.md)
 - [项目与渲染架构](docs/Architecture.md) · [Windows 验收与手机调试](docs/Device-Testing.md)
 - [AI CLI、MCP 与页面工具](docs/AI-CLI.md) · [通过 Mermaid 创建流程图](docs/AI-Flow-Drawing.md)
+- [MG Canvas 绘图技能](skills/mg-canvas-diagrams/SKILL.md) · 将整个 `skills/mg-canvas-diagrams` 目录复制到支持 `SKILL.md` 的 AI 代理技能目录。
 
 维护者的原始工作副本保留清理前的预览、里程碑记录和旧验收脚本。公共仓库从审阅后的快照开始。

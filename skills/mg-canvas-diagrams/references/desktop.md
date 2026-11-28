@@ -1,0 +1,69 @@
+# Windows 工作台连接与交付
+
+## 找到并确认目标
+
+MG Canvas Windows 安装包从 0.2.0 起附带桌面 CLI。先找 PATH 上的 `mgcanvas.exe`，再检查默认安装目录 `%LOCALAPPDATA%\MG Canvas`；自定义安装可从开始菜单快捷方式或正在运行的 `mg-canvas-desktop.exe` 的文件位置找到同目录 CLI。缺少时使用 [MG Canvas Windows 发行页](https://github.com/lingy-Mg/MG-Canvas-Engine/releases)。
+
+```powershell
+$found = Get-Command mgcanvas.exe -CommandType Application -ErrorAction SilentlyContinue
+$mg = if ($found) { $found.Source } else { Join-Path $env:LOCALAPPDATA 'MG Canvas\mgcanvas.exe' }
+if (!(Test-Path -LiteralPath $mg -PathType Leaf)) { throw 'Locate the installed mgcanvas.exe first.' }
+$gui = Join-Path (Split-Path -Parent $mg) 'mg-canvas-desktop.exe'
+& $mg --version
+& $mg --help
+& $mg tools
+```
+
+`NO_WINDOW` 时可用 `Start-Process -FilePath $gui` 打开可交互的工作台，`NOT_READY` 时稍等并重试读取。CLI 与工作台需在同一 Windows 用户和登录会话。激活目标窗口并执行 `& $mg read | ConvertFrom-Json`，核对 `board.id/title/objectCount`、`revision`、`selection` 和已知对象。CLI 没有窗口枚举或按窗口句柄定址的选项。即使两个窗口载入同一工程、显示同一 `board.id`，也要使用当前窗口读取的完整修订令牌。切换焦点或打开文件后重新核对。对无版本参数的视口和导出操作，尽量保持目标窗口在工作台窗口中的最近焦点，并在操作前后检查。
+
+要打开明确指定的现有工程，可在正确窗口使用 `& $mg open $projectPath`，或从资源管理器打开已关联的 `.mgcanvas`。打开请求沿用工作台的未保存检查或提示。需要全新的空白画板时可在支持此功能的工作台用「文件 → 新建文件」或 Ctrl+N，激活出现的窗口并确认 `objectCount` 为零。工作台的 Ctrl+S 写入绑定工程，从空白窗首次保存时选择路径。需要独立副本时使用 `export`。
+
+## CLI 与 MCP
+
+| 入口 | 调用 |
+| --- | --- |
+| 桌面 CLI | `tools` 列出实时输入 Schema；`read` 等价于 `call canvas_read`；`call canvas_TOOL --args-file PATH` 接收一个 UTF-8 JSON 对象，省略参数即 `{}`；`--stdin` 或 `--args-file -` 可接收 UTF-8 字节，写完即关闭输入流。 |
+| 桌面项目与图片 | `open PATH`、`export --out PATH`、`png (--active 或 --file PATH) --out PATH [--id ID] [--scale auto 或数值]`。CLI 在标准输出返回一行 JSON，通过 `ok` 与退出码检查。 |
+| 桌面 MCP stdio | 客户端配置 `mcpServers.mgcanvas.command` 为安装的 CLI 绝对路径，`args` 为 `["mcp"]`。客户端完成 MCP 初始化并用 `tools/list`、`tools/call`，后者的参数为 `{"name":"canvas_read","arguments":{"limit":1}}`。读工具结果 `structuredContent`，需要时可解析 `content` 的 JSON 文本。工具失败可见 `isError` 或 JSON-RPC `error`（桥接失败含 `error.data.code`）。 |
+
+桌面工具目录通常是 `canvas_read`、`canvas_edit`、`canvas_draw_flow`、`canvas_history`、`canvas_view`。桌面 MCP 复用这五个工具的参数和窗口路由。打开、导出和 PNG 使用桌面 CLI 或相应 UI。`canvas_edit` 的操作是 `node`、`edge`、`update`、`remove`。源码仓库开发者可另用 Node CLI `scripts/mgcanvas.mjs` 的 `new`、`inspect`、`apply`、`serve` 等命令，以及离线/网页会话的 `addTopic` 等操作。源码工具需要相应源码和开发环境，当前桌面实例在本机由安装版 CLI/MCP 控制。
+
+PowerShell 传递含中文的参数可先写临时 UTF-8 文件，BOM 也受支持。下面的辅助函数可直接用于命令示例。它把 CLI 输出作为普通 JSON 读取。
+
+```powershell
+function Invoke-MgTool([string]$Name, [hashtable]$Arguments) {
+    $tempPath = Join-Path $env:TEMP ('mg-args-' + [guid]::NewGuid() + '.json')
+    try {
+        $Arguments | ConvertTo-Json -Depth 100 | Set-Content -LiteralPath $tempPath -Encoding UTF8
+        $response = & $mg call $Name --args-file $tempPath
+        $status = $LASTEXITCODE
+        $result = $response | ConvertFrom-Json
+        if ($status -ne 0 -or !$result.ok) { throw ($result | ConvertTo-Json -Depth 100 -Compress) }
+        $result
+    } finally { Remove-Item -LiteralPath $tempPath -ErrorAction SilentlyContinue }
+}
+```
+
+`canvas_read` 支持 `ids`、`query`、`kind`、`scope`（`board`、`selection`、`viewport`）。用 `detail:'full'` 时原生字段在每一行的 `object` 内，每页最多 10 个。`nextOffset` 非空时继续按原条件翻页；分页间若版本变化，重新读取。`canvas_view` 的 `fit` 可传 `ids` 缩放到一组对象，`locate` 必需 `ids`，只移动摄像机保持倍率。`measureIds` 可只测重点对象的 CSS 字号。
+
+## 并发与重试
+
+- `canvas_edit`、`canvas_draw_flow` 和 `canvas_history` 是有版本检查的原子写入，共用桌面撤销历史。一次成功的批次至多产生一个撤销步骤。对已有图层的补改使用确切 ID，组内操作附上读取返回的 `group`。锁定、隐藏或未完成的交互有阻塞时先保留现场。
+- `BUSY` 后用 `canvas_read` 查 `blockingReasons`，让前台用户提交或取消手中的草稿，或等待项目操作结束；不要用按键替用户清理草稿。`STALE` 说明观察基线已变，从目标窗口重读并复核意图。若仍需提交，用新读取版本和新 ID 组一个新请求。`ID_CONFLICT` 表示原 ID 已用于不同内容，先调查原请求。`operationIndex` 从零开始。
+- 超时或退出码 5（`UNKNOWN_OUTCOME`）时先重读目标和版本，确认结果和窗口。需要取回同一次结果时，仅向原窗口和同一打开会话重发同名工具及完整原参数，包括旧的 `baseRevision` 和 `operationId`。`appliedRevision` 是首次应用版本，重放的 `revision` 是当时的当前版本，`replayed` 表明回执来自重放。会话切换、重开或目标不明时停止重发并核对当前状态。对 UI 粘贴，先在版面、选区和重读中查找实际新对象再决定是否重做。
+
+## 交付与复查
+
+用一个已经存在的输出目录，每次选尚不存在的文件名。以下三条命令可分别按需执行。
+
+```powershell
+$outDir = Join-Path $env:TEMP ('mg-export-' + [guid]::NewGuid())
+New-Item -ItemType Directory -Path $outDir | Out-Null
+$project = Join-Path $outDir 'board.mgcanvas'
+$export = & $mg export --out $project | ConvertFrom-Json
+$activePng = & $mg png --active --out (Join-Path $outDir 'active.png') | ConvertFrom-Json
+$filePng = & $mg png --file $project --out (Join-Path $outDir 'file.png') | ConvertFrom-Json
+$export, $activePng, $filePng
+```
+
+`export` 和 `png --active` 取已提交快照并返回 `revision`，应分别核对是否对应准备交付的版本。`png --file` 从指定磁盘文件渲染，可在桌面关闭后运行，依赖 Windows WebView2。省略 `--id` 就渲染全图，指定一个实际对象 ID 可拍单个对象（整棵脑图也是一个对象）。PNG 默认自动缩放，可选固定倍率 `0.05` 至 `8`。检查 `ok`、实际文件、`path`、`bytes`、`sha256` 和 PNG 的宽高。全图 PNG 的自动缩放可能使标签很小，可另用桌面局部适配检查入口与分支。需试重开时在明确的独立窗口打开副本并读回关键对象。
