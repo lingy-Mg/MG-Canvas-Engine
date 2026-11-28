@@ -42,8 +42,20 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
             .item(&item(app, "save", "保存本机副本", Some("CmdOrCtrl+S"))?)
             .item(&item(app, "reopen-local", "重开本机副本", None)?)
     };
+    let file = file.item(&item(app, "project-export", "导出工程文件…", None)?);
+    let file = if cfg!(windows) {
+        let mind_export = SubmenuBuilder::new(app, "导出脑图")
+            .item(&item(app, "mind-export-pdf", "PDF…", None)?)
+            .item(&item(app, "mind-export-svg", "SVG…", None)?)
+            .item(&item(app, "mind-export-pptx", "PowerPoint…", None)?)
+            .build()?;
+        file.separator()
+            .item(&item(app, "mind-import-file", "导入脑图文件…", None)?)
+            .item(&mind_export)
+    } else {
+        file
+    };
     let file = file
-        .item(&item(app, "project-export", "导出工程文件…", None)?)
         .separator()
         .item(&item(app, "window-close", "关闭窗口", Some("CmdOrCtrl+W"))?)
         .build()?;
@@ -107,6 +119,10 @@ pub fn dispatch(app: &AppHandle, event: MenuEvent) {
         "save" => "save",
         "reopen-local" => "reopen-local",
         "project-export" => "project-export",
+        "mind-import-file" => "mind-import-file",
+        "mind-export-pdf" => "mind-export-pdf",
+        "mind-export-svg" => "mind-export-svg",
+        "mind-export-pptx" => "mind-export-pptx",
         "window-close" => "window-close",
         "undo" => "undo",
         "redo" => "redo",

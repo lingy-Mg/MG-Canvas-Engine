@@ -70,9 +70,11 @@ def native_menu(pid):
     menu = user32.GetMenu(hwnd)
     assert labels(menu) == ["文件", "编辑", "视图"], labels(menu)
 
-    def select(top, action):
-        submenu = user32.GetSubMenu(menu, labels(menu).index(top))
-        item = user32.GetMenuItemID(submenu, labels(submenu).index(action))
+    def select(*path):
+        submenu = menu
+        for label in path[:-1]:
+            submenu = user32.GetSubMenu(submenu, labels(submenu).index(label))
+        item = user32.GetMenuItemID(submenu, labels(submenu).index(path[-1]))
         assert item != 0xFFFFFFFF and user32.PostMessageW(hwnd, 0x0111, item, 0)  # WM_COMMAND
 
     return select

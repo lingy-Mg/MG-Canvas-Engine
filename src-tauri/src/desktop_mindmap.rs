@@ -1,0 +1,144 @@
+use mg_canvas_desktop::desktop_control::{open_input, stage_output, Failure};
+use std::{
+    ffi::OsStr,
+    fs,
+    io::{self, Read},
+    os::windows::fs::MetadataExt,
+    path::Path,
+};
+use windows::{
+    core::{w, PCWSTR},
+    Win32::UI::Shell::Common::COMDLG_FILTERSPEC,
+};
+
+const MAX_EXPORT_BYTES: usize = 48 * 1024 * 1024;
+pub const OUTLINE_EXTENSIONS: &[&str] = &["md", "markdown", "opml", "docx"];
+
+#[derive(Clone, Copy)]
+pub enum MindMapFormat {
+    Pdf,
+    Svg,
+    PowerPoint,
+}
+
+impl MindMapFormat {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "pdf" => Some(Self::Pdf),
+            "svg" => Some(Self::Svg),
+            "pptx" => Some(Self::PowerPoint),
+            _ => None,
+        }
+    }
+
+    pub fn extension(self) -> &'static str {
+        match self {
+            Self::Pdf => "pdf",
+            Self::Svg => "svg",
+            Self::PowerPoint => "pptx",
+        }
+    }
+
+    pub fn dialog(self) -> (PCWSTR, PCWSTR, COMDLG_FILTERSPEC) {
+        let (title, extension, name, pattern) = match self {
+            Self::Pdf => (
+                w!("导出脑图为 PDF"),
+                w!("pdf"),
+                w!("PDF 文件 (*.pdf)"),
+                w!("*.pdf"),
+            ),
+            Self::Svg => (
+                w!("导出脑图为 SVG"),
+                w!("svg"),
+                w!("SVG 图形 (*.svg)"),
+                w!("*.svg"),
+            ),
+            Self::PowerPoint => (
+                w!("导出脑图为 PowerPoint"),
+                w!("pptx"),
+                w!("PowerPoint 演示文稿 (*.pptx)"),
+                w!("*.pptx"),
+            ),
+        };
+        (
+            title,
+            extension,
+            COMDLG_FILTERSPEC {
+                pszName: name,
+                pszSpec: pattern,
+            },
+        )
+    }
+
+    pub fn valid_bytes(self, bytes: &[u8]) -> bool {
+        bytes.len() <= MAX_EXPORT_BYTES
+            && match self {
+                Self::Pdf => bytes.starts_with(b"%PDF-"),
+                Self::Svg => bytes.starts_with(b"<?xml ") && bytes.ends_with(b"</svg>\n"),
+                Self::PowerPoint => bytes.starts_with(b"PK\x03\x04"),
+            }
+    }
+}
+
+pub fn read_mindmap_file(path: &Path) -> Result<Vec<u8>, Failure> {
+    let extension = path.extension().unwrap_or_default();
+    let limit_mib = if extension.eq_ignore_ascii_case("docx") {
+        32
+    } else {
+        4
+    };
+    let limit = limit_mib * 1024 * 1024;
+    let too_large = || Failure::new("TOO_LARGE", format!("文件超过 {limit_mib} MiB。"));
+    let file = open_input(path)?;
+    let metadata = file.metadata().map_err(Failure::io)?;
+    if !metadata.is_file() {
+        return Err(Failure::new("INVALID", "请选择普通文件。"));
+    }
+    if metadata.len() > limit {
+        return Err(too_large());
+    }
+    let name = path
+        .file_name()
+        .and_then(OsStr::to_str)
+        .ok_or_else(|| Failure::new("INVALID", "无法识别文件名。"))?;
+    // Windows filenames cannot contain a newline. The remaining bytes are the original file.
+    let mut payload = Vec::with_capacity(metadata.len() as usize + name.len() + 1);
+    payload.extend_from_slice(name.as_bytes());
+    payload.push(b'\n');
+    let read = file
+        .take(limit + 1)
+        .read_to_end(&mut payload)
+        .map_err(Failure::io)?;
+    if read as u64 > limit {
+        return Err(too_large());
+    }
+    Ok(payload)
+}
+
+pub fn save_mindmap_export(path: &Path, bytes: &[u8]) -> Result<(), Failure> {
+    let stamp = || match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.is_file() => Ok(Some((
+            metadata.creation_time(),
+            metadata.last_write_time(),
+            metadata.len(),
+        ))),
+        Ok(_) => Err(Failure::new("INVALID", "请选择普通文件作为导出目标。")),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(Failure::io(error)),
+    };
+    let expected = stamp()?;
+    let output = stage_output(path, bytes)?;
+    if stamp()? != expected {
+        return Err(Failure::new(
+            "CONFLICT",
+            "目标文件已变化，请重新选择保存位置。",
+        ));
+    }
+    if expected.is_some() {
+        output.persist(path)
+    } else {
+        output.persist_noclobber(path)
+    }
+    .map_err(|error| Failure::io(error.error))?;
+    Ok(())
+}

@@ -93,13 +93,14 @@ import type { ConnectionDrop, FlowMode } from "../features/flow-input.ts";
 import type { DropNode } from "../features/flow.ts";
 import { addWaypoint, createFlowNode, deleteBoardSelection, deleteFlowSelection, detachConnectorEnd, removeWaypoint, setFlowNodeLabel, withFlowNodeLabel } from "../features/flow.ts";
 import { MindMapInput } from "../features/mindmap-input.ts";
-import { deleteTopic,finishTopicDraft,foldTopic,getMap,importTopicOutline,newMindDraft,parentIndex,reorderTopic,topicDraft,withTopicInput } from "../features/mindmap.ts";
+import { deleteTopic,finishTopicDraft,foldTopic,getMap,importTopicOutline,importTopicRows,newMindDraft,parentIndex,reorderTopic,topicDraft,withTopicInput } from "../features/mindmap.ts";
 import type { TopicDraft,TopicRelation,TopicRef } from "../features/mindmap.ts";
 import { topicBox,topicTier } from "../features/mindmap-layout.ts";
 import { demo,demoTitle } from "./demo.ts";
 import { attachBridge, watchInspector } from "./cli-bridge.ts";
-import {attachDesktopBridge,bindDesktopProject,checkpointDesktop,closeDesktopProject,desktopFullscreen,isNewNativeWindow,listDesktopDrafts,newDesktopProject,openDesktopFile,readDesktopDraft,saveDesktopProject,setDesktopFullscreen,usesNativeWorkspace,usesWindowsProjectFiles} from "./desktop-bridge.ts";
+import {attachDesktopBridge,bindDesktopProject,checkpointDesktop,closeDesktopProject,desktopFullscreen,isNewNativeWindow,listDesktopDrafts,newDesktopProject,openDesktopFile,openDesktopMindMap,readDesktopDraft,saveDesktopMindMap,saveDesktopProject,setDesktopFullscreen,usesNativeWorkspace,usesWindowsProjectFiles} from "./desktop-bridge.ts";
 import type {DesktopOpen,DesktopRecovery,DesktopSaveMode} from "./desktop-bridge.ts";
+import type {MindMapExportFormat} from "./mindmap-export.ts";
 import {DESKTOP_CLOSE_SETTING,DesktopAutosave,untitledClose} from "./desktop-autosave.ts";
 import {createCanvasTools} from "./canvas-tool-host.ts";
 import type {CanvasToolPayload} from "../platform/canvas-tools.ts";
@@ -195,7 +196,7 @@ let fitPending=true;
 type WorkspacePanel="layers";
 const compactPanels=window.matchMedia?.("(max-width: 760px)");
 let panel:WorkspacePanel|undefined;
-let saving=0,importing=0,reopening=false,textArmed=false;
+let saving=0,importing=0,reopening=false,textArmed=false,choosingDesktopFile=false;
 let tableArmed=false;
 let cardArmed:CardKind|undefined;
 let textPointer:{ id:number; type:string; start:Point; current:Point; moved?:boolean }|undefined;
@@ -657,7 +658,7 @@ function updateStatus() {
     journal?.fallback?"已保存在恢复副本 · "+journal.fallback:desktopFileId&&!desktopChanged?"已保存到工程文件":
     desktopChanged?"已自动保存恢复文件":desktopFileId?"已保存到工程文件":"新建画板");
   const caption=saving?"保存中…":
-    reopening?"正在打开…":importing?"导入图片…":desktop?
+    reopening?"正在打开…":importing?"正在导入…":desktop?
     (savedHint?desktopStatus+" · "+savedHint:desktopStatus):(recovery?.state==="conflict"?"另一标签页已更新现场，请先导出当前修改，再刷新。":
     recovery?.state==="startup-edited"?"读取上次现场时已有新编辑，请先导出当前修改，再刷新恢复。":
     recovery?.state==="failed"?"自动保存失败，正在重试。可导出工程备份。":
@@ -703,6 +704,7 @@ function updateStatus() {
   ui.patch("desktop-legacy-open",{disabled:switching||closingDesktop});
   ui.patch("desktop-save-as",{disabled:switching||closingDesktop||Boolean(importing)});
   ui.patch("project-export",{disabled:reopening});
+  ui.patch("mind-import-file",{disabled:Boolean(reopening||saving||importing||choosingDesktopFile||closingDesktop)});
   ui.patch("tool-image",{disabled:reopening});
   if(desktopClosePending&&!reopening&&!importing&&!choosingDesktopFile){
     desktopClosePending=false;queueMicrotask(requestDesktopClose);
@@ -2880,6 +2882,7 @@ function adopt(project:ProjectPackage,saved:boolean,names:ProjectNames=project,d
 const imagePicker=required<HTMLInputElement>("image-picker");
 const projectPicker=required<HTMLInputElement>("project-picker");
 const markdownPicker=required<HTMLInputElement>("markdown-picker");
+const mindFilePicker=required<HTMLInputElement>("mind-file-picker");
 const markdownFile=(file:File)=>/\.(md|markdown)$/i.test(file.name)||file.type==="text/markdown";
 ui.on("import-markdown","click",()=>markdownPicker.click());
 function markdownOrigin(){return screenToWorld({x:Math.max(20,unobstructedWidth()/2-235*editor.camera.zoom),y:Math.max(20,height/2-130*editor.camera.zoom)},editor.camera);}
@@ -2900,6 +2903,41 @@ async function importMarkdown(file:File,at:Point){
       savedHint="已导入 "+file.name;canvas.focus({preventScroll:true});
     }
   }catch(error){if(generation===editor.generation)savedHint=error instanceof Error?"导入失败："+error.message:"无法读取 Markdown 文件";}
+  finally{importing--;updateStatus();}
+}
+function canUseMindMapFile(){
+  return !closingDesktop&&!choosingDesktopFile&&!saving&&!lockControlsBusy()&&!outlineDialog.open&&
+    !textOverlay.active&&!flow.working&&!(paths.mode==="draw"&&paths.points.length);
+}
+ui.on("mind-import-file","click",()=>{
+  if(importing||!canUseMindMapFile())return;
+  if(desktop)void importMindMapFile(openDesktopMindMap);
+  else mindFilePicker.click();
+});
+ui.on("mind-file-picker","change",()=>{
+  const file=mindFilePicker.files?.[0];mindFilePicker.value="";
+  if(file)void importMindMapFile(()=>file);
+});
+async function importMindMapFile(read:()=>File|undefined|Promise<File|undefined>){
+  if(importing||!canUseMindMapFile())return;
+  const generation=editor.generation;
+  const origin=screenToWorld({x:unobstructedWidth()/2,y:height/2},editor.camera);
+  const isCurrent=()=>!lifetime.signal.aborted&&generation===editor.generation;
+  importing++;savedHint=undefined;updateStatus();
+  try{
+    const file=await read();
+    if(!file||!isCurrent())return;
+    const {readMindMapOutline}=await import("../platform/mindmap-import.ts");
+    const {rows,rootTitle}=await readMindMapOutline(file);
+    if(!isCurrent()||!canUseMindMapFile())return;
+    const imported=importTopicRows(editor,rows,origin,{rootTitle});
+    if(!imported)throw new Error("当前画板无法添加脑图。");
+    paths.cancel();enterMind(imported);
+    updateScene();
+    const group=projector.group(imported.mapId,scenePatch);
+    if(group)editor.setCamera(fitCanvas([group],canvasViewport(true)));
+    savedHint="已导入脑图 · "+file.name;
+  }catch(error){if(isCurrent())savedHint="导入脑图失败 · "+(error instanceof Error?error.message:String(error));}
   finally{importing--;updateStatus();}
 }
 ui.on("tool-image","click",()=>{setFlowMode();setInkMode(false);armText(false);imagePicker.click();});
@@ -3139,9 +3177,8 @@ ui.on("desktop-settings-open","click",openDesktopSettings);
 ui.on("desktop-drafts-open","click",openDesktopSettings);
 ui.on("desktop-legacy-open","click",()=>void openLegacyDesktop());
 ui.on("desktop-save-as","click",()=>void saveToProjectFile("choose"));
-let choosingDesktopFile=false;
 async function chooseDesktopProject(copy=false){
-  if(!desktop||choosingDesktopFile||reopening||saving||closingDesktop)return;
+  if(!desktop||choosingDesktopFile||reopening||saving||importing||closingDesktop)return;
   choosingDesktopFile=true;
   try{
     const result=await openDesktopFile(copy);
@@ -3341,8 +3378,27 @@ ui.on("project-export","click",()=>{
   updateStatus();
 });
 
+const mindExportFormats=["pdf","svg","pptx"] as const;
+for(const format of mindExportFormats)ui.on("mind-export-"+format,"click",()=>void exportMindMapFile(format));
+async function exportMindMapFile(format:MindMapExportFormat){
+  if(!desktop||importing||!canUseMindMapFile())return;
+  const generation=editor.generation,doc=editor.doc,selected=editor.selectedIds,hidden=editor.hiddenIds;
+  const isCurrent=()=>!lifetime.signal.aborted&&generation===editor.generation;
+  choosingDesktopFile=true;savedHint=undefined;updateStatus();
+  try{
+    const {mindMapExportId,renderMindMapExport}=await import("./mindmap-export.ts");
+    const id=mindMapExportId(doc,selected,hidden);
+    const {title,bytes}=await renderMindMapExport(doc,id,format);
+    if(!isCurrent())return;
+    const name=await saveDesktopMindMap(bytes,format,title);
+    if(name&&isCurrent())savedHint="已导出脑图 · "+name;
+  }catch(error){if(isCurrent())savedHint="导出脑图失败 · "+(error instanceof Error?error.message:String(error));}
+  finally{choosingDesktopFile=false;updateStatus();}
+}
+
 if(nativeWorkspace){
-  const fileActions=new Set(["open-project","save","desktop-save-as","project-open","project-export","reopen-local","desktop-legacy-open"]);
+  const fileActions=new Set(["open-project","save","desktop-save-as","project-open","project-export","reopen-local","desktop-legacy-open",
+    "mind-import-file",...mindExportFormats.map(format=>"mind-export-"+format)]);
   const actions=new Set([...fileActions,"project-new","desktop-settings-open","desktop-drafts-open","view-options","fit","zoom-in","zoom-out","zoom-reset","fullscreen","undo","redo"]);
   listen(window,"mgcanvas-menu",event=>{
     const action=event.detail;

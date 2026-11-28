@@ -1732,6 +1732,7 @@ dependencies = [
 name = "mg-canvas-desktop"
 version = "0.2.4"
 dependencies = [
+ "percent-encoding",
  "serde",
  "serde_json",
  "sha2",

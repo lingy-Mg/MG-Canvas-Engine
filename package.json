@@ -25,6 +25,10 @@
   },
   "dependencies": {
     "@tauri-apps/api": "2.12.5",
+    "@zip.js/zip.js": "2.25.0",
+    "marked": "18.3.0",
+    "pdf-lib": "1.17.1",
+    "pptxgenjs": "4.0.1",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },

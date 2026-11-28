@@ -11,6 +11,7 @@ import { NodeLabelPainter } from "./node-text.ts";
 import {MIN_INDEXED_TOPICS,TopicViewport} from "./topic-viewport.ts";
 import { DotGridPainter } from "./dot-grid.ts";
 import {topicPlacement} from "../../scene/topic-placement.ts";
+import {topicBranchProfile,traceBranchTaper} from "../topic-branch.ts";
 import {paintFlowDraft,paintFlowMarkers} from "./flow-decor.ts";
 import {traceShape} from "./shape-outline.ts";
 import {revealPrimitive} from "./reveal.ts";
@@ -116,6 +117,7 @@ export class CanvasView {
   private labels=new NodeLabelPainter();
   private readonly cardPlaceholders:boolean;
   private readonly overviewDetail:boolean;
+  private readonly backgroundGrid:boolean;
   private detailScale=Infinity;
   private inkStep=0;
   private overviewInk=new WeakMap<readonly InkPoint[],readonly OverviewInk[]>();
@@ -133,11 +135,11 @@ export class CanvasView {
   private pixelOriginY=0;
   private width=1;
   private height=1;
-  constructor(canvas:HTMLCanvasElement|OffscreenCanvas,options:{cardPlaceholders?:boolean;overviewDetail?:boolean}={}) {
+  constructor(canvas:HTMLCanvasElement|OffscreenCanvas,options:{cardPlaceholders?:boolean;overviewDetail?:boolean;backgroundGrid?:boolean}={}) {
     const ctx=canvas.getContext("2d") as CanvasRenderingContext2D|null;
     if (!ctx) throw new Error("Canvas 2D unavailable");
     this.canvas=canvas;this.ctx=ctx;this.topics=new TopicViewport(ctx);this.cardPlaceholders=Boolean(options.cardPlaceholders);
-    this.overviewDetail=Boolean(options.overviewDetail);
+    this.overviewDetail=Boolean(options.overviewDetail);this.backgroundGrid=options.backgroundGrid!==false;
   }
   setTheme(theme:WorkspaceTheme){
     if(this.theme!==theme){this.theme=theme;this.inks.clear();}
@@ -173,8 +175,7 @@ export class CanvasView {
     else{
       const area=damage??{min:{x:0,y:0},max:{x:w,y:h}};
       c.fillStyle=palette.bg;c.fillRect(area.min.x,area.min.y,area.max.x-area.min.x,area.max.y-area.min.y);
-      c.fillStyle=palette.grid;
-      this.grid.draw(c,w,h,r,z,o);
+      if(this.backgroundGrid){c.fillStyle=palette.grid;this.grid.draw(c,w,h,r,z,o);}
     }
     c.setTransform(z*r,0,0,z*r,o.x*r,o.y*r);
     let textOutline:Box|undefined,topicWindow:Rect|undefined;
@@ -333,28 +334,15 @@ export class CanvasView {
   }
   // Both adjoining strokes end at the same device-pixel boundary. Two abutting
   // antialiased caps at a fractional column would leave a translucent seam.
-  private joinX(x:number){
-    return (Math.round(x*this.pixelsPerUnit+this.pixelOriginX)-this.pixelOriginX)/this.pixelsPerUnit;
-  }
+  private joinX=(x:number)=>(Math.round(x*this.pixelsPerUnit+this.pixelOriginX)-this.pixelOriginX)/this.pixelsPerUnit;
   private drawTopicBranch(item:Extract<Primitive,{kind:"path"}>){
     const c=this.ctx,[a,,,b]=item.points,{start,end}=item.junction!,width=item.width;
-    const x1=start===undefined?a.x:this.joinX(a.x),x2=this.joinX(b.x),sign=Math.sign(x2-x1);
-    const shoulder=Math.min(Math.abs(x2-x1)/4,Math.max(8,3*Math.max(start??width,end,width)));
-    const xStart=start===undefined||start===width?x1:this.joinX(x1+sign*shoulder);
-    const xEnd=end===width?x2:this.joinX(x2-sign*shoulder);
-    const mid=(xStart+xEnd)/2;
+    const {x1,xStart,mid,xEnd,x2}=topicBranchProfile(item,this.joinX);
     c.save();c.fillStyle=c.strokeStyle=item.color;c.lineWidth=width;c.lineCap="butt";
     c.beginPath();c.moveTo(xStart,a.y);c.bezierCurveTo(mid,a.y,mid,b.y,xEnd,b.y);c.stroke();
-    // A custom underline can be thicker, thinner or hidden. Ease the width on
-    // a short horizontal tangent, leaving the curved part at its full weight.
-    function taper(from:number,to:number,y:number,w1:number,w2:number){
-      if(from===to)return;
-      const mid=(from+to)/2,h1=w1/2,h2=w2/2;
-      c.beginPath();c.moveTo(from,y-h1);c.bezierCurveTo(mid,y-h1,mid,y-h2,to,y-h2);
-      c.lineTo(to,y+h2);c.bezierCurveTo(mid,y+h2,mid,y+h1,from,y+h1);c.closePath();c.fill();
-    }
-    if(start!==undefined)taper(x1,xStart,a.y,start,width);
-    taper(xEnd,x2,b.y,width,end);c.restore();
+    if(start!==undefined&&x1!==xStart){c.beginPath();traceBranchTaper(c,x1,xStart,a.y,start,width);c.fill();}
+    if(xEnd!==x2){c.beginPath();traceBranchTaper(c,xEnd,x2,b.y,width,end);c.fill();}
+    c.restore();
   }
   private drawItem(item:Primitive,bitmap?:(id:string)=>CanvasImageSource|undefined,backdrop?:string) {
     const c=this.ctx,palette=canvasThemes[this.theme];

@@ -179,11 +179,7 @@ export function planTopicAddition(map:MindMap,targetId:Id,relation:TopicRelation
 
 export function importTopicOutline(editor:EditorSession,text:string,origin:Point,target?:TopicRef):TopicRef|undefined{
   if(editor.busy||target&&(editor.isLocked(target.mapId)||editor.isHidden(target.mapId)))return;
-  const map=target?getMap(editor,target.mapId):newMindDraft(editor,origin).map;
-  if(!map)return;
-  const parentId=target?.topicId??map.rootId;
-  if(!Object.hasOwn(map.topics,parentId))return;
-
+  if(target&&!Object.hasOwn(getMap(editor,target.mapId)?.topics??{},target.topicId))return;
   const rows:{text:string;depth:number;parent?:number}[]=[],stack:number[]=[];
   for(const [index,line] of normalizeBreaks(text).split("\n").entries()){
     const indent=/^(?:[ \t\u00a0\u3000]|&#x20;)+/i.exec(line)?.[0]??"";
@@ -197,8 +193,25 @@ export function importTopicOutline(editor:EditorSession,text:string,origin:Point
     rows.push({text:label,depth,parent:stack.at(-1)});stack.push(rows.length-1);
   }
   if(!rows.length)throw new Error("请粘贴至少一行主题文字。");
+  return importTopicRows(editor,rows,origin,{target,label:"粘贴导入脑图"});
+}
 
-  const useFirstAsRoot=!target&&rows.filter(row=>row.parent===undefined).length===1;
+export type TopicOutlineRow=Readonly<{text:string;parent?:number}>;
+export function importTopicRows(editor:EditorSession,rows:readonly TopicOutlineRow[],origin:Point,
+  {target,rootTitle,label="导入脑图文件"}:{target?:TopicRef;rootTitle?:string;label?:string}={}):TopicRef|undefined{
+  if(!rows.length||editor.busy||target&&(editor.isLocked(target.mapId)||editor.isHidden(target.mapId)))return;
+  const map=target?getMap(editor,target.mapId):newMindDraft(editor,origin).map;
+  if(!map)return;
+  const parentId=target?.topicId??map.rootId;
+  if(!Object.hasOwn(map.topics,parentId))return;
+  let roots=0;
+  for(const [i,row] of rows.entries()){
+    if(!row.text.trim()||row.text.length>MAX_TOPIC_LENGTH||row.parent!==undefined&&
+      (!Number.isInteger(row.parent)||row.parent<0||row.parent>=i))throw new Error("脑图大纲包含无效主题或层级。");
+    if(row.parent===undefined)roots++;
+  }
+
+  const useFirstAsRoot=!target&&roots===1;
   const parent=map.topics[parentId],childIds=[...parent.childIds];
   const additions=new Map<Id,Topic&{childIds:Id[]}>();
   const used=new Set(Object.keys(map.topics));
@@ -213,9 +226,9 @@ export function importTopicOutline(editor:EditorSession,text:string,origin:Point
     children.push(id);additions.set(id,{id,text:row.text,collapsed:false,childIds:[],...(side?{side}:{})});
   }
   const topics={...map.topics,...Object.fromEntries(additions),[parentId]:{...parent,childIds,collapsed:false,
-    text:useFirstAsRoot?rows[0].text:parent.text}};
+    text:useFirstAsRoot?rows[0].text:!target&&rootTitle?rootTitle:parent.text}};
   const next=keepBranchColors(map,{...map,topics:parentId===map.rootId?stabilizeRootSides(map,topics):topics});
-  if(editor.commitEdit({label:"粘贴导入脑图",patches:[{op:"putObject",value:next}]},editor.generation,[map.id]))return {mapId:map.id,topicId:parentId};
+  if(editor.commitEdit({label,patches:[{op:"putObject",value:next}]},editor.generation,[map.id]))return {mapId:map.id,topicId:parentId};
 }
 export function finishTopicDraft(editor:EditorSession,draft:TopicDraft,input:string):boolean{
   if(editor.generation!==draft.generation||objectById(editor.doc,draft.map.id)!==draft.before)return false;

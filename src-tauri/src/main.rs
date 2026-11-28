@@ -1,6 +1,8 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 #[cfg(windows)]
+mod desktop_mindmap;
+#[cfg(windows)]
 mod desktop_project;
 #[cfg(windows)]
 mod desktop_queue;
@@ -8,6 +10,7 @@ mod workbench_menu;
 
 #[cfg(windows)]
 mod workbench {
+    use super::desktop_mindmap::{read_mindmap_file, save_mindmap_export, MindMapFormat};
     use super::desktop_project::{
         choose_path, draft_path, list_drafts, project_path, read_draft, read_import, save_draft,
         unused_desktop_project, ProjectDialog, ProjectFile,
@@ -27,7 +30,10 @@ mod workbench {
         },
         time::Duration,
     };
-    use tauri::{AppHandle, Manager, Webview, WebviewWindow, WebviewWindowBuilder, WindowEvent};
+    use tauri::{
+        ipc::{InvokeBody, Request as InvokeRequest, Response},
+        AppHandle, Manager, Webview, WebviewWindow, WebviewWindowBuilder, WindowEvent,
+    };
     use tokio::{
         io::AsyncReadExt, net::windows::named_pipe::NamedPipeServer, task::JoinSet, time::timeout,
     };
@@ -221,7 +227,7 @@ mod workbench {
         Desktop,
     }
 
-    fn project_name(suggested_name: &str) -> String {
+    fn workbench_file_name(suggested_name: &str, extension: &str) -> String {
         let name: String = suggested_name
             .chars()
             .take(120)
@@ -248,7 +254,10 @@ mod workbench {
         {
             stem = "未命名";
         }
-        format!("{}.mgcanvas", if stem.is_empty() { "未命名" } else { stem })
+        format!(
+            "{}.{extension}",
+            if stem.is_empty() { "未命名" } else { stem }
+        )
     }
 
     #[tauri::command]
@@ -267,12 +276,16 @@ mod workbench {
         let mut files = state.files.lock().await;
         let existing = current_file(&files, file_id.as_deref())?;
         let keep_binding = matches!(mode, SaveMode::Current);
-        let suggested = project_name(&suggested_name);
+        let suggested = workbench_file_name(&suggested_name, "mgcanvas");
         let selected = match mode {
             SaveMode::Current => None,
             SaveMode::Choose => {
-                let Some(path) =
-                    choose_path(webview.window(), ProjectDialog::Save(suggested.clone())).await?
+                let Some(path) = choose_path(
+                    webview.window(),
+                    ProjectDialog::Save(suggested.clone()),
+                    None,
+                )
+                .await?
                 else {
                     return Ok(None);
                 };
@@ -449,7 +462,7 @@ mod workbench {
         } else {
             ProjectDialog::Open
         };
-        let Some(path) = choose_path(webview.window(), purpose).await? else {
+        let Some(path) = choose_path(webview.window(), purpose, None).await? else {
             return Ok(json!({"ok":false,"code":"CANCELLED"}));
         };
         if copy {
@@ -469,6 +482,83 @@ mod workbench {
             .get_webview_window(webview.label())
             .ok_or("找不到当前窗口。")?;
         Ok(open_project(&window, &state, path).await)
+    }
+
+    async fn project_folder(state: &ProjectWindow) -> Option<PathBuf> {
+        state
+            .files
+            .lock()
+            .await
+            .current
+            .as_ref()
+            .and_then(|file| file.path.parent())
+            .map(|folder| folder.to_path_buf())
+    }
+
+    #[tauri::command]
+    async fn desktop_import_mindmap(webview: Webview) -> Result<Response, String> {
+        let state = authorize(&webview)?;
+        let Some(path) = choose_path(
+            webview.window(),
+            ProjectDialog::ImportMindMap,
+            project_folder(&state).await,
+        )
+        .await?
+        else {
+            return Ok(Response::new(Vec::<u8>::new()));
+        };
+        let bytes = tokio::task::spawn_blocking(move || read_mindmap_file(&path))
+            .await
+            .map_err(|error| error.to_string())?
+            .map_err(|failure| failure.message)?;
+        Ok(Response::new(bytes))
+    }
+
+    #[tauri::command]
+    async fn desktop_export_mindmap(
+        webview: Webview,
+        request: InvokeRequest<'_>,
+    ) -> Result<Option<String>, String> {
+        let state = authorize(&webview)?;
+        let header = |name: &str| {
+            request
+                .headers()
+                .get(name)
+                .and_then(|value| value.to_str().ok())
+        };
+        let format = header("x-mgcanvas-format")
+            .and_then(MindMapFormat::parse)
+            .ok_or("导出格式无效。")?;
+        let InvokeBody::Raw(bytes) = request.body() else {
+            return Err("导出文件内容无效。".into());
+        };
+        if !format.valid_bytes(bytes) {
+            return Err("导出文件内容无效或过大。".into());
+        }
+        let title = percent_encoding::percent_decode_str(header("x-mgcanvas-title").unwrap_or(""))
+            .decode_utf8_lossy();
+        let suggested = workbench_file_name(&title, format.extension());
+        let Some(path) = choose_path(
+            webview.window(),
+            ProjectDialog::ExportMindMap(format, suggested),
+            project_folder(&state).await,
+        )
+        .await?
+        else {
+            return Ok(None);
+        };
+        let bytes = bytes.clone();
+        let writes = webview.state::<Workbenches>().disk_writes.clone();
+        tokio::task::spawn_blocking(move || {
+            let _guard = writes.lock().unwrap();
+            save_mindmap_export(&path, &bytes).map_err(|failure| failure.message)?;
+            Ok(path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .map(str::to_owned))
+        })
+        .await
+        .map_err(|error| error.to_string())?
     }
 
     async fn open_project(window: &WebviewWindow, state: &ProjectWindow, path: PathBuf) -> Value {
@@ -753,7 +843,9 @@ mod workbench {
                 desktop_checkpoint,
                 desktop_drafts,
                 desktop_bind_project,
-                desktop_open_project
+                desktop_open_project,
+                desktop_import_mindmap,
+                desktop_export_mindmap
             ])
             .setup(move |app| {
                 start_server.send(app.handle().clone())?;

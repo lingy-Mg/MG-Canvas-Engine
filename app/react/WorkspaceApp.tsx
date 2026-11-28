@@ -45,6 +45,7 @@ export function WorkspaceApp({source}:{source:WorkspaceSource}){
     <Control as="input" id="image-picker" type="file" accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp" hidden/>
     <Control as="input" id="project-picker" type="file" accept=".mgcanvas,.md,.markdown,application/json,text/markdown" hidden/>
     <Control as="input" id="markdown-picker" type="file" accept=".md,.markdown,text/markdown,text/plain" hidden/>
+    <Control as="input" id="mind-file-picker" type="file" accept=".md,.markdown,.opml,.docx" hidden/>
     <ContextMenu/>
     <WorkspaceDialogs native={native}/>
   </WorkspaceContext.Provider>;

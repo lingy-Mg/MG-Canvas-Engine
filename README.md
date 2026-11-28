@@ -2,6 +2,8 @@
 
 在同一张无限画布上自由绘图、连接流程节点和编辑自动布局的思维导图。画板支持文字、Markdown 文档、便签、表格、图片和压感笔迹，可导出为包含图片的 `.mgcanvas` 工程。
 
+可从 Markdown、OPML 或 Word（`.docx`）新建可编辑的脑图。Windows 工作台支持将脑图导出为 PDF、SVG 或 PowerPoint（`.pptx`）。[脑图导入与导出](docs/Editing.md#思维导图)
+
 ## 下载与许可
 
 在 GitHub Releases 下载 Windows x64 安装程序 `MG-Canvas-版本-windows-x64-setup.exe`。同页的 `.sha256` 文件用于校验下载。安装按当前用户进行，包含桌面工作台、`mgcanvas.exe` 和 WebView2 Evergreen 离线安装器。[Windows 发行版本](https://github.com/lingy-Mg/MG-Canvas-Engine/releases)

@@ -5,6 +5,7 @@ import {CommandError} from "../features/board-commands.ts";
 import type {CanvasToolPayload,CanvasTools} from "../platform/canvas-tools.ts";
 import {readProjectNames} from "../platform/project.ts";
 import type {WorkspaceSource} from "./workspace-source.ts";
+import type {MindMapExportFormat} from "./mindmap-export.ts";
 
 type Job={id:string;action:string;args:unknown};
 type Invoke=typeof invoke;
@@ -121,6 +122,17 @@ export const attachDesktopBridge=createDesktopBridge(invoke);
 export const newDesktopProject=()=>invoke<void>("desktop_new_project");
 export const closeDesktopProject=()=>invoke<void>("desktop_close_project");
 export const openDesktopFile=(copy=false)=>invoke<CanvasToolPayload>("desktop_open_project",{copy});
+export async function openDesktopMindMap():Promise<File|undefined>{
+  const bytes=new Uint8Array(await invoke<ArrayBuffer>("desktop_import_mindmap"));
+  if(!bytes.length)return;
+  const line=bytes.indexOf(10);
+  if(line<=0)throw new Error("无法读取脑图文件。");
+  const name=new TextDecoder("utf-8",{fatal:true}).decode(bytes.subarray(0,line));
+  return new File([bytes.subarray(line+1)],name);
+}
+export const saveDesktopMindMap=(bytes:Uint8Array,format:MindMapExportFormat,title:string)=>
+  invoke<string|null>("desktop_export_mindmap",bytes,{headers:{"x-mgcanvas-format":format,
+    "x-mgcanvas-title":encodeURIComponent(Array.from(title).slice(0,120).join(""))}});
 export const saveDesktopProject=(encoded:string,fileId:string|undefined,suggestedName:string,mode:DesktopSaveMode)=>
   invoke<{fileId:string;fileName:string}|null>("desktop_save_project",{encoded,fileId,suggestedName,mode});
 export const checkpointDesktop=(encoded:string,fileId:string|undefined,draftId:string,draft?:unknown)=>

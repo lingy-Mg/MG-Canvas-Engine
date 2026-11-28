@@ -17,6 +17,8 @@ npm run desktop:build
 
 已有 Windows 桌面和命令行二进制时，可运行 `python scripts/check-desktop-recovery.py --gui 路径/mg-canvas-desktop.exe --cli 路径/mgcanvas.exe`。脚本在隔离实例中检查原生菜单、画布导航、强制结束后的恢复和正常关闭时的保存，并通过 Python Playwright 连接 WebView2。
 
+运行 `python scripts/check-desktop-mindmap.py --gui 路径/mg-canvas-desktop.exe --cli 路径/mgcanvas.exe --evidence-dir dist/qa/mindmap-files`，可通过原生菜单和文件对话框验收中文 Markdown、OPML 和 Word 导入、撤销重做、工程重开及三种导出。脚本使用 Python `comtypes` 操作 Windows 文件对话框。用 PDF 阅读器、浏览器和 PowerPoint 打开输出文件，核对中文文字、枝线和页面边界。
+
 安装目录包含 [MG Canvas 软件许可](../LICENSE)、[第三方声明](../THIRD-PARTY-NOTICES.md) 和 [Rust 依赖许可](../THIRD-PARTY-RUST.txt)。
 
 如果 Windows 尚未为 `.mgcanvas` 选择打开程序，安装后可在资源管理器中双击打开画板。已有默认程序时，右键文件并从「打开方式」选择 MG Canvas，或在 Windows 设置中更改默认程序。卸载只移除 MG Canvas 注册的文件关联。

@@ -1,3 +1,4 @@
+use super::desktop_mindmap::{MindMapFormat, OUTLINE_EXTENSIONS};
 use mg_canvas_desktop::desktop_control::{open_input, stage_output, Failure, PROJECT_LIMIT};
 use serde::Serialize;
 use serde_json::Value;
@@ -18,8 +19,9 @@ use windows::{
         System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_INPROC_SERVER},
         UI::Shell::{
             Common::COMDLG_FILTERSPEC, FileOpenDialog, FileSaveDialog, IFileDialog,
-            IFileOpenDialog, IFileSaveDialog, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM,
-            FOS_OVERWRITEPROMPT, FOS_STRICTFILETYPES, SIGDN_FILESYSPATH,
+            IFileOpenDialog, IFileSaveDialog, IShellItem, SHCreateItemFromParsingName,
+            FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FOS_OVERWRITEPROMPT, FOS_STRICTFILETYPES,
+            SIGDN_FILESYSPATH,
         },
     },
 };
@@ -411,27 +413,76 @@ pub enum ProjectDialog {
     Open,
     Import,
     Save(String),
+    ImportMindMap,
+    ExportMindMap(MindMapFormat, String),
 }
 
 pub async fn choose_path(
     window: Window,
     purpose: ProjectDialog,
+    start_in: Option<PathBuf>,
 ) -> Result<Option<PathBuf>, String> {
     let (send, reply) = tokio::sync::oneshot::channel();
     let owner = window.clone();
     window
         .run_on_main_thread(move || {
             // The Windows event loop owns the STA and the dialog's parent window.
-            let _ = send.send(show_dialog(&owner, purpose));
+            let _ = send.send(show_dialog(&owner, purpose, start_in.as_deref()));
         })
         .map_err(|error| error.to_string())?;
     reply.await.map_err(|error| error.to_string())?
 }
 
-fn show_dialog(owner: &Window, purpose: ProjectDialog) -> Result<Option<PathBuf>, String> {
+fn show_dialog(
+    owner: &Window,
+    purpose: ProjectDialog,
+    start_in: Option<&Path>,
+) -> Result<Option<PathBuf>, String> {
     let owner = owner.hwnd().map_err(|error| error.to_string())?;
+    let (title, extension, filter, save_name) = match &purpose {
+        ProjectDialog::Save(name) => (
+            w!("选择工程文件的保存位置"),
+            w!("mgcanvas"),
+            COMDLG_FILTERSPEC {
+                pszName: w!("MG Canvas 工程 (*.mgcanvas)"),
+                pszSpec: w!("*.mgcanvas"),
+            },
+            Some(name),
+        ),
+        ProjectDialog::Open => (
+            w!("打开 MG Canvas 工程"),
+            w!("mgcanvas"),
+            COMDLG_FILTERSPEC {
+                pszName: w!("MG Canvas 工程和恢复文件"),
+                pszSpec: w!("*.mgcanvas;*.mgcanvas-recovery"),
+            },
+            None,
+        ),
+        ProjectDialog::Import => (
+            w!("导入文件为副本"),
+            w!("mgcanvas"),
+            COMDLG_FILTERSPEC {
+                pszName: w!("MG Canvas 工程和 Markdown 文档"),
+                pszSpec: w!("*.mgcanvas;*.json;*.md;*.markdown"),
+            },
+            None,
+        ),
+        ProjectDialog::ImportMindMap => (
+            w!("导入脑图文件"),
+            w!(""),
+            COMDLG_FILTERSPEC {
+                pszName: w!("脑图大纲 (Markdown、OPML、Word)"),
+                pszSpec: w!("*.md;*.markdown;*.opml;*.docx"),
+            },
+            None,
+        ),
+        ProjectDialog::ExportMindMap(format, name) => {
+            let (title, extension, filter) = format.dialog();
+            (title, extension, filter, Some(name))
+        }
+    };
     let path = (|| unsafe {
-        let dialog: IFileDialog = if matches!(purpose, ProjectDialog::Save(_)) {
+        let dialog: IFileDialog = if save_name.is_some() {
             let save: IFileSaveDialog =
                 CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER)?;
             save.into()
@@ -441,34 +492,25 @@ fn show_dialog(owner: &Window, purpose: ProjectDialog) -> Result<Option<PathBuf>
             open.into()
         };
         let options = dialog.GetOptions()? | FOS_FORCEFILESYSTEM | FOS_STRICTFILETYPES;
-        if let ProjectDialog::Save(name) = &purpose {
+        if let Some(name) = save_name {
             dialog.SetOptions(options | FOS_OVERWRITEPROMPT)?;
-            dialog.SetTitle(w!("选择工程文件的保存位置"))?;
             dialog.SetFileName(&HSTRING::from(name.as_str()))?;
         } else {
             dialog.SetOptions(options | FOS_FILEMUSTEXIST)?;
-            dialog.SetTitle(if matches!(purpose, ProjectDialog::Import) {
-                w!("导入文件为副本")
-            } else {
-                w!("打开 MG Canvas 工程")
-            })?;
         }
-        let filter = match purpose {
-            ProjectDialog::Save(_) => COMDLG_FILTERSPEC {
-                pszName: w!("MG Canvas 工程 (*.mgcanvas)"),
-                pszSpec: w!("*.mgcanvas"),
-            },
-            ProjectDialog::Open => COMDLG_FILTERSPEC {
-                pszName: w!("MG Canvas 工程和恢复文件"),
-                pszSpec: w!("*.mgcanvas;*.mgcanvas-recovery"),
-            },
-            ProjectDialog::Import => COMDLG_FILTERSPEC {
-                pszName: w!("MG Canvas 工程和 Markdown 文档"),
-                pszSpec: w!("*.mgcanvas;*.json;*.md;*.markdown"),
-            },
-        };
+        dialog.SetTitle(title)?;
         dialog.SetFileTypes(&[filter])?;
-        dialog.SetDefaultExtension(w!("mgcanvas"))?;
+        if !matches!(purpose, ProjectDialog::ImportMindMap) {
+            dialog.SetDefaultExtension(extension)?;
+        }
+        if let Some(folder) = start_in {
+            if let Ok(location) = SHCreateItemFromParsingName::<_, _, IShellItem>(
+                &HSTRING::from(folder.as_os_str()),
+                None,
+            ) {
+                let _ = dialog.SetFolder(&location);
+            }
+        }
         match dialog.Show(Some(owner)) {
             Ok(()) => {
                 let name = dialog.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?;
@@ -481,10 +523,16 @@ fn show_dialog(owner: &Window, purpose: ProjectDialog) -> Result<Option<PathBuf>
         }
     })()
     .map_err(|error| error.to_string())?;
+    let export_extension;
     let allowed: &[&str] = match purpose {
         ProjectDialog::Save(_) => &["mgcanvas"],
         ProjectDialog::Open => &["mgcanvas", RECOVERY_EXT],
         ProjectDialog::Import => &["mgcanvas", "json", "md", "markdown"],
+        ProjectDialog::ImportMindMap => OUTLINE_EXTENSIONS,
+        ProjectDialog::ExportMindMap(format, _) => {
+            export_extension = format.extension();
+            std::slice::from_ref(&export_extension)
+        }
     };
     if path.as_ref().is_some_and(|path| {
         !path.is_absolute()
