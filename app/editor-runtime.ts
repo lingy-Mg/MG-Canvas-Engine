@@ -2056,6 +2056,7 @@ listen(document,"keydown",event=>{
   }
   if(editor.draggingObjects&&onCanvas){
     if(key==="alt"&&!cmd){editor.setMoveBypass(bypassAlignment(event));event.preventDefault();return;}
+    if(key==="shift"&&!cmd){editor.setMoveCenterSnap(true);event.preventDefault();return;}
     if(key==="escape"&&!cmd){
       nodeTap=undefined;const ids=[...editor.pointers.keys()];
       mind.cancelPointer();editor.cancel();for(const id of ids)releasePathPointer(id);
@@ -2087,7 +2088,6 @@ listen(document,"keydown",event=>{
     const range=tables.range;
     if(range&&key==="escape"){event.preventDefault();tables.select();return;}
     if(range&&(key==="delete"||key==="backspace")){event.preventDefault();tables.clearCells();return;}
-    if(key==="shift"&&!cmd){editor.setMoveCenterSnap(true);event.preventDefault();return;}
     if(range&&(event.key.startsWith("Arrow")||key==="tab")){event.preventDefault();tables.navigate(event.key,event.shiftKey);return;}
     if(key==="f2"||key==="enter"){event.preventDefault();if(!event.repeat)tables.startEdit();return;}
     if(range&&isTextKey(event.key)&&typeIntoSelection(event.key)){event.preventDefault();return;}
