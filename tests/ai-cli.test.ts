@@ -68,6 +68,34 @@ test("legacy raw snapshots, path, cubic and group projects reopen through CLI ex
     run(["export","--file",file,"--out",out]);assert.deepEqual(decodeProject(readFileSync(out,"utf8")),decodeProject(fixture(name)));
   }
 });
+test("disk context pages resolve semantic edits while preserving original images and connector bindings on reopen",t=>{
+  const file=join(temp(t),"context.mgcanvas"),p=decodeProject(initial),doc=p.document;
+  const table={kind:"table",id:"sheet",at:{x:100,y:700},width:180,height:90,rotation:0,
+    cells:[[{text:"区域"}],[{text:"门口屏幕"}]]} as const;
+  const source=encodeProject({...doc,schemaVersion:6,order:[...doc.order,table.id],objects:{...doc.objects,[table.id]:table}},new AssetVault(p.assets),p);
+  writeFileSync(file,source);
+  const context=["context","--file",file];
+  const hit=run([...context,"--query","门口屏幕","--limit","1"]);
+  assert.equal(hit.format,"mgcanvas-context/1");assert.equal(hit.nextOffset,1);
+  assert.deepEqual(hit.entries,[{kind:"topic",id:"mind-booking",topicId:"topic-display",parentId:"topic-root",depth:1,position:1,collapsed:false,childCount:0,text:"门口屏幕"}]);
+  const next=[...context,"--query","门口屏幕","--limit","1","--offset",String(hit.nextOffset),"--rev",hit.revision];
+  assert.deepEqual(run(next).entries,[{kind:"cell",id:table.id,row:1,col:0,text:"门口屏幕"}]);
+  assert.equal(run([...context,"--limit","101"],2).code,"INVALID");
+  assert.equal(run([...context,"--id","missing"],2).code,"NOT_FOUND");
+  assert.equal(readFileSync(file,"utf8"),source);
+
+  const edit=run(["apply","--file",file,"--batch","-"],0,batch(hit.revision,[
+    {op:"topic",id:"mind-booking",topicId:"topic-display",fields:{text:"门口看板"}},
+    {op:"cell",id:table.id,row:1,col:0,text:"门口看板"},
+  ]));
+  assert.equal(run(next,3).code,"STALE");
+  const changed=run([...context,"--query","门口看板","--rev",edit.revision]);
+  assert.deepEqual(changed.entries.map((entry:{kind:string})=>entry.kind),["topic","cell"]);
+  const links=run([...context,"--kind","connector"]).entries;
+  const link=doc.order.map(id=>doc.objects[id]).find(item=>item.kind==="connector")!;
+  assert.deepEqual([links[0].from,links[0].to],[link.from,link.to]);
+  assert.deepEqual(decodeProject(readFileSync(file,"utf8")).assets,p.assets);
+});
 test("disk CLI rejects the withdrawn project format and page navigation commands",t=>{
   const file=join(temp(t),"withdrawn.mgcanvas");
   const original=JSON.parse(initial);

@@ -387,6 +387,12 @@ def run(browser, work, out, png=False, arrange=False):
         assert page.evaluate("boardDatabasesOpened") == [], "CLI page opened the local board stores"
         before = cli("status", *session)
         assert not before["dirty"]
+        search = ["--kind", "topic", "--query", "预约明细"]
+        context = cli("context", *session, *search, "--rev", before["revision"])
+        offline = cli("context", *disk, *search)
+        assert context["format"] == offline["format"] == "mgcanvas-context/1"
+        assert context["entries"] == offline["entries"] and context["revision"] == before["revision"]
+        assert [(row["topicId"], row["parentId"]) for row in context["entries"]] == [("topic-detail", "topic-booking")]
         png_report = {}
         if png:
             png_report = check_png_pixels(work, out, source)
@@ -419,6 +425,7 @@ def run(browser, work, out, png=False, arrange=False):
                 break
             page.wait_for_timeout(20)
         assert observed.get("appliedRevision")
+        assert cli("context", *session, *search, "--rev", before["revision"], code=3)["code"] == "STALE"
         assert cli("inspect", *disk, "--id", "flow-submit")["data"]["label"] == "提交预约"
         select_layer(page, section="节点文字")
         field = page.get_by_role("textbox", name="节点文字", exact=True)

@@ -1,5 +1,6 @@
+import {MAX_CELL_TEXT} from "../core/table.ts";
 import {drawingShapes,flowDirections} from "../features/flow-drawing-model.ts";
-import {MAX_LABEL_LENGTH} from "../features/plain-text.ts";
+import {MAX_LABEL_LENGTH,MAX_TOPIC_LENGTH} from "../features/plain-text.ts";
 
 /** The page, WebMCP registration and local MCP transport share these JSON Schema definitions. */
 export type ToolSchema={
@@ -16,6 +17,7 @@ const text=(maxLength:number):ToolSchema=>({type:"string",maxLength});
 const stableId:ToolSchema={type:"string",pattern:"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$",description:"Stable document ID."};
 const ids:ToolSchema={type:"array",items:stableId,minItems:1,maxItems:100,uniqueItems:true};
 const integer:ToolSchema={type:"integer"},size:ToolSchema={type:"integer",minimum:1};
+const index:ToolSchema={type:"integer",minimum:0};
 const point=schemaObject({x:integer,y:integer},["x","y"]);
 const write={
   baseRevision:{type:"string",minLength:1,maxLength:160,description:"Exact revision from canvas_read or the last successful write."},
@@ -39,6 +41,8 @@ const editOperation:ToolSchema={oneOf:[
   op("edge",edgeFields,["id","from","to"]),
   op("update",{id:stableId,group:stableId,fields:updateFields},["id","fields"]),
   op("remove",{id:stableId,group:stableId},["id"]),
+  op("topic",{id:stableId,topicId:stableId,fields:schemaObject({text:text(MAX_TOPIC_LENGTH),collapsed:{type:"boolean"}})},["id","topicId","fields"]),
+  op("cell",{id:stableId,row:index,col:index,text:text(MAX_CELL_TEXT)},["id","row","col","text"]),
 ]};
 const graph=schemaObject({
   direction:choice(...flowDirections),
@@ -46,12 +50,16 @@ const graph=schemaObject({
   edges:{type:"array",maxItems:1000,items:schemaObject({id:stableId,from:stableId,to:stableId,label,arrow:choice("end","none","both")},["from","to"])},
   groups:{type:"array",maxItems:1000,items:schemaObject({id:stableId,label,nodeIds:{type:"array",minItems:1,maxItems:1000,uniqueItems:true,items:stableId}},["id","nodeIds"])},
 },["nodes","edges"]);
+export const canvasReadSchema=schemaObject({scope:choice("board","selection","viewport"),ids,
+  kind:{...choice("shape","connector","text","mindmap","ink","image","path","table","topic","cell"),description:"Row type. topic and cell require detail:context."},
+  query:text(256),detail:choice("summary","full","context"),offset:index,limit:{type:"integer",minimum:1,maximum:100},
+  baseRevision:{...write.baseRevision,description:"Optional exact document revision from the previous page. A changed document returns STALE."},
+});
 export const canvasToolDefinitions=[
-  {name:"canvas_read",description:"Inspect the open board, selection and camera. Use ids, a text query, or selection/viewport scope to get screenText (font sizes in CSS pixels by ID) with each result page. Filter by kind and page with nextOffset. Full native objects are limited to 10 per page.",
-    inputSchema:schemaObject({scope:choice("board","selection","viewport"),ids,kind:choice("shape","connector","text","mindmap","ink","image","path","table"),
-      query:text(256),detail:choice("summary","full"),offset:{type:"integer",minimum:0},limit:{type:"integer",minimum:1,maximum:100}}),
+  {name:"canvas_read",description:"Inspect the open board. Use detail:context for compact, searchable entries with connector endpoints, mind-map topics (including collapsed branches), and table cells. Filter by ids, kind or query and page with nextOffset and baseRevision. Summary and full modes include selection and camera; filtered pages include screenText. Full native objects are limited to 10 per page.",
+    inputSchema:canvasReadSchema,
     annotations:{readOnlyHint:true}},
-  {name:"canvas_edit",description:"Atomically create positioned nodes and bound edges, update fields or remove objects by stable ID. Node x/y locate the top-left in integer world units. Use the group ID for member edits. One successful batch is one undo step.",
+  {name:"canvas_edit",description:"Atomically edit the board by stable ID. Create or update nodes and bound edges, remove objects, edit a topic by map id and topicId, or replace one table cell by table id and zero-based row and col. Node x/y locate the top-left in integer world units. Use the group ID for member edits. One successful batch is one undo step.",
     inputSchema:schemaObject({...write,label:text(160),operations:{type:"array",minItems:1,maxItems:1000,items:editOperation}},["baseRevision","operationId","operations"])},
   {name:"canvas_draw_flow",description:"Add a laid-out flowchart in one undo step. Supply exactly one of graph (unused document IDs and optional groups) or mermaid (local IDs; one level of subgraph). Returns editable node/edge ID maps and groups with actual id, titleId and nodeIds.",
     inputSchema:schemaObject({...write,graph,mermaid:text(100000),origin:point},["baseRevision","operationId"])},

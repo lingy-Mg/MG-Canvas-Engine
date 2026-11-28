@@ -3,6 +3,8 @@ import type {BoardObject} from "../core/document.ts";
 import {flowGroupOf} from "../core/flow-groups.ts";
 import {screenToWorld} from "../core/geometry.ts";
 import {CommandError,reject} from "../features/board-commands.ts";
+import {readBoardContext} from "../features/board-context.ts";
+import type {ContextQuery} from "../features/board-context.ts";
 import {applyCanvasEdits} from "../features/canvas-tool-edits.ts";
 import type {CanvasEdit} from "../features/canvas-tool-edits.ts";
 import type {AssetVault} from "../features/image-assets.ts";
@@ -52,15 +54,20 @@ function screenText(groups:readonly DrawGroup[],zoom:number){
   });
 }
 function read(h:Hooks,args:Args,live:Live){
-  const {editor:e,scene}=h,doc=e.doc,view=viewport(h),selected=e.selectedIds;
-  let pool:readonly string[];
+  const {editor:e,scene}=h,doc=e.doc,selected=e.selectedIds,status=live.status();
+  if(args.baseRevision!==undefined&&args.baseRevision!==status.revision)reject("STALE","Document changed. Read the first page again.");
+  let pool:readonly string[]|undefined,view:ReturnType<typeof viewport>|undefined;
   if(args.ids!==undefined){
     if(args.scope&&args.scope!=="board")reject("INVALID","Use ids or a selection/viewport scope");
     pool=args.ids as string[];
-    for(const id of pool)if(!objectById(doc,id))reject("NOT_FOUND","Unknown object ID: "+id);
   }else if(args.scope==="selection")pool=selected;
-  else if(args.scope==="viewport")pool=scene.query(view.bounds).map(g=>g.id);
-  else pool=doc.order;
+  else if(args.scope==="viewport")pool=scene.query((view=viewport(h)).bounds).map(g=>g.id);
+  if(args.detail==="context")return {...status,blockingReasons:live.blockers(),
+    ...readBoardContext(doc,{...args as ContextQuery,ids:pool},h.boardTitle?.())};
+  if(args.kind==="topic"||args.kind==="cell")reject("INVALID","Use detail:context to read topics or cells");
+  pool??=doc.order;
+  if(args.ids!==undefined)for(const id of pool)if(!objectById(doc,id))reject("NOT_FOUND","Unknown object ID: "+id);
+  view??=viewport(h);
   const query=(args.query as string|undefined)?.toLowerCase();
   if(query||args.kind)pool=pool.filter(id=>{
     const item=doc.objects[id];return (!args.kind||item.kind===args.kind)&&(!query||id.toLowerCase().includes(query)||title(item).toLowerCase().includes(query));
@@ -78,7 +85,7 @@ function read(h:Hooks,args:Args,live:Live){
     topicCount+=topicIds.size;
     if(topics.length<50)for(const topicId of topicIds){topics.push({mapId,topicId});if(topics.length===50)break;}
   }
-  return {...live.status(),board:{id:doc.id,title:h.boardTitle?.(),schemaVersion:doc.schemaVersion,objectCount:doc.order.length},
+  return {...status,board:{id:doc.id,title:h.boardTitle?.(),schemaVersion:doc.schemaVersion,objectCount:doc.order.length},
     selection:{count:selected.length,ids:selected.slice(0,100),focusedTopic:h.focusedTopic?.()??null,topicCount,topics},
     blockingReasons:live.blockers(),viewport:view,total:pool.length,offset,nextOffset:offset+page.length<pool.length?offset+page.length:null,objects,
     ...(args.ids||query||args.scope==="viewport"||args.scope==="selection"?{screenText:screenText(page.flatMap(id=>scene.group(id)??[]),view.zoom)}:{})};

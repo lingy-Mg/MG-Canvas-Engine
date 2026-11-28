@@ -1,10 +1,12 @@
 import { DocumentValidationError, isId, isRecord, objectById } from "../core/document.ts";
-import type { BoardDocument, BoardObject, Topic } from "../core/document.ts";
+import type { BoardDocument, BoardObject, Id, MindMap, Topic } from "../core/document.ts";
 import { expandGroupSelection, flowGroupOf } from "../core/flow-groups.ts";
 import { SceneProjection } from "../scene/projector.ts";
 import { planFlowLayout } from "./flow-layout.ts";
 import { arrangeCommands, isArrangeCommand, planArrange } from "./arrange.ts";
 import { planTopicAddition, planTopicDeletion, planTopicMove, topSide, withBranchSide, withMindLayout, withTopicInput } from "./mindmap.ts";
+import { MAX_CELL_TEXT } from "../core/table.ts";
+import { cellRange, changeCells, withinTable } from "./table.ts";
 import { planDownstream } from "./flow-keyboard.ts";
 import { allocateId } from "../core/id.ts";
 import { dispatch } from "../core/history.ts";
@@ -134,7 +136,7 @@ export const operationFields = {
   ...structureFields,
   arrange:Object.keys(arrangeArguments),
   create: ["value"], update: ["id", "fields", "group"], remove: ["id", "group"],
-  topic: ["id", "topicId", "fields"], order: ["ids"], groups: ["members"], theme: ["theme"],
+  topic: ["id", "topicId", "fields"], cell: ["id", "row", "col", "text"], order: ["ids"], groups: ["members"], theme: ["theme"],
   addImage: ["assetId", "base64", "value"],
   layoutFlow: ["ids", "group"], moveTopic: ["id", "topicId", "targetId", "place", "side"],
 };
@@ -273,6 +275,16 @@ function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boole
       if (current.kind === "image") released.add(current.assetId);
       objects.delete(id); patches.push({op:"removeObject", id}); return;
     }
+    if (name === "cell") {
+      const {row,col,text}=op;
+      if (current.kind!=="table") reject("INVALID","Expected a table: "+id);
+      if (typeof row!=="number"||typeof col!=="number"||!withinTable(current,{row,col}))
+        reject("INVALID","Expected a zero-based row and col in the table");
+      if (typeof text!=="string"||text.length>MAX_CELL_TEXT) reject("INVALID","Invalid cell text");
+      const next=changeCells(current,cellRange({row,col}),cell=>text===cell.text?cell:{...cell,text});
+      if(next!==current)put(next);
+      return;
+    }
     const fields = record(op.fields);
     if (Object.hasOwn(fields,"id") || Object.hasOwn(fields,"kind")) reject("INVALID", "Object identity is immutable");
     if (name === "topic") {
@@ -295,6 +307,16 @@ function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boole
   return {patches, images, results};
 }
 
+/** Visit topics in outline order, including descendants of collapsed topics. */
+export function* walkTopics(map:MindMap){
+  const stack:{id:Id;parentId:Id|null;depth:number;position:number}[]=[{id:map.rootId,parentId:null,depth:0,position:0}];
+  while(stack.length){
+    const {id,parentId,depth,position}=stack.pop()!,topic=map.topics[id];
+    yield {topic,parentId,depth,position};
+    for(let i=topic.childIds.length-1;i>=0;i--)stack.push({id:topic.childIds[i],parentId:id,depth:depth+1,position:i});
+  }
+}
+
 export function readBoard(doc: BoardDocument, query: Record<string, unknown> = {}) {
   keys(query, ["id", "kind", "map"]);
   if (Object.keys(query).length > 1) reject("INVALID", "Choose one inspect filter");
@@ -306,12 +328,7 @@ export function readBoard(doc: BoardDocument, query: Record<string, unknown> = {
   if (query.map === undefined) return doc;
   const map = objectById(doc, string(query.map,"map"));
   if (map?.kind !== "mindmap") reject("NOT_FOUND", "Unknown mind map");
-  const rows = [], stack: {id:string; parent:string|null; depth:number}[] = [{id:map.rootId,parent:null,depth:0}];
-  while (stack.length) {
-    const {id,parent,depth} = stack.pop()!, topic = map.topics[id];
-    rows.push({parent,depth,...topic});
-    for (let i = topic.childIds.length-1; i >= 0; i--) stack.push({id:topic.childIds[i],parent:id,depth:depth+1});
-  }
+  const rows = Array.from(walkTopics(map),({topic,parentId,depth})=>({parent:parentId,depth,...topic}));
   return {id:map.id, rootId:map.rootId, topics:rows};
 }
 export function executeBatch(editor: EditorSession, vault: AssetVault, operations: unknown, label = "CLI 批量编辑",options:{detachEdgesOnRemove?:boolean}={}) {

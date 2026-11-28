@@ -9,7 +9,8 @@ import type {AssetVault} from "./image-assets.ts";
 
 type NodeOp={op:"node";id:string;x:number;y:number;width?:number;height?:number;shape?:ShapeKind;label?:string;labelFontSize?:number;fill?:string;stroke?:string};
 type EdgeOp={op:"edge";id:string;from:string;to:string;fromPort?:PortId;toPort?:PortId;label?:string;labelFontSize?:number;routing?:Connector["routing"];arrow?:Connector["arrow"];stroke?:string};
-export type CanvasEdit=NodeOp|EdgeOp|{op:"update";id:string;group?:string;fields:Record<string,unknown>}|{op:"remove";id:string;group?:string};
+export type CanvasEdit=NodeOp|EdgeOp|{op:"update";id:string;group?:string;fields:Record<string,unknown>}|{op:"remove";id:string;group?:string}|
+  {op:"topic";id:string;topicId:string;fields:{text?:string;collapsed?:boolean}}|{op:"cell";id:string;row:number;col:number;text:string};
 function fail(index:number,id:string,message:string,code="INVALID"):never{
   const error=new CommandError(code,message+" ("+id+")");error.operationIndex=index;error.path="arguments.operations["+index+"]";throw error;
 }

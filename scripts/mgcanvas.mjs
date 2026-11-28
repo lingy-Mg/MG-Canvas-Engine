@@ -2,6 +2,9 @@ import { readFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { AssetVault } from "../features/image-assets.ts";
 import { arrangeSchema, executeBatch, CommandError, operationFields, readBoard, reject } from "../features/board-commands.ts";
+import { CONTEXT_FORMAT, readBoardContext } from "../features/board-context.ts";
+import { canvasReadSchema } from "../platform/canvas-tools.ts";
+import { validateToolInput } from "../platform/canvas-tool-input.ts";
 import { encodeProject } from "../platform/project.ts";
 import { canvasThemes } from "../platform/theme.ts";
 import { EditorSession } from "../session/editor.ts";
@@ -12,7 +15,7 @@ import { renderPng } from "./ai/png.mjs";
 
 const flags={
   help:[], capabilities:[], new:["out","id"], serve:["file","session","port"],
-  inspect:["file","session","id","map","kind"], status:["file","session"],
+  inspect:["file","session","id","map","kind"], context:["file","session","id","kind","query","offset","limit","rev"], status:["file","session"],
   "edit-state":["session","id"], "set-layer":["session","id","rev","locked","visible"],
   apply:["file","session","batch"], save:["session","rev"], undo:["session","rev"], redo:["session","rev"],
   receipt:["session","id"], export:["file","session","out"], preview:["file","session","out"],
@@ -21,7 +24,7 @@ const flags={
 const exits={USAGE:2,INVALID:2,NOT_FOUND:2,TOO_LARGE:2,STALE:3,CONFLICT:3,ID_CONFLICT:3,BUSY:3,EXISTS:3,
   IO:4,OFFLINE:4,FORBIDDEN:4,RENDER_DEPENDENCY:4,BROWSER_UNAVAILABLE:4,RENDER_FAILED:4,UNKNOWN_OUTCOME:5};
 const help={protocol:"mgcanvas-cli/1",usage:"node scripts/mgcanvas.mjs COMMAND --file PATH | --session DESCRIPTOR [options]",
-  commands:flags,operations:operationFields,objectKinds:["shape","connector","mindmap","text","image","ink","path"],
+  commands:flags,operations:operationFields,objectKinds:["shape","connector","mindmap","text","image","ink","path","table"],
   operationDetails:{
     arrange:{inputSchema:arrangeSchema,
       align:"left/center/right/top/middle/bottom: align the selection bounds along one axis. Requires two movable units.",
@@ -50,6 +53,8 @@ const help={protocol:"mgcanvas-cli/1",usage:"node scripts/mgcanvas.mjs COMMAND -
     ids:"New topics accept map-local newId. New downstream objects accept board-level nodeId and connectorId. Omit to allocate; supplied IDs must be valid and unused.",
     batching:"Operations use preceding staged edits. A successful batch is one session undo step. results entries for arrange and the structural commands carry their zero-based operation index; a live replay/receipt returns the original results.",
   },
+  context:{format:CONTEXT_FORMAT,usage:"context --file PATH | --session DESCRIPTOR [--id OBJECT_ID] [--kind KIND] [--query TEXT] [--offset N] [--limit N] [--rev REVISION]",
+    entries:"Same compact entries as canvas_read detail:context. kind also accepts topic and cell. Use nextOffset and the same revision (--rev) for the next page."},
   editState:{read:"edit-state --session DESCRIPTOR [--id ID] returns selectedIds, focusedTopic, selectedTopics, busy, activeDraft, blockingReasons, locked/hidden layers, hiddenBy endpoint IDs and stateRevision. No field values or draft text.",
     write:"set-layer --session DESCRIPTOR --id ID --rev STATE_REVISION --locked true|false OR --visible true|false. One explicit layer, no document write or undo step. Returns affectedIds. Showing a bound line can show its endpoints, matching the UI; visibility never changes locks. Read state after a lost reply.",
     blockers:["INSPECTOR_DRAFT","INSPECTOR_FOCUS","TEXT_EDITOR","MIND_TOPIC_DRAFT","PROPERTY_PREVIEW","POINTER_GESTURE","INK_STROKE","FLOW_EDIT","PATH_DRAFT","PATH_TOOL","IMPORTING","REOPENING","SAVING","EDITOR_BUSY"]},
@@ -129,6 +134,23 @@ async function main() {
   if(command==="inspect"){
     const {id,map,kind}=opts, query=Object.fromEntries(Object.entries({id,map,kind}).filter(([,v])=>v!==undefined));
     print(disk?{source,revision,data:readBoard(project.document,query)}:await call("inspect",query));return;
+  }
+  if(command==="context"){
+    const {id,kind,query,offset,limit,rev}=opts;
+    const args=Object.fromEntries(Object.entries({detail:"context",ids:id===undefined?undefined:[id],kind,query,baseRevision:rev,
+      offset:offset===undefined?undefined:Number(offset),limit:limit===undefined?undefined:Number(limit)}).filter(([,value])=>value!==undefined));
+    validateToolInput(canvasReadSchema,args);
+    if(disk){
+      if(rev!==undefined&&rev!==revision){
+        const error=new CommandError("STALE","Disk revision has changed. Read the first page again.");error.revision=revision;throw error;
+      }
+      print({source,revision,...readBoardContext(project.document,args,project.title??project.fileName)});
+    }else{
+      const {structuredContent:result}=await call("tools/call",{name:"canvas_read",arguments:args});
+      if(!result.ok){const error=new CommandError(result.code,result.message);error.revision=result.revision;throw error;}
+      print(result);
+    }
+    return;
   }
   if(command==="apply"){
     const batch=await batchData(required(opts,"batch"));

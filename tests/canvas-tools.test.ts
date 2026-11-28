@@ -115,6 +115,56 @@ test("page catalog, bounded read, visible scope and query text measurements shar
     [{id:"large",minFontPx:22,maxFontPx:22},{id:"caption",minFontPx:18,maxFontPx:18}]);
 });
 
+test("context locates folded topics, card text and table cells, then edits exact targets in one undo step",async()=>{
+  const p=fixture("Meeting-Room-Mobile-QA"),doc=p.document,map=doc.objects["mind-booking"],shape=doc.objects["flow-submit"];
+  assert.ok(map.kind==="mindmap"&&shape.kind==="shape");
+  const table={kind:"table",id:"table",at:{x:200,y:900},width:180,height:64,rotation:0,
+    cells:[[{text:"设备"},{text:"每周 ".repeat(200)+"检查 [A] 门锁",style:{fontWeight:700}}]]} as const;
+  const card={...shape,id:"brief",label:"说明 ".repeat(200)+"Cafe\u0301 操作指南",content:{kind:"markdown",fontSize:16}} as const;
+  const b=board({...p,document:{...doc,schemaVersion:6,order:[...doc.order,table.id,card.id],objects:{...doc.objects,table,brief:card,
+    [map.id]:{...map,topics:{...map.topics,[map.rootId]:{...map.topics[map.rootId],collapsed:true}}}}}});
+  const revision=b.revision(),before=b.editor.doc;
+  const topicArgs={detail:"context",kind:"topic",ids:[map.id],limit:1};
+  const first=await b.call("canvas_read",topicArgs);
+  assert.equal(first.format,"mgcanvas-context/1");assert.equal(first.nextOffset,1);
+  assert.deepEqual(first.entries,[{kind:"topic",id:map.id,topicId:map.rootId,parentId:null,depth:0,position:0,collapsed:true,childCount:2,text:"会议室预约"}]);
+  const second=await b.call("canvas_read",{...topicArgs,baseRevision:revision,offset:first.nextOffset});
+  assert.equal(second.nextOffset,2);
+  const found=await b.call("canvas_read",{detail:"context",kind:"topic",query:"门口屏幕"});
+  const target=(found.entries as {id:string;topicId:string;parentId:string;position:number}[])[0];
+  assert.equal(target.topicId,"topic-display");assert.equal(target.parentId,map.rootId);assert.equal(target.position,1);
+  const cell=await b.call("canvas_read",{detail:"context",kind:"cell",query:"[a] 门锁"});
+  const [hit]=cell.entries as {id:string;row:number;col:number;text:string;textTruncated?:boolean}[];
+  assert.deepEqual([hit.id,hit.row,hit.col,hit.textTruncated],[table.id,0,1,true]);
+  assert.ok(hit.text.length<=512&&hit.text.includes("[A] 门锁"));
+  const markdown=await b.call("canvas_read",{detail:"context",query:"CAFÉ 操作"});
+  const [excerpt]=markdown.entries as {contentKind:string;text:string}[];
+  assert.equal(excerpt.contentKind,"markdown");assert.match(excerpt.text,/Café 操作指南/);
+  await b.call("canvas_read",{kind:"cell"},"INVALID");
+  await b.call("canvas_read",{detail:"context",ids:[table.id,"missing"],limit:1},"NOT_FOUND");
+  assert.deepEqual((await b.call("canvas_read",{detail:"context",scope:"selection"})).entries,[]);
+
+  const rename={op:"topic",id:target.id,topicId:target.topicId,fields:{text:"已验证的屏幕"}};
+  const setCell={op:"cell",id:hit.id,row:hit.row,col:hit.col,text:"每月检查门锁"};
+  const invalid=await b.call("canvas_edit",batch(revision,"invalid-cell",[rename,{...setCell,col:2}]),"INVALID");
+  assert.equal(invalid.operationIndex,1);assert.equal(b.editor.doc,before);
+  await b.call("canvas_edit",batch(revision,"invalid-toggle",[{...rename,fields:{collapsed:"false"}}]),"INVALID");
+  b.editor.setLayerLocks([table.id],true);
+  await b.call("canvas_edit",batch(revision,"protected-context",[rename,setCell]),"CONFLICT");
+  assert.equal(b.editor.doc,before);
+  b.editor.setLayerLocks([table.id],false);
+  const edit=await b.call("canvas_edit",batch(revision,"context-edit",[rename,setCell]));
+  assert.deepEqual(edit.updatedIds,[map.id,table.id]);
+  const next=b.editor.doc.objects[table.id];assert.ok(next.kind==="table");
+  assert.deepEqual(next.cells[0][1],{text:setCell.text,style:table.cells[0][1].style});
+  assert.match(JSON.stringify((await b.call("canvas_read",{...topicArgs,query:rename.fields.text})).entries),/已验证的屏幕/);
+  assert.equal(b.editor.history.past.length,1);
+  await b.call("canvas_read",{...topicArgs,baseRevision:revision,offset:first.nextOffset},"STALE");
+  assert.equal((await b.call("canvas_edit",batch(b.revision(),"cell-noop",[setCell]))).changed,false);
+  await b.call("canvas_history",{baseRevision:b.revision(),operationId:"undo-context",action:"undo"});
+  assert.equal(b.editor.doc,before);
+});
+
 test("one batch creates native bindings and one history step, guarded retries cannot repeat a later undo",async()=>{
   const b=board(),start=b.editor.doc;
   const args=batch(b.revision(),"three",[edge("line","A","B"),node("A",10,-40),node("B",260,30)]);
