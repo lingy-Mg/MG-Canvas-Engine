@@ -67,16 +67,28 @@ test("all mind palettes project their six branch slots and one automatic ink per
         assert.equal(workspace==="dark"?box.darkFill??box.fill:box.fill,paint.fill);
         assert.equal(workspace==="dark"?box.darkStroke??box.stroke:box.stroke,paint.stroke);
         assert(contrastRatio(ink,paint.fill==="transparent"?bg:paint.fill)!>=4.5);
-        if(row.depth===0){assert.equal(paint.fill,colors.root.fill);continue;}
+        if(row.depth===0){
+          assert.equal(paint.fill,colors.root.fill);
+          if(workspace==="dark"){
+            assert(contrastRatio(paint.fill,bg)!<=1.2);
+            assert(contrastRatio(paint.stroke,paint.fill)!>=3);
+          }
+          continue;
+        }
         const branch=colors.branches[map.branchColors![row.branch]],path=lines[lineIndex++];
         assert.equal(workspace==="dark"?path.darkColor:path.color,branch.line);
         assert(contrastRatio(branch.line,bg)!>=3);
         if(row.depth===3){
           assert.equal(paint.fill,"transparent");assert(paint.underline&&box.underline&&path.junction);
           assert.equal(paint.stroke,branch.line);
-        }else{
+        }else if(workspace==="light"){
           assert.notEqual(branch.primary.fill,branch.secondary.fill);
           assert.equal(paint.fill,(row.depth===1?branch.primary:branch.secondary).fill);
+        }else{
+          assert.equal(paint.fill,bg);
+          assert.equal(paint.stroke,(row.depth===1?branch.primary:branch.secondary).stroke);
+          assert(contrastRatio(paint.stroke,bg)!>=3);
+          assert(contrastRatio(branch.primary.stroke,bg)!>contrastRatio(branch.secondary.stroke,bg)!);
         }
       }
     }

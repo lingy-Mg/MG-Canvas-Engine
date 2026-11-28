@@ -175,7 +175,7 @@ export class CanvasView {
     else{
       const area=damage??{min:{x:0,y:0},max:{x:w,y:h}};
       c.fillStyle=palette.bg;c.fillRect(area.min.x,area.min.y,area.max.x-area.min.x,area.max.y-area.min.y);
-      if(this.backgroundGrid){c.fillStyle=palette.grid;this.grid.draw(c,w,h,r,z,o);}
+      if(this.backgroundGrid&&palette.grid){c.fillStyle=palette.grid;this.grid.draw(c,w,h,r,z,o);}
     }
     c.setTransform(z*r,0,0,z*r,o.x*r,o.y*r);
     let textOutline:Box|undefined,topicWindow:Rect|undefined;

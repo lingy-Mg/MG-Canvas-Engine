@@ -115,7 +115,17 @@ def compare_theme(page, output, baseline):
             for label in BRANCHES:
                 paint=paints[label]
                 assert paint["ink"]==ink and contrast(ink,paint["surface"])>=4.5,(label,theme,paint)
-            assert len({paints[label]["surface"] for label in BRANCHES})==len(BRANCHES)
+            surfaces={paints[label]["surface"] for label in BRANCHES}
+            background_colors=page.locator("#canvas").evaluate("""canvas=>{
+                const pixels=canvas.getContext('2d').getImageData(0,0,24,24).data;
+                const colors=new Set();
+                for(let i=0;i<pixels.length;i+=4)colors.add(pixels.slice(i,i+3).join(','));
+                return colors.size;
+            }""")
+            if theme=="dark":
+                assert surfaces=={bg} and background_colors==1,(theme,surfaces,background_colors)
+            else:
+                assert len(surfaces)==len(BRANCHES) and background_colors>1,(theme,surfaces,background_colors)
         if output: page.screenshot(path=output/("board-"+theme+".png"))
     return board
 
