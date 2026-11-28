@@ -2,21 +2,29 @@
 
 正式仓库是 `lingy-Mg/MG-Canvas-Engine`，默认分支是 `main`。版本由 `src-tauri/Cargo.toml` 的 `[package].version` 决定。GitHub Actions 在 Windows x64 上构建、安装并验收 NSIS 安装包，通过后将安装 EXE 和 SHA-256 文件发布到同名版本标签。
 
+## 版本号与本地打包
+
+每次交付打包都先使用一个更高且未交付过的版本号。本地试用包、便携包、单独交付的桌面 EXE 和正式安装包都适用。默认递增补丁号，例如 `0.2.0` 到 `0.2.1`。同一次交付的安装包和便携包共用一个版本号。
+
+1. 更新 `src-tauri/Cargo.toml` 的 `[package].version` 和 `Cargo.lock` 中 `mg-canvas-desktop` 的锁定版本。如果 Tauri 配置显式设置了 `version`，同步更新。
+2. 从更新后的源码执行 `npm run desktop:build`。便携包使用同次构建生成的桌面和 CLI 程序。
+3. 在包名里带上新版本号。检查安装包和桌面 EXE 的 Windows 文件属性，以及 `mgcanvas.exe --version`，确认三者都显示新版本。
+
 ## 准备版本并发布
 
 1. 将待发功能和相应说明提交到公共工作副本的 `main`。确认 `origin` 指向正式仓库且远端有 `main` 分支。
-2. 修改 `src-tauri/Cargo.toml` 的 `[package].version`。运行 `cargo check --manifest-path src-tauri/Cargo.toml` 刷新 `Cargo.lock` 并确认锁文件只产生预期变化。如果 Tauri 配置显式设置了 `version`，同步修改它。
+2. 按上节更新版本号并确认 `Cargo.lock` 只产生预期变化。
 3. 验证受影响的功能并提交版本变更。使用已登录 GitHub 且能推送正式仓库的 Git 与 GitHub CLI，在干净的 `main` 工作树运行以下命令。
 
    ```sh
-   node scripts/publish.mjs --version 0.2.0
+   node scripts/publish.mjs --version X.Y.Z
    ```
 
 4. 打开命令输出的 Actions 地址。也可在 Actions 中获取运行编号后执行以下命令，等待工作流结束并查询 Release。
 
    ```sh
    gh run watch RUN_ID --exit-status --repo lingy-Mg/MG-Canvas-Engine
-   gh release view v0.2.0 --repo lingy-Mg/MG-Canvas-Engine
+   gh release view vX.Y.Z --repo lingy-Mg/MG-Canvas-Engine
    ```
 
 发版命令原子推送 `main` 和新标签。相同版本已经发布时返回 Release 链接，已有同标签的运行在进行时返回运行链接，失败后可从指向同一提交的工作副本重跑命令。已有标签指向其他提交时，使用下一个版本。若 GitHub 上传中断留下草稿，维护者应先检查草稿及校验值，再决定发布草稿或清理草稿并重跑。
