@@ -69,7 +69,7 @@ class Board:
             };
           }
           proto.stroke=function(){
-            if(this.canvas.id==="pointer-feedback"&&["#18778c","#78d6e5"].includes(this.strokeStyle)){
+            if(this.canvas.id==="pointer-feedback"&&["#087968","#72d4c0"].includes(this.strokeStyle)){
               window.hoverStrokes++;window.hovers=ops.slice();window.hoverWidth=this.lineWidth;
             }
             return stroke.apply(this,arguments);

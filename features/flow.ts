@@ -16,9 +16,9 @@ export type DropNode="process"|"decision";
 export const DEFAULT_FLOW_ROUTE="curve" as const;
 export type Preset=DropNode|"triangle";
 export const flowPresets={
-  process:{shape:"rect",width:136,height:62,cornerRadius:9,fill:"#edf4ff",stroke:"#5d8fed",label:"流程步骤"},
-  decision:{shape:"diamond",width:112,height:90,cornerRadius:0,fill:"#fff5e6",stroke:"#d78e33",label:"需要判断？"},
-  triangle:{shape:"triangle",width:100,height:82,cornerRadius:0,fill:"#e8f7f2",stroke:"#459983",label:""},
+  process:{shape:"rect",width:136,height:62,cornerRadius:9,fill:"#dee9fd",stroke:"#627ba8",label:"流程步骤"},
+  decision:{shape:"diamond",width:112,height:90,cornerRadius:0,fill:"#f6e7cf",stroke:"#a27842",label:"需要判断？"},
+  triangle:{shape:"triangle",width:100,height:82,cornerRadius:0,fill:"#d8efe9",stroke:"#37877c",label:""},
 } as const;
 export const isFlowPreset=(tool?:string):tool is Preset=>tool==="process"||tool==="decision"||tool==="triangle";
 export type Port=Readonly<{end:Extract<Endpoint,{kind:"anchor"}>;point:Point}>;
@@ -70,7 +70,7 @@ function facingPort(shape:ShapeObject,from:Point):Port {
 }
 export function newConnector(from:Endpoint,to:Endpoint,route:Connector["routing"],id:Id=allocateId("line")):Connector {
   return {id,kind:"connector",from:gridEndpoint(from),to:gridEndpoint(to),routing:route,...(route==="curve"?{portCurve:true as const}:{}),
-    waypoints:[],label:"",arrow:route==="straight"?"none":"end",stroke:"#475a75",unedited:true};
+    waypoints:[],label:"",arrow:route==="straight"?"none":"end",stroke:"#617797",unedited:true};
 }
 export function connectFlow(editor:EditorSession,from:Endpoint,to:Endpoint,route:Connector["routing"]=DEFAULT_FLOW_ROUTE,autoTarget=false):Connector|undefined{
   if(from.kind==="anchor"&&to.kind==="anchor"&&from.objectId===to.objectId&&from.portId===to.portId)return;

@@ -25,7 +25,7 @@ test("automatic standalone ink follows the actual background and preserves a del
   }
   const legacy={...item,id:"mind-heading",color:"#52647e"};
   assert(automaticTextColor(legacy));assert(!automaticTextColor({...legacy,id:"user-title"}));
-  assert.equal(standaloneInk(legacy,"light"),legacy.color);
+  assert.equal(standaloneInk(legacy,"light"),canvasThemes.light.ink);
   assert.equal(standaloneInk(legacy,"dark"),canvasThemes.dark.ink);
 });
 

@@ -6,11 +6,12 @@ import {dockTitle} from "./dock-shortcuts.ts";
 type Tool="pen"|"highlighter"|"eraser";
 const tools={pen:{name:"普通笔",icon:"glyph-ink-pen",weights:[4,8]},highlighter:{name:"荧光笔",icon:"glyph-marker",weights:[8,16]},
   eraser:{name:"笔迹橡皮",icon:"glyph-ink-eraser",weights:[8,18]}} as const;
-export const inkColors=[["墨黑","#223344"],["朱红","#e34935"],["橙色","#ec9639"],["黄色","#f2cf42"],
+export const defaultPenColor="#697d99",defaultHighlighterColor="#e9bb57";
+export const inkColors=[["蓝灰",defaultPenColor],["墨黑","#223344"],["朱红","#e34935"],["橙色","#ec9639"],["金黄",defaultHighlighterColor],
   ["绿色","#60ca78"],["天蓝","#38aee0"],["紫色","#8955de"],["白色","#ffffff"]] as const;
 
 export function inkToolbar(ui:WorkspaceUI,onToolChange:(focusCanvas:boolean)=>void){
-  const settings={pen:{color:"#223344",width:4},highlighter:{color:"#f2cf42",width:16},eraser:{color:"",width:18}};
+  const settings={pen:{color:defaultPenColor,width:4},highlighter:{color:defaultHighlighterColor,width:16},eraser:{color:"",width:18}};
   let selected:Tool="pen",shown:Tool="pen",previousDisplay="",cursor="crosshair";
   for(const tool of Object.keys(tools) as Tool[])ui.on("ink-"+tool,"click",event=>{selected=tool;onToolChange(event.detail>0);});
   for(const [index,id] of ["ink-thin","ink-thick"].entries())ui.on(id,"click",event=>{

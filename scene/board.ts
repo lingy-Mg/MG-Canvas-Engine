@@ -9,7 +9,7 @@ import type {CardLayout} from "../features/card-content.ts";
 import {tablePrimitives} from "./table-layout.ts";
 import type {CellAddress} from "../features/table.ts";
 import type {ConnectorArrows} from "./connector-arrows.ts";
-import { autoLabelInk,canvasThemes,contrastInk,darkTopicFill } from "../platform/theme.ts";
+import { canvasThemes,diagramInk } from "../platform/theme.ts";
 import type {WorkspaceTheme} from "../platform/theme.ts";
 import { DEFAULT_CONNECTOR_STROKE,DEFAULT_SHAPE_STROKE } from "../core/document.ts";
 import {closestSegment,insideVector,pathSegments,segmentDistance,vectorBounds} from "../core/path-geometry.ts";
@@ -24,9 +24,10 @@ import { anchoredFlowPath,flowLabelAnchor } from "../features/flow.ts";
 import { layoutIndex,layoutMap,topicTier } from "../features/mindmap-layout.ts";
 import type {LocalTopic} from "../features/mindmap-layout.ts";
 import type {PaintedTopic} from "./mindmap-motion.ts";
+import {fillForTopicInk,mindPalette} from "./mindmap-palette.ts";
 export { layoutMap } from "../features/mindmap-layout.ts";
 import type { Box, Camera, Point, Rect, ShapeKind } from "../core/geometry.ts";
-import type { BoardDocument, BoardObject, Endpoint, Id, MindMap, ShapeObject, Topic } from "../core/document.ts";
+import type { BoardDocument, BoardObject, Endpoint, Id, MindMap, ShapeObject, Topic, TopicAppearance } from "../core/document.ts";
 
 export type Bounds = Rect;
 type Underline="joined"|"left"|"right";
@@ -34,9 +35,9 @@ type UnderlineJunction=Readonly<{start?:number;end:number}>;
 export type Primitive = Readonly<{topicAlpha?:number}>&(
   | Readonly<{kind:"cardText";box:CardObject;layout:CardLayout}>
   | Readonly<{kind:"tableGrid";box:Box;rowEdges:readonly number[];columnEdges:readonly number[];backgrounds:readonly {box:Box;color:string}[]}>
-  | Readonly<{ kind:"box"; box:Box; shape:ShapeKind; radius:number; fill:string; darkFill?:string; stroke:string; strokeWidth?:number; underline?:Underline }>
-  | Readonly<{ kind:"text"; at:Point; text:string; color:string; darkColor?:string; size:number; align:"left"|"center"|"right"; weight:number; maxWidth?:number; canvasInk?:true }>
-  | Readonly<{ kind:"path"; points:readonly Point[]; color:string; width:number; segments?:readonly PathSegment[]; curved?:boolean; closed?:boolean; fill?:string; arrow?:"none"|"start"|"end"|"both"; arrows?:ConnectorArrows; junction?:UnderlineJunction }>
+  | Readonly<{ kind:"box"; box:Box; shape:ShapeKind; radius:number; fill:string; darkFill?:string; stroke:string; darkStroke?:string; strokeWidth?:number; underline?:Underline }>
+  | Readonly<{ kind:"text"; at:Point; text:string; color:string; darkColor?:string; size:number; align:"left"|"center"|"right"; weight:number; maxWidth?:number }>
+  | Readonly<{ kind:"path"; points:readonly Point[]; color:string; darkColor?:string; width:number; segments?:readonly PathSegment[]; curved?:boolean; closed?:boolean; fill?:string; arrow?:"none"|"start"|"end"|"both"; arrows?:ConnectorArrows; junction?:UnderlineJunction }>
   | Readonly<{ kind:"image"; box:Box; assetId:Id;shadow?:false }>
   | Readonly<{ kind:"ink"; points:readonly InkPoint[]; color:string; highlighter?:true; subpixel?:true }>
   | Readonly<{ kind:"nodeLabel"; box:Box; topicId?:Id; text:string; rows?:readonly string[]; fontSize:number; color:string; darkColor?:string; weight:number; maxLines:number; labelFill?:string }>
@@ -47,8 +48,6 @@ const outlineRadii=new WeakMap<Box,number>();
 export function outlineRadius(box:Box){return outlineRadii.get(box)??0;}
 export type DrawGroup = Readonly<{ id:Id; items:readonly Primitive[]; picks:readonly Pick[]; bounds:Bounds; topicCount?:number; topicIds?:readonly Id[] }>;
 export type Scene = readonly DrawGroup[];
-const dark = "#212735";
-const grey = "#64748b";
 const point = (x:number,y:number):Point => ({ x,y });
 const topicGeometry=new WeakMap<ReturnType<typeof layoutMap>,{id:Id;theme:MindMap["theme"];skin:MindMap["skin"];colors:MindMap["branchColors"];group:DrawGroup}>();
 const makeBox = (at:Point,width:number,height:number):Box => ({ at,width,height,rotation:0 });
@@ -70,33 +69,27 @@ function topicPort(row:LocalTopic,left:boolean):Point{
 }
 const branchWidth=(map:MindMap)=>1.8*(map.scale??1);
 
-const mindColors={
-  spectrum:{root:"#24223f",branches:["#c74450","#bd782e","#9e8531","#24846d","#3e71bd","#7759ae"]},
-  indigo:{root:"#282b50",branches:["#527bba","#8264ae","#328984","#b3667b","#a4773b","#627b9b"]},
-  mint:{root:"#13564d",branches:["#319078","#5087ae","#a28b3f","#6c86b1","#9771a4","#58936b"]},
-  warm:{root:"#70452b",branches:["#b76c44","#b08632","#af637a","#7b7561","#8b69a1","#4b887d"]},
-};
-export function mindPalette(theme?:string){
-  return theme&&Object.hasOwn(mindColors,theme)?mindColors[theme as keyof typeof mindColors]:mindColors.indigo;
-}
-function tint(hex:string,white:number){
-  const rgb=[1,3,5].map(offset=>Math.round(parseInt(hex.slice(offset,offset+2),16)*(1-white)+255*white));
-  return "#"+rgb.map(c=>c.toString(16).padStart(2,"0")).join("");
+function topicColors(theme:string|undefined,workspace:WorkspaceTheme,slot:number,depth:number,style?:TopicAppearance){
+  const palette=mindPalette(theme,workspace),branch=palette.branches[slot%palette.branches.length];
+  const frame=depth===0?palette.root:depth===1?branch.primary:depth===2?branch.secondary:undefined;
+  const {bg,ink}=canvasThemes[workspace];
+  let fill=style?.fill??frame?.fill??"transparent";
+  if(style?.textColor&&!style.fill){
+    const surface=fill==="transparent"?bg:fill,readable=fillForTopicInk(surface,style.textColor);
+    if(readable!==surface)fill=readable;
+  }
+  const textColor=style?.textColor??(style?.fill?diagramInk(fill,workspace):ink);
+  return {fill,stroke:style?.stroke??frame?.stroke??branch.line,textColor,branch:branch.line};
 }
 export function topicPaint(map:MindMap,topic:Topic,placement:LocalTopic|"left"|"right",workspace:WorkspaceTheme="light"){
-  const palette=mindPalette(map.theme);
   const row=typeof placement==="string"?layoutIndex(layoutMap(map)).get(topic.id):placement;
-  const root=topic.id===map.rootId,style=topic.appearance;
-  const depth=row?.depth??1;
-  const index=Math.max(0,row?.branch??0),branch=palette.branches[(map.branchColors?.[index]??index)%palette.branches.length];
+  const depth=row?.depth??(topic.id===map.rootId?0:1),style=topic.appearance;
+  const index=Math.max(0,row?.branch??0),slot=map.branchColors?.[index]??index;
   const underline=depth>=3;
-  const lightFill=underline?"transparent":style?.fill??(root?palette.root:depth===1?branch:tint(branch,.79));
-  const darkFill=style?.textColor===undefined?darkTopicFill(lightFill):lightFill;
-  const stroke=style?.stroke??(underline?branch:root?tint(palette.root,.32):depth===1?branch:tint(branch,.36));
-  const lightColor=style?.textColor??contrastInk(lightFill==="transparent"?canvasThemes.light.bg:lightFill);
-  const darkColor=style?.textColor??"#fff";
-  return {fill:workspace==="dark"?darkFill:lightFill,darkFill,stroke,textColor:workspace==="dark"?darkColor:lightColor,darkColor,
-    strokeWidth:style?.strokeWidth??(underline?branchWidth(map):undefined),branch,underline};
+  const dark=topicColors(map.theme,"dark",slot,depth,style);
+  const paint=workspace==="dark"?dark:topicColors(map.theme,"light",slot,depth,style);
+  return {...paint,darkFill:dark.fill,darkStroke:dark.stroke,darkColor:dark.textColor,
+    strokeWidth:style?.strokeWidth??(underline?branchWidth(map):undefined),underline};
 }
 export function mergeBounds(a:Bounds|undefined,b:Bounds):Bounds {
   if (!a) return b;
@@ -137,19 +130,17 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
     if(!object)continue;
     const items: Primitive[] = [], picks: Pick[] = [];
     let bounds: Bounds|undefined;
-    const box = (range:Box, shape:ShapeKind, radius:number, fill:string, stroke:string, strokeWidth?:number,underline?:Underline,darkFill?:string) => {
+    const box = (range:Box, shape:ShapeKind, radius:number, fill:string, stroke:string, strokeWidth?:number,underline?:Underline,dark?:{fill:string;stroke:string}) => {
       items.push({ kind:"box",box:range,shape,radius,fill,stroke,...(strokeWidth===undefined?{}:{strokeWidth}),...(underline?{underline}:{}),
-        ...(darkFill!==undefined&&darkFill!==fill?{darkFill}:{}) });
+        ...(dark&&dark.fill!==fill?{darkFill:dark.fill}:{}),...(dark&&dark.stroke!==stroke?{darkStroke:dark.stroke}:{}) });
       picks.push({ box:range,shape });outlineRadii.set(range,radius);
       const b=boxBounds(range), pad=strokeWidth!==undefined&&strokeWidth>DEFAULT_SHAPE_STROKE?strokeWidth/2:0;
       bounds = mergeBounds(bounds,pad?{min:point(b.min.x-pad,b.min.y-pad),max:point(b.max.x+pad,b.max.y+pad)}:b);
     };
-    const label = (at:Point,text:string,size:number,color = dark,align:"left"|"center"|"right"="center",weight = 600,maxWidth?:number,canvasInk?:true) => {
-      if (text) items.push({ kind:"text",at,text,size,color,align,weight,maxWidth,...(canvasInk?{canvasInk}:{}) });
-    };
-    const line = (points:readonly Point[], color:string, width:number, arrow?:"none"|"start"|"end"|"both", curved=false, pick=true, pad=0,junction?:UnderlineJunction) => {
+    const line = (points:readonly Point[], color:string, width:number, arrow?:"none"|"start"|"end"|"both", curved=false, pick=true, pad=0,
+      branch?:{darkColor:string;junction?:UnderlineJunction}) => {
       const arrows=arrow&&connectorArrows(points,width,arrow);
-      items.push({ kind:"path",points,color,width,arrow,curved,...(arrows?{arrows}:{}),...(junction?{junction}:{}) });
+      items.push({ kind:"path",points,color,width,arrow,curved,...(arrows?{arrows}:{}),...branch });
       if (pick) picks.push({ points:arrows?.shaft??points,...(pad?{hitPad:pad}:{}) });
       const b=pathBounds(points);
       bounds = mergeBounds(bounds,pad?{min:point(b.min.x-pad,b.min.y-pad),max:point(b.max.x+pad,b.max.y+pad)}:b);
@@ -165,7 +156,8 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
         items.push({kind:"cardText",box:object,layout:cardLayout(object)});
       }else if(object.label){
         items.push({kind:"nodeLabel",box:flowLabelBox(object),text:object.label,
-          fontSize:object.labelFontSize??13,weight:700,color:autoLabelInk(dark,object.fill),labelFill:object.fill,maxLines:object.shape==="diamond"?1:3});
+          fontSize:object.labelFontSize??13,weight:700,color:diagramInk(object.fill,"light"),
+          labelFill:object.fill,maxLines:object.shape==="diamond"?1:3});
       }
     } else if (object.kind === "connector") {
       const from = endpoint(object.from),to = endpoint(object.to);
@@ -174,11 +166,13 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
       const width=object.strokeWidth??DEFAULT_CONNECTOR_STROKE;
       line(path,object.stroke,width,object.arrow,false,true,width>DEFAULT_CONNECTOR_STROKE?width/2:0);
       const size=object.labelFontSize??10,anchor=object.label&&flowLabelAnchor(path,object.portCurve,size);
-      if(anchor)label(anchor.point,object.label,size,grey,anchor.align,560,undefined,true);
+      if(anchor)items.push({kind:"text",at:anchor.point,text:object.label,size,align:anchor.align,weight:560,
+        color:canvasThemes.light.mutedInk,darkColor:canvasThemes.dark.mutedInk});
     } else if (object.kind === "mindmap") {
       const local:readonly PaintedTopic[]=preview?.topicLayouts?.get(id)??layoutMap(object),cached=topicGeometry.get(local);
       if(cached?.id===id&&cached.theme===object.theme&&cached.skin===object.skin&&cached.colors===object.branchColors){groups.push(placeTopics(cached.group,object.origin));continue;}
-      const index = layoutIndex(local),branches=mindPalette(object.theme).branches,baseWidth=branchWidth(object);
+      const index=layoutIndex(local),lightBranches=mindPalette(object.theme).branches,
+        darkBranches=mindPalette(object.theme,"dark").branches,baseWidth=branchWidth(object);
       for (const node of local) {
         const inside = node.parent ? index.get(node.parent) : undefined;
         if (!inside) continue;
@@ -188,10 +182,11 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
         const junction=node.depth<3?undefined:{start:inside.depth>=3?inside.topic.appearance?.strokeWidth??baseWidth:undefined,
           end:node.topic.appearance?.strokeWidth??baseWidth};
         const width=(junction?.start??baseWidth)||junction?.end||baseWidth;
-        const colors=node.retiring?mindPalette(node.retiring.theme).branches:branches;
+        const colors=node.retiring?mindPalette(node.retiring.theme).branches:lightBranches;
+        const darkColors=node.retiring?mindPalette(node.retiring.theme,"dark").branches:darkBranches;
         const slot=(node.retiring??object).branchColors?.[node.branch]??node.branch;
-        line([a,point(center,a.y),point(center,b.y),b],colors[slot%colors.length],width,undefined,true,false,
-          junction?Math.max(width,junction.end)/2:0,junction);
+        line([a,point(center,a.y),point(center,b.y),b],colors[slot%colors.length].line,width,undefined,true,false,
+          junction?Math.max(width,junction.end)/2:0,{darkColor:darkColors[slot%darkColors.length].line,...(junction?{junction}:{})});
         if(node.alpha!==undefined&&node.alpha<1)items[items.length-1]={...items[items.length-1],topicAlpha:node.alpha};
       }
       for (const node of local) {
@@ -201,7 +196,7 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
         const first=items.length,paint=topicPaint(node.retiring??object,node.topic,node);
         const radius=object.skin==="square"?2:object.skin==="capsule"?node.box.height/2:(isRoot?12:8)*(object.scale??1);
         const underline=paint.underline?(node.topic.collapsed||!node.topic.childIds.length?node.side:"joined"):undefined;
-        box(node.box,"rect",radius,paint.fill,paint.stroke,paint.strokeWidth,underline,paint.darkFill);
+        box(node.box,"rect",radius,paint.fill,paint.stroke,paint.strokeWidth,underline,{fill:paint.darkFill,stroke:paint.darkStroke});
         if(node.retiring)picks.pop();
         const textBox=topicLabelBox(node.box,object.scale,node.depth);
         const tone=paint.darkColor!==paint.textColor?{darkColor:paint.darkColor}:{};

@@ -270,7 +270,7 @@ def check_png_pixels(work, out, seed):
     empty=work/"empty.mgcanvas"
     cli("new","--out",empty)
     blank,background=paint(empty,work/"empty.png")
-    assert blank["objectCount"]==0 and background.size==(256,192) and background.getpixel((0,0))==(243,245,249)
+    assert blank["objectCount"]==0 and background.size==(256,192) and background.getpixel((0,0))==(246,248,252)
     return {"fullSize":list(whole.size),"boardSha256":full["sha256"],"rotatedSize":list(shape.size),
             "negativeChecks":["unknown-object","invalid-scale","missing-browser","too-large","no-overwrite"],
             "imageQuadrants":colors,"distinctChineseGlyphPixels":changed,"renderNetworkRequests":full["networkRequests"]}

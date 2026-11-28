@@ -186,7 +186,7 @@ def verify(cli, gui, directory, shots):
             expect(settings).to_be_visible()
             if shots:
                 page.screenshot(path=shots / "settings.png")
-            settings.locator(".dialog-close").press("Enter")
+            settings.get_by_role("button", name="关闭设置").press("Enter")
             if shots:
                 page.screenshot(path=shots / "canvas.png")
                 select("视图", "视图设置…")

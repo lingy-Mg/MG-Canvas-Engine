@@ -62,7 +62,7 @@ import { CameraRaster } from "../renderers/canvas2d/camera-raster.ts";
 import { FrameMeter } from "./frame-meter.ts";
 import { FrameTrace } from "./frame-trace.ts";
 import { FramePace,frameRate } from "./frame-pace.ts";
-import { autoLabelInk,parseTheme,resolveTheme,standaloneInk,THEME_STORAGE_KEY } from "../platform/theme.ts";
+import { diagramInk,labelSurface,parseTheme,resolveTheme,standaloneInk,THEME_STORAGE_KEY } from "../platform/theme.ts";
 import {automaticTextColor} from "../core/text-style.ts";
 import {TextFormatBar,standaloneCapabilities,formatSeries} from "./text-format-bar.ts";
 import type {FormatChange,FormatGesture,ScreenArea} from "./text-format-bar.ts";
@@ -2283,7 +2283,7 @@ function startFlowLabel(item:ShapeObject,screen?:Point){
   inspectorDraft?.reset();dismissCanvasPanel();editor.select(item.id);revealFlowNode(item);
   const generation=editor.generation;
   const label:TextObject={...flowLabelBox(item),kind:"text",id:item.id,text:item.label,
-    fontSize:item.labelFontSize??13,color:autoLabelInk("#212735",item.fill),align:"center"};
+    fontSize:item.labelFontSize??13,color:diagramInk(labelSurface(item.fill,activeTheme),activeTheme),align:"center"};
   textOverlay.show(label,(text,_follow,outside)=>{
     if(text!==undefined&&editor.generation===generation&&objectById(editor.doc,item.id)===item)setFlowNodeLabel(editor,item.id,text);
     updateChrome();invalidate();if(!outside)canvas.focus({preventScroll:true});

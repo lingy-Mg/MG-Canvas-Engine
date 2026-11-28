@@ -1,5 +1,5 @@
 import {objectEditingView} from "./object-editing-view.ts";
-import { autoLabelInk,canvasThemes,labelSurface,standaloneInk } from "../platform/theme.ts";
+import { canvasThemes,diagramInk,labelSurface,standaloneInk } from "../platform/theme.ts";
 import type { WorkspaceTheme } from "../platform/theme.ts";
 import { nodeFont, standaloneFont } from "../platform/text-metrics.ts";
 import { boxBounds,worldToScreen } from "../core/geometry.ts";
@@ -203,7 +203,7 @@ export class TextOverlay {
       const linesHeight=textHeight(current.input.value,wrapWidth,item.fontSize,item)*font/item.fontSize;
       Object.assign(style,{left:Math.max(left,Math.min(origin.x,right-cellW))+"px",top:Math.max(top,Math.min(origin.y,bottom-cellH))+"px",
         width:cellW+"px",height:cellH+"px",font:standaloneFont(font,item),lineHeight:"1.4",
-        color:standaloneInk(item,theme),backgroundColor:item.background??canvasThemes[theme].handle});
+        color:standaloneInk(item,theme),backgroundColor:item.background??canvasThemes[theme].table});
       Object.assign(current.input.style,{textAlign:item.align,paddingLeft:paddingX+"px",paddingRight:paddingX+"px",
         paddingTop:Math.max(paddingY,(cellH-linesHeight)/2)+"px",paddingBottom:paddingY+"px"});
       return;
@@ -225,7 +225,7 @@ export class TextOverlay {
       const fill=current.node.kind==="topic"&&theme==="dark"?current.node.darkFill:current.node.fill;
       const surface=(current.node.kind==="label"&&current.node.backdrop?.())||labelSurface(fill,theme);
       style.backgroundColor=fits?"transparent":surface;
-      style.color=current.node.kind==="label"?autoLabelInk("#212735",surface):theme==="dark"?current.node.darkColor:current.item.color;
+      style.color=current.node.kind==="label"?diagramInk(surface,theme):theme==="dark"?current.node.darkColor:current.item.color;
       return;
     }
     const boxWidth=freshText?boxW:Math.min(Math.max(1,width-18),Math.max(font*1.2,boxW));

@@ -7,6 +7,7 @@ import type { TopicDraft,TopicRef } from "../features/mindmap.ts";
 import { topicEditKey } from "../features/plain-text.ts";
 import { layoutMap,topicBoxes } from "../features/mindmap-layout.ts";
 import { buildScene,hitTest } from "../scene/board.ts";
+import { mindPalette } from "../scene/mindmap-palette.ts";
 import { worldToScreen,screenToWorld } from "../core/geometry.ts";
 import { AssetVault } from "../features/image-assets.ts";
 import { decodeProject,encodeProject } from "../platform/project.ts";
@@ -102,7 +103,7 @@ test("layout handles wrapped text, directional changes and per-map theme in the 
   const top=computed.find(t=>t.topic.id===a)!,bottom=computed.find(t=>t.topic.id===b)!;
   assert(top.lines.length>1);assert(top.box.at.y+top.box.height<bottom.box.at.y);
   const root=buildScene(e.doc).find(g=>g.id==="map-a")?.items.find(x=>x.kind==="box");
-  assert(root?.kind==="box");assert.equal(root.fill,"#13564d");
+  assert(root?.kind==="box");assert.equal(root.fill,mindPalette("mint").root.fill);
   assert.strictEqual(e.doc.objects["map-b"],other);assert.strictEqual(e.doc.objects["link-main"],before);
   assert(setMindStyle(e,"map-a","right","warm"));
   assert(layoutMap(getMap(e,"map-a")!).every(t=>t.depth===0||t.box.at.x>0));

@@ -164,7 +164,7 @@ def check(page, preview, shots):
     expect(page.get_by_role("button", name=layout, exact=True)).to_have_count(0)
     number(look, "topicStrokeWidth", 2.5)
     expect(page.locator('[name="topicStrokeWidth"]')).to_have_attribute("aria-label", "下划线粗细")
-    expect(page.locator('[name="topicFill"]')).to_have_count(0)
+    expect(page.locator('[name="topicFill"]')).to_have_value("#f6cd75")
     line = show(look, page.locator('[name="topicStroke"]'))
     expect(line).to_have_attribute("aria-label", "下划线颜色")
     line.fill("#36855e")
@@ -228,7 +228,7 @@ def check(page, preview, shots):
     assert current()["topics"]["root"]["text"] == "会议室预约"
     set_workspace_theme(page, "dark")
     frame()
-    assert page.evaluate("[topicInks['预约管理'],topicInks['归档'],topicInks['其他']]") == ["#ffffff"] * 3
+    assert page.evaluate("[topicInks['预约管理'],topicInks['归档'],topicInks['其他']]") == ["#eef3fc"] * 3
     topic("预约管理")
     page.keyboard.down("Shift")
     topic("归档")

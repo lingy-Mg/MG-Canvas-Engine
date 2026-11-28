@@ -100,7 +100,7 @@ test("inline edit suppresses exactly one label while its shape, siblings and unr
   assert(editTopic.texts.has(collision.label));assert(editTopic.fills.has(collision.fill));
   const restored=recorded(scene);assert(restored.texts.has("预约管理")&&restored.texts.has(collision.label));
 });
-test("third-level topics paint one branch-colored underline, use canvas contrast and remain fully hittable",()=>{
+test("third-level topics keep their underline, explicit fill and hit area in both themes",()=>{
   const original=demo.objects["mind-room"];assert(original.kind==="mindmap");
   const map={...original,topics:{...original.topics,"child-a":{...original.topics["child-a"],childIds:["secondary"]},
     secondary:{id:"secondary",text:"第二级",childIds:["leaf"],collapsed:false},leaf:{id:"leaf",text:"第三级",childIds:[],collapsed:false,
@@ -114,19 +114,21 @@ test("third-level topics paint one branch-colored underline, use canvas contrast
   assert(topicTier(3).gap<topicTier(2).gap&&topicTier(2).gap<topicTier(1).gap);
   const leaf=rows[3].box,cap=scene[0].items.find(p=>p.kind==="box"&&p.underline);assert(cap?.kind==="box");
   assert.deepEqual(cap.box,leaf);
+  const link=scene[0].items.find(p=>p.kind==="path"&&p.points.at(-1)?.x===leaf.at.x);assert(link?.kind==="path");
+  assert.equal(link.points.at(-1)?.y,leaf.at.y+leaf.height);
   const p={x:leaf.at.x+leaf.width/2,y:leaf.at.y+2};assert.equal(hitTest(scene,p,0),map.id);
   for(const theme of ["light","dark"] as const){
     const drawn=recorded(scene,undefined,theme);
-    assert(!drawn.fills.has("transparent")&&!drawn.fills.has("#010203"));
-    assert.equal(drawn.textColors.get("预约管理"),"#fff");assert.equal(drawn.textColors.get("第二级"),theme==="light"?"#000":"#fff");
-    assert.equal(drawn.textColors.get("第三级"),theme==="light"?"#000":"#fff");
+    assert(!drawn.fills.has("transparent")&&drawn.fills.has("#010203"));
+    assert.equal(drawn.textColors.get("预约管理"),canvasThemes[theme].ink);
+    assert.equal(drawn.textColors.get("第二级"),canvasThemes[theme].ink);
+    assert.equal(drawn.textColors.get("第三级"),canvasThemes.dark.ink);
+    assert(drawn.strokes.some(s=>s.color===(theme==="dark"?link.darkColor:link.color)));
     const cam=fitScene(scene,800,550);
     const snapped=(x:number)=>(Math.round(x*cam.zoom+cam.offset.x)-cam.offset.x)/cam.zoom;
     assert(drawn.strokes.some(s=>s.color===cap.stroke&&s.cap==="butt"&&s.points.length===2&&s.points[0].x===snapped(leaf.at.x)&&
       s.points[1].x===snapped(leaf.at.x+leaf.width)&&s.points.every(p=>p.y===leaf.at.y+leaf.height)));
   }
-  const link=scene[0].items.find(p=>p.kind==="path"&&p.points.at(-1)?.x===leaf.at.x);assert(link?.kind==="path");
-  assert.equal(link.points.at(-1)?.y,leaf.at.y+leaf.height);
 });
 
 test("all four ports on orthogonal links point outwards and both painted arrowheads terminate on the ports",()=>{

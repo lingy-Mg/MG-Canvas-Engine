@@ -34,16 +34,18 @@ function branch(item:Extract<Primitive,{kind:"path"}>){
 function topicBox(item:Extract<Primitive,{kind:"box"}>){
   const {at,width,height}=item.box,{underline}=item;
   const weight=item.strokeWidth??DEFAULT_SHAPE_STROKE,stroke=svgText(item.stroke);
+  const radius=Math.min(item.radius,width/2,height/2);
+  const frame=`<rect x="${coordinate(at.x)}" y="${coordinate(at.y)}" width="${coordinate(width)}" height="${coordinate(height)}" `+
+    `rx="${coordinate(radius)}" fill="${item.fill==="transparent"?"none":svgText(item.fill)}"`;
   if(underline){
-    if(weight===0)return "";
+    const fill=item.fill==="transparent"?"":frame+"/>";
+    if(weight===0)return fill;
     const x1=coordinate(at.x),x2=coordinate(at.x+width),y=coordinate(at.y+height),r=coordinate(weight/2);
     const side=underline==="right"?x2:x1,sweep=underline==="right"?1:0;
-    return `<path d="M ${x1} ${y} H ${x2}" stroke="${stroke}" stroke-width="${coordinate(weight)}"/>`+
+    return fill+`<path d="M ${x1} ${y} H ${x2}" stroke="${stroke}" stroke-width="${coordinate(weight)}"/>`+
       (underline==="joined"?"":`<path d="M ${side} ${y-r} A ${r} ${r} 0 0 ${sweep} ${side} ${y+r} Z" fill="${stroke}"/>`);
   }
-  const radius=Math.min(item.radius,width/2,height/2);
-  return `<rect x="${coordinate(at.x)}" y="${coordinate(at.y)}" width="${coordinate(width)}" height="${coordinate(height)}" `+
-    `rx="${coordinate(radius)}" fill="${item.fill==="transparent"?"none":svgText(item.fill)}" stroke="${stroke}" stroke-width="${coordinate(weight)}"/>`;
+  return frame+` stroke="${stroke}" stroke-width="${coordinate(weight)}"/>`;
 }
 
 export function renderMindMapSvg(group:DrawGroup,title:string,x:number,y:number,width:number,height:number):string{

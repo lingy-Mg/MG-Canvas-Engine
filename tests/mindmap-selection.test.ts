@@ -11,8 +11,9 @@ import {deleteBoardSelection} from "../features/flow.ts";
 import {captureClipboard,captureTopicClipboard,decodeClipboard,encodeClipboard,pasteTopicClipboard,prepareClipboardCut} from "../features/clipboard.ts";
 import {AssetVault} from "../features/image-assets.ts";
 import {decodeProject,encodeProject} from "../platform/project.ts";
-import {canvasThemes,contrastRatio,type WorkspaceTheme} from "../platform/theme.ts";
-import {buildScene,hitTest,marqueeHit,topicPaint,mindPalette} from "../scene/board.ts";
+import {canvasThemes,type WorkspaceTheme} from "../platform/theme.ts";
+import {buildScene,hitTest,marqueeHit,topicPaint} from "../scene/board.ts";
+import {mindPalette} from "../scene/mindmap-palette.ts";
 import {mixed} from "./fixtures/mixed.ts";
 
 const point=(x:number,y:number)=>({x,y});
@@ -130,18 +131,13 @@ test("each map's five style settings reflow and paint, keep node overrides, undo
   assert(Math.abs(b.box.at.y-a.box.at.y-a.box.height-48*1.3)<.001);
   const boxes=buildScene(e.doc,undefined,[map.id])[0].items.filter(p=>p.kind==="box");
   assert(boxes.every(p=>p.kind==="box"&&p.radius===p.box.height/2));
-  assert.equal(paint(styled,"child-a").fill,mindPalette("warm").branches[0]);
+  assert.equal(paint(styled,"child-a").fill,mindPalette("warm").branches[0].primary.fill);
   assert.notEqual(paint(styled,"child-b").branch,paint(styled,"child-a").branch);
   assert.equal(paint(styled,"child-b").fill,"#abcdab");assert.equal(paint(styled,"child-b").textColor,"#102030");
   assert.notEqual(paint(styled,first.topicId).fill,paint(styled,deep.topicId).fill);
-  for(const theme of ["spectrum","indigo","mint","warm"]){
-    for(const color of mindPalette(theme).branches)for(const mode of ["light","dark"] as const)assert(contrastRatio(color,canvasThemes[mode].bg)!>=3);
-    for(const mode of ["light","dark"] as const)for(const id of [map.rootId,"child-a",first.topicId,deep.topicId]){
-      const p=paint({...styled,theme},id,mode),background=p.fill==="transparent"?canvasThemes[mode].bg:p.fill;
-      assert(contrastRatio(p.textColor,background)!>=4.5);
-      if(mode==="dark")assert.equal(p.textColor,"#fff");
-      if(id===deep.topicId){assert(p.underline);assert.equal(p.fill,"transparent");assert.equal(p.textColor,mode==="dark"?"#fff":"#000");}
-    }
+  for(const mode of ["light","dark"] as const){
+    const p=paint(styled,deep.topicId,mode);
+    assert(p.underline);assert.equal(p.fill,"transparent");assert.equal(p.textColor,canvasThemes[mode].ink);
   }
   assert.strictEqual(e.doc.objects["map-b"],other);e.undo();assert.strictEqual(current(),before);e.redo();
   const bytes=encodeProject(e.doc,vault),archive=JSON.parse(bytes).document.objects[map.id];

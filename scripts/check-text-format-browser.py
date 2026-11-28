@@ -90,7 +90,10 @@ def compare_theme(page, output, baseline):
         page.locator("#fit").click()
         ticks(page)
         paints,strokes=page.evaluate("[window.paints,window.outlines]")
-        bg="#1b1d23" if theme=="dark" else "#f3f5f9"
+        if baseline:
+            bg="#1b1d23" if theme=="dark" else "#f3f5f9"
+        else:
+            bg="#171c26" if theme=="dark" else "#f6f8fc"
         head=next(key for key in paints if "功能脑图" in key)
         if baseline and theme=="dark":
             assert head in strokes and "123123" in strokes
@@ -104,8 +107,15 @@ def compare_theme(page, output, baseline):
                 assert paints[text]["pixels"]>=4,(text,theme,paints[text])
         assert paints["Custom ink"]["ink"]=="#a64276"
         assert contrast(paints["提交预约"]["ink"],objects["flow-source"]["fill"])>=4.5
-        for label,fill in zip(BRANCHES,FILLS):
-            assert contrast(paints[label]["ink"],fill)>=4.5,(label,fill,paints[label])
+        if baseline:
+            for label,fill in zip(BRANCHES,FILLS):
+                assert contrast(paints[label]["ink"],fill)>=4.5,(label,fill,paints[label])
+        else:
+            ink="#eef3fc" if theme=="dark" else "#1d2b43"
+            for label in BRANCHES:
+                paint=paints[label]
+                assert paint["ink"]==ink and contrast(ink,paint["surface"])>=4.5,(label,theme,paint)
+            assert len({paints[label]["surface"] for label in BRANCHES})==len(BRANCHES)
         if output: page.screenshot(path=output/("board-"+theme+".png"))
     return board
 
@@ -141,7 +151,7 @@ def text_panel(page,board,output):
     radio("textAlign","center").check()
     radio("textBackgroundMode","solid").check()
     field("textBackground").fill("#14253a")
-    expect(field("textInk")).to_have_value("#ffffff")
+    expect(field("textInk")).to_have_value("#eef3fc")
     before_size=export_board(page,preserve_focus=True)["document"]["objects"]["digits"]
     field("textSize").fill("")
     field("textSize").press_sequentially("26")
@@ -447,18 +457,18 @@ def new_text_theme(page):
     page.locator("#canvas").click(position={"x":82,"y":165})
     edit=page.locator("textarea.inline-text")
     edit.fill("新文字 New 09")
-    for mode,ink in (("dark","rgb(233, 238, 251)"),("light","rgb(36, 56, 84)")):
+    for mode,ink in (("dark","rgb(238, 243, 252)"),("light","rgb(29, 43, 67)")):
         page.emulate_media(color_scheme=mode)
         expect(page.locator("html")).to_have_attribute("data-workspace-theme",mode)
         expect(edit).to_have_css("color",ink)
         expect(edit).to_have_css("-webkit-text-stroke-width","0px")
     edit.press("Control+Enter")
     ticks(page)
-    assert page.evaluate("window.paints['新文字 New 09'].ink")=="#243854"
+    assert page.evaluate("window.paints['新文字 New 09'].ink")=="#1d2b43"
     page.emulate_media(color_scheme="dark")
     expect(page.locator("html")).to_have_attribute("data-workspace-theme","dark")
     ticks(page)
-    assert page.evaluate("window.paints['新文字 New 09'].ink")=="#e9eefb"
+    assert page.evaluate("window.paints['新文字 New 09'].ink")=="#eef3fc"
 
 
 def main():
@@ -477,6 +487,7 @@ def main():
         page.set_default_timeout(5000)
         page.add_init_script("""{
           window.paints={};window.outlines={};window.measured=[];
+          const branchLabels=new Set(__BRANCH_LABELS__);
           const proto=CanvasRenderingContext2D.prototype,fill=proto.fillText,stroke=proto.strokeText;
           const measure=proto.measureText;
           proto.measureText=function(text){if(this.canvas.id!=='canvas'&&this.font.includes('Source Han Serif'))window.measured.push(this.font);return measure.call(this,text)};
@@ -489,6 +500,12 @@ def main():
           };
           proto.strokeText=function(t,...args){if(this.canvas.id==='canvas')window.outlines[t]=this.strokeStyle;return stroke.call(this,t,...args)};
           proto.fillText=function(t,x,y,...args){
+            let surface;
+            if(this.canvas.id==='canvas'&&branchLabels.has(t)){
+              const point=new DOMPoint(x,y-5).matrixTransform(this.getTransform());
+              const rgb=this.getImageData(Math.floor(point.x),Math.floor(point.y),1,1).data;
+              surface='#'+Array.from(rgb.subarray(0,3),v=>v.toString(16).padStart(2,'0')).join('');
+            }
             fill.call(this,t,x,y,...args);if(this.canvas.id!=='canvas')return;
             let pixels=0;
             if((t.includes('功能脑图')||t==='123123')&&/^#[0-9a-f]{6}$/i.test(this.fillStyle)){
@@ -500,9 +517,9 @@ def main():
                 for(let i=0;i<data.length;i+=4)if(data[i]===(rgb>>16)&&data[i+1]===((rgb>>8)&255)&&data[i+2]===(rgb&255))pixels++;
               }
             }
-            window.paints[t]={ink:this.fillStyle,font:this.font,pixels};
+            window.paints[t]={ink:this.fillStyle,font:this.font,pixels,surface};
           }
-        }""")
+        }""".replace("__BRANCH_LABELS__",json.dumps(BRANCHES)))
         page.goto(args.preview.resolve().as_uri())
         expect(page.locator("#layers .layer").first).to_be_attached()
         board=compare_theme(page,args.screenshots,args.baseline)

@@ -8,10 +8,16 @@ export function resolveTheme(preference:ThemePreference,prefersDark:boolean):Wor
   return preference==="system"?(prefersDark?"dark":"light"):preference;
 }
 export const canvasThemes={
-  light:{bg:"#f3f5f9",grid:"#d8dee9",imageShadow:"rgba(27,39,59,.38)",accent:"#3566e7",hover:"#18778c",guide:"#b02570",spacing:"#0b716a",accentMuted:"#89a6ef",accentFill:"#3566e721",handle:"#ffffff",
-    valid:"#16886e",invalid:"#c54a3e",placeholder:"#e7edf6",placeholderBorder:"#b4c3dc",placeholderInk:"#52647d",ink:"#212735",halo:"#ffffff"},
-  dark:{bg:"#1b1d23",grid:"#363b49",imageShadow:"rgba(188,202,223,.36)",accent:"#84a7ff",hover:"#78d6e5",guide:"#ff91ca",spacing:"#65ddca",accentMuted:"#6178ac",accentFill:"#84a7ff29",handle:"#252938",
-    valid:"#4bd7ae",invalid:"#ff8e82",placeholder:"#2b3443",placeholderBorder:"#687c9a",placeholderInk:"#d9e4f5",ink:"#e9eefb",halo:"#a2b5d3"},
+  light:{bg:"#f6f8fc",grid:"#d0dae9",imageShadow:"rgba(31,48,77,.34)",
+    accent:"#315ecc",accentMuted:"#627eb4",accentFill:"#315ecc24",hover:"#087968",handle:"#ffffff",
+    guide:"#a93675",spacing:"#0b716a",valid:"#16745e",invalid:"#b54551",
+    ink:"#1d2b43",mutedInk:"#586a84",halo:"#ffffff",table:"#ffffff",tableGrid:"#aab9cf",
+    placeholder:"#e7eef8",placeholderBorder:"#b0c0d6",placeholderInk:"#465872"},
+  dark:{bg:"#171c26",grid:"#374358",imageShadow:"rgba(190,209,235,.34)",
+    accent:"#9cb7ff",accentMuted:"#728fc2",accentFill:"#9cb7ff2e",hover:"#72d4c0",handle:"#263650",
+    guide:"#ed9ac8",spacing:"#77d8c4",valid:"#74d7ad",invalid:"#f09ca6",
+    ink:"#eef3fc",mutedInk:"#a0b0c9",halo:"#a2b5d3",table:"#202a3b",tableGrid:"#586c8a",
+    placeholder:"#263348",placeholderBorder:"#627897",placeholderInk:"#c5d4ea"},
 } as const;
 function rgb(hex:string):number|undefined{
   const spec=/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(hex)?.[1];
@@ -33,22 +39,6 @@ export function contrastInk(background:string):"#000"|"#fff"{
   const black=(lightness+.05)/.05,white=1.05/(lightness+.05);
   return white>=black?"#fff":"#000";
 }
-const darkTopicFills=new Map<string,string>();
-export function darkTopicFill(fill:string):string{
-  const cached=darkTopicFills.get(fill);if(cached)return cached;
-  const color=rgb(fill);
-  if(color===undefined||(contrastRatio("#fff",fill)??0)>=4.5)return fill;
-  const channels=[color>>16,(color>>8)&255,color&255];
-  const shade=(amount:number)=>"#"+channels.map(channel=>Math.floor(channel*amount/256).toString(16).padStart(2,"0")).join("");
-  let low=0,high=256;
-  while(low+1<high){
-    const mid=(low+high)>>1;
-    if(contrastRatio("#fff",shade(mid))!>=4.5)low=mid;else high=mid;
-  }
-  const dark=shade(low);
-  if(darkTopicFills.size>=256)darkTopicFills.clear();
-  darkTopicFills.set(fill,dark);return dark;
-}
 /** A dark, opaque connector gets one lighter tint for both the shaft and its heads. */
 export function canvasStroke(ink:string,theme:WorkspaceTheme){
   const contrast=contrastRatio(ink,canvasThemes[theme].bg)??Infinity;
@@ -62,6 +52,14 @@ export function autoLabelInk(preferred:string,fill:string):string{
   const score=contrastRatio(preferred,fill);
   if(score===undefined||score>=4.5)return preferred;
   return (contrastRatio("#ffffff",fill)??0)>=(contrastRatio("#000000",fill)??0)?"#ffffff":"#000000";
+}
+
+/** Retain a readable palette ink on opaque paper in either workspace. */
+export function diagramInk(surface:string,theme:WorkspaceTheme):string{
+  const preferred=canvasThemes[theme].ink;
+  const contrast=contrastRatio(preferred,surface);
+  if(contrast===undefined||contrast>=4.5)return preferred;
+  return autoLabelInk(canvasThemes[theme==="light"?"dark":"light"].ink,surface);
 }
 
 /** Legacy shape fills may be named CSS colors or translucent. Composite them over the canvas first. */
@@ -88,7 +86,5 @@ export function labelSurface(fill:string|undefined,theme:WorkspaceTheme):string{
 }
 export function standaloneInk(paint:TextPaint,theme:WorkspaceTheme):string{
   if(!automaticTextColor(paint))return paint.color;
-  if(paint.background)return autoLabelInk(paint.color,paint.background);
-  const palette=canvasThemes[theme];
-  return (contrastRatio(paint.color,palette.bg)??0)>=4.5?paint.color:palette.ink;
+  return paint.background?diagramInk(labelSurface(paint.background,theme),theme):canvasThemes[theme].ink;
 }

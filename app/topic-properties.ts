@@ -106,13 +106,16 @@ export function mindProperties(editor:EditorSession,map:MindMap,ref:TopicRef|und
 export function topicAppearanceControls(editor:EditorSession,targets:ReadonlyMap<Id,readonly Id[]>,live:LiveProperties,section:HTMLElement,
   single?:{ref:TopicRef;row?:LocalTopic;theme:()=>WorkspaceTheme}){
   const fills=new Map<Id,readonly Id[]>();
+  let hasFrame=false;
   for(const [mapId,ids] of targets){
     const map=editor.doc.objects[mapId] as MindMap,parents=parentIndex(map);
-    const framed=ids.filter(id=>{
+    const editable=ids.filter(id=>{
       const parent=parents.get(id),grandparent=parent&&parents.get(parent);
-      return !grandparent||grandparent===map.rootId;
+      const framed=!grandparent||grandparent===map.rootId;
+      hasFrame||=framed;
+      return framed||map.topics[id].appearance?.fill!==undefined;
     });
-    if(framed.length)fills.set(mapId,framed);
+    if(editable.length)fills.set(mapId,editable);
   }
   const grid=document.createElement("div");grid.className="transform-fields";section.append(grid);
   const effective=single&&((d:BoardDocument)=>{
@@ -155,9 +158,9 @@ export function topicAppearanceControls(editor:EditorSession,targets:ReadonlyMap
     live.watch(()=>{reset.disabled=!fieldValue(editor.doc,key).overridden;});
     return control;
   }
-  const underline=!fills.size;
+  const underline=!hasFrame;
   for(const [key,name,title] of [["fill","topicFill","填充"],["textColor","topicInk","文字"],["stroke","topicStroke",underline?"下划线颜色":"描边颜色"]] as const){
-    if(key==="fill"&&underline)continue;
+    if(key==="fill"&&!fills.size)continue;
     const caption=key==="textColor"?"自动":"继承";
     const field=fieldRow(key,key==="textColor"?"恢复自动字色":"恢复继承的"+title,caption);
     const color=liveColor(live,()=>editor.doc,field,name,title,d=>fieldValue(d,key).value as string|undefined,(d,v)=>appearance(d,key,v||undefined),

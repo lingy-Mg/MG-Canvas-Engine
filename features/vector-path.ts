@@ -6,7 +6,7 @@ import type {Point} from "../core/geometry.ts";
 import {gridPoint} from "../core/geometry.ts";
 import type {EditorSession} from "../session/editor.ts";
 
-export const pathStroke="#335b97",pathFill="#dce9ff";
+export const pathStroke="#5c77a4",pathFill="#dce8fc";
 export function finishPath(editor:EditorSession,generation:symbol,points:readonly Point[],closed:boolean):boolean{
   if(points.length<(closed?3:2))return false;
   points=points.map(gridPoint);

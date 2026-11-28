@@ -2,10 +2,11 @@ import type {WorkspaceUI} from "./react/workspace-ui.ts";
 import {DEFAULT_SHAPE_STROKE} from "../core/document.ts";
 import {worldToScreen} from "../core/geometry.ts";
 import type {Camera,Point} from "../core/geometry.ts";
-import {cardPadding,cardPlaceholders,defaultStickyFill,initialCardFontSizes} from "../features/card-content.ts";
+import {cardPadding,cardPlaceholders,defaultMarkdownFill,defaultStickyFill,initialCardFontSizes} from "../features/card-content.ts";
 import {flowPresets,isFlowPreset} from "../features/flow.ts";
 import {placementBox} from "../features/placement.ts";
 import type {PlacementTool} from "../features/placement.ts";
+import {canvasThemes} from "../platform/theme.ts";
 export {placementBox} from "../features/placement.ts";
 export type {PlacementTool} from "../features/placement.ts";
 export const paperSwatches=[
@@ -23,6 +24,8 @@ export class TextPlacement{
   private ui:WorkspaceUI;
   constructor(frame:HTMLElement,ui:WorkspaceUI,returnFocus:()=>void){
     this.frame=frame;this.ui=ui;this.rounded=frame.querySelector("rect");
+    frame.style.setProperty("--document-paper",defaultMarkdownFill);
+    frame.style.setProperty("--paper-ink",canvasThemes.light.ink);
     for(const [i,[,color]] of paperSwatches.entries()){
       const id="paper-"+color.slice(1);
       ui.on(id,"click",()=>{this.choose(color);returnFocus();});

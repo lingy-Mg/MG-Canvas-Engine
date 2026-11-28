@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { AssetVault } from "../features/image-assets.ts";
 import { arrangeSchema, executeBatch, CommandError, operationFields, readBoard, reject } from "../features/board-commands.ts";
 import { encodeProject } from "../platform/project.ts";
+import { canvasThemes } from "../platform/theme.ts";
 import { EditorSession } from "../session/editor.ts";
 import { startBridge, sessionCall } from "./ai/bridge.mjs";
 import { newOutput, openProject, preview, saveProject } from "./ai/files.mjs";
@@ -55,7 +56,7 @@ const help={protocol:"mgcanvas-cli/1",usage:"node scripts/mgcanvas.mjs COMMAND -
   geometry:"Integer world coordinates and sizes; rotations in radians. Nested fields replace one whole field.",
   targets:{disk:"apply checks the file revision and saves atomically",session:"apply is one undo step in the open page; save writes the attached file"},
   png:{scope:"Whole committed board by default; --id renders that object alone, resolving bound endpoints against the board. Includes locally hidden layers. Drafts and selection overlays are excluded.",
-    scale:"auto (default) fits in 1600x1200 at up to 1 px/world unit; explicit 0.05–8. Light grid #f3f5f9, DPR 1, 24px padding, max 4096px/side and 8388608 pixels. Empty board 256x192.",
+    scale:`auto (default) fits in 1600x1200 at up to 1 px/world unit; explicit 0.05–8. Light grid on ${canvasThemes.light.bg}, DPR 1, 24px padding, max 4096px/side and 8388608 pixels. Empty board 256x192.`,
     output:"PNG plus width, height, scale, world bounds, offset, revision and SHA-256. Requires a new --out path."},
   outputs:"new, export, preview, png and pack require a new --out path. Batch accepts a UTF-8 JSON file or - for stdin.",
   batchExample:{operationId:"edit-001",baseRevision:"<revision from inspect>",operations:[{op:"update",id:"flow-submit",fields:{label:"已确认"}}]},

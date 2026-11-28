@@ -3,7 +3,7 @@ import type {ButtonHTMLAttributes,CSSProperties,HTMLAttributes,ReactNode} from "
 import {textFamilies} from "../../core/text-style.ts";
 import type {TextFamily} from "../../core/text-style.ts";
 import {isHexPaint} from "../../core/document.ts";
-import {defaultStickyFill} from "../../features/card-content.ts";
+import {defaultMarkdownFill,defaultStickyFill} from "../../features/card-content.ts";
 import type {MarkdownBlock} from "../../features/markdown-format.ts";
 import {fontChoices} from "../../platform/text-metrics.ts";
 import {quickPaperColors} from "../text-placement.ts";
@@ -99,7 +99,7 @@ function PaintOptions({model,ink}:ModelProps&{ink:boolean}){
 function QuickPaint({model,ink,children}:ModelProps&{ink:boolean;children?:ReactNode}){
   const {layout,values}=model.target!,sticky=layout==="sticky",doc=layout==="markdown";
   const caption=ink?"字色":sticky?"纸色":"底色",scope=ink?(doc?"整篇字色":"字色"):sticky?"便签纸色":doc?"页面背景":"文字背景";
-  const presets=ink?inkPresets:sticky?quickPaperColors:[[doc?"纸白":"透明",doc?"#ffffff":"transparent"],["浅黄",defaultStickyFill]];
+  const presets=ink?inkPresets:sticky?quickPaperColors:[[doc?"纸白":"透明",doc?defaultMarkdownFill:"transparent"],["浅黄",defaultStickyFill]];
   const value=ink?values.color:values.background??"transparent",selected=ink&&values.autoInk?"auto":value.toLowerCase();
   const preset=presets.find(([,v])=>v===selected),description=scope+" · "+(preset?.[0]??(selected==="transparent"?"透明":value));
   return <Group name={ink?"ink":"background"} label={scope} caption={caption} data-quick-paint={ink?"ink":"background"}

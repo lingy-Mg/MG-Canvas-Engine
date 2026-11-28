@@ -7,6 +7,7 @@ import { setTopicAppearance } from "../features/mindmap.ts";
 import { layoutMap } from "../features/mindmap-layout.ts";
 import { AssetVault } from "../features/image-assets.ts";
 import { decodeProject,encodeProject } from "../platform/project.ts";
+import { canvasThemes,contrastRatio } from "../platform/theme.ts";
 import { buildScene,hitTest,topicPaint } from "../scene/board.ts";
 import { EditorSession } from "../session/editor.ts";
 
@@ -30,7 +31,7 @@ test("connector stroke keeps default and accepts width and paint with route+labe
 test("topic local style resizes auto-layout, honors inherited contrast and persists one undo",()=>{
   const e=new EditorSession(demo),map=e.doc.objects["mind-room"];assert(map.kind==="mindmap");
   const root=map.topics[map.rootId],child=root.childIds[0],ref={mapId:map.id,topicId:child};
-  assert.equal(topicPaint(map,root,"right").textColor,"#fff");
+  assert.equal(topicPaint(map,root,"right").textColor,canvasThemes.light.ink);
   const builtin=layoutMap(map).find(x=>x.topic.id===child)!.box.width;
   assert(!setTopicAppearance(e,ref,{width:197}));
   assert(!setTopicAppearance(e,ref,{fill:"red"}));
@@ -40,7 +41,11 @@ test("topic local style resizes auto-layout, honors inherited contrast and persi
   assert.notEqual(builtin,180);
   const row=layoutMap(edited).find(x=>x.topic.id===child)!;
   assert.equal(row.box.width,180);
-  assert.equal(topicPaint(edited,row.topic,row.side).textColor,"#fff");
+  for(const mode of ["light","dark"] as const){
+    const paint=topicPaint(edited,row.topic,row,mode);
+    assert.equal(paint.fill,"#111111");assert.equal(paint.stroke,"#9984ee");
+    assert(contrastRatio(paint.textColor,paint.fill)!>=4.5);
+  }
   const stored=decodeProject(encodeProject(e.doc,new AssetVault())).document.objects[map.id];assert(stored.kind==="mindmap");
   assert.deepEqual(stored.topics[child].appearance,edited.topics[child].appearance);
   assert.equal(e.history.past.length,1);

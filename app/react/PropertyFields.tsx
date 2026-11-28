@@ -1,8 +1,15 @@
 import React,{memo,useLayoutEffect,useRef} from "react";
+import type {CSSProperties} from "react";
 import type {PropertyWidget} from "../property-view.ts";
 import {textFamilies} from "../../core/text-style.ts";
 import {fontChoices} from "../../platform/text-metrics.ts";
-import {mindPalette} from "../../scene/board.ts";
+import {mindPalette} from "../../scene/mindmap-palette.ts";
+
+function MindSwatches({theme}:{theme:string}){
+  const light=mindPalette(theme).branches,dark=mindPalette(theme,"dark").branches;
+  return <span className="mind-swatches" aria-hidden="true">{light.map((branch,i)=><span key={i}
+    style={{"--swatch-light":branch.line,"--swatch-dark":dark[i].line} as CSSProperties}/>)}</span>;
+}
 
 function Disclosure({field}:{field:Extract<PropertyWidget,{kind:"disclosure"}>}){
   const content=useRef<HTMLDivElement>(null);
@@ -45,7 +52,7 @@ export const PropertyField=memo(function PropertyField({field:f}:{field:Property
         min={f.min} max={f.max} step="1" inputMode="numeric"/><button type="button" aria-label={"增大"+f.caption}>+</button></div></div>;
     case "mind-choice":return <fieldset className="mind-choice"><legend>{f.caption}</legend><div className="mind-choice-grid">
       {Object.entries(f.values).map(([v,title])=><label key={v}><input type="radio" name={f.name} value={v}/><span className="mind-choice-card">
-        {f.setting==="theme"?<span className="mind-swatches" aria-hidden="true">{mindPalette(v).branches.map((c,i)=><span key={i} style={{backgroundColor:c}}/>)}</span>:
+        {f.setting==="theme"?<MindSwatches theme={v}/>:
           <span className={f.setting==="skin"?"mind-skin-icon":"mind-layout-icon"} data-skin={f.setting==="skin"?v:undefined}
             data-layout={f.setting==="layout"?v:undefined} aria-hidden="true">{f.setting==="layout"&&<i/>}</span>}<span>{title}</span></span></label>)}</div></fieldset>;
     case "disclosure":return <Disclosure field={f}/>;

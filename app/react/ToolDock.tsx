@@ -1,5 +1,6 @@
 import {Control} from "./Controls.tsx";
 import {DockRail,InkSwatches,PaperSwatches} from "./DockPalettes.tsx";
+import {defaultPenColor} from "../ink-toolbar.ts";
 
 export function ToolDock(){
   return (
@@ -38,7 +39,7 @@ export function ToolDock(){
       <label className="ink-size"><Control as="input" id="ink-width" type="range" min="1" max="32" step="1" defaultValue="4" aria-label="笔触粗细"/><Control as="output" id="ink-width-value" htmlFor="ink-width">4</Control></label>
       <span className="tool-sep" aria-hidden="true"></span>
       <Control as="div" id="ink-swatches" className="ink-swatches" role="group" aria-label="预设颜色"><InkSwatches/></Control>
-      <Control as="label" id="ink-custom" className="ink-custom" title="自选颜色"><Control as="span" id="ink-custom-chip" aria-hidden="true"></Control><Control as="input" id="ink-color" type="color" defaultValue="#223344" aria-label="自选颜色"/></Control>
+      <Control as="label" id="ink-custom" className="ink-custom" title="自选颜色"><Control as="span" id="ink-custom-chip" aria-hidden="true"></Control><Control as="input" id="ink-color" type="color" defaultValue={defaultPenColor} aria-label="自选颜色"/></Control>
       <span className="tool-sep" aria-hidden="true"></span>
       <Control as="button" id="ink-finger" className="tool ink-tool" type="button" title="手指书写" aria-label="手指书写" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-hand"/></svg></Control>
     </Control>
