@@ -136,7 +136,7 @@ node scripts/mgcanvas.mjs verify --file "$demo\offline.zip"
 
 一个 stdio 进程启动时固定到一个会话凭证。可把 `--session` 固定为一个绝对路径，每次先结束旧桥接，再用同一路径启动新桥接、打开它新打印的授权地址，并重启客户端里的 MG Canvas MCP 连接。这样复用同一份客户端配置。若异常退出留下旧描述符，确认旧桥接已停止后清理该文件，再用同一路径启动。需要同时连接多张画板时，为每张画板配置不同的描述符路径和 MCP 连接。stdio 通过本机桥接工作，浏览器无需 WebMCP。
 
-本地联调需要 Python 的官方 `mcp` SDK、`playwright` 和已安装的 Chrome。构建后运行 `python scripts/check-mcp-browser.py`，它会复制示例工程，在独立的可见 Chrome 窗口验证工具目录、批量编辑、旧修订拒绝、撤销和授权页隔离。
+本地联调需要 Python 的官方 `mcp` SDK、`playwright` 和已安装的 Chrome。构建后运行 `python scripts/check-mcp-browser.py`，它会复制示例工程，在无头 Chrome 中验证工具目录、批量编辑、旧修订拒绝、撤销和授权页隔离。
 
 内部桥接沿用 `POST /cli` 与页面轮询。命令 `tools/list` 的页面返回值为 `{tools}`，`tools/call` 的参数为 `{name, arguments}`，页面返回 MCP 工具结果。传输错误保留会话错误码，结果未知时先按页面工具说明核对修订与原操作 ID。适配器按顺序转发请求，已发给页面的命令由原会话收尾。会话描述符和授权地址均含凭证，应保存在本机。
 

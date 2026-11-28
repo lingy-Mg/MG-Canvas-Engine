@@ -90,6 +90,7 @@ def capture_reference(browser, preview, output, version):
             selection_ratio=contrast(tile_fill(select),tile_fill(hand))
         set_workspace_theme(p, "dark")
         p.locator("#tool-ink").click()
+        p.locator("#ink-swatch-223344").click()
         dot=p.locator("#ink-main-color").bounding_box()
         btn=p.locator("#tool-ink").bounding_box()
         with Image.open(shoot("ink-black-dark")) as shot:
@@ -333,15 +334,15 @@ if __name__=="__main__":
     parser.add_argument("preview",type=Path)
     parser.add_argument("output",type=Path)
     parser.add_argument("--touch-cdp",help="Use a narrow Android test browser at this loopback CDP endpoint")
-    parser.add_argument("--reference",choices=["before","after"],help="Capture native-size views in desktop Chrome")
+    parser.add_argument("--reference",choices=["before","after"],help="Capture native-size screenshots in Chrome")
     args=parser.parse_args()
     args.output.mkdir(parents=True,exist_ok=True)
     with sync_playwright() as pw:
         if args.touch_cdp:
             check_touch(pw.chromium.connect_over_cdp(args.touch_cdp),args.preview.resolve())
         else:
-            browser=pw.chromium.launch(channel="chrome",chromium_sandbox=True,headless=False,
-                args=["--force-device-scale-factor=1","--window-position=-12000,20"])
+            browser=pw.chromium.launch(channel="chrome",chromium_sandbox=True,headless=True,
+                args=["--force-device-scale-factor=1"])
             try:
                 if args.reference:
                     capture_reference(browser,args.preview.resolve(),args.output,args.reference)

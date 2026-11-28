@@ -16,6 +16,7 @@
 - 日常启动、试用、演示和人工验收直接运行 Windows 桌面程序 `mg-canvas-desktop.exe`。网页版本仅用于开发调试，包括本机预览、局域网预览、静态 HTML 和冻结预览。
 - 需要 Node.js 24.3 或更新版本。首次运行 `npm ci` 安装锁定依赖。调试网页入口时先运行 `npm run build`，再运行 `npm run preview`，打开终端显示的本地地址。React 入口为 `app/main.tsx`，构建导出本地 bundle，浏览器加载不依赖 CDN。
 - `npm run verify` 依次执行语法检查、Node 回归、构建、打包一致性检查和界面冒烟。界面冒烟使用 Python Playwright 和 Chrome。按改动补充保存恢复、剪贴板或真实设备回归。
+- 自动化界面回归和渲染截图默认使用无头浏览器，直接查看生成的图片文件。人工验收、真实设备或需要可见窗口的原生行为按对应流程验证。
 - 离线对照 M5AS 基线时，可打开冻结预览 `preview/Canvas-M5AS-Preview.html`。
 
 ## 测试与产物
