@@ -8,7 +8,6 @@ import type { Box,Camera, Point, Rect } from "../../core/geometry.ts";
 import {nodeFont,standaloneFont} from "../../platform/text-metrics.ts";
 import {plainTextWidth} from "../../features/plain-text.ts";
 import { NodeLabelPainter } from "./node-text.ts";
-import {fillCanvasText} from "./text-raster.ts";
 import {MIN_INDEXED_TOPICS,TopicViewport} from "./topic-viewport.ts";
 import { DotGridPainter } from "./dot-grid.ts";
 import {topicPlacement} from "../../scene/topic-placement.ts";
@@ -361,8 +360,7 @@ export class CanvasView {
       c.textAlign="left";c.textBaseline="alphabetic";
       for(const run of layout.glyphs){
         if(run.size*this.detailScale<readableText)continue;
-        c.font=run.font;
-        fillCanvasText(c,run.text,run.x,run.baseline,run.size*this.pixelsPerUnit);
+        c.font=run.font;c.fillText(run.text,run.x,run.baseline);
         const thickness=Math.max(1,run.size/16);
         if(run.link||run.underline)c.fillRect(run.x,run.baseline+thickness,run.width,thickness);
         if(run.strike)c.fillRect(run.x,run.baseline-run.size*.32,run.width,thickness);
@@ -372,12 +370,13 @@ export class CanvasView {
       if(item.fontSize*this.detailScale<readableText)return;
       const darkInk=this.theme==="dark"?item.darkColor:undefined;
       const ink=darkInk??(item.labelFill!==undefined?diagramInk(backdrop??labelSurface(item.labelFill,this.theme),this.theme):item.color);
-      this.labels.draw(c,item,ink,this.pixelsPerUnit);
+      this.labels.draw(c,item,ink);
     } else if (item.kind==="text") {
       if(item.size*this.detailScale<readableText)return;
       const ink=this.theme==="dark"?item.darkColor??item.color:item.color;
       c.font=nodeFont(item.size,item.weight); c.fillStyle=ink; c.textAlign=item.align; c.textBaseline="middle";
-      fillCanvasText(c,item.text,item.at.x,item.at.y,item.size*this.pixelsPerUnit,item.maxWidth&&item.maxWidth>0?item.maxWidth:undefined);
+      if (item.maxWidth && item.maxWidth>0) c.fillText(item.text,item.at.x,item.at.y,item.maxWidth);
+      else c.fillText(item.text,item.at.x,item.at.y);
     } else if(item.kind==="tableGrid"){
       const {at,width,height}=item.box;
       c.save();c.fillStyle=palette.table;c.fillRect(at.x,at.y,width,height);
@@ -440,7 +439,7 @@ export class CanvasView {
         const {fontSize,textAlign}=item, x=textAlign==="right"?w:textAlign==="center"?w/2:0;
         const font=standaloneFont(fontSize,item);
         c.font=font;c.fillStyle=standaloneInk(item,this.theme);c.textAlign=textAlign;c.textBaseline="alphabetic";
-        const lineHeight=fontSize*1.4,fontPixels=fontSize*this.pixelsPerUnit;
+        const lineHeight=fontSize*1.4;
         let baseline=this.textBaselines.get(font);
         if(baseline===undefined){
           const metrics=c.measureText("国Mg"),ascent=metrics?.fontBoundingBoxAscent??fontSize*.8;
@@ -456,8 +455,8 @@ export class CanvasView {
           // Soft-wrapped textarea lines can have hanging spaces outside the
           // frame. Passing that advance as a constrained run compresses its ink.
           const line=row.endsWith(" ")&&(c.measureText(row)?.width??0)>w?row.replace(/ +$/u,""):row;
-          const maxWidth=w<fontSize&&plainTextWidth(line,fontSize,item)>w?undefined:w;
-          fillCanvasText(c,line,x,y,fontPixels,maxWidth);
+          if(w<fontSize&&plainTextWidth(line,fontSize,item)>w)c.fillText(line,x,y);
+          else c.fillText(line,x,y,w);
           if(item.strike||item.underline){
             const length=Math.min(w,c.measureText(line).width);
             const left=textAlign==="left"?0:textAlign==="center"?(w-length)/2:w-length;

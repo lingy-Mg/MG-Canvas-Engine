@@ -44,8 +44,6 @@ CLI 与 stdio MCP 可读取磁盘工程，或通过回环桥接操作授权浏�
 
 `SceneProjection` 用提交后的变更集更新场景，也能在既有图元上叠加拖动预览及相连的线。相机平移和缩放沿用场景几何。视口查询保留绘制顺序，大板在满足条件时可使用离屏位图或只重绘拖动影响的区域。[场景投影](../scene/projector.ts) · [空间索引](../scene/spatial-grid.ts) · [相机位图](../renderers/canvas2d/camera-raster.ts) · [Canvas 2D](../renderers/canvas2d/canvas.ts)
 
-文字绘制以字号、相机缩放和设备像素比计算实际像素字号。低于 16 个设备像素时，不透明文字用同一字形轻量叠绘，增强笔画边缘的覆盖率。增强程度随像素字号增大而减弱，沿用原有字形定位、换行和裁剪。[小字号绘制](../renderers/canvas2d/text-raster.ts)
-
 ## 工作区配色
 
 | 用途 | 浅色 | 深色 |
