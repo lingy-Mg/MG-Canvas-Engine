@@ -299,6 +299,43 @@ def check(page, preview, shots):
     added_map = whole_doc["objects"][whole_doc["order"][-1]]
     assert added_map["topics"][added_map["rootId"]]["text"] == "独立脑图"
     page.locator("#undo").click()
+
+    load(data)
+    original = current()
+    topic("会议室预约", button="right")
+    page.get_by_role("menuitem", name="复制为 Markdown", exact=True).click()
+    expect(page.locator("#status")).to_contain_text("已复制为 Markdown")
+    markdown = page.evaluate("navigator.clipboard.readText()")
+    assert markdown.startswith("# 会议室预约\n\n") and "分时预约" in markdown
+    assert current() == original
+    topic("预约管理")
+    action(structure, "复制为 Markdown")
+    assert page.evaluate("navigator.clipboard.readText()").startswith("# 预约管理\n")
+    close_options()
+    topic("会议室预约")
+    action("脑图操作", "转换为 Markdown 文档")
+    expect(page.locator("#status")).to_contain_text("已转换为 Markdown 文档")
+    card = current()
+    assert card["kind"] == "shape" and card["label"] == markdown
+    assert card["at"] == original["origin"]
+    action("文档操作", "复制为 Markdown")
+    assert page.evaluate("navigator.clipboard.readText()") == card["label"]
+    action("文档操作", "转换为脑图")
+    expect(page.locator("#status")).to_contain_text("已转换为脑图")
+
+    def outline(tree, key):
+        topic = tree["topics"][key]
+        return topic["text"], [outline(tree, child) for child in topic["childIds"]]
+
+    restored = current()
+    assert outline(restored, restored["rootId"]) == outline(original, original["rootId"])
+    page.locator("#undo").click()
+    assert current() == card
+    page.locator("#canvas").press("Shift+F10")
+    page.get_by_role("menuitem", name="转换为脑图", exact=True).click()
+    expect(page.locator("#status")).to_contain_text("已转换为脑图")
+    assert outline(current(), current()["rootId"]) == outline(original, original["rootId"])
+
     page.set_viewport_size({"width":390,"height":780})
     load(saved)
     if not page.locator("#layers-panel").is_visible():
@@ -313,7 +350,7 @@ def check(page, preview, shots):
         assert box["x"]>=0 and box["x"]+box["width"]<=391 and box["y"]>=0 and box["y"]+box["height"]<=781,box
     screenshot("narrow-dark-theme")
     assert not errors, errors
-    print("Verified the floating root, branch and underline topic tools, live map and topic styles, inheritance, ordering, folding, removal, undo/redo and project reopen.")
+    print("Verified mind-map toolbar actions, styling, ordering, folding, Markdown copy and conversion, undo/redo, and project reopen.")
 
 
 if __name__ == "__main__":

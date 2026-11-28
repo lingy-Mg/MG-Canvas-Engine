@@ -62,6 +62,19 @@ test("painted graphemes map back into original nested Markdown and list syntax",
   for(const glyph of layout.glyphs.filter(g=>!g.marker))assert.equal(doc.label.slice(glyph.at,glyph.at+glyph.text.length),glyph.text);
 });
 
+test("escaped topic punctuation displays literally and keeps source offsets through formatting",()=>{
+  const source="# \\[规划\\] \\*保留\\* \\<标签\\> \\\\n";
+  const item=newCard("markdown",{x:0,y:0},source);
+  const literal="[规划] *保留* <标签> \\n";
+  assert.equal(cardBlocks(item.label)[0].runs.map(run=>run.text).join(""),literal);
+  const glyphs=cardLayout(item).glyphs;
+  assert(glyphs.every(glyph=>source.slice(glyph.at,glyph.at+glyph.text.length)===glyph.text));
+  const bold=formatMarkdown(source,{start:3,end:source.length},{mark:"bold"})!;
+  const runs=cardBlocks(bold.source)[0].runs;
+  assert.equal(runs.map(run=>run.text).join(""),literal);
+  assert(runs.every(run=>run.bold));
+});
+
 test("Markdown paragraph actions preserve the source selection, indentation and fenced code",()=>{
   const source="## 会议\n  - 任务\n保留正文\n\x60\x60\x60js\n原文\n\x60\x60\x60";
   const r={start:source.indexOf("会议"),end:source.indexOf("任务")+2};

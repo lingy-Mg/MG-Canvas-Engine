@@ -96,6 +96,8 @@ import { addWaypoint, createFlowNode, deleteBoardSelection, deleteFlowSelection,
 import { MindMapInput } from "../features/mindmap-input.ts";
 import { deleteTopic,finishTopicDraft,foldTopic,getMap,importTopicOutline,importTopicRows,newMindDraft,parentIndex,reorderTopic,topicDraft,withTopicInput } from "../features/mindmap.ts";
 import type { TopicDraft,TopicRelation,TopicRef } from "../features/mindmap.ts";
+import {convertMarkdownToMindMap,convertMindMapToMarkdown} from "../features/mindmap-conversion.ts";
+import {mindMapMarkdown} from "../features/mindmap-markdown.ts";
 import { topicBox,topicTier } from "../features/mindmap-layout.ts";
 import { demo,demoTitle } from "./demo.ts";
 import { attachBridge, watchInspector } from "./cli-bridge.ts";
@@ -529,6 +531,12 @@ function updateSelectionControls(change?:ChangeSet) {
     if(isCard(item)||item.kind==="table"){
       inspectorDraft=contentProperties(editor,item,enabled);
       add("geometry","变换",inspectorDraft.form);
+      if(isCard(item)&&item.content.kind==="markdown"){
+        const actions=node("div",undefined,"object-utilities");
+        actionButton(actions,inside,"复制为 Markdown",()=>void copyAsMarkdown(item.id));
+        actionButton(actions,inside,"转换为脑图",()=>convertMarkdownObject(item.id,"mindmap"));
+        add("markdown","文档操作",actions);inside.append(actions);
+      }
     }else if(item.kind==="shape"){
       inspectorDraft=shapeProperties(editor,item,enabled);
       direct.push(downstream.button);
@@ -563,6 +571,7 @@ function updateSelectionControls(change?:ChangeSet) {
       const properties=mindProperties(editor,item,selected,row,activeTheme,
         ()=>focusedMapTopic(item)?.topicId===selected?.topicId&&!lockControlsBusy()&&!mindDraft,
         {focus:enterMind,rename:ref=>{enterMind(ref);requestTopic();},remove:deleteFocusedTopic,pasteOutline:openMindOutline,
+          copyMarkdown:ref=>void copyAsMarkdown(ref.mapId,ref.topicId),toMarkdown:id=>convertMarkdownObject(id,"markdown"),
           selectMap:nativeWorkspace?ref=>{exitMind();editor.select(ref.mapId);canvas.focus({preventScroll:true});}:undefined});
       inspectorDraft=properties;sections.push(...properties.sections);
     }
@@ -1745,6 +1754,9 @@ function openTopicMenu(ref:TopicRef,client:Point):boolean{
     key:action,label,shortcut:key+shortcut,disabled:action==="cut"&&ref.topicId===map.rootId,
     run:()=>{dismissArrange(true);void topicClipboardAction(action,ref);}
   }));
+  items.push({key:"copy-markdown",label:"复制为 Markdown",run:()=>{dismissArrange(true);void copyAsMarkdown(ref.mapId,ref.topicId);}});
+  if(ref.topicId===map.rootId)items.push({key:"to-markdown",label:"转换为 Markdown 文档",
+    run:()=>{dismissArrange(true);convertMarkdownObject(ref.mapId,"markdown");}});
   showArrange(canvas,items,"脑图节点剪贴板",client);
   return true;
 }
@@ -1778,6 +1790,15 @@ function objectMenu(id:Id,pinIndex?:number):MenuEntry[]{
   if(pin){updateChrome();invalidate();}
   const available=hidden?[]:availableGroupActions(),end=(action:()=>void)=>()=>{action();dismissArrange(true);};
   const items:MenuEntry[]=[{key:"pin",label:"删除此拐点",hidden:!pin,disabled:!pin,run:end(()=>{if(!lockControlsBusy())flow.removeSelectedWaypoint();})}];
+  const item=objectById(editor.doc,id);
+  if(!hidden&&(item?.kind==="mindmap"||isCard(item)&&item.content.kind==="markdown")){
+    const map=item.kind==="mindmap";
+    items.push(
+      {key:"copy-markdown",label:"复制为 Markdown",run:()=>{dismissArrange(true);void copyAsMarkdown(id);}},
+      {key:"convert-markdown",label:map?"转换为 Markdown 文档":"转换为脑图",disabled:editor.isLocked(id)||editor.selectedIds.length!==1,
+        run:()=>{dismissArrange(true);convertMarkdownObject(id,map?"markdown":"mindmap");}}
+    );
+  }
   for(const action of Object.keys(groupLabels) as GroupAction[]){
     const enabled=available.includes(action);
     items.push({key:"group-"+action,group:action,label:groupLabels[action],shortcut:groupKeys[action],hidden:!enabled,disabled:!enabled,
@@ -2993,6 +3014,34 @@ function trustedCanvasClipboard(event:ClipboardEvent,copyOnly=false):boolean{
 function clipboardStatus(message:string){savedHint=message;updateStatus();}
 function clipboardFailure(message:string,error:unknown){
   clipboardStatus(error instanceof Error?message+"："+error.message:message);
+}
+async function copyAsMarkdown(id:Id,topicId?:Id){
+  if(lockControlsBusy()||textOverlay.active||editor.isHidden(id))return;
+  const item=objectById(editor.doc,id);
+  if(!item)return;
+  const generation=editor.generation;
+  const current=()=>!lifetime.signal.aborted&&generation===editor.generation;
+  try{
+    const source=item.kind==="mindmap"?mindMapMarkdown(item,topicId):isCard(item)&&item.content.kind==="markdown"?item.label:undefined;
+    if(source===undefined)return;
+    if(!source){clipboardStatus("Markdown 文档为空。");return;}
+    const clipboard=navigator.clipboard;
+    if(typeof clipboard?.writeText!=="function")throw new Error("当前环境没有可写的剪贴板。");
+    await clipboard.writeText(source);
+    if(current())clipboardStatus("已复制为 Markdown");
+  }catch(error){if(current())clipboardFailure("无法复制 Markdown",error);}
+}
+function convertMarkdownObject(id:Id,target:"markdown"|"mindmap"){
+  if(lockControlsBusy()||textOverlay.active||paths.mode||flow.working||editor.selectedIds.length!==1||editor.selection!==id)return;
+  try{
+    if(target==="mindmap"){
+      const ref=convertMarkdownToMindMap(editor,id);
+      if(!ref)throw new Error("当前文档无法转换。");
+      enterMind(ref);
+    }else if(!convertMindMapToMarkdown(editor,id))throw new Error("当前脑图无法转换。");
+    formatBar.close();canvas.focus({preventScroll:true});
+    clipboardStatus(target==="mindmap"?"已转换为脑图":"已转换为 Markdown 文档");
+  }catch(error){clipboardFailure("转换失败",error);}
 }
 function clipboardTopicSelection():TopicRef|undefined{
   const map=editor.selectedIds.length===1&&editor.selection&&getMap(editor,editor.selection);

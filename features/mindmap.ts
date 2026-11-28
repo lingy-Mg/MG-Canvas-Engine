@@ -203,7 +203,13 @@ export function importTopicRows(editor:EditorSession,rows:readonly TopicOutlineR
   if(!rows.length||editor.busy||target&&(editor.isLocked(target.mapId)||editor.isHidden(target.mapId)))return;
   const map=target?getMap(editor,target.mapId):newMindDraft(editor,origin).map;
   if(!map)return;
-  const parentId=target?.topicId??map.rootId;
+  const next=withTopicRows(map,rows,target?.topicId,rootTitle);
+  if(next&&editor.commitEdit({label,patches:[{op:"putObject",value:next}]},editor.generation,[map.id]))return {mapId:map.id,topicId:target?.topicId??map.rootId};
+}
+
+export function withTopicRows(map:MindMap,rows:readonly TopicOutlineRow[],target?:Id,rootTitle?:string):MindMap|undefined{
+  if(!rows.length)return;
+  const parentId=target??map.rootId;
   if(!Object.hasOwn(map.topics,parentId))return;
   let roots=0;
   for(const [i,row] of rows.entries()){
@@ -228,8 +234,7 @@ export function importTopicRows(editor:EditorSession,rows:readonly TopicOutlineR
   }
   const topics={...map.topics,...Object.fromEntries(additions),[parentId]:{...parent,childIds,collapsed:false,
     text:useFirstAsRoot?rows[0].text:!target&&rootTitle?rootTitle:parent.text}};
-  const next=keepBranchColors(map,{...map,topics:parentId===map.rootId?stabilizeRootSides(map,topics):topics});
-  if(editor.commitEdit({label,patches:[{op:"putObject",value:next}]},editor.generation,[map.id]))return {mapId:map.id,topicId:parentId};
+  return keepBranchColors(map,{...map,topics:parentId===map.rootId?stabilizeRootSides(map,topics):topics});
 }
 export function finishTopicDraft(editor:EditorSession,draft:TopicDraft,input:string):boolean{
   if(editor.generation!==draft.generation||objectById(editor.doc,draft.map.id)!==draft.before)return false;

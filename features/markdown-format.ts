@@ -92,7 +92,13 @@ function emphasisEdit(source:string,rows:readonly CardBlock[],r:MarkdownRange,ma
         const a=cuts[i-1],b=cuts[i];if(a===b)continue;
         const selected=a>=r.start&&b<=r.end;
         let marks=original;
-        if(a>=visible.start&&b<=visible.end&&!run.code)marks=active?original.filter(m=>m.kind!==mark):run[mark]?original:[...original,added];
+        if(a>=visible.start&&b<=visible.end&&!run.code){
+          if(active)marks=original.filter(m=>m.kind!==mark);
+          else if(!run[mark]){
+            const escape=original.at(-1);
+            marks=escape?.kind==="escape"?[...original.slice(0,-1),added,escape]:[...original,added];
+          }
+        }
         transition(marks);
         if(selected&&start===undefined)start=out.length;
         out+=source.slice(a,b);if(selected)end=out.length;

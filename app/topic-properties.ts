@@ -60,7 +60,10 @@ function mapStyleControls(editor:EditorSession,map:MindMap,live:LiveProperties,s
   origin.append(legend,position);layout.append(origin);
 }
 
-type TopicActions=Readonly<{focus:(ref:TopicRef)=>void;rename:(ref:TopicRef)=>void;remove:(ref:TopicRef)=>void;pasteOutline:(ref:TopicRef)=>void;selectMap?:(ref:TopicRef)=>void}>;
+type TopicActions=Readonly<{
+  focus:(ref:TopicRef)=>void;rename:(ref:TopicRef)=>void;remove:(ref:TopicRef)=>void;pasteOutline:(ref:TopicRef)=>void;selectMap?:(ref:TopicRef)=>void;
+  copyMarkdown:(ref:TopicRef)=>void;toMarkdown:(id:Id)=>void;
+}>;
 
 export function mindProperties(editor:EditorSession,map:MindMap,ref:TopicRef|undefined,row:LocalTopic|undefined,workspace:WorkspaceTheme,enabled:()=>boolean,actions:TopicActions){
   const form=document.createElement("form");form.className="transform mind-style";
@@ -90,6 +93,8 @@ export function mindProperties(editor:EditorSession,map:MindMap,ref:TopicRef|und
   if(!ref)command("编辑脑图",()=>actions.focus(target));
   else command("编辑节点文字",()=>actions.rename(target));
   command("粘贴导入",()=>actions.pasteOutline(target));
+  command("复制为 Markdown",()=>actions.copyMarkdown(target));
+  if(root)command("转换为 Markdown 文档",()=>actions.toMarkdown(map.id));
   if(ref&&actions.selectMap)command("选择整张脑图",()=>actions.selectMap?.(ref));
   const name=root?"脑图":"分支";
   const fold=command((topic.collapsed?"展开":"折叠")+name,()=>foldTopic(editor,target),!topic.childIds.length);

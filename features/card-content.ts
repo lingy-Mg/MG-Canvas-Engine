@@ -9,12 +9,12 @@ import type {WorkspaceTheme} from "../platform/theme.ts";
 import {standaloneFont,topicMeasureContext} from "../platform/text-metrics.ts";
 import {estimatedTextWidth,normalizeBreaks,textRows} from "./text-layout.ts";
 
-export type InlineMark=Readonly<{kind:"bold"|"italic"|"strike"|"code"|"link";open:string;close:string;url?:string}>;
+export type InlineMark=Readonly<{kind:"bold"|"italic"|"strike"|"code"|"link"|"escape";open:string;close:string;url?:string}>;
 export type Inline=Readonly<{text:string;at?:number;marks?:readonly InlineMark[];bold?:boolean;italic?:boolean;strike?:boolean;code?:boolean;link?:string}>;
 export type CardBlock=Readonly<{kind:"heading"|"paragraph"|"list"|"quote"|"code"|"space";start:number;end:number;bodyStart:number;bodyEnd:number;runs:readonly Inline[];level?:number;marker?:string}>;
 type Delimiter={char:string;start:number;end:number;length:number;both:boolean};
 type InlineSpan={start:number;end:number;mark:InlineMark};
-const inlineToken=/\x60([^\x60\n]+)\x60|\[([^[\]\n]+)\]\(((?:[^()\s]|\([^()\s]*\))+)\)|\*+|_+|~{2,}/g;
+const inlineToken=/\\[!-/:-@[-\x60{-~]|\x60([^\x60\n]+)\x60|\[([^[\]\n]+)\]\(((?:[^()\s]|\([^()\s]*\))+)\)|\*+|_+|~{2,}/g;
 const punctuation=/[\p{P}\p{S}]/u;
 
 function inlineRuns(text:string,at:number,inherited:readonly InlineMark[]=[]):Inline[]{
@@ -24,9 +24,9 @@ function inlineRuns(text:string,at:number,inherited:readonly InlineMark[]=[]):In
   const bottoms=new Map<string,number>();
   for(const token of text.matchAll(inlineToken)){
     const raw=token[0],index=token.index;
-    if(token[1]||token[2]){
-      const mark:InlineMark=token[1]?{kind:"code",open:raw[0],close:raw[0]}:
-        {kind:"link",open:"[",close:"]("+token[3]+")",url:token[3]};
+    if(raw[0]==="\\"||token[1]||token[2]){
+      const mark:InlineMark=raw[0]==="\\"?{kind:"escape",open:"\\",close:""}:
+        token[1]?{kind:"code",open:raw[0],close:raw[0]}:{kind:"link",open:"[",close:"]("+token[3]+")",url:token[3]};
       spans.push({start:index,end:index+raw.length,mark});continue;
     }
     const char=raw[0],before=text[index-1]??" ",after=text[index+raw.length]??" ";

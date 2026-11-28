@@ -4,7 +4,7 @@ import type {InlineMark} from "../features/card-content.ts";
 type Delimiters={open:string;close:string};
 export type SourceRange={start:number;end:number};
 type Stop={node:Node;at:number;length:number};
-const inlineTag={bold:"strong",italic:"em",strike:"s",code:"code",link:"a"} as const;
+const inlineTag={bold:"strong",italic:"em",strike:"s",code:"code",link:"a",escape:"span"} as const;
 
 /** Source delimiters belong to the displayed DOM nodes. Browser selections, native edits and IME
  * operate on their visible text; the writer restores the original delimiters around those edits. */
