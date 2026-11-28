@@ -86,6 +86,18 @@ test("session snapshots and disk saves carry the open project's name after an ed
   const project=decodeProject(saved[0]);assert.equal(project.title,"MG Canvas 编辑流程");assert.equal(project.fileName,names.fileName);
 });
 
+test("live editable export can convert projects while saves retain the open file encoding",async()=>{
+  const p=fixture("Meeting-Room-Mobile-QA"),b=board(p),saved:string[]=[];
+  const live=createLiveCommands({editor:b.editor,vault:b.vault,encoding:"editable",epoch:"editable",busy:()=>false,names:p,
+    save:async bytes=>{saved.push(bytes);return {diskRevision:"saved"};}});
+  const legacy=await live.request("snapshot",{format:"legacy"}),context=await live.request("snapshot");
+  assert.equal(JSON.parse(legacy.project as string).version,1);
+  assert.equal(JSON.parse(context.project as string).version,3);
+  assert.deepEqual(decodeProject(context.project as string),{...decodeProject(legacy.project as string),encoding:"editable"});
+  await live.request("save",{baseRevision:context.revision});
+  assert.equal(saved[0],context.project);
+});
+
 test("page catalog, bounded read, visible scope and query text measurements share the native projection",async()=>{
   const b=board(),catalog=b.tools.listTools();
   assert.deepEqual(catalog.map(tool=>tool.name),["canvas_read","canvas_edit","canvas_draw_flow","canvas_history","canvas_view"]);

@@ -69,7 +69,46 @@ def verify(context, url):
     saved = json.loads(downloaded.value.path().read_bytes())
     assert saved["version"] == 1 and "pages" not in saved and "activePageId" not in saved
     assert saved["document"] == expected["document"] and saved["assets"] == expected["assets"]
+    with page.expect_download() as downloaded:
+        open_header_disclosure(page, "file-history")
+        page.locator("#project-export-editable").click()
+    editable = json.loads(downloaded.value.path().read_bytes())
+    assert editable["version"] == 3 and [item["id"] for item in editable["objects"]] == expected["document"]["order"]
+    assert editable["assets"][0]["base64"] == expected["assets"]["asset-1"]
+    next(item for item in editable["objects"] if item["id"] == "flow-submit")["label"] = "直接编辑工程"
+    page.once("dialog", lambda dialog: dialog.accept())
+    page.locator("#project-picker").set_input_files({
+        "name": "editable.mgcanvas", "mimeType": "application/json", "buffer": json.dumps(editable).encode(),
+    })
+    expect(page.locator("#status")).to_contain_text("项目已打开")
+    expect(layer).to_contain_text("直接编辑工程")
+    with page.expect_download() as downloaded:
+        open_header_disclosure(page, "file-history")
+        page.locator("#project-export").click()
+    assert json.loads(downloaded.value.path().read_bytes()) == editable
     assert not errors, errors
+    page.close()
+
+
+def verify_editable_desktop_save(context, url, invoke_on):
+    page = context.new_page()
+    page.goto(url)
+    fixture = ROOT / "docs/fixtures/Editable-Project.mgcanvas"
+    opened = invoke_on(page, "open", fileName=fixture.name, encoded=fixture.read_text(encoding="utf-8"), fileId="editable-file")
+    assert opened["ok"], opened
+    result = invoke_on(page, "call", name="canvas_edit", arguments={
+        "baseRevision": opened["revision"], "operationId": "edit-readable-file",
+        "operations": [{"op": "update", "id": "request", "fields": {"label": "保存新版工程"}}],
+    })
+    assert result["ok"], result
+    native_menu(page, "save")
+    page.wait_for_function("desktopTestFiles.saves.length === 1")
+    save = page.evaluate("desktopTestFiles.saves[0]")
+    assert save["fileId"] == "editable-file" and save["mode"] == "current"
+    data = json.loads(save["encoded"])
+    assert data["version"] == 3 and data["objects"][0]["label"] == "保存新版工程"
+    page.evaluate("fileName => desktopTestFiles.finish({fileId: 'editable-file', fileName})", fixture.name)
+    expect(page.locator("#status")).to_have_text("已保存到工程文件")
     page.close()
 
 
@@ -352,6 +391,7 @@ def verify_desktop_bridge(context, url):
     assert project["document"] == expected["document"] and project["assets"] == expected["assets"]
     assert {item["kind"] for item in read()["objects"]} == {"shape", "connector", "mindmap", "image"}
     verify_new_desktop_project(page, invoke_on)
+    verify_editable_desktop_save(context, url, invoke_on)
     assert snapshot() == (revision, project)
     assert invoke("open", fileName="invalid.mgcanvas", encoded="{}")["code"] == "INVALID"
     # Preserve PNG container framing but corrupt its compressed image payload.

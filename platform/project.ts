@@ -4,9 +4,11 @@ import {MAX_CARD_TEXT,validCardStyle} from "../core/card.ts";
 import type {ShapeObject} from "../core/document.ts";
 import { assertAsset, AssetVault, MAX_IMAGE_BYTES, MAX_TOTAL_ASSET_BYTES } from "../features/image-assets.ts";
 import type { AssetPayload } from "../features/image-assets.ts";
+import { EDITABLE_PROJECT_VERSION, formatEditableBoard, packEditableBoard, readEditableBoard } from "./editable-project.ts";
 
 export type ProjectNames=Readonly<{title?:string;fileName?:string}>;
-export type ProjectPackage=Readonly<{ document:BoardDocument; assets:readonly AssetPayload[] }>&ProjectNames;
+export type ProjectEncoding="legacy"|"editable";
+export type ProjectPackage=Readonly<{ document:BoardDocument; assets:readonly AssetPayload[]; encoding?:"editable" }>&ProjectNames;
 export const PROJECT_NAME="mg-canvas.project";
 export const MAX_PROJECT_CHARS=72*1024*1024;
 
@@ -143,10 +145,22 @@ function decodeBytes(src:unknown):Uint8Array {
   for(let i=0;i<binary.length;i++)result[i]=binary.charCodeAt(i);
   return result;
 }
-export function encodeProject(doc:BoardDocument,vault:AssetVault,names?:ProjectNames):string {
+function fitsProjectBytes(text:string):boolean{
+  return text.length<=MAX_PROJECT_CHARS/3||text.length<=MAX_PROJECT_CHARS&&new TextEncoder().encode(text).length<=MAX_PROJECT_CHARS;
+}
+export function encodeProject(doc:BoardDocument,vault:AssetVault,names?:ProjectNames&{encoding?:ProjectEncoding},
+    encoding:ProjectEncoding=names?.encoding??"legacy"):string {
   assertDocument(doc);
   const captured=vault.capture(doc), assets=Object.create(null) as Record<Id,string>;
   for(const [id,bytes] of captured)assets[id]=encodeBytes(bytes);
+  if(encoding==="editable"){
+    const data={format:PROJECT_NAME,version:EDITABLE_PROJECT_VERSION,...readProjectNames(names),...packEditableBoard(doc,assets)};
+    const formatted=formatEditableBoard(data);
+    if(fitsProjectBytes(formatted))return formatted;
+    const compact=JSON.stringify(data);
+    if(fitsProjectBytes(compact))return compact;
+    throw new Error("项目过大。");
+  }
   // Legacy readers validate object keys, and ignore optional package metadata.
   const uneditedConnectors:Id[]=[],shadowlessImages:Id[]=[],portCurves:Id[]=[],autoFrom:Id[]=[],autoTo:Id[]=[];
   const flowLabelSizes:Record<Id,number>=Object.create(null);
@@ -180,6 +194,10 @@ export function encodeProject(doc:BoardDocument,vault:AssetVault,names?:ProjectN
 export function decodeProject(json:string):ProjectPackage {
   if(json.length>MAX_PROJECT_CHARS)throw new Error("项目过大。");
   const data=JSON.parse(json) as unknown;
+  if(isRecord(data)&&data.format===PROJECT_NAME&&data.version===EDITABLE_PROJECT_VERSION){
+    const {document,payload}=readEditableBoard(data);
+    return {document,assets:readAssets(document,payload),...readProjectNames(data),encoding:"editable"};
+  }
   if(data&&typeof data==="object"&&"schemaVersion" in data){
     // M1/M2A demo snapshots had no image data. Do not accept broken external references.
     const doc=readProjectDocument(data);
@@ -192,7 +210,10 @@ export function decodeProject(json:string):ProjectPackage {
   const unpacked=readProjectDocument(data.document,"uneditedConnectors" in data?data.uneditedConnectors:undefined,
     "shadowlessImages" in data?data.shadowlessImages:undefined,"portCurves" in data?data.portCurves:undefined,
     "autoFrom" in data?data.autoFrom:undefined,"autoTo" in data?data.autoTo:undefined,"flowLabelSizes" in data?data.flowLabelSizes:undefined);
-  const doc=unpackTopicCompletions(unpacked,"topicCompletions" in data?data.topicCompletions:undefined),payload=data.assets as Record<Id,unknown>;
+  const doc=unpackTopicCompletions(unpacked,"topicCompletions" in data?data.topicCompletions:undefined);
+  return {document:doc,assets:readAssets(doc,data.assets as Record<Id,unknown>),...readProjectNames(data)};
+}
+function readAssets(doc:BoardDocument,payload:Record<Id,unknown>):AssetPayload[]{
   const keys=Object.keys(payload);
   if(keys.length!==Object.keys(doc.assets).length)throw new Error("项目图片清单不一致。");
   let total=0;
@@ -205,5 +226,5 @@ export function decodeProject(json:string):ProjectPackage {
     assertAsset(meta,bytes);
     assets.push({ meta,bytes });
   }
-  return {document:doc,assets,...readProjectNames(data)};
+  return assets;
 }

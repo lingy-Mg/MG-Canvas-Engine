@@ -1,0 +1,50 @@
+# `.mgcanvas` 易读工程格式
+
+`mg-canvas.project` 版本 3 是可用文本编辑器或脚本直接编写的 UTF-8 JSON 工程。桌面工作台的「文件 → 导出易读工程…」可将当前画板导出为这种格式。工作台和 CLI 可直接打开版本 3，也可继续打开旧的版本 1 工程。保存已打开的磁盘工程时沿用它的格式。文件示例可直接导入并编辑。[会议室预约示例](fixtures/Editable-Project.mgcanvas)
+
+下列文件可以直接保存成 `.mgcanvas`。添加节点时在 `objects` 中添加一条记录即可。`from` 和 `to` 引用节点 ID。
+
+```json
+{
+  "format": "mg-canvas.project",
+  "version": 3,
+  "id": "booking-flow",
+  "objects": [
+    {"id": "request", "kind": "shape", "at": {"x": 0, "y": 0}, "label": "提交预约"},
+    {"id": "review", "kind": "shape", "at": {"x": 220, "y": 0}, "label": "审批"},
+    {"id": "link", "kind": "connector", "from": "request", "to": "review"}
+  ]
+}
+```
+
+## 工程字段
+
+- `id` 是工程 ID，`objects` 按从底到顶排列。对象 ID 在工程中唯一。ID 最多 128 个字符，以英文字母或数字开头，其余可以含字母、数字、`_`、`.`、`:` 和 `-`。
+- `title`、`fileName` 和 `theme` 可省略。默认主题为 `paper`。`groups` 可按组 ID 列出流程节点 ID，例如 `{"intake":["request","review"]}`。组至少含两个节点，每个节点最多属于一个组。
+- `assets` 可省略。每条图片资源同时含 `id`、`mime`、`pixelWidth`、`pixelHeight` 和 `base64`。`base64` 保存原始 PNG、JPEG 或 WebP 字节。图片对象通过 `assetId` 引用资源。
+- `baseVersion:2` 只用于保留旧手写工程在删除全部笔迹后的文档版本。新工程由对象内容推导内部版本。
+
+## 对象写法
+
+每条记录都要包含 `id` 和 `kind`。`at` 是对象左上角的整数世界坐标，`origin` 是脑图原点。对象支持旋转时，`rotation` 用弧度表示，省略时为 `0`。
+
+| `kind` | 常用字段 |
+| --- | --- |
+| `shape` | 写 `at` 和 `label`。默认矩形，也可写 `shape:"diamond"` 或 `"triangle"`。按形状补充默认宽高、圆角与颜色，可直接覆写 `width`、`height`、`cornerRadius`、`fill`、`stroke` 等字段。Markdown 和便签将正文写入 `label`，并写 `content:{"kind":"markdown"}` 或 `content:{"kind":"sticky"}`。默认字号分别为 16 和 19。 |
+| `connector` | 写 `from`、`to`。纯 ID 分别使用东侧出口和西侧入口。自选端口写 `{"kind":"anchor","objectId":"request","portId":"south"}`，自由端写 `{"kind":"free","point":{"x":0,"y":0}}`。默认直角路由 `orthogonal`、末端箭头 `end` 和空拐点列表。说明文字写入 `label`，手动拐点写入 `waypoints`。 |
+| `mindmap` | 写 `origin` 和 `topics` 数组。根主题写 `id` 和 `text`，子主题增加 `parentId`。同一父主题下的顺序由数组顺序决定。主题可直接带 `collapsed`、`side` 和 `appearance`，脑图的 `layout` 默认 `balanced`。 |
+| `text` | 写 `at` 和 `text`。默认宽高 `240 × 24`、字号 16、左对齐。可直接写其他尺寸和文字样式。 |
+| `table` | 写 `at` 和等宽的二维 `cells`。普通单元格直接写字符串，单独设置样式时用 `{"text":"待办","style":{"fontWeight":700}}`。默认宽高 `288 × 96`。 |
+| `image` | 写 `at`、`assetId`、`width` 和 `height`。图片的 `shadow:false` 等属性直接写在对象上。 |
+| `path`、`ink` | 沿用原生路径顶点、曲柄和笔压采样字段。可以先导出已有对象作为精确编写模板。 |
+
+## 用 CLI 新建、转换和验证
+
+```powershell
+node scripts/mgcanvas.mjs new --format editable --out booking.mgcanvas
+node scripts/mgcanvas.mjs export --file old.mgcanvas --format editable --out readable.mgcanvas
+node scripts/mgcanvas.mjs verify --file readable.mgcanvas
+node scripts/mgcanvas.mjs export --file readable.mgcanvas --format legacy --out compatible.mgcanvas
+```
+
+`export --session` 同样接受 `--format editable`。转换输出到新文件。`verify` 检查对象 ID、引用、主题结构、整数坐标、表格和原图数据。文件也可交给 CLI 的 `apply` 进行带修订检查的批量修改。

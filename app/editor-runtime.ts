@@ -77,7 +77,7 @@ import {checkedHead} from "../platform/workspace-store.ts";
 import type {WorkspaceRecovery} from "../platform/workspace-recovery.ts";
 import type {DraftTarget,TextDraft,WorkspaceData} from "../platform/workspace-store.ts";
 import { decodeProject, encodeProject,MAX_PROJECT_CHARS,readProjectNames } from "../platform/project.ts";
-import type { ProjectNames,ProjectPackage } from "../platform/project.ts";
+import type { ProjectEncoding,ProjectNames,ProjectPackage } from "../platform/project.ts";
 import { AssetVault,MAX_IMAGE_BYTES } from "../features/image-assets.ts";
 import {graphemePrefix,isTextKey} from "../features/text-layout.ts";
 import {TopicTree} from "./topic-tree.ts";
@@ -174,6 +174,7 @@ listen(motionPreference,"change",()=>{if(!motionPreference.matches){motion.clear
 const frameMeter=new FrameMeter(next=>ui.frameMeter.set(next));
 const editor = new EditorSession(startingBoard,{ offset:{ x:0,y:0 },zoom:1 },prepareObjectDrag);
 let projectNames:ProjectNames={};
+let projectEncoding:ProjectEncoding="legacy";
 let desktopFileId:string|undefined;
 function updateProjectHeading(){
   const stem=projectNames.fileName?.replace(/\.(mgcanvas|json)$/i,"").trim();
@@ -209,7 +210,7 @@ let vault=new AssetVault();
 const textOverlay=new TextOverlay(viewport,placeOverlay);
 let desktopDraftId=allocateId("draft"),desktopChanged=false,desktopImported=false,closingDesktop=false,desktopClosePending=false;
 let closeMode=untitledClose(undefined),desktopSaveError:string|undefined;
-const desktopAutosave=desktop?new DesktopAutosave(()=>checkpointDesktop(encodeProject(editor.doc,vault,projectNames),desktopFileId,desktopDraftId,textOverlay.recoverable),
+const desktopAutosave=desktop?new DesktopAutosave(()=>checkpointDesktop(encodeProject(editor.doc,vault,projectNames,projectEncoding),desktopFileId,desktopDraftId,textOverlay.recoverable),
   ()=>Boolean(saving||reopening||closingDesktop),updateStatus):undefined;
 function desktopEdited(){if(desktopAutosave){desktopChanged=true;desktopAutosave.changed();}}
 const stickyPalette=required("sticky-palette");
@@ -715,6 +716,7 @@ function updateStatus() {
   ui.patch("desktop-legacy-open",{disabled:switching||closingDesktop});
   ui.patch("desktop-save-as",{disabled:switching||closingDesktop||Boolean(importing)});
   ui.patch("project-export",{disabled:reopening});
+  ui.patch("project-export-editable",{disabled:reopening});
   ui.patch("mind-import-file",{disabled:Boolean(reopening||saving||importing||choosingDesktopFile||closingDesktop)});
   ui.patch("tool-image",{disabled:reopening});
   if(desktopClosePending&&!reopening&&!importing&&!choosingDesktopFile){
@@ -2711,7 +2713,7 @@ function saveToProjectFile(mode:DesktopSaveMode=desktopFileId?"current":readDesk
       await desktopAutosave?.flush();
       if(lifetime.signal.aborted||generation!==editor.generation)return false;
       const revision=editor.history.revision;
-      const result=await saveDesktopProject(encodeProject(editor.doc,vault,{title:projectNames.title}),desktopFileId,suggestedName,mode);
+      const result=await saveDesktopProject(encodeProject(editor.doc,vault,{title:projectNames.title},projectEncoding),desktopFileId,suggestedName,mode);
       if(lifetime.signal.aborted||generation!==editor.generation)return false;
       if(!result){savedHint="已取消选择保存位置";return false;}
       desktopFileId=result.fileId;
@@ -2907,6 +2909,7 @@ function adopt(project:ProjectPackage,saved:boolean,names:ProjectNames=project,d
   applyInkActions(ink.interrupt(true));setInkMode(false);
   textOverlay.close();armText(false);setFlowMode();exitMind();imageCache.reset();
   importedVersion=saved?undefined:project.document.schemaVersion;
+  projectEncoding=project.encoding??"legacy";
   desktopFileId=fileId;
   vault=staged;editor.open(project.document,saved);
   projectNames=readProjectNames(names);updateProjectHeading();
@@ -3430,10 +3433,10 @@ async function importProject(fileName:string,read:()=>string|undefined|Promise<s
   }
   finally{if(desktop)workspace.inert=false;reopening=false;desktopAutosave?.schedule();updateStatus();}
 }
-ui.on("project-export","click",()=>{
+function exportProjectFile(encoding:ProjectEncoding){
   if(reopening||textOverlay.active)return;
   try{
-    const encoded=encodeProject(editor.doc,vault,{title:projectNames.title});
+    const encoded=encodeProject(editor.doc,vault,{title:projectNames.title},encoding);
     const url=URL.createObjectURL(new Blob([encoded],{type:"application/json"}));
     const link=node("a");
     link.href=url;link.download=editor.doc.id+".mgcanvas";
@@ -3442,7 +3445,9 @@ ui.on("project-export","click",()=>{
     savedHint="已生成项目下载";
   }catch(error){savedHint=error instanceof Error?error.message:"无法导出项目。";}
   updateStatus();
-});
+}
+ui.on("project-export","click",()=>exportProjectFile(projectEncoding));
+ui.on("project-export-editable","click",()=>exportProjectFile("editable"));
 
 const mindExportFormats=["pdf","svg","pptx"] as const;
 for(const format of mindExportFormats)ui.on("mind-export-"+format,"click",()=>void exportMindMapFile(format));
@@ -3463,7 +3468,7 @@ async function exportMindMapFile(format:MindMapExportFormat){
 }
 
 if(nativeWorkspace){
-  const fileActions=new Set(["open-project","save","desktop-save-as","project-open","project-export","reopen-local","desktop-legacy-open",
+  const fileActions=new Set(["open-project","save","desktop-save-as","project-open","project-export","project-export-editable","reopen-local","desktop-legacy-open",
     "mind-import-file",...mindExportFormats.map(format=>"mind-export-"+format)]);
   const actions=new Set([...fileActions,"project-new","desktop-settings-open","desktop-drafts-open","view-options","fit","zoom-in","zoom-out","zoom-reset","fullscreen","undo","redo"]);
   listen(window,"mgcanvas-menu",event=>{
@@ -3505,7 +3510,7 @@ let localCommands:ReturnType<typeof createLiveCommands>|undefined,commandGenerat
 function currentLocalCommands(){
   if(!localCommands||commandGeneration!==editor.generation){
     commandGeneration=editor.generation;
-    localCommands=createLiveCommands({editor,vault,names:projectNames,epoch:allocateId("page"),busy:canvasBlockers,focusedTopic:()=>mind.selected});
+    localCommands=createLiveCommands({editor,vault,names:projectNames,encoding:projectEncoding,epoch:allocateId("page"),busy:canvasBlockers,focusedTopic:()=>mind.selected});
   }
   return localCommands;
 }

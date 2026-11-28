@@ -1,0 +1,22 @@
+{
+  "format": "mg-canvas.project",
+  "version": 3,
+  "id": "meeting-room-example",
+  "title": "会议室预约",
+  "objects": [
+    {"id": "request", "kind": "shape", "at": {"x": 0, "y": 0}, "label": "提交预约"},
+    {"id": "review", "kind": "shape", "shape": "diamond", "at": {"x": 220, "y": 0}, "label": "是否批准？"},
+    {"id": "approval", "kind": "connector", "from": "request", "to": "review"},
+    {
+      "id": "checklist",
+      "kind": "mindmap",
+      "origin": {"x": 660, "y": 100},
+      "topics": [
+        {"id": "root", "text": "上线准备"},
+        {"id": "terminal", "parentId": "root", "text": "配置门口屏幕"},
+        {"id": "access", "parentId": "root", "text": "配置门禁"}
+      ]
+    },
+    {"id": "actions", "kind": "table", "at": {"x": 0, "y": 165}, "cells": [["责任人", "任务"], ["运维", "配置门禁"]]}
+  ]
+}

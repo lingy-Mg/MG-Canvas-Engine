@@ -68,6 +68,29 @@ test("legacy raw snapshots, path, cubic and group projects reopen through CLI ex
     run(["export","--file",file,"--out",out]);assert.deepEqual(decodeProject(readFileSync(out,"utf8")),decodeProject(fixture(name)));
   }
 });
+test("CLI creates and converts editable project files and keeps their encoding on a revision-checked write",t=>{
+  const dir=temp(t),legacy=join(dir,"old.mgcanvas"),file=join(dir,"readable.mgcanvas"),copy=join(dir,"compatible.mgcanvas");
+  writeFileSync(legacy,initial);
+  run(["export","--file",legacy,"--format","editable","--out",file]);
+  assert.equal(readFileSync(legacy,"utf8"),initial);
+  const text=readFileSync(file,"utf8"),raw=JSON.parse(text);
+  assert.equal(raw.version,3);assert.ok(Array.isArray(raw.objects));
+  const read=run(["inspect","--file",file]);
+  assert.deepEqual(read.data,decodeProject(initial).document);
+  const batchArgs=["apply","--file",file,"--batch","-"];
+  const edit=run(batchArgs,0,batch(read.revision,[update("易读工程已更新"),topic("预约看板")]));
+  assert.equal(JSON.parse(readFileSync(file,"utf8")).version,3);
+  assert.equal(run(batchArgs,3,batch(read.revision,[update("旧修订")],"stale")).code,"STALE");
+  assert.equal(run(batchArgs,0,batch(edit.revision,[update("易读工程已更新")],"no-op")).revision,edit.revision);
+  run(["export","--file",file,"--format","legacy","--out",copy]);
+  assert.equal(JSON.parse(readFileSync(copy,"utf8")).version,1);
+  assert.deepEqual(decodeProject(readFileSync(file,"utf8")),{...decodeProject(readFileSync(copy,"utf8")),encoding:"editable"});
+
+  const blank=join(dir,"blank.mgcanvas");
+  run(["new","--format","editable","--out",blank,"--id","new-board"]);
+  assert.deepEqual(JSON.parse(readFileSync(blank,"utf8")),{format:"mg-canvas.project",version:3,id:"new-board",objects:[]});
+  assert.ok(run(["verify","--file",blank]).verified);
+});
 test("disk context pages resolve semantic edits while preserving original images and connector bindings on reopen",t=>{
   const file=join(temp(t),"context.mgcanvas"),p=decodeProject(initial),doc=p.document;
   const table={kind:"table",id:"sheet",at:{x:100,y:700},width:180,height:90,rotation:0,

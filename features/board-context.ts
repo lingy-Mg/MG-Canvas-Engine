@@ -1,7 +1,8 @@
 import {objectById} from "../core/document.ts";
 import type {BoardDocument,BoardObject,Id} from "../core/document.ts";
 import {flowGroupOf} from "../core/flow-groups.ts";
-import {reject,walkTopics} from "./board-commands.ts";
+import {walkTopics} from "../core/topic-tree.ts";
+import {reject} from "./board-commands.ts";
 import {graphemePrefix} from "./text-layout.ts";
 
 export const CONTEXT_FORMAT="mgcanvas-context/1";

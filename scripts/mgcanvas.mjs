@@ -14,11 +14,11 @@ import { pack, verifyArchive } from "./ai/archive.mjs";
 import { renderPng } from "./ai/png.mjs";
 
 const flags={
-  help:[], capabilities:[], new:["out","id"], serve:["file","session","port"],
+  help:[], capabilities:[], new:["out","id","format"], serve:["file","session","port"],
   inspect:["file","session","id","map","kind"], context:["file","session","id","kind","query","offset","limit","rev"], status:["file","session"],
   "edit-state":["session","id"], "set-layer":["session","id","rev","locked","visible"],
   apply:["file","session","batch"], save:["session","rev"], undo:["session","rev"], redo:["session","rev"],
-  receipt:["session","id"], export:["file","session","out"], preview:["file","session","out"],
+  receipt:["session","id"], export:["file","session","out","format"], preview:["file","session","out"],
   png:["file","session","out","id","scale"], pack:["file","session","out"], verify:["file"],
 };
 const exits={USAGE:2,INVALID:2,NOT_FOUND:2,TOO_LARGE:2,STALE:3,CONFLICT:3,ID_CONFLICT:3,BUSY:3,EXISTS:3,
@@ -64,6 +64,7 @@ const help={protocol:"mgcanvas-cli/1",usage:"node scripts/mgcanvas.mjs COMMAND -
     scale:`auto (default) fits in 1600x1200 at up to 1 px/world unit; explicit 0.05–8. Light grid on ${canvasThemes.light.bg}, DPR 1, 24px padding, max 4096px/side and 8388608 pixels. Empty board 256x192.`,
     output:"PNG plus width, height, scale, world bounds, offset, revision and SHA-256. Requires a new --out path."},
   outputs:"new, export, preview, png and pack require a new --out path. Batch accepts a UTF-8 JSON file or - for stdin.",
+  projectFormat:"new/export --format editable writes version 3 with ordered objects, topic parent IDs and defaults. --format legacy writes version 1. Export and apply otherwise preserve the source encoding.",
   batchExample:{operationId:"edit-001",baseRevision:"<revision from inspect>",operations:[{op:"update",id:"flow-submit",fields:{label:"已确认"}}]},
   revisions:"Session operationId is bound to full batch content. receipt returns appliedRevision and current revision. Inspect after a missing reply.",
   requirements:{runtime:"Node >=24.3",preview:"npm run build",png:"npm run build, Python 3, Python playwright and an installed local Chrome/Edge/Chromium (optional absolute MGCANVAS_BROWSER). Offline render; no installation or server.",zip:"python 3 on PATH"},exitCodes:{success:0,...exits}};
@@ -99,11 +100,13 @@ async function batchData(path) {
 }
 async function main() {
   const {command,opts}=parse(process.argv.slice(2));
+  const format=opts.format;
+  if(format!==undefined&&format!=="legacy"&&format!=="editable")reject("USAGE","Expected --format legacy or editable");
   if(command==="help"||command==="capabilities"){print(help);return;}
   if(command==="new"){
     const document={schemaVersion:1,id:opts.id??"board-"+randomUUID(),theme:"paper",order:[],objects:{},assets:{}};
     const path=required(opts,"out");
-    const output=await newOutput(path,encodeProject(document,new AssetVault()));
+    const output=await newOutput(path,encodeProject(document,new AssetVault(),undefined,format));
     print({source:"disk",...output,revision:(await openProject(path)).revision});return;
   }
   if(command==="serve"){
@@ -158,13 +161,15 @@ async function main() {
     if(batch.baseRevision!==revision)reject("STALE","Disk revision has changed");
     const editor=new EditorSession(project.document,{offset:{x:0,y:0},zoom:1}),vault=new AssetVault(project.assets);
     const {changed,results}=executeBatch(editor,vault,batch.operations,batch.label);
-    const next=await saveProject(disk.path,revision,changed?encodeProject(editor.doc,vault,project):disk.text);
+    const next=await saveProject(disk.path,revision,changed?encodeProject(editor.doc,vault,project,project.encoding):disk.text);
     print({source,revision:next,appliedRevision:next,operationId:batch.operationId,changed,results});return;
   }
   if(command==="receipt"){print(await call("receipt",{operationId:required(opts,"id")}));return;}
   if(["undo","redo","save"].includes(command)){print(await call(command,{baseRevision:required(opts,"rev")}));return;}
   const path=required(opts,"out");
-  const snap=disk?{revision,project:encodeProject(project.document,new AssetVault(project.assets),project)}:await call("snapshot");
+  const snap=disk
+    ?{revision,project:encodeProject(project.document,new AssetVault(project.assets),project,format??project.encoding)}
+    :await call("snapshot",format===undefined?{}:{format});
   let artifact;
   if(command==="png")artifact=await renderPng(path,snap.project,opts);
   else if(command==="pack")artifact=await pack(path,snap.project);

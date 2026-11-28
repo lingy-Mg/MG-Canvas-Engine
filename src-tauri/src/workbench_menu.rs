@@ -42,7 +42,14 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
             .item(&item(app, "save", "保存本机副本", Some("CmdOrCtrl+S"))?)
             .item(&item(app, "reopen-local", "重开本机副本", None)?)
     };
-    let file = file.item(&item(app, "project-export", "导出工程文件…", None)?);
+    let file = file
+        .item(&item(app, "project-export", "导出工程文件…", None)?)
+        .item(&item(
+            app,
+            "project-export-editable",
+            "导出易读工程…",
+            None,
+        )?);
     let file = if cfg!(windows) {
         let mind_export = SubmenuBuilder::new(app, "导出脑图")
             .item(&item(app, "mind-export-pdf", "PDF…", None)?)
@@ -119,6 +126,7 @@ pub fn dispatch(app: &AppHandle, event: MenuEvent) {
         "save" => "save",
         "reopen-local" => "reopen-local",
         "project-export" => "project-export",
+        "project-export-editable" => "project-export-editable",
         "mind-import-file" => "mind-import-file",
         "mind-export-pdf" => "mind-export-pdf",
         "mind-export-svg" => "mind-export-svg",
