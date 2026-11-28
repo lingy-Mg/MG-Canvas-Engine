@@ -726,7 +726,9 @@ function dragSnapHint():string{
     }
   }
   const alignment=labels.join(" · ")||"未吸附";
-  return editor.draggingCopies?"拖动副本 · "+alignment+" · Esc 取消":alignment+" · 按住 Alt / Option 暂停吸附 · Esc 取消";
+  const mode=editor.alignmentCentersOnly?"仅吸附中心线":"Shift 中心线";
+  const tips=editor.draggingCopies?"拖动副本 · "+alignment:alignment+" · Alt / Option 暂停";
+  return tips+" · "+mode+" · Esc 取消";
 }
 function updateChrome() {
   placement.arm(textArmed?(tableArmed?"table":cardArmed??"text"):flow.shapeTool);
@@ -2064,6 +2066,7 @@ listen(document,"keydown",event=>{
     const range=tables.range;
     if(range&&key==="escape"){event.preventDefault();tables.select();return;}
     if(range&&(key==="delete"||key==="backspace")){event.preventDefault();tables.clearCells();return;}
+    if(key==="shift"&&!cmd){editor.setMoveCenterSnap(true);event.preventDefault();return;}
     if(range&&(event.key.startsWith("Arrow")||key==="tab")){event.preventDefault();tables.navigate(event.key,event.shiftKey);return;}
     if(key==="f2"||key==="enter"){event.preventDefault();if(!event.repeat)tables.startEdit();return;}
     if(range&&isTextKey(event.key)&&typeIntoSelection(event.key)){event.preventDefault();return;}
@@ -2209,7 +2212,10 @@ function releaseSpace(){if(space){space=false;updateChrome();invalidate();}}
 listen(document,"keyup",event=>{
   if(event.key===" ")releaseSpace();
   if(event.key==="Alt"&&editor.draggingObjects)editor.setMoveBypass(!snapMoves);
-  if(event.key==="Shift"&&editor.transforming)editor.setRotationSnap(false);
+  if(event.key==="Shift"){
+    if(editor.draggingObjects)editor.setMoveCenterSnap(false);
+    else if(editor.transforming)editor.setRotationSnap(false);
+  }
 });
 listen(canvas,"blur",releaseSpace);
 function activateSelectionTool(){setInkMode(false);exitMind();setFlowMode();armText(false);editor.setTool("select");}

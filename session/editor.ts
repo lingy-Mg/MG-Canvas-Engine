@@ -42,7 +42,8 @@ function elementCount(ids:readonly Id[],topics:ReadonlyMap<Id,ReadonlySet<Id>>){
 type Active = Readonly<{ point: Point; type: string }>;
 type Gesture =
   | { kind: "pending"; id: number; start: Point; target?: Id; action: "drag" | "pan" | "marquee" | "tap" | "resize";
-      shift:boolean; tapSelect:boolean; moved:boolean; copy?:boolean; bypass?:boolean; dragIds?:readonly Id[]; drag?:DragSetup; resize?:ResizeOptions&{item:Resizable} }
+      shift:boolean; tapSelect:boolean; moved:boolean; copy?:boolean; bypass?:boolean; centersOnly?:boolean;
+      dragIds?:readonly Id[]; drag?:DragSetup; resize?:ResizeOptions&{item:Resizable} }
   | { kind: "pinch"; ids: [number, number]; midpoint: Point; distance: number }
   | { kind: "rotate"; id:number; item:Resizable; pivot:Point; start:Point; rawAngle:number; moved:boolean }
   | { kind:"pathTransform"; id:number; item:VectorPath; frame:PathFrame; box:Box; pivot:Point; start:Point;
@@ -150,6 +151,7 @@ export class EditorSession {
   get draggingCopies():boolean{return this.gesture?.kind==="pending"&&this.gesture.action==="drag"&&this.gesture.copy===true;}
   get alignmentGuides(){return this.gesture?.kind==="pending"?this.gesture.drag?.alignment?.guides:undefined;}
   get alignmentBypassed(){return this.gesture?.kind==="pending"&&this.gesture.bypass===true;}
+  get alignmentCentersOnly(){return this.gesture?.kind==="pending"&&this.gesture.centersOnly===true;}
   get rotating(): boolean { return this.gesture?.kind==="rotate"; }
   get pathTransforming():boolean {return this.gesture?.kind==="pathTransform";}
   get resizingText():boolean {return this.gesture?.kind==="textWidth";}
@@ -426,9 +428,15 @@ export class EditorSession {
     }
   }
   setMoveBypass(bypass:boolean):void{
+    this.refreshMoveSnap(this.alignmentCentersOnly,bypass);
+  }
+  setMoveCenterSnap(centersOnly:boolean):void{
+    this.refreshMoveSnap(centersOnly,this.alignmentBypassed);
+  }
+  private refreshMoveSnap(centersOnly:boolean,bypass:boolean):void{
     const g=this.gesture;
     if(g?.kind!=="pending"||g.action!=="drag"||!g.moved)return;
-    const held=this.pointers.get(g.id);if(held)this.move(g.id,held.point,false,bypass);
+    const held=this.pointers.get(g.id);if(held)this.move(g.id,held.point,centersOnly,bypass);
   }
   move(id: number, screen: Point, snap=false,bypass=false): void {
     const old = this.pointers.get(id);
@@ -526,8 +534,8 @@ export class EditorSession {
       const {plan,alignment,copies}=g.drag;
       if(!plan.movers.length&&!plan.connectors.length)return;
       const raw=sub(screenToWorld(screen,this.camera),screenToWorld(g.start,this.camera));
-      g.bypass=bypass;
-      const delta=alignment?.resolve(raw,bypass)??raw;
+      g.bypass=bypass;g.centersOnly=snap;
+      const delta=alignment?.resolve(raw,bypass,snap)??raw;
       const objects=moveObjects(plan,delta);
       if(copies){
         // Fully bound connectors without bends follow their copied endpoints and
