@@ -43,8 +43,8 @@
       "nsis": {
         "installMode": "currentUser",
         "installerHooks": "windows/installer-hooks.nsh",
-        "languages": ["SimpChinese", "English"],
-        "displayLanguageSelector": true
+        "languages": ["English", "SimpChinese"],
+        "displayLanguageSelector": false
       },
       "webviewInstallMode": { "type": "offlineInstaller" }
     }

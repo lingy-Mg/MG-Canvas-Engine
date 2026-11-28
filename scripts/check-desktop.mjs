@@ -77,14 +77,13 @@ assert.deepEqual(bundle.windows, {
   nsis: {
     installMode: "currentUser",
     installerHooks: "windows/installer-hooks.nsh",
-    languages: ["SimpChinese", "English"],
-    displayLanguageSelector: true,
+    languages: ["English", "SimpChinese"],
+    displayLanguageSelector: false,
   },
   webviewInstallMode: { type: "offlineInstaller" },
 });
 const hooks = await read(resolve(host, bundle.windows.nsis.installerHooks));
-assert.match(hooks, /^!define MUI_LANGDLL_ALWAYSSHOW\s*$/m);
-assert.match(hooks, /^!define MUI_LANGDLL_ALLLANGUAGES\s*$/m);
+assert.doesNotMatch(hooks, /^\s*!(?:define|insertmacro)\s+MUI_LANGDLL_/m);
 assert.match(hooks, /WriteRegStr SHCTX "\S+\\OpenWithProgids" "\$\{FILECLASS\}" ""/);
 assert.doesNotMatch(hooks, /(?:WriteReg\w+|DeleteReg\w+)[^\r\n]*\bUserChoice\b/);
 const crate = await read(resolve(host, "Cargo.toml"));
