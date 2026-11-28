@@ -49,6 +49,7 @@ import {movePatches} from "../session/transform.ts";
 import {mindProperties} from "./topic-properties.ts";
 import {connectorProperties} from "./connector-properties.ts";
 import { flowLabelBox, hitDetail, marqueeHit, mergeBounds, topicPaint, topicLabelBox } from "../scene/board.ts";
+import {darkFlowPaint} from "../scene/flow-palette.ts";
 import {PointerFeedback,hitOutline,type HoverOutline} from "../renderers/canvas2d/pointer-feedback.ts";
 import {textFrame} from "../features/plain-text.ts";
 import type { DrawGroup,SceneHit } from "../scene/board.ts";
@@ -1245,6 +1246,7 @@ function updateTheme(){
   const changed=activeTheme!==resolved;
   activeTheme=resolved;
   if(changed)inspectorDraft?.syncTheme?.(resolved);
+  placement.setTheme(resolved);
   view.setTheme(resolved);
   for(const {input,preference} of themeChoices)ui.patch(input.id,{checked:preference===themePreference});
   invalidate();
@@ -2282,12 +2284,13 @@ function startFlowLabel(item:ShapeObject,screen?:Point){
   if(reopening||editor.busy||textOverlay.active||editor.isLocked(item.id)||editor.isHidden(item.id))return;
   inspectorDraft?.reset();dismissCanvasPanel();editor.select(item.id);revealFlowNode(item);
   const generation=editor.generation;
+  const darkFill=darkFlowPaint(item)?.fill,fill=activeTheme==="dark"?darkFill??item.fill:item.fill;
   const label:TextObject={...flowLabelBox(item),kind:"text",id:item.id,text:item.label,
-    fontSize:item.labelFontSize??13,color:diagramInk(labelSurface(item.fill,activeTheme),activeTheme),align:"center"};
+    fontSize:item.labelFontSize??13,color:diagramInk(labelSurface(fill,activeTheme),activeTheme),align:"center"};
   textOverlay.show(label,(text,_follow,outside)=>{
     if(text!==undefined&&editor.generation===generation&&objectById(editor.doc,item.id)===item)setFlowNodeLabel(editor,item.id,text);
     updateChrome();invalidate();if(!outside)canvas.focus({preventScroll:true});
-  },{kind:"label",fill:item.fill,weight:700,backdrop:()=>view.labelBackdrop(item.id)},true,{kind:"label",id:item.id});
+  },{kind:"label",fill:item.fill,darkFill,weight:700,backdrop:()=>view.labelBackdrop(item.id)},true,{kind:"label",id:item.id});
   updateChrome();placeOverlay();invalidate();
 }
 

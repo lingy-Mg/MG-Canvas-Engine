@@ -1,7 +1,7 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {demo} from "../app/demo.ts";
-import type {Connector,BoardDocument} from "../core/document.ts";
+import type {Connector,BoardDocument,ShapeObject} from "../core/document.ts";
 import {resolveEndpoint} from "../core/document.ts";
 import {PORT_IDS} from "../core/geometry.ts";
 import type {Point} from "../core/geometry.ts";
@@ -11,6 +11,7 @@ import {canvasStroke,canvasThemes,contrastRatio} from "../platform/theme.ts";
 import type {Scene} from "../scene/board.ts";
 import {CanvasView} from "../renderers/canvas2d/canvas.ts";
 import {cardDisplayLayout,cardLayout,cardOffsetAt,cardPlaceholders,newCard} from "../features/card-content.ts";
+import {shapePreset} from "../features/flow.ts";
 import {placementBox} from "../app/text-placement.ts";
 import {topicBox,topicTier} from "../features/mindmap-layout.ts";
 
@@ -38,6 +39,31 @@ test("overview rendering drops unreadable labels while keeping their shape, sele
   assert(overview.fills.has(shape.fill));assert.equal(overview.texts.size,0);
   assert.equal(hitTest(scene,{x:shape.width/2,y:shape.height/2},0),shape.id);
   assert(recorded(scene,undefined,"light",false,1).texts.has(shape.label));
+});
+test("dark flow presets use colored outlines and readable labels while custom paint stays visible",()=>{
+  const center={x:100,y:100},process=shapePreset("process",center),decision=shapePreset("decision",center);
+  const triangle={...shapePreset("triangle",center),label:"节点"};
+  const legacyProcess=demo.objects["flow-source"],legacyDecision=demo.objects["flow-decision"];
+  assert(legacyProcess.kind==="shape"&&legacyDecision.kind==="shape");
+  const sceneFor=(shape:ShapeObject)=>buildScene({...demo,order:[shape.id],objects:{[shape.id]:shape}});
+  const outlines=[[process,"#7e9acb"],[decision,"#b29261"],[triangle,"#73a799"],
+    [legacyProcess,"#7e9acb"],[legacyDecision,"#b29261"]] as const;
+  for(const [shape,stroke] of outlines){
+    const scene=sceneFor(shape),light=recorded(scene),dark=recorded(scene,undefined,"dark");
+    assert(light.fills.has(shape.fill)&&light.strokes.some(path=>path.color===shape.stroke));
+    assert(dark.fills.has(canvasThemes.dark.bg)&&!dark.fills.has(shape.fill));
+    assert(dark.strokes.some(path=>path.color===stroke));
+    assert.equal(dark.textColors.get(shape.label),canvasThemes.dark.ink);
+    assert(contrastRatio(stroke,canvasThemes.dark.bg)!>=3);
+    assert.equal(hitTest(scene,{x:shape.at.x+shape.width/2,y:shape.at.y+shape.height/2},0),shape.id);
+  }
+  const card={...newCard("sticky",center,"便签"),fill:process.fill,stroke:process.stroke};
+  const customRect={...process,fill:decision.fill,stroke:decision.stroke};
+  for(const shape of [{...process,fill:"#ffe0ba"},{...process,stroke:"#be384c"},{...process,strokeWidth:0},customRect,card]){
+    const dark=recorded(sceneFor(shape),undefined,"dark");
+    assert(dark.fills.has(shape.fill));
+    assert.equal(dark.strokes.some(path=>path.color===shape.stroke),shape.strokeWidth!==0);
+  }
 });
 test("overview ink reuses a reduced centerline and leaves full-resolution paths and hits intact",()=>{
   const ink={kind:"ink",id:"overview-ink",at:{x:0,y:0},baseWidth:4,color:"#263655",brushVersion:1,

@@ -106,12 +106,15 @@ def compare_theme(page, output, baseline):
             for text in (head,"123123"):
                 assert paints[text]["pixels"]>=4,(text,theme,paints[text])
         assert paints["Custom ink"]["ink"]=="#a64276"
-        assert contrast(paints["提交预约"]["ink"],objects["flow-source"]["fill"])>=4.5
+        flow_paint=paints["提交预约"]
+        flow_fill=bg if theme=="dark" and not baseline else objects["flow-source"]["fill"]
+        assert contrast(flow_paint["ink"],flow_fill)>=4.5
         if baseline:
             for label,fill in zip(BRANCHES,FILLS):
                 assert contrast(paints[label]["ink"],fill)>=4.5,(label,fill,paints[label])
         else:
             ink="#eef3fc" if theme=="dark" else "#1d2b43"
+            assert flow_paint["ink"]==ink and flow_paint["surface"]==flow_fill,(theme,flow_paint)
             for label in BRANCHES:
                 paint=paints[label]
                 assert paint["ink"]==ink and contrast(ink,paint["surface"])>=4.5,(label,theme,paint)
@@ -122,12 +125,37 @@ def compare_theme(page, output, baseline):
                 for(let i=0;i<pixels.length;i+=4)colors.add(pixels.slice(i,i+3).join(','));
                 return colors.size;
             }""")
+            assert background_colors>1,(theme,background_colors)
             if theme=="dark":
-                assert surfaces=={bg} and background_colors==1,(theme,surfaces,background_colors)
+                assert surfaces=={bg},(theme,surfaces)
             else:
-                assert len(surfaces)==len(BRANCHES) and background_colors>1,(theme,surfaces,background_colors)
+                assert len(surfaces)==len(BRANCHES),(theme,surfaces)
         if output: page.screenshot(path=output/("board-"+theme+".png"))
     return board
+
+
+def flow_outline_editing(page):
+    page.emulate_media(color_scheme="light")
+    set_workspace_theme(page,"system")
+    select(page,"flow-source")
+    canvas=page.locator("#canvas")
+    canvas.press("F2")
+    field=page.locator(".node-editor textarea")
+    expect(field).to_have_value("提交预约")
+    expect(field).to_have_css("color","rgb(29, 43, 67)")
+    page.emulate_media(color_scheme="dark")
+    expect(field).to_have_css("color","rgb(238, 243, 252)")
+    field.press("Escape")
+    canvas.press("r")
+    canvas.hover(position={"x":100,"y":140})
+    ghost=page.locator("#placement-preview[data-kind=process] .placement-shape rect")
+    expect(ghost).to_be_visible()
+    expect(ghost).to_have_css("fill","rgb(23, 28, 38)")
+    expect(ghost).to_have_css("stroke","rgb(126, 154, 203)")
+    page.emulate_media(color_scheme="light")
+    expect(ghost).to_have_css("fill","rgb(222, 233, 253)")
+    page.locator("#tool-select").click()
+    set_workspace_theme(page,"light")
 
 
 def text_panel(page,board,output):
@@ -497,7 +525,7 @@ def main():
         page.set_default_timeout(5000)
         page.add_init_script("""{
           window.paints={};window.outlines={};window.measured=[];
-          const branchLabels=new Set(__BRANCH_LABELS__);
+          const surfaceLabels=new Set(__SURFACE_LABELS__);
           const proto=CanvasRenderingContext2D.prototype,fill=proto.fillText,stroke=proto.strokeText;
           const measure=proto.measureText;
           proto.measureText=function(text){if(this.canvas.id!=='canvas'&&this.font.includes('Source Han Serif'))window.measured.push(this.font);return measure.call(this,text)};
@@ -511,7 +539,7 @@ def main():
           proto.strokeText=function(t,...args){if(this.canvas.id==='canvas')window.outlines[t]=this.strokeStyle;return stroke.call(this,t,...args)};
           proto.fillText=function(t,x,y,...args){
             let surface;
-            if(this.canvas.id==='canvas'&&branchLabels.has(t)){
+            if(this.canvas.id==='canvas'&&surfaceLabels.has(t)){
               const point=new DOMPoint(x,y-5).matrixTransform(this.getTransform());
               const rgb=this.getImageData(Math.floor(point.x),Math.floor(point.y),1,1).data;
               surface='#'+Array.from(rgb.subarray(0,3),v=>v.toString(16).padStart(2,'0')).join('');
@@ -529,11 +557,12 @@ def main():
             }
             window.paints[t]={ink:this.fillStyle,font:this.font,pixels,surface};
           }
-        }""".replace("__BRANCH_LABELS__",json.dumps(BRANCHES)))
+        }""".replace("__SURFACE_LABELS__",json.dumps([*BRANCHES,"提交预约"])))
         page.goto(args.preview.resolve().as_uri())
         expect(page.locator("#layers .layer").first).to_be_attached()
         board=compare_theme(page,args.screenshots,args.baseline)
         if not args.baseline:
+            flow_outline_editing(page)
             original=text_panel(page,board,args.screenshots)
             toolbar(page,original,args.screenshots)
             other_panels(page)

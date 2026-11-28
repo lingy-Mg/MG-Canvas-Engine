@@ -10,7 +10,7 @@ import {CardEditor} from "./card-editor.ts";
 import type {DraftTarget,TextDraft} from "../platform/workspace-store.ts";
 import {overflowEdit} from "../features/text-layout.ts";
 import { editKey, topicEditKey,textBoxWithSize,textHeight,MAX_LABEL_LENGTH,MAX_TOPIC_LENGTH,MAX_TEXT_LENGTH } from "../features/plain-text.ts";
-type NodeStyle=Readonly<{fill:string;weight:number}&({kind:"label";backdrop?:()=>string|undefined}|{kind:"topic";autoWidth:boolean;darkFill:string;darkColor:string;layout:(value:string)=>Box;present?:()=>Box|undefined})>
+type NodeStyle=Readonly<{fill:string;weight:number}&({kind:"label";darkFill?:string;backdrop?:()=>string|undefined}|{kind:"topic";autoWidth:boolean;darkFill:string;darkColor:string;layout:(value:string)=>Box;present?:()=>Box|undefined})>
   | Readonly<{kind:"cell";next:(step:number)=>void}>;
 type Follow="child"|"sibling";
 type Finish=(text?:string,follow?:Follow,outside?:boolean)=>void;
@@ -222,7 +222,7 @@ export class TextOverlay {
       if(!topic)style.transform="translateY(-50%) rotate("+current.box.rotation+"rad)";
       // A small or off-screen node needs a legible surface at the clamped position.
       const fits=fieldWidth<=boxW+.5&&font*lineHeight<=boxH&&Math.abs(y-origin.y-boxH/2)<1&&Math.abs(x-origin.x)<1;
-      const fill=current.node.kind==="topic"&&theme==="dark"?current.node.darkFill:current.node.fill;
+      const fill=theme==="dark"?current.node.darkFill??current.node.fill:current.node.fill;
       const surface=(current.node.kind==="label"&&current.node.backdrop?.())||labelSurface(fill,theme);
       style.backgroundColor=fits?"transparent":surface;
       style.color=current.node.kind==="label"?diagramInk(surface,theme):theme==="dark"?current.node.darkColor:current.item.color;

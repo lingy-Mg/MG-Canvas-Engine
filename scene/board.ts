@@ -24,6 +24,7 @@ import { anchoredFlowPath,flowLabelAnchor } from "../features/flow.ts";
 import { layoutIndex,layoutMap,topicTier } from "../features/mindmap-layout.ts";
 import type {LocalTopic} from "../features/mindmap-layout.ts";
 import type {PaintedTopic} from "./mindmap-motion.ts";
+import {darkFlowPaint} from "./flow-palette.ts";
 import {fillForTopicInk,mindPalette} from "./mindmap-palette.ts";
 export { layoutMap } from "../features/mindmap-layout.ts";
 import type { Box, Camera, Point, Rect, ShapeKind } from "../core/geometry.ts";
@@ -150,14 +151,14 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
       }
     };
     if (object.kind === "shape") {
-      const range = object;
-      box(range,object.shape,object.cornerRadius,object.fill,object.stroke,object.strokeWidth);
-      if(isCard(object)){
+      const card=isCard(object),dark=card?undefined:darkFlowPaint(object);
+      box(object,object.shape,object.cornerRadius,object.fill,object.stroke,object.strokeWidth,undefined,dark);
+      if(card){
         items.push({kind:"cardText",box:object,layout:cardLayout(object)});
       }else if(object.label){
         items.push({kind:"nodeLabel",box:flowLabelBox(object),text:object.label,
           fontSize:object.labelFontSize??13,weight:700,color:diagramInk(object.fill,"light"),
-          labelFill:object.fill,maxLines:object.shape==="diamond"?1:3});
+          labelFill:object.fill,...(dark?{darkColor:canvasThemes.dark.ink}:{}),maxLines:object.shape==="diamond"?1:3});
       }
     } else if (object.kind === "connector") {
       const from = endpoint(object.from),to = endpoint(object.to);

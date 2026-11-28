@@ -4,9 +4,11 @@ import {worldToScreen} from "../core/geometry.ts";
 import type {Camera,Point} from "../core/geometry.ts";
 import {cardPadding,cardPlaceholders,defaultMarkdownFill,defaultStickyFill,initialCardFontSizes} from "../features/card-content.ts";
 import {flowPresets,isFlowPreset} from "../features/flow.ts";
+import type {Preset} from "../features/flow.ts";
 import {placementBox} from "../features/placement.ts";
 import type {PlacementTool} from "../features/placement.ts";
-import {canvasThemes} from "../platform/theme.ts";
+import {canvasThemes,type WorkspaceTheme} from "../platform/theme.ts";
+import {darkFlowPaint} from "../scene/flow-palette.ts";
 export {placementBox} from "../features/placement.ts";
 export type {PlacementTool} from "../features/placement.ts";
 export const paperSwatches=[
@@ -18,6 +20,7 @@ export const stickyColors=[...paperSwatches.map(([,color])=>color),"#14785a","#3
 export class TextPlacement{
   color:string=defaultStickyFill;
   private tool?:PlacementTool;
+  private theme:WorkspaceTheme="light";
   private hover?:Point;
   private frame:HTMLElement;
   private rounded:SVGRectElement|null;
@@ -44,6 +47,16 @@ export class TextPlacement{
     for(const [,hex] of paperSwatches)this.ui.patch("paper-"+hex.slice(1),{"aria-checked":hex===color,tabIndex:hex===color?0:-1});
     if(this.tool==="sticky")this.frame.style.backgroundColor=color;
   }
+  private paintShape(tool:Preset){
+    const preset=flowPresets[tool];
+    const {fill,stroke}=this.theme==="dark"?darkFlowPaint(preset)??preset:preset;
+    this.frame.style.fill=fill;this.frame.style.stroke=stroke;
+  }
+  setTheme(theme:WorkspaceTheme){
+    if(this.theme===theme)return;
+    this.theme=theme;
+    if(isFlowPreset(this.tool))this.paintShape(this.tool);
+  }
   arm(tool?:PlacementTool){
     if(tool===this.tool)return;
     this.tool=tool;this.ui.patch("sticky-palette",{hidden:tool!=="sticky"});
@@ -51,9 +64,7 @@ export class TextPlacement{
     else{delete this.frame.dataset.hint;this.frame.style.padding="";this.frame.style.fontSize="";}
     if(tool){this.frame.dataset.kind=tool;this.frame.style.backgroundColor=tool==="sticky"?this.color:"";}
     else this.frame.hidden=true;
-    if(isFlowPreset(tool)){
-      const {fill,stroke}=flowPresets[tool];this.frame.style.fill=fill;this.frame.style.stroke=stroke;
-    }
+    if(isFlowPreset(tool))this.paintShape(tool);
   }
   track(point?:Point){this.hover=point;if(!point)this.frame.hidden=true;}
   paint(camera:Camera,suspended=false,gesture?:{current:Point;start:Point;dragged:boolean}){

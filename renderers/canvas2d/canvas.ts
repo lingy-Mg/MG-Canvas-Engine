@@ -175,7 +175,7 @@ export class CanvasView {
     else{
       const area=damage??{min:{x:0,y:0},max:{x:w,y:h}};
       c.fillStyle=palette.bg;c.fillRect(area.min.x,area.min.y,area.max.x-area.min.x,area.max.y-area.min.y);
-      if(this.backgroundGrid&&palette.grid){c.fillStyle=palette.grid;this.grid.draw(c,w,h,r,z,o);}
+      if(this.backgroundGrid){c.fillStyle=palette.grid;this.grid.draw(c,w,h,r,z,o);}
     }
     c.setTransform(z*r,0,0,z*r,o.x*r,o.y*r);
     let textOutline:Box|undefined,topicWindow:Rect|undefined;
@@ -367,8 +367,8 @@ export class CanvasView {
       c.restore();
     }else if(item.kind==="nodeLabel"){
       if(item.fontSize*this.detailScale<readableText)return;
-      const ink=item.labelFill!==undefined?diagramInk(backdrop??labelSurface(item.labelFill,this.theme),this.theme):
-        this.theme==="dark"?item.darkColor??item.color:item.color;
+      const darkInk=this.theme==="dark"?item.darkColor:undefined;
+      const ink=darkInk??(item.labelFill!==undefined?diagramInk(backdrop??labelSurface(item.labelFill,this.theme),this.theme):item.color);
       this.labels.draw(c,item,ink);
     } else if (item.kind==="text") {
       if(item.size*this.detailScale<readableText)return;

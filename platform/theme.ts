@@ -13,7 +13,7 @@ export const canvasThemes={
     guide:"#a93675",spacing:"#0b716a",valid:"#16745e",invalid:"#b54551",
     ink:"#1d2b43",mutedInk:"#586a84",halo:"#ffffff",table:"#ffffff",tableGrid:"#aab9cf",
     placeholder:"#e7eef8",placeholderBorder:"#b0c0d6",placeholderInk:"#465872"},
-  dark:{bg:"#171c26",grid:null,imageShadow:"rgba(190,209,235,.34)",
+  dark:{bg:"#171c26",grid:"#374358",imageShadow:"rgba(190,209,235,.34)",
     accent:"#9cb7ff",accentMuted:"#728fc2",accentFill:"#9cb7ff2e",hover:"#72d4c0",handle:"#263650",
     guide:"#ed9ac8",spacing:"#77d8c4",valid:"#74d7ad",invalid:"#f09ca6",
     ink:"#eef3fc",mutedInk:"#a0b0c9",halo:"#a2b5d3",table:"#202a3b",tableGrid:"#586c8a",
