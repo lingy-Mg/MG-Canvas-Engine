@@ -40,7 +40,12 @@
       "description": "MG Canvas 画板"
     }],
     "windows": {
-      "nsis": { "installMode": "currentUser", "installerHooks": "windows/installer-hooks.nsh" },
+      "nsis": {
+        "installMode": "currentUser",
+        "installerHooks": "windows/installer-hooks.nsh",
+        "languages": ["SimpChinese", "English"],
+        "displayLanguageSelector": true
+      },
       "webviewInstallMode": { "type": "offlineInstaller" }
     }
   }

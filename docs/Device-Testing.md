@@ -13,6 +13,8 @@ npm run desktop:build
 
 默认安装包在 `src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/`，实际路径以构建输出为准。包按当前用户安装，并内嵌微软 WebView2 Evergreen 离线安装器。需要调试原生宿主时，可用 `npm exec -- tauri build --debug --no-bundle --target x86_64-pc-windows-msvc -- --locked` 单独构建调试程序。
 
+安装向导启动时可选「中文(简体)」或「English」，升级时也能更改语言。卸载向导沿用安装时选择的语言。验证新装、升级和卸载时，核对两种语言的页面标题、导航按钮和已有版本提示。静默安装可继续使用 `/S`。
+
 已有 Windows 桌面和命令行二进制时，可运行 `python scripts/check-desktop-recovery.py --gui 路径/mg-canvas-desktop.exe --cli 路径/mgcanvas.exe`。脚本在隔离实例中检查原生菜单、画布导航、强制结束后的恢复和正常关闭时的保存，并通过 Python Playwright 连接 WebView2。
 
 安装目录包含 [MG Canvas 软件许可](../LICENSE)、[第三方声明](../THIRD-PARTY-NOTICES.md) 和 [Rust 依赖许可](../THIRD-PARTY-RUST.txt)。

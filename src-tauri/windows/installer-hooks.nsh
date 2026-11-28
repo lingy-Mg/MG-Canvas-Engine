@@ -1,3 +1,9 @@
+﻿; Let users change the language during upgrades, including on English Windows.
+!define MUI_LANGDLL_ALWAYSSHOW
+!define MUI_LANGDLL_ALLLANGUAGES
+!define MUI_LANGDLL_WINDOWTITLE "安装语言 / Setup Language"
+!define MUI_LANGDLL_INFO "请选择语言 / Select a language"
+
 ; Keep Tauri's file association metadata and always provide an Open With
 ; choice. Use the extension default only when Windows has no other choice.
 !macroundef APP_ASSOCIATE
