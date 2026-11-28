@@ -7,7 +7,7 @@ use std::{
     ffi::OsString,
     fs,
     io::{self, Read},
-    os::windows::ffi::OsStringExt,
+    os::windows::{ffi::OsStringExt, io::AsRawHandle},
     path::{Path, PathBuf},
     time::UNIX_EPOCH,
 };
@@ -24,6 +24,10 @@ use windows::{
             SIGDN_FILESYSPATH,
         },
     },
+};
+use windows_sys::Win32::Storage::FileSystem::{
+    FileIdInfo, GetFileInformationByHandle, GetFileInformationByHandleEx,
+    BY_HANDLE_FILE_INFORMATION, FILE_ID_INFO,
 };
 
 type Revision = [u8; 32];
@@ -64,6 +68,75 @@ pub fn project_path(path: PathBuf) -> PathBuf {
         path.with_extension("mgcanvas")
     } else {
         path
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FileIdentity {
+    Wide(u64, [u8; 16]),
+    Legacy(u32, u32, u32),
+}
+
+#[derive(Clone)]
+pub struct ProjectLocation {
+    pub path: PathBuf,
+    identity: Option<FileIdentity>,
+}
+
+impl ProjectLocation {
+    pub fn resolve(path: PathBuf) -> Result<Self, Failure> {
+        let canonical = match fs::canonicalize(&path) {
+            Ok(canonical) => canonical,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                let name = path
+                    .file_name()
+                    .ok_or_else(|| Failure::new("INVALID", "请选择有效的工程文件名。"))?;
+                fs::canonicalize(path.parent().unwrap())
+                    .map_err(Failure::io)?
+                    .join(name)
+            }
+            Err(error) => return Err(Failure::io(error)),
+        };
+        Ok(Self::at_canonical_path(canonical))
+    }
+
+    pub fn at_canonical_path(path: PathBuf) -> Self {
+        let identity = open_input(&path).ok().and_then(|file| {
+            let handle = file.as_raw_handle();
+            let mut info = FILE_ID_INFO::default();
+            if unsafe {
+                GetFileInformationByHandleEx(
+                    handle,
+                    FileIdInfo,
+                    (&mut info as *mut FILE_ID_INFO).cast(),
+                    std::mem::size_of_val(&info) as u32,
+                )
+            } != 0
+                && info.FileId.Identifier != [0; 16]
+            {
+                return Some(FileIdentity::Wide(
+                    info.VolumeSerialNumber,
+                    info.FileId.Identifier,
+                ));
+            }
+            let mut info = BY_HANDLE_FILE_INFORMATION::default();
+            if unsafe { GetFileInformationByHandle(handle, &mut info) } != 0
+                && (info.nFileIndexHigh != 0 || info.nFileIndexLow != 0)
+            {
+                return Some(FileIdentity::Legacy(
+                    info.dwVolumeSerialNumber,
+                    info.nFileIndexHigh,
+                    info.nFileIndexLow,
+                ));
+            }
+            None
+        });
+        Self { path, identity }
+    }
+
+    pub fn same_file(&self, other: &Self) -> bool {
+        // Our atomic save replaces the file ID. The canonical path still belongs to the window.
+        self.path == other.path || self.identity.is_some() && self.identity == other.identity
     }
 }
 
@@ -552,6 +625,32 @@ fn show_dialog(
 mod tests {
     use super::*;
     use mg_canvas_desktop::desktop_control::read_project;
+
+    #[test]
+    fn project_identity_tracks_aliases_and_a_replaced_path() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("图纸 Draft.mgcanvas");
+        let alias = root.path().join("alias.mgcanvas");
+        let other = root.path().join("other");
+        fs::create_dir(&other).unwrap();
+        fs::write(&path, b"original").unwrap();
+        fs::hard_link(&path, &alias).unwrap();
+        fs::copy(&path, other.join(path.file_name().unwrap())).unwrap();
+        let original = ProjectLocation::resolve(path.clone()).unwrap();
+        let spelling =
+            ProjectLocation::resolve(other.join("..").join("图纸 draft.MGCANVAS")).unwrap();
+        let hard_link = ProjectLocation::resolve(alias).unwrap();
+        let same_name = ProjectLocation::resolve(other.join(path.file_name().unwrap())).unwrap();
+        assert!(original.same_file(&spelling));
+        assert!(original.same_file(&hard_link));
+        assert!(!original.same_file(&same_name));
+
+        let mut file = ProjectFile::selected("test".into(), original.path.clone()).unwrap();
+        file.save("edited").unwrap();
+        let saved = ProjectLocation::resolve(path).unwrap();
+        assert!(original.same_file(&saved));
+        assert!(!saved.same_file(&hard_link));
+    }
 
     #[test]
     fn saves_chinese_paths_repeatedly_and_detects_external_changes() {

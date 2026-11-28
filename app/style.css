@@ -164,6 +164,8 @@ button:disabled{cursor:default;opacity:.45}
 .settings-project :is(#project-title,#status){display:block}
 .settings-section+.settings-section{margin-block-start:12px;padding-block-start:12px;border-block-start:1px solid var(--line)}
 .settings-section .settings-description{margin:3px 0 11px;color:var(--muted);font-size:12px}
+.project-preferences:not([hidden]){display:grid;gap:8px}
+.project-preferences select{min-width:148px}
 .save-options{min-inline-size:0;margin:0;padding:0;border:0}
 .save-options legend{margin-block-end:6px;padding:0}
 .save-option-list{display:grid;gap:2px;padding:3px;border-radius:9px;background:var(--well)}

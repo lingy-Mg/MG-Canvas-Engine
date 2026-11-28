@@ -6,6 +6,10 @@ mod desktop_mindmap;
 mod desktop_project;
 #[cfg(windows)]
 mod desktop_queue;
+#[cfg(windows)]
+mod desktop_settings;
+#[cfg(windows)]
+mod desktop_windows;
 mod workbench_menu;
 
 #[cfg(windows)]
@@ -13,21 +17,22 @@ mod workbench {
     use super::desktop_mindmap::{read_mindmap_file, save_mindmap_export, MindMapFormat};
     use super::desktop_project::{
         choose_path, draft_path, list_drafts, project_path, read_draft, read_import, save_draft,
-        unused_desktop_project, ProjectDialog, ProjectFile,
+        unused_desktop_project, ProjectDialog, ProjectFile, ProjectLocation,
     };
-    use super::desktop_queue::{Job, Queue};
+    use super::desktop_queue::Job;
+    use super::desktop_settings::{PreferenceChange, ProjectPreferences, ProjectSettings};
+    use super::desktop_windows::{
+        closed_workbench, OpenOrigin, OpenRoute, OpeningProject, ProjectFiles, ProjectWindow,
+        Workbenches,
+    };
     use super::workbench_menu::{self, workbench_page};
     use mg_canvas_desktop::desktop_control::{pipe, Failure, Request, PROJECT_LIMIT};
     use serde::{Deserialize, Serialize};
     use serde_json::{json, Value};
     use std::{
-        collections::HashMap,
         fs, io,
         path::PathBuf,
-        sync::{
-            atomic::{AtomicBool, AtomicU64, Ordering},
-            Arc, Mutex,
-        },
+        sync::{atomic::Ordering, Arc},
         time::Duration,
     };
     use tauri::{
@@ -41,86 +46,6 @@ mod workbench {
         Foundation::ERROR_ACCESS_DENIED,
         UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR},
     };
-
-    #[derive(Default)]
-    struct ProjectFiles {
-        current: Option<ProjectFile>,
-        pending: Option<ProjectFile>,
-    }
-
-    #[derive(Default)]
-    struct ProjectWindow {
-        queue: Queue,
-        files: tokio::sync::Mutex<ProjectFiles>,
-        opening: tokio::sync::Mutex<()>,
-        close_ready: AtomicBool,
-        reset_binding: AtomicBool,
-    }
-
-    #[derive(Default)]
-    struct Workbenches {
-        // Order is least to most recently focused. Requests keep the window chosen at dispatch.
-        windows: Mutex<Vec<(String, Arc<ProjectWindow>)>>,
-        serial: AtomicU64,
-        disk_writes: Arc<Mutex<()>>,
-        drafts: Mutex<HashMap<String, String>>,
-    }
-
-    impl Workbenches {
-        fn id(&self) -> String {
-            self.serial.fetch_add(1, Ordering::Relaxed).to_string()
-        }
-
-        fn register(&self, label: String) {
-            self.windows
-                .lock()
-                .unwrap()
-                .insert(0, (label, Arc::new(ProjectWindow::default())));
-        }
-
-        fn get(&self, label: &str) -> Option<Arc<ProjectWindow>> {
-            self.windows
-                .lock()
-                .unwrap()
-                .iter()
-                .find(|(key, _)| key == label)
-                .map(|(_, state)| state.clone())
-        }
-
-        fn focus(&self, label: &str) {
-            let mut windows = self.windows.lock().unwrap();
-            if let Some(index) = windows.iter().position(|(key, _)| key == label) {
-                let window = windows.remove(index);
-                windows.push(window);
-            }
-        }
-
-        fn remove(&self, label: &str) {
-            self.windows.lock().unwrap().retain(|(key, _)| key != label);
-            self.drafts.lock().unwrap().remove(label);
-        }
-
-        fn active(&self, app: &AppHandle) -> Option<(WebviewWindow, Arc<ProjectWindow>)> {
-            self.windows
-                .lock()
-                .unwrap()
-                .iter()
-                .rev()
-                .find_map(|(label, state)| {
-                    app.get_webview_window(label)
-                        .map(|window| (window, state.clone()))
-                })
-        }
-
-        fn claim_draft(&self, label: &str, key: &str) -> Result<(), String> {
-            let mut drafts = self.drafts.lock().unwrap();
-            if drafts.iter().any(|(owner, id)| owner != label && id == key) {
-                return Err("这个恢复文件已在另一窗口中打开。".into());
-            }
-            drafts.insert(label.to_owned(), key.to_owned());
-            Ok(())
-        }
-    }
 
     fn drafts_directory(webview: &Webview) -> Result<PathBuf, String> {
         webview
@@ -166,7 +91,12 @@ mod workbench {
     async fn desktop_next(webview: Webview) -> Result<Option<Job>, String> {
         let state = authorize(&webview)?;
         if state.reset_binding.swap(false, Ordering::AcqRel) {
-            state.files.lock().await.current = None;
+            let mut files = state.files.lock().await;
+            webview
+                .state::<Workbenches>()
+                .bind(webview.label(), None)
+                .map_err(|failure| failure.message)?;
+            files.current = None;
             release_draft(&webview, false);
         }
         state.close_ready.store(true, Ordering::Relaxed);
@@ -189,17 +119,46 @@ mod workbench {
 
     fn create_project_window(app: &AppHandle) -> Result<(), String> {
         let workbenches = app.state::<Workbenches>();
-        let mut config = app.config().app.windows[0].clone();
-        config.label = format!("project-{}", workbenches.id());
-        let label = config.label.clone();
+        let label = format!("project-{}", workbenches.id());
         workbenches.register(label.clone());
-        if let Err(error) = WebviewWindowBuilder::from_config(app, &config)
-            .and_then(|builder| builder.on_navigation(workbench_page).build())
-        {
+        let result = build_project_window(app, &label).map(|window| activate(&window));
+        if result.is_err() {
             workbenches.remove(&label);
-            return Err(error.to_string());
         }
-        Ok(())
+        result
+    }
+
+    fn build_project_window(app: &AppHandle, label: &str) -> Result<WebviewWindow, String> {
+        let mut config = app.config().app.windows[0].clone();
+        config.label = label.to_owned();
+        WebviewWindowBuilder::from_config(app, &config)
+            .and_then(|builder| builder.on_navigation(workbench_page).build())
+            .map_err(|error| error.to_string())
+    }
+
+    fn activate(window: &WebviewWindow) {
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+        window.state::<Workbenches>().focus(window.label());
+    }
+
+    #[tauri::command]
+    async fn desktop_project_settings(
+        webview: Webview,
+        change: Option<PreferenceChange>,
+    ) -> Result<ProjectPreferences, String> {
+        authorize(&webview)?;
+        let (preferences, changed) = webview.state::<Workbenches>().preferences(change)?;
+        if changed {
+            for (label, window) in webview.app_handle().webview_windows() {
+                if label != webview.label() && window.url().is_ok_and(|url| workbench_page(&url)) {
+                    let _ = window.eval(
+                        "window.dispatchEvent(new Event('mgcanvas-project-settings-changed'))",
+                    );
+                }
+            }
+        }
+        Ok(preferences)
     }
 
     #[tauri::command]
@@ -275,7 +234,6 @@ mod workbench {
         let workbenches = webview.state::<Workbenches>();
         let mut files = state.files.lock().await;
         let existing = current_file(&files, file_id.as_deref())?;
-        let keep_binding = matches!(mode, SaveMode::Current);
         let suggested = workbench_file_name(&suggested_name, "mgcanvas");
         let selected = match mode {
             SaveMode::Current => None,
@@ -301,27 +259,45 @@ mod workbench {
         };
         let writes = workbenches.disk_writes.clone();
         let id = workbenches.id();
+        let owner = webview.clone();
         let (file, result) = tokio::task::spawn_blocking(move || {
             let _guard = writes.lock().unwrap();
-            let mut file = match selected {
-                Some((directory, true)) => {
-                    ProjectFile::new(id, unused_desktop_project(&directory, &suggested)?)
-                }
-                Some((path, false)) if existing.as_ref().is_some_and(|file| file.path == path) => {
-                    existing.unwrap()
-                }
-                Some((path, false)) => ProjectFile::selected(id, path)?,
+            let workbenches = owner.state::<Workbenches>();
+            let (location, unused) = match selected {
+                Some((directory, true)) => (
+                    ProjectLocation::resolve(unused_desktop_project(&directory, &suggested)?)?,
+                    true,
+                ),
+                Some((path, false)) => (ProjectLocation::resolve(path)?, false),
                 None => {
-                    existing.ok_or_else(|| Failure::new("INVALID", "工程尚未选择保存位置。"))?
+                    let file = existing
+                        .as_ref()
+                        .ok_or_else(|| Failure::new("INVALID", "工程尚未选择保存位置。"))?;
+                    (ProjectLocation::at_canonical_path(file.path.clone()), false)
                 }
             };
+            workbenches.check_save(owner.label(), &location)?;
+            let mut file = match existing {
+                Some(file) if file.path == location.path => file,
+                _ if unused => ProjectFile::new(id, location.path),
+                _ => ProjectFile::selected(id, location.path)?,
+            };
             let result = file.save(&encoded);
+            if result.is_ok() {
+                let saved = ProjectLocation::at_canonical_path(file.path.clone());
+                workbenches.bind(owner.label(), Some(saved))?;
+            }
             Ok::<_, Failure>((file, result))
         })
         .await
         .map_err(|error| error.to_string())?
         .map_err(|failure| failure.message)?;
-        if keep_binding || result.is_ok() {
+        if files
+            .current
+            .as_ref()
+            .is_some_and(|bound| bound.id == file.id)
+            || result.is_ok()
+        {
             files.current = Some(file.clone());
         }
         result.map_err(|failure| failure.message)?;
@@ -420,6 +396,10 @@ mod workbench {
         let state = authorize(&webview)?;
         let mut files = state.files.lock().await;
         current_file(&files, previous_id.as_deref())?;
+        let workbenches = webview.state::<Workbenches>();
+        if let Some(id) = draft_id.as_deref() {
+            draft_path(&drafts_directory(&webview)?, id).map_err(|failure| failure.message)?;
+        }
         let candidate = if let Some(id) = file_id {
             let file = files
                 .pending
@@ -427,25 +407,32 @@ mod workbench {
                 .filter(|file| file.id == id)
                 .cloned()
                 .ok_or("打开请求已过期。")?;
-            let writes = webview.state::<Workbenches>().disk_writes.clone();
+            let writes = workbenches.disk_writes.clone();
+            let owner = webview.clone();
             Some(
                 tokio::task::spawn_blocking(move || {
                     let _guard = writes.lock().unwrap();
-                    file.verify().map(|()| file)
+                    file.verify()?;
+                    let location = ProjectLocation::at_canonical_path(file.path.clone());
+                    owner
+                        .state::<Workbenches>()
+                        .bind(owner.label(), Some(location))?;
+                    Ok::<_, Failure>(file)
                 })
                 .await
                 .map_err(|e| e.to_string())?
                 .map_err(|failure| failure.message)?,
             )
         } else {
+            if let Some(id) = draft_id.as_deref() {
+                workbenches.claim_draft(webview.label(), id)?;
+            }
+            workbenches
+                .bind(webview.label(), None)
+                .map_err(|failure| failure.message)?;
             None
         };
-        if let Some(id) = draft_id {
-            draft_path(&drafts_directory(&webview)?, &id).map_err(|failure| failure.message)?;
-            webview
-                .state::<Workbenches>()
-                .claim_draft(webview.label(), &id)?;
-        } else {
+        if draft_id.is_none() || candidate.is_some() {
             release_draft(&webview, false);
         }
         files.current = candidate;
@@ -455,7 +442,7 @@ mod workbench {
 
     #[tauri::command]
     async fn desktop_open_project(webview: Webview, copy: Option<bool>) -> Result<Value, String> {
-        let state = authorize(&webview)?;
+        authorize(&webview)?;
         let copy = copy.unwrap_or(false);
         let purpose = if copy {
             ProjectDialog::Import
@@ -477,11 +464,12 @@ mod workbench {
                 .map_err(|failure| failure.message)?;
             return Ok(json!({"ok":true,"fileName":file_name,"encoded":encoded}));
         }
-        let window = webview
-            .app_handle()
-            .get_webview_window(webview.label())
-            .ok_or("找不到当前窗口。")?;
-        Ok(open_project(&window, &state, path).await)
+        Ok(open_project(
+            webview.app_handle(),
+            path,
+            OpenOrigin::Picker(webview.label().to_owned()),
+        )
+        .await)
     }
 
     async fn project_folder(state: &ProjectWindow) -> Option<PathBuf> {
@@ -561,11 +549,94 @@ mod workbench {
         .map_err(|error| error.to_string())?
     }
 
-    async fn open_project(window: &WebviewWindow, state: &ProjectWindow, path: PathBuf) -> Value {
+    async fn prepare_open(
+        app: &AppHandle,
+        path: PathBuf,
+        origin: OpenOrigin,
+    ) -> Result<OpenRoute, Failure> {
         if !path.is_absolute() {
-            return Failure::new("INVALID", "Open requires an absolute project path").result();
+            return Err(Failure::new(
+                "INVALID",
+                "Open requires an absolute project path",
+            ));
         }
         let path = project_path(path);
+        if !path
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("mgcanvas"))
+        {
+            return Err(Failure::new("INVALID", "请选择 .mgcanvas 工程文件。"));
+        }
+        let app = app.clone();
+        tokio::task::spawn_blocking(move || {
+            let workbenches = app.state::<Workbenches>();
+            let _disk = workbenches.disk_writes.lock().unwrap();
+            let location = ProjectLocation::resolve(path)?;
+            if matches!(origin, OpenOrigin::Startup { restore_last: true })
+                && !location.path.is_file()
+            {
+                return Err(Failure::new("IO", "找不到上次使用的工程。"));
+            }
+            workbenches.route(location, origin)
+        })
+        .await
+        .map_err(|error| Failure::new("IO", error.to_string()))?
+    }
+
+    async fn open_project(app: &AppHandle, path: PathBuf, origin: OpenOrigin) -> Value {
+        let name = project_path(path.clone())
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned());
+        match prepare_open(app, path, origin).await {
+            Ok(OpenRoute::Focus(label)) => {
+                if let Some(window) = app.get_webview_window(&label) {
+                    activate(&window);
+                    json!({"ok":true,"fileName":name})
+                } else {
+                    closed_workbench().result()
+                }
+            }
+            Ok(OpenRoute::Join(opening)) => {
+                let result = opening.result().await;
+                if result["ok"] == true {
+                    if let Some(window) = app.get_webview_window(&opening.label) {
+                        activate(&window);
+                    }
+                }
+                result
+            }
+            Ok(OpenRoute::Load(opening)) => run_open(app, opening).await,
+            Err(failure) => failure.result(),
+        }
+    }
+
+    async fn run_open(app: &AppHandle, opening: Arc<OpeningProject>) -> Value {
+        let worker = opening.clone();
+        let app = app.clone();
+        // The reservation owns the load, even if the requesting window or pipe disconnects.
+        tokio::spawn(async move {
+            let result = load_open(&app, &worker).await;
+            let failed_window = worker.new_window && result["ok"] != true;
+            app.state::<Workbenches>().finish_open(&worker, result);
+            if failed_window {
+                if let Some(window) = app.get_webview_window(&worker.label) {
+                    let _ = window.destroy();
+                }
+            }
+        });
+        opening.result().await
+    }
+
+    async fn load_open(app: &AppHandle, opening: &OpeningProject) -> Value {
+        let workbenches = app.state::<Workbenches>();
+        if opening.new_window {
+            workbenches.register(opening.label.clone());
+        }
+        let Some(state) = workbenches.get(&opening.label) else {
+            return closed_workbench().result();
+        };
+        let _opening = state.opening.lock().await;
+        let path = opening.location.path.clone();
         let Some(file_name) = path
             .file_name()
             .and_then(|name| name.to_str())
@@ -573,38 +644,40 @@ mod workbench {
         else {
             return Failure::new("INVALID", "Expected a Unicode project filename").result();
         };
-        let _opening = state.opening.lock().await;
-        let workbenches = window.state::<Workbenches>();
         let id = workbenches.id();
-        let current = state.files.lock().await.current.clone();
         let read = timeout(
             pipe::TRANSFER_TIMEOUT,
-            tokio::task::spawn_blocking(move || {
-                if current.is_some_and(|file| file.path == path && file.verify().is_ok()) {
-                    return Ok(None);
-                }
-                ProjectFile::open(id, path).map(Some)
-            }),
+            tokio::task::spawn_blocking(move || ProjectFile::open(id, path)),
         )
         .await;
-        let candidate = match read {
+        let (file, encoded, recovery) = match read {
             Ok(Ok(Ok(candidate))) => candidate,
             Ok(Ok(Err(failure))) => return failure.result(),
             Ok(Err(error)) => return Failure::new("IO", error.to_string()).result(),
             Err(_) => return Failure::new("IO", "Timed out reading the project file").result(),
         };
-        let _ = window.unminimize();
-        let _ = window.set_focus();
-        let Some((file, encoded, recovery)) = candidate else {
-            return json!({"ok":true,"fileName":file_name});
+        if opening.restore_last && encoded.is_none() {
+            return Failure::new("INVALID", "无法读取上次使用的工程。").result();
+        }
+        let window = if opening.new_window {
+            match build_project_window(app, &opening.label) {
+                Ok(window) => window,
+                Err(error) => return Failure::new("IO", error).result(),
+            }
+        } else {
+            let Some(window) = app.get_webview_window(&opening.label) else {
+                return closed_workbench().result();
+            };
+            window
         };
+        activate(&window);
         let id = file.id.clone();
         state.files.lock().await.pending = Some(file);
         let result = state
             .queue
             .submit(
                 "open",
-                json!({"fileName":file_name,"encoded":encoded,"fileId":id,"recovery":recovery}),
+                json!({"fileName":file_name,"encoded":encoded,"fileId":id,"recovery":recovery,"restoreLast":opening.restore_last}),
                 pipe::OPEN_TIMEOUT,
             )
             .await;
@@ -613,22 +686,31 @@ mod workbench {
     }
 
     async fn dispatch(app: &AppHandle, request: Request) -> Value {
-        if matches!(request, Request::NewWindow) {
-            return match create_project_window(app) {
-                Ok(()) => json!({"ok":true}),
-                Err(error) => Failure::new("IO", error).result(),
-            };
-        }
+        let request = match request {
+            Request::NewWindow => {
+                return match create_project_window(app) {
+                    Ok(()) => json!({"ok":true}),
+                    Err(error) => Failure::new("IO", error).result(),
+                }
+            }
+            Request::Open { path } => return open_project(app, path, OpenOrigin::External).await,
+            request => request,
+        };
         let workbenches = app.state::<Workbenches>();
-        let Some((window, state)) = workbenches.active(app) else {
-            return Failure::new("NO_WINDOW", "The MG Canvas workbench is closed").result();
+        let Some(label) = workbenches.active_label() else {
+            return closed_workbench().result();
+        };
+        let Some(state) = workbenches.get(&label) else {
+            return closed_workbench().result();
         };
         let queue = &state.queue;
         match request {
-            Request::NewWindow => unreachable!(),
+            Request::NewWindow | Request::Open { .. } => unreachable!(),
             Request::Focus => {
-                let _ = window.unminimize();
-                let _ = window.set_focus();
+                let Some(window) = app.get_webview_window(&label) else {
+                    return closed_workbench().result();
+                };
+                activate(&window);
                 json!({"ok":true})
             }
             Request::Tools => {
@@ -652,7 +734,6 @@ mod workbench {
                     )
                     .await
             }
-            Request::Open { path } => open_project(&window, &state, path).await,
             Request::Snapshot => {
                 queue
                     .submit("snapshot", json!({}), pipe::COMMAND_TIMEOUT)
@@ -770,15 +851,34 @@ mod workbench {
         let worker = std::thread::spawn(move || {
             if let Ok(app) = startup.recv() {
                 runtime.block_on(async move {
-                    let initial_app = app.clone();
-                    tokio::spawn(async move {
-                        if matches!(request, Request::Open { .. }) {
-                            let result = dispatch(&initial_app, request).await;
-                            if result["ok"] != true && result["code"] != "CANCELLED" {
-                                let _ = std::thread::spawn(move || show_failure(&result));
+                    let initial = match request {
+                        Request::Open { path } => Some((path, false)),
+                        _ => app
+                            .state::<Workbenches>()
+                            .startup_project()
+                            .map(|path| (path, true)),
+                    };
+                    if let Some((path, restore_last)) = initial {
+                        // Claim the startup project before serving forwarded opens of the same file.
+                        match prepare_open(&app, path, OpenOrigin::Startup { restore_last }).await {
+                            Ok(OpenRoute::Load(opening)) => {
+                                let initial_app = app.clone();
+                                tokio::spawn(async move {
+                                    let result = run_open(&initial_app, opening).await;
+                                    if !restore_last
+                                        && result["ok"] != true
+                                        && result["code"] != "CANCELLED"
+                                    {
+                                        let _ = std::thread::spawn(move || show_failure(&result));
+                                    }
+                                });
                             }
+                            Err(failure) if !restore_last => {
+                                let _ = std::thread::spawn(move || show_failure(&failure.result()));
+                            }
+                            _ => {}
                         }
-                    });
+                    }
                     tokio::spawn(async move {
                         if let Err(error) = listen(endpoint, server, app).await {
                             let _ = std::thread::spawn(move || error_dialog(&error.to_string()));
@@ -800,6 +900,7 @@ mod workbench {
                         state.queue.reset_page();
                         if state.close_ready.swap(false, Ordering::AcqRel) {
                             state.reset_binding.store(true, Ordering::Release);
+                            let _ = webview.state::<Workbenches>().bind(webview.label(), None);
                         }
                     }
                 }
@@ -809,12 +910,7 @@ mod workbench {
                 let label = window.label();
                 match event {
                     WindowEvent::Focused(true) => workbenches.focus(label),
-                    WindowEvent::Destroyed => {
-                        if let Some(state) = workbenches.get(label) {
-                            state.queue.reset_page();
-                            workbenches.remove(label);
-                        }
-                    }
+                    WindowEvent::Destroyed => workbenches.remove(label),
                     WindowEvent::CloseRequested { api, .. } => {
                         let ready = workbenches
                             .get(label)
@@ -839,6 +935,7 @@ mod workbench {
                 desktop_complete,
                 desktop_new_project,
                 desktop_close_project,
+                desktop_project_settings,
                 desktop_save_project,
                 desktop_checkpoint,
                 desktop_drafts,
@@ -848,6 +945,8 @@ mod workbench {
                 desktop_export_mindmap
             ])
             .setup(move |app| {
+                let settings = ProjectSettings::for_app(app.path().app_local_data_dir().ok());
+                app.state::<Workbenches>().init_settings(settings);
                 start_server.send(app.handle().clone())?;
                 Ok(())
             })

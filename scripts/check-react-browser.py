@@ -272,7 +272,8 @@ def verify_native_shell(page):
 def verify_desktop_bridge(context, url):
     # Exercise the official Tauri JS wrapper against a queue in this isolated context.
     context.add_init_script("""{
-      const state = {next: null, serial: 0, jobs: [], replies: new Map()};
+      const state = {next: null, serial: 0, jobs: [], replies: new Map(),
+        preferences: {openMode: "newWindow", startup: "blank"}};
       const currentView = () => ({label: new URLSearchParams(location.search).get("window") || "main"});
       const files = window.desktopTestFiles = {
         saves: [], checkpoints: [], bindings: [], mindExports: {}, closeRequests: 0, fullscreen: false,
@@ -303,6 +304,10 @@ def verify_desktop_bridge(context, url):
         if (command === "desktop_close_project") {
           files.closeRequests++;
           return Promise.resolve();
+        }
+        if (command === "desktop_project_settings") {
+          if (args.change) state.preferences[args.change.key] = args.change.value;
+          return Promise.resolve({...state.preferences});
         }
         if (command === "desktop_save_project") {
           if (state.save) throw Error("Overlapping desktop saves");

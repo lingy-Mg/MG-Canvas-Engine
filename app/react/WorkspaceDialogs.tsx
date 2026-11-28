@@ -16,6 +16,26 @@ export function WorkspaceDialogs({native}:{native:boolean}){
           <Control as="span" id="status" role="status" aria-live="polite"/>
         </div>
       </div>}
+      {native&&<Control as="section" id="desktop-project-settings" className="settings-section project-preferences" hidden>
+        <label className="frame-rate"><span className="overlay-label">打开不同工程时</span>
+          <span className="frame-rate-control">
+            <Control as="select" id="desktop-open-mode" defaultValue="newWindow">
+              <option value="newWindow">在新窗口打开</option>
+              <option value="reuseWindow">复用当前窗口</option>
+            </Control>
+            <HeaderGlyph name="chevron"/>
+          </span>
+        </label>
+        <label className="frame-rate"><span className="overlay-label">启动时</span>
+          <span className="frame-rate-control">
+            <Control as="select" id="desktop-startup" defaultValue="blank">
+              <option value="blank">新建空白画板</option>
+              <option value="lastProject">打开上次使用的工程</option>
+            </Control>
+            <HeaderGlyph name="chevron"/>
+          </span>
+        </label>
+      </Control>}
       <Control as="section" id="desktop-save-settings" className="settings-section" aria-labelledby="desktop-save-title">
         <h3 id="desktop-save-title" className="overlay-label">自动保存</h3>
         <p className="settings-description">编辑时保存恢复文件，正常关闭时写入工程。</p>

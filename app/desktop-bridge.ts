@@ -11,8 +11,12 @@ type Job={id:string;action:string;args:unknown};
 type Invoke=typeof invoke;
 export type DesktopRecovery=Readonly<{encoded:string;draft?:unknown;copyOnly:boolean}>;
 export type DesktopDraft=Readonly<{id:string;modified:number}>;
-export type DesktopOpen=Readonly<{fileName:string;encoded?:string;fileId:string;recovery?:DesktopRecovery}>;
+export type DesktopOpen=Readonly<{fileName:string;encoded?:string;fileId:string;recovery?:DesktopRecovery;restoreLast?:boolean}>;
 export type DesktopSaveMode="current"|"choose"|"desktop";
+export type DesktopProjectPreferences=Readonly<{openMode:"newWindow"|"reuseWindow";startup:"blank"|"lastProject"}>;
+export type DesktopPreferenceChange=
+  {key:"openMode";value:DesktopProjectPreferences["openMode"]}|
+  {key:"startup";value:DesktopProjectPreferences["startup"]};
 type Hooks={
   signal:AbortSignal;
   ready:Promise<void>;
@@ -36,7 +40,7 @@ async function dispatch(job:Job,hooks:Hooks):Promise<CanvasToolPayload>{
         const entry=args.recovery;
         const recovery=isRecord(entry)&&typeof entry.encoded==="string"?{encoded:entry.encoded,draft:entry.draft??undefined,copyOnly:entry.copyOnly===true}:undefined;
         if(!fileName||typeof args.fileId!=="string"||encoded===undefined&&!recovery)return {ok:false,code:"INVALID",message:"桌面打开请求缺少项目名称或内容。"};
-        return await hooks.open({fileName,encoded,fileId:args.fileId,recovery});
+        return await hooks.open({fileName,encoded,fileId:args.fileId,recovery,restoreLast:args.restoreLast===true});
       }
       case "snapshot":return hooks.snapshot();
       default:return {ok:false,code:"INVALID",message:"未知的桌面操作。"};
@@ -116,11 +120,15 @@ function pause(ms:number,signal:AbortSignal):Promise<void>{
 export const usesNativeWorkspace=(source:WorkspaceSource)=>source.kind==="local"&&!source.embeddedProject&&isTauri();
 export const usesWindowsProjectFiles=()=>/^Win/i.test(navigator.platform)||/Windows NT/i.test(navigator.userAgent);
 export const isNewNativeWindow=()=>getCurrentWindow().label.startsWith("project-");
+export const isOpeningProjectWindow=()=>getCurrentWindow().label.startsWith("project-open-")&&
+  (performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming|undefined)?.type!=="reload";
 export const desktopFullscreen=()=>getCurrentWindow().isFullscreen();
 export const setDesktopFullscreen=(enabled:boolean)=>getCurrentWindow().setFullscreen(enabled);
 export const attachDesktopBridge=createDesktopBridge(invoke);
 export const newDesktopProject=()=>invoke<void>("desktop_new_project");
 export const closeDesktopProject=()=>invoke<void>("desktop_close_project");
+export const desktopProjectPreferences=(change?:DesktopPreferenceChange)=>
+  invoke<DesktopProjectPreferences>("desktop_project_settings",{change});
 export const openDesktopFile=(copy=false)=>invoke<CanvasToolPayload>("desktop_open_project",{copy});
 export async function openDesktopMindMap():Promise<File|undefined>{
   const bytes=new Uint8Array(await invoke<ArrayBuffer>("desktop_import_mindmap"));

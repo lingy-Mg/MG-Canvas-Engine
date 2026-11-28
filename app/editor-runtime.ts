@@ -103,8 +103,8 @@ import {topicCompletionAction} from "../features/mindmap-completion.ts";
 import { topicBox,topicTier } from "../features/mindmap-layout.ts";
 import { demo,demoTitle } from "./demo.ts";
 import { attachBridge, watchInspector } from "./cli-bridge.ts";
-import {attachDesktopBridge,bindDesktopProject,checkpointDesktop,closeDesktopProject,desktopFullscreen,isNewNativeWindow,listDesktopDrafts,newDesktopProject,openDesktopFile,openDesktopMindMap,readDesktopDraft,saveDesktopMindMap,saveDesktopProject,setDesktopFullscreen,usesNativeWorkspace,usesWindowsProjectFiles} from "./desktop-bridge.ts";
-import type {DesktopOpen,DesktopRecovery,DesktopSaveMode} from "./desktop-bridge.ts";
+import {attachDesktopBridge,bindDesktopProject,checkpointDesktop,closeDesktopProject,desktopFullscreen,desktopProjectPreferences,isNewNativeWindow,isOpeningProjectWindow,listDesktopDrafts,newDesktopProject,openDesktopFile,openDesktopMindMap,readDesktopDraft,saveDesktopMindMap,saveDesktopProject,setDesktopFullscreen,usesNativeWorkspace,usesWindowsProjectFiles} from "./desktop-bridge.ts";
+import type {DesktopOpen,DesktopPreferenceChange,DesktopRecovery,DesktopSaveMode} from "./desktop-bridge.ts";
 import type {MindMapExportFormat} from "./mindmap-export.ts";
 import {DESKTOP_CLOSE_SETTING,DesktopAutosave,untitledClose} from "./desktop-autosave.ts";
 import {createCanvasTools} from "./canvas-tool-host.ts";
@@ -126,7 +126,7 @@ import type {WorkspaceSource} from "./workspace-source.ts";
 export function startEditor(hosts:{viewport:HTMLElement;canvas:HTMLCanvasElement;feedback:HTMLCanvasElement},ui:WorkspaceUI,source:WorkspaceSource){
 const root=hosts.viewport.closest<HTMLElement>("#workspace")!.parentElement!;
 const lifetime=new AbortController();
-type NativeEvents=HTMLElementEventMap&WindowEventMap&DocumentEventMap&{pointerrawupdate:PointerEvent;"mgcanvas-close-request":Event;"mgcanvas-menu":CustomEvent<string>};
+type NativeEvents=HTMLElementEventMap&WindowEventMap&DocumentEventMap&{pointerrawupdate:PointerEvent;"mgcanvas-close-request":Event;"mgcanvas-menu":CustomEvent<string>;"mgcanvas-project-settings-changed":Event};
 function listen<K extends keyof NativeEvents>(target:EventTarget|undefined|null,type:K,callback:(event:NativeEvents[K])=>void,options:boolean|AddEventListenerOptions={}){
   if(!target)return;
   const opts=typeof options==="boolean"?{capture:options}:options;
@@ -164,9 +164,10 @@ const startingBoard:BoardDocument=desktop||newNativeWindow?
   {schemaVersion:1,id:allocateId("board"),theme:"paper",assets:{},objects:{},order:[]}:demo;
 ui.patch("project-new",{hidden:!desktop});
 ui.patch("file-recovery",{hidden:desktop});
-for(const id of ["desktop-open","desktop-save-as","desktop-legacy-open","desktop-save-settings"])ui.patch(id,{hidden:!desktop});
+for(const id of ["desktop-open","desktop-save-as","desktop-legacy-open","desktop-save-settings","desktop-project-settings"])ui.patch(id,{hidden:!desktop});
 ui.patch("desktop-settings-open",{hidden:!nativeWorkspace});
 if(desktop)ui.patch("project-open",{caption:"导入为副本…",title:"导入为未命名画板", "aria-label":"导入为副本"});
+if(desktop&&isOpeningProjectWindow())required("workspace").inert=true;
 let liveCommands: Awaited<ReturnType<typeof attachBridge>>|undefined;
 const view = new CanvasView(canvas,{cardPlaceholders:true,overviewDetail:true});
 const pointerFeedback=new PointerFeedback(hosts.feedback);
@@ -1903,7 +1904,7 @@ ui.on("arrange-menu","keydown",event=>{
 // to the equivalent live field and preserve a button's normal release-to-activate.
 function finishForControl(event:Event){
   if(event.target instanceof Node&&formatBar.root.contains(event.target))return;
-  if(!textOverlay.active)return;
+  if(!textOverlay.active||desktop&&reopening)return;
   if(event.target instanceof Node&&fitButton.contains(event.target)){
     if(event.type==="pointerdown")event.preventDefault();
     return;
@@ -1964,8 +1965,9 @@ listen(document,"keydown",event=>{
   if(textOverlay.inComposition||event.isComposing||event.keyCode===229||
     !(event.ctrlKey||event.metaKey)||event.shiftKey||event.altKey)return;
   const key=event.key.toLowerCase();
-  if(desktop&&key==="n"){
-    event.preventDefault();event.stopPropagation();if(!event.repeat)void createProjectWindow();
+  if(desktop&&(key==="n"||key==="o")){
+    event.preventDefault();event.stopPropagation();
+    if(!event.repeat){if(key==="n")void createProjectWindow();else void chooseDesktopProject();}
     return;
   }
   if(key!=="s")return;
@@ -2016,7 +2018,7 @@ listen(window,"beforeunload",event=>{
 listen(window,"pagehide",()=>{if(menuDrop)dismissArrange();recovery?.protectExit();});
 listen(window,"blur",()=>{
   outlineEditor.cancelDrag();
-  if(!recovery&&!textOverlay.inComposition)textOverlay.finishOutside(null);
+  if(!desktop&&!recovery&&!textOverlay.inComposition)textOverlay.finishOutside(null);
   const focused=document.activeElement as HTMLInputElement|null;
   const choosingColor=focused?.type==="color"&&inspector.contains(focused);
   if(!choosingColor)resetInspectorForCanvas();
@@ -2029,7 +2031,7 @@ listen(document,"visibilitychange",()=>{
   outlineEditor.cancelDrag();
   frameTrace.pause();
   if(menuDrop)dismissArrange();
-  if(!recovery)textOverlay.finishOutside(null);
+  if(!desktop&&!recovery)textOverlay.finishOutside(null);
   resetInspectorForCanvas();paths.cancel();applyInkActions(ink.interrupt(true));space=false;textPointer=undefined;nodeTap=undefined;
   flow.cancel();mind.cancelPointer();editor.resetPointers();recovery?.flush(true);updateChrome();invalidate();
   if(desktopAutosave&&!saving&&!reopening&&!closingDesktop)void desktopAutosave.flush();
@@ -3279,6 +3281,32 @@ for(const [id,value] of [["close-to-desktop","desktop"],["close-choose-path","ch
   catch{ui.patch("desktop-settings-status",{hidden:false,caption:"此设置已应用于当前窗口。"});}
 });
 listen(window,"storage",event=>{if(desktop&&event.key===DESKTOP_CLOSE_SETTING)readDesktopCloseMode();});
+let projectSettingsTask=Promise.resolve();
+function syncDesktopProjectSettings(change?:DesktopPreferenceChange){
+  projectSettingsTask=projectSettingsTask.then(async()=>{
+    if(lifetime.signal.aborted)return;
+    try{
+      const preferences=await desktopProjectPreferences(change);
+      if(lifetime.signal.aborted)return;
+      ui.patch("desktop-open-mode",{value:preferences.openMode});
+      ui.patch("desktop-startup",{value:preferences.startup});
+    }catch(error){
+      if(desktopSettings.open&&!lifetime.signal.aborted)ui.patch("desktop-settings-status",{
+        hidden:false,caption:(change?"无法保存设置 · ":"无法读取设置 · ")+String(error)});
+    }
+  });
+}
+if(desktop){
+  ui.on("desktop-open-mode","change",event=>{
+    const value=(event.target as HTMLSelectElement).value;
+    if(value==="newWindow"||value==="reuseWindow")syncDesktopProjectSettings({key:"openMode",value});
+  });
+  ui.on("desktop-startup","change",event=>{
+    const value=(event.target as HTMLSelectElement).value;
+    if(value==="blank"||value==="lastProject")syncDesktopProjectSettings({key:"startup",value});
+  });
+  listen(window,"mgcanvas-project-settings-changed",()=>{if(desktopSettings.open)syncDesktopProjectSettings();});
+}
 async function refreshDesktopDrafts(){
   try{
     const drafts=await listDesktopDrafts();
@@ -3293,7 +3321,8 @@ function openDesktopSettings(){
   required<HTMLDetailsElement>("diagnostics").open=false;
   if(desktop)readDesktopCloseMode();
   ui.patch("desktop-settings-status",{hidden:true});
-  desktopSettings.showModal();if(desktop)void refreshDesktopDrafts();
+  desktopSettings.showModal();
+  if(desktop){syncDesktopProjectSettings();void refreshDesktopDrafts();}
 }
 listen(desktopSettings,"click",event=>{
   if(!nativeWorkspace||event.target!==desktopSettings)return;
@@ -3309,7 +3338,7 @@ async function chooseDesktopProject(copy=false){
   choosingDesktopFile=true;
   try{
     const result=await openDesktopFile(copy);
-    if(!result.ok&&result.code!=="CANCELLED")savedHint=result.message;
+    if(!result.ok&&result.code!=="CANCELLED")savedHint="打开失败 · "+(result.message??"无法打开工程。");
     if(copy&&result.ok&&typeof result.fileName==="string"&&typeof result.encoded==="string"){
       receiveProjectFile(new File([result.encoded],result.fileName));
     }
@@ -3364,7 +3393,8 @@ async function openProjectFile(file:File){
   await importProject(file.name,()=>file.text());
 }
 async function openDesktopProject(source:DesktopOpen):Promise<CanvasToolPayload>{
-  const blockers=canvasBlockers();
+  const blockers=projectOpenBlockers();
+  if(textOverlay.inComposition)blockers.push("TEXT_EDITOR");
   if(blockers.length)return {ok:false,code:"BUSY",message:"请先结束当前编辑或文件操作。",blockingReasons:blockers};
   return importProject(source.fileName,()=>source.encoded,source);
 }
@@ -3422,14 +3452,16 @@ function recoveryChoice(fileName:string,original:boolean,copyOnly:boolean):Promi
     dialog.showModal();
   });
 }
-type DesktopImport={fileId?:string;draftId?:string;recovery?:DesktopRecovery};
+type DesktopImport={fileId?:string;draftId?:string;recovery?:DesktopRecovery;restoreLast?:boolean};
 async function importProject(fileName:string,read:()=>string|undefined|Promise<string>,native?:DesktopImport):Promise<CanvasToolPayload>{
   if(reopening||desktop&&(Boolean(saving||importing)||closingDesktop))return {ok:false,code:"BUSY",message:"文件操作正在进行。"};
-  if(desktop){
+  const field=native?.fileId?textOverlay.field:undefined;
+  if(desktop&&!native?.fileId){
     textOverlay.finishOutside(null);
     if(textOverlay.active)return {ok:false,code:"BUSY",message:"请先完成正在输入的文字。"};
   }
-  const generation=editor.generation, revision=editor.history.revision;
+  const generation=editor.generation;
+  let revision=editor.history.revision;
   const workspace=required("workspace");
   applyInkActions(ink.interrupt());reopening=true;savedHint=undefined;
   if(desktop)workspace.inert=true;
@@ -3437,7 +3469,7 @@ async function importProject(fileName:string,read:()=>string|undefined|Promise<s
   function stillCurrent(){
     lifetime.signal.throwIfAborted();
     return generation===editor.generation&&revision===editor.history.revision&&
-      (!native||!canvasBlockers().some(reason=>reason!=="REOPENING"));
+      (!native||!projectOpenBlockers().some(reason=>reason!=="REOPENING"));
   }
   function changed():CanvasToolPayload{
     savedHint="已有新修改，未切换画板";
@@ -3449,6 +3481,7 @@ async function importProject(fileName:string,read:()=>string|undefined|Promise<s
     const decode=(value:string)=>decodeProject(value.replace(/^\uFEFF/,""));
     let project:ProjectPackage|undefined,draft:TextDraft|undefined,fileId=native?.fileId,useRecovery=false,decodeError:unknown;
     try{if(bytes!==undefined)project=decode(bytes);}catch(error){decodeError=error;}
+    if(!project&&native?.restoreLast)return {ok:false,code:"INVALID",message:"无法读取上次使用的工程。"};
     if(native?.recovery){
       try{
         const recovered=decode(native.recovery.encoded);
@@ -3472,6 +3505,11 @@ async function importProject(fileName:string,read:()=>string|undefined|Promise<s
     }
     if(!stillCurrent())return changed();
     if(desktop){
+      if(native?.fileId&&textOverlay.active){
+        textOverlay.finishOutside(null);
+        if(textOverlay.active)return {ok:false,code:"BUSY",message:"请先完成正在输入的文字。"};
+        revision=editor.history.revision;
+      }
       if(!await preserveDesktopBeforeOpen())throw new Error("当前画板的恢复文件尚未写入。");
       if(!stillCurrent())return changed();
       await bindDesktopProject(desktopFileId,fileId,native?.draftId);
@@ -3486,10 +3524,16 @@ async function importProject(fileName:string,read:()=>string|undefined|Promise<s
     return {ok:true,revision:currentLocalCommands().status().revision,fileName};
   }catch(error){
     if(native)lifetime.signal.throwIfAborted();
-    savedHint=error instanceof Error?"打开失败："+error.message:"无法打开项目。";
-    return {ok:false,code:"INVALID",message:savedHint};
+    const message=error instanceof Error?error.message:"无法打开工程。";
+    if(!native?.restoreLast)savedHint="打开失败 · "+message;
+    return {ok:false,code:"INVALID",message};
   }
-  finally{if(desktop)workspace.inert=false;reopening=false;desktopAutosave?.schedule();updateStatus();}
+  finally{
+    if(desktop)workspace.inert=false;
+    reopening=false;
+    if(field?.isConnected&&document.hasFocus())field.focus({preventScroll:true});
+    desktopAutosave?.schedule();updateStatus();
+  }
 }
 function exportProjectFile(encoding:ProjectEncoding){
   if(reopening||textOverlay.active)return;
@@ -3532,7 +3576,7 @@ if(nativeWorkspace){
   listen(window,"mgcanvas-menu",event=>{
     const action=event.detail;
     if(!actions.has(action)||closingDesktop)return;
-    if(fileActions.has(action)){
+    if(fileActions.has(action)&&!(desktop&&action==="open-project")){
       textOverlay.finishOutside(null);
       if(textOverlay.active)return;
     }
@@ -3563,6 +3607,10 @@ function canvasBlockers(){
   const inspectorReason=inspectorBlocker();
   if(inspectorReason)reasons.push(inspectorReason);
   return reasons;
+}
+function projectOpenBlockers(){
+  return canvasBlockers().filter(reason=>reason!=="TEXT_EDITOR"&&
+    (reason!=="MIND_TOPIC_DRAFT"||!textOverlay.active||outlineDialog.open));
 }
 let localCommands:ReturnType<typeof createLiveCommands>|undefined,commandGeneration:symbol|undefined;
 function currentLocalCommands(){

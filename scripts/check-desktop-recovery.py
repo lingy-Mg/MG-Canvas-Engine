@@ -168,6 +168,13 @@ def verify(cli, gui, directory, shots):
             expect(page.locator("#view-settings")).to_be_hidden()
             select("文件", "打开工程…")
             dismiss_file_dialog(running.pid, "打开 MG Canvas 工程")
+            page.locator("#desktop-settings-open").press("Enter")
+            settings = page.locator("#desktop-settings")
+            mode = settings.locator("#desktop-open-mode")
+            expect(mode).to_have_value("newWindow")
+            mode.select_option("reuseWindow")
+            expect(mode).to_have_value("reuseWindow")
+            settings.get_by_role("button", name="关闭设置").press("Enter")
             with subprocess.Popen([cli, "open", project], cwd=directory, env=env, stdout=subprocess.PIPE) as opening:
                 dialog = page.locator("#desktop-project-recovery")
                 expect(dialog).to_be_visible()
