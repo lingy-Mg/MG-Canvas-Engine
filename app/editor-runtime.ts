@@ -94,10 +94,11 @@ import type { ConnectionDrop, FlowMode } from "../features/flow-input.ts";
 import type { DropNode } from "../features/flow.ts";
 import { addWaypoint, createFlowNode, deleteBoardSelection, deleteFlowSelection, detachConnectorEnd, removeWaypoint, setFlowNodeLabel, withFlowNodeLabel } from "../features/flow.ts";
 import { MindMapInput } from "../features/mindmap-input.ts";
-import { deleteTopic,finishTopicDraft,foldTopic,getMap,importTopicOutline,importTopicRows,newMindDraft,parentIndex,reorderTopic,topicDraft,withTopicInput } from "../features/mindmap.ts";
+import { deleteTopic,finishTopicDraft,foldTopic,getMap,importTopicOutline,importTopicRows,newMindDraft,parentIndex,reorderTopic,setTopicCompletion,topicDraft,withTopicInput } from "../features/mindmap.ts";
 import type { TopicDraft,TopicRelation,TopicRef } from "../features/mindmap.ts";
 import {convertMarkdownToMindMap,convertMindMapToMarkdown} from "../features/mindmap-conversion.ts";
 import {mindMapMarkdown} from "../features/mindmap-markdown.ts";
+import {topicCompletionAction} from "../features/mindmap-completion.ts";
 import { topicBox,topicTier } from "../features/mindmap-layout.ts";
 import { demo,demoTitle } from "./demo.ts";
 import { attachBridge, watchInspector } from "./cli-bridge.ts";
@@ -570,7 +571,7 @@ function updateSelectionControls(change?:ChangeSet) {
       owner=JSON.stringify([item.id,selected?.topicId??null]);
       const properties=mindProperties(editor,item,selected,row,activeTheme,
         ()=>focusedMapTopic(item)?.topicId===selected?.topicId&&!lockControlsBusy()&&!mindDraft,
-        {focus:enterMind,rename:ref=>{enterMind(ref);requestTopic();},remove:deleteFocusedTopic,pasteOutline:openMindOutline,
+        {focus:enterMind,rename:ref=>{enterMind(ref);requestTopic();},remove:deleteFocusedTopic,pasteOutline:openMindOutline,complete:changeTopicCompletion,
           copyMarkdown:ref=>void copyAsMarkdown(ref.mapId,ref.topicId),toMarkdown:id=>convertMarkdownObject(id,"markdown"),
           selectMap:nativeWorkspace?ref=>{exitMind();editor.select(ref.mapId);canvas.focus({preventScroll:true});}:undefined});
       inspectorDraft=properties;sections.push(...properties.sections);
@@ -1752,9 +1753,10 @@ function openDropMenu(drop:ConnectionDrop){
 }
 function openTopicMenu(ref:TopicRef,client:Point):boolean{
   if(lockControlsBusy()||textOverlay.active)return false;
-  const map=getMap(editor,ref.mapId);
-  if(!map||editor.isLocked(map.id))return false;
+  const map=getMap(editor,ref.mapId),topic=map?.topics[ref.topicId];
+  if(!map||!topic||editor.isLocked(map.id)||editor.isHidden(map.id))return false;
   dismissArrange();enterMind(ref);
+  const generation=editor.generation,completion=topicCompletionAction(map,topic);
   const key=appleKeys?"Meta+":"Control+";
   const items:MenuEntry[]=([["cut","剪切节点","X"],["copy","复制节点","C"],["paste","粘贴为子节点","V"]] as const).map(([action,label,shortcut])=>({
     key:action,label,shortcut:key+shortcut,disabled:action==="cut"&&ref.topicId===map.rootId,
@@ -1763,7 +1765,9 @@ function openTopicMenu(ref:TopicRef,client:Point):boolean{
   items.push({key:"copy-markdown",label:"复制为 Markdown",run:()=>{dismissArrange(true);void copyAsMarkdown(ref.mapId,ref.topicId);}});
   if(ref.topicId===map.rootId)items.push({key:"to-markdown",label:"转换为 Markdown 文档",
     run:()=>{dismissArrange(true);convertMarkdownObject(ref.mapId,"markdown");}});
-  showArrange(canvas,items,"脑图节点剪贴板",client);
+  items.push({key:"completion-separator",separator:true},{key:"completion",label:completion.label,
+    run:()=>{dismissArrange(true);if(generation===editor.generation)changeTopicCompletion(ref,completion.complete);}});
+  showArrange(canvas,items,"脑图节点操作",client);
   return true;
 }
 function openArrange(id:Id|undefined,client:Point,source:HTMLElement,pinIndex?:number){
@@ -2628,7 +2632,7 @@ function startTopic(draft:TopicDraft,fromTree=false){
   const returnPanel=fromTree&&panel==="layers";if(returnPanel)dismissCanvasPanel();
   const topic=frame.topic;
   const paint=topicPaint(draft.map,topic,frame);
-  const labelBox=topicLabelBox(frame.box,draft.map.scale,frame.depth);
+  const labelBox=topicLabelBox(frame,draft.map.scale);
   const item:TextObject={...labelBox,kind:"text",id:topic.id,
     text:topic.text,fontSize:frame.fontSize,color:paint.textColor,align:"center"};
   function layout(value:string):Box{
@@ -2636,7 +2640,7 @@ function startTopic(draft:TopicDraft,fromTree=false){
     if(mindDraft&&motion.topics.liveRows(map.id))motion.topics.transition(mindDraft.map,mind.displayMap(map,draft.topicId),performance.now());
     mindDraft={...draft,map};
     const row=topicBox(mind.displayMap(map,draft.topicId),draft.topicId);
-    invalidate();return row?topicLabelBox(row.box,map.scale,row.depth):labelBox;
+    invalidate();return row?topicLabelBox(row,map.scale):labelBox;
   }
   const target:DraftTarget=!draft.before?{kind:"map",id:draft.topicId,mapId:draft.map.id,at:draft.map.origin}:
     draft.addition?{kind:draft.addition.relation,id:draft.topicId,mapId:draft.map.id,relativeTo:draft.addition.relativeTo}:
@@ -2663,7 +2667,7 @@ function startTopic(draft:TopicDraft,fromTree=false){
   },{kind:"topic",fill:paint.fill,darkFill:paint.darkFill,darkColor:paint.darkColor,weight:topicTier(frame.depth).weight,autoWidth:topic.appearance?.width===undefined,layout,
     present:()=>{
       const rows=motion.topics.liveRows(draft.map.id),row=rows&&topicBox(draft.map,draft.topicId,rows);
-      return row?topicLabelBox(row.box,draft.map.scale,row.depth):undefined;
+      return row?topicLabelBox(row,draft.map.scale):undefined;
     }},draft.newTopic,target);
   updateChrome();placeOverlay();invalidate();
 }
@@ -2674,6 +2678,10 @@ function keepTopicVisible(box:Box){
   const x=position.x<padding?padding-position.x:position.x+box.width*zoom>right?right-position.x-box.width*zoom:0;
   const y=position.y<padding?padding-position.y:position.y+box.height*zoom>bottom?bottom-position.y-box.height*zoom:0;
   if(x||y)editor.pan({x,y});
+}
+function changeTopicCompletion(ref:TopicRef,complete:boolean){
+  if(lockControlsBusy()||textOverlay.active||mindDraft||!setTopicCompletion(editor,ref,complete))return;
+  formatBar.close();canvas.focus({preventScroll:true});
 }
 function deleteFocusedTopic(current=mind.selected){
   if(!current)return;

@@ -9,6 +9,7 @@ import type { EditorSession } from "../session/editor.ts";
 import {inheritTopicParents,parentIndex,topicBox} from "./mindmap-layout.ts";
 import {removedTopicEndpointPatches} from "./flow-ports.ts";
 export {parentIndex} from "./mindmap-layout.ts";
+import {topicCompletionLabel,withTopicCompletion} from "./mindmap-completion.ts";
 
 export type TopicRef=Readonly<{mapId:Id;topicId:Id}>;
 export type TopicRelation="child"|"sibling";
@@ -246,6 +247,13 @@ export function withTopicInput(map:MindMap,id:Id,input:string,newTopic:boolean):
 }
 function editMap(editor:EditorSession,map:MindMap,label:string):boolean{
   return editor.commitEdit({label,patches:[{op:"putObject",value:map}]},editor.generation,[map.id]);
+}
+export function setTopicCompletion(editor:EditorSession,ref:TopicRef,complete:boolean):boolean{
+  if(editor.busy||editor.isLocked(ref.mapId)||editor.isHidden(ref.mapId))return false;
+  const map=getMap(editor,ref.mapId);
+  if(!map||!Object.hasOwn(map.topics,ref.topicId))return false;
+  const topic=map.topics[ref.topicId],next=withTopicCompletion(map,topic,complete);
+  return next!==map&&editMap(editor,next,topicCompletionLabel(map,topic,complete));
 }
 export function withMindLayout(map:MindMap,layout:unknown):MindMap|undefined {
   if(layout!=="left"&&layout!=="right"&&layout!=="balanced")return;

@@ -12,9 +12,11 @@ export const svgText=(text:string)=>text.toWellFormed().replace(/[\u0000-\u0008\
 const coordinate=(n:number)=>Number(n.toFixed(4));
 const point=({x,y}:Point)=>`${coordinate(x)} ${coordinate(y)}`;
 
-function branch(item:Extract<Primitive,{kind:"path"}>){
-  const color=svgText(item.color),width=coordinate(item.width),[a,b,c,d]=item.points;
+function topicPath(item:Extract<Primitive,{kind:"path"}>){
+  const color=svgText(item.color),width=coordinate(item.width);
   const style=`fill="none" stroke="${color}" stroke-width="${width}"`;
+  if(!item.curved)return `<polyline points="${item.points.map(point).join(" ")}" ${style} stroke-linecap="round" stroke-linejoin="round"/>`;
+  const [a,b,c,d]=item.points;
   if(!item.junction)return `<path d="M ${point(a)} C ${point(b)} ${point(c)} ${point(d)}" ${style} stroke-linecap="round"/>`;
   const {x1,xStart,mid,xEnd,x2}=topicBranchProfile(item),{start,end}=item.junction;
   const xy=(x:number,y:number)=>point({x,y});
@@ -54,7 +56,7 @@ export function renderMindMapSvg(group:DrawGroup,title:string,x:number,y:number,
   const markup:string[]=[];
   for(const item of group.items){
     if(item.kind==="box")markup.push(topicBox(item));
-    else if(item.kind==="path")markup.push(branch(item));
+    else if(item.kind==="path")markup.push(topicPath(item));
     else if(item.kind==="nodeLabel"){
       const {box,fontSize,weight}=item,cx=box.at.x+box.width/2,cy=box.at.y+box.height/2;
       context.font=nodeFont(fontSize,weight);

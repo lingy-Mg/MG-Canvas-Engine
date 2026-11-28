@@ -3,6 +3,7 @@ import {MAX_TOPIC_STROKE,MAX_TOPIC_WIDTH,MIN_TOPIC_WIDTH} from "../core/document
 import type {BoardDocument,Id,MindMap,TopicAppearance} from "../core/document.ts";
 import {foldTopic,MIND_THEMES,parentIndex,reorderTopic,withMindStyle,withTopicAppearances} from "../features/mindmap.ts";
 import type {TopicRef} from "../features/mindmap.ts";
+import {topicCompletionAction} from "../features/mindmap-completion.ts";
 import {DEFAULT_TOPIC_GAP} from "../features/mindmap-layout.ts";
 import type {LocalTopic} from "../features/mindmap-layout.ts";
 import type {WorkspaceTheme} from "../platform/theme.ts";
@@ -61,8 +62,9 @@ function mapStyleControls(editor:EditorSession,map:MindMap,live:LiveProperties,s
 }
 
 type TopicActions=Readonly<{
-  focus:(ref:TopicRef)=>void;rename:(ref:TopicRef)=>void;remove:(ref:TopicRef)=>void;pasteOutline:(ref:TopicRef)=>void;selectMap?:(ref:TopicRef)=>void;
+  focus:(ref:TopicRef)=>void;rename:(ref:TopicRef)=>void;remove:(ref:TopicRef)=>void;pasteOutline:(ref:TopicRef)=>void;
   copyMarkdown:(ref:TopicRef)=>void;toMarkdown:(id:Id)=>void;
+  complete:(ref:TopicRef,complete:boolean)=>void;selectMap?:(ref:TopicRef)=>void;
 }>;
 
 export function mindProperties(editor:EditorSession,map:MindMap,ref:TopicRef|undefined,row:LocalTopic|undefined,workspace:WorkspaceTheme,enabled:()=>boolean,actions:TopicActions){
@@ -92,6 +94,8 @@ export function mindProperties(editor:EditorSession,map:MindMap,ref:TopicRef|und
   }
   if(!ref)command("编辑脑图",()=>actions.focus(target));
   else command("编辑节点文字",()=>actions.rename(target));
+  const completion=topicCompletionAction(map,topic);
+  command(completion.label,()=>actions.complete(target,completion.complete));
   command("粘贴导入",()=>actions.pasteOutline(target));
   command("复制为 Markdown",()=>actions.copyMarkdown(target));
   if(root)command("转换为 Markdown 文档",()=>actions.toMarkdown(map.id));

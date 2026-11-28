@@ -22,7 +22,7 @@ import {automaticTextColor} from "../core/text-style.ts";
 import { plainTextWidth,textBoxWithSize,textFrame,wrapPlainText } from "../features/plain-text.ts";
 import { anchoredFlowPath,flowLabelAnchor } from "../features/flow.ts";
 import {endpointPoint} from "../features/flow-ports.ts";
-import { layoutIndex,layoutMap,topicCornerRadius,topicSidePort,topicTier } from "../features/mindmap-layout.ts";
+import { layoutIndex,layoutMap,topicCornerRadius,topicHorizontalPadding,topicSidePort,topicTier,TOPIC_CHECK_SPACE } from "../features/mindmap-layout.ts";
 import type {LocalTopic} from "../features/mindmap-layout.ts";
 import type {PaintedTopic} from "./mindmap-motion.ts";
 import {darkFlowPaint} from "./flow-palette.ts";
@@ -61,9 +61,10 @@ export function flowLabelBox(shape:ShapeObject):Box{
   const height=Math.max(0,shape.height*(triangle?.48:diamond?.34:1)-(diamond?8:10));
   return {at:point(center.x-width/2,center.y-height/2),width,height,rotation:shape.rotation};
 }
-export function topicLabelBox(box:Box,scale=1,depth=1):Box{
-  const tier=topicTier(depth),x=tier.padX*scale,y=tier.padY*scale;
-  return makeBox(point(box.at.x+x,box.at.y+y),box.width-2*x,box.height-2*y);
+export function topicLabelBox({box,depth,checkLabelWidth}:LocalTopic,scale=1):Box{
+  const completed=checkLabelWidth!==undefined,check=completed?TOPIC_CHECK_SPACE*scale:0;
+  const x=topicHorizontalPadding(box.width,depth,completed,scale),y=topicTier(depth).padY*scale;
+  return makeBox(point(box.at.x+x+check,box.at.y+y),box.width-2*x-check,box.height-2*y);
 }
 const branchWidth=(map:MindMap)=>1.8*(map.scale??1);
 
@@ -198,10 +199,15 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
         const underline=paint.underline?(node.topic.collapsed||!node.topic.childIds.length?node.side:"joined"):undefined;
         box(node.box,"rect",radius,paint.fill,paint.stroke,paint.strokeWidth,underline,{fill:paint.darkFill,stroke:paint.darkStroke});
         if(node.retiring)picks.pop();
-        const textBox=topicLabelBox(node.box,object.scale,node.depth);
+        const scale=(node.retiring??object).scale??1,textBox=topicLabelBox(node,scale);
         const tone=paint.darkColor!==paint.textColor?{darkColor:paint.darkColor}:{};
         items.push({kind:"nodeLabel",box:textBox,topicId:node.topic.id,text:node.topic.text||"未命名",rows:node.lines,fontSize:node.fontSize,
           weight:topicTier(node.depth).weight,color:paint.textColor,maxLines:node.lines.length,...tone});
+        if(node.checkLabelWidth!==undefined){
+          const x=textBox.at.x+(textBox.width-node.checkLabelWidth*scale)/2,y=at.y+node.box.height/2;
+          line([point(x-15*scale,y),point(x-12*scale,y+3*scale),point(x-6*scale,y-3*scale)],
+            paint.textColor,1.8*scale,undefined,false,false,.9*scale,{darkColor:paint.darkColor});
+        }
         if(node.topic.collapsed&&node.topic.childIds.length){
           const x=at.x+(left?5:node.box.width-5),y=at.y+7;
           items.push({kind:"text",at:point(x,y),text:"+",size:10,color:paint.textColor,align:"center",weight:700,...tone});

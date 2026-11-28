@@ -1,5 +1,5 @@
 import { assertDocument, freezeData, isBranchColors, isRecord, objectById, readDocument, validFlowLabelSize } from "../core/document.ts";
-import type { BoardDocument, BoardObject, Id, MindMap } from "../core/document.ts";
+import type { BoardDocument, BoardObject, Id, MindMap, Topic } from "../core/document.ts";
 import {MAX_CARD_TEXT,validCardStyle} from "../core/card.ts";
 import type {ShapeObject} from "../core/document.ts";
 import { assertAsset, AssetVault, MAX_IMAGE_BYTES, MAX_TOTAL_ASSET_BYTES } from "../features/image-assets.ts";
@@ -38,6 +38,38 @@ function unpackMapStyle(map:MindMap):MindMap{
   const {theme:_packed,...base}=map;
   return {...base,...(theme===null?{}:{theme}),...(spacing===null?{}:{spacing}),...(scale===null?{}:{scale}),...(skin===null?{}:{skin}),
     ...(branchColors===undefined?{}:{branchColors})};
+}
+
+type TopicCompletions=Record<Id,Record<Id,boolean>>;
+// Keep the v1 project readable by releases that validate the original topic keys.
+function packTopicCompletions(map:MindMap,stored:TopicCompletions):MindMap{
+  let topics:Record<Id,Topic>|undefined;
+  for(const topic of Object.values(map.topics)){
+    if(topic.completed===undefined)continue;
+    const {completed,...base}=topic;
+    (stored[map.id]??=Object.create(null))[topic.id]=completed;
+    (topics??={...map.topics})[topic.id]=base;
+  }
+  return topics?{...map,topics}:map;
+}
+function unpackTopicCompletions(doc:BoardDocument,stored:unknown):BoardDocument{
+  if(stored===undefined)return doc;
+  const error="工程中的脑图完成记录无效。";
+  if(!isRecord(stored))throw new Error(error);
+  const objects={...doc.objects};
+  for(const [mapId,states] of Object.entries(stored)){
+    const map=objectById(doc,mapId);
+    if(map?.kind!=="mindmap"||!isRecord(states))throw new Error(error);
+    const topics={...map.topics};
+    for(const [id,completed] of Object.entries(states)){
+      if(!Object.hasOwn(map.topics,id)||typeof completed!=="boolean")throw new Error(error);
+      const topic=map.topics[id];
+      if(topic.completed!==undefined&&topic.completed!==completed)throw new Error(error);
+      topics[id]={...topic,completed};
+    }
+    objects[mapId]={...map,topics};
+  }
+  return freezeData({...doc,objects});
 }
 // Older shape readers preserve arbitrary stroke tokens and the human-readable label.
 // Keep the source in the label so it also survives a round trip through those readers.
@@ -118,12 +150,13 @@ export function encodeProject(doc:BoardDocument,vault:AssetVault,names?:ProjectN
   // Legacy readers validate object keys, and ignore optional package metadata.
   const uneditedConnectors:Id[]=[],shadowlessImages:Id[]=[],portCurves:Id[]=[],autoFrom:Id[]=[],autoTo:Id[]=[];
   const flowLabelSizes:Record<Id,number>=Object.create(null);
+  const topicCompletions:TopicCompletions=Object.create(null);
   const document=projectObjects(doc,object=>{
     let item=object;
     if((item.kind==="shape"||item.kind==="connector")&&item.labelFontSize!==undefined){
       const {labelFontSize,...rest}=item;flowLabelSizes[item.id]=labelFontSize;item=rest;
     }
-    if(item.kind==="mindmap")return packMapStyle(item);
+    if(item.kind==="mindmap")return packTopicCompletions(packMapStyle(item),topicCompletions);
     if(item.kind==="shape")return packCard(item);
     if(item.kind==="connector"&&(item.unedited||item.portCurve||item.autoPorts)){
       if(item.autoPorts==="from"||item.autoPorts==="both")autoFrom.push(item.id);
@@ -138,6 +171,7 @@ export function encodeProject(doc:BoardDocument,vault:AssetVault,names?:ProjectN
     return item;
   });
   const result=JSON.stringify({format:PROJECT_NAME,version:1,document,assets,...readProjectNames(names),...(Object.keys(flowLabelSizes).length?{flowLabelSizes}:{}),
+    ...(Object.keys(topicCompletions).length?{topicCompletions}:{}),
     ...(uneditedConnectors.length?{uneditedConnectors}:{}),...(shadowlessImages.length?{shadowlessImages}:{}),...(portCurves.length?{portCurves}:{}),
     ...(autoFrom.length?{autoFrom}:{}),...(autoTo.length?{autoTo}:{})});
   if(result.length>MAX_PROJECT_CHARS)throw new Error("项目过大。");
@@ -155,9 +189,10 @@ export function decodeProject(json:string):ProjectPackage {
   if(!data||typeof data!=="object"||!("format" in data)||data.format!==PROJECT_NAME||
       !("version" in data)||data.version!==1||!("document" in data)||!("assets" in data)||
       !data.assets||typeof data.assets!=="object"||Array.isArray(data.assets))throw new Error("不支持此项目格式。");
-  const doc=readProjectDocument(data.document,"uneditedConnectors" in data?data.uneditedConnectors:undefined,
+  const unpacked=readProjectDocument(data.document,"uneditedConnectors" in data?data.uneditedConnectors:undefined,
     "shadowlessImages" in data?data.shadowlessImages:undefined,"portCurves" in data?data.portCurves:undefined,
-    "autoFrom" in data?data.autoFrom:undefined,"autoTo" in data?data.autoTo:undefined,"flowLabelSizes" in data?data.flowLabelSizes:undefined), payload=data.assets as Record<Id,unknown>;
+    "autoFrom" in data?data.autoFrom:undefined,"autoTo" in data?data.autoTo:undefined,"flowLabelSizes" in data?data.flowLabelSizes:undefined);
+  const doc=unpackTopicCompletions(unpacked,"topicCompletions" in data?data.topicCompletions:undefined),payload=data.assets as Record<Id,unknown>;
   const keys=Object.keys(payload);
   if(keys.length!==Object.keys(doc.assets).length)throw new Error("项目图片清单不一致。");
   let total=0;

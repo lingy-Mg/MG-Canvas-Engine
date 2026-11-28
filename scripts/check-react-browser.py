@@ -2,11 +2,14 @@
 
 import argparse
 import base64
+from io import BytesIO
 import json
 import os
 from pathlib import Path
 import subprocess
 import sys
+import xml.etree.ElementTree as ET
+import zipfile
 
 from playwright.sync_api import expect, sync_playwright
 from workspace_browser_controls import open_header_disclosure
@@ -233,7 +236,7 @@ def verify_desktop_bridge(context, url):
       const state = {next: null, serial: 0, jobs: [], replies: new Map()};
       const currentView = () => ({label: new URLSearchParams(location.search).get("window") || "main"});
       const files = window.desktopTestFiles = {
-        saves: [], checkpoints: [], bindings: [], closeRequests: 0, fullscreen: false,
+        saves: [], checkpoints: [], bindings: [], mindExports: {}, closeRequests: 0, fullscreen: false,
         finish(result, error) {
           const save = state.save;
           state.save = undefined;
@@ -244,7 +247,7 @@ def verify_desktop_bridge(context, url):
       window.isTauri = true;
       window.__TAURI_INTERNALS__ = {
         metadata: {get currentWebview() { return currentView(); }, get currentWindow() { return currentView(); }},
-        invoke: (command, args) => {
+        invoke: (command, args, options) => {
         if (command === "plugin:window|is_fullscreen") return Promise.resolve(files.fullscreen);
         if (command === "plugin:window|set_fullscreen") {
           files.fullscreen = args.value;
@@ -266,6 +269,11 @@ def verify_desktop_bridge(context, url):
           if (state.save) throw Error("Overlapping desktop saves");
           files.saves.push(args);
           return new Promise((resolve, reject) => { state.save = {resolve, reject}; });
+        }
+        if (command === "desktop_export_mindmap") {
+          const format = options.headers['x-mgcanvas-format'];
+          files.mindExports[format] = Array.from(args);
+          return Promise.resolve(`完成计划.${format}`);
         }
         if (command === "desktop_checkpoint") {
           files.checkpoints.push(args);
@@ -453,6 +461,127 @@ def verify_desktop_bridge(context, url):
     assert copied["fileName"] == "导入副本.mgcanvas" and json.loads(copied["encoded"])["document"] == expected["document"]
     assert legacy.evaluate("desktopTestFiles.bindings.at(-1).fileId") is None
     legacy.close()
+
+
+    completion = context.new_page()
+    completion.emulate_media(reduced_motion="reduce")
+    completion.on("pageerror", lambda error: errors.append(str(error)))
+    completion.goto(url)
+    verify_mindmap_completion(completion, lambda action, **args: invoke_on(completion, action, **args))
+    assert not errors, errors
+    completion.close()
+
+
+def verify_mindmap_completion(page, invoke):
+    def topic(topic_id, text, children=(), collapsed=False, **style):
+        return {"id": topic_id, "text": text, "childIds": list(children), "collapsed": collapsed, **style}
+
+    root = topic("root", "完成计划", ["branch", "leaf"], appearance={"fill": "#ffffff", "textColor": "#307755"})
+    branch = topic("branch", "现场准备", ["first", "second"], collapsed=True)
+    topics = {item["id"]: item for item in [root, branch, topic("first", "清点设备"), topic("second", "确认时间"), topic("leaf", "随访")]}
+    mindmap = {"kind": "mindmap", "id": "map", "origin": {"x": 0, "y": 0}, "rootId": "root", "layout": "right", "topics": topics}
+    initial = {"format": "mg-canvas.project", "version": 1, "assets": {}, "document": {
+        "schemaVersion": 1, "id": "mind-completion", "theme": "paper", "order": ["map"], "objects": {"map": mindmap}, "assets": {}}}
+    filename = "完成计划.mgcanvas"
+
+    def open_project(encoded):
+        opened = invoke("open", fileName=filename, encoded=encoded, fileId="completion-file")
+        assert opened["ok"], opened
+        return invoke("call", name="canvas_view", arguments={"action": "locate", "ids": ["map"]})["viewport"]
+
+    def saved_flags():
+        snapshot = json.loads(invoke("snapshot")["encoded"])
+        return snapshot.get("topicCompletions", {}).get("map", {})
+
+    canvas = page.locator("#canvas")
+    bar = page.locator("#text-format-bar")
+    camera = open_project(json.dumps(initial))
+
+    def screen(x, y):
+        return camera["offset"]["x"] + x * camera["zoom"], camera["offset"]["y"] + y * camera["zoom"]
+
+    def click_topic(x, y, button="left"):
+        sx, sy = screen(x, y)
+        canvas.click(position={"x": sx, "y": sy}, button=button)
+
+    def command(section, name):
+        bar.get_by_role("button", name=section, exact=True).click()
+        page.get_by_role("button", name=name, exact=True).click()
+        expect(canvas).to_be_focused()
+
+    def context_action(x, y, label):
+        click_topic(x, y, button="right")
+        page.get_by_role("menuitem", name=label, exact=True).click()
+        expect(canvas).to_be_focused()
+
+    click_topic(216, 28.5)
+    assert saved_flags() == {}
+    command("分支操作", "标记完成")
+    assert saved_flags() == {"leaf": True}
+    context_action(216, 28.5, "取消完成")
+    assert saved_flags() == {}
+    canvas.click(position={"x": 20, "y": 150})
+    context_action(216, -28.5, "完成整个分支")
+    hidden_leaves = {"first": True, "second": True}
+    assert saved_flags() == hidden_leaves
+    context_action(216, -28.5, "重开整个分支")
+    assert saved_flags() == {}
+    native_menu(page, "undo")
+    assert saved_flags() == hidden_leaves
+    click_topic(0, 0)
+    command("脑图操作", "完成整张脑图")
+    all_leaves = hidden_leaves | {"leaf": True}
+    assert saved_flags() == all_leaves
+
+    exports = {}
+    for kind in ("svg", "pdf", "pptx"):
+        native_menu(page, "mind-export-" + kind)
+        expect(page.locator("#status")).to_contain_text("已导出脑图 · 完成计划." + kind)
+        exports[kind] = bytes(page.evaluate("kind => desktopTestFiles.mindExports[kind]", kind))
+    svg = ET.fromstring(exports["svg"])
+    ns = {"svg": "http://www.w3.org/2000/svg"}
+    assert ["".join(label.itertext()) for label in svg.findall(".//svg:text", ns)] == ["完成计划", "现场准备", "+", "随访"]
+    checks = svg.findall(".//svg:polyline", ns)
+    assert len(checks) == 3
+    root_mark = checks[0]
+    assert root_mark.attrib["stroke"] == "#307755"
+    _, _, x, y, _, _ = map(float, root_mark.attrib["points"].split())
+    sx, sy = screen(x, y)
+    pixels = canvas.evaluate("""(canvas, [x,y]) => {
+      const px = Math.floor(x * canvas.width / canvas.clientWidth), py = Math.floor(y * canvas.height / canvas.clientHeight);
+      return [...canvas.getContext('2d').getImageData(px-1, py-1, 3, 3).data];
+    }""", [sx, sy])
+
+    def mark_pixels(rgba):
+        return any(sum(abs(a - b) for a, b in zip(rgba[i:i+3], [48, 119, 85])) < 40 for i in range(0, len(rgba), 4))
+
+    assert mark_pixels(pixels), pixels
+    assert exports["pdf"].startswith(b"%PDF-") and b"/Subtype /Image" in exports["pdf"]
+    with zipfile.ZipFile(BytesIO(exports["pptx"])) as deck:
+        image = next(name for name in deck.namelist() if name.startswith("ppt/media/") and name.endswith(".png"))
+        png = base64.b64encode(deck.read(image)).decode("ascii")
+    left, top, width, _ = map(float, svg.attrib["viewBox"].split())
+    raster = page.evaluate("""async ([png, x, y, width]) => {
+      const image = await createImageBitmap(new Blob([Uint8Array.from(atob(png), c=>c.charCodeAt(0))], {type:'image/png'}));
+      const canvas = new OffscreenCanvas(image.width, image.height), c = canvas.getContext('2d');
+      c.drawImage(image, 0, 0); image.close();
+      const scale = canvas.width / width;
+      return [...c.getImageData(Math.floor(x * scale)-1, Math.floor(y * scale)-1, 3, 3).data];
+    }""", [png, x - left, y - top, width])
+    assert mark_pixels(raster), raster
+
+    native_menu(page, "save")
+    expect(page.locator("#status")).to_have_text("保存中…")
+    saved = page.evaluate("desktopTestFiles.saves.at(-1).encoded")
+    page.evaluate("fileName => desktopTestFiles.finish({fileId:'completion-file', fileName})", filename)
+    expect(page.locator("#status")).to_have_text("已保存到工程文件")
+    page.reload()
+    camera = open_project(saved)
+    assert saved_flags() == all_leaves
+    context_action(0, 0, "重开整张脑图")
+    assert saved_flags() == {}
+    native_menu(page, "undo")
+    assert saved_flags() == all_leaves
 
 
 def verify_new_desktop_project(main, invoke):

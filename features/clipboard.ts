@@ -239,7 +239,8 @@ export function pasteTopicClipboard(editor:EditorSession,fragment:ClipboardFragm
   if(!map||!source)return;
   const id=allocateId("topic"),plan=planTopicAddition(map,target.topicId,"child",id);
   if(!plan)return;
-  const topic={...plan.map.topics[id],text:source.text,...(source.appearance?{appearance:source.appearance}:{})};
+  const {text,appearance,completed}=source;
+  const topic={...plan.map.topics[id],text,...(appearance?{appearance}:{}),...(completed===undefined?{}:{completed})};
   const next={...plan.map,topics:{...plan.map.topics,[id]:topic}};
   if(editor.commitEdit({label:"粘贴脑图子节点",patches:[{op:"putObject",value:next}]},editor.generation,[map.id]))return {mapId:map.id,topicId:id};
 }

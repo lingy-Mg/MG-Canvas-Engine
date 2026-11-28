@@ -3,13 +3,15 @@ import {estimatedTextWidth,graphemePrefix,normalizeBreaks,textRows} from "./text
 import {inkWidth,nodeFont,topicMeasureContext} from "../platform/text-metrics.ts";
 import type { Id, MindMap,Topic } from "../core/document.ts";
 import type { Box,Point } from "../core/geometry.ts";
+import {completedTopicIds} from "./mindmap-completion.ts";
 
-export type LocalTopic=Readonly<{topic:Topic;box:Box;depth:number;branch:number;side:"left"|"right";parent?:Id;lines:readonly string[];fontSize:number}>;
-type Dimensions=Readonly<{width:number;height:number;lines:readonly string[];fontSize:number}>;
+export type LocalTopic=Readonly<{topic:Topic;box:Box;depth:number;branch:number;side:"left"|"right";parent?:Id;lines:readonly string[];fontSize:number;checkLabelWidth?:number}>;
+type Dimensions=Readonly<{width:number;height:number;lines:readonly string[];fontSize:number;checkLabelWidth?:number}>;
 const layouts=new WeakMap<MindMap["topics"],{context?:CanvasRenderingContext2D;entries:Map<string,readonly LocalTopic[]>}>();
 // Immutable topics survive sibling style edits. Reflow the visible tree, but measure only changed topics.
 const measurements=new WeakMap<Topic,{context?:CanvasRenderingContext2D;tiers:Dimensions[]}>();
 export const DEFAULT_TOPIC_GAP=17;
+export const TOPIC_CHECK_SPACE=16;
 const tiers=[
   {fontSize:18,weight:800,minWidth:126,minHeight:48,padX:12,padY:8,gap:1},
   {fontSize:15,weight:700,minWidth:84,minHeight:40,padX:10,padY:7,gap:1},
@@ -18,6 +20,11 @@ const tiers=[
 ] as const;
 const columnStep=[0,199,188];
 export const topicTier=(depth:number)=>tiers[Math.min(depth,tiers.length-1)];
+export function topicHorizontalPadding(width:number,depth:number,completed:boolean,scale=1):number{
+  const {padX,fontSize}=topicTier(depth);
+  // Keep room for a full-width character even at the minimum fixed topic width.
+  return completed?Math.min(padX*scale,Math.max(0,(width-(TOPIC_CHECK_SPACE+fontSize)*scale)/2)):padX*scale;
+}
 const point=(x:number,y:number):Point=>({x,y});
 const box=(at:Point,width:number,height:number):Box=>({at,width,height,rotation:0});
 export function topicSidePort(box:Box,depth:number,left:boolean):Point{
@@ -29,24 +36,24 @@ export function topicCornerRadius(map:MindMap,row:LocalTopic):number{
 export function topicWorldBox(map:MindMap,box:Box):Box{
   return {...box,at:point(box.at.x+map.origin.x,box.at.y+map.origin.y)};
 }
-function size(topic:Topic,depth:number,context?:CanvasRenderingContext2D):Dimensions{
+function size(topic:Topic,depth:number,completed:boolean,context?:CanvasRenderingContext2D):Dimensions{
   const role=Math.min(depth,tiers.length-1),tier=tiers[role];
   let cached=measurements.get(topic);
   if(!cached||cached.context!==context){cached={context,tiers:[]};measurements.set(topic,cached);}
-  const previous=cached.tiers[role];if(previous)return previous;
+  const key=role*2+Number(completed),previous=cached.tiers[key];if(previous)return previous;
   const {fontSize,weight,minWidth,minHeight,padX,padY}=tier;
   const original=normalizeBreaks(topic.text||"未命名"),text=graphemePrefix(original,MAX_TOPIC_LENGTH);
   const display=text.length<original.length?text+"…":text;
   if(context)context.font=nodeFont(fontSize,weight);
   const measure=context?(s:string)=>inkWidth(context.measureText(s)):undefined;
-  let width=topic.appearance?.width,lines:string[];
-  if(width===undefined){
-    lines=display.split("\n");
-    const longest=Math.max(...lines.map(row=>measure?measure(row):estimatedTextWidth(row,fontSize)));
-    width=Math.max(minWidth,Math.ceil(longest)+2*padX+2);
-  }else lines=textRows(display,width-2*padX,fontSize,{measure});
+  let width=topic.appearance?.width;
+  const check=completed?TOPIC_CHECK_SPACE:0;
+  const lines=width===undefined?display.split("\n"):
+    textRows(display,width-2*topicHorizontalPadding(width,depth,completed)-check,fontSize,{measure});
+  const longest=width===undefined||completed?Math.max(...lines.map(row=>measure?measure(row):estimatedTextWidth(row,fontSize))):0;
+  width??=Math.max(minWidth,Math.ceil(longest)+2*padX+2+check);
   const height=Math.max(minHeight,Math.ceil(lines.length*fontSize*1.35)+2*padY);
-  return cached.tiers[role]={width,height,lines,fontSize};
+  return cached.tiers[key]={width,height,lines,fontSize,...(completed?{checkLabelWidth:longest}:{})};
 }
 export function layoutMap(map:MindMap):readonly LocalTopic[]{
   const scale=map.scale??1,spacing=map.spacing??DEFAULT_TOPIC_GAP;
@@ -57,13 +64,14 @@ export function layoutMap(map:MindMap):readonly LocalTopic[]{
   if(!cached||cached.context!==context){cached={context,entries:new Map()};layouts.set(map.topics,cached);}
   const cache=cached.entries,previous=cache.get(key);if(previous)return previous;
   const root=map.topics[map.rootId], dimensions=new Map<Id,Dimensions>(), height=new Map<Id,number>();
+  const completed=completedTopicIds(map);
   type Side="left"|"right";
   const widths:Record<Side,number[]>={left:[],right:[]};
   const pending:Array<[Topic,number,Side,boolean]>=[[root,0,"right",false]];
   while(pending.length){
     const [topic,depth,side,exit]=pending.pop()!,kids=topic.collapsed?[]:topic.childIds;
     if(!exit){
-      const base=size(topic,depth,context);
+      const base=size(topic,depth,completed.has(topic.id),context);
       dimensions.set(topic.id,scale===1?base:{...base,width:base.width*scale,height:base.height*scale,fontSize:base.fontSize*scale});
       if(depth<columnStep.length)widths[side][depth]=Math.max(widths[side][depth]??0,base.width*scale);
       if(!depth)widths.left[0]=base.width*scale;
@@ -80,7 +88,7 @@ export function layoutMap(map:MindMap):readonly LocalTopic[]{
   }
   const rootSize=dimensions.get(root.id)!;
   const output:LocalTopic[]=[{topic:root,box:box(point(-rootSize.width/2,-rootSize.height/2),rootSize.width,rootSize.height),
-    depth:0,branch:-1,side:"right",lines:rootSize.lines,fontSize:rootSize.fontSize}];
+    depth:0,branch:-1,side:"right",lines:rootSize.lines,fontSize:rootSize.fontSize,checkLabelWidth:rootSize.checkLabelWidth}];
   if(!root.collapsed){
     const columns:Record<Side,number[]>={left:[0],right:[0]};
     for(const side of ["left","right"] as const)for(let depth=1;depth<widths[side].length;depth++){
@@ -105,7 +113,8 @@ export function layoutMap(map:MindMap):readonly LocalTopic[]{
       const sign=r.side==="left"?-1:1;
       // Underlined descendants share an inward edge relative to their own parent, even when labels have different widths.
       const x=r.depth<columnStep.length?sign*columns[r.side][r.depth]:r.parentEdge+sign*(30*scale+gapAt(r.depth)+d.width/2);
-      output.push({topic,box:box(point(x-d.width/2,r.y-d.height/2),d.width,d.height),depth:r.depth,branch:r.branch,side:r.side,parent:r.parent,lines:d.lines,fontSize:d.fontSize});
+      output.push({topic,box:box(point(x-d.width/2,r.y-d.height/2),d.width,d.height),depth:r.depth,branch:r.branch,side:r.side,parent:r.parent,
+        lines:d.lines,fontSize:d.fontSize,checkLabelWidth:d.checkLabelWidth});
       if(!topic.collapsed)enqueue(topic.childIds,r.depth+1,r.y,r.side,topic.id,x+sign*d.width/2,r.branch);
     }
   }
