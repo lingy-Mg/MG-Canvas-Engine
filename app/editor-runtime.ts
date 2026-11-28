@@ -81,6 +81,7 @@ import type { ProjectEncoding,ProjectNames,ProjectPackage } from "../platform/pr
 import { AssetVault,MAX_IMAGE_BYTES } from "../features/image-assets.ts";
 import {graphemePrefix,isTextKey} from "../features/text-layout.ts";
 import {TopicTree} from "./topic-tree.ts";
+import {MindOutlineEditor} from "./mind-outline-editor.ts";
 import {kindNames as names,layerTitle as title,layerQuery,LayerSearch,LAYER_PAGE_SIZE,layerPageIds,pageOfLayer} from "./layer-search.ts";
 import { MAX_LABEL_LENGTH,MAX_TEXT_LENGTH } from "../features/plain-text.ts";
 import { createText,deleteStandalone,duplicateStandalone,importStandalone,moveStandaloneLayer,planTextStyle,referencedAssetIds,saveText,setTextStyle } from "../features/standalone.ts";
@@ -312,6 +313,29 @@ const topicTree=treeHost&&new TopicTree(treeHost,model=>present(()=>ui.topics.se
   search:()=>searchInput?.focus({preventScroll:true}),
   clear:()=>{clearLayerInput();applyLayerSearch("");},
   canvas:()=>{dismissCanvasPanel();canvas.focus({preventScroll:true});},
+});
+const outlineEditor=new MindOutlineEditor(editor,required("mind-workbench"),model=>present(()=>ui.mindOutline.set(model)),{
+  ready:()=>!lockControlsBusy()&&!textOverlay.active&&!flow.working&&!closingDesktop&&!(paths.mode==="draw"&&paths.points.length),
+  prepare:()=>{
+    resetInspectorForCanvas();dismissArrange();dismissCanvasPanel();formatBar.close();
+    ui.patch("mind-workbench-status",{hidden:true,caption:""});
+    setInkMode(false);setFlowMode();armText(false);editor.setTool("select");
+    if(mind.armed)mind.armCreate(false);
+  },
+  canvas:ref=>{
+    dismissArrange();
+    const topic=ref??singleTopicSelection();
+    if(topic&&!chooseTreeTopic(topic)){
+      const map=getMap(editor,topic.mapId),row=map&&topicBox(map,topic.topicId);
+      if(row)keepTopicVisible(row.box);else revealLayerObject(topic.mapId);
+    }
+    canvas.focus({preventScroll:true});invalidate();
+  },
+  focused:focusedMapTopic,
+  select:ref=>chooseTreeTopic(ref,false),
+  edit:(ref,relation)=>{if(chooseTreeTopic(ref,false))requestTopic(relation);},
+  finish:()=>{if(textOverlay.finishOutside(null))outlineEditor.focus();},
+  history:changeHistory,menu:openOutlineMarkdownMenu,
 });
 let layerReturn:{page:number;anchor?:Id;scroll:number;selection?:Id}|undefined;
 let layerPage=0,renderedLayerPage=-1,layerSession=editor.generation;
@@ -696,6 +720,7 @@ function updateStatus() {
     activeCopy&&activeCopy!==writeSlot()&&localCopies?.hasIndexed()?(writeSlot()==="ink"?"首次保存会另建手写副本，保留原件":"旧副本；首次保存会另建当前副本"):
     editor.dirty?"未保存":"已保存到此浏览器");
   ui.patch("status",{caption,title:caption,"data-workspace":recovery?.state});
+  if(!savedHint)ui.patch("mind-workbench-status",{hidden:true,caption:""});
   const notice=desktopSaveError??(journal?.error?"自动保存失败 · "+journal.error:journal?.fallback?"已保存在恢复副本 · "+journal.fallback:
     savedHint?.includes("失败")?savedHint:undefined);
   if(nativeWorkspace)ui.patch("canvas-notice",{hidden:!notice,caption:notice});
@@ -830,6 +855,7 @@ function updateChrome() {
     ui.patch("layer-lock",{hidden:ids.length>0&&editor.lockedSelectionCount===ids.length,disabled:!ids.length||restricted});
   }
   ui.patch("zoom-read",{caption:editor.camera.zoom<.01?"<1%":Math.round(editor.camera.zoom*100)+"%"});
+  outlineEditor.sync();
   updateStatus();
 }
 let previousDoc=editor.doc;
@@ -840,7 +866,7 @@ let previousTopics:typeof editor.selectedTopics|undefined;
 let previousSelection:readonly string[]|undefined,previousLocks=-1,previousVisibility=-1;
 cleanups.push(editor.listen(change=>{
   if(previousDoc!==editor.doc){
-    const animate=change&&previousDoc.id===editor.doc.id&&motionPreference?.matches&&!document.hidden&&width&&height;
+    const animate=change&&!outlineEditor.active&&previousDoc.id===editor.doc.id&&motionPreference?.matches&&!document.hidden&&width&&height;
     const old=animate?motion.capture(change,id=>projector.group(id,scenePatch),id=>projector.paintOrder(id)):undefined;
     if(sceneDoc!==editor.doc){projector.update(editor.doc,change);sceneDoc=editor.doc;scenePatchDirty=true;}
     if(old&&change){
@@ -1114,6 +1140,7 @@ function openHeaderPopover(){
   return root.querySelector<HTMLElement>(".header-disclosure[open] > .header-popover");
 }
 function placeOverlay(previewingConnection=false){
+  if(outlineEditor.active){formatBar.hide();return;}
   if(previewingConnection||editor.marquee||mind.pointer?.moving){formatBar.hide();return;}
   const external=formatBar.activeTarget();
   formatBar.propertiesEnabled=!textOverlay.active;
@@ -1710,6 +1737,7 @@ function dismissArrange(focus=false,preset?:DropNode){
     if(!flow.finishDrop(drop,preset)){savedHint="无法在此处创建连线。";updateChrome();invalidate();}
   }
   if(focus){
+    if(source&&outlineEditor.root.contains(source)){source.focus({preventScroll:true});return;}
     const id=source?.dataset.id;
     if(id&&!layerRows.has(id)&&withinLayerPage(id))updateLayers();
     (id?layerElement(id)??canvas:canvas).focus({preventScroll:true});
@@ -1746,6 +1774,21 @@ function showArrange(source:HTMLElement,items:MenuEntry[],label:string,client?:P
   placeArrange();
   const first=enabledMenuItems()[0];
   (first??arrangeMenu).focus({preventScroll:true});first?.scrollIntoView?.({block:"nearest"});
+}
+function openOutlineMarkdownMenu(source:HTMLElement,ref:TopicRef,point?:Point){
+  const map=getMap(editor,ref.mapId),generation=editor.generation;
+  if(!map||!outlineEditor.shows(map)||lockControlsBusy()||textOverlay.active)return;
+  const bounds=source.getBoundingClientRect();
+  const run=(action:()=>void)=>()=>{
+    dismissArrange(true);
+    if(editor.generation===generation&&outlineEditor.shows(map))action();
+  };
+  dismissArrange();
+  showArrange(source,[
+    {key:"outline-copy-map",label:"复制整张脑图为 Markdown",run:run(()=>void copyAsMarkdown(map.id))},
+    {key:"outline-copy-branch",label:"复制此分支为 Markdown",hidden:ref.topicId===map.rootId,run:run(()=>void copyAsMarkdown(map.id,ref.topicId))},
+    {key:"outline-convert",label:"转换为 Markdown 文档",disabled:editor.isLocked(map.id),run:run(()=>convertMarkdownObject(map.id,"markdown"))},
+  ],"大纲 Markdown 操作",point??{x:bounds.left,y:bounds.bottom+4});
 }
 function openDropMenu(drop:ConnectionDrop){
   dismissArrange();menuDrop=drop;
@@ -1910,6 +1953,7 @@ listen(document,"focusin",event=>{
 // Keyboard and accessibility activation can click a control without a pointerdown.
 listen(document,"click",event=>{if(event.detail===0)finishForControl(event);},true);
 listen(document,"wheel",event=>{
+  if(outlineEditor.active&&event.target instanceof Node&&outlineEditor.root.contains(event.target))return;
   if(!(event.target instanceof Node&&formatBar.root.contains(event.target)))textOverlay.finishOutside(event.target);
 },{capture:true,passive:true});
 listen(document,"keydown",event=>{
@@ -1925,9 +1969,13 @@ listen(document,"keydown",event=>{
     return;
   }
   if(key!=="s")return;
-  if(!textOverlay.active&&(!desktop||event.target===canvas||keyboardLayer(event.target)||ignoreShortcut(event.target)))return;
+  const outline=outlineEditor.active&&event.target instanceof Node&&outlineEditor.root.contains(event.target);
+  if(!textOverlay.active&&!outline&&(!desktop||event.target===canvas||keyboardLayer(event.target)||ignoreShortcut(event.target)))return;
   event.preventDefault();event.stopPropagation();if(event.repeat)return;
-  if(textOverlay.active){textOverlay.finishOutside(null);canvas.focus({preventScroll:true});}
+  if(textOverlay.active){
+    textOverlay.finishOutside(null);
+    if(outline)outlineEditor.focus();else canvas.focus({preventScroll:true});
+  }
   void save();
 },true);
 listen(window,"blur",()=>{hoverPoint=undefined;flow.clearHover();requestPointerFeedback();dismissArrange();});
@@ -1967,6 +2015,7 @@ listen(window,"beforeunload",event=>{
 });
 listen(window,"pagehide",()=>{if(menuDrop)dismissArrange();recovery?.protectExit();});
 listen(window,"blur",()=>{
+  outlineEditor.cancelDrag();
   if(!recovery&&!textOverlay.inComposition)textOverlay.finishOutside(null);
   const focused=document.activeElement as HTMLInputElement|null;
   const choosingColor=focused?.type==="color"&&inspector.contains(focused);
@@ -1977,6 +2026,7 @@ listen(window,"blur",()=>{
 listen(document,"visibilitychange",()=>{
   frameMeter.setPaused(document.hidden);
   if(!document.hidden)return;
+  outlineEditor.cancelDrag();
   frameTrace.pause();
   if(menuDrop)dismissArrange();
   if(!recovery)textOverlay.finishOutside(null);
@@ -2375,7 +2425,7 @@ if(nativeWorkspace){
   })());
 }
 function lockControlsBusy(){
-  return reopening||editor.busy||ink.drawing||Boolean(flow.pointer||mind.pointer||paths.pointer||textPointer);
+  return reopening||editor.busy||ink.drawing||outlineEditor.dragging||Boolean(flow.pointer||mind.pointer||paths.pointer||textPointer);
 }
 function restoreCaption(id:Id):string{
   return editor.hasHiddenEndpoint(id)?"显示连线和端点":"显示此层";
@@ -2602,14 +2652,16 @@ listen(required("mind-outline-form"),"submit",event=>{
     enterMind(imported);
   }catch(error){ui.patch("mind-outline-status",{caption:error instanceof Error?error.message:String(error)});}
 });
-function chooseTreeTopic(ref:TopicRef):boolean{
+function chooseTreeTopic(ref:TopicRef,locate=true):boolean{
   if(lockControlsBusy()||editor.selectedIds.length!==1||editor.selection!==ref.mapId||
     editor.isLocked(ref.mapId)||editor.isHidden(ref.mapId)||!Object.hasOwn(getMap(editor,ref.mapId)?.topics??{},ref.topicId))return false;
   paths.cancel();setInkMode(false);setFlowMode();armText(false);editor.setTool("select");
   if(!mind.focus(ref.mapId,ref.topicId,true))return false;
-  const map=getMap(editor,ref.mapId)!;
-  const target=topicBox(mind.displayMap(map),ref.topicId);
-  if(target)keepTopicVisible(target.box);
+  if(locate){
+    const map=getMap(editor,ref.mapId)!;
+    const target=topicBox(mind.displayMap(map),ref.topicId);
+    if(target)keepTopicVisible(target.box);
+  }
   refreshMind();return true;
 }
 function requestTopic(relation?:TopicRelation,rootRename=false,fromTree=false){
@@ -2627,11 +2679,12 @@ function startTopic(draft:TopicDraft,fromTree=false){
   resetInspectorForCanvas();
   const frame=topicBox(mind.displayMap(draft.map,draft.topicId),draft.topicId);
   if(!frame)return;
-  keepTopicVisible(frame.box);
-  if(draft.before&&draft.newTopic&&motionPreference?.matches&&!document.hidden)
+  const inline=Boolean(draft.before&&outlineEditor.shows(draft.before));
+  if(!inline)keepTopicVisible(frame.box);
+  if(!inline&&draft.before&&draft.newTopic&&motionPreference?.matches&&!document.hidden)
     motion.topics.transition(mind.displayMap(draft.before),mind.displayMap(draft.map,draft.topicId),performance.now());
   mindDraft=draft;
-  const returnPanel=fromTree&&panel==="layers";if(returnPanel)dismissCanvasPanel();
+  const returnPanel=!inline&&fromTree&&panel==="layers";if(returnPanel)dismissCanvasPanel();
   const topic=frame.topic;
   const paint=topicPaint(draft.map,topic,frame);
   const labelBox=topicLabelBox(frame,draft.map.scale);
@@ -2650,27 +2703,28 @@ function startTopic(draft:TopicDraft,fromTree=false){
   textOverlay.show(item,(text,follow,outside)=>{
     const shown=mindDraft?.map;
     mindDraft=undefined;
-    if(text===undefined&&shown&&draft.before&&motionPreference?.matches)
+    if(!inline&&text===undefined&&shown&&draft.before&&motionPreference?.matches)
       motion.topics.transition(shown,draft.before,performance.now());
     if(!outside&&returnPanel&&draft.generation===editor.generation)setPanel("layers");
     if(text!==undefined){
       let done:boolean;committingTopic=shown;
       try{done=finishTopicDraft(editor,draft,text);}finally{committingTopic=undefined;}
       const map=getMap(editor,draft.map.id);
-      if(done||(!draft.newTopic&&map))mind.focus(draft.map.id,draft.topicId);
+      if(done||(!draft.newTopic&&map))mind.focus(draft.map.id,draft.topicId,inline);
       if(follow&&map&&(done||!draft.newTopic)&&!(follow==="sibling"&&draft.topicId===map.rootId)){
         refreshMind();requestTopic(follow,false,fromTree);return;
       }
     }
     refreshMind();
     if(!outside){
-      if(fromTree&&draft.generation===editor.generation&&topicTree)topicTree.restoreFocus();else canvas.focus({preventScroll:true});
+      if(inline&&outlineEditor.active)outlineEditor.focus();
+      else if(fromTree&&draft.generation===editor.generation&&topicTree)topicTree.restoreFocus();else canvas.focus({preventScroll:true});
     }
   },{kind:"topic",fill:paint.fill,darkFill:paint.darkFill,darkColor:paint.darkColor,weight:topicTier(frame.depth).weight,autoWidth:topic.appearance?.width===undefined,layout,
     present:()=>{
       const rows=motion.topics.liveRows(draft.map.id),row=rows&&topicBox(draft.map,draft.topicId,rows);
       return row?topicLabelBox(row,draft.map.scale):undefined;
-    }},draft.newTopic,target);
+    }},draft.newTopic,target,inline?outlineEditor.mount(draft):undefined);
   updateChrome();placeOverlay();invalidate();
 }
 function keepTopicVisible(box:Box){
@@ -3022,7 +3076,11 @@ function canvasClipboardReady(copyOnly=false){
 function trustedCanvasClipboard(event:ClipboardEvent,copyOnly=false):boolean{
   return event.isTrusted&&event.cancelable&&!event.defaultPrevented&&event.target===canvas&&canvasClipboardReady(copyOnly);
 }
-function clipboardStatus(message:string){savedHint=message;updateStatus();}
+function clipboardStatus(message:string){
+  savedHint=message;
+  if(outlineEditor.active)ui.patch("mind-workbench-status",{hidden:false,caption:message});
+  updateStatus();
+}
 function clipboardFailure(message:string,error:unknown){
   clipboardStatus(error instanceof Error?message+"："+error.message:message);
 }
@@ -3495,7 +3553,7 @@ function canvasBlockers(){
   if(reopening)reasons.push("REOPENING");
   if(saving||closingDesktop)reasons.push("SAVING");
   if(importing)reasons.push("IMPORTING");
-  if(editor.busy||flow.pointer||mind.pointer||paths.pointer||textPointer)reasons.push("POINTER_GESTURE");
+  if(editor.busy||flow.pointer||mind.pointer||paths.pointer||textPointer||outlineEditor.dragging)reasons.push("POINTER_GESTURE");
   if(ink.drawing)reasons.push("INK_STROKE");
   if(flow.working)reasons.push("FLOW_EDIT");
   if(paths.mode)reasons.push(paths.points.length||paths.preview?"PATH_DRAFT":"PATH_TOOL");
@@ -3546,6 +3604,7 @@ if(bridgePage){
 }
 mounted=true;
 return ()=>{
+  outlineEditor.cancelDrag();
   recovery?.dispose();
   desktopAutosave?.dispose();
   lifetime.abort();
@@ -3554,6 +3613,7 @@ return ()=>{
   clearTimeout(cameraSettle);frameMeter.dispose();
   imageCache.reset();cameraRaster.clear();motion.clear();
   releaseProperties();
+  ui.mindOutline.set(undefined);
   ui.reset();
 };
 }

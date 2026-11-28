@@ -1,6 +1,7 @@
 import {initialMeter} from "../frame-meter.ts";
 import type {CSSProperties} from "react";
 import type {TopicTreeView} from "../topic-tree.ts";
+import type {MindOutlineView} from "../mind-outline-editor.ts";
 
 export type ControlState = {
   caption?:string; selected?:boolean; hidden?:boolean; disabled?:boolean; inert?:boolean;
@@ -29,6 +30,7 @@ export class WorkspaceUI {
   readonly layers=new ViewState<readonly LayerEntry[]>([]);
   readonly searchVersion=new ViewState(0);
   readonly topics=new ViewState<TopicTreeView|undefined>(undefined);
+  readonly mindOutline=new ViewState<MindOutlineView|undefined>(undefined);
   readonly desktopDrafts=new ViewState<readonly {id:string;modified:number;restore:()=>void}[]|undefined>(undefined);
   readonly menu=new ViewState<readonly MenuEntry[]>([]);
   private controls=new Map<string,ViewState<Readonly<ControlState>>>();

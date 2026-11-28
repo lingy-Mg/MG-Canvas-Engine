@@ -12,6 +12,7 @@ import {GlyphLibrary} from "./GlyphLibrary.tsx";
 import {ObjectEditingLayer} from "./ObjectEditingLayer.tsx";
 import {WorkspaceDialogs} from "./WorkspaceDialogs.tsx";
 import {NativeCanvasControls} from "./NativeCanvasControls.tsx";
+import {MindOutlineWorkbench} from "./MindOutlineWorkbench.tsx";
 import {usesNativeWorkspace} from "../desktop-bridge.ts";
 
 function ContextMenu(){
@@ -40,6 +41,7 @@ export function WorkspaceApp({source}:{source:WorkspaceSource}){
         <Control as="output" id="flow-help" className="flow-help" aria-live="polite" hidden/>
         <ToolDock/>
         <ObjectEditingLayer/>
+        <MindOutlineWorkbench/>
       </CanvasViewport>
     </div>
     <Control as="input" id="image-picker" type="file" accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp" hidden/>

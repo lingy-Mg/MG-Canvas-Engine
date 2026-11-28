@@ -1,4 +1,5 @@
 import {objectEditingView} from "./object-editing-view.ts";
+import type {MountedTextField} from "./object-editing-view.ts";
 import { canvasThemes,diagramInk,labelSurface,standaloneInk } from "../platform/theme.ts";
 import type { WorkspaceTheme } from "../platform/theme.ts";
 import { nodeFont, standaloneFont } from "../platform/text-metrics.ts";
@@ -36,7 +37,7 @@ export class TextOverlay {
   private lastCardItem?:CardObject;
   private edited=false;
   private endCard?:(save:boolean,outside:boolean)=>void;
-  private session?:{item:TextObject;box:Box;layoutValue:string;node?:NodeStyle;frame:HTMLElement;actions?:HTMLElement;input:HTMLTextAreaElement;unmount:()=>void;finish:Finish;target?:DraftTarget;styled?:boolean};
+  private session?:{item:TextObject;box:Box;layoutValue:string;node?:NodeStyle;frame:HTMLElement;actions?:HTMLElement;input:HTMLTextAreaElement;unmount:()=>void;finish:Finish;target?:DraftTarget;styled?:boolean;inline?:boolean};
   private composing=false;
   private beforeComposition={value:"",start:0,end:0};
   private endedAt=-Infinity;
@@ -95,16 +96,17 @@ export class TextOverlay {
     if(target)current.target=target;
     this.reflow?.();this.editDraft();
   }
-  show(item:TextObject,finish:Finish,node?:NodeStyle,replaceAll=false,target?:DraftTarget){
+  show(item:TextObject,finish:Finish,node?:NodeStyle,replaceAll=false,target?:DraftTarget,inline?:MountedTextField){
     this.close();
     const mode=node?.kind??"text";
-    const view=objectEditingView(this.mount).text({mode,text:item.text,autoWidth:node?.kind==="topic"&&node.autoWidth,
+    const continueOnEnter=inline&&(target?.kind==="child"||target?.kind==="sibling");
+    const view=inline??objectEditingView(this.mount).text({mode,text:item.text,autoWidth:node?.kind==="topic"&&node.autoWidth,
       finish:save=>{if(this.session?.input===input){if(save)this.submit();else this.close();}}});
     const {frame,input}=view,actions=view.actions??undefined;
     const limit=limitTextInput(input,Math.max(item.text.length,mode==="topic"?MAX_TOPIC_LENGTH:mode==="label"?MAX_LABEL_LENGTH:MAX_TEXT_LENGTH));
-    if(node){frame.dataset.value=input.value;frame.style.color=item.color;}
+    if(node&&!inline){frame.dataset.value=input.value;frame.style.color=item.color;}
     this.composing=false;this.endedAt=-Infinity;
-    this.session={item,box:item,layoutValue:input.value,node,frame,actions,input,unmount:view.close,finish,target};
+    this.session={item,box:item,layoutValue:input.value,node,frame,actions,input,unmount:view.close,finish,target,inline:Boolean(inline)};
     if(mode==="cell"||mode==="topic")input.addEventListener("beforeinput",event=>{
       // Some IMEs also send a textarea line break with the candidate-confirmation Enter.
       if((event.inputType==="insertLineBreak"||event.inputType==="insertParagraph")&&
@@ -141,7 +143,9 @@ export class TextOverlay {
       if(!action)return;
       event.preventDefault();
       if(action==="newline"){input.setRangeText("\n",input.selectionStart,input.selectionEnd,"end");limit();this.refreshInput(input);return;}
-      if(action==="commit"||action==="child"||action==="sibling")this.submit(action==="commit"?undefined:action);else this.close();
+      if(action==="commit")this.submit(continueOnEnter?"sibling":undefined);
+      else if(action==="child"||action==="sibling")this.submit(action);
+      else this.close();
     });
     frame.addEventListener("keydown",event=>{
       event.stopPropagation();
@@ -156,7 +160,7 @@ export class TextOverlay {
     const current=this.session;
     if(!current||current.input!==input||current.layoutValue===input.value)return;
     current.layoutValue=input.value;current.frame.dataset.value=input.value;
-    if(current.node?.kind==="topic")current.box=current.node.layout(input.value);
+    if(!current.inline&&current.node?.kind==="topic")current.box=current.node.layout(input.value);
     this.reflow?.();
     if(record&&!this.composing)this.editDraft();
   }
@@ -185,7 +189,7 @@ export class TextOverlay {
   place(camera:Camera,visible:Readonly<{left:number;top:number;right:number;bottom:number}>,theme:WorkspaceTheme="light",backdrop?:string){
     if(this.card){this.card.place(camera,visible,theme,backdrop);return;}
     const current=this.session;
-    if(!current)return;
+    if(!current||current.inline)return;
     const {left,top,right,bottom}=visible;
     if(right<=left||bottom<=top)return;
     const width=right-left,height=bottom-top;

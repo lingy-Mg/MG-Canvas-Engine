@@ -6,6 +6,7 @@ export type ShapePaintTarget=Readonly<{id:string;fill:string;stroke:string;apply
 export type TableAction="whole"|"row"|"col"|"addRow"|"addCol";
 export type TableMenuChoice={label:string;disabled?:boolean;run:()=>void};
 export type TextFieldSpec={mode:"text"|"topic"|"label"|"cell";text:string;autoWidth?:boolean;finish:(save:boolean)=>void};
+export type MountedTextField={frame:HTMLElement;input:HTMLTextAreaElement;actions:HTMLElement|null;close:()=>void};
 export type CardFieldSpec={kind:"sticky"|"markdown";changeMode:()=>void};
 export type ToolbarModel={
   target?:FormatTarget;shape?:ShapePaintTarget;sections:readonly ObjectSection[];actions:readonly HTMLElement[];
@@ -23,7 +24,7 @@ export interface ObjectEditingView{
   toolbar(model:ToolbarModel):void;
   tableActions(action:(key:TableAction)=>void):void;
   tableMenu(choices:readonly TableMenuChoice[]):void;
-  text(spec:TextFieldSpec):{frame:HTMLElement;input:HTMLTextAreaElement;actions:HTMLElement|null;close:()=>void};
+  text(spec:TextFieldSpec):MountedTextField;
   card(spec:CardFieldSpec):{frame:HTMLElement;plain:HTMLTextAreaElement;rich:HTMLDivElement;sheet:HTMLElement;mode:(source:boolean)=>void;close:()=>void};
 }
 
