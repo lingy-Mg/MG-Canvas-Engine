@@ -267,12 +267,20 @@ export class CanvasView {
       outline(mind.selected,palette.accent);
       for(const box of mind.range??[])outline(box,palette.accent);
       if(mind.drop){
-        const {box,drop,valid}=mind.drop;
+        const {box,drop,axis,valid}=mind.drop;
         const color=valid?palette.valid:palette.invalid;
         if(drop.place==="child")outline(box,color);
         else{
-          const a=worldToScreen(box.at,camera),y=a.y+(drop.place==="before"?-5:box.height*z+5);
-          c.strokeStyle=color;c.lineWidth=2.3;c.beginPath();c.moveTo(a.x-4,y);c.lineTo(a.x+box.width*z+4,y);c.stroke();
+          const a=worldToScreen(box.at,camera),before=drop.place==="before";
+          c.strokeStyle=color;c.lineWidth=2.3;c.beginPath();
+          if(axis==="x"){
+            const x=a.x+(before?-5:box.width*z+5);
+            c.moveTo(x,a.y-4);c.lineTo(x,a.y+box.height*z+4);
+          }else{
+            const y=a.y+(before?-5:box.height*z+5);
+            c.moveTo(a.x-4,y);c.lineTo(a.x+box.width*z+4,y);
+          }
+          c.stroke();
         }
       }
     }

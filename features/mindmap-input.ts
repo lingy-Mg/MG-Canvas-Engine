@@ -9,15 +9,17 @@ import { DEFAULT_TOPIC_GAP,layoutIndex,layoutMap,topicAt,topicBox } from "./mind
 import type {LocalTopic} from "./mindmap-layout.ts";
 
 type Pointer={id:number;type:string;start:Point;current:Point;generation:symbol;ref?:TopicRef;map?:MindMap;branches?:readonly Id[];moving:boolean;additive?:boolean};
-type DropPreview=Readonly<{box:Box;drop:TopicDrop;valid:boolean}>;
+type DropAxis="x"|"y";
+type DropPreview=Readonly<{box:Box;drop:TopicDrop;axis:DropAxis;valid:boolean}>;
 export type MindDecor=Readonly<{selected?:Box;range?:readonly Box[];drop?:DropPreview}>;
 type TopQuery=(screen:Point,touch?:boolean)=>Id|undefined;
 type Side=LocalTopic["side"];
-type HorizontalNavigation={y:number;lastChild:Record<Side,Map<Id,Id>>};
+type BranchNavigation={coordinate:number;lastChild:Record<Side,Map<Id,Id>>};
 const distance=(a:Point,b:Point)=>Math.hypot(a.x-b.x,a.y-b.y);
+const centerX=(row:LocalTopic)=>row.box.at.x+row.box.width/2;
 const centerY=(row:LocalTopic)=>row.box.at.y+row.box.height/2;
 
-function horizontalTopic(from:LocalTopic,side:Side,rows:ReadonlyMap<Id,LocalTopic>,navigation:HorizontalNavigation):LocalTopic|undefined{
+function branchTopic(from:LocalTopic,side:Side,rows:ReadonlyMap<Id,LocalTopic>,navigation:BranchNavigation,coordinate:typeof centerY):LocalTopic|undefined{
   if(from.parent&&from.side!==side){
     navigation.lastChild[from.side].set(from.parent,from.topic.id);
     return rows.get(from.parent);
@@ -29,24 +31,24 @@ function horizontalTopic(from:LocalTopic,side:Side,rows:ReadonlyMap<Id,LocalTopi
     const row=rows.get(id);
     if(row?.side!==side)continue;
     if(id===previous)return row;
-    const gap=Math.abs(centerY(row)-navigation.y);
+    const gap=Math.abs(coordinate(row)-navigation.coordinate);
     if(gap<best){best=gap;nearest=row;}
   }
   return nearest;
 }
 
-function verticalTopic(from:LocalTopic,rows:readonly LocalTopic[],direction:-1|1):LocalTopic|undefined{
-  const y=centerY(from);
+function peerTopic(from:LocalTopic,rows:readonly LocalTopic[],direction:-1|1,coordinate:typeof centerY,rootUsesBranches:boolean):LocalTopic|undefined{
+  const here=coordinate(from),depth=!from.depth&&rootUsesBranches?1:from.depth;
   let nearest:LocalTopic|undefined,best=Infinity;
   for(const row of rows){
-    if(from.depth===0?row.depth!==1:row.depth!==from.depth||row.side!==from.side)continue;
-    const gap=(centerY(row)-y)*direction;
+    if(row.depth!==depth||from.depth&&row.side!==from.side)continue;
+    const gap=(coordinate(row)-here)*direction;
     if(gap>0&&gap<best){best=gap;nearest=row;}
   }
   return nearest;
 }
 
-function topicDropAt(map:MindMap,rows:readonly LocalTopic[],id:Id,branches:readonly Id[],world:Point,zoom:number,primary:boolean):TopicDrop|undefined{
+function topicDropAt(map:MindMap,rows:readonly LocalTopic[],id:Id,branches:readonly Id[],world:Point,zoom:number,primary:boolean,axis:DropAxis):TopicDrop|undefined{
   const index=layoutIndex(rows),x=world.x-map.origin.x,y=world.y-map.origin.y;
   const source=index.get(id);
   if(!source)return;
@@ -54,8 +56,8 @@ function topicDropAt(map:MindMap,rows:readonly LocalTopic[],id:Id,branches:reado
   if(hit?.topicId===id)return;
   const side=Math.abs(x)<6/zoom?source.side:x<0?"left":"right";
   if(hit&&!(primary&&hit.topicId===map.rootId)){
-    const offset=world.y-hit.box.at.y,band=Math.min(hit.box.height*.25,12/zoom);
-    const place=hit.topicId===map.rootId?"child":offset<=band?"before":offset>=hit.box.height-band?"after":"child";
+    const size=axis==="x"?hit.box.width:hit.box.height,offset=world[axis]-hit.box.at[axis],band=Math.min(size*.25,12/zoom);
+    const place=hit.topicId===map.rootId?"child":offset<=band?"before":offset>=size-band?"after":"child";
     const targetSide=primary&&place!=="child"&&index.get(hit.topicId)?.depth===1?index.get(hit.topicId)?.side:
       hit.topicId===map.rootId&&map.layout==="balanced"?side:undefined;
     return {target:hit.topicId,place,...(targetSide?{side:targetSide}:{})};
@@ -71,13 +73,14 @@ function topicDropAt(map:MindMap,rows:readonly LocalTopic[],id:Id,branches:reado
     }
     return previous?{target:previous,place:"after",side}:{target:map.rootId,place:"child",side};
   }
-  // The space between rows is also a sibling insertion target. Distant empty canvas cancels the drop.
+  // The gutter between siblings is also a drop target. Distant empty canvas cancels the drop.
+  const along=axis==="x"?x:y,across=axis==="x"?y:x,cross=axis==="x"?"y":"x";
   let best=Math.max(10/zoom,(map.spacing??DEFAULT_TOPIC_GAP)*(map.scale??1)/2),drop:TopicDrop|undefined;
   for(const row of rows){
-    const b=row.box;
-    if(branches.includes(row.topic.id)||!row.depth||x<b.at.x-6/zoom||x>b.at.x+b.width+6/zoom)continue;
-    const before=y<b.at.y,dy=before?b.at.y-y:y-b.at.y-b.height;
-    if(dy>=0&&dy<=best){best=dy;drop={target:row.topic.id,place:before?"before":"after"};}
+    const b=row.box,span=axis==="x"?b.height:b.width,extent=axis==="x"?b.width:b.height;
+    if(branches.includes(row.topic.id)||!row.depth||across<b.at[cross]-6/zoom||across>b.at[cross]+span+6/zoom)continue;
+    const before=along<b.at[axis],gap=before?b.at[axis]-along:along-b.at[axis]-extent;
+    if(gap>=0&&gap<=best){best=gap;drop={target:row.topic.id,place:before?"before":"after"};}
   }
   return drop;
 }
@@ -90,7 +93,7 @@ export class MindMapInput {
   private proposed?:MindMap;
   private exact=false;
   private source?:MindMap;
-  private horizontal?:HorizontalNavigation;
+  private branchNavigation?:BranchNavigation;
   private displayed=new WeakMap<MindMap,{id:Id;map:MindMap}>();
   displayMap(map:MindMap,id=this.selected?.topicId):MindMap{
     if(!this.exact||this.selected?.mapId!==map.id||!id)return map;
@@ -116,13 +119,13 @@ export class MindMapInput {
   }
   private clearDrop(){this.target=undefined;this.proposed=undefined;}
   cancelPointer(){this.pointer=undefined;this.clearDrop();}
-  reset(){this.cancelPointer();this.selected=undefined;this.source=undefined;this.horizontal=undefined;this.exact=false;this.armed=false;}
+  reset(){this.cancelPointer();this.selected=undefined;this.source=undefined;this.branchNavigation=undefined;this.exact=false;this.armed=false;}
   focus(mapId:Id,topicId?:Id,fromTree=false):boolean{
     const map=getMap(this.editor,mapId);
     if(!map||this.editor.isHidden(mapId)||this.editor.isLocked(mapId))return false;
     const id=topicId??map.rootId;
     if(fromTree&&!Object.hasOwn(map.topics,id))return false;
-    this.horizontal=undefined;
+    this.branchNavigation=undefined;
     this.selectTopic(map,id,fromTree);
     return true;
   }
@@ -138,15 +141,16 @@ export class MindMapInput {
     if(!focused||!map||this.editor.isLocked(map.id)||this.editor.isHidden(map.id))return;
     const rows=layoutMap(this.displayMap(map)),index=layoutIndex(rows),from=index.get(focused.topicId);
     if(!from)return;
+    const vertical=key==="arrowup"||key==="arrowdown",org=map.layout==="org";
+    if(!vertical&&key!=="arrowleft"&&key!=="arrowright")return;
+    const direction=key==="arrowup"||key==="arrowleft"?-1:1,coordinate=org?centerX:centerY;
     let next:LocalTopic|undefined;
-    if(key==="arrowleft"||key==="arrowright"){
-      const side=key==="arrowleft"?"left":"right";
-      this.horizontal??={y:centerY(from),lastChild:{left:new Map(),right:new Map()}};
-      next=horizontalTopic(from,side,index,this.horizontal);
-    }else if(key==="arrowup"||key==="arrowdown"){
-      this.horizontal=undefined;
-      const direction=key==="arrowup"?-1:1;
-      next=map.layout==="tree"?rows[rows.indexOf(from)+direction]:verticalTopic(from,rows,direction);
+    if(vertical===org){
+      this.branchNavigation??={coordinate:coordinate(from),lastChild:{left:new Map(),right:new Map()}};
+      next=branchTopic(from,direction<0?"left":"right",index,this.branchNavigation,coordinate);
+    }else{
+      this.branchNavigation=undefined;
+      next=map.layout==="tree"?rows[rows.indexOf(from)+direction]:peerTopic(from,rows,direction,coordinate,!org);
     }
     if(next){
       this.selectTopic(map,next.topic.id);
@@ -161,7 +165,7 @@ export class MindMapInput {
       this.reset();return;
     }
     if(map===this.source)return;
-    this.horizontal=undefined;
+    this.branchNavigation=undefined;
     let id=selected.topicId;
     if(!Object.hasOwn(map.topics,id)){
       const parents=this.source&&parentIndex(this.source);
@@ -206,8 +210,8 @@ export class MindMapInput {
       this.editor.isLocked(map.id)||this.editor.isHidden(map.id)){this.clearDrop();return true;}
     const shown=this.displayMap(map),topicId=pointer.ref.topicId,parents=parentIndex(map);
     const primary=isDirectionalMindLayout(map.layout)&&pointer.branches.every(id=>parents.get(id)===map.rootId);
-    const rows=this.displayedRows?.(map.id)??layoutMap(shown);
-    const drop=topicDropAt(shown,rows,topicId,pointer.branches,world,zoom,primary);
+    const rows=this.displayedRows?.(map.id)??layoutMap(shown),axis=map.layout==="org"?"x":"y";
+    const drop=topicDropAt(shown,rows,topicId,pointer.branches,world,zoom,primary,axis);
     if(!drop){this.clearDrop();return true;}
     const last=this.target?.drop;
     if(last?.target!==drop.target||last.place!==drop.place||last.side!==drop.side){
@@ -217,7 +221,7 @@ export class MindMapInput {
     // Keep the hit layout fixed until release. Show the new box on an empty side.
     const emptySide=primary&&drop.target===map.rootId&&this.proposed;
     const box=emptySide?topicBox(emptySide,topicId)!.box:topicBox(shown,drop.target,rows)!.box;
-    this.target={box,drop,valid:Boolean(this.proposed)};
+    this.target={box,drop,axis,valid:Boolean(this.proposed)};
     return true;
   }
   up(id:number,screen:Point):boolean{

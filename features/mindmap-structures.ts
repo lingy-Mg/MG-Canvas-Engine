@@ -34,33 +34,39 @@ function placeTree(rows:readonly MeasuredTopic[],scale:number,spacing:number){
   }
 }
 
-function placeLogic(rows:readonly MeasuredTopic[],scale:number,spacing:number){
-  const root=rows[0],widths:number[]=[],gap=spacing*scale;
-  for(const {depth,size} of rows)widths[depth]=Math.max(widths[depth]??0,size.width);
-  const left=[-root.size.width/2];
-  for(let i=1;i<widths.length;i++)left[i]=left[i-1]+widths[i-1]+(36+spacing)*scale;
-  const spans=new Map<MeasuredTopic,number>(),childHeights=new Map<MeasuredTopic,number>();
+/** Place aligned columns or rows while giving each subtree its own cross-axis span. */
+function placeLevels(rows:readonly MeasuredTopic[],vertical:boolean,levelGap:number,gap:number){
+  const along=vertical?"height":"width",across=vertical?"width":"height",cross=vertical?"x":"y";
+  const bands:number[]=[];
+  for(const {depth,size} of rows)bands[depth]=Math.max(bands[depth]??0,size[along]);
+  const starts=[-bands[0]/2];
+  for(let i=1;i<bands.length;i++)starts[i]=starts[i-1]+bands[i-1]+levelGap;
+  const spans=new Map<MeasuredTopic,number>(),childSpans=new Map<MeasuredTopic,number>();
   for(let i=rows.length-1;i>=0;i--){
     const row=rows[i],children=row.children;
-    const height=children.reduce((sum,child)=>sum+spans.get(child)!,0)+Math.max(0,children.length-1)*gap;
-    spans.set(row,Math.max(row.size.height,height));
-    childHeights.set(row,height);
+    const span=children.reduce((sum,child)=>sum+spans.get(child)!,0)+Math.max(0,children.length-1)*gap;
+    spans.set(row,Math.max(row.size[across],span));
+    childSpans.set(row,span);
   }
   for(const row of rows){
-    const mid=row.y;
-    row.x=left[row.depth];row.y=mid-row.size.height/2;
-    let top=mid-childHeights.get(row)!/2;
+    const mid=row[cross];
+    row[vertical?"y":"x"]=starts[row.depth];row[cross]=mid-row.size[across]/2;
+    let start=mid-childSpans.get(row)!/2;
     for(const child of row.children){
-      const height=spans.get(child)!;
-      child.y=top+height/2;top+=height+gap;
+      const span=spans.get(child)!;
+      child[cross]=start+span/2;start+=span+gap;
     }
   }
 }
 
 export function structuredLayout(map:MindMap,layout:StructuredMindLayout,measure:Measure,scale:number,spacing:number):readonly LocalTopic[]{
   const rows=visibleTree(map,measure);
-  if(layout==="tree")placeTree(rows,scale,spacing);
-  else placeLogic(rows,scale,spacing);
+  switch(layout){
+    case "tree":placeTree(rows,scale,spacing);break;
+    case "logic":placeLevels(rows,false,(36+spacing)*scale,spacing*scale);break;
+    case "org":placeLevels(rows,true,(26+spacing)*scale,spacing*scale);break;
+    case "bracket":placeLevels(rows,false,(54+spacing)*scale,spacing*scale);break;
+  }
   return rows.map(({topic,depth,branch,parent,x,y,size:{width,height,lines,fontSize,checkLabelWidth}})=>({
     topic,depth,branch,parent,side:"right",box:{at:{x,y},width,height,rotation:0},lines,fontSize,checkLabelWidth,
   }));

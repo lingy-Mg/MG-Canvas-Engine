@@ -10,6 +10,8 @@ ROOT = Path(__file__).resolve().parents[1]
 LAYOUTS = (
     ("tree", "项目计划", "ArrowDown", "实施步骤"),
     ("logic", "实施步骤", "ArrowRight", "编写草案"),
+    ("org", "实施步骤", "ArrowDown", "编写草案"),
+    ("bracket", "实施步骤", "ArrowRight", "编写草案"),
 )
 CSP = json.loads((ROOT / "src-tauri/tauri.conf.json").read_bytes())["app"]["security"]["csp"]
 SVG = {"svg": "http://www.w3.org/2000/svg"}

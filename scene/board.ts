@@ -27,7 +27,7 @@ import type {LocalTopic} from "../features/mindmap-layout.ts";
 import type {PaintedTopic} from "./mindmap-motion.ts";
 import {darkFlowPaint} from "./flow-palette.ts";
 import {mindPalette} from "./mindmap-palette.ts";
-import {mindBranch,mindBranchWidth} from "./mindmap-branches.ts";
+import {mindBranches,mindBranchWidth} from "./mindmap-branches.ts";
 import type {UnderlineJunction} from "./mindmap-branches.ts";
 export { layoutMap } from "../features/mindmap-layout.ts";
 import type { Box, Camera, Point, Rect, ShapeKind } from "../core/geometry.ts";
@@ -172,21 +172,16 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
     } else if (object.kind === "mindmap") {
       const local:readonly PaintedTopic[]=preview?.topicLayouts?.get(id)??layoutMap(object),cached=topicGeometry.get(local);
       if(cached?.id===id&&cached.theme===object.theme&&cached.skin===object.skin&&cached.colors===object.branchColors){groups.push(placeTopics(cached.group,object.origin));continue;}
-      const index=layoutIndex(local),lightBranches=mindPalette(object.theme).branches,
-        darkBranches=mindPalette(object.theme,"dark").branches;
-      const treeTails=new Map<Id,LocalTopic>();
-      for (const node of local) {
-        const inside=node.parent?index.get(node.parent):undefined;
-        if (!inside) continue;
-        const map=node.retiring??object,parentId=inside.topic.id;
-        const {points,width,curved,junction}=mindBranch(map,inside,node,node.retiring?undefined:treeTails.get(parentId));
-        if(map.layout==="tree"&&!node.retiring)treeTails.set(parentId,node);
-        const colors=node.retiring?mindPalette(node.retiring.theme).branches:lightBranches;
-        const darkColors=node.retiring?mindPalette(node.retiring.theme,"dark").branches:darkBranches;
-        const slot=map.branchColors?.[node.branch]??node.branch;
-        line(points,colors[slot%colors.length].line,width,undefined,curved,false,
-          junction?Math.max(width,junction.end)/2:curved?0:width/2,{darkColor:darkColors[slot%darkColors.length].line,...(junction?{junction}:{})});
-        if(node.alpha!==undefined&&node.alpha<1)items[items.length-1]={...items[items.length-1],topicAlpha:node.alpha};
+      const light=mindPalette(object.theme),dark=mindPalette(object.theme,"dark");
+      for(const {map,branch,alpha,points,width,curved,junction} of mindBranches(object,local)){
+        const colors=map.theme===object.theme?light:mindPalette(map.theme);
+        const darkColors=map.theme===object.theme?dark:mindPalette(map.theme,"dark");
+        const slot=map.branchColors?.[branch]??branch;
+        const color=slot<0?colors.root.stroke:colors.branches[slot%colors.branches.length].line;
+        const darkColor=slot<0?darkColors.root.stroke:darkColors.branches[slot%darkColors.branches.length].line;
+        line(points,color,width,undefined,curved,false,
+          junction?Math.max(width,junction.end)/2:curved?0:width/2,{darkColor,...(junction?{junction}:{})});
+        if(alpha!==undefined&&alpha<1)items[items.length-1]={...items[items.length-1],topicAlpha:alpha};
       }
       for (const node of local) {
         const at=node.box.at;

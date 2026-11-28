@@ -130,18 +130,54 @@ test("logic aligns left edges in depth columns and routes each parent through ri
   }
 });
 
+test("organization chart aligns each level vertically and allocates disjoint sibling spans",()=>{
+  const map={...source,layout:"org"} as const,rows=layoutMap(map),index=layoutIndex(rows);
+  for(let depth=1;depth<=3;depth++){
+    const current=rows.filter(row=>row.depth===depth),prior=rows.filter(row=>row.depth===depth-1),top=current[0].box.at.y;
+    assert(current.every(row=>row.box.at.y===top));
+    assert(prior.every(({box})=>box.at.y+box.height<top));
+    assert(current.every(({box},i)=>!i||box.at.x>current[i-1].box.at.x+current[i-1].box.width));
+  }
+  const [group]=buildScene({...board,objects:{map},order:[map.id]}),paths=incoming(group);
+  for(const [i,row] of rows.slice(1).entries()){
+    const parent=index.get(row.parent!)!.box,path=paths[i],points=path.points;
+    assert(!path.curved);
+    assert.deepEqual(points[0],{x:map.origin.x+center(parent).x,y:map.origin.y+parent.at.y+parent.height});
+    assert.deepEqual(points.at(-1),{x:map.origin.x+center(row.box).x,y:map.origin.y+row.box.at.y});
+    assert(points.slice(1).every((p,j)=>p.x===points[j].x||p.y===points[j].y));
+  }
+});
+
+test("brackets enclose only the visible direct children of each parent, including singleton groups",()=>{
+  const map={...source,layout:"bracket"} as const,rows=layoutMap(map);
+  const [group]=buildScene({...board,objects:{map},order:[map.id]});
+  const paths=incoming(group),brackets=paths.filter(path=>path.points.length===4);
+  const parents=rows.filter(row=>!row.topic.collapsed&&row.topic.childIds.length);
+  assert.equal(brackets.length,parents.length);
+  assert.equal(paths.length,rows.length-1+parents.length*2);
+  for(const [i,parent] of parents.entries()){
+    const [topCap,top,bottom,bottomCap]=brackets[i].points;
+    const kids=parent.topic.childIds.map(id=>topicBox(map,id)!.box);
+    assert(topCap.x>top.x&&bottomCap.x===topCap.x&&top.x===bottom.x&&top.y<bottom.y);
+    assert(top.x>topicBox(map,parent.topic.id)!.box.at.x+parent.box.width);
+    assert(kids.every(box=>box.at.x>topCap.x&&box.at.y>top.y&&box.at.y+box.height<bottom.y));
+    assert(kids.every(box=>paths.some(path=>path.points.length===2&&path.points[0].x===top.x&&
+      path.points[1].x===box.at.x&&path.points[0].y===center(box).y)));
+  }
+});
+
 test("structured layouts navigate, edit, fold and keep root branch preferences on reorder",()=>{
   for(const layout of STRUCTURED_MIND_LAYOUTS){
     const {editor,mind}=setup();
     assert(setMindStyle(editor,source.id,layout,source.theme));
     assert(mind.focus(source.id,"a"));
-    assert(mind.navigate("arrowright"));
+    assert(mind.navigate(layout==="org"?"arrowdown":"arrowright"));
     assert.deepEqual(mind.selected,ref("a1"));
-    assert(mind.navigate("arrowdown"));
+    assert(mind.navigate(layout==="org"?"arrowright":"arrowdown"));
     assert.deepEqual(mind.selected,ref(layout==="tree"?"detail":"a2"));
-    assert(mind.navigate("arrowup"));
+    assert(mind.navigate(layout==="org"?"arrowleft":"arrowup"));
     assert.deepEqual(mind.selected,ref("a1"));
-    assert(mind.navigate("arrowleft"));
+    assert(mind.navigate(layout==="org"?"arrowup":"arrowleft"));
     assert.deepEqual(mind.selected,ref("a"));
     const draft=topicDraft(editor,ref("a1"))!;
     assert(finishTopicDraft(editor,draft,"已更新的主题"));
@@ -157,6 +193,23 @@ test("structured layouts navigate, edit, fold and keep root branch preferences o
     assert.deepEqual(reordered.topics.root.childIds,["c","a","b"]);
     assert.deepEqual(reordered.branchColors,[2,3,1]);
     for(const id of ["a","b","c"])assert.equal(topSide(reordered,id),topSide(source,id));
+  }
+});
+
+test("dragging at a near edge reorders sibling topics along the displayed layout axis",()=>{
+  for(const layout of ["tree","logic","org","bracket"] as const){
+    const {editor,mind}=setup();
+    assert(setMindStyle(editor,source.id,layout,source.theme));
+    const map=getMap(editor,source.id)!,before=editor.doc,target=topicBox(map,"a")!.box;
+    const axis=layout==="org"?"x":"y",point={...center(target),[axis]:target.at[axis]+2};
+    assert(mind.down(1,"mouse",center(topicBox(map,"c")!.box)));
+    assert(mind.move(1,point));
+    assert.equal(mind.decor().drop?.axis,axis);
+    assert.deepEqual(mind.decor().drop?.drop,{target:"a",place:"before"});
+    assert(mind.up(1,point));
+    assert.deepEqual(getMap(editor,source.id)?.topics.root.childIds,["c","a","b"]);
+    assert.deepEqual(mind.selected,ref("c"));
+    editor.undo();assert.strictEqual(editor.doc,before);
   }
 });
 
