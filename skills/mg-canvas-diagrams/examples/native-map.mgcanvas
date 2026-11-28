@@ -12,7 +12,7 @@
         "kind": "mindmap",
         "origin": {"x": 0, "y": 0},
         "rootId": "topic-root",
-        "layout": "balanced",
+        "layout": "right",
         "topics": {
           "topic-root": {"id": "topic-root", "text": "交付准备", "childIds": ["topic-scope", "topic-review", "topic-obsolete"], "collapsed": false},
           "topic-scope": {"id": "topic-scope", "text": "明确范围", "childIds": [], "collapsed": false},
