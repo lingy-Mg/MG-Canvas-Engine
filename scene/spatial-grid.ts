@@ -16,6 +16,7 @@ type Tile={fine:Map<number,Set<Id>>;large:Set<Id>};
 export type GridQueryWork=Readonly<{
   mode:"indexed"|"extent"|"density"|"fine-limit";tiles:number;fineProbes:number;memberships:number;
 }>;
+type GridQueryBudget=Readonly<{probes:number;memberships:number}>;
 
 /** Ordinary groups use existing 512-unit buckets. The tile directory holds one
  * reference per occupied bucket; longer groups use tiles directly, up to 64. */
@@ -25,7 +26,6 @@ export class SceneGrid{
   private oversized=new Set<Id>();
 
   clear(){this.fine.clear();this.tiles.clear();this.oversized.clear();}
-  fineMembers(x:number,y:number):ReadonlySet<Id>|undefined{return this.fine.get(key(x,y));}
   add(id:Id,box:Rect){return this.change(id,box,true);}
   remove(id:Id,box:Rect){this.change(id,box,false);}
 
@@ -74,15 +74,16 @@ export class SceneGrid{
   }
 
   /** False requests an exact paint-order scan. A budget never truncates visible results. */
-  collect(rect:Rect,groupCount:number,out:Set<Id>,audit?:(work:GridQueryWork)=>void):boolean{
+  collect(rect:Rect,groupCount:number,out:Set<Id>,audit?:(work:GridQueryWork)=>void,budget?:GridQueryBudget):boolean{
     let tiles=0,fineProbes=0,memberships=0;
     const finish=(mode:GridQueryWork["mode"])=>{
       audit?.({mode,tiles,fineProbes,memberships});
       return mode==="indexed";
     };
     const fine=cellRange(rect),broad=cellRange(rect,TILE_SIZE);
-    if(!fine.safe||!broad.safe||broad.count>MAX_QUERY_TILES)return finish("extent");
-    const membershipBudget=Math.max(2048,Math.min(32768,Math.ceil(groupCount*.65)));
+    if(!fine.safe||!broad.safe||broad.count>Math.min(MAX_QUERY_TILES,budget?.probes??Infinity))return finish("extent");
+    const fineBudget=budget?Math.min(MAX_FINE_PROBES,budget.probes-broad.count):MAX_FINE_PROBES;
+    const membershipBudget=budget?.memberships??Math.max(2048,Math.min(32768,Math.ceil(groupCount*.65)));
     const take=(ids:ReadonlySet<Id>)=>{
       if(memberships+ids.size>membershipBudget)return false;
       memberships+=ids.size;
@@ -98,7 +99,7 @@ export class SceneGrid{
       const x1=Math.max(0,fine.x1-ox),x2=Math.min(TILE_SIDE-1,fine.x2-ox);
       const y1=Math.max(0,fine.y1-oy),y2=Math.min(TILE_SIDE-1,fine.y2-oy);
       const slots=(x2-x1+1)*(y2-y1+1);
-      if(fineProbes+Math.min(slots,tile.fine.size)>MAX_FINE_PROBES)return finish("fine-limit");
+      if(fineProbes+Math.min(slots,tile.fine.size)>fineBudget)return finish("fine-limit");
       // For a small hit rectangle probe its slots. For a wide sparse view visit only occupied buckets.
       if(slots<tile.fine.size){
         for(let y=y1;y<=y2;y++)for(let x=x1;x<=x2;x++){

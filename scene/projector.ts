@@ -9,14 +9,14 @@ import {planMove} from "../session/transform.ts";
 import type {ObjectCopies} from "../session/transform.ts";
 import type { DrawGroup,Scene } from "./board.ts";
 import type {PaintedTopic} from "./mindmap-motion.ts";
-import {cellRange,SceneGrid} from "./spatial-grid.ts";
+import {SceneGrid} from "./spatial-grid.ts";
 import type {GridQueryWork} from "./spatial-grid.ts";
 
 export type SceneOverride=Readonly<{objects:ReadonlyMap<Id,BoardObject>;extra?:readonly Id[];topicLayouts?:ReadonlyMap<Id,readonly PaintedTopic[]>}>;
-export type AlignmentQueryWork=Readonly<{cells:number;memberships:number;spanning:number;objects:number;returned:number;limited:boolean}>;
+export type AlignmentQueryWork=Readonly<{cells:number;memberships:number;objects:number;returned:number;limited:boolean}>;
 export type ProjectionUpdate=Readonly<{mode:"none"|"full"|"incremental";projected:number}>;
 // Optional drag assistance gives way to free movement above either budget.
-const SNAP_CELLS=256,SNAP_ENTRIES=512;
+const SNAP_PROBES=256,SNAP_ENTRIES=512;
 const finite=(b:Rect)=>[b.min.x,b.min.y,b.max.x,b.max.y].every(Number.isFinite);
 const overlaps=(a:Rect,b:Rect)=>a.min.x<=b.max.x&&b.min.x<=a.max.x&&a.min.y<=b.max.y&&b.min.y<=a.max.y;
 function endpoints(connector:Connector):Set<Id>{
@@ -34,11 +34,10 @@ export class SceneProjection {
   private hidden:ReadonlySet<Id>=new Set();
   private grid=new SceneGrid();
   private visibleLabels=0;
-  private alignmentSpanning=new Set<Id>();
   private rank=new Map<Id,number>();
   constructor(doc:BoardDocument){this.doc=doc;this.reset(doc);}
   private reset(doc:BoardDocument):ProjectionUpdate{
-    this.doc=doc;this.identity.clear();this.adjacency.clear();this.grid.clear();this.alignmentSpanning.clear();this.visibleLabels=0;
+    this.doc=doc;this.identity.clear();this.adjacency.clear();this.grid.clear();this.visibleLabels=0;
     this.resetRank();
     const next=projectGeometry(doc);
     for(const group of next)this.registerGroup(group);
@@ -55,8 +54,7 @@ export class SceneProjection {
   }
   private indexGroup(group:DrawGroup):void{
     if(hasConnectorLabel(group))this.visibleLabels++;
-    const fine=this.grid.add(group.id,labelIndexBounds(group));
-    if(!fine&&this.doc.objects[group.id]?.kind!=="connector")this.alignmentSpanning.add(group.id);
+    this.grid.add(group.id,labelIndexBounds(group));
   }
   private unregisterGroup(id:Id):void{
     const group=this.identity.get(id);
@@ -65,7 +63,7 @@ export class SceneProjection {
   }
   private unindexGroup(group:DrawGroup):void{
     if(hasConnectorLabel(group))this.visibleLabels--;
-    this.grid.remove(group.id,labelIndexBounds(group));this.alignmentSpanning.delete(group.id);
+    this.grid.remove(group.id,labelIndexBounds(group));
   }
   private labelNeighbors(area:Rect,patch:ReadonlyMap<Id,DrawGroup>=EMPTY):DrawGroup[]{
     const candidates=new Set<Id>();
@@ -162,34 +160,25 @@ export class SceneProjection {
     if(!patch.size)return scene;
     return [...scene.map(group=>patch.get(group.id)??group),...[...patch.values()].filter(group=>!this.hidden.has(group.id)&&!this.identity.has(group.id))];
   }
-  /** Search the immediate neighborhood first. A long spacing strip only contributes
-   * targets if we can see all of its intervening objects within the same budget. */
+  /** Search nearby first, then use the tile directory to reach across sparse strips. */
   private alignmentTargets(near:Rect,strips:readonly Rect[],excluded:ReadonlySet<Id>,audit?:(work:AlignmentQueryWork)=>void){
     const targets:{id:Id;bounds:Rect}[]=[];
-    let lookups=0,memberships=0,spanning=0,objects=0;
+    let cells=0,memberships=0,objects=0;
     const finish=(limited=false)=>{
-      audit?.({cells:lookups,memberships,spanning,objects,returned:targets.length,limited});
+      audit?.({cells,memberships,objects,returned:targets.length,limited});
       return targets;
     };
-    const ids=new Set<Id>(),searched:Rect[]=[],visited=new Set<string>();
-    const fineBudget=SNAP_ENTRIES-this.alignmentSpanning.size;
+    const ids=new Set<Id>(),searched:Rect[]=[];
     const collect=(rect:Rect)=>{
-      const range=cellRange(rect);
-      if(!range.safe||range.count>SNAP_CELLS)return false;
-      for(let y=range.y1;y<=range.y2;y++)for(let x=range.x1;x<=range.x2;x++){
-        const key=x+":"+y;
-        if(visited.has(key))continue;
-        if(lookups===SNAP_CELLS)return false;
-        const bucket=this.grid.fineMembers(x,y);lookups++;
-        if(bucket&&memberships+bucket.size>fineBudget)return false;
-        visited.add(key);
-        if(bucket)for(const id of bucket){ids.add(id);memberships++;}
-      }
-      searched.push(rect);return true;
+      const complete=this.grid.collect(rect,this.identity.size,ids,work=>{
+        cells+=work.tiles+work.fineProbes;memberships+=work.memberships;
+      },{probes:SNAP_PROBES-cells,memberships:SNAP_ENTRIES-memberships});
+      if(complete)searched.push(rect);
+      return complete;
     };
-    if(fineBudget<0||!collect(near))return finish(true);
-    for(const strip of strips)collect(strip);
-    for(const id of this.alignmentSpanning){ids.add(id);spanning++;}
+    if(!collect(near))return finish(true);
+    let limited=false;
+    for(const strip of strips)if(!collect(strip))limited=true;
     for(const id of ids){
       if(excluded.has(id))continue;
       const group=this.identity.get(id);
@@ -199,7 +188,7 @@ export class SceneProjection {
       const bounds=alignmentBounds(item,group.bounds);
       if(finite(bounds)&&searched.some(rect=>overlaps(bounds,rect)))targets.push({id,bounds});
     }
-    return finish();
+    return finish(limited);
   }
 
   private dragAlignment(source:Rect|undefined,viewport:Rect,zoom:number,excluded:ReadonlySet<Id>,audit?:(work:AlignmentQueryWork)=>void){

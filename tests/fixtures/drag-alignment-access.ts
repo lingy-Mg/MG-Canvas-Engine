@@ -13,7 +13,7 @@ const shape=(id:string,x:number,y:number,w:number,h:number):ShapeObject=>({
 // Include an empty row and column as well as the densely spaced anchors at 5%.
 const deltas=Array.from({length:192},(_,i)=>i%24===23?{x:5200,y:3000}:
   {x:980+((i*13)%25-12)*20,y:220+((i*5)%19-9)*20});
-const keys=["cells","memberships","spanning","objects","returned"] as const;
+const keys=["cells","memberships","objects","returned"] as const;
 function run(farObjects:number){
   const rows=[shape("moving",6100,5400,320,200),shape("neighbor",7400,5820,600,250),
     shape("above",7900,4930,330,410),shape("left",5580,5610,220,220),shape("in-view-elsewhere",25100,14000,120,80),
@@ -35,7 +35,7 @@ function run(farObjects:number){
   measuring=false;
   assert.equal(work.length,deltas.length);assert(farLookups===0);
   assert.equal(documentLookups,work.reduce((s,w)=>s+w.objects,0));
-  assert(work.every(w=>!w.limited&&w.cells>0&&w.cells<=256&&w.memberships+w.spanning<=512));
+  assert(work.every(w=>!w.limited&&w.cells>0&&w.cells<=256&&w.memberships<=512));
   const guided=outcomes.filter(([,guides])=>guides.length).length;assert(guided>0&&guided<deltas.length);
   const counts=Object.fromEntries(keys.map(key=>{
     const values=work.map(w=>w[key]);return [key,{min:Math.min(...values),max:Math.max(...values),sum:values.reduce((a,b)=>a+b,0)}];

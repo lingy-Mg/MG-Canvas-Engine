@@ -52,6 +52,9 @@ test("anchor ties are deterministic and the two axes choose independently",()=>{
   assert.deepEqual(center.resolve(p(117,54)),p(120,55));assert.deepEqual(center.guides.map(g=>g.at),[130,60]);
   const side=helper([target("wide",100,34,60,60)]);assert.equal(side.resolve(p(97,0)).x,100);
   const stationary=helper([target("other",70,3)]);assert.equal(stationary.resolve(p(48,0)).y,0);
+  const tied=helper([target("distant",100,600),target("nearby",100,30)]);
+  assert.equal(tied.resolve(p(77,0)).x,80);
+  assert.equal(tied.guides[0].targetId,"nearby");
 });
 test("either edge and the center of a dragged box can meet every anchor of a neighbor on both axes",()=>{
   const fixed=target("fixed",100,100,60,60);
@@ -176,12 +179,26 @@ test("a gap that cannot be bisected with an integer translation does not adverti
   assert.deepEqual((e.preview!.objects.get("a") as ShapeObject).at,p(169,0));
   assert(!e.alignmentGuides?.some(g=>g.kind==="spacing"));
 });
-test("nearby-only matching, per-axis visibility, clipped guides and bypass all release stale targets",()=>{
+test("visible distant objects snap on both axes, and long guides stay clear of intervening objects",()=>{
+  for(const zoom of [.005,.01,.05,1,16]){
+    const scaled=(id:string,x:number,y:number,w:number,h:number)=>shape(id,x/zoom,y/zoom,w/zoom,h/zoom);
+    const rows=[scaled("moving",48,64,64,32),scaled("below",208,944,48,32),scaled("right",1728,192,64,32),
+      scaled("between",96,496,320,64)];
+    const index=new SceneProjection(board(rows)),viewport=rect(0,0,1920/zoom,1080/zoom);
+    const drag=index.prepareDrag(["moving"],viewport,zoom).alignment!;
+    const delta=drag.resolve(p(93/zoom,93/zoom));
+    near(delta.x,96/zoom);near(delta.y,96/zoom);
+    assert.deepEqual(drag.guides.map(g=>[g.kind,g.axis,g.targetId]),[["alignment","x","below"],["alignment","y","right"]]);
+    const vertical=drag.guides[0];assert(vertical.kind==="alignment");
+    assert(vertical.runs.every(run=>run.max<=496/zoom||run.min>=560/zoom));
+    assert([250,700].every(y=>vertical.runs.some(run=>run.min<y/zoom&&run.max>y/zoom)));
+  }
+});
+test("per-axis visibility, clipped guides and bypass all release stale targets",()=>{
   const t=target("fixed",100,100),a=helper([t],1,rect(0,0,160,112));
-  assert.equal(a.resolve(p(77,17)).x,77); // 73 CSS px across the other axis.
   assert.equal(a.resolve(p(77,18)).x,80);
   assert.equal(a.guides[0].from,14);assert.equal(a.guides[0].to,112);
-  assert.equal(a.resolve(p(75,7)).x,80);assert.equal(a.resolve(p(75,5)).x,75);
+  assert.equal(a.resolve(p(75,5)).x,80);assert.equal(a.resolve(p(71,5)).x,71);
   a.resolve(p(77,18));assert.deepEqual(a.resolve(p(77,18),true),p(77,18));assert.deepEqual(a.guides,[]);
   assert.equal(a.resolve(p(75,18)).x,75);assert.equal(a.resolve(p(78,18)).x,80);
   assert.deepEqual(a.resolve(p(0,0)),p(0,0));assert.deepEqual(a.guides,[]);
@@ -286,8 +303,9 @@ test("dense or overwide regions fall back to raw movement and regular local samp
   const dense=board(Array.from({length:600},(_,i)=>shape("n"+i,50+i%10,50)));
   const busy=new SceneProjection(dense).prepareDrag(["n0"],view,1).alignment!;
   assert.deepEqual(busy.resolve(p(3,5)),p(3,5));assert.deepEqual(busy.guides,[]);
-  const broad=new SceneProjection(board([shape("wide",0,0,80000,5000),shape("n",80024,60)]));
-  const full=broad.prepareDrag(["wide"],rect(-100,-100,81000,6000),1).alignment!;
+  const width=2_200_000;
+  const broad=new SceneProjection(board([shape("wide",0,0,width,5000),shape("n",width+24,60)]));
+  const full=broad.prepareDrag(["wide"],rect(-100,-100,width+1000,6000),1).alignment!;
   assert.deepEqual(full.resolve(p(22,10)),p(22,10));assert.deepEqual(full.guides,[]);
   const source=largeBoard(6000).document;let reads=0,watch=false;
   const guarded={...source,objects:new Proxy(source.objects,{
