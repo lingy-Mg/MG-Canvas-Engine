@@ -22,18 +22,19 @@ import {automaticTextColor} from "../core/text-style.ts";
 import { plainTextWidth,textBoxWithSize,textFrame,wrapPlainText } from "../features/plain-text.ts";
 import { anchoredFlowPath,flowLabelAnchor } from "../features/flow.ts";
 import {endpointPoint} from "../features/flow-ports.ts";
-import { layoutIndex,layoutMap,topicCornerRadius,topicHorizontalPadding,topicSidePort,topicTier,TOPIC_CHECK_SPACE } from "../features/mindmap-layout.ts";
+import { layoutIndex,layoutMap,topicCornerRadius,topicHorizontalPadding,topicTier,topicUnderlined,TOPIC_CHECK_SPACE } from "../features/mindmap-layout.ts";
 import type {LocalTopic} from "../features/mindmap-layout.ts";
 import type {PaintedTopic} from "./mindmap-motion.ts";
 import {darkFlowPaint} from "./flow-palette.ts";
 import {mindPalette} from "./mindmap-palette.ts";
+import {mindBranch,mindBranchWidth} from "./mindmap-branches.ts";
+import type {UnderlineJunction} from "./mindmap-branches.ts";
 export { layoutMap } from "../features/mindmap-layout.ts";
 import type { Box, Camera, Point, Rect, ShapeKind } from "../core/geometry.ts";
 import type { BoardDocument, BoardObject, Id, MindMap, ShapeObject, Topic, TopicAppearance } from "../core/document.ts";
 
 export type Bounds = Rect;
 type Underline="joined"|"left"|"right";
-type UnderlineJunction=Readonly<{start?:number;end:number}>;
 export type Primitive = Readonly<{topicAlpha?:number}>&(
   | Readonly<{kind:"cardText";box:CardObject;layout:CardLayout}>
   | Readonly<{kind:"tableGrid";box:Box;rowEdges:readonly number[];columnEdges:readonly number[];backgrounds:readonly {box:Box;color:string}[]}>
@@ -66,11 +67,9 @@ export function topicLabelBox({box,depth,checkLabelWidth}:LocalTopic,scale=1):Bo
   const x=topicHorizontalPadding(box.width,depth,completed,scale),y=topicTier(depth).padY*scale;
   return makeBox(point(box.at.x+x+check,box.at.y+y),box.width-2*x-check,box.height-2*y);
 }
-const branchWidth=(map:MindMap)=>1.8*(map.scale??1);
-
-function topicColors(theme:string|undefined,workspace:WorkspaceTheme,slot:number,depth:number,style?:TopicAppearance){
+function topicColors(theme:string|undefined,workspace:WorkspaceTheme,slot:number,depth:number,underline:boolean,style?:TopicAppearance){
   const palette=mindPalette(theme,workspace),branch=palette.branches[slot%palette.branches.length];
-  const frame=depth===0?palette.root:depth===1?branch.primary:depth===2?branch.secondary:undefined;
+  const frame=depth===0?palette.root:depth===1?branch.primary:underline?undefined:branch.secondary;
   const {bg,ink}=canvasThemes[workspace];
   let fill=style?.fill??frame?.fill??"transparent";
   if(style?.textColor&&!style.fill){
@@ -84,11 +83,11 @@ export function topicPaint(map:MindMap,topic:Topic,placement:LocalTopic|"left"|"
   const row=typeof placement==="string"?layoutIndex(layoutMap(map)).get(topic.id):placement;
   const depth=row?.depth??(topic.id===map.rootId?0:1),style=topic.appearance;
   const index=Math.max(0,row?.branch??0),slot=map.branchColors?.[index]??index;
-  const underline=depth>=3;
-  const dark=topicColors(map.theme,"dark",slot,depth,style);
-  const paint=workspace==="dark"?dark:topicColors(map.theme,"light",slot,depth,style);
+  const underline=topicUnderlined(map.layout,depth);
+  const dark=topicColors(map.theme,"dark",slot,depth,underline,style);
+  const paint=workspace==="dark"?dark:topicColors(map.theme,"light",slot,depth,underline,style);
   return {...paint,darkFill:dark.fill,darkStroke:dark.stroke,darkColor:dark.textColor,
-    strokeWidth:style?.strokeWidth??(underline?branchWidth(map):undefined),underline};
+    strokeWidth:style?.strokeWidth??(underline?mindBranchWidth(map):undefined),underline};
 }
 export function mergeBounds(a:Bounds|undefined,b:Bounds):Bounds {
   if (!a) return b;
@@ -174,21 +173,19 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
       const local:readonly PaintedTopic[]=preview?.topicLayouts?.get(id)??layoutMap(object),cached=topicGeometry.get(local);
       if(cached?.id===id&&cached.theme===object.theme&&cached.skin===object.skin&&cached.colors===object.branchColors){groups.push(placeTopics(cached.group,object.origin));continue;}
       const index=layoutIndex(local),lightBranches=mindPalette(object.theme).branches,
-        darkBranches=mindPalette(object.theme,"dark").branches,baseWidth=branchWidth(object);
+        darkBranches=mindPalette(object.theme,"dark").branches;
+      const treeTails=new Map<Id,LocalTopic>();
       for (const node of local) {
-        const inside = node.parent ? index.get(node.parent) : undefined;
+        const inside=node.parent?index.get(node.parent):undefined;
         if (!inside) continue;
-        const left = node.side === "left";
-        const a=topicSidePort(inside.box,inside.depth,left),b=topicSidePort(node.box,node.depth,!left);
-        const center = (a.x+b.x)/2;
-        const junction=node.depth<3?undefined:{start:inside.depth>=3?inside.topic.appearance?.strokeWidth??baseWidth:undefined,
-          end:node.topic.appearance?.strokeWidth??baseWidth};
-        const width=(junction?.start??baseWidth)||junction?.end||baseWidth;
+        const map=node.retiring??object,parentId=inside.topic.id;
+        const {points,width,curved,junction}=mindBranch(map,inside,node,node.retiring?undefined:treeTails.get(parentId));
+        if(map.layout==="tree"&&!node.retiring)treeTails.set(parentId,node);
         const colors=node.retiring?mindPalette(node.retiring.theme).branches:lightBranches;
         const darkColors=node.retiring?mindPalette(node.retiring.theme,"dark").branches:darkBranches;
-        const slot=(node.retiring??object).branchColors?.[node.branch]??node.branch;
-        line([a,point(center,a.y),point(center,b.y),b],colors[slot%colors.length].line,width,undefined,true,false,
-          junction?Math.max(width,junction.end)/2:0,{darkColor:darkColors[slot%darkColors.length].line,...(junction?{junction}:{})});
+        const slot=map.branchColors?.[node.branch]??node.branch;
+        line(points,colors[slot%colors.length].line,width,undefined,curved,false,
+          junction?Math.max(width,junction.end)/2:curved?0:width/2,{darkColor:darkColors[slot%darkColors.length].line,...(junction?{junction}:{})});
         if(node.alpha!==undefined&&node.alpha<1)items[items.length-1]={...items[items.length-1],topicAlpha:node.alpha};
       }
       for (const node of local) {

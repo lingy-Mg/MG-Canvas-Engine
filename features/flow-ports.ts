@@ -5,23 +5,24 @@ import type {Box,Point,PortId,Rect,ShapeKind} from "../core/geometry.ts";
 import {restoreConnectorSpan} from "../core/document-grid.ts";
 import {incidentConnectorIds} from "../core/history.ts";
 import type {Patch} from "../core/history.ts";
-import {layoutIndex,layoutMap,parentIndex,topicCornerRadius,topicSidePort,topicWorldBox} from "./mindmap-layout.ts";
+import {layoutIndex,layoutMap,parentIndex,topicCornerRadius,topicSidePort,topicUnderlined,topicWorldBox} from "./mindmap-layout.ts";
 import type {LocalTopic} from "./mindmap-layout.ts";
 
 export type Port=Readonly<{end:Anchor;point:Point}>;
 export type TopicRows=(id:Id)=>readonly LocalTopic[]|undefined;
-export type PortSurface=Readonly<{objectId:Id;topicId?:Id;box:Box;shape:ShapeKind;cornerRadius:number;depth?:number}>;
+export type PortSurface=Readonly<{objectId:Id;topicId?:Id;box:Box;shape:ShapeKind;cornerRadius:number;underlined?:boolean}>;
 
 function shapeSurface(shape:ShapeObject):PortSurface{
   return {objectId:shape.id,box:shape,shape:shape.shape,cornerRadius:shape.cornerRadius};
 }
 function topicSurface(map:MindMap,row:LocalTopic):PortSurface{
-  return {objectId:map.id,topicId:row.topic.id,box:topicWorldBox(map,row.box),shape:"rect",depth:row.depth,
-    cornerRadius:row.depth>=3?0:topicCornerRadius(map,row)};
+  const underlined=topicUnderlined(map.layout,row.depth);
+  return {objectId:map.id,topicId:row.topic.id,box:topicWorldBox(map,row.box),shape:"rect",underlined,
+    cornerRadius:underlined?0:topicCornerRadius(map,row)};
 }
 function portPoint(surface:PortSurface,portId:PortId):Point{
-  return surface.depth===undefined?portWorld(surface.box,surface.shape,portId):
-    topicSidePort(surface.box,surface.depth,portId==="west");
+  return surface.topicId===undefined?portWorld(surface.box,surface.shape,portId):
+    topicSidePort(surface.box,portId==="west",surface.underlined);
 }
 export function surfacePorts(surface:PortSurface):Port[]{
   const {objectId,topicId}=surface;

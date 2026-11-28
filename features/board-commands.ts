@@ -1,4 +1,4 @@
-import { DocumentValidationError, isId, isRecord, objectById } from "../core/document.ts";
+import { DocumentValidationError, isId, isRecord, MIND_LAYOUTS, objectById } from "../core/document.ts";
 import type { BoardDocument, BoardObject, Topic } from "../core/document.ts";
 import { walkTopics } from "../core/topic-tree.ts";
 import { expandGroupSelection, flowGroupOf } from "../core/flow-groups.ts";
@@ -97,7 +97,7 @@ function planStructure(editor:EditorSession,doc:BoardDocument,name:StructureOper
   if(item.kind!=="mindmap")reject("INVALID","Expected a mind map: " + id);
   if(name==="setMapLayout"){
     const next=withMindLayout(item,op.layout);
-    if(!next)reject("INVALID","Expected layout left, right or balanced");
+    if(!next)reject("INVALID","Expected a mind map layout: "+MIND_LAYOUTS.join(", "));
     if(next!==item)put(next);
     return {id,layout:next.layout,changed:next!==item};
   }

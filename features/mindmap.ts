@@ -1,6 +1,6 @@
 import {MAX_TOPIC_LENGTH} from "./plain-text.ts";
 import {boundedTextEdit,normalizeBreaks} from "./text-layout.ts";
-import { isTopicAppearance,objectById } from "../core/document.ts";
+import { isDirectionalMindLayout,isMindLayout,isTopicAppearance,objectById } from "../core/document.ts";
 import { allocateId } from "../core/id.ts";
 import type { Id,MindMap,Topic,TopicAppearance } from "../core/document.ts";
 import type { Point } from "../core/geometry.ts";
@@ -22,7 +22,7 @@ export function getMap(editor:EditorSession,id:Id):MindMap|undefined{
   const item=objectById(editor.doc,id);return item?.kind==="mindmap"?item:undefined;
 }
 export function topSide(map:MindMap,id:Id):Topic["side"]|undefined{
-  if(map.layout!=="balanced")return map.layout;
+  if(map.layout==="left"||map.layout==="right")return map.layout;
   if(id===map.rootId)return undefined;
   const parents=parentIndex(map);
   let child=id;
@@ -37,7 +37,8 @@ export function withBranchSide(map:MindMap,id:Id,side:"left"|"right"):MindMap|un
 }
 function withBranchSides(map:MindMap,moved:ReadonlySet<Id>,side:"left"|"right"):MindMap|undefined{
   const children=map.topics[map.rootId].childIds;
-  const priorSide=(id:Id,index:number)=>map.layout==="balanced"?(map.topics[id].side??(index%2?"left":"right")):map.layout;
+  const fixed=map.layout==="left"||map.layout==="right"?map.layout:undefined;
+  const priorSide=(id:Id,index:number)=>fixed??map.topics[id].side??(index%2?"left":"right");
   if(!children.some((id,i)=>moved.has(id)&&priorSide(id,i)!==side))return;
   const topics={...map.topics};
   children.forEach((child,index)=>{
@@ -45,12 +46,12 @@ function withBranchSides(map:MindMap,moved:ReadonlySet<Id>,side:"left"|"right"):
     const next=moved.has(child)?side:priorSide(child,index);
     if(current.side!==next)topics[child]={...current,side:next};
   });
-  return {...map,layout:"balanced",topics};
+  return {...map,layout:isDirectionalMindLayout(map.layout)?"balanced":map.layout,topics};
 }
 /** Change the side and the visible sibling slot as a single tree transaction. */
 export function planPrimaryDrop(map:MindMap,ids:readonly Id[],drop:TopicDrop):MindMap|undefined{
   const children=map.topics[map.rootId].childIds,moved=new Set(ids);
-  if(!drop.side||moved.has(drop.target))return;
+  if(!isDirectionalMindLayout(map.layout)||!drop.side||moved.has(drop.target))return;
   const switched=withBranchSides(map,moved,drop.side)??map;
   if(drop.place==="child")return drop.target===map.rootId&&switched!==map?switched:undefined;
   const peers=children.filter((child,i)=>switched.layout!=="balanced"||(switched.topics[child].side??(i%2?"left":"right"))===drop.side);
@@ -104,7 +105,7 @@ export function withoutSelectedTopics(map:MindMap,selected:ReadonlySet<Id>):Mind
   if(!selected.size||selected.size===1&&selected.has(map.rootId))return map;
   const remaining=selectedTopicTrees(map,id=>id===map.rootId||!selected.has(id))[0];
   const previous=map.topics[map.rootId].childIds,children=remaining.topics[map.rootId].childIds;
-  if(map.layout!=="balanced"||children.length===previous.length&&children.every((id,i)=>id===previous[i]))return remaining;
+  if(map.layout==="left"||map.layout==="right"||children.length===previous.length&&children.every((id,i)=>id===previous[i]))return remaining;
   const topics=stabilizeRootSides(map,{...remaining.topics}),prior=new Set(previous);
   for(const id of children)if(!prior.has(id))topics[id]={...topics[id],side:topSide(map,id)};
   return {...remaining,topics};
@@ -117,6 +118,9 @@ function stabilizeRootSides(previous:MindMap,topics:Record<Id,Topic>,except?:Rea
     if(!except?.has(id)&&topic&&!topic.side)topics[id]={...topic,side:i%2?"left":"right"};
   });
   return topics;
+}
+function newRootSide(map:MindMap,i:number):Topic["side"]{
+  return map.layout==="left"||map.layout==="right"?map.layout:i%2?"left":"right";
 }
 export function visibleTopic(map:MindMap,id:Id):Id{
   if(!Object.hasOwn(map.topics,id))return map.rootId;
@@ -165,8 +169,7 @@ export function planTopicAddition(map:MindMap,targetId:Id,relation:TopicRelation
   const children=[...parent.childIds];
   const position=relation==="child"?children.length:children.indexOf(target.id)+1;
   children.splice(position,0,id);
-  const side=parent.id!==map.rootId?undefined:relation==="sibling"?topSide(map,target.id):
-    map.layout==="balanced"?(parent.childIds.length%2?"left":"right"):map.layout;
+  const side=parent.id!==map.rootId?undefined:relation==="sibling"?topSide(map,target.id):newRootSide(map,parent.childIds.length);
   const newTopic:Topic={id,text:"新主题",childIds:[],collapsed:false,...(side?{side}:{})};
   const topics={...map.topics,[parent.id]:{...parent,childIds:children,collapsed:false},[id]:newTopic};
   const next=keepBranchColors(map,{...map,topics:parent.id===map.rootId?stabilizeRootSides(map,topics):topics});
@@ -225,7 +228,7 @@ export function withTopicRows(map:MindMap,rows:readonly TopicOutlineRow[],target
     used.add(id);ids.push(id);
     const parentRow=row.parent===undefined?undefined:additions.get(ids[row.parent]);
     const children=parentRow?.childIds??childIds;
-    const side=!parentRow&&parentId===map.rootId?(map.layout==="balanced"?(children.length%2?"left":"right"):map.layout):undefined;
+    const side=!parentRow&&parentId===map.rootId?newRootSide(map,children.length):undefined;
     children.push(id);additions.set(id,{id,text:row.text,collapsed:false,childIds:[],...(side?{side}:{})});
   }
   const topics={...map.topics,...Object.fromEntries(additions),[parentId]:{...parent,childIds,collapsed:false,
@@ -256,7 +259,7 @@ export function setTopicCompletion(editor:EditorSession,ref:TopicRef,complete:bo
   return next!==map&&editMap(editor,next,topicCompletionLabel(map,topic,complete));
 }
 export function withMindLayout(map:MindMap,layout:unknown):MindMap|undefined {
-  if(layout!=="left"&&layout!=="right"&&layout!=="balanced")return;
+  if(!isMindLayout(layout))return;
   return layout===map.layout?map:{...map,layout};
 }
 export function setMindStyle(editor:EditorSession,id:Id,layout:MindMap["layout"],theme:string|undefined,
@@ -360,10 +363,16 @@ export function planTopicMoves(map:MindMap,ids:readonly Id[],drop:TopicDrop):Min
     slot=i+(drop.place==="after"?1:0);
   }
   nextKids.splice(slot,0,...ids);
-  const sideOf=(topic:Topic)=>nextParentId!==map.rootId?undefined:drop.side??
-    (drop.place==="child"?(index.get(topic.id)===nextParentId?topic.side:undefined):topSide(map,drop.target));
+  const sameOrder=nextKids.length===parent.childIds.length&&nextKids.every((child,i)=>child===parent.childIds[i]);
+  function sideOf(topic:Topic):Topic["side"]{
+    if(nextParentId!==map.rootId)return;
+    if(drop.side)return drop.side;
+    const staysAtRoot=index.get(topic.id)===nextParentId;
+    if(staysAtRoot&&!isDirectionalMindLayout(map.layout))return sameOrder?topic.side:topSide(map,topic.id);
+    return drop.place==="child"?(staysAtRoot?topic.side:undefined):topSide(map,drop.target);
+  }
   const nextParent={...parent,childIds:nextKids,...(drop.place==="child"?{collapsed:false}:{})};
-  if(oldParents.size===1&&oldParents.has(nextParentId)&&nextKids.every((child,i)=>child===parent.childIds[i])&&
+  if(oldParents.size===1&&oldParents.has(nextParentId)&&sameOrder&&
     nextParent.collapsed===parent.collapsed&&ids.every(id=>sideOf(map.topics[id])===map.topics[id].side))return map;
   const topics={...map.topics,[nextParentId]:nextParent};
   for(const id of oldParents){

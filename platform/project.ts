@@ -1,5 +1,5 @@
-import { assertDocument, freezeData, isBranchColors, isRecord, objectById, readDocument, validFlowLabelSize } from "../core/document.ts";
-import type { BoardDocument, BoardObject, Id, MindMap, Topic } from "../core/document.ts";
+import { assertDocument, freezeData, isBranchColors, isRecord, isStructuredMindLayout, objectById, readDocument, validFlowLabelSize } from "../core/document.ts";
+import type { BoardDocument, BoardObject, Id, MindMap, StructuredMindLayout, Topic } from "../core/document.ts";
 import {MAX_CARD_TEXT,validCardStyle} from "../core/card.ts";
 import type {ShapeObject} from "../core/document.ts";
 import { assertAsset, AssetVault, MAX_IMAGE_BYTES, MAX_TOTAL_ASSET_BYTES } from "../features/image-assets.ts";
@@ -70,6 +70,21 @@ function unpackTopicCompletions(doc:BoardDocument,stored:unknown):BoardDocument{
       topics[id]={...topic,completed};
     }
     objects[mapId]={...map,topics};
+  }
+  return freezeData({...doc,objects});
+}
+// Released v1 readers can open the same tree in the right-facing layout.
+const legacyMindLayout="right";
+function unpackMindLayouts(doc:BoardDocument,stored:unknown):BoardDocument{
+  if(stored===undefined)return doc;
+  const error="工程中的脑图布局记录无效。";
+  if(!isRecord(stored))throw new Error(error);
+  const objects={...doc.objects};
+  for(const [id,layout] of Object.entries(stored)){
+    const map=objectById(doc,id);
+    if(map?.kind!=="mindmap"||!isStructuredMindLayout(layout)||map.layout!==legacyMindLayout&&map.layout!==layout)
+      throw new Error(error);
+    objects[id]={...map,layout};
   }
   return freezeData({...doc,objects});
 }
@@ -165,12 +180,19 @@ export function encodeProject(doc:BoardDocument,vault:AssetVault,names?:ProjectN
   const uneditedConnectors:Id[]=[],shadowlessImages:Id[]=[],portCurves:Id[]=[],autoFrom:Id[]=[],autoTo:Id[]=[];
   const flowLabelSizes:Record<Id,number>=Object.create(null);
   const topicCompletions:TopicCompletions=Object.create(null);
+  const mindLayouts:Record<Id,StructuredMindLayout>=Object.create(null);
   const document=projectObjects(doc,object=>{
     let item=object;
     if((item.kind==="shape"||item.kind==="connector")&&item.labelFontSize!==undefined){
       const {labelFontSize,...rest}=item;flowLabelSizes[item.id]=labelFontSize;item=rest;
     }
-    if(item.kind==="mindmap")return packTopicCompletions(packMapStyle(item),topicCompletions);
+    if(item.kind==="mindmap"){
+      if(isStructuredMindLayout(item.layout)){
+        mindLayouts[item.id]=item.layout;
+        item={...item,layout:legacyMindLayout};
+      }
+      return packTopicCompletions(packMapStyle(item),topicCompletions);
+    }
     if(item.kind==="shape")return packCard(item);
     if(item.kind==="connector"&&(item.unedited||item.portCurve||item.autoPorts)){
       if(item.autoPorts==="from"||item.autoPorts==="both")autoFrom.push(item.id);
@@ -185,7 +207,7 @@ export function encodeProject(doc:BoardDocument,vault:AssetVault,names?:ProjectN
     return item;
   });
   const result=JSON.stringify({format:PROJECT_NAME,version:1,document,assets,...readProjectNames(names),...(Object.keys(flowLabelSizes).length?{flowLabelSizes}:{}),
-    ...(Object.keys(topicCompletions).length?{topicCompletions}:{}),
+    ...(Object.keys(topicCompletions).length?{topicCompletions}:{}),...(Object.keys(mindLayouts).length?{mindLayouts}:{}),
     ...(uneditedConnectors.length?{uneditedConnectors}:{}),...(shadowlessImages.length?{shadowlessImages}:{}),...(portCurves.length?{portCurves}:{}),
     ...(autoFrom.length?{autoFrom}:{}),...(autoTo.length?{autoTo}:{})});
   if(result.length>MAX_PROJECT_CHARS)throw new Error("项目过大。");
@@ -210,7 +232,8 @@ export function decodeProject(json:string):ProjectPackage {
   const unpacked=readProjectDocument(data.document,"uneditedConnectors" in data?data.uneditedConnectors:undefined,
     "shadowlessImages" in data?data.shadowlessImages:undefined,"portCurves" in data?data.portCurves:undefined,
     "autoFrom" in data?data.autoFrom:undefined,"autoTo" in data?data.autoTo:undefined,"flowLabelSizes" in data?data.flowLabelSizes:undefined);
-  const doc=unpackTopicCompletions(unpacked,"topicCompletions" in data?data.topicCompletions:undefined);
+  const styles=unpackMindLayouts(unpacked,"mindLayouts" in data?data.mindLayouts:undefined);
+  const doc=unpackTopicCompletions(styles,"topicCompletions" in data?data.topicCompletions:undefined);
   return {document:doc,assets:readAssets(doc,data.assets as Record<Id,unknown>),...readProjectNames(data)};
 }
 function readAssets(doc:BoardDocument,payload:Record<Id,unknown>):AssetPayload[]{

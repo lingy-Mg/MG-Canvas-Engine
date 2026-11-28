@@ -1,0 +1,172 @@
+"""Exercise the mind-map layout chooser and native export frontend in headless Chrome."""
+import argparse
+import json
+from pathlib import Path
+import xml.etree.ElementTree as ET
+
+from playwright.sync_api import expect, sync_playwright
+
+ROOT = Path(__file__).resolve().parents[1]
+LAYOUTS = (
+    ("tree", "项目计划", "ArrowDown", "实施步骤"),
+    ("logic", "实施步骤", "ArrowRight", "编写草案"),
+)
+CSP = json.loads((ROOT / "src-tauri/tauri.conf.json").read_bytes())["app"]["security"]["csp"]
+SVG = {"svg": "http://www.w3.org/2000/svg"}
+
+
+def project_fixture():
+    topics = {}
+    for key, title, children in (
+        ("root", "项目计划", ["steps", "review", "archive"]),
+        ("steps", "实施步骤", ["draft", "release"]),
+        ("draft", "编写草案", ["detail"]),
+        ("detail", "细化检查", []),
+        ("release", "内部发布", []),
+        ("review", "项目评审", ["hidden"]),
+        ("hidden", "隐藏条目", []),
+        ("archive", "归档记录", ["summary", "space"]),
+        ("summary", "整理项目发布的完整记录", []),
+        ("space", "释放空间", []),
+    ):
+        topics[key] = {"id": key, "text": title, "childIds": children, "collapsed": key == "review"}
+    mind = {"id": "map", "kind": "mindmap", "layout": "right", "rootId": "root",
+            "origin": {"x": 0, "y": 0}, "topics": topics}
+    wire = {"id": "wire", "kind": "connector", "from": {"kind": "anchor", "objectId": "map",
+            "topicId": "detail", "portId": "east"}, "to": {"kind": "free", "point": {"x": 515, "y": 185}},
+            "routing": "straight", "waypoints": [], "label": "", "arrow": "end", "stroke": "#357fb3"}
+    return {"format": "mg-canvas.project", "version": 1, "assets": {}, "topicCompletions": {"map": {"detail": True}},
+            "document": {"schemaVersion": 1, "id": "layout-check", "theme": "paper", "assets": {},
+                         "order": ["wire", "map"], "objects": {"map": mind, "wire": wire}}}
+
+
+def verify(browser, assets, shots):
+    origin = "http://127.0.0.1:45198"
+    files = {"/index.html": "text/html", "/app/main.js": "text/javascript", "/app/style.css": "text/css"}
+    project = project_fixture()
+    with browser.new_context(viewport={"width": 1440, "height": 900}, reduced_motion="reduce", accept_downloads=True) as context:
+        def request(route):
+            path = route.request.url.removeprefix(origin)
+            if path in files:
+                route.fulfill(path=assets / path[1:], content_type=files[path], headers={"Content-Security-Policy": CSP})
+            else:
+                route.abort()
+
+        context.route("**/*", request)
+        context.add_init_script("""{
+          window.layoutExports = {};
+          window.isTauri = true;
+          window.__TAURI_INTERNALS__ = {
+            metadata: {currentWebview: {label: "main"}, currentWindow: {label: "main"}},
+            async invoke(command, args, options) {
+              if (command === "desktop_next") return new Promise(() => {});
+              if (command === "desktop_checkpoint" || command === "desktop_bind_project") return null;
+              if (command === "desktop_drafts") return [];
+              if (command === "desktop_project_settings") return {openMode: "newWindow", startup: "blank"};
+              if (command === "desktop_export_mindmap") {
+                const format = options.headers["x-mgcanvas-format"];
+                layoutExports[format] = Array.from(args);
+                return "布局检查." + format;
+              }
+              throw Error(command);
+            }
+          };
+          const fill = CanvasRenderingContext2D.prototype.fillText;
+          window.layoutPoints = {};
+          CanvasRenderingContext2D.prototype.fillText = function(text, x, y, ...args) {
+            if (this.canvas.id === "canvas" && this.textAlign === "center") {
+              const point = new DOMPoint(x,y).matrixTransform(this.getTransform()), area = this.canvas.getBoundingClientRect();
+              layoutPoints[text] = [area.x + point.x * area.width / this.canvas.width, area.y + point.y * area.height / this.canvas.height];
+            }
+            return fill.call(this, text, x, y, ...args);
+          };
+        }""")
+        page = context.new_page()
+        errors = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        page.goto(origin + "/index.html")
+        canvas = page.locator(".native-workspace #canvas")
+        status = page.locator("#status")
+        expect(canvas).to_be_visible()
+
+        def menu(action):
+            page.evaluate("action => window.dispatchEvent(new CustomEvent('mgcanvas-menu', {detail: action}))", action)
+
+        def load(data):
+            page.locator("#project-picker").set_input_files({"name": "layout.mgcanvas", "mimeType": "application/json",
+                                                            "buffer": json.dumps(data).encode()})
+            expect(status).to_contain_text("项目已打开")
+            menu("fit")
+
+        def snapshot():
+            with page.expect_download() as download:
+                menu("project-export")
+            return json.loads(download.value.path().read_bytes())
+
+        def select(text):
+            page.evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
+            page.wait_for_function("text => document.elementFromPoint(...(layoutPoints[text] ?? [-1,-1]))?.id === 'canvas'", arg=text)
+            page.mouse.click(*page.evaluate("text => layoutPoints[text]", text))
+
+        def svg():
+            menu("mind-export-svg")
+            expect(status).to_contain_text("已导出脑图 · 布局检查.svg")
+            return ET.fromstring(bytes(page.evaluate("layoutExports.svg")))
+
+        prior = {}
+        for layout, start, key, target in LAYOUTS:
+            load(project)
+            select("项目计划")
+            page.get_by_role("button", name="整图布局", exact=True).click()
+            choice = page.locator(f'input[name="mindLayout"][value="{layout}"]')
+            choice.check()
+            expect(choice).to_be_checked()
+            page.keyboard.press("Escape")
+            menu("fit")
+            saved = snapshot()
+            assert saved["mindLayouts"] == {"map": layout}, saved
+            assert saved["document"] == project["document"] and saved["topicCompletions"] == project["topicCompletions"]
+            menu("undo")
+            assert "mindLayouts" not in snapshot()
+            menu("redo")
+            assert snapshot() == saved
+            load(saved)
+            exported = svg()
+            assert exported.find(".//svg:polyline", SVG) is not None
+            labels = ["".join(label.itertext()) for label in exported.findall(".//svg:text", SVG)]
+            assert "隐藏条目" not in labels and "细化检查" in labels
+            prior[layout] = exported.attrib["viewBox"]
+            if shots:
+                shots.mkdir(parents=True, exist_ok=True)
+                page.screenshot(path=shots / f"{layout}.png")
+
+            select(start)
+            canvas.press(key)
+            canvas.press("F2")
+            field = page.locator(".node-editor textarea")
+            expect(field).to_have_value(target)
+            field.fill("已更新主题")
+            field.press("Enter")
+            edited = snapshot()
+            edited_id = next(t["id"] for t in edited["document"]["objects"]["map"]["topics"].values() if t["text"] == "已更新主题")
+            assert edited["mindLayouts"] == {"map": layout}
+            assert edited["document"]["objects"]["wire"] == project["document"]["objects"]["wire"]
+            workbench = page.locator("#mind-workbench")
+            workbench.get_by_role("button", name="大纲", exact=True).click()
+            row = workbench.locator(f'[data-outline-topic="{edited_id}"]')
+            expect(row).to_contain_text("已更新主题")
+            expect(row).to_have_attribute("aria-selected", "true")
+            expect(workbench.locator('[data-outline-topic="hidden"]')).to_have_count(0)
+            workbench.get_by_role("button", name="脑图", exact=True).click()
+        assert len(set(prior.values())) == len(prior), prior
+        assert not errors, errors
+        print(f"Verified the layout chooser, undo/redo, topic navigation and editing, project reopen and SVG export for {len(LAYOUTS)} layouts.")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--assets", type=Path, default=ROOT / "dist/desktop")
+    parser.add_argument("--shots", type=Path)
+    args = parser.parse_args()
+    with sync_playwright() as pw, pw.chromium.launch(channel="chrome", headless=True) as chrome:
+        verify(chrome, args.assets, args.shots)

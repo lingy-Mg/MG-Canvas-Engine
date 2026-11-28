@@ -82,8 +82,8 @@ export class TopicViewport{
     const spans:Span[]=[];
     for(let i=0;i<items.length;){
       const first=i,item=items[i++];let bounds:Extent;
-      if(item.kind==="path"&&item.curved&&item.points.length===4&&!item.segments&&!item.arrow&&!item.closed){
-        // A cubic remains inside its control hull. Include its round stroke and the dark-theme halo.
+      if(item.kind==="path"&&!item.segments&&!item.arrow&&!item.closed){
+        // Include the whole polyline or cubic control hull, plus the stroke and the dark-theme halo.
         bounds=pathExtent(item);
       }else if(item.kind==="box"&&item.box.rotation===0){
         const {at,width,height}=item.box,pad=(item.strokeWidth??DEFAULT_SHAPE_STROKE)/2;

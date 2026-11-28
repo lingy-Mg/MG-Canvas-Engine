@@ -1,15 +1,17 @@
 import {MAX_TOPIC_LENGTH} from "./plain-text.ts";
 import {estimatedTextWidth,graphemePrefix,normalizeBreaks,textRows} from "./text-layout.ts";
 import {inkWidth,nodeFont,topicMeasureContext} from "../platform/text-metrics.ts";
-import type { Id, MindMap,Topic } from "../core/document.ts";
+import {isDirectionalMindLayout} from "../core/document.ts";
+import type { DirectionalMindLayout,Id,MindMap,Topic } from "../core/document.ts";
 import type { Box,Point } from "../core/geometry.ts";
 import {completedTopicIds} from "./mindmap-completion.ts";
+import {structuredLayout} from "./mindmap-structures.ts";
 
 export type LocalTopic=Readonly<{topic:Topic;box:Box;depth:number;branch:number;side:"left"|"right";parent?:Id;lines:readonly string[];fontSize:number;checkLabelWidth?:number}>;
-type Dimensions=Readonly<{width:number;height:number;lines:readonly string[];fontSize:number;checkLabelWidth?:number}>;
+export type TopicSize=Readonly<{width:number;height:number;lines:readonly string[];fontSize:number;checkLabelWidth?:number}>;
 const layouts=new WeakMap<MindMap["topics"],{context?:CanvasRenderingContext2D;entries:Map<string,readonly LocalTopic[]>}>();
 // Immutable topics survive sibling style edits. Reflow the visible tree, but measure only changed topics.
-const measurements=new WeakMap<Topic,{context?:CanvasRenderingContext2D;tiers:Dimensions[]}>();
+const measurements=new WeakMap<Topic,{context?:CanvasRenderingContext2D;tiers:TopicSize[]}>();
 export const DEFAULT_TOPIC_GAP=17;
 export const TOPIC_CHECK_SPACE=16;
 const tiers=[
@@ -27,8 +29,11 @@ export function topicHorizontalPadding(width:number,depth:number,completed:boole
 }
 const point=(x:number,y:number):Point=>({x,y});
 const box=(at:Point,width:number,height:number):Box=>({at,width,height,rotation:0});
-export function topicSidePort(box:Box,depth:number,left:boolean):Point{
-  return point(box.at.x+(left?0:box.width),box.at.y+box.height*(depth>=3?1:.5));
+export function topicSidePort(box:Box,left:boolean,underlined=false):Point{
+  return point(box.at.x+(left?0:box.width),box.at.y+box.height*(underlined?1:.5));
+}
+export function topicUnderlined(layout:MindMap["layout"],depth:number):boolean{
+  return depth>=3&&isDirectionalMindLayout(layout);
 }
 export function topicCornerRadius(map:MindMap,row:LocalTopic):number{
   return map.skin==="square"?2:map.skin==="capsule"?row.box.height/2:(row.depth===0?12:8)*(map.scale??1);
@@ -36,7 +41,7 @@ export function topicCornerRadius(map:MindMap,row:LocalTopic):number{
 export function topicWorldBox(map:MindMap,box:Box):Box{
   return {...box,at:point(box.at.x+map.origin.x,box.at.y+map.origin.y)};
 }
-function size(topic:Topic,depth:number,completed:boolean,context?:CanvasRenderingContext2D):Dimensions{
+function size(topic:Topic,depth:number,completed:boolean,context?:CanvasRenderingContext2D):TopicSize{
   const role=Math.min(depth,tiers.length-1),tier=tiers[role];
   let cached=measurements.get(topic);
   if(!cached||cached.context!==context){cached={context,tiers:[]};measurements.set(topic,cached);}
@@ -57,28 +62,37 @@ function size(topic:Topic,depth:number,completed:boolean,context?:CanvasRenderin
 }
 export function layoutMap(map:MindMap):readonly LocalTopic[]{
   const scale=map.scale??1,spacing=map.spacing??DEFAULT_TOPIC_GAP;
-  const gapAt=(depth:number)=>spacing*scale*topicTier(depth).gap;
   const key=[map.rootId,map.layout,scale,spacing].join("/");
   const context=topicMeasureContext();
   let cached=layouts.get(map.topics);
   if(!cached||cached.context!==context){cached={context,entries:new Map()};layouts.set(map.topics,cached);}
   const cache=cached.entries,previous=cache.get(key);if(previous)return previous;
-  const root=map.topics[map.rootId], dimensions=new Map<Id,Dimensions>(), height=new Map<Id,number>();
   const completed=completedTopicIds(map);
+  function measure(topic:Topic,depth:number):TopicSize{
+    const base=size(topic,depth,completed.has(topic.id),context);
+    return scale===1?base:{...base,width:base.width*scale,height:base.height*scale,fontSize:base.fontSize*scale};
+  }
+  const output=isDirectionalMindLayout(map.layout)?directionalLayout(map,map.layout,measure,scale,spacing):structuredLayout(map,map.layout,measure,scale,spacing);
+  cache.set(key,output);return output;
+}
+
+function directionalLayout(map:MindMap,layout:DirectionalMindLayout,measure:(topic:Topic,depth:number)=>TopicSize,scale:number,spacing:number){
+  const gapAt=(depth:number)=>spacing*scale*topicTier(depth).gap;
+  const root=map.topics[map.rootId], dimensions=new Map<Id,TopicSize>(), height=new Map<Id,number>();
   type Side="left"|"right";
   const widths:Record<Side,number[]>={left:[],right:[]};
   const pending:Array<[Topic,number,Side,boolean]>=[[root,0,"right",false]];
   while(pending.length){
     const [topic,depth,side,exit]=pending.pop()!,kids=topic.collapsed?[]:topic.childIds;
     if(!exit){
-      const base=size(topic,depth,completed.has(topic.id),context);
-      dimensions.set(topic.id,scale===1?base:{...base,width:base.width*scale,height:base.height*scale,fontSize:base.fontSize*scale});
-      if(depth<columnStep.length)widths[side][depth]=Math.max(widths[side][depth]??0,base.width*scale);
-      if(!depth)widths.left[0]=base.width*scale;
+      const d=measure(topic,depth);
+      dimensions.set(topic.id,d);
+      if(depth<columnStep.length)widths[side][depth]=Math.max(widths[side][depth]??0,d.width);
+      if(!depth)widths.left[0]=d.width;
       pending.push([topic,depth,side,true]);
       kids.forEach((id,i)=>{
         const child=map.topics[id];
-        const childSide=depth?side:map.layout==="balanced"?(child.side??(i%2?"left":"right")):map.layout;
+        const childSide=depth?side:layout==="balanced"?(child.side??(i%2?"left":"right")):layout;
         pending.push([child,depth+1,childSide,false]);
       });
     }else{
@@ -99,7 +113,7 @@ export function layoutMap(map:MindMap):readonly LocalTopic[]{
     const branchIndex=new Map<Id,number>();
     root.childIds.forEach((id,i)=>{
       branchIndex.set(id,i);
-      const side=map.layout==="balanced"?(map.topics[id].side??(i%2?"left":"right")):map.layout;sides[side].push(id);
+      const side=layout==="balanced"?(map.topics[id].side??(i%2?"left":"right")):layout;sides[side].push(id);
     });
     const rows:Array<{id:Id;depth:number;branch:number;y:number;side:"left"|"right";parent:Id;parentEdge:number}>=[];
     const enqueue=(ids:readonly Id[],depth:number,mid:number,side:"left"|"right",parent:Id,parentEdge:number,branch?:number)=>{
@@ -118,7 +132,7 @@ export function layoutMap(map:MindMap):readonly LocalTopic[]{
       if(!topic.collapsed)enqueue(topic.childIds,r.depth+1,r.y,r.side,topic.id,x+sign*d.width/2,r.branch);
     }
   }
-  cache.set(key,output);return output;
+  return output;
 }
 export function topicBoxes(map:MindMap):readonly (LocalTopic&{box:Box})[]{
   return layoutMap(map).map(t=>({...t,box:topicWorldBox(map,t.box)}));

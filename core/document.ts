@@ -40,8 +40,17 @@ export const MIN_TOPIC_WIDTH=52, MAX_TOPIC_WIDTH=196, MAX_TOPIC_STROKE=8;
 export type TopicAppearance = Readonly<{fill?:string;textColor?:string;stroke?:string;strokeWidth?:number;width?:number}>;
 export type Topic = Readonly<{ id: Id; text: string; childIds: readonly Id[]; collapsed: boolean; side?: "left" | "right"; appearance?:TopicAppearance; completed?:boolean }>;
 export type MindSkin="rounded"|"square"|"capsule";
+export const DIRECTIONAL_MIND_LAYOUTS=["left","right","balanced"] as const;
+export const STRUCTURED_MIND_LAYOUTS=["tree","logic"] as const;
+export const MIND_LAYOUTS=[...DIRECTIONAL_MIND_LAYOUTS,...STRUCTURED_MIND_LAYOUTS] as const;
+export type DirectionalMindLayout=typeof DIRECTIONAL_MIND_LAYOUTS[number];
+export type StructuredMindLayout=typeof STRUCTURED_MIND_LAYOUTS[number];
+export type MindLayout=typeof MIND_LAYOUTS[number];
+export const isDirectionalMindLayout=(value:unknown):value is DirectionalMindLayout=>inList(value,DIRECTIONAL_MIND_LAYOUTS);
+export const isStructuredMindLayout=(value:unknown):value is StructuredMindLayout=>inList(value,STRUCTURED_MIND_LAYOUTS);
+export const isMindLayout=(value:unknown):value is MindLayout=>inList(value,MIND_LAYOUTS);
 export type MindMap = Readonly<{
-  kind: "mindmap"; id: Id; origin: Point; rootId: Id; layout: "left" | "right" | "balanced";
+  kind: "mindmap"; id: Id; origin: Point; rootId: Id; layout: MindLayout;
   topics: Readonly<Record<Id, Topic>>; theme?: string; spacing?:number; scale?:number; skin?:MindSkin;branchColors?:readonly number[];
 }>;
 export type InkObject = InkGeometry & Readonly<{ kind:"ink"; id:Id }>;
@@ -224,7 +233,7 @@ function validateStructure(input: unknown): readonly ValidationIssue[] {
     } else if (obj.kind === "connector") {
       connectors.push([id, obj]);
     } else if (obj.kind === "mindmap") {
-      if (!isPoint(obj.origin) || !allowedKeys(obj, ["id", "kind", "origin", "rootId", "layout", "topics", "theme","spacing","scale","skin","branchColors"]) || !inList(obj.layout, ["left", "right", "balanced"]) || (obj.theme !== undefined && typeof obj.theme !== "string") ||
+      if (!isPoint(obj.origin) || !allowedKeys(obj, ["id", "kind", "origin", "rootId", "layout", "topics", "theme","spacing","scale","skin","branchColors"]) || !isMindLayout(obj.layout) || (obj.theme !== undefined && typeof obj.theme !== "string") ||
         obj.spacing!==undefined&&!inRange(obj.spacing,4,80)||obj.scale!==undefined&&!inRange(obj.scale,.5,2)||
         obj.skin!==undefined&&!inList(obj.skin,["rounded","square","capsule"])) add(path, "invalid mind map origin, layout or style");
       validateTree(obj, path, add);

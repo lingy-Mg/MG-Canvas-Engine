@@ -1,0 +1,168 @@
+import assert from "node:assert/strict";
+import {test} from "node:test";
+import {DIRECTIONAL_MIND_LAYOUTS,readDocument,STRUCTURED_MIND_LAYOUTS} from "../core/document.ts";
+import type {BoardDocument,Connector,Id,MindMap,Topic} from "../core/document.ts";
+import type {Box,Point} from "../core/geometry.ts";
+import {executeBatch} from "../features/board-commands.ts";
+import {resolveFlowEndpoint} from "../features/flow-ports.ts";
+import {AssetVault} from "../features/image-assets.ts";
+import {MindMapInput} from "../features/mindmap-input.ts";
+import {layoutIndex,layoutMap,topicBox} from "../features/mindmap-layout.ts";
+import {finishTopicDraft,foldTopic,getMap,planTopicMove,setMindStyle,topicDraft,topSide} from "../features/mindmap.ts";
+import {decodeProject,encodeProject} from "../platform/project.ts";
+import {buildScene,hitDetail,hitTest} from "../scene/board.ts";
+import type {DrawGroup} from "../scene/board.ts";
+import {SceneProjection} from "../scene/projector.ts";
+import {EditorSession} from "../session/editor.ts";
+import {mixed} from "./fixtures/mixed.ts";
+
+const topic=(id:Id,childIds:Id[]=[],extra?:Partial<Topic>):Topic=>({id,text:id,childIds,collapsed:false,...extra});
+const source:MindMap={id:"map",kind:"mindmap",rootId:"root",origin:{x:120,y:-80},layout:"balanced",
+  theme:"mint",branchColors:[3,1,2],spacing:22,skin:"capsule",scale:1.25,topics:{
+    root:topic("root",["a","b","c"]),
+    a:topic("a",["a1","a2"],{side:"left",appearance:{width:156}}),
+    a1:topic("a1",["detail"]),detail:topic("detail",[],{text:"补充\n细节",completed:true,appearance:{width:78}}),
+    a2:topic("a2"),b:topic("b",["hidden"],{side:"right",collapsed:true}),hidden:topic("hidden",[],{completed:true}),
+    c:topic("c",["c1","c2"]),c1:topic("c1",[],{text:"比其他同级主题宽的标签"}),c2:topic("c2"),
+  }};
+const shape=mixed.objects["shape-start"];
+const wire:Connector={id:"wire",kind:"connector",from:{kind:"anchor",objectId:source.id,topicId:"detail",portId:"east"},
+  to:{kind:"anchor",objectId:shape.id,portId:"west"},routing:"orthogonal",waypoints:[{x:600,y:140}],
+  label:"",arrow:"end",stroke:"#357fb3"};
+const foldedWire:Connector={...wire,id:"folded-wire",from:{kind:"anchor",objectId:source.id,topicId:"hidden",portId:"east"}};
+const board:BoardDocument={id:"structured-mind",schemaVersion:1,theme:"paper",assets:{},
+  order:[wire.id,foldedWire.id,shape.id,source.id],objects:{[wire.id]:wire,[foldedWire.id]:foldedWire,[shape.id]:shape,[source.id]:source}};
+const camera={zoom:1,offset:{x:0,y:0}};
+const visible=["root","a","a1","detail","a2","b","c","c1","c2"];
+const center=(box:Box):Point=>({x:box.at.x+box.width/2,y:box.at.y+box.height/2});
+const incoming=(group:DrawGroup)=>group.items.slice(0,group.items.findIndex(item=>item.kind==="box")).filter(item=>item.kind==="path");
+const ref=(topicId:Id)=>({mapId:source.id,topicId});
+
+function setup(){
+  const editor=new EditorSession(board,camera),projection=new SceneProjection(editor.doc);
+  const mind=new MindMapInput(editor,p=>hitTest(projection.all(),p),()=>{});
+  editor.listen(change=>{projection.update(editor.doc,change);mind.sync();});
+  return {editor,mind,projection};
+}
+
+test("changing layout preserves one tree, focus, completion and bound connectors through both project formats",()=>{
+  const {editor,mind,projection}=setup(),vault=new AssetVault();
+  const original=editor.doc;
+  assert(mind.focus(source.id,"detail"));
+  for(const layout of [...STRUCTURED_MIND_LAYOUTS,...DIRECTIONAL_MIND_LAYOUTS]){
+    const before=editor.doc,past=editor.history.past.length;
+    const command={op:"setMapLayout",id:source.id,layout};
+    assert.equal(executeBatch(editor,vault,[command]).results[0].changed,true);
+    const map=getMap(editor,source.id)!;
+    assert.equal(map.layout,layout);
+    assert.equal(editor.history.past.length,past+1);
+    assert.strictEqual(map.topics,(original.objects[source.id] as MindMap).topics);
+    assert.deepEqual({...map,layout:source.layout},source);
+    assert.strictEqual(editor.doc.objects[wire.id],original.objects[wire.id]);
+    assert.deepEqual(wire.waypoints,[{x:600,y:140}]);
+    assert.deepEqual(mind.selected,ref("detail"));
+    const group=projection.all().find(g=>g.id===source.id)!;
+    const placed=(id:Id)=>topicBox(map,id)!.box;
+    assert.equal(hitDetail([group],center(placed("detail")))?.topicId,"detail");
+    assert.equal(group.topicCount,visible.length);
+    assert.equal(topicBox(map,"hidden"),undefined);
+    assert.notEqual(layoutIndex(layoutMap(map)).get("detail")?.checkLabelWidth,undefined);
+    assert.equal(layoutIndex(layoutMap(map)).get("b")?.topic.collapsed,true);
+    for(const [record,id] of [[wire,"detail"],[foldedWire,"b"]] as const){
+      const end=resolveFlowEndpoint(editor.doc,record.from)!;
+      const box=placed(id),path=projection.all().find(g=>g.id===record.id)!.items[0];
+      assert.equal(end.x,box.at.x+box.width);
+      assert.equal(end.y,box.at.y+box.height*(id==="detail"&&DIRECTIONAL_MIND_LAYOUTS.some(v=>v===layout)?1:.5));
+      assert(path.kind==="path"&&path.points[0].x===end.x&&path.points[0].y===end.y);
+    }
+    const legacy=encodeProject(editor.doc,vault),packed=JSON.parse(legacy);
+    if(STRUCTURED_MIND_LAYOUTS.some(v=>v===layout)){
+      assert.equal(packed.mindLayouts[source.id],layout);
+      assert.equal(readDocument(packed.document).objects[source.id].layout,"right");
+    }else{
+      assert.equal(packed.mindLayouts,undefined);
+      assert.equal(packed.document.objects[source.id].layout,layout);
+    }
+    for(const encoded of [legacy,encodeProject(editor.doc,vault,undefined,"editable")])
+      assert.deepEqual(structuredClone(decodeProject(encoded).document),structuredClone(editor.doc));
+    const changed=editor.doc;
+    assert.equal(executeBatch(editor,vault,[command]).results[0].changed,false);
+    assert.equal(editor.history.past.length,past+1);
+    editor.undo();assert.strictEqual(editor.doc,before);
+    editor.redo();assert.strictEqual(editor.doc,changed);
+  }
+});
+
+test("tree uses pre-order indentation and a continuous run to each direct child",()=>{
+  const map={...source,layout:"tree"} as const,rows=layoutMap(map);
+  assert.deepEqual(rows.map(row=>row.topic.id),visible);
+  const root=rows[0].box,indent=rows[1].box.at.x-root.at.x;
+  assert(indent>0);
+  for(let i=1;i<rows.length;i++){
+    const {box,depth}=rows[i],prior=rows[i-1].box;
+    assert(Math.abs(box.at.x-(root.at.x+indent*depth))<1e-8);
+    assert(box.at.y>prior.at.y+prior.height);
+  }
+  const [group]=buildScene({...board,objects:{map},order:[map.id]}),paths=incoming(group);
+  assert(paths.every(path=>!path.curved&&path.points[0].x===path.points[1].x&&path.points[1].y===path.points[2].y));
+  assert.equal(paths.length,rows.length-1);
+  assert.deepEqual(paths[4].points[0],paths[0].points[1]);
+  assert.deepEqual(paths[5].points[0],paths[4].points[1]);
+});
+
+test("logic aligns left edges in depth columns and routes each parent through right angles",()=>{
+  const map={...source,layout:"logic"} as const,rows=layoutMap(map),index=layoutIndex(rows);
+  const column=(depth:number)=>rows.filter(row=>row.depth===depth);
+  for(let depth=1;depth<=3;depth++){
+    const current=column(depth),prior=column(depth-1),left=current[0].box.at.x;
+    assert(current.every(row=>row.box.at.x===left));
+    assert(prior.every(({box})=>box.at.x+box.width<left));
+    assert(current.every(({box},i)=>!i||box.at.y>current[i-1].box.at.y+current[i-1].box.height));
+  }
+  const [group]=buildScene({...board,objects:{map},order:[map.id]});
+  const paths=incoming(group);
+  for(const [i,row] of rows.slice(1).entries()){
+    const parent=index.get(row.parent!)!,path=paths[i],points=path.points;
+    assert(!path.curved);
+    assert.equal(points[0].x,map.origin.x+parent.box.at.x+parent.box.width);
+    assert.equal(points.at(-1)!.x,map.origin.x+row.box.at.x);
+    assert(points.slice(1).every((p,j)=>p.x===points[j].x||p.y===points[j].y));
+  }
+});
+
+test("structured layouts navigate, edit, fold and keep root branch preferences on reorder",()=>{
+  for(const layout of STRUCTURED_MIND_LAYOUTS){
+    const {editor,mind}=setup();
+    assert(setMindStyle(editor,source.id,layout,source.theme));
+    assert(mind.focus(source.id,"a"));
+    assert(mind.navigate("arrowright"));
+    assert.deepEqual(mind.selected,ref("a1"));
+    assert(mind.navigate("arrowdown"));
+    assert.deepEqual(mind.selected,ref(layout==="tree"?"detail":"a2"));
+    assert(mind.navigate("arrowup"));
+    assert.deepEqual(mind.selected,ref("a1"));
+    assert(mind.navigate("arrowleft"));
+    assert.deepEqual(mind.selected,ref("a"));
+    const draft=topicDraft(editor,ref("a1"))!;
+    assert(finishTopicDraft(editor,draft,"已更新的主题"));
+    assert.equal(getMap(editor,source.id)?.topics.a1.text,"已更新的主题");
+    assert(mind.focus(source.id,"detail"));
+    assert(foldTopic(editor,ref("a")));
+    assert.deepEqual(mind.selected,ref("a"));
+    assert.equal(topicBox(getMap(editor,source.id)!,"detail"),undefined);
+    editor.undo();
+    const map=getMap(editor,source.id)!;
+    const reordered=planTopicMove(map,"c",{target:"a",place:"before"})!;
+    assert.equal(reordered.layout,layout);
+    assert.deepEqual(reordered.topics.root.childIds,["c","a","b"]);
+    assert.deepEqual(reordered.branchColors,[2,3,1]);
+    for(const id of ["a","b","c"])assert.equal(topSide(reordered,id),topSide(source,id));
+  }
+});
+
+test("legacy layout metadata rejects missing maps, invalid names and conflicting geometry",()=>{
+  const legacy=JSON.parse(encodeProject(board,new AssetVault()));
+  assert.throws(()=>decodeProject(JSON.stringify({...legacy,mindLayouts:{[source.id]:"tree"}})),/脑图布局/);
+  for(const mindLayouts of [{missing:"tree"},{[shape.id]:"logic"},{[source.id]:"fake"},["tree"]])
+    assert.throws(()=>decodeProject(JSON.stringify({...legacy,mindLayouts})),/脑图布局/);
+});

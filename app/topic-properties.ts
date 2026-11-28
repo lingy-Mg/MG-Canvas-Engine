@@ -4,7 +4,7 @@ import type {BoardDocument,Id,MindMap,TopicAppearance} from "../core/document.ts
 import {foldTopic,MIND_THEMES,parentIndex,reorderTopic,withMindStyle,withTopicAppearances} from "../features/mindmap.ts";
 import type {TopicRef} from "../features/mindmap.ts";
 import {topicCompletionAction} from "../features/mindmap-completion.ts";
-import {DEFAULT_TOPIC_GAP} from "../features/mindmap-layout.ts";
+import {DEFAULT_TOPIC_GAP,topicUnderlined} from "../features/mindmap-layout.ts";
 import type {LocalTopic} from "../features/mindmap-layout.ts";
 import type {WorkspaceTheme} from "../platform/theme.ts";
 import {topicPaint} from "../scene/board.ts";
@@ -50,7 +50,9 @@ function mapStyleControls(editor:EditorSession,map:MindMap,live:LiveProperties,s
       },false);});
     }
   }
-  choice("layout","mindLayout","排列方式",{left:"向左",balanced:"双向",right:"向右"});
+  choice("layout","mindLayout","排列方式",{
+    left:"向左",balanced:"双向",right:"向右",tree:"树形图",logic:"逻辑图",
+  } satisfies Record<MindMap["layout"],string>);
   choice("skin","mindSkin","主题皮肤",{rounded:"圆角",square:"方角",capsule:"胶囊"});
   choice("theme","mindPalette","分支色板",{spectrum:"缤纷",indigo:"靛蓝",mint:"薄荷",warm:"暖橙"});
   const origin=document.createElement("fieldset"),legend=document.createElement("legend"),position=document.createElement("div");
@@ -120,7 +122,7 @@ export function topicAppearanceControls(editor:EditorSession,targets:ReadonlyMap
     const map=editor.doc.objects[mapId] as MindMap,parents=parentIndex(map);
     const editable=ids.filter(id=>{
       const parent=parents.get(id),grandparent=parent&&parents.get(parent);
-      const framed=!grandparent||grandparent===map.rootId;
+      const framed=!grandparent||grandparent===map.rootId||!topicUnderlined(map.layout,3);
       hasFrame||=framed;
       return framed||map.topics[id].appearance?.fill!==undefined;
     });

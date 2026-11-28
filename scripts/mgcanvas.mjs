@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
+import { MIND_LAYOUTS } from "../core/document.ts";
 import { AssetVault } from "../features/image-assets.ts";
 import { arrangeSchema, executeBatch, CommandError, operationFields, readBoard, reject } from "../features/board-commands.ts";
 import { CONTEXT_FORMAT, readBoardContext } from "../features/board-context.ts";
@@ -46,8 +47,8 @@ const help={protocol:"mgcanvas-cli/1",usage:"node scripts/mgcanvas.mjs COMMAND -
       result:"topicId (created), parentId, zero-based position, actual text and displayed side"},
     deleteTopic:{required:["id","topicId"],limits:"Explicit non-root branch only, including all collapsed descendants. Protected targets are refused.",
       result:"parentId and removedIds in tree order"},
-    setMapLayout:{required:["id","layout"],layout:["left","right","balanced"],result:"layout and changed; stored branch side preferences are retained"},
-    setBranchSide:{required:["id","topicId","side"],side:["left","right"],limits:"Direct child of the root only. Switching sides enables balanced layout and preserves the displayed sides of other branches. Same side is a no-op.",result:"layout, side and changed"},
+    setMapLayout:{required:["id","layout"],layout:MIND_LAYOUTS,result:"layout and changed; stored branch side preferences are retained"},
+    setBranchSide:{required:["id","topicId","side"],side:["left","right"],limits:"Direct child of the root only. Changing sides in a directional layout enables balanced layout. In a structured layout, it stores the preference for balanced layout. Same side is a no-op.",result:"layout, side and changed"},
     addDownstream:{required:["id"],optional:["nodeId","connectorId","group"],limits:"One visible, unlocked source shape. Supply its current group ID for a member. Uses Tab placement around visible non-connectors, process preset and facing port. New node is ungrouped; no free slot rejects the batch.",
       result:"nodeId, connectorId, node at and bound from/to endpoints"},
     ids:"New topics accept map-local newId. New downstream objects accept board-level nodeId and connectorId. Omit to allocate; supplied IDs must be valid and unused.",

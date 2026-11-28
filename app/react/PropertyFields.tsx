@@ -1,9 +1,23 @@
 import React,{memo,useLayoutEffect,useRef} from "react";
 import type {CSSProperties} from "react";
 import type {PropertyWidget} from "../property-view.ts";
+import {isStructuredMindLayout} from "../../core/document.ts";
+import type {StructuredMindLayout} from "../../core/document.ts";
 import {textFamilies} from "../../core/text-style.ts";
 import {fontChoices} from "../../platform/text-metrics.ts";
 import {mindPalette} from "../../scene/mindmap-palette.ts";
+
+const layoutGlyphs:Record<StructuredMindLayout,{branches:string;topics:string}>={
+  tree:{branches:"M8 5v11h12 M8 10h6",topics:"M5 4h11 M14 10h11 M20 16h11"},
+  logic:{branches:"M10 10h5 M15 4v12 M15 4h5 M15 16h5 M27 4h3 M27 16h3",topics:"M3 10h7 M20 4h7 M20 16h7 M30 4h5 M30 16h5"},
+};
+function MindLayoutGlyph({layout}:{layout:string}){
+  if(!isStructuredMindLayout(layout))return <span className="mind-layout-icon" data-layout={layout} aria-hidden="true"><i/></span>;
+  const {branches,topics}=layoutGlyphs[layout];
+  return <svg width="38" height="20" viewBox="0 0 38 20" aria-hidden="true" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round">
+    <path d={branches}/><path d={topics} strokeWidth="3"/>
+  </svg>;
+}
 
 function MindSwatches({theme}:{theme:string}){
   const light=mindPalette(theme).branches,dark=mindPalette(theme,"dark").branches;
@@ -56,9 +70,8 @@ export const PropertyField=memo(function PropertyField({field:f}:{field:Property
         min={f.min} max={f.max} step="1" inputMode="numeric"/><button type="button" aria-label={"增大"+f.caption}>+</button></div></div>;
     case "mind-choice":return <fieldset className="mind-choice"><legend>{f.caption}</legend><div className="mind-choice-grid">
       {Object.entries(f.values).map(([v,title])=><label key={v}><input type="radio" name={f.name} value={v}/><span className="mind-choice-card">
-        {f.setting==="theme"?<MindSwatches theme={v}/>:
-          <span className={f.setting==="skin"?"mind-skin-icon":"mind-layout-icon"} data-skin={f.setting==="skin"?v:undefined}
-            data-layout={f.setting==="layout"?v:undefined} aria-hidden="true">{f.setting==="layout"&&<i/>}</span>}<span>{title}</span></span></label>)}</div></fieldset>;
+        {f.setting==="theme"?<MindSwatches theme={v}/>:f.setting==="layout"?<MindLayoutGlyph layout={v}/>:
+          <span className="mind-skin-icon" data-skin={v} aria-hidden="true"/>}<span>{title}</span></span></label>)}</div></fieldset>;
     case "disclosure":return <Disclosure field={f}/>;
     case "action":return <button type="button" className={f.className??"button"} disabled={f.disabled} title={f.title} aria-label={f.title} onClick={f.run}>{f.label}</button>;
   }

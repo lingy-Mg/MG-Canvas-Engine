@@ -1,4 +1,5 @@
 import { screenToWorld } from "../core/geometry.ts";
+import {isDirectionalMindLayout} from "../core/document.ts";
 import type { Box,Point } from "../core/geometry.ts";
 import type { Id,MindMap } from "../core/document.ts";
 import type { EditorSession } from "../session/editor.ts";
@@ -144,7 +145,8 @@ export class MindMapInput {
       next=horizontalTopic(from,side,index,this.horizontal);
     }else if(key==="arrowup"||key==="arrowdown"){
       this.horizontal=undefined;
-      next=verticalTopic(from,rows,key==="arrowup"?-1:1);
+      const direction=key==="arrowup"?-1:1;
+      next=map.layout==="tree"?rows[rows.indexOf(from)+direction]:verticalTopic(from,rows,direction);
     }
     if(next){
       this.selectTopic(map,next.topic.id);
@@ -203,7 +205,7 @@ export class MindMapInput {
     if((under&&under!==map.id)||getMap(this.editor,map.id)!==map||pointer.generation!==this.editor.generation||
       this.editor.isLocked(map.id)||this.editor.isHidden(map.id)){this.clearDrop();return true;}
     const shown=this.displayMap(map),topicId=pointer.ref.topicId,parents=parentIndex(map);
-    const primary=pointer.branches.every(id=>parents.get(id)===map.rootId);
+    const primary=isDirectionalMindLayout(map.layout)&&pointer.branches.every(id=>parents.get(id)===map.rootId);
     const rows=this.displayedRows?.(map.id)??layoutMap(shown);
     const drop=topicDropAt(shown,rows,topicId,pointer.branches,world,zoom,primary);
     if(!drop){this.clearDrop();return true;}
