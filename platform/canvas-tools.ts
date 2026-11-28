@@ -31,11 +31,11 @@ const edgeFields={id:stableId,from:stableId,to:stableId,fromPort:port,toPort:por
   routing:choice("straight","orthogonal","curve"),arrow:choice("none","start","end","both"),stroke:text(128)};
 const op=(name:string,fields:Record<string,ToolSchema>,required:string[])=>schemaObject({op:{const:name},...fields},["op",...required]);
 const endpoint:ToolSchema={oneOf:[
-  schemaObject({kind:{const:"anchor"},objectId:stableId,portId:port},["kind","objectId","portId"]),
+  schemaObject({kind:{const:"anchor"},objectId:stableId,topicId:stableId,portId:port},["kind","objectId","portId"]),
   schemaObject({kind:{const:"free"},point},["kind","point"]),
 ]};
 const updateFields:ToolSchema={type:"object",properties:{at:point,origin:point,width:size,height:size,labelFontSize,from:endpoint,to:endpoint},
-  description:"Changed native fields only, e.g. {label}, {at:{x,y}} or {text}. To rewire a connector, set from or to to {kind:'anchor',objectId,portId}. Use canvas_read detail full to inspect other fields."};
+  description:"Changed native fields only, e.g. {label}, {at:{x,y}} or {text}. To rewire a connector, set from or to to {kind:'anchor',objectId,portId}. For a mind-map port, use the map as objectId, add topicId, and choose east or west. Use canvas_read detail full to inspect other fields."};
 const editOperation:ToolSchema={oneOf:[
   op("node",{...nodeFields,x:integer,y:integer},["id","x","y"]),
   op("edge",edgeFields,["id","from","to"]),

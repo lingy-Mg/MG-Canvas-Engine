@@ -138,7 +138,7 @@ export class SceneProjection {
     if(!override||!override.objects.size&&!override.topicLayouts?.size)return EMPTY;
     const dirty=new Set(override.objects.keys());
     for(const id of override.topicLayouts?.keys()??[])dirty.add(id);
-    for(const [id,value] of override.objects)if(value.kind==="shape")for(const link of this.adjacency.get(id)??[])dirty.add(link);
+    for(const id of dirty)for(const link of this.adjacency.get(id)??[])dirty.add(link);
     const ids=[...dirty].filter(id=>!this.hidden.has(id)),before=ids.flatMap(id=>this.group(id)??[]);
     const updated=projectGeometry(this.doc,override,ids),patch=new Map(updated.map(g=>[g.id,g]));
     this.refreshLabels([...before,...updated],patch);
@@ -215,7 +215,7 @@ export class SceneProjection {
       const item=display?.get(id)??doc.objects[id];
       if(!item||this.hidden.has(id))continue;
       if(item.kind==="connector"){lines.add(item);continue;}
-      if(item.kind==="shape")for(const edge of this.adjacency.get(id)??[]){
+      for(const edge of this.adjacency.get(id)??[]){
         const line=doc.objects[edge];if(line.kind==="connector")lines.add(line);
       }
       const group=this.group(id,patch);

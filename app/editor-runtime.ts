@@ -182,7 +182,7 @@ function updateProjectHeading(){
   if(nativeWorkspace)document.title=name+" · MG Canvas";
 }
 updateProjectHeading();
-const flow = new FlowInput(editor,targetAt,flowCandidates);
+const flow = new FlowInput(editor,targetAt,flowCandidates,id=>motion.topics.liveRows(id));
 let menuDrop:ConnectionDrop|undefined;
 const mind = new MindMapInput(editor,targetAt,startTopic,topicAppearanceMap,id=>motion.topics.liveRows(id));
 editor.onMarqueeCommit=()=>mind.reset();
@@ -787,13 +787,13 @@ function updateChrome() {
     mind.active&&topic?.id===map?.rootId?"直接输入改名 · Tab 新增分支 · 拖动根节点移动整图":
     mind.active?"直接输入改名 · Tab 子主题 · Enter 同级 · 拖到节点中部改挂，上下缘排序":
     flow.drop?"选择终点节点 · Esc 仅保留连线":
-    flow.pending?.kind==="rebind"?"点附近图形绑定端点，或点空白设为自由端":
-    flow.pending?.kind==="new"?(flow.pending.route==="straight"?"点一下直线终点":flow.mode==="connect"?"点附近图形连接，或点空白补一个流程框":"点附近图形连接，或点空白留下自由端"):
+    flow.pending?.kind==="rebind"?"点目标节点绑定端点，或点空白设为自由端":
+    flow.pending?.kind==="new"?(flow.pending.route==="straight"?"点一下直线终点":flow.mode==="connect"?"点目标节点连接，或点空白补一个流程框":"点目标节点连接，或点空白留下自由端"):
     flow.pointer?.action.kind==="rebind"?"靠近图形吸附端口 · 拖至空白留下自由端 · Esc 取消":
     flow.pointer?.action.kind==="new"&&flow.pointer.action.route!=="straight"?"靠近图形吸附端口 · 在空白处松手选择节点 · Esc 取消":
     flow.pointer?.action.kind==="waypoint"?"拖动手动拐点 · 松手应用 · Esc 取消":
     selectedPin?"已选手动拐点 "+(selectedPin.index+1)+" · Delete 删除 · Esc 取消选择":
-    flow.mode==="connect"?"从端口拖向附近图形 · 触屏可依次点起点和终点":
+    flow.mode==="connect"?"从端口拖向脑图节点或流程图形 · 触屏可依次点起点和终点":
     flow.mode==="line"?"拖出自由直线，或分别点起点和终点":
     flow.mode?"拖出图形大小，或点一下放置默认大小":
     editor.editingGroup?"组内编辑 · Esc 返回整组":
@@ -907,8 +907,11 @@ function bypassAlignment(event:MouseEvent|KeyboardEvent){
 }
 function flowCandidates(bounds:Rect){
   updateScene();
-  // Use canonical poses; draft overlays belong to other tools and cannot bind ports.
-  return projector.query(bounds).flatMap(({id})=>objectById(editor.doc,id)?.kind==="shape"?[id]:[]);
+  // Binding always uses document IDs, with live topic rows during reflow.
+  return projector.query(bounds,motion.topics.active?scenePatch:undefined).flatMap(({id})=>{
+    const kind=objectById(editor.doc,id)?.kind;
+    return kind==="shape"||kind==="mindmap"?[id]:[];
+  });
 }
 function displayPatch(){
   updateScene();
@@ -1500,6 +1503,7 @@ function startCanvasPointer(event:PointerEvent,finishedText:boolean){
   const handle=!first&&!editor.busy&&!space&&event.button===0?boxHandleAt(p,touch,event.shiftKey,!event.altKey&&!event.ctrlKey&&!event.metaKey):undefined;
   const mindPress=!first&&!editor.busy&&!space&&event.button===0&&(!event.shiftKey||!mind.armed)&&editor.tool==="select"&&
     (!flow.mode||flow.mode==="connect")&&!flow.working;
+  const flowPress=!mind.armed&&!mind.active&&!editor.busy&&!space&&event.button===0&&(!event.shiftKey||flow.mode)&&editor.tool==="select";
   const copyTarget=dragAlt(event)&&!handle&&!first&&!editor.busy&&!space&&event.button===0&&editor.tool==="select"&&
     !mind.armed&&!flow.working&&(!flow.mode||flow.mode==="connect")?targetAt(p,touch):undefined;
   const topic=mindPress&&!mind.armed?mind.at(p,touch):undefined;
@@ -1518,6 +1522,8 @@ function startCanvasPointer(event:PointerEvent,finishedText:boolean){
     editor.down(event.pointerId,event.pointerType,p,handle.id,false,false,handle);
   }else if(copyTarget&&(!topic||root)){
     editor.down(event.pointerId,event.pointerType,p,copyTarget,false,event.shiftKey,"copy");
+  }else if(flowPress&&flow.mode==="connect"&&flow.down(event.pointerId,event.pointerType,p)){
+    updateChrome();invalidate();
   }else if(root&&!event.shiftKey){
     // Root tap focuses the topic, but a root drag translates the whole map
     // through the usual editor gesture and its single undo transaction.
@@ -1527,7 +1533,7 @@ function startCanvasPointer(event:PointerEvent,finishedText:boolean){
   }else if(mindPress&&mind.down(event.pointerId,event.pointerType,p,event.shiftKey)){
     if(renameOnTap&&sameTopic)nodeTap={id:event.pointerId,start:p,finish:()=>requestTopic()};
     invalidate();
-  }else if(!mind.armed&&!mind.active&&!editor.busy&&!space&&event.button===0&&(!event.shiftKey||flow.mode)&&editor.tool==="select"&&flow.down(event.pointerId,event.pointerType,p)){
+  }else if(flowPress&&flow.mode!=="connect"&&flow.down(event.pointerId,event.pointerType,p)){
     updateChrome();invalidate();
   }else{
     const hit=targetAt(p,touch),item=hit?editor.doc.objects[hit]:undefined;

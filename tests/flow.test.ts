@@ -135,15 +135,15 @@ test("a continuous drag to blank holds its draft until the user keeps the free e
   editor.undo();assert.strictEqual(editor.doc,before);
 });
 
-test("cancel, stale generation, same port and mindmap interior do not write a connection",()=>{
+test("cancel, stale generation, same port and pressing a topic away from its ports do not start a connection",()=>{
   const {editor,flow,screen,from,fromScreen}=fixture();
   const map=editor.doc.objects["mind-room"];assert(map.kind==="mindmap");
   flow.setMode("connect");
   flow.down(1,"mouse",fromScreen);flow.move(1,screen(p(540,260)));flow.cancel();
   assert.equal(flow.up(1,screen(p(540,260))),false);
   assert.equal(editor.history.past.length,0);
-  flow.down(2,"touch",fromScreen);flow.up(2,fromScreen);
-  flow.down(3,"touch",screen(map.origin));flow.up(3,screen(map.origin));
+  assert(!flow.down(2,"touch",screen(map.origin)));
+  assert(!flow.up(2,screen(map.origin)));
   assert.equal(editor.history.past.length,0);
   assert.equal(pickPort(editor.doc,map.origin,4),undefined);
   assert.equal(connectFlow(editor,from,from),undefined);

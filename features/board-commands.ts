@@ -16,6 +16,7 @@ import { AssetVault, inspectImage, MAX_IMAGE_BYTES } from "./image-assets.ts";
 import type { AssetPayload } from "./image-assets.ts";
 import { referencedAssetIds } from "./standalone.ts";
 import { removedEndpointPatches } from "./flow.ts";
+import { removedTopicEndpointPatches } from "./flow-ports.ts";
 
 export class CommandError extends Error {
   code: string;
@@ -72,7 +73,7 @@ function newId(value:unknown,prefix:string,exists:(id:string)=>boolean):string {
   return id;
 }
 function planStructure(editor:EditorSession,doc:BoardDocument,name:StructureOperation,op:Record<string,unknown>,
-    put:(value:BoardObject)=>void):Record<string,unknown> {
+    put:(value:BoardObject,automaticDetach?:true)=>void):Record<string,unknown> {
   const id=string(op.id,"object ID"),item=objectById(doc,id);
   if(!item)reject("NOT_FOUND","Unknown object: " + id);
   const hidden=editor.hiddenIdsFor(doc);
@@ -115,6 +116,7 @@ function planStructure(editor:EditorSession,doc:BoardDocument,name:StructureOper
     const plan=planTopicDeletion(item,topicId);
     if(!plan)reject("INVALID","The root cannot be deleted as a branch");
     put(plan.map);
+    for(const patch of removedTopicEndpointPatches(doc,plan.map))put(patch.value,true);
     return {id,topicId,parentId:plan.parentId,removedIds:plan.removedIds};
   }
   if(op.side!=="left"&&op.side!=="right")reject("INVALID","Expected side left or right");
@@ -199,10 +201,10 @@ function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boole
     }
     return staged.doc;
   }
-  const put = (value: BoardObject) => {
+  const put = (value: BoardObject,automaticDetach?:true) => {
     const old = objects.get(value.id);
     if (old?.kind === "image" && (value.kind !== "image" || old.assetId !== value.assetId)) released.add(old.assetId);
-    objects.set(value.id, value); patches.push({op:"putObject", value});
+    objects.set(value.id, value); patches.push({op:"putObject",value,...(automaticDetach?{automaticDetach}:{})});
   };
   function planOperation(raw:unknown,index:number){
     const op = record(raw), name = string(op.op, "op") as keyof typeof operationFields;
@@ -263,7 +265,7 @@ function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boole
     const group = flowGroupOf(doc, id);
     if (group !== op.group) reject("CONFLICT", "Member edits require the current group ID: " + (group ?? "(none)"));
     if (name === "remove") {
-      if(detachEdgesOnRemove&&current.kind==="shape"){
+      if(detachEdgesOnRemove&&(current.kind==="shape"||current.kind==="mindmap")){
         for(const patch of removedEndpointPatches(stagedDocument(),new Set([id]))){
           const linked=patch.op==="putObject"?patch.value.id:patch.op==="removeObject"?patch.id:undefined;
           if(!linked)continue;

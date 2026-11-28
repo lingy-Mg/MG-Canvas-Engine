@@ -1,8 +1,9 @@
-import { assertDocument, contentVersion, detachEndpoints, freezeData } from "../core/document.ts";
+import { assertDocument, contentVersion, freezeData } from "../core/document.ts";
 import {groupUnit} from "../core/flow-groups.ts";
 import {getMap,planTopicAddition,selectedTopicTrees,withoutSelectedTopics} from "./mindmap.ts";
 import type {TopicRef} from "./mindmap.ts";
-import type { BoardDocument, BoardObject, Endpoint, Id, ImageAsset, Topic } from "../core/document.ts";
+import {detachEndpoints,missingTopic} from "./flow-ports.ts";
+import type { Anchor, BoardDocument, BoardObject, Endpoint, Id, ImageAsset, MindMap, Topic } from "../core/document.ts";
 import type { Point } from "../core/geometry.ts";
 import { gridPoint } from "../core/geometry.ts";
 import type { Patch } from "../core/history.ts";
@@ -54,19 +55,41 @@ function selectionDocument(doc:BoardDocument,selected:readonly Id[],hidden?:Read
   const order:Id[]=[];
   const objects:Record<Id,BoardObject>=Object.create(null);
   const assets:Record<Id,ImageAsset>=Object.create(null);
+  const copiedTopics=new Map<Id,Map<Id,Id>>();
   for(const id of doc.order){
     if(!ids.has(id))continue;
     const item=doc.objects[id];
     const range=ranges?.get(id);
     if(item.kind==="mindmap"&&range&&range.size<Object.keys(item.topics).length){
-      for(const tree of selectedTopicTrees(item,id=>range.has(id))){order.push(tree.id);objects[tree.id]=tree;}
+      const owners=new Map<Id,Id>();
+      copiedTopics.set(id,owners);
+      for(const tree of selectedTopicTrees(item,id=>range.has(id))){
+        order.push(tree.id);objects[tree.id]=tree;
+        for(const topicId of Object.keys(tree.topics))owners.set(topicId,tree.id);
+      }
       continue;
     }
     order.push(id);
-    objects[id]=item.kind==="connector"?detachEndpoints(doc,item,id=>!ids.has(id)):item;
+    objects[id]=item;
     if(item.kind==="image")assets[item.assetId]=doc.assets[item.assetId];
   }
   if(!order.length)return;
+  const owner=(end:Anchor):Id|undefined=>{
+    const partial=copiedTopics.get(end.objectId);
+    if(partial&&end.topicId!==undefined)return partial.get(end.topicId);
+    if(objects[end.objectId])return end.objectId;
+  };
+  const remap=(end:Endpoint):Endpoint=>{
+    if(end.kind==="free")return end;
+    const objectId=owner(end)!;
+    return end.objectId===objectId?end:{...end,objectId};
+  };
+  for(const id of order){
+    const item=objects[id];
+    if(item.kind!=="connector")continue;
+    const next=detachEndpoints(doc,item,end=>!owner(end)),from=remap(next.from),to=remap(next.to);
+    objects[id]=from===next.from&&to===next.to?next:{...next,from,to};
+  }
   const baseVersion=contentVersion(Object.values(objects)),grouped=Object.keys(members).length>0;
   return {
     schemaVersion:grouped&&baseVersion!==6?5:baseVersion,...(grouped?{flowGroups:{baseVersion,members}}:{}),id:"clipboard-fragment",theme:doc.theme,order,objects,assets,
@@ -121,15 +144,16 @@ function pasteDelta(fragment:ClipboardFragment,position:PastePosition):Point|und
   }
   return position.delta?gridPoint(position.delta):nudge;
 }
-function remapObject(item:BoardObject,id:Id,objects:ReadonlyMap<Id,Id>,assets:ReadonlyMap<Id,Id>,delta:Point):BoardObject{
+function remapObject(item:BoardObject,id:Id,objects:ReadonlyMap<Id,Id>,assets:ReadonlyMap<Id,Id>,
+  mapTopics:ReadonlyMap<Id,ReadonlyMap<Id,Id>>,delta:Point):BoardObject{
   if(item.kind==="connector"){
-    // The fragment validator guarantees retained anchors target selected shapes.
     const endpoint=(end:Endpoint):Endpoint=>end.kind==="free"?{kind:"free",point:shift(end.point,delta)}:
-      {...end,objectId:objects.get(end.objectId)!};
+      {...end,objectId:objects.get(end.objectId)!,
+        ...(end.topicId===undefined?{}:{topicId:mapTopics.get(end.objectId)!.get(end.topicId)!})};
     return {...item,id,from:endpoint(item.from),to:endpoint(item.to),waypoints:item.waypoints.map(point=>shift(point,delta))};
   }
   if(item.kind==="mindmap"){
-    const topicIds=new Map(Object.keys(item.topics).map(old=>[old,allocateId("topic")]));
+    const topicIds=mapTopics.get(item.id)!;
     const topics:Record<Id,Topic>=Object.create(null);
     for(const topic of Object.values(item.topics)){
       const id=topicIds.get(topic.id)!;
@@ -143,13 +167,17 @@ function remapObject(item:BoardObject,id:Id,objects:ReadonlyMap<Id,Id>,assets:Re
 /** Allocate identities once, in source paint order. An in-board drag can then
  * translate the same copies for every frame without staging image data. */
 function cloneFragment(before:BoardDocument,source:BoardDocument,assetIds:ReadonlyMap<Id,Id>,delta:Point):ObjectCopies|undefined{
-  const ids=new Map<Id,Id>(),objects=new Map<Id,BoardObject>();
+  const ids=new Map<Id,Id>(),objects=new Map<Id,BoardObject>(),mapTopics=new Map<Id,ReadonlyMap<Id,Id>>();
   const occupied=new Set([...before.order,...Object.keys(before.flowGroups?.members??{}),...Object.keys(before.assets),...assetIds.values()]);
   for(const old of source.order){
     const id=allocateId(source.objects[old].kind);if(occupied.has(id))return;
     occupied.add(id);ids.set(old,id);
   }
-  for(const [old,id] of ids)objects.set(id,remapObject(source.objects[old],id,ids,assetIds,delta));
+  for(const old of ids.keys()){
+    const item=source.objects[old];
+    if(item.kind==="mindmap")mapTopics.set(old,new Map(Object.keys(item.topics).map(topicId=>[topicId,allocateId("topic")])));
+  }
+  for(const [old,id] of ids)objects.set(id,remapObject(source.objects[old],id,ids,assetIds,mapTopics,delta));
   const copies={objects,ids:[...ids.values()]};
   if(!source.flowGroups)return copies;
   const members={...before.flowGroups?.members};
@@ -240,14 +268,17 @@ export function prepareClipboardCut(editor:EditorSession,vault:AssetVault,focuse
   const selected=[...editor.selectedIds],fragment=focused?captureTopicClipboard(before,focused,vault,editor.hiddenIds):
     captureClipboard(before,selected,vault,editor.hiddenIds,cutRanges);
   if(!fragment)return;
-  const removed=new Set<Id>(),patches:Patch[]=[];
+  const removed=new Set<Id>(),maps=new Map<Id,MindMap>(),patches:Patch[]=[];
   for(const id of fragment.document.order){
     const item=before.objects[id];
     if(!item)continue;
     const range=cutRanges.get(id);
     if(range&&item.kind==="mindmap"){
       const rest=withoutSelectedTopics(item,range);
-      if(rest){if(rest!==item)patches.push({op:"putObject",value:rest});continue;}
+      if(rest){
+        if(rest!==item){patches.push({op:"putObject",value:rest});maps.set(id,rest);}
+        continue;
+      }
     }
     removed.add(id);patches.push({op:"removeObject",id});
   }
@@ -257,7 +288,7 @@ export function prepareClipboardCut(editor:EditorSession,vault:AssetVault,focuse
       (removed.has(item.id)?dropped:referenced).add(item.assetId);continue;
     }
     if(item.kind!=="connector"||removed.has(item.id))continue;
-    const next=detachEndpoints(before,item,id=>removed.has(id));
+    const next=detachEndpoints(before,item,end=>removed.has(end.objectId)||missingTopic(end,maps.get(end.objectId)));
     if(next!==item)patches.push({op:"putObject",value:next,automaticDetach:true});
   }
   for(const id of dropped)if(!referenced.has(id))patches.push({op:"removeAsset",id});

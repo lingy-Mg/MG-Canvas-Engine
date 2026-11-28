@@ -20,6 +20,15 @@ const columnStep=[0,199,188];
 export const topicTier=(depth:number)=>tiers[Math.min(depth,tiers.length-1)];
 const point=(x:number,y:number):Point=>({x,y});
 const box=(at:Point,width:number,height:number):Box=>({at,width,height,rotation:0});
+export function topicSidePort(box:Box,depth:number,left:boolean):Point{
+  return point(box.at.x+(left?0:box.width),box.at.y+box.height*(depth>=3?1:.5));
+}
+export function topicCornerRadius(map:MindMap,row:LocalTopic):number{
+  return map.skin==="square"?2:map.skin==="capsule"?row.box.height/2:(row.depth===0?12:8)*(map.scale??1);
+}
+export function topicWorldBox(map:MindMap,box:Box):Box{
+  return {...box,at:point(box.at.x+map.origin.x,box.at.y+map.origin.y)};
+}
 function size(topic:Topic,depth:number,context?:CanvasRenderingContext2D):Dimensions{
   const role=Math.min(depth,tiers.length-1),tier=tiers[role];
   let cached=measurements.get(topic);
@@ -103,7 +112,18 @@ export function layoutMap(map:MindMap):readonly LocalTopic[]{
   cache.set(key,output);return output;
 }
 export function topicBoxes(map:MindMap):readonly (LocalTopic&{box:Box})[]{
-  return layoutMap(map).map(t=>({...t,box:{...t.box,at:{x:t.box.at.x+map.origin.x,y:t.box.at.y+map.origin.y}}}));
+  return layoutMap(map).map(t=>({...t,box:topicWorldBox(map,t.box)}));
+}
+const parentsByTopics=new WeakMap<MindMap["topics"],ReadonlyMap<Id,Id>>();
+export function parentIndex(map:MindMap):ReadonlyMap<Id,Id>{
+  const cached=parentsByTopics.get(map.topics);if(cached)return cached;
+  const result=new Map<Id,Id>();
+  for(const topic of Object.values(map.topics))for(const id of topic.childIds)result.set(id,topic.id);
+  parentsByTopics.set(map.topics,result);return result;
+}
+export function inheritTopicParents(before:MindMap["topics"],next:MindMap["topics"]):void{
+  const parents=parentsByTopics.get(before);
+  if(parents)parentsByTopics.set(next,parents);
 }
 const topicIndexes=new WeakMap<readonly LocalTopic[],ReadonlyMap<Id,LocalTopic>>();
 export function layoutIndex(rows:readonly LocalTopic[]):ReadonlyMap<Id,LocalTopic>{
@@ -113,7 +133,7 @@ export function layoutIndex(rows:readonly LocalTopic[]):ReadonlyMap<Id,LocalTopi
 }
 export function topicBox(map:MindMap,id:Id,rows=layoutMap(map)):LocalTopic|undefined{
   const row=layoutIndex(rows).get(id);
-  if(row)return {...row,box:{...row.box,at:{x:row.box.at.x+map.origin.x,y:row.box.at.y+map.origin.y}}};
+  if(row)return {...row,box:topicWorldBox(map,row.box)};
 }
 export function topicAt(map:MindMap,point:Point,margin=0,locals=layoutMap(map)):{topicId:Id;box:Box}|undefined{
   const x=point.x-map.origin.x,y=point.y-map.origin.y;

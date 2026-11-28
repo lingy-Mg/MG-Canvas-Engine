@@ -6,7 +6,9 @@ import type { Id,MindMap,Topic,TopicAppearance } from "../core/document.ts";
 import type { Point } from "../core/geometry.ts";
 import { gridPoint, roundWorld } from "../core/geometry.ts";
 import type { EditorSession } from "../session/editor.ts";
-import {topicBox} from "./mindmap-layout.ts";
+import {inheritTopicParents,parentIndex,topicBox} from "./mindmap-layout.ts";
+import {removedTopicEndpointPatches} from "./flow-ports.ts";
+export {parentIndex} from "./mindmap-layout.ts";
 
 export type TopicRef=Readonly<{mapId:Id;topicId:Id}>;
 export type TopicRelation="child"|"sibling";
@@ -17,13 +19,6 @@ export type MindTheme=typeof MIND_THEMES[number];
 export type TopicDraft=Readonly<{generation:symbol;before?:MindMap;map:MindMap;topicId:Id;newTopic:boolean;addition?:{relativeTo:Id;relation:TopicRelation}}>;
 export function getMap(editor:EditorSession,id:Id):MindMap|undefined{
   const item=objectById(editor.doc,id);return item?.kind==="mindmap"?item:undefined;
-}
-const parentsByTopics=new WeakMap<MindMap["topics"],ReadonlyMap<Id,Id>>();
-export function parentIndex(map:MindMap):ReadonlyMap<Id,Id>{
-  const cached=parentsByTopics.get(map.topics);if(cached)return cached;
-  const result=new Map<Id,Id>();
-  for(const topic of Object.values(map.topics))for(const id of topic.childIds)result.set(id,topic.id);
-  parentsByTopics.set(map.topics,result);return result;
 }
 export function topSide(map:MindMap,id:Id):Topic["side"]|undefined{
   if(map.layout!=="balanced")return map.layout;
@@ -290,8 +285,7 @@ export function withTopicAppearances(map:MindMap,ids:Iterable<Id>,update:(style:
     topics[id]=style&&Object.keys(style).length?{...base,appearance:{...style}}:base;
   }
   if(!topics)return map;
-  const parents=parentsByTopics.get(map.topics);
-  if(parents)parentsByTopics.set(topics,parents);
+  inheritTopicParents(map.topics,topics);
   return {...map,topics};
 }
 export function setTopicAppearance(editor:EditorSession,ref:TopicRef,style?:TopicAppearance):boolean{
@@ -306,7 +300,9 @@ export function foldTopic(editor:EditorSession,ref:TopicRef):boolean{
 export function deleteTopic(editor:EditorSession,ref:TopicRef):Id|undefined{
   const map=getMap(editor,ref.mapId);
   const plan=map&&planTopicDeletion(map,ref.topicId);
-  if(plan&&editMap(editor,plan.map,"删除脑图分支"))return plan.parentId;
+  if(!plan)return;
+  const patches=[{op:"putObject" as const,value:plan.map},...removedTopicEndpointPatches(editor.doc,plan.map)];
+  if(editor.commitEdit({label:"删除脑图分支",patches},editor.generation,[ref.mapId]))return plan.parentId;
 }
 export function planTopicDeletion(map:MindMap,topicId:Id) {
   if(topicId===map.rootId)return;

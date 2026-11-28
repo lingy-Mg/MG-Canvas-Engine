@@ -1,9 +1,11 @@
-import type {BoardObject,Endpoint,Id,ShapeObject} from "../core/document.ts";
+import type {Anchor,Endpoint} from "../core/document.ts";
 import {boxBounds,portNormal} from "../core/geometry.ts";
 import type {Point} from "../core/geometry.ts";
 import {appendFlattenedSegment} from "../core/path-geometry.ts";
 
-type Dock={shape:ShapeObject;out:Point};
+import type {PortSurface} from "./flow-ports.ts";
+
+type Dock={surface:PortSurface;out:Point};
 const distance=(a:Point,b:Point)=>Math.hypot(b.x-a.x,b.y-a.y);
 const advance=(p:Point,dir:Point,n:number):Point=>({x:p.x+n*dir.x,y:p.y+n*dir.y});
 /** Limit the forward handles of a lateral turn before the two controls cross. */
@@ -22,12 +24,13 @@ function direction(a:Point,b:Point):Point{
 // A port facing away from its peer needs room to turn outside the attached boxes.
 function detour(from:Point,to:Point,start?:Dock,end?:Dock):Point[]{
   const d=direction(from,to),dot=(p:Point)=>p.x*d.x+p.y*d.y;
-  const turn=start&&(start.shape.id===end?.shape.id||dot(start.out)<-.75)?start:end&&dot(end.out)>.75?end:undefined;
+  const sameSurface=start&&end&&start.surface.objectId===end.surface.objectId&&start.surface.topicId===end.surface.topicId;
+  const turn=start&&(sameSurface||dot(start.out)<-.75)?start:end&&dot(end.out)>.75?end:undefined;
   if(!turn)return [];
   const across=Math.abs(turn.out.x)>=Math.abs(turn.out.y)?"y":"x";
   const gap=Math.max(18,Math.min(48,distance(from,to)/3));
   const a=start?advance(from,start.out,gap):from,b=end?advance(to,end.out,gap):to;
-  const boxes=[start,end].flatMap(dock=>dock?[boxBounds(dock.shape)]:[]);
+  const boxes=[start,end].flatMap(dock=>dock?[boxBounds(dock.surface.box)]:[]);
   const low=Math.min(a[across],b[across],...boxes.map(box=>box.min[across]))-gap;
   const high=Math.max(a[across],b[across],...boxes.map(box=>box.max[across]))+gap;
   const lane=a[across]+b[across]<=low+high?low:high;
@@ -35,11 +38,11 @@ function detour(from:Point,to:Point,start?:Dock,end?:Dock):Point[]{
 }
 
 export function portCurvePath(from:Point,to:Point,manual:readonly Point[],fromEnd:Endpoint|undefined,toEnd:Endpoint|undefined,
-  lookup:(id:Id)=>BoardObject|undefined):readonly Point[]{
+  lookup:(end:Anchor)=>PortSurface|undefined):readonly Point[]{
   const dock=(endpoint:Endpoint|undefined):Dock|undefined=>{
     if(endpoint?.kind!=="anchor")return;
-    const shape=lookup(endpoint.objectId);
-    if(shape?.kind==="shape")return {shape,out:portNormal(shape,endpoint.portId)};
+    const surface=lookup(endpoint);
+    if(surface)return {surface,out:portNormal(surface.box,endpoint.portId)};
   };
   const start=dock(fromEnd),end=dock(toEnd);
   const via=manual.length?manual:detour(from,to,start,end);

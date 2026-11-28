@@ -11,24 +11,25 @@ import type {CellAddress} from "../features/table.ts";
 import type {ConnectorArrows} from "./connector-arrows.ts";
 import { canvasThemes,diagramInk,paintWithContrast } from "../platform/theme.ts";
 import type {WorkspaceTheme} from "../platform/theme.ts";
-import { DEFAULT_CONNECTOR_STROKE,DEFAULT_SHAPE_STROKE } from "../core/document.ts";
+import { DEFAULT_CONNECTOR_STROKE,DEFAULT_SHAPE_STROKE,zeroLengthConnector } from "../core/document.ts";
 import {closestSegment,insideVector,pathSegments,segmentDistance,vectorBounds} from "../core/path-geometry.ts";
 import type {PathSegment} from "../core/path-geometry.ts";
-import { boxBounds, localToWorld, portWorld, shapeOutlinePoints, worldToLocal } from "../core/geometry.ts";
+import { boxBounds, localToWorld, shapeOutlinePoints, worldToLocal } from "../core/geometry.ts";
 import { HIGHLIGHTER_BRUSH_VERSION,hitInk,inkBounds,inkPoints,inkSegmentHull } from "../features/ink.ts";
 import type { InkPoint } from "../features/ink.ts";
 import type {TextFace,TextPaint} from "../core/text-style.ts";
 import {automaticTextColor} from "../core/text-style.ts";
 import { plainTextWidth,textBoxWithSize,textFrame,wrapPlainText } from "../features/plain-text.ts";
 import { anchoredFlowPath,flowLabelAnchor } from "../features/flow.ts";
-import { layoutIndex,layoutMap,topicTier } from "../features/mindmap-layout.ts";
+import {endpointPoint} from "../features/flow-ports.ts";
+import { layoutIndex,layoutMap,topicCornerRadius,topicSidePort,topicTier } from "../features/mindmap-layout.ts";
 import type {LocalTopic} from "../features/mindmap-layout.ts";
 import type {PaintedTopic} from "./mindmap-motion.ts";
 import {darkFlowPaint} from "./flow-palette.ts";
 import {mindPalette} from "./mindmap-palette.ts";
 export { layoutMap } from "../features/mindmap-layout.ts";
 import type { Box, Camera, Point, Rect, ShapeKind } from "../core/geometry.ts";
-import type { BoardDocument, BoardObject, Endpoint, Id, MindMap, ShapeObject, Topic, TopicAppearance } from "../core/document.ts";
+import type { BoardDocument, BoardObject, Id, MindMap, ShapeObject, Topic, TopicAppearance } from "../core/document.ts";
 
 export type Bounds = Rect;
 type Underline="joined"|"left"|"right";
@@ -63,10 +64,6 @@ export function flowLabelBox(shape:ShapeObject):Box{
 export function topicLabelBox(box:Box,scale=1,depth=1):Box{
   const tier=topicTier(depth),x=tier.padX*scale,y=tier.padY*scale;
   return makeBox(point(box.at.x+x,box.at.y+y),box.width-2*x,box.height-2*y);
-}
-function topicPort(row:LocalTopic,left:boolean):Point{
-  const b=row.box;
-  return point(b.at.x+(left?0:b.width),b.at.y+(row.depth>=3?b.height:b.height/2));
 }
 const branchWidth=(map:MindMap)=>1.8*(map.scale??1);
 
@@ -118,12 +115,7 @@ export function buildScene(doc:BoardDocument,preview?:Preview,ids?:readonly Id[]
 }
 export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly Id[]):Scene {
   const lookup = (id:Id) => preview?.objects.get(id) ?? doc.objects[id];
-  const endpoint = (e:Endpoint):Point|undefined => {
-    if (e.kind === "free") return e.point;
-    const shape = lookup(e.objectId);
-    if (shape?.kind !== "shape") return;
-    return portWorld(shape,shape.shape,e.portId);
-  };
+  const topicRows=preview?.topicLayouts&&((id:Id)=>preview.topicLayouts?.get(id));
   const groups: DrawGroup[] = [];
   const ordered=ids ?? (preview?.extra?.length ? [...doc.order,...preview.extra] : doc.order);
   for (const id of ordered) {
@@ -163,9 +155,15 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
           labelFill:object.fill,...(dark&&dark.fill!=="transparent"?{darkColor:canvasThemes.dark.ink}:{}),maxLines:object.shape==="diamond"?1:3});
       }
     } else if (object.kind === "connector") {
-      const from = endpoint(object.from),to = endpoint(object.to);
+      const from=endpointPoint(object.from,lookup,topicRows),to=endpointPoint(object.to,lookup,topicRows);
       if (!from || !to) continue;
-      const path=anchoredFlowPath(from,to,object.routing,object.waypoints,object.from,object.to,lookup,object);
+      if(zeroLengthConnector(from,to,object.routing,object.waypoints)){
+        // Folded topics may resolve to the same visible port. Keep an empty group in the overlay.
+        groups.push({id,items,picks,bounds:{min:from,max:from}});
+        continue;
+      }
+      const path=anchoredFlowPath(from,to,object.routing,object.waypoints,object.from,object.to,lookup,
+        {portCurve:object.portCurve,topicRows});
       const width=object.strokeWidth??DEFAULT_CONNECTOR_STROKE;
       line(path,object.stroke,width,object.arrow,false,true,width>DEFAULT_CONNECTOR_STROKE?width/2:0);
       const size=object.labelFontSize??10,anchor=object.label&&flowLabelAnchor(path,object.portCurve,size);
@@ -180,7 +178,7 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
         const inside = node.parent ? index.get(node.parent) : undefined;
         if (!inside) continue;
         const left = node.side === "left";
-        const a=topicPort(inside,left),b=topicPort(node,!left);
+        const a=topicSidePort(inside.box,inside.depth,left),b=topicSidePort(node.box,node.depth,!left);
         const center = (a.x+b.x)/2;
         const junction=node.depth<3?undefined:{start:inside.depth>=3?inside.topic.appearance?.strokeWidth??baseWidth:undefined,
           end:node.topic.appearance?.strokeWidth??baseWidth};
@@ -194,10 +192,9 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
       }
       for (const node of local) {
         const at=node.box.at;
-        const isRoot=node.depth===0;
         const left=node.side==="left";
         const first=items.length,paint=topicPaint(node.retiring??object,node.topic,node);
-        const radius=object.skin==="square"?2:object.skin==="capsule"?node.box.height/2:(isRoot?12:8)*(object.scale??1);
+        const radius=topicCornerRadius(object,node);
         const underline=paint.underline?(node.topic.collapsed||!node.topic.childIds.length?node.side:"joined"):undefined;
         box(node.box,"rect",radius,paint.fill,paint.stroke,paint.strokeWidth,underline,{fill:paint.darkFill,stroke:paint.darkStroke});
         if(node.retiring)picks.pop();

@@ -1,6 +1,6 @@
 import type {Id,MindMap} from "../core/document.ts";
 import type {Box} from "../core/geometry.ts";
-import {layoutIndex,layoutMap} from "../features/mindmap-layout.ts";
+import {layoutIndex,layoutMap,topicSidePort} from "../features/mindmap-layout.ts";
 import type {LocalTopic} from "../features/mindmap-layout.ts";
 import {reflowDuration,easeMovement} from "./motion-timing.ts";
 
@@ -12,7 +12,7 @@ function sameTree(a:readonly LocalTopic[],b:readonly LocalTopic[]){
   return a.length===b.length&&a.every((v,i)=>v.topic.id===b[i].topic.id&&v.parent===b[i].parent&&v.side===b[i].side);
 }
 function portBox(parent:Box,row:LocalTopic,parentDepth:number):Box{
-  return {at:{x:parent.at.x+(row.side==="left"?0:parent.width),y:parent.at.y+parent.height*(parentDepth>=3?1:.5)},width:0,height:0,rotation:0};
+  return {at:topicSidePort(parent,parentDepth,row.side==="left"),width:0,height:0,rotation:0};
 }
 function frame(step:Step,t:number):PaintedTopic{
   const {from,to,row}=step;

@@ -1,13 +1,15 @@
-import { objectById, resolveEndpoint, zeroLengthConnector } from "../core/document.ts";
+import { objectById, sameAnchor, zeroLengthConnector } from "../core/document.ts";
 import { gridPoint, rectBetween, screenToWorld } from "../core/geometry.ts";
 import type { Connector, Endpoint, Id, ShapeObject } from "../core/document.ts";
 import type { Box, Point, Rect } from "../core/geometry.ts";
 import {flowGroupOf} from "../core/flow-groups.ts";
 import type { EditorSession } from "../session/editor.ts";
-import { DEFAULT_FLOW_ROUTE,addWaypoint, anchoredFlowPath, connectDroppedNode, connectFlow, connectToNewNode, createFlowNode, flowHandles, free, isFlowPreset, pickFlowHandle, pickPort, planConnectedNode, removeWaypoint, setConnectorEnd, setWaypoint, shapePorts } from "./flow.ts";
+import { DEFAULT_FLOW_ROUTE,addWaypoint, anchoredFlowPath, connectDroppedNode, connectFlow, connectToNewNode, createFlowNode, flowHandles, free, isFlowPreset, pickFlowHandle, planConnectedNode, removeWaypoint, setConnectorEnd, setWaypoint } from "./flow.ts";
+import {pickPort,portSearchArea,portSurfaces,resolveFlowEndpoint,shapePorts,surfacePorts} from "./flow-ports.ts";
+import type {Port,TopicRows} from "./flow-ports.ts";
 import {placementBox,placementDragged} from "./placement.ts";
 import {directionalTarget,endpointTarget} from "./flow-target.ts";
-import type { DropNode, FlowHandle, Port, Preset } from "./flow.ts";
+import type { DropNode, FlowHandle, Preset } from "./flow.ts";
 
 export type FlowMode=Preset|"line"|"connect";
 type Action=Readonly<{kind:"new";from:Endpoint;route:"straight"|typeof DEFAULT_FLOW_ROUTE;generation:symbol}
@@ -20,13 +22,12 @@ type Destination={end:Endpoint;point:Point;node?:ShapeObject;autoTarget?:boolean
 export type ConnectionDrop=Readonly<{from:Port["end"];point:Point;history:EditorSession["history"];generation:symbol}>;
 export type FlowMarker=Readonly<{kind:"output"|"input"|"origin"|"endpoint"|"waypoint";point:Point;active?:boolean;selected?:boolean}>;
 export type FlowDecor=Readonly<{ markers:readonly FlowMarker[]; draft?:readonly Point[];arrow?:Connector["arrow"] }>;
-/** Canonical document shape IDs overlapping the rectangle, in bottom-to-top order. */
+/** Connectable object IDs overlapping the rectangle, in bottom-to-top order. */
 type PortCandidates=(world:Rect)=>readonly Id[];
 const PORT_TOUCH_RADIUS=17, PORT_MOUSE_RADIUS=9;
 const TARGET_MOUSE_RADIUS=20,TARGET_TOUCH_RADIUS=30,DIRECTION_RADIUS=280;
 type ObjectQuery=(screen:Point,touch?:boolean)=>Id|undefined;
 const distance=(a:Point,b:Point)=>Math.hypot(a.x-b.x,a.y-b.y);
-const samePort=(a:Endpoint|undefined,b:Endpoint)=>a?.kind==="anchor"&&b.kind==="anchor"&&a.objectId===b.objectId&&a.portId===b.portId;
 const dragMoved=(from:Point,to:Point,type:string)=>distance(from,to)>=(type==="touch"?9:3);
 function shapeOutline(box:Pick<Box,"at"|"width"|"height">,preset:Preset):Point[]{
   const {x,y}=box.at,w=box.width,h=box.height;
@@ -49,7 +50,10 @@ export class FlowInput {
   private editor:EditorSession;
   private hit:ObjectQuery;
   private candidates?:PortCandidates;
-  constructor(editor:EditorSession,hit:ObjectQuery,candidates?:PortCandidates){this.editor=editor;this.hit=hit;this.candidates=candidates;}
+  private topicRows?:TopicRows;
+  constructor(editor:EditorSession,hit:ObjectQuery,candidates?:PortCandidates,topicRows?:TopicRows){
+    this.editor=editor;this.hit=hit;this.candidates=candidates;this.topicRows=topicRows;
+  }
   setMode(mode?:FlowMode){this.cancel();this.mode=mode;}
   cancel(clearMode=false){this.pointer=undefined;this.pending=undefined;this.released=undefined;this.focusedPin=undefined;this.screen=undefined;this.hovered=undefined;this.touch=false;if(clearMode)this.mode=undefined;}
   clearHover(){if(!this.pointer){this.screen=undefined;this.hovered=undefined;}}
@@ -94,7 +98,7 @@ export class FlowInput {
     return ids;
   }
   private nearby(point:Point,r:number):readonly Id[]{
-    const ids=this.candidates?.({min:{x:point.x-r,y:point.y-r},max:{x:point.x+r,y:point.y+r}})??this.editor.doc.order;
+    const ids=this.candidates?.(portSearchArea(point,r))??this.editor.doc.order;
     return this.editor.hiddenIds.size?ids.filter(id=>!this.editor.isHidden(id)):ids;
   }
   private port(screen:Point,touch:boolean,allow?:ReadonlySet<Id>,press=false):Port|undefined{
@@ -103,11 +107,11 @@ export class FlowInput {
     const body=press&&!this.mode?objectById(this.editor.doc,this.hit(screen,touch)??""):undefined;
     const radius=body?.kind==="shape"?(touch?6:5):(touch?PORT_TOUCH_RADIUS:PORT_MOUSE_RADIUS);
     const r=radius/this.editor.camera.zoom;
-    return pickPort(this.editor.doc,point,r,allow,this.nearby(point,r));
+    return pickPort(this.editor.doc,point,r,allow,this.nearby(point,r),this.mode==="connect",this.topicRows);
   }
   private directional(source:Port):Port|undefined{
     const r=DIRECTION_RADIUS/this.editor.camera.zoom;
-    return directionalTarget(this.editor.doc,this.nearby(source.point,r),source,r);
+    return directionalTarget(this.editor.doc,this.nearby(source.point,r),source,r,this.topicRows);
   }
   /** Preview and release resolve the same final screen sample, including a release
    * with no preceding move event or a change of camera during two-tap input. */
@@ -117,7 +121,8 @@ export class FlowInput {
     if(action.kind==="new"&&action.route==="straight")return empty;
     const line=action.kind==="rebind"?objectById(doc,action.id):undefined;
     const fixed=action.kind==="new"?action.from:line?.kind==="connector"?line[action.field==="from"?"to":"from"]:undefined;
-    const origin=fixed&&resolveEndpoint(doc,fixed);
+    if(fixed?.kind==="anchor"&&this.editor.isHidden(fixed.objectId))return;
+    const origin=fixed&&resolveFlowEndpoint(doc,fixed,this.topicRows);
     if(!fixed||!origin)return;
     const tap=pointer&&!pointer.dragged&&!dragMoved(pointer.start,screen,pointer.type);
     if(action.kind==="new"&&fixed.kind==="anchor"&&tap&&!pointer.continuation){
@@ -133,7 +138,7 @@ export class FlowInput {
     const route=line?.kind==="connector"?line.routing:DEFAULT_FLOW_ROUTE;
     const allowLoop=!zeroLengthConnector(origin,origin,route,pins);
     const portRadius=(touch?PORT_TOUCH_RADIUS:PORT_MOUSE_RADIUS)/camera.zoom;
-    const target=endpointTarget(doc,this.nearby(point,radius),point,radius,portRadius,fixed,approach,allowLoop);
+    const target=endpointTarget(doc,this.nearby(point,radius),point,radius,portRadius,fixed,approach,allowLoop,this.topicRows);
     if(target)return {...target,autoTarget:distance(point,target.point)>portRadius};
     // The explicit two-tap Connect tool also offers its existing add-a-node
     // operation on blank space. A continuous drag previews its free endpoint.
@@ -141,14 +146,14 @@ export class FlowInput {
       if(this.hit(screen,touch))return;
       const plan=planConnectedNode(doc,action.from,point,"process","~preview-node","~preview-line");
       if(!plan)return;
-      const port=shapePorts(plan.node).find(p=>samePort(plan.line.to,p.end))!;
+      const port=shapePorts(plan.node).find(p=>sameAnchor(plan.line.to,p.end))!;
       return {...port,node:plan.node};
     }
     if(!zeroLengthConnector(origin,empty.point,route,pins))return empty;
   }
   private handle(screen:Point,touch:boolean):FlowHandle|undefined{
     if(this.mode&&this.mode!=="connect")return undefined;
-    return pickFlowHandle(flowHandles(this.editor.doc,this.single()),screenToWorld(screen,this.editor.camera),(touch?15:8)/this.editor.camera.zoom);
+    return pickFlowHandle(flowHandles(this.editor.doc,this.single(),undefined,this.topicRows),screenToWorld(screen,this.editor.camera),(touch?15:8)/this.editor.camera.zoom);
   }
   waypointAt(screen:Point,touch:boolean){
     const handle=this.handle(screen,touch);
@@ -238,9 +243,10 @@ export class FlowInput {
     const doc=this.editor.doc, id=this.single();
     const drop=this.drop;
     if(drop){
-      const origin=resolveEndpoint(doc,drop.from)!;
+      const origin=resolveFlowEndpoint(doc,drop.from,this.topicRows)!;
       return {markers:[{kind:"origin",point:origin}],arrow:"end",
-        draft:anchoredFlowPath(origin,gridPoint(drop.point),DEFAULT_FLOW_ROUTE,[],drop.from,undefined,key=>objectById(doc,key),{portCurve:true})};
+        draft:anchoredFlowPath(origin,gridPoint(drop.point),DEFAULT_FLOW_ROUTE,[],drop.from,undefined,key=>objectById(doc,key),
+          {portCurve:true,topicRows:this.topicRows})};
     }
     if(this.shapeTool||this.mode==="line")return {markers:[],draft:this.draft()};
     const screen=this.screen;
@@ -260,17 +266,20 @@ export class FlowInput {
       screenToWorld({x:viewport.width+pad,y:viewport.height+pad},camera)):undefined;
     const ids=allowed&&target?.end.kind==="anchor"?new Set([...allowed,target.end.objectId]):allowed??(bounds&&this.candidates?.(bounds))??doc.order;
     for(const id of ids){
-      const object=objectById(doc,id);
-      if(object?.kind!=="shape"||this.editor.isHidden(id))continue;
-      for(const p of shapePorts(object)){
-        if(bounds&&(p.point.x<bounds.min.x||p.point.x>bounds.max.x||p.point.y<bounds.min.y||p.point.y>bounds.max.y))continue;
-        const origin=samePort(source,p.end);
-        markers.push({point:p.point,kind:origin?"origin":action?"input":"output",active:samePort(action?target?.end:hover?.end,p.end)});
+      if(this.editor.isHidden(id))continue;
+      for(const surface of portSurfaces(objectById(doc,id),bounds,this.topicRows?.(id))){
+        if(allowed&&surface.topicId!==undefined&&
+          (target?.end.kind!=="anchor"||target.end.objectId!==id||target.end.topicId!==surface.topicId))continue;
+        for(const p of surfacePorts(surface)){
+          if(bounds&&(p.point.x<bounds.min.x||p.point.x>bounds.max.x||p.point.y<bounds.min.y||p.point.y>bounds.max.y))continue;
+          const origin=sameAnchor(source,p.end);
+          markers.push({point:p.point,kind:origin?"origin":action?"input":"output",active:sameAnchor(action?target?.end:hover?.end,p.end)});
+        }
       }
     }
     const hot=screen?this.handle(screen,this.pointer?.type==="touch"):undefined;
     const selected=this.selectedWaypoint;
-    for(const handle of flowHandles(doc,id,preview)){
+    for(const handle of flowHandles(doc,id,preview,this.topicRows)){
       const active=hot?.id===handle.id&&(hot.kind==="endpoint"&&handle.kind==="endpoint"&&hot.field===handle.field||
         hot.kind==="waypoint"&&handle.kind==="waypoint"&&hot.index===handle.index);
       if(handle.kind==="waypoint"&&selected?.index===handle.index&&selected.line.id===handle.id){
@@ -296,13 +305,14 @@ export class FlowInput {
     const lookup=(id:Id)=>id===target?.node?.id?target.node:objectById(this.editor.doc,id);
     if(a.kind==="new"){
       if(a.route!=="straight"&&!target)return;
-      const origin=resolveEndpoint(this.editor.doc,a.from);
-      if(origin)return anchoredFlowPath(origin,a.route==="straight"?world:target?.point??world,a.route,[],a.from,target?.end,lookup,{portCurve:true});
+      const origin=resolveFlowEndpoint(this.editor.doc,a.from,this.topicRows);
+      if(origin)return anchoredFlowPath(origin,a.route==="straight"?world:target?.point??world,a.route,[],a.from,target?.end,lookup,
+        {portCurve:true,topicRows:this.topicRows});
       return;
     }
     const line=objectById(this.editor.doc,a.id);
     if(line?.kind!=="connector")return;
-    let from=resolveEndpoint(this.editor.doc,line.from),to=resolveEndpoint(this.editor.doc,line.to);
+    let from=resolveFlowEndpoint(this.editor.doc,line.from,this.topicRows),to=resolveFlowEndpoint(this.editor.doc,line.to,this.topicRows);
     if(!from||!to)return;
     let waypoints=line.waypoints;
     if(a.kind==="rebind"){
@@ -312,6 +322,6 @@ export class FlowInput {
     }else waypoints=waypoints.map((p,i)=>i===a.index?world:p);
     return anchoredFlowPath(from,to,line.routing,waypoints,
       a.kind==="rebind"&&a.field==="from"?target?.end:line.from,
-      a.kind==="rebind"&&a.field==="to"?target?.end:line.to,lookup,line);
+      a.kind==="rebind"&&a.field==="to"?target?.end:line.to,lookup,{portCurve:line.portCurve,topicRows:this.topicRows});
   }
 }

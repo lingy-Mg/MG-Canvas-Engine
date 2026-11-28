@@ -77,6 +77,80 @@ def preview_file():
     return ROOT / "dist" / name
 
 
+def verify_topic_connect(context, url):
+    page = context.new_page()
+    page.goto(url)
+    topics = {
+        name: {"id": name, "text": name, "childIds": children, "collapsed": False,
+               "appearance": {"width": width}}
+        for name, children, width in (("root", ["branch"], 126), ("branch", ["group"], 84),
+                                      ("group", ["leaf"], 74), ("leaf", [], 110))
+    }
+    mind = {"id": "map", "kind": "mindmap", "origin": {"x": 0, "y": 0}, "rootId": "root", "layout": "right", "topics": topics}
+    shape = {"id": "step", "kind": "shape", "shape": "rect", "at": {"x": 785, "y": -10},
+             "width": 120, "height": 60, "rotation": 0, "cornerRadius": 8, "fill": "#dee9fd", "stroke": "#627ba8", "label": "流程步骤"}
+    fixture = {"format": "mg-canvas.project", "version": 1, "assets": {}, "document": {
+        "schemaVersion": 1, "id": "topic-connect", "theme": "paper", "assets": {},
+        "order": ["map", "step"], "objects": {"map": mind, "step": shape},
+    }}
+    picker = page.locator("#project-picker")
+    picker.set_input_files({"name": "topic-connect.mgcanvas", "mimeType": "application/json", "buffer": json.dumps(fixture).encode()})
+    expect(page.locator("#status")).to_contain_text("项目已打开")
+    page.locator("#fit").click()
+    read = """async kind => (await mgCanvasTools.callTool('canvas_read', kind ? {kind} : {})).structuredContent"""
+    camera = page.evaluate(read)["viewport"]
+    canvas = page.locator("#canvas")
+    bounds = canvas.bounding_box()
+
+    def local(x, y):
+        return [camera["offset"]["x"] + x * camera["zoom"], camera["offset"]["y"] + y * camera["zoom"]]
+
+    def drag(source, target):
+        page.mouse.move(source[0] + bounds["x"], source[1] + bounds["y"])
+        page.mouse.down()
+        page.mouse.move(target[0] + bounds["x"], target[1] + bounds["y"])
+        page.mouse.up()
+
+    # The fixed widths put the third-level topic's outer underline tip at (605.65, 13.5).
+    leaf = local(605.65, 13.5)
+    marker = """(point) => {
+        const canvas = document.querySelector('#canvas'), r = canvas.width / canvas.clientWidth;
+        const [x, y] = point;
+        const pixels = canvas.getContext('2d').getImageData(Math.round((x + 1) * r), Math.round((y - 3) * r),
+            Math.ceil(6 * r), Math.ceil(6 * r)).data;
+        for (let i = 0; i < pixels.length; i += 4) {
+            if ((pixels[i] === 49 && pixels[i+1] === 94 && pixels[i+2] === 204) ||
+                (pixels[i] === 156 && pixels[i+1] === 183 && pixels[i+2] === 255)) return true;
+        }
+        return false;
+    }"""
+    assert not page.evaluate(marker, leaf)
+    page.locator("#tool-connect").click()
+    page.wait_for_function(marker, arg=leaf)
+    step = local(785, 20)
+    drag(leaf, step)
+    first, = page.evaluate(read, "connector")["objects"]
+    topic_anchor = {"kind": "anchor", "objectId": "map", "topicId": "leaf", "portId": "east"}
+    step_anchor = {"kind": "anchor", "objectId": "step", "portId": "west"}
+    assert first["from"] == topic_anchor and first["to"] == step_anchor
+    drag(step, local(174, 0))
+    first, second = page.evaluate(read, "connector")["objects"]
+    assert second["from"] == step_anchor
+    assert second["to"] == {**topic_anchor, "topicId": "branch", "portId": "west"}
+    page.locator("#undo").click()
+    assert [line["id"] for line in page.evaluate(read, "connector")["objects"]] == [first["id"]]
+    with page.expect_download() as download:
+        open_header_disclosure(page, "file-history")
+        page.locator("#project-export").click()
+    saved = download.value.path().read_bytes()
+    page.once("dialog", lambda dialog: dialog.accept())
+    picker.set_input_files({"name": "topic-reopen.mgcanvas", "mimeType": "application/json", "buffer": saved})
+    expect(page.locator("#status")).to_contain_text("项目已打开")
+    reopened, = page.evaluate(read, "connector")["objects"]
+    assert reopened["from"] == topic_anchor and reopened["to"] == step_anchor
+    page.close()
+
+
 def native_menu(page, action):
     page.evaluate("action => window.dispatchEvent(new CustomEvent('mgcanvas-menu', {detail: action}))", action)
 
@@ -527,6 +601,8 @@ def verify_web(browser):
             assert address.startswith("http://127.0.0.1:")
             with browser.new_context(accept_downloads=True) as context:
                 verify(context, address)
+            with browser.new_context(accept_downloads=True, reduced_motion="reduce") as context:
+                verify_topic_connect(context, address)
         finally:
             server.terminate()
     with browser.new_context(offline=True, accept_downloads=True) as context:

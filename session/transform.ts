@@ -17,21 +17,21 @@ export function objectOrigin(object:BoardObject):Point|undefined {
 export function planMove(document:BoardDocument, selected: readonly Id[],related?:Iterable<Connector>,hidden?:ReadonlySet<Id>):MovePlan {
   const selectedIds = new Set(selected);
   const movers: BoardObject[]=[];
-  const shapes=new Set<Id>();
+  const movingAnchors=new Set<Id>();
   let selectedLine=false;
   for(const id of selectedIds){
     const object=document.objects[id];
     if(!object||hidden?.has(id))continue;
     if(object.kind==="connector"){selectedLine=true;continue;}
-    if(object.kind==="shape")shapes.add(id);
+    if(object.kind==="shape"||object.kind==="mindmap")movingAnchors.add(id);
     movers.push(object);
   }
   const connectors:Connector[]=[];
-  if(!shapes.size&&!selectedLine)return {movers,connectors};
+  if(!movingAnchors.size&&!selectedLine)return {movers,connectors};
   for(const object of related??Object.values(document.objects)){
     if(object.kind!=="connector"||hidden?.has(object.id))continue;
     const anchored=[object.from,object.to].filter(e=>e.kind==="anchor");
-    if(anchored.some(e=>!shapes.has(e.objectId)))continue; // cross-selection pins stay put
+    if(anchored.some(e=>!movingAnchors.has(e.objectId)))continue; // cross-selection pins stay put
     if(anchored.length===2 || selectedIds.has(object.id))connectors.push(object);
   }
   return {movers,connectors};

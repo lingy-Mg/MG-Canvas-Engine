@@ -1,4 +1,5 @@
-import {resolveEndpoint,zeroLengthConnector} from "../core/document.ts";
+import {zeroLengthConnector} from "../core/document.ts";
+import {resolveFlowEndpoint} from "./flow-ports.ts";
 import type {BoardDocument,Connector,Endpoint,Id,ShapeObject} from "../core/document.ts";
 import {flowGroupOf,groupUnit} from "../core/flow-groups.ts";
 import {gridPoint,portWorld,PORT_IDS} from "../core/geometry.ts";
@@ -98,7 +99,7 @@ function upstreamOfAnchor(root:Vertex,vertices:Map<Id,Vertex>,a:Axis,doc:BoardDo
 }
 
 function collapsesRoute(doc:BoardDocument,node:ShapeObject,scope:ReadonlyMap<Id,number>){
-  const endpoint=(e:Endpoint)=>e.kind==="anchor"&&e.objectId===node.id?portWorld(node,node.shape,e.portId):resolveEndpoint(doc,e)!;
+  const endpoint=(e:Endpoint)=>e.kind==="anchor"&&e.objectId===node.id?portWorld(node,node.shape,e.portId):resolveFlowEndpoint(doc,e)!;
   for(const id of incidentConnectorIds(doc,node.id)){
     const link=doc.objects[id];if(link.kind!=="connector")continue;
     // Distinct nodes in the plan already occupy separate rows or columns.

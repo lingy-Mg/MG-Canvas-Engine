@@ -1,6 +1,6 @@
 import { validInkGeometry } from "../features/ink.ts";
 import type { InkGeometry } from "../features/ink.ts";
-import { PORT_IDS, gridPoint, portWorld } from "./geometry.ts";
+import { PORT_IDS, portWorld } from "./geometry.ts";
 import type { Box, Point, PortId, ShapeKind } from "./geometry.ts";
 import { hasIntegerGeometry, migrateObjectGeometry, restoreConnectorSpan } from "./document-grid.ts";
 import {textFamilies} from "./text-style.ts";
@@ -11,7 +11,9 @@ import type {TableObject} from "./table.ts";
 import type {TextFace,TextPaint} from "./text-style.ts";
 
 export type Id = string;
-export type Endpoint = Readonly<{ kind: "anchor"; objectId: Id; portId: PortId } | { kind: "free"; point: Point }>;
+export const TOPIC_PORT_IDS = ["east", "west"] as const;
+export type Anchor = Readonly<{ kind: "anchor"; objectId: Id; portId: PortId; topicId?: Id }>;
+export type Endpoint = Anchor | Readonly<{ kind: "free"; point: Point }>;
 export type ShapeObject = Box & Readonly<{ kind: "shape"; id: Id; shape: ShapeKind; cornerRadius: number; fill: string; stroke: string; strokeWidth?: number; label: string; labelFontSize?:number; content?:CardStyle }>;
 export const validFlowLabelSize=(v:unknown):v is number=>typeof v==="number"&&Number.isInteger(v)&&v>=8&&v<=72;
 export type CardObject=ShapeObject & Readonly<{content:CardStyle}>;
@@ -83,8 +85,14 @@ function lookup<T>(obj: Readonly<Record<Id, T>>, key: Id): T | undefined {
   return has(obj, key) ? obj[key] : undefined;
 }
 export function objectById(document: BoardDocument, id: Id): BoardObject | undefined { return lookup(document.objects, id); }
+export function sameAnchor(a: Endpoint | undefined, b: Endpoint | undefined): boolean {
+  return a?.kind === "anchor" && b?.kind === "anchor" &&
+    a.objectId === b.objectId && a.topicId === b.topicId && a.portId === b.portId;
+}
+/** Resolve endpoints whose geometry is stored in the document. Topic ports are derived by layout. */
 export function resolveEndpoint(document: BoardDocument, endpoint: Endpoint): Point | undefined {
   if (endpoint.kind === "free") return endpoint.point;
+  if (endpoint.topicId !== undefined) return;
   const shape = objectById(document, endpoint.objectId);
   return shape?.kind === "shape" ? portWorld(shape, shape.shape, endpoint.portId) : undefined;
 }
@@ -249,15 +257,20 @@ function validateStructure(input: unknown): readonly ValidationIssue[] {
   if(inkSamples>MAX_BOARD_INK_SAMPLES)add("objects","ink sample budget exceeded");
   for (const [id, link] of connectors) {
     const path = "objects." + id;
-    const endpoint = (value: unknown, field: string): Point | undefined => {
+    const endpoint = (value: unknown, field: string): Endpoint | undefined => {
       if (isRecord(value)) {
-        if (value.kind === "free" && allowedKeys(value, ["kind", "point"]) && isPoint(value.point)) return value.point;
-        if (value.kind === "anchor" && allowedKeys(value, ["kind", "objectId", "portId"]) && isId(value.objectId) && inList(value.portId, PORT_IDS)) {
-          const shape = validShapes.get(value.objectId);
-          if (shape) return portWorld(shape, shape.shape, value.portId);
+        if (value.kind === "free" && allowedKeys(value, ["kind", "point"]) && isPoint(value.point)) return {kind:"free",point:value.point};
+        if (value.kind === "anchor" && allowedKeys(value, ["kind", "objectId", "portId", "topicId"]) && isId(value.objectId)) {
+          const {objectId,portId,topicId} = value;
+          if (!has(value,"topicId") && validShapes.has(objectId) && inList(portId,PORT_IDS)) return {kind:"anchor",objectId,portId};
+          if (isId(topicId) && inList(portId,TOPIC_PORT_IDS)) {
+            const map = lookup(objects,objectId);
+            if (isRecord(map) && map.kind === "mindmap" && isRecord(map.topics) && has(map.topics,topicId))
+              return {kind:"anchor",objectId,topicId,portId};
+          }
         }
       }
-      add(path + "." + field, "endpoint must be finite or bound to a shape port");
+      add(path + "." + field, "endpoint must be finite or bound to a shape or topic port");
       return undefined;
     };
     const from = endpoint(link.from, "from");
@@ -268,8 +281,15 @@ function validateStructure(input: unknown): readonly ValidationIssue[] {
         ("portCurve" in link && (link.portCurve !== true || link.routing !== "curve")) ||
         ("unedited" in link && link.unedited !== true) || !inList(link.routing, ["straight", "orthogonal", "curve"]) || !inList(link.arrow, ["none", "start", "end", "both"]) || typeof link.label !== "string" || typeof link.stroke !== "string" || ("strokeWidth" in link && !inRange(link.strokeWidth,.25,MAX_CONNECTOR_STROKE)) || !Array.isArray(link.waypoints) || !Array.from(link.waypoints).every(isPoint)) {
       add(path, "invalid connector route or style");
-    } else if (from && to && zeroLengthConnector(from,to,link.routing,link.waypoints)) {
-      add(path, "zero-length connector");
+    } else if (from && to) {
+      const point = (end:Endpoint) => {
+        if(end.kind==="free")return end.point;
+        const shape=validShapes.get(end.objectId);
+        if(shape)return portWorld(shape,shape.shape,end.portId);
+      };
+      const a=point(from),b=point(to);
+      if(a&&b?zeroLengthConnector(a,b,link.routing,link.waypoints):
+        sameAnchor(from,to)&&(link.routing==="straight"||!link.waypoints.length))add(path,"zero-length connector");
     }
   }
   return errors;
@@ -277,19 +297,6 @@ function validateStructure(input: unknown): readonly ValidationIssue[] {
 
 export function zeroLengthConnector(from:Point,to:Point,route:Connector["routing"],waypoints:readonly Point[]):boolean{
   return from.x===to.x&&from.y===to.y&&(route==="straight"||waypoints.every(p=>p.x===from.x&&p.y===from.y));
-}
-
-/** Detaching a derived port turns it into a stored grid point. Keep the surviving end fixed. */
-export function detachEndpoints(doc: BoardDocument, line: Connector, detach: (objectId: Id, field: "from" | "to") => boolean): Connector {
-  const freeFrom = line.from.kind === "anchor" && detach(line.from.objectId, "from");
-  const freeTo = line.to.kind === "anchor" && detach(line.to.objectId, "to");
-  if (!freeFrom && !freeTo) return line;
-  const originalFrom = resolveEndpoint(doc, line.from)!, originalTo = resolveEndpoint(doc, line.to)!;
-  const from = freeFrom ? gridPoint(originalFrom) : originalFrom, to = freeTo ? gridPoint(originalTo) : originalTo;
-  const next: Connector = { ...line, from: freeFrom ? { kind: "free", point: from } : line.from,
-    to: freeTo ? { kind: "free", point: to } : line.to };
-  return zeroLengthConnector(from, to, next.routing, next.waypoints)
-    ? restoreConnectorSpan(next, from, originalFrom, originalTo, freeTo ? "to" : "from") : next;
 }
 
 export function isBranchColors(value:unknown,count:number):value is readonly number[]{
@@ -379,8 +386,8 @@ export function readDocument(input: unknown): BoardDocument {
   const next = { ...doc, objects };
   for (const item of Object.values(objects)) {
     if (item.kind !== "connector") continue;
-    const from = resolveEndpoint(next, item.from)!, to = resolveEndpoint(next, item.to)!;
-    if (zeroLengthConnector(from, to, item.routing, item.waypoints)) {
+    const from = resolveEndpoint(next, item.from), to = resolveEndpoint(next, item.to);
+    if (from && to && zeroLengthConnector(from, to, item.routing, item.waypoints)) {
       const old = doc.objects[item.id] as Connector;
       objects[item.id] = restoreConnectorSpan(item, from, resolveEndpoint(doc, old.from)!, resolveEndpoint(doc, old.to)!);
     }

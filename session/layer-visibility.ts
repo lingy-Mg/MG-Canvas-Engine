@@ -17,7 +17,7 @@ export class LayerVisibility {
       const item=objectById(doc,id);
       if(!item)continue;
       next.add(id);
-      if(item.kind==="shape")for(const edge of incidentConnectorIds(doc,id))next.add(edge);
+      if(item.kind==="shape"||item.kind==="mindmap")for(const edge of incidentConnectorIds(doc,id))next.add(edge);
     }
     this.document=doc;
     if(next.size!==this.effective.size||[...next].some(id=>!this.effective.has(id)))this.effective=next;

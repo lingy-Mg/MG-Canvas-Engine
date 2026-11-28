@@ -187,7 +187,7 @@ function incident(doc:BoardDocument):ReadonlyMap<Id,readonly Id[]>{
   }
   linked.set(doc,next);return next;
 }
-export function incidentConnectorIds(doc:BoardDocument,shape:Id):readonly Id[]{return incident(doc).get(shape)??[];}
+export function incidentConnectorIds(doc:BoardDocument,objectId:Id):readonly Id[]{return incident(doc).get(objectId)??[];}
 const boxKeys=new Set(["at","width","height","rotation"]),originKeys=new Set(["origin"]),
   inkKeys=new Set(["at","color","baseWidth","samples"]);
 function sameExceptGeometry(before:BoardObject,next:BoardObject):boolean{
@@ -206,7 +206,7 @@ function geometryDispatch(state:History,transaction:Transaction):HistoryResult|u
   if(transaction.patches.length>128)return;
   const doc=state.doc;
   if(!checkedDocuments.has(doc))return;
-  const seen=new Set<Id>(), updates=new Map<Id,BoardObject>(),shapeIds:Id[]=[];
+  const seen=new Set<Id>(), updates=new Map<Id,BoardObject>(),anchorIds:Id[]=[];
   for(const patch of transaction.patches){
     if(patch.op!=="putObject"||!patch.value||typeof patch.value!=="object")return;
     const candidate=patch.value,id=candidate.id,old=objectById(doc,id);
@@ -217,6 +217,7 @@ function geometryDispatch(state:History,transaction:Transaction):HistoryResult|u
       const origin={x:candidate.origin.x,y:candidate.origin.y};
       if(equal(origin,old.origin))continue;
       updates.set(id,Object.freeze({...old,origin:Object.freeze(origin)}));
+      anchorIds.push(id);
       continue;
     }
     if(old.kind==="ink"&&candidate.kind==="ink"){
@@ -234,20 +235,20 @@ function geometryDispatch(state:History,transaction:Transaction):HistoryResult|u
     const at={x:candidate.at.x,y:candidate.at.y},width=candidate.width,height=candidate.height,rotation=candidate.rotation;
     if(width===old.width&&height===old.height&&rotation===old.rotation&&equal(at,old.at))continue;
     updates.set(id,Object.freeze({...old,at:Object.freeze(at),width,height,rotation}));
-    if(old.kind==="shape")shapeIds.push(id);
+    if(old.kind==="shape")anchorIds.push(id);
   }
   if(!updates.size)return {state,changeSet:unchanged};
   const changed=Object.assign(Object.create(null),doc.objects) as Record<Id,BoardObject>;
   for(const [id,value] of updates)changed[id]=value;
   const next:BoardDocument=Object.freeze({...doc,objects:Object.freeze(changed)});
-  const lookup=shapeIds.length?incident(doc):linked.get(doc);
+  const lookup=anchorIds.length?incident(doc):linked.get(doc);
   const connectors=new Set<Id>();
-  for(const id of shapeIds)for(const other of lookup?.get(id)??[])connectors.add(other);
+  for(const id of anchorIds)for(const other of lookup?.get(id)??[])connectors.add(other);
   for(const id of connectors){
     const item=next.objects[id];
     if(item?.kind!=="connector")return;
     const from=resolveEndpoint(next,item.from),to=resolveEndpoint(next,item.to);
-    if(!from||!to||zeroLengthConnector(from,to,item.routing,item.waypoints))return; // authoritative full diagnostics
+    if(from&&to&&zeroLengthConnector(from,to,item.routing,item.waypoints))return; // authoritative full diagnostics
   }
   if(lookup)linked.set(next,lookup);
   checkedDocuments.add(next);
@@ -278,7 +279,7 @@ export function diffDocuments(before: BoardDocument, after: BoardDocument): Chan
   const removed: Id[] = [];
   const invalidatedMaps = new Set<Id>();
   const invalidatedConnectors = new Set<Id>();
-  const movedShapes = new Set<Id>();
+  const movedAnchors = new Set<Id>();
   const allIds = new Set([...before.order, ...after.order]);
   for (const id of allIds) {
     const old = objectById(before, id);
@@ -287,21 +288,18 @@ export function diffDocuments(before: BoardDocument, after: BoardDocument): Chan
     if (old && next) updated.push(id);
     else if (old) removed.push(id);
     else added.push(id);
-    if (dimsChanged(old, next)) movedShapes.add(id);
+    if (dimsChanged(old, next)) movedAnchors.add(id);
     if (old?.kind === "connector" || next?.kind === "connector") invalidatedConnectors.add(id);
     if (old?.kind === "mindmap" || next?.kind === "mindmap") {
       if (old?.kind !== "mindmap" || next?.kind !== "mindmap" || old.layout !== next.layout ||
           old.rootId !== next.rootId || old.theme !== next.theme || old.scale!==next.scale || old.spacing!==next.spacing ||
           old.skin!==next.skin || !equal(old.branchColors,next.branchColors) || !equal(old.topics, next.topics)) invalidatedMaps.add(id);
+      if(invalidatedMaps.has(id)||old?.kind==="mindmap"&&next?.kind==="mindmap"&&!equal(old.origin,next.origin))movedAnchors.add(id);
     }
   }
-  if (movedShapes.size) {
+  if (movedAnchors.size) {
     for (const doc of [before, after]) {
-      for (const item of Object.values(doc.objects)) {
-        if (item.kind === "connector" &&
-            ((item.from.kind === "anchor" && movedShapes.has(item.from.objectId)) ||
-             (item.to.kind === "anchor" && movedShapes.has(item.to.objectId)))) invalidatedConnectors.add(item.id);
-      }
+      for(const id of movedAnchors)for(const line of incidentConnectorIds(doc,id))invalidatedConnectors.add(line);
     }
   }
   const assetsChanged = [...new Set([...Object.keys(before.assets), ...Object.keys(after.assets)])].filter(id =>
