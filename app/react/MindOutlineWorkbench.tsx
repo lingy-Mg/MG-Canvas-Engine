@@ -8,28 +8,29 @@ export function MindOutlineWorkbench(){
     onKeyDown={e=>commands?.workbenchKey(e.nativeEvent)}
     onPointerMove={e=>commands?.moveDrag(e.nativeEvent)} onPointerUp={e=>commands?.endDrag(e.nativeEvent)}
     onPointerCancel={e=>commands?.cancelDrag(e.pointerId)} onLostPointerCapture={e=>commands?.cancelDrag(e.pointerId)}>
-    {commands&&<div className="mind-workbench-bar">
-      <div className="mind-view-switch" role="group" aria-label="脑图与大纲视图">
+    {commands&&<div className="mind-workbench-bar" role="toolbar" aria-label={body?"大纲工具栏":"脑图视图切换"}>
+      <div className="format-strip mind-view-switch" role="group" aria-label="脑图与大纲视图">
         <button type="button" aria-pressed={!body} onClick={()=>commands.close()}>脑图</button>
         <button type="button" aria-pressed={Boolean(body)} onClick={()=>commands.open()}>大纲</button>
       </div>
-      {body&&<>
-        <div className="mind-outline-actions" role="group" aria-label="主题编辑">
+      {body&&<div className="format-strip mind-outline-commands"
+        onFocus={e=>{if(e.target.matches(":focus-visible"))e.target.scrollIntoView({block:"nearest",inline:"nearest"});}}>
+        <div className="format-group" role="group" aria-label="主题编辑">
           <button type="button" disabled={body.locked} onClick={()=>commands.edit(body.cursor)} title="编辑主题（F2）"><HeaderGlyph name="edit"/>编辑</button>
           <button type="button" disabled={body.locked||body.cursor===body.map.rootId}
             onClick={()=>commands.edit(body.cursor,"sibling")}><HeaderGlyph name="sibling"/>同级主题</button>
           <button type="button" disabled={body.locked} onClick={()=>commands.edit(body.cursor,"child")}><HeaderGlyph name="child"/>子主题</button>
         </div>
-        <div className="mind-outline-actions" role="group" aria-label="大纲操作">
+        <div className="format-group" role="group" aria-label="大纲操作">
           <button type="button" disabled={!body.canUndo} onClick={()=>commands.history(false)}>撤销</button>
           <button type="button" disabled={!body.canRedo} onClick={()=>commands.history(true)}>重做</button>
           <button type="button" onClick={()=>commands.close(true)}><HeaderGlyph name="fit"/>定位到脑图</button>
           <button type="button" aria-haspopup="menu" onClick={e=>commands.menu(e.currentTarget,body.cursor)}>Markdown<HeaderGlyph name="chevron"/></button>
         </div>
-        <Control as="output" id="mind-workbench-status" role="status" aria-live="polite" hidden/>
-      </>}
+      </div>}
     </div>}
     {commands&&body&&<div className="mind-outline-scroll">
+      <Control as="output" id="mind-workbench-status" role="status" aria-live="polite" hidden/>
       <div className="mind-outline-document" role="tree" aria-label="脑图大纲主题"
         aria-description="方向键选择主题，F2 改字，Enter 新增同级，Tab 新增子主题，空格切换完成。">
         {body.rows.map((row,index)=>{

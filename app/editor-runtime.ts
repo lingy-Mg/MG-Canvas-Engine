@@ -1153,8 +1153,11 @@ function placeOverlay(previewingConnection=false){
   const barSpace={...available,bottom:Math.min(available.bottom,dockTop-6)};
   formatBar.docked=Boolean(panel&&compactPanels?.matches);
   formatBar.sheet=compactProperties.matches;
-  const popover=openHeaderPopover()?.getBoundingClientRect();
-  formatBar.occupied=popover&&{left:popover.left-rect.left,right:popover.right-rect.left,top:popover.top-rect.top,bottom:popover.bottom-rect.top};
+  formatBar.occupied=[openHeaderPopover(),outlineEditor.root].flatMap(control=>{
+    if(!control?.getClientRects().length)return [];
+    const bounds=control.getBoundingClientRect();
+    return [{left:bounds.left-rect.left,right:bounds.right-rect.left,top:bounds.top-rect.top,bottom:bounds.bottom-rect.top}];
+  });
   if(external){
     const frame=textOverlay.card?.frame.getBoundingClientRect();
     const anchor=frame?{left:frame.left-rect.left,top:frame.top-rect.top,right:frame.right-rect.left,bottom:frame.bottom-rect.top}:external.anchor;
@@ -1195,7 +1198,11 @@ function placeOverlay(previewingConnection=false){
     if(bounds&&formatBar.hasTools){
       const a=worldToScreen(bounds.min,camera),b=worldToScreen(bounds.max,camera);
       const box=selectionBox(),handles=box&&box.kind!=="table"?[rotationHandle(box,camera).knob]:[];
-      formatBar.showObject({left:a.x,top:Math.min(a.y,...handles.map(h=>h.y-5)),right:b.x,bottom:b.y},barSpace,handles);return;
+      const mapGroup=topic&&projector.group(topic.mapId,displayPatch());
+      const overlapsTopic=mapGroup?(area:ScreenArea)=>marqueeHit([mapGroup],{
+        min:screenToWorld({x:area.left,y:area.top},camera),max:screenToWorld({x:area.right,y:area.bottom},camera),
+      },new Map()).length>0:undefined;
+      formatBar.showObject({left:a.x,top:Math.min(a.y,...handles.map(h=>h.y-5)),right:b.x,bottom:b.y},barSpace,handles,overlapsTopic);return;
     }
   }
   const item=textFormatDraft??(!textOverlay.active&&selected&&selected.kind==="text"?selected:undefined);

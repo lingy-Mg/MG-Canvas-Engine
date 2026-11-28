@@ -49,10 +49,11 @@ export class TextFormatBar{
   propertiesEnabled=true;
   private shape?:ShapePaintTarget;
   private handles:readonly {x:number;y:number}[]=[];
+  private overlapsTopic?:(area:ScreenArea)=>boolean;
   private target?:FormatTarget;
   private anchor?:ScreenArea;
   private viewport?:ScreenArea;
-  occupied?:ScreenArea;
+  occupied:readonly ScreenArea[]=[];
   docked=false;
   sheet=false;
   private history:(redo:boolean)=>boolean;
@@ -178,18 +179,20 @@ export class TextFormatBar{
       if(b)this.menu(b,previous,true,false);
     }
   }
-  hide(){this.close();this.target=undefined;this.shape=undefined;this.object=false;this.root.hidden=true;}
-  showObject(anchor:ScreenArea,viewport:ScreenArea,handles:readonly {x:number;y:number}[]=[]){
+  hide(){this.close();this.target=undefined;this.shape=undefined;this.object=false;this.overlapsTopic=undefined;this.root.hidden=true;}
+  showObject(anchor:ScreenArea,viewport:ScreenArea,handles:readonly {x:number;y:number}[]=[],overlapsTopic?:(area:ScreenArea)=>boolean){
     if(!this.object)this.close();this.target=undefined;this.shape=undefined;this.handles=handles;this.object=true;
+    this.overlapsTopic=overlapsTopic;
     this.present("object","所选对象工具",anchor,viewport);
   }
   showShape(target:ShapePaintTarget,anchor:ScreenArea,viewport:ScreenArea,handles:readonly {x:number;y:number}[]){
     if(this.shape?.id!==target.id)this.close();this.object=false;this.target=undefined;this.shape=target;this.handles=handles;
+    this.overlapsTopic=undefined;
     this.present("shape","形状外观",anchor,viewport);
   }
   show(target:FormatTarget,anchor:ScreenArea,viewport:ScreenArea){
     if(this.target?.id!==target.id||this.target?.layout!==target.layout){this.close();this.strip.scrollLeft=0;}
-    this.object=false;this.shape=undefined;this.target=target;this.handles=[];
+    this.object=false;this.shape=undefined;this.target=target;this.handles=[];this.overlapsTopic=undefined;
     const label=target.layout==="markdown"?"Markdown 文档格式":target.layout==="sticky"?"便签格式":target.layout==="table"?"表格文字格式":"文字格式";
     this.present(target.layout??"generic",label,anchor,viewport);
   }
@@ -211,24 +214,23 @@ export class TextFormatBar{
     panel.toggleAttribute("data-sheet",sheet);
     panel.style.maxWidth=Math.max(1,v.right-v.left-margin*2)+"px";
     panel.style.width=sheet?"440px":"";
+    const width=panel.offsetWidth,trigger=op.trigger.getBoundingClientRect(),rail=this.strip.getBoundingClientRect();
+    const origin=this.root.getBoundingClientRect();
+    const left=sheet?(v.left+v.right-width)/2:
+      clamp(x+clamp(trigger.left,rail.left,rail.right)-origin.left,v.left+margin,v.right-margin-width);
+    const ceiling=this.occupied.reduce((top,obstacle)=>left<obstacle.right+margin&&left+width>obstacle.left-margin
+      ?Math.max(top,obstacle.bottom+margin):top,v.top+margin);
+    panel.style.left=left-x+"px";
     if(sheet){
-      const top=v.top+margin;
-      panel.style.maxHeight=Math.max(1,y-top-4)+"px";
-      panel.style.top=top-y+"px";panel.style.bottom="auto";
-      panel.style.left=(v.left+v.right-panel.offsetWidth)/2-x+"px";
+      panel.style.maxHeight=Math.max(1,y-ceiling-4)+"px";
+      panel.style.top=ceiling-y+"px";panel.style.bottom="auto";
       return;
     }
-    const trigger=op.trigger.getBoundingClientRect(),bar=this.root.getBoundingClientRect();
-    const rail=this.strip.getBoundingClientRect();
-    const left=clamp(x+clamp(trigger.left,rail.left,rail.right)-bar.left,v.left+margin,v.right-margin-panel.offsetWidth);
-    const obstacle=this.occupied,overlaps=obstacle&&left<obstacle.right+margin&&left+panel.offsetWidth>obstacle.left-margin;
-    const ceiling=overlaps?Math.max(v.top+margin,obstacle.bottom+margin):v.top+margin;
     const belowTop=Math.max(y+barHeight+4,ceiling);
     const above=y-4-ceiling,below=v.bottom-margin-belowTop;
     const up=above>=Math.min(panel.scrollHeight,245)||above>below;
     panel.style.maxHeight=Math.max(1,up?above:below)+"px";
     panel.style.top=up?"auto":belowTop-y+"px";panel.style.bottom=up?barHeight+4+"px":"auto";
-    panel.style.left=left-x+"px";
   }
   private updateScroll(){
     this.back.disabled=this.strip.scrollLeft<=1;
@@ -256,15 +258,18 @@ export class TextFormatBar{
     const cx=(a.left+a.right-w)/2,cy=(a.top+a.bottom-h)/2;
     const centerX=clamp(cx,v.left+margin,v.right-margin-w),top=clamp(a.top-gap-h,v.top+margin,v.bottom-margin-h),below=clamp(a.bottom+gap,v.top+margin,v.bottom-margin-h);
     let x=centerX,y=a.top-gap-h>=v.top+margin?top:below;
-    const occupied=this.occupied;
-    const clear=(px:number,py:number)=>!(occupied&&px<occupied.right+4&&px+w>occupied.left-4&&py<occupied.bottom+4&&py+h>occupied.top-4)&&
+    const clear=(px:number,py:number)=>!this.occupied.some(area=>px<area.right+4&&px+w>area.left-4&&py<area.bottom+4&&py+h>area.top-4)&&
       this.handles.every(p=>p.x<px-11||p.x>px+w+11||p.y<py-11||p.y>py+h+11);
-    if(!clear(x,y)){
+    const suitable=(px:number,py:number)=>clear(px,py)&&!this.overlapsTopic?.({left:px,top:py,right:px+w,bottom:py+h});
+    if(!suitable(x,y)){
       const sideY=clamp(cy,v.top+margin,v.bottom-margin-h);
+      const occupiedBottom=Math.max(v.top,...this.occupied.map(area=>area.bottom));
       const positions=[[centerX,below],[centerX,top],[clamp(a.right+gap,v.left+margin,v.right-margin-w),sideY],
-        [clamp(a.left-w-gap,v.left+margin,v.right-margin-w),sideY],[centerX,clamp((occupied?.bottom??v.top)+margin,v.top+margin,v.bottom-margin-h)],
+        [clamp(a.left-w-gap,v.left+margin,v.right-margin-w),sideY],[centerX,clamp(occupiedBottom+margin,v.top+margin,v.bottom-margin-h)],
         [v.left+margin,v.top+margin],[v.right-margin-w,v.bottom-margin-h]];
-      const free=positions.find(([px,py])=>clear(px,py));
+      // Keep the toolbar close to the selection when all nearby positions cover topics.
+      const nearby=positions.slice(0,4).find(([px,py])=>suitable(px,py));
+      const free=nearby??(clear(x,y)?undefined:positions.find(([px,py])=>clear(px,py)));
       if(free)[x,y]=free;
     }
     this.root.style.left=x+"px";this.root.style.top=y+"px";

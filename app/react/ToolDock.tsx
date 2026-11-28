@@ -18,8 +18,10 @@ export function ToolDock(){
       <Control as="button" id="mind-child" className="tool" type="button" title="添加子主题"><svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-child"/></svg><span>子主题</span></Control>
       <Control as="button" id="mind-sibling" className="tool" type="button" title="添加同级主题"><svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-sibling"/></svg><span>同级</span></Control>
       <Control as="button" id="mind-edit" className="tool" type="button" title="编辑主题文字"><svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-edit"/></svg><span>改字</span></Control>
+      <span className="tool-sep mind-edit-sep" aria-hidden="true"/>
       <Control as="button" id="mind-outline" className="tool" type="button" title="粘贴导入脑图"><svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-import"/></svg><span>粘贴导入</span></Control>
       <Control as="button" id="mind-import-file" className="tool" type="button" title="从 Markdown、OPML 或 Word 创建脑图"><svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-file"/></svg><span>导入脑图文件…</span></Control>
+      <span className="tool-sep" aria-hidden="true"/>
       <Control as="button" id="mind-fold" className="tool" type="button"><svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-fold"/></svg><span>折叠</span></Control>
       <Control as="button" id="mind-done" className="tool" type="button" title="退出主题编辑"><svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-check"/></svg><span>完成</span></Control>
     </Control>

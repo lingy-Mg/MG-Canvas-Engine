@@ -48,6 +48,11 @@ def check(page, preview, shots):
         button("大纲").click()
         expect(tree).to_be_visible()
         expect(canvas).to_be_hidden()
+        toolbar = workbench.get_by_role("toolbar", name="大纲工具栏")
+        assert toolbar.evaluate("""bar => {
+          const surface = el => ['backgroundColor','borderColor','borderRadius','boxShadow'].map(k => getComputedStyle(el)[k]).join('|');
+          return surface(bar) === surface(document.querySelector('#text-format-bar'));
+        }""")
 
     def select_map():
         layer = page.locator('#layers [data-id="' + map_id + '"]')
@@ -179,6 +184,19 @@ def check(page, preview, shots):
     page.set_viewport_size({"width":390,"height":760})
     set_workspace_theme(page, "dark")
     assert workbench.evaluate("e => e.scrollWidth <= e.clientWidth + 1")
+    commands = workbench.locator(".mind-outline-commands")
+    assert commands.evaluate("e => e.scrollWidth > e.clientWidth")
+    button("大纲").focus()
+    for control in commands.locator("button:enabled").all():
+        page.keyboard.press("Tab")
+        expect(control).to_be_focused()
+        assert control.evaluate("""b => {
+          const box = b.getBoundingClientRect(), rail = b.closest('.mind-outline-commands');
+          const left = rail.getBoundingClientRect().left + rail.clientLeft;
+          return box.left >= left - 1 && box.right <= left + rail.clientWidth + 1;
+        }""")
+    assert commands.evaluate("e => e.scrollLeft > 0")
+    assert button("脑图").evaluate("b => document.elementFromPoint(b.getBoundingClientRect().x + 5, b.getBoundingClientRect().y + 5) === b")
     if shots:
         shots.mkdir(parents=True, exist_ok=True)
         page.screenshot(path=shots / "mind-outline-narrow.png")

@@ -3,6 +3,7 @@ import argparse
 import json
 from copy import deepcopy
 from pathlib import Path
+from subprocess import check_output
 
 from playwright.sync_api import expect, sync_playwright
 from workspace_browser_controls import set_workspace_theme
@@ -32,7 +33,8 @@ def check(page, preview, shots):
     }""")
     page.goto(preview.resolve().as_uri())
     expect(page.locator("#layers .layer").first).to_be_attached()
-    data = json.loads((Path(__file__).resolve().parents[1] / "docs/fixtures/M5AI-Topic-Tree.mgcanvas").read_text(encoding="utf8"))
+    root = Path(__file__).resolve().parents[1]
+    data = json.loads((root / "docs/fixtures/M5AI-Topic-Tree.mgcanvas").read_text(encoding="utf8"))
     map_id = "booking-map"
     data["document"]["order"] = [map_id, "archive-map"]
     data["document"]["objects"] = {key:data["document"]["objects"][key] for key in data["document"]["order"]}
@@ -73,6 +75,14 @@ def check(page, preview, shots):
         frame()
         return x, y
 
+    def select_map():
+        if not page.locator("#layers-panel").is_visible():
+            page.locator("#toggle-layers").click()
+        page.locator(f'#layers [data-id="{map_id}"]').click()
+        if page.locator("#layers-panel").is_visible():
+            page.locator("#close-layers").click()
+        frame()
+
     def screenshot(name):
         if shots:
             shots.mkdir(parents=True, exist_ok=True)
@@ -83,7 +93,7 @@ def check(page, preview, shots):
             trigger = page.get_by_role("button", name=group, exact=True)
             if not trigger.is_visible():
                 selected = page.evaluate("async()=> (await mgCanvasTools.callTool('canvas_read',{scope:'selection'})).structuredContent.selection")
-                raise AssertionError((group, selected, page.locator(".format-strip").inner_text(), errors))
+                raise AssertionError((group, selected, bar.locator(".format-strip").inner_text(), errors))
             trigger.click()
         expect(field).to_be_visible()
         return field
@@ -250,11 +260,7 @@ def check(page, preview, shots):
     topic("分时预约")
     expect(show(look, page.locator('[name="topicStroke"]'))).to_have_value("#36855e")
     close_options()
-    if not page.locator("#layers-panel").is_visible():
-        page.locator("#toggle-layers").click()
-    page.locator('#layers [data-id="booking-map"]').click()
-    if page.locator("#layers-panel").is_visible():
-        page.locator("#close-layers").click()
+    select_map()
     expect(page.get_by_role("button",name=root_look,exact=True)).to_have_count(0)
     action("脑图操作","编辑脑图")
     expect(page.get_by_role("button",name=root_look,exact=True)).to_be_visible()
@@ -379,20 +385,79 @@ def check(page, preview, shots):
     expect(page.locator("#status")).to_contain_text("已转换为脑图")
     assert outline(current(), current()["rootId"]) == outline(original, original["rootId"])
 
+    # Every layout exposed by the document model uses the same selection toolbar.
+    layouts = json.loads(check_output(["node", "--input-type=module", "-e",
+        "import {MIND_LAYOUTS} from './core/document.ts'; console.log(JSON.stringify(MIND_LAYOUTS));"], cwd=root))
+    layout_project = deepcopy(data)
+    layout_project["document"]["objects"][map_id]["topics"]["dup-a"].pop("appearance", None)
+    load(layout_project)
+    rail = bar.get_by_role("toolbar")
+    for i, variant in enumerate(layouts):
+        set_workspace_theme(page, "dark" if i % 2 else "light")
+        select_map()
+        expect(rail.get_by_role("button")).to_have_text([layout, theme, "脑图操作"])
+        radio = page.locator(f'[name="mindLayout"][value="{variant}"]')
+        show(layout, radio).check()
+        expect(page.locator('[name="mindLayout"]')).to_have_count(len(layouts))
+        expect(radio).to_be_checked()
+        saved_layout = project()
+        directional_layout = saved_layout["document"]["objects"][map_id]["layout"]
+        assert saved_layout.get("mindLayouts", {}).get(map_id, directional_layout) == variant
+        close_options()
+        page.locator("#fit").click()
+
+        topic("会议室预约")
+        expect(rail.get_by_role("button")).to_have_text([layout, theme, root_look, "脑图操作"])
+        choice(theme, "mindSkin", ("rounded", "square", "capsule")[i % 3])
+        close_options()
+        if shots:
+            screenshot(f"root-{variant}")
+        assert rail.evaluate("""strip => {
+          const boxes = [...strip.querySelectorAll('button:not([hidden])')].filter(b => b.getClientRects().length);
+          return boxes.length === 4 && new Set(boxes.map(b => b.getBoundingClientRect().top)).size === 1;
+        }""")
+
+        topic("预约管理")
+        expect(rail.get_by_role("button")).to_have_text([look, structure])
+        expect(show(look, page.locator('[name="topicFill"]'))).to_be_visible()
+        close_options()
+        topic("分时预约")
+        expect(rail.get_by_role("button")).to_have_text([look, structure])
+        underlined = variant in ("left", "right", "balanced")
+        stroke = show(look, page.locator('[name="topicStroke"]'))
+        expect(stroke).to_have_attribute("aria-label", "下划线颜色" if underlined else "描边颜色")
+        expect(page.locator('[name="topicFill"]')).to_have_count(0 if underlined else 1)
+        close_options()
+
+        page.keyboard.down("Shift")
+        topic("预约管理")
+        page.keyboard.up("Shift")
+        expect(rail.get_by_role("button", name=look, exact=True)).to_be_visible()
+        expect(rail.get_by_role("button", name=structure, exact=True)).to_have_count(0)
+    select_map()
+    page.locator("#canvas").press("Control+a")
+    expect(rail.get_by_role("button", name=look, exact=True)).to_be_visible()
+    expect(rail.get_by_role("button", name=layout, exact=True)).to_have_count(0)
+
     page.set_viewport_size({"width":390,"height":780})
+    set_workspace_theme(page, "dark")
     load(saved)
-    if not page.locator("#layers-panel").is_visible():
-        page.locator("#toggle-layers").click()
-    page.locator('#layers [data-id="booking-map"]').click()
-    if page.locator("#layers-panel").is_visible():
-        page.locator("#close-layers").click()
+    select_map()
     action("脑图操作", "编辑脑图")
+    switch = page.get_by_role("toolbar", name="脑图视图切换")
+    hint = page.locator("#flow-help")
+    switch_box = switch.bounding_box()
+    assert hint.bounding_box()["y"] >= switch_box["y"] + switch_box["height"] + 4
     expect(show(theme,page.locator('[name="mindPalette"][value="mint"]'))).to_be_checked()
-    for control in [bar,page.locator("#inspector")]:
+    expect(hint).to_be_hidden()
+    inspector = page.locator("#inspector")
+    for control in [bar,inspector]:
         box=control.bounding_box()
         assert box["x"]>=0 and box["x"]+box["width"]<=391 and box["y"]>=0 and box["y"]+box["height"]<=781,box
+    assert inspector.bounding_box()["y"] >= switch_box["y"] + switch_box["height"] + 4
     screenshot("narrow-dark-theme")
     assert not errors, errors
+    print(f"Verified whole-map, root, branch, deep topic and batch toolbars across {len(layouts)} layouts and all three skins.")
     print("Verified mind-map keyboard navigation, toolbar actions, styling, ordering, folding, Markdown copy and conversion, undo/redo, and project reopen.")
 
 
