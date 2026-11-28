@@ -15,22 +15,56 @@ import {shapePreset} from "../features/flow.ts";
 import {placementBox} from "../app/text-placement.ts";
 import {topicBox,topicTier} from "../features/mindmap-layout.ts";
 
-function recorded(scene:Scene,editing?:{objectId:string;topicId?:string},theme:"light"|"dark"="light",cardPlaceholders=false,overviewZoom?:number){
+function recorded(scene:Scene,editing?:{objectId:string;topicId?:string},theme:"light"|"dark"="light",cardPlaceholders=false,overviewZoom?:number,dpr=1){
   const texts=new Set<string>(),textColors=new Map<string,string>(),fills=new Set<string>(),triangles:Point[][]=[];
+  const glyphs=new Map<string,{alpha:number;x:number;y:number;width?:number}[]>();
   const strokes:{color:string;cap:string;points:Point[];width:number}[]=[];
   let path:Point[]=[];
   const arcs=new Map<string,number>();
   const methods={beginPath:()=>{path=[];},moveTo:(x:number,y:number)=>path.push({x,y}),lineTo:(x:number,y:number)=>path.push({x,y}),
     strokeStyle:"",lineCap:"",lineWidth:0,stroke(){strokes.push({color:this.strokeStyle,cap:this.lineCap,points:path,width:this.lineWidth});},
-    fillStyle:"",fill(){fills.add(this.fillStyle);if(path.length===3)triangles.push(path);},
+    fillStyle:"",globalAlpha:1,fill(){fills.add(this.fillStyle);if(path.length===3)triangles.push(path);},
     arc(){arcs.set(this.fillStyle,(arcs.get(this.fillStyle)??0)+1);},
-    fillText(text:string){texts.add(text);textColors.set(text,this.fillStyle);},measureText:(text:string)=>({width:Array.from(text).length*8})};
+    fillText(text:string,x:number,y:number,width?:number){
+      texts.add(text);textColors.set(text,this.fillStyle);
+      const runs=glyphs.get(text)??[];runs.push({alpha:this.globalAlpha,x,y,width});glyphs.set(text,runs);
+    },measureText:(text:string)=>({width:Array.from(text).length*8})};
   const context=new Proxy(methods,{get:(target,key)=>Reflect.get(target,key)??(()=>{})});
   const view=new CanvasView({getContext:()=>context} as unknown as HTMLCanvasElement,{cardPlaceholders,overviewDetail:overviewZoom!==undefined});
   const camera=overviewZoom===undefined?fitScene(scene,800,550):{zoom:overviewZoom,offset:{x:40,y:40}};
-  view.setTheme(theme);view.size(800,550,1);view.draw(scene,camera,[],undefined,undefined,editing);
-  return {texts,textColors,fills,triangles,strokes,arcs};
+  view.setTheme(theme);view.size(800,550,dpr);view.draw(scene,camera,[],undefined,undefined,editing);
+  return {texts,textColors,fills,triangles,strokes,arcs,glyphs};
 }
+test("small glyphs get stronger coverage by device size with the original positions and clip widths",()=>{
+  const at={x:24.25,y:31.5},box={at,width:180,height:76,rotation:.3},color="#263655",fontSize=16;
+  const card={...newCard("markdown",at,"Markdown"),rotation:box.rotation};
+  const block={kind:"textBlock",box,fontSize,color,textAlign:"left",clip:true} as const;
+  const scene:Scene=[{id:"text",bounds:{min:at,max:{x:360,y:280}},picks:[],items:[
+    {kind:"nodeLabel",box,text:"节点",rows:["节点"],fontSize,color,weight:700,maxLines:1},
+    {kind:"text",at,text:"连线",size:fontSize,color,align:"center",weight:560,maxWidth:34},
+    {kind:"cardText",box:card,layout:cardLayout(card)},
+    {...block,lines:["文字"]},
+    {...block,lines:["表格"],cell:{row:0,col:0}},
+    {...block,lines:["半透明"],color:"rgba(38,54,85,0.5)"},
+    {...block,lines:["大字号"],fontSize:32},
+    {...block,lines:["淡出"],topicAlpha:.5},
+  ]}];
+  const compact=recorded(scene,undefined,"light",false,.5).glyphs;
+  const intermediate=recorded(scene,undefined,"light",false,.5,1.5).glyphs;
+  const dense=recorded(scene,undefined,"light",false,.5,2).glyphs;
+  for(const word of ["节点","连线","Markdown","文字","表格"]){
+    const run=dense.get(word)!;
+    assert.equal(run.length,1);
+    assert.equal(run[0].alpha,1);
+    assert.deepEqual(compact.get(word),[{...run[0],alpha:.42},run[0]]);
+    assert.deepEqual(intermediate.get(word),[{...run[0],alpha:4*.07},run[0]]);
+  }
+  assert.deepEqual(compact.get("半透明"),dense.get("半透明"));
+  assert.equal(compact.get("半透明")?.length,1);
+  assert.deepEqual(compact.get("大字号"),dense.get("大字号"));
+  assert.equal(compact.get("大字号")?.length,1);
+  assert.deepEqual(compact.get("淡出")?.map(run=>run.alpha),[.5]);
+});
 test("overview rendering drops unreadable labels while keeping their shape, selection and full-detail rendering",()=>{
   const original=demo.objects["flow-source"];assert(original.kind==="shape");
   const shape={...original,at:{x:0,y:0},label:"节点文字"};

@@ -2,6 +2,7 @@ import type {Primitive} from "../../scene/board.ts";
 import {estimatedTextWidth,textRows} from "../../features/text-layout.ts";
 import {inkWidth,nodeFont} from "../../platform/text-metrics.ts";
 import type {InkMetrics} from "../../platform/text-metrics.ts";
+import {fillCanvasText} from "./text-raster.ts";
 
 type NodeLabel=Extract<Primitive,{kind:"nodeLabel"}>;
 type Metric=InkMetrics;
@@ -33,7 +34,7 @@ export function centeredNodeRuns(rows:readonly string[],fontSize:number,lineHeig
 }
 export class NodeLabelPainter{
   private cache=new Map<string,readonly Run[]>();
-  draw(c:CanvasRenderingContext2D,item:NodeLabel,color=item.color){
+  draw(c:CanvasRenderingContext2D,item:NodeLabel,color:string,pixelsPerUnit:number){
     const {box:b,fontSize,weight,text,maxLines}=item;
     if(b.width<=0||b.height<fontSize*.8)return;
     const font=nodeFont(fontSize,weight);
@@ -56,11 +57,11 @@ export class NodeLabelPainter{
       if(this.cache.size>=1024)this.cache.delete(this.cache.keys().next().value!);
       this.cache.set(key,runs);
     }
-    const cx=b.at.x+b.width/2,cy=b.at.y+b.height/2;
+    const cx=b.at.x+b.width/2,cy=b.at.y+b.height/2,fontPixels=fontSize*pixelsPerUnit;
     if(b.rotation){
       c.save();c.translate(cx,cy);c.rotate(b.rotation);
-      for(const run of runs)c.fillText(run.text,run.x,run.baseline);
+      for(const run of runs)fillCanvasText(c,run.text,run.x,run.baseline,fontPixels);
       c.restore();
-    }else for(const run of runs)c.fillText(run.text,cx+run.x,cy+run.baseline);
+    }else for(const run of runs)fillCanvasText(c,run.text,cx+run.x,cy+run.baseline,fontPixels);
   }
 }
