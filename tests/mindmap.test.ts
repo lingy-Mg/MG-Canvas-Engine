@@ -5,17 +5,17 @@ import { MindMapInput } from "../features/mindmap-input.ts";
 import { deleteTopic,dropPlan,finishTopicDraft,foldTopic,getMap,importTopicOutline,moveTopic,newMindDraft,parentIndex,reorderTopic,setMindStyle,topicDraft,topSide,visibleTopic } from "../features/mindmap.ts";
 import type { TopicDraft,TopicRef } from "../features/mindmap.ts";
 import { topicEditKey } from "../features/plain-text.ts";
-import { layoutMap,topicBoxes } from "../features/mindmap-layout.ts";
+import { layoutMap,topicBox,topicBoxes } from "../features/mindmap-layout.ts";
 import { buildScene,hitTest } from "../scene/board.ts";
 import { mindPalette } from "../scene/mindmap-palette.ts";
 import { worldToScreen,screenToWorld } from "../core/geometry.ts";
 import { AssetVault } from "../features/image-assets.ts";
 import { decodeProject,encodeProject } from "../platform/project.ts";
 import { mixed } from "./fixtures/mixed.ts";
-import type { MindMap } from "../core/document.ts";
+import type { BoardDocument,MindMap,Topic } from "../core/document.ts";
 const p=(x:number,y:number)=>({x,y});
-function env(){
-  const e=new EditorSession(mixed,{offset:p(193,270),zoom:1.4});
+function env(document:BoardDocument=mixed){
+  const e=new EditorSession(document,{offset:p(193,270),zoom:1.4});
   const ready:TopicDraft[]=[];
   const query=(point:ReturnType<typeof p>)=>hitTest(buildScene(e.doc),screenToWorld(point,e.camera),5/e.camera.zoom);
   const mind=new MindMapInput(e,query,draft=>ready.push(draft));
@@ -92,6 +92,103 @@ test("fold hides descendants, focus falls back to visible ancestor; subtree dele
   assert.equal(deleteTopic(e,ref("child-a")),"root-a");
   assert(!getMap(e,"map-a")!.topics[child]);e.undo();assert.strictEqual(e.doc,prior);
 });
+
+function navigationEnv(){
+  const topics:Record<string,Topic>={};
+  function topic(id:string,childIds:readonly string[]=[],side?:Topic["side"]){
+    topics[id]={id,text:id,childIds,collapsed:false,...(side?{side}:{})};
+  }
+  topic("root-a",["left-top","left-middle","right-top","right-middle","right-bottom","left-bottom"]);
+  topic("left-top",["lt-only"],"left");
+  topic("left-middle",["lm-first","lm-last"],"left");
+  topic("left-bottom",["lb-first","lb-last"],"left");
+  topic("right-top",["rt-first","rt-last"],"right");
+  topic("right-middle",["rm-first","rm-center","rm-last"],"right");
+  topic("right-bottom",["rb-first","rb-center","rb-last"],"right");
+  for(const id of Object.values(topics).slice(1).flatMap(value=>value.childIds))topic(id);
+  const map:MindMap={...mixed.objects["map-a"],topics,scale:1.2};
+  const {e,mind}=env({...mixed,objects:{...mixed.objects,[map.id]:map}});
+  const current=()=>getMap(e,map.id)!;
+  const select=(id:string,fromTree=false)=>assert(mind.focus(map.id,id,fromTree));
+  function step(key:"left"|"right"|"up"|"down",id:string){
+    const before=e.doc,revision=e.history.revision,moved=mind.selected?.topicId!==id;
+    const box=mind.navigate("arrow"+key);
+    assert.deepEqual(mind.selected,ref(id),`Arrow ${key}`);
+    assert.deepEqual(box,moved?topicBox(mind.displayMap(current()),id)?.box:undefined);
+    assert.strictEqual(e.doc,before);
+    assert.equal(e.history.revision,revision);
+  }
+  return {e,mind,current,select,step};
+}
+
+test("horizontal arrows cross the root at the starting row and retrace both sides",()=>{
+  const {select,step}=navigationEnv();
+  select("right-top");
+  step("left","root-a");step("left","left-top");step("left","lt-only");step("left","lt-only");
+  step("right","left-top");step("right","root-a");step("right","right-top");
+  select("lb-last");
+  step("right","left-bottom");step("right","root-a");step("right","right-bottom");
+  step("left","root-a");step("left","left-bottom");step("left","lb-last");
+  select("right-middle");
+  step("left","root-a");step("left","left-middle");
+  select("right-top");step("left","root-a");
+  select("root-a");step("left","left-middle");
+});
+
+test("arrows follow the displayed side in one-sided layouts and enter the closest visible child",()=>{
+  const {e,select,step}=navigationEnv();
+  for(const side of ["left","right"] as const){
+    const inward=side==="left"?"right":"left";
+    assert(setMindStyle(e,"map-a",side,undefined));
+    select("right-middle"); // This topic retains its stored right-side preference in a left-only layout.
+    step(side,"rm-center");step(side,"rm-center");
+    step("up","rm-first");step("down","rm-center");step("down","rm-last");
+    step(inward,"right-middle");step(inward,"root-a");step(inward,"root-a");
+    step(side,"right-middle");step(side,"rm-last");
+  }
+});
+
+test("reversing horizontal arrows returns through a tall branch even when its neighbor is closer to the starting row",()=>{
+  const {e,current,select,step}=navigationEnv();
+  let child="rt-last";
+  for(let i=0;i<10;i++)child=add(e,ref("right-top"),"多行主题\n第二行\n第三行");
+  const map=current(),y=center(map,child).y;
+  assert(Math.abs(y-center(map,"right-middle").y)<Math.abs(y-center(map,"right-top").y));
+  select(child);
+  step("left","right-top");step("left","root-a");
+  step("right","right-top");step("right",child);
+});
+
+test("vertical arrows use visible rows at the same level, including across neighboring branches",()=>{
+  const {select,step}=navigationEnv();
+  select("right-top");
+  step("up","right-top");step("down","right-middle");step("down","right-bottom");step("down","right-bottom");
+  step("up","right-middle");
+  select("lt-only");
+  step("down","lm-first");step("down","lm-last");step("up","lm-first");step("up","lt-only");
+  select("root-a");step("up","left-middle");
+  select("root-a");step("down","left-bottom");
+  select("right-top");step("left","root-a");step("down","left-bottom");
+  step("right","root-a");step("left","left-bottom");
+});
+
+test("arrows respect folding, temporary tree reveals, and layout changes during navigation",()=>{
+  const {e,mind,current,select,step}=navigationEnv();
+  assert(foldTopic(e,ref("right-top")));
+  select("right-top");step("right","right-top");
+  select("rt-first",true);assert(mind.revealed);
+  step("left","right-top");assert(!mind.revealed);
+  step("right","right-top");assert(current().topics["right-top"].collapsed);
+  select("right-bottom");step("left","root-a");
+  assert(setMindStyle(e,"map-a","left",undefined));
+  step("left","right-middle");
+  select("root-a");assert(foldTopic(e,ref("root-a")));
+  for(const key of ["left","right","up","down"] as const)step(key,"root-a");
+  assert(mind.focus("map-b"));
+  for(const key of ["left","right","up","down"])assert.equal(mind.navigate("arrow"+key),undefined);
+  assert.deepEqual(mind.selected,ref("root-b","map-b"));
+});
+
 test("layout handles wrapped text, directional changes and per-map theme in the mixed scene",()=>{
   const {e}=env();
   const a=add(e,ref("child-a"),"很长的主题反复测试间距\n第二行以及余量".repeat(12));

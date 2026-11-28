@@ -2118,7 +2118,7 @@ listen(document,"keydown",event=>{
     const rect=(row??canvas).getBoundingClientRect();
     const id=row?.dataset.id??editor.selection;
     const point=id?{x:rect.left+20,y:rect.top+20}:{x:rect.left+rect.width/2,y:rect.top+rect.height/2};
-    const topic=onCanvas?clipboardTopicSelection():undefined;
+    const topic=onCanvas?singleTopicSelection():undefined;
     if(topic&&openTopicMenu(topic,point)){event.preventDefault();return;}
     if(openArrange(id,point,row??canvas,onCanvas?flow.selectedWaypoint?.index:undefined))event.preventDefault();
     return;
@@ -2175,12 +2175,12 @@ listen(document,"keydown",event=>{
   // activation. Only Escape finishes the shared workspace session below.
   if(row&&key!=="escape")return;
   if(onCanvas&&!flow.working){
+    if(key.startsWith("arrow")&&navigateTopic(key)){event.preventDefault();return;}
     if(mind.active){
       if(dockContextKey("mind-child",key)&&!event.shiftKey){event.preventDefault();requestTopic("child");return;}
       if(dockContextKey("mind-sibling",key)){event.preventDefault();requestTopic("sibling",true);return;}
       if(dockContextKey("mind-edit",key)){event.preventDefault();requestTopic();return;}
       if(key==="delete"||key==="backspace"){event.preventDefault();if(!event.repeat)deleteFocusedTopic();return;}
-      if(key.startsWith("arrow")&&navigateTopic(key)){event.preventDefault();return;}
     }else if((key==="enter"||key==="f2")&&editor.selectedIds.length===1&&editor.selection&&getMap(editor,editor.selection)){
       const map=getMap(editor,editor.selection)!;
       if((editor.selectedTopics.get(map.id)?.size??0)>1)return;
@@ -2689,17 +2689,11 @@ function deleteFocusedTopic(current=mind.selected){
   if(parent){mind.focus(current.mapId,parent);refreshMind();}
 }
 function navigateTopic(key:string):boolean{
-  const focused=mind.selected,map=focused&&getMap(editor,focused.mapId);
-  if(!focused||!map)return false;
-  const target=map.topics[focused.topicId],parent=map.topics[parentIndex(map).get(target.id)??""];
-  const i=parent?.childIds.indexOf(target.id)??-1;
-  const id=key==="arrowleft"?parent?.id:
-    key==="arrowright"?(!mind.displayMap(map).topics[target.id].collapsed?target.childIds[0]:undefined):
-    key==="arrowup"?parent?.childIds[i-1]:key==="arrowdown"?parent?.childIds[i+1]:undefined;
-  if(id){
-    mind.focus(map.id,id);
-    const target=topicBox(mind.displayMap(map),id);
-    if(target)keepTopicVisible(target.box);
+  const focused=singleTopicSelection();
+  if(!focused)return false;
+  const target=!lockControlsBusy()&&mind.navigate(key,focused);
+  if(target){
+    keepTopicVisible(target);
     refreshMind();
   }
   return true;
@@ -3057,12 +3051,12 @@ function convertMarkdownObject(id:Id,target:"markdown"|"mindmap"){
     clipboardStatus(target==="mindmap"?"已转换为脑图":"已转换为 Markdown 文档");
   }catch(error){clipboardFailure("转换失败",error);}
 }
-function clipboardTopicSelection():TopicRef|undefined{
+function singleTopicSelection():TopicRef|undefined{
   const map=editor.selectedIds.length===1&&editor.selection&&getMap(editor,editor.selection);
   if(map)return focusedMapTopic(map);
 }
 function canvasClipboard(){
-  const topic=clipboardTopicSelection();
+  const topic=singleTopicSelection();
   return topic?captureTopicClipboard(editor.doc,topic,vault,editor.hiddenIds):
     captureClipboard(editor.doc,editor.selectedIds,vault,editor.hiddenIds,editor.selectedTopics);
 }
@@ -3077,7 +3071,7 @@ function registerCanvasCopy(event:ClipboardEvent,report:string){
 listen(canvas,"copy",event=>{
   if(!trustedCanvasClipboard(event,true)||!editor.selectedIds.length)return;
   if(tables.copy(event))return;
-  try{if(!registerCanvasCopy(event,clipboardTopicSelection()?"已复制脑图节点":"已向剪贴板提交所选对象"))clipboardStatus("未获得可写的剪贴板");}
+  try{if(!registerCanvasCopy(event,singleTopicSelection()?"已复制脑图节点":"已向剪贴板提交所选对象"))clipboardStatus("未获得可写的剪贴板");}
   catch(error){clipboardFailure("无法复制所选对象",error);}
 });
 listen(canvas,"cut",event=>{
@@ -3086,8 +3080,8 @@ listen(canvas,"cut",event=>{
   // Event data can stage an OS copy, but has no commit acknowledgement.
   // For deletion require the browser's writable Clipboard API promise.
   let cut:ReturnType<typeof prepareClipboardCut>;
-  const topic=clipboardTopicSelection();
-  try{cut=prepareClipboardCut(editor,vault,clipboardTopicSelection);}catch(error){event.preventDefault();clipboardFailure("无法剪切所选对象",error);return;}
+  const topic=singleTopicSelection();
+  try{cut=prepareClipboardCut(editor,vault,singleTopicSelection);}catch(error){event.preventDefault();clipboardFailure("无法剪切所选对象",error);return;}
   event.preventDefault();
   if(!cut){clipboardStatus(topic&&topic.topicId===getMap(editor,topic.mapId)?.rootId?"根节点可以复制":"当前选区无法剪切");return;}
   let clipboard:Clipboard|undefined;
@@ -3118,20 +3112,20 @@ function pasteAsChild(fragment:ClipboardFragment,target:TopicRef){
   enterMind(ref);clipboardStatus("已粘贴为子节点");
 }
 async function topicClipboardAction(action:"cut"|"copy"|"paste",ref:TopicRef){
-  const current=clipboardTopicSelection();
+  const current=singleTopicSelection();
   if(!canvasClipboardReady()||current?.mapId!==ref.mapId||current.topicId!==ref.topicId)return;
   const generation=editor.generation;
   try{
     const clipboard=navigator.clipboard;
     if(!clipboard){clipboardStatus("请用键盘快捷键操作剪贴板");return;}
     if(action==="cut"){
-      const cut=prepareClipboardCut(editor,vault,clipboardTopicSelection);
+      const cut=prepareClipboardCut(editor,vault,singleTopicSelection);
       if(cut)await writeClipboardCut(clipboard,cut,ref);
     }else if(action==="copy"){
       const fragment=canvasClipboard();
       if(fragment){await clipboard.writeText(encodeClipboard(fragment));clipboardStatus("已复制脑图节点");}
     }else{
-      const fragment=decodeClipboard(await clipboard.readText()),target=clipboardTopicSelection();
+      const fragment=decodeClipboard(await clipboard.readText()),target=singleTopicSelection();
       if(generation!==editor.generation||!canvasClipboardReady()||target?.mapId!==ref.mapId||target.topicId!==ref.topicId)return;
       if(fragment?.topic)pasteAsChild(fragment,ref);else clipboardStatus("剪贴板中没有可粘贴的单个脑图节点");
     }
@@ -3182,7 +3176,7 @@ listen(canvas,"paste",event=>{
   let fragment;
   try{if(!picture)fragment=decodeClipboard(value);}
   catch(error){clipboardFailure("剪贴板中的画布对象无法读取",error);return;}
-  const target=fragment?.topic?clipboardTopicSelection():undefined;
+  const target=fragment?.topic?singleTopicSelection():undefined;
   if(fragment&&target){pasteAsChild(fragment,target);return;}
   const normalized=value.replace(/\r\n?/g,"\n"),markdown=!picture&&!fragment&&Boolean(markdownSource||hasMarkdown(normalized));
   if(!picture&&!fragment&&normalized.length>(markdown?MAX_CARD_TEXT:MAX_TEXT_LENGTH)){

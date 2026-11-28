@@ -1,6 +1,7 @@
 """Drive the selected topic's toolbar through the offline preview in Chromium."""
 import argparse
 import json
+from copy import deepcopy
 from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
@@ -110,6 +111,48 @@ def check(page, preview, shots):
         x, y = page.evaluate("text=>topicPoints[text]", text)
         box = bar.bounding_box()
         assert abs(box["x"] + box["width"]/2 - x) < 3 and box["y"] + box["height"] < y, (text, box, x, y)
+
+    keyboard_project = deepcopy(data)
+    keyboard_map = keyboard_project["document"]["objects"][map_id]
+    keyboard_map["layout"] = "balanced"
+    topics = keyboard_map["topics"]
+    topics["root"]["childIds"] = ["booking", "upper-left", "closed-other", "archive"]
+    topics["upper-left"] = {"id": "upper-left", "text": "顶部主题", "childIds": [], "collapsed": False}
+    load(keyboard_project)
+
+    def selection():
+        return page.evaluate("async () => (await mgCanvasTools.callTool('canvas_read', {scope:'selection'})).structuredContent")
+
+    def focused(topic_id):
+        assert selection()["selection"]["focusedTopic"] == {"mapId": map_id, "topicId": topic_id}
+
+    revision = selection()["revision"]
+    page.keyboard.down("Shift")
+    topic("预约管理")
+    page.keyboard.up("Shift")
+    assert selection()["selection"]["topics"] == [{"mapId": map_id, "topicId": "booking"}]
+    page.keyboard.down("ArrowLeft")
+    focused("root")
+    page.keyboard.down("ArrowLeft")
+    focused("upper-left")
+    page.keyboard.up("ArrowLeft")
+    page.keyboard.press("ArrowDown")
+    focused("archive")
+    page.keyboard.press("ArrowUp")
+    focused("upper-left")
+    page.keyboard.press("ArrowRight")
+    focused("root")
+    page.keyboard.press("ArrowRight")
+    focused("booking")
+    page.keyboard.press("F2")
+    editing = page.locator(".node-editor textarea")
+    expect(editing).to_be_focused()
+    editing.evaluate("field => field.setSelectionRange(2, 2)")
+    editing.press("ArrowLeft")
+    assert editing.evaluate("field => field.selectionStart") == 1
+    focused("booking")
+    editing.press("Escape")
+    assert selection()["revision"] == revision
 
     load(data)
     expect(page.locator("aside#inspector-panel")).to_have_count(0)
@@ -350,7 +393,7 @@ def check(page, preview, shots):
         assert box["x"]>=0 and box["x"]+box["width"]<=391 and box["y"]>=0 and box["y"]+box["height"]<=781,box
     screenshot("narrow-dark-theme")
     assert not errors, errors
-    print("Verified mind-map toolbar actions, styling, ordering, folding, Markdown copy and conversion, undo/redo, and project reopen.")
+    print("Verified mind-map keyboard navigation, toolbar actions, styling, ordering, folding, Markdown copy and conversion, undo/redo, and project reopen.")
 
 
 if __name__ == "__main__":
