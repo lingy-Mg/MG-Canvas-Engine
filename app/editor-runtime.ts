@@ -2284,7 +2284,7 @@ function startFlowLabel(item:ShapeObject,screen?:Point){
   if(reopening||editor.busy||textOverlay.active||editor.isLocked(item.id)||editor.isHidden(item.id))return;
   inspectorDraft?.reset();dismissCanvasPanel();editor.select(item.id);revealFlowNode(item);
   const generation=editor.generation;
-  const darkFill=darkFlowPaint(item)?.fill,fill=activeTheme==="dark"?darkFill??item.fill:item.fill;
+  const darkFill=darkFlowPaint(item).fill,fill=activeTheme==="dark"?darkFill:item.fill;
   const label:TextObject={...flowLabelBox(item),kind:"text",id:item.id,text:item.label,
     fontSize:item.labelFontSize??13,color:diagramInk(labelSurface(fill,activeTheme),activeTheme),align:"center"};
   textOverlay.show(label,(text,_follow,outside)=>{

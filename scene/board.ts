@@ -9,7 +9,7 @@ import type {CardLayout} from "../features/card-content.ts";
 import {tablePrimitives} from "./table-layout.ts";
 import type {CellAddress} from "../features/table.ts";
 import type {ConnectorArrows} from "./connector-arrows.ts";
-import { canvasThemes,diagramInk } from "../platform/theme.ts";
+import { canvasThemes,diagramInk,paintWithContrast } from "../platform/theme.ts";
 import type {WorkspaceTheme} from "../platform/theme.ts";
 import { DEFAULT_CONNECTOR_STROKE,DEFAULT_SHAPE_STROKE } from "../core/document.ts";
 import {closestSegment,insideVector,pathSegments,segmentDistance,vectorBounds} from "../core/path-geometry.ts";
@@ -25,7 +25,7 @@ import { layoutIndex,layoutMap,topicTier } from "../features/mindmap-layout.ts";
 import type {LocalTopic} from "../features/mindmap-layout.ts";
 import type {PaintedTopic} from "./mindmap-motion.ts";
 import {darkFlowPaint} from "./flow-palette.ts";
-import {fillForTopicInk,mindPalette} from "./mindmap-palette.ts";
+import {mindPalette} from "./mindmap-palette.ts";
 export { layoutMap } from "../features/mindmap-layout.ts";
 import type { Box, Camera, Point, Rect, ShapeKind } from "../core/geometry.ts";
 import type { BoardDocument, BoardObject, Endpoint, Id, MindMap, ShapeObject, Topic, TopicAppearance } from "../core/document.ts";
@@ -36,7 +36,7 @@ type UnderlineJunction=Readonly<{start?:number;end:number}>;
 export type Primitive = Readonly<{topicAlpha?:number}>&(
   | Readonly<{kind:"cardText";box:CardObject;layout:CardLayout}>
   | Readonly<{kind:"tableGrid";box:Box;rowEdges:readonly number[];columnEdges:readonly number[];backgrounds:readonly {box:Box;color:string}[]}>
-  | Readonly<{ kind:"box"; box:Box; shape:ShapeKind; radius:number; fill:string; darkFill?:string; stroke:string; darkStroke?:string; strokeWidth?:number; underline?:Underline }>
+  | Readonly<{ kind:"box"; box:Box; shape:ShapeKind; radius:number; fill:string; darkFill?:string; stroke:string; darkStroke?:string; strokeWidth?:number; darkStrokeWidth?:number; underline?:Underline }>
   | Readonly<{ kind:"text"; at:Point; text:string; color:string; darkColor?:string; size:number; align:"left"|"center"|"right"; weight:number; maxWidth?:number }>
   | Readonly<{ kind:"path"; points:readonly Point[]; color:string; darkColor?:string; width:number; segments?:readonly PathSegment[]; curved?:boolean; closed?:boolean; fill?:string; arrow?:"none"|"start"|"end"|"both"; arrows?:ConnectorArrows; junction?:UnderlineJunction }>
   | Readonly<{ kind:"image"; box:Box; assetId:Id;shadow?:false }>
@@ -76,7 +76,7 @@ function topicColors(theme:string|undefined,workspace:WorkspaceTheme,slot:number
   const {bg,ink}=canvasThemes[workspace];
   let fill=style?.fill??frame?.fill??"transparent";
   if(style?.textColor&&!style.fill){
-    const surface=fill==="transparent"?bg:fill,readable=fillForTopicInk(surface,style.textColor);
+    const surface=fill==="transparent"?bg:fill,readable=paintWithContrast(surface,style.textColor);
     if(readable!==surface)fill=readable;
   }
   const textColor=style?.textColor??(style?.fill?diagramInk(fill,workspace):ink);
@@ -131,9 +131,11 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
     if(!object)continue;
     const items: Primitive[] = [], picks: Pick[] = [];
     let bounds: Bounds|undefined;
-    const box = (range:Box, shape:ShapeKind, radius:number, fill:string, stroke:string, strokeWidth?:number,underline?:Underline,dark?:{fill:string;stroke:string}) => {
+    const box = (range:Box, shape:ShapeKind, radius:number, fill:string, stroke:string, strokeWidth?:number,underline?:Underline,
+      dark?:{fill:string;stroke:string;strokeWidth?:number}) => {
       items.push({ kind:"box",box:range,shape,radius,fill,stroke,...(strokeWidth===undefined?{}:{strokeWidth}),...(underline?{underline}:{}),
-        ...(dark&&dark.fill!==fill?{darkFill:dark.fill}:{}),...(dark&&dark.stroke!==stroke?{darkStroke:dark.stroke}:{}) });
+        ...(dark&&dark.fill!==fill?{darkFill:dark.fill}:{}),...(dark&&dark.stroke!==stroke?{darkStroke:dark.stroke}:{}),
+        ...(dark?.strokeWidth!==undefined?{darkStrokeWidth:dark.strokeWidth}:{}) });
       picks.push({ box:range,shape });outlineRadii.set(range,radius);
       const b=boxBounds(range), pad=strokeWidth!==undefined&&strokeWidth>DEFAULT_SHAPE_STROKE?strokeWidth/2:0;
       bounds = mergeBounds(bounds,pad?{min:point(b.min.x-pad,b.min.y-pad),max:point(b.max.x+pad,b.max.y+pad)}:b);
@@ -158,7 +160,7 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
       }else if(object.label){
         items.push({kind:"nodeLabel",box:flowLabelBox(object),text:object.label,
           fontSize:object.labelFontSize??13,weight:700,color:diagramInk(object.fill,"light"),
-          labelFill:object.fill,...(dark?{darkColor:canvasThemes.dark.ink}:{}),maxLines:object.shape==="diamond"?1:3});
+          labelFill:object.fill,...(dark&&dark.fill!=="transparent"?{darkColor:canvasThemes.dark.ink}:{}),maxLines:object.shape==="diamond"?1:3});
       }
     } else if (object.kind === "connector") {
       const from = endpoint(object.from),to = endpoint(object.to);

@@ -337,8 +337,9 @@ def shape_palette(page,project,output):
         painted=page.evaluate("window.shapeBox")
         x,y,w,h=[painted[k] for k in ("x","y","w","h")]
         sample=page.locator("#canvas").evaluate("(c,p)=>[...c.getContext('2d').getImageData(p[0],p[1],1,1).data].slice(0,3)",[int(x+w*.22),int(y+h*.25)])
-        assert sample==[255,241,203],(theme,sample)
-        assert contrast(page.evaluate("window.paints['流程步骤'].ink"),"#fff1cb")>=4.5
+        surface="#171c26" if theme=="dark" else "#fff1cb"
+        assert sample==list(bytes.fromhex(surface[1:])),(theme,sample)
+        assert contrast(page.evaluate("window.paints['流程步骤'].ink"),surface)>=4.5
         canvas=page.locator("#canvas").bounding_box()
         b=bar.bounding_box();bx=b["x"]-canvas["x"];by=b["y"]-canvas["y"]
         for px,py in ((x+w/2,y-42),(x,y+h/2),(x+w,y+h/2),(x+w/2,y),(x+w/2,y+h),(x,y),(x+w,y+h)):
@@ -386,11 +387,18 @@ def shape_palette(page,project,output):
         expect(clear).to_have_attribute("aria-pressed","true")
         group(page,"边框颜色");expect(red).to_have_attribute("aria-pressed","true");page.keyboard.press("Escape")
     blue.click()
-    deselect()
-    rect=page.evaluate("shapeBox")
-    assert sample(rect["x"]+rect["w"]*.4,rect["y"])==[189,64,84]
-    assert sample(rect["x"]+rect["w"]*.3,rect["y"]+rect["h"]*.25)==[219,234,254]
     filled_board=export_board(page)
+    for theme in ("dark","light"):
+        set_workspace_theme(page,theme);deselect()
+        rect=page.evaluate("shapeBox")
+        edge_color=sample(rect["x"]+rect["w"]*.4,rect["y"])
+        inside=sample(rect["x"]+rect["w"]*.3,rect["y"]+rect["h"]*.25)
+        if theme=="dark":
+            assert inside==[23,28,38] and contrast("#"+bytes(edge_color).hex(),"#171c26")>=4.5
+            assert page.evaluate("window.paints['流程步骤'].ink")=="#eef3fc"
+        else:
+            assert edge_color==[189,64,84] and inside==[219,234,254]
+        assert export_board(page)["document"]["objects"]==filled_board["document"]["objects"]
     load(page,filled_board,"front");select(page,"front")
     expect(blue).to_have_attribute("aria-pressed","true")
     group(page,"边框颜色");expect(red).to_have_attribute("aria-pressed","true");page.keyboard.press("Escape")
@@ -531,7 +539,7 @@ def main():
           proto.measureText=function(text){if(this.canvas.id!=='canvas'&&this.font.includes('Source Han Serif'))window.measured.push(this.font);return measure.call(this,text)};
           const round=proto.roundRect;
           proto.roundRect=function(x,y,w,h,...rest){
-            if(this.canvas.id==='canvas'&&['#5677bb','#bd4054','#fff1cc'].includes(this.strokeStyle)){
+            if(this.canvas.id==='canvas'&&this.lineWidth===4){
               const m=this.getTransform();window.shapeBox={x:m.e+x*m.a,y:m.f+y*m.d,w:w*m.a,h:h*m.d};
             }
             return round.call(this,x,y,w,h,...rest);

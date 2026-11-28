@@ -2,7 +2,7 @@ import {test} from "node:test";
 import assert from "node:assert/strict";
 import {demo} from "../app/demo.ts";
 import type {Connector,BoardDocument,ShapeObject} from "../core/document.ts";
-import {resolveEndpoint} from "../core/document.ts";
+import {DEFAULT_SHAPE_STROKE,resolveEndpoint} from "../core/document.ts";
 import {PORT_IDS} from "../core/geometry.ts";
 import type {Point} from "../core/geometry.ts";
 import {buildScene,fitScene,hitTest,marqueeHit} from "../scene/board.ts";
@@ -17,11 +17,11 @@ import {topicBox,topicTier} from "../features/mindmap-layout.ts";
 
 function recorded(scene:Scene,editing?:{objectId:string;topicId?:string},theme:"light"|"dark"="light",cardPlaceholders=false,overviewZoom?:number){
   const texts=new Set<string>(),textColors=new Map<string,string>(),fills=new Set<string>(),triangles:Point[][]=[];
-  const strokes:{color:string;cap:string;points:Point[]}[]=[];
+  const strokes:{color:string;cap:string;points:Point[];width:number}[]=[];
   let path:Point[]=[];
   const arcs=new Map<string,number>();
   const methods={beginPath:()=>{path=[];},moveTo:(x:number,y:number)=>path.push({x,y}),lineTo:(x:number,y:number)=>path.push({x,y}),
-    strokeStyle:"",lineCap:"",stroke(){strokes.push({color:this.strokeStyle,cap:this.lineCap,points:path});},
+    strokeStyle:"",lineCap:"",lineWidth:0,stroke(){strokes.push({color:this.strokeStyle,cap:this.lineCap,points:path,width:this.lineWidth});},
     fillStyle:"",fill(){fills.add(this.fillStyle);if(path.length===3)triangles.push(path);},
     arc(){arcs.set(this.fillStyle,(arcs.get(this.fillStyle)??0)+1);},
     fillText(text:string){texts.add(text);textColors.set(text,this.fillStyle);},measureText:(text:string)=>({width:Array.from(text).length*8})};
@@ -40,7 +40,7 @@ test("overview rendering drops unreadable labels while keeping their shape, sele
   assert.equal(hitTest(scene,{x:shape.width/2,y:shape.height/2},0),shape.id);
   assert(recorded(scene,undefined,"light",false,1).texts.has(shape.label));
 });
-test("dark flow presets use colored outlines and readable labels while custom paint stays visible",()=>{
+test("dark flow outlines honor preset and custom paints without rewriting the light appearance",()=>{
   const center={x:100,y:100},process=shapePreset("process",center),decision=shapePreset("decision",center);
   const triangle={...shapePreset("triangle",center),label:"节点"};
   const legacyProcess=demo.objects["flow-source"],legacyDecision=demo.objects["flow-decision"];
@@ -57,13 +57,29 @@ test("dark flow presets use colored outlines and readable labels while custom pa
     assert(contrastRatio(stroke,canvasThemes.dark.bg)!>=3);
     assert.equal(hitTest(scene,{x:shape.at.x+shape.width/2,y:shape.at.y+shape.height/2},0),shape.id);
   }
-  const card={...newCard("sticky",center,"便签"),fill:process.fill,stroke:process.stroke};
-  const customRect={...process,fill:decision.fill,stroke:decision.stroke};
-  for(const shape of [{...process,fill:"#ffe0ba"},{...process,stroke:"#be384c"},{...process,strokeWidth:0},customRect,card]){
-    const dark=recorded(sceneFor(shape),undefined,"dark");
-    assert(dark.fills.has(shape.fill));
-    assert.equal(dark.strokes.some(path=>path.color===shape.stroke),shape.strokeWidth!==0);
+  const custom=[{...process,fill:"#ffe0ba",stroke:"#bf86cb",strokeWidth:3},
+    {...decision,fill:"#dbeafe",stroke:"#2e282f"},
+    {...triangle,fill:"#bfb5ef",stroke:"transparent",strokeWidth:5},
+    {...process,fill:"#eebf69",strokeWidth:0},
+    {...process,fill:decision.fill,stroke:decision.stroke}];
+  for(const shape of custom){
+    const saved=structuredClone(shape);
+    const scene=sceneFor(shape),dark=recorded(scene,undefined,"dark"),light=recorded(scene);
+    assert(dark.fills.has(canvasThemes.dark.bg)&&!dark.fills.has(shape.fill));
+    assert.equal(dark.textColors.get(shape.label),canvasThemes.dark.ink);
+    const outline=dark.strokes[0],needsOutline=shape.strokeWidth===0||shape.stroke==="transparent";
+    assert.equal(outline.width,needsOutline?DEFAULT_SHAPE_STROKE:shape.strokeWidth??DEFAULT_SHAPE_STROKE);
+    assert(contrastRatio(outline.color,canvasThemes.dark.bg)!>=4.5);
+    if((contrastRatio(shape.stroke,canvasThemes.dark.bg)??0)>=4.5&&!needsOutline)assert.equal(outline.color,shape.stroke);
+    assert(light.fills.has(shape.fill));
+    assert.equal(light.strokes[0]?.color,shape.strokeWidth===0?undefined:shape.stroke);
+    assert.deepEqual(shape,saved);
   }
+  const card={...newCard("sticky",center,"便签"),fill:process.fill,stroke:process.stroke};
+  const paper=recorded(sceneFor(card),undefined,"dark");
+  assert(paper.fills.has(card.fill)&&paper.strokes.some(path=>path.color===card.stroke));
+  const clear=recorded(sceneFor({...process,fill:"transparent"}),undefined,"dark");
+  assert(!clear.fills.has(canvasThemes.dark.bg)&&clear.strokes.some(path=>path.color===process.stroke));
 });
 test("overview ink reuses a reduced centerline and leaves full-resolution paths and hits intact",()=>{
   const ink={kind:"ink",id:"overview-ink",at:{x:0,y:0},baseWidth:4,color:"#263655",brushVersion:1,

@@ -39,6 +39,29 @@ export function contrastInk(background:string):"#000"|"#fff"{
   const black=(lightness+.05)/.05,white=1.05/(lightness+.05);
   return white>=black?"#fff":"#000";
 }
+
+export function mixHexColor(base:string,color:string,weight:number):string{
+  const from=rgb(base),to=rgb(color);
+  if(from===undefined||to===undefined)return base;
+  return "#"+[16,8,0].map(shift=>{
+    const a=(from>>shift)&255,b=(to>>shift)&255;
+    return Math.round(a+(b-a)*weight).toString(16).padStart(2,"0");
+  }).join("");
+}
+
+/** Move an opaque color just far enough toward black or white to reach 4.5:1. */
+export function paintWithContrast(color:string,against:string):string{
+  if((contrastRatio(color,against)??Infinity)>=4.5)return color;
+  const endpoint=contrastInk(against);
+  let low=0,high=100;
+  while(low+1<high){
+    const mid=Math.floor((low+high)/2);
+    if(contrastRatio(mixHexColor(color,endpoint,mid/100),against)!>=4.5)high=mid;
+    else low=mid;
+  }
+  return mixHexColor(color,endpoint,high/100);
+}
+
 /** A dark, opaque connector gets one lighter tint for both the shaft and its heads. */
 export function canvasStroke(ink:string,theme:WorkspaceTheme){
   const contrast=contrastRatio(ink,canvasThemes[theme].bg)??Infinity;

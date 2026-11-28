@@ -203,7 +203,8 @@ export class CanvasView {
       const effect=motion?.get(group.id);
       if(effect){c.save();c.globalAlpha=effect.alpha;}
       for(const item of items){
-        if(item.kind==="box"&&!item.underline&&(item.fill==="transparent"||editingCard)&&!group.topicCount){
+        if(item.kind==="box"&&!item.underline&&!group.topicCount&&
+          (editingCard||(this.theme==="dark"?item.darkFill??item.fill:item.fill)==="transparent")){
           const center=worldToScreen({x:item.box.at.x+item.box.width/2,y:item.box.at.y+item.box.height/2},camera);
           backdrop=palette.bg;
           // Only read the already-painted layer when geometry could be underneath this transparent frame.
@@ -468,7 +469,8 @@ export class CanvasView {
       c.restore();
     } else if (item.kind==="box") {
       const { box:b, shape:s }=item,w=b.width,h=b.height;
-      const outline=item.strokeWidth??DEFAULT_SHAPE_STROKE;
+      const strokeWidth=this.theme==="dark"?item.darkStrokeWidth??item.strokeWidth:item.strokeWidth;
+      const outline=strokeWidth??DEFAULT_SHAPE_STROKE;
       const fill=this.theme==="dark"?item.darkFill??item.fill:item.fill;
       const stroke=this.theme==="dark"?item.darkStroke??item.stroke:item.stroke;
       if(item.underline){
@@ -489,7 +491,7 @@ export class CanvasView {
       c.save(); c.translate(b.at.x+w/2,b.at.y+h/2); c.rotate(b.rotation);c.translate(-w/2,-h/2);
       c.fillStyle=fill;c.strokeStyle=stroke;
       // Rounded stroke joins keep the visual bounds within a half-stroke of the shape path.
-      if(item.strokeWidth!==undefined&&outline>0){c.lineWidth=outline;c.lineJoin="round";}
+      if(strokeWidth!==undefined&&outline>0){c.lineWidth=outline;c.lineJoin="round";}
       else if(outline>0)c.lineWidth=outline;
       c.beginPath();
       traceShape(c,s,w,h,item.radius);

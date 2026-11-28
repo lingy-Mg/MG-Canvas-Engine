@@ -49,7 +49,7 @@ export class TextPlacement{
   }
   private paintShape(tool:Preset){
     const preset=flowPresets[tool];
-    const {fill,stroke}=this.theme==="dark"?darkFlowPaint(preset)??preset:preset;
+    const {fill,stroke}=this.theme==="dark"?darkFlowPaint(preset):preset;
     this.frame.style.fill=fill;this.frame.style.stroke=stroke;
   }
   setTheme(theme:WorkspaceTheme){
