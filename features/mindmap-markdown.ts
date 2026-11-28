@@ -11,12 +11,15 @@ function decodeEntities(text:string){
   });
 }
 
+const inlineLabel=(text:string)=>decodeEntities(text.replaceAll("\\n","\n"));
+
 function inlineText(tokens:readonly Token[]):string{
   return tokens.map(token=>{
     switch(token.type){
       case "br":return "\n";
+      case "html":return /^<br\s*\/?>$/i.test(token.raw)?"\n":"";
       case "escape":case "codespan":return token.text;
-      case "text":return token.tokens?inlineText(token.tokens):decodeEntities(token.text);
+      case "text":return token.tokens?inlineText(token.tokens):inlineLabel(token.text);
       case "link":case "image":case "strong":case "em":case "del":return inlineText(token.tokens);
       default:return "";
     }
@@ -25,7 +28,7 @@ function inlineText(tokens:readonly Token[]):string{
 
 function blockText(token:Token):string{
   if(token.type==="heading"||token.type==="paragraph"||token.type==="text"){
-    return (token.tokens?inlineText(token.tokens):decodeEntities(token.text)).trim();
+    return (token.tokens?inlineText(token.tokens):inlineLabel(token.text)).trim();
   }
   return "";
 }

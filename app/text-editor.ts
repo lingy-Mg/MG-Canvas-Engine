@@ -105,7 +105,7 @@ export class TextOverlay {
     if(node){frame.dataset.value=input.value;frame.style.color=item.color;}
     this.composing=false;this.endedAt=-Infinity;
     this.session={item,box:item,layoutValue:input.value,node,frame,actions,input,unmount:view.close,finish,target};
-    if(mode==="cell")input.addEventListener("beforeinput",event=>{
+    if(mode==="cell"||mode==="topic")input.addEventListener("beforeinput",event=>{
       // Some IMEs also send a textarea line break with the candidate-confirmation Enter.
       if((event.inputType==="insertLineBreak"||event.inputType==="insertParagraph")&&
         (this.composing||event.isComposing||performance.now()-this.endedAt<45))event.preventDefault();

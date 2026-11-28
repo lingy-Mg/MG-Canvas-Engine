@@ -184,8 +184,9 @@ export function importTopicOutline(editor:EditorSession,text:string,origin:Point
   for(const [index,line] of normalizeBreaks(text).split("\n").entries()){
     const indent=/^(?:[ \t\u00a0\u3000]|&#x20;)+/i.exec(line)?.[0]??"";
     const body=line.slice(indent.length).trimEnd();
-    const label=body.replace(/^\\?-(?:[ \t\u00a0\u3000]+|$)/,"").replace(/\\$/,match=>body.startsWith("\\-")?"":match).trim();
-    if(!label)continue;
+    const label=body.replace(/^\\?-(?:[ \t\u00a0\u3000]+|$)/,"").replace(/\\$/,match=>body.startsWith("\\-")?"":match).trim()
+      .replace(/\\\\n|\\n/g,match=>match==="\\n"?"\n":"\\n");
+    if(!label.trim())continue;
     if(label.length>MAX_TOPIC_LENGTH)throw new Error(`第 ${index+1} 行过长，每个主题最多 ${MAX_TOPIC_LENGTH} 个字符。`);
     let depth=0;
     for(const char of indent.replaceAll(/&#x20;/gi," "))depth+=char==="\t"?4-depth%4:char==="\u3000"?2:1;

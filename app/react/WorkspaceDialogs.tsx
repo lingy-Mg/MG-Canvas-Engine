@@ -64,7 +64,7 @@ export function WorkspaceDialogs({native}:{native:boolean}){
           <h2 id="mind-outline-title">粘贴导入脑图</h2>
           <button className="icon-button overlay-close" formMethod="dialog" value="cancel" aria-label="关闭脑图导入"><HeaderGlyph name="close"/></button>
         </div>
-        <p id="mind-outline-hint">每行一个主题，缩进分层，行首可加「-」。</p>
+        <p id="mind-outline-hint">每行一个主题，缩进分层，行首可加「-」。主题内用 <code>\n</code> 换行。</p>
         <textarea id="mind-outline-text" aria-label="脑图大纲" spellCheck={false} placeholder={"产品发布\n  - 准备\n    - 检查清单\n  - 宣传"} aria-describedby="mind-outline-hint mind-outline-status"/>
         <Control id="mind-outline-status" className="dialog-error" role="status"/>
         <div className="workspace-dialog-actions">

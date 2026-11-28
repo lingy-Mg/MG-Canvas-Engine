@@ -42,6 +42,15 @@ test("Markdown headings and nested lists become one editable native map",async()
   assert.equal(getMap(another,map.id)?.topics[ref.topicId].text,"发布计划（已编辑）");
 });
 
+test("Markdown import keeps hard breaks and literal code inside a single topic",async()=>{
+  const source=[String.raw`# 预约计划\n时间规则<br />审核方式`,"- 第一行  ","  第二行\\","  第三行",
+    "- `C:\\notes`<BR/>归档","- "+String.raw`记录 \\n`].join("\n");
+  const {rows}=await readMindMapOutline(markdown(source));
+  assert.deepEqual(rows.map(row=>[row.text,row.parent]),[
+    ["预约计划\n时间规则\n审核方式",undefined],["第一行\n第二行\n第三行",0],["C:\\notes\n归档",0],[String.raw`记录 \n`,0],
+  ]);
+});
+
 test("multiple top-level topics use the file title and invalid input leaves the board untouched",async()=>{
   const {rows,rootTitle}=await readMindMapOutline(markdown("# 报告\n\n- 预算\n\n# 公告", "周会.MD"));
   const editor=new EditorSession(board,{offset:point,zoom:1});

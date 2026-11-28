@@ -191,7 +191,9 @@ test("create gesture issues a draft; keyboard actions protect composition and su
   assert.equal(topicEditKey(key,false,true),undefined);
   assert.equal(topicEditKey({...key,isComposing:true},false,false),undefined);
   assert.equal(topicEditKey({...key,keyCode:229},false,false),undefined);
+  assert.equal(topicEditKey({...key,shiftKey:true},false,false),undefined,"allow the native textarea line break");
   assert.equal(topicEditKey({...key,ctrlKey:true},false,false),"newline");
+  assert.equal(topicEditKey({...key,metaKey:true},false,false),"newline");
   assert.equal(topicEditKey({...key,key:"Tab"},false,false),"child");
   assert.equal(topicEditKey({...key,key:"Tab",shiftKey:true},false,false),undefined);
   assert.equal(topicEditKey(key,false,false),"commit");
@@ -222,4 +224,14 @@ test("pasted outlines accept mixed list markers and indentation and commit the f
   assert.strictEqual(getMap(e,map.id),inserted);
   e.undo();assert.deepEqual(labels(getMap(e,map.id)!,backend),[".NET 10"]);
   e.undo();e.undo();assert.strictEqual(e.doc,before);
+});
+
+test("pasted outlines keep explicit line breaks inside their topics",()=>{
+  const {e}=env();
+  const outline=[String.raw`- 预约计划\n审核规则`,String.raw`  - 提交\n\n确认`,String.raw`  - C:\\notes`].join("\r\n");
+  const root=importTopicOutline(e,outline,p(240,340))!,map=getMap(e,root.mapId)!;
+  const topic=map.topics[root.topicId];
+  assert.equal(topic.text,"预约计划\n审核规则");
+  assert.deepEqual(topic.childIds.map(id=>map.topics[id].text),["提交\n\n确认",String.raw`C:\notes`]);
+  assert.deepEqual(layoutMap(map).find(row=>row.topic.id===topic.childIds[0])?.lines,["提交","","确认"]);
 });
