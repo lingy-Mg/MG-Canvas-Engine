@@ -1,4 +1,4 @@
-# Windows 与手机验收
+# Windows 验收与手机调试
 
 ## 桌面前端与安装包
 
@@ -36,8 +36,8 @@ pwsh -File scripts/check-installed-desktop.ps1 -Installer "安装包路径.exe" 
 - 用压感笔试写轻重笔画，让手掌和笔尖同时接触，再测试橡皮和撤销。用鼠标复查等宽笔迹。
 - 手动保存、重启并恢复画板。在系统文件应用中找到导出的 `.mgcanvas`，重新导入，核对中文、图片字节、流程连线和脑图结构。
 
-## 手机网页
+## 手机浏览器调试
 
-在测试机运行 `npm run desktop:assets`，再运行 `npm run preview -- --lan 192.168.1.20`。将示例地址换成测试机当前的局域网 IPv4，在同一局域网的手机上打开终端给出的网址，结束后用 Ctrl+C 关闭服务。
+调试触控和窄屏适配时，在测试机运行 `npm run desktop:assets`，再运行 `npm run preview -- --lan 192.168.1.20`。将示例地址换成测试机当前的局域网 IPv4，在同一局域网的手机上打开终端给出的网址，结束后用 Ctrl+C 关闭服务。
 
 用 Android Chrome 或 iPhone Safari 核对单指拖动、双指缩放和松开一指后的行为。切换横竖屏并唤起中文键盘，检查节点编辑、工具栏焦点和项目文件导出重开。可使用同一份会议室工程比较不同设备的结果。[会议室样例](fixtures/Meeting-Room-Mobile-QA.mgcanvas)

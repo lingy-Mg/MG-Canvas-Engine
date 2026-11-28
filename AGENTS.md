@@ -13,9 +13,10 @@
 
 ## 本地验证
 
-- 需要 Node.js 24.3 或更新版本。首次运行 `npm ci` 安装锁定依赖。开发预览先运行 `npm run build`，再运行 `npm run preview`，打开终端显示的本地地址。React 入口为 `app/main.tsx`，构建导出本地 bundle，浏览器加载不依赖 CDN。
+- 日常启动、试用、演示和人工验收直接运行 Windows 桌面程序 `mg-canvas-desktop.exe`。网页版本仅用于开发调试，包括本机预览、局域网预览、静态 HTML 和冻结预览。
+- 需要 Node.js 24.3 或更新版本。首次运行 `npm ci` 安装锁定依赖。调试网页入口时先运行 `npm run build`，再运行 `npm run preview`，打开终端显示的本地地址。React 入口为 `app/main.tsx`，构建导出本地 bundle，浏览器加载不依赖 CDN。
 - `npm run verify` 依次执行语法检查、Node 回归、构建、打包一致性检查和界面冒烟。界面冒烟使用 Python Playwright 和 Chrome。按改动补充保存恢复、剪贴板或真实设备回归。
-- 离线试用可以直接打开 `preview/Canvas-M5AS-Preview.html`；它是冻结预览，不随源码编辑自动更新。
+- 离线对照 M5AS 基线时，可打开冻结预览 `preview/Canvas-M5AS-Preview.html`。
 
 ## 测试与产物
 

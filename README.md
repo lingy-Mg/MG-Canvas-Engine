@@ -10,7 +10,9 @@
 
 ## 本地开发
 
-使用 Node.js 24.3 或更新版本。在项目根目录运行以下命令，然后打开终端显示的本机地址。
+试用、演示和人工验收直接启动 MG Canvas Windows 桌面程序。网页入口仅用于开发调试。
+
+网页调试需要 Node.js 24.3 或更新版本。在项目根目录运行以下命令，然后打开终端显示的本机地址。
 
 ```sh
 npm ci
@@ -18,7 +20,7 @@ npm run build
 npm run preview
 ```
 
-React 入口为 `app/main.tsx`。浏览器、CLI 导出和 Tauri 桌面前端共用本地构建。离线可直接打开构建生成的 `dist/Canvas-M5BE-Preview.html`。已封存的版本也可以直接试用。[M5AS 基线](preview/Canvas-M5AS-Preview.html) · [M5BD 冻结预览](preview/Canvas-M5BD-Preview.html)
+React 入口为 `app/main.tsx`。浏览器、CLI 导出和 Tauri 桌面前端共用本地构建。离线调试可打开构建生成的 `dist/Canvas-M5BE-Preview.html`，也可用冻结预览对照历史行为。[M5AS 基线](preview/Canvas-M5AS-Preview.html) · [M5BD 冻结预览](preview/Canvas-M5BD-Preview.html)
 
 在 Windows x64 构建机执行 `npm ci` 和 `npm run desktop:build` 生成当前用户使用的 NSIS 安装包。安装包内含 WebView2 离线安装器。[Windows 构建条件与验收](docs/Device-Testing.md#桌面前端与安装包)
 
@@ -41,7 +43,7 @@ React 入口为 `app/main.tsx`。浏览器、CLI 导出和 Tauri 桌面前端共
 ## 使用与架构
 
 - [画布操作与快捷键](docs/Editing.md) · [手写与笔压](docs/Ink.md) · [图文精确属性](docs/Precise-text-image-properties.md)
-- [项目与渲染架构](docs/Architecture.md) · [Windows 和手机验收](docs/Device-Testing.md)
+- [项目与渲染架构](docs/Architecture.md) · [Windows 验收与手机调试](docs/Device-Testing.md)
 - [AI CLI、MCP 与页面工具](docs/AI-CLI.md) · [通过 Mermaid 创建流程图](docs/AI-Flow-Drawing.md)
 
 维护者的原始工作副本保留清理前的预览、里程碑记录和旧验收脚本。公共仓库从审阅后的快照开始。
