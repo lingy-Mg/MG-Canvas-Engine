@@ -5,6 +5,7 @@ export type PropertyWidget=
   | {kind:"number";name:string;caption:string;value?:number;min?:number;max?:number}
   | {kind:"radio";name:string;caption:string;values:readonly (readonly [string,string])[];initial:string;change:(el:HTMLInputElement)=>void}
   | {kind:"color";name:string;caption:string;placeholder?:string;allowTransparent?:boolean}
+  | {kind:"stroke-presets";colors:readonly (readonly [string,string])[]}
   | {kind:"font";initial:TextFamily}
   | {kind:"image-options"}
   | {kind:"switch";name:string;caption:string}

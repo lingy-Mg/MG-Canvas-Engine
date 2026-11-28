@@ -46,12 +46,34 @@ def react_control(locator):
     assert locator.evaluate("e=>Object.keys(e).some(k=>k.startsWith('__reactFiber$'))"), locator
 
 
+def check_rail(page, overflow=False):
+    bar = page.locator("#text-format-bar")
+    expect(bar).to_be_visible()
+    metrics = bar.evaluate("""bar => {
+      const surface = el => ['backgroundColor','borderColor','borderRadius','boxShadow'].map(k=>getComputedStyle(el)[k]);
+      const strip = bar.querySelector('.format-strip');
+      const controls = [...strip.querySelectorAll('button,input')].filter(el=>el.getClientRects().length);
+      const boxes = controls.map(el=>el.getBoundingClientRect());
+      return {sameSurface:JSON.stringify(surface(bar))===JSON.stringify(surface(document.querySelector('#main-tools'))),
+        heights:[...new Set(boxes.map(b=>b.height))], centers:boxes.map(b=>b.y+b.height/2),
+        overflow:strip.scrollWidth>strip.clientWidth+1};
+    }""")
+    assert metrics["sameSurface"] and metrics["heights"] == [29], metrics
+    assert max(metrics["centers"]) - min(metrics["centers"]) <= 1, metrics
+    assert metrics["overflow"] == overflow, metrics
+    for arrow in bar.locator(".format-scroll").all():
+        if overflow:
+            expect(arrow).to_be_visible()
+        else:
+            expect(arrow).to_be_hidden()
+
+
 def sample(p):
     initial=export(p)["document"]["objects"]
     text=dict(initial["mind-heading"],id="title",text="发布计划",at={"x":-425,"y":-52},width=190,height=51,fontSize=32,color="#243854")
     shape=dict(initial["flow-source"],shape="rect",rotation=0,cornerRadius=4,strokeWidth=0)
-    sticky=dict(shape,id="memo",at={"x":-173,"y":-58},width=202,height=139,fill="#fff0a6",label="发布前核对\n确认文案与配图\n周五交付",content={"kind":"sticky","fontSize":19})
-    doc=dict(shape,id="guide",at={"x":105,"y":-82},width=314,height=193,fill="#ffffff",label="## 编辑说明\n核对正文中的关键文字。\n- 更新会议纪要\n- 确认最终版本",content={"kind":"markdown","fontSize":16})
+    sticky=dict(shape,id="memo",at={"x":-173,"y":-58},width=202,height=139,fill="#f9e7a6",label="发布前核对\n确认文案与配图\n周五交付",content={"kind":"sticky","fontSize":19})
+    doc=dict(shape,id="guide",at={"x":105,"y":-82},width=314,height=193,fill="#fcfdff",label="## 编辑说明\n核对正文中的关键文字。\n- 更新会议纪要\n- 确认最终版本",content={"kind":"markdown","fontSize":16})
     return {"schemaVersion":1,"id":"toolbar-review","theme":"paper","assets":{},"objects":{o["id"]:o for o in [text,sticky,doc]},"order":["title","memo","guide"]}
 
 
@@ -73,7 +95,7 @@ def run(page,preview,shots):
     for id,kind in (("title","text"),("memo","sticky"),("guide","markdown")):
         load(p,doc)
         choose(p,id);expect(bar).to_have_attribute("data-layout",kind);expect(bar).to_be_visible()
-        assert strip.evaluate("s=>s.scrollWidth<=s.clientWidth+1")
+        check_rail(p)
         widths[kind]=bar.bounding_box()["width"]
         assert widths[kind]<p.viewport_size["width"]*.68 and strip.bounding_box()["height"]<52,(kind,widths,strip.bounding_box())
         size=strip.get_by_role("spinbutton",name="自定义字号");expect(size).to_have_count(1)
@@ -162,11 +184,11 @@ def run(page,preview,shots):
                 bounds=el.bounding_box()
                 assert bounds["x"]>=-1 and bounds["x"]+bounds["width"]<=376 and bounds["y"]>=0 and bounds["y"]+bounds["height"]<=651,(kind,bounds)
             p.keyboard.press("Escape")
-    check_table_switch(p,doc["objects"]["memo"])
+    check_table_switch(p,doc["objects"]["memo"],shots)
     assert not errors,errors
     print("Object toolbar widths (CSS px)",widths,"verified selection, immediate edits, history, reopen, IME and narrow menus.",flush=True)
 
-def check_table_switch(p,memo):
+def check_table_switch(p,memo,shots):
     table={"kind":"table","id":"grid","at":{"x":140,"y":-80},"width":320,"height":120,"rotation":0,
            "style":{"background":"#fcf2d8"},"cells":[[{"text":"甲"},{"text":"乙"}],[{"text":"丙"},{"text":"丁"}]]}
     doc={"schemaVersion":6,"id":"shared-bar","theme":"paper","objects":{"memo":memo,"grid":table},"order":["memo","grid"],"assets":{}}
@@ -174,7 +196,8 @@ def check_table_switch(p,memo):
     bar=p.locator("#text-format-bar");strip=bar.locator(".format-strip")
     expect(bar).to_have_attribute("data-layout","table")
     width=bar.bounding_box()["width"]
-    assert strip.bounding_box()["height"]<52 and strip.evaluate("s=>s.scrollWidth<=s.clientWidth+1")
+    check_rail(p)
+    if shots:p.screenshot(path=shots/"M5BA-Toolbar-table.png")
     expect(strip.locator('[data-quick-paint="background"]')).to_have_count(0)
     def click(name):
         b=strip.get_by_role("button",name=name,exact=True);b.click();expect(b).to_have_attribute("aria-pressed","true")
@@ -192,7 +215,18 @@ def check_table_switch(p,memo):
         p.set_viewport_size({"width":375,"height":650});set_workspace_theme(p, theme);p.locator("#fit").click()
         choose(p,"memo");expect(bar).to_have_attribute("data-layout","sticky");click("便签纸色 · 天蓝")
         choose(p,"grid");expect(bar).to_have_attribute("data-layout","table")
-        assert strip.evaluate("s=>s.scrollWidth<=s.clientWidth+1")
+        check_rail(p,overflow=True)
+        back,forward=bar.locator(".format-scroll").all()
+        expect(back).to_be_disabled();forward.click();expect(back).to_be_enabled()
+        p.locator("#canvas").press("Alt+F10")
+        expect(strip.get_by_role("button",name="选择字体",exact=True)).to_be_focused()
+        p.keyboard.press("End")
+        transform=strip.get_by_role("button",name="变换",exact=True)
+        expect(transform).to_be_focused()
+        p.keyboard.press("Enter");expect(bar.locator('#inspector [name="x"]')).to_be_focused()
+        p.keyboard.press("Escape");expect(transform).to_be_focused()
+        assert transform.evaluate("b=>{const t=b.getBoundingClientRect(),s=b.closest('.format-strip').getBoundingClientRect();return t.left>=s.left-1&&t.right<=s.right+1}")
+        if shots:p.screenshot(path=shots/f"M5BA-Toolbar-table-{theme}-narrow.png")
         expect(strip.locator('[data-quick-paint="background"]')).to_have_count(0)
         strip.get_by_role("button",name="更多字色").click()
         expect(bar.locator("#format-options")).to_be_visible()
@@ -201,11 +235,12 @@ def check_table_switch(p,memo):
     load(p,export(p,disk=True));assert grid()==cell and export(p)["document"]["objects"]["memo"]["fill"]=="#cde5fd"
     print("Table toolbar width (CSS px)",width,"verified direct whole/cell formatting and sticky paper after switching.",flush=True)
 
-def migrated(p):
+def migrated(p,shots):
     errors=[]
     p.on("pageerror",lambda e:errors.append(str(e)))
     fixture=Path(__file__).resolve().parents[1]/"docs/fixtures/M5S-Cubic-Paths.mgcanvas"
     board=json.loads(fixture.read_bytes());p.set_viewport_size({"width":1180,"height":760});load(p,board)
+    set_workspace_theme(p,"dark")
     bar=p.locator("#text-format-bar");options=bar.locator("#inspector")
     def state(id):return export(p)["document"]["objects"][id]
     def open_group(name):
@@ -214,13 +249,15 @@ def migrated(p):
         expect(options).to_be_visible()
     for id,section,field,path,value in [
         ("flow-submit","变换","radius",["cornerRadius"],15),
-        ("flow-review","线宽与颜色","strokeWidth",["strokeWidth"],7),
+        ("flow-review","外观","strokeWidth",["strokeWidth"],7),
         ("flow-first","连线样式","connectorWidth",["strokeWidth"],9),
         ("open-path","路径样式","pathWidth",["strokeWidth"],8),
         ("sample-ink","笔迹样式","selectedInkWidth",["baseWidth"],13),
         ("qa-label","变换","textRotation",["rotation"],45),
         ("qa-picture","变换","x",["at","x"],137)]:
-        choose(p,id);expect(bar).to_be_visible();open_group(section)
+        choose(p,id);check_rail(p)
+        if shots:p.screenshot(path=shots/f"toolbar-{id}-dark.png")
+        open_group(section)
         f=options.locator(f'[name="{field}"]');expect(f).to_be_visible()
         before=state(id);f.fill("");assert state(id)==before
         f.fill(str(value+1));f.fill(str(value));f.press("Tab");after=state(id)
@@ -352,7 +389,8 @@ def remounted(browser):
 if __name__=="__main__":
     args=argparse.ArgumentParser(description=__doc__)
     args.add_argument("preview",type=Path);args.add_argument("--screenshots",type=Path);args=args.parse_args()
+    if args.screenshots:args.screenshots.mkdir(parents=True,exist_ok=True)
     with sync_playwright() as pw:
         b=pw.chromium.launch(channel="chrome",headless=True,chromium_sandbox=True)
         p=b.new_page(viewport={"width":1180,"height":760},device_scale_factor=1)
-        run(p,args.preview.resolve(),args.screenshots);migrated(p);remounted(b);b.close()
+        run(p,args.preview.resolve(),args.screenshots);migrated(p,args.screenshots);remounted(b);b.close()

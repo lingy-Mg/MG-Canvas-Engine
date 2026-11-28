@@ -647,6 +647,7 @@ def check(page, context, preview, shots):
         driver.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": [
             {"x": x, "y": y, "id": i + 1} for i, (x, y) in enumerate(points)]})
 
+    page.locator("#toggle-creation").click()
     page.locator("#tool-table").click()
     bounds = canvas.bounding_box()
     x, y = bounds["x"] + 46, bounds["y"] + 220

@@ -523,7 +523,7 @@ function updateSelectionControls(change?:ChangeSet) {
     if(batchTopics)owner=JSON.stringify(editor.selectedIds.map(id=>[id,[...(editor.selectedTopics.get(id)??[])]]));
     inspectorDraft=selectionProperties(editor,()=>enabled()&&!lockControlsBusy(),batchTopics);inside.append(inspectorDraft.form);
     for(const group of Array.from(inspectorDraft.form.children) as HTMLElement[]){
-      const title=group.children[0]?.textContent??"共同外观";add(title,title,group);
+      const title=group.children[0]?.textContent??"共同外观";add(title==="整体位移"?"geometry":title,title,group);
     }
   }else if(item&&!editor.selectionLocked){
     if(isCard(item)||item.kind==="table"){
@@ -533,7 +533,7 @@ function updateSelectionControls(change?:ChangeSet) {
       inspectorDraft=shapeProperties(editor,item,enabled);
       direct.push(downstream.button);
       const [geometry,style]=Array.from(inspectorDraft.form.children) as HTMLElement[],label=nodeForm(item,inside);
-      add("geometry","变换",geometry);add("outline","线宽与颜色",style);add("label","节点文字",label);inside.append(label);
+      add("geometry","变换",geometry);add("outline","外观",style);add("label","节点文字",label);inside.append(label);
     }else if(item.kind==="image"){
       const image=imageProperties(editor,item,enabled);inspectorDraft=image;
       add("geometry","变换",image.form);direct.push(image.actions);
@@ -1123,11 +1123,11 @@ function placeOverlay(previewingConnection=false){
     const handles=[rotationHandle(selected,camera).knob,...RESIZE_CORNERS.map(c=>worldToScreen(cornerPoint(selected,c),camera)),
       ...PORT_IDS.map(p=>worldToScreen(portWorld(selected,selected.shape,p),camera))];
     const generation=editor.generation;
-    formatBar.showShape({id:selected.id,fill:selected.fill,stroke:selected.stroke,focus:()=>canvas.focus({preventScroll:true}),apply(key,color,gesture){
+    formatBar.showShape({id:selected.id,fill:selected.fill,stroke:selected.stroke,focus:()=>canvas.focus({preventScroll:true}),applyFill(fill){
       const item=editor.doc.objects[selected.id];
       if(item?.kind!=="shape"||editor.selection!==item.id||editor.selectedIds.length!==1||editor.generation!==generation||editor.selectionLocked||editor.busy||textOverlay.active)return;
-      const changes=planShapeTransform(editor.doc,item,{x:item.at.x,y:item.at.y,shapeStyle:{rotation:item.rotation,strokeWidth:item.strokeWidth??DEFAULT_SHAPE_STROKE,[key]:color}});
-      if(changes?.size){inspectorDraft?.reset();editor.commitEdit({label:key==="fill"?"设置形状填充":"设置形状边框色",patches:movePatches(changes)},generation,undefined,undefined,formatSeries(gesture,editor.history));}
+      const changes=planShapeTransform(editor.doc,item,{...item.at,shapeStyle:{rotation:item.rotation,strokeWidth:item.strokeWidth??DEFAULT_SHAPE_STROKE,fill}},editor.hiddenIds);
+      if(changes?.size){inspectorDraft?.reset();editor.commitEdit({label:"设置形状填充",patches:movePatches(changes)},generation);}
     }},{left:a.x,top:Math.min(a.y,handles[0].y-5),right:b.x,bottom:Math.max(b.y,handles[0].y+5)},barSpace,handles);return;
   }
   if(!textOverlay.active&&!reopening&&!textArmed&&!inkArmed&&!flow.working&&!editor.draggingCopies&&

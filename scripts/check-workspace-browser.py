@@ -199,7 +199,7 @@ def actual_fonts(page):
         cdp.send("DOM.enable")
         cdp.send("CSS.enable")
         root = cdp.send("DOM.getDocument")["root"]["nodeId"]
-        node = cdp.send("DOM.querySelector", {"nodeId": root, "selector": ".doc strong"})["nodeId"]
+        node = cdp.send("DOM.querySelector", {"nodeId": root, "selector": "#project-title"})["nodeId"]
         return [font["familyName"] for font in cdp.send("CSS.getPlatformFontsForNode", {"nodeId": node})["fonts"]]
     finally:
         cdp.detach()

@@ -2,7 +2,7 @@ import type {FormatChange,FormatGesture,FormatTarget,ObjectSection} from "./text
 import type {MarkdownAction} from "../features/markdown-format.ts";
 import type {PropertyOutlet} from "./property-view.ts";
 
-export type ShapePaintTarget=Readonly<{id:string;fill:string;stroke:string;apply:(key:"fill"|"stroke",color:string,gesture?:FormatGesture)=>void;focus:()=>void}>;
+export type ShapePaintTarget=Readonly<{id:string;fill:string;stroke:string;applyFill:(color:string)=>void;focus:()=>void}>;
 export type TableAction="whole"|"row"|"col"|"addRow"|"addCol";
 export type TableMenuChoice={label:string;disabled?:boolean;run:()=>void};
 export type TextFieldSpec={mode:"text"|"topic"|"label"|"cell";text:string;autoWidth?:boolean;finish:(save:boolean)=>void};
@@ -12,7 +12,7 @@ export type ToolbarModel={
   open?:string;fieldsOpen:boolean;
   apply:(change:FormatChange,gesture?:FormatGesture)=>void;
   markdown:(command:MarkdownAction)=>void;
-  paintShape:(key:"fill"|"stroke",color:string,gesture?:FormatGesture)=>void;
+  paintFill:(color:string)=>void;
   menu:(button:HTMLButtonElement,key:string,fields:boolean,keyboard:boolean)=>void;
   history:(redo:boolean)=>boolean;
 };

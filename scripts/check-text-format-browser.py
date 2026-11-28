@@ -284,7 +284,8 @@ def toolbar(page,original,output):
         page.locator("#fit").click()
         ticks(page)
         strip=bar.locator(".format-strip")
-        assert strip.evaluate("s=>s.scrollWidth<=s.clientWidth+1")
+        assert strip.evaluate("s=>s.scrollWidth>s.clientWidth")
+        expect(bar.locator(".format-scroll").last).to_be_visible()
         for menu,option in (("选择字体","思源宋体"),(None,"居中"),(None,"文字背景 · 透明")):
             if menu:group(page,menu)
             item=bar.get_by_role("button",name=option,exact=True);item.scroll_into_view_if_needed();bounds=item.bounding_box()
@@ -307,7 +308,7 @@ def other_panels(page):
                          ("open-path","pathWidth"),("closed-path","pathFilled"),("sample-ink","selectedInkWidth"),("qa-picture","imageAspectLock")]:
             select(page,key)
             if name=="textSize":full_text(page)
-            elif name!="imageAspectLock":group(page,{"width":"变换","strokeWidth":"线宽与颜色","connectorRoute":"连线样式","selectedInkWidth":"笔迹样式"}.get(name,"路径样式"))
+            elif name!="imageAspectLock":group(page,{"width":"变换","strokeWidth":"外观","connectorRoute":"连线样式","selectedInkWidth":"笔迹样式"}.get(name,"路径样式"))
             field=page.locator(f'#text-format-bar [name="{name}"]').first
             field.scroll_into_view_if_needed();expect(field).to_be_visible()
             shell=page.locator("#inspector") if name!="imageAspectLock" else page.locator("#text-format-bar")
@@ -361,7 +362,7 @@ def shape_palette(page,project,output):
     result=export_board(page)
     assert result["document"]["objects"]["front"]["fill"]=="#dbeafe"
     red=bar.get_by_role("button",name="边框红色",exact=True)
-    group(page,"边框颜色");red.click()
+    group(page,"外观");red.click()
     def appearance():
         item=export_board(page)["document"]["objects"]["front"]
         return item["fill"],item["stroke"]
@@ -385,7 +386,7 @@ def shape_palette(page,project,output):
         assert sample(rect["x"]+rect["w"]*.4,rect["y"])==[189,64,84]
         select(page,"front")
         expect(clear).to_have_attribute("aria-pressed","true")
-        group(page,"边框颜色");expect(red).to_have_attribute("aria-pressed","true");page.keyboard.press("Escape")
+        group(page,"外观");expect(red).to_have_attribute("aria-pressed","true");page.keyboard.press("Escape")
     blue.click()
     filled_board=export_board(page)
     for theme in ("dark","light"):
@@ -401,22 +402,22 @@ def shape_palette(page,project,output):
         assert export_board(page)["document"]["objects"]==filled_board["document"]["objects"]
     load(page,filled_board,"front");select(page,"front")
     expect(blue).to_have_attribute("aria-pressed","true")
-    group(page,"边框颜色");expect(red).to_have_attribute("aria-pressed","true");page.keyboard.press("Escape")
+    group(page,"外观");expect(red).to_have_attribute("aria-pressed","true");page.keyboard.press("Escape")
     clear.click()
     saved=export_board(page)
     load(page,saved,"front");select(page,"front")
     expect(clear).to_have_attribute("aria-pressed","true")
-    group(page,"边框颜色");expect(red).to_have_attribute("aria-pressed","true");page.keyboard.press("Escape")
+    group(page,"外观");expect(red).to_have_attribute("aria-pressed","true");page.keyboard.press("Escape")
     assert export_board(page)["document"]["objects"]==saved["document"]["objects"]
     # Also retain the actual chosen pigment when it almost matches the underlying shape.
-    pale=bar.get_by_role("textbox",name="自定义边框色")
-    group(page,"边框颜色");pale.fill("#fff1cc");pale.press("Enter");deselect()
+    pale=bar.get_by_role("textbox",name="描边颜色",exact=True)
+    group(page,"外观");pale.fill("#fff1cc");pale.press("Enter");deselect()
     rect=page.evaluate("shapeBox")
     assert sample(rect["x"]+rect["w"]*.4,rect["y"])==[255,241,204]
     select(page,"under")
     clear.click()
-    custom=bar.get_by_role("textbox",name="自定义边框色")
-    group(page,"边框颜色");custom.fill("#229966");custom.press("Enter")
+    custom=bar.get_by_role("textbox",name="描边颜色",exact=True)
+    group(page,"外观");custom.fill("#229966");custom.press("Enter")
     ordinary=export_board(page)["document"]["objects"]["under"]
     assert (ordinary["fill"],ordinary["stroke"])==("transparent","#229966")
 

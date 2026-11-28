@@ -25,6 +25,8 @@ export type AnchoredFormatTarget=Readonly<{target:FormatTarget;anchor:ScreenArea
 /** Adapters return a target only while their own selection or editor is active. */
 type FormatReader=()=>AnchoredFormatTarget|undefined;
 const clamp=(v:number,min:number,max:number)=>Math.max(min,Math.min(v,max));
+const visibleControls=(scope:HTMLElement)=>Array.from(scope.querySelectorAll<HTMLElement>("button:enabled,input:enabled,select:enabled,summary"))
+  .filter(control=>control.getClientRects().length);
 export type ObjectSection={key:string;label:string;parts:HTMLElement[]};
 export class TextFormatBar{
   readonly downstreamButton:HTMLButtonElement;
@@ -92,7 +94,7 @@ export class TextFormatBar{
       }
       if(event.target instanceof HTMLInputElement||!["ArrowLeft","ArrowRight","Home","End"].includes(event.key))return;
       const scope=this.popup.contains(event.target as Node)?this.popup:strip;
-      const controls=Array.from(scope.querySelectorAll<HTMLElement>("button:enabled,input:enabled,select:enabled")).filter(el=>el.getClientRects().length);
+      const controls=visibleControls(scope);
       const index=controls.indexOf(event.target as HTMLElement);if(index<0)return;
       event.preventDefault();event.stopPropagation();
       const next=event.key==="Home"?0:event.key==="End"?controls.length-1:(index+(event.key==="ArrowLeft"?-1:1)+controls.length)%controls.length;
@@ -105,14 +107,16 @@ export class TextFormatBar{
       if(strip.scrollLeft!==before)event.preventDefault();
     },{passive:false,signal});
     for(const [control,direction] of [[this.back,-1],[this.forward,1]] as const){
-      control.className="format-scroll";control.hidden=true;
       control.addEventListener("click",()=>{strip.scrollLeft+=direction*Math.max(64,strip.clientWidth*.75);},{signal});
     }
-    strip.addEventListener("scroll",()=>this.updateScroll(),{signal});
+    strip.addEventListener("scroll",()=>{
+      this.updateScroll();
+      if(!root.hidden)this.placePopup(root.offsetLeft,root.offsetTop,root.offsetHeight);
+    },{signal});
   }
   focus(){
     if(this.root.hidden||this.target?.composing)return false;
-    const first=this.strip.querySelector<HTMLElement>("button:enabled,input:enabled,select:enabled");
+    const [first]=visibleControls(this.strip);
     first?.focus();return Boolean(first);
   }
   private historyKey(event:KeyboardEvent){
@@ -138,7 +142,7 @@ export class TextFormatBar{
     const host=fields?this.fields:this.popup;
     if(fields)for(const section of this.sections)for(const part of section.parts)part.dataset.contextVisible=String(section.key===key);
     host.dataset.options=key;host.setAttribute("aria-label",trigger.title);this.renderControls();this.place();
-    if(keyboard)Array.from(host.querySelectorAll<HTMLElement>("button:enabled,input:enabled,select:enabled,summary")).find(el=>el.getClientRects().length)?.focus();
+    if(keyboard)visibleControls(host)[0]?.focus();
   };
   private apply=(change:FormatChange,gesture?:FormatGesture)=>{
     const t=this.target;if(!t)return;
@@ -148,23 +152,27 @@ export class TextFormatBar{
   private markdown=(command:MarkdownAction)=>{
     const t=this.target;if(!t||t.composing)return;this.close();t.command?.(command);t.focus();
   };
-  private paintShape:ToolbarModel["paintShape"]=(key,color,gesture)=>{
-    const s=this.shape;if(!s)return;if(!gesture)this.close();s.apply(key,color,gesture);if(!gesture)s.focus();
+  private paintFill:ToolbarModel["paintFill"]=color=>{
+    const shape=this.shape;if(!shape)return;
+    this.close();shape.applyFill(color);shape.focus();
   };
   private renderControls(force=false){
     if(this.view.signal.aborted)return;
     const t=this.target,s=this.shape;
     const signature=JSON.stringify([this.object,t?.id,t?.layout,t?.values,t?.capabilities,t?.backgroundColors,t?.markdown,t?.composing,
-      s?.id,s?.fill,s?.stroke,this.open?.key,this.open?.fields,this.sections.map(section=>section.parts.every(part=>part.hidden))]);
+      s?.id,s?.fill,s?.stroke,this.open?.key,this.open?.fields,this.sections.map(section=>section.parts.every(part=>part.hidden)),this.actions.map(action=>action.hidden)]);
     if(!force&&this.signature===signature)return;
     this.signature=signature;
     this.view.toolbar({target:t,shape:s,sections:this.sections,actions:this.actions,open:this.open?.key,fieldsOpen:Boolean(this.open?.fields),
-      apply:this.apply,markdown:this.markdown,paintShape:this.paintShape,menu:this.menu,history:this.history});
+      apply:this.apply,markdown:this.markdown,paintFill:this.paintFill,menu:this.menu,history:this.history});
   }
   configure(owner:string,sections:ObjectSection[],actions:HTMLElement[]=[]){
     const previous=this.owner===owner&&this.open?.fields?this.open.key:undefined;
-    if(owner!==this.owner||this.open?.fields)this.close();
-    this.owner=owner;this.sections=sections;this.actions=actions;this.renderControls(true);
+    const newOwner=owner!==this.owner;
+    if(newOwner||this.open?.fields)this.close();
+    this.owner=owner;this.sections=sections.sort((a,b)=>Number(a.key==="geometry")-Number(b.key==="geometry"));
+    this.actions=actions;this.renderControls(true);
+    if(newOwner)this.strip.scrollLeft=0;
     if(previous){
       const b=Array.from(this.extras.querySelectorAll<HTMLButtonElement>("button[data-menu]")).find(i=>i.dataset.menu===previous);
       if(b)this.menu(b,previous,true,false);
@@ -192,7 +200,7 @@ export class TextFormatBar{
     this.root.hidden=!this.docked&&(anchor.right<viewport.left||anchor.left>viewport.right||anchor.bottom<viewport.top||anchor.top>viewport.bottom);
     if(this.root.hidden)return;
     this.extras.hidden=!this.propertiesEnabled||!this.actions.some(a=>!a.hidden)&&!this.sections.some(s=>s.parts.some(p=>!p.hidden));
-    if(this.open?.fields&&(this.extras.hidden||this.open.trigger.hidden))this.close();
+    if(this.open?.fields&&!this.open.trigger.getClientRects().length)this.close();
     if(this.object&&this.extras.hidden){this.root.hidden=true;return;}
     this.renderControls();this.place();
   }
@@ -211,7 +219,8 @@ export class TextFormatBar{
       return;
     }
     const trigger=op.trigger.getBoundingClientRect(),bar=this.root.getBoundingClientRect();
-    const left=clamp(x+trigger.left-bar.left,v.left+margin,v.right-margin-panel.offsetWidth);
+    const rail=this.strip.getBoundingClientRect();
+    const left=clamp(x+clamp(trigger.left,rail.left,rail.right)-bar.left,v.left+margin,v.right-margin-panel.offsetWidth);
     const obstacle=this.occupied,overlaps=obstacle&&left<obstacle.right+margin&&left+panel.offsetWidth>obstacle.left-margin;
     const ceiling=overlaps?Math.max(v.top+margin,obstacle.bottom+margin):v.top+margin;
     const belowTop=Math.max(y+barHeight+4,ceiling);
@@ -234,7 +243,7 @@ export class TextFormatBar{
     this.root.toggleAttribute("data-sheet-open",sheet);
     this.root.toggleAttribute("data-docked",docked);
     const scrollCapacity=this.root.clientWidth-this.sheetClose.offsetWidth;
-    const overflow=(docked||this.root.dataset.layout==="generic")&&this.strip.scrollWidth>scrollCapacity+1;
+    const overflow=this.strip.scrollWidth>scrollCapacity+1;
     if(this.back.hidden===overflow)this.back.hidden=this.forward.hidden=!overflow;
     if(overflow)this.updateScroll();
     const w=this.root.offsetWidth??270,h=this.root.offsetHeight??38;

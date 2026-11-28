@@ -6,6 +6,9 @@ import type {EditorSession} from "../session/editor.ts";
 import {liveColor} from "./property-color.ts";
 import {propertySection} from "./property-choices.ts";
 import {inspectorDegrees,liveProperties} from "./property-draft.ts";
+import {propertyWidget} from "./property-view.ts";
+
+const strokePresets=[["墨灰","#35445c"],["蓝色","#457ada"],["绿色","#23836c"],["橙色","#b96826"],["红色","#bd4054"],["紫色","#8158ad"]] as const;
 
 export function shapeProperties(editor:EditorSession,item:ShapeObject,enabled:()=>boolean){
   const form=document.createElement("form");form.className="transform";form.dataset.shapeProperties="true";
@@ -21,6 +24,12 @@ export function shapeProperties(editor:EditorSession,item:ShapeObject,enabled:()
   }
   live.number(geometry,"rotation","旋转 °",d=>inspectorDegrees(shape(d).rotation),(d,n)=>transform(d,{},{rotation:n*Math.PI/180}));
   if(item.shape==="rect")live.number(geometry,"radius","圆角",d=>shape(d).cornerRadius,(d,n)=>transform(d,{},{radius:n}),0);
+  const presets=propertyWidget(appearance,{kind:"stroke-presets",colors:strokePresets},form);
+  for(const button of presets.querySelectorAll<HTMLButtonElement>("button")){
+    const stroke=button.dataset.shapeStroke!;
+    button.addEventListener("click",()=>live.write(button,"设置形状边框色",d=>transform(d,{},{stroke}),false));
+    live.watch(()=>button.setAttribute("aria-pressed",String(shape(editor.doc).stroke.toLowerCase()===stroke)));
+  }
   live.number(appearance,"strokeWidth","描边粗细",d=>shape(d).strokeWidth??DEFAULT_SHAPE_STROKE,(d,n)=>transform(d,{},{strokeWidth:n}),0,MAX_SHAPE_STROKE);
   for(const [key,title] of [["fill","填充"],["stroke","描边颜色"]] as const)
     liveColor(live,()=>editor.doc,appearance,key,title,d=>shape(d)[key],(d,value)=>transform(d,{},{[key]:value}),{allowTransparent:key==="fill"});
