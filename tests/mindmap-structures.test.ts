@@ -212,9 +212,9 @@ test("grid wraps siblings into rows, reserves space for descendants and routes w
   assert.deepEqual(mind.selected,ref("c"));
 });
 
-test("tree table and grid keep a deep tree fully editable without truncating its layout",()=>{
+test("table, grid and axis layouts keep a deep tree editable without truncating its layout",()=>{
   const deep=mindViewportBoard(220);
-  for(const layout of ["tree-table","grid"] as const){
+  for(const layout of ["tree-table","grid","fishbone","timeline"] as const){
     const map={...deep.objects.map as MindMap,layout};
     const editor=new EditorSession({...deep,objects:{map}},camera);
     const id="t219",last=topicBox(map,id)!;
@@ -231,19 +231,78 @@ test("tree table and grid keep a deep tree fully editable without truncating its
   }
 });
 
+test("fishbone places diagonal ribs on alternating sides of a shared shaft and preserves nested branches",()=>{
+  const map={...source,layout:"fishbone"} as const,rows=layoutMap(map);
+  const [group]=buildScene({...board,objects:{map},order:[map.id]});
+  const [shaft,...branches]=incoming(group),root=topicBox(map,"root")!.box,y=center(root).y;
+  const [tail,head]=shaft.points;
+  assert.deepEqual(head,{x:root.at.x,y});
+  assert.equal(tail.y,y);
+  const ribs=rows.slice(1).flatMap((row,i)=>row.depth===1?[branches[i]]:[]);
+  assert.equal(ribs.length,3);
+  let previous=head.x;
+  for(const [i,rib] of ribs.entries()){
+    const [join,tip]=rib.points,box=topicBox(map,source.topics.root.childIds[i])!.box;
+    assert.equal(join.y,y);
+    assert(tail.x<join.x&&join.x<previous&&tip.x<join.x);
+    assert.deepEqual(tip,{x:box.at.x+box.width,y:center(box).y});
+    assert.equal(Math.sign(tip.y-y),i%2?1:-1);
+    previous=join.x;
+  }
+  const child=topicBox(map,"a1")!.box,parent=topicBox(map,"a")!.box;
+  assert(child.at.y+child.height<parent.at.y&&child.at.x+child.width<parent.at.x+parent.width);
+  const [start,bend,end]=branches[1].points;
+  assert.equal(start.y,parent.at.y);
+  assert(start.x===bend.x&&bend.y===end.y&&end.x===child.at.x+child.width);
+  const {editor,mind}=setup();
+  assert(setMindStyle(editor,source.id,"fishbone",source.theme));
+  assert(mind.focus(source.id,"a"));
+  assert(mind.navigate("arrowdown"));
+  assert.deepEqual(mind.selected,ref("b"));
+  assert(mind.navigate("arrowdown"));
+  assert.deepEqual(mind.selected,ref("c"));
+});
+
+test("timeline shows the visible pre-order on one axis with milestones and attached subtopics",()=>{
+  const map={...source,layout:"timeline"} as const,rows=layoutMap(map);
+  assert.deepEqual(rows.map(row=>row.topic.id),visible);
+  assert(rows.every(({box},i)=>!i||box.at.x>rows[i-1].box.at.x+rows[i-1].box.width));
+  const [group]=buildScene({...board,objects:{map},order:[map.id]});
+  const [axis,...branches]=incoming(group),root=topicBox(map,"root")!.box,y=center(root).y;
+  assert.deepEqual(axis.points[0],{x:root.at.x+root.width,y});
+  assert.equal(axis.points[1].y,y);
+  assert(axis.points[1].x>center(topicBox(map,"c2")!.box).x);
+  let i=0;
+  for(const row of rows.slice(1)){
+    const box=topicBox(map,row.topic.id)!.box,parent=topicBox(map,row.parent!)!.box,above=row.branch%2===0;
+    const line=branches[i++],end={x:center(box).x,y:box.at.y+(above?box.height:0)};
+    assert.deepEqual(line.points.at(-1),end);
+    if(row.depth===1){
+      assert.deepEqual(line.points[0],{x:end.x,y});
+      const [a,b]=branches[i++].points;
+      assert(a.x===end.x&&b.x===end.x&&a.y<y&&b.y>y);
+    }else{
+      assert.deepEqual(line.points[0],{x:center(parent).x,y:parent.at.y+(above?0:parent.height)});
+      assert(line.points.slice(1).every((point,j)=>point.x===line.points[j].x||point.y===line.points[j].y));
+    }
+  }
+  assert.equal(i,branches.length);
+});
+
 test("structured layouts navigate, edit, fold and keep root branch preferences on reorder",()=>{
   for(const layout of STRUCTURED_MIND_LAYOUTS){
     const {editor,mind}=setup();
-    const vertical=layout==="org"||layout==="grid",reading=layout==="tree"||layout==="tree-table";
+    const fishbone=layout==="fishbone",vertical=layout==="org"||layout==="grid"||layout==="timeline";
+    const reading=layout==="tree"||layout==="tree-table"||layout==="timeline";
     assert(setMindStyle(editor,source.id,layout,source.theme));
     assert(mind.focus(source.id,"a"));
-    assert(mind.navigate(vertical?"arrowdown":"arrowright"));
+    assert(mind.navigate(fishbone?"arrowleft":vertical?"arrowdown":"arrowright"));
     assert.deepEqual(mind.selected,ref("a1"));
     assert(mind.navigate(vertical?"arrowright":"arrowdown"));
     assert.deepEqual(mind.selected,ref(reading?"detail":"a2"));
     assert(mind.navigate(vertical?"arrowleft":"arrowup"));
     assert.deepEqual(mind.selected,ref("a1"));
-    assert(mind.navigate(vertical?"arrowup":"arrowleft"));
+    assert(mind.navigate(fishbone?"arrowright":vertical?"arrowup":"arrowleft"));
     assert.deepEqual(mind.selected,ref("a"));
     const draft=topicDraft(editor,ref("a1"))!;
     assert(finishTopicDraft(editor,draft,"已更新的主题"));
@@ -267,7 +326,7 @@ test("dragging at a near edge reorders sibling topics along the displayed layout
     const {editor,mind}=setup();
     assert(setMindStyle(editor,source.id,layout,source.theme));
     const map=getMap(editor,source.id)!,before=editor.doc,target=topicBox(map,"a")!.box;
-    const axis=layout==="org"||layout==="grid"?"x":"y",point={...center(target),[axis]:target.at[axis]+2};
+    const axis=layout==="org"||layout==="grid"||layout==="timeline"?"x":"y",point={...center(target),[axis]:target.at[axis]+2};
     assert(mind.down(1,"mouse",center(topicBox(map,"c")!.box)));
     assert(mind.move(1,point));
     assert.equal(mind.decor().drop?.axis,axis);

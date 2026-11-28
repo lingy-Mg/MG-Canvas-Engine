@@ -53,6 +53,7 @@ function mapStyleControls(editor:EditorSession,map:MindMap,live:LiveProperties,s
   choice("layout","mindLayout","排列方式",{
     left:"向左",balanced:"双向",right:"向右",tree:"树形图",logic:"逻辑图",
     org:"组织结构图",bracket:"括号图","tree-table":"树型表格",grid:"网格",
+    fishbone:"鱼骨图",timeline:"时间轴",
   } satisfies Record<MindMap["layout"],string>);
   choice("skin","mindSkin","主题皮肤",{rounded:"圆角",square:"方角",capsule:"胶囊"});
   choice("theme","mindPalette","分支色板",{spectrum:"缤纷",indigo:"靛蓝",mint:"薄荷",warm:"暖橙"});

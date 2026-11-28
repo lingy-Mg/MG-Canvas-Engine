@@ -2,7 +2,7 @@ import type {Id,MindMap} from "../core/document.ts";
 import type {Box,Point} from "../core/geometry.ts";
 import {DEFAULT_TOPIC_GAP,layoutIndex,topicSidePort,topicUnderlined} from "../features/mindmap-layout.ts";
 import type {LocalTopic} from "../features/mindmap-layout.ts";
-import {gridLevelGap,treeIndent,treeTableStep} from "../features/mindmap-structures.ts";
+import {branchLane,fishboneIndent,fishboneRun,gridLevelGap,treeIndent,treeTableStep} from "../features/mindmap-structures.ts";
 
 export type UnderlineJunction=Readonly<{start?:number;end:number}>;
 type BranchTopic=LocalTopic&{alpha?:number;retiring?:MindMap};
@@ -12,20 +12,39 @@ export const mindBranchWidth=(map:MindMap)=>1.8*(map.scale??1);
 const point=(x:number,y:number):Point=>({x,y});
 const centerX=(b:Box)=>b.at.x+b.width/2;
 const centerY=(b:Box)=>b.at.y+b.height/2;
+const edgeY=(b:Box,bottom:boolean)=>b.at.y+(bottom?b.height:0);
 
-export function mindBranchOrigin(map:MindMap,parent:Box,depth:number,side:LocalTopic["side"]):Point{
+export function mindBranchOrigin(map:MindMap,parent:Box,node:Pick<LocalTopic,"depth"|"side"|"branch">):Point{
   if(map.layout==="tree"){
     const inset=treeIndent(map.scale??1,map.spacing??DEFAULT_TOPIC_GAP)/2;
-    return point(parent.at.x+Math.min(parent.width/2,inset),parent.at.y+parent.height);
+    return point(parent.at.x+Math.min(parent.width/2,inset),edgeY(parent,true));
+  }
+  if(map.layout==="fishbone"&&node.depth>1){
+    const inset=fishboneIndent(map.scale??1,map.spacing??DEFAULT_TOPIC_GAP)/2;
+    return point(parent.at.x+parent.width-Math.min(parent.width/2,inset),edgeY(parent,branchLane(node.branch)>0));
+  }
+  if(map.layout==="timeline"&&node.depth>1){
+    return point(centerX(parent),edgeY(parent,branchLane(node.branch)>0));
   }
   if(map.layout==="org"||map.layout==="grid")return point(centerX(parent),parent.at.y+parent.height);
   if(map.layout==="tree-table")return topicSidePort(parent,true);
-  return topicSidePort(parent,side==="left",topicUnderlined(map.layout,depth));
+  return topicSidePort(parent,node.side==="left",topicUnderlined(map.layout,node.depth-1));
+}
+
+function fishboneJoin(map:MindMap,root:Box,node:Box):number{
+  const run=fishboneRun(map.scale??1,map.spacing??DEFAULT_TOPIC_GAP);
+  return Math.min(root.at.x,node.at.x+node.width+run);
 }
 
 function mindBranch(map:MindMap,parent:LocalTopic,node:LocalTopic,previous?:LocalTopic):BranchLine{
-  const a=mindBranchOrigin(map,parent.box,parent.depth,node.side);
+  const a=mindBranchOrigin(map,parent.box,node);
   const width=mindBranchWidth(map);
+  if(map.layout==="timeline"){
+    const b=point(centerX(node.box),edgeY(node.box,branchLane(node.branch)<0));
+    if(node.depth===1)return {points:[point(b.x,a.y),b],width,curved:false};
+    const y=(a.y+b.y)/2;
+    return {points:[a,point(a.x,y),point(b.x,y),b],width,curved:false};
+  }
   if(map.layout==="org"||map.layout==="grid"){
     const b=point(centerX(node.box),node.box.at.y),y=(a.y+b.y)/2;
     if(node.gridRow&&parent.gridRail!==undefined){
@@ -36,7 +55,10 @@ function mindBranch(map:MindMap,parent:LocalTopic,node:LocalTopic,previous?:Loca
     return {points:[a,point(a.x,y),point(b.x,y),b],width,curved:false};
   }
   const b=topicSidePort(node.box,node.side==="right",topicUnderlined(map.layout,node.depth));
-  if(map.layout==="tree"){
+  if(map.layout==="fishbone"&&node.depth===1){
+    return {points:[point(fishboneJoin(map,parent.box,node.box),a.y),b],width,curved:false};
+  }
+  if(map.layout==="tree"||map.layout==="fishbone"){
     const from=previous?point(a.x,centerY(previous.box)):a;
     return {points:[from,point(a.x,b.y),b],width,curved:false};
   }
@@ -91,12 +113,30 @@ function* treeTableRules(map:MindMap,rows:readonly BranchTopic[],table:ReturnTyp
   yield {map,branch:-1,width:mindBranchWidth(map),curved:false,points:[point(rail-step/5,rootY),point(rail,rootY)]};
 }
 
+function layoutAxis(map:MindMap,rows:readonly BranchTopic[]):PaintedBranch|undefined{
+  if(rows.length<=1||(map.layout!=="fishbone"&&map.layout!=="timeline"))return;
+  const root=rows[0].box,fishbone=map.layout==="fishbone",scale=map.scale??1;
+  const start=topicSidePort(root,fishbone);
+  let end=start.x,alpha=0;
+  for(const row of rows){
+    if(!row.depth)continue;
+    alpha=Math.max(alpha,row.alpha??1);
+    if(fishbone){
+      if(row.depth===1)end=Math.min(end,fishboneJoin(map,root,row.box));
+    }else end=Math.max(end,centerX(row.box));
+  }
+  const tail=point(end+(fishbone?-34:28)*scale,start.y);
+  return {map,branch:-1,width:2.4*scale,curved:false,alpha,points:fishbone?[tail,start]:[start,tail]};
+}
+
 export function* mindBranches(map:MindMap,rows:readonly BranchTopic[]):Iterable<PaintedBranch>{
   const index=layoutIndex(rows),treeTails=new Map<Id,LocalTopic>();
   const activeBrackets=map.layout==="bracket"?bracketGroups(rows,false):undefined;
   const retiringBrackets=activeBrackets&&bracketGroups(rows,true);
   const table=map.layout==="tree-table"?treeTableBounds(map,rows):undefined;
   if(table)yield* treeTableRules(map,rows,table);
+  const axis=layoutAxis(map,rows);
+  if(axis)yield axis;
   for(const node of rows){
     const parent=node.parent?index.get(node.parent):undefined;
     if(!parent)continue;
@@ -104,7 +144,7 @@ export function* mindBranches(map:MindMap,rows:readonly BranchTopic[]):Iterable<
     const bracket=(node.retiring?retiringBrackets:activeBrackets)?.get(parentId);
     const previous=node.retiring?undefined:treeTails.get(parentId);
     if(bracket){
-      const a=mindBranchOrigin(style,parent.box,parent.depth,node.side),width=mindBranchWidth(style),scale=style.scale??1;
+      const a=mindBranchOrigin(style,parent.box,node),width=mindBranchWidth(style),scale=style.scale??1;
       const x=(a.x+bracket.left)/2,cap=Math.max(0,Math.min(12*scale,(bracket.left-a.x)/3));
       const top=Math.min(bracket.top,a.y)-4*scale,bottom=Math.max(bracket.bottom,a.y)+4*scale;
       if(bracket.first===node){
@@ -120,7 +160,12 @@ export function* mindBranches(map:MindMap,rows:readonly BranchTopic[]):Iterable<
         points:[point(x,fromY),point(x,y),point(x+table.step,y)]};
     }else{
       yield {map:style,branch:node.branch,alpha:node.alpha,...mindBranch(style,parent,node,previous)};
+      if(style.layout==="timeline"&&node.depth===1){
+        const x=centerX(node.box),y=centerY(parent.box),scale=style.scale??1;
+        yield {map:style,branch:node.branch,alpha:node.alpha,width:4*scale,curved:false,
+          points:[point(x,y-2*scale),point(x,y+2*scale)]};
+      }
     }
-    if((style.layout==="tree"||table)&&!node.retiring)treeTails.set(parentId,node);
+    if((style.layout==="tree"||style.layout==="fishbone"||table)&&!node.retiring)treeTails.set(parentId,node);
   }
 }

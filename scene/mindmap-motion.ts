@@ -14,7 +14,7 @@ function sameTree(a:readonly LocalTopic[],b:readonly LocalTopic[]){
   return a.length===b.length&&a.every((v,i)=>v.topic.id===b[i].topic.id&&v.parent===b[i].parent&&v.side===b[i].side);
 }
 function portBox(map:MindMap,parent:Box,row:LocalTopic):Box{
-  return {at:mindBranchOrigin(map,parent,row.depth-1,row.side),width:0,height:0,rotation:0};
+  return {at:mindBranchOrigin(map,parent,row),width:0,height:0,rotation:0};
 }
 function frame(step:Step,t:number):PaintedTopic{
   const {from,to,row}=step;

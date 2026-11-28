@@ -25,6 +25,9 @@ function visibleTree(map:MindMap,measure:Measure):MeasuredTopic[]{
 export const treeIndent=(scale:number,spacing:number)=>(27+spacing/3)*scale;
 export const treeTableStep=(scale:number,spacing:number)=>(16+spacing/5)*scale;
 export const gridLevelGap=(scale:number,spacing:number)=>(30+spacing)*scale;
+export const branchLane=(branch:number)=>branch%2===0?-1:1;
+export const fishboneRun=(scale:number,spacing:number)=>(58+spacing*.85)*scale;
+export const fishboneIndent=(scale:number,spacing:number)=>(28+spacing/4)*scale;
 
 function placeRows(rows:readonly MeasuredTopic[],indent:number,gap:number){
   const root=rows[0],left=-root.size.width/2;
@@ -106,6 +109,35 @@ function placeGrid(rows:readonly MeasuredTopic[],scale:number,spacing:number){
   }
 }
 
+function placeFishbone(rows:readonly MeasuredTopic[],scale:number,spacing:number){
+  const root=rows[0],run=fishboneRun(scale,spacing),indent=fishboneIndent(scale,spacing);
+  const gap=(36+spacing)*scale,lift=(46+spacing*.75)*scale;
+  root.x=-root.size.width/2;root.y=-root.size.height/2;
+  let axis=root.x-gap,out=lift,branch=0,extent=0;
+  for(let i=1;i<rows.length;i++){
+    const row=rows[i],{width,height}=row.size,inset=(row.depth-1)*indent;
+    if(row.branch!==branch){
+      axis-=run+extent+gap;out=lift;branch=row.branch;extent=0;
+    }
+    row.x=axis-run-inset-width;
+    row.y=branchLane(branch)<0?-out-height:out;
+    out+=height+spacing*scale;
+    extent=Math.max(extent,inset+width);
+  }
+}
+
+function placeTimeline(rows:readonly MeasuredTopic[],scale:number,spacing:number){
+  const root=rows[0],heights:number[]=[];
+  for(const {depth,size} of rows)heights[depth]=Math.max(heights[depth]??0,size.height);
+  const offsets=[0,(36+spacing)*scale+(heights[1]??0)/2];
+  for(let i=2;i<heights.length;i++)offsets[i]=offsets[i-1]+(heights[i-1]+heights[i])/2+(14+spacing)*scale;
+  let left=-root.size.width/2;
+  for(const row of rows){
+    row.x=left;row.y=branchLane(row.branch)*offsets[row.depth]-row.size.height/2;
+    left+=row.size.width+(24+spacing)*scale;
+  }
+}
+
 export function structuredLayout(map:MindMap,layout:StructuredMindLayout,measure:Measure,scale:number,spacing:number):readonly LocalTopic[]{
   const rows=visibleTree(map,measure);
   switch(layout){
@@ -115,8 +147,11 @@ export function structuredLayout(map:MindMap,layout:StructuredMindLayout,measure
     case "bracket":placeLevels(rows,false,(54+spacing)*scale,spacing*scale);break;
     case "tree-table":placeRows(rows,0,(18+spacing/2)*scale);break;
     case "grid":placeGrid(rows,scale,spacing);break;
+    case "fishbone":placeFishbone(rows,scale,spacing);break;
+    case "timeline":placeTimeline(rows,scale,spacing);break;
   }
   return rows.map(({topic,depth,branch,parent,x,y,gridRow,gridRail,size:{width,height,lines,fontSize,checkLabelWidth}})=>({
-    topic,depth,branch,parent,side:"right",box:{at:{x,y},width,height,rotation:0},lines,fontSize,checkLabelWidth,gridRow,gridRail,
+    topic,depth,branch,parent,side:layout==="fishbone"&&depth>0?"left":"right",
+    box:{at:{x,y},width,height,rotation:0},lines,fontSize,checkLabelWidth,gridRow,gridRail,
   }));
 }

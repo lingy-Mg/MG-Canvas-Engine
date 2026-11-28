@@ -14,6 +14,8 @@ const layoutGlyphs:Record<StructuredMindLayout,{branches:string;topics:string}>=
   bracket:{branches:"M11 10h6 M21 2h-4v16h4",topics:"M3 10h8 M24 5h10 M24 10h8 M24 15h11"},
   "tree-table":{branches:"M4 2h30v16H4z M15 2v16 M4 7h30 M4 13h30 M7 4v11h4 M7 10h4",topics:"M19 4.5h9 M19 10h11 M19 15.5h8"},
   grid:{branches:"M5 5h11v4H5z M22 5h11v4H22z M5 13h11v4H5z M22 13h11v4H22z",topics:"M8 7h5 M25 7h5 M8 15h5 M25 15h5"},
+  fishbone:{branches:"M4 10h24 M8 4l6 6 M15 16l6-6 M21 4l6 6",topics:"M4 4h4 M11 16h4 M17 4h4 M28 10h7"},
+  timeline:{branches:"M3 10h32 M10 10v-6 M19 10v6 M28 10v-6",topics:"M7 4h6 M16 16h6 M25 4h6"},
 };
 function MindLayoutGlyph({layout}:{layout:string}){
   if(!isStructuredMindLayout(layout))return <span className="mind-layout-icon" data-layout={layout} aria-hidden="true"><i/></span>;

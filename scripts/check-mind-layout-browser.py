@@ -1,8 +1,11 @@
 """Exercise the mind-map layout chooser and native export frontend in headless Chrome."""
 import argparse
+from io import BytesIO
 import json
 from pathlib import Path
+import struct
 import xml.etree.ElementTree as ET
+import zipfile
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -14,6 +17,8 @@ LAYOUTS = (
     ("bracket", "实施步骤", "ArrowRight", "编写草案"),
     ("tree-table", "项目计划", "ArrowDown", "实施步骤"),
     ("grid", "实施步骤", "ArrowDown", "编写草案"),
+    ("fishbone", "实施步骤", "ArrowLeft", "编写草案"),
+    ("timeline", "项目计划", "ArrowRight", "实施步骤"),
 )
 CSP = json.loads((ROOT / "src-tauri/tauri.conf.json").read_bytes())["app"]["security"]["csp"]
 SVG = {"svg": "http://www.w3.org/2000/svg"}
@@ -97,6 +102,7 @@ def verify(browser, assets, shots):
             page.evaluate("action => window.dispatchEvent(new CustomEvent('mgcanvas-menu', {detail: action}))", action)
 
         def load(data):
+            page.evaluate("window.layoutPoints = {}")
             page.locator("#project-picker").set_input_files({"name": "layout.mgcanvas", "mimeType": "application/json",
                                                             "buffer": json.dumps(data).encode()})
             expect(status).to_contain_text("项目已打开")
@@ -112,14 +118,7 @@ def verify(browser, assets, shots):
             page.wait_for_function("text => document.elementFromPoint(...(layoutPoints[text] ?? [-1,-1]))?.id === 'canvas'", arg=text)
             page.mouse.click(*page.evaluate("text => layoutPoints[text]", text))
 
-        def svg():
-            menu("mind-export-svg")
-            expect(status).to_contain_text("已导出脑图 · 布局检查.svg")
-            return ET.fromstring(bytes(page.evaluate("layoutExports.svg")))
-
-        prior = {}
-        for layout, start, key, target in LAYOUTS:
-            load(project)
+        def choose_layout(layout):
             select("项目计划")
             page.get_by_role("button", name="整图布局", exact=True).click()
             choice = page.locator(f'input[name="mindLayout"][value="{layout}"]')
@@ -127,6 +126,16 @@ def verify(browser, assets, shots):
             expect(choice).to_be_checked()
             page.keyboard.press("Escape")
             menu("fit")
+
+        def export(format):
+            menu("mind-export-" + format)
+            expect(status).to_contain_text("已导出脑图 · 布局检查." + format)
+            return bytes(page.evaluate("format => layoutExports[format]", format))
+
+        prior = {}
+        for layout, start, key, target in LAYOUTS:
+            load(project)
+            choose_layout(layout)
             saved = snapshot()
             assert saved["mindLayouts"] == {"map": layout}, saved
             assert saved["document"] == project["document"] and saved["topicCompletions"] == project["topicCompletions"]
@@ -135,11 +144,20 @@ def verify(browser, assets, shots):
             menu("redo")
             assert snapshot() == saved
             load(saved)
-            exported = svg()
+            exported = ET.fromstring(export("svg"))
             assert exported.find(".//svg:polyline", SVG) is not None
             labels = ["".join(label.itertext()) for label in exported.findall(".//svg:text", SVG)]
             assert "隐藏条目" not in labels and "细化检查" in labels
             prior[layout] = exported.attrib["viewBox"]
+            pdf = export("pdf")
+            assert pdf.startswith(b"%PDF-") and b"/Subtype /Image" in pdf
+            with zipfile.ZipFile(BytesIO(export("pptx"))) as deck:
+                image = next(name for name in deck.namelist() if name.startswith("ppt/media/") and name.endswith(".png"))
+                png = deck.read(image)
+            _, _, width, height = map(float, prior[layout].split())
+            scale = min(3, 4096 / max(width, height), (8_000_000 / (width * height)) ** .5)
+            png_width, png_height = struct.unpack(">II", png[16:24])
+            assert 0 <= png_width - width * scale < 1.001 and 0 <= png_height - height * scale < 1.001
             if shots:
                 shots.mkdir(parents=True, exist_ok=True)
                 page.screenshot(path=shots / f"{layout}.png")
@@ -163,8 +181,14 @@ def verify(browser, assets, shots):
             expect(workbench.locator('[data-outline-topic="hidden"]')).to_have_count(0)
             workbench.get_by_role("button", name="脑图", exact=True).click()
         assert len(set(prior.values())) == len(prior), prior
+        page.set_viewport_size({"width": 430, "height": 760})
+        page.emulate_media(color_scheme="dark")
+        expect(page.locator("html")).to_have_attribute("data-workspace-theme", "dark")
+        load(project)
+        choose_layout("timeline")
+        assert snapshot()["mindLayouts"] == {"map": "timeline"}
         assert not errors, errors
-        print(f"Verified the layout chooser, undo/redo, topic navigation and editing, project reopen and SVG export for {len(LAYOUTS)} layouts.")
+        print(f"Verified the chooser, undo/redo, topic navigation, shared outline, reopen and SVG/PDF/PPTX export for {len(LAYOUTS)} layouts.")
 
 
 if __name__ == "__main__":
