@@ -33,6 +33,22 @@ export function contrastInk(background:string):"#000"|"#fff"{
   const black=(lightness+.05)/.05,white=1.05/(lightness+.05);
   return white>=black?"#fff":"#000";
 }
+const darkTopicFills=new Map<string,string>();
+export function darkTopicFill(fill:string):string{
+  const cached=darkTopicFills.get(fill);if(cached)return cached;
+  const color=rgb(fill);
+  if(color===undefined||(contrastRatio("#fff",fill)??0)>=4.5)return fill;
+  const channels=[color>>16,(color>>8)&255,color&255];
+  const shade=(amount:number)=>"#"+channels.map(channel=>Math.floor(channel*amount/256).toString(16).padStart(2,"0")).join("");
+  let low=0,high=256;
+  while(low+1<high){
+    const mid=(low+high)>>1;
+    if(contrastRatio("#fff",shade(mid))!>=4.5)low=mid;else high=mid;
+  }
+  const dark=shade(low);
+  if(darkTopicFills.size>=256)darkTopicFills.clear();
+  darkTopicFills.set(fill,dark);return dark;
+}
 /** A dark, opaque connector gets one lighter tint for both the shaft and its heads. */
 export function canvasStroke(ink:string,theme:WorkspaceTheme){
   const contrast=contrastRatio(ink,canvasThemes[theme].bg)??Infinity;

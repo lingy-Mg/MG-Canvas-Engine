@@ -44,7 +44,8 @@ test("an interrupted import can resume after remount without repeating a complet
   const completions:unknown[]=[];
   let attempts=0;
   const attach=createDesktopBridge(async<T>(command:string,args?:unknown)=>{
-    if(command==="desktop_next")return {id:"open",action:"open",args:{fileName:"C:\\board.mgcanvas",encoded:"fixture",fileId:"open-file"}} as T;
+    if(command==="desktop_next")return {id:"open",action:"open",args:{fileName:"C:\\board.mgcanvas",encoded:"fixture",fileId:"open-file",
+      recovery:{encoded:"recovered",draft:null,copyOnly:true}}} as T;
     completions.push(args);
     if(completions.length===1)throw Error("Acknowledgement interrupted");
     second.abort();
@@ -61,11 +62,12 @@ test("an interrupted import can resume after remount without repeating a complet
   }});
   await opening.promise;
   first.abort();
-  attach({...callbacks,signal:second.signal,open:async(fileName,encoded,fileId)=>{
+  attach({...callbacks,signal:second.signal,open:async({fileName,encoded,fileId,recovery})=>{
     attempts++;
     assert.equal(fileName,"board.mgcanvas");
     assert.equal(encoded,"fixture");
     assert.equal(fileId,"open-file");
+    assert.deepEqual(recovery,{encoded:"recovered",draft:undefined,copyOnly:true});
     return {ok:true};
   }});
   await done.promise;

@@ -81,7 +81,7 @@ def verify(cli, gui, directory, check_png):
         assert command("tools", status=4)["code"] == "NO_WINDOW"
         assert command("call", "canvas_read", "--stdin", status=2, payload=[])["code"] == "INVALID"
 
-        startup = [launch(first), launch()]
+        startup = [launch(first)]
         deadline = time.monotonic() + 45
         while time.monotonic() < deadline:
             board = command("read", allow_other_status=True)
@@ -93,9 +93,17 @@ def verify(cli, gui, directory, check_png):
         else:
             raise AssertionError(f"Workbench did not load the cold-start project: {board}")
 
-        while time.monotonic() < deadline and all(p.poll() is None for p in startup):
-            time.sleep(0.1)
+        startup.append(launch())
+        assert startup[-1].wait(timeout=45) == 0
         assert sum(p.poll() is None for p in startup) == 1, [p.poll() for p in startup]
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            empty = command("read", allow_other_status=True)
+            if empty.get("board", {}).get("id", "").startswith("board-"):
+                break
+            time.sleep(0.1)
+        else:
+            raise AssertionError(f"A second launch did not open a blank board: {empty}")
         tools = command("tools")["tools"]
         assert {tool["name"] for tool in tools} == {
             "canvas_read", "canvas_edit", "canvas_history", "canvas_view", "canvas_draw_flow",

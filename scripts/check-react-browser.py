@@ -7,7 +7,6 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-import zlib
 
 from playwright.sync_api import expect, sync_playwright
 from workspace_browser_controls import open_header_disclosure
@@ -84,7 +83,7 @@ def verify_desktop_bridge(context, url):
       const state = {next: null, serial: 0, jobs: [], replies: new Map()};
       const currentView = () => ({label: new URLSearchParams(location.search).get("window") || "main"});
       const files = window.desktopTestFiles = {
-        saves: [], closeRequests: 0,
+        saves: [], checkpoints: [], bindings: [], closeRequests: 0,
         finish(result, error) {
           const save = state.save;
           state.save = undefined;
@@ -109,6 +108,15 @@ def verify_desktop_bridge(context, url):
           files.saves.push(args);
           return new Promise((resolve, reject) => { state.save = {resolve, reject}; });
         }
+        if (command === "desktop_checkpoint") {
+          files.checkpoints.push(args);
+          return Promise.resolve(null);
+        }
+        if (command === "desktop_bind_project") {
+          files.bindings.push(args);
+          return Promise.resolve();
+        }
+        if (command === "desktop_drafts") return Promise.resolve([]);
         if (command === "desktop_next") {
           if (state.next) throw Error("Overlapping desktop polls");
           return state.jobs.length ? state.jobs.shift() : new Promise(resolve => { state.next = resolve; });
@@ -129,15 +137,12 @@ def verify_desktop_bridge(context, url):
           next(job);
         } else state.jobs.push(job);
       });
-      const startup = sessionStorage.getItem("desktop-test-startup");
-      if (startup) {
-        sessionStorage.removeItem("desktop-test-startup");
-        window.startupOpen = window.desktopTest(["open", JSON.parse(startup)]);
-      }
     }""")
     page = context.new_page()
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
+    dialogs = []
+    page.on("dialog", lambda dialog: (dialogs.append(dialog.message), dialog.dismiss()))
     page.goto(url)
 
     def invoke_on(target, action, **args):
@@ -152,6 +157,7 @@ def verify_desktop_bridge(context, url):
     encoded = FIXTURE.read_text(encoding="utf-8")
     expected = json.loads(encoded)
     original = expected["document"]["objects"]["flow-submit"]["label"]
+    assert not json.loads(invoke("snapshot")["encoded"])["document"]["order"]
     opened = invoke("open", fileName=FIXTURE.name, encoded="\ufeff" + encoded, fileId="original-file")
     assert opened["ok"], opened
     expect(page.locator("#status")).to_contain_text("项目已打开")
@@ -187,7 +193,7 @@ def verify_desktop_bridge(context, url):
     start = damaged.index(b"IDAT") + 4
     damaged[start:start+2] = b"\x00\x00"
     corrupt["assets"][asset_id] = base64.b64encode(damaged).decode()
-    assert invoke("open", fileName="invalid-image.mgcanvas", encoded=json.dumps(corrupt))["code"] == "INVALID"
+    assert invoke("open", fileName="invalid-image.mgcanvas", encoded=json.dumps(corrupt), fileId="invalid-image")["code"] == "INVALID"
     assert snapshot() == (revision, project)
 
     layer = page.locator('#layers [data-id="flow-submit"]')
@@ -208,7 +214,7 @@ def verify_desktop_bridge(context, url):
     label.focus()
     label.dispatch_event("compositionstart")
     label.fill("桌面手动草稿")
-    busy = invoke("open", fileName=FIXTURE.name, encoded=current_project)
+    busy = invoke("open", fileName=FIXTURE.name, encoded=current_project, fileId="busy-file")
     assert busy["code"] == "BUSY" and "INSPECTOR_DRAFT" in busy["blockingReasons"], busy
     assert snapshot()[1]["document"]["objects"]["flow-submit"]["label"] == "桌面 API 修改"
     label.dispatch_event("compositionend")
@@ -227,9 +233,6 @@ def verify_desktop_bridge(context, url):
     expect(layer).to_contain_text(original)
     page.locator("#redo").click()
     expect(layer).to_contain_text("桌面 API 修改")
-    page.once("dialog", lambda dialog: dialog.dismiss())
-    cancelled = invoke("open", fileName="other.mgcanvas", encoded=encoded)
-    assert cancelled["code"] == "CANCELLED" and read()["objects"][0]["label"] == "桌面 API 修改", cancelled
     with page.expect_download() as downloaded:
         open_header_disclosure(page, "file-history")
         page.locator("#project-export").click()
@@ -238,59 +241,52 @@ def verify_desktop_bridge(context, url):
     assert latest_revision == read()["revision"]
     assert latest["document"] == saved["document"]
     assert latest["assets"] == saved["assets"] == expected["assets"]
-    expect(page.locator("#status")).to_have_attribute("data-workspace", "saved")
+    expect(page.locator("#status")).to_contain_text("已自动保存恢复文件")
+    checkpoint = page.evaluate("desktopTestFiles.checkpoints.at(-1)")
+    assert checkpoint["fileId"] == "original-file" and json.loads(checkpoint["encoded"])["document"] == latest["document"]
+    page.evaluate("bytes => localStorage.setItem('mg-canvas-engine:m1:board', bytes)", encoded)
+    page.reload()
+    assert not json.loads(invoke("snapshot")["encoded"])["document"]["order"]
 
-    def startup_open(file_name, project_bytes):
-        # Queue the request before the workbench bundle runs.
-        page.evaluate("args => sessionStorage.setItem('desktop-test-startup', JSON.stringify(args))",
-                      {"fileName": file_name, "encoded": project_bytes})
-        page.reload()
-        return page.evaluate("""() => Promise.race([
-          window.startupOpen,
-          new Promise((_, reject) => setTimeout(() => reject(Error("Startup open timed out")), 10000))
-        ])""")
-
-    page.once("dialog", lambda dialog: dialog.dismiss())
-    assert startup_open("next.mgcanvas", encoded)["code"] == "CANCELLED"
-    restored = read()
-    assert restored["objects"][0]["label"] == "桌面 API 修改" and restored["revision"] != latest_revision
+    draft_value = "正在编辑的草稿"
+    args = {"fileName":FIXTURE.name, "encoded":encoded, "fileId":"resumed-file",
+            "recovery":{"encoded":json.dumps(latest), "copyOnly":False,
+                        "draft":{"target":{"kind":"label", "id":"flow-submit"},
+                                 "value":draft_value, "start":0, "end":len(draft_value)}}}
+    start_open = "args => { window.recoveryOpen = desktopTest(['open', args]); }"
+    page.evaluate(start_open, args)
+    dialog = page.get_by_role("dialog", name="发现工程恢复文件")
+    expect(dialog).to_be_visible()
+    dialog.get_by_role("button", name="取消").click()
+    assert page.evaluate("window.recoveryOpen")["code"] == "CANCELLED"
+    page.evaluate(start_open, args)
+    dialog.get_by_role("button", name="恢复编辑").click()
+    restored = page.evaluate("window.recoveryOpen")
+    assert restored["ok"] and read()["objects"][0]["label"] == "桌面 API 修改"
+    draft = page.get_by_role("textbox", name="流程节点名称")
+    expect(draft).to_have_value(draft_value)
     assert snapshot()[1]["assets"] == expected["assets"]
-
-    # Change only the PNG bytes by inserting a valid ancillary chunk.
-    changed_asset = json.loads(json.dumps(latest))
-    asset_id, image = next(iter(changed_asset["assets"].items()))
-    png = base64.b64decode(image)
-    assert png[-8:-4] == b"IEND"
-    text = b"tEXtComment\x00Different image bytes"
-    chunk = (len(text) - 4).to_bytes(4, "big") + text + zlib.crc32(text).to_bytes(4, "big")
-    changed_asset["assets"][asset_id] = base64.b64encode(png[:-12] + chunk + png[-12:]).decode()
-    page.once("dialog", lambda dialog: dialog.dismiss())
-    assert invoke("open", fileName=FIXTURE.name, encoded=json.dumps(changed_asset))["code"] == "CANCELLED"
-    assert snapshot()[1] == latest
-
-    renamed = {**latest, "title": "同一画板的新标题"}
-    # Property order and the filename/title can differ without changing the board.
-    filename = "同一画板 新路径.mgcanvas"
-    matching = startup_open(filename, json.dumps(renamed, sort_keys=True))
-    assert matching["ok"] and matching["fileName"] == filename, matching
-    expect(page.locator("#project-title")).to_have_text(renamed["title"])
-    snapshot_after_match = invoke("snapshot")
-    assert snapshot_after_match["fileName"] == filename
-    matched_project = json.loads(snapshot_after_match["encoded"])
-    assert matched_project["document"] == latest["document"] and matched_project["assets"] == latest["assets"]
-    # A separate, differing request after the same-content open still follows normal replacement rules.
-    revision_after_match = read()["revision"]
-    edited = invoke("call", name="canvas_edit", arguments={
-        "baseRevision": revision_after_match, "operationId": "edit-after-restore",
-        "operations": [{"op": "update", "id": "flow-submit", "fields": {"label": "冷启动后的编辑"}}]})
-    assert edited["ok"], edited
-    page.once("dialog", lambda dialog: dialog.accept())
-    replaced = invoke("open", fileName="next.mgcanvas", encoded=encoded)
-    assert replaced["ok"] and replaced["fileName"] == "next.mgcanvas", replaced
-    assert read()["objects"][0]["label"] == original and read()["revision"] == replaced["revision"]
+    page.evaluate("window.dispatchEvent(new Event('mgcanvas-close-request'))")
+    expect(page.locator("#status")).to_have_text("保存中…")
+    page.wait_for_function("desktopTestFiles.saves.length === 1")
+    assert page.evaluate("desktopTestFiles.saves[0].mode") == "current"
+    saved_label = page.evaluate("JSON.parse(desktopTestFiles.saves[0].encoded).document.objects['flow-submit'].label")
+    assert saved_label == draft_value
+    page.evaluate("fileName => desktopTestFiles.finish({fileId: 'resumed-file', fileName})", FIXTURE.name)
+    page.wait_for_function("desktopTestFiles.closeRequests === 1")
     assert invoke("call", name="canvas_edit", arguments=batch)["code"] == "STALE"
-    assert not errors, errors
+    assert not errors and not dialogs, (errors, dialogs)
     page.close()
+
+    legacy = context.new_page()
+    legacy.goto(url)
+    assert not json.loads(invoke_on(legacy, "snapshot")["encoded"])["document"]["order"]
+    open_header_disclosure(legacy, "file-history")
+    legacy.locator("#desktop-legacy-open").click()
+    expect(legacy.locator("#status")).to_contain_text("项目已打开")
+    assert json.loads(invoke_on(legacy, "snapshot")["encoded"])["document"] == expected["document"]
+    assert legacy.evaluate("localStorage.getItem('mg-canvas-engine:m1:board')") == encoded
+    legacy.close()
 
 
 def verify_new_desktop_project(main, invoke):
@@ -300,7 +296,7 @@ def verify_new_desktop_project(main, invoke):
     project = opened.value
     title, status, save = (project.locator("#" + id) for id in ["project-title", "status", "save"])
     expect(title).to_have_text("未命名")
-    expect(status).to_have_text("未保存")
+    expect(status).to_have_text("新建画板")
     initial = invoke(project, "snapshot")
     empty = json.loads(initial["encoded"])
     assert not empty["document"]["order"] and not empty["assets"], initial
@@ -319,22 +315,36 @@ def verify_new_desktop_project(main, invoke):
         "operations": [{"op": "node", "id": "flow-submit", "label": "独立窗口草稿", "x": 0, "y": 0}],
     })
     assert edited["ok"], edited
-    save.click()
-    expect(status).to_have_text("未保存 · 请选择保存位置")
+    expect(status).to_have_text("已自动保存恢复文件")
+    assert project.evaluate("desktopTestFiles.checkpoints[0].draftId.startsWith('draft-')")
+    open_header_disclosure(project, "file-history")
+    project.locator("#desktop-settings-open").click()
+    settings = project.get_by_role("dialog", name="设置")
+    expect(settings).to_be_visible()
+    expect(settings.locator("#close-to-desktop")).to_be_checked()
+    settings.locator("#close-choose-path").check()
+    settings.get_by_role("button", name="关闭设置").click()
+    project.evaluate("window.dispatchEvent(new Event('mgcanvas-close-request'))")
+    expect(status).to_have_text("保存中…")
     expect(save).to_be_disabled()
+    project.wait_for_function("desktopTestFiles.saves.length === 1")
     calls = project.evaluate("desktopTestFiles.saves")
-    assert len(calls) == 1 and calls[0].get("fileId") is None and calls[0]["suggestedName"] == "未命名"
+    assert calls[0].get("fileId") is None and calls[0]["suggestedName"] == "未命名" and calls[0]["mode"] == "choose"
     assert json.loads(calls[0]["encoded"])["document"]["objects"]["flow-submit"]["label"] == "独立窗口草稿"
     project.evaluate("desktopTestFiles.finish(null)")
-    expect(status).to_have_text("未保存 · 已取消选择保存位置")
+    expect(status).to_contain_text("已取消选择保存位置")
     expect(title).to_have_text("未命名")
-    project.once("dialog", lambda dialog: dialog.dismiss())
-    project.evaluate("window.dispatchEvent(new Event('mgcanvas-close-request'))")
     assert project.evaluate("desktopTestFiles.closeRequests") == 0
-
-    project.keyboard.press("Control+s")
-    expect(status).to_have_text("未保存 · 请选择保存位置")
+    open_header_disclosure(project, "file-history")
+    project.locator("#desktop-settings-open").click()
+    expect(settings.locator("#close-choose-path")).to_be_checked()
+    settings.locator("#close-to-desktop").check()
+    settings.get_by_role("button", name="关闭设置").click()
+    project.evaluate("window.dispatchEvent(new Event('mgcanvas-close-request'))")
+    project.wait_for_function("desktopTestFiles.saves.length === 2")
+    assert project.evaluate("desktopTestFiles.saves.at(-1).mode") == "desktop"
     project.evaluate("desktopTestFiles.finish({fileId: 'first-save', fileName: '巡检 初稿.mgcanvas'})")
+    project.wait_for_function("desktopTestFiles.closeRequests === 1")
     expect(title).to_have_text("巡检 初稿")
     expect(status).to_have_text("已保存到工程文件")
     saved = invoke(project, "snapshot")
@@ -346,18 +356,18 @@ def verify_new_desktop_project(main, invoke):
         "operations": [{"op": "update", "id": "flow-submit", "fields": {"label": "再次编辑"}}],
     })
     assert edited_again["ok"], edited_again
-    expect(status).to_have_text("未保存")
+    expect(status).to_have_text("已自动保存恢复文件")
     save.click()
     expect(status).to_have_text("保存中…")
     assert project.evaluate("desktopTestFiles.saves.at(-1).fileId") == "first-save"
     project.evaluate("desktopTestFiles.finish(null, '磁盘上的工程文件已更改')")
-    expect(status).to_have_text("未保存 · 保存失败：磁盘上的工程文件已更改")
+    expect(status).to_contain_text("保存失败 · 磁盘上的工程文件已更改")
     save.click()
     expect(status).to_have_text("保存中…")
     project.evaluate("desktopTestFiles.finish({fileId: 'first-save', fileName: '巡检 初稿.mgcanvas'})")
     expect(status).to_have_text("已保存到工程文件")
     project.evaluate("window.dispatchEvent(new Event('mgcanvas-close-request'))")
-    assert project.evaluate("desktopTestFiles.closeRequests") == 1
+    project.wait_for_function("desktopTestFiles.closeRequests === 2")
     project.close()
 
 

@@ -29,6 +29,7 @@ export class WorkspaceUI {
   readonly layers=new ViewState<readonly LayerEntry[]>([]);
   readonly searchVersion=new ViewState(0);
   readonly topics=new ViewState<TopicTreeView|undefined>(undefined);
+  readonly desktopDrafts=new ViewState<readonly {id:string;modified:number;restore:()=>void}[]|undefined>(undefined);
   readonly menu=new ViewState<readonly MenuEntry[]>([]);
   private controls=new Map<string,ViewState<Readonly<ControlState>>>();
   private actions=new Map<string,Map<string,(event:Event)=>void>>();

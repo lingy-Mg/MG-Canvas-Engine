@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { EditorSession } from "../session/editor.ts";
 import { MindMapInput } from "../features/mindmap-input.ts";
-import { deleteTopic,dropPlan,finishTopicDraft,foldTopic,getMap,moveTopic,newMindDraft,parentIndex,reorderTopic,setMindStyle,topicDraft,topSide,visibleTopic } from "../features/mindmap.ts";
+import { deleteTopic,dropPlan,finishTopicDraft,foldTopic,getMap,importTopicOutline,moveTopic,newMindDraft,parentIndex,reorderTopic,setMindStyle,topicDraft,topSide,visibleTopic } from "../features/mindmap.ts";
 import type { TopicDraft,TopicRef } from "../features/mindmap.ts";
 import { topicEditKey } from "../features/plain-text.ts";
 import { layoutMap,topicBoxes } from "../features/mindmap-layout.ts";
@@ -137,9 +137,32 @@ test("mouse target preview marks valid reparent, rejects a cycle, and cancels wi
   assert(mind.down(2,"mouse",source));mind.move(2,valid);assert.equal(mind.decor().drop?.valid,true);
   mind.cancelPointer();assert(!mind.up(2,valid));assert.strictEqual(e.doc,before);
   assert(mind.down(3,"mouse",source));mind.move(3,valid);mind.up(3,valid);
-  assert.equal(parentIndex(getMap(e,map.id)!).get("child-a"),map.rootId);
+  assert.equal(parentIndex(getMap(e,map.id)!).get("child-a"),"child-b");
   assert.equal(topSide(getMap(e,map.id)!,"child-a"),topSide(map,"child-b"));
   assert.equal(mind.selected?.topicId,"child-a");e.undo();assert.strictEqual(e.doc,before);
+});
+
+test("Shift selects peers and their branches move together under an expanded target in tree order",()=>{
+  const {e,mind,screen}=env(),mapId="map-a";
+  const leaf=add(e,ref("child-a"),"保留子分支"),other=add(e,ref("root-a"),"另一个一级主题");
+  const target=add(e,ref("root-a"),"放置目标");
+  const existing=add(e,ref(target),"已有子节点");assert(foldTopic(e,ref(target)));
+  const before=getMap(e,mapId)!;
+  const tap=(topic:string,shift=false)=>{const p=screen(center(before,topic));assert(mind.down(1,"mouse",p,shift));mind.up(1,p);};
+  tap(other);tap(leaf,true);tap("child-a",true);
+  assert.deepEqual(new Set(e.selectedTopics.get(mapId)),new Set([other,leaf,"child-a"]));
+  const from=screen(center(before,leaf)),invalid=screen(center(before,other)),destination=screen(center(before,target));
+  assert(mind.down(2,"mouse",from));mind.move(2,invalid);assert.equal(mind.decor().drop?.valid,false);mind.up(2,invalid);
+  assert.strictEqual(getMap(e,mapId),before);
+  const revision=e.history.revision;
+  assert(mind.down(3,"mouse",from));mind.move(3,destination);assert(mind.decor().drop?.valid);mind.up(3,destination);
+  const after=getMap(e,mapId)!;
+  assert.equal(e.history.revision,revision+1);
+  assert.equal(after.topics[target].collapsed,false);
+  assert.deepEqual(after.topics[target].childIds,[existing,"child-a",other]);
+  assert.deepEqual(after.topics["child-a"].childIds,[leaf]);
+  assert.deepEqual(after.origin,before.origin);
+  e.undo();assert.strictEqual(getMap(e,mapId),before);
 });
 
 test("tap selects nested topic; top-edge drop reorders and a different map is not a valid drop target",()=>{
@@ -172,4 +195,30 @@ test("create gesture issues a draft; keyboard actions protect composition and su
   assert.equal(topicEditKey({...key,key:"Tab",shiftKey:true},false,false),undefined);
   assert.equal(topicEditKey(key,false,false),"commit");
   assert.equal(topicEditKey({...key,key:"Escape"},false,false),"cancel");
+});
+
+test("pasted outlines accept mixed list markers and indentation and commit the full hierarchy once",()=>{
+  const {e}=env(),before=e.doc;
+  const outline="- 会议室预约与门禁系统升级需求\r\n  服务器\r\n    - 服务器迁移\r\n      将现有系统迁移至校内服务器\r\n    Linux 环境搭建\r\n  - 后端程序\r\n    .NET 10\r\n  - 微信小程序\r\n  - 嵌入式门禁系统开发";
+  const root=importTopicOutline(e,outline,p(240,340))!;
+  const map=getMap(e,root.mapId)!,labels=(map:MindMap,id:string)=>map.topics[id].childIds.map(child=>map.topics[child].text);
+  assert.equal(map.topics[root.topicId].text,"会议室预约与门禁系统升级需求");
+  assert.deepEqual(labels(map,root.topicId),["服务器","后端程序","微信小程序","嵌入式门禁系统开发"]);
+  const [server,backend]=map.topics[root.topicId].childIds;
+  assert.deepEqual(labels(map,server),["服务器迁移","Linux 环境搭建"]);
+  assert.deepEqual(labels(map,backend),[".NET 10"]);
+  assert.equal(e.history.past.length,1);
+  assert(foldTopic(e,ref(backend,map.id)));
+  const target={mapId:map.id,topicId:backend};
+  assert(importTopicOutline(e,"\\- 功能一\\\n&#x20; \\- 补充说明\\\n功能二\n\t保留 Windows 路径 C:\\",p(0,0),target));
+  const inserted=getMap(e,map.id)!;
+  assert.equal(inserted.topics[backend].collapsed,false);
+  assert.deepEqual(labels(inserted,backend),[".NET 10","功能一","功能二"]);
+  const [,first,second]=inserted.topics[backend].childIds;
+  assert.deepEqual(labels(inserted,first),["补充说明"]);
+  assert.deepEqual(labels(inserted,second),["保留 Windows 路径 C:\\"]);
+  assert.throws(()=>importTopicOutline(e,"- \n ",p(0,0),target),/至少一行/);
+  assert.strictEqual(getMap(e,map.id),inserted);
+  e.undo();assert.deepEqual(labels(getMap(e,map.id)!,backend),[".NET 10"]);
+  e.undo();e.undo();assert.strictEqual(e.doc,before);
 });

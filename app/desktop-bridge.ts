@@ -1,5 +1,4 @@
 import {invoke,isTauri} from "@tauri-apps/api/core";
-import {getCurrentWebview} from "@tauri-apps/api/webview";
 import {isRecord} from "../core/document.ts";
 import {CommandError} from "../features/board-commands.ts";
 import type {CanvasToolPayload,CanvasTools} from "../platform/canvas-tools.ts";
@@ -7,11 +6,15 @@ import {readProjectNames} from "../platform/project.ts";
 
 type Job={id:string;action:string;args:unknown};
 type Invoke=typeof invoke;
+export type DesktopRecovery=Readonly<{encoded:string;draft?:unknown;copyOnly:boolean}>;
+export type DesktopDraft=Readonly<{id:string;modified:number}>;
+export type DesktopOpen=Readonly<{fileName:string;encoded?:string;fileId:string;recovery?:DesktopRecovery}>;
+export type DesktopSaveMode="current"|"choose"|"desktop";
 type Hooks={
   signal:AbortSignal;
   ready:Promise<void>;
   tools:CanvasTools;
-  open:(fileName:string,encoded:string,fileId?:string)=>Promise<CanvasToolPayload>;
+  open:(project:DesktopOpen)=>Promise<CanvasToolPayload>;
   snapshot:()=>CanvasToolPayload;
 };
 
@@ -26,8 +29,11 @@ async function dispatch(job:Job,hooks:Hooks):Promise<CanvasToolPayload>{
         return (await hooks.tools.callTool(args.name,args.arguments,hooks.signal)).structuredContent;
       case "open":{
         const {fileName}=readProjectNames(args);
-        if(!fileName||typeof args.encoded!=="string")return {ok:false,code:"INVALID",message:"桌面打开请求缺少项目名称或内容。"};
-        return await hooks.open(fileName,args.encoded,typeof args.fileId==="string"?args.fileId:undefined);
+        const encoded=typeof args.encoded==="string"?args.encoded:undefined;
+        const entry=args.recovery;
+        const recovery=isRecord(entry)&&typeof entry.encoded==="string"?{encoded:entry.encoded,draft:entry.draft??undefined,copyOnly:entry.copyOnly===true}:undefined;
+        if(!fileName||typeof args.fileId!=="string"||encoded===undefined&&!recovery)return {ok:false,code:"INVALID",message:"桌面打开请求缺少项目名称或内容。"};
+        return await hooks.open({fileName,encoded,fileId:args.fileId,recovery});
       }
       case "snapshot":return hooks.snapshot();
       default:return {ok:false,code:"INVALID",message:"未知的桌面操作。"};
@@ -106,8 +112,14 @@ function pause(ms:number,signal:AbortSignal):Promise<void>{
 
 export const isDesktopWorkbench=isTauri;
 export const attachDesktopBridge=createDesktopBridge(invoke);
-export const isNewDesktopProject=()=>getCurrentWebview().label.startsWith("project-");
 export const newDesktopProject=()=>invoke<void>("desktop_new_project");
 export const closeDesktopProject=()=>invoke<void>("desktop_close_project");
-export const saveDesktopProject=(encoded:string,fileId:string|undefined,suggestedName:string)=>
-  invoke<{fileId:string;fileName:string}|null>("desktop_save_project",{encoded,fileId,suggestedName});
+export const openDesktopFile=()=>invoke<CanvasToolPayload>("desktop_open_project");
+export const saveDesktopProject=(encoded:string,fileId:string|undefined,suggestedName:string,mode:DesktopSaveMode)=>
+  invoke<{fileId:string;fileName:string}|null>("desktop_save_project",{encoded,fileId,suggestedName,mode});
+export const checkpointDesktop=(encoded:string,fileId:string|undefined,draftId:string,draft?:unknown)=>
+  invoke<string|null>("desktop_checkpoint",{encoded,fileId,draftId,draft});
+export const bindDesktopProject=(previousId?:string,fileId?:string,draftId?:string)=>
+  invoke<void>("desktop_bind_project",{previousId,fileId,draftId});
+export const listDesktopDrafts=()=>invoke<DesktopDraft[]>("desktop_drafts");
+export const readDesktopDraft=(draftId:string)=>invoke<DesktopRecovery>("desktop_drafts",{draftId});

@@ -234,6 +234,18 @@ export class EditorSession {
     return this.keep(this.picked.filter(item=>!unit.has(item)));
   }
   select(id?: Id, shift=false): void { if(this.pick(id,shift)){if(this.transforming||this.draggingObjects)this.cancel();else this.emit();} }
+  toggleTopic(mapId:Id,topicId:Id,focused?:{mapId:Id;topicId:Id}):void {
+    const map=objectById(this.doc,mapId);
+    if(this.busy||map?.kind!=="mindmap"||this.isHidden(mapId)||!Object.hasOwn(map.topics,topicId))return;
+    const ranges=new Map(this.topicRanges);
+    if(focused&&this.picked.includes(focused.mapId))ranges.set(focused.mapId,new Set([focused.topicId]));
+    const topics=new Set(ranges.get(mapId));
+    if(topics.has(topicId))topics.delete(topicId);else topics.add(topicId);
+    if(topics.size)ranges.set(mapId,topics);else ranges.delete(mapId);
+    this.topicRanges=ranges;
+    this.keep(topics.size?[...this.picked,mapId]:this.picked.filter(id=>id!==mapId));
+    this.emit();
+  }
   selectAll():void { const inGroup=Boolean(this.groupScope)||this.topicRanges.size>0;if(this.topicRanges.size)this.topicRanges=new Map();this.groupScope=undefined;if(this.keep(this.doc.order)||inGroup){if(this.transforming||this.draggingObjects)this.cancel();else this.emit();} }
   setTool(tool: Tool): void { this.cancel(); this.tool = tool; this.emit(); }
   setCamera(camera: Camera): void { this.camera = camera; if(this.transforming||this.draggingObjects)this.cancel();else this.emit(); }

@@ -86,6 +86,32 @@ button:disabled{cursor:default;opacity:.45}
 .header-file-history{margin-block-start:4px;padding-block-start:5px;border-block-start:1px solid var(--line)}
 .header-file-history .header-section-label{padding:3px 9px;color:var(--muted);font-size:11px}
 .header-file-history .header-file-action{overflow-wrap:anywhere}
+.workspace-dialog{
+  width:min(500px,calc(100vw - 32px));max-height:calc(100dvh - 32px);overflow:auto;
+  padding:20px 24px;border:1px solid var(--line);border-radius:15px;background:var(--surface);color:var(--text);
+  box-shadow:0 18px 60px var(--shadow-lg)
+}
+.workspace-dialog::backdrop{background:rgb(9 13 25 / .48)}
+.workspace-dialog-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-block-end:14px}
+.workspace-dialog-heading h2{margin:0;color:var(--head);font-size:19px;line-height:1.35}
+.dialog-close{width:32px;height:32px;color:var(--secondary)}
+.workspace-dialog p{margin:4px 0 14px;color:var(--secondary);overflow-wrap:anywhere}
+.workspace-dialog-actions{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;margin-block-start:18px}
+.settings-section{padding-block:13px;border-block-start:1px solid var(--line)}
+.settings-section:last-child{padding-block-end:0}
+.settings-section h3,.save-options legend{margin:0;color:var(--head);font-size:13px;font-weight:680}
+.save-options{display:grid;gap:7px;margin:0;padding:0;border:0}
+.save-options legend{margin-block-end:8px}
+.save-options label{display:flex;align-items:flex-start;gap:9px;padding:9px 11px;border:1px solid var(--line);border-radius:8px;cursor:pointer}
+.save-options label:has(input:checked){border-color:var(--focus);background:var(--soft)}
+.save-options input{margin-block-start:4px;accent-color:var(--blue)}
+.save-options small,.draft-list small{display:block;margin-block-start:2px;color:var(--muted)}
+.draft-list{margin:6px 0 0;padding:0;list-style:none}
+.draft-list li{display:flex;align-items:center;justify-content:space-between;gap:8px;padding-block:6px}
+.outline-dialog{width:min(590px,calc(100vw - 32px))}
+.outline-field{display:block;margin-block-end:8px;color:var(--secondary)}
+#mind-outline-text{width:100%;height:clamp(128px,42vh,340px);resize:vertical;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--well);tab-size:2;white-space:pre}
+.dialog-error{color:var(--warning)}
 .header-view-settings{inset-inline-end:0;width:284px;padding:12px}
 .header-section-label{font-size:12px;font-weight:650;color:var(--head)}
 .view-appearance>.header-section-label{margin-block-end:7px}

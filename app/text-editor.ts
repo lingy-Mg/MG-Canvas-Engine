@@ -1,5 +1,5 @@
 import {objectEditingView} from "./object-editing-view.ts";
-import { autoLabelInk,canvasThemes,contrastInk,labelSurface,standaloneInk } from "../platform/theme.ts";
+import { autoLabelInk,canvasThemes,labelSurface,standaloneInk } from "../platform/theme.ts";
 import type { WorkspaceTheme } from "../platform/theme.ts";
 import { nodeFont, standaloneFont } from "../platform/text-metrics.ts";
 import { boxBounds,worldToScreen } from "../core/geometry.ts";
@@ -10,7 +10,7 @@ import {CardEditor} from "./card-editor.ts";
 import type {DraftTarget,TextDraft} from "../platform/workspace-store.ts";
 import {overflowEdit} from "../features/text-layout.ts";
 import { editKey, topicEditKey,textBoxWithSize,textHeight,MAX_LABEL_LENGTH,MAX_TOPIC_LENGTH,MAX_TEXT_LENGTH } from "../features/plain-text.ts";
-type NodeStyle=Readonly<{fill:string;weight:number}&({kind:"label";backdrop?:()=>string|undefined}|{kind:"topic";autoWidth:boolean;surfaceInk:boolean;layout:(value:string)=>Box;present?:()=>Box|undefined})>
+type NodeStyle=Readonly<{fill:string;weight:number}&({kind:"label";backdrop?:()=>string|undefined}|{kind:"topic";autoWidth:boolean;darkFill:string;darkColor:string;layout:(value:string)=>Box;present?:()=>Box|undefined})>
   | Readonly<{kind:"cell";next:(step:number)=>void}>;
 type Follow="child"|"sibling";
 type Finish=(text?:string,follow?:Follow,outside?:boolean)=>void;
@@ -222,10 +222,10 @@ export class TextOverlay {
       if(!topic)style.transform="translateY(-50%) rotate("+current.box.rotation+"rad)";
       // A small or off-screen node needs a legible surface at the clamped position.
       const fits=fieldWidth<=boxW+.5&&font*lineHeight<=boxH&&Math.abs(y-origin.y-boxH/2)<1&&Math.abs(x-origin.x)<1;
-      const bg=canvasThemes[theme].bg;
-      const surface=(current.node.kind==="label"&&current.node.backdrop?.())||labelSurface(current.node.fill,theme);
+      const fill=current.node.kind==="topic"&&theme==="dark"?current.node.darkFill:current.node.fill;
+      const surface=(current.node.kind==="label"&&current.node.backdrop?.())||labelSurface(fill,theme);
       style.backgroundColor=fits?"transparent":surface;
-      style.color=current.node.kind==="label"?autoLabelInk("#212735",surface):current.node.surfaceInk?contrastInk(bg):current.item.color;
+      style.color=current.node.kind==="label"?autoLabelInk("#212735",surface):theme==="dark"?current.node.darkColor:current.item.color;
       return;
     }
     const boxWidth=freshText?boxW:Math.min(Math.max(1,width-18),Math.max(font*1.2,boxW));

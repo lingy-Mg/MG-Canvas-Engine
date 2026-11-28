@@ -118,7 +118,7 @@ test("third-level topics paint one branch-colored underline, use canvas contrast
   for(const theme of ["light","dark"] as const){
     const drawn=recorded(scene,undefined,theme);
     assert(!drawn.fills.has("transparent")&&!drawn.fills.has("#010203"));
-    assert.equal(drawn.textColors.get("预约管理"),"#fff");assert.equal(drawn.textColors.get("第二级"),"#000");
+    assert.equal(drawn.textColors.get("预约管理"),"#fff");assert.equal(drawn.textColors.get("第二级"),theme==="light"?"#000":"#fff");
     assert.equal(drawn.textColors.get("第三级"),theme==="light"?"#000":"#fff");
     const cam=fitScene(scene,800,550);
     const snapped=(x:number)=>(Math.round(x*cam.zoom+cam.offset.x)-cam.offset.x)/cam.zoom;

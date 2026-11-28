@@ -8,7 +8,7 @@ import {MindMapInput} from "../features/mindmap-input.ts";
 import {finishTopicDraft,getMap,topicDraft,setMindStyle,setTopicAppearance} from "../features/mindmap.ts";
 import {topicBox} from "../features/mindmap-layout.ts";
 import {deleteBoardSelection} from "../features/flow.ts";
-import {captureClipboard,prepareClipboardCut} from "../features/clipboard.ts";
+import {captureClipboard,captureTopicClipboard,decodeClipboard,encodeClipboard,pasteTopicClipboard,prepareClipboardCut} from "../features/clipboard.ts";
 import {AssetVault} from "../features/image-assets.ts";
 import {decodeProject,encodeProject} from "../platform/project.ts";
 import {canvasThemes,contrastRatio,type WorkspaceTheme} from "../platform/theme.ts";
@@ -139,7 +139,8 @@ test("each map's five style settings reflow and paint, keep node overrides, undo
     for(const mode of ["light","dark"] as const)for(const id of [map.rootId,"child-a",first.topicId,deep.topicId]){
       const p=paint({...styled,theme},id,mode),background=p.fill==="transparent"?canvasThemes[mode].bg:p.fill;
       assert(contrastRatio(p.textColor,background)!>=4.5);
-      if(id===deep.topicId){assert(p.underline&&p.surfaceInk);assert.equal(p.fill,"transparent");assert.equal(p.textColor,mode==="dark"?"#fff":"#000");}
+      if(mode==="dark")assert.equal(p.textColor,"#fff");
+      if(id===deep.topicId){assert(p.underline);assert.equal(p.fill,"transparent");assert.equal(p.textColor,mode==="dark"?"#fff":"#000");}
     }
   }
   assert.strictEqual(e.doc.objects["map-b"],other);e.undo();assert.strictEqual(current(),before);e.redo();
@@ -148,6 +149,30 @@ test("each map's five style settings reflow and paint, keep node overrides, undo
   const reopenedDoc=decodeProject(bytes).document,reopened=reopenedDoc.objects[map.id];
   assert.equal(encodeProject(reopenedDoc,vault),bytes);
   assert.deepEqual(reopened,styled);assert(reopened.kind==="mindmap");assert.deepEqual(paint(reopened,deep.topicId),paint(styled,deep.topicId));
+});
+
+test("single-node clipboard keeps its own appearance, preserves descendants on cut and pastes only that node into a map",()=>{
+  const {e,mind,vault,current}=setup(),map=current(),source={mapId:map.id,topicId:"child-a"};
+  const draft=topicDraft(e,source,"child")!;assert(finishTopicDraft(e,draft,"应保留的子节点"));
+  const style={width:130,textColor:"#102030"};assert(setTopicAppearance(e,source,style));
+  assert(mind.focus(map.id,source.topicId));const selected=()=>mind.selected;
+  const fragment=decodeClipboard(encodeClipboard(captureTopicClipboard(e.doc,source,vault)!))!;
+  assert(fragment.topic);assert.deepEqual(Object.keys((fragment.document.objects[map.id] as MindMap).topics),[source.topicId]);
+  const stale=prepareClipboardCut(e,vault,selected)!;
+  assert(mind.focus(map.id,"child-b"));assert(!stale.remove());assert(current().topics[source.topicId]);
+  assert(mind.focus(map.id,map.rootId));assert.equal(prepareClipboardCut(e,vault,selected),undefined);
+  assert(mind.focus(map.id,source.topicId));const before=current(),cut=prepareClipboardCut(e,vault,selected)!;
+  assert(cut.remove());assert(!current().topics[source.topicId]);
+  assert.deepEqual(current().topics[map.rootId].childIds,[draft.topicId,"child-b"]);
+  const dest={mapId:"map-b",topicId:"root-b"},existing=e.doc.objects[dest.mapId] as MindMap;
+  const pasted=pasteTopicClipboard(e,decodeClipboard(cut.payload)!,dest)!;
+  const inserted=e.doc.objects[dest.mapId] as MindMap;
+  assert.notEqual(pasted.topicId,source.topicId);
+  assert.deepEqual(inserted.topics[dest.topicId].childIds,[...existing.topics[dest.topicId].childIds,pasted.topicId]);
+  assert.equal(inserted.topics[pasted.topicId].text,before.topics[source.topicId].text);
+  assert.deepEqual(inserted.topics[pasted.topicId].appearance,style);assert.deepEqual(inserted.topics[pasted.topicId].childIds,[]);
+  e.undo();assert.strictEqual(e.doc.objects[dest.mapId],existing);e.undo();assert.strictEqual(current(),before);
+  assert(e.setLayerLocks([dest.mapId],true));assert.equal(pasteTopicClipboard(e,fragment,dest),undefined);
 });
 
 test("partial selection copies and removes only the intersecting topics and invalidates a stale cut",()=>{

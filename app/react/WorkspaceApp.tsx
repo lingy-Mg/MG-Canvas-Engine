@@ -10,6 +10,7 @@ import {LayersPanel} from "./LayersPanel.tsx";
 import {ToolDock} from "./ToolDock.tsx";
 import {GlyphLibrary} from "./GlyphLibrary.tsx";
 import {ObjectEditingLayer} from "./ObjectEditingLayer.tsx";
+import {WorkspaceDialogs} from "./WorkspaceDialogs.tsx";
 
 function ContextMenu(){
   const items=useView(useWorkspace().menu);
@@ -42,5 +43,6 @@ export function WorkspaceApp({source}:{source:WorkspaceSource}){
     <Control as="input" id="project-picker" type="file" accept=".mgcanvas,.md,.markdown,application/json,text/markdown" hidden/>
     <Control as="input" id="markdown-picker" type="file" accept=".md,.markdown,text/markdown,text/plain" hidden/>
     <ContextMenu/>
+    <WorkspaceDialogs/>
   </WorkspaceContext.Provider>;
 }

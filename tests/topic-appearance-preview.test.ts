@@ -4,7 +4,7 @@ import {readFileSync} from "node:fs";
 import type {MindMap,Topic} from "../core/document.ts";
 import {decodeProject,encodeProject} from "../platform/project.ts";
 import {AssetVault} from "../features/image-assets.ts";
-import {withTopicAppearance,parentIndex,revealTopicPath,setTopicAppearance} from "../features/mindmap.ts";
+import {withTopicAppearance,withTopicAppearances,parentIndex,revealTopicPath,setTopicAppearance} from "../features/mindmap.ts";
 import {layoutMap,topicAt,topicBox,topicTier} from "../features/mindmap-layout.ts";
 import {MindMapInput} from "../features/mindmap-input.ts";
 import {EditorSession} from "../session/editor.ts";
@@ -24,6 +24,18 @@ test("topic style planning validates nullable overrides, changes only the stable
   const e=new EditorSession(doc);assert(setTopicAppearance(e,ref,style));assert(!setTopicAppearance(e,ref,style));
   assert.equal(e.history.past.length,1);assert.equal((e.doc.objects[map.id] as MindMap).topics.desk.collapsed,true);
   e.undo();assert.equal(encodeProject(e.doc,new AssetVault()),raw);
+});
+test("batch appearance preserves per-node overrides, validates all targets and shares topology",()=>{
+  const base=withTopicAppearance(map,ref.topicId,{width:90})!,ids=[ref.topicId,"root"],parents=parentIndex(base);
+  const update=(style?:Topic["appearance"])=>({...style,textColor:"#fff2d0"});
+  const next=withTopicAppearances(base,ids,update)!;
+  assert.equal(parentIndex(next),parents);
+  assert.deepEqual(next.topics[ref.topicId].appearance,{width:90,textColor:"#fff2d0"});
+  assert.deepEqual(next.topics.root.appearance,{textColor:"#fff2d0"});
+  assert.strictEqual(next.topics.desk,base.topics.desk);
+  assert.strictEqual(withTopicAppearances(next,ids,update),next);
+  assert.equal(withTopicAppearances(base,[ref.topicId,"missing"],update),undefined);
+  assert.equal(withTopicAppearances(base,ids,style=>style?.width?update(style):{width:Infinity}),undefined);
 });
 test("revealed topic preview supplies the exact picked and selected box while pointer movement keeps the committed map",()=>{
   const e=new EditorSession(doc,{zoom:1,offset:{x:0,y:0}}),committed=e.doc,source=committed.objects[map.id] as MindMap;let shown:MindMap|undefined;

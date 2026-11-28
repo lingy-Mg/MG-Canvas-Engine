@@ -1,7 +1,7 @@
 import {propertyWidget} from "./property-view.ts";
 import {MAX_TOPIC_STROKE,MAX_TOPIC_WIDTH,MIN_TOPIC_WIDTH} from "../core/document.ts";
-import type {BoardDocument,MindMap,TopicAppearance} from "../core/document.ts";
-import {foldTopic,MIND_THEMES,parentIndex,reorderTopic,withMindStyle,withTopicAppearance} from "../features/mindmap.ts";
+import type {BoardDocument,Id,MindMap,TopicAppearance} from "../core/document.ts";
+import {foldTopic,MIND_THEMES,parentIndex,reorderTopic,withMindStyle,withTopicAppearances} from "../features/mindmap.ts";
 import type {TopicRef} from "../features/mindmap.ts";
 import {DEFAULT_TOPIC_GAP} from "../features/mindmap-layout.ts";
 import type {LocalTopic} from "../features/mindmap-layout.ts";
@@ -60,7 +60,7 @@ function mapStyleControls(editor:EditorSession,map:MindMap,live:LiveProperties,s
   origin.append(legend,position);layout.append(origin);
 }
 
-type TopicActions=Readonly<{focus:(ref:TopicRef)=>void;rename:(ref:TopicRef)=>void;remove:(ref:TopicRef)=>void}>;
+type TopicActions=Readonly<{focus:(ref:TopicRef)=>void;rename:(ref:TopicRef)=>void;remove:(ref:TopicRef)=>void;pasteOutline:(ref:TopicRef)=>void}>;
 
 export function mindProperties(editor:EditorSession,map:MindMap,ref:TopicRef|undefined,row:LocalTopic|undefined,workspace:WorkspaceTheme,enabled:()=>boolean,actions:TopicActions){
   const form=document.createElement("form");form.className="transform mind-style";
@@ -76,7 +76,7 @@ export function mindProperties(editor:EditorSession,map:MindMap,ref:TopicRef|und
   if(root)mapStyleControls(editor,map,live,section);
   if(ref){
     const appearance=section("appearance",root?"根节点外观":"节点外观");
-    topicAppearanceControls(editor,map,ref,row,()=>workspace,live,appearance);
+    topicAppearanceControls(editor,new Map([[map.id,[ref.topicId]]]),live,appearance,{ref,row,theme:()=>workspace});
   }
   const structure=section("structure",root?"脑图操作":"分支操作");
   const target=ref??{mapId:map.id,topicId:map.rootId},topic=map.topics[target.topicId];
@@ -89,6 +89,7 @@ export function mindProperties(editor:EditorSession,map:MindMap,ref:TopicRef|und
   }
   if(!ref)command("编辑脑图",()=>actions.focus(target));
   else command("编辑节点文字",()=>actions.rename(target));
+  command("粘贴导入",()=>actions.pasteOutline(target));
   const name=root?"脑图":"分支";
   const fold=command((topic.collapsed?"展开":"折叠")+name,()=>foldTopic(editor,target),!topic.childIds.length);
   if(root)fold.id="fold";
@@ -101,41 +102,82 @@ export function mindProperties(editor:EditorSession,map:MindMap,ref:TopicRef|und
   return {...live,sections,syncTheme(theme:WorkspaceTheme){workspace=theme;live.sync();}};
 }
 
-function topicAppearanceControls(editor:EditorSession,map:MindMap,ref:TopicRef,row:LocalTopic|undefined,theme:()=>WorkspaceTheme,live:LiveProperties,section:HTMLElement){
-  const get=(d:BoardDocument)=>d.objects[map.id] as MindMap,topic=(d:BoardDocument)=>get(d).topics[ref.topicId];
+export function topicAppearanceControls(editor:EditorSession,targets:ReadonlyMap<Id,readonly Id[]>,live:LiveProperties,section:HTMLElement,
+  single?:{ref:TopicRef;row?:LocalTopic;theme:()=>WorkspaceTheme}){
+  const fills=new Map<Id,readonly Id[]>();
+  for(const [mapId,ids] of targets){
+    const map=editor.doc.objects[mapId] as MindMap,parents=parentIndex(map);
+    const framed=ids.filter(id=>{
+      const parent=parents.get(id),grandparent=parent&&parents.get(parent);
+      return !grandparent||grandparent===map.rootId;
+    });
+    if(framed.length)fills.set(mapId,framed);
+  }
   const grid=document.createElement("div");grid.className="transform-fields";section.append(grid);
-  const effective=(d:BoardDocument)=>topicPaint(get(d),topic(d),row??"right",theme());
-  const appearance=(d:BoardDocument,key:keyof TopicAppearance,v:string|number|undefined)=>{
-    const style={...topic(d).appearance,[key]:v};if(v===undefined)delete style[key];
-    return withTopicAppearance(get(d),ref.topicId,style);
-  };
+  const effective=single&&((d:BoardDocument)=>{
+    const map=d.objects[single.ref.mapId] as MindMap;
+    return topicPaint(map,map.topics[single.ref.topicId],single.row??"right",single.theme());
+  });
+  function appearance(d:BoardDocument,key?:keyof TopicAppearance,value?:string|number){
+    const changed=new Map<Id,MindMap>();
+    for(const [mapId,ids] of key==="fill"?fills:targets){
+      const map=d.objects[mapId] as MindMap;
+      const next=withTopicAppearances(map,ids,old=>{
+        if(!key)return;
+        const style={...old,[key]:value};if(value===undefined)delete style[key];
+        return style;
+      });
+      if(!next)return;
+      if(next!==map)changed.set(mapId,next);
+    }
+    return changed;
+  }
+  function fieldValue(d:BoardDocument,key:keyof TopicAppearance){
+    let value:TopicAppearance[typeof key]=undefined,first=true,overridden=false,mixed=false;
+    for(const [mapId,ids] of key==="fill"?fills:targets){
+      const map=d.objects[mapId] as MindMap;
+      for(const id of ids){
+        const raw=map.topics[id].appearance?.[key];
+        const next=typeof raw==="string"?raw.toLowerCase():raw;
+        overridden||=next!==undefined;
+        if(first){value=next;first=false;}else mixed||=value!==next;
+      }
+    }
+    return {value:mixed?undefined:value,overridden,mixed};
+  }
   function fieldRow(key:keyof TopicAppearance,title:string,caption:string){
     const row=document.createElement("div"),control=document.createElement("div");
     row.className="topic-field-row";control.className="topic-field-control";
     row.append(control);grid.append(row);
     const reset=propertyWidget(row,{kind:"action",className:"topic-field-reset",label:caption,title,
       run:()=>live.write(reset,title,d=>appearance(d,key,undefined),false)}) as HTMLButtonElement;
-    live.watch(()=>{reset.disabled=topic(editor.doc).appearance?.[key]===undefined;});
+    live.watch(()=>{reset.disabled=!fieldValue(editor.doc,key).overridden;});
     return control;
   }
-  const underline=effective(editor.doc).underline;
+  const underline=!fills.size;
   for(const [key,name,title] of [["fill","topicFill","填充"],["textColor","topicInk","文字"],["stroke","topicStroke",underline?"下划线颜色":"描边颜色"]] as const){
     if(key==="fill"&&underline)continue;
-    const field=fieldRow(key,key==="textColor"?"恢复自动字色":"恢复继承的"+title,key==="textColor"?"自动":"继承");
-    liveColor(live,()=>editor.doc,field,name,title,d=>topic(d).appearance?.[key],(d,v)=>appearance(d,key,v||undefined),
-      {placeholder:key==="textColor"?"自动":"继承"},d=>effective(d)[key]);
+    const caption=key==="textColor"?"自动":"继承";
+    const field=fieldRow(key,key==="textColor"?"恢复自动字色":"恢复继承的"+title,caption);
+    const color=liveColor(live,()=>editor.doc,field,name,title,d=>fieldValue(d,key).value as string|undefined,(d,v)=>appearance(d,key,v||undefined),
+      {placeholder:caption},effective&&((d)=>effective(d)[key]));
+    live.watch(()=>{color.input.placeholder=fieldValue(editor.doc,key).mixed?"不同值":caption;});
   }
   for(const [key,name,title,min,max] of [["width","topicWidth","节点宽度",MIN_TOPIC_WIDTH,MAX_TOPIC_WIDTH],["strokeWidth","topicStrokeWidth",underline?"下划线粗细":"描边粗细",0,MAX_TOPIC_STROKE]] as const){
     const control=fieldRow(key,key==="width"?"恢复自动宽度":"恢复继承的"+title,key==="width"?"自动":"继承");
-    const field=draftNumber(control,name,title,topic(editor.doc).appearance?.[key],min,max);
+    const read=(d:BoardDocument)=>fieldValue(d,key).value as number|undefined;
+    const field=draftNumber(control,name,title,read(editor.doc),min,max);
     if(key==="width")integerFields(field);
-    field.required=false;field.placeholder="自动";
-    live.input(field,"修改"+title,d=>topic(d).appearance?.[key],d=>{
+    field.required=false;
+    live.watch(()=>{field.placeholder=fieldValue(editor.doc,key).mixed?"不同值":key==="width"?"自动":"继承";});
+    live.input(field,"修改"+title,read,d=>{
       const n=numericInput(field);if(n===undefined||!Number.isFinite(n)||n<min||n>max)return;
       return appearance(d,key,n);
     },d=>appearance(d,key,undefined));
   }
   const inherit=propertyWidget(section,{kind:"action",className:"button topic-inherit",label:"继承脑图样式",
-    run:()=>live.write(inherit,"继承脑图样式",d=>withTopicAppearance(get(d),ref.topicId),false)}) as HTMLButtonElement;
-  live.watch(()=>{inherit.disabled=!topic(editor.doc).appearance;});
+    run:()=>live.write(inherit,"继承脑图样式",d=>appearance(d),false)}) as HTMLButtonElement;
+  live.watch(()=>{inherit.disabled=![...targets].some(([mapId,ids])=>{
+    const map=editor.doc.objects[mapId] as MindMap;return ids.some(id=>map.topics[id].appearance);
+  });});
 }

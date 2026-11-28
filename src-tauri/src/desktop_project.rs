@@ -1,10 +1,14 @@
-use mg_canvas_desktop::desktop_control::{read_project, stage_output, Failure, PROJECT_LIMIT};
+use mg_canvas_desktop::desktop_control::{open_input, stage_output, Failure, PROJECT_LIMIT};
+use serde::Serialize;
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
     ffi::OsString,
-    fs, io,
+    fs,
+    io::{self, Read},
     os::windows::ffi::OsStringExt,
     path::{Path, PathBuf},
+    time::UNIX_EPOCH,
 };
 use tauri::Window;
 use windows::{
@@ -13,72 +17,381 @@ use windows::{
         Foundation::ERROR_CANCELLED,
         System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_INPROC_SERVER},
         UI::Shell::{
-            Common::COMDLG_FILTERSPEC, FileSaveDialog, IFileSaveDialog, FOS_FORCEFILESYSTEM,
+            Common::COMDLG_FILTERSPEC, FileOpenDialog, FileSaveDialog, IFileDialog,
+            IFileOpenDialog, IFileSaveDialog, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM,
             FOS_OVERWRITEPROMPT, FOS_STRICTFILETYPES, SIGDN_FILESYSPATH,
         },
     },
 };
 
 type Revision = [u8; 32];
+const RECOVERY_MAGIC: &str = "MG-CANVAS-RECOVERY/1";
+const RECOVERY_EXT: &str = "mgcanvas-recovery";
+const DRAFT_LIMIT: usize = 2 * 1024 * 1024;
+const RECOVERY_LIMIT: usize = PROJECT_LIMIT + DRAFT_LIMIT + 256;
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Recovery {
+    pub encoded: String,
+    pub draft: Option<Value>,
+    pub copy_only: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DraftEntry {
+    pub id: String,
+    modified: u64,
+}
 
 #[derive(Clone)]
 pub struct ProjectFile {
     pub id: String,
     pub path: PathBuf,
     revision: Option<Revision>,
+    recovery: Option<Revision>,
+    unreadable_recovery: bool,
+}
+
+pub fn project_path(path: PathBuf) -> PathBuf {
+    if path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case(RECOVERY_EXT))
+    {
+        path.with_extension("mgcanvas")
+    } else {
+        path
+    }
 }
 
 impl ProjectFile {
-    pub fn opened(id: String, path: PathBuf, encoded: &str) -> Self {
+    pub fn new(id: String, path: PathBuf) -> Self {
         Self {
             id,
             path,
-            revision: Some(Sha256::digest(encoded.as_bytes()).into()),
+            revision: None,
+            recovery: None,
+            unreadable_recovery: false,
         }
+    }
+    pub fn open(
+        id: String,
+        path: PathBuf,
+    ) -> Result<(Self, Option<String>, Option<Recovery>), Failure> {
+        if !path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("mgcanvas"))
+        {
+            return Err(Failure::new("INVALID", "请选择 .mgcanvas 工程文件。"));
+        }
+        let stored_recovery = read_file(&path.with_extension(RECOVERY_EXT), RECOVERY_LIMIT);
+        let unreadable_recovery = stored_recovery.is_err();
+        let stored_recovery = stored_recovery.ok().flatten();
+        let mut recovery = stored_recovery.as_deref().and_then(decode_recovery);
+        let original = read_file(&path, PROJECT_LIMIT);
+        let (revision, encoded) = match original {
+            Ok(Some(bytes)) => {
+                let revision = digest(&bytes);
+                let encoded = String::from_utf8(bytes)
+                    .map_err(|_| Failure::new("INVALID", "工程文件不是有效的 UTF-8。"));
+                if recovery.is_none() && encoded.is_err() {
+                    return Err(encoded.unwrap_err());
+                }
+                (Some(revision), encoded.ok())
+            }
+            Ok(None) if recovery.is_some() => (None, None),
+            Err(_) if recovery.is_some() => (None, None),
+            Ok(None) => return Err(Failure::new("IO", "找不到工程文件。")),
+            Err(error) => return Err(error),
+        };
+        if let Some((base, candidate)) = &mut recovery {
+            candidate.copy_only = base.as_ref().copied() != revision;
+            if candidate.draft.is_none() && revision == Some(digest(candidate.encoded.as_bytes())) {
+                recovery = None;
+            }
+        }
+        let file = Self {
+            id,
+            path,
+            revision,
+            recovery: stored_recovery.as_deref().map(digest),
+            unreadable_recovery,
+        };
+        Ok((file, encoded, recovery.map(|(_, value)| value)))
     }
 
     pub fn selected(id: String, path: PathBuf) -> Result<Self, Failure> {
+        if disk_revision(&path.with_extension(RECOVERY_EXT), RECOVERY_LIMIT)?.is_some() {
+            return Err(Failure::new(
+                "CONFLICT",
+                "该位置已有恢复文件，请先打开相应工程或选择另一个文件名。",
+            ));
+        }
         Ok(Self {
             id,
-            revision: disk_revision(&path)?,
+            revision: disk_revision(&path, PROJECT_LIMIT)?,
             path,
+            recovery: None,
+            unreadable_recovery: false,
         })
     }
 
-    pub fn save(mut self, encoded: &str) -> Result<Self, Failure> {
-        if encoded.len() > PROJECT_LIMIT {
-            return Err(Failure::new("TOO_LARGE", "工程文件超过 72 MiB。"));
-        }
-        let temp = stage_output(&self.path, encoded.as_bytes())?;
-        if disk_revision(&self.path)? != self.revision {
+    pub fn verify(&self) -> Result<(), Failure> {
+        if disk_revision(&self.path, PROJECT_LIMIT)? != self.revision
+            || !self.unreadable_recovery
+                && disk_revision(&self.path.with_extension(RECOVERY_EXT), RECOVERY_LIMIT)?
+                    != self.recovery
+        {
             return Err(project_changed());
         }
-        if self.revision.is_some() {
-            temp.persist(&self.path)
-        } else {
-            temp.persist_noclobber(&self.path)
+        Ok(())
+    }
+
+    pub fn checkpoint(&mut self, encoded: &str, draft: Option<&Value>) -> Result<(), Failure> {
+        if disk_revision(&self.path, PROJECT_LIMIT)? != self.revision {
+            return Err(project_changed());
         }
-        .map_err(|failure| {
-            if failure.error.kind() == io::ErrorKind::AlreadyExists {
-                project_changed()
-            } else {
-                Failure::io(failure.error)
+        let recovery = self.path.with_extension(RECOVERY_EXT);
+        if self.unreadable_recovery && recovery.try_exists().map_err(Failure::io)? {
+            return Err(Failure::new("CONFLICT", "工程旁的恢复文件无法读取。"));
+        }
+        let bytes = recovery_bytes(self.revision, encoded, draft)?;
+        self.recovery = Some(replace(&recovery, &bytes, self.recovery, RECOVERY_LIMIT)?);
+        self.unreadable_recovery = false;
+        Ok(())
+    }
+
+    pub fn save(&mut self, encoded: &str) -> Result<(), Failure> {
+        check_project_size(encoded)?;
+        // Publish a complete recovery snapshot before replacing a bound project.
+        self.checkpoint(encoded, None)?;
+        self.revision = Some(replace(
+            &self.path,
+            encoded.as_bytes(),
+            self.revision,
+            PROJECT_LIMIT,
+        )?);
+        let path = self.path.with_extension(RECOVERY_EXT);
+        if disk_revision(&path, RECOVERY_LIMIT).ok() == Some(self.recovery) {
+            if fs::remove_file(path).is_ok() {
+                self.recovery = None;
             }
-        })?;
-        self.revision = Some(Sha256::digest(encoded.as_bytes()).into());
-        Ok(self)
+        }
+        Ok(())
     }
 }
 
-fn disk_revision(path: &Path) -> Result<Option<Revision>, Failure> {
+fn digest(bytes: &[u8]) -> Revision {
+    Sha256::digest(bytes).into()
+}
+
+fn hex(revision: Revision) -> String {
+    revision.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn parse_revision(value: &str) -> Option<Revision> {
+    if value.len() != 64 || !value.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let mut revision = [0; 32];
+    for (index, byte) in revision.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&value[index * 2..index * 2 + 2], 16).ok()?;
+    }
+    Some(revision)
+}
+
+fn check_project_size(encoded: &str) -> Result<(), Failure> {
+    if encoded.len() > PROJECT_LIMIT {
+        return Err(Failure::new("TOO_LARGE", "工程文件超过 72 MiB。"));
+    }
+    Ok(())
+}
+
+fn recovery_bytes(
+    base: Option<Revision>,
+    encoded: &str,
+    draft: Option<&Value>,
+) -> Result<Vec<u8>, Failure> {
+    check_project_size(encoded)?;
+    let base = base.map(hex).unwrap_or_else(|| "-".into());
+    let draft = draft.map_or_else(|| "null".into(), Value::to_string);
+    if draft.len() > DRAFT_LIMIT {
+        return Err(Failure::new("TOO_LARGE", "文字草稿超过恢复文件的容量。"));
+    }
+    let mut checksum = Sha256::new();
+    checksum.update(base.as_bytes());
+    checksum.update(b"\n");
+    checksum.update(draft.as_bytes());
+    checksum.update(b"\n");
+    checksum.update(encoded.as_bytes());
+    let checksum = hex(checksum.finalize().into());
+    let mut bytes = format!("{RECOVERY_MAGIC}\n{checksum}\n{base}\n{draft}\n").into_bytes();
+    bytes.extend_from_slice(encoded.as_bytes());
+    Ok(bytes)
+}
+
+fn decode_recovery(bytes: &[u8]) -> Option<(Option<Revision>, Recovery)> {
+    let (magic, rest) = std::str::from_utf8(bytes).ok()?.split_once('\n')?;
+    let (checksum, payload) = rest.split_once('\n')?;
+    if magic != RECOVERY_MAGIC || parse_revision(checksum)? != digest(payload.as_bytes()) {
+        return None;
+    }
+    let (base, rest) = payload.split_once('\n')?;
+    let base = if base == "-" {
+        None
+    } else {
+        Some(parse_revision(base)?)
+    };
+    let (draft, encoded) = rest.split_once('\n')?;
+    if draft.len() > DRAFT_LIMIT || check_project_size(encoded).is_err() {
+        return None;
+    }
+    let draft = serde_json::from_str::<Option<Value>>(draft).ok()?;
+    Some((
+        base,
+        Recovery {
+            encoded: encoded.to_owned(),
+            draft,
+            copy_only: false,
+        },
+    ))
+}
+
+fn read_file(path: &Path, limit: usize) -> Result<Option<Vec<u8>>, Failure> {
     match fs::symlink_metadata(path) {
         Ok(metadata) if metadata.is_file() => {
-            Ok(Some(Sha256::digest(read_project(path)?.as_bytes()).into()))
+            if metadata.len() > limit as u64 {
+                return Err(Failure::new("TOO_LARGE", "工程或恢复文件过大。"));
+            }
+            let mut bytes = Vec::new();
+            open_input(path)?
+                .take(limit as u64 + 1)
+                .read_to_end(&mut bytes)
+                .map_err(Failure::io)?;
+            if bytes.len() > limit {
+                return Err(Failure::new("TOO_LARGE", "工程或恢复文件过大。"));
+            }
+            Ok(Some(bytes))
         }
         Ok(_) => Err(Failure::new("INVALID", "请选择普通的 .mgcanvas 工程文件。")),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(Failure::io(error)),
     }
+}
+
+fn disk_revision(path: &Path, limit: usize) -> Result<Option<Revision>, Failure> {
+    Ok(read_file(path, limit)?.as_deref().map(digest))
+}
+
+fn replace(
+    path: &Path,
+    bytes: &[u8],
+    expected: Option<Revision>,
+    limit: usize,
+) -> Result<Revision, Failure> {
+    let temp = stage_output(path, bytes)?;
+    if disk_revision(path, limit)? != expected {
+        return Err(project_changed());
+    }
+    if expected.is_some() {
+        temp.persist(path)
+    } else {
+        temp.persist_noclobber(path)
+    }
+    .map_err(|failure| {
+        if failure.error.kind() == io::ErrorKind::AlreadyExists {
+            project_changed()
+        } else {
+            Failure::io(failure.error)
+        }
+    })?;
+    Ok(digest(bytes))
+}
+
+pub fn unused_desktop_project(directory: &Path, name: &str) -> Result<PathBuf, Failure> {
+    let stem = name.strip_suffix(".mgcanvas").unwrap_or(name);
+    for index in 1..=10_000 {
+        let path = directory.join(if index == 1 {
+            name.to_owned()
+        } else {
+            format!("{stem} ({index}).mgcanvas")
+        });
+        if !path.try_exists().map_err(Failure::io)?
+            && !path
+                .with_extension(RECOVERY_EXT)
+                .try_exists()
+                .map_err(Failure::io)?
+        {
+            return Ok(path);
+        }
+    }
+    Err(Failure::new("IO", "桌面上没有可用的工程文件名。"))
+}
+
+pub fn draft_path(directory: &Path, id: &str) -> Result<PathBuf, Failure> {
+    if !id.starts_with("draft-")
+        || !(7..=100).contains(&id.len())
+        || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    {
+        return Err(Failure::new("INVALID", "恢复文件编号无效。"));
+    }
+    Ok(directory.join(id).with_extension(RECOVERY_EXT))
+}
+
+pub fn list_drafts(directory: &Path) -> Result<Vec<DraftEntry>, Failure> {
+    let entries = match fs::read_dir(directory) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(Failure::io(error)),
+    };
+    let mut drafts = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(Failure::io)?;
+        let path = entry.path();
+        let Some(id) = path.file_stem().and_then(|stem| stem.to_str()) else {
+            continue;
+        };
+        if !path.extension().is_some_and(|ext| ext == RECOVERY_EXT)
+            || draft_path(directory, id).is_err()
+            || !entry.file_type().map_err(Failure::io)?.is_file()
+        {
+            continue;
+        }
+        let modified = entry
+            .metadata()
+            .ok()
+            .and_then(|meta| meta.modified().ok())
+            .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+            .map_or(0, |time| time.as_millis() as u64);
+        drafts.push(DraftEntry {
+            id: id.to_owned(),
+            modified,
+        });
+    }
+    drafts.sort_by_key(|entry| std::cmp::Reverse(entry.modified));
+    Ok(drafts)
+}
+
+pub fn read_draft(path: &Path) -> Result<Recovery, Failure> {
+    let bytes =
+        read_file(path, RECOVERY_LIMIT)?.ok_or_else(|| Failure::new("IO", "找不到恢复文件。"))?;
+    decode_recovery(&bytes)
+        .filter(|(base, _)| base.is_none())
+        .map(|(_, value)| value)
+        .ok_or_else(|| Failure::new("INVALID", "恢复文件不完整或校验失败。"))
+}
+
+pub fn save_draft(path: &Path, encoded: &str, draft: Option<&Value>) -> Result<(), Failure> {
+    fs::create_dir_all(path.parent().unwrap()).map_err(Failure::io)?;
+    let expected = disk_revision(path, RECOVERY_LIMIT)?;
+    replace(
+        path,
+        &recovery_bytes(None, encoded, draft)?,
+        expected,
+        RECOVERY_LIMIT,
+    )?;
+    Ok(())
 }
 
 fn project_changed() -> Failure {
@@ -90,34 +403,53 @@ fn project_changed() -> Failure {
 
 pub async fn choose_path(
     window: Window,
-    suggested_name: String,
+    suggested_name: Option<String>,
 ) -> Result<Option<PathBuf>, String> {
     let (send, reply) = tokio::sync::oneshot::channel();
     let owner = window.clone();
     window
         .run_on_main_thread(move || {
             // The Windows event loop owns the STA and the dialog's parent window.
-            let _ = send.send(show_dialog(&owner, &suggested_name));
+            let _ = send.send(show_dialog(&owner, suggested_name.as_deref()));
         })
         .map_err(|error| error.to_string())?;
     reply.await.map_err(|error| error.to_string())?
 }
 
-fn show_dialog(owner: &Window, suggested_name: &str) -> Result<Option<PathBuf>, String> {
+fn show_dialog(owner: &Window, suggested_name: Option<&str>) -> Result<Option<PathBuf>, String> {
     let owner = owner.hwnd().map_err(|error| error.to_string())?;
     let path = (|| unsafe {
-        let dialog: IFileSaveDialog =
-            CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER)?;
-        dialog.SetOptions(
-            dialog.GetOptions()? | FOS_FORCEFILESYSTEM | FOS_STRICTFILETYPES | FOS_OVERWRITEPROMPT,
-        )?;
-        dialog.SetTitle(w!("未保存：选择工程文件的保存位置"))?;
-        dialog.SetFileTypes(&[COMDLG_FILTERSPEC {
-            pszName: w!("MG Canvas 工程 (*.mgcanvas)"),
-            pszSpec: w!("*.mgcanvas"),
-        }])?;
+        let dialog: IFileDialog = if suggested_name.is_some() {
+            let save: IFileSaveDialog =
+                CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER)?;
+            save.into()
+        } else {
+            let open: IFileOpenDialog =
+                CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
+            open.into()
+        };
+        let options = dialog.GetOptions()? | FOS_FORCEFILESYSTEM | FOS_STRICTFILETYPES;
+        if let Some(name) = suggested_name {
+            dialog.SetOptions(options | FOS_OVERWRITEPROMPT)?;
+            dialog.SetTitle(w!("选择工程文件的保存位置"))?;
+            dialog.SetFileName(&HSTRING::from(name))?;
+        } else {
+            dialog.SetOptions(options | FOS_FILEMUSTEXIST)?;
+            dialog.SetTitle(w!("打开 MG Canvas 工程"))?;
+        }
+        let filter = if suggested_name.is_some() {
+            COMDLG_FILTERSPEC {
+                pszName: w!("MG Canvas 工程 (*.mgcanvas)"),
+                pszSpec: w!("*.mgcanvas"),
+            }
+        } else {
+            COMDLG_FILTERSPEC {
+                pszName: w!("MG Canvas 工程和恢复文件"),
+                pszSpec: w!("*.mgcanvas;*.mgcanvas-recovery"),
+            }
+        };
+        dialog.SetFileTypes(&[filter])?;
         dialog.SetDefaultExtension(w!("mgcanvas"))?;
-        dialog.SetFileName(&HSTRING::from(suggested_name))?;
         match dialog.Show(Some(owner)) {
             Ok(()) => {
                 let name = dialog.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?;
@@ -133,9 +465,10 @@ fn show_dialog(owner: &Window, suggested_name: &str) -> Result<Option<PathBuf>, 
     if path.as_ref().is_some_and(|path| {
         !path.is_absolute()
             || path.file_name().and_then(|name| name.to_str()).is_none()
-            || !path
-                .extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("mgcanvas"))
+            || !path.extension().is_some_and(|ext| {
+                ext.eq_ignore_ascii_case("mgcanvas")
+                    || suggested_name.is_none() && ext.eq_ignore_ascii_case(RECOVERY_EXT)
+            })
     }) {
         return Err("请选择有效的 .mgcanvas 文件名。".into());
     }
@@ -145,15 +478,16 @@ fn show_dialog(owner: &Window, suggested_name: &str) -> Result<Option<PathBuf>, 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mg_canvas_desktop::desktop_control::read_project;
 
     #[test]
     fn saves_chinese_paths_repeatedly_and_detects_external_changes() {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("图纸 初稿.mgcanvas");
-        let file = ProjectFile::selected("first".into(), path.clone()).unwrap();
-        let file = file.save("{\"title\":\"初稿\"}").unwrap();
+        let mut file = ProjectFile::selected("first".into(), path.clone()).unwrap();
+        file.save("{\"title\":\"初稿\"}").unwrap();
         assert_eq!(read_project(&path).unwrap(), "{\"title\":\"初稿\"}");
-        let file = file.save("{\"title\":\"新版\"}").unwrap();
+        file.save("{\"title\":\"新版\"}").unwrap();
         fs::write(&path, b"external change").unwrap();
         assert_eq!(file.save("{}").err().unwrap().code, "CONFLICT");
         assert_eq!(read_project(&path).unwrap(), "external change");
@@ -163,9 +497,95 @@ mod tests {
     fn a_new_file_cannot_replace_a_file_created_after_selection() {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("new.mgcanvas");
-        let file = ProjectFile::selected("first".into(), path.clone()).unwrap();
+        let mut file = ProjectFile::selected("first".into(), path.clone()).unwrap();
         fs::write(&path, b"existing").unwrap();
         assert_eq!(file.save("{}").err().unwrap().code, "CONFLICT");
         assert_eq!(read_project(&path).unwrap(), "existing");
+    }
+
+    #[test]
+    fn interrupted_writes_keep_the_last_valid_snapshot_and_finished_save_clears_it() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("画板.mgcanvas");
+        let sidecar = path.with_extension(RECOVERY_EXT);
+        let mut file = ProjectFile::selected("1".into(), path.clone()).unwrap();
+        file.save("original").unwrap();
+        let draft = serde_json::json!({"value":"正在编辑"});
+        file.checkpoint("checkpoint", Some(&draft)).unwrap();
+        // Death while staging another write leaves both published files intact.
+        let half = root.path().join(".tmp-pending");
+        fs::write(&half, b"MG-CANVAS-RECOVERY/1\npartial").unwrap();
+        let (mut reopened, original, recovered) =
+            ProjectFile::open("2".into(), path.clone()).unwrap();
+        let recovered = recovered.unwrap();
+        assert!(!recovered.copy_only);
+        assert_eq!(original.as_deref(), Some("original"));
+        assert_eq!(recovered.encoded, "checkpoint");
+        assert_eq!(recovered.draft, Some(draft));
+        reopened.save("checkpoint").unwrap();
+        assert!(!sidecar.exists());
+        assert_eq!(read_project(&path).unwrap(), "checkpoint");
+    }
+
+    #[test]
+    fn altered_recovery_is_ignored_and_an_external_edit_requires_recovering_a_copy() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("external.mgcanvas");
+        let sidecar = path.with_extension(RECOVERY_EXT);
+        let mut file = ProjectFile::selected("1".into(), path.clone()).unwrap();
+        file.save("original").unwrap();
+        file.checkpoint("checkpoint", None).unwrap();
+        let (_, _, copy) = ProjectFile::open("2".into(), path.clone()).unwrap();
+        assert!(!copy.unwrap().copy_only);
+        fs::write(&path, "external edit").unwrap();
+        let (_, original, copy) = ProjectFile::open("3".into(), path.clone()).unwrap();
+        assert_eq!(original.as_deref(), Some("external edit"));
+        assert!(copy.unwrap().copy_only);
+        let mut storage = fs::read(&sidecar).unwrap();
+        storage.pop();
+        fs::write(&sidecar, storage).unwrap();
+        assert!(ProjectFile::open("4".into(), path).unwrap().2.is_none());
+    }
+
+    #[test]
+    fn unreadable_recovery_allows_the_original_and_is_preserved_for_inspection() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("original.mgcanvas");
+        let sidecar = path.with_extension(RECOVERY_EXT);
+        let mut file = ProjectFile::selected("1".into(), path.clone()).unwrap();
+        file.save("original").unwrap();
+        fs::File::create(&sidecar)
+            .unwrap()
+            .set_len((RECOVERY_LIMIT + 1) as u64)
+            .unwrap();
+        let (mut reopened, original, recovery) =
+            ProjectFile::open("2".into(), project_path(sidecar.clone())).unwrap();
+        reopened.verify().unwrap();
+        assert_eq!(original.as_deref(), Some("original"));
+        assert!(recovery.is_none());
+        assert_eq!(
+            reopened.checkpoint("checkpoint", None).unwrap_err().code,
+            "CONFLICT"
+        );
+        assert_eq!(
+            sidecar.metadata().unwrap().len(),
+            (RECOVERY_LIMIT + 1) as u64
+        );
+    }
+
+    #[test]
+    fn untitled_recovery_stays_recoverable_and_desktop_names_skip_occupied_pairs() {
+        let root = tempfile::tempdir().unwrap();
+        let draft = draft_path(root.path(), "draft-test").unwrap();
+        assert!(draft_path(root.path(), "draft-../../other").is_err());
+        save_draft(&draft, "untitled", None).unwrap();
+        assert_eq!(read_draft(&draft).unwrap().encoded, "untitled");
+        assert_eq!(list_drafts(root.path()).unwrap()[0].id, "draft-test");
+        fs::write(root.path().join("未命名.mgcanvas"), "existing").unwrap();
+        fs::write(root.path().join("未命名 (2).mgcanvas-recovery"), "pending").unwrap();
+        assert_eq!(
+            unused_desktop_project(root.path(), "未命名.mgcanvas").unwrap(),
+            root.path().join("未命名 (3).mgcanvas")
+        );
     }
 }

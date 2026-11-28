@@ -126,7 +126,6 @@ export class CanvasView {
   private topics:TopicViewport;
   private grid=new DotGridPainter();
   private theme:WorkspaceTheme="light";
-  private surfaceInk=contrastInk(canvasThemes.light.bg);
   private inks=new Map<string,ReturnType<typeof canvasStroke>>();
   private ratio=1;
   private pixelsPerUnit=1;
@@ -141,7 +140,7 @@ export class CanvasView {
     this.overviewDetail=Boolean(options.overviewDetail);
   }
   setTheme(theme:WorkspaceTheme){
-    if(this.theme!==theme){this.theme=theme;this.surfaceInk=contrastInk(canvasThemes[theme].bg);this.inks.clear();}
+    if(this.theme!==theme){this.theme=theme;this.inks.clear();}
   }
   private ink(ink:string){
     const existing=this.inks.get(ink);
@@ -380,11 +379,13 @@ export class CanvasView {
       c.restore();
     }else if(item.kind==="nodeLabel"){
       if(item.fontSize*this.detailScale<readableText)return;
-      const ink=item.labelFill!==undefined?autoLabelInk("#212735",backdrop??labelSurface(item.labelFill,this.theme)):item.surfaceInk?this.surfaceInk:item.color;
+      const ink=item.labelFill!==undefined?autoLabelInk("#212735",backdrop??labelSurface(item.labelFill,this.theme)):
+        this.theme==="dark"?item.darkColor??item.color:item.color;
       this.labels.draw(c,item,ink);
     } else if (item.kind==="text") {
       if(item.size*this.detailScale<readableText)return;
-      c.font=nodeFont(item.size,item.weight); c.fillStyle=item.surfaceInk?this.surfaceInk:item.canvasInk&&this.ink(item.color).contrast<4.5?palette.ink:item.color; c.textAlign=item.align; c.textBaseline="middle";
+      const ink=this.theme==="dark"?item.darkColor??item.color:item.color;
+      c.font=nodeFont(item.size,item.weight); c.fillStyle=item.canvasInk&&this.ink(ink).contrast<4.5?palette.ink:ink; c.textAlign=item.align; c.textBaseline="middle";
       if (item.maxWidth && item.maxWidth>0) c.fillText(item.text,item.at.x,item.at.y,item.maxWidth);
       else c.fillText(item.text,item.at.x,item.at.y);
     } else if(item.kind==="tableGrid"){
@@ -492,13 +493,14 @@ export class CanvasView {
         c.restore();return;
       }
       c.save(); c.translate(b.at.x+w/2,b.at.y+h/2); c.rotate(b.rotation);c.translate(-w/2,-h/2);
-      c.fillStyle=item.fill;c.strokeStyle=item.stroke;
+      const fill=this.theme==="dark"?item.darkFill??item.fill:item.fill;
+      c.fillStyle=fill;c.strokeStyle=item.stroke;
       // Rounded stroke joins keep the visual bounds within a half-stroke of the shape path.
       if(item.strokeWidth!==undefined&&outline>0){c.lineWidth=outline;c.lineJoin="round";}
       else if(outline>0)c.lineWidth=outline;
       c.beginPath();
       traceShape(c,s,w,h,item.radius);
-      if(item.fill!=="transparent")c.fill();
+      if(fill!=="transparent")c.fill();
       if(outline>0){
         if(backdrop&&(contrastRatio(item.stroke,backdrop)??Infinity)<3){
           c.save();c.strokeStyle=contrastInk(backdrop);c.globalAlpha*=.3;

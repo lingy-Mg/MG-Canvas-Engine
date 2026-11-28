@@ -12,8 +12,13 @@ export function WorkspaceHeader(){
         </summary>
         <div id="file-actions" className="header-popover header-file-actions">
           <Control as="button" id="project-new" className="header-file-action" type="button" hidden title="在新窗口新建文件（Ctrl+N）" aria-keyshortcuts="Control+N"><HeaderGlyph name="plus"/>新建文件</Control>
+          <Control as="button" id="desktop-open" className="header-file-action" type="button" hidden><HeaderGlyph name="file"/>打开工程…</Control>
           <Control as="button" id="project-open" className="header-file-action" type="button" title="导入项目文件" aria-label="导入"><HeaderGlyph name="import"/>导入文件…</Control>
           <Control as="button" id="project-export" className="header-file-action" type="button" title="导出项目文件" aria-label="导出"><HeaderGlyph name="upload"/>导出工程文件…</Control>
+          <Control as="button" id="desktop-save-as" className="header-file-action" type="button" hidden><HeaderGlyph name="save"/>另存为…</Control>
+          <Control as="button" id="desktop-settings-open" className="header-file-action" type="button" hidden><HeaderGlyph name="sliders"/>设置</Control>
+          <Control as="button" id="desktop-drafts-open" className="header-file-action" type="button" hidden><HeaderGlyph name="history"/>恢复未命名画板…</Control>
+          <Control as="button" id="desktop-legacy-open" className="header-file-action" type="button" hidden><HeaderGlyph name="history"/>打开旧版现场…</Control>
           <Control id="file-recovery" className="header-file-history">
             <div className="header-section-label">保存历史</div>
             <Control as="button" id="open" className="header-file-action" type="button" title="打开最近保存的画板">重开最近保存</Control>

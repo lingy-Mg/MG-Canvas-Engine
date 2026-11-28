@@ -1,0 +1,151 @@
+"""Verify Windows desktop checkpoints, forced termination, recovery and clean close."""
+import argparse
+import ctypes
+from ctypes import wintypes
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import socket
+import subprocess
+import tempfile
+import time
+import uuid
+
+from playwright.sync_api import expect, sync_playwright
+from workspace_browser_controls import open_header_disclosure
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def wait_for(check, timeout=20):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        value = check()
+        if value:
+            return value
+        time.sleep(0.1)
+    raise AssertionError(f"Timed out waiting for {check.__name__}")
+
+
+def close_native_window(pid):
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    handles = []
+    callback = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+    @callback
+    def owned_window(hwnd, _):
+        owner = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
+        title = ctypes.create_unicode_buffer(512)
+        user32.GetWindowTextW(hwnd, title, len(title))
+        if owner.value == pid and "MG Canvas" in title.value:
+            handles.append(hwnd)
+        return True
+
+    user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    user32.EnumWindows.argtypes = [callback, wintypes.LPARAM]
+    user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    assert user32.EnumWindows(owned_window, 0) and len(handles) == 1, handles
+    assert user32.PostMessageW(handles[0], 0x0010, 0, 0)
+
+
+def verify(cli, gui, directory, shots):
+    project = directory / "强制结束 恢复检查.mgcanvas"
+    shutil.copyfile(ROOT / "docs/fixtures/Meeting-Room-Mobile-QA.mgcanvas", project)
+    sidecar = project.with_suffix(".mgcanvas-recovery")
+    original = project.read_bytes()
+    env = os.environ | {"MGCANVAS_INSTANCE": f"desktop-recovery-test-{uuid.uuid4()}"}
+    processes = []
+
+    def command(*args, data=None):
+        call = subprocess.run([cli, *args], env=env, cwd=directory, capture_output=True, timeout=25,
+                              input=None if data is None else json.dumps(data).encode("utf-8"))
+        return json.loads(call.stdout)
+
+    def launch(name, *args):
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+        launch_env = env | {"WEBVIEW2_USER_DATA_FOLDER": str(directory / name),
+                            "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS": f"--remote-debugging-port={port}"}
+        process = subprocess.Popen([gui, *args], cwd=directory, env=launch_env)
+        processes.append(process)
+        return process, port
+
+    def state(selected=False):
+        reply = command("read", "--stdin", data={"ids": ["flow-submit"]} if selected else {})
+        return reply if reply["ok"] else None
+
+    def checkpoint():
+        if not sidecar.exists():
+            return None
+        magic, digest, payload = sidecar.read_bytes().split(b"\n", 2)
+        assert magic == b"MG-CANVAS-RECOVERY/1" and hashlib.sha256(payload).hexdigest().encode() == digest
+        base, draft, content = payload.split(b"\n", 2)
+        assert base == hashlib.sha256(original).hexdigest().encode() and json.loads(draft) is None
+        return json.loads(content)
+
+    try:
+        running, _ = launch("before-crash", project)
+        initial = wait_for(lambda: (current if (current := state()) and current["board"]["id"] == "meeting-room-mobile-qa" else None))
+        text = "已自动保存的恢复内容"
+        edit = command("call", "canvas_edit", "--stdin", data={"baseRevision": initial["revision"], "operationId": "checkpoint",
+                       "operations": [{"op": "update", "id": "flow-submit", "fields": {"label": text}}]})
+        assert edit["ok"], edit
+        assert wait_for(checkpoint)["document"]["objects"]["flow-submit"]["label"] == text
+        running.kill()
+        running.wait(timeout=15)
+        assert project.read_bytes() == original and checkpoint()
+
+        running, port = launch("after-crash")
+        blank = wait_for(lambda: (current if (current := state()) and current["board"]["id"].startswith("board-") else None))
+        assert not blank["objects"]
+        with sync_playwright() as pw:
+            browser = pw.chromium.connect_over_cdp(f"http://127.0.0.1:{port}", timeout=15000)
+            page = browser.contexts[0].pages[0]
+            page.set_default_timeout(8000)
+            expect(page.locator("#project-title")).to_have_text("未命名")
+            with subprocess.Popen([cli, "open", project], cwd=directory, env=env, stdout=subprocess.PIPE) as opening:
+                dialog = page.locator("#desktop-project-recovery")
+                expect(dialog).to_be_visible()
+                if shots:
+                    shots.mkdir(parents=True, exist_ok=True)
+                    page.screenshot(path=shots / "recovery.png")
+                page.locator("#restore-project").click()
+                expect(dialog).to_be_hidden()
+                response, _ = opening.communicate(timeout=20)
+                assert json.loads(response)["ok"], response
+            assert state(True)["objects"][0]["label"] == text
+            if shots:
+                open_header_disclosure(page, "file-history")
+                page.locator('#desktop-settings-open').press("Enter")
+                settings = page.locator("#desktop-settings")
+                expect(settings).to_be_visible()
+                page.screenshot(path=shots / "settings.png")
+                settings.locator(".dialog-close").press("Enter")
+            close_native_window(running.pid)
+            assert running.wait(timeout=20) == 0
+        assert not sidecar.exists()
+        reopened = json.loads(project.read_bytes())
+        assert reopened["document"]["objects"]["flow-submit"]["label"] == text
+        assert reopened["assets"] == json.loads(original)["assets"]
+        print("Verified a real Windows desktop checkpoint, forced exit, blank restart, recovery selection and save on native close.")
+    finally:
+        for process in processes:
+            if process.poll() is None:
+                process.kill()
+                process.wait(timeout=15)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--cli", required=True, type=Path)
+    parser.add_argument("--gui", required=True, type=Path)
+    parser.add_argument("--shots", type=Path)
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory(prefix="mgcanvas-recovery-test-", ignore_cleanup_errors=True) as temporary:
+        verify(args.cli.resolve(strict=True), args.gui.resolve(strict=True), Path(temporary), args.shots)

@@ -13,13 +13,18 @@ def check(page, preview, shots):
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.on("dialog", lambda dialog: dialog.accept())
     page.add_init_script("""{
-      window.topicPoints = {};
+      window.topicPoints = {}; window.topicInks = {};
+      let clipboard = '';
+      Object.defineProperty(navigator, 'clipboard', {value: {
+        async writeText(text) {clipboard = text;}, async readText() {return clipboard;}
+      }});
       const fill = CanvasRenderingContext2D.prototype.fillText;
       CanvasRenderingContext2D.prototype.fillText = function(text,x,y,...rest) {
         if (this.canvas.id === 'canvas' && this.textAlign === 'center' && this.globalAlpha >= .99) {
           const point = new DOMPoint(x,y).matrixTransform(this.getTransform());
           const rect = this.canvas.getBoundingClientRect();
           topicPoints[text] = [rect.x + point.x * rect.width / this.canvas.width, rect.y + point.y * rect.height / this.canvas.height];
+          topicInks[text] = this.fillStyle;
         }
         return fill.call(this,text,x,y,...rest);
       };
@@ -51,7 +56,7 @@ def check(page, preview, shots):
     def frame():
         page.evaluate("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
 
-    def topic(text):
+    def position(text):
         frame()
         page.wait_for_function("text => !!topicPoints[text]", arg=text)
         if not page.evaluate("text=>document.elementFromPoint(...topicPoints[text])?.id==='canvas'",text):
@@ -59,7 +64,11 @@ def check(page, preview, shots):
             frame()
         x, y = page.evaluate("text => topicPoints[text]", text)
         assert page.evaluate("p=>document.elementFromPoint(...p)?.id", [x, y]) == "canvas", (text, x, y)
-        page.mouse.click(x, y)
+        return x, y
+
+    def topic(text, **click):
+        x, y = position(text)
+        page.mouse.click(x, y, **click)
         frame()
         return x, y
 
@@ -218,11 +227,75 @@ def check(page, preview, shots):
     page.locator("#undo").click()
     assert current()["topics"]["root"]["text"] == "会议室预约"
     set_workspace_theme(page, "dark")
-    page.set_viewport_size({"width":390,"height":780})
-    page.locator("#fit").click()
     frame()
-    if not page.get_by_role("button",name=theme,exact=True).is_visible():
-        topic("会议室预约")
+    assert page.evaluate("[topicInks['预约管理'],topicInks['归档'],topicInks['其他']]") == ["#ffffff"] * 3
+    topic("预约管理")
+    page.keyboard.down("Shift")
+    topic("归档")
+    page.keyboard.up("Shift")
+    batch = show(look, page.locator('[name="topicInk"]'))
+    batch.fill("#ffeecc")
+    batch.press("Tab")
+    batch_map = current()
+    assert [batch_map["topics"][key]["appearance"]["textColor"] for key in ["booking", "archive"]] == ["#ffeecc"] * 2
+    assert "appearance" not in batch_map["topics"]["closed-other"]
+    page.locator("#undo").click()
+    assert all("appearance" not in current()["topics"][key] for key in ["booking", "archive"])
+    close_options()
+    source, target = position("预约管理"), position("其他")
+    page.mouse.move(*source)
+    page.mouse.down()
+    page.mouse.move(*target, steps=8)
+    page.mouse.up()
+    moved = current()
+    assert moved["topics"]["closed-other"]["childIds"] == ["unrelated", "booking", "archive"]
+    page.locator("#undo").click()
+    topic("预约管理", button="right")
+    page.get_by_role("menuitem", name="复制节点").click()
+    topic("其他", button="right")
+    page.get_by_role("menuitem", name="粘贴为子节点").click()
+    pasted = current()
+    new_id = pasted["topics"]["closed-other"]["childIds"][-1]
+    assert new_id not in batch_map["topics"]
+    assert pasted["topics"][new_id]["text"] == "预约管理" and not pasted["topics"][new_id]["childIds"]
+    page.locator("#undo").click()
+    topic("预约管理", button="right")
+    page.get_by_role("menuitem", name="剪切节点").click()
+    expect(page.locator("#status")).to_contain_text("已剪切脑图节点")
+    cut = current()
+    assert "booking" not in cut["topics"]
+    assert cut["topics"]["root"]["childIds"][:2] == ["desk", "calendar"]
+    page.locator("#undo").click()
+    topic("其他")
+    action(structure, "粘贴导入")
+    importer = page.get_by_role("dialog", name="粘贴导入脑图")
+    expect(importer.get_by_role("textbox")).to_be_focused()
+    importer.get_by_role("textbox").fill("- 服务器\n  Linux 环境\n  - 迁移\n    完成验证")
+    importer.get_by_role("button", name="导入", exact=True).click()
+    expect(importer).to_be_hidden()
+    imported = current()["topics"]
+    server = imported["closed-other"]["childIds"][-1]
+    assert imported[server]["text"] == "服务器"
+    children = [imported[key] for key in imported[server]["childIds"]]
+    assert [child["text"] for child in children] == ["Linux 环境", "迁移"]
+    assert imported[children[1]["childIds"][0]]["text"] == "完成验证"
+    page.locator("#undo").click()
+    page.locator("#canvas").press("M")
+    page.locator("#mind-outline").click()
+    importer.get_by_role("textbox").fill("独立脑图\n  一级主题\n    二级主题")
+    importer.get_by_role("button", name="导入", exact=True).click()
+    whole_doc = project()["document"]
+    added_map = whole_doc["objects"][whole_doc["order"][-1]]
+    assert added_map["topics"][added_map["rootId"]]["text"] == "独立脑图"
+    page.locator("#undo").click()
+    page.set_viewport_size({"width":390,"height":780})
+    load(saved)
+    if not page.locator("#layers-panel").is_visible():
+        page.locator("#toggle-layers").click()
+    page.locator('#layers [data-id="booking-map"]').click()
+    if page.locator("#layers-panel").is_visible():
+        page.locator("#close-layers").click()
+    action("脑图操作", "编辑脑图")
     expect(show(theme,page.locator('[name="mindPalette"][value="mint"]'))).to_be_checked()
     for control in [bar,page.locator("#inspector")]:
         box=control.bounding_box()
