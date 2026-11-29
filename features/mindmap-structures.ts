@@ -181,7 +181,7 @@ function placeFishbone(rows:readonly MeasuredTopic[],scale:number,spacing:number
   }
 }
 
-export function structuredLayout(map:MindMap,layout:StructuredMindLayout,measure:Measure,scale:number,spacing:number):readonly LocalTopic[]{
+export function structuredLayout(map:MindMap,layout:StructuredMindLayout,measure:Measure,scale:number,spacing:number,source=map):readonly LocalTopic[]{
   const axes=structureAxes(map),vertical=axes==="vertical";
   const rows=visibleTree(map,vertical?(topic,depth)=>{
     const size=measure(topic,depth);return {...size,width:size.height,height:size.width};
@@ -197,7 +197,7 @@ export function structuredLayout(map:MindMap,layout:StructuredMindLayout,measure
     case "grid":placeGrid(rows,scale,spacing,map.structureOptions);break;
     case "fishbone":placeFishbone(rows,scale,spacing);break;
     case "timeline":placeTimeline(rows,scale,spacing,map.structureOptions?.timelineFlow);break;
-    case "matrix":matrixLayout=placeMatrix(rows,scale,spacing);break;
+    case "matrix":matrixLayout=placeMatrix(rows,source,scale,spacing);break;
   }
   const fishbone=layout==="fishbone",mirror=fishbone&&map.fishboneDirection==="right";
   const treeTableLayout=treeTable?.();

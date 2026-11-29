@@ -1,6 +1,7 @@
 import { captureClipboard, captureTopicClipboard, prepareClipboardCut, prepareDragCopies, decodeClipboard, isCanvasClipboardText, duplicateClipboardSelection, encodeClipboard, pasteClipboard, pasteTopicClipboard } from "../features/clipboard.ts";
 import type {ClipboardFragment} from "../features/clipboard.ts";
 import { allocateId } from "../core/id.ts";
+import {MAX_MIND_DIMENSION_TITLE,validDimensionTitle} from "../core/mind-structure.ts";
 import {cellAt,createTable} from "../features/table.ts";
 import {hitTableDivider} from "../features/table-geometry.ts";
 import {CanvasTables} from "./table-editor.ts";
@@ -54,6 +55,8 @@ import {darkFlowPaint} from "../scene/flow-palette.ts";
 import {PointerFeedback,hitOutline,type HoverOutline} from "../renderers/canvas2d/pointer-feedback.ts";
 import {textFrame} from "../features/plain-text.ts";
 import type { DrawGroup,SceneHit } from "../scene/board.ts";
+import {hitMatrix} from "../scene/matrix-picks.ts";
+import type {MatrixTarget} from "../scene/matrix-picks.ts";
 import { SceneProjection } from "../scene/projector.ts";
 import {SceneMotion} from "../scene/motion.ts";
 import { cornerPoint,hitResizeHandle,hitRotationHandle,RESIZE_CORNERS,resizable,rotationHandle } from "../session/resize.ts";
@@ -64,7 +67,7 @@ import { CameraRaster } from "../renderers/canvas2d/camera-raster.ts";
 import { FrameMeter } from "./frame-meter.ts";
 import { FrameTrace } from "./frame-trace.ts";
 import { FramePace,frameRate } from "./frame-pace.ts";
-import { diagramInk,labelSurface,parseTheme,resolveTheme,standaloneInk,THEME_STORAGE_KEY } from "../platform/theme.ts";
+import { canvasThemes,diagramInk,labelSurface,parseTheme,resolveTheme,standaloneInk,THEME_STORAGE_KEY } from "../platform/theme.ts";
 import {automaticTextColor} from "../core/text-style.ts";
 import {TextFormatBar,standaloneCapabilities,formatSeries} from "./text-format-bar.ts";
 import type {FormatChange,FormatGesture,ScreenArea} from "./text-format-bar.ts";
@@ -99,10 +102,12 @@ import { addWaypoint, createFlowNode, deleteBoardSelection, deleteFlowSelection,
 import { MindMapInput } from "../features/mindmap-input.ts";
 import { deleteTopic,finishTopicDraft,foldTopic,getMap,importTopicOutline,importTopicRows,newMindDraft,parentIndex,reorderTopic,setTopicCompletion,topicDraft,withTopicInput } from "../features/mindmap.ts";
 import type { TopicDraft,TopicRelation,TopicRef } from "../features/mindmap.ts";
+import {commitMindTableChange,matrixCellDraft} from "../features/mindmap.ts";
+import {renameMatrixRowAt} from "../features/mindmap-table-data.ts";
 import {convertMarkdownToMindMap,convertMindMapToMarkdown} from "../features/mindmap-conversion.ts";
 import {mindMapMarkdown} from "../features/mindmap-markdown.ts";
 import {topicCompletionAction} from "../features/mindmap-completion.ts";
-import { topicBox,topicTier } from "../features/mindmap-layout.ts";
+import { topicBox,topicStructureView,topicTier } from "../features/mindmap-layout.ts";
 import { demo,demoTitle } from "./demo.ts";
 import { attachBridge, watchInspector } from "./cli-bridge.ts";
 import {attachDesktopBridge,bindDesktopProject,checkpointDesktop,closeDesktopProject,desktopFullscreen,desktopProjectPreferences,isNewNativeWindow,isOpeningProjectWindow,listDesktopDrafts,newDesktopProject,openDesktopFile,openDesktopMindMap,readDesktopDraft,saveDesktopExport,saveDesktopProject,setDesktopFullscreen,usesNativeWorkspace,usesWindowsProjectFiles} from "./desktop-bridge.ts";
@@ -898,6 +903,7 @@ function updateChrome() {
     ink.panning?"中键平移中 · 松开继续书写":
     inkArmed?(ink.erasing||inkTools.eraser?"划过笔迹即可擦除整笔 · Esc 取消":"压感随轻重，普通输入使用所选线宽")+" · 中键平移 · "+(fingerInk?"单指书写，双指缩放":"手指平移/缩放"):
     mind.armed?"点画布放置脑图，或粘贴导入缩进文本":
+    map&&topic&&topicStructureView(map,topic.id).layout==="matrix"?"点空单元格输入 · 点行标题改名 · F2 修改主题":
     mind.active&&topic?.id===map?.rootId?"直接输入改名 · Tab 新增分支 · 拖动根节点移动整图":
     mind.active?"直接输入改名 · Tab 子主题 · Enter 同级 · 拖到节点中部改挂，上下缘排序":
     flow.drop?"选择终点节点 · Esc 仅保留连线":
@@ -1421,6 +1427,10 @@ function pickArea(screen:Point,touch:boolean){
 function targetAt(screen:Point,touch=false){
   return pickArea(screen,touch).hit?.group.id;
 }
+function matrixAt(screen:Point,touch=false){
+  const {near,point,hit}=pickArea(screen,touch),target=hitMatrix(near,point,hit);
+  if(target&&!editor.isLocked(target.mapId)&&!editor.isHidden(target.mapId))return target;
+}
 function sweepEraser(points:readonly Point[],radius:number){
   updateScene();
   for(let i=points.length===1?0:1;i<points.length;i++){
@@ -1633,6 +1643,8 @@ function startCanvasPointer(event:PointerEvent,finishedText:boolean){
   const root=topic&&getMap(editor,topic.mapId)?.rootId===topic.topicId?topic:undefined;
   const renameOnTap=mindPress&&!finishedText&&!event.shiftKey&&!event.altKey&&!event.ctrlKey&&!event.metaKey;
   const sameTopic=topic&&mind.selected?.mapId===topic.mapId&&mind.selected.topicId===topic.topicId;
+  const matrixTarget=renameOnTap&&!mind.armed&&!flow.mode&&!handle?matrixAt(p,touch):undefined;
+  const matrixSource=matrixTarget&&getMap(editor,matrixTarget.mapId);
   if(first?.type==="touch"&&touch){
     // The original pointer already has capture. Hand both contacts back to the
     // same camera owner when a second finger cancels a feature gesture.
@@ -1647,6 +1659,11 @@ function startCanvasPointer(event:PointerEvent,finishedText:boolean){
     editor.down(event.pointerId,event.pointerType,p,copyTarget,false,event.shiftKey,"copy");
   }else if(flowPress&&flow.mode==="connect"&&flow.down(event.pointerId,event.pointerType,p)){
     updateChrome();invalidate();
+  }else if(matrixTarget&&matrixSource){
+    nodeTap={id:event.pointerId,start:p,finish:()=>{
+      if(getMap(editor,matrixTarget.mapId)===matrixSource)startMatrixEdit(matrixTarget);
+    }};
+    editor.down(event.pointerId,event.pointerType,p,undefined,false);
   }else if(root&&!event.shiftKey){
     // Root tap focuses the topic, but a root drag translates the whole map
     // through the usual editor gesture and its single undo transaction.
@@ -1712,11 +1729,18 @@ listen(canvas,"pointermove",event=>{
   if(nodeTap?.id===event.pointerId&&Math.hypot(p.x-nodeTap.start.x,p.y-nodeTap.start.y)>=(event.pointerType==="touch"?8:3))nodeTap=undefined;
   if(mind.move(event.pointerId,p)){invalidate();return;}
   editor.move(event.pointerId,p,event.shiftKey,bypassAlignment(event));
-  if(!mind.active&&!mind.armed&&!editor.busy&&!textArmed&&!textOverlay.active&&editor.tool==="select"&&!space){
+  if(!mind.armed&&!editor.busy&&!textArmed&&!textOverlay.active&&editor.tool==="select"&&!space){
     const handle=boxHandleAt(p,event.pointerType==="touch",event.shiftKey,!event.altKey&&!event.ctrlKey&&!event.metaKey);
-    if(handle&&!flow.pointer)flow.clearHover();else flow.move(event.pointerId,p,event.pointerType==="touch");
-    if(!flow.pointer)canvas.style.cursor=handle?handleCursor(handle):flow.mode?"crosshair":"default";
-    if(!passiveFlow())invalidate();
+    if(!mind.active){
+      if(handle&&!flow.pointer)flow.clearHover();else flow.move(event.pointerId,p,event.pointerType==="touch");
+      if(!passiveFlow())invalidate();
+    }
+    if(!flow.pointer){
+      const canEdit=hoverPoint&&!flow.mode&&!flow.working&&!handle&&
+        !event.shiftKey&&!event.altKey&&!event.ctrlKey&&!event.metaKey;
+      canvas.style.cursor=handle?handleCursor(handle):flow.mode?"crosshair":
+        canEdit&&matrixAt(p)?"text":"default";
+    }
   }
   requestPointerFeedback();
 });
@@ -2797,6 +2821,31 @@ function requestTopic(relation?:TopicRelation,rootRename=false,fromTree=false){
   const draft=topicDraft(editor,focused,relation);
   if(draft)startTopic(draft,fromTree);
 }
+function startMatrixEdit(target:MatrixTarget){
+  if(lockControlsBusy()||textOverlay.active||editor.isLocked(target.mapId)||editor.isHidden(target.mapId))return;
+  if(target.kind==="topic"){enterMind(target);requestTopic();return;}
+  const map=getMap(editor,target.mapId);
+  if(!map)return;
+  if(target.kind==="cell"){
+    const draft=matrixCellDraft(editor,target);
+    if(draft){enterMind({mapId:target.mapId,topicId:target.columnId});startTopic(draft);}
+    return;
+  }
+  const {rootId,rowSlot,box,title,fontSize}=target,generation=editor.generation;
+  enterMind({mapId:target.mapId,topicId:rootId});
+  keepTopicVisible(box);
+  const item:TextObject={...box,kind:"text",id:rootId,text:title,fontSize,align:"center",color:canvasThemes.light.ink,colorMode:"auto"};
+  textOverlay.show(item,(value,_follow,outside)=>{
+    if(value!==undefined&&value!==title&&generation===editor.generation&&getMap(editor,map.id)===map){
+      const heading=value.replace(/\s+/gu," ").trim();
+      if(validDimensionTitle(heading))commitMindTableChange(editor,renameMatrixRowAt(map,rootId,rowSlot,heading),"修改矩阵行标题");
+      else{savedHint="请输入 1 到 80 个字符的行标题";updateStatus();}
+    }
+    if(!outside)canvas.focus({preventScroll:true});
+    updateChrome();invalidate();
+  },{kind:"cell",maxLength:MAX_MIND_DIMENSION_TITLE},true);
+  updateChrome();placeOverlay();invalidate();
+}
 function startTopic(draft:TopicDraft,fromTree=false){
   if(reopening||textOverlay.active||draft.generation!==editor.generation||editor.isLocked(draft.map.id))return;
   resetInspectorForCanvas();
@@ -2821,7 +2870,8 @@ function startTopic(draft:TopicDraft,fromTree=false){
     const row=topicBox(mind.displayMap(map,draft.topicId),draft.topicId);
     invalidate();return row?topicLabelBox(row,map.scale):labelBox;
   }
-  const target:DraftTarget=!draft.before?{kind:"map",id:draft.topicId,mapId:draft.map.id,at:draft.map.origin}:
+  const target:DraftTarget=draft.matrixCell?{...draft.matrixCell,kind:"matrix-cell",id:draft.topicId}:
+    !draft.before?{kind:"map",id:draft.topicId,mapId:draft.map.id,at:draft.map.origin}:
     draft.addition?{kind:draft.addition.relation,id:draft.topicId,mapId:draft.map.id,relativeTo:draft.addition.relativeTo}:
     {kind:"topic",id:draft.topicId,mapId:draft.map.id};
   textOverlay.show(item,(text,follow,outside)=>{
@@ -3021,6 +3071,9 @@ function restoreTextDraft(draft:TextDraft){
     }
   }else if(t.kind==="cell"){
     if(objectById(editor.doc,t.id)?.kind==="table"){editor.select(t.id);tables.startEdit({row:t.row,col:t.col},t.style);}
+  }else if(t.kind==="matrix-cell"){
+    const plan=matrixCellDraft(editor,t,t.id);
+    if(plan&&mind.focus(t.mapId,t.columnId,true))startTopic(plan);
   }else if(t.kind==="label"){
     const item=objectById(editor.doc,t.id);if(item?.kind==="shape")startFlowLabel(item);
   }else if(t.kind==="map"){

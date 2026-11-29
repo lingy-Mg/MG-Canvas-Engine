@@ -83,13 +83,15 @@ export function layoutMap(map:MindMap):readonly LocalTopic[]{
   const completed=completedTopicIds(map);
   function measure(topic:Topic,depth:number,layout:MindMap["layout"]):TopicSize{
     const base=size(topic,depth,completed.has(topic.id),context),dated=layout==="timeline"&&topic.date!==undefined;
-    const scaled=scale===1?base:{...base,width:base.width*scale,height:base.height*scale,fontSize:base.fontSize*scale};
+    const display=layout==="matrix"&&depth===2&&topic.text===""?{...base,lines:[""]}:base;
+    const scaled=scale===1?display:{...display,width:base.width*scale,height:base.height*scale,fontSize:base.fontSize*scale};
     return dated?{...scaled,width:Math.max(scaled.width,78*scale),height:scaled.height+TIMELINE_DATE_HEIGHT*scale,
       timelineDateHeight:TIMELINE_DATE_HEIGHT*scale}:scaled;
   }
   function place(view:MindMap,proxySize?:(topic:Topic)=>TopicSize|undefined){
     const measureTopic:MeasureTopic=(topic,depth)=>proxySize?.(topic)??measure(topic,depth,view.layout);
-    return isDirectionalMindLayout(view.layout)?directionalLayout(view,view.layout,measureTopic,scale,spacing):structuredLayout(view,view.layout,measureTopic,scale,spacing);
+    return isDirectionalMindLayout(view.layout)?directionalLayout(view,view.layout,measureTopic,scale,spacing):
+      structuredLayout(view,view.layout,measureTopic,scale,spacing,map);
   }
   const hasBranches=Object.values(map.topics).some(topic=>topic.id!==map.rootId&&topic.branchStructure);
   const output=hasBranches?mixedLayout(map,place):place(map);

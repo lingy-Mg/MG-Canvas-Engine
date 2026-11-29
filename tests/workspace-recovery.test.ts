@@ -184,6 +184,10 @@ test("malformed workspace metadata never authorizes a write over an unreadable s
   assert.equal(checkedHead({...head,camera:{...f.camera,zoom:.01}}).camera.zoom,.01);
   for(const zoom of [0,-1,NaN,Infinity])assert.throws(()=>checkedHead({...head,camera:{...f.camera,zoom}}));
   assert.throws(()=>checkedHead({...head,draft:{target:{kind:"text",id:"x"},value:"",start:2,end:3}}));
+  const target={kind:"matrix-cell",id:"cell",mapId:"map",rootId:"root",columnId:"column",rowSlot:1};
+  const draft={target,value:"确认",start:0,end:2};
+  assert.deepEqual(checkedHead({...head,draft}).draft,draft);
+  assert.throws(()=>checkedHead({...head,draft:{...draft,target:{...target,rowSlot:-1}}}));
   let writes=0;
   await assert.rejects(()=>w.prepare(Promise.resolve({read:async()=>{throw Error("corrupt");},write:async()=>{writes++;return true;}})));
   w.activate(false,true);w.flush();assert.equal(writes,0);assert.equal(w.protectExit(),false);

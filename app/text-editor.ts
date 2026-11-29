@@ -12,7 +12,7 @@ import type {DraftTarget,TextDraft} from "../platform/workspace-store.ts";
 import {overflowEdit} from "../features/text-layout.ts";
 import { editKey, topicEditKey,textBoxWithSize,textHeight,MAX_LABEL_LENGTH,MAX_TOPIC_LENGTH,MAX_TEXT_LENGTH } from "../features/plain-text.ts";
 type NodeStyle=Readonly<{fill:string;weight:number}&({kind:"label";darkFill?:string;backdrop?:()=>string|undefined}|{kind:"topic";autoWidth:boolean;darkFill:string;darkColor:string;layout:(value:string)=>Box;present?:()=>Box|undefined})>
-  | Readonly<{kind:"cell";next:(step:number)=>void}>;
+  | Readonly<{kind:"cell";next?:(step:number)=>void;maxLength?:number}>;
 type Follow="child"|"sibling";
 type Finish=(text?:string,follow?:Follow,outside?:boolean)=>void;
 
@@ -103,7 +103,9 @@ export class TextOverlay {
     const view=inline??objectEditingView(this.mount).text({mode,text:item.text,autoWidth:node?.kind==="topic"&&node.autoWidth,
       finish:save=>{if(this.session?.input===input){if(save)this.submit();else this.close();}}});
     const {frame,input}=view,actions=view.actions??undefined;
-    const limit=limitTextInput(input,Math.max(item.text.length,mode==="topic"?MAX_TOPIC_LENGTH:mode==="label"?MAX_LABEL_LENGTH:MAX_TEXT_LENGTH));
+    const budget=node?.kind==="cell"?node.maxLength??MAX_TEXT_LENGTH:
+      mode==="topic"?MAX_TOPIC_LENGTH:mode==="label"?MAX_LABEL_LENGTH:MAX_TEXT_LENGTH;
+    const limit=limitTextInput(input,Math.max(item.text.length,budget));
     if(node&&!inline){frame.dataset.value=input.value;frame.style.color=item.color;}
     this.composing=false;this.endedAt=-Infinity;
     this.session={item,box:item,layoutValue:input.value,node,frame,actions,input,unmount:view.close,finish,target,inline:Boolean(inline)};
@@ -133,7 +135,7 @@ export class TextOverlay {
         if(this.composing||after||event.isComposing||event.keyCode===229)return;
         if(event.key==="Escape"){event.preventDefault();this.close();}
         else if(event.key==="Tab"&&!event.ctrlKey&&!event.metaKey){
-          event.preventDefault();this.submit();node.next(event.shiftKey?-1:1);
+          event.preventDefault();this.submit();node.next?.(event.shiftKey?-1:1);
         }else if(event.key==="Enter"&&!event.shiftKey&&!event.ctrlKey&&!event.metaKey){event.preventDefault();this.submit();}
         return;
       }

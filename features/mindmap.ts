@@ -13,7 +13,7 @@ import {inheritTopicParents,parentIndex,topicBox} from "./mindmap-layout.ts";
 import {removedTopicEndpointPatches} from "./flow-ports.ts";
 export {parentIndex} from "./mindmap-layout.ts";
 import {topicCompletionLabel,withTopicCompletion} from "./mindmap-completion.ts";
-import {fillMatrixColumn,materializeMatrixRows} from "./mindmap-table-data.ts";
+import {fillMatrixColumn,materializeMatrixRows,matrixCellTopic,withMatrixCellRow} from "./mindmap-table-data.ts";
 
 export type TopicRef=Readonly<{mapId:Id;topicId:Id}>;
 export type TopicRelation="child"|"sibling";
@@ -21,7 +21,9 @@ export type TopicDrop=Readonly<{target:Id;place:"child"|"before"|"after";side?:T
 export const MIND_THEMES=["spectrum","indigo","mint","warm"] as const;
 export {MAX_TOPIC_LENGTH} from "./plain-text.ts";
 export type MindTheme=typeof MIND_THEMES[number];
-export type TopicDraft=Readonly<{generation:symbol;before?:MindMap;map:MindMap;topicId:Id;newTopic:boolean;addition?:{relativeTo:Id;relation:TopicRelation}}>;
+export type MatrixCellRef=Readonly<{mapId:Id;rootId:Id;columnId:Id;rowSlot:number}>;
+export type TopicDraft=Readonly<{generation:symbol;before?:MindMap;map:MindMap;topicId:Id;newTopic:boolean;
+  addition?:{relativeTo:Id;relation:TopicRelation};matrixCell?:MatrixCellRef}>;
 export function getMap(editor:EditorSession,id:Id):MindMap|undefined{
   const item=objectById(editor.doc,id);return item?.kind==="mindmap"?item:undefined;
 }
@@ -161,10 +163,40 @@ export function topicDraft(editor:EditorSession,ref:TopicRef,relation?:TopicRela
   const map=getMap(editor,ref.mapId);
   if(!map||!Object.hasOwn(map.topics,ref.topicId))return;
   const target=map.topics[ref.topicId];
-  if(!relation)return {generation:editor.generation,before:map,map,topicId:target.id,newTopic:false};
+  if(!relation){
+    const parents=parentIndex(map),column=map.topics[parents.get(target.id)??""],scope=column&&parents.get(column.id);
+    const matrix=scope&&!column.branchStructure&&isMatrixRoot(map,scope)?materializeMatrixRows(map,scope):map;
+    return {generation:editor.generation,before:map,map:matrix,topicId:target.id,newTopic:false};
+  }
   const id=newId??allocateId("topic"), planned=planTopicAddition(map,target.id,relation,id);
   if(planned)return {generation:editor.generation,before:map,map:planned.map,topicId:id,newTopic:true,addition:{relativeTo:target.id,relation}};
 }
+
+function isMatrixRoot(map:MindMap,rootId:Id):boolean{
+  return (rootId===map.rootId?map.layout:map.topics[rootId]?.branchStructure?.layout)==="matrix";
+}
+
+export function matrixCellDraft(editor:EditorSession,ref:MatrixCellRef,recoverId?:Id):TopicDraft|undefined{
+  const {mapId,rootId,columnId,rowSlot}=ref,before=getMap(editor,mapId);
+  if(!before||editor.isLocked(mapId)||editor.isHidden(mapId)||!isMatrixRoot(before,rootId))return;
+  const root=before.topics[rootId],column=before.topics[columnId];
+  if(root.collapsed||!column||column.branchStructure||!root.childIds.includes(columnId))return;
+  const prepared=materializeMatrixRows(before,rootId),row=prepared.topics[rootId].structureData?.rows?.[rowSlot];
+  if(!row)return;
+  const existing=matrixCellTopic(prepared,columnId,row.id);
+  if(existing){
+    if(recoverId!==undefined&&existing.id!==recoverId)return;
+    const map=column.collapsed?{...prepared,topics:{...prepared.topics,[columnId]:{...prepared.topics[columnId],collapsed:false}}}:prepared;
+    return {generation:editor.generation,before,map,topicId:existing.id,newTopic:false,matrixCell:ref};
+  }
+  let id=recoverId??allocateId("topic");
+  while(recoverId===undefined&&Object.hasOwn(prepared.topics,id))id=allocateId("topic");
+  const inserted=planTopicAddition(prepared,columnId,"child",id);
+  if(!inserted)return;
+  const map=withMatrixCellRow(withTopicInput(inserted.map,id,"",false),id,row.id);
+  return {generation:editor.generation,before,map,topicId:id,newTopic:true,matrixCell:ref};
+}
+
 export function planTopicAddition(map:MindMap,targetId:Id,relation:TopicRelation,id:Id) {
   if(!Object.hasOwn(map.topics,targetId)||Object.hasOwn(map.topics,id))return;
   const target=map.topics[targetId];
@@ -281,8 +313,10 @@ export function finishTopicDraft(editor:EditorSession,draft:TopicDraft,input:str
   if(editor.generation!==draft.generation||objectById(editor.doc,draft.map.id)!==draft.before)return false;
   const topic=draft.map.topics[draft.topicId];
   if(!draft.newTopic&&normalizeBreaks(input)===normalizeBreaks(topic.text))return false;
+  if(draft.newTopic&&draft.matrixCell&&!input.trim())return false;
   const map=withTopicInput(draft.map,topic.id,input,draft.newTopic);
-  return editor.commitEdit({label:draft.newTopic?(draft.before?"新增脑图主题":"创建脑图"):"修改脑图主题",patches:[{op:"putObject",value:map}]},draft.generation,[map.id]);
+  const label=draft.matrixCell?"编辑矩阵单元格":draft.newTopic?(draft.before?"新增脑图主题":"创建脑图"):"修改脑图主题";
+  return editor.commitEdit({label,patches:[{op:"putObject",value:map}]},draft.generation,[map.id]);
 }
 export function withTopicInput(map:MindMap,id:Id,input:string,newTopic:boolean):MindMap {
   const topic=map.topics[id],before=newTopic?"":normalizeBreaks(topic.text);

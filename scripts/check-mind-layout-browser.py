@@ -294,6 +294,61 @@ def verify(browser, assets, shots):
         expect(open_mind_section(page, "整图布局").get_by_label("行标题")).to_have_value("预算基准")
 
         load(project_fixture())
+        choose_layout("matrix")
+        before_matrix = snapshot()
+        compact = ET.fromstring(export("svg"))
+        captions = ["".join(label.itertext()) for label in compact.findall(".//svg:text", SVG)]
+        assert captions.count("编写草案") == 1 and "第 2 行" in captions and "第 3 行" not in captions
+
+        def click_blank_cell():
+            page.evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
+            page.wait_for_function("""() => layoutPoints['项目评审'] && layoutPoints['第 2 行'] &&
+                document.elementFromPoint(layoutPoints['项目评审'][0],layoutPoints['第 2 行'][1])?.id === 'canvas'""")
+            page.mouse.click(*page.evaluate("() => [layoutPoints['项目评审'][0],layoutPoints['第 2 行'][1]]"))
+
+        click_blank_cell()
+        cell = page.locator(".node-editor textarea")
+        expect(cell).to_have_value("")
+        cell.fill("临时记录")
+        cell.press("Escape")
+        expect(cell).to_be_hidden()
+        assert snapshot() == before_matrix
+        menu("fit")
+        click_blank_cell()
+        expect(cell).to_be_focused()
+        cell.fill("复验通过")
+        cell.press("Enter")
+        expect(cell).to_be_hidden()
+        edited_matrix = snapshot()
+        topics = edited_matrix["document"]["objects"]["map"]["topics"]
+        cell_id = topics["review"]["childIds"][-1]
+        row_id = edited_matrix["topicStructureData"]["map"]["root"]["rows"][1]["id"]
+        assert topics[cell_id]["text"] == "复验通过"
+        assert edited_matrix["topicStructureData"]["map"][cell_id]["rowId"] == row_id
+        menu("undo")
+        assert snapshot() == before_matrix
+        menu("redo")
+        assert snapshot() == edited_matrix
+
+        load(edited_matrix)
+        select("第 2 行")
+        heading = page.locator(".table-cell-editor textarea")
+        expect(heading).to_have_value("第 2 行")
+        heading.fill("现场校验")
+        heading.press("Enter")
+        expect(heading).to_be_hidden()
+        retitled = snapshot()
+        assert retitled["topicStructureData"]["map"]["root"]["rows"][1] == {"id": row_id, "title": "现场校验"}
+        assert retitled["document"]["objects"]["map"]["topics"][cell_id]["text"] == "复验通过"
+        load(retitled)
+        select("现场校验")
+        expect(heading).to_have_value("现场校验")
+        heading.press("Escape")
+        if shots:
+            page.screenshot(path=shots / "matrix-direct-edit.png")
+        assert "复验通过" in export("svg").decode()
+
+        load(project_fixture())
         choose_layout("logic")
         select("实施步骤")
         branch = open_mind_section(page, "分支操作")

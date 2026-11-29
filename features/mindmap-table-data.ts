@@ -63,42 +63,51 @@ export function withTreeTableValue(map:MindMap,rootId:Id,topicId:Id,columnId:Id,
 }
 
 type MatrixBand={id?:Id;title:string};
-export function matrixBands(rows:Iterable<{topic:Topic;depth:number}>,explicit:readonly MindDimension[]|undefined){
-  const bands:MatrixBand[]=[...explicit??[]],byTopic=new Map<Id,number>(),byId=new Map<Id,number>();
-  const byTitle=new Map<string,number[]>(),used=new Set<number>(),nextMatch=new Map<string,number>();
+const rowTitle=(index:number)=>`第 ${index+1} 行`;
+
+export function matrixBands(map:MindMap,rootId:Id){
+  const root=map.topics[rootId],bands:MatrixBand[]=[...root.structureData?.rows??[]],byTopic=new Map<Id,number>();
+  const byId=new Map(bands.map((row,index)=>[row.id!,index])),byTitle=new Map<string,number[]>(),positional:number[]=[];
+  const columns=root.childIds.map(id=>map.topics[id]).filter(column=>!column.branchStructure).map(column=>
+    column.childIds.map(id=>({topic:map.topics[id],key:normalizeBreaks(map.topics[id].text).trim()})));
+  const seen=new Set<string>(),shared=new Set<string>();
+  for(const column of columns)for(const key of new Set(column.map(cell=>cell.key))){
+    if(!key)continue;
+    if(seen.has(key))shared.add(key);else seen.add(key);
+  }
   function locate(title:string,index:number){
     let matches=byTitle.get(title);if(!matches)byTitle.set(title,matches=[]);
     matches.push(index);
   }
-  bands.forEach(({id,title},i)=>{byId.set(id!,i);locate(title,i);});
-  for(const {topic,depth} of rows){
-    if(depth===1){used.clear();nextMatch.clear();continue;}
-    if(depth!==2)continue;
-    const key=normalizeBreaks(topic.text).trim();
-    let index=topic.structureData?.rowId&&byId.get(topic.structureData.rowId);
-    if(index===undefined||used.has(index)){
-      const matches=byTitle.get(key)??[];
-      let i=nextMatch.get(key)??0;
-      while(i<matches.length&&used.has(matches[i]))i++;
-      nextMatch.set(key,i+1);
-      index=matches[i];
-      if(index===undefined){index=bands.length;bands.push({title:key||"未命名"});locate(key,index);}
+  bands.forEach(({title},index)=>locate(title,index));
+  for(const column of columns){
+    const used=new Set<number>(),nextMatch=new Map<string,number>();
+    for(const {topic} of column){
+      const rowId=topic.structureData?.rowId,index=rowId===undefined?undefined:byId.get(rowId);
+      if(index!==undefined&&!used.has(index)){byTopic.set(topic.id,index);used.add(index);}
     }
-    byTopic.set(topic.id,index);used.add(index);
+    let position=0;
+    for(const {topic,key} of column){
+      if(byTopic.has(topic.id))continue;
+      const matches=byTitle.get(key)??[];
+      let next=nextMatch.get(key)??0,index:number|undefined;
+      while(next<matches.length&&used.has(matches[next]))next++;
+      if(next<matches.length){index=matches[next];nextMatch.set(key,next+1);}
+      else if(shared.has(key)){index=bands.length;bands.push({title:key});locate(key,index);nextMatch.set(key,next+1);}
+      else{
+        index=positional[position++];
+        if(index===undefined){index=bands.length;positional.push(index);bands.push({title:rowTitle(index)});}
+      }
+      byTopic.set(topic.id,index);used.add(index);
+    }
   }
+  if(!bands.length&&columns.length)bands.push({title:rowTitle(0)});
   return {bands,byTopic};
 }
 
-function* columnCells(map:MindMap,rootId:Id){
-  for(const id of map.topics[rootId].childIds){
-    const topic=map.topics[id];yield {topic,depth:1};
-    for(const child of topic.childIds)yield {topic:map.topics[child],depth:2};
-  }
-}
-
 export function materializeMatrixRows(map:MindMap,rootId:Id):MindMap{
-  const explicit=map.topics[rootId].structureData?.rows,{bands,byTopic}=matrixBands(columnCells(map,rootId),explicit);
-  if(explicit?.length===bands.length&&Array.from(byTopic).every(([id,index])=>map.topics[id].structureData?.rowId===bands[index].id))return map;
+  const explicit=map.topics[rootId].structureData?.rows,{bands,byTopic}=matrixBands(map,rootId);
+  if((explicit?.length??0)===bands.length&&Array.from(byTopic).every(([id,index])=>map.topics[id].structureData?.rowId===bands[index].id))return map;
   const occupied=new Set(explicit?.map(row=>row.id)),rows:MindDimension[]=bands.map(row=>{
     if(row.id)return {id:row.id,title:row.title};
     const id=nextId("row",id=>occupied.has(id));occupied.add(id);
@@ -108,6 +117,21 @@ export function materializeMatrixRows(map:MindMap,rootId:Id):MindMap{
   const topics={...map.topics,[rootId]:topicData(map.topics[rootId],"rows",rows)};
   for(const [id,index] of byTopic)topics[id]=topicData(topics[id],"rowId",rows[index].id);
   return {...map,topics};
+}
+
+export function matrixCellTopic(map:MindMap,columnId:Id,rowId:Id):Topic|undefined{
+  return map.topics[columnId].childIds.map(id=>map.topics[id]).find(topic=>topic.structureData?.rowId===rowId);
+}
+
+export function withMatrixCellRow(map:MindMap,topicId:Id,rowId:Id):MindMap{
+  return mapData(map,topicId,"rowId",rowId);
+}
+
+export function renameMatrixRowAt(map:MindMap,rootId:Id,slot:number,title:string):MindMap{
+  const band=matrixBands(map,rootId).bands[slot];
+  if(!band||band.title===title||!validDimensionTitle(title))return map;
+  const prepared=materializeMatrixRows(map,rootId),row=prepared.topics[rootId].structureData!.rows![slot];
+  return changeMatrixRow(prepared,rootId,"rename",row.id,title);
 }
 
 function addCells(topics:Record<Id,Topic>,columnId:Id,rows:readonly MindDimension[]){
@@ -131,9 +155,9 @@ export function changeMatrixRow(input:MindMap,rootId:Id,action:"add"|"rename"|"u
   const map=action==="add"?materializeMatrixRows(input,rootId):input;
   const root=map.topics[rootId],rows=root.structureData?.rows??[];
   if(action==="add"){
-    const row={id:nextId("row",id=>rows.some(row=>row.id===id)),title:`第 ${rows.length+1} 行`};
+    const row={id:nextId("row",id=>rows.some(row=>row.id===id)),title:rowTitle(rows.length)};
     const topics={...map.topics,[rootId]:topicData(root,"rows",[...rows,row])};
-    for(const column of root.childIds)addCells(topics,column,[row]);
+    for(const column of root.childIds)if(!topics[column].branchStructure)addCells(topics,column,[row]);
     return {...map,topics};
   }
   if(!id||!rows.some(row=>row.id===id))return map;

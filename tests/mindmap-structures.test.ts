@@ -10,11 +10,13 @@ import {MindMapInput} from "../features/mindmap-input.ts";
 import {layoutGroups,layoutIndex,layoutMap,topicAt,topicBox} from "../features/mindmap-layout.ts";
 import {addMatrixColumn,commitMindTableChange,finishTopicDraft,foldTopic,getMap,planTopicMove,setMindStyle,topicDraft,topSide,
   withBranchLayout,withBranchOption,withFishboneDirection,withMindLayout,withMindStructureOption,withTopicDate,withTopicInput,withTopicSide} from "../features/mindmap.ts";
-import {changeMatrixRow,changeTreeTableColumn,materializeMatrixRows,withTreeTableValue} from "../features/mindmap-table-data.ts";
+import {matrixCellDraft} from "../features/mindmap.ts";
+import {changeMatrixRow,changeTreeTableColumn,materializeMatrixRows,renameMatrixRowAt,withTreeTableValue} from "../features/mindmap-table-data.ts";
 import {decodeProject,encodeProject} from "../platform/project.ts";
 import {buildScene,hitDetail,hitTest} from "../scene/board.ts";
 import type {DrawGroup} from "../scene/board.ts";
 import {SceneProjection} from "../scene/projector.ts";
+import {hitMatrix} from "../scene/matrix-picks.ts";
 import {EditorSession} from "../session/editor.ts";
 import {mindViewportBoard} from "./fixtures/mind-viewport.ts";
 import {mixed} from "./fixtures/mixed.ts";
@@ -600,7 +602,7 @@ const matrixBoard:BoardDocument={...board,objects:{...board.objects,map:matrixMa
 test("matrix aligns matching dimensions across columns while preserving duplicate and deeply nested topics",()=>{
   const layout=layoutMap(matrixMap),index=layoutIndex(layout);
   const {columns,rows,labels}=index.get("root")!.matrixLayout!;
-  assert.deepEqual(labels.map(label=>label.lines.join("\n")),["成本","交付","成本","维护"]);
+  assert.deepEqual(labels.map(label=>label.lines.join("\n")),["成本","交付","成本","第 4 行"]);
   const addresses={root:[0,0],a:[1,0],b:[2,0],c:[3,0],a1:[1,1],detail:[1,1],a2:[1,2],a3:[1,3],
     c1:[3,2],c2:[3,1],c3:[3,3],c4:[3,4]};
   for(const [id,[column,row]] of Object.entries(addresses)){
@@ -619,9 +621,59 @@ test("matrix aligns matching dimensions across columns while preserving duplicat
   assert.deepEqual(frame.points[0],frame.points.at(-1));
   assert.equal(paths.length,1+(columns.length-2)+(rows.length-2)+1);
   const captions=group.items.filter(item=>item.kind==="nodeLabel"&&item.topicId===undefined);
-  assert.deepEqual(captions.map(item=>item.text),["成本","交付","成本","维护"]);
+  assert.deepEqual(captions.map(item=>item.text),["成本","交付","成本","第 4 行"]);
   for(const {box} of captions)assert.equal(hitDetail([group],center(box)),undefined);
   assert.equal(hitDetail([group],center(topicBox(matrixMap,"detail")!.box))?.topicId,"detail");
+});
+
+test("matrix data compacts by column order and edits any cell without moving other values",()=>{
+  const map={...source,layout:"matrix"} as const,rows=layoutMap(map),grid=rows[0].matrixLayout!;
+  assert.deepEqual(grid.labels.map(label=>label.title),["第 1 行","第 2 行"]);
+  assert.equal(layoutIndex(rows).get("a1")!.matrixAddress!.row,layoutIndex(rows).get("c1")!.matrixAddress!.row);
+  const doc:BoardDocument={...board,objects:{map},order:[map.id]},scene=buildScene(doc);
+  const point={x:map.origin.x+(grid.columns[2]+grid.columns[3])/2,y:map.origin.y+(grid.rows[2]+grid.rows[3])/2};
+  const blank=hitMatrix(scene,point,hitDetail(scene,point,0));
+  assert.deepEqual(blank,{kind:"cell",mapId:map.id,rootId:"root",columnId:"b",rowSlot:1});
+  assert(blank?.kind==="cell");
+
+  const {editor}=setup(doc),before=editor.doc;
+  const typed=topicDraft(editor,ref("a1"))!;
+  assert(finishTopicDraft(editor,typed,source.topics.c2.text));
+  assert.equal(layoutIndex(layoutMap(getMap(editor,map.id)!)).get("a1")!.matrixAddress!.row,1);
+  editor.undo();assert.strictEqual(editor.doc,before);
+  const draft=matrixCellDraft(editor,blank,"matrix-edit")!;
+  assert.equal(draft.map.topics[draft.topicId].text,"");
+  assert(!finishTopicDraft(editor,draft," "));
+  assert.strictEqual(editor.doc,before);
+  assert(finishTopicDraft(editor,draft,"检查完成"));
+  const edited=getMap(editor,map.id)!;
+  assert.equal(edited.topics["matrix-edit"].text,"检查完成");
+  assert.equal(edited.topics.b.collapsed,false);
+  assert.equal(edited.topics.hidden.text,source.topics.hidden.text);
+  assert.equal(layoutIndex(layoutMap(edited)).get("matrix-edit")!.matrixAddress!.row,2);
+
+  const renamed=renameMatrixRowAt(edited,"root",blank.rowSlot,"执行记录");
+  assert(commitMindTableChange(editor,renamed,"修改矩阵行标题"));
+  assert.equal(layoutMap(renamed)[0].matrixLayout!.labels[1].title,"执行记录");
+  assert.equal(renamed.topics["matrix-edit"].text,"检查完成");
+  for(const encoding of ["legacy","editable"] as const){
+    const file=encodeProject(editor.doc,new AssetVault(),undefined,encoding);
+    assert.deepEqual(decodeProject(file).document.objects.map,renamed);
+  }
+  editor.undo();assert.strictEqual(getMap(editor,map.id),edited);
+  editor.undo();assert.strictEqual(editor.doc,before);
+});
+
+test("matrix gap picks work in embedded scopes and respect objects in front",()=>{
+  const map=withBranchLayout({...source,layout:"logic"},"a","matrix")!,rows=layoutMap(map);
+  const scope=layoutGroups(map,rows).find(({view})=>view.rootId==="a")!,grid=scope.rows[0].matrixLayout!;
+  const here={x:map.origin.x+scope.offset.x+(grid.columns[2]+grid.columns[3])/2,
+    y:map.origin.y+scope.offset.y+(grid.rows[1]+grid.rows[2])/2};
+  const doc:BoardDocument={...board,objects:{map},order:[map.id]},scene=buildScene(doc);
+  assert.deepEqual(hitMatrix(scene,here,hitDetail(scene,here,0)),{kind:"cell",mapId:map.id,rootId:"a",columnId:"a2",rowSlot:0});
+  const covering={...shape,at:{x:here.x-20,y:here.y-20},width:40,height:40,rotation:0};
+  const covered=buildScene({...doc,objects:{map,[shape.id]:covering},order:[map.id,shape.id]});
+  assert.equal(hitMatrix(covered,here,hitDetail(covered,here,0)),undefined);
 });
 
 test("matrix arrows cross blank columns and body drag reorders a cell's topic in the native tree",()=>{

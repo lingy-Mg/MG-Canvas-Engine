@@ -30,6 +30,8 @@ import {darkFlowPaint} from "./flow-palette.ts";
 import {mindPalette} from "./mindmap-palette.ts";
 import {mindBranches,mindBranchWidth} from "./mindmap-branches.ts";
 import type {UnderlineJunction} from "./mindmap-branches.ts";
+import {registerMatrixPicks} from "./matrix-picks.ts";
+import type {MatrixLayout} from "../features/mindmap-matrix.ts";
 export { layoutMap } from "../features/mindmap-layout.ts";
 import type { Box, Camera, Point, Rect, ShapeKind } from "../core/geometry.ts";
 import type { BoardDocument, BoardObject, Id, MindMap, ShapeObject, Topic, TopicAppearance } from "../core/document.ts";
@@ -85,7 +87,8 @@ export function topicPaint(map:MindMap,topic:Topic,placement:LocalTopic|"left"|"
   const row=typeof placement==="string"?layoutIndex(layoutMap(map)).get(topic.id):placement;
   const depth=row?.depth??(topic.id===map.rootId?0:1),style=topic.appearance;
   const index=Math.max(0,row?.branch??0),slot=row?.scopeRoot&&row.scopeRoot!==map.rootId?index:map.branchColors?.[index]??index;
-  const layout=row?.scopeLayout??map.layout,underline=topicUnderlined(layout,depth),plain=layout==="bracket"&&depth>=2;
+  const layout=row?.scopeLayout??map.layout,underline=topicUnderlined(layout,depth);
+  const plain=layout==="bracket"&&depth>=2||layout==="matrix"&&depth===2;
   const dark=topicColors(map.theme,"dark",slot,depth,underline||plain,style);
   const paint=workspace==="dark"?dark:topicColors(map.theme,"light",slot,depth,underline||plain,style);
   const strokeWidth=style?.strokeWidth??(underline?mindBranchWidth(map):plain&&!style?.stroke?0:undefined);
@@ -175,6 +178,7 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
       const local:readonly PaintedTopic[]=preview?.topicLayouts?.get(id)??layoutMap(object),cached=topicGeometry.get(local);
       if(cached?.id===id&&cached.theme===object.theme&&cached.skin===object.skin&&cached.colors===object.branchColors){groups.push(placeTopics(cached.group,object.origin));continue;}
       const light=mindPalette(object.theme),dark=mindPalette(object.theme,"dark");
+      const matrixScopes:{rootId:Id;layout:MatrixLayout;offset:Point}[]=[];
       for(const scope of layoutGroups(object,local)){
         const {view,rows,offset,attachments}=scope;
         const shift=({x,y}:Point)=>point(x+offset.x,y+offset.y);
@@ -197,6 +201,7 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
           if(alpha!==undefined&&alpha<1)items[items.length-1]={...items[items.length-1],topicAlpha:alpha};
         }
         const root=rows[0];
+        if(root?.matrixLayout)matrixScopes.push({rootId:root.topic.id,layout:root.matrixLayout,offset});
         for(const {box,lines,fontSize} of root?.matrixLayout?.labels??[]){
           items.push({kind:"nodeLabel",box:shiftBox(box),rows:lines,text:lines.join("\n"),fontSize,weight:topicTier(2).weight,
             color:canvasThemes.light.mutedInk,darkColor:canvasThemes.dark.mutedInk,maxLines:lines.length});
@@ -240,7 +245,8 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
         }
         const scale=(node.retiring??object).scale??1,textBox=topicLabelBox(node,scale);
         const tone=paint.darkColor!==paint.textColor?{darkColor:paint.darkColor}:{};
-        items.push({kind:"nodeLabel",box:textBox,topicId:node.topic.id,text:node.topic.text||"未命名",rows:node.lines,fontSize:node.fontSize,
+        const cell=node.depth===2&&node.matrixAddress!==undefined;
+        items.push({kind:"nodeLabel",box:textBox,topicId:node.topic.id,text:cell?node.topic.text:node.topic.text||"未命名",rows:node.lines,fontSize:node.fontSize,
           weight:topicTier(node.depth).weight,color:paint.textColor,maxLines:node.lines.length,...tone});
         if(node.timelineDateHeight&&node.topic.date){
           const dateBox=makeBox(point(at.x+4*scale,at.y+node.box.height-node.timelineDateHeight-3*scale),node.box.width-8*scale,node.timelineDateHeight);
@@ -260,6 +266,7 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
       }
       if(bounds){
         const group={id,items,picks,bounds,topicCount,topicIds};
+        if(matrixScopes.length)registerMatrixPicks(group,matrixScopes);
         topicGeometry.set(local,{id,theme:object.theme,skin:object.skin,colors:object.branchColors,group});groups.push(placeTopics(group,object.origin));
       }
       continue;
