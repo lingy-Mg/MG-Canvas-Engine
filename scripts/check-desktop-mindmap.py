@@ -76,6 +76,9 @@ def choose_file(pid, title, path, suggested=None):
     user32.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
     user32.FindWindowW.restype = wintypes.HWND
     user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    user32.GetDlgItem.argtypes = [wintypes.HWND, ctypes.c_int]
+    user32.GetDlgItem.restype = wintypes.HWND
+    user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
 
     def find():
         hwnd = user32.FindWindowW("#32770", title)
@@ -91,17 +94,24 @@ def choose_file(pid, title, path, suggested=None):
         expected_names = (suggested, Path(suggested).stem)
         fields = automation.CreatePropertyCondition(uia.UIA_ControlTypePropertyId, uia.UIA_EditControlTypeId)
 
-        def current_values():
+        def filename_fields():
             edits = root.FindAll(uia.TreeScope_Descendants, fields)
             for i in range(edits.Length):
-                pattern = edits.GetElement(i).GetCurrentPattern(uia.UIA_ValuePatternId)
+                field = edits.GetElement(i)
+                pattern = field.GetCurrentPattern(uia.UIA_ValuePatternId)
                 if pattern:
-                    yield pattern.QueryInterface(uia.IUIAutomationValuePattern).CurrentValue
+                    yield field, pattern.QueryInterface(uia.IUIAutomationValuePattern)
+
+        def proposed_name():
+            return next(((field, value) for field, value in filename_fields() if value.CurrentValue in expected_names), None)
 
         try:
-            wait_for(lambda: any(value in expected_names for value in current_values()), timeout=6)
+            field, value = wait_for(proposed_name, timeout=6)
         except AssertionError as error:
-            raise AssertionError(title, expected_names, list(current_values())) from error
+            raise AssertionError(title, expected_names, [value.CurrentValue for _, value in filename_fields()]) from error
+        field.SetFocus()
+        value.SetValue(str(path))
+        assert user32.PostMessageW(hwnd, 0x0111, 1, user32.GetDlgItem(hwnd, 1) or 0)  # WM_COMMAND / IDOK
     else:
         # Select the Explorer item so the dialog tracks it as the actual file choice.
         names = automation.CreateOrCondition(
@@ -123,14 +133,6 @@ def choose_file(pid, title, path, suggested=None):
         else:
             item.GetCurrentPattern(uia.UIA_LegacyIAccessiblePatternId).QueryInterface(
                 uia.IUIAutomationLegacyIAccessiblePattern).DoDefaultAction()
-        wait_for(lambda: not find())
-        return
-    buttons = root.FindAll(uia.TreeScope_Descendants,
-                           automation.CreatePropertyCondition(uia.UIA_AutomationIdPropertyId, "1"))
-    controls = [buttons.GetElement(i) for i in range(buttons.Length)]
-    confirm = next((control for control in controls if control.CurrentIsEnabled and not control.CurrentIsOffscreen), None)
-    assert confirm is not None, [(c.CurrentName, c.CurrentIsEnabled, c.CurrentIsOffscreen) for c in controls]
-    confirm.GetCurrentPattern(uia.UIA_InvokePatternId).QueryInterface(uia.IUIAutomationInvokePattern).Invoke()
     wait_for(lambda: not find())
 
 
@@ -232,6 +234,18 @@ def verify(cli, gui, work):
                 page.wait_for_function("!document.getElementById('mind-import-file').disabled")
                 assert maps(3)["revision"] == revision
 
+            select("文件", "导出为 Markdown…")
+            dismiss_file_dialog(process.pid, "导出画布为 Markdown")
+            page.wait_for_function("!document.getElementById('mind-import-file').disabled")
+            select("文件", "导出为 Markdown…")
+            exported = project.with_suffix(".md")
+            choose_file(process.pid, "导出画布为 Markdown", exported, project.stem + ".md")
+            wait_for(lambda: exported.exists() and exported.stat().st_size > 0)
+            document = exported.read_text(encoding="utf-8")
+            assert document.startswith(f"# {project.stem}\n")
+            assert all(f"### {topic}" in document for topic in ("Markdown 发布方案", "部门计划 & 协作", ROOT_TITLE))
+            assert maps(3)["revision"] == revision
+
             page.locator("#mind-edit").click()
             field = page.locator("textarea:focus")
             expect(field).to_have_value(ROOT_TITLE)
@@ -292,7 +306,7 @@ def main():
         work = Path(temporary)
         verify(args.cli.resolve(strict=True), args.gui.resolve(strict=True), work)
         verify_files(work, evidence)
-    print("Verified native Markdown, OPML and Word import, undo/redo, project reopen, and PDF, SVG and PPTX exports.")
+    print("Verified native Markdown, OPML and Word import, undo/redo, project reopen, and board Markdown and mind map PDF, SVG and PPTX exports.")
 
 
 if __name__ == "__main__":

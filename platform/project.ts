@@ -182,7 +182,7 @@ function readProjectDocument(input:unknown,uneditedIds:unknown=[],shadowlessIds:
   return freezeData({...unpacked,objects});
 }
 
-function encodeBytes(bytes:Uint8Array):string {
+export function encodeBase64(bytes:Uint8Array):string {
   const chunks:string[]=[];
   for(let i=0;i<bytes.length;i+=24000)chunks.push(String.fromCharCode(...bytes.subarray(i,i+24000)));
   return btoa(chunks.join(""));
@@ -200,7 +200,7 @@ export function encodeProject(doc:BoardDocument,vault:AssetVault,names?:ProjectN
     encoding:ProjectEncoding=names?.encoding??"legacy"):string {
   assertDocument(doc);
   const captured=vault.capture(doc), assets=Object.create(null) as Record<Id,string>;
-  for(const [id,bytes] of captured)assets[id]=encodeBytes(bytes);
+  for(const [id,bytes] of captured)assets[id]=encodeBase64(bytes);
   if(encoding==="editable"){
     const data={format:PROJECT_NAME,version:EDITABLE_PROJECT_VERSION,...readProjectNames(names),...packEditableBoard(doc,assets)};
     const formatted=formatEditableBoard(data);

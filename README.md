@@ -4,6 +4,8 @@
 
 可从 Markdown、OPML 或 Word（`.docx`）新建可编辑的脑图。Windows 工作台支持将脑图导出为 PDF、SVG 或 PowerPoint（`.pptx`）。[脑图导入与导出](docs/Editing.md#思维导图)
 
+可将整张画布导出为可读的 Markdown 文件，或在画布空白处右键复制为 Markdown，直接粘贴到 AI 对话。[整板 Markdown](docs/Editing.md#整板-markdown)
+
 ## 下载与许可
 
 在 GitHub Releases 下载 Windows x64 安装程序 `MG-Canvas-版本-windows-x64-setup.exe`。同页的 `.sha256` 文件用于校验下载。安装按当前用户进行，包含桌面工作台、`mgcanvas.exe` 和 WebView2 Evergreen 离线安装器。[Windows 发行版本](https://github.com/lingy-Mg/MG-Canvas-Engine/releases)

@@ -1,4 +1,4 @@
-use mg_canvas_desktop::desktop_control::{open_input, stage_output, Failure};
+use mg_canvas_desktop::desktop_control::{open_input, stage_output, Failure, PROJECT_LIMIT};
 use std::{
     ffi::OsStr,
     fs,
@@ -15,18 +15,20 @@ const MAX_EXPORT_BYTES: usize = 48 * 1024 * 1024;
 pub const OUTLINE_EXTENSIONS: &[&str] = &["md", "markdown", "opml", "docx"];
 
 #[derive(Clone, Copy)]
-pub enum MindMapFormat {
+pub enum DocumentExportFormat {
     Pdf,
     Svg,
     PowerPoint,
+    Markdown,
 }
 
-impl MindMapFormat {
+impl DocumentExportFormat {
     pub fn parse(value: &str) -> Option<Self> {
         match value {
             "pdf" => Some(Self::Pdf),
             "svg" => Some(Self::Svg),
             "pptx" => Some(Self::PowerPoint),
+            "md" => Some(Self::Markdown),
             _ => None,
         }
     }
@@ -36,6 +38,7 @@ impl MindMapFormat {
             Self::Pdf => "pdf",
             Self::Svg => "svg",
             Self::PowerPoint => "pptx",
+            Self::Markdown => "md",
         }
     }
 
@@ -59,6 +62,12 @@ impl MindMapFormat {
                 w!("PowerPoint 演示文稿 (*.pptx)"),
                 w!("*.pptx"),
             ),
+            Self::Markdown => (
+                w!("导出画布为 Markdown"),
+                w!("md"),
+                w!("Markdown 文档 (*.md)"),
+                w!("*.md"),
+            ),
         };
         (
             title,
@@ -71,11 +80,17 @@ impl MindMapFormat {
     }
 
     pub fn valid_bytes(self, bytes: &[u8]) -> bool {
-        bytes.len() <= MAX_EXPORT_BYTES
+        let limit = if matches!(self, Self::Markdown) {
+            2 * PROJECT_LIMIT
+        } else {
+            MAX_EXPORT_BYTES
+        };
+        bytes.len() <= limit
             && match self {
                 Self::Pdf => bytes.starts_with(b"%PDF-"),
                 Self::Svg => bytes.starts_with(b"<?xml ") && bytes.ends_with(b"</svg>\n"),
                 Self::PowerPoint => bytes.starts_with(b"PK\x03\x04"),
+                Self::Markdown => !bytes.is_empty() && std::str::from_utf8(bytes).is_ok(),
             }
     }
 }
@@ -115,7 +130,7 @@ pub fn read_mindmap_file(path: &Path) -> Result<Vec<u8>, Failure> {
     Ok(payload)
 }
 
-pub fn save_mindmap_export(path: &Path, bytes: &[u8]) -> Result<(), Failure> {
+pub fn save_document_export(path: &Path, bytes: &[u8]) -> Result<(), Failure> {
     let stamp = || match fs::symlink_metadata(path) {
         Ok(metadata) if metadata.is_file() => Ok(Some((
             metadata.creation_time(),

@@ -78,6 +78,7 @@ import type {WorkspaceRecovery} from "../platform/workspace-recovery.ts";
 import type {DraftTarget,TextDraft,WorkspaceData} from "../platform/workspace-store.ts";
 import { decodeProject, encodeProject,MAX_PROJECT_CHARS,readProjectNames } from "../platform/project.ts";
 import type { ProjectEncoding,ProjectNames,ProjectPackage } from "../platform/project.ts";
+import {encodeBoardMarkdown} from "../platform/board-markdown.ts";
 import { AssetVault,MAX_IMAGE_BYTES } from "../features/image-assets.ts";
 import {graphemePrefix,isTextKey} from "../features/text-layout.ts";
 import {TopicTree} from "./topic-tree.ts";
@@ -103,7 +104,7 @@ import {topicCompletionAction} from "../features/mindmap-completion.ts";
 import { topicBox,topicTier } from "../features/mindmap-layout.ts";
 import { demo,demoTitle } from "./demo.ts";
 import { attachBridge, watchInspector } from "./cli-bridge.ts";
-import {attachDesktopBridge,bindDesktopProject,checkpointDesktop,closeDesktopProject,desktopFullscreen,desktopProjectPreferences,isNewNativeWindow,isOpeningProjectWindow,listDesktopDrafts,newDesktopProject,openDesktopFile,openDesktopMindMap,readDesktopDraft,saveDesktopMindMap,saveDesktopProject,setDesktopFullscreen,usesNativeWorkspace,usesWindowsProjectFiles} from "./desktop-bridge.ts";
+import {attachDesktopBridge,bindDesktopProject,checkpointDesktop,closeDesktopProject,desktopFullscreen,desktopProjectPreferences,isNewNativeWindow,isOpeningProjectWindow,listDesktopDrafts,newDesktopProject,openDesktopFile,openDesktopMindMap,readDesktopDraft,saveDesktopExport,saveDesktopProject,setDesktopFullscreen,usesNativeWorkspace,usesWindowsProjectFiles} from "./desktop-bridge.ts";
 import type {DesktopOpen,DesktopPreferenceChange,DesktopRecovery,DesktopSaveMode} from "./desktop-bridge.ts";
 import type {MindMapExportFormat} from "./mindmap-export.ts";
 import {DESKTOP_CLOSE_SETTING,DesktopAutosave,untitledClose} from "./desktop-autosave.ts";
@@ -189,6 +190,7 @@ function updateProjectHeading(){
   if(nativeWorkspace)document.title=name+" · MG Canvas";
 }
 updateProjectHeading();
+const currentBoardTitle=()=>ui.control("project-title").read().caption||editor.doc.id;
 const flow = new FlowInput(editor,targetAt,flowCandidates,id=>motion.topics.liveRows(id));
 let menuDrop:ConnectionDrop|undefined;
 const mind = new MindMapInput(editor,targetAt,startTopic,topicAppearanceMap,id=>motion.topics.liveRows(id));
@@ -344,6 +346,8 @@ const outlineEditor=new MindOutlineEditor(editor,required("mind-workbench"),mode
 let layerReturn:{page:number;anchor?:Id;scroll:number;selection?:Id}|undefined;
 let layerPage=0,renderedLayerPage=-1,layerSession=editor.generation;
 let savedHint:string|undefined;
+let temporaryNotice:string|undefined,noticeTimer:ReturnType<typeof setTimeout>|undefined;
+cleanups.push(()=>clearTimeout(noticeTimer));
 editor.onHiddenEdit=()=>{savedHint="本次操作会修改隐藏图层，先显示相关图层即可继续。";updateStatus();};
 editor.onLockedEdit=()=>{savedHint="本次操作涉及锁定图层，请先在图层面板解锁。";updateStatus();};
 let storageRead:"checking"|"ready"|"failed"="checking";
@@ -795,7 +799,7 @@ function updateStatus() {
   ui.patch("status",{caption,title:caption,"data-workspace":recovery?.state});
   if(!savedHint)ui.patch("mind-workbench-status",{hidden:true,caption:""});
   const notice=desktopSaveError??(journal?.error?"自动保存失败 · "+journal.error:journal?.fallback?"已保存在恢复副本 · "+journal.fallback:
-    savedHint?.includes("失败")?savedHint:undefined);
+    savedHint?.includes("失败")?savedHint:temporaryNotice);
   if(nativeWorkspace)ui.patch("canvas-notice",{hidden:!notice,caption:notice});
   ui.patch("save",{disabled:Boolean(reopening||ink.drawing||(bridgePage?!liveCommands:desktop?
     storageRead==="checking"||saving||importing:!canSaveLocally())),
@@ -815,7 +819,9 @@ function updateStatus() {
   ui.patch("desktop-save-as",{disabled:switching||closingDesktop||Boolean(importing)});
   ui.patch("project-export",{disabled:reopening});
   ui.patch("project-export-editable",{disabled:reopening});
-  ui.patch("mind-import-file",{disabled:Boolean(reopening||saving||importing||choosingDesktopFile||closingDesktop)});
+  const fileActionBusy=Boolean(reopening||saving||importing||choosingDesktopFile||closingDesktop);
+  ui.patch("mind-import-file",{disabled:fileActionBusy});
+  ui.patch("project-export-markdown",{disabled:fileActionBusy});
   ui.patch("tool-image",{disabled:reopening});
   if(desktopClosePending&&!reopening&&!importing&&!choosingDesktopFile){
     desktopClosePending=false;queueMicrotask(requestDesktopClose);
@@ -1933,6 +1939,9 @@ function openArrange(id:Id|undefined,client:Point,source:HTMLElement,pinIndex?:n
       item("node","添加流程节点",()=>{activateSelectionTool();createFlowNode(editor,"process",point);}),
       item("text","添加文字",()=>{activateSelectionTool();startText(createText(point));}),
       item("all","全选可见对象",()=>{activateSelectionTool();editor.selectAll();},!editor.doc.order.some(key=>!editor.isHidden(key))),
+      item("copy-board-markdown","复制整张画布为 Markdown",()=>{
+        void copyMarkdown(()=>encodeBoardMarkdown(editor.doc,currentBoardTitle()),"已复制整张画布为 Markdown",true);
+      },!editor.doc.order.length),
       item("fit","查看整板",fit)
     ],"画布操作",client);
   }
@@ -3181,29 +3190,52 @@ function canvasClipboardReady(copyOnly=false){
 function trustedCanvasClipboard(event:ClipboardEvent,copyOnly=false):boolean{
   return event.isTrusted&&event.cancelable&&!event.defaultPrevented&&event.target===canvas&&canvasClipboardReady(copyOnly);
 }
-function clipboardStatus(message:string){
+function showCanvasNotice(message:string){
+  if(!nativeWorkspace)return;
+  clearTimeout(noticeTimer);
+  temporaryNotice=message;
+  noticeTimer=setTimeout(()=>{temporaryNotice=undefined;updateStatus();},4000);
+}
+function clipboardStatus(message:string,announce=false){
   savedHint=message;
+  if(announce)showCanvasNotice(message);
   if(outlineEditor.active)ui.patch("mind-workbench-status",{hidden:false,caption:message});
   updateStatus();
 }
-function clipboardFailure(message:string,error:unknown){
-  clipboardStatus(error instanceof Error?message+"："+error.message:message);
+function clipboardFailure(message:string,error:unknown,announce=false){
+  clipboardStatus(error instanceof Error?message+"："+error.message:message,announce);
 }
-async function copyAsMarkdown(id:Id,topicId?:Id){
+function copyAsMarkdown(id:Id,topicId?:Id){
   if(lockControlsBusy()||textOverlay.active||editor.isHidden(id))return;
   const item=objectById(editor.doc,id);
   if(!item)return;
+  return copyMarkdown(()=>item.kind==="mindmap"?mindMapMarkdown(item,topicId):isCard(item)&&item.content.kind==="markdown"?item.label:undefined);
+}
+async function copyMarkdown(read:()=>string|undefined,message="已复制为 Markdown",announce=false){
   const generation=editor.generation;
   const current=()=>!lifetime.signal.aborted&&generation===editor.generation;
   try{
-    const source=item.kind==="mindmap"?mindMapMarkdown(item,topicId):isCard(item)&&item.content.kind==="markdown"?item.label:undefined;
+    const source=read();
     if(source===undefined)return;
     if(!source){clipboardStatus("Markdown 文档为空。");return;}
-    const clipboard=navigator.clipboard;
-    if(typeof clipboard?.writeText!=="function")throw new Error("当前环境没有可写的剪贴板。");
-    await clipboard.writeText(source);
-    if(current())clipboardStatus("已复制为 Markdown");
-  }catch(error){if(current())clipboardFailure("无法复制 Markdown",error);}
+    await writeMarkdownClipboard(source);
+    if(current())clipboardStatus(message,announce);
+  }catch(error){if(current())clipboardFailure("无法复制 Markdown",error,announce);}
+}
+function writeMarkdownClipboard(source:string){
+  const clipboard=navigator.clipboard;
+  if(typeof clipboard?.writeText==="function")return clipboard.writeText(source);
+  // HTTP development previews can still copy from a user-initiated command.
+  let copied=false;
+  const copy=(event:ClipboardEvent)=>{
+    if(!event.clipboardData)return;
+    event.clipboardData.setData("text/plain",source);
+    event.preventDefault();event.stopPropagation();copied=true;
+  };
+  document.addEventListener("copy",copy,true);
+  try{
+    if(!document.execCommand?.("copy")||!copied)throw new Error("当前环境没有可写的剪贴板。");
+  }finally{document.removeEventListener("copy",copy,true);}
 }
 function convertMarkdownObject(id:Id,target:"markdown"|"mindmap"){
   if(lockControlsBusy()||textOverlay.active||paths.mode||flow.working||editor.selectedIds.length!==1||editor.selection!==id)return;
@@ -3638,21 +3670,52 @@ async function importProject(fileName:string,read:()=>string|undefined|Promise<s
     desktopAutosave?.schedule();updateStatus();
   }
 }
+function downloadFile(content:string,type:string,name:string){
+  const url=URL.createObjectURL(new Blob([content],{type}));
+  const link=node("a");
+  link.href=url;link.download=name;
+  document.body.append(link);link.click();link.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),30_000);
+}
 function exportProjectFile(encoding:ProjectEncoding){
   if(reopening||textOverlay.active)return;
   try{
     const encoded=encodeProject(editor.doc,vault,{title:projectNames.title},encoding);
-    const url=URL.createObjectURL(new Blob([encoded],{type:"application/json"}));
-    const link=node("a");
-    link.href=url;link.download=editor.doc.id+".mgcanvas";
-    document.body.append(link);link.click();link.remove();
-    setTimeout(()=>URL.revokeObjectURL(url),30_000);
+    downloadFile(encoded,"application/json",editor.doc.id+".mgcanvas");
     savedHint="已生成项目下载";
   }catch(error){savedHint=error instanceof Error?error.message:"无法导出项目。";}
   updateStatus();
 }
 ui.on("project-export","click",()=>exportProjectFile(projectEncoding));
 ui.on("project-export-editable","click",()=>exportProjectFile("editable"));
+ui.on("project-export-markdown","click",()=>void exportBoardMarkdownFile());
+
+async function exportBoardMarkdownFile(){
+  if(reopening||closingDesktop||choosingDesktopFile||importing||saving||ink.drawing)return;
+  textOverlay.finishOutside(null);
+  if(textOverlay.active)return;
+  const {doc,generation}=editor,title=currentBoardTitle();
+  const isCurrent=()=>!lifetime.signal.aborted&&generation===editor.generation;
+  choosingDesktopFile=true;savedHint=undefined;updateStatus();
+  try{
+    const images=vault.capture(doc);
+    const {renderBoardMarkdown}=await import("./board-markdown-export.ts");
+    const markdown=await renderBoardMarkdown(doc,images,title);
+    if(!isCurrent())return;
+    let name:string|null;
+    if(desktop)name=await saveDesktopExport(new TextEncoder().encode(markdown),"md",title);
+    else{
+      const stem=Array.from(title).slice(0,120).join("").replace(/[<>:"/\\|?*\u0000-\u001f]/g,"_").replace(/^[. ]+|[. ]+$/g,"");
+      name=(stem||"画板")+".md";
+      downloadFile(markdown,"text/markdown;charset=utf-8",name);
+    }
+    if(name&&isCurrent()){
+      savedHint="已导出 Markdown · "+name;
+      showCanvasNotice(savedHint);
+    }
+  }catch(error){if(isCurrent())savedHint="导出 Markdown 失败 · "+(error instanceof Error?error.message:String(error));}
+  finally{choosingDesktopFile=false;updateStatus();}
+}
 
 const mindExportFormats=["pdf","svg","pptx"] as const;
 for(const format of mindExportFormats)ui.on("mind-export-"+format,"click",()=>void exportMindMapFile(format));
@@ -3666,14 +3729,14 @@ async function exportMindMapFile(format:MindMapExportFormat){
     const id=mindMapExportId(doc,selected,hidden);
     const {title,bytes}=await renderMindMapExport(doc,id,format);
     if(!isCurrent())return;
-    const name=await saveDesktopMindMap(bytes,format,title);
+    const name=await saveDesktopExport(bytes,format,title);
     if(name&&isCurrent())savedHint="已导出脑图 · "+name;
   }catch(error){if(isCurrent())savedHint="导出脑图失败 · "+(error instanceof Error?error.message:String(error));}
   finally{choosingDesktopFile=false;updateStatus();}
 }
 
 if(nativeWorkspace){
-  const fileActions=new Set(["open-project","save","desktop-save-as","project-open","project-export","project-export-editable","reopen-local","desktop-legacy-open",
+  const fileActions=new Set(["open-project","save","desktop-save-as","project-open","project-export","project-export-editable","project-export-markdown","reopen-local","desktop-legacy-open",
     "mind-import-file",...mindExportFormats.map(format=>"mind-export-"+format)]);
   const actions=new Set([...fileActions,"project-new","desktop-settings-open","desktop-drafts-open","view-options","fit","zoom-in","zoom-out","zoom-reset","fullscreen","undo","redo"]);
   listen(window,"mgcanvas-menu",event=>{
@@ -3725,7 +3788,7 @@ function currentLocalCommands(){
   return localCommands;
 }
 const canvasTools=createCanvasTools({editor,vault:()=>vault,scene:projector,focusedTopic:()=>mind.selected,
-  boardTitle:()=>ui.control("project-title").read().caption||editor.doc.id,
+  boardTitle:currentBoardTitle,
   size:action=>{
     // A tool can navigate immediately after a CSS resize, before ResizeObserver runs.
     if(action||fitPending)size();

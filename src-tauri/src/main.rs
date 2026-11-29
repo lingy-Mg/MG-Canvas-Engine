@@ -1,7 +1,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 #[cfg(windows)]
-mod desktop_mindmap;
+mod desktop_documents;
 #[cfg(windows)]
 mod desktop_project;
 #[cfg(windows)]
@@ -14,7 +14,7 @@ mod workbench_menu;
 
 #[cfg(windows)]
 mod workbench {
-    use super::desktop_mindmap::{read_mindmap_file, save_mindmap_export, MindMapFormat};
+    use super::desktop_documents::{read_mindmap_file, save_document_export, DocumentExportFormat};
     use super::desktop_project::{
         choose_path, draft_path, list_drafts, project_path, read_draft, read_import, save_draft,
         unused_desktop_project, ProjectDialog, ProjectFile, ProjectLocation,
@@ -503,7 +503,7 @@ mod workbench {
     }
 
     #[tauri::command]
-    async fn desktop_export_mindmap(
+    async fn desktop_export_document(
         webview: Webview,
         request: InvokeRequest<'_>,
     ) -> Result<Option<String>, String> {
@@ -515,7 +515,7 @@ mod workbench {
                 .and_then(|value| value.to_str().ok())
         };
         let format = header("x-mgcanvas-format")
-            .and_then(MindMapFormat::parse)
+            .and_then(DocumentExportFormat::parse)
             .ok_or("导出格式无效。")?;
         let InvokeBody::Raw(bytes) = request.body() else {
             return Err("导出文件内容无效。".into());
@@ -528,7 +528,7 @@ mod workbench {
         let suggested = workbench_file_name(&title, format.extension());
         let Some(path) = choose_path(
             webview.window(),
-            ProjectDialog::ExportMindMap(format, suggested),
+            ProjectDialog::ExportDocument(format, suggested),
             project_folder(&state).await,
         )
         .await?
@@ -539,7 +539,7 @@ mod workbench {
         let writes = webview.state::<Workbenches>().disk_writes.clone();
         tokio::task::spawn_blocking(move || {
             let _guard = writes.lock().unwrap();
-            save_mindmap_export(&path, &bytes).map_err(|failure| failure.message)?;
+            save_document_export(&path, &bytes).map_err(|failure| failure.message)?;
             Ok(path
                 .file_name()
                 .and_then(|name| name.to_str())
@@ -942,7 +942,7 @@ mod workbench {
                 desktop_bind_project,
                 desktop_open_project,
                 desktop_import_mindmap,
-                desktop_export_mindmap
+                desktop_export_document
             ])
             .setup(move |app| {
                 let settings = ProjectSettings::for_app(app.path().app_local_data_dir().ok());

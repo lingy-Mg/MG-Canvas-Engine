@@ -67,7 +67,7 @@ export function markdownOutline(source:string,includeDocumentBlocks=false){
   return outline.rows;
 }
 
-function escapeTopicLine(text:string){
+export function escapeMarkdownLine(text:string){
   // Keep bare URLs from absorbing the backslash escapes in their text.
   return text.replace(/[\\\x60*_~<>\[\]|@]/g,"\\$&")
     .replace(/&(?=(?:#(?:x[0-9a-f]+|\d+)|[a-z][a-z0-9]*);)/gi,"\\&")
@@ -93,7 +93,7 @@ export function mindMapMarkdown(map:MindMap,rootId=map.rootId,limit=Infinity):st
       if(!line)return "";
       const continuation=i?indent+"  ":"";
       const hardBreak=lines[i+1]?"  ":"";
-      return continuation+escapeTopicLine(line)+hardBreak;
+      return continuation+escapeMarkdownLine(line)+hardBreak;
     }).join("\n");
     const part=prefix+label+(asHeading&&topic.childIds.length?"\n\n":"\n");
     length+=part.length;

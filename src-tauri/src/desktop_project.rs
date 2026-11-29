@@ -1,4 +1,4 @@
-use super::desktop_mindmap::{MindMapFormat, OUTLINE_EXTENSIONS};
+use super::desktop_documents::{DocumentExportFormat, OUTLINE_EXTENSIONS};
 use mg_canvas_desktop::desktop_control::{open_input, stage_output, Failure, PROJECT_LIMIT};
 use serde::Serialize;
 use serde_json::Value;
@@ -487,7 +487,7 @@ pub enum ProjectDialog {
     Import,
     Save(String),
     ImportMindMap,
-    ExportMindMap(MindMapFormat, String),
+    ExportDocument(DocumentExportFormat, String),
 }
 
 pub async fn choose_path(
@@ -549,7 +549,7 @@ fn show_dialog(
             },
             None,
         ),
-        ProjectDialog::ExportMindMap(format, name) => {
+        ProjectDialog::ExportDocument(format, name) => {
             let (title, extension, filter) = format.dialog();
             (title, extension, filter, Some(name))
         }
@@ -602,7 +602,7 @@ fn show_dialog(
         ProjectDialog::Open => &["mgcanvas", RECOVERY_EXT],
         ProjectDialog::Import => &["mgcanvas", "json", "md", "markdown"],
         ProjectDialog::ImportMindMap => OUTLINE_EXTENSIONS,
-        ProjectDialog::ExportMindMap(format, _) => {
+        ProjectDialog::ExportDocument(format, _) => {
             export_extension = format.extension();
             std::slice::from_ref(&export_extension)
         }

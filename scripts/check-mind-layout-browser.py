@@ -77,7 +77,7 @@ def verify(browser, assets, shots):
               if (command === "desktop_checkpoint" || command === "desktop_bind_project") return null;
               if (command === "desktop_drafts") return [];
               if (command === "desktop_project_settings") return {openMode: "newWindow", startup: "blank"};
-              if (command === "desktop_export_mindmap") {
+              if (command === "desktop_export_document") {
                 const format = options.headers["x-mgcanvas-format"];
                 layoutExports[format] = Array.from(args);
                 return "布局检查." + format;

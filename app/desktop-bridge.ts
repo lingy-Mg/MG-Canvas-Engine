@@ -138,9 +138,9 @@ export async function openDesktopMindMap():Promise<File|undefined>{
   const name=new TextDecoder("utf-8",{fatal:true}).decode(bytes.subarray(0,line));
   return new File([bytes.subarray(line+1)],name);
 }
-export const saveDesktopMindMap=(bytes:Uint8Array,format:MindMapExportFormat,title:string)=>
-  invoke<string|null>("desktop_export_mindmap",bytes,{headers:{"x-mgcanvas-format":format,
-    "x-mgcanvas-title":encodeURIComponent(Array.from(title).slice(0,120).join(""))}});
+export const saveDesktopExport=(bytes:Uint8Array,format:MindMapExportFormat|"md",title:string)=>
+  invoke<string|null>("desktop_export_document",bytes,{headers:{"x-mgcanvas-format":format,
+    "x-mgcanvas-title":encodeURIComponent(Array.from(title.toWellFormed()).slice(0,120).join(""))}});
 export const saveDesktopProject=(encoded:string,fileId:string|undefined,suggestedName:string,mode:DesktopSaveMode)=>
   invoke<{fileId:string;fileName:string}|null>("desktop_save_project",{encoded,fileId,suggestedName,mode});
 export const checkpointDesktop=(encoded:string,fileId:string|undefined,draftId:string,draft?:unknown)=>

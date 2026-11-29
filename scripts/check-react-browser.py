@@ -86,6 +86,24 @@ def verify(context, url):
         open_header_disclosure(page, "file-history")
         page.locator("#project-export").click()
     assert json.loads(downloaded.value.path().read_bytes()) == editable
+
+    drawings = ROOT / "docs/fixtures/M5R-Vector-Paths.mgcanvas"
+    page.once("dialog", lambda dialog: dialog.accept())
+    page.locator("#project-picker").set_input_files(drawings)
+    expect(page.locator("#project-title")).to_have_text(drawings.stem)
+    with page.expect_download() as downloaded:
+        open_header_disclosure(page, "file-history")
+        page.get_by_role("button", name="导出为 Markdown…", exact=True).click()
+    assert downloaded.value.suggested_filename == drawings.stem + ".md"
+    markdown = downloaded.value.path().read_text(encoding="utf-8")
+    assert markdown.startswith(f"# {drawings.stem}\n")
+    assert "### 会议室预约" in markdown and "- 提交预约 → 审核" in markdown
+    assert "触摸验收：审核 → 显示预约待连接" in markdown
+    assert "手写笔迹 1 条" in markdown and "矢量路径 2 条" in markdown
+    payloads = [line.split("base64,", 1)[1] for line in markdown.splitlines() if "]: data:image/" in line]
+    assert len(payloads) == 2
+    assert payloads[0] == expected["assets"]["asset-1"]
+    assert base64.b64decode(payloads[1]).startswith(b"\x89PNG\r\n\x1a\n")
     assert not errors, errors
     page.close()
 
@@ -276,7 +294,7 @@ def verify_desktop_bridge(context, url):
         preferences: {openMode: "newWindow", startup: "blank"}};
       const currentView = () => ({label: new URLSearchParams(location.search).get("window") || "main"});
       const files = window.desktopTestFiles = {
-        saves: [], checkpoints: [], bindings: [], mindExports: {}, closeRequests: 0, fullscreen: false,
+        saves: [], checkpoints: [], bindings: [], exports: {}, closeRequests: 0, fullscreen: false,
         finish(result, error) {
           const save = state.save;
           state.save = undefined;
@@ -314,10 +332,11 @@ def verify_desktop_bridge(context, url):
           files.saves.push(args);
           return new Promise((resolve, reject) => { state.save = {resolve, reject}; });
         }
-        if (command === "desktop_export_mindmap") {
+        if (command === "desktop_export_document") {
           const format = options.headers['x-mgcanvas-format'];
-          files.mindExports[format] = Array.from(args);
-          return Promise.resolve(`完成计划.${format}`);
+          files.exports[format] = Array.from(args);
+          const title = decodeURIComponent(options.headers['x-mgcanvas-title']);
+          return Promise.resolve(`${title}.${format}`);
         }
         if (command === "desktop_checkpoint") {
           files.checkpoints.push(args);
@@ -455,6 +474,13 @@ def verify_desktop_bridge(context, url):
     assert latest_revision == read()["revision"]
     assert latest["document"] == saved["document"]
     assert latest["assets"] == saved["assets"] == expected["assets"]
+    native_menu(page, "project-export-markdown")
+    expect(page.locator("#canvas-notice")).to_have_text("已导出 Markdown · " + FIXTURE.stem + ".md")
+    markdown = bytes(page.evaluate("desktopTestFiles.exports.md")).decode("utf-8")
+    assert markdown.startswith(f"# {FIXTURE.stem}\n")
+    assert "- 桌面 API 修改 → 审核" in markdown and "### 会议室预约" in markdown
+    assert expected["assets"]["asset-1"] in markdown
+    assert latest_revision == read()["revision"]
     expect(page.locator("#status")).to_contain_text("已自动保存恢复文件")
     checkpoint = page.evaluate("desktopTestFiles.checkpoints.at(-1)")
     assert checkpoint["fileId"] == "original-file" and json.loads(checkpoint["encoded"])["document"] == latest["document"]
@@ -582,7 +608,7 @@ def verify_mindmap_completion(page, invoke):
     for kind in ("svg", "pdf", "pptx"):
         native_menu(page, "mind-export-" + kind)
         expect(page.locator("#status")).to_contain_text("已导出脑图 · 完成计划." + kind)
-        exports[kind] = bytes(page.evaluate("kind => desktopTestFiles.mindExports[kind]", kind))
+        exports[kind] = bytes(page.evaluate("kind => desktopTestFiles.exports[kind]", kind))
     svg = ET.fromstring(exports["svg"])
     ns = {"svg": "http://www.w3.org/2000/svg"}
     assert ["".join(label.itertext()) for label in svg.findall(".//svg:text", ns)] == ["完成计划", "现场准备", "+", "随访"]

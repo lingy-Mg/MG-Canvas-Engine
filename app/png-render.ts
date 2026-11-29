@@ -1,4 +1,6 @@
 import { isId, objectById } from "../core/document.ts";
+import type {BoardDocument,Id} from "../core/document.ts";
+import type {AssetPayload} from "../features/image-assets.ts";
 import { decodeProject } from "../platform/project.ts";
 import { canvasThemes } from "../platform/theme.ts";
 import { buildScene, groupBounds } from "../scene/board.ts";
@@ -19,8 +21,13 @@ export async function renderPng(canvas:HTMLCanvasElement,encodedProject:string,o
   if(id!==undefined&&!objectById(project.document,id))throw new RenderFailure("NOT_FOUND","Unknown object ID");
   if(requested!==undefined&&(typeof requested!=="number"||!Number.isFinite(requested)||requested<0.05||requested>8))
     throw new RenderFailure("INVALID","Scale must be between 0.05 and 8 pixels per world unit");
+  const {png,metadata}=await renderBoardPng(canvas,project.document,project.assets,id===undefined?undefined:[id],requested);
+  return {png,metadata:{...metadata,scope:id===undefined?{kind:"board"}:{kind:"object",id}}};
+}
+
+export async function renderBoardPng(canvas:HTMLCanvasElement,doc:BoardDocument,assets:readonly AssetPayload[],ids?:readonly Id[],requested?:number){
   await document.fonts.ready;
-  const scene=buildScene(project.document,undefined,id===undefined?undefined:[id]);
+  const scene=buildScene(doc,undefined,ids);
   const view=new CanvasView(canvas);
   const bounds=groupBounds(scene);
   const spanX=bounds?bounds.max.x-bounds.min.x:0,spanY=bounds?bounds.max.y-bounds.min.y:0;
@@ -36,13 +43,13 @@ export async function renderPng(canvas:HTMLCanvasElement,encodedProject:string,o
   const offset=bounds?{x:padding-bounds.min.x*scale,y:padding-bounds.min.y*scale}:{x:width/2,y:height/2};
   const needed=new Set<string>();
   for(const group of scene){
-    const item=project.document.objects[group.id];
+    const item=doc.objects[group.id];
     if(item.kind==="image")needed.add(item.assetId);
   }
   const bitmaps=new Map<string,Bitmap>();
   try{
     let pixels=0;
-    for(const {meta,bytes} of project.assets){
+    for(const {meta,bytes} of assets){
       if(!needed.has(meta.id))continue;
       const decoded=await decodeBrowserImage(bytes,{mime:meta.mime,width:meta.pixelWidth,height:meta.pixelHeight});
       bitmaps.set(meta.id,decoded.handle);
@@ -55,7 +62,7 @@ export async function renderPng(canvas:HTMLCanvasElement,encodedProject:string,o
     const png=await new Promise<Blob|null>(resolve=>canvas.toBlob(resolve,"image/png"));
     if(!png)throw new Error("Canvas PNG encoding failed");
     return {png,metadata:{width,height,scale,offset,bounds:bounds??null,background:canvasThemes.light.bg,
-      scope:id===undefined?{kind:"board"}:{kind:"object",id},objectCount:scene.length,imageCount:bitmaps.size}};
+      objectCount:scene.length,imageCount:bitmaps.size}};
   }finally{for(const bitmap of bitmaps.values())releaseBitmap(bitmap);}
 }
 export function renderPngFailure(error:unknown) {

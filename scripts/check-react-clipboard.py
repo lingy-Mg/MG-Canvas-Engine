@@ -12,6 +12,9 @@ from workspace_browser_controls import open_header_disclosure
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / "docs/fixtures/Meeting-Room-Mobile-QA.mgcanvas"
 HOOK = r"""(() => {
+  Object.defineProperty(navigator, 'clipboard', {value: {
+    async writeText(text) {window.qaClipboardText = text;}
+  }});
   const listen = EventTarget.prototype.addEventListener;
   EventTarget.prototype.addEventListener = function(type, handler, options) {
     if (type === 'paste' && this.id === 'canvas') {
@@ -73,6 +76,16 @@ def verify(page):
     ids = {row["id"] for row in before["objects"]}
     view = before["viewport"]
     canvas = page.locator("#canvas")
+    canvas.click(position={"x": 30, "y": 150}, button="right")
+    page.get_by_role("menuitem", name="复制整张画布为 Markdown", exact=True).click()
+    expect(status).to_contain_text("已复制整张画布为 Markdown")
+    expect(canvas).to_be_focused()
+    copied = page.evaluate("qaClipboardText")
+    assert copied.startswith(f"# {FIXTURE.stem}\n")
+    assert "### 会议室预约" in copied and "- 提交预约 → 审核" in copied
+    assert "触摸验收：审核 → 显示预约待连接" in copied
+    assert "- 图片 1（" in copied and "base64," not in copied
+    assert state()["revision"] == before["revision"]
     page.evaluate("""() => { const input=document.createElement('textarea'); input.id='clipboard-test-focus';
       document.body.append(input); input.focus(); }""")
     assert not paste("仍由输入框处理", target="#clipboard-test-focus")
@@ -119,7 +132,7 @@ def verify(page):
     page.evaluate("qaResumeImage()")
     page.wait_for_function("async () => !(await mgCanvasTools.callTool('canvas_read')).structuredContent.blockingReasons.includes('IMPORTING')")
     assert state()["board"]["id"] == "new-generation" and state()["board"]["objectCount"] == 0
-    print("React clipboard verified focus, trust, exact text, image bytes, undo and generation isolation.")
+    print("React clipboard verified whole-board Markdown copy, focus, trust, exact text, image bytes, undo and generation isolation.")
 
 
 if __name__ == "__main__":

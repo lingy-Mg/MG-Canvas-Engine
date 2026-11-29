@@ -49,6 +49,12 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
             "project-export-editable",
             "导出易读工程…",
             None,
+        )?)
+        .item(&item(
+            app,
+            "project-export-markdown",
+            "导出为 Markdown…",
+            None,
         )?);
     let file = if cfg!(windows) {
         let mind_export = SubmenuBuilder::new(app, "导出脑图")
@@ -127,6 +133,7 @@ pub fn dispatch(app: &AppHandle, event: MenuEvent) {
         "reopen-local" => "reopen-local",
         "project-export" => "project-export",
         "project-export-editable" => "project-export-editable",
+        "project-export-markdown" => "project-export-markdown",
         "mind-import-file" => "mind-import-file",
         "mind-export-pdf" => "mind-export-pdf",
         "mind-export-svg" => "mind-export-svg",
