@@ -1,6 +1,19 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {DesktopAutosave,untitledClose} from "../app/desktop-autosave.ts";
+import {DesktopAutosave,desktopNamingNode,untitledClose} from "../app/desktop-autosave.ts";
+import type {BoardDocument} from "../core/document.ts";
+import {shapePreset} from "../features/flow.ts";
+
+test("the first flow node names the desktop file after confirmation and across layer reordering",()=>{
+  const first=shapePreset("process",{x:0,y:0},"first");
+  const second={...shapePreset("process",{x:200,y:0},"second"),label:"审核"};
+  const doc:BoardDocument={schemaVersion:1,id:"board",theme:"paper",assets:{},order:[first.id,second.id],
+    objects:{first,second}};
+  assert.deepEqual(desktopNamingNode(doc),{id:first.id,name:undefined});
+  assert.deepEqual(desktopNamingNode(doc,first.id,first.id),{id:first.id,name:first.label});
+  const renamed={...doc,order:[second.id,first.id],objects:{...doc.objects,first:{...first,label:" 提交预约 "}}};
+  assert.deepEqual(desktopNamingNode(renamed,first.id),{id:first.id,name:"提交预约"});
+});
 
 test("a flush waits for the newest edit, sharing an in-flight checkpoint",async()=>{
   const first=Promise.withResolvers<string|null>(),second=Promise.withResolvers<string|null>(),started=Promise.withResolvers<void>();

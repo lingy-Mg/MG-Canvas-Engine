@@ -7,7 +7,10 @@ use std::{
     ffi::OsString,
     fs,
     io::{self, Read},
-    os::windows::{ffi::OsStringExt, io::AsRawHandle},
+    os::windows::{
+        ffi::{OsStrExt, OsStringExt},
+        io::AsRawHandle,
+    },
     path::{Path, PathBuf},
     time::UNIX_EPOCH,
 };
@@ -26,8 +29,8 @@ use windows::{
     },
 };
 use windows_sys::Win32::Storage::FileSystem::{
-    FileIdInfo, GetFileInformationByHandle, GetFileInformationByHandleEx,
-    BY_HANDLE_FILE_INFORMATION, FILE_ID_INFO,
+    FileIdInfo, GetFileInformationByHandle, GetFileInformationByHandleEx, MoveFileExW,
+    BY_HANDLE_FILE_INFORMATION, FILE_ID_INFO, MOVEFILE_WRITE_THROUGH,
 };
 
 type Revision = [u8; 32];
@@ -55,6 +58,7 @@ pub struct DraftEntry {
 pub struct ProjectFile {
     pub id: String,
     pub path: PathBuf,
+    pub automatic_name: Option<String>,
     revision: Option<Revision>,
     recovery: Option<Revision>,
     unreadable_recovery: bool,
@@ -145,6 +149,7 @@ impl ProjectFile {
         Self {
             id,
             path,
+            automatic_name: None,
             revision: None,
             recovery: None,
             unreadable_recovery: false,
@@ -189,6 +194,7 @@ impl ProjectFile {
         let file = Self {
             id,
             path,
+            automatic_name: None,
             revision,
             recovery: stored_recovery.as_deref().map(digest),
             unreadable_recovery,
@@ -207,6 +213,7 @@ impl ProjectFile {
             id,
             revision: disk_revision(&path, PROJECT_LIMIT)?,
             path,
+            automatic_name: None,
             recovery: None,
             unreadable_recovery: false,
         })
@@ -253,6 +260,32 @@ impl ProjectFile {
                 self.recovery = None;
             }
         }
+        Ok(())
+    }
+
+    pub fn rename_saved(&mut self, location: PathBuf) -> Result<(), Failure> {
+        self.verify()?;
+        if self
+            .path
+            .with_extension(RECOVERY_EXT)
+            .try_exists()
+            .map_err(Failure::io)?
+            || location
+                .with_extension(RECOVERY_EXT)
+                .try_exists()
+                .map_err(Failure::io)?
+        {
+            return Err(Failure::new(
+                "CONFLICT",
+                "有恢复文件占用工程位置，无法自动重命名。",
+            ));
+        }
+        let from: Vec<u16> = self.path.as_os_str().encode_wide().chain(Some(0)).collect();
+        let to: Vec<u16> = location.as_os_str().encode_wide().chain(Some(0)).collect();
+        if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), MOVEFILE_WRITE_THROUGH) } == 0 {
+            return Err(Failure::io(io::Error::last_os_error()));
+        }
+        self.path = location;
         Ok(())
     }
 }
@@ -390,7 +423,11 @@ fn replace(
     Ok(digest(bytes))
 }
 
-pub fn unused_desktop_project(directory: &Path, name: &str) -> Result<PathBuf, Failure> {
+pub fn unused_desktop_project(
+    directory: &Path,
+    name: &str,
+    current: Option<&Path>,
+) -> Result<PathBuf, Failure> {
     let stem = name.strip_suffix(".mgcanvas").unwrap_or(name);
     for index in 1..=10_000 {
         let path = directory.join(if index == 1 {
@@ -398,7 +435,17 @@ pub fn unused_desktop_project(directory: &Path, name: &str) -> Result<PathBuf, F
         } else {
             format!("{stem} ({index}).mgcanvas")
         });
-        if !path.try_exists().map_err(Failure::io)?
+        let exists = path.try_exists().map_err(Failure::io)?;
+        if exists
+            && current.is_some_and(|current| {
+                path == current
+                    || fs::symlink_metadata(&path).is_ok_and(|metadata| metadata.is_file())
+                        && fs::canonicalize(&path).is_ok_and(|canonical| canonical == current)
+            })
+        {
+            return Ok(path);
+        }
+        if !exists
             && !path
                 .with_extension(RECOVERY_EXT)
                 .try_exists()
@@ -676,6 +723,61 @@ mod tests {
     }
 
     #[test]
+    fn automatic_rename_preserves_collisions_and_rebinds_the_existing_file() {
+        let root = tempfile::tempdir().unwrap();
+        let directory = fs::canonicalize(root.path()).unwrap();
+        let original = directory.join("旧名.mgcanvas");
+        let taken = directory.join("新名.mgcanvas");
+        let mut file = ProjectFile::new("id".into(), original.clone());
+        file.save("first version").unwrap();
+        fs::write(&taken, "other project").unwrap();
+        fs::write(taken.with_extension(RECOVERY_EXT), "other recovery").unwrap();
+        let renamed = unused_desktop_project(&directory, "新名.mgcanvas", Some(&original)).unwrap();
+        assert_eq!(renamed, directory.join("新名 (2).mgcanvas"));
+        fs::write(&renamed, "late collision").unwrap();
+        assert!(file.rename_saved(renamed.clone()).is_err());
+        assert_eq!(fs::read_to_string(&renamed).unwrap(), "late collision");
+        assert_eq!(file.path, original);
+        fs::remove_file(&renamed).unwrap();
+        file.save("renamed version").unwrap();
+        file.rename_saved(renamed.clone()).unwrap();
+        assert!(!original.exists());
+        assert_eq!(file.id, "id");
+        assert_eq!(file.path, renamed);
+        file.save("continued editing").unwrap();
+        assert_eq!(
+            ProjectFile::open("reopen".into(), renamed)
+                .unwrap()
+                .1
+                .as_deref(),
+            Some("continued editing")
+        );
+        assert_eq!(fs::read_to_string(taken).unwrap(), "other project");
+    }
+
+    #[test]
+    fn automatic_rename_can_change_only_the_filename_case() {
+        let root = tempfile::tempdir().unwrap();
+        let directory = fs::canonicalize(root.path()).unwrap();
+        let original = directory.join("Project.mgcanvas");
+        let mut file = ProjectFile::new("id".into(), original.clone());
+        file.save("version").unwrap();
+        let renamed =
+            unused_desktop_project(&directory, "project.mgcanvas", Some(&original)).unwrap();
+        assert_eq!(renamed, directory.join("project.mgcanvas"));
+        file.rename_saved(renamed).unwrap();
+        assert_eq!(
+            fs::read_dir(directory)
+                .unwrap()
+                .next()
+                .unwrap()
+                .unwrap()
+                .file_name(),
+            "project.mgcanvas"
+        );
+    }
+
+    #[test]
     fn interrupted_writes_keep_the_last_valid_snapshot_and_finished_save_clears_it() {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("画板.mgcanvas");
@@ -756,7 +858,7 @@ mod tests {
         fs::write(root.path().join("未命名.mgcanvas"), "existing").unwrap();
         fs::write(root.path().join("未命名 (2).mgcanvas-recovery"), "pending").unwrap();
         assert_eq!(
-            unused_desktop_project(root.path(), "未命名.mgcanvas").unwrap(),
+            unused_desktop_project(root.path(), "未命名.mgcanvas", None).unwrap(),
             root.path().join("未命名 (3).mgcanvas")
         );
     }

@@ -111,9 +111,9 @@ import { topicBox,topicStructureView,topicTier } from "../features/mindmap-layou
 import { demo,demoTitle } from "./demo.ts";
 import { attachBridge, watchInspector } from "./cli-bridge.ts";
 import {attachDesktopBridge,bindDesktopProject,checkpointDesktop,closeDesktopProject,desktopFullscreen,desktopProjectPreferences,isNewNativeWindow,isOpeningProjectWindow,listDesktopDrafts,newDesktopProject,openDesktopFile,openDesktopMindMap,readDesktopDraft,saveDesktopExport,saveDesktopProject,setDesktopFullscreen,usesNativeWorkspace,usesWindowsProjectFiles} from "./desktop-bridge.ts";
-import type {DesktopOpen,DesktopPreferenceChange,DesktopRecovery,DesktopSaveMode} from "./desktop-bridge.ts";
+import type {DesktopOpen,DesktopPreferenceChange,DesktopRecovery,DesktopSavedProject,DesktopSaveMode} from "./desktop-bridge.ts";
 import type {MindMapExportFormat} from "./mindmap-export.ts";
-import {DESKTOP_CLOSE_SETTING,DesktopAutosave,untitledClose} from "./desktop-autosave.ts";
+import {DESKTOP_CLOSE_SETTING,DesktopAutosave,desktopNamingNode,untitledClose} from "./desktop-autosave.ts";
 import {createCanvasTools} from "./canvas-tool-host.ts";
 import type {CanvasToolPayload} from "../platform/canvas-tools.ts";
 import {fitCanvas} from "./canvas-fit.ts";
@@ -189,10 +189,11 @@ const editor = new EditorSession(startingBoard,{ offset:{ x:0,y:0 },zoom:1 },pre
 let projectNames:ProjectNames={};
 let projectEncoding:ProjectEncoding="legacy";
 let desktopFileId:string|undefined;
+let desktopAutoNamed=false;
 function updateProjectHeading(){
   const stem=projectNames.fileName?.replace(/\.(mgcanvas|json)$/i,"").trim();
   const fallback=editor.doc.id===demo.id?demoTitle:nativeWorkspace?"未命名":editor.doc.id;
-  const name=projectNames.title||stem||fallback;
+  const name=(desktopAutoNamed&&stem)||projectNames.title||stem||fallback;
   ui.patch("project-title",{caption:name,title:name});
   if(nativeWorkspace)document.title=name+" · MG Canvas";
 }
@@ -224,7 +225,9 @@ let vault=new AssetVault();
 const textOverlay=new TextOverlay(viewport,placeOverlay);
 let desktopDraftId=allocateId("draft"),desktopChanged=false,desktopImported=false,closingDesktop=false,desktopClosePending=false;
 let closeMode=untitledClose(undefined),desktopSaveError:string|undefined;
-const desktopAutosave=desktop?new DesktopAutosave(()=>checkpointDesktop(encodeProject(editor.doc,vault,projectNames,projectEncoding),desktopFileId,desktopDraftId,textOverlay.recoverable),
+let desktopNamingId:Id|undefined,desktopConfirmedNode:Id|undefined;
+let desktopLabelDraft:HTMLInputElement|undefined;
+const desktopAutosave=desktop?new DesktopAutosave(writeDesktopCheckpoint,
   ()=>Boolean(saving||reopening||closingDesktop),updateStatus):undefined;
 function desktopEdited(){if(desktopAutosave){desktopChanged=true;desktopAutosave.changed();}}
 const stickyPalette=required("sticky-palette");
@@ -731,6 +734,17 @@ function nodeForm(item:ShapeObject,owner:HTMLElement):HTMLDivElement{
   const label=propertyWidget(form,{kind:"input",name:"flow-label",label:"节点文字",caption:"节点文字",className:"flat-input"});
   const input=label.querySelector("input")!;input.id="flow-label";
   limitTextInput(input,Math.max(item.label.length,MAX_LABEL_LENGTH));
+  if(desktop){
+    input.addEventListener("input",()=>{if(item.id===desktopNamingId)desktopLabelDraft=input;});
+    const finish=()=>{
+      if(desktopLabelDraft!==input)return;
+      desktopLabelDraft=undefined;desktopAutosave?.changed();
+    };
+    input.addEventListener("blur",finish);
+    input.addEventListener("keydown",event=>{
+      if(!event.isComposing&&event.keyCode!==229&&(event.key==="Enter"||event.key==="Escape"))finish();
+    });
+  }
   live.input(input,"修改节点文字",d=>(d.objects[item.id] as ShapeObject).label,d=>withFlowNodeLabel(d.objects[item.id] as ShapeObject,input.value));
   block.append(form);
   actionButton(block,owner,"删除节点",()=>{if(live.current())deleteFlowSelection(editor);}).dataset.action="delete";
@@ -977,6 +991,7 @@ cleanups.push(editor.listen(change=>{
   paths.sync();mind.sync();
   if (previousDoc!==editor.doc) {
     recovery?.changed();
+    if(desktop)desktopNamingId=desktopNamingNode(editor.doc,desktopNamingId)?.id;
     desktopEdited();
     savedHint=undefined;
     vault.retain(referencedAssetIds(editor));
@@ -2528,7 +2543,13 @@ function startFlowLabel(item:ShapeObject,screen?:Point){
   const label:TextObject={...flowLabelBox(item),kind:"text",id:item.id,text:item.label,
     fontSize:item.labelFontSize??13,color:diagramInk(labelSurface(fill,activeTheme),activeTheme),align:"center"};
   textOverlay.show(label,(text,_follow,outside)=>{
-    if(text!==undefined&&editor.generation===generation&&objectById(editor.doc,item.id)===item)setFlowNodeLabel(editor,item.id,text);
+    if(text!==undefined&&editor.generation===generation&&objectById(editor.doc,item.id)===item){
+      if(desktop&&item.id===desktopNamingId&&text.trim()===item.label&&item.label&&!desktopNodeName()){
+        desktopConfirmedNode=item.id;
+        desktopEdited();
+      }
+      setFlowNodeLabel(editor,item.id,text);
+    }
     updateChrome();invalidate();if(!outside)canvas.focus({preventScroll:true});
   },{kind:"label",fill:item.fill,darkFill,weight:700,backdrop:()=>view.labelBackdrop(item.id)},true,{kind:"label",id:item.id});
   updateChrome();placeOverlay();invalidate();
@@ -2945,24 +2966,56 @@ function navigateTopic(key:string):boolean{
 }
 
 let desktopSaveTask:Promise<boolean>|undefined;
-function saveToProjectFile(mode:DesktopSaveMode=desktopFileId?"current":readDesktopCloseMode(),switching=false):Promise<boolean>{
+const desktopNodeName=()=>desktopNamingNode(editor.doc,desktopNamingId,desktopConfirmedNode)?.name;
+function acceptDesktopSave(result:DesktopSavedProject,generation:symbol,revision:number,mode:DesktopSaveMode){
+  desktopFileId=result.fileId;
+  if(mode!=="current")desktopAutoNamed=mode==="automatic";
+  projectNames={...projectNames,fileName:result.fileName};
+  desktopSaveError=undefined;
+  if(revision===editor.history.revision&&!textOverlay.recoverable){desktopChanged=false;savedHint=undefined;}
+  updateProjectHeading();editor.markSaved(generation,revision);
+}
+async function writeDesktopCheckpoint():Promise<string|null>{
+  const generation=editor.generation,revision=editor.history.revision,doc=editor.doc;
+  const fileId=desktopFileId,draftId=desktopDraftId,draft=textOverlay.recoverable;
+  const names=projectNames,assets=vault,encoding=projectEncoding;
+  const checkpoint=()=>checkpointDesktop(encodeProject(doc,assets,names,encoding),fileId,draftId,draft);
+  const automatic=desktopAutoNamed||!fileId&&revision>0;
+  const autoName=automatic&&!draft&&!desktopLabelDraft?.matches(":focus")&&!saving&&closeMode==="desktop"?
+    desktopNodeName()??(desktopAutoNamed?"":undefined):undefined;
+  if(autoName===undefined)return checkpoint();
+  try{
+    const result=await saveDesktopProject(encodeProject(doc,assets,{title:names.title},encoding),fileId,autoName,"automatic");
+    if(!result)throw new Error("未能保存到桌面。");
+    if(!lifetime.signal.aborted&&generation===editor.generation)acceptDesktopSave(result,generation,revision,"automatic");
+    return null;
+  }catch(error){
+    return await checkpoint()??(error instanceof Error?error.message:String(error));
+  }
+}
+function saveToProjectFile(mode?:DesktopSaveMode,switching=false):Promise<boolean>{
   if(desktopSaveTask)return desktopSaveTask;
   if(storageRead==="checking"||reopening&&!switching||saving||importing||textOverlay.active||ink.drawing)return Promise.resolve(false);
   const generation=editor.generation;
-  const suggestedName=projectNames.fileName?.replace(/\.(mgcanvas|json)$/i,"")||projectNames.title||"未命名";
+  const autosaveInFlight=desktopAutosave?.writing;
   saving++;savedHint=undefined;desktopSaveError=undefined;updateStatus();
   desktopSaveTask=(async()=>{
     try{
       await desktopAutosave?.flush();
       if(lifetime.signal.aborted||generation!==editor.generation)return false;
+      if(!mode&&autosaveInFlight&&desktopFileId&&!desktopChanged)return true;
       const revision=editor.history.revision;
-      const result=await saveDesktopProject(encodeProject(editor.doc,vault,{title:projectNames.title},projectEncoding),desktopFileId,suggestedName,mode);
+      const nodeName=desktopNodeName();
+      const policy=readDesktopCloseMode();
+      const automatic=policy==="desktop"&&(desktopAutoNamed||!desktopFileId);
+      const target=mode??(automatic?"automatic":desktopFileId?"current":policy);
+      const fallbackName=projectNames.fileName?.replace(/\.(mgcanvas|json)$/i,"")||projectNames.title||"未命名";
+      const suggestedName=desktopFileId?(target==="automatic"?nodeName??"":fallbackName):nodeName??fallbackName;
+      const result=await saveDesktopProject(encodeProject(editor.doc,vault,{title:projectNames.title},projectEncoding),desktopFileId,suggestedName,target);
       if(lifetime.signal.aborted||generation!==editor.generation)return false;
       if(!result){savedHint="已取消选择保存位置";return false;}
-      desktopFileId=result.fileId;
-      projectNames={...projectNames,fileName:result.fileName};
-      updateProjectHeading();editor.markSaved(generation,revision);
-      if(revision===editor.history.revision&&!textOverlay.recoverable){desktopChanged=false;desktopAutosave?.reset();}
+      acceptDesktopSave(result,generation,revision,target);
+      if(!desktopChanged)desktopAutosave?.reset();
       return true;
     }catch(error){
       if(generation===editor.generation)desktopSaveError="保存失败 · "+(error instanceof Error?error.message:String(error));
@@ -2975,7 +3028,7 @@ function saveToProjectFile(mode:DesktopSaveMode=desktopFileId?"current":readDesk
 }
 
 async function preserveDesktopBeforeOpen():Promise<boolean>{
-  if(desktopFileId&&desktopChanged&&await saveToProjectFile("current",true))return true;
+  if(desktopFileId&&desktopChanged&&await saveToProjectFile(undefined,true))return true;
   return await desktopAutosave!.flush();
 }
 
@@ -3101,7 +3154,7 @@ function restoreTextDraft(draft:TextDraft){
   textOverlay.restoreDraft(draft);
 }
 async function startBrowserWorkspace(){
-  if(desktop){storageRead="ready";textOverlay.onDraftChange=desktopEdited;void refreshDesktopDrafts();return;}
+  if(desktop){storageRead="ready";readDesktopCloseMode();textOverlay.onDraftChange=desktopEdited;void refreshDesktopDrafts();return;}
   const generation=editor.generation;
   const path=window.location?.pathname;
   let readyRecovery:Promise<WorkspaceData|undefined>|undefined;
@@ -3157,6 +3210,7 @@ function adopt(project:ProjectPackage,saved:boolean,names:ProjectNames=project,d
   importedVersion=saved?undefined:project.document.schemaVersion;
   projectEncoding=project.encoding??"legacy";
   desktopFileId=fileId;
+  desktopAutoNamed=false;desktopNamingId=undefined;desktopConfirmedNode=undefined;desktopLabelDraft=undefined;
   vault=staged;editor.open(project.document,saved);
   projectNames=readProjectNames(names);updateProjectHeading();
   if(desktop){
@@ -3493,14 +3547,18 @@ function readDesktopCloseMode(){
   ui.patch("close-to-desktop",{checked:closeMode==="desktop"});ui.patch("close-choose-path",{checked:closeMode==="choose"});
   return closeMode;
 }
+function scheduleDesktopNaming(){
+  if(closeMode==="desktop"&&(desktopChanged||desktopAutoNamed))desktopAutosave?.changed();
+}
 for(const [id,value] of [["close-to-desktop","desktop"],["close-choose-path","choose"]] as const)ui.on(id,"change",event=>{
   if(!(event.target as HTMLInputElement).checked)return;
   closeMode=value;
   ui.patch("close-to-desktop",{checked:value==="desktop"});ui.patch("close-choose-path",{checked:value==="choose"});
   try{window.localStorage.setItem(DESKTOP_CLOSE_SETTING,value);}
   catch{ui.patch("desktop-settings-status",{hidden:false,caption:"此设置已应用于当前窗口。"});}
+  scheduleDesktopNaming();
 });
-listen(window,"storage",event=>{if(desktop&&event.key===DESKTOP_CLOSE_SETTING)readDesktopCloseMode();});
+listen(window,"storage",event=>{if(desktop&&event.key===DESKTOP_CLOSE_SETTING){readDesktopCloseMode();scheduleDesktopNaming();}});
 let projectSettingsTask=Promise.resolve();
 function syncDesktopProjectSettings(change?:DesktopPreferenceChange){
   projectSettingsTask=projectSettingsTask.then(async()=>{
@@ -3582,7 +3640,7 @@ async function requestDesktopClose(){
     if(desktopSaveTask)await desktopSaveTask;
     if(desktopChanged&&(desktopFileId||desktopImported||editor.history.revision>0)){
       const policy=readDesktopCloseMode();
-      if(!await saveToProjectFile(desktopFileId?"current":policy)){
+      if(!await saveToProjectFile()){
         if(!desktopFileId)return;
         desktopAutosave!.changed();
         if(!await desktopAutosave!.flush()||!desktopAutosave!.fallback||!await saveToProjectFile(policy))return;

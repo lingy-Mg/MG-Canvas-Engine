@@ -184,12 +184,13 @@ mod workbench {
         Current,
         Choose,
         Desktop,
+        Automatic,
     }
 
     fn workbench_file_name(suggested_name: &str, extension: &str) -> String {
         let name: String = suggested_name
             .chars()
-            .take(120)
+            .take(110)
             .map(|c| {
                 if c.is_control() || r#"<>:"/\|?*"#.contains(c) {
                     '_'
@@ -203,13 +204,16 @@ mod workbench {
             .split('.')
             .next()
             .unwrap_or_default()
+            .trim_end()
             .to_ascii_uppercase();
-        if matches!(first.as_str(), "CON" | "PRN" | "AUX" | "NUL")
-            || (first.starts_with("COM") || first.starts_with("LPT"))
-                && matches!(
-                    first.get(3..),
-                    Some("1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9")
-                )
+        if matches!(
+            first.as_str(),
+            "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+        ) || (first.starts_with("COM") || first.starts_with("LPT"))
+            && matches!(
+                first.get(3..),
+                Some("1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³")
+            )
         {
             stem = "未命名";
         }
@@ -234,6 +238,16 @@ mod workbench {
         let workbenches = webview.state::<Workbenches>();
         let mut files = state.files.lock().await;
         let existing = current_file(&files, file_id.as_deref())?;
+        let automatic = matches!(mode, SaveMode::Automatic);
+        let choose = matches!(mode, SaveMode::Choose);
+        if automatic
+            && existing
+                .as_ref()
+                .is_some_and(|file| file.automatic_name.is_none())
+        {
+            return Err("此工程使用固定的保存位置。".into());
+        }
+        let has_name = !suggested_name.is_empty();
         let suggested = workbench_file_name(&suggested_name, "mgcanvas");
         let selected = match mode {
             SaveMode::Current => None,
@@ -249,7 +263,8 @@ mod workbench {
                 };
                 Some((path, false))
             }
-            SaveMode::Desktop => Some((
+            SaveMode::Automatic if existing.is_some() => None,
+            SaveMode::Desktop | SaveMode::Automatic => Some((
                 webview
                     .path()
                     .desktop_dir()
@@ -265,7 +280,9 @@ mod workbench {
             let workbenches = owner.state::<Workbenches>();
             let (location, unused) = match selected {
                 Some((directory, true)) => (
-                    ProjectLocation::resolve(unused_desktop_project(&directory, &suggested)?)?,
+                    ProjectLocation::resolve(unused_desktop_project(
+                        &directory, &suggested, None,
+                    )?)?,
                     true,
                 ),
                 Some((path, false)) => (ProjectLocation::resolve(path)?, false),
@@ -282,8 +299,40 @@ mod workbench {
                 _ if unused => ProjectFile::new(id, location.path),
                 _ => ProjectFile::selected(id, location.path)?,
             };
-            let result = file.save(&encoded);
+            let renamed = if automatic
+                && has_name
+                && file
+                    .automatic_name
+                    .as_ref()
+                    .is_some_and(|name| name != &suggested)
+            {
+                let path = unused_desktop_project(
+                    file.path.parent().unwrap(),
+                    &suggested,
+                    Some(&file.path),
+                )?;
+                if path != file.path {
+                    workbenches.check_save(
+                        owner.label(),
+                        &ProjectLocation::at_canonical_path(path.clone()),
+                    )?;
+                    Some(path)
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            let result = file.save(&encoded).and_then(|_| match renamed {
+                Some(path) => file.rename_saved(path),
+                None => Ok(()),
+            });
             if result.is_ok() {
+                if automatic && has_name {
+                    file.automatic_name = Some(suggested);
+                } else if choose {
+                    file.automatic_name = None;
+                }
                 let saved = ProjectLocation::at_canonical_path(file.path.clone());
                 workbenches.bind(owner.label(), Some(saved))?;
             }

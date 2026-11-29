@@ -38,12 +38,12 @@ export function WorkspaceDialogs({native}:{native:boolean}){
       </Control>}
       <Control as="section" id="desktop-save-settings" className="settings-section" aria-labelledby="desktop-save-title">
         <h3 id="desktop-save-title" className="overlay-label">自动保存</h3>
-        <p className="settings-description">编辑时保存恢复文件，正常关闭时写入工程。</p>
+        <p className="settings-description">编辑中的草稿会写入恢复文件。</p>
         <fieldset className="save-options">
           <legend className="overlay-label">未命名画板保存位置</legend>
           <div className="save-option-list">
             <label><Control as="input" id="close-to-desktop" type="radio" name="untitled-close" value="desktop" defaultChecked aria-labelledby="close-to-desktop-label" aria-describedby="close-to-desktop-hint"/>
-              <span><strong id="close-to-desktop-label">自动保存到桌面</strong><small id="close-to-desktop-hint">文件名重复时自动另取名称。</small></span>
+              <span><strong id="close-to-desktop-label">自动保存到桌面</strong><small id="close-to-desktop-hint">确认首节点名称后保存，文件名随节点更新。</small></span>
               <HeaderGlyph name="check"/>
             </label>
             <label><Control as="input" id="close-choose-path" type="radio" name="untitled-close" value="choose" aria-labelledby="close-choose-path-label" aria-describedby="close-choose-path-hint"/>

@@ -1,8 +1,23 @@
+import {objectById} from "../core/document.ts";
+import type {BoardDocument,BoardObject,Id} from "../core/document.ts";
+import {flowPresets} from "../features/flow.ts";
+
 const CHECKPOINT_DELAY=300;
 const RETRY_DELAY=5000;
 export const DESKTOP_CLOSE_SETTING="mg-canvas:untitled-close";
 export type UntitledClose="desktop"|"choose";
 export const untitledClose=(value:unknown):UntitledClose=>value==="choose"?"choose":"desktop";
+
+const isNamingNode=(item:BoardObject|undefined)=>item?.kind==="mindmap"||item?.kind==="shape"&&!item.content;
+export function desktopNamingNode(doc:BoardDocument,current?:Id,confirmed?:Id){
+  const id=current&&isNamingNode(objectById(doc,current))?current:doc.order.find(id=>isNamingNode(doc.objects[id]));
+  const node=id?doc.objects[id]:undefined;
+  if(node?.kind==="mindmap")return {id:node.id,name:node.topics[node.rootId].text.trim().replace(/\s+/gu," ")||undefined};
+  if(node?.kind==="shape"){
+    const preset=Object.values(flowPresets).some(style=>style.shape===node.shape&&style.label===node.label);
+    return {id:node.id,name:preset&&node.id!==confirmed?undefined:node.label.trim()||undefined};
+  }
+}
 
 /** Keep one write in flight and give the first edit in a burst a fixed deadline. */
 export class DesktopAutosave {

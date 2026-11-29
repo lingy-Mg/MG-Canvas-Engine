@@ -19,6 +19,16 @@ ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / "docs/fixtures/Meeting-Room-Mobile-QA.mgcanvas"
 
 
+def verify_canvas_focus(page):
+    canvas = page.locator("#canvas")
+    canvas.press("h")
+    expect(canvas).to_be_focused()
+    expect(canvas).to_have_css("outline-style", "none")
+    expect(page.locator("#tool-hand")).to_have_attribute("aria-pressed", "true")
+    canvas.press("v")
+    expect(page.locator("#tool-select")).to_have_attribute("aria-pressed", "true")
+
+
 def verify(context, url):
     page = context.new_page()
     errors = []
@@ -32,6 +42,7 @@ def verify(context, url):
     page.goto(url)
     expect(page.locator("#root #canvas")).to_be_visible()
     expect(page.locator("#project-open")).to_be_enabled()
+    verify_canvas_focus(page)
     page.locator("#project-picker").set_input_files(FIXTURE)
     expect(page.locator("#status")).to_contain_text("项目已打开")
     expected = json.loads(FIXTURE.read_bytes())
@@ -120,7 +131,7 @@ def verify_editable_desktop_save(context, url, invoke_on):
     })
     assert result["ok"], result
     native_menu(page, "save")
-    page.wait_for_function("desktopTestFiles.saves.length === 1")
+    page.wait_for_function("() => desktopTestFiles.saves.length === 1")
     save = page.evaluate("desktopTestFiles.saves[0]")
     assert save["fileId"] == "editable-file" and save["mode"] == "current"
     data = json.loads(save["encoded"])
@@ -218,6 +229,7 @@ def native_menu(page, action):
 def verify_native_shell(page):
     expect(page.locator(".native-workspace #viewport")).to_be_visible()
     expect(page.locator(".header, #layers-panel, #toggle-layers, #save")).to_have_count(0)
+    verify_canvas_focus(page)
     window = page.viewport_size
     for width in (1280, 1261, 1152, 800, 480, 400):
         page.set_viewport_size({"width": width, "height": 420 if width <= 480 else window["height"]})
@@ -414,6 +426,7 @@ def verify_desktop_bridge(context, url):
     assert revision == opened["revision"] == read()["revision"]
     assert project["document"] == expected["document"] and project["assets"] == expected["assets"]
     assert {item["kind"] for item in read()["objects"]} == {"shape", "connector", "mindmap", "image"}
+    verify_auto_named_desktop(page, invoke_on)
     verify_new_desktop_project(page, invoke_on)
     verify_editable_desktop_save(context, url, invoke_on)
     assert snapshot() == (revision, project)
@@ -508,12 +521,12 @@ def verify_desktop_bridge(context, url):
     assert snapshot()[1]["assets"] == expected["assets"]
     page.evaluate("window.dispatchEvent(new Event('mgcanvas-close-request'))")
     expect(page.locator("#status")).to_have_text("保存中…")
-    page.wait_for_function("desktopTestFiles.saves.length === 1")
+    page.wait_for_function("() => desktopTestFiles.saves.length === 1")
     assert page.evaluate("desktopTestFiles.saves[0].mode") == "current"
     saved_label = page.evaluate("JSON.parse(desktopTestFiles.saves[0].encoded).document.objects['flow-submit'].label")
     assert saved_label == draft_value
     page.evaluate("fileName => desktopTestFiles.finish({fileId: 'resumed-file', fileName})", FIXTURE.name)
-    page.wait_for_function("desktopTestFiles.closeRequests === 1")
+    page.wait_for_function("() => desktopTestFiles.closeRequests === 1")
     assert invoke("call", name="canvas_edit", arguments=batch)["code"] == "STALE"
     assert not errors and not dialogs, (errors, dialogs)
     page.close()
@@ -527,7 +540,7 @@ def verify_desktop_bridge(context, url):
     assert legacy.evaluate("localStorage.getItem('mg-canvas-engine:m1:board')") == encoded
     legacy.evaluate("encoded => { desktopTestFiles.imported = {ok: true, fileName: '导入副本.mgcanvas', encoded}; }", encoded)
     native_menu(legacy, "project-open")
-    legacy.wait_for_function("desktopTestFiles.bindings.length === 2")
+    legacy.wait_for_function("() => desktopTestFiles.bindings.length === 2")
     copied = invoke_on(legacy, "snapshot")
     assert copied["fileName"] == "导入副本.mgcanvas" and json.loads(copied["encoded"])["document"] == expected["document"]
     assert legacy.evaluate("desktopTestFiles.bindings.at(-1).fileId") is None
@@ -655,6 +668,52 @@ def verify_mindmap_completion(page, invoke):
     assert saved_flags() == all_leaves
 
 
+def verify_auto_named_desktop(main, invoke):
+    with main.expect_popup() as opened:
+        native_menu(main, "project-new")
+    project = opened.value
+    canvas = project.locator("#canvas")
+    title, status = project.locator("#project-title"), project.locator("#status")
+    expect(canvas).to_be_visible()
+    if project.locator("#toggle-creation").is_visible():
+        project.locator("#toggle-creation").click()
+    project.locator("#tool-mind").click()
+    canvas.click(position={"x": 320, "y": 220})
+    topic = project.get_by_role("textbox", name="脑图主题内容")
+    topic.fill("会议室预约")
+    project.wait_for_function("() => desktopTestFiles.checkpoints.at(-1)?.draft?.value === '会议室预约'")
+    assert project.evaluate("desktopTestFiles.saves.length") == 0
+    topic.press("Enter")
+    project.wait_for_function("() => desktopTestFiles.saves.length === 1")
+    initial = project.evaluate("desktopTestFiles.saves[0]")
+    assert initial["mode"] == "automatic" and initial["suggestedName"] == "会议室预约"
+    assert initial.get("fileId") is None
+    document = json.loads(initial["encoded"])["document"]
+    mind = document["objects"][document["order"][0]]
+    assert mind["topics"][mind["rootId"]]["text"] == "会议室预约"
+    project.evaluate("desktopTestFiles.finish({fileId: 'auto-file', fileName: '会议室预约 (2).mgcanvas'})")
+    expect(title).to_have_text("会议室预约 (2)")
+    expect(status).to_have_text("已保存到工程文件")
+
+    canvas.press("F2")
+    topic.fill("门禁管理")
+    project.wait_for_function("() => desktopTestFiles.checkpoints.at(-1)?.draft?.value === '门禁管理'")
+    assert project.evaluate("desktopTestFiles.saves.length") == 1
+    topic.press("Enter")
+    project.wait_for_function("() => desktopTestFiles.saves.length === 2")
+    rename = project.evaluate("desktopTestFiles.saves[1]")
+    assert rename["mode"] == "automatic" and rename["fileId"] == "auto-file"
+    assert rename["suggestedName"] == "门禁管理"
+    project.evaluate("desktopTestFiles.finish({fileId: 'auto-file', fileName: '门禁管理.mgcanvas'})")
+    expect(title).to_have_text("门禁管理")
+    expect(status).to_have_text("已保存到工程文件")
+    assert invoke(project, "snapshot")["fileName"] == "门禁管理.mgcanvas"
+    project.evaluate("window.dispatchEvent(new Event('mgcanvas-close-request'))")
+    project.wait_for_function("() => desktopTestFiles.closeRequests === 1")
+    assert project.evaluate("desktopTestFiles.saves.length") == 2
+    project.close()
+
+
 def verify_new_desktop_project(main, invoke):
     with main.expect_popup() as opened:
         native_menu(main, "project-new")
@@ -675,13 +734,6 @@ def verify_new_desktop_project(main, invoke):
     assert not other["document"]["order"] and other["document"]["id"] != empty["document"]["id"]
     another.close()
 
-    edited = invoke(project, "call", name="canvas_edit", arguments={
-        "baseRevision": initial["revision"], "operationId": "new-shape",
-        "operations": [{"op": "node", "id": "flow-submit", "label": "独立窗口草稿", "x": 0, "y": 0}],
-    })
-    assert edited["ok"], edited
-    expect(status).to_have_text("已自动保存恢复文件")
-    assert project.evaluate("desktopTestFiles.checkpoints[0].draftId.startsWith('draft-')")
     project.locator("#desktop-settings-open").click()
     settings = project.get_by_role("dialog", name="设置")
     expect(settings).to_be_visible()
@@ -689,11 +741,18 @@ def verify_new_desktop_project(main, invoke):
     settings.get_by_role("radio", name="自动保存到桌面").press("ArrowDown")
     expect(settings.get_by_role("radio", name="询问保存位置")).to_be_checked()
     settings.get_by_role("button", name="关闭设置").click()
+    edited = invoke(project, "call", name="canvas_edit", arguments={
+        "baseRevision": initial["revision"], "operationId": "new-shape",
+        "operations": [{"op": "node", "id": "flow-submit", "label": "独立窗口草稿", "x": 0, "y": 0}],
+    })
+    assert edited["ok"], edited
+    expect(status).to_have_text("已自动保存恢复文件")
+    assert project.evaluate("desktopTestFiles.checkpoints[0].draftId.startsWith('draft-')")
     project.evaluate("window.dispatchEvent(new Event('mgcanvas-close-request'))")
     expect(status).to_have_text("保存中…")
-    project.wait_for_function("desktopTestFiles.saves.length === 1")
+    project.wait_for_function("() => desktopTestFiles.saves.length === 1")
     calls = project.evaluate("desktopTestFiles.saves")
-    assert calls[0].get("fileId") is None and calls[0]["suggestedName"] == "未命名" and calls[0]["mode"] == "choose"
+    assert calls[0].get("fileId") is None and calls[0]["suggestedName"] == "独立窗口草稿" and calls[0]["mode"] == "choose"
     assert json.loads(calls[0]["encoded"])["document"]["objects"]["flow-submit"]["label"] == "独立窗口草稿"
     project.evaluate("desktopTestFiles.finish(null)")
     expect(status).to_contain_text("已取消选择保存位置")
@@ -703,17 +762,18 @@ def verify_new_desktop_project(main, invoke):
     expect(settings.locator("#close-choose-path")).to_be_checked()
     settings.locator("#close-to-desktop").check()
     settings.get_by_role("button", name="关闭设置").click()
-    project.evaluate("window.dispatchEvent(new Event('mgcanvas-close-request'))")
-    project.wait_for_function("desktopTestFiles.saves.length === 2")
-    assert project.evaluate("desktopTestFiles.saves.at(-1).mode") == "desktop"
+    project.wait_for_function("() => desktopTestFiles.saves.length === 2")
+    assert project.evaluate("desktopTestFiles.saves.at(-1).mode") == "automatic"
     project.evaluate("desktopTestFiles.finish({fileId: 'first-save', fileName: '巡检 初稿.mgcanvas'})")
-    project.wait_for_function("desktopTestFiles.closeRequests === 1")
     expect(title).to_have_text("巡检 初稿")
     expect(status).to_have_text("已保存到工程文件")
     saved = invoke(project, "snapshot")
     assert saved["fileName"] == "巡检 初稿.mgcanvas" and saved["revision"] == edited["revision"]
     assert json.loads(saved["encoded"])["fileName"] == saved["fileName"]
 
+    project.locator("#desktop-settings-open").click()
+    settings.locator("#close-choose-path").check()
+    settings.get_by_role("button", name="关闭设置").click()
     edited_again = invoke(project, "call", name="canvas_edit", arguments={
         "baseRevision": saved["revision"], "operationId": "rename-shape",
         "operations": [{"op": "update", "id": "flow-submit", "fields": {"label": "再次编辑"}}],
@@ -730,7 +790,8 @@ def verify_new_desktop_project(main, invoke):
     project.evaluate("desktopTestFiles.finish({fileId: 'first-save', fileName: '巡检 初稿.mgcanvas'})")
     expect(status).to_have_text("已保存到工程文件")
     project.evaluate("window.dispatchEvent(new Event('mgcanvas-close-request'))")
-    project.wait_for_function("desktopTestFiles.closeRequests === 2")
+    project.wait_for_function("() => desktopTestFiles.closeRequests === 1")
+    project.evaluate("localStorage.removeItem('mg-canvas:untitled-close')")
     project.close()
 
 
