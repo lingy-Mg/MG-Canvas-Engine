@@ -98,10 +98,6 @@ export function cardBlocks(source:string):CardBlock[]{
 }
 export const cardName=(kind:CardKind)=>kind==="sticky"?"便签":"Markdown 文档";
 export const cardPlaceholders={sticky:"写点什么…",markdown:"输入或粘贴 Markdown…"} as const;
-export function hasMarkdown(source:string){
-  if(source.length>MAX_CARD_TEXT)return false;
-  return cardBlocks(source).some(b=>!["paragraph","space"].includes(b.kind)||b.runs.some(r=>r.marks?.length));
-}
 function stickyBlocks(source:string):CardBlock[]{
   let start=0;
   return source.split("\n").map(text=>{
@@ -137,6 +133,11 @@ export type CardGlyphs=Readonly<{text:string;at:number;marker?:true;x:number;bas
 type Band=Readonly<{kind:"quote"|"code";x:number;y:number;width:number;height:number}>;
 export type CardLayout=Readonly<{glyphs:readonly CardGlyphs[];bands:readonly Band[];height:number;blocks:readonly {start:number;top:number;bottom:number}[]}>;
 const wordParts=/[A-Za-z0-9_]+|[^\S\n]+|[^\sA-Za-z0-9_]+|\n/gu;
+function cardMeasure(ctx:CanvasRenderingContext2D|undefined,font:string,size:number){
+  if(!ctx)return (text:string)=>estimatedTextWidth(text,size);
+  ctx.font=font;
+  return (text:string)=>ctx.measureText(text).width;
+}
 const cache=new WeakMap<CardStyle,{label:string;width:number;context?:CanvasRenderingContext2D;layout:CardLayout}>();
 export function cardLayout(item:Pick<CardObject,"content"|"width"|"label">):CardLayout{
   const {width,content:style,label}=item,ctx=topicMeasureContext(),cached=cache.get(style);
@@ -162,8 +163,7 @@ export function cardLayout(item:Pick<CardObject,"content"|"width"|"label">):Card
     for(const run of block.runs){
       const font=runFont(style,block,run);
       let at=run.at??block.bodyStart;
-      if(ctx)ctx.font=font;
-      const measure=(s:string)=>ctx?ctx.measureText(s).width:estimatedTextWidth(s,size);
+      const measure=cardMeasure(ctx,font,size);
       const add=(s:string,w:number)=>{
         glyphs.push({text:s,at,x:left+x,baseline:y+(line-size)/2+size*.85,width:w,font,size,
           ...(run.link?{link:true}:{}),...(run.strike||style.strike?{strike:true}:{}),...(style.underline?{underline:true}:{})});x+=w;at+=s.length;
@@ -225,11 +225,31 @@ export const defaultStickyFill="#f9e7a6",defaultMarkdownFill="#fcfdff";
 export function fittedCard(item:CardObject):CardObject{
   const height=Math.max(item.height,cardLayout(item).height);return height===item.height?item:{...item,height};
 }
-export function newCard(kind:CardKind,at:Point,source="",fill=kind==="sticky"?defaultStickyFill:defaultMarkdownFill):CardObject{
-  const label=normalizeBreaks(source.replace(/^\uFEFF/,""));
+function cardDraft(kind:CardKind,at:Point,label:string,fill:string):CardObject{
   if(label.length>MAX_CARD_TEXT)throw new Error("内容超过 256 Ki 个字符");
   const note=kind==="sticky";
-  return fittedCard({id:allocateId(kind),kind:"shape",shape:"rect",at:gridPoint(at),...(note?initialStickyBox:initialDocumentBox),rotation:0,
+  return {id:allocateId(kind),kind:"shape",shape:"rect",at:gridPoint(at),...(note?initialStickyBox:initialDocumentBox),rotation:0,
     cornerRadius:note?3:5,fill,stroke:note?"#be9b50":"#b7c5d9",strokeWidth:1,
-    label,content:{kind,fontSize:initialCardFontSizes[kind]}});
+    label,content:{kind,fontSize:initialCardFontSizes[kind]}};
+}
+export function newCard(kind:CardKind,at:Point,source="",fill=kind==="sticky"?defaultStickyFill:defaultMarkdownFill):CardObject{
+  return fittedCard(cardDraft(kind,at,normalizeBreaks(source.replace(/^\uFEFF/,"")),fill));
+}
+const maxFittedStickyWidth=640;
+export function newFittedSticky(at:Point,source:string,style:Omit<CardStyle,"kind">={fontSize:initialCardFontSizes.sticky},fill=defaultStickyFill):CardObject{
+  const item=cardDraft("sticky",at,normalizeBreaks(source),fill);
+  const content:CardStyle={...style,kind:"sticky"};
+  const {fontSize}=content, font=standaloneFont(fontSize,{...content,fontWeight:content.fontWeight??400});
+  const measure=cardMeasure(topicMeasureContext(),font,fontSize);
+  const padding=2*cardPadding("sticky",maxFittedStickyWidth,fontSize);
+  let widest=0;
+  for(const row of item.label.split("\n")){
+    let width=0;
+    // Measure the same runs the card paints, including whitespace and punctuation.
+    for(const token of row.match(wordParts)??[])width+=measure(token);
+    widest=Math.max(widest,width);
+    if(widest+padding>=maxFittedStickyWidth)break;
+  }
+  const width=Math.min(maxFittedStickyWidth,Math.max(minimumCardWidth("sticky"),Math.ceil(widest+padding)+1));
+  return fittedCard({...item,content,width,height:48});
 }

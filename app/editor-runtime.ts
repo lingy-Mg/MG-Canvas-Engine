@@ -10,7 +10,8 @@ import {isCard,isRecord} from "../core/document.ts";
 import type {CardObject} from "../core/document.ts";
 import {MAX_CARD_TEXT} from "../core/card.ts";
 import type {CardKind} from "../core/card.ts";
-import {cardName,cardInk,cardOffsetAt,fittedCard,hasMarkdown,newCard} from "../features/card-content.ts";
+import {cardName,cardInk,cardOffsetAt,fittedCard,newCard,newFittedSticky} from "../features/card-content.ts";
+import {convertTextAndSticky,textConversionLabels,textConversionTarget} from "../features/text-conversion.ts";
 import {cardCapabilities,stickyCapabilities,styledCard} from "./card-editor.ts";
 import {placementBox,stickyColors,TextPlacement} from "./text-placement.ts";
 import {placementDragged} from "../features/placement.ts";
@@ -80,7 +81,7 @@ import { decodeProject, encodeProject,MAX_PROJECT_CHARS,readProjectNames } from 
 import type { ProjectEncoding,ProjectNames,ProjectPackage } from "../platform/project.ts";
 import {encodeBoardMarkdown} from "../platform/board-markdown.ts";
 import { AssetVault,MAX_IMAGE_BYTES } from "../features/image-assets.ts";
-import {graphemePrefix,isTextKey} from "../features/text-layout.ts";
+import {graphemePrefix,isTextKey,normalizeBreaks} from "../features/text-layout.ts";
 import {TopicTree} from "./topic-tree.ts";
 import {MindOutlineEditor} from "./mind-outline-editor.ts";
 import {kindNames as names,layerTitle as title,layerQuery,LayerSearch,LAYER_PAGE_SIZE,layerPageIds,pageOfLayer} from "./layer-search.ts";
@@ -614,6 +615,12 @@ function updateSelectionControls(change?:ChangeSet) {
       const title=group.children[0]?.textContent??"共同外观";add(title==="整体位移"?"geometry":title,title,group);
     }
   }else if(item&&!editor.selectionLocked){
+    const target=textConversionTarget(item);
+    if(target){
+      const actions=node("span");actions.style.display="contents";
+      actionButton(actions,inside,textConversionLabels[target],()=>convertTextObject(item.id,target));
+      direct.push(actions);
+    }
     if(isCard(item)||item.kind==="table"){
       inspectorDraft=contentProperties(editor,item,enabled);
       add("geometry","变换",inspectorDraft.form);
@@ -1956,6 +1963,9 @@ function objectMenu(id:Id,pinIndex?:number):MenuEntry[]{
   const available=hidden?[]:availableGroupActions(),end=(action:()=>void)=>()=>{action();dismissArrange(true);};
   const items:MenuEntry[]=[{key:"pin",label:"删除此拐点",hidden:!pin,disabled:!pin,run:end(()=>{if(!lockControlsBusy())flow.removeSelectedWaypoint();})}];
   const item=objectById(editor.doc,id);
+  const target=textConversionTarget(item);
+  if(!hidden&&target)items.push({key:"convert-text",label:textConversionLabels[target],disabled:editor.isLocked(id)||editor.selectedIds.length!==1,
+    run:()=>{dismissArrange(true);convertTextObject(id,target);}});
   if(!hidden&&(item?.kind==="mindmap"||isCard(item)&&item.content.kind==="markdown")){
     const map=item.kind==="mindmap";
     items.push(
@@ -3237,6 +3247,14 @@ function writeMarkdownClipboard(source:string){
     if(!document.execCommand?.("copy")||!copied)throw new Error("当前环境没有可写的剪贴板。");
   }finally{document.removeEventListener("copy",copy,true);}
 }
+function convertTextObject(id:Id,target:keyof typeof textConversionLabels){
+  if(lockControlsBusy()||textOverlay.active||paths.mode||flow.working||editor.selectedIds.length!==1||editor.selection!==id)return;
+  try{
+    if(!convertTextAndSticky(editor,id,target))return;
+    formatBar.close();canvas.focus({preventScroll:true});
+    clipboardStatus(target==="sticky"?"已转换为便签":"已转换为独立文字");
+  }catch(error){clipboardFailure("转换失败",error);}
+}
 function convertMarkdownObject(id:Id,target:"markdown"|"mindmap"){
   if(lockControlsBusy()||textOverlay.active||paths.mode||flow.working||editor.selectedIds.length!==1||editor.selection!==id)return;
   try{
@@ -3376,9 +3394,9 @@ listen(canvas,"paste",event=>{
   catch(error){clipboardFailure("剪贴板中的画布对象无法读取",error);return;}
   const target=fragment?.topic?singleTopicSelection():undefined;
   if(fragment&&target){pasteAsChild(fragment,target);return;}
-  const normalized=value.replace(/\r\n?/g,"\n"),markdown=!picture&&!fragment&&Boolean(markdownSource||hasMarkdown(normalized));
-  if(!picture&&!fragment&&normalized.length>(markdown?MAX_CARD_TEXT:MAX_TEXT_LENGTH)){
-    savedHint="文字过长：最多 "+(markdown?MAX_CARD_TEXT:MAX_TEXT_LENGTH)+" 个字符。";updateStatus();return;
+  const normalized=normalizeBreaks(value),limit=markdownSource?MAX_CARD_TEXT:MAX_TEXT_LENGTH;
+  if(!picture&&!fragment&&normalized.length>limit){
+    savedHint="文字过长：最多 "+limit+" 个字符。";updateStatus();return;
   }
   const generation=editor.generation;
   const last=pastePointer?.generation===generation?pastePointer.point:undefined;
@@ -3389,11 +3407,10 @@ listen(canvas,"paste",event=>{
   else if(fragment){
     try{if(pasteClipboard(editor,vault,fragment,{anchor:at,expected:generation}))clipboardStatus("已粘贴画布对象");}
     catch(error){clipboardFailure("无法粘贴画布对象",error);}
-  }else if(markdown){
-    const card=newCard("markdown",at,normalized);
-    if(editor.commitEdit({label:"粘贴 Markdown 文档",patches:[{op:"putObject",value:card}]},generation,[card.id]))clipboardStatus("Markdown 文档已粘贴");
-  }else if(saveText(editor,generation,createText(at),value)){
-    savedHint=recovery?"文字已粘贴":"文字已粘贴，画板未保存";updateStatus();
+  }else{
+    const card=markdownSource?newCard("markdown",at,normalized):newFittedSticky(at,normalized);
+    const name=cardName(card.content.kind);
+    if(editor.commitEdit({label:"粘贴"+name,patches:[{op:"putObject",value:card}]},generation,[card.id]))clipboardStatus("已粘贴"+name);
   }
 });
 async function createProjectWindow(){

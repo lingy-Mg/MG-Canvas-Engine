@@ -18,14 +18,19 @@ HOOK = r"""(() => {
   const listen = EventTarget.prototype.addEventListener;
   EventTarget.prototype.addEventListener = function(type, handler, options) {
     if (type === 'paste' && this.id === 'canvas') {
-      window.qaPaste = ({plain, image, mime, target, trusted=true}) => {
+      window.qaPaste = ({plain, markdown, image, mime, target, trusted=true}) => {
         let handled = false;
         const file = image && new File([Uint8Array.from(atob(image), ch=>ch.charCodeAt(0))], 'paste', {type:mime});
         handler.call(this, {
           target: target ? document.querySelector(target) : this,
           isTrusted: trusted, cancelable: true, defaultPrevented: false,
           clipboardData: {items: file ? [{kind:'file', type:mime, getAsFile:()=>file}] : [], files: [],
-            getData(format) {if (format !== 'text/plain') throw new Error('Unexpected clipboard format'); return plain; }},
+            types: markdown === undefined ? ['text/plain'] : ['text/plain', 'text/markdown'],
+            getData(format) {
+              if (format === 'text/plain') return plain;
+              if (format === 'text/markdown') return markdown;
+              throw new Error('Unexpected clipboard format');
+            }},
           preventDefault() {handled = true;}, stopPropagation() {},
         });
         return handled;
@@ -92,11 +97,46 @@ def verify(page):
     assert not state()["canUndo"]
     canvas.focus()
     assert not paste("untrusted", trusted=False)
-    exact = "  中文\n\n  第二行  \n"
-    assert paste(exact)
+    widest = "会议计划与后续安排" * 3
+    exact = f"  # 中文\n\n  {widest}  \n"
+    assert paste(exact.replace("\n", "\r\n"))
+    expect(status).to_contain_text("已粘贴便签")
     item = new_item()
-    assert item["text"] == exact
+    assert item["content"]["kind"] == "sticky" and item["label"] == exact
+    size, width = item["content"]["fontSize"], item["width"]
+    assert 216 < width < 640
+    padding = min(width * .14, max(12, size * .9))
+    assert item["height"] == math.ceil(4 * size * 1.5 + 2 * padding)
     assert item["at"] == world(view, {"x": view["width"] / 2, "y": view["height"] / 2})
+
+    canvas.press("Shift+F10")
+    page.get_by_role("menuitem", name="转换为独立文字", exact=True).click()
+    expect(status).to_contain_text("已转换为独立文字")
+    expect(canvas).to_be_focused()
+    converted = new_item()
+    assert converted["kind"] == "text" and converted["text"] == exact
+    assert (converted["id"], converted["at"]) == (item["id"], item["at"])
+    page.locator("#text-format-bar").get_by_role("button", name="转换为便签", exact=True).click()
+    expect(status).to_contain_text("已转换为便签")
+    restored = new_item()
+    assert restored["content"]["kind"] == "sticky" and restored["label"] == exact
+    assert (restored["id"], restored["width"], restored["height"]) == (item["id"], width, item["height"])
+    page.locator("#undo").click()
+    assert new_item() == converted
+    page.locator("#undo").click()
+    assert new_item() == item
+    undo()
+
+    long = "开头\n" + "这一行很长" * 40 + "\n结尾"
+    assert paste(long)
+    wrapped = new_item()
+    assert wrapped["label"] == long and wrapped["width"] == 640 and wrapped["height"] > item["height"]
+    undo()
+
+    markdown = "# Markdown 标题\n正文"
+    assert paste("剪贴板纯文本备份", markdown=markdown)
+    document = new_item()
+    assert document["content"]["kind"] == "markdown" and document["label"] == markdown
     undo()
     assert paste("x" * 12001)
     expect(status).to_contain_text("文字过长")
