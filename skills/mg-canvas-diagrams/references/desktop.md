@@ -8,15 +8,13 @@ MG Canvas Windows 安装包从 0.2.0 起附带桌面 CLI。先找 PATH 上的 `m
 $found = Get-Command mgcanvas.exe -CommandType Application -ErrorAction SilentlyContinue
 $mg = if ($found) { $found.Source } else { Join-Path $env:LOCALAPPDATA 'MG Canvas\mgcanvas.exe' }
 if (!(Test-Path -LiteralPath $mg -PathType Leaf)) { throw 'Locate the installed mgcanvas.exe first.' }
-$gui = Join-Path (Split-Path -Parent $mg) 'mg-canvas-desktop.exe'
 & $mg --version
 & $mg --help
-& $mg tools
 ```
 
-`NO_WINDOW` 时可用 `Start-Process -FilePath $gui` 打开可交互的工作台，`NOT_READY` 时稍等并重试读取。CLI 与工作台需在同一 Windows 用户和登录会话。激活目标窗口并执行 `& $mg read | ConvertFrom-Json`，核对 `board.id/title/objectCount`、`revision`、`selection` 和已知对象。CLI 没有窗口枚举或按窗口句柄定址的选项。即使两个窗口载入同一工程、显示同一 `board.id`，也要使用当前窗口读取的完整修订令牌。切换焦点或打开文件后重新核对。对无版本参数的视口和导出操作，尽量保持目标窗口在工作台窗口中的最近焦点，并在操作前后检查。
+仅当用户要求实时工作台编辑时查询 `& $mg tools`。CLI 与工作台需在同一 Windows 用户和登录会话。`NO_WINDOW` 时按需打开工作台，`NOT_READY` 时稍等并重试读取。核对 `& $mg read | ConvertFrom-Json` 返回的 `board.id/title/objectCount`、`revision`、`selection` 和已知对象。实时工具使用最近活动的工作台，CLI 没有按窗口句柄定址的选项。切换窗口或打开文件后重新核对。对无版本参数的视口和导出操作，在操作前后检查是否仍是目标。
 
-要打开明确指定的现有工程，可在正确窗口使用 `& $mg open $projectPath`，或从资源管理器打开已关联的 `.mgcanvas`。打开请求沿用工作台的未保存检查或提示。需要全新的空白画板时可在支持此功能的工作台用「文件 → 新建文件」或 Ctrl+N，激活出现的窗口并确认 `objectCount` 为零。工作台的 Ctrl+S 写入绑定工程，从空白窗首次保存时选择路径。需要独立副本时使用 `export`。
+用户要求打开明确指定的工程时，可在工作台已运行的情况下使用 `& $mg open $projectPath`，或从资源管理器打开关联文件。新版会聚焦已打开的同一工程，不同工程默认开新窗口，也可按用户设置复用当前窗口。打开会影响焦点。已有画板的草稿和保存由工作台管理。需要独立副本时使用 `export`；后台新建画板直接写[易读工程](project.md)。
 
 ## CLI 与 MCP
 
@@ -26,7 +24,7 @@ $gui = Join-Path (Split-Path -Parent $mg) 'mg-canvas-desktop.exe'
 | 桌面项目与图片 | `open PATH`、`export --out PATH`、`png (--active 或 --file PATH) --out PATH [--id ID] [--scale auto 或数值]`。CLI 在标准输出返回一行 JSON，通过 `ok` 与退出码检查。 |
 | 桌面 MCP stdio | 客户端配置 `mcpServers.mgcanvas.command` 为安装的 CLI 绝对路径，`args` 为 `["mcp"]`。客户端完成 MCP 初始化并用 `tools/list`、`tools/call`，后者的参数为 `{"name":"canvas_read","arguments":{"limit":1}}`。读工具结果 `structuredContent`，需要时可解析 `content` 的 JSON 文本。工具失败可见 `isError` 或 JSON-RPC `error`（桥接失败含 `error.data.code`）。 |
 
-桌面工具目录通常是 `canvas_read`、`canvas_edit`、`canvas_draw_flow`、`canvas_history`、`canvas_view`。桌面 MCP 复用这五个工具的参数和窗口路由。打开、导出和 PNG 使用桌面 CLI 或相应 UI。`canvas_edit` 的操作是 `node`、`edge`、`update`、`remove`。源码仓库开发者可另用 Node CLI `scripts/mgcanvas.mjs` 的 `new`、`inspect`、`apply`、`serve` 等命令，以及离线/网页会话的 `addTopic` 等操作。源码工具需要相应源码和开发环境，当前桌面实例在本机由安装版 CLI/MCP 控制。
+桌面工具目录通常是 `canvas_read`、`canvas_edit`、`canvas_draw_flow`、`canvas_history`、`canvas_view`。桌面 MCP 复用这五个工具。`canvas_edit` 提供 `node`、`edge`、`update`、`remove`，新版还提供 `topic`、`cell`。能力以实时工具 Schema 为准。源码 Node CLI 的 `context`、`apply`、`new`、`verify` 和结构批次操作参见[磁盘工作流](project.md)。
 
 PowerShell 传递含中文的参数可先写临时 UTF-8 文件，BOM 也受支持。下面的辅助函数可直接用于命令示例。它把 CLI 输出作为普通 JSON 读取。
 
@@ -44,7 +42,23 @@ function Invoke-MgTool([string]$Name, [hashtable]$Arguments) {
 }
 ```
 
-`canvas_read` 支持 `ids`、`query`、`kind`、`scope`（`board`、`selection`、`viewport`）。用 `detail:'full'` 时原生字段在每一行的 `object` 内，每页最多 10 个。`nextOffset` 非空时继续按原条件翻页；分页间若版本变化，重新读取。`canvas_view` 的 `fit` 可传 `ids` 缩放到一组对象，`locate` 必需 `ids`，只移动摄像机保持倍率。`measureIds` 可只测重点对象的 CSS 字号。
+## 精确读取和局部编辑
+
+支持 `detail:"context"` 的版本返回 `mgcanvas-context/1`，可通过 `ids`、`kind`、`query` 搜索正文、主题（含折叠分支）和普通表格单元格。主题条目 `id` 是脑图 ID，`topicId` 是主题 ID，并带 `parentId`、`depth` 和从零开始的 `position`；单元格 `row`、`col` 也从零开始。带 `textTruncated` 的条目是摘录，完整对象用 `detail:"full"` 加 `ids` 读取，数据在 `objects[].object` 中，每页最多 10 个。继续翻页时保留原查询，传入 `nextOffset` 与上一页 `revision` 作为 `baseRevision`。
+
+```powershell
+$page = Invoke-MgTool canvas_read @{ detail='context'; kind='topic'; query='门口屏幕' }
+$hits = @($page.entries | Where-Object { $_.text -eq '门口屏幕' })
+if ($hits.Count -ne 1 -or $null -ne $page.nextOffset) { throw 'Refine the query to a unique topic.' }
+$hit = $hits[0]
+Invoke-MgTool canvas_edit @{
+  baseRevision = $page.revision
+  operationId = [guid]::NewGuid().ToString()
+  operations = @(@{ op='topic'; id=$hit.id; topicId=$hit.topicId; fields=@{ text='门厅看板' } })
+}
+```
+
+`topic` 支持 `text` 和 `collapsed`。普通表格单元格用 `{"op":"cell","id":"table-id","row":1,"col":0,"text":"确认"}`，保留原样式。`canvas_view` 的 `fit` 可传 `ids` 适配目标，`locate` 传 `ids` 后保持倍率并居中，`measureIds` 只测重点对象的 CSS 字号。
 
 ## 并发与重试
 

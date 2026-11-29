@@ -23,9 +23,26 @@ def read_package(path):
     if len(data) > PROJECT_LIMIT:
         raise ValueError("Project exceeds the desktop 72 MiB limit.")
     package = json.loads(data.decode("utf-8-sig"))
-    if package.get("format") != "mg-canvas.project" or package.get("version") != 1:
-        raise ValueError("Expected a packaged .mgcanvas file exported by the desktop CLI.")
+    version = package.get("version")
+    if package.get("format") != "mg-canvas.project" or type(version) is not int or version not in (1, 3):
+        raise ValueError("Expected a legacy (1) or editable (3) .mgcanvas project.")
     return package
+
+
+def editable_map(mindmap):
+    rows = []
+    pending = [(mindmap["rootId"], None)]
+    while pending:
+        topic_id, parent_id = pending.pop()
+        topic = mindmap["topics"][topic_id].copy()
+        children = topic.pop("childIds")
+        if parent_id is not None:
+            topic["parentId"] = parent_id
+        rows.append(topic)
+        pending.extend((child, topic_id) for child in reversed(children))
+    result = {key: value for key, value in mindmap.items() if key not in {"rootId", "topics"}}
+    result["topics"] = rows
+    return result
 
 
 def append_map(source, output, map_id, x, y):
@@ -35,16 +52,25 @@ def append_map(source, output, map_id, x, y):
         raise ValueError("Map origin must use safe integer world coordinates.")
 
     package = read_package(source)
-    document = package["document"]
-    occupied = set(document["objects"]) | set(document["assets"])
-    occupied.update(document.get("flowGroups", {}).get("members", {}))
+    legacy = package["version"] == 1
+    document = package["document"] if legacy else package
+    if legacy:
+        occupied = set(document["objects"]) | set(document["assets"])
+        occupied.update(document.get("flowGroups", {}).get("members", {}))
+    else:
+        occupied = {item["id"] for item in document["objects"]}
+        occupied.update(item["id"] for item in document.get("assets", []))
+        occupied.update(document.get("groups", {}))
     if map_id in occupied:
         raise ValueError(f"ID is already used by an object, asset or group: {map_id}")
 
     mindmap = read_package(SEED)["document"]["objects"]["mind-delivery"]
     mindmap.update(id=map_id, origin={"x": x, "y": y})
-    document["objects"][map_id] = mindmap
-    document["order"].append(map_id)
+    if legacy:
+        document["objects"][map_id] = mindmap
+        document["order"].append(map_id)
+    else:
+        document["objects"].append(editable_map(mindmap))
     payload = json.dumps(package, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
     encoded = payload.encode("utf-8", errors="backslashreplace")
     if len(encoded) > PROJECT_LIMIT:

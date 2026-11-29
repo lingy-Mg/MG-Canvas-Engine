@@ -10,6 +10,12 @@
 
 项目公开源码，采用 MG Canvas Engine 非商业软件许可 1.0。个人和组织可为非商业目的使用、研究、修改，并在保留声明的条件下再分发。商业使用、收费分发和收费托管须取得另行书面许可。第三方组件继续依各自许可授权。[非商业许可全文](LICENSE) · [第三方软件声明](THIRD-PARTY-NOTICES.md)
 
+## 安装 AI 绘图技能
+
+从包含本技能的项目源码或共享副本取得整个 [`mg-canvas-diagrams`](skills/mg-canvas-diagrams) 目录，保留 `SKILL.md`、示例、参考文件和 `LICENSE`。Codex 个人安装放到 `~/.agents/skills/mg-canvas-diagrams`（Windows 为 `%USERPROFILE%\.agents\skills\mg-canvas-diagrams`）；随某个 Git 项目使用时放到该项目的 `.agents/skills/mg-canvas-diagrams`。安装后可用 `$mg-canvas-diagrams` 选用。其他支持 Agent Skills 的客户端可将同一目录放到该客户端的技能发现路径。[Codex 技能安装与分发](https://learn.chatgpt.com/docs/build-skills#where-codex-loads-local-skills) · [Agent Skills 格式规范](https://agentskills.io/specification)
+
+在本机运行或渲染画板还需要支持所用格式和布局的 MG Canvas。Windows 由 `mgcanvas.exe png --file` 后台生成 PNG，实时编辑才使用已打开的工作台及其 CLI 或 MCP。遇到较新样例，先用本机 `mgcanvas.exe --version` 和 `--help` 核对工具，再用样例 PNG 确认布局。[技能入口](skills/mg-canvas-diagrams/SKILL.md) · [桌面工具说明](docs/AI-CLI.md)
+
 ## 本地开发
 
 试用、演示和人工验收直接启动 MG Canvas Windows 桌面程序。网页入口仅用于开发调试。
@@ -50,6 +56,6 @@ React 入口为 `app/main.tsx`。浏览器、CLI 导出和 Tauri 桌面前端共
 - [项目与渲染架构](docs/Architecture.md) · [Windows 验收与手机调试](docs/Device-Testing.md)
 - [AI CLI、MCP 与页面工具](docs/AI-CLI.md) · [通过 Mermaid 创建流程图](docs/AI-Flow-Drawing.md)
 - [直接编写 `.mgcanvas` 工程](docs/Project-Format.md)
-- [MG Canvas 绘图技能](skills/mg-canvas-diagrams/SKILL.md) · 将整个 `skills/mg-canvas-diagrams` 目录复制到支持 `SKILL.md` 的 AI 代理技能目录。
+- [MG Canvas 绘图技能](skills/mg-canvas-diagrams/SKILL.md) · [安装方法](#安装-ai-绘图技能)
 
 维护者的原始工作副本保留清理前的预览、里程碑记录和旧验收脚本。公共仓库从审阅后的快照开始。

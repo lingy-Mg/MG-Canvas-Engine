@@ -1,5 +1,7 @@
 # 流程图与自由布局
 
+后台新建流程、组织间架构或自由图形时，可直接使用[易读工程](project.md)编写对象和连接线，再无头渲染。下方示例用于实时工作台。
+
 ## 运行分流汇合示例
 
 在 Windows PowerShell 中执行。先按[连接说明](desktop.md#找到并确认目标)找到 `$mg`，定位要追加内容的测试或目标窗口。在示例中把 `$skill` 设为复制后的整个技能目录。代码每次新建一张图，选择新输出目录，并依次导出工程、当前 PNG 和磁盘 PNG。
@@ -34,4 +36,4 @@ $state.revision
 ]
 ```
 
-补改位置使用 `update` 的 `fields.at:{x,y}`；改文字用 `label`，线的 `labelFontSize` 也可单独调整。调整连线终点可用 `fields.to:{kind:'anchor',objectId,portId}`，起点同理。用 `detail:'full'` 检查 `routing`、端口和 `waypoints`，必要时按原生字段调整手工拐点。检查长中文、主干和分支的空白、线是否穿过其他节点、回边和箭头方向。用 `fit` 传该图实际节点及边 ID，同时用 `measureIds` 看关键字号，结合常用窗口与浅色／深色主题的真实画面检查。图太大时，保持局部阅读的字号，定位到入口或分区。交付前在应用中重读相关对象及连接。
+补改位置使用 `update` 的 `fields.at:{x,y}`；改文字用 `label`，线的 `labelFontSize` 也可单独调整。调整连线终点可用 `fields.to:{kind:'anchor',objectId,portId}`，起点同理。绑脑图主题时 `objectId` 填脑图 ID，加 `topicId`，端口用 `east` 或 `west`。桌面 `edge` 简写的两端使用形状 ID；创建主题端点可在易读工程写完整锚点，或对已存在的线提交 `update`。保留已有绑定和手动 `waypoints`，移动或折叠主题后重新检查连接位置。用 `detail:'full'` 核对走线和端口，用无头 PNG 检查绕行、汇合、标签和箭头方向。工作台已确认时可用 `fit`、`measureIds` 或 `locate` 检查关键区域。
