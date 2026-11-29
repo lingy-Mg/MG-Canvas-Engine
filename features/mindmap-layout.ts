@@ -10,11 +10,15 @@ import type {MatrixAddress,MatrixLayout} from "./mindmap-matrix.ts";
 import {TIMELINE_DATE_HEIGHT} from "./mindmap-timeline.ts";
 import type {TimelineAxis} from "./mindmap-timeline.ts";
 import type {TreeTableLayout} from "./mindmap-tree-table.ts";
+import {branchStructureView,mixedLayout,mixedLayoutGroups} from "./mindmap-mixed.ts";
+import type {MeasureTopic,MindLayoutGroup} from "./mindmap-mixed.ts";
 
 export type LocalTopic=Readonly<{topic:Topic;box:Box;depth:number;branch:number;side:"left"|"right";parent?:Id;
   lines:readonly string[];fontSize:number;checkLabelWidth?:number;gridRow?:number;gridRail?:number;
   matrixAddress?:MatrixAddress;matrixLayout?:MatrixLayout;treeTableLayout?:TreeTableLayout;
-  timelineRail?:number;timelineMark?:number;timelineAxis?:TimelineAxis;timelineDateHeight?:number}>;
+  timelineRail?:number;timelineMark?:number;timelineAxis?:TimelineAxis;timelineDateHeight?:number;
+  scopeRoot?:Id;scopeLayout?:MindMap["layout"];scopeOffset?:Point;
+  outerSide?:"left"|"right";outerDepth?:number;outerMatrixAddress?:MatrixAddress}>;
 export type TopicSize=Readonly<{width:number;height:number;lines:readonly string[];fontSize:number;checkLabelWidth?:number;timelineDateHeight?:number}>;
 const layouts=new WeakMap<MindMap["topics"],{context?:CanvasRenderingContext2D;entries:Map<string,readonly LocalTopic[]>}>();
 // Immutable topics survive sibling style edits. Reflow the visible tree, but measure only changed topics.
@@ -76,14 +80,23 @@ export function layoutMap(map:MindMap):readonly LocalTopic[]{
   if(!cached||cached.context!==context){cached={context,entries:new Map()};layouts.set(map.topics,cached);}
   const cache=cached.entries,previous=cache.get(key);if(previous)return previous;
   const completed=completedTopicIds(map);
-  function measure(topic:Topic,depth:number):TopicSize{
-    const base=size(topic,depth,completed.has(topic.id),context),dated=map.layout==="timeline"&&topic.date!==undefined;
+  function measure(topic:Topic,depth:number,layout:MindMap["layout"]):TopicSize{
+    const base=size(topic,depth,completed.has(topic.id),context),dated=layout==="timeline"&&topic.date!==undefined;
     const scaled=scale===1?base:{...base,width:base.width*scale,height:base.height*scale,fontSize:base.fontSize*scale};
     return dated?{...scaled,width:Math.max(scaled.width,78*scale),height:scaled.height+TIMELINE_DATE_HEIGHT*scale,
       timelineDateHeight:TIMELINE_DATE_HEIGHT*scale}:scaled;
   }
-  const output=isDirectionalMindLayout(map.layout)?directionalLayout(map,map.layout,measure,scale,spacing):structuredLayout(map,map.layout,measure,scale,spacing);
+  function place(view:MindMap,proxySize?:(topic:Topic)=>TopicSize|undefined){
+    const measureTopic:MeasureTopic=(topic,depth)=>proxySize?.(topic)??measure(topic,depth,view.layout);
+    return isDirectionalMindLayout(view.layout)?directionalLayout(view,view.layout,measureTopic,scale,spacing):structuredLayout(view,view.layout,measureTopic,scale,spacing);
+  }
+  const hasBranches=Object.values(map.topics).some(topic=>topic.id!==map.rootId&&topic.branchStructure);
+  const output=hasBranches?mixedLayout(map,place):place(map);
   cache.set(key,output);return output;
+}
+
+export function layoutGroups(map:MindMap,rows:readonly LocalTopic[]):readonly MindLayoutGroup[]{
+  return mixedLayoutGroups(rows)??[{view:map,rows,offset:{x:0,y:0}}];
 }
 
 function directionalLayout(map:MindMap,layout:DirectionalMindLayout,measure:(topic:Topic,depth:number)=>TopicSize,scale:number,spacing:number){
@@ -158,6 +171,13 @@ export function inheritTopicParents(before:MindMap["topics"],next:MindMap["topic
   const parents=parentsByTopics.get(before);
   if(parents)parentsByTopics.set(next,parents);
 }
+export function topicStructureView(map:MindMap,id:Id):MindMap{
+  const parents=parentIndex(map);
+  for(let topic=map.topics[id];topic&&topic.id!==map.rootId;topic=map.topics[parents.get(topic.id)??""]){
+    if(topic.branchStructure)return branchStructureView(map,topic);
+  }
+  return map;
+}
 const topicIndexes=new WeakMap<readonly LocalTopic[],ReadonlyMap<Id,LocalTopic>>();
 export function layoutIndex(rows:readonly LocalTopic[]):ReadonlyMap<Id,LocalTopic>{
   let index=topicIndexes.get(rows);
@@ -168,15 +188,19 @@ export function topicBox(map:MindMap,id:Id,rows=layoutMap(map)):LocalTopic|undef
   const row=layoutIndex(rows).get(id);
   if(row)return {...row,box:topicWorldBox(map,row.box)};
 }
+export function topicTableSource(rows:readonly LocalTopic[],row:LocalTopic):LocalTopic|undefined{
+  const root=row.scopeRoot?layoutIndex(rows).get(row.scopeRoot):rows[0];
+  if(root?.treeTableLayout)return root;
+}
 export function topicAt(map:MindMap,point:Point,margin=0,locals=layoutMap(map)):{topicId:Id;box:Box;columnId?:Id}|undefined{
   const x=point.x-map.origin.x,y=point.y-map.origin.y;
-  const table=locals[0]?.treeTableLayout;
-  const column=table?.columnIds.find((_,i)=>x>=table.edges[i]&&x<table.edges[i+1]);
   for(let i=locals.length-1;i>=0;i--){
-    const {topic,box}=locals[i];
+    const row=locals[i],{topic,box}=row;
     if(y>=box.at.y-margin&&y<=box.at.y+box.height+margin){
-      if(column)return {topicId:topic.id,box:topicWorldBox(map,box),columnId:column};
       if(x>=box.at.x-margin&&x<=box.at.x+box.width+margin)return {topicId:topic.id,box:topicWorldBox(map,box)};
+      const root=topicTableSource(locals,row),table=root?.treeTableLayout,localX=x-(root?.scopeOffset?.x??0);
+      const column=table?.columnIds.find((_,i)=>localX>=table.edges[i]&&localX<table.edges[i+1]);
+      if(column)return {topicId:topic.id,box:topicWorldBox(map,box),columnId:column};
     }
   }
 }

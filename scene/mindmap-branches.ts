@@ -7,11 +7,12 @@ import type {MatrixLayout} from "../features/mindmap-matrix.ts";
 import {fishboneIndent,fishboneRun,gridLevelGap,logicLevelGap,structureAxes,structureBox,structurePoint,treeIndent,treeTableStep} from "../features/mindmap-structures.ts";
 import {branchLane,timelineSide} from "../features/mindmap-timeline.ts";
 import type {TimelineAxis} from "../features/mindmap-timeline.ts";
+import type {BranchAttachment} from "../features/mindmap-mixed.ts";
 
 export type UnderlineJunction=Readonly<{start?:number;end:number}>;
 type BranchTopic=LocalTopic&{alpha?:number;retiring?:MindMap};
 type BranchLine=Readonly<{points:readonly Point[];curved:boolean;width:number;junction?:UnderlineJunction}>;
-type PaintedBranch=BranchLine&Readonly<{map:MindMap;branch:number;alpha?:number;rule?:true}>;
+type PaintedBranch=BranchLine&Readonly<{map:MindMap;branch:number;alpha?:number;rule?:true;target?:Id}>;
 export const mindBranchWidth=(map:MindMap)=>1.8*(map.scale??1);
 const point=(x:number,y:number):Point=>({x,y});
 const centerX=(b:Box)=>b.at.x+b.width/2;
@@ -162,7 +163,7 @@ function* calendarMilestone(map:MindMap,node:BranchTopic,y:number):Iterable<Pain
   const x=node.timelineMark??b.x,dated=node.timelineMark!==undefined;
   const line={map,branch:node.branch,width:mindBranchWidth(map),curved:false};
   const labelBand=flow==="vertical"?91:25;
-  if(node.depth)yield {...line,points:[point(x,y+(side>0?labelBand:0)*scale),point(b.x,y+side*(side>0?labelBand+9:34)*scale),b]};
+  if(node.depth)yield {...line,target:node.topic.id,points:[point(x,y+(side>0?labelBand:0)*scale),point(b.x,y+side*(side>0?labelBand+9:34)*scale),b]};
   if(dated)yield {...line,width:4*scale,points:[point(x,y-2*scale),point(x,y+2*scale)]};
 }
 
@@ -181,11 +182,33 @@ function* matrixRules(map:MindMap,{columns,rows}:MatrixLayout):Iterable<PaintedB
   }
 }
 
-export function* mindBranches(map:MindMap,rows:readonly BranchTopic[]):Iterable<PaintedBranch>{
+function attachedRoute(from:Point,{frame,root,entry}:BranchAttachment):Point[]{
+  const {at:{x:left,y:top},width,height}=frame,right=left+width,bottom=top+height;
+  const edges=["north","east","south","west"],target=edges.indexOf(entry);
+  const corners=[point(left,top),point(right,top),point(right,bottom),point(left,bottom)];
+  const distances=[Math.abs(from.y-top),Math.abs(from.x-right),Math.abs(from.y-bottom),Math.abs(from.x-left)];
+  let side=distances.indexOf(Math.min(...distances));
+  const project=(p:Point,side:number)=>[point(p.x,top),point(right,p.y),point(p.x,bottom),point(left,p.y)][side];
+  const port=[point(centerX(root),root.at.y),point(root.at.x+root.width,centerY(root)),
+    point(centerX(root),root.at.y+root.height),point(root.at.x,centerY(root))][target];
+  const path=[from,project(from,side)],clockwise=(target-side+4)%4<=2;
+  while(side!==target){
+    path.push(corners[(side+(clockwise?1:0))%4]);
+    side=(side+(clockwise?1:3))%4;
+  }
+  path.push(project(port,target),port);
+  return path.filter((p,i)=>!i||p.x!==path[i-1].x||p.y!==path[i-1].y);
+}
+
+export function* mindBranches(map:MindMap,rows:readonly BranchTopic[],attachments?:ReadonlyMap<Id,BranchAttachment>):Iterable<PaintedBranch>{
   const axes=structureAxes(map);
-  if(axes==="normal"){yield* canonicalBranches(map,rows);return;}
-  const canonical:BranchTopic[]=rows.map(row=>({...row,side:"right",box:structureBox(row.box,axes)}));
-  for(const item of canonicalBranches(map,canonical))yield {...item,points:item.points.map(p=>structurePoint(p,axes))};
+  const canonical=axes==="normal"?rows:rows.map(row=>({...row,side:"right" as const,box:structureBox(row.box,axes)}));
+  for(const item of canonicalBranches(map,canonical)){
+    const points=axes==="normal"?item.points:item.points.map(p=>structurePoint(p,axes));
+    yield points===item.points?item:{...item,points};
+    const attachment=item.target&&attachments?.get(item.target);
+    if(attachment)yield {...item,curved:false,junction:undefined,points:attachedRoute(points.at(-1)!,attachment)};
+  }
 }
 
 function* canonicalBranches(map:MindMap,rows:readonly BranchTopic[]):Iterable<PaintedBranch>{
@@ -228,16 +251,16 @@ function* canonicalBranches(map:MindMap,rows:readonly BranchTopic[]):Iterable<Pa
         }
       }
       const b=topicSidePort(node.box,true);
-      yield {map:style,branch:node.branch,alpha:node.alpha,width,curved:false,points:[point(x,b.y),b]};
+      yield {map:style,branch:node.branch,alpha:node.alpha,width,curved:false,target:node.topic.id,points:[point(x,b.y),b]};
     }else if(table){
       const x=table.rail+parent.depth*table.step,y=centerY(node.box),fromY=centerY((previous??parent).box);
       yield {map:style,branch:node.branch,alpha:node.alpha,width:mindBranchWidth(style),curved:false,
         points:[point(x,fromY),point(x,y),point(x+table.step,y)]};
     }else if(calendar){
-      if(node.depth>1)yield {map:style,branch:node.branch,...mindBranch(style,parent,node,previous)};
+      if(node.depth>1)yield {map:style,branch:node.branch,target:node.topic.id,...mindBranch(style,parent,node,previous)};
       if(node.depth===1||node.timelineMark!==undefined)yield* calendarMilestone(style,node,centerY(root.box));
     }else{
-      yield {map:style,branch:node.branch,alpha:node.alpha,...mindBranch(style,parent,node,previous)};
+      yield {map:style,branch:node.branch,alpha:node.alpha,target:node.topic.id,...mindBranch(style,parent,node,previous)};
       if(style.layout==="timeline"&&node.depth===1){
         const x=centerX(node.box),y=centerY(parent.box),scale=style.scale??1;
         yield {map:style,branch:node.branch,alpha:node.alpha,width:4*scale,curved:false,

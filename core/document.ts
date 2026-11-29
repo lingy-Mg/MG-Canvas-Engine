@@ -43,7 +43,7 @@ export const DEFAULT_CONNECTOR_STROKE=1.65;
 export const MAX_CONNECTOR_STROKE=64;
 export const MIN_TOPIC_WIDTH=52, MAX_TOPIC_WIDTH=196, MAX_TOPIC_STROKE=8;
 export type TopicAppearance = Readonly<{fill?:string;textColor?:string;stroke?:string;strokeWidth?:number;width?:number}>;
-export type Topic = Readonly<{ id: Id; text: string; childIds: readonly Id[]; collapsed: boolean; side?: "left" | "right"; appearance?:TopicAppearance; completed?:boolean; date?:string; structureData?:MindStructureData }>;
+export type Topic = Readonly<{ id: Id; text: string; childIds: readonly Id[]; collapsed: boolean; side?: "left" | "right"; appearance?:TopicAppearance; completed?:boolean; date?:string; structureData?:MindStructureData; branchStructure?:MindBranchStructure }>;
 export type MindSkin="rounded"|"square"|"capsule";
 export const DIRECTIONAL_MIND_LAYOUTS=["left","right","balanced"] as const;
 export const STRUCTURED_MIND_LAYOUTS=["tree","logic","org","bracket","tree-table","grid","fishbone","timeline","matrix"] as const;
@@ -54,6 +54,11 @@ export type MindLayout=typeof MIND_LAYOUTS[number];
 export const isDirectionalMindLayout=(value:unknown):value is DirectionalMindLayout=>inList(value,DIRECTIONAL_MIND_LAYOUTS);
 export const isStructuredMindLayout=(value:unknown):value is StructuredMindLayout=>inList(value,STRUCTURED_MIND_LAYOUTS);
 export const isMindLayout=(value:unknown):value is MindLayout=>inList(value,MIND_LAYOUTS);
+export type MindBranchStructure=Readonly<{layout:MindLayout;options?:MindStructureOptions}>;
+export function isMindBranchStructure(value:unknown):value is MindBranchStructure{
+  return isRecord(value)&&allowedKeys(value,["layout","options"])&&isMindLayout(value.layout)&&
+    (!("options" in value)||isMindStructureOptions(value.options));
+}
 export type MindMap = Readonly<{
   kind: "mindmap"; id: Id; origin: Point; rootId: Id; layout: MindLayout;
   fishboneDirection?: "left" | "right";
@@ -330,7 +335,7 @@ function validateTree(map: RecordValue, path: string, add: (path: string, msg: s
   const parent = new Map<Id, Id>();
   for (const [id, info] of Object.entries(topics)) {
     const topicPath = path + ".topics." + id;
-    if (!isId(id) || !isRecord(info) || info.id !== id || !allowedKeys(info, ["id", "text", "childIds", "collapsed", "side", "appearance", "completed", "date", "structureData"]) || typeof info.text !== "string" || !Array.isArray(info.childIds) || typeof info.collapsed !== "boolean") {
+    if (!isId(id) || !isRecord(info) || info.id !== id || !allowedKeys(info, ["id", "text", "childIds", "collapsed", "side", "appearance", "completed", "date", "structureData", "branchStructure"]) || typeof info.text !== "string" || !Array.isArray(info.childIds) || typeof info.collapsed !== "boolean") {
       add(topicPath, "invalid topic");
       continue;
     }
@@ -338,6 +343,7 @@ function validateTree(map: RecordValue, path: string, add: (path: string, msg: s
     if ("completed" in info && typeof info.completed !== "boolean") add(topicPath+".completed", "invalid topic completion");
     if ("date" in info && calendarDay(info.date)===undefined) add(topicPath+".date", "invalid topic date");
     if ("structureData" in info && !isMindStructureData(info.structureData)) add(topicPath+".structureData", "invalid topic structure data");
+    if ("branchStructure" in info && !isMindBranchStructure(info.branchStructure)) add(topicPath+".branchStructure", "invalid branch structure");
     if (info.side !== undefined && !inList(info.side, ["left", "right"])) add(topicPath, "invalid branch side");
     const validKids: Id[] = [];
     for (const child of info.childIds) {

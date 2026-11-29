@@ -6,6 +6,7 @@ export const STRUCTURE_CHOICES={
   bracketDirection:["right","left"],
   orgDirection:["down","up"],
   timelineFlow:["off-axis","horizontal","vertical"],
+  fishboneDirection:["left","right"],
   gridAlignment:["center","left","right"],
   matrixBorders:["all","headers"],
 } as const;

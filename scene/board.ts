@@ -22,7 +22,7 @@ import {automaticTextColor} from "../core/text-style.ts";
 import { plainTextWidth,textBoxWithSize,textFrame,wrapPlainText } from "../features/plain-text.ts";
 import { anchoredFlowPath,flowLabelAnchor } from "../features/flow.ts";
 import {endpointPoint} from "../features/flow-ports.ts";
-import { layoutIndex,layoutMap,topicCornerRadius,topicHorizontalPadding,topicTier,topicUnderlined,TOPIC_CHECK_SPACE } from "../features/mindmap-layout.ts";
+import { layoutGroups,layoutIndex,layoutMap,topicCornerRadius,topicHorizontalPadding,topicTableSource,topicTier,topicUnderlined,TOPIC_CHECK_SPACE } from "../features/mindmap-layout.ts";
 import type {LocalTopic} from "../features/mindmap-layout.ts";
 import {TIMELINE_TICK_FONT} from "../features/mindmap-timeline.ts";
 import type {PaintedTopic} from "./mindmap-motion.ts";
@@ -83,8 +83,8 @@ function topicColors(theme:string|undefined,workspace:WorkspaceTheme,slot:number
 export function topicPaint(map:MindMap,topic:Topic,placement:LocalTopic|"left"|"right",workspace:WorkspaceTheme="light"){
   const row=typeof placement==="string"?layoutIndex(layoutMap(map)).get(topic.id):placement;
   const depth=row?.depth??(topic.id===map.rootId?0:1),style=topic.appearance;
-  const index=Math.max(0,row?.branch??0),slot=map.branchColors?.[index]??index;
-  const underline=topicUnderlined(map.layout,depth);
+  const index=Math.max(0,row?.branch??0),slot=row?.scopeRoot&&row.scopeRoot!==map.rootId?index:map.branchColors?.[index]??index;
+  const underline=topicUnderlined(row?.scopeLayout??map.layout,depth);
   const dark=topicColors(map.theme,"dark",slot,depth,underline,style);
   const paint=workspace==="dark"?dark:topicColors(map.theme,"light",slot,depth,underline,style);
   return {...paint,darkFill:dark.fill,darkStroke:dark.stroke,darkColor:dark.textColor,
@@ -174,39 +174,45 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
       const local:readonly PaintedTopic[]=preview?.topicLayouts?.get(id)??layoutMap(object),cached=topicGeometry.get(local);
       if(cached?.id===id&&cached.theme===object.theme&&cached.skin===object.skin&&cached.colors===object.branchColors){groups.push(placeTopics(cached.group,object.origin));continue;}
       const light=mindPalette(object.theme),dark=mindPalette(object.theme,"dark");
-      for(const {map,branch,alpha,points,width,curved,junction,rule} of mindBranches(object,local)){
-        const colors=map.theme===object.theme?light:mindPalette(map.theme);
-        const darkColors=map.theme===object.theme?dark:mindPalette(map.theme,"dark");
-        const slot=map.branchColors?.[branch]??branch;
-        const color=rule?canvasThemes.light.tableGrid:slot<0?colors.root.stroke:colors.branches[slot%colors.branches.length].line;
-        const darkColor=rule?canvasThemes.dark.tableGrid:slot<0?darkColors.root.stroke:darkColors.branches[slot%darkColors.branches.length].line;
-        line(points,color,width,undefined,curved,false,
-          junction?Math.max(width,junction.end)/2:curved?0:width/2,{darkColor,...(junction?{junction}:{})});
-        if(alpha!==undefined&&alpha<1)items[items.length-1]={...items[items.length-1],topicAlpha:alpha};
-      }
-      for(const {box,lines,fontSize} of local[0]?.matrixLayout?.labels??[]){
-        items.push({kind:"nodeLabel",box,rows:lines,text:lines.join("\n"),fontSize,weight:topicTier(2).weight,
-          color:canvasThemes.light.mutedInk,darkColor:canvasThemes.dark.mutedInk,maxLines:lines.length});
-      }
-      for(const {box,lines,fontSize,header} of local[0]?.treeTableLayout?.labels??[]){
-        items.push({kind:"nodeLabel",box,rows:lines,text:lines.join("\n"),fontSize,weight:header?700:500,
-          color:canvasThemes.light.mutedInk,darkColor:canvasThemes.dark.mutedInk,maxLines:lines.length});
-      }
-      const root=local[0],axis=root?.timelineAxis;
-      if(axis){
-        const scale=object.scale??1,vertical=object.structureOptions?.timelineFlow==="vertical";
-        const edge=(vertical?root.box.at.x+root.box.width/2:root.box.at.y+root.box.height/2)+7*scale;
-        function tickLabel(coordinate:number,text:string){
-          const box=makeBox(vertical?point(edge,coordinate-7.5*scale):point(coordinate-39*scale,edge),78*scale,15*scale);
-          items.push({kind:"nodeLabel",box,text,fontSize:TIMELINE_TICK_FONT*scale,weight:560,maxLines:1,
-            color:canvasThemes.light.mutedInk,darkColor:canvasThemes.dark.mutedInk});
-          bounds=mergeBounds(bounds,boxBounds(box));
+      for(const scope of layoutGroups(object,local)){
+        const {view,rows,offset,attachments}=scope;
+        const shift=({x,y}:Point)=>point(x+offset.x,y+offset.y);
+        const shiftBox=(box:Box):Box=>offset.x||offset.y?{...box,at:shift(box.at)}:box;
+        const style=view.rootId===object.rootId?object:{...view,theme:object.theme,skin:object.skin};
+        for(const {map,branch,alpha,points,width,curved,junction,rule} of mindBranches(style,rows,attachments)){
+          const colors=map.theme===object.theme?light:mindPalette(map.theme);
+          const darkColors=map.theme===object.theme?dark:mindPalette(map.theme,"dark");
+          const slot=map.branchColors?.[branch]??branch;
+          const color=rule?canvasThemes.light.tableGrid:slot<0?colors.root.stroke:colors.branches[slot%colors.branches.length].line;
+          const darkColor=rule?canvasThemes.dark.tableGrid:slot<0?darkColors.root.stroke:darkColors.branches[slot%darkColors.branches.length].line;
+          line(offset.x||offset.y?points.map(shift):points,color,width,undefined,curved,false,
+            junction?Math.max(width,junction.end)/2:curved?0:width/2,{darkColor,...(junction?{junction}:{})});
+          if(alpha!==undefined&&alpha<1)items[items.length-1]={...items[items.length-1],topicAlpha:alpha};
         }
-        for(const tick of axis.ticks)tickLabel(tick.x,tick.label);
-        if(axis.undated)tickLabel(axis.undated.start+(vertical?14:36)*scale,"未排期");
+        const root=rows[0];
+        for(const {box,lines,fontSize} of root?.matrixLayout?.labels??[]){
+          items.push({kind:"nodeLabel",box:shiftBox(box),rows:lines,text:lines.join("\n"),fontSize,weight:topicTier(2).weight,
+            color:canvasThemes.light.mutedInk,darkColor:canvasThemes.dark.mutedInk,maxLines:lines.length});
+        }
+        for(const {box,lines,fontSize,header} of root?.treeTableLayout?.labels??[]){
+          items.push({kind:"nodeLabel",box:shiftBox(box),rows:lines,text:lines.join("\n"),fontSize,weight:header?700:500,
+            color:canvasThemes.light.mutedInk,darkColor:canvasThemes.dark.mutedInk,maxLines:lines.length});
+        }
+        const axis=root?.timelineAxis;
+        if(axis){
+          const scale=object.scale??1,vertical=style.structureOptions?.timelineFlow==="vertical";
+          const edge=(vertical?root.box.at.x+root.box.width/2:root.box.at.y+root.box.height/2)+7*scale;
+          function tickLabel(coordinate:number,text:string){
+            const box=makeBox(shift(vertical?point(edge,coordinate-7.5*scale):point(coordinate-39*scale,edge)),78*scale,15*scale);
+            items.push({kind:"nodeLabel",box,text,fontSize:TIMELINE_TICK_FONT*scale,weight:560,maxLines:1,
+              color:canvasThemes.light.mutedInk,darkColor:canvasThemes.dark.mutedInk});
+            bounds=mergeBounds(bounds,boxBounds(box));
+          }
+          for(const tick of axis.ticks)tickLabel(tick.x,tick.label);
+          if(axis.undated)tickLabel(axis.undated.start+(vertical?14:36)*scale,"未排期");
+        }
       }
       const topicIds:Id[]=[];
-      const table=local[0]?.treeTableLayout;
       let topicCount=0;
       for (const node of local) {
         const at=node.box.at;
@@ -218,9 +224,10 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
         if(node.retiring)picks.pop();
         else{
           topicIds.push(node.topic.id);topicCount++;
+          const root=topicTableSource(local,node),table=root?.treeTableLayout;
           if(table){
             const left=table.edges[0];
-            picks.push({shape:"rect",box:makeBox(point(left,at.y),table.edges.at(-1)!-left,node.box.height)});
+            picks.push({shape:"rect",box:makeBox(point(left+(root?.scopeOffset?.x??0),at.y),table.edges.at(-1)!-left,node.box.height)});
             topicIds.push(node.topic.id);
           }
         }

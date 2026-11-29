@@ -16,7 +16,7 @@ function shapeSurface(shape:ShapeObject):PortSurface{
   return {objectId:shape.id,box:shape,shape:shape.shape,cornerRadius:shape.cornerRadius};
 }
 function topicSurface(map:MindMap,row:LocalTopic):PortSurface{
-  const underlined=topicUnderlined(map.layout,row.depth);
+  const underlined=topicUnderlined(row.scopeLayout??map.layout,row.depth);
   return {objectId:map.id,topicId:row.topic.id,box:topicWorldBox(map,row.box),shape:"rect",underlined,
     cornerRadius:underlined?0:topicCornerRadius(map,row)};
 }

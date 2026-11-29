@@ -273,6 +273,33 @@ def verify(browser, assets, shots):
         expect(open_mind_section(page, "整图布局").get_by_label("行标题")).to_have_value("预算基准")
 
         load(project_fixture())
+        choose_layout("logic")
+        select("实施步骤")
+        branch = open_mind_section(page, "分支操作")
+        branch.get_by_label("子分支结构").select_option("timeline")
+        branch.locator('[name="branch-timelineFlow"][value="vertical"]').check()
+        menu("fit")
+        select("编写草案")
+        branch.get_by_label("主题日期").fill("2026-11-10")
+        canvas.focus()
+        mixed = snapshot()
+        assert mixed["mindLayouts"] == {"map": "logic"}
+        assert mixed["topicBranchStructures"] == {"map":{"steps":{"layout":"timeline","options":{"timelineFlow":"vertical"}}}}
+        assert mixed["topicDates"] == {"map":{"draft":"2026-11-10"}}
+        assert "2026-11-10" in export("svg").decode()
+        load(mixed)
+        select("实施步骤")
+        expect(branch.get_by_label("子分支结构")).to_have_value("timeline")
+        expect(branch.locator('[name="branch-timelineFlow"][value="vertical"]')).to_be_checked()
+        if shots:
+            page.screenshot(path=shots / "mixed-diagram.png")
+        branch.get_by_label("子分支结构").select_option("")
+        assert "topicBranchStructures" not in snapshot()
+        canvas.focus()
+        menu("undo")
+        expect(branch.get_by_label("子分支结构")).to_have_value("timeline")
+
+        load(project_fixture())
         select("项目计划")
         field = page.locator(".node-editor textarea")
         open_mind_section(page, "脑图操作").get_by_role("button", name="新增子主题", exact=True).click()
@@ -324,6 +351,7 @@ def verify(browser, assets, shots):
         expect(pane).to_be_visible()
         assert not errors, errors
         print(f"Verified the chooser, undo/redo, topic navigation, shared outline, reopen and SVG/PDF/PPTX export for {len(LAYOUTS)} layouts.")
+        print("Verified calendar dates and ticks, grid settings, editable matrix and tree-table data, and independently configured nested layouts.")
 
 
 if __name__ == "__main__":

@@ -330,6 +330,22 @@ export function withTopicSide(map:MindMap,id:Id,side:Topic["side"]):MindMap|unde
   if(side===previous)return map;
   return {...map,topics:{...map.topics,[id]:side===undefined?topic:{...topic,side}}};
 }
+export function withBranchLayout(map:MindMap,id:Id,layout:unknown):MindMap|undefined{
+  if(id===map.rootId||!Object.hasOwn(map.topics,id)||layout!==undefined&&!isMindLayout(layout))return;
+  const {branchStructure,...topic}=map.topics[id];
+  if(branchStructure?.layout===layout)return map;
+  return {...map,topics:{...map.topics,[id]:layout===undefined?topic:{...topic,branchStructure:{...branchStructure,layout}}}};
+}
+export function withBranchOption<K extends keyof MindStructureOptions>(map:MindMap,id:Id,key:K,value:MindStructureOptions[K]):MindMap|undefined{
+  const topic=Object.hasOwn(map.topics,id)?map.topics[id]:undefined;
+  if(id===map.rootId||!topic?.branchStructure||value!==undefined&&!validStructureOption(key,value))return;
+  const {options,...settings}=topic.branchStructure;
+  if(options?.[key]===value)return map;
+  const next={...options,[key]:value};
+  if(value===undefined)delete next[key];
+  const branchStructure=Object.keys(next).length?{...settings,options:next}:settings;
+  return {...map,topics:{...map.topics,[id]:{...topic,branchStructure}}};
+}
 export function setMindStyle(editor:EditorSession,id:Id,layout:MindMap["layout"],theme:string|undefined,
   style?:Pick<MindMap,"spacing"|"scale"|"skin">):boolean{
   const map=getMap(editor,id);

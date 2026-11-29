@@ -3,13 +3,14 @@ import {MAX_MIND_CELL_VALUE,MAX_MIND_DIMENSION_TITLE,MAX_MIND_TABLE_COLUMNS,vali
 import type {TopicRef} from "../features/mindmap.ts";
 import {addMatrixColumn,commitMindTableChange} from "../features/mindmap.ts";
 import {changeMatrixRow,changeTreeTableColumn,materializeMatrixRows,withTreeTableValue} from "../features/mindmap-table-data.ts";
+import {topicStructureView} from "../features/mindmap-layout.ts";
 import type {EditorSession} from "../session/editor.ts";
 import type {LiveProperties} from "./property-draft.ts";
 import {propertyWidget} from "./property-view.ts";
 
 export function mindTableProperties(editor:EditorSession,map:MindMap,ref:TopicRef,live:LiveProperties,layout:HTMLElement,branch:HTMLElement){
   const get=(doc:BoardDocument)=>doc.objects[map.id] as MindMap;
-  const rootId=map.rootId;
+  const rootId=topicStructureView(map,ref.topicId).rootId;
   function actions(parent:HTMLElement){
     const body=document.createElement("div");body.className="mind-table-actions";parent.append(body);return body;
   }
@@ -33,7 +34,7 @@ export function mindTableProperties(editor:EditorSession,map:MindMap,ref:TopicRe
   title(table,"树型表格列");
   buttonsForColumns();
   live.watch(()=>{
-    const current=get(editor.doc),shown=current.layout==="tree-table";
+    const current=topicStructureView(get(editor.doc),ref.topicId),shown=current.layout==="tree-table";
     table.hidden=!shown;values.hidden=!shown||!columns.length;
   });
   function buttonsForColumns(){
@@ -88,5 +89,5 @@ export function mindTableProperties(editor:EditorSession,map:MindMap,ref:TopicRe
       select.value=selectedId??"";up.disabled=index<=0;down.disabled=index<0||index>=current.length-1;
     });
   }
-  live.watch(()=>{matrix.hidden=get(editor.doc).layout!=="matrix";});
+  live.watch(()=>{matrix.hidden=topicStructureView(get(editor.doc),ref.topicId).layout!=="matrix";});
 }

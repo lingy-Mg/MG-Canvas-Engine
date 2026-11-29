@@ -1,15 +1,15 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
-import {DIRECTIONAL_MIND_LAYOUTS,readDocument,STRUCTURED_MIND_LAYOUTS} from "../core/document.ts";
+import {DIRECTIONAL_MIND_LAYOUTS,MIND_LAYOUTS,readDocument,STRUCTURED_MIND_LAYOUTS} from "../core/document.ts";
 import type {BoardDocument,Connector,Id,MindMap,Topic} from "../core/document.ts";
 import type {Box,Point} from "../core/geometry.ts";
 import {executeBatch} from "../features/board-commands.ts";
 import {resolveFlowEndpoint} from "../features/flow-ports.ts";
 import {AssetVault} from "../features/image-assets.ts";
 import {MindMapInput} from "../features/mindmap-input.ts";
-import {layoutIndex,layoutMap,topicAt,topicBox} from "../features/mindmap-layout.ts";
+import {layoutGroups,layoutIndex,layoutMap,topicAt,topicBox} from "../features/mindmap-layout.ts";
 import {addMatrixColumn,commitMindTableChange,finishTopicDraft,foldTopic,getMap,planTopicMove,setMindStyle,topicDraft,topSide,
-  withFishboneDirection,withMindLayout,withMindStructureOption,withTopicDate,withTopicInput,withTopicSide} from "../features/mindmap.ts";
+  withBranchLayout,withBranchOption,withFishboneDirection,withMindLayout,withMindStructureOption,withTopicDate,withTopicInput,withTopicSide} from "../features/mindmap.ts";
 import {changeMatrixRow,changeTreeTableColumn,materializeMatrixRows,withTreeTableValue} from "../features/mindmap-table-data.ts";
 import {decodeProject,encodeProject} from "../platform/project.ts";
 import {buildScene,hitDetail,hitTest} from "../scene/board.ts";
@@ -127,6 +127,60 @@ test("matrix row headers and cell values are independent, with real editable cel
   assert.equal(getMap(editor,map.id)?.topics.detail,undefined);
   assert.equal((editor.doc.objects[wire.id] as Connector).from.kind,"free");
   editor.undo();assert.strictEqual(editor.doc,before);
+});
+
+test("every structure can own a nested branch without covering adjacent native topics",()=>{
+  for(const outer of MIND_LAYOUTS)for(const inner of MIND_LAYOUTS){
+    const map=withBranchLayout({...source,layout:outer},"a",inner)!;
+    const rows=layoutMap(map),groups=layoutGroups(map,rows);
+    assert.deepEqual(groups.map(group=>[group.view.rootId,group.view.layout]),[["root",outer],["a",inner]]);
+    assert.equal(new Set(rows.map(row=>row.topic.id)).size,visible.length);
+    const group=buildScene({...board,order:[map.id],objects:{map}})[0];
+    assert.equal(group.topicCount,visible.length);
+    for(const row of rows){
+      const world=topicBox(map,row.topic.id)!.box;
+      assert.equal(hitDetail([group],center(world),0)?.topicId,row.topic.id,`${outer}/${inner}/${row.topic.id}`);
+    }
+    for(const [i,row] of rows.entries())for(const peer of rows.slice(i+1)){
+      const a=row.box,b=peer.box;
+      assert(a.at.x+a.width<=b.at.x||b.at.x+b.width<=a.at.x||a.at.y+a.height<=b.at.y||b.at.y+b.height<=a.at.y,
+        `${outer}/${inner}:${row.topic.id}/${peer.topic.id}`);
+    }
+  }
+});
+
+test("nested calendar and tree-table scopes keep settings, dates and clickable cells across undo and both project formats",()=>{
+  let map=withBranchLayout({...source,layout:"logic"},"a","timeline")!;
+  map=withBranchOption(map,"a","timelineFlow","vertical")!;
+  map=withTopicDate(withTopicDate(map,"a1","2026-06-20")!,"a2","2026-06-01")!;
+  map=withBranchLayout(map,"a1","fishbone")!;
+  map=withBranchOption(map,"a1","fishboneDirection","right")!;
+  map=withBranchLayout(map,"c","tree-table")!;
+  map=changeTreeTableColumn(map,"c","add");
+  const column=map.topics.c.structureData!.columns![0].id;
+  map=withTreeTableValue(map,"c","c1",column,"审批组");
+  const rows=layoutMap(map),index=layoutIndex(rows),c=index.get("c")!,table=c.treeTableLayout!;
+  assert(center(index.get("a2")!.box).y<center(index.get("a1")!.box).y);
+  assert(center(index.get("detail")!.box).x>center(index.get("a1")!.box).x);
+  const dataPoint={x:map.origin.x+c.scopeOffset!.x+(table.edges[0]+table.edges[1])/2,y:center(topicBox(map,"c1")!.box).y};
+  assert.equal(topicAt(map,dataPoint)?.columnId,column);
+  const doc={...board,objects:{...board.objects,map}},group=buildScene(doc).find(part=>part.id===map.id)!;
+  assert.equal(hitDetail([group],dataPoint,0)?.topicId,"c1");
+  assert(group.items.some(item=>item.kind==="nodeLabel"&&item.text==="审批组"));
+  assert(group.items.some(item=>item.kind==="nodeLabel"&&item.text==="2026-06-08"));
+  const {editor,mind}=setup(doc),before=editor.doc;
+  assert(mind.focus(map.id,"root"));assert(mind.navigate("arrowright"));
+  assert(mind.focus(map.id,"a"));assert(mind.navigate("arrowdown"));assert.equal(mind.selected?.topicId,"a2");
+  assert(foldTopic(editor,ref("a")));assert.equal(topicBox(getMap(editor,map.id)!,"a2"),undefined);
+  editor.undo();assert.strictEqual(editor.doc,before);
+  const legacy=encodeProject(editor.doc,new AssetVault());
+  const packed=JSON.parse(legacy);
+  assert.equal(packed.topicBranchStructures.map.a.options.timelineFlow,"vertical");
+  assert.equal(packed.document.objects.map.topics.a.branchStructure,undefined);
+  assert.throws(()=>decodeProject(JSON.stringify({...packed,topicBranchStructures:{map:{a:{layout:"missing"}}}})),/子分支结构无效/);
+  for(const encoding of [legacy,encodeProject(editor.doc,new AssetVault(),undefined,"editable")]){
+    assert.deepEqual(decodeProject(encoding).document.objects.map,map);
+  }
 });
 
 test("changing layout preserves one tree, focus, completion and bound connectors through both project formats",()=>{
