@@ -1,0 +1,27 @@
+{
+  "format": "mg-canvas.project",
+  "version": 1,
+  "document": {
+    "schemaVersion": 1,
+    "id": "mg-skill-map-example",
+    "theme": "paper",
+    "order": ["mind-delivery"],
+    "objects": {
+      "mind-delivery": {
+        "id": "mind-delivery",
+        "kind": "mindmap",
+        "origin": {"x": 0, "y": 0},
+        "rootId": "topic-root",
+        "layout": "right",
+        "topics": {
+          "topic-root": {"id": "topic-root", "text": "交付准备", "childIds": ["topic-scope", "topic-review", "topic-obsolete"], "collapsed": false},
+          "topic-scope": {"id": "topic-scope", "text": "明确范围", "childIds": [], "collapsed": false},
+          "topic-review": {"id": "topic-review", "text": "安排评审", "childIds": [], "collapsed": false},
+          "topic-obsolete": {"id": "topic-obsolete", "text": "旧版清单", "childIds": [], "collapsed": false}
+        }
+      }
+    },
+    "assets": {}
+  },
+  "assets": {}
+}
