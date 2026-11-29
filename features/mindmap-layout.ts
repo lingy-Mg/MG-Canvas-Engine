@@ -19,7 +19,8 @@ export type LocalTopic=Readonly<{topic:Topic;box:Box;depth:number;branch:number;
   timelineRail?:number;timelineMark?:number;timelineAxis?:TimelineAxis;timelineDateHeight?:number;
   scopeRoot?:Id;scopeLayout?:MindMap["layout"];scopeOffset?:Point;
   outerSide?:"left"|"right";outerDepth?:number;outerMatrixAddress?:MatrixAddress}>;
-export type TopicSize=Readonly<{width:number;height:number;lines:readonly string[];fontSize:number;checkLabelWidth?:number;timelineDateHeight?:number}>;
+export type TopicSize=Readonly<{width:number;height:number;lines:readonly string[];fontSize:number;checkLabelWidth?:number;
+  timelineDateHeight?:number;branchCenterY?:number}>;
 const layouts=new WeakMap<MindMap["topics"],{context?:CanvasRenderingContext2D;entries:Map<string,readonly LocalTopic[]>}>();
 // Immutable topics survive sibling style edits. Reflow the visible tree, but measure only changed topics.
 const measurements=new WeakMap<Topic,{context?:CanvasRenderingContext2D;tiers:TopicSize[]}>();

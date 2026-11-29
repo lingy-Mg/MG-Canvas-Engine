@@ -70,17 +70,13 @@ function placeRows(rows:readonly MeasuredTopic[],indent:number,gap:number){
   }
 }
 
-/** Place aligned columns or rows while giving each subtree its own cross-axis span. */
-function placeLevels(rows:readonly MeasuredTopic[],vertical:boolean,levelGap:number,gap:number,centerOnChildren=false){
-  const along=vertical?"height":"width",across=vertical?"width":"height";
-  const axis=vertical?"y":"x",cross=vertical?"x":"y";
-  const bands:number[]=[];
-  for(const {depth,size} of rows)bands[depth]=Math.max(bands[depth]??0,size[along]);
-  const starts=[-bands[0]/2];
-  for(let i=1;i<bands.length;i++)starts[i]=starts[i-1]+bands[i-1]+levelGap;
+/** Allocate disjoint space for sibling subtrees along their shared axis. */
+function placeSubtrees(rows:readonly MeasuredTopic[],cross:"x"|"y",gap:number,center:"span"|"median"|"ends"){
+  const across=cross==="x"?"width":"height";
+  const anchor=(row:MeasuredTopic)=>center==="ends"?(row.size.branchCenterY??row.size.height/2):row.size[across]/2;
   const spans=new Map<MeasuredTopic,{before:number;after:number}>();
   for(let i=rows.length-1;i>=0;i--){
-    const row=rows[i],children=row.children,half=row.size[across]/2;
+    const row=rows[i],children=row.children,here=anchor(row);
     let end=0;
     for(const child of children){
       const {before,after}=spans.get(child)!;
@@ -89,18 +85,37 @@ function placeLevels(rows:readonly MeasuredTopic[],vertical:boolean,levelGap:num
     }
     const span=children.length?end-gap:0;
     let middle=span/2;
-    if(centerOnChildren&&children.length){
+    if(center==="ends"&&children.length){
+      middle=(children[0][cross]+children.at(-1)![cross])/2;
+    }else if(center==="median"&&children.length){
       const index=(children.length-1)/2;
       middle=(children[Math.floor(index)][cross]+children[Math.ceil(index)][cross])/2;
     }
     for(const child of children)child[cross]-=middle;
-    spans.set(row,{before:Math.max(half,middle),after:Math.max(half,span-middle)});
+    spans.set(row,{before:Math.max(here,middle),after:Math.max(row.size[across]-here,span-middle)});
   }
   for(const row of rows){
     const mid=row[cross];
-    row[axis]=starts[row.depth];row[cross]=mid-row.size[across]/2;
+    row[cross]=mid-anchor(row);
     for(const child of row.children)child[cross]+=mid;
   }
+}
+
+function placeLevels(rows:readonly MeasuredTopic[],vertical:boolean,levelGap:number,gap:number,centerOnChildren=false){
+  const along=vertical?"height":"width",axis=vertical?"y":"x",cross=vertical?"x":"y";
+  placeSubtrees(rows,cross,gap,centerOnChildren?"median":"span");
+  const bands:number[]=[];
+  for(const {depth,size} of rows)bands[depth]=Math.max(bands[depth]??0,size[along]);
+  const starts=[-bands[0]/2];
+  for(let i=1;i<bands.length;i++)starts[i]=starts[i-1]+bands[i-1]+levelGap;
+  for(const row of rows)row[axis]=starts[row.depth];
+}
+
+function placeBrackets(rows:readonly MeasuredTopic[],scale:number,spacing:number){
+  placeSubtrees(rows,"y",spacing*scale,"ends");
+  const root=rows[0],gap=(30+spacing)*scale;
+  root.x=-root.size.width/2;
+  for(const row of rows)for(const child of row.children)child.x=row.x+row.size.width+gap;
 }
 
 type GridCell={x:number;y:number;row:number};
@@ -177,7 +192,7 @@ export function structuredLayout(map:MindMap,layout:StructuredMindLayout,measure
     case "tree":placeRows(rows,treeIndent(scale,spacing),spacing*scale);break;
     case "logic":placeLevels(rows,false,logicLevelGap(scale,spacing),spacing*scale,true);break;
     case "org":placeLevels(rows,true,(26+spacing)*scale,spacing*scale);break;
-    case "bracket":placeLevels(rows,false,(54+spacing)*scale,spacing*scale);break;
+    case "bracket":placeBrackets(rows,scale,spacing);break;
     case "tree-table":placeRows(rows,0,(18+spacing/2)*scale);break;
     case "grid":placeGrid(rows,scale,spacing,map.structureOptions);break;
     case "fishbone":placeFishbone(rows,scale,spacing);break;

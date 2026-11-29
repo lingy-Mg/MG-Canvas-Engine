@@ -7,6 +7,9 @@ const lerp=(a:Point,b:Point,t:number):Point=>({x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)
 export function segmentBetween(from:Point,to:Point,handles?:CubicHandles):PathSegment{
   return handles?{from,to,controls:{c1:add(from,handles.out),c2:add(to,handles.in)}}:{from,to};
 }
+export function mapSegment({from,to,controls}:PathSegment,map:(point:Point)=>Point):PathSegment{
+  return {from:map(from),to:map(to),...(controls?{controls:{c1:map(controls.c1),c2:map(controls.c2)}}:{})};
+}
 export function pathSegments(path:VectorPath):PathSegment[]{
   const vertices=path.vertices.map(p=>add(path.at,p));
   return Array.from({length:vertices.length-(path.closed?0:1)},(_,i)=>{

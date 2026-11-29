@@ -12,7 +12,7 @@ import type {ConnectorArrows} from "./connector-arrows.ts";
 import { canvasThemes,diagramInk,paintWithContrast } from "../platform/theme.ts";
 import type {WorkspaceTheme} from "../platform/theme.ts";
 import { DEFAULT_CONNECTOR_STROKE,DEFAULT_SHAPE_STROKE,zeroLengthConnector } from "../core/document.ts";
-import {closestSegment,insideVector,pathSegments,segmentDistance,vectorBounds} from "../core/path-geometry.ts";
+import {closestSegment,insideVector,mapSegment,pathSegments,segmentDistance,vectorBounds} from "../core/path-geometry.ts";
 import type {PathSegment} from "../core/path-geometry.ts";
 import { boxBounds, localToWorld, shapeOutlinePoints, worldToLocal } from "../core/geometry.ts";
 import { HIGHLIGHTER_BRUSH_VERSION,hitInk,inkBounds,inkPoints,inkSegmentHull } from "../features/ink.ts";
@@ -68,9 +68,9 @@ export function topicLabelBox({box,depth,checkLabelWidth,timelineDateHeight=0}:L
   const x=topicHorizontalPadding(box.width,depth,completed,scale),y=topicTier(depth).padY*scale;
   return makeBox(point(box.at.x+x+check,box.at.y+y),box.width-2*x-check,box.height-2*y-timelineDateHeight);
 }
-function topicColors(theme:string|undefined,workspace:WorkspaceTheme,slot:number,depth:number,underline:boolean,style?:TopicAppearance){
+function topicColors(theme:string|undefined,workspace:WorkspaceTheme,slot:number,depth:number,noFrame:boolean,style?:TopicAppearance){
   const palette=mindPalette(theme,workspace),branch=palette.branches[slot%palette.branches.length];
-  const frame=depth===0?palette.root:depth===1?branch.primary:underline?undefined:branch.secondary;
+  const frame=depth===0?palette.root:depth===1?branch.primary:noFrame?undefined:branch.secondary;
   const {bg,ink}=canvasThemes[workspace];
   let fill=style?.fill??frame?.fill??"transparent";
   if(style?.textColor&&!style.fill){
@@ -84,11 +84,11 @@ export function topicPaint(map:MindMap,topic:Topic,placement:LocalTopic|"left"|"
   const row=typeof placement==="string"?layoutIndex(layoutMap(map)).get(topic.id):placement;
   const depth=row?.depth??(topic.id===map.rootId?0:1),style=topic.appearance;
   const index=Math.max(0,row?.branch??0),slot=row?.scopeRoot&&row.scopeRoot!==map.rootId?index:map.branchColors?.[index]??index;
-  const underline=topicUnderlined(row?.scopeLayout??map.layout,depth);
-  const dark=topicColors(map.theme,"dark",slot,depth,underline,style);
-  const paint=workspace==="dark"?dark:topicColors(map.theme,"light",slot,depth,underline,style);
-  return {...paint,darkFill:dark.fill,darkStroke:dark.stroke,darkColor:dark.textColor,
-    strokeWidth:style?.strokeWidth??(underline?mindBranchWidth(map):undefined),underline};
+  const layout=row?.scopeLayout??map.layout,underline=topicUnderlined(layout,depth),plain=layout==="bracket"&&depth>=2;
+  const dark=topicColors(map.theme,"dark",slot,depth,underline||plain,style);
+  const paint=workspace==="dark"?dark:topicColors(map.theme,"light",slot,depth,underline||plain,style);
+  const strokeWidth=style?.strokeWidth??(underline?mindBranchWidth(map):plain&&!style?.stroke?0:undefined);
+  return {...paint,darkFill:dark.fill,darkStroke:dark.stroke,darkColor:dark.textColor,strokeWidth,underline};
 }
 export function mergeBounds(a:Bounds|undefined,b:Bounds):Bounds {
   if (!a) return b;
@@ -134,11 +134,11 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
       bounds = mergeBounds(bounds,pad?{min:point(b.min.x-pad,b.min.y-pad),max:point(b.max.x+pad,b.max.y+pad)}:b);
     };
     const line = (points:readonly Point[], color:string, width:number, arrow?:"none"|"start"|"end"|"both", curved=false, pick=true, pad=0,
-      branch?:{darkColor:string;junction?:UnderlineJunction}) => {
+      branch?:{darkColor:string;junction?:UnderlineJunction;segments?:readonly PathSegment[]}) => {
       const arrows=arrow&&connectorArrows(points,width,arrow);
       items.push({ kind:"path",points,color,width,arrow,curved,...(arrows?{arrows}:{}),...branch });
       if (pick) picks.push({ points:arrows?.shaft??points,...(pad?{hitPad:pad}:{}) });
-      const b=pathBounds(points);
+      const b=branch?.segments?vectorBounds(branch.segments):pathBounds(points);
       bounds = mergeBounds(bounds,pad?{min:point(b.min.x-pad,b.min.y-pad),max:point(b.max.x+pad,b.max.y+pad)}:b);
       if(arrows)for(const head of arrows.heads){
         bounds=mergeBounds(bounds,pathBounds(head));
@@ -179,14 +179,17 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
         const shift=({x,y}:Point)=>point(x+offset.x,y+offset.y);
         const shiftBox=(box:Box):Box=>offset.x||offset.y?{...box,at:shift(box.at)}:box;
         const style=view.rootId===object.rootId?object:{...view,theme:object.theme,skin:object.skin};
-        for(const {map,branch,alpha,points,width,curved,junction,rule} of mindBranches(style,rows,attachments)){
+        for(const {map,branch,alpha,points,segments,width,curved,junction,rule} of mindBranches(style,rows,attachments)){
           const colors=map.theme===object.theme?light:mindPalette(map.theme);
           const darkColors=map.theme===object.theme?dark:mindPalette(map.theme,"dark");
           const slot=map.branchColors?.[branch]??branch;
           const color=rule?canvasThemes.light.tableGrid:slot<0?colors.root.stroke:colors.branches[slot%colors.branches.length].line;
           const darkColor=rule?canvasThemes.dark.tableGrid:slot<0?darkColors.root.stroke:darkColors.branches[slot%darkColors.branches.length].line;
-          line(offset.x||offset.y?points.map(shift):points,color,width,undefined,curved,false,
-            junction?Math.max(width,junction.end)/2:curved?0:width/2,{darkColor,...(junction?{junction}:{})});
+          const shifted=offset.x||offset.y,placed=shifted?points.map(shift):points;
+          const curves=segments&&(shifted?segments.map(segment=>mapSegment(segment,shift)):segments);
+          line(placed,color,width,undefined,curved,false,
+            junction?Math.max(width,junction.end)/2:curved&&!segments?0:width/2,
+            {darkColor,...(junction?{junction}:{}),...(curves?{segments:curves}:{})});
           if(alpha!==undefined&&alpha<1)items[items.length-1]={...items[items.length-1],topicAlpha:alpha};
         }
         const root=rows[0];

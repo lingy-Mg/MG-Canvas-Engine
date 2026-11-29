@@ -81,7 +81,8 @@ export function mixedLayout(map:MindMap,place:(view:MindMap,proxySize:(topic:Top
       const child=scope.children.get(topic.id);
       if(!child)return;
       const {min,max}=child.envelope,row=child.rows[0];
-      return {width:max.x-min.x,height:max.y-min.y,lines:row.lines,fontSize:row.fontSize};
+      return {width:max.x-min.x,height:max.y-min.y,lines:row.lines,fontSize:row.fontSize,
+        branchCenterY:row.box.at.y+row.box.height/2-min.y};
     });
     scope.envelope=envelope(scope.view,scope.rows,18*(map.scale??1));
   }

@@ -184,7 +184,7 @@ export class MindMapInput {
     }else{
       this.branchNavigation=undefined;
       if(scope.layout==="tree"||scope.layout==="tree-table"||timeline)next=scoped[scoped.indexOf(from)+direction];
-      else if(grid||scope.layout==="fishbone"&&from.parent){
+      else if(grid||scope.layout==="bracket"||scope.layout==="fishbone"&&from.parent){
         if(from.parent&&from.scopeRoot!==from.topic.id){
           const siblings=map.topics[from.parent].childIds;
           next=index.get(siblings[siblings.indexOf(from.topic.id)+direction]);

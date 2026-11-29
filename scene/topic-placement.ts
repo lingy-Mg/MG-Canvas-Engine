@@ -1,4 +1,5 @@
 import type {Point,Rect} from "../core/geometry.ts";
+import {mapSegment} from "../core/path-geometry.ts";
 import type {DrawGroup,Primitive} from "./board.ts";
 
 const shift=(p:Point,o:Point):Point=>({x:p.x+o.x,y:p.y+o.y});
@@ -18,7 +19,12 @@ export function placeTopics(local:DrawGroup,origin:Point):DrawGroup{
     switch(item.kind){
       case "box":case "nodeLabel":next={...item,box:{...item.box,at:shift(item.box.at,origin)}};break;
       case "text":next={...item,at:shift(item.at,origin)};break;
-      case "path":next={...item,points:item.points.map(p=>shift(p,origin))};break;
+      case "path":{
+        const translate=(point:Point)=>shift(point,origin);
+        next={...item,points:item.points.map(translate),
+          ...(item.segments?{segments:item.segments.map(segment=>mapSegment(segment,translate))}:{})};
+        break;
+      }
       default:throw new Error("Unexpected mind map primitive");
     }
     translated.set(item,next);return next;

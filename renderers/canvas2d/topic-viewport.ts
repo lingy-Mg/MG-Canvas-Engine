@@ -41,6 +41,11 @@ function ink(m:TextMetrics|undefined):Extent|undefined{
 function pathExtent(item:Extract<Primitive,{kind:"path"}>):Extent{
   const pad=Math.max(item.width,item.junction?.end??0)/2+1,bounds=empty();
   for(const p of item.points)include(bounds,rect(p.x-pad,p.y-pad,p.x+pad,p.y+pad));
+  for(const {controls} of item.segments??[]){
+    if(!controls)continue;
+    const {c1,c2}=controls;
+    include(bounds,rect(Math.min(c1.x,c2.x)-pad,Math.min(c1.y,c2.y)-pad,Math.max(c1.x,c2.x)+pad,Math.max(c1.y,c2.y)+pad));
+  }
   return bounds;
 }
 
@@ -82,7 +87,7 @@ export class TopicViewport{
     const spans:Span[]=[];
     for(let i=0;i<items.length;){
       const first=i,item=items[i++];let bounds:Extent;
-      if(item.kind==="path"&&!item.segments&&!item.arrow&&!item.closed){
+      if(item.kind==="path"&&!item.arrow&&!item.closed){
         // Include the whole polyline or cubic control hull, plus the stroke and the dark-theme halo.
         bounds=pathExtent(item);
       }else if(item.kind==="nodeLabel"&&item.topicId===undefined){

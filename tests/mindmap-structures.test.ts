@@ -58,8 +58,16 @@ test("direction options mirror the whole structured diagram and respect its arro
     const branches=(map:MindMap)=>incoming(buildScene({...board,order:[map.id],objects:{map}})[0]);
     const old=branches(before),next=branches(after);
     assert.equal(old.length,next.length);
-    for(const [i,line] of next.entries())for(const [k,p] of line.points.entries())
-      assert(Math.abs(old[i].points[k][axis]+p[axis]-2*source.origin[axis])<1e-8);
+    for(const [i,line] of next.entries()){
+      for(const [k,p] of line.points.entries())assert(Math.abs(old[i].points[k][axis]+p[axis]-2*source.origin[axis])<1e-8);
+      for(const [k,segment] of (line.segments??[]).entries()){
+        const before=old[i].segments![k];
+        assert.deepEqual(segment.from,line.points[k]);
+        assert.deepEqual(segment.to,line.points[k+1]);
+        if(segment.controls&&before.controls)for(const control of ["c1","c2"] as const)
+          assert(Math.abs(before.controls[control][axis]+segment.controls[control][axis]-2*source.origin[axis])<1e-8);
+      }
+    }
     const {mind}=setup({...board,objects:{...board.objects,map:after}});
     assert(mind.focus(after.id,after.rootId));
     assert(mind.navigate(direction.toLowerCase()));
@@ -308,22 +316,44 @@ test("organization chart aligns each level vertically and allocates disjoint sib
   }
 });
 
-test("brackets enclose only the visible direct children of each parent, including singleton groups",()=>{
+test("curly braces group the visible direct children without individual wires, including singleton groups",()=>{
   const map={...source,layout:"bracket"} as const,rows=layoutMap(map);
   const [group]=buildScene({...board,objects:{map},order:[map.id]});
-  const paths=incoming(group),brackets=paths.filter(path=>path.points.length===4);
+  const braces=incoming(group);
   const parents=rows.filter(row=>!row.topic.collapsed&&row.topic.childIds.length);
-  assert.equal(brackets.length,parents.length);
-  assert.equal(paths.length,rows.length-1+parents.length*2);
+  assert.equal(braces.length,parents.length);
+  const gap=(30+map.spacing!)*map.scale!;
   for(const [i,parent] of parents.entries()){
-    const [topCap,top,bottom,bottomCap]=brackets[i].points;
-    const kids=parent.topic.childIds.map(id=>topicBox(map,id)!.box);
-    assert(topCap.x>top.x&&bottomCap.x===topCap.x&&top.x===bottom.x&&top.y<bottom.y);
-    assert(top.x>topicBox(map,parent.topic.id)!.box.at.x+parent.box.width);
-    assert(kids.every(box=>box.at.x>topCap.x&&box.at.y>top.y&&box.at.y+box.height<bottom.y));
-    assert(kids.every(box=>paths.some(path=>path.points.length===2&&path.points[0].x===top.x&&
-      path.points[1].x===box.at.x&&path.points[0].y===center(box).y)));
+    const brace=braces[i],[top,shoulder,,tip,,,bottom]=brace.points;
+    const box=topicBox(map,parent.topic.id)!.box,right=box.at.x+box.width;
+    const kids=parent.topic.childIds.map(id=>topicBox(map,id)!.box),first=center(kids[0]).y,last=center(kids.at(-1)!).y;
+    assert.deepEqual(brace.segments?.map(segment=>Boolean(segment.controls)),[true,false,true,true,false,true]);
+    assert.deepEqual(brace.segments![0].from,top);
+    assert.deepEqual(brace.segments![5].to,bottom);
+    assert(right<tip.x&&tip.x<shoulder.x&&shoulder.x<top.x&&top.x===bottom.x&&top.x<kids[0].at.x);
+    assert(Math.abs(tip.y-center(box).y)<1e-8);
+    assert(Math.abs(tip.y-(first+last)/2)<1e-8);
+    assert(kids.every(child=>Math.abs(child.at.x-right-gap)<1e-8));
+    if(kids.length===1)assert(top.y<first&&bottom.y>first);
+    else{assert(Math.abs(top.y-first)<1e-8);assert(Math.abs(bottom.y-last)<1e-8);}
   }
+  const frames=group.items.filter(item=>item.kind==="box"),child=topicBox(map,"a1")!.box;
+  assert.equal(frames[rows.findIndex(row=>row.topic.id==="a1")].strokeWidth,0);
+  assert.equal(frames[rows.findIndex(row=>row.topic.id==="a1")].fill,"transparent");
+  assert.equal(hitDetail([group],center(child),0)?.topicId,"a1");
+  const {mind}=setup({...board,objects:{...board.objects,map}});
+  assert(mind.focus(map.id,"a2"));
+  assert.equal(mind.navigate("arrowdown"),undefined);
+});
+
+test("a brace in a mixed map points to its actual child topics while reserving space for their subtrees",()=>{
+  const map=withBranchLayout({...source,layout:"bracket"},"a","org")!;
+  const [group]=buildScene({...board,objects:{map},order:[map.id]}),brace=incoming(group)[0];
+  const first=center(topicBox(map,"a")!.box).y,last=center(topicBox(map,"c")!.box).y;
+  assert.deepEqual(brace.segments?.map(segment=>Boolean(segment.controls)),[true,false,true,true,false,true]);
+  assert(Math.abs(brace.points[0].y-first)<1e-8);
+  assert(Math.abs(brace.points.at(-1)!.y-last)<1e-8);
+  assert(Math.abs(center(topicBox(map,"root")!.box).y-(first+last)/2)<1e-8);
 });
 
 test("tree table uses a hierarchy column and a separate topic column in pre-order rows",()=>{

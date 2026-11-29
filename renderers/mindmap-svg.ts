@@ -15,6 +15,10 @@ const point=({x,y}:Point)=>`${coordinate(x)} ${coordinate(y)}`;
 function topicPath(item:Extract<Primitive,{kind:"path"}>){
   const color=svgText(item.color),width=coordinate(item.width);
   const style=`fill="none" stroke="${color}" stroke-width="${width}"`;
+  if(item.segments?.length){
+    const commands=item.segments.map(({to,controls})=>controls?`C ${point(controls.c1)} ${point(controls.c2)} ${point(to)}`:`L ${point(to)}`);
+    return `<path d="M ${point(item.segments[0].from)} ${commands.join(" ")}" ${style} stroke-linecap="round" stroke-linejoin="round"/>`;
+  }
   if(!item.curved)return `<polyline points="${item.points.map(point).join(" ")}" ${style} stroke-linecap="round" stroke-linejoin="round"/>`;
   const [a,b,c,d]=item.points;
   if(!item.junction)return `<path d="M ${point(a)} C ${point(b)} ${point(c)} ${point(d)}" ${style} stroke-linecap="round"/>`;

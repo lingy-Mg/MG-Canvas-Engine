@@ -155,7 +155,11 @@ def verify(browser, assets, shots):
             assert snapshot() == saved
             load(saved)
             exported = ET.fromstring(export("svg"))
-            assert exported.find(".//svg:polyline", SVG) is not None
+            if layout == "bracket":
+                braces = exported.findall(".//svg:path", SVG)
+                assert len(braces) == 4 and all(brace.attrib["d"].count(" C ") == 4 for brace in braces)
+            else:
+                assert exported.find(".//svg:polyline", SVG) is not None
             labels = ["".join(label.itertext()) for label in exported.findall(".//svg:text", SVG)]
             assert "隐藏条目" not in labels and "细化检查" in labels
             if layout == "matrix":

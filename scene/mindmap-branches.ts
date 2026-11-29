@@ -1,5 +1,7 @@
 import type {Id,MindMap} from "../core/document.ts";
 import type {Box,Point} from "../core/geometry.ts";
+import {mapSegment} from "../core/path-geometry.ts";
+import type {PathSegment} from "../core/path-geometry.ts";
 import {DEFAULT_TOPIC_GAP,layoutIndex,topicSidePort,topicUnderlined} from "../features/mindmap-layout.ts";
 import type {LocalTopic} from "../features/mindmap-layout.ts";
 import {matrixIndent} from "../features/mindmap-matrix.ts";
@@ -11,7 +13,7 @@ import type {BranchAttachment} from "../features/mindmap-mixed.ts";
 
 export type UnderlineJunction=Readonly<{start?:number;end:number}>;
 type BranchTopic=LocalTopic&{alpha?:number;retiring?:MindMap};
-type BranchLine=Readonly<{points:readonly Point[];curved:boolean;width:number;junction?:UnderlineJunction}>;
+type BranchLine=Readonly<{points:readonly Point[];segments?:readonly PathSegment[];curved:boolean;width:number;junction?:UnderlineJunction}>;
 type PaintedBranch=BranchLine&Readonly<{map:MindMap;branch:number;alpha?:number;rule?:true;target?:Id}>;
 export const mindBranchWidth=(map:MindMap)=>1.8*(map.scale??1);
 const point=(x:number,y:number):Point=>({x,y});
@@ -84,19 +86,40 @@ function mindBranch(map:MindMap,parent:LocalTopic,node:LocalTopic,previous?:Loca
   return {points,width:(junction?.start??width)||junction?.end||width,curved:true,junction};
 }
 
-type SiblingGroup={first:BranchTopic;left:number;top:number;bottom:number;firstCenter:number;lastCenter:number;alpha:number};
-function siblingGroups(rows:readonly BranchTopic[],retiring:boolean){
+type SiblingGroup={first:BranchTopic;left:number;firstCenter:number;lastCenter:number;alpha:number};
+function siblingGroups(rows:readonly BranchTopic[],retiring:boolean,attachments?:ReadonlyMap<Id,BranchAttachment>){
   const groups=new Map<Id,SiblingGroup>();
   for(const node of rows){
     if(!node.parent||Boolean(node.retiring)!==retiring)continue;
-    const {at,height}=node.box,group=groups.get(node.parent),alpha=node.alpha??1,center=centerY(node.box);
+    const {at}=node.box,group=groups.get(node.parent),alpha=node.alpha??1;
+    const center=centerY(attachments?.get(node.topic.id)?.root??node.box);
     if(group){
-      group.left=Math.min(group.left,at.x);group.top=Math.min(group.top,at.y);
-      group.bottom=Math.max(group.bottom,at.y+height);group.alpha=Math.max(group.alpha,alpha);
+      group.left=Math.min(group.left,at.x);group.alpha=Math.max(group.alpha,alpha);
       group.firstCenter=Math.min(group.firstCenter,center);group.lastCenter=Math.max(group.lastCenter,center);
-    }else groups.set(node.parent,{first:node,left:at.x,top:at.y,bottom:at.y+height,firstCenter:center,lastCenter:center,alpha});
+    }else groups.set(node.parent,{first:node,left:at.x,firstCenter:center,lastCenter:center,alpha});
   }
   return groups;
+}
+
+function bracketBrace(map:MindMap,parent:BranchTopic,siblings:SiblingGroup):PaintedBranch|undefined{
+  const right=parent.box.at.x+parent.box.width,gap=siblings.left-right,scale=map.scale??1;
+  if(gap<=0)return;
+  const rail=right+gap/2,halfWidth=Math.min(9*scale,gap/4),cap=rail+halfWidth,pointX=rail-halfWidth;
+  const middle=centerY(parent.box),top=Math.min(siblings.firstCenter,middle-14*scale),bottom=Math.max(siblings.lastCenter,middle+14*scale);
+  const upper=Math.min(8*scale,(middle-top)*.45),lower=Math.min(8*scale,(bottom-middle)*.45);
+  const start=point(cap,top),upperCap=point(rail,top+upper),upperBend=point(rail,middle-upper);
+  const tip=point(pointX,middle),lowerBend=point(rail,middle+lower),lowerCap=point(rail,bottom-lower),end=point(cap,bottom);
+  const capControl=rail+halfWidth*.32,tipControl=point(pointX+halfWidth*.55,middle);
+  const segments:PathSegment[]=[
+    {from:start,to:upperCap,controls:{c1:point(capControl,top),c2:point(rail,top+upper*.36)}},
+    {from:upperCap,to:upperBend},
+    {from:upperBend,to:tip,controls:{c1:point(rail,middle-upper*.36),c2:tipControl}},
+    {from:tip,to:lowerBend,controls:{c1:tipControl,c2:point(rail,middle+lower*.36)}},
+    {from:lowerBend,to:lowerCap},
+    {from:lowerCap,to:end,controls:{c1:point(rail,bottom-lower*.36),c2:point(capControl,bottom)}},
+  ];
+  return {map,branch:parent.branch,alpha:siblings.alpha,width:mindBranchWidth(map),curved:true,
+    points:[start,...segments.map(segment=>segment.to)],segments};
 }
 
 function treeTableBounds(map:MindMap,rows:readonly BranchTopic[]){
@@ -203,18 +226,20 @@ function attachedRoute(from:Point,{frame,root,entry}:BranchAttachment):Point[]{
 export function* mindBranches(map:MindMap,rows:readonly BranchTopic[],attachments?:ReadonlyMap<Id,BranchAttachment>):Iterable<PaintedBranch>{
   const axes=structureAxes(map);
   const canonical=axes==="normal"?rows:rows.map(row=>({...row,side:"right" as const,box:structureBox(row.box,axes)}));
-  for(const item of canonicalBranches(map,canonical)){
-    const points=axes==="normal"?item.points:item.points.map(p=>structurePoint(p,axes));
-    yield points===item.points?item:{...item,points};
+  const pose=(point:Point)=>structurePoint(point,axes);
+  for(const item of canonicalBranches(map,canonical,attachments)){
+    const points=axes==="normal"?item.points:item.points.map(pose);
+    yield axes==="normal"?item:{...item,points,...(item.segments?{segments:item.segments.map(segment=>mapSegment(segment,pose))}:{})};
     const attachment=item.target&&attachments?.get(item.target);
     if(attachment)yield {...item,curved:false,junction:undefined,points:attachedRoute(points.at(-1)!,attachment)};
   }
 }
 
-function* canonicalBranches(map:MindMap,rows:readonly BranchTopic[]):Iterable<PaintedBranch>{
+function* canonicalBranches(map:MindMap,rows:readonly BranchTopic[],attachments?:ReadonlyMap<Id,BranchAttachment>):Iterable<PaintedBranch>{
   const index=layoutIndex(rows),treeTails=new Map<Id,LocalTopic>();
-  const activeGroups=map.layout==="bracket"||map.layout==="logic"?siblingGroups(rows,false):undefined;
-  const retiringGroups=activeGroups&&siblingGroups(rows,true);
+  const bracket=map.layout==="bracket",groupAttachments=bracket?attachments:undefined;
+  const activeGroups=bracket||map.layout==="logic"?siblingGroups(rows,false,groupAttachments):undefined;
+  const retiringGroups=activeGroups&&siblingGroups(rows,true,groupAttachments);
   const table=map.layout==="tree-table"?treeTableBounds(map,rows):undefined;
   if(table)yield* treeTableRules(map,rows,table);
   const matrix=rows[0]?.matrixLayout;
@@ -234,21 +259,19 @@ function* canonicalBranches(map:MindMap,rows:readonly BranchTopic[]):Iterable<Pa
     const style=node.retiring??map,parentId=parent.topic.id;
     const siblings=(node.retiring?retiringGroups:activeGroups)?.get(parentId);
     const previous=node.retiring?undefined:treeTails.get(parentId);
-    if(siblings){
+    if(siblings&&bracket){
+      if(siblings.first===node&&(!node.retiring||!activeGroups?.has(parentId))){
+        const brace=bracketBrace(style,parent,siblings);
+        if(brace)yield brace;
+      }
+    }else if(siblings){
       const a=canonicalBranchOrigin(style,parent.box,node),width=mindBranchWidth(style),scale=style.scale??1;
-      const logic=style.layout==="logic";
-      const x=logic?Math.min(siblings.left,Math.max(a.x,siblings.left-logicLevelGap(scale,style.spacing??DEFAULT_TOPIC_GAP)/2)):(a.x+siblings.left)/2;
+      const x=Math.min(siblings.left,Math.max(a.x,siblings.left-logicLevelGap(scale,style.spacing??DEFAULT_TOPIC_GAP)/2));
       if(siblings.first===node){
         const line={map:style,branch:parent.branch,alpha:siblings.alpha,width,curved:false};
         yield {...line,points:[a,point(x,a.y)]};
-        if(logic){
-          const first=Math.min(siblings.firstCenter,a.y),last=Math.max(siblings.lastCenter,a.y);
-          if(first!==last)yield {...line,points:[point(x,first),point(x,last)]};
-        }else{
-          const cap=Math.max(0,Math.min(12*scale,(siblings.left-a.x)/3));
-          const top=Math.min(siblings.top,a.y)-4*scale,bottom=Math.max(siblings.bottom,a.y)+4*scale;
-          yield {...line,points:[point(x+cap,top),point(x,top),point(x,bottom),point(x+cap,bottom)]};
-        }
+        const first=Math.min(siblings.firstCenter,a.y),last=Math.max(siblings.lastCenter,a.y);
+        if(first!==last)yield {...line,points:[point(x,first),point(x,last)]};
       }
       const b=topicSidePort(node.box,true);
       yield {map:style,branch:node.branch,alpha:node.alpha,width,curved:false,target:node.topic.id,points:[point(x,b.y),b]};
