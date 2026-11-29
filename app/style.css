@@ -40,11 +40,17 @@ button:disabled{cursor:default;opacity:.45}
 }
 #workspace.native-workspace{grid-template-areas:"viewport";grid-template-rows:minmax(0,1fr)}
 #mind-quick-panel{
-  grid-area:mind-properties;min-width:0;min-height:0;display:flex;flex-direction:column;gap:0;
-  color:var(--text);background:var(--surface);border-inline-start:1px solid var(--line)
+  --mind-panel-top:calc(var(--space) + max(var(--canvas-utility-size),var(--toolbar-control-height) + 2 * var(--toolbar-padding) + 2px) + var(--canvas-popup-gap));
+  --mind-tools-space:0px;
+  --mind-panel-bottom:calc(var(--dock-bottom) + var(--dock-height) + 8px + var(--mind-tools-space));
+  position:absolute;z-index:5;inset-block-start:var(--mind-panel-top);inset-inline-end:var(--space);
+  width:min(330px,calc(100% - 64px));max-height:calc(100% - var(--mind-panel-top) - var(--mind-panel-bottom));
+  min-height:0;display:flex;flex-direction:column;gap:0;
+  color:var(--text);background:var(--surface);border:1px solid var(--line)
 }
+#viewport:has(#mind-tools:not([hidden])) #mind-quick-panel{--mind-tools-space:calc(44px + 2 * var(--toolbar-padding) + 2px + 8px)}
 .mind-panel-head{
-  display:flex;align-items:flex-start;justify-content:space-between;gap:10px;
+  flex:none;display:flex;align-items:flex-start;justify-content:space-between;gap:10px;
   padding:14px 12px 12px 16px;border-block-end:1px solid var(--line)
 }
 .mind-panel-head>div{min-width:0}
@@ -60,23 +66,6 @@ button:disabled{cursor:default;opacity:.45}
 .mind-panel-section>summary:hover{background:var(--hover);border-radius:6px}
 .mind-panel-section>.property-section{padding:1px 5px 12px;border:0}
 #toggle-mind-properties{min-width:34px}
-@media(min-width:881px){
-  #workspace:has(#mind-quick-panel:not([hidden])){
-    grid-template-columns:minmax(0,1fr) clamp(280px,23vw,330px);
-    grid-template-areas:"header header" "viewport mind-properties"
-  }
-  #workspace.native-workspace:has(#mind-quick-panel:not([hidden])){grid-template-areas:"viewport mind-properties"}
-}
-@media(max-width:880px){
-  #mind-quick-panel{
-    --mind-tools-space:0px;
-    grid-area:viewport;justify-self:end;z-index:9;width:min(330px,calc(100% - 64px));
-    margin-block-end:calc(var(--dock-bottom) + var(--dock-height) + 8px + var(--mind-tools-space));
-    box-shadow:-12px 0 24px var(--shadow-sm)
-  }
-  #workspace:has(#mind-tools:not([hidden])) #mind-quick-panel{--mind-tools-space:calc(44px + 2 * var(--toolbar-padding) + 8px)}
-  #workspace:has(#mind-quick-panel:not([hidden])) #main-tools:has(#creation-tools[data-open]){z-index:10}
-}
 #canvas-utilities,#canvas-navigation{
   --command-width:36px;--header-inset:var(--space);
   position:absolute;z-index:6;display:flex;align-items:center;gap:6px
@@ -106,9 +95,6 @@ button:disabled{cursor:default;opacity:.45}
   padding:6px 10px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--warning);overflow-wrap:anywhere}
 @media(max-width:1260px){
   #workspace.native-workspace{--dock-bottom:calc(max(var(--space),env(safe-area-inset-bottom)) + 44px)}
-}
-@media(min-width:881px) and (max-width:1590px){
-  #workspace.native-workspace:has(#mind-quick-panel:not([hidden])){--dock-bottom:calc(max(var(--space),env(safe-area-inset-bottom)) + 44px)}
 }
 .header{
   --header-inset:16px;--command-width:34px;
@@ -388,6 +374,7 @@ button:disabled{cursor:default;opacity:.45}
     border-radius:var(--toolbar-radius);box-shadow:var(--toolbar-shadow)
   }
   .main-tools .dock-creation[data-open]{display:grid}
+  #viewport:has(#mind-quick-panel:not([hidden])) #main-tools:has(#creation-tools[data-open]){z-index:6}
   .main-tools .dock-creation .tool{width:auto;height:auto;min-height:44px;display:flex;gap:5px;padding:4px;font-size:12px}
   .dock-creation .tool>svg{width:19px;height:19px}
   .dock-creation :is(.tool-sep,.dock-key){display:none}
@@ -923,7 +910,8 @@ button:disabled{cursor:default;opacity:.45}
   position:absolute;z-index:8;inset-block-start:var(--space);inset-inline-start:50%;transform:translateX(-50%)
 }
 #mind-workbench[data-open]{inset:0;transform:none;display:flex;flex-direction:column;background:var(--canvas)}
-#viewport:has(#mind-workbench[data-open])>:not(#mind-workbench){visibility:hidden}
+#viewport:has(#mind-workbench[data-open])>:not(#mind-workbench,#mind-quick-panel){visibility:hidden}
+#viewport:has(#mind-workbench[data-open]) #mind-quick-panel{--mind-panel-bottom:var(--space);z-index:9}
 @media(max-width:1080px){
   #viewport:has(#mind-workbench:not([hidden])) .flow-help{top:calc(var(--space) + var(--toolbar-control-height) + 2 * var(--toolbar-padding) + 8px)}
   #viewport:has(#mind-workbench:not([hidden])):has(#text-format-bar[data-sheet-open]:not([hidden])) .flow-help{visibility:hidden}

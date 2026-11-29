@@ -22,6 +22,7 @@ def check(page, preview, shots):
     canvas = page.locator("#canvas")
     tree = workbench.get_by_role("tree")
     field = workbench.get_by_role("textbox", name="大纲主题文字")
+    panel = page.locator("#mind-quick-panel")
 
     def load(project):
         page.locator("#project-picker").set_input_files({
@@ -89,8 +90,16 @@ def check(page, preview, shots):
     enter()
     expect(row("root")).to_be_focused()
     expect(row("dup-a")).to_have_count(0)
+    expect(panel).to_be_hidden()
+    tree_box = tree.bounding_box()
+    page.locator("#toggle-mind-properties").click()
+    expect(panel).to_be_visible()
+    assert tree.bounding_box() == tree_box, (tree_box, tree.bounding_box())
+    panel.locator("summary").first.press("Escape")
+    expect(panel).to_be_hidden()
     row("booking").click()
-    row("booking").press("F2")
+    open_mind_section(page, "分支操作").get_by_role("button", name="编辑节点文字", exact=True).click()
+    expect(panel).to_be_hidden()
     expect(field).to_be_focused()
     field.dispatch_event("compositionstart")
     field.fill("预约管理已调整")

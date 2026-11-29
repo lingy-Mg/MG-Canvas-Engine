@@ -146,17 +146,73 @@ def verify(browser, assets, shots):
             expect(status).to_contain_text("已导出脑图 · 布局检查." + format)
             return bytes(page.evaluate("format => layoutExports[format]", format))
 
+        panel = page.locator("#mind-quick-panel")
+        mind_tools = page.locator("#mind-tools")
+
+        def workspace_view():
+            return page.evaluate("""async () => {
+              await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+              const {width, height, zoom, offset} = (await mgCanvasTools.callTool('canvas_read')).structuredContent.viewport;
+              const boxes = ['canvas', 'main-tools', 'canvas-utilities', 'canvas-navigation'].map(id =>
+                document.getElementById(id).getBoundingClientRect().toJSON());
+              return {width, height, zoom, offset, boxes};
+            }""")
+
+        def expect_floating_panel():
+            expect(panel).to_be_visible()
+            board, box = canvas.bounding_box(), panel.bounding_box()
+            utilities = page.locator("#canvas-utilities").bounding_box()
+            assert board["width"] == page.viewport_size["width"]
+            assert board["x"] < box["x"] < box["x"] + box["width"] < board["x"] + board["width"]
+            assert utilities["y"] + utilities["height"] < box["y"]
+            assert box["y"] + box["height"] < mind_tools.bounding_box()["y"]
+
+        page.set_viewport_size({"width": 1280, "height": 780})
+        load(project_fixture())
+        expect(panel).to_be_hidden()
+        before_panel = workspace_view()
+        select("项目计划")
+        expect_floating_panel()
+        assert workspace_view() == before_panel
+        mind_tools_box = mind_tools.bounding_box()
+        view_switch = page.get_by_role("toolbar", name="脑图视图切换")
+        switch_box = view_switch.bounding_box()
+        panel.get_by_role("button", name="收起脑图属性").click()
+        expect(panel).to_be_hidden()
+        expect(page.locator("#toggle-mind-properties")).to_be_focused()
+        assert view_switch.bounding_box() == switch_box
+        assert workspace_view() == before_panel
+        canvas.press("Alt+F10")
+        expect_floating_panel()
+        expect(panel.locator("summary").first).to_be_focused()
+        assert workspace_view() == before_panel and mind_tools.bounding_box() == mind_tools_box
+        assert view_switch.bounding_box() == switch_box
+        menu("view-options")
+        page.locator("#view-settings #theme-dark").click(trial=True)
+        page.locator("#diagnostics-toggle").press("Escape")
+        if shots:
+            shots.mkdir(parents=True, exist_ok=True)
+            page.screenshot(path=shots / "floating-properties-1280.png")
+        page.set_viewport_size({"width": 430, "height": 420})
+        narrow_view = workspace_view()
+        expect_floating_panel()
+        assert panel.locator("#mind-panel-fields").evaluate("e => e.scrollHeight > e.clientHeight")
+        panel.get_by_role("button", name="收起脑图属性").click()
+        expect(panel).to_be_hidden()
+        assert workspace_view() == narrow_view
+        page.locator("#toggle-mind-properties").click()
+        expect_floating_panel()
+        assert workspace_view() == narrow_view
+        page.set_viewport_size({"width": 1440, "height": 900})
+
         prior = {}
         monochrome_strokes = set()
         for layout, start, key, target in LAYOUTS:
             project = project_fixture(layout == "matrix")
             load(project)
             choose_layout(layout)
-            panel = page.locator("#mind-quick-panel")
-            expect(panel).to_be_visible()
+            expect_floating_panel()
             expect(page.locator("#text-format-bar")).to_be_hidden()
-            canvas_box = canvas.bounding_box()
-            assert abs(canvas_box["x"] + canvas_box["width"] - panel.bounding_box()["x"]) < 2
             saved = snapshot()
             assert saved["mindLayouts"] == {"map": layout}, saved
             assert saved["document"] == project["document"] and saved["topicCompletions"] == project["topicCompletions"]

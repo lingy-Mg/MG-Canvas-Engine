@@ -159,7 +159,8 @@ const layers=root.querySelector<HTMLElement>("#layers");
 const inspector=required("inspector");
 const mindPanel=required("mind-quick-panel"),mindPanelFields=required("mind-panel-fields");
 const compactMindPanel=window.matchMedia("(max-width: 880px)");
-let mindPanelAvailable=false,mindPanelPreference:boolean|undefined;
+let mindPanelAvailable=false;
+const mindPanelPreference:{canvas?:boolean;outline?:boolean}={};
 const alternateButtons=["open-other","open-legacy","open-fourth","open-fifth","open-sixth","open-seventh","open-eighth"];
 const appleKeys=appleShortcuts(navigator);
 const undoTitle=dockTitle("undo","撤销",appleKeys),redoTitle=dockTitle("redo","重做",appleKeys);
@@ -326,7 +327,11 @@ const topicTree=treeHost&&new TopicTree(treeHost,model=>present(()=>ui.topics.se
   clear:()=>{clearLayerInput();applyLayerSearch("");},
   canvas:()=>{dismissCanvasPanel();canvas.focus({preventScroll:true});},
 });
-const outlineEditor=new MindOutlineEditor(editor,required("mind-workbench"),model=>present(()=>ui.mindOutline.set(model)),{
+const outlineEditor=new MindOutlineEditor(editor,required("mind-workbench"),model=>{
+  const wasOutline=Boolean(ui.mindOutline.read()?.body);
+  present(()=>ui.mindOutline.set(model));
+  if(wasOutline!==Boolean(model?.body))syncMindPanel();
+},{
   ready:()=>!lockControlsBusy()&&!textOverlay.active&&!flow.working&&!closingDesktop&&!(paths.mode==="draw"&&paths.points.length),
   prepare:()=>{
     resetInspectorForCanvas();dismissArrange();dismissCanvasPanel();formatBar.close();
@@ -547,35 +552,28 @@ function releaseProperties(){
   inspectorDraft?.dispose();inspectorDraft=undefined;
   for(const release of auxiliaryProperties.splice(0))release();
 }
+function mindPanelView(){return ui.mindOutline.read()?.body?"outline":"canvas";}
 function syncMindPanel(){
-  const open=mindPanelAvailable&&(mindPanelPreference??!compactMindPanel.matches);
-  const opening=open&&mindPanel.hidden&&!compactMindPanel.matches;
+  const view=mindPanelView();
+  const open=mindPanelAvailable&&(mindPanelPreference[view]??(view==="canvas"&&!compactMindPanel.matches));
   present(()=>{
     ui.patch("mind-quick-panel",{hidden:!open});
-    ui.patch("toggle-mind-properties",{hidden:!mindPanelAvailable||open,"aria-expanded":open});
-  });
-  if(opening)requestAnimationFrame(()=>{
-    if(lifetime.signal.aborted||mindPanel.hidden||outlineEditor.active||editor.busy||textOverlay.active)return;
-    const map=editor.selection&&getMap(editor,editor.selection);
-    if(!map)return;
-    size();
-    const ref=focusedMapTopic(map),topic=topicBox(mind.displayMap(map),ref?.topicId??map.rootId);
-    if(topic)keepTopicVisible(topic.box);
+    ui.patch("toggle-mind-properties",{hidden:!mindPanelAvailable,"aria-expanded":open});
   });
 }
 function openMindPanel(){
   if(!mindPanelAvailable)return false;
-  mindPanelPreference=true;syncMindPanel();
+  mindPanelPreference[mindPanelView()]=true;syncMindPanel();
   (mindPanelFields.querySelector<HTMLElement>("summary")??required("close-mind-properties")).focus({preventScroll:true});
   return true;
 }
 function closeMindPanel(restoreFocus=true){
   if(mindPanel.hidden)return false;
-  mindPanelPreference=false;syncMindPanel();
+  mindPanelPreference[mindPanelView()]=false;syncMindPanel();
   if(restoreFocus)required("toggle-mind-properties").focus({preventScroll:true});
   return true;
 }
-ui.on("toggle-mind-properties","click",openMindPanel);
+ui.on("toggle-mind-properties","click",()=>{if(mindPanel.hidden)openMindPanel();else closeMindPanel();});
 ui.on("close-mind-properties","click",()=>closeMindPanel());
 listen(compactMindPanel,"change",syncMindPanel);
 listen(mindPanel,"keydown",event=>{
@@ -1327,8 +1325,9 @@ function placeOverlay(previewingConnection=false){
 listen(window.visualViewport,"resize",()=>placeOverlay());
 listen(window.visualViewport,"scroll",()=>placeOverlay());
 function unobstructedWidth(canvasWidth=width){
-  if(!panel||compactPanels?.matches)return canvasWidth;
-  const edge=required(panel+"-panel").getBoundingClientRect().left-viewport.getBoundingClientRect().left;
+  const overlay=!mindPanel.hidden&&!compactMindPanel.matches?mindPanel:panel&&!compactPanels?.matches?required(panel+"-panel"):undefined;
+  if(!overlay)return canvasWidth;
+  const edge=overlay.getBoundingClientRect().left-viewport.getBoundingClientRect().left;
   return edge>canvasWidth/2&&edge<canvasWidth?edge:canvasWidth;
 }
 function canvasViewport(revealCanvas=false):CanvasViewport{
@@ -2852,7 +2851,7 @@ function startTopic(draft:TopicDraft,fromTree=false){
   const frame=topicBox(mind.displayMap(draft.map,draft.topicId),draft.topicId);
   if(!frame)return;
   const inline=Boolean(draft.before&&outlineEditor.shows(draft.before));
-  if(!inline&&compactMindPanel.matches)closeMindPanel(false);
+  if(inline||compactMindPanel.matches)closeMindPanel(false);
   if(!inline)keepTopicVisible(frame.box);
   if(!inline&&draft.before&&draft.newTopic&&motionPreference?.matches&&!document.hidden)
     motion.topics.transition(mind.displayMap(draft.before),mind.displayMap(draft.map,draft.topicId),performance.now());

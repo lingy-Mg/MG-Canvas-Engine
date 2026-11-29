@@ -121,12 +121,14 @@ def check(page, preview, shots):
     panel = page.locator("#mind-quick-panel")
     rail = panel.locator(".mind-panel-section > summary")
 
-    def docked(text):
+    def floating(text):
         frame()
         expect(bar).to_be_hidden()
         expect(panel.locator("#mind-panel-topic")).to_have_text(text)
         canvas_bounds = page.locator("#canvas").bounding_box()
-        assert abs(canvas_bounds["x"] + canvas_bounds["width"] - panel.bounding_box()["x"]) < 2
+        box = panel.bounding_box()
+        assert canvas_bounds["width"] == page.viewport_size["width"]
+        assert canvas_bounds["x"] < box["x"] < box["x"] + box["width"] < canvas_bounds["x"] + canvas_bounds["width"]
 
     keyboard_project = deepcopy(data)
     keyboard_map = keyboard_project["document"]["objects"][map_id]
@@ -176,7 +178,7 @@ def check(page, preview, shots):
     root_look, look, structure = "根节点外观", "节点外观", "分支操作"
     expect(rail).to_have_text([layout, theme, root_look, "脑图操作"])
     expect(page.locator('[name="mindPalette"]:visible')).to_have_count(0)
-    docked("会议室预约")
+    floating("会议室预约")
     screenshot("root-panel")
     number(layout, "mindSpacing", 32)
     number(layout, "mindScale", 120)
@@ -193,7 +195,7 @@ def check(page, preview, shots):
     close_options()
     topic("预约管理")
     expect(rail).to_have_text([structure, layout, theme, look])
-    docked("预约管理")
+    floating("预约管理")
     screenshot("branch-panel")
     number(look, "topicWidth", 130)
     for name, val in [("topicFill","#315589"),("topicInk","#ffffff"),("topicStroke","#293f64")]:
@@ -412,7 +414,7 @@ def check(page, preview, shots):
         close_options()
         if shots:
             screenshot(f"root-{variant}")
-        docked("会议室预约")
+        floating("会议室预约")
 
         topic("预约管理")
         expect(rail).to_have_text([structure, layout, theme, look])

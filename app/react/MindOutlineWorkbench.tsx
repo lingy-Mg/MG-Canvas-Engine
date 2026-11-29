@@ -12,7 +12,7 @@ export function MindOutlineWorkbench(){
       <div className="format-strip mind-view-switch" role="group" aria-label="脑图与大纲视图">
         <button type="button" aria-pressed={!body} onClick={()=>commands.close()}>脑图</button>
         <button type="button" aria-pressed={Boolean(body)} onClick={()=>commands.open()}>大纲</button>
-        <Control as="button" id="toggle-mind-properties" type="button" aria-label="打开脑图属性" aria-controls="mind-quick-panel"
+        <Control as="button" id="toggle-mind-properties" type="button" aria-label="脑图属性" aria-controls="mind-quick-panel"
           title="脑图属性（Alt+F10）" hidden><HeaderGlyph name="sliders"/></Control>
       </div>
       {body&&<div className="format-strip mind-outline-commands"
