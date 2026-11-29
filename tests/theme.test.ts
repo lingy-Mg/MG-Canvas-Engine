@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type {BoardDocument,MindMap,Topic} from "../core/document.ts";
 import {AssetVault} from "../features/image-assets.ts";
-import {MIND_THEMES} from "../features/mindmap.ts";
+import {MIND_THEMES,withBranchLayout,withTopicDate} from "../features/mindmap.ts";
 import {layoutMap} from "../features/mindmap-layout.ts";
 import {decodeProject,encodeProject} from "../platform/project.ts";
 import {canvasThemes,contrastRatio,diagramInk,parseTheme,resolveTheme} from "../platform/theme.ts";
@@ -92,6 +92,40 @@ test("all mind palettes project their six branch slots and one automatic ink per
         }
       }
     }
+  }
+});
+
+test("five structured layouts use one stroke in each workspace with any branch palette",()=>{
+  const layouts=["tree","org","bracket","fishbone","timeline"] as const;
+  for(const theme of MIND_THEMES){
+    const sample={...sampleMap(),theme};
+    const dated=withTopicDate(withTopicDate(sample,"root","2026-06-01")!,"branch-0","2026-06-12")!;
+    const maps=layouts.map(layout=>({...sample,layout}));
+    maps.push({...dated,layout:"timeline"});
+    for(const map of maps){
+      const items=buildScene(board(map))[0].items;
+      const lines=items.slice(0,items.findIndex(item=>item.kind==="box")).filter(item=>item.kind==="path");
+      assert(lines.length>1,map.layout);
+      assert.deepEqual(new Set(lines.map(line=>line.color)),new Set([canvasThemes.light.mutedInk]),map.layout);
+      assert.deepEqual(new Set(lines.map(line=>line.darkColor)),new Set([canvasThemes.dark.mutedInk]),map.layout);
+    }
+  }
+});
+
+test("mixed layouts use the stroke of each scope",()=>{
+  const source=sampleMap(),first=source.topics["branch-0"];
+  const sample={...source,theme:"spectrum",topics:{...source.topics,
+    [first.id]:{...first,childIds:[...first.childIds,"extra"]},
+    extra:{id:"extra",text:"extra",childIds:[],collapsed:false},
+  }};
+  for(const [outer,inner] of [["bracket","right"],["right","bracket"]] as const){
+    const map=withBranchLayout({...sample,layout:outer},"branch-0",inner)!;
+    const paths=buildScene(board(map))[0].items.filter(item=>item.kind==="path");
+    const braces=paths.filter(item=>item.segments),branches=paths.filter(item=>!item.segments);
+    assert(braces.length>0);
+    assert(braces.every(line=>line.color===canvasThemes.light.mutedInk&&line.darkColor===canvasThemes.dark.mutedInk));
+    assert(new Set(branches.map(line=>line.color)).size>1);
+    assert(branches.every(line=>line.color!==canvasThemes.light.mutedInk&&line.darkColor!==canvasThemes.dark.mutedInk));
   }
 });
 

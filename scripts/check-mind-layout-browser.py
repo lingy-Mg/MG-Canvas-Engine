@@ -26,6 +26,16 @@ CSP = json.loads((ROOT / "src-tauri/tauri.conf.json").read_bytes())["app"]["secu
 SVG = {"svg": "http://www.w3.org/2000/svg"}
 
 
+def branch_strokes(svg):
+    strokes = set()
+    for element in svg.find("svg:g", SVG):
+        if element.tag == f"{{{SVG['svg']}}}rect":
+            break
+        if "stroke" in element.attrib:
+            strokes.add(element.attrib["stroke"])
+    return strokes
+
+
 def project_fixture(matrix=False):
     topics = {}
     for key, title, children in (
@@ -137,6 +147,7 @@ def verify(browser, assets, shots):
             return bytes(page.evaluate("format => layoutExports[format]", format))
 
         prior = {}
+        monochrome_strokes = set()
         for layout, start, key, target in LAYOUTS:
             project = project_fixture(layout == "matrix")
             load(project)
@@ -160,6 +171,10 @@ def verify(browser, assets, shots):
                 assert len(braces) == 4 and all(brace.attrib["d"].count(" C ") == 4 for brace in braces)
             else:
                 assert exported.find(".//svg:polyline", SVG) is not None
+            if layout in {"tree", "org", "bracket", "fishbone", "timeline"}:
+                strokes = branch_strokes(exported)
+                assert len(strokes) == 1, (layout, strokes)
+                monochrome_strokes.update(strokes)
             labels = ["".join(label.itertext()) for label in exported.findall(".//svg:text", SVG)]
             assert "隐藏条目" not in labels and "细化检查" in labels
             if layout == "matrix":
@@ -197,6 +212,7 @@ def verify(browser, assets, shots):
             expect(workbench.locator('[data-outline-topic="hidden"]')).to_have_count(0)
             workbench.get_by_role("button", name="脑图", exact=True).click()
         assert len(set(prior.values())) == len(prior), prior
+        assert len(monochrome_strokes) == 1, monochrome_strokes
 
         load(project_fixture())
         choose_layout("timeline")
@@ -210,6 +226,7 @@ def verify(browser, assets, shots):
         assert dated["topicDates"] == {"map": {"steps": "2026-06-20", "review": "2026-06-01"}}
         assert dated["document"]["objects"]["map"]["topics"]["root"]["childIds"] == ["steps", "review", "archive"]
         timeline_svg = ET.fromstring(export("svg"))
+        assert branch_strokes(timeline_svg) == monochrome_strokes
         dates = ["".join(label.itertext()) for label in timeline_svg.findall(".//svg:text", SVG)]
         assert "2026-06-01" in dates and "2026-06-08" in dates and "未排期" in dates, dates
         load(dated)

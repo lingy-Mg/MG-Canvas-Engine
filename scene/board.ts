@@ -54,6 +54,7 @@ export type DrawGroup = Readonly<{ id:Id; items:readonly Primitive[]; picks:read
 export type Scene = readonly DrawGroup[];
 const point = (x:number,y:number):Point => ({ x,y });
 const topicGeometry=new WeakMap<ReturnType<typeof layoutMap>,{id:Id;theme:MindMap["theme"];skin:MindMap["skin"];colors:MindMap["branchColors"];group:DrawGroup}>();
+const monochromeLayouts=new Set<MindMap["layout"]>(["tree","org","bracket","fishbone","timeline"]);
 const makeBox = (at:Point,width:number,height:number):Box => ({ at,width,height,rotation:0 });
 
 export function flowLabelBox(shape:ShapeObject):Box{
@@ -183,8 +184,11 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
           const colors=map.theme===object.theme?light:mindPalette(map.theme);
           const darkColors=map.theme===object.theme?dark:mindPalette(map.theme,"dark");
           const slot=map.branchColors?.[branch]??branch;
-          const color=rule?canvasThemes.light.tableGrid:slot<0?colors.root.stroke:colors.branches[slot%colors.branches.length].line;
-          const darkColor=rule?canvasThemes.dark.tableGrid:slot<0?darkColors.root.stroke:darkColors.branches[slot%darkColors.branches.length].line;
+          const monochrome=monochromeLayouts.has(map.layout);
+          const color=monochrome?canvasThemes.light.mutedInk:rule?canvasThemes.light.tableGrid:
+            slot<0?colors.root.stroke:colors.branches[slot%colors.branches.length].line;
+          const darkColor=monochrome?canvasThemes.dark.mutedInk:rule?canvasThemes.dark.tableGrid:
+            slot<0?darkColors.root.stroke:darkColors.branches[slot%darkColors.branches.length].line;
           const shifted=offset.x||offset.y,placed=shifted?points.map(shift):points;
           const curves=segments&&(shifted?segments.map(segment=>mapSegment(segment,shift)):segments);
           line(placed,color,width,undefined,curved,false,
