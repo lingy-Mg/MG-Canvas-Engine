@@ -8,6 +8,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 from playwright.sync_api import expect, sync_playwright
+from workspace_browser_controls import open_mind_section
 
 ROOT = Path(__file__).resolve().parents[1]
 LAYOUTS = (
@@ -124,11 +125,10 @@ def verify(browser, assets, shots):
 
         def choose_layout(layout):
             select("项目计划")
-            page.get_by_role("button", name="整图布局", exact=True).click()
-            choice = page.locator(f'input[name="mindLayout"][value="{layout}"]')
+            choice = open_mind_section(page, "整图布局").locator(f'input[name="mindLayout"][value="{layout}"]')
             choice.check()
             expect(choice).to_be_checked()
-            page.keyboard.press("Escape")
+            canvas.focus()
             menu("fit")
 
         def export(format):
@@ -141,6 +141,11 @@ def verify(browser, assets, shots):
             project = project_fixture(layout == "matrix")
             load(project)
             choose_layout(layout)
+            panel = page.locator("#mind-quick-panel")
+            expect(panel).to_be_visible()
+            expect(page.locator("#text-format-bar")).to_be_hidden()
+            canvas_box = canvas.bounding_box()
+            assert abs(canvas_box["x"] + canvas_box["width"] - panel.bounding_box()["x"]) < 2
             saved = snapshot()
             assert saved["mindLayouts"] == {"map": layout}, saved
             assert saved["document"] == project["document"] and saved["topicCompletions"] == project["topicCompletions"]
@@ -188,12 +193,57 @@ def verify(browser, assets, shots):
             expect(workbench.locator('[data-outline-topic="hidden"]')).to_have_count(0)
             workbench.get_by_role("button", name="脑图", exact=True).click()
         assert len(set(prior.values())) == len(prior), prior
+
+        load(project_fixture())
+        select("项目计划")
+        field = page.locator(".node-editor textarea")
+        open_mind_section(page, "脑图操作").get_by_role("button", name="新增子主题", exact=True).click()
+        expect(field).to_be_focused()
+        field.fill("面板添加的子主题")
+        field.press("Enter")
+        open_mind_section(page, "分支操作").get_by_role("button", name="新增同级主题", exact=True).click()
+        expect(field).to_be_focused()
+        field.fill("面板添加的同级主题")
+        field.press("Enter")
+        topics = snapshot()["document"]["objects"]["map"]["topics"]
+        assert [topics[key]["text"] for key in topics["root"]["childIds"][-2:]] == ["面板添加的子主题", "面板添加的同级主题"]
+
+        load(project_fixture())
+        choose_layout("fishbone")
+        fields = open_mind_section(page, "整图布局")
+        left = fields.locator('[name="fishboneDirection"][value="left"]')
+        right = fields.locator('[name="fishboneDirection"][value="right"]')
+        expect(left).to_be_checked()
+        right.check()
+        expect(right).to_be_checked()
+        canvas.focus()
+        mirrored = snapshot()
+        assert mirrored["fishboneDirections"] == {"map": "right"}
+        menu("undo")
+        assert "fishboneDirections" not in snapshot()
+        menu("redo")
+        assert snapshot() == mirrored
+        load(mirrored)
+        select("项目计划")
+        menu("fit")
+        assert page.evaluate("layoutPoints['实施步骤'][0] > layoutPoints['项目计划'][0]")
+        expect(open_mind_section(page, "整图布局").locator('[name="fishboneDirection"][value="right"]')).to_be_checked()
+        if shots:
+            page.screenshot(path=shots / "fishbone-right.png")
         page.set_viewport_size({"width": 430, "height": 760})
         page.emulate_media(color_scheme="dark")
         expect(page.locator("html")).to_have_attribute("data-workspace-theme", "dark")
         load(project_fixture(matrix=True))
         choose_layout("matrix")
         assert snapshot()["mindLayouts"] == {"map": "matrix"}
+        pane = page.locator("#mind-quick-panel")
+        expect(pane).to_be_visible()
+        assert pane.bounding_box()["width"] < canvas.bounding_box()["width"]
+        pane.get_by_role("button", name="收起脑图属性").click()
+        expect(pane).to_be_hidden()
+        expect(page.locator("#toggle-mind-properties")).to_be_focused()
+        canvas.press("Alt+F10")
+        expect(pane).to_be_visible()
         assert not errors, errors
         print(f"Verified the chooser, undo/redo, topic navigation, shared outline, reopen and SVG/PDF/PPTX export for {len(LAYOUTS)} layouts.")
 

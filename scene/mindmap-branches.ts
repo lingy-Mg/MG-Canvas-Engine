@@ -4,7 +4,7 @@ import {DEFAULT_TOPIC_GAP,layoutIndex,topicSidePort,topicUnderlined} from "../fe
 import type {LocalTopic} from "../features/mindmap-layout.ts";
 import {matrixIndent} from "../features/mindmap-matrix.ts";
 import type {MatrixLayout} from "../features/mindmap-matrix.ts";
-import {branchLane,fishboneIndent,fishboneRun,gridLevelGap,treeIndent,treeTableStep} from "../features/mindmap-structures.ts";
+import {branchLane,fishboneIndent,fishboneRun,gridLevelGap,logicLevelGap,treeIndent,treeTableStep} from "../features/mindmap-structures.ts";
 
 export type UnderlineJunction=Readonly<{start?:number;end:number}>;
 type BranchTopic=LocalTopic&{alpha?:number;retiring?:MindMap};
@@ -24,7 +24,8 @@ export function mindBranchOrigin(map:MindMap,parent:Box,node:Pick<LocalTopic,"de
   }
   if(map.layout==="fishbone"&&node.depth>1){
     const inset=fishboneIndent(map.scale??1,map.spacing??DEFAULT_TOPIC_GAP)/2;
-    return point(parent.at.x+parent.width-Math.min(parent.width/2,inset),edgeY(parent,branchLane(node.branch)>0));
+    const offset=Math.min(parent.width/2,inset);
+    return point(parent.at.x+(node.side==="left"?parent.width-offset:offset),edgeY(parent,branchLane(node.branch)>0));
   }
   if(map.layout==="timeline"&&node.depth>1){
     return point(centerX(parent),edgeY(parent,branchLane(node.branch)>0));
@@ -36,7 +37,8 @@ export function mindBranchOrigin(map:MindMap,parent:Box,node:Pick<LocalTopic,"de
 
 function fishboneJoin(map:MindMap,root:Box,node:Box):number{
   const run=fishboneRun(map.scale??1,map.spacing??DEFAULT_TOPIC_GAP);
-  return Math.min(root.at.x,node.at.x+node.width+run);
+  return map.fishboneDirection==="right"?Math.max(root.at.x+root.width,node.at.x-run):
+    Math.min(root.at.x,node.at.x+node.width+run);
 }
 
 function mindBranch(map:MindMap,parent:LocalTopic,node:LocalTopic,previous?:LocalTopic):BranchLine{
@@ -45,7 +47,7 @@ function mindBranch(map:MindMap,parent:LocalTopic,node:LocalTopic,previous?:Loca
   if(map.layout==="timeline"){
     const b=point(centerX(node.box),edgeY(node.box,branchLane(node.branch)<0));
     if(node.depth===1)return {points:[point(b.x,a.y),b],width,curved:false};
-    const y=(a.y+b.y)/2;
+    const y=Math.max(Math.min(a.y,b.y),Math.min(Math.max(a.y,b.y),node.timelineRail!));
     return {points:[a,point(a.x,y),point(b.x,y),b],width,curved:false};
   }
   if(map.layout==="org"||map.layout==="grid"){
@@ -66,7 +68,6 @@ function mindBranch(map:MindMap,parent:LocalTopic,node:LocalTopic,previous?:Loca
     return {points:[from,point(a.x,b.y),b],width,curved:false};
   }
   const center=(a.x+b.x)/2,points=[a,point(center,a.y),point(center,b.y),b];
-  if(map.layout==="logic")return {points,width,curved:false};
   const junction:UnderlineJunction|undefined=node.depth<3?undefined:{
     start:parent.depth>=3?parent.topic.appearance?.strokeWidth??width:undefined,
     end:node.topic.appearance?.strokeWidth??width,
@@ -74,16 +75,17 @@ function mindBranch(map:MindMap,parent:LocalTopic,node:LocalTopic,previous?:Loca
   return {points,width:(junction?.start??width)||junction?.end||width,curved:true,junction};
 }
 
-type BracketGroup={first:BranchTopic;left:number;top:number;bottom:number;alpha:number};
-function bracketGroups(rows:readonly BranchTopic[],retiring:boolean){
-  const groups=new Map<Id,BracketGroup>();
+type SiblingGroup={first:BranchTopic;left:number;top:number;bottom:number;firstCenter:number;lastCenter:number;alpha:number};
+function siblingGroups(rows:readonly BranchTopic[],retiring:boolean){
+  const groups=new Map<Id,SiblingGroup>();
   for(const node of rows){
     if(!node.parent||Boolean(node.retiring)!==retiring)continue;
-    const {at,height}=node.box,group=groups.get(node.parent),alpha=node.alpha??1;
+    const {at,height}=node.box,group=groups.get(node.parent),alpha=node.alpha??1,center=centerY(node.box);
     if(group){
       group.left=Math.min(group.left,at.x);group.top=Math.min(group.top,at.y);
       group.bottom=Math.max(group.bottom,at.y+height);group.alpha=Math.max(group.alpha,alpha);
-    }else groups.set(node.parent,{first:node,left:at.x,top:at.y,bottom:at.y+height,alpha});
+      group.firstCenter=Math.min(group.firstCenter,center);group.lastCenter=Math.max(group.lastCenter,center);
+    }else groups.set(node.parent,{first:node,left:at.x,top:at.y,bottom:at.y+height,firstCenter:center,lastCenter:center,alpha});
   }
   return groups;
 }
@@ -119,16 +121,16 @@ function* treeTableRules(map:MindMap,rows:readonly BranchTopic[],table:ReturnTyp
 function layoutAxis(map:MindMap,rows:readonly BranchTopic[]):PaintedBranch|undefined{
   if(rows.length<=1||(map.layout!=="fishbone"&&map.layout!=="timeline"))return;
   const root=rows[0].box,fishbone=map.layout==="fishbone",scale=map.scale??1;
-  const start=topicSidePort(root,fishbone);
+  const left=fishbone&&map.fishboneDirection!=="right",start=topicSidePort(root,left);
   let end=start.x,alpha=0;
   for(const row of rows){
     if(!row.depth)continue;
     alpha=Math.max(alpha,row.alpha??1);
     if(fishbone){
-      if(row.depth===1)end=Math.min(end,fishboneJoin(map,root,row.box));
+      if(row.depth===1)end=(left?Math.min:Math.max)(end,fishboneJoin(map,root,row.box));
     }else end=Math.max(end,centerX(row.box));
   }
-  const tail=point(end+(fishbone?-34:28)*scale,start.y);
+  const tail=point(end+(fishbone?(left?-34:34):28)*scale,start.y);
   return {map,branch:-1,width:2.4*scale,curved:false,alpha,points:fishbone?[tail,start]:[start,tail]};
 }
 
@@ -148,8 +150,8 @@ function* matrixRules(map:MindMap,{columns,rows}:MatrixLayout):Iterable<PaintedB
 
 export function* mindBranches(map:MindMap,rows:readonly BranchTopic[]):Iterable<PaintedBranch>{
   const index=layoutIndex(rows),treeTails=new Map<Id,LocalTopic>();
-  const activeBrackets=map.layout==="bracket"?bracketGroups(rows,false):undefined;
-  const retiringBrackets=activeBrackets&&bracketGroups(rows,true);
+  const activeGroups=map.layout==="bracket"||map.layout==="logic"?siblingGroups(rows,false):undefined;
+  const retiringGroups=activeGroups&&siblingGroups(rows,true);
   const table=map.layout==="tree-table"?treeTableBounds(map,rows):undefined;
   if(table)yield* treeTableRules(map,rows,table);
   const matrix=rows[0]?.matrixLayout;
@@ -161,16 +163,23 @@ export function* mindBranches(map:MindMap,rows:readonly BranchTopic[]):Iterable<
     const parent=node.parent?index.get(node.parent):undefined;
     if(!parent)continue;
     const style=node.retiring??map,parentId=parent.topic.id;
-    const bracket=(node.retiring?retiringBrackets:activeBrackets)?.get(parentId);
+    const siblings=(node.retiring?retiringGroups:activeGroups)?.get(parentId);
     const previous=node.retiring?undefined:treeTails.get(parentId);
-    if(bracket){
+    if(siblings){
       const a=mindBranchOrigin(style,parent.box,node),width=mindBranchWidth(style),scale=style.scale??1;
-      const x=(a.x+bracket.left)/2,cap=Math.max(0,Math.min(12*scale,(bracket.left-a.x)/3));
-      const top=Math.min(bracket.top,a.y)-4*scale,bottom=Math.max(bracket.bottom,a.y)+4*scale;
-      if(bracket.first===node){
-        const line={map:style,branch:parent.branch,alpha:bracket.alpha,width,curved:false};
+      const logic=style.layout==="logic";
+      const x=logic?Math.min(siblings.left,Math.max(a.x,siblings.left-logicLevelGap(scale,style.spacing??DEFAULT_TOPIC_GAP)/2)):(a.x+siblings.left)/2;
+      if(siblings.first===node){
+        const line={map:style,branch:parent.branch,alpha:siblings.alpha,width,curved:false};
         yield {...line,points:[a,point(x,a.y)]};
-        yield {...line,points:[point(x+cap,top),point(x,top),point(x,bottom),point(x+cap,bottom)]};
+        if(logic){
+          const first=Math.min(siblings.firstCenter,a.y),last=Math.max(siblings.lastCenter,a.y);
+          if(first!==last)yield {...line,points:[point(x,first),point(x,last)]};
+        }else{
+          const cap=Math.max(0,Math.min(12*scale,(siblings.left-a.x)/3));
+          const top=Math.min(siblings.top,a.y)-4*scale,bottom=Math.max(siblings.bottom,a.y)+4*scale;
+          yield {...line,points:[point(x+cap,top),point(x,top),point(x,bottom),point(x+cap,bottom)]};
+        }
       }
       const b=topicSidePort(node.box,true);
       yield {map:style,branch:node.branch,alpha:node.alpha,width,curved:false,points:[point(x,b.y),b]};

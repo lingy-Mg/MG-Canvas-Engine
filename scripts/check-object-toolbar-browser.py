@@ -7,7 +7,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 
 from playwright.sync_api import expect, sync_playwright
-from workspace_browser_controls import set_workspace_theme
+from workspace_browser_controls import open_mind_section, set_workspace_theme
 
 
 def ticks(p):
@@ -279,8 +279,11 @@ def migrated(p,shots):
     assert abs(img["width"]/img["height"]-asset["pixelWidth"]/asset["pixelHeight"])<.022
     saved=export(p,disk=True);load(p,saved);choose(p,"qa-picture")
     expect(shadow).not_to_be_checked();expect(lock).not_to_be_checked()
-    for id,group,marker in [("flow-first","端点与折点","端点"),("flow-submit","节点文字","节点文字"),("closed-path","路径样式","填充"),("mind-booking","整图布局","整图")]:
+    for id,group,marker in [("flow-first","端点与折点","端点"),("flow-submit","节点文字","节点文字"),("closed-path","路径样式","填充")]:
         choose(p,id);open_group(group);expect(options).to_contain_text(marker)
+    choose(p,"mind-booking")
+    expect(open_mind_section(p,"整图布局")).to_contain_text("整图大小")
+    expect(bar).to_be_hidden()
     choose(p,"open-path");react_control(bar.get_by_role("button",name="编辑顶点",exact=True))
     choose(p,"qa-label");open_group("更多");react_control(options.locator("summary").first)
     choose(p,"flow-submit");open_group("节点文字")

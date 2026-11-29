@@ -5,7 +5,7 @@ import type {MatrixAddress,MatrixLayout} from "./mindmap-matrix.ts";
 
 export type MeasuredTopic={
   topic:Topic;size:TopicSize;depth:number;branch:number;parent?:Id;
-  children:MeasuredTopic[];x:number;y:number;gridRow?:number;gridRail?:number;matrixAddress?:MatrixAddress;
+  children:MeasuredTopic[];x:number;y:number;gridRow?:number;gridRail?:number;matrixAddress?:MatrixAddress;timelineRail?:number;
 };
 type Measure=(topic:Topic,depth:number)=>TopicSize;
 
@@ -30,6 +30,7 @@ export const gridLevelGap=(scale:number,spacing:number)=>(30+spacing)*scale;
 export const branchLane=(branch:number)=>branch%2===0?-1:1;
 export const fishboneRun=(scale:number,spacing:number)=>(58+spacing*.85)*scale;
 export const fishboneIndent=(scale:number,spacing:number)=>(28+spacing/4)*scale;
+export const logicLevelGap=(scale:number,spacing:number)=>(36+spacing)*scale;
 
 function placeRows(rows:readonly MeasuredTopic[],indent:number,gap:number){
   const root=rows[0],left=-root.size.width/2;
@@ -42,27 +43,35 @@ function placeRows(rows:readonly MeasuredTopic[],indent:number,gap:number){
 }
 
 /** Place aligned columns or rows while giving each subtree its own cross-axis span. */
-function placeLevels(rows:readonly MeasuredTopic[],vertical:boolean,levelGap:number,gap:number){
-  const along=vertical?"height":"width",across=vertical?"width":"height",cross=vertical?"x":"y";
+function placeLevels(rows:readonly MeasuredTopic[],vertical:boolean,levelGap:number,gap:number,centerOnChildren=false){
+  const along=vertical?"height":"width",across=vertical?"width":"height";
+  const axis=vertical?"y":"x",cross=vertical?"x":"y";
   const bands:number[]=[];
   for(const {depth,size} of rows)bands[depth]=Math.max(bands[depth]??0,size[along]);
   const starts=[-bands[0]/2];
   for(let i=1;i<bands.length;i++)starts[i]=starts[i-1]+bands[i-1]+levelGap;
-  const spans=new Map<MeasuredTopic,number>(),childSpans=new Map<MeasuredTopic,number>();
+  const spans=new Map<MeasuredTopic,{before:number;after:number}>();
   for(let i=rows.length-1;i>=0;i--){
-    const row=rows[i],children=row.children;
-    const span=children.reduce((sum,child)=>sum+spans.get(child)!,0)+Math.max(0,children.length-1)*gap;
-    spans.set(row,Math.max(row.size[across],span));
-    childSpans.set(row,span);
+    const row=rows[i],children=row.children,half=row.size[across]/2;
+    let end=0;
+    for(const child of children){
+      const {before,after}=spans.get(child)!;
+      child[cross]=end+before;
+      end+=before+after+gap;
+    }
+    const span=children.length?end-gap:0;
+    let middle=span/2;
+    if(centerOnChildren&&children.length){
+      const index=(children.length-1)/2;
+      middle=(children[Math.floor(index)][cross]+children[Math.ceil(index)][cross])/2;
+    }
+    for(const child of children)child[cross]-=middle;
+    spans.set(row,{before:Math.max(half,middle),after:Math.max(half,span-middle)});
   }
   for(const row of rows){
     const mid=row[cross];
-    row[vertical?"y":"x"]=starts[row.depth];row[cross]=mid-row.size[across]/2;
-    let start=mid-childSpans.get(row)!/2;
-    for(const child of row.children){
-      const span=spans.get(child)!;
-      child[cross]=start+span/2;start+=span+gap;
-    }
+    row[axis]=starts[row.depth];row[cross]=mid-row.size[across]/2;
+    for(const child of row.children)child[cross]+=mid;
   }
 }
 
@@ -129,13 +138,15 @@ function placeFishbone(rows:readonly MeasuredTopic[],scale:number,spacing:number
 }
 
 function placeTimeline(rows:readonly MeasuredTopic[],scale:number,spacing:number){
-  const root=rows[0],heights:number[]=[];
+  const root=rows[0],heights:number[]=[],gap=(14+spacing)*scale;
   for(const {depth,size} of rows)heights[depth]=Math.max(heights[depth]??0,size.height);
   const offsets=[0,(36+spacing)*scale+(heights[1]??0)/2];
-  for(let i=2;i<heights.length;i++)offsets[i]=offsets[i-1]+(heights[i-1]+heights[i])/2+(14+spacing)*scale;
+  for(let i=2;i<heights.length;i++)offsets[i]=offsets[i-1]+(heights[i-1]+heights[i])/2+gap;
   let left=-root.size.width/2;
   for(const row of rows){
-    row.x=left;row.y=branchLane(row.branch)*offsets[row.depth]-row.size.height/2;
+    const side=branchLane(row.branch),depth=row.depth;
+    row.x=left;row.y=side*offsets[depth]-row.size.height/2;
+    if(depth>1)row.timelineRail=side*(offsets[depth-1]+heights[depth-1]/2+gap/2);
     left+=row.size.width+(24+spacing)*scale;
   }
 }
@@ -145,7 +156,7 @@ export function structuredLayout(map:MindMap,layout:StructuredMindLayout,measure
   let matrixLayout:MatrixLayout|undefined;
   switch(layout){
     case "tree":placeRows(rows,treeIndent(scale,spacing),spacing*scale);break;
-    case "logic":placeLevels(rows,false,(36+spacing)*scale,spacing*scale);break;
+    case "logic":placeLevels(rows,false,logicLevelGap(scale,spacing),spacing*scale,true);break;
     case "org":placeLevels(rows,true,(26+spacing)*scale,spacing*scale);break;
     case "bracket":placeLevels(rows,false,(54+spacing)*scale,spacing*scale);break;
     case "tree-table":placeRows(rows,0,(18+spacing/2)*scale);break;
@@ -154,9 +165,11 @@ export function structuredLayout(map:MindMap,layout:StructuredMindLayout,measure
     case "timeline":placeTimeline(rows,scale,spacing);break;
     case "matrix":matrixLayout=placeMatrix(rows,scale,spacing);break;
   }
-  return rows.map(({topic,depth,branch,parent,x,y,gridRow,gridRail,matrixAddress,size:{width,height,lines,fontSize,checkLabelWidth}})=>({
-    topic,depth,branch,parent,side:layout==="fishbone"&&depth>0?"left":"right",
-    box:{at:{x,y},width,height,rotation:0},lines,fontSize,checkLabelWidth,gridRow,gridRail,
+  const fishbone=layout==="fishbone",mirror=fishbone&&map.fishboneDirection==="right";
+  return rows.map(({topic,depth,branch,parent,x,y,gridRow,gridRail,matrixAddress,timelineRail,size:{width,height,lines,fontSize,checkLabelWidth}})=>({
+    topic,depth,branch,parent,side:fishbone&&!mirror&&depth>0?"left":"right",
+    box:{at:{x:mirror?-x-width:x,y},width,height,rotation:0},lines,fontSize,checkLabelWidth,gridRow,gridRail,
     ...(matrixAddress?{matrixAddress}:{}),...(matrixLayout&&!depth?{matrixLayout}:{}),
+    ...(timelineRail===undefined?{}:{timelineRail}),
   }));
 }

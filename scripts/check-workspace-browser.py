@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
-from workspace_browser_controls import open_header_disclosure, set_workspace_theme
+from workspace_browser_controls import open_header_disclosure, open_mind_section, set_workspace_theme
 
 
 def show(page, panel):
@@ -127,9 +127,9 @@ def check_layout(page, entry, width, height, output):
             shot(page,output,"workspace-map-"+theme)
         style = page.locator(".mind-style")
         expect(style.locator("select")).to_have_count(0)
-        for group, count in (("mindLayout", 3), ("mindSkin", 3), ("mindPalette", 4)):
+        for group, count in (("mindLayout", 12), ("mindSkin", 3), ("mindPalette", 4)):
             expect(style.locator(f'input[type="radio"][name="{group}"]')).to_have_count(count)
-        page.get_by_role("button",name="主题与配色",exact=True).click()
+        open_mind_section(page, "主题与配色")
         warm = style.get_by_role("radio", name="暖橙")
         warm.check()
         expect(warm).to_be_focused()
@@ -137,8 +137,7 @@ def check_layout(page, entry, width, height, output):
         spectrum = style.get_by_role("radio", name="缤纷")
         expect(spectrum).to_be_checked()
         expect(spectrum).to_be_focused()
-    page.get_by_role("button",name="脑图操作",exact=True).click()
-    page.get_by_role("button", name="编辑脑图", exact=True).click()
+    open_mind_section(page, "脑图操作").get_by_role("button", name="编辑脑图", exact=True).click()
     check_strip(page, "#mind-tools")
     point=canvas.evaluate("""c=>{
       const box=c.getBoundingClientRect();

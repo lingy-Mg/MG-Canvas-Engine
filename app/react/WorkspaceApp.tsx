@@ -13,6 +13,7 @@ import {ObjectEditingLayer} from "./ObjectEditingLayer.tsx";
 import {WorkspaceDialogs} from "./WorkspaceDialogs.tsx";
 import {NativeCanvasControls} from "./NativeCanvasControls.tsx";
 import {MindOutlineWorkbench} from "./MindOutlineWorkbench.tsx";
+import {MindQuickPanel} from "./MindQuickPanel.tsx";
 import {usesNativeWorkspace} from "../desktop-bridge.ts";
 
 function ContextMenu(){
@@ -43,6 +44,7 @@ export function WorkspaceApp({source}:{source:WorkspaceSource}){
         <ObjectEditingLayer/>
         <MindOutlineWorkbench/>
       </CanvasViewport>
+      <MindQuickPanel/>
     </div>
     <Control as="input" id="image-picker" type="file" accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp" hidden/>
     <Control as="input" id="project-picker" type="file" accept=".mgcanvas,.md,.markdown,application/json,text/markdown" hidden/>

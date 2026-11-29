@@ -88,6 +88,19 @@ function unpackMindLayouts(doc:BoardDocument,stored:unknown):BoardDocument{
   }
   return freezeData({...doc,objects});
 }
+function unpackFishboneDirections(doc:BoardDocument,stored:unknown):BoardDocument{
+  if(stored===undefined)return doc;
+  const error="工程中的鱼骨图方向无效。";
+  if(!isRecord(stored))throw new Error(error);
+  const objects={...doc.objects};
+  for(const [id,direction] of Object.entries(stored)){
+    const map=objectById(doc,id);
+    if(map?.kind!=="mindmap"||direction!=="left"&&direction!=="right"||
+      map.fishboneDirection!==undefined&&map.fishboneDirection!==direction)throw new Error(error);
+    objects[id]={...map,fishboneDirection:direction};
+  }
+  return freezeData({...doc,objects});
+}
 // Older shape readers preserve arbitrary stroke tokens and the human-readable label.
 // Keep the source in the label so it also survives a round trip through those readers.
 const cardPrefix="mgcanvas:card-style/1:";
@@ -181,12 +194,17 @@ export function encodeProject(doc:BoardDocument,vault:AssetVault,names?:ProjectN
   const flowLabelSizes:Record<Id,number>=Object.create(null);
   const topicCompletions:TopicCompletions=Object.create(null);
   const mindLayouts:Record<Id,StructuredMindLayout>=Object.create(null);
+  const fishboneDirections:Record<Id,NonNullable<MindMap["fishboneDirection"]>>=Object.create(null);
   const document=projectObjects(doc,object=>{
     let item=object;
     if((item.kind==="shape"||item.kind==="connector")&&item.labelFontSize!==undefined){
       const {labelFontSize,...rest}=item;flowLabelSizes[item.id]=labelFontSize;item=rest;
     }
     if(item.kind==="mindmap"){
+      if(item.fishboneDirection!==undefined){
+        const {fishboneDirection,...base}=item;
+        fishboneDirections[item.id]=fishboneDirection;item=base;
+      }
       if(isStructuredMindLayout(item.layout)){
         mindLayouts[item.id]=item.layout;
         item={...item,layout:legacyMindLayout};
@@ -208,6 +226,7 @@ export function encodeProject(doc:BoardDocument,vault:AssetVault,names?:ProjectN
   });
   const result=JSON.stringify({format:PROJECT_NAME,version:1,document,assets,...readProjectNames(names),...(Object.keys(flowLabelSizes).length?{flowLabelSizes}:{}),
     ...(Object.keys(topicCompletions).length?{topicCompletions}:{}),...(Object.keys(mindLayouts).length?{mindLayouts}:{}),
+    ...(Object.keys(fishboneDirections).length?{fishboneDirections}:{}),
     ...(uneditedConnectors.length?{uneditedConnectors}:{}),...(shadowlessImages.length?{shadowlessImages}:{}),...(portCurves.length?{portCurves}:{}),
     ...(autoFrom.length?{autoFrom}:{}),...(autoTo.length?{autoTo}:{})});
   if(result.length>MAX_PROJECT_CHARS)throw new Error("项目过大。");
@@ -232,7 +251,8 @@ export function decodeProject(json:string):ProjectPackage {
   const unpacked=readProjectDocument(data.document,"uneditedConnectors" in data?data.uneditedConnectors:undefined,
     "shadowlessImages" in data?data.shadowlessImages:undefined,"portCurves" in data?data.portCurves:undefined,
     "autoFrom" in data?data.autoFrom:undefined,"autoTo" in data?data.autoTo:undefined,"flowLabelSizes" in data?data.flowLabelSizes:undefined);
-  const styles=unpackMindLayouts(unpacked,"mindLayouts" in data?data.mindLayouts:undefined);
+  const layouts=unpackMindLayouts(unpacked,"mindLayouts" in data?data.mindLayouts:undefined);
+  const styles=unpackFishboneDirections(layouts,"fishboneDirections" in data?data.fishboneDirections:undefined);
   const doc=unpackTopicCompletions(styles,"topicCompletions" in data?data.topicCompletions:undefined);
   return {document:doc,assets:readAssets(doc,data.assets as Record<Id,unknown>),...readProjectNames(data)};
 }

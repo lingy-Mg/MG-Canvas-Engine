@@ -39,6 +39,44 @@ button:disabled{cursor:default;opacity:.45}
   height:100vh;height:100dvh;isolation:isolate
 }
 #workspace.native-workspace{grid-template-areas:"viewport";grid-template-rows:minmax(0,1fr)}
+#mind-quick-panel{
+  grid-area:mind-properties;min-width:0;min-height:0;display:flex;flex-direction:column;gap:0;
+  color:var(--text);background:var(--surface);border-inline-start:1px solid var(--line)
+}
+.mind-panel-head{
+  display:flex;align-items:flex-start;justify-content:space-between;gap:10px;
+  padding:14px 12px 12px 16px;border-block-end:1px solid var(--line)
+}
+.mind-panel-head>div{min-width:0}
+.mind-panel-head h2{margin:0;color:var(--head);font-size:15px}
+#mind-panel-topic{
+  margin:4px 0 0;color:var(--secondary);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap
+}
+#close-mind-properties{min-width:32px;min-height:32px}
+#mind-panel-fields{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:0 12px 14px;scrollbar-gutter:stable}
+#mind-panel-fields form{display:block}
+.mind-panel-section{border-block-end:1px solid var(--line)}
+.mind-panel-section>summary{padding:11px 5px;color:var(--head);font-weight:650;font-size:13px}
+.mind-panel-section>summary:hover{background:var(--hover);border-radius:6px}
+.mind-panel-section>.property-section{padding:1px 5px 12px;border:0}
+#toggle-mind-properties{min-width:34px}
+@media(min-width:881px){
+  #workspace:has(#mind-quick-panel:not([hidden])){
+    grid-template-columns:minmax(0,1fr) clamp(280px,23vw,330px);
+    grid-template-areas:"header header" "viewport mind-properties"
+  }
+  #workspace.native-workspace:has(#mind-quick-panel:not([hidden])){grid-template-areas:"viewport mind-properties"}
+}
+@media(max-width:880px){
+  #mind-quick-panel{
+    --mind-tools-space:0px;
+    grid-area:viewport;justify-self:end;z-index:9;width:min(330px,calc(100% - 64px));
+    margin-block-end:calc(var(--dock-bottom) + var(--dock-height) + 8px + var(--mind-tools-space));
+    box-shadow:-12px 0 24px var(--shadow-sm)
+  }
+  #workspace:has(#mind-tools:not([hidden])) #mind-quick-panel{--mind-tools-space:calc(44px + 2 * var(--toolbar-padding) + 8px)}
+  #workspace:has(#mind-quick-panel:not([hidden])) #main-tools:has(#creation-tools[data-open]){z-index:10}
+}
 #canvas-utilities,#canvas-navigation{
   --command-width:36px;--header-inset:var(--space);
   position:absolute;z-index:6;display:flex;align-items:center;gap:6px
@@ -68,6 +106,9 @@ button:disabled{cursor:default;opacity:.45}
   padding:6px 10px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--warning);overflow-wrap:anywhere}
 @media(max-width:1260px){
   #workspace.native-workspace{--dock-bottom:calc(max(var(--space),env(safe-area-inset-bottom)) + 44px)}
+}
+@media(min-width:881px) and (max-width:1590px){
+  #workspace.native-workspace:has(#mind-quick-panel:not([hidden])){--dock-bottom:calc(max(var(--space),env(safe-area-inset-bottom)) + 44px)}
 }
 .header{
   --header-inset:16px;--command-width:34px;

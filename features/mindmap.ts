@@ -285,6 +285,12 @@ export function withMindLayout(map:MindMap,layout:unknown):MindMap|undefined {
   if(!isMindLayout(layout))return;
   return layout===map.layout?map:{...map,layout};
 }
+export function withFishboneDirection(map:MindMap,value:unknown):MindMap|undefined{
+  if(map.layout!=="fishbone"||value!=="left"&&value!=="right")return;
+  const {fishboneDirection,...base}=map;
+  if(value===(fishboneDirection??"left"))return map;
+  return value==="right"?{...base,fishboneDirection:value}:base;
+}
 export function setMindStyle(editor:EditorSession,id:Id,layout:MindMap["layout"],theme:string|undefined,
   style?:Pick<MindMap,"spacing"|"scale"|"skin">):boolean{
   const map=getMap(editor,id);

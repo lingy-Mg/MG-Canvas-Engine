@@ -129,7 +129,7 @@ export function liveProperties(editor:EditorSession,form:HTMLFormElement,enabled
     const key=event.key.toLowerCase();
     if((event.ctrlKey||event.metaKey)&&!event.altKey&&(key==="z"||key==="y")){
       event.preventDefault();event.stopPropagation();finish();
-      const field=event.target as HTMLInputElement,root=form.closest("#inspector");
+      const field=event.target as HTMLInputElement,root=form.closest("#inspector,#mind-quick-panel");
       const attr=field?.getAttribute("aria-label"),name=field?.name;
       if(key==="y"||event.shiftKey)editor.redo();else editor.undo();
       const controls=root?.querySelectorAll?.<HTMLInputElement>("input");

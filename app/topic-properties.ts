@@ -1,8 +1,8 @@
 import {propertyWidget} from "./property-view.ts";
 import {MAX_TOPIC_STROKE,MAX_TOPIC_WIDTH,MIN_TOPIC_WIDTH} from "../core/document.ts";
 import type {BoardDocument,Id,MindMap,TopicAppearance} from "../core/document.ts";
-import {foldTopic,MIND_THEMES,parentIndex,reorderTopic,withMindStyle,withTopicAppearances} from "../features/mindmap.ts";
-import type {TopicRef} from "../features/mindmap.ts";
+import {foldTopic,MIND_THEMES,parentIndex,reorderTopic,withFishboneDirection,withMindStyle,withTopicAppearances} from "../features/mindmap.ts";
+import type {TopicRef,TopicRelation} from "../features/mindmap.ts";
 import {topicCompletionAction} from "../features/mindmap-completion.ts";
 import {DEFAULT_TOPIC_GAP,topicUnderlined} from "../features/mindmap-layout.ts";
 import type {LocalTopic} from "../features/mindmap-layout.ts";
@@ -55,6 +55,15 @@ function mapStyleControls(editor:EditorSession,map:MindMap,live:LiveProperties,s
     org:"组织结构图",bracket:"括号图","tree-table":"树型表格",grid:"网格",
     fishbone:"鱼骨图",timeline:"时间轴",matrix:"矩阵图",
   } satisfies Record<MindMap["layout"],string>);
+  const direction=propertyWidget(layout,{kind:"radio",name:"fishboneDirection",caption:"分支方向",
+    values:[["left","向左展开"],["right","向右展开"]],initial:map.fishboneDirection??"left",
+    change:input=>{if(input.checked)live.write(input,"修改鱼骨图方向",d=>withFishboneDirection(get(d),input.value),false);}});
+  live.watch(()=>{
+    const m=get(editor.doc);
+    direction.hidden=m.layout!=="fishbone";
+    for(const field of direction.querySelectorAll("input"))field.checked=field.value===(m.fishboneDirection??"left");
+  });
+  layout.append(grid);
   choice("skin","mindSkin","主题皮肤",{rounded:"圆角",square:"方角",capsule:"胶囊"});
   choice("theme","mindPalette","分支色板",{spectrum:"缤纷",indigo:"靛蓝",mint:"薄荷",warm:"暖橙"});
   const origin=document.createElement("fieldset"),legend=document.createElement("legend"),position=document.createElement("div");
@@ -67,6 +76,7 @@ function mapStyleControls(editor:EditorSession,map:MindMap,live:LiveProperties,s
 
 type TopicActions=Readonly<{
   focus:(ref:TopicRef)=>void;rename:(ref:TopicRef)=>void;remove:(ref:TopicRef)=>void;pasteOutline:(ref:TopicRef)=>void;
+  add:(ref:TopicRef,relation:TopicRelation)=>void;
   copyMarkdown:(ref:TopicRef)=>void;toMarkdown:(id:Id)=>void;
   complete:(ref:TopicRef,complete:boolean)=>void;selectMap?:(ref:TopicRef)=>void;
 }>;
@@ -82,7 +92,7 @@ export function mindProperties(editor:EditorSession,map:MindMap,ref:TopicRef|und
     sections.push({key,label:title,parts:[part]});return body;
   }
   const root=!ref||ref.topicId===map.rootId;
-  if(root)mapStyleControls(editor,map,live,section);
+  mapStyleControls(editor,map,live,section);
   if(ref){
     const appearance=section("appearance",root?"根节点外观":"节点外观");
     topicAppearanceControls(editor,new Map([[map.id,[ref.topicId]]]),live,appearance,{ref,row,theme:()=>workspace});
@@ -98,6 +108,8 @@ export function mindProperties(editor:EditorSession,map:MindMap,ref:TopicRef|und
   }
   if(!ref)command("编辑脑图",()=>actions.focus(target));
   else command("编辑节点文字",()=>actions.rename(target));
+  command("新增子主题",()=>actions.add(target,"child"));
+  if(!root)command("新增同级主题",()=>actions.add(target,"sibling"));
   const completion=topicCompletionAction(map,topic);
   command(completion.label,()=>actions.complete(target,completion.complete));
   command("粘贴导入",()=>actions.pasteOutline(target));

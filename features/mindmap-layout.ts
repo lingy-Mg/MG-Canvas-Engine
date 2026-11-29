@@ -10,7 +10,7 @@ import type {MatrixAddress,MatrixLayout} from "./mindmap-matrix.ts";
 
 export type LocalTopic=Readonly<{topic:Topic;box:Box;depth:number;branch:number;side:"left"|"right";parent?:Id;
   lines:readonly string[];fontSize:number;checkLabelWidth?:number;gridRow?:number;gridRail?:number;
-  matrixAddress?:MatrixAddress;matrixLayout?:MatrixLayout}>;
+  matrixAddress?:MatrixAddress;matrixLayout?:MatrixLayout;timelineRail?:number}>;
 export type TopicSize=Readonly<{width:number;height:number;lines:readonly string[];fontSize:number;checkLabelWidth?:number}>;
 const layouts=new WeakMap<MindMap["topics"],{context?:CanvasRenderingContext2D;entries:Map<string,readonly LocalTopic[]>}>();
 // Immutable topics survive sibling style edits. Reflow the visible tree, but measure only changed topics.
@@ -65,7 +65,8 @@ function size(topic:Topic,depth:number,completed:boolean,context?:CanvasRenderin
 }
 export function layoutMap(map:MindMap):readonly LocalTopic[]{
   const scale=map.scale??1,spacing=map.spacing??DEFAULT_TOPIC_GAP;
-  const key=[map.rootId,map.layout,scale,spacing].join("/");
+  const direction=map.layout==="fishbone"?map.fishboneDirection??"left":"";
+  const key=[map.rootId,map.layout,scale,spacing,direction].join("/");
   const context=topicMeasureContext();
   let cached=layouts.get(map.topics);
   if(!cached||cached.context!==context){cached={context,entries:new Map()};layouts.set(map.topics,cached);}

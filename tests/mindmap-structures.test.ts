@@ -8,7 +8,7 @@ import {resolveFlowEndpoint} from "../features/flow-ports.ts";
 import {AssetVault} from "../features/image-assets.ts";
 import {MindMapInput} from "../features/mindmap-input.ts";
 import {layoutIndex,layoutMap,topicBox} from "../features/mindmap-layout.ts";
-import {finishTopicDraft,foldTopic,getMap,planTopicMove,setMindStyle,topicDraft,topSide} from "../features/mindmap.ts";
+import {finishTopicDraft,foldTopic,getMap,planTopicMove,setMindStyle,topicDraft,topSide,withFishboneDirection,withMindLayout} from "../features/mindmap.ts";
 import {decodeProject,encodeProject} from "../platform/project.ts";
 import {buildScene,hitDetail,hitTest} from "../scene/board.ts";
 import type {DrawGroup} from "../scene/board.ts";
@@ -111,7 +111,7 @@ test("tree uses pre-order indentation and a continuous run to each direct child"
   assert.deepEqual(paths[5].points[0],paths[4].points[1]);
 });
 
-test("logic aligns left edges in depth columns and routes each parent through right angles",()=>{
+test("logic shares a single rail per sibling group in the center of a level gutter",()=>{
   const map={...source,layout:"logic"} as const,rows=layoutMap(map),index=layoutIndex(rows);
   const column=(depth:number)=>rows.filter(row=>row.depth===depth);
   for(let depth=1;depth<=3;depth++){
@@ -121,13 +121,35 @@ test("logic aligns left edges in depth columns and routes each parent through ri
     assert(current.every(({box},i)=>!i||box.at.y>current[i-1].box.at.y+current[i-1].box.height));
   }
   const [group]=buildScene({...board,objects:{map},order:[map.id]});
-  const paths=incoming(group);
-  for(const [i,row] of rows.slice(1).entries()){
-    const parent=index.get(row.parent!)!,path=paths[i],points=path.points;
-    assert(!path.curved);
-    assert.equal(points[0].x,map.origin.x+parent.box.at.x+parent.box.width);
-    assert.equal(points.at(-1)!.x,map.origin.x+row.box.at.x);
-    assert(points.slice(1).every((p,j)=>p.x===points[j].x||p.y===points[j].y));
+  const paths=incoming(group).map(path=>{
+    const [a,b]=path.points;
+    assert(!path.curved&&path.points.length===2&&(a.x===b.x||a.y===b.y));
+    return [a,b];
+  });
+  const rail=new Map<number,number>();
+  for(const row of rows.slice(1)){
+    const b=topicBox(map,row.topic.id)!.box,y=center(b).y;
+    const [start]=paths.find(([a,end])=>end.x===b.at.x&&end.y===y&&a.y===y)!;
+    const shared=rail.get(row.depth);
+    if(shared!==undefined)assert.equal(start.x,shared);
+    else rail.set(row.depth,start.x);
+    const a=topicBox(map,row.parent!)!.box,from={x:a.at.x+a.width,y:center(a).y};
+    assert(paths.some(([a,b])=>a.x===from.x&&a.y===from.y&&b.x===start.x&&b.y===from.y));
+  }
+  assert.equal(paths.filter(([a,b])=>a.x===rail.get(1)&&b.x===rail.get(1)).length,1);
+});
+
+test("logic aligns parents to the middle visible child centers with unequal heights and nested branches",()=>{
+  const map:MindMap={...source,layout:"logic",topics:{...source.topics,
+    a:{...source.topics.a,childIds:["a1","between","a2"]},a1:{...source.topics.a1,text:"多行\n第一行\n第二行\n第三行"},
+    between:topic("between"),c2:{...source.topics.c2,text:"说明\n另一行\n第三行"},
+  }};
+  const rows=layoutMap(map),index=layoutIndex(rows);
+  for(const row of rows){
+    const children=row.topic.childIds.flatMap(id=>index.get(id)??[]);
+    if(!children.length)continue;
+    const i=(children.length-1)/2,left=center(children[Math.floor(i)].box).y,right=center(children[Math.ceil(i)].box).y;
+    assert(Math.abs(center(row.box).y-(left+right)/2)<1e-8,row.topic.id);
   }
 });
 
@@ -263,6 +285,46 @@ test("fishbone places diagonal ribs on alternating sides of a shared shaft and p
   assert.deepEqual(mind.selected,ref("c"));
 });
 
+test("fishbone mirrors all ribs, updates arrow navigation and saves direction without changing the tree",()=>{
+  const {editor,mind}=setup();
+  assert(setMindStyle(editor,source.id,"fishbone",source.theme));
+  const left=getMap(editor,source.id)!,right=withFishboneDirection(left,"right")!;
+  assert.strictEqual(left.topics,right.topics);
+  assert.strictEqual(withFishboneDirection(right,"right"),right);
+  assert.equal(withFishboneDirection(left,"down"),undefined);
+  const old=editor.doc,oldLayout=layoutMap(left),rightLayout=layoutMap(right);
+  assert.notStrictEqual(oldLayout,rightLayout);
+  for(const [i,{box,topic}] of rightLayout.entries()){
+    const previous=oldLayout[i];
+    assert.equal(previous.topic.id,topic.id);
+    assert.equal(box.at.x,-previous.box.at.x-previous.box.width);
+    assert.equal(box.at.y,previous.box.at.y);
+  }
+  assert(editor.commitEdit({label:"修改鱼骨图方向",patches:[{op:"putObject",value:right}]},editor.generation));
+  const mirror=(p:Point)=>({x:2*right.origin.x-p.x,y:p.y});
+  const route=(doc:BoardDocument)=>incoming(buildScene(doc).find(g=>g.id===right.id)!).map(p=>p.points);
+  const previous=route(old),next=route(editor.doc);
+  for(const [i,path] of next.entries())for(const [j,point] of path.entries()){
+    const expected=mirror(previous[i][j]);
+    assert(Math.abs(point.x-expected.x)<1e-8&&point.y===expected.y);
+  }
+  assert(mind.focus(right.id,"a"));assert(mind.navigate("arrowright"));
+  assert.deepEqual(mind.selected,ref("a1"));
+  assert(mind.navigate("arrowleft"));assert.deepEqual(mind.selected,ref("a"));
+  for(const encoding of ["legacy","editable"] as const){
+    const file=encodeProject(editor.doc,new AssetVault(),undefined,encoding),stored=JSON.parse(file);
+    if(encoding==="legacy"){
+      assert.deepEqual(stored.fishboneDirections,{[right.id]:"right"});
+      assert.equal(stored.document.objects[right.id].fishboneDirection,undefined);
+      assert.throws(()=>decodeProject(JSON.stringify({...stored,fishboneDirections:{[right.id]:"up"}})),/鱼骨图方向/);
+    }
+    assert.deepEqual(decodeProject(file).document.objects[right.id],right);
+  }
+  assert.equal(withMindLayout(right,"grid")?.fishboneDirection,"right");
+  editor.undo();assert.strictEqual(editor.doc,old);
+  editor.redo();assert.equal(getMap(editor,right.id)?.fishboneDirection,"right");
+});
+
 test("timeline shows the visible pre-order on one axis with milestones and attached subtopics",()=>{
   const map={...source,layout:"timeline"} as const,rows=layoutMap(map);
   assert.deepEqual(rows.map(row=>row.topic.id),visible);
@@ -287,6 +349,20 @@ test("timeline shows the visible pre-order on one axis with milestones and attac
     }
   }
   assert.equal(i,branches.length);
+});
+
+test("timeline connectors use the gap between complete lanes when neighboring topics have different heights",()=>{
+  const map:MindMap={...source,layout:"timeline",topics:{...source.topics,
+    a1:{...source.topics.a1,text:"长主题\n".repeat(10)+"结束"},
+  }};
+  const [group]=buildScene({...board,objects:{map},order:[map.id]});
+  const parent=topicBox(map,"a")!.box,tall=topicBox(map,"a1")!.box,brief=topicBox(map,"a2")!.box;
+  const entry=incoming(group).find(path=>path.points.length===4&&path.points.at(-1)?.x===center(brief).x)!;
+  assert(entry);
+  const [{y:first},{y:turn},{y:across}]=entry.points;
+  assert.equal(first,parent.at.y);
+  assert.equal(turn,across);
+  assert(across<parent.at.y&&across>tall.at.y+tall.height);
 });
 
 const matrixMap:MindMap={...source,layout:"matrix",topics:{...source.topics,

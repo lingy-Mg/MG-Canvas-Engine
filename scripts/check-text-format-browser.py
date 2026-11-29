@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
-from workspace_browser_controls import open_header_disclosure, set_workspace_theme
+from workspace_browser_controls import open_header_disclosure, open_mind_section, set_workspace_theme
 
 
 FIXTURES = Path(__file__).resolve().parents[1] / "docs/fixtures"
@@ -476,9 +476,9 @@ def live_field_recovery(page):
     expect(label).to_have_value("审核会议")
     select(page,"mind-booking")
     slider=page.get_by_role("slider",name="整图大小滑块")
-    group(page,"整图布局");slider.scroll_into_view_if_needed()
+    open_mind_section(page,"整图布局");slider.scroll_into_view_if_needed()
     box=slider.bounding_box()
-    value=page.locator('#inspector [name="mindScale"]')
+    value=page.locator('#mind-quick-panel [name="mindScale"]')
     initial=int(value.input_value())
     y=box["y"]+box["height"]/2
     page.mouse.move(box["x"]+box["width"]*.50,y)

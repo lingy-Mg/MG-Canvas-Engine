@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
-from workspace_browser_controls import open_header_disclosure, set_workspace_theme
+from workspace_browser_controls import open_header_disclosure, open_mind_section, set_workspace_theme
 
 
 def check(page, preview, shots):
@@ -156,9 +156,7 @@ def check(page, preview, shots):
     expect(canvas).to_be_focused()
     assert page.evaluate("""async()=> (await mgCanvasTools.callTool('canvas_read',{scope:'selection'}))
       .structuredContent.selection.focusedTopic""") == {"mapId": map_id, "topicId": "archive"}
-    branch = page.locator("#text-format-bar").get_by_role("button", name="分支操作", exact=True)
-    branch.click()
-    page.get_by_role("button", name="重开整个分支", exact=True).click()
+    open_mind_section(page, "分支操作").get_by_role("button", name="重开整个分支", exact=True).click()
     enter()
     expect(row("archive").get_by_role("checkbox")).not_to_be_checked()
     row("archive").get_by_role("button", name="展开 归档").click()
@@ -187,6 +185,8 @@ def check(page, preview, shots):
     commands = workbench.locator(".mind-outline-commands")
     assert commands.evaluate("e => e.scrollWidth > e.clientWidth")
     button("大纲").focus()
+    page.keyboard.press("Tab")
+    expect(page.locator("#toggle-mind-properties")).to_be_focused()
     for control in commands.locator("button:enabled").all():
         page.keyboard.press("Tab")
         expect(control).to_be_focused()

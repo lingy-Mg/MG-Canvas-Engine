@@ -51,6 +51,7 @@ export const isStructuredMindLayout=(value:unknown):value is StructuredMindLayou
 export const isMindLayout=(value:unknown):value is MindLayout=>inList(value,MIND_LAYOUTS);
 export type MindMap = Readonly<{
   kind: "mindmap"; id: Id; origin: Point; rootId: Id; layout: MindLayout;
+  fishboneDirection?: "left" | "right";
   topics: Readonly<Record<Id, Topic>>; theme?: string; spacing?:number; scale?:number; skin?:MindSkin;branchColors?:readonly number[];
 }>;
 export type InkObject = InkGeometry & Readonly<{ kind:"ink"; id:Id }>;
@@ -233,7 +234,8 @@ function validateStructure(input: unknown): readonly ValidationIssue[] {
     } else if (obj.kind === "connector") {
       connectors.push([id, obj]);
     } else if (obj.kind === "mindmap") {
-      if (!isPoint(obj.origin) || !allowedKeys(obj, ["id", "kind", "origin", "rootId", "layout", "topics", "theme","spacing","scale","skin","branchColors"]) || !isMindLayout(obj.layout) || (obj.theme !== undefined && typeof obj.theme !== "string") ||
+      if (!isPoint(obj.origin) || !allowedKeys(obj, ["id", "kind", "origin", "rootId", "layout", "topics", "theme","spacing","scale","skin","branchColors","fishboneDirection"]) || !isMindLayout(obj.layout) || (obj.theme !== undefined && typeof obj.theme !== "string") ||
+        obj.fishboneDirection!==undefined&&!inList(obj.fishboneDirection,["left","right"])||
         obj.spacing!==undefined&&!inRange(obj.spacing,4,80)||obj.scale!==undefined&&!inRange(obj.scale,.5,2)||
         obj.skin!==undefined&&!inList(obj.skin,["rounded","square","capsule"])) add(path, "invalid mind map origin, layout or style");
       validateTree(obj, path, add);

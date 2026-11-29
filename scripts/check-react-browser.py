@@ -12,7 +12,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 from playwright.sync_api import expect, sync_playwright
-from workspace_browser_controls import open_header_disclosure
+from workspace_browser_controls import open_header_disclosure, open_mind_section
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -539,10 +539,11 @@ def verify_mindmap_completion(page, invoke):
         return snapshot.get("topicCompletions", {}).get("map", {})
 
     canvas = page.locator("#canvas")
-    bar = page.locator("#text-format-bar")
-    camera = open_project(json.dumps(initial))
+    open_project(json.dumps(initial))
 
     def screen(x, y):
+        page.evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
+        camera = invoke("call", name="canvas_read", arguments={"scope": "viewport"})["viewport"]
         return camera["offset"]["x"] + x * camera["zoom"], camera["offset"]["y"] + y * camera["zoom"]
 
     def click_topic(x, y, button="left"):
@@ -550,8 +551,7 @@ def verify_mindmap_completion(page, invoke):
         canvas.click(position={"x": sx, "y": sy}, button=button)
 
     def command(section, name):
-        bar.get_by_role("button", name=section, exact=True).click()
-        page.get_by_role("button", name=name, exact=True).click()
+        open_mind_section(page, section).get_by_role("button", name=name, exact=True).click()
         expect(canvas).to_be_focused()
 
     def context_action(x, y, label):

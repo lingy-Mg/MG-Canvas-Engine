@@ -150,6 +150,9 @@ const bottomControls=root.querySelectorAll<HTMLElement>(".tool-strip,[data-canva
 const topControls=root.querySelectorAll<HTMLElement>("[data-canvas-top]");
 const layers=root.querySelector<HTMLElement>("#layers");
 const inspector=required("inspector");
+const mindPanel=required("mind-quick-panel"),mindPanelFields=required("mind-panel-fields");
+const compactMindPanel=window.matchMedia("(max-width: 880px)");
+let mindPanelAvailable=false,mindPanelPreference:boolean|undefined;
 const alternateButtons=["open-other","open-legacy","open-fourth","open-fifth","open-sixth","open-seventh","open-eighth"];
 const appleKeys=appleShortcuts(navigator);
 const undoTitle=dockTitle("undo","撤销",appleKeys),redoTitle=dockTitle("redo","重做",appleKeys);
@@ -534,6 +537,58 @@ function releaseProperties(){
   inspectorDraft?.dispose();inspectorDraft=undefined;
   for(const release of auxiliaryProperties.splice(0))release();
 }
+function syncMindPanel(){
+  const open=mindPanelAvailable&&(mindPanelPreference??!compactMindPanel.matches);
+  const opening=open&&mindPanel.hidden&&!compactMindPanel.matches;
+  present(()=>{
+    ui.patch("mind-quick-panel",{hidden:!open});
+    ui.patch("toggle-mind-properties",{hidden:!mindPanelAvailable||open,"aria-expanded":open});
+  });
+  if(opening)requestAnimationFrame(()=>{
+    if(lifetime.signal.aborted||mindPanel.hidden||outlineEditor.active||editor.busy||textOverlay.active)return;
+    const map=editor.selection&&getMap(editor,editor.selection);
+    if(!map)return;
+    size();
+    const ref=focusedMapTopic(map),topic=topicBox(mind.displayMap(map),ref?.topicId??map.rootId);
+    if(topic)keepTopicVisible(topic.box);
+  });
+}
+function openMindPanel(){
+  if(!mindPanelAvailable)return false;
+  mindPanelPreference=true;syncMindPanel();
+  (mindPanelFields.querySelector<HTMLElement>("summary")??required("close-mind-properties")).focus({preventScroll:true});
+  return true;
+}
+function closeMindPanel(restoreFocus=true){
+  if(mindPanel.hidden)return false;
+  mindPanelPreference=false;syncMindPanel();
+  if(restoreFocus)required("toggle-mind-properties").focus({preventScroll:true});
+  return true;
+}
+ui.on("toggle-mind-properties","click",openMindPanel);
+ui.on("close-mind-properties","click",()=>closeMindPanel());
+listen(compactMindPanel,"change",syncMindPanel);
+listen(mindPanel,"keydown",event=>{
+  if(event.key==="Escape"&&!event.defaultPrevented&&!event.isComposing&&event.keyCode!==229&&closeMindPanel())event.preventDefault();
+});
+function showMindPanel(form:HTMLElement,sections:readonly {key:string;label:string;parts:HTMLElement[]}[],caption:string,context:string,defaultSection?:string){
+  const same=mindPanelFields.dataset.context===context,scroll=same?mindPanelFields.scrollTop:0;
+  const focused=document.activeElement instanceof HTMLElement&&mindPanelFields.contains(document.activeElement)?document.activeElement:undefined;
+  const open=new Map(same?Array.from(mindPanelFields.querySelectorAll<HTMLDetailsElement>(".mind-panel-section"),d=>[d.dataset.section,d.open] as const):[]);
+  mindPanelFields.dataset.context=context;
+  const ordered=defaultSection==="structure"?[...sections].sort((a,b)=>Number(b.key==="structure")-Number(a.key==="structure")):sections;
+  for(const section of ordered){
+    const group=document.createElement("details"),summary=document.createElement("summary");
+    group.className="mind-panel-section";group.dataset.section=section.key;
+    group.open=open.get(section.key)??section.key===defaultSection;
+    summary.textContent=section.label;
+    group.append(summary,...section.parts);form.append(group);
+  }
+  mindPanelFields.replaceChildren(form);
+  mindPanelAvailable=true;ui.patch("mind-panel-topic",{caption,title:caption});syncMindPanel();
+  mindPanelFields.scrollTop=scroll;
+  if(focused)matchingControl(mindPanelFields,focused)?.focus({preventScroll:true});
+}
 function updateSelectionControls(change?:ChangeSet) {
   releaseProperties();resetPropertyPanel(editor);
   updateLayers(change);
@@ -598,6 +653,7 @@ function updateSelectionControls(change?:ChangeSet) {
       const properties=mindProperties(editor,item,selected,row,activeTheme,
         ()=>focusedMapTopic(item)?.topicId===selected?.topicId&&!lockControlsBusy()&&!mindDraft,
         {focus:enterMind,rename:ref=>{enterMind(ref);requestTopic();},remove:deleteFocusedTopic,pasteOutline:openMindOutline,complete:changeTopicCompletion,
+          add:(ref,relation)=>{enterMind(ref);requestTopic(relation);},
           copyMarkdown:ref=>void copyAsMarkdown(ref.mapId,ref.topicId),toMarkdown:id=>convertMarkdownObject(id,"markdown"),
           selectMap:nativeWorkspace?ref=>{exitMind();editor.select(ref.mapId);canvas.focus({preventScroll:true});}:undefined});
       inspectorDraft=properties;sections.push(...properties.sections);
@@ -626,6 +682,17 @@ function updateSelectionControls(change?:ChangeSet) {
       b.dataset.groupAction=action;b.title=groupKeys[action];
     }
     add("group","流程组",box);inside.append(box);
+  }
+  if(item?.kind==="mindmap"&&inspectorDraft&&!editor.selectionLocked){
+    const focused=focusedMapTopic(item),range=Boolean(batchTopics),topic=item.topics[focused?.topicId??item.rootId];
+    const context=range?"range":topic.id===item.rootId?"root":"topic";
+    const caption=range?editor.selectedElementCount+" 个主题":topic.text.replace(/\s+/gu," ").trim()||"未命名主题";
+    const defaultSection=range?sections.find(section=>section.key!=="geometry")?.key:context==="root"?"layout":"structure";
+    showMindPanel(inspectorDraft.form,sections,caption,item.id+":"+context,defaultSection);
+    sections.length=0;
+  }else if(mindPanelAvailable){
+    mindPanelAvailable=false;
+    mindPanelFields.replaceChildren();delete mindPanelFields.dataset.context;syncMindPanel();
   }
   inspector.replaceChildren(inside);formatBar.configure(owner,sections,direct);
 
@@ -1922,6 +1989,12 @@ ui.on("arrange-menu","keydown",event=>{
 });
 // A committed label can rebuild the inspector during pointerdown. Transfer focus
 // to the equivalent live field and preserve a button's normal release-to-activate.
+function matchingControl(host:HTMLElement,control:HTMLElement){
+  return Array.from(host.querySelectorAll<HTMLElement>(control.tagName)).find(el=>control.dataset.topicId?el.dataset.topicId===control.dataset.topicId:control.id?el.id===control.id:
+    control.getAttribute("name")?el.getAttribute("name")===control.getAttribute("name")&&
+      (!(control instanceof HTMLInputElement)||control.type!=="radio"||control.value===(el as HTMLInputElement).value):
+    control.getAttribute("aria-label")?el.getAttribute("aria-label")===control.getAttribute("aria-label"):el.textContent===control.textContent);
+}
 function finishForControl(event:Event){
   if(event.target instanceof Node&&formatBar.root.contains(event.target))return;
   if(!textOverlay.active||desktop&&reopening)return;
@@ -1930,13 +2003,9 @@ function finishForControl(event:Event){
     return;
   }
   const control=event.target instanceof Element?event.target.closest<HTMLElement>("input,select,textarea,button"):null;
-  const host=control&&(inspector.contains(control)?inspector:treeHost?.contains(control)?treeHost:undefined);
+  const host=control&&(inspector.contains(control)?inspector:mindPanelFields.contains(control)?mindPanelFields:treeHost?.contains(control)?treeHost:undefined);
   if(!textOverlay.finishOutside(event.target)||!control||!host||host.contains(control))return;
-  const controls=Array.from(host.querySelectorAll<HTMLElement>(control.tagName));
-  const next=controls.find(el=>control.dataset.topicId?el.dataset.topicId===control.dataset.topicId:control.id?el.id===control.id:
-    control.getAttribute("name")?el.getAttribute("name")===control.getAttribute("name")&&
-      (!(control instanceof HTMLInputElement)||control.type!=="radio"||control.value===(el as HTMLInputElement).value):
-    control.getAttribute("aria-label")?el.getAttribute("aria-label")===control.getAttribute("aria-label"):el.textContent===control.textContent);
+  const next=matchingControl(host,control);
   if(!next)return;
   // The browser's pointer default would focus the detached field after this
   // listener returns and send focus back to body.
@@ -1979,7 +2048,7 @@ listen(document,"wheel",event=>{
 },{capture:true,passive:true});
 listen(document,"keydown",event=>{
   if(event.altKey&&!event.ctrlKey&&!event.metaKey&&event.key==="F10"&&!event.isComposing&&!textOverlay.inComposition&&
-    (event.target===canvas||event.target===textOverlay.field)&&formatBar.focus()){event.preventDefault();event.stopPropagation();}
+    (event.target===canvas||event.target===textOverlay.field)&&(openMindPanel()||formatBar.focus())){event.preventDefault();event.stopPropagation();}
 },true);
 listen(document,"keydown",event=>{
   if(textOverlay.inComposition||event.isComposing||event.keyCode===229||
@@ -2040,7 +2109,7 @@ listen(window,"blur",()=>{
   outlineEditor.cancelDrag();
   if(!desktop&&!recovery&&!textOverlay.inComposition)textOverlay.finishOutside(null);
   const focused=document.activeElement as HTMLInputElement|null;
-  const choosingColor=focused?.type==="color"&&inspector.contains(focused);
+  const choosingColor=focused?.type==="color"&&(inspector.contains(focused)||mindPanel.contains(focused));
   if(!choosingColor)resetInspectorForCanvas();
   paths.cancel();applyInkActions(ink.interrupt(true));space=false;textPointer=undefined;nodeTap=undefined;
   flow.cancel();mind.cancelPointer();editor.resetPointers();updateChrome();invalidate();
@@ -2702,6 +2771,7 @@ function startTopic(draft:TopicDraft,fromTree=false){
   const frame=topicBox(mind.displayMap(draft.map,draft.topicId),draft.topicId);
   if(!frame)return;
   const inline=Boolean(draft.before&&outlineEditor.shows(draft.before));
+  if(!inline&&compactMindPanel.matches)closeMindPanel(false);
   if(!inline)keepTopicVisible(frame.box);
   if(!inline&&draft.before&&draft.newTopic&&motionPreference?.matches&&!document.hidden)
     motion.topics.transition(mind.displayMap(draft.before),mind.displayMap(draft.map,draft.topicId),performance.now());
@@ -3612,6 +3682,7 @@ if(nativeWorkspace){
 }
 
 const inspectorBlocker=watchInspector(inspector,lifetime.signal);
+const mindPanelBlocker=watchInspector(mindPanelFields,lifetime.signal);
 function canvasBlockers(){
   const reasons:BlockReason[]=[];
   if(reopening)reasons.push("REOPENING");
@@ -3624,7 +3695,7 @@ function canvasBlockers(){
   if(textOverlay.active)reasons.push("TEXT_EDITOR");
   if(mindDraft||outlineDialog.open)reasons.push("MIND_TOPIC_DRAFT");
   if(editor.preview)reasons.push("PROPERTY_PREVIEW");
-  const inspectorReason=inspectorBlocker();
+  const inspectorReason=inspectorBlocker()??mindPanelBlocker();
   if(inspectorReason)reasons.push(inspectorReason);
   return reasons;
 }
