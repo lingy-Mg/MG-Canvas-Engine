@@ -222,6 +222,23 @@ def verify(browser, assets, shots):
         expect(date_field).to_have_value("2026-06-01")
         open_mind_section(page, "分支操作").get_by_role("button", name="清除日期").click()
         assert snapshot()["topicDates"] == {"map": {"steps": "2026-06-20"}}
+        select("项目计划")
+        fields = open_mind_section(page, "整图布局")
+        fields.locator('[name="timelineFlow"][value="vertical"]').check()
+        menu("fit")
+        assert snapshot()["mindStructureOptions"] == {"map": {"timelineFlow": "vertical"}}
+        vertical_svg = ET.fromstring(export("svg"))
+        assert vertical_svg.attrib["viewBox"] != timeline_svg.attrib["viewBox"]
+        load(project_fixture())
+        choose_layout("grid")
+        fields = open_mind_section(page, "整图布局")
+        fields.get_by_label("网格列数").select_option("1")
+        fields.locator('[name="gridAlignment"][value="left"]').check()
+        grid = snapshot()
+        assert grid["mindStructureOptions"] == {"map":{"gridColumns":1,"gridAlignment":"left"}}
+        load(grid)
+        select("项目计划")
+        expect(open_mind_section(page, "整图布局").get_by_label("网格列数")).to_have_value("1")
 
         load(project_fixture())
         select("项目计划")

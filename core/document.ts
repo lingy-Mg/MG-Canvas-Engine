@@ -5,6 +5,8 @@ import type { Box, Point, PortId, ShapeKind } from "./geometry.ts";
 import { hasIntegerGeometry, migrateObjectGeometry, restoreConnectorSpan } from "./document-grid.ts";
 import {textFamilies} from "./text-style.ts";
 import {calendarDay} from "./calendar-date.ts";
+import {isMindStructureOptions} from "./mind-structure.ts";
+import type {MindStructureOptions} from "./mind-structure.ts";
 import {MAX_CARD_TEXT,validCardStyle} from "./card.ts";
 import type {CardStyle} from "./card.ts";
 import {validCellStyle,validTableCells,validTableWeights} from "./table.ts";
@@ -53,6 +55,7 @@ export const isMindLayout=(value:unknown):value is MindLayout=>inList(value,MIND
 export type MindMap = Readonly<{
   kind: "mindmap"; id: Id; origin: Point; rootId: Id; layout: MindLayout;
   fishboneDirection?: "left" | "right";
+  structureOptions?:MindStructureOptions;
   topics: Readonly<Record<Id, Topic>>; theme?: string; spacing?:number; scale?:number; skin?:MindSkin;branchColors?:readonly number[];
 }>;
 export type InkObject = InkGeometry & Readonly<{ kind:"ink"; id:Id }>;
@@ -235,8 +238,9 @@ function validateStructure(input: unknown): readonly ValidationIssue[] {
     } else if (obj.kind === "connector") {
       connectors.push([id, obj]);
     } else if (obj.kind === "mindmap") {
-      if (!isPoint(obj.origin) || !allowedKeys(obj, ["id", "kind", "origin", "rootId", "layout", "topics", "theme","spacing","scale","skin","branchColors","fishboneDirection"]) || !isMindLayout(obj.layout) || (obj.theme !== undefined && typeof obj.theme !== "string") ||
+      if (!isPoint(obj.origin) || !allowedKeys(obj, ["id", "kind", "origin", "rootId", "layout", "topics", "theme","spacing","scale","skin","branchColors","fishboneDirection","structureOptions"]) || !isMindLayout(obj.layout) || (obj.theme !== undefined && typeof obj.theme !== "string") ||
         obj.fishboneDirection!==undefined&&!inList(obj.fishboneDirection,["left","right"])||
+        obj.structureOptions!==undefined&&!isMindStructureOptions(obj.structureOptions)||
         obj.spacing!==undefined&&!inRange(obj.spacing,4,80)||obj.scale!==undefined&&!inRange(obj.scale,.5,2)||
         obj.skin!==undefined&&!inList(obj.skin,["rounded","square","capsule"])) add(path, "invalid mind map origin, layout or style");
       validateTree(obj, path, add);

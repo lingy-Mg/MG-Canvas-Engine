@@ -68,7 +68,7 @@ function size(topic:Topic,depth:number,completed:boolean,context?:CanvasRenderin
 export function layoutMap(map:MindMap):readonly LocalTopic[]{
   const scale=map.scale??1,spacing=map.spacing??DEFAULT_TOPIC_GAP;
   const direction=map.layout==="fishbone"?map.fishboneDirection??"left":"";
-  const key=[map.rootId,map.layout,scale,spacing,direction].join("/");
+  const key=[map.rootId,map.layout,scale,spacing,direction,JSON.stringify(map.structureOptions??{})].join("/");
   const context=topicMeasureContext();
   let cached=layouts.get(map.topics);
   if(!cached||cached.context!==context){cached={context,entries:new Map()};layouts.set(map.topics,cached);}

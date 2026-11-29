@@ -1,5 +1,6 @@
 import {calendarDate,calendarDay,dayFromCalendarDate,MAX_CALENDAR_DATE,MIN_CALENDAR_DATE} from "../core/calendar-date.ts";
 import type {Id} from "../core/document.ts";
+import type {MindStructureOptions} from "../core/mind-structure.ts";
 import type {MeasuredTopic} from "./mindmap-structures.ts";
 
 export type TimelineAxis=Readonly<{
@@ -8,6 +9,7 @@ export type TimelineAxis=Readonly<{
 export const TIMELINE_DATE_HEIGHT=17;
 export const TIMELINE_TICK_FONT=10;
 export const branchLane=(branch:number)=>branch%2===0?-1:1;
+export const timelineSide=(flow:MindStructureOptions["timelineFlow"],branch:number)=>flow==="horizontal"?-1:branchLane(branch);
 
 const cadences=[
   ["day",1,1],["day",2,2],["week",1,7],["week",2,14],
@@ -60,13 +62,13 @@ function timelineDates(rows:readonly MeasuredTopic[]){
   return {entries,first,last,rootDay};
 }
 
-export function placeTimeline(rows:MeasuredTopic[],scale:number,spacing:number){
+export function placeTimeline(rows:MeasuredTopic[],scale:number,spacing:number,flow:MindStructureOptions["timelineFlow"]){
   const root=rows[0],dated=timelineDates(rows),heights:number[]=[],gap=(14+spacing)*scale,cardGap=(24+spacing)*scale;
   for(const {depth,size} of rows)heights[depth]=Math.max(heights[depth]??0,size.height);
-  const offsets=[0,((dated?52:36)+spacing)*scale+(heights[1]??0)/2];
+  const offsets=[0,((dated?(flow==="vertical"?104:52):36)+spacing)*scale+(heights[1]??0)/2];
   for(let i=2;i<heights.length;i++)offsets[i]=offsets[i-1]+(heights[i-1]+heights[i])/2+gap;
   const shape=(row:MeasuredTopic,left:number)=>{
-    const side=branchLane(row.branch),depth=row.depth;
+    const side=timelineSide(flow,row.branch),depth=row.depth;
     row.x=left;row.y=side*offsets[depth]-row.size.height/2;
     if(depth>1)row.timelineRail=side*(offsets[depth-1]+heights[depth-1]/2+gap/2);
   };

@@ -1,4 +1,6 @@
 import type {Id,MindMap,StructuredMindLayout,Topic} from "../core/document.ts";
+import type {Box,Point} from "../core/geometry.ts";
+import type {MindStructureOptions} from "../core/mind-structure.ts";
 import type {LocalTopic,TopicSize} from "./mindmap-layout.ts";
 import {placeMatrix} from "./mindmap-matrix.ts";
 import type {MatrixAddress,MatrixLayout} from "./mindmap-matrix.ts";
@@ -33,6 +35,29 @@ export const gridLevelGap=(scale:number,spacing:number)=>(30+spacing)*scale;
 export const fishboneRun=(scale:number,spacing:number)=>(58+spacing*.85)*scale;
 export const fishboneIndent=(scale:number,spacing:number)=>(28+spacing/4)*scale;
 export const logicLevelGap=(scale:number,spacing:number)=>(36+spacing)*scale;
+
+type StructureAxes="normal"|"reverse-x"|"reverse-y"|"vertical";
+export function structureAxes(map:MindMap):StructureAxes{
+  const settings=map.structureOptions;
+  switch(map.layout){
+    case "tree":return settings?.treeDirection==="left"?"reverse-x":"normal";
+    case "logic":return settings?.logicDirection==="left"?"reverse-x":"normal";
+    case "bracket":return settings?.bracketDirection==="left"?"reverse-x":"normal";
+    case "org":return settings?.orgDirection==="up"?"reverse-y":"normal";
+    case "timeline":return settings?.timelineFlow==="vertical"?"vertical":"normal";
+    default:return "normal";
+  }
+}
+export function structurePoint({x,y}:Point,axes:StructureAxes):Point{
+  if(axes==="vertical")return {x:y,y:x};
+  return {x:axes==="reverse-x"?-x:x,y:axes==="reverse-y"?-y:y};
+}
+export function structureBox(box:Box,axes:StructureAxes):Box{
+  if(axes==="normal")return box;
+  const {at:{x,y},width,height}=box;
+  if(axes==="vertical")return {...box,at:{x:y,y:x},width:height,height:width};
+  return {...box,at:axes==="reverse-x"?{x:-x-width,y}:{x,y:-y-height}};
+}
 
 function placeRows(rows:readonly MeasuredTopic[],indent:number,gap:number){
   const root=rows[0],left=-root.size.width/2;
@@ -85,12 +110,13 @@ function cellStarts(sizes:readonly number[],gap:number){
   return starts;
 }
 
-function placeGrid(rows:readonly MeasuredTopic[],scale:number,spacing:number){
+function placeGrid(rows:readonly MeasuredTopic[],scale:number,spacing:number,settings:MindStructureOptions|undefined){
   const blocks=new Map<MeasuredTopic,GridBlock>(),verticalGap=gridLevelGap(scale,spacing),horizontalGap=(14+spacing)*scale;
+  const align=settings?.gridAlignment==="left"?0:settings?.gridAlignment==="right"?1:.5;
   for(let i=rows.length-1;i>=0;i--){
     const parent=rows[i],children=parent.children;
     if(!children.length){blocks.set(parent,{width:parent.size.width,height:parent.size.height,cells:[]});continue;}
-    const columns=Math.min(4,Math.ceil(Math.sqrt(children.length)));
+    const columns=Math.min(children.length,settings?.gridColumns??Math.min(4,Math.ceil(Math.sqrt(children.length))));
     const widths:number[]=[],heights:number[]=[];
     const childBlocks=children.map(child=>blocks.get(child)!);
     childBlocks.forEach((child,j)=>{
@@ -105,7 +131,7 @@ function placeGrid(rows:readonly MeasuredTopic[],scale:number,spacing:number){
     const rail=railSize?start-railSize/2-width/2:undefined;
     const cells=childBlocks.map((child,j)=>{
       const column=j%columns,row=Math.floor(j/columns);
-      return {x:start+xs[column]+(widths[column]-child.width)/2,y:parent.size.height+verticalGap+ys[row],row};
+      return {x:start+xs[column]+(widths[column]-child.width)*align,y:parent.size.height+verticalGap+ys[row],row};
     });
     blocks.set(parent,{width,height,cells,rail});
   }
@@ -140,7 +166,10 @@ function placeFishbone(rows:readonly MeasuredTopic[],scale:number,spacing:number
 }
 
 export function structuredLayout(map:MindMap,layout:StructuredMindLayout,measure:Measure,scale:number,spacing:number):readonly LocalTopic[]{
-  const rows=visibleTree(map,measure);
+  const axes=structureAxes(map),vertical=axes==="vertical";
+  const rows=visibleTree(map,vertical?(topic,depth)=>{
+    const size=measure(topic,depth);return {...size,width:size.height,height:size.width};
+  }:measure);
   let matrixLayout:MatrixLayout|undefined;
   switch(layout){
     case "tree":placeRows(rows,treeIndent(scale,spacing),spacing*scale);break;
@@ -148,15 +177,15 @@ export function structuredLayout(map:MindMap,layout:StructuredMindLayout,measure
     case "org":placeLevels(rows,true,(26+spacing)*scale,spacing*scale);break;
     case "bracket":placeLevels(rows,false,(54+spacing)*scale,spacing*scale);break;
     case "tree-table":placeRows(rows,0,(18+spacing/2)*scale);break;
-    case "grid":placeGrid(rows,scale,spacing);break;
+    case "grid":placeGrid(rows,scale,spacing,map.structureOptions);break;
     case "fishbone":placeFishbone(rows,scale,spacing);break;
-    case "timeline":placeTimeline(rows,scale,spacing);break;
+    case "timeline":placeTimeline(rows,scale,spacing,map.structureOptions?.timelineFlow);break;
     case "matrix":matrixLayout=placeMatrix(rows,scale,spacing);break;
   }
   const fishbone=layout==="fishbone",mirror=fishbone&&map.fishboneDirection==="right";
   return rows.map(({topic,depth,branch,parent,x,y,gridRow,gridRail,matrixAddress,timelineRail,timelineMark,timelineAxis,size:{width,height,lines,fontSize,checkLabelWidth,timelineDateHeight}})=>({
-    topic,depth,branch,parent,side:fishbone&&!mirror&&depth>0?"left":"right",
-    box:{at:{x:mirror?-x-width:x,y},width,height,rotation:0},lines,fontSize,checkLabelWidth,gridRow,gridRail,
+    topic,depth,branch,parent,side:depth>0&&(fishbone&&!mirror||axes==="reverse-x"||axes==="reverse-y")?"left":"right",
+    box:structureBox({at:{x:mirror?-x-width:x,y},width,height,rotation:0},axes),lines,fontSize,checkLabelWidth,gridRow,gridRail,
     ...(matrixAddress?{matrixAddress}:{}),...(matrixLayout&&!depth?{matrixLayout}:{}),
     ...(timelineRail===undefined?{}:{timelineRail}),
     ...(timelineMark===undefined?{}:{timelineMark}),...(timelineAxis?{timelineAxis}:{}),

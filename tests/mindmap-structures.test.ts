@@ -8,7 +8,7 @@ import {resolveFlowEndpoint} from "../features/flow-ports.ts";
 import {AssetVault} from "../features/image-assets.ts";
 import {MindMapInput} from "../features/mindmap-input.ts";
 import {layoutIndex,layoutMap,topicBox} from "../features/mindmap-layout.ts";
-import {finishTopicDraft,foldTopic,getMap,planTopicMove,setMindStyle,topicDraft,topSide,withFishboneDirection,withMindLayout,withTopicDate} from "../features/mindmap.ts";
+import {finishTopicDraft,foldTopic,getMap,planTopicMove,setMindStyle,topicDraft,topSide,withFishboneDirection,withMindLayout,withMindStructureOption,withTopicDate,withTopicSide} from "../features/mindmap.ts";
 import {decodeProject,encodeProject} from "../platform/project.ts";
 import {buildScene,hitDetail,hitTest} from "../scene/board.ts";
 import type {DrawGroup} from "../scene/board.ts";
@@ -45,6 +45,43 @@ function setup(doc=board){
   editor.listen(change=>{projection.update(editor.doc,change);mind.sync();});
   return {editor,mind,projection};
 }
+
+test("direction options mirror the whole structured diagram and respect its arrow keys",()=>{
+  for(const [layout,setting,value,axis,direction] of [["tree","treeDirection","left","x","ArrowLeft"],
+    ["logic","logicDirection","left","x","ArrowLeft"],["bracket","bracketDirection","left","x","ArrowLeft"],
+    ["org","orgDirection","up","y","ArrowUp"]] as const){
+    const before={...source,layout},after=withMindStructureOption(before,setting,value)!;
+    const baseline=layoutIndex(layoutMap(before)),mirrored=layoutIndex(layoutMap(after));
+    for(const id of visible)assert(Math.abs(center(baseline.get(id)!.box)[axis]+center(mirrored.get(id)!.box)[axis])<1e-8);
+    const branches=(map:MindMap)=>incoming(buildScene({...board,order:[map.id],objects:{map}})[0]);
+    const old=branches(before),next=branches(after);
+    assert.equal(old.length,next.length);
+    for(const [i,line] of next.entries())for(const [k,p] of line.points.entries())
+      assert(Math.abs(old[i].points[k][axis]+p[axis]-2*source.origin[axis])<1e-8);
+    const {mind}=setup({...board,objects:{...board.objects,map:after}});
+    assert(mind.focus(after.id,after.rootId));
+    assert(mind.navigate(direction.toLowerCase()));
+    assert(mind.selected?.topicId!==after.rootId);
+    assert.strictEqual(after.topics,before.topics);
+  }
+  const switched=withTopicSide(source,"a","right")!;
+  assert.equal(layoutIndex(layoutMap(switched)).get("a")?.side,"right");
+  assert.equal(withTopicSide(source,"a1","right"),undefined);
+});
+
+test("grid configuration changes the placement and round-trips even after changing layouts",()=>{
+  const grid={...source,layout:"grid" as const};
+  const single=withMindStructureOption(grid,"gridColumns",1)!;
+  const index=layoutIndex(layoutMap(single));
+  assert.deepEqual(source.topics.root.childIds.map(id=>index.get(id)?.gridRow),[0,1,2]);
+  assert.equal(withMindStructureOption(grid,"gridColumns",13),undefined);
+  const tree=withMindLayout(single,"tree")!;
+  const file=encodeProject({...board,objects:{...board.objects,map:tree}},new AssetVault());
+  const legacy=JSON.parse(file);
+  assert.deepEqual(legacy.mindStructureOptions,{map:{gridColumns:1}});
+  assert.deepEqual(decodeProject(file).document.objects.map,tree);
+  assert.throws(()=>decodeProject(JSON.stringify({...legacy,mindStructureOptions:{map:{gridColumns:0}}})),/结构设置无效/);
+});
 
 test("changing layout preserves one tree, focus, completion and bound connectors through both project formats",()=>{
   const {editor,mind,projection}=setup(),vault=new AssetVault();
@@ -405,6 +442,21 @@ test("timeline connectors use the gap between complete lanes when neighboring to
   assert.equal(first,parent.at.y);
   assert.equal(turn,across);
   assert(across<parent.at.y&&across>tall.at.y+tall.height);
+});
+
+test("dated vertical and single-sided timelines keep chronological navigation and calendar labels",()=>{
+  const map=withTopicDate(withTopicDate({...source,layout:"timeline"},"c","2026-06-22")!,"b","2026-06-01")!;
+  const vertical=withMindStructureOption(map,"timelineFlow","vertical")!;
+  assert(center(topicBox(vertical,"b")!.box).y<center(topicBox(vertical,"c")!.box).y);
+  const horizontal=withMindStructureOption(map,"timelineFlow","horizontal")!;
+  const main=layoutMap(horizontal).filter(topic=>topic.depth===1);
+  assert(main.every(topic=>topic.box.at.y+topic.box.height<0));
+  const {mind}=setup({...board,objects:{...board.objects,map:vertical}});
+  assert(mind.focus(map.id,"root"));assert(mind.navigate("arrowdown"));assert.equal(mind.selected?.topicId,"b");
+  const group=buildScene({...board,order:[map.id],objects:{map:vertical}})[0];
+  const [axis]=incoming(group);
+  assert(axis.points[0].x===axis.points[1].x&&axis.points[0].y<axis.points[1].y);
+  assert(group.items.some(item=>item.kind==="nodeLabel"&&item.text==="未排期"));
 });
 
 const matrixMap:MindMap={...source,layout:"matrix",topics:{...source.topics,

@@ -10,6 +10,7 @@ export type PropertyWidget=
   | {kind:"image-options"}
   | {kind:"switch";name:string;caption:string}
   | {kind:"input";name:string;label:string;caption?:string;placeholder?:string;className?:string;inputMode?:"numeric";type?:"range"|"date";min?:number|string;max?:number|string}
+  | {kind:"select";name:string;caption:string;values:readonly (readonly [string,string])[]}
   | {kind:"routes"}
   | {kind:"stepper";name:string;caption:string;min:number;max:number}
   | {kind:"mind-choice";setting:"layout"|"skin"|"theme";name:string;caption:string;values:Record<string,string>}

@@ -2,6 +2,8 @@ import {MAX_TOPIC_LENGTH} from "./plain-text.ts";
 import {boundedTextEdit,normalizeBreaks} from "./text-layout.ts";
 import { isDirectionalMindLayout,isMindLayout,isTopicAppearance,objectById } from "../core/document.ts";
 import {calendarDay} from "../core/calendar-date.ts";
+import {validStructureOption} from "../core/mind-structure.ts";
+import type {MindStructureOptions} from "../core/mind-structure.ts";
 import { allocateId } from "../core/id.ts";
 import type { Id,MindMap,Topic,TopicAppearance } from "../core/document.ts";
 import type { Point } from "../core/geometry.ts";
@@ -297,6 +299,20 @@ export function withFishboneDirection(map:MindMap,value:unknown):MindMap|undefin
   const {fishboneDirection,...base}=map;
   if(value===(fishboneDirection??"left"))return map;
   return value==="right"?{...base,fishboneDirection:value}:base;
+}
+export function withMindStructureOption<K extends keyof MindStructureOptions>(map:MindMap,key:K,value:MindStructureOptions[K]):MindMap|undefined{
+  if(value!==undefined&&!validStructureOption(key,value))return;
+  const {structureOptions,...base}=map;
+  if(structureOptions?.[key]===value)return map;
+  const options={...structureOptions,[key]:value};
+  if(value===undefined)delete options[key];
+  return Object.keys(options).length?{...base,structureOptions:options}:base;
+}
+export function withTopicSide(map:MindMap,id:Id,side:Topic["side"]):MindMap|undefined{
+  if(map.layout!=="balanced"||!map.topics[map.rootId].childIds.includes(id)||side!==undefined&&side!=="left"&&side!=="right")return;
+  const {side:previous,...topic}=map.topics[id];
+  if(side===previous)return map;
+  return {...map,topics:{...map.topics,[id]:side===undefined?topic:{...topic,side}}};
 }
 export function setMindStyle(editor:EditorSession,id:Id,layout:MindMap["layout"],theme:string|undefined,
   style?:Pick<MindMap,"spacing"|"scale"|"skin">):boolean{

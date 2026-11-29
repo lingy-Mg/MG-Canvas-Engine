@@ -190,15 +190,16 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
       }
       const root=local[0],axis=root?.timelineAxis;
       if(axis){
-        const scale=object.scale??1,y=root.box.at.y+root.box.height/2+7*scale;
-        function tickLabel(x:number,text:string){
-          const box=makeBox(point(x-39*scale,y),78*scale,15*scale);
+        const scale=object.scale??1,vertical=object.structureOptions?.timelineFlow==="vertical";
+        const edge=(vertical?root.box.at.x+root.box.width/2:root.box.at.y+root.box.height/2)+7*scale;
+        function tickLabel(coordinate:number,text:string){
+          const box=makeBox(vertical?point(edge,coordinate-7.5*scale):point(coordinate-39*scale,edge),78*scale,15*scale);
           items.push({kind:"nodeLabel",box,text,fontSize:TIMELINE_TICK_FONT*scale,weight:560,maxLines:1,
             color:canvasThemes.light.mutedInk,darkColor:canvasThemes.dark.mutedInk});
           bounds=mergeBounds(bounds,boxBounds(box));
         }
         for(const tick of axis.ticks)tickLabel(tick.x,tick.label);
-        if(axis.undated)tickLabel(axis.undated.start+36*scale,"未排期");
+        if(axis.undated)tickLabel(axis.undated.start+(vertical?14:36)*scale,"未排期");
       }
       for (const node of local) {
         const at=node.box.at;

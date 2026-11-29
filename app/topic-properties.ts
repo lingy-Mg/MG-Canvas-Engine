@@ -1,8 +1,10 @@
 import {propertyWidget} from "./property-view.ts";
 import {MAX_TOPIC_STROKE,MAX_TOPIC_WIDTH,MIN_TOPIC_WIDTH} from "../core/document.ts";
 import {MAX_CALENDAR_DATE,MIN_CALENDAR_DATE} from "../core/calendar-date.ts";
+import {MAX_MIND_GRID_COLUMNS,STRUCTURE_CHOICES} from "../core/mind-structure.ts";
+import type {MindStructureOptions} from "../core/mind-structure.ts";
 import type {BoardDocument,Id,MindMap,TopicAppearance} from "../core/document.ts";
-import {foldTopic,MIND_THEMES,parentIndex,reorderTopic,withFishboneDirection,withMindStyle,withTopicAppearances,withTopicDate} from "../features/mindmap.ts";
+import {foldTopic,MIND_THEMES,parentIndex,reorderTopic,withFishboneDirection,withMindStructureOption,withMindStyle,withTopicAppearances,withTopicDate,withTopicSide} from "../features/mindmap.ts";
 import type {TopicRef,TopicRelation} from "../features/mindmap.ts";
 import {topicCompletionAction} from "../features/mindmap-completion.ts";
 import {DEFAULT_TOPIC_GAP,topicUnderlined} from "../features/mindmap-layout.ts";
@@ -64,6 +66,33 @@ function mapStyleControls(editor:EditorSession,map:MindMap,live:LiveProperties,s
     direction.hidden=m.layout!=="fishbone";
     for(const field of direction.querySelectorAll("input"))field.checked=field.value===(m.fishboneDirection??"left");
   });
+  function setting<K extends keyof typeof STRUCTURE_CHOICES>(kind:MindMap["layout"],key:K,caption:string,labels:readonly string[]){
+    const values=STRUCTURE_CHOICES[key].map((value,i)=>[value,labels[i]] as const),fallback=values[0][0];
+    const group=propertyWidget(layout,{kind:"radio",name:key,caption,values,initial:map.structureOptions?.[key]??fallback,
+      change:input=>{if(input.checked)live.write(input,"修改"+caption,d=>withMindStructureOption(get(d),key,
+        input.value===fallback?undefined:input.value as MindStructureOptions[K]),false);}});
+    live.watch(()=>{
+      const current=get(editor.doc);group.hidden=current.layout!==kind;
+      const value=current.structureOptions?.[key]??fallback;
+      for(const input of group.querySelectorAll("input"))input.checked=input.value===value;
+    });
+  }
+  setting("tree","treeDirection","树干方向",["向右展开","向左展开"]);
+  setting("logic","logicDirection","逻辑方向",["从左到右","从右到左"]);
+  setting("bracket","bracketDirection","括号方向",["向右归组","向左归组"]);
+  setting("org","orgDirection","层级方向",["自上而下","自下而上"]);
+  setting("timeline","timelineFlow","轴向",["横向交替","横向单侧","纵向"]);
+  setting("grid","gridAlignment","网格对齐",["居中","左对齐","右对齐"]);
+  setting("matrix","matrixBorders","矩阵边框",["全部边框","表头与外框"]);
+  const gridSection=document.createElement("div");gridSection.className="transform-fields appearance-fields";layout.append(gridSection);
+  const columns=propertyWidget(gridSection,{kind:"select",name:"gridColumns",caption:"网格列数",values:[
+    ["","自动"],...Array.from({length:MAX_MIND_GRID_COLUMNS},(_,i)=>[String(i+1),`${i+1} 列`] as const),
+  ]}).querySelector("select")!;
+  columns.addEventListener("change",()=>live.write(columns,"修改网格列数",d=>withMindStructureOption(get(d),"gridColumns",columns.value?Number(columns.value):undefined),false));
+  live.watch(()=>{
+    const current=get(editor.doc);gridSection.hidden=current.layout!=="grid";
+    columns.value=String(current.structureOptions?.gridColumns??"");
+  });
   layout.append(grid);
   choice("skin","mindSkin","主题皮肤",{rounded:"圆角",square:"方角",capsule:"胶囊"});
   choice("theme","mindPalette","分支色板",{spectrum:"缤纷",indigo:"靛蓝",mint:"薄荷",warm:"暖橙"});
@@ -123,6 +152,17 @@ export function mindProperties(editor:EditorSession,map:MindMap,ref:TopicRef|und
   const structure=section("structure",root?"脑图操作":"分支操作");
   const target=ref??{mapId:map.id,topicId:map.rootId},topic=map.topics[target.topicId];
   topicDateControl(editor,live,structure,target,actions.reveal);
+  if(map.topics[map.rootId].childIds.includes(topic.id)){
+    const get=(d:BoardDocument)=>d.objects[map.id] as MindMap;
+    const group=propertyWidget(structure,{kind:"radio",name:"topicSide",caption:"主分支位置",
+      values:[["auto","自动"],["left","左侧"],["right","右侧"]],initial:topic.side??"auto",
+      change:input=>{if(input.checked&&live.write(input,"修改主分支位置",d=>withTopicSide(get(d),topic.id,
+        input.value==="left"||input.value==="right"?input.value:undefined),false))actions.reveal(target);}});
+    live.watch(()=>{
+      const current=get(editor.doc);group.hidden=current.layout!=="balanced";
+      for(const input of group.querySelectorAll("input"))input.checked=input.value===(current.topics[topic.id].side??"auto");
+    });
+  }
   if(root){
     const count=document.createElement("span");count.className="topic-count";
     count.textContent=Object.keys(map.topics).length+" 个主题";structure.append(count);

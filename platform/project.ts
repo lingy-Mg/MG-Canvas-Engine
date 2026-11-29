@@ -1,6 +1,8 @@
 import { assertDocument, freezeData, isBranchColors, isRecord, isStructuredMindLayout, objectById, readDocument, validFlowLabelSize } from "../core/document.ts";
 import type { BoardDocument, BoardObject, Id, MindMap, StructuredMindLayout, Topic } from "../core/document.ts";
 import {calendarDay} from "../core/calendar-date.ts";
+import {isMindStructureOptions} from "../core/mind-structure.ts";
+import type {MindStructureOptions} from "../core/mind-structure.ts";
 import {MAX_CARD_TEXT,validCardStyle} from "../core/card.ts";
 import type {ShapeObject} from "../core/document.ts";
 import { assertAsset, AssetVault, MAX_IMAGE_BYTES, MAX_TOTAL_ASSET_BYTES } from "../features/image-assets.ts";
@@ -102,6 +104,21 @@ function unpackFishboneDirections(doc:BoardDocument,stored:unknown):BoardDocumen
   }
   return freezeData({...doc,objects});
 }
+function unpackStructureOptions(doc:BoardDocument,stored:unknown):BoardDocument{
+  if(stored===undefined)return doc;
+  const error="工程中的脑图结构设置无效。";
+  if(!isRecord(stored))throw new Error(error);
+  const objects={...doc.objects};
+  for(const [id,options] of Object.entries(stored)){
+    const map=objectById(doc,id);
+    if(map?.kind!=="mindmap"||!isMindStructureOptions(options))throw new Error(error);
+    const prior=map.structureOptions;
+    if(prior&&(Object.keys(prior).length!==Object.keys(options).length||Object.entries(prior).some(([key,value])=>options[key as keyof MindStructureOptions]!==value)))
+      throw new Error(error);
+    objects[id]={...map,structureOptions:options};
+  }
+  return freezeData({...doc,objects});
+}
 // Older shape readers preserve arbitrary stroke tokens and the human-readable label.
 // Keep the source in the label so it also survives a round trip through those readers.
 const cardPrefix="mgcanvas:card-style/1:";
@@ -197,12 +214,17 @@ export function encodeProject(doc:BoardDocument,vault:AssetVault,names?:ProjectN
   const topicDates:TopicValues<string>=Object.create(null);
   const mindLayouts:Record<Id,StructuredMindLayout>=Object.create(null);
   const fishboneDirections:Record<Id,NonNullable<MindMap["fishboneDirection"]>>=Object.create(null);
+  const mindStructureOptions:Record<Id,MindStructureOptions>=Object.create(null);
   const document=projectObjects(doc,object=>{
     let item=object;
     if((item.kind==="shape"||item.kind==="connector")&&item.labelFontSize!==undefined){
       const {labelFontSize,...rest}=item;flowLabelSizes[item.id]=labelFontSize;item=rest;
     }
     if(item.kind==="mindmap"){
+      if(item.structureOptions!==undefined){
+        const {structureOptions,...base}=item;
+        mindStructureOptions[item.id]=structureOptions;item=base;
+      }
       if(item.fishboneDirection!==undefined){
         const {fishboneDirection,...base}=item;
         fishboneDirections[item.id]=fishboneDirection;item=base;
@@ -230,6 +252,7 @@ export function encodeProject(doc:BoardDocument,vault:AssetVault,names?:ProjectN
     ...(Object.keys(topicCompletions).length?{topicCompletions}:{}),...(Object.keys(mindLayouts).length?{mindLayouts}:{}),
     ...(Object.keys(topicDates).length?{topicDates}:{}),
     ...(Object.keys(fishboneDirections).length?{fishboneDirections}:{}),
+    ...(Object.keys(mindStructureOptions).length?{mindStructureOptions}:{}),
     ...(uneditedConnectors.length?{uneditedConnectors}:{}),...(shadowlessImages.length?{shadowlessImages}:{}),...(portCurves.length?{portCurves}:{}),
     ...(autoFrom.length?{autoFrom}:{}),...(autoTo.length?{autoTo}:{})});
   if(result.length>MAX_PROJECT_CHARS)throw new Error("项目过大。");
@@ -255,7 +278,8 @@ export function decodeProject(json:string):ProjectPackage {
     "shadowlessImages" in data?data.shadowlessImages:undefined,"portCurves" in data?data.portCurves:undefined,
     "autoFrom" in data?data.autoFrom:undefined,"autoTo" in data?data.autoTo:undefined,"flowLabelSizes" in data?data.flowLabelSizes:undefined);
   const layouts=unpackMindLayouts(unpacked,"mindLayouts" in data?data.mindLayouts:undefined);
-  const styles=unpackFishboneDirections(layouts,"fishboneDirections" in data?data.fishboneDirections:undefined);
+  const fishbone=unpackFishboneDirections(layouts,"fishboneDirections" in data?data.fishboneDirections:undefined);
+  const styles=unpackStructureOptions(fishbone,"mindStructureOptions" in data?data.mindStructureOptions:undefined);
   const completed=unpackTopicField(styles,"topicCompletions" in data?data.topicCompletions:undefined,"completed",value=>typeof value==="boolean","工程中的脑图完成记录无效。");
   const doc=unpackTopicField(completed,"topicDates" in data?data.topicDates:undefined,"date",value=>calendarDay(value)!==undefined,"工程中的脑图日期无效。");
   return {document:doc,assets:readAssets(doc,data.assets as Record<Id,unknown>),...readProjectNames(data)};
