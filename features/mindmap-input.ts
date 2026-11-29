@@ -276,14 +276,14 @@ export class MindMapInput {
     }
     return true;
   }
-  decor():MindDecor{
-    const selected=this.selected;
+  decor(previewTopics?:ReadonlyMap<Id,ReadonlySet<Id>>):MindDecor{
+    const selected=previewTopics?undefined:this.selected;
     const map=selected&&getMap(this.editor,selected.mapId);
     const range:Box[]=[];
-    for(const [id,topics] of this.editor.selectedTopics){
+    for(const [id,topics] of previewTopics??this.editor.selectedTopics){
       const current=getMap(this.editor,id);if(!current||this.editor.isHidden(id))continue;
-      const shown=this.paintedMap(current);
-      for(const topicId of topics){const row=topicBox(shown,topicId,this.displayedRows?.(id));if(row)range.push(row.box);}
+      const shown=this.paintedMap(current),rows=this.displayedRows?.(id)??layoutMap(shown);
+      for(const topicId of topics){const row=topicBox(shown,topicId,rows);if(row)range.push(row.box);}
     }
     const shown=map&&this.paintedMap(map);
     return {selected:shown&&selected?topicBox(shown,selected.topicId,this.displayedRows?.(shown.id))?.box:undefined,range,drop:this.target};

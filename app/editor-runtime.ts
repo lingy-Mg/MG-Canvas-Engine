@@ -1045,18 +1045,20 @@ function displayFrame(timestamp:number){
     const dpr=window.devicePixelRatio||1;
     if(width&&height&&dpr!==ratio){ratio=dpr;view.size(width,height,dpr);}
     placement.paint(editor.camera,space||editor.busy||reopening,flow.shapePointer);
+    updateScene();
+    const marquee=editor.marqueeSelection(hitCanvasMarquee),ranges=marquee?.topics??editor.selectedTopics;
     const copying=editor.draggingCopies&&Boolean(editor.preview);
     // Keep the latest stroke available for copy and undo without painting a
     // selection frame across the next line of handwriting.
-    const selected=inkArmed||textOverlay.active||mind.active&&!copying?[]:(editor.preview?.ids??editor.selectedIds);
+    const selected=inkArmed||textOverlay.active||mind.active&&!copying&&!marquee?[]:(editor.preview?.ids??marquee?.ids??editor.selectedIds);
     const editing=mindDraft?{objectId:mindDraft.map.id,topicId:mindDraft.topicId}:
       textOverlay.id?{objectId:textOverlay.id,cell:tables.editing,card:Boolean(textOverlay.card)}:undefined;
     const paintedImages=new Set<Id>();
-    const outlined=editor.selectedTopics.size?selected.filter(id=>!editor.selectedTopics.has(id)):selected;
+    const outlined=ranges.size?selected.filter(id=>!ranges.has(id)):selected;
     const proposed=downstream.poses;
     paintedLayout=proposed&&new Map(proposed.map(item=>[item.id,item]));
     const flowDecor=flowFeedback(),passive=passiveFlow();
-    const mindDecor=textOverlay.active||copying||inkArmed?undefined:mind.decor();
+    const mindDecor=textOverlay.active||copying||inkArmed?undefined:mind.decor(marquee?.topics);
     const resize=downstream.scope||editor.marquee?undefined:selectionBox();
     const camera=editor.camera,old=priorPaint;
     const stable=old?.doc===editor.doc&&old.visibility===editor.visibilityRevision&&old.width===width&&old.height===height&&
@@ -1065,7 +1067,6 @@ function displayFrame(timestamp:number){
     const canDamage=!motion.active&&!editing&&!editor.marquee&&!paths.mode&&!ink.drawing&&!erasedInk.size&&!mind.pointer&&
       (passive||!flowDecor)&&!downstream.patch&&!editor.alignmentGuides?.length&&!mindDecor?.range?.length&&!mindDecor?.drop;
     const sampleBitmap=(image:Id)=>{paintedImages.add(image);return imageCache.get(image);};
-    updateScene();
     if(!stable||old.patch!==scenePatch)cameraRaster.clear();
     const traceScene=performance.now();
     let content:ReturnType<CameraRaster["paint"]>,damage:Rect|undefined,drag:Rect|undefined;
@@ -1115,8 +1116,7 @@ function displayFrame(timestamp:number){
     hoveringConnection=Boolean(flowDecor?.draft&&flowDecor.arrow);
     placeOverlay(hoveringConnection);
     if(frame&&!downstream.scope&&!textOverlay.active&&!inkArmed){
-      const count=editor.marquee?editor.marqueeElementCount(hitCanvasMarquee):
-        editor.preview?outlined.length+(mindDecor?.range?.length??0):editor.selectedElementCount;
+      const count=marquee?.count??(editor.preview?outlined.length+(mindDecor?.range?.length??0):editor.selectedElementCount);
       const rect=viewport.getBoundingClientRect();
       placeSelectionCount(selectionBadge,frame,count,overlayViewport(rect),rect,[...selectionObstacles,openHeaderPopover()]);
     }else selectionBadge.hidden=true;
@@ -1808,18 +1808,31 @@ function openTopicMenu(ref:TopicRef,client:Point):boolean{
   if(lockControlsBusy()||textOverlay.active)return false;
   const map=getMap(editor,ref.mapId),topic=map?.topics[ref.topicId];
   if(!map||!topic||editor.isLocked(map.id)||editor.isHidden(map.id))return false;
-  dismissArrange();enterMind(ref);
+  const ids=editor.selectedIds,ranges=editor.selectedTopics;
+  const copyRange=editor.selectedElementCount>1&&ranges.get(ref.mapId)?.has(ref.topicId)&&ids.every(id=>ranges.has(id));
+  dismissArrange();if(!copyRange)enterMind(ref);
   const generation=editor.generation,completion=topicCompletionAction(map,topic);
   const key=appleKeys?"Meta+":"Control+";
+  const runOnTopic=(run:()=>void)=>()=>{
+    dismissArrange(true);
+    if(generation!==editor.generation)return;
+    if(copyRange)enterMind(ref);
+    run();
+  };
   const items:MenuEntry[]=([["cut","剪切节点","X"],["copy","复制节点","C"],["paste","粘贴为子节点","V"]] as const).map(([action,label,shortcut])=>({
-    key:action,label,shortcut:key+shortcut,disabled:action==="cut"&&ref.topicId===map.rootId,
-    run:()=>{dismissArrange(true);void topicClipboardAction(action,ref);}
+    key:action,label,shortcut:copyRange?undefined:key+shortcut,disabled:action==="cut"&&ref.topicId===map.rootId,
+    run:runOnTopic(()=>void topicClipboardAction(action,ref))
   }));
-  items.push({key:"copy-markdown",label:"复制为 Markdown",run:()=>{dismissArrange(true);void copyAsMarkdown(ref.mapId,ref.topicId);}});
+  if(copyRange)items.unshift({key:"copy-selection",label:"复制所选节点",shortcut:key+"C",
+    run:()=>{
+      dismissArrange(true);
+      if(generation===editor.generation&&ids===editor.selectedIds&&ranges===editor.selectedTopics)void topicClipboardAction("copy",ref,true);
+    }});
+  items.push({key:"copy-markdown",label:"复制为 Markdown",run:runOnTopic(()=>void copyAsMarkdown(ref.mapId,ref.topicId))});
   if(ref.topicId===map.rootId)items.push({key:"to-markdown",label:"转换为 Markdown 文档",
-    run:()=>{dismissArrange(true);convertMarkdownObject(ref.mapId,"markdown");}});
+    run:runOnTopic(()=>convertMarkdownObject(ref.mapId,"markdown"))});
   items.push({key:"completion-separator",separator:true},{key:"completion",label:completion.label,
-    run:()=>{dismissArrange(true);if(generation===editor.generation)changeTopicCompletion(ref,completion.complete);}});
+    run:runOnTopic(()=>changeTopicCompletion(ref,completion.complete))});
   showArrange(canvas,items,"脑图节点操作",client);
   return true;
 }
@@ -3130,18 +3143,18 @@ function canvasClipboard(){
   return topic?captureTopicClipboard(editor.doc,topic,vault,editor.hiddenIds):
     captureClipboard(editor.doc,editor.selectedIds,vault,editor.hiddenIds,editor.selectedTopics);
 }
-function registerCanvasCopy(event:ClipboardEvent,report:string){
+function registerCanvasCopy(event:ClipboardEvent){
   if(!event.clipboardData)return false;
   const fragment=canvasClipboard();
   if(!fragment)return false;
   event.clipboardData.setData("text/plain",encodeClipboard(fragment));
   event.preventDefault();
-  clipboardStatus(report);return true;
+  clipboardStatus(fragment.topic?"已复制脑图节点":"已向剪贴板提交所选对象");return true;
 }
 listen(canvas,"copy",event=>{
   if(!trustedCanvasClipboard(event,true)||!editor.selectedIds.length)return;
   if(tables.copy(event))return;
-  try{if(!registerCanvasCopy(event,singleTopicSelection()?"已复制脑图节点":"已向剪贴板提交所选对象"))clipboardStatus("未获得可写的剪贴板");}
+  try{if(!registerCanvasCopy(event))clipboardStatus("未获得可写的剪贴板");}
   catch(error){clipboardFailure("无法复制所选对象",error);}
 });
 listen(canvas,"cut",event=>{
@@ -3181,9 +3194,9 @@ function pasteAsChild(fragment:ClipboardFragment,target:TopicRef){
   if(!ref){clipboardStatus("无法粘贴到此节点");return;}
   enterMind(ref);clipboardStatus("已粘贴为子节点");
 }
-async function topicClipboardAction(action:"cut"|"copy"|"paste",ref:TopicRef){
+async function topicClipboardAction(action:"cut"|"copy"|"paste",ref:TopicRef,copyRange=false){
   const current=singleTopicSelection();
-  if(!canvasClipboardReady()||current?.mapId!==ref.mapId||current.topicId!==ref.topicId)return;
+  if(!canvasClipboardReady()||!copyRange&&(current?.mapId!==ref.mapId||current.topicId!==ref.topicId))return;
   const generation=editor.generation;
   try{
     const clipboard=navigator.clipboard;
@@ -3193,11 +3206,11 @@ async function topicClipboardAction(action:"cut"|"copy"|"paste",ref:TopicRef){
       if(cut)await writeClipboardCut(clipboard,cut,ref);
     }else if(action==="copy"){
       const fragment=canvasClipboard();
-      if(fragment){await clipboard.writeText(encodeClipboard(fragment));clipboardStatus("已复制脑图节点");}
+      if(fragment?.topic){await clipboard.writeText(encodeClipboard(fragment));clipboardStatus("已复制脑图节点");}
     }else{
       const fragment=decodeClipboard(await clipboard.readText()),target=singleTopicSelection();
       if(generation!==editor.generation||!canvasClipboardReady()||target?.mapId!==ref.mapId||target.topicId!==ref.topicId)return;
-      if(fragment?.topic)pasteAsChild(fragment,ref);else clipboardStatus("剪贴板中没有可粘贴的单个脑图节点");
+      if(fragment?.topic)pasteAsChild(fragment,ref);else clipboardStatus("剪贴板中没有可粘贴的脑图节点");
     }
   }catch(error){clipboardFailure("无法读取或写入剪贴板",error);}
 }

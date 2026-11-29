@@ -265,7 +265,13 @@ export class CanvasView {
       const outline=(box:MindDecor["selected"],color:string)=>{if(!box)return;const a=worldToScreen(box.at,camera);
         c.strokeStyle=color;c.strokeRect(a.x-3,a.y-3,box.width*z+6,box.height*z+6);};
       outline(mind.selected,palette.accent);
-      for(const box of mind.range??[])outline(box,palette.accent);
+      if(mind.range?.length){
+        c.lineWidth=4.5;
+        for(const box of mind.range)outline(box,palette.bg);
+        c.lineWidth=2.25;
+        for(const box of mind.range)outline(box,palette.accent);
+        c.lineWidth=1.6;
+      }
       if(mind.drop){
         const {box,drop,axis,valid}=mind.drop;
         const color=valid?palette.valid:palette.invalid;

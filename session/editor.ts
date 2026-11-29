@@ -32,7 +32,7 @@ export type Tool = "select" | "hand";
 export type DragSetup={plan:MovePlan;alignment?:DragAlignment;copies?:ObjectCopies};
 type PrepareDrag=(ids:readonly Id[],camera:Camera,copy:boolean)=>DragSetup|undefined;
 type MarqueeHit=(world:Rect,topics:Map<Id,Set<Id>>)=>readonly Id[];
-type MarqueeSelection={ids:readonly Id[];topics:Map<Id,Set<Id>>;count:number};
+type MarqueeSelection=Readonly<{ids:readonly Id[];topics:ReadonlyMap<Id,ReadonlySet<Id>>;count:number}>;
 const emptyMarquee:MarqueeHit=()=>[];
 function elementCount(ids:readonly Id[],topics:ReadonlyMap<Id,ReadonlySet<Id>>){
   let count=ids.length;
@@ -550,7 +550,7 @@ export class EditorSession {
       this.emit();
     }
   }
-  private resolveMarquee(hit:MarqueeHit):MarqueeSelection|undefined{
+  marqueeSelection(hit:MarqueeHit):MarqueeSelection|undefined{
     const area=this.marquee,g=this.gesture;
     if(!area||g?.kind!=="pending"||g.action!=="marquee")return;
     const cached=this.marqueeCache;
@@ -572,7 +572,6 @@ export class EditorSession {
     this.marqueeCache={area,camera:this.camera,picked:this.picked,ranges:this.topicRanges,hit,result};
     return result;
   }
-  marqueeElementCount(hit:MarqueeHit):number{return this.resolveMarquee(hit)?.count??0;}
   invalidateMarqueeHits(){this.marqueeCache=undefined;}
   up(id: number, screen: Point, hitMarquee?:MarqueeHit, snap=false,bypass=false): void {
     if (!this.pointers.has(id)) return;
@@ -594,8 +593,8 @@ export class EditorSession {
           g.kind==="textWidth"?"调整文字行宽":g.kind==="pathTransform"?(g.axis?"等比缩放路径":"旋转路径"):g.kind==="rotate"?"旋转对象":g.action==="resize"?"调整对象尺寸":"移动对象";
         change=this.apply({label,patches:movePatches(this.preview.objects)});
       } else if (g.kind==="pending"&&g.action==="marquee" && this.marquee) {
-        const result=this.resolveMarquee(hitMarquee??emptyMarquee)!;
-        this.topicRanges=result.topics;
+        const result=this.marqueeSelection(hitMarquee??emptyMarquee)!;
+        this.topicRanges=new Map([...result.topics].map(([id,topics])=>[id,new Set(topics)]));
         this.keep(result.ids);
         this.onMarqueeCommit?.();
       } else if (g.kind==="pending"&&(g.action!=="pan" || (g.tapSelect&&!g.moved))) {

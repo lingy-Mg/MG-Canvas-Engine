@@ -79,7 +79,7 @@ test("whole group, shift, marquee, group scope, internal links and outside selec
   const hit=()=>["a","outside","standalone"];
   e.down(3,"mouse",p(0,0),undefined,false);e.move(3,p(20,20));
   const count=groupUnit(e.doc,A).length+groupUnit(e.doc,B).length+1;
-  assert.equal(e.marqueeElementCount(hit),count);
+  assert.equal(e.marqueeSelection(hit)?.count,count);
   e.up(3,p(20,20),hit);assert.equal(e.selectedElementCount,count);
   assert.deepEqual(new Set(e.selectedIds),new Set([...groupUnit(e.doc,A),...groupUnit(e.doc,B),"standalone"]));assert.equal(e.history.past.length,0);
 });

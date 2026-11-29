@@ -1,4 +1,4 @@
-"""Exercise the live selection badge on the standalone canvas in Chromium."""
+"""Exercise live selection and mind-map range paste in Chromium."""
 import argparse
 import json
 from pathlib import Path
@@ -20,15 +20,51 @@ def check(page, preview):
     # Read what the canvas actually painted, including CSS/device pixel conversion.
     page.add_init_script("""{
       const proto=CanvasRenderingContext2D.prototype, transform=proto.setTransform, stroke=proto.strokeRect;
+      const fill=proto.fillRect, label=proto.fillText;
+      window.topicPoints={}; window.topicOutlines=[];
       proto.setTransform=function(a,b,c,d,e,f){
         if(this.canvas.id==="canvas"&&(e||f)) window.camera=[a,d,e,f];
         return transform.apply(this,arguments);
       };
+      proto.fillRect=function(x,y,w,h){
+        if(this.canvas.id==="canvas"&&x===0&&y===0&&Math.ceil(w*devicePixelRatio)===this.canvas.width&&
+          Math.ceil(h*devicePixelRatio)===this.canvas.height)window.topicOutlines=[];
+        return fill.apply(this,arguments);
+      };
+      proto.fillText=function(text,x,y){
+        if(this.canvas.id==="canvas"&&this.textAlign==="center"){
+          const p=new DOMPoint(x,y).matrixTransform(this.getTransform()),r=this.canvas.getBoundingClientRect();
+          topicPoints[text]=[r.left+p.x*r.width/this.canvas.width,r.top+p.y*r.height/this.canvas.height];
+        }
+        return label.apply(this,arguments);
+      };
       proto.strokeRect=function(x,y,w,h){
-        if(this.canvas.id==="canvas"&&this.getLineDash().join(",")==="4,3"){
-          const r=this.canvas.getBoundingClientRect();window.dashed=[r.left+x,r.top+y,w,h];
+        if(this.canvas.id==="canvas"){
+          const r=this.canvas.getBoundingClientRect(),box=[r.left+x,r.top+y,w,h];
+          if(this.getLineDash().join(",")==="4,3")window.dashed=box;
+          if(this.lineWidth>2&&["#315ecc","#9cb7ff"].includes(this.strokeStyle))topicOutlines.push(box);
         }
         return stroke.apply(this,arguments);
+      };
+
+      // Exercise both clipboard entry points with isolated in-memory data.
+      let copied="";
+      Object.defineProperty(navigator,"clipboard",{value:{
+        async writeText(text){copied=text;},async readText(){return copied;}
+      }});
+      const listen=EventTarget.prototype.addEventListener,handlers=new Map();
+      EventTarget.prototype.addEventListener=function(type,handler,options){
+        if(this.id==="canvas"&&(type==="copy"||type==="paste"))handlers.set(type,handler);
+        return listen.call(this,type,handler,options);
+      };
+      window.canvasClipboardEvent=type=>{
+        const target=document.querySelector("#canvas"),clipboardData=new DataTransfer();
+        if(type==="paste")clipboardData.setData("text/plain",copied);
+        let handled=false;
+        handlers.get(type).call(target,{target,clipboardData,isTrusted:true,cancelable:true,defaultPrevented:false,
+          preventDefault(){handled=true;}});
+        if(handled&&type==="copy")copied=clipboardData.getData("text/plain");
+        return handled;
       };
     }""")
     page.goto(preview.resolve().as_uri())
@@ -148,6 +184,57 @@ def check(page, preview):
     count(3)
     page.mouse.click(v["x"]+45, v["y"]+110)
     count(0)
+
+    def highlighted(*points):
+        frame()
+        outlines = page.evaluate("topicOutlines")
+        assert len(outlines) == len(points), outlines
+        for sx, sy in points:
+            assert any(x <= sx <= x+w and y <= sy <= y+h for x,y,w,h in outlines), (sx,sy,outlines)
+
+    root, a, b = page.evaluate("[topicPoints['计划'],topicPoints['设计'],topicPoints['交付']]")
+    start = ((root[0]+a[0])/2, a[1]-12)
+
+    def select_branches():
+        page.mouse.move(*start)
+        page.mouse.down()
+        page.mouse.move(*a)
+        highlighted(a)
+        page.mouse.move(*b)
+        count(2)
+        highlighted(a,b)
+        page.mouse.move(*a)
+        highlighted(a)
+        page.mouse.move(*b)
+        page.mouse.up()
+        highlighted(a,b)
+        count(2)
+
+    def assert_pasted():
+        state = page.evaluate("async()=> (await mgCanvasTools.callTool('canvas_read',{detail:'full'})).structuredContent")
+        assert state["board"]["objectCount"] == 1
+        topics = state["objects"][0]["object"]["topics"]
+        assert len(topics) == 5
+        assert [topics[key]["text"] for key in topics["root"]["childIds"]] == ["设计", "交付", "设计", "交付"]
+        page.locator("#undo").click()
+        state = page.evaluate("async()=> (await mgCanvasTools.callTool('canvas_read',{detail:'full'})).structuredContent")
+        assert state["objects"][0]["object"]["topics"] == tree["topics"]
+
+    select_branches()
+    assert page.evaluate("canvasClipboardEvent('copy')")
+    page.mouse.click(*root, button="right")
+    page.get_by_role("menuitem", name="粘贴为子节点").click()
+    assert_pasted()
+
+    set_workspace_theme(page, "dark")
+    page.evaluate("navigator.clipboard.writeText('')")
+    select_branches()
+    page.mouse.click(*a, button="right")
+    page.get_by_role("menuitem", name="复制所选节点").click()
+    count(2)
+    page.mouse.click(*root)
+    assert page.evaluate("canvasClipboardEvent('paste')")
+    assert_pasted()
     assert not errors, errors
 
 
@@ -156,5 +243,5 @@ if __name__ == "__main__":
     parser.add_argument("preview", type=Path)
     args = parser.parse_args()
     with sync_playwright() as pw, pw.chromium.launch(channel="chrome", headless=True, chromium_sandbox=True) as browser:
-        check(browser.new_page(viewport={"width":1360,"height":820}, device_scale_factor=1.5), args.preview)
-    print("Verified live and committed selection counts, Shift toggles, drag placement, zoom, themes, narrow viewport and mind map topics.")
+        check(browser.new_page(viewport={"width":1360,"height":820}, device_scale_factor=1.5, reduced_motion="reduce"), args.preview)
+    print("Verified selection counts, live topic outlines and mind-map range copy/paste through the canvas and context menu.")

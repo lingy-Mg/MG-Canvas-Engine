@@ -5,10 +5,10 @@ import {boxBounds,screenToWorld,worldToScreen} from "../core/geometry.ts";
 import type {Point,Rect} from "../core/geometry.ts";
 import {EditorSession} from "../session/editor.ts";
 import {MindMapInput} from "../features/mindmap-input.ts";
-import {finishTopicDraft,getMap,topicDraft,setMindStyle,setTopicAppearance} from "../features/mindmap.ts";
+import {finishTopicDraft,getMap,topicDraft,setMindStyle,setTopicAppearance,setTopicCompletion} from "../features/mindmap.ts";
 import {topicBox} from "../features/mindmap-layout.ts";
 import {deleteBoardSelection} from "../features/flow.ts";
-import {captureClipboard,captureTopicClipboard,decodeClipboard,encodeClipboard,pasteTopicClipboard,prepareClipboardCut} from "../features/clipboard.ts";
+import {captureClipboard,captureTopicClipboard,decodeClipboard,encodeClipboard,pasteClipboard,pasteTopicClipboard,prepareClipboardCut} from "../features/clipboard.ts";
 import {AssetVault} from "../features/image-assets.ts";
 import {decodeProject,encodeProject} from "../platform/project.ts";
 import {canvasThemes,type WorkspaceTheme} from "../platform/theme.ts";
@@ -58,18 +58,21 @@ test("marquee intersects node frames just like flow shapes and a drag from a sel
 });
 
 test("selection count treats a whole map as one and partial maps as distinct selected topics",()=>{
-  const {e,current,marquee,screen}=setup(),map=current();
-  const a=boxBounds(topicBox(map,"child-a")!.box),b=boxBounds(topicBox(map,"child-b")!.box);
-  marquee(a);assert.equal(e.selectedElementCount,1);
+  const {e,mind,current,marquee,screen}=setup(),map=current();
+  const a=topicBox(map,"child-a")!.box,b=topicBox(map,"child-b")!.box,bounds=boxBounds(b);
+  marquee(boxBounds(a));assert.equal(e.selectedElementCount,1);
   e.select("shape-start",true);assert.equal(e.selectedElementCount,2);
   const hit=(box:Rect,ranges:Map<string,Set<string>>)=>marqueeHit(buildScene(e.doc),box,ranges);
-  e.down(4,"mouse",screen(b.min),undefined,false,true);e.move(4,screen(b.max));
-  assert.equal(e.marqueeElementCount(hit),3);assert.equal(e.selectedElementCount,2);
-  e.up(4,screen(b.max),hit);assert.equal(e.selectedElementCount,3);
-  marquee(a,true);assert.equal(e.selectedElementCount,3);
+  e.down(4,"mouse",screen(bounds.min),undefined,false,true);e.move(4,screen(bounds.max));
+  const preview=e.marqueeSelection(hit)!;
+  assert.equal(preview.count,3);assert.equal(e.selectedElementCount,2);
+  assert.deepEqual(mind.decor(preview.topics).range,[a,b]);assert.deepEqual(mind.decor().range,[a]);
+  e.up(4,screen(bounds.max),hit);assert.equal(e.selectedElementCount,3);
+  assert.deepEqual(mind.decor().range,[a,b]);
+  marquee(boxBounds(a),true);assert.equal(e.selectedElementCount,3);
   e.select("shape-start",true);assert.equal(e.selectedElementCount,2);
   e.select(map.id);assert.equal(e.selectedElementCount,1);
-  marquee(b,true);assert.equal(e.selectedElementCount,1);assert.equal(e.selectedTopics.size,0);
+  marquee(bounds,true);assert.equal(e.selectedElementCount,1);assert.equal(e.selectedTopics.size,0);
 });
 
 test("primary branch cross-root drops carry its descendants and color in both directions with one undo per drop",()=>{
@@ -184,6 +187,48 @@ test("partial selection copies and removes only the intersecting topics and inva
   e.undo();assert.strictEqual(current(),before);
   marquee(boxBounds(topicBox(current(),"child-a")!.box));assert(prepareClipboardCut(e,vault)!.remove());
   assert(current().topics[next.topicId]);assert(!current().topics["child-a"]);
+});
+
+test("marquee clipboard appends multiple trees as children, preserving selected descendants and undoing together",()=>{
+  const {e,current,vault,marquee}=setup(),mapId=current().id;
+  const draft=topicDraft(e,{mapId,topicId:"child-a"},"child")!;
+  assert(finishTopicDraft(e,draft,"审批记录"));
+  const omitted=topicDraft(e,{mapId,topicId:"child-a"},"child")!;
+  assert(finishTopicDraft(e,omitted,"未框选"));
+  const leaf={mapId,topicId:draft.topicId},appearance={fill:"#abcdab",width:123};
+  assert(setTopicAppearance(e,leaf,appearance));assert(setTopicCompletion(e,leaf,true));
+  const dest={mapId:"map-b",topicId:"root-b"};
+  const existing=topicDraft(e,dest,"child")!;assert(finishTopicDraft(e,existing,"原有节点"));
+  const target=getMap(e,dest.mapId)!;
+  const folded={...target,topics:{...target.topics,[dest.topicId]:{...target.topics[dest.topicId],collapsed:true}}};
+  assert(e.commitEdit({label:"折叠目标",patches:[{op:"putObject",value:folded}]},e.generation));
+
+  const source=current();
+  for(const [index,id] of ["child-a",draft.topicId,"child-b"].entries())marquee(boxBounds(topicBox(source,id)!.box),index>0);
+  const capture=()=>captureClipboard(e.doc,e.selectedIds,vault,e.hiddenIds,e.selectedTopics)!;
+  const fragment=decodeClipboard(encodeClipboard(capture()))!;
+  assert(fragment.topic);assert.equal(fragment.document.order.length,2);
+  e.select("shape-start",true);
+  assert.equal(decodeClipboard(encodeClipboard(capture()))?.topic,undefined);
+  e.select(mapId);
+  assert.equal(decodeClipboard(encodeClipboard(capture()))?.topic,undefined);
+
+  const before=e.doc,steps=e.history.past.length;
+  const pasted=pasteTopicClipboard(e,fragment,dest)!;
+  const next=getMap(e,dest.mapId)!,root=next.topics[dest.topicId];
+  const [original,a,b]=root.childIds,[detail]=next.topics[a].childIds;
+  assert.equal(pasted.topicId,a);assert.equal(original,existing.topicId);
+  assert.equal(root.collapsed,false);assert.equal(root.childIds.length,3);
+  assert.deepEqual([a,detail,b].map(id=>next.topics[id].text),[source.topics["child-a"].text,"审批记录",source.topics["child-b"].text]);
+  assert.deepEqual(next.topics[detail],{id:detail,text:"审批记录",childIds:[],collapsed:false,appearance,completed:true});
+  assert([a,b,detail].every(id=>!Object.hasOwn(source.topics,id)));
+  assert.strictEqual(current(),source);assert.deepEqual(e.doc.order,before.order);
+  assert.equal(e.history.past.length,steps+1);
+  assert.deepEqual(decodeProject(encodeProject(e.doc,vault)).document.objects[dest.mapId],next);
+  e.undo();assert.strictEqual(e.doc,before);e.redo();assert.strictEqual(getMap(e,dest.mapId),next);
+  e.undo();assert(e.setLayerVisibility([dest.mapId],false));
+  assert.equal(pasteTopicClipboard(e,fragment,dest),undefined);assert.strictEqual(e.doc,before);
+  assert(pasteClipboard(e,vault,fragment));assert.equal(e.doc.order.length,before.order.length+2);
 });
 
 test("five underlined children stay close to their own parent with level tangents and matching widths on either side",()=>{

@@ -176,6 +176,29 @@ export function planTopicAddition(map:MindMap,targetId:Id,relation:TopicRelation
   return {map:next,parentId:parent.id,position};
 }
 
+export function planTopicPaste(map:MindMap,targetId:Id,trees:readonly MindMap[]){
+  if(!trees.length||!Object.hasOwn(map.topics,targetId))return;
+  const parent=map.topics[targetId],childIds=[...parent.childIds],topics={...map.topics};
+  const used=new Set(Object.keys(topics));
+  for(const tree of trees){
+    const ids=new Map<Id,Id>();
+    for(const oldId of Object.keys(tree.topics)){
+      let id=allocateId("topic");while(used.has(id))id=allocateId("topic");
+      used.add(id);ids.set(oldId,id);
+    }
+    const rootId=ids.get(tree.rootId)!,side=targetId===map.rootId?newRootSide(map,childIds.length):undefined;
+    childIds.push(rootId);
+    for(const {side:_side,...source} of Object.values(tree.topics)){
+      const id=ids.get(source.id)!;
+      topics[id]={...source,id,childIds:source.childIds.map(child=>ids.get(child)!),
+        collapsed:source.collapsed&&source.childIds.length>0,...(id===rootId&&side?{side}:{})};
+    }
+  }
+  topics[targetId]={...parent,childIds,collapsed:false};
+  const next=keepBranchColors(map,{...map,topics:targetId===map.rootId?stabilizeRootSides(map,topics):topics});
+  return {map:next,topicId:childIds[parent.childIds.length]};
+}
+
 export function importTopicOutline(editor:EditorSession,text:string,origin:Point,target?:TopicRef):TopicRef|undefined{
   if(editor.busy||target&&(editor.isLocked(target.mapId)||editor.isHidden(target.mapId)))return;
   if(target&&!Object.hasOwn(getMap(editor,target.mapId)?.topics??{},target.topicId))return;

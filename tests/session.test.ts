@@ -232,16 +232,17 @@ test("live marquee counts follow the latest pointer without committing until rel
     return area.max.x>=40?["link-main","shape-start","shape-start"]:["shape-start"];
   };
   e.select("map-b");e.down(1,"mouse",p(0,0),undefined,false,true);
-  e.move(1,p(50,30));assert.equal(e.marqueeElementCount(hit),3);
-  e.move(1,p(50,30));assert.equal(e.marqueeElementCount(hit),3);assert.equal(queries,1);
-  e.move(1,p(20,30));assert.equal(e.marqueeElementCount(hit),2);
+  e.move(1,p(50,30));const first=e.marqueeSelection(hit)!;
+  assert.equal(first.count,3);assert.deepEqual(first.ids,["map-b","link-main","shape-start"]);
+  e.move(1,p(50,30));assert.strictEqual(e.marqueeSelection(hit),first);assert.equal(queries,1);
+  e.move(1,p(20,30));assert.equal(e.marqueeSelection(hit)?.count,2);
   assert.deepEqual(e.selectedIds,["map-b"]);assert.equal(e.selectedElementCount,1);
   e.up(1,p(20,30),hit);assert.equal(queries,2);assert.equal(commits,1);
   assert.equal(e.selectedElementCount,2);
-  e.down(2,"mouse",p(0,0),undefined,false);e.move(2,p(45,30));assert.equal(e.marqueeElementCount(hit),2);
+  e.down(2,"mouse",p(0,0),undefined,false);e.move(2,p(45,30));assert.equal(e.marqueeSelection(hit)?.count,2);
   e.up(2,p(10,30),hit);assert.deepEqual(e.selectedIds,["shape-start"]);assert.equal(commits,2);
-  e.down(3,"mouse",p(0,0),undefined,false);e.move(3,p(60,30));assert.equal(e.marqueeElementCount(hit),2);
-  e.pointerCancelled(3);assert.equal(commits,2);assert.equal(e.selectedElementCount,1);
+  e.down(3,"mouse",p(0,0),undefined,false);e.move(3,p(60,30));assert.equal(e.marqueeSelection(hit)?.count,2);
+  e.pointerCancelled(3);assert.equal(e.marqueeSelection(hit),undefined);assert.equal(commits,2);assert.equal(e.selectedElementCount,1);
   e.select(undefined);assert.equal(e.selectedElementCount,0);assert.equal(e.history.revision,0);
 });
 
