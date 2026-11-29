@@ -245,7 +245,7 @@ node scripts/mgcanvas.mjs inspect @target --map mind-booking
 | --- | --- | --- |
 | `addTopic` | `id, topicId, relation`，可选 `newId, text` | `child` 加为末个子主题，`sibling` 紧随参照主题，两种操作都会展开父主题。根不能添加同级。根级子主题沿用 UI 侧别规则。空文字采用“新主题”，输入按页面规则处理换行和 800 个 UTF-16 单元的字素边界。返回新 `topicId`、`parentId`、从零开始的 `position`、实际文字和显示侧别 |
 | `deleteTopic` | `id, topicId` | 按根至叶的树序返回 `removedIds` 及保留的 `parentId`，折叠的后代也会删除。根主题、未知主题、锁定或隐藏的脑图会拒绝。删除范围可在提交前用 `inspect --map` 核对，`baseRevision` 保护核对后的版本。与页面“删除此分支”相同，指定分支后直接执行 |
-| `setMapLayout` | `id, layout` | `left` 向左、`right` 向右、`balanced` 双向、`tree` 树形图、`logic` 逻辑图、`org` 组织结构图、`bracket` 括号图、`tree-table` 树型表格、`grid` 网格、`fishbone` 鱼骨图、`timeline` 时间轴。保留各分支已有的侧别偏好。返回 `layout, changed` |
+| `setMapLayout` | `id, layout` | `left` 向左、`right` 向右、`balanced` 双向、`tree` 树形图、`logic` 逻辑图、`org` 组织结构图、`bracket` 括号图、`tree-table` 树型表格、`grid` 网格、`fishbone` 鱼骨图、`timeline` 时间轴、`matrix` 矩阵图。保留各分支已有的侧别偏好。返回 `layout, changed` |
 | `setBranchSide` | `id, topicId, side` | 根的直接子主题可设置 `left` 或 `right`。在向左、向右布局中改变侧别时转入双向布局，保持其他根分支的侧别及顺序。在结构布局中保存供双向布局使用的偏好。指定当前侧别返回 `changed:false`。返回实际布局和侧别 |
 | `addDownstream` | `id`，可选 `nodeId, connectorId, group` | 与流程节点 Tab 一致，从源节点东端口出发，避开可见的非连线对象，创建流程矩形并连到面向源节点的端口。有限范围内没有空位时整批拒绝。组内源节点须给当前 `group`，新节点位于组外。返回两个 ID、节点左上角 `at` 和两端绑定 `from, to`。可在同批用稳定 ID 设置新节点文字 |
 

@@ -1,9 +1,11 @@
 import type {Id,MindMap,StructuredMindLayout,Topic} from "../core/document.ts";
 import type {LocalTopic,TopicSize} from "./mindmap-layout.ts";
+import {placeMatrix} from "./mindmap-matrix.ts";
+import type {MatrixAddress,MatrixLayout} from "./mindmap-matrix.ts";
 
-type MeasuredTopic={
+export type MeasuredTopic={
   topic:Topic;size:TopicSize;depth:number;branch:number;parent?:Id;
-  children:MeasuredTopic[];x:number;y:number;gridRow?:number;gridRail?:number;
+  children:MeasuredTopic[];x:number;y:number;gridRow?:number;gridRail?:number;matrixAddress?:MatrixAddress;
 };
 type Measure=(topic:Topic,depth:number)=>TopicSize;
 
@@ -140,6 +142,7 @@ function placeTimeline(rows:readonly MeasuredTopic[],scale:number,spacing:number
 
 export function structuredLayout(map:MindMap,layout:StructuredMindLayout,measure:Measure,scale:number,spacing:number):readonly LocalTopic[]{
   const rows=visibleTree(map,measure);
+  let matrixLayout:MatrixLayout|undefined;
   switch(layout){
     case "tree":placeRows(rows,treeIndent(scale,spacing),spacing*scale);break;
     case "logic":placeLevels(rows,false,(36+spacing)*scale,spacing*scale);break;
@@ -149,9 +152,11 @@ export function structuredLayout(map:MindMap,layout:StructuredMindLayout,measure
     case "grid":placeGrid(rows,scale,spacing);break;
     case "fishbone":placeFishbone(rows,scale,spacing);break;
     case "timeline":placeTimeline(rows,scale,spacing);break;
+    case "matrix":matrixLayout=placeMatrix(rows,scale,spacing);break;
   }
-  return rows.map(({topic,depth,branch,parent,x,y,gridRow,gridRail,size:{width,height,lines,fontSize,checkLabelWidth}})=>({
+  return rows.map(({topic,depth,branch,parent,x,y,gridRow,gridRail,matrixAddress,size:{width,height,lines,fontSize,checkLabelWidth}})=>({
     topic,depth,branch,parent,side:layout==="fishbone"&&depth>0?"left":"right",
     box:{at:{x,y},width,height,rotation:0},lines,fontSize,checkLabelWidth,gridRow,gridRail,
+    ...(matrixAddress?{matrixAddress}:{}),...(matrixLayout&&!depth?{matrixLayout}:{}),
   }));
 }

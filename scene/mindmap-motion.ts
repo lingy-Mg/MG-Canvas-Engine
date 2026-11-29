@@ -45,7 +45,7 @@ export class MindLayoutMotion{
   }
   transition(before:MindMap,after:MindMap,now:number){
     const id=after.id,track=this.tracks.get(id);
-    if(before.id!==id||before.rootId!==after.rootId||
+    if(before.id!==id||before.rootId!==after.rootId||after.layout==="matrix"||
       before.layout!==after.layout&&!(isDirectionalMindLayout(before.layout)&&isDirectionalMindLayout(after.layout))){
       this.forget(id);return;
     }

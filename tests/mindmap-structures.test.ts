@@ -39,8 +39,8 @@ const center=(box:Box):Point=>({x:box.at.x+box.width/2,y:box.at.y+box.height/2})
 const incoming=(group:DrawGroup)=>group.items.slice(0,group.items.findIndex(item=>item.kind==="box")).filter(item=>item.kind==="path");
 const ref=(topicId:Id)=>({mapId:source.id,topicId});
 
-function setup(){
-  const editor=new EditorSession(board,camera),projection=new SceneProjection(editor.doc);
+function setup(doc=board){
+  const editor=new EditorSession(doc,camera),projection=new SceneProjection(editor.doc);
   const mind=new MindMapInput(editor,p=>hitTest(projection.all(),p),()=>{});
   editor.listen(change=>{projection.update(editor.doc,change);mind.sync();});
   return {editor,mind,projection};
@@ -212,9 +212,9 @@ test("grid wraps siblings into rows, reserves space for descendants and routes w
   assert.deepEqual(mind.selected,ref("c"));
 });
 
-test("table, grid and axis layouts keep a deep tree editable without truncating its layout",()=>{
+test("table, grid, axis and matrix layouts keep a deep tree editable without truncating its layout",()=>{
   const deep=mindViewportBoard(220);
-  for(const layout of ["tree-table","grid","fishbone","timeline"] as const){
+  for(const layout of ["tree-table","grid","fishbone","timeline","matrix"] as const){
     const map={...deep.objects.map as MindMap,layout};
     const editor=new EditorSession({...deep,objects:{map}},camera);
     const id="t219",last=topicBox(map,id)!;
@@ -289,20 +289,73 @@ test("timeline shows the visible pre-order on one axis with milestones and attac
   assert.equal(i,branches.length);
 });
 
+const matrixMap:MindMap={...source,layout:"matrix",topics:{...source.topics,
+  a:{...source.topics.a,childIds:["a1","a2","a3"]},a1:{...source.topics.a1,text:"成本"},
+  a2:{...source.topics.a2,text:"交付"},a3:topic("a3",[],{text:"成本"}),
+  c:{...source.topics.c,childIds:["c1","c2","c3","c4"]},c1:{...source.topics.c1,text:"交付"},
+  c2:{...source.topics.c2,text:" 成本 "},c3:topic("c3",[],{text:"成本"}),c4:topic("c4",[],{text:"维护"}),
+}};
+const matrixBoard:BoardDocument={...board,objects:{...board.objects,map:matrixMap}};
+
+test("matrix aligns matching dimensions across columns while preserving duplicate and deeply nested topics",()=>{
+  const layout=layoutMap(matrixMap),index=layoutIndex(layout);
+  const {columns,rows,labels}=index.get("root")!.matrixLayout!;
+  assert.deepEqual(labels.map(label=>label.lines.join("\n")),["成本","交付","成本","维护"]);
+  const addresses={root:[0,0],a:[1,0],b:[2,0],c:[3,0],a1:[1,1],detail:[1,1],a2:[1,2],a3:[1,3],
+    c1:[3,2],c2:[3,1],c3:[3,3],c4:[3,4]};
+  for(const [id,[column,row]] of Object.entries(addresses)){
+    const pose=index.get(id)!;
+    assert.deepEqual(pose.matrixAddress,{column,row});
+    const {at,width,height}=pose.box;
+    assert(at.x>columns[column]&&at.x+width<columns[column+1]);
+    assert(at.y>rows[row]&&at.y+height<rows[row+1]);
+  }
+  assert.equal(index.get("hidden"),undefined);
+  assert.deepEqual(center(index.get("root")!.box),{x:0,y:0});
+  assert(index.get("detail")!.box.at.x>index.get("a1")!.box.at.x);
+  const group=buildScene(matrixBoard).find(g=>g.id===source.id)!;
+  assert.equal(group.topicCount,Object.keys(addresses).length);
+  const paths=incoming(group),frame=paths[0];
+  assert.deepEqual(frame.points[0],frame.points.at(-1));
+  assert.equal(paths.length,1+(columns.length-2)+(rows.length-2)+1);
+  const captions=group.items.filter(item=>item.kind==="nodeLabel"&&item.topicId===undefined);
+  assert.deepEqual(captions.map(item=>item.text),["成本","交付","成本","维护"]);
+  for(const {box} of captions)assert.equal(hitDetail([group],center(box)),undefined);
+  assert.equal(hitDetail([group],center(topicBox(matrixMap,"detail")!.box))?.topicId,"detail");
+});
+
+test("matrix arrows cross blank columns and body drag reorders a cell's topic in the native tree",()=>{
+  const {editor,mind}=setup(matrixBoard);
+  assert(mind.focus(source.id));
+  for(const [key,id] of [["arrowright","a"],["arrowdown","a1"],["arrowright","c2"],["arrowdown","c1"],
+    ["arrowdown","c3"],["arrowleft","a3"]]){
+    assert(mind.navigate(key));assert.deepEqual(mind.selected,ref(id));
+  }
+  const before=editor.doc,target=topicBox(matrixMap,"a1")!.box;
+  const destination={x:center(target).x,y:target.at.y+1};
+  assert(mind.down(1,"mouse",center(topicBox(matrixMap,"a3")!.box)));
+  assert(mind.move(1,destination));
+  assert.equal(mind.decor().drop?.axis,"y");
+  assert.deepEqual(mind.decor().drop?.drop,{target:"a1",place:"before"});
+  assert(mind.up(1,destination));
+  assert.deepEqual(getMap(editor,source.id)?.topics.a.childIds,["a3","a1","a2"]);
+  editor.undo();assert.strictEqual(editor.doc,before);
+});
+
 test("structured layouts navigate, edit, fold and keep root branch preferences on reorder",()=>{
   for(const layout of STRUCTURED_MIND_LAYOUTS){
     const {editor,mind}=setup();
     const fishbone=layout==="fishbone",vertical=layout==="org"||layout==="grid"||layout==="timeline";
-    const reading=layout==="tree"||layout==="tree-table"||layout==="timeline";
+    const matrix=layout==="matrix",reading=layout==="tree"||layout==="tree-table"||layout==="timeline"||matrix;
     assert(setMindStyle(editor,source.id,layout,source.theme));
     assert(mind.focus(source.id,"a"));
-    assert(mind.navigate(fishbone?"arrowleft":vertical?"arrowdown":"arrowright"));
+    assert(mind.navigate(fishbone?"arrowleft":vertical||matrix?"arrowdown":"arrowright"));
     assert.deepEqual(mind.selected,ref("a1"));
     assert(mind.navigate(vertical?"arrowright":"arrowdown"));
     assert.deepEqual(mind.selected,ref(reading?"detail":"a2"));
     assert(mind.navigate(vertical?"arrowleft":"arrowup"));
     assert.deepEqual(mind.selected,ref("a1"));
-    assert(mind.navigate(fishbone?"arrowright":vertical?"arrowup":"arrowleft"));
+    assert(mind.navigate(fishbone?"arrowright":vertical||matrix?"arrowup":"arrowleft"));
     assert.deepEqual(mind.selected,ref("a"));
     const draft=topicDraft(editor,ref("a1"))!;
     assert(finishTopicDraft(editor,draft,"已更新的主题"));
@@ -326,7 +379,8 @@ test("dragging at a near edge reorders sibling topics along the displayed layout
     const {editor,mind}=setup();
     assert(setMindStyle(editor,source.id,layout,source.theme));
     const map=getMap(editor,source.id)!,before=editor.doc,target=topicBox(map,"a")!.box;
-    const axis=layout==="org"||layout==="grid"||layout==="timeline"?"x":"y",point={...center(target),[axis]:target.at[axis]+2};
+    const axis=layout==="org"||layout==="grid"||layout==="timeline"||layout==="matrix"?"x":"y";
+    const point={...center(target),[axis]:target.at[axis]+2};
     assert(mind.down(1,"mouse",center(topicBox(map,"c")!.box)));
     assert(mind.move(1,point));
     assert.equal(mind.decor().drop?.axis,axis);

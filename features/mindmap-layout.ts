@@ -6,9 +6,11 @@ import type { DirectionalMindLayout,Id,MindMap,Topic } from "../core/document.ts
 import type { Box,Point } from "../core/geometry.ts";
 import {completedTopicIds} from "./mindmap-completion.ts";
 import {structuredLayout} from "./mindmap-structures.ts";
+import type {MatrixAddress,MatrixLayout} from "./mindmap-matrix.ts";
 
 export type LocalTopic=Readonly<{topic:Topic;box:Box;depth:number;branch:number;side:"left"|"right";parent?:Id;
-  lines:readonly string[];fontSize:number;checkLabelWidth?:number;gridRow?:number;gridRail?:number}>;
+  lines:readonly string[];fontSize:number;checkLabelWidth?:number;gridRow?:number;gridRail?:number;
+  matrixAddress?:MatrixAddress;matrixLayout?:MatrixLayout}>;
 export type TopicSize=Readonly<{width:number;height:number;lines:readonly string[];fontSize:number;checkLabelWidth?:number}>;
 const layouts=new WeakMap<MindMap["topics"],{context?:CanvasRenderingContext2D;entries:Map<string,readonly LocalTopic[]>}>();
 // Immutable topics survive sibling style edits. Reflow the visible tree, but measure only changed topics.

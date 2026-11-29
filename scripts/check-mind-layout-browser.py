@@ -19,12 +19,13 @@ LAYOUTS = (
     ("grid", "实施步骤", "ArrowDown", "编写草案"),
     ("fishbone", "实施步骤", "ArrowLeft", "编写草案"),
     ("timeline", "项目计划", "ArrowRight", "实施步骤"),
+    ("matrix", "方案 A", "ArrowDown", "成本"),
 )
 CSP = json.loads((ROOT / "src-tauri/tauri.conf.json").read_bytes())["app"]["security"]["csp"]
 SVG = {"svg": "http://www.w3.org/2000/svg"}
 
 
-def project_fixture():
+def project_fixture(matrix=False):
     topics = {}
     for key, title, children in (
         ("root", "项目计划", ["steps", "review", "archive"]),
@@ -39,6 +40,10 @@ def project_fixture():
         ("space", "释放空间", []),
     ):
         topics[key] = {"id": key, "text": title, "childIds": children, "collapsed": key == "review"}
+    if matrix:
+        for key, title in {"steps": "方案 A", "archive": "方案 B", "draft": "成本",
+                           "release": "交付", "summary": "交付", "space": "成本"}.items():
+            topics[key]["text"] = title
     mind = {"id": "map", "kind": "mindmap", "layout": "right", "rootId": "root",
             "origin": {"x": 0, "y": 0}, "topics": topics}
     wire = {"id": "wire", "kind": "connector", "from": {"kind": "anchor", "objectId": "map",
@@ -52,7 +57,6 @@ def project_fixture():
 def verify(browser, assets, shots):
     origin = "http://127.0.0.1:45198"
     files = {"/index.html": "text/html", "/app/main.js": "text/javascript", "/app/style.css": "text/css"}
-    project = project_fixture()
     with browser.new_context(viewport={"width": 1440, "height": 900}, reduced_motion="reduce", accept_downloads=True) as context:
         def request(route):
             path = route.request.url.removeprefix(origin)
@@ -134,6 +138,7 @@ def verify(browser, assets, shots):
 
         prior = {}
         for layout, start, key, target in LAYOUTS:
+            project = project_fixture(layout == "matrix")
             load(project)
             choose_layout(layout)
             saved = snapshot()
@@ -148,6 +153,8 @@ def verify(browser, assets, shots):
             assert exported.find(".//svg:polyline", SVG) is not None
             labels = ["".join(label.itertext()) for label in exported.findall(".//svg:text", SVG)]
             assert "隐藏条目" not in labels and "细化检查" in labels
+            if layout == "matrix":
+                assert labels.count("成本") == 3 and labels.count("交付") == 3, labels
             prior[layout] = exported.attrib["viewBox"]
             pdf = export("pdf")
             assert pdf.startswith(b"%PDF-") and b"/Subtype /Image" in pdf
@@ -184,9 +191,9 @@ def verify(browser, assets, shots):
         page.set_viewport_size({"width": 430, "height": 760})
         page.emulate_media(color_scheme="dark")
         expect(page.locator("html")).to_have_attribute("data-workspace-theme", "dark")
-        load(project)
-        choose_layout("timeline")
-        assert snapshot()["mindLayouts"] == {"map": "timeline"}
+        load(project_fixture(matrix=True))
+        choose_layout("matrix")
+        assert snapshot()["mindLayouts"] == {"map": "matrix"}
         assert not errors, errors
         print(f"Verified the chooser, undo/redo, topic navigation, shared outline, reopen and SVG/PDF/PPTX export for {len(LAYOUTS)} layouts.")
 

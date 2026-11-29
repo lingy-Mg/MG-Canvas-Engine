@@ -85,6 +85,8 @@ export class TopicViewport{
       if(item.kind==="path"&&!item.segments&&!item.arrow&&!item.closed){
         // Include the whole polyline or cubic control hull, plus the stroke and the dark-theme halo.
         bounds=pathExtent(item);
+      }else if(item.kind==="nodeLabel"&&item.topicId===undefined){
+        const label=this.labelBounds(item);if(!label)return null;bounds=label;
       }else if(item.kind==="box"&&item.box.rotation===0){
         const {at,width,height}=item.box,pad=(item.strokeWidth??DEFAULT_SHAPE_STROKE)/2;
         bounds=rect(at.x-pad,at.y-pad,at.x+width+pad,at.y+height+pad);

@@ -2,6 +2,8 @@ import type {Id,MindMap} from "../core/document.ts";
 import type {Box,Point} from "../core/geometry.ts";
 import {DEFAULT_TOPIC_GAP,layoutIndex,topicSidePort,topicUnderlined} from "../features/mindmap-layout.ts";
 import type {LocalTopic} from "../features/mindmap-layout.ts";
+import {matrixIndent} from "../features/mindmap-matrix.ts";
+import type {MatrixLayout} from "../features/mindmap-matrix.ts";
 import {branchLane,fishboneIndent,fishboneRun,gridLevelGap,treeIndent,treeTableStep} from "../features/mindmap-structures.ts";
 
 export type UnderlineJunction=Readonly<{start?:number;end:number}>;
@@ -15,8 +17,9 @@ const centerY=(b:Box)=>b.at.y+b.height/2;
 const edgeY=(b:Box,bottom:boolean)=>b.at.y+(bottom?b.height:0);
 
 export function mindBranchOrigin(map:MindMap,parent:Box,node:Pick<LocalTopic,"depth"|"side"|"branch">):Point{
-  if(map.layout==="tree"){
-    const inset=treeIndent(map.scale??1,map.spacing??DEFAULT_TOPIC_GAP)/2;
+  if(map.layout==="tree"||map.layout==="matrix"){
+    const indent=map.layout==="matrix"?matrixIndent:treeIndent;
+    const inset=indent(map.scale??1,map.spacing??DEFAULT_TOPIC_GAP)/2;
     return point(parent.at.x+Math.min(parent.width/2,inset),edgeY(parent,true));
   }
   if(map.layout==="fishbone"&&node.depth>1){
@@ -58,7 +61,7 @@ function mindBranch(map:MindMap,parent:LocalTopic,node:LocalTopic,previous?:Loca
   if(map.layout==="fishbone"&&node.depth===1){
     return {points:[point(fishboneJoin(map,parent.box,node.box),a.y),b],width,curved:false};
   }
-  if(map.layout==="tree"||map.layout==="fishbone"){
+  if(map.layout==="tree"||map.layout==="fishbone"||map.layout==="matrix"){
     const from=previous?point(a.x,centerY(previous.box)):a;
     return {points:[from,point(a.x,b.y),b],width,curved:false};
   }
@@ -129,15 +132,32 @@ function layoutAxis(map:MindMap,rows:readonly BranchTopic[]):PaintedBranch|undef
   return {map,branch:-1,width:2.4*scale,curved:false,alpha,points:fishbone?[tail,start]:[start,tail]};
 }
 
+function* matrixRules(map:MindMap,{columns,rows}:MatrixLayout):Iterable<PaintedBranch>{
+  const left=columns[0],right=columns.at(-1)!,top=rows[0],bottom=rows.at(-1)!,scale=map.scale??1;
+  const rule={map,branch:-1,rule:true as const,width:scale,curved:false};
+  yield {...rule,points:[point(left,top),point(right,top),point(right,bottom),point(left,bottom),point(left,top)]};
+  for(let i=1;i<columns.length-1;i++){
+    const x=columns[i];
+    yield {...rule,width:i===1?1.5*scale:scale,points:[point(x,top),point(x,bottom)]};
+  }
+  for(let i=1;i<rows.length-1;i++){
+    const y=rows[i];
+    yield {...rule,width:i===1?1.5*scale:scale,points:[point(left,y),point(right,y)]};
+  }
+}
+
 export function* mindBranches(map:MindMap,rows:readonly BranchTopic[]):Iterable<PaintedBranch>{
   const index=layoutIndex(rows),treeTails=new Map<Id,LocalTopic>();
   const activeBrackets=map.layout==="bracket"?bracketGroups(rows,false):undefined;
   const retiringBrackets=activeBrackets&&bracketGroups(rows,true);
   const table=map.layout==="tree-table"?treeTableBounds(map,rows):undefined;
   if(table)yield* treeTableRules(map,rows,table);
+  const matrix=rows[0]?.matrixLayout;
+  if(matrix)yield* matrixRules(map,matrix);
   const axis=layoutAxis(map,rows);
   if(axis)yield axis;
   for(const node of rows){
+    if(matrix&&node.depth<3)continue;
     const parent=node.parent?index.get(node.parent):undefined;
     if(!parent)continue;
     const style=node.retiring??map,parentId=parent.topic.id;
@@ -166,6 +186,6 @@ export function* mindBranches(map:MindMap,rows:readonly BranchTopic[]):Iterable<
           points:[point(x,y-2*scale),point(x,y+2*scale)]};
       }
     }
-    if((style.layout==="tree"||style.layout==="fishbone"||table)&&!node.retiring)treeTails.set(parentId,node);
+    if((style.layout==="tree"||style.layout==="fishbone"||table||matrix)&&!node.retiring)treeTails.set(parentId,node);
   }
 }

@@ -41,6 +41,18 @@ test("small maps, full views and unavailable ink metrics use complete paint list
   assert.equal(fallback.query(g,q).items,g.items);const again=fallback.query(g,q);
   assert.equal(again.work.mode,"fallback");assert(!again.work.built);assert.equal(fallback.measures(),1);
 });
+
+test("large matrices index derived row captions without registering selectable topics for them",()=>{
+  const doc=mindViewportBoard(160,"tree"),map={...doc.objects.map as MindMap,layout:"matrix"} as const;
+  const [group]=buildScene({...doc,objects:{map}}),{query}=setup();
+  const caption=group.items.find(item=>item.kind==="nodeLabel"&&item.topicId===undefined);
+  assert(caption?.kind==="nodeLabel");
+  const {at,width,height}=caption.box,visible=query(group,area(at.x+width/2-2,at.y+height/2-2,4,4));
+  assert.equal(visible.work.mode,"indexed");
+  assert(visible.items.includes(caption));
+  assert.equal(group.topicCount,160);
+  assert.equal(group.picks.length,160);
+});
 test("strokes, checks, fold badges and crossing cubics survive paint culling without changing picking",()=>{
   const doc=mindViewportBoard(160,"fan"),map=doc.objects.map as MindMap;
   const topics={...map.topics,t1:{...map.topics.t1,collapsed:true,childIds:["deep"],appearance:{width:140,strokeWidth:8}},

@@ -183,6 +183,10 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
           junction?Math.max(width,junction.end)/2:curved?0:width/2,{darkColor,...(junction?{junction}:{})});
         if(alpha!==undefined&&alpha<1)items[items.length-1]={...items[items.length-1],topicAlpha:alpha};
       }
+      for(const {box,lines,fontSize} of local[0]?.matrixLayout?.labels??[]){
+        items.push({kind:"nodeLabel",box,rows:lines,text:lines.join("\n"),fontSize,weight:topicTier(2).weight,
+          color:canvasThemes.light.mutedInk,darkColor:canvasThemes.dark.mutedInk,maxLines:lines.length});
+      }
       for (const node of local) {
         const at=node.box.at;
         const left=node.side==="left";
