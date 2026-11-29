@@ -775,6 +775,12 @@ button:disabled{cursor:default;opacity:.45}
 [data-topic-group=structure] .topic-section-body{grid-template-columns:repeat(2,minmax(0,1fr))}
 .topic-count{grid-column:1/-1;color:var(--secondary);font-size:12px}
 .topic-inherit{justify-self:start}
+.mind-table-actions{grid-column:1/-1;display:grid;gap:7px;min-width:0}
+.mind-table-actions h3{margin:0;color:var(--secondary);font-size:12px;font-weight:650}
+.mind-table-actions>.button{justify-self:start}
+.mind-dimension-buttons{display:flex;flex-wrap:wrap;gap:5px}
+.mind-cell-input{display:grid;min-width:0;gap:4px;color:var(--secondary);font-size:12px}
+.mind-cell-input textarea{width:100%;min-width:0;resize:vertical;padding:6px 8px;border:1px solid var(--line);border-radius:7px;background:var(--well);color:var(--text)}
 .mind-numbers{display:grid;gap:6px}
 .mind-scale-slider{width:100%;min-width:0;margin:0;accent-color:var(--blue);cursor:pointer}
 .mind-number{display:flex;align-items:center;justify-content:space-between;gap:8px}

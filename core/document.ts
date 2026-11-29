@@ -5,8 +5,10 @@ import type { Box, Point, PortId, ShapeKind } from "./geometry.ts";
 import { hasIntegerGeometry, migrateObjectGeometry, restoreConnectorSpan } from "./document-grid.ts";
 import {textFamilies} from "./text-style.ts";
 import {calendarDay} from "./calendar-date.ts";
-import {isMindStructureOptions} from "./mind-structure.ts";
-import type {MindStructureOptions} from "./mind-structure.ts";
+import {isMindStructureData,isMindStructureOptions} from "./mind-structure.ts";
+import type {MindStructureData,MindStructureOptions} from "./mind-structure.ts";
+import {isId} from "./id.ts";
+export {isId} from "./id.ts";
 import {MAX_CARD_TEXT,validCardStyle} from "./card.ts";
 import type {CardStyle} from "./card.ts";
 import {validCellStyle,validTableCells,validTableWeights} from "./table.ts";
@@ -41,7 +43,7 @@ export const DEFAULT_CONNECTOR_STROKE=1.65;
 export const MAX_CONNECTOR_STROKE=64;
 export const MIN_TOPIC_WIDTH=52, MAX_TOPIC_WIDTH=196, MAX_TOPIC_STROKE=8;
 export type TopicAppearance = Readonly<{fill?:string;textColor?:string;stroke?:string;strokeWidth?:number;width?:number}>;
-export type Topic = Readonly<{ id: Id; text: string; childIds: readonly Id[]; collapsed: boolean; side?: "left" | "right"; appearance?:TopicAppearance; completed?:boolean; date?:string }>;
+export type Topic = Readonly<{ id: Id; text: string; childIds: readonly Id[]; collapsed: boolean; side?: "left" | "right"; appearance?:TopicAppearance; completed?:boolean; date?:string; structureData?:MindStructureData }>;
 export type MindSkin="rounded"|"square"|"capsule";
 export const DIRECTIONAL_MIND_LAYOUTS=["left","right","balanced"] as const;
 export const STRUCTURED_MIND_LAYOUTS=["tree","logic","org","bracket","tree-table","grid","fishbone","timeline","matrix"] as const;
@@ -112,9 +114,6 @@ export function resolveEndpoint(document: BoardDocument, endpoint: Endpoint): Po
 }
 export function isRecord(x: unknown): x is RecordValue {
   return x !== null && typeof x === "object" && (Object.getPrototypeOf(x) === Object.prototype || Object.getPrototypeOf(x) === null);
-}
-export function isId(x: unknown): x is Id {
-  return typeof x === "string" && /^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$/.test(x) && !has(Object.prototype, x);
 }
 export const isHexPaint=(value:unknown):value is string=>typeof value==="string"&&/^#[0-9a-f]{6}$/i.test(value);
 function inRange(value:unknown,min:number,max:number):value is number{
@@ -331,13 +330,14 @@ function validateTree(map: RecordValue, path: string, add: (path: string, msg: s
   const parent = new Map<Id, Id>();
   for (const [id, info] of Object.entries(topics)) {
     const topicPath = path + ".topics." + id;
-    if (!isId(id) || !isRecord(info) || info.id !== id || !allowedKeys(info, ["id", "text", "childIds", "collapsed", "side", "appearance", "completed", "date"]) || typeof info.text !== "string" || !Array.isArray(info.childIds) || typeof info.collapsed !== "boolean") {
+    if (!isId(id) || !isRecord(info) || info.id !== id || !allowedKeys(info, ["id", "text", "childIds", "collapsed", "side", "appearance", "completed", "date", "structureData"]) || typeof info.text !== "string" || !Array.isArray(info.childIds) || typeof info.collapsed !== "boolean") {
       add(topicPath, "invalid topic");
       continue;
     }
     if ("appearance" in info && !isTopicAppearance(info.appearance)) add(topicPath+".appearance", "invalid topic appearance");
     if ("completed" in info && typeof info.completed !== "boolean") add(topicPath+".completed", "invalid topic completion");
     if ("date" in info && calendarDay(info.date)===undefined) add(topicPath+".date", "invalid topic date");
+    if ("structureData" in info && !isMindStructureData(info.structureData)) add(topicPath+".structureData", "invalid topic structure data");
     if (info.side !== undefined && !inList(info.side, ["left", "right"])) add(topicPath, "invalid branch side");
     const validKids: Id[] = [];
     for (const child of info.childIds) {

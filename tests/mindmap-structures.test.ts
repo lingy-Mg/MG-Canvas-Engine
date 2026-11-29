@@ -7,8 +7,10 @@ import {executeBatch} from "../features/board-commands.ts";
 import {resolveFlowEndpoint} from "../features/flow-ports.ts";
 import {AssetVault} from "../features/image-assets.ts";
 import {MindMapInput} from "../features/mindmap-input.ts";
-import {layoutIndex,layoutMap,topicBox} from "../features/mindmap-layout.ts";
-import {finishTopicDraft,foldTopic,getMap,planTopicMove,setMindStyle,topicDraft,topSide,withFishboneDirection,withMindLayout,withMindStructureOption,withTopicDate,withTopicSide} from "../features/mindmap.ts";
+import {layoutIndex,layoutMap,topicAt,topicBox} from "../features/mindmap-layout.ts";
+import {addMatrixColumn,commitMindTableChange,finishTopicDraft,foldTopic,getMap,planTopicMove,setMindStyle,topicDraft,topSide,
+  withFishboneDirection,withMindLayout,withMindStructureOption,withTopicDate,withTopicInput,withTopicSide} from "../features/mindmap.ts";
+import {changeMatrixRow,changeTreeTableColumn,materializeMatrixRows,withTreeTableValue} from "../features/mindmap-table-data.ts";
 import {decodeProject,encodeProject} from "../platform/project.ts";
 import {buildScene,hitDetail,hitTest} from "../scene/board.ts";
 import type {DrawGroup} from "../scene/board.ts";
@@ -81,6 +83,50 @@ test("grid configuration changes the placement and round-trips even after changi
   assert.deepEqual(legacy.mindStructureOptions,{map:{gridColumns:1}});
   assert.deepEqual(decodeProject(file).document.objects.map,tree);
   assert.throws(()=>decodeProject(JSON.stringify({...legacy,mindStructureOptions:{map:{gridColumns:0}}})),/结构设置无效/);
+});
+
+test("tree table data columns render multiline editing values, retain the row hit, and survive a project round trip",()=>{
+  let map:MindMap={...source,layout:"tree-table"};
+  map=changeTreeTableColumn(changeTreeTableColumn(map,"root","add"),"root","add");
+  const [first,second]=map.topics.root.structureData!.columns!;
+  map=changeTreeTableColumn(map,"root","rename",first.id,"负责人");
+  map=withTreeTableValue(map,"root","a",first.id,"王明\n协助人：李珊");
+  map=changeTreeTableColumn(map,"root","left",second.id);
+  const rows=layoutMap(map),table=rows[0].treeTableLayout!;
+  assert.deepEqual(table.columnIds,[second.id,first.id]);
+  assert(table.labels.some(label=>label.lines.join("\n")==="王明\n协助人：李珊"));
+  const row=topicBox(map,"a")!,p={x:map.origin.x+(table.edges[1]+table.edges[2])/2,y:center(row.box).y};
+  assert.deepEqual(topicAt(map,p),{topicId:"a",box:row.box,columnId:first.id});
+  const doc={...board,objects:{...board.objects,map}};
+  const group=buildScene(doc).find(group=>group.id===map.id)!;
+  assert.equal(group.topicCount,visible.length);
+  assert.equal(hitDetail([group],p)?.topicId,"a");
+  assert(group.items.some(item=>item.kind==="nodeLabel"&&item.text==="负责人"));
+  for(const encoding of ["legacy","editable"] as const)assert.deepEqual(decodeProject(encodeProject(doc,new AssetVault(),undefined,encoding)).document.objects.map,map);
+  const {editor}=setup(doc);
+  assert(commitMindTableChange(editor,changeTreeTableColumn(map,"root","remove",first.id),"删除列"));
+  assert.equal(getMap(editor,map.id)?.topics.a.structureData,undefined);
+  editor.undo();assert.equal(getMap(editor,map.id)?.topics.a.structureData?.cells?.[first.id],"王明\n协助人：李珊");
+});
+
+test("matrix row headers and cell values are independent, with real editable cells and atomic removal",()=>{
+  let map=materializeMatrixRows({...source,layout:"matrix"},"root");
+  const id=map.topics.a1.structureData!.rowId!;
+  map=changeMatrixRow(map,"root","rename",id,"预估工期");
+  map=withTopicInput(map,"a1","4 人日",false);
+  const layout=layoutMap(map),address=layoutIndex(layout).get("a1")?.matrixAddress;
+  assert.equal(layout[0].matrixLayout!.labels[address!.row-1].lines.join(""),"预估工期");
+  assert.equal(map.topics.a1.text,"4 人日");
+  map=addMatrixColumn(changeMatrixRow(map,"root","add"),"root");
+  const column=map.topics[map.topics.root.childIds.at(-1)!];
+  assert(column.childIds.some(cell=>map.topics[cell].structureData?.rowId===id&&map.topics[cell].text===""));
+  const doc={...board,objects:{...board.objects,map}};
+  assert.deepEqual(decodeProject(encodeProject(doc,new AssetVault())).document.objects.map,map);
+  const {editor}=setup(doc),before=editor.doc;
+  assert(commitMindTableChange(editor,changeMatrixRow(map,"root","remove",id),"删除矩阵行",true));
+  assert.equal(getMap(editor,map.id)?.topics.detail,undefined);
+  assert.equal((editor.doc.objects[wire.id] as Connector).from.kind,"free");
+  editor.undo();assert.strictEqual(editor.doc,before);
 });
 
 test("changing layout preserves one tree, focus, completion and bound connectors through both project formats",()=>{

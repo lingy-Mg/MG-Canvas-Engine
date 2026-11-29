@@ -6,6 +6,7 @@ import {placeMatrix} from "./mindmap-matrix.ts";
 import type {MatrixAddress,MatrixLayout} from "./mindmap-matrix.ts";
 import {branchLane,placeTimeline} from "./mindmap-timeline.ts";
 import type {TimelineAxis} from "./mindmap-timeline.ts";
+import {measureTreeTable} from "./mindmap-tree-table.ts";
 
 export type MeasuredTopic={
   topic:Topic;size:TopicSize;depth:number;branch:number;parent?:Id;
@@ -171,6 +172,7 @@ export function structuredLayout(map:MindMap,layout:StructuredMindLayout,measure
     const size=measure(topic,depth);return {...size,width:size.height,height:size.width};
   }:measure);
   let matrixLayout:MatrixLayout|undefined;
+  const treeTable=layout==="tree-table"?measureTreeTable(rows,scale):undefined;
   switch(layout){
     case "tree":placeRows(rows,treeIndent(scale,spacing),spacing*scale);break;
     case "logic":placeLevels(rows,false,logicLevelGap(scale,spacing),spacing*scale,true);break;
@@ -183,10 +185,12 @@ export function structuredLayout(map:MindMap,layout:StructuredMindLayout,measure
     case "matrix":matrixLayout=placeMatrix(rows,scale,spacing);break;
   }
   const fishbone=layout==="fishbone",mirror=fishbone&&map.fishboneDirection==="right";
+  const treeTableLayout=treeTable?.();
   return rows.map(({topic,depth,branch,parent,x,y,gridRow,gridRail,matrixAddress,timelineRail,timelineMark,timelineAxis,size:{width,height,lines,fontSize,checkLabelWidth,timelineDateHeight}})=>({
     topic,depth,branch,parent,side:depth>0&&(fishbone&&!mirror||axes==="reverse-x"||axes==="reverse-y")?"left":"right",
     box:structureBox({at:{x:mirror?-x-width:x,y},width,height,rotation:0},axes),lines,fontSize,checkLabelWidth,gridRow,gridRail,
     ...(matrixAddress?{matrixAddress}:{}),...(matrixLayout&&!depth?{matrixLayout}:{}),
+    ...(treeTableLayout&&!depth?{treeTableLayout}:{}),
     ...(timelineRail===undefined?{}:{timelineRail}),
     ...(timelineMark===undefined?{}:{timelineMark}),...(timelineAxis?{timelineAxis}:{}),
     ...(timelineDateHeight===undefined?{}:{timelineDateHeight}),

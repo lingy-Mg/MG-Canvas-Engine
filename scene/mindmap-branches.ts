@@ -106,6 +106,8 @@ function treeTableBounds(map:MindMap,rows:readonly BranchTopic[]){
     top=Math.min(top,at.y-pad);bottom=Math.max(bottom,at.y+height+pad);
     depth=Math.max(depth,level);
   }
+  const details=rows[0].treeTableLayout;
+  if(details){top=details.top;right=details.edges.at(-1)!;}
   const left=divider-step*(depth+1);
   return {left,right,top,bottom,divider,rail:left+step/2,step};
 }
@@ -115,6 +117,11 @@ function* treeTableRules(map:MindMap,rows:readonly BranchTopic[],table:ReturnTyp
   const rule={map,branch:-1,rule:true as const,width:scale,curved:false};
   yield {...rule,points:[point(left,top),point(right,top),point(right,bottom),point(left,bottom),point(left,top)]};
   yield {...rule,points:[point(divider,top),point(divider,bottom)]};
+  const details=rows[0].treeTableLayout;
+  if(details){
+    yield {...rule,width:1.5*scale,points:[point(left,details.headerBottom),point(right,details.headerBottom)]};
+    for(const x of details.edges.slice(0,-1))yield {...rule,points:[point(x,top),point(x,bottom)]};
+  }
   let previous=rows[0].box;
   for(const row of rows.slice(1)){
     if(row.retiring)continue;

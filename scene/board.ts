@@ -188,6 +188,10 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
         items.push({kind:"nodeLabel",box,rows:lines,text:lines.join("\n"),fontSize,weight:topicTier(2).weight,
           color:canvasThemes.light.mutedInk,darkColor:canvasThemes.dark.mutedInk,maxLines:lines.length});
       }
+      for(const {box,lines,fontSize,header} of local[0]?.treeTableLayout?.labels??[]){
+        items.push({kind:"nodeLabel",box,rows:lines,text:lines.join("\n"),fontSize,weight:header?700:500,
+          color:canvasThemes.light.mutedInk,darkColor:canvasThemes.dark.mutedInk,maxLines:lines.length});
+      }
       const root=local[0],axis=root?.timelineAxis;
       if(axis){
         const scale=object.scale??1,vertical=object.structureOptions?.timelineFlow==="vertical";
@@ -201,6 +205,9 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
         for(const tick of axis.ticks)tickLabel(tick.x,tick.label);
         if(axis.undated)tickLabel(axis.undated.start+(vertical?14:36)*scale,"未排期");
       }
+      const topicIds:Id[]=[];
+      const table=local[0]?.treeTableLayout;
+      let topicCount=0;
       for (const node of local) {
         const at=node.box.at;
         const left=node.side==="left";
@@ -209,6 +216,14 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
         const underline=paint.underline?(node.topic.collapsed||!node.topic.childIds.length?node.side:"joined"):undefined;
         box(node.box,"rect",radius,paint.fill,paint.stroke,paint.strokeWidth,underline,{fill:paint.darkFill,stroke:paint.darkStroke});
         if(node.retiring)picks.pop();
+        else{
+          topicIds.push(node.topic.id);topicCount++;
+          if(table){
+            const left=table.edges[0];
+            picks.push({shape:"rect",box:makeBox(point(left,at.y),table.edges.at(-1)!-left,node.box.height)});
+            topicIds.push(node.topic.id);
+          }
+        }
         const scale=(node.retiring??object).scale??1,textBox=topicLabelBox(node,scale);
         const tone=paint.darkColor!==paint.textColor?{darkColor:paint.darkColor}:{};
         items.push({kind:"nodeLabel",box:textBox,topicId:node.topic.id,text:node.topic.text||"未命名",rows:node.lines,fontSize:node.fontSize,
@@ -230,7 +245,7 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
         if(node.alpha!==undefined&&node.alpha<1)for(let i=first;i<items.length;i++)items[i]={...items[i],topicAlpha:node.alpha};
       }
       if(bounds){
-        const group={id,items,picks,bounds,topicCount:picks.length,topicIds:local.filter(row=>!row.retiring).map(row=>row.topic.id)};
+        const group={id,items,picks,bounds,topicCount,topicIds};
         topicGeometry.set(local,{id,theme:object.theme,skin:object.skin,colors:object.branchColors,group});groups.push(placeTopics(group,object.origin));
       }
       continue;

@@ -17,6 +17,7 @@ import {draftNumber,integerFields,liveProperties,numericInput} from "./property-
 import type {LiveProperties} from "./property-draft.ts";
 import {liveColor} from "./property-color.ts";
 import type {ObjectSection} from "./text-format-bar.ts";
+import {mindTableProperties} from "./mind-table-properties.ts";
 
 function mapStyleControls(editor:EditorSession,map:MindMap,live:LiveProperties,section:(key:string,title:string)=>HTMLElement){
   const layout=section("layout","整图布局"),theme=section("theme","主题与配色");
@@ -102,6 +103,7 @@ function mapStyleControls(editor:EditorSession,map:MindMap,live:LiveProperties,s
     const m=get(d),at={...m.origin,[key]:n};return planMapOrigin(m,at.x,at.y);
   },undefined,undefined,true);
   origin.append(legend,position);layout.append(origin);
+  return layout;
 }
 
 type TopicActions=Readonly<{
@@ -144,7 +146,7 @@ export function mindProperties(editor:EditorSession,map:MindMap,ref:TopicRef|und
     sections.push({key,label:title,parts:[part]});return body;
   }
   const root=!ref||ref.topicId===map.rootId;
-  mapStyleControls(editor,map,live,section);
+  const layout=mapStyleControls(editor,map,live,section);
   if(ref){
     const appearance=section("appearance",root?"根节点外观":"节点外观");
     topicAppearanceControls(editor,new Map([[map.id,[ref.topicId]]]),live,appearance,{ref,row,theme:()=>workspace});
@@ -152,6 +154,7 @@ export function mindProperties(editor:EditorSession,map:MindMap,ref:TopicRef|und
   const structure=section("structure",root?"脑图操作":"分支操作");
   const target=ref??{mapId:map.id,topicId:map.rootId},topic=map.topics[target.topicId];
   topicDateControl(editor,live,structure,target,actions.reveal);
+  mindTableProperties(editor,map,target,live,layout,structure);
   if(map.topics[map.rootId].childIds.includes(topic.id)){
     const get=(d:BoardDocument)=>d.objects[map.id] as MindMap;
     const group=propertyWidget(structure,{kind:"radio",name:"topicSide",caption:"主分支位置",

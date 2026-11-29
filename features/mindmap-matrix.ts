@@ -1,6 +1,7 @@
 import type {Box} from "../core/geometry.ts";
 import type {MeasuredTopic} from "./mindmap-structures.ts";
-import {normalizeBreaks} from "./text-layout.ts";
+import {estimatedTextWidth,textRows} from "./text-layout.ts";
+import {matrixBands} from "./mindmap-table-data.ts";
 
 export type MatrixAddress=Readonly<{column:number;row:number}>;
 type MatrixLabel=Readonly<{box:Box;lines:readonly string[];fontSize:number}>;
@@ -16,32 +17,24 @@ function edges(start:number,sizes:readonly number[],padding:number){
 
 export function placeMatrix(topics:readonly MeasuredTopic[],scale:number,spacing:number):MatrixLayout{
   const root=topics[0],pad=(10+spacing/5)*scale,gap=(5+spacing/3)*scale,indent=matrixIndent(scale,spacing);
-  const seen=new Map<string,number>(),rowsByName=new Map<string,number[]>();
-  const representative:MeasuredTopic[]=[],widths=[root.size.width],heights=[root.size.height];
+  const {bands,byTopic}=matrixBands(topics,root.topic.structureData?.rows);
+  const fontSize=13*scale,labels=bands.map(({title})=>{
+    const width=Math.min(240*scale,Math.max(70*scale,estimatedTextWidth(title,fontSize)+18*scale));
+    const lines=textRows(title,width-10*scale,fontSize,{wordWrap:true});
+    return {width,lines,height:Math.max(34*scale,lines.length*fontSize*1.35+12*scale)};
+  });
+  const widths=[labels.reduce((width,label)=>Math.max(width,label.width),root.size.width)],heights=[root.size.height,...labels.map(label=>label.height)];
   let cell:MatrixAddress={column:0,row:0},cellHeight=0;
   root.matrixAddress=cell;
   for(let i=1;i<topics.length;i++){
     const topic=topics[i],{branch,depth,size}=topic,column=branch+1;
     if(depth===1){
-      seen.clear();
       topic.matrixAddress={column,row:0};
       widths[column]=Math.max(size.width,96*scale);
       heights[0]=Math.max(heights[0],size.height);
       continue;
     }
-    if(depth===2){
-      // One occurrence per column can share each row. Repeated entries remain separate topics and rows.
-      const name=normalizeBreaks(topic.topic.text).trim(),occurrence=seen.get(name)??0;
-      seen.set(name,occurrence+1);
-      let matches=rowsByName.get(name);
-      if(!matches)rowsByName.set(name,matches=[]);
-      if(matches[occurrence]===undefined){
-        matches.push(heights.length);
-        heights.push(size.height);representative.push(topic);
-        widths[0]=Math.max(widths[0],size.width);
-      }
-      cell={column,row:matches[occurrence]};cellHeight=0;
-    }
+    if(depth===2){cell={column,row:1+byTopic.get(topic.topic.id)!};cellHeight=0;}
     topic.matrixAddress=cell;
     topic.x=(depth-2)*indent;topic.y=cellHeight;
     cellHeight+=size.height+gap;
@@ -60,9 +53,7 @@ export function placeMatrix(topics:readonly MeasuredTopic[],scale:number,spacing
       topic.y+=rows[row]+pad;
     }
   }
-  const labels=representative.map(({size},i)=>({
-    box:{at:{x:columns[0]+pad,y:rows[i+1]+pad},width:widths[0],height:size.height,rotation:0},
-    lines:size.lines,fontSize:size.fontSize,
-  }));
-  return {columns,rows,labels};
+  return {columns,rows,labels:labels.map(({lines},i)=>({
+    box:{at:{x:columns[0]+pad,y:rows[i+1]+pad},width:widths[0],height:heights[i+1],rotation:0},lines,fontSize,
+  }))};
 }

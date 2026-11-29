@@ -73,6 +73,8 @@ export const PropertyField=memo(function PropertyField({field:f}:{field:Property
     case "select":return <label><span>{f.caption}</span><select name={f.name} aria-label={f.caption}>
       {f.values.map(([value,label])=><option value={value} key={value}>{label}</option>)}
     </select></label>;
+    case "textarea":return <label className="mind-cell-input"><span>{f.caption}</span>
+      <textarea name={f.name} maxLength={f.maxLength} aria-label={f.caption} rows={2}/></label>;
     case "routes":return <div className="connector-routes" role="group" aria-label="连线走线">
       <button type="button" data-route="curve">曲线</button><button type="button" data-route="orthogonal">折线</button><span className="format-caption">当前为直线</span></div>;
     case "stepper":return <div className="mind-number"><label htmlFor={"field-"+f.name}>{f.caption}</label><div className="mind-stepper">

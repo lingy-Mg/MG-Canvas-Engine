@@ -13,6 +13,7 @@ import {inheritTopicParents,parentIndex,topicBox} from "./mindmap-layout.ts";
 import {removedTopicEndpointPatches} from "./flow-ports.ts";
 export {parentIndex} from "./mindmap-layout.ts";
 import {topicCompletionLabel,withTopicCompletion} from "./mindmap-completion.ts";
+import {fillMatrixColumn,materializeMatrixRows} from "./mindmap-table-data.ts";
 
 export type TopicRef=Readonly<{mapId:Id;topicId:Id}>;
 export type TopicRelation="child"|"sibling";
@@ -177,6 +178,21 @@ export function planTopicAddition(map:MindMap,targetId:Id,relation:TopicRelation
   const topics={...map.topics,[parent.id]:{...parent,childIds:children,collapsed:false},[id]:newTopic};
   const next=keepBranchColors(map,{...map,topics:parent.id===map.rootId?stabilizeRootSides(map,topics):topics});
   return {map:next,parentId:parent.id,position};
+}
+
+export function addMatrixColumn(map:MindMap,rootId:Id):MindMap{
+  const withRows=materializeMatrixRows(map,rootId);
+  let id=allocateId("topic");while(Object.hasOwn(withRows.topics,id))id=allocateId("topic");
+  const added=planTopicAddition(withRows,rootId,"child",id);
+  return added?fillMatrixColumn(added.map,rootId,id):map;
+}
+
+export function commitMindTableChange(editor:EditorSession,map:MindMap,label:string,removedTopics=false):boolean{
+  const before=getMap(editor,map.id);
+  if(!before||map===before)return false;
+  if(!removedTopics)return editMap(editor,map,label);
+  const patches=[{op:"putObject" as const,value:map},...removedTopicEndpointPatches(editor.doc,map)];
+  return editor.commitEdit({label,patches},editor.generation,[map.id]);
 }
 
 export function planTopicPaste(map:MindMap,targetId:Id,trees:readonly MindMap[]){

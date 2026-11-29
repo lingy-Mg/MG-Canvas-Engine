@@ -206,11 +206,11 @@ export class MindMapInput {
     const visible=this.exact?id:visibleTopic(map,id);
     if(visible!==selected.topicId)this.selected={mapId:map.id,topicId:visible};
   }
-  at(screen:Point,touch=false):TopicRef|undefined{
+  at(screen:Point,touch=false):(TopicRef&{columnId?:Id})|undefined{
     const match=this.hit(screen,touch),map=match&&getMap(this.editor,match);
     if(!map||this.editor.isHidden(map.id)||this.editor.isLocked(map.id))return;
     const hit=topicAt(this.paintedMap(map),screenToWorld(screen,this.editor.camera),0,this.displayedRows?.(map.id));
-    if(hit)return {mapId:map.id,topicId:hit.topicId};
+    if(hit)return {mapId:map.id,topicId:hit.topicId,...(hit.columnId?{columnId:hit.columnId}:{})};
   }
   down(id:number,type:string,screen:Point,additive=false):boolean{
     if(this.pointer)return false;

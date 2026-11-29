@@ -95,7 +95,7 @@ export function liveProperties(editor:EditorSession,form:HTMLFormElement,enabled
     return committed;
   }
   function watch(fn:(skip?:Field)=>void){watchers.add(fn);fn();}
-  function input(field:HTMLInputElement,label:string,read:(doc:BoardDocument)=>string|number|undefined,plan:Plan,clear?:Plan){
+  function input(field:HTMLInputElement|HTMLTextAreaElement,label:string,read:(doc:BoardDocument)=>string|number|undefined,plan:Plan,clear?:Plan){
     watch(skip=>{if(skip!==field){const value=String(read(editor.doc)??"");if(field.value!==value)field.value=value;}});
     const apply=()=>write(field,label,plan);
     field.addEventListener("input",apply);

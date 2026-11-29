@@ -241,6 +241,38 @@ def verify(browser, assets, shots):
         expect(open_mind_section(page, "整图布局").get_by_label("网格列数")).to_have_value("1")
 
         load(project_fixture())
+        choose_layout("tree-table")
+        options = open_mind_section(page, "整图布局")
+        options.get_by_role("button", name="新增数据列").click()
+        options.get_by_label("第 1 列名称").fill("负责人")
+        select("实施步骤")
+        value = open_mind_section(page, "分支操作").get_by_label("负责人")
+        value.fill("王明")
+        value.press("Tab")
+        table_project = snapshot()
+        column_id = table_project["topicStructureData"]["map"]["root"]["columns"][0]["id"]
+        assert table_project["topicStructureData"]["map"]["steps"]["cells"] == {column_id: "王明"}
+        menu("fit")
+        page.wait_for_function("!!layoutPoints['王明'] && document.elementFromPoint(...layoutPoints['王明'])?.id === 'canvas'")
+        page.mouse.dblclick(*page.evaluate("layoutPoints['王明']"))
+        expect(value).to_be_focused()
+        assert "王明" in export("svg").decode()
+
+        load(project_fixture(matrix=True))
+        choose_layout("matrix")
+        matrix = open_mind_section(page, "整图布局")
+        matrix.get_by_role("button", name="新增矩阵行").click()
+        matrix.get_by_role("button", name="新增矩阵列").click()
+        matrix.get_by_label("行标题").fill("预算基准")
+        matrix.get_by_label("行标题").press("Tab")
+        matrix_project = snapshot()
+        assert matrix_project["topicStructureData"]["map"]["root"]["rows"][0]["title"] == "预算基准"
+        assert "预算基准" in export("svg").decode()
+        load(matrix_project)
+        select("项目计划")
+        expect(open_mind_section(page, "整图布局").get_by_label("行标题")).to_have_value("预算基准")
+
+        load(project_fixture())
         select("项目计划")
         field = page.locator(".node-editor textarea")
         open_mind_section(page, "脑图操作").get_by_role("button", name="新增子主题", exact=True).click()

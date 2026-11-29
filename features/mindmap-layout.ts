@@ -9,10 +9,12 @@ import {structuredLayout} from "./mindmap-structures.ts";
 import type {MatrixAddress,MatrixLayout} from "./mindmap-matrix.ts";
 import {TIMELINE_DATE_HEIGHT} from "./mindmap-timeline.ts";
 import type {TimelineAxis} from "./mindmap-timeline.ts";
+import type {TreeTableLayout} from "./mindmap-tree-table.ts";
 
 export type LocalTopic=Readonly<{topic:Topic;box:Box;depth:number;branch:number;side:"left"|"right";parent?:Id;
   lines:readonly string[];fontSize:number;checkLabelWidth?:number;gridRow?:number;gridRail?:number;
-  matrixAddress?:MatrixAddress;matrixLayout?:MatrixLayout;timelineRail?:number;timelineMark?:number;timelineAxis?:TimelineAxis;timelineDateHeight?:number}>;
+  matrixAddress?:MatrixAddress;matrixLayout?:MatrixLayout;treeTableLayout?:TreeTableLayout;
+  timelineRail?:number;timelineMark?:number;timelineAxis?:TimelineAxis;timelineDateHeight?:number}>;
 export type TopicSize=Readonly<{width:number;height:number;lines:readonly string[];fontSize:number;checkLabelWidth?:number;timelineDateHeight?:number}>;
 const layouts=new WeakMap<MindMap["topics"],{context?:CanvasRenderingContext2D;entries:Map<string,readonly LocalTopic[]>}>();
 // Immutable topics survive sibling style edits. Reflow the visible tree, but measure only changed topics.
@@ -166,11 +168,15 @@ export function topicBox(map:MindMap,id:Id,rows=layoutMap(map)):LocalTopic|undef
   const row=layoutIndex(rows).get(id);
   if(row)return {...row,box:topicWorldBox(map,row.box)};
 }
-export function topicAt(map:MindMap,point:Point,margin=0,locals=layoutMap(map)):{topicId:Id;box:Box}|undefined{
+export function topicAt(map:MindMap,point:Point,margin=0,locals=layoutMap(map)):{topicId:Id;box:Box;columnId?:Id}|undefined{
   const x=point.x-map.origin.x,y=point.y-map.origin.y;
+  const table=locals[0]?.treeTableLayout;
+  const column=table?.columnIds.find((_,i)=>x>=table.edges[i]&&x<table.edges[i+1]);
   for(let i=locals.length-1;i>=0;i--){
     const {topic,box}=locals[i];
-    if(x>=box.at.x-margin&&x<=box.at.x+box.width+margin&&y>=box.at.y-margin&&y<=box.at.y+box.height+margin)
-      return {topicId:topic.id,box:{...box,at:{x:box.at.x+map.origin.x,y:box.at.y+map.origin.y}}};
+    if(y>=box.at.y-margin&&y<=box.at.y+box.height+margin){
+      if(column)return {topicId:topic.id,box:topicWorldBox(map,box),columnId:column};
+      if(x>=box.at.x-margin&&x<=box.at.x+box.width+margin)return {topicId:topic.id,box:topicWorldBox(map,box)};
+    }
   }
 }

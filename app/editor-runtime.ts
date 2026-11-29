@@ -1785,7 +1785,15 @@ listen(canvas,"dblclick",event=>{
   const point={x:event.clientX-b.left,y:event.clientY-b.top};
   if(boxHandleAt(point)){event.preventDefault();return;}
   const topic=mind.at(point);
-  if(topic){event.preventDefault();enterMind(topic);requestTopic();return;}
+  if(topic){
+    event.preventDefault();enterMind(topic);
+    if(topic.columnId){
+      openMindPanel();
+      const section=mindPanelFields.querySelector<HTMLDetailsElement>('details[data-section="structure"]');
+      if(section){section.open=true;section.querySelector<HTMLTextAreaElement>(`textarea[name="${CSS.escape("treeValue-"+topic.columnId)}"]`)?.focus();}
+    }else requestTopic();
+    return;
+  }
   const item=editor.doc.objects[targetAt(point)??""];
   if(item&&editor.enterGroup(item.id)){event.preventDefault();return;}
   if(item?.kind==="table"){
