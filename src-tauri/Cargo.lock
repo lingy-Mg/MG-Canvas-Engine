@@ -1730,7 +1730,7 @@ dependencies = [
 
 [[package]]
 name = "mg-canvas-desktop"
-version = "0.2.11"
+version = "0.2.12"
 dependencies = [
  "percent-encoding",
  "serde",

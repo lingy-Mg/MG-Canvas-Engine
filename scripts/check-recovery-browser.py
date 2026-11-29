@@ -186,7 +186,7 @@ def test_find_content(chromium, root, channel, entry, evidence_dir=None):
         btn = p.get_by_role("button", name="回到内容", exact=True)
         expect(btn).to_be_visible()
         expect(btn).to_have_attribute("aria-keyshortcuts", "0")
-        expect(btn).to_contain_text("回到内容")
+        expect(btn.locator("#zoom-read")).to_have_text(re.compile(r"^(?:<1|\d+)%$"))
         leave_board()
         far = camera(canvas_tool(p)["viewport"])
         canvas_tool(p, "canvas_edit", baseRevision=first["revision"], operationId="away-from-board",
