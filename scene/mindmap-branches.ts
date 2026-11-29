@@ -4,7 +4,9 @@ import {DEFAULT_TOPIC_GAP,layoutIndex,topicSidePort,topicUnderlined} from "../fe
 import type {LocalTopic} from "../features/mindmap-layout.ts";
 import {matrixIndent} from "../features/mindmap-matrix.ts";
 import type {MatrixLayout} from "../features/mindmap-matrix.ts";
-import {branchLane,fishboneIndent,fishboneRun,gridLevelGap,logicLevelGap,treeIndent,treeTableStep} from "../features/mindmap-structures.ts";
+import {fishboneIndent,fishboneRun,gridLevelGap,logicLevelGap,treeIndent,treeTableStep} from "../features/mindmap-structures.ts";
+import {branchLane} from "../features/mindmap-timeline.ts";
+import type {TimelineAxis} from "../features/mindmap-timeline.ts";
 
 export type UnderlineJunction=Readonly<{start?:number;end:number}>;
 type BranchTopic=LocalTopic&{alpha?:number;retiring?:MindMap};
@@ -134,6 +136,22 @@ function layoutAxis(map:MindMap,rows:readonly BranchTopic[]):PaintedBranch|undef
   return {map,branch:-1,width:2.4*scale,curved:false,alpha,points:fishbone?[tail,start]:[start,tail]};
 }
 
+function* calendarLines(map:MindMap,root:BranchTopic,axis:TimelineAxis):Iterable<PaintedBranch>{
+  const scale=map.scale??1,y=centerY(root.box);
+  const line={map,branch:-1,width:2.4*scale,curved:false};
+  yield {...line,points:[topicSidePort(root.box,false),point(axis.end+18*scale,y)]};
+  if(axis.undated)yield {...line,rule:true,points:[point(axis.undated.start,y),point(axis.undated.end,y)]};
+  for(const {x} of axis.ticks)yield {...line,width:scale,points:[point(x,y),point(x,y+5*scale)]};
+}
+
+function* calendarMilestone(map:MindMap,node:BranchTopic,y:number):Iterable<PaintedBranch>{
+  const scale=map.scale??1,side=branchLane(node.branch),b=point(centerX(node.box),edgeY(node.box,side<0));
+  const x=node.timelineMark??b.x,dated=node.timelineMark!==undefined;
+  const line={map,branch:node.branch,width:mindBranchWidth(map),curved:false};
+  if(node.depth)yield {...line,points:[point(x,y+(side>0?25:0)*scale),point(b.x,y+side*34*scale),b]};
+  if(dated)yield {...line,width:4*scale,points:[point(x,y-2*scale),point(x,y+2*scale)]};
+}
+
 function* matrixRules(map:MindMap,{columns,rows}:MatrixLayout):Iterable<PaintedBranch>{
   const left=columns[0],right=columns.at(-1)!,top=rows[0],bottom=rows.at(-1)!,scale=map.scale??1;
   const rule={map,branch:-1,rule:true as const,width:scale,curved:false};
@@ -156,8 +174,14 @@ export function* mindBranches(map:MindMap,rows:readonly BranchTopic[]):Iterable<
   if(table)yield* treeTableRules(map,rows,table);
   const matrix=rows[0]?.matrixLayout;
   if(matrix)yield* matrixRules(map,matrix);
-  const axis=layoutAxis(map,rows);
-  if(axis)yield axis;
+  const root=rows[0],calendar=root?.timelineAxis;
+  if(calendar){
+    yield* calendarLines(map,root,calendar);
+    if(root.timelineMark!==undefined)yield* calendarMilestone(map,root,centerY(root.box));
+  }else{
+    const axis=layoutAxis(map,rows);
+    if(axis)yield axis;
+  }
   for(const node of rows){
     if(matrix&&node.depth<3)continue;
     const parent=node.parent?index.get(node.parent):undefined;
@@ -187,6 +211,9 @@ export function* mindBranches(map:MindMap,rows:readonly BranchTopic[]):Iterable<
       const x=table.rail+parent.depth*table.step,y=centerY(node.box),fromY=centerY((previous??parent).box);
       yield {map:style,branch:node.branch,alpha:node.alpha,width:mindBranchWidth(style),curved:false,
         points:[point(x,fromY),point(x,y),point(x+table.step,y)]};
+    }else if(calendar){
+      if(node.depth>1)yield {map:style,branch:node.branch,...mindBranch(style,parent,node,previous)};
+      if(node.depth===1||node.timelineMark!==undefined)yield* calendarMilestone(style,node,centerY(root.box));
     }else{
       yield {map:style,branch:node.branch,alpha:node.alpha,...mindBranch(style,parent,node,previous)};
       if(style.layout==="timeline"&&node.depth===1){

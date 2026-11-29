@@ -8,7 +8,7 @@ import {resolveFlowEndpoint} from "../features/flow-ports.ts";
 import {AssetVault} from "../features/image-assets.ts";
 import {MindMapInput} from "../features/mindmap-input.ts";
 import {layoutIndex,layoutMap,topicBox} from "../features/mindmap-layout.ts";
-import {finishTopicDraft,foldTopic,getMap,planTopicMove,setMindStyle,topicDraft,topSide,withFishboneDirection,withMindLayout} from "../features/mindmap.ts";
+import {finishTopicDraft,foldTopic,getMap,planTopicMove,setMindStyle,topicDraft,topSide,withFishboneDirection,withMindLayout,withTopicDate} from "../features/mindmap.ts";
 import {decodeProject,encodeProject} from "../platform/project.ts";
 import {buildScene,hitDetail,hitTest} from "../scene/board.ts";
 import type {DrawGroup} from "../scene/board.ts";
@@ -349,6 +349,48 @@ test("timeline shows the visible pre-order on one axis with milestones and attac
     }
   }
   assert.equal(i,branches.length);
+});
+
+test("calendar timeline orders dated topics without changing the outline and uses elapsed days on the ruler",()=>{
+  let map:MindMap={...source,layout:"timeline"};
+  for(const [id,date] of [["a","2026-06-20"],["b","2026-06-01"],["c","2026-06-10"],["detail","2026-06-04"],
+    ["a2","2026-06-20"],["hidden","1800-01-01"]])map=withTopicDate(map,id,date)!;
+  const rows=layoutMap(map),index=layoutIndex(rows),mark=(id:Id)=>index.get(id)!.timelineMark!;
+  assert.deepEqual(rows.map(row=>row.topic.id),["root","b","detail","c","c1","c2","a","a1","a2"]);
+  assert.equal(mark("a"),mark("a2"));
+  assert(Math.abs((mark("a")-mark("b"))/(mark("c")-mark("b"))-19/9)<1e-10);
+  assert.equal(index.get("a1")!.timelineMark,undefined);
+  assert.strictEqual(map.topics.root.childIds,source.topics.root.childIds);
+  assert.strictEqual(map.topics.a.childIds,source.topics.a.childIds);
+  assert(rows[0].timelineAxis!.ticks.every(tick=>tick.label.startsWith("2026")));
+
+  const {editor,mind,projection}=setup({...board,objects:{...board.objects,map}});
+  const before=editor.doc;
+  assert.equal(withTopicDate(map,"a","2026-02-29"),undefined);
+  assert.equal(withTopicDate(map,"a","2024-02-29")?.topics.a.date,"2024-02-29");
+  assert.strictEqual(withTopicDate(map,"a","2026-06-20"),map);
+  const edited=withTopicDate(map,"a","2026-05-30")!;
+  assert(mind.focus(map.id,"a"));
+  assert(editor.commitEdit({label:"设置主题日期",patches:[{op:"putObject",value:edited}]},editor.generation));
+  assert.deepEqual(mind.selected,ref("a"));
+  assert.equal(layoutMap(edited)[1].topic.id,"a");
+  assert(mind.navigate("arrowright"));
+  assert.deepEqual(mind.selected,ref("a1"));
+  assert.strictEqual(editor.doc.objects[wire.id],before.objects[wire.id]);
+  const group=projection.all().find(group=>group.id===map.id)!;
+  assert(group.items.some(item=>item.kind==="nodeLabel"&&item.text==="2026-05-30"));
+  assert.equal(hitDetail([group],center(topicBox(edited,"detail")!.box))?.topicId,"detail");
+  const cleared=withTopicDate(edited,"a",undefined)!;
+  assert.equal(Object.hasOwn(cleared.topics.a,"date"),false);
+  const legacy=encodeProject(editor.doc,new AssetVault()),packed=JSON.parse(legacy);
+  assert.equal(packed.topicDates[map.id].a,"2026-05-30");
+  assert.equal(packed.document.objects[map.id].topics.a.date,undefined);
+  assert.throws(()=>decodeProject(JSON.stringify({...packed,topicDates:{[map.id]:{a:"1900-02-29"}}})),/日期无效/);
+  for(const file of [legacy,encodeProject(editor.doc,new AssetVault(),undefined,"editable")]){
+    assert.deepEqual(decodeProject(file).document.objects[map.id],edited);
+  }
+  editor.undo();assert.strictEqual(editor.doc,before);
+  editor.redo();assert.equal(getMap(editor,map.id)?.topics.a.date,"2026-05-30");
 });
 
 test("timeline connectors use the gap between complete lanes when neighboring topics have different heights",()=>{

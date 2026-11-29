@@ -1,5 +1,6 @@
 import { assertDocument, freezeData, isBranchColors, isRecord, isStructuredMindLayout, objectById, readDocument, validFlowLabelSize } from "../core/document.ts";
 import type { BoardDocument, BoardObject, Id, MindMap, StructuredMindLayout, Topic } from "../core/document.ts";
+import {calendarDay} from "../core/calendar-date.ts";
 import {MAX_CARD_TEXT,validCardStyle} from "../core/card.ts";
 import type {ShapeObject} from "../core/document.ts";
 import { assertAsset, AssetVault, MAX_IMAGE_BYTES, MAX_TOTAL_ASSET_BYTES } from "../features/image-assets.ts";
@@ -42,32 +43,32 @@ function unpackMapStyle(map:MindMap):MindMap{
     ...(branchColors===undefined?{}:{branchColors})};
 }
 
-type TopicCompletions=Record<Id,Record<Id,boolean>>;
+type TopicValues<T>=Record<Id,Record<Id,T>>;
 // Keep the v1 project readable by releases that validate the original topic keys.
-function packTopicCompletions(map:MindMap,stored:TopicCompletions):MindMap{
+function packTopicFields(map:MindMap,completions:TopicValues<boolean>,dates:TopicValues<string>):MindMap{
   let topics:Record<Id,Topic>|undefined;
   for(const topic of Object.values(map.topics)){
-    if(topic.completed===undefined)continue;
-    const {completed,...base}=topic;
-    (stored[map.id]??=Object.create(null))[topic.id]=completed;
+    const {completed,date,...base}=topic;
+    if(completed===undefined&&date===undefined)continue;
+    if(completed!==undefined)(completions[map.id]??=Object.create(null))[topic.id]=completed;
+    if(date!==undefined)(dates[map.id]??=Object.create(null))[topic.id]=date;
     (topics??={...map.topics})[topic.id]=base;
   }
   return topics?{...map,topics}:map;
 }
-function unpackTopicCompletions(doc:BoardDocument,stored:unknown):BoardDocument{
+function unpackTopicField(doc:BoardDocument,stored:unknown,field:"completed"|"date",valid:(value:unknown)=>boolean,error:string):BoardDocument{
   if(stored===undefined)return doc;
-  const error="工程中的脑图完成记录无效。";
   if(!isRecord(stored))throw new Error(error);
   const objects={...doc.objects};
   for(const [mapId,states] of Object.entries(stored)){
     const map=objectById(doc,mapId);
     if(map?.kind!=="mindmap"||!isRecord(states))throw new Error(error);
     const topics={...map.topics};
-    for(const [id,completed] of Object.entries(states)){
-      if(!Object.hasOwn(map.topics,id)||typeof completed!=="boolean")throw new Error(error);
+    for(const [id,value] of Object.entries(states)){
+      if(!Object.hasOwn(map.topics,id)||!valid(value))throw new Error(error);
       const topic=map.topics[id];
-      if(topic.completed!==undefined&&topic.completed!==completed)throw new Error(error);
-      topics[id]={...topic,completed};
+      if(topic[field]!==undefined&&topic[field]!==value)throw new Error(error);
+      topics[id]={...topic,[field]:value};
     }
     objects[mapId]={...map,topics};
   }
@@ -192,7 +193,8 @@ export function encodeProject(doc:BoardDocument,vault:AssetVault,names?:ProjectN
   // Legacy readers validate object keys, and ignore optional package metadata.
   const uneditedConnectors:Id[]=[],shadowlessImages:Id[]=[],portCurves:Id[]=[],autoFrom:Id[]=[],autoTo:Id[]=[];
   const flowLabelSizes:Record<Id,number>=Object.create(null);
-  const topicCompletions:TopicCompletions=Object.create(null);
+  const topicCompletions:TopicValues<boolean>=Object.create(null);
+  const topicDates:TopicValues<string>=Object.create(null);
   const mindLayouts:Record<Id,StructuredMindLayout>=Object.create(null);
   const fishboneDirections:Record<Id,NonNullable<MindMap["fishboneDirection"]>>=Object.create(null);
   const document=projectObjects(doc,object=>{
@@ -209,7 +211,7 @@ export function encodeProject(doc:BoardDocument,vault:AssetVault,names?:ProjectN
         mindLayouts[item.id]=item.layout;
         item={...item,layout:legacyMindLayout};
       }
-      return packTopicCompletions(packMapStyle(item),topicCompletions);
+      return packTopicFields(packMapStyle(item),topicCompletions,topicDates);
     }
     if(item.kind==="shape")return packCard(item);
     if(item.kind==="connector"&&(item.unedited||item.portCurve||item.autoPorts)){
@@ -226,6 +228,7 @@ export function encodeProject(doc:BoardDocument,vault:AssetVault,names?:ProjectN
   });
   const result=JSON.stringify({format:PROJECT_NAME,version:1,document,assets,...readProjectNames(names),...(Object.keys(flowLabelSizes).length?{flowLabelSizes}:{}),
     ...(Object.keys(topicCompletions).length?{topicCompletions}:{}),...(Object.keys(mindLayouts).length?{mindLayouts}:{}),
+    ...(Object.keys(topicDates).length?{topicDates}:{}),
     ...(Object.keys(fishboneDirections).length?{fishboneDirections}:{}),
     ...(uneditedConnectors.length?{uneditedConnectors}:{}),...(shadowlessImages.length?{shadowlessImages}:{}),...(portCurves.length?{portCurves}:{}),
     ...(autoFrom.length?{autoFrom}:{}),...(autoTo.length?{autoTo}:{})});
@@ -253,7 +256,8 @@ export function decodeProject(json:string):ProjectPackage {
     "autoFrom" in data?data.autoFrom:undefined,"autoTo" in data?data.autoTo:undefined,"flowLabelSizes" in data?data.flowLabelSizes:undefined);
   const layouts=unpackMindLayouts(unpacked,"mindLayouts" in data?data.mindLayouts:undefined);
   const styles=unpackFishboneDirections(layouts,"fishboneDirections" in data?data.fishboneDirections:undefined);
-  const doc=unpackTopicCompletions(styles,"topicCompletions" in data?data.topicCompletions:undefined);
+  const completed=unpackTopicField(styles,"topicCompletions" in data?data.topicCompletions:undefined,"completed",value=>typeof value==="boolean","工程中的脑图完成记录无效。");
+  const doc=unpackTopicField(completed,"topicDates" in data?data.topicDates:undefined,"date",value=>calendarDay(value)!==undefined,"工程中的脑图日期无效。");
   return {document:doc,assets:readAssets(doc,data.assets as Record<Id,unknown>),...readProjectNames(data)};
 }
 function readAssets(doc:BoardDocument,payload:Record<Id,unknown>):AssetPayload[]{

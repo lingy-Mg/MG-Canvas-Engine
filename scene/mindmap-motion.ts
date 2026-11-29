@@ -51,7 +51,9 @@ export class MindLayoutMotion{
       this.forget(id);return;
     }
     if(track?.goal===after)return;
-    const target=layoutMap(after),priorGoal=layoutMap(track?.goal??before),structural=!sameTree(priorGoal,target);
+    const target=layoutMap(after),priorGoal=layoutMap(track?.goal??before);
+    if(target[0]?.timelineAxis||priorGoal[0]?.timelineAxis){this.forget(id);return;}
+    const structural=!sameTree(priorGoal,target);
     if(!structural&&!track)return;
     if(track&&target===priorGoal){track.goal=after;return;}
     if(track)this.sample(id,track,now);

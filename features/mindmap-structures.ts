@@ -2,10 +2,13 @@ import type {Id,MindMap,StructuredMindLayout,Topic} from "../core/document.ts";
 import type {LocalTopic,TopicSize} from "./mindmap-layout.ts";
 import {placeMatrix} from "./mindmap-matrix.ts";
 import type {MatrixAddress,MatrixLayout} from "./mindmap-matrix.ts";
+import {branchLane,placeTimeline} from "./mindmap-timeline.ts";
+import type {TimelineAxis} from "./mindmap-timeline.ts";
 
 export type MeasuredTopic={
   topic:Topic;size:TopicSize;depth:number;branch:number;parent?:Id;
-  children:MeasuredTopic[];x:number;y:number;gridRow?:number;gridRail?:number;matrixAddress?:MatrixAddress;timelineRail?:number;
+  children:MeasuredTopic[];x:number;y:number;gridRow?:number;gridRail?:number;matrixAddress?:MatrixAddress;
+  timelineRail?:number;timelineMark?:number;timelineAxis?:TimelineAxis;
 };
 type Measure=(topic:Topic,depth:number)=>TopicSize;
 
@@ -27,7 +30,6 @@ function visibleTree(map:MindMap,measure:Measure):MeasuredTopic[]{
 export const treeIndent=(scale:number,spacing:number)=>(27+spacing/3)*scale;
 export const treeTableStep=(scale:number,spacing:number)=>(16+spacing/5)*scale;
 export const gridLevelGap=(scale:number,spacing:number)=>(30+spacing)*scale;
-export const branchLane=(branch:number)=>branch%2===0?-1:1;
 export const fishboneRun=(scale:number,spacing:number)=>(58+spacing*.85)*scale;
 export const fishboneIndent=(scale:number,spacing:number)=>(28+spacing/4)*scale;
 export const logicLevelGap=(scale:number,spacing:number)=>(36+spacing)*scale;
@@ -137,20 +139,6 @@ function placeFishbone(rows:readonly MeasuredTopic[],scale:number,spacing:number
   }
 }
 
-function placeTimeline(rows:readonly MeasuredTopic[],scale:number,spacing:number){
-  const root=rows[0],heights:number[]=[],gap=(14+spacing)*scale;
-  for(const {depth,size} of rows)heights[depth]=Math.max(heights[depth]??0,size.height);
-  const offsets=[0,(36+spacing)*scale+(heights[1]??0)/2];
-  for(let i=2;i<heights.length;i++)offsets[i]=offsets[i-1]+(heights[i-1]+heights[i])/2+gap;
-  let left=-root.size.width/2;
-  for(const row of rows){
-    const side=branchLane(row.branch),depth=row.depth;
-    row.x=left;row.y=side*offsets[depth]-row.size.height/2;
-    if(depth>1)row.timelineRail=side*(offsets[depth-1]+heights[depth-1]/2+gap/2);
-    left+=row.size.width+(24+spacing)*scale;
-  }
-}
-
 export function structuredLayout(map:MindMap,layout:StructuredMindLayout,measure:Measure,scale:number,spacing:number):readonly LocalTopic[]{
   const rows=visibleTree(map,measure);
   let matrixLayout:MatrixLayout|undefined;
@@ -166,10 +154,12 @@ export function structuredLayout(map:MindMap,layout:StructuredMindLayout,measure
     case "matrix":matrixLayout=placeMatrix(rows,scale,spacing);break;
   }
   const fishbone=layout==="fishbone",mirror=fishbone&&map.fishboneDirection==="right";
-  return rows.map(({topic,depth,branch,parent,x,y,gridRow,gridRail,matrixAddress,timelineRail,size:{width,height,lines,fontSize,checkLabelWidth}})=>({
+  return rows.map(({topic,depth,branch,parent,x,y,gridRow,gridRail,matrixAddress,timelineRail,timelineMark,timelineAxis,size:{width,height,lines,fontSize,checkLabelWidth,timelineDateHeight}})=>({
     topic,depth,branch,parent,side:fishbone&&!mirror&&depth>0?"left":"right",
     box:{at:{x:mirror?-x-width:x,y},width,height,rotation:0},lines,fontSize,checkLabelWidth,gridRow,gridRail,
     ...(matrixAddress?{matrixAddress}:{}),...(matrixLayout&&!depth?{matrixLayout}:{}),
     ...(timelineRail===undefined?{}:{timelineRail}),
+    ...(timelineMark===undefined?{}:{timelineMark}),...(timelineAxis?{timelineAxis}:{}),
+    ...(timelineDateHeight===undefined?{}:{timelineDateHeight}),
   }));
 }

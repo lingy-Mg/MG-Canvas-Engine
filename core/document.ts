@@ -4,6 +4,7 @@ import { PORT_IDS, portWorld } from "./geometry.ts";
 import type { Box, Point, PortId, ShapeKind } from "./geometry.ts";
 import { hasIntegerGeometry, migrateObjectGeometry, restoreConnectorSpan } from "./document-grid.ts";
 import {textFamilies} from "./text-style.ts";
+import {calendarDay} from "./calendar-date.ts";
 import {MAX_CARD_TEXT,validCardStyle} from "./card.ts";
 import type {CardStyle} from "./card.ts";
 import {validCellStyle,validTableCells,validTableWeights} from "./table.ts";
@@ -38,7 +39,7 @@ export const DEFAULT_CONNECTOR_STROKE=1.65;
 export const MAX_CONNECTOR_STROKE=64;
 export const MIN_TOPIC_WIDTH=52, MAX_TOPIC_WIDTH=196, MAX_TOPIC_STROKE=8;
 export type TopicAppearance = Readonly<{fill?:string;textColor?:string;stroke?:string;strokeWidth?:number;width?:number}>;
-export type Topic = Readonly<{ id: Id; text: string; childIds: readonly Id[]; collapsed: boolean; side?: "left" | "right"; appearance?:TopicAppearance; completed?:boolean }>;
+export type Topic = Readonly<{ id: Id; text: string; childIds: readonly Id[]; collapsed: boolean; side?: "left" | "right"; appearance?:TopicAppearance; completed?:boolean; date?:string }>;
 export type MindSkin="rounded"|"square"|"capsule";
 export const DIRECTIONAL_MIND_LAYOUTS=["left","right","balanced"] as const;
 export const STRUCTURED_MIND_LAYOUTS=["tree","logic","org","bracket","tree-table","grid","fishbone","timeline","matrix"] as const;
@@ -326,12 +327,13 @@ function validateTree(map: RecordValue, path: string, add: (path: string, msg: s
   const parent = new Map<Id, Id>();
   for (const [id, info] of Object.entries(topics)) {
     const topicPath = path + ".topics." + id;
-    if (!isId(id) || !isRecord(info) || info.id !== id || !allowedKeys(info, ["id", "text", "childIds", "collapsed", "side", "appearance", "completed"]) || typeof info.text !== "string" || !Array.isArray(info.childIds) || typeof info.collapsed !== "boolean") {
+    if (!isId(id) || !isRecord(info) || info.id !== id || !allowedKeys(info, ["id", "text", "childIds", "collapsed", "side", "appearance", "completed", "date"]) || typeof info.text !== "string" || !Array.isArray(info.childIds) || typeof info.collapsed !== "boolean") {
       add(topicPath, "invalid topic");
       continue;
     }
     if ("appearance" in info && !isTopicAppearance(info.appearance)) add(topicPath+".appearance", "invalid topic appearance");
     if ("completed" in info && typeof info.completed !== "boolean") add(topicPath+".completed", "invalid topic completion");
+    if ("date" in info && calendarDay(info.date)===undefined) add(topicPath+".date", "invalid topic date");
     if (info.side !== undefined && !inList(info.side, ["left", "right"])) add(topicPath, "invalid branch side");
     const validKids: Id[] = [];
     for (const child of info.childIds) {

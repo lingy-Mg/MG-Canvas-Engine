@@ -32,7 +32,7 @@
 | --- | --- |
 | `shape` | 写 `at` 和 `label`。默认矩形，也可写 `shape:"diamond"` 或 `"triangle"`。按形状补充默认宽高、圆角与颜色，可直接覆写 `width`、`height`、`cornerRadius`、`fill`、`stroke` 等字段。Markdown 和便签将正文写入 `label`，并写 `content:{"kind":"markdown"}` 或 `content:{"kind":"sticky"}`。默认字号分别为 16 和 19。 |
 | `connector` | 写 `from`、`to`。纯 ID 分别使用东侧出口和西侧入口。自选端口写 `{"kind":"anchor","objectId":"request","portId":"south"}`，自由端写 `{"kind":"free","point":{"x":0,"y":0}}`。默认直角路由 `orthogonal`、末端箭头 `end` 和空拐点列表。说明文字写入 `label`，手动拐点写入 `waypoints`。 |
-| `mindmap` | 写 `origin` 和 `topics` 数组。根主题写 `id` 和 `text`，子主题增加 `parentId`。同一父主题下的顺序由数组顺序决定。主题可直接带 `collapsed`、`side` 和 `appearance`，脑图的 `layout` 默认 `balanced`。 |
+| `mindmap` | 写 `origin` 和 `topics` 数组。根主题写 `id` 和 `text`，子主题增加 `parentId`。同一父主题下的顺序由数组顺序决定。主题可直接带 `collapsed`、`side`、`appearance` 和 `date`。`date` 是 `YYYY-MM-DD` 格式的日历日期。脑图的 `layout` 默认 `balanced`。 |
 | `text` | 写 `at` 和 `text`。默认宽高 `240 × 24`、字号 16、左对齐。可直接写其他尺寸和文字样式。 |
 | `table` | 写 `at` 和等宽的二维 `cells`。普通单元格直接写字符串，单独设置样式时用 `{"text":"待办","style":{"fontWeight":700}}`。默认宽高 `288 × 96`。 |
 | `image` | 写 `at`、`assetId`、`width` 和 `height`。图片的 `shadow:false` 等属性直接写在对象上。 |

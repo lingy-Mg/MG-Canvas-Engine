@@ -24,6 +24,7 @@ import { anchoredFlowPath,flowLabelAnchor } from "../features/flow.ts";
 import {endpointPoint} from "../features/flow-ports.ts";
 import { layoutIndex,layoutMap,topicCornerRadius,topicHorizontalPadding,topicTier,topicUnderlined,TOPIC_CHECK_SPACE } from "../features/mindmap-layout.ts";
 import type {LocalTopic} from "../features/mindmap-layout.ts";
+import {TIMELINE_TICK_FONT} from "../features/mindmap-timeline.ts";
 import type {PaintedTopic} from "./mindmap-motion.ts";
 import {darkFlowPaint} from "./flow-palette.ts";
 import {mindPalette} from "./mindmap-palette.ts";
@@ -62,10 +63,10 @@ export function flowLabelBox(shape:ShapeObject):Box{
   const height=Math.max(0,shape.height*(triangle?.48:diamond?.34:1)-(diamond?8:10));
   return {at:point(center.x-width/2,center.y-height/2),width,height,rotation:shape.rotation};
 }
-export function topicLabelBox({box,depth,checkLabelWidth}:LocalTopic,scale=1):Box{
+export function topicLabelBox({box,depth,checkLabelWidth,timelineDateHeight=0}:LocalTopic,scale=1):Box{
   const completed=checkLabelWidth!==undefined,check=completed?TOPIC_CHECK_SPACE*scale:0;
   const x=topicHorizontalPadding(box.width,depth,completed,scale),y=topicTier(depth).padY*scale;
-  return makeBox(point(box.at.x+x+check,box.at.y+y),box.width-2*x-check,box.height-2*y);
+  return makeBox(point(box.at.x+x+check,box.at.y+y),box.width-2*x-check,box.height-2*y-timelineDateHeight);
 }
 function topicColors(theme:string|undefined,workspace:WorkspaceTheme,slot:number,depth:number,underline:boolean,style?:TopicAppearance){
   const palette=mindPalette(theme,workspace),branch=palette.branches[slot%palette.branches.length];
@@ -187,6 +188,18 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
         items.push({kind:"nodeLabel",box,rows:lines,text:lines.join("\n"),fontSize,weight:topicTier(2).weight,
           color:canvasThemes.light.mutedInk,darkColor:canvasThemes.dark.mutedInk,maxLines:lines.length});
       }
+      const root=local[0],axis=root?.timelineAxis;
+      if(axis){
+        const scale=object.scale??1,y=root.box.at.y+root.box.height/2+7*scale;
+        function tickLabel(x:number,text:string){
+          const box=makeBox(point(x-39*scale,y),78*scale,15*scale);
+          items.push({kind:"nodeLabel",box,text,fontSize:TIMELINE_TICK_FONT*scale,weight:560,maxLines:1,
+            color:canvasThemes.light.mutedInk,darkColor:canvasThemes.dark.mutedInk});
+          bounds=mergeBounds(bounds,boxBounds(box));
+        }
+        for(const tick of axis.ticks)tickLabel(tick.x,tick.label);
+        if(axis.undated)tickLabel(axis.undated.start+36*scale,"未排期");
+      }
       for (const node of local) {
         const at=node.box.at;
         const left=node.side==="left";
@@ -199,8 +212,13 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
         const tone=paint.darkColor!==paint.textColor?{darkColor:paint.darkColor}:{};
         items.push({kind:"nodeLabel",box:textBox,topicId:node.topic.id,text:node.topic.text||"未命名",rows:node.lines,fontSize:node.fontSize,
           weight:topicTier(node.depth).weight,color:paint.textColor,maxLines:node.lines.length,...tone});
+        if(node.timelineDateHeight&&node.topic.date){
+          const dateBox=makeBox(point(at.x+4*scale,at.y+node.box.height-node.timelineDateHeight-3*scale),node.box.width-8*scale,node.timelineDateHeight);
+          items.push({kind:"nodeLabel",box:dateBox,text:node.topic.date,fontSize:TIMELINE_TICK_FONT*scale,weight:560,
+            color:paint.textColor,maxLines:1,...tone});
+        }
         if(node.checkLabelWidth!==undefined){
-          const x=textBox.at.x+(textBox.width-node.checkLabelWidth*scale)/2,y=at.y+node.box.height/2;
+          const x=textBox.at.x+(textBox.width-node.checkLabelWidth*scale)/2,y=textBox.at.y+textBox.height/2;
           line([point(x-15*scale,y),point(x-12*scale,y+3*scale),point(x-6*scale,y-3*scale)],
             paint.textColor,1.8*scale,undefined,false,false,.9*scale,{darkColor:paint.darkColor});
         }

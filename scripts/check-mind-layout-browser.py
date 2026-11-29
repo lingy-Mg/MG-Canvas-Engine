@@ -195,6 +195,35 @@ def verify(browser, assets, shots):
         assert len(set(prior.values())) == len(prior), prior
 
         load(project_fixture())
+        choose_layout("timeline")
+        for label, date in (("实施步骤", "2026-06-20"), ("项目评审", "2026-06-01")):
+            select(label)
+            date_field = open_mind_section(page, "分支操作").get_by_label("主题日期")
+            date_field.fill(date)
+            expect(date_field).to_have_value(date)
+            menu("fit")
+        dated = snapshot()
+        assert dated["topicDates"] == {"map": {"steps": "2026-06-20", "review": "2026-06-01"}}
+        assert dated["document"]["objects"]["map"]["topics"]["root"]["childIds"] == ["steps", "review", "archive"]
+        timeline_svg = ET.fromstring(export("svg"))
+        dates = ["".join(label.itertext()) for label in timeline_svg.findall(".//svg:text", SVG)]
+        assert "2026-06-01" in dates and "2026-06-08" in dates and "未排期" in dates, dates
+        load(dated)
+        select("项目评审")
+        assert page.evaluate("layoutPoints['项目评审'][0] < layoutPoints['实施步骤'][0]")
+        date_field = open_mind_section(page, "分支操作").get_by_label("主题日期")
+        expect(date_field).to_have_value("2026-06-01")
+        if shots:
+            page.screenshot(path=shots / "calendar-timeline.png")
+        date_field.fill("2026-06-23")
+        menu("fit")
+        page.wait_for_function("layoutPoints['项目评审'][0] > layoutPoints['实施步骤'][0]")
+        date_field.press("Control+z")
+        expect(date_field).to_have_value("2026-06-01")
+        open_mind_section(page, "分支操作").get_by_role("button", name="清除日期").click()
+        assert snapshot()["topicDates"] == {"map": {"steps": "2026-06-20"}}
+
+        load(project_fixture())
         select("项目计划")
         field = page.locator(".node-editor textarea")
         open_mind_section(page, "脑图操作").get_by_role("button", name="新增子主题", exact=True).click()

@@ -1,7 +1,8 @@
 import {propertyWidget} from "./property-view.ts";
 import {MAX_TOPIC_STROKE,MAX_TOPIC_WIDTH,MIN_TOPIC_WIDTH} from "../core/document.ts";
+import {MAX_CALENDAR_DATE,MIN_CALENDAR_DATE} from "../core/calendar-date.ts";
 import type {BoardDocument,Id,MindMap,TopicAppearance} from "../core/document.ts";
-import {foldTopic,MIND_THEMES,parentIndex,reorderTopic,withFishboneDirection,withMindStyle,withTopicAppearances} from "../features/mindmap.ts";
+import {foldTopic,MIND_THEMES,parentIndex,reorderTopic,withFishboneDirection,withMindStyle,withTopicAppearances,withTopicDate} from "../features/mindmap.ts";
 import type {TopicRef,TopicRelation} from "../features/mindmap.ts";
 import {topicCompletionAction} from "../features/mindmap-completion.ts";
 import {DEFAULT_TOPIC_GAP,topicUnderlined} from "../features/mindmap-layout.ts";
@@ -79,7 +80,29 @@ type TopicActions=Readonly<{
   add:(ref:TopicRef,relation:TopicRelation)=>void;
   copyMarkdown:(ref:TopicRef)=>void;toMarkdown:(id:Id)=>void;
   complete:(ref:TopicRef,complete:boolean)=>void;selectMap?:(ref:TopicRef)=>void;
+  reveal:(ref:TopicRef)=>void;
 }>;
+
+function topicDateControl(editor:EditorSession,live:LiveProperties,body:HTMLElement,{mapId,topicId}:TopicRef,reveal:TopicActions["reveal"]){
+  const row=document.createElement("div"),field=document.createElement("div");
+  row.className="topic-field-row";field.className="transform-fields appearance-fields";
+  row.append(field);body.append(row);
+  const input=propertyWidget(field,{kind:"input",type:"date",name:"topicDate",caption:"主题日期",label:"主题日期",
+    min:MIN_CALENDAR_DATE,max:MAX_CALENDAR_DATE}).querySelector("input")!;
+  const get=(doc:BoardDocument)=>doc.objects[mapId] as MindMap;
+  function write(control:HTMLElement,value:string|undefined){
+    if(live.write(control,value?"设置主题日期":"清除主题日期",d=>withTopicDate(get(d),topicId,value),false))reveal({mapId,topicId});
+  }
+  const clear=propertyWidget(row,{kind:"action",label:"清除日期",className:"topic-field-reset",
+    run:()=>write(input,undefined)}) as HTMLButtonElement;
+  live.watch(()=>{
+    const map=get(editor.doc),date=map.topics[topicId].date;
+    if(input.value!==(date??""))input.value=date??"";
+    clear.disabled=date===undefined;
+    row.hidden=map.layout!=="timeline"&&date===undefined;
+  });
+  input.addEventListener("change",()=>{if(input.validity.valid)write(input,input.value||undefined);});
+}
 
 export function mindProperties(editor:EditorSession,map:MindMap,ref:TopicRef|undefined,row:LocalTopic|undefined,workspace:WorkspaceTheme,enabled:()=>boolean,actions:TopicActions){
   const form=document.createElement("form");form.className="transform mind-style";
@@ -99,6 +122,7 @@ export function mindProperties(editor:EditorSession,map:MindMap,ref:TopicRef|und
   }
   const structure=section("structure",root?"脑图操作":"分支操作");
   const target=ref??{mapId:map.id,topicId:map.rootId},topic=map.topics[target.topicId];
+  topicDateControl(editor,live,structure,target,actions.reveal);
   if(root){
     const count=document.createElement("span");count.className="topic-count";
     count.textContent=Object.keys(map.topics).length+" 个主题";structure.append(count);

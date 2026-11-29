@@ -7,11 +7,13 @@ import type { Box,Point } from "../core/geometry.ts";
 import {completedTopicIds} from "./mindmap-completion.ts";
 import {structuredLayout} from "./mindmap-structures.ts";
 import type {MatrixAddress,MatrixLayout} from "./mindmap-matrix.ts";
+import {TIMELINE_DATE_HEIGHT} from "./mindmap-timeline.ts";
+import type {TimelineAxis} from "./mindmap-timeline.ts";
 
 export type LocalTopic=Readonly<{topic:Topic;box:Box;depth:number;branch:number;side:"left"|"right";parent?:Id;
   lines:readonly string[];fontSize:number;checkLabelWidth?:number;gridRow?:number;gridRail?:number;
-  matrixAddress?:MatrixAddress;matrixLayout?:MatrixLayout;timelineRail?:number}>;
-export type TopicSize=Readonly<{width:number;height:number;lines:readonly string[];fontSize:number;checkLabelWidth?:number}>;
+  matrixAddress?:MatrixAddress;matrixLayout?:MatrixLayout;timelineRail?:number;timelineMark?:number;timelineAxis?:TimelineAxis;timelineDateHeight?:number}>;
+export type TopicSize=Readonly<{width:number;height:number;lines:readonly string[];fontSize:number;checkLabelWidth?:number;timelineDateHeight?:number}>;
 const layouts=new WeakMap<MindMap["topics"],{context?:CanvasRenderingContext2D;entries:Map<string,readonly LocalTopic[]>}>();
 // Immutable topics survive sibling style edits. Reflow the visible tree, but measure only changed topics.
 const measurements=new WeakMap<Topic,{context?:CanvasRenderingContext2D;tiers:TopicSize[]}>();
@@ -73,8 +75,10 @@ export function layoutMap(map:MindMap):readonly LocalTopic[]{
   const cache=cached.entries,previous=cache.get(key);if(previous)return previous;
   const completed=completedTopicIds(map);
   function measure(topic:Topic,depth:number):TopicSize{
-    const base=size(topic,depth,completed.has(topic.id),context);
-    return scale===1?base:{...base,width:base.width*scale,height:base.height*scale,fontSize:base.fontSize*scale};
+    const base=size(topic,depth,completed.has(topic.id),context),dated=map.layout==="timeline"&&topic.date!==undefined;
+    const scaled=scale===1?base:{...base,width:base.width*scale,height:base.height*scale,fontSize:base.fontSize*scale};
+    return dated?{...scaled,width:Math.max(scaled.width,78*scale),height:scaled.height+TIMELINE_DATE_HEIGHT*scale,
+      timelineDateHeight:TIMELINE_DATE_HEIGHT*scale}:scaled;
   }
   const output=isDirectionalMindLayout(map.layout)?directionalLayout(map,map.layout,measure,scale,spacing):structuredLayout(map,map.layout,measure,scale,spacing);
   cache.set(key,output);return output;

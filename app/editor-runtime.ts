@@ -654,6 +654,11 @@ function updateSelectionControls(change?:ChangeSet) {
         ()=>focusedMapTopic(item)?.topicId===selected?.topicId&&!lockControlsBusy()&&!mindDraft,
         {focus:enterMind,rename:ref=>{enterMind(ref);requestTopic();},remove:deleteFocusedTopic,pasteOutline:openMindOutline,complete:changeTopicCompletion,
           add:(ref,relation)=>{enterMind(ref);requestTopic(relation);},
+          reveal:ref=>{
+            if(outlineEditor.active)return;
+            const map=getMap(editor,ref.mapId),topic=map&&topicBox(map,ref.topicId);
+            if(topic)keepTopicVisible(topic.box);
+          },
           copyMarkdown:ref=>void copyAsMarkdown(ref.mapId,ref.topicId),toMarkdown:id=>convertMarkdownObject(id,"markdown"),
           selectMap:nativeWorkspace?ref=>{exitMind();editor.select(ref.mapId);canvas.focus({preventScroll:true});}:undefined});
       inspectorDraft=properties;sections.push(...properties.sections);

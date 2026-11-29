@@ -1,6 +1,7 @@
 import {MAX_TOPIC_LENGTH} from "./plain-text.ts";
 import {boundedTextEdit,normalizeBreaks} from "./text-layout.ts";
 import { isDirectionalMindLayout,isMindLayout,isTopicAppearance,objectById } from "../core/document.ts";
+import {calendarDay} from "../core/calendar-date.ts";
 import { allocateId } from "../core/id.ts";
 import type { Id,MindMap,Topic,TopicAppearance } from "../core/document.ts";
 import type { Point } from "../core/geometry.ts";
@@ -270,6 +271,12 @@ export function withTopicInput(map:MindMap,id:Id,input:string,newTopic:boolean):
   const entered=boundedTextEdit(before,normalizeBreaks(input),Math.max(MAX_TOPIC_LENGTH,before.length));
   const text=newTopic&&!entered?topic.text:entered;
   return text===topic.text?map:{...map,topics:{...map.topics,[id]:{...topic,text}}};
+}
+export function withTopicDate(map:MindMap,id:Id,date:string|undefined):MindMap|undefined{
+  if(!Object.hasOwn(map.topics,id)||date!==undefined&&calendarDay(date)===undefined)return;
+  const {date:previous,...topic}=map.topics[id];
+  if(date===previous)return map;
+  return {...map,topics:{...map.topics,[id]:date===undefined?topic:{...topic,date}}};
 }
 function editMap(editor:EditorSession,map:MindMap,label:string):boolean{
   return editor.commitEdit({label,patches:[{op:"putObject",value:map}]},editor.generation,[map.id]);
