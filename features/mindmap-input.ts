@@ -83,7 +83,16 @@ function topicDropAt(map:MindMap,rows:readonly LocalTopic[],id:Id,branches:reado
   if(hit&&!(primary&&hit.topicId===map.rootId)){
     const target=index.get(hit.topicId),axis=rowDropAxis(map,target);
     const size=axis==="x"?hit.box.width:hit.box.height,offset=world[axis]-hit.box.at[axis],band=Math.min(size*.25,12/zoom);
-    const place=hit.topicId===map.rootId?"child":offset<=band?"before":offset>=size-band?"after":"child";
+    let place:TopicDrop["place"]="child";
+    if(hit.topicId!==map.rootId){
+      if(offset<=band)place="before";
+      else if(offset>=size-band)place="after";
+      else if(source.gridRow!==undefined&&target?.gridRow!==undefined&&source.gridRow!==target.gridRow&&
+        source.parent===target.parent&&branches.every(branch=>index.get(branch)?.parent===source.parent)){
+        // Removing the source shifts the target slot only when moving down the grid.
+        place=source.gridRow<target.gridRow?"after":"before";
+      }
+    }
     const targetSide=primary&&place!=="child"&&(target?.outerDepth??target?.depth)===1?target?.outerSide??target?.side:
       hit.topicId===map.rootId&&map.layout==="balanced"?side:undefined;
     return {target:hit.topicId,place,...(targetSide?{side:targetSide}:{})};

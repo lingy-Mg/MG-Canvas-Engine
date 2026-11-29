@@ -102,7 +102,7 @@ import { addWaypoint, createFlowNode, deleteBoardSelection, deleteFlowSelection,
 import { MindMapInput } from "../features/mindmap-input.ts";
 import { deleteTopic,finishTopicDraft,foldTopic,getMap,importTopicOutline,importTopicRows,newMindDraft,parentIndex,reorderTopic,setTopicCompletion,topicDraft,withTopicInput } from "../features/mindmap.ts";
 import type { TopicDraft,TopicRelation,TopicRef } from "../features/mindmap.ts";
-import {commitMindTableChange,matrixCellDraft} from "../features/mindmap.ts";
+import {commitMindTableChange,matrixCellDraft,withBranchOption,withMindStructureOption} from "../features/mindmap.ts";
 import {renameMatrixRowAt} from "../features/mindmap-table-data.ts";
 import {convertMarkdownToMindMap,convertMindMapToMarkdown} from "../features/mindmap-conversion.ts";
 import {mindMapMarkdown} from "../features/mindmap-markdown.ts";
@@ -881,8 +881,12 @@ function updateChrome() {
   setPressed("tool-shapes",Boolean(flow.mode&&flow.mode!=="connect"));
   setPressed("tool-mind",mind.armed||mind.active);
   const focused=mind.selected, map=focused&&getMap(editor,focused.mapId), topic=map&&focused?map.topics[focused.topicId]:undefined;
+  const scope=map&&topic?topicStructureView(map,topic.id):undefined;
+  const grid=scope?.layout==="grid";
   ui.patch("mind-tools",{hidden:!topic&&!mind.armed});
   for(const id of ["mind-child","mind-sibling","mind-edit","mind-fold"])ui.patch(id,{hidden:!topic});
+  ui.patch("mind-grid-column-control",{hidden:!grid});
+  ui.patch("mind-grid-columns",{value:String(scope?.structureOptions?.gridColumns??""),disabled:textOverlay.active});
   ui.patch("mind-sibling",{disabled:Boolean(map&&topic?.id===map.rootId)});
   ui.patch("mind-fold",{disabled:!topic?.childIds.length,caption:topic?.collapsed?"展开":"折叠"});
   ui.patch("tool-shapes",{"aria-expanded":paletteOpen});
@@ -901,8 +905,9 @@ function updateChrome() {
     ink.panning?"中键平移中 · 松开继续书写":
     inkArmed?(ink.erasing||inkTools.eraser?"划过笔迹即可擦除整笔 · Esc 取消":"压感随轻重，普通输入使用所选线宽")+" · 中键平移 · "+(fingerInk?"单指书写，双指缩放":"手指平移/缩放"):
     mind.armed?"点画布放置脑图，或粘贴导入缩进文本":
-    map&&topic&&topicStructureView(map,topic.id).layout==="matrix"?"点空单元格输入 · 点行标题改名 · F2 修改主题":
+    scope?.layout==="matrix"?"点空单元格输入 · 点行标题改名 · F2 修改主题":
     mind.active&&topic?.id===map?.rootId?"直接输入改名 · Tab 新增分支 · 拖动根节点移动整图":
+    grid?"拖到另一行的同级卡片重排 · 左右缘插入":
     mind.active?"直接输入改名 · Tab 子主题 · Enter 同级 · 拖到节点中部改挂，上下缘排序":
     flow.drop?"选择终点节点 · Esc 仅保留连线":
     flow.pending?.kind==="rebind"?"点目标节点绑定端点，或点空白设为自由端":
@@ -2756,6 +2761,17 @@ ui.on("tool-mind","click",()=>armMind(!mind.armed));
 ui.on("mind-child","click",()=>requestTopic("child"));
 ui.on("mind-sibling","click",()=>requestTopic("sibling"));
 ui.on("mind-edit","click",()=>requestTopic());
+const mindGridColumns=required<HTMLSelectElement>("mind-grid-columns");
+ui.on("mind-grid-columns","change",()=>{
+  const ref=mind.selected,map=ref&&getMap(editor,ref.mapId);
+  if(!ref||!map||lockControlsBusy()||textOverlay.active||editor.isLocked(map.id)||editor.isHidden(map.id))return;
+  const scope=topicStructureView(map,ref.topicId);
+  if(scope.layout!=="grid")return;
+  const columns=mindGridColumns.value?Number(mindGridColumns.value):undefined;
+  const next=scope.rootId===map.rootId?withMindStructureOption(map,"gridColumns",columns):
+    withBranchOption(map,scope.rootId,"gridColumns",columns);
+  if(next&&next!==map)editor.commitEdit({label:"修改网格列数",patches:[{op:"putObject",value:next}]},editor.generation);
+});
 ui.on("mind-outline","click",()=>openMindOutline(mind.selected));
 ui.on("mind-fold","click",()=>{if(mind.selected)foldTopic(editor,mind.selected);});
 ui.on("mind-done","click",()=>{exitMind();canvas.focus({preventScroll:true});});

@@ -102,7 +102,8 @@ export function mixedLayout(map:MindMap,place:(view:MindMap,proxySize:(topic:Top
     if(child){walk.push({scope:child,index:0});continue;}
     const outer=row.depth===0?scope.outer:undefined;
     rows.push({...row,box:translated(row.box,scope.offset),scopeRoot:scope.view.rootId,scopeLayout:scope.view.layout,
-      scopeOffset:scope.offset,...(outer?{parent:outer.parent,outerSide:outer.side,outerDepth:outer.depth,outerMatrixAddress:outer.matrixAddress}:{})});
+      scopeOffset:scope.offset,...(outer?{parent:outer.parent,gridRow:outer.gridRow,outerSide:outer.side,
+        outerDepth:outer.depth,outerMatrixAddress:outer.matrixAddress}:{})});
   }
   storedGroups.set(rows,scopes);
   return rows;

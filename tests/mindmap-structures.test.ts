@@ -403,6 +403,42 @@ test("grid wraps siblings into rows, reserves space for descendants and routes w
   assert.deepEqual(mind.selected,ref("c"));
 });
 
+test("dropping on a grid card's center moves the sibling into that row in either direction",()=>{
+  for(const embedded of [false,true]){
+    const ids=["a","b","c"],group=embedded?"group":"root";
+    const grid={layout:"grid",options:{gridColumns:2}} as const;
+    const topics={...source.topics,root:topic("root",embedded?[group]:ids),
+      ...(embedded?{[group]:topic(group,ids,{branchStructure:grid}),
+        a:{...source.topics.a,side:undefined},b:{...source.topics.b,side:undefined},
+        c:{...source.topics.c,branchStructure:{layout:"logic" as const}}}:{})};
+    const map:MindMap={...source,layout:embedded?"right":"grid",structureOptions:embedded?undefined:grid.options,
+      branchColors:embedded?undefined:source.branchColors,topics};
+    const {editor,mind}=setup({...board,objects:{map},order:[map.id]});
+    const initial=editor.doc,current=()=>getMap(editor,map.id)!;
+    const drag=(place:"before"|"after")=>{
+      const before=current(),from=center(topicBox(before,"b")!.box),to=center(topicBox(before,"c")!.box);
+      assert(mind.down(1,embedded?"touch":"mouse",from));
+      assert(mind.move(1,to));
+      assert.deepEqual(mind.decor().drop?.drop,{target:"c",place});
+      assert.equal(mind.decor().drop?.valid,true);
+      assert.strictEqual(current(),before);
+      assert(mind.up(1,to));
+      assert.deepEqual(current().topics.b.childIds,before.topics.b.childIds);
+      assert.deepEqual(current().topics.c.childIds,before.topics.c.childIds);
+    };
+    drag("after");
+    const after=editor.doc;
+    assert.equal(editor.history.past.length,1);
+    assert.deepEqual(current().topics[group].childIds,["a","c","b"]);
+    assert.equal(topicBox(current(),"b")?.gridRow,1);
+    drag("before");
+    assert.deepEqual(current().topics[group].childIds,ids);
+    assert.equal(topicBox(current(),"b")?.gridRow,0);
+    editor.undo();assert.strictEqual(editor.doc,after);
+    editor.undo();assert.strictEqual(editor.doc,initial);
+  }
+});
+
 test("table, grid, axis and matrix layouts keep a deep tree editable without truncating its layout",()=>{
   const deep=mindViewportBoard(220);
   for(const layout of ["tree-table","grid","fishbone","timeline","matrix"] as const){

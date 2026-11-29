@@ -308,13 +308,33 @@ def verify(browser, assets, shots):
         assert vertical_svg.attrib["viewBox"] != timeline_svg.attrib["viewBox"]
         load(project_fixture())
         choose_layout("grid")
+        columns = mind_tools.get_by_role("combobox", name="网格列数")
+        expect(columns).to_have_value("")
+        columns.select_option("2")
+        expect(open_mind_section(page, "整图布局").get_by_label("网格列数")).to_have_value("2")
+        menu("fit")
+        page.wait_for_function("""() => ['项目评审', '归档记录']
+            .every(text => document.elementFromPoint(...(layoutPoints[text] ?? [-1, -1]))?.id === 'canvas')""")
+        start, end = page.evaluate("['项目评审', '归档记录'].map(text => layoutPoints[text])")
+        assert start[1] < end[1]
+        page.mouse.move(*start)
+        page.mouse.down()
+        page.mouse.move(*end, steps=10)
+        page.mouse.up()
+        grid_topics = snapshot()["document"]["objects"]["map"]["topics"]
+        assert grid_topics["root"]["childIds"] == ["steps", "archive", "review"]
+        assert grid_topics["archive"]["childIds"] == ["summary", "space"]
+        menu("undo")
+        assert snapshot()["document"]["objects"]["map"]["topics"]["root"]["childIds"] == ["steps", "review", "archive"]
+
         fields = open_mind_section(page, "整图布局")
-        fields.get_by_label("网格列数").select_option("1")
+        columns.select_option("1")
         fields.locator('[name="gridAlignment"][value="left"]').check()
         grid = snapshot()
         assert grid["mindStructureOptions"] == {"map":{"gridColumns":1,"gridAlignment":"left"}}
         load(grid)
         select("项目计划")
+        expect(columns).to_have_value("1")
         expect(open_mind_section(page, "整图布局").get_by_label("网格列数")).to_have_value("1")
 
         load(project_fixture())

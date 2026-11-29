@@ -455,6 +455,7 @@ button:disabled{cursor:default;opacity:.45}
 .dock-control{display:inline-flex;align-items:center;gap:6px;padding:3px 8px;min-height:44px;white-space:nowrap;font-size:12px;color:var(--secondary)}
 .dock-control input,.dock-control select{min-width:0;border:1px solid var(--line);border-radius:var(--toolbar-control-radius);background:var(--well);accent-color:var(--blue)}
 #path-segment{width:3.5em;padding:4px}#path-part{max-width:8em;padding:4px}.part-control:has([hidden]){display:none}
+#mind-grid-columns{padding:4px}
 .ink-tools{gap:2px}
 .ink-tools .tool{width:var(--toolbar-control-height);min-height:var(--toolbar-control-height);padding:3px;border-radius:var(--toolbar-control-radius)}
 .ink-tools .tool svg{width:19px;height:19px}

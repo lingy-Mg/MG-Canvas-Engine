@@ -1,6 +1,7 @@
 import {Control} from "./Controls.tsx";
 import {DockRail,InkSwatches,PaperSwatches} from "./DockPalettes.tsx";
 import {defaultPenColor} from "../ink-toolbar.ts";
+import {gridColumnChoices} from "../mind-structure-options.ts";
 
 export function ToolDock(){
   return (
@@ -18,6 +19,12 @@ export function ToolDock(){
       <Control as="button" id="mind-child" className="tool" type="button" title="添加子主题"><svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-child"/></svg><span>子主题</span></Control>
       <Control as="button" id="mind-sibling" className="tool" type="button" title="添加同级主题"><svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-sibling"/></svg><span>同级</span></Control>
       <Control as="button" id="mind-edit" className="tool" type="button" title="编辑主题文字"><svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-edit"/></svg><span>改字</span></Control>
+      <Control as="label" id="mind-grid-column-control" className="dock-control" hidden>
+        <span>网格</span>
+        <Control as="select" id="mind-grid-columns" value="" aria-label="网格列数">
+          {gridColumnChoices.map(([value,label])=><option key={value} value={value}>{label}</option>)}
+        </Control>
+      </Control>
       <span className="tool-sep mind-edit-sep" aria-hidden="true"/>
       <Control as="button" id="mind-outline" className="tool" type="button" title="粘贴导入脑图"><svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-import"/></svg><span>粘贴导入</span></Control>
       <Control as="button" id="mind-import-file" className="tool" type="button" title="从 Markdown、OPML 或 Word 创建脑图"><svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-file"/></svg><span>导入脑图文件…</span></Control>

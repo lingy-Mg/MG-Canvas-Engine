@@ -11,6 +11,10 @@ export const mindLayoutLabels={
   fishbone:"鱼骨图",timeline:"时间轴",matrix:"矩阵图",
 } satisfies Record<MindMap["layout"],string>;
 
+export const gridColumnChoices=[
+  ["","自动"],...Array.from({length:MAX_MIND_GRID_COLUMNS},(_,i)=>[String(i+1),`${i+1} 列`] as const),
+] as const;
+
 type Key=keyof MindStructureOptions;
 export function structureOptionControls(editor:EditorSession,live:LiveProperties,parent:HTMLElement,
   read:(doc:BoardDocument)=>MindMap|undefined,write:(doc:BoardDocument,key:Key,value:MindStructureOptions[Key])=>MindMap|undefined,prefix=""){
@@ -34,9 +38,8 @@ export function structureOptionControls(editor:EditorSession,live:LiveProperties
   setting("grid","gridAlignment","网格对齐",["居中","左对齐","右对齐"]);
   setting("matrix","matrixBorders","矩阵边框",["全部边框","表头与外框"]);
   const gridSection=document.createElement("div");gridSection.className="transform-fields appearance-fields";parent.append(gridSection);
-  const columns=propertyWidget(gridSection,{kind:"select",name:prefix+"gridColumns",caption:"网格列数",values:[
-    ["","自动"],...Array.from({length:MAX_MIND_GRID_COLUMNS},(_,i)=>[String(i+1),`${i+1} 列`] as const),
-  ]}).querySelector("select")!;
+  const columns=propertyWidget(gridSection,{kind:"select",name:prefix+"gridColumns",caption:"网格列数",
+    values:gridColumnChoices}).querySelector("select")!;
   columns.addEventListener("change",()=>live.write(columns,"修改网格列数",d=>write(d,"gridColumns",columns.value?Number(columns.value):undefined),false));
   live.watch(()=>{
     const current=read(editor.doc);gridSection.hidden=current?.layout!=="grid";
