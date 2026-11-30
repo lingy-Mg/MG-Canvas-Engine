@@ -1,5 +1,5 @@
 import type {Primitive} from "../../scene/board.ts";
-import {estimatedTextWidth,textRows} from "../../features/text-layout.ts";
+import {estimatedTextWidth,textRows,verticalTextRows} from "../../features/text-layout.ts";
 import {inkWidth,nodeFont} from "../../platform/text-metrics.ts";
 import type {InkMetrics} from "../../platform/text-metrics.ts";
 
@@ -34,11 +34,11 @@ export function centeredNodeRuns(rows:readonly string[],fontSize:number,lineHeig
 export class NodeLabelPainter{
   private cache=new Map<string,readonly Run[]>();
   draw(c:CanvasRenderingContext2D,item:NodeLabel,color=item.color){
-    const {box:b,fontSize,weight,text,maxLines}=item;
+    const {box:b,fontSize,weight,text,maxLines,vertical}=item;
     if(b.width<=0||b.height<fontSize*.8)return;
     const font=nodeFont(fontSize,weight);
     c.font=font;c.textBaseline="alphabetic";c.textAlign="center";c.fillStyle=color;
-    const key=JSON.stringify([font,item.rows??text,b.width,b.height,maxLines]);
+    const key=JSON.stringify([font,item.rows??text,b.width,b.height,maxLines,vertical]);
     let runs=this.cache.get(key);
     if(!runs){
       const measure=(s:string)=>c.measureText(s)??{width:estimatedTextWidth(s,fontSize),actualBoundingBoxAscent:0,actualBoundingBoxDescent:0,actualBoundingBoxLeft:0,actualBoundingBoxRight:0};
@@ -46,9 +46,11 @@ export class NodeLabelPainter{
         runs=centeredNodeRuns(item.rows,fontSize,fontSize*1.35,measure);
       }else{
         const lineHeight=fontSize*1.28;
-        let cap=Math.min(maxLines,Math.max(1,Math.floor((b.height-fontSize)/lineHeight)+1));
+        const capacity=Math.max(1,Math.floor((b.height-fontSize)/lineHeight)+1);
+        let cap=vertical?capacity:Math.min(maxLines,capacity);
         do{
-          runs=centeredNodeRuns(nodeTextRows(text,b.width,cap,measure),fontSize,lineHeight,measure);
+          const rows=vertical?verticalTextRows(text,cap,glyph=>inkWidth(measure(glyph))<=b.width):nodeTextRows(text,b.width,cap,measure);
+          runs=centeredNodeRuns(rows,fontSize,lineHeight,measure);
           if(runs.every(({text,baseline})=>{const m=bounds(measure(text),fontSize);return baseline-m.ascent>=-b.height/2&&baseline+m.descent<=b.height/2;}))break;
           if(--cap<1)runs=[];
         }while(cap>0);

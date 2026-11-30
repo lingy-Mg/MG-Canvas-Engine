@@ -11,7 +11,7 @@ import {CardEditor} from "./card-editor.ts";
 import type {DraftTarget,TextDraft} from "../platform/workspace-store.ts";
 import {overflowEdit} from "../features/text-layout.ts";
 import { editKey, topicEditKey,textBoxWithSize,textHeight,MAX_LABEL_LENGTH,MAX_TOPIC_LENGTH,MAX_TEXT_LENGTH } from "../features/plain-text.ts";
-type NodeStyle=Readonly<{fill:string;weight:number}&({kind:"label";darkFill?:string;backdrop?:()=>string|undefined}|{kind:"topic";autoWidth:boolean;darkFill:string;darkColor:string;layout:(value:string)=>Box;present?:()=>Box|undefined})>
+type NodeStyle=Readonly<{fill:string;weight:number}&({kind:"label";darkFill?:string;vertical?:boolean;backdrop?:()=>string|undefined}|{kind:"topic";autoWidth:boolean;darkFill:string;darkColor:string;layout:(value:string)=>Box;present?:()=>Box|undefined})>
   | Readonly<{kind:"cell";next?:(step:number)=>void;maxLength?:number}>;
 type Follow="child"|"sibling";
 type Finish=(text?:string,follow?:Follow,outside?:boolean)=>void;
@@ -218,12 +218,14 @@ export class TextOverlay {
     if(current.node){
       const lineHeight=current.node.kind==="topic"?1.35:1.28;
       const topic=current.node.kind==="topic";
-      const fieldWidth=topic?Math.min(Math.max(1,width-16),Math.max(48,current.box.width*font/current.item.fontSize)):Math.max(1,boxW);
+      const vertical=current.node.kind==="label"&&current.node.vertical;
+      const fieldWidth=topic?Math.min(Math.max(1,width-16),Math.max(48,current.box.width*font/current.item.fontSize)):
+        vertical?Math.min(Math.max(1,width-16),Math.max(boxW,font*10)):Math.max(1,boxW);
       const maxHeight=topic?Math.max(1,height-16):Math.max(boxH,font*lineHeight+4);
       style.width=fieldWidth+"px";style.maxHeight=maxHeight+"px";
       style.font=nodeFont(font,current.node.weight);style.lineHeight=String(lineHeight);
       const fieldHeight=topic?Math.min(maxHeight,current.frame.offsetHeight||Math.max(boxH,font*lineHeight+4)):maxHeight;
-      const x=topic?Math.max(left+8,Math.min(origin.x+(boxW-fieldWidth)/2,right-8-fieldWidth)):origin.x;
+      const x=topic||vertical?Math.max(left+8,Math.min(origin.x+(boxW-fieldWidth)/2,right-8-fieldWidth)):origin.x;
       const y=topic?Math.max(top+8+fieldHeight/2,Math.min(origin.y+boxH/2,bottom-8-fieldHeight/2)):origin.y+boxH/2;
       style.left=x+"px";style.top=y+"px";
       if(!topic)style.transform="translateY(-50%) rotate("+current.box.rotation+"rad)";

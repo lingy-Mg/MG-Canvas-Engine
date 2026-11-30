@@ -21,7 +21,9 @@ export type Id = string;
 export const TOPIC_PORT_IDS = ["east", "west"] as const;
 export type Anchor = Readonly<{ kind: "anchor"; objectId: Id; portId: PortId; topicId?: Id }>;
 export type Endpoint = Anchor | Readonly<{ kind: "free"; point: Point }>;
-export type ShapeObject = Box & Readonly<{ kind: "shape"; id: Id; shape: ShapeKind; cornerRadius: number; fill: string; stroke: string; strokeWidth?: number; label: string; labelFontSize?:number; content?:CardStyle }>;
+export type FlowLabelDirection="horizontal"|"vertical";
+export const isFlowLabelDirection=(value:unknown):value is FlowLabelDirection=>value==="horizontal"||value==="vertical";
+export type ShapeObject = Box & Readonly<{ kind: "shape"; id: Id; shape: ShapeKind; cornerRadius: number; fill: string; stroke: string; strokeWidth?: number; label: string; labelFontSize?:number; labelDirection?:FlowLabelDirection; content?:CardStyle }>;
 export const validFlowLabelSize=(v:unknown):v is number=>typeof v==="number"&&Number.isInteger(v)&&v>=8&&v<=72;
 export type CardObject=ShapeObject & Readonly<{content:CardStyle}>;
 export function isCard(item:BoardObject|undefined):item is CardObject{return item?.kind==="shape"&&item.content!==undefined;}
@@ -215,8 +217,9 @@ function validateStructure(input: unknown): readonly ValidationIssue[] {
     if (!ordered.has(id)) add(path, "object absent from order");
     if (!isId(id) || !isRecord(obj) || obj.id !== id) { add(path, "invalid or mismatched object id"); continue; }
     if (obj.kind === "shape") {
-      if (!isBox(obj) || !allowedKeys(obj, ["id", "kind", "at", "width", "height", "rotation", "shape", "cornerRadius", "fill", "stroke", "strokeWidth", "label","labelFontSize","content"]) || !inList(obj.shape, ["rect", "triangle", "diamond"]) || typeof obj.cornerRadius !== "number" || !Number.isFinite(obj.cornerRadius) || obj.cornerRadius < 0 || typeof obj.fill !== "string" || typeof obj.stroke !== "string" || ("strokeWidth" in obj && (typeof obj.strokeWidth !== "number" || !Number.isFinite(obj.strokeWidth) || obj.strokeWidth < 0 || obj.strokeWidth > MAX_SHAPE_STROKE)) || typeof obj.label !== "string" ||
+      if (!isBox(obj) || !allowedKeys(obj, ["id", "kind", "at", "width", "height", "rotation", "shape", "cornerRadius", "fill", "stroke", "strokeWidth", "label","labelFontSize","labelDirection","content"]) || !inList(obj.shape, ["rect", "triangle", "diamond"]) || typeof obj.cornerRadius !== "number" || !Number.isFinite(obj.cornerRadius) || obj.cornerRadius < 0 || typeof obj.fill !== "string" || typeof obj.stroke !== "string" || ("strokeWidth" in obj && (typeof obj.strokeWidth !== "number" || !Number.isFinite(obj.strokeWidth) || obj.strokeWidth < 0 || obj.strokeWidth > MAX_SHAPE_STROKE)) || typeof obj.label !== "string" ||
         ("labelFontSize" in obj&&(!validFlowLabelSize(obj.labelFontSize)||"content" in obj)) ||
+        ("labelDirection" in obj&&(!isFlowLabelDirection(obj.labelDirection)||"content" in obj)) ||
         ("content" in obj && (obj.shape!=="rect"||!validCardStyle(obj.content)||obj.label.length>MAX_CARD_TEXT))) {
         add(path, "invalid shape geometry or style");
       } else {

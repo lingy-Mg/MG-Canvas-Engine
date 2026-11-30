@@ -26,7 +26,8 @@ const write={
 const shape=choice("rect","diamond","triangle"),port=choice("north","east","south","west");
 const label=text(MAX_LABEL_LENGTH);
 const labelFontSize:ToolSchema={type:"integer",minimum:8,maximum:72,description:"Native node or edge label size in world pixels at 100% zoom."};
-const nodeFields={id:stableId,label,labelFontSize,shape,width:size,height:size,fill:text(128),stroke:text(128)};
+const labelDirection=choice("horizontal","vertical");
+const nodeFields={id:stableId,label,labelFontSize,labelDirection,shape,width:size,height:size,fill:text(128),stroke:text(128)};
 const edgeFields={id:stableId,from:stableId,to:stableId,fromPort:port,toPort:port,label,labelFontSize,
   routing:choice("straight","orthogonal","curve"),arrow:choice("none","start","end","both"),stroke:text(128)};
 const op=(name:string,fields:Record<string,ToolSchema>,required:string[])=>schemaObject({op:{const:name},...fields},["op",...required]);
@@ -34,7 +35,7 @@ const endpoint:ToolSchema={oneOf:[
   schemaObject({kind:{const:"anchor"},objectId:stableId,topicId:stableId,portId:port},["kind","objectId","portId"]),
   schemaObject({kind:{const:"free"},point},["kind","point"]),
 ]};
-const updateFields:ToolSchema={type:"object",properties:{at:point,origin:point,width:size,height:size,labelFontSize,from:endpoint,to:endpoint},
+const updateFields:ToolSchema={type:"object",properties:{at:point,origin:point,width:size,height:size,labelFontSize,labelDirection,from:endpoint,to:endpoint},
   description:"Changed native fields only, e.g. {label}, {at:{x,y}} or {text}. To rewire a connector, set from or to to {kind:'anchor',objectId,portId}. For a mind-map port, use the map as objectId, add topicId, and choose east or west. Use canvas_read detail full to inspect other fields."};
 const editOperation:ToolSchema={oneOf:[
   op("node",{...nodeFields,x:integer,y:integer},["id","x","y"]),

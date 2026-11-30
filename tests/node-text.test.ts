@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { demo } from "../app/demo.ts";
 import { buildScene,flowLabelBox,hitTest } from "../scene/board.ts";
 import {localToWorld} from "../core/geometry.ts";
-import { centeredNodeRuns,nodeTextRows } from "../renderers/canvas2d/node-text.ts";
+import { centeredNodeRuns,nodeTextRows,NodeLabelPainter } from "../renderers/canvas2d/node-text.ts";
 import { layoutMap } from "../features/mindmap-layout.ts";
 
 const fake=(text:string)=>{
@@ -29,6 +29,24 @@ test("node wrapping has strict measured width, line cap, ellipsis, and intact gr
   assert.deepEqual(nodeTextRows("é中文",10,3,fake),["é","中","文"]);
   assert.deepEqual(nodeTextRows("任务A\n完成",35,2,fake),["任务A","完成"]);
   assert.deepEqual(nodeTextRows("审批",1,1,fake),[]);
+});
+
+test("vertical flow labels paint a centered column of intact graphemes beyond the horizontal line cap",()=>{
+  const base=demo.objects["flow-source"];assert(base.kind==="shape");
+  const source={...base,width:54,height:180,label:"运维\r\n👩‍💻保障体系",labelDirection:"vertical" as const};
+  const scene=buildScene({...demo,objects:{...demo.objects,[source.id]:source}});
+  const item=scene.find(group=>group.id===source.id)?.items.find(item=>item.kind==="nodeLabel");
+  assert(item?.kind==="nodeLabel"&&item.vertical);
+  const glyphs:{text:string;x:number;y:number}[]=[];
+  const context={measureText:fake,fillText:(text:string,x:number,y:number)=>glyphs.push({text,x,y})} as unknown as CanvasRenderingContext2D;
+  const painter=new NodeLabelPainter();
+  painter.draw(context,item);
+  assert.deepEqual(glyphs.map(glyph=>glyph.text),["运","维","👩‍💻","保","障","体","系"]);
+  assert.equal(new Set(glyphs.map(glyph=>glyph.x)).size,1);
+  assert(glyphs.every((glyph,index)=>index===0||glyph.y>glyphs[index-1].y));
+  glyphs.length=0;
+  painter.draw(context,{...item,box:{...item.box,height:35}});
+  assert.deepEqual(glyphs.map(glyph=>glyph.text),["运","…"]);
 });
 
 test("node projection uses the actual shape center and one-line diamond safe band, keeps pick boxes",()=>{

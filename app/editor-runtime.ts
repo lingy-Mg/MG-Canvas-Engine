@@ -793,6 +793,13 @@ function nodeForm(item:ShapeObject,owner:HTMLElement):HTMLDivElement{
     });
   }
   live.input(input,"修改节点文字",d=>(d.objects[item.id] as ShapeObject).label,d=>withFlowNodeLabel(d.objects[item.id] as ShapeObject,input.value));
+  const direction=propertyWidget(form,{kind:"select",name:"flow-label-direction",caption:"文字方向",values:[["horizontal","横排"],["vertical","竖排"]]}).querySelector("select")!;
+  live.watch(()=>{direction.value=(editor.doc.objects[item.id] as ShapeObject).labelDirection??"horizontal";});
+  direction.addEventListener("change",()=>live.write(direction,"修改节点文字方向",d=>{
+    const shape=d.objects[item.id] as ShapeObject;
+    const labelDirection=direction.value==="vertical"?"vertical":"horizontal";
+    return labelDirection===(shape.labelDirection??"horizontal")?shape:{...shape,labelDirection};
+  },false));
   block.append(form);
   actionButton(block,owner,"删除节点",()=>{if(live.current())deleteFlowSelection(editor);}).dataset.action="delete";
   return block;
@@ -2787,7 +2794,7 @@ function startFlowLabel(item:ShapeObject,screen?:Point){
       setFlowNodeLabel(editor,item.id,text);
     }
     updateChrome();invalidate();if(!outside)canvas.focus({preventScroll:true});
-  },{kind:"label",fill:item.fill,darkFill,weight:700,backdrop:()=>view.labelBackdrop(item.id)},true,{kind:"label",id:item.id});
+  },{kind:"label",fill:item.fill,darkFill,weight:700,vertical:item.labelDirection==="vertical",backdrop:()=>view.labelBackdrop(item.id)},true,{kind:"label",id:item.id});
   updateChrome();placeOverlay();invalidate();
 }
 

@@ -69,6 +69,17 @@ def verify(context, url):
     expect(page.locator("#layers .layer")).to_have_count(len(expected["document"]["objects"]))
     layer.click()
     page.locator("#text-format-bar").get_by_role("button", name="节点文字", exact=True).click()
+    direction = page.locator('select[name="flow-label-direction"]')
+    expect(direction).to_have_value("horizontal")
+    direction.select_option("vertical")
+    expect(direction).to_have_value("vertical")
+    result = page.evaluate("""async () => (await mgCanvasTools.callTool('canvas_read',
+        {detail: 'full', ids: ['flow-submit']})).structuredContent""")
+    assert result["objects"][0]["object"]["labelDirection"] == "vertical", result
+    page.locator("#undo").click()
+    if not direction.is_visible():
+        page.locator("#text-format-bar").get_by_role("button", name="节点文字", exact=True).click()
+    expect(direction).to_have_value("horizontal")
     label = page.get_by_role("textbox", name="节点文字", exact=True)
     label.fill("React QA")
     label.press("Enter")

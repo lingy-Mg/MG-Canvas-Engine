@@ -1,10 +1,10 @@
-import { assertDocument, freezeData, isBranchColors, isMindBranchStructure, isRecord, isStructuredMindLayout, objectById, readDocument, validFlowLabelSize } from "../core/document.ts";
+import { assertDocument, freezeData, isBranchColors, isFlowLabelDirection, isMindBranchStructure, isRecord, isStructuredMindLayout, objectById, readDocument, validFlowLabelSize } from "../core/document.ts";
 import type { BoardDocument, BoardObject, Id, MindBranchStructure, MindMap, StructuredMindLayout, Topic } from "../core/document.ts";
 import {calendarDay} from "../core/calendar-date.ts";
 import {isMindStructureData,isMindStructureOptions} from "../core/mind-structure.ts";
 import type {MindStructureData,MindStructureOptions} from "../core/mind-structure.ts";
 import {MAX_CARD_TEXT,validCardStyle} from "../core/card.ts";
-import type {ShapeObject} from "../core/document.ts";
+import type {FlowLabelDirection,ShapeObject} from "../core/document.ts";
 import { assertAsset, AssetVault, MAX_IMAGE_BYTES, MAX_TOTAL_ASSET_BYTES } from "../features/image-assets.ts";
 import type { AssetPayload } from "../features/image-assets.ts";
 import { EDITABLE_PROJECT_VERSION, formatEditableBoard, packEditableBoard, readEditableBoard } from "./editable-project.ts";
@@ -212,6 +212,7 @@ export function encodeProject(doc:BoardDocument,vault:AssetVault,names?:ProjectN
   // Legacy readers validate object keys, and ignore optional package metadata.
   const uneditedConnectors:Id[]=[],shadowlessImages:Id[]=[],portCurves:Id[]=[],autoFrom:Id[]=[],autoTo:Id[]=[];
   const flowLabelSizes:Record<Id,number>=Object.create(null);
+  const flowLabelDirections:Record<Id,FlowLabelDirection>=Object.create(null);
   const topicCompletions:TopicValues<boolean>=Object.create(null);
   const topicDates:TopicValues<string>=Object.create(null);
   const topicStructureData:TopicValues<MindStructureData>=Object.create(null);
@@ -239,7 +240,14 @@ export function encodeProject(doc:BoardDocument,vault:AssetVault,names?:ProjectN
       }
       return packTopicFields(packMapStyle(item),topicCompletions,topicDates,topicStructureData,topicBranchStructures);
     }
-    if(item.kind==="shape")return packCard(item);
+    if(item.kind==="shape"){
+      if(item.labelDirection!==undefined){
+        const {labelDirection,...stored}=item;
+        flowLabelDirections[item.id]=labelDirection;
+        return stored;
+      }
+      return packCard(item);
+    }
     if(item.kind==="connector"&&(item.unedited||item.portCurve||item.autoPorts)){
       if(item.autoPorts==="from"||item.autoPorts==="both")autoFrom.push(item.id);
       if(item.autoPorts==="to"||item.autoPorts==="both")autoTo.push(item.id);
@@ -253,6 +261,7 @@ export function encodeProject(doc:BoardDocument,vault:AssetVault,names?:ProjectN
     return item;
   });
   const result=JSON.stringify({format:PROJECT_NAME,version:1,document,assets,...readProjectNames(names),...(Object.keys(flowLabelSizes).length?{flowLabelSizes}:{}),
+    ...(Object.keys(flowLabelDirections).length?{flowLabelDirections}:{}),
     ...(Object.keys(topicCompletions).length?{topicCompletions}:{}),...(Object.keys(mindLayouts).length?{mindLayouts}:{}),
     ...(Object.keys(topicDates).length?{topicDates}:{}),
     ...(Object.keys(topicStructureData).length?{topicStructureData}:{}),
@@ -283,7 +292,8 @@ export function decodeProject(json:string):ProjectPackage {
   const unpacked=readProjectDocument(data.document,"uneditedConnectors" in data?data.uneditedConnectors:undefined,
     "shadowlessImages" in data?data.shadowlessImages:undefined,"portCurves" in data?data.portCurves:undefined,
     "autoFrom" in data?data.autoFrom:undefined,"autoTo" in data?data.autoTo:undefined,"flowLabelSizes" in data?data.flowLabelSizes:undefined);
-  const layouts=unpackMindLayouts(unpacked,"mindLayouts" in data?data.mindLayouts:undefined);
+  const directed=unpackFlowLabelDirections(unpacked,"flowLabelDirections" in data?data.flowLabelDirections:undefined);
+  const layouts=unpackMindLayouts(directed,"mindLayouts" in data?data.mindLayouts:undefined);
   const fishbone=unpackFishboneDirections(layouts,"fishboneDirections" in data?data.fishboneDirections:undefined);
   const styles=unpackStructureOptions(fishbone,"mindStructureOptions" in data?data.mindStructureOptions:undefined);
   const completed=unpackTopicField(styles,"topicCompletions" in data?data.topicCompletions:undefined,"completed",value=>typeof value==="boolean","工程中的脑图完成记录无效。");
@@ -291,6 +301,18 @@ export function decodeProject(json:string):ProjectPackage {
   const table=unpackTopicField(dated,"topicStructureData" in data?data.topicStructureData:undefined,"structureData",isMindStructureData,"工程中的脑图表格数据无效。");
   const doc=unpackTopicField(table,"topicBranchStructures" in data?data.topicBranchStructures:undefined,"branchStructure",isMindBranchStructure,"工程中的子分支结构无效。");
   return {document:doc,assets:readAssets(doc,data.assets as Record<Id,unknown>),...readProjectNames(data)};
+}
+function unpackFlowLabelDirections(doc:BoardDocument,directions:unknown):BoardDocument{
+  if(directions===undefined)return doc;
+  if(!isRecord(directions))throw new Error("工程中的流程标签方向表无效。");
+  const objects={...doc.objects};
+  for(const [id,direction] of Object.entries(directions)){
+    const item=objectById(doc,id);
+    if(!isFlowLabelDirection(direction)||item?.kind!=="shape"||item.content||
+      (item.labelDirection!==undefined&&item.labelDirection!==direction))throw new Error("工程中的流程标签方向或对象引用无效。");
+    objects[id]={...item,labelDirection:direction};
+  }
+  return freezeData({...doc,objects});
 }
 function readAssets(doc:BoardDocument,payload:Record<Id,unknown>):AssetPayload[]{
   const keys=Object.keys(payload);

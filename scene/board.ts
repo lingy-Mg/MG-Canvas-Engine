@@ -47,7 +47,7 @@ export type Primitive = Readonly<{topicAlpha?:number}>&(
   | Readonly<{ kind:"path"; points:readonly Point[]; color:string; darkColor?:string; width:number; segments?:readonly PathSegment[]; curved?:boolean; closed?:boolean; fill?:string; arrow?:"none"|"start"|"end"|"both"; arrows?:ConnectorArrows; junction?:UnderlineJunction }>
   | Readonly<{ kind:"image"; box:Box; assetId:Id;shadow?:false }>
   | Readonly<{ kind:"ink"; points:readonly InkPoint[]; color:string; highlighter?:true; subpixel?:true }>
-  | Readonly<{ kind:"nodeLabel"; box:Box; topicId?:Id; text:string; rows?:readonly string[]; fontSize:number; color:string; darkColor?:string; weight:number; maxLines:number; labelFill?:string }>
+  | Readonly<{ kind:"nodeLabel"; box:Box; topicId?:Id; text:string; rows?:readonly string[]; fontSize:number; color:string; darkColor?:string; weight:number; maxLines:number; labelFill?:string; vertical?:true }>
   | Readonly<TextFace & TextPaint & { kind:"textBlock"; box:Box; lines:readonly string[]; textAlign:"left"|"center"|"right"; fontSize:number;clip?:true;cell?:CellAddress;strike?:boolean;underline?:boolean }>);
 export type ScenePick = Readonly<{ shape:ShapeKind; box:Box; radius?:number } | { points:readonly Point[]; hitPad?:number } | {segments:readonly PathSegment[];hitPad:number;filled:boolean} | { ink:readonly InkPoint[] }>;
 type Pick=ScenePick;
@@ -165,6 +165,7 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
       }else if(object.label){
         items.push({kind:"nodeLabel",box:flowLabelBox(object),text:object.label,
           fontSize:object.labelFontSize??13,weight:700,color:diagramInk(object.fill,"light"),
+          ...(object.labelDirection==="vertical"?{vertical:true as const}:{}),
           labelFill:object.fill,...(dark&&dark.fill!=="transparent"?{darkColor:canvasThemes.dark.ink}:{}),maxLines:object.shape==="diamond"?1:3});
       }
     } else if (object.kind === "connector") {

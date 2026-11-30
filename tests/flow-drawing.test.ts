@@ -155,6 +155,34 @@ test("generated type sizes stay with native nodes and edges through projects and
   }
   assert.equal(flowLabelSizes.B,node(doc,"B").labelFontSize);
 });
+test("vertical label direction survives saving, reopening, clipboard and undo without changing ports",()=>{
+  const {doc}=document({mermaid:"flowchart LR; A[运维保障体系] --> B[处理]"});
+  const editor=new EditorSession(doc),vault=new AssetVault();
+  const before=editor.doc;
+  executeBatch(editor,vault,[{op:"update",id:"A",fields:{labelDirection:"vertical"}}]);
+  const changed=editor.doc;
+  assert.equal(node(changed,"A").label,"运维保障体系");
+  assert.equal(node(changed,"A").labelDirection,"vertical");
+  for(const id of before.order.filter(id=>before.objects[id].kind==="connector"))assert.deepEqual(changed.objects[id],before.objects[id]);
+  for(const format of ["editable","legacy"] as const){
+    const encoded=encodeProject(changed,vault,{},format);
+    assert.deepEqual(decodeProject(encoded).document,structuredClone(changed));
+    if(format==="legacy"){
+      const {flowLabelDirections,...fallback}=JSON.parse(encoded);
+      assert.deepEqual(flowLabelDirections,{A:"vertical"});
+      assert.equal(fallback.document.objects.A.labelDirection,undefined);
+      assert.equal(node(decodeProject(JSON.stringify(fallback)).document,"A").labelDirection,undefined);
+      assert.throws(()=>decodeProject(JSON.stringify({...fallback,flowLabelDirections:{unknown:"vertical"}})),/流程标签方向/);
+    }
+  }
+  const clipboard=decodeClipboard(encodeClipboard({document:changed,assets:[]}))!;
+  assert.equal(node(clipboard.document,"A").labelDirection,"vertical");
+  executeBatch(editor,vault,[{op:"update",id:"A",fields:{labelDirection:"horizontal"}}]);
+  assert.equal(node(editor.doc,"A").labelDirection,"horizontal");
+  editor.undo();assert.equal(editor.doc,changed);
+  editor.undo();assert.equal(editor.doc,before);
+  editor.redo();assert.equal(editor.doc,changed);
+});
 test("two generated diagrams and an existing note retain readable type at 650 × 760 whole-board fit",()=>{
   const note:ShapeObject={id:"existing-note",kind:"shape",shape:"rect",at:{x:0,y:0},width:188,height:72,
     rotation:0,cornerRadius:8,fill:"#FFF4BA",stroke:"#9B824B",label:"原有便签｜保留编辑约定",content:{kind:"sticky",fontSize:18}};

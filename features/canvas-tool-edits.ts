@@ -1,5 +1,5 @@
 import {isId,objectById} from "../core/document.ts";
-import type {BoardDocument,Connector,ShapeObject} from "../core/document.ts";
+import type {BoardDocument,Connector,FlowLabelDirection,ShapeObject} from "../core/document.ts";
 import {flowGroupOf,groupUnit} from "../core/flow-groups.ts";
 import type {PortId,ShapeKind} from "../core/geometry.ts";
 import type {EditorSession} from "../session/editor.ts";
@@ -7,7 +7,7 @@ import {CommandError,executeBatch} from "./board-commands.ts";
 import {DEFAULT_FLOW_ROUTE,newConnector,shapePreset,withFlowNodeLabel} from "./flow.ts";
 import type {AssetVault} from "./image-assets.ts";
 
-type NodeOp={op:"node";id:string;x:number;y:number;width?:number;height?:number;shape?:ShapeKind;label?:string;labelFontSize?:number;fill?:string;stroke?:string};
+type NodeOp={op:"node";id:string;x:number;y:number;width?:number;height?:number;shape?:ShapeKind;label?:string;labelFontSize?:number;labelDirection?:FlowLabelDirection;fill?:string;stroke?:string};
 type EdgeOp={op:"edge";id:string;from:string;to:string;fromPort?:PortId;toPort?:PortId;label?:string;labelFontSize?:number;routing?:Connector["routing"];arrow?:Connector["arrow"];stroke?:string};
 export type CanvasEdit=NodeOp|EdgeOp|{op:"update";id:string;group?:string;fields:Record<string,unknown>}|{op:"remove";id:string;group?:string}|
   {op:"topic";id:string;topicId:string;fields:{text?:string;collapsed?:boolean}}|{op:"cell";id:string;row:number;col:number;text:string};
@@ -17,7 +17,8 @@ function fail(index:number,id:string,message:string,code="INVALID"):never{
 function node(op:NodeOp):ShapeObject{
   const shape=shapePreset(op.shape==="diamond"?"decision":op.shape==="triangle"?"triangle":"process",{x:0,y:0},op.id);
   return {...withFlowNodeLabel(shape,op.label??shape.label),at:{x:op.x,y:op.y},width:op.width??shape.width,height:op.height??shape.height,
-    fill:op.fill??shape.fill,stroke:op.stroke??shape.stroke,...(op.labelFontSize===undefined?{}:{labelFontSize:op.labelFontSize})};
+    fill:op.fill??shape.fill,stroke:op.stroke??shape.stroke,...(op.labelFontSize===undefined?{}:{labelFontSize:op.labelFontSize}),
+    ...(op.labelDirection===undefined?{}:{labelDirection:op.labelDirection})};
 }
 function edge(op:EdgeOp):Connector{
   const line=newConnector({kind:"anchor",objectId:op.from,portId:op.fromPort??"east"},
