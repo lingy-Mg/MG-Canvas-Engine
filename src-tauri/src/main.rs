@@ -893,24 +893,26 @@ mod workbench {
         }
     }
 
-    async fn flush_project_settings(app: AppHandle) -> bool {
-        tokio::task::spawn_blocking(move || app.state::<Workbenches>().flush_settings())
+    async fn flush_project_settings(settings: Arc<ProjectSettings>) -> bool {
+        tokio::task::spawn_blocking(move || settings.flush())
             .await
             .is_ok_and(|result| result.is_ok())
     }
 
     async fn save_recent_projects(app: AppHandle) {
+        let workbenches = app.state::<Workbenches>();
+        let settings = workbenches.project_settings();
         loop {
-            app.state::<Workbenches>().settings_changed.notified().await;
+            workbenches.settings_changed.notified().await;
             tokio::time::sleep(Duration::from_millis(400)).await;
-            if !flush_project_settings(app.clone()).await {
+            if !flush_project_settings(settings.clone()).await {
                 tokio::time::sleep(Duration::from_secs(3)).await;
-                flush_project_settings(app.clone()).await;
+                flush_project_settings(settings.clone()).await;
             }
         }
     }
 
-    pub fn run() -> Result<(), Box<dyn std::error::Error>> {
+    pub fn run() -> Result<i32, Box<dyn std::error::Error>> {
         let request = initial_request()?;
         let runtime = pipe::runtime()?;
         let endpoint = pipe::Endpoint::current()?;
@@ -926,7 +928,7 @@ mod workbench {
                     match runtime.block_on(endpoint.exchange(&request)) {
                         Ok(result) => {
                             show_failure(&result);
-                            return Ok(());
+                            return Ok(0);
                         }
                         // The primary can close between our claim and the connection attempt.
                         Err(failure) if failure.code == "NO_WINDOW" && !claim_retried => {
@@ -945,6 +947,7 @@ mod workbench {
         let (stop_server, shutdown) = tokio::sync::oneshot::channel();
         let worker = std::thread::spawn(move || {
             if let Ok(app) = startup.recv() {
+                let settings = app.state::<Workbenches>().project_settings();
                 runtime.block_on(async move {
                     let initial = match request {
                         Request::Open { path } => Some((path, false)),
@@ -975,7 +978,6 @@ mod workbench {
                         }
                     }
                     let settings_worker = tokio::spawn(save_recent_projects(app.clone()));
-                    let final_settings = app.clone();
                     tokio::spawn(async move {
                         if let Err(error) = listen(endpoint, server, app).await {
                             let _ = std::thread::spawn(move || error_dialog(&error.to_string()));
@@ -983,13 +985,13 @@ mod workbench {
                     });
                     let _ = shutdown.await;
                     settings_worker.abort();
-                    flush_project_settings(final_settings).await;
+                    flush_project_settings(settings).await;
                 });
             }
             runtime.shutdown_background();
         });
 
-        let result = tauri::Builder::default()
+        let app = tauri::Builder::default()
             .menu(workbench_menu::build)
             .on_menu_event(workbench_menu::dispatch)
             .manage(workbenches)
@@ -1049,7 +1051,9 @@ mod workbench {
                 start_server.send(app.handle().clone())?;
                 Ok(())
             })
-            .run(mg_canvas_desktop::desktop_context());
+            .build(mg_canvas_desktop::desktop_context());
+        // Return from the event loop so the primary instance can finish writing recent settings.
+        let result = app.map(|app| app.run_return(|_, _| {}));
         let _ = stop_server.send(());
         let _ = worker.join();
         result.map_err(Into::into)
@@ -1058,9 +1062,13 @@ mod workbench {
 
 #[cfg(windows)]
 fn main() {
-    if let Err(error) = workbench::run() {
-        workbench::error_dialog(&error.to_string());
-        std::process::exit(1);
+    match workbench::run() {
+        Ok(0) => {}
+        Ok(code) => std::process::exit(code),
+        Err(error) => {
+            workbench::error_dialog(&error.to_string());
+            std::process::exit(1);
+        }
     }
 }
 

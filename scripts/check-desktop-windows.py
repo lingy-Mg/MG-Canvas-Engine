@@ -11,6 +11,7 @@ from runpy import run_path
 import socket
 import subprocess
 import tempfile
+from time import perf_counter
 import uuid
 
 from playwright.sync_api import expect, sync_playwright
@@ -22,23 +23,34 @@ ROOT, native_menu, dismiss_file_dialog, wait_for = (
 )
 
 
-def minimize_active(pid):
+def foreground_window(pid):
     user32 = ctypes.WinDLL("user32")
     user32.GetForegroundWindow.restype = wintypes.HWND
     user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    hwnd = user32.GetForegroundWindow()
+    owner = wintypes.DWORD()
+    if hwnd and user32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner)) and owner.value == pid:
+        return hwnd
+
+
+def minimize_active(pid):
+    user32 = ctypes.WinDLL("user32")
     user32.ShowWindowAsync.argtypes = [wintypes.HWND, ctypes.c_int]
     user32.IsIconic.argtypes = [wintypes.HWND]
 
-    def active():
-        hwnd = user32.GetForegroundWindow()
-        owner = wintypes.DWORD()
-        if hwnd and user32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner)) and owner.value == pid:
-            return hwnd
-
-    hwnd = wait_for(active)
+    hwnd = wait_for(lambda: foreground_window(pid))
     assert user32.ShowWindowAsync(hwnd, 6)  # SW_MINIMIZE
     wait_for(lambda: user32.IsIconic(hwnd))
-    return lambda: not user32.IsIconic(hwnd) and active() == hwnd
+    return lambda: not user32.IsIconic(hwnd) and foreground_window(pid) == hwnd
+
+
+def close_last_window(process, page):
+    user32 = ctypes.WinDLL("user32")
+    user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    with page.expect_event("close"):
+        hwnd = wait_for(lambda: foreground_window(process.pid))
+        assert user32.PostMessageW(hwnd, 0x0010, 0, 0)  # WM_CLOSE
+    assert process.wait(timeout=15) == 0
 
 
 def verify(cli, gui, work):
@@ -65,6 +77,16 @@ def verify(cli, gui, work):
     processes = []
     env = os.environ | {"MGCANVAS_INSTANCE": f"desktop-windows-test-{uuid.uuid4()}",
                         "TMP": str(work), "TEMP": str(work)}
+    instance = hashlib.sha256(env["MGCANVAS_INSTANCE"].encode()).hexdigest()
+    settings_file = work / "mgcanvas-instances" / instance / "project-settings.json"
+
+    def saved_project():
+        return Path(json.loads(settings_file.read_bytes())["lastProject"])
+
+    def wait_for_preference(page, key, value):
+        page.wait_for_function("""([key, value]) => window.__TAURI_INTERNALS__
+            .invoke('desktop_project_settings', {}).then(settings => settings[key] === value)
+        """, arg=[key, value])
 
     def launch(*args, debug_port=None):
         launch_env = env | {"WEBVIEW2_USER_DATA_FOLDER": str(work / "webview")}
@@ -211,28 +233,69 @@ def verify(cli, gui, work):
             assert command("open", broken)["code"] == "INVALID"
             title(b, "工程丙")
             assert len(context.pages) == 3
+            assert command("open", first)["ok"]
+            assert command("read")["board"]["id"] == "windows-a"
+            assert command("open", third)["ok"]
+            assert command("read")["board"]["id"] == "windows-c"
 
             close(main)
             close(a)
             assert command("open", third)["ok"]
-            close(b)
-            assert running.wait(timeout=15) == 0
+            before = saved_project()
+            started = perf_counter()
+            close_last_window(running, b)
+            elapsed = (perf_counter() - started) * 1000
+            saved = saved_project()
 
             running, context, main = start(pw)
             title(main, "工程丙")
+            assert saved.samefile(third)
+            print(f"Normal close to process exit {elapsed:.1f} ms. Recent path {before.parent.name} to {saved.parent.name}.")
+
+            # A regular Windows reader prevents replacement until its handle is closed.
+            with settings_file.open("rb"):
+                assert command("open", second)["ok"]
+                title(main, "工程乙")
+                error = main.evaluate("""() => window.__TAURI_INTERNALS__.invoke('desktop_project_settings',
+                    {change: {key: 'openMode', value: 'newWindow'}}).then(() => null, error => String(error))""")
+                assert error and saved_project().samefile(third), error
+            started = perf_counter()
+            assert command("open", second)["ok"]
+            wait_for(lambda: saved_project().samefile(second))
+            print(f"Same-path focus after a rejected settings write persisted in {(perf_counter() - started) * 1000:.1f} ms.")
+
+            with settings_file.open("rb"):
+                assert command("open", third)["ok"]
+                title(main, "工程丙")
+                running.kill()
+                assert running.wait(timeout=15) != 0
+            assert saved_project().samefile(second)
+            running, context, main = start(pw)
+            title(main, "工程乙")
+            print("Forced termination restored the last written path while the new path was blocked.")
+
             with context.expect_page() as opened:
                 main.locator("#canvas").press("Control+n")
             title(opened.value, "未命名")
             close(opened.value)
-            close(main)
-            assert running.wait(timeout=15) == 0
+            before = saved_project()
+            started = perf_counter()
+            assert command("open", third)["ok"]
+            close_last_window(running, main)
+            elapsed = (perf_counter() - started) * 1000
+            saved = saved_project()
+            running, _, main = start(pw)
+            title(main, "工程丙")
+            assert before.samefile(second) and saved.samefile(third)
+            print(f"Immediate reuse and close in {elapsed:.1f} ms. Recent path {before.parent.name} to {saved.parent.name}.")
+            close_last_window(running, main)
 
             running, _, main = start(pw, first)
             title(main, "工程甲")
             dialog = settings(main)
             expect(dialog.locator("#desktop-open-mode")).to_have_value("reuseWindow")
             dialog.locator("#desktop-startup").select_option("blank")
-            expect(dialog.locator("#desktop-startup")).to_have_value("blank")
+            wait_for_preference(main, "startup", "blank")
             dialog.get_by_role("button", name="关闭设置").click()
             close(main)
             assert running.wait(timeout=15) == 0
@@ -241,7 +304,7 @@ def verify(cli, gui, work):
             title(main, "未命名")
             dialog = settings(main)
             dialog.locator("#desktop-startup").select_option("lastProject")
-            expect(dialog.locator("#desktop-startup")).to_have_value("lastProject")
+            wait_for_preference(main, "startup", "lastProject")
             dialog.get_by_role("button", name="关闭设置").click()
             close(main)
             assert running.wait(timeout=15) == 0

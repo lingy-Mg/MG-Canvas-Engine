@@ -157,7 +157,7 @@ impl Workbenches {
         &self,
         update: Option<PreferenceChange>,
     ) -> Result<(ProjectPreferences, bool), String> {
-        let settings = self.windows.lock().unwrap().settings.clone();
+        let settings = self.project_settings();
         let changed = match update {
             Some(change) => settings.change(change)?,
             None => false,
@@ -165,9 +165,8 @@ impl Workbenches {
         Ok((settings.preferences(), changed))
     }
 
-    pub fn flush_settings(&self) -> Result<bool, String> {
-        let settings = self.windows.lock().unwrap().settings.clone();
-        settings.flush()
+    pub fn project_settings(&self) -> Arc<ProjectSettings> {
+        self.windows.lock().unwrap().settings.clone()
     }
 
     pub fn route(
@@ -454,5 +453,41 @@ mod tests {
                 .unwrap(),
         );
         assert_eq!(startup.label, "main");
+    }
+
+    #[test]
+    fn final_flush_persists_the_latest_active_binding_after_windows_are_removed() {
+        let root = tempfile::tempdir().unwrap();
+        let settings_file = root.path().join("settings.json");
+        let a = file(root.path(), "a.mgcanvas");
+        let b = file(root.path(), "b.mgcanvas");
+        let c = file(root.path(), "c.mgcanvas");
+        let windows = Workbenches::default();
+        windows.init_settings(ProjectSettings::load(Some(settings_file.clone())));
+        windows.register("main".into());
+        windows.register("second".into());
+        windows.bind("main", Some(a.clone())).unwrap();
+        windows
+            .preferences(Some(PreferenceChange::Startup(Startup::LastProject)))
+            .unwrap();
+        let settings = windows.project_settings();
+
+        windows.focus("second");
+        windows.bind("second", Some(b.clone())).unwrap();
+        windows.bind("main", Some(c.clone())).unwrap();
+        assert_eq!(windows.startup_project(), Some(b.path));
+        windows.focus("main");
+        windows.remove("second");
+        windows.remove("main");
+        assert_eq!(
+            ProjectSettings::load(Some(settings_file.clone())).startup_project(),
+            Some(a.path)
+        );
+        assert!(settings.flush().unwrap());
+        assert_eq!(
+            ProjectSettings::load(Some(settings_file)).startup_project(),
+            Some(c.path)
+        );
+        assert!(!settings.flush().unwrap());
     }
 }
