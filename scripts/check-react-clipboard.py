@@ -43,7 +43,13 @@ HOOK = r"""(() => {
     const decode = window.createImageBitmap;
     window.createImageBitmap = (...args) => {
       window.createImageBitmap = decode;
-      return new Promise(resolve => { window.qaResumeImage = () => resolve(decode(...args)); });
+      return new Promise(resolve => {
+        window.qaResumeImage = () => {
+          const decoded = decode(...args);
+          resolve(decoded);
+          return decoded.then(() => {});
+        };
+      });
     };
   };
 })();"""
@@ -163,14 +169,15 @@ def verify(page):
     page.evaluate("qaHoldImage()")
     assert paste("", image=encoded, mime="image/png")
     page.wait_for_function("typeof window.qaResumeImage === 'function'")
+    assert "IMPORTING" in state()["blockingReasons"]
     empty = {"format": "mg-canvas.project", "version": 1, "assets": {},
              "document": {"schemaVersion": 1, "id": "new-generation", "theme": "paper", "order": [], "objects": {}, "assets": {}}}
     page.locator("#project-picker").set_input_files({"name": "other.mgcanvas", "mimeType": "application/json",
                                                      "buffer": json.dumps(empty).encode()})
     page.wait_for_function("async () => (await mgCanvasTools.callTool('canvas_read')).structuredContent.board.id === 'new-generation'")
-    assert "IMPORTING" in state()["blockingReasons"]
+    assert "IMPORTING" not in state()["blockingReasons"]
     page.evaluate("qaResumeImage()")
-    page.wait_for_function("async () => !(await mgCanvasTools.callTool('canvas_read')).structuredContent.blockingReasons.includes('IMPORTING')")
+    assert "IMPORTING" not in state()["blockingReasons"]
     assert state()["board"]["id"] == "new-generation" and state()["board"]["objectCount"] == 0
     print("React clipboard verified whole-board Markdown copy, focus, trust, exact text, image bytes, undo and generation isolation.")
 
