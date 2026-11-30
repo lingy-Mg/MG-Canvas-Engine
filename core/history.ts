@@ -27,6 +27,10 @@ export type HistoryResult = Readonly<{ state: History; changeSet: ChangeSet }>;
 
 const HISTORY_LIMIT = 100;
 const checkedDocuments=new WeakSet<BoardDocument>();
+/** Only snapshots already published by history may skip a second document validation. */
+export function isValidatedHistoryDocument(doc:BoardDocument):doc is ValidatedDocument{
+  return checkedDocuments.has(doc);
+}
 const unchanged = freezeData<ChangeSet>({
   added: [], updated: [], removed: [], invalidatedMaps: [], invalidatedConnectors: [],
   assetsChanged: [], orderChanged: false, themeChanged: false,

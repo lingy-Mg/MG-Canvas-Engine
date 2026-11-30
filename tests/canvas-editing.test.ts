@@ -18,18 +18,19 @@ import {topicBox,topicTier} from "../features/mindmap-layout.ts";
 function recorded(scene:Scene,editing?:{objectId:string;topicId?:string},theme:"light"|"dark"="light",cardPlaceholders=false,overviewZoom?:number){
   const texts=new Set<string>(),textColors=new Map<string,string>(),fills=new Set<string>(),triangles:Point[][]=[];
   const strokes:{color:string;cap:string;points:Point[];width:number}[]=[];
+  const paints:{color:string;path?:Path2D}[]=[];
   let path:Point[]=[];
   const arcs=new Map<string,number>();
   const methods={beginPath:()=>{path=[];},moveTo:(x:number,y:number)=>path.push({x,y}),lineTo:(x:number,y:number)=>path.push({x,y}),
     strokeStyle:"",lineCap:"",lineWidth:0,stroke(){strokes.push({color:this.strokeStyle,cap:this.lineCap,points:path,width:this.lineWidth});},
-    fillStyle:"",fill(){fills.add(this.fillStyle);if(path.length===3)triangles.push(path);},
+    fillStyle:"",fill(outline?:Path2D){fills.add(this.fillStyle);paints.push({color:this.fillStyle,path:outline});if(path.length===3)triangles.push(path);},
     arc(){arcs.set(this.fillStyle,(arcs.get(this.fillStyle)??0)+1);},
     fillText(text:string){texts.add(text);textColors.set(text,this.fillStyle);},measureText:(text:string)=>({width:Array.from(text).length*8})};
   const context=new Proxy(methods,{get:(target,key)=>Reflect.get(target,key)??(()=>{})});
   const view=new CanvasView({getContext:()=>context} as unknown as HTMLCanvasElement,{cardPlaceholders,overviewDetail:overviewZoom!==undefined});
   const camera=overviewZoom===undefined?fitScene(scene,800,550):{zoom:overviewZoom,offset:{x:40,y:40}};
   view.setTheme(theme);view.size(800,550,1);view.draw(scene,camera,[],undefined,undefined,editing);
-  return {texts,textColors,fills,triangles,strokes,arcs};
+  return {texts,textColors,fills,triangles,strokes,arcs,paints};
 }
 test("overview rendering drops unreadable labels while keeping their shape, selection and full-detail rendering",()=>{
   const original=demo.objects["flow-source"];assert(original.kind==="shape");
@@ -225,4 +226,28 @@ test("short double arrows share the available length; sampled curves span sample
   assert.deepEqual(elbow.shaft.slice(0,2),[p(0),p(12)]);
   assert.equal(elbow.heads[0][1].y,0);assert.equal(elbow.heads[0][2].y,0);
   assert.equal(connectorArrows([p(0),p(20)],2,"none"),undefined);
+});
+
+test("overview outlines reuse local geometry without changing overlap or rotated shapes",t=>{
+  const previous=Object.getOwnPropertyDescriptor(globalThis,"Path2D");
+  class RecordingOutline {
+    roundRect(){}
+    moveTo(){}
+    arc(){}
+    lineTo(){}
+    closePath(){}
+  }
+  Object.defineProperty(globalThis,"Path2D",{configurable:true,value:RecordingOutline});
+  t.after(()=>{if(previous)Object.defineProperty(globalThis,"Path2D",previous);else Reflect.deleteProperty(globalThis,"Path2D");});
+  const first=demo.objects["flow-source"];assert(first.kind==="shape");
+  const upper={...first,id:"paint-upper",fill:"#654daa"},rotated={...first,id:"paint-rotated",fill:"#ac4466",rotation:.5};
+  const scene=buildScene({...demo,order:[first.id,upper.id,rotated.id],objects:{[first.id]:first,[upper.id]:upper,[rotated.id]:rotated}});
+  const overview=recorded(scene,undefined,"light",false,.05);
+  const colors=[first.fill,upper.fill,rotated.fill];
+  const layers=overview.paints.filter(paint=>colors.includes(paint.color));
+  assert.deepEqual(layers.map(paint=>paint.color),colors);
+  assert(layers[0].path);
+  assert.strictEqual(layers[0].path,layers[1].path);
+  assert.equal(layers[2].path,undefined);
+  assert.equal(hitTest(scene,{x:first.at.x+first.width/2,y:first.at.y+first.height/2},0),rotated.id);
 });

@@ -1,6 +1,11 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {BoardDownloads} from "../app/board-downloads.ts";
+import {projectDownload} from "../app/project-transfer.ts";
+import {createHistory} from "../core/history.ts";
+import {decodeProject} from "../platform/project.ts";
+import type {ProjectWork} from "../platform/project-worker.ts";
+import {cacheFixture} from "./fixtures/cache-images.ts";
 import {mixed} from "./fixtures/mixed.ts";
 
 test("each requested download clicks a link while a version reuses bytes through cancellation and expiry",t=>{
@@ -39,4 +44,41 @@ test("each requested download clicks a link while a version reuses bytes through
   assert.equal(encoded,3);
   exports.dispose();assert.equal(timers.size,0);
   assert.deepEqual(revoked,["blob:1","blob:2","blob:3","blob:4"]);
+});
+
+test("a failed private export worker retries with the captured original image and still validates other callers",async t=>{
+  const {document,vault}=cacheFixture(true),{doc}=createHistory(document);
+  const [id]=Object.keys(doc.assets),original=vault.get(id)!.bytes;
+  const globals=["Worker","__PROJECT_WORKER_SOURCE__"] as const;
+  const previous=globals.map(key=>Object.getOwnPropertyDescriptor(globalThis,key));
+  let sent=false,terminated=false;
+  class FailingWorker {
+    onerror?:(event:Event)=>void;
+    postMessage(request:ProjectWork){
+      assert(request.kind==="write");
+      assert.strictEqual(request.doc,doc);
+      assert.deepEqual(request.assets.get(id),original);
+      sent=true;
+      vault.retain(new Set());
+      queueMicrotask(()=>this.onerror?.(new Event("error",{cancelable:true})));
+    }
+    terminate(){terminated=true;}
+  }
+  t.after(()=>{
+    globals.forEach((key,index)=>{
+      const descriptor=previous[index];
+      if(descriptor)Object.defineProperty(globalThis,key,descriptor);else Reflect.deleteProperty(globalThis,key);
+    });
+  });
+  Object.defineProperty(globalThis,"Worker",{configurable:true,value:FailingWorker});
+  Object.defineProperty(globalThis,"__PROJECT_WORKER_SOURCE__",{configurable:true,value:""});
+  const signal=new AbortController().signal;
+  const blob=await projectDownload(doc,vault,{title:"原图快照"},"legacy",signal);
+  const restored=decodeProject(await blob.text());
+  assert(sent&&terminated);assert.equal(vault.get(id),undefined);
+  assert.equal(restored.title,"原图快照");
+  assert.deepEqual(restored.document,doc);
+  assert.deepEqual(restored.assets[0].bytes,Uint8Array.from(original));
+  const invalid={...doc,order:[...doc.order,...doc.order]};
+  await assert.rejects(projectDownload(invalid,vault,{},"legacy",signal));
 });

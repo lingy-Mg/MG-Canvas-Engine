@@ -30,6 +30,7 @@ import type {CellAddress} from "../../features/table.ts";
 
 const readableText=5;
 const smallImage=24;
+type BoxPrimitive=Extract<Primitive,{kind:"box"}>;
 type OverviewInk=Readonly<{step:number;points:readonly InkPoint[];minRadius:number;maxRadius:number}>;
 type InkPath={ox:number;oy:number;width?:number;body:Path2D;halo?:Path2D};
 
@@ -122,6 +123,17 @@ export class CanvasView {
   private inkStep=0;
   private overviewInk=new WeakMap<readonly InkPoint[],readonly OverviewInk[]>();
   private inkPaths=new WeakMap<readonly InkPoint[],InkPath>();
+  private readonly cacheOverviewPaths=typeof Path2D!=="undefined"&&typeof Path2D.prototype.roundRect==="function";
+  private overviewBoxPaths=new Map<string,Path2D>();
+  private overviewBoxPath({shape,box,radius}:BoxPrimitive):Path2D|undefined{
+    const {width,height}=box,key=shape+"/"+width+"/"+height+"/"+(shape==="rect"?radius:0);
+    let path=this.overviewBoxPaths.get(key);
+    if(path||this.overviewBoxPaths.size>=192)return path;
+    path=new Path2D();
+    traceShape(path,shape,width,height,radius);
+    this.overviewBoxPaths.set(key,path);
+    return path;
+  }
   private textBaselines=new Map<string,number>();
   private editingSurface?:{id:string;color:string};
   labelBackdrop(id:string){return this.editingSurface?.id===id?this.editingSurface.color:undefined;}
@@ -183,6 +195,7 @@ export class CanvasView {
     }
     c.setTransform(z*r,0,0,z*r,o.x*r,o.y*r);
     let textOutline:Box|undefined,topicWindow:Rect|undefined;
+    const trackPainted=detailScale>=.25||Boolean(editing)||resize?.kind==="text";
     let paintedLeft=Infinity,paintedTop=Infinity,paintedRight=-Infinity,paintedBottom=-Infinity;
     this.editingSurface=undefined;
     for (const group of reuse?.content?[]:scene) {
@@ -192,21 +205,28 @@ export class CanvasView {
       if(resizingText){
         const pick=group.picks[0];if(pick&&"box" in pick)textOutline=pick.box;
       }
-      const a=worldToScreen(group.bounds.min,camera), b=worldToScreen(group.bounds.max,camera);
-      if (a.x>w+30 || a.y>h+30 || b.x< -30 || b.y< -30) continue;
-      let items:readonly Primitive[];
-      if((group.topicCount??0)>=MIN_INDEXED_TOPICS&&(a.x<0||a.y<0||b.x>w||b.y>h)){
+      const {min,max}=group.bounds;
+      const left=min.x*z+o.x,top=min.y*z+o.y,right=max.x*z+o.x,bottom=max.y*z+o.y;
+      if(left>w+30||top>h+30||right< -30||bottom< -30)continue;
+      let items:readonly Primitive[],place:ReturnType<typeof topicPlacement>;
+      if((group.topicCount??0)>=MIN_INDEXED_TOPICS&&(left<0||top<0||right>w||bottom>h)){
         const pad=4/r;
         topicWindow??={min:{x:(-o.x-pad)/z,y:(-o.y-pad)/z},max:{x:(w-o.x+pad)/z,y:(h-o.y+pad)/z}};
         items=this.topics.items(group,topicWindow);
         // The map's branch pass sets these before any topic boxes, even if all visible branches are culled.
         if(items.length!==(topicPlacement(group)?.local??group).items.length){c.lineJoin="round";c.lineCap="round";}
-      }else items=group.items;
+      }else{
+        // Small maps can skip projecting local text which is below the display threshold.
+        place=this.detailScale<.25?topicPlacement(group):undefined;
+        items=place?.local.items??group.items;
+      }
       let backdrop:string|undefined;
       const editingCard=editing?.objectId===group.id&&editing.card;
       const effect=motion?.get(group.id);
       if(effect){c.save();c.globalAlpha=effect.alpha;}
-      for(const item of items){
+      for(const source of items){
+        if(place&&source.kind==="nodeLabel"&&source.fontSize*this.detailScale<readableText)continue;
+        const item=place?.worldItem(source)??source;
         if(item.kind==="box"&&!item.underline&&!group.topicCount&&
           (editingCard||(this.theme==="dark"?item.darkFill??item.fill:item.fill)==="transparent")){
           const center=worldToScreen({x:item.box.at.x+item.box.width/2,y:item.box.at.y+item.box.height/2},camera);
@@ -227,7 +247,10 @@ export class CanvasView {
         if(faded)c.restore();
       }
       if(effect)c.restore();
-      paintedLeft=Math.min(a.x,paintedLeft);paintedTop=Math.min(a.y,paintedTop);paintedRight=Math.max(b.x,paintedRight);paintedBottom=Math.max(b.y,paintedBottom);
+      if(trackPainted){
+        paintedLeft=Math.min(left,paintedLeft);paintedTop=Math.min(top,paintedTop);
+        paintedRight=Math.max(right,paintedRight);paintedBottom=Math.max(bottom,paintedBottom);
+      }
     }
     if(reuse?.content&&resize?.kind==="text"&&selected.length===1){
       const pick=scene.find(group=>group.id===selected[0])?.picks[0];
@@ -511,15 +534,18 @@ export class CanvasView {
       // Rounded stroke joins keep the visual bounds within a half-stroke of the shape path.
       if(strokeWidth!==undefined&&outline>0){c.lineWidth=outline;c.lineJoin="round";}
       else if(outline>0)c.lineWidth=outline;
-      c.beginPath();
-      traceShape(c,s,w,h,item.radius);
-      if(fill!=="transparent")c.fill();
+      const path=this.detailScale<.25&&b.rotation===0&&this.cacheOverviewPaths?
+        this.overviewBoxPath(item):undefined;
+      if(!path){c.beginPath();traceShape(c,s,w,h,item.radius);}
+      if(fill!=="transparent"){if(path)c.fill(path);else c.fill();}
       if(outline>0){
         if(backdrop&&(contrastRatio(stroke,backdrop)??Infinity)<3){
           c.save();c.strokeStyle=contrastInk(backdrop);c.globalAlpha*=.3;
-          c.lineWidth=outline+1.5*this.ratio/this.pixelsPerUnit;c.stroke();c.restore();
+          c.lineWidth=outline+1.5*this.ratio/this.pixelsPerUnit;
+          if(path)c.stroke(path);else c.stroke();
+          c.restore();
         }
-        c.stroke();
+        if(path)c.stroke(path);else c.stroke();
       }
       c.restore();
     } else {

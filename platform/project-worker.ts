@@ -1,15 +1,16 @@
 import {assertDocument} from "../core/document.ts";
-import type {BoardDocument,BoardObject,Id} from "../core/document.ts";
-import {AssetVault} from "../features/image-assets.ts";
+import type {BoardDocument,BoardObject,Id,ValidatedDocument} from "../core/document.ts";
 import type {AssetPayload} from "../features/image-assets.ts";
-import {decodeProject,encodeProject} from "./project.ts";
+import {decodeProject,encodeValidatedProject} from "./project.ts";
 import type {ProjectEncoding,ProjectNames,ProjectPackage} from "./project.ts";
 
 type DocumentHeader=Omit<BoardDocument,"objects">;
 type ObjectBatch=readonly (readonly [Id,BoardObject])[];
+type WriteSnapshot={assets:ReadonlyMap<Id,Uint8Array>;names:ProjectNames;encoding:ProjectEncoding};
 export type ProjectWork=
   | {kind:"read";encoded:string}
-  | {kind:"write-start";header:DocumentHeader;assets:AssetPayload[];names:ProjectNames;encoding:ProjectEncoding}
+  | ({kind:"write";doc:ValidatedDocument}&WriteSnapshot)
+  | ({kind:"write-start";header:DocumentHeader}&WriteSnapshot)
   | {kind:"objects";entries:ObjectBatch}
   | {kind:"write-end"};
 export type ProjectReply=
@@ -26,6 +27,12 @@ const port=self as unknown as {
 };
 let writing:Extract<ProjectWork,{kind:"write-start"}>|undefined;
 const objects:Record<Id,BoardObject>=Object.create(null);
+
+/** Only the editor's private transport supplies validated history snapshots. */
+function writeProject(doc:ValidatedDocument,{assets,names,encoding}:WriteSnapshot){
+  const encoded=encodeValidatedProject(doc,assets,names,encoding);
+  port.postMessage({kind:"written",blob:new Blob([encoded],{type:"application/json"})});
+}
 
 port.onmessage=({data})=>{
   try{
@@ -44,6 +51,8 @@ port.onmessage=({data})=>{
         port.postMessage({kind:"read-end"});
         break;
       }
+      case "write":
+        writeProject(data.doc,data);break;
       case "write-start":
         writing=data;break;
       case "objects":
@@ -51,9 +60,7 @@ port.onmessage=({data})=>{
         break;
       case "write-end":{
         if(!writing)throw new Error("未收到工程数据。");
-        const {header,assets,names,encoding}=writing;
-        const encoded=encodeProject({...header,objects},new AssetVault(assets),names,encoding);
-        port.postMessage({kind:"written",blob:new Blob([encoded],{type:"application/json"})});
+        writeProject({...writing.header,objects} as ValidatedDocument,writing);
         break;
       }
     }

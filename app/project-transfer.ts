@@ -1,13 +1,15 @@
 import {assertDocument,freezeData} from "../core/document.ts";
 import type {BoardDocument,BoardObject,Id,ValidatedDocument} from "../core/document.ts";
-import {AssetVault} from "../features/image-assets.ts";
-import {decodeProject,encodeProject} from "../platform/project.ts";
+import {isValidatedHistoryDocument} from "../core/history.ts";
+import type {AssetVault} from "../features/image-assets.ts";
+import {decodeProject,encodeProject,encodeValidatedProject} from "../platform/project.ts";
 import type {ProjectEncoding,ProjectNames,ProjectPackage} from "../platform/project.ts";
 import type {ProjectReply,ProjectWork} from "../platform/project-worker.ts";
 
 declare const __PROJECT_WORKER_SOURCE__:string;
 const WORKER_MIN_CHARS=256*1024;
 const WRITE_BATCH=1024;
+const WRITE_SLICE_MS=6;
 export type OpenProjectPackage=Omit<ProjectPackage,"document">&{document:ValidatedDocument};
 
 export function yieldToEditor():Promise<void>{
@@ -73,24 +75,35 @@ export async function readProjectForOpen(encoded:string,signal:AbortSignal):Prom
 }
 export async function projectDownload(doc:BoardDocument,vault:AssetVault,names:ProjectNames,
     encoding:ProjectEncoding,signal:AbortSignal):Promise<Blob>{
-  if(doc.order.length>=WRITE_BATCH||Object.keys(doc.assets).length){
-    // Hold one private byte snapshot so that a worker failure can retry after later edits.
-    const assets=[...vault.capture(doc)].map(([id,bytes])=>({meta:doc.assets[id],bytes}));
+  signal.throwIfAborted();
+  if(!isValidatedHistoryDocument(doc))return new Blob([encodeProject(doc,vault,names,encoding)],{type:"application/json"});
+  // Retain the same byte snapshot for a retry if a private Worker is unavailable or fails.
+  const assets=vault.capture(doc);
+  if(doc.order.length>=WRITE_BATCH||assets.size){
     const result=await exchange<Blob>(signal,reply=>reply.kind==="written"?reply.blob:undefined,async(worker,active)=>{
+      if(doc.order.length<WRITE_BATCH){
+        worker.postMessage({kind:"write",doc,assets,names,encoding} satisfies ProjectWork);
+        return;
+      }
       const {objects,...header}=doc;
       worker.postMessage({kind:"write-start",header,assets,names,encoding} satisfies ProjectWork);
+      await yieldToEditor();
+      if(!active())return;
+      let slice=performance.now();
       const ids=Object.keys(objects);
       for(let start=0;start<ids.length;start+=WRITE_BATCH){
         if(!active())return;
         const entries=ids.slice(start,start+WRITE_BATCH).map(id=>[id,objects[id]] as const);
         worker.postMessage({kind:"objects",entries} satisfies ProjectWork);
-        if(start+WRITE_BATCH<ids.length)await yieldToEditor();
+        if(start+WRITE_BATCH<ids.length&&performance.now()-slice>=WRITE_SLICE_MS){
+          await yieldToEditor();
+          slice=performance.now();
+        }
       }
       if(active())worker.postMessage({kind:"write-end"} satisfies ProjectWork);
     });
     if(result)return result;
-    vault=new AssetVault(assets);
   }
   signal.throwIfAborted();
-  return new Blob([encodeProject(doc,vault,names,encoding)],{type:"application/json"});
+  return new Blob([encodeValidatedProject(doc,assets,names,encoding)],{type:"application/json"});
 }

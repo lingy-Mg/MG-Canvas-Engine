@@ -1,5 +1,5 @@
 import { assertDocument, freezeData, isBranchColors, isFlowLabelDirection, isMindBranchStructure, isRecord, isStructuredMindLayout, objectById, readDocument, validFlowLabelSize } from "../core/document.ts";
-import type { BoardDocument, BoardObject, Id, MindBranchStructure, MindMap, StructuredMindLayout, Topic } from "../core/document.ts";
+import type { BoardDocument, BoardObject, Id, MindBranchStructure, MindMap, StructuredMindLayout, Topic, ValidatedDocument } from "../core/document.ts";
 import {calendarDay} from "../core/calendar-date.ts";
 import {isMindStructureData,isMindStructureOptions} from "../core/mind-structure.ts";
 import type {MindStructureData,MindStructureOptions} from "../core/mind-structure.ts";
@@ -183,6 +183,8 @@ function readProjectDocument(input:unknown,uneditedIds:unknown=[],shadowlessIds:
 }
 
 export function encodeBase64(bytes:Uint8Array):string {
+  const toBase64=(bytes as Uint8Array & {toBase64?:()=>string}).toBase64;
+  if(typeof toBase64==="function")return toBase64.call(bytes);
   const chunks:string[]=[];
   for(let i=0;i<bytes.length;i+=24000)chunks.push(String.fromCharCode(...bytes.subarray(i,i+24000)));
   return btoa(chunks.join(""));
@@ -199,7 +201,18 @@ function fitsProjectBytes(text:string):boolean{
 export function encodeProject(doc:BoardDocument,vault:AssetVault,names?:ProjectNames&{encoding?:ProjectEncoding},
     encoding:ProjectEncoding=names?.encoding??"legacy"):string {
   assertDocument(doc);
-  const captured=vault.capture(doc), assets=Object.create(null) as Record<Id,string>;
+  return encodeSnapshot(doc,vault.capture(doc),names,encoding);
+}
+
+/** Serialize a validated history snapshot and its captured original image bytes. */
+export function encodeValidatedProject(doc:ValidatedDocument,captured:ReadonlyMap<Id,Uint8Array>,
+    names:ProjectNames,encoding:ProjectEncoding):string{
+  return encodeSnapshot(doc,captured,names,encoding);
+}
+
+function encodeSnapshot(doc:BoardDocument,captured:ReadonlyMap<Id,Uint8Array>,names:ProjectNames|undefined,
+    encoding:ProjectEncoding):string{
+  const assets=Object.create(null) as Record<Id,string>;
   for(const [id,bytes] of captured)assets[id]=encodeBase64(bytes);
   if(encoding==="editable"){
     const data={format:PROJECT_NAME,version:EDITABLE_PROJECT_VERSION,...readProjectNames(names),...packEditableBoard(doc,assets)};
