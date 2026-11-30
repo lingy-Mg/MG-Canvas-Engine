@@ -6,64 +6,67 @@ import {textFamilies} from "../../core/text-style.ts";
 import {fontChoices} from "../../platform/text-metrics.ts";
 import {mindPalette} from "../../scene/mindmap-palette.ts";
 
-// Emphasize topic marks so the structure remains legible at the button size.
-const layoutGlyphs:Record<MindLayout,{structure:string;topics:string}>={
+type GlyphTopic=[x:number,y:number,width:number,height:number];
+
+const layoutGlyphs:Record<MindLayout,{structure?:string;topics:GlyphTopic[]}>={
   left:{
-    structure:"M25 10h-5q-3 0-4-3t-5-3H9 M20 10q-3 0-4 3t-5 3H9",
-    topics:"M25 7h8v6h-8z M5 4h4 M5 16h4",
+    structure:"M25 10h-5q-3 0-4-3t-5-3h-1 M20 10q-3 0-4 3t-5 3h-1",
+    topics:[[25,7,8,6],[5,2.5,6,3],[5,14.5,6,3]],
   },
   balanced:{
     structure:"M15 10c-4 0-4-6-7-6 M15 10c-4 0-4 6-7 6 M23 10c4 0 4-6 7-6 M23 10c4 0 4 6 7 6",
-    topics:"M15 7h8v6h-8z M5 4h3 M5 16h3 M30 4h3 M30 16h3",
+    topics:[[15,7,8,6],[5,2.5,5,3],[5,14.5,5,3],[28,2.5,5,3],[28,14.5,5,3]],
   },
   right:{
-    structure:"M13 10h5q3 0 4-3t5-3h2 M18 10q3 0 4 3t5 3h2",
-    topics:"M5 7h8v6H5z M29 4h4 M29 16h4",
+    structure:"M13 10h5q3 0 4-3t5-3h1 M18 10q3 0 4 3t5 3h1",
+    topics:[[5,7,8,6],[27,2.5,6,3],[27,14.5,6,3]],
   },
   tree:{
     structure:"M8 3v12h9 M8 9h9",
-    topics:"M5 3h11 M17 9h15 M17 15h15",
+    topics:[[5,1.5,11,3],[16,7.5,16,3],[16,13.5,16,3]],
   },
   logic:{
     structure:"M12 10h6 M18 4v12 M18 4h7 M18 10h7 M18 16h7",
-    topics:"M5 8h7v4H5z M25 4h8 M25 10h8 M25 16h8",
+    topics:[[5,7.5,7,5],[24,2.5,9,3],[24,8.5,9,3],[24,14.5,9,3]],
   },
   org:{
-    structure:"M19 4v12 M8 16V9h22v7",
-    topics:"M16 4h6 M6 16h4 M17 16h4 M28 16h4",
+    structure:"M19 6v8 M8 14V9h22v5",
+    topics:[[15,2,8,4],[5,13.5,6,4],[16,13.5,6,4],[27,13.5,6,4]],
   },
   bracket:{
     structure:"M21 2q-3 0-3 4t-4 4q4 0 4 4t3 4",
-    topics:"M5 10h8 M24 4h9 M24 10h7 M24 16h9",
+    topics:[[5,8.5,8,3],[24,2.5,9,3],[24,8.5,7,3],[24,14.5,9,3]],
   },
   "tree-table":{
-    structure:"M5 2h28v16H5z M17 2v16 M17 7h16 M17 12h16 M8 5v9h5 M8 9h5",
-    topics:"M21 4.5h8 M21 9.5h8 M21 15h6",
+    structure:"M8.5 7v9h4.5 M8.5 11.5H13 M17.5 4.5v13",
+    topics:[[5,2,28,2.5],[7,6,4,2.5],[12,10.25,3.5,2.5],[12,14.75,3.5,2.5],
+      [20.5,6,12.5,2.5],[20.5,10.25,12.5,2.5],[20.5,14.75,12.5,2.5]],
   },
   grid:{
-    structure:"M5 3h12v5H5z M21 3h12v5H21z M5 12h12v5H5z M21 12h12v5H21z",
-    topics:"M8 5.5h6 M24 5.5h6 M8 14.5h6 M24 14.5h6",
+    topics:[[5,3,12,5],[21,3,12,5],[5,12,12,5],[21,12,12,5]],
   },
   fishbone:{
     structure:"M5 10h22 M10 3l6 7 M12 17l6-7 M20 3l6 7",
-    topics:"M27 7h6v6h-6z",
+    topics:[[27,7,6,6]],
   },
   timeline:{
     structure:"M5 10h28 M10 10V4 M19 10v6 M28 10V4",
-    topics:"M10 4h5 M19 16h5 M28 4h5",
+    topics:[[10,2.5,5,3],[19,14.5,5,3],[28,2.5,5,3]],
   },
   matrix:{
-    structure:"M5 2h28v16H5z M13 2v16 M23 2v16 M5 7h28 M5 12h28",
-    topics:"M7.5 4.5h3",
+    topics:[[5,2,8,4],[15,2,8,4],[25,2,8,4],
+      [5,8,8,4],[15,8,8,4],[25,8,8,4],
+      [5,14,8,4],[15,14,8,4],[25,14,8,4]],
   },
 };
 function MindLayoutGlyph({layout}:{layout:string}){
   if(!isMindLayout(layout))return null;
   const {structure,topics}=layoutGlyphs[layout];
-  return <svg className="mind-layout-glyph" width="46" height="24" viewBox="0 0 38 20" aria-hidden="true" fill="none"
-    stroke="currentColor" strokeLinecap="round" strokeLinejoin="round">
-    <path d={structure} strokeWidth="1.8"/>
-    <path d={topics} strokeWidth="2.65"/>
+  return <svg className="mind-layout-glyph" width="46" height="24" viewBox="0 0 38 20" aria-hidden="true">
+    {structure&&<path d={structure} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>}
+    <g fill="currentColor">
+      {topics.map(([x,y,width,height])=><rect key={x+":"+y} x={x} y={y} width={width} height={height} rx="0.8"/>)}
+    </g>
   </svg>;
 }
 

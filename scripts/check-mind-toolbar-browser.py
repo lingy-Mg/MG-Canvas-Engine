@@ -418,8 +418,12 @@ def check(page, preview, shots):
         expect(icons).to_have_count(len(layouts))
         assert all(box == [46, 24] for box in icons.evaluate_all("els => els.map(el => [el.clientWidth, el.clientHeight])"))
         assert icons.evaluate_all("""els => els.every(el => {
-            const [structure, topics] = el.querySelectorAll("path");
-            return Number(topics?.getAttribute("stroke-width")) > Number(structure?.getAttribute("stroke-width"));
+            const topics = [...el.querySelectorAll("rect")];
+            const color = getComputedStyle(el).color;
+            return topics.length > 0 && topics.every(topic => {
+                const {fill, stroke} = getComputedStyle(topic);
+                return fill === color && stroke === "none";
+            });
         })""")
         if i < 2:
             screenshot("layouts-dark" if i else "layouts-light")
