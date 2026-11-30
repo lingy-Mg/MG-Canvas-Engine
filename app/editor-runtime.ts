@@ -2795,7 +2795,7 @@ function startCard(item:CardObject,screen?:Point,placed?:History){
   },offset,!existing);
   updateChrome();placeOverlay();invalidate();
 }
-function startFlowLabel(item:ShapeObject,screen?:Point){
+function startFlowLabel(item:ShapeObject,screen?:Point,draft?:TextDraft){
   if(isCard(item)){startCard(item,screen);return;}
   if(reopening||editor.busy||textOverlay.active||editor.isLocked(item.id)||editor.isHidden(item.id))return;
   inspectorDraft?.reset();dismissCanvasPanel();editor.select(item.id);revealFlowNode(item);
@@ -2812,7 +2812,7 @@ function startFlowLabel(item:ShapeObject,screen?:Point){
       setFlowNodeLabel(editor,item.id,text);
     }
     updateChrome();invalidate();if(!outside)canvas.focus({preventScroll:true});
-  },{kind:"label",fill:item.fill,darkFill,weight:700,vertical:item.labelDirection==="vertical",backdrop:()=>view.labelBackdrop(item.id)},true,{kind:"label",id:item.id});
+  },{kind:"label",fill:item.fill,darkFill,weight:700,vertical:item.labelDirection==="vertical",backdrop:()=>view.labelBackdrop(item.id)},true,{kind:"label",id:item.id},undefined,draft);
   updateChrome();placeOverlay();invalidate();
 }
 
@@ -3423,7 +3423,8 @@ function restoreTextDraft(draft:TextDraft){
     const plan=matrixCellDraft(editor,t,t.id);
     if(plan&&mind.focus(t.mapId,t.columnId,true))startTopic(plan);
   }else if(t.kind==="label"){
-    const item=objectById(editor.doc,t.id);if(item?.kind==="shape")startFlowLabel(item);
+    const item=objectById(editor.doc,t.id);if(item?.kind==="shape")startFlowLabel(item,undefined,draft);
+    return;
   }else if(t.kind==="map"){
     if(!objectById(editor.doc,t.mapId))startTopic(newMindDraft(editor,t.at,t.mapId,t.id));
   }else{

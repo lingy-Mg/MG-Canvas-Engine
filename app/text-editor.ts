@@ -96,13 +96,15 @@ export class TextOverlay {
     if(target)current.target=target;
     this.reflow?.();this.editDraft();
   }
-  show(item:TextObject,finish:Finish,node?:NodeStyle,replaceAll=false,target?:DraftTarget,inline?:MountedTextField){
+  show(item:TextObject,finish:Finish,node?:NodeStyle,replaceAll=false,target?:DraftTarget,inline?:MountedTextField,
+    draft?:Pick<TextDraft,"value"|"start"|"end">){
     this.close();
     const mode=node?.kind??"text";
     const continueOnEnter=inline&&(target?.kind==="child"||target?.kind==="sibling");
-    const view=inline??objectEditingView(this.mount).text({mode,text:item.text,autoWidth:node?.kind==="topic"&&node.autoWidth,
+    const view=inline??objectEditingView(this.mount).text({mode,text:draft?.value??item.text,autoWidth:node?.kind==="topic"&&node.autoWidth,
       finish:save=>{if(this.session?.input===input){if(save)this.submit();else this.close();}}});
     const {frame,input}=view,actions=view.actions??undefined;
+    if(draft&&inline)input.value=draft.value;
     const budget=node?.kind==="cell"?node.maxLength??MAX_TEXT_LENGTH:
       mode==="topic"?MAX_TOPIC_LENGTH:mode==="label"?MAX_LABEL_LENGTH:MAX_TEXT_LENGTH;
     const limit=limitTextInput(input,Math.max(item.text.length,budget));
@@ -156,7 +158,12 @@ export class TextOverlay {
         event.preventDefault();this.close();
       }
     });
-    input.focus({preventScroll:true});input.setSelectionRange(replaceAll?0:input.value.length,input.value.length);
+    if(draft){
+      this.edited=true;
+      input.setSelectionRange(draft.start,draft.end);
+    }
+    input.focus({preventScroll:true});
+    if(!draft)input.setSelectionRange(replaceAll?0:input.value.length,input.value.length);
     if(target?.kind==="map"||target?.kind==="child"||target?.kind==="sibling"||target?.kind==="text"&&target.at)this.editDraft();
   }
   private refreshInput(input:HTMLTextAreaElement,record=true){

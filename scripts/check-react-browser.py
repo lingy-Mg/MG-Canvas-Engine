@@ -614,19 +614,32 @@ def verify_desktop_bridge(context, url):
     args = {"fileName":FIXTURE.name, "encoded":encoded, "fileId":"resumed-file",
             "recovery":{"encoded":json.dumps(latest), "copyOnly":False,
                         "draft":{"target":{"kind":"label", "id":"flow-submit"},
-                                 "value":draft_value, "start":0, "end":len(draft_value)}}}
+                                 "value":draft_value, "start":2, "end":5}}}
     start_open = "args => { window.recoveryOpen = desktopTest(['open', args]); }"
     page.evaluate(start_open, args)
     dialog = page.get_by_role("dialog", name="发现工程恢复文件")
     expect(dialog).to_be_visible()
     dialog.get_by_role("button", name="取消").click()
     assert page.evaluate("window.recoveryOpen")["code"] == "CANCELLED"
+    page.evaluate("""() => {
+      document.addEventListener('focusin', event => {
+        const field = event.target;
+        if (field instanceof HTMLTextAreaElement && field.getAttribute('aria-label') === '流程节点名称') {
+          window.draftAtFirstFocus ??= [field.value, field.selectionStart, field.selectionEnd, event.isTrusted];
+        }
+      }, true);
+    }""")
     page.evaluate(start_open, args)
     dialog.get_by_role("button", name="恢复编辑").click()
     restored = page.evaluate("window.recoveryOpen")
     assert restored["ok"] and read()["objects"][0]["label"] == "桌面 API 修改"
     draft = page.get_by_role("textbox", name="流程节点名称")
     expect(draft).to_have_value(draft_value)
+    expect(draft).to_be_focused()
+    first_focus = page.evaluate("window.draftAtFirstFocus")
+    assert first_focus == [draft_value, 2, 5, True], first_focus
+    page.keyboard.press("Control+a")
+    assert draft.evaluate("field => [field.selectionStart, field.selectionEnd]") == [0, len(draft_value)]
     assert snapshot()[1]["assets"] == expected["assets"]
     page.evaluate("window.dispatchEvent(new Event('mgcanvas-close-request'))")
     expect(page.locator("#status")).to_have_text("保存中…")

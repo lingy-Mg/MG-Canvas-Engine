@@ -157,20 +157,47 @@ def verify(cli, gui, directory, shots):
         if not sidecar.exists():
             return None
         base, draft, content = read_checkpoint(sidecar)
-        assert base == hashlib.sha256(original).hexdigest().encode() and draft is None
-        return content
+        assert base == hashlib.sha256(original).hexdigest().encode()
+        return draft, content
+
+    def edit_label(page, value):
+        page.locator("#fit").click()
+        point = page.evaluate("""async () => {
+          const read=(await mgCanvasTools.callTool("canvas_read",{ids:["flow-submit"],detail:"full"})).structuredContent;
+          const item=read.objects[0].object, camera=read.viewport;
+          const rect=document.getElementById("canvas").getBoundingClientRect();
+          return [rect.x+camera.offset.x+(item.at.x+item.width/2)*camera.zoom,
+                  rect.y+camera.offset.y+(item.at.y+item.height/2)*camera.zoom];
+        }""")
+        assert page.evaluate("point=>document.elementFromPoint(...point)?.id", point) == "canvas"
+        page.mouse.dblclick(*point)
+        field = page.get_by_role("textbox", name="流程节点名称", exact=True)
+        expect(field).to_be_focused()
+        field.fill(value)
+        return field
 
     try:
-        running, _ = launch("before-crash", project)
+        running, port = launch("before-crash", project)
         initial = wait_for(lambda: (current if (current := state()) and current["board"]["id"] == "meeting-room-mobile-qa" else None))
         text = "已自动保存的恢复内容"
         edit = command("call", "canvas_edit", "--stdin", data={"baseRevision": initial["revision"], "operationId": "checkpoint",
                        "operations": [{"op": "update", "id": "flow-submit", "fields": {"label": text}}]})
         assert edit["ok"], edit
-        assert wait_for(checkpoint)["document"]["objects"]["flow-submit"]["label"] == text
-        running.kill()
-        running.wait(timeout=15)
-        assert project.read_bytes() == original and checkpoint()
+        saved_draft, content = wait_for(checkpoint)
+        assert saved_draft is None and content["document"]["objects"]["flow-submit"]["label"] == text
+        draft_value = "未确认的恢复草稿"
+        expected_draft = {"target":{"kind":"label","id":"flow-submit"},"value":draft_value,"start":2,"end":5}
+        with sync_playwright() as pw:
+            browser = pw.chromium.connect_over_cdp(f"http://127.0.0.1:{port}", timeout=15000)
+            page = browser.contexts[0].pages[0]
+            field = edit_label(page, draft_value)
+            for key in ("Home","ArrowRight","ArrowRight","Shift+ArrowRight","Shift+ArrowRight","Shift+ArrowRight"):
+                page.keyboard.press(key)
+            assert field.evaluate("f=>[f.selectionStart,f.selectionEnd]") == [2, 5]
+            wait_for(lambda: (saved if (saved := checkpoint()) and saved[0] == expected_draft else None))
+            running.kill()
+            assert running.wait(timeout=15) != 0
+        assert project.read_bytes() == original and checkpoint()[0] == expected_draft
 
         running, port = launch("after-crash")
         blank = wait_for(lambda: (current if (current := state()) and current["board"]["id"].startswith("board-") else None))
@@ -205,6 +232,13 @@ def verify(cli, gui, directory, shots):
                 return preferences.openMode === 'reuseWindow';
             }""")
             settings.get_by_role("button", name="关闭设置").press("Enter")
+            page.evaluate("""() => {
+              document.addEventListener("focusin", event => {
+                const field=event.target;
+                if(field instanceof HTMLTextAreaElement && field.getAttribute("aria-label")==="流程节点名称")
+                  window.firstRecoveryFocus ??= [field.value,field.selectionStart,field.selectionEnd,event.isTrusted];
+              },true);
+            }""")
             with subprocess.Popen([cli, "open", project], cwd=directory, env=env, stdout=subprocess.PIPE) as opening:
                 dialog = page.locator("#desktop-project-recovery")
                 expect(dialog).to_be_visible()
@@ -216,6 +250,17 @@ def verify(cli, gui, directory, shots):
                 response, _ = opening.communicate(timeout=20)
                 assert json.loads(response)["ok"], response
             assert state(True)["objects"][0]["label"] == text
+            field = page.get_by_role("textbox", name="流程节点名称", exact=True)
+            expect(field).to_have_value(draft_value)
+            expect(field).to_be_focused()
+            first_focus = page.evaluate("window.firstRecoveryFocus")
+            assert first_focus == [draft_value, 2, 5, True], first_focus
+            page.keyboard.press("Control+a")
+            all_text = field.evaluate("f=>[f.selectionStart,f.selectionEnd]")
+            assert all_text == [0, len(draft_value)] and project.read_bytes() == original
+            print(json.dumps({"webview2":browser.version,"firstDraftFocus":first_focus,"ctrlA":all_text},ensure_ascii=False))
+            page.keyboard.press("Enter")
+            assert state(True)["objects"][0]["label"] == draft_value
             select("文件", "导入为副本…")
             dismiss_file_dialog(running.pid, "导入文件为副本")
             page.locator('#desktop-settings-open').press("Enter")
@@ -231,11 +276,15 @@ def verify(cli, gui, directory, shots):
                 page.locator("#diagnostics-toggle").press("Escape")
                 expect(page.locator("html")).to_have_attribute("data-workspace-theme", "dark")
                 page.screenshot(path=shots / "canvas-dark.png")
+            close_value = "正常关窗保留的草稿"
+            field = edit_label(page, close_value)
+            expect(field).to_have_value(close_value)
+            assert state(True)["objects"][0]["label"] == draft_value
             select("文件", "关闭窗口")
             assert running.wait(timeout=20) == 0
         assert not sidecar.exists()
         reopened = json.loads(project.read_bytes())
-        assert reopened["document"]["objects"]["flow-submit"]["label"] == text
+        assert reopened["document"]["objects"]["flow-submit"]["label"] == close_value
         assert reopened["assets"] == json.loads(original)["assets"]
         print("Verified the native Windows menu, zoom, fullscreen, settings, forced-exit recovery and save on menu close.")
     finally:
