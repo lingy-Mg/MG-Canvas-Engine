@@ -4,8 +4,9 @@ import {checkedHead,checkedProject} from "./workspace-store.ts";
 import type {WorkspaceChanges,WorkspaceData,WorkspaceFrame,WorkspaceHead,WorkspaceStore} from "./workspace-store.ts";
 
 const delay=280,maxDelay=1400;
+const quotaError=(error:unknown)=>typeof error==="object"&&error!==null&&"name" in error&&error.name==="QuotaExceededError";
 const unique=()=>Array.from(crypto.getRandomValues(new Uint32Array(4)),n=>n.toString(16).padStart(8,"0")).join("");
-type State="starting"|"ready"|"pending"|"saved"|"failed"|"conflict"|"startup-edited"|"unavailable";
+type State="starting"|"ready"|"pending"|"saved"|"failed"|"quota"|"conflict"|"startup-edited"|"unavailable";
 function changes(frame:WorkspaceFrame,prior?:WorkspaceFrame):WorkspaceChanges {
   return {document:frame.doc!==prior?.doc,assets:frame.vault!==prior?.vault||frame.doc.assets!==prior?.doc.assets};
 }
@@ -26,6 +27,8 @@ export class WorkspaceRecovery {
   private writing?:{frame:WorkspaceFrame;head:WorkspaceHead};
   private serial=0;
   private durable=0;
+  private quotaSerial?:number;
+  private exitQuotaSerial?:number;
   private journal?:{serial:number;parents:(string|null)[]};
   private armed=false;
   private disposed=false;
@@ -106,7 +109,7 @@ export class WorkspaceRecovery {
   }
   flush(force=false){
     clearTimeout(this.timer);
-    if(!this.armed||!this.store||!this.pending||this.writing)return;
+    if(!this.armed||!this.store||!this.pending||this.writing||this.quotaSerial===this.serial)return;
     if(!force&&this.inGesture()){this.schedule(delay);return;}
     const frame=this.capture(),serial=this.serial;
     if(sameFrame(frame,this.last)){
@@ -121,13 +124,17 @@ export class WorkspaceRecovery {
         this.clearJournal();
         this.status("saved");
       }
-    },()=>this.status("failed")).finally(()=>{
+    },error=>{
+      const quota=quotaError(error);
+      if(quota)this.quotaSerial=serial;
+      this.status(quota?"quota":"failed");
+    }).finally(()=>{
       this.writing=undefined;
       if(this.disposed){
         // A previous write may have been holding the final edit behind it when the viewport left.
         if(this.armed&&serial!==this.serial&&this.pending)this.flush(true);
         if(!this.writing)this.closeStore();
-      }else if(this.armed&&this.pending)this.schedule(this.state==="failed"?5000:delay);
+      }else if(this.armed&&this.pending&&this.quotaSerial!==this.serial)this.schedule(this.state==="failed"?5000:delay);
     });
   }
   private closeStore(){
@@ -152,6 +159,7 @@ export class WorkspaceRecovery {
     if(!this.armed)return false;
     if(!this.pending)return true;
     if(this.journal?.serial===this.serial&&this.journal.parents.includes(this.base)){this.flush(true);return true;}
+    if(this.exitQuotaSerial===this.serial)return false;
     const frame=this.capture(),head=this.head(frame),parents=[this.base];
     let written=false;
     try{
@@ -164,7 +172,11 @@ export class WorkspaceRecovery {
         this.storage.setItem(this.ownKey,JSON.stringify({parents,head,time:Date.now(),...data}));
         this.journal={serial:this.serial,parents};written=true;
       }
-    }catch{this.status("failed");}
+    }catch(error){
+      const quota=quotaError(error);
+      if(quota)this.exitQuotaSerial=this.serial;
+      this.status(quota?"quota":"failed");
+    }
     this.flush(true);return written;
   }
 }

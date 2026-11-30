@@ -13,7 +13,7 @@ export type DesktopRecovery=Readonly<{encoded:string;draft?:unknown;copyOnly:boo
 export type DesktopDraft=Readonly<{id:string;modified:number}>;
 export type DesktopOpen=Readonly<{fileName:string;encoded?:string;fileId:string;recovery?:DesktopRecovery;restoreLast?:boolean}>;
 export type DesktopSaveMode="current"|"choose"|"desktop"|"automatic";
-export type DesktopSavedProject=Readonly<{fileId:string;fileName:string}>;
+export type DesktopSavedProject=Readonly<{fileId:string;fileName:string;filePath:string;renameError?:string}>;
 export type DesktopProjectPreferences=Readonly<{openMode:"newWindow"|"reuseWindow";startup:"blank"|"lastProject"}>;
 export type DesktopPreferenceChange=
   {key:"openMode";value:DesktopProjectPreferences["openMode"]}|
@@ -142,9 +142,9 @@ export async function openDesktopMindMap():Promise<File|undefined>{
 export const saveDesktopExport=(bytes:Uint8Array,format:MindMapExportFormat|"md",title:string)=>
   invoke<string|null>("desktop_export_document",bytes,{headers:{"x-mgcanvas-format":format,
     "x-mgcanvas-title":encodeURIComponent(Array.from(title.toWellFormed()).slice(0,120).join(""))}});
-export const saveDesktopProject=(encoded:string,fileId:string|undefined,suggestedName:string,mode:DesktopSaveMode)=>
+export const saveDesktopProject=(encoded:string|undefined,fileId:string|undefined,suggestedName:string,mode:DesktopSaveMode)=>
   invoke<DesktopSavedProject|null>("desktop_save_project",{encoded,fileId,suggestedName,mode});
-export const checkpointDesktop=(encoded:string,fileId:string|undefined,draftId:string,draft?:unknown)=>
+export const checkpointDesktop=(encoded:string|undefined,fileId:string|undefined,draftId:string,draft?:unknown)=>
   invoke<string|null>("desktop_checkpoint",{encoded,fileId,draftId,draft});
 export const bindDesktopProject=(previousId?:string,fileId?:string,draftId?:string)=>
   invoke<void>("desktop_bind_project",{previousId,fileId,draftId});

@@ -1,10 +1,13 @@
 """Browser recovery regression. Each run owns a disposable persistent Chromium profile."""
 import argparse
+import base64
 import json
 import hashlib
 import re
+import struct
 import subprocess
 import time
+import zlib
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -73,9 +76,13 @@ LOCAL = """(() => {
     return set.apply(this, arguments);
   };
   window.checkpoint = async () => {
-    const record = JSON.parse(localStorage.getItem(key));
+    const pointer = JSON.parse(localStorage.getItem(key));
+    const raw = localStorage.getItem(key+':'+(pointer?.slot??0));
+    const magic = 'MG-CANVAS-LOCAL/2\\n', line = raw?.indexOf('\\n',magic.length);
+    const asset = raw?.startsWith(magic) ? JSON.parse(raw.slice(magic.length,line)) : undefined;
+    const record = asset && pointer?.assetToken !== asset.token ? {head:asset} : pointer;
     if (!record) return {};
-    const project = JSON.parse(localStorage.getItem(key+':'+record.slot));
+    const project = JSON.parse(asset ? raw.slice(line+1) : raw);
     const doc = record.docSlot === undefined ? project.document : JSON.parse(localStorage.getItem(key+':doc:'+record.docSlot));
     return {head:record.head, doc, images:Object.values(project.assets).map(b=>atob(b).length)};
   };
@@ -579,7 +586,7 @@ def test_browser(chromium, root, channel, entry):
     # A write failure aborts even if the application could stage part of the transaction.
     p.evaluate("window.failWorkspace = true")
     edit_label(p, "quota draft")
-    expect(p.locator("#status")).to_contain_text("自动保存失败")
+    expect(p.locator("#status")).to_contain_text("本地存储空间不足")
     assert p.evaluate("(async()=> (await checkpoint()).doc.objects['flow-submit'].label)()") == "newer tab"
     p.reload()
     ready(p)
@@ -641,7 +648,7 @@ def test_fallback(chromium, root, channel, entry):
     latest(p, "!s.head.draft && " + label_is("fallback next"))
     p.evaluate("window.failWorkspace=true")
     edit_label(p, "fallback staged quota")
-    expect(p.locator("#status")).to_contain_text("自动保存失败")
+    expect(p.locator("#status")).to_contain_text("本地存储空间不足")
     assert p.evaluate("async () => (await checkpoint()).doc.objects['flow-submit'].label") == "fallback next"
     ctx.close()
     # IndexedDB is available after restart. Keep the previously chosen, verified fallback.
@@ -659,6 +666,54 @@ def test_fallback(chromium, root, channel, entry):
     latest(p, label_is("fallback winner"))
     ctx.close()
     print("Locked localStorage fallback passed legacy manual-copy recovery, document-only edits, drafts, restart, staged quota failure and stale-tab protection.")
+
+
+def test_fallback_asset_quota(chromium, root, channel, entry):
+    fixture = (ROOT / "docs/fixtures/Meeting-Room-Mobile-QA.mgcanvas").read_text(encoding="utf-8")
+
+    def image_project(height, shade, label):
+        def chunk(kind, payload):
+            return struct.pack("!I", len(payload)) + kind + payload + struct.pack("!I", zlib.crc32(kind + payload))
+        raw = (b"\0" + bytes([shade])*3072)*height
+        png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack("!2I5B", 1024, height, 8, 2, 0, 0, 0))
+        png += chunk(b"IDAT", zlib.compress(raw, 0)) + chunk(b"IEND", b"")
+        package = json.loads(fixture)
+        asset = next(iter(package["assets"]))
+        package["assets"][asset] = base64.b64encode(png).decode()
+        package["document"]["assets"][asset].update(pixelWidth=1024, pixelHeight=height)
+        package["document"]["objects"]["flow-submit"]["label"] = label
+        return json.dumps(package, ensure_ascii=False, separators=(",", ":")).encode()
+
+    first, second, too_big = [
+        image_project(height, shade, label)
+        for height, shade, label in [(1024, 1, "legacy image"), (1024, 2, "replacement image"), (1400, 3, "quota image")]
+    ]
+    ctx, page = boot(chromium, root / "fallback-assets", channel, entry, DENY_INDEXED + LOCAL)
+    try:
+        # A legacy active image slot can be migrated even when there is no room for a second image.
+        page.evaluate("""encoded => {
+          const key='mg-canvas:workspace-local:'+location.pathname;
+          const head={version:1,token:'v1-image',camera:{offset:{x:0,y:0},zoom:1}};
+          localStorage.setItem(key+':1',encoded);
+          localStorage.setItem(key,JSON.stringify({head,slot:1}));
+        }""", first.decode())
+        page.reload()
+        latest(page, label_is("legacy image"))
+
+        def import_image(encoded):
+            page.locator("#project-picker").set_input_files({"name":"asset.mgcanvas","mimeType":"application/json","buffer":encoded})
+
+        import_image(second)
+        latest(page, label_is("replacement image"))
+        assert page.evaluate("localWrites.filter(key=>key===':0'||key===':1')") == [":1"]
+        import_image(too_big)
+        expect(page.locator("#status")).to_have_attribute("data-workspace", "quota")
+        latest(page, label_is("replacement image"))
+        page.reload()
+        latest(page, label_is("replacement image"))
+        print(f"LocalStorage replaced a {len(first)} B legacy image package with {len(second)} B at the same key and recovered it after rejecting {len(too_big)} B.")
+    finally:
+        ctx.close()
 
 
 def test_manual_copy_conflicts(chromium, root, channel, entry):
@@ -732,6 +787,41 @@ def test_manual_copy_conflicts(chromium, root, channel, entry):
             print(f"Manual {backend} copy protected the stale tab, saved the latest tab twice, and reopened its copy.")
         finally:
             ctx.close()
+
+
+def test_startup_reads_one_manual_copy(chromium, root, channel, entry):
+    fixture = (ROOT / "docs/fixtures/Meeting-Room-Mobile-QA.mgcanvas").read_text(encoding="utf-8")
+    hook = """(() => {
+      window.startupCopies = [];
+      const get = IDBObjectStore.prototype.get;
+      IDBObjectStore.prototype.get = function(key) {
+        const request = get.apply(this, arguments);
+        if (this.name === 'boards') request.addEventListener('success', () => window.startupCopies.push([key,
+          typeof request.result === 'string' ? new TextEncoder().encode(request.result).length : 0]));
+        return request;
+      };
+    })();"""
+    ctx, page = boot(chromium, root / "lazy-history", channel, entry, hook)
+    try:
+        page.evaluate("""encoded => new Promise((resolve, reject) => {
+          const open = indexedDB.open('mg-canvas-previews');
+          open.onerror = () => reject(open.error);
+          open.onsuccess = () => {
+            const db = open.result, tx = db.transaction('boards', 'readwrite'), store = tx.objectStore('boards');
+            for (const suffix of [':protected-table-v6', ':protected-group-v5', ':protected-curve-v4',
+              ':protected-path-v3', ':protected-ink-v2', ':protected-v1', '']) {
+              store.put(encoded,'mg-canvas-engine:m1:board'+suffix);
+            }
+            tx.oncomplete = () => { db.close(); resolve(); };
+            tx.onabort = () => { db.close(); reject(tx.error); };
+          };
+        })""", fixture)
+        page.reload()
+        expect(page.locator('#layers [data-id="flow-submit"]')).to_be_attached()
+        assert page.evaluate("startupCopies") == [["mg-canvas-engine:m1:board:protected-table-v6", len(fixture.encode())]]
+        print(f"Seven stored manual copies, one payload read at startup ({len(fixture.encode())} B).")
+    finally:
+        ctx.close()
 
 
 def test_text_targets(chromium, root, channel, entry):
@@ -827,5 +917,7 @@ if __name__ == "__main__":
         if not opts.heading_only and not opts.find_content_only:
             test_browser(pw.chromium, Path(tmp), opts.channel, entry)
             test_fallback(pw.chromium, Path(tmp), opts.channel, entry)
+            test_fallback_asset_quota(pw.chromium, Path(tmp), opts.channel, entry)
             test_manual_copy_conflicts(pw.chromium, Path(tmp), opts.channel, entry)
+            test_startup_reads_one_manual_copy(pw.chromium, Path(tmp), opts.channel, entry)
             test_text_targets(pw.chromium, Path(tmp), opts.channel, entry)

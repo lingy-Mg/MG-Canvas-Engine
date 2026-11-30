@@ -189,7 +189,7 @@ const editor = new EditorSession(startingBoard,{ offset:{ x:0,y:0 },zoom:1 },pre
 let projectNames:ProjectNames={};
 let projectEncoding:ProjectEncoding="legacy";
 let desktopFileId:string|undefined;
-let desktopAutoNamed=false;
+let desktopAutoNamed=false,desktopAutomaticName:string|undefined;
 function updateProjectHeading(){
   const stem=projectNames.fileName?.replace(/\.(mgcanvas|json)$/i,"").trim();
   const fallback=editor.doc.id===demo.id?demoTitle:nativeWorkspace?"未命名":editor.doc.id;
@@ -224,7 +224,7 @@ let nodeTap:{id:number;start:Point;finish:()=>void}|undefined;
 let vault=new AssetVault();
 const textOverlay=new TextOverlay(viewport,placeOverlay);
 let desktopDraftId=allocateId("draft"),desktopChanged=false,desktopImported=false,closingDesktop=false,desktopClosePending=false;
-let closeMode=untitledClose(undefined),desktopSaveError:string|undefined;
+let closeMode=untitledClose(undefined),desktopSaveError:string|undefined,desktopRenameHint:string|undefined;
 let desktopNamingId:Id|undefined,desktopConfirmedNode:Id|undefined;
 let desktopLabelDraft:HTMLInputElement|undefined;
 const desktopAutosave=desktop?new DesktopAutosave(writeDesktopCheckpoint,
@@ -374,8 +374,8 @@ let recoveryChoices:CopySlot[]=[];
 let saveConflict=false;
 const localCopies=bridgePage||desktop?undefined:openLocalBoardCopies(window,lifetime.signal);
 
-async function inspectCopies():Promise<Copies>{
-  const result=await localCopies!.inspect();
+async function inspectCopies(startup=false):Promise<Copies>{
+  const result=await localCopies!.inspect(startup);
   lifetime.signal.throwIfAborted();
   ({available:hasStorage,unreadable:unreadableCopy,requireChoice,defaultCopy,choices:recoveryChoices}=result);
   return result.copies;
@@ -793,13 +793,14 @@ function updateStatus() {
   const auto=recovery?.state==="saved"?"已自动保存到此浏览器":recovery?.state==="pending"?"正在自动保存…":undefined;
   const journal=desktopAutosave;
   const desktopStatus=desktopSaveError??(journal?.error?"自动保存失败 · "+journal.error:journal?.writing||journal?.pending?"正在自动保存…":
-    journal?.fallback?"已保存在恢复副本 · "+journal.fallback:desktopFileId&&!desktopChanged?"已保存到工程文件":
-    desktopChanged?"已自动保存恢复文件":desktopFileId?"已保存到工程文件":"新建画板");
+    journal?.fallback?"已保存在恢复副本 · "+journal.fallback:desktopRenameHint??(desktopFileId&&!desktopChanged?"已保存到工程文件":
+    desktopChanged?"已自动保存恢复文件":desktopFileId?"已保存到工程文件":"新建画板"));
   const caption=saving?"保存中…":
     reopening?"正在打开…":importing?"正在导入…":desktop?
     (savedHint?desktopStatus+" · "+savedHint:desktopStatus):(saveConflict?"另一标签页已更新本地副本。请先导出当前修改，再重开。":
     recovery?.state==="conflict"?"另一标签页已更新现场，请先导出当前修改，再刷新。":
     recovery?.state==="startup-edited"?"读取上次现场时已有新编辑，请先导出当前修改，再刷新恢复。":
+    recovery?.state==="quota"?"本地存储空间不足，当前修改尚未保存。请导出工程。":
     recovery?.state==="failed"?"自动保存失败，正在重试。可导出工程备份。":
     recovery?.state==="unavailable"?(manualLockHint??"现场存储不可用，可手动保存或导出工程。"):undefined) ??
     (savedHint&&auto?savedHint+" · "+auto:savedHint) ?? manualLockHint ?? (
@@ -824,7 +825,7 @@ function updateStatus() {
     editor.dirty?"未保存":"已保存到此浏览器");
   ui.patch("status",{caption,title:caption,"data-workspace":recovery?.state});
   if(!savedHint)ui.patch("mind-workbench-status",{hidden:true,caption:""});
-  const notice=desktopSaveError??(journal?.error?"自动保存失败 · "+journal.error:journal?.fallback?"已保存在恢复副本 · "+journal.fallback:
+  const notice=desktopSaveError??desktopRenameHint??(journal?.error?"自动保存失败 · "+journal.error:journal?.fallback?"已保存在恢复副本 · "+journal.fallback:
     savedHint?.includes("失败")?savedHint:temporaryNotice);
   if(nativeWorkspace)ui.patch("canvas-notice",{hidden:!notice,caption:notice});
   ui.patch("save",{disabled:Boolean(reopening||ink.drawing||(bridgePage?!liveCommands:desktop?
@@ -2968,10 +2969,16 @@ function navigateTopic(key:string):boolean{
 }
 
 let desktopSaveTask:Promise<boolean>|undefined;
+let checkpointed:Readonly<{fileId:string;doc:BoardDocument;assets:AssetVault;names:ProjectNames;encoding:ProjectEncoding}>|undefined;
 const desktopNodeName=()=>desktopNamingNode(editor.doc,desktopNamingId,desktopConfirmedNode)?.name;
-function acceptDesktopSave(result:DesktopSavedProject,generation:symbol,revision:number,mode:DesktopSaveMode){
+function acceptDesktopSave(result:DesktopSavedProject,generation:symbol,revision:number,mode:DesktopSaveMode,suggestedName:string){
   desktopFileId=result.fileId;
-  if(mode!=="current")desktopAutoNamed=mode==="automatic";
+  checkpointed=undefined;
+  if(mode!=="current"){
+    desktopAutoNamed=mode==="automatic";
+    if(!result.renameError)desktopAutomaticName=desktopAutoNamed?suggestedName:undefined;
+    desktopRenameHint=result.renameError?"已保存到 "+(result.filePath||result.fileName)+" · 自动改名失败 · "+result.renameError:undefined;
+  }
   projectNames={...projectNames,fileName:result.fileName};
   desktopSaveError=undefined;
   if(revision===editor.history.revision&&!textOverlay.recoverable){desktopChanged=false;savedHint=undefined;}
@@ -2981,15 +2988,23 @@ async function writeDesktopCheckpoint():Promise<string|null>{
   const generation=editor.generation,revision=editor.history.revision,doc=editor.doc;
   const fileId=desktopFileId,draftId=desktopDraftId,draft=textOverlay.recoverable;
   const names=projectNames,assets=vault,encoding=projectEncoding;
-  const checkpoint=()=>checkpointDesktop(encodeProject(doc,assets,names,encoding),fileId,draftId,draft);
-  const automatic=desktopAutoNamed||!fileId&&revision>0;
-  const autoName=automatic&&!draft&&!desktopLabelDraft?.matches(":focus")&&!saving&&closeMode==="desktop"?
-    desktopNodeName()??(desktopAutoNamed?"":undefined):undefined;
-  if(autoName===undefined)return checkpoint();
+  const checkpoint=async()=>{
+    if(fileId&&checkpointed?.fileId===fileId&&checkpointed.doc===doc&&checkpointed.assets===assets&&
+      checkpointed.names===names&&checkpointed.encoding===encoding){
+      try{return await checkpointDesktop(undefined,fileId,draftId,draft);}
+      catch{checkpointed=undefined;}
+    }
+    const result=await checkpointDesktop(encodeProject(doc,assets,fileId?{title:names.title}:names,encoding),fileId,draftId,draft);
+    if(fileId&&result===null&&generation===editor.generation)checkpointed={fileId,doc,assets,names,encoding};
+    return result;
+  };
+  const nodeName=desktopNodeName();
+  const needsName=Boolean(nodeName&&(!fileId&&revision>0||desktopAutoNamed&&nodeName!==desktopAutomaticName));
+  if(!needsName||!nodeName||draft||desktopLabelDraft?.matches(":focus")||saving||closeMode!=="desktop")return checkpoint();
   try{
-    const result=await saveDesktopProject(encodeProject(doc,assets,{title:names.title},encoding),fileId,autoName,"automatic");
+    const result=await saveDesktopProject(encodeProject(doc,assets,{title:names.title},encoding),fileId,nodeName,"automatic");
     if(!result)throw new Error("未能保存到桌面。");
-    if(!lifetime.signal.aborted&&generation===editor.generation)acceptDesktopSave(result,generation,revision,"automatic");
+    if(!lifetime.signal.aborted&&generation===editor.generation)acceptDesktopSave(result,generation,revision,"automatic",nodeName);
     return null;
   }catch(error){
     return await checkpoint()??(error instanceof Error?error.message:String(error));
@@ -2999,13 +3014,11 @@ function saveToProjectFile(mode?:DesktopSaveMode,switching=false):Promise<boolea
   if(desktopSaveTask)return desktopSaveTask;
   if(storageRead==="checking"||reopening&&!switching||saving||importing||textOverlay.active||ink.drawing)return Promise.resolve(false);
   const generation=editor.generation;
-  const autosaveInFlight=desktopAutosave?.writing;
   saving++;savedHint=undefined;desktopSaveError=undefined;updateStatus();
   desktopSaveTask=(async()=>{
     try{
       await desktopAutosave?.flush();
       if(lifetime.signal.aborted||generation!==editor.generation)return false;
-      if(!mode&&autosaveInFlight&&desktopFileId&&!desktopChanged)return true;
       const revision=editor.history.revision;
       const nodeName=desktopNodeName();
       const policy=readDesktopCloseMode();
@@ -3013,10 +3026,12 @@ function saveToProjectFile(mode?:DesktopSaveMode,switching=false):Promise<boolea
       const target=mode??(automatic?"automatic":desktopFileId?"current":policy);
       const fallbackName=projectNames.fileName?.replace(/\.(mgcanvas|json)$/i,"")||projectNames.title||"未命名";
       const suggestedName=desktopFileId?(target==="automatic"?nodeName??"":fallbackName):nodeName??fallbackName;
-      const result=await saveDesktopProject(encodeProject(editor.doc,vault,{title:projectNames.title},projectEncoding),desktopFileId,suggestedName,target);
+      const unchanged=Boolean(desktopFileId&&!desktopChanged&&(target==="current"||target==="automatic"));
+      const encoded=unchanged?undefined:encodeProject(editor.doc,vault,{title:projectNames.title},projectEncoding);
+      const result=await saveDesktopProject(encoded,desktopFileId,suggestedName,target);
       if(lifetime.signal.aborted||generation!==editor.generation)return false;
       if(!result){savedHint="已取消选择保存位置";return false;}
-      acceptDesktopSave(result,generation,revision,target);
+      acceptDesktopSave(result,generation,revision,target,suggestedName);
       if(!desktopChanged)desktopAutosave?.reset();
       return true;
     }catch(error){
@@ -3159,7 +3174,7 @@ function restoreTextDraft(draft:TextDraft){
   textOverlay.restoreDraft(draft);
 }
 async function startBrowserWorkspace(){
-  if(desktop){storageRead="ready";readDesktopCloseMode();textOverlay.onDraftChange=desktopEdited;void refreshDesktopDrafts();return;}
+  if(desktop){storageRead="ready";readDesktopCloseMode();textOverlay.onDraftChange=desktopEdited;return;}
   const generation=editor.generation;
   const path=window.location?.pathname;
   let readyRecovery:Promise<WorkspaceData|undefined>|undefined;
@@ -3173,7 +3188,7 @@ async function startBrowserWorkspace(){
     textOverlay.onDraftChange=()=>recovery?.changed();
     readyRecovery=prepared.ready.catch(()=>undefined);
   }
-  const [copies,stored]=await Promise.all([inspectCopies().catch(()=>undefined),readyRecovery]);
+  const [copies,stored]=await Promise.all([inspectCopies(true).catch(()=>undefined),readyRecovery]);
   if(lifetime.signal.aborted)return;
   const edited=editor.generation!==generation||editor.history.revision!==0||Boolean(textOverlay.recoverable);
   const canRestore=!edited&&!textOverlay.active&&(!editor.busy||editor.navigating)&&!reopening&&!paths.mode&&!ink.drawing&&!importing;
@@ -3215,7 +3230,7 @@ function adopt(project:ProjectPackage,saved:boolean,names:ProjectNames=project,d
   importedVersion=saved?undefined:project.document.schemaVersion;
   projectEncoding=project.encoding??"legacy";
   desktopFileId=fileId;
-  desktopAutoNamed=false;desktopNamingId=undefined;desktopConfirmedNode=undefined;desktopLabelDraft=undefined;
+  desktopAutoNamed=false;desktopAutomaticName=undefined;desktopRenameHint=undefined;checkpointed=undefined;desktopNamingId=undefined;desktopConfirmedNode=undefined;desktopLabelDraft=undefined;
   vault=staged;editor.open(project.document,saved);
   projectNames=readProjectNames(names);updateProjectHeading();
   if(desktop){

@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
-import { open, link, realpath, rename, unlink, lstat, readFile } from "node:fs/promises";
+import { open, link, realpath, rename, unlink, lstat, readFile, mkdir, readdir, rmdir } from "node:fs/promises";
+import { hostname } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { decodeProject, MAX_PROJECT_CHARS } from "../../platform/project.ts";
 import { reject } from "../../features/board-commands.ts";
@@ -34,14 +35,83 @@ export async function newOutput(path, bytes) {
   } finally { await unlink(tmp).catch(()=>{}); }
   return {path:resolve(path),bytes:Buffer.byteLength(bytes),sha256:sha256(bytes)};
 }
+
+const lockFormat="mgcanvas-cli-lock/1";
+const ownerName=token=>"owner-"+token+".json";
+const stageName=token=>"stage-"+token+".tmp";
+const tokenPattern="[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}";
+const ownerPattern=new RegExp("^owner-("+tokenPattern+")\\.json$");
+
+function ownerExited(pid){
+  if(!Number.isSafeInteger(pid)||pid<=0||pid>0x7fffffff)return false;
+  try{process.kill(pid,0);return false;}
+  catch(error){return error.code==="ESRCH";}
+}
+
+async function releaseLock(directory,token){
+  // An old owner can unlink only its unique files. rmdir never removes a new owner's files.
+  const tmp=join(directory,stageName(token));
+  try{await unlink(tmp);}catch(error){if(error.code!=="ENOENT")throw error;}
+  await unlink(join(directory,ownerName(token)));
+  await rmdir(directory);
+}
+
+async function reapLock(directory,file){
+  try{
+    if(!(await lstat(directory)).isDirectory())return false;
+    const names=await readdir(directory);
+    const owner=names.map(name=>name.match(ownerPattern)).find(Boolean);
+    if(!owner||names.some(name=>name!==owner[0]&&name!==stageName(owner[1])))return false;
+    const path=join(directory,owner[0]),info=await lstat(path);
+    if(!info.isFile()||info.size>4096)return false;
+    const data=JSON.parse(await readFile(path,"utf8"));
+    if(data.format!==lockFormat||data.host!==hostname()||data.file!==file||
+      data.token!==owner[1]||!ownerExited(data.pid))return false;
+    if(names.length===2&&!(await lstat(join(directory,stageName(owner[1])))).isFile())return false;
+    await releaseLock(directory,owner[1]);
+    return true;
+  }catch{return false;}
+}
+
+async function lockExists(directory){
+  try{await lstat(directory);return true;}
+  catch(error){if(error.code==="ENOENT")return false;throw error;}
+}
+
+async function acquireLock(file){
+  const directory=file+".mgcanvas.lock",token=randomUUID();
+  const claim=directory+"-claim-"+token;
+  await mkdir(claim,{mode:0o700});
+  let published=false;
+  try{
+    await stage(join(claim,ownerName(token)),JSON.stringify({format:lockFormat,host:hostname(),file,token,pid:process.pid}));
+    for(let attempt=0;attempt<2;attempt++){
+      if(await lockExists(directory)){
+        if(attempt===0&&await reapLock(directory,file))continue;
+        break;
+      }
+      try{await rename(claim,directory);published=true;return {directory,token};}
+      catch(error){
+        if(attempt===0&&await lockExists(directory)&&await reapLock(directory,file))continue;
+        if(!await lockExists(directory))throw error;
+        break;
+      }
+    }
+    reject("BUSY","Project lock exists: "+directory);
+  }finally{
+    if(!published){
+      await unlink(join(claim,ownerName(token))).catch(()=>{});
+      await rmdir(claim).catch(()=>{});
+    }
+  }
+}
+
 export async function saveProject(path, expected, encoded) {
   decodeProject(encoded);
-  const file=await realpath(path), lock=file+".mgcanvas.lock", tmp=privateTemp(file);
-  let owner;
-  try { owner=await open(lock,"wx",0o600); }
-  catch(error) { if(error.code==="EEXIST")reject("BUSY","Project lock exists: "+lock); throw error; }
+  const file=await realpath(path);
+  const {directory,token}=await acquireLock(file);
+  const tmp=join(directory,stageName(token));
   try {
-    await owner.writeFile(JSON.stringify({pid:process.pid,time:new Date().toISOString()}));
     const first=await snapshot(file);
     if(first.revision!==expected)reject("STALE","Disk project changed. Inspect disk before saving.");
     if(first.text===encoded)return first.revision;
@@ -49,9 +119,7 @@ export async function saveProject(path, expected, encoded) {
     if((await snapshot(file)).revision!==expected)reject("STALE","Disk project changed before publication");
     await rename(tmp,file);
     return (await snapshot(file)).revision;
-  } finally {
-    await unlink(tmp).catch(()=>{}); await owner.close(); await unlink(lock);
-  }
+  } finally { await releaseLock(directory,token); }
 }
 export async function template() {
   const html=await readFile(new URL("../../dist/"+previewFile,import.meta.url),"utf8");

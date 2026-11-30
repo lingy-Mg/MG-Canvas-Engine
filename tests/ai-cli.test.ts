@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync, rmdirSync, unlinkSync, readdirSync } from "node:fs";
+import { once } from "node:events";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmdirSync, unlinkSync, readdirSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -57,6 +58,58 @@ test("disk CLI rejects partial, fractional and stale batches; saved edits retain
   assert.equal(readFileSync(file,"utf8"),changed);
   assert.equal(run(apply,0,batch(after.revision,[update("approved")],"noop")).revision,after.revision);
   assert.equal(run(["export","--file",file,"--out",file],3).code,"EXISTS");
+});
+test("disk CLI bypasses a proven crashed same-project lock while preserving live and unknown locks",{timeout:15000},async t=>{
+  const dir=mkdtempSync(join(tmpdir(),"mgcanvas-cli-lock-test-")),file=join(dir,"locked.mgcanvas");
+  writeFileSync(file,initial);
+  const lock=realpathSync.native(file)+".mgcanvas.lock";
+  const revision=run(["inspect","--file",file]).revision,apply=["apply","--file",file,"--batch","-"];
+  const edit=batch(revision,[update("saved after a crash")]);
+  const child=spawn(process.execPath,["--input-type=module","-e",`
+    import { mkdirSync, writeFileSync, realpathSync } from "node:fs";
+    import { hostname } from "node:os";
+    import { randomUUID } from "node:crypto";
+    import { join } from "node:path";
+    const file=realpathSync.native(process.argv[1]),directory=file+".mgcanvas.lock",token=randomUUID();
+    mkdirSync(directory);
+    writeFileSync(join(directory,"owner-"+token+".json"),JSON.stringify({format:"mgcanvas-cli-lock/1",host:hostname(),file,token,pid:process.pid}));
+    writeFileSync(join(directory,"stage-"+token+".tmp"),"partially written project");
+    console.log(token);
+    setInterval(()=>{},1000);
+  `,file],{windowsHide:true});
+  const stopped=once(child,"exit");
+  t.after(async()=>{
+    if(child.exitCode===null&&child.signalCode===null){child.kill();await stopped;}
+    try{for(const name of readdirSync(lock))unlinkSync(join(lock,name));rmdirSync(lock);}
+    catch{try{unlinkSync(lock);}catch{}}
+    unlinkSync(file);rmdirSync(dir);
+  });
+  const token=await Promise.race([
+    once(child.stdout,"data").then(([data])=>String(data).trim()),
+    stopped.then(()=>{throw new Error("Lock owner exited before publishing its marker");}),
+  ]);
+  assert.equal(run(apply,3,edit).code,"BUSY");
+  assert.equal(readFileSync(file,"utf8"),initial);
+  assert.equal(readFileSync(join(lock,"stage-"+token+".tmp"),"utf8"),"partially written project");
+  child.kill();
+  await stopped;
+  writeFileSync(join(lock,"user-notes.txt"),"keep this");
+  try{assert.equal(run(apply,3,edit).code,"BUSY");}
+  finally{
+    assert.equal(readFileSync(join(lock,"user-notes.txt"),"utf8"),"keep this");
+    unlinkSync(join(lock,"user-notes.txt"));
+  }
+  assert.ok(run(apply,0,edit).ok);
+  assert.deepEqual(readdirSync(dir),["locked.mgcanvas"]);
+  const after=run(["inspect","--file",file]).revision;
+  const legacy=JSON.stringify({pid:child.pid,time:"2001-01-01T00:00:00Z"});
+  writeFileSync(lock,legacy);
+  assert.equal(run(apply,3,batch(after,[update("must stay saved")])).code,"BUSY");
+  assert.equal(readFileSync(lock,"utf8"),legacy);
+  unlinkSync(lock);
+  mkdirSync(lock);
+  assert.equal(run(apply,3,batch(after,[update("unknown directory")])).code,"BUSY");
+  rmdirSync(lock);
 });
 test("legacy raw snapshots, path, cubic and group projects reopen through CLI export",t=>{
   const dir=temp(t),file=join(dir,"source.mgcanvas"),raw=JSON.parse(initial).document;

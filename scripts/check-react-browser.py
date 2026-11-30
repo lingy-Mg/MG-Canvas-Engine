@@ -306,7 +306,7 @@ def verify_desktop_bridge(context, url):
         preferences: {openMode: "newWindow", startup: "blank"}};
       const currentView = () => ({label: new URLSearchParams(location.search).get("window") || "main"});
       const files = window.desktopTestFiles = {
-        saves: [], checkpoints: [], bindings: [], exports: {}, closeRequests: 0, fullscreen: false,
+        saves: [], checkpoints: [], bindings: [], draftReads: [], exports: {}, closeRequests: 0, fullscreen: false,
         finish(result, error) {
           const save = state.save;
           state.save = undefined;
@@ -358,7 +358,10 @@ def verify_desktop_bridge(context, url):
           files.bindings.push(args);
           return Promise.resolve();
         }
-        if (command === "desktop_drafts") return Promise.resolve([]);
+        if (command === "desktop_drafts") {
+          files.draftReads.push(args?.draftId ?? null);
+          return Promise.resolve([]);
+        }
         if (command === "desktop_next") {
           if (state.next) throw Error("Overlapping desktop polls");
           return state.jobs.length ? state.jobs.shift() : new Promise(resolve => { state.next = resolve; });
@@ -400,7 +403,9 @@ def verify_desktop_bridge(context, url):
     expected = json.loads(encoded)
     original = expected["document"]["objects"]["flow-submit"]["label"]
     assert not json.loads(invoke("snapshot")["encoded"])["document"]["order"]
+    assert page.evaluate("desktopTestFiles.draftReads") == []
     verify_native_shell(page)
+    assert page.evaluate("desktopTestFiles.draftReads") != []
     opened = invoke("open", fileName=FIXTURE.name, encoded="\ufeff" + encoded, fileId="original-file")
     assert opened["ok"], opened
     expect(page.locator("#status")).to_contain_text("项目已打开")
@@ -699,18 +704,32 @@ def verify_auto_named_desktop(main, invoke):
     topic.fill("门禁管理")
     project.wait_for_function("() => desktopTestFiles.checkpoints.at(-1)?.draft?.value === '门禁管理'")
     assert project.evaluate("desktopTestFiles.saves.length") == 1
+    topic.fill("门禁管理草稿")
+    project.wait_for_function("() => desktopTestFiles.checkpoints.at(-1)?.draft?.value === '门禁管理草稿'")
+    assert project.evaluate("desktopTestFiles.checkpoints.at(-1).encoded === undefined")
+    topic.fill("门禁管理")
     topic.press("Enter")
     project.wait_for_function("() => desktopTestFiles.saves.length === 2")
     rename = project.evaluate("desktopTestFiles.saves[1]")
     assert rename["mode"] == "automatic" and rename["fileId"] == "auto-file"
     assert rename["suggestedName"] == "门禁管理"
+    old_path = "C:/isolated/会议室预约 (2).mgcanvas"
+    project.evaluate("filePath => desktopTestFiles.finish({fileId: 'auto-file', fileName: '会议室预约 (2).mgcanvas', filePath, renameError:'目标已存在'})", old_path)
+    expect(title).to_have_text("会议室预约 (2)")
+    expect(status).to_contain_text(f"已保存到 {old_path} · 自动改名失败 · 目标已存在")
+    assert invoke(project, "snapshot")["fileName"] == "会议室预约 (2).mgcanvas"
+    native_menu(project, "save")
+    project.wait_for_function("() => desktopTestFiles.saves.length === 3")
+    retry = project.evaluate("desktopTestFiles.saves.at(-1)")
+    assert retry["mode"] == "automatic" and retry["fileId"] == "auto-file"
+    assert retry["suggestedName"] == "门禁管理" and retry.get("encoded") is None
     project.evaluate("desktopTestFiles.finish({fileId: 'auto-file', fileName: '门禁管理.mgcanvas'})")
     expect(title).to_have_text("门禁管理")
     expect(status).to_have_text("已保存到工程文件")
     assert invoke(project, "snapshot")["fileName"] == "门禁管理.mgcanvas"
     project.evaluate("window.dispatchEvent(new Event('mgcanvas-close-request'))")
     project.wait_for_function("() => desktopTestFiles.closeRequests === 1")
-    assert project.evaluate("desktopTestFiles.saves.length") == 2
+    assert project.evaluate("desktopTestFiles.saves.length") == 3
     project.close()
 
 

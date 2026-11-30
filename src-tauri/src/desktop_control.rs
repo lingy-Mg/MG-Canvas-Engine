@@ -1,13 +1,28 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::{
+    collections::HashSet,
     fs::{File, OpenOptions},
     io::{self, Read, Write},
-    os::windows::{fs::OpenOptionsExt, io::AsRawHandle},
-    path::Path,
+    os::windows::{
+        fs::{MetadataExt, OpenOptionsExt},
+        io::AsRawHandle,
+    },
+    path::{Component, Path, PathBuf, Prefix},
+    sync::{Mutex, OnceLock},
 };
-use windows_sys::Win32::Storage::FileSystem::{
-    GetFileType, FILE_TYPE_DISK, SECURITY_IDENTIFICATION, SECURITY_SQOS_PRESENT,
+use windows_sys::Win32::{
+    Foundation::{CloseHandle, ERROR_INVALID_PARAMETER, FILETIME, HANDLE},
+    Storage::FileSystem::{
+        FileDispositionInfo, GetFileType, SetFileInformationByHandle, DELETE,
+        FILE_ATTRIBUTE_REPARSE_POINT, FILE_DISPOSITION_INFO, FILE_FLAG_DELETE_ON_CLOSE,
+        FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ, FILE_TYPE_DISK, SECURITY_IDENTIFICATION,
+        SECURITY_SQOS_PRESENT,
+    },
+    System::Threading::{
+        GetCurrentProcess, GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    },
 };
 
 #[cfg(windows)]
@@ -96,6 +111,29 @@ pub fn open_input(path: &Path) -> Result<File, Failure> {
     Ok(file)
 }
 
+/// Serialize participating writers to a path for the duration of one operation.
+pub fn lock_project(path: &Path) -> Result<File, Failure> {
+    let mut name = path.as_os_str().to_owned();
+    name.push(".mgcanvas.lock");
+    let marker = PathBuf::from(name);
+    OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .share_mode(0)
+        .custom_flags(FILE_FLAG_DELETE_ON_CLOSE)
+        .open(&marker)
+        .map_err(|error| {
+            if error.kind() == io::ErrorKind::AlreadyExists
+                || std::fs::symlink_metadata(&marker).is_ok()
+            {
+                Failure::new("CONFLICT", "另一进程正在保存这个工程，请稍后重试。")
+            } else {
+                Failure::io(error)
+            }
+        })
+}
+
 pub fn read_utf8(reader: impl Read, limit: usize) -> Result<String, Failure> {
     let mut bytes = Vec::new();
     reader
@@ -116,12 +154,154 @@ pub fn read_utf8(reader: impl Read, limit: usize) -> Result<String, Failure> {
     Ok(input)
 }
 
+const STAGE_PREFIX: &str = ".mgcanvas-stage-v1-";
+static STAGE_OWNER: OnceLock<Option<(String, u64)>> = OnceLock::new();
+static SCANNED_STAGE_DIRECTORIES: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
+
+fn process_times(process: HANDLE) -> Option<(u64, u64)> {
+    let (mut created, mut exited, mut kernel, mut user) = (
+        FILETIME::default(),
+        FILETIME::default(),
+        FILETIME::default(),
+        FILETIME::default(),
+    );
+    if unsafe { GetProcessTimes(process, &mut created, &mut exited, &mut kernel, &mut user) } == 0 {
+        return None;
+    }
+    let ticks =
+        |time: FILETIME| u64::from(time.dwHighDateTime) << 32 | u64::from(time.dwLowDateTime);
+    Some((ticks(created), ticks(exited)))
+}
+
+fn stage_owner() -> Option<&'static (String, u64)> {
+    STAGE_OWNER
+        .get_or_init(|| {
+            let name = std::env::var("COMPUTERNAME").ok()?.to_uppercase();
+            if name.is_empty() {
+                return None;
+            }
+            let hash = format!("{:x}", Sha256::digest(name.as_bytes()));
+            let (created, _) = process_times(unsafe { GetCurrentProcess() })?;
+            Some((hash[..24].to_owned(), created))
+        })
+        .as_ref()
+}
+
+fn stage_process_finished(pid: u32, created: u64) -> bool {
+    if pid == 0 || pid == std::process::id() || created == 0 {
+        return false;
+    }
+    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if process.is_null() {
+        return io::Error::last_os_error().raw_os_error() == Some(ERROR_INVALID_PARAMETER as i32);
+    }
+    let times = process_times(process);
+    unsafe { CloseHandle(process) };
+    times.is_some_and(|(start, exit)| start != created || exit != 0)
+}
+
+pub fn delete_open_file(file: &File) -> io::Result<()> {
+    let info = FILE_DISPOSITION_INFO { DeleteFile: true };
+    if unsafe {
+        SetFileInformationByHandle(
+            file.as_raw_handle(),
+            FileDispositionInfo,
+            (&info as *const FILE_DISPOSITION_INFO).cast(),
+            std::mem::size_of_val(&info) as u32,
+        )
+    } == 0
+    {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+fn reap_staged_outputs(parent: &Path, host: &str) {
+    let Ok(directory) = parent.canonicalize() else {
+        return;
+    };
+    if matches!(directory.components().next(), Some(Component::Prefix(prefix))
+        if matches!(prefix.kind(), Prefix::UNC(..) | Prefix::VerbatimUNC(..)))
+    {
+        return;
+    }
+    let seen = SCANNED_STAGE_DIRECTORIES.get_or_init(|| Mutex::new(HashSet::new()));
+    if !seen.lock().unwrap().insert(directory.clone()) {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(directory) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(parts) = name
+            .to_str()
+            .and_then(|name| name.strip_prefix(STAGE_PREFIX))
+            .and_then(|name| name.strip_suffix(".tmp"))
+        else {
+            continue;
+        };
+        let mut parts = parts.split('-');
+        let (Some(machine), Some(pid), Some(created), Some(nonce), None) = (
+            parts.next(),
+            parts.next(),
+            parts.next(),
+            parts.next(),
+            parts.next(),
+        ) else {
+            continue;
+        };
+        if machine != host
+            || pid.len() != 8
+            || created.len() != 16
+            || nonce.len() != 16
+            || !nonce.bytes().all(|byte| byte.is_ascii_alphanumeric())
+        {
+            continue;
+        }
+        let (Ok(pid), Ok(created)) = (
+            u32::from_str_radix(pid, 16),
+            u64::from_str_radix(created, 16),
+        ) else {
+            continue;
+        };
+        if !stage_process_finished(pid, created) {
+            continue;
+        }
+        if let Ok(file) = OpenOptions::new()
+            .access_mode(DELETE)
+            .share_mode(FILE_SHARE_READ)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(entry.path())
+        {
+            if file.metadata().is_ok_and(|meta| {
+                meta.is_file() && meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0
+            }) {
+                let _ = delete_open_file(&file);
+            }
+        }
+    }
+}
+
 pub fn stage_output(path: &Path, data: &[u8]) -> Result<tempfile::NamedTempFile, Failure> {
     let parent = path
         .parent()
         .filter(|path| !path.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(Failure::io)?;
+    let mut temp = if let Some((host, created)) = stage_owner() {
+        reap_staged_outputs(parent, host);
+        tempfile::Builder::new()
+            .prefix(&format!(
+                "{STAGE_PREFIX}{host}-{:08x}-{created:016x}-",
+                std::process::id()
+            ))
+            .rand_bytes(16)
+            .suffix(".tmp")
+            .tempfile_in(parent)
+    } else {
+        tempfile::NamedTempFile::new_in(parent)
+    }
+    .map_err(Failure::io)?;
     temp.write_all(data).map_err(Failure::io)?;
     temp.as_file().sync_all().map_err(Failure::io)?;
     Ok(temp)

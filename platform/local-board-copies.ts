@@ -21,7 +21,7 @@ const copyOrder=[...protectedSlots,...legacySlots];
 export type CopySlot=keyof typeof keys;
 export type ProtectedSlot=typeof protectedSlots[number];
 type SaveSlot=ProtectedSlot|"fallback";
-type CopyProbe=Readonly<{kind:"unavailable"|"failed"|"empty"}|{kind:"present";bytes:string}>;
+type CopyProbe=Readonly<{kind:"unavailable"|"failed"|"empty"|"listed"}|{kind:"present";bytes:string}>;
 export type Copies=Readonly<Record<CopySlot,CopyProbe>>;
 
 export function isSaveSlot(slot:CopySlot):slot is SaveSlot{
@@ -64,10 +64,32 @@ export function openLocalBoardCopies(host:Pick<Window,"localStorage"|"indexedDB"
       return bytes===undefined?{kind:"empty"}:{kind:"present",bytes};
     }catch{return {kind:"failed"};}
   }
-  async function inspect(){
+  async function list(slot:CopySlot):Promise<CopyProbe>{
+    if(slot==="fallback"){
+      if(!fallbackStore)return {kind:"unavailable"};
+      try{return {kind:fallbackStore.has(keys[slot])?"listed":"empty"};}
+      catch{return {kind:"failed"};}
+    }
+    if(!indexedStore)return {kind:"unavailable"};
+    try{return {kind:await indexedStore.has(keys[slot])?"listed":"empty"};}
+    catch{return {kind:"failed"};}
+  }
+  async function startupProbes(){
+    const protectedCopies=await Promise.all(protectedSlots.map(list));
+    let chosen=false;
+    for(const [index,slot] of protectedSlots.entries()){
+      if(protectedCopies[index].kind!=="listed")continue;
+      protectedCopies[index]=await probe(slot);
+      if(protectedCopies[index].kind==="present"){chosen=true;break;}
+    }
+    // Legacy copies can be duplicates or require an explicit choice.
+    const legacy=await Promise.all(legacySlots.map(chosen?list:probe));
+    return [...protectedCopies,...legacy];
+  }
+  async function inspect(startup=false){
     await ready;
     signal.throwIfAborted();
-    const [table,group,curve,path,ink,current,indexedCopy,fallbackCopy]=await Promise.all(copyOrder.map(probe));
+    const [table,group,curve,path,ink,current,indexedCopy,fallbackCopy]=await (startup?startupProbes():Promise.all(copyOrder.map(probe)));
     signal.throwIfAborted();
     const copies:Copies={table,group,curve,path,ink,protected:current,indexed:indexedCopy,fallback:fallbackCopy};
     for(const slot of protectedSlots)probes[slot]=copies[slot].kind;
@@ -75,6 +97,7 @@ export function openLocalBoardCopies(host:Pick<Window,"localStorage"|"indexedDB"
     const unique=new Set<string>();
     const readable=copyOrder.filter(slot=>{
       const copy=copies[slot];
+      if(copy.kind==="listed")return true;
       if(copy.kind!=="present"||unique.has(copy.bytes))return false;
       unique.add(copy.bytes);
       return true;
@@ -87,7 +110,7 @@ export function openLocalBoardCopies(host:Pick<Window,"localStorage"|"indexedDB"
       available:copyOrder.some(slot=>copies[slot].kind!=="unavailable"),
       unreadable,
       requireChoice:!protectedSlots.some(slot=>copies[slot].kind==="present")&&readable.length>0&&(readable.length>1||unreadable),
-      defaultCopy:readable[0]??failed[0]??firstEmpty,
+      defaultCopy:readable.find(slot=>copies[slot].kind==="present")??failed[0]??firstEmpty,
     };
   }
   function target(version:BoardDocument["schemaVersion"],lineage:BoardDocument["schemaVersion"]|undefined,active:CopySlot|undefined):SaveSlot|undefined{

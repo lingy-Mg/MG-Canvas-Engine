@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import shutil
 import socket
+import struct
 import subprocess
 import tempfile
 import time
@@ -97,12 +98,40 @@ def dismiss_file_dialog(pid, title):
     wait_for(lambda: not find())
 
 
+def read_checkpoint(path):
+    data = path.read_bytes()
+    if data.startswith(b"MG-CANVAS-RECOVERY/2\n"):
+        _, length, remaining = data.split(b"\n", 2)
+        size = int(length)
+        data, frames = remaining[:size], remaining[size:]
+    else:
+        frames = b""
+    magic, digest, payload = data.split(b"\n", 2)
+    assert magic == b"MG-CANVAS-RECOVERY/1" and hashlib.sha256(payload).hexdigest().encode() == digest
+    base, draft, anchor = payload.split(b"\n", 2)
+    content = anchor
+    anchor_digest = hashlib.sha256(anchor).digest()
+    while len(frames) >= 36:
+        size, = struct.unpack_from("<I", frames)
+        checksum, payload = frames[4:36], frames[36:36+size]
+        if len(payload) != size or hashlib.sha256(anchor_digest + payload).digest() != checksum:
+            break
+        prefix, suffix, draft_size = struct.unpack_from("<III", payload)
+        draft, inserted = payload[12:12+draft_size], payload[12+draft_size:]
+        content = anchor[:prefix] + inserted + anchor[len(anchor)-suffix:]
+        frames = frames[36+size:]
+    return base, json.loads(draft), json.loads(content)
+
+
 def verify(cli, gui, directory, shots):
     project = directory / "强制结束 恢复检查.mgcanvas"
     shutil.copyfile(ROOT / "docs/fixtures/Meeting-Room-Mobile-QA.mgcanvas", project)
     sidecar = project.with_suffix(".mgcanvas-recovery")
     original = project.read_bytes()
-    env = os.environ | {"MGCANVAS_INSTANCE": f"desktop-recovery-test-{uuid.uuid4()}"}
+    temporary = directory / "temp"
+    temporary.mkdir()
+    env = os.environ | {"MGCANVAS_INSTANCE": f"desktop-recovery-test-{uuid.uuid4()}",
+                        "TEMP": str(temporary), "TMP": str(temporary)}
     processes = []
 
     def command(*args, data=None):
@@ -127,11 +156,9 @@ def verify(cli, gui, directory, shots):
     def checkpoint():
         if not sidecar.exists():
             return None
-        magic, digest, payload = sidecar.read_bytes().split(b"\n", 2)
-        assert magic == b"MG-CANVAS-RECOVERY/1" and hashlib.sha256(payload).hexdigest().encode() == digest
-        base, draft, content = payload.split(b"\n", 2)
-        assert base == hashlib.sha256(original).hexdigest().encode() and json.loads(draft) is None
-        return json.loads(content)
+        base, draft, content = read_checkpoint(sidecar)
+        assert base == hashlib.sha256(original).hexdigest().encode() and draft is None
+        return content
 
     try:
         running, _ = launch("before-crash", project)

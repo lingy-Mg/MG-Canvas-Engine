@@ -116,6 +116,32 @@ function memoryBackend(){
   return {store,calls};
 }
 
+test("a quota error preserves the committed checkpoint without polling until another edit",async t=>{
+  t.mock.timers.enable({apis:["setTimeout","Date"],now:10000});
+  const backend=memoryBackend();
+  let attempts=0,blocked=false,f=frame();
+  const store:WorkspaceStore={...backend.store,write:async(...args)=>{
+    attempts++;
+    if(blocked)throw new DOMException("full","QuotaExceededError");
+    return backend.store.write(...args);
+  }};
+  const writer=new WorkspaceRecovery("/quota",undefined,()=>f,()=>{},()=>false);
+  await writer.prepare(Promise.resolve(store));writer.activate(false);
+  writer.changed();writer.flush();await turn();
+  const durable=await store.read();
+  blocked=true;f={...f,doc:{...f.doc,theme:"new"}};
+  writer.changed();writer.flush();await turn();
+  assert.equal(writer.state,"quota");assert.equal(await store.read(),durable);
+  t.mock.timers.tick(20000);await turn();
+  writer.flush(true);await turn();
+  assert.equal(attempts,2);
+  blocked=false;f={...f,doc:{...f.doc,theme:"next"}};
+  writer.changed();t.mock.timers.tick(300);await turn();
+  assert.equal(attempts,3);assert.equal(writer.state,"saved");
+  assert.equal((await store.read())?.project.document.theme,"next");
+  writer.dispose();
+});
+
 test("unmount releases a delayed backend or read without adopting a checkpoint or scheduling a write",async()=>{
   for(const delayAt of ["open","read"]){
     let closes=0,reads=0,release!:()=>void;

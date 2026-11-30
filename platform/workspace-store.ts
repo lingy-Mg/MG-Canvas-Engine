@@ -111,21 +111,35 @@ export function indexedWorkspace(factory:IDBFactory,entry:string):Promise<Worksp
   });
 }
 
-/** A fallback needs a cross-tab lock. A failed second write leaves the previous head and project usable. */
+const LOCAL_SNAPSHOT="MG-CANVAS-LOCAL/2\n";
+type LocalCheckpoint={head:WorkspaceHead;slot:0|1;docSlot?:0|1;assetToken?:string;project:string};
+
+/** The asset slot itself commits a complete snapshot in one localStorage write. */
 export function localWorkspace(storage:Storage,locks:LockManager,entry:string):WorkspaceStore {
   const key="mg-canvas:workspace-local:"+entry;
-  const load=()=>{
-    const raw=storage.getItem(key);
-    if(raw===null)return;
-    const parsed=JSON.parse(raw),head=checkedHead(parsed.head);
-    if(parsed.slot!==0&&parsed.slot!==1||parsed.docSlot!==undefined&&parsed.docSlot!==0&&parsed.docSlot!==1)throw new Error("本地现场指针无效。");
-    return {head,slot:parsed.slot as number,docSlot:parsed.docSlot as number|undefined};
+  const load=():LocalCheckpoint|undefined=>{
+    const raw=storage.getItem(key),pointer=raw===null?undefined:JSON.parse(raw);
+    const head=raw===null?undefined:checkedHead(pointer.head);
+    if(pointer&&(pointer.slot!==0&&pointer.slot!==1||pointer.docSlot!==undefined&&pointer.docSlot!==0&&pointer.docSlot!==1))
+      throw new Error("本地现场指针无效。");
+    const slot:0|1=pointer?.slot??0;
+    const project=storage.getItem(key+":"+slot);
+    if(project?.startsWith(LOCAL_SNAPSHOT)){
+      const line=project.indexOf("\n",LOCAL_SNAPSHOT.length);
+      if(line<0)throw new Error("缺少自动保存的工程。");
+      const assetHead=checkedHead(JSON.parse(project.slice(LOCAL_SNAPSHOT.length,line)));
+      const current=Boolean(head&&pointer.assetToken===assetHead.token);
+      return {head:current?head!:assetHead,slot,docSlot:current?pointer.docSlot:undefined,assetToken:assetHead.token,project:project.slice(line+1)};
+    }
+    if(!head)return;
+    if(project===null)throw new Error("缺少自动保存的工程。");
+    return {head,slot,docSlot:pointer.docSlot,project};
   };
+  const discard=(suffix:string)=>{try{storage.removeItem(key+suffix);}catch{/* Neither slot is needed after publication. */}};
   return {
     read:()=>locks.request(key,()=>{
       const record=load();if(!record)return;
-      const bytes=storage.getItem(key+":"+record.slot);if(bytes===null)throw new Error("缺少自动保存的工程。");
-      let project=decodeProject(bytes);
+      let project=decodeProject(record.project);
       if(record.docSlot!==undefined){
         const doc=storage.getItem(key+":doc:"+record.docSlot);if(doc===null)throw new Error("缺少自动保存的画板。");
         project=checkedProject(JSON.parse(doc),project.assets);
@@ -134,13 +148,25 @@ export function localWorkspace(storage:Storage,locks:LockManager,entry:string):W
     }),
     write:(base,head,frame,changes)=>locks.request(key,()=>{
       const prior=load();if((prior?.head.token??null)!==base)return false;
-      let slot=prior?.slot??1,docSlot=prior?.docSlot;
+      const slot=prior?.slot??0;
+      let docSlot=prior?.docSlot;
       if(!prior||changes.assets){
-        slot=1-slot;docSlot=undefined;storage.setItem(key+":"+slot,encodeProject(frame.doc,frame.vault));
-      }else if(changes.document){
-        docSlot=1-(docSlot??1);storage.setItem(key+":doc:"+docSlot,JSON.stringify(frame.doc));
+        const project=encodeProject(frame.doc,frame.vault);
+        discard(":"+(1-slot));
+        if(docSlot!==0)discard(":doc:0");
+        if(docSlot!==1)discard(":doc:1");
+        // The old pointer and its document stay usable until this single write succeeds.
+        storage.setItem(key+":"+slot,LOCAL_SNAPSHOT+JSON.stringify(head)+"\n"+project);
+        if(docSlot!==undefined)discard(":doc:"+docSlot);
+      }else{
+        if(changes.document){
+          docSlot=docSlot===0?1:0;
+          storage.setItem(key+":doc:"+docSlot,JSON.stringify(frame.doc));
+        }
+        storage.setItem(key,JSON.stringify({head,slot,docSlot,assetToken:prior.assetToken}));
+        if(docSlot!==undefined)discard(":doc:"+(1-docSlot));
       }
-      storage.setItem(key,JSON.stringify({head,slot,docSlot}));return true;
+      return true;
     }),
   };
 }

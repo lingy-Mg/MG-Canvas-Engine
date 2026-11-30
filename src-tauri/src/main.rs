@@ -7,6 +7,8 @@ mod desktop_project;
 #[cfg(windows)]
 mod desktop_queue;
 #[cfg(windows)]
+mod desktop_recovery;
+#[cfg(windows)]
 mod desktop_settings;
 #[cfg(windows)]
 mod desktop_windows;
@@ -20,7 +22,9 @@ mod workbench {
         unused_desktop_project, ProjectDialog, ProjectFile, ProjectLocation,
     };
     use super::desktop_queue::Job;
-    use super::desktop_settings::{PreferenceChange, ProjectPreferences, ProjectSettings};
+    use super::desktop_settings::{
+        instance_storage, PreferenceChange, ProjectPreferences, ProjectSettings,
+    };
     use super::desktop_windows::{
         closed_workbench, OpenOrigin, OpenRoute, OpeningProject, ProjectFiles, ProjectWindow,
         Workbenches,
@@ -48,11 +52,9 @@ mod workbench {
     };
 
     fn drafts_directory(webview: &Webview) -> Result<PathBuf, String> {
-        webview
-            .path()
-            .app_local_data_dir()
+        instance_storage(webview.path().app_local_data_dir().ok())
             .map(|path| path.join("recovery"))
-            .map_err(|e| e.to_string())
+            .ok_or_else(|| "找不到恢复文件目录。".into())
     }
 
     fn release_draft(webview: &Webview, remove: bool) {
@@ -148,7 +150,11 @@ mod workbench {
         change: Option<PreferenceChange>,
     ) -> Result<ProjectPreferences, String> {
         authorize(&webview)?;
-        let (preferences, changed) = webview.state::<Workbenches>().preferences(change)?;
+        let owner = webview.clone();
+        let (preferences, changed) =
+            tokio::task::spawn_blocking(move || owner.state::<Workbenches>().preferences(change))
+                .await
+                .map_err(|error| error.to_string())??;
         if changed {
             for (label, window) in webview.app_handle().webview_windows() {
                 if label != webview.label() && window.url().is_ok_and(|url| workbench_page(&url)) {
@@ -176,6 +182,9 @@ mod workbench {
     struct SavedProject {
         file_id: String,
         file_name: String,
+        file_path: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        rename_error: Option<String>,
     }
 
     #[derive(Deserialize)]
@@ -226,13 +235,16 @@ mod workbench {
     #[tauri::command]
     async fn desktop_save_project(
         webview: Webview,
-        encoded: String,
+        encoded: Option<String>,
         file_id: Option<String>,
         suggested_name: String,
         mode: SaveMode,
     ) -> Result<Option<SavedProject>, String> {
         let state = authorize(&webview)?;
-        if encoded.len() > PROJECT_LIMIT {
+        if encoded
+            .as_ref()
+            .is_some_and(|project| project.len() > PROJECT_LIMIT)
+        {
             return Err("工程文件超过 72 MiB。".into());
         }
         let workbenches = webview.state::<Workbenches>();
@@ -299,41 +311,46 @@ mod workbench {
                 _ if unused => (ProjectFile::new(id, location.path), false),
                 _ => (ProjectFile::selected(id, location.path)?, true),
             };
-            let renamed = if automatic
-                && has_name
-                && file
-                    .automatic_name
-                    .as_ref()
-                    .is_some_and(|name| name != &suggested)
-            {
+            let rename_plan = (|| {
+                if !automatic
+                    || !has_name
+                    || !file
+                        .automatic_name
+                        .as_ref()
+                        .is_some_and(|name| name != &suggested)
+                {
+                    return Ok(None);
+                }
                 let path = unused_desktop_project(
                     file.path.parent().unwrap(),
                     &suggested,
                     Some(&file.path),
                 )?;
-                if path != file.path {
-                    workbenches.check_save(
-                        owner.label(),
-                        &ProjectLocation::at_canonical_path(path.clone()),
-                    )?;
-                    Some(path)
-                } else {
-                    None
+                if path == file.path {
+                    return Ok(None);
                 }
-            } else {
-                None
+                workbenches.check_save(
+                    owner.label(),
+                    &ProjectLocation::at_canonical_path(path.clone()),
+                )?;
+                Ok::<_, Failure>(Some(path))
+            })();
+            let written = match encoded.as_deref() {
+                Some(project) if save_as => file.save_as(project),
+                Some(project) => file.save(project),
+                None if !choose && !unused && !save_as => file.verify(),
+                None => Err(Failure::new("INVALID", "更换保存位置需要完整的工程。")),
             };
-            let written = if save_as {
-                file.save_as(&encoded)
-            } else {
-                file.save(&encoded)
-            };
-            let result = written.and_then(|_| match renamed {
-                Some(path) => file.rename_saved(path),
-                None => Ok(()),
+            let result = written.map(|()| {
+                rename_plan
+                    .and_then(|path| match path {
+                        Some(path) => file.rename_saved(path),
+                        None => Ok(()),
+                    })
+                    .err()
             });
-            if result.is_ok() {
-                if automatic && has_name {
+            if let Ok(ref rename_error) = result {
+                if automatic && has_name && rename_error.is_none() {
                     file.automatic_name = Some(suggested);
                 } else if choose {
                     file.automatic_name = None;
@@ -354,7 +371,7 @@ mod workbench {
         {
             files.current = Some(file.clone());
         }
-        result.map_err(|failure| failure.message)?;
+        let rename_error = result.map_err(|failure| failure.message)?;
         release_draft(&webview, true);
         Ok(Some(SavedProject {
             file_id: file.id.clone(),
@@ -364,6 +381,8 @@ mod workbench {
                 .unwrap()
                 .to_string_lossy()
                 .into_owned(),
+            file_path: file.path.to_string_lossy().into_owned(),
+            rename_error: rename_error.map(|failure| failure.message),
         }))
     }
 
@@ -372,21 +391,23 @@ mod workbench {
         webview: Webview,
         file_id: Option<String>,
         draft_id: String,
-        encoded: String,
+        encoded: Option<String>,
         draft: Option<Value>,
     ) -> Result<Option<String>, String> {
         let state = authorize(&webview)?;
         let mut files = state.files.lock().await;
         let mut file = current_file(&files, file_id.as_deref())?;
         let workbenches = webview.state::<Workbenches>();
-        let directory = drafts_directory(&webview)?;
-        let path = draft_path(&directory, &draft_id).map_err(|failure| failure.message)?;
         let writes = workbenches.disk_writes.clone();
         let (file, encoded, draft, error) = tokio::task::spawn_blocking(move || {
             let _guard = writes.lock().unwrap();
-            let error = file
-                .as_mut()
-                .and_then(|current| current.checkpoint(&encoded, draft.as_ref()).err());
+            let error = file.as_mut().and_then(|current| {
+                match encoded.as_deref() {
+                    Some(encoded) => current.checkpoint(encoded, draft.as_ref()),
+                    None => current.checkpoint_cached(draft.as_ref()),
+                }
+                .err()
+            });
             (file, encoded, draft, error)
         })
         .await
@@ -394,6 +415,9 @@ mod workbench {
         let fallback = file.is_none() || error.is_some();
         files.current = file;
         if fallback {
+            let directory = drafts_directory(&webview)?;
+            let path = draft_path(&directory, &draft_id).map_err(|failure| failure.message)?;
+            let encoded = encoded.ok_or("恢复副本需要完整的工程。")?;
             workbenches.claim_draft(webview.label(), &draft_id)?;
             let writes = workbenches.disk_writes.clone();
             tokio::task::spawn_blocking(move || {
@@ -869,6 +893,23 @@ mod workbench {
         }
     }
 
+    async fn flush_project_settings(app: AppHandle) -> bool {
+        tokio::task::spawn_blocking(move || app.state::<Workbenches>().flush_settings())
+            .await
+            .is_ok_and(|result| result.is_ok())
+    }
+
+    async fn save_recent_projects(app: AppHandle) {
+        loop {
+            app.state::<Workbenches>().settings_changed.notified().await;
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            if !flush_project_settings(app.clone()).await {
+                tokio::time::sleep(Duration::from_secs(3)).await;
+                flush_project_settings(app.clone()).await;
+            }
+        }
+    }
+
     pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         let request = initial_request()?;
         let runtime = pipe::runtime()?;
@@ -933,12 +974,16 @@ mod workbench {
                             _ => {}
                         }
                     }
+                    let settings_worker = tokio::spawn(save_recent_projects(app.clone()));
+                    let final_settings = app.clone();
                     tokio::spawn(async move {
                         if let Err(error) = listen(endpoint, server, app).await {
                             let _ = std::thread::spawn(move || error_dialog(&error.to_string()));
                         }
                     });
                     let _ = shutdown.await;
+                    settings_worker.abort();
+                    flush_project_settings(final_settings).await;
                 });
             }
             runtime.shutdown_background();

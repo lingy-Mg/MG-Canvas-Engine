@@ -13,7 +13,7 @@ use std::{
         Arc, Mutex,
     },
 };
-use tokio::sync::watch;
+use tokio::sync::{watch, Notify};
 
 #[derive(Default)]
 pub struct ProjectFiles {
@@ -70,7 +70,7 @@ struct Windows {
     // Least to most recently active. A new workbench is inactive until focused.
     workbenches: Vec<Workbench>,
     openings: Vec<Arc<OpeningProject>>,
-    settings: ProjectSettings,
+    settings: Arc<ProjectSettings>,
 }
 
 #[derive(Default)]
@@ -79,6 +79,7 @@ pub struct Workbenches {
     serial: AtomicU64,
     pub disk_writes: Arc<Mutex<()>>,
     pub drafts: Mutex<HashMap<String, String>>,
+    pub settings_changed: Notify,
 }
 
 pub fn closed_workbench() -> Failure {
@@ -131,7 +132,9 @@ impl Workbenches {
         {
             let window = windows.workbenches.remove(index);
             if let Some(project) = &window.project {
-                windows.settings.remember(&project.path);
+                if windows.settings.remember(&project.path) {
+                    self.settings_changed.notify_one();
+                }
             }
             windows.workbenches.push(window);
         }
@@ -143,7 +146,7 @@ impl Workbenches {
     }
 
     pub fn init_settings(&self, settings: ProjectSettings) {
-        self.windows.lock().unwrap().settings = settings;
+        self.windows.lock().unwrap().settings = Arc::new(settings);
     }
 
     pub fn startup_project(&self) -> Option<PathBuf> {
@@ -154,12 +157,17 @@ impl Workbenches {
         &self,
         update: Option<PreferenceChange>,
     ) -> Result<(ProjectPreferences, bool), String> {
-        let mut windows = self.windows.lock().unwrap();
+        let settings = self.windows.lock().unwrap().settings.clone();
         let changed = match update {
-            Some(change) => windows.settings.change(change)?,
+            Some(change) => settings.change(change)?,
             None => false,
         };
-        Ok((windows.settings.preferences(), changed))
+        Ok((settings.preferences(), changed))
+    }
+
+    pub fn flush_settings(&self) -> Result<bool, String> {
+        let settings = self.windows.lock().unwrap().settings.clone();
+        settings.flush()
     }
 
     pub fn route(
@@ -278,7 +286,9 @@ impl Workbenches {
             .ok_or_else(closed_workbench)?;
         window.project = location.clone();
         if let Some(project) = location.filter(|_| active) {
-            windows.settings.remember(&project.path);
+            if windows.settings.remember(&project.path) {
+                self.settings_changed.notify_one();
+            }
         }
         Ok(())
     }
