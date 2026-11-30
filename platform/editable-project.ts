@@ -1,4 +1,5 @@
-import {assertDocument,contentVersion,freezeData,isId,isRecord} from "../core/document.ts";
+import {assertDocument,contentVersion,freezeData,isId,isRecord,schemaForContent} from "../core/document.ts";
+import {DEFAULT_SECTION_TITLE} from "../core/section.ts";
 import type {BoardDocument,BoardObject,Endpoint,Id} from "../core/document.ts";
 import {fitsTable} from "../core/table.ts";
 import {walkTopics} from "../core/topic-tree.ts";
@@ -29,6 +30,7 @@ function objectDefaults(item:Row):Row{
     case "connector":return {routing:"orthogonal",label:"",arrow:"end",stroke:"#617797"};
     case "mindmap":return {layout:"balanced"};
     case "table":return {width:288,height:96,rotation:0};
+    case "section":return {rotation:0,title:DEFAULT_SECTION_TITLE,description:"",color:"blue"};
     case "image":return {rotation:0};
     default:return {};
   }
@@ -184,7 +186,7 @@ export function readEditableBoard(data:Row){
   if(data.groups!==undefined&&!isRecord(data.groups))invalid("groups","应为分组 ID 到成员 ID 列表的对象。");
   const flowGroups=isRecord(data.groups)&&Object.keys(data.groups).length?{baseVersion,members:data.groups}:undefined;
   const document={id:data.id,theme:data.theme===undefined?"paper":data.theme,objects,order,assets,
-    schemaVersion:flowGroups&&baseVersion!==6?5:baseVersion,...(flowGroups?{flowGroups}:{})};
+    schemaVersion:schemaForContent(baseVersion,Boolean(flowGroups)),...(flowGroups?{flowGroups}:{})};
   assertDocument(document);
   return {document:freezeData(document),payload};
 }

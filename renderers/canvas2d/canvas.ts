@@ -307,7 +307,7 @@ export class CanvasView {
       else{
         c.fillStyle=palette.handle;
         for(const corner of corners){const p=worldToScreen(cornerPoint(resize,corner),camera);c.fillRect(p.x-4.5,p.y-4.5,9,9);c.strokeRect(p.x-4.5,p.y-4.5,9,9);}
-        if(resize.kind!=="table"){
+        if(resize.kind!=="table"&&resize.kind!=="section"){
           const {base,knob}=rotationHandle(resize,camera);
           c.beginPath();c.moveTo(base.x,base.y);c.lineTo(knob.x,knob.y);c.stroke();
           c.beginPath();c.arc(knob.x,knob.y,5.5,0,2*Math.PI);c.fill();c.stroke();

@@ -315,7 +315,7 @@ export function readBoard(doc: BoardDocument, query: Record<string, unknown> = {
   if (Object.keys(query).length > 1) reject("INVALID", "Choose one inspect filter");
   if (query.id !== undefined) return objectById(doc, string(query.id,"id")) ?? reject("NOT_FOUND","Unknown object");
   if (query.kind !== undefined) {
-    if (!["shape","connector","mindmap","text","image","ink","path","table"].includes(string(query.kind,"kind"))) reject("INVALID","Unknown object kind");
+    if (!["shape","connector","mindmap","text","image","ink","path","table","section"].includes(string(query.kind,"kind"))) reject("INVALID","Unknown object kind");
     return doc.order.map(id => doc.objects[id]).filter(item => item.kind === query.kind);
   }
   if (query.map === undefined) return doc;

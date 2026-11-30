@@ -1,4 +1,4 @@
-import { assertDocument, DocumentValidationError,isRecord,contentVersion, freezeData, has, isBox,isPoint,objectById,readDocument,resolveEndpoint,zeroLengthConnector } from "./document.ts";
+import { assertDocument, DocumentValidationError,isRecord,contentVersion, freezeData, has, isBox,isPoint,objectById,readDocument,resolveEndpoint,schemaForContent,validSectionBox,zeroLengthConnector } from "./document.ts";
 import { hasIntegerGeometry } from "./document-grid.ts";
 import { onGrid } from "./geometry.ts";
 import { validInkGeometry } from "../features/ink.ts";
@@ -172,7 +172,7 @@ export function dispatch(state: History, transaction: Transaction): HistoryResul
     const previous=doc.flowGroups?.baseVersion??doc.schemaVersion;
     const base=required===1&&previous===2?2:required;
     flowGroups=members&&Object.keys(members).length?freezeData({baseVersion:base,members}):undefined;
-    schemaVersion=flowGroups&&base!==6?5:base;
+    schemaVersion=schemaForContent(base,Boolean(flowGroups));
   }
   const {flowGroups:oldGroups,...ordinary}=doc;
   const next = {
@@ -281,7 +281,7 @@ function geometryDispatch(state:History,transaction:Transaction):HistoryResult|u
       continue;
     }
     if(old.kind==="connector"||old.kind==="mindmap"||old.kind==="ink"||old.kind==="path"||!isBox(candidate)||!hasIntegerGeometry(candidate))return;
-    if(old.kind==="table"&&candidate.rotation!==0)return;
+    if(old.kind==="table"&&candidate.rotation!==0||old.kind==="section"&&!validSectionBox(candidate))return;
     const at={x:candidate.at.x,y:candidate.at.y},width=candidate.width,height=candidate.height,rotation=candidate.rotation;
     if(width===old.width&&height===old.height&&rotation===old.rotation&&equal(at,old.at))continue;
     updates.set(id,Object.freeze({...old,at:Object.freeze(at),width,height,rotation}));

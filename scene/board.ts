@@ -32,6 +32,7 @@ import {mindBranches,mindBranchWidth} from "./mindmap-branches.ts";
 import type {UnderlineJunction} from "./mindmap-branches.ts";
 import {registerMatrixPicks} from "./matrix-picks.ts";
 import type {MatrixLayout} from "../features/mindmap-matrix.ts";
+import {projectSection} from "./section-layout.ts";
 export { layoutMap } from "../features/mindmap-layout.ts";
 import type { Box, Camera, Point, Rect, ShapeKind } from "../core/geometry.ts";
 import type { BoardDocument, BoardObject, Id, MindMap, ShapeObject, Topic, TopicAppearance } from "../core/document.ts";
@@ -52,8 +53,12 @@ export type ScenePick = Readonly<{ shape:ShapeKind; box:Box; radius?:number } | 
 type Pick=ScenePick;
 const outlineRadii=new WeakMap<Box,number>();
 export function outlineRadius(box:Box){return outlineRadii.get(box)??0;}
-export type DrawGroup = Readonly<{ id:Id; items:readonly Primitive[]; picks:readonly Pick[]; bounds:Bounds; topicCount?:number; topicIds?:readonly Id[] }>;
+export type DrawGroup = Readonly<{ id:Id; items:readonly Primitive[]; picks:readonly Pick[]; bounds:Bounds; section?:true; topicCount?:number; topicIds?:readonly Id[] }>;
 export type Scene = readonly DrawGroup[];
+export function sectionsBehind(scene:Scene):Scene{
+  if(!scene.some(group=>group.section))return scene;
+  return [...scene.filter(group=>group.section),...scene.filter(group=>!group.section)];
+}
 const point = (x:number,y:number):Point => ({ x,y });
 const topicGeometry=new WeakMap<ReturnType<typeof layoutMap>,{id:Id;theme:MindMap["theme"];skin:MindMap["skin"];colors:MindMap["branchColors"];group:DrawGroup}>();
 const monochromeLayouts=new Set<MindMap["layout"]>(["tree","org","bracket","fishbone","timeline"]);
@@ -114,9 +119,9 @@ export function buildScene(doc:BoardDocument,preview?:Preview,ids?:readonly Id[]
     // An individual PNG uses the same label position as the full board.
     const all=[...new Set([...doc.order,...(preview?.extra??[]),...ids])];
     const groups=new Map(layoutSceneLabels(projectGeometry(doc,preview,all)).map(g=>[g.id,g]));
-    return ids.flatMap(id=>groups.get(id)??[]);
+    return sectionsBehind(ids.flatMap(id=>groups.get(id)??[]));
   }
-  return layoutSceneLabels(projectGeometry(doc,preview,ids));
+  return sectionsBehind(layoutSceneLabels(projectGeometry(doc,preview,ids)));
 }
 export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly Id[]):Scene {
   const lookup = (id:Id) => preview?.objects.get(id) ?? doc.objects[id];
@@ -149,6 +154,9 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
         picks.push({segments:head.map((from,i)=>({from,to:head[(i+1)%3]})),hitPad:0,filled:true});
       }
     };
+    if(object.kind==="section"){
+      groups.push(projectSection(object));continue;
+    }
     if (object.kind === "shape") {
       const card=isCard(object),dark=card?undefined:darkFlowPaint(object);
       box(object,object.shape,object.cornerRadius,object.fill,object.stroke,object.strokeWidth,undefined,dark);
@@ -370,6 +378,7 @@ function corners(r:Bounds):Point[]{return [r.min,point(r.max.x,r.min.y),r.max,po
 export function marqueeHit(scene:Scene, world:Bounds,topics?:Map<Id,Set<Id>>):Id[]{
   return scene.filter(group=>{
     if(!overlaps(group.bounds,world))return false;
+    if(group.section)return contains(world,group.bounds.min)&&contains(world,group.bounds.max);
     const pose=topicPlacement(group),rectangle=pose?localRect(world,pose.origin):world;
     const source=pose?.local??group;
     if(topics&&source.topicIds){

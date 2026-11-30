@@ -5,6 +5,7 @@ import type {SaveSnapshot} from "./store.ts";
 
 const legacyKey="mg-canvas-engine:m1:board";
 const keys={
+  section:legacyKey+":protected-section-v7",
   table:legacyKey+":protected-table-v6",
   group:legacyKey+":protected-group-v5",
   curve:legacyKey+":protected-curve-v4",
@@ -15,14 +16,15 @@ const keys={
   fallback:legacyKey,
 };
 const legacySlots=["indexed","fallback"] as const;
-const versionedSlots=[[6,"table"],[5,"group"],[4,"curve"],[3,"path"],[2,"ink"]] as const;
-const protectedSlots=["table","group","curve","path","ink","protected"] as const;
+const versionedSlots=[[7,"section"],[6,"table"],[5,"group"],[4,"curve"],[3,"path"],[2,"ink"]] as const;
+const protectedSlots=["section","table","group","curve","path","ink","protected"] as const;
 const copyOrder=[...protectedSlots,...legacySlots];
 export type CopySlot=keyof typeof keys;
 export type ProtectedSlot=typeof protectedSlots[number];
 type SaveSlot=ProtectedSlot|"fallback";
 type CopyProbe=Readonly<{kind:"unavailable"|"failed"|"empty"|"listed"}|{kind:"present";bytes:string}>;
 export type Copies=Readonly<Record<CopySlot,CopyProbe>>;
+export const copyVersion=(slot:CopySlot|undefined)=>versionedSlots.find(([,candidate])=>candidate===slot)?.[0];
 
 export function isSaveSlot(slot:CopySlot):slot is SaveSlot{
   return slot!=="indexed";
@@ -89,9 +91,9 @@ export function openLocalBoardCopies(host:Pick<Window,"localStorage"|"indexedDB"
   async function inspect(startup=false){
     await ready;
     signal.throwIfAborted();
-    const [table,group,curve,path,ink,current,indexedCopy,fallbackCopy]=await (startup?startupProbes():Promise.all(copyOrder.map(probe)));
+    const results=await (startup?startupProbes():Promise.all(copyOrder.map(probe)));
     signal.throwIfAborted();
-    const copies:Copies={table,group,curve,path,ink,protected:current,indexed:indexedCopy,fallback:fallbackCopy};
+    const copies=Object.fromEntries(copyOrder.map((slot,i)=>[slot,results[i]])) as Copies;
     for(const slot of protectedSlots)probes[slot]=copies[slot].kind;
     const failed=copyOrder.filter(slot=>copies[slot].kind==="failed");
     const unique=new Set<string>();

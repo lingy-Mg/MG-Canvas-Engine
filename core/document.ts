@@ -14,6 +14,8 @@ import type {CardStyle} from "./card.ts";
 import {validCellStyle,validTableCells,validTableWeights} from "./table.ts";
 import type {TableObject} from "./table.ts";
 import type {TextFace,TextPaint} from "./text-style.ts";
+import {SECTION_COLORS,SECTION_DESCRIPTION_LIMIT,SECTION_MAX_SIZE,SECTION_MIN,SECTION_TITLE_LIMIT} from "./section.ts";
+import type {SectionObject} from "./section.ts";
 
 export type Id = string;
 export const TOPIC_PORT_IDS = ["east", "west"] as const;
@@ -70,8 +72,8 @@ export type CubicHandles=Readonly<{out:Point;in:Point}>;
 export type VectorPath = Readonly<{kind:"path";id:Id;at:Point;vertices:readonly Point[];closed:boolean;stroke:string;strokeWidth:number;fill?:string;curves?:Readonly<Record<string,CubicHandles>>}>;
 export const MAX_PATH_VERTICES=4096, MAX_BOARD_PATH_VERTICES=200_000, MAX_PATH_STROKE=64;
 export const MAX_BOARD_INK_SAMPLES = 200_000;
-export type BoardObject = ShapeObject | TextObject | ImageObject | Connector | MindMap | InkObject | VectorPath | TableObject;
-export type ObjectVersion=1|2|3|4|6;
+export type BoardObject = ShapeObject | TextObject | ImageObject | Connector | MindMap | InkObject | VectorPath | TableObject | SectionObject;
+export type ObjectVersion=1|2|3|4|6|7;
 export type GroupMembers=Readonly<Record<Id,readonly Id[]>>;
 export type FlowGroups=Readonly<{baseVersion:ObjectVersion;members:GroupMembers}>;
 export type BoardDocument = Readonly<{
@@ -83,12 +85,14 @@ export type BoardDocument = Readonly<{
 export function contentVersion(objects:Iterable<BoardObject>):ObjectVersion{
   let version:ObjectVersion=1;
   for(const item of objects){
-    if(item.kind==="table")return 6;
-    if(item.kind==="path"){if(item.curves)version=4;else if(version<3)version=3;}
+    if(item.kind==="section")return 7;
+    if(item.kind==="table")version=6;
+    else if(item.kind==="path"&&version<6){if(item.curves)version=4;else if(version<3)version=3;}
     else if(item.kind==="ink"&&version===1)version=2;
   }
   return version;
 }
+export const schemaForContent=(base:ObjectVersion,grouped:boolean)=>grouped&&base<6?5:base;
 type RecordValue = Record<string, unknown>;
 export type ValidationIssue = Readonly<{ path: string; message: string }>;
 export class DocumentValidationError extends Error {
@@ -173,12 +177,16 @@ function inList<T>(x: unknown, values: readonly T[]): x is T {
 export function isBox(x: unknown): x is Box {
   return isRecord(x) && isPoint(x.at) && isPositive(x.width) && isPositive(x.height) && Number.isFinite(x.rotation);
 }
+export function validSectionBox(value:unknown):boolean{
+  return isBox(value)&&value.rotation===0&&inRange(value.width,SECTION_MIN.width,SECTION_MAX_SIZE)&&
+    inRange(value.height,SECTION_MIN.height,SECTION_MAX_SIZE);
+}
 
 function validateStructure(input: unknown): readonly ValidationIssue[] {
   const errors: ValidationIssue[] = [];
   const add = (path: string, message: string) => { errors.push({ path, message }); };
   if (!isRecord(input)) return [{ path: "$", message: "expected document object" }];
-  if (input.schemaVersion !== 1 && input.schemaVersion !== 2 && input.schemaVersion !== 3 && input.schemaVersion !== 4 && input.schemaVersion !== 5 && input.schemaVersion !== 6) return [{ path: "schemaVersion", message: "unsupported format version" }];
+  if (!inList(input.schemaVersion,[1,2,3,4,5,6,7] as const)) return [{ path: "schemaVersion", message: "unsupported format version" }];
   if (!isId(input.id)) add("id", "invalid id");
   if (!allowedKeys(input, ["schemaVersion", "id", "theme", "objects", "assets", "order",...(input.schemaVersion>=5?["flowGroups"]:[])])) add("$", "unexpected document fields");
   if (typeof input.theme !== "string") add("theme", "expected theme token");
@@ -201,7 +209,7 @@ function validateStructure(input: unknown): readonly ValidationIssue[] {
       add("assets." + key, "invalid asset metadata");
     }
   }
-  let inkSamples=0,pathVertices=0,hasCurves=false,hasTable=false;
+  let inkSamples=0,pathVertices=0,hasCurves=false,hasTable=false,hasSection=false;
   for (const [id, obj] of Object.entries(objects)) {
     const path = "objects." + id;
     if (!ordered.has(id)) add(path, "object absent from order");
@@ -222,11 +230,18 @@ function validateStructure(input: unknown): readonly ValidationIssue[] {
           ("fontWeight" in obj && ![400,500,600,700].includes(obj.fontWeight as number)) || ("italic" in obj && typeof obj.italic!=="boolean")) add(path,"invalid text object");
     } else if (obj.kind === "table") {
       hasTable=true;
-      if(input.schemaVersion!==6||!isBox(obj)||obj.rotation!==0||
+      if(input.schemaVersion<6||!isBox(obj)||obj.rotation!==0||
         !allowedKeys(obj,["kind","id","at","width","height","rotation","cells","style","rowWeights","columnWeights"])||
         !validTableCells(obj.cells)||("rowWeights" in obj&&!validTableWeights(obj.rowWeights,obj.cells.length))||
         ("columnWeights" in obj&&!validTableWeights(obj.columnWeights,obj.cells[0].length))||
         ("style" in obj&&!validCellStyle(obj.style)))add(path,"表格尺寸、单元格、样式或工程版本无效");
+    } else if (obj.kind === "section") {
+      hasSection=true;
+      if(input.schemaVersion!==7||!validSectionBox(obj)||
+        !allowedKeys(obj,["kind","id","at","width","height","rotation","title","description","color"])||
+        typeof obj.title!=="string"||obj.title.length>SECTION_TITLE_LIMIT||/[\r\n]/.test(obj.title)||
+        typeof obj.description!=="string"||obj.description.length>SECTION_DESCRIPTION_LIMIT||!inList(obj.color,SECTION_COLORS))
+        add(path,"区域框尺寸、标题、说明、颜色或工程版本无效");
     } else if (obj.kind === "image") {
       if (!isBox(obj) || !allowedKeys(obj, ["id", "kind", "at", "width", "height", "rotation", "assetId", "lockAspect", "shadow"]) || ("lockAspect" in obj && obj.lockAspect!==false) || ("shadow" in obj && obj.shadow!==false) || !isId(obj.assetId) || !has(assets, obj.assetId)) add(path, "invalid image geometry or missing asset");
     } else if(obj.kind==="path"){
@@ -253,12 +268,13 @@ function validateStructure(input: unknown): readonly ValidationIssue[] {
     }
   }
   if(input.schemaVersion===6&&!hasTable)add("schemaVersion","版本 6 需要包含表格");
-  if(input.schemaVersion===5||input.schemaVersion===6&&"flowGroups" in input){
+  if(input.schemaVersion===7&&!hasSection)add("schemaVersion","版本 7 需要包含区域框");
+  if(input.schemaVersion===5||input.schemaVersion>=6&&"flowGroups" in input){
     const groups=input.flowGroups;
     if(!isRecord(groups)||!allowedKeys(groups,["baseVersion","members"])||!isRecord(groups.members)||!Object.keys(groups.members).length){
       add("flowGroups","分组工程需要有效的成员表");
     }else{
-      const base=hasTable?6:hasCurves?4:pathVertices?3:inkSamples?2:1;
+      const base=hasSection?7:hasTable?6:hasCurves?4:pathVertices?3:inkSamples?2:1;
       if(groups.baseVersion!==base&&!(base===1&&groups.baseVersion===2))add("flowGroups.baseVersion","原工程版本与内容不一致");
       const claimed=new Set<Id>();
       for(const [gid,members] of Object.entries(groups.members)){

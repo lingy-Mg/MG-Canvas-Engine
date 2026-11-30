@@ -4,11 +4,12 @@ import type {BoardObject,Id} from "../core/document.ts";
 import type {TextEdge} from "./text-width.ts";
 import type {TableDivider} from "../features/table-geometry.ts";
 export type ResizeHandle="nw"|"ne"|"sw"|"se";
-export type Resizable=Extract<BoardObject,{kind:"shape"|"image"|"table"}>;
+export type Resizable=Extract<BoardObject,{kind:"shape"|"image"|"table"|"section"}>;
 export type ResizeOptions=Readonly<{id:Id;corner:ResizeHandle;lockRatio:boolean}>;
 export type BoxHandle=ResizeOptions|Readonly<{id:Id;rotate:true}>|Readonly<{id:Id;textEdge:TextEdge}>|Readonly<{id:Id;divider:TableDivider}>;
 export const RESIZE_CORNERS:readonly ResizeHandle[]=["nw","ne","sw","se"];
-export const resizable=(item:BoardObject|undefined):item is Resizable=>item?.kind==="shape"||item?.kind==="image"||item?.kind==="table";
+export const resizable=(item:BoardObject|undefined):item is Resizable=>item?.kind==="shape"||item?.kind==="image"||item?.kind==="table"||item?.kind==="section";
+export const rotatable=(item:Resizable)=>item.kind==="shape"||item.kind==="image";
 function signs(corner:ResizeHandle){return {x:corner.endsWith("e")?1:-1,y:corner.startsWith("s")?1:-1};}
 export function cornerPoint(box:Box,corner:ResizeHandle,other=false):Point{
   const sign=signs(corner),step=other? -1:1;

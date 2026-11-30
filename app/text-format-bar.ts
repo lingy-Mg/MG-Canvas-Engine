@@ -179,6 +179,14 @@ export class TextFormatBar{
       if(b)this.menu(b,previous,true,false);
     }
   }
+  openObjectSection(key:string){
+    if(this.root.hidden||!this.object)return false;
+    const button=Array.from(this.extras.querySelectorAll<HTMLButtonElement>("button[data-menu]")).find(item=>item.dataset.menu===key);
+    if(!button)return false;
+    if(this.open?.trigger!==button)this.menu(button,key,true,false);
+    visibleControls(this.fields)[0]?.focus();
+    return true;
+  }
   hide(){this.close();this.target=undefined;this.shape=undefined;this.object=false;this.overlapsTopic=undefined;this.root.hidden=true;}
   showObject(anchor:ScreenArea,viewport:ScreenArea,handles:readonly {x:number;y:number}[]=[],overlapsTopic?:(area:ScreenArea)=>boolean){
     if(!this.object)this.close();this.target=undefined;this.shape=undefined;this.handles=handles;this.object=true;

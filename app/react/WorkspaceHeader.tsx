@@ -1,7 +1,7 @@
 import {Control} from "./Controls.tsx";
 import {HeaderCanvasActions,HeaderGlyph} from "./HeaderCanvasActions.tsx";
 
-const localCopies=["other","legacy","fourth","fifth","sixth","seventh","eighth"] as const;
+const localCopies=["other","legacy","fourth","fifth","sixth","seventh","eighth","ninth"] as const;
 
 export function WorkspaceHeader(){
   return <header className="header">

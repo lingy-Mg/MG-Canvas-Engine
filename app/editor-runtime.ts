@@ -3,6 +3,8 @@ import type {ClipboardFragment} from "../features/clipboard.ts";
 import { allocateId } from "../core/id.ts";
 import {MAX_MIND_DIMENSION_TITLE,validDimensionTitle} from "../core/mind-structure.ts";
 import {cellAt,createTable} from "../features/table.ts";
+import {createSection,sectionAround,sectionContains,sectionContent} from "../features/sections.ts";
+import {DEFAULT_SECTION_TITLE,type SectionObject} from "../core/section.ts";
 import {hitTableDivider} from "../features/table-geometry.ts";
 import {CanvasTables} from "./table-editor.ts";
 import {markdownState} from "../features/markdown-format.ts";
@@ -45,6 +47,7 @@ import {imageProperties} from "./image-properties.ts";
 import {inkProperties} from "./ink-properties.ts";
 import {textProperties} from "./text-properties.ts";
 import {shapeProperties} from "./shape-properties.ts";
+import {sectionProperties} from "./section-properties.ts";
 import {planShapeTransform} from "../session/shape-properties.ts";
 import {DEFAULT_SHAPE_STROKE} from "../core/document.ts";
 import {movePatches} from "../session/transform.ts";
@@ -75,7 +78,7 @@ import type {FormatChange,FormatGesture,ScreenArea} from "./text-format-bar.ts";
 import {placeSelectionCount} from "./selection-count.ts";
 import type { WorkspaceTheme } from "../platform/theme.ts";
 import {SaveConflictError} from "../platform/store.ts";
-import {isSaveSlot,openLocalBoardCopies} from "../platform/local-board-copies.ts";
+import {copyVersion,isSaveSlot,openLocalBoardCopies} from "../platform/local-board-copies.ts";
 import type {Copies,CopySlot} from "../platform/local-board-copies.ts";
 import {prepareBrowserRecovery} from "../platform/browser-recovery.ts";
 import {checkedHead} from "../platform/workspace-store.ts";
@@ -167,7 +170,7 @@ const mindPanel=required("mind-quick-panel"),mindPanelFields=required("mind-pane
 const compactMindPanel=window.matchMedia("(max-width: 880px)");
 let mindPanelAvailable=false;
 const mindPanelPreference:{canvas?:boolean;outline?:boolean}={};
-const alternateButtons=["open-other","open-legacy","open-fourth","open-fifth","open-sixth","open-seventh","open-eighth"];
+const alternateButtons=["open-other","open-legacy","open-fourth","open-fifth","open-sixth","open-seventh","open-eighth","open-ninth"];
 const appleKeys=appleShortcuts(navigator);
 const undoTitle=dockTitle("undo","撤销",appleKeys),redoTitle=dockTitle("redo","重做",appleKeys);
 const segmentPicker=required<HTMLInputElement>("path-segment");
@@ -236,6 +239,7 @@ const pictureImports=new PictureImports(()=>reopening,()=>{
 });
 const importsBusy=()=>Boolean(importing||pictureImports.busy);
 let tableArmed=false;
+let sectionArmed=false;
 let cardArmed:CardKind|undefined;
 let textPointer:{ id:number; type:string; start:Point; current:Point; moved?:boolean }|undefined;
 let nodeTap:{id:number;start:Point;finish:()=>void}|undefined;
@@ -405,7 +409,7 @@ editor.onHiddenEdit=()=>{savedHint="本次操作会修改隐藏图层，先显�
 editor.onLockedEdit=()=>{savedHint="本次操作涉及锁定图层，请先在图层面板解锁。";updateStatus();};
 let storageRead:"checking"|"ready"|"failed"="checking";
 let unopenedLocalBoard=false;
-const copyLabels={table:"表格副本",group:"流程组副本",curve:"曲线副本",path:"路径副本",ink:"手写副本",protected:"当前副本",indexed:"旧主副本",fallback:"旧备用"};
+const copyLabels={section:"区域框副本",table:"表格副本",group:"流程组副本",curve:"曲线副本",path:"路径副本",ink:"手写副本",protected:"当前副本",indexed:"旧主副本",fallback:"旧备用"};
 let activeCopy:CopySlot|undefined, defaultCopy:CopySlot|undefined;
 let importedVersion:BoardDocument["schemaVersion"]|undefined;
 let hasStorage=false, requireChoice=false, unreadableCopy=false;
@@ -433,7 +437,7 @@ function canSaveLocally():boolean{
   return activeCopy===target||localCopies!.vacant(target);
 }
 
-const glyphs: Record<BoardObject["kind"],string> = { shape:"□",connector:"↗",mindmap:"⤳",text:"T",image:"▧",ink:"✎",path:"⌁",table:"⊞" };
+const glyphs: Record<BoardObject["kind"],string> = { shape:"□",connector:"↗",mindmap:"⤳",text:"T",image:"▧",ink:"✎",path:"⌁",table:"⊞",section:"▤" };
 function node<K extends keyof HTMLElementTagNameMap>(tag:K,text?:string,cls?:string):HTMLElementTagNameMap[K] {
   const e=document.createElement(tag);
   if (text!==undefined) e.textContent=text;
@@ -675,6 +679,10 @@ function updateSelectionControls(change?:ChangeSet) {
         actionButton(actions,inside,"转换为脑图",()=>convertMarkdownObject(item.id,"mindmap"));
         add("markdown","文档操作",actions);inside.append(actions);
       }
+    }else if(item.kind==="section"){
+      const properties=sectionProperties(editor,item,enabled);inspectorDraft=properties.live;
+      add("section","区域框",properties.content.parentElement!);
+      add("geometry","变换",properties.geometry.parentElement!);
     }else if(item.kind==="shape"){
       inspectorDraft=shapeProperties(editor,item,enabled);
       direct.push(downstream.button);
@@ -852,6 +860,8 @@ function updateStatus() {
     requireChoice&&!activeCopy?(unreadableCopy?"有本地副本无法核对，请选择打开":"发现不同的本地副本，请选择打开"):
     auto?auto:
     unopenedLocalBoard?"已有本地画板，覆盖前会询问":
+    (editor.doc.schemaVersion===7||importedVersion===7)&&!localCopies?.hasIndexed()?"浏览器不能保存区域框副本，请导出项目":
+    activeCopy&&target==="section"&&activeCopy!==target?(localCopies!.vacant("section")?"首次保存会另建区域框副本，保留原件":"区域框副本已有数据或无法核对，请重开或导出"):
     (editor.doc.schemaVersion===6||importedVersion===6)&&!localCopies?.hasIndexed()?"浏览器不能保存表格副本，请导出项目":
     activeCopy&&target==="table"&&activeCopy!==target?(localCopies!.vacant("table")?"首次保存会另建表格副本，保留原件":"表格副本已有数据或无法核对，请重开或导出"):
     (editor.doc.schemaVersion===5||importedVersion===5)&&!localCopies?.hasIndexed()?"浏览器不能保存流程组副本，请导出项目":
@@ -916,7 +926,7 @@ function dragSnapHint():string{
   return tips+" · "+mode+" · Esc 取消";
 }
 function updateChrome() {
-  placement.arm(textArmed?(tableArmed?"table":cardArmed??"text"):flow.shapeTool);
+  placement.arm(textArmed?(sectionArmed?"section":tableArmed?"table":cardArmed??"text"):flow.shapeTool);
   inspectorDraft?.syncMode?.();
   const drawing=paths.mode==="draw",editingAnchors=paths.mode==="anchors";
   setPressed("tool-path",drawing);
@@ -983,22 +993,25 @@ function updateChrome() {
     editor.doc.flowGroups&&editor.selectedGroup?"拖动整组 · 双击成员或按 Enter 进入组内":
     selectedObject?.kind==="connector"&&selectedObject.routing==="orthogonal"&&!editor.selectionLocked?
       (selectedObject.waypoints.length?"方形是手动拐点 · 右键可删除 · 其余折弯由走线自动生成":"自动折线 · 双击线段添加手动拐点"):
+    sectionArmed?"拖出区域大小，或点一下放置 · Esc 取消":
     cardArmed?"点画布放置"+cardName(cardArmed):
     tableArmed?"点画布放置表格":
     box?.kind==="table"?(tables.range?"直接输入编辑 · Shift 点选范围 · 拖格线调行高列宽":"拖格线调行高列宽 · 拖表体移动 · 拖四角缩放"):
+    box?.kind==="section"?"双击标题或按 F2 编辑 · 拖边框移动 · 拖四角改大小":
     box?.kind==="text"?"直接输入或双击编辑 · 拖左右手柄改变行宽":
     box?.kind==="path"?"拖角点等比缩放 · 拖圆柄旋转 · 编辑顶点可调整局部轮廓":
     isCard(box)?"点文字编辑 · 拖动移动 · 拖角点调整大小":box?.kind==="shape"?"直接输入改名 · Tab 连接下一步 · 拖圆柄旋转":box?"拖圆柄旋转 · Shift 每 15° 吸附":"");
 
   ui.patch("flow-help",{hidden:!guidance,caption:guidance});
-  setPressed("tool-text",textArmed&&!tableArmed&&!cardArmed);
+  setPressed("tool-text",textArmed&&!tableArmed&&!cardArmed&&!sectionArmed);
   setPressed("tool-document",cardArmed==="markdown");
   setPressed("tool-sticky",cardArmed==="sticky");
   ui.patch("document-tools",{hidden:cardArmed!=="markdown"});
   setPressed("tool-table",tableArmed);
+  setPressed("tool-section",sectionArmed);
   ui.patch("layers-panel",{inert:ink.drawing});
   const tableAxis=editor.resizingTableAxis;
-  canvas.style.cursor=tableAxis?(tableAxis==="row"?"row-resize":"col-resize"):ink.panning?"grabbing":editor.draggingCopies?"copy":paths.mode?(paths.pointer&&editingAnchors&&!paths.inserting?"grabbing":"crosshair"):editor.resizingText&&box?.kind==="text"?textWidthCursor(box.rotation):editor.transforming?"grabbing":inkArmed?inkTools.cursor:textArmed?"text":mind.armed||flow.mode||flow.pointer?"crosshair":editor.preview?"move":editor.tool==="hand"||space?"grab":"default";
+  canvas.style.cursor=tableAxis?(tableAxis==="row"?"row-resize":"col-resize"):ink.panning?"grabbing":editor.draggingCopies?"copy":paths.mode?(paths.pointer&&editingAnchors&&!paths.inserting?"grabbing":"crosshair"):editor.resizingText&&box?.kind==="text"?textWidthCursor(box.rotation):editor.transforming?"grabbing":inkArmed?inkTools.cursor:sectionArmed?"crosshair":textArmed?"text":mind.armed||flow.mode||flow.pointer?"crosshair":editor.preview?"move":editor.tool==="hand"||space?"grab":"default";
   const undoDisabled=!editor.canUndo&&!textOverlay.active,redoDisabled=!editor.canRedo||textOverlay.active;
   ui.patch("undo",{disabled:undoDisabled,title:undoDisabled&&editor.history.past.length?dockTitle("undo","解锁相关图层后可撤销",appleKeys):undoTitle});
   const redoHint=textOverlay.active?"完成或取消文字编辑后可重做":"解锁相关图层后可重做";
@@ -1137,11 +1150,11 @@ function boxHandleAt(screen:Point,touch=false,shift=false,allowDivider=true):Box
     const textEdge=hitTextWidthGrip(item,editor.camera,screen,touch,{width,height});
     if(textEdge)return {id:item.id,textEdge};
   }else if(item){
-    if(item.kind!=="table"&&hitRotationHandle(item,editor.camera,screen,touch))return {id:item.id,rotate:true};
+    if(item.kind!=="table"&&item.kind!=="section"&&hitRotationHandle(item,editor.camera,screen,touch))return {id:item.id,rotate:true};
     const corner=hitResizeHandle(item,editor.camera,screen,touch);
     if(corner)return {id:item.id,corner,lockRatio:shift||(item.kind==="image"&&item.lockAspect!==false)};
   }
-  if(!allowDivider||shift||editor.doc.schemaVersion!==6||editor.selectedIds.length>1||!wholePathMode())return;
+  if(!allowDivider||shift||editor.doc.schemaVersion<6||editor.selectedIds.length>1||!wholePathMode())return;
   const {near,point,hit}=pickArea(screen,touch),front=hit?.group.id;
   for(let i=near.length-1;i>=0;i--){
     const id=near[i].id,table=editor.doc.objects[id];
@@ -1218,7 +1231,7 @@ function displayFrame(timestamp:number){
     if(motion.active&&motion.tick(Number.isFinite(timestamp)?timestamp:performance.now()))scenePatchDirty=true;
     const dpr=window.devicePixelRatio||1;
     if(width&&height&&dpr!==ratio){ratio=dpr;view.size(width,height,dpr);}
-    placement.paint(editor.camera,space||editor.busy||reopening,flow.shapePointer);
+    paintPlacement();
     updateScene();
     const marquee=editor.marqueeSelection(hitCanvasMarquee),ranges=marquee?.topics??editor.selectedTopics;
     const copying=editor.draggingCopies&&Boolean(editor.preview);
@@ -1394,7 +1407,7 @@ function placeOverlay(previewingConnection=false){
     bounds??=projector.selectedBounds(editor.selectedIds,displayPatch());
     if(bounds&&formatBar.hasTools){
       const a=worldToScreen(bounds.min,camera),b=worldToScreen(bounds.max,camera);
-      const box=selectionBox(),handles=box&&box.kind!=="table"?[rotationHandle(box,camera).knob]:[];
+      const box=selectionBox(),handles=box&&box.kind!=="table"&&box.kind!=="section"?[rotationHandle(box,camera).knob]:[];
       const mapGroup=topic&&projector.group(topic.mapId,displayPatch());
       const overlapsTopic=mapGroup?(area:ScreenArea)=>marqueeHit([mapGroup],{
         min:screenToWorld({x:area.left,y:area.top},camera),max:screenToWorld({x:area.right,y:area.bottom},camera),
@@ -1839,6 +1852,7 @@ function moveOnCanvas(event:PointerEvent,p:Point,bounds:DOMRect){
   if(textPointer?.id===event.pointerId){
     textPointer.current=p;
     if(placementDragged(textPointer.start,p))textPointer.moved=true;
+    if(sectionArmed)paintPlacement();
   }
   if(nodeTap?.id===event.pointerId&&Math.hypot(p.x-nodeTap.start.x,p.y-nodeTap.start.y)>=(event.pointerType==="touch"?8:3))nodeTap=undefined;
   if(mind.move(event.pointerId,p)){invalidate();return;}
@@ -1887,6 +1901,13 @@ listen(canvas,"pointerup",event=>{
     const pending=textPointer;
     if(pending?.id!==event.pointerId)return;
     textPointer=undefined;
+    if(sectionArmed){
+      if(!reopening&&event.button===0&&document.elementFromPoint(event.clientX,event.clientY)===canvas){
+        const dragged=pending.moved||placementDragged(pending.start,p);
+        placeSection(placementBox("section",p,editor.camera,dragged?pending.start:undefined));
+      }else paintPlacement();
+      return;
+    }
     if(!pending.moved&&p.x>=0&&p.y>=0&&p.x<width&&p.y<height&&!placementDragged(pending.start,p)){
       if(tableArmed){
         if(reopening)return;
@@ -1931,7 +1952,7 @@ const cancelPointer=(event:PointerEvent)=>{
   if(paths.pointer?.id===event.pointerId){paths.cancel();refreshPath();return;}
   if(ink.owns(event.pointerId)){applyInkActions(ink.cancel(event.pointerId));return;}
   if(inkArmed)return;
-  if(textPointer?.id===event.pointerId)textPointer=undefined;
+  if(textPointer?.id===event.pointerId){textPointer=undefined;invalidate();}
   if(nodeTap?.id===event.pointerId)nodeTap=undefined;
   if(mind.pointer?.id===event.pointerId){mind.cancelPointer();refreshMind();}
   if(flow.pointer?.id===event.pointerId){flow.cancel();updateChrome();invalidate();}
@@ -1964,6 +1985,7 @@ listen(canvas,"dblclick",event=>{
     const at=cellAt(item,screenToWorld(point,editor.camera));
     if(at&&!editor.isLocked(item.id)){event.preventDefault();editor.select(item.id);tables.startEdit(at);}
   }else if(item?.kind==="text"){event.preventDefault();startText(item);}
+  else if(item?.kind==="section"){event.preventDefault();editSection(item);}
   else if(item?.kind==="shape"){event.preventDefault();startFlowLabel(item,point);}
   else if(!flow.working&&flow.addWaypointAt({x:event.clientX-b.left,y:event.clientY-b.top}))event.preventDefault();
 });
@@ -2096,6 +2118,7 @@ function openArrange(id:Id|undefined,client:Point,source:HTMLElement,pinIndex?:n
     showArrange(source,[
       item("node","添加流程节点",()=>{activateSelectionTool();createFlowNode(editor,"process",point);}),
       item("text","添加文字",()=>{activateSelectionTool();startText(createText(point));}),
+      item("section","添加区域框",()=>{const size=placementBox("section",worldToScreen(point,editor.camera),editor.camera);placeSection(size);}),
       item("all","全选可见对象",()=>{activateSelectionTool();editor.selectAll();},!editor.doc.order.some(key=>!editor.isHidden(key))),
       item("copy-board-markdown","复制整张画布为 Markdown",()=>{
         void copyMarkdown(()=>encodeBoardMarkdown(editor.doc,currentBoardTitle()),"已复制整张画布为 Markdown",true);
@@ -2114,6 +2137,13 @@ function objectMenu(id:Id,pinIndex?:number):MenuEntry[]{
   const available=hidden?[]:availableGroupActions(),end=(action:()=>void)=>()=>{action();dismissArrange(true);};
   const items:MenuEntry[]=[{key:"pin",label:"删除此拐点",hidden:!pin,disabled:!pin,run:end(()=>{if(!lockControlsBusy())flow.removeSelectedWaypoint();})}];
   const item=objectById(editor.doc,id);
+  if(!hidden&&item?.kind==="section"&&editor.selectedIds.length===1){
+    items.push({key:"edit-section",label:"编辑区域信息",shortcut:"F2",disabled:editor.isLocked(id),
+      run:()=>{dismissArrange(true);editSection(item);}},
+      {key:"select-section-contents",label:"选择区域内对象",run:end(()=>selectSectionContents(item))});
+  }
+  if(!hidden&&editor.selectedIds.some(key=>editor.doc.objects[key]?.kind!=="section"))
+    items.push({key:"wrap-section",label:"为所选对象创建区域框",run:()=>{dismissArrange(true);wrapSelectionInSection();}});
   const target=textConversionTarget(item);
   if(!hidden&&target)items.push({key:"convert-text",label:textConversionLabels[target],disabled:editor.isLocked(id)||editor.selectedIds.length!==1,
     run:()=>{dismissArrange(true);convertTextObject(id,target);}});
@@ -2558,6 +2588,9 @@ listen(document,"keydown",event=>{
     }
     if(!reopening&&!inkArmed&&!mind.active&&!mind.armed&&!editor.busy&&(!flow.mode||flow.mode==="connect")&&!textArmed&&!space&&editor.tool==="select"&&editor.selectedIds.length===1&&!event.shiftKey){
       const item=editor.selection?objectById(editor.doc,editor.selection):undefined;
+      if(item?.kind==="section"&&(key==="enter"||key==="f2")){
+        event.preventDefault();if(!event.repeat)editSection(item);return;
+      }
       if(item?.kind==="shape"){
         if(key==="enter"||key==="f2"){event.preventDefault();if(!event.repeat)startFlowLabel(item);return;}
         if(key==="tab"&&!isCard(item)){
@@ -2566,7 +2599,7 @@ listen(document,"keydown",event=>{
           const pointer=pastePointer?.generation===editor.generation?pastePointer.point:undefined;
           const center=worldToScreen({x:item.at.x+item.width/2,y:item.at.y+item.height/2},editor.camera);
           const cursor=pointer&&Math.hypot(pointer.x-center.x,pointer.y-center.y)>1?screenToWorld(pointer,editor.camera):undefined;
-          const line=addDownstream(editor,item,area=>projector.query(area).some(group=>objectById(editor.doc,group.id)?.kind!=="connector"),cursor);
+          const line=addDownstream(editor,item,area=>projector.query(area).some(group=>!group.section&&objectById(editor.doc,group.id)?.kind!=="connector"),cursor);
           if(line){
             event.preventDefault();
             const node=editor.selection?objectById(editor.doc,editor.selection):undefined;
@@ -2637,17 +2670,67 @@ function setFlowMode(mode?:FlowMode){
   if(mode){editor.cancel();editor.setTool("select");}
   updateChrome();invalidate();
 }
-ui.on("tool-text","click",()=>{armText(!textArmed||tableArmed||Boolean(cardArmed));canvas.focus({preventScroll:true});});
+ui.on("tool-text","click",()=>{armText(!textArmed||tableArmed||sectionArmed||Boolean(cardArmed));canvas.focus({preventScroll:true});});
 for(const [id,kind] of [["tool-document","markdown"],["tool-sticky","sticky"]] as const){
-  ui.on(id,"click",()=>{armText(cardArmed!==kind,false,kind);canvas.focus({preventScroll:true});});
+  ui.on(id,"click",()=>{armText(cardArmed!==kind,kind);canvas.focus({preventScroll:true});});
 }
-ui.on("tool-table","click",()=>{armText(!tableArmed,true);canvas.focus({preventScroll:true});});
-function armText(active:boolean,table=false,card?:CardKind){
+ui.on("tool-table","click",()=>{armText(!tableArmed,"table");canvas.focus({preventScroll:true});});
+ui.on("tool-section","click",()=>{armText(!sectionArmed,"section");canvas.focus({preventScroll:true});});
+function armText(active:boolean,kind:"text"|"table"|"section"|CardKind="text"){
   if(active){paths.cancel();setInkMode(false);}
   if(active&&textOverlay.active)textOverlay.close();
   if(active){editor.cancel();flow.cancel(true);mind.reset();paletteOpen=false;}
-  tableArmed=active&&table;cardArmed=active?card:undefined;textArmed=active;textPointer=undefined;
+  tableArmed=active&&kind==="table";sectionArmed=active&&kind==="section";
+  cardArmed=active&&(kind==="sticky"||kind==="markdown")?kind:undefined;
+  textArmed=active;textPointer=undefined;
   updateChrome();invalidate();
+}
+function placeSection(geometry:Parameters<typeof createSection>[0]){
+  activateSelectionTool();
+  const section=createSection(geometry);
+  if(editor.commitEdit({label:"创建区域框",patches:[{op:"putObject",value:section}]},editor.generation,[section.id]))
+    editSection(editor.doc.objects[section.id] as SectionObject);
+}
+function editSection(section:SectionObject){
+  if(reopening||editor.busy||editor.isLocked(section.id)||editor.isHidden(section.id))return;
+  editor.select(section.id);placeOverlay();
+  if(formatBar.openObjectSection("section")&&section.title===DEFAULT_SECTION_TITLE)
+    inspector.querySelector<HTMLInputElement>('input[name="section-title"]')?.select();
+}
+function wrapSelectionInSection(){
+  const patch=displayPatch();
+  let bounds:Rect|undefined;
+  for(const id of editor.selectedIds){
+    const item=editor.doc.objects[id];
+    if(item.kind==="section")continue;
+    const range=editor.selectedTopics.get(id);
+    if(item.kind==="mindmap"&&range){
+      const rows=motion.topics.liveRows(id),map=mind.displayMap(item);
+      for(const topicId of range){
+        const topic=topicBox(map,topicId,rows);
+        if(topic)bounds=mergeBounds(bounds,boxBounds(topic.box));
+      }
+    }else{
+      const group=projector.group(id,patch);
+      if(group)bounds=mergeBounds(bounds,group.bounds);
+    }
+  }
+  const geometry=bounds&&sectionAround(bounds);
+  if(geometry)placeSection(geometry);
+  else clipboardStatus("选区超出区域框可用尺寸。");
+}
+function selectSectionContents(section:SectionObject){
+  const area=sectionContent(section);
+  const ids=new Set(projector.query(area,displayPatch()).filter(group=>!group.section&&sectionContains(area,group.bounds)).map(group=>group.id));
+  const groups=new Map<Id,boolean>();
+  const selected=[...ids].filter(id=>{
+    const group=flowGroupOf(editor.doc,id);
+    if(!group)return true;
+    if(!groups.has(group))groups.set(group,groupUnit(editor.doc,group).every(id=>editor.isHidden(id)||ids.has(id)));
+    return groups.get(group);
+  });
+  if(selected.length)editor.selectObjects(selected);
+  else clipboardStatus("区域内没有完整包含的可见对象。");
 }
 function startText(item:TextObject,initial=false,placed?:History){
   if(reopening||editor.busy||textOverlay.active||editor.isLocked(item.id)||editor.isHidden(item.id))return;
@@ -3215,7 +3298,7 @@ async function save(){
   if(reopening||textOverlay.active||ink.drawing||!canSaveLocally())return;
   const target=writeSlot();if(!target)return;
   const seed=target!=="fallback"&&activeCopy!==target;
-  const seedMessage=target==="table"?"另建表格副本？原有画板会保留。":target==="group"?"另建流程组副本？原有画板会保留。":target==="curve"?"另建曲线副本？直线路径、手写和普通画板会保留。":target==="path"?"另建路径副本？旧版画板和手写副本将保留。":target==="ink"?"另建手写副本？旧版画板将保留。":"从旧副本另建当前副本？原来的旧副本会保留。";
+  const seedMessage=target==="section"?"另建区域框副本？原有画板会保留。":target==="table"?"另建表格副本？原有画板会保留。":target==="group"?"另建流程组副本？原有画板会保留。":target==="curve"?"另建曲线副本？直线路径、手写和普通画板会保留。":target==="path"?"另建路径副本？旧版画板和手写副本将保留。":target==="ink"?"另建手写副本？旧版画板将保留。":"从旧副本另建当前副本？原来的旧副本会保留。";
   if(seed&&(saving||!window.confirm(seedMessage)))return;
   if(!seed&&unopenedLocalBoard&&(saving||!window.confirm("保存当前画板会覆盖尚未打开的本地画板。仍要覆盖吗？")))return;
   saving++;savedHint=undefined;updateStatus();
@@ -3334,7 +3417,7 @@ async function startBrowserWorkspace(){
     const entry=embeddedProject||newNativeWindow?path+"#"+editor.doc.id:path;
     const prepared=prepareBrowserRecovery(window,entry,()=>({
       doc:editor.doc,vault,camera:editor.camera,draft:textOverlay.recoverable,names:projectNames,
-      lineage:importedVersion??(activeCopy==="table"?6:activeCopy==="group"?5:activeCopy==="curve"?4:activeCopy==="path"?3:activeCopy==="ink"?2:undefined),
+      lineage:importedVersion??copyVersion(activeCopy),
     }),updateStatus,()=>ink.drawing||editor.draggingObjects||editor.transforming||Boolean(paths.pointer||flow.pointer||mind.pointer));
     recovery=prepared.recovery;
     textOverlay.onDraftChange=()=>recovery?.changed();
@@ -3655,10 +3738,14 @@ async function topicClipboardAction(action:"cut"|"copy"|"paste",ref:TopicRef,cop
   }catch(error){clipboardFailure("无法读取或写入剪贴板",error);}
 }
 let pastePointer:{point:Point;generation:symbol}|undefined;
+function paintPlacement(){
+  const pointer=sectionArmed?textPointer:undefined;
+  placement.paint(editor.camera,space||editor.busy||reopening,pointer?{...pointer,dragged:Boolean(pointer.moved)}:flow.shapePointer);
+}
 function rememberPastePointer(event:PointerEvent|WheelEvent,point:Point){
   pastePointer=!("pointerType" in event&&event.pointerType==="touch")&&point.x>=0&&point.y>=0&&point.x<width&&point.y<height?{point,generation:editor.generation}:undefined;
   placement.track(pastePointer?.point);
-  if(textArmed||flow.shapeTool)placement.paint(editor.camera,space||editor.busy||reopening,flow.shapePointer);
+  if(textArmed||flow.shapeTool)paintPlacement();
 }
 listen(canvas,"pointerdown",event=>rememberPastePointer(event,local(event)));
 listen(canvas,"pointerleave",e=>{
@@ -3991,7 +4078,7 @@ async function importProject(fileName:string,read:()=>string|undefined|Promise<s
       openingProjection=projection;
       editor.openValidated(doc,saved);
     });
-    if((activeCopy==="table"&&importedVersion===6||activeCopy==="group"&&importedVersion===5||activeCopy==="path"&&importedVersion===3||activeCopy==="curve"&&importedVersion===4)&&
+    if(activeCopy&&isSaveSlot(activeCopy)&&importedVersion&&importedVersion!==2&&copyVersion(activeCopy)===importedVersion&&
       localCopies!.baseline(activeCopy)!==undefined&&localCopies!.baseline(activeCopy)!==bytes)unopenedLocalBoard=true;
     if(native&&!draft)canvas.focus({preventScroll:true});
     savedHint=useRecovery?"已恢复编辑":"项目已打开";recovery?.flush();

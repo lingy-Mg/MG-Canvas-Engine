@@ -1,6 +1,7 @@
 import {isRecord,objectById} from "../core/document.ts";
 import type {BoardObject} from "../core/document.ts";
 import {flowGroupOf} from "../core/flow-groups.ts";
+import {DEFAULT_SECTION_TITLE} from "../core/section.ts";
 import {screenToWorld} from "../core/geometry.ts";
 import {CommandError,reject} from "../features/board-commands.ts";
 import {readBoardContext} from "../features/board-context.ts";
@@ -30,6 +31,7 @@ function title(item:BoardObject):string{
     case "text":return item.text;
     case "mindmap":return item.topics[item.rootId].text;
     case "table":return item.cells[0]?.[0]?.text??"";
+    case "section":return item.title.trim()||DEFAULT_SECTION_TITLE;
     case "image":return item.assetId;
     default:return "";
   }

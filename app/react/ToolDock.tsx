@@ -109,6 +109,10 @@ export function ToolDock(){
           <svg aria-hidden="true" viewBox="0 0 24 24"><path className="glyph-surface" d="M3 9V6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v3Z"/><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18m-12 0v11m6-11v11"/></svg>
           <span>表格</span>
         </Control>
+        <Control as="button" id="tool-section" className="tool" type="button" title="绘制区域框" aria-pressed="false">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><rect className="glyph-surface" x="3" y="4" width="18" height="16" rx="2"/><path d="M3 11h18M7 7.5h6"/></svg>
+          <span>区域框</span>
+        </Control>
         <div className="tool-sep" aria-hidden="true"></div>
         <Control as="button" id="tool-path" className="tool" type="button" title="逐点绘制矢量路径" aria-pressed="false">
           <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 17c0-6 4-11 10-11h5"/><path className="glyph-surface" d="M2 15h4v4H2zm15-11h4v4h-4Z"/><path d="M4 17V9"/><circle cx="4" cy="8.5" r="1"/></svg>

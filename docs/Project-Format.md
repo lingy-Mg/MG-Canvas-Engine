@@ -35,8 +35,11 @@
 | `mindmap` | 写 `origin` 和 `topics` 数组。根主题写 `id` 和 `text`，子主题增加 `parentId`。同一父主题下的顺序由数组顺序决定。主题可直接带 `collapsed`、`side`、`appearance` 和 `date`。`date` 是 `YYYY-MM-DD` 格式的日历日期。脑图的 `layout` 默认 `balanced`。 |
 | `text` | 写 `at` 和 `text`。默认宽高 `240 × 24`、字号 16、左对齐。可直接写其他尺寸和文字样式。 |
 | `table` | 写 `at` 和等宽的二维 `cells`。普通单元格直接写字符串，单独设置样式时用 `{"text":"待办","style":{"fontWeight":700}}`。默认宽高 `288 × 96`。 |
+| `section` | 写 `at`、`width`、`height`。宽高最小为 `96 × 80`，各自最大为 `1000000`。`title` 为单行标题，最多 120 个 UTF-16 代码单元，默认「未命名区域」。`description` 默认为空，最多 400 个 UTF-16 代码单元。`color` 可写 `slate`、`blue`、`teal`、`amber` 或 `violet`，默认 `blue`。 |
 | `image` | 写 `at`、`assetId`、`width` 和 `height`。图片的 `shadow:false` 等属性直接写在对象上。 |
 | `path`、`ink` | 沿用原生路径顶点、曲柄和笔压采样字段。可以先导出已有对象作为精确编写模板。 |
+
+`section` 推导出内部文档 v7，可与现有表格和流程组共存。区域框始终画在普通对象下方。其范围由自身坐标和尺寸决定，框内各对象仍是独立记录。
 
 ## 用 CLI 新建、转换和验证
 

@@ -51,7 +51,7 @@ const graph=schemaObject({
   groups:{type:"array",maxItems:1000,items:schemaObject({id:stableId,label,nodeIds:{type:"array",minItems:1,maxItems:1000,uniqueItems:true,items:stableId}},["id","nodeIds"])},
 },["nodes","edges"]);
 export const canvasReadSchema=schemaObject({scope:choice("board","selection","viewport"),ids,
-  kind:{...choice("shape","connector","text","mindmap","ink","image","path","table","topic","cell"),description:"Row type. topic and cell require detail:context."},
+  kind:{...choice("shape","connector","text","mindmap","ink","image","path","table","section","topic","cell"),description:"Row type. topic and cell require detail:context."},
   query:text(256),detail:choice("summary","full","context"),offset:index,limit:{type:"integer",minimum:1,maximum:100},
   baseRevision:{...write.baseRevision,description:"Optional exact document revision from the previous page. A changed document returns STALE."},
 });

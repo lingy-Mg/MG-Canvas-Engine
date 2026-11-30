@@ -14,7 +14,8 @@ import { completeInsertion,createHistory,createValidatedHistory, dispatch, group
 import { gridPoint, localToWorld, moveZoomAnchor, panBy, rectBetween, screenToWorld, worldToScreen, zoomAt } from "../core/geometry.ts";
 import {pathFrame,pathHandleBox,transformPath} from "../core/path-transform.ts";
 import type {PathFrame} from "../core/path-transform.ts";
-import { constrainRotation,cornerPoint,dragRotation,resizable,resizeAroundOpposite } from "./resize.ts";
+import { constrainRotation,cornerPoint,dragRotation,resizable,resizeAroundOpposite,rotatable } from "./resize.ts";
+import { SECTION_MIN } from "../core/section.ts";
 import type { BoxHandle,Resizable,ResizeOptions } from "./resize.ts";
 import {resizeTextWidth,textWidthTravel} from "./text-width.ts";
 import type {TextEdge} from "./text-width.ts";
@@ -263,7 +264,13 @@ export class EditorSession {
     this.keep(topics.size?[...this.picked,mapId]:this.picked.filter(id=>id!==mapId));
     this.emit();
   }
-  selectAll():void { const inGroup=Boolean(this.groupScope)||this.topicRanges.size>0;if(this.topicRanges.size)this.topicRanges=new Map();this.groupScope=undefined;if(this.keep(this.doc.order)||inGroup){if(this.transforming||this.draggingObjects)this.cancel();else this.emit();} }
+  selectObjects(ids:readonly Id[]):void {
+    const inGroup=Boolean(this.groupScope)||this.topicRanges.size>0;
+    if(this.topicRanges.size)this.topicRanges=new Map();
+    this.groupScope=undefined;
+    if(this.keep(ids)||inGroup){if(this.transforming||this.draggingObjects)this.cancel();else this.emit();}
+  }
+  selectAll():void {this.selectObjects(this.doc.order);}
   setTool(tool: Tool): void { this.cancel(); this.tool = tool; this.emit(); }
   setCamera(camera: Camera): void {
     if(camera.zoom===this.camera.zoom&&camera.offset.x===this.camera.offset.x&&camera.offset.y===this.camera.offset.y)return;
@@ -447,13 +454,15 @@ export class EditorSession {
       this.gesture={kind:"pathTransform",id,item:box,frame,box:outline,pivot,start:screen,axis,moved:false,rawAngle:0,angle:0,scale:1};
       this.emit();return;
     }else if(options&&resizable(box)){
-      if("rotate" in options){
+      if("rotate" in options&&rotatable(box)){
         const pivot=worldToScreen(localToWorld({x:box.width/2,y:box.height/2},box),this.camera);
         this.gesture={kind:"rotate",id,item:box,pivot,start:screen,rawAngle:box.rotation,moved:false};
         this.emit();return;
       }
-      this.gesture={kind:"pending",id,start:screen,target:options.id,action:"resize",shift:false,tapSelect:false,moved:false,resize:{...options,item:box}};
-      return;
+      if("corner" in options){
+        this.gesture={kind:"pending",id,start:screen,target:options.id,action:"resize",shift:false,tapSelect:false,moved:false,resize:{...options,item:box}};
+        return;
+      }
     }
     const target = !useHand && hit && !this.isHidden(hit) && objectById(this.doc,hit) ? hit : undefined;
     const isTouch = type === "touch";
@@ -558,7 +567,7 @@ export class EditorSession {
       if(g.action==="resize"&&g.resize){
         const {id,item,corner,lockRatio}=g.resize;
         const delta=sub(screenToWorld(screen,this.camera),screenToWorld(g.start,this.camera));
-        const minimum=item.kind==="table"?{width:item.cells[0].length*32,height:item.cells.length*24}:
+        const minimum=item.kind==="section"?SECTION_MIN:item.kind==="table"?{width:item.cells[0].length*32,height:item.cells.length*24}:
           isCard(item)?{width:minimumCardWidth(item.content.kind),height:48}:undefined;
         let geometry=resizeAroundOpposite(item,corner,delta,lockRatio,minimum);
         if(isCard(item)&&geometry!==item){

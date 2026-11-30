@@ -6,6 +6,7 @@ import {completedTopicIds} from "../features/mindmap-completion.ts";
 import {escapeMarkdownLine} from "../features/mindmap-markdown.ts";
 import {normalizeBreaks} from "../features/text-layout.ts";
 import {encodeBase64} from "./project.ts";
+import {DEFAULT_SECTION_TITLE} from "../core/section.ts";
 
 type PositionedObject=Exclude<BoardObject,Connector>;
 const position=(item:PositionedObject)=>item.kind==="mindmap"?item.origin:item.at;
@@ -115,6 +116,8 @@ export function encodeBoardMarkdown(doc:BoardDocument,title:string,media?:Markdo
     parts.push("## "+heading);
     for(const entry of entries)parts.push(entry);
   }
+  section("区域框",positioned.filter(item=>item.kind==="section").map(({title,description})=>
+    "### "+(inline(title)||DEFAULT_SECTION_TITLE)+(description.trim()?"\n\n"+plainMarkdown(description):"")));
 
   const maps=positioned.filter(item=>item.kind==="mindmap");
   const mapTitles=itemLabels(maps.map(map=>[map.id,map.topics[map.rootId].text.trim()]),"脑图");

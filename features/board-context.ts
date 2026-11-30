@@ -4,6 +4,7 @@ import {flowGroupOf} from "../core/flow-groups.ts";
 import {walkTopics} from "../core/topic-tree.ts";
 import {reject} from "./board-commands.ts";
 import {graphemePrefix} from "./text-layout.ts";
+import {DEFAULT_SECTION_TITLE} from "../core/section.ts";
 
 export const CONTEXT_FORMAT="mgcanvas-context/1";
 const TEXT_LIMIT=512;
@@ -19,6 +20,7 @@ function objectEntry(doc:BoardDocument,item:BoardObject):Entry{
     case "mindmap":return {...base,rootId:item.rootId,layout:item.layout,text:item.topics[item.rootId].text};
     case "text":return {...base,text:item.text};
     case "table":return {...base,rows:item.cells.length,cols:item.cells[0].length};
+    case "section":return {...base,text:item.title.trim()||DEFAULT_SECTION_TITLE,description:item.description,color:item.color};
     case "image":{
       const {id:assetId,mime,pixelWidth,pixelHeight}=doc.assets[item.assetId];
       return {...base,assetId,mime,pixelWidth,pixelHeight};

@@ -1,4 +1,4 @@
-import { assertDocument, contentVersion, freezeData } from "../core/document.ts";
+import { assertDocument, contentVersion, freezeData, schemaForContent } from "../core/document.ts";
 import {groupUnit} from "../core/flow-groups.ts";
 import {getMap,planTopicPaste,selectedTopicTrees,withoutSelectedTopics} from "./mindmap.ts";
 import type {TopicRef} from "./mindmap.ts";
@@ -93,7 +93,7 @@ function selectionDocument(doc:BoardDocument,selected:readonly Id[],hidden?:Read
   }
   const baseVersion=contentVersion(Object.values(objects)),grouped=Object.keys(members).length>0;
   return {
-    schemaVersion:grouped&&baseVersion!==6?5:baseVersion,...(grouped?{flowGroups:{baseVersion,members}}:{}),id:"clipboard-fragment",theme:doc.theme,order,objects,assets,
+    schemaVersion:schemaForContent(baseVersion,grouped),...(grouped?{flowGroups:{baseVersion,members}}:{}),id:"clipboard-fragment",theme:doc.theme,order,objects,assets,
   };
 }
 export function captureClipboard(doc:BoardDocument,selected:readonly Id[],vault:AssetVault,hidden?:ReadonlySet<Id>,ranges?:ReadonlyMap<Id,ReadonlySet<Id>>):ClipboardFragment|undefined{

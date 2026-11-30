@@ -116,7 +116,7 @@ function choose(label:Label,neighbors:Scene,placed:ReadonlyMap<string,Rect>){
     // unless something else obstructs it. New positions also clear their own shaft.
     let score=anchor===text?1:Math.min(1,routeClearance(route,box,2)/2);
     for(const other of neighbors){
-      if(other.id===source.id)continue;
+      if(other.id===source.id||other.section)continue;
       const caption=placed.get(other.id)??(anchor===text?undefined:labels.get(other)?.preferred);
       if(caption)score=Math.min(score,boxClearance(box,caption)/clearance);
       if(score===0)break;

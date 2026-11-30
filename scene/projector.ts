@@ -2,7 +2,7 @@ import type { BoardDocument,BoardObject,Connector,Id } from "../core/document.ts
 import type { Rect } from "../core/geometry.ts";
 import {gridPoint} from "../core/geometry.ts";
 import type { ChangeSet } from "../core/history.ts";
-import { alignmentBounds,mergeBounds,projectGeometry } from "./board.ts";
+import { alignmentBounds,mergeBounds,projectGeometry,sectionsBehind } from "./board.ts";
 import {connectorLabelPlacements,hasConnectorLabel,labelIndexBounds,placeConnectorLabels} from "./connector-labels.ts";
 import {DragAlignment} from "../session/drag-alignment.ts";
 import {planMove} from "../session/transform.ts";
@@ -89,7 +89,7 @@ export class SceneProjection {
       }
       for(const group of placed)this.identity.set(group.id,group);
     }
-    this.ordered=this.hidden.size||this.visibleLabels?undefined:next;
+    this.ordered=this.hidden.size||this.visibleLabels?undefined:sectionsBehind(next);
     return next.length;
   }
   private resetRank():void{this.rank.clear();this.doc.order.forEach((id,index)=>this.rank.set(id,index));}
@@ -154,7 +154,10 @@ export class SceneProjection {
       if(nodes){nodes.delete(connector.id);if(!nodes.size)this.adjacency.delete(id);}
     }
   }
-  paintOrder(id:Id):number{return this.rank.get(id)??this.doc.order.length;}
+  paintOrder(id:Id):number{
+    const rank=this.rank.get(id)??this.doc.order.length;
+    return this.doc.objects[id]?.kind==="section"?rank-this.doc.order.length-1:rank;
+  }
 
   /** Accept exactly the authoritative ChangeSet for this preceding document. A
    * new board/missing delta/global style/broad edit deliberately falls back. */
@@ -216,9 +219,9 @@ export class SceneProjection {
     return result;
   }
   all(patch:ReadonlyMap<Id,DrawGroup>=EMPTY):Scene{
-    const scene=this.ordered??=this.doc.order.flatMap(id=>{const group=this.identity.get(id);return group&&!this.hidden.has(id)?[group]:[];});
+    const scene=this.ordered??=sectionsBehind(this.doc.order.flatMap(id=>{const group=this.identity.get(id);return group&&!this.hidden.has(id)?[group]:[];}));
     if(!patch.size)return scene;
-    return [...scene.map(group=>patch.get(group.id)??group),...[...patch.values()].filter(group=>!this.hidden.has(group.id)&&!this.identity.has(group.id))];
+    return sectionsBehind([...scene.map(group=>patch.get(group.id)??group),...[...patch.values()].filter(group=>!this.hidden.has(group.id)&&!this.identity.has(group.id))]);
   }
   /** Search nearby first, then use the tile directory to reach across sparse strips. */
   private alignmentTargets(near:Rect,strips:readonly Rect[],excluded:ReadonlySet<Id>,audit?:(work:AlignmentQueryWork)=>void){
@@ -309,7 +312,7 @@ export class SceneProjection {
       }
       for(const [id,group] of patch)
         if(!this.hidden.has(id)&&!this.identity.has(id)&&(always.has(id)||overlaps(group.bounds,rect)))result.push(group);
-      return result;
+      return patch.size?sectionsBehind(result):result;
     }
     for(const id of patch.keys())candidates.add(id);
     for(const id of always)candidates.add(id);
@@ -319,7 +322,8 @@ export class SceneProjection {
       const group=patch.get(id)??this.identity.get(id);
       if(group&&(always.has(id)||overlaps(group.bounds,rect)))result.push(group);
     }
-    result.sort((a,b)=>this.paintOrder(a.id)-this.paintOrder(b.id));
+    result.sort((a,b)=>Number(Boolean(b.section))-Number(Boolean(a.section))||
+      (this.rank.get(a.id)??this.doc.order.length)-(this.rank.get(b.id)??this.doc.order.length));
     return result;
   }
 }

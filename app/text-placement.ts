@@ -7,6 +7,7 @@ import {flowPresets,isFlowPreset} from "../features/flow.ts";
 import type {Preset} from "../features/flow.ts";
 import {placementBox} from "../features/placement.ts";
 import type {PlacementTool} from "../features/placement.ts";
+import {SECTION_HEADER_HEIGHT} from "../features/sections.ts";
 import {canvasThemes,type WorkspaceTheme} from "../platform/theme.ts";
 import {darkFlowPaint} from "../scene/flow-palette.ts";
 export {placementBox} from "../features/placement.ts";
@@ -74,6 +75,7 @@ export class TextPlacement{
     const box=placementBox(tool,point,camera,gesture?.dragged?gesture.start:undefined),screen=worldToScreen(box.at,camera);
     const style=this.frame.style;style.left=screen.x+"px";style.top=screen.y+"px";
     style.width=box.width*camera.zoom+"px";style.height=box.height*camera.zoom+"px";
+    if(tool==="section")style.setProperty("--section-preview-header",SECTION_HEADER_HEIGHT*camera.zoom+"px");
     if(isFlowPreset(tool)){
       style.strokeWidth=Math.max(1,DEFAULT_SHAPE_STROKE*camera.zoom)+"px";
       if(tool==="process"){
