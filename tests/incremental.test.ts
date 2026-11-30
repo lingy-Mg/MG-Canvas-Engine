@@ -39,7 +39,10 @@ test("incremental shape resize/move updates attached line, not its stored pins; 
   const after=redo(before.state);index.update(after.state.doc,after.changeSet);equivalent(index,after);
 });
 test("the last 100 geometry steps undo and redo after their object tables are collected",t=>{
-  const initial=createHistory(largeBoard(1500).document),id="s-0";
+  const original=createHistory(largeBoard(1500).document),id="s-0";
+  const initial=apply(original,{op:"setOrder",ids:[...original.doc.order].reverse()}).state;
+  const objectKeys=Object.keys(initial.doc.objects);
+  assert.notDeepEqual(objectKeys,initial.doc.order);
   const before=shape(initial.doc.objects[id]);
   let state=initial;
   for(let step=1;step<=125;step++){
@@ -60,11 +63,14 @@ test("the last 100 geometry steps undo and redo after their object tables are co
     assert.equal(state.doc.order,initial.doc.order);
   }
   assert.equal(undo(state).state,state);
+  assert.deepEqual(Object.keys(state.doc.objects),objectKeys);
   for(let step=26;step<=125;step++){
     state=redo(state).state;
     assert.equal(shape(state.doc.objects[id]).at.x,before.at.x-step);
   }
   assert.equal(redo(state).state,state);
+  assert.strictEqual(state.doc.order,initial.doc.order);
+  assert.deepEqual(Object.keys(state.doc.objects),objectKeys);
   assertDocument(state.doc);
 });
 test("insert, order change, rewire, and removal update spatial memberships and z without rebuilding",()=>{
@@ -156,4 +162,44 @@ test("fast transform cannot bypass zero-length bound line validation; undo chang
   assert.deepEqual(back.changeSet.removed,["guarded"]);
   assert.deepEqual(back.changeSet.invalidatedConnectors,diffDocuments(made.state.doc,back.state.doc).invalidatedConnectors);
   const forward=redo(back.state);assert.deepEqual(forward.changeSet,made.changeSet);
+});
+
+test("a broad delete can swap its previous index on undo and redo without stale visibility or adjacency",()=>{
+  const ungrouped=createHistory(largeBoard(800).document);
+  const start=apply(ungrouped,{op:"setFlowGroups",members:{qa:["s-0","s-1"]}}).state;
+  assert.equal(start.doc.schemaVersion,5);
+  const idx=new SceneProjection(start.doc);
+  const selected=idx.group("s-0"),area=rectBetween(p(-10,-10),p(420,240));
+  const near=idx.query(area);
+  const deleted=apply(start,...start.doc.order.map(id=>({op:"removeObject" as const,id})));
+  assert.equal(deleted.state.doc.schemaVersion,1);
+  assert.deepEqual(idx.update(deleted.state.doc,deleted.changeSet),{mode:"full",projected:0});
+  assert.deepEqual(idx.query(area),[]);
+  const original=undo(deleted.state);
+  assert.deepEqual(idx.update(original.state.doc,original.changeSet),{mode:"reuse",projected:0});
+  assert.strictEqual(idx.group("s-0"),selected);
+  assert.deepEqual(idx.query(area),near);
+  const shape=original.state.doc.objects["s-0"];
+  assert(shape.kind==="shape");
+  assert(idx.overlay({objects:new Map([[shape.id,{...shape,at:p(30,40)}]])}).has("l-6"));
+  const again=redo(original.state);
+  assert.deepEqual(idx.update(again.state.doc,again.changeSet),{mode:"reuse",projected:0});
+  idx.setHidden(new Set(["s-0"]));
+  assert.equal(idx.update(original.state.doc,original.changeSet).mode,"full");
+  assert(!idx.group("s-0"));
+  idx.setHidden(new Set());
+  assert.deepEqual(idx.query(area),near);
+});
+
+test("sliced projection preserves connector label placement and cancels before adoption",async()=>{
+  const {doc}=createHistory(largeBoard(900).document),live=new SceneProjection(createHistory(mixed).doc);
+  let yielded=0;
+  const pending=await SceneProjection.prepare(doc,async()=>{yielded++;});
+  assert(yielded>=4);
+  live.usePrepared(pending,doc);
+  assert.deepEqual(live.all(),new SceneProjection(doc).all());
+  const existing=live.all();
+  const stop=new Error("changed board");
+  await assert.rejects(SceneProjection.prepare(doc,async()=>{throw stop;}),error=>error===stop);
+  assert.strictEqual(live.all(),existing);
 });

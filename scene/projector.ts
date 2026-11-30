@@ -3,7 +3,7 @@ import type { Rect } from "../core/geometry.ts";
 import {gridPoint} from "../core/geometry.ts";
 import type { ChangeSet } from "../core/history.ts";
 import { alignmentBounds,mergeBounds,projectGeometry } from "./board.ts";
-import {hasConnectorLabel,labelIndexBounds,placeConnectorLabels} from "./connector-labels.ts";
+import {connectorLabelPlacements,hasConnectorLabel,labelIndexBounds,placeConnectorLabels} from "./connector-labels.ts";
 import {DragAlignment} from "../session/drag-alignment.ts";
 import {planMove} from "../session/transform.ts";
 import type {ObjectCopies} from "../session/transform.ts";
@@ -14,7 +14,7 @@ import type {GridQueryWork} from "./spatial-grid.ts";
 
 export type SceneOverride=Readonly<{objects:ReadonlyMap<Id,BoardObject>;extra?:readonly Id[];topicLayouts?:ReadonlyMap<Id,readonly PaintedTopic[]>}>;
 export type AlignmentQueryWork=Readonly<{cells:number;memberships:number;objects:number;returned:number;limited:boolean}>;
-export type ProjectionUpdate=Readonly<{mode:"none"|"full"|"incremental";projected:number}>;
+export type ProjectionUpdate=Readonly<{mode:"none"|"full"|"incremental"|"reuse";projected:number}>;
 // Optional drag assistance gives way to free movement above either budget.
 const SNAP_PROBES=256,SNAP_ENTRIES=512;
 const finite=(b:Rect)=>[b.min.x,b.min.y,b.max.x,b.max.y].every(Number.isFinite);
@@ -35,17 +35,62 @@ export class SceneProjection {
   private grid=new SceneGrid();
   private visibleLabels=0;
   private rank=new Map<Id,number>();
-  constructor(doc:BoardDocument){this.doc=doc;this.reset(doc);}
+  private previous?:ReturnType<SceneProjection["snapshot"]>;
+  constructor(doc:BoardDocument, empty=false){this.doc=doc;if(!empty)this.reset(doc);}
+  private snapshot(){
+    const {doc,identity,ordered,adjacency,hidden,grid,visibleLabels,rank}=this;
+    return {doc,identity,ordered,adjacency,hidden,grid,visibleLabels,rank};
+  }
+  private restore(state:ReturnType<SceneProjection["snapshot"]>):void{
+    this.doc=state.doc;this.identity=state.identity;this.ordered=state.ordered;
+    this.adjacency=state.adjacency;this.grid=state.grid;this.visibleLabels=state.visibleLabels;this.rank=state.rank;
+    this.hidden=state.hidden;
+  }
+  usePrepared(prepared:SceneProjection,doc:BoardDocument):void{
+    if(prepared.doc!==doc)throw new Error("Prepared projection is for a different document");
+    this.previous=undefined;
+    this.restore(prepared.snapshot());
+  }
   private reset(doc:BoardDocument):ProjectionUpdate{
-    this.doc=doc;this.identity.clear();this.adjacency.clear();this.grid.clear();this.visibleLabels=0;
-    this.resetRank();
-    const next=projectGeometry(doc);
-    for(const group of next)this.registerGroup(group);
-    if(this.visibleLabels)for(const group of placeConnectorLabels(next.filter(g=>!this.hidden.has(g.id)),area=>this.labelNeighbors(area)))
-      this.identity.set(group.id,group);
+    this.doc=doc;this.identity=new Map();this.adjacency=new Map();this.grid=new SceneGrid();
+    this.visibleLabels=0;this.rank=new Map();this.ordered=undefined;
+    const steps=this.build();
+    let step=steps.next();
+    while(!step.done)step=steps.next();
+    return {mode:"full",projected:step.value};
+  }
+  /** Prebuild a detached projection for the same immutable snapshot handed to the editor. */
+  static async prepare(doc:BoardDocument,checkpoint:()=>Promise<void>):Promise<SceneProjection>{
+    const projection=new SceneProjection(doc,true);
+    for(const _ of projection.build())await checkpoint();
+    return projection;
+  }
+  private *build():Generator<void,number>{
+    const {doc}=this,next:DrawGroup[]=[];
+    for(let offset=0;offset<doc.order.length;offset+=192){
+      const ids=doc.order.slice(offset,offset+192);
+      for(const group of projectGeometry(doc,undefined,ids)){
+        next.push(group);
+        this.registerGroup(group);
+      }
+      ids.forEach((id,index)=>{
+        this.rank.set(id,offset+index);
+        const object=doc.objects[id];
+        if(object.kind==="connector")this.registerEdge(object);
+      });
+      if(offset+ids.length<doc.order.length)yield;
+    }
+    if(this.visibleLabels){
+      const near=(area:Rect)=>this.labelNeighbors(area);
+      const placed:DrawGroup[]=[];
+      for(const group of connectorLabelPlacements(next.filter(g=>!this.hidden.has(g.id)),near)){
+        placed.push(group);
+        if(placed.length%96===0)yield;
+      }
+      for(const group of placed)this.identity.set(group.id,group);
+    }
     this.ordered=this.hidden.size||this.visibleLabels?undefined:next;
-    for(const item of Object.values(doc.objects))if(item.kind==="connector")this.registerEdge(item);
-    return {mode:"full",projected:next.length};
+    return next.length;
   }
   private resetRank():void{this.rank.clear();this.doc.order.forEach((id,index)=>this.rank.set(id,index));}
   private registerGroup(group:DrawGroup):void{
@@ -91,6 +136,7 @@ export class SceneProjection {
   setHidden(ids:ReadonlySet<Id>):void{
     if(ids===this.hidden)return;
     const previous=this.hidden;this.hidden=ids;this.ordered=undefined;
+    if(this.previous?.hidden!==ids)this.previous=undefined;
     const changed:DrawGroup[]=[];
     for(const id of ids)if(!previous.has(id)){const g=this.identity.get(id);if(g){this.unindexGroup(g);changed.push(g);}}
     for(const id of previous)if(!ids.has(id)){const g=this.identity.get(id);if(g){this.indexGroup(g);changed.push(g);}}
@@ -114,7 +160,21 @@ export class SceneProjection {
    * new board/missing delta/global style/broad edit deliberately falls back. */
   update(doc:BoardDocument,change?:ChangeSet):ProjectionUpdate{
     if(doc===this.doc)return {mode:"none",projected:0};
-    if(!change||doc.id!==this.doc.id||doc.schemaVersion!==this.doc.schemaVersion||change.themeChanged)return this.reset(doc);
+    const previous=this.previous;
+    this.previous=undefined;
+    if(change&&previous?.doc===doc&&previous.hidden===this.hidden){
+      this.previous=this.snapshot();
+      this.restore(previous);
+      return {mode:"reuse",projected:0};
+    }
+    if(!change||doc.id!==this.doc.id)return this.reset(doc);
+    // A broad deletion replaces the index anyway, including when it drops a schema feature.
+    // Keep only the preceding state for an immediate undo/redo.
+    if(change.removed.length>512&&doc.order.length<this.doc.order.length*.78){
+      this.previous=this.snapshot();
+      return this.reset(doc);
+    }
+    if(doc.schemaVersion!==this.doc.schemaVersion||change.themeChanged)return this.reset(doc);
     const direct=new Set([...change.added,...change.updated,...change.removed]);
     const dirty=new Set([...direct,...change.invalidatedMaps,...change.invalidatedConnectors]);
     if(dirty.size>Math.max(512,doc.order.length*.22))return this.reset(doc);

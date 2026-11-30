@@ -46,9 +46,31 @@ def minimize_active(pid):
 
 def close_last_window(process, page):
     user32 = ctypes.WinDLL("user32")
+    callback = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    user32.EnumWindows.argtypes = [callback, wintypes.LPARAM]
+    user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    user32.GetMenu.argtypes = [wintypes.HWND]
+    user32.GetMenu.restype = wintypes.HMENU
+    user32.IsWindowVisible.argtypes = [wintypes.HWND]
     user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+
+    def last_workbench():
+        # A visible workbench can close normally when another application has focus.
+        windows = []
+
+        @callback
+        def owned(hwnd, _):
+            pid = wintypes.DWORD()
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            if pid.value == process.pid and user32.IsWindowVisible(hwnd) and user32.GetMenu(hwnd):
+                windows.append(hwnd)
+            return True
+
+        assert user32.EnumWindows(owned, 0)
+        return windows[0] if len(windows) == 1 else None
+
     with page.expect_event("close"):
-        hwnd = wait_for(lambda: foreground_window(process.pid))
+        hwnd = wait_for(last_workbench)
         assert user32.PostMessageW(hwnd, 0x0010, 0, 0)  # WM_CLOSE
     assert process.wait(timeout=15) == 0
 
@@ -181,8 +203,11 @@ def verify(cli, gui, work):
             draft.fill("继续编辑的草稿")
             before = command("read")
             restored = minimize_active(running.pid)
+            frame_state = b.locator("#frame-meter-state")
+            expect(frame_state).to_have_text("后台暂停")
             assert command("open", alias)["ok"]
             wait_for(restored)
+            expect(frame_state).not_to_have_text("后台暂停")
             expect(draft).to_have_value("继续编辑的草稿")
             after = command("read")
             assert after["revision"] == before["revision"] and after["selection"] == before["selection"]

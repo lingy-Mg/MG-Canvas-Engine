@@ -135,11 +135,13 @@ export class CanvasView {
   private pixelOriginY=0;
   private width=1;
   private height=1;
-  constructor(canvas:HTMLCanvasElement|OffscreenCanvas,options:{cardPlaceholders?:boolean;overviewDetail?:boolean;backgroundGrid?:boolean}={}) {
+  private readonly transparentBackground:boolean;
+  constructor(canvas:HTMLCanvasElement|OffscreenCanvas,options:{cardPlaceholders?:boolean;overviewDetail?:boolean;backgroundGrid?:boolean;transparentBackground?:boolean}={}) {
     const ctx=canvas.getContext("2d") as CanvasRenderingContext2D|null;
     if (!ctx) throw new Error("Canvas 2D unavailable");
     this.canvas=canvas;this.ctx=ctx;this.topics=new TopicViewport(ctx);this.cardPlaceholders=Boolean(options.cardPlaceholders);
     this.overviewDetail=Boolean(options.overviewDetail);this.backgroundGrid=options.backgroundGrid!==false;
+    this.transparentBackground=Boolean(options.transparentBackground);
   }
   setTheme(theme:WorkspaceTheme){
     if(this.theme!==theme){this.theme=theme;this.inks.clear();}
@@ -174,7 +176,9 @@ export class CanvasView {
     if(reuse?.content)reuse.content(c);
     else{
       const area=damage??{min:{x:0,y:0},max:{x:w,y:h}};
-      c.fillStyle=palette.bg;c.fillRect(area.min.x,area.min.y,area.max.x-area.min.x,area.max.y-area.min.y);
+      const width=area.max.x-area.min.x,height=area.max.y-area.min.y;
+      if(this.transparentBackground)c.clearRect(area.min.x,area.min.y,width,height);
+      else{c.fillStyle=palette.bg;c.fillRect(area.min.x,area.min.y,width,height);}
       if(this.backgroundGrid){c.fillStyle=palette.grid;this.grid.draw(c,w,h,r,z,o);}
     }
     c.setTransform(z*r,0,0,z*r,o.x*r,o.y*r);

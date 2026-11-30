@@ -40,7 +40,7 @@ function checkCsp(csp, expected) {
 }
 
 checkCsp(app.security.csp, [
-  "default-src 'none'", "script-src 'self'", "style-src 'self'", "img-src 'self' blob:",
+  "default-src 'none'", "script-src 'self'", "worker-src blob:", "style-src 'self'", "img-src 'self' blob:",
   "font-src 'self'", "connect-src ipc: http://ipc.localhost", "form-action 'none'",
   "object-src 'none'", "base-uri 'none'", "frame-src 'none'",
 ]);

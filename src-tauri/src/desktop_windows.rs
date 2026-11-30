@@ -28,6 +28,7 @@ pub struct ProjectWindow {
     pub opening: tokio::sync::Mutex<()>,
     pub close_ready: AtomicBool,
     pub reset_binding: AtomicBool,
+    pub minimized: AtomicBool,
 }
 
 pub enum OpenOrigin {

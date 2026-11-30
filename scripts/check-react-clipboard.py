@@ -102,6 +102,9 @@ def verify(page):
     assert not paste("仍由输入框处理", target="#clipboard-test-focus")
     assert not state()["canUndo"]
     canvas.focus()
+    file_menu = page.locator("#file-history > summary").bounding_box()
+    page.mouse.move(file_menu["x"] + file_menu["width"]/2, file_menu["y"] + file_menu["height"]/2)
+    view = state()["viewport"]
     assert not paste("untrusted", trusted=False)
     widest = "会议计划与后续安排" * 3
     exact = f"  # 中文\n\n  {widest}  \n"
@@ -172,10 +175,14 @@ def verify(page):
     assert "IMPORTING" in state()["blockingReasons"]
     empty = {"format": "mg-canvas.project", "version": 1, "assets": {},
              "document": {"schemaVersion": 1, "id": "new-generation", "theme": "paper", "order": [], "objects": {}, "assets": {}}}
-    page.locator("#project-picker").set_input_files({"name": "other.mgcanvas", "mimeType": "application/json",
-                                                     "buffer": json.dumps(empty).encode()})
-    page.wait_for_function("async () => (await mgCanvasTools.callTool('canvas_read')).structuredContent.board.id === 'new-generation'")
-    assert "IMPORTING" not in state()["blockingReasons"]
+    payload = b" " * (256 * 1024) + json.dumps(empty).encode()
+    with page.expect_event("worker", timeout=12000):
+        page.locator("#project-picker").set_input_files({"name": "other.mgcanvas", "mimeType": "application/json",
+                                                         "buffer": payload})
+    expect(status).to_contain_text("项目已打开")
+    adopted = state()
+    assert adopted["board"]["id"] == "new-generation", adopted
+    assert "IMPORTING" not in adopted["blockingReasons"], adopted
     page.evaluate("qaResumeImage()")
     assert "IMPORTING" not in state()["blockingReasons"]
     assert state()["board"]["id"] == "new-generation" and state()["board"]["objectCount"] == 0

@@ -2,7 +2,7 @@ import { assertDocument, DocumentValidationError,isRecord,contentVersion, freeze
 import { hasIntegerGeometry } from "./document-grid.ts";
 import { onGrid } from "./geometry.ts";
 import { validInkGeometry } from "../features/ink.ts";
-import type { BoardDocument, BoardObject,GroupMembers,ImageAsset,Id } from "./document.ts";
+import type { BoardDocument, BoardObject,GroupMembers,ImageAsset,Id,ValidatedDocument } from "./document.ts";
 
 export type Patch =
   | Readonly<{ op: "putObject"; value: BoardObject; automaticDetach?: true; automaticRoute?: true }>
@@ -32,8 +32,14 @@ const unchanged = freezeData<ChangeSet>({
   assetsChanged: [], orderChanged: false, themeChanged: false,
 });
 export function createHistory(doc: BoardDocument): History {
-  const checked=readDocument(structuredClone(doc));checkedDocuments.add(checked);
-  return asState(checked, 0, [], []);
+  return historyFromSnapshot(readDocument(structuredClone(doc)));
+}
+export function createValidatedHistory(doc:ValidatedDocument):History{
+  return historyFromSnapshot(doc);
+}
+function historyFromSnapshot(doc:BoardDocument):History{
+  checkedDocuments.add(doc);
+  return asState(doc,0,[],[]);
 }
 
 function asState(doc: BoardDocument, revision: number, past: Frame[], future: Frame[]): History {
@@ -85,6 +91,8 @@ export function dispatch(state: History, transaction: Transaction): HistoryResul
   let objects: Record<Id, BoardObject> | undefined;
   let assets: Record<Id, ImageAsset> | undefined;
   let order = doc.order;
+  const removedFromOrder = new Set<Id>();
+  const appendedToOrder = new Set<Id>();
   let theme = doc.theme;
   let members=doc.flowGroups?.members,explicitGroups=false,removed=false;
   // Null-prototype staging cannot reinterpret a malformed key as a setter.
@@ -95,7 +103,7 @@ export function dispatch(state: History, transaction: Transaction): HistoryResul
       case "putObject": {
         const next = objectsForWrite();
         const id = patch.value.id;
-        if (!has(next, id)) order = [...order, id];
+        if (!has(next, id)) appendedToOrder.add(id);
         const previous = has(next,id) ? next[id] : undefined;
         let copy = structuredClone(patch.value);
         // A committed edit stays recorded even if a later edit restores all visible properties.
@@ -117,7 +125,8 @@ export function dispatch(state: History, transaction: Transaction): HistoryResul
         if (!has(next, patch.id)) break;
         removed=true;
         delete next[patch.id];
-        order = order.filter(id => id !== patch.id);
+        removedFromOrder.add(patch.id);
+        appendedToOrder.delete(patch.id);
         break;
       }
       case "putAsset":
@@ -131,6 +140,8 @@ export function dispatch(state: History, transaction: Transaction): HistoryResul
         members=structuredClone(patch.members);explicitGroups=true;break;
       case "setOrder":
         order = [...patch.ids];
+        removedFromOrder.clear();
+        appendedToOrder.clear();
         break;
       case "setTheme":
         theme = patch.theme;
@@ -138,6 +149,12 @@ export function dispatch(state: History, transaction: Transaction): HistoryResul
       default:
         throw new Error("unsupported patch");
     }
+  }
+  if (removedFromOrder.size || appendedToOrder.size) {
+    // An explicit order is a new starting sequence. Leave duplicates for the final validator.
+    const nextOrder = removedFromOrder.size ? order.filter(id => !removedFromOrder.has(id)) : [...order];
+    for (const id of appendedToOrder) nextOrder.push(id);
+    order = nextOrder;
   }
   let schemaVersion=doc.schemaVersion;
   let flowGroups=doc.flowGroups;
@@ -219,10 +236,18 @@ function sameExceptGeometry(before:BoardObject,next:BoardObject):boolean{
   return keys.length===Reflect.ownKeys(a).length&&keys.every(key=>
     typeof key==="string"&&has(a,key)&&(allowed.has(key)||a[key]===b[key]));
 }
+// Geometry keeps the same table keys, including their enumeration order. Share one
+// key list through the geometry chain without retaining any old object table.
+const geometryKeys=new WeakMap<BoardDocument,readonly Id[]>();
 function withGeometry(doc:BoardDocument,updates:Iterable<BoardObject>):BoardDocument{
-  const objects=Object.assign(Object.create(null),doc.objects) as Record<Id,BoardObject>;
+  const keys=geometryKeys.get(doc)??Object.keys(doc.objects);
+  const objects:Record<Id,BoardObject>=Object.create(null);
+  for(const id of keys)objects[id]=doc.objects[id];
   for(const item of updates)objects[item.id]=item;
-  return Object.freeze({...doc,objects:Object.freeze(objects)});
+  const next=Object.freeze({...doc,objects:Object.freeze(objects)});
+  geometryKeys.set(doc,keys);
+  geometryKeys.set(next,keys);
+  return next;
 }
 /** Narrow transformation of already-validated rows. Geometry fields are revalidated,
  * and all affected bound connectors are checked against the final draft. Identity,

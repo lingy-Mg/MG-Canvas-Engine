@@ -327,21 +327,23 @@ export function readBoard(doc: BoardDocument, query: Record<string, unknown> = {
 export function executeBatch(editor: EditorSession, vault: AssetVault, operations: unknown, label = "CLI 批量编辑",options:{detachEdgesOnRemove?:boolean}={}) {
   const {patches, images, results} = prepare(editor, operations,Boolean(options.detachEdgesOnRemove));
   const tx = {label, patches};
-  // Full validation before touching the live asset vault. EditorSession also enforces lock/visibility rules.
-  let result;
-  try{result=dispatch(editor.history,tx);}catch(error){
+  let retainAssets=false;
+  try{
+    const result=editor.commitBatchEdit(tx,editor.generation,()=>{
+      retainAssets=true;
+      for(const item of images)vault.add(item);
+    });
+    if(result==="conflict")reject("CONFLICT","The editor is busy or the edit touches protected layers");
+    return {changed:result==="committed",results};
+  }catch(error){
     if(error instanceof DocumentValidationError&&Array.isArray(operations)){
       const index=issueOperation(error,operations);
       if(index>=0)throw operationError(error,index);
     }
     throw error;
+  }finally{
+    if(retainAssets)vault.retain(referencedAssetIds(editor));
   }
-  if (result.state === editor.history) return {changed:false,results};
-  try {
-    for (const item of images) vault.add(item);
-    if (!editor.commitEdit(tx, editor.generation)) reject("CONFLICT", "The editor is busy or the edit touches protected layers");
-  } finally { vault.retain(referencedAssetIds(editor)); }
-  return {changed:true,results};
 }
 export function commitBatch(editor:EditorSession,vault:AssetVault,operations:unknown,label?:string):boolean {
   return executeBatch(editor,vault,operations,label).changed;

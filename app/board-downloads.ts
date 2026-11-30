@@ -14,9 +14,10 @@ export class BoardDownloads{
     this.start(entry,name);
     return true;
   }
-  download(doc:BoardDocument,key:string,type:string,name:string,content:()=>string){
+  download(doc:BoardDocument,key:string,type:string,name:string,content:()=>string|Blob){
     if(this.repeat(doc,key,name))return;
-    const url=URL.createObjectURL(new Blob([content()],{type}));
+    const data=content();
+    const url=URL.createObjectURL(typeof data==="string"?new Blob([data],{type}):data);
     let versions=this.versions.get(doc);
     if(!versions){versions=new Map();this.versions.set(doc,versions);}
     const entry={url,key,versions};

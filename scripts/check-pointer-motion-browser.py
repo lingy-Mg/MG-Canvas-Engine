@@ -234,10 +234,17 @@ def benchmark(board,count=512):
         page.evaluate("paintTimes.length=costs.length=0")
         page.keyboard.press(key);page.wait_for_timeout(330)
         stamps,costs=page.evaluate("[paintTimes,costs]")
-        assert len(stamps)>=2 and costs,(name,stamps,costs)
+        assert costs, (name, stamps, costs)
+        if count <= 512:
+            assert len(stamps) >= 2, (name, stamps)
+        else:
+            assert len(stamps) == 1, (name, stamps)
+        actual = page.evaluate("""async () => (await mgCanvasTools.callTool("canvas_read",{limit:1})).structuredContent.board.objectCount""")
+        assert actual == (0 if name == "remove" else count), (name, actual)
         intervals=[b-a for a,b in zip(stamps,stamps[1:])]
+        cadence=f"frame interval median {statistics.median(intervals):.1f} ms" if intervals else "single paint"
         print(f"5% / {len(rows)} {name}: {len(costs)} paints, CPU median {statistics.median(costs):.1f} ms, "
-              f"max {max(costs):.1f} ms, frame interval median {statistics.median(intervals):.1f} ms.")
+              f"max {max(costs):.1f} ms, {cadence}.")
     board.hover(60,28,"roundRect",jitter=0)
     page.emulate_media(reduced_motion="reduce")
     page.keyboard.press("Delete");page.wait_for_timeout(75)

@@ -10,6 +10,7 @@ import { AssetVault } from "../features/image-assets.ts";
 import { commitBatch, executeBatch } from "../features/board-commands.ts";
 import { arrangeCommands, arrangeSelection } from "../features/arrange.ts";
 import { decodeProject, encodeProject } from "../platform/project.ts";
+import {projectDownload,readProjectForOpen} from "../app/project-transfer.ts";
 import { EditorSession } from "../session/editor.ts";
 import { createLiveCommands } from "../platform/live-commands.ts";
 import { layoutSelectedFlow } from "../features/flow-layout.ts";
@@ -426,3 +427,19 @@ test("native align moves free wires and equal-delta bound bends; an unselected l
 });
 
 
+
+test("project transfer fallback keeps immutable document, BOM input, encoding and image bytes",async()=>{
+  const signal=new AbortController().signal;
+  const source=await readProjectForOpen("\ufeff"+initial,signal);
+  const editor=new EditorSession(source.document,{offset:{x:0,y:0},zoom:1});
+  editor.openValidated(source.document,true);
+  assert.strictEqual(editor.doc,source.document);
+  assert(Object.isFrozen(editor.doc.objects[editor.doc.order[0]]));
+  const blob=await projectDownload(editor.doc,new AssetVault(source.assets),source,"editable",signal);
+  const reopened=await readProjectForOpen(await blob.text(),signal);
+  assert.equal(reopened.encoding,"editable");
+  assert.deepEqual(reopened.document.order,source.document.order);
+  assert.deepEqual(reopened.assets,source.assets);
+  const abort=new AbortController();abort.abort();
+  await assert.rejects(readProjectForOpen(initial,abort.signal),{name:"AbortError"});
+});

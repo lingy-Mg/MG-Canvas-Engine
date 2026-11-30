@@ -48,6 +48,7 @@ import {shapeProperties} from "./shape-properties.ts";
 import {planShapeTransform} from "../session/shape-properties.ts";
 import {DEFAULT_SHAPE_STROKE} from "../core/document.ts";
 import {movePatches} from "../session/transform.ts";
+import type {MovePlan} from "../session/transform.ts";
 import {mindProperties} from "./topic-properties.ts";
 import {connectorProperties} from "./connector-properties.ts";
 import { flowLabelBox, hitDetail, marqueeHit, mergeBounds, topicPaint, topicLabelBox } from "../scene/board.ts";
@@ -82,6 +83,8 @@ import type {WorkspaceRecovery} from "../platform/workspace-recovery.ts";
 import type {DraftTarget,TextDraft,WorkspaceData} from "../platform/workspace-store.ts";
 import { decodeProject, encodeProject,MAX_PROJECT_CHARS,readProjectNames } from "../platform/project.ts";
 import type { ProjectEncoding,ProjectNames,ProjectPackage } from "../platform/project.ts";
+import {projectDownload,readProjectForOpen,yieldToEditor} from "./project-transfer.ts";
+import type {OpenProjectPackage} from "./project-transfer.ts";
 import {encodeBoardMarkdown} from "../platform/board-markdown.ts";
 import { AssetCapacityError,AssetVault,MAX_IMAGE_BYTES } from "../features/image-assets.ts";
 import {graphemePrefix,isTextKey,normalizeBreaks} from "../features/text-layout.ts";
@@ -173,6 +176,8 @@ const bridgePage=source.kind==="cli";
 const embeddedProject=source.kind==="local"?source.embeddedProject:undefined;
 const nativeWorkspace=usesNativeWorkspace(source);
 const desktop=nativeWorkspace&&usesWindowsProjectFiles();
+let viewportPaused=false;
+const nativeWindow=window as Window&{__MGCANVAS_MINIMIZED__?:boolean};
 const newNativeWindow=nativeWorkspace&&isNewNativeWindow();
 const startingBoard:BoardDocument=desktop||newNativeWindow?
   {schemaVersion:1,id:allocateId("board"),theme:"paper",assets:{},objects:{},order:[]}:demo;
@@ -287,6 +292,24 @@ formatBar.register(()=>{
     },focus:()=>{if(textOverlay.card)textOverlay.card.focus();else canvas.focus({preventScroll:true});}}};
 });
 const cameraRaster=new CameraRaster();
+const stationaryRaster=new CameraRaster("stationary"),dragRaster=new CameraRaster("translation");
+const marqueeRasterKey=Symbol("marquee");
+let interactionRasterKey:MovePlan|typeof marqueeRasterKey|undefined;
+let translationCandidates:{doc:BoardDocument;plan:MovePlan;ids?:ReadonlySet<Id>}|undefined;
+function clearInteractionRaster(){
+  stationaryRaster.clear();dragRaster.clear();interactionRasterKey=undefined;
+}
+function topMovingShapes(plan:MovePlan):ReadonlySet<Id>|undefined{
+  if(translationCandidates?.plan===plan&&translationCandidates.doc===editor.doc)return translationCandidates.ids;
+  const {doc}=editor;
+  const cached=translationCandidates={doc,plan} as NonNullable<typeof translationCandidates>;
+  if(plan.movers.length<120||plan.connectors.length||plan.movers.some(item=>
+    item.kind!=="shape"||item.content||item.fill==="transparent"||item!==doc.objects[item.id]))return;
+  const ids=new Set(plan.movers.map(item=>item.id));
+  // Draw the two images in their original stacking order. Other drag plans use normal scene painting.
+  if(doc.order.slice(-ids.size).every(id=>ids.has(id)))cached.ids=ids;
+  return cached.ids;
+}
 const frameTrace=new FrameTrace();
 const pace=new FramePace(),rateSelect=required<HTMLSelectElement>("frame-rate"),rateKey="mg-canvas:workspace-frame-rate";
 try{rateSelect.value=frameRate(window.localStorage.getItem(rateKey));}catch{rateSelect.value="unlimited";}
@@ -297,9 +320,11 @@ ui.on("frame-rate","change",()=>{
   try{window.localStorage.setItem(rateKey,rate);}catch{/* This session keeps the chosen limit. */}
   invalidate();
 });
-const imageCache=new ImageCache(()=>{cameraRaster.clear();priorPaint=undefined;invalidate();});
+const imageCache=new ImageCache(()=>{cameraRaster.clear();clearInteractionRaster();priorPaint=undefined;invalidate();});
 const requestDisplay=createViewportFrameRequest(displayFrame,lifetime.signal);
 let repaintMain=false,hoverPoint:Point|undefined,hoveringConnection=false;
+let pendingPreview:{id:number;point:Point;snap:boolean;bypass:boolean}|undefined;
+let flushingPreview=false;
 let priorPaint:{camera:Camera;doc:BoardDocument;patch:ReadonlyMap<Id,DrawGroup>;visibility:number;selection:readonly Id[];
   width:number;height:number;ratio:number;theme:WorkspaceTheme;assets:Set<Id>;drag?:Rect;canDamage:boolean}|undefined;
 let cameraSettle:ReturnType<typeof setTimeout>|undefined;
@@ -320,6 +345,7 @@ let lastPick:{screen:Point;touch:boolean;camera:Camera;doc:BoardDocument;patch:t
   point:Point;tolerance:number;near:readonly DrawGroup[];hit?:SceneHit}|undefined;
 let inspectorDraft:{form:HTMLElement;reset():boolean;dispose():void;syncMode?():void;syncTheme?(theme:WorkspaceTheme):void}|undefined;
 let sceneDoc = editor.doc;
+let openingProjection:SceneProjection|undefined;
 let scenePreview = editor.preview;
 let lastSceneDraft:TopicDraft|undefined;
 let lastRevealed:MindMap|undefined;
@@ -993,9 +1019,16 @@ let previousTopics:typeof editor.selectedTopics|undefined;
 let previousSelection:readonly string[]|undefined,previousLocks=-1,previousVisibility=-1;
 cleanups.push(editor.listen(change=>{
   if(previousDoc!==editor.doc){
-    const animate=change&&!outlineEditor.active&&previousDoc.id===editor.doc.id&&motionPreference?.matches&&!document.hidden&&width&&height;
+    const animate=change&&change.added.length+change.updated.length+change.removed.length<=512&&
+      !outlineEditor.active&&previousDoc.id===editor.doc.id&&motionPreference?.matches&&!viewportPaused&&width&&height;
     const old=animate?motion.capture(change,id=>projector.group(id,scenePatch),id=>projector.paintOrder(id)):undefined;
-    if(sceneDoc!==editor.doc){projector.update(editor.doc,change);sceneDoc=editor.doc;scenePatchDirty=true;}
+    if(sceneDoc!==editor.doc){
+      if(openingProjection){
+        projector.usePrepared(openingProjection,editor.doc);
+        openingProjection=undefined;
+      }else projector.update(editor.doc,change);
+      sceneDoc=editor.doc;
+    }
     if(old&&change){
       const region=rectBetween(screenToWorld({x:-32,y:-32},editor.camera),screenToWorld({x:width+32,y:height+32},editor.camera));
       motion.transition(previousDoc,editor.doc,change,old,id=>projector.group(id),region,performance.now(),previousDrag,writingInk,committingTopic,paintedLayout);
@@ -1145,17 +1178,28 @@ function flowFeedback(){
 }
 function passiveFlow(){return !flow.mode&&!flow.working;}
 function requestPointerFeedback(){
+  if(viewportPaused)return;
   frameMeter.request();
   requestDisplay();
 }
 function invalidate(){
   if(lifetime.signal.aborted)return;
-  frameMeter.request();
   repaintMain=true;
-  requestDisplay();
+  if(viewportPaused)return;
+  frameMeter.request();
+  if(!flushingPreview)requestDisplay();
+}
+function flushPointerPreview(){
+  const move=pendingPreview;
+  pendingPreview=undefined;
+  if(move&&editor.previewsOnFrame(move.id))editor.move(move.id,move.point,move.snap,move.bypass);
 }
 function displayFrame(timestamp:number){
+    if(viewportPaused)return;
     if(!pace.ready(Number.isFinite(timestamp)?timestamp:performance.now())){requestDisplay();return;}
+    const traceStart=performance.now();
+    flushingPreview=true;
+    try{flushPointerPreview();}finally{flushingPreview=false;}
     const frameRequest=frameMeter.started();
     if(!repaintMain){
       const decor=passiveFlow()?flowFeedback():undefined;
@@ -1166,7 +1210,7 @@ function displayFrame(timestamp:number){
       return;
     }
     repaintMain=false;
-    const traceStart=performance.now(),sharpen=sharpenNext;
+    const sharpen=sharpenNext;
     sharpenNext=false;
     if(motion.active&&motion.tick(Number.isFinite(timestamp)?timestamp:performance.now()))scenePatchDirty=true;
     const dpr=window.devicePixelRatio||1;
@@ -1191,14 +1235,37 @@ function displayFrame(timestamp:number){
     const stable=old?.doc===editor.doc&&old.visibility===editor.visibilityRevision&&old.width===width&&old.height===height&&
       old.ratio===ratio&&old.theme===activeTheme;
     const cameraChanged=old?.camera!==camera;
-    const canDamage=!motion.active&&!editing&&!editor.marquee&&!paths.mode&&!ink.drawing&&!erasedInk.size&&!mind.pointer&&
-      (passive||!flowDecor)&&!downstream.patch&&!editor.alignmentGuides?.length&&!mindDecor?.range?.length&&!mindDecor?.drop;
+    const simpleContent=!motion.active&&!editing&&!paths.mode&&!ink.drawing&&!erasedInk.size&&!mind.pointer&&
+      (passive||!flowDecor)&&!downstream.patch;
+    const canDamage=simpleContent&&!editor.marquee&&!editor.alignmentGuides?.length&&!mindDecor?.range?.length&&!mindDecor?.drop;
     const sampleBitmap=(image:Id)=>{paintedImages.add(image);return imageCache.get(image);};
     if(!stable||old.patch!==scenePatch)cameraRaster.clear();
     const traceScene=performance.now();
     let content:ReturnType<CameraRaster["paint"]>,damage:Rect|undefined,drag:Rect|undefined;
     const large=editor.doc.order.length>=120;
-    if(large&&stable&&cameraChanged&&canDamage&&!scenePatch.size&&resize?.kind!=="text"&&!editor.preview){
+    const translation=editor.dragTranslation;
+    if(!translation)translationCandidates=undefined;
+    const movingIds=large&&simpleContent&&!cameraChanged&&translation&&scenePatch.size===translation.plan.movers.length?
+      topMovingShapes(translation.plan):undefined;
+    const interactionKey=large&&simpleContent&&!scenePatch.size&&marquee?marqueeRasterKey:movingIds?translation!.plan:undefined;
+    if(!stable||cameraChanged||interactionKey!==interactionRasterKey)clearInteractionRaster();
+    interactionRasterKey=interactionKey;
+    let usedRaster=cameraRaster,extraRasterGroups=0;
+    if(interactionKey){
+      const underlay=stationaryRaster.paint(camera,width,height,ratio,activeTheme,region=>{
+        const scene=projector.query(region);
+        return movingIds?scene.filter(group=>!movingIds.has(group.id)):scene;
+      },sampleBitmap,paintedImages);
+      if(movingIds&&translation&&underlay){
+        const offset=worldToScreen(translation.delta,camera);
+        const paint=dragRaster.paint({offset,zoom:camera.zoom},width,height,ratio,activeTheme,region=>
+          projector.query(region).filter(group=>movingIds.has(group.id)),sampleBitmap,paintedImages);
+        if(paint){content=context=>{underlay(context);paint(context);};usedRaster=dragRaster;extraRasterGroups=stationaryRaster.queriedGroups;}
+      }else if(underlay){
+        content=underlay;usedRaster=stationaryRaster;
+      }
+    }
+    if(!content&&large&&stable&&cameraChanged&&canDamage&&!scenePatch.size&&resize?.kind!=="text"&&!editor.preview){
       content=cameraRaster.paint(camera,width,height,ratio,activeTheme,region=>projector.query(region),sampleBitmap,paintedImages);
       if(content){
         clearTimeout(cameraSettle);
@@ -1208,7 +1275,7 @@ function displayFrame(timestamp:number){
       }
     }
     const traceCache=performance.now();
-    if(large&&canDamage&&stable&&!cameraChanged&&old.canDamage&&old.selection===editor.selectedIds&&editor.draggingObjects&&editor.preview){
+    if(!content&&large&&canDamage&&stable&&!cameraChanged&&old.canDamage&&old.selection===editor.selectedIds&&editor.draggingObjects&&editor.preview){
       for(const id of scenePatch.keys()){
         const next=scenePatch.get(id),before=projector.group(id);
         if(next)drag=mergeBounds(drag,next.bounds);
@@ -1250,8 +1317,8 @@ function displayFrame(timestamp:number){
     if(menuDrop)placeArrange();
     frameTrace.record(timestamp,frameRequest,{start:traceStart,scene:traceScene,cache:traceCache,query:traceQuery,canvas:traceCanvas,end:performance.now()},
       {phase:cameraChanged?(old&&old.camera.zoom!==camera.zoom?"zoom":"pan"):editor.draggingObjects?"drag":sharpen?"settle":"edit",
-        paint:content?"bitmap":damage?"damage":"full",cache:content?cameraRaster.work:"none",zoom:camera.zoom,
-        canvasGroups:displayed.length,cacheGroups:content?cameraRaster.queriedGroups:0,selected:selected.length});
+        paint:content?"bitmap":damage?"damage":"full",cache:content?usedRaster.work:"none",zoom:camera.zoom,
+        canvasGroups:displayed.length,cacheGroups:content?usedRaster.queriedGroups+extraRasterGroups:0,selected:selected.length});
     frameMeter.rendered(timestamp,frameRequest,pace.expectedGap());
     if(motion.active)invalidate();
 }
@@ -1591,11 +1658,11 @@ ui.on("ink-finger","click",()=>{
 function penEraser(event:PointerEvent):boolean{
   return event.pointerType==="pen"&&(event.button===5||(event.buttons&32)!==0);
 }
-function middleInkPan(event:PointerEvent,phase:"down"|"move"|"up"):boolean{
+function middleInkPan(event:PointerEvent,phase:"down"|"move"|"up",point?:Point):boolean{
   if(!inkArmed||reopening||event.pointerType!=="mouse")return false;
   const middle=phase!=="up"&&((event.buttons&4)!==0||phase==="down"&&event.button===1);
   if(!middle&&!ink.panning)return false;
-  const mouse:InkPointer={id:event.pointerId,device:"mouse",at:local(event),pressure:event.pressure,
+  const mouse:InkPointer={id:event.pointerId,device:"mouse",at:point??local(event),pressure:event.pressure,
     primaryTip:(event.buttons&1)!==0,timeStamp:event.timeStamp};
   event.preventDefault();
   if(!ink.panning){
@@ -1625,6 +1692,7 @@ function inkDown(event:PointerEvent):boolean{
   return true;
 }
 listen(canvas,"pointerdown",event=>{
+  flushPointerPreview();
   hoverPoint=undefined;requestPointerFeedback();
   if(middleInkPan(event,"down"))return;
   const finishedText=textOverlay.finishOutside(canvas);
@@ -1737,8 +1805,8 @@ function startCanvasPointer(event:PointerEvent,finishedText:boolean){
     if(editor.transforming||editor.draggingObjects)editor.pointerCancelled(event.pointerId);
   }
 }
-function collectInkMotion(event:PointerEvent,source:"raw"|"move"){
-  const batch=event.getCoalescedEvents?.()??[],bounds=canvas.getBoundingClientRect();
+function collectInkMotion(event:PointerEvent,source:"raw"|"move",bounds=canvas.getBoundingClientRect()){
+  const batch=event.getCoalescedEvents?.()??[];
   const samples=(batch.length?batch:[event]).filter(sample=>sample.pointerId===event.pointerId&&
     !(event.pointerType==="mouse"&&(sample.buttons&4)!==0))
     .map(sample=>({at:local(sample,bounds),pressure:sample.pressure,timeStamp:sample.timeStamp}));
@@ -1750,13 +1818,19 @@ function onRawInkMotion(raw:Event){
   if(ink.ownerId===event.pointerId&&!ink.erasing)collectInkMotion(event,"raw");
 }
 listen(canvas,"pointerenter",event=>{
-  if(event.pointerType==="mouse"&&!event.buttons){hoverPoint=local(event);requestPointerFeedback();}
+  const point=local(event);
+  if(event.pointerType==="mouse"&&!event.buttons){hoverPoint=point;requestPointerFeedback();}
+  rememberPastePointer(event,point);
 });
 listen(canvas,"pointermove",event=>{
-  if(middleInkPan(event,"move"))return;
-  if(ink.owns(event.pointerId)){collectInkMotion(event,"move");return;}
+  const bounds=canvas.getBoundingClientRect(),point=local(event,bounds);
+  moveOnCanvas(event,point,bounds);
+  rememberPastePointer(event,point);
+});
+function moveOnCanvas(event:PointerEvent,p:Point,bounds:DOMRect){
+  if(middleInkPan(event,"move",p))return;
+  if(ink.owns(event.pointerId)){collectInkMotion(event,"move",bounds);return;}
   if(inkArmed)return;
-  const p=local(event);
   hoverPoint=event.pointerType==="mouse"&&!event.buttons?p:undefined;
   if(paths.mode){paths.move(event.pointerId,p,event.pointerType);invalidate();return;}
   if(textPointer?.id===event.pointerId){
@@ -1765,8 +1839,18 @@ listen(canvas,"pointermove",event=>{
   }
   if(nodeTap?.id===event.pointerId&&Math.hypot(p.x-nodeTap.start.x,p.y-nodeTap.start.y)>=(event.pointerType==="touch"?8:3))nodeTap=undefined;
   if(mind.move(event.pointerId,p)){invalidate();return;}
-  editor.move(event.pointerId,p,event.shiftKey,bypassAlignment(event));
-  if(!mind.armed&&!editor.busy&&!textArmed&&!textOverlay.active&&editor.tool==="select"&&!space){
+  const id=event.pointerId,snap=event.shiftKey,bypass=bypassAlignment(event);
+  if(editor.previewsOnFrame(id)){
+    if(viewportPaused)return;
+    if(!pendingPreview&&editor.repeatsPointerPreview(id,p,snap,bypass))return;
+    pendingPreview={id,point:p,snap,bypass};
+    frameMeter.request();
+    requestDisplay();
+    return;
+  }
+  editor.move(id,p,snap,bypass);
+  if(editor.busy)return;
+  if(!mind.armed&&!textArmed&&!textOverlay.active&&editor.tool==="select"&&!space){
     const handle=boxHandleAt(p,event.pointerType==="touch",event.shiftKey,!event.altKey&&!event.ctrlKey&&!event.metaKey);
     if(!mind.active){
       if(handle&&!flow.pointer)flow.clearHover();else flow.move(event.pointerId,p,event.pointerType==="touch");
@@ -1780,19 +1864,20 @@ listen(canvas,"pointermove",event=>{
     }
   }
   requestPointerFeedback();
-});
+}
 listen(canvas,"pointerleave",()=>{
   hoverPoint=undefined;paths.leave();flow.clearHover();
   if(paths.mode||!passiveFlow())invalidate();else requestPointerFeedback();
 });
 listen(canvas,"pointerup",event=>{
-  if(event.pointerType==="mouse"&&!event.buttons&&document.elementFromPoint?.(event.clientX,event.clientY)===canvas){
-    hoverPoint=local(event);requestPointerFeedback();
-  }
-  if(middleInkPan(event,"up"))return;
-  if(ink.owns(event.pointerId)){applyInkActions(ink.up(event.pointerId,local(event),event.timeStamp));return;}
-  if(inkArmed)return;
+  if(pendingPreview?.id===event.pointerId)pendingPreview=undefined;
   const p=local(event);
+  if(event.pointerType==="mouse"&&!event.buttons&&document.elementFromPoint?.(event.clientX,event.clientY)===canvas){
+    hoverPoint=p;requestPointerFeedback();
+  }
+  if(middleInkPan(event,"up",p))return;
+  if(ink.owns(event.pointerId)){applyInkActions(ink.up(event.pointerId,p,event.timeStamp));return;}
+  if(inkArmed)return;
   if(paths.mode){paths.up(event.pointerId,p);refreshPath();return;}
   if(textArmed){
     if(editor.busy){editor.up(event.pointerId,p);return;}
@@ -1837,6 +1922,7 @@ listen(canvas,"pointerup",event=>{
   finishTap?.();
 });
 const cancelPointer=(event:PointerEvent)=>{
+  if(pendingPreview?.id===event.pointerId)pendingPreview=undefined;
   if(event.type==="pointercancel"){hoverPoint=undefined;requestPointerFeedback();}
   if(paths.pointer?.id===event.pointerId){paths.cancel();refreshPath();return;}
   if(ink.owns(event.pointerId)){applyInkActions(ink.cancel(event.pointerId));return;}
@@ -2185,11 +2271,14 @@ ui.on("layers","contextmenu",event=>{
 listen(canvas,"wheel",event=>{
   textOverlay.finishOutside(canvas);
   event.preventDefault();
-  if(paths.pointer||ink.drawing||flow.pointer||mind.pointer||textPointer)return;
-  const mode=event.deltaMode as 0|1|2;
-  let d=normalizeWheel({x:event.deltaX,y:event.deltaY},mode,16,{x:width,y:height});
-  if(event.shiftKey&&!d.x&&!event.ctrlKey&&!event.metaKey) d={x:d.y,y:0};
-  editor.wheel(local(event),d,event.ctrlKey||event.metaKey);
+  const point=local(event);
+  if(!paths.pointer&&!ink.drawing&&!flow.pointer&&!mind.pointer&&!textPointer){
+    const mode=event.deltaMode as 0|1|2;
+    let d=normalizeWheel({x:event.deltaX,y:event.deltaY},mode,16,{x:width,y:height});
+    if(event.shiftKey&&!d.x&&!event.ctrlKey&&!event.metaKey) d={x:d.y,y:0};
+    editor.wheel(point,d,event.ctrlKey||event.metaKey);
+  }
+  rememberPastePointer(event,point);
 },{passive:false});
 listen(window,"beforeunload",event=>{
   if(menuDrop)dismissArrange();
@@ -2207,17 +2296,30 @@ listen(window,"blur",()=>{
   paths.cancel();applyInkActions(ink.interrupt(true));space=false;textPointer=undefined;nodeTap=undefined;
   flow.cancel();mind.cancelPointer();editor.resetPointers();updateChrome();invalidate();
 });
-listen(document,"visibilitychange",()=>{
-  frameMeter.setPaused(document.hidden);
-  if(!document.hidden)return;
+function updateViewportVisibility(){
+  const paused=document.hidden||desktop&&nativeWindow.__MGCANVAS_MINIMIZED__===true;
+  if(paused===viewportPaused)return;
+  viewportPaused=paused;
+  frameMeter.setPaused(paused);
+  if(!paused){invalidate();return;}
+  clearTimeout(cameraSettle);cameraSettle=undefined;
+  pendingPreview=undefined;motion.clear();scenePatchDirty=true;
   outlineEditor.cancelDrag();
   frameTrace.pause();
   if(menuDrop)dismissArrange();
   if(!desktop&&!recovery)textOverlay.finishOutside(null);
   resetInspectorForCanvas();paths.cancel();applyInkActions(ink.interrupt(true));space=false;textPointer=undefined;nodeTap=undefined;
-  flow.cancel();mind.cancelPointer();editor.resetPointers();recovery?.flush(true);updateChrome();invalidate();
+  flow.cancel();mind.cancelPointer();editor.resetPointers();
+  updateChrome();invalidate();
+}
+listen(document,"visibilitychange",()=>{
+  updateViewportVisibility();
+  if(!document.hidden)return;
+  recovery?.flush(true);
   if(desktopAutosave&&!saving&&!reopening&&!closingDesktop)void desktopAutosave.flush();
 });
+if(desktop)listen(window,"mgcanvas-window-visibility",updateViewportVisibility);
+updateViewportVisibility();
 function ignoreShortcut(target:EventTarget|null){
   return target instanceof Element&&(target===searchClear||Boolean(target.closest("input,textarea,select"))||
     (target as HTMLElement).isContentEditable);
@@ -2301,8 +2403,8 @@ listen(document,"keydown",event=>{
     }
   }
   if(editor.draggingObjects&&onCanvas){
-    if(key==="alt"&&!cmd){editor.setMoveBypass(bypassAlignment(event));event.preventDefault();return;}
-    if(key==="shift"&&!cmd){editor.setMoveCenterSnap(true);event.preventDefault();return;}
+    if(key==="alt"&&!cmd){flushPointerPreview();editor.setMoveBypass(bypassAlignment(event));event.preventDefault();return;}
+    if(key==="shift"&&!cmd){flushPointerPreview();editor.setMoveCenterSnap(true);event.preventDefault();return;}
     if(key==="escape"&&!cmd){
       nodeTap=undefined;const ids=[...editor.pointers.keys()];
       mind.cancelPointer();editor.cancel();for(const id of ids)releasePathPointer(id);
@@ -2478,9 +2580,9 @@ listen(document,"keydown",event=>{
 function releaseSpace(){if(space){space=false;updateChrome();invalidate();}}
 listen(document,"keyup",event=>{
   if(event.key===" ")releaseSpace();
-  if(event.key==="Alt"&&editor.draggingObjects)editor.setMoveBypass(!snapMoves);
+  if(event.key==="Alt"&&editor.draggingObjects){flushPointerPreview();editor.setMoveBypass(!snapMoves);}
   if(event.key==="Shift"){
-    if(editor.draggingObjects)editor.setMoveCenterSnap(false);
+    if(editor.draggingObjects){flushPointerPreview();editor.setMoveCenterSnap(false);}
     else if(editor.transforming)editor.setRotationSnap(false);
   }
 });
@@ -2585,6 +2687,7 @@ ui.on("fit","click",fit);
 const snapState=nativeWorkspace?"aria-checked":"aria-pressed";
 ui.patch("drag-snap",{[snapState]:snapMoves});
 ui.on("drag-snap","click",event=>{
+  flushPointerPreview();
   snapMoves=!snapMoves;ui.patch("drag-snap",{[snapState]:snapMoves});
   try{window.localStorage?.setItem(snapStorageKey,snapMoves?"on":"off");}catch{/* Session selection still applies. */}
   editor.setMoveBypass(bypassAlignment(event));
@@ -2908,7 +3011,7 @@ function startTopic(draft:TopicDraft,fromTree=false){
   const inline=Boolean(draft.before&&outlineEditor.shows(draft.before));
   if(inline||compactMindPanel.matches)closeMindPanel(false);
   if(!inline)keepTopicVisible(frame.box);
-  if(!inline&&draft.before&&draft.newTopic&&motionPreference?.matches&&!document.hidden)
+  if(!inline&&draft.before&&draft.newTopic&&motionPreference?.matches&&!viewportPaused)
     motion.topics.transition(mind.displayMap(draft.before),mind.displayMap(draft.map,draft.topicId),performance.now());
   mindDraft=draft;
   const returnPanel=!inline&&fromTree&&panel==="layers";if(returnPanel)dismissCanvasPanel();
@@ -2931,7 +3034,7 @@ function startTopic(draft:TopicDraft,fromTree=false){
   textOverlay.show(item,(text,follow,outside)=>{
     const shown=mindDraft?.map;
     mindDraft=undefined;
-    if(!inline&&text===undefined&&shown&&draft.before&&motionPreference?.matches)
+    if(!inline&&text===undefined&&shown&&draft.before&&motionPreference?.matches&&!viewportPaused)
       motion.topics.transition(shown,draft.before,performance.now());
     if(!outside&&returnPanel&&draft.generation===editor.generation)setPanel("layers");
     if(text!==undefined){
@@ -3236,7 +3339,8 @@ async function startBrowserWorkspace(){
 function canReplace(message:string):boolean {
   return (!(editor.dirty&&editor.history.revision>0)&&!textOverlay.active)||window.confirm(message);
 }
-function adopt(project:ProjectPackage,saved:boolean,names:ProjectNames=project,draft?:TextDraft,fileId?:string,draftId?:string){
+function adopt(project:ProjectPackage,saved:boolean,names:ProjectNames=project,draft?:TextDraft,fileId?:string,draftId?:string,
+    install?:(saved:boolean)=>void){
   if(lifetime.signal.aborted)return;
   const staged=new AssetVault(project.assets);
   pictureImports.cancel();pictureBackpressure=false;
@@ -3247,7 +3351,8 @@ function adopt(project:ProjectPackage,saved:boolean,names:ProjectNames=project,d
   projectEncoding=project.encoding??"legacy";
   desktopFileId=fileId;
   desktopAutoNamed=false;desktopAutomaticName=undefined;desktopRenameHint=undefined;checkpointed=undefined;desktopNamingId=undefined;desktopConfirmedNode=undefined;desktopLabelDraft=undefined;
-  vault=staged;editor.open(project.document,saved);
+  vault=staged;
+  if(install)install(saved);else editor.open(project.document,saved);
   projectNames=readProjectNames(names);updateProjectHeading();
   if(desktop){
     desktopDraftId=draftId??allocateId("draft");desktopChanged=false;desktopImported=!saved;desktopSaveError=undefined;desktopAutosave?.reset();
@@ -3516,16 +3621,12 @@ async function topicClipboardAction(action:"cut"|"copy"|"paste",ref:TopicRef,cop
   }catch(error){clipboardFailure("无法读取或写入剪贴板",error);}
 }
 let pastePointer:{point:Point;generation:symbol}|undefined;
-function rememberPastePointer(event:PointerEvent|WheelEvent){
-  const point=local(event);
+function rememberPastePointer(event:PointerEvent|WheelEvent,point:Point){
   pastePointer=!("pointerType" in event&&event.pointerType==="touch")&&point.x>=0&&point.y>=0&&point.x<width&&point.y<height?{point,generation:editor.generation}:undefined;
   placement.track(pastePointer?.point);
   if(textArmed||flow.shapeTool)placement.paint(editor.camera,space||editor.busy||reopening,flow.shapePointer);
 }
-listen(canvas,"pointerenter",rememberPastePointer);
-listen(canvas,"pointerdown",rememberPastePointer);
-listen(canvas,"pointermove",rememberPastePointer);
-listen(canvas,"wheel",rememberPastePointer,{passive:true});
+listen(canvas,"pointerdown",event=>rememberPastePointer(event,local(event)));
 listen(canvas,"pointerleave",e=>{
   pastePointer=undefined;
   if(!(cardArmed==="sticky"&&e.relatedTarget instanceof Node&&stickyPalette.contains(e.relatedTarget)))placement.track();
@@ -3791,6 +3892,7 @@ async function importProject(fileName:string,read:()=>string|undefined|Promise<s
     return generation===editor.generation&&revision===editor.history.revision&&
       (!native||!projectOpenBlockers().some(reason=>reason!=="REOPENING"));
   }
+  const superseded=Symbol("project open superseded");
   function changed():CanvasToolPayload{
     savedHint="已有新修改，未切换画板";
     return {ok:false,code:"BUSY",message:savedHint};
@@ -3798,17 +3900,20 @@ async function importProject(fileName:string,read:()=>string|undefined|Promise<s
   try{
     const bytes=await read();
     if(!stillCurrent())return changed();
-    const decode=(value:string)=>decodeProject(value.replace(/^\uFEFF/,""));
-    let project:ProjectPackage|undefined,draft:TextDraft|undefined,fileId=native?.fileId,useRecovery=false,decodeError:unknown;
-    try{if(bytes!==undefined)project=decode(bytes);}catch(error){decodeError=error;}
+    const decode=(value:string)=>readProjectForOpen(value,lifetime.signal);
+    let project:OpenProjectPackage|undefined,draft:TextDraft|undefined,fileId=native?.fileId,useRecovery=false,decodeError:unknown;
+    try{if(bytes!==undefined)project=await decode(bytes);}catch(error){decodeError=error;}
+    if(!stillCurrent())return changed();
     if(!project&&native?.restoreLast)return {ok:false,code:"INVALID",message:"无法读取上次使用的工程。"};
     if(native?.recovery){
       try{
-        const recovered=decode(native.recovery.encoded);
+        const recovered=await decode(native.recovery.encoded);
+        if(!stillCurrent())return changed();
         let recoveredDraft:TextDraft|undefined;
         try{recoveredDraft=checkedHead({version:1,token:"desktop",camera:editor.camera,draft:native.recovery.draft??undefined}).draft;}
         catch{/* A valid project can still be restored without the draft. */}
         const choice=native.draftId?"restore":await recoveryChoice(fileName,Boolean(project),native.recovery.copyOnly||!project);
+        if(!stillCurrent())return changed();
         if(choice!=="restore"&&(choice!=="original"||!project))return {ok:false,code:"CANCELLED",message:"已取消打开项目。"};
         if(choice==="restore"){
           if(native.recovery.copyOnly||!project)fileId=undefined;
@@ -3824,6 +3929,12 @@ async function importProject(fileName:string,read:()=>string|undefined|Promise<s
       if(decoded.width!==meta.pixelWidth||decoded.height!==meta.pixelHeight)throw new Error("项目图片尺寸不一致。");
     }
     if(!stillCurrent())return changed();
+    const doc=project.document;
+    const projection=doc.order.length>=1024?await SceneProjection.prepare(doc,async()=>{
+      await yieldToEditor();
+      if(!stillCurrent())throw superseded;
+    }):undefined;
+    if(!stillCurrent())return changed();
     if(desktop){
       if(native?.fileId&&textOverlay.active){
         textOverlay.finishOutside(null);
@@ -3836,13 +3947,17 @@ async function importProject(fileName:string,read:()=>string|undefined|Promise<s
     }
     if(desktop)workspace.inert=false;
     reopening=false;
-    adopt(project,Boolean(fileId)&&!useRecovery,{title:project.title,fileName},draft,fileId,native?.draftId);
+    adopt(project,Boolean(fileId)&&!useRecovery,{title:project.title,fileName},draft,fileId,native?.draftId,saved=>{
+      openingProjection=projection;
+      editor.openValidated(doc,saved);
+    });
     if((activeCopy==="table"&&importedVersion===6||activeCopy==="group"&&importedVersion===5||activeCopy==="path"&&importedVersion===3||activeCopy==="curve"&&importedVersion===4)&&
       localCopies!.baseline(activeCopy)!==undefined&&localCopies!.baseline(activeCopy)!==bytes)unopenedLocalBoard=true;
     if(native&&!draft)canvas.focus({preventScroll:true});
     savedHint=useRecovery?"已恢复编辑":"项目已打开";recovery?.flush();
     return {ok:true,revision:currentLocalCommands().status().revision,fileName};
   }catch(error){
+    if(error===superseded)return changed();
     if(native)lifetime.signal.throwIfAborted();
     const message=error instanceof Error?error.message:"无法打开工程。";
     if(!native?.restoreLast)savedHint="打开失败 · "+message;
@@ -3856,15 +3971,27 @@ async function importProject(fileName:string,read:()=>string|undefined|Promise<s
   }
 }
 const boardDownloads=new BoardDownloads();
-function exportProjectFile(encoding:ProjectEncoding){
+let exportingProject:{doc:BoardDocument;key:string;blob:Promise<Blob>}|undefined;
+async function exportProjectFile(encoding:ProjectEncoding){
   if(reopening||textOverlay.active)return;
+  const {doc,generation}=editor,{title}=projectNames;
+  const key=JSON.stringify([encoding,title]),name=doc.id+".mgcanvas";
   try{
-    const {doc}=editor,{title}=projectNames;
-    boardDownloads.download(doc,JSON.stringify([encoding,title]),"application/json",doc.id+".mgcanvas",
-      ()=>encodeProject(doc,vault,{title},encoding));
-    savedHint="已生成项目下载";
-  }catch(error){savedHint=error instanceof Error?error.message:"无法导出项目。";}
-  updateStatus();
+    if(!boardDownloads.repeat(doc,key,name)){
+      if(exportingProject&&(exportingProject.doc!==doc||exportingProject.key!==key))return;
+      const pending=exportingProject??={doc,key,blob:projectDownload(doc,vault,{title},encoding,lifetime.signal)};
+      try{
+        const blob=await pending.blob;
+        if(lifetime.signal.aborted)return;
+        boardDownloads.download(doc,key,blob.type,name,()=>blob);
+      }finally{if(exportingProject===pending)exportingProject=undefined;}
+    }
+    if(generation===editor.generation)savedHint="已生成项目下载";
+  }catch(error){
+    if(!lifetime.signal.aborted&&generation===editor.generation)savedHint=error instanceof Error?error.message:"无法导出项目。";
+  }finally{
+    if(!lifetime.signal.aborted)updateStatus();
+  }
 }
 ui.on("project-export","click",()=>exportProjectFile(projectEncoding));
 ui.on("project-export-editable","click",()=>exportProjectFile("editable"));

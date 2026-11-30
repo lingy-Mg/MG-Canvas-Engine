@@ -29,11 +29,14 @@ test("each requested download clicks a link while a version reuses bytes through
   assert.equal(removed,3);
   const expire=timers.values().next().value!;
   exports.download(revised,"legacy","application/json","revised.mgcanvas",encode);
-  exports.download(mixed,"editable","application/json","editable.mgcanvas",encode);
+  const workerOutput=new Blob(["project"],{type:"application/json"});
+  exports.download(mixed,"editable","application/json","editable.mgcanvas",()=>workerOutput);
+  exports.download(mixed,"editable","application/json","repeat.mgcanvas",()=>assert.fail("re-encoded project"));
   assert.equal(created.length,3);
+  assert.strictEqual(created[2],workerOutput);
   expire();assert.deepEqual(revoked,["blob:1"]);assert(!exports.repeat(mixed,"legacy","later.mgcanvas"));
   exports.download(mixed,"legacy","application/json","later.mgcanvas",encode);
-  assert.equal(encoded,4);
+  assert.equal(encoded,3);
   exports.dispose();assert.equal(timers.size,0);
   assert.deepEqual(revoked,["blob:1","blob:2","blob:3","blob:4"]);
 });

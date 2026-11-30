@@ -140,17 +140,21 @@ function choose(label:Label,neighbors:Scene,placed:ReadonlyMap<string,Rect>){
 /** Resolve overlapping label neighborhoods in stable ID order, including during
  * a transient rewire. Only the derived text primitive and paint bounds change. */
 export function placeConnectorLabels(seeds:Iterable<DrawGroup>,neighbors:Neighbors,findPeers=false):DrawGroup[]{
+  return [...connectorLabelPlacements(seeds,neighbors,findPeers)];
+}
+
+export function* connectorLabelPlacements(seeds:Iterable<DrawGroup>,neighbors:Neighbors,findPeers=false):Generator<DrawGroup>{
   const affected=new Set<Label>();
   for(const group of seeds){const label=labels.get(group);if(label)affected.add(label);}
   if(findPeers)for(const label of affected)for(const group of neighbors(label.region)){
     const peer=labels.get(group);if(peer)affected.add(peer);
   }
-  const placed=new Map<string,Rect>(),output:DrawGroup[]=[];
+  const placed=new Map<string,Rect>();
   for(const label of [...affected].sort((a,b)=>a.source.id<b.source.id?-1:a.source.id>b.source.id?1:0)){
     const {group,box}=choose(label,neighbors(label.region),placed);
-    placed.set(group.id,box);output.push(group);
+    placed.set(group.id,box);
+    yield group;
   }
-  return output;
 }
 export function layoutSceneLabels(scene:Scene):Scene{
   if(!scene.some(hasConnectorLabel))return scene;

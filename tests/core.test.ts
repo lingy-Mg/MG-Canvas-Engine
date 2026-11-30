@@ -193,3 +193,24 @@ test("camera and derived topic coordinates are rejected as persistent fields", (
   assert(paths.includes("$"));
   assert(paths.includes("objects.map-a.topics.root-a"));
 });
+
+test("drawing order replays explicit order, removal and reinsertion within one history step",()=>{
+  const start=createHistory(mixed),object=start.doc.objects["shape-start"];
+  assert.equal(object.kind,"shape");
+  if(object.kind!=="shape")return;
+  const a={...object,id:"order-a"},b={...object,id:"order-b"},c={...object,id:"order-c"};
+  const round=dispatch(start,{label:"batch order",patches:[
+    {op:"putObject",value:a},{op:"putObject",value:b},{op:"removeObject",id:a.id},
+    {op:"setOrder",ids:[b.id,...start.doc.order,a.id,a.id]},
+    {op:"putObject",value:a},{op:"removeObject",id:a.id},{op:"putObject",value:a},
+    {op:"putObject",value:c},{op:"removeObject",id:b.id},{op:"putObject",value:b}
+  ]});
+  assert.deepEqual(round.state.doc.order,[...start.doc.order,a.id,c.id,b.id]);
+  const original=undo(round.state);
+  assert.strictEqual(original.state.doc,start.doc);
+  assert.strictEqual(redo(original.state).state.doc,round.state.doc);
+  assert.throws(()=>dispatch(start,{label:"bad order",patches:[
+    {op:"setOrder",ids:[...start.doc.order,a.id]},{op:"putObject",value:a}
+  ]}),DocumentValidationError);
+  assert.deepEqual(start.doc.order,mixed.order);
+});

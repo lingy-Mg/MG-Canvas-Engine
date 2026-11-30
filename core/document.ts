@@ -391,6 +391,9 @@ export function validateDocument(input: unknown): readonly ValidationIssue[] {
   }
   return errors;
 }
+declare const validatedDocument:unique symbol;
+/** Owned, deeply frozen data after final structural and reference checks. */
+export type ValidatedDocument=BoardDocument & {readonly [validatedDocument]:true};
 export function assertDocument(input: unknown): asserts input is BoardDocument {
   const errors = validateDocument(input);
   if (errors.length) throw new DocumentValidationError(errors);

@@ -89,6 +89,17 @@ mod workbench {
         Err("This command is restricted to the local MG Canvas workbench".into())
     }
 
+    fn publish_minimized(webview: &Webview, minimized: bool) {
+        if webview.url().is_ok_and(|url| workbench_page(&url)) {
+            let script = if minimized {
+                "window.__MGCANVAS_MINIMIZED__=true;window.dispatchEvent(new Event('mgcanvas-window-visibility'))"
+            } else {
+                "window.__MGCANVAS_MINIMIZED__=false;window.dispatchEvent(new Event('mgcanvas-window-visibility'))"
+            };
+            let _ = webview.eval(script);
+        }
+    }
+
     #[tauri::command]
     async fn desktop_next(webview: Webview) -> Result<Option<Job>, String> {
         let state = authorize(&webview)?;
@@ -1004,11 +1015,27 @@ mod workbench {
                             let _ = webview.state::<Workbenches>().bind(webview.label(), None);
                         }
                     }
+                } else if let Some(state) = webview.state::<Workbenches>().get(webview.label()) {
+                    publish_minimized(&webview, state.minimized.load(Ordering::Relaxed));
                 }
             })
             .on_window_event(|window, event| {
                 let workbenches = window.state::<Workbenches>();
                 let label = window.label();
+                if matches!(
+                    event,
+                    WindowEvent::Focused(_) | WindowEvent::Resized(_) | WindowEvent::Moved(_)
+                ) {
+                    if let (Some(state), Ok(minimized)) =
+                        (workbenches.get(label), window.is_minimized())
+                    {
+                        if state.minimized.swap(minimized, Ordering::Relaxed) != minimized {
+                            if let Some(webview) = window.get_webview_window(label) {
+                                publish_minimized(webview.as_ref(), minimized);
+                            }
+                        }
+                    }
+                }
                 match event {
                     WindowEvent::Focused(true) => workbenches.focus(label),
                     WindowEvent::Destroyed => workbenches.remove(label),

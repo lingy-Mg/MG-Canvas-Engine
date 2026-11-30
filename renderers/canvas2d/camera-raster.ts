@@ -14,6 +14,8 @@ export class CameraRaster{
   private spare?:Surface;
   work:"none"|"reuse"|"extend"|"rebuild"="none";
   queriedGroups=0;
+  private readonly mode:"camera"|"stationary"|"translation";
+  constructor(mode:CameraRaster["mode"]="camera"){this.mode=mode;}
 
   clear(){
     for(const surface of [this.current,this.spare]){
@@ -27,7 +29,8 @@ export class CameraRaster{
     this.work="none";
     this.queriedGroups=0;
     if(typeof OffscreenCanvas==="undefined"||w<1||h<1)return;
-    const marginX=Math.ceil(w*.18),marginY=Math.ceil(h*.18),width=w+2*marginX,height=h+2*marginY;
+    const margin=this.mode==="stationary"?0:.18;
+    const marginX=Math.ceil(w*margin),marginY=Math.ceil(h*margin),width=w+2*marginX,height=h+2*marginY;
     if(width*height*ratio*ratio>10_000_000){this.clear();return;}
     let content=this.current;
     if(content&&(content.width!==width||content.height!==height||content.ratio!==ratio||content.theme!==theme)){
@@ -41,7 +44,9 @@ export class CameraRaster{
       return this.transfer(content,x,y,w,h,scale,visibleAssets);
     }
     const previous=content,canvas=this.spare?.canvas??new OffscreenCanvas(1,1);
-    const view=this.spare?.view??new CanvasView(canvas,{overviewDetail:true,cardPlaceholders:true});
+    const translation=this.mode==="translation";
+    const view=this.spare?.view??new CanvasView(canvas,{overviewDetail:true,cardPlaceholders:true,
+      backgroundGrid:!translation,transparentBackground:translation});
     const baseX=camera.offset.x+marginX,baseY=camera.offset.y+marginY;
     const shiftPixelsX=previous?Math.round((baseX-previous.camera.offset.x)*ratio):0;
     const shiftPixelsY=previous?Math.round((baseY-previous.camera.offset.y)*ratio):0;
@@ -57,8 +62,9 @@ export class CameraRaster{
     if(reuse){
       this.work="extend";
       ctx.setTransform(1,0,0,1,0,0);
+      if(this.mode==="translation")ctx.clearRect(0,0,canvas.width,canvas.height);
       ctx.drawImage(previous.canvas,shiftPixelsX,shiftPixelsY);
-      for(const group of this.groups(query,pose,{min:{x:0,y:0},max:{x:width,y:height}})){
+      for(const group of this.mode==="translation"?[]:this.groups(query,pose,{min:{x:0,y:0},max:{x:width,y:height}})){
         if(group.topicCount)continue;
         for(const item of group.items)if(item.kind==="image")assets.add(item.assetId);
       }

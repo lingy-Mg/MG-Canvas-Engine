@@ -41,11 +41,19 @@ if(template.split(entryScript).length!==2||!template.includes(cssLink)||!templat
   throw new Error("Expected the React mount, version, editor module, stylesheet and project input marker in app/index.html");
 }
 const index=template.replace("__PREVIEW_VERSION__",previewVersion);
+const projectWorker=await build({
+  entryPoints:["platform/project-worker.ts"],bundle:true,write:false,platform:"browser",format:"iife",
+  target:"es2022",minify:true,metafile:true,charset:"utf8",
+});
+if(projectWorker.outputFiles.length!==1||Object.keys(projectWorker.metafile.inputs).some(path=>path.startsWith("tests/"))||
+  Object.values(projectWorker.metafile.outputs).some(file=>file.imports.length)){
+  throw new Error("The project codec must be a self-contained production worker");
+}
 const editor=await build({
   entryPoints:["app/main.tsx"],outfile:"dist/app/main.js",write:false,
   bundle:true,platform:"browser",format:"esm",target:"es2022",jsx:"automatic",minify:true,metafile:true,
   supported:{"inline-script":true},legalComments:"eof",charset:"utf8",
-  define:{"process.env.NODE_ENV":'"production"'},
+  define:{"process.env.NODE_ENV":'"production"',__PROJECT_WORKER_SOURCE__:JSON.stringify(projectWorker.outputFiles[0].text)},
 });
 const [output]=editor.outputFiles;
 const editorInputs=Object.keys(editor.metafile.inputs);

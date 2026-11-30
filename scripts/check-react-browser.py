@@ -2,6 +2,7 @@
 
 import argparse
 import base64
+from contextlib import nullcontext
 from io import BytesIO
 import json
 import os
@@ -846,6 +847,76 @@ def verify_macos_frontend(context, url):
     assert not errors, errors
 
 
+def verify_project_worker(context, url, worker=True):
+    if not worker:
+        context.add_init_script("window.Worker = undefined")
+    page = context.new_page()
+    errors, workers = [], []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.on("worker", lambda child: workers.append(child.url))
+    page.goto(url)
+    expect(page.locator("#root #canvas")).to_be_visible()
+    assert page.evaluate("typeof Worker") == ("function" if worker else "undefined")
+    order = [f"qa-worker-{i}" for i in range(2800)]
+    objects = {id: {"id": id, "kind": "shape", "shape": "rect", "at": {"x": i % 40 * 100, "y": i // 40 * 72},
+                    "width": 85, "height": 53, "rotation": 0, "cornerRadius": 5,
+                    "fill": "#eaf2ff", "stroke": "#668cdd", "label": f"测试节点 {i}"}
+               for i, id in enumerate(order)}
+    picture = json.loads((ROOT / "docs/fixtures/M5AE-Image-Cache.mgcanvas").read_bytes())
+    image = next(item for item in picture["document"]["objects"].values() if item["kind"] == "image")
+    asset_id = image["assetId"]
+    encoded = picture["assets"][asset_id]
+    objects[image["id"]] = image
+    order.append(image["id"])
+    document = {"schemaVersion": 1, "id": "qa-project-worker", "theme": "paper", "objects": objects,
+                "order": order, "assets": {asset_id: picture["document"]["assets"][asset_id]}}
+    package = {"format": "mg-canvas.project", "version": 1, "document": document, "assets": {asset_id: encoded}}
+    picker = page.locator("#project-picker")
+    status = page.locator("#status")
+
+    def codec_launch():
+        return page.expect_event("worker", timeout=12000) if worker else nullcontext()
+
+    def upload(name, data, caption):
+        assert len(data.decode("utf-8")) >= 256 * 1024
+        with codec_launch() as launched:
+            picker.set_input_files({"name": name + ".mgcanvas", "mimeType": "application/json", "buffer": data})
+        if worker:
+            assert launched.value.url.startswith("blob:")
+        expect(status).to_contain_text(caption, timeout=12000)
+
+    def board():
+        return page.evaluate("""async () => (await mgCanvasTools.callTool("canvas_read",{limit:1})).structuredContent.board""")
+
+    upload("worker-legacy", json.dumps(package, ensure_ascii=False).encode(), "项目已打开")
+    assert board()["objectCount"] == len(order)
+    open_header_disclosure(page, "file-history")
+    export = page.locator("#project-export-editable")
+    with codec_launch(), page.expect_download() as download:
+        export.click()
+    editable = download.value.path().read_bytes()
+    assert json.loads(editable)["assets"][0]["base64"] == encoded
+    codecs = len(workers)
+    open_header_disclosure(page, "file-history")
+    with page.expect_download() as repeat:
+        export.click()
+    assert repeat.value.url == download.value.url
+    assert repeat.value.path().read_bytes() == editable
+    assert len(workers) == codecs
+
+    upload("worker-editable", editable, "项目已打开")
+    adopted = board()
+    assert adopted["id"] == "qa-project-worker" and adopted["objectCount"] == len(order)
+    # An invalid large file must leave the currently published board intact.
+    document["order"] = [*order, order[-1]]
+    document["id"] = "qa-invalid-worker"
+    upload("worker-invalid", json.dumps(package, ensure_ascii=False).encode(), "打开失败")
+    assert board() == adopted
+    assert len(workers) == (4 if worker else 0)
+    assert not errors, errors
+    page.close()
+
+
 def verify_desktop(browser):
     config = json.loads((ROOT / "src-tauri/tauri.conf.json").read_bytes())
     csp = config["app"]["security"]["csp"]
@@ -866,6 +937,9 @@ def verify_desktop(browser):
         verify(context, f"{origin}/index.html")
     with browser.new_context(accept_downloads=True) as context:
         context.route("**/*", request)
+        verify_project_worker(context, f"{origin}/index.html")
+    with browser.new_context(accept_downloads=True) as context:
+        context.route("**/*", request)
         verify_desktop_bridge(context, f"{origin}/index.html")
     with browser.new_context(user_agent="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)") as context:
         context.route("**/*", request)
@@ -881,12 +955,18 @@ def verify_web(browser):
             assert address.startswith("http://127.0.0.1:")
             with browser.new_context(accept_downloads=True) as context:
                 verify(context, address)
+            with browser.new_context(accept_downloads=True) as context:
+                verify_project_worker(context, address)
             with browser.new_context(accept_downloads=True, reduced_motion="reduce") as context:
                 verify_topic_connect(context, address)
         finally:
             server.terminate()
     with browser.new_context(offline=True, accept_downloads=True) as context:
         verify(context, preview_file().as_uri())
+    with browser.new_context(offline=True, accept_downloads=True) as context:
+        verify_project_worker(context, preview_file().as_uri())
+    with browser.new_context(offline=True, accept_downloads=True) as context:
+        verify_project_worker(context, preview_file().as_uri(), worker=False)
     print("React HTTP preview and offline HTML opened, edited, undid and round-tripped a project.")
 
 
