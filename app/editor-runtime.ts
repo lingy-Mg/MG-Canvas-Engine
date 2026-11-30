@@ -2656,6 +2656,18 @@ listen(document,"keydown",event=>{
   else if(onCanvas&&isTextKey(event.key)&&typeIntoSelection(event.key))event.preventDefault();
 });
 function releaseSpace(){if(space){space=false;updateChrome();invalidate();}}
+// A tool or menu can retain focus for keyboard navigation. Keep the browser
+// from selecting the entire workspace when no editor handled Ctrl/Command+A.
+function nativeSelectAllField(target:EventTarget|null){
+  return target instanceof HTMLElement&&(target.isContentEditable||target instanceof HTMLTextAreaElement||
+    target instanceof HTMLInputElement&&["text","search","url","tel","email","password","number"].includes(target.type));
+}
+listen(window,"keydown",event=>{
+  if(event.defaultPrevented||!(event.ctrlKey||event.metaKey)||event.shiftKey||event.altKey||
+    event.key.toLowerCase()!=="a"||event.isComposing||event.keyCode===229||nativeSelectAllField(event.target))return;
+  const target=event.target;
+  if(target===document.body||target===document.documentElement||target instanceof Node&&root.contains(target))event.preventDefault();
+});
 listen(document,"keyup",event=>{
   if(event.key===" ")releaseSpace();
   if(event.key==="Alt"&&editor.draggingObjects){flushPointerPreview();editor.setMoveBypass(!snapMoves);}

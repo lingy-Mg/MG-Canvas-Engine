@@ -678,6 +678,315 @@ def mind_export_notice(board):
             "fallbackWarningAlsoVisible":True,"automaticSaves":2,"revisionUnchanged":True}
 
 
+def select_all_key(page):
+    page.evaluate("""() => {
+      window.selectAllResult = null;
+      const observe = event => {
+        if (event.key.toLowerCase() !== "a" || !event.ctrlKey && !event.metaKey) return;
+        window.removeEventListener("keydown", observe, true);
+        window.selectAllTarget = event.target;
+        const active = document.activeElement;
+        const path = event.composedPath().map(node => node.id || node.nodeName || "window");
+        setTimeout(() => {
+          const selection = getSelection();
+          window.selectAllResult = {trusted:event.isTrusted, prevented:event.defaultPrevented, path,
+            text:selection?.toString() ?? "", activeStayed:active===document.activeElement,
+            fieldRange:active && "selectionStart" in active?[active.selectionStart,active.selectionEnd]:null};
+        },0);
+      };
+      window.addEventListener("keydown", observe, true);
+    }""")
+    page.keyboard.press("Control+a")
+    page.wait_for_function("() => selectAllResult !== null")
+    result = page.evaluate("selectAllResult")
+    assert result["trusted"] and result["activeStayed"], result
+    return result
+
+
+def select_all_in_field(field):
+    expect(field).to_be_focused()
+    p = field.page
+    p.keyboard.press("End")
+    value = field.input_value()
+    assert value and field.evaluate("e => e.selectionStart === e.selectionEnd")
+    result = select_all_key(p)
+    assert field.evaluate("el => el===selectAllTarget")
+    assert not result["prevented"] and result["fieldRange"] == [0, len(value.encode("utf-16-le"))//2], result
+    return len(value)
+
+
+def select_all_blocked(page, title):
+    page.evaluate("getSelection().removeAllRanges()")
+    result = select_all_key(page)
+    assert result["prevented"] and not result["text"], (title, result)
+
+
+def select_all_focus_project():
+    return project(shape("a","焦点验证节点",123,0),shape("b","另一节点",425,180))
+
+
+def select_all_focus(board):
+    p = board.p
+    board.open(select_all_focus_project())
+    p.mouse.click(*board.node("a"))
+    before = board.read()
+    assert before["selection"]["ids"] == ["a"]
+    dock = p.locator("#tool-select")
+    dock.click()
+    expect(dock).to_be_focused()
+    select_all_blocked(p,"选择工具")
+    assert p.evaluate("selectAllResult.path[0]") == "tool-select"
+    p.keyboard.press("Delete")
+    assert board.read()["revision"] == before["revision"] and board.read()["selection"]["ids"] == ["a"]
+
+    p.keyboard.press("Tab")
+    expect(p.locator("#tool-hand")).to_be_focused()
+    select_all_blocked(p,"Tab 到平移")
+    preceding = []
+    for _ in range(16):
+        if p.evaluate("document.activeElement.id") == "canvas":
+            break
+        p.keyboard.press("Shift+Tab")
+        preceding.append(p.evaluate("document.activeElement.id"))
+    expect(board.canvas).to_be_focused()
+    p.keyboard.press("F2")
+    select_all_in_field(p.get_by_role("textbox",name="流程节点名称",exact=True))
+    p.keyboard.press("Escape")
+    expect(board.canvas).to_be_focused()
+    result = select_all_key(p)
+    assert result["prevented"] and not result["text"] and result["path"][0]=="canvas"
+    assert set(board.read()["selection"]["ids"]) == {"a","b"}
+    original = board.objects()
+    p.keyboard.press("Delete")
+    assert not board.objects()
+    p.keyboard.press("Control+z")
+    assert board.objects() == original
+
+    view = p.locator("#diagnostics-toggle")
+    view.click()
+    expect(p.locator("#view-settings")).to_be_visible()
+    select_all_blocked(p,"视图菜单打开")
+    heading = p.locator("#view-settings-title")
+    covered = center(heading)
+    b = board.node("b")
+    assert hit(p,covered,"#view-settings")
+    pointer = board.at((200,230))
+    assert hit(p,pointer,"#canvas")
+    p.mouse.move(*pointer)
+    p.mouse.wheel(b[0]-covered[0],b[1]-covered[1])
+    p.wait_for_function("""async ([p, at]) => {
+      const read = (await mgCanvasTools.callTool("canvas_read")).structuredContent;
+      const r=document.getElementById("canvas").getBoundingClientRect();
+      const {offset, zoom}=read.viewport;
+      return Math.hypot(r.x+offset.x+at[0]*zoom-p[0],r.y+offset.y+at[1]*zoom-p[1])<2;
+    }""",arg=[covered,[425+68,180+32]])
+    assert hit(p,board.node("b"),"#view-settings")
+    covered_before=board.read()
+    heading.dblclick()
+    assert not p.locator("textarea:visible").count()
+    assert board.read()["revision"] == covered_before["revision"] and board.read()["selection"] == covered_before["selection"]
+    selected = p.evaluate("""() => {
+      const s=getSelection();
+      return document.querySelector("#view-settings-title").contains(s.anchorNode)?s.toString():"";
+    }""")
+    assert selected, "Read-only heading permits ordinary mouse selection"
+    result = select_all_key(p)
+    assert result["prevented"] and result["text"] == selected, result
+    p.locator("#view-settings-close").click()
+    expect(view).to_be_focused()
+    select_all_blocked(p,"视图菜单关闭")
+
+    p.locator("#fit").click()
+    p.mouse.click(*board.node("a"),button="right")
+    expect(p.locator("#arrange-menu")).to_be_visible()
+    select_all_blocked(p,"画布右键菜单")
+    p.keyboard.press("Escape")
+    expect(board.canvas).to_be_focused()
+    result = select_all_key(p)
+    assert result["prevented"] and not result["text"] and len(board.read()["selection"]["ids"]) == 2
+    file_menu = p.locator("#file-history > summary")
+    if file_menu.count():
+        file_menu.click()
+        p.keyboard.press("Tab")
+        expect(p.locator("#project-open")).to_be_focused()
+        select_all_blocked(p,"文件菜单")
+        p.keyboard.press("Escape")
+        expect(file_menu).to_be_focused()
+        select_all_blocked(p,"文件菜单关闭")
+    return {"navigationBackToCanvas":preceding,"coveredNodeDidNotEdit":True,
+            "pointerSelectedReadOnlyText":selected,"canvasSelectDeleteUndo":True}
+
+
+def select_all_fields_project():
+    text=dict(id="text",kind="text",at=dict(x=0,y=0),width=235,height=43,
+              rotation=0,text="独立文字开始和末尾",fontSize=22,color="#243854",align="left")
+    sticky=dict(shape("sticky","便签待选首行\n便签待选末行",270,0),width=220,height=136,
+                content=dict(kind="sticky",fontSize=19))
+    markdown=dict(shape("markdown","## 文档待选开头\n\n文档待选末尾",525,0),width=285,height=158,
+                  content=dict(kind="markdown",fontSize=19))
+    table=dict(id="table",kind="table",at=dict(x=0,y=220),width=244,height=116,rotation=0,
+               cells=[[{"text":"单元格选择参考"},{"text":"另一格"}],[{"text":""},{"text":""}]])
+    wire={"id":"wire","kind":"connector","from":{"kind":"free","point":{"x":309,"y":267}},
+          "to":{"kind":"free","point":{"x":595,"y":267}},
+          "routing":"straight","waypoints":[],"label":"需要选中的连线标签","arrow":"end","stroke":"#357fb3"}
+    root=dict(mind(),id="ordinary",origin=dict(x=20,y=440))
+    root["topics"]["root"]["text"]="普通布局选中节点"
+    root["topics"]["first"]["text"]="普通一号主题"
+    root["topics"]["second"]["text"]="普通二号主题"
+    root["topics"]["leaf"]["text"]="普通主题末尾"
+    grid=dict(mind(),id="grid",origin=dict(x=580,y=456))
+    grid["topics"]["root"]["text"]="网格布局选中节点"
+    grid["topics"]["first"]["text"]="网格一号主题"
+    grid["topics"]["second"]["text"]="网格二号主题"
+    grid["topics"]["leaf"]["text"]="网格主题末尾"
+    data=project(text,sticky,markdown,table,wire,root,grid,mindLayouts={"grid":"grid"})
+    data["document"]["schemaVersion"]=6
+    return data
+
+
+def select_all_fields(board):
+    p = board.p
+    board.open(select_all_fields_project())
+    read = {}
+    bar = p.locator("#text-format-bar")
+    p.mouse.dblclick(*board.node("text"))
+    text = p.get_by_role("textbox",name="独立文字内容",exact=True)
+    read["text"]=select_all_in_field(text)
+    bar.get_by_role("button",name="选择字体",exact=True).click()
+    bar.get_by_role("button",name="思源宋体",exact=True).click()
+    expect(text).to_be_focused()
+    p.keyboard.press("Alt+F10")
+    assert bar.evaluate("el => el.contains(document.activeElement)")
+    select_all_blocked(p,"文字浮栏键盘焦点")
+    p.keyboard.press("Escape")
+    read["textAfterToolbar"]=select_all_in_field(text)
+    p.keyboard.press("Escape")
+
+    p.mouse.dblclick(*board.node("sticky"))
+    read["sticky"]=select_all_in_field(p.get_by_role("textbox",name="便签内容",exact=True))
+    p.keyboard.press("Escape")
+    p.mouse.dblclick(*board.node("markdown"))
+    rich = p.get_by_role("textbox",name="Markdown 文档内容",exact=True)
+    expect(rich).to_be_focused()
+    p.keyboard.press("End")
+    assert p.evaluate("getSelection().isCollapsed")
+    value = select_all_key(p)
+    assert rich.evaluate("n => n===selectAllTarget && n.contains(getSelection().anchorNode) && n.contains(getSelection().focusNode)")
+    assert not value["prevented"] and "文档待选开头" in value["text"] and "文档待选末尾" in value["text"]
+    read["markdown"]=len(value["text"])
+    p.keyboard.press("Escape")
+
+    p.mouse.click(*board.at((451,267)))
+    assert board.read()["selection"]["ids"] == ["wire"]
+    bar.get_by_role("button",name="标签",exact=True).click()
+    label = bar.get_by_role("textbox",name="连线标签",exact=True)
+    label.click()
+    read["connector"]=select_all_in_field(label)
+    p.keyboard.press("Escape")
+    p.mouse.dblclick(*board.node("table",.25,.25))
+    read["table"]=select_all_in_field(p.get_by_role("textbox",name="表格单元格内容",exact=True))
+    p.keyboard.press("Escape")
+    p.keyboard.press("Escape")
+
+    for layout,name in (("ordinary","普通布局选中节点"),("grid","网格布局选中节点")):
+        board.label(name)
+        p.keyboard.press("F2")
+        topic = p.get_by_role("textbox",name="脑图主题内容",exact=True)
+        read[layout]=select_all_in_field(topic)
+        p.keyboard.press("Escape")
+    p.locator("#mind-outline").click()
+    modal = p.get_by_role("dialog",name="粘贴导入脑图")
+    expect(modal).to_be_visible()
+    outline = modal.get_by_role("textbox",name="脑图大纲",exact=True)
+    outline.fill("第一行输入\n  第二行输入")
+    read["modal"]=select_all_in_field(outline)
+    p.keyboard.press("Tab")
+    expect(modal.get_by_role("button",name="取消",exact=True)).to_be_focused()
+    select_all_blocked(p,"模态框按钮")
+    p.keyboard.press("Escape")
+    expect(modal).to_be_hidden()
+    expect(board.canvas).to_be_focused()
+    return {"scopes":read}
+
+
+def select_all_number(board):
+    p = board.p
+    board.open(select_all_focus_project())
+    p.mouse.click(*board.node("a"))
+    bar = p.locator("#text-format-bar")
+    bar.get_by_role("button",name="变换",exact=True).click()
+    field = bar.get_by_role("spinbutton",name="X",exact=True)
+    field.click()
+    expect(field).to_have_value("123")
+    p.keyboard.press("End")
+    result = select_all_key(p)
+    assert not result["prevented"] and result["text"] == "123" and field.evaluate("e => e===selectAllTarget"),result
+    p.keyboard.type("17")
+    expect(field).to_have_value("17")
+    p.keyboard.press("Enter")
+    assert board.objects()["a"]["at"]["x"] == 17
+    board.key("Control+z")
+    assert board.objects()["a"]["at"]["x"] == 123
+    return {"numberReplaced":17,"undoRestored":123}
+
+
+def select_all_ime(board):
+    p = board.p
+    board.open(select_all_focus_project())
+    p.mouse.dblclick(*board.node("a"))
+    field = p.get_by_role("textbox",name="流程节点名称",exact=True)
+    expect(field).to_be_focused()
+    field.fill("待替换")
+    p.keyboard.press("End")
+    ime = p.context.new_cdp_session(p)
+    ime.send("Input.imeSetComposition",{"text":"yuyue","selectionStart":5,"selectionEnd":5})
+    expect(field).to_have_value("待替换yuyue")
+    before=board.read()
+    key=select_all_key(p)
+    assert field.evaluate("e => e===selectAllTarget") and not key["prevented"],key
+    expect(field).to_be_focused()
+    assert board.read()["revision"] == before["revision"]
+    ime.send("Input.insertText",{"text":"预约已确认"})
+    ime.detach()
+    expect(field).to_have_value("待替换预约已确认")
+    p.wait_for_timeout(60)
+    after_composition = select_all_in_field(field)
+    p.keyboard.insert_text("预约已确认")
+    expect(field).to_have_value("预约已确认")
+    p.keyboard.press("Enter")
+    assert board.objects()["a"]["label"] == "预约已确认"
+    board.key("Control+z")
+    assert board.objects()["a"]["label"] == "焦点验证节点"
+    return {"preeditUsed":True,"activeImeRange":key["fieldRange"],"afterImeSelected":after_composition,
+            "confirmedChinese":True,"undoRestored":True}
+
+
+def select_all_timeline_project():
+    return project(mind("timeline"),topicDates={"map":{"first":"2029-04-01","second":"2029-04-22"}})
+
+
+def select_all_timeline(board):
+    p = board.p
+    board.open(select_all_timeline_project())
+    board.label("回归根主题")
+    p.locator("#mind-add-time").click()
+    dialog = p.get_by_role("dialog",name="新增时间点")
+    date = dialog.get_by_role("textbox",name="日期",exact=True)
+    title = dialog.get_by_role("textbox",name="主题",exact=True)
+    date.fill("2029-04-23")
+    date_count = select_all_in_field(date)
+    p.keyboard.press("Tab")
+    expect(title).to_be_focused()
+    p.keyboard.insert_text("时间点标题文本")
+    title_count = select_all_in_field(title)
+    p.keyboard.press("Tab")
+    select_all_blocked(p,"时间轴模态框按钮")
+    p.keyboard.press("Escape")
+    expect(dialog).to_be_hidden()
+    assert len(board.objects()["map"]["topics"])==4
+    return {"date":date_count,"title":title_count,"cancelled":True}
+
+
 def desktop_page(context):
     page = context.new_page()
     page.goto("http://127.0.0.1:45197/index.html")
@@ -708,8 +1017,11 @@ CASES = {
     "topic-repeat":topic_repeat, "ime-zoom":ime_zoom, "hand-mode":hand_mode,
     "number-wheel":number_wheel, "dock-wheel":dock_wheel,
     "wheel-limits":wheel_limits, "mind-export-notice":mind_export_notice,
+    "select-all-focus":select_all_focus, "select-all-fields":select_all_fields,
+    "select-all-number":select_all_number, "select-all-ime":select_all_ime,
+    "select-all-timeline":select_all_timeline,
 }
-DESKTOP_CASES = {"timeline-close","mind-export-notice"}
+DESKTOP_CASES = {"timeline-close","mind-export-notice","select-all-timeline"}
 
 
 if __name__ == "__main__":
