@@ -128,7 +128,7 @@ export function mindProperties(editor:EditorSession,map:MindMap,ref:TopicRef|und
     sections.push({key,label:title,parts:[part]});return body;
   }
   const root=!ref||ref.topicId===map.rootId;
-  const layout=mapStyleControls(editor,map,live,section);
+  const layout=root?mapStyleControls(editor,map,live,section):undefined;
   if(ref){
     const appearance=section("appearance",root?"根节点外观":"节点外观");
     topicAppearanceControls(editor,new Map([[map.id,[ref.topicId]]]),live,appearance,{ref,row,theme:()=>workspace});
@@ -137,7 +137,7 @@ export function mindProperties(editor:EditorSession,map:MindMap,ref:TopicRef|und
   const target=ref??{mapId:map.id,topicId:map.rootId},topic=map.topics[target.topicId];
   topicDateControl(editor,live,structure,target,actions.reveal);
   if(!root)branchStructureControls(editor,live,structure,target);
-  mindTableProperties(editor,map,target,live,layout,structure);
+  mindTableProperties(editor,map,target,live,layout??structure,structure);
   if(map.topics[map.rootId].childIds.includes(topic.id)){
     const get=(d:BoardDocument)=>d.objects[map.id] as MindMap;
     const group=propertyWidget(structure,{kind:"radio",name:"topicSide",caption:"主分支位置",

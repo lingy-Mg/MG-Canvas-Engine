@@ -395,6 +395,7 @@ def verify(browser, assets, shots):
         cell.fill("复验通过")
         cell.press("Enter")
         expect(cell).to_be_hidden()
+        select("项目计划")
         edited_matrix = snapshot()
         topics = edited_matrix["document"]["objects"]["map"]["topics"]
         cell_id = topics["review"]["childIds"][-1]
@@ -432,7 +433,7 @@ def verify(browser, assets, shots):
         branch.locator('[name="branch-timelineFlow"][value="vertical"]').check()
         menu("fit")
         select("编写草案")
-        branch.get_by_label("主题日期").fill("2026-11-10")
+        open_mind_section(page, "分支操作").get_by_label("主题日期").fill("2026-11-10")
         canvas.focus()
         mixed = snapshot()
         assert mixed["mindLayouts"] == {"map": "logic"}
@@ -509,6 +510,7 @@ def verify(browser, assets, shots):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--assets", type=Path, default=ROOT / "dist/desktop")
+        branch = open_mind_section(page, "分支操作")
     parser.add_argument("--shots", type=Path)
     args = parser.parse_args()
     with sync_playwright() as pw, pw.chromium.launch(channel="chrome", headless=True) as chrome:

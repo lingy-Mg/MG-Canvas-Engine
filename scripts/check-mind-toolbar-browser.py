@@ -1,4 +1,4 @@
-"""Drive the selected topic's right-side controls through the offline preview in Chromium."""
+"""Drive the root panel and selected topic toolbar through the offline preview in Chromium."""
 import argparse
 import json
 from copy import deepcopy
@@ -130,6 +130,14 @@ def check(page, preview, shots):
         assert canvas_bounds["width"] == page.viewport_size["width"]
         assert canvas_bounds["x"] < box["x"] < box["x"] + box["width"] < canvas_bounds["x"] + canvas_bounds["width"]
 
+    def branch_toolbar():
+        frame()
+        expect(panel).to_be_hidden()
+        expect(bar).to_be_visible()
+        for label in [structure, look]:
+            expect(bar.get_by_role("button", name=label, exact=True)).to_be_visible()
+        expect(page.locator('[name="mindLayout"]')).to_have_count(0)
+
     keyboard_project = deepcopy(data)
     keyboard_map = keyboard_project["document"]["objects"][map_id]
     keyboard_map["layout"] = "balanced"
@@ -194,9 +202,8 @@ def check(page, preview, shots):
     assert styled["origin"] == {"x":155,"y":174} and styled["topics"]["root"]["appearance"]["width"] == 144
     close_options()
     topic("预约管理")
-    expect(rail).to_have_text([structure, layout, theme, look])
-    floating("预约管理")
-    screenshot("branch-panel")
+    branch_toolbar()
+    screenshot("branch-toolbar")
     number(look, "topicWidth", 130)
     for name, val in [("topicFill","#315589"),("topicInk","#ffffff"),("topicStroke","#293f64")]:
         field = show(look, page.locator(f'[name="{name}"]'))
@@ -218,7 +225,7 @@ def check(page, preview, shots):
     page.locator("#undo").click()
     assert current() == before
     topic("分时预约")
-    expect(rail.filter(has_text=layout)).to_be_visible()
+    branch_toolbar()
     number(look, "topicStrokeWidth", 2.5)
     expect(page.locator('[name="topicStrokeWidth"]')).to_have_attribute("aria-label", "下划线粗细")
     expect(page.locator('[name="topicFill"]')).to_have_value("#f6cd75")
@@ -237,8 +244,8 @@ def check(page, preview, shots):
     action(structure,"折叠分支")
     assert current()["topics"]["desk"]["collapsed"]
     branch = open_mind_section(page, structure)
-    branch.locator(":scope > summary").click()
-    expect(branch).not_to_have_attribute("open", "")
+    bar.get_by_role("button", name=structure, exact=True).click()
+    expect(branch).to_be_hidden()
     page.evaluate("delete topicPoints['分时预约']")
     action(structure, "展开分支")
     assert not current()["topics"]["desk"]["collapsed"]
@@ -405,6 +412,11 @@ def check(page, preview, shots):
         saved_layout = project()
         directional_layout = saved_layout["document"]["objects"][map_id]["layout"]
         assert saved_layout.get("mindLayouts", {}).get(map_id, directional_layout) == variant
+        icons = panel.locator('[name="mindLayout"] + span svg')
+        expect(icons).to_have_count(len(layouts))
+        assert all(box == [38, 20] for box in icons.evaluate_all("els => els.map(el => [el.clientWidth, el.clientHeight])"))
+        if i < 2:
+            screenshot("layouts-dark" if i else "layouts-light")
         close_options()
         page.locator("#fit").click()
 
@@ -417,11 +429,11 @@ def check(page, preview, shots):
         floating("会议室预约")
 
         topic("预约管理")
-        expect(rail).to_have_text([structure, layout, theme, look])
+        branch_toolbar()
         expect(show(look, page.locator('[name="topicFill"]'))).to_be_visible()
         close_options()
         topic("分时预约")
-        expect(rail).to_have_text([structure, layout, theme, look])
+        branch_toolbar()
         underlined = variant in ("left", "right", "balanced")
         stroke = show(look, page.locator('[name="topicStroke"]'))
         expect(stroke).to_have_attribute("aria-label", "下划线颜色" if underlined else "描边颜色")
@@ -431,7 +443,7 @@ def check(page, preview, shots):
         page.keyboard.down("Shift")
         topic("预约管理")
         page.keyboard.up("Shift")
-        expect(rail.filter(has_text=look)).to_be_visible()
+        expect(bar.get_by_role("button", name=look, exact=True)).to_be_visible()
         expect(rail.filter(has_text=structure)).to_have_count(0)
     select_map()
     page.locator("#canvas").press("Control+a")
@@ -453,8 +465,29 @@ def check(page, preview, shots):
     box=panel.bounding_box()
     assert box["x"]>0 and box["x"]+box["width"]<=391 and box["y"]>=0 and box["y"]+box["height"]<=781,box
     screenshot("narrow-dark-theme")
+    close_options()
+    page.locator("#close-mind-properties").click()
+    page.locator("#canvas").press("ArrowRight")
+    focused("booking")
+    branch_toolbar()
+    page.locator("#canvas").focus()
+    page.keyboard.press("Alt+F10")
+    expect(bar.locator(":focus")).to_have_count(1)
+    canvas = page.locator("#canvas")
+    zoom = page.locator("#zoom-read")
+    prior_zoom = zoom.inner_text()
+    page.locator("#zoom-in").click()
+    expect(zoom).not_to_have_text(prior_zoom)
+    frame()
+    branch_toolbar()
+    box = bar.bounding_box()
+    assert 0 <= box["x"] and box["x"] + box["width"] <= 391
+    screenshot("narrow-dark-branch")
+    canvas.click(position={"x": 20, "y": 80})
+    expect(panel).to_be_hidden()
+    expect(bar).to_be_hidden()
     assert not errors, errors
-    print(f"Verified whole-map, root, branch, deep topic and batch side-panel controls across {len(layouts)} layouts and all three skins.")
+    print(f"Verified whole-map, root, branch, deep topic and batch property controls across {len(layouts)} layouts and all three skins.")
     print("Verified mind-map keyboard navigation, styling, ordering, folding, Markdown copy and conversion, undo/redo, and project reopen.")
 
 

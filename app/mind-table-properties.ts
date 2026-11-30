@@ -35,7 +35,7 @@ export function mindTableProperties(editor:EditorSession,map:MindMap,ref:TopicRe
   buttonsForColumns();
   live.watch(()=>{
     const current=topicStructureView(get(editor.doc),ref.topicId),shown=current.layout==="tree-table";
-    table.hidden=!shown;values.hidden=!shown||!columns.length;
+    table.hidden=!shown||ref.topicId!==rootId;values.hidden=!shown||!columns.length;
   });
   function buttonsForColumns(){
     button(table,"新增数据列",m=>changeTreeTableColumn(m,rootId,"add"),columns.length>=MAX_MIND_TABLE_COLUMNS);
@@ -89,5 +89,5 @@ export function mindTableProperties(editor:EditorSession,map:MindMap,ref:TopicRe
       select.value=selectedId??"";up.disabled=index<=0;down.disabled=index<0||index>=current.length-1;
     });
   }
-  live.watch(()=>{matrix.hidden=topicStructureView(get(editor.doc),ref.topicId).layout!=="matrix";});
+  live.watch(()=>{matrix.hidden=ref.topicId!==rootId||topicStructureView(get(editor.doc),ref.topicId).layout!=="matrix";});
 }

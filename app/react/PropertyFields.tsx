@@ -1,28 +1,31 @@
 import React,{memo,useLayoutEffect,useRef} from "react";
 import type {CSSProperties} from "react";
 import type {PropertyWidget} from "../property-view.ts";
-import {isStructuredMindLayout} from "../../core/document.ts";
-import type {StructuredMindLayout} from "../../core/document.ts";
+import {isMindLayout,type MindLayout} from "../../core/document.ts";
 import {textFamilies} from "../../core/text-style.ts";
 import {fontChoices} from "../../platform/text-metrics.ts";
 import {mindPalette} from "../../scene/mindmap-palette.ts";
 
-const layoutGlyphs:Record<StructuredMindLayout,{branches:string;topics:string}>={
-  tree:{branches:"M8 5v11h12 M8 10h6",topics:"M5 4h11 M14 10h11 M20 16h11"},
-  logic:{branches:"M10 10h5 M15 4v12 M15 4h5 M15 16h5 M27 4h3 M27 16h3",topics:"M3 10h7 M20 4h7 M20 16h7 M30 4h5 M30 16h5"},
-  org:{branches:"M19 4v6 M8 14v-4h22v4 M19 10v4",topics:"M14 4h10 M4 15h8 M15 15h8 M26 15h8"},
-  bracket:{branches:"M22 2c-3 0-4 1-4 4v1c0 2-1 3-3 3 2 0 3 1 3 3v1c0 3 1 4 4 4",topics:"M3 10h8 M25 5h10 M25 10h8 M25 15h11"},
-  "tree-table":{branches:"M4 2h30v16H4z M15 2v16 M4 7h30 M4 13h30 M7 4v11h4 M7 10h4",topics:"M19 4.5h9 M19 10h11 M19 15.5h8"},
-  grid:{branches:"M5 5h11v4H5z M22 5h11v4H22z M5 13h11v4H5z M22 13h11v4H22z",topics:"M8 7h5 M25 7h5 M8 15h5 M25 15h5"},
-  fishbone:{branches:"M4 10h24 M8 4l6 6 M15 16l6-6 M21 4l6 6",topics:"M4 4h4 M11 16h4 M17 4h4 M28 10h7"},
-  timeline:{branches:"M3 10h32 M10 10v-6 M19 10v6 M28 10v-6",topics:"M7 4h6 M16 16h6 M25 4h6"},
-  matrix:{branches:"M4 2h30v16H4z M13 2v16 M24 2v16 M4 8h30 M4 13h30",topics:"M16 5h5 M27 5h4 M7 10.5h3 M7 15.5h3"},
+// All twelve previews use the same drawing area and inherit the button state color.
+const layoutGlyphs:Record<MindLayout,string>={
+  left:"M25 7h8v6h-8z M25 10h-5q-3 0-4-3t-5-3H5 M20 10q-3 0-4 3t-5 3H5",
+  balanced:"M15 7h8v6h-8z M15 10c-5 0-4-6-10-6 M15 10c-5 0-4 6-10 6 M23 10c5 0 4-6 10-6 M23 10c5 0 4 6 10 6",
+  right:"M5 7h8v6H5z M13 10h5q3 0 4-3t5-3h6 M18 10q3 0 4 3t5 3h6",
+  tree:"M5 3h11 M8 6v9h9 M8 9h9 M20 9h12 M20 15h12",
+  logic:"M5 8h7v4H5z M12 10h6 M18 4v12 M18 4h5m3 0h7 M18 10h5m3 0h7 M18 16h5m3 0h7",
+  org:"M15 2h8v4h-8z M19 6v7 M8 13V9h22v4 M5 14h6v3H5z M16 14h6v3h-6z M27 14h6v3h-6z",
+  bracket:"M5 10h8 M21 2q-3 0-3 4t-4 4q4 0 4 4t3 4 M24 4h9 M24 10h7 M24 16h9",
+  "tree-table":"M5 2h28v16H5z M17 2v16 M17 7h16 M17 12h16 M8 5v9h5 M8 9h5",
+  grid:"M5 3h12v5H5z M21 3h12v5H21z M5 12h12v5H5z M21 12h12v5H21z",
+  fishbone:"M5 10h22 M10 3l6 7 M12 17l6-7 M20 3l6 7 M27 7h6v6h-6z",
+  timeline:"M5 10h28 M10 10V4h5 M19 10v6h5 M28 10V4h5",
+  matrix:"M5 2h28v16H5z M13 2v16 M23 2v16 M5 7h28 M5 12h28 M7.5 4.5h3",
 };
 function MindLayoutGlyph({layout}:{layout:string}){
-  if(!isStructuredMindLayout(layout))return <span className="mind-layout-icon" data-layout={layout} aria-hidden="true"><i/></span>;
-  const {branches,topics}=layoutGlyphs[layout];
-  return <svg width="38" height="20" viewBox="0 0 38 20" aria-hidden="true" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round">
-    <path d={branches}/><path d={topics} strokeWidth="3"/>
+  if(!isMindLayout(layout))return null;
+  return <svg width="38" height="20" viewBox="0 0 38 20" aria-hidden="true" fill="none"
+    stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round">
+    <path d={layoutGlyphs[layout]}/>
   </svg>;
 }
 

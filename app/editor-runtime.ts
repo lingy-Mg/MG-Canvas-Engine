@@ -379,7 +379,7 @@ const topicTree=treeHost&&new TopicTree(treeHost,model=>present(()=>ui.topics.se
 const outlineEditor=new MindOutlineEditor(editor,required("mind-workbench"),model=>{
   const wasOutline=Boolean(ui.mindOutline.read()?.body);
   present(()=>ui.mindOutline.set(model));
-  if(wasOutline!==Boolean(model?.body))syncMindPanel();
+  if(wasOutline!==Boolean(model?.body))updateSelectionControls();
 },{
   ready:()=>!lockControlsBusy()&&!textOverlay.active&&!flow.working&&!closingDesktop&&!(paths.mode==="draw"&&paths.points.length),
   prepare:()=>{
@@ -755,7 +755,8 @@ function updateSelectionControls(change?:ChangeSet) {
     }
     add("group","流程组",box);inside.append(box);
   }
-  if(item?.kind==="mindmap"&&inspectorDraft&&!editor.selectionLocked){
+  if(item?.kind==="mindmap"&&inspectorDraft&&!editor.selectionLocked&&
+    (mindPanelView()==="outline"||!batchTopics&&(focusedMapTopic(item)?.topicId??item.rootId)===item.rootId)){
     const focused=focusedMapTopic(item),range=Boolean(batchTopics),topic=item.topics[focused?.topicId??item.rootId];
     const context=range?"range":topic.id===item.rootId?"root":"topic";
     const caption=range?editor.selectedElementCount+" 个主题":topic.text.replace(/\s+/gu," ").trim()||"未命名主题";
@@ -1984,9 +1985,13 @@ listen(canvas,"dblclick",event=>{
   if(topic){
     event.preventDefault();enterMind(topic);
     if(topic.columnId){
-      openMindPanel();
+      if(!openMindPanel()){
+        placeOverlay();
+        formatBar.openObjectSection("structure");
+      }
       const section=mindPanelFields.querySelector<HTMLDetailsElement>('details[data-section="structure"]');
-      if(section){section.open=true;section.querySelector<HTMLTextAreaElement>(`textarea[name="${CSS.escape("treeValue-"+topic.columnId)}"]`)?.focus();}
+      if(section)section.open=true;
+      (section??inspector).querySelector<HTMLTextAreaElement>(`textarea[name="${CSS.escape("treeValue-"+topic.columnId)}"]`)?.focus();
     }else requestTopic();
     return;
   }
