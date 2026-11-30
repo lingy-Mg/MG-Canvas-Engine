@@ -1,8 +1,38 @@
 import assert from "node:assert/strict";
+import {getEventListeners} from "node:events";
 import {setImmediate} from "node:timers/promises";
 import {test} from "node:test";
 import {createDesktopBridge} from "../app/desktop-bridge.ts";
+import {chooseRecovery} from "../app/recovery-dialog.ts";
 import type {CanvasTools} from "../platform/canvas-tools.ts";
+
+test("recovery choices release both listeners after closing or losing the workbench",async()=>{
+  class Dialog extends EventTarget{
+    open=false;
+    returnValue="";
+    showModal(){this.open=true;}
+    close(value:string){this.open=false;this.returnValue=value;this.dispatchEvent(new Event("close"));}
+  }
+  const dialog=new Dialog();
+  const workbench=new AbortController();
+  const choose=(signal=workbench.signal)=>chooseRecovery(dialog as unknown as HTMLDialogElement,signal);
+  const listeners=(signal=workbench.signal)=>[getEventListeners(dialog,"close").length,getEventListeners(signal,"abort").length];
+  for(let i=0;i<25;i++){
+    const pending=choose();
+    assert.deepEqual(listeners(),[1,1]);
+    dialog.close("cancel");
+    assert.equal(await pending,"cancel");
+    assert.deepEqual(listeners(),[0,0]);
+  }
+  const interrupted=choose();
+  workbench.abort();
+  assert.equal(await interrupted,"cancel");assert.equal(dialog.open,false);
+  assert.deepEqual(listeners(),[0,0]);
+  assert.equal(await choose(),"cancel");assert.equal(dialog.open,false);
+  const next=new AbortController(),restored=choose(next.signal);
+  dialog.close("restore");
+  assert.equal(await restored,"restore");assert.deepEqual(listeners(next.signal),[0,0]);
+});
 
 test("desktop delivery waits for a ready mount and acknowledges a pulled job once",async()=>{
   const next=Promise.withResolvers<unknown>(),done=Promise.withResolvers<unknown>();

@@ -126,6 +126,7 @@ import type { BlockReason } from "../platform/live-commands.ts";
 import {flushSync} from "react-dom";
 import {bindPropertyForm,propertyWidget} from "./property-view.ts";
 import {createViewportFrameRequest,observeViewportSize} from "./viewport-lifecycle.ts";
+import {chooseRecovery} from "./recovery-dialog.ts";
 import type {WorkspaceUI,LayerEntry,MenuEntry} from "./react/workspace-ui.ts";
 
 import type {WorkspaceSource} from "./workspace-source.ts";
@@ -3743,12 +3744,7 @@ function recoveryChoice(fileName:string,original:boolean,copyOnly:boolean):Promi
     ui.patch("open-original-project",{hidden:!original});
     ui.patch("restore-project",{caption:copyOnly?"恢复为副本":"恢复编辑"});
   });
-  dialog.returnValue="";
-  return new Promise(resolve=>{
-    listen(dialog,"close",()=>resolve(dialog.returnValue),{once:true});
-    lifetime.signal.addEventListener("abort",()=>resolve("cancel"),{once:true});
-    dialog.showModal();
-  });
+  return chooseRecovery(dialog,lifetime.signal);
 }
 type DesktopImport={fileId?:string;draftId?:string;recovery?:DesktopRecovery;restoreLast?:boolean};
 async function importProject(fileName:string,read:()=>string|undefined|Promise<string>,native?:DesktopImport):Promise<CanvasToolPayload>{
