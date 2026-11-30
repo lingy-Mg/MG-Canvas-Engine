@@ -203,12 +203,7 @@ impl ProjectFile {
     }
 
     pub fn selected(id: String, path: PathBuf) -> Result<Self, Failure> {
-        if disk_revision(&path.with_extension(RECOVERY_EXT), RECOVERY_LIMIT)?.is_some() {
-            return Err(Failure::new(
-                "CONFLICT",
-                "该位置已有恢复文件，请先打开相应工程或选择另一个文件名。",
-            ));
-        }
+        require_no_recovery(&path)?;
         Ok(Self {
             id,
             revision: disk_revision(&path, PROJECT_LIMIT)?,
@@ -260,6 +255,18 @@ impl ProjectFile {
                 self.recovery = None;
             }
         }
+        Ok(())
+    }
+
+    /// Publish to an unbound destination selected for this save.
+    pub fn save_as(&mut self, encoded: &str) -> Result<(), Failure> {
+        check_project_size(encoded)?;
+        let bytes = encoded.as_bytes();
+        let temp = stage_replacement(&self.path, bytes, self.revision, PROJECT_LIMIT)?;
+        // A recovery created at the destination during staging still belongs to its project.
+        require_no_recovery(&self.path)?;
+        publish_replacement(temp, &self.path, self.revision.is_some())?;
+        self.revision = Some(digest(bytes));
         Ok(())
     }
 
@@ -398,17 +405,47 @@ fn disk_revision(path: &Path, limit: usize) -> Result<Option<Revision>, Failure>
     Ok(read_file(path, limit)?.as_deref().map(digest))
 }
 
+fn require_no_recovery(path: &Path) -> Result<(), Failure> {
+    match fs::symlink_metadata(path.with_extension(RECOVERY_EXT)) {
+        Ok(_) => Err(Failure::new(
+            "CONFLICT",
+            "该位置已有恢复文件，请先打开相应工程或选择另一个文件名。",
+        )),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(Failure::io(error)),
+    }
+}
+
 fn replace(
     path: &Path,
     bytes: &[u8],
     expected: Option<Revision>,
     limit: usize,
 ) -> Result<Revision, Failure> {
+    let temp = stage_replacement(path, bytes, expected, limit)?;
+    publish_replacement(temp, path, expected.is_some())?;
+    Ok(digest(bytes))
+}
+
+fn stage_replacement(
+    path: &Path,
+    bytes: &[u8],
+    expected: Option<Revision>,
+    limit: usize,
+) -> Result<tempfile::NamedTempFile, Failure> {
     let temp = stage_output(path, bytes)?;
     if disk_revision(path, limit)? != expected {
         return Err(project_changed());
     }
-    if expected.is_some() {
+    Ok(temp)
+}
+
+fn publish_replacement(
+    temp: tempfile::NamedTempFile,
+    path: &Path,
+    replace_existing: bool,
+) -> Result<(), Failure> {
+    if replace_existing {
         temp.persist(path)
     } else {
         temp.persist_noclobber(path)
@@ -420,7 +457,7 @@ fn replace(
             Failure::io(failure.error)
         }
     })?;
-    Ok(digest(bytes))
+    Ok(())
 }
 
 pub fn unused_desktop_project(
@@ -704,7 +741,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("图纸 初稿.mgcanvas");
         let mut file = ProjectFile::selected("first".into(), path.clone()).unwrap();
-        file.save("{\"title\":\"初稿\"}").unwrap();
+        file.save_as("{\"title\":\"初稿\"}").unwrap();
         assert_eq!(read_project(&path).unwrap(), "{\"title\":\"初稿\"}");
         file.save("{\"title\":\"新版\"}").unwrap();
         fs::write(&path, b"external change").unwrap();
@@ -718,8 +755,95 @@ mod tests {
         let path = root.path().join("new.mgcanvas");
         let mut file = ProjectFile::selected("first".into(), path.clone()).unwrap();
         fs::write(&path, b"existing").unwrap();
-        assert_eq!(file.save("{}").err().unwrap().code, "CONFLICT");
+        assert_eq!(file.save_as("{}").unwrap_err().code, "CONFLICT");
         assert_eq!(read_project(&path).unwrap(), "existing");
+        assert!(!path.with_extension(RECOVERY_EXT).exists());
+    }
+
+    #[test]
+    fn failed_save_as_preserves_both_projects_and_can_be_retried() {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
+
+        let root = tempfile::tempdir().unwrap();
+        let source_path = root.path().join("来源.mgcanvas");
+        let target_path = root.path().join("目标.mgcanvas");
+        fs::write(&source_path, r#"{"title":"来源原工程"}"#).unwrap();
+        fs::write(&target_path, r#"{"title":"目标原工程"}"#).unwrap();
+        let (mut source, _, _) = ProjectFile::open("source".into(), source_path.clone()).unwrap();
+        let source_edit = r#"{"title":"来源修改"}"#;
+        let draft = serde_json::json!({"value":"来源草稿"});
+        source.checkpoint(source_edit, Some(&draft)).unwrap();
+        let source_sidecar = source_path.with_extension(RECOVERY_EXT);
+        let prior_recovery = fs::read(&source_sidecar).unwrap();
+        let target_sidecar = target_path.with_extension(RECOVERY_EXT);
+
+        let mut target = ProjectFile::selected("target".into(), target_path.clone()).unwrap();
+        let held = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ)
+            .open(&target_path)
+            .unwrap();
+        assert_eq!(target.save_as(source_edit).unwrap_err().code, "IO");
+        target.verify().unwrap();
+        let (_, original, recovery) =
+            ProjectFile::open("reopen".into(), target_path.clone()).unwrap();
+        assert_eq!(original.as_deref(), Some(r#"{"title":"目标原工程"}"#));
+        assert!(recovery.is_none());
+        assert!(!target_sidecar.exists());
+        source.verify().unwrap();
+        assert_eq!(fs::read(&source_sidecar).unwrap(), prior_recovery);
+        drop(held);
+
+        let mut target = ProjectFile::selected("retry".into(), target_path.clone()).unwrap();
+        target.save_as(source_edit).unwrap();
+        target.verify().unwrap();
+        assert_eq!(target.path, target_path);
+        assert_eq!(read_project(&target_path).unwrap(), source_edit);
+        assert!(!target_sidecar.exists());
+        assert_eq!(fs::read(&source_sidecar).unwrap(), prior_recovery);
+
+        target.checkpoint("continued at target", None).unwrap();
+        let (mut reopened, original, recovery) =
+            ProjectFile::open("restart".into(), target_path).unwrap();
+        assert_eq!(original.as_deref(), Some(source_edit));
+        let recovery = recovery.unwrap();
+        assert!(!recovery.copy_only);
+        assert_eq!(recovery.encoded, "continued at target");
+        reopened.save(&recovery.encoded).unwrap();
+        assert!(!target_sidecar.exists());
+        let (_, _, recovery) = ProjectFile::open("source".into(), source_path).unwrap();
+        assert_eq!(recovery.unwrap().draft, Some(draft));
+    }
+
+    #[test]
+    fn save_as_preserves_a_recovery_created_after_selection() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("target.mgcanvas");
+        let sidecar = path.with_extension(RECOVERY_EXT);
+        fs::write(&path, "target original").unwrap();
+        let mut destination = ProjectFile::selected("destination".into(), path.clone()).unwrap();
+        let (mut target, _, _) = ProjectFile::open("target".into(), path.clone()).unwrap();
+        target.checkpoint("target recovery", None).unwrap();
+        let saved_recovery = fs::read(&sidecar).unwrap();
+
+        assert_eq!(
+            destination.save_as("source snapshot").unwrap_err().code,
+            "CONFLICT"
+        );
+        assert_eq!(
+            ProjectFile::selected("retry".into(), path.clone())
+                .err()
+                .unwrap()
+                .code,
+            "CONFLICT"
+        );
+        assert_eq!(read_project(&path).unwrap(), "target original");
+        assert_eq!(fs::read(&sidecar).unwrap(), saved_recovery);
+        let (_, _, recovery) = ProjectFile::open("reopen".into(), path).unwrap();
+        let recovery = recovery.unwrap();
+        assert!(!recovery.copy_only);
+        assert_eq!(recovery.encoded, "target recovery");
     }
 
     #[test]

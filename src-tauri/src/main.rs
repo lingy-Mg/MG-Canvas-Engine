@@ -294,10 +294,10 @@ mod workbench {
                 }
             };
             workbenches.check_save(owner.label(), &location)?;
-            let mut file = match existing {
-                Some(file) if file.path == location.path => file,
-                _ if unused => ProjectFile::new(id, location.path),
-                _ => ProjectFile::selected(id, location.path)?,
+            let (mut file, save_as) = match existing {
+                Some(file) if file.path == location.path => (file, false),
+                _ if unused => (ProjectFile::new(id, location.path), false),
+                _ => (ProjectFile::selected(id, location.path)?, true),
             };
             let renamed = if automatic
                 && has_name
@@ -323,7 +323,12 @@ mod workbench {
             } else {
                 None
             };
-            let result = file.save(&encoded).and_then(|_| match renamed {
+            let written = if save_as {
+                file.save_as(&encoded)
+            } else {
+                file.save(&encoded)
+            };
+            let result = written.and_then(|_| match renamed {
                 Some(path) => file.rename_saved(path),
                 None => Ok(()),
             });
