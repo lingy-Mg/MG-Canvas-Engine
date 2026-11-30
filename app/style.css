@@ -93,7 +93,7 @@ button:disabled{cursor:default;opacity:.45}
 #canvas-navigation #zoom-reset{padding-inline:9px}
 #canvas-notice{position:absolute;inset-block-start:var(--space);inset-inline-start:var(--space);z-index:5;max-width:calc(100% - 120px);
   padding:6px 10px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--warning);overflow-wrap:anywhere}
-@media(max-width:1260px){
+@media(max-width:1279px){
   #workspace.native-workspace{--dock-bottom:calc(max(var(--space),env(safe-area-inset-bottom)) + 44px)}
 }
 .header{

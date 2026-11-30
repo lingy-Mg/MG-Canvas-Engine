@@ -323,7 +323,7 @@ def verify_native_shell(page):
     expect(page.locator(".header, #layers-panel, #toggle-layers, #save")).to_have_count(0)
     verify_canvas_focus(page)
     window = page.viewport_size
-    for width in (1280, 1261, 1152, 800, 480, 400):
+    for width in (1280, 1279, 1266, 1261, 1152, 800, 480, 400):
         page.set_viewport_size({"width": width, "height": 420 if width <= 480 else window["height"]})
         bottom = page.locator("#canvas-navigation")
         zoom, ratio, fit, fullscreen = (control.bounding_box() for control in bottom.locator(".canvas-navigation-unit").all())
@@ -332,6 +332,10 @@ def verify_native_shell(page):
         dock = page.locator(".main-tools").bounding_box()
         assert (fullscreen["x"] + fullscreen["width"] < dock["x"] or
                 dock["y"] + dock["height"] < fullscreen["y"]), (width, fullscreen, dock)
+        for selector in ("#fullscreen", "#tool-select"):
+            point = page.locator(selector).bounding_box()
+            x, y = point["x"] + point["width"] / 2, point["y"] + point["height"] / 2
+            assert page.evaluate("([x,y,id])=>!!document.elementFromPoint(x,y)?.closest(id)",[x,y,selector]), (width, selector)
     page.locator("#toggle-creation").click()
     expect(page.locator("#creation-tools")).to_be_visible()
     creation = page.locator("#creation-tools").bounding_box()
