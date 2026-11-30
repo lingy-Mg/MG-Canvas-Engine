@@ -159,11 +159,6 @@ pub fn save_document_export(path: &Path, bytes: &[u8]) -> Result<(), Failure> {
             "目标文件已变化，请重新选择保存位置。",
         ));
     }
-    if expected.is_some() {
-        output.persist(path)
-    } else {
-        output.persist_noclobber(path)
-    }
-    .map_err(|error| Failure::io(error.error))?;
+    output.publish(expected.is_some()).map_err(Failure::io)?;
     Ok(())
 }

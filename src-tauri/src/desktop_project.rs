@@ -6,7 +6,7 @@ use super::{
     },
 };
 use mg_canvas_desktop::desktop_control::{
-    delete_open_file, lock_project, open_input, stage_output, Failure, PROJECT_LIMIT,
+    delete_open_file, lock_project, open_input, stage_output, Failure, StagedOutput, PROJECT_LIMIT,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -419,7 +419,7 @@ impl ProjectFile {
         verify_path(&self.path, self.revision, PROJECT_LIMIT)?;
         // A recovery created at the destination during staging still belongs to its project.
         require_no_recovery(&self.path)?;
-        let file = publish_replacement(temp, &self.path, self.revision.is_some())?;
+        let file = publish_replacement(temp, self.revision.is_some())?;
         self.revision = Some(FileVersion::new(&file, digest(bytes)));
         Ok(())
     }
@@ -594,25 +594,16 @@ fn replace(
 ) -> Result<FileVersion, Failure> {
     let temp = stage_output(path, bytes)?;
     verify_path(path, expected, limit)?;
-    let file = publish_replacement(temp, path, expected.is_some())?;
+    let file = publish_replacement(temp, expected.is_some())?;
     Ok(FileVersion::new(&file, digest(bytes)))
 }
 
-fn publish_replacement(
-    temp: tempfile::NamedTempFile,
-    path: &Path,
-    replace_existing: bool,
-) -> Result<fs::File, Failure> {
-    if replace_existing {
-        temp.persist(path)
-    } else {
-        temp.persist_noclobber(path)
-    }
-    .map_err(|failure| {
-        if failure.error.kind() == io::ErrorKind::AlreadyExists {
+fn publish_replacement(temp: StagedOutput, replace_existing: bool) -> Result<fs::File, Failure> {
+    temp.publish(replace_existing).map_err(|error| {
+        if error.kind() == io::ErrorKind::AlreadyExists {
             project_changed()
         } else {
-            Failure::io(failure.error)
+            Failure::io(error)
         }
     })
 }

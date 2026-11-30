@@ -150,8 +150,8 @@ impl ProjectSettings {
         let bytes = serde_json::to_vec(stored).map_err(|error| error.to_string())?;
         stage_output(path, &bytes)
             .map_err(|failure| failure.message)?
-            .persist(path)
-            .map_err(|error| error.error.to_string())?;
+            .publish(true)
+            .map_err(|error| error.to_string())?;
         Ok(())
     }
 }

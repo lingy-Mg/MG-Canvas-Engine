@@ -6,6 +6,7 @@ use std::{
     fs::{File, OpenOptions},
     io::{self, Read, Write},
     os::windows::{
+        ffi::OsStrExt,
         fs::{MetadataExt, OpenOptionsExt},
         io::AsRawHandle,
     },
@@ -13,7 +14,7 @@ use std::{
     sync::{Mutex, OnceLock},
 };
 use windows_sys::Win32::{
-    Foundation::{CloseHandle, ERROR_INVALID_PARAMETER, FILETIME, HANDLE},
+    Foundation::{CloseHandle, ERROR_INVALID_PARAMETER, FILETIME, HANDLE, MAX_PATH},
     Storage::FileSystem::{
         FileDispositionInfo, GetFileType, SetFileInformationByHandle, DELETE,
         FILE_ATTRIBUTE_REPARSE_POINT, FILE_DISPOSITION_INFO, FILE_FLAG_DELETE_ON_CLOSE,
@@ -216,17 +217,14 @@ pub fn delete_open_file(file: &File) -> io::Result<()> {
     Ok(())
 }
 
-fn reap_staged_outputs(parent: &Path, host: &str) {
-    let Ok(directory) = parent.canonicalize() else {
-        return;
-    };
+fn reap_staged_outputs(directory: &Path, host: &str) {
     if matches!(directory.components().next(), Some(Component::Prefix(prefix))
         if matches!(prefix.kind(), Prefix::UNC(..) | Prefix::VerbatimUNC(..)))
     {
         return;
     }
     let seen = SCANNED_STAGE_DIRECTORIES.get_or_init(|| Mutex::new(HashSet::new()));
-    if !seen.lock().unwrap().insert(directory.clone()) {
+    if !seen.lock().unwrap().insert(directory.to_path_buf()) {
         return;
     }
     let Ok(entries) = std::fs::read_dir(directory) else {
@@ -283,13 +281,45 @@ fn reap_staged_outputs(parent: &Path, host: &str) {
     }
 }
 
-pub fn stage_output(path: &Path, data: &[u8]) -> Result<tempfile::NamedTempFile, Failure> {
+pub struct StagedOutput {
+    file: tempfile::NamedTempFile,
+    destination: PathBuf,
+}
+
+impl StagedOutput {
+    pub fn path(&self) -> &Path {
+        self.file.path()
+    }
+
+    pub fn publish(self, replace_existing: bool) -> io::Result<File> {
+        if replace_existing {
+            self.file.persist(&self.destination)
+        } else {
+            self.file.persist_noclobber(&self.destination)
+        }
+        .map_err(|error| error.error)
+    }
+}
+
+pub fn stage_output(path: &Path, data: &[u8]) -> Result<StagedOutput, Failure> {
+    let path = std::path::absolute(path).map_err(Failure::io)?;
     let parent = path
         .parent()
-        .filter(|path| !path.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
+        .ok_or_else(|| Failure::new("INVALID", "Choose a file as the output target"))?
+        .canonicalize()
+        .map_err(Failure::io)?;
+    // The staging filename is longer than most destinations. Use the extended path
+    // for that file so tempfile's Windows publication calls can also open it.
+    let destination = if path.as_os_str().encode_wide().count() >= MAX_PATH as usize {
+        let name = path
+            .file_name()
+            .ok_or_else(|| Failure::new("INVALID", "Choose a file as the output target"))?;
+        parent.join(name)
+    } else {
+        path
+    };
     let mut temp = if let Some((host, created)) = stage_owner() {
-        reap_staged_outputs(parent, host);
+        reap_staged_outputs(&parent, host);
         tempfile::Builder::new()
             .prefix(&format!(
                 "{STAGE_PREFIX}{host}-{:08x}-{created:016x}-",
@@ -297,23 +327,26 @@ pub fn stage_output(path: &Path, data: &[u8]) -> Result<tempfile::NamedTempFile,
             ))
             .rand_bytes(16)
             .suffix(".tmp")
-            .tempfile_in(parent)
+            .tempfile_in(&parent)
     } else {
-        tempfile::NamedTempFile::new_in(parent)
+        tempfile::NamedTempFile::new_in(&parent)
     }
     .map_err(Failure::io)?;
     temp.write_all(data).map_err(Failure::io)?;
     temp.as_file().sync_all().map_err(Failure::io)?;
-    Ok(temp)
+    Ok(StagedOutput {
+        file: temp,
+        destination,
+    })
 }
 
 pub fn write_new(path: &Path, data: &[u8]) -> Result<(), Failure> {
     let temp = stage_output(path, data)?;
-    temp.persist_noclobber(path).map_err(|failure| {
-        if failure.error.kind() == io::ErrorKind::AlreadyExists {
+    temp.publish(false).map_err(|error| {
+        if error.kind() == io::ErrorKind::AlreadyExists {
             Failure::new("EXISTS", "Output already exists")
         } else {
-            Failure::io(failure.error)
+            Failure::io(error)
         }
     })?;
     Ok(())
@@ -340,5 +373,25 @@ mod tests {
         write_new(&path, b"first").unwrap();
         assert_eq!(write_new(&path, b"second").unwrap_err().code, "EXISTS");
         assert_eq!(std::fs::read(path).unwrap(), b"first");
+    }
+
+    #[test]
+    fn publishes_from_long_staging_paths_and_to_long_destinations() {
+        let root = tempfile::tempdir().unwrap();
+        let root_length = root.path().as_os_str().encode_wide().count();
+        for (length, segment) in [(181usize, "a"), (250, "b")] {
+            let padding = length.saturating_sub(root_length + 1).max(1);
+            let parent = root.path().join(segment.repeat(padding));
+            std::fs::create_dir(&parent).unwrap();
+            let path = parent.join("深目录导出示例.mgcanvas");
+            write_new(&path, b"original").unwrap();
+            assert_eq!(write_new(&path, b"conflict").unwrap_err().code, "EXISTS");
+            assert_eq!(std::fs::read(&path).unwrap(), b"original");
+            stage_output(&path, b"replacement")
+                .unwrap()
+                .publish(true)
+                .unwrap();
+            assert_eq!(std::fs::read(&path).unwrap(), b"replacement");
+        }
     }
 }

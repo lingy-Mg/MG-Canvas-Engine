@@ -31,6 +31,8 @@ npm run desktop:build
 
 运行 `python scripts/check-desktop-windows.py --gui 路径/mg-canvas-desktop.exe --cli 路径/mgcanvas.exe`，验收工程窗口去重、两种打开方式、复用时的恢复与保存，以及正常退出后立即重启时的两种启动行为。脚本还会模拟设置文件被占用，验证同一路径可重试，以及强制结束后按最后一次成功写入的路径启动。脚本通过 Python Playwright 连接隔离实例的 WebView2，并操作 Windows 原生窗口。
 
+验证 Windows 深目录写入时，运行 Rust 回归 `publishes_from_long_staging_paths_and_to_long_destinations`，并用 `mgcanvas.exe png` 向深目录导出。回归覆盖暂存文件名超过系统普通路径长度、目标路径本身超过该长度，以及目标文件已存在时的覆盖保护。
+
 运行 `python scripts/check-desktop-mindmap.py --gui 路径/mg-canvas-desktop.exe --cli 路径/mgcanvas.exe --evidence-dir dist/qa/mindmap-files`，可通过原生菜单和文件对话框验收中文 Markdown、OPML 和 Word 导入、撤销重做、工程重开及三种导出。脚本使用 Python `comtypes` 操作 Windows 文件对话框。用 PDF 阅读器、浏览器和 PowerPoint 打开输出文件，核对中文文字、枝线和页面边界。
 
 安装目录包含 [MG Canvas 软件许可](../LICENSE)、[第三方声明](../THIRD-PARTY-NOTICES.md) 和 [Rust 依赖许可](../THIRD-PARTY-RUST.txt)。
