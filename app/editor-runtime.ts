@@ -128,6 +128,7 @@ import {flushSync} from "react-dom";
 import {bindPropertyForm,propertyWidget} from "./property-view.ts";
 import {createViewportFrameRequest,observeViewportSize} from "./viewport-lifecycle.ts";
 import {chooseRecovery} from "./recovery-dialog.ts";
+import {BoardDownloads} from "./board-downloads.ts";
 import type {WorkspaceUI,LayerEntry,MenuEntry} from "./react/workspace-ui.ts";
 
 import type {WorkspaceSource} from "./workspace-source.ts";
@@ -3854,18 +3855,13 @@ async function importProject(fileName:string,read:()=>string|undefined|Promise<s
     desktopAutosave?.schedule();updateStatus();
   }
 }
-function downloadFile(content:string,type:string,name:string){
-  const url=URL.createObjectURL(new Blob([content],{type}));
-  const link=node("a");
-  link.href=url;link.download=name;
-  document.body.append(link);link.click();link.remove();
-  setTimeout(()=>URL.revokeObjectURL(url),30_000);
-}
+const boardDownloads=new BoardDownloads();
 function exportProjectFile(encoding:ProjectEncoding){
   if(reopening||textOverlay.active)return;
   try{
-    const encoded=encodeProject(editor.doc,vault,{title:projectNames.title},encoding);
-    downloadFile(encoded,"application/json",editor.doc.id+".mgcanvas");
+    const {doc}=editor,{title}=projectNames;
+    boardDownloads.download(doc,JSON.stringify([encoding,title]),"application/json",doc.id+".mgcanvas",
+      ()=>encodeProject(doc,vault,{title},encoding));
     savedHint="已生成项目下载";
   }catch(error){savedHint=error instanceof Error?error.message:"无法导出项目。";}
   updateStatus();
@@ -3882,16 +3878,16 @@ async function exportBoardMarkdownFile(){
   const isCurrent=()=>!lifetime.signal.aborted&&generation===editor.generation;
   choosingDesktopFile=true;savedHint=undefined;updateStatus();
   try{
-    const images=vault.capture(doc);
-    const {renderBoardMarkdown}=await import("./board-markdown-export.ts");
-    const markdown=await renderBoardMarkdown(doc,images,title);
-    if(!isCurrent())return;
-    let name:string|null;
-    if(desktop)name=await saveDesktopExport(new TextEncoder().encode(markdown),"md",title);
-    else{
-      const stem=Array.from(title).slice(0,120).join("").replace(/[<>:"/\\|?*\u0000-\u001f]/g,"_").replace(/^[. ]+|[. ]+$/g,"");
-      name=(stem||"画板")+".md";
-      downloadFile(markdown,"text/markdown;charset=utf-8",name);
+    const stem=Array.from(title).slice(0,120).join("").replace(/[<>:"/\\|?*\u0000-\u001f]/g,"_").replace(/^[. ]+|[. ]+$/g,"");
+    const file=(stem||"画板")+".md",key=JSON.stringify(["markdown",title]);
+    let name:string|null=file;
+    if(desktop||!boardDownloads.repeat(doc,key,file)){
+      const images=vault.capture(doc);
+      const {renderBoardMarkdown}=await import("./board-markdown-export.ts");
+      const markdown=await renderBoardMarkdown(doc,images,title);
+      if(!isCurrent())return;
+      if(desktop)name=await saveDesktopExport(new TextEncoder().encode(markdown),"md",title);
+      else boardDownloads.download(doc,key,"text/markdown;charset=utf-8",file,()=>markdown);
     }
     if(name&&isCurrent()){
       savedHint="已导出 Markdown · "+name;
@@ -4006,6 +4002,7 @@ return ()=>{
   outlineEditor.cancelDrag();
   recovery?.dispose();
   desktopAutosave?.dispose();
+  boardDownloads.dispose();
   pictureImports.cancel();
   lifetime.abort();
   for(const dispose of cleanups.reverse())dispose();
