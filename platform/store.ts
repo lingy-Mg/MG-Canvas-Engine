@@ -23,11 +23,20 @@ export class MemoryDocumentStore implements DocumentStore {
   async read(key: string): Promise<string | undefined> { return this.items.get(key); }
 }
 
-export class LocalDocumentStore implements DocumentStore {
+export class LocalDocumentStore implements AtomicDocumentStore {
   private storage: Storage;
-  constructor(storage: Storage) { this.storage = storage; }
+  private locks?: LockManager;
+  constructor(storage: Storage, locks?: LockManager) { this.storage = storage; this.locks = locks; }
   async write(key: string, encoded: string): Promise<void> { this.storage.setItem(key, encoded); }
   async read(key: string): Promise<string | undefined> { return this.storage.getItem(key) ?? undefined; }
+  async compareAndSet(key: string, expected: string | undefined, encoded: string): Promise<boolean> {
+    if (!this.locks) throw new Error("浏览器无法锁定本地副本。");
+    return this.locks.request(key, () => {
+      if ((this.storage.getItem(key) ?? undefined) !== expected) return false;
+      this.storage.setItem(key, encoded);
+      return true;
+    });
+  }
 }
 
 export type SaveSnapshot = Readonly<{ document: BoardDocument; generation: symbol; revision: number; names?:ProjectNames }>;

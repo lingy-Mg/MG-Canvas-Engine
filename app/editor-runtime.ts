@@ -74,7 +74,7 @@ import type {FormatChange,FormatGesture,ScreenArea} from "./text-format-bar.ts";
 import {placeSelectionCount} from "./selection-count.ts";
 import type { WorkspaceTheme } from "../platform/theme.ts";
 import {SaveConflictError} from "../platform/store.ts";
-import {isProtected,openLocalBoardCopies} from "../platform/local-board-copies.ts";
+import {isSaveSlot,openLocalBoardCopies} from "../platform/local-board-copies.ts";
 import type {Copies,CopySlot} from "../platform/local-board-copies.ts";
 import {prepareBrowserRecovery} from "../platform/browser-recovery.ts";
 import {checkedHead} from "../platform/workspace-store.ts";
@@ -789,6 +789,7 @@ function updateStatus() {
   if(lifetime.signal.aborted)return;
   const selected=activeCopy??defaultCopy;
   const alternates=alternateCopies(selected),target=writeSlot();
+  const manualLockHint=selected==="fallback"&&localCopies?.fallbackReadOnly()?"浏览器无法锁定本地副本，可打开已有副本或导出工程。":undefined;
   const auto=recovery?.state==="saved"?"已自动保存到此浏览器":recovery?.state==="pending"?"正在自动保存…":undefined;
   const journal=desktopAutosave;
   const desktopStatus=desktopSaveError??(journal?.error?"自动保存失败 · "+journal.error:journal?.writing||journal?.pending?"正在自动保存…":
@@ -796,14 +797,15 @@ function updateStatus() {
     desktopChanged?"已自动保存恢复文件":desktopFileId?"已保存到工程文件":"新建画板");
   const caption=saving?"保存中…":
     reopening?"正在打开…":importing?"正在导入…":desktop?
-    (savedHint?desktopStatus+" · "+savedHint:desktopStatus):(recovery?.state==="conflict"?"另一标签页已更新现场，请先导出当前修改，再刷新。":
+    (savedHint?desktopStatus+" · "+savedHint:desktopStatus):(saveConflict?"另一标签页已更新本地副本。请先导出当前修改，再重开。":
+    recovery?.state==="conflict"?"另一标签页已更新现场，请先导出当前修改，再刷新。":
     recovery?.state==="startup-edited"?"读取上次现场时已有新编辑，请先导出当前修改，再刷新恢复。":
     recovery?.state==="failed"?"自动保存失败，正在重试。可导出工程备份。":
-    recovery?.state==="unavailable"?"现场存储不可用，可手动保存或导出工程。":undefined) ?? (savedHint&&auto?savedHint+" · "+auto:savedHint) ?? (
+    recovery?.state==="unavailable"?(manualLockHint??"现场存储不可用，可手动保存或导出工程。"):undefined) ??
+    (savedHint&&auto?savedHint+" · "+auto:savedHint) ?? manualLockHint ?? (
     bridgePage?(editor.dirty?"CLI 会话 · 磁盘有待保存的修改":"CLI 会话 · 已从磁盘同步"):
     storageRead==="checking"?"正在检查本地画板…":
     !hasStorage?"浏览器无法持久保存，请导出项目":
-    saveConflict?"另一标签页已保存；请先导出当前修改，再重开":
     storageRead==="failed"?"本地画板读取失败，可重试打开或导出当前项目":
     requireChoice&&!activeCopy?(unreadableCopy?"有本地副本无法核对，请选择打开":"发现不同的本地副本，请选择打开"):
     auto?auto:
@@ -3091,7 +3093,7 @@ async function reopen(slot=activeCopy??defaultCopy){
     if(editor.history.revision!==startRevision || editor.generation!==startGeneration){
       if(!activeCopy&&!requireChoice&&!saveConflict){
         activeCopy=slot;
-        if(isProtected(slot)&&copy.kind==="present")localCopies!.adoptBaseline(slot,copy.bytes);
+        if(isSaveSlot(slot)&&copy.kind==="present")localCopies!.adoptBaseline(slot,copy.bytes);
       }
       if(activeCopy===slot)unopenedLocalBoard=Boolean(stored);
       savedHint="已有新修改，未切换画板";return;
@@ -3100,12 +3102,15 @@ async function reopen(slot=activeCopy??defaultCopy){
       // Never pin to an empty alternate merely because its former record
       // disappeared, or fall through to an unchosen copy on reopen.
       if(!activeCopy&&!requireChoice&&defaultCopy===slot)activeCopy=slot;
-      if(activeCopy===slot)unopenedLocalBoard=false;
+      if(activeCopy===slot){
+        unopenedLocalBoard=false;
+        if(slot==="fallback"){localCopies!.adoptBaseline(slot,undefined);saveConflict=false;}
+      }
       savedHint="此副本没有已保存的画板";return;
     }
     adopt(stored,true);
     activeCopy=slot;
-    if(isProtected(slot)&&copy.kind==="present"){localCopies!.adoptBaseline(slot,copy.bytes);saveConflict=false;}
+    if(isSaveSlot(slot)&&copy.kind==="present"){localCopies!.adoptBaseline(slot,copy.bytes);saveConflict=false;}
     unopenedLocalBoard=false;
   }catch{
     storageRead="failed";
@@ -3180,7 +3185,7 @@ async function startBrowserWorkspace(){
     else try{
       if(copy.kind==="present"){
         manual=decodeProject(copy.bytes);
-        if(isProtected(defaultCopy))localCopies!.adoptBaseline(defaultCopy,copy.bytes);
+        if(isSaveSlot(defaultCopy))localCopies!.adoptBaseline(defaultCopy,copy.bytes);
       }
       activeCopy=defaultCopy;
     }catch{storageRead="failed";}

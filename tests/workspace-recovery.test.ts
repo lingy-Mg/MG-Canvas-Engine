@@ -4,6 +4,7 @@ import test from "node:test";
 import {AssetVault} from "../features/image-assets.ts";
 import {mixed} from "./fixtures/mixed.ts";
 import {openLocalBoardCopies} from "../platform/local-board-copies.ts";
+import {SaveConflictError} from "../platform/store.ts";
 import {WorkspaceRecovery} from "../platform/workspace-recovery.ts";
 import {checkedHead} from "../platform/workspace-store.ts";
 import type {WorkspaceChanges,WorkspaceData,WorkspaceFrame,WorkspaceHead,WorkspaceStore} from "../platform/workspace-store.ts";
@@ -15,6 +16,17 @@ function memoryStorage(){
     removeItem:(k:string)=>{values.delete(k);},clear:()=>values.clear()} satisfies Storage;
 }
 
+const manualKey="mg-canvas-engine:m1:board";
+function memoryLocks():LockManager{
+  let tail:Promise<unknown>=Promise.resolve();
+  return {request(name:string,action:()=>unknown){
+    assert.equal(name,manualKey);
+    const run=tail.then(action);
+    tail=run.catch(()=>{});
+    return run;
+  }} as unknown as LockManager;
+}
+
 for(const end of ["unmount","blocked"] as const)test("manual copies close a late IndexedDB connection after "+end,async()=>{
   let closes=0;
   const request:{
@@ -22,7 +34,7 @@ for(const end of ["unmount","blocked"] as const)test("manual copies close a late
     onsuccess?:()=>void;
     onblocked?:()=>void;
   }={result:{close:()=>{closes++;},transaction:()=>assert.fail("late manual probe")}};
-  const host={localStorage:memoryStorage(),indexedDB:{open:()=>request} as unknown as IDBFactory};
+  const host={localStorage:memoryStorage(),indexedDB:{open:()=>request} as unknown as IDBFactory,navigator:{locks:memoryLocks()}};
   const lifetime=new AbortController();
   const copies=openLocalBoardCopies(host,lifetime.signal);
   const ready=copies.inspect();
@@ -44,6 +56,56 @@ for(const end of ["unmount","blocked"] as const)test("manual copies close a late
 });
 
 const frame=():WorkspaceFrame=>({doc:{...mixed,assets:{},order:[],objects:{}},vault:new AssetVault(),camera:{offset:{x:0,y:0},zoom:1}});
+test("fallback manual copies protect the legacy baseline and advance it only after a save",async()=>{
+  const storage=memoryStorage(),f=frame(),legacy=JSON.stringify(f.doc);
+  const host={
+    localStorage:storage,
+    indexedDB:{open(){throw new Error("IndexedDB denied");}} as unknown as IDBFactory,
+    navigator:{locks:memoryLocks()},
+  };
+  storage.setItem(manualKey,legacy);
+  const a=openLocalBoardCopies(host,new AbortController().signal);
+  const b=openLocalBoardCopies(host,new AbortController().signal);
+  for(const tab of [a,b]){
+    const {copies,defaultCopy}=await tab.inspect();
+    assert.equal(defaultCopy,"fallback");
+    assert.deepEqual(copies.fallback,{kind:"present",bytes:legacy});
+    tab.adoptBaseline("fallback",legacy);
+  }
+  const generation=Symbol(),save=(tab:typeof a,title:string,revision:number)=>
+    tab.save("fallback",{document:f.doc,generation,revision,names:{title}},f.vault);
+  const [winner,stale]=await Promise.allSettled([save(a,"first version",1),save(b,"stale version",1)]);
+  assert.deepEqual(winner,{status:"fulfilled",value:{generation,revision:1}});
+  assert.equal(stale.status,"rejected");
+  assert(stale.reason instanceof SaveConflictError);
+  assert.equal(JSON.parse(storage.getItem(manualKey)!).title,"first version");
+  assert.equal(b.baseline("fallback"),legacy);
+
+  await save(a,"second version",2);
+  assert.equal(JSON.parse(storage.getItem(manualKey)!).title,"second version");
+  const copy=(await b.inspect()).copies.fallback;
+  assert.equal(copy.kind,"present");
+  b.adoptBaseline("fallback",copy.bytes);
+  await save(b,"reopened version",3);
+  assert.equal(JSON.parse(storage.getItem(manualKey)!).title,"reopened version");
+});
+
+test("a browser without Web Locks can read the legacy copy without writing it",async()=>{
+  const storage=memoryStorage(),f=frame(),legacy=JSON.stringify(f.doc);
+  storage.setItem(manualKey,legacy);
+  const copies=openLocalBoardCopies({
+    localStorage:storage,
+    indexedDB:{open(){throw new Error("IndexedDB denied");}} as unknown as IDBFactory,
+    navigator:{},
+  },new AbortController().signal);
+  assert.deepEqual((await copies.inspect()).copies.fallback,{kind:"present",bytes:legacy});
+  assert.equal(copies.target(1,undefined,"fallback"),undefined);
+  assert(copies.fallbackReadOnly());
+  copies.adoptBaseline("fallback",legacy);
+  await assert.rejects(copies.save("fallback",{document:f.doc,generation:Symbol(),revision:1},f.vault),/无法锁定/);
+  assert.equal(storage.getItem(manualKey),legacy);
+});
+
 function memoryBackend(){
   let data:WorkspaceData|undefined;
   const calls:WorkspaceChanges[]=[];

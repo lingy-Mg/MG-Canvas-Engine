@@ -661,6 +661,79 @@ def test_fallback(chromium, root, channel, entry):
     print("Locked localStorage fallback passed legacy manual-copy recovery, document-only edits, drafts, restart, staged quota failure and stale-tab protection.")
 
 
+def test_manual_copy_conflicts(chromium, root, channel, entry):
+    fixture = ROOT / "docs/fixtures/Meeting-Room-Mobile-QA.mgcanvas"
+    original = fixture.read_text(encoding="utf-8")
+    for local in (True, False):
+        key = "mg-canvas-engine:m1:board"
+        script = ""
+        backend = "local" if local else "indexed"
+        if local:
+            script = DENY_INDEXED + DENY_INDEXED.replace("mg-canvas-workspaces", "mg-canvas-previews")
+            script += f"if (localStorage.getItem({json.dumps(key)}) === null) localStorage.setItem({json.dumps(key)}, {json.dumps(original)});"
+        else:
+            key += ":protected-v1"
+        ctx, first = boot(chromium, root / f"manual-{backend}", channel, entry, script)
+        try:
+            read = """async ([local, key]) => {
+              if (local) return localStorage.getItem(key);
+              return new Promise((resolve, reject) => {
+                const open = indexedDB.open('mg-canvas-previews', 1);
+                open.onerror = () => reject(open.error);
+                open.onsuccess = () => {
+                  const db = open.result, tx = db.transaction('boards');
+                  const result = tx.objectStore('boards').get(key);
+                  tx.oncomplete = () => { db.close(); resolve(result.result); };
+                  tx.onabort = () => { db.close(); reject(tx.error); };
+                };
+              });
+            }"""
+
+            def saved_copy(label):
+                deadline = time.monotonic() + 10
+                while time.monotonic() < deadline:
+                    encoded = first.evaluate(read, [local, key])
+                    if encoded and json.loads(encoded)["document"]["objects"]["flow-submit"]["label"] == label:
+                        return encoded
+                    first.wait_for_timeout(50)
+                raise AssertionError((backend, label, first.locator("#status").inner_text()))
+
+            if local:
+                assert first.evaluate(read, [local, key]) == original
+            else:
+                first.locator("#project-picker").set_input_files(fixture)
+                latest(first, "s.doc.id==='meeting-room-mobile-qa'")
+                expect(first.locator("#save")).to_be_enabled()
+                first.locator("#canvas").press("Control+s")
+                saved_copy(json.loads(original)["document"]["objects"]["flow-submit"]["label"])
+            stale = ctx.new_page()
+            observe(stale)
+            stale.goto(entry)
+            ready(stale)
+            expect(first.locator("#save")).to_be_enabled()
+            expect(stale.locator("#save")).to_be_enabled()
+            edit_label(first, "manual winner")
+            first.locator("#canvas").press("Control+s")
+            committed = saved_copy("manual winner")
+            edit_label(stale, "manual stale")
+            stale.locator("#canvas").press("Control+s")
+            expect(stale.locator("#status")).to_contain_text("另一标签页已更新本地副本")
+            expect(stale.locator("#save")).to_be_disabled()
+            assert stale.evaluate(read, [local, key]) == committed, backend
+
+            edit_label(first, "manual winner again")
+            first.locator("#canvas").press("Control+s")
+            committed = saved_copy("manual winner again")
+            assert json.loads(committed)["assets"] == json.loads(original)["assets"]
+            stale.locator("#file-history summary").click()
+            stale.locator("#open").click()
+            expect(stale.locator('#layers [data-id="flow-submit"]')).to_have_attribute("aria-label", "manual winner again")
+            expect(stale.locator("#save")).to_be_enabled()
+            print(f"Manual {backend} copy protected the stale tab, saved the latest tab twice, and reopened its copy.")
+        finally:
+            ctx.close()
+
+
 def test_text_targets(chromium, root, channel, entry):
     ctx, p = boot(chromium, root / "text-profile", channel, entry)
     blank = dict(schemaVersion=1, id="recovery-types", theme="paper", order=[], objects={}, assets={})
@@ -754,4 +827,5 @@ if __name__ == "__main__":
         if not opts.heading_only and not opts.find_content_only:
             test_browser(pw.chromium, Path(tmp), opts.channel, entry)
             test_fallback(pw.chromium, Path(tmp), opts.channel, entry)
+            test_manual_copy_conflicts(pw.chromium, Path(tmp), opts.channel, entry)
             test_text_targets(pw.chromium, Path(tmp), opts.channel, entry)
