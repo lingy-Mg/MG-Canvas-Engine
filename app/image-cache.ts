@@ -23,15 +23,19 @@ function reduceBitmap(source:Bitmap,width:number,height:number):Bitmap{
 }
 // File validation, direct import and viewport demand use one native decoder at a time.
 let decoderReady:Promise<void>=Promise.resolve();
-export function decodeBrowserImage(bytes:Uint8Array,header:ImageHeader):Promise<Decoded<Bitmap>>{
-  const result=decoderReady.then(()=>decodeBitmap(bytes,header));
+export function decodeBrowserImage(bytes:Uint8Array,header:ImageHeader,signal?:AbortSignal):Promise<Decoded<Bitmap>>{
+  const result=decoderReady.then(()=>{
+    signal?.throwIfAborted();
+    return decodeBitmap(bytes,header,signal);
+  });
   decoderReady=result.then(()=>{},()=>{});
   return result;
 }
-async function decodeBitmap(bytes:Uint8Array,header:ImageHeader):Promise<Decoded<Bitmap>>{
+async function decodeBitmap(bytes:Uint8Array,header:ImageHeader,signal?:AbortSignal):Promise<Decoded<Bitmap>>{
   const source=new Blob([Uint8Array.from(bytes).buffer],{type:header.mime});
   if(typeof createImageBitmap==="function"){
     const image=await createImageBitmap(source);
+    if(signal?.aborted){releaseBitmap(image);signal.throwIfAborted();}
     const {width,height}=image;
     return {width,height,handle:reduceBitmap(image,width,height)};
   }
@@ -39,11 +43,12 @@ async function decodeBitmap(bytes:Uint8Array,header:ImageHeader):Promise<Decoded
   try{
     image.src=url;
     await image.decode();
+    signal?.throwIfAborted();
     const {naturalWidth:width,naturalHeight:height}=image;
     return {width,height,handle:reduceBitmap(image,width,height)};
   }finally{URL.revokeObjectURL(url);}
 }
-type PendingDecode={id:Id;pixels:number;obsolete:boolean};
+type PendingDecode={id:Id;pixels:number;controller:AbortController};
 const area=(bitmap:Bitmap)=>bitmap.width*bitmap.height;
 
 export class ImageCache {
@@ -83,7 +88,7 @@ export class ImageCache {
   retain(ids:ReadonlySet<Id>):void{
     for(const [id,image] of this.images)if(!ids.has(id))this.drop(id,image);
     for(const id of this.failed)if(!ids.has(id))this.failed.delete(id);
-    if(this.loading&&!ids.has(this.loading.id))this.loading.obsolete=true;
+    if(this.loading&&!ids.has(this.loading.id))this.loading.controller.abort();
   }
   reset():void{
     this.retain(new Set());this.visible=new Set();
@@ -92,7 +97,7 @@ export class ImageCache {
   updateVisible(ids:ReadonlySet<Id>,vault:AssetVault):void{
     this.visible=ids;
     if(this.loading){
-      if(!ids.has(this.loading.id))this.loading.obsolete=true;
+      if(!ids.has(this.loading.id))this.loading.controller.abort();
       return;
     }
     let available=MAX_CACHE_PIXELS;
@@ -104,21 +109,22 @@ export class ImageCache {
       const [w,h]=renderShape(meta.pixelWidth,meta.pixelHeight),pixels=w*h;
       if(pixels>available)continue;
       const payload=vault.get(id);if(!payload||!this.makeRoom(pixels))continue;
-      const job:PendingDecode={id,pixels,obsolete:false};this.loading=job;
+      const job:PendingDecode={id,pixels,controller:new AbortController()};this.loading=job;
       void this.decode(job,payload.bytes,{mime:meta.mime,width:meta.pixelWidth,height:meta.pixelHeight});
       return;
     }
   }
   private async decode(job:PendingDecode,bytes:Uint8Array,header:ImageHeader):Promise<void>{
+    const {signal}=job.controller;
     try{
-      const result=await decodeBrowserImage(bytes,header);
-      if(job.obsolete||this.images.has(job.id))releaseBitmap(result.handle);
+      const result=await decodeBrowserImage(bytes,header,signal);
+      if(signal.aborted||this.images.has(job.id))releaseBitmap(result.handle);
       else if(result.width!==header.width||result.height!==header.height||area(result.handle)!==job.pixels){
         releaseBitmap(result.handle);this.failed.add(job.id);
       }else{
         this.images.set(job.id,result.handle);this.pixels+=job.pixels;
       }
-    }catch{if(!job.obsolete&&!this.images.has(job.id))this.failed.add(job.id);}
+    }catch{if(!signal.aborted&&!this.images.has(job.id))this.failed.add(job.id);}
     finally{this.loading=undefined;this.invalidate();}
   }
 }

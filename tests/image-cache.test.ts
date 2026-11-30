@@ -3,6 +3,7 @@ import type {TestContext} from "node:test";
 import assert from "node:assert/strict";
 import {setImmediate as tick} from "node:timers/promises";
 import {ImageCache,decodeBrowserImage} from "../app/image-cache.ts";
+import {PictureImports} from "../app/picture-imports.ts";
 import type {Bitmap} from "../app/image-cache.ts";
 import {inspectImage} from "../features/image-assets.ts";
 import {cacheFixture,cacheId,cachePNG} from "./fixtures/cache-images.ts";
@@ -87,6 +88,40 @@ test("an offscreen failure is discarded and an in-progress file decode shares th
   const verified=handle();requests[1].resolve(verified.bitmap);assert.equal((await file).handle,verified.bitmap);
   await tick();assert.equal(requests[2].tag,3);const wanted=handle();requests[2].resolve(wanted.bitmap);await tick();
   assert.equal(cache.get(ids[3]),wanted.bitmap);assert.equal(peak(),1);cache.reset();
+});
+
+test("picture imports bound waiting bytes and read only the first file before a switch or close",async()=>{
+  const active=Promise.withResolvers<void>(),started:number[]=[];
+  let signal:AbortSignal|undefined,held=false;
+  const imports=new PictureImports(()=>held,()=>{});
+  const input=(id:number)=>(s:AbortSignal)=>{
+    started.push(id);
+    if(id===0){signal=s;return active.promise;}
+    return Promise.resolve();
+  };
+  const size=5_072_913;
+  for(let id=0;id<12;id++)assert.equal(imports.enqueue(size,input(id)),id<3);
+  assert(imports.busy);assert.deepEqual(started,[0]);
+  imports.cancel();assert(signal?.aborted);assert(!imports.busy);
+  held=true;
+  for(let i=20;i<25;i++)assert.equal(imports.enqueue(1,input(i)),i<24);
+  active.resolve();await tick();assert.deepEqual(started,[0]);
+  held=false;imports.resume();await tick();
+  assert.deepEqual(started,[0,20,21,22,23]);assert(!imports.busy);
+});
+
+test("an aborted file queued behind another decode never reaches the native decoder",async t=>{
+  const {requests}=setup(t),bytes=cachePNG(42),header=inspectImage(bytes);
+  const live=decodeBrowserImage(bytes,header),stop=new AbortController();
+  const skipped=decodeBrowserImage(bytes,header,stop.signal);
+  const rejection=assert.rejects(skipped,{name:"AbortError"});
+  stop.abort();await tick();
+  assert.equal(requests.length,1);
+  const picture=handle();
+  requests[0].resolve(picture.bitmap);
+  assert.equal((await live).handle,picture.bitmap);
+  await rejection;
+  assert.equal(requests.length,1);assert.equal(picture.closes(),0);
 });
 
 test("an extremely thin source stays within the per-preview pixel allowance after integer rounding",async t=>{

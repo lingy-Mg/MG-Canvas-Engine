@@ -91,6 +91,7 @@ import {kindNames as names,layerTitle as title,layerQuery,LayerSearch,LAYER_PAGE
 import { MAX_LABEL_LENGTH,MAX_TEXT_LENGTH } from "../features/plain-text.ts";
 import { createText,deleteStandalone,duplicateStandalone,importStandalone,moveStandaloneLayer,planTextStyle,referencedAssetIds,saveText,setTextStyle } from "../features/standalone.ts";
 import { decodeBrowserImage, ImageCache, releaseBitmap } from "./image-cache.ts";
+import {PictureImports} from "./picture-imports.ts";
 import { limitTextInput,TextOverlay } from "./text-editor.ts";
 import {layoutSelectedFlow} from "../features/flow-layout.ts";
 import {DownstreamAction} from "./downstream-action.ts";
@@ -218,6 +219,16 @@ type WorkspacePanel="layers";
 const compactPanels=window.matchMedia?.("(max-width: 760px)");
 let panel:WorkspacePanel|undefined;
 let saving=0,importing=0,reopening=false,textArmed=false,choosingDesktopFile=false;
+const pictureQueueMessage="图片导入队列已满。请稍后重试。";
+let pictureBackpressure=false;
+const pictureImports=new PictureImports(()=>reopening,()=>{
+  if(pictureBackpressure&&!pictureImports.busy){
+    pictureBackpressure=false;
+    savedHint=pictureQueueMessage;
+  }
+  updateStatus();
+});
+const importsBusy=()=>Boolean(importing||pictureImports.busy);
 let tableArmed=false;
 let cardArmed:CardKind|undefined;
 let textPointer:{ id:number; type:string; start:Point; current:Point; moved?:boolean }|undefined;
@@ -788,6 +799,8 @@ function connectorActions(item:Connector,owner:HTMLElement):HTMLDivElement{
 }
 function updateStatus() {
   if(lifetime.signal.aborted)return;
+  pictureImports.resume();
+  const importBusy=importsBusy();
   const selected=activeCopy??defaultCopy;
   const alternates=alternateCopies(selected),target=writeSlot();
   const manualLockHint=selected==="fallback"&&localCopies?.fallbackReadOnly()?"浏览器无法锁定本地副本，可打开已有副本或导出工程。":undefined;
@@ -797,7 +810,7 @@ function updateStatus() {
     journal?.fallback?"已保存在恢复副本 · "+journal.fallback:desktopRenameHint??(desktopFileId&&!desktopChanged?"已保存到工程文件":
     desktopChanged?"已自动保存恢复文件":desktopFileId?"已保存到工程文件":"新建画板"));
   const caption=saving?"保存中…":
-    reopening?"正在打开…":importing?"正在导入…":desktop?
+    reopening?"正在打开…":importBusy?pictureBackpressure?"正在导入… · "+pictureQueueMessage:"正在导入…":desktop?
     (savedHint?desktopStatus+" · "+savedHint:desktopStatus):(saveConflict?"另一标签页已更新本地副本。请先导出当前修改，再重开。":
     recovery?.state==="conflict"?"另一标签页已更新现场，请先导出当前修改，再刷新。":
     recovery?.state==="startup-edited"?"读取上次现场时已有新编辑，请先导出当前修改，再刷新恢复。":
@@ -830,7 +843,7 @@ function updateStatus() {
     savedHint?.includes("失败")?savedHint:temporaryNotice);
   if(nativeWorkspace)ui.patch("canvas-notice",{hidden:!notice,caption:notice});
   ui.patch("save",{disabled:Boolean(reopening||ink.drawing||(bridgePage?!liveCommands:desktop?
-    storageRead==="checking"||saving||importing:!canSaveLocally())),
+    storageRead==="checking"||saving||importBusy:!canSaveLocally())),
     ...(bridgePage||desktop?{title:"保存到工程文件（Ctrl+S）","aria-label":"保存到工程文件"}:{})});
   const switching=reopening||Boolean(desktop&&saving);
   const labeled=Boolean(alternates.length&&selected);
@@ -844,14 +857,14 @@ function updateStatus() {
   ui.patch("project-open",{disabled:switching||bridgePage});
   ui.patch("desktop-open",{disabled:switching||closingDesktop});
   ui.patch("desktop-legacy-open",{disabled:switching||closingDesktop});
-  ui.patch("desktop-save-as",{disabled:switching||closingDesktop||Boolean(importing)});
+  ui.patch("desktop-save-as",{disabled:switching||closingDesktop||importBusy});
   ui.patch("project-export",{disabled:reopening});
   ui.patch("project-export-editable",{disabled:reopening});
-  const fileActionBusy=Boolean(reopening||saving||importing||choosingDesktopFile||closingDesktop);
+  const fileActionBusy=Boolean(reopening||saving||importBusy||choosingDesktopFile||closingDesktop);
   ui.patch("mind-import-file",{disabled:fileActionBusy});
   ui.patch("project-export-markdown",{disabled:fileActionBusy});
   ui.patch("tool-image",{disabled:reopening});
-  if(desktopClosePending&&!reopening&&!importing&&!choosingDesktopFile){
+  if(desktopClosePending&&!reopening&&!importBusy&&!choosingDesktopFile){
     desktopClosePending=false;queueMicrotask(requestDesktopClose);
   }
 }
@@ -3013,7 +3026,7 @@ async function writeDesktopCheckpoint():Promise<string|null>{
 }
 function saveToProjectFile(mode?:DesktopSaveMode,switching=false):Promise<boolean>{
   if(desktopSaveTask)return desktopSaveTask;
-  if(storageRead==="checking"||reopening&&!switching||saving||importing||textOverlay.active||ink.drawing)return Promise.resolve(false);
+  if(storageRead==="checking"||reopening&&!switching||saving||importsBusy()||textOverlay.active||ink.drawing)return Promise.resolve(false);
   const generation=editor.generation;
   saving++;savedHint=undefined;desktopSaveError=undefined;updateStatus();
   desktopSaveTask=(async()=>{
@@ -3192,7 +3205,7 @@ async function startBrowserWorkspace(){
   const [copies,stored]=await Promise.all([inspectCopies(true).catch(()=>undefined),readyRecovery]);
   if(lifetime.signal.aborted)return;
   const edited=editor.generation!==generation||editor.history.revision!==0||Boolean(textOverlay.recoverable);
-  const canRestore=!edited&&!textOverlay.active&&(!editor.busy||editor.navigating)&&!reopening&&!paths.mode&&!ink.drawing&&!importing;
+  const canRestore=!edited&&!textOverlay.active&&(!editor.busy||editor.navigating)&&!reopening&&!paths.mode&&!ink.drawing&&!importsBusy();
   storageRead=copies?"ready":"failed";
   let manual:ProjectPackage|undefined;
   if(copies&&defaultCopy&&!requireChoice){
@@ -3225,6 +3238,7 @@ function canReplace(message:string):boolean {
 function adopt(project:ProjectPackage,saved:boolean,names:ProjectNames=project,draft?:TextDraft,fileId?:string,draftId?:string){
   if(lifetime.signal.aborted)return;
   const staged=new AssetVault(project.assets);
+  pictureImports.cancel();pictureBackpressure=false;
   dismissArrange();
   applyInkActions(ink.interrupt(true));setInkMode(false);
   textOverlay.close();armText(false);setFlowMode();exitMind();imageCache.reset();
@@ -3272,7 +3286,7 @@ function canUseMindMapFile(){
     !textOverlay.active&&!flow.working&&!(paths.mode==="draw"&&paths.points.length);
 }
 ui.on("mind-import-file","click",()=>{
-  if(importing||!canUseMindMapFile())return;
+  if(importsBusy()||!canUseMindMapFile())return;
   if(desktop)void importMindMapFile(openDesktopMindMap);
   else mindFilePicker.click();
 });
@@ -3281,7 +3295,7 @@ ui.on("mind-file-picker","change",()=>{
   if(file)void importMindMapFile(()=>file);
 });
 async function importMindMapFile(read:()=>File|undefined|Promise<File|undefined>){
-  if(importing||!canUseMindMapFile())return;
+  if(importsBusy()||!canUseMindMapFile())return;
   const generation=editor.generation;
   const origin=screenToWorld({x:unobstructedWidth()/2,y:height/2},editor.camera);
   const isCurrent=()=>!lifetime.signal.aborted&&generation===editor.generation;
@@ -3307,18 +3321,24 @@ ui.on("image-picker","change",()=>{
   const file=imagePicker.files?.[0];imagePicker.value="";
   if(file)void importPicture(file,screenToWorld({x:width/2-62,y:height/2-45},editor.camera));
 });
-async function importPicture(file:File,at:Point){
-  if(reopening||textOverlay.active||ink.drawing)return;
+function importPicture(file:File,at:Point){
+  if(lifetime.signal.aborted||reopening||closingDesktop||textOverlay.active||ink.drawing)return;
   if(file.size>MAX_IMAGE_BYTES){savedHint="图片过大：单张最多 8 MiB。";updateStatus();return;}
+  if(pictureImports.enqueue(file.size,signal=>readPicture(file,at,signal)))savedHint=undefined;
+  else{pictureBackpressure=true;showCanvasNotice(pictureQueueMessage);}
+  updateStatus();
+}
+async function readPicture(file:File,at:Point,signal:AbortSignal){
   const generation=editor.generation;
-  importing++;savedHint=undefined;updateStatus();
+  const current=()=>!signal.aborted&&generation===editor.generation;
   try{
     const result=await importStandalone({editor,vault,expected:generation,at,read:async()=>new Uint8Array(await file.arrayBuffer()),
-      decode:decodeBrowserImage,dispose:releaseBitmap,isCurrent:()=>!reopening&&!textOverlay.active&&!ink.drawing});
+      decode:(bytes,header)=>decodeBrowserImage(bytes,header,signal),
+      dispose:releaseBitmap,isCurrent:()=>current()&&!reopening&&!textOverlay.active&&!ink.drawing});
+    if(!current()){if(result)releaseBitmap(result.handle);return;}
     if(result){imageCache.add(result.asset.id,result.handle);savedHint=recovery?"图片已嵌入":"图片已嵌入，画板未保存";recovery?.flush();}
-    else if(generation===editor.generation&&!reopening)savedHint="图片导入未完成";
-  }catch(error){if(generation===editor.generation)savedHint="导入失败："+imageFailureReason(error);}
-  finally{importing--;updateStatus();}
+    else if(!reopening)savedHint="图片导入未完成";
+  }catch(error){if(current())savedHint="导入失败："+imageFailureReason(error);}
 }
 listen(viewport,"dragover",e=>{
   if(e.dataTransfer?.types.includes("Files")){e.preventDefault();e.dataTransfer.dropEffect="copy";}
@@ -3637,7 +3657,7 @@ ui.on("desktop-drafts-open","click",openDesktopSettings);
 ui.on("desktop-legacy-open","click",()=>void openLegacyDesktop());
 ui.on("desktop-save-as","click",()=>void saveToProjectFile("choose"));
 async function chooseDesktopProject(copy=false){
-  if(!desktop||choosingDesktopFile||reopening||saving||importing||closingDesktop)return;
+  if(!desktop||choosingDesktopFile||reopening||saving||importsBusy()||closingDesktop)return;
   choosingDesktopFile=true;
   try{
     const result=await openDesktopFile(copy);
@@ -3652,6 +3672,7 @@ ui.on("desktop-open","click",()=>void chooseDesktopProject());
 if(desktop)listen(window,"mgcanvas-close-request",()=>void requestDesktopClose());
 async function requestDesktopClose(){
   if(closingDesktop)return;
+  pictureImports.cancel();pictureBackpressure=false;
   if(reopening||importing||choosingDesktopFile){desktopClosePending=true;return;}
   closingDesktop=true;
   const workspace=required("workspace");
@@ -3752,7 +3773,7 @@ function recoveryChoice(fileName:string,original:boolean,copyOnly:boolean):Promi
 }
 type DesktopImport={fileId?:string;draftId?:string;recovery?:DesktopRecovery;restoreLast?:boolean};
 async function importProject(fileName:string,read:()=>string|undefined|Promise<string>,native?:DesktopImport):Promise<CanvasToolPayload>{
-  if(reopening||desktop&&(Boolean(saving||importing)||closingDesktop))return {ok:false,code:"BUSY",message:"文件操作正在进行。"};
+  if(reopening||desktop&&(saving||importsBusy()||closingDesktop))return {ok:false,code:"BUSY",message:"文件操作正在进行。"};
   const field=native?.fileId?textOverlay.field:undefined;
   if(desktop&&!native?.fileId){
     textOverlay.finishOutside(null);
@@ -3797,7 +3818,7 @@ async function importProject(fileName:string,read:()=>string|undefined|Promise<s
     if(!project)throw decodeError??new Error("无法读取工程或恢复文件。");
     for(const {meta,bytes} of project.assets){
       if(!stillCurrent())return changed();
-      const decoded=await decodeBrowserImage(bytes,{mime:meta.mime,width:meta.pixelWidth,height:meta.pixelHeight});
+      const decoded=await decodeBrowserImage(bytes,{mime:meta.mime,width:meta.pixelWidth,height:meta.pixelHeight},lifetime.signal);
       releaseBitmap(decoded.handle);
       if(decoded.width!==meta.pixelWidth||decoded.height!==meta.pixelHeight)throw new Error("项目图片尺寸不一致。");
     }
@@ -3854,7 +3875,7 @@ ui.on("project-export-editable","click",()=>exportProjectFile("editable"));
 ui.on("project-export-markdown","click",()=>void exportBoardMarkdownFile());
 
 async function exportBoardMarkdownFile(){
-  if(reopening||closingDesktop||choosingDesktopFile||importing||saving||ink.drawing)return;
+  if(reopening||closingDesktop||choosingDesktopFile||importsBusy()||saving||ink.drawing)return;
   textOverlay.finishOutside(null);
   if(textOverlay.active)return;
   const {doc,generation}=editor,title=currentBoardTitle();
@@ -3883,7 +3904,7 @@ async function exportBoardMarkdownFile(){
 const mindExportFormats=["pdf","svg","pptx"] as const;
 for(const format of mindExportFormats)ui.on("mind-export-"+format,"click",()=>void exportMindMapFile(format));
 async function exportMindMapFile(format:MindMapExportFormat){
-  if(!desktop||importing||!canUseMindMapFile())return;
+  if(!desktop||importsBusy()||!canUseMindMapFile())return;
   const generation=editor.generation,doc=editor.doc,selected=editor.selectedIds,hidden=editor.hiddenIds;
   const isCurrent=()=>!lifetime.signal.aborted&&generation===editor.generation;
   choosingDesktopFile=true;savedHint=undefined;updateStatus();
@@ -3926,7 +3947,7 @@ function canvasBlockers(){
   const reasons:BlockReason[]=[];
   if(reopening)reasons.push("REOPENING");
   if(saving||closingDesktop)reasons.push("SAVING");
-  if(importing)reasons.push("IMPORTING");
+  if(importsBusy())reasons.push("IMPORTING");
   if(editor.busy||flow.pointer||mind.pointer||paths.pointer||textPointer||outlineEditor.dragging)reasons.push("POINTER_GESTURE");
   if(ink.drawing)reasons.push("INK_STROKE");
   if(flow.working)reasons.push("FLOW_EDIT");
@@ -3985,6 +4006,7 @@ return ()=>{
   outlineEditor.cancelDrag();
   recovery?.dispose();
   desktopAutosave?.dispose();
+  pictureImports.cancel();
   lifetime.abort();
   for(const dispose of cleanups.reverse())dispose();
   mounted=false;
