@@ -3333,7 +3333,7 @@ async function readPicture(file:File,at:Point,signal:AbortSignal){
   const current=()=>!signal.aborted&&generation===editor.generation;
   try{
     const result=await importStandalone({editor,vault,expected:generation,at,read:async()=>new Uint8Array(await file.arrayBuffer()),
-      decode:(bytes,header)=>decodeBrowserImage(bytes,header,signal),
+      decode:(bytes,header)=>decodeBrowserImage(bytes,header,{signal}),
       dispose:releaseBitmap,isCurrent:()=>current()&&!reopening&&!textOverlay.active&&!ink.drawing});
     if(!current()){if(result)releaseBitmap(result.handle);return;}
     if(result){imageCache.add(result.asset.id,result.handle);savedHint=recovery?"图片已嵌入":"图片已嵌入，画板未保存";recovery?.flush();}
@@ -3818,7 +3818,7 @@ async function importProject(fileName:string,read:()=>string|undefined|Promise<s
     if(!project)throw decodeError??new Error("无法读取工程或恢复文件。");
     for(const {meta,bytes} of project.assets){
       if(!stillCurrent())return changed();
-      const decoded=await decodeBrowserImage(bytes,{mime:meta.mime,width:meta.pixelWidth,height:meta.pixelHeight},lifetime.signal);
+      const decoded=await decodeBrowserImage(bytes,{mime:meta.mime,width:meta.pixelWidth,height:meta.pixelHeight},{signal:lifetime.signal});
       releaseBitmap(decoded.handle);
       if(decoded.width!==meta.pixelWidth||decoded.height!==meta.pixelHeight)throw new Error("项目图片尺寸不一致。");
     }

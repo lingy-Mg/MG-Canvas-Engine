@@ -1,10 +1,14 @@
-import { AssetVault } from "../features/image-assets.ts";
+import { AssetVault,inspectImage } from "../features/image-assets.ts";
 import type { ImageHeader } from "../features/image-assets.ts";
 import type { Decoded } from "../features/standalone.ts";
 import type { Id } from "../core/document.ts";
 
 export type Bitmap = ImageBitmap | HTMLImageElement | HTMLCanvasElement;
-export function releaseBitmap(image:Bitmap):void {if("close" in image)image.close();}
+export function releaseBitmap(image:Bitmap):void {
+  if("close" in image)image.close();
+  else if("getContext" in image){image.width=0;image.height=0;}
+  else image.removeAttribute("src");
+}
 const MAX_BITMAP_PIXELS=1_500_000;
 export const MAX_CACHE_PIXELS=30_000_000;
 function renderShape(width:number,height:number):[number,number]{
@@ -23,27 +27,41 @@ function reduceBitmap(source:Bitmap,width:number,height:number):Bitmap{
 }
 // File validation, direct import and viewport demand use one native decoder at a time.
 let decoderReady:Promise<void>=Promise.resolve();
-export function decodeBrowserImage(bytes:Uint8Array,header:ImageHeader,signal?:AbortSignal):Promise<Decoded<Bitmap>>{
+type DecodeOptions={signal?:AbortSignal;exportRaster?:boolean};
+export function decodeBrowserImage(bytes:Uint8Array,header:ImageHeader,options:DecodeOptions={}):Promise<Decoded<Bitmap>>{
   const result=decoderReady.then(()=>{
-    signal?.throwIfAborted();
-    return decodeBitmap(bytes,header,signal);
+    options.signal?.throwIfAborted();
+    return decodeBitmap(bytes,header,options);
   });
   decoderReady=result.then(()=>{},()=>{});
   return result;
 }
-async function decodeBitmap(bytes:Uint8Array,header:ImageHeader,signal?:AbortSignal):Promise<Decoded<Bitmap>>{
-  const source=new Blob([Uint8Array.from(bytes).buffer],{type:header.mime});
+function pngPreviewSize(bytes:Uint8Array,header:ImageHeader):ImageBitmapOptions|undefined {
+  if(header.mime!=="image/png"||header.width*header.height<=MAX_BITMAP_PIXELS)return;
+  const png=inspectImage(bytes);
+  // An unrotated PNG has authoritative dimensions in IHDR. Keep native dimensions for EXIF.
+  if(png.exif||png.width!==header.width||png.height!==header.height)return;
+  const [resizeWidth,resizeHeight]=renderShape(png.width,png.height);
+  return {resizeWidth,resizeHeight,resizeQuality:"high"};
+}
+async function decodeBitmap(bytes:Uint8Array,header:ImageHeader,{signal,exportRaster}:DecodeOptions):Promise<Decoded<Bitmap>>{
+  const blobBytes=bytes.buffer instanceof ArrayBuffer?bytes as Uint8Array<ArrayBuffer>:Uint8Array.from(bytes);
+  const source=new Blob([blobBytes],{type:header.mime});
   if(typeof createImageBitmap==="function"){
-    const image=await createImageBitmap(source);
+    const resize=exportRaster?undefined:pngPreviewSize(bytes,header);
+    const image=await (resize?createImageBitmap(source,resize):createImageBitmap(source));
     if(signal?.aborted){releaseBitmap(image);signal.throwIfAborted();}
     const {width,height}=image;
+    if(resize&&width===resize.resizeWidth&&height===resize.resizeHeight){
+      return {width:header.width,height:header.height,handle:image};
+    }
     return {width,height,handle:reduceBitmap(image,width,height)};
   }
   const url=URL.createObjectURL(source), image=new Image();
   try{
     image.src=url;
     await image.decode();
-    signal?.throwIfAborted();
+    if(signal?.aborted){releaseBitmap(image);signal.throwIfAborted();}
     const {naturalWidth:width,naturalHeight:height}=image;
     return {width,height,handle:reduceBitmap(image,width,height)};
   }finally{URL.revokeObjectURL(url);}
@@ -117,7 +135,7 @@ export class ImageCache {
   private async decode(job:PendingDecode,bytes:Uint8Array,header:ImageHeader):Promise<void>{
     const {signal}=job.controller;
     try{
-      const result=await decodeBrowserImage(bytes,header,signal);
+      const result=await decodeBrowserImage(bytes,header,{signal});
       if(signal.aborted||this.images.has(job.id))releaseBitmap(result.handle);
       else if(result.width!==header.width||result.height!==header.height||area(result.handle)!==job.pixels){
         releaseBitmap(result.handle);this.failed.add(job.id);

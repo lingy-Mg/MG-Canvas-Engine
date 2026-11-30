@@ -51,7 +51,7 @@ export async function renderBoardPng(canvas:HTMLCanvasElement,doc:BoardDocument,
     let pixels=0;
     for(const {meta,bytes} of assets){
       if(!needed.has(meta.id))continue;
-      const decoded=await decodeBrowserImage(bytes,{mime:meta.mime,width:meta.pixelWidth,height:meta.pixelHeight});
+      const decoded=await decodeBrowserImage(bytes,{mime:meta.mime,width:meta.pixelWidth,height:meta.pixelHeight},{exportRaster:true});
       bitmaps.set(meta.id,decoded.handle);
       if(decoded.width!==meta.pixelWidth||decoded.height!==meta.pixelHeight)throw new RenderFailure("INVALID","Decoded image dimensions differ for "+meta.id);
       pixels+=decoded.handle.width*decoded.handle.height;

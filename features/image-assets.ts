@@ -6,7 +6,7 @@ export const MAX_TOTAL_ASSET_BYTES=48*1024*1024;
 export class AssetCapacityError extends Error {
   constructor(){super("加入图片后将超过画板原图的 48 MiB 上限。");}
 }
-export type ImageHeader=Readonly<{ mime:ImageAsset["mime"]; width:number; height:number }>;
+export type ImageHeader=Readonly<{ mime:ImageAsset["mime"]; width:number; height:number; exif?:true }>;
 export type AssetPayload=Readonly<{ meta:ImageAsset; bytes:Uint8Array }>;
 const u8=(bytes:Uint8Array,offset:number)=>bytes[offset] ?? 0;
 const u16be=(b:Uint8Array,i:number)=>u8(b,i)*256+u8(b,i+1);
@@ -22,17 +22,18 @@ export function inspectImage(bytes:Uint8Array):ImageHeader {
   let info:ImageHeader|undefined;
   if(bytes.length>=33&&[137,80,78,71,13,10,26,10].every((c,i)=>bytes[i]===c)){
     if(u32be(bytes,8)!==13||!hasText(bytes,12,"IHDR"))throw invalid();
-    let body=false,ended=false;
+    let body=false,ended=false,exif=false;
     for(let i=8;i+12<=bytes.length;){
       const size=u32be(bytes,i),end=i+12+size;
       if(end>bytes.length)throw invalid();
       if(hasText(bytes,i+4,"acTL")||hasText(bytes,i+4,"fcTL")||hasText(bytes,i+4,"fdAT"))throw invalid("暂不支持动态 PNG。");
+      if(hasText(bytes,i+4,"eXIf"))exif=true;
       if(hasText(bytes,i+4,"IDAT"))body=true;
       if(hasText(bytes,i+4,"IEND")){ended=size===0;break;}
       i=end;
     }
     if(!body||!ended)throw invalid();
-    info={mime:"image/png",width:u32be(bytes,16),height:u32be(bytes,20)};
+    info={mime:"image/png",width:u32be(bytes,16),height:u32be(bytes,20),...(exif?{exif:true}:{})};
   }else if(bytes.length>4&&bytes[0]===255&&bytes[1]===216){
     for(let i=2;i<bytes.length;){
       if(bytes[i++]!==255)throw invalid();

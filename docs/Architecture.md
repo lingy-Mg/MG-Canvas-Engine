@@ -26,6 +26,8 @@
 
 每个工程文件保存一张无限画布。v1 工程容器保存一份 `BoardDocument` 和它的图片资源，文档结构的版本由 `schemaVersion` 单独标记。`decodeProject` 校验工程。资源字节由 `AssetVault` 持有，并按当前文档及撤销、重做引用保留。工作台导入项目时还会验证浏览器实际解码的图片尺寸。位图缓存随可见区域加载资源，释放已淘汰的位图，原始字节仍可用于工程导出。[工程格式](../platform/project.ts) · [图片资源](../features/image-assets.ts) · [位图缓存](../app/image-cache.ts)
 
+无 EXIF 方向数据的大 PNG 直接请求预览尺寸的位图。PNG 栅格导出继续使用原有的取样流程，工程导出保留原图字节。淘汰离屏画布时释放其像素存储。[取样与释放](../app/image-cache.ts) · [离屏画布](../renderers/canvas2d/camera-raster.ts)
+
 同一脑图主题表最多复用最近四组布局参数。撤销到较早的参数时重新计算布局，派生图元随对应布局释放。[脑图布局](../features/mindmap-layout.ts) · [场景图元](../scene/board.ts)
 
 移动、缩放等几何事务在撤销历史中保留被修改的对象和共享资产清单。较早的对象表可回收，需要撤销或重做时按当时的对象重建。[编辑历史](../core/history.ts)

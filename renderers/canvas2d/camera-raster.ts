@@ -15,7 +15,12 @@ export class CameraRaster{
   work:"none"|"reuse"|"extend"|"rebuild"="none";
   queriedGroups=0;
 
-  clear(){this.current=undefined;this.spare=undefined;}
+  clear(){
+    for(const surface of [this.current,this.spare]){
+      if(surface){surface.canvas.width=0;surface.canvas.height=0;}
+    }
+    this.current=undefined;this.spare=undefined;
+  }
 
   paint(camera:Camera,w:number,h:number,ratio:number,theme:WorkspaceTheme,query:(region:Rect)=>Scene,
     bitmap:(assetId:string)=>CanvasImageSource|undefined,visibleAssets:Set<string>):Paint|undefined{
