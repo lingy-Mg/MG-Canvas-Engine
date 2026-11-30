@@ -788,8 +788,10 @@ button:disabled{cursor:default;opacity:.45}
 .mind-choice-grid label{position:relative;min-width:0;cursor:pointer}
 .mind-choice-grid input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}
 .mind-choice-card{display:flex;min-height:47px;align-items:center;justify-content:center;flex-direction:column;gap:4px;padding:5px 4px;border:1px solid var(--line);border-radius:8px;background:var(--well);color:var(--secondary);font-size:11px;line-height:1.2;pointer-events:none}
+.mind-layout-glyph{display:block;flex:none;color:var(--head)}
 .mind-choice-grid label:hover .mind-choice-card{border-color:var(--muted)}
 .mind-choice-grid input:checked+.mind-choice-card{border-color:var(--focus);background:var(--soft);color:var(--accent-ink);box-shadow:inset 0 0 0 1px var(--focus);font-weight:650}
+.mind-choice-grid input:checked+.mind-choice-card>.mind-layout-glyph{color:inherit}
 .mind-choice-grid input:focus-visible+.mind-choice-card{outline:2px solid var(--focus);outline-offset:2px}
 .mind-skin-icon{width:27px;height:14px;margin:2px 0;border:1.5px solid currentColor;background:color-mix(in srgb,currentColor 12%,transparent)}
 .mind-skin-icon[data-skin=rounded]{border-radius:4px}.mind-skin-icon[data-skin=capsule]{border-radius:12px}

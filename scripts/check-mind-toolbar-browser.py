@@ -83,10 +83,11 @@ def check(page, preview, shots):
             page.locator("#close-layers").click()
         frame()
 
-    def screenshot(name):
+    def screenshot(name, target=None):
         if shots:
             shots.mkdir(parents=True, exist_ok=True)
-            page.screenshot(path=shots / (name + ".png"))
+            subject = page if target is None else target
+            subject.screenshot(path=shots / (name + ".png"))
 
     def show(group, field):
         if group == "文档操作":
@@ -412,11 +413,17 @@ def check(page, preview, shots):
         saved_layout = project()
         directional_layout = saved_layout["document"]["objects"][map_id]["layout"]
         assert saved_layout.get("mindLayouts", {}).get(map_id, directional_layout) == variant
-        icons = panel.locator('[name="mindLayout"] + span svg')
+        choices = panel.locator('fieldset.mind-choice:has(input[name="mindLayout"])')
+        icons = choices.locator("svg")
         expect(icons).to_have_count(len(layouts))
-        assert all(box == [38, 20] for box in icons.evaluate_all("els => els.map(el => [el.clientWidth, el.clientHeight])"))
+        assert all(box == [46, 24] for box in icons.evaluate_all("els => els.map(el => [el.clientWidth, el.clientHeight])"))
+        assert icons.evaluate_all("""els => els.every(el => {
+            const [structure, topics] = el.querySelectorAll("path");
+            return Number(topics?.getAttribute("stroke-width")) > Number(structure?.getAttribute("stroke-width"));
+        })""")
         if i < 2:
             screenshot("layouts-dark" if i else "layouts-light")
+            screenshot("layout-icons-dark" if i else "layout-icons-light", choices)
         close_options()
         page.locator("#fit").click()
 
