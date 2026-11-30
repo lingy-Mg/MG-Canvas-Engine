@@ -116,9 +116,9 @@ export function moveStandaloneLayer(editor:EditorSession,direction:-1|1):boolean
   return editor.commitEdit({label:"改变图层顺序",patches:[{op:"setOrder",ids:order}]},editor.generation);
 }
 export function referencedAssetIds(editor:EditorSession):Set<Id>{
-  const ids=new Set<Id>();
-  for(const doc of [editor.doc,...editor.history.past.map(f=>f.doc),...editor.history.future.map(f=>f.doc)])
-    for(const id of Object.keys(doc.assets))ids.add(id);
+  const ids=new Set<Id>(Object.keys(editor.doc.assets));
+  for(const frame of [...editor.history.past,...editor.history.future])
+    for(const id of Object.keys(frame.assets))ids.add(id);
   return ids;
 }
 

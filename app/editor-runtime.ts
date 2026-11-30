@@ -83,7 +83,7 @@ import type {DraftTarget,TextDraft,WorkspaceData} from "../platform/workspace-st
 import { decodeProject, encodeProject,MAX_PROJECT_CHARS,readProjectNames } from "../platform/project.ts";
 import type { ProjectEncoding,ProjectNames,ProjectPackage } from "../platform/project.ts";
 import {encodeBoardMarkdown} from "../platform/board-markdown.ts";
-import { AssetVault,MAX_IMAGE_BYTES } from "../features/image-assets.ts";
+import { AssetCapacityError,AssetVault,MAX_IMAGE_BYTES } from "../features/image-assets.ts";
 import {graphemePrefix,isTextKey,normalizeBreaks} from "../features/text-layout.ts";
 import {TopicTree} from "./topic-tree.ts";
 import {MindOutlineEditor} from "./mind-outline-editor.ts";
@@ -3317,7 +3317,7 @@ async function importPicture(file:File,at:Point){
       decode:decodeBrowserImage,dispose:releaseBitmap,isCurrent:()=>!reopening&&!textOverlay.active&&!ink.drawing});
     if(result){imageCache.add(result.asset.id,result.handle);savedHint=recovery?"图片已嵌入":"图片已嵌入，画板未保存";recovery?.flush();}
     else if(generation===editor.generation&&!reopening)savedHint="图片导入未完成";
-  }catch(error){if(generation===editor.generation)savedHint=error instanceof Error?"导入失败："+error.message:"图片导入失败";}
+  }catch(error){if(generation===editor.generation)savedHint="导入失败："+imageFailureReason(error);}
   finally{importing--;updateStatus();}
 }
 listen(viewport,"dragover",e=>{
@@ -3356,7 +3356,11 @@ function clipboardStatus(message:string,announce=false){
   updateStatus();
 }
 function clipboardFailure(message:string,error:unknown,announce=false){
-  clipboardStatus(error instanceof Error?message+"："+error.message:message,announce);
+  clipboardStatus(error instanceof Error?message+"："+imageFailureReason(error):message,announce);
+}
+function imageFailureReason(error:unknown):string{
+  return error instanceof AssetCapacityError?vault.capacityMessage(error,editor.doc.assets):
+    error instanceof Error?error.message:"无法读取图片。";
 }
 function copyAsMarkdown(id:Id,topicId?:Id){
   if(lockControlsBusy()||textOverlay.active||editor.isHidden(id))return;

@@ -38,6 +38,35 @@ test("incremental shape resize/move updates attached line, not its stored pins; 
   assert.deepEqual(index.update(before.state.doc,before.changeSet),{mode:"incremental",projected:2});equivalent(index,before);
   const after=redo(before.state);index.update(after.state.doc,after.changeSet);equivalent(index,after);
 });
+test("the last 100 geometry steps undo and redo after their object tables are collected",t=>{
+  const initial=createHistory(largeBoard(1500).document),id="s-0";
+  const before=shape(initial.doc.objects[id]);
+  let state=initial;
+  for(let step=1;step<=125;step++){
+    const current=shape(state.doc.objects[id]);
+    state=apply(state,{op:"putObject",value:{...current,at:p(before.at.x-step,before.at.y)}}).state;
+  }
+  assert.equal(state.past.length,100);
+  assert(state.past.every(frame=>frame.kind==="geometry"&&frame.objects.length===1));
+  // Force the reconstruction path independently of the test runner's GC schedule.
+  t.mock.method(WeakRef.prototype,"deref",()=>undefined);
+  for(let step=124;step>=25;step--){
+    const result=undo(state);
+    assert.deepEqual(result.changeSet.updated,[id]);
+    assert(result.changeSet.invalidatedConnectors.includes("l-6"));
+    state=result.state;
+    assert.equal(shape(state.doc.objects[id]).at.x,before.at.x-step);
+    assert.equal(state.doc.objects["l-6"],initial.doc.objects["l-6"]);
+    assert.equal(state.doc.order,initial.doc.order);
+  }
+  assert.equal(undo(state).state,state);
+  for(let step=26;step<=125;step++){
+    state=redo(state).state;
+    assert.equal(shape(state.doc.objects[id]).at.x,before.at.x-step);
+  }
+  assert.equal(redo(state).state,state);
+  assertDocument(state.doc);
+});
 test("insert, order change, rewire, and removal update spatial memberships and z without rebuilding",()=>{
   const state=createHistory(mixed),idx=new SceneProjection(state.doc);
   const s=shape(state.doc.objects["shape-start"]),copy={...s,id:"inserted"};

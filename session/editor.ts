@@ -113,7 +113,8 @@ export class EditorSession {
   }
   private permittedHistory(){
     if(this.historyAccess?.state===this.state)return this.historyAccess;
-    const allowed=(frame:History["past"][number]|undefined)=>Boolean(frame&&preservesLayerLocks(this.doc,frame.doc,frame.forward,this.locked));
+    const allowed=(frame:History["past"][number]|undefined)=>Boolean(frame&&
+      preservesLayerLocks(this.doc,frame.kind==="geometry"?this.doc:frame.doc,frame.forward,this.locked));
     return this.historyAccess={state:this.state,undo:allowed(this.state.past.at(-1)),redo:allowed(this.state.future.at(-1))};
   }
   get canUndo():boolean{return this.permittedHistory().undo;}

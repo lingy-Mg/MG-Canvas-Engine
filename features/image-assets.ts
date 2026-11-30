@@ -3,6 +3,9 @@ import type { BoardDocument, Id, ImageAsset } from "../core/document.ts";
 export const MAX_IMAGE_BYTES=8*1024*1024;
 export const MAX_IMAGE_PIXELS=24_000_000;
 export const MAX_TOTAL_ASSET_BYTES=48*1024*1024;
+export class AssetCapacityError extends Error {
+  constructor(){super("加入图片后将超过画板原图的 48 MiB 上限。");}
+}
 export type ImageHeader=Readonly<{ mime:ImageAsset["mime"]; width:number; height:number }>;
 export type AssetPayload=Readonly<{ meta:ImageAsset; bytes:Uint8Array }>;
 const u8=(bytes:Uint8Array,offset:number)=>bytes[offset] ?? 0;
@@ -101,7 +104,7 @@ export class AssetVault {
       }
     }
     if(this.data.has(item.meta.id))throw invalid("重复的图片资产 ID。");
-    if(this.bytes+item.bytes.length>MAX_TOTAL_ASSET_BYTES)throw invalid("画板原图容量已达 48 MiB；请缩小图片或清理历史后再试。");
+    if(this.bytes+item.bytes.length>MAX_TOTAL_ASSET_BYTES)throw new AssetCapacityError();
     const meta=Object.freeze({...item.meta});
     this.data.set(meta.id,{meta,bytes:item.bytes.slice()});this.bytes+=item.bytes.length;return meta;
   }
@@ -113,6 +116,14 @@ export class AssetVault {
       owned.set(id,item.bytes.slice());
     }
     return owned;
+  }
+  capacityMessage(error:AssetCapacityError,active:BoardDocument["assets"]):string {
+    let current=0;
+    for(const id of Object.keys(active))current+=this.data.get(id)?.bytes.length??0;
+    const retained=this.bytes-current,mib=(size:number)=>Math.round(size/(1024*1024)*10)/10;
+    if(!retained)return error.message+"请缩小图片或删除不需要的图片后保存并重开画板。";
+    return error.message+"当前画板使用 "+mib(current)+" MiB，撤销与重做保留 "+mib(retained)+
+      " MiB。保存并重开画板可释放历史原图。";
   }
   retain(ids:ReadonlySet<Id>):void {
     for(const [id,item] of this.data){

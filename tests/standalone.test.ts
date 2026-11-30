@@ -3,8 +3,9 @@ import assert from "node:assert/strict";
 import { mkdtemp,readFile,rename,rm,writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import {crc32} from "node:zlib";
 import { EditorSession } from "../session/editor.ts";
-import { AssetVault,inspectImage,MAX_IMAGE_BYTES } from "../features/image-assets.ts";
+import { AssetCapacityError,AssetVault,inspectImage,MAX_IMAGE_BYTES } from "../features/image-assets.ts";
 import type { ImageHeader } from "../features/image-assets.ts";
 import { createText,deleteStandalone,duplicateStandalone,importStandalone,moveStandaloneLayer,referencedAssetIds,saveText,setTextStyle } from "../features/standalone.ts";
 import { editKey,plainText,textFrame,textHeight,wrapPlainText } from "../features/plain-text.ts";
@@ -168,6 +169,37 @@ test("async import is disposed when switching board, reopening same file or canc
     assert.equal(await pending,undefined);assert.equal(disposed,1);
     assert.equal(e.history.past.length,0);assert.equal(Object.keys(e.doc.assets).length,0);
   }
+});
+
+test("capacity feedback distinguishes deleted image bytes kept by history from the current board",async()=>{
+  const e=newEditor(),vault=new AssetVault();
+  e.listen(()=>vault.retain(referencedAssetIds(e)));
+  const sample=Buffer.from(images.png,"base64");
+  function insert(mark:number){
+    // A distinct, valid ancillary PNG chunk exercises the real vault limit cheaply.
+    const text=Buffer.alloc(7.5*1024*1024-sample.length);
+    text.writeUInt32BE(text.length-12);
+    text.write("tEXtcapacity\0",4);
+    text[17]=48+mark;
+    text.writeUInt32BE(crc32(text.subarray(4,-4)),text.length-4);
+    return importStandalone({editor:e,vault,expected:e.generation,at:point(0,0),
+      read:async()=>Buffer.concat([sample.subarray(0,-12),text,sample.subarray(-12)]),decode:pretendDecode,dispose:()=>{}});
+  }
+  for(let mark=0;mark<6;mark++){
+    assert(await insert(mark));
+    assert(deleteStandalone(e));
+  }
+  assert.deepEqual(Object.keys(e.doc.assets),[]);
+  await assert.rejects(insert(6),error=>{
+    assert(error instanceof AssetCapacityError);
+    assert.match(vault.capacityMessage(error,e.doc.assets),/当前画板使用 0 MiB，撤销与重做保留 45 MiB/);
+    return true;
+  });
+  e.undo();assert.equal(Object.keys(e.doc.assets).length,1);
+  e.redo();assert.equal(Object.keys(e.doc.assets).length,0);
+  const reopened=decodeProject(encodeProject(e.doc,vault));
+  e.open(reopened.document,true);
+  assert(await insert(6));
 });
 test("invalid data or decoder failure leaves no document/history entry",async()=>{
   const e=newEditor(),vault=new AssetVault();

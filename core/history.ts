@@ -18,7 +18,10 @@ export type ChangeSet = Readonly<{
   invalidatedMaps: readonly Id[]; invalidatedConnectors: readonly Id[];
   assetsChanged: readonly Id[]; groupsChanged?:boolean; orderChanged: boolean; themeChanged: boolean;
 }>;
-type Frame = Readonly<{ label: string; doc: BoardDocument; forward: ChangeSet }>;
+type Frame = Readonly<{label:string;forward:ChangeSet;assets:BoardDocument["assets"]}&(
+  {kind:"snapshot";doc:BoardDocument}|
+  {kind:"geometry";source:WeakRef<BoardDocument>;objects:readonly BoardObject[]}
+)>;
 export type History = Readonly<{ doc: BoardDocument; revision: number; past: readonly Frame[]; future: readonly Frame[] }>;
 export type HistoryResult = Readonly<{ state: History; changeSet: ChangeSet }>;
 
@@ -37,8 +40,23 @@ function asState(doc: BoardDocument, revision: number, past: Frame[], future: Fr
   // Document snapshots share their frozen unchanged objects. Do not re-walk history.
   return Object.freeze({ doc, revision, past: Object.freeze(past), future: Object.freeze(future) });
 }
-function frame(label: string, doc: BoardDocument, forward:ChangeSet): Frame {
-  return Object.freeze({ label, doc, forward });
+function frame(label:string, doc:BoardDocument, forward:ChangeSet, geometry=false):Frame {
+  const summary={label,forward,assets:doc.assets};
+  if(!geometry)return Object.freeze({...summary,kind:"snapshot",doc});
+  // Geometry keeps order, bindings and assets. The complete object table can be rebuilt when needed.
+  const objects=Object.freeze(forward.updated.map(id=>doc.objects[id]));
+  return Object.freeze({...summary,kind:"geometry",source:new WeakRef(doc),objects});
+}
+function frameDocument(entry:Frame):BoardDocument|undefined {
+  return entry.kind==="snapshot"?entry.doc:entry.source.deref();
+}
+function restoreFrame(doc:BoardDocument, entry:Frame):BoardDocument {
+  if(entry.kind==="snapshot")return entry.doc;
+  const prior=entry.source.deref();if(prior)return prior;
+  const restored=withGeometry(doc,entry.objects),links=linked.get(doc);
+  if(links)linked.set(restored,links);
+  checkedDocuments.add(restored);
+  return restored;
 }
 function appendCapped(frames: readonly Frame[], entry: Frame): Frame[] {
   return [...frames.slice(-(HISTORY_LIMIT - 1)), entry];
@@ -47,7 +65,7 @@ function appendCapped(frames: readonly Frame[], entry: Frame): Frame[] {
 /** A freshly placed object's first edit completes the same undo step. Both revisions remain observable to persistence. */
 export function completeInsertion(placed:History,edited:History,id:Id):History{
   const creation=placed.past.at(-1),edit=edited.past.at(-1);
-  if(!creation||edit?.doc!==placed.doc||creation.forward.added.length!==1||creation.forward.added[0]!==id)return edited;
+  if(creation?.kind!=="snapshot"||!edit||frameDocument(edit)!==placed.doc||creation.forward.added.length!==1||creation.forward.added[0]!==id)return edited;
   const combined=frame(creation.label,creation.doc,diffDocuments(creation.doc,edited.doc));
   return asState(edited.doc,edited.revision,[...placed.past.slice(0,-1),combined],[]);
 }
@@ -161,16 +179,18 @@ export function dispatch(state: History, transaction: Transaction): HistoryResul
 export function undo(state: History): HistoryResult {
   const target = state.past.at(-1);
   if (!target) return { state, changeSet: unchanged };
+  const doc=restoreFrame(state.doc,target);
   return {
-    state: asState(target.doc, state.revision + 1, state.past.slice(0, -1), [...state.future, frame(target.label, state.doc, target.forward)]),
+    state: asState(doc, state.revision + 1, state.past.slice(0, -1), [...state.future, frame(target.label, state.doc, target.forward,target.kind==="geometry")]),
     changeSet: Object.freeze({...target.forward,added:target.forward.removed,removed:target.forward.added}),
   };
 }
 export function redo(state: History): HistoryResult {
   const target = state.future.at(-1);
   if (!target) return { state, changeSet: unchanged };
+  const doc=restoreFrame(state.doc,target);
   return {
-    state: asState(target.doc, state.revision + 1, appendCapped(state.past, frame(target.label, state.doc, target.forward)), state.future.slice(0, -1)),
+    state: asState(doc, state.revision + 1, appendCapped(state.past, frame(target.label, state.doc, target.forward,target.kind==="geometry")), state.future.slice(0, -1)),
     changeSet: target.forward,
   };
 }
@@ -198,6 +218,11 @@ function sameExceptGeometry(before:BoardObject,next:BoardObject):boolean{
   const keys=Reflect.ownKeys(b), allowed=next.kind==="mindmap"?originKeys:next.kind==="ink"?inkKeys:boxKeys;
   return keys.length===Reflect.ownKeys(a).length&&keys.every(key=>
     typeof key==="string"&&has(a,key)&&(allowed.has(key)||a[key]===b[key]));
+}
+function withGeometry(doc:BoardDocument,updates:Iterable<BoardObject>):BoardDocument{
+  const objects=Object.assign(Object.create(null),doc.objects) as Record<Id,BoardObject>;
+  for(const item of updates)objects[item.id]=item;
+  return Object.freeze({...doc,objects:Object.freeze(objects)});
 }
 /** Narrow transformation of already-validated rows. Geometry fields are revalidated,
  * and all affected bound connectors are checked against the final draft. Identity,
@@ -238,9 +263,7 @@ function geometryDispatch(state:History,transaction:Transaction):HistoryResult|u
     if(old.kind==="shape")anchorIds.push(id);
   }
   if(!updates.size)return {state,changeSet:unchanged};
-  const changed=Object.assign(Object.create(null),doc.objects) as Record<Id,BoardObject>;
-  for(const [id,value] of updates)changed[id]=value;
-  const next:BoardDocument=Object.freeze({...doc,objects:Object.freeze(changed)});
+  const next=withGeometry(doc,updates.values());
   const lookup=anchorIds.length?incident(doc):linked.get(doc);
   const connectors=new Set<Id>();
   for(const id of anchorIds)for(const other of lookup?.get(id)??[])connectors.add(other);
@@ -253,7 +276,7 @@ function geometryDispatch(state:History,transaction:Transaction):HistoryResult|u
   if(lookup)linked.set(next,lookup);
   checkedDocuments.add(next);
   const changeSet=freezeData<ChangeSet>({...unchanged,updated:[...updates.keys()],invalidatedConnectors:[...connectors]});
-  return {state:asState(next,state.revision+1,appendCapped(state.past,frame(transaction.label,doc,changeSet)),[]),changeSet};
+  return {state:asState(next,state.revision+1,appendCapped(state.past,frame(transaction.label,doc,changeSet,true)),[]),changeSet};
 }
 function hasChanges(change: ChangeSet): boolean {
   return Boolean(change.added.length || change.updated.length || change.removed.length || change.assetsChanged.length || change.orderChanged || change.themeChanged || change.groupsChanged);
