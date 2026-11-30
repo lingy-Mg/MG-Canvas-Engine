@@ -200,7 +200,10 @@ def verify(cli, gui, directory, shots):
             mode = settings.locator("#desktop-open-mode")
             expect(mode).to_have_value("newWindow")
             mode.select_option("reuseWindow")
-            expect(mode).to_have_value("reuseWindow")
+            page.wait_for_function("""async () => {
+                const preferences = await window.__TAURI_INTERNALS__.invoke('desktop_project_settings', {});
+                return preferences.openMode === 'reuseWindow';
+            }""")
             settings.get_by_role("button", name="关闭设置").press("Enter")
             with subprocess.Popen([cli, "open", project], cwd=directory, env=env, stdout=subprocess.PIPE) as opening:
                 dialog = page.locator("#desktop-project-recovery")
