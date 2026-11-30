@@ -78,6 +78,14 @@ export function WorkspaceDialogs({native}:{native:boolean}){
         <Control as="button" id="restore-project" className="button primary" value="restore">恢复编辑</Control>
       </form>
     </dialog>
+    {native&&<dialog id="desktop-close-timeline" className="workspace-dialog" aria-labelledby="desktop-close-timeline-title" aria-describedby="desktop-close-timeline-message">
+      <div className="workspace-dialog-heading"><h2 id="desktop-close-timeline-title">时间点尚未确认</h2></div>
+      <p id="desktop-close-timeline-message">关闭窗口将放弃本次日期和主题输入。</p>
+      <form method="dialog" className="workspace-dialog-actions">
+        <button className="button primary" value="continue">继续编辑</button>
+        <button className="button" value="discard">放弃输入并关闭</button>
+      </form>
+    </dialog>}
     <dialog id="mind-outline-dialog" className="workspace-dialog workspace-overlay outline-dialog" aria-labelledby="mind-outline-title">
       <form id="mind-outline-form">
         <div className="overlay-heading">

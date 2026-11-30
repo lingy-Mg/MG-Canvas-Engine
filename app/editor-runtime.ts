@@ -130,7 +130,7 @@ import type { BlockReason } from "../platform/live-commands.ts";
 import {flushSync} from "react-dom";
 import {bindPropertyForm,propertyWidget} from "./property-view.ts";
 import {createViewportFrameRequest,observeViewportSize} from "./viewport-lifecycle.ts";
-import {chooseRecovery} from "./recovery-dialog.ts";
+import {chooseRecovery as chooseDialog} from "./recovery-dialog.ts";
 import {BoardDownloads} from "./board-downloads.ts";
 import type {WorkspaceUI,LayerEntry,MenuEntry} from "./react/workspace-ui.ts";
 
@@ -171,7 +171,7 @@ const alternateButtons=["open-other","open-legacy","open-fourth","open-fifth","o
 const appleKeys=appleShortcuts(navigator);
 const undoTitle=dockTitle("undo","撤销",appleKeys),redoTitle=dockTitle("redo","重做",appleKeys);
 const segmentPicker=required<HTMLInputElement>("path-segment");
-const fitButton=required<HTMLButtonElement>("fit");
+const fitButton=required<HTMLButtonElement>("fit"),redoButton=required<HTMLButtonElement>("redo");
 const bridgePage=source.kind==="cli";
 const embeddedProject=source.kind==="local"?source.embeddedProject:undefined;
 const nativeWorkspace=usesNativeWorkspace(source);
@@ -866,8 +866,9 @@ function updateStatus() {
     editor.dirty?"未保存":"已保存到此浏览器");
   ui.patch("status",{caption,title:caption,"data-workspace":recovery?.state});
   if(!savedHint)ui.patch("mind-workbench-status",{hidden:true,caption:""});
-  const notice=desktopSaveError??desktopRenameHint??(journal?.error?"自动保存失败 · "+journal.error:journal?.fallback?"已保存在恢复副本 · "+journal.fallback:
-    savedHint?.includes("失败")?savedHint:temporaryNotice);
+  const warning=desktopSaveError??desktopRenameHint??(journal?.error?"自动保存失败 · "+journal.error:journal?.fallback?"已保存在恢复副本 · "+journal.fallback:
+    savedHint?.includes("失败")?savedHint:undefined);
+  const notice=warning&&temporaryNotice?warning+" · "+temporaryNotice:warning??temporaryNotice;
   if(nativeWorkspace)ui.patch("canvas-notice",{hidden:!notice,caption:notice});
   ui.patch("save",{disabled:Boolean(reopening||ink.drawing||(bridgePage?!liveCommands:desktop?
     storageRead==="checking"||saving||importBusy:!canSaveLocally())),
@@ -934,7 +935,8 @@ function updateChrome() {
   setPressed("tool-ink",inkArmed);setPressed("ink-finger",fingerInk);inkTools.sync(ink.erasing);
   ui.patch("ink-tools",{hidden:!inkArmed||textOverlay.active});
   setPressed("tool-select",editor.tool==="select"&&!drawing&&!inkArmed&&!textArmed&&!flow.mode&&!mind.armed&&!mind.active);
-  setPressed("tool-hand",editor.tool==="hand"&&!textArmed);
+  const hand=editor.tool==="hand"&&!textArmed;
+  setPressed("tool-hand",hand);
   setPressed("tool-connect",flow.mode==="connect");
   setPressed("tool-shapes",Boolean(flow.mode&&flow.mode!=="connect"));
   setPressed("tool-mind",mind.armed||mind.active);
@@ -952,7 +954,7 @@ function updateChrome() {
   const box=selectionBox();
   const selectedPin=flow.selectedWaypoint;
   const selectedObject=editor.selectedIds.length===1&&editor.selection?editor.doc.objects[editor.selection]:undefined;
-  const guidance=downstream.hint??(textOverlay.active?"点其他位置完成编辑 · Esc 取消":
+  const guidance=hand||space?"拖动画布平移":downstream.hint??(textOverlay.active?"点其他位置完成编辑 · Esc 取消":
     drawing?(paths.points.length===MAX_PATH_VERTICES?"已达到顶点上限，请完成路径":"逐点放置 · Enter 完成开放路径 · 点起点闭合 · Esc 取消"):
     paths.inserting?"点线上位置插入，避开端点 · Enter 取选中段中点 · Esc 取消":
     editingAnchors?"点线选段 · 方点移动顶点，圆点调整曲线 · I 插入顶点":
@@ -997,9 +999,10 @@ function updateChrome() {
   ui.patch("layers-panel",{inert:ink.drawing});
   const tableAxis=editor.resizingTableAxis;
   canvas.style.cursor=tableAxis?(tableAxis==="row"?"row-resize":"col-resize"):ink.panning?"grabbing":editor.draggingCopies?"copy":paths.mode?(paths.pointer&&editingAnchors&&!paths.inserting?"grabbing":"crosshair"):editor.resizingText&&box?.kind==="text"?textWidthCursor(box.rotation):editor.transforming?"grabbing":inkArmed?inkTools.cursor:textArmed?"text":mind.armed||flow.mode||flow.pointer?"crosshair":editor.preview?"move":editor.tool==="hand"||space?"grab":"default";
-  const undoDisabled=!editor.canUndo&&!textOverlay.active,redoDisabled=!editor.canRedo;
+  const undoDisabled=!editor.canUndo&&!textOverlay.active,redoDisabled=!editor.canRedo||textOverlay.active;
   ui.patch("undo",{disabled:undoDisabled,title:undoDisabled&&editor.history.past.length?dockTitle("undo","解锁相关图层后可撤销",appleKeys):undoTitle});
-  ui.patch("redo",{disabled:redoDisabled,title:redoDisabled&&editor.history.future.length?dockTitle("redo","解锁相关图层后可重做",appleKeys):redoTitle});
+  const redoHint=textOverlay.active?"完成或取消文字编辑后可重做":"解锁相关图层后可重做";
+  ui.patch("redo",{disabled:redoDisabled,title:redoDisabled&&editor.history.future.length?dockTitle("redo",redoHint,appleKeys):redoTitle});
   if(layers){
     const restricted=lockControlsBusy(),ids=editor.selectedIds;
     ui.patch("layer-hide",{disabled:restricted||!ids.length});
@@ -1909,13 +1912,14 @@ listen(canvas,"pointerup",event=>{
     mind.cancelPointer();refreshMind();return;
   }
   if(mind.up(event.pointerId,p)){if(mind.active&&flow.mode==="connect")setFlowMode();refreshMind();finishTap?.();return;}
+  const linkAction=flow.pointer?.id===event.pointerId?flow.pointer.action.kind:undefined;
+  if((linkAction==="new"||linkAction==="rebind")&&document.elementFromPoint(event.clientX,event.clientY)!==canvas){
+    // Pointer capture routes the release here even when a control covers the canvas.
+    flow.cancel();updateChrome();invalidate();return;
+  }
   if(flow.up(event.pointerId,p)){
     const drop=flow.drop;
-    if(drop){
-      const under=document.elementFromPoint?.(event.clientX,event.clientY);
-      if(p.x>=0&&p.x<width&&p.y>=0&&p.y<height&&(!under||under===canvas))openDropMenu(drop);
-      else flow.finishDrop(drop);
-    }
+    if(drop)openDropMenu(drop);
     updateChrome();invalidate();return;
   }
   editor.up(event.pointerId,p,hitCanvasMarquee,event.shiftKey,bypassAlignment(event));
@@ -2177,7 +2181,7 @@ function matchingControl(host:HTMLElement,control:HTMLElement){
 function finishForControl(event:Event){
   if(event.target instanceof Node&&formatBar.root.contains(event.target))return;
   if(!textOverlay.active||desktop&&reopening)return;
-  if(event.target instanceof Node&&fitButton.contains(event.target)){
+  if(event.target instanceof Node&&(fitButton.contains(event.target)||redoButton.contains(event.target))){
     if(event.type==="pointerdown")event.preventDefault();
     return;
   }
@@ -2222,9 +2226,28 @@ listen(document,"focusin",event=>{
 // Keyboard and accessibility activation can click a control without a pointerdown.
 listen(document,"click",event=>{if(event.detail===0)finishForControl(event);},true);
 listen(document,"wheel",event=>{
+  if(event.target===canvas||textOverlay.inComposition)return;
   if(outlineEditor.active&&event.target instanceof Node&&outlineEditor.root.contains(event.target))return;
   if(!(event.target instanceof Node&&formatBar.root.contains(event.target)))textOverlay.finishOutside(event.target);
 },{capture:true,passive:true});
+listen(root,"wheel",event=>{
+  const field=event.target;
+  if(!(field instanceof HTMLInputElement)||field.type!=="number"||field!==document.activeElement||event.defaultPrevented)return;
+  // Chromium can step a focused number before the containing panel scrolls.
+  event.preventDefault();
+  if(event.ctrlKey||event.metaKey)return;
+  const mode=event.deltaMode as 0|1|2;
+  const delta=event.shiftKey&&!event.deltaX?{x:event.deltaY,y:0}:{x:event.deltaX,y:event.deltaY};
+  for(let panel=field.parentElement;panel&&panel!==root;panel=panel.parentElement){
+    const style=getComputedStyle(panel);
+    const x=panel.scrollWidth>panel.clientWidth&&/^(auto|scroll)$/.test(style.overflowX);
+    const y=panel.scrollHeight>panel.clientHeight&&/^(auto|scroll)$/.test(style.overflowY);
+    if(!x&&!y)continue;
+    const pixels=normalizeWheel(delta,mode,16,{x:panel.clientWidth,y:panel.clientHeight});
+    panel.scrollBy({left:x?pixels.x:0,top:y?pixels.y:0,behavior:"instant"});
+    break;
+  }
+},{passive:false});
 listen(document,"keydown",event=>{
   if(event.altKey&&!event.ctrlKey&&!event.metaKey&&event.key==="F10"&&!event.isComposing&&!textOverlay.inComposition&&
     (event.target===canvas||event.target===textOverlay.field)&&(openMindPanel()||formatBar.focus())){event.preventDefault();event.stopPropagation();}
@@ -2269,14 +2292,17 @@ ui.on("layers","contextmenu",event=>{
   event.preventDefault();openArrange(row.dataset.id,{x:event.clientX,y:event.clientY},row);
 });
 listen(canvas,"wheel",event=>{
-  textOverlay.finishOutside(canvas);
+  const zoom=event.ctrlKey||event.metaKey;
   event.preventDefault();
   const point=local(event);
   if(!paths.pointer&&!ink.drawing&&!flow.pointer&&!mind.pointer&&!textPointer){
     const mode=event.deltaMode as 0|1|2;
-    let d=normalizeWheel({x:event.deltaX,y:event.deltaY},mode,16,{x:width,y:height});
-    if(event.shiftKey&&!d.x&&!event.ctrlKey&&!event.metaKey) d={x:d.y,y:0};
-    editor.wheel(point,d,event.ctrlKey||event.metaKey);
+    let delta=normalizeWheel({x:event.deltaX,y:event.deltaY},mode,16,{x:width,y:height});
+    if(event.shiftKey&&!delta.x&&!zoom)delta={x:delta.y,y:0};
+    if(zoom?delta.y:delta.x||delta.y){
+      if(!zoom&&!textOverlay.inComposition)textOverlay.finishOutside(canvas);
+      editor.wheel(point,delta,zoom);
+    }
   }
   rememberPastePointer(event,point);
 },{passive:false});
@@ -2379,7 +2405,7 @@ listen(document,"keydown",event=>{
     return; // Keep the row's native Enter / Space button activation.
   }
   const plainCommand=cmd&&!event.altKey&&!event.shiftKey;
-  const historyKey=dockHistory(event),toolKey=dockTool(key);
+  const historyKey=dockHistory(event),toolKey=dockTool(key),panning=space||editor.tool==="hand"&&!textArmed;
   if(paths.mode&&onCanvas){
     if(paths.mode==="anchors"&&historyKey){
       event.preventDefault();if(!event.repeat)changeHistory(historyKey==="redo");return;
@@ -2432,6 +2458,10 @@ listen(document,"keydown",event=>{
     return;
   }
   if(key==="escape"&&inkArmed&&!cmd&&!event.altKey){setInkMode(false);event.preventDefault();return;}
+  if(onCanvas&&panning&&!cmd&&!event.altKey&&(["tab","enter","f2","delete","backspace"].includes(key)||key.startsWith("arrow"))){
+    if(key!=="tab"||space)event.preventDefault();
+    return;
+  }
   if(onCanvas&&!cmd&&!event.altKey&&!editor.busy&&!reopening&&wholePathMode()&&tables.table&&!editor.selectionLocked){
     const range=tables.range;
     if(range&&key==="escape"){event.preventDefault();tables.select();return;}
@@ -2499,7 +2529,7 @@ listen(document,"keydown",event=>{
   if(historyKey){
     event.preventDefault();changeHistory(historyKey==="redo");return;
   }
-  if(event.altKey&&!cmd&&!event.shiftKey&&mind.selected&&onCanvas&&(key==="arrowup"||key==="arrowdown")){
+  if(event.altKey&&!cmd&&!event.shiftKey&&!panning&&mind.selected&&onCanvas&&(key==="arrowup"||key==="arrowdown")){
     event.preventDefault();reorderTopic(editor,mind.selected,key==="arrowup"?-1:1);return;
   }
   if(cmd||event.altKey)return;
@@ -2515,14 +2545,16 @@ listen(document,"keydown",event=>{
   if(onCanvas&&!flow.working){
     if(key.startsWith("arrow")&&navigateTopic(key)){event.preventDefault();return;}
     if(mind.active){
-      if(dockContextKey("mind-child",key)&&!event.shiftKey){event.preventDefault();requestTopic("child");return;}
-      if(dockContextKey("mind-sibling",key)){event.preventDefault();requestTopic("sibling",true);return;}
-      if(dockContextKey("mind-edit",key)){event.preventDefault();requestTopic();return;}
+      if(dockContextKey("mind-child",key)&&!event.shiftKey){event.preventDefault();if(!event.repeat)requestTopic("child");return;}
+      if(dockContextKey("mind-sibling",key)){event.preventDefault();if(!event.repeat)requestTopic("sibling",true);return;}
+      if(dockContextKey("mind-edit",key)){event.preventDefault();if(!event.repeat)requestTopic();return;}
       if(key==="delete"||key==="backspace"){event.preventDefault();if(!event.repeat)deleteFocusedTopic();return;}
     }else if((key==="enter"||key==="f2")&&editor.selectedIds.length===1&&editor.selection&&getMap(editor,editor.selection)){
       const map=getMap(editor,editor.selection)!;
       if((editor.selectedTopics.get(map.id)?.size??0)>1)return;
-      event.preventDefault();enterMind(focusedMapTopic(map)??{mapId:map.id,topicId:map.rootId});requestTopic();return;
+      event.preventDefault();
+      if(!event.repeat){enterMind(focusedMapTopic(map)??{mapId:map.id,topicId:map.rootId});requestTopic();}
+      return;
     }
     if(!reopening&&!inkArmed&&!mind.active&&!mind.armed&&!editor.busy&&(!flow.mode||flow.mode==="connect")&&!textArmed&&!space&&editor.tool==="select"&&editor.selectedIds.length===1&&!event.shiftKey){
       const item=editor.selection?objectById(editor.doc,editor.selection):undefined;
@@ -2572,7 +2604,7 @@ listen(document,"keydown",event=>{
     if(!delta[key])return;
     event.preventDefault();editor.moveSelection(delta[key]);
   }
-  else if(toolKey==="tool-hand"){event.preventDefault();setInkMode(false);mind.cancelPointer();setFlowMode();armText(false);editor.setTool("hand");}
+  else if(toolKey==="tool-hand"){event.preventDefault();activateHandTool();}
   else if(toolKey==="tool-select"){event.preventDefault();activateSelectionTool();}
   else if(key==="0"){event.preventDefault();fit();}
   else if(onCanvas&&isTextKey(event.key)&&typeIntoSelection(event.key))event.preventDefault();
@@ -2589,7 +2621,8 @@ listen(document,"keyup",event=>{
 listen(canvas,"blur",releaseSpace);
 function activateSelectionTool(){setInkMode(false);exitMind();setFlowMode();armText(false);editor.setTool("select");}
 ui.on("tool-select","click",activateSelectionTool);
-ui.on("tool-hand","click",()=>{setInkMode(false);mind.cancelPointer();setFlowMode();armText(false);editor.setTool("hand");});
+function activateHandTool(){setInkMode(false);exitMind();setFlowMode();armText(false);editor.setTool("hand");}
+ui.on("tool-hand","click",activateHandTool);
 ui.on("tool-connect","click",()=>setFlowMode(flow.mode==="connect"?undefined:"connect"));
 ui.on("tool-shapes","click",()=>{
   setInkMode(false);exitMind();armText(false);const next=!paletteOpen;setFlowMode();paletteOpen=next;updateChrome();invalidate();
@@ -2893,7 +2926,8 @@ for(const strip of bottomControls){
     });
   });
   listen(strip,"wheel",event=>{
-    if(event.ctrlKey||event.metaKey||!event.deltaY||Math.abs(event.deltaX)>=Math.abs(event.deltaY)||strip.scrollWidth<=strip.clientWidth)return;
+    if(event.defaultPrevented||event.ctrlKey||event.metaKey||!event.deltaY||Math.abs(event.deltaX)>=Math.abs(event.deltaY)||strip.scrollWidth<=strip.clientWidth)return;
+    if(compactTools.matches&&event.target instanceof Node&&creationTools.contains(event.target))return;
     const pixels=normalizeWheel({x:0,y:event.deltaY},event.deltaMode as 0|1|2,16,{x:strip.clientWidth,y:strip.clientWidth});
     strip.scrollLeft+=pixels.y;event.preventDefault();
   },{passive:false});
@@ -3774,11 +3808,17 @@ ui.on("desktop-open","click",()=>void chooseDesktopProject());
 if(desktop)listen(window,"mgcanvas-close-request",()=>void requestDesktopClose());
 async function requestDesktopClose(){
   if(closingDesktop)return;
-  pictureImports.cancel();pictureBackpressure=false;
-  if(reopening||importing||choosingDesktopFile){desktopClosePending=true;return;}
+  if(reopening||importing||choosingDesktopFile){
+    pictureImports.cancel();pictureBackpressure=false;
+    desktopClosePending=true;return;
+  }
   closingDesktop=true;
   const workspace=required("workspace");
   try{
+    if(root.querySelector<HTMLDialogElement>("#mind-timeline-dialog")?.open&&
+      await chooseDialog(required<HTMLDialogElement>("desktop-close-timeline"),lifetime.signal)!=="discard")return;
+    if(lifetime.signal.aborted)return;
+    pictureImports.cancel();pictureBackpressure=false;
     textOverlay.finishOutside(null);
     if(textOverlay.active){savedHint="请先完成正在输入的文字。";return;}
     applyInkActions(ink.interrupt(true));
@@ -3871,7 +3911,7 @@ function recoveryChoice(fileName:string,original:boolean,copyOnly:boolean):Promi
     ui.patch("open-original-project",{hidden:!original});
     ui.patch("restore-project",{caption:copyOnly?"恢复为副本":"恢复编辑"});
   });
-  return chooseRecovery(dialog,lifetime.signal);
+  return chooseDialog(dialog,lifetime.signal);
 }
 type DesktopImport={fileId?:string;draftId?:string;recovery?:DesktopRecovery;restoreLast?:boolean};
 async function importProject(fileName:string,read:()=>string|undefined|Promise<string>,native?:DesktopImport):Promise<CanvasToolPayload>{
@@ -4030,6 +4070,7 @@ async function exportMindMapFile(format:MindMapExportFormat){
   if(!desktop||importsBusy()||!canUseMindMapFile())return;
   const generation=editor.generation,doc=editor.doc,selected=editor.selectedIds,hidden=editor.hiddenIds;
   const isCurrent=()=>!lifetime.signal.aborted&&generation===editor.generation;
+  clearTimeout(noticeTimer);temporaryNotice=undefined;
   choosingDesktopFile=true;savedHint=undefined;updateStatus();
   try{
     const {mindMapExportId,renderMindMapExport}=await import("./mindmap-export.ts");
@@ -4037,7 +4078,10 @@ async function exportMindMapFile(format:MindMapExportFormat){
     const {title,bytes}=await renderMindMapExport(doc,id,format);
     if(!isCurrent())return;
     const name=await saveDesktopExport(bytes,format,title);
-    if(name&&isCurrent())savedHint="已导出脑图 · "+name;
+    if(name&&isCurrent()){
+      savedHint="已导出脑图 · "+name;
+      showCanvasNotice(savedHint);
+    }
   }catch(error){if(isCurrent())savedHint="导出脑图失败 · "+(error instanceof Error?error.message:String(error));}
   finally{choosingDesktopFile=false;updateStatus();}
 }

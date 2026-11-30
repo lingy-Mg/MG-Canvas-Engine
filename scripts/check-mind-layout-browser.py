@@ -143,7 +143,7 @@ def verify(browser, assets, shots):
 
         def export(format):
             menu("mind-export-" + format)
-            expect(status).to_contain_text("已导出脑图 · 布局检查." + format)
+            expect(page.locator("#canvas-notice")).to_contain_text("已导出脑图 · 布局检查." + format)
             return bytes(page.evaluate("format => layoutExports[format]", format))
 
         panel = page.locator("#mind-quick-panel")

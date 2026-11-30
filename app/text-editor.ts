@@ -144,6 +144,7 @@ export class TextOverlay {
       event.stopPropagation();
       if(!action)return;
       event.preventDefault();
+      if(mode==="topic"&&event.repeat&&(action==="child"||action==="commit"))return;
       if(action==="newline"){input.setRangeText("\n",input.selectionStart,input.selectionEnd,"end");limit();this.refreshInput(input);return;}
       if(action==="commit")this.submit(continueOnEnter?"sibling":undefined);
       else if(action==="child"||action==="sibling")this.submit(action);
