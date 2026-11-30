@@ -7,6 +7,7 @@ from io import BytesIO
 import json
 import os
 from pathlib import Path
+import struct
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
@@ -18,6 +19,85 @@ from workspace_browser_controls import open_header_disclosure, open_mind_section
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / "docs/fixtures/Meeting-Room-Mobile-QA.mgcanvas"
+
+
+def png_size(data):
+    assert data.startswith(b"\x89PNG\r\n\x1a\n") and data[12:16] == b"IHDR"
+    return struct.unpack_from(">II", data, 16)
+
+
+def verify_png_export(context, url):
+    page = context.new_page()
+    page.goto(url)
+    seed = json.loads((FIXTURE.parent / "M5AF-Layer-Search.mgcanvas").read_bytes())
+    shape = seed["document"]["objects"]["s-0"]
+    shape.update(at={"x": -200, "y": -100}, label="中文细节")
+    remote = shape | {"id": "far", "at": {"x": 5000, "y": 0}, "label": "远处图层"}
+    seed["document"].update(objects={"s-0": shape, "far": remote}, order=["s-0", "far"])
+    page.locator("#project-picker").set_input_files({
+        "name": "高清画板.mgcanvas", "mimeType": "application/json",
+        "buffer": json.dumps(seed).encode(),
+    })
+    expect(page.locator("#status")).to_contain_text("项目已打开")
+    dialog = page.get_by_role("dialog", name="导出画板为 PNG")
+    scale = dialog.get_by_role("combobox", name="导出倍率")
+    submit = dialog.get_by_role("button", name="导出…")
+
+    def open_export():
+        open_header_disclosure(page, "file-history")
+        page.locator("#project-export-png").click()
+        expect(scale).to_be_focused()
+
+    open_export()
+    expect(dialog.locator("#png-export-size")).to_have_text("5358 × 200 像素")
+    scale.select_option("4")
+    expect(dialog.get_by_role("status").last).to_contain_text("超过导出上限")
+    expect(submit).to_be_disabled()
+    page.keyboard.press("Escape")
+    expect(dialog).to_be_hidden()
+
+    layer = page.locator('#layers [data-id="far"]')
+    if not layer.is_visible():
+        page.locator("#toggle-layers").click()
+    layer.click(button="right")
+    page.get_by_role("menuitem", name="隐藏此层").click()
+    page.locator("#canvas").focus()
+    page.locator("#zoom-in").click()
+
+    images = []
+    for factor in (1, 4):
+        open_export()
+        expect(scale).to_have_value("1")
+        scale.select_option(str(factor))
+        expect(dialog.locator("#png-export-size")).to_have_text(f"{158 * factor} × {100 * factor} 像素")
+        with page.expect_download() as result:
+            submit.click()
+        expect(dialog).to_be_hidden()
+        assert result.value.suggested_filename == "高清画板.png"
+        data = result.value.path().read_bytes()
+        assert png_size(data) == (158 * factor, 100 * factor)
+        images.append(base64.b64encode(data).decode("ascii"))
+
+    # A 4x export has freshly rasterized glyph edges inside the shape.
+    ink, changed = page.evaluate("""async ([small, large]) => {
+        const decode = data => createImageBitmap(new Blob(
+            [Uint8Array.from(atob(data), c => c.charCodeAt(0))], {type:'image/png'}));
+        const [one, four] = await Promise.all([decode(small),decode(large)]);
+        const c = new OffscreenCanvas(four.width,four.height).getContext('2d');
+        const crop = () => c.getImageData(46*4,38*4,66*4,24*4).data;
+        c.drawImage(four,0,0);
+        const actual = crop();
+        c.drawImage(one,0,0,four.width,four.height);
+        const stretched = crop();
+        let ink = 0, changed = 0;
+        for (let i=0;i<actual.length;i+=4) {
+            if (actual[i]<110) ink++;
+            if (Math.abs(actual[i]-stretched[i])>24) changed++;
+        }
+        return [ink,changed];
+    }""", images)
+    assert ink > 500 and changed > 150, (ink, changed)
+    page.close()
 
 
 def verify_canvas_focus(page):
@@ -510,6 +590,14 @@ def verify_desktop_bridge(context, url):
     assert markdown.startswith(f"# {FIXTURE.stem}\n")
     assert "- 桌面 API 修改 → 审核" in markdown and "### 会议室预约" in markdown
     assert expected["assets"]["asset-1"] in markdown
+    native_menu(page, "project-export-png")
+    png = page.get_by_role("dialog", name="导出画板为 PNG")
+    expect(png).to_be_visible()
+    width, height = map(int, png.locator("#png-export-size").inner_text().removesuffix(" 像素").split(" × "))
+    png.get_by_role("combobox", name="导出倍率").select_option("2")
+    png.get_by_role("button", name="导出…").click()
+    expect(page.locator("#canvas-notice")).to_have_text("已导出 PNG · " + FIXTURE.stem + ".png")
+    assert png_size(bytes(page.evaluate("desktopTestFiles.exports.png"))) == (2 * width, 2 * height)
     assert latest_revision == read()["revision"]
     expect(page.locator("#status")).to_contain_text("已自动保存恢复文件")
     checkpoint = page.evaluate("desktopTestFiles.checkpoints.at(-1)")
@@ -966,6 +1054,8 @@ def verify_web(browser):
             assert address.startswith("http://127.0.0.1:")
             with browser.new_context(accept_downloads=True) as context:
                 verify(context, address)
+            with browser.new_context(accept_downloads=True) as context:
+                verify_png_export(context, address)
             with browser.new_context(accept_downloads=True) as context:
                 verify_project_worker(context, address)
             with browser.new_context(accept_downloads=True, reduced_motion="reduce") as context:

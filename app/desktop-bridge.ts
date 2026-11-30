@@ -139,7 +139,7 @@ export async function openDesktopMindMap():Promise<File|undefined>{
   const name=new TextDecoder("utf-8",{fatal:true}).decode(bytes.subarray(0,line));
   return new File([bytes.subarray(line+1)],name);
 }
-export const saveDesktopExport=(bytes:Uint8Array,format:MindMapExportFormat|"md",title:string)=>
+export const saveDesktopExport=(bytes:Uint8Array,format:MindMapExportFormat|"md"|"png",title:string)=>
   invoke<string|null>("desktop_export_document",bytes,{headers:{"x-mgcanvas-format":format,
     "x-mgcanvas-title":encodeURIComponent(Array.from(title.toWellFormed()).slice(0,120).join(""))}});
 export const saveDesktopProject=(encoded:string|undefined,fileId:string|undefined,suggestedName:string,mode:DesktopSaveMode)=>

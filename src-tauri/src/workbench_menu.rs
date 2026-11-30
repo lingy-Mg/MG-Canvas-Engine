@@ -55,7 +55,8 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
             "project-export-markdown",
             "导出为 Markdown…",
             None,
-        )?);
+        )?)
+        .item(&item(app, "project-export-png", "导出画板为 PNG…", None)?);
     let file = if cfg!(windows) {
         let mind_export = SubmenuBuilder::new(app, "导出脑图")
             .item(&item(app, "mind-export-pdf", "PDF…", None)?)
@@ -134,6 +135,7 @@ pub fn dispatch(app: &AppHandle, event: MenuEvent) {
         "project-export" => "project-export",
         "project-export-editable" => "project-export-editable",
         "project-export-markdown" => "project-export-markdown",
+        "project-export-png" => "project-export-png",
         "mind-import-file" => "mind-import-file",
         "mind-export-pdf" => "mind-export-pdf",
         "mind-export-svg" => "mind-export-svg",

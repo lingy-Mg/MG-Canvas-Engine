@@ -11,6 +11,7 @@ import {ToolDock} from "./ToolDock.tsx";
 import {GlyphLibrary} from "./GlyphLibrary.tsx";
 import {ObjectEditingLayer} from "./ObjectEditingLayer.tsx";
 import {WorkspaceDialogs} from "./WorkspaceDialogs.tsx";
+import {PngExportDialog} from "./PngExportDialog.tsx";
 import {NativeCanvasControls} from "./NativeCanvasControls.tsx";
 import {MindOutlineWorkbench} from "./MindOutlineWorkbench.tsx";
 import {MindQuickPanel} from "./MindQuickPanel.tsx";
@@ -52,5 +53,6 @@ export function WorkspaceApp({source}:{source:WorkspaceSource}){
     <Control as="input" id="mind-file-picker" type="file" accept=".md,.markdown,.opml,.docx" hidden/>
     <ContextMenu/>
     <WorkspaceDialogs native={native}/>
+    <PngExportDialog/>
   </WorkspaceContext.Provider>;
 }

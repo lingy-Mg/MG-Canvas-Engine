@@ -59,6 +59,7 @@ import {darkFlowPaint} from "../scene/flow-palette.ts";
 import {PointerFeedback,hitOutline,type HoverOutline} from "../renderers/canvas2d/pointer-feedback.ts";
 import {textFrame} from "../features/plain-text.ts";
 import type { DrawGroup,SceneHit } from "../scene/board.ts";
+import {buildScene,groupBounds} from "../scene/board.ts";
 import {hitMatrix} from "../scene/matrix-picks.ts";
 import type {MatrixTarget} from "../scene/matrix-picks.ts";
 import { SceneProjection } from "../scene/projector.ts";
@@ -135,6 +136,7 @@ import {bindPropertyForm,propertyWidget} from "./property-view.ts";
 import {createViewportFrameRequest,observeViewportSize} from "./viewport-lifecycle.ts";
 import {chooseRecovery as chooseDialog} from "./recovery-dialog.ts";
 import {BoardDownloads} from "./board-downloads.ts";
+import {BOARD_PNG_SCALES,boardPngFrame,paintBoardPng} from "./png-render.ts";
 import type {WorkspaceUI,LayerEntry,MenuEntry} from "./react/workspace-ui.ts";
 
 import type {WorkspaceSource} from "./workspace-source.ts";
@@ -166,6 +168,7 @@ const bottomControls=root.querySelectorAll<HTMLElement>(".tool-strip,[data-canva
 const topControls=root.querySelectorAll<HTMLElement>("[data-canvas-top]");
 const layers=root.querySelector<HTMLElement>("#layers");
 const inspector=required("inspector");
+const pngDialog=required<HTMLDialogElement>("png-export-dialog");
 const mindPanel=required("mind-quick-panel"),mindPanelFields=required("mind-panel-fields");
 const compactMindPanel=window.matchMedia("(max-width: 880px)");
 let mindPanelAvailable=false;
@@ -908,6 +911,7 @@ function updateStatus() {
   const fileActionBusy=Boolean(reopening||saving||importBusy||choosingDesktopFile||closingDesktop);
   ui.patch("mind-import-file",{disabled:fileActionBusy});
   ui.patch("project-export-markdown",{disabled:fileActionBusy});
+  ui.patch("project-export-png",{disabled:fileActionBusy});
   ui.patch("tool-image",{disabled:reopening});
   if(desktopClosePending&&!reopening&&!importBusy&&!choosingDesktopFile){
     desktopClosePending=false;queueMicrotask(requestDesktopClose);
@@ -2290,6 +2294,7 @@ listen(document,"keydown",event=>{
     (event.target===canvas||event.target===textOverlay.field)&&(openMindPanel()||formatBar.focus())){event.preventDefault();event.stopPropagation();}
 },true);
 listen(document,"keydown",event=>{
+  if(pngDialog.open)return;
   if(textOverlay.inComposition||event.isComposing||event.keyCode===229||
     !(event.ctrlKey||event.metaKey)||event.shiftKey||event.altKey)return;
   const key=event.key.toLowerCase();
@@ -2421,6 +2426,7 @@ function typeIntoSelection(first?:string){
 }
 listen(canvas,"compositionstart",()=>typeIntoSelection());
 listen(document,"keydown",event=>{
+  if(pngDialog.open)return;
   if(event.defaultPrevented||textOverlay.active||!arrangeMenu.hidden)return;
   if(event.target===canvas&&(event.key==="Process"||event.key==="Dead"||event.keyCode===229&&(event.key==="Unidentified"||isTextKey(event.key)))){
     // Focus the native field before the IME/dead key delivers the first character.
@@ -4131,6 +4137,92 @@ ui.on("project-export","click",()=>exportProjectFile(projectEncoding));
 ui.on("project-export-editable","click",()=>exportProjectFile("editable"));
 ui.on("project-export-markdown","click",()=>void exportBoardMarkdownFile());
 
+const pngScale=required<HTMLSelectElement>("png-export-scale");
+let pngPlan:{doc:BoardDocument;scene:ReturnType<typeof buildScene>;bounds:ReturnType<typeof groupBounds>;hidden:ReadonlySet<Id>}|undefined;
+function selectedPngFrame(){
+  const scale=BOARD_PNG_SCALES.find(scale=>String(scale)===pngScale.value);
+  return scale&&pngPlan?boardPngFrame(pngPlan.bounds,scale):undefined;
+}
+function pngExportStatus(caption=""){ui.patch("png-export-status",{caption,hidden:!caption});}
+function showPngSize(){
+  const frame=selectedPngFrame();
+  if(!frame)return;
+  ui.patch("png-export-size",{caption:`${frame.width} × ${frame.height} 像素`});
+  ui.patch("png-export-submit",{disabled:!frame.fits});
+  pngExportStatus(frame.fits?"":frame.scale===1?"画板尺寸超过 PNG 导出上限。":"图片尺寸超过导出上限，请选择较低倍率。");
+}
+ui.on("project-export-png","click",async ()=>{
+  if(!canUseMindMapFile()||importsBusy()||root.querySelector("dialog[open]"))return;
+  const generation=editor.generation;
+  await document.fonts.ready;
+  if(lifetime.signal.aborted||generation!==editor.generation||!canUseMindMapFile()||importsBusy()||root.querySelector("dialog[open]"))return;
+  const {doc,hiddenIds:hidden}=editor;
+  const scene=buildScene(hidden.size?{...doc,order:doc.order.filter(id=>!hidden.has(id))}:doc);
+  pngPlan={doc,scene,bounds:groupBounds(scene),hidden};
+  pngScale.value="1";
+  present(showPngSize);
+  pngDialog.showModal();
+  pngScale.focus();
+});
+ui.on("png-export-scale","change",showPngSize);
+ui.on("png-export-cancel","click",()=>pngDialog.close());
+listen(pngDialog,"cancel",event=>{if(choosingDesktopFile)event.preventDefault();});
+listen(pngDialog,"close",()=>{if(!pngDialog.open)pngPlan=undefined;});
+listen(required("png-export-form"),"submit",async event=>{
+  event.preventDefault();
+  const plan=pngPlan,frame=selectedPngFrame();
+  if(!pngDialog.open||!plan||!frame?.fits||choosingDesktopFile)return;
+  const {doc,scene,hidden}=plan;
+  if(doc!==editor.doc||hidden!==editor.hiddenIds){
+    pngExportStatus("画板内容已更新，请关闭窗口后重新导出。");
+    return;
+  }
+  const generation=editor.generation,title=currentBoardTitle();
+  const isCurrent=()=>!lifetime.signal.aborted&&generation===editor.generation;
+  const key=JSON.stringify(["png",frame.scale,...hidden]);
+  const file=(exportFileStem(title)||"画板")+".png";
+  choosingDesktopFile=true;
+  ui.patch("png-export-scale",{disabled:true});
+  ui.patch("png-export-cancel",{disabled:true});
+  ui.patch("png-export-submit",{disabled:true});
+  pngExportStatus("正在生成 PNG…");updateStatus();
+  try{
+    let name:string|null=file;
+    if(desktop||!boardDownloads.repeat(doc,key,file)){
+      const output=document.createElement("canvas");
+      const {png}=await paintBoardPng(output,doc,scene,id=>vault.get(id),frame,frame.scale)
+        .finally(()=>{output.width=output.height=1;});
+      if(desktop){
+        const bytes=new Uint8Array(await png.arrayBuffer());
+        if(!isCurrent())return;
+        pngExportStatus("请选择保存位置。");
+        name=await saveDesktopExport(bytes,"png",title);
+      }else if(isCurrent())boardDownloads.download(doc,key,"image/png",file,()=>png);
+    }
+    if(!isCurrent())return;
+    if(name){
+      pngDialog.close();
+      savedHint="已导出 PNG · "+name;
+      showCanvasNotice(savedHint);
+    }else pngExportStatus();
+  }catch(error){
+    if(isCurrent())pngExportStatus("导出 PNG 失败 · "+(error instanceof Error?error.message:String(error)));
+  }finally{
+    choosingDesktopFile=false;
+    if(!lifetime.signal.aborted){
+      if(!isCurrent())pngDialog.close();
+      present(()=>{
+        ui.patch("png-export-scale",{disabled:false});
+        ui.patch("png-export-cancel",{disabled:false});
+        ui.patch("png-export-submit",{disabled:false});
+      });
+      if(pngDialog.open)pngScale.focus();
+      updateStatus();
+    }
+  }
+});
+
+const exportFileStem=(title:string)=>Array.from(title).slice(0,120).join("").replace(/[<>:"/\\|?*\u0000-\u001f]/g,"_").replace(/^[. ]+|[. ]+$/g,"");
 async function exportBoardMarkdownFile(){
   if(reopening||closingDesktop||choosingDesktopFile||importsBusy()||saving||ink.drawing)return;
   textOverlay.finishOutside(null);
@@ -4139,7 +4231,7 @@ async function exportBoardMarkdownFile(){
   const isCurrent=()=>!lifetime.signal.aborted&&generation===editor.generation;
   choosingDesktopFile=true;savedHint=undefined;updateStatus();
   try{
-    const stem=Array.from(title).slice(0,120).join("").replace(/[<>:"/\\|?*\u0000-\u001f]/g,"_").replace(/^[. ]+|[. ]+$/g,"");
+    const stem=exportFileStem(title);
     const file=(stem||"画板")+".md",key=JSON.stringify(["markdown",title]);
     let name:string|null=file;
     if(desktop||!boardDownloads.repeat(doc,key,file)){
@@ -4182,9 +4274,10 @@ async function exportMindMapFile(format:MindMapExportFormat){
 
 if(nativeWorkspace){
   const fileActions=new Set(["open-project","save","desktop-save-as","project-open","project-export","project-export-editable","project-export-markdown","reopen-local","desktop-legacy-open",
-    "mind-import-file",...mindExportFormats.map(format=>"mind-export-"+format)]);
+    "project-export-png","mind-import-file",...mindExportFormats.map(format=>"mind-export-"+format)]);
   const actions=new Set([...fileActions,"project-new","desktop-settings-open","desktop-drafts-open","view-options","fit","zoom-in","zoom-out","zoom-reset","fullscreen","undo","redo"]);
   listen(window,"mgcanvas-menu",event=>{
+    if(pngDialog.open)return;
     const action=event.detail;
     if(!actions.has(action)||closingDesktop)return;
     if(fileActions.has(action)&&!(desktop&&action==="open-project")){

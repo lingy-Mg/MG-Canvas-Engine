@@ -17,6 +17,7 @@ export function WorkspaceHeader(){
           <Control as="button" id="project-export" className="header-file-action" type="button" title="导出项目文件" aria-label="导出"><HeaderGlyph name="upload"/>导出工程文件…</Control>
           <Control as="button" id="project-export-editable" className="header-file-action" type="button"><HeaderGlyph name="upload"/>导出易读工程…</Control>
           <Control as="button" id="project-export-markdown" className="header-file-action" type="button"><HeaderGlyph name="upload"/>导出为 Markdown…</Control>
+          <Control as="button" id="project-export-png" className="header-file-action" type="button"><HeaderGlyph name="upload"/>导出画板为 PNG…</Control>
           <Control as="button" id="desktop-save-as" className="header-file-action" type="button" hidden><HeaderGlyph name="save"/>另存为…</Control>
           <Control as="button" id="desktop-settings-open" className="header-file-action" type="button" hidden><HeaderGlyph name="sliders"/>设置</Control>
           <Control as="button" id="desktop-drafts-open" className="header-file-action" type="button" hidden><HeaderGlyph name="history"/>恢复未命名画板…</Control>
