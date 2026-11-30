@@ -22,6 +22,7 @@ export type LocalTopic=Readonly<{topic:Topic;box:Box;depth:number;branch:number;
 export type TopicSize=Readonly<{width:number;height:number;lines:readonly string[];fontSize:number;checkLabelWidth?:number;
   timelineDateHeight?:number;branchCenterY?:number}>;
 const layouts=new WeakMap<MindMap["topics"],{context?:CanvasRenderingContext2D;entries:Map<string,readonly LocalTopic[]>}>();
+const MAX_LAYOUT_VARIANTS=4;
 // Immutable topics survive sibling style edits. Reflow the visible tree, but measure only changed topics.
 const measurements=new WeakMap<Topic,{context?:CanvasRenderingContext2D;tiers:TopicSize[]}>();
 export const DEFAULT_TOPIC_GAP=17;
@@ -79,7 +80,11 @@ export function layoutMap(map:MindMap):readonly LocalTopic[]{
   const context=topicMeasureContext();
   let cached=layouts.get(map.topics);
   if(!cached||cached.context!==context){cached={context,entries:new Map()};layouts.set(map.topics,cached);}
-  const cache=cached.entries,previous=cache.get(key);if(previous)return previous;
+  const cache=cached.entries,previous=cache.get(key);
+  if(previous){
+    cache.delete(key);cache.set(key,previous);
+    return previous;
+  }
   const completed=completedTopicIds(map);
   function measure(topic:Topic,depth:number,layout:MindMap["layout"]):TopicSize{
     const base=size(topic,depth,completed.has(topic.id),context),dated=layout==="timeline"&&topic.date!==undefined;
@@ -95,7 +100,9 @@ export function layoutMap(map:MindMap):readonly LocalTopic[]{
   }
   const hasBranches=Object.values(map.topics).some(topic=>topic.id!==map.rootId&&topic.branchStructure);
   const output=hasBranches?mixedLayout(map,place):place(map);
-  cache.set(key,output);return output;
+  cache.set(key,output);
+  if(cache.size>MAX_LAYOUT_VARIANTS)cache.delete(cache.keys().next().value!);
+  return output;
 }
 
 export function layoutGroups(map:MindMap,rows:readonly LocalTopic[]):readonly MindLayoutGroup[]{

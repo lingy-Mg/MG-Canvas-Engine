@@ -44,6 +44,27 @@ test("new independent map is staged without history; initial text and creation u
   e.undo();assert.strictEqual(e.doc,baseline);e.redo();assert.equal(e.doc.objects[draft.map.id].kind,"mindmap");
 });
 
+test("mind layout reuses recent settings and recomputes older settings after eviction or undo",()=>{
+  const {e}=env(),initial=getMap(e,"map-a")!,original=layoutMap(initial);
+  const tune=(spacing:number)=>setMindStyle(e,initial.id,initial.layout,initial.theme,{spacing});
+  assert(tune(25));
+  const recent=layoutMap(getMap(e,initial.id)!);
+  for(let spacing=26;spacing<44;spacing++){
+    assert(tune(spacing));
+    const map=getMap(e,initial.id)!;
+    assert.equal(map.topics,initial.topics);
+    layoutMap(map);
+    assert.equal(layoutMap({...map,spacing:25}),recent);
+  }
+  for(let i=0;i<19;i++)e.undo();
+  const fromUndo=layoutMap(getMap(e,initial.id)!);
+  assert.notEqual(fromUndo,original);
+  assert.deepEqual(fromUndo,original);
+  assert.equal(layoutMap(initial),fromUndo);
+  e.redo();
+  assert.equal(layoutMap(getMap(e,initial.id)!),recent);
+});
+
 test("child and sibling prepare and apply ordered trees; a root never gets a sibling",()=>{
   const {e}=env(),initial=e.doc;
   assert.equal(topicDraft(e,ref("root-a"),"sibling"),undefined);

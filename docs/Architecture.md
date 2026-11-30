@@ -26,6 +26,8 @@
 
 每个工程文件保存一张无限画布。v1 工程容器保存一份 `BoardDocument` 和它的图片资源，文档结构的版本由 `schemaVersion` 单独标记。`decodeProject` 校验工程。资源字节由 `AssetVault` 持有，并按当前文档及撤销、重做引用保留。工作台导入项目时还会验证浏览器实际解码的图片尺寸。位图缓存随可见区域加载资源，释放已淘汰的位图，原始字节仍可用于工程导出。[工程格式](../platform/project.ts) · [图片资源](../features/image-assets.ts) · [位图缓存](../app/image-cache.ts)
 
+同一脑图主题表最多复用最近四组布局参数。撤销到较早的参数时重新计算布局，派生图元随对应布局释放。[脑图布局](../features/mindmap-layout.ts) · [场景图元](../scene/board.ts)
+
 CLI 与 stdio MCP 可读取磁盘工程，或通过回环桥接操作授权浏览器页。联机命令通过活跃会话执行，使用修订号、操作 ID 和编辑阻塞条件保护批量事务。CLI 页以磁盘工程启动，手动保存发回桥接服务。本地页从内置样板或内嵌工程启动，再尝试恢复现场或打开手动副本。WebMCP 与页面工具复用同一批工具定义和会话操作。[CLI](../scripts/mgcanvas.mjs) · [联机会话](../app/cli-bridge.ts) · [页面工具](../app/canvas-tool-host.ts) · [MCP 用法](AI-CLI.md)
 
 ## 跨入口构建
