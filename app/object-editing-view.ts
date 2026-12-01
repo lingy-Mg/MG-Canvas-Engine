@@ -25,7 +25,7 @@ export interface ObjectEditingView{
   tableActions(action:(key:TableAction)=>void):void;
   tableMenu(choices:readonly TableMenuChoice[]):void;
   text(spec:TextFieldSpec):MountedTextField;
-  card(spec:CardFieldSpec):{frame:HTMLElement;plain:HTMLTextAreaElement;rich:HTMLDivElement;sheet:HTMLElement;mode:(source:boolean)=>void;close:()=>void};
+  card(spec:CardFieldSpec):{frame:HTMLElement;plain:HTMLTextAreaElement;rich:HTMLDivElement;sheet:HTMLElement;codeCopies:HTMLElement;mode:(source:boolean)=>void;close:()=>void};
 }
 
 // Each running canvas has its own view. A second editor cannot take over another editor's input.

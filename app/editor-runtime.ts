@@ -16,6 +16,7 @@ import type {CardKind} from "../core/card.ts";
 import {cardName,cardInk,cardOffsetAt,fittedCard,newCard,newFittedSticky} from "../features/card-content.ts";
 import {convertTextAndSticky,textConversionLabels,textConversionTarget} from "../features/text-conversion.ts";
 import {cardCapabilities,stickyCapabilities,styledCard} from "./card-editor.ts";
+import {CanvasCodeCopies} from "./canvas-code-copies.ts";
 import {placementBox,stickyColors,TextPlacement} from "./text-placement.ts";
 import {placementDragged} from "../features/placement.ts";
 import type {History} from "../core/history.ts";
@@ -247,7 +248,8 @@ let cardArmed:CardKind|undefined;
 let textPointer:{ id:number; type:string; start:Point; current:Point; moved?:boolean }|undefined;
 let nodeTap:{id:number;start:Point;finish:()=>void}|undefined;
 let vault=new AssetVault();
-const textOverlay=new TextOverlay(viewport,placeOverlay);
+const textOverlay=new TextOverlay(viewport,copyCode,placeOverlay);
+const canvasCodeCopies=new CanvasCodeCopies(viewport,source=>canvasCodeCopiesActive()?copyCode(source):Promise.resolve(false));
 let desktopDraftId=allocateId("draft"),desktopChanged=false,desktopImported=false,closingDesktop=false,desktopClosePending=false;
 let closeMode=untitledClose(undefined),desktopSaveError:string|undefined,desktopRenameHint:string|undefined;
 let desktopNamingId:Id|undefined,desktopConfirmedNode:Id|undefined;
@@ -572,6 +574,9 @@ function updateLayers(change?:ChangeSet){
 function wholePathMode(){
   return !paths.mode&&!inkArmed&&!textArmed&&!textOverlay.active&&!mind.active&&!mind.armed&&
     (!flow.mode||flow.mode==="connect")&&!flow.working&&!space&&editor.tool==="select";
+}
+function canvasCodeCopiesActive(){
+  return wholePathMode()&&!flow.mode&&!editor.busy&&!motion.active&&!reopening&&!outlineEditor.active;
 }
 type GroupAction="group"|"ungroup"|"enter"|"leave";
 const groupLabels:Record<GroupAction,string>={group:"创建流程组",ungroup:"取消分组",enter:"编辑组成员",leave:"退出组内编辑"};
@@ -1337,6 +1342,8 @@ function displayFrame(timestamp:number){
     pointerFeedback.draw(pointerOutline(),passive?flowDecor:undefined,editor.camera,activeTheme,width,height,ratio);
     hoveringConnection=Boolean(flowDecor?.draft&&flowDecor.arrow);
     placeOverlay(hoveringConnection);
+    if(canvasCodeCopiesActive())canvasCodeCopies.place(content?visibleScene([]):displayed,camera,width,height,region=>projector.query(region,scenePatch));
+    else canvasCodeCopies.clear();
     if(frame&&!downstream.scope&&!textOverlay.active&&!inkArmed){
       const count=marquee?.count??(editor.preview?outlined.length+(mindDecor?.range?.length??0):editor.selectedElementCount);
       const rect=viewport.getBoundingClientRect();
@@ -2338,7 +2345,8 @@ ui.on("layers","contextmenu",event=>{
   if(!row)return;
   event.preventDefault();openArrange(row.dataset.id,{x:event.clientX,y:event.clientY},row);
 });
-listen(canvas,"wheel",event=>{
+listen(viewport,"wheel",event=>{
+  if(event.target!==canvas&&!(event.target instanceof Element&&event.target.closest(".canvas-code-copies .code-copy")))return;
   const zoom=event.ctrlKey||event.metaKey;
   event.preventDefault();
   const point=local(event);
@@ -2630,7 +2638,7 @@ listen(document,"keydown",event=>{
     }
   }
   if(event.repeat&&(toolKey||key==="0")){event.preventDefault();return;}
-  if(event.key===" "&&onCanvas){space=true;updateChrome();event.preventDefault();}
+  if(event.key===" "&&onCanvas){space=true;canvasCodeCopies.clear();updateChrome();event.preventDefault();}
   else if(key===dockEscapeKey.toLowerCase()){
     event.preventDefault();
     if(nodeTap){nodeTap=undefined;editor.resetPointers();}
@@ -3649,11 +3657,23 @@ async function copyMarkdown(read:()=>string|undefined,message="已复制为 Mark
     const source=read();
     if(source===undefined)return;
     if(!source){clipboardStatus("Markdown 文档为空。");return;}
-    await writeMarkdownClipboard(source);
+    await writePlainClipboard(source);
     if(current())clipboardStatus(message,announce);
   }catch(error){if(current())clipboardFailure("无法复制 Markdown",error,announce);}
 }
-function writeMarkdownClipboard(source:string){
+async function copyCode(source:string){
+  const generation=editor.generation;
+  const current=()=>!lifetime.signal.aborted&&generation===editor.generation;
+  try{
+    await writePlainClipboard(source);
+    if(!current())return false;
+    clipboardStatus("已复制代码");return true;
+  }catch(error){
+    if(current())clipboardFailure("复制代码失败",error);
+    return false;
+  }
+}
+function writePlainClipboard(source:string){
   const clipboard=navigator.clipboard;
   if(typeof clipboard?.writeText==="function")return clipboard.writeText(source);
   // HTTP development previews can still copy from a user-initiated command.
@@ -4380,6 +4400,7 @@ return ()=>{
   desktopAutosave?.dispose();
   boardDownloads.dispose();
   pictureImports.cancel();
+  canvasCodeCopies.dispose();
   lifetime.abort();
   for(const dispose of cleanups.reverse())dispose();
   mounted=false;

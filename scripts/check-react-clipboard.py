@@ -142,10 +142,50 @@ def verify(page):
     assert wrapped["label"] == long and wrapped["width"] == 640 and wrapped["height"] > item["height"]
     undo()
 
-    markdown = "# Markdown 标题\n正文"
+    first_code = '  print("中文")  \n\n    缩进'
+    second_code = "\tkeep `literal`\n\n"
+    markdown = f"# Markdown 标题\n```python\n{first_code}\n```\n~~~text\n{second_code}\n~~~\n正文中有 `行内代码`"
+    bounds = canvas.bounding_box()
+    page.mouse.move(bounds["x"] + 35, bounds["y"] + 90)
     assert paste("剪贴板纯文本备份", markdown=markdown)
     document = new_item()
     assert document["content"]["kind"] == "markdown" and document["label"] == markdown
+    canvas_copies = page.locator(".canvas-code-copies").get_by_role("button", name="复制代码", exact=True)
+    expect(canvas_copies).to_have_count(2)
+    before_copy = state()
+    canvas_copies.first.click()
+    expect(status).to_contain_text("已复制代码")
+    expect(canvas_copies.first).to_have_attribute("title", "已复制")
+    assert page.evaluate("qaClipboardText") == first_code
+    canvas_copies.last.press("Enter")
+    expect(canvas_copies.last).to_have_attribute("title", "已复制")
+    assert page.evaluate("qaClipboardText") == second_code
+    assert state()["revision"] == before_copy["revision"]
+    assert new_item() == document
+
+    canvas.press("F2")
+    rich = page.get_by_role("textbox", name="Markdown 文档内容", exact=True)
+    expect(rich).to_be_focused()
+    expect(canvas_copies).to_have_count(0)
+    editor_copies = page.locator(".markdown-code-copies").get_by_role("button", name="复制代码", exact=True)
+    expect(editor_copies).to_have_count(2)
+    page.get_by_role("button", name="Markdown 源文", exact=True).click()
+    expect(editor_copies).to_have_count(0)
+    raw = page.get_by_role("textbox", name="Markdown 源文", exact=True)
+    draft_code = "    draft()  \n\n    more()"
+    raw.fill(markdown.replace(first_code, draft_code))
+    page.get_by_role("button", name="排版视图", exact=True).click()
+    rich.press("Control+a")
+    selection = page.evaluate("getSelection().toString()")
+    editor_copies.first.click()
+    expect(editor_copies.first).to_have_attribute("title", "已复制")
+    expect(rich).to_be_focused()
+    assert page.evaluate("getSelection().toString()") == selection
+    assert page.evaluate("qaClipboardText") == draft_code
+    assert state()["revision"] == before_copy["revision"]
+    rich.press("Escape")
+    expect(canvas_copies).to_have_count(2)
+    assert new_item() == document
     undo()
     assert paste("x" * 12001)
     expect(status).to_contain_text("文字过长")
@@ -186,7 +226,7 @@ def verify(page):
     page.evaluate("qaResumeImage()")
     assert "IMPORTING" not in state()["blockingReasons"]
     assert state()["board"]["id"] == "new-generation" and state()["board"]["objectCount"] == 0
-    print("React clipboard verified whole-board Markdown copy, focus, trust, exact text, image bytes, undo and generation isolation.")
+    print("React clipboard verified code blocks, whole-board Markdown, focus, trust, exact text, image bytes, undo and generation isolation.")
 
 
 if __name__ == "__main__":

@@ -34,6 +34,7 @@ export function GlyphLibrary(){
   <symbol id="glyph-ink-stroke" viewBox="0 0 24 24"><path d="M2.5 15.5c4-10 6.5-10 8.4-4.4s4.6 6.5 10.6-4"/></symbol>
   <symbol id="glyph-fold" viewBox="0 0 24 24"><path d="M5 7h14M5 17h14m-9-8 2 3 2-3m-4 6 2-3 2 3"/></symbol>
   <symbol id="glyph-check" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
+  <symbol id="glyph-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="3"/><path d="M16 8V7a3 3 0 0 0-3-3H7a3 3 0 0 0-3 3v6a3 3 0 0 0 3 3h1"/></symbol>
   <symbol id="glyph-curve" viewBox="0 0 24 24"><path d="M3 18c8 0 3-12 12-12h6m-18 9v6m15-18v6"/></symbol>
   <symbol id="glyph-insert" viewBox="0 0 24 24"><path d="m3 18 10-10m2-4v8m-4-4h8"/><rect x="2" y="16" width="5" height="5" rx="1"/></symbol>
   <symbol id="glyph-loop" viewBox="0 0 24 24"><path d="m5 18 7-13 7 13Z"/><circle cx="5" cy="18" r="2"/></symbol>

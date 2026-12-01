@@ -8,6 +8,7 @@ import type { Box,Camera } from "../core/geometry.ts";
 import type { TextObject } from "../core/document.ts";
 import type {CardObject} from "../core/document.ts";
 import {CardEditor} from "./card-editor.ts";
+import type {CopyCode} from "./code-copy-button.ts";
 import type {DraftTarget,TextDraft} from "../platform/workspace-store.ts";
 import {overflowEdit} from "../features/text-layout.ts";
 import { editKey, topicEditKey,textBoxWithSize,textHeight,MAX_LABEL_LENGTH,MAX_TOPIC_LENGTH,MAX_TEXT_LENGTH } from "../features/plain-text.ts";
@@ -42,7 +43,8 @@ export class TextOverlay {
   private beforeComposition={value:"",start:0,end:0};
   private endedAt=-Infinity;
   private reflow?:()=>void;
-  constructor(mount:HTMLElement,reflow?:()=>void){this.mount=mount;this.reflow=reflow;}
+  private copyCode:CopyCode;
+  constructor(mount:HTMLElement,copyCode:CopyCode,reflow?:()=>void){this.mount=mount;this.copyCode=copyCode;this.reflow=reflow;}
   onDraftChange?:()=>void;
   private editDraft(){this.edited=true;this.onDraftChange?.();}
   private clearDraft(){
@@ -87,7 +89,7 @@ export class TextOverlay {
       this.reflow?.();
       const next=this.card?.item;
       if(next&&next!==this.lastCardItem){this.lastCardItem=next;this.editDraft();}
-    },end,offset);
+    },end,this.copyCode,offset);
     if(creating)this.editDraft();
   }
   restyle(item:TextObject,target?:DraftTarget){

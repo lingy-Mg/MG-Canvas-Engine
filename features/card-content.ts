@@ -130,7 +130,9 @@ export function runFont(style:CardStyle,block:CardBlock,run:Inline){
   return standaloneFont(size,{fontFamily:style.fontFamily,fontWeight:weight,italic:style.italic||run.italic});
 }
 export type CardGlyphs=Readonly<{text:string;at:number;marker?:true;x:number;baseline:number;width:number;font:string;size:number;link?:boolean;strike?:boolean;underline?:boolean}>;
-type Band=Readonly<{kind:"quote"|"code";x:number;y:number;width:number;height:number}>;
+type Band=Readonly<{x:number;y:number;width:number;height:number}>&(
+  Readonly<{kind:"quote"}>|Readonly<{kind:"code";bodyStart:number;bodyEnd:number}>
+);
 export type CardLayout=Readonly<{glyphs:readonly CardGlyphs[];bands:readonly Band[];height:number;blocks:readonly {start:number;top:number;bottom:number}[]}>;
 const wordParts=/[A-Za-z0-9_]+|[^\S\n]+|[^\sA-Za-z0-9_]+|\n/gu;
 function cardMeasure(ctx:CanvasRenderingContext2D|undefined,font:string,size:number){
@@ -178,7 +180,10 @@ export function cardLayout(item:Pick<CardObject,"content"|"width"|"label">):Card
       }
     }
     endLine();
-    if(block.kind==="code"){y+=size*.5;bands.push({kind:"code",x:pad,y:top,width:width-2*pad,height:y-top});}
+    if(block.kind==="code"){
+      y+=size*.5;
+      bands.push({kind:"code",x:pad,y:top,width:width-2*pad,height:y-top,bodyStart:block.bodyStart,bodyEnd:block.bodyEnd});
+    }
     if(block.kind==="quote")bands.push({kind:"quote",x:pad,y:top,width:Math.max(2,size*.15),height:y-top});
     blocks.push({start:block.start,top,bottom:y});
   }

@@ -89,8 +89,11 @@ function CardInput({spec,source}:{spec:CardFieldSpec;source:boolean}){
     <div className="card-sheet">
       <textarea className="card-input" aria-label={sticky?"便签内容":"Markdown 源文"} placeholder={cardPlaceholders[spec.kind]}
         spellCheck={false} hidden={formatted}/>
-      <div className="markdown-field" contentEditable suppressContentEditableWarning spellCheck={false} role="textbox" aria-label="Markdown 文档内容"
-        aria-multiline="true" aria-placeholder={cardPlaceholders.markdown} hidden={!formatted}/>
+      <div className="markdown-content" hidden={!formatted}>
+        <div className="markdown-field" contentEditable suppressContentEditableWarning spellCheck={false} role="textbox" aria-label="Markdown 文档内容"
+          aria-multiline="true" aria-placeholder={cardPlaceholders.markdown}/>
+        <div className="markdown-code-copies"/>
+      </div>
     </div>
     <button type="button" className="card-source-switch" hidden={sticky} aria-pressed={source} onPointerDown={e=>e.preventDefault()}
       onClick={spec.changeMode}>{source?"排版视图":"Markdown 源文"}</button>
@@ -134,7 +137,7 @@ export function ObjectEditingLayer(){
         const id=++session;views.field.set({kind:"card",spec,source:false,session:id});
         const frame=layer.querySelector<HTMLElement>(".card-editor")!;
         return {frame,sheet:frame.querySelector<HTMLElement>(".card-sheet")!,plain:frame.querySelector("textarea")!,
-          rich:frame.querySelector<HTMLDivElement>(".markdown-field")!,
+          rich:frame.querySelector<HTMLDivElement>(".markdown-field")!,codeCopies:frame.querySelector<HTMLElement>(".markdown-code-copies")!,
           mode(source){const f=views.field.read();if(f?.session===id&&f.kind==="card"&&f.source!==source)views.field.set({...f,source});},close:()=>close(id)};
       }};
     const unbind=bindObjectEditingView(port);

@@ -896,6 +896,19 @@ button:disabled{cursor:default;opacity:.45}
 .markdown-field:focus-visible{outline:0}
 .markdown-field .card-block[data-block=space]{line-height:.87}
 .markdown-field pre{font-family:Consolas,"Cascadia Mono",monospace}
+.markdown-content{position:relative}
+.canvas-code-copies,.markdown-code-copies{position:absolute;inset:0;pointer-events:none}
+.canvas-code-copies{z-index:0}
+.code-copy{
+  position:absolute;display:grid;place-items:center;width:var(--code-copy-size,24px);height:var(--code-copy-size,24px);
+  padding:0;border:1px solid var(--line);border-radius:6px;background:var(--surface);color:var(--secondary);
+  pointer-events:auto;cursor:pointer;touch-action:manipulation;user-select:none
+}
+.canvas-code-copies .code-copy{left:0;top:0}
+.markdown-code-copies .code-copy{right:calc(4px - var(--code-copy-size))}
+.code-copy:is(:hover,:focus-visible){background:var(--hover);color:var(--text)}
+.code-copy[data-copied]{color:var(--accent-ink)}
+.code-copy svg{width:72%;height:72%;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
 .card-source-switch{position:absolute;right:6px;bottom:5px;border:0;border-radius:4px;padding:2px 7px;background:var(--surface);color:var(--muted);font:500 11px/1.5 var(--workspace-font);cursor:pointer}
 .card-source-switch:focus-visible,.card-source-switch:hover{outline:1px solid var(--focus);color:var(--text)}
 
