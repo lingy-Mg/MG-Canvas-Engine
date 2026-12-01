@@ -38,7 +38,9 @@
 
 ## 下载与许可
 
-在发行页下载 `Map-It-Out-版本-windows-x64-setup.exe`。安装包按当前用户安装，包含桌面工作台、`mgcanvas.exe` 和 WebView2 Evergreen 离线安装器。同页的 `.sha256` 文件可用来校验下载。从 0.2.17 起，安装向导、开始菜单和 Windows「已安装的应用」均显示「图个明白 · Map It Out」。从 MG Canvas 升级会沿用原安装目录。[Windows 发行版本](https://github.com/lingy-Mg/MG-Canvas-Engine/releases)
+在发行页下载 `Map-It-Out-版本-windows-x64-setup.exe`，用同页的 `.sha256` 文件校验。安装包按当前用户安装，包含桌面工作台和 `mgcanvas.exe`。从 0.2.17 起，安装向导、开始菜单和 Windows「已安装的应用」均显示「图个明白 · Map It Out」。从 MG Canvas 升级会沿用原安装目录。[Windows 发行版本](https://github.com/lingy-Mg/MG-Canvas-Engine/releases)
+
+从 0.2.19 起，安装向导会使用电脑上已有的 WebView2，仅在缺失时联网从微软下载。离线电脑可以先安装微软的 Evergreen 独立安装程序，再运行图个明白安装包。[微软 WebView2 下载](https://developer.microsoft.com/microsoft-edge/webview2/#download-section)
 
 <details>
 <summary>查看 Windows 安装向导</summary>
@@ -85,7 +87,7 @@ React 入口为 `app/main.tsx`。浏览器、CLI 导出和 Tauri 桌面前端共
 | `npm run verify` | 运行语法检查、Node 回归、构建、打包一致性检查和浏览器界面冒烟 |
 | `npm run check:storage-smoke` | 构建后验证浏览器自动保存、冲突与恢复 |
 | `npm run desktop:assets`、`npm run check:desktop` | 生成桌面前端并在 Chrome 中按 Tauri 的内容安全策略验证 |
-| `npm run clean` | 清空整个 `dist/`、测试报告目录和脚本的 Python 缓存 |
+| `npm run clean` | 清空 `dist/`、测试报告和 Python 缓存。加 `-- --native` 可一并清理 Rust 构建缓存与 Tauri 生成的 schema |
 
 浏览器检查需要 Python Playwright 和 Google Chrome。测试截图和报告写入 `dist/qa/` 或系统临时目录，长期保存的画板请放在 `dist/` 之外。安装 Windows 版后，可用 `mgcanvas.exe self-test` 后台自检，加 `--out` 保存样例 PNG。[安装版自检](docs/Device-Testing.md#安装版后台自检)
 

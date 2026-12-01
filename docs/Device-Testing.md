@@ -11,20 +11,20 @@ $mg = Join-Path $install.InstallLocation.Trim('"') 'mgcanvas.exe'
 & $mg self-test --out '.\Map It Out 自检.png'
 ```
 
-自检在隐藏且不激活的 WebView2 中运行。它使用内置样例检查图形创建、撤销重做、工程编码与重新读取，以及 PNG 尺寸和像素。成功返回一行含 `ok: true` 和检查项的 JSON，退出码为 0。可选的 `--out` 要求目标文件尚不存在。安装包提供 WebView2 离线安装器，运行自检只需图个明白 及其 WebView2 运行时。
+自检在隐藏且不激活的 WebView2 中运行。它使用内置样例检查图形创建、撤销重做、工程编码与重新读取，以及 PNG 尺寸和像素。成功返回一行含 `ok: true` 和检查项的 JSON，退出码为 0。可选的 `--out` 要求目标文件尚不存在。自检使用已安装的 WebView2 运行时，可在断网时执行。
 
 ## 桌面前端与安装包
 
 在项目根目录执行 `npm run desktop:assets` 和 `npm run check:desktop`。检查会核对工作台与独立 PNG 渲染页的本地资源、工作台的 IPC 权限，以及 Chrome 中的工程导出结果。[Tauri 配置](../src-tauri/tauri.conf.json)
 
-在已安装 Node.js、Rust x64 MSVC 工具链、Windows SDK 和 C++ Build Tools 的构建机上，从 x64 Native Tools 终端运行以下命令。npm 和 Cargo 使用仓库里的锁文件。首次构建需要取得依赖及 Tauri 的 NSIS 工具。每次打包时 Tauri 会联网查询微软当前的 WebView2 x64 离线安装器，并复用匹配的缓存。
+在已安装 Node.js、Rust x64 MSVC 工具链、Windows SDK 和 C++ Build Tools 的构建机上，从 x64 Native Tools 终端运行以下命令。npm 和 Cargo 使用仓库里的锁文件。首次构建需要取得依赖及 Tauri 的 NSIS 工具。安装包使用 Tauri 的 `downloadBootstrapper` 模式。
 
 ```powershell
 npm ci
 npm run desktop:build
 ```
 
-默认安装包在 `src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/`，实际路径以构建输出为准。包按当前用户安装，并内嵌微软 WebView2 Evergreen 离线安装器。需要调试原生宿主时，可用 `npm exec -- tauri build --debug --no-bundle --target x86_64-pc-windows-msvc -- --locked` 单独构建调试程序。
+默认安装包在 `src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/`，实际路径以构建输出为准。包按当前用户安装。目标机已有 WebView2 时直接使用，缺失时由安装向导联网下载引导程序并安装运行时。需要调试原生宿主时，可用 `npm exec -- tauri build --debug --no-bundle --target x86_64-pc-windows-msvc -- --locked` 单独构建调试程序。
 
 安装向导在新装和升级时自动使用 Windows 显示语言。中文 Windows 直接进入简体中文向导，其他语言使用英文。验收时可从曾保存英文的旧版升级，确认中文 Windows 直接显示中文欢迎页和升级提示。静默安装可继续使用 `/S`。
 
@@ -46,7 +46,7 @@ npm run desktop:build
 pwsh -File scripts/check-installed-desktop.ps1 -Installer "安装包路径.exe" -EvidenceDirectory dist/qa/windows-installed
 ```
 
-在 Windows 测试账户安装 NSIS 包，从安装目录启动应用并验证卸载。用尚未安装 WebView2 的测试环境断网安装，验证内嵌安装器能够补齐运行时。记录安装包 SHA-256、设备、DPI、系统和 WebView2 版本，再检查以下操作。
+在 Windows 测试账户安装 NSIS 包，从安装目录启动应用并验证卸载。在已有 WebView2 的测试环境断网安装并运行自检。在缺少 WebView2 的干净环境联网安装，验证安装向导从微软取得运行时并完成自检。离线部署到缺少运行时的电脑时，先单独安装微软的 Evergreen 独立安装程序。记录安装包 SHA-256、设备、DPI、系统和 WebView2 版本，再检查以下操作。
 
 - 打开或导入混排画板，移动图形、调整绑定连线并撤销。用实体触控板平移、缩放，在不同 DPI 的显示器间移动窗口，核对指针命中与文字清晰度。
 - 用中文输入法编辑流程节点和脑图主题，检查候选词确认、Tab、Enter、Esc 和失焦。用系统剪贴板复制文字、图片和混合选区。

@@ -11,7 +11,7 @@
 | [pdf-lib](https://github.com/Hopding/pdf-lib)、`@pdf-lib/standard-fonts`、`@pdf-lib/upng`、[pako](https://github.com/nodeca/pako)、[tslib](https://github.com/microsoft/tslib) | MIT、zlib 和 0BSD | 本地前端的 PDF 编码 |
 | [PptxGenJS](https://github.com/gitbrent/PptxGenJS) 与 [JSZip](https://github.com/Stuk/jszip) | MIT，JSZip 随本产品按 MIT 分发 | 本地前端的 PowerPoint 编码 |
 | [Tauri 与其他 Rust crates](https://crates.io/crates/tauri) | 按 crate 分别授权 | 每个 Windows 发行版本附 `THIRD-PARTY-RUST.txt`，其中列有锁定版本、源码和许可文本 |
-| [Microsoft Edge WebView2 Runtime 与 SDK](https://developer.microsoft.com/microsoft-edge/webview2/) | Microsoft WebView2 适用条款 | Evergreen 离线安装器与 Windows 程序的 WebView2 加载器 |
+| [Microsoft Edge WebView2 Runtime 与 SDK](https://developer.microsoft.com/microsoft-edge/webview2/) | Microsoft WebView2 适用条款 | Windows 程序使用 WebView2 加载器；所需 Evergreen 运行时由系统提供，缺失时由安装向导从微软下载 |
 | [NSIS 3.13 与 LZMA 解压模块](https://nsis.sourceforge.io/License) | zlib/libpng、CPL-1.0 与 LZMA 链接例外 | Windows 安装器及其卸载程序。[对应源码](https://sourceforge.net/projects/nsis/files/NSIS%203/3.13/) |
 | [nsis-tauri-utils 0.5.3](https://github.com/tauri-apps/nsis-tauri-utils/tree/nsis_tauri_utils-v0.5.3) | MIT 或 Apache-2.0 | Windows 安装器插件，随本产品按 MIT 分发 |
 

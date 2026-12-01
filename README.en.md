@@ -38,7 +38,9 @@ The in-depth guides are in Chinese. [Canvas controls and shortcuts](docs/Editing
 
 ## Download and license
 
-Download `Map-It-Out-VERSION-windows-x64-setup.exe` from the releases page. The per-user installer includes the workbench, `mgcanvas.exe` and the WebView2 Evergreen offline installer. Use the accompanying `.sha256` file to verify the download. Starting with 0.2.17, the installer, Start menu and Windows Installed apps list display “图个明白 · Map It Out”. Upgrades from MG Canvas use the existing installation directory. [Windows releases](https://github.com/lingy-Mg/MG-Canvas-Engine/releases)
+Download `Map-It-Out-VERSION-windows-x64-setup.exe` from the releases page. Use the accompanying `.sha256` file to verify the download. The per-user installer includes the workbench and `mgcanvas.exe`. Starting with 0.2.17, the installer, Start menu and Windows Installed apps list display “图个明白 · Map It Out”. Upgrades from MG Canvas use the existing installation directory. [Windows releases](https://github.com/lingy-Mg/MG-Canvas-Engine/releases)
+
+Starting with 0.2.19, setup uses the WebView2 Runtime already on the PC and downloads it from Microsoft only if missing. On offline PCs, install the Evergreen Standalone Installer before running Map It Out setup. [Get Microsoft WebView2](https://developer.microsoft.com/microsoft-edge/webview2/#download-section)
 
 <details>
 <summary>Preview the Windows installer</summary>
@@ -85,7 +87,7 @@ The React entry point is `app/main.tsx`. The browser, CLI exports and Tauri desk
 | `npm run verify` | Syntax, Node regressions, the build, bundle consistency and browser UI smoke tests |
 | `npm run check:storage-smoke` | Browser autosave, conflicts and recovery after building |
 | `npm run desktop:assets`, then `npm run check:desktop` | Builds desktop assets and checks them in Chrome with Tauri's content security policy |
-| `npm run clean` | Clears all of `dist/`, test reports and Python script caches |
+| `npm run clean` | Clears `dist/`, test reports and Python caches. Add `-- --native` to also clear Rust build output and generated Tauri schemas |
 
 Browser checks require Python Playwright and Google Chrome. Screenshots and reports go to `dist/qa/` or the system temporary directory. Keep boards you want to retain outside `dist/`. For an installed copy, run `mgcanvas.exe self-test` and add `--out` to save a sample PNG. [Installed-app self-test](docs/Device-Testing.md#安装版后台自检)
 

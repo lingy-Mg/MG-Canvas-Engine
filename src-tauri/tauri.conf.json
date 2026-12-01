@@ -50,7 +50,7 @@
         "languages": ["SimpChinese", "English"],
         "displayLanguageSelector": false
       },
-      "webviewInstallMode": { "type": "offlineInstaller" }
+      "webviewInstallMode": { "type": "downloadBootstrapper" }
     }
   }
 }

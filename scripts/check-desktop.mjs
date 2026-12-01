@@ -87,7 +87,7 @@ assert.deepEqual(bundle.windows, {
     languages: ["SimpChinese", "English"],
     displayLanguageSelector: false,
   },
-  webviewInstallMode: { type: "offlineInstaller" },
+  webviewInstallMode: { type: "downloadBootstrapper" },
 });
 const hooks = await read(resolve(host, bundle.windows.nsis.installerHooks));
 assert.doesNotMatch(hooks, /^\s*!(?:define|insertmacro)\s+MUI_LANGDLL_/m);
