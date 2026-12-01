@@ -887,7 +887,15 @@ button:disabled{cursor:default;opacity:.45}
 .card-sheet [data-block="heading"]:not(:first-child){margin-top:.23em}
 .card-sheet [data-block="space"]{min-height:.87em}
 .card-sheet [data-block="quote"]{padding-inline-start:.65em;border-inline-start:.15em solid color-mix(in srgb,currentColor 42%,transparent)}
-.card-sheet [data-block="code"]{padding:.5em .8em;background:color-mix(in srgb,currentColor 7%,transparent);border-radius:4px}
+.card-sheet [data-block="code"]{
+  isolation:isolate;margin-inline:calc(-1 * var(--code-block-outset,0px));padding-block:.5em;
+  padding-inline:calc(.8em + .5 * var(--code-block-outset,0px)) calc(.8em + 1.5 * var(--code-block-outset,0px));
+  font-family:Consolas,"Cascadia Mono",monospace
+}
+.card-sheet [data-block="code"]::before{
+  content:"";position:absolute;inset:2px 0;z-index:-1;border-radius:8px;
+  background:color-mix(in srgb,currentColor 8%,transparent);pointer-events:none
+}
 .card-block[data-marker]::before{position:absolute;content:attr(data-marker);margin-inline-start:-1.4em}
 .card-block code{font-family:Consolas,"Cascadia Mono",monospace}
 .card-block a{color:inherit;text-decoration:underline;text-underline-offset:.15em}
@@ -895,20 +903,19 @@ button:disabled{cursor:default;opacity:.45}
 .card-editor:not([data-composing]) .markdown-field[data-empty]::before{content:attr(aria-placeholder);position:absolute;inset:0;color:var(--card-placeholder-ink);pointer-events:none;user-select:none}
 .markdown-field:focus-visible{outline:0}
 .markdown-field .card-block[data-block=space]{line-height:.87}
-.markdown-field pre{font-family:Consolas,"Cascadia Mono",monospace}
 .markdown-content{position:relative}
 .canvas-code-copies,.markdown-code-copies{position:absolute;inset:0;pointer-events:none}
 .canvas-code-copies{z-index:0}
 .code-copy{
   position:absolute;display:grid;place-items:center;width:var(--code-copy-size,24px);height:var(--code-copy-size,24px);
-  padding:0;border:1px solid var(--line);border-radius:6px;background:var(--surface);color:var(--secondary);
+  padding:0;border:0;border-radius:50%;background:transparent;color:inherit;
   pointer-events:auto;cursor:pointer;touch-action:manipulation;user-select:none
 }
 .canvas-code-copies .code-copy{left:0;top:0}
-.markdown-code-copies .code-copy{right:calc(4px - var(--code-copy-size))}
-.code-copy:is(:hover,:focus-visible){background:var(--hover);color:var(--text)}
-.code-copy[data-copied]{color:var(--accent-ink)}
-.code-copy svg{width:72%;height:72%;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
+.code-copy:is(:hover,:focus-visible,[data-copied]){background:color-mix(in srgb,currentColor 12%,transparent)}
+.code-copy:focus-visible{outline:1px solid currentColor;outline-offset:1px}
+.code-copy svg{width:68%;height:68%;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;opacity:.66;pointer-events:none}
+.code-copy:is(:hover,:focus-visible,[data-copied]) svg{opacity:1}
 .card-source-switch{position:absolute;right:6px;bottom:5px;border:0;border-radius:4px;padding:2px 7px;background:var(--surface);color:var(--muted);font:500 11px/1.5 var(--workspace-font);cursor:pointer}
 .card-source-switch:focus-visible,.card-source-switch:hover{outline:1px solid var(--focus);color:var(--text)}
 

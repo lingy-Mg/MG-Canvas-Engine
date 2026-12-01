@@ -121,6 +121,7 @@ export function cardPlaceholderInk(item:CardObject,theme:WorkspaceTheme,backdrop
   return autoLabelInk(canvasThemes[contrastInk(surface)==="#fff"?"dark":"light"].mutedInk,surface);
 }
 export const cardPadding=(kind:CardKind,width:number,size:number)=>Math.min(width*.14,kind==="markdown"?Math.max(20,size*1.75):Math.max(12,size*.9));
+export const codeBlockOutset=(padding:number)=>Math.min(18,padding*.8);
 export function blockSize(block:CardBlock,base:number){
   return base*(block.kind==="heading"?[1,2,1.55,1.28,1.13,1.05,1][block.level??1]:block.kind==="code"?.91:1);
 }
@@ -131,7 +132,7 @@ export function runFont(style:CardStyle,block:CardBlock,run:Inline){
 }
 export type CardGlyphs=Readonly<{text:string;at:number;marker?:true;x:number;baseline:number;width:number;font:string;size:number;link?:boolean;strike?:boolean;underline?:boolean}>;
 type Band=Readonly<{x:number;y:number;width:number;height:number}>&(
-  Readonly<{kind:"quote"}>|Readonly<{kind:"code";bodyStart:number;bodyEnd:number}>
+  Readonly<{kind:"quote"}>|Readonly<{kind:"code";bodyStart:number;bodyEnd:number;rightPadding:number}>
 );
 export type CardLayout=Readonly<{glyphs:readonly CardGlyphs[];bands:readonly Band[];height:number;blocks:readonly {start:number;top:number;bottom:number}[]}>;
 const wordParts=/[A-Za-z0-9_]+|[^\S\n]+|[^\sA-Za-z0-9_]+|\n/gu;
@@ -145,11 +146,14 @@ export function cardLayout(item:Pick<CardObject,"content"|"width"|"label">):Card
   const {width,content:style,label}=item,ctx=topicMeasureContext(),cached=cache.get(style);
   if(cached?.label===label&&cached.width===width&&cached.context===ctx)return cached.layout;
   const pad=cardPadding(style.kind,width,style.fontSize),glyphs:CardGlyphs[]=[],bands:Band[]=[],blocks:{start:number;top:number;bottom:number}[]=[];
+  const codeOutset=codeBlockOutset(pad);
   let y=pad;
   for(const block of style.kind==="sticky"?stickyBlocks(label):cardBlocks(label)){
     const size=blockSize(block,style.fontSize),line=size*(block.kind==="heading"?1.28:1.5);
     const indent=block.kind==="list"?size*(1.5+(block.level??0)):block.kind==="quote"||block.kind==="code"?size*.8:0;
     const left=pad+Math.min(indent,Math.max(0,width-2*pad-size)),room=Math.max(1,width-pad-left-(block.kind==="code"?size*.6:0));
+    // Reuse the card padding for the control so existing cards keep their wrap width and height.
+    const textLeft=block.kind==="code"?left-codeOutset/2:left;
     const top=y;
     if(block.kind==="space"){y+=line*.58;blocks.push({start:block.start,top,bottom:y});continue;}
     if(block.kind==="heading"&&y>pad)y+=size*.23;
@@ -167,7 +171,7 @@ export function cardLayout(item:Pick<CardObject,"content"|"width"|"label">):Card
       let at=run.at??block.bodyStart;
       const measure=cardMeasure(ctx,font,size);
       const add=(s:string,w:number)=>{
-        glyphs.push({text:s,at,x:left+x,baseline:y+(line-size)/2+size*.85,width:w,font,size,
+        glyphs.push({text:s,at,x:textLeft+x,baseline:y+(line-size)/2+size*.85,width:w,font,size,
           ...(run.link?{link:true}:{}),...(run.strike||style.strike?{strike:true}:{}),...(style.underline?{underline:true}:{})});x+=w;at+=s.length;
       };
       for(const token of run.text.match(wordParts)??[]){
@@ -182,7 +186,9 @@ export function cardLayout(item:Pick<CardObject,"content"|"width"|"label">):Card
     endLine();
     if(block.kind==="code"){
       y+=size*.5;
-      bands.push({kind:"code",x:pad,y:top,width:width-2*pad,height:y-top,bodyStart:block.bodyStart,bodyEnd:block.bodyEnd});
+      const right=width-pad+codeOutset;
+      bands.push({kind:"code",x:pad-codeOutset,y:top+2,width:width-2*(pad-codeOutset),height:y-top-4,
+        bodyStart:block.bodyStart,bodyEnd:block.bodyEnd,rightPadding:right-textLeft-room});
     }
     if(block.kind==="quote")bands.push({kind:"quote",x:pad,y:top,width:Math.max(2,size*.15),height:y-top});
     blocks.push({start:block.start,top,bottom:y});

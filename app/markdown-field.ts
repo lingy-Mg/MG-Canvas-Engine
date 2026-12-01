@@ -1,6 +1,6 @@
-import {blockSize,cardBlocks} from "../features/card-content.ts";
+import {blockSize,cardBlocks,codeBlockOutset} from "../features/card-content.ts";
 import type {InlineMark} from "../features/card-content.ts";
-import {codeCopyButton,codeCopySize} from "./code-copy-button.ts";
+import {codeCopyButton,codeCopyInset,codeCopySize} from "./code-copy-button.ts";
 import type {CopyCode} from "./code-copy-button.ts";
 
 type Delimiters={open:string;close:string};
@@ -67,11 +67,16 @@ export class MarkdownField{
     this.copyLayer.replaceChildren(buttons);
   }
   placeCodeButtons(gutter:number){
-    const positions=this.codeButtons.map(({block})=>({top:block.offsetTop+2,size:codeCopySize(block.offsetHeight,gutter)}));
+    const outset=codeBlockOutset(gutter);
+    this.root.parentElement?.style.setProperty("--code-block-outset",outset+"px");
+    const positions=this.codeButtons.map(({block})=>({
+      top:block.offsetTop+2+codeCopyInset,size:codeCopySize(block.offsetHeight-4,parseFloat(getComputedStyle(block).paddingRight))
+    }));
     this.codeButtons.forEach(({button},index)=>{
       const {top,size}=positions[index];
       button.hidden=size<16;
       button.style.top=top+"px";
+      button.style.right=codeCopyInset-outset+"px";
       button.style.setProperty("--code-copy-size",size+"px");
     });
   }

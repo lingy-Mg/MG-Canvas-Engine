@@ -169,6 +169,14 @@ def verify(page):
     expect(canvas_copies).to_have_count(0)
     editor_copies = page.locator(".markdown-code-copies").get_by_role("button", name="复制代码", exact=True)
     expect(editor_copies).to_have_count(2)
+    panels = rich.locator('pre[data-block="code"]')
+    for panel, button in zip(panels.all(), editor_copies.all(), strict=True):
+        block, control = panel.bounding_box(), button.bounding_box()
+        assert control["y"] > block["y"] and control["y"] + control["height"] < block["y"] + block["height"]
+        assert control["x"] + control["width"] < block["x"] + block["width"]
+        assert panel.evaluate("""pre=>{
+            const r=document.createRange();r.selectNodeContents(pre);return r.getBoundingClientRect().right;
+        }""") < control["x"]
     page.get_by_role("button", name="Markdown 源文", exact=True).click()
     expect(editor_copies).to_have_count(0)
     raw = page.get_by_role("textbox", name="Markdown 源文", exact=True)

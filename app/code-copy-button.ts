@@ -1,8 +1,7 @@
 export type CopyCode=(source:string)=>Promise<boolean>;
 
-// Keep most of the control in the card's side padding, clear of the code.
 export const codeCopyInset=4;
-export const codeCopySize=(height:number,gutter:number)=>Math.min(24,height-4,gutter+codeCopyInset-2);
+export const codeCopySize=(height:number,rightPadding:number)=>Math.min(24,height-2*codeCopyInset,rightPadding-codeCopyInset-2);
 
 export function codeCopyButton(copy:()=>Promise<boolean>){
   const button=document.createElement("button");

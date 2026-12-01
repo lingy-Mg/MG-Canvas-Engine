@@ -1342,7 +1342,8 @@ function displayFrame(timestamp:number){
     pointerFeedback.draw(pointerOutline(),passive?flowDecor:undefined,editor.camera,activeTheme,width,height,ratio);
     hoveringConnection=Boolean(flowDecor?.draft&&flowDecor.arrow);
     placeOverlay(hoveringConnection);
-    if(canvasCodeCopiesActive())canvasCodeCopies.place(content?visibleScene([]):displayed,camera,width,height,region=>projector.query(region,scenePatch));
+    if(canvasCodeCopiesActive())canvasCodeCopies.place(content?visibleScene([]):displayed,camera,width,height,activeTheme,
+      region=>projector.query(region,scenePatch));
     else canvasCodeCopies.clear();
     if(frame&&!downstream.scope&&!textOverlay.active&&!inkArmed){
       const count=marquee?.count??(editor.preview?outlined.length+(mindDecor?.range?.length??0):editor.selectedElementCount);

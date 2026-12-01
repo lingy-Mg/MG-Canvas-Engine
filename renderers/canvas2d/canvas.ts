@@ -396,7 +396,14 @@ export class CanvasView {
       c.save();c.translate(b.at.x+w/2,b.at.y+h/2);c.rotate(b.rotation);c.translate(-w/2,-h/2);
       c.beginPath();c.rect(0,0,w,h);c.clip();c.fillStyle=ink;
       for(const band of layout.bands){
-        c.save();c.globalAlpha*=band.kind==="code"?.07:.42;c.fillRect(band.x,band.y,band.width,band.height);c.restore();
+        c.save();
+        if(band.kind==="code"){
+          c.globalAlpha*=.08;c.beginPath();
+          c.roundRect(band.x,band.y,band.width,band.height,Math.min(8,band.width/2,band.height/2));c.fill();
+        }else{
+          c.globalAlpha*=.42;c.fillRect(band.x,band.y,band.width,band.height);
+        }
+        c.restore();
       }
       c.textAlign="left";c.textBaseline="alphabetic";
       for(const run of layout.glyphs){
