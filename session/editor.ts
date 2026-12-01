@@ -22,7 +22,8 @@ import type {TextEdge} from "./text-width.ts";
 import {resizeTableBand} from "../features/table-geometry.ts";
 import type {TableDivider} from "../features/table-geometry.ts";
 import type {TableObject} from "../core/table.ts";
-import { moveObjects, movePatches, objectOrigin, planMapOrigin, planMove } from "./transform.ts";
+import { moveObjects, movePatches, objectOrigin, planMapOrigin } from "./transform.ts";
+import {planBoardMove} from "../scene/section-move.ts";
 import type {DragAlignment} from "./drag-alignment.ts";
 import type { MovePlan, MovePreview, ObjectCopies } from "./transform.ts";
 import type { BoardDocument,Id,TextObject,VectorPath } from "../core/document.ts";
@@ -372,7 +373,7 @@ export class EditorSession {
   }
   moveSelection(delta:Point):boolean {
     if(this.busy||!this.picked.length||this.selectionLocked)return false;
-    const r=this.apply({label:"微移对象",patches:movePatches(moveObjects(planMove(this.doc,this.picked,undefined,this.hiddenIds),delta))});
+    const r=this.apply({label:"微移对象",patches:movePatches(moveObjects(planBoardMove(this.doc,this.picked,this.hiddenIds),delta))});
     if(r)this.emit(r);
     return Boolean(r);
   }
@@ -401,7 +402,7 @@ export class EditorSession {
     if(!origin)return false;
     const delta={x:values.x-origin.x,y:values.y-origin.y};
     if(!delta.x&&!delta.y)return false;
-    const moved=moveObjects(planMove(this.doc,this.picked,undefined,this.hiddenIds),delta);
+    const moved=moveObjects(planBoardMove(this.doc,this.picked,this.hiddenIds),delta);
     const r=this.apply({label:"修改对象变换",patches:movePatches(moved)});
     if(r)this.emit(r);
     return Boolean(r);
@@ -585,7 +586,7 @@ export class EditorSession {
       if(!g.drag){
         const prepared=this.prepareDrag?.(g.dragIds,this.camera,Boolean(g.copy));
         if(g.copy&&!prepared?.copies){g.action="tap";this.emit();return;}
-        g.drag=prepared??{plan:planMove(this.doc,g.dragIds,undefined,this.hiddenIds)};
+        g.drag=prepared??{plan:planBoardMove(this.doc,g.dragIds,this.hiddenIds)};
       }
       const {plan,alignment,copies}=g.drag;
       if(!plan.movers.length&&!plan.connectors.length)return;

@@ -2,6 +2,8 @@ import type {BoardDocument} from "../core/document.ts";
 import {DEFAULT_SECTION_TITLE,SECTION_DESCRIPTION_LIMIT,SECTION_MAX_SIZE,SECTION_MIN,SECTION_TITLE_LIMIT} from "../core/section.ts";
 import type {SectionObject} from "../core/section.ts";
 import type {EditorSession} from "../session/editor.ts";
+import {moveObjects} from "../session/transform.ts";
+import {planBoardMove} from "../scene/section-move.ts";
 import {propertySection} from "./property-choices.ts";
 import {liveProperties} from "./property-draft.ts";
 import {propertyWidget} from "./property-view.ts";
@@ -28,7 +30,8 @@ export function sectionProperties(editor:EditorSession,item:SectionObject,enable
   live.watch(()=>{for(const field of form.querySelectorAll<HTMLInputElement>('input[name="section-color"]'))
     field.checked=field.value===section(editor.doc).color;});
   for(const [key,caption] of [["x","X"],["y","Y"]] as const)
-    live.number(geometry,key,caption,d=>section(d).at[key],(d,n)=>({...section(d),at:{...section(d).at,[key]:n}}),undefined,undefined,true);
+    live.number(geometry,key,caption,d=>section(d).at[key],(d,n)=>
+      moveObjects(planBoardMove(d,[item.id],editor.hiddenIds),{x:0,y:0,[key]:n-section(d).at[key]}),undefined,undefined,true);
   for(const [key,caption] of [["width","W 宽度"],["height","H 高度"]] as const)
     live.number(geometry,key,caption,d=>section(d)[key],(d,n)=>({...section(d),[key]:n}),SECTION_MIN[key],SECTION_MAX_SIZE,true);
   return {live,content,geometry};

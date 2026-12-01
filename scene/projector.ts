@@ -5,7 +5,7 @@ import type { ChangeSet } from "../core/history.ts";
 import { alignmentBounds,mergeBounds,projectGeometry,sectionsBehind } from "./board.ts";
 import {connectorLabelPlacements,hasConnectorLabel,labelIndexBounds,placeConnectorLabels} from "./connector-labels.ts";
 import {DragAlignment} from "../session/drag-alignment.ts";
-import {planMove} from "../session/transform.ts";
+import {planBoardMove} from "./section-move.ts";
 import type {ObjectCopies} from "../session/transform.ts";
 import type { DrawGroup,Scene } from "./board.ts";
 import type {PaintedTopic} from "./mindmap-motion.ts";
@@ -272,19 +272,14 @@ export class SceneProjection {
   }
   prepareDrag(selected:readonly Id[],viewport:Rect,zoom:number,audit?:(work:AlignmentQueryWork)=>void,
     display?:ReadonlyMap<Id,BoardObject>,patch?:ReadonlyMap<Id,DrawGroup>){
-    const excluded=new Set(selected),lines=new Set<Connector>(),doc=this.doc;
+    const excluded=new Set(selected),doc=this.doc;
+    let plan=planBoardMove(doc,selected,this.hidden,{query:area=>this.query(area,patch),incident:id=>this.adjacency.get(id),display});
     let source:Rect|undefined;
-    for(const id of excluded){
-      const item=display?.get(id)??doc.objects[id];
-      if(!item||this.hidden.has(id))continue;
-      if(item.kind==="connector"){lines.add(item);continue;}
-      for(const edge of this.adjacency.get(id)??[]){
-        const line=doc.objects[edge];if(line.kind==="connector")lines.add(line);
-      }
-      const group=this.group(id,patch);
+    for(const mover of plan.movers){
+      excluded.add(mover.id);
+      const item=display?.get(mover.id)??mover,group=this.group(mover.id,patch);
       if(group)source=mergeBounds(source,alignmentBounds(item,group.bounds));
     }
-    let plan=planMove(doc,selected,lines,this.hidden);
     if(display?.size){
       // Take over the visible layout pose. Drag transactions keep integer document coordinates.
       const movers=plan.movers.map(item=>{
@@ -297,7 +292,7 @@ export class SceneProjection {
         const endpoint=(e:Connector["from"])=>e.kind==="free"?{...e,point:gridPoint(e.point)}:e;
         return {...pose,from:endpoint(pose.from),to:endpoint(pose.to),waypoints:pose.waypoints.map(gridPoint)};
       });
-      plan={movers,connectors};
+      plan={...plan,movers,connectors};
     }
     return {plan,alignment:this.dragAlignment(source,viewport,zoom,excluded,audit)};
   }

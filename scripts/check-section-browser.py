@@ -116,8 +116,10 @@ def check(page, context, preview, screenshots):
     page.mouse.click(right + 42, top + 70)
     drag((left + 30, top + 20), (left + 65, top + 52))
     moved = export_board()
-    assert moved["objects"][section["id"]]["at"] != section["at"]
-    assert moved["objects"][table["id"]] == table
+    moved_at = moved["objects"][section["id"]]["at"]
+    assert moved_at != section["at"]
+    assert moved["objects"][table["id"]]["at"] == {
+        axis: table["at"][axis] + moved_at[axis] - section["at"][axis] for axis in ("x", "y")}
     page.locator("#undo").click()
     assert export_board() == doc
 

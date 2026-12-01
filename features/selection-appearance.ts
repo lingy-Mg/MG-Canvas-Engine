@@ -4,7 +4,8 @@ import {automaticTextColor} from "../core/text-style.ts";
 import type { Point } from "../core/geometry.ts";
 import { MIN_INK_WIDTH, MAX_INK_WIDTH, validInkGeometry } from "./ink.ts";
 import type { EditorSession } from "../session/editor.ts";
-import { moveObjects, movePatches, planMove } from "../session/transform.ts";
+import { moveObjects, movePatches } from "../session/transform.ts";
+import {planBoardMove} from "../scene/section-move.ts";
 import type { MovePlan } from "../session/transform.ts";
 
 type PaintValue = string | number;
@@ -61,7 +62,7 @@ export class SelectionProperties {
     this.doc=doc;
     this.editor=editor;this.locks=editor.lockRevision;this.visibility=editor.visibilityRevision;this.history=editor.history;this.generation=editor.generation;this.ids=editor.selectedIds;
     if(this.ids.length<2)return;
-    this.movePlan=planMove(doc,this.ids,undefined,editor.hiddenIds);
+    this.movePlan=planBoardMove(doc,this.ids,editor.hiddenIds);
     for(const key of Object.keys(captions) as AppearanceKey[]){
       const first=member(doc.objects[this.ids[0]],key);
       if(!first)continue;
