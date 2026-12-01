@@ -1,6 +1,6 @@
 [package]
 name = "mg-canvas-desktop"
-version = "0.2.15"
+version = "0.2.16"
 edition = "2021"
 description = "Local desktop host for MG Canvas"
 default-run = "mg-canvas-desktop"
