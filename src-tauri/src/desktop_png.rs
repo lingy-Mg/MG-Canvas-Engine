@@ -30,6 +30,18 @@ type RenderResult = Result<(Vec<u8>, Value), String>;
 
 /// Run one offline render on the Windows CLI's main thread.
 pub fn render(project: Option<String>, options: Value) -> RenderResult {
+    run(project.map(String::into_bytes), options, decode_result)
+}
+
+pub fn disk_tool(project: Option<Vec<u8>>, options: Value) -> RenderResult {
+    run(project, options, decode_disk_result)
+}
+
+fn run(
+    project: Option<Vec<u8>>,
+    options: Value,
+    decode: fn(Vec<u8>) -> RenderResult,
+) -> RenderResult {
     let profile = tempfile::Builder::new()
         .prefix("mgcanvas-webview-")
         .tempdir()
@@ -49,7 +61,7 @@ pub fn render(project: Option<String>, options: Value) -> RenderResult {
     let page = packaged(PAGE)?;
     let script = packaged(SCRIPT)?;
 
-    let project = Mutex::new(project.map(String::into_bytes));
+    let project = Mutex::new(project);
     let options = options.to_string().into_bytes();
     let (result_tx, result_rx) = mpsc::sync_channel(1);
     let protocol_result = result_tx.clone();
@@ -87,7 +99,7 @@ pub fn render(project: Option<String>, options: Value) -> RenderResult {
                     complete(
                         ctx.app_handle(),
                         &protocol_result,
-                        decode_result(request.into_body()),
+                        decode(request.into_body()),
                     );
                     response(StatusCode::NO_CONTENT, "text/plain", Vec::new())
                 }
@@ -263,6 +275,21 @@ fn decode_result(mut body: Vec<u8>) -> RenderResult {
         }
         _ => Err(invalid()),
     }
+}
+
+fn decode_disk_result(mut body: Vec<u8>) -> RenderResult {
+    let invalid = || "RENDER_FAILED: Invalid response from the project engine".to_string();
+    let end = body
+        .iter()
+        .take(8 * 1024 * 1024)
+        .position(|&b| b == b'\n')
+        .ok_or_else(invalid)?;
+    let report: Value = serde_json::from_slice(&body[..end]).map_err(|_| invalid())?;
+    if report["ok"].as_bool().is_none() || body.len() - end - 1 > 72 * 1024 * 1024 {
+        return Err(invalid());
+    }
+    body.drain(..=end);
+    Ok((body, report))
 }
 
 #[cfg(test)]

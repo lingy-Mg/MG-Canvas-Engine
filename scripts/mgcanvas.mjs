@@ -4,6 +4,7 @@ import { MIND_LAYOUTS } from "../core/document.ts";
 import { AssetVault } from "../features/image-assets.ts";
 import { arrangeSchema, executeBatch, CommandError, operationFields, readBoard, reject } from "../features/board-commands.ts";
 import { CONTEXT_FORMAT, readBoardContext } from "../features/board-context.ts";
+import {readBoardOutline} from "../features/board-outline.ts";
 import { canvasReadSchema } from "../platform/canvas-tools.ts";
 import { validateToolInput } from "../platform/canvas-tool-input.ts";
 import { encodeProject } from "../platform/project.ts";
@@ -11,13 +12,14 @@ import {encodeProjectArchive,readProjectInput} from "../platform/project-archive
 import { canvasThemes } from "../platform/theme.ts";
 import { EditorSession } from "../session/editor.ts";
 import { startBridge, sessionCall } from "./ai/bridge.mjs";
-import { newOutput, openProject, preview, saveProject } from "./ai/files.mjs";
+import { newOutput, openOutline, openProject, preview, saveProject } from "./ai/files.mjs";
 import { pack, verifyArchive } from "./ai/archive.mjs";
 import { renderPng } from "./ai/png.mjs";
 
 const flags={
   help:[], capabilities:[], new:["out","id","format"], serve:["file","session","port"],
   inspect:["file","session","id","map","kind"], context:["file","session","id","kind","query","offset","limit","rev"], status:["file","session"],
+  outline:["file","session","map","branch","depth","ids","offset","limit","rev"],
   "edit-state":["session","id"], "set-layer":["session","id","rev","locked","visible"],
   apply:["file","session","batch"], save:["session","rev"], undo:["session","rev"], redo:["session","rev"],
   receipt:["session","id"], export:["file","session","out","format"], preview:["file","session","out"],
@@ -27,6 +29,7 @@ const exits={USAGE:2,INVALID:2,NOT_FOUND:2,TOO_LARGE:2,STALE:3,CONFLICT:3,ID_CON
   IO:4,OFFLINE:4,FORBIDDEN:4,RENDER_DEPENDENCY:4,BROWSER_UNAVAILABLE:4,RENDER_FAILED:4,UNKNOWN_OUTCOME:5};
 const help={protocol:"mgcanvas-cli/1",usage:"node scripts/mgcanvas.mjs COMMAND --file PATH | --session DESCRIPTOR [options]",
   commands:flags,operations:operationFields,objectKinds:["shape","connector","mindmap","text","image","attachment","ink","path","table","section"],
+  outline:"Board directory by default. --map ID|TITLE reads one level; --branch ID|TITLE reads a subtree. --depth N|all, --ids true, --limit N, --offset N, --rev REV. Markdown is in the markdown field.",
   operationDetails:{
     arrange:{inputSchema:arrangeSchema,
       align:"left/center/right/top/middle/bottom: align the selection bounds along one axis. Requires two movable units.",
@@ -125,7 +128,7 @@ async function main() {
     return;
   }
   if(Boolean(opts.file)===Boolean(opts.session))reject("USAGE","Choose exactly one of --file and --session");
-  const disk=opts.file?await openProject(opts.file):undefined, project=disk?.project;
+  const disk=opts.file?await (command==="outline"?openOutline:openProject)(opts.file):undefined, project=disk?.project;
   const source=disk?"disk":"session", revision=disk?.revision;
   const call=(name,args={})=>sessionCall(required(opts,"session"),name,args);
   if(command==="status"){
@@ -141,16 +144,19 @@ async function main() {
     const {id,map,kind}=opts, query=Object.fromEntries(Object.entries({id,map,kind}).filter(([,v])=>v!==undefined));
     print(disk?{source,revision,data:readBoard(project.document,query)}:await call("inspect",query));return;
   }
-  if(command==="context"){
-    const {id,kind,query,offset,limit,rev}=opts;
-    const args=Object.fromEntries(Object.entries({detail:"context",ids:id===undefined?undefined:[id],kind,query,baseRevision:rev,
+  if(command==="context"||command==="outline"){
+    const {id,kind,query,offset,limit,rev,map,branch,depth}=opts;
+    if(opts.ids!==undefined&&!["true","false"].includes(opts.ids))reject("USAGE","Expected --ids true or false");
+    const args=Object.fromEntries(Object.entries({detail:command,ids:id===undefined?undefined:[id],kind,query,map,branch,
+      depth:depth==="all"?Number.MAX_SAFE_INTEGER:depth===undefined?undefined:Number(depth),includeIds:opts.ids===undefined?undefined:opts.ids==="true",baseRevision:rev,
       offset:offset===undefined?undefined:Number(offset),limit:limit===undefined?undefined:Number(limit)}).filter(([,value])=>value!==undefined));
     validateToolInput(canvasReadSchema,args);
     if(disk){
       if(rev!==undefined&&rev!==revision){
         const error=new CommandError("STALE","Disk revision has changed. Read the first page again.");error.revision=revision;throw error;
       }
-      print({source,revision,...readBoardContext(project.document,args,project.title??project.fileName)});
+      const read=command==="outline"?readBoardOutline:readBoardContext;
+      print({source,revision,...read(project.document,args,project.title??project.fileName)});
     }else{
       const {structuredContent:result}=await call("tools/call",{name:"canvas_read",arguments:args});
       if(!result.ok){const error=new CommandError(result.code,result.message);error.revision=result.revision;throw error;}

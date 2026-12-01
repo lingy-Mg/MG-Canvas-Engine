@@ -1,5 +1,24 @@
 # AI 画板 CLI
 
+## Python 与原生 CLI
+
+0.2.20 安装目录提供 `ai-tools/mgcanvas.py`。轻量读取在本机用 Python 标准库完成。需要建图、校验或更新工程时调用同目录安装的原生 CLI，PNG 一律由软件渲染器生成。下面的命令在安装目录执行。
+
+```powershell
+$tool = '.\ai-tools\mgcanvas.py'
+python -X utf8 $tool tools --op addTopic
+python -X utf8 $tool new 后端.mgcanvas --markdown 需求.md
+python -X utf8 $tool new 审批.mgcanvas --mermaid 审批.mmd
+python -X utf8 $tool read 后端.mgcanvas --map '后端程序' --branch '管理员密码'
+python -X utf8 $tool inspect 后端.mgcanvas --query '管理员密码'
+python -X utf8 $tool verify 后端.mgcanvas
+python -X utf8 $tool png 后端.mgcanvas --out 后端.png
+```
+
+修改时用 `inspect` 返回的 `revision` 和 ID 执行 `apply <工程> --rev <修订> --ops <操作数组.json>`。原生等效入口有 `mgcanvas.exe disk-tools`、`new --out`、`read --file`、`apply --file ... --batch ...` 和 `verify --file`，可在工作台关闭时运行。完整批次包含 `baseRevision`、`operationId` 和 `operations`。磁盘读取默认返回整板目录，`--args-file` 或 `--stdin` 可传 `{"detail":"outline","map":"后端程序","branch":"管理员密码","includeIds":true}`。定向查找用 `context`，已知 ID 时用 `{"detail":"full","ids":["对象ID"]}`。磁盘和实时窗口分别使用自身的修订。磁盘的 `apply` 在原子替换文件前再次核对修订，已有文件保持原始编码。
+
+当前窗口用 `canvas_read` 的 `outline` 直接读取未保存的已提交内容。原生脑图可在 `canvas_edit` 内传 `{"op":"mindmap","id":"backend","x":0,"y":0,"markdown":"# 后端程序\n\n- 审批"}` 新建。分支增删、移动、布局和侧别复用磁盘 CLI 的同名操作。源码 CLI 同样提供 `outline --file` 或 `outline --session`。[磁盘操作示例](../skills/mg-canvas-diagrams/references/project.md)
+
 ## Windows 桌面工作台
 
 Windows 安装包从 0.2.0 起包含控制台程序 `mgcanvas.exe`。从安装目录运行，或用安装目录下该文件的完整路径。打开平时使用的 图个明白工作台后，同一 Windows 用户和登录会话中的 CLI 会自动连接该窗口。桌面控制通过本机命名管道，无需启动开发服务。0.1.0 工作台没有此控制入口。

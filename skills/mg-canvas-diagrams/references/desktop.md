@@ -19,7 +19,7 @@ if (!$mg -or !(Test-Path -LiteralPath $mg -PathType Leaf)) { throw 'Locate the i
 
 仅当用户要求实时工作台编辑时查询 `& $mg tools`。CLI 与工作台需在同一 Windows 用户和登录会话。`NO_WINDOW` 时按需打开工作台，`NOT_READY` 时稍等并重试读取。核对 `& $mg read | ConvertFrom-Json` 返回的 `board.id/title/objectCount`、`revision`、`selection` 和已知对象。实时工具使用最近活动的工作台，CLI 没有按窗口句柄定址的选项。切换窗口或打开文件后重新核对。对无版本参数的视口和导出操作，在操作前后检查是否仍是目标。
 
-用户要求打开明确指定的工程时，可在工作台已运行的情况下使用 `& $mg open $projectPath`，或从资源管理器打开关联文件。新版会聚焦已打开的同一工程，不同工程默认开新窗口，也可按用户设置复用当前窗口。打开会影响焦点。已有画板的草稿和保存由工作台管理。需要独立副本时使用 `export`；后台新建画板直接写[易读工程](project.md)。
+用户要求打开明确指定的工程时，可在工作台已运行的情况下使用 `& $mg open $projectPath`，或从资源管理器打开关联文件。新版会聚焦已打开的同一工程，不同工程默认开新窗口，也可按用户设置复用当前窗口。打开会影响焦点。已有画板的草稿和保存由工作台管理。需要独立副本时使用 `export`，后台新建使用[磁盘工具](project.md)的 `new`。
 
 ## CLI 与 MCP
 
@@ -49,7 +49,7 @@ function Invoke-MgTool([string]$Name, [hashtable]$Arguments) {
 
 ## 精确读取和局部编辑
 
-要总览当前窗口，先核对画板身份与修订，再用 `export --out` 导出该修订的临时快照，检查回执的 `revision`，然后用[磁盘读取示例](project.md#先读目录再展开分支)读目录或 Markdown 分支。`--map`、`--branch` 和 `--depth` 是技能脚本的参数。实时窗口中定位一个已有主题，可直接使用下方的定向查询。
+要总览当前窗口，使用 `canvas_read {"detail":"outline"}`。点名某支时加 `map` 和 `branch`，准备编辑时加 `includeIds:true`。确认返回的画板和修订后再写入。旧工作台的 Schema 若缺少 `outline`，可导出已确认修订的临时快照并用[磁盘工具](project.md)读分支。实时编辑以目标窗口当前修订为准。
 
 支持 `detail:"context"` 的版本返回 `mgcanvas-context/1`，可通过 `ids`、`kind`、`query` 搜索正文、主题（含折叠分支）和普通表格单元格。主题条目 `id` 是脑图 ID，`topicId` 是主题 ID，并带 `parentId`、`depth` 和从零开始的 `position`；单元格 `row`、`col` 也从零开始。带 `textTruncated` 的条目是摘录，完整对象用 `detail:"full"` 加 `ids` 读取，数据在 `objects[].object` 中，每页最多 10 个。继续翻页时保留原查询，传入 `nextOffset` 与上一页 `revision` 作为 `baseRevision`。
 

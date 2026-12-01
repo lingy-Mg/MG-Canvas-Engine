@@ -77,11 +77,10 @@ export function escapeMarkdownLine(text:string){
 }
 
 /** Follow the stored tree order, including children of folded topics. */
-export function mindMapMarkdown(map:MindMap,rootId=map.rootId,limit=Infinity):string{
+export function* mindMapMarkdownRows(map:MindMap,rootId=map.rootId,maxDepth=Infinity,includeIds=false){
   if(!Object.hasOwn(map.topics,rootId))throw new Error("找不到要复制的脑图主题。");
   const heading=!normalizeBreaks(map.topics[rootId].text).trim().includes("\n");
-  const pending:{id:Id;depth:number}[]=[{id:rootId,depth:0}],parts:string[]=[];
-  let length=0;
+  const pending:{id:Id;depth:number}[]=[{id:rootId,depth:0}];
   while(pending.length){
     const {id,depth}=pending.pop()!,topic=map.topics[id];
     const indent="  ".repeat(Math.max(0,depth-Number(heading)));
@@ -95,11 +94,18 @@ export function mindMapMarkdown(map:MindMap,rootId=map.rootId,limit=Infinity):st
       const hardBreak=lines[i+1]?"  ":"";
       return continuation+escapeMarkdownLine(line)+hardBreak;
     }).join("\n");
-    const part=prefix+label+(asHeading&&topic.childIds.length?"\n\n":"\n");
+    yield prefix+label+(includeIds?" ["+id+"]":"")+(asHeading&&topic.childIds.length&&maxDepth>0?"\n\n":"\n");
+    if(depth<maxDepth)for(let i=topic.childIds.length-1;i>=0;i--)pending.push({id:topic.childIds[i],depth:depth+1});
+  }
+}
+
+export function mindMapMarkdown(map:MindMap,rootId=map.rootId,limit=Infinity):string{
+  const parts:string[]=[];
+  let length=0;
+  for(const part of mindMapMarkdownRows(map,rootId)){
     length+=part.length;
     if(length>limit)throw new Error("脑图内容超过 Markdown 文档可容纳的大小。");
     parts.push(part);
-    for(let i=topic.childIds.length-1;i>=0;i--)pending.push({id:topic.childIds[i],depth:depth+1});
   }
   return parts.join("");
 }

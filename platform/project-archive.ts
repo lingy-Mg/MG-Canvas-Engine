@@ -56,7 +56,7 @@ async function entryBytes(entry:FileEntry,limit:number,signal?:AbortSignal){
   return bytes;
 }
 
-export async function readProjectArchive(blob:Blob,signal?:AbortSignal):Promise<ProjectPackage>{
+async function readArchive(blob:Blob,loadResources:boolean,signal?:AbortSignal){
   signal?.throwIfAborted();
   if(blob.size>MAX_PROJECT_ARCHIVE_BYTES)throw new Error("ZIP 工程文件超过 72 MiB。");
   const zip=new ZipReader(new BlobReader(blob),{useWebWorkers:false});
@@ -80,12 +80,25 @@ export async function readProjectArchive(blob:Blob,signal?:AbortSignal):Promise<
     for(const meta of metas){
       const part=parts.get(entryName(meta.id));
       if(!part)throw invalid();
+      if(!loadResources)continue;
       const bytes=await entryBytes(part,Math.min(assetByteLimit(meta),MAX_TOTAL_ASSET_BYTES-total),signal);
       assertAsset(meta,bytes);total+=bytes.length;
       assets.push({meta,bytes});
     }
     return {document,assets,...readProjectNames(data)};
   }finally{await zip.close();}
+}
+
+export function readProjectArchive(blob:Blob,signal?:AbortSignal):Promise<ProjectPackage>{
+  return readArchive(blob,true,signal);
+}
+
+/** Read native ZIP structure without opening the resource entries. Never use this view to save. */
+export async function readProjectStructure(bytes:Uint8Array){
+  const project=isProjectArchive(bytes)
+    ?await readArchive(new Blob([bytes as Uint8Array<ArrayBuffer>]),false)
+    :await readProjectInput(bytes);
+  return {document:project.document,title:project.title,fileName:project.fileName};
 }
 
 /** The native workbench's existing recovery and command envelope carries a ZIP as a single binary payload. */

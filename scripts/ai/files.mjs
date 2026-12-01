@@ -3,7 +3,7 @@ import { open, link, realpath, rename, unlink, lstat, readFile, mkdir, readdir, 
 import { hostname } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { MAX_PROJECT_CHARS } from "../../platform/project.ts";
-import {isProjectArchive,readProjectInput,writeProjectArchive} from "../../platform/project-archive.ts";
+import {isProjectArchive,readProjectInput,readProjectStructure,writeProjectArchive} from "../../platform/project-archive.ts";
 import { reject } from "../../features/board-commands.ts";
 import { previewFile } from "../release.mjs";
 
@@ -22,6 +22,10 @@ async function snapshot(path) {
 export async function openProject(path) {
   const file=await realpath(path), snap=await snapshot(file);
   return {...snap,path:file,archive:isProjectArchive(snap.bytes),project:await readProjectInput(snap.bytes)};
+}
+export async function openOutline(path) {
+  const {bytes,revision}=await snapshot(await realpath(path));
+  return {revision,project:await readProjectStructure(bytes)};
 }
 async function stage(path, bytes) {
   const handle=await open(path,"wx",0o600);

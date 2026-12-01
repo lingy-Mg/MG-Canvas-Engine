@@ -9,6 +9,7 @@ import {AssetVault} from "../features/image-assets.ts";
 import {readProjectInput, encodeProjectArchive} from "../platform/project-archive.ts";
 import {decodeProject, encodeProject} from "../platform/project.ts";
 import {png} from "./fixtures/images.ts";
+import {runDiskTool} from "../app/desktop-disk-tools.ts";
 
 const examples = fileURLToPath(new URL("../skills/mg-canvas-diagrams/examples/", import.meta.url));
 const attachment = Buffer.from([3, 17, 255, 0]);
@@ -94,6 +95,9 @@ test("an outline and a targeted extraction do not open unrelated ZIP resources",
   const corruptId = decodeURIComponent(filename.slice("assets/".length, -".bin".length));
   const goodId = corruptId === "asset:photo" ? "asset:file" : "asset:photo";
   archive[30 + nameLength + archive.readUInt16LE(28)] ^= 1;
+  const outline = await runDiskTool("read", {arguments:{map:"release-map", branch:"schedule"}}, archive);
+  assert.match(JSON.stringify(outline.report), /试点联调/);
+  await assert.rejects(runDiskTool("verify", {}, archive));
   const path = join(folder, "corrupt.mgcanvas");
   writeFileSync(path, archive);
   assert.equal(run("read-board.py", path, "--map", "release-map").status, 0);
@@ -107,4 +111,20 @@ test("an outline and a targeted extraction do not open unrelated ZIP resources",
   const copy = join(folder, "copy.mgcanvas");
   assert.notEqual(run("append-map-copy.py", "--source", path, "--out", copy, "--x", "0", "--y", "0").status, 0);
   assert(!existsSync(copy));
+});
+
+test("the packaged file engine reopens edits with the original image and attachment in every encoding", async () => {
+  const formats = await boardFiles();
+  for (const bytes of Object.values(formats)) {
+    const before = await readProjectInput(bytes);
+    const {output} = await runDiskTool("apply", {arguments:{
+      operationId:"file-test",baseRevision:"test",operations:[{op:"topic",id:"release-map",topicId:"prep",fields:{text:"完成部署"}}],
+    }}, bytes);
+    assert.ok(output);
+    const saved = await readProjectInput(output);
+    assert.deepEqual(saved.assets, before.assets);
+    assert.equal(saved.encoding, before.encoding);
+    const full = await runDiskTool("read",{arguments:{detail:"full",ids:["notify-link"]}},await output.bytes());
+    assert.deepEqual(full.report,{objects:[{id:"notify-link",object:before.document.objects["notify-link"]}]});
+  }
 });

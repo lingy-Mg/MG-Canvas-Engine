@@ -84,6 +84,10 @@ impl std::fmt::Display for Failure {
 impl std::error::Error for Failure {}
 
 pub fn read_project(path: &Path) -> Result<String, Failure> {
+    project_wire(read_project_bytes(path)?)
+}
+
+pub fn read_project_bytes(path: &Path) -> Result<Vec<u8>, Failure> {
     if !path
         .extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("mgcanvas"))
@@ -111,7 +115,7 @@ pub fn read_project(path: &Path) -> Result<String, Failure> {
             "Project exceeds the 72 MiB file limit",
         ));
     }
-    project_wire(bytes)
+    Ok(bytes)
 }
 
 pub fn project_wire(bytes: Vec<u8>) -> Result<String, Failure> {

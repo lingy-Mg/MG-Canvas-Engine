@@ -69,6 +69,9 @@ assert.equal(bundle.active, true);
 assert.deepEqual(bundle.targets, ["nsis"]);
 assert.equal(bundle.externalBin, undefined);
 assert.deepEqual(bundle.resources, {
+  "../skills/mg-canvas-diagrams/examples/mgcanvas.py": "ai-tools/mgcanvas.py",
+  "../skills/mg-canvas-diagrams/examples/read-board.py": "ai-tools/read-board.py",
+  "../skills/mg-canvas-diagrams/examples/project_file.py": "ai-tools/project_file.py",
   "../LICENSE": "LICENSE",
   "../THIRD-PARTY-NOTICES.md": "THIRD-PARTY-NOTICES.md",
   "../THIRD-PARTY-RUST.txt": "THIRD-PARTY-RUST.txt",

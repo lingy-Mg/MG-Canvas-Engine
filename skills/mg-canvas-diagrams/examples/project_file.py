@@ -69,7 +69,7 @@ def export_asset(output, package, archive, key):
 @contextmanager
 def new_output(output):
     with TemporaryDirectory(dir=output.parent) as folder:
-        staged = Path(folder) / "content"
+        staged = Path(folder) / ("content" + output.suffix)
         yield staged
         if os.name == "nt":
             os.rename(staged, output)  # On Windows rename fails if the destination exists.

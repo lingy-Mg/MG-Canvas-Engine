@@ -63,6 +63,8 @@ To install from a local clone, replace the repository name with its path. From t
 
 With the Windows desktop tools installed, run this command from their installation directory to render the sample in the background. Substitute the path where you saved the board. An assistant can also connect to a running workbench for live edits. [CLI and MCP](docs/AI-CLI.md) · [Create flowcharts with Mermaid](docs/AI-Flow-Drawing.md)
 
+Starting with 0.2.20, the installer includes `ai-tools/mgcanvas.py`. Use `read` for a directory or Markdown branch, `new` to create from Markdown or Mermaid, and `inspect` and `apply` to edit by ID and revision. `verify` checks the board and its resources. `png` uses the desktop renderer. [Commands and examples](docs/AI-CLI.md#python-与原生-cli)
+
 ```powershell
 .\mgcanvas.exe png --file "C:\Boards\Book-Swap.mgcanvas" --out "C:\Boards\Book-Swap.png"
 ```

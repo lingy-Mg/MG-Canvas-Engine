@@ -5,6 +5,7 @@ import {DEFAULT_SECTION_TITLE} from "../core/section.ts";
 import {screenToWorld} from "../core/geometry.ts";
 import {CommandError,reject} from "../features/board-commands.ts";
 import {readBoardContext} from "../features/board-context.ts";
+import {readBoardOutline} from "../features/board-outline.ts";
 import type {ContextQuery} from "../features/board-context.ts";
 import {applyCanvasEdits} from "../features/canvas-tool-edits.ts";
 import type {CanvasEdit} from "../features/canvas-tool-edits.ts";
@@ -59,6 +60,11 @@ function screenText(groups:readonly DrawGroup[],zoom:number){
 function read(h:Hooks,args:Args,live:Live){
   const {editor:e,scene}=h,doc=e.doc,selected=e.selectedIds,status=live.status();
   if(args.baseRevision!==undefined&&args.baseRevision!==status.revision)reject("STALE","Document changed. Read the first page again.");
+  if(args.detail==="outline"){
+    if(args.kind||args.query!==undefined||args.ids||args.scope&&args.scope!=="board")reject("INVALID","Use map and branch to filter an outline");
+    return {...status,...readBoardOutline(doc,args,h.boardTitle?.())};
+  }
+  if(["map","branch","depth","includeIds"].some(key=>Object.hasOwn(args,key)))reject("INVALID","Use detail:outline for outline options");
   let pool:readonly string[]|undefined,view:ReturnType<typeof viewport>|undefined;
   if(args.ids!==undefined){
     if(args.scope&&args.scope!=="board")reject("INVALID","Use ids or a selection/viewport scope");

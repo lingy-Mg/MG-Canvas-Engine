@@ -63,6 +63,8 @@ npx skills add lingy-Mg/MG-Canvas-Engine --skill mg-canvas-diagrams -a codex -a 
 
 安装配套的 Windows 桌面工具后，可在其安装目录运行以下命令，在后台将示例渲染为 PNG。将工程路径换成实际下载位置。实时编辑可连接已打开的工作台。[CLI 与 MCP](docs/AI-CLI.md) · [用 Mermaid 创建流程图](docs/AI-Flow-Drawing.md)
 
+从 0.2.20 起，安装目录的 `ai-tools/mgcanvas.py` 提供统一的磁盘工具。用 `read` 看目录和 Markdown 分支，`new` 从 Markdown 或 Mermaid 建图，`inspect` 和 `apply` 定位并修改原生对象，`verify` 检查工程与附件，`png` 调用软件渲染。[命令与示例](docs/AI-CLI.md#python-与原生-cli)
+
 ```powershell
 .\mgcanvas.exe png --file "C:\Boards\Book-Swap.mgcanvas" --out "C:\Boards\Book-Swap.png"
 ```

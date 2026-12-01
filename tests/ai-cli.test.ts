@@ -30,6 +30,21 @@ function run(args:string[],expected=0,input?:object) {
 const update=(label:string)=>({op:"update",id:"flow-submit",fields:{label}});
 const topic=(text:string)=>({op:"topic",id:"mind-booking",topicId:"topic-root",fields:{text}});
 const batch=(revision:string,operations:unknown[],operationId="first")=>({baseRevision:revision,operationId,operations});
+test("disk commands build a mixed board from Markdown and Mermaid and keep a failed edit atomic",t=>{
+  const file=join(temp(t),"mixed.mgcanvas"),start=run(["new","--out",file]);
+  const ops=[{op:"mindmap",id:"ideas",x:0,y:0,markdown:"# 交付\n\n- 编制\n  - 验收"},
+    {op:"flowchart",origin:{x:800,y:0},mermaid:"flowchart LR\nA[准备] --> B[完成]"}];
+  const saved=run(["apply","--file",file,"--batch","-"],0,batch(start.revision,ops));
+  const flow=saved.results[1];
+  const line=run(["inspect","--file",file,"--id",flow.edgeIds[0]]).data;
+  assert.equal(line.from.objectId,flow.nodeIdMap.A);assert.equal(line.to.objectId,flow.nodeIdMap.B);
+  const outline=["outline","--file",file,"--map","交付","--branch","编制"];
+  assert.equal(run(outline).markdown,"# 编制\n\n- 验收\n");
+  const before=readFileSync(file);
+  run(["apply","--file",file,"--batch","-"],2,batch(saved.revision,[{op:"update",id:flow.nodeIdMap.B,fields:{label:"已改"}},{op:"mindmap",x:0,y:0,markdown:" "}]));
+  assert.deepEqual(readFileSync(file),before);
+  assert.equal(run([...outline,"--rev",start.revision],3).code,"STALE");
+});
 function temp(t:{after:(cb:()=>void)=>void}){
   const dir=mkdtempSync(join(tmpdir(),"mgcanvas-cli-test-"));
   t.after(()=>{for(const name of readdirSync(dir))unlinkSync(join(dir,name));rmdirSync(dir);});

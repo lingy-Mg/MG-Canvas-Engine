@@ -2,7 +2,7 @@
 
 阅读已有脑图时，先按[磁盘读取示例](project.md#先读目录再展开分支)取目标图的一层大纲或所问分支。纯文字需求可直接用这份 Markdown 回答。要判断左右分支、日期、表格内容或节点外观，再读取相关字段或局部渲染图。
 
-新脑图默认在后台用[易读工程](project.md)写原生 `mindmap`。桌面 `canvas_edit` 可用 `topic` 局部改已存在主题的 `text` 或 `collapsed`（以实时 Schema 为准），也可用 `update` 提交整张主题表或原生布局字段。创建脑图可写入磁盘工程或用工作台的脑图工具。桌面 `node` 创建流程形状。`addTopic`、`deleteTopic`、`moveTopic`、`setMapLayout` 和 `setBranchSide` 属于源码 Node CLI 的批次操作。
+新脑图默认用[磁盘工具](project.md)从 Markdown 创建原生主题树。局部修改用 `topic`、`addTopic`、`deleteTopic` 或 `moveTopic`，布局和侧别用 `setMapLayout`、`setBranchSide`。这些操作也通过 0.2.20 的实时 `canvas_edit` 提供。已有窗口先查工具 Schema。旧版本可按下方种子示例兼容。
 
 ## 选择方向与安排阅读顺序
 

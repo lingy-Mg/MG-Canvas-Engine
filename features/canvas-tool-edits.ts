@@ -10,6 +10,7 @@ import type {AssetVault} from "./image-assets.ts";
 type NodeOp={op:"node";id:string;x:number;y:number;width?:number;height?:number;shape?:ShapeKind;label?:string;labelFontSize?:number;labelDirection?:FlowLabelDirection;fill?:string;stroke?:string};
 type EdgeOp={op:"edge";id:string;from:string;to:string;fromPort?:PortId;toPort?:PortId;label?:string;labelFontSize?:number;routing?:Connector["routing"];arrow?:Connector["arrow"];stroke?:string};
 export type CanvasEdit=NodeOp|EdgeOp|{op:"update";id:string;group?:string;fields:Record<string,unknown>}|{op:"remove";id:string;group?:string}|
+  {op:"mindmap"|"addTopic"|"deleteTopic"|"moveTopic"|"setMapLayout"|"setBranchSide";id:string;[field:string]:unknown}|
   {op:"topic";id:string;topicId:string;fields:{text?:string;collapsed?:boolean}}|{op:"cell";id:string;row:number;col:number;text:string};
 function fail(index:number,id:string,message:string,code="INVALID"):never{
   const error=new CommandError(code,message+" ("+id+")");error.operationIndex=index;error.path="arguments.operations["+index+"]";throw error;
@@ -47,7 +48,7 @@ export function applyCanvasEdits(editor:EditorSession,vault:AssetVault,operation
   return applyCanvasBatch(editor,vault,native,label);
 }
 export function applyCanvasBatch(editor:EditorSession,vault:AssetVault,operations:readonly unknown[],label:string){
-  const {changed}=executeBatch(editor,vault,operations,label,{detachEdgesOnRemove:true});
+  const {changed,results}=executeBatch(editor,vault,operations,label,{detachEdgesOnRemove:true});
   const change=changed?editor.history.past.at(-1)?.forward:undefined;
-  return {changed,addedIds:change?.added??[],updatedIds:change?.updated??[],removedIds:change?.removed??[]};
+  return {changed,...(results.length?{results}:{}),addedIds:change?.added??[],updatedIds:change?.updated??[],removedIds:change?.removed??[]};
 }

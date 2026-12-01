@@ -38,6 +38,30 @@ const edge=(id:string,from:string,to:string)=>({op:"edge",id,from,to});
 const update=(id:string,fields:Record<string,unknown>)=>({op:"update",id,fields});
 const batch=(baseRevision:string,operationId:string,operations:unknown[])=>({baseRevision,operationId,operations});
 
+test("desktop tools create a Markdown mind map, page folded branches and edit them in one undo step",async()=>{
+  const b=board(),create=batch(b.revision(),"from-md",[{op:"mindmap",id:"map",rootId:"root",x:0,y:0,markdown:"# 需求\n\n- 审批\n  - 待办\n- 权限"}]);
+  const first=await b.call("canvas_edit",create);
+  const directory=await b.call("canvas_read",{detail:"outline"});
+  assert.match(String(directory.markdown),/需求 · 审批 \/ 权限/);
+  const shallow=await b.call("canvas_read",{detail:"outline",map:"需求"});
+  assert.equal(shallow.markdown,"# 需求\n\n- 审批\n- 权限\n");
+  const args={detail:"outline",map:"map",branch:"审批",limit:1,includeIds:true};
+  const selected=await b.call("canvas_read",args);
+  const parent=String(selected.markdown).match(/\[([^\]]+)\]/)![1];
+  assert.equal(selected.nextOffset,1);
+  const next=await b.call("canvas_read",{...args,offset:1,baseRevision:first.revision});
+  assert.match(String(next.markdown),/待办/);
+  await b.call("canvas_edit",batch(b.revision(),"edit-tree",[
+    {op:"addTopic",id:"map",topicId:"root",newId:"record",relation:"child",text:"记录"},
+    {op:"moveTopic",id:"map",topicId:"record",targetId:parent,place:"child"},
+    {op:"topic",id:"map",topicId:parent,fields:{collapsed:true}},
+  ]));
+  assert.match(String((await b.call("canvas_read",{detail:"outline",map:"map",branch:parent})).markdown),/- 待办\n- 记录/);
+  await b.call("canvas_read",{...args,baseRevision:first.revision},"STALE");
+  await b.call("canvas_history",{operationId:"undo-tree",baseRevision:b.revision(),action:"undo"});
+  assert.equal((await b.call("canvas_read",{detail:"outline",map:"需求"})).markdown,shallow.markdown);
+});
+
 test("camera fit translates clear of the dock at the original zoom and shrinks only between overlapping controls",()=>{
   const groups=[{id:"column",items:[],picks:[],bounds:{min:{x:0,y:0},max:{x:100,y:480}}}];
   const canvas={width:650,height:640},original=fitCanvas(groups,canvas);

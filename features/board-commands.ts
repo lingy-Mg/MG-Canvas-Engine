@@ -5,7 +5,11 @@ import { expandGroupSelection, flowGroupOf } from "../core/flow-groups.ts";
 import { SceneProjection } from "../scene/projector.ts";
 import { planFlowLayout } from "./flow-layout.ts";
 import { arrangeCommands, isArrangeCommand, planArrange } from "./arrange.ts";
-import { planTopicAddition, planTopicDeletion, planTopicMove, topSide, withBranchSide, withMindLayout, withTopicInput } from "./mindmap.ts";
+import { newMindDraft, planTopicAddition, planTopicDeletion, planTopicMove, topSide, withBranchSide, withMindLayout, withTopicInput, withTopicRows } from "./mindmap.ts";
+import {markdownOutline} from "./mindmap-markdown.ts";
+import {planCanvasFlow} from "./canvas-flow-plan.ts";
+import {CommandError} from "./command-error.ts";
+export {CommandError} from "./command-error.ts";
 import { MAX_CELL_TEXT } from "../core/table.ts";
 import { cellRange, changeCells, withinTable } from "./table.ts";
 import { planDownstream } from "./flow-keyboard.ts";
@@ -19,12 +23,6 @@ import { referencedAssetIds } from "./standalone.ts";
 import { removedEndpointPatches } from "./flow.ts";
 import { removedTopicEndpointPatches } from "./flow-ports.ts";
 
-export class CommandError extends Error {
-  code: string;
-  operationIndex?:number;
-  path?:string;
-  constructor(code: string, message: string) { super(message); this.code = code; }
-}
 export function reject(code: string, message: string): never { throw new CommandError(code, message); }
 function operationError(error:unknown,index:number):CommandError{
   const result=error instanceof CommandError?error:new CommandError("INVALID",error instanceof Error?error.message:String(error));
@@ -62,7 +60,7 @@ const structureFields = {
   addDownstream:["id","nodeId","connectorId","group"],
 };
 type StructureOperation = keyof typeof structureFields;
-type OperationResult = {index:number;op:StructureOperation|"arrange"} & Record<string,unknown>;
+type OperationResult = {index:number;op:StructureOperation|"arrange"|"mindmap"|"flowchart"} & Record<string,unknown>;
 function newId(value:unknown,prefix:string,exists:(id:string)=>boolean):string {
   if(value!==undefined){
     if(!isId(value))reject("INVALID","Invalid new " + prefix + " ID");
@@ -137,6 +135,8 @@ export const arrangeSchema={
 };
 export const operationFields = {
   ...structureFields,
+  mindmap:["id","x","y","markdown","rootId","layout"],
+  flowchart:["origin","mermaid","graph"],
   arrange:Object.keys(arrangeArguments),
   create: ["value"], update: ["id", "fields", "group"], remove: ["id", "group"],
   topic: ["id", "topicId", "fields"], cell: ["id", "row", "col", "text"], order: ["ids"], groups: ["members"], theme: ["theme"],
@@ -211,6 +211,24 @@ function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boole
     const op = record(raw), name = string(op.op, "op") as keyof typeof operationFields;
     if (!Object.hasOwn(operationFields, name)) reject("INVALID", "Unknown operation: " + name);
     keys(op, ["op", ...operationFields[name]]);
+    if(name==="flowchart"){
+      const plan=planCanvasFlow(stagedDocument(),op);
+      for(const generated of plan.operations)planOperation(generated,index);
+      results.push({index,op:name,...plan.report});return;
+    }
+    if(name==="mindmap"){
+      const current=stagedDocument();
+      const id=newId(op.id,"map",key=>Object.hasOwn(current.objects,key)||Object.hasOwn(current.assets,key)||Object.hasOwn(current.flowGroups?.members??{},key));
+      if(!Number.isSafeInteger(op.x)||!Number.isSafeInteger(op.y))reject("INVALID","Expected integer world coordinates x and y");
+      const rootId=newId(op.rootId,"topic",()=>false);
+      let map=newMindDraft(editor,{x:op.x as number,y:op.y as number},id,rootId).map;
+      if(op.layout!==undefined)map=withMindLayout(map,op.layout)??reject("INVALID","Unknown mind map layout");
+      const markdown=string(op.markdown,"Markdown outline");
+      if(markdown.length>100000)reject("TOO_LARGE","Markdown exceeds 100000 characters");
+      const imported=withTopicRows(map,markdownOutline(markdown));
+      if(!imported)reject("INVALID","Markdown contains no topics");
+      put(imported);results.push({index,op:name,id,rootId});return;
+    }
     if (Object.hasOwn(structureFields,name)) {
       const opName=name as StructureOperation;
       const result=planStructure(editor,stagedDocument(),opName,op,put);
@@ -315,7 +333,7 @@ export function readBoard(doc: BoardDocument, query: Record<string, unknown> = {
   if (Object.keys(query).length > 1) reject("INVALID", "Choose one inspect filter");
   if (query.id !== undefined) return objectById(doc, string(query.id,"id")) ?? reject("NOT_FOUND","Unknown object");
   if (query.kind !== undefined) {
-    if (!["shape","connector","mindmap","text","image","ink","path","table","section"].includes(string(query.kind,"kind"))) reject("INVALID","Unknown object kind");
+    if (!["shape","connector","mindmap","text","image","attachment","ink","path","table","section"].includes(string(query.kind,"kind"))) reject("INVALID","Unknown object kind");
     return doc.order.map(id => doc.objects[id]).filter(item => item.kind === query.kind);
   }
   if (query.map === undefined) return doc;
