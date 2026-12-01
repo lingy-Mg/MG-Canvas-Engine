@@ -49,6 +49,8 @@ function Invoke-MgTool([string]$Name, [hashtable]$Arguments) {
 
 ## 精确读取和局部编辑
 
+要总览当前窗口，先核对画板身份与修订，再用 `export --out` 导出该修订的临时快照，检查回执的 `revision`，然后用[磁盘读取示例](project.md#先读目录再展开分支)读目录或 Markdown 分支。`--map`、`--branch` 和 `--depth` 是技能脚本的参数。实时窗口中定位一个已有主题，可直接使用下方的定向查询。
+
 支持 `detail:"context"` 的版本返回 `mgcanvas-context/1`，可通过 `ids`、`kind`、`query` 搜索正文、主题（含折叠分支）和普通表格单元格。主题条目 `id` 是脑图 ID，`topicId` 是主题 ID，并带 `parentId`、`depth` 和从零开始的 `position`；单元格 `row`、`col` 也从零开始。带 `textTruncated` 的条目是摘录，完整对象用 `detail:"full"` 加 `ids` 读取，数据在 `objects[].object` 中，每页最多 10 个。继续翻页时保留原查询，传入 `nextOffset` 与上一页 `revision` 作为 `baseRevision`。
 
 ```powershell

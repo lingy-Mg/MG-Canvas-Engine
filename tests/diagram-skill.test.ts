@@ -1,0 +1,110 @@
+import assert from "node:assert/strict";
+import {spawnSync} from "node:child_process";
+import {existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import {test} from "node:test";
+import {fileURLToPath} from "node:url";
+import {AssetVault} from "../features/image-assets.ts";
+import {readProjectInput, encodeProjectArchive} from "../platform/project-archive.ts";
+import {decodeProject, encodeProject} from "../platform/project.ts";
+import {png} from "./fixtures/images.ts";
+
+const examples = fileURLToPath(new URL("../skills/mg-canvas-diagrams/examples/", import.meta.url));
+const attachment = Buffer.from([3, 17, 255, 0]);
+
+async function boardFiles() {
+  const seed = JSON.parse(readFileSync(join(examples, "mixed-layout.mgcanvas"), "utf8"));
+  seed.objects.find((item: {id: string}) => item.id === "notify").assetId = "asset:photo";
+  seed.objects.push(
+    {id: "photo", kind: "image", at: {x: 200, y: 10}, width: 80, height: 50, assetId: "asset:photo"},
+    {id: "file", kind: "attachment", at: {x: 20, y: 20}, name: "巡检记录.bin", assetId: "asset:file"},
+  );
+  seed.assets = [
+    {id: "asset:photo", mime: "image/png", pixelWidth: 8, pixelHeight: 5, base64: png},
+    {id: "asset:file", mime: "application/octet-stream", byteLength: attachment.length, base64: attachment.toString("base64")},
+  ];
+  const {document, assets} = decodeProject(JSON.stringify(seed));
+  const vault = new AssetVault(assets);
+  const names = {title: seed.title};
+  return {
+    archive: Buffer.from(await (await encodeProjectArchive(document, vault, names)).bytes()),
+    editable: Buffer.from(encodeProject(document, vault, names, "editable")),
+    legacy: Buffer.from(encodeProject(document, vault, names, "legacy")),
+  };
+}
+
+function run(script: string, ...args: string[]) {
+  const python = process.platform === "win32" ? "python" : "python3";
+  const result = spawnSync(python, ["-B", "-X", "utf8", join(examples, script), ...args], {encoding: "utf8", windowsHide: true});
+  if (result.error) throw result.error;
+  return result;
+}
+
+test("skill reads the directory, a single branch and referenced media across archive and both JSON encodings", async t => {
+  const folder = mkdtempSync(join(tmpdir(), "mg-skill-"));
+  t.after(() => rmSync(folder, {recursive: true, force: true}));
+  for (const [format, bytes] of Object.entries(await boardFiles())) {
+    const path = join(folder, format + ".mgcanvas");
+    writeFileSync(path, bytes);
+    const read = (...args: string[]) => {
+      const result = run("read-board.py", path, ...args);
+      assert.equal(result.status, 0, result.stderr);
+      return result.stdout.replaceAll("\r\n", "\n");
+    };
+    assert.match(read(), /门禁上线计划 · 上线排期 \/ 验收分工/);
+    assert.equal(read("--map", "门禁上线计划"), "# 门禁上线计划\n\n- 上线排期\n- 验收分工\n");
+    assert.equal(read("--map", "release-map", "--branch", "上线排期"), "# 上线排期\n\n- 本地部署\n- 试点联调\n- 正式上线\n");
+    const selection = ["--map", "release-map", "--branch", "schedule", "--ids"];
+    assert.match(read(...selection, "--limit", "2"), /\[prep\]\n\n… 续读 --offset 2/);
+    assert.equal(read(...selection, "--offset", "2"), "- 试点联调 [pilot]\n- 正式上线 [launch]\n");
+    const inventory = read("--assets");
+    assert.match(inventory, /asset:file · application\/octet-stream · 4 B · file 巡检记录.bin/);
+    assert.match(inventory, /asset:photo · image\/png · 8×5 · notify 归档门禁验收结果, photo/);
+    assert(!inventory.includes(png));
+    const extracted = join(folder, format + ".bin");
+    read("--asset", "asset:file", "--out", extracted);
+    assert.deepEqual(readFileSync(extracted), attachment);
+
+    const copy = join(folder, format + "-copy.mgcanvas");
+    const append = () => run("append-map-copy.py", "--source", path, "--out", copy, "--id", "new-map", "--x", "800", "--y", "100");
+    const result = append();
+    assert.equal(result.status, 0, result.stderr);
+    const saved = readFileSync(copy);
+    const source = await readProjectInput(bytes);
+    const reopened = await readProjectInput(saved);
+    assert.equal(reopened.encoding, source.encoding);
+    assert.equal(reopened.title, source.title);
+    assert.deepEqual(reopened.assets, source.assets);
+    assert.deepEqual(reopened.document.order, [...source.document.order, "new-map"]);
+    for (const id of source.document.order) assert.deepEqual(reopened.document.objects[id], source.document.objects[id]);
+    assert.equal(reopened.document.objects["new-map"].kind, "mindmap");
+    assert.notEqual(append().status, 0);
+    assert.deepEqual(readFileSync(copy), saved);
+    assert.deepEqual(readFileSync(path), bytes);
+  }
+});
+
+test("an outline and a targeted extraction do not open unrelated ZIP resources", async t => {
+  const folder = mkdtempSync(join(tmpdir(), "mg-skill-crc-"));
+  t.after(() => rmSync(folder, {recursive: true, force: true}));
+  const {archive} = await boardFiles();
+  const nameLength = archive.readUInt16LE(26);
+  const filename = archive.toString("utf8", 30, 30 + nameLength);
+  const corruptId = decodeURIComponent(filename.slice("assets/".length, -".bin".length));
+  const goodId = corruptId === "asset:photo" ? "asset:file" : "asset:photo";
+  archive[30 + nameLength + archive.readUInt16LE(28)] ^= 1;
+  const path = join(folder, "corrupt.mgcanvas");
+  writeFileSync(path, archive);
+  assert.equal(run("read-board.py", path, "--map", "release-map").status, 0);
+  assert.equal(run("read-board.py", path, "--assets").status, 0);
+  const out = join(folder, "good.bin");
+  assert.equal(run("read-board.py", path, "--asset", goodId, "--out", out).status, 0);
+  assert.deepEqual(readFileSync(out), goodId === "asset:file" ? attachment : Buffer.from(png, "base64"));
+  const bad = join(folder, "bad.bin");
+  assert.notEqual(run("read-board.py", path, "--asset", corruptId, "--out", bad).status, 0);
+  assert(!existsSync(bad));
+  const copy = join(folder, "copy.mgcanvas");
+  assert.notEqual(run("append-map-copy.py", "--source", path, "--out", copy, "--x", "0", "--y", "0").status, 0);
+  assert(!existsSync(copy));
+});

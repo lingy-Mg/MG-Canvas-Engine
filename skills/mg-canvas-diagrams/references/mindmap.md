@@ -1,5 +1,7 @@
 # 创建与补改原生脑图
 
+阅读已有脑图时，先按[磁盘读取示例](project.md#先读目录再展开分支)取目标图的一层大纲或所问分支。纯文字需求可直接用这份 Markdown 回答。要判断左右分支、日期、表格内容或节点外观，再读取相关字段或局部渲染图。
+
 新脑图默认在后台用[易读工程](project.md)写原生 `mindmap`。桌面 `canvas_edit` 可用 `topic` 局部改已存在主题的 `text` 或 `collapsed`（以实时 Schema 为准），也可用 `update` 提交整张主题表或原生布局字段。创建脑图可写入磁盘工程或用工作台的脑图工具。桌面 `node` 创建流程形状。`addTopic`、`deleteTopic`、`moveTopic`、`setMapLayout` 和 `setBranchSide` 属于源码 Node CLI 的批次操作。
 
 ## 选择方向与安排阅读顺序
@@ -89,7 +91,7 @@ if (!$png.ok) { throw ($png | ConvertTo-Json -Compress) }
 $appended, $png
 ```
 
-脚本支持兼容版（1）和易读版（3），在新文件中按原格式追加一个脑图，保留原对象、主题、分组、图片和包级元数据。可用 `--id` 指定空闲 ID，省略时随机分配。源快照不变，输出若已存在就停止。这个独立 `.mgcanvas` 与打开窗口各有自己的历史。继续实时编辑副本时，打开后核对窗口标题、新脑图 ID 和修订。大图可用 `png --file ... --id $appended.mapId` 补拍脑图。
+脚本支持原生 ZIP、兼容 JSON v1 和易读 JSON v3，在新文件中按原格式追加脑图。原对象、主题、分组、端点和包级元数据随副本保留，ZIP 中的图片与附件逐项按原始字节复制。可用 `--id` 指定空闲 ID，省略时随机分配。输出若已存在就停止。这个独立 `.mgcanvas` 与打开窗口各有自己的历史。继续实时编辑副本时，打开后核对窗口标题、新脑图 ID 和修订。大图可用 `png --file ... --id $appended.mapId` 补拍脑图。
 
 ## 运行分支编辑示例
 
