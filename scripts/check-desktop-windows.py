@@ -177,7 +177,7 @@ def verify(cli, gui, work):
             initial.get_by_role("button", name="关闭设置").click()
 
             native_menu(running.pid)("文件", "打开工程…")
-            dismiss_file_dialog(running.pid, "打开 MG Canvas 工程")
+            dismiss_file_dialog(running.pid, "打开工程 · Open Map It Out project")
             with context.expect_page() as opened:
                 assert launch(first).wait(timeout=20) == 0
             a = opened.value
@@ -214,7 +214,7 @@ def verify(cli, gui, work):
             assert len(context.pages) == 3
 
             draft.press("Control+o")
-            dismiss_file_dialog(running.pid, "打开 MG Canvas 工程")
+            dismiss_file_dialog(running.pid, "打开工程 · Open Map It Out project")
             expect(draft).to_have_value("继续编辑的草稿")
             assert len(context.pages) == 3
             assert launch(different_spelling).wait(timeout=20) == 0

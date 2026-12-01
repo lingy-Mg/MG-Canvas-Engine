@@ -41,7 +41,7 @@ def native_menu(pid):
         user32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
         title = ctypes.create_unicode_buffer(512)
         user32.GetWindowTextW(hwnd, title, len(title))
-        if owner.value == pid and "MG Canvas" in title.value:
+        if owner.value == pid and "图个明白 · Map It Out" in title.value:
             handles.append(hwnd)
         return True
 
@@ -221,7 +221,7 @@ def verify(cli, gui, directory, shots):
             page.locator("#diagnostics-toggle").press("Escape")
             expect(page.locator("#view-settings")).to_be_hidden()
             select("文件", "打开工程…")
-            dismiss_file_dialog(running.pid, "打开 MG Canvas 工程")
+            dismiss_file_dialog(running.pid, "打开工程 · Open Map It Out project")
             page.locator("#desktop-settings-open").press("Enter")
             settings = page.locator("#desktop-settings")
             mode = settings.locator("#desktop-open-mode")

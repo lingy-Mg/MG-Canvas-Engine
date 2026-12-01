@@ -11,7 +11,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "MG Canvas · 绘图工作台",
+        "title": "图个明白 · Map It Out",
         "url": "index.html",
         "width": 1280,
         "height": 800,
@@ -37,7 +37,7 @@
     "fileAssociations": [{
       "ext": ["mgcanvas"],
       "name": "MGCanvas.Project",
-      "description": "MG Canvas 画板"
+      "description": "图个明白画板 · Map It Out board"
     }],
     "windows": {
       "nsis": {

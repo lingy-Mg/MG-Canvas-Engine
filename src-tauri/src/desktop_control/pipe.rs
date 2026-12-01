@@ -200,7 +200,7 @@ impl Endpoint {
                     Some(ERROR_FILE_NOT_FOUND) => {
                         return Err(Failure::new(
                             "NO_WINDOW",
-                            "Open the MG Canvas desktop workbench first",
+                            "请先打开工作台。 / Open Map It Out first.",
                         ))
                     }
                     Some(ERROR_PIPE_BUSY) if Instant::now() < until => {

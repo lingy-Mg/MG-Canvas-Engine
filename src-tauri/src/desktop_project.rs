@@ -750,16 +750,16 @@ fn show_dialog(
             w!("选择工程文件的保存位置"),
             w!("mgcanvas"),
             COMDLG_FILTERSPEC {
-                pszName: w!("MG Canvas 工程 (*.mgcanvas)"),
+                pszName: w!("图个明白工程 · Map It Out project (*.mgcanvas)"),
                 pszSpec: w!("*.mgcanvas"),
             },
             Some(name),
         ),
         ProjectDialog::Open => (
-            w!("打开 MG Canvas 工程"),
+            w!("打开工程 · Open Map It Out project"),
             w!("mgcanvas"),
             COMDLG_FILTERSPEC {
-                pszName: w!("MG Canvas 工程和恢复文件"),
+                pszName: w!("图个明白工程和恢复文件 · Projects and recovery files"),
                 pszSpec: w!("*.mgcanvas;*.mgcanvas-recovery"),
             },
             None,
@@ -768,7 +768,7 @@ fn show_dialog(
             w!("导入文件为副本"),
             w!("mgcanvas"),
             COMDLG_FILTERSPEC {
-                pszName: w!("MG Canvas 工程和 Markdown 文档"),
+                pszName: w!("图个明白工程和 Markdown 文档 · Projects and Markdown files"),
                 pszSpec: w!("*.mgcanvas;*.json;*.md;*.markdown"),
             },
             None,

@@ -18,6 +18,7 @@ assert.deepEqual(build, {
 });
 assert.equal(app.windows.length, 1);
 assert.equal(app.windows[0].label, "main");
+assert.equal(app.windows[0].title, "图个明白 · Map It Out");
 assert.equal(app.windows[0].url, "index.html");
 assert.equal(app.windows[0].dragDropEnabled, false);
 assert.equal(app.withGlobalTauri, false);
@@ -72,7 +73,7 @@ assert.deepEqual(bundle.resources, {
   "../THIRD-PARTY-RUST.txt": "THIRD-PARTY-RUST.txt",
 });
 assert.deepEqual(bundle.fileAssociations, [{
-  ext: ["mgcanvas"], name: "MGCanvas.Project", description: "MG Canvas 画板",
+  ext: ["mgcanvas"], name: "MGCanvas.Project", description: "图个明白画板 · Map It Out board",
 }]);
 assert.deepEqual(bundle.windows, {
   nsis: {
@@ -106,6 +107,7 @@ for (const [path, references] of [
   ["png-render.html", ["./app/desktop-png.js"]],
 ]) {
   const html = await read(resolve(staged, path));
+  if (path === "index.html") assert(html.includes(`<title>${app.windows[0].title}</title>`));
   assert.doesNotMatch(html, /<script\b[^>]*>\s*[^<\s]/i);
   assert.deepEqual([...html.matchAll(/\b(?:src|href)\s*=\s*["']([^"']+)["']/gi)]
     .map((match) => match[1]), references);

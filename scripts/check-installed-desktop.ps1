@@ -200,7 +200,7 @@ try {
   if ($testDefault) { $associationExpected.User = $progId }
   Assert-AssociationDefaults $associationExpected 'Install'
   $registered = Get-Item -LiteralPath "$classes\$progId"
-  Assert-Canvas ($registered.GetValue('') -eq 'MG Canvas 画板') 'Missing file type display name.'
+  Assert-Canvas ($registered.GetValue('') -eq '图个明白画板 · Map It Out board') 'Missing file type display name.'
   Assert-Canvas ((Get-Item -LiteralPath "$classes\$progId\DefaultIcon").GetValue('') -eq ('"{0}",0' -f $gui)) 'Unexpected association icon.'
   Assert-Canvas ((Get-Item -LiteralPath "$classes\$progId\shell\open\command").GetValue('') -eq ('"{0}" "%1"' -f $gui)) 'Unexpected association command.'
   Assert-Canvas ((Get-Item -LiteralPath "$extension\OpenWithProgids").GetValueNames() -contains $progId) 'Missing Open With registration.'

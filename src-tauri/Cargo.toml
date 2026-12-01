@@ -2,7 +2,7 @@
 name = "mg-canvas-desktop"
 version = "0.2.16"
 edition = "2021"
-description = "Local desktop host for MG Canvas"
+description = "图个明白桌面工作台 · Map It Out desktop workbench"
 default-run = "mg-canvas-desktop"
 
 [[bin]]

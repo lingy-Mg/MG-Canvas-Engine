@@ -144,5 +144,7 @@ jobs:
             exit 0
           fi
           gh release create "$tag" "$installer" "$installer.sha256" \
-            --verify-tag --title "MG Canvas Engine $VERSION" --generate-notes \
-            --notes "Windows x64 安装包。项目自有代码和软件仅限非商业使用。第三方组件适用各自许可。许可全文见 [LICENSE](https://github.com/$GH_REPO/blob/$tag/LICENSE)。"
+            --verify-tag --title "图个明白 · Map It Out $VERSION" --generate-notes \
+            --notes "Windows x64 安装包。项目自有代码和软件仅限非商业使用，第三方组件适用各自许可。
+
+          Windows x64 installer. The project's own code and software are licensed for non-commercial use. Third-party components retain their respective licenses. [许可全文 / License](https://github.com/$GH_REPO/blob/$tag/LICENSE)"

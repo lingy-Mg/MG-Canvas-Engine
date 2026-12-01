@@ -105,7 +105,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
 
     let menu = MenuBuilder::new(app);
     let menu = if cfg!(target_os = "macos") {
-        let app_menu = SubmenuBuilder::new(app, "MG Canvas")
+        let app_menu = SubmenuBuilder::new(app, "图个明白 · Map It Out")
             .about(None)
             .item(&item(app, "desktop-settings-open", "设置…", Some("Cmd+,"))?)
             .separator()

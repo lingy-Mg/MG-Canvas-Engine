@@ -205,12 +205,13 @@ let projectNames:ProjectNames={};
 let projectEncoding:ProjectEncoding="legacy";
 let desktopFileId:string|undefined;
 let desktopAutoNamed=false,desktopAutomaticName:string|undefined;
+const workbenchTitle=document.title;
 function updateProjectHeading(){
   const stem=projectNames.fileName?.replace(/\.(mgcanvas|json)$/i,"").trim();
   const fallback=editor.doc.id===demo.id?demoTitle:nativeWorkspace?"未命名":editor.doc.id;
   const name=(desktopAutoNamed&&stem)||projectNames.title||stem||fallback;
   ui.patch("project-title",{caption:name,title:name});
-  if(nativeWorkspace)document.title=name+" · MG Canvas";
+  if(nativeWorkspace)document.title=name+" · "+workbenchTitle;
 }
 updateProjectHeading();
 const currentBoardTitle=()=>ui.control("project-title").read().caption||editor.doc.id;

@@ -84,7 +84,10 @@ pub struct Workbenches {
 }
 
 pub fn closed_workbench() -> Failure {
-    Failure::new("NO_WINDOW", "The MG Canvas workbench is closed")
+    Failure::new(
+        "NO_WINDOW",
+        "工作台已关闭。 / The Map It Out workbench is closed.",
+    )
 }
 
 impl Workbenches {

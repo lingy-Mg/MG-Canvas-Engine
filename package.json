@@ -1,5 +1,6 @@
 {
   "name": "mg-canvas-engine",
+  "description": "图个明白，在一张无限画布上画流程、理思路、写笔记。Map It Out brings flowcharts, mind maps and notes together on one infinite canvas.",
   "private": true,
   "type": "module",
   "engines": {

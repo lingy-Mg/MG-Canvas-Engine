@@ -19,7 +19,7 @@ export function mindMapExportId(doc:BoardDocument,selected:readonly Id[],hidden:
 
 async function pdfMindMap(canvas:HTMLCanvasElement,title:string,width:number,height:number){
   const {PDFDocument}=await import("pdf-lib"),pdf=await PDFDocument.create();
-  pdf.setTitle(title);pdf.setCreator("MG Canvas");
+  pdf.setTitle(title);pdf.setCreator("图个明白 · Map It Out");
   const png=await new Promise<Blob|null>(resolve=>canvas.toBlob(resolve,"image/png"));
   if(!png)throw new Error("无法生成脑图图像。");
   const image=await pdf.embedPng(await png.arrayBuffer());
@@ -32,7 +32,7 @@ async function pdfMindMap(canvas:HTMLCanvasElement,title:string,width:number,hei
 async function powerPointMindMap(canvas:HTMLCanvasElement,title:string){
   const {default:PptxGenJS}=await import("pptxgenjs"),pptx=new PptxGenJS();
   const width=40/3,height=7.5,margin=.2;
-  pptx.layout="LAYOUT_WIDE";pptx.title=title;pptx.author="MG Canvas";
+  pptx.layout="LAYOUT_WIDE";pptx.title=title;pptx.author="图个明白 · Map It Out";
   const slide=pptx.addSlide();slide.background={color:canvasThemes.light.bg.slice(1)};
   const scale=Math.min((width-2*margin)/canvas.width,(height-2*margin)/canvas.height);
   const w=canvas.width*scale,h=canvas.height*scale;

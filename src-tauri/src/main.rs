@@ -86,7 +86,10 @@ mod workbench {
                 return Ok(state);
             }
         }
-        Err("This command is restricted to the local MG Canvas workbench".into())
+        Err(
+            "此命令仅供本地工作台使用。 / This command requires the local Map It Out workbench."
+                .into(),
+        )
     }
 
     fn publish_minimized(webview: &Webview, minimized: bool) {
@@ -881,7 +884,10 @@ mod workbench {
     }
 
     pub fn error_dialog(message: &str) {
-        let title = "MG Canvas".encode_utf16().chain([0]).collect::<Vec<_>>();
+        let title = "图个明白 · Map It Out"
+            .encode_utf16()
+            .chain([0])
+            .collect::<Vec<_>>();
         let message = message.encode_utf16().chain([0]).collect::<Vec<_>>();
         unsafe {
             MessageBoxW(
@@ -899,7 +905,7 @@ mod workbench {
                 result["message"]
                     .as_str()
                     .or_else(|| result["error"]["message"].as_str())
-                    .unwrap_or("MG Canvas could not open the project."),
+                    .unwrap_or("无法打开工程。 / Map It Out could not open the project."),
             );
         }
     }
@@ -1105,5 +1111,5 @@ fn main() {
         .menu(workbench_menu::build)
         .on_menu_event(workbench_menu::dispatch)
         .run(mg_canvas_desktop::desktop_context())
-        .expect("could not start MG Canvas");
+        .expect("工作台启动失败。 / Could not start Map It Out.");
 }
