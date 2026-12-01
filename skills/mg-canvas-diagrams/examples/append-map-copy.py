@@ -1,4 +1,4 @@
-"""Append the portable native mind map to a new copy of an MG Canvas export."""
+"""Append the portable native mind map to a new copy of a Map It Out export."""
 
 import argparse
 import json

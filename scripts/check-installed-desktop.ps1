@@ -25,7 +25,7 @@ $progId = 'MGCanvas.Project'
 
 function Get-InstalledCanvas {
   Get-ItemProperty -Path $uninstallRegistry -ErrorAction SilentlyContinue |
-    Where-Object { $_.DisplayName -eq 'MG Canvas' -or $_.MainBinaryName -eq 'mg-canvas-desktop.exe' }
+    Where-Object { $_.DisplayName -in @('图个明白 · Map It Out', 'MG Canvas') -or $_.MainBinaryName -eq 'mg-canvas-desktop.exe' }
 }
 function Get-AssociationDefaults {
   $choice = Get-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\.mgcanvas\UserChoice' -ErrorAction SilentlyContinue
@@ -42,7 +42,7 @@ function Assert-AssociationDefaults($Expected, [string]$Stage) {
   }
 }
 if ((Get-InstalledCanvas) -or (Test-Path -LiteralPath "$classes\$progId")) {
-  throw 'This account already has a registered MG Canvas installation or project handler. Use a separate test account.'
+  throw 'This account already has a registered Map It Out or legacy MG Canvas installation or project handler. Use a separate test account.'
 }
 $associationBefore = Get-AssociationDefaults
 $testDefault = !$associationBefore.User -and !$associationBefore.Machine -and !$associationBefore.Choice
@@ -164,12 +164,13 @@ function Assert-Png([string]$Path, [hashtable]$Result) {
   } finally { $image.Dispose() }
   Assert-Canvas ((Get-FileHash -LiteralPath $Path).Hash -eq $Result.sha256) "PNG checksum disagreed at $Path."
 }
-function Install-Canvas([string]$Path) {
+function Install-Canvas([string]$Path, [switch]$UseRegisteredDirectory) {
   # NSIS treats /D as a raw final argument, including spaces in the path.
-  $setup = Start-Process -FilePath $Path -ArgumentList "/S /NS /D=$installDir" -Wait -PassThru -WindowStyle Hidden
+  $arguments = if ($UseRegisteredDirectory) { '/S /NS' } else { "/S /NS /D=$installDir" }
+  $setup = Start-Process -FilePath $Path -ArgumentList $arguments -Wait -PassThru -WindowStyle Hidden
   Assert-Canvas ($setup.ExitCode -eq 0) "NSIS returned $($setup.ExitCode)."
-  $registration = Get-InstalledCanvas
-  Assert-Canvas ($registration -and $registration.InstallLocation.Trim('"') -eq $installDir) 'Unexpected NSIS registration.'
+  $registrations = @(Get-InstalledCanvas)
+  Assert-Canvas ($registrations.Count -eq 1 -and $registrations[0].InstallLocation.Trim('"') -eq $installDir) 'Expected one registration in the original directory.'
 }
 
 $scratch = [IO.Directory]::CreateTempSubdirectory('mgcanvas-installed-').FullName
@@ -188,12 +189,18 @@ try {
   Start-Transcript -LiteralPath (Join-Path $evidence 'native-smoke.log') -NoClobber | Out-Null
   $transcript = $true
   if ($previousPath) { Install-Canvas $previousPath }
-  Install-Canvas $installerPath
+  Install-Canvas $installerPath -UseRegisteredDirectory:([bool]$previousPath)
   Assert-Canvas ((Test-Path -LiteralPath $gui -PathType Leaf) -and (Test-Path -LiteralPath $cli -PathType Leaf)) 'NSIS did not deploy both binaries.'
   foreach ($notice in $notices) {
     Assert-Canvas ((Get-FileHash -LiteralPath (Join-Path $installDir $notice)).Hash -eq (Get-FileHash -LiteralPath (Join-Path $repo $notice)).Hash) "Installed notice differs from checkout: $notice"
   }
   $version = Invoke-Canvas -Arguments @('--version')
+  $registeredApp = Get-InstalledCanvas
+  Assert-Canvas ($registeredApp.DisplayName -ceq '图个明白 · Map It Out' -and $registeredApp.DisplayVersion -eq $version.version) 'Installed name or version disagrees with the CLI.'
+  foreach ($file in @($installerPath, $gui, $cli)) {
+    $info = (Get-Item -LiteralPath $file).VersionInfo
+    Assert-Canvas ($info.ProductName -ceq $registeredApp.DisplayName -and $info.ProductVersion -eq $version.version) "Unexpected product metadata at $file."
+  }
   Write-Host "Installed GUI and CLI $($version.version); NSIS SHA-256 $((Get-FileHash -LiteralPath $installerPath).Hash)"
   $associationExpected = [ordered]@{}
   foreach ($key in $associationBefore.Keys) { $associationExpected[$key] = $associationBefore[$key] }
@@ -287,7 +294,7 @@ try {
         Assert-Canvas (!(Test-Path -LiteralPath (Join-Path $installDir $notice))) "Uninstall left the notice $notice."
       }
       $openWith = Get-Item -LiteralPath "$extension\OpenWithProgids" -ErrorAction SilentlyContinue
-      Assert-Canvas (!(Test-Path -LiteralPath "$classes\$progId") -and !($openWith -and $openWith.GetValueNames() -contains $progId)) 'Uninstall left the MG Canvas handler registered.'
+      Assert-Canvas (!(Test-Path -LiteralPath "$classes\$progId") -and !($openWith -and $openWith.GetValueNames() -contains $progId)) 'Uninstall left the Map It Out handler registered.'
       Assert-AssociationDefaults $associationBefore 'Uninstall'
       Write-Host 'PASS: uninstall removed GUI, CLI and this handler without changing default programs.'
     }

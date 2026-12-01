@@ -19,6 +19,7 @@ assert.deepEqual(build, {
 assert.equal(app.windows.length, 1);
 assert.equal(app.windows[0].label, "main");
 assert.equal(app.windows[0].title, "图个明白 · Map It Out");
+assert.equal(config.productName, app.windows[0].title);
 assert.equal(app.windows[0].url, "index.html");
 assert.equal(app.windows[0].dragDropEnabled, false);
 assert.equal(app.withGlobalTauri, false);
@@ -79,7 +80,11 @@ assert.deepEqual(bundle.windows, {
   nsis: {
     installMode: "currentUser",
     installerHooks: "windows/installer-hooks.nsh",
-    languages: ["English", "SimpChinese"],
+    installerIcon: "icons/icon.ico",
+    uninstallerIcon: "icons/icon.ico",
+    headerImage: "icons/installer-header.bmp",
+    sidebarImage: "icons/installer-sidebar.bmp",
+    languages: ["SimpChinese", "English"],
     displayLanguageSelector: false,
   },
   webviewInstallMode: { type: "offlineInstaller" },
@@ -94,16 +99,24 @@ assert.deepEqual(await readdir(resolve(host, "src/bin")), ["mgcanvas.rs"]);
 assert.deepEqual(bundle.icon, ["icons/icon.ico", "icons/icon.png"]);
 const icon = await readFile(resolve(host, bundle.icon[0]));
 assert.equal(icon.readUInt16LE(2), 1);
-assert(icon.readUInt16LE(4) >= 1);
+const iconSizes = Array.from({length:icon.readUInt16LE(4)}, (_,i)=>icon[6+i*16] || 256);
+for (const size of [16, 24, 32, 48, 128, 256]) assert(iconSizes.includes(size));
+for (const [path,width,height] of [[bundle.windows.nsis.headerImage,150,57],[bundle.windows.nsis.sidebarImage,164,314]]) {
+  const bitmap = await readFile(resolve(host, path));
+  assert.equal(bitmap.toString("ascii",0,2),"BM");
+  assert.equal(bitmap.readInt32LE(18),width);
+  assert.equal(bitmap.readInt32LE(22),height);
+}
 const macIcon = await readFile(resolve(host, bundle.icon[1]));
 assert.equal(macIcon.subarray(0, 8).toString("hex"), "89504e470d0a1a0a");
 
 const staged = resolve(host, build.frontendDist);
-assert.deepEqual((await readdir(staged)).sort(), ["app", "index.html", "png-render.html"]);
+assert.deepEqual((await readdir(staged)).sort(), ["app", "brand-mark.svg", "index.html", "png-render.html"]);
+assert.deepEqual(await readFile(resolve(staged, "brand-mark.svg")), await readFile(resolve(root, "app/brand-mark.svg")));
 assert.deepEqual((await readdir(resolve(staged, "app"))).sort(),
   ["desktop-png.js", "main.js", "style.css"]);
 for (const [path, references] of [
-  ["index.html", ["./app/style.css", "./app/main.js"]],
+  ["index.html", ["./brand-mark.svg", "./app/style.css", "./app/main.js"]],
   ["png-render.html", ["./app/desktop-png.js"]],
 ]) {
   const html = await read(resolve(staged, path));

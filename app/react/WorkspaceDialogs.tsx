@@ -1,4 +1,5 @@
 import {Control,useView,useWorkspace} from "./Controls.tsx";
+import {BrandMark} from "./BrandMark.tsx";
 import {HeaderGlyph} from "./HeaderCanvasActions.tsx";
 
 export function WorkspaceDialogs({native}:{native:boolean}){
@@ -6,7 +7,7 @@ export function WorkspaceDialogs({native}:{native:boolean}){
   return <>
     <dialog id="desktop-settings" className={"workspace-dialog workspace-overlay"+(native?" canvas-settings":"")} aria-labelledby="desktop-settings-title">
       <div className="overlay-heading">
-        <h2 id="desktop-settings-title">设置</h2>
+        <h2 id="desktop-settings-title"><BrandMark/>设置</h2>
         <form method="dialog"><button className="icon-button overlay-close" aria-label="关闭设置"><HeaderGlyph name="close"/></button></form>
       </div>
       {native&&<div className="settings-project">

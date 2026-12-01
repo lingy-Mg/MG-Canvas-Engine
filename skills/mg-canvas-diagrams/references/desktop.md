@@ -2,12 +2,17 @@
 
 ## 找到并确认目标
 
-MG Canvas Windows 安装包从 0.2.0 起附带桌面 CLI。先找 PATH 上的 `mgcanvas.exe`，再检查默认安装目录 `%LOCALAPPDATA%\MG Canvas`；自定义安装可从开始菜单快捷方式或正在运行的 `mg-canvas-desktop.exe` 的文件位置找到同目录 CLI。缺少时使用 [MG Canvas Windows 发行页](https://github.com/lingy-Mg/MG-Canvas-Engine/releases)。
+图个明白（Map It Out）的 Windows 安装包从 0.2.0 起附带桌面 CLI。先查 PATH，再从当前用户的安装记录查实际目录。0.2.17 起使用双语产品名，旧版使用 MG Canvas。也可从开始菜单快捷方式定位同目录的 CLI。[Windows 发行页](https://github.com/lingy-Mg/MG-Canvas-Engine/releases)
 
 ```powershell
 $found = Get-Command mgcanvas.exe -CommandType Application -ErrorAction SilentlyContinue
-$mg = if ($found) { $found.Source } else { Join-Path $env:LOCALAPPDATA 'MG Canvas\mgcanvas.exe' }
-if (!(Test-Path -LiteralPath $mg -PathType Leaf)) { throw 'Locate the installed mgcanvas.exe first.' }
+$mg = if ($found) { $found.Source } else {
+  foreach ($name in '图个明白 · Map It Out', 'MG Canvas') {
+    $entry = Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\$name" -ErrorAction SilentlyContinue
+    if ($entry.InstallLocation) { Join-Path $entry.InstallLocation.Trim('"') 'mgcanvas.exe'; break }
+  }
+}
+if (!$mg -or !(Test-Path -LiteralPath $mg -PathType Leaf)) { throw 'Locate the installed mgcanvas.exe first.' }
 & $mg --version
 & $mg --help
 ```

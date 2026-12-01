@@ -2,7 +2,7 @@
 
 ## Windows 桌面工作台
 
-Windows 安装包从 0.2.0 起包含控制台程序 `mgcanvas.exe`。从安装目录运行，或用安装目录下该文件的完整路径。打开平时使用的 MG Canvas 工作台后，同一 Windows 用户和登录会话中的 CLI 会自动连接该窗口。桌面控制通过本机命名管道，无需启动开发服务。0.1.0 工作台没有此控制入口。
+Windows 安装包从 0.2.0 起包含控制台程序 `mgcanvas.exe`。从安装目录运行，或用安装目录下该文件的完整路径。打开平时使用的 图个明白工作台后，同一 Windows 用户和登录会话中的 CLI 会自动连接该窗口。桌面控制通过本机命名管道，无需启动开发服务。0.1.0 工作台没有此控制入口。
 
 ```powershell
 $mg = '.\mgcanvas.exe'
@@ -138,7 +138,7 @@ node scripts/mgcanvas.mjs verify --file "$demo\offline.zip"
 }
 ```
 
-一个 stdio 进程启动时固定到一个会话凭证。可把 `--session` 固定为一个绝对路径，每次先结束旧桥接，再用同一路径启动新桥接、打开它新打印的授权地址，并重启客户端里的 MG Canvas MCP 连接。这样复用同一份客户端配置。若异常退出留下旧描述符，确认旧桥接已停止后清理该文件，再用同一路径启动。需要同时连接多张画板时，为每张画板配置不同的描述符路径和 MCP 连接。stdio 通过本机桥接工作，浏览器无需 WebMCP。
+一个 stdio 进程启动时固定到一个会话凭证。可把 `--session` 固定为一个绝对路径，每次先结束旧桥接，再用同一路径启动新桥接、打开它新打印的授权地址，并重启客户端里的 Map It Out MCP 连接。这样复用同一份客户端配置。若异常退出留下旧描述符，确认旧桥接已停止后清理该文件，再用同一路径启动。需要同时连接多张画板时，为每张画板配置不同的描述符路径和 MCP 连接。stdio 通过本机桥接工作，浏览器无需 WebMCP。
 
 本地联调需要 Python 的官方 `mcp` SDK、`playwright` 和已安装的 Chrome。构建后运行 `python scripts/check-mcp-browser.py`，它会复制示例工程，在无头 Chrome 中验证工具目录、批量编辑、旧修订拒绝、撤销和授权页隔离。
 
@@ -343,7 +343,7 @@ node scripts/mgcanvas.mjs png --file $board --out "$out\board.png"
 node scripts/mgcanvas.mjs png --file $board --id flow-submit --scale 2 --out "$out\node.png"
 ```
 
-已有授权页面时可运行 `node scripts/mgcanvas.mjs png --session $session --out "$out\session.png"`。全图采用文档图层顺序。`--id` 单独绘制一个对象，连线照常解析两端锚点，脑图遵守保存的折叠状态。PNG 使用与 UI 相同的 Canvas2D 绘制、中文字体、嵌入图片解码和浅色点阵背景（`#F6F8FC`），像素比固定为 1。默认 `--scale auto` 保留 24 像素边距，以至多每世界单位 1 像素缩放到 1600 × 1200 以内。固定缩放可用 `0.05` 至 `8`。单边上限 4096 像素，总面积上限 8,388,608 像素，范围内解码后的图片共用 3000 万像素预算。超过限制时可用自动缩放或单对象模式。空文档生成 256 × 192 的背景图。
+已有授权页面时可运行 `node scripts/mgcanvas.mjs png --session $session --out "$out\session.png"`。全图采用文档图层顺序。`--id` 单独绘制一个对象，连线照常解析两端锚点，脑图遵守保存的折叠状态。PNG 使用与 UI 相同的 Canvas2D 绘制、中文字体、嵌入图片解码和浅色点阵背景（`#F8F8F2`），像素比固定为 1。默认 `--scale auto` 保留 24 像素边距，以至多每世界单位 1 像素缩放到 1600 × 1200 以内。固定缩放可用 `0.05` 至 `8`。单边上限 4096 像素，总面积上限 8,388,608 像素，范围内解码后的图片共用 3000 万像素预算。超过限制时可用自动缩放或单对象模式。空文档生成 256 × 192 的背景图。
 
 成功 JSON 包含 PNG 路径、字节数、SHA-256、`width/height`、实际 `scale`、世界坐标 `bounds`、像素偏移 `offset` 和渲染对象数。像素位置按 `world × scale + offset` 换算。输出路径必须为新文件。字体来自本机，跨系统的字形和抗锯齿可能不同。
 

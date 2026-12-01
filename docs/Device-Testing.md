@@ -2,15 +2,16 @@
 
 ## 安装版后台自检
 
-从终端运行安装目录里的 `mgcanvas.exe self-test`。默认安装位置如下。若安装时选择了其他路径，请用该目录中的 `mgcanvas.exe`。
+从终端运行安装目录里的 `mgcanvas.exe self-test`。以下命令从当前用户的卸载记录读取实际安装路径，适用于 0.2.17 及以上版本的全新安装和原位升级。
 
 ```powershell
-$mg = "$env:LOCALAPPDATA\MG Canvas\mgcanvas.exe"
+$install = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\图个明白 · Map It Out'
+$mg = Join-Path $install.InstallLocation.Trim('"') 'mgcanvas.exe'
 & $mg self-test
-& $mg self-test --out '.\MG Canvas 自检.png'
+& $mg self-test --out '.\Map It Out 自检.png'
 ```
 
-自检在隐藏且不激活的 WebView2 中运行。它使用内置样例检查图形创建、撤销重做、工程编码与重新读取，以及 PNG 尺寸和像素。成功返回一行含 `ok: true` 和检查项的 JSON，退出码为 0。可选的 `--out` 要求目标文件尚不存在。安装包提供 WebView2 离线安装器，运行自检只需 MG Canvas 及其 WebView2 运行时。
+自检在隐藏且不激活的 WebView2 中运行。它使用内置样例检查图形创建、撤销重做、工程编码与重新读取，以及 PNG 尺寸和像素。成功返回一行含 `ok: true` 和检查项的 JSON，退出码为 0。可选的 `--out` 要求目标文件尚不存在。安装包提供 WebView2 离线安装器，运行自检只需图个明白 及其 WebView2 运行时。
 
 ## 桌面前端与安装包
 
@@ -35,11 +36,11 @@ npm run desktop:build
 
 运行 `python scripts/check-desktop-mindmap.py --gui 路径/mg-canvas-desktop.exe --cli 路径/mgcanvas.exe --evidence-dir dist/qa/mindmap-files`，可通过原生菜单和文件对话框验收中文 Markdown、OPML 和 Word 导入、撤销重做、工程重开及三种导出。脚本使用 Python `comtypes` 操作 Windows 文件对话框。用 PDF 阅读器、浏览器和 PowerPoint 打开输出文件，核对中文文字、枝线和页面边界。
 
-安装目录包含 [MG Canvas 软件许可](../LICENSE)、[第三方声明](../THIRD-PARTY-NOTICES.md) 和 [Rust 依赖许可](../THIRD-PARTY-RUST.txt)。
+安装目录包含 [非商业软件许可](../LICENSE)、[第三方声明](../THIRD-PARTY-NOTICES.md) 和 [Rust 依赖许可](../THIRD-PARTY-RUST.txt)。
 
-如果 Windows 尚未为 `.mgcanvas` 选择打开程序，安装后可在资源管理器中双击打开画板。已有默认程序时，右键文件并从「打开方式」选择 MG Canvas，或在 Windows 设置中更改默认程序。卸载只移除 MG Canvas 注册的文件关联。
+如果 Windows 尚未为 `.mgcanvas` 选择打开程序，安装后可在资源管理器中双击打开画板。已有默认程序时，右键文件并从「打开方式」选择「图个明白 · Map It Out」，或在 Windows 设置中更改默认程序。卸载只移除本程序注册的文件关联。
 
-在未注册 MG Canvas 的 Windows 测试账户中，使用 PowerShell 7.4 或更新版本运行下面的安装包检查。脚本使用临时安装和独立 WebView2 数据目录，并核对后台自检、含中文与空格路径的冷启动和热打开、安装版 CLI 编辑与撤销、两种 PNG 导出、卸载及默认关联。可以用 `-PreviousInstaller` 先在同一个临时目录装入上一版，以测试升级。
+在未注册图个明白或旧版 MG Canvas 的 Windows 测试账户中，使用 PowerShell 7.4 或更新版本运行下面的安装包检查。脚本使用临时安装和独立 WebView2 数据目录，并核对后台自检、含中文与空格路径的冷启动和热打开、安装版 CLI 编辑与撤销、两种 PNG 导出、卸载及默认关联。可以用 `-PreviousInstaller` 先在同一个临时目录装入上一版，以测试升级。
 
 ```powershell
 pwsh -File scripts/check-installed-desktop.ps1 -Installer "安装包路径.exe" -EvidenceDirectory dist/qa/windows-installed

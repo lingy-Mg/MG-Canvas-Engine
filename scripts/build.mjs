@@ -34,6 +34,8 @@ async function compile(path){
 }
 for(const path of sources)await compile(path);
 const template=await readFile("app/index.html","utf8");
+const brandMark=await readFile("app/brand-mark.svg");
+const iconHref='href="./brand-mark.svg"';
 const entryScript='<script type="module" src="./main.js"></script>';
 const cssLink='<link rel="stylesheet" href="./style.css">';
 if(template.split(entryScript).length!==2||!template.includes(cssLink)||!template.includes("<!-- mgcanvas-input -->")||
@@ -66,6 +68,7 @@ if(editor.outputFiles.length!==1||Object.values(editor.metafile.outputs).some(fi
 if(/<\/script/i.test(output.text))throw new Error("The inline editor bundle contains an HTML script end tag");
 await writeFile(output.path,output.text);
 await writeFile("dist/app/index.html",index);
+await writeFile("dist/app/brand-mark.svg",brandMark);
 const inlineCss=":root{--workspace-font:"+textFallback+"}\n"+await readFile("app/style.css","utf8");
 await writeFile("dist/app/style.css",inlineCss);
 const pngEntry="app/png-download.js";
@@ -81,6 +84,7 @@ catch (error) { document.getElementById("status").textContent="预览启动失�
 finally { for(const url of urls.values()) URL.revokeObjectURL(url); }
 `;}
 const html=index
+  .replace(iconHref,()=>`href="data:image/svg+xml;base64,${brandMark.toString("base64")}"`)
   .replace(cssLink,()=>"<style>\n"+inlineCss+"\n</style>")
   .replace(entryScript,()=>'<script type="module" data-mgcanvas-editor>\n'+output.text+'</script>');
 await writeFile("dist/"+previewFile,html);
@@ -105,6 +109,7 @@ if(process.argv.includes("--desktop")){
     .replace('href="./style.css"','href="./app/style.css"')
     .replace('src="./main.js"','src="./app/main.js"');
   await writeFile(target+"/index.html",entry);
+  await writeFile(target+"/brand-mark.svg",brandMark);
   await mkdir(target+"/app",{recursive:true});
   await copyFile("dist/app/style.css",target+"/app/style.css");
   await copyFile(output.path,target+"/app/main.js");

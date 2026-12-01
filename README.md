@@ -36,7 +36,14 @@
 
 ## 下载与许可
 
-在发行页下载 `MG-Canvas-版本-windows-x64-setup.exe`。安装包按当前用户安装，包含桌面工作台、`mgcanvas.exe` 和 WebView2 Evergreen 离线安装器。同页的 `.sha256` 文件可用来校验下载。仓库和安装包沿用项目原名 MG Canvas Engine 的技术标识。[Windows 发行版本](https://github.com/lingy-Mg/MG-Canvas-Engine/releases)
+在发行页下载 `Map-It-Out-版本-windows-x64-setup.exe`。安装包按当前用户安装，包含桌面工作台、`mgcanvas.exe` 和 WebView2 Evergreen 离线安装器。同页的 `.sha256` 文件可用来校验下载。从 0.2.17 起，安装向导、开始菜单和 Windows「已安装的应用」均显示「图个明白 · Map It Out」。从 MG Canvas 升级会沿用原安装目录。[Windows 发行版本](https://github.com/lingy-Mg/MG-Canvas-Engine/releases)
+
+<details>
+<summary>查看 Windows 安装向导</summary>
+
+![中文 Windows 安装向导。左侧是带暖橙节点的折页图标，以及「图个明白 · Map It Out」中英字标](docs/images/windows-setup.png)
+
+</details>
 
 项目源码公开，采用《MG Canvas Engine 非商业软件许可 1.0》。个人和组织可为非商业目的使用、研究和修改，并按许可条件再分发。商业使用、收费分发和收费托管须事先取得另行书面许可。你自行创作的画板和导出作品由你享有相应权利，第三方组件遵循各自的许可。[许可全文](LICENSE) · [第三方软件声明](THIRD-PARTY-NOTICES.md)
 

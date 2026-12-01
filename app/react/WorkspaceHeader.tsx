@@ -1,4 +1,5 @@
 import {Control} from "./Controls.tsx";
+import {BrandMark} from "./BrandMark.tsx";
 import {HeaderCanvasActions,HeaderGlyph} from "./HeaderCanvasActions.tsx";
 
 const localCopies=["other","legacy","fourth","fifth","sixth","seventh","eighth","ninth"] as const;
@@ -8,7 +9,7 @@ export function WorkspaceHeader(){
     <div className="header-document" role="group" aria-label="文件">
       <Control as="details" id="file-history" className="header-disclosure" name="workspace-header">
         <summary className="workspace-command" title="文件" aria-label="文件" aria-controls="file-actions">
-          <HeaderGlyph name="file"/><span className="header-command-label">文件</span><HeaderGlyph name="chevron"/>
+          <BrandMark/><span className="header-command-label">文件</span><HeaderGlyph name="chevron"/>
         </summary>
         <div id="file-actions" className="header-popover header-file-actions">
           <Control as="button" id="project-new" className="header-file-action" type="button" hidden title="在新窗口新建文件（Ctrl+N）" aria-keyshortcuts="Control+N"><HeaderGlyph name="plus"/>新建文件</Control>

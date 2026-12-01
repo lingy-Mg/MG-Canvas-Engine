@@ -73,7 +73,7 @@ jobs:
           if ($installers.Count -ne 1) { throw 'Expected exactly one NSIS installer.' }
           pwsh -NoProfile -File scripts/check-installed-desktop.ps1 -Installer $installers[0].FullName -EvidenceDirectory dist/qa/installed-desktop
           if ($env:RELEASE_VERSION) {
-            $name = "MG-Canvas-$env:RELEASE_VERSION-windows-x64-setup.exe"
+            $name = "Map-It-Out-$env:RELEASE_VERSION-windows-x64-setup.exe"
             New-Item -ItemType Directory -Force dist/github-release | Out-Null
             Copy-Item $installers[0].FullName "dist/github-release/$name"
             $digest = (Get-FileHash -Algorithm SHA256 "dist/github-release/$name").Hash.ToLowerInvariant()
@@ -133,7 +133,7 @@ jobs:
             echo "::error::The tag no longer points to the tested commit."
             exit 1
           fi
-          installer="MG-Canvas-$VERSION-windows-x64-setup.exe"
+          installer="Map-It-Out-$VERSION-windows-x64-setup.exe"
           sha256sum --check "$installer.sha256"
           existing=$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" --jq ".[] | select(.tag_name == \"$tag\") | [(.draft | tostring), .html_url] | @tsv")
           if [[ "$existing" == true$'\t'* ]]; then

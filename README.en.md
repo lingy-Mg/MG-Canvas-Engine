@@ -36,7 +36,14 @@ The in-depth guides are in Chinese. [Canvas controls and shortcuts](docs/Editing
 
 ## Download and license
 
-Download `MG-Canvas-VERSION-windows-x64-setup.exe` from the releases page. The per-user installer includes the workbench, `mgcanvas.exe` and the WebView2 Evergreen offline installer. Use the accompanying `.sha256` file to verify the download. The repository and installer retain identifiers from the project's original name, MG Canvas Engine. [Windows releases](https://github.com/lingy-Mg/MG-Canvas-Engine/releases)
+Download `Map-It-Out-VERSION-windows-x64-setup.exe` from the releases page. The per-user installer includes the workbench, `mgcanvas.exe` and the WebView2 Evergreen offline installer. Use the accompanying `.sha256` file to verify the download. Starting with 0.2.17, the installer, Start menu and Windows Installed apps list display “图个明白 · Map It Out”. Upgrades from MG Canvas use the existing installation directory. [Windows releases](https://github.com/lingy-Mg/MG-Canvas-Engine/releases)
+
+<details>
+<summary>Preview the Windows installer</summary>
+
+![Windows welcome screen in Simplified Chinese. The folded-map icon and bilingual Map It Out wordmark appear on the left.](docs/images/windows-setup.png)
+
+</details>
 
 The source is publicly available under the **MG Canvas Engine Non-Commercial Software License 1.0**. Individuals and organizations may use, study, modify and redistribute the software for non-commercial purposes under the license terms. Commercial use, paid distribution and paid hosting require prior written permission. You retain your rights to the boards and exports you create. Third-party components retain their own licenses. [Full license](LICENSE) · [Third-party notices](THIRD-PARTY-NOTICES.md)
 

@@ -1,12 +1,12 @@
 # 连接 Windows 工作台的 MCP 客户端
 
-安装 MG Canvas 后，打开工作台并载入要编辑的画板。在支持本地 MCP stdio 的客户端中加入以下服务配置。将 `command` 改为安装目录中 `mgcanvas.exe` 的绝对路径。默认目录可在 PowerShell 中用 `Join-Path $env:LOCALAPPDATA 'MG Canvas\mgcanvas.exe'` 查看。
+安装图个明白后，打开工作台并载入要编辑的画板。在支持本地 MCP stdio 的客户端中加入以下配置，将 `command` 换成实际安装目录中 `mgcanvas.exe` 的绝对路径。示例使用全新安装的默认目录，从 MG Canvas 升级的用户可继续使用原来的 CLI 路径。
 
 ```json
 {
   "mcpServers": {
     "mgcanvas": {
-      "command": "C:/Users/your-name/AppData/Local/MG Canvas/mgcanvas.exe",
+      "command": "C:/Users/your-name/AppData/Local/图个明白 · Map It Out/mgcanvas.exe",
       "args": ["mcp"]
     }
   }

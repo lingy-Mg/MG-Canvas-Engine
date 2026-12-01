@@ -8,13 +8,13 @@ export function resolveTheme(preference:ThemePreference,prefersDark:boolean):Wor
   return preference==="system"?(prefersDark?"dark":"light"):preference;
 }
 export const canvasThemes={
-  light:{bg:"#f6f8fc",grid:"#d0dae9",imageShadow:"rgba(31,48,77,.34)",
-    accent:"#315ecc",accentMuted:"#627eb4",accentFill:"#315ecc24",hover:"#087968",handle:"#ffffff",
+  light:{bg:"#f8f8f2",grid:"#cedbd2",imageShadow:"rgba(31,48,77,.34)",
+    accent:"#267765",accentMuted:"#638b7f",accentFill:"#26776524",hover:"#087968",handle:"#ffffff",
     guide:"#a93675",spacing:"#0b716a",valid:"#16745e",invalid:"#b54551",
     ink:"#1d2b43",mutedInk:"#586a84",halo:"#ffffff",table:"#ffffff",tableGrid:"#aab9cf",
     placeholder:"#e7eef8",placeholderBorder:"#b0c0d6",placeholderInk:"#465872"},
-  dark:{bg:"#171c26",grid:"#374358",imageShadow:"rgba(190,209,235,.34)",
-    accent:"#9cb7ff",accentMuted:"#728fc2",accentFill:"#9cb7ff2e",hover:"#72d4c0",handle:"#263650",
+  dark:{bg:"#162626",grid:"#354b47",imageShadow:"rgba(190,209,235,.34)",
+    accent:"#94d5bc",accentMuted:"#79a090",accentFill:"#94d5bc2e",hover:"#72d4c0",handle:"#203e36",
     guide:"#ed9ac8",spacing:"#77d8c4",valid:"#74d7ad",invalid:"#f09ca6",
     ink:"#eef3fc",mutedInk:"#a0b0c9",halo:"#a2b5d3",table:"#202a3b",tableGrid:"#586c8a",
     placeholder:"#263348",placeholderBorder:"#627897",placeholderInk:"#c5d4ea"},

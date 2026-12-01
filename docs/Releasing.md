@@ -10,6 +10,10 @@
 2. 从更新后的源码执行 `npm run desktop:build`。便携包使用同次构建生成的桌面和 CLI 程序。
 3. 在包名里带上新版本号。检查安装包和桌面 EXE 的 Windows 文件属性，以及 `mgcanvas.exe --version`，确认三者都显示新版本。
 
+从 0.2.17 起，对外交付文件名为 `Map-It-Out-X.Y.Z-windows-x64-setup.exe`，系统显示名为「图个明白 · Map It Out」。在干净的 Windows 测试账户中，给 `scripts/check-installed-desktop.ps1` 同时传入 `-PreviousInstaller` 和 `-Installer` 可验证旧安装目录、唯一卸载记录、文件关联和版本。
+
+图标母版在 `app/brand-mark.svg`。更新图标后，在安装了 Pillow 和 resvg-py 的 Windows 环境运行 `python scripts/generate-brand-assets.py`，重新生成多尺寸 ICO、PNG 和安装向导位图。网页标签、独立 HTML 和工作台直接使用母版。
+
 ## 准备版本并发布
 
 1. 将待发功能和相应说明提交到公共工作副本的 `main`。确认 `origin` 指向正式仓库且远端有 `main` 分支。

@@ -281,9 +281,9 @@ def verify_topic_connect(context, url):
         const [x, y] = point;
         const pixels = canvas.getContext('2d').getImageData(Math.round((x + 1) * r), Math.round((y - 3) * r),
             Math.ceil(6 * r), Math.ceil(6 * r)).data;
+        const accent = parseInt(getComputedStyle(canvas).getPropertyValue('--focus').trim().slice(1), 16);
         for (let i = 0; i < pixels.length; i += 4) {
-            if ((pixels[i] === 49 && pixels[i+1] === 94 && pixels[i+2] === 204) ||
-                (pixels[i] === 156 && pixels[i+1] === 183 && pixels[i+2] === 255)) return true;
+            if (((pixels[i] << 16) | (pixels[i+1] << 8) | pixels[i+2]) === accent) return true;
         }
         return false;
     }"""
@@ -1038,7 +1038,7 @@ def verify_desktop(browser):
     csp = config["app"]["security"]["csp"]
     assets = ROOT / "dist/desktop"
     origin = "http://127.0.0.1:45199"
-    content_types = {"/index.html": "text/html", "/app/main.js": "text/javascript", "/app/style.css": "text/css"}
+    content_types = {"/index.html": "text/html", "/brand-mark.svg": "image/svg+xml", "/app/main.js": "text/javascript", "/app/style.css": "text/css"}
 
     def request(route):
         path = route.request.url.removeprefix(origin).split("?", 1)[0]
