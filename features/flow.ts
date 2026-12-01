@@ -39,12 +39,13 @@ export function createFlowNode(editor:EditorSession,preset:Preset,point:Point,bo
   const item={...shapePreset(preset,point),...(bounds&&gridBox(bounds))};
   if(editor.commitEdit({label:"创建图形",patches:[{op:"putObject",value:item}]},editor.generation,[item.id]))return item;
 }
-function singleLineLabel(value:string,original:string):string{
+function editedLabel(value:string,original:string,multiline:boolean):string{
   const normalized=normalizeBreaks(value);
-  return normalized===normalizeBreaks(original)?original:boundedTextEdit(original,normalized.replace(/\n/g," "),Math.max(MAX_LABEL_LENGTH,original.length));
+  if(normalized===normalizeBreaks(original))return original;
+  return boundedTextEdit(original,multiline?normalized:normalized.replace(/\n/g," "),Math.max(MAX_LABEL_LENGTH,original.length));
 }
 export function withFlowNodeLabel(item:ShapeObject,value:string):ShapeObject{
-  const label=singleLineLabel(value,item.label);
+  const label=editedLabel(value,item.label,item.shape!=="diamond");
   return label===item.label?item:{...item,label};
 }
 export function setFlowNodeLabel(editor:EditorSession,id:Id,value:string):boolean{
@@ -126,7 +127,7 @@ export function planConnectorStyle(doc:BoardDocument,line:Connector,style:Connec
     !["none","start","end","both"].includes(arrow)||(stroke!==undefined&&!isHexPaint(stroke))||
     (strokeWidth!==undefined&&(!Number.isFinite(strokeWidth)||strokeWidth<.25||strokeWidth>MAX_CONNECTOR_STROKE)))return;
   if(routing!==line.routing&&!hasFlowSpan(doc,{...line,routing}))return;
-  const nextLabel=singleLineLabel(label,line.label),nextStroke=stroke??line.stroke;
+  const nextLabel=editedLabel(label,line.label,false),nextStroke=stroke??line.stroke;
   const nextWidth=strokeWidth===undefined||(line.strokeWidth===undefined&&strokeWidth===DEFAULT_CONNECTOR_STROKE)?line.strokeWidth:strokeWidth;
   if(routing===line.routing&&arrow===line.arrow&&nextStroke===line.stroke&&nextWidth===line.strokeWidth&&nextLabel===line.label)return line;
   const {portCurve,...base}=line;

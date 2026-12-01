@@ -132,10 +132,11 @@ export function liveProperties(editor:EditorSession,form:HTMLFormElement,enabled
       const field=event.target as HTMLInputElement,root=form.closest("#inspector,#mind-quick-panel");
       const attr=field?.getAttribute("aria-label"),name=field?.name;
       if(key==="y"||event.shiftKey)editor.redo();else editor.undo();
-      const controls=root?.querySelectorAll?.<HTMLInputElement>("input");
+      const controls=root?.querySelectorAll?.<HTMLInputElement|HTMLTextAreaElement>("input,textarea");
       if(controls)Array.from(controls).find(i=>i.name===name&&i.getAttribute("aria-label")===attr&&
         (field.type!=="radio"||i.value===field.value))?.focus({preventScroll:true});
-    }else if((key==="enter"||key==="escape")&&(event.target as HTMLElement)?.tagName==="INPUT"){
+    }else if((key==="enter"||key==="escape")&&(event.target instanceof HTMLInputElement||
+      event.target instanceof HTMLTextAreaElement&&event.target.enterKeyHint==="done"&&(key==="escape"||!event.shiftKey))){
       event.preventDefault();event.stopPropagation();finish();
     }
   });

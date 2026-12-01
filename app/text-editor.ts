@@ -12,7 +12,7 @@ import type {CopyCode} from "./code-copy-button.ts";
 import type {DraftTarget,TextDraft} from "../platform/workspace-store.ts";
 import {overflowEdit} from "../features/text-layout.ts";
 import { editKey, topicEditKey,textBoxWithSize,textHeight,MAX_LABEL_LENGTH,MAX_TOPIC_LENGTH,MAX_TEXT_LENGTH } from "../features/plain-text.ts";
-type NodeStyle=Readonly<{fill:string;weight:number}&({kind:"label";darkFill?:string;vertical?:boolean;backdrop?:()=>string|undefined}|{kind:"topic";autoWidth:boolean;darkFill:string;darkColor:string;layout:(value:string)=>Box;present?:()=>Box|undefined})>
+type NodeStyle=Readonly<{fill:string;weight:number}&({kind:"label";multiline:boolean;darkFill?:string;vertical?:boolean;backdrop?:()=>string|undefined}|{kind:"topic";autoWidth:boolean;darkFill:string;darkColor:string;layout:(value:string)=>Box;present?:()=>Box|undefined})>
   | Readonly<{kind:"cell";next?:(step:number)=>void;maxLength?:number}>;
 type Follow="child"|"sibling";
 type Finish=(text?:string,follow?:Follow,outside?:boolean)=>void;
@@ -113,7 +113,7 @@ export class TextOverlay {
     if(node&&!inline){frame.dataset.value=input.value;frame.style.color=item.color;}
     this.composing=false;this.endedAt=-Infinity;
     this.session={item,box:item,layoutValue:input.value,node,frame,actions,input,unmount:view.close,finish,target,inline:Boolean(inline)};
-    if(mode==="cell"||mode==="topic")input.addEventListener("beforeinput",event=>{
+    if(node)input.addEventListener("beforeinput",event=>{
       // Some IMEs also send a textarea line break with the candidate-confirmation Enter.
       if((event.inputType==="insertLineBreak"||event.inputType==="insertParagraph")&&
         (this.composing||event.isComposing||performance.now()-this.endedAt<45))event.preventDefault();
@@ -143,7 +143,7 @@ export class TextOverlay {
         }else if(event.key==="Enter"&&!event.shiftKey&&!event.ctrlKey&&!event.metaKey){event.preventDefault();this.submit();}
         return;
       }
-      const action=mode==="topic"?topicEditKey(event,this.composing,after):mode==="label"&&event.key==="Enter"?
+      const action=mode==="topic"?topicEditKey(event,this.composing,after):node?.kind==="label"&&event.key==="Enter"&&(!node.multiline||!event.shiftKey)?
         (this.composing||after||event.isComposing||event.keyCode===229?undefined:"commit"):editKey(event,this.composing,after);
       event.stopPropagation();
       if(!action)return;

@@ -178,20 +178,47 @@ def verify(context, url):
     editable = json.loads(downloaded.value.path().read_bytes())
     assert editable["version"] == 3 and [item["id"] for item in editable["objects"]] == expected["document"]["order"]
     assert editable["assets"][0]["base64"] == expected["assets"]["asset-1"]
-    next(item for item in editable["objects"] if item["id"] == "flow-submit")["label"] = "直接编辑工程"
-    page.once("dialog", lambda dialog: dialog.accept())
+    device = next(item for item in editable["objects"] if item["id"] == "flow-submit")
+    device["label"] = "接入交换机\n话务席\n端口 26"
+    page.on("dialog", lambda dialog: dialog.accept())
     page.locator("#project-picker").set_input_files({
         "name": "editable.mgcanvas", "mimeType": "application/json", "buffer": json.dumps(editable).encode(),
     })
     expect(page.locator("#status")).to_contain_text("项目已打开")
-    expect(layer).to_contain_text("直接编辑工程")
+    expect(layer).to_contain_text("接入交换机")
+    layer.click()
+    page.locator("#canvas").press("F2")
+    inline = page.get_by_role("textbox", name="流程节点名称", exact=True)
+    expect(inline).to_have_value(device["label"])
+    inline.evaluate("el => { const n = el.value.indexOf('\\n'); el.setSelectionRange(n, n + 1) }")
+    inline.press("Shift+Enter")
+    expect(inline).to_have_value(device["label"])
+    inline.press("Control+End")
+    inline.press("Backspace")
+    inline.press("7")
+    inline.press("Enter")
+    expect(inline).to_be_hidden()
+    page.locator("#text-format-bar").get_by_role("button", name="节点文字", exact=True).click()
+    expect(label).to_have_value(device["label"].replace("26", "27"))
+    label.press("Control+End")
+    label.press("Backspace")
+    label.press("8")
+    label.press("Enter")
+    device["label"] = device["label"].replace("26", "28")
     with page.expect_download() as downloaded:
         open_header_disclosure(page, "file-history")
         page.locator("#project-export").click()
-    assert json.loads(downloaded.value.path().read_bytes()) == editable
+    exported = downloaded.value.path().read_bytes()
+    assert json.loads(exported) == editable
+    page.locator("#project-picker").set_input_files({
+        "name": "reopened.mgcanvas", "mimeType": "application/json", "buffer": exported,
+    })
+    expect(page.locator("#project-title")).to_have_text("reopened")
+    reopened = page.evaluate("""async () => (await mgCanvasTools.callTool('canvas_read',
+        {detail: 'full', ids: ['flow-submit']})).structuredContent""")
+    assert reopened["objects"][0]["object"]["label"] == device["label"]
 
     drawings = ROOT / "docs/fixtures/M5R-Vector-Paths.mgcanvas"
-    page.once("dialog", lambda dialog: dialog.accept())
     page.locator("#project-picker").set_input_files(drawings)
     expect(page.locator("#project-title")).to_have_text(drawings.stem)
     with page.expect_download() as downloaded:

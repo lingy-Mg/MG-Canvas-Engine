@@ -41,6 +41,23 @@ test("flow node presets place process, diamond and triangle and can change label
   assert.equal(editor.history.past.length,4);editor.undo();assert.equal(editor.history.past.length,3);
 });
 
+test("editing an imported multiline device label preserves its breaks across history and project formats",()=>{
+  const id="switch",original="接入交换机\r\n话务席\r\n端口 26";
+  const imported=decodeProject(JSON.stringify({format:"mg-canvas.project",version:3,id:"topology",
+    objects:[{id,kind:"shape",at:p(0,0),label:original}]})).document;
+  const editor=new EditorSession(imported,{offset:p(0,0),zoom:1});
+  const updated="接入交换机\n话务席\n端口 27";
+  assert(!setFlowNodeLabel(editor,id,original.replaceAll("\r\n","\n")));
+  assert(setFlowNodeLabel(editor,id,original.replace("26","27")));
+  const changed=editor.doc.objects[id];assert(changed.kind==="shape");assert.equal(changed.label,updated);
+  editor.undo();assert.deepEqual(editor.doc.objects[id],imported.objects[id]);
+  editor.redo();assert.deepEqual(editor.doc.objects[id],changed);
+  for(const encoding of ["editable","legacy"] as const){
+    const reopened=decodeProject(encodeProject(editor.doc,new AssetVault(),{},encoding));
+    assert.deepEqual(reopened.document.objects[id],changed);
+  }
+});
+
 test("armed presets draft and commit the dragged mouse or touch bounds, including reverse drag",()=>{
   const {editor,flow,screen}=fixture();
   for(const [i,preset,type] of [[1,"process","mouse"],[2,"decision","mouse"],[3,"triangle","touch"]] as const){

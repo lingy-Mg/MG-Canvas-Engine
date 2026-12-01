@@ -255,7 +255,7 @@ let desktopDraftId=allocateId("draft"),desktopChanged=false,desktopImported=fals
 let closeMode=untitledClose(undefined),desktopSaveError:string|undefined,desktopRenameHint:string|undefined;
 let desktopDiskState:"changed"|"invalid"|"unavailable"|undefined,rejectedDesktopRevision:string|undefined;
 let desktopNamingId:Id|undefined,desktopConfirmedNode:Id|undefined;
-let desktopLabelDraft:HTMLInputElement|undefined;
+let desktopLabelDraft:HTMLInputElement|HTMLTextAreaElement|undefined;
 const desktopAutosave=desktop?new DesktopAutosave(writeDesktopCheckpoint,
   ()=>Boolean(saving||reopening||closingDesktop),updateStatus):undefined;
 function desktopEdited(){if(desktopAutosave){desktopChanged=true;desktopAutosave.changed();}}
@@ -790,8 +790,11 @@ function nodeForm(item:ShapeObject,owner:HTMLElement):HTMLDivElement{
   const block=node("div",undefined,"flow-properties"),form=node("form",undefined,"transform");
   const live=liveProperties(editor,form,()=>inspector.contains(block)&&!textOverlay.active&&!reopening);
   auxiliaryProperties.push(live.dispose);
-  const label=propertyWidget(form,{kind:"input",name:"flow-label",label:"节点文字",caption:"节点文字",className:"flat-input"});
-  const input=label.querySelector("input")!;input.id="flow-label";
+  const field={name:"flow-label",caption:"节点文字"};
+  const input=item.shape==="diamond"
+    ?propertyWidget(form,{...field,kind:"input",label:field.caption,className:"flat-input"}).querySelector("input")!
+    :propertyWidget(form,{...field,kind:"textarea"}).querySelector("textarea")!;
+  input.id="flow-label";input.enterKeyHint="done";
   limitTextInput(input,Math.max(item.label.length,MAX_LABEL_LENGTH));
   if(desktop){
     input.addEventListener("input",()=>{if(item.id===desktopNamingId)desktopLabelDraft=input;});
@@ -800,8 +803,9 @@ function nodeForm(item:ShapeObject,owner:HTMLElement):HTMLDivElement{
       desktopLabelDraft=undefined;desktopAutosave?.changed();
     };
     input.addEventListener("blur",finish);
-    input.addEventListener("keydown",event=>{
-      if(!event.isComposing&&event.keyCode!==229&&(event.key==="Enter"||event.key==="Escape"))finish();
+    form.addEventListener("keydown",event=>{
+      if(event.target!==input||event.isComposing||event.keyCode===229)return;
+      if(event.key==="Enter"&&(!event.shiftKey||input instanceof HTMLInputElement)||event.key==="Escape")finish();
     });
   }
   live.input(input,"修改节点文字",d=>(d.objects[item.id] as ShapeObject).label,d=>withFlowNodeLabel(d.objects[item.id] as ShapeObject,input.value));
@@ -2832,7 +2836,7 @@ function startFlowLabel(item:ShapeObject,screen?:Point,draft?:TextDraft){
       setFlowNodeLabel(editor,item.id,text);
     }
     updateChrome();invalidate();if(!outside)canvas.focus({preventScroll:true});
-  },{kind:"label",fill:item.fill,darkFill,weight:700,vertical:item.labelDirection==="vertical",backdrop:()=>view.labelBackdrop(item.id)},true,{kind:"label",id:item.id},undefined,draft);
+  },{kind:"label",fill:item.fill,darkFill,weight:700,multiline:item.shape!=="diamond",vertical:item.labelDirection==="vertical",backdrop:()=>view.labelBackdrop(item.id)},true,{kind:"label",id:item.id},undefined,draft);
   updateChrome();placeOverlay();invalidate();
 }
 
