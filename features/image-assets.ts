@@ -1,4 +1,6 @@
+import {objectAssetId} from "../core/document.ts";
 import type { BoardDocument, Id, ImageAsset } from "../core/document.ts";
+import type {Patch} from "../core/history.ts";
 
 export const MAX_IMAGE_BYTES=8*1024*1024;
 export const MAX_IMAGE_PIXELS=24_000_000;
@@ -10,12 +12,43 @@ export type ImageHeader=Readonly<{ mime:ImageAsset["mime"]; width:number; height
 export type AssetPayload=Readonly<{ meta:ImageAsset; bytes:Uint8Array }>;
 const u8=(bytes:Uint8Array,offset:number)=>bytes[offset] ?? 0;
 const u16be=(b:Uint8Array,i:number)=>u8(b,i)*256+u8(b,i+1);
+const u16le=(b:Uint8Array,i:number)=>u8(b,i)+u8(b,i+1)*256;
 const u24le=(b:Uint8Array,i:number)=>u8(b,i)+u8(b,i+1)*256+u8(b,i+2)*65536;
 const u32be=(b:Uint8Array,i:number)=>u16be(b,i)*65536+u16be(b,i+2);
 const u32le=(b:Uint8Array,i:number)=>u24le(b,i)+u8(b,i+3)*16777216;
 const hasText=(b:Uint8Array,i:number,s:string)=>[...s].every((c,j)=>u8(b,i+j)===c.charCodeAt(0));
 const equalBytes=(a:Uint8Array,b:Uint8Array)=>a.length===b.length&&a.every((c,i)=>c===b[i]);
 const invalid=(msg="图片数据无效或不完整。")=>new Error(msg);
+
+const SVG_MIME="image/svg+xml";
+const cssPixels={px:1,in:96,cm:96/2.54,mm:96/25.4,pt:96/72,pc:16};
+function svgLength(value:string|undefined):number|undefined{
+  const length=value?.trim().match(/^([+\-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+\-]?\d+)?)(px|in|cm|mm|pt|pc)?$/i);
+  if(length&&Number(length[1])>0)return Number(length[1])*cssPixels[(length[2]?.toLowerCase()??"px") as keyof typeof cssPixels];
+}
+function inspectSvg(bytes:Uint8Array):ImageHeader|undefined{
+  const utf16=bytes[0]===0xff&&bytes[1]===0xfe?"utf-16le":bytes[0]===0xfe&&bytes[1]===0xff?"utf-16be":undefined;
+  if(!utf16&&![9,10,13,32,60,0xef].includes(bytes[0]))return;
+  const source=new TextDecoder(utf16).decode(bytes);
+  const root=/^(?:\s|<\?[\s\S]*?\?>|<!--[\s\S]*?-->|<!DOCTYPE\s+[^\[>]*>)*<([\w.-]+:)?svg(?=[\s/>])/.exec(source);
+  if(!root)return;
+  const attributes=new Map<string,string>(),attribute=/\s+([^\s=<>\/]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/y;
+  let end=root[0].length;
+  for(attribute.lastIndex=end;;attribute.lastIndex=end){
+    const field=attribute.exec(source);
+    if(!field)break;
+    if(attributes.has(field[1]))throw invalid();
+    attributes.set(field[1],field[2]??field[3]);end=attribute.lastIndex;
+  }
+  const tagEnd=/\s*\/?>/y;tagEnd.lastIndex=end;
+  if(!tagEnd.test(source)||attributes.get(root[1]?"xmlns:"+root[1].slice(0,-1):"xmlns")!=="http://www.w3.org/2000/svg")throw invalid();
+  const viewBox=attributes.get("viewBox")?.trim().split(/[\s,]+/).map(Number);
+  const ratio=viewBox?.length===4&&viewBox.every(Number.isFinite)&&viewBox[2]>0&&viewBox[3]>0?viewBox[2]/viewBox[3]:undefined;
+  const declaredWidth=svgLength(attributes.get("width")),declaredHeight=svgLength(attributes.get("height"));
+  const width=declaredWidth??(ratio&&declaredHeight?declaredHeight*ratio:ratio?viewBox![2]:300);
+  const height=declaredHeight??(ratio&&declaredWidth?declaredWidth/ratio:ratio?viewBox![3]:150);
+  return {mime:SVG_MIME,width:Math.max(1,Math.round(width)),height:Math.max(1,Math.round(height))};
+}
 
 export function inspectImage(bytes:Uint8Array):ImageHeader {
   if(bytes.length>MAX_IMAGE_BYTES)throw invalid("图片过大：单张最多 8 MiB。");
@@ -69,19 +102,40 @@ export function inspectImage(bytes:Uint8Array):ImageHeader {
     }
     if(!frame || (extended && (extended.width!==frame.width||extended.height!==frame.height)))throw invalid();
     info=extended??frame;
-  }
-  if(!info)throw invalid("只支持静态 PNG、JPEG 或 WebP。");
-  if(!info.width||!info.height||info.width*info.height>MAX_IMAGE_PIXELS)throw invalid("图片像素过多：单张最多 2400 万像素。");
+  }else if(bytes.length>=14&&(hasText(bytes,0,"GIF87a")||hasText(bytes,0,"GIF89a"))){
+    if(bytes.at(-1)!==0x3b)throw invalid();
+    info={mime:"image/gif",width:u16le(bytes,6),height:u16le(bytes,8)};
+  }else if(bytes.length>=26&&hasText(bytes,0,"BM")){
+    const offset=u32le(bytes,10),dib=u32le(bytes,14);
+    if(dib!==12&&dib<40||offset<14+dib||offset>=bytes.length)throw invalid();
+    info={mime:"image/bmp",width:dib===12?u16le(bytes,18):u32le(bytes,18),
+      height:dib===12?u16le(bytes,20):Math.abs(u32le(bytes,22)|0)};
+  }else info=inspectSvg(bytes);
+  if(!info)throw invalid("支持 PNG、JPEG、WebP、GIF、BMP 和 SVG 图片。");
+  if(!Number.isSafeInteger(info.width)||!Number.isSafeInteger(info.height)||!info.width||!info.height||info.width*info.height>MAX_IMAGE_PIXELS)
+    throw invalid("图片像素过多：单张最多 2400 万像素。");
   return info;
 }
 
 export function metadataMatches(meta:ImageAsset,header:ImageHeader):boolean {
   return meta.mime===header.mime &&
     (meta.pixelWidth===header.width&&meta.pixelHeight===header.height ||
-     (meta.pixelWidth===header.height&&meta.pixelHeight===header.width)); // EXIF orientation can swap axes
+     (header.mime!==SVG_MIME&&meta.pixelWidth===header.height&&meta.pixelHeight===header.width)); // EXIF orientation can swap axes
 }
 export function assertAsset(meta:ImageAsset,bytes:Uint8Array):void {
   if(!metadataMatches(meta,inspectImage(bytes)))throw invalid("图片数据与项目清单不一致。");
+}
+
+export function releaseObjectImages(doc:BoardDocument,removed:ReadonlySet<Id>):Patch[]{
+  const unused=new Set<Id>();
+  for(const id of removed){const asset=objectAssetId(doc.objects[id]);if(asset)unused.add(asset);}
+  if(!unused.size)return [];
+  for(const item of Object.values(doc.objects)){
+    const asset=objectAssetId(item);
+    if(asset&&!removed.has(item.id))unused.delete(asset);
+    if(!unused.size)break;
+  }
+  return [...unused].map(id=>({op:"removeAsset",id}));
 }
 
 /** Original immutable bytes are separate from the board, undo snapshots and decoder cache. */

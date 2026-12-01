@@ -1,4 +1,5 @@
 import type {BoardDocument,BoardObject,Connector,Endpoint,Id,MindMap,ShapeObject} from "../core/document.ts";
+import {objectAssetId} from "../core/document.ts";
 import {flowGroupOf} from "../core/flow-groups.ts";
 import type {MindStructureData} from "../core/mind-structure.ts";
 import {walkTopics} from "../core/topic-tree.ts";
@@ -147,9 +148,11 @@ export function encodeBoardMarkdown(doc:BoardDocument,title:string,media?:Markdo
     definitions.push(`[${key}]: data:${mime};base64,${encodeBase64(bytes)}`);
     return key;
   };
-  section("图片",positioned.filter(item=>item.kind==="image").map(({assetId},i)=>{
+  const pictures=positioned.flatMap(item=>{const assetId=objectAssetId(item);return assetId?[{item,assetId}]:[];});
+  section("图片",pictures.map(({item,assetId},i)=>{
     const {pixelWidth,pixelHeight,mime}=doc.assets[assetId];
-    const label=`图片 ${i+1}（${pixelWidth} × ${pixelHeight}）`;
+    const name=item.kind==="shape"?"节点图片"+(item.label.trim()?" · "+inline(singleLine(item.label)):""):`图片 ${i+1}`;
+    const label=`${name}（${pixelWidth} × ${pixelHeight}）`;
     if(!media)return "- "+label;
     let key=imageRefs.get(assetId);
     if(!key){

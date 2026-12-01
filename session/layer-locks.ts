@@ -1,4 +1,5 @@
 import {flowGroupOf} from "../core/flow-groups.ts";
+import {objectAssetId} from "../core/document.ts";
 import type {BoardDocument,Id} from "../core/document.ts";
 import type {ChangeSet} from "../core/history.ts";
 
@@ -38,7 +39,7 @@ export function preservesLayerLocks(before:BoardDocument,after:BoardDocument,cha
           checkedGroups.add(group);
         }
       }
-      const item=before.objects[id];if(item?.kind==="image"&&assets.has(item.assetId))return false;
+      const asset=objectAssetId(before.objects[id]);if(asset&&assets.has(asset))return false;
     }
   }
   return !change.orderChanged||preservesLockedOrder(before.order,after.order,locks);

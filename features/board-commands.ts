@@ -1,4 +1,4 @@
-import { DocumentValidationError, isId, isRecord, MIND_LAYOUTS, objectById } from "../core/document.ts";
+import { DocumentValidationError, isId, isRecord, MIND_LAYOUTS, objectAssetId, objectById } from "../core/document.ts";
 import type { BoardDocument, BoardObject, Topic } from "../core/document.ts";
 import { walkTopics } from "../core/topic-tree.ts";
 import { expandGroupSelection, flowGroupOf } from "../core/flow-groups.ts";
@@ -203,8 +203,8 @@ function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boole
     return staged.doc;
   }
   const put = (value: BoardObject,automaticDetach?:true) => {
-    const old = objects.get(value.id);
-    if (old?.kind === "image" && (value.kind !== "image" || old.assetId !== value.assetId)) released.add(old.assetId);
+    const oldAsset = objectAssetId(objects.get(value.id));
+    if (oldAsset && oldAsset !== objectAssetId(value)) released.add(oldAsset);
     objects.set(value.id, value); patches.push({op:"putObject",value,...(automaticDetach?{automaticDetach}:{})});
   };
   function planOperation(raw:unknown,index:number){
@@ -246,7 +246,7 @@ function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boole
       if (objects.has(id)) reject("INVALID", "Object already exists: " + id);
       if (name === "addImage") {
         const assetId = string(op.assetId, "assetId"), data = string(op.base64, "base64");
-        if (value.kind !== "image" || value.assetId !== assetId || data.length > Math.ceil(MAX_IMAGE_BYTES/3)*4)
+        if ((value.kind !== "image" && value.kind !== "shape") || value.assetId !== assetId || data.length > Math.ceil(MAX_IMAGE_BYTES/3)*4)
           reject("INVALID", "Image reference or byte length is invalid");
         const bytes = Uint8Array.from(atob(data), c => c.charCodeAt(0));
         const {width, height, mime} = inspectImage(bytes);
@@ -275,7 +275,7 @@ function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boole
           patches.push(patch);
         }
       }
-      if (current.kind === "image") released.add(current.assetId);
+      const asset=objectAssetId(current);if(asset)released.add(asset);
       objects.delete(id); patches.push({op:"removeObject", id}); return;
     }
     if (name === "cell") {
@@ -304,7 +304,7 @@ function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boole
     }
   }
   if (released.size) {
-    for (const item of objects.values()) if (item.kind === "image") released.delete(item.assetId);
+    for (const item of objects.values()){const asset=objectAssetId(item);if(asset)released.delete(asset);}
     for (const id of released) patches.push({op:"removeAsset",id});
   }
   return {patches, images, results};

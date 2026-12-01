@@ -26,6 +26,67 @@ def png_size(data):
     return struct.unpack_from(">II", data, 16)
 
 
+def verify_flow_images(context, url):
+    page = context.new_page()
+    page.on("dialog", lambda dialog: dialog.accept())
+    page.goto(url)
+    canvas = page.locator("#canvas")
+    seed = {"format": "mg-canvas.project", "version": 3, "id": "picture-flow-qa", "objects": [
+        {"id": "send", "kind": "shape", "at": {"x": 0, "y": 0}, "width": 160, "height": 100, "label": "提交"},
+        {"id": "review", "kind": "shape", "at": {"x": 260, "y": 20}, "label": "审核"},
+        {"id": "link", "kind": "connector", "from": "send", "to": "review"},
+    ]}
+    def reopen(data):
+        page.locator("#project-picker").set_input_files({"name": "flow.mgcanvas", "mimeType": "application/json", "buffer": data})
+        expect(page.locator("#status")).to_contain_text("项目已打开")
+
+    def selection():
+        return page.evaluate("""async () => (await mgCanvasTools.callTool('canvas_read',
+            {detail: 'full', ids: ['send', 'link']})).structuredContent.objects.map(row => row.object)""")
+
+    reopen(json.dumps(seed).encode())
+    layer = page.locator('#layers [data-id="send"]')
+    if not layer.is_visible():
+        page.locator("#toggle-layers").click()
+    original, link = selection()
+    layer.click()
+    page.locator("#text-format-bar").get_by_role("button", name="节点图片", exact=True).click()
+    svg = b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 40"><rect width="80" height="40" fill="#d21f57"/></svg>'
+    with page.expect_file_chooser() as chooser:
+        page.get_by_role("button", name="添加图片…", exact=True).click()
+    chooser.value.set_files({"name": "badge.svg", "mimeType": "image/svg+xml", "buffer": svg})
+    expect(page.locator("#status")).to_contain_text("节点图片已更新")
+    node, attached_link = selection()
+    assert node.pop("assetId") and node == original and attached_link == link
+    page.wait_for_function("""() => {
+      const canvas = document.querySelector('#canvas'), ctx = canvas.getContext('2d');
+      const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+      for (let i=0; i<data.length; i+=4) if(data[i]===210 && data[i+1]===31 && data[i+2]===87) return true;
+      return false;
+    }""")
+    open_header_disclosure(page, "file-history")
+    with page.expect_download() as export:
+        page.locator("#project-export-editable").click()
+    saved = export.value.path().read_bytes()
+    reopened = json.loads(saved)
+    assert base64.b64decode(reopened["assets"][0]["base64"]) == svg
+    reopen(saved)
+    assert selection()[0].get("assetId")
+    layer.click(button="right")
+    page.get_by_role("menuitem", name="移除节点图片").click()
+    assert selection() == [original, link]
+    canvas.press("Control+z")
+    assert selection()[0].get("assetId")
+    open_header_disclosure(page, "file-history")
+    page.locator("#project-export-png").click()
+    dialog = page.get_by_role("dialog", name="导出画板为 PNG")
+    dialog.get_by_role("combobox", name="导出倍率").select_option("4")
+    with page.expect_download() as export:
+        dialog.get_by_role("button", name="导出…").click()
+    assert png_size(export.value.path().read_bytes())[0] > 1600
+    page.close()
+
+
 def verify_png_export(context, url):
     page = context.new_page()
     page.goto(url)
@@ -1101,6 +1162,8 @@ def verify_web(browser):
                 verify(context, address)
             with browser.new_context(accept_downloads=True) as context:
                 verify_png_export(context, address)
+            with browser.new_context(accept_downloads=True) as context:
+                verify_flow_images(context, address)
             with browser.new_context(accept_downloads=True) as context:
                 verify_project_worker(context, address)
             with browser.new_context(accept_downloads=True, reduced_motion="reduce") as context:

@@ -23,7 +23,7 @@ export type Anchor = Readonly<{ kind: "anchor"; objectId: Id; portId: PortId; to
 export type Endpoint = Anchor | Readonly<{ kind: "free"; point: Point }>;
 export type FlowLabelDirection="horizontal"|"vertical";
 export const isFlowLabelDirection=(value:unknown):value is FlowLabelDirection=>value==="horizontal"||value==="vertical";
-export type ShapeObject = Box & Readonly<{ kind: "shape"; id: Id; shape: ShapeKind; cornerRadius: number; fill: string; stroke: string; strokeWidth?: number; label: string; labelFontSize?:number; labelDirection?:FlowLabelDirection; content?:CardStyle }>;
+export type ShapeObject = Box & Readonly<{ kind: "shape"; id: Id; shape: ShapeKind; cornerRadius: number; fill: string; stroke: string; strokeWidth?: number; label: string; labelFontSize?:number; labelDirection?:FlowLabelDirection; content?:CardStyle; assetId?:Id }>;
 export const validFlowLabelSize=(v:unknown):v is number=>typeof v==="number"&&Number.isInteger(v)&&v>=8&&v<=72;
 export type CardObject=ShapeObject & Readonly<{content:CardStyle}>;
 export function isCard(item:BoardObject|undefined):item is CardObject{return item?.kind==="shape"&&item.content!==undefined;}
@@ -31,7 +31,8 @@ export const DEFAULT_SHAPE_STROKE = 1.3;
 export const MAX_SHAPE_STROKE = 256;
 export type TextObject = Box & TextFace & TextPaint & Readonly<{ kind: "text"; id: Id; text: string; fontSize: number; align: "left" | "center" | "right"; heightMode?: "fixed" }>;
 export type ImageObject = Box & Readonly<{ kind: "image"; id: Id; assetId: Id; lockAspect?: false; shadow?: false }>;
-export type ImageAsset = Readonly<{ id: Id; mime: "image/png" | "image/jpeg" | "image/webp"; pixelWidth: number; pixelHeight: number }>;
+export const IMAGE_MIMES=["image/png","image/jpeg","image/webp","image/gif","image/bmp","image/svg+xml"] as const;
+export type ImageAsset = Readonly<{ id: Id; mime: typeof IMAGE_MIMES[number]; pixelWidth: number; pixelHeight: number }>;
 export type Connector = Readonly<{
   kind: "connector"; id: Id; from: Endpoint; to: Endpoint;
   routing: "straight" | "orthogonal" | "curve";
@@ -75,6 +76,9 @@ export type VectorPath = Readonly<{kind:"path";id:Id;at:Point;vertices:readonly 
 export const MAX_PATH_VERTICES=4096, MAX_BOARD_PATH_VERTICES=200_000, MAX_PATH_STROKE=64;
 export const MAX_BOARD_INK_SAMPLES = 200_000;
 export type BoardObject = ShapeObject | TextObject | ImageObject | Connector | MindMap | InkObject | VectorPath | TableObject | SectionObject;
+export function objectAssetId(item:BoardObject|undefined):Id|undefined{
+  return item?.kind==="shape"||item?.kind==="image"?item.assetId:undefined;
+}
 export type ObjectVersion=1|2|3|4|6|7;
 export type GroupMembers=Readonly<Record<Id,readonly Id[]>>;
 export type FlowGroups=Readonly<{baseVersion:ObjectVersion;members:GroupMembers}>;
@@ -206,7 +210,7 @@ function validateStructure(input: unknown): readonly ValidationIssue[] {
   const validShapes = new Map<Id, ShapeObject>();
   const connectors: Array<readonly [Id, RecordValue]> = [];
   for (const [key, asset] of Object.entries(assets)) {
-    if (!isId(key) || !isRecord(asset) || asset.id !== key || !allowedKeys(asset, ["id", "mime", "pixelWidth", "pixelHeight"]) || !inList(asset.mime, ["image/png", "image/jpeg", "image/webp"])
+    if (!isId(key) || !isRecord(asset) || asset.id !== key || !allowedKeys(asset, ["id", "mime", "pixelWidth", "pixelHeight"]) || !inList(asset.mime, IMAGE_MIMES)
         || !isPositive(asset.pixelWidth) || !Number.isSafeInteger(asset.pixelWidth) || !isPositive(asset.pixelHeight) || !Number.isSafeInteger(asset.pixelHeight)) {
       add("assets." + key, "invalid asset metadata");
     }
@@ -217,7 +221,8 @@ function validateStructure(input: unknown): readonly ValidationIssue[] {
     if (!ordered.has(id)) add(path, "object absent from order");
     if (!isId(id) || !isRecord(obj) || obj.id !== id) { add(path, "invalid or mismatched object id"); continue; }
     if (obj.kind === "shape") {
-      if (!isBox(obj) || !allowedKeys(obj, ["id", "kind", "at", "width", "height", "rotation", "shape", "cornerRadius", "fill", "stroke", "strokeWidth", "label","labelFontSize","labelDirection","content"]) || !inList(obj.shape, ["rect", "triangle", "diamond"]) || typeof obj.cornerRadius !== "number" || !Number.isFinite(obj.cornerRadius) || obj.cornerRadius < 0 || typeof obj.fill !== "string" || typeof obj.stroke !== "string" || ("strokeWidth" in obj && (typeof obj.strokeWidth !== "number" || !Number.isFinite(obj.strokeWidth) || obj.strokeWidth < 0 || obj.strokeWidth > MAX_SHAPE_STROKE)) || typeof obj.label !== "string" ||
+      if (!isBox(obj) || !allowedKeys(obj, ["id", "kind", "at", "width", "height", "rotation", "shape", "cornerRadius", "fill", "stroke", "strokeWidth", "label","labelFontSize","labelDirection","content","assetId"]) || !inList(obj.shape, ["rect", "triangle", "diamond"]) || typeof obj.cornerRadius !== "number" || !Number.isFinite(obj.cornerRadius) || obj.cornerRadius < 0 || typeof obj.fill !== "string" || typeof obj.stroke !== "string" || ("strokeWidth" in obj && (typeof obj.strokeWidth !== "number" || !Number.isFinite(obj.strokeWidth) || obj.strokeWidth < 0 || obj.strokeWidth > MAX_SHAPE_STROKE)) || typeof obj.label !== "string" ||
+        ("assetId" in obj&&("content" in obj||!isId(obj.assetId)||!has(assets,obj.assetId))) ||
         ("labelFontSize" in obj&&(!validFlowLabelSize(obj.labelFontSize)||"content" in obj)) ||
         ("labelDirection" in obj&&(!isFlowLabelDirection(obj.labelDirection)||"content" in obj)) ||
         ("content" in obj && (obj.shape!=="rect"||!validCardStyle(obj.content)||obj.label.length>MAX_CARD_TEXT))) {

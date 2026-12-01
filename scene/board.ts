@@ -35,7 +35,7 @@ import type {MatrixLayout} from "../features/mindmap-matrix.ts";
 import {compactSection,projectSection,type SectionOverview} from "./section-layout.ts";
 export { layoutMap } from "../features/mindmap-layout.ts";
 import type { Box, Camera, Point, Rect, ShapeKind } from "../core/geometry.ts";
-import type { BoardDocument, BoardObject, Id, MindMap, ShapeObject, Topic, TopicAppearance } from "../core/document.ts";
+import type { BoardDocument, BoardObject, Id, ImageAsset, MindMap, ShapeObject, Topic, TopicAppearance } from "../core/document.ts";
 
 export type Bounds = Rect;
 type Underline="joined"|"left"|"right";
@@ -64,7 +64,35 @@ const topicGeometry=new WeakMap<ReturnType<typeof layoutMap>,{id:Id;theme:MindMa
 const monochromeLayouts=new Set<MindMap["layout"]>(["tree","org","bracket","fishbone","timeline"]);
 const makeBox = (at:Point,width:number,height:number):Box => ({ at,width,height,rotation:0 });
 
+function withinShape(shape:ShapeObject,x:number,y:number,width:number,height:number):Box{
+  const center=localToWorld(point(x+width/2,y+height/2),shape);
+  return {at:point(center.x-width/2,center.y-height/2),width,height,rotation:shape.rotation};
+}
+function imageNodeContent(shape:ShapeObject,caption:boolean){
+  const {width,height}=shape,short=Math.min(width,height);
+  const padding=Math.min(short*.23,Math.max(Math.min(8,short*.12),Math.min(shape.cornerRadius,short/2)*.30));
+  let x=padding,y=padding,w=width-2*padding,h=height-2*padding;
+  if(shape.shape==="triangle"){x=width*.23;y=height*.57;w=width*.54;h=height*.36;}
+  else if(shape.shape==="diamond"){x=width*.23;y=height*.29;w=width*.54;h=height*.42;}
+  const font=shape.labelFontSize??13;
+  const gap=Math.min(5,w*.05,h*.10);
+  if(!caption)return {image:{x,y,w,h}};
+  if(shape.labelDirection==="vertical"){
+    const size=Math.min(w*.33,font*1.4);
+    return {image:{x,y,w:w-size-gap,h},label:withinShape(shape,x+w-size,y,size,h)};
+  }
+  const rows=shape.shape==="diamond"?1:Math.min(3,shape.label.split("\n",3).length);
+  const size=Math.min(h*.5,font*1.4*rows);
+  return {image:{x,y,w,h:h-size-gap},label:withinShape(shape,x,y+h-size,w,size)};
+}
+function flowImageBox(shape:ShapeObject,asset:ImageAsset):Box{
+  const {x,y,w,h}=imageNodeContent(shape,Boolean(shape.label.trim())).image;
+  const scale=Math.min(w/asset.pixelWidth,h/asset.pixelHeight);
+  const width=asset.pixelWidth*scale,height=asset.pixelHeight*scale;
+  return withinShape(shape,x+(w-width)/2,y+(h-height)/2,width,height);
+}
 export function flowLabelBox(shape:ShapeObject):Box{
+  if(shape.assetId)return imageNodeContent(shape,true).label!;
   const triangle=shape.shape==="triangle",diamond=shape.shape==="diamond";
   const center=localToWorld(point(shape.width/2,shape.height*(triangle?.66:.5)),shape);
   const width=Math.max(0,shape.width*(triangle?.56:diamond?.82:1)-(diamond?10:16));
@@ -162,8 +190,10 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
       box(object,object.shape,object.cornerRadius,object.fill,object.stroke,object.strokeWidth,undefined,dark);
       if(card){
         items.push({kind:"cardText",box:object,layout:cardLayout(object)});
-      }else if(object.label){
-        items.push({kind:"nodeLabel",box:flowLabelBox(object),text:object.label,
+      }else{
+        const asset=object.assetId&&doc.assets[object.assetId];
+        if(asset)items.push({kind:"image",box:flowImageBox(object,asset),assetId:asset.id,shadow:false});
+        if(object.label)items.push({kind:"nodeLabel",box:flowLabelBox(object),text:object.label,
           fontSize:object.labelFontSize??13,weight:700,color:diagramInk(object.fill,"light"),
           ...(object.labelDirection==="vertical"?{vertical:true as const}:{}),
           labelFill:object.fill,...(dark&&dark.fill!=="transparent"?{darkColor:canvasThemes.dark.ink}:{}),maxLines:object.shape==="diamond"?1:3});

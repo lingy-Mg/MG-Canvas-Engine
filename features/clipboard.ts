@@ -1,4 +1,4 @@
-import { assertDocument, contentVersion, freezeData, schemaForContent } from "../core/document.ts";
+import { assertDocument, contentVersion, freezeData, objectAssetId, schemaForContent } from "../core/document.ts";
 import {groupUnit} from "../core/flow-groups.ts";
 import {getMap,planTopicPaste,selectedTopicTrees,withoutSelectedTopics} from "./mindmap.ts";
 import type {TopicRef} from "./mindmap.ts";
@@ -14,7 +14,7 @@ import { buildScene, groupBounds } from "../scene/board.ts";
 import type { EditorSession } from "../session/editor.ts";
 import {movePatches} from "../session/transform.ts";
 import type {ObjectCopies} from "../session/transform.ts";
-import { AssetVault, assertAsset, MAX_TOTAL_ASSET_BYTES } from "./image-assets.ts";
+import { AssetVault, assertAsset, MAX_TOTAL_ASSET_BYTES, releaseObjectImages } from "./image-assets.ts";
 import type { AssetPayload } from "./image-assets.ts";
 
 // Frozen readers recognize this prefix and can reject the v5 document explicitly.
@@ -72,7 +72,8 @@ function selectionDocument(doc:BoardDocument,selected:readonly Id[],hidden?:Read
     }
     order.push(id);
     objects[id]=item;
-    if(item.kind==="image")assets[item.assetId]=doc.assets[item.assetId];
+    const asset=objectAssetId(item);
+    if(asset)assets[asset]=doc.assets[asset];
   }
   if(!order.length)return;
   const owner=(end:Anchor):Id|undefined=>{
@@ -170,6 +171,7 @@ function remapObject(item:BoardObject,id:Id,objects:ReadonlyMap<Id,Id>,assets:Re
     return {...item,id,origin:shift(item.origin,delta),rootId:topicIds.get(item.rootId)!,topics};
   }
   if(item.kind==="image")return {...item,id,assetId:assets.get(item.assetId)!,at:shift(item.at,delta)};
+  if(item.kind==="shape"&&item.assetId)return {...item,id,assetId:assets.get(item.assetId)!,at:shift(item.at,delta)};
   return {...item,id,at:shift(item.at,delta)};
 }
 /** Allocate identities once, in source paint order. An in-board drag can then
@@ -289,16 +291,12 @@ export function prepareClipboardCut(editor:EditorSession,vault:AssetVault,focuse
     }
     removed.add(id);patches.push({op:"removeObject",id});
   }
-  const referenced=new Set<Id>(),dropped=new Set<Id>();
   for(const item of Object.values(before.objects)){
-    if(item.kind==="image"){
-      (removed.has(item.id)?dropped:referenced).add(item.assetId);continue;
-    }
     if(item.kind!=="connector"||removed.has(item.id))continue;
     const next=detachEndpoints(before,item,end=>removed.has(end.objectId)||missingTopic(end,maps.get(end.objectId)));
     if(next!==item)patches.push({op:"putObject",value:next,automaticDetach:true});
   }
-  for(const id of dropped)if(!referenced.has(id))patches.push({op:"removeAsset",id});
+  patches.push(...releaseObjectImages(before,removed));
   const transaction={label:focused?"剪切脑图节点":"剪切所选对象",patches};
   if(!editor.permitsEdit(transaction))return;
   return {payload:encodeClipboard(fragment),remove(){

@@ -9,6 +9,9 @@ import { worldToScreen,screenToWorld } from "../core/geometry.ts";
 import { resolveEndpoint } from "../core/document.ts";
 import { decodeProject,encodeProject } from "../platform/project.ts";
 import { AssetVault } from "../features/image-assets.ts";
+import {clearFlowImage,importFlowImage,importStandalone,referencedAssetIds} from "../features/standalone.ts";
+import {captureClipboard,decodeClipboard,encodeClipboard,pasteClipboard,prepareClipboardCut} from "../features/clipboard.ts";
+import {png} from "./fixtures/images.ts";
 import { demo } from "../app/demo.ts";
 import type { Connector, Endpoint } from "../core/document.ts";
 const p=(x:number,y:number)=>({x,y});
@@ -26,6 +29,43 @@ function fixture(){
 function lineAt(editor:EditorSession,id:string):Connector{
   const item=editor.doc.objects[id];assert(item?.kind==="connector");return item;
 }
+
+test("flow pictures keep node geometry and links, and travel with the project and clipboard",async()=>{
+  const {editor,from,to}=fixture(),vault=new AssetVault();assert(from.kind==="anchor");const id=from.objectId;
+  const line=connectFlow(editor,from,to)!;
+  const original=editor.doc.objects[id];assert(original.kind==="shape");
+  const svg=new TextEncoder().encode(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 40"><path d="M0 0H80V40H0Z" fill="#d21f57"/></svg>`);
+  const raster=Uint8Array.from(Buffer.from(png,"base64"));
+  const options=(data:Uint8Array)=>({editor,vault,expected:editor.generation,at:p(0,0),read:async()=>data,
+    decode:async(_bytes:Uint8Array,{width,height}:{width:number;height:number})=>({width,height,handle:null}),dispose:()=>{}});
+  const first=await importFlowImage(options(svg),id);
+  assert(first);assert.deepEqual(first.image,{...original,assetId:first.asset.id});
+  assert.deepEqual(lineAt(editor,line.id),line);
+  const items=buildScene(editor.doc).find(group=>group.id===id)!.items;
+  assert.deepEqual(items.map(item=>item.kind),["box","image","nodeLabel"]);
+  const image=items[1];assert(image.kind==="image");assert.equal(image.box.width/image.box.height,2);
+  assert.equal(hitTest(buildScene(editor.doc),p(original.at.x+original.width/2,original.at.y+original.height/2),0),id);
+  for(const encoding of ["legacy","editable"] as const){
+    const reopened=decodeProject(encodeProject(editor.doc,vault,undefined,encoding));
+    assert.deepEqual(reopened.document.objects[id],first.image);assert.deepEqual(reopened.assets[0].bytes,svg);
+  }
+  const clipboard=decodeClipboard(encodeClipboard(captureClipboard(editor.doc,[id],vault)!))!;
+  const target=fixture().editor,destination=new AssetVault();
+  assert(pasteClipboard(target,destination,clipboard));
+  const copy=target.doc.objects[target.selection!];assert(copy.kind==="shape"&&copy.assetId);
+  assert.deepEqual(destination.get(copy.assetId)?.bytes,svg);
+
+  const second=await importFlowImage(options(raster),id);assert(second);
+  assert(!Object.hasOwn(editor.doc.assets,first.asset.id));
+  vault.retain(referencedAssetIds(editor));assert(vault.get(first.asset.id));
+  editor.undo();assert.deepEqual(editor.doc.objects[id],first.image);
+  editor.redo();assert.deepEqual(editor.doc.objects[id],second.image);
+  const independent=await importStandalone(options(raster));assert.equal(independent?.asset.id,second.asset.id);
+  assert(clearFlowImage(editor,id));assert(Object.hasOwn(editor.doc.assets,second.asset.id));
+  editor.undo();editor.select(id);assert(prepareClipboardCut(editor,vault)?.remove());
+  assert(Object.hasOwn(editor.doc.assets,second.asset.id));
+  target.select(copy.id);assert(deleteFlowSelection(target));assert.equal(Object.keys(target.doc.assets).length,0);
+});
 
 test("flow node presets place process, diamond and triangle and can change label",()=>{
   const {editor,flow,screen}=fixture();

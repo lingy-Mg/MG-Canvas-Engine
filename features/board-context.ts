@@ -15,7 +15,8 @@ type Entry={kind:ContextKind;id:Id;topicId?:Id;text?:string}&Record<string,unkno
 function objectEntry(doc:BoardDocument,item:BoardObject):Entry{
   const {id,kind}=item,group=flowGroupOf(doc,id),base={id,kind,...(group?{group}:{})};
   switch(item.kind){
-    case "shape":return {...base,shape:item.shape,text:item.label,...(item.content?{contentKind:item.content.kind}:{})};
+    case "shape":return {...base,shape:item.shape,text:item.label,...(item.content?{contentKind:item.content.kind}:{}),
+      ...(item.assetId?{assetId:item.assetId}:{})};
     case "connector":return {...base,text:item.label,from:item.from,to:item.to,arrow:item.arrow};
     case "mindmap":return {...base,rootId:item.rootId,layout:item.layout,text:item.topics[item.rootId].text};
     case "text":return {...base,text:item.text};

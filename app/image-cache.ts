@@ -16,9 +16,9 @@ function renderShape(width:number,height:number):[number,number]{
   const side=(length:number)=>Math.min(MAX_BITMAP_PIXELS,Math.max(1,Math.floor(length*scale)));
   return [side(width),side(height)];
 }
-function reduceBitmap(source:Bitmap,width:number,height:number):Bitmap{
+function reduceBitmap(source:Bitmap,width:number,height:number,freeze=false):Bitmap{
   const [w,h]=renderShape(width,height);
-  if(w===width&&h===height)return source;
+  if(w===width&&h===height&&!freeze)return source;
   const canvas=document.createElement("canvas");canvas.width=w;canvas.height=h;
   const ctx=canvas.getContext("2d");
   if(!ctx){releaseBitmap(source);throw new Error("无法创建图片预览。");}
@@ -47,7 +47,8 @@ function pngPreviewSize(bytes:Uint8Array,header:ImageHeader):ImageBitmapOptions|
 async function decodeBitmap(bytes:Uint8Array,header:ImageHeader,{signal,exportRaster}:DecodeOptions):Promise<Decoded<Bitmap>>{
   const blobBytes=bytes.buffer instanceof ArrayBuffer?bytes as Uint8Array<ArrayBuffer>:Uint8Array.from(bytes);
   const source=new Blob([blobBytes],{type:header.mime});
-  if(typeof createImageBitmap==="function"){
+  const vector=header.mime==="image/svg+xml";
+  if(!vector&&typeof createImageBitmap==="function"){
     const resize=exportRaster?undefined:pngPreviewSize(bytes,header);
     const image=await (resize?createImageBitmap(source,resize):createImageBitmap(source));
     if(signal?.aborted){releaseBitmap(image);signal.throwIfAborted();}
@@ -57,14 +58,17 @@ async function decodeBitmap(bytes:Uint8Array,header:ImageHeader,{signal,exportRa
     }
     return {width,height,handle:reduceBitmap(image,width,height)};
   }
-  const url=URL.createObjectURL(source), image=new Image();
+  const url=URL.createObjectURL(source), image=vector?new Image(...renderShape(header.width,header.height)):new Image();
   try{
+    // Decoding SVG as an image keeps its document out of the workspace DOM and retains vector drawing.
     image.src=url;
     await image.decode();
-    if(signal?.aborted){releaseBitmap(image);signal.throwIfAborted();}
+    signal?.throwIfAborted();
+    if(vector)return {width:header.width,height:header.height,handle:image};
     const {naturalWidth:width,naturalHeight:height}=image;
-    return {width,height,handle:reduceBitmap(image,width,height)};
-  }finally{URL.revokeObjectURL(url);}
+    return {width,height,handle:reduceBitmap(image,width,height,header.mime==="image/gif")};
+  }catch(error){releaseBitmap(image);throw error;}
+  finally{URL.revokeObjectURL(url);}
 }
 type PendingDecode={id:Id;pixels:number;controller:AbortController};
 const area=(bitmap:Bitmap)=>bitmap.width*bitmap.height;

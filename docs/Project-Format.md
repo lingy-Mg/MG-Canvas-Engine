@@ -21,7 +21,7 @@
 
 - `id` 是工程 ID，`objects` 按从底到顶排列。对象 ID 在工程中唯一。ID 最多 128 个字符，以英文字母或数字开头，其余可以含字母、数字、`_`、`.`、`:` 和 `-`。
 - `title`、`fileName` 和 `theme` 可省略。默认主题为 `paper`。`groups` 可按组 ID 列出流程节点 ID，例如 `{"intake":["request","review"]}`。组至少含两个节点，每个节点最多属于一个组。
-- `assets` 可省略。每条图片资源同时含 `id`、`mime`、`pixelWidth`、`pixelHeight` 和 `base64`。`base64` 保存原始 PNG、JPEG 或 WebP 字节。图片对象通过 `assetId` 引用资源。
+- `assets` 可省略。每条图片资源同时含 `id`、`mime`、`pixelWidth`、`pixelHeight` 和 `base64`。`base64` 保存原始 PNG、JPEG、WebP、GIF、BMP 或 SVG 字节。图片对象和普通流程节点通过 `assetId` 引用资源。
 - `baseVersion:2` 只用于保留旧手写工程在删除全部笔迹后的文档版本。新工程由对象内容推导内部版本。
 
 ## 对象写法
@@ -42,6 +42,8 @@
 `section` 推导出内部文档 v7，可与现有表格和流程组共存。区域框始终画在普通对象下方。其范围由自身坐标和尺寸决定，框内各对象仍是独立记录。
 
 普通流程形状可用 `labelDirection:"vertical"` 将 `label` 从上到下排成一列。省略该字段时横排，也可显式写 `"horizontal"`。兼容格式导出在 `flowLabelDirections` 中保存方向，由支持竖排的版本读取。
+
+普通流程形状可以同时设置 `label` 和 `assetId`。添加图片后的节点仍为 `kind:"shape"`，连线使用原来的节点 ID 与端口。读取带节点图片或新增图片格式的工程需要支持相应功能的版本。
 
 ## 用 CLI 新建、转换和验证
 

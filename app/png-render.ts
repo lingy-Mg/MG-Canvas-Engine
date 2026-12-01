@@ -1,4 +1,4 @@
-import { isId, objectById } from "../core/document.ts";
+import { isId, objectAssetId, objectById } from "../core/document.ts";
 import type {BoardDocument,Id} from "../core/document.ts";
 import type {AssetPayload} from "../features/image-assets.ts";
 import { decodeProject } from "../platform/project.ts";
@@ -65,8 +65,8 @@ export async function paintBoardPng(canvas:HTMLCanvasElement,doc:BoardDocument,s
   const view=new CanvasView(canvas);
   const needed=new Set<string>();
   for(const group of scene){
-    const item=doc.objects[group.id];
-    if(item.kind==="image")needed.add(item.assetId);
+    const id=objectAssetId(doc.objects[group.id]);
+    if(id)needed.add(id);
   }
   const images=[...needed].map(id=>{
     const source=asset(id);

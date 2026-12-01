@@ -97,7 +97,7 @@ import {TopicTree} from "./topic-tree.ts";
 import {MindOutlineEditor} from "./mind-outline-editor.ts";
 import {kindNames as names,layerTitle as title,layerQuery,LayerSearch,LAYER_PAGE_SIZE,layerPageIds,pageOfLayer} from "./layer-search.ts";
 import { MAX_LABEL_LENGTH,MAX_TEXT_LENGTH } from "../features/plain-text.ts";
-import { createText,deleteStandalone,duplicateStandalone,importStandalone,moveStandaloneLayer,planTextStyle,referencedAssetIds,saveText,setTextStyle } from "../features/standalone.ts";
+import { clearFlowImage,createText,deleteStandalone,duplicateStandalone,importFlowImage,importStandalone,moveStandaloneLayer,planTextStyle,referencedAssetIds,saveText,setTextStyle } from "../features/standalone.ts";
 import { decodeBrowserImage, ImageCache, releaseBitmap } from "./image-cache.ts";
 import {PictureImports} from "./picture-imports.ts";
 import { limitTextInput,TextOverlay } from "./text-editor.ts";
@@ -699,6 +699,10 @@ function updateSelectionControls(change?:ChangeSet) {
       direct.push(downstream.button);
       const [geometry,style]=Array.from(inspectorDraft.form.children) as HTMLElement[],label=nodeForm(item,inside);
       add("geometry","变换",geometry);add("outline","外观",style);add("label","节点文字",label);inside.append(label);
+      const pictures=node("div",undefined,"object-utilities");
+      actionButton(pictures,inside,item.assetId?"替换图片…":"添加图片…",()=>openPicturePicker({kind:"node",id:item.id}));
+      if(item.assetId)actionButton(pictures,inside,"移除图片",()=>removeNodePicture(item.id));
+      add("node-image","节点图片",pictures);inside.append(pictures);
     }else if(item.kind==="image"){
       const image=imageProperties(editor,item,enabled);inspectorDraft=image;
       add("geometry","变换",image.form);direct.push(image.actions);
@@ -2151,6 +2155,7 @@ function openArrange(id:Id|undefined,client:Point,source:HTMLElement,pinIndex?:n
       run:()=>{if(canvasMenuWorld!==point)return;dismissArrange(true);if(!lockControlsBusy())action();}});
     showArrange(source,[
       item("node","添加流程节点",()=>{activateSelectionTool();createFlowNode(editor,"process",point);}),
+      item("picture-node","添加图片流程节点…",()=>{activateSelectionTool();openPicturePicker({kind:"new-node",at:point});}),
       item("text","添加文字",()=>{activateSelectionTool();startText(createText(point));}),
       item("section","添加区域框",()=>{const size=placementBox("section",worldToScreen(point,editor.camera),editor.camera);placeSection(size);}),
       item("all","全选可见对象",()=>{activateSelectionTool();editor.selectAll();},!editor.doc.order.some(key=>!editor.isHidden(key))),
@@ -2171,6 +2176,12 @@ function objectMenu(id:Id,pinIndex?:number):MenuEntry[]{
   const available=hidden?[]:availableGroupActions(),end=(action:()=>void)=>()=>{action();dismissArrange(true);};
   const items:MenuEntry[]=[{key:"pin",label:"删除此拐点",hidden:!pin,disabled:!pin,run:end(()=>{if(!lockControlsBusy())flow.removeSelectedWaypoint();})}];
   const item=objectById(editor.doc,id);
+  if(!hidden&&item?.kind==="shape"&&!isCard(item)&&editor.selectedIds.length===1){
+    items.push({key:"node-image",label:item.assetId?"替换节点图片…":"添加节点图片…",disabled:editor.isLocked(id),
+      run:()=>{dismissArrange(true);openPicturePicker({kind:"node",id});}});
+    if(item.assetId)items.push({key:"remove-node-image",label:"移除节点图片",disabled:editor.isLocked(id),
+      run:()=>{dismissArrange(true);removeNodePicture(id);}});
+  }
   if(!hidden&&item?.kind==="section"&&editor.selectedIds.length===1){
     items.push({key:"edit-section",label:"编辑区域信息",shortcut:"F2",disabled:editor.isLocked(id),
       run:()=>{dismissArrange(true);editSection(item);}},
@@ -3596,27 +3607,52 @@ async function importMindMapFile(read:()=>File|undefined|Promise<File|undefined>
   }catch(error){if(isCurrent())savedHint="导入脑图失败 · "+(error instanceof Error?error.message:String(error));}
   finally{importing--;updateStatus();}
 }
-ui.on("tool-image","click",()=>{setFlowMode();setInkMode(false);armText(false);imagePicker.click();});
+type PicturePlacement={kind:"standalone"|"new-node";at:Point}|{kind:"node";id:Id};
+let picturePickerTarget:{generation:symbol;placement:PicturePlacement}|undefined;
+function pictureNode(id:Id){
+  const item=objectById(editor.doc,id),group=flowGroupOf(editor.doc,id);
+  return item?.kind==="shape"&&!isCard(item)&&!editor.isHidden(id)&&!editor.isLocked(id)&&(!group||group===editor.editingGroup);
+}
+function openPicturePicker(placement?:PicturePlacement){
+  if(lockControlsBusy()||textOverlay.active||placement?.kind==="node"&&!pictureNode(placement.id))return;
+  picturePickerTarget=placement&&{generation:editor.generation,placement};
+  imagePicker.click();
+}
+function removeNodePicture(id:Id){
+  if(lockControlsBusy()||textOverlay.active||!pictureNode(id))return;
+  if(clearFlowImage(editor,id))canvas.focus({preventScroll:true});
+}
+ui.on("tool-image","click",()=>{setFlowMode();setInkMode(false);armText(false);openPicturePicker();});
+listen(imagePicker,"cancel",()=>{picturePickerTarget=undefined;});
 ui.on("image-picker","change",()=>{
-  const file=imagePicker.files?.[0];imagePicker.value="";
-  if(file)void importPicture(file,screenToWorld({x:width/2-62,y:height/2-45},editor.camera));
+  const file=imagePicker.files?.[0],target=picturePickerTarget;imagePicker.value="";picturePickerTarget=undefined;
+  if(!file||target&&target.generation!==editor.generation)return;
+  if(target)canvas.focus({preventScroll:true});
+  importPicture(file,target?.placement??{kind:"standalone",at:screenToWorld({x:width/2-62,y:height/2-45},editor.camera)});
 });
-function importPicture(file:File,at:Point){
+function importPicture(file:File,placement:PicturePlacement){
   if(lifetime.signal.aborted||reopening||closingDesktop||textOverlay.active||ink.drawing)return;
   if(file.size>MAX_IMAGE_BYTES){savedHint="图片过大：单张最多 8 MiB。";updateStatus();return;}
-  if(pictureImports.enqueue(file.size,signal=>readPicture(file,at,signal)))savedHint=undefined;
+  const generation=editor.generation;
+  if(pictureImports.enqueue(file.size,signal=>readPicture(file,placement,generation,signal)))savedHint=undefined;
   else{pictureBackpressure=true;showCanvasNotice(pictureQueueMessage);}
   updateStatus();
 }
-async function readPicture(file:File,at:Point,signal:AbortSignal){
-  const generation=editor.generation;
+async function readPicture(file:File,placement:PicturePlacement,generation:symbol,signal:AbortSignal){
   const current=()=>!signal.aborted&&generation===editor.generation;
   try{
-    const result=await importStandalone({editor,vault,expected:generation,at,read:async()=>new Uint8Array(await file.arrayBuffer()),
-      decode:(bytes,header)=>decodeBrowserImage(bytes,header,{signal}),
-      dispose:releaseBitmap,isCurrent:()=>current()&&!reopening&&!textOverlay.active&&!ink.drawing});
+    const options={editor,vault,expected:generation,at:placement.kind==="node"?{x:0,y:0}:placement.at,
+      read:async()=>new Uint8Array(await file.arrayBuffer()),
+      decode:(bytes:Uint8Array,header:Parameters<typeof decodeBrowserImage>[1])=>decodeBrowserImage(bytes,header,{signal}),
+      dispose:releaseBitmap,isCurrent:()=>current()&&!reopening&&!textOverlay.active&&!ink.drawing&&
+        (placement.kind!=="node"||pictureNode(placement.id))};
+    const result=await (placement.kind==="standalone"?importStandalone(options):importFlowImage(options,placement.kind==="node"?placement.id:undefined));
     if(!current()){if(result)releaseBitmap(result.handle);return;}
-    if(result){imageCache.add(result.asset.id,result.handle);savedHint=recovery?"图片已嵌入":"图片已嵌入，画板未保存";recovery?.flush();}
+    if(result){
+      imageCache.add(result.asset.id,result.handle);
+      const message=placement.kind==="standalone"?"图片已嵌入":placement.kind==="node"?"节点图片已更新":"已创建图片流程节点";
+      savedHint=recovery?message:message+"，画板未保存";recovery?.flush();
+    }
     else if(!reopening)savedHint="图片导入未完成";
   }catch(error){if(current())savedHint="导入失败："+imageFailureReason(error);}
 }
@@ -3628,9 +3664,12 @@ listen(viewport,"drop",e=>{
   if(!file)return;
   e.preventDefault();
   const b=canvas.getBoundingClientRect();
-  const at=screenToWorld({x:e.clientX-b.left,y:e.clientY-b.top},editor.camera);
+  const screen={x:e.clientX-b.left,y:e.clientY-b.top},at=screenToWorld(screen,editor.camera);
   if(markdownFile(file)){textOverlay.finishOutside(null);void importMarkdown(file,at);}
-  else void importPicture(file,at);
+  else{
+    const id=targetAt(screen);
+    importPicture(file,id&&pictureNode(id)?{kind:"node",id}:{kind:"standalone",at});
+  }
 });
 // Clipboard shortcuts belong only to the canvas. Property/text fields keep
 // native behavior, and copy/paste use only the trusted event payload.
@@ -3862,7 +3901,7 @@ listen(canvas,"paste",event=>{
   const screen=last&&last.x<width&&last.y<height?last:{x:width/2,y:height/2};
   const at=screenToWorld(screen,editor.camera);
   setInkMode(false);exitMind();setFlowMode();armText(false);editor.setTool("select");
-  if(picture)void importPicture(picture,at);
+  if(picture)importPicture(picture,{kind:"standalone",at});
   else if(fragment){
     try{if(pasteClipboard(editor,vault,fragment,{anchor:at,expected:generation}))clipboardStatus("已粘贴画布对象");}
     catch(error){clipboardFailure("无法粘贴画布对象",error);}
