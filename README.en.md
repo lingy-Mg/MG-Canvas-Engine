@@ -6,6 +6,8 @@
 
 [Download for Windows x64](https://github.com/lingy-Mg/MG-Canvas-Engine/releases) · [Download the bilingual sample board](docs/fixtures/Book-Swap.mgcanvas?raw=true) · [Read the license](LICENSE)
 
+The workbench opens with a charcoal canvas and warm orange selection outlines. Choose Light or Follow system in View → Appearance (视图 → 外观) to change the theme.
+
 ## Plan a community book swap
 
 A reader arrives with a book. Where do they get a token? Who helps them find the shelves? The sticky note records when and where to meet and how the exchange works. The mind map groups the preparation into space and people. Follow the arrows along the bottom to see the swap from a reader’s point of view.

@@ -29,17 +29,17 @@ if __name__ == "__main__":
     installer_panel("installer-header.bmp", 150, 57, f"""
       <rect width="150" height="57" fill="#ffffff"/>
       <g transform="translate(7 9) scale(.61)">{MARK}</g>
-      <text x="54" y="26" font-family="Microsoft YaHei" font-size="16" font-weight="bold" fill="#123639">图个明白</text>
-      <text x="54" y="43" font-family="Georgia" font-style="italic" font-size="15" fill="#34695c">Map It Out</text>
+      <text x="54" y="26" font-family="Microsoft YaHei" font-size="16" font-weight="bold" fill="#151517">图个明白</text>
+      <text x="54" y="43" font-family="Georgia" font-style="italic" font-size="15" fill="#595960">Map It Out</text>
     """)
     installer_panel("installer-sidebar.bmp", 164, 314, f"""
-      <rect width="164" height="314" fill="#123639"/>
+      <rect width="164" height="314" fill="#151517"/>
       <g transform="translate(15 29) scale(1.16)">{MARK}</g>
-      <text x="23" y="139" font-family="Microsoft YaHei" font-size="27" font-weight="bold" fill="#fff1d7">图个明白</text>
-      <text x="22" y="169" font-family="Georgia" font-size="24" font-style="italic" fill="#ffae88">Map It Out</text>
-      <g fill="none" stroke="#49786f" stroke-width="1.5">
+      <text x="23" y="139" font-family="Microsoft YaHei" font-size="27" font-weight="bold" fill="#f3f3f4">图个明白</text>
+      <text x="22" y="169" font-family="Georgia" font-size="24" font-style="italic" fill="#ffac72">Map It Out</text>
+      <g fill="none" stroke="#45454a" stroke-width="1.5">
         <path d="m-12 249 68-24 52 20 68-24m-188 52 68-24 52 20 68-24m-188 52 68-24 52 20 68-24"/>
         <path d="M56 225v88m52-68v72"/>
       </g>
-      <circle cx="56" cy="249" r="4" fill="#ffae88"/>
+      <circle cx="56" cy="249" r="4" fill="#ffac72"/>
     """)

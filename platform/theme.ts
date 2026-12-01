@@ -3,19 +3,19 @@ import type {TextPaint} from "../core/text-style.ts";
 export type ThemePreference="system"|"light"|"dark";
 export type WorkspaceTheme=Exclude<ThemePreference,"system">;
 export const THEME_STORAGE_KEY="mg-canvas:workspace-theme";
-export function parseTheme(value:unknown):ThemePreference{return value==="light"||value==="dark"?value:"system";}
+export function parseTheme(value:unknown):ThemePreference{return value==="light"||value==="system"?value:"dark";}
 export function resolveTheme(preference:ThemePreference,prefersDark:boolean):WorkspaceTheme{
   return preference==="system"?(prefersDark?"dark":"light"):preference;
 }
 export const canvasThemes={
-  light:{bg:"#f8f8f2",grid:"#cedbd2",imageShadow:"rgba(31,48,77,.34)",
-    accent:"#267765",accentMuted:"#638b7f",accentFill:"#26776524",hover:"#087968",handle:"#ffffff",
-    guide:"#a93675",spacing:"#0b716a",valid:"#16745e",invalid:"#b54551",
+  light:{bg:"#f5f5f6",grid:"#d3d3d8",imageShadow:"rgba(31,48,77,.34)",
+    accent:"#a34316",accentMuted:"#8c6d5d",accentFill:"#a3431624",hover:"#913f16",handle:"#ffffff",
+    guide:"#a93675",spacing:"#545268",valid:"#16745e",invalid:"#b54551",
     ink:"#1d2b43",mutedInk:"#586a84",halo:"#ffffff",table:"#ffffff",tableGrid:"#aab9cf",
     placeholder:"#e7eef8",placeholderBorder:"#b0c0d6",placeholderInk:"#465872"},
-  dark:{bg:"#162626",grid:"#354b47",imageShadow:"rgba(190,209,235,.34)",
-    accent:"#94d5bc",accentMuted:"#79a090",accentFill:"#94d5bc2e",hover:"#72d4c0",handle:"#203e36",
-    guide:"#ed9ac8",spacing:"#77d8c4",valid:"#74d7ad",invalid:"#f09ca6",
+  dark:{bg:"#121214",grid:"#323237",imageShadow:"rgba(190,209,235,.34)",
+    accent:"#ffac72",accentMuted:"#bb8c6c",accentFill:"#ffac722e",hover:"#ffd0a8",handle:"#242427",
+    guide:"#ed9ac8",spacing:"#bfbcd6",valid:"#74d7ad",invalid:"#f09ca6",
     ink:"#eef3fc",mutedInk:"#a0b0c9",halo:"#a2b5d3",table:"#202a3b",tableGrid:"#586c8a",
     placeholder:"#263348",placeholderBorder:"#627897",placeholderInk:"#c5d4ea"},
 } as const;

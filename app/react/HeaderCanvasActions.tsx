@@ -37,8 +37,8 @@ export function WorkspaceViewMenu({floating=false}:{floating?:boolean}){
           <div id="appearance-label" className="overlay-label">外观</div>
           <Control as="div" id="workspace-theme" className="workspace-theme" role="radiogroup" aria-labelledby="appearance-label">
             <label><Control as="input" id="theme-light" type="radio" name="appearance" value="light"/><span><HeaderGlyph name="sun"/>浅色</span></label>
-            <label><Control as="input" id="theme-dark" type="radio" name="appearance" value="dark"/><span><HeaderGlyph name="moon"/>深色</span></label>
-            <label><Control as="input" id="theme-system" type="radio" name="appearance" value="system" defaultChecked/><span><HeaderGlyph name="display"/>跟随系统</span></label>
+            <label><Control as="input" id="theme-dark" type="radio" name="appearance" value="dark" defaultChecked/><span><HeaderGlyph name="moon"/>深色</span></label>
+            <label><Control as="input" id="theme-system" type="radio" name="appearance" value="system"/><span><HeaderGlyph name="display"/>跟随系统</span></label>
           </Control>
         </div>
         <div className="view-performance">

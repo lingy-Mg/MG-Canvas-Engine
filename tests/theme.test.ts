@@ -25,9 +25,11 @@ function sampleMap():MindMap{
 const board=(map:MindMap):BoardDocument=>({schemaVersion:1,id:"test-board",theme:"paper",assets:{},order:[map.id],objects:{[map.id]:map}});
 
 test("workspace preference is independent of document and follows system only in automatic mode",()=>{
-  assert.equal(parseTheme(null),"system");
-  assert.equal(parseTheme("unknown"),"system");
+  assert.equal(parseTheme(null),"dark");
+  assert.equal(parseTheme("unknown"),"dark");
   assert.equal(parseTheme("dark"),"dark");
+  assert.equal(parseTheme("light"),"light");
+  assert.equal(parseTheme("system"),"system");
   assert.equal(resolveTheme("system",true),"dark");
   assert.equal(resolveTheme("system",false),"light");
   assert.equal(resolveTheme("light",true),"light");

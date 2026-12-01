@@ -6,6 +6,8 @@
 
 [下载 Windows x64 版](https://github.com/lingy-Mg/MG-Canvas-Engine/releases) · [下载双语示例画板](docs/fixtures/Book-Swap.mgcanvas?raw=true) · [查看使用许可](LICENSE)
 
+工作台默认使用炭黑画布，暖橙轮廓标出当前选择。在「视图 → 外观」里可以切换浅色或跟随系统。
+
 ## 用一张图筹备社区换书日
 
 有人带来一本旧书，怎么领券、挑书，又该找谁帮忙？左边的便签记下时间、地点和换书规则。右边的脑图把准备工作分给场地和人手。沿底部的箭头走一遍，就是读者到场后的换书流程。

@@ -85,15 +85,16 @@ def compare_theme(page, output, baseline):
     load(page,board,"digits")
     page.locator("#fit").click()
     for theme in ("light","dark","light"):
-        set_workspace_theme(page, theme)
+        page.locator("#zoom-in").click()
         page.evaluate("window.paints={};window.outlines={}")
+        set_workspace_theme(page, theme)
         page.locator("#fit").click()
-        ticks(page)
+        page.wait_for_function("Object.keys(window.paints).some(text => text.includes('功能脑图'))")
         paints,strokes=page.evaluate("[window.paints,window.outlines]")
         if baseline:
             bg="#1b1d23" if theme=="dark" else "#f3f5f9"
         else:
-            bg="#162626" if theme=="dark" else "#f8f8f2"
+            bg="#121214" if theme=="dark" else "#f5f5f6"
         head=next(key for key in paints if "功能脑图" in key)
         if baseline and theme=="dark":
             assert head in strokes and "123123" in strokes
@@ -150,7 +151,7 @@ def flow_outline_editing(page):
     canvas.hover(position={"x":100,"y":140})
     ghost=page.locator("#placement-preview[data-kind=process] .placement-shape rect")
     expect(ghost).to_be_visible()
-    expect(ghost).to_have_css("fill","rgb(22, 38, 38)")
+    expect(ghost).to_have_css("fill","rgb(18, 18, 20)")
     expect(ghost).to_have_css("stroke","rgb(126, 154, 203)")
     page.emulate_media(color_scheme="light")
     expect(ghost).to_have_css("fill","rgb(222, 233, 253)")
@@ -338,7 +339,7 @@ def shape_palette(page,project,output):
         painted=page.evaluate("window.shapeBox")
         x,y,w,h=[painted[k] for k in ("x","y","w","h")]
         sample=page.locator("#canvas").evaluate("(c,p)=>[...c.getContext('2d').getImageData(p[0],p[1],1,1).data].slice(0,3)",[int(x+w*.22),int(y+h*.25)])
-        surface="#162626" if theme=="dark" else "#fff1cb"
+        surface="#121214" if theme=="dark" else "#fff1cb"
         assert sample==list(bytes.fromhex(surface[1:])),(theme,sample)
         assert contrast(page.evaluate("window.paints['流程步骤'].ink"),surface)>=4.5
         canvas=page.locator("#canvas").bounding_box()
@@ -395,7 +396,7 @@ def shape_palette(page,project,output):
         edge_color=sample(rect["x"]+rect["w"]*.4,rect["y"])
         inside=sample(rect["x"]+rect["w"]*.3,rect["y"]+rect["h"]*.25)
         if theme=="dark":
-            assert inside==[22,38,38] and contrast("#"+bytes(edge_color).hex(),"#162626")>=4.5
+            assert inside==[18,18,20] and contrast("#"+bytes(edge_color).hex(),"#121214")>=4.5
             assert page.evaluate("window.paints['流程步骤'].ink")=="#eef3fc"
         else:
             assert edge_color==[189,64,84] and inside==[219,234,254]
