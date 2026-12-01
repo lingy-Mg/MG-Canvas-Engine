@@ -14,6 +14,8 @@ export type DesktopDraft=Readonly<{id:string;modified:number}>;
 export type DesktopOpen=Readonly<{fileName:string;encoded?:string;fileId:string;recovery?:DesktopRecovery;restoreLast?:boolean}>;
 export type DesktopSaveMode="current"|"choose"|"desktop"|"automatic";
 export type DesktopSavedProject=Readonly<{fileId:string;fileName:string;filePath:string;renameError?:string}>;
+type DesktopProjectUpdate={kind:"current"}|{kind:"changed";revision:string;encoded?:string}|{kind:"invalid";revision:string};
+type DesktopProjectUpdateRequest={kind:"probe";read:boolean;rejected?:string}|{kind:"accept";revision:string};
 export type DesktopProjectPreferences=Readonly<{openMode:"newWindow"|"reuseWindow";startup:"blank"|"lastProject"}>;
 export type DesktopPreferenceChange=
   {key:"openMode";value:DesktopProjectPreferences["openMode"]}|
@@ -148,5 +150,7 @@ export const checkpointDesktop=(encoded:string|undefined,fileId:string|undefined
   invoke<string|null>("desktop_checkpoint",{encoded,fileId,draftId,draft});
 export const bindDesktopProject=(previousId?:string,fileId?:string,draftId?:string)=>
   invoke<void>("desktop_bind_project",{previousId,fileId,draftId});
+export const desktopProjectUpdate=(fileId:string,request:DesktopProjectUpdateRequest)=>
+  invoke<DesktopProjectUpdate|null>("desktop_project_update",{fileId,request});
 export const listDesktopDrafts=()=>invoke<DesktopDraft[]>("desktop_drafts");
 export const readDesktopDraft=(draftId:string)=>invoke<DesktopRecovery>("desktop_drafts",{draftId});

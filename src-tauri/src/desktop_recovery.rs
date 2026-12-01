@@ -24,7 +24,7 @@ pub fn digest(bytes: &[u8]) -> Revision {
     Sha256::digest(bytes).into()
 }
 
-fn hex(revision: Revision) -> String {
+pub(crate) fn hex(revision: Revision) -> String {
     revision.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 

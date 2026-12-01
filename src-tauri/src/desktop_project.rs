@@ -1,8 +1,8 @@
 use super::{
     desktop_documents::{DocumentExportFormat, OUTLINE_EXTENSIONS},
     desktop_recovery::{
-        check_project_size, decode_recovery, digest, recovery_bytes, Journal, Recovery, Revision,
-        RECOVERY_LIMIT,
+        check_project_size, decode_recovery, digest, hex, recovery_bytes, Journal, Recovery,
+        Revision, RECOVERY_LIMIT,
     },
 };
 use mg_canvas_desktop::desktop_control::{
@@ -63,9 +63,24 @@ pub struct ProjectFile {
     pub path: PathBuf,
     pub automatic_name: Option<String>,
     revision: Option<FileVersion>,
+    observed: Option<FileVersion>,
     recovery: Option<FileVersion>,
     unreadable_recovery: bool,
     journal: Option<Journal>,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum ProjectUpdate {
+    Current,
+    Changed {
+        revision: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        encoded: Option<String>,
+    },
+    Invalid {
+        revision: String,
+    },
 }
 
 pub fn project_path(path: PathBuf) -> PathBuf {
@@ -228,6 +243,7 @@ impl ProjectFile {
             path,
             automatic_name: None,
             revision: None,
+            observed: None,
             recovery: None,
             unreadable_recovery: false,
             journal: None,
@@ -278,6 +294,7 @@ impl ProjectFile {
             path,
             automatic_name: None,
             revision,
+            observed: None,
             recovery: stored_recovery.map(|(_, version)| version),
             unreadable_recovery,
             journal: None,
@@ -290,12 +307,80 @@ impl ProjectFile {
         Ok(Self {
             id,
             revision: disk_version(&path, PROJECT_LIMIT)?,
+            observed: None,
             path,
             automatic_name: None,
             recovery: None,
             unreadable_recovery: false,
             journal: None,
         })
+    }
+
+    pub fn probe_external(
+        &mut self,
+        read: bool,
+        rejected: Option<&str>,
+    ) -> Result<ProjectUpdate, Failure> {
+        let Some(mut file) = open_regular(&self.path, PROJECT_LIMIT)? else {
+            return Err(Failure::new("IO", "找不到当前工程文件。"));
+        };
+        let stamp = FileStamp::read(&file);
+        if stamp.is_some() && self.revision.is_some_and(|version| version.stamp == stamp) {
+            self.observed = None;
+            return Ok(ProjectUpdate::Current);
+        }
+        if let Some(version) = self
+            .observed
+            .filter(|version| stamp.is_some() && version.stamp == stamp)
+        {
+            let revision = hex(version.hash);
+            if !read || Some(revision.as_str()) == rejected {
+                return Ok(ProjectUpdate::Changed {
+                    revision,
+                    encoded: None,
+                });
+            }
+        }
+        let (bytes, version) = read_snapshot(&mut file, PROJECT_LIMIT)?;
+        if self.revision.is_some_and(|base| base.hash == version.hash) {
+            self.revision = Some(version);
+            self.observed = None;
+            return Ok(ProjectUpdate::Current);
+        }
+        self.observed = Some(version);
+        let revision = hex(version.hash);
+        let encoded = if read && Some(revision.as_str()) != rejected {
+            match String::from_utf8(bytes) {
+                Ok(encoded) => Some(encoded),
+                Err(_) => return Ok(ProjectUpdate::Invalid { revision }),
+            }
+        } else {
+            None
+        };
+        Ok(ProjectUpdate::Changed { revision, encoded })
+    }
+
+    pub fn accept_external(
+        &mut self,
+        revision: &str,
+        bind: impl FnOnce(ProjectLocation) -> Result<(), Failure>,
+    ) -> Result<bool, Failure> {
+        let Some(candidate) = self
+            .observed
+            .filter(|version| hex(version.hash) == revision)
+        else {
+            return Ok(false);
+        };
+        // The reader validates the decoded project first. Recheck the disk before rebasing saves.
+        let file = verified_file(&self.path, Some(candidate), PROJECT_LIMIT)?;
+        bind(ProjectLocation {
+            path: self.path.clone(),
+            identity: file.as_ref().and_then(file_identity),
+        })?;
+        self.revision = Some(candidate);
+        self.observed = None;
+        self.journal = None;
+        Ok(true)
     }
 
     pub fn verify(&self) -> Result<(), Failure> {
@@ -400,6 +485,7 @@ impl ProjectFile {
             self.revision,
             PROJECT_LIMIT,
         )?);
+        self.observed = None;
         self.journal = None;
         let path = self.path.with_extension(RECOVERY_EXT);
         if let Some(version) = self.recovery {
@@ -421,6 +507,7 @@ impl ProjectFile {
         require_no_recovery(&self.path)?;
         let file = publish_replacement(temp, self.revision.is_some())?;
         self.revision = Some(FileVersion::new(&file, digest(bytes)));
+        self.observed = None;
         Ok(())
     }
 
@@ -1031,6 +1118,62 @@ mod tests {
         fs::write(&path, b"external change").unwrap();
         assert_eq!(file.save("{}").err().unwrap().code, "CONFLICT");
         assert_eq!(read_project(&path).unwrap(), "external change");
+    }
+
+    #[test]
+    fn observing_a_change_keeps_save_protection_until_the_exact_snapshot_is_accepted() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("同步.mgcanvas");
+        fs::write(&path, "original").unwrap();
+        let (mut file, _, _) = ProjectFile::open("test".into(), path.clone()).unwrap();
+        file.checkpoint("recovery", None).unwrap();
+
+        fs::write(&path, "changed").unwrap();
+        let ProjectUpdate::Changed {
+            revision,
+            encoded: None,
+        } = file.probe_external(false, None).unwrap()
+        else {
+            panic!("the revision can be checked without transferring the file");
+        };
+        assert!(matches!(
+            file.probe_external(true, Some(&revision)).unwrap(),
+            ProjectUpdate::Changed { encoded: None, .. }
+        ));
+        assert_eq!(file.save("local").err().unwrap().code, "CONFLICT");
+        assert_eq!(read_project(&path).unwrap(), "changed");
+
+        let replacement = root.path().join("replacement");
+        fs::write(&replacement, "atomic edit").unwrap();
+        fs::rename(&replacement, &path).unwrap();
+        assert_eq!(
+            file.accept_external(&revision, |_| Ok(()))
+                .err()
+                .unwrap()
+                .code,
+            "CONFLICT"
+        );
+        assert_eq!(file.save("local").err().unwrap().code, "CONFLICT");
+
+        let ProjectUpdate::Changed {
+            revision,
+            encoded: Some(encoded),
+        } = file.probe_external(true, None).unwrap()
+        else {
+            panic!("the replaced path should provide the latest snapshot");
+        };
+        assert_eq!(encoded, "atomic edit");
+        assert!(file.accept_external(&revision, |_| Ok(())).unwrap());
+        assert!(matches!(
+            file.probe_external(true, None).unwrap(),
+            ProjectUpdate::Current
+        ));
+        let (_, _, recovery) = ProjectFile::open("inspect".into(), path.clone()).unwrap();
+        let recovery = recovery.unwrap();
+        assert!(recovery.copy_only);
+        assert_eq!(recovery.encoded, "recovery");
+        file.save("saved after sync").unwrap();
+        assert_eq!(read_project(&path).unwrap(), "saved after sync");
     }
 
     #[test]

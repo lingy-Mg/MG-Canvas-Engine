@@ -58,6 +58,12 @@ $drawing = & $mg call canvas_draw_flow --args-file $argsPath | ConvertFrom-Json
 
 开发时可用 `python -B scripts/check-desktop-cli.py --cli <mgcanvas.exe> --gui <mg-canvas-desktop.exe>` 验证这两个已构建的桌面程序。检查使用独立实例名称 `MGCANVAS_INSTANCE` 和独立的 WebView2 数据目录。
 
+### 外部保存与实时协作
+
+Windows 工作台会检查当前窗口打开的 `.mgcanvas` 原文件。外部编辑器保存后，空闲且没有未保存修改的画板会在约一秒内开始载入。工作台会先校验工程和内嵌图片，保留同一画板的缩放、视角和仍存在的所选对象，并从这次载入开始记录撤销历史。文件暂时缺失、正在写入或校验失败时，窗口会保留当前画板并继续检查。脚本可先在同目录写完整工程，再用原子替换更新原文件。
+
+当前窗口有未保存修改时，两份内容会分别保留。此时保存原路径会检测到磁盘版本变化，使用「文件 → 另存为」可把窗口里的修改保存到新文件。需要人和 AI 在同一窗口持续编辑时，优先使用上文的 CLI 或 MCP 工具。AI 读取当前修订后提交批次，修改会立即显示在画布上，并进入同一份撤销历史。修改完成后可用 Ctrl+S 写入磁盘。
+
 ## 仓库中的 Node CLI
 
 从项目根目录使用 Node.js 24.3 或更新版本。命令把一个 JSON 对象写入标准输出。非 ASCII 字符使用标准 JSON 转义，在不同代码页下均可用 PowerShell 的 `ConvertFrom-Json` 还原中文。用 Node 直接调用可省去 npm 日志。

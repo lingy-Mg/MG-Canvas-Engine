@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 from runpy import run_path
 import socket
 import subprocess
@@ -73,6 +74,71 @@ def close_last_window(process, page):
         hwnd = wait_for(last_workbench)
         assert user32.PostMessageW(hwnd, 0x0010, 0, 0)  # WM_CLOSE
     assert process.wait(timeout=15) == 0
+
+
+def verify_external_sync(page, project):
+    def read():
+        return page.evaluate("""async () => (await mgCanvasTools.callTool('canvas_read',
+            {ids: ['flow-submit']})).structuredContent""")
+
+    def replace(contents):
+        staged = project.with_suffix(".tmp")
+        staged.write_bytes(contents)
+        # A reader can briefly hold the path open while validating a snapshot.
+        def publish():
+            try:
+                staged.replace(project)
+                return True
+            except PermissionError:
+                return False
+        wait_for(publish)
+
+    def encode(label):
+        data = json.loads(original)
+        data["document"]["objects"]["flow-submit"]["label"] = label
+        return json.dumps(data, ensure_ascii=False).encode("utf-8")
+
+    original = project.read_bytes()
+    notice = page.locator("#canvas-notice")
+    initial = read()
+    replace(b'{"document":')
+    expect(notice).to_contain_text("外部工程内容无效")
+    assert read()["revision"] == initial["revision"]
+
+    page.locator("#desktop-settings-open").click()
+    synced = encode("外部更新已载入")
+    replace(synced)
+    expect(notice).to_contain_text("当前操作结束后同步")
+    assert read()["revision"] == initial["revision"]
+    page.get_by_role("button", name="关闭设置").click()
+    expect(notice).to_contain_text("已同步外部修改")
+    active = read()
+    assert active["objects"][0]["label"] == "外部更新已载入"
+    assert active["viewport"]["zoom"] == initial["viewport"]["zoom"]
+    stale = page.evaluate("""async baseRevision => (await mgCanvasTools.callTool('canvas_edit', {
+        baseRevision, operationId: 'before-external-sync', operations: [
+            {op: 'update', id: 'flow-submit', fields: {label: '旧修订'}}]
+    })).structuredContent""", initial["revision"])
+    assert stale["code"] == "STALE", stale
+
+    local = page.evaluate("""async baseRevision => (await mgCanvasTools.callTool('canvas_edit', {
+        baseRevision, operationId: 'local-before-external-save', operations: [
+            {op: 'update', id: 'flow-submit', fields: {label: '窗口内待保存'}}]
+    })).structuredContent""", active["revision"])
+    assert local["ok"], local
+    outside = encode("并发写入的外部版本")
+    replace(outside)
+    expect(notice).to_contain_text("另存为")
+    assert read()["objects"][0]["label"] == "窗口内待保存"
+    page.locator("#canvas").press("Control+s")
+    expect(page.locator("#status")).to_have_text(re.compile("保存失败"))
+    assert project.read_bytes() == outside
+    assert read()["objects"][0]["label"] == "窗口内待保存"
+
+    replace(synced)
+    page.locator("#canvas").press("Control+s")
+    wait_for(lambda: json.loads(project.read_bytes())["document"]["objects"]["flow-submit"]["label"] == "窗口内待保存")
+    print("Verified external reload, modal deferral, invalid files, and local save conflict protection.")
 
 
 def verify(cli, gui, work):
@@ -183,6 +249,7 @@ def verify(cli, gui, work):
             a = opened.value
             title(a, "工程甲")
             title(main, "未命名")
+            verify_external_sync(a, first)
             with context.expect_page() as opened, ThreadPoolExecutor(max_workers=2) as clients:
                 replies = list(clients.map(lambda path: command("open", path), (second, second_spelling)))
                 assert all(reply["ok"] for reply in replies), replies

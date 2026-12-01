@@ -19,7 +19,7 @@ mod workbench {
     use super::desktop_documents::{read_mindmap_file, save_document_export, DocumentExportFormat};
     use super::desktop_project::{
         choose_path, draft_path, list_drafts, project_path, read_draft, read_import, save_draft,
-        unused_desktop_project, ProjectDialog, ProjectFile, ProjectLocation,
+        unused_desktop_project, ProjectDialog, ProjectFile, ProjectLocation, ProjectUpdate,
     };
     use super::desktop_queue::Job;
     use super::desktop_settings::{
@@ -476,6 +476,57 @@ mod workbench {
         })
         .await
         .map_err(|error| error.to_string())?
+    }
+
+    #[tauri::command]
+    async fn desktop_project_update(
+        webview: Webview,
+        file_id: String,
+        request: ProjectUpdateRequest,
+    ) -> Result<Option<ProjectUpdate>, String> {
+        let state = authorize(&webview)?;
+        let Ok(mut files) = state.files.try_lock() else {
+            return Ok(None);
+        };
+        let Some(mut file) = files
+            .current
+            .as_ref()
+            .filter(|file| file.id == file_id)
+            .cloned()
+        else {
+            return Ok(None);
+        };
+        let (file, result) = tokio::task::spawn_blocking(move || {
+            let result = match request {
+                ProjectUpdateRequest::Probe { read, rejected } => {
+                    file.probe_external(read, rejected.as_deref()).map(Some)
+                }
+                ProjectUpdateRequest::Accept { revision } => file
+                    .accept_external(&revision, |location| {
+                        webview
+                            .state::<Workbenches>()
+                            .bind(webview.label(), Some(location))
+                    })
+                    .map(|accepted| accepted.then_some(ProjectUpdate::Current)),
+            };
+            (file, result)
+        })
+        .await
+        .map_err(|error| error.to_string())?;
+        files.current = Some(file);
+        result.map_err(|failure| failure.message)
+    }
+
+    #[derive(Deserialize)]
+    #[serde(tag = "kind", rename_all = "camelCase")]
+    enum ProjectUpdateRequest {
+        Probe {
+            read: bool,
+            rejected: Option<String>,
+        },
+        Accept {
+            revision: String,
+        },
     }
 
     #[tauri::command]
@@ -1073,6 +1124,7 @@ mod workbench {
                 desktop_save_project,
                 desktop_checkpoint,
                 desktop_drafts,
+                desktop_project_update,
                 desktop_bind_project,
                 desktop_open_project,
                 desktop_import_mindmap,

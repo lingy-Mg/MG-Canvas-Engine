@@ -458,6 +458,7 @@ def verify_desktop_bridge(context, url):
           files.draftReads.push(args?.draftId ?? null);
           return Promise.resolve([]);
         }
+        if (command === "desktop_project_update") return {kind: "current"};
         if (command === "desktop_next") {
           if (state.next) throw Error("Overlapping desktop polls");
           return state.jobs.length ? state.jobs.shift() : new Promise(resolve => { state.next = resolve; });
