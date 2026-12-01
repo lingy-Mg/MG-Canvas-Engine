@@ -70,6 +70,26 @@ def check(page, context, preview, screenshots):
     assert (section["width"], section["height"], section["color"]) == (540, 330, "teal"), section
     assert (section["title"], section["description"]) == ("审批流程", "确认预算与负责人")
 
+    for _ in range(5):
+        page.locator("#zoom-out").click()
+    expect(page.locator("#zoom-read")).to_have_text("33%")
+    zoom = .8 ** 5
+    cx = origin["x"] + origin["width"] / 2
+    cy = origin["y"] + origin["height"] / 2
+    title_x = cx + ((left + right) / 2 - cx) * zoom
+    title_y = cy + ((top + bottom) / 2 - cy) * zoom
+    if screenshots:
+        page.screenshot(path=screenshots / "section-overview.png", clip={
+            "x": title_x - 112, "y": title_y - 75, "width": 224, "height": 150})
+    page.mouse.dblclick(title_x, title_y)
+    expect(title).to_be_visible()
+    expect(title).to_have_value("审批流程")
+    page.mouse.click(right + 30, top)
+    for _ in range(5):
+        page.locator("#zoom-in").click()
+    expect(page.locator("#zoom-read")).to_have_text("100%")
+    assert export_board() == doc
+
     page.locator("#tool-table").click()
     page.mouse.click(left + 100, top + 105)
     for col, row, value in [(0, 0, "审批事项"), (1, 0, "负责人"), (0, 1, "预算复核"), (1, 1, "财务组")]:

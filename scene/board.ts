@@ -32,7 +32,7 @@ import {mindBranches,mindBranchWidth} from "./mindmap-branches.ts";
 import type {UnderlineJunction} from "./mindmap-branches.ts";
 import {registerMatrixPicks} from "./matrix-picks.ts";
 import type {MatrixLayout} from "../features/mindmap-matrix.ts";
-import {projectSection} from "./section-layout.ts";
+import {compactSection,projectSection,type SectionOverview} from "./section-layout.ts";
 export { layoutMap } from "../features/mindmap-layout.ts";
 import type { Box, Camera, Point, Rect, ShapeKind } from "../core/geometry.ts";
 import type { BoardDocument, BoardObject, Id, MindMap, ShapeObject, Topic, TopicAppearance } from "../core/document.ts";
@@ -53,7 +53,7 @@ export type ScenePick = Readonly<{ shape:ShapeKind; box:Box; radius?:number } | 
 type Pick=ScenePick;
 const outlineRadii=new WeakMap<Box,number>();
 export function outlineRadius(box:Box){return outlineRadii.get(box)??0;}
-export type DrawGroup = Readonly<{ id:Id; items:readonly Primitive[]; picks:readonly Pick[]; bounds:Bounds; section?:true; topicCount?:number; topicIds?:readonly Id[] }>;
+export type DrawGroup = Readonly<{ id:Id; items:readonly Primitive[]; picks:readonly Pick[]; bounds:Bounds; section?:SectionOverview; topicCount?:number; topicIds?:readonly Id[] }>;
 export type Scene = readonly DrawGroup[];
 export function sectionsBehind(scene:Scene):Scene{
   if(!scene.some(group=>group.section))return scene;
@@ -345,12 +345,13 @@ function nearbyTopics(source:DrawGroup,region:Rect){
   const nearby=new Set<Id>();
   if(grid.collect(region,source.picks.length,nearby))return Array.from(nearby,Number).sort((a,b)=>a-b);
 }
-export function hitDetail(scene:Scene, world:Point,tolerance:number):SceneHit|undefined {
+export function hitDetail(scene:Scene, world:Point,tolerance:number,zoom=1):SceneHit|undefined {
   for (let i=scene.length-1;i>=0;i--) {
     const group=scene[i],pose=topicPlacement(group),point=pose?localPoint(world,pose.origin):world;
     const source=pose?.local??group,near=nearbyTopics(source,{min:point,max:point});
-    for(let j=0,n=near?.length??source.picks.length;j<n;j++){
-      const index=near?near[n-1-j]:source.picks.length-1-j,target=source.picks[index];
+    const picks=compactSection(group,zoom)?.picks??source.picks;
+    for(let j=0,n=near?.length??picks.length;j<n;j++){
+      const index=near?near[n-1-j]:picks.length-1-j,target=picks[index];
       if ("box" in target ? hitShape(point,target.box,target.shape) : "ink" in target ? hitInk(target.ink,point,tolerance) :
         "segments" in target ? closestSegment(target.segments,point,tolerance+target.hitPad)!==undefined||target.filled&&insideVector(target.segments,point) : target.points.some((b,index) => index > 0 && nearSegment(point,target.points[index-1],b)<=tolerance+(target.hitPad??0)))
         return {group,target,topicId:source.topicIds?.[index],origin:pose?.origin};

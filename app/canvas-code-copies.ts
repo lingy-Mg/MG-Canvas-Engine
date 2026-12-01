@@ -38,7 +38,7 @@ export class CanvasCodeCopies{
         const nearby=near(bounds);
         if(nearby.at(-1)?.id!==group.id&&[
           center,...[0,size].flatMap(dx=>[0,size].map(dy=>localToWorld({x:left+dx,y:top+dy},box)))
-        ].some(point=>hitDetail(nearby,point,0)?.group.id!==group.id))continue;
+        ].some(point=>hitDetail(nearby,point,0,z)?.group.id!==group.id))continue;
         const old=this.controls.get(group.id);
         let control=old?.get(band.bodyStart);
         if(!control){

@@ -12,11 +12,13 @@ import type {Scene} from "../scene/board.ts";
 import {CanvasView} from "../renderers/canvas2d/canvas.ts";
 import {cardDisplayLayout,cardLayout,cardOffsetAt,cardPlaceholders,newCard} from "../features/card-content.ts";
 import {shapePreset} from "../features/flow.ts";
+import {createSection} from "../features/sections.ts";
 import {placementBox} from "../app/text-placement.ts";
 import {topicBox,topicTier} from "../features/mindmap-layout.ts";
 
 function recorded(scene:Scene,editing?:{objectId:string;topicId?:string},theme:"light"|"dark"="light",cardPlaceholders=false,overviewZoom?:number){
   const texts=new Set<string>(),textColors=new Map<string,string>(),fills=new Set<string>(),triangles:Point[][]=[];
+  const captions:{text:string;x:number;y:number;font:string;align:string}[]=[];
   const strokes:{color:string;cap:string;points:Point[];width:number}[]=[];
   const paints:{color:string;path?:Path2D}[]=[];
   let path:Point[]=[];
@@ -25,13 +27,35 @@ function recorded(scene:Scene,editing?:{objectId:string;topicId?:string},theme:"
     strokeStyle:"",lineCap:"",lineWidth:0,stroke(){strokes.push({color:this.strokeStyle,cap:this.lineCap,points:path,width:this.lineWidth});},
     fillStyle:"",fill(outline?:Path2D){fills.add(this.fillStyle);paints.push({color:this.fillStyle,path:outline});if(path.length===3)triangles.push(path);},
     arc(){arcs.set(this.fillStyle,(arcs.get(this.fillStyle)??0)+1);},
-    fillText(text:string){texts.add(text);textColors.set(text,this.fillStyle);},measureText:(text:string)=>({width:Array.from(text).length*8})};
+    font:"",textAlign:"",fillText(text:string,x:number,y:number){
+      texts.add(text);textColors.set(text,this.fillStyle);captions.push({text,x,y,font:this.font,align:this.textAlign});
+    },measureText:(text:string)=>({width:Array.from(text).length*8})};
   const context=new Proxy(methods,{get:(target,key)=>Reflect.get(target,key)??(()=>{})});
   const view=new CanvasView({getContext:()=>context} as unknown as HTMLCanvasElement,{cardPlaceholders,overviewDetail:overviewZoom!==undefined});
   const camera=overviewZoom===undefined?fitScene(scene,800,550):{zoom:overviewZoom,offset:{x:40,y:40}};
   view.setTheme(theme);view.size(800,550,1);view.draw(scene,camera,[],undefined,undefined,editing);
-  return {texts,textColors,fills,triangles,strokes,arcs,paints};
+  return {texts,textColors,fills,triangles,strokes,arcs,paints,captions};
 }
+test("zoomed-out section names stay centered and visible over contents in both themes",()=>{
+  const region={...createSection({at:{x:0,y:0},width:540,height:330}),title:"审批流程",description:"用途说明"};
+  const shape={...shapePreset("process",{x:270,y:165}),label:"确认"};
+  const scene=buildScene({...demo,schemaVersion:7,order:[region.id,shape.id],objects:{[region.id]:region,[shape.id]:shape}});
+  for(const theme of ["light","dark"] as const){
+    const detail=recorded(scene,undefined,theme,false,1);
+    assert(detail.texts.has(region.description));
+    assert.equal(detail.captions.find(row=>row.text===region.title)?.align,"left");
+    for(const zoom of [.35,.05]){
+      const overview=recorded(scene,undefined,theme,false,zoom);
+      const label=overview.captions.at(-1)!;
+      assert.equal(label.text,region.title);assert.equal(label.align,"center");
+      assert.equal(label.x,40+270*zoom);assert.equal(label.y,40+165*zoom);
+      assert(parseFloat(label.font.split(" ")[1])>17*zoom);
+      assert.equal(overview.captions.filter(row=>row.text===region.title).length,1);
+      assert(!overview.texts.has(region.description));
+      assert.equal(overview.textColors.get(region.title),detail.textColors.get(region.title));
+    }
+  }
+});
 test("overview rendering drops unreadable labels while keeping their shape, selection and full-detail rendering",()=>{
   const original=demo.objects["flow-source"];assert(original.kind==="shape");
   const shape={...original,at:{x:0,y:0},label:"节点文字"};

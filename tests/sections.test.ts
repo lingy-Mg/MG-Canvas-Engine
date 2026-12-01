@@ -15,7 +15,8 @@ import {createTable} from "../features/table.ts";
 import {encodeBoardMarkdown} from "../platform/board-markdown.ts";
 import {decodeProject,encodeProject} from "../platform/project.ts";
 import {checkedHead} from "../platform/workspace-store.ts";
-import {buildScene,hitTest,marqueeHit} from "../scene/board.ts";
+import {buildScene,hitDetail,hitTest,marqueeHit} from "../scene/board.ts";
+import {compactSection,projectSection} from "../scene/section-layout.ts";
 import {SceneProjection} from "../scene/projector.ts";
 import {EditorSession} from "../session/editor.ts";
 
@@ -96,4 +97,27 @@ test("section picking preserves inner marquee and foreground stacking in both pr
   assert.deepEqual(buildScene(editor.doc).map(g=>g.id),[other.id,section.id,table.id]);
   projection.setHidden(new Set([other.id]));
   assert.deepEqual(projection.query(viewport).map(g=>g.id),[section.id,table.id]);
+});
+
+test("section overview swaps the header hit for the centered title at the displayed size",()=>{
+  const group=projectSection(section),scene=[group],center=p(180,120);
+  assert.equal(hitDetail(scene,center,0,1),undefined);
+  assert.equal(hitDetail(scene,p(20,15),0,1)?.group.id,section.id);
+  assert.equal(hitDetail(scene,center,0,.5)?.group.id,section.id);
+  assert.equal(hitDetail(scene,p(20,15),0,.5),undefined);
+  assert.equal(hitDetail(scene,p(20,220),0,.5),undefined);
+  assert.equal(hitDetail(scene,p(0,180),0,.5)?.group.id,section.id);
+  const tableGroup=buildScene({...empty,schemaVersion:6,order:[table.id],objects:{[table.id]:table}})[0];
+  assert.equal(hitDetail([group,tableGroup],center,0,.5)?.group.id,table.id);
+
+  for(const [width,height,compact] of [[220,160,true],[221,160,false],[220,161,false]] as const){
+    const resized=projectSection({...section,width,height});
+    assert.equal(Boolean(compactSection(resized,1)),compact);
+  }
+  const long=projectSection({...section,...SECTION_MIN,title:"审批流程与预算确认".repeat(8)});
+  const label=compactSection(long,1)!;
+  assert.equal(label.rows.length,2);
+  assert(label.rows[1].endsWith("…"));
+  assert.deepEqual(label.center,p(48,40));
+  assert(label.width<SECTION_MIN.width&&label.size*1.15*label.rows.length<SECTION_MIN.height);
 });

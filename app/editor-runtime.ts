@@ -1204,7 +1204,7 @@ function pointerOutline():HoverOutline|undefined{
     const members=groupUnit(editor.doc,id);
     return {owner:members,visibility,parts:()=>members.flatMap(member=>projector.group(member,scenePatch)??[])};
   }
-  return {owner:hit.group,topic:hit.topicId,visibility,parts:()=>[hitOutline(hit)]};
+  return {owner:hit.group,topic:hit.topicId,visibility,parts:()=>[hitOutline(hit,editor.camera.zoom)]};
 }
 function flowFeedback(){
   return flow.shapeTool||downstream.scope||editor.marquee||paths.mode||inkArmed||textArmed||textOverlay.active||editor.preview||motion.objects.size&&!flow.working||space||editor.tool==="hand"||mind.active||mind.armed?
@@ -1294,7 +1294,7 @@ function displayFrame(timestamp:number){
         const offset=worldToScreen(translation.delta,camera);
         const paint=dragRaster.paint({offset,zoom:camera.zoom},width,height,ratio,activeTheme,region=>
           projector.query(region).filter(group=>movingIds.has(group.id)),sampleBitmap,paintedImages);
-        if(paint){content=context=>{underlay(context);paint(context);};usedRaster=dragRaster;extraRasterGroups=stationaryRaster.queriedGroups;}
+        if(paint){content=context=>{const sections=underlay(context);paint(context);return sections;};usedRaster=dragRaster;extraRasterGroups=stationaryRaster.queriedGroups;}
       }else if(underlay){
         content=underlay;usedRaster=stationaryRaster;
       }
@@ -1563,7 +1563,7 @@ function pickArea(screen:Point,touch:boolean){
   const bounds={min:{x:point.x-tolerance,y:point.y-tolerance},max:{x:point.x+tolerance,y:point.y+tolerance}};
   const near=projector.query(bounds,scenePatch);
   return lastPick={screen,touch,camera:editor.camera,doc:editor.doc,patch:scenePatch,visibility:editor.visibilityRevision,
-    near,point,tolerance,hit:hitDetail(near,point,tolerance)};
+    near,point,tolerance,hit:hitDetail(near,point,tolerance,editor.camera.zoom)};
 }
 function targetAt(screen:Point,touch=false){
   return pickArea(screen,touch).hit?.group.id;
