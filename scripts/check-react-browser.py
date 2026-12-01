@@ -15,6 +15,7 @@ import zipfile
 
 from playwright.sync_api import expect, sync_playwright
 from workspace_browser_controls import open_header_disclosure, open_mind_section
+from project_test_utils import project_payload
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -230,7 +231,9 @@ def verify(context, url):
     with page.expect_download() as downloaded:
         open_header_disclosure(page, "file-history")
         page.locator("#project-export").click()
-    saved = json.loads(downloaded.value.path().read_bytes())
+    archive = downloaded.value.path().read_bytes()
+    assert archive.startswith(b"PK\x03\x04")
+    saved = project_payload(archive)
     assert saved["version"] == 1 and "pages" not in saved and "activePageId" not in saved
     assert saved["document"] == expected["document"] and saved["assets"] == expected["assets"]
     with page.expect_download() as downloaded:
@@ -268,7 +271,7 @@ def verify(context, url):
     device["label"] = device["label"].replace("26", "28")
     with page.expect_download() as downloaded:
         open_header_disclosure(page, "file-history")
-        page.locator("#project-export").click()
+        page.locator("#project-export-editable").click()
     exported = downloaded.value.path().read_bytes()
     assert json.loads(exported) == editable
     page.locator("#project-picker").set_input_files({
@@ -314,8 +317,9 @@ def verify_editable_desktop_save(context, url, invoke_on):
     page.wait_for_function("() => desktopTestFiles.saves.length === 1")
     save = page.evaluate("desktopTestFiles.saves[0]")
     assert save["fileId"] == "editable-file" and save["mode"] == "current"
-    data = json.loads(save["encoded"])
-    assert data["version"] == 3 and data["objects"][0]["label"] == "保存新版工程"
+    assert save["encoded"].startswith("MG-CANVAS-ZIP/1\n")
+    data = project_payload(save["encoded"])
+    assert data["document"]["objects"]["request"]["label"] == "保存新版工程"
     page.evaluate("fileName => desktopTestFiles.finish({fileId: 'editable-file', fileName})", fixture.name)
     expect(page.locator("#status")).to_have_text("已保存到工程文件")
     page.close()
@@ -587,7 +591,7 @@ def verify_desktop_bridge(context, url):
     encoded = FIXTURE.read_text(encoding="utf-8")
     expected = json.loads(encoded)
     original = expected["document"]["objects"]["flow-submit"]["label"]
-    assert not json.loads(invoke("snapshot")["encoded"])["document"]["order"]
+    assert not project_payload(invoke("snapshot")["encoded"])["document"]["order"]
     assert page.evaluate("desktopTestFiles.draftReads") == []
     verify_native_shell(page)
     assert page.evaluate("desktopTestFiles.draftReads") != []
@@ -598,6 +602,7 @@ def verify_desktop_bridge(context, url):
     expect(page.locator("#project-title")).to_have_text(expected.get("title", FIXTURE.stem))
     native_menu(page, "save")
     expect(page.locator("#status")).to_have_text("保存中…")
+    page.wait_for_function("() => desktopTestFiles.saves.length === 1")
     assert page.evaluate("desktopTestFiles.saves[0].fileId") == "original-file"
     page.evaluate("fileName => desktopTestFiles.finish({fileId: 'original-file', fileName})", FIXTURE.name)
     expect(page.locator("#status")).to_have_text("已保存到工程文件")
@@ -607,7 +612,7 @@ def verify_desktop_bridge(context, url):
     def snapshot():
         reply = invoke("snapshot")
         assert reply["ok"] and reply["fileName"] == FIXTURE.name, reply
-        return reply["revision"], json.loads(reply["encoded"])
+        return reply["revision"], project_payload(reply["encoded"])
 
     def read():
         return invoke("call", name="canvas_read", arguments={"ids": ["flow-submit", "flow-first", "mind-booking", "qa-picture"]})
@@ -672,7 +677,7 @@ def verify_desktop_bridge(context, url):
     assert read()["objects"][0]["label"] == "桌面 API 修改"
     with page.expect_download() as downloaded:
         native_menu(page, "project-export")
-    saved = json.loads(downloaded.value.path().read_bytes())
+    saved = project_payload(downloaded.value.path().read_bytes())
     latest_revision, latest = snapshot()
     assert latest_revision == read()["revision"]
     assert latest["document"] == saved["document"]
@@ -694,10 +699,10 @@ def verify_desktop_bridge(context, url):
     assert latest_revision == read()["revision"]
     expect(page.locator("#status")).to_contain_text("已自动保存恢复文件")
     checkpoint = page.evaluate("desktopTestFiles.checkpoints.at(-1)")
-    assert checkpoint["fileId"] == "original-file" and json.loads(checkpoint["encoded"])["document"] == latest["document"]
+    assert checkpoint["fileId"] == "original-file" and project_payload(checkpoint["encoded"])["document"] == latest["document"]
     page.evaluate("bytes => localStorage.setItem('mg-canvas-engine:m1:board', bytes)", encoded)
     page.reload()
-    assert not json.loads(invoke("snapshot")["encoded"])["document"]["order"]
+    assert not project_payload(invoke("snapshot")["encoded"])["document"]["order"]
 
     draft_value = "正在编辑的草稿"
     args = {"fileName":FIXTURE.name, "encoded":encoded, "fileId":"resumed-file",
@@ -734,7 +739,7 @@ def verify_desktop_bridge(context, url):
     expect(page.locator("#status")).to_have_text("保存中…")
     page.wait_for_function("() => desktopTestFiles.saves.length === 1")
     assert page.evaluate("desktopTestFiles.saves[0].mode") == "current"
-    saved_label = page.evaluate("JSON.parse(desktopTestFiles.saves[0].encoded).document.objects['flow-submit'].label")
+    saved_label = project_payload(page.evaluate("desktopTestFiles.saves[0].encoded"))["document"]["objects"]["flow-submit"]["label"]
     assert saved_label == draft_value
     page.evaluate("fileName => desktopTestFiles.finish({fileId: 'resumed-file', fileName})", FIXTURE.name)
     page.wait_for_function("() => desktopTestFiles.closeRequests === 1")
@@ -744,16 +749,16 @@ def verify_desktop_bridge(context, url):
 
     legacy = context.new_page()
     legacy.goto(url)
-    assert not json.loads(invoke_on(legacy, "snapshot")["encoded"])["document"]["order"]
+    assert not project_payload(invoke_on(legacy, "snapshot")["encoded"])["document"]["order"]
     native_menu(legacy, "desktop-legacy-open")
     expect(legacy.locator("#status")).to_contain_text("项目已打开")
-    assert json.loads(invoke_on(legacy, "snapshot")["encoded"])["document"] == expected["document"]
+    assert project_payload(invoke_on(legacy, "snapshot")["encoded"])["document"] == expected["document"]
     assert legacy.evaluate("localStorage.getItem('mg-canvas-engine:m1:board')") == encoded
     legacy.evaluate("encoded => { desktopTestFiles.imported = {ok: true, fileName: '导入副本.mgcanvas', encoded}; }", encoded)
     native_menu(legacy, "project-open")
     legacy.wait_for_function("() => desktopTestFiles.bindings.length === 2")
     copied = invoke_on(legacy, "snapshot")
-    assert copied["fileName"] == "导入副本.mgcanvas" and json.loads(copied["encoded"])["document"] == expected["document"]
+    assert copied["fileName"] == "导入副本.mgcanvas" and project_payload(copied["encoded"])["document"] == expected["document"]
     assert legacy.evaluate("desktopTestFiles.bindings.at(-1).fileId") is None
     legacy.close()
 
@@ -785,8 +790,9 @@ def verify_mindmap_completion(page, invoke):
         return invoke("call", name="canvas_view", arguments={"action": "locate", "ids": ["map"]})["viewport"]
 
     def saved_flags():
-        snapshot = json.loads(invoke("snapshot")["encoded"])
-        return snapshot.get("topicCompletions", {}).get("map", {})
+        snapshot = project_payload(invoke("snapshot")["encoded"])
+        return {topic_id: topic["completed"] for topic_id, topic in snapshot["document"]["objects"]["map"]["topics"].items()
+                if "completed" in topic}
 
     canvas = page.locator("#canvas")
     open_project(json.dumps(initial))
@@ -865,8 +871,10 @@ def verify_mindmap_completion(page, invoke):
     }""", [png, x - left, y - top, width])
     assert mark_pixels(raster), raster
 
+    saves = page.evaluate("desktopTestFiles.saves.length")
     native_menu(page, "save")
     expect(page.locator("#status")).to_have_text("保存中…")
+    page.wait_for_function("count => desktopTestFiles.saves.length === count", arg=saves + 1)
     saved = page.evaluate("desktopTestFiles.saves.at(-1).encoded")
     page.evaluate("fileName => desktopTestFiles.finish({fileId:'completion-file', fileName})", filename)
     expect(page.locator("#status")).to_have_text("已保存到工程文件")
@@ -899,7 +907,7 @@ def verify_auto_named_desktop(main, invoke):
     initial = project.evaluate("desktopTestFiles.saves[0]")
     assert initial["mode"] == "automatic" and initial["suggestedName"] == "会议室预约"
     assert initial.get("fileId") is None
-    document = json.loads(initial["encoded"])["document"]
+    document = project_payload(initial["encoded"])["document"]
     mind = document["objects"][document["order"][0]]
     assert mind["topics"][mind["rootId"]]["text"] == "会议室预约"
     project.evaluate("desktopTestFiles.finish({fileId: 'auto-file', fileName: '会议室预约 (2).mgcanvas'})")
@@ -947,15 +955,15 @@ def verify_new_desktop_project(main, invoke):
     expect(title).to_have_text("未命名")
     expect(status).to_have_text("新建画板")
     initial = invoke(project, "snapshot")
-    empty = json.loads(initial["encoded"])
+    empty = project_payload(initial["encoded"])
     assert not empty["document"]["order"] and not empty["assets"], initial
-    assert empty["document"]["id"] != json.loads(invoke(main, "snapshot")["encoded"])["document"]["id"]
+    assert empty["document"]["id"] != project_payload(invoke(main, "snapshot")["encoded"])["document"]["id"]
 
     with project.expect_popup() as opened:
         project.keyboard.press("Control+n")
     another = opened.value
     expect(another.locator("#project-title")).to_have_text("未命名")
-    other = json.loads(invoke(another, "snapshot")["encoded"])
+    other = project_payload(invoke(another, "snapshot")["encoded"])
     assert not other["document"]["order"] and other["document"]["id"] != empty["document"]["id"]
     another.close()
 
@@ -978,7 +986,7 @@ def verify_new_desktop_project(main, invoke):
     project.wait_for_function("() => desktopTestFiles.saves.length === 1")
     calls = project.evaluate("desktopTestFiles.saves")
     assert calls[0].get("fileId") is None and calls[0]["suggestedName"] == "独立窗口草稿" and calls[0]["mode"] == "choose"
-    assert json.loads(calls[0]["encoded"])["document"]["objects"]["flow-submit"]["label"] == "独立窗口草稿"
+    assert project_payload(calls[0]["encoded"])["document"]["objects"]["flow-submit"]["label"] == "独立窗口草稿"
     project.evaluate("desktopTestFiles.finish(null)")
     expect(status).to_contain_text("已取消选择保存位置")
     expect(title).to_have_text("未命名")
@@ -994,7 +1002,7 @@ def verify_new_desktop_project(main, invoke):
     expect(status).to_have_text("已保存到工程文件")
     saved = invoke(project, "snapshot")
     assert saved["fileName"] == "巡检 初稿.mgcanvas" and saved["revision"] == edited["revision"]
-    assert json.loads(saved["encoded"])["fileName"] == saved["fileName"]
+    assert project_payload(saved["encoded"])["fileName"] == saved["fileName"]
 
     project.locator("#desktop-settings-open").click()
     settings.locator("#close-choose-path").check()
@@ -1005,13 +1013,16 @@ def verify_new_desktop_project(main, invoke):
     })
     assert edited_again["ok"], edited_again
     expect(status).to_have_text("已自动保存恢复文件")
+    saves = project.evaluate("desktopTestFiles.saves.length")
     native_menu(project, "save")
     expect(status).to_have_text("保存中…")
+    project.wait_for_function("count => desktopTestFiles.saves.length === count", arg=saves + 1)
     assert project.evaluate("desktopTestFiles.saves.at(-1).fileId") == "first-save"
     project.evaluate("desktopTestFiles.finish(null, '磁盘上的工程文件已更改')")
     expect(status).to_contain_text("保存失败 · 磁盘上的工程文件已更改")
     native_menu(project, "save")
     expect(status).to_have_text("保存中…")
+    project.wait_for_function("count => desktopTestFiles.saves.length === count", arg=saves + 2)
     project.evaluate("desktopTestFiles.finish({fileId: 'first-save', fileName: '巡检 初稿.mgcanvas'})")
     expect(status).to_have_text("已保存到工程文件")
     project.evaluate("window.dispatchEvent(new Event('mgcanvas-close-request'))")

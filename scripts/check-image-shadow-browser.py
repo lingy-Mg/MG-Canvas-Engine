@@ -7,6 +7,7 @@ from io import BytesIO
 from pathlib import Path
 
 from PIL import Image
+from project_test_utils import project_payload
 from playwright.sync_api import expect, sync_playwright
 from workspace_browser_controls import open_header_disclosure, set_workspace_theme
 
@@ -34,7 +35,7 @@ def board(page):
     with page.expect_download() as dl:
         open_header_disclosure(page, "file-history")
         page.locator("#project-export").click()
-    return json.loads(Path(dl.value.path()).read_bytes())
+    return project_payload(Path(dl.value.path()).read_bytes())
 
 
 def load(page, data):

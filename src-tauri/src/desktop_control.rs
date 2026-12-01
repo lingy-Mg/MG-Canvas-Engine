@@ -1,7 +1,9 @@
+use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
+    borrow::Cow,
     collections::HashSet,
     fs::{File, OpenOptions},
     io::{self, Read, Write},
@@ -30,6 +32,8 @@ use windows_sys::Win32::{
 pub mod pipe;
 
 pub const PROJECT_LIMIT: usize = 72 * 1024 * 1024;
+const ZIP_WIRE: &str = "MG-CANVAS-ZIP/1\n";
+pub const PROJECT_WIRE_LIMIT: usize = PROJECT_LIMIT / 3 * 4 + ZIP_WIRE.len();
 pub const ARGUMENT_LIMIT: usize = 1024 * 1024;
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -97,7 +101,47 @@ pub fn read_project(path: &Path) -> Result<String, Failure> {
             "Project exceeds the 72 MiB file limit",
         ));
     }
-    read_utf8(file, PROJECT_LIMIT)
+    let mut bytes = Vec::new();
+    file.take(PROJECT_LIMIT as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(Failure::io)?;
+    if bytes.len() > PROJECT_LIMIT {
+        return Err(Failure::new(
+            "TOO_LARGE",
+            "Project exceeds the 72 MiB file limit",
+        ));
+    }
+    project_wire(bytes)
+}
+
+pub fn project_wire(bytes: Vec<u8>) -> Result<String, Failure> {
+    if bytes.starts_with(b"PK\x03\x04") {
+        let mut encoded = String::from(ZIP_WIRE);
+        STANDARD.encode_string(bytes, &mut encoded);
+        return Ok(encoded);
+    }
+    String::from_utf8(bytes).map_err(|_| Failure::new("INVALID", "工程文件不是有效的 UTF-8。"))
+}
+
+pub fn project_disk_bytes(encoded: &str) -> Result<Cow<'_, [u8]>, Failure> {
+    let bytes = if let Some(base64) = encoded.strip_prefix(ZIP_WIRE) {
+        if encoded.len() > PROJECT_WIRE_LIMIT {
+            return Err(Failure::new("TOO_LARGE", "工程文件超过 72 MiB。"));
+        }
+        let bytes = STANDARD
+            .decode(base64)
+            .map_err(|_| Failure::new("INVALID", "ZIP 工程数据无效。"))?;
+        if !bytes.starts_with(b"PK\x03\x04") {
+            return Err(Failure::new("INVALID", "ZIP 工程数据无效。"));
+        }
+        Cow::Owned(bytes)
+    } else {
+        Cow::Borrowed(encoded.as_bytes())
+    };
+    if bytes.len() > PROJECT_LIMIT {
+        return Err(Failure::new("TOO_LARGE", "工程文件超过 72 MiB。"));
+    }
+    Ok(bytes)
 }
 
 pub fn open_input(path: &Path) -> Result<File, Failure> {

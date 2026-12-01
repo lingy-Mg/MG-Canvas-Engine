@@ -1,5 +1,5 @@
 import type {BoardDocument,BoardObject,Connector,Endpoint,Id,MindMap,ShapeObject} from "../core/document.ts";
-import {objectAssetId} from "../core/document.ts";
+import {isImageAsset,objectAssetId} from "../core/document.ts";
 import {flowGroupOf} from "../core/flow-groups.ts";
 import type {MindStructureData} from "../core/mind-structure.ts";
 import {walkTopics} from "../core/topic-tree.ts";
@@ -148,9 +148,11 @@ export function encodeBoardMarkdown(doc:BoardDocument,title:string,media?:Markdo
     definitions.push(`[${key}]: data:${mime};base64,${encodeBase64(bytes)}`);
     return key;
   };
-  const pictures=positioned.flatMap(item=>{const assetId=objectAssetId(item);return assetId?[{item,assetId}]:[];});
-  section("图片",pictures.map(({item,assetId},i)=>{
-    const {pixelWidth,pixelHeight,mime}=doc.assets[assetId];
+  const pictures=positioned.flatMap(item=>{
+    const assetId=objectAssetId(item),asset=assetId?doc.assets[assetId]:undefined;
+    return isImageAsset(asset)?[{item,asset}]:[];
+  });
+  section("图片",pictures.map(({item,asset:{id:assetId,pixelWidth,pixelHeight,mime}},i)=>{
     const name=item.kind==="shape"?"节点图片"+(item.label.trim()?" · "+inline(singleLine(item.label)):""):`图片 ${i+1}`;
     const label=`${name}（${pixelWidth} × ${pixelHeight}）`;
     if(!media)return "- "+label;
@@ -162,6 +164,7 @@ export function encodeBoardMarkdown(doc:BoardDocument,title:string,media?:Markdo
     }
     return `![${label}][${key}]`;
   }));
+  section("附件",positioned.filter(item=>item.kind==="attachment").map(item=>"- "+inline(item.name)));
   const inkCount=positioned.filter(item=>item.kind==="ink").length,pathCount=positioned.filter(item=>item.kind==="path").length;
   if(inkCount||pathCount){
     const drawings=[[

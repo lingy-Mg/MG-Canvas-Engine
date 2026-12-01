@@ -1,4 +1,4 @@
-use mg_canvas_desktop::desktop_control::{Failure, PROJECT_LIMIT};
+use mg_canvas_desktop::desktop_control::{Failure, PROJECT_LIMIT, PROJECT_WIRE_LIMIT};
 use serde::Serialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -10,7 +10,7 @@ const JOURNAL_MAGIC: &str = "MG-CANVAS-RECOVERY/2\n";
 const DRAFT_LIMIT: usize = 2 * 1024 * 1024;
 const TAIL_LIMIT: usize = 256 * 1024;
 const FRAME_LIMIT: usize = 128;
-pub const RECOVERY_LIMIT: usize = PROJECT_LIMIT + DRAFT_LIMIT + TAIL_LIMIT + 512;
+pub const RECOVERY_LIMIT: usize = PROJECT_WIRE_LIMIT + DRAFT_LIMIT + TAIL_LIMIT + 512;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -40,7 +40,12 @@ fn parse_revision(value: &str) -> Option<Revision> {
 }
 
 pub fn check_project_size(encoded: &str) -> Result<(), Failure> {
-    if encoded.len() > PROJECT_LIMIT {
+    let limit = if encoded.starts_with("MG-CANVAS-ZIP/1\n") {
+        PROJECT_WIRE_LIMIT
+    } else {
+        PROJECT_LIMIT
+    };
+    if encoded.len() > limit {
         return Err(Failure::new("TOO_LARGE", "工程文件超过 72 MiB。"));
     }
     Ok(())
@@ -276,7 +281,7 @@ fn next_frame<'a>(
     }
     let draft = serde_json::from_slice(payload.get(12..12 + draft_len)?).ok()?;
     let inserted = std::str::from_utf8(payload.get(12 + draft_len..)?).ok()?;
-    if prefix + suffix + inserted.len() > PROJECT_LIMIT {
+    if prefix + suffix + inserted.len() > PROJECT_WIRE_LIMIT {
         return None;
     }
     *data = &data[36 + len..];

@@ -11,7 +11,7 @@ import type { Patch } from "../core/history.ts";
 import type { EditorSession } from "../session/editor.ts";
 import type { BoardObject } from "../core/document.ts";
 import {facingPortGap,portCurvePath} from "./flow-curve.ts";
-import {releaseObjectImages} from "./image-assets.ts";
+import {releaseObjectAssets} from "./image-assets.ts";
 import {anchorSurface,detachEndpoints,missingTopic,resolveFlowEndpoint,shapePorts} from "./flow-ports.ts";
 import type {Port,TopicRows} from "./flow-ports.ts";
 export {pickPort,shapePorts} from "./flow-ports.ts";
@@ -235,7 +235,7 @@ export function deleteBoardSelection(editor:EditorSession):boolean{
   }
   if(!patches.length)return false;
   patches.push(...removedEndpointPatches(editor.doc,removed,maps));
-  patches.push(...releaseObjectImages(editor.doc,removed));
+  patches.push(...releaseObjectAssets(editor.doc,removed));
   return editor.commitEdit({label:"删除所选对象",patches},editor.generation,[]);
 }
 export function removedEndpointPatches(doc:BoardDocument,ids:ReadonlySet<Id>,maps?:ReadonlyMap<Id,MindMap>):Patch[]{

@@ -25,7 +25,7 @@ type Hooks={
   ready:Promise<void>;
   tools:CanvasTools;
   open:(project:DesktopOpen)=>Promise<CanvasToolPayload>;
-  snapshot:()=>CanvasToolPayload;
+  snapshot:()=>CanvasToolPayload|Promise<CanvasToolPayload>;
 };
 
 async function dispatch(job:Job,hooks:Hooks):Promise<CanvasToolPayload>{

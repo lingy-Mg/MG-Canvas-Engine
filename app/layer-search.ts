@@ -5,7 +5,7 @@ import {isCard} from "../core/document.ts";
 import {cardTitle} from "../features/card-content.ts";
 import {DEFAULT_SECTION_TITLE} from "../core/section.ts";
 
-export const kindNames:Record<BoardObject["kind"],string>={shape:"流程节点",connector:"连接线",mindmap:"标准脑图",text:"独立文字",image:"独立图片",ink:"手写笔迹",path:"矢量路径",table:"表格",section:"区域框"};
+export const kindNames:Record<BoardObject["kind"],string>={shape:"流程节点",connector:"连接线",mindmap:"标准脑图",text:"独立文字",image:"独立图片",attachment:"附件",ink:"手写笔迹",path:"矢量路径",table:"表格",section:"区域框"};
 export const LAYER_PAGE_SIZE=180;
 
 /** The first line is a text layer's name. Search the full line even when its caption is shortened. */
@@ -16,6 +16,7 @@ export function layerName(item:BoardObject):string{
   if(item.kind==="shape"||item.kind==="connector")return item.label||kindNames[item.kind];
   if(item.kind==="mindmap")return item.topics[item.rootId].text||kindNames.mindmap;
   if(item.kind==="text")return item.text.split("\n",1)[0]||"空文字";
+  if(item.kind==="attachment")return item.name;
   return kindNames[item.kind];
 }
 export function layerTitle(item:BoardObject):string{

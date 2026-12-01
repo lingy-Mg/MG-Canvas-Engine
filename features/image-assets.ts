@@ -1,15 +1,16 @@
-import {objectAssetId} from "../core/document.ts";
-import type { BoardDocument, Id, ImageAsset } from "../core/document.ts";
+import {isImageAsset,objectAssetId} from "../core/document.ts";
+import type { BoardAsset, BoardDocument, Id, ImageAsset } from "../core/document.ts";
 import type {Patch} from "../core/history.ts";
 
 export const MAX_IMAGE_BYTES=8*1024*1024;
 export const MAX_IMAGE_PIXELS=24_000_000;
 export const MAX_TOTAL_ASSET_BYTES=48*1024*1024;
+export const MAX_FILE_BYTES=MAX_TOTAL_ASSET_BYTES;
 export class AssetCapacityError extends Error {
-  constructor(){super("加入图片后将超过画板原图的 48 MiB 上限。");}
+  constructor(){super("加入文件后将超过画板图片与附件合计 48 MiB 的上限。");}
 }
 export type ImageHeader=Readonly<{ mime:ImageAsset["mime"]; width:number; height:number; exif?:true }>;
-export type AssetPayload=Readonly<{ meta:ImageAsset; bytes:Uint8Array }>;
+export type AssetPayload<T extends BoardAsset=BoardAsset>=Readonly<{ meta:T; bytes:Uint8Array }>;
 const u8=(bytes:Uint8Array,offset:number)=>bytes[offset] ?? 0;
 const u16be=(b:Uint8Array,i:number)=>u8(b,i)*256+u8(b,i+1);
 const u16le=(b:Uint8Array,i:number)=>u8(b,i)+u8(b,i+1)*256;
@@ -122,11 +123,19 @@ export function metadataMatches(meta:ImageAsset,header:ImageHeader):boolean {
     (meta.pixelWidth===header.width&&meta.pixelHeight===header.height ||
      (header.mime!==SVG_MIME&&meta.pixelWidth===header.height&&meta.pixelHeight===header.width)); // EXIF orientation can swap axes
 }
-export function assertAsset(meta:ImageAsset,bytes:Uint8Array):void {
-  if(!metadataMatches(meta,inspectImage(bytes)))throw invalid("图片数据与项目清单不一致。");
+export const assetByteLimit=(meta:BoardAsset)=>isImageAsset(meta)?MAX_IMAGE_BYTES:MAX_FILE_BYTES;
+export function sameAssetMetadata(a:BoardAsset,b:BoardAsset):boolean{
+  if(a.mime!==b.mime)return false;
+  if(!isImageAsset(a)&&!isImageAsset(b))return a.byteLength===b.byteLength;
+  return isImageAsset(a)&&isImageAsset(b)&&a.pixelWidth===b.pixelWidth&&a.pixelHeight===b.pixelHeight;
+}
+export function assertAsset(meta:BoardAsset,bytes:Uint8Array):void {
+  if(isImageAsset(meta)){
+    if(!metadataMatches(meta,inspectImage(bytes)))throw invalid("图片数据与项目清单不一致。");
+  }else if(bytes.length!==meta.byteLength||bytes.length>MAX_FILE_BYTES)throw new Error("附件数据与项目清单不一致。");
 }
 
-export function releaseObjectImages(doc:BoardDocument,removed:ReadonlySet<Id>):Patch[]{
+export function releaseObjectAssets(doc:BoardDocument,removed:ReadonlySet<Id>):Patch[]{
   const unused=new Set<Id>();
   for(const id of removed){const asset=objectAssetId(doc.objects[id]);if(asset)unused.add(asset);}
   if(!unused.size)return [];
@@ -146,16 +155,16 @@ export class AssetVault {
     for(const item of initial)this.add(item);
   }
   assetIds():readonly Id[]{return [...this.data.keys()];}
-  metadata(id:Id):ImageAsset|undefined{return this.data.get(id)?.meta;}
+  metadata(id:Id):BoardAsset|undefined{return this.data.get(id)?.meta;}
   get(id:Id):AssetPayload|undefined {
     const item=this.data.get(id);
     return item && {meta:item.meta,bytes:item.bytes.slice()};
   }
-  add(item:AssetPayload, reuse=false):ImageAsset {
+  add<T extends BoardAsset>(item:AssetPayload<T>, reuse=false):T {
     assertAsset(item.meta,item.bytes);
     if(reuse){
       for(const old of this.data.values()){
-        if(old.meta.mime===item.meta.mime&&old.meta.pixelWidth===item.meta.pixelWidth&&old.meta.pixelHeight===item.meta.pixelHeight&&equalBytes(old.bytes,item.bytes))return old.meta;
+        if(sameAssetMetadata(old.meta,item.meta)&&equalBytes(old.bytes,item.bytes))return old.meta as T;
       }
     }
     if(this.data.has(item.meta.id))throw invalid("重复的图片资产 ID。");
@@ -167,7 +176,7 @@ export class AssetVault {
     const owned=new Map<Id,Uint8Array>();
     for(const id of Object.keys(doc.assets)){
       const item=this.data.get(id);
-      if(!item)throw invalid("画板中的图片原始数据缺失。");
+      if(!item)throw invalid("画板中的资源原始数据缺失。");
       owned.set(id,item.bytes.slice());
     }
     return owned;
@@ -176,9 +185,9 @@ export class AssetVault {
     let current=0;
     for(const id of Object.keys(active))current+=this.data.get(id)?.bytes.length??0;
     const retained=this.bytes-current,mib=(size:number)=>Math.round(size/(1024*1024)*10)/10;
-    if(!retained)return error.message+"请缩小图片或删除不需要的图片后保存并重开画板。";
+    if(!retained)return error.message+"请移除不需要的图片或附件后保存并重开画板。";
     return error.message+"当前画板使用 "+mib(current)+" MiB，撤销与重做保留 "+mib(retained)+
-      " MiB。保存并重开画板可释放历史原图。";
+      " MiB。保存并重开画板可释放历史资源。";
   }
   retain(ids:ReadonlySet<Id>):void {
     for(const [id,item] of this.data){

@@ -5,6 +5,7 @@ import math
 from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
+from project_test_utils import project_payload
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -597,7 +598,7 @@ def timeline_close(board):
     request_close()
     dialog.get_by_role("button",name="放弃输入并关闭").click()
     p.wait_for_function("() => testFiles.closeCount===1")
-    saved = p.evaluate("() => JSON.parse(testFiles.saves.at(-1).encoded)")
+    saved = project_payload(p.evaluate("testFiles.saves.at(-1).encoded"))
     assert saved["topicDates"]["map"][confirmed["id"]] == confirmed["date"]
     assert all(t["text"]!="未确认日期" for t in saved["document"]["objects"]["map"]["topics"].values())
     # Reopen the bytes produced by the mocked save in a fresh native workbench.

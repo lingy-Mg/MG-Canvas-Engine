@@ -9,7 +9,8 @@ mod desktop_png;
 mod cli {
     use super::{desktop_mcp, desktop_png};
     use mg_canvas_desktop::desktop_control::{
-        open_input, pipe, read_project, read_utf8, write_new, Failure, Request, ARGUMENT_LIMIT,
+        open_input, pipe, project_disk_bytes, read_project, read_utf8, write_new, Failure, Request,
+        ARGUMENT_LIMIT,
     };
     use serde_json::{json, Map, Value};
     use sha2::{Digest, Sha256};
@@ -284,7 +285,7 @@ mod cli {
                     return Ok(snapshot);
                 }
                 let project = encoded(&mut snapshot)?;
-                let mut output = output_metadata(&path, project.as_bytes())?;
+                let mut output = output_metadata(&path, &project_disk_bytes(&project)?)?;
                 add_snapshot_metadata(&mut output, &snapshot);
                 Ok(Value::Object(output))
             }

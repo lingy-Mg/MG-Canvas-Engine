@@ -2,6 +2,7 @@
 import argparse
 import json
 from pathlib import Path
+from project_test_utils import project_payload
 from playwright.sync_api import expect, sync_playwright
 
 
@@ -64,7 +65,7 @@ def check(page, preview):
     def export():
         with page.expect_download() as event:
             page.locator("#project-export").evaluate("e=>e.click()")
-        return json.loads(Path(event.value.path()).read_bytes())
+        return project_payload(Path(event.value.path()).read_bytes())
 
     def select_tool(kind):
         page.locator("#tool-shapes").click()

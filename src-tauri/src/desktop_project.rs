@@ -1,12 +1,12 @@
 use super::{
     desktop_documents::{DocumentExportFormat, OUTLINE_EXTENSIONS},
     desktop_recovery::{
-        check_project_size, decode_recovery, digest, hex, recovery_bytes, Journal, Recovery,
-        Revision, RECOVERY_LIMIT,
+        decode_recovery, digest, hex, recovery_bytes, Journal, Recovery, Revision, RECOVERY_LIMIT,
     },
 };
 use mg_canvas_desktop::desktop_control::{
-    delete_open_file, lock_project, open_input, stage_output, Failure, StagedOutput, PROJECT_LIMIT,
+    delete_open_file, lock_project, open_input, project_disk_bytes, project_wire, stage_output,
+    Failure, StagedOutput, PROJECT_LIMIT,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -268,8 +268,7 @@ impl ProjectFile {
         let original = read_file(&path, PROJECT_LIMIT);
         let (revision, encoded) = match original {
             Ok(Some((bytes, version))) => {
-                let encoded = String::from_utf8(bytes)
-                    .map_err(|_| Failure::new("INVALID", "工程文件不是有效的 UTF-8。"));
+                let encoded = project_wire(bytes);
                 if recovery.is_none() && encoded.is_err() {
                     return Err(encoded.unwrap_err());
                 }
@@ -283,8 +282,9 @@ impl ProjectFile {
         if let Some((base, candidate)) = &mut recovery {
             candidate.copy_only = *base != revision.map(|version| version.hash);
             if candidate.draft.is_none()
-                && revision.map(|version| version.hash)
-                    == Some(digest(candidate.encoded.as_bytes()))
+                && project_disk_bytes(&candidate.encoded).is_ok_and(|bytes| {
+                    revision.is_some_and(|version| version.hash == digest(&bytes))
+                })
             {
                 recovery = None;
             }
@@ -350,7 +350,7 @@ impl ProjectFile {
         self.observed = Some(version);
         let revision = hex(version.hash);
         let encoded = if read && Some(revision.as_str()) != rejected {
-            match String::from_utf8(bytes) {
+            match project_wire(bytes) {
                 Ok(encoded) => Some(encoded),
                 Err(_) => return Ok(ProjectUpdate::Invalid { revision }),
             }
@@ -464,14 +464,14 @@ impl ProjectFile {
     }
 
     pub fn save(&mut self, encoded: &str) -> Result<(), Failure> {
-        check_project_size(encoded)?;
+        let bytes = project_disk_bytes(encoded)?;
         let _lock = lock_project(&self.path)?;
         let original = verified_file(&self.path, self.revision, PROJECT_LIMIT)?;
         if self.recovery.is_none()
             && !self.unreadable_recovery
             && self
                 .revision
-                .is_some_and(|version| version.hash == digest(encoded.as_bytes()))
+                .is_some_and(|version| version.hash == digest(&bytes))
         {
             return Ok(());
         }
@@ -479,12 +479,7 @@ impl ProjectFile {
         self.write_checkpoint(Some(encoded), None)?;
         // Windows' replacement primitive requires the old destination handle to be closed.
         drop(original);
-        self.revision = Some(replace(
-            &self.path,
-            encoded.as_bytes(),
-            self.revision,
-            PROJECT_LIMIT,
-        )?);
+        self.revision = Some(replace(&self.path, &bytes, self.revision, PROJECT_LIMIT)?);
         self.observed = None;
         self.journal = None;
         let path = self.path.with_extension(RECOVERY_EXT);
@@ -498,15 +493,14 @@ impl ProjectFile {
 
     /// Publish to an unbound destination selected for this save.
     pub fn save_as(&mut self, encoded: &str) -> Result<(), Failure> {
-        check_project_size(encoded)?;
+        let bytes = project_disk_bytes(encoded)?;
         let _lock = lock_project(&self.path)?;
-        let bytes = encoded.as_bytes();
-        let temp = stage_output(&self.path, bytes)?;
+        let temp = stage_output(&self.path, &bytes)?;
         verify_path(&self.path, self.revision, PROJECT_LIMIT)?;
         // A recovery created at the destination during staging still belongs to its project.
         require_no_recovery(&self.path)?;
         let file = publish_replacement(temp, self.revision.is_some())?;
-        self.revision = Some(FileVersion::new(&file, digest(bytes)));
+        self.revision = Some(FileVersion::new(&file, digest(&bytes)));
         self.observed = None;
         Ok(())
     }
@@ -607,7 +601,7 @@ fn read_file(path: &Path, limit: usize) -> Result<Option<(Vec<u8>, FileVersion)>
 pub fn read_import(path: &Path) -> Result<String, Failure> {
     let (bytes, _) = read_file(path, PROJECT_LIMIT)?
         .ok_or_else(|| Failure::new("IO", "找不到要导入的文件。"))?;
-    String::from_utf8(bytes).map_err(|_| Failure::new("INVALID", "导入文件不是有效的 UTF-8。"))
+    project_wire(bytes)
 }
 
 fn disk_version(path: &Path, limit: usize) -> Result<Option<FileVersion>, Failure> {
@@ -1118,6 +1112,38 @@ mod tests {
         fs::write(&path, b"external change").unwrap();
         assert_eq!(file.save("{}").err().unwrap().code, "CONFLICT");
         assert_eq!(read_project(&path).unwrap(), "external change");
+    }
+
+    #[test]
+    fn archive_project_saves_raw_bytes_and_reopens_through_the_same_transport() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("archive.mgcanvas");
+        let first = b"PK\x03\x04first\x00\xff".to_vec();
+        let encoded = project_wire(first.clone()).unwrap();
+        let mut file = ProjectFile::new("test".into(), path.clone());
+        file.save(&encoded).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), first);
+
+        let (mut reopened, disk, recovery) =
+            ProjectFile::open("reopen".into(), path.clone()).unwrap();
+        assert_eq!(disk.as_deref(), Some(encoded.as_str()));
+        assert!(recovery.is_none());
+        let second = b"PK\x03\x04second\x00\x80".to_vec();
+        fs::write(&path, &second).unwrap();
+        let ProjectUpdate::Changed {
+            revision,
+            encoded: Some(remote),
+        } = reopened.probe_external(true, None).unwrap()
+        else {
+            panic!("expected the external ZIP revision");
+        };
+        assert_eq!(
+            project_disk_bytes(&remote).unwrap().as_ref(),
+            second.as_slice()
+        );
+        assert_eq!(reopened.save(&encoded).unwrap_err().code, "CONFLICT");
+        assert!(reopened.accept_external(&revision, |_| Ok(())).unwrap());
+        assert_eq!(fs::read(&path).unwrap(), second);
     }
 
     #[test]

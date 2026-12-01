@@ -1,7 +1,7 @@
-import { isId, objectAssetId, objectById } from "../core/document.ts";
+import { isId,isImageAsset,objectById } from "../core/document.ts";
 import type {BoardDocument,Id} from "../core/document.ts";
 import type {AssetPayload} from "../features/image-assets.ts";
-import { decodeProject } from "../platform/project.ts";
+import {readProjectInput} from "../platform/project-archive.ts";
 import { canvasThemes } from "../platform/theme.ts";
 import { buildScene, groupBounds } from "../scene/board.ts";
 import type {Scene} from "../scene/board.ts";
@@ -33,7 +33,7 @@ export async function renderPng(canvas:HTMLCanvasElement,encodedProject:string,o
   if(options===null||typeof options!=="object"||Array.isArray(options))throw new RenderFailure("INVALID","Expected PNG render options");
   const {id,scale:requested}=options as {id?:unknown,scale?:unknown};
   if(id!==undefined&&!isId(id))throw new RenderFailure("INVALID","Expected a valid board object ID");
-  const project=decodeProject(encodedProject);
+  const project=await readProjectInput(encodedProject);
   if(id!==undefined&&!objectById(project.document,id))throw new RenderFailure("NOT_FOUND","Unknown object ID");
   if(requested!==undefined&&(typeof requested!=="number"||!Number.isFinite(requested)||requested<0.05||requested>8))
     throw new RenderFailure("INVALID","Scale must be between 0.05 and 8 pixels per world unit");
@@ -57,21 +57,18 @@ export async function renderBoardPng(canvas:HTMLCanvasElement,doc:BoardDocument,
     throw new RenderFailure("TOO_LARGE","PNG exceeds the pixel limit. Use auto scale, a smaller scale or one object ID.");
   const offset=bounds?{x:padding-bounds.min.x*scale,y:padding-bounds.min.y*scale}:{x:width/2,y:height/2};
   const byId=new Map(assets.map(asset=>[asset.meta.id,asset]));
-  return paintBoardPng(canvas,doc,scene,id=>byId.get(id),{width,height,scale,offset,bounds});
+  return paintBoardPng(canvas,scene,id=>byId.get(id),{width,height,scale,offset,bounds});
 }
 
-export async function paintBoardPng(canvas:HTMLCanvasElement,doc:BoardDocument,scene:Scene,
+export async function paintBoardPng(canvas:HTMLCanvasElement,scene:Scene,
   asset:(id:Id)=>AssetPayload|undefined,{width,height,scale,offset,bounds}:PngFrame,ratio=1){
   const view=new CanvasView(canvas);
   const needed=new Set<string>();
-  for(const group of scene){
-    const id=objectAssetId(doc.objects[group.id]);
-    if(id)needed.add(id);
-  }
+  for(const group of scene)for(const item of group.items)if(item.kind==="image")needed.add(item.assetId);
   const images=[...needed].map(id=>{
     const source=asset(id);
-    if(!source)throw new RenderFailure("INVALID","Missing image data for "+id);
-    return source;
+    if(!source||!isImageAsset(source.meta))throw new RenderFailure("INVALID","Missing image data for "+id);
+    return {meta:source.meta,bytes:source.bytes};
   });
   const bitmaps=new Map<string,Bitmap>();
   try{

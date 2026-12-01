@@ -1,6 +1,10 @@
-# `.mgcanvas` 易读工程格式
+# `.mgcanvas` 工程格式
 
-`mg-canvas.project` 版本 3 是可用文本编辑器或脚本直接编写的 UTF-8 JSON 工程。桌面工作台的「文件 → 导出易读工程…」可将当前画板导出为这种格式。工作台和 CLI 可直接打开版本 3，也可继续打开旧的版本 1 工程。保存已打开的磁盘工程时沿用它的格式。文件示例可直接导入并编辑。[会议室预约示例](fixtures/Editable-Project.mgcanvas)
+桌面工作台保存以及「文件 → 导出工程文件…」默认生成 `.mgcanvas` ZIP 包。压缩的 `board.json` 保存 `format:"mg-canvas.archive"`、`version:1`、可选名称和一份 `document`。`document` 包含画板结构、文字和资源元数据。图片与附件的原始字节存于 `assets/<资源 ID>.bin`，路径中的资源 ID 按 `encodeURIComponent` 编码。每个资源 ID 对应一个条目，可被多个对象引用。工程打开时校验清单、条目大小与 CRC。
+
+## 易读 JSON 工程
+
+`mg-canvas.project` 版本 3 是可用文本编辑器或脚本直接编写的 UTF-8 JSON 工程。可通过「文件 → 导出易读工程…」生成。工作台和 CLI 也能直接打开旧的版本 1 工程。用桌面工作台修改并保存旧工程时会写成 ZIP。CLI 对已有工程执行编辑时沿用原格式。[会议室预约示例](fixtures/Editable-Project.mgcanvas)
 
 下列文件可以直接保存成 `.mgcanvas`。添加节点时在 `objects` 中添加一条记录即可。`from` 和 `to` 引用节点 ID。
 
@@ -21,7 +25,7 @@
 
 - `id` 是工程 ID，`objects` 按从底到顶排列。对象 ID 在工程中唯一。ID 最多 128 个字符，以英文字母或数字开头，其余可以含字母、数字、`_`、`.`、`:` 和 `-`。
 - `title`、`fileName` 和 `theme` 可省略。默认主题为 `paper`。`groups` 可按组 ID 列出流程节点 ID，例如 `{"intake":["request","review"]}`。组至少含两个节点，每个节点最多属于一个组。
-- `assets` 可省略。每条图片资源同时含 `id`、`mime`、`pixelWidth`、`pixelHeight` 和 `base64`。`base64` 保存原始 PNG、JPEG、WebP、GIF、BMP 或 SVG 字节。图片对象和普通流程节点通过 `assetId` 引用资源。
+- `assets` 可省略。图片资源包含 `id`、`mime`、`pixelWidth` 和 `pixelHeight`。附件资源包含 `id`、`mime:"application/octet-stream"` 和 `byteLength`。易读 JSON 工程的资源还包含原始文件字节的 `base64`。
 - `baseVersion:2` 只用于保留旧手写工程在删除全部笔迹后的文档版本。新工程由对象内容推导内部版本。
 
 ## 对象写法
@@ -37,6 +41,7 @@
 | `table` | 写 `at` 和等宽的二维 `cells`。普通单元格直接写字符串，单独设置样式时用 `{"text":"待办","style":{"fontWeight":700}}`。默认宽高 `288 × 96`。 |
 | `section` | 写 `at`、`width`、`height`。宽高最小为 `96 × 80`，各自最大为 `1000000`。`title` 为单行标题，最多 120 个 UTF-16 代码单元，默认「未命名区域」。`description` 默认为空，最多 400 个 UTF-16 代码单元。`color` 可写 `slate`、`blue`、`teal`、`amber` 或 `violet`，默认 `blue`。 |
 | `image` | 写 `at`、`assetId`、`width` 和 `height`。图片的 `shadow:false` 等属性直接写在对象上。 |
+| `attachment` | 写 `at`、`assetId` 和 `name`。`name` 是下载时使用的文件名。默认宽高为 `272 × 54`。 |
 | `path`、`ink` | 沿用原生路径顶点、曲柄和笔压采样字段。可以先导出已有对象作为精确编写模板。 |
 
 `section` 推导出内部文档 v7，可与现有表格和流程组共存。区域框始终画在普通对象下方。其范围由自身坐标和尺寸决定，框内各对象仍是独立记录。
@@ -49,12 +54,13 @@
 
 ```powershell
 node scripts/mgcanvas.mjs new --format editable --out booking.mgcanvas
+node scripts/mgcanvas.mjs export --file old.mgcanvas --format archive --out booking-zipped.mgcanvas
 node scripts/mgcanvas.mjs export --file old.mgcanvas --format editable --out readable.mgcanvas
 node scripts/mgcanvas.mjs verify --file readable.mgcanvas
 node scripts/mgcanvas.mjs export --file readable.mgcanvas --format legacy --out compatible.mgcanvas
 ```
 
-`export --session` 同样接受 `--format editable`。转换输出到新文件。`verify` 检查对象 ID、引用、主题结构、整数坐标、表格和原图数据。文件也可交给 CLI 的 `apply` 进行带修订检查的批量修改。
+`export --session` 同样接受 `--format archive` 和 `--format editable`。转换输出到新文件。`verify` 检查对象 ID、引用、主题结构、整数坐标、表格和资源数据。文件也可交给 CLI 的 `apply` 进行带修订检查的批量修改。
 
 脑图的 `structureOptions` 保存方向、网格及边框设置。树型表格的根主题可在 `structureData.columns` 保存带 `id` 和 `title` 的数据列，行主题在 `structureData.cells` 按列 ID 保存文字。矩阵根主题在 `structureData.rows` 保存行定义，单元格主题在 `structureData.rowId` 引用其行。
 

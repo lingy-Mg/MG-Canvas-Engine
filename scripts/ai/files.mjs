@@ -2,7 +2,8 @@ import { createHash, randomUUID } from "node:crypto";
 import { open, link, realpath, rename, unlink, lstat, readFile, mkdir, readdir, rmdir } from "node:fs/promises";
 import { hostname } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
-import { decodeProject, MAX_PROJECT_CHARS } from "../../platform/project.ts";
+import { MAX_PROJECT_CHARS } from "../../platform/project.ts";
+import {isProjectArchive,readProjectInput,writeProjectArchive} from "../../platform/project-archive.ts";
 import { reject } from "../../features/board-commands.ts";
 import { previewFile } from "../release.mjs";
 
@@ -15,12 +16,12 @@ async function snapshot(path) {
     if (!before.isFile() || before.size>BigInt(MAX_PROJECT_CHARS*4)) reject("INVALID","Expected a supported project file");
     const bytes=await handle.readFile(), after=await handle.stat({bigint:true});
     if (before.mtimeNs!==after.mtimeNs || before.size!==after.size) reject("STALE","File changed while reading");
-    return {text:bytes.toString("utf8").replace(/^\uFEFF/,""),revision:"disk."+after.ino+"."+after.mtimeNs+"."+sha256(bytes)};
+    return {bytes,revision:"disk."+after.ino+"."+after.mtimeNs+"."+sha256(bytes)};
   } finally { await handle.close(); }
 }
 export async function openProject(path) {
   const file=await realpath(path), snap=await snapshot(file);
-  return {...snap,path:file,project:decodeProject(snap.text)};
+  return {...snap,path:file,archive:isProjectArchive(snap.bytes),project:await readProjectInput(snap.bytes)};
 }
 async function stage(path, bytes) {
   const handle=await open(path,"wx",0o600);
@@ -107,15 +108,20 @@ async function acquireLock(file){
 }
 
 export async function saveProject(path, expected, encoded) {
-  decodeProject(encoded);
+  const project=await readProjectInput(encoded);
   const file=await realpath(path);
   const {directory,token}=await acquireLock(file);
   const tmp=join(directory,stageName(token));
   try {
     const first=await snapshot(file);
     if(first.revision!==expected)reject("STALE","Disk project changed. Inspect disk before saving.");
-    if(first.text===encoded)return first.revision;
-    await stage(tmp,encoded);
+    let bytes=typeof encoded==="string"?Buffer.from(encoded):encoded;
+    if(isProjectArchive(first.bytes)&&!isProjectArchive(bytes)){
+      const captured=new Map(project.assets.map(item=>[item.meta.id,item.bytes]));
+      bytes=Buffer.from(await (await writeProjectArchive(project.document,captured,project)).arrayBuffer());
+    }
+    if(first.bytes.equals(bytes))return first.revision;
+    await stage(tmp,bytes);
     if((await snapshot(file)).revision!==expected)reject("STALE","Disk project changed before publication");
     await rename(tmp,file);
     return (await snapshot(file)).revision;

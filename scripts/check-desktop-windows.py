@@ -15,6 +15,7 @@ import tempfile
 from time import perf_counter
 import uuid
 
+from project_test_utils import project_payload
 from playwright.sync_api import expect, sync_playwright
 
 
@@ -137,7 +138,7 @@ def verify_external_sync(page, project):
 
     replace(synced)
     page.locator("#canvas").press("Control+s")
-    wait_for(lambda: json.loads(project.read_bytes())["document"]["objects"]["flow-submit"]["label"] == "窗口内待保存")
+    wait_for(lambda: project_payload(project.read_bytes())["document"]["objects"]["flow-submit"]["label"] == "窗口内待保存")
     print("Verified external reload, modal deferral, invalid files, and local save conflict protection.")
 
 
@@ -314,12 +315,12 @@ def verify(cli, gui, work):
                 assert pending.result()["code"] == "CANCELLED"
             title(b, "工程乙")
             expect(draft).to_have_value("切换前正在编辑")
-            assert json.loads(second.read_bytes())["document"]["objects"]["flow-submit"]["label"] != changed
+            assert project_payload(second.read_bytes())["document"]["objects"]["flow-submit"]["label"] != changed
             sidecar.unlink()
 
             assert command("open", third)["ok"]
             title(b, "工程丙")
-            saved = json.loads(second.read_bytes())["document"]["objects"]
+            saved = project_payload(second.read_bytes())["document"]["objects"]
             assert saved["flow-submit"]["label"] == changed, saved["flow-submit"]
             assert any(item.get("text") == "切换前正在编辑" for item in saved.values())
             assert command("open", broken)["code"] == "INVALID"

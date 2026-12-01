@@ -10,6 +10,7 @@ import { AssetVault } from "../features/image-assets.ts";
 import { commitBatch, executeBatch } from "../features/board-commands.ts";
 import { arrangeCommands, arrangeSelection } from "../features/arrange.ts";
 import { decodeProject, encodeProject } from "../platform/project.ts";
+import {readProjectInput} from "../platform/project-archive.ts";
 import {projectDownload,readProjectForOpen} from "../app/project-transfer.ts";
 import { EditorSession } from "../session/editor.ts";
 import { createLiveCommands } from "../platform/live-commands.ts";
@@ -144,6 +145,21 @@ test("CLI creates and converts editable project files and keeps their encoding o
   run(["new","--format","editable","--out",blank,"--id","new-board"]);
   assert.deepEqual(JSON.parse(readFileSync(blank,"utf8")),{format:"mg-canvas.project",version:3,id:"new-board",objects:[]});
   assert.ok(run(["verify","--file",blank]).verified);
+});
+test("CLI creates ZIP projects and retains original assets when editing a ZIP export",async t=>{
+  const dir=temp(t),legacy=join(dir,"old.mgcanvas"),file=join(dir,"zipped.mgcanvas"),blank=join(dir,"blank.mgcanvas");
+  writeFileSync(legacy,initial);
+  run(["new","--out",blank,"--id","new-archive"]);
+  assert.equal((await readProjectInput(readFileSync(blank))).document.id,"new-archive");
+  assert.equal(readFileSync(blank).subarray(0,4).toString(),"PK\x03\x04");
+  run(["export","--file",legacy,"--format","archive","--out",file]);
+  const old=await readProjectInput(readFileSync(file)),verified=run(["verify","--file",file]);
+  const changed=run(["apply","--file",file,"--batch","-"],0,batch(verified.revision,[update("ZIP 工程已更新")]));
+  const raw=readFileSync(file),reopened=await readProjectInput(raw);
+  assert.equal(raw.subarray(0,4).toString(),"PK\x03\x04");
+  assert.equal(reopened.document.objects["flow-submit"].label,"ZIP 工程已更新");
+  assert.deepEqual(reopened.assets,old.assets);
+  assert.equal(run(["verify","--file",file]).revision,changed.revision);
 });
 test("disk context pages resolve semantic edits while preserving original images and connector bindings on reopen",t=>{
   const file=join(temp(t),"context.mgcanvas"),p=decodeProject(initial),doc=p.document;

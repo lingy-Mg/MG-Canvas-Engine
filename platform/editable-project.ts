@@ -32,6 +32,7 @@ function objectDefaults(item:Row):Row{
     case "table":return {width:288,height:96,rotation:0};
     case "section":return {rotation:0,title:DEFAULT_SECTION_TITLE,description:"",color:"blue"};
     case "image":return {rotation:0};
+    case "attachment":return {width:272,height:54,rotation:0};
     default:return {};
   }
 }

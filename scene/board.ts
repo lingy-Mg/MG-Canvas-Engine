@@ -2,8 +2,10 @@ import {localPoint,localRect,placeTopics,topicPlacement} from "./topic-placement
 import {SceneGrid} from "./spatial-grid.ts";
 import {connectorArrows} from "./connector-arrows.ts";
 import {layoutSceneLabels,registerConnectorLabel} from "./connector-labels.ts";
-import {isCard} from "../core/document.ts";
-import type {CardObject} from "../core/document.ts";
+import {isCard,isImageAsset} from "../core/document.ts";
+import type {AttachmentObject,CardObject} from "../core/document.ts";
+import {attachmentSizeLabel} from "../features/attachments.ts";
+import {graphemePrefix} from "../features/text-layout.ts";
 import {cardLayout} from "../features/card-content.ts";
 import type {CardLayout} from "../features/card-content.ts";
 import {tablePrimitives} from "./table-layout.ts";
@@ -63,6 +65,11 @@ const point = (x:number,y:number):Point => ({ x,y });
 const topicGeometry=new WeakMap<ReturnType<typeof layoutMap>,{id:Id;theme:MindMap["theme"];skin:MindMap["skin"];colors:MindMap["branchColors"];group:DrawGroup}>();
 const monochromeLayouts=new Set<MindMap["layout"]>(["tree","org","bracket","fishbone","timeline"]);
 const makeBox = (at:Point,width:number,height:number):Box => ({ at,width,height,rotation:0 });
+
+export function attachmentDownloadBox(item:AttachmentObject):Box{
+  const size=Math.min(34,item.height*.68,item.width*.24),margin=Math.min(10,item.width*.06);
+  return makeBox(point(item.at.x+item.width-size-margin,item.at.y+(item.height-size)/2),size,size);
+}
 
 function withinShape(shape:ShapeObject,x:number,y:number,width:number,height:number):Box{
   const center=localToWorld(point(x+width/2,y+height/2),shape);
@@ -192,7 +199,7 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
         items.push({kind:"cardText",box:object,layout:cardLayout(object)});
       }else{
         const asset=object.assetId&&doc.assets[object.assetId];
-        if(asset)items.push({kind:"image",box:flowImageBox(object,asset),assetId:asset.id,shadow:false});
+        if(asset&&isImageAsset(asset))items.push({kind:"image",box:flowImageBox(object,asset),assetId:asset.id,shadow:false});
         if(object.label)items.push({kind:"nodeLabel",box:flowLabelBox(object),text:object.label,
           fontSize:object.labelFontSize??13,weight:700,color:diagramInk(object.fill,"light"),
           ...(object.labelDirection==="vertical"?{vertical:true as const}:{}),
@@ -335,6 +342,19 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
       items.push({kind:"ink",points,color:object.color,...(object.brushVersion===HIGHLIGHTER_BRUSH_VERSION?{highlighter:true as const}:{}),
         ...(object.subpixel?{subpixel:true as const}:{})});
       picks.push({ink:points});bounds=inkBounds(points);
+    } else if(object.kind==="attachment"){
+      const download=attachmentDownloadBox(object),{x,y}=object.at;
+      const ink="#203653",darkInk="#e7efff",left=x+Math.min(14,object.width*.08);
+      box(object,"rect",9,"#f1f6ff","#91a8c8",undefined,undefined,{fill:"#243247",stroke:"#56729a"});
+      items.push({kind:"box",box:download,shape:"rect",radius:7,fill:"#dbe9fc",stroke:"transparent",darkFill:"#405976"});
+      items.push({kind:"text",at:point(download.at.x+download.width/2,y+object.height/2),text:"↓",color:ink,darkColor:darkInk,
+        size:Math.min(19,download.height*.62),weight:700,align:"center"});
+      const limit=Math.max(1,Math.floor((download.at.x-left-8)/7)),short=graphemePrefix(object.name,limit);
+      items.push({kind:"text",at:point(left,y+object.height*.34),text:short===object.name?short:short+"…",color:ink,darkColor:darkInk,
+        size:Math.min(14,object.height*.29),weight:700,align:"left",maxWidth:Math.max(1,download.at.x-left-8)});
+      const asset=doc.assets[object.assetId];
+      if(!isImageAsset(asset))items.push({kind:"text",at:point(left,y+object.height*.69),text:attachmentSizeLabel(asset.byteLength),
+        color:"#52677f",darkColor:"#b0c6e1",size:Math.min(11,object.height*.23),weight:500,align:"left"});
     } else {
       const range = object;
       items.push({kind:"image",box:range,assetId:object.assetId,...(object.shadow===false?{shadow:false as const}:{})});

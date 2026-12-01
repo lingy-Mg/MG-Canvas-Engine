@@ -18,11 +18,11 @@ export class PictureImports{
   }
   get busy():boolean{return Boolean(this.current||this.waiting.length);}
 
-  enqueue(bytes:number,read:Input["read"]):boolean{
+  enqueue(bytes:number,read:Input["read"],limit=MAX_INPUT_BYTES):boolean{
     const active=this.current;
     if(this.waiting.length+Number(Boolean(active))>=MAX_INPUTS)return false;
     const reserved=this.waiting.reduce((total,input)=>total+input.bytes,active?.input.bytes??0);
-    if(reserved+bytes>MAX_INPUT_BYTES)return false;
+    if(reserved+bytes>limit)return false;
     this.waiting.push({bytes,read});
     this.resume();
     return true;

@@ -52,8 +52,17 @@ def check(page, url, shots=None):
       const make=URL.createObjectURL.bind(URL);
       URL.createObjectURL=blob=>{window.lastBlob=blob;return make(blob)};
       const click=HTMLAnchorElement.prototype.click;
-      HTMLAnchorElement.prototype.click=function(){if(!this.download)return click.call(this)};
-      window.readBoard=async()=>{document.querySelector('#project-export').click();const raw=await lastBlob.text();window.projectWire=raw;return decodeProject(raw).document};
+      HTMLAnchorElement.prototype.click=function(){
+        if(this.download.endsWith('.mgcanvas')){window.projectFile=fetch(this.href).then(r=>r.text());return;}
+        return click.call(this);
+      };
+      window.readBoard=async()=>{
+        window.projectFile=undefined;
+        document.querySelector('#project-export-editable').click();
+        const start=performance.now();
+        while(!window.projectFile&&performance.now()-start<5000)await new Promise(requestAnimationFrame);
+        const raw=await window.projectFile;window.projectWire=raw;return decodeProject(raw).document;
+      };
       window.position=async(object,topic,x,y)=>{
         const box=topic?topicBox(object,topic).box:object;
         const p=worldToScreen({x:box.at.x+box.width*x,y:box.at.y+box.height*y},await readCamera());

@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+from project_test_utils import project_payload
 import os
 from pathlib import Path
 import shutil
@@ -153,7 +154,7 @@ def verify(cli, gui, directory, check_png):
         snapshot = command("export", "--out", exported)
         export_data = check_output(snapshot, exported)
         assert snapshot["revision"] == after["revision"]
-        assert json.loads(export_data)["assets"] == json.loads(meeting.read_bytes())["assets"]
+        assert project_payload(export_data)["assets"] == json.loads(meeting.read_bytes())["assets"]
         assert command("export", "--out", exported, status=3)["code"] == "EXISTS"
         assert exported.read_bytes() == export_data
 

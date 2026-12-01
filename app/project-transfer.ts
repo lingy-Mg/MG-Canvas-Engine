@@ -2,9 +2,11 @@ import {assertDocument,freezeData} from "../core/document.ts";
 import type {BoardDocument,BoardObject,Id,ValidatedDocument} from "../core/document.ts";
 import {isValidatedHistoryDocument} from "../core/history.ts";
 import type {AssetVault} from "../features/image-assets.ts";
-import {decodeProject,encodeProject,encodeValidatedProject} from "../platform/project.ts";
-import type {ProjectEncoding,ProjectNames,ProjectPackage} from "../platform/project.ts";
-import type {ProjectReply,ProjectWork} from "../platform/project-worker.ts";
+import {encodeProject,encodeValidatedProject} from "../platform/project.ts";
+import type {ProjectNames,ProjectPackage} from "../platform/project.ts";
+import {isProjectArchiveWire,projectArchiveWire,readProjectInput,writeProjectArchive} from "../platform/project-archive.ts";
+import type {ProjectInput} from "../platform/project-archive.ts";
+import type {ProjectFileEncoding,ProjectReply,ProjectWork} from "../platform/project-worker.ts";
 
 declare const __PROJECT_WORKER_SOURCE__:string;
 const WORKER_MIN_CHARS=256*1024;
@@ -51,8 +53,9 @@ async function exchange<T>(signal:AbortSignal,read:(reply:ProjectReply)=>T|undef
   }
 }
 
-export async function readProjectForOpen(encoded:string,signal:AbortSignal):Promise<OpenProjectPackage>{
-  if(encoded.length>=WORKER_MIN_CHARS){
+export async function readProjectForOpen(encoded:ProjectInput,signal:AbortSignal):Promise<OpenProjectPackage>{
+  // A small compressed file can expand to a large manifest.
+  if(typeof encoded!=="string"||encoded.length>=WORKER_MIN_CHARS||isProjectArchiveWire(encoded)){
     let header:Extract<ProjectReply,{kind:"read-start"}>|undefined;
     const objects:Record<Id,BoardObject>=Object.create(null);
     const result=await exchange<OpenProjectPackage>(signal,reply=>{
@@ -69,17 +72,22 @@ export async function readProjectForOpen(encoded:string,signal:AbortSignal):Prom
     if(result)return result;
   }
   signal.throwIfAborted();
-  const project=decodeProject(encoded.replace(/^\uFEFF/,""));
+  const project=await readProjectInput(encoded,signal);
   assertDocument(project.document);
   return {...project,document:project.document as ValidatedDocument};
 }
 export async function projectDownload(doc:BoardDocument,vault:AssetVault,names:ProjectNames,
-    encoding:ProjectEncoding,signal:AbortSignal):Promise<Blob>{
+    encoding:ProjectFileEncoding,signal:AbortSignal):Promise<Blob>{
   signal.throwIfAborted();
-  if(!isValidatedHistoryDocument(doc))return new Blob([encodeProject(doc,vault,names,encoding)],{type:"application/json"});
+  const validated=isValidatedHistoryDocument(doc);
+  if(!validated){
+    if(encoding!=="archive")return new Blob([encodeProject(doc,vault,names,encoding)],{type:"application/json"});
+    assertDocument(doc);
+    return writeProjectArchive(doc,vault.capture(doc),names,signal);
+  }
   // Retain the same byte snapshot for a retry if a private Worker is unavailable or fails.
   const assets=vault.capture(doc);
-  if(doc.order.length>=WRITE_BATCH||assets.size){
+  if(encoding==="archive"||doc.order.length>=WRITE_BATCH||assets.size){
     const result=await exchange<Blob>(signal,reply=>reply.kind==="written"?reply.blob:undefined,async(worker,active)=>{
       if(doc.order.length<WRITE_BATCH){
         worker.postMessage({kind:"write",doc,assets,names,encoding} satisfies ProjectWork);
@@ -105,5 +113,10 @@ export async function projectDownload(doc:BoardDocument,vault:AssetVault,names:P
     if(result)return result;
   }
   signal.throwIfAborted();
+  if(encoding==="archive")return writeProjectArchive(doc,assets,names,signal);
   return new Blob([encodeValidatedProject(doc,assets,names,encoding)],{type:"application/json"});
+}
+
+export async function desktopProjectWire(doc:BoardDocument,vault:AssetVault,names:ProjectNames,signal:AbortSignal){
+  return projectArchiveWire(await projectDownload(doc,vault,names,"archive",signal));
 }

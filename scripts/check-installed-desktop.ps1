@@ -266,9 +266,24 @@ try {
   $null = Invoke-Tool 'canvas_history' @{baseRevision=$edit.revision; operationId=[guid]::NewGuid().ToString(); action='undo'}
   $roundtrip = Join-Path $evidence 'installed-workbench.mgcanvas'
   $null = Invoke-Canvas -Arguments @('export', '--out', $roundtrip)
-  $exported = Get-Content -LiteralPath $roundtrip -Raw | ConvertFrom-Json -AsHashtable
+  $archive = [IO.Compression.ZipFile]::OpenRead($roundtrip)
+  try {
+    $reader = [IO.StreamReader]::new($archive.GetEntry('board.json').Open())
+    try { $exported = ConvertFrom-Json -InputObject $reader.ReadToEnd() -AsHashtable }
+    finally { $reader.Dispose() }
+    $exportedAssets = @{}
+    foreach ($id in $exported.document.assets.Keys) {
+      $stream = $archive.GetEntry("assets/$([uri]::EscapeDataString($id)).bin").Open()
+      $buffer = [IO.MemoryStream]::new()
+      try { $stream.CopyTo($buffer); $exportedAssets[$id] = [Convert]::ToBase64String($buffer.ToArray()) }
+      finally { $stream.Dispose(); $buffer.Dispose() }
+    }
+  } finally { $archive.Dispose() }
   Assert-Canvas ($exported.document.objects['flow-submit'].label -eq $fixture.document.objects['flow-submit'].label) 'Undo did not restore the label.'
-  Assert-Canvas (($exported.assets | ConvertTo-Json -Depth 15 -Compress) -eq ($fixture.assets | ConvertTo-Json -Depth 15 -Compress)) 'The installed round-trip changed the embedded image.'
+  Assert-Canvas ($exportedAssets.Count -eq $fixture.assets.Count) 'The installed round-trip changed the asset count.'
+  foreach ($id in $fixture.assets.Keys) {
+    Assert-Canvas ($exportedAssets[$id] -ceq $fixture.assets[$id]) 'The installed round-trip changed the embedded image.'
+  }
   Write-Host 'PASS: installed CLI edit, shared undo and export preserved the embedded image.'
 
   $activePng = Join-Path $evidence 'active-workbench.png'

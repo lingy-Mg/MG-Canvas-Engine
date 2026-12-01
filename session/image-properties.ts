@@ -1,4 +1,4 @@
-import {isBox,isPoint} from "../core/document.ts";
+import {isBox,isImageAsset,isPoint} from "../core/document.ts";
 import type {BoardDocument,BoardObject,Id,ImageAsset,ImageObject} from "../core/document.ts";
 import {boxBounds,gridPoint,gridSize} from "../core/geometry.ts";
 
@@ -19,7 +19,7 @@ export function planImageTransform(doc:BoardDocument,item:ImageObject,values:Ima
   const asset=doc.assets[item.assetId],at=gridPoint({x:values.x,y:values.y});
   let width=gridSize(values.width??item.width),height=gridSize(values.height??item.height);
   const rotation=values.imageRotation??item.rotation,lock=values.lockRatio??(item.lockAspect!==false);
-  if(!asset||!isBox({at,width,height,rotation}))return;
+  if(!isImageAsset(asset)||!isBox({at,width,height,rotation}))return;
   const natural=values.imageNaturalRatio===true;
   if(natural||lock&&(width!==item.width||height!==item.height)){
     const driver=values.ratioDriver??(!natural&&width===item.width?"height":"width");

@@ -7,6 +7,7 @@ import struct
 import xml.etree.ElementTree as ET
 import zipfile
 
+from project_test_utils import project_payload
 from playwright.sync_api import expect, sync_playwright
 from workspace_browser_controls import open_mind_section
 
@@ -126,7 +127,7 @@ def verify(browser, assets, shots):
         def snapshot():
             with page.expect_download() as download:
                 menu("project-export")
-            return json.loads(download.value.path().read_bytes())
+            return project_payload(download.value.path().read_bytes())
 
         def select(text):
             page.evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")

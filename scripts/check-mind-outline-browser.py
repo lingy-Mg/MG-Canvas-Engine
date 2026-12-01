@@ -3,6 +3,7 @@ import argparse
 import json
 from pathlib import Path
 
+from project_test_utils import project_payload
 from playwright.sync_api import expect, sync_playwright
 from workspace_browser_controls import open_header_disclosure, open_mind_section, set_workspace_theme
 
@@ -34,7 +35,7 @@ def check(page, preview, shots):
         open_header_disclosure(page, "file-history")
         with page.expect_download() as download:
             page.locator("#project-export").click()
-        return json.loads(Path(download.value.path()).read_text(encoding="utf8"))
+        return project_payload(Path(download.value.path()).read_bytes())
 
     def current():
         return project()["document"]["objects"][map_id]

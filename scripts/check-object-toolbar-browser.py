@@ -8,6 +8,7 @@ from tempfile import TemporaryDirectory
 
 from playwright.sync_api import expect, sync_playwright
 from workspace_browser_controls import open_mind_section, set_workspace_theme
+from project_test_utils import project_payload
 
 
 def ticks(p):
@@ -19,13 +20,11 @@ def export(p,disk=False):
         p.evaluate("window.allowProjectDownload=true")
         try:
             with p.expect_download() as dl:p.locator("#project-export").evaluate("b=>b.click()")
-            return json.loads(Path(dl.value.path()).read_bytes())
+            return project_payload(Path(dl.value.path()).read_bytes())
         finally:p.evaluate("window.allowProjectDownload=false")
-    return p.evaluate("""async()=>{
-      window.packageText=null;document.querySelector('#project-export').click();
-      if(!window.packageText)throw new Error('No export: '+document.querySelector('#status').textContent+' / '+document.activeElement.outerHTML.slice(0,180));
-      return JSON.parse(await window.packageText);
-    }""")
+    p.evaluate("() => {window.packageBytes=null;document.querySelector('#project-export').click();}")
+    p.wait_for_function("Boolean(window.packageBytes)")
+    return project_payload(bytes(p.evaluate("window.packageBytes")))
 
 
 def load(p,doc):
@@ -83,7 +82,9 @@ def run(page,preview,shots):
     p.add_init_script("""{
       const actual=HTMLAnchorElement.prototype.click;
       HTMLAnchorElement.prototype.click=function(){
-        if(this.download.endsWith('.mgcanvas')&&!window.allowProjectDownload){window.packageText=fetch(this.href).then(r=>r.text());return;}
+        if(this.download.endsWith('.mgcanvas')&&!window.allowProjectDownload){
+          window.packageBytes=fetch(this.href).then(r=>r.arrayBuffer()).then(data=>Array.from(new Uint8Array(data)));return;
+        }
         return actual.call(this);
       };
     }""")

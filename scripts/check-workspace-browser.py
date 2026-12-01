@@ -3,6 +3,7 @@ import argparse
 import json
 from pathlib import Path
 
+from project_test_utils import project_payload
 from playwright.sync_api import expect, sync_playwright
 from workspace_browser_controls import open_header_disclosure, open_mind_section, set_workspace_theme
 
@@ -188,7 +189,7 @@ def check_text(page, entry):
     with page.expect_download() as downloading:
         open_header_disclosure(page, "file-history")
         page.locator("#project-export").click()
-    exported = json.loads(Path(downloading.value.path()).read_text(encoding="utf8"))
+    exported = project_payload(Path(downloading.value.path()).read_bytes())
     assert exported["document"]["objects"][item["id"]] == item
 
 

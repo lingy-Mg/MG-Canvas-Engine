@@ -14,6 +14,7 @@ from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit
 from urllib.request import url2pathname
 
+from project_test_utils import project_payload
 from playwright.sync_api import expect, sync_playwright
 from workspace_browser_controls import open_header_disclosure
 
@@ -568,7 +569,7 @@ def test_browser(chromium, root, channel, entry):
         p.locator("#project-export").click()
     file = root / "restored.mgcanvas"
     dl.value.save_as(file)
-    restored = json.loads(file.read_text(encoding="utf-8"))
+    restored = project_payload(file.read_bytes())
     assert restored["assets"] == old["assets"] and restored["document"]["schemaVersion"] == 4
     # A stale tab writes after a different tab has already committed.
     newer = ctx.new_page()

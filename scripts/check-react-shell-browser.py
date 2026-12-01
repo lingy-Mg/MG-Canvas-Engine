@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import subprocess
 
+from project_test_utils import project_payload
 from playwright.sync_api import expect, sync_playwright
 from workspace_browser_controls import open_header_disclosure, set_workspace_theme
 
@@ -351,7 +352,7 @@ def check_compact(page, entry, screenshots):
     page.locator("#project-export").focus()
     with page.expect_download() as download:
         page.keyboard.press("Enter")
-    exported = json.loads(download.value.path().read_bytes())
+    exported = project_payload(download.value.path().read_bytes())
     original = json.loads(fixture.read_bytes())
     assert exported["document"] == original["document"] and exported["assets"] == original["assets"]
     page.set_viewport_size({"width": 820, "height": 420})

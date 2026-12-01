@@ -2,14 +2,14 @@ import { assertDocument, DocumentValidationError,isRecord,contentVersion, freeze
 import { hasIntegerGeometry } from "./document-grid.ts";
 import { onGrid } from "./geometry.ts";
 import { validInkGeometry } from "../features/ink.ts";
-import type { BoardDocument, BoardObject,GroupMembers,ImageAsset,Id,ValidatedDocument } from "./document.ts";
+import type { BoardAsset,BoardDocument,BoardObject,GroupMembers,Id,ValidatedDocument } from "./document.ts";
 
 export type Patch =
   | Readonly<{ op: "putObject"; value: BoardObject; automaticDetach?: true; automaticRoute?: true }>
   | Readonly<{ op: "removeObject"; id: Id }>
   | Readonly<{ op:"setFlowGroups"; members:GroupMembers }>
   | Readonly<{ op: "setOrder"; ids: readonly Id[] }>
-  | Readonly<{ op: "putAsset"; value: ImageAsset }>
+  | Readonly<{ op: "putAsset"; value: BoardAsset }>
   | Readonly<{ op: "removeAsset"; id: Id }>
   | Readonly<{ op: "setTheme"; theme: string }>;
 export type Transaction = Readonly<{ label: string; patches: readonly Patch[] }>;
@@ -93,7 +93,7 @@ export function dispatch(state: History, transaction: Transaction): HistoryResul
   if(fast)return fast;
   const { doc } = state;
   let objects: Record<Id, BoardObject> | undefined;
-  let assets: Record<Id, ImageAsset> | undefined;
+  let assets: Record<Id, BoardAsset> | undefined;
   let order = doc.order;
   const removedFromOrder = new Set<Id>();
   const appendedToOrder = new Set<Id>();
@@ -101,7 +101,7 @@ export function dispatch(state: History, transaction: Transaction): HistoryResul
   let members=doc.flowGroups?.members,explicitGroups=false,removed=false;
   // Null-prototype staging cannot reinterpret a malformed key as a setter.
   const objectsForWrite = (): Record<Id, BoardObject> => objects ??= Object.assign(Object.create(null), doc.objects);
-  const assetsForWrite = (): Record<Id, ImageAsset> => assets ??= Object.assign(Object.create(null), doc.assets);
+  const assetsForWrite = (): Record<Id, BoardAsset> => assets ??= Object.assign(Object.create(null), doc.assets);
   for (const patch of transaction.patches) {
     switch (patch.op) {
       case "putObject": {

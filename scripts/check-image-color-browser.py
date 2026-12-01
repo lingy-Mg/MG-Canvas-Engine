@@ -19,6 +19,7 @@ import tempfile
 import uuid
 
 from PIL import Image, ImageCms, ImageDraw
+from project_test_utils import project_payload
 from workspace_browser_controls import open_header_disclosure, set_workspace_theme
 
 
@@ -263,7 +264,7 @@ def run(opts):
                         with p.expect_download() as dl:
                             open_header_disclosure(p, "file-history")
                             p.locator("#project-export").click()
-                        return json.loads(Path(dl.value.path()).read_bytes())
+                        return project_payload(Path(dl.value.path()).read_bytes())
                     def settle():
                         p.evaluate("new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))")
                     load(doc)

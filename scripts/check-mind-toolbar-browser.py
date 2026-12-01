@@ -5,6 +5,7 @@ from copy import deepcopy
 from pathlib import Path
 from subprocess import check_output
 
+from project_test_utils import project_payload
 from playwright.sync_api import expect, sync_playwright
 from workspace_browser_controls import open_mind_section, set_workspace_theme
 
@@ -51,7 +52,7 @@ def check(page, preview, shots):
     def project():
         with page.expect_download() as download:
             page.locator("#project-export").evaluate("e => e.click()")
-        return json.loads(Path(download.value.path()).read_text(encoding="utf8"))
+        return project_payload(Path(download.value.path()).read_bytes())
 
     def current():
         return project()["document"]["objects"][map_id]

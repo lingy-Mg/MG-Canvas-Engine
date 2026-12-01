@@ -7,6 +7,7 @@ import { CONTEXT_FORMAT, readBoardContext } from "../features/board-context.ts";
 import { canvasReadSchema } from "../platform/canvas-tools.ts";
 import { validateToolInput } from "../platform/canvas-tool-input.ts";
 import { encodeProject } from "../platform/project.ts";
+import {encodeProjectArchive,readProjectInput} from "../platform/project-archive.ts";
 import { canvasThemes } from "../platform/theme.ts";
 import { EditorSession } from "../session/editor.ts";
 import { startBridge, sessionCall } from "./ai/bridge.mjs";
@@ -25,7 +26,7 @@ const flags={
 const exits={USAGE:2,INVALID:2,NOT_FOUND:2,TOO_LARGE:2,STALE:3,CONFLICT:3,ID_CONFLICT:3,BUSY:3,EXISTS:3,
   IO:4,OFFLINE:4,FORBIDDEN:4,RENDER_DEPENDENCY:4,BROWSER_UNAVAILABLE:4,RENDER_FAILED:4,UNKNOWN_OUTCOME:5};
 const help={protocol:"mgcanvas-cli/1",usage:"node scripts/mgcanvas.mjs COMMAND --file PATH | --session DESCRIPTOR [options]",
-  commands:flags,operations:operationFields,objectKinds:["shape","connector","mindmap","text","image","ink","path","table","section"],
+  commands:flags,operations:operationFields,objectKinds:["shape","connector","mindmap","text","image","attachment","ink","path","table","section"],
   operationDetails:{
     arrange:{inputSchema:arrangeSchema,
       align:"left/center/right/top/middle/bottom: align the selection bounds along one axis. Requires two movable units.",
@@ -65,7 +66,7 @@ const help={protocol:"mgcanvas-cli/1",usage:"node scripts/mgcanvas.mjs COMMAND -
     scale:`auto (default) fits in 1600x1200 at up to 1 px/world unit; explicit 0.05–8. Light grid on ${canvasThemes.light.bg}, DPR 1, 24px padding, max 4096px/side and 8388608 pixels. Empty board 256x192.`,
     output:"PNG plus width, height, scale, world bounds, offset, revision and SHA-256. Requires a new --out path."},
   outputs:"new, export, preview, png and pack require a new --out path. Batch accepts a UTF-8 JSON file or - for stdin.",
-  projectFormat:"new/export --format editable writes version 3 with ordered objects, topic parent IDs and defaults. --format legacy writes version 1. Export and apply otherwise preserve the source encoding.",
+  projectFormat:"New projects default to ZIP. export --format archive writes ZIP, --format editable writes version 3 JSON, and --format legacy writes version 1 JSON. Disk exports and edits preserve the source encoding by default.",
   batchExample:{operationId:"edit-001",baseRevision:"<revision from inspect>",operations:[{op:"update",id:"flow-submit",fields:{label:"已确认"}}]},
   revisions:"Session operationId is bound to full batch content. receipt returns appliedRevision and current revision. Inspect after a missing reply.",
   requirements:{runtime:"Node >=24.3",preview:"npm run build",png:"npm run build, Python 3, Python playwright and an installed local Chrome/Edge/Chromium (optional absolute MGCANVAS_BROWSER). Offline render; no installation or server.",zip:"python 3 on PATH"},exitCodes:{success:0,...exits}};
@@ -102,12 +103,13 @@ async function batchData(path) {
 async function main() {
   const {command,opts}=parse(process.argv.slice(2));
   const format=opts.format;
-  if(format!==undefined&&format!=="legacy"&&format!=="editable")reject("USAGE","Expected --format legacy or editable");
+  if(format!==undefined&&!["legacy","editable","archive"].includes(format))reject("USAGE","Expected --format archive, editable or legacy");
   if(command==="help"||command==="capabilities"){print(help);return;}
   if(command==="new"){
     const document={schemaVersion:1,id:opts.id??"board-"+randomUUID(),theme:"paper",order:[],objects:{},assets:{}};
     const path=required(opts,"out");
-    const output=await newOutput(path,encodeProject(document,new AssetVault(),undefined,format));
+    const output=await newOutput(path,format===undefined||format==="archive"?await archiveBytes(document,new AssetVault()):
+      encodeProject(document,new AssetVault(),undefined,format));
     print({source:"disk",...output,revision:(await openProject(path)).revision});return;
   }
   if(command==="serve"){
@@ -162,20 +164,29 @@ async function main() {
     if(batch.baseRevision!==revision)reject("STALE","Disk revision has changed");
     const editor=new EditorSession(project.document,{offset:{x:0,y:0},zoom:1}),vault=new AssetVault(project.assets);
     const {changed,results}=executeBatch(editor,vault,batch.operations,batch.label);
-    const next=await saveProject(disk.path,revision,changed?encodeProject(editor.doc,vault,project,project.encoding):disk.text);
+    const encoded=changed?(disk.archive?await archiveBytes(editor.doc,vault,project):encodeProject(editor.doc,vault,project,project.encoding)):disk.bytes;
+    const next=await saveProject(disk.path,revision,encoded);
     print({source,revision:next,appliedRevision:next,operationId:batch.operationId,changed,results});return;
   }
   if(command==="receipt"){print(await call("receipt",{operationId:required(opts,"id")}));return;}
   if(["undo","redo","save"].includes(command)){print(await call(command,{baseRevision:required(opts,"rev")}));return;}
   const path=required(opts,"out");
+  const exportArchive=command==="export"&&(format==="archive"||format===undefined&&disk?.archive);
+  const jsonFormat=format==="archive"?undefined:format;
   const snap=disk
-    ?{revision,project:encodeProject(project.document,new AssetVault(project.assets),project,format??project.encoding)}
-    :await call("snapshot",format===undefined?{}:{format});
+    ?{revision,project:exportArchive?undefined:encodeProject(project.document,new AssetVault(project.assets),project,jsonFormat??project.encoding)}
+    :await call("snapshot",jsonFormat===undefined?{}:{format:jsonFormat});
   let artifact;
   if(command==="png")artifact=await renderPng(path,snap.project,opts);
   else if(command==="pack")artifact=await pack(path,snap.project);
-  else artifact=await newOutput(path,command==="preview"?await preview(snap.project):snap.project);
+  else if(exportArchive){
+    const opened=project??await readProjectInput(snap.project);
+    artifact=await newOutput(path,await archiveBytes(opened.document,new AssetVault(opened.assets),opened));
+  }else artifact=await newOutput(path,command==="preview"?await preview(snap.project):snap.project);
   print({source,revision:snap.revision,...artifact});
+}
+async function archiveBytes(document,vault,names){
+  return new Uint8Array(await (await encodeProjectArchive(document,vault,names)).arrayBuffer());
 }
 main().catch(error=>{
   let code=error instanceof CommandError?error.code:"IO";

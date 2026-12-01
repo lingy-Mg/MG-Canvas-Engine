@@ -1,5 +1,6 @@
 """Exercise the editor's clipboard handler without using the host clipboard."""
 
+import base64
 import json
 import math
 from pathlib import Path
@@ -7,6 +8,7 @@ import subprocess
 
 from playwright.sync_api import expect, sync_playwright
 from workspace_browser_controls import open_header_disclosure
+from project_test_utils import project_payload
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -18,13 +20,14 @@ HOOK = r"""(() => {
   const listen = EventTarget.prototype.addEventListener;
   EventTarget.prototype.addEventListener = function(type, handler, options) {
     if (type === 'paste' && this.id === 'canvas') {
-      window.qaPaste = ({plain, markdown, image, mime, target, trusted=true}) => {
+      window.qaPaste = ({plain, markdown, image, mime, files=[], target, trusted=true}) => {
         let handled = false;
         const file = image && new File([Uint8Array.from(atob(image), ch=>ch.charCodeAt(0))], 'paste', {type:mime});
         handler.call(this, {
           target: target ? document.querySelector(target) : this,
           isTrusted: trusted, cancelable: true, defaultPrevented: false,
-          clipboardData: {items: file ? [{kind:'file', type:mime, getAsFile:()=>file}] : [], files: [],
+          clipboardData: {items: file ? [{kind:'file', type:mime, getAsFile:()=>file}] : [],
+            files: files.map(({name, data}) => new File([Uint8Array.from(atob(data), ch=>ch.charCodeAt(0))], name)),
             types: markdown === undefined ? ['text/plain'] : ['text/plain', 'text/markdown'],
             getData(format) {
               if (format === 'text/plain') return plain;
@@ -58,6 +61,8 @@ HOOK = r"""(() => {
 def verify(page):
     versioned = subprocess.check_output(["node", "--input-type=module", "-e",
         "import {previewFile} from './scripts/release.mjs'; console.log(previewFile)"], cwd=ROOT, text=True).strip()
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
     page.add_init_script(HOOK)
     page.on("dialog", lambda dialog: dialog.accept())
     page.goto((ROOT / "dist" / versioned).as_uri())
@@ -211,11 +216,45 @@ def verify(page):
     with page.expect_download() as downloaded:
         open_header_disclosure(page, "file-history")
         page.locator("#project-export").click()
-    assert json.loads(downloaded.value.path().read_bytes())["assets"][item["assetId"]] == encoded
+    assert project_payload(downloaded.value.path().read_bytes())["assets"][item["assetId"]] == encoded
     undo()
     assert paste("must not import fallback", image="PHN2Zy8+", mime="image/svg+xml")
     expect(status).to_contain_text("导入失败")
     assert not state()["canUndo"] and not paste("")
+
+    binary = bytes([0, 255, 31, 27, 10, 126]) + b"file payload"
+    attachments = [{"name": "现场记录.dat", "data": base64.b64encode(binary).decode()}, {"name": "空文件.txt", "data": ""}]
+    assert paste("剪贴板后备文字", files=attachments)
+    expect(status).to_contain_text("已添加 2 个文件")
+    page.locator("#fit").click()
+    items = [row["object"] for row in state()["objects"] if row["id"] not in ids]
+    assert [item["name"] for item in items] == [file["name"] for file in attachments]
+    assert all(item["kind"] == "attachment" for item in items)
+    undo()
+    assert paste("", files=attachments)
+    expect(status).to_contain_text("已添加 2 个文件")
+    with page.expect_download() as downloaded:
+        open_header_disclosure(page, "file-history")
+        page.locator("#project-export").click()
+    archive = downloaded.value.path().read_bytes()
+    assert archive.startswith(b"PK\x03\x04")
+    package = project_payload(archive)
+    page.locator("#project-picker").set_input_files({"name": "附件工程.mgcanvas", "mimeType": "application/zip", "buffer": archive})
+    expect(status).to_contain_text("项目已打开")
+    page.locator("#fit").click()
+    attachment = next(item for item in package["document"]["objects"].values() if item.get("name") == attachments[0]["name"])
+    view = state()["viewport"]
+    arrow = {"x": attachment["at"]["x"] + attachment["width"] - 27, "y": attachment["at"]["y"] + attachment["height"]/2}
+    position = {axis: point*view["zoom"] + view["offset"][axis] for axis, point in arrow.items()}
+    canvas.hover(position=position)
+    expect(canvas).to_have_css("cursor", "pointer")
+    with page.expect_download(timeout=8000) as downloaded:
+        canvas.click(position=position)
+    assert downloaded.value.suggested_filename == attachments[0]["name"]
+    assert downloaded.value.path().read_bytes() == binary
+    page.locator("#project-picker").set_input_files(FIXTURE)
+    expect(status).to_contain_text("项目已打开")
+    canvas.focus()
 
     page.evaluate("qaHoldImage()")
     assert paste("", image=encoded, mime="image/png")
@@ -234,7 +273,8 @@ def verify(page):
     page.evaluate("qaResumeImage()")
     assert "IMPORTING" not in state()["blockingReasons"]
     assert state()["board"]["id"] == "new-generation" and state()["board"]["objectCount"] == 0
-    print("React clipboard verified code blocks, whole-board Markdown, focus, trust, exact text, image bytes, undo and generation isolation.")
+    assert not errors, errors
+    print("React clipboard verified text, images, file attachments, ZIP reopening, exact downloads, undo and generation isolation.")
 
 
 if __name__ == "__main__":

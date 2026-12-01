@@ -33,6 +33,7 @@ function title(item:BoardObject):string{
     case "table":return item.cells[0]?.[0]?.text??"";
     case "section":return item.title.trim()||DEFAULT_SECTION_TITLE;
     case "image":return item.assetId;
+    case "attachment":return item.name;
     default:return "";
   }
 }

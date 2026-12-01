@@ -33,6 +33,14 @@ export type TextObject = Box & TextFace & TextPaint & Readonly<{ kind: "text"; i
 export type ImageObject = Box & Readonly<{ kind: "image"; id: Id; assetId: Id; lockAspect?: false; shadow?: false }>;
 export const IMAGE_MIMES=["image/png","image/jpeg","image/webp","image/gif","image/bmp","image/svg+xml"] as const;
 export type ImageAsset = Readonly<{ id: Id; mime: typeof IMAGE_MIMES[number]; pixelWidth: number; pixelHeight: number }>;
+export const FILE_ASSET_MIME="application/octet-stream";
+export type FileAsset=Readonly<{id:Id;mime:typeof FILE_ASSET_MIME;byteLength:number}>;
+export type BoardAsset=ImageAsset|FileAsset;
+export const isImageAsset=(asset:BoardAsset|undefined):asset is ImageAsset=>Boolean(asset&&asset.mime!==FILE_ASSET_MIME);
+export type AttachmentObject=Box&Readonly<{kind:"attachment";id:Id;assetId:Id;name:string;rotation:0}>;
+export const MAX_ATTACHMENT_NAME=255;
+export const validAttachmentName=(name:unknown):name is string=>typeof name==="string"&&name.length<=MAX_ATTACHMENT_NAME&&
+  Boolean(name.trim())&&name!=="."&&name!==".."&&!/[\\/\u0000-\u001f\u007f]/.test(name);
 export type Connector = Readonly<{
   kind: "connector"; id: Id; from: Endpoint; to: Endpoint;
   routing: "straight" | "orthogonal" | "curve";
@@ -75,16 +83,16 @@ export type CubicHandles=Readonly<{out:Point;in:Point}>;
 export type VectorPath = Readonly<{kind:"path";id:Id;at:Point;vertices:readonly Point[];closed:boolean;stroke:string;strokeWidth:number;fill?:string;curves?:Readonly<Record<string,CubicHandles>>}>;
 export const MAX_PATH_VERTICES=4096, MAX_BOARD_PATH_VERTICES=200_000, MAX_PATH_STROKE=64;
 export const MAX_BOARD_INK_SAMPLES = 200_000;
-export type BoardObject = ShapeObject | TextObject | ImageObject | Connector | MindMap | InkObject | VectorPath | TableObject | SectionObject;
+export type BoardObject = ShapeObject | TextObject | ImageObject | AttachmentObject | Connector | MindMap | InkObject | VectorPath | TableObject | SectionObject;
 export function objectAssetId(item:BoardObject|undefined):Id|undefined{
-  return item?.kind==="shape"||item?.kind==="image"?item.assetId:undefined;
+  return item?.kind==="shape"||item?.kind==="image"||item?.kind==="attachment"?item.assetId:undefined;
 }
 export type ObjectVersion=1|2|3|4|6|7;
 export type GroupMembers=Readonly<Record<Id,readonly Id[]>>;
 export type FlowGroups=Readonly<{baseVersion:ObjectVersion;members:GroupMembers}>;
 export type BoardDocument = Readonly<{
   schemaVersion:ObjectVersion|5; flowGroups?:FlowGroups; id: Id; theme: string; objects: Readonly<Record<Id, BoardObject>>;
-  assets: Readonly<Record<Id, ImageAsset>>; order: readonly Id[];
+  assets: Readonly<Record<Id, BoardAsset>>; order: readonly Id[];
 }>;
 
 /** Minimum schema for this set of objects, including isolated clipboard selections. */
@@ -209,9 +217,14 @@ function validateStructure(input: unknown): readonly ValidationIssue[] {
   }
   const validShapes = new Map<Id, ShapeObject>();
   const connectors: Array<readonly [Id, RecordValue]> = [];
+  const imageRef=(id:unknown)=>isId(id)&&has(assets,id)&&isRecord(assets[id])&&inList(assets[id].mime,IMAGE_MIMES);
   for (const [key, asset] of Object.entries(assets)) {
-    if (!isId(key) || !isRecord(asset) || asset.id !== key || !allowedKeys(asset, ["id", "mime", "pixelWidth", "pixelHeight"]) || !inList(asset.mime, IMAGE_MIMES)
-        || !isPositive(asset.pixelWidth) || !Number.isSafeInteger(asset.pixelWidth) || !isPositive(asset.pixelHeight) || !Number.isSafeInteger(asset.pixelHeight)) {
+    if (!isId(key) || !isRecord(asset) || asset.id !== key) {add("assets."+key,"invalid asset metadata");continue;}
+    if(asset.mime===FILE_ASSET_MIME){
+      if(!allowedKeys(asset,["id","mime","byteLength"])||typeof asset.byteLength!=="number"||
+        !Number.isSafeInteger(asset.byteLength)||asset.byteLength<0)add("assets."+key,"invalid file asset metadata");
+    }else if (!allowedKeys(asset,["id","mime","pixelWidth","pixelHeight"])||!inList(asset.mime,IMAGE_MIMES)||
+        !isPositive(asset.pixelWidth)||!Number.isSafeInteger(asset.pixelWidth)||!isPositive(asset.pixelHeight)||!Number.isSafeInteger(asset.pixelHeight)) {
       add("assets." + key, "invalid asset metadata");
     }
   }
@@ -222,7 +235,7 @@ function validateStructure(input: unknown): readonly ValidationIssue[] {
     if (!isId(id) || !isRecord(obj) || obj.id !== id) { add(path, "invalid or mismatched object id"); continue; }
     if (obj.kind === "shape") {
       if (!isBox(obj) || !allowedKeys(obj, ["id", "kind", "at", "width", "height", "rotation", "shape", "cornerRadius", "fill", "stroke", "strokeWidth", "label","labelFontSize","labelDirection","content","assetId"]) || !inList(obj.shape, ["rect", "triangle", "diamond"]) || typeof obj.cornerRadius !== "number" || !Number.isFinite(obj.cornerRadius) || obj.cornerRadius < 0 || typeof obj.fill !== "string" || typeof obj.stroke !== "string" || ("strokeWidth" in obj && (typeof obj.strokeWidth !== "number" || !Number.isFinite(obj.strokeWidth) || obj.strokeWidth < 0 || obj.strokeWidth > MAX_SHAPE_STROKE)) || typeof obj.label !== "string" ||
-        ("assetId" in obj&&("content" in obj||!isId(obj.assetId)||!has(assets,obj.assetId))) ||
+        ("assetId" in obj&&("content" in obj||!imageRef(obj.assetId))) ||
         ("labelFontSize" in obj&&(!validFlowLabelSize(obj.labelFontSize)||"content" in obj)) ||
         ("labelDirection" in obj&&(!isFlowLabelDirection(obj.labelDirection)||"content" in obj)) ||
         ("content" in obj && (obj.shape!=="rect"||!validCardStyle(obj.content)||obj.label.length>MAX_CARD_TEXT))) {
@@ -251,7 +264,11 @@ function validateStructure(input: unknown): readonly ValidationIssue[] {
         typeof obj.description!=="string"||obj.description.length>SECTION_DESCRIPTION_LIMIT||!inList(obj.color,SECTION_COLORS))
         add(path,"区域框尺寸、标题、说明、颜色或工程版本无效");
     } else if (obj.kind === "image") {
-      if (!isBox(obj) || !allowedKeys(obj, ["id", "kind", "at", "width", "height", "rotation", "assetId", "lockAspect", "shadow"]) || ("lockAspect" in obj && obj.lockAspect!==false) || ("shadow" in obj && obj.shadow!==false) || !isId(obj.assetId) || !has(assets, obj.assetId)) add(path, "invalid image geometry or missing asset");
+      if (!isBox(obj) || !allowedKeys(obj, ["id", "kind", "at", "width", "height", "rotation", "assetId", "lockAspect", "shadow"]) || ("lockAspect" in obj && obj.lockAspect!==false) || ("shadow" in obj && obj.shadow!==false) || !imageRef(obj.assetId)) add(path, "invalid image geometry or missing asset");
+    } else if(obj.kind==="attachment"){
+      if(!isBox(obj)||obj.rotation!==0||!allowedKeys(obj,["id","kind","at","width","height","rotation","assetId","name"])||
+        !validAttachmentName(obj.name)||!isId(obj.assetId)||!has(assets,obj.assetId)||
+        !isRecord(assets[obj.assetId])||assets[obj.assetId].mime!==FILE_ASSET_MIME)add(path,"invalid attachment or missing file asset");
     } else if(obj.kind==="path"){
       if(input.schemaVersion<3||!allowedKeys(obj,["id","kind","at","vertices","closed","stroke","strokeWidth","fill","curves"])||
         !isPoint(obj.at)||typeof obj.closed!=="boolean"||!isHexPaint(obj.stroke)||!inRange(obj.strokeWidth,.25,MAX_PATH_STROKE)||

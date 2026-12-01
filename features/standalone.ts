@@ -9,7 +9,7 @@ import {boxBounds,gridBox,gridPoint,gridSize} from "../core/geometry.ts";
 import type { Point } from "../core/geometry.ts";
 import type {History,Patch} from "../core/history.ts";
 import type { EditorSession } from "../session/editor.ts";
-import { AssetVault, inspectImage, metadataMatches, releaseObjectImages } from "./image-assets.ts";
+import { AssetVault, inspectImage, metadataMatches, releaseObjectAssets } from "./image-assets.ts";
 import type { ImageHeader } from "./image-assets.ts";
 import {shapePreset} from "./flow.ts";
 import {boundedTextEdit,normalizeBreaks} from "./text-layout.ts";
@@ -96,7 +96,7 @@ export function deleteStandalone(editor:EditorSession):boolean{
   if(!ids.size)return false;
   for(const id of ids){const item=editor.doc.objects[id];if(item?.kind!=="text"&&item?.kind!=="image"&&item?.kind!=="ink")return false;}
   const patches:Patch[]=[...ids].map(id=>({op:"removeObject",id}));
-  patches.push(...releaseObjectImages(editor.doc,ids));
+  patches.push(...releaseObjectAssets(editor.doc,ids));
   return editor.commitEdit({label:"删除独立对象",patches},editor.generation,[]);
 }
 export function duplicateStandalone(editor:EditorSession):boolean{
@@ -134,8 +134,10 @@ function imagePlacement(asset:ImageAsset){
   return {width:asset.pixelWidth*scale,height:asset.pixelHeight*scale,rotation:0};
 }
 export function importStandalone<T>(options:ImageImport<T>){
-  return importImageAsset(options,"导入独立图片",(asset):ImageObject=>
-    gridBox({kind:"image",id:draftId("image"),assetId:asset.id,at:options.at,...imagePlacement(asset)}));
+  return importImageAsset(options,"导入独立图片",asset=>newStandaloneImage(asset,options.at));
+}
+export function newStandaloneImage(asset:ImageAsset,at:Point):ImageObject{
+  return gridBox({kind:"image",id:draftId("image"),assetId:asset.id,at,...imagePlacement(asset)});
 }
 function editableImageNode(editor:EditorSession,id:Id):ShapeObject|undefined{
   const item=editor.doc.objects[id];
@@ -159,7 +161,7 @@ export function clearFlowImage(editor:EditorSession,id:Id):boolean{
   const node=editableImageNode(editor,id);
   if(!node?.assetId)return false;
   const {assetId,...value}=node;
-  return editor.commitEdit({label:"移除节点图片",patches:[{op:"putObject",value},...releaseObjectImages(editor.doc,new Set([id]))]},editor.generation);
+  return editor.commitEdit({label:"移除节点图片",patches:[{op:"putObject",value},...releaseObjectAssets(editor.doc,new Set([id]))]},editor.generation);
 }
 
 async function importImageAsset<T,O extends ShapeObject|ImageObject>(options:ImageImport<T>,label:string,place:(asset:ImageAsset)=>O){
@@ -178,7 +180,7 @@ async function importImageAsset<T,O extends ShapeObject|ImageObject>(options:Ima
     const asset=vault.add({ meta,bytes },true);
     const image=place(asset),previous=editor.doc.objects[image.id];
     const patches:Patch[]=[{op:"putAsset",value:asset},{op:"putObject",value:image}];
-    if(previous?.kind==="shape"&&previous.assetId!==asset.id)patches.push(...releaseObjectImages(editor.doc,new Set([previous.id])));
+    if(previous?.kind==="shape"&&previous.assetId!==asset.id)patches.push(...releaseObjectAssets(editor.doc,new Set([previous.id])));
     accepted=previous===image||editor.commitEdit({label,patches},expected,previous?undefined:[image.id]);
     if(accepted)return {image,asset,handle:decoded.handle};
   }finally{

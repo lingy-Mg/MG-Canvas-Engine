@@ -7,27 +7,24 @@ import { previewFile,previewVersion } from "./release.mjs";
 import { textFallback } from "../platform/text-metrics.ts";
 const root=fileURLToPath(new URL("../",import.meta.url));
 process.chdir(root);
-// Standalone engine modules are shared by the PNG worker and engine diagnostics.
+// Standalone engine modules are used by engine diagnostics.
 const sources=[
-  "app/png-download.ts","app/demo.ts","app/property-color.ts","features/clipboard.ts",
+  "app/demo.ts","app/property-color.ts","features/clipboard.ts","renderers/canvas2d/canvas.ts",
   "features/flow-input.ts","features/ink-input.ts","platform/store.ts","scene/projector.ts",
   "session/resize.ts","session/shape-properties.ts","session/text-width.ts",
 ];
-const units=[],built=new Set(),visiting=new Set();
+const built=new Set(),visiting=new Set();
 async function compile(path){
   if(built.has(path))return;
   if(visiting.has(path))throw new Error("cyclic standalone module dependency: "+path);
   visiting.add(path);
   const js=path.replace(/\.ts$/,".js");
   const code=stripTypeScriptTypes(await readFile(path,"utf8")).replace(/(from\s+["'][^"'\n]+)\.ts(["'])/g,"$1.js$2");
-  const deps={};
   for(const [,target] of code.matchAll(/from\s+["']([^"'\n]+)["']/g)){
     const resolve=posix.normalize(posix.join(posix.dirname(js),target));
     if(!target.startsWith(".")||resolve.startsWith("../")||!resolve.endsWith(".js"))throw new Error("unsupported standalone import: "+path+" → "+target);
     await compile(resolve.slice(0,-3)+".ts");
-    deps[target]=resolve;
   }
-  units.push({path:js,code,deps});
   await mkdir(dirname("dist/"+js),{recursive:true});
   await writeFile("dist/"+js,code);
   visiting.delete(path);built.add(path);
@@ -71,27 +68,18 @@ await writeFile("dist/app/index.html",index);
 await writeFile("dist/app/brand-mark.svg",brandMark);
 const inlineCss=":root{--workspace-font:"+textFallback+"}\n"+await readFile("app/style.css","utf8");
 await writeFile("dist/app/style.css",inlineCss);
-const pngEntry="app/png-download.js";
-function bootFor(units,entry){return `
-const units=${JSON.stringify(units).replaceAll("<","\\u003c")};
-const urls=new Map();
-for(const {path,code,deps} of units){
-  const source=code.replace(/(from\\s+["'])([^"'\\n]+)(["'])/g,(_,before,name,after)=>before+urls.get(deps[name])+after);
-  urls.set(path,URL.createObjectURL(new Blob([source],{type:"text/javascript"})));
-}
-try { await import(urls.get(${JSON.stringify(entry)})); }
-catch (error) { document.getElementById("status").textContent="预览启动失败"; console.error(error); }
-finally { for(const url of urls.values()) URL.revokeObjectURL(url); }
-`;}
 const html=index
   .replace(iconHref,()=>`href="data:image/svg+xml;base64,${brandMark.toString("base64")}"`)
   .replace(cssLink,()=>"<style>\n"+inlineCss+"\n</style>")
   .replace(entryScript,()=>'<script type="module" data-mgcanvas-editor>\n'+output.text+'</script>');
 await writeFile("dist/"+previewFile,html);
-// Only the compiled renderer and its local dependencies are available to the temporary PNG worker.
-const needed=new Set([pngEntry]);
-for(const unit of [...units].reverse())if(needed.has(unit.path))for(const dep of Object.values(unit.deps))needed.add(dep);
-const pngBoot=bootFor(units.filter(unit=>needed.has(unit.path)),pngEntry);
+const pngDownload=await build({entryPoints:["app/png-download.ts"],bundle:true,write:false,platform:"browser",format:"esm",
+  target:"es2022",minify:true,metafile:true,supported:{"inline-script":true},legalComments:"eof",charset:"utf8"});
+const pngBoot=pngDownload.outputFiles[0].text;
+if(pngDownload.outputFiles.length!==1||Object.keys(pngDownload.metafile.inputs).some(path=>path.startsWith("tests/"))||
+  Object.values(pngDownload.metafile.outputs).some(file=>file.imports.length)||/<\/script/i.test(pngBoot)){
+  throw new Error("The offline PNG renderer must be a self-contained inline script");
+}
 const pngPage=`<!doctype html><html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' blob:; img-src blob: data:; connect-src 'none'; base-uri 'none'">
 </head><body><!-- mgcanvas-input --><canvas id="png-canvas"></canvas><a id="png-download" download="canvas.png">PNG</a><output id="status"></output>

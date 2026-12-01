@@ -3,6 +3,7 @@ import argparse
 import json
 from pathlib import Path
 
+from project_test_utils import project_payload
 from playwright.sync_api import expect, sync_playwright
 from workspace_browser_controls import set_workspace_theme
 
@@ -82,7 +83,7 @@ def check(page, preview, shots):
     def saved():
         with page.expect_download() as download:
             page.locator("#project-export").evaluate("e=>e.click()")
-        return json.loads(Path(download.value.path()).read_bytes())
+        return project_payload(Path(download.value.path()).read_bytes())
 
     labels = ["审批", "通过", "退回", "汇合", "上游", "独立"]
 

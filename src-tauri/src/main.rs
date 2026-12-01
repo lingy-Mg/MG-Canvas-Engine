@@ -30,7 +30,7 @@ mod workbench {
         Workbenches,
     };
     use super::workbench_menu::{self, workbench_page};
-    use mg_canvas_desktop::desktop_control::{pipe, Failure, Request, PROJECT_LIMIT};
+    use mg_canvas_desktop::desktop_control::{pipe, Failure, Request, PROJECT_WIRE_LIMIT};
     use serde::{Deserialize, Serialize};
     use serde_json::{json, Value};
     use std::{
@@ -257,7 +257,7 @@ mod workbench {
         let state = authorize(&webview)?;
         if encoded
             .as_ref()
-            .is_some_and(|project| project.len() > PROJECT_LIMIT)
+            .is_some_and(|project| project.len() > PROJECT_WIRE_LIMIT)
         {
             return Err("工程文件超过 72 MiB。".into());
         }

@@ -3,6 +3,7 @@ import argparse
 import json
 from pathlib import Path
 
+from project_test_utils import project_payload
 from playwright.sync_api import expect, sync_playwright
 from workspace_browser_controls import open_header_disclosure, open_mind_section, set_workspace_theme
 
@@ -20,7 +21,7 @@ def export_board(page, preserve_focus=False):
         else:
             open_header_disclosure(page, "file-history")
             button.click()
-    return json.loads(Path(event.value.path()).read_text(encoding="utf8"))
+    return project_payload(Path(event.value.path()).read_bytes())
 
 
 def load(page, data, layer):

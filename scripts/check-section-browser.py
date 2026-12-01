@@ -3,6 +3,7 @@ import argparse
 import json
 from pathlib import Path
 
+from project_test_utils import project_payload
 from playwright.sync_api import expect, sync_playwright
 
 from ai.render_png import local_browser
@@ -34,7 +35,7 @@ def check(page, context, preview, screenshots):
         with page.expect_download() as pending:
             open_header_disclosure(page, "file-history")
             page.locator("#project-export").click()
-        return json.loads(Path(pending.value.path()).read_text(encoding="utf-8"))["document"]
+        return project_payload(Path(pending.value.path()).read_bytes())["document"]
 
     def drag(source, target):
         page.mouse.move(*source)

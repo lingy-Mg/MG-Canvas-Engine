@@ -1,4 +1,4 @@
-import {objectById} from "../core/document.ts";
+import {isImageAsset,objectById} from "../core/document.ts";
 import type {BoardDocument,BoardObject,Id} from "../core/document.ts";
 import {flowGroupOf} from "../core/flow-groups.ts";
 import {walkTopics} from "../core/topic-tree.ts";
@@ -23,8 +23,12 @@ function objectEntry(doc:BoardDocument,item:BoardObject):Entry{
     case "table":return {...base,rows:item.cells.length,cols:item.cells[0].length};
     case "section":return {...base,text:item.title.trim()||DEFAULT_SECTION_TITLE,description:item.description,color:item.color};
     case "image":{
-      const {id:assetId,mime,pixelWidth,pixelHeight}=doc.assets[item.assetId];
-      return {...base,assetId,mime,pixelWidth,pixelHeight};
+      const asset=doc.assets[item.assetId];
+      return isImageAsset(asset)?{...base,assetId:asset.id,mime:asset.mime,pixelWidth:asset.pixelWidth,pixelHeight:asset.pixelHeight}:base;
+    }
+    case "attachment":{
+      const asset=doc.assets[item.assetId];
+      return {...base,text:item.name,assetId:item.assetId,...(!isImageAsset(asset)?{byteLength:asset.byteLength}:{})};
     }
     default:return base;
   }

@@ -1,14 +1,17 @@
 import {assertDocument} from "../core/document.ts";
 import type {BoardDocument,BoardObject,Id,ValidatedDocument} from "../core/document.ts";
 import type {AssetPayload} from "../features/image-assets.ts";
-import {decodeProject,encodeValidatedProject} from "./project.ts";
+import {encodeValidatedProject} from "./project.ts";
 import type {ProjectEncoding,ProjectNames,ProjectPackage} from "./project.ts";
+import {readProjectInput,writeProjectArchive} from "./project-archive.ts";
+import type {ProjectInput} from "./project-archive.ts";
 
 type DocumentHeader=Omit<BoardDocument,"objects">;
 type ObjectBatch=readonly (readonly [Id,BoardObject])[];
-type WriteSnapshot={assets:ReadonlyMap<Id,Uint8Array>;names:ProjectNames;encoding:ProjectEncoding};
+export type ProjectFileEncoding=ProjectEncoding|"archive";
+type WriteSnapshot={assets:ReadonlyMap<Id,Uint8Array>;names:ProjectNames;encoding:ProjectFileEncoding};
 export type ProjectWork=
-  | {kind:"read";encoded:string}
+  | {kind:"read";encoded:ProjectInput}
   | ({kind:"write";doc:ValidatedDocument}&WriteSnapshot)
   | ({kind:"write-start";header:DocumentHeader}&WriteSnapshot)
   | {kind:"objects";entries:ObjectBatch}
@@ -29,16 +32,17 @@ let writing:Extract<ProjectWork,{kind:"write-start"}>|undefined;
 const objects:Record<Id,BoardObject>=Object.create(null);
 
 /** Only the editor's private transport supplies validated history snapshots. */
-function writeProject(doc:ValidatedDocument,{assets,names,encoding}:WriteSnapshot){
-  const encoded=encodeValidatedProject(doc,assets,names,encoding);
-  port.postMessage({kind:"written",blob:new Blob([encoded],{type:"application/json"})});
+async function writeProject(doc:ValidatedDocument,{assets,names,encoding}:WriteSnapshot){
+  const blob=encoding==="archive"?await writeProjectArchive(doc,assets,names):
+    new Blob([encodeValidatedProject(doc,assets,names,encoding)],{type:"application/json"});
+  port.postMessage({kind:"written",blob});
 }
 
-port.onmessage=({data})=>{
+port.onmessage=async ({data})=>{
   try{
     switch(data.kind){
       case "read":{
-        const {document:doc,assets,encoding,title,fileName}=decodeProject(data.encoded.replace(/^\uFEFF/,""));
+        const {document:doc,assets,encoding,title,fileName}=await readProjectInput(data.encoded);
         assertDocument(doc); // Check the converted document, including legacy sidecar fields.
         const {objects,...header}=doc;
         port.postMessage({kind:"read-start",header,assets:[...assets],names:{title,fileName},encoding},
@@ -52,7 +56,7 @@ port.onmessage=({data})=>{
         break;
       }
       case "write":
-        writeProject(data.doc,data);break;
+        await writeProject(data.doc,data);break;
       case "write-start":
         writing=data;break;
       case "objects":
@@ -60,7 +64,7 @@ port.onmessage=({data})=>{
         break;
       case "write-end":{
         if(!writing)throw new Error("未收到工程数据。");
-        writeProject({...writing.header,objects} as ValidatedDocument,writing);
+        await writeProject({...writing.header,objects} as ValidatedDocument,writing);
         break;
       }
     }

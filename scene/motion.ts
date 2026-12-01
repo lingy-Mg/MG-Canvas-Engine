@@ -45,7 +45,10 @@ export class SceneMotion{
   get active(){return this.tracks.size>0||this.topics.active;}
   get departingImageAssets(){
     const ids=new Set<Id>();
-    for(const [,track] of this.exits){const asset=objectAssetId(track.from.object);if(asset)ids.add(asset);}
+    for(const [,track] of this.exits){
+      const item=track.from.object,asset=objectAssetId(item);
+      if(asset&&item?.kind!=="attachment")ids.add(asset);
+    }
     return ids;
   }
   clear(){this.tracks.clear();this.exits=[];this.objects.clear();this.paint.clear();this.topics.clear();}

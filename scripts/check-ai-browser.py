@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 import zipfile
 
+from project_test_utils import project_payload
 from playwright.sync_api import expect, sync_playwright
 from workspace_browser_controls import open_header_disclosure
 
@@ -71,7 +72,7 @@ def export_page(page, path):
         open_header_disclosure(page, "file-history")
         page.locator("#project-export").click()
     download.value.save_as(path)
-    return json.loads(path.read_text(encoding="utf-8"))
+    return project_payload(path.read_bytes())
 
 
 def check_layout_and_subtree(page, session):
@@ -575,7 +576,7 @@ def run(browser, work, out, png=False, arrange=False):
         show_panel(page, "layers")
         expect(layer(page, "qa-picture")).to_be_visible()
         restored = export_page(page, proof / "offline-reopened.mgcanvas")
-        assert restored == json.loads((proof / "disk-edited.mgcanvas").read_bytes())
+        assert restored == project_payload((proof / "disk-edited.mgcanvas").read_bytes())
         assert restored["assets"] == source["assets"]
         arrange_report["offlineReopened"] = True
         arrange_report["offlineNetworkRequests"] = len(traffic)

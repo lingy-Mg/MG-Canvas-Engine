@@ -3,7 +3,7 @@ import {groupUnit} from "../core/flow-groups.ts";
 import {getMap,planTopicPaste,selectedTopicTrees,withoutSelectedTopics} from "./mindmap.ts";
 import type {TopicRef} from "./mindmap.ts";
 import {detachEndpoints,missingTopic} from "./flow-ports.ts";
-import type { Anchor, BoardDocument, BoardObject, Endpoint, Id, ImageAsset, MindMap, Topic } from "../core/document.ts";
+import type { Anchor, BoardAsset, BoardDocument, BoardObject, Endpoint, Id, MindMap, Topic } from "../core/document.ts";
 import type { Point } from "../core/geometry.ts";
 import { gridPoint } from "../core/geometry.ts";
 import type { Patch } from "../core/history.ts";
@@ -14,7 +14,7 @@ import { buildScene, groupBounds } from "../scene/board.ts";
 import type { EditorSession } from "../session/editor.ts";
 import {movePatches} from "../session/transform.ts";
 import type {ObjectCopies} from "../session/transform.ts";
-import { AssetVault, assertAsset, MAX_TOTAL_ASSET_BYTES, releaseObjectImages } from "./image-assets.ts";
+import { AssetVault, assertAsset, MAX_TOTAL_ASSET_BYTES, releaseObjectAssets,sameAssetMetadata } from "./image-assets.ts";
 import type { AssetPayload } from "./image-assets.ts";
 
 // Frozen readers recognize this prefix and can reject the v5 document explicitly.
@@ -33,8 +33,7 @@ function checkedAssets(fragment:ClipboardFragment):Map<Id,AssetPayload>{
   let bytes=0;
   for(const payload of fragment.assets){
     const id=payload.meta.id,expected=Object.hasOwn(fragment.document.assets,id)?fragment.document.assets[id]:undefined;
-    if(byId.has(id)||!expected||expected.mime!==payload.meta.mime||expected.pixelWidth!==payload.meta.pixelWidth||
-      expected.pixelHeight!==payload.meta.pixelHeight)throw new Error("剪贴板图片清单不一致。");
+    if(byId.has(id)||!expected||!sameAssetMetadata(expected,payload.meta))throw new Error("剪贴板中的资源清单不一致。");
     if(!(payload.bytes instanceof Uint8Array))throw new Error("剪贴板图片数据无效。");
     assertAsset(payload.meta,payload.bytes);bytes+=payload.bytes.length;
     if(bytes>MAX_TOTAL_ASSET_BYTES)throw new Error("剪贴板图片总容量过大。");
@@ -55,7 +54,7 @@ function selectionDocument(doc:BoardDocument,selected:readonly Id[],hidden?:Read
   }
   const order:Id[]=[];
   const objects:Record<Id,BoardObject>=Object.create(null);
-  const assets:Record<Id,ImageAsset>=Object.create(null);
+  const assets:Record<Id,BoardAsset>=Object.create(null);
   const copiedTopics=new Map<Id,Map<Id,Id>>();
   for(const id of doc.order){
     if(!ids.has(id))continue;
@@ -170,7 +169,7 @@ function remapObject(item:BoardObject,id:Id,objects:ReadonlyMap<Id,Id>,assets:Re
     }
     return {...item,id,origin:shift(item.origin,delta),rootId:topicIds.get(item.rootId)!,topics};
   }
-  if(item.kind==="image")return {...item,id,assetId:assets.get(item.assetId)!,at:shift(item.at,delta)};
+  if(item.kind==="image"||item.kind==="attachment")return {...item,id,assetId:assets.get(item.assetId)!,at:shift(item.at,delta)};
   if(item.kind==="shape"&&item.assetId)return {...item,id,assetId:assets.get(item.assetId)!,at:shift(item.at,delta)};
   return {...item,id,at:shift(item.at,delta)};
 }
@@ -296,7 +295,7 @@ export function prepareClipboardCut(editor:EditorSession,vault:AssetVault,focuse
     const next=detachEndpoints(before,item,end=>removed.has(end.objectId)||missingTopic(end,maps.get(end.objectId)));
     if(next!==item)patches.push({op:"putObject",value:next,automaticDetach:true});
   }
-  patches.push(...releaseObjectImages(before,removed));
+  patches.push(...releaseObjectAssets(before,removed));
   const transaction={label:focused?"剪切脑图节点":"剪切所选对象",patches};
   if(!editor.permitsEdit(transaction))return;
   return {payload:encodeClipboard(fragment),remove(){

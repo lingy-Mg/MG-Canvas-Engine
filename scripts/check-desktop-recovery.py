@@ -14,6 +14,7 @@ import tempfile
 import time
 import uuid
 
+from project_test_utils import project_payload
 from playwright.sync_api import expect, sync_playwright
 
 
@@ -120,7 +121,7 @@ def read_checkpoint(path):
         draft, inserted = payload[12:12+draft_size], payload[12+draft_size:]
         content = anchor[:prefix] + inserted + anchor[len(anchor)-suffix:]
         frames = frames[36+size:]
-    return base, json.loads(draft), json.loads(content)
+    return base, json.loads(draft), project_payload(content)
 
 
 def verify(cli, gui, directory, shots):
@@ -283,7 +284,7 @@ def verify(cli, gui, directory, shots):
             select("文件", "关闭窗口")
             assert running.wait(timeout=20) == 0
         assert not sidecar.exists()
-        reopened = json.loads(project.read_bytes())
+        reopened = project_payload(project.read_bytes())
         assert reopened["document"]["objects"]["flow-submit"]["label"] == close_value
         assert reopened["assets"] == json.loads(original)["assets"]
         print("Verified the native Windows menu, zoom, fullscreen, settings, forced-exit recovery and save on menu close.")

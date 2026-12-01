@@ -2,6 +2,7 @@ import { AssetVault,inspectImage } from "../features/image-assets.ts";
 import type { ImageHeader } from "../features/image-assets.ts";
 import type { Decoded } from "../features/standalone.ts";
 import type { Id } from "../core/document.ts";
+import {isImageAsset} from "../core/document.ts";
 
 export type Bitmap = ImageBitmap | HTMLImageElement | HTMLCanvasElement;
 export function releaseBitmap(image:Bitmap):void {
@@ -127,7 +128,7 @@ export class ImageCache {
     if(available<=0)return;
     for(const id of ids){
       if(this.images.has(id)||this.failed.has(id))continue;
-      const meta=vault.metadata(id);if(!meta)continue;
+      const meta=vault.metadata(id);if(!isImageAsset(meta))continue;
       const [w,h]=renderShape(meta.pixelWidth,meta.pixelHeight),pixels=w*h;
       if(pixels>available)continue;
       const payload=vault.get(id);if(!payload||!this.makeRoom(pixels))continue;

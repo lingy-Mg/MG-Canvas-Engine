@@ -8,6 +8,7 @@ import re
 import tempfile
 from pathlib import Path
 
+from project_test_utils import project_payload
 from playwright.sync_api import sync_playwright
 from workspace_browser_controls import open_header_disclosure
 
@@ -188,7 +189,7 @@ def mouse_pan(page, paced=False):
     mouse("mouseReleased",480,400,"middle",0)
     pen("pointermove",744,307,.9)
     pen("pointerup",744,307,0)
-    split=json.loads(export())["document"]
+    split=project_payload(export())["document"]
     assert len(split["order"])==len(edited["order"])+2
     a,b=(split["objects"][k] for k in split["order"][-2:])
     def ends(item):
@@ -207,7 +208,7 @@ def mouse_pan(page, paced=False):
     mouse("mouseReleased",423,375,"left",4)
     mouse("mouseMoved",495,399,"middle",4)
     mouse("mouseReleased",495,399,"middle",0)
-    early=json.loads(export())["document"]
+    early=project_payload(export())["document"]
     assert len(early["order"])==len(edited["order"])+1
     begin,end=ends(early["objects"][early["order"][-1]])
     assert abs((end[0]-begin[0])*zoom-45)<.001 and end[1]==begin[1]
@@ -252,7 +253,7 @@ def capture_zooms(page, url):
         return waiting.value.path().read_bytes()
 
     saved=export()
-    doc=json.loads(saved)["document"]
+    doc=project_payload(saved)["document"]
     strokes=[doc["objects"][k] for k in doc["order"][-len(run["ends"]):]]
     for s,(dx,dy) in zip(strokes,run["ends"],strict=True):
         assert s["kind"]=="ink" and s["baseWidth"]==3 and s["color"]=="#116677" and all(p[2]==.5 for p in s["samples"])
@@ -328,7 +329,7 @@ def frame_pace(browser, file):
                 page.locator("#project-export").click()
             return waiting.value.path().read_bytes()
         saved=export()
-        doc=json.loads(saved)["document"]
+        doc=project_payload(saved)["document"]
         strokes=[doc["objects"][k] for k in doc["order"][-len(drawing):]]
         oracle=page.evaluate("async ([u,g,s])=>(await import(u)).verifyPacedInk(g,s)",[url,graph,strokes])
         for entry,detail in zip(drawing,oracle,strict=True):

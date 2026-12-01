@@ -5,6 +5,7 @@ import { readFile, realpath } from "node:fs/promises";
 import { MAX_PROJECT_CHARS } from "../../platform/project.ts";
 import { CommandError, reject } from "../../features/board-commands.ts";
 import { inputMarker, openProject, removeDescriptor, saveProject, template, writeDescriptor } from "./files.mjs";
+import {projectArchiveWire} from "../../platform/project-archive.ts";
 
 const verbs=new Set(["status","inspect","snapshot","apply","save","undo","redo","receipt","edit-state","set-layer","tools/list","tools/call"]);
 const token=()=>randomBytes(32).toString("base64url");
@@ -74,7 +75,11 @@ export async function startBridge(projectPath,descriptorPath,port=0) {
       if(path==="/page/open"){
         if(claimed)reject("CONFLICT","This session already has an editor. Start a new bridge to open another.");
         claimed=true;
-        try{const disk=await openProject(project);diskRevision=disk.revision;reply(res,200,{epoch,project:disk.text,diskRevision});}
+        try{
+          const disk=await openProject(project);diskRevision=disk.revision;
+          const encoded=disk.archive?await projectArchiveWire(new Blob([disk.bytes])):disk.bytes.toString("utf8");
+          reply(res,200,{epoch,project:encoded,diskRevision});
+        }
         catch(error){claimed=false;throw error;}
         return;
       }

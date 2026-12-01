@@ -5,7 +5,7 @@ import {isMindStructureData,isMindStructureOptions} from "../core/mind-structure
 import type {MindStructureData,MindStructureOptions} from "../core/mind-structure.ts";
 import {MAX_CARD_TEXT,validCardStyle} from "../core/card.ts";
 import type {FlowLabelDirection,ShapeObject} from "../core/document.ts";
-import { assertAsset, AssetVault, MAX_IMAGE_BYTES, MAX_TOTAL_ASSET_BYTES } from "../features/image-assets.ts";
+import { assertAsset, assetByteLimit, AssetVault, MAX_TOTAL_ASSET_BYTES } from "../features/image-assets.ts";
 import type { AssetPayload } from "../features/image-assets.ts";
 import { EDITABLE_PROJECT_VERSION, formatEditableBoard, packEditableBoard, readEditableBoard } from "./editable-project.ts";
 
@@ -189,8 +189,9 @@ export function encodeBase64(bytes:Uint8Array):string {
   for(let i=0;i<bytes.length;i+=24000)chunks.push(String.fromCharCode(...bytes.subarray(i,i+24000)));
   return btoa(chunks.join(""));
 }
-function decodeBytes(src:unknown):Uint8Array {
-  if(typeof src!=="string"||src.length>Math.ceil(MAX_IMAGE_BYTES/3)*4||src.length%4!==0||!/^[A-Za-z0-9+/]*={0,2}$/.test(src))throw new Error("图片编码不完整。");
+export function decodeBase64(src:unknown,limit:number):Uint8Array {
+  if(typeof src!=="string"||src.length>Math.ceil(limit/3)*4||src.length%4!==0||!/^[A-Za-z0-9+/]*={0,2}$/.test(src))throw new Error("资源编码不完整。");
+  if(typeof Uint8Array.fromBase64==="function")return Uint8Array.fromBase64(src);
   const binary=atob(src),result=new Uint8Array(binary.length);
   for(let i=0;i<binary.length;i++)result[i]=binary.charCodeAt(i);
   return result;
@@ -334,7 +335,7 @@ function readAssets(doc:BoardDocument,payload:Record<Id,unknown>):AssetPayload[]
   const assets:AssetPayload[]=[];
   for(const id of keys){
     if(!Object.hasOwn(doc.assets,id))throw new Error("项目包含未知图片数据。");
-    const bytes=decodeBytes(payload[id]), meta=doc.assets[id];
+    const meta=doc.assets[id],bytes=decodeBase64(payload[id],Math.min(assetByteLimit(meta),MAX_TOTAL_ASSET_BYTES-total));
     total+=bytes.length;
     if(total>MAX_TOTAL_ASSET_BYTES)throw new Error("项目图片总容量超过 48 MiB。");
     assertAsset(meta,bytes);
