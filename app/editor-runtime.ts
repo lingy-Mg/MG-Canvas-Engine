@@ -124,6 +124,7 @@ import { topicBox,topicStructureView,topicTier } from "../features/mindmap-layou
 import { demo,demoTitle } from "./demo.ts";
 import { attachBridge, watchInspector } from "./cli-bridge.ts";
 import {attachDesktopBridge,bindDesktopProject,checkpointDesktop,closeDesktopProject,desktopFullscreen,desktopProjectPreferences,desktopProjectUpdate,isNewNativeWindow,listDesktopDrafts,newDesktopProject,openDesktopFile,openDesktopMindMap,readDesktopDraft,saveDesktopExport,saveDesktopProject,setDesktopFullscreen,setDesktopTheme,showDesktopProjectRecovery,usesNativeWorkspace,usesWindowsProjectFiles} from "./desktop-bridge.ts";
+import type {DesktopFilePage} from "./react/workspace-ui.ts";
 import type {DesktopOpen,DesktopPreferenceChange,DesktopRecovery,DesktopSavedProject,DesktopSaveMode} from "./desktop-bridge.ts";
 import {androidClipboard,isAndroidApp,saveAndroidFile} from "./android-files.ts";
 import {abortOnEither} from "../platform/abort-signal.ts";
@@ -177,6 +178,7 @@ const topControls=root.querySelectorAll<HTMLElement>("[data-canvas-top]");
 const layers=root.querySelector<HTMLElement>("#layers");
 const inspector=required("inspector");
 const pngDialog=required<HTMLDialogElement>("png-export-dialog");
+const desktopFileCenter=root.querySelector<HTMLDialogElement>("#desktop-file-center");
 const mindPanel=required("mind-quick-panel"),mindPanelFields=required("mind-panel-fields");
 const compactMindPanel=window.matchMedia("(max-width: 880px)");
 let mindPanelAvailable=false;
@@ -2517,7 +2519,7 @@ function typeIntoSelection(first?:string){
 }
 listen(canvas,"compositionstart",()=>typeIntoSelection());
 listen(document,"keydown",event=>{
-  if(pngDialog.open)return;
+  if(pngDialog.open||desktopFileCenter?.open)return;
   if(event.defaultPrevented||textOverlay.active||!arrangeMenu.hidden)return;
   if(event.target===canvas&&(event.key==="Process"||event.key==="Dead"||event.keyCode===229&&(event.key==="Unidentified"||isTextKey(event.key)))){
     // Focus the native field before the IME/dead key delivers the first character.
@@ -4050,7 +4052,9 @@ function syncDesktopProjectSettings(change?:DesktopPreferenceChange){
       if(lifetime.signal.aborted)return;
       ui.patch("desktop-open-mode",{value:preferences.openMode});
       ui.patch("desktop-startup",{value:preferences.startup});
+      ui.desktopRecent.set(preferences.recentProjects??[]);
     }catch(error){
+      if(!lifetime.signal.aborted&&!ui.desktopRecent.read())ui.desktopRecent.set([]);
       if(desktopSettings.open&&!lifetime.signal.aborted)ui.patch("desktop-settings-status",{
         hidden:false,caption:(change?"无法保存设置 · ":"无法读取设置 · ")+String(error)});
     }
@@ -4065,7 +4069,9 @@ if(desktop){
     const value=(event.target as HTMLSelectElement).value;
     if(value==="blank"||value==="lastProject")syncDesktopProjectSettings({key:"startup",value});
   });
-  listen(window,"mgcanvas-project-settings-changed",()=>{if(desktopSettings.open)syncDesktopProjectSettings();});
+  listen(window,"mgcanvas-project-settings-changed",()=>{
+    if(desktopSettings.open||root.querySelector("#desktop-file-center[open]"))syncDesktopProjectSettings();
+  });
 }
 async function refreshDesktopDrafts(){
   try{
@@ -4073,7 +4079,10 @@ async function refreshDesktopDrafts(){
     if(lifetime.signal.aborted)return;
     ui.desktopDrafts.set(drafts.map(draft=>({...draft,restore:()=>void restoreDesktopDraft(draft.id)})));
     ui.patch("desktop-drafts-open",{hidden:drafts.length===0});
-  }catch(error){if(desktopSettings.open)ui.patch("desktop-settings-status",{hidden:false,caption:"无法读取恢复文件 · "+String(error)});}
+  }catch(error){
+    if(!lifetime.signal.aborted)ui.desktopDrafts.set([]);
+    if(desktopSettings.open)ui.patch("desktop-settings-status",{hidden:false,caption:"无法读取恢复文件 · "+String(error)});
+  }
 }
 function openDesktopSettings(){
   if(!nativeWorkspace||desktopSettings.open||closingDesktop||reopening)return;
@@ -4093,11 +4102,11 @@ ui.on("desktop-settings-open","click",openDesktopSettings);
 ui.on("desktop-drafts-open","click",openDesktopSettings);
 ui.on("desktop-legacy-open","click",()=>void openLegacyDesktop());
 ui.on("desktop-save-as","click",()=>void saveToProjectFile("choose"));
-async function chooseDesktopProject(copy=false){
+async function chooseDesktopProject(copy=false,recent?:string){
   if(!desktop||choosingDesktopFile||reopening||saving||importsBusy()||closingDesktop)return;
   choosingDesktopFile=true;
   try{
-    const result=await openDesktopFile(copy);
+    const result=await openDesktopFile(copy,recent);
     if(!result.ok&&result.code!=="CANCELLED")savedHint="打开失败 · "+(result.message??"无法打开工程。");
     if(copy&&result.ok&&typeof result.fileName==="string"&&typeof result.encoded==="string"){
       if(/\.(md|markdown)$/i.test(result.fileName))receiveProjectFile(new File([result.encoded],result.fileName));
@@ -4173,7 +4182,11 @@ async function restoreDesktopDraft(id:string){
     desktopSettings.close();
     await importProject("未命名.mgcanvas",()=>undefined,{draftId:id,recovery});
     void refreshDesktopDrafts();
-  }catch(error){ui.patch("desktop-settings-status",{hidden:false,caption:"恢复失败 · "+String(error)});}
+  }catch(error){
+    const caption="恢复失败 · "+String(error);
+    if(desktopSettings.open)ui.patch("desktop-settings-status",{hidden:false,caption});
+    else{savedHint=caption;updateStatus();}
+  }
 }
 async function openLegacyDesktop(){
   if(!desktop||reopening||saving||closingDesktop)return;
@@ -4629,24 +4642,63 @@ if(phoneView){
 if(nativeWorkspace){
   const fileActions=new Set(["open-project","save","desktop-save-as","project-open","project-export","project-export-editable","project-export-markdown","reopen-local","desktop-legacy-open",
     "project-export-png","mind-import-file",...mindExportFormats.map(format=>"mind-export-"+format)]);
-  const actions=new Set([...fileActions,"project-new","desktop-settings-open","desktop-drafts-open","view-options","fit","zoom-in","zoom-out","zoom-reset","fullscreen","undo","redo"]);
-  listen(window,"mgcanvas-menu",event=>{
-    if(pngDialog.open)return;
-    const action=event.detail;
+  const actions=new Set([...fileActions,"project-new","desktop-settings-open","desktop-drafts-open","view-options","fit","zoom-in","zoom-out","zoom-reset","fullscreen","undo","redo","window-close"]);
+  function runWorkbenchCommand(action:string,event?:Event){
+    if(pngDialog.open||root.querySelector("#mind-timeline-dialog[open]"))return;
     if(!actions.has(action)||reopening||closingDesktop)return;
+    if(desktop&&root.querySelector("dialog[open]:not(#desktop-file-center)"))return;
     if(fileActions.has(action)&&!(desktop&&action==="open-project")){
       textOverlay.finishOutside(null);
       if(textOverlay.active)return;
     }
+    const id=action==="open-project"?(desktop?"desktop-open":"project-open"):action==="reopen-local"?"open":action;
+    if(ui.control(id).read().disabled)return;
+    desktopFileCenter?.close();
+    if(event?.target instanceof Element){
+      const disclosure=event.target.closest<HTMLDetailsElement>(".desktop-toolbar details[open]");
+      if(disclosure){disclosure.open=false;disclosure.querySelector("summary")?.focus({preventScroll:true});}
+    }
+    if(action==="window-close"){if(desktop)void requestDesktopClose();return;}
     if(action==="view-options"){
       const view=required<HTMLDetailsElement>("diagnostics");
       view.open=true;required("diagnostics-toggle").focus({preventScroll:true});
       return;
     }
     if((action==="undo"||action==="redo")&&(textOverlay.active||ignoreShortcut(document.activeElement)))return;
-    const id=action==="open-project"?(desktop?"desktop-open":"project-open"):action==="reopen-local"?"open":action;
-    if(!ui.control(id).read().disabled)ui.dispatch(id,"click",new Event("click"));
-  });
+    ui.dispatch(id,"click",event??new Event("click"));
+  }
+  listen(window,"mgcanvas-menu",event=>runWorkbenchCommand(event.detail));
+  if(desktop&&desktopFileCenter){
+    function openFileCenter(page:DesktopFilePage){
+      if(reopening||closingDesktop||lockControlsBusy()||root.querySelector("dialog[open]"))return;
+      textOverlay.finishOutside(null);
+      if(textOverlay.active)return;
+      dismissArrange(false);
+      for(const popover of headerPopovers)(popover.parentElement as HTMLDetailsElement).open=false;
+      present(()=>ui.desktopFilePage.set(page));
+      desktopFileCenter!.showModal();
+      required("desktop-file-content").scrollTo(0,0);
+      syncDesktopProjectSettings();void refreshDesktopDrafts();
+    }
+    ui.on("desktop-start","click",()=>openFileCenter("start"));
+    ui.on("desktop-file","click",()=>openFileCenter("start"));
+    ui.on("desktop-recent-project","click",event=>{
+      const path=event.target instanceof Element&&event.target.closest<HTMLElement>("[data-recent-project]")?.dataset.recentProject;
+      if(!path||ui.control("desktop-open").read().disabled)return;
+      desktopFileCenter.close();void chooseDesktopProject(false,path);
+    });
+    for(const action of actions)ui.on("workbench-command-"+action,"click",event=>runWorkbenchCommand(action,event));
+    const shortcuts:Record<string,string>={n:"project-new",o:"open-project",s:"save",w:"window-close"};
+    listen(window,"keydown",event=>{
+      if(event.defaultPrevented||event.isComposing||textOverlay.inComposition||event.keyCode===229||event.altKey||event.metaKey)return;
+      const key=event.key.toLowerCase();
+      const action=event.ctrlKey?event.shiftKey?key==="s"?"desktop-save-as":undefined:shortcuts[key]:
+        !event.shiftKey&&key==="f11"?"fullscreen":undefined;
+      if(!action)return;
+      event.preventDefault();
+      if(!event.repeat)runWorkbenchCommand(action);
+    });
+  }
 }
 
 const inspectorBlocker=watchInspector(inspector,lifetime.signal);

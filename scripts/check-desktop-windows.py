@@ -20,8 +20,8 @@ from playwright.sync_api import expect, sync_playwright
 
 
 helpers = run_path(str(Path(__file__).with_name("check-desktop-recovery.py")))
-ROOT, native_menu, dismiss_file_dialog, wait_for = (
-    helpers[name] for name in ("ROOT", "native_menu", "dismiss_file_dialog", "wait_for")
+ROOT, workbench_menu, dismiss_file_dialog, wait_for = (
+    helpers[name] for name in ("ROOT", "workbench_menu", "dismiss_file_dialog", "wait_for")
 )
 
 
@@ -258,7 +258,7 @@ def verify(cli, gui, work):
             expect(initial.locator("#desktop-startup")).to_have_value("blank")
             initial.get_by_role("button", name="关闭设置").click()
 
-            native_menu(running.pid)("文件", "打开工程…")
+            workbench_menu(initial, "open-project")
             dismiss_file_dialog(running.pid, "打开工程 · Open Map It Out project")
             with context.expect_page() as opened:
                 assert launch(first).wait(timeout=20) == 0

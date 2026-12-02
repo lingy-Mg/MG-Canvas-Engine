@@ -1,4 +1,6 @@
+#[cfg(not(windows))]
 use std::sync::atomic::{AtomicU64, Ordering};
+#[cfg(not(windows))]
 use tauri::{
     menu::{Menu, MenuBuilder, MenuEvent, MenuItem, SubmenuBuilder},
     AppHandle, Manager, WebviewWindowBuilder, Wry,
@@ -12,10 +14,12 @@ pub fn workbench_page(url: &tauri::Url) -> bool {
         && matches!(url.path(), "/" | "/index.html")
 }
 
+#[cfg(not(windows))]
 fn item(app: &AppHandle, id: &str, label: &str, key: Option<&str>) -> tauri::Result<MenuItem<Wry>> {
     MenuItem::with_id(app, id, label, true, key)
 }
 
+#[cfg(not(windows))]
 pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let file = SubmenuBuilder::new(app, "文件")
         .item(&item(app, "project-new", "新建画板", Some("CmdOrCtrl+N"))?)
@@ -24,25 +28,10 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
             "open-project",
             "打开工程…",
             Some("CmdOrCtrl+O"),
-        )?);
-    let file = if cfg!(windows) {
-        file.item(&item(app, "desktop-drafts-open", "恢复未命名画板…", None)?)
-            .item(&item(app, "desktop-legacy-open", "打开旧版现场…", None)?)
-            .separator()
-            .item(&item(app, "save", "立即保存", Some("CmdOrCtrl+S"))?)
-            .item(&item(
-                app,
-                "desktop-save-as",
-                "另存为…",
-                Some("CmdOrCtrl+Shift+S"),
-            )?)
-            .item(&item(app, "project-open", "导入为副本…", None)?)
-    } else {
-        file.separator()
-            .item(&item(app, "save", "保存本机副本", Some("CmdOrCtrl+S"))?)
-            .item(&item(app, "reopen-local", "重开本机副本", None)?)
-    };
-    let file = file
+        )?)
+        .separator()
+        .item(&item(app, "save", "保存本机副本", Some("CmdOrCtrl+S"))?)
+        .item(&item(app, "reopen-local", "重开本机副本", None)?)
         .item(&item(app, "project-export", "导出工程文件…", None)?)
         .item(&item(
             app,
@@ -56,20 +45,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
             "导出为 Markdown…",
             None,
         )?)
-        .item(&item(app, "project-export-png", "导出画板为 PNG…", None)?);
-    let file = if cfg!(windows) {
-        let mind_export = SubmenuBuilder::new(app, "导出脑图")
-            .item(&item(app, "mind-export-pdf", "PDF…", None)?)
-            .item(&item(app, "mind-export-svg", "SVG…", None)?)
-            .item(&item(app, "mind-export-pptx", "PowerPoint…", None)?)
-            .build()?;
-        file.separator()
-            .item(&item(app, "mind-import-file", "导入脑图文件…", None)?)
-            .item(&mind_export)
-    } else {
-        file
-    };
-    let file = file
+        .item(&item(app, "project-export-png", "导出画板为 PNG…", None)?)
         .separator()
         .item(&item(app, "window-close", "关闭窗口", Some("CmdOrCtrl+W"))?)
         .build()?;
@@ -122,24 +98,17 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     menu.items(&[&file, &edit, &view]).build()
 }
 
+#[cfg(not(windows))]
 pub fn dispatch(app: &AppHandle, event: MenuEvent) {
     let action = match event.id().as_ref() {
         "project-new" => "project-new",
         "open-project" => "open-project",
-        "desktop-drafts-open" => "desktop-drafts-open",
-        "desktop-legacy-open" => "desktop-legacy-open",
-        "desktop-save-as" => "desktop-save-as",
-        "project-open" => "project-open",
         "save" => "save",
         "reopen-local" => "reopen-local",
         "project-export" => "project-export",
         "project-export-editable" => "project-export-editable",
         "project-export-markdown" => "project-export-markdown",
         "project-export-png" => "project-export-png",
-        "mind-import-file" => "mind-import-file",
-        "mind-export-pdf" => "mind-export-pdf",
-        "mind-export-svg" => "mind-export-svg",
-        "mind-export-pptx" => "mind-export-pptx",
         "window-close" => "window-close",
         "undo" => "undo",
         "redo" => "redo",
@@ -152,7 +121,7 @@ pub fn dispatch(app: &AppHandle, event: MenuEvent) {
         "desktop-settings-open" => "desktop-settings-open",
         _ => return,
     };
-    if !cfg!(windows) && action == "project-new" {
+    if action == "project-new" {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let mut config = app.config().app.windows[0].clone();
         config.label = format!("project-{}", NEXT.fetch_add(1, Ordering::Relaxed));

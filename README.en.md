@@ -32,7 +32,7 @@ Select the mind map and choose 大纲 (Outline) at the top of the work area. The
 | A meeting outline | Import Markdown, OPML or Word (`.docx`) as a mind map. Edit items in the outline view (大纲), then switch back to the map (脑图) to see the branches arranged automatically. |
 | Reference images and loose notes | Place images, sticky notes, Markdown documents and tables together. Circle a detail with a pressure-sensitive pen or connect a mind-map topic directly to a flowchart node. |
 | A board to share | Export a PNG of the whole board, or copy it as Markdown for a document or AI chat. Send the `.mgcanvas` project to share the editable board with its embedded images and downloadable attachments. |
-| A mind map for a report | In the Windows app, choose File → Export mind map (文件 → 导出脑图) and select SVG, PDF or PowerPoint. SVG preserves vector shapes and text. PDF and PowerPoint place the map image on one page or slide. |
+| A mind map for a report | In the Windows app, open File → Export (文件 → 导出) and choose SVG, PDF or PowerPoint under Export mind map. SVG preserves vector shapes and text. PDF and PowerPoint place the map image on one page or slide. |
 
 The in-depth guides are in Chinese. [Canvas controls and shortcuts](docs/Editing.md) · [Mind-map import and export](docs/Editing.md#思维导图) · [Whole-board Markdown](docs/Editing.md#整板-markdown)
 

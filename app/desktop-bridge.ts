@@ -17,7 +17,7 @@ export type DesktopSaveMode="current"|"choose"|"desktop"|"automatic";
 export type DesktopSavedProject=Readonly<{fileId:string;fileName:string;filePath:string;renameError?:string}>;
 type DesktopProjectUpdate={kind:"current"}|{kind:"changed";revision:string;encoded?:string}|{kind:"invalid";revision:string};
 type DesktopProjectUpdateRequest={kind:"probe";read:boolean;rejected?:string}|{kind:"accept";revision:string};
-export type DesktopProjectPreferences=Readonly<{openMode:"newWindow"|"reuseWindow";startup:"blank"|"lastProject"}>;
+export type DesktopProjectPreferences=Readonly<{openMode:"newWindow"|"reuseWindow";startup:"blank"|"lastProject";recentProjects?:readonly string[]}>;
 export type DesktopPreferenceChange=
   {key:"openMode";value:DesktopProjectPreferences["openMode"]}|
   {key:"startup";value:DesktopProjectPreferences["startup"]};
@@ -133,7 +133,7 @@ export const closeDesktopProject=()=>invoke<void>("desktop_close_project");
 export const showDesktopProjectRecovery=()=>invoke<void>("desktop_show_project_recovery");
 export const desktopProjectPreferences=(change?:DesktopPreferenceChange)=>
   invoke<DesktopProjectPreferences>("desktop_project_settings",{change});
-export const openDesktopFile=(copy=false)=>invoke<CanvasToolPayload>("desktop_open_project",{copy});
+export const openDesktopFile=(copy=false,recent?:string)=>invoke<CanvasToolPayload>("desktop_open_project",{copy,recent});
 export async function openDesktopMindMap():Promise<File|undefined>{
   const bytes=new Uint8Array(await invoke<ArrayBuffer>("desktop_import_mindmap"));
   if(!bytes.length)return;

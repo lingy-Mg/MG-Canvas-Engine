@@ -2,6 +2,7 @@ use mg_canvas_desktop::desktop_control::stage_output;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
+    borrow::Cow,
     fs,
     path::{Path, PathBuf},
     sync::Mutex,
@@ -43,6 +44,35 @@ struct StoredSettings {
     #[serde(flatten)]
     preferences: ProjectPreferences,
     last_project: Option<PathBuf>,
+    recent_projects: Vec<PathBuf>,
+}
+
+const RECENT_PROJECT_LIMIT: usize = 8;
+
+impl StoredSettings {
+    fn remember(&mut self, path: &Path) {
+        let key = recent_path_key(path);
+        self.recent_projects
+            .retain(|entry| recent_path_key(entry) != key);
+        self.recent_projects.insert(0, path.to_owned());
+        self.recent_projects.truncate(RECENT_PROJECT_LIMIT);
+    }
+}
+
+fn recent_path_key(path: &Path) -> Cow<'_, Path> {
+    let Some(text) = path.to_str() else {
+        return Cow::Borrowed(path);
+    };
+    if let Some(tail) = text.strip_prefix(r"\\?\UNC\") {
+        return Cow::Owned(PathBuf::from(format!(r"\\{tail}")));
+    }
+    if let Some(tail) = text.strip_prefix(r"\\?\") {
+        let bytes = tail.as_bytes();
+        if bytes.get(1..3) == Some(b":\\") {
+            return Cow::Borrowed(Path::new(tail));
+        }
+    }
+    Cow::Borrowed(path)
 }
 
 #[derive(Default)]
@@ -77,11 +107,14 @@ impl ProjectSettings {
     }
 
     pub(crate) fn load(file: Option<PathBuf>) -> Self {
-        let stored: StoredSettings = file
+        let mut stored: StoredSettings = file
             .as_ref()
             .and_then(|path| fs::read(path).ok())
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .unwrap_or_default();
+        if let Some(last) = stored.last_project.clone() {
+            stored.remember(&last);
+        }
         Self {
             file,
             state: Mutex::new(SettingsState {
@@ -102,6 +135,10 @@ impl ProjectSettings {
             Startup::Blank => None,
             Startup::LastProject => state.stored.last_project.clone(),
         }
+    }
+
+    pub fn recent_projects(&self) -> Vec<PathBuf> {
+        self.state.lock().unwrap().stored.recent_projects.clone()
     }
 
     pub fn change(&self, change: PreferenceChange) -> Result<bool, String> {
@@ -127,6 +164,7 @@ impl ProjectSettings {
         if state.stored.last_project.as_deref() != Some(path) {
             state.stored.last_project = Some(path.to_owned());
         }
+        state.stored.remember(path);
         state.stored != state.durable
     }
 
@@ -185,6 +223,57 @@ mod tests {
             .change(PreferenceChange::OpenMode(OpenMode::NewWindow))
             .unwrap();
         assert_eq!(ProjectSettings::load(file).startup_project(), Some(project));
+    }
+
+    #[test]
+    fn recent_projects_migrate_the_last_path_and_keep_eight_unique_entries() {
+        let directory = tempfile::tempdir().unwrap();
+        let file = directory.path().join("project-settings.json");
+        fs::write(
+            &file,
+            r#"{"lastProject":"旧工程.mgcanvas","startup":"lastProject"}"#,
+        )
+        .unwrap();
+        let settings = ProjectSettings::load(Some(file.clone()));
+        assert_eq!(
+            settings.recent_projects(),
+            [PathBuf::from("旧工程.mgcanvas")]
+        );
+        let projects: Vec<_> = (0..9)
+            .map(|index| PathBuf::from(format!("{index}.mgcanvas")))
+            .collect();
+        for path in &projects {
+            settings.remember(path);
+        }
+        settings.remember(&projects[5]);
+        assert!(settings.flush().unwrap());
+        let reopened = ProjectSettings::load(Some(file));
+        let ordered: Vec<_> = [5, 8, 7, 6, 4, 3, 2, 1]
+            .map(|index| projects[index].clone())
+            .into();
+        assert_eq!(reopened.recent_projects(), ordered);
+        assert_eq!(reopened.startup_project(), Some(projects[5].clone()));
+    }
+
+    #[test]
+    fn opening_a_legacy_path_replaces_it_with_the_canonical_recent_path() {
+        let settings = ProjectSettings::default();
+        for (original, canonical) in [
+            (
+                r"C:\Boards\旧工程.mgcanvas",
+                r"\\?\C:\Boards\旧工程.mgcanvas",
+            ),
+            (
+                r"\\server\Boards\旧工程.mgcanvas",
+                r"\\?\UNC\server\Boards\旧工程.mgcanvas",
+            ),
+        ] {
+            settings.remember(Path::new(original));
+            settings.remember(Path::new(canonical));
+            let paths = settings.recent_projects();
+            assert_eq!(paths[0], Path::new(canonical));
+            assert!(!paths.contains(&PathBuf::from(original)));
+        }
     }
 
     #[test]

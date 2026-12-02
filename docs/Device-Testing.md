@@ -28,13 +28,13 @@ npm run desktop:build
 
 安装向导在新装和升级时自动使用 Windows 显示语言。中文 Windows 直接进入简体中文向导，其他语言使用英文。验收时可从曾保存英文的旧版升级，确认中文 Windows 直接显示中文欢迎页和升级提示。静默安装可继续使用 `/S`。
 
-已有 Windows 桌面和命令行二进制时，可运行 `python scripts/check-desktop-recovery.py --gui 路径/mg-canvas-desktop.exe --cli 路径/mgcanvas.exe`。脚本在隔离实例中检查原生菜单、画布导航、强制结束后的恢复和正常关闭时的保存，并通过 Python Playwright 连接 WebView2。
+已有 Windows 桌面和命令行二进制时，可运行 `python scripts/check-desktop-recovery.py --gui 路径/mg-canvas-desktop.exe --cli 路径/mgcanvas.exe`。脚本在隔离实例中检查工作台菜单、画布导航、强制结束后的恢复和正常关闭时的保存，并通过 Python Playwright 连接 WebView2。
 
 运行 `python scripts/check-desktop-windows.py --gui 路径/mg-canvas-desktop.exe --cli 路径/mgcanvas.exe`，验收工程窗口去重、两种打开方式、复用时的恢复与保存，以及正常退出后立即重启时的两种启动行为。脚本检查新窗口打开工程后可见、有恢复草稿时会显示选择框，并模拟设置文件被占用，验证同一路径可重试，以及强制结束后按最后一次成功写入的路径启动。脚本通过 Python Playwright 连接隔离实例的 WebView2，并操作 Windows 原生窗口。
 
 验证 Windows 深目录写入时，运行 Rust 回归 `publishes_from_long_staging_paths_and_to_long_destinations`，并用 `mgcanvas.exe png` 向深目录导出。回归覆盖暂存文件名超过系统普通路径长度、目标路径本身超过该长度，以及目标文件已存在时的覆盖保护。
 
-运行 `python scripts/check-desktop-mindmap.py --gui 路径/mg-canvas-desktop.exe --cli 路径/mgcanvas.exe --evidence-dir dist/qa/mindmap-files`，可通过原生菜单和文件对话框验收中文 Markdown、OPML 和 Word 导入、撤销重做和工程重开。脚本使用 Python `comtypes` 操作 Windows 文件对话框，并检查工程 ZIP 与易读 JSON 均可连续导出和校验。用 PDF 阅读器、浏览器和 PowerPoint 打开脑图导出文件，核对中文文字、枝线和页面边界。
+运行 `python scripts/check-desktop-mindmap.py --gui 路径/mg-canvas-desktop.exe --cli 路径/mgcanvas.exe --evidence-dir dist/qa/mindmap-files`，可通过工作台文件页和 Windows 文件对话框验收中文 Markdown、OPML 和 Word 导入、撤销重做和工程重开。脚本使用 Python `comtypes` 操作 Windows 文件对话框，并检查工程 ZIP 与易读 JSON 均可连续导出和校验。用 PDF 阅读器、浏览器和 PowerPoint 打开脑图导出文件，核对中文文字、枝线和页面边界。
 
 安装目录包含 [非商业软件许可](../LICENSE)、[第三方声明](../THIRD-PARTY-NOTICES.md) 和 [Rust 依赖许可](../THIRD-PARTY-RUST.txt)。
 
@@ -51,8 +51,8 @@ pwsh -File scripts/check-installed-desktop.ps1 -Installer "安装包路径.exe" 
 - 打开或导入混排画板，移动图形、调整绑定连线并撤销。用实体触控板平移、缩放，在不同 DPI 的显示器间移动窗口，核对指针命中与文字清晰度。
 - 用中文输入法编辑流程节点和脑图主题，检查候选词确认、Tab、Enter、Esc 和失焦。用系统剪贴板复制文字、图片和混合选区。
 - 用压感笔试写轻重笔画，让手掌和笔尖同时接触，再测试橡皮和撤销。用鼠标复查等宽笔迹。
-- 在窄窗口检查左下角四组画布导航和底部绘图工具的位置。通过「视图 → 视图设置」切换浅色、深色和跟随系统，检查窗口标题栏和顶部菜单栏。打开第二个工作台，在窗口之间切换后再打开菜单。切换全屏，再用右上角「设置」确认面板的位置与内容。
-- 通过「文件 → 新建画板」和 Ctrl+N 打开独立空白窗口，确认原窗口仍可操作。分别检查右上角「设置」中的两种未命名关闭策略。桌面自动保存遇到重名时应创建新文件。询问路径时，取消应回到当前画板，确认后应保存并关闭。
+- 在窄窗口检查顶部工具栏、文件页、左下角画布导航和底部绘图工具的位置。通过「视图 → 视图设置」切换浅色、深色和跟随系统，检查标题栏、工具栏和文件页。用 Esc 返回画板。切换全屏，再用右上角「设置」确认面板的位置与内容。
+- 通过「文件 → 新建 → 空白画板」和 Ctrl+N 打开独立窗口，确认原窗口仍可操作。用「文件 → 打开」中的最近工程回到已打开的窗口。分别检查两种未命名关闭策略。桌面自动保存遇到重名时应创建新文件。询问路径时，取消应回到当前画板，确认后应保存并关闭。
 - 打开两份不同目录的同名工程。最小化其中一份，再从资源管理器打开它，检查原窗口恢复并保留选区和草稿。在设置中切换复用窗口，再打开第三份工程，检查最近活动的工作台及原工程的保存结果。分别重启验证两种启动设置，并移走上次工程验证空白回退。
 - 将「启动时」设为「新建空白画板」。从含中文及空格的路径打开工程，编辑后在工程旁核对同名 `.mgcanvas-recovery`。结束桌面进程，再启动并检查空白画板。重新打开原工程时选择恢复，核对最新已写入的内容、图片和文字草稿。正常关闭后确认工程可直接重开并核对恢复文件清理。用副本模拟主文件已由外部修改，检查能否单独恢复草稿。
 

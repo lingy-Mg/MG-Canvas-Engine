@@ -1,15 +1,15 @@
 import {Control,useView,useWorkspace} from "./Controls.tsx";
 import {HeaderGlyph,WorkspaceViewMenu} from "./HeaderCanvasActions.tsx";
 
-export function NativeCanvasControls(){
+export function NativeCanvasControls({floatingSettings=true}:{floatingSettings?:boolean}){
   const fullscreen=useView(useWorkspace().control("fullscreen")).selected;
   return <>
-    <div id="canvas-utilities" data-canvas-top role="group" aria-label="画布设置">
+    {floatingSettings&&<div id="canvas-utilities" data-canvas-top role="group" aria-label="画布设置">
       <WorkspaceViewMenu floating/>
       <Control as="button" id="desktop-settings-open" type="button" className="workspace-command" aria-label="设置" title="设置" aria-haspopup="dialog" aria-controls="desktop-settings">
         <HeaderGlyph name="settings"/>
       </Control>
-    </div>
+    </div>}
     <div id="canvas-navigation" data-canvas-bottom role="group" aria-label="画布导航">
       <div className="canvas-navigation-unit" role="group" aria-label="缩放">
         <Control as="button" id="zoom-out" className="workspace-command" aria-label="缩小" title="缩小" type="button"><HeaderGlyph name="minus"/></Control>

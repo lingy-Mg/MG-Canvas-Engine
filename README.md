@@ -32,7 +32,7 @@
 | 一份会议提纲 | 从 Markdown、OPML 或 Word（`.docx`）导入脑图。用「大纲」逐条编辑，切回「脑图」查看自动排好的分支。 |
 | 几张参考图和零散笔记 | 把图片、便签、Markdown 文档和表格放在一起，用压感笔圈出重点，也可以把脑图主题直接连到流程节点。 |
 | 一张要分享的画板 | 导出整板 PNG，或将整板复制为 Markdown 粘贴到文档或 AI 对话。把 `.mgcanvas` 工程发给对方，连同内嵌图片和可下载附件一起交接。 |
-| 一棵要放进报告的脑图 | 在 Windows 的「文件 → 导出脑图」里选 SVG、PDF 或 PowerPoint。SVG 保留矢量图形与文字，PDF 和 PowerPoint 各把脑图放在一页。 |
+| 一棵要放进报告的脑图 | 在 Windows 的「文件 → 导出」页面下方选择脑图的 SVG、PDF 或 PowerPoint。SVG 保留矢量图形与文字，PDF 和 PowerPoint 各把脑图放在一页。 |
 
 [画布操作与快捷键](docs/Editing.md) · [脑图导入与导出](docs/Editing.md#思维导图) · [整板 Markdown](docs/Editing.md#整板-markdown)
 

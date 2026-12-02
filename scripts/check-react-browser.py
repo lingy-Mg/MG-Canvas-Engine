@@ -445,6 +445,7 @@ def native_menu(page, action):
 def verify_native_shell(page):
     expect(page.locator(".native-workspace #viewport")).to_be_visible()
     expect(page.locator(".header, #layers-panel, #toggle-layers, #save")).to_have_count(0)
+    expect(page.get_by_role("banner", name="工作台菜单")).to_be_visible()
     verify_canvas_focus(page)
     window = page.viewport_size
     for width in (1280, 1279, 1266, 1261, 1152, 800, 480, 400):
@@ -529,14 +530,50 @@ def verify_native_shell(page):
     page.set_viewport_size(window)
 
 
+def verify_windows_file_center(page):
+    center = page.locator("#desktop-file-center")
+    trigger = page.locator("#desktop-file")
+    trigger.press("Enter")
+    expect(center.get_by_role("heading", name="开始", exact=True)).to_be_visible()
+    expect(center.get_by_role("button", name="返回画板")).to_be_focused()
+    expect(center.get_by_role("button", name="开始", exact=True)).to_have_attribute("aria-current", "page")
+    center.get_by_role("button", name="新建", exact=True).click()
+    expect(center.get_by_role("heading", name="新建画板")).to_be_visible()
+    expect(center.locator('[data-workbench-command="project-new"]')).to_be_visible()
+    center.get_by_role("button", name="打开", exact=True).click()
+    expect(center.get_by_role("heading", name="打开工程")).to_be_visible()
+    expect(center.get_by_role("heading", name="最近打开")).to_be_visible()
+    recent = "C:/Boards/最近使用的工程.mgcanvas"
+    center.get_by_role("button", name="最近使用的工程.mgcanvas").click()
+    expect(center).to_be_hidden()
+    assert page.evaluate("desktopTestFiles.openCalls.at(-1).recent") == recent
+
+    trigger.click()
+    center.get_by_role("button", name="恢复", exact=True).click()
+    expect(center.get_by_text("没有可恢复的未命名画板。")).to_be_visible()
+    center.get_by_role("button", name="导出", exact=True).click()
+    expect(center.get_by_role("heading", name="导出画板", exact=True)).to_be_visible()
+    expect(center.get_by_role("button", name="PowerPoint")).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(center).to_be_hidden()
+    expect(trigger).to_be_focused()
+
+    page.keyboard.press("Control+o")
+    assert page.evaluate("desktopTestFiles.openCalls.at(-1).recent ?? null") is None
+    page.locator(".desktop-toolbar-nav").get_by_text("视图", exact=True).click()
+    page.locator('.desktop-toolbar-nav [data-workbench-command="zoom-in"]').click()
+    expect(page.locator("#zoom-read")).to_have_text("125%")
+    page.locator("#zoom-reset").click()
+
+
 def verify_desktop_bridge(context, url):
     # Exercise the official Tauri JS wrapper against a queue in this isolated context.
     context.add_init_script("""{
       const state = {next: null, serial: 0, jobs: [], replies: new Map(),
-        preferences: {openMode: "newWindow", startup: "blank"}};
+        preferences: {openMode: "newWindow", startup: "blank", recentProjects: ["C:/Boards/最近使用的工程.mgcanvas"]}};
       const currentView = () => ({label: new URLSearchParams(location.search).get("window") || "main"});
       const files = window.desktopTestFiles = {
-        saves: [], checkpoints: [], bindings: [], draftReads: [], exports: {}, themes: [], closeRequests: 0, fullscreen: false,
+        saves: [], checkpoints: [], bindings: [], draftReads: [], exports: {}, themes: [], openCalls: [], closeRequests: 0, fullscreen: false,
         finish(result, error) {
           const save = state.save;
           state.save = undefined;
@@ -573,8 +610,8 @@ def verify_desktop_bridge(context, url):
           return Promise.resolve();
         }
         if (command === "desktop_open_project") {
-          if (!args.copy) throw Error("Expected the native import picker");
-          return Promise.resolve(files.imported);
+          files.openCalls.push(args);
+          return Promise.resolve(args.copy ? files.imported : {ok: false, code: "CANCELLED"});
         }
         if (command === "desktop_close_project") {
           files.closeRequests++;
@@ -666,6 +703,7 @@ def verify_desktop_bridge(context, url):
     assert page.evaluate("desktopTestFiles.draftReads") == []
     verify_native_shell(page)
     assert page.evaluate("desktopTestFiles.draftReads") != []
+    verify_windows_file_center(page)
     opened = invoke("open", fileName=FIXTURE.name, encoded="\ufeff" + encoded, fileId="original-file")
     assert opened["ok"], opened
     expect(page.locator("#status")).to_contain_text("项目已打开")

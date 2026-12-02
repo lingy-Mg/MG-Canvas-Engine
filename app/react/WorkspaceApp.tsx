@@ -13,9 +13,10 @@ import {ObjectEditingLayer} from "./ObjectEditingLayer.tsx";
 import {WorkspaceDialogs} from "./WorkspaceDialogs.tsx";
 import {PngExportDialog} from "./PngExportDialog.tsx";
 import {NativeCanvasControls} from "./NativeCanvasControls.tsx";
+import {DesktopWorkspaceChrome} from "./DesktopWorkspaceChrome.tsx";
 import {MindOutlineWorkbench} from "./MindOutlineWorkbench.tsx";
 import {MindQuickPanel} from "./MindQuickPanel.tsx";
-import {usesNativeWorkspace} from "../desktop-bridge.ts";
+import {usesNativeWorkspace,usesWindowsProjectFiles} from "../desktop-bridge.ts";
 import {isAndroidApp} from "../android-files.ts";
 import {PhoneCommandSheet} from "./PhoneCommandSheet.tsx";
 
@@ -35,13 +36,15 @@ export function WorkspaceApp({source}:{source:WorkspaceSource}){
   const [ui]=useState(()=>new WorkspaceUI());
   const bind=useCallback<BindCanvasViewport>(hosts=>startEditor(hosts,ui,source),[ui,source]);
   const native=usesNativeWorkspace(source);
+  const desktop=native&&usesWindowsProjectFiles();
   const android=isAndroidApp();
   return <WorkspaceContext.Provider value={ui}>
     <GlyphLibrary/>
-    <div id="workspace" className={native?"native-workspace":android?"android-workspace":undefined}>
+    <div id="workspace" className={desktop?"native-workspace windows-workspace":native?"native-workspace":android?"android-workspace":undefined}>
+      {desktop&&<DesktopWorkspaceChrome/>}
       {!native&&<><WorkspaceHeader android={android}/><LayersPanel/></>}
       <CanvasViewport bind={bind}>
-        {native&&<NativeCanvasControls/>}
+        {native&&<NativeCanvasControls floatingSettings={!desktop}/>}
         {android&&<Control as="output" id="canvas-notice" role="status" hidden/>}
         <span id="selection-count" role="status" aria-atomic="true" hidden></span>
         <Control as="output" id="flow-help" className="flow-help" aria-live="polite" hidden/>

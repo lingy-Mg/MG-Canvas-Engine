@@ -23,14 +23,12 @@ mod workbench {
         unused_desktop_project, ProjectDialog, ProjectFile, ProjectLocation, ProjectUpdate,
     };
     use super::desktop_queue::Job;
-    use super::desktop_settings::{
-        instance_storage, PreferenceChange, ProjectPreferences, ProjectSettings,
-    };
+    use super::desktop_settings::{instance_storage, PreferenceChange, ProjectSettings};
     use super::desktop_windows::{
         closed_workbench, OpenOrigin, OpenRoute, OpeningProject, ProjectFiles, ProjectWindow,
         Workbenches,
     };
-    use super::workbench_menu::{self, workbench_page};
+    use super::workbench_menu::workbench_page;
     use mg_canvas_desktop::desktop_control::{pipe, Failure, Request, PROJECT_WIRE_LIMIT};
     use serde::{Deserialize, Serialize};
     use serde_json::{json, Value};
@@ -189,7 +187,7 @@ mod workbench {
     async fn desktop_project_settings(
         webview: Webview,
         change: Option<PreferenceChange>,
-    ) -> Result<ProjectPreferences, String> {
+    ) -> Result<Value, String> {
         authorize(&webview)?;
         let owner = webview.clone();
         let (preferences, changed) =
@@ -205,7 +203,11 @@ mod workbench {
                 }
             }
         }
-        Ok(preferences)
+        Ok(json!({
+            "openMode": preferences.open_mode,
+            "startup": preferences.startup,
+            "recentProjects": webview.state::<Workbenches>().project_settings().recent_projects(),
+        }))
     }
 
     #[tauri::command]
@@ -611,7 +613,11 @@ mod workbench {
     }
 
     #[tauri::command]
-    async fn desktop_open_project(webview: Webview, copy: Option<bool>) -> Result<Value, String> {
+    async fn desktop_open_project(
+        webview: Webview,
+        copy: Option<bool>,
+        recent: Option<PathBuf>,
+    ) -> Result<Value, String> {
         authorize(&webview)?;
         let copy = copy.unwrap_or(false);
         let purpose = if copy {
@@ -619,7 +625,21 @@ mod workbench {
         } else {
             ProjectDialog::Open
         };
-        let Some(path) = choose_path(webview.window(), purpose, None).await? else {
+        let path = if let Some(path) = recent {
+            if copy
+                || !webview
+                    .state::<Workbenches>()
+                    .project_settings()
+                    .recent_projects()
+                    .contains(&path)
+            {
+                return Err("该工程已不在最近打开列表中。".into());
+            }
+            Some(path)
+        } else {
+            choose_path(webview.window(), purpose, None).await?
+        };
+        let Some(path) = path else {
             return Ok(json!({"ok":false,"code":"CANCELLED"}));
         };
         if copy {
@@ -1113,8 +1133,6 @@ mod workbench {
         main.visible = false;
         main.focus = false;
         let app = tauri::Builder::default()
-            .menu(workbench_menu::build)
-            .on_menu_event(workbench_menu::dispatch)
             .manage(workbenches)
             .on_page_load(|webview, payload| {
                 if matches!(payload.event(), tauri::webview::PageLoadEvent::Started) {
