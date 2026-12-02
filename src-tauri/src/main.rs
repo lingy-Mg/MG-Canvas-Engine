@@ -129,6 +129,18 @@ mod workbench {
     }
 
     #[tauri::command]
+    async fn desktop_show_project_recovery(webview: Webview) -> Result<(), String> {
+        let state = authorize(&webview)?;
+        if state.files.lock().await.pending.is_none() {
+            return Err("没有正在打开的工程。".into());
+        }
+        let window = webview
+            .get_webview_window(webview.label())
+            .ok_or_else(|| closed_workbench().message)?;
+        reveal(&window).map_err(|error| error.to_string())
+    }
+
+    #[tauri::command]
     async fn desktop_new_project(webview: Webview, app: AppHandle) -> Result<(), String> {
         authorize(&webview)?;
         create_project_window(&app)
@@ -138,16 +150,22 @@ mod workbench {
         let workbenches = app.state::<Workbenches>();
         let label = format!("project-{}", workbenches.id());
         workbenches.register(label.clone());
-        let result = build_project_window(app, &label).map(|window| activate(&window));
+        let result = build_project_window(app, &label, true).map(|window| activate(&window));
         if result.is_err() {
             workbenches.remove(&label);
         }
         result
     }
 
-    fn build_project_window(app: &AppHandle, label: &str) -> Result<WebviewWindow, String> {
+    fn build_project_window(
+        app: &AppHandle,
+        label: &str,
+        visible: bool,
+    ) -> Result<WebviewWindow, String> {
         let mut config = app.config().app.windows[0].clone();
         config.label = label.to_owned();
+        config.visible = visible;
+        config.focus = visible;
         WebviewWindowBuilder::from_config(app, &config)
             .and_then(|builder| builder.on_navigation(workbench_page).build())
             .map_err(|error| error.to_string())
@@ -157,6 +175,14 @@ mod workbench {
         let _ = window.unminimize();
         let _ = window.set_focus();
         window.state::<Workbenches>().focus(window.label());
+    }
+
+    fn reveal(window: &WebviewWindow) -> tauri::Result<()> {
+        if !window.is_visible()? {
+            window.show()?;
+            activate(window);
+        }
+        Ok(())
     }
 
     #[tauri::command]
@@ -804,7 +830,7 @@ mod workbench {
             return Failure::new("INVALID", "无法读取上次使用的工程。").result();
         }
         let window = if opening.new_window {
-            match build_project_window(app, &opening.label) {
+            match build_project_window(app, &opening.label, false) {
                 Ok(window) => window,
                 Err(error) => return Failure::new("IO", error).result(),
             }
@@ -814,18 +840,29 @@ mod workbench {
             };
             window
         };
-        activate(&window);
+        let first_frame = match window.is_visible() {
+            Ok(visible) => !visible,
+            Err(error) => return Failure::new("IO", error.to_string()).result(),
+        };
+        if !first_frame {
+            activate(&window);
+        }
         let id = file.id.clone();
         state.files.lock().await.pending = Some(file);
         let result = state
             .queue
             .submit(
                 "open",
-                json!({"fileName":file_name,"encoded":encoded,"fileId":id,"recovery":recovery,"restoreLast":opening.restore_last}),
+                json!({"fileName":file_name,"encoded":encoded,"fileId":id,"recovery":recovery,"restoreLast":opening.restore_last,"firstFrame":first_frame}),
                 pipe::OPEN_TIMEOUT,
             )
             .await;
         state.files.lock().await.pending = None;
+        if first_frame && result["ok"] == true {
+            if let Err(error) = reveal(&window) {
+                return Failure::new("IO", error.to_string()).result();
+            }
+        }
         result
     }
 
@@ -962,6 +999,15 @@ mod workbench {
         }
     }
 
+    fn finish_failed_startup(app: &AppHandle, restore_last: bool, result: Value) {
+        if let Some(window) = app.get_webview_window("main") {
+            let _ = reveal(&window);
+        }
+        if !restore_last {
+            let _ = std::thread::spawn(move || show_failure(&result));
+        }
+    }
+
     async fn flush_project_settings(settings: Arc<ProjectSettings>) -> bool {
         tokio::task::spawn_blocking(move || settings.flush())
             .await
@@ -1012,19 +1058,13 @@ mod workbench {
 
         let workbenches = Workbenches::default();
         workbenches.register("main".into());
-        let (start_server, startup) = std::sync::mpsc::sync_channel::<AppHandle>(1);
+        let (start_server, startup) =
+            std::sync::mpsc::sync_channel::<(AppHandle, Option<(PathBuf, bool)>)>(1);
         let (stop_server, shutdown) = tokio::sync::oneshot::channel();
         let worker = std::thread::spawn(move || {
-            if let Ok(app) = startup.recv() {
+            if let Ok((app, initial)) = startup.recv() {
                 let settings = app.state::<Workbenches>().project_settings();
                 runtime.block_on(async move {
-                    let initial = match request {
-                        Request::Open { path } => Some((path, false)),
-                        _ => app
-                            .state::<Workbenches>()
-                            .startup_project()
-                            .map(|path| (path, true)),
-                    };
                     if let Some((path, restore_last)) = initial {
                         // Claim the startup project before serving forwarded opens of the same file.
                         match prepare_open(&app, path, OpenOrigin::Startup { restore_last }).await {
@@ -1032,16 +1072,13 @@ mod workbench {
                                 let initial_app = app.clone();
                                 tokio::spawn(async move {
                                     let result = run_open(&initial_app, opening).await;
-                                    if !restore_last
-                                        && result["ok"] != true
-                                        && result["code"] != "CANCELLED"
-                                    {
-                                        let _ = std::thread::spawn(move || show_failure(&result));
+                                    if result["ok"] != true {
+                                        finish_failed_startup(&initial_app, restore_last, result);
                                     }
                                 });
                             }
-                            Err(failure) if !restore_last => {
-                                let _ = std::thread::spawn(move || show_failure(&failure.result()));
+                            Err(failure) => {
+                                finish_failed_startup(&app, restore_last, failure.result())
                             }
                             _ => {}
                         }
@@ -1060,6 +1097,10 @@ mod workbench {
             runtime.shutdown_background();
         });
 
+        let mut context = mg_canvas_desktop::desktop_context();
+        let main = &mut context.config_mut().app.windows[0];
+        main.visible = false;
+        main.focus = false;
         let app = tauri::Builder::default()
             .menu(workbench_menu::build)
             .on_menu_event(workbench_menu::dispatch)
@@ -1119,6 +1160,7 @@ mod workbench {
             .invoke_handler(tauri::generate_handler![
                 desktop_next,
                 desktop_complete,
+                desktop_show_project_recovery,
                 desktop_new_project,
                 desktop_close_project,
                 desktop_project_settings,
@@ -1133,11 +1175,19 @@ mod workbench {
             ])
             .setup(move |app| {
                 let settings = ProjectSettings::for_app(app.path().app_local_data_dir().ok());
-                app.state::<Workbenches>().init_settings(settings);
-                start_server.send(app.handle().clone())?;
+                let workbenches = app.state::<Workbenches>();
+                workbenches.init_settings(settings);
+                let initial = match request {
+                    Request::Open { path } => Some((path, false)),
+                    _ => workbenches.startup_project().map(|path| (path, true)),
+                };
+                if initial.is_none() {
+                    reveal(&app.get_webview_window("main").expect("main workbench"))?;
+                }
+                start_server.send((app.handle().clone(), initial))?;
                 Ok(())
             })
-            .build(mg_canvas_desktop::desktop_context());
+            .build(context);
         // Return from the event loop so the primary instance can finish writing recent settings.
         let result = app.map(|app| app.run_return(|_, _| {}));
         let _ = stop_server.send(());

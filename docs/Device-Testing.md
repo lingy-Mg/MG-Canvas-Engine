@@ -30,7 +30,7 @@ npm run desktop:build
 
 已有 Windows 桌面和命令行二进制时，可运行 `python scripts/check-desktop-recovery.py --gui 路径/mg-canvas-desktop.exe --cli 路径/mgcanvas.exe`。脚本在隔离实例中检查原生菜单、画布导航、强制结束后的恢复和正常关闭时的保存，并通过 Python Playwright 连接 WebView2。
 
-运行 `python scripts/check-desktop-windows.py --gui 路径/mg-canvas-desktop.exe --cli 路径/mgcanvas.exe`，验收工程窗口去重、两种打开方式、复用时的恢复与保存，以及正常退出后立即重启时的两种启动行为。脚本还会模拟设置文件被占用，验证同一路径可重试，以及强制结束后按最后一次成功写入的路径启动。脚本通过 Python Playwright 连接隔离实例的 WebView2，并操作 Windows 原生窗口。
+运行 `python scripts/check-desktop-windows.py --gui 路径/mg-canvas-desktop.exe --cli 路径/mgcanvas.exe`，验收工程窗口去重、两种打开方式、复用时的恢复与保存，以及正常退出后立即重启时的两种启动行为。脚本检查新窗口打开工程后可见、有恢复草稿时会显示选择框，并模拟设置文件被占用，验证同一路径可重试，以及强制结束后按最后一次成功写入的路径启动。脚本通过 Python Playwright 连接隔离实例的 WebView2，并操作 Windows 原生窗口。
 
 验证 Windows 深目录写入时，运行 Rust 回归 `publishes_from_long_staging_paths_and_to_long_destinations`，并用 `mgcanvas.exe png` 向深目录导出。回归覆盖暂存文件名超过系统普通路径长度、目标路径本身超过该长度，以及目标文件已存在时的覆盖保护。
 

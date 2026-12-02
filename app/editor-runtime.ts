@@ -124,7 +124,7 @@ import {topicCompletionAction} from "../features/mindmap-completion.ts";
 import { topicBox,topicStructureView,topicTier } from "../features/mindmap-layout.ts";
 import { demo,demoTitle } from "./demo.ts";
 import { attachBridge, watchInspector } from "./cli-bridge.ts";
-import {attachDesktopBridge,bindDesktopProject,checkpointDesktop,closeDesktopProject,desktopFullscreen,desktopProjectPreferences,desktopProjectUpdate,isNewNativeWindow,isOpeningProjectWindow,listDesktopDrafts,newDesktopProject,openDesktopFile,openDesktopMindMap,readDesktopDraft,saveDesktopExport,saveDesktopProject,setDesktopFullscreen,usesNativeWorkspace,usesWindowsProjectFiles} from "./desktop-bridge.ts";
+import {attachDesktopBridge,bindDesktopProject,checkpointDesktop,closeDesktopProject,desktopFullscreen,desktopProjectPreferences,desktopProjectUpdate,isNewNativeWindow,listDesktopDrafts,newDesktopProject,openDesktopFile,openDesktopMindMap,readDesktopDraft,saveDesktopExport,saveDesktopProject,setDesktopFullscreen,showDesktopProjectRecovery,usesNativeWorkspace,usesWindowsProjectFiles} from "./desktop-bridge.ts";
 import type {DesktopOpen,DesktopPreferenceChange,DesktopRecovery,DesktopSavedProject,DesktopSaveMode} from "./desktop-bridge.ts";
 import {isAndroidApp,saveAndroidFile} from "./android-files.ts";
 import type {MindMapExportFormat} from "./mindmap-export.ts";
@@ -201,7 +201,6 @@ ui.patch("file-recovery",{hidden:desktop});
 for(const id of ["desktop-open","desktop-save-as","desktop-legacy-open","desktop-save-settings","desktop-project-settings"])ui.patch(id,{hidden:!desktop});
 ui.patch("desktop-settings-open",{hidden:!nativeWorkspace});
 if(desktop)ui.patch("project-open",{caption:"导入为副本…",title:"导入为未命名画板", "aria-label":"导入为副本"});
-if(desktop&&isOpeningProjectWindow())required("workspace").inert=true;
 let liveCommands: Awaited<ReturnType<typeof attachBridge>>|undefined;
 const view = new CanvasView(canvas,{cardPlaceholders:true,overviewDetail:true});
 const pointerFeedback=new PointerFeedback(hosts.feedback);
@@ -340,7 +339,8 @@ ui.on("frame-rate","change",()=>{
   try{window.localStorage.setItem(rateKey,rate);}catch{/* This session keeps the chosen limit. */}
   invalidate();
 });
-const imageCache=new ImageCache(()=>{cameraRaster.clear();clearInteractionRaster();priorPaint=undefined;invalidate();});
+const createImageCache=()=>new ImageCache(()=>{cameraRaster.clear();clearInteractionRaster();priorPaint=undefined;invalidate();});
+let imageCache=createImageCache();
 const requestDisplay=createViewportFrameRequest(displayFrame,lifetime.signal);
 let repaintMain=false,hoverPoint:Point|undefined,hoveringConnection=false;
 let pendingPreview:{id:number;point:Point;snap:boolean;bypass:boolean}|undefined;
@@ -1258,9 +1258,12 @@ function flushPointerPreview(){
   pendingPreview=undefined;
   if(move&&editor.previewsOnFrame(move.id))editor.move(move.id,move.point,move.snap,move.bypass);
 }
-function displayFrame(timestamp:number){
-    if(viewportPaused)return;
-    if(!pace.ready(Number.isFinite(timestamp)?timestamp:performance.now())){requestDisplay();return;}
+function displayFrame(timestamp:number,firstFrame=false){
+    // A hidden workbench has no animation frames until Windows shows it.
+    if(!firstFrame){
+      if(viewportPaused)return;
+      if(!pace.ready(Number.isFinite(timestamp)?timestamp:performance.now())){requestDisplay();return;}
+    }
     const traceStart=performance.now();
     flushingPreview=true;
     try{flushPointerPreview();}finally{flushingPreview=false;}
@@ -4170,7 +4173,7 @@ async function openLegacyDesktop(){
   }catch(error){if(current())savedHint="旧版现场读取失败 · "+String(error);}
   finally{legacy.recovery.dispose();readCopies.abort();updateStatus();}
 }
-function recoveryChoice(fileName:string,original:boolean,copyOnly:boolean):Promise<string>{
+function recoveryChoice(fileName:string,original:boolean,copyOnly:boolean,firstFrame?:boolean):Promise<string>{
   const dialog=required<HTMLDialogElement>("desktop-project-recovery");
   const message=copyOnly?"原工程已变化或无法读取。可将恢复文件打开为单独的画板。":
     "工程旁有上次编辑的恢复文件。请选择恢复编辑或打开原工程。";
@@ -4179,16 +4182,20 @@ function recoveryChoice(fileName:string,original:boolean,copyOnly:boolean):Promi
     ui.patch("open-original-project",{hidden:!original});
     ui.patch("restore-project",{caption:copyOnly?"恢复为副本":"恢复编辑"});
   });
-  return chooseDialog(dialog,lifetime.signal);
+  const choice=chooseDialog(dialog,lifetime.signal);
+  if(firstFrame&&dialog.open)void showDesktopProjectRecovery().catch(()=>dialog.close("cancel"));
+  return choice;
 }
-type DesktopImport={fileId?:string;draftId?:string;recovery?:DesktopRecovery;restoreLast?:boolean};
-async function prepareProjectView(project:OpenProjectPackage,check:()=>void){
+type DesktopImport={fileId?:string;draftId?:string;recovery?:DesktopRecovery;restoreLast?:boolean;firstFrame?:boolean};
+async function prepareProjectView(project:OpenProjectPackage,check:()=>void,previews?:ImageCache){
   for(const {meta,bytes} of project.assets){
     check();
     if(!isImageAsset(meta))continue;
     const decoded=await decodeBrowserImage(bytes,{mime:meta.mime,width:meta.pixelWidth,height:meta.pixelHeight},{signal:lifetime.signal});
-    releaseBitmap(decoded.handle);
-    if(decoded.width!==meta.pixelWidth||decoded.height!==meta.pixelHeight)throw new Error("项目图片尺寸不一致。");
+    if(decoded.width!==meta.pixelWidth||decoded.height!==meta.pixelHeight){
+      releaseBitmap(decoded.handle);throw new Error("项目图片尺寸不一致。");
+    }
+    if(previews)previews.add(meta.id,decoded.handle);else releaseBitmap(decoded.handle);
   }
   check();
   const doc=project.document;
@@ -4213,6 +4220,7 @@ async function importProject(fileName:string,read:()=>ProjectInput|undefined|Pro
       (!native||!projectOpenBlockers().some(reason=>reason!=="REOPENING"));
   }
   const superseded=Symbol("project open superseded");
+  let previews:ImageCache|undefined;
   function changed():CanvasToolPayload{
     savedHint="已有新修改，未切换画板";
     return {ok:false,code:"BUSY",message:savedHint};
@@ -4232,7 +4240,7 @@ async function importProject(fileName:string,read:()=>ProjectInput|undefined|Pro
         let recoveredDraft:TextDraft|undefined;
         try{recoveredDraft=checkedHead({version:1,token:"desktop",camera:editor.camera,draft:native.recovery.draft??undefined}).draft;}
         catch{/* A valid project can still be restored without the draft. */}
-        const choice=native.draftId?"restore":await recoveryChoice(fileName,Boolean(project),native.recovery.copyOnly||!project);
+        const choice=native.draftId?"restore":await recoveryChoice(fileName,Boolean(project),native.recovery.copyOnly||!project,native.firstFrame);
         if(!stillCurrent())return changed();
         if(choice!=="restore"&&(choice!=="original"||!project))return {ok:false,code:"CANCELLED",message:"已取消打开项目。"};
         if(choice==="restore"){
@@ -4242,8 +4250,9 @@ async function importProject(fileName:string,read:()=>ProjectInput|undefined|Pro
       }catch(error){if(!project)throw error;}
     }
     if(!project)throw decodeError??new Error("无法读取工程或恢复文件。");
-    const doc=project.document;
-    const projection=await prepareProjectView(project,()=>{if(!stillCurrent())throw superseded;});
+    const opened=project,doc=opened.document;
+    if(native?.firstFrame)previews=createImageCache();
+    const projection=await prepareProjectView(project,()=>{if(!stillCurrent())throw superseded;},previews);
     if(!stillCurrent())return changed();
     if(desktop){
       if(native?.fileId&&textOverlay.active){
@@ -4257,10 +4266,15 @@ async function importProject(fileName:string,read:()=>ProjectInput|undefined|Pro
     }
     if(desktop)workspace.inert=false;
     reopening=false;
-    adopt(project,Boolean(fileId)&&!useRecovery,{title:project.title,fileName},draft,fileId,native?.draftId,saved=>{
+    const install=()=>adopt(opened,Boolean(fileId)&&!useRecovery,{title:opened.title,fileName},draft,fileId,native?.draftId,saved=>{
+      if(previews){imageCache=previews;previews=undefined;}
       openingProjection=projection;
       editor.openValidated(doc,saved);
     });
+    if(native?.firstFrame){
+      present(install);
+      size();displayFrame(performance.now(),true);
+    }else install();
     if(activeCopy&&isSaveSlot(activeCopy)&&importedVersion&&importedVersion!==2&&copyVersion(activeCopy)===importedVersion&&
       localCopies!.baseline(activeCopy)!==undefined&&localCopies!.baseline(activeCopy)!==bytes)unopenedLocalBoard=true;
     if(native&&!draft)canvas.focus({preventScroll:true});
@@ -4274,6 +4288,7 @@ async function importProject(fileName:string,read:()=>ProjectInput|undefined|Pro
     return {ok:false,code:"INVALID",message};
   }
   finally{
+    previews?.reset();
     if(desktop)workspace.inert=false;
     reopening=false;
     if(field?.isConnected&&document.hasFocus())field.focus({preventScroll:true});

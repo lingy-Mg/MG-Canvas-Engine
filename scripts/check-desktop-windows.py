@@ -46,7 +46,7 @@ def minimize_active(pid):
     return lambda: not user32.IsIconic(hwnd) and foreground_window(pid) == hwnd
 
 
-def close_last_window(process, page):
+def visible_workbenches(pid):
     user32 = ctypes.WinDLL("user32")
     callback = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
     user32.EnumWindows.argtypes = [callback, wintypes.LPARAM]
@@ -54,22 +54,28 @@ def close_last_window(process, page):
     user32.GetMenu.argtypes = [wintypes.HWND]
     user32.GetMenu.restype = wintypes.HMENU
     user32.IsWindowVisible.argtypes = [wintypes.HWND]
+    windows = []
+
+    @callback
+    def owned(hwnd, _):
+        owner = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
+        if owner.value == pid and user32.IsWindowVisible(hwnd) and user32.GetMenu(hwnd):
+            windows.append(hwnd)
+        return True
+
+    assert user32.EnumWindows(owned, 0)
+    return set(windows)
+
+
+def close_last_window(process, page):
+    user32 = ctypes.WinDLL("user32")
     user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
 
     def last_workbench():
         # A visible workbench can close normally when another application has focus.
-        windows = []
-
-        @callback
-        def owned(hwnd, _):
-            pid = wintypes.DWORD()
-            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-            if pid.value == process.pid and user32.IsWindowVisible(hwnd) and user32.GetMenu(hwnd):
-                windows.append(hwnd)
-            return True
-
-        assert user32.EnumWindows(owned, 0)
-        return windows[0] if len(windows) == 1 else None
+        windows = visible_workbenches(process.pid)
+        return next(iter(windows)) if len(windows) == 1 else None
 
     with page.expect_event("close"):
         hwnd = wait_for(last_workbench)
@@ -153,6 +159,15 @@ def verify(cli, gui, work):
         data["document"]["id"] = key
         path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
         return path
+
+    def write_recovery(path, title):
+        original = path.read_bytes()
+        recovery = json.loads(original)
+        recovery["title"] = title
+        payload = hashlib.sha256(original).hexdigest().encode() + b"\nnull\n" + json.dumps(recovery).encode()
+        sidecar = path.with_suffix(".mgcanvas-recovery")
+        sidecar.write_bytes(b"MG-CANVAS-RECOVERY/1\n" + hashlib.sha256(payload).hexdigest().encode() + b"\n" + payload)
+        return sidecar
 
     first = project("one", "工程甲", "windows-a")
     second = project("two", "工程乙", "windows-b")
@@ -249,12 +264,19 @@ def verify(cli, gui, work):
                 assert launch(first).wait(timeout=20) == 0
             a = opened.value
             title(a, "工程甲")
+            wait_for(lambda: len(visible_workbenches(running.pid)) == 2)
             title(main, "未命名")
             verify_external_sync(a, first)
+            write_recovery(second, "乙的恢复内容")
             with context.expect_page() as opened, ThreadPoolExecutor(max_workers=2) as clients:
-                replies = list(clients.map(lambda path: command("open", path), (second, second_spelling)))
+                clients_open = [clients.submit(command, "open", path) for path in (second, second_spelling)]
+                b = opened.value
+                dialog = b.locator("#desktop-project-recovery")
+                expect(dialog).to_be_visible()
+                wait_for(lambda: len(visible_workbenches(running.pid)) == 3)
+                dialog.get_by_role("button", name="打开原工程").click()
+                replies = [client.result() for client in clients_open]
                 assert all(reply["ok"] for reply in replies), replies
-            b = opened.value
             title(b, "工程乙")
             assert len(context.pages) == 3
 
@@ -301,12 +323,7 @@ def verify(cli, gui, work):
             b.locator("#tool-text").click()
             b.locator("#canvas").click(position={"x": 240, "y": 250})
             draft.fill("切换前正在编辑")
-            original = third.read_bytes()
-            recovery = json.loads(original)
-            recovery["title"] = "丙的恢复内容"
-            payload = hashlib.sha256(original).hexdigest().encode() + b"\nnull\n" + json.dumps(recovery).encode()
-            sidecar = third.with_suffix(".mgcanvas-recovery")
-            sidecar.write_bytes(b"MG-CANVAS-RECOVERY/1\n" + hashlib.sha256(payload).hexdigest().encode() + b"\n" + payload)
+            sidecar = write_recovery(third, "丙的恢复内容")
             with ThreadPoolExecutor(max_workers=1) as client:
                 pending = client.submit(command, "open", third)
                 dialog = b.locator("#desktop-project-recovery")

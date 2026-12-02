@@ -534,6 +534,17 @@ def verify_desktop_bridge(context, url):
           else save.resolve(result);
         },
       };
+      if (currentView().label === "project-open-first-frame") {
+        // A hidden WebView2 can suppress animation frames while the project is opening.
+        Object.defineProperty(document, "hidden", {value: true});
+        window.requestAnimationFrame = () => 0;
+        const drawImage = CanvasRenderingContext2D.prototype.drawImage;
+        files.paintedImages = 0;
+        CanvasRenderingContext2D.prototype.drawImage = function (...args) {
+          drawImage.apply(this, args);
+          if (this.canvas.id === "canvas") files.paintedImages++;
+        };
+      }
       window.isTauri = true;
       window.__TAURI_INTERNALS__ = {
         metadata: {get currentWebview() { return currentView(); }, get currentWindow() { return currentView(); }},
@@ -619,6 +630,15 @@ def verify_desktop_bridge(context, url):
 
     def invoke(action, **args):
         return invoke_on(page, action, **args)
+
+    first_frame = context.new_page()
+    first_frame.goto(url + "?window=project-open-first-frame")
+    picture = ROOT / "docs/fixtures/M5AE-Image-Cache.mgcanvas"
+    result = invoke_on(first_frame, "open", fileName=picture.name, encoded=picture.read_text(encoding="utf-8"),
+                       fileId="first-frame-file", firstFrame=True)
+    assert result["ok"], result
+    assert first_frame.evaluate("desktopTestFiles.paintedImages") > 0
+    first_frame.close()
 
     encoded = FIXTURE.read_text(encoding="utf-8")
     expected = json.loads(encoded)
