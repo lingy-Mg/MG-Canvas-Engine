@@ -1,3 +1,4 @@
+import {useState} from "react";
 import {Control,useView,useWorkspace} from "./Controls.tsx";
 import {HeaderGlyph} from "./HeaderCanvasActions.tsx";
 import {BrandMark} from "./BrandMark.tsx";
@@ -5,22 +6,17 @@ import {frameRates} from "../frame-pace.ts";
 
 const recoveryCopies=["other","legacy","fourth","fifth","sixth","seventh","eighth","ninth"];
 
-export function PhoneMenuButtons(){
-  return <>
-    <Control as="button" id="phone-file" type="button" className="tool phone-dock-menu" aria-haspopup="dialog" aria-controls="phone-menu">
-      <HeaderGlyph name="file"/><span>文件</span>
-    </Control>
-    <Control as="button" id="phone-view" type="button" className="tool phone-dock-menu" aria-haspopup="dialog" aria-controls="phone-menu">
-      <HeaderGlyph name="display"/><span>画布</span>
-    </Control>
-  </>;
+export function PhoneCanvasButton(){
+  return <Control as="button" id="phone-view" type="button" className="tool phone-dock-menu" aria-haspopup="dialog" aria-controls="phone-menu">
+    <HeaderGlyph name="display"/><span>画布</span>
+  </Control>;
 }
 
 function PhoneAction({command,label,icon,keepOpen=false}:{
   command:string;label:string;icon:string;keepOpen?:boolean;
 }){
   const ui=useWorkspace(),state=useView(ui.control(command));
-  return <button type="button" className="phone-action" disabled={state.disabled}
+  return <button type="button" className="phone-action" data-command={command} disabled={state.disabled}
     hidden={state.hidden} aria-pressed={state["aria-pressed"]??state.selected}
     onClick={event=>{
       if(!keepOpen)event.currentTarget.closest("dialog")?.close();
@@ -44,14 +40,23 @@ function PhoneTheme({setting,label,icon}:{setting:string;label:string;icon:strin
 export function PhoneCommandSheet(){
   const ui=useWorkspace(),zoom=useView(ui.control("zoom-read"));
   const history=useView(ui.control("file-recovery"));
-  return <dialog id="phone-menu" className="phone-sheet" aria-label="文件">
+  const [page,setPage]=useState<"file"|"settings">("file");
+  return <dialog id="phone-menu" className="phone-sheet" aria-labelledby="phone-menu-title">
     <div className="phone-sheet-heading">
       <BrandMark/>
-      <Control as="h2" id="phone-menu-title">文件</Control>
+      <Control as="h2" id="phone-menu-title">菜单</Control>
       <Control as="button" id="phone-menu-close" type="button" className="workspace-command"
         aria-label="关闭面板" autoFocus><HeaderGlyph name="close"/></Control>
     </div>
-    <div className="phone-sheet-body" data-phone-page="file">
+    <div className="phone-drawer-pages" role="group" aria-label="菜单页面">
+      <button type="button" aria-pressed={page==="file"} aria-controls="phone-file-page" onClick={()=>setPage("file")}>
+        <HeaderGlyph name="file"/>文件
+      </button>
+      <button type="button" aria-pressed={page==="settings"} aria-controls="phone-settings-page" onClick={()=>setPage("settings")}>
+        <HeaderGlyph name="settings"/>设置
+      </button>
+    </div>
+    <div className="phone-sheet-body" id="phone-file-page" data-phone-page="menu" hidden={page!=="file"}>
       <PhoneAction command="project-new" label="新建画板" icon="plus"/>
       <PhoneAction command="project-open" label="打开文件…" icon="import"/>
       <PhoneAction command="project-export" label="导出工程…" icon="upload"/>
@@ -78,9 +83,13 @@ export function PhoneCommandSheet(){
       <PhoneAction command="phone-object-actions" label="所选对象的操作" icon="settings"/>
       <PhoneAction command="phone-copy" label="复制所选对象" icon="copy"/>
       <PhoneAction command="phone-paste" label="粘贴" icon="import"/>
-      <PhoneAction command="redo" label="重做" icon="history"/>
+      <PhoneAction command="redo" label="重做" icon="redo"/>
     </div>
-    <div className="phone-sheet-body" data-phone-page="settings">
+    <div className="phone-sheet-body" id="phone-settings-page" data-phone-page="settings" data-current={page==="settings"}>
+      <label className="phone-action phone-preference">
+        <HeaderGlyph name="hand"/><span>显示选择和平移工具</span>
+        <Control as="input" id="show-android-navigation" type="checkbox" checked={false}/>
+      </label>
       <PhoneAction command="drag-snap" label="拖动吸附" icon="snap" keepOpen/>
       <PhoneAppearance/>
       <label className="phone-frame-rate">最大帧率

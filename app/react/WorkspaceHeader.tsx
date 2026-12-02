@@ -22,6 +22,8 @@ export function WorkspaceHeader({android=false}:{android?:boolean}){
           <Control as="button" id="project-export-png" className="header-file-action" type="button"><HeaderGlyph name="upload"/>导出画板为 PNG…</Control>
           <Control as="button" id="desktop-save-as" className="header-file-action" type="button" hidden><HeaderGlyph name="save"/>另存为…</Control>
           <Control as="button" id="desktop-settings-open" className="header-file-action" type="button" hidden><HeaderGlyph name="sliders"/>设置</Control>
+          {android&&<Control as="button" id="tablet-settings-open" className="header-file-action" type="button"
+            aria-haspopup="dialog" aria-controls="phone-menu"><HeaderGlyph name="settings"/>设置</Control>}
           <Control as="button" id="desktop-drafts-open" className="header-file-action" type="button" hidden><HeaderGlyph name="history"/>恢复未命名画板…</Control>
           <Control as="button" id="desktop-legacy-open" className="header-file-action" type="button" hidden><HeaderGlyph name="history"/>打开旧版现场…</Control>
           <Control id="file-recovery" className="header-file-history">
@@ -38,9 +40,9 @@ export function WorkspaceHeader({android=false}:{android?:boolean}){
       <Control as="button" id="save" className="workspace-command header-save" type="button" aria-label={android?"保存工程副本":"保存"} title={android?"保存工程副本…":"保存（Ctrl+S）"}>
         <HeaderGlyph name="save"/><span className="header-command-label">{android?"保存副本":"保存"}</span>
       </Control>
-      {android&&<Control as="button" id="phone-settings" type="button" className="workspace-command phone-settings"
-        aria-label="设置" title="设置" aria-haspopup="dialog" aria-controls="phone-menu">
-        <HeaderGlyph name="settings"/>
+      {android&&<Control as="button" id="phone-menu-open" type="button" className="workspace-command phone-menu-open"
+        aria-label="菜单" title="菜单" aria-haspopup="dialog" aria-controls="phone-menu">
+        <HeaderGlyph name="menu"/>
       </Control>}
     </div>
     <HeaderCanvasActions/>

@@ -169,8 +169,8 @@ const required = <T extends HTMLElement>(id:string):T => {
 const {canvas,viewport}=hosts;
 const headerPopovers=root.querySelectorAll<HTMLElement>(".header-popover");
 const mainDock=required("main-tools"),creationTools=required("creation-tools"),creationToggle=required("toggle-creation");
-const shortTouchScreen="(max-height: 500px) and (pointer: coarse)";
-const compactTools=window.matchMedia(isAndroidApp()?"(max-width: 800px), "+shortTouchScreen:"(max-width: 800px)");
+const phoneView=isAndroidApp()?window.matchMedia("(max-width: 720px), (max-height: 500px)"):undefined;
+const compactTools=phoneView??window.matchMedia("(max-width: 800px)");
 const compactProperties=window.matchMedia("(max-width: 760px), (max-height: 520px)");
 const bottomControls=root.querySelectorAll<HTMLElement>(".tool-strip,[data-canvas-bottom]");
 const topControls=root.querySelectorAll<HTMLElement>("[data-canvas-top]");
@@ -192,7 +192,6 @@ const nativeWorkspace=usesNativeWorkspace(source);
 const desktop=nativeWorkspace&&usesWindowsProjectFiles();
 const android=isAndroidApp();
 const localPlace=android?"此设备":"此浏览器";
-const phoneView=android?window.matchMedia("(max-width: 720px), "+shortTouchScreen):undefined;
 let viewportPaused=false;
 const nativeWindow=window as Window&{__MGCANVAS_MINIMIZED__?:boolean};
 const newNativeWindow=nativeWorkspace&&isNewNativeWindow();
@@ -1802,7 +1801,7 @@ function startCanvasPointer(event:PointerEvent,finishedText:boolean){
   if(inkDown(event))return;
   if(textOverlay.active)return;
   event.preventDefault();
-  if(event.pointerType!=="touch")canvas.focus({preventScroll:true});
+  if(android||event.pointerType!=="touch")canvas.focus({preventScroll:true});
   const p=local(event);
   if(paths.mode){
     const first=paths.pointer;
@@ -4530,32 +4529,46 @@ async function exportMindMapFile(format:MindMapExportFormat){
 if(phoneView){
   const workspace=required("workspace");
   const sheet=required<HTMLDialogElement>("phone-menu");
+  const navigationKey="mgcanvas.android.showNavigation";
+  let showNavigation=false;
+  try{showNavigation=window.localStorage.getItem(navigationKey)==="true";}catch{/* preference is optional */}
+  const setNavigationTools=(visible:boolean)=>{
+    workspace.toggleAttribute("data-navigation-tools",visible);
+    ui.patch("show-android-navigation",{checked:visible});
+    if(!visible&&editor.tool==="hand")activateSelectionTool();
+    invalidate();
+  };
+  setNavigationTools(showNavigation);
+  ui.on("show-android-navigation","change",event=>{
+    const visible=(event.target as HTMLInputElement).checked;
+    setNavigationTools(visible);
+    try{window.localStorage.setItem(navigationKey,String(visible));}catch{/* applies for this session */}
+  });
   const syncPhone=()=>{
     workspace.toggleAttribute("data-phone",phoneView.matches);
-    if(!phoneView.matches&&sheet.open)sheet.close();
+    if(sheet.open)sheet.close();
     if(creationOpen())setCreationTools(false);
     invalidate();
   };
   syncPhone();
   listen(phoneView,"change",syncPhone);
-  function showPhoneMenu(page:"file"|"view"|"settings"){
-    if(!phoneView!.matches||sheet.open||reopening||root.querySelector("dialog[open]"))return;
+  function showPhoneMenu(page:"menu"|"view"|"settings"){
+    if(sheet.open||reopening||root.querySelector("dialog[open]"))return;
     textOverlay.finishOutside(null);
     if(textOverlay.active)return;
     dismissArrange();setCreationTools(false);formatBar.close();
     sheet.dataset.page=page;
     sheet.scrollTop=0;
-    const title=page==="file"?"文件":page==="view"?"画布":"设置";
+    const title=page==="menu"?"菜单":page==="view"?"画布":"设置";
     ui.patch("phone-menu-title",{caption:title});
     ui.patch("phone-object-actions",{hidden:!(editor.selectedIds.length||mind.selected)});
     ui.patch("phone-copy",{hidden:!editor.selectedIds.length});
-    sheet.setAttribute("aria-label",title);
     sheet.showModal();
     required("phone-menu-close").focus({preventScroll:true});
   }
-  ui.on("phone-file","click",()=>showPhoneMenu("file"));
+  ui.on("phone-menu-open","click",()=>showPhoneMenu("menu"));
+  ui.on("tablet-settings-open","click",()=>showPhoneMenu("settings"));
   ui.on("phone-view","click",()=>showPhoneMenu("view"));
-  ui.on("phone-settings","click",()=>showPhoneMenu("settings"));
   ui.on("phone-menu-close","click",()=>sheet.close());
   ui.on("phone-object-actions","click",()=>{
     const anchor={x:0,y:window.innerHeight};

@@ -1,12 +1,35 @@
-import {Control} from "./Controls.tsx";
+import {Control,useView,useWorkspace} from "./Controls.tsx";
 import {DockRail,InkSwatches,PaperSwatches} from "./DockPalettes.tsx";
 import {defaultPenColor} from "../ink-toolbar.ts";
 import {gridColumnChoices} from "../mind-structure-options.ts";
-import {PhoneMenuButtons} from "./PhoneCommandSheet.tsx";
+import {PhoneCanvasButton} from "./PhoneCommandSheet.tsx";
+import {HeaderGlyph} from "./HeaderCanvasActions.tsx";
+
+function PhoneQuickTool({tool,label}:{tool:"shapes"|"sticky";label:string}){
+  const ui=useWorkspace(),command="tool-"+tool,state=useView(ui.control(command));
+  return <button id={"phone-"+tool} type="button" className="tool phone-quick-tool" title={label} disabled={state.disabled}
+    aria-pressed={state["aria-pressed"]??false} aria-expanded={state["aria-expanded"]}
+    aria-controls={tool==="shapes"?"shape-palette":undefined}
+    onClick={event=>ui.dispatch(command,"click",event.nativeEvent)}>
+    <HeaderGlyph name={tool}/><span>{label}</span>
+  </button>;
+}
+
+function PhoneHistoryButton({command,label}:{command:"undo"|"redo";label:string}){
+  const ui=useWorkspace(),{disabled}=useView(ui.control(command));
+  return <button id={"phone-"+command} type="button" className="workspace-command" aria-label={label}
+    title={label} disabled={disabled??true} onClick={event=>ui.dispatch(command,"click",event.nativeEvent)}>
+    <HeaderGlyph name={command}/>
+  </button>;
+}
 
 export function ToolDock({phoneMenus=false}:{phoneMenus?:boolean}){
   return (
 <>
+    {phoneMenus&&<div id="phone-history" className="phone-history" role="group" aria-label="编辑历史" data-canvas-top>
+      <PhoneHistoryButton command="undo" label="撤销"/>
+      <PhoneHistoryButton command="redo" label="重做"/>
+    </div>}
     <Control as="div" id="path-tools" className="tool-strip secondary-tools" role="group" aria-label="路径操作" hidden>
       <Control as="label" id="path-segment-label" className="dock-control" hidden><svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-point"/></svg><span>段</span> <Control as="input" id="path-segment" type="number" inputMode="numeric" min="1" step="1" aria-label="选中路径段"/></Control>
       <Control as="button" id="path-insert" className="tool" type="button" aria-pressed="false" title="点路径插入，Enter 在选中段的参数中点插入" hidden><svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-insert"/></svg><span>插入顶点</span></Control>
@@ -75,6 +98,7 @@ export function ToolDock({phoneMenus=false}:{phoneMenus?:boolean}){
           <span>平移</span>
         </Control>
       </div>
+      {phoneMenus&&<><PhoneQuickTool tool="shapes" label="图形"/><PhoneQuickTool tool="sticky" label="便签"/></>}
       <Control as="button" id="toggle-creation" className="tool" type="button" aria-expanded="false"
         aria-controls="creation-tools" title="创作工具">
         <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.4"/><rect x="14" y="3" width="7" height="7" rx="1.4"/><rect x="3" y="14" width="7" height="7" rx="1.4"/><path d="M17.5 14v7m-3.5-3.5h7"/></svg>
@@ -82,7 +106,7 @@ export function ToolDock({phoneMenus=false}:{phoneMenus?:boolean}){
       </Control>
       <Control as="div" id="creation-tools" className="dock-group dock-creation" role="group" aria-label="创作工具">
         <Control as="button" id="tool-shapes" className="tool" type="button" title="图形" aria-controls="shape-palette" aria-expanded="false" aria-pressed="false">
-          <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="2.8" y="4.2" width="11.2" height="10" rx="2.1"/><path className="glyph-surface" d="m15.8 9 6.5 6.4-6.5 6.2-6.5-6.2Z"/></svg>
+          <HeaderGlyph name="shapes"/>
           <span>图形</span>
         </Control>
         <Control as="button" id="tool-connect" className="tool" type="button" title="连接" aria-pressed="false">
@@ -103,7 +127,7 @@ export function ToolDock({phoneMenus=false}:{phoneMenus?:boolean}){
           <span>文档</span>
         </Control>
         <Control as="button" id="tool-sticky" className="tool" type="button" title="放置便签" aria-pressed="false">
-          <svg aria-hidden="true" viewBox="0 0 24 24"><path className="glyph-surface" d="M4.4 3.7h15.1a1 1 0 0 1 1 1v9.6l-6.8 6.2H4.4a1 1 0 0 1-1-1V4.7a1 1 0 0 1 1-1Z"/><path d="M13.6 20.1v-5a1 1 0 0 1 1-1h5.5"/></svg>
+          <HeaderGlyph name="sticky"/>
           <span>便签</span>
         </Control>
         <Control as="button" id="tool-table" className="tool" type="button" title="放置表格" aria-pressed="false">
@@ -130,15 +154,15 @@ export function ToolDock({phoneMenus=false}:{phoneMenus?:boolean}){
       </Control>
       <div className="dock-group dock-history" role="group" aria-label="编辑历史">
         <Control as="button" id="undo" className="tool" type="button" title="撤销" disabled>
-          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M9 6 4 11l5 5M4 11h10a5 5 0 0 1 5 5v2"/></svg>
+          <HeaderGlyph name="undo"/>
           <span>撤销</span>
         </Control>
         <Control as="button" id="redo" className="tool" type="button" title="重做" disabled>
-          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m15 6 5 5-5 5m5-5H10a5 5 0 0 0-5 5v2"/></svg>
+          <HeaderGlyph name="redo"/>
           <span>重做</span>
         </Control>
       </div>
-      {phoneMenus&&<PhoneMenuButtons/>}
+      {phoneMenus&&<PhoneCanvasButton/>}
     </DockRail>
 </>
   );

@@ -418,7 +418,7 @@ button:disabled{cursor:default;opacity:.45}
 .main-tools .tool>svg{width:26px;height:26px;stroke-width:1.7}
 .main-tools .glyph-surface{fill:var(--dock-glyph-tint)}
 .main-tools .glyph-solid{fill:currentColor}
-#tool-sticky:not([aria-pressed=true]) .glyph-surface{fill:color-mix(in srgb,#dfae48 37%,var(--surface))}
+:is(#tool-sticky,#phone-sticky):not([aria-pressed=true]) .glyph-surface{fill:color-mix(in srgb,#dfae48 37%,var(--surface))}
 .main-tools .tool>span{
   position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap
 }
@@ -848,8 +848,9 @@ button:disabled{cursor:default;opacity:.45}
   #zoom-read{min-width:34px}
 }
 .android-workspace .header .workspace-command{min-width:44px;min-height:44px}
-.phone-brand,.workspace-command.phone-settings,.tool.phone-dock-menu{display:none}
-.android-workspace[data-phone]{--dock-height:64px;--dock-bottom:max(6px,env(safe-area-inset-bottom))}
+.phone-brand,.phone-history,.workspace-command.phone-menu-open,.main-tools :is(.phone-dock-menu,.phone-quick-tool){display:none}
+#workspace.android-workspace{--dock-height:64px}
+#workspace.android-workspace[data-phone]{--dock-bottom:max(6px,env(safe-area-inset-bottom))}
 .android-workspace[data-phone] .header{min-height:54px;padding:5px 12px}
 .android-workspace[data-phone] .header-document{flex:1;gap:10px}
 .android-workspace[data-phone] .header :is(#file-history,.header-save,.header-canvas-actions){display:none}
@@ -858,30 +859,26 @@ button:disabled{cursor:default;opacity:.45}
 .android-workspace[data-phone] .header-project{flex:1;max-width:none;border:0;padding:0}
 .android-workspace[data-phone] #project-title{font-size:16px;line-height:21px}
 .android-workspace[data-phone] #status{font-size:12px;line-height:16px}
-.android-workspace[data-phone] .header .phone-settings{
+.android-workspace[data-phone] .header .phone-menu-open{
   display:inline-flex;border-color:var(--line);background:var(--well)
 }
-.android-workspace[data-phone] .phone-settings .ui-icon{width:20px;height:20px}
+.android-workspace[data-phone] .phone-menu-open .ui-icon{width:20px;height:20px}
 .android-workspace[data-phone] #canvas-notice{max-width:calc(100% - 2 * var(--space))}
 .android-workspace[data-phone] #main-tools{
   display:flex;justify-content:center;gap:2px;width:min(480px,calc(100% - 12px));max-width:none;
   padding:4px;border-radius:18px;overflow:visible
 }
 .android-workspace[data-phone] #main-tools>.dock-group:not(.dock-creation){display:contents}
-.android-workspace[data-phone] #main-tools :is(#redo,.dock-key){display:none}
 .android-workspace[data-phone] #main-tools .tool:not(.dock-creation .tool){
   display:flex;flex:1 1 0;flex-direction:column;justify-content:center;gap:3px;width:auto;min-width:0;height:52px;
   padding:2px;border-radius:12px;font-size:11px;line-height:14px
 }
-.android-workspace[data-phone] #main-tools .tool>span{
+.android-workspace #main-tools .tool>span{
   position:static;width:auto;height:auto;overflow:visible;clip-path:none;white-space:nowrap
 }
-.android-workspace[data-phone] #main-tools .tool>svg{width:20px;height:20px}
-.android-workspace[data-phone] #phone-file{order:-1}
-.android-workspace[data-phone] #phone-view{order:1}
-@media(max-width:300px){
-  .android-workspace[data-phone] #main-tools{width:calc(100% - 4px);gap:0}
-}
+.android-workspace #main-tools .tool>svg{width:20px;height:20px}
+.android-workspace #main-tools .dock-key,
+.android-workspace[data-phone] #main-tools :is(#redo,.phone-quick-tool){display:none}
 .android-workspace[data-phone] #toggle-creation{border-color:var(--line);background:var(--well)}
 .android-workspace[data-phone] #toggle-creation[aria-expanded=true]{background:var(--soft)}
 .android-workspace[data-phone] #creation-tools{
@@ -896,6 +893,42 @@ button:disabled{cursor:default;opacity:.45}
   padding:6px 4px;border-radius:10px;font-size:12px
 }
 .android-workspace[data-phone] #creation-tools .tool-sep{display:none}
+
+@media(max-width:360px){
+  #workspace.android-workspace[data-phone]{--dock-height:50px;--dock-bottom:max(4px,env(safe-area-inset-bottom))}
+  .android-workspace[data-phone] #main-tools>.dock-group.dock-history{display:none}
+  .android-workspace[data-phone] .phone-history{
+    position:absolute;inset:var(--space) auto auto var(--space);z-index:4;display:flex;align-items:center;
+    padding:1px;border:1px solid var(--line);border-radius:10px;background:var(--surface);box-shadow:var(--toolbar-shadow)
+  }
+  .android-workspace[data-phone] .phone-history .workspace-command{width:44px;height:44px;padding:0;border-radius:7px}
+  .android-workspace[data-phone] :is(#canvas-notice,.flow-help){inset-block-start:calc(var(--space) + 54px)}
+  .android-workspace[data-phone] #main-tools{width:calc(100% - 4px);gap:1px;padding:2px;border-radius:13px}
+  .android-workspace[data-phone] #main-tools .tool:not(.dock-creation .tool){
+    min-width:44px;height:44px;padding:1px;gap:1px;border-radius:9px;font-size:10px
+  }
+  .android-workspace[data-phone] #main-tools .tool:not(.dock-creation .tool)>svg{width:18px;height:18px}
+  .phone-sheet [data-command=redo]{display:none}
+}
+@media(min-width:232px){
+  .android-workspace[data-phone] #main-tools #phone-shapes{display:flex}
+}
+@media(min-width:280px){
+  .android-workspace[data-phone] #main-tools #phone-sticky{display:flex}
+}
+
+.android-workspace:not([data-phone]) #main-tools{
+  width:min(1040px,calc(100% - 20px));max-width:none;gap:2px;padding:4px;overflow:visible
+}
+.android-workspace:not([data-phone]) #main-tools>.dock-group{display:contents}
+.android-workspace:not([data-phone]) #main-tools .tool{
+  display:flex;flex:1 1 0;flex-direction:column;justify-content:center;gap:3px;width:auto;min-width:44px;height:52px;
+  padding:2px;border-radius:10px;font-size:11px;line-height:14px
+}
+.android-workspace:not([data-phone]) #main-tools :is(#toggle-creation,.tool-sep,.phone-dock-menu,.phone-quick-tool){display:none}
+.android-workspace:not([data-navigation-tools]) #main-tools>.dock-group.dock-navigation,
+.android-workspace:not([data-navigation-tools]) #main-tools #tool-hand{display:none}
+.android-workspace:not([data-navigation-tools]) #main-tools>.dock-navigation:has(#tool-select[aria-pressed=false]){display:contents}
 .android-workspace[data-phone] #layers-panel{
   z-index:7;align-self:end;justify-self:center;width:min(480px,calc(100% - 12px));
   margin:0 0 calc(var(--dock-bottom) + var(--dock-height) + 6px);
@@ -913,6 +946,15 @@ button:disabled{cursor:default;opacity:.45}
   border:1px solid var(--line);border-radius:20px 20px 0 0;box-shadow:0 -10px 34px var(--shadow-lg)
 }
 .phone-sheet::backdrop{background:rgb(9 12 20 / .52)}
+.phone-sheet[data-page=menu]{
+  inset:0 0 0 auto;width:min(88%,400px);height:100%;max-height:none;margin:0;
+  border-radius:18px 0 0 18px;box-shadow:-10px 0 34px var(--shadow-lg)
+}
+.phone-sheet[data-page=settings]{inset:0;margin:auto;border-radius:16px}
+@media(prefers-reduced-motion:no-preference){
+  .phone-sheet[data-page=menu][open]{animation:phone-drawer-in .18s ease-out}
+  @keyframes phone-drawer-in{from{transform:translateX(100%)}}
+}
 .phone-sheet-heading{
   display:flex;align-items:center;gap:10px;position:sticky;inset-block-start:0;z-index:1;
   padding:8px 14px;border-bottom:1px solid var(--line);background:var(--surface)
@@ -920,14 +962,24 @@ button:disabled{cursor:default;opacity:.45}
 .phone-sheet-heading h2{flex:1;margin:0;font-size:17px;color:var(--head)}
 .phone-sheet-heading .workspace-command{width:44px;height:44px}
 .phone-sheet-body{display:none;padding:5px 10px max(12px,env(safe-area-inset-bottom))}
-.phone-sheet[data-page=file] [data-phone-page=file],
+.phone-sheet[data-page=menu] [data-phone-page=menu]:not([hidden]),
+.phone-sheet[data-page=menu] [data-phone-page=settings][data-current=true],
 .phone-sheet[data-page=view] [data-phone-page=view],
 .phone-sheet[data-page=settings] [data-phone-page=settings]{display:block}
+.phone-drawer-pages{display:none;gap:4px;margin:12px 10px 0;padding:3px;border-radius:10px;background:var(--well)}
+.phone-sheet[data-page=menu] .phone-drawer-pages{display:flex}
+.phone-drawer-pages button{
+  flex:1;display:flex;align-items:center;justify-content:center;gap:7px;min-height:44px;
+  border:1px solid transparent;border-radius:8px;background:transparent;color:var(--secondary);touch-action:manipulation
+}
+.phone-drawer-pages button[aria-pressed=true]{border-color:var(--line);background:var(--surface);color:var(--head)}
 .phone-action,.phone-file-group>summary{
   display:flex;align-items:center;gap:12px;min-height:48px;width:100%;padding:6px 10px;
   border:0;border-radius:9px;background:transparent;color:var(--text);text-align:start;font-size:14px;
   touch-action:manipulation
 }
+.phone-preference{cursor:pointer}
+.phone-preference input{margin-inline-start:auto;width:20px;height:20px;accent-color:var(--focus)}
 .phone-file-group>summary{list-style:none}
 .phone-file-group>summary::-webkit-details-marker{display:none}
 .phone-file-group>summary>.ui-icon:last-child{margin-inline-start:auto}
