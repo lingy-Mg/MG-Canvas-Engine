@@ -18,9 +18,14 @@ IPC = """
 window.exports = [];
 window.cancelExport = true;
 window.isTauri = true;
+window.androidClipboardText = null;
 let staging;
 window.__TAURI_INTERNALS__ = {
-  invoke: async (cmd, {request}) => {
+  invoke: async (cmd, {request,text}) => {
+    if (cmd === "android_clipboard") {
+      if (typeof text === "string") { window.androidClipboardText = text; return null; }
+      return window.androidClipboardText;
+    }
     if (cmd !== "android_export") throw new Error("Unexpected command " + cmd);
     if (request.kind === "begin") staging = {...request, sizeWritten: 0, chunks: []};
     else if (request.kind === "append") {
@@ -88,13 +93,49 @@ def check(browser, width, height):
         page.goto(ORIGIN + "/index.html")
         expect(page.locator("#workspace")).to_have_class("android-workspace")
         expect(page.locator("#project-title")).to_have_text("未命名")
-        for selector in ("#file-history summary", "#save", "#zoom-in", "#toggle-layers", "#diagnostics-toggle", "#tool-hand"):
+        phone = width <= 720 or height <= 500
+        controls = ("#phone-file", "#phone-view", "#toggle-creation") if phone else (
+            "#file-history summary", "#zoom-in", "#toggle-layers", "#diagnostics-toggle")
+        for selector in (*controls, "#save", "#tool-hand"):
             box = page.locator(selector).bounding_box()
             assert box["width"] >= 44 and box["height"] >= 44 and box["x"] + box["width"] <= width, (selector, box)
 
         def file_action(selector):
-            page.locator("#file-history summary").tap()
-            page.locator(selector).tap()
+            if not phone:
+                page.locator("#file-history summary").tap()
+                page.locator(selector).tap()
+                return
+            page.locator("#phone-file").tap()
+            labels = {"#project-open": "打开文件…", "#project-export-png": "导出为 PNG…", "#project-new": "新建画板"}
+            sheet = page.get_by_role("dialog", name="文件")
+            if selector == "#project-export-png":
+                sheet.get_by_text("其他导出格式", exact=True).tap()
+            sheet.get_by_role("button", name=labels[selector], exact=True).tap()
+            expect(sheet).to_be_hidden()
+
+        if phone:
+            expect(page.locator(".header-canvas-actions")).to_be_hidden()
+            page.locator("#phone-file").tap()
+            sheet = page.get_by_role("dialog", name="文件")
+            expect(sheet).to_be_visible()
+            bounds = sheet.bounding_box()
+            assert abs(bounds["y"] + bounds["height"] - height) < 1
+            assert page.evaluate("() => window.__MGCANVAS_ANDROID_BACK__()")
+            expect(sheet).to_be_hidden()
+            page.locator("#phone-view").tap()
+            view = page.get_by_role("dialog", name="画布")
+            view.get_by_role("button", name="放大", exact=True).tap()
+            expect(view.locator("output")).not_to_have_text("100%")
+            view.get_by_role("button", name="浅色", exact=True).tap()
+            expect(page.locator("html")).to_have_attribute("data-workspace-theme", "light")
+            view.get_by_role("button", name="图层", exact=True).tap()
+            expect(page.locator("#layers-panel")).to_be_visible()
+            assert page.evaluate("() => window.__MGCANVAS_ANDROID_BACK__()")
+            expect(page.locator("#layers-panel")).to_be_hidden()
+            page.locator("#toggle-creation").tap()
+            expect(page.locator("#creation-tools")).to_be_visible()
+            assert page.evaluate("() => window.__MGCANVAS_ANDROID_BACK__()")
+            expect(page.locator("#creation-tools")).to_be_hidden()
 
         picker = page.locator("#project-picker")
         assert picker.get_attribute("accept") is None
@@ -104,10 +145,14 @@ def check(browser, width, height):
         expect(page.locator("#status")).to_contain_text("项目已打开")
         pinch(page)
 
-        file_action("#project-export")
+        page.locator("#save").tap()
         page.wait_for_function("() => window.exports.length === 1")
         expect(page.locator("#canvas-notice")).to_be_hidden()
-        file_action("#project-export")
+        if phone:
+            page.locator("#phone-file").tap()
+            page.get_by_role("dialog", name="文件").get_by_role("button", name="保存工程副本…", exact=True).tap()
+        else:
+            page.locator("#save").tap()
         expect(page.locator("#canvas-notice")).to_contain_text("已导出工程")
         name, data = exported(page)
         assert name.endswith(".mgcanvas")
@@ -123,11 +168,30 @@ def check(browser, width, height):
         expect(page.locator("#project-title")).to_have_text("未命名")
         picker.set_input_files({"name": name, "mimeType": "application/octet-stream", "buffer": data})
         expect(page.locator("#status")).to_contain_text("项目已打开")
+        if phone:
+            def canvas_action(label):
+                page.locator("#phone-view").tap()
+                page.get_by_role("dialog", name="画布").get_by_role("button", name=label, exact=True).tap()
+
+            page.evaluate("() => {window.androidClipboardText='Android clipboard check';}")
+            canvas_action("粘贴")
+            page.wait_for_function("""async () => JSON.stringify(
+                (await mgCanvasTools.callTool("canvas_read", {detail:"full",limit:50})).structuredContent
+            ).includes("Android clipboard check")""")
+            canvas_action("复制所选对象")
+            expect(page.locator("#canvas-notice")).to_contain_text("已复制所选对象")
+            assert page.evaluate("() => window.androidClipboardText") != "Android clipboard check"
+            canvas_action("所选对象的操作")
+            page.get_by_role("menuitem", name="删除所选对象").tap()
+            page.wait_for_function("""async () => !JSON.stringify(
+                (await mgCanvasTools.callTool("canvas_read", {detail:"full",limit:50})).structuredContent
+            ).includes("Android clipboard check")""")
+            expect(page.locator("#undo")).to_be_enabled()
         assert not errors, errors
 
 
 if __name__ == "__main__":
     with sync_playwright() as playwright, playwright.chromium.launch(channel="chrome") as browser:
-        for viewport in ((360, 800), (1024, 768)):
+        for viewport in ((320, 720), (390, 844), (844, 390), (1024, 768)):
             check(browser, *viewport)
-    print("Android phone and tablet layouts, pinch, export cancellation, PNG and project round-trip verified.")
+    print("Android phone sheets, landscape, tablet, Back, pinch, file copies and PNG exports verified.")

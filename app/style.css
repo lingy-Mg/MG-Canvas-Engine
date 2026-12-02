@@ -848,10 +848,97 @@ button:disabled{cursor:default;opacity:.45}
   #zoom-read{min-width:34px}
 }
 .android-workspace .header .workspace-command{min-width:44px;min-height:44px}
-@media(max-width:520px){
-  .android-workspace .header{display:grid;grid-template-columns:minmax(0,1fr);gap:3px}
-  .android-workspace .header-project{flex:1;max-width:none}
-  .android-workspace .header-canvas-actions{justify-content:space-between}
+.phone-brand,.tool.phone-dock-menu{display:none}
+.android-workspace[data-phone]{--dock-height:64px;--dock-bottom:max(6px,env(safe-area-inset-bottom))}
+.android-workspace[data-phone] .header{min-height:54px;padding:5px 12px}
+.android-workspace[data-phone] .header-document{flex:1;gap:10px}
+.android-workspace[data-phone] .header :is(#file-history,.header-canvas-actions){display:none}
+.android-workspace[data-phone] .phone-brand{display:block}
+.android-workspace[data-phone] .phone-brand .brand-mark{width:28px;height:28px}
+.android-workspace[data-phone] .header-project{flex:1;max-width:none;border:0;padding:0}
+.android-workspace[data-phone] #project-title{font-size:16px;line-height:21px}
+.android-workspace[data-phone] #status{font-size:12px;line-height:16px}
+.android-workspace[data-phone] .header-save .header-command-label{display:none}
+.android-workspace[data-phone] #canvas-notice{max-width:calc(100% - 2 * var(--space))}
+.android-workspace[data-phone] #main-tools{
+  display:flex;justify-content:center;gap:2px;width:min(480px,calc(100% - 12px));max-width:none;
+  padding:4px;border-radius:18px;overflow:visible
+}
+.android-workspace[data-phone] #main-tools>.dock-group:not(.dock-creation){display:contents}
+.android-workspace[data-phone] #main-tools :is(#redo,.dock-key){display:none}
+.android-workspace[data-phone] #main-tools .tool:not(.dock-creation .tool){
+  display:flex;flex:1 1 0;flex-direction:column;justify-content:center;gap:3px;width:auto;min-width:0;height:52px;
+  padding:2px;border-radius:12px;font-size:11px;line-height:14px
+}
+.android-workspace[data-phone] #main-tools .tool>span{
+  position:static;width:auto;height:auto;overflow:visible;clip-path:none;white-space:nowrap
+}
+.android-workspace[data-phone] #main-tools .tool>svg{width:20px;height:20px}
+.android-workspace[data-phone] #phone-file{order:-1}
+.android-workspace[data-phone] #phone-view{order:1}
+@media(max-width:300px){
+  .android-workspace[data-phone] #main-tools{width:calc(100% - 4px);gap:0}
+}
+.android-workspace[data-phone] #toggle-creation{border-color:var(--line);background:var(--well)}
+.android-workspace[data-phone] #toggle-creation[aria-expanded=true]{background:var(--soft)}
+.android-workspace[data-phone] #creation-tools{
+  display:none;position:absolute;bottom:calc(100% + 6px);left:50%;transform:translateX(-50%);
+  width:min(420px,calc(100vw - 20px));max-height:min(330px,calc(100dvh - 135px));
+  padding:9px;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;overflow:auto;
+  background:var(--surface);border:1px solid var(--line);border-radius:16px;box-shadow:var(--toolbar-shadow)
+}
+.android-workspace[data-phone] #creation-tools[data-open]{display:grid}
+.android-workspace[data-phone] #creation-tools .tool{
+  display:flex;flex-direction:column;justify-content:center;gap:5px;width:auto;min-height:60px;
+  padding:6px 4px;border-radius:10px;font-size:12px
+}
+.android-workspace[data-phone] #creation-tools .tool-sep{display:none}
+.android-workspace[data-phone] #layers-panel{
+  z-index:7;align-self:end;justify-self:center;width:min(480px,calc(100% - 12px));
+  margin:0 0 calc(var(--dock-bottom) + var(--dock-height) + 6px);
+}
+.android-workspace[data-phone] .layer-search-field input{font-size:16px}
+.android-workspace[data-phone] #layers .layer{min-height:44px}
+:root:has(.android-workspace[data-phone]) #arrange-menu{
+  inset:auto 0 0!important;margin-inline:auto;width:min(100%,480px);max-width:100%;
+  border-radius:18px 18px 0 0;padding:8px 12px max(8px,env(safe-area-inset-bottom))
+}
+:root:has(.android-workspace[data-phone]) #arrange-menu kbd{display:none}
+.phone-sheet{
+  position:fixed;inset:auto 0 0;width:min(100%,480px);max-width:100%;max-height:calc(100dvh - 20px);
+  padding:0;margin:0 auto;overflow:auto;overscroll-behavior:contain;background:var(--surface);color:var(--text);
+  border:1px solid var(--line);border-radius:20px 20px 0 0;box-shadow:0 -10px 34px var(--shadow-lg)
+}
+.phone-sheet::backdrop{background:rgb(9 12 20 / .52)}
+.phone-sheet-heading{
+  display:flex;align-items:center;gap:10px;position:sticky;inset-block-start:0;z-index:1;
+  padding:8px 14px;border-bottom:1px solid var(--line);background:var(--surface)
+}
+.phone-sheet-heading h2{flex:1;margin:0;font-size:17px;color:var(--head)}
+.phone-sheet-heading .workspace-command{width:44px;height:44px}
+.phone-sheet-body{display:none;padding:5px 10px max(12px,env(safe-area-inset-bottom))}
+.phone-sheet[data-page=file] [data-phone-page=file],
+.phone-sheet[data-page=view] [data-phone-page=view]{display:block}
+.phone-action,.phone-file-group>summary{
+  display:flex;align-items:center;gap:12px;min-height:48px;width:100%;padding:6px 10px;
+  border:0;border-radius:9px;background:transparent;color:var(--text);text-align:start;font-size:14px;
+  touch-action:manipulation
+}
+.phone-file-group>summary{list-style:none}
+.phone-file-group>summary::-webkit-details-marker{display:none}
+.phone-file-group>summary>.ui-icon:last-child{margin-inline-start:auto}
+.phone-file-group[open]>summary>.ui-icon:last-child{transform:rotate(180deg)}
+.phone-file-group .phone-action{padding-inline-start:22px}
+.phone-action:not(:disabled):is(:hover,[aria-pressed=true]),.phone-file-group>summary:hover{background:var(--hover)}
+.phone-zoom{display:grid;grid-template-columns:1fr max-content 1fr;align-items:center;background:var(--well);border-radius:10px}
+.phone-zoom>.phone-action{justify-content:center}
+.phone-zoom output{min-width:52px;text-align:center;font-variant-numeric:tabular-nums}
+.phone-sheet .workspace-theme{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));margin-block-start:6px}
+.phone-sheet .workspace-theme .phone-action{justify-content:center;gap:5px;font-size:12px}
+.phone-frame-rate{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 10px}
+.phone-frame-rate select{
+  min-height:44px;padding:5px 9px;border:1px solid var(--line);border-radius:8px;background:var(--well);
+  font-size:16px
 }
 @media(pointer:coarse){
   body{--canvas-utility-size:44px;--toolbar-control-height:44px}

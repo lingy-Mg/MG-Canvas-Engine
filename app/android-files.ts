@@ -3,6 +3,11 @@ import {encodeBase64} from "../platform/project.ts";
 
 export const isAndroidApp=()=>isTauri()&&/\bAndroid\b/i.test(navigator.userAgent);
 
+export async function androidClipboard(text?:string):Promise<string|null>{
+  try{return await invoke<string|null>("android_clipboard",{text});}
+  catch(error){throw new Error(String(error));}
+}
+
 const CHUNK_BYTES=256*1024;
 let exporting=false;
 

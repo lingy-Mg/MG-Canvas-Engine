@@ -126,7 +126,8 @@ import { demo,demoTitle } from "./demo.ts";
 import { attachBridge, watchInspector } from "./cli-bridge.ts";
 import {attachDesktopBridge,bindDesktopProject,checkpointDesktop,closeDesktopProject,desktopFullscreen,desktopProjectPreferences,desktopProjectUpdate,isNewNativeWindow,listDesktopDrafts,newDesktopProject,openDesktopFile,openDesktopMindMap,readDesktopDraft,saveDesktopExport,saveDesktopProject,setDesktopFullscreen,showDesktopProjectRecovery,usesNativeWorkspace,usesWindowsProjectFiles} from "./desktop-bridge.ts";
 import type {DesktopOpen,DesktopPreferenceChange,DesktopRecovery,DesktopSavedProject,DesktopSaveMode} from "./desktop-bridge.ts";
-import {isAndroidApp,saveAndroidFile} from "./android-files.ts";
+import {androidClipboard,isAndroidApp,saveAndroidFile} from "./android-files.ts";
+import {abortOnEither} from "../platform/abort-signal.ts";
 import type {MindMapExportFormat} from "./mindmap-export.ts";
 import {DESKTOP_CLOSE_SETTING,DesktopAutosave,desktopNamingNode,untitledClose} from "./desktop-autosave.ts";
 import {createCanvasTools} from "./canvas-tool-host.ts";
@@ -155,7 +156,7 @@ type NativeEvents=HTMLElementEventMap&WindowEventMap&DocumentEventMap&{pointerra
 function listen<K extends keyof NativeEvents>(target:EventTarget|undefined|null,type:K,callback:(event:NativeEvents[K])=>void,options:boolean|AddEventListenerOptions={}){
   if(!target)return;
   const opts=typeof options==="boolean"?{capture:options}:options;
-  target.addEventListener(type,callback as EventListener,{...opts,signal:opts.signal?AbortSignal.any([opts.signal,lifetime.signal]):lifetime.signal});
+  target.addEventListener(type,callback as EventListener,{...opts,signal:opts.signal?abortOnEither(opts.signal,lifetime.signal):lifetime.signal});
 }
 let mounted=false;
 // A discrete edit may immediately measure or focus the new React children.
@@ -169,7 +170,8 @@ const required = <T extends HTMLElement>(id:string):T => {
 const {canvas,viewport}=hosts;
 const headerPopovers=root.querySelectorAll<HTMLElement>(".header-popover");
 const mainDock=required("main-tools"),creationTools=required("creation-tools"),creationToggle=required("toggle-creation");
-const compactTools=window.matchMedia("(max-width: 800px)");
+const shortTouchScreen="(max-height: 500px) and (pointer: coarse)";
+const compactTools=window.matchMedia(isAndroidApp()?"(max-width: 800px), "+shortTouchScreen:"(max-width: 800px)");
 const compactProperties=window.matchMedia("(max-width: 760px), (max-height: 520px)");
 const bottomControls=root.querySelectorAll<HTMLElement>(".tool-strip,[data-canvas-bottom]");
 const topControls=root.querySelectorAll<HTMLElement>("[data-canvas-top]");
@@ -191,6 +193,7 @@ const nativeWorkspace=usesNativeWorkspace(source);
 const desktop=nativeWorkspace&&usesWindowsProjectFiles();
 const android=isAndroidApp();
 const localPlace=android?"此设备":"此浏览器";
+const phoneView=android?window.matchMedia("(max-width: 720px), "+shortTouchScreen):undefined;
 let viewportPaused=false;
 const nativeWindow=window as Window&{__MGCANVAS_MINIMIZED__?:boolean};
 const newNativeWindow=nativeWorkspace&&isNewNativeWindow();
@@ -333,11 +336,17 @@ const frameTrace=new FrameTrace();
 const pace=new FramePace(),rateSelect=required<HTMLSelectElement>("frame-rate"),rateKey="mg-canvas:workspace-frame-rate";
 try{rateSelect.value=frameRate(window.localStorage.getItem(rateKey));}catch{rateSelect.value="unlimited";}
 pace.set(frameRate(rateSelect.value));frameMeter.setCap(frameRate(rateSelect.value));
+if(android)ui.patch("phone-frame-rate",{value:rateSelect.value});
 ui.on("frame-rate","change",()=>{
   const rate=frameRate(rateSelect.value);
+  if(android)ui.patch("phone-frame-rate",{value:rate});
   pace.set(rate);frameMeter.setCap(rate);
   try{window.localStorage.setItem(rateKey,rate);}catch{/* This session keeps the chosen limit. */}
   invalidate();
+});
+if(android)ui.on("phone-frame-rate","change",event=>{
+  rateSelect.value=(event.target as HTMLSelectElement).value;
+  ui.dispatch("frame-rate","change",event);
 });
 const createImageCache=()=>new ImageCache(()=>{cameraRaster.clear();clearInteractionRaster();priorPaint=undefined;invalidate();});
 let imageCache=createImageCache();
@@ -927,7 +936,7 @@ function updateStatus() {
   const notice=warning&&temporaryNotice?warning+" · "+temporaryNotice:warning??temporaryNotice;
   if(nativeWorkspace||android)ui.patch("canvas-notice",{hidden:!notice,caption:notice});
   ui.patch("save",{disabled:Boolean(reopening||ink.drawing||(bridgePage?!liveCommands:desktop?
-    storageRead==="checking"||saving||importBusy:!canSaveLocally())),
+    storageRead==="checking"||saving||importBusy:android?choosingDesktopFile||importBusy:!canSaveLocally())),
     ...(bridgePage||desktop?{title:"保存到工程文件（Ctrl+S）","aria-label":"保存到工程文件"}:{})});
   const switching=reopening||Boolean(desktop&&saving);
   const labeled=Boolean(alternates.length&&selected);
@@ -2160,6 +2169,7 @@ function openTopicMenu(ref:TopicRef,client:Point):boolean{
     key:action,label,shortcut:copyRange?undefined:key+shortcut,disabled:action==="cut"&&ref.topicId===map.rootId,
     run:runOnTopic(()=>void topicClipboardAction(action,ref))
   }));
+  if(android&&ref.topicId!==map.rootId)items.push({key:"delete-topic",label:"删除节点",run:runOnTopic(deleteFocusedTopic)});
   if(copyRange)items.unshift({key:"copy-selection",label:"复制所选节点",shortcut:key+"C",
     run:()=>{
       dismissArrange(true);
@@ -2208,6 +2218,8 @@ function objectMenu(id:Id,pinIndex?:number):MenuEntry[]{
   if(pin){updateChrome();invalidate();}
   const available=hidden?[]:availableGroupActions(),end=(action:()=>void)=>()=>{action();dismissArrange(true);};
   const items:MenuEntry[]=[{key:"pin",label:"删除此拐点",hidden:!pin,disabled:!pin,run:end(()=>{if(!lockControlsBusy())flow.removeSelectedWaypoint();})}];
+  if(android&&!hidden)items.push({key:"delete-selection",label:"删除所选对象",disabled:editor.selectionLocked,
+    run:end(()=>{if(!lockControlsBusy())deleteBoardSelection(editor);})});
   const item=objectById(editor.doc,id);
   if(!hidden&&item?.kind==="attachment")items.push({key:"download-attachment",label:"下载附件",run:end(()=>downloadAttachment(id))});
   if(!hidden&&item?.kind==="shape"&&!isCard(item)&&editor.selectedIds.length===1){
@@ -3021,7 +3033,10 @@ if(layerPanel){
       if(event.detail===0)searchInput.focus({preventScroll:true});
     }
   });
-  ui.on("close-layers","click",close);
+  ui.on("close-layers","click",()=>{
+    if(phoneView?.matches){setPanel(undefined);required("phone-view").focus({preventScroll:true});}
+    else close();
+  });
   ui.on("layers-panel","keydown",event=>{
     if(event.key==="Escape"&&!event.defaultPrevented&&!event.isComposing&&event.keyCode!==229&&!composingLayerSearch){
       event.preventDefault();close();
@@ -3386,6 +3401,7 @@ async function preserveDesktopBeforeOpen():Promise<boolean>{
 
 async function save(){
   if(desktop)return saveToProjectFile();
+  if(android)return exportProjectFile("archive");
   if(bridgePage){
     if(!liveCommands)return;
     try{await liveCommands.request("save",{baseRevision:liveCommands.status().revision},lifetime.signal);savedHint=editor.dirty?"已保存快照，页面仍有新修改":"已保存到工程文件";}
@@ -3803,6 +3819,7 @@ async function copyCode(source:string){
   }
 }
 function writePlainClipboard(source:string){
+  if(android)return androidClipboard(source).then(()=>{});
   const clipboard=navigator.clipboard;
   if(typeof clipboard?.writeText==="function")return clipboard.writeText(source);
   // HTTP development previews can still copy from a user-initiated command.
@@ -3864,7 +3881,7 @@ listen(canvas,"cut",event=>{
   if(!trustedCanvasClipboard(event)||!editor.selectedIds.length)return;
   if(tables.copy(event,true))return;
   // Event data can stage an OS copy, but has no commit acknowledgement.
-  // For deletion require the browser's writable Clipboard API promise.
+  // Delete only after the clipboard confirms the write.
   let cut:ReturnType<typeof prepareClipboardCut>;
   const topic=singleTopicSelection();
   try{cut=prepareClipboardCut(editor,vault,singleTopicSelection);}catch(error){event.preventDefault();clipboardFailure("无法剪切所选对象",error);return;}
@@ -3872,19 +3889,19 @@ listen(canvas,"cut",event=>{
   if(!cut){clipboardStatus(topic&&topic.topicId===getMap(editor,topic.mapId)?.rootId?"根节点可以复制":"当前选区无法剪切");return;}
   let clipboard:Clipboard|undefined;
   try{clipboard=window.navigator?.clipboard;}catch{/* unavailable in this origin */}
-  if(typeof clipboard?.writeText!=="function"){
+  if(!android&&typeof clipboard?.writeText!=="function"){
     try{
       if(event.clipboardData){event.clipboardData.setData("text/plain",cut.payload);clipboardStatus("当前环境仅提交复制，未剪切");}
       else clipboardStatus("此环境不支持剪切；所选对象未删除");
     }catch(error){clipboardFailure("此环境不支持剪切；所选对象未删除",error);}
     return;
   }
-  void writeClipboardCut(clipboard,cut,topic);
+  void writeClipboardCut(cut,topic);
 });
-async function writeClipboardCut(clipboard:Clipboard,cut:NonNullable<ReturnType<typeof prepareClipboardCut>>,topic?:TopicRef){
+async function writeClipboardCut(cut:NonNullable<ReturnType<typeof prepareClipboardCut>>,topic?:TopicRef){
   const map=topic&&getMap(editor,topic.mapId),parent=map&&topic?parentIndex(map).get(topic.topicId):undefined;
   try{
-    await clipboard.writeText(cut.payload);
+    await writePlainClipboard(cut.payload);
     if(paths.mode||ink.drawing||reopening||textOverlay.active||mind.pointer||!cut.remove()){
       clipboardStatus("选择、锁定或画板已变化，未删除对象");return;
     }
@@ -3903,15 +3920,16 @@ async function topicClipboardAction(action:"cut"|"copy"|"paste",ref:TopicRef,cop
   const generation=editor.generation;
   try{
     const clipboard=navigator.clipboard;
-    if(!clipboard){clipboardStatus("请用键盘快捷键操作剪贴板");return;}
+    if(!android&&!clipboard){clipboardStatus("请用键盘快捷键操作剪贴板");return;}
     if(action==="cut"){
       const cut=prepareClipboardCut(editor,vault,singleTopicSelection);
-      if(cut)await writeClipboardCut(clipboard,cut,ref);
+      if(cut)await writeClipboardCut(cut,ref);
     }else if(action==="copy"){
       const fragment=canvasClipboard();
-      if(fragment?.topic){await clipboard.writeText(encodeClipboard(fragment));clipboardStatus("已复制脑图节点");}
+      if(fragment?.topic){await writePlainClipboard(encodeClipboard(fragment));clipboardStatus("已复制脑图节点");}
     }else{
-      const fragment=decodeClipboard(await clipboard.readText()),target=singleTopicSelection();
+      const source=android?await androidClipboard():await clipboard!.readText();
+      const fragment=source?decodeClipboard(source):undefined,target=singleTopicSelection();
       if(generation!==editor.generation||!canvasClipboardReady()||target?.mapId!==ref.mapId||target.topicId!==ref.topicId)return;
       if(fragment?.topic)pasteAsChild(fragment,ref);else clipboardStatus("剪贴板中没有可粘贴的脑图节点");
     }
@@ -3955,12 +3973,15 @@ listen(canvas,"paste",event=>{
   const value=files.length?"":markdownSource||plain;
   if(!files.length&&!value.trim())return;
   event.preventDefault();
+  pasteCanvasValue(value,files,Boolean(markdownSource));
+});
+function pasteCanvasValue(value:string,files:File[],markdown=false){
   let fragment;
   try{if(!files.length)fragment=decodeClipboard(value);}
   catch(error){clipboardFailure("剪贴板中的画布对象无法读取",error);return;}
   const target=fragment?.topic?singleTopicSelection():undefined;
   if(fragment&&target){pasteAsChild(fragment,target);return;}
-  const normalized=normalizeBreaks(value),limit=markdownSource?MAX_CARD_TEXT:MAX_TEXT_LENGTH;
+  const normalized=normalizeBreaks(value),limit=markdown?MAX_CARD_TEXT:MAX_TEXT_LENGTH;
   if(!files.length&&!fragment&&normalized.length>limit){
     savedHint="文字过长：最多 "+limit+" 个字符。";updateStatus();return;
   }
@@ -3974,11 +3995,11 @@ listen(canvas,"paste",event=>{
     try{if(pasteClipboard(editor,vault,fragment,{anchor:at,expected:generation}))clipboardStatus("已粘贴画布对象");}
     catch(error){clipboardFailure("无法粘贴画布对象",error);}
   }else{
-    const card=markdownSource?newCard("markdown",at,normalized):newPastedSticky(at,normalized);
+    const card=markdown?newCard("markdown",at,normalized):newPastedSticky(at,normalized);
     const name=cardName(card.content.kind);
     if(editor.commitEdit({label:"粘贴"+name,patches:[{op:"putObject",value:card}]},generation,[card.id]))clipboardStatus("已粘贴"+name);
   }
-});
+}
 async function createProjectWindow(){
   if(!desktop)return;
   try{await newDesktopProject();}
@@ -4150,7 +4171,7 @@ async function openLegacyDesktop(){
   const current=()=>!lifetime.signal.aborted&&generation===editor.generation&&revision===editor.history.revision;
   const legacy=prepareBrowserRecovery(window,window.location.pathname,()=>({doc:editor.doc,vault,camera:editor.camera}),()=>{},()=>false);
   const readCopies=new AbortController();
-  const copies=openLocalBoardCopies(window,AbortSignal.any([lifetime.signal,readCopies.signal]));
+  const copies=openLocalBoardCopies(window,abortOnEither(lifetime.signal,readCopies.signal));
   try{
     const workspace=await legacy.ready;
     if(!current())return;
@@ -4314,7 +4335,7 @@ async function downloadAttachment(id:Id){
 let exportingProject:{doc:BoardDocument;key:string;blob:Promise<Blob>}|undefined;
 async function exportProjectFile(encoding:ProjectFileEncoding){
   if(reopening||textOverlay.active||android&&(choosingDesktopFile||saving||importsBusy()))return;
-  const {doc,generation}=editor,{title}=projectNames;
+  const {doc,generation}=editor,{title}=projectNames,revision=editor.history.revision;
   const key=JSON.stringify([encoding,title]),name=(android?exportFileStem(currentBoardTitle())||"画板":doc.id)+".mgcanvas";
   if(android){choosingDesktopFile=true;savedHint=undefined;updateStatus();}
   try{
@@ -4331,7 +4352,10 @@ async function exportProjectFile(encoding:ProjectFileEncoding){
     const saved=await download;
     if(saved&&generation===editor.generation&&!lifetime.signal.aborted){
       savedHint=android?"已导出工程 · "+saved:"已生成项目下载";
-      if(android)showCanvasNotice(savedHint);
+      if(android){
+        if(encoding==="archive")editor.markSaved(generation,revision);
+        showCanvasNotice(savedHint);
+      }
     }
   }catch(error){
     if(!lifetime.signal.aborted&&generation===editor.generation){
@@ -4486,6 +4510,91 @@ async function exportMindMapFile(format:MindMapExportFormat){
     }
   }catch(error){if(isCurrent())savedHint="导出脑图失败 · "+(error instanceof Error?error.message:String(error));}
   finally{choosingDesktopFile=false;updateStatus();}
+}
+
+if(phoneView){
+  const workspace=required("workspace");
+  const sheet=required<HTMLDialogElement>("phone-menu");
+  const syncPhone=()=>{
+    workspace.toggleAttribute("data-phone",phoneView.matches);
+    if(!phoneView.matches&&sheet.open)sheet.close();
+    if(creationOpen())setCreationTools(false);
+    invalidate();
+  };
+  syncPhone();
+  listen(phoneView,"change",syncPhone);
+  function showPhoneMenu(page:"file"|"view"){
+    if(!phoneView!.matches||sheet.open||reopening||root.querySelector("dialog[open]"))return;
+    textOverlay.finishOutside(null);
+    if(textOverlay.active)return;
+    dismissArrange();setCreationTools(false);formatBar.close();
+    sheet.dataset.page=page;
+    sheet.scrollTop=0;
+    const title=page==="file"?"文件":"画布";
+    ui.patch("phone-menu-title",{caption:title});
+    ui.patch("phone-object-actions",{hidden:!(editor.selectedIds.length||mind.selected)});
+    ui.patch("phone-copy",{hidden:!editor.selectedIds.length});
+    sheet.setAttribute("aria-label",title);
+    sheet.showModal();
+    required("phone-menu-close").focus({preventScroll:true});
+  }
+  ui.on("phone-file","click",()=>showPhoneMenu("file"));
+  ui.on("phone-view","click",()=>showPhoneMenu("view"));
+  ui.on("phone-menu-close","click",()=>sheet.close());
+  ui.on("phone-object-actions","click",()=>{
+    const anchor={x:0,y:window.innerHeight};
+    if(mind.selected&&openTopicMenu(mind.selected,anchor))return;
+    const id=editor.selectedIds[0];
+    if(id)openArrange(id,anchor,canvas);
+  });
+  ui.on("phone-copy","click",()=>void (async()=>{
+    canvas.focus({preventScroll:true});
+    if(!canvasClipboardReady())return;
+    const generation=editor.generation;
+    try{
+      const fragment=canvasClipboard();
+      if(!fragment)return;
+      await writePlainClipboard(encodeClipboard(fragment));
+      if(editor.generation===generation)clipboardStatus("已复制所选对象",true);
+    }catch(error){if(editor.generation===generation)clipboardFailure("复制失败",error,true);}
+  })());
+  ui.on("phone-paste","click",()=>void (async()=>{
+    canvas.focus({preventScroll:true});
+    if(!canvasClipboardReady())return;
+    const generation=editor.generation;
+    try{
+      const source=await androidClipboard();
+      if(editor.generation!==generation||!canvasClipboardReady())return;
+      if(source?.trim())pasteCanvasValue(source,[]);
+      else clipboardStatus("剪贴板中没有可粘贴的文字或画布对象",true);
+    }catch(error){if(editor.generation===generation)clipboardFailure("粘贴失败",error,true);}
+  })());
+  listen(sheet,"click",event=>{
+    if(event.target!==sheet)return;
+    const area=sheet.getBoundingClientRect();
+    if(event.clientX<area.left||event.clientX>=area.right||event.clientY<area.top||event.clientY>=area.bottom)sheet.close();
+  });
+
+  const androidWindow=window as Window&{__MGCANVAS_ANDROID_BACK__?:()=>boolean};
+  const handleBack=()=>{
+    const dialog=[...root.querySelectorAll<HTMLDialogElement>("dialog[open]")].at(-1);
+    if(dialog){
+      if(dialog.dispatchEvent(new Event("cancel",{cancelable:true})))dialog.close();
+      return true;
+    }
+    if(!arrangeMenu.hidden){dismissArrange(true);return true;}
+    if(creationOpen()){setCreationTools(false,true);return true;}
+    if(panel){dismissCanvasPanel();return true;}
+    if(textOverlay.active){textOverlay.finishOutside(null);return true;}
+    if(outlineEditor.active){outlineEditor.close();return true;}
+    const disclosure=[...headerPopovers].find(node=>(node.parentElement as HTMLDetailsElement).open)?.parentElement as HTMLDetailsElement|undefined;
+    if(disclosure){disclosure.open=false;return true;}
+    return false;
+  };
+  androidWindow.__MGCANVAS_ANDROID_BACK__=handleBack;
+  lifetime.signal.addEventListener("abort",()=>{
+    if(androidWindow.__MGCANVAS_ANDROID_BACK__===handleBack)delete androidWindow.__MGCANVAS_ANDROID_BACK__;
+  },{once:true});
 }
 
 if(nativeWorkspace){

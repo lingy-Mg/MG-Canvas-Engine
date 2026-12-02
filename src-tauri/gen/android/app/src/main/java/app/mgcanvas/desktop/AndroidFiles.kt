@@ -1,6 +1,8 @@
 package app.mgcanvas.desktop
 
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.provider.OpenableColumns
 import androidx.activity.result.ActivityResult
@@ -25,8 +27,43 @@ class SaveRequest {
 }
 
 @Keep
+@InvokeArg
+class ClipboardRequest {
+  var text: String? = null
+}
+
+@Keep
 @TauriPlugin
 class AndroidFiles(private val activity: Activity) : Plugin(activity) {
+  @Command
+  fun clipboard(invoke: Invoke) {
+    activity.runOnUiThread {
+      try {
+        if (!activity.hasWindowFocus()) {
+          invoke.reject("请在图个明白位于前台时使用剪贴板。")
+          return@runOnUiThread
+        }
+        val args = invoke.parseArgs(ClipboardRequest::class.java)
+        val clipboard = activity.getSystemService(ClipboardManager::class.java)
+        val text = args.text
+        if (text != null) {
+          clipboard.setPrimaryClip(ClipData.newPlainText("图个明白", text))
+          invoke.resolve(JSObject())
+        } else {
+          val clip = clipboard.primaryClip
+          val contents = if (clip != null && clip.itemCount > 0) clip.getItemAt(0).text else null
+          if (contents != null && contents.length > 256 * 1024) {
+            invoke.reject("剪贴板内容过大，请通过文件导入。")
+          } else {
+            invoke.resolve(JSObject().put("text", contents?.toString()))
+          }
+        }
+      } catch (_: Exception) {
+        invoke.reject("无法访问安卓剪贴板。")
+      }
+    }
+  }
+
   @Command
   fun saveFile(invoke: Invoke) {
     try {

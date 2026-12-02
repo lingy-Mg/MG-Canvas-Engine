@@ -17,6 +17,7 @@ import {MindOutlineWorkbench} from "./MindOutlineWorkbench.tsx";
 import {MindQuickPanel} from "./MindQuickPanel.tsx";
 import {usesNativeWorkspace} from "../desktop-bridge.ts";
 import {isAndroidApp} from "../android-files.ts";
+import {PhoneCommandSheet} from "./PhoneCommandSheet.tsx";
 
 function ContextMenu(){
   const items=useView(useWorkspace().menu);
@@ -44,7 +45,7 @@ export function WorkspaceApp({source}:{source:WorkspaceSource}){
         {android&&<Control as="output" id="canvas-notice" role="status" hidden/>}
         <span id="selection-count" role="status" aria-atomic="true" hidden></span>
         <Control as="output" id="flow-help" className="flow-help" aria-live="polite" hidden/>
-        <ToolDock/>
+        <ToolDock phoneMenus={android}/>
         <ObjectEditingLayer/>
         <MindOutlineWorkbench/>
         <MindQuickPanel/>
@@ -57,5 +58,6 @@ export function WorkspaceApp({source}:{source:WorkspaceSource}){
     <ContextMenu/>
     <WorkspaceDialogs native={native}/>
     <PngExportDialog/>
+    {android&&<PhoneCommandSheet/>}
   </WorkspaceContext.Provider>;
 }

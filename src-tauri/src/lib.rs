@@ -13,7 +13,10 @@ pub fn desktop_context() -> tauri::Context<tauri::Wry> {
 pub fn run_android() {
     tauri::Builder::default()
         .plugin(android_files::plugin())
-        .invoke_handler(tauri::generate_handler![android_files::android_export])
+        .invoke_handler(tauri::generate_handler![
+            android_files::android_export,
+            android_files::android_clipboard
+        ])
         .run(desktop_context())
         .expect("工作台启动失败。 / Could not start Map It Out.");
 }

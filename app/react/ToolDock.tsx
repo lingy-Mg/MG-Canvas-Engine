@@ -2,8 +2,9 @@ import {Control} from "./Controls.tsx";
 import {DockRail,InkSwatches,PaperSwatches} from "./DockPalettes.tsx";
 import {defaultPenColor} from "../ink-toolbar.ts";
 import {gridColumnChoices} from "../mind-structure-options.ts";
+import {PhoneMenuButtons} from "./PhoneCommandSheet.tsx";
 
-export function ToolDock(){
+export function ToolDock({phoneMenus=false}:{phoneMenus?:boolean}){
   return (
 <>
     <Control as="div" id="path-tools" className="tool-strip secondary-tools" role="group" aria-label="路径操作" hidden>
@@ -77,7 +78,7 @@ export function ToolDock(){
       <Control as="button" id="toggle-creation" className="tool" type="button" aria-expanded="false"
         aria-controls="creation-tools" title="创作工具">
         <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.4"/><rect x="14" y="3" width="7" height="7" rx="1.4"/><rect x="3" y="14" width="7" height="7" rx="1.4"/><path d="M17.5 14v7m-3.5-3.5h7"/></svg>
-        <span>创作工具</span>
+        <span>{phoneMenus?"添加":"创作工具"}</span>
       </Control>
       <Control as="div" id="creation-tools" className="dock-group dock-creation" role="group" aria-label="创作工具">
         <Control as="button" id="tool-shapes" className="tool" type="button" title="图形" aria-controls="shape-palette" aria-expanded="false" aria-pressed="false">
@@ -137,6 +138,7 @@ export function ToolDock(){
           <span>重做</span>
         </Control>
       </div>
+      {phoneMenus&&<PhoneMenuButtons/>}
     </DockRail>
 </>
   );
