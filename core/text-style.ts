@@ -1,7 +1,9 @@
 export const DEFAULT_TEXT_COLOR="#243854";
 export const textFamilies=["system","arial","roboto","yahei","pingfang","noto-sans","serif","georgia","times","songti","simsun","noto-serif"] as const;
 export type TextFamily=typeof textFamilies[number];
-export type TextWeight=400|500|600|700;
+export const textWeights=[400,500,600,700] as const;
+export type TextWeight=typeof textWeights[number];
+export const isTextWeight=(value:unknown):value is TextWeight=>textWeights.some(weight=>weight===value);
 export type TextFace=Readonly<{fontFamily?:TextFamily;fontWeight?:TextWeight;italic?:boolean}>;
 export type TextPaint=Readonly<{color:string;colorMode?:"auto"|"custom";background?:string}>;
 

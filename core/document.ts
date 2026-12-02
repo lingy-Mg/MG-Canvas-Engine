@@ -3,7 +3,7 @@ import type { InkGeometry } from "../features/ink.ts";
 import { PORT_IDS, portWorld } from "./geometry.ts";
 import type { Box, Point, PortId, ShapeKind } from "./geometry.ts";
 import { hasIntegerGeometry, migrateObjectGeometry, restoreConnectorSpan } from "./document-grid.ts";
-import {textFamilies} from "./text-style.ts";
+import {isTextWeight,textFamilies} from "./text-style.ts";
 import {calendarDay} from "./calendar-date.ts";
 import {isMindStructureData,isMindStructureOptions} from "./mind-structure.ts";
 import type {MindStructureData,MindStructureOptions} from "./mind-structure.ts";
@@ -13,7 +13,7 @@ import {MAX_CARD_TEXT,validCardStyle} from "./card.ts";
 import type {CardStyle} from "./card.ts";
 import {validCellStyle,validTableCells,validTableWeights} from "./table.ts";
 import type {TableObject} from "./table.ts";
-import type {TextFace,TextPaint} from "./text-style.ts";
+import type {TextFace,TextPaint,TextWeight} from "./text-style.ts";
 import {SECTION_COLORS,SECTION_DESCRIPTION_LIMIT,SECTION_MAX_SIZE,SECTION_MIN,SECTION_TITLE_LIMIT} from "./section.ts";
 import type {SectionObject} from "./section.ts";
 
@@ -23,8 +23,11 @@ export type Anchor = Readonly<{ kind: "anchor"; objectId: Id; portId: PortId; to
 export type Endpoint = Anchor | Readonly<{ kind: "free"; point: Point }>;
 export type FlowLabelDirection="horizontal"|"vertical";
 export const isFlowLabelDirection=(value:unknown):value is FlowLabelDirection=>value==="horizontal"||value==="vertical";
-export type ShapeObject = Box & Readonly<{ kind: "shape"; id: Id; shape: ShapeKind; cornerRadius: number; fill: string; stroke: string; strokeWidth?: number; label: string; labelFontSize?:number; labelDirection?:FlowLabelDirection; content?:CardStyle; assetId?:Id }>;
-export const validFlowLabelSize=(v:unknown):v is number=>typeof v==="number"&&Number.isInteger(v)&&v>=8&&v<=72;
+type FlowLabelStyle=Readonly<{labelFontSize?:number;labelFontWeight?:TextWeight}>;
+export type ShapeObject = Box & FlowLabelStyle & Readonly<{ kind: "shape"; id: Id; shape: ShapeKind; cornerRadius: number; fill: string; stroke: string; strokeWidth?: number; label: string; labelDirection?:FlowLabelDirection; content?:CardStyle; assetId?:Id }>;
+export const MIN_FLOW_LABEL_SIZE=8,MAX_FLOW_LABEL_SIZE=72;
+export const flowLabelDefaults={shape:{size:13,weight:700},connector:{size:10,weight:560}} as const;
+export const validFlowLabelSize=(v:unknown):v is number=>typeof v==="number"&&Number.isInteger(v)&&v>=MIN_FLOW_LABEL_SIZE&&v<=MAX_FLOW_LABEL_SIZE;
 export type CardObject=ShapeObject & Readonly<{content:CardStyle}>;
 export function isCard(item:BoardObject|undefined):item is CardObject{return item?.kind==="shape"&&item.content!==undefined;}
 export const DEFAULT_SHAPE_STROKE = 1.3;
@@ -41,14 +44,14 @@ export type AttachmentObject=Box&Readonly<{kind:"attachment";id:Id;assetId:Id;na
 export const MAX_ATTACHMENT_NAME=255;
 export const validAttachmentName=(name:unknown):name is string=>typeof name==="string"&&name.length<=MAX_ATTACHMENT_NAME&&
   Boolean(name.trim())&&name!=="."&&name!==".."&&!/[\\/\u0000-\u001f\u007f]/.test(name);
-export type Connector = Readonly<{
+export type Connector = FlowLabelStyle & Readonly<{
   kind: "connector"; id: Id; from: Endpoint; to: Endpoint;
   routing: "straight" | "orthogonal" | "curve";
   /** Curves authored with port tangents. Earlier curves use their original spline. */
   portCurve?: true;
   /** Ports chosen by expansion or proximity. A user can fix either end by rebinding it. */
   autoPorts?:"from"|"to"|"both";
-  waypoints: readonly Point[]; label: string; labelFontSize?:number; arrow: "none" | "start" | "end" | "both"; stroke: string; strokeWidth?: number;
+  waypoints: readonly Point[]; label: string; arrow: "none" | "start" | "end" | "both"; stroke: string; strokeWidth?: number;
   /** Set at creation. Absent on edited connectors and in projects with unknown edit history. */
   unedited?: true;
 }>;
@@ -234,9 +237,10 @@ function validateStructure(input: unknown): readonly ValidationIssue[] {
     if (!ordered.has(id)) add(path, "object absent from order");
     if (!isId(id) || !isRecord(obj) || obj.id !== id) { add(path, "invalid or mismatched object id"); continue; }
     if (obj.kind === "shape") {
-      if (!isBox(obj) || !allowedKeys(obj, ["id", "kind", "at", "width", "height", "rotation", "shape", "cornerRadius", "fill", "stroke", "strokeWidth", "label","labelFontSize","labelDirection","content","assetId"]) || !inList(obj.shape, ["rect", "triangle", "diamond"]) || typeof obj.cornerRadius !== "number" || !Number.isFinite(obj.cornerRadius) || obj.cornerRadius < 0 || typeof obj.fill !== "string" || typeof obj.stroke !== "string" || ("strokeWidth" in obj && (typeof obj.strokeWidth !== "number" || !Number.isFinite(obj.strokeWidth) || obj.strokeWidth < 0 || obj.strokeWidth > MAX_SHAPE_STROKE)) || typeof obj.label !== "string" ||
+      if (!isBox(obj) || !allowedKeys(obj, ["id", "kind", "at", "width", "height", "rotation", "shape", "cornerRadius", "fill", "stroke", "strokeWidth", "label","labelFontSize","labelFontWeight","labelDirection","content","assetId"]) || !inList(obj.shape, ["rect", "triangle", "diamond"]) || typeof obj.cornerRadius !== "number" || !Number.isFinite(obj.cornerRadius) || obj.cornerRadius < 0 || typeof obj.fill !== "string" || typeof obj.stroke !== "string" || ("strokeWidth" in obj && (typeof obj.strokeWidth !== "number" || !Number.isFinite(obj.strokeWidth) || obj.strokeWidth < 0 || obj.strokeWidth > MAX_SHAPE_STROKE)) || typeof obj.label !== "string" ||
         ("assetId" in obj&&("content" in obj||!imageRef(obj.assetId))) ||
         ("labelFontSize" in obj&&(!validFlowLabelSize(obj.labelFontSize)||"content" in obj)) ||
+        ("labelFontWeight" in obj&&(!isTextWeight(obj.labelFontWeight)||"content" in obj)) ||
         ("labelDirection" in obj&&(!isFlowLabelDirection(obj.labelDirection)||"content" in obj)) ||
         ("content" in obj && (obj.shape!=="rect"||!validCardStyle(obj.content)||obj.label.length>MAX_CARD_TEXT))) {
         add(path, "invalid shape geometry or style");
@@ -248,7 +252,7 @@ function validateStructure(input: unknown): readonly ValidationIssue[] {
           typeof obj.text!=="string" || !isPositive(obj.fontSize) || typeof obj.color!=="string" || !inList(obj.align,["left","center","right"]) ||
           ("heightMode" in obj && obj.heightMode!=="fixed") || ("background" in obj && !isHexPaint(obj.background)) ||
           ("colorMode" in obj && !inList(obj.colorMode,["auto","custom"])) || ("fontFamily" in obj && !inList(obj.fontFamily,textFamilies)) ||
-          ("fontWeight" in obj && ![400,500,600,700].includes(obj.fontWeight as number)) || ("italic" in obj && typeof obj.italic!=="boolean")) add(path,"invalid text object");
+          ("fontWeight" in obj && !isTextWeight(obj.fontWeight)) || ("italic" in obj && typeof obj.italic!=="boolean")) add(path,"invalid text object");
     } else if (obj.kind === "table") {
       hasTable=true;
       if(input.schemaVersion<6||!isBox(obj)||obj.rotation!==0||
@@ -336,8 +340,9 @@ function validateStructure(input: unknown): readonly ValidationIssue[] {
     };
     const from = endpoint(link.from, "from");
     const to = endpoint(link.to, "to");
-    if (!allowedKeys(link, ["id", "kind", "from", "to", "routing", "waypoints", "label","labelFontSize", "arrow", "stroke", "strokeWidth", "unedited","portCurve","autoPorts"]) ||
+    if (!allowedKeys(link, ["id", "kind", "from", "to", "routing", "waypoints", "label","labelFontSize","labelFontWeight", "arrow", "stroke", "strokeWidth", "unedited","portCurve","autoPorts"]) ||
         ("labelFontSize" in link&&!validFlowLabelSize(link.labelFontSize)) ||
+        ("labelFontWeight" in link&&!isTextWeight(link.labelFontWeight)) ||
         ("autoPorts" in link&&!inList(link.autoPorts,["from","to","both"])) ||
         ("portCurve" in link && (link.portCurve !== true || link.routing !== "curve")) ||
         ("unedited" in link && link.unedited !== true) || !inList(link.routing, ["straight", "orthogonal", "curve"]) || !inList(link.arrow, ["none", "start", "end", "both"]) || typeof link.label !== "string" || typeof link.stroke !== "string" || ("strokeWidth" in link && !inRange(link.strokeWidth,.25,MAX_CONNECTOR_STROKE)) || !Array.isArray(link.waypoints) || !Array.from(link.waypoints).every(isPoint)) {

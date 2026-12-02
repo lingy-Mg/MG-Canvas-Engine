@@ -6,6 +6,7 @@ import type {ConnectorStyle} from "../features/flow.ts";
 import {MAX_LABEL_LENGTH} from "../features/plain-text.ts";
 import type {EditorSession} from "../session/editor.ts";
 import {limitTextInput} from "./text-editor.ts";
+import {flowLabelProperties} from "./flow-label-properties.ts";
 import {liveColor} from "./property-color.ts";
 import {propertyChoice,propertySection} from "./property-choices.ts";
 import {liveProperties} from "./property-draft.ts";
@@ -25,10 +26,12 @@ export function connectorProperties(editor:EditorSession,item:Connector,enabled:
   }
   const straight=choices.querySelector<HTMLElement>(".format-caption")!;
   live.watch(()=>{straight.hidden=line(editor.doc).routing!=="straight";});
-  const label=propertyWidget(propertySection(form,"连线标签"),{kind:"input",name:"connectorLabel",label:"连线标签",
+  const labelFields=propertySection(form,"连线标签");
+  const label=propertyWidget(labelFields,{kind:"input",name:"connectorLabel",label:"连线标签",
     placeholder:"连线标签",className:"flat-input"}) as HTMLInputElement;
   limitTextInput(label,Math.max(item.label.length,MAX_LABEL_LENGTH));
   live.input(label,"修改连线标签",d=>line(d).label,d=>update(d,{label:label.value}));
+  flowLabelProperties(labelFields,live,editor,item);
   const grid=propertySection(form,"连线样式");
   const route=propertyChoice(grid,"connectorRoute","走线",[["straight","直线"],["orthogonal","折线"],["curve","曲线"]],item.routing,
     input=>live.write(input,"修改连线走线",d=>update(d,{routing:route.value}),false));

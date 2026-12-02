@@ -9,11 +9,11 @@ import {hitTableDivider} from "../features/table-geometry.ts";
 import {CanvasTables} from "./table-editor.ts";
 import {markdownState} from "../features/markdown-format.ts";
 import type {MarkdownAction} from "../features/markdown-format.ts";
-import {FILE_ASSET_MIME,IMAGE_MIMES,isCard,isImageAsset,isRecord} from "../core/document.ts";
+import {FILE_ASSET_MIME,IMAGE_MIMES,flowLabelDefaults,isCard,isImageAsset,isRecord} from "../core/document.ts";
 import type {CardObject} from "../core/document.ts";
 import {MAX_CARD_TEXT} from "../core/card.ts";
 import type {CardKind} from "../core/card.ts";
-import {cardName,cardInk,cardOffsetAt,fittedCard,newCard,newFittedSticky} from "../features/card-content.ts";
+import {cardName,cardInk,cardOffsetAt,fittedCard,newCard,newPastedSticky} from "../features/card-content.ts";
 import {convertTextAndSticky,textConversionLabels,textConversionTarget} from "../features/text-conversion.ts";
 import {cardCapabilities,stickyCapabilities,styledCard} from "./card-editor.ts";
 import {CanvasCodeCopies} from "./canvas-code-copies.ts";
@@ -55,6 +55,7 @@ import {movePatches} from "../session/transform.ts";
 import type {MovePlan} from "../session/transform.ts";
 import {mindProperties} from "./topic-properties.ts";
 import {connectorProperties} from "./connector-properties.ts";
+import {flowLabelProperties} from "./flow-label-properties.ts";
 import { attachmentDownloadBox,flowLabelBox, hitDetail, marqueeHit, mergeBounds, topicPaint, topicLabelBox } from "../scene/board.ts";
 import {darkFlowPaint} from "../scene/flow-palette.ts";
 import {PointerFeedback,hitOutline,type HoverOutline} from "../renderers/canvas2d/pointer-feedback.ts";
@@ -822,6 +823,9 @@ function nodeForm(item:ShapeObject,owner:HTMLElement):HTMLDivElement{
     });
   }
   live.input(input,"修改节点文字",d=>(d.objects[item.id] as ShapeObject).label,d=>withFlowNodeLabel(d.objects[item.id] as ShapeObject,input.value));
+  const typography=node("div",undefined,"transform-fields");
+  form.append(typography);
+  flowLabelProperties(typography,live,editor,item);
   const direction=propertyWidget(form,{kind:"select",name:"flow-label-direction",caption:"文字方向",values:[["horizontal","横排"],["vertical","竖排"]]}).querySelector("select")!;
   live.watch(()=>{direction.value=(editor.doc.objects[item.id] as ShapeObject).labelDirection??"horizontal";});
   direction.addEventListener("change",()=>live.write(direction,"修改节点文字方向",d=>{
@@ -2863,7 +2867,7 @@ function startFlowLabel(item:ShapeObject,screen?:Point,draft?:TextDraft){
   const generation=editor.generation;
   const darkFill=darkFlowPaint(item).fill,fill=activeTheme==="dark"?darkFill:item.fill;
   const label:TextObject={...flowLabelBox(item),kind:"text",id:item.id,text:item.label,
-    fontSize:item.labelFontSize??13,color:diagramInk(labelSurface(fill,activeTheme),activeTheme),align:"center"};
+    fontSize:item.labelFontSize??flowLabelDefaults.shape.size,color:diagramInk(labelSurface(fill,activeTheme),activeTheme),align:"center"};
   textOverlay.show(label,(text,_follow,outside)=>{
     if(text!==undefined&&editor.generation===generation&&objectById(editor.doc,item.id)===item){
       if(desktop&&item.id===desktopNamingId&&text.trim()===item.label&&item.label&&!desktopNodeName()){
@@ -2873,7 +2877,8 @@ function startFlowLabel(item:ShapeObject,screen?:Point,draft?:TextDraft){
       setFlowNodeLabel(editor,item.id,text);
     }
     updateChrome();invalidate();if(!outside)canvas.focus({preventScroll:true});
-  },{kind:"label",fill:item.fill,darkFill,weight:700,multiline:item.shape!=="diamond",vertical:item.labelDirection==="vertical",backdrop:()=>view.labelBackdrop(item.id)},true,{kind:"label",id:item.id},undefined,draft);
+  },{kind:"label",fill:item.fill,darkFill,weight:item.labelFontWeight??flowLabelDefaults.shape.weight,
+    multiline:item.shape!=="diamond",vertical:item.labelDirection==="vertical",backdrop:()=>view.labelBackdrop(item.id)},true,{kind:"label",id:item.id},undefined,draft);
   updateChrome();placeOverlay();invalidate();
 }
 
@@ -3962,7 +3967,7 @@ listen(canvas,"paste",event=>{
     try{if(pasteClipboard(editor,vault,fragment,{anchor:at,expected:generation}))clipboardStatus("已粘贴画布对象");}
     catch(error){clipboardFailure("无法粘贴画布对象",error);}
   }else{
-    const card=markdownSource?newCard("markdown",at,normalized):newFittedSticky(at,normalized);
+    const card=markdownSource?newCard("markdown",at,normalized):newPastedSticky(at,normalized);
     const name=cardName(card.content.kind);
     if(editor.commitEdit({label:"粘贴"+name,patches:[{op:"putObject",value:card}]},generation,[card.id]))clipboardStatus("已粘贴"+name);
   }

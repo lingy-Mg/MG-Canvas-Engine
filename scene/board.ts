@@ -13,7 +13,7 @@ import type {CellAddress} from "../features/table.ts";
 import type {ConnectorArrows} from "./connector-arrows.ts";
 import { canvasThemes,diagramInk,paintWithContrast } from "../platform/theme.ts";
 import type {WorkspaceTheme} from "../platform/theme.ts";
-import { DEFAULT_CONNECTOR_STROKE,DEFAULT_SHAPE_STROKE,zeroLengthConnector } from "../core/document.ts";
+import { DEFAULT_CONNECTOR_STROKE,DEFAULT_SHAPE_STROKE,flowLabelDefaults,zeroLengthConnector } from "../core/document.ts";
 import {closestSegment,insideVector,mapSegment,pathSegments,segmentDistance,vectorBounds} from "../core/path-geometry.ts";
 import type {PathSegment} from "../core/path-geometry.ts";
 import { boxBounds, localToWorld, shapeOutlinePoints, worldToLocal } from "../core/geometry.ts";
@@ -81,7 +81,7 @@ function imageNodeContent(shape:ShapeObject,caption:boolean){
   let x=padding,y=padding,w=width-2*padding,h=height-2*padding;
   if(shape.shape==="triangle"){x=width*.23;y=height*.57;w=width*.54;h=height*.36;}
   else if(shape.shape==="diamond"){x=width*.23;y=height*.29;w=width*.54;h=height*.42;}
-  const font=shape.labelFontSize??13;
+  const font=shape.labelFontSize??flowLabelDefaults.shape.size;
   const gap=Math.min(5,w*.05,h*.10);
   if(!caption)return {image:{x,y,w,h}};
   if(shape.labelDirection==="vertical"){
@@ -201,7 +201,8 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
         const asset=object.assetId&&doc.assets[object.assetId];
         if(asset&&isImageAsset(asset))items.push({kind:"image",box:flowImageBox(object,asset),assetId:asset.id,shadow:false});
         if(object.label)items.push({kind:"nodeLabel",box:flowLabelBox(object),text:object.label,
-          fontSize:object.labelFontSize??13,weight:700,color:diagramInk(object.fill,"light"),
+          fontSize:object.labelFontSize??flowLabelDefaults.shape.size,weight:object.labelFontWeight??flowLabelDefaults.shape.weight,
+          color:diagramInk(object.fill,"light"),
           ...(object.labelDirection==="vertical"?{vertical:true as const}:{}),
           labelFill:object.fill,...(dark&&dark.fill!=="transparent"?{darkColor:canvasThemes.dark.ink}:{}),maxLines:object.shape==="diamond"?1:3});
       }
@@ -217,8 +218,8 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
         {portCurve:object.portCurve,topicRows});
       const width=object.strokeWidth??DEFAULT_CONNECTOR_STROKE;
       line(path,object.stroke,width,object.arrow,false,true,width>DEFAULT_CONNECTOR_STROKE?width/2:0);
-      const size=object.labelFontSize??10,anchor=object.label&&flowLabelAnchor(path,object.portCurve,size);
-      if(anchor)items.push({kind:"text",at:anchor.point,text:object.label,size,align:anchor.align,weight:560,
+      const size=object.labelFontSize??flowLabelDefaults.connector.size,anchor=object.label&&flowLabelAnchor(path,object.portCurve,size);
+      if(anchor)items.push({kind:"text",at:anchor.point,text:object.label,size,align:anchor.align,weight:object.labelFontWeight??flowLabelDefaults.connector.weight,
         color:canvasThemes.light.mutedInk,darkColor:canvasThemes.dark.mutedInk});
     } else if (object.kind === "mindmap") {
       const local:readonly PaintedTopic[]=preview?.topicLayouts?.get(id)??layoutMap(object),cached=topicGeometry.get(local);

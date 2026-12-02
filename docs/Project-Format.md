@@ -48,6 +48,8 @@
 
 普通流程形状可用 `labelDirection:"vertical"` 将 `label` 从上到下排成一列。省略该字段时横排，也可显式写 `"horizontal"`。兼容格式导出在 `flowLabelDirections` 中保存方向，由支持竖排的版本读取。
 
+普通流程形状和连线可用 `labelFontSize`（8–72 的整数）设置标签字号，用 `labelFontWeight`（400、500、600、700）设置字重。省略时采用该对象类型的默认样式。兼容 JSON 将这两个字段分别放在按对象 ID 索引的 `flowLabelSizes` 和 `flowLabelWeights` 中。
+
 普通流程形状可以同时设置 `label` 和 `assetId`。添加图片后的节点仍为 `kind:"shape"`，连线使用原来的节点 ID 与端口。读取带节点图片或新增图片格式的工程需要支持相应功能的版本。
 
 ## 用 CLI 新建、转换和验证

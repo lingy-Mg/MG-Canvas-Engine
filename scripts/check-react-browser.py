@@ -213,6 +213,8 @@ def verify(context, url):
     page.locator("#text-format-bar").get_by_role("button", name="节点文字", exact=True).click()
     direction = page.locator('select[name="flow-label-direction"]')
     expect(direction).to_have_value("horizontal")
+    expect(page.get_by_role("spinbutton", name="字号", exact=True)).to_have_value("13")
+    expect(page.get_by_role("combobox", name="字重", exact=True)).to_have_value("")
     direction.select_option("vertical")
     expect(direction).to_have_value("vertical")
     result = page.evaluate("""async () => (await mgCanvasTools.callTool('canvas_read',
@@ -269,6 +271,34 @@ def verify(context, url):
     label.press("8")
     label.press("Enter")
     device["label"] = device["label"].replace("26", "28")
+    size = page.get_by_role("spinbutton", name="字号", exact=True)
+    weight = page.get_by_role("combobox", name="字重", exact=True)
+    size.fill("73")
+    expect(size).to_have_attribute("aria-invalid", "true")
+    size.fill("24")
+    size.press("Enter")
+    weight.select_option("400")
+    weight.select_option("")
+    expect(weight).to_have_value("")
+    weight.select_option("400")
+    device.update(labelFontSize=24, labelFontWeight=400)
+    page.locator("#canvas").press("F2")
+    expect(inline).to_have_css("font-weight", "400")
+    inline.press("Escape")
+
+    edge = next(item for item in editable["objects"] if item["id"] == "flow-first")
+    edge_layer = page.locator('#layers [data-id="flow-first"]')
+    if not edge_layer.is_visible():
+        page.locator("#toggle-layers").click()
+    edge_layer.click()
+    page.locator("#text-format-bar").get_by_role("button", name="标签", exact=True).click()
+    caption = page.get_by_role("textbox", name="连线标签", exact=True)
+    caption.fill("通过")
+    caption.press("Enter")
+    size.fill("20")
+    size.press("Enter")
+    weight.select_option("700")
+    edge.update(label="通过", labelFontSize=20, labelFontWeight=700)
     with page.expect_download() as downloaded:
         open_header_disclosure(page, "file-history")
         page.locator("#project-export-editable").click()
@@ -279,8 +309,10 @@ def verify(context, url):
     })
     expect(page.locator("#project-title")).to_have_text("reopened")
     reopened = page.evaluate("""async () => (await mgCanvasTools.callTool('canvas_read',
-        {detail: 'full', ids: ['flow-submit']})).structuredContent""")
-    assert reopened["objects"][0]["object"]["label"] == device["label"]
+        {detail: 'full', ids: ['flow-submit', 'flow-first']})).structuredContent""")
+    rows = {row["id"]: row["object"] for row in reopened["objects"]}
+    for item in (device, edge):
+        assert all(rows[item["id"]][field] == item[field] for field in ("label", "labelFontSize", "labelFontWeight"))
 
     drawings = ROOT / "docs/fixtures/M5R-Vector-Paths.mgcanvas"
     page.locator("#project-picker").set_input_files(drawings)

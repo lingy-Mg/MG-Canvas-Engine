@@ -27,7 +27,7 @@ export function convertTextAndSticky(editor:EditorSession,id:Id,target:TextConve
   let value:TextObject|CardObject;
   if(target==="sticky"&&item?.kind==="text"){
     const style={...textFace(item,500),fontSize:Math.max(6,Math.min(160,item.fontSize)),align:item.align};
-    value={...newFittedSticky(item.at,item.text,style,item.background),id,rotation:item.rotation};
+    value={...newFittedSticky(item.at,item.text,{style,fill:item.background}),id,rotation:item.rotation};
   }else if(target==="text"&&isCard(item)&&item.content.kind==="sticky"){
     if(flowGroupOf(editor.doc,id))throw new Error("请先取消便签所在的流程分组。");
     if(incidentConnectorIds(editor.doc,id).length)throw new Error("请先解除便签的连线。");

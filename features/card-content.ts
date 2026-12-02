@@ -247,7 +247,14 @@ export function newCard(kind:CardKind,at:Point,source="",fill=kind==="sticky"?de
   return fittedCard(cardDraft(kind,at,normalizeBreaks(source.replace(/^\uFEFF/,"")),fill));
 }
 const maxFittedStickyWidth=640;
-export function newFittedSticky(at:Point,source:string,style:Omit<CardStyle,"kind">={fontSize:initialCardFontSizes.sticky},fill=defaultStickyFill):CardObject{
+const pastedStickyMinimum={width:160,height:96};
+export function newPastedSticky(at:Point,source:string):CardObject{
+  return newFittedSticky(at,source,{minimum:pastedStickyMinimum});
+}
+export function newFittedSticky(at:Point,source:string,options:{
+  style?:Omit<CardStyle,"kind">;fill?:string;minimum?:Readonly<{width:number;height:number}>;
+}={}):CardObject{
+  const {style={fontSize:initialCardFontSizes.sticky},fill=defaultStickyFill,minimum={width:minimumCardWidth("sticky"),height:48}}=options;
   const item=cardDraft("sticky",at,normalizeBreaks(source),fill);
   const content:CardStyle={...style,kind:"sticky"};
   const {fontSize}=content, font=standaloneFont(fontSize,{...content,fontWeight:content.fontWeight??400});
@@ -261,6 +268,6 @@ export function newFittedSticky(at:Point,source:string,style:Omit<CardStyle,"kin
     widest=Math.max(widest,width);
     if(widest+padding>=maxFittedStickyWidth)break;
   }
-  const width=Math.min(maxFittedStickyWidth,Math.max(minimumCardWidth("sticky"),Math.ceil(widest+padding)+1));
-  return fittedCard({...item,content,width,height:48});
+  const width=Math.min(maxFittedStickyWidth,Math.max(minimum.width,Math.ceil(widest+padding)+1));
+  return fittedCard({...item,content,width,height:minimum.height});
 }

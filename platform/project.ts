@@ -5,6 +5,8 @@ import {isMindStructureData,isMindStructureOptions} from "../core/mind-structure
 import type {MindStructureData,MindStructureOptions} from "../core/mind-structure.ts";
 import {MAX_CARD_TEXT,validCardStyle} from "../core/card.ts";
 import type {FlowLabelDirection,ShapeObject} from "../core/document.ts";
+import {isTextWeight} from "../core/text-style.ts";
+import type {TextWeight} from "../core/text-style.ts";
 import { assertAsset, assetByteLimit, AssetVault, MAX_TOTAL_ASSET_BYTES } from "../features/image-assets.ts";
 import type { AssetPayload } from "../features/image-assets.ts";
 import { EDITABLE_PROJECT_VERSION, formatEditableBoard, packEditableBoard, readEditableBoard } from "./editable-project.ts";
@@ -226,6 +228,7 @@ function encodeSnapshot(doc:BoardDocument,captured:ReadonlyMap<Id,Uint8Array>,na
   // Legacy readers validate object keys, and ignore optional package metadata.
   const uneditedConnectors:Id[]=[],shadowlessImages:Id[]=[],portCurves:Id[]=[],autoFrom:Id[]=[],autoTo:Id[]=[];
   const flowLabelSizes:Record<Id,number>=Object.create(null);
+  const flowLabelWeights:Record<Id,TextWeight>=Object.create(null);
   const flowLabelDirections:Record<Id,FlowLabelDirection>=Object.create(null);
   const topicCompletions:TopicValues<boolean>=Object.create(null);
   const topicDates:TopicValues<string>=Object.create(null);
@@ -238,6 +241,9 @@ function encodeSnapshot(doc:BoardDocument,captured:ReadonlyMap<Id,Uint8Array>,na
     let item=object;
     if((item.kind==="shape"||item.kind==="connector")&&item.labelFontSize!==undefined){
       const {labelFontSize,...rest}=item;flowLabelSizes[item.id]=labelFontSize;item=rest;
+    }
+    if((item.kind==="shape"||item.kind==="connector")&&item.labelFontWeight!==undefined){
+      const {labelFontWeight,...rest}=item;flowLabelWeights[item.id]=labelFontWeight;item=rest;
     }
     if(item.kind==="mindmap"){
       if(item.structureOptions!==undefined){
@@ -275,6 +281,7 @@ function encodeSnapshot(doc:BoardDocument,captured:ReadonlyMap<Id,Uint8Array>,na
     return item;
   });
   const result=JSON.stringify({format:PROJECT_NAME,version:1,document,assets,...readProjectNames(names),...(Object.keys(flowLabelSizes).length?{flowLabelSizes}:{}),
+    ...(Object.keys(flowLabelWeights).length?{flowLabelWeights}:{}),
     ...(Object.keys(flowLabelDirections).length?{flowLabelDirections}:{}),
     ...(Object.keys(topicCompletions).length?{topicCompletions}:{}),...(Object.keys(mindLayouts).length?{mindLayouts}:{}),
     ...(Object.keys(topicDates).length?{topicDates}:{}),
@@ -306,7 +313,8 @@ export function decodeProject(json:string):ProjectPackage {
   const unpacked=readProjectDocument(data.document,"uneditedConnectors" in data?data.uneditedConnectors:undefined,
     "shadowlessImages" in data?data.shadowlessImages:undefined,"portCurves" in data?data.portCurves:undefined,
     "autoFrom" in data?data.autoFrom:undefined,"autoTo" in data?data.autoTo:undefined,"flowLabelSizes" in data?data.flowLabelSizes:undefined);
-  const directed=unpackFlowLabelDirections(unpacked,"flowLabelDirections" in data?data.flowLabelDirections:undefined);
+  const weighted=unpackFlowLabelWeights(unpacked,"flowLabelWeights" in data?data.flowLabelWeights:undefined);
+  const directed=unpackFlowLabelDirections(weighted,"flowLabelDirections" in data?data.flowLabelDirections:undefined);
   const layouts=unpackMindLayouts(directed,"mindLayouts" in data?data.mindLayouts:undefined);
   const fishbone=unpackFishboneDirections(layouts,"fishboneDirections" in data?data.fishboneDirections:undefined);
   const styles=unpackStructureOptions(fishbone,"mindStructureOptions" in data?data.mindStructureOptions:undefined);
@@ -315,6 +323,18 @@ export function decodeProject(json:string):ProjectPackage {
   const table=unpackTopicField(dated,"topicStructureData" in data?data.topicStructureData:undefined,"structureData",isMindStructureData,"工程中的脑图表格数据无效。");
   const doc=unpackTopicField(table,"topicBranchStructures" in data?data.topicBranchStructures:undefined,"branchStructure",isMindBranchStructure,"工程中的子分支结构无效。");
   return {document:doc,assets:readAssets(doc,data.assets as Record<Id,unknown>),...readProjectNames(data)};
+}
+function unpackFlowLabelWeights(doc:BoardDocument,weights:unknown):BoardDocument{
+  if(weights===undefined)return doc;
+  if(!isRecord(weights))throw new Error("工程中的流程标签字重表无效。");
+  const objects={...doc.objects};
+  for(const [id,labelFontWeight] of Object.entries(weights)){
+    const item=objectById(doc,id);
+    if(!isTextWeight(labelFontWeight)||!item||(item.kind!=="connector"&&(item.kind!=="shape"||item.content))||
+      (item.labelFontWeight!==undefined&&item.labelFontWeight!==labelFontWeight))throw new Error("工程中的流程标签字重或对象引用无效。");
+    objects[id]={...item,labelFontWeight};
+  }
+  return freezeData({...doc,objects});
 }
 function unpackFlowLabelDirections(doc:BoardDocument,directions:unknown):BoardDocument{
   if(directions===undefined)return doc;

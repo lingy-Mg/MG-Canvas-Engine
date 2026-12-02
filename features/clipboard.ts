@@ -18,9 +18,9 @@ import { AssetVault, assertAsset, MAX_TOTAL_ASSET_BYTES, releaseObjectAssets,sam
 import type { AssetPayload } from "./image-assets.ts";
 
 // Frozen readers recognize this prefix and can reject the v5 document explicitly.
-const CLIP_PREFIX="MG-CANVAS-CLIPBOARD/1\n";
-const TOPIC_CLIP_PREFIX="MG-CANVAS-CLIPBOARD/TOPIC/1\n";
-const TOPIC_RANGE_CLIP_PREFIX="MG-CANVAS-CLIPBOARD/TOPICS/1\n";
+const CLIP_HEADER="MG-CANVAS-CLIPBOARD/1";
+const TOPIC_CLIP_HEADER="MG-CANVAS-CLIPBOARD/TOPIC/1";
+const TOPIC_RANGE_CLIP_HEADER="MG-CANVAS-CLIPBOARD/TOPICS/1";
 export const isCanvasClipboardText=(text:string):boolean=>text.startsWith("MG-CANVAS-CLIPBOARD/");
 const nudge={x:18,y:18};
 const shift=(p:Point,d:Point):Point=>({x:p.x+d.x,y:p.y+d.y});
@@ -122,25 +122,24 @@ const singleClipboardTopic=(trees:readonly MindMap[])=>trees.length===1&&!trees[
 
 export function encodeClipboard(fragment:ClipboardFragment):string {
   checkedAssets(fragment);
-  let prefix=CLIP_PREFIX;
+  let header=CLIP_HEADER;
   if(fragment.topic){
     const trees=clipboardTopicTrees(fragment);
     if(!trees)throw new Error("剪贴板必须包含脑图节点。");
-    prefix=singleClipboardTopic(trees)?TOPIC_CLIP_PREFIX:TOPIC_RANGE_CLIP_PREFIX;
+    header=singleClipboardTopic(trees)?TOPIC_CLIP_HEADER:TOPIC_RANGE_CLIP_HEADER;
   }
-  return prefix+encodeProject(fragment.document,new AssetVault(fragment.assets));
+  return header+"\n"+encodeProject(fragment.document,new AssetVault(fragment.assets));
 }
 export function decodeClipboard(text:string):ClipboardFragment|undefined{
-  const prefix=text.startsWith(TOPIC_CLIP_PREFIX)?TOPIC_CLIP_PREFIX:text.startsWith(TOPIC_RANGE_CLIP_PREFIX)?TOPIC_RANGE_CLIP_PREFIX:CLIP_PREFIX;
-  if(!text.startsWith(prefix)){
-    if(isCanvasClipboardText(text))throw new Error("不支持此画布剪贴板版本。");
-    return;
-  }
-  if(text.length-prefix.length>MAX_PROJECT_CHARS)throw new Error("画布剪贴板内容过大。");
-  const fragment=decodeProject(text.slice(prefix.length));
-  if(prefix===CLIP_PREFIX)return fragment;
+  if(!isCanvasClipboardText(text))return;
+  const end=text.indexOf("\n"),header=end<0?"":text.slice(0,end).replace(/\r$/,"");
+  if(header!==CLIP_HEADER&&header!==TOPIC_CLIP_HEADER&&header!==TOPIC_RANGE_CLIP_HEADER)
+    throw new Error("不支持此画布剪贴板版本。");
+  if(text.length-end-1>MAX_PROJECT_CHARS)throw new Error("画布剪贴板内容过大。");
+  const fragment=decodeProject(text.slice(end+1));
+  if(header===CLIP_HEADER)return fragment;
   const trees=clipboardTopicTrees(fragment);
-  if(!trees||prefix===TOPIC_CLIP_PREFIX&&!singleClipboardTopic(trees))throw new Error("剪贴板中的脑图节点无效。");
+  if(!trees||header===TOPIC_CLIP_HEADER&&!singleClipboardTopic(trees))throw new Error("剪贴板中的脑图节点无效。");
   return {...fragment,topic:true};
 }
 

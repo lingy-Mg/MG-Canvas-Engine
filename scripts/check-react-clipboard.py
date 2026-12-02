@@ -111,6 +111,12 @@ def verify(page):
     page.mouse.move(file_menu["x"] + file_menu["width"]/2, file_menu["y"] + file_menu["height"]/2)
     view = state()["viewport"]
     assert not paste("untrusted", trusted=False)
+    assert paste("短")
+    expect(status).to_contain_text("已粘贴便签")
+    short = new_item()
+    assert short["content"] == {"kind": "sticky", "fontSize": 19} and short["label"] == "短"
+    assert (short["width"], short["height"]) == (160, 96)
+    undo()
     widest = "会议计划与后续安排" * 3
     exact = f"  # 中文\n\n  {widest}  \n"
     assert paste(exact.replace("\n", "\r\n"))
@@ -206,6 +212,15 @@ def verify(page):
 
     fixture = json.loads(FIXTURE.read_bytes())
     encoded = fixture["assets"]["asset-1"]
+    source = fixture["document"]
+    fragment = {"format": fixture["format"], "version": 1, "assets": {"asset-1": encoded},
+                "document": source | {"order": ["qa-picture"], "objects": {"qa-picture": source["objects"]["qa-picture"]}}}
+    assert paste("MG-CANVAS-CLIPBOARD/1\r\n" + json.dumps(fragment))
+    expect(status).to_contain_text("已粘贴画布对象")
+    copied = new_item()
+    assert copied["kind"] == "image"
+    assert (copied["width"], copied["height"]) == (source["objects"]["qa-picture"]["width"], source["objects"]["qa-picture"]["height"])
+    undo()
     bounds = canvas.bounding_box()
     page.mouse.move(bounds["x"] + 358, bounds["y"] + 224)
     assert paste("不要建立第二对象", image=encoded, mime="image/png")
