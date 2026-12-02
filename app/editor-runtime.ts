@@ -4523,14 +4523,14 @@ if(phoneView){
   };
   syncPhone();
   listen(phoneView,"change",syncPhone);
-  function showPhoneMenu(page:"file"|"view"){
+  function showPhoneMenu(page:"file"|"view"|"settings"){
     if(!phoneView!.matches||sheet.open||reopening||root.querySelector("dialog[open]"))return;
     textOverlay.finishOutside(null);
     if(textOverlay.active)return;
     dismissArrange();setCreationTools(false);formatBar.close();
     sheet.dataset.page=page;
     sheet.scrollTop=0;
-    const title=page==="file"?"文件":"画布";
+    const title=page==="file"?"文件":page==="view"?"画布":"设置";
     ui.patch("phone-menu-title",{caption:title});
     ui.patch("phone-object-actions",{hidden:!(editor.selectedIds.length||mind.selected)});
     ui.patch("phone-copy",{hidden:!editor.selectedIds.length});
@@ -4540,6 +4540,7 @@ if(phoneView){
   }
   ui.on("phone-file","click",()=>showPhoneMenu("file"));
   ui.on("phone-view","click",()=>showPhoneMenu("view"));
+  ui.on("phone-settings","click",()=>showPhoneMenu("settings"));
   ui.on("phone-menu-close","click",()=>sheet.close());
   ui.on("phone-object-actions","click",()=>{
     const anchor={x:0,y:window.innerHeight};

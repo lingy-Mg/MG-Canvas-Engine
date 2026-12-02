@@ -94,9 +94,9 @@ def check(browser, width, height):
         expect(page.locator("#workspace")).to_have_class("android-workspace")
         expect(page.locator("#project-title")).to_have_text("未命名")
         phone = width <= 720 or height <= 500
-        controls = ("#phone-file", "#phone-view", "#toggle-creation") if phone else (
-            "#file-history summary", "#zoom-in", "#toggle-layers", "#diagnostics-toggle")
-        for selector in (*controls, "#save", "#tool-hand"):
+        controls = ("#phone-settings", "#phone-file", "#phone-view", "#toggle-creation") if phone else (
+            "#save", "#file-history summary", "#zoom-in", "#toggle-layers", "#diagnostics-toggle")
+        for selector in (*controls, "#tool-hand"):
             box = page.locator(selector).bounding_box()
             assert box["width"] >= 44 and box["height"] >= 44 and box["x"] + box["width"] <= width, (selector, box)
 
@@ -106,7 +106,8 @@ def check(browser, width, height):
                 page.locator(selector).tap()
                 return
             page.locator("#phone-file").tap()
-            labels = {"#project-open": "打开文件…", "#project-export-png": "导出为 PNG…", "#project-new": "新建画板"}
+            labels = {"#project-open": "打开文件…", "#project-export": "导出工程…",
+                      "#project-export-png": "导出为 PNG…", "#project-new": "新建画板"}
             sheet = page.get_by_role("dialog", name="文件")
             if selector == "#project-export-png":
                 sheet.get_by_text("其他导出格式", exact=True).tap()
@@ -114,7 +115,21 @@ def check(browser, width, height):
             expect(sheet).to_be_hidden()
 
         if phone:
+            expect(page.locator("#save")).to_be_hidden()
             expect(page.locator(".header-canvas-actions")).to_be_hidden()
+            for selector in ("#phone-file", "#tool-select", "#tool-hand", "#toggle-creation", "#undo", "#phone-view"):
+                target = page.locator(selector)
+                assert target.evaluate("""control => {
+                    const {left,top,width,height}=control.getBoundingClientRect();
+                    return control.contains(document.elementFromPoint(left+width/2,top+height/2));
+                }"""), selector
+            page.locator("#phone-settings").tap()
+            settings = page.get_by_role("dialog", name="设置")
+            settings.get_by_role("button", name="浅色", exact=True).tap()
+            expect(page.locator("html")).to_have_attribute("data-workspace-theme", "light")
+            settings.get_by_role("combobox", name="最大帧率").select_option("60")
+            assert page.evaluate("() => window.__MGCANVAS_ANDROID_BACK__()")
+            expect(settings).to_be_hidden()
             page.locator("#phone-file").tap()
             sheet = page.get_by_role("dialog", name="文件")
             expect(sheet).to_be_visible()
@@ -126,8 +141,7 @@ def check(browser, width, height):
             view = page.get_by_role("dialog", name="画布")
             view.get_by_role("button", name="放大", exact=True).tap()
             expect(view.locator("output")).not_to_have_text("100%")
-            view.get_by_role("button", name="浅色", exact=True).tap()
-            expect(page.locator("html")).to_have_attribute("data-workspace-theme", "light")
+            expect(view.get_by_role("button", name="浅色", exact=True)).to_have_count(0)
             view.get_by_role("button", name="图层", exact=True).tap()
             expect(page.locator("#layers-panel")).to_be_visible()
             assert page.evaluate("() => window.__MGCANVAS_ANDROID_BACK__()")
@@ -145,12 +159,14 @@ def check(browser, width, height):
         expect(page.locator("#status")).to_contain_text("项目已打开")
         pinch(page)
 
-        page.locator("#save").tap()
+        if phone:
+            file_action("#project-export")
+        else:
+            page.locator("#save").tap()
         page.wait_for_function("() => window.exports.length === 1")
         expect(page.locator("#canvas-notice")).to_be_hidden()
         if phone:
-            page.locator("#phone-file").tap()
-            page.get_by_role("dialog", name="文件").get_by_role("button", name="保存工程副本…", exact=True).tap()
+            file_action("#project-export")
         else:
             page.locator("#save").tap()
         expect(page.locator("#canvas-notice")).to_contain_text("已导出工程")

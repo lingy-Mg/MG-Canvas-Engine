@@ -38,6 +38,10 @@ export function WorkspaceHeader({android=false}:{android?:boolean}){
       <Control as="button" id="save" className="workspace-command header-save" type="button" aria-label={android?"保存工程副本":"保存"} title={android?"保存工程副本…":"保存（Ctrl+S）"}>
         <HeaderGlyph name="save"/><span className="header-command-label">{android?"保存副本":"保存"}</span>
       </Control>
+      {android&&<Control as="button" id="phone-settings" type="button" className="workspace-command phone-settings"
+        aria-label="设置" title="设置" aria-haspopup="dialog" aria-controls="phone-menu">
+        <HeaderGlyph name="settings"/>
+      </Control>}
     </div>
     <HeaderCanvasActions/>
   </header>;

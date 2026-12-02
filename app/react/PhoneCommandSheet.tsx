@@ -11,7 +11,7 @@ export function PhoneMenuButtons(){
       <HeaderGlyph name="file"/><span>文件</span>
     </Control>
     <Control as="button" id="phone-view" type="button" className="tool phone-dock-menu" aria-haspopup="dialog" aria-controls="phone-menu">
-      <HeaderGlyph name="sliders"/><span>画布</span>
+      <HeaderGlyph name="display"/><span>画布</span>
     </Control>
   </>;
 }
@@ -54,7 +54,7 @@ export function PhoneCommandSheet(){
     <div className="phone-sheet-body" data-phone-page="file">
       <PhoneAction command="project-new" label="新建画板" icon="plus"/>
       <PhoneAction command="project-open" label="打开文件…" icon="import"/>
-      <PhoneAction command="save" label="保存工程副本…" icon="save"/>
+      <PhoneAction command="project-export" label="导出工程…" icon="upload"/>
       <details className="phone-file-group">
         <summary><HeaderGlyph name="upload"/>其他导出格式<HeaderGlyph name="chevron"/></summary>
         <PhoneAction command="project-export-png" label="导出为 PNG…" icon="upload"/>
@@ -79,6 +79,8 @@ export function PhoneCommandSheet(){
       <PhoneAction command="phone-copy" label="复制所选对象" icon="copy"/>
       <PhoneAction command="phone-paste" label="粘贴" icon="import"/>
       <PhoneAction command="redo" label="重做" icon="history"/>
+    </div>
+    <div className="phone-sheet-body" data-phone-page="settings">
       <PhoneAction command="drag-snap" label="拖动吸附" icon="snap" keepOpen/>
       <PhoneAppearance/>
       <label className="phone-frame-rate">最大帧率

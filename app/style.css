@@ -848,17 +848,20 @@ button:disabled{cursor:default;opacity:.45}
   #zoom-read{min-width:34px}
 }
 .android-workspace .header .workspace-command{min-width:44px;min-height:44px}
-.phone-brand,.tool.phone-dock-menu{display:none}
+.phone-brand,.workspace-command.phone-settings,.tool.phone-dock-menu{display:none}
 .android-workspace[data-phone]{--dock-height:64px;--dock-bottom:max(6px,env(safe-area-inset-bottom))}
 .android-workspace[data-phone] .header{min-height:54px;padding:5px 12px}
 .android-workspace[data-phone] .header-document{flex:1;gap:10px}
-.android-workspace[data-phone] .header :is(#file-history,.header-canvas-actions){display:none}
+.android-workspace[data-phone] .header :is(#file-history,.header-save,.header-canvas-actions){display:none}
 .android-workspace[data-phone] .phone-brand{display:block}
 .android-workspace[data-phone] .phone-brand .brand-mark{width:28px;height:28px}
 .android-workspace[data-phone] .header-project{flex:1;max-width:none;border:0;padding:0}
 .android-workspace[data-phone] #project-title{font-size:16px;line-height:21px}
 .android-workspace[data-phone] #status{font-size:12px;line-height:16px}
-.android-workspace[data-phone] .header-save .header-command-label{display:none}
+.android-workspace[data-phone] .header .phone-settings{
+  display:inline-flex;border-color:var(--line);background:var(--well)
+}
+.android-workspace[data-phone] .phone-settings .ui-icon{width:20px;height:20px}
 .android-workspace[data-phone] #canvas-notice{max-width:calc(100% - 2 * var(--space))}
 .android-workspace[data-phone] #main-tools{
   display:flex;justify-content:center;gap:2px;width:min(480px,calc(100% - 12px));max-width:none;
@@ -918,7 +921,8 @@ button:disabled{cursor:default;opacity:.45}
 .phone-sheet-heading .workspace-command{width:44px;height:44px}
 .phone-sheet-body{display:none;padding:5px 10px max(12px,env(safe-area-inset-bottom))}
 .phone-sheet[data-page=file] [data-phone-page=file],
-.phone-sheet[data-page=view] [data-phone-page=view]{display:block}
+.phone-sheet[data-page=view] [data-phone-page=view],
+.phone-sheet[data-page=settings] [data-phone-page=settings]{display:block}
 .phone-action,.phone-file-group>summary{
   display:flex;align-items:center;gap:12px;min-height:48px;width:100%;padding:6px 10px;
   border:0;border-radius:9px;background:transparent;color:var(--text);text-align:start;font-size:14px;
