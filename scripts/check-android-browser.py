@@ -250,23 +250,33 @@ def check(browser, width, height):
             expect(panel).to_be_hidden()
 
         dock = page.locator("#main-tools")
-        expected_tools = (4 + int(not compact) + int(width >= 232) + int(width >= 280)) if phone else 15
+        default_tools, all_tools = {280: (6, 6), 320: (6, 6), 390: (8, 8), 844: (14, 16)}.get(width, (13, 15))
 
         def check_dock(count):
             visible_tools = dock.locator("button.tool:visible")
             expect(visible_tools).to_have_count(count)
+            rail = dock.bounding_box()
+            assert rail["height"] == (50 if phone else 54)
             for control in visible_tools.all():
                 bounds = control.bounding_box()
                 assert bounds["width"] >= 44 and bounds["height"] >= 44, (control, bounds)
+                assert rail["x"] <= bounds["x"] and bounds["x"] + bounds["width"] <= rail["x"] + rail["width"] + 0.1
                 assert control.evaluate("""button => {
                     const {left,top,width,height}=button.getBoundingClientRect();
                     return button.contains(document.elementFromPoint(left+width/2,top+height/2));
                 }"""), control
                 assert control.locator("span").evaluate("label => label.getBoundingClientRect().height >= 12")
 
-        check_dock(expected_tools - 2)
+        check_dock(default_tools)
         expect(page.locator("#tool-select")).to_be_hidden()
         expect(page.locator("#tool-hand")).to_be_hidden()
+        if width == 390:
+            page.set_viewport_size({"width": 430, "height": height})
+            check_dock(9)
+            expect(page.locator("#phone-image")).to_be_visible()
+            page.set_viewport_size({"width": width, "height": height})
+            check_dock(default_tools)
+            expect(page.locator("#phone-image")).to_be_hidden()
 
         if phone:
             expect(page.locator("#save")).to_be_hidden()
@@ -276,13 +286,22 @@ def check(browser, width, height):
                 header_bounds = page.locator(".header").bounding_box()
                 expect(page.locator(".header .phone-brand")).to_be_visible()
                 expect(page.locator(".header .phone-history")).to_have_count(0)
-                expect(page.locator("#viewport .phone-history")).to_be_visible()
+                history = page.locator("#viewport .phone-history")
+                expect(history).to_be_visible()
+                face = history.evaluate("""control => {
+                    const style = getComputedStyle(control, "::before");
+                    const sample = document.createElement("canvas").getContext("2d");
+                    sample.fillStyle = style.backgroundColor;
+                    sample.fillRect(0, 0, 1, 1);
+                    return {height: parseFloat(style.height), width: parseFloat(style.width),
+                            alpha: sample.getImageData(0, 0, 1, 1).data[3]};
+                }""")
+                assert face["width"] < 75 and face["height"] < 34 and 120 <= face["alpha"] <= 170, face
                 for selector in ("#phone-undo", "#phone-redo"):
                     top = page.locator(selector).bounding_box()
                     assert top["x"] < 60 and top["width"] >= 44 and top["height"] >= 44
                     assert header_bounds["height"] <= top["y"] and 0 <= top["y"] - canvas_bounds["y"] <= 16
                 expect(page.locator("#undo")).to_be_hidden()
-                assert dock.bounding_box()["height"] == 50
                 if width >= 232:
                     page.locator("#phone-shapes").tap()
                     expect(page.locator("#shape-palette")).to_be_visible()
@@ -292,6 +311,8 @@ def check(browser, width, height):
                     page.locator("#phone-sticky").tap()
                     expect(page.locator("#sticky-palette")).to_be_visible()
                     expect(page.locator("#tool-select")).to_be_visible()
+                    expect(page.locator("#phone-sticky")).to_have_attribute("aria-pressed", "true")
+                    check_dock(default_tools)
                     page.locator("#tool-select").tap()
                     expect(page.locator("#tool-select")).to_be_hidden()
             else:
@@ -327,10 +348,12 @@ def check(browser, width, height):
             assert page.evaluate("() => window.__MGCANVAS_ANDROID_BACK__()")
             expect(page.locator("#creation-tools")).to_be_hidden()
         toggle_navigation(True)
-        check_dock(expected_tools)
+        check_dock(all_tools)
+        if compact:
+            expect(page.locator("#phone-connect")).to_be_hidden()
         if width == 721:
             page.reload()
-            check_dock(expected_tools)
+            check_dock(all_tools)
         if phone:
             if width in (320, 390) and height > 500:
                 check_touch(page, compact)

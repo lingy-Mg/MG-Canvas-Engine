@@ -848,9 +848,9 @@ button:disabled{cursor:default;opacity:.45}
   #zoom-read{min-width:34px}
 }
 .android-workspace .header .workspace-command{min-width:44px;min-height:44px}
-.phone-brand,.phone-history,.workspace-command.phone-menu-open,.main-tools :is(.phone-dock-menu,.phone-quick-tool){display:none}
-#workspace.android-workspace{--dock-height:64px}
-#workspace.android-workspace[data-phone]{--dock-bottom:max(6px,env(safe-area-inset-bottom))}
+.phone-brand,.phone-history,.workspace-command.phone-menu-open,.main-tools :is(.phone-dock-menu,.phone-quick-tools){display:none}
+#workspace.android-workspace{--dock-height:54px}
+#workspace.android-workspace[data-phone]{--dock-height:50px;--dock-bottom:max(4px,env(safe-area-inset-bottom))}
 .android-workspace[data-phone] .header{min-height:54px;padding:5px 12px}
 .android-workspace[data-phone] .header-document{flex:1;gap:10px}
 .android-workspace[data-phone] .header :is(#file-history,.header-save,.header-canvas-actions){display:none}
@@ -865,20 +865,20 @@ button:disabled{cursor:default;opacity:.45}
 .android-workspace[data-phone] .phone-menu-open .ui-icon{width:20px;height:20px}
 .android-workspace[data-phone] #canvas-notice{max-width:calc(100% - 2 * var(--space))}
 .android-workspace[data-phone] #main-tools{
-  display:flex;justify-content:center;gap:2px;width:min(480px,calc(100% - 12px));max-width:none;
-  padding:4px;border-radius:18px;overflow:visible
+  display:flex;justify-content:center;gap:1px;width:min(760px,calc(100% - 4px));max-width:none;
+  padding:2px;border-radius:13px;overflow:visible
 }
-.android-workspace[data-phone] #main-tools>.dock-group:not(.dock-creation){display:contents}
+.android-workspace[data-phone] #main-tools>:is(.dock-group:not(.dock-creation),.phone-quick-tools){display:contents}
 .android-workspace[data-phone] #main-tools .tool:not(.dock-creation .tool){
-  display:flex;flex:1 1 0;flex-direction:column;justify-content:center;gap:3px;width:auto;min-width:0;height:52px;
-  padding:2px;border-radius:12px;font-size:11px;line-height:14px
+  display:flex;flex:1 1 0;flex-direction:column;justify-content:center;gap:1px;width:auto;min-width:44px;height:44px;
+  padding:1px;border-radius:9px;font-size:10px;line-height:14px
 }
 .android-workspace #main-tools .tool>span{
   position:static;width:auto;height:auto;overflow:visible;clip-path:none;white-space:nowrap
 }
-.android-workspace #main-tools .tool>svg{width:20px;height:20px}
+.android-workspace #main-tools .tool>svg{width:18px;height:18px}
 .android-workspace #main-tools .dock-key,
-.android-workspace[data-phone] #main-tools :is(#redo,.phone-quick-tool){display:none}
+.android-workspace[data-phone] #main-tools #redo{display:none}
 .android-workspace[data-phone] #toggle-creation{border-color:var(--line);background:var(--well)}
 .android-workspace[data-phone] #toggle-creation[aria-expanded=true]{background:var(--soft)}
 .android-workspace[data-phone] #creation-tools{
@@ -895,26 +895,23 @@ button:disabled{cursor:default;opacity:.45}
 .android-workspace[data-phone] #creation-tools .tool-sep{display:none}
 
 @media(max-width:360px){
-  #workspace.android-workspace[data-phone]{--dock-height:50px;--dock-bottom:max(4px,env(safe-area-inset-bottom))}
   .android-workspace[data-phone] #main-tools>.dock-group.dock-history{display:none}
   .android-workspace[data-phone] .phone-history{
-    position:absolute;inset:var(--space) auto auto var(--space);z-index:4;display:flex;align-items:center;
-    padding:1px;border:1px solid var(--line);border-radius:10px;background:var(--surface);box-shadow:var(--toolbar-shadow)
+    position:absolute;inset-block-start:calc(var(--space) - 7px);inset-inline-start:0;z-index:4;display:flex
   }
-  .android-workspace[data-phone] .phone-history .workspace-command{width:44px;height:44px;padding:0;border-radius:7px}
-  .android-workspace[data-phone] :is(#canvas-notice,.flow-help){inset-block-start:calc(var(--space) + 54px)}
-  .android-workspace[data-phone] #main-tools{width:calc(100% - 4px);gap:1px;padding:2px;border-radius:13px}
-  .android-workspace[data-phone] #main-tools .tool:not(.dock-creation .tool){
-    min-width:44px;height:44px;padding:1px;gap:1px;border-radius:9px;font-size:10px
+  .android-workspace[data-phone] .phone-history::before{
+    content:"";position:absolute;inset:7px var(--space);pointer-events:none;border-radius:9px;
+    border:1px solid color-mix(in srgb,var(--line) 70%,transparent);
+    background:color-mix(in srgb,var(--surface) 58%,transparent);box-shadow:0 1px 5px var(--shadow-xs)
   }
-  .android-workspace[data-phone] #main-tools .tool:not(.dock-creation .tool)>svg{width:18px;height:18px}
+  .android-workspace[data-phone] .phone-history .workspace-command{
+    position:relative;width:44px;height:44px;padding:0 9px;border:0;border-radius:7px;background:transparent
+  }
+  .android-workspace[data-phone] .phone-history .workspace-command:first-child{justify-content:flex-end}
+  .android-workspace[data-phone] .phone-history .workspace-command:last-child{justify-content:flex-start}
+  .android-workspace[data-phone] .phone-history .ui-icon{width:14px;height:14px}
+  .android-workspace[data-phone] :is(#canvas-notice,.flow-help){inset-block-start:calc(var(--space) + 46px)}
   .phone-sheet [data-command=redo]{display:none}
-}
-@media(min-width:232px){
-  .android-workspace[data-phone] #main-tools #phone-shapes{display:flex}
-}
-@media(min-width:280px){
-  .android-workspace[data-phone] #main-tools #phone-sticky{display:flex}
 }
 
 .android-workspace:not([data-phone]) #main-tools{
@@ -922,10 +919,10 @@ button:disabled{cursor:default;opacity:.45}
 }
 .android-workspace:not([data-phone]) #main-tools>.dock-group{display:contents}
 .android-workspace:not([data-phone]) #main-tools .tool{
-  display:flex;flex:1 1 0;flex-direction:column;justify-content:center;gap:3px;width:auto;min-width:44px;height:52px;
+  display:flex;flex:1 1 0;flex-direction:column;justify-content:center;gap:1px;width:auto;min-width:44px;height:44px;
   padding:2px;border-radius:10px;font-size:11px;line-height:14px
 }
-.android-workspace:not([data-phone]) #main-tools :is(#toggle-creation,.tool-sep,.phone-dock-menu,.phone-quick-tool){display:none}
+.android-workspace:not([data-phone]) #main-tools :is(#toggle-creation,.tool-sep,.phone-dock-menu){display:none}
 .android-workspace:not([data-navigation-tools]) #main-tools>.dock-group.dock-navigation,
 .android-workspace:not([data-navigation-tools]) #main-tools #tool-hand{display:none}
 .android-workspace:not([data-navigation-tools]) #main-tools>.dock-navigation:has(#tool-select[aria-pressed=false]){display:contents}

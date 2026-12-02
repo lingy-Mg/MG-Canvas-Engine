@@ -1,3 +1,4 @@
+import {useLayoutEffect,useRef,useState} from "react";
 import {Control,useView,useWorkspace} from "./Controls.tsx";
 import {DockRail,InkSwatches,PaperSwatches} from "./DockPalettes.tsx";
 import {defaultPenColor} from "../ink-toolbar.ts";
@@ -5,14 +6,57 @@ import {gridColumnChoices} from "../mind-structure-options.ts";
 import {PhoneCanvasButton} from "./PhoneCommandSheet.tsx";
 import {HeaderGlyph} from "./HeaderCanvasActions.tsx";
 
-function PhoneQuickTool({tool,label}:{tool:"shapes"|"sticky";label:string}){
+const phoneQuickTools=[
+  ["shapes","图形"],["sticky","便签"],["text","文字"],["connect","连接"],["mind","脑图"],
+  ["image","图片"],["ink","手写"],["table","表格"],["document","文档"],["section","区域框"],["path","路径"],
+] as const;
+
+function PhoneInkGlyph(){
+  const {href}=useView(useWorkspace().control("ink-main-icon"));
+  return <svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href={href??"#glyph-ink-pen"}/></svg>;
+}
+
+function PhoneQuickTool({tool,label}:{tool:typeof phoneQuickTools[number][0];label:string}){
   const ui=useWorkspace(),command="tool-"+tool,state=useView(ui.control(command));
-  return <button id={"phone-"+tool} type="button" className="tool phone-quick-tool" title={label} disabled={state.disabled}
-    aria-pressed={state["aria-pressed"]??false} aria-expanded={state["aria-expanded"]}
-    aria-controls={tool==="shapes"?"shape-palette":undefined}
+  return <button id={"phone-"+tool} type="button" className="tool" title={label} disabled={state.disabled}
+    aria-pressed={state.selected??state["aria-pressed"]} aria-expanded={state["aria-expanded"]}
+    aria-controls={tool==="shapes"?"shape-palette":tool==="ink"?"ink-tools":undefined}
     onClick={event=>ui.dispatch(command,"click",event.nativeEvent)}>
-    <HeaderGlyph name={tool}/><span>{label}</span>
+    {tool==="ink"?<PhoneInkGlyph/>:<HeaderGlyph name={tool}/>}<span>{label}</span>
   </button>;
+}
+
+function PhoneQuickTools(){
+  const host=useRef<HTMLDivElement>(null);
+  const [count,setCount]=useState(0);
+  useLayoutEffect(()=>{
+    const group=host.current,dock=group?.closest("#main-tools");
+    const workspace=dock?.closest(".android-workspace"),add=dock?.querySelector<HTMLButtonElement>("#toggle-creation");
+    if(!group||!dock||!workspace||!add)return;
+    const reserved=[...dock.querySelectorAll("#tool-select,#tool-hand,#undo,#phone-view"),add];
+    const measure=()=>{
+      if(!workspace.hasAttribute("data-phone")){setCount(0);return;}
+      const style=getComputedStyle(dock);
+      const usableWidth=dock.getBoundingClientRect().width
+        -parseFloat(style.paddingLeft)-parseFloat(style.paddingRight)
+        -parseFloat(style.borderLeftWidth)-parseFloat(style.borderRightWidth);
+      const gap=parseFloat(style.columnGap),minWidth=parseFloat(getComputedStyle(add).minWidth);
+      const slots=Math.floor((usableWidth+gap)/(minWidth+gap));
+      const occupied=reserved.filter(button=>button.getClientRects().length>0).length;
+      const next=Math.min(phoneQuickTools.length,Math.max(0,slots-occupied));
+      if([...group.children].slice(next).some(button=>button.contains(document.activeElement)))add.focus({preventScroll:true});
+      setCount(next);
+    };
+    // The navigation buttons can appear during editing even when the rail stays the same width.
+    const observer=new ResizeObserver(measure);
+    observer.observe(dock);
+    for(const button of reserved)observer.observe(button);
+    measure();
+    return ()=>observer.disconnect();
+  },[]);
+  return <div ref={host} className="phone-quick-tools">
+    {phoneQuickTools.slice(0,count).map(([tool,label])=><PhoneQuickTool key={tool} tool={tool} label={label}/>)}
+  </div>;
 }
 
 function PhoneHistoryButton({command,label}:{command:"undo"|"redo";label:string}){
@@ -98,7 +142,7 @@ export function ToolDock({phoneMenus=false}:{phoneMenus?:boolean}){
           <span>平移</span>
         </Control>
       </div>
-      {phoneMenus&&<><PhoneQuickTool tool="shapes" label="图形"/><PhoneQuickTool tool="sticky" label="便签"/></>}
+      {phoneMenus&&<PhoneQuickTools/>}
       <Control as="button" id="toggle-creation" className="tool" type="button" aria-expanded="false"
         aria-controls="creation-tools" title="创作工具">
         <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.4"/><rect x="14" y="3" width="7" height="7" rx="1.4"/><rect x="3" y="14" width="7" height="7" rx="1.4"/><path d="M17.5 14v7m-3.5-3.5h7"/></svg>
@@ -110,20 +154,20 @@ export function ToolDock({phoneMenus=false}:{phoneMenus?:boolean}){
           <span>图形</span>
         </Control>
         <Control as="button" id="tool-connect" className="tool" type="button" title="连接" aria-pressed="false">
-          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5.7 17H8c5 0 2.7-10 8-10h2.2"/><circle className="glyph-surface" cx="4.5" cy="17" r="2.1"/><circle className="glyph-surface" cx="19.5" cy="7" r="2.1"/></svg>
+          <HeaderGlyph name="connect"/>
           <span>连接</span>
         </Control>
         <Control as="button" id="tool-mind" className="tool" type="button" aria-pressed="false" title="新建脑图">
-          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M7 12h2.2c3.5 0 2.5-6 6.3-6h1M9.2 12c3.5 0 2.5 6 6.3 6h1"/><rect className="glyph-surface" x="2" y="9.6" width="5.5" height="4.8" rx="1.4"/><rect x="16" y="3.7" width="5.5" height="4.6" rx="1.3"/><rect x="16" y="15.7" width="5.5" height="4.6" rx="1.3"/></svg>
+          <HeaderGlyph name="mind"/>
           <span>脑图</span>
         </Control>
         <div className="tool-sep" aria-hidden="true"></div>
         <Control as="button" id="tool-text" className="tool" type="button" title="添加独立文字" aria-pressed="false">
-          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 7V4h14v3M12 4v16M9 20h6"/></svg>
+          <HeaderGlyph name="text"/>
           <span>文字</span>
         </Control>
         <Control as="button" id="tool-document" className="tool" type="button" title="放置 Markdown 文档" aria-pressed="false">
-          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5.2 3.2h9l4.8 4.9v12.7H5.2Z"/><path className="glyph-surface" d="M13.6 3.5v5.3h5.1"/><path d="M8.5 12.3h7.2m-7.2 4h5.2"/></svg>
+          <HeaderGlyph name="document"/>
           <span>文档</span>
         </Control>
         <Control as="button" id="tool-sticky" className="tool" type="button" title="放置便签" aria-pressed="false">
@@ -131,16 +175,16 @@ export function ToolDock({phoneMenus=false}:{phoneMenus?:boolean}){
           <span>便签</span>
         </Control>
         <Control as="button" id="tool-table" className="tool" type="button" title="放置表格" aria-pressed="false">
-          <svg aria-hidden="true" viewBox="0 0 24 24"><path className="glyph-surface" d="M3 9V6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v3Z"/><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18m-12 0v11m6-11v11"/></svg>
+          <HeaderGlyph name="table"/>
           <span>表格</span>
         </Control>
         <Control as="button" id="tool-section" className="tool" type="button" title="绘制区域框" aria-pressed="false">
-          <svg aria-hidden="true" viewBox="0 0 24 24"><rect className="glyph-surface" x="3" y="4" width="18" height="16" rx="2"/><path d="M3 11h18M7 7.5h6"/></svg>
+          <HeaderGlyph name="section"/>
           <span>区域框</span>
         </Control>
         <div className="tool-sep" aria-hidden="true"></div>
         <Control as="button" id="tool-path" className="tool" type="button" title="逐点绘制矢量路径" aria-pressed="false">
-          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 17c0-6 4-11 10-11h5"/><path className="glyph-surface" d="M2 15h4v4H2zm15-11h4v4h-4Z"/><path d="M4 17V9"/><circle cx="4" cy="8.5" r="1"/></svg>
+          <HeaderGlyph name="path"/>
           <span>路径</span>
         </Control>
         <Control as="button" id="tool-ink" className="tool" type="button" title="手写" aria-controls="ink-tools" aria-pressed="false">
@@ -148,7 +192,7 @@ export function ToolDock({phoneMenus=false}:{phoneMenus?:boolean}){
           <Control as="span" id="ink-main-label">手写</Control><Control as="i" id="ink-main-color" aria-hidden="true"></Control>
         </Control>
         <Control as="button" id="tool-image" className="tool" type="button" title="导入 PNG、JPEG 或静态 WebP">
-          <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="2.8" y="4.4" width="18.4" height="15.2" rx="2.6"/><path className="glyph-surface" d="m3.3 17 5.3-5.2 4.2 4.2 3-3.1 5.1 5.3c-.4.9-1.3 1.4-2.3 1.4H5c-.9 0-1.6-.8-1.7-2.6Z"/><circle className="glyph-solid" cx="15.6" cy="8.6" r="1.2" stroke="none"/></svg>
+          <HeaderGlyph name="image"/>
           <span>图片</span>
         </Control>
       </Control>

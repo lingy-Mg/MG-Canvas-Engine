@@ -23,6 +23,14 @@ export function GlyphLibrary(){
   <symbol id="glyph-redo" viewBox="0 0 24 24"><path d="m15 6 5 5-5 5m5-5H10a5 5 0 0 0-5 5v2"/></symbol>
   <symbol id="glyph-shapes" viewBox="0 0 24 24"><rect x="2.8" y="4.2" width="11.2" height="10" rx="2.1"/><path className="glyph-surface" d="m15.8 9 6.5 6.4-6.5 6.2-6.5-6.2Z"/></symbol>
   <symbol id="glyph-sticky" viewBox="0 0 24 24"><path className="glyph-surface" d="M4.4 3.7h15.1a1 1 0 0 1 1 1v9.6l-6.8 6.2H4.4a1 1 0 0 1-1-1V4.7a1 1 0 0 1 1-1Z"/><path d="M13.6 20.1v-5a1 1 0 0 1 1-1h5.5"/></symbol>
+  <symbol id="glyph-connect" viewBox="0 0 24 24"><path d="M5.7 17H8c5 0 2.7-10 8-10h2.2"/><circle className="glyph-surface" cx="4.5" cy="17" r="2.1"/><circle className="glyph-surface" cx="19.5" cy="7" r="2.1"/></symbol>
+  <symbol id="glyph-mind" viewBox="0 0 24 24"><path d="M7 12h2.2c3.5 0 2.5-6 6.3-6h1M9.2 12c3.5 0 2.5 6 6.3 6h1"/><rect className="glyph-surface" x="2" y="9.6" width="5.5" height="4.8" rx="1.4"/><rect x="16" y="3.7" width="5.5" height="4.6" rx="1.3"/><rect x="16" y="15.7" width="5.5" height="4.6" rx="1.3"/></symbol>
+  <symbol id="glyph-text" viewBox="0 0 24 24"><path d="M5 7V4h14v3M12 4v16M9 20h6"/></symbol>
+  <symbol id="glyph-document" viewBox="0 0 24 24"><path d="M5.2 3.2h9l4.8 4.9v12.7H5.2Z"/><path className="glyph-surface" d="M13.6 3.5v5.3h5.1"/><path d="M8.5 12.3h7.2m-7.2 4h5.2"/></symbol>
+  <symbol id="glyph-table" viewBox="0 0 24 24"><path className="glyph-surface" d="M3 9V6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v3Z"/><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18m-12 0v11m6-11v11"/></symbol>
+  <symbol id="glyph-section" viewBox="0 0 24 24"><rect className="glyph-surface" x="3" y="4" width="18" height="16" rx="2"/><path d="M3 11h18M7 7.5h6"/></symbol>
+  <symbol id="glyph-path" viewBox="0 0 24 24"><path d="M4 17c0-6 4-11 10-11h5"/><path className="glyph-surface" d="M2 15h4v4H2zm15-11h4v4h-4Z"/><path d="M4 17V9"/><circle cx="4" cy="8.5" r="1"/></symbol>
+  <symbol id="glyph-image" viewBox="0 0 24 24"><rect x="2.8" y="4.4" width="18.4" height="15.2" rx="2.6"/><path className="glyph-surface" d="m3.3 17 5.3-5.2 4.2 4.2 3-3.1 5.1 5.3c-.4.9-1.3 1.4-2.3 1.4H5c-.9 0-1.6-.8-1.7-2.6Z"/><circle className="glyph-solid" cx="15.6" cy="8.6" r="1.2" stroke="none"/></symbol>
   <symbol id="glyph-snap" viewBox="0 0 24 24"><path d="M4 5v14m4-10h10v6H8zM3 3h2m-2 18h2"/></symbol>
   <symbol id="glyph-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
   <symbol id="glyph-plus" viewBox="0 0 24 24"><path d="M5 12h14m-7-7v14"/></symbol>
