@@ -26,13 +26,13 @@ assert.equal(app.withGlobalTauri, false);
 assert.deepEqual(app.security.capabilities, ["workbench"]);
 assert.equal(app.security.assetProtocol, undefined);
 assert.equal(config.plugins, undefined);
-assert.deepEqual(await readdir(resolve(host, "capabilities")), ["workbench.json"]);
+assert.deepEqual((await readdir(resolve(host, "capabilities"))).sort(), ["android-workbench.json", "workbench.json"]);
 assert.deepEqual(await json(resolve(host, "capabilities/workbench.json")), {
   identifier: "workbench",
   webviews: ["main", "project-*"],
   permissions: ["allow-desktop-bridge", "core:window:allow-is-fullscreen", "core:window:allow-set-fullscreen"],
 });
-assert.deepEqual(await readdir(resolve(host, "permissions")), ["desktop-bridge.toml"]);
+assert.deepEqual((await readdir(resolve(host, "permissions"))).sort(), ["android-export.toml", "desktop-bridge.toml"]);
 assert.match(await read(resolve(host, "permissions/desktop-bridge.toml")),
   /^\[\[permission\]\]\s+identifier = "allow-desktop-bridge"\s+description = "[^"\r\n]+"\s+commands\.allow = \["desktop_next", "desktop_complete", "desktop_new_project", "desktop_close_project", "desktop_project_settings", "desktop_save_project", "desktop_checkpoint", "desktop_drafts", "desktop_project_update", "desktop_bind_project", "desktop_open_project", "desktop_import_mindmap", "desktop_export_document"\]\s*$/);
 

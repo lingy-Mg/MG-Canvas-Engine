@@ -2,9 +2,9 @@
 
 # ![图个明白 · Map It Out](docs/images/map-it-out.svg)
 
-**图个明白**是一款 Windows 无限画布工具。你可以先贴一张便签记下想法，拉出一棵思维导图拆解任务，再把办事顺序连成流程。文字、图片、表格和压感笔迹都可以放在同一张画板上，存成一个能继续编辑的 `.mgcanvas` 文件。
+**图个明白**是一款适用于 Windows 和 Android 的无限画布工具。你可以先贴一张便签记下想法，拉出一棵思维导图拆解任务，再把办事顺序连成流程。文字、图片、表格和压感笔迹都可以放在同一张画板上，存成一个能继续编辑的 `.mgcanvas` 文件。
 
-[下载 Windows x64 版](https://github.com/lingy-Mg/MG-Canvas-Engine/releases) · [下载双语示例画板](docs/fixtures/Book-Swap.mgcanvas?raw=true) · [查看使用许可](LICENSE)
+[下载 Windows x64 版](https://github.com/lingy-Mg/MG-Canvas-Engine/releases) · [Android 手机和平板](docs/Android.md) · [下载双语示例画板](docs/fixtures/Book-Swap.mgcanvas?raw=true) · [查看使用许可](LICENSE)
 
 工作台默认使用炭黑画布，暖橙轮廓标出当前选择。在「视图 → 外观」里可以切换浅色或跟随系统。
 

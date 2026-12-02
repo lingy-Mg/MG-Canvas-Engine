@@ -6,6 +6,7 @@ import type {CanvasToolPayload,CanvasTools} from "../platform/canvas-tools.ts";
 import {readProjectNames} from "../platform/project.ts";
 import type {WorkspaceSource} from "./workspace-source.ts";
 import type {MindMapExportFormat} from "./mindmap-export.ts";
+import {isAndroidApp} from "./android-files.ts";
 
 type Job={id:string;action:string;args:unknown};
 type Invoke=typeof invoke;
@@ -120,7 +121,7 @@ function pause(ms:number,signal:AbortSignal):Promise<void>{
   });
 }
 
-export const usesNativeWorkspace=(source:WorkspaceSource)=>source.kind==="local"&&!source.embeddedProject&&isTauri();
+export const usesNativeWorkspace=(source:WorkspaceSource)=>source.kind==="local"&&!source.embeddedProject&&isTauri()&&!isAndroidApp();
 export const usesWindowsProjectFiles=()=>/^Win/i.test(navigator.platform)||/Windows NT/i.test(navigator.userAgent);
 export const isNewNativeWindow=()=>getCurrentWindow().label.startsWith("project-");
 export const isOpeningProjectWindow=()=>getCurrentWindow().label.startsWith("project-open-")&&

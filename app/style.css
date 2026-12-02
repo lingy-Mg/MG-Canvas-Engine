@@ -847,6 +847,12 @@ button:disabled{cursor:default;opacity:.45}
   .header-zoom .workspace-command{padding-inline:3px}
   #zoom-read{min-width:34px}
 }
+.android-workspace .header .workspace-command{min-width:44px;min-height:44px}
+@media(max-width:520px){
+  .android-workspace .header{display:grid;grid-template-columns:minmax(0,1fr);gap:3px}
+  .android-workspace .header-project{flex:1;max-width:none}
+  .android-workspace .header-canvas-actions{justify-content:space-between}
+}
 @media(pointer:coarse){
   body{--canvas-utility-size:44px;--toolbar-control-height:44px}
   .format-strip{--format-target-width:var(--toolbar-control-height)}

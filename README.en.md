@@ -2,9 +2,9 @@
 
 # ![Map It Out · 图个明白](docs/images/map-it-out.svg)
 
-**Map It Out** is an infinite canvas for Windows. Start with a sticky note, branch an idea into a mind map, then draw a flowchart to show what happens next. Text, images, tables and pressure-sensitive ink share the same board. Save it all in one editable `.mgcanvas` file.
+**Map It Out** is an infinite canvas for Windows and Android. Start with a sticky note, branch an idea into a mind map, then draw a flowchart to show what happens next. Text, images, tables and pressure-sensitive ink share the same board. Save it all in one editable `.mgcanvas` file.
 
-[Download for Windows x64](https://github.com/lingy-Mg/MG-Canvas-Engine/releases) · [Download the bilingual sample board](docs/fixtures/Book-Swap.mgcanvas?raw=true) · [Read the license](LICENSE)
+[Download for Windows x64](https://github.com/lingy-Mg/MG-Canvas-Engine/releases) · [Build for Android phones and tablets](docs/Android.md) · [Download the bilingual sample board](docs/fixtures/Book-Swap.mgcanvas?raw=true) · [Read the license](LICENSE)
 
 The workbench opens with a charcoal canvas and warm orange selection outlines. Choose Light or Follow system in View → Appearance (视图 → 外观) to change the theme.
 

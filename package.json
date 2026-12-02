@@ -22,7 +22,10 @@
     "bench:commit": "node --expose-gc scripts/bench-commit.ts",
     "desktop:assets": "node scripts/build.mjs --desktop",
     "desktop:build": "tauri build --target x86_64-pc-windows-msvc --bundles nsis -- --locked",
-    "check:desktop": "node scripts/check-desktop.mjs && python scripts/check-react-browser.py --desktop"
+    "check:desktop": "node scripts/check-desktop.mjs && python scripts/check-react-browser.py --desktop",
+    "tauri": "tauri",
+    "android:build": "tauri android build --apk --debug",
+    "check:android": "python scripts/check-android-browser.py"
   },
   "dependencies": {
     "@tauri-apps/api": "2.12.5",

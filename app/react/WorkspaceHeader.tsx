@@ -4,7 +4,7 @@ import {HeaderCanvasActions,HeaderGlyph} from "./HeaderCanvasActions.tsx";
 
 const localCopies=["other","legacy","fourth","fifth","sixth","seventh","eighth","ninth"] as const;
 
-export function WorkspaceHeader(){
+export function WorkspaceHeader({android=false}:{android?:boolean}){
   return <header className="header">
     <div className="header-document" role="group" aria-label="文件">
       <Control as="details" id="file-history" className="header-disclosure" name="workspace-header">
@@ -12,7 +12,7 @@ export function WorkspaceHeader(){
           <BrandMark/><span className="header-command-label">文件</span><HeaderGlyph name="chevron"/>
         </summary>
         <div id="file-actions" className="header-popover header-file-actions">
-          <Control as="button" id="project-new" className="header-file-action" type="button" hidden title="在新窗口新建文件（Ctrl+N）" aria-keyshortcuts="Control+N"><HeaderGlyph name="plus"/>新建文件</Control>
+          <Control as="button" id="project-new" className="header-file-action" type="button" hidden title={android?"新建画板":"在新窗口新建文件（Ctrl+N）"} aria-keyshortcuts={android?undefined:"Control+N"}><HeaderGlyph name="plus"/>{android?"新建画板":"新建文件"}</Control>
           <Control as="button" id="desktop-open" className="header-file-action" type="button" hidden><HeaderGlyph name="file"/>打开工程…</Control>
           <Control as="button" id="project-open" className="header-file-action" type="button" title="导入项目文件" aria-label="导入"><HeaderGlyph name="import"/>导入文件…</Control>
           <Control as="button" id="project-export" className="header-file-action" type="button" title="导出项目文件" aria-label="导出"><HeaderGlyph name="upload"/>导出工程文件…</Control>
@@ -34,7 +34,7 @@ export function WorkspaceHeader(){
         <Control as="strong" id="project-title" dir="auto">画板</Control>
         <Control as="span" id="status" role="status" aria-live="polite">未保存</Control>
       </div>
-      <Control as="button" id="save" className="workspace-command header-save" type="button" aria-label="保存" title="保存（Ctrl+S）">
+      <Control as="button" id="save" className="workspace-command header-save" type="button" aria-label="保存" title={android?"保存在此设备":"保存（Ctrl+S）"}>
         <HeaderGlyph name="save"/><span className="header-command-label">保存</span>
       </Control>
     </div>

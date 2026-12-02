@@ -1,0 +1,4 @@
+[[permission]]
+identifier = "allow-android-export"
+description = "Allow the local Android workbench to export a file through the system picker."
+commands.allow = ["android_export"]

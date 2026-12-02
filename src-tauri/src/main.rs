@@ -12,6 +12,7 @@ mod desktop_recovery;
 mod desktop_settings;
 #[cfg(windows)]
 mod desktop_windows;
+#[cfg(not(target_os = "android"))]
 mod workbench_menu;
 
 #[cfg(windows)]
@@ -1157,11 +1158,16 @@ fn main() {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "android")))]
 fn main() {
     tauri::Builder::default()
         .menu(workbench_menu::build)
         .on_menu_event(workbench_menu::dispatch)
         .run(mg_canvas_desktop::desktop_context())
         .expect("工作台启动失败。 / Could not start Map It Out.");
+}
+
+#[cfg(target_os = "android")]
+fn main() {
+    mg_canvas_desktop::run_android();
 }

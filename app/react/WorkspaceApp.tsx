@@ -16,6 +16,7 @@ import {NativeCanvasControls} from "./NativeCanvasControls.tsx";
 import {MindOutlineWorkbench} from "./MindOutlineWorkbench.tsx";
 import {MindQuickPanel} from "./MindQuickPanel.tsx";
 import {usesNativeWorkspace} from "../desktop-bridge.ts";
+import {isAndroidApp} from "../android-files.ts";
 
 function ContextMenu(){
   const items=useView(useWorkspace().menu);
@@ -33,12 +34,14 @@ export function WorkspaceApp({source}:{source:WorkspaceSource}){
   const [ui]=useState(()=>new WorkspaceUI());
   const bind=useCallback<BindCanvasViewport>(hosts=>startEditor(hosts,ui,source),[ui,source]);
   const native=usesNativeWorkspace(source);
+  const android=isAndroidApp();
   return <WorkspaceContext.Provider value={ui}>
     <GlyphLibrary/>
-    <div id="workspace" className={native?"native-workspace":undefined}>
-      {!native&&<><WorkspaceHeader/><LayersPanel/></>}
+    <div id="workspace" className={native?"native-workspace":android?"android-workspace":undefined}>
+      {!native&&<><WorkspaceHeader android={android}/><LayersPanel/></>}
       <CanvasViewport bind={bind}>
         {native&&<NativeCanvasControls/>}
+        {android&&<Control as="output" id="canvas-notice" role="status" hidden/>}
         <span id="selection-count" role="status" aria-atomic="true" hidden></span>
         <Control as="output" id="flow-help" className="flow-help" aria-live="polite" hidden/>
         <ToolDock/>
@@ -48,7 +51,7 @@ export function WorkspaceApp({source}:{source:WorkspaceSource}){
       </CanvasViewport>
     </div>
     <Control as="input" id="image-picker" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp,image/svg+xml,.png,.jpg,.jpeg,.webp,.gif,.bmp,.svg" hidden/>
-    <Control as="input" id="project-picker" type="file" accept=".mgcanvas,.md,.markdown,application/json,text/markdown" hidden/>
+    <Control as="input" id="project-picker" type="file" accept={android?undefined:".mgcanvas,.md,.markdown,application/json,text/markdown"} hidden/>
     <Control as="input" id="markdown-picker" type="file" accept=".md,.markdown,text/markdown,text/plain" hidden/>
     <Control as="input" id="mind-file-picker" type="file" accept=".md,.markdown,.opml,.docx" hidden/>
     <ContextMenu/>

@@ -126,6 +126,7 @@ import { demo,demoTitle } from "./demo.ts";
 import { attachBridge, watchInspector } from "./cli-bridge.ts";
 import {attachDesktopBridge,bindDesktopProject,checkpointDesktop,closeDesktopProject,desktopFullscreen,desktopProjectPreferences,desktopProjectUpdate,isNewNativeWindow,isOpeningProjectWindow,listDesktopDrafts,newDesktopProject,openDesktopFile,openDesktopMindMap,readDesktopDraft,saveDesktopExport,saveDesktopProject,setDesktopFullscreen,usesNativeWorkspace,usesWindowsProjectFiles} from "./desktop-bridge.ts";
 import type {DesktopOpen,DesktopPreferenceChange,DesktopRecovery,DesktopSavedProject,DesktopSaveMode} from "./desktop-bridge.ts";
+import {isAndroidApp,saveAndroidFile} from "./android-files.ts";
 import type {MindMapExportFormat} from "./mindmap-export.ts";
 import {DESKTOP_CLOSE_SETTING,DesktopAutosave,desktopNamingNode,untitledClose} from "./desktop-autosave.ts";
 import {createCanvasTools} from "./canvas-tool-host.ts";
@@ -188,12 +189,14 @@ const bridgePage=source.kind==="cli";
 const embeddedProject=source.kind==="local"?source.embeddedProject:undefined;
 const nativeWorkspace=usesNativeWorkspace(source);
 const desktop=nativeWorkspace&&usesWindowsProjectFiles();
+const android=isAndroidApp();
+const localPlace=android?"此设备":"此浏览器";
 let viewportPaused=false;
 const nativeWindow=window as Window&{__MGCANVAS_MINIMIZED__?:boolean};
 const newNativeWindow=nativeWorkspace&&isNewNativeWindow();
-const startingBoard:BoardDocument=desktop||newNativeWindow?
-  {schemaVersion:1,id:allocateId("board"),theme:"paper",assets:{},objects:{},order:[]}:demo;
-ui.patch("project-new",{hidden:!desktop});
+const emptyBoard=():BoardDocument=>({schemaVersion:1,id:allocateId("board"),theme:"paper",assets:{},objects:{},order:[]});
+const startingBoard=desktop||newNativeWindow||android?emptyBoard():demo;
+ui.patch("project-new",{hidden:!desktop&&!android});
 ui.patch("file-recovery",{hidden:desktop});
 for(const id of ["desktop-open","desktop-save-as","desktop-legacy-open","desktop-save-settings","desktop-project-settings"])ui.patch(id,{hidden:!desktop});
 ui.patch("desktop-settings-open",{hidden:!nativeWorkspace});
@@ -213,7 +216,7 @@ let desktopAutoNamed=false,desktopAutomaticName:string|undefined;
 const workbenchTitle=document.title;
 function updateProjectHeading(){
   const stem=projectNames.fileName?.replace(/\.(mgcanvas|json)$/i,"").trim();
-  const fallback=editor.doc.id===demo.id?demoTitle:nativeWorkspace?"未命名":editor.doc.id;
+  const fallback=editor.doc.id===demo.id?demoTitle:nativeWorkspace||android?"未命名":editor.doc.id;
   const name=(desktopAutoNamed&&stem)||projectNames.title||stem||fallback;
   ui.patch("project-title",{caption:name,title:name});
   if(nativeWorkspace)document.title=name+" · "+workbenchTitle;
@@ -879,7 +882,7 @@ function updateStatus() {
   const selected=activeCopy??defaultCopy;
   const alternates=alternateCopies(selected),target=writeSlot();
   const manualLockHint=selected==="fallback"&&localCopies?.fallbackReadOnly()?"浏览器无法锁定本地副本，可打开已有副本或导出工程。":undefined;
-  const auto=recovery?.state==="saved"?"已自动保存到此浏览器":recovery?.state==="pending"?"正在自动保存…":undefined;
+  const auto=recovery?.state==="saved"?"已自动保存到"+localPlace:recovery?.state==="pending"?"正在自动保存…":undefined;
   const journal=desktopAutosave;
   const diskNotice=desktopDiskState&&(hasUnsavedDesktopContent()?(desktopDiskState==="changed"?"工程文件已在外部修改。":"暂时无法载入磁盘工程。")+"请用「另存为」保留当前编辑。":
     desktopDiskState==="changed"?"检测到外部修改，当前操作结束后同步。":
@@ -898,7 +901,7 @@ function updateStatus() {
     (savedHint&&auto?savedHint+" · "+auto:savedHint) ?? manualLockHint ?? (
     bridgePage?(editor.dirty?"CLI 会话 · 磁盘有待保存的修改":"CLI 会话 · 已从磁盘同步"):
     storageRead==="checking"?"正在检查本地画板…":
-    !hasStorage?"浏览器无法持久保存，请导出项目":
+    !hasStorage?(android?"无法保存在此设备，请导出项目":"浏览器无法持久保存，请导出项目"):
     storageRead==="failed"?"本地画板读取失败，可重试打开或导出当前项目":
     requireChoice&&!activeCopy?(unreadableCopy?"有本地副本无法核对，请选择打开":"发现不同的本地副本，请选择打开"):
     auto?auto:
@@ -916,13 +919,13 @@ function updateStatus() {
     editor.doc.schemaVersion===2&&!localCopies?.hasIndexed()?"浏览器不能保存手写副本，请导出项目":
     activeCopy&&activeCopy!==writeSlot()&&localCopies?.hasIndexed()&&!localCopies!.vacant(writeSlot()==="ink"?"ink":"protected")?(writeSlot()==="ink"?"手写副本已存在，请打开它或导出当前画板":"旧副本可以查看或导出，不会覆盖当前副本"):
     activeCopy&&activeCopy!==writeSlot()&&localCopies?.hasIndexed()?(writeSlot()==="ink"?"首次保存会另建手写副本，保留原件":"旧副本；首次保存会另建当前副本"):
-    editor.dirty?"未保存":"已保存到此浏览器");
+    editor.dirty?"未保存":"已保存到"+localPlace);
   ui.patch("status",{caption,title:caption,"data-workspace":recovery?.state});
   if(!savedHint)ui.patch("mind-workbench-status",{hidden:true,caption:""});
   const warning=diskNotice??desktopSaveError??desktopRenameHint??(journal?.error?"自动保存失败 · "+journal.error:journal?.fallback?"已保存在恢复副本 · "+journal.fallback:
     savedHint?.includes("失败")?savedHint:undefined);
   const notice=warning&&temporaryNotice?warning+" · "+temporaryNotice:warning??temporaryNotice;
-  if(nativeWorkspace)ui.patch("canvas-notice",{hidden:!notice,caption:notice});
+  if(nativeWorkspace||android)ui.patch("canvas-notice",{hidden:!notice,caption:notice});
   ui.patch("save",{disabled:Boolean(reopening||ink.drawing||(bridgePage?!liveCommands:desktop?
     storageRead==="checking"||saving||importBusy:!canSaveLocally())),
     ...(bridgePage||desktop?{title:"保存到工程文件（Ctrl+S）","aria-label":"保存到工程文件"}:{})});
@@ -939,9 +942,10 @@ function updateStatus() {
   ui.patch("desktop-open",{disabled:switching||closingDesktop});
   ui.patch("desktop-legacy-open",{disabled:switching||closingDesktop});
   ui.patch("desktop-save-as",{disabled:switching||closingDesktop||importBusy});
-  ui.patch("project-export",{disabled:reopening});
-  ui.patch("project-export-editable",{disabled:reopening});
   const fileActionBusy=Boolean(reopening||saving||importBusy||choosingDesktopFile||closingDesktop);
+  ui.patch("project-export",{disabled:reopening||android&&fileActionBusy});
+  ui.patch("project-export-editable",{disabled:reopening||android&&fileActionBusy});
+  if(android)ui.patch("project-new",{disabled:fileActionBusy||storageRead==="checking"});
   ui.patch("mind-import-file",{disabled:fileActionBusy});
   ui.patch("project-export-markdown",{disabled:fileActionBusy});
   ui.patch("project-export-png",{disabled:fileActionBusy});
@@ -3748,7 +3752,7 @@ function trustedCanvasClipboard(event:ClipboardEvent,copyOnly=false):boolean{
   return event.isTrusted&&event.cancelable&&!event.defaultPrevented&&event.target===canvas&&canvasClipboardReady(copyOnly);
 }
 function showCanvasNotice(message:string){
-  if(!nativeWorkspace)return;
+  if(!nativeWorkspace&&!android)return;
   clearTimeout(noticeTimer);
   temporaryNotice=message;
   noticeTimer=setTimeout(()=>{temporaryNotice=undefined;updateStatus();},4000);
@@ -3977,7 +3981,14 @@ async function createProjectWindow(){
   try{await newDesktopProject();}
   catch(error){savedHint="无法新建文件："+(error instanceof Error?error.message:String(error));updateStatus();}
 }
-ui.on("project-new","click",()=>void createProjectWindow());
+ui.on("project-new","click",()=>{
+  if(!android){void createProjectWindow();return;}
+  if(reopening||saving||choosingDesktopFile||importsBusy()||storageRead==="checking"||
+    !canReplace("放弃当前未保存的修改，新建画板？"))return;
+  savedHint=undefined;
+  adopt({document:emptyBoard(),assets:[]},false);
+  updateStatus();
+});
 const desktopSettings=required<HTMLDialogElement>("desktop-settings");
 function readDesktopCloseMode(){
   try{closeMode=untitledClose(window.localStorage.getItem(DESKTOP_CLOSE_SETTING));}catch{/* Keep the current setting. */}
@@ -4269,35 +4280,50 @@ async function importProject(fileName:string,read:()=>ProjectInput|undefined|Pro
     desktopAutosave?.schedule();updateStatus();
   }
 }
-const boardDownloads=new BoardDownloads();
-function downloadAttachment(id:Id){
+const boardDownloads=new BoardDownloads(android?(file,name)=>saveAndroidFile(file,name,lifetime.signal):undefined);
+async function downloadAttachment(id:Id){
   const {doc}=editor,item=objectById(doc,id);
-  if(reopening||item?.kind!=="attachment"||editor.isHidden(id))return;
+  if(reopening||android&&choosingDesktopFile||item?.kind!=="attachment"||editor.isHidden(id))return;
   const key="attachment:"+item.assetId;
-  if(boardDownloads.repeat(doc,key,item.name))return;
   const file=vault.get(item.assetId);
   if(!file||file.meta.mime!==FILE_ASSET_MIME){clipboardStatus("附件数据缺失。",true);return;}
-  boardDownloads.download(doc,key,FILE_ASSET_MIME,item.name,()=>new Blob([file.bytes as Uint8Array<ArrayBuffer>],{type:FILE_ASSET_MIME}));
+  if(android){choosingDesktopFile=true;updateStatus();}
+  try{
+    const name=await boardDownloads.download(doc,key,FILE_ASSET_MIME,item.name,
+      ()=>new Blob([file.bytes as Uint8Array<ArrayBuffer>],{type:FILE_ASSET_MIME}));
+    if(android&&name&&!lifetime.signal.aborted)clipboardStatus("已保存附件 · "+name,true);
+  }catch(error){
+    if(!lifetime.signal.aborted)clipboardStatus("保存附件失败 · "+String(error),true);
+  }finally{if(android){choosingDesktopFile=false;updateStatus();}}
 }
 let exportingProject:{doc:BoardDocument;key:string;blob:Promise<Blob>}|undefined;
 async function exportProjectFile(encoding:ProjectFileEncoding){
-  if(reopening||textOverlay.active)return;
+  if(reopening||textOverlay.active||android&&(choosingDesktopFile||saving||importsBusy()))return;
   const {doc,generation}=editor,{title}=projectNames;
-  const key=JSON.stringify([encoding,title]),name=doc.id+".mgcanvas";
+  const key=JSON.stringify([encoding,title]),name=(android?exportFileStem(currentBoardTitle())||"画板":doc.id)+".mgcanvas";
+  if(android){choosingDesktopFile=true;savedHint=undefined;updateStatus();}
   try{
-    if(!boardDownloads.repeat(doc,key,name)){
+    let download=boardDownloads.repeat(doc,key,name);
+    if(!download){
       if(exportingProject&&(exportingProject.doc!==doc||exportingProject.key!==key))return;
       const pending=exportingProject??={doc,key,blob:projectDownload(doc,vault,{title},encoding,lifetime.signal)};
       try{
         const blob=await pending.blob;
-        if(lifetime.signal.aborted)return;
-        boardDownloads.download(doc,key,blob.type,name,()=>blob);
+        if(lifetime.signal.aborted||android&&generation!==editor.generation)return;
+        download=boardDownloads.download(doc,key,blob.type,name,()=>blob);
       }finally{if(exportingProject===pending)exportingProject=undefined;}
     }
-    if(generation===editor.generation)savedHint="已生成项目下载";
+    const saved=await download;
+    if(saved&&generation===editor.generation&&!lifetime.signal.aborted){
+      savedHint=android?"已导出工程 · "+saved:"已生成项目下载";
+      if(android)showCanvasNotice(savedHint);
+    }
   }catch(error){
-    if(!lifetime.signal.aborted&&generation===editor.generation)savedHint=error instanceof Error?error.message:"无法导出项目。";
+    if(!lifetime.signal.aborted&&generation===editor.generation){
+      savedHint=android?"导出工程失败 · "+String(error):error instanceof Error?error.message:"无法导出项目。";
+    }
   }finally{
+    if(android)choosingDesktopFile=false;
     if(!lifetime.signal.aborted)updateStatus();
   }
 }
@@ -4355,8 +4381,10 @@ listen(required("png-export-form"),"submit",async event=>{
   ui.patch("png-export-submit",{disabled:true});
   pngExportStatus("正在生成 PNG…");updateStatus();
   try{
-    let name:string|null=file;
-    if(desktop||!boardDownloads.repeat(doc,key,file)){
+    let name:string|null=null;
+    const repeat=desktop?undefined:boardDownloads.repeat(doc,key,file);
+    if(repeat)name=await repeat;
+    else{
       const output=document.createElement("canvas");
       const {png}=await paintBoardPng(output,scene,id=>vault.get(id),frame,frame.scale)
         .finally(()=>{output.width=output.height=1;});
@@ -4365,7 +4393,10 @@ listen(required("png-export-form"),"submit",async event=>{
         if(!isCurrent())return;
         pngExportStatus("请选择保存位置。");
         name=await saveDesktopExport(bytes,"png",title);
-      }else if(isCurrent())boardDownloads.download(doc,key,"image/png",file,()=>png);
+      }else if(isCurrent()){
+        if(android)pngExportStatus("请选择保存位置。");
+        name=await boardDownloads.download(doc,key,"image/png",file,()=>png);
+      }
     }
     if(!isCurrent())return;
     if(name){
@@ -4401,14 +4432,16 @@ async function exportBoardMarkdownFile(){
   try{
     const stem=exportFileStem(title);
     const file=(stem||"画板")+".md",key=JSON.stringify(["markdown",title]);
-    let name:string|null=file;
-    if(desktop||!boardDownloads.repeat(doc,key,file)){
+    let name:string|null=null;
+    const repeat=desktop?undefined:boardDownloads.repeat(doc,key,file);
+    if(repeat)name=await repeat;
+    else{
       const images=vault.capture(doc);
       const {renderBoardMarkdown}=await import("./board-markdown-export.ts");
       const markdown=await renderBoardMarkdown(doc,images,title);
       if(!isCurrent())return;
       if(desktop)name=await saveDesktopExport(new TextEncoder().encode(markdown),"md",title);
-      else boardDownloads.download(doc,key,"text/markdown;charset=utf-8",file,()=>markdown);
+      else name=await boardDownloads.download(doc,key,"text/markdown;charset=utf-8",file,()=>markdown);
     }
     if(name&&isCurrent()){
       savedHint="已导出 Markdown · "+name;
