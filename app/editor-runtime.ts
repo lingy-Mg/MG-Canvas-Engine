@@ -91,7 +91,6 @@ import { decodeProject, encodeProject,MAX_PROJECT_CHARS,readProjectNames } from 
 import type { ProjectEncoding,ProjectNames,ProjectPackage } from "../platform/project.ts";
 import {desktopProjectWire,projectDownload,readProjectForOpen,yieldToEditor} from "./project-transfer.ts";
 import {isProjectArchive,type ProjectInput} from "../platform/project-archive.ts";
-import type {ProjectFileEncoding} from "../platform/project-worker.ts";
 import type {OpenProjectPackage} from "./project-transfer.ts";
 import {encodeBoardMarkdown} from "../platform/board-markdown.ts";
 import { AssetCapacityError,AssetVault,inspectImage,MAX_FILE_BYTES,MAX_IMAGE_BYTES } from "../features/image-assets.ts";
@@ -124,7 +123,7 @@ import {topicCompletionAction} from "../features/mindmap-completion.ts";
 import { topicBox,topicStructureView,topicTier } from "../features/mindmap-layout.ts";
 import { demo,demoTitle } from "./demo.ts";
 import { attachBridge, watchInspector } from "./cli-bridge.ts";
-import {attachDesktopBridge,bindDesktopProject,checkpointDesktop,closeDesktopProject,desktopFullscreen,desktopProjectPreferences,desktopProjectUpdate,isNewNativeWindow,listDesktopDrafts,newDesktopProject,openDesktopFile,openDesktopMindMap,readDesktopDraft,saveDesktopExport,saveDesktopProject,setDesktopFullscreen,showDesktopProjectRecovery,usesNativeWorkspace,usesWindowsProjectFiles} from "./desktop-bridge.ts";
+import {attachDesktopBridge,bindDesktopProject,checkpointDesktop,closeDesktopProject,desktopFullscreen,desktopProjectPreferences,desktopProjectUpdate,isNewNativeWindow,listDesktopDrafts,newDesktopProject,openDesktopFile,openDesktopMindMap,readDesktopDraft,saveDesktopExport,saveDesktopProject,setDesktopFullscreen,setDesktopTheme,showDesktopProjectRecovery,usesNativeWorkspace,usesWindowsProjectFiles} from "./desktop-bridge.ts";
 import type {DesktopOpen,DesktopPreferenceChange,DesktopRecovery,DesktopSavedProject,DesktopSaveMode} from "./desktop-bridge.ts";
 import {androidClipboard,isAndroidApp,saveAndroidFile} from "./android-files.ts";
 import {abortOnEither} from "../platform/abort-signal.ts";
@@ -952,8 +951,8 @@ function updateStatus() {
   ui.patch("desktop-legacy-open",{disabled:switching||closingDesktop});
   ui.patch("desktop-save-as",{disabled:switching||closingDesktop||importBusy});
   const fileActionBusy=Boolean(reopening||saving||importBusy||choosingDesktopFile||closingDesktop);
-  ui.patch("project-export",{disabled:reopening||android&&fileActionBusy});
-  ui.patch("project-export-editable",{disabled:reopening||android&&fileActionBusy});
+  ui.patch("project-export",{disabled:reopening||(android||desktop)&&fileActionBusy});
+  ui.patch("project-export-editable",{disabled:reopening||(android||desktop)&&fileActionBusy});
   if(android)ui.patch("project-new",{disabled:fileActionBusy||storageRead==="checking"});
   ui.patch("mind-import-file",{disabled:fileActionBusy});
   ui.patch("project-export-markdown",{disabled:fileActionBusy});
@@ -1560,12 +1559,17 @@ function size(){
   }
 }
 const themeMedia=window.matchMedia?.("(prefers-color-scheme: dark)");
+const forcedColors=desktop?window.matchMedia("(forced-colors: active)"):undefined;
 const themeChoices=(["light","dark","system"] as const).map(preference=>({
   preference,input:required<HTMLInputElement>("theme-"+preference),
 }));
 let themePreference=parseTheme(undefined);
 let activeTheme:WorkspaceTheme="light";
 try{themePreference=parseTheme(window.localStorage.getItem(THEME_STORAGE_KEY));}catch{/* preference is optional */}
+function syncDesktopTheme(){
+  if(desktop)void setDesktopTheme(forcedColors?.matches?null:activeTheme)
+    .catch(error=>console.warn("无法设置 Windows 窗口外观。",error));
+}
 function updateTheme(){
   const resolved=resolveTheme(themePreference,themeMedia?.matches??false);
   if(document.documentElement)document.documentElement.dataset.workspaceTheme=resolved;
@@ -1575,6 +1579,7 @@ function updateTheme(){
   placement.setTheme(resolved);
   view.setTheme(resolved);
   for(const {input,preference} of themeChoices)ui.patch(input.id,{checked:preference===themePreference});
+  syncDesktopTheme();
   invalidate();
 }
 for(const {input,preference} of themeChoices)ui.on(input.id,"change",()=>{
@@ -1584,6 +1589,12 @@ for(const {input,preference} of themeChoices)ui.on(input.id,"change",()=>{
   try{window.localStorage.setItem(THEME_STORAGE_KEY,themePreference);}catch{/* still valid for this session */}
 });
 listen(themeMedia,"change",()=>{if(themePreference==="system")updateTheme();});
+listen(forcedColors,"change",syncDesktopTheme);
+if(desktop)listen(window,"storage",event=>{
+  if(event.key!==THEME_STORAGE_KEY||event.storageArea!==window.localStorage)return;
+  themePreference=parseTheme(event.newValue);
+  updateTheme();
+});
 updateTheme();
 observeViewportSize(viewport,size,lifetime.signal);
 setPanel(undefined);
@@ -4333,36 +4344,40 @@ async function downloadAttachment(id:Id){
   }finally{if(android){choosingDesktopFile=false;updateStatus();}}
 }
 let exportingProject:{doc:BoardDocument;key:string;blob:Promise<Blob>}|undefined;
-async function exportProjectFile(encoding:ProjectFileEncoding){
-  if(reopening||textOverlay.active||android&&(choosingDesktopFile||saving||importsBusy()))return;
+async function exportProjectFile(encoding:"archive"|"editable"){
+  const nativePicker=desktop||android;
+  if(reopening||textOverlay.active||nativePicker&&(choosingDesktopFile||saving||importsBusy()||closingDesktop))return;
   const {doc,generation}=editor,{title}=projectNames,revision=editor.history.revision;
-  const key=JSON.stringify([encoding,title]),name=(android?exportFileStem(currentBoardTitle())||"画板":doc.id)+".mgcanvas";
-  if(android){choosingDesktopFile=true;savedHint=undefined;updateStatus();}
+  const boardTitle=currentBoardTitle();
+  const key=JSON.stringify([encoding,title]),name=(android?exportFileStem(boardTitle)||"画板":doc.id)+".mgcanvas";
+  if(nativePicker){choosingDesktopFile=true;savedHint=undefined;updateStatus();}
   try{
-    let download=boardDownloads.repeat(doc,key,name);
+    let download=desktop?undefined:boardDownloads.repeat(doc,key,name);
     if(!download){
       if(exportingProject&&(exportingProject.doc!==doc||exportingProject.key!==key))return;
       const pending=exportingProject??={doc,key,blob:projectDownload(doc,vault,{title},encoding,lifetime.signal)};
       try{
         const blob=await pending.blob;
-        if(lifetime.signal.aborted||android&&generation!==editor.generation)return;
-        download=boardDownloads.download(doc,key,blob.type,name,()=>blob);
+        if(lifetime.signal.aborted||nativePicker&&generation!==editor.generation)return;
+        if(desktop){
+          const bytes=new Uint8Array(await blob.arrayBuffer());
+          if(lifetime.signal.aborted||generation!==editor.generation)return;
+          download=saveDesktopExport(bytes,encoding==="editable"?"mgcanvas-editable":"mgcanvas",boardTitle);
+        }else download=boardDownloads.download(doc,key,blob.type,name,()=>blob);
       }finally{if(exportingProject===pending)exportingProject=undefined;}
     }
     const saved=await download;
     if(saved&&generation===editor.generation&&!lifetime.signal.aborted){
-      savedHint=android?"已导出工程 · "+saved:"已生成项目下载";
-      if(android){
-        if(encoding==="archive")editor.markSaved(generation,revision);
-        showCanvasNotice(savedHint);
-      }
+      savedHint=nativePicker?"已导出工程 · "+saved:"已生成项目下载";
+      if(android&&encoding==="archive")editor.markSaved(generation,revision);
+      if(nativePicker)showCanvasNotice(savedHint);
     }
   }catch(error){
     if(!lifetime.signal.aborted&&generation===editor.generation){
-      savedHint=android?"导出工程失败 · "+String(error):error instanceof Error?error.message:"无法导出项目。";
+      savedHint=nativePicker?"导出工程失败 · "+String(error):error instanceof Error?error.message:"无法导出项目。";
     }
   }finally{
-    if(android)choosingDesktopFile=false;
+    if(nativePicker)choosingDesktopFile=false;
     if(!lifetime.signal.aborted)updateStatus();
   }
 }

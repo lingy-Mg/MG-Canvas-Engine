@@ -21,6 +21,8 @@ pub enum DocumentExportFormat {
     PowerPoint,
     Markdown,
     Png,
+    ProjectArchive,
+    EditableProject,
 }
 
 impl DocumentExportFormat {
@@ -31,6 +33,8 @@ impl DocumentExportFormat {
             "pptx" => Some(Self::PowerPoint),
             "md" => Some(Self::Markdown),
             "png" => Some(Self::Png),
+            "mgcanvas" => Some(Self::ProjectArchive),
+            "mgcanvas-editable" => Some(Self::EditableProject),
             _ => None,
         }
     }
@@ -42,6 +46,15 @@ impl DocumentExportFormat {
             Self::PowerPoint => "pptx",
             Self::Markdown => "md",
             Self::Png => "png",
+            Self::ProjectArchive | Self::EditableProject => "mgcanvas",
+        }
+    }
+
+    pub fn project_copy_suffix(self) -> Option<&'static str> {
+        match self {
+            Self::ProjectArchive => Some(" - 副本"),
+            Self::EditableProject => Some(" - 易读"),
+            _ => None,
         }
     }
 
@@ -77,6 +90,15 @@ impl DocumentExportFormat {
                 w!("PNG 图像 (*.png)"),
                 w!("*.png"),
             ),
+            Self::ProjectArchive | Self::EditableProject => (
+                match self {
+                    Self::ProjectArchive => w!("导出工程文件"),
+                    _ => w!("导出易读工程"),
+                },
+                w!("mgcanvas"),
+                w!("图个明白工程 · Map It Out project (*.mgcanvas)"),
+                w!("*.mgcanvas"),
+            ),
         };
         (
             title,
@@ -91,7 +113,7 @@ impl DocumentExportFormat {
     pub fn valid_bytes(self, bytes: &[u8]) -> bool {
         let limit = match self {
             Self::Markdown => 2 * PROJECT_LIMIT,
-            Self::Png => PROJECT_LIMIT,
+            Self::Png | Self::ProjectArchive | Self::EditableProject => PROJECT_LIMIT,
             _ => MAX_EXPORT_BYTES,
         };
         bytes.len() <= limit
@@ -101,6 +123,9 @@ impl DocumentExportFormat {
                 Self::PowerPoint => bytes.starts_with(b"PK\x03\x04"),
                 Self::Markdown => !bytes.is_empty() && std::str::from_utf8(bytes).is_ok(),
                 Self::Png => bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
+                Self::ProjectArchive => bytes.starts_with(b"PK\x03\x04"),
+                Self::EditableProject => std::str::from_utf8(bytes)
+                    .is_ok_and(|text| text.starts_with('{') && text.trim_end().ends_with('}')),
             }
     }
 }

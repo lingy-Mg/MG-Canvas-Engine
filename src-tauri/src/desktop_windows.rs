@@ -251,7 +251,7 @@ impl Workbenches {
         {
             return Err(closed_workbench());
         }
-        if windows.occupied(label, location) {
+        if windows.occupied(Some(label), location) {
             return Err(Failure::new(
                 "CONFLICT",
                 "这个工程已在另一窗口中打开或正在打开。",
@@ -267,11 +267,21 @@ impl Workbenches {
         Ok(())
     }
 
+    pub fn check_project_export(&self, location: &ProjectLocation) -> Result<(), Failure> {
+        if self.windows.lock().unwrap().occupied(None, location) {
+            return Err(Failure::new(
+                "CONFLICT",
+                "此工程正在打开或已在工作台中打开，请选择其他导出位置。",
+            ));
+        }
+        Ok(())
+    }
+
     pub fn bind(&self, label: &str, location: Option<ProjectLocation>) -> Result<(), Failure> {
         let mut windows = self.windows.lock().unwrap();
         if location
             .as_ref()
-            .is_some_and(|project| windows.occupied(label, project))
+            .is_some_and(|project| windows.occupied(Some(label), project))
         {
             return Err(Failure::new(
                 "CONFLICT",
@@ -326,17 +336,16 @@ impl Windows {
         });
     }
 
-    fn occupied(&self, label: &str, location: &ProjectLocation) -> bool {
+    fn occupied(&self, except: Option<&str>, location: &ProjectLocation) -> bool {
         self.workbenches.iter().any(|window| {
-            window.label != label
+            Some(window.label.as_str()) != except
                 && window
                     .project
                     .as_ref()
                     .is_some_and(|project| project.same_file(location))
-        }) || self
-            .openings
-            .iter()
-            .any(|opening| opening.label != label && opening.location.same_file(location))
+        }) || self.openings.iter().any(|opening| {
+            Some(opening.label.as_str()) != except && opening.location.same_file(location)
+        })
     }
 }
 
@@ -380,6 +389,7 @@ mod tests {
         };
         assert!(Arc::ptr_eq(&first, &same));
         assert!(windows.check_save("main", &alias).is_err());
+        assert!(windows.check_project_export(&alias).is_err());
         windows.register(first.label.clone());
         windows.finish_open(&first, json!({"ok":false,"code":"INVALID"}));
         assert_eq!(
@@ -387,11 +397,14 @@ mod tests {
             "INVALID"
         );
         assert!(windows.get(&first.label).is_none());
+        assert!(windows.check_project_export(&alias).is_ok());
 
         let retry = loading(windows.route(a.clone(), OpenOrigin::External).unwrap());
         windows.register(retry.label.clone());
         windows.bind(&retry.label, Some(a.clone())).unwrap();
         windows.finish_open(&retry, json!({"ok":true}));
+        assert!(windows.check_project_export(&a).is_err());
+        assert!(windows.check_project_export(&alias).is_err());
         assert!(
             matches!(windows.route(alias, OpenOrigin::External).unwrap(), OpenRoute::Focus(label) if label == retry.label)
         );

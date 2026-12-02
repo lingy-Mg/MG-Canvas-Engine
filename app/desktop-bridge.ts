@@ -126,6 +126,7 @@ export const usesWindowsProjectFiles=()=>/^Win/i.test(navigator.platform)||/Wind
 export const isNewNativeWindow=()=>getCurrentWindow().label.startsWith("project-");
 export const desktopFullscreen=()=>getCurrentWindow().isFullscreen();
 export const setDesktopFullscreen=(enabled:boolean)=>getCurrentWindow().setFullscreen(enabled);
+export const setDesktopTheme=(theme:"light"|"dark"|null)=>getCurrentWindow().setTheme(theme);
 export const attachDesktopBridge=createDesktopBridge(invoke);
 export const newDesktopProject=()=>invoke<void>("desktop_new_project");
 export const closeDesktopProject=()=>invoke<void>("desktop_close_project");
@@ -141,7 +142,7 @@ export async function openDesktopMindMap():Promise<File|undefined>{
   const name=new TextDecoder("utf-8",{fatal:true}).decode(bytes.subarray(0,line));
   return new File([bytes.subarray(line+1)],name);
 }
-export const saveDesktopExport=(bytes:Uint8Array,format:MindMapExportFormat|"md"|"png",title:string)=>
+export const saveDesktopExport=(bytes:Uint8Array,format:MindMapExportFormat|"md"|"png"|"mgcanvas"|"mgcanvas-editable",title:string)=>
   invoke<string|null>("desktop_export_document",bytes,{headers:{"x-mgcanvas-format":format,
     "x-mgcanvas-title":encodeURIComponent(Array.from(title.toWellFormed()).slice(0,120).join(""))}});
 export const saveDesktopProject=(encoded:string|undefined,fileId:string|undefined,suggestedName:string,mode:DesktopSaveMode)=>

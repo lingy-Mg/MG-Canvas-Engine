@@ -1,4 +1,4 @@
-"""Exercise mind-map files through Windows menus, native dialogs and the live workbench."""
+"""Exercise mind-map files and project exports through Windows menus and native dialogs."""
 import argparse
 import ctypes
 from ctypes import wintypes
@@ -186,8 +186,9 @@ def verify(cli, gui, work):
         with sync_playwright() as pw:
             browser = pw.chromium.connect_over_cdp(f"http://127.0.0.1:{port}", timeout=15_000)
             page = browser.contexts[0].pages[0]
-            errors = []
+            errors, downloads = [], []
             page.on("pageerror", lambda error: errors.append(str(error)))
+            page.on("download", lambda download: downloads.append(download.suggested_filename))
             select = native_menu(process.pid)
             select("文件", "导出脑图", "PDF…")
             expect(page.locator("#canvas-notice")).to_contain_text("没有可导出的脑图")
@@ -245,6 +246,23 @@ def verify(cli, gui, work):
             assert document.startswith(f"# {project.stem}\n")
             assert all(f"### {topic}" in document for topic in ("Markdown 发布方案", "部门计划 & 协作", ROOT_TITLE))
             assert maps(3)["revision"] == revision
+
+            original = project.read_bytes()
+            select("文件", "导出工程文件…")
+            dismiss_file_dialog(process.pid, "导出工程文件")
+            page.wait_for_function("() => !document.getElementById('mind-import-file').disabled")
+            assert maps(3)["revision"] == revision
+            for action, suffix in (("导出工程文件", "副本"), ("导出易读工程", "易读")):
+                file = work / f"{project.stem} - {suffix}.mgcanvas"
+                select("文件", action + "…")
+                choose_file(process.pid, action, file, file.name)
+                expect(page.locator("#canvas-notice")).to_have_text("已导出工程 · " + file.name)
+                verified = subprocess.run([cli, "verify", "--file", file], env=env, cwd=work,
+                                          capture_output=True, check=True, timeout=25)
+                assert json.loads(verified.stdout)["ok"]
+                assert zipfile.is_zipfile(file) == (suffix == "副本")
+                assert maps(3)["revision"] == revision and project.read_bytes() == original
+            assert not downloads, downloads
 
             page.locator("#mind-edit").click()
             field = page.locator("textarea:focus")
@@ -306,7 +324,7 @@ def main():
         work = Path(temporary)
         verify(args.cli.resolve(strict=True), args.gui.resolve(strict=True), work)
         verify_files(work, evidence)
-    print("Verified native Markdown, OPML and Word import, undo/redo, project reopen, and board Markdown and mind map PDF, SVG and PPTX exports.")
+    print("Verified native outline imports, undo/redo, project reopen, and ZIP project, editable project, Markdown, PDF, SVG and PPTX exports.")
 
 
 if __name__ == "__main__":

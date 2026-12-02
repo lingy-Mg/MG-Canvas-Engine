@@ -483,11 +483,21 @@ def verify_native_shell(page):
     native_menu(page, "view-options")
     expect(view).to_be_visible()
     expect(view_toggle).to_be_focused()
+    assert page.evaluate("desktopTestFiles.themes.at(-1)") == "dark"
     page.locator("#theme-dark").check()
     expect(page.locator("html")).to_have_attribute("data-workspace-theme", "dark")
     page.locator("#theme-light").check()
     expect(page.locator("html")).to_have_attribute("data-workspace-theme", "light")
+    assert page.evaluate("desktopTestFiles.themes.at(-1)") == "light"
+    page.emulate_media(forced_colors="active")
+    page.wait_for_function("() => desktopTestFiles.themes.at(-1) === null")
+    page.emulate_media(forced_colors="none")
+    page.wait_for_function("() => desktopTestFiles.themes.at(-1) === 'light'")
     page.locator("#theme-system").check()
+    page.emulate_media(color_scheme="dark")
+    page.wait_for_function("() => desktopTestFiles.themes.at(-1) === 'dark'")
+    page.emulate_media(color_scheme="light")
+    page.wait_for_function("() => desktopTestFiles.themes.at(-1) === 'light'")
     snap = view.get_by_role("switch", name="拖动吸附")
     expect(snap).not_to_be_checked()
     snap.press("Space")
@@ -526,7 +536,7 @@ def verify_desktop_bridge(context, url):
         preferences: {openMode: "newWindow", startup: "blank"}};
       const currentView = () => ({label: new URLSearchParams(location.search).get("window") || "main"});
       const files = window.desktopTestFiles = {
-        saves: [], checkpoints: [], bindings: [], draftReads: [], exports: {}, closeRequests: 0, fullscreen: false,
+        saves: [], checkpoints: [], bindings: [], draftReads: [], exports: {}, themes: [], closeRequests: 0, fullscreen: false,
         finish(result, error) {
           const save = state.save;
           state.save = undefined;
@@ -554,6 +564,10 @@ def verify_desktop_bridge(context, url):
           files.fullscreen = args.value;
           return Promise.resolve();
         }
+        if (command === "plugin:window|set_theme") {
+          files.themes.push(args.value);
+          return Promise.resolve();
+        }
         if (command === "desktop_new_project") {
           window.open("/index.html?window=project-" + crypto.randomUUID(), "_blank");
           return Promise.resolve();
@@ -577,9 +591,14 @@ def verify_desktop_bridge(context, url):
         }
         if (command === "desktop_export_document") {
           const format = options.headers['x-mgcanvas-format'];
+          if (files.cancelNextExport) {
+            files.cancelNextExport = false;
+            return Promise.resolve(null);
+          }
           files.exports[format] = Array.from(args);
           const title = decodeURIComponent(options.headers['x-mgcanvas-title']);
-          return Promise.resolve(`${title}.${format}`);
+          const extension = format === "mgcanvas-editable" ? "mgcanvas" : format;
+          return Promise.resolve(`${title}.${extension}`);
         }
         if (command === "desktop_checkpoint") {
           files.checkpoints.push(args);
@@ -727,13 +746,24 @@ def verify_desktop_bridge(context, url):
     assert read()["objects"][0]["label"] == original
     native_menu(page, "redo")
     assert read()["objects"][0]["label"] == "桌面 API 修改"
-    with page.expect_download() as downloaded:
-        native_menu(page, "project-export")
-    saved = project_payload(downloaded.value.path().read_bytes())
+    downloads = []
+    page.on("download", lambda download: downloads.append(download.suggested_filename))
+    page.evaluate("desktopTestFiles.cancelNextExport = true")
+    native_menu(page, "project-export")
+    page.wait_for_function("() => desktopTestFiles.cancelNextExport === false")
+    assert not page.evaluate("desktopTestFiles.exports.mgcanvas")
+    native_menu(page, "project-export")
+    expect(page.locator("#canvas-notice")).to_have_text("已导出工程 · " + FIXTURE.name)
+    saved = project_payload(bytes(page.evaluate("desktopTestFiles.exports.mgcanvas")))
     latest_revision, latest = snapshot()
     assert latest_revision == read()["revision"]
     assert latest["document"] == saved["document"]
     assert latest["assets"] == saved["assets"] == expected["assets"]
+    native_menu(page, "project-export-editable")
+    page.wait_for_function("() => Array.isArray(desktopTestFiles.exports['mgcanvas-editable'])")
+    editable = json.loads(bytes(page.evaluate("desktopTestFiles.exports['mgcanvas-editable']")))
+    assert editable["format"] == "mg-canvas.project" and editable["id"] == saved["document"]["id"]
+    assert {obj["id"] for obj in editable["objects"]} == set(saved["document"]["objects"])
     native_menu(page, "project-export-markdown")
     expect(page.locator("#canvas-notice")).to_have_text("已导出 Markdown · " + FIXTURE.stem + ".md")
     markdown = bytes(page.evaluate("desktopTestFiles.exports.md")).decode("utf-8")
@@ -748,6 +778,7 @@ def verify_desktop_bridge(context, url):
     png.get_by_role("button", name="导出…").click()
     expect(page.locator("#canvas-notice")).to_have_text("已导出 PNG · " + FIXTURE.stem + ".png")
     assert png_size(bytes(page.evaluate("desktopTestFiles.exports.png"))) == (2 * width, 2 * height)
+    assert not downloads, downloads
     assert latest_revision == read()["revision"]
     expect(page.locator("#status")).to_contain_text("已自动保存恢复文件")
     checkpoint = page.evaluate("desktopTestFiles.checkpoints.at(-1)")

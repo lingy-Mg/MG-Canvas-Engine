@@ -695,7 +695,11 @@ mod workbench {
         }
         let title = percent_encoding::percent_decode_str(header("x-mgcanvas-title").unwrap_or(""))
             .decode_utf8_lossy();
-        let suggested = workbench_file_name(&title, format.extension());
+        let project_copy = format.project_copy_suffix();
+        let mut suggested = workbench_file_name(&title, format.extension());
+        if let Some(suffix) = project_copy {
+            suggested.insert_str(suggested.len() - ".mgcanvas".len(), suffix);
+        }
         let Some(path) = choose_path(
             webview.window(),
             ProjectDialog::ExportDocument(format, suggested),
@@ -706,9 +710,16 @@ mod workbench {
             return Ok(None);
         };
         let bytes = bytes.clone();
-        let writes = webview.state::<Workbenches>().disk_writes.clone();
         tokio::task::spawn_blocking(move || {
-            let _guard = writes.lock().unwrap();
+            let workbenches = webview.state::<Workbenches>();
+            let _guard = workbenches.disk_writes.lock().unwrap();
+            if project_copy.is_some() {
+                let location =
+                    ProjectLocation::resolve(path.clone()).map_err(|error| error.message)?;
+                workbenches
+                    .check_project_export(&location)
+                    .map_err(|error| error.message)?;
+            }
             save_document_export(&path, &bytes).map_err(|failure| failure.message)?;
             Ok(path
                 .file_name()

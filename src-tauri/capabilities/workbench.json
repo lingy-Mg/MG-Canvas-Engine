@@ -1,5 +1,5 @@
 {
   "identifier": "workbench",
   "webviews": ["main", "project-*"],
-  "permissions": ["allow-desktop-bridge", "core:window:allow-is-fullscreen", "core:window:allow-set-fullscreen"]
+  "permissions": ["allow-desktop-bridge", "core:window:allow-is-fullscreen", "core:window:allow-set-fullscreen", "core:window:allow-set-theme"]
 }
