@@ -77,6 +77,17 @@ def canvas_tool(page, name="canvas_read", **args):
     return result
 
 
+def floating_face(group):
+    return group.evaluate("""control => {
+        const style = getComputedStyle(control, "::before");
+        const sample = document.createElement("canvas").getContext("2d");
+        sample.fillStyle = style.backgroundColor;
+        sample.fillRect(0, 0, 1, 1);
+        return {height: parseFloat(style.height), width: parseFloat(style.width),
+                alpha: sample.getImageData(0, 0, 1, 1).data[3]};
+    }""")
+
+
 def add_input_node(page, item_id):
     before = canvas_tool(page)
     camera = before["viewport"]
@@ -281,21 +292,33 @@ def check(browser, width, height):
         if phone:
             expect(page.locator("#save")).to_be_hidden()
             expect(page.locator(".header-canvas-actions")).to_be_hidden()
+            canvas_bounds = page.locator("#canvas").bounding_box()
+            zoom = page.locator("#viewport #phone-zoom")
+            expect(zoom).to_be_visible()
+            zoom_bounds = zoom.bounding_box()
+            assert zoom_bounds["x"] + zoom_bounds["width"] == width
+            assert 0 <= zoom_bounds["y"] - canvas_bounds["y"] <= 16
+            assert all(button.bounding_box()["width"] >= 44 and button.bounding_box()["height"] >= 44
+                       for button in zoom.get_by_role("button").all())
+            face = floating_face(zoom)
+            assert face["width"] < 120 and face["height"] < 34 and 120 <= face["alpha"] <= 170, face
+            expect(page.locator(".header #phone-zoom")).to_have_count(0)
+            zoom_value = page.locator("#zoom-read")
+            starting_scale = zoom_value.inner_text()
+            zoom.get_by_role("button", name="缩小", exact=True).tap()
+            expect(zoom_value).not_to_have_text(starting_scale)
+            zoom.get_by_role("button", name="放大", exact=True).tap()
+            expect(zoom_value).to_have_text(starting_scale)
+            zoom.get_by_role("button", name="放大", exact=True).tap()
+            expect(zoom_value).not_to_have_text(starting_scale)
+            enlarged_scale = zoom_value.inner_text()
             if compact:
-                canvas_bounds = page.locator("#canvas").bounding_box()
                 header_bounds = page.locator(".header").bounding_box()
                 expect(page.locator(".header .phone-brand")).to_be_visible()
-                expect(page.locator(".header .phone-history")).to_have_count(0)
-                history = page.locator("#viewport .phone-history")
+                expect(page.locator(".header #phone-history")).to_have_count(0)
+                history = page.locator("#viewport #phone-history")
                 expect(history).to_be_visible()
-                face = history.evaluate("""control => {
-                    const style = getComputedStyle(control, "::before");
-                    const sample = document.createElement("canvas").getContext("2d");
-                    sample.fillStyle = style.backgroundColor;
-                    sample.fillRect(0, 0, 1, 1);
-                    return {height: parseFloat(style.height), width: parseFloat(style.width),
-                            alpha: sample.getImageData(0, 0, 1, 1).data[3]};
-                }""")
+                face = floating_face(history)
                 assert face["width"] < 75 and face["height"] < 34 and 120 <= face["alpha"] <= 170, face
                 for selector in ("#phone-undo", "#phone-redo"):
                     top = page.locator(selector).bounding_box()
@@ -336,8 +359,9 @@ def check(browser, width, height):
             view = page.get_by_role("dialog", name="画布")
             bounds = view.bounding_box()
             assert abs(bounds["y"] + bounds["height"] - height) < 1
-            view.get_by_role("button", name="放大", exact=True).tap()
-            expect(view.locator("output")).not_to_have_text("100%")
+            expect(view.locator("output")).to_have_text(enlarged_scale)
+            for label in ("缩小", "放大", "适合窗口"):
+                expect(view.get_by_role("button", name=label, exact=True)).to_have_count(0)
             expect(view.get_by_role("button", name="浅色", exact=True)).to_have_count(0)
             view.get_by_role("button", name="图层", exact=True).tap()
             expect(page.locator("#layers-panel")).to_be_visible()
@@ -347,6 +371,8 @@ def check(browser, width, height):
             expect(page.locator("#creation-tools")).to_be_visible()
             assert page.evaluate("() => window.__MGCANVAS_ANDROID_BACK__()")
             expect(page.locator("#creation-tools")).to_be_hidden()
+        else:
+            expect(page.locator("#phone-zoom")).to_be_hidden()
         toggle_navigation(True)
         check_dock(all_tools)
         if compact:
@@ -389,9 +415,16 @@ def check(browser, width, height):
                 sheet.get_by_role("button", name="文件", exact=True).tap()
                 page.screenshot(path=folder / "390x844-menu.png")
                 sheet.get_by_role("button", name="关闭面板").tap()
+        if phone:
+            page.locator("#phone-fit").tap()
+            fitted = canvas_tool(page)["viewport"]
+            assert any(control["id"] == "phone-zoom" for control in fitted["occlusions"])
         pinch(page)
 
         if phone:
+            page.locator("#phone-fit").click()
+            restored = canvas_tool(page)["viewport"]
+            assert (restored["zoom"], restored["offset"]) == (fitted["zoom"], fitted["offset"])
             file_action("#project-export")
         else:
             page.locator("#save").tap()
@@ -442,4 +475,4 @@ if __name__ == "__main__":
     with sync_playwright() as playwright, playwright.chromium.launch(channel="chrome") as browser:
         for viewport in ((280, 650), (320, 720), (390, 844), (844, 390), (721, 768), (1024, 768)):
             check(browser, *viewport)
-    print("Android phone, side menu, tablet dock, touch, mouse, keyboard, Back, pinch and file exports verified.")
+    print("Android phone, floating zoom and fit, side menu, tablet dock, touch, mouse, keyboard, Back and file exports verified.")

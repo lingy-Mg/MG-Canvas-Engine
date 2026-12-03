@@ -73,12 +73,10 @@ export function PhoneCommandSheet(){
       </details>
     </div>
     <div className="phone-sheet-body" data-phone-page="view">
-      <div className="phone-zoom" role="group" aria-label="缩放">
-        <PhoneAction command="zoom-out" label="缩小" icon="minus" keepOpen/>
+      <div className="phone-view-scale">
+        <span>当前缩放</span>
         <output aria-label="当前缩放比例">{zoom.caption??"100%"}</output>
-        <PhoneAction command="zoom-in" label="放大" icon="plus" keepOpen/>
       </div>
-      <PhoneAction command="fit" label="回到画布内容" icon="fit"/>
       <PhoneAction command="toggle-layers" label="图层" icon="layers"/>
       <PhoneAction command="phone-object-actions" label="所选对象的操作" icon="settings"/>
       <PhoneAction command="phone-copy" label="复制所选对象" icon="copy"/>

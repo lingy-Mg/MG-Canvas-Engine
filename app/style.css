@@ -960,9 +960,11 @@ button:disabled{cursor:default;opacity:.45}
   #zoom-read{min-width:34px}
 }
 .android-workspace .header .workspace-command{min-width:44px;min-height:44px}
-.phone-brand,.phone-history,.workspace-command.phone-menu-open,.main-tools :is(.phone-dock-menu,.phone-quick-tools){display:none}
+.phone-brand,.phone-canvas-bar,.workspace-command.phone-menu-open,.main-tools :is(.phone-dock-menu,.phone-quick-tools){display:none}
 #workspace.android-workspace{--dock-height:54px}
-#workspace.android-workspace[data-phone]{--dock-height:50px;--dock-bottom:max(4px,env(safe-area-inset-bottom))}
+#workspace.android-workspace[data-phone]{
+  --dock-height:50px;--dock-bottom:max(4px,env(safe-area-inset-bottom));--phone-canvas-clearance:46px
+}
 .android-workspace[data-phone] .header{min-height:54px;padding:5px 12px}
 .android-workspace[data-phone] .header-document{flex:1;gap:10px}
 .android-workspace[data-phone] .header :is(#file-history,.header-save,.header-canvas-actions){display:none}
@@ -1006,24 +1008,45 @@ button:disabled{cursor:default;opacity:.45}
 }
 .android-workspace[data-phone] #creation-tools .tool-sep{display:none}
 
+.android-workspace[data-phone] .phone-canvas-bar{
+  position:absolute;inset-block-start:calc(var(--space) - 7px);inset-inline:0;z-index:4;
+  display:flex;flex-wrap:wrap;pointer-events:none
+}
+.phone-canvas-controls{position:relative;display:flex;pointer-events:auto}
+.phone-canvas-controls::before{
+  content:"";position:absolute;inset:7px var(--space);pointer-events:none;border-radius:9px;
+  border:1px solid color-mix(in srgb,var(--line) 70%,transparent);
+  background:color-mix(in srgb,var(--surface) 58%,transparent);box-shadow:0 1px 5px var(--shadow-xs)
+}
+.phone-canvas-controls .workspace-command{
+  position:relative;width:44px;height:44px;padding:0 9px;border:0;border-radius:7px;background:transparent
+}
+.phone-canvas-controls .workspace-command:first-child{justify-content:flex-end}
+.phone-canvas-controls .workspace-command:last-child{justify-content:flex-start}
+.phone-canvas-controls .ui-icon{width:14px;height:14px}
+#phone-history{display:none}
+#phone-zoom{margin-inline-start:auto}
+.android-workspace[data-phone] #viewport :is(#canvas-notice,.flow-help){
+  inset-block-start:calc(var(--space) + var(--phone-canvas-clearance) + var(--phone-mind-clearance,0px))
+}
 @media(max-width:360px){
   .android-workspace[data-phone] #main-tools>.dock-group.dock-history{display:none}
-  .android-workspace[data-phone] .phone-history{
-    position:absolute;inset-block-start:calc(var(--space) - 7px);inset-inline-start:0;z-index:4;display:flex
-  }
-  .android-workspace[data-phone] .phone-history::before{
-    content:"";position:absolute;inset:7px var(--space);pointer-events:none;border-radius:9px;
-    border:1px solid color-mix(in srgb,var(--line) 70%,transparent);
-    background:color-mix(in srgb,var(--surface) 58%,transparent);box-shadow:0 1px 5px var(--shadow-xs)
-  }
-  .android-workspace[data-phone] .phone-history .workspace-command{
-    position:relative;width:44px;height:44px;padding:0 9px;border:0;border-radius:7px;background:transparent
-  }
-  .android-workspace[data-phone] .phone-history .workspace-command:first-child{justify-content:flex-end}
-  .android-workspace[data-phone] .phone-history .workspace-command:last-child{justify-content:flex-start}
-  .android-workspace[data-phone] .phone-history .ui-icon{width:14px;height:14px}
-  .android-workspace[data-phone] :is(#canvas-notice,.flow-help){inset-block-start:calc(var(--space) + 46px)}
+  .android-workspace[data-phone] #phone-history{display:flex}
   .phone-sheet [data-command=redo]{display:none}
+}
+@media(max-width:430px){
+  .android-workspace[data-phone] #mind-workbench:not([data-open]){
+    inset-block-start:calc(var(--space) + var(--phone-canvas-clearance))
+  }
+  .android-workspace[data-phone] #viewport:has(#mind-workbench:not([hidden],[data-open])){
+    --phone-mind-clearance:calc(var(--toolbar-control-height) + 2 * var(--toolbar-padding) + 12px)
+  }
+  .android-workspace[data-phone] #viewport:has(#mind-workbench:not([hidden],[data-open])) #mind-quick-panel{
+    --mind-panel-top:calc(var(--space) + var(--phone-canvas-clearance) + var(--phone-mind-clearance))
+  }
+}
+@media(max-width:219px){
+  #workspace.android-workspace[data-phone]{--phone-canvas-clearance:90px}
 }
 
 .android-workspace:not([data-phone]) #main-tools{
@@ -1095,9 +1118,8 @@ button:disabled{cursor:default;opacity:.45}
 .phone-file-group[open]>summary>.ui-icon:last-child{transform:rotate(180deg)}
 .phone-file-group .phone-action{padding-inline-start:22px}
 .phone-action:not(:disabled):is(:hover,[aria-pressed=true]),.phone-file-group>summary:hover{background:var(--hover)}
-.phone-zoom{display:grid;grid-template-columns:1fr max-content 1fr;align-items:center;background:var(--well);border-radius:10px}
-.phone-zoom>.phone-action{justify-content:center}
-.phone-zoom output{min-width:52px;text-align:center;font-variant-numeric:tabular-nums}
+.phone-view-scale{display:flex;justify-content:space-between;padding:8px 10px;color:var(--secondary)}
+.phone-view-scale output{font-variant-numeric:tabular-nums}
 .phone-sheet .workspace-theme{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));margin-block-start:6px}
 .phone-sheet .workspace-theme .phone-action{justify-content:center;gap:5px;font-size:12px}
 .phone-frame-rate{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 10px}

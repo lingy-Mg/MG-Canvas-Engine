@@ -59,20 +59,29 @@ function PhoneQuickTools(){
   </div>;
 }
 
-function PhoneHistoryButton({command,label}:{command:"undo"|"redo";label:string}){
+function PhoneCanvasCommand({command,label,icon=command,initiallyDisabled=false}:{
+  command:"undo"|"redo"|"zoom-out"|"zoom-in"|"fit";label:string;icon?:string;initiallyDisabled?:boolean;
+}){
   const ui=useWorkspace(),{disabled}=useView(ui.control(command));
   return <button id={"phone-"+command} type="button" className="workspace-command" aria-label={label}
-    title={label} disabled={disabled??true} onClick={event=>ui.dispatch(command,"click",event.nativeEvent)}>
-    <HeaderGlyph name={command}/>
+    title={label} disabled={disabled??initiallyDisabled} onClick={event=>ui.dispatch(command,"click",event.nativeEvent)}>
+    <HeaderGlyph name={icon}/>
   </button>;
 }
 
 export function ToolDock({phoneMenus=false}:{phoneMenus?:boolean}){
   return (
 <>
-    {phoneMenus&&<div id="phone-history" className="phone-history" role="group" aria-label="编辑历史" data-canvas-top>
-      <PhoneHistoryButton command="undo" label="撤销"/>
-      <PhoneHistoryButton command="redo" label="重做"/>
+    {phoneMenus&&<div className="phone-canvas-bar">
+      <div id="phone-history" className="phone-canvas-controls" role="group" aria-label="编辑历史" data-canvas-top>
+        <PhoneCanvasCommand command="undo" label="撤销" initiallyDisabled/>
+        <PhoneCanvasCommand command="redo" label="重做" initiallyDisabled/>
+      </div>
+      <div id="phone-zoom" className="phone-canvas-controls" role="group" aria-label="缩放" data-canvas-top>
+        <PhoneCanvasCommand command="zoom-out" label="缩小" icon="minus"/>
+        <PhoneCanvasCommand command="zoom-in" label="放大" icon="plus"/>
+        <PhoneCanvasCommand command="fit" label="适合窗口"/>
+      </div>
     </div>}
     <Control as="div" id="path-tools" className="tool-strip secondary-tools" role="group" aria-label="路径操作" hidden>
       <Control as="label" id="path-segment-label" className="dock-control" hidden><svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-point"/></svg><span>段</span> <Control as="input" id="path-segment" type="number" inputMode="numeric" min="1" step="1" aria-label="选中路径段"/></Control>
