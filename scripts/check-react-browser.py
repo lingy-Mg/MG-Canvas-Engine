@@ -447,37 +447,61 @@ def verify_native_shell(page):
     expect(page.locator(".header, #layers-panel, #toggle-layers, #save")).to_have_count(0)
     expect(page.get_by_role("banner", name="工作台菜单")).to_be_visible()
     verify_canvas_focus(page)
+    expect(page.locator('#fullscreen, [data-workbench-command="fullscreen"]')).to_have_count(0)
     window = page.viewport_size
-    for width in (1280, 1279, 1266, 1261, 1152, 800, 480, 400):
+    canvas = page.locator("#canvas")
+    navigation = page.locator("#canvas-navigation")
+    zoom = navigation.get_by_role("group", name="缩放", exact=True)
+    zoom_out, reset, zoom_in = (zoom.locator(selector) for selector in ("#zoom-out", "#zoom-reset", "#zoom-in"))
+    ratio = reset.locator("#zoom-read")
+    fit = navigation.locator("#fit")
+    for width in (1280, 800, 480, 400):
         page.set_viewport_size({"width": width, "height": 420 if width <= 480 else window["height"]})
-        bottom = page.locator("#canvas-navigation")
-        zoom, ratio, fit, fullscreen = (control.bounding_box() for control in bottom.locator(".canvas-navigation-unit").all())
-        assert zoom["x"] < 20 and zoom["x"] + zoom["width"] < ratio["x"]
-        assert ratio["x"] + ratio["width"] < fit["x"] < fullscreen["x"]
+        board = canvas.bounding_box()
+        nav = navigation.bounding_box()
+        assert 0 < nav["y"] - board["y"] <= 16, (width, board, nav)
+        assert 0 < board["x"] + board["width"] - nav["x"] - nav["width"] <= 16, (width, board, nav)
+        gap = [(board["x"] + nav["x"]) / 2, nav["y"] + nav["height"] / 2]
+        assert canvas.evaluate("(el, [x, y]) => document.elementFromPoint(x, y) === el", gap), width
+        minus, percent, plus = (button.bounding_box() for button in (zoom_out, reset, zoom_in))
+        assert minus["x"] + minus["width"] == percent["x"]
+        assert percent["x"] + percent["width"] == plus["x"]
         dock = page.locator(".main-tools").bounding_box()
-        assert (fullscreen["x"] + fullscreen["width"] < dock["x"] or
-                dock["y"] + dock["height"] < fullscreen["y"]), (width, fullscreen, dock)
-        for selector in ("#fullscreen", "#tool-select"):
-            point = page.locator(selector).bounding_box()
+        assert 0 < board["y"] + board["height"] - dock["y"] - dock["height"] <= 16, (width, board, dock)
+        for button in (fit, zoom_out, reset, zoom_in, page.locator("#tool-select")):
+            point = button.bounding_box()
             x, y = point["x"] + point["width"] / 2, point["y"] + point["height"] / 2
-            assert page.evaluate("([x,y,id])=>!!document.elementFromPoint(x,y)?.closest(id)",[x,y,selector]), (width, selector)
+            assert button.evaluate("(el, [x, y]) => el.contains(document.elementFromPoint(x, y))", [x, y]), width
     page.locator("#toggle-creation").click()
     expect(page.locator("#creation-tools")).to_be_visible()
     creation = page.locator("#creation-tools").bounding_box()
-    assert creation["y"] + creation["height"] < fullscreen["y"], (creation, fullscreen)
+    assert creation["y"] + creation["height"] <= dock["y"], (creation, dock)
     page.locator("#toggle-creation").click()
     page.set_viewport_size(window)
-    page.locator("#zoom-reset").click()
-    expect(page.locator("#zoom-read")).to_have_text("100%")
+
+    reset.click()
+    expect(ratio).to_have_text("100%")
+    zoom_out.hover()
+    expect(navigation).to_have_css("opacity", "1")
+    zoom_out.click()
+    expect(ratio).to_have_text("80%")
+    page.mouse.move(window["width"] / 2, window["height"] / 2)
+    expect(navigation).to_have_css("opacity", "0.65")
+    fit.press("Tab")
+    expect(zoom_out).to_be_focused()
+    expect(navigation).to_have_css("opacity", "1")
+    zoom_in.click()
+    expect(ratio).to_have_text("100%")
     native_menu(page, "zoom-in")
-    expect(page.locator("#zoom-read")).to_have_text("125%")
-    page.locator("#zoom-out").click()
-    expect(page.locator("#zoom-read")).to_have_text("100%")
-    fullscreen = page.locator("#fullscreen")
-    fullscreen.click()
-    expect(fullscreen).to_have_attribute("aria-pressed", "true")
-    native_menu(page, "fullscreen")
-    expect(fullscreen).to_have_attribute("aria-pressed", "false")
+    expect(ratio).to_have_text("125%")
+    reset.click()
+    expect(ratio).to_have_text("100%")
+    zoom_in.click()
+    fit.click()
+    expect(ratio).to_have_text("100%")
+    zoom_out.click()
+    canvas.press("0")
+    expect(ratio).to_have_text("100%")
 
     view_toggle = page.locator("#diagnostics-toggle")
     view = page.locator("#view-settings")
@@ -588,7 +612,7 @@ def verify_desktop_bridge(context, url):
       const currentView = () => ({label: new URLSearchParams(location.search).get("window") || "main"});
       const files = window.desktopTestFiles = {
         saves: [], checkpoints: [], bindings: [], draftReads: [], exports: {}, themes: [], openCalls: [], closeRequests: 0,
-        fullscreen: false, maximized: false, minimizeRequests: 0,
+        maximized: false, minimizeRequests: 0,
         finish(result, error) {
           const save = state.save;
           state.save = undefined;
@@ -611,7 +635,6 @@ def verify_desktop_bridge(context, url):
       window.__TAURI_INTERNALS__ = {
         metadata: {get currentWebview() { return currentView(); }, get currentWindow() { return currentView(); }},
         invoke: (command, args, options) => {
-        if (command === "plugin:window|is_fullscreen") return Promise.resolve(files.fullscreen);
         if (command === "plugin:window|is_maximized") return Promise.resolve(files.maximized);
         if (command === "plugin:window|minimize") {
           files.minimizeRequests++;
@@ -619,10 +642,6 @@ def verify_desktop_bridge(context, url):
         }
         if (command === "plugin:window|toggle_maximize") {
           files.maximized = !files.maximized;
-          return Promise.resolve();
-        }
-        if (command === "plugin:window|set_fullscreen") {
-          files.fullscreen = args.value;
           return Promise.resolve();
         }
         if (command === "plugin:window|set_theme") {
@@ -1183,7 +1202,6 @@ def verify_macos_frontend(context, url):
       window.__TAURI_INTERNALS__ = {
         metadata: {currentWindow: {label: 'project-macos-qa'}},
         invoke(command) {
-          if (command === 'plugin:window|is_fullscreen') return Promise.resolve(false);
           throw Error(command);
         },
       };

@@ -47,7 +47,6 @@ DESKTOP_MOCK = r"""(() => {
     async invoke(command, args, options) {
       switch (command) {
         case "desktop_next": return new Promise(() => {});
-        case "plugin:window|is_fullscreen": return false;
         case "desktop_project_settings": return {openMode:"newWindow", startup:"blank"};
         case "desktop_drafts": return [];
         case "desktop_bind_project": return null;

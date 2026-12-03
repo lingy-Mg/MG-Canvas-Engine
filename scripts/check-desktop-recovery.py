@@ -69,7 +69,7 @@ def workbench_menu(page, command):
     if command in ("undo", "redo"):
         nav.get_by_text("编辑", exact=True).click()
         nav.locator(item).click()
-    elif command in ("zoom-in", "zoom-out", "zoom-reset", "fit", "fullscreen", "view-options"):
+    elif command in ("zoom-in", "zoom-out", "zoom-reset", "fit", "view-options"):
         nav.get_by_text("视图", exact=True).click()
         nav.locator(item).click()
     else:
@@ -221,11 +221,13 @@ def verify(cli, gui, directory, shots):
             expect(page.locator("#desktop-file-center")).to_be_hidden()
             workbench_menu(page, "zoom-in")
             expect(page.locator("#zoom-read")).to_have_text("125%")
-            fullscreen = page.locator("#fullscreen")
-            fullscreen.press("Enter")
-            expect(fullscreen).to_have_attribute("aria-pressed", "true")
-            fullscreen.press("Enter")
-            expect(fullscreen).to_have_attribute("aria-pressed", "false")
+            zoom = page.locator("#canvas-navigation").get_by_role("group", name="缩放", exact=True)
+            zoom.get_by_role("button", name="缩小", exact=True).press("Enter")
+            expect(zoom.locator("#zoom-read")).to_have_text("100%")
+            zoom.get_by_role("button", name="放大", exact=True).press("Enter")
+            expect(zoom.locator("#zoom-read")).to_have_text("125%")
+            zoom.get_by_role("button", name="缩放比例，恢复 100%").press("Enter")
+            expect(zoom.locator("#zoom-read")).to_have_text("100%")
             workbench_menu(page, "view-options")
             expect(page.locator("#view-settings")).to_be_visible()
             page.locator("#diagnostics-toggle").press("Escape")
@@ -296,7 +298,7 @@ def verify(cli, gui, directory, shots):
         reopened = project_payload(project.read_bytes())
         assert reopened["document"]["objects"]["flow-submit"]["label"] == close_value
         assert reopened["assets"] == json.loads(original)["assets"]
-        print("Verified the Windows workbench menu, zoom, fullscreen, settings, forced-exit recovery and save on menu close.")
+        print("Verified the Windows workbench menu, zoom, settings, forced-exit recovery and save on menu close.")
     finally:
         for process in processes:
             if process.poll() is None:

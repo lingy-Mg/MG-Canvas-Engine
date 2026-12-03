@@ -123,7 +123,7 @@ import {topicCompletionAction} from "../features/mindmap-completion.ts";
 import { topicBox,topicStructureView,topicTier } from "../features/mindmap-layout.ts";
 import { demo,demoTitle } from "./demo.ts";
 import { attachBridge, watchInspector } from "./cli-bridge.ts";
-import {attachDesktopBridge,bindDesktopProject,checkpointDesktop,closeDesktopProject,desktopFullscreen,desktopProjectPreferences,desktopProjectUpdate,isNewNativeWindow,listDesktopDrafts,newDesktopProject,openDesktopFile,openDesktopMindMap,readDesktopDraft,saveDesktopExport,saveDesktopProject,setDesktopFullscreen,setDesktopTheme,showDesktopProjectRecovery,usesNativeWorkspace,usesWindowsProjectFiles} from "./desktop-bridge.ts";
+import {attachDesktopBridge,bindDesktopProject,checkpointDesktop,closeDesktopProject,desktopProjectPreferences,desktopProjectUpdate,isNewNativeWindow,listDesktopDrafts,newDesktopProject,openDesktopFile,openDesktopMindMap,readDesktopDraft,saveDesktopExport,saveDesktopProject,setDesktopTheme,showDesktopProjectRecovery,usesNativeWorkspace,usesWindowsProjectFiles} from "./desktop-bridge.ts";
 import {desktopMaximized,minimizeDesktopWindow,toggleDesktopMaximized} from "./desktop-bridge.ts";
 import type {DesktopFilePage} from "./react/workspace-ui.ts";
 import type {DesktopOpen,DesktopPreferenceChange,DesktopRecovery,DesktopSavedProject,DesktopSaveMode} from "./desktop-bridge.ts";
@@ -174,7 +174,7 @@ const mainDock=required("main-tools"),creationTools=required("creation-tools"),c
 const phoneView=isAndroidApp()?window.matchMedia("(max-width: 720px), (max-height: 500px)"):undefined;
 const compactTools=phoneView??window.matchMedia("(max-width: 800px)");
 const compactProperties=window.matchMedia("(max-width: 760px), (max-height: 520px)");
-const bottomControls=root.querySelectorAll<HTMLElement>(".tool-strip,[data-canvas-bottom]");
+const bottomControls=root.querySelectorAll<HTMLElement>(".tool-strip");
 const topControls=root.querySelectorAll<HTMLElement>("[data-canvas-top]");
 const layers=root.querySelector<HTMLElement>("#layers");
 const inspector=required("inspector");
@@ -2937,45 +2937,25 @@ function zoomBy(factor:number){if(!editor.busy&&!ink.drawing)editor.zoomAt({x:wi
 ui.on("zoom-in","click",()=>zoomBy(1.25));
 ui.on("zoom-out","click",()=>zoomBy(.8));
 ui.on("zoom-reset","click",()=>zoomBy(1/editor.camera.zoom));
-if(nativeWorkspace){
-  let switchingFullscreen=false;
-  const showFullscreen=(enabled:boolean)=>{
-    const label=enabled?"退出全屏":"进入全屏";
-    ui.patch("fullscreen",{selected:enabled,"aria-label":label,title:label});
-  };
-  const syncFullscreen=()=>void desktopFullscreen().then(showFullscreen,()=>{});
-  listen(window,"resize",syncFullscreen);
-  syncFullscreen();
-  if(desktop){
-    function syncMaximized(){
-      void desktopMaximized().then(maximized=>{
-        if(!lifetime.signal.aborted)ui.patch("desktop-maximize",{"data-maximized":maximized?"true":undefined});
-      },()=>{});
-    }
-    function runWindowAction(action:()=>Promise<void>){
-      void action().catch(error=>{
-        if(!lifetime.signal.aborted){savedHint="窗口操作失败 · "+String(error);updateStatus();}
-      });
-    }
-    listen(window,"resize",syncMaximized);
-    syncMaximized();
-    ui.on("desktop-minimize","click",()=>runWindowAction(minimizeDesktopWindow));
-    ui.on("desktop-maximize","click",()=>runWindowAction(async()=>{
-      if(await desktopFullscreen()){await setDesktopFullscreen(false);syncFullscreen();}
-      else await toggleDesktopMaximized();
-      syncMaximized();
-    }));
-    ui.on("desktop-close","click",()=>void requestDesktopClose());
+if(desktop){
+  function syncMaximized(){
+    void desktopMaximized().then(maximized=>{
+      if(!lifetime.signal.aborted)ui.patch("desktop-maximize",{"data-maximized":maximized?"true":undefined});
+    },()=>{});
   }
-  ui.on("fullscreen","click",()=>void (async()=>{
-    if(switchingFullscreen||lockControlsBusy())return;
-    switchingFullscreen=true;
-    try{
-      const current=await desktopFullscreen();
-      await setDesktopFullscreen(!current);syncFullscreen();
-    }catch(error){savedHint="切换全屏失败 · "+String(error);updateStatus();}
-    finally{switchingFullscreen=false;}
-  })());
+  function runWindowAction(action:()=>Promise<void>){
+    void action().catch(error=>{
+      if(!lifetime.signal.aborted){savedHint="窗口操作失败 · "+String(error);updateStatus();}
+    });
+  }
+  listen(window,"resize",syncMaximized);
+  syncMaximized();
+  ui.on("desktop-minimize","click",()=>runWindowAction(minimizeDesktopWindow));
+  ui.on("desktop-maximize","click",()=>runWindowAction(async()=>{
+    await toggleDesktopMaximized();
+    syncMaximized();
+  }));
+  ui.on("desktop-close","click",()=>void requestDesktopClose());
 }
 function lockControlsBusy(){
   return reopening||editor.busy||ink.drawing||outlineEditor.dragging||Boolean(flow.pointer||mind.pointer||paths.pointer||textPointer);
@@ -4665,7 +4645,7 @@ if(phoneView){
 if(nativeWorkspace){
   const fileActions=new Set(["open-project","save","desktop-save-as","project-open","project-export","project-export-editable","project-export-markdown","reopen-local","desktop-legacy-open",
     "project-export-png","mind-import-file",...mindExportFormats.map(format=>"mind-export-"+format)]);
-  const actions=new Set([...fileActions,"project-new","desktop-settings-open","desktop-drafts-open","view-options","fit","zoom-in","zoom-out","zoom-reset","fullscreen","undo","redo","window-close"]);
+  const actions=new Set([...fileActions,"project-new","desktop-settings-open","desktop-drafts-open","view-options","fit","zoom-in","zoom-out","zoom-reset","undo","redo","window-close"]);
   function runWorkbenchCommand(action:string,event?:Event){
     if(pngDialog.open||root.querySelector("#mind-timeline-dialog[open]"))return;
     if(!actions.has(action)||reopening||closingDesktop)return;
@@ -4729,8 +4709,8 @@ if(nativeWorkspace){
       if(key==="escape"&&!event.ctrlKey&&!event.shiftKey&&fileCenter.open&&!root.querySelector("dialog[open]:not(#desktop-file-center)")){
         event.preventDefault();fileCenter.close();return;
       }
-      const action=event.ctrlKey?event.shiftKey?key==="s"?"desktop-save-as":undefined:shortcuts[key]:
-        !event.shiftKey&&key==="f11"?"fullscreen":undefined;
+      if(!event.ctrlKey)return;
+      const action=event.shiftKey?key==="s"?"desktop-save-as":undefined:shortcuts[key];
       if(!action)return;
       event.preventDefault();
       if(!event.repeat)runWorkbenchCommand(action);

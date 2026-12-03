@@ -127,15 +127,14 @@ function DesktopFileCenter(){
 
 function DesktopWindowControls(){
   const ui=useWorkspace();
-  const fullscreen=useView(ui.control("fullscreen")).selected;
   const maximized=useView(ui.control("desktop-maximize"))["data-maximized"]==="true";
-  const maximizeLabel=fullscreen?"退出全屏":maximized?"还原窗口":"最大化";
+  const maximizeLabel=maximized?"还原窗口":"最大化";
   return <div className="desktop-window-controls" role="group" aria-label="窗口控制">
     <Control as="button" id="desktop-minimize" className="desktop-window-button" type="button" title="最小化" aria-label="最小化">
       <HeaderGlyph name="minus"/>
     </Control>
     <Control as="button" id="desktop-maximize" className="desktop-window-button" type="button" title={maximizeLabel} aria-label={maximizeLabel}>
-      <HeaderGlyph name={fullscreen||maximized?"window-restore":"window-maximize"}/>
+      <HeaderGlyph name={maximized?"window-restore":"window-maximize"}/>
     </Control>
     <Control as="button" id="desktop-close" className="desktop-window-button desktop-window-close" type="button" title="关闭窗口" aria-label="关闭窗口">
       <HeaderGlyph name="close"/>
@@ -165,7 +164,6 @@ export function DesktopWorkspaceChrome(){
             <DesktopAction command="zoom-out" label="缩小" glyph="minus"/>
             <DesktopAction command="zoom-reset" label="实际大小 (100%)" glyph="display"/>
             <DesktopAction command="fit" label="适配画布" glyph="fit"/>
-            <DesktopAction command="fullscreen" label="切换全屏" glyph="fullscreen" shortcut="F11"/>
             <DesktopAction command="view-options" label="视图设置…" glyph="sliders"/>
           </div>
         </details>

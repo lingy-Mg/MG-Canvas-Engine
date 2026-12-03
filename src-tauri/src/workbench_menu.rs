@@ -66,16 +66,6 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         .item(&item(app, "zoom-reset", "实际大小 (100%)", None)?)
         .item(&item(app, "fit", "适配画布", None)?)
         .separator()
-        .item(&item(
-            app,
-            "fullscreen",
-            "切换全屏",
-            if cfg!(target_os = "macos") {
-                Some("Ctrl+Cmd+F")
-            } else {
-                Some("F11")
-            },
-        )?)
         .item(&item(app, "view-options", "视图设置…", None)?)
         .build()?;
 
@@ -116,7 +106,6 @@ pub fn dispatch(app: &AppHandle, event: MenuEvent) {
         "zoom-out" => "zoom-out",
         "zoom-reset" => "zoom-reset",
         "fit" => "fit",
-        "fullscreen" => "fullscreen",
         "view-options" => "view-options",
         "desktop-settings-open" => "desktop-settings-open",
         _ => return,
