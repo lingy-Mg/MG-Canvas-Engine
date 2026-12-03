@@ -216,32 +216,28 @@ def check(browser, width, height):
         expect(page.locator("#project-title")).to_have_text("未命名")
         phone = width <= 720 or height <= 500
         compact = phone and width <= 360
-        controls = ("#phone-menu-open", "#phone-view", "#toggle-creation") if phone else (
+        controls = ("#viewport #phone-menu-open", "#toggle-creation") if phone else (
             "#save", "#file-history summary", "#zoom-in", "#toggle-layers", "#diagnostics-toggle")
         for selector in controls:
             box = page.locator(selector).bounding_box()
             assert box["width"] >= 44 and box["height"] >= 44 and box["x"] + box["width"] <= width, (selector, box)
 
+        # File workflows share a browser context with raw CDP touch gestures.
         def file_action(selector):
             if not phone:
-                page.locator("#file-history summary").tap()
-                page.locator(selector).tap()
+                page.locator("#file-history summary").click()
+                page.locator(selector).click()
                 return
             page.locator("#phone-menu-open").click()
-            labels = {"#project-open": "打开文件…", "#project-export": "导出工程…",
-                      "#project-export-png": "导出为 PNG…", "#project-new": "新建画板"}
             sheet = page.get_by_role("dialog", name="菜单")
-            sheet.get_by_role("button", name="文件", exact=True).tap()
-            if selector == "#project-export-png":
-                sheet.get_by_text("其他导出格式", exact=True).tap()
-            sheet.get_by_role("button", name=labels[selector], exact=True).tap()
+            sheet.locator(f'button[data-command="{selector[1:]}"]').click()
             expect(sheet).to_be_hidden()
 
         def settings_panel():
             if phone:
                 page.locator("#phone-menu-open").click()
                 panel = page.get_by_role("dialog", name="菜单")
-                panel.get_by_role("button", name="设置", exact=True).tap()
+                panel.locator("#phone-menu-settings").click()
             else:
                 page.locator("#file-history summary").tap()
                 page.locator("#tablet-settings-open").tap()
@@ -252,16 +248,20 @@ def check(browser, width, height):
             panel = settings_panel()
             option = panel.get_by_role("checkbox", name="显示选择和平移工具")
             assert option.is_checked() is not visible
-            panel.get_by_text("显示选择和平移工具", exact=True).tap()
             if visible:
+                panel.get_by_text("显示选择和平移工具", exact=True).tap()
                 expect(option).to_be_checked()
             else:
+                option.press("Space")
                 expect(option).not_to_be_checked()
             assert page.evaluate("() => window.__MGCANVAS_ANDROID_BACK__()")
+            if phone:
+                expect(panel.locator("#phone-menu-settings")).to_be_visible()
+                assert page.evaluate("() => window.__MGCANVAS_ANDROID_BACK__()")
             expect(panel).to_be_hidden()
 
         dock = page.locator("#main-tools")
-        default_tools, all_tools = {280: (6, 6), 320: (6, 6), 390: (8, 8), 844: (14, 16)}.get(width, (13, 15))
+        default_tools, all_tools = {280: (6, 6), 320: (6, 6), 390: (8, 8), 844: (13, 15)}.get(width, (13, 15))
 
         def check_dock(count):
             visible_tools = dock.locator("button.tool:visible")
@@ -282,17 +282,23 @@ def check(browser, width, height):
         expect(page.locator("#tool-select")).to_be_hidden()
         expect(page.locator("#tool-hand")).to_be_hidden()
         if width == 390:
+            expect(page.locator("#phone-image")).to_be_visible()
             page.set_viewport_size({"width": 430, "height": height})
             check_dock(9)
-            expect(page.locator("#phone-image")).to_be_visible()
+            expect(page.locator("#phone-ink")).to_be_visible()
             page.set_viewport_size({"width": width, "height": height})
             check_dock(default_tools)
-            expect(page.locator("#phone-image")).to_be_hidden()
+            expect(page.locator("#phone-ink")).to_be_hidden()
 
         if phone:
-            expect(page.locator("#save")).to_be_hidden()
-            expect(page.locator(".header-canvas-actions")).to_be_hidden()
+            expect(page.locator(".header")).to_be_hidden()
+            expect(dock.get_by_role("button", name="画布", exact=True)).to_have_count(0)
             canvas_bounds = page.locator("#canvas").bounding_box()
+            assert canvas_bounds["y"] == 0 and canvas_bounds["height"] == height
+            menu_open = page.locator("#viewport #phone-menu-open")
+            menu_bounds = menu_open.bounding_box()
+            assert 0 < menu_bounds["x"] <= 16 and 0 <= menu_bounds["y"] <= 16
+            assert menu_bounds["width"] >= 44 and menu_bounds["height"] >= 44
             zoom = page.locator("#viewport #phone-zoom")
             expect(zoom).to_be_visible()
             zoom_bounds = zoom.bounding_box()
@@ -313,17 +319,17 @@ def check(browser, width, height):
             expect(zoom_value).not_to_have_text(starting_scale)
             enlarged_scale = zoom_value.inner_text()
             if compact:
-                header_bounds = page.locator(".header").bounding_box()
-                expect(page.locator(".header .phone-brand")).to_be_visible()
-                expect(page.locator(".header #phone-history")).to_have_count(0)
                 history = page.locator("#viewport #phone-history")
                 expect(history).to_be_visible()
+                history_bounds = history.bounding_box()
+                assert history_bounds["x"] >= menu_bounds["x"] + menu_bounds["width"]
+                assert zoom_bounds["x"] >= history_bounds["x"] + history_bounds["width"]
                 face = floating_face(history)
                 assert face["width"] < 75 and face["height"] < 34 and 120 <= face["alpha"] <= 170, face
                 for selector in ("#phone-undo", "#phone-redo"):
                     top = page.locator(selector).bounding_box()
-                    assert top["x"] < 60 and top["width"] >= 44 and top["height"] >= 44
-                    assert header_bounds["height"] <= top["y"] and 0 <= top["y"] - canvas_bounds["y"] <= 16
+                    assert top["width"] >= 44 and top["height"] >= 44
+                    assert 0 <= top["y"] - canvas_bounds["y"] <= 16
                 expect(page.locator("#undo")).to_be_hidden()
                 if width >= 232:
                     page.locator("#phone-shapes").tap()
@@ -341,29 +347,40 @@ def check(browser, width, height):
             else:
                 expect(page.locator("#phone-undo")).to_be_hidden()
                 expect(page.locator("#undo")).to_be_visible()
-            settings = settings_panel()
+            menu_open.tap()
+            settings = page.get_by_role("dialog", name="菜单")
+            settings.locator("#phone-menu-settings").tap()
             settings.get_by_role("button", name="浅色", exact=True).tap()
             expect(page.locator("html")).to_have_attribute("data-workspace-theme", "light")
             settings.get_by_role("combobox", name="最大帧率").select_option("60")
+            settings.get_by_role("button", name="深色", exact=True).tap()
+            expect(page.locator("html")).to_have_attribute("data-workspace-theme", "dark")
+            settings.get_by_role("button", name="返回菜单").tap()
+            expect(settings.locator("#phone-menu-settings")).to_be_visible()
             assert page.evaluate("() => window.__MGCANVAS_ANDROID_BACK__()")
             expect(settings).to_be_hidden()
-            page.locator("#phone-menu-open").tap()
+            menu_open.press("Enter")
             sheet = page.get_by_role("dialog", name="菜单")
             expect(sheet).to_be_visible()
+            expect(sheet.get_by_role("heading", name="未命名", exact=True)).to_be_visible()
+            expect(sheet.locator(".phone-menu-document [role=status]")).to_have_text(page.locator("#status").inner_text())
+            back = sheet.get_by_role("button", name="返回画板")
+            expect(back).to_be_focused()
             bounds = sheet.bounding_box()
-            assert bounds["y"] == 0 and bounds["height"] == height and bounds["x"] > 0
-            assert abs(bounds["x"] + bounds["width"] - width) < 1
-            assert page.evaluate("() => window.__MGCANVAS_ANDROID_BACK__()")
+            assert bounds == {"x": 0, "y": 0, "width": width, "height": height}
+            primary = sheet.locator('button[data-command="project-new"],button[data-command="project-open"]')
+            expect(primary).to_have_count(2)
+            for entry in primary.all():
+                box = entry.bounding_box()
+                assert box["width"] >= 44 and box["height"] >= 44 and box["x"] + box["width"] <= width
+            expect(sheet.locator('button[data-command="project-export"]')).to_be_visible()
+            back.tap()
             expect(sheet).to_be_hidden()
-            page.locator("#phone-view").tap()
-            view = page.get_by_role("dialog", name="画布")
-            bounds = view.bounding_box()
-            assert abs(bounds["y"] + bounds["height"] - height) < 1
-            expect(view.locator("output")).to_have_text(enlarged_scale)
-            for label in ("缩小", "放大", "适合窗口"):
-                expect(view.get_by_role("button", name=label, exact=True)).to_have_count(0)
-            expect(view.get_by_role("button", name="浅色", exact=True)).to_have_count(0)
-            view.get_by_role("button", name="图层", exact=True).tap()
+            expect(menu_open).to_be_focused()
+            menu_open.tap()
+            expect(sheet.get_by_role("heading", name="未命名", exact=True)).to_be_visible()
+            expect(sheet.locator('output[aria-label="当前缩放比例"]')).to_have_text(enlarged_scale)
+            sheet.locator('button[data-command="toggle-layers"]').tap()
             expect(page.locator("#layers-panel")).to_be_visible()
             assert page.evaluate("() => window.__MGCANVAS_ANDROID_BACK__()")
             expect(page.locator("#layers-panel")).to_be_hidden()
@@ -372,6 +389,7 @@ def check(browser, width, height):
             assert page.evaluate("() => window.__MGCANVAS_ANDROID_BACK__()")
             expect(page.locator("#creation-tools")).to_be_hidden()
         else:
+            expect(page.locator("#phone-menu-open")).to_be_hidden()
             expect(page.locator("#phone-zoom")).to_be_hidden()
         toggle_navigation(True)
         check_dock(all_tools)
@@ -410,15 +428,14 @@ def check(browser, width, height):
                 page.screenshot(path=folder / "1024x768-all-tools.png")
                 toggle_navigation(False)
             if width == 390:
-                page.locator("#phone-menu-open").tap()
+                page.locator("#phone-menu-open").click()
                 sheet = page.get_by_role("dialog", name="菜单")
-                sheet.get_by_role("button", name="文件", exact=True).tap()
                 page.screenshot(path=folder / "390x844-menu.png")
-                sheet.get_by_role("button", name="关闭面板").tap()
+                sheet.get_by_role("button", name="返回画板").click()
         if phone:
-            page.locator("#phone-fit").tap()
+            page.locator("#phone-fit").click()
             fitted = canvas_tool(page)["viewport"]
-            assert any(control["id"] == "phone-zoom" for control in fitted["occlusions"])
+            assert {"phone-menu-open", "phone-zoom"} <= {control["id"] for control in fitted["occlusions"]}
         pinch(page)
 
         if phone:
@@ -427,13 +444,13 @@ def check(browser, width, height):
             assert (restored["zoom"], restored["offset"]) == (fitted["zoom"], fitted["offset"])
             file_action("#project-export")
         else:
-            page.locator("#save").tap()
+            page.locator("#save").click()
         page.wait_for_function("() => window.exports.length === 1")
         expect(page.locator("#canvas-notice")).to_be_hidden()
         if phone:
             file_action("#project-export")
         else:
-            page.locator("#save").tap()
+            page.locator("#save").click()
         expect(page.locator("#canvas-notice")).to_contain_text("已导出工程")
         name, data = exported(page)
         assert name.endswith(".mgcanvas")
@@ -441,7 +458,7 @@ def check(browser, width, height):
         assert project_payload(data)["document"]["id"] == sample.get("document", sample)["id"]
 
         file_action("#project-export-png")
-        page.locator("#png-export-submit").tap()
+        page.locator("#png-export-submit").click()
         expect(page.locator("#png-export-dialog")).to_be_hidden()
         assert exported(page)[1].startswith(b"\x89PNG\r\n\x1a\n")
 
@@ -450,20 +467,21 @@ def check(browser, width, height):
         picker.set_input_files({"name": name, "mimeType": "application/octet-stream", "buffer": data})
         expect(page.locator("#status")).to_contain_text("项目已打开")
         if phone:
-            def canvas_action(label):
-                page.locator("#phone-view").tap()
-                page.get_by_role("dialog", name="画布").get_by_role("button", name=label, exact=True).tap()
+            def edit_action(command):
+                page.locator("#phone-menu-open").click()
+                sheet = page.get_by_role("dialog", name="菜单")
+                sheet.locator(f'button[data-command="{command}"]').click()
 
             page.evaluate("() => {window.androidClipboardText='Android clipboard check';}")
-            canvas_action("粘贴")
+            edit_action("phone-paste")
             page.wait_for_function("""async () => JSON.stringify(
                 (await mgCanvasTools.callTool("canvas_read", {detail:"full",limit:50})).structuredContent
             ).includes("Android clipboard check")""")
-            canvas_action("复制所选对象")
+            edit_action("phone-copy")
             expect(page.locator("#canvas-notice")).to_contain_text("已复制所选对象")
             assert page.evaluate("() => window.androidClipboardText") != "Android clipboard check"
-            canvas_action("所选对象的操作")
-            page.get_by_role("menuitem", name="删除所选对象").tap()
+            edit_action("phone-object-actions")
+            page.get_by_role("menuitem", name="删除所选对象").click()
             page.wait_for_function("""async () => !JSON.stringify(
                 (await mgCanvasTools.callTool("canvas_read", {detail:"full",limit:50})).structuredContent
             ).includes("Android clipboard check")""")
@@ -475,4 +493,4 @@ if __name__ == "__main__":
     with sync_playwright() as playwright, playwright.chromium.launch(channel="chrome") as browser:
         for viewport in ((280, 650), (320, 720), (390, 844), (844, 390), (721, 768), (1024, 768)):
             check(browser, *viewport)
-    print("Android phone, floating zoom and fit, side menu, tablet dock, touch, mouse, keyboard, Back and file exports verified.")
+    print("Android phone, floating menu and zoom, tablet dock, touch, mouse, keyboard, Back and file exports verified.")

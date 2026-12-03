@@ -7,7 +7,6 @@ const localCopies=["other","legacy","fourth","fifth","sixth","seventh","eighth",
 export function WorkspaceHeader({android=false}:{android?:boolean}){
   return <header className="header">
     <div className="header-document" role="group" aria-label="文件">
-      {android&&<span className="phone-brand"><BrandMark/></span>}
       <Control as="details" id="file-history" className="header-disclosure" name="workspace-header">
         <summary className="workspace-command" title="文件" aria-label="文件" aria-controls="file-actions">
           <BrandMark/><span className="header-command-label">文件</span><HeaderGlyph name="chevron"/>
@@ -40,10 +39,6 @@ export function WorkspaceHeader({android=false}:{android?:boolean}){
       <Control as="button" id="save" className="workspace-command header-save" type="button" aria-label={android?"保存工程副本":"保存"} title={android?"保存工程副本…":"保存（Ctrl+S）"}>
         <HeaderGlyph name="save"/><span className="header-command-label">{android?"保存副本":"保存"}</span>
       </Control>
-      {android&&<Control as="button" id="phone-menu-open" type="button" className="workspace-command phone-menu-open"
-        aria-label="菜单" title="菜单" aria-haspopup="dialog" aria-controls="phone-menu">
-        <HeaderGlyph name="menu"/>
-      </Control>}
     </div>
     <HeaderCanvasActions/>
   </header>;

@@ -3037,7 +3037,10 @@ function dismissCanvasPanel(){
 }
 if(layerPanel){
   const toggle=required("toggle-layers"),sheet=layerPanel;
-  const close=()=>{setPanel(undefined);toggle.focus({preventScroll:true});};
+  const close=()=>{
+    setPanel(undefined);
+    (phoneView?.matches?required("phone-menu-open"):toggle).focus({preventScroll:true});
+  };
   ui.on("toggle-layers","click",event=>{
     const open=!panel;
     if(open)formatBar.close();
@@ -3047,10 +3050,7 @@ if(layerPanel){
       if(event.detail===0)searchInput.focus({preventScroll:true});
     }
   });
-  ui.on("close-layers","click",()=>{
-    if(phoneView?.matches){setPanel(undefined);required("phone-view").focus({preventScroll:true});}
-    else close();
-  });
+  ui.on("close-layers","click",close);
   ui.on("layers-panel","keydown",event=>{
     if(event.key==="Escape"&&!event.defaultPrevented&&!event.isComposing&&event.keyCode!==229&&!composingLayerSearch){
       event.preventDefault();close();
@@ -4545,6 +4545,8 @@ async function exportMindMapFile(format:MindMapExportFormat){
 if(phoneView){
   const workspace=required("workspace");
   const sheet=required<HTMLDialogElement>("phone-menu");
+  const menuContent=required("phone-menu-content");
+  let overviewScroll=0;
   const navigationKey="mgcanvas.android.showNavigation";
   let showNavigation=false;
   try{showNavigation=window.localStorage.getItem(navigationKey)==="true";}catch{/* preference is optional */}
@@ -4568,24 +4570,39 @@ if(phoneView){
   };
   syncPhone();
   listen(phoneView,"change",syncPhone);
-  function showPhoneMenu(page:"menu"|"view"|"settings"){
+  function showPhoneMenu(mode:"menu"|"settings"){
     if(sheet.open||reopening||root.querySelector("dialog[open]"))return;
     textOverlay.finishOutside(null);
     if(textOverlay.active)return;
     dismissArrange();setCreationTools(false);formatBar.close();
-    sheet.dataset.page=page;
-    sheet.scrollTop=0;
-    const title=page==="menu"?"菜单":page==="view"?"画布":"设置";
-    ui.patch("phone-menu-title",{caption:title});
-    ui.patch("phone-object-actions",{hidden:!(editor.selectedIds.length||mind.selected)});
-    ui.patch("phone-copy",{hidden:!editor.selectedIds.length});
+    sheet.dataset.page=mode;
+    sheet.setAttribute("aria-label",mode==="menu"?"菜单":"设置");
+    present(()=>{
+      ui.androidMenuPage.set(mode==="menu"?"menu":"tablet-settings");
+      ui.patch("phone-object-actions",{hidden:!(editor.selectedIds.length||mind.selected)});
+      ui.patch("phone-copy",{disabled:!editor.selectedIds.length});
+    });
     sheet.showModal();
+    menuContent.scrollTop=0;
     required("phone-menu-close").focus({preventScroll:true});
   }
   ui.on("phone-menu-open","click",()=>showPhoneMenu("menu"));
   ui.on("tablet-settings-open","click",()=>showPhoneMenu("settings"));
-  ui.on("phone-view","click",()=>showPhoneMenu("view"));
-  ui.on("phone-menu-close","click",()=>sheet.close());
+  ui.on("phone-menu-settings","click",()=>{
+    overviewScroll=menuContent.scrollTop;
+    present(()=>ui.androidMenuPage.set("settings"));
+    menuContent.scrollTop=0;
+    required("phone-menu-close").focus({preventScroll:true});
+  });
+  const returnFromSettings=()=>{
+    if(ui.androidMenuPage.read()!=="settings")return false;
+    present(()=>ui.androidMenuPage.set("menu"));
+    menuContent.scrollTop=overviewScroll;
+    required("phone-menu-settings").focus({preventScroll:true});
+    return true;
+  };
+  ui.on("phone-menu-close","click",()=>{if(!returnFromSettings())sheet.close();});
+  listen(sheet,"cancel",event=>{if(returnFromSettings())event.preventDefault();});
   ui.on("phone-object-actions","click",()=>{
     const anchor={x:0,y:window.innerHeight};
     if(mind.selected&&openTopicMenu(mind.selected,anchor))return;

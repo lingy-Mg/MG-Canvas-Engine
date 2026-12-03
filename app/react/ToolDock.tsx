@@ -3,7 +3,6 @@ import {Control,useView,useWorkspace} from "./Controls.tsx";
 import {DockRail,InkSwatches,PaperSwatches} from "./DockPalettes.tsx";
 import {defaultPenColor} from "../ink-toolbar.ts";
 import {gridColumnChoices} from "../mind-structure-options.ts";
-import {PhoneCanvasButton} from "./PhoneCommandSheet.tsx";
 import {HeaderGlyph} from "./HeaderCanvasActions.tsx";
 
 const phoneQuickTools=[
@@ -33,7 +32,7 @@ function PhoneQuickTools(){
     const group=host.current,dock=group?.closest("#main-tools");
     const workspace=dock?.closest(".android-workspace"),add=dock?.querySelector<HTMLButtonElement>("#toggle-creation");
     if(!group||!dock||!workspace||!add)return;
-    const reserved=[...dock.querySelectorAll("#tool-select,#tool-hand,#undo,#phone-view"),add];
+    const reserved=[...dock.querySelectorAll("#tool-select,#tool-hand,#undo"),add];
     const measure=()=>{
       if(!workspace.hasAttribute("data-phone")){setCount(0);return;}
       const style=getComputedStyle(dock);
@@ -73,6 +72,10 @@ export function ToolDock({phoneMenus=false}:{phoneMenus?:boolean}){
   return (
 <>
     {phoneMenus&&<div className="phone-canvas-bar">
+      <Control as="button" id="phone-menu-open" type="button" className="workspace-command phone-menu-open"
+        aria-label="菜单" title="菜单" aria-haspopup="dialog" aria-controls="phone-menu" data-canvas-top>
+        <HeaderGlyph name="menu"/>
+      </Control>
       <div id="phone-history" className="phone-canvas-controls" role="group" aria-label="编辑历史" data-canvas-top>
         <PhoneCanvasCommand command="undo" label="撤销" initiallyDisabled/>
         <PhoneCanvasCommand command="redo" label="重做" initiallyDisabled/>
@@ -215,7 +218,6 @@ export function ToolDock({phoneMenus=false}:{phoneMenus?:boolean}){
           <span>重做</span>
         </Control>
       </div>
-      {phoneMenus&&<PhoneCanvasButton/>}
     </DockRail>
 </>
   );

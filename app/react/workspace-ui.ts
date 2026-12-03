@@ -26,6 +26,7 @@ export type LayerEntry={id:string;key:number;kind:string;glyph:string;label:stri
 export type MenuEntry={key:string;label?:string;shortcut?:string;disabled?:boolean;hidden?:boolean;description?:string;
   dropNode?:string;arrange?:string;group?:string;flowLayout?:string;separator?:boolean;status?:boolean;run?:()=>void};
 export type DesktopFilePage="start"|"new"|"open"|"recover"|"export";
+type AndroidMenuPage="menu"|"settings"|"tablet-settings";
 export class WorkspaceUI {
   readonly frameMeter=new ViewState(initialMeter);
   readonly layers=new ViewState<readonly LayerEntry[]>([]);
@@ -34,6 +35,7 @@ export class WorkspaceUI {
   readonly mindOutline=new ViewState<MindOutlineView|undefined>(undefined);
   readonly desktopDrafts=new ViewState<readonly {id:string;modified:number;restore:()=>void}[]|undefined>(undefined);
   readonly desktopFilePage=new ViewState<DesktopFilePage>("start");
+  readonly androidMenuPage=new ViewState<AndroidMenuPage>("menu");
   readonly desktopRecent=new ViewState<readonly string[]|undefined>(undefined);
   readonly menu=new ViewState<readonly MenuEntry[]>([]);
   private controls=new Map<string,ViewState<Readonly<ControlState>>>();
