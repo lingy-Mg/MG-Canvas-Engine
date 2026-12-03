@@ -94,6 +94,50 @@ def node_position(page, item_id):
     return canvas_tool(page, ids=[item_id], detail="full")["objects"][0]["object"]["at"]
 
 
+def check_layer_order(page, phone):
+    select = page.locator("#tool-select")
+    select.click()
+    expect(select).to_have_attribute("aria-pressed", "true")
+    canvas = page.locator("#canvas")
+    canvas.press("Escape")
+    lower, upper = "touch-layer-lower", "touch-layer-upper"
+    x, y = add_input_node(page, lower)
+    add_input_node(page, upper)
+    box = canvas.bounding_box()
+    overlap = {"x": x - box["x"], "y": y - box["y"]}
+
+    def order():
+        return [item["id"] for item in canvas_tool(page)["objects"] if item["id"] in (lower, upper)]
+
+    def selected():
+        return canvas_tool(page)["selection"]["ids"]
+
+    canvas.tap(position=overlap)
+    state = selected()
+    assert state == [upper], (page.viewport_size, state)
+    trigger = page.get_by_role("button", name="图层顺序", exact=True)
+    expect(trigger).to_be_visible()
+    assert trigger.bounding_box()["height"] >= 44
+    trigger.tap()
+    menu = page.get_by_role("menu", name="图层顺序", exact=True)
+    expect(menu.get_by_role("menuitem")).to_have_count(4)
+    expect(menu.get_by_role("menuitem", name="置于顶层")).to_be_disabled()
+    bottom = menu.get_by_role("menuitem", name="置于底层")
+    assert bottom.bounding_box()["height"] >= 44
+    bottom.tap()
+    expect(menu).to_be_hidden()
+    assert selected() == [upper] and order() == [upper, lower]
+    canvas.tap(position={"x": box["width"] * .15, "y": box["height"] * .68})
+    assert not selected()
+    canvas.tap(position=overlap)
+    assert selected() == [lower]
+
+    page.locator("#phone-undo" if phone else "#undo").tap()
+    assert order() == [lower, upper]
+    page.locator("#phone-redo" if phone else "#redo").tap()
+    assert order() == [upper, lower]
+
+
 def check_touch(page):
     item_id = "android-touch-check"
     x, y = add_input_node(page, item_id)
@@ -403,6 +447,8 @@ def check(browser, width, height):
                 check_touch(page)
         if width in (320, 721):
             check_mouse_keyboard(page)
+        if width in (320, 390, 721, 844):
+            check_layer_order(page, phone)
         toggle_navigation(False)
 
         picker = page.locator("#project-picker")
@@ -481,6 +527,7 @@ def check(browser, width, height):
             expect(page.locator("#canvas-notice")).to_contain_text("已复制所选对象")
             assert page.evaluate("() => window.androidClipboardText") != "Android clipboard check"
             edit_action("phone-object-actions")
+            expect(page.locator("#arrange-menu [data-arrange]:visible").filter(has_text="层")).to_have_count(4)
             page.get_by_role("menuitem", name="删除所选对象").click()
             page.wait_for_function("""async () => !JSON.stringify(
                 (await mgCanvasTools.callTool("canvas_read", {detail:"full",limit:50})).structuredContent

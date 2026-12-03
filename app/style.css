@@ -810,6 +810,15 @@ button:disabled{cursor:default;opacity:.45}
 .format-scroll{flex:none;align-self:stretch;width:max(24px,calc(var(--toolbar-control-height) - 5px));padding:0;background:transparent;border:0;color:var(--secondary);font-size:19px;line-height:1}
 .format-scroll:first-child{border-inline-end:1px solid var(--line);border-radius:var(--toolbar-radius) 0 0 var(--toolbar-radius)}
 .format-strip+.format-scroll{border-inline-start:1px solid var(--line);border-radius:0 var(--toolbar-radius) var(--toolbar-radius) 0}
+.format-strip+.format-scroll:has(+ #layer-order:not([hidden])){border-radius:0}
+#layer-order{
+  display:inline-flex;align-items:center;justify-content:center;gap:5px;flex:none;align-self:stretch;
+  min-height:var(--toolbar-control-height);padding:0 7px;border:0;border-inline-start:1px solid var(--line);
+  border-radius:0 var(--toolbar-radius) var(--toolbar-radius) 0;background:transparent;white-space:nowrap
+}
+#layer-order .ui-icon{width:16px;height:16px}
+#layer-order:is(:hover,[aria-expanded=true]){background:var(--soft);color:var(--accent-ink)}
+#layer-order:focus-visible{outline-offset:-2px}
 .format-scroll:enabled:hover{background:var(--hover);color:var(--accent-ink)}.format-scroll:disabled{color:var(--muted);opacity:.5}
 .format-scroll:focus-visible{outline-offset:-2px}
 .format-group,.format-group form,.connector-routes,.ratio-options{flex:none;display:flex;align-items:center;gap:2px}
@@ -970,6 +979,7 @@ button:disabled{cursor:default;opacity:.45}
 .arrange-menu [role="menuitem"]:not(:disabled):is(:focus-visible,:hover){background:var(--soft);outline-offset:-2px}
 .arrange-menu .layout-feedback{margin:3px 8px 5px;color:var(--secondary);font-size:12px;line-height:1.45;overflow-wrap:anywhere}
 .arrange-menu [role="separator"]{margin:4px 1px;border-top:1px solid var(--line)}
+.arrange-menu [role="separator"][aria-label]{padding:6px 8px 0;color:var(--muted);font-size:12px}
 .arrange-menu[data-connection-drop]{width:146px}
 .arrange-menu [data-drop-node]{justify-content:flex-start;gap:12px;min-height:32px}
 .arrange-menu [data-drop-node]::before{content:"";box-sizing:border-box;flex:none;width:14px;height:10px;border:1.5px solid currentColor;border-radius:2px;color:var(--shape-icon)}

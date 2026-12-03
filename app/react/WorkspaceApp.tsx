@@ -23,7 +23,7 @@ import {PhoneCommandSheet} from "./PhoneCommandSheet.tsx";
 function ContextMenu(){
   const items=useView(useWorkspace().menu);
   return <Control as="div" id="arrange-menu" className="arrange-menu" role="menu" aria-label="画布操作" tabIndex={-1} hidden>
-    {items.map(item=>item.separator?<div key={item.key} role="separator" hidden={item.hidden}/>:
+    {items.map(item=>item.separator?<div key={item.key} role="separator" hidden={item.hidden} aria-label={item.label}>{item.label}</div>:
       item.status?<p key={item.key} id="flow-layout-feedback" className="layout-feedback" role="status" hidden={item.hidden}>{item.label}</p>:
       <button key={item.key} type="button" role="menuitem" tabIndex={-1} hidden={item.hidden} disabled={item.disabled}
         data-arrange={item.arrange} data-group-action={item.group} data-visibility-action={item.key==="visibility"?"toggle":undefined} data-flow-layout={item.flowLayout} data-drop-node={item.dropNode}

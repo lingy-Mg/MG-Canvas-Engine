@@ -190,6 +190,11 @@ test("section picking preserves inner marquee and foreground stacking in both pr
   const editor=new EditorSession(doc,camera);editor.select(section.id);
   assert(arrangeSelection(editor,"forward"));
   assert.deepEqual(buildScene(editor.doc).map(g=>g.id),[other.id,section.id,table.id]);
+  const saved=decodeProject(encodeProject(editor.doc,vault)).document;
+  assert.deepEqual(saved.order,editor.doc.order);
+  assert.equal(hitTest(buildScene(saved),p(40,25),5),section.id);
+  assert(!arrangeSelection(editor,"front"));
+  editor.undo();assert.deepEqual(editor.doc,doc);
   projection.setHidden(new Set([other.id]));
   assert.deepEqual(projection.query(viewport).map(g=>g.id),[section.id,table.id]);
 });

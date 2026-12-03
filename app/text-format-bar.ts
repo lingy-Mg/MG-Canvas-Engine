@@ -33,6 +33,7 @@ export class TextFormatBar{
   readonly root:HTMLElement;
   private view:ObjectEditingView;
   private strip:HTMLElement;
+  private readonly layerOrder:HTMLButtonElement;
   private back:HTMLButtonElement;
   private forward:HTMLButtonElement;
   private popup:HTMLElement;
@@ -61,6 +62,7 @@ export class TextFormatBar{
     this.fields=fields;this.history=history;this.view=objectEditingView(mount);
     this.root=this.view.layer.querySelector<HTMLElement>("#text-format-bar")!;
     const root=this.root,strip=this.strip=root.querySelector<HTMLElement>(".format-strip")!;
+    this.layerOrder=root.querySelector<HTMLButtonElement>("#layer-order")!;
     [this.back,this.forward]=Array.from(root.querySelectorAll<HTMLButtonElement>(".format-scroll"));
     this.extras=root.querySelector<HTMLElement>(".format-extras")!;
     this.popup=root.querySelector<HTMLElement>("#format-options")!;
@@ -117,7 +119,7 @@ export class TextFormatBar{
   }
   focus(){
     if(this.root.hidden||this.target?.composing)return false;
-    const [first]=visibleControls(this.strip);
+    const first=visibleControls(this.strip)[0]??(this.layerOrder.hidden?undefined:this.layerOrder);
     first?.focus();return Boolean(first);
   }
   private historyKey(event:KeyboardEvent){
@@ -129,7 +131,7 @@ export class TextFormatBar{
   register(read:FormatReader){this.readers.add(read);return ()=>this.readers.delete(read);}
   bindEditor(editor:EditorSession){bindPropertyEditor(editor,this.view.properties);}
   activeTarget(){for(const read of this.readers){const active=read();if(active)return active;}}
-  get hasTools(){return Boolean(this.sections.length||this.actions.length);}
+  get hasTools(){return !this.layerOrder.hidden||Boolean(this.sections.length||this.actions.length);}
   get hasOpenOptions(){return Boolean(this.open);}
   close(){
     if(!this.open)return;
@@ -212,7 +214,7 @@ export class TextFormatBar{
     if(this.root.hidden)return;
     this.extras.hidden=!this.propertiesEnabled||!this.actions.some(a=>!a.hidden)&&!this.sections.some(s=>s.parts.some(p=>!p.hidden));
     if(this.open?.fields&&!this.open.trigger.getClientRects().length)this.close();
-    if(this.object&&this.extras.hidden){this.root.hidden=true;return;}
+    if(this.object&&this.extras.hidden&&this.layerOrder.hidden){this.root.hidden=true;return;}
     this.renderControls();this.place();
   }
   private placePopup(x:number,y:number,barHeight:number){
@@ -252,7 +254,7 @@ export class TextFormatBar{
     const docked=this.docked||sheet;
     this.root.toggleAttribute("data-sheet-open",sheet);
     this.root.toggleAttribute("data-docked",docked);
-    const scrollCapacity=this.root.clientWidth-this.sheetClose.offsetWidth;
+    const scrollCapacity=this.root.clientWidth-this.sheetClose.offsetWidth-this.layerOrder.offsetWidth;
     const overflow=this.strip.scrollWidth>scrollCapacity+1;
     if(this.back.hidden===overflow)this.back.hidden=this.forward.hidden=!overflow;
     if(overflow)this.updateScroll();
@@ -266,7 +268,8 @@ export class TextFormatBar{
     const cx=(a.left+a.right-w)/2,cy=(a.top+a.bottom-h)/2;
     const centerX=clamp(cx,v.left+margin,v.right-margin-w),top=clamp(a.top-gap-h,v.top+margin,v.bottom-margin-h),below=clamp(a.bottom+gap,v.top+margin,v.bottom-margin-h);
     let x=centerX,y=a.top-gap-h>=v.top+margin?top:below;
-    const clear=(px:number,py:number)=>!this.occupied.some(area=>px<area.right+4&&px+w>area.left-4&&py<area.bottom+4&&py+h>area.top-4)&&
+    const avoidsControls=(px:number,py:number)=>!this.occupied.some(area=>px<area.right+4&&px+w>area.left-4&&py<area.bottom+4&&py+h>area.top-4);
+    const clear=(px:number,py:number)=>avoidsControls(px,py)&&
       this.handles.every(p=>p.x<px-11||p.x>px+w+11||p.y<py-11||p.y>py+h+11);
     const suitable=(px:number,py:number)=>clear(px,py)&&!this.overlapsTopic?.({left:px,top:py,right:px+w,bottom:py+h});
     if(!suitable(x,y)){
@@ -276,8 +279,8 @@ export class TextFormatBar{
         [clamp(a.left-w-gap,v.left+margin,v.right-margin-w),sideY],[centerX,clamp(occupiedBottom+margin,v.top+margin,v.bottom-margin-h)],
         [v.left+margin,v.top+margin],[v.right-margin-w,v.bottom-margin-h]];
       // Keep the toolbar close to the selection when all nearby positions cover topics.
-      const nearby=positions.slice(0,4).find(([px,py])=>suitable(px,py));
-      const free=nearby??(clear(x,y)?undefined:positions.find(([px,py])=>clear(px,py)));
+      let free=positions.slice(0,4).find(([px,py])=>suitable(px,py));
+      if(!free&&!clear(x,y))free=positions.find(([px,py])=>clear(px,py))??positions.find(([px,py])=>avoidsControls(px,py));
       if(free)[x,y]=free;
     }
     this.root.style.left=x+"px";this.root.style.top=y+"px";

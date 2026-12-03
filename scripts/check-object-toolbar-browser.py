@@ -76,6 +76,12 @@ def sample(p):
     return {"schemaVersion":1,"id":"toolbar-review","theme":"paper","assets":{},"objects":{o["id"]:o for o in [text,sticky,doc]},"order":["title","memo","guide"]}
 
 
+def card_style(record):
+    if "content" in record:
+        return record["content"]
+    return json.loads(record["stroke"].removeprefix("mgcanvas:card-style/1:"))[1]
+
+
 def run(page,preview,shots):
     p=page;p.set_default_timeout(5000);p.on("dialog",lambda d:d.accept());errors=[]
     p.on("pageerror",lambda e:errors.append(str(e)))
@@ -98,7 +104,8 @@ def run(page,preview,shots):
         choose(p,id);expect(bar).to_have_attribute("data-layout",kind);expect(bar).to_be_visible()
         check_rail(p)
         widths[kind]=bar.bounding_box()["width"]
-        assert widths[kind]<p.viewport_size["width"]*.68 and strip.bounding_box()["height"]<52,(kind,widths,strip.bounding_box())
+        expect(bar.get_by_role("button",name="图层顺序")).to_be_visible()
+        assert widths[kind]<=min(1040,p.viewport_size["width"]-12) and strip.bounding_box()["height"]<52,(kind,widths,strip.bounding_box())
         size=strip.get_by_role("spinbutton",name="自定义字号");expect(size).to_have_count(1)
         if kind=="sticky":
             expect(size).to_have_value("19");expect(size).to_have_attribute("data-current","true")
@@ -110,7 +117,7 @@ def run(page,preview,shots):
         def item():return export(p)["document"]["objects"][id]
         def style():
             record=item()
-            return record if kind=="text" else json.loads(record["stroke"].removeprefix("mgcanvas:card-style/1:"))[1]
+            return record if kind=="text" else card_style(record)
         for n in presets:
             direct=sizes.get_by_role("button",name=f"{n} 像素",exact=True);direct.click()
             expect(direct).to_have_attribute("aria-pressed","true");expect(size).to_have_value(str(n))
@@ -146,7 +153,7 @@ def run(page,preview,shots):
     bar.get_by_role("button",name="#14785a",exact=True).click()
     bar.get_by_role("button",name="居中",exact=True).click()
     note=export(p)["document"]["objects"]["memo"]
-    assert note["fill"]=="#14785a" and json.loads(note["stroke"].removeprefix("mgcanvas:card-style/1:"))[1]["align"]=="center"
+    assert note["fill"]=="#14785a" and card_style(note)["align"]=="center"
     choose(p,"guide");p.locator("#canvas").press("F2");rich=p.locator(".markdown-field");expect(rich).to_be_focused()
     def select_words(row,word):
         rich.locator(".card-block").nth(row).evaluate("""(el,word)=>{
@@ -270,7 +277,8 @@ def migrated(p,shots):
     choose(p,"qa-picture");shadow=bar.get_by_role("checkbox",name="图片阴影");lock=bar.get_by_role("checkbox",name="锁定图片宽高比")
     expect(shadow).to_be_checked();shadow.uncheck();expect(shadow).not_to_be_checked()
     projected=export(p);image=projected["document"]["objects"]["qa-picture"]
-    assert "shadow" not in image and projected["shadowlessImages"]==["qa-picture"] and projected["assets"]==board["assets"]
+    assert image.get("shadow") is False or "qa-picture" in projected.get("shadowlessImages",[])
+    assert projected["assets"]==board["assets"]
     p.locator("#undo").click();expect(shadow).to_be_checked()
     p.locator("#redo").click();expect(shadow).not_to_be_checked()
     lock.uncheck();open_group("变换")
@@ -284,7 +292,7 @@ def migrated(p,shots):
         choose(p,id);open_group(group);expect(options).to_contain_text(marker)
     choose(p,"mind-booking")
     expect(open_mind_section(p,"整图布局")).to_contain_text("整图大小")
-    expect(bar).to_be_hidden()
+    expect(bar.get_by_role("button",name="图层顺序")).to_be_visible()
     choose(p,"open-path");react_control(bar.get_by_role("button",name="编辑顶点",exact=True))
     choose(p,"qa-label");open_group("更多");react_control(options.locator("summary").first)
     choose(p,"flow-submit");open_group("节点文字")

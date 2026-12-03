@@ -927,6 +927,13 @@ def verify_desktop_bridge(context, url):
     legacy.close()
 
 
+    layers = context.new_page()
+    layers.emulate_media(reduced_motion="reduce")
+    layers.on("pageerror", lambda error: errors.append(str(error)))
+    layers.goto(url)
+    verify_layer_order(layers, lambda action, **args: invoke_on(layers, action, **args))
+    layers.close()
+
     completion = context.new_page()
     completion.emulate_media(reduced_motion="reduce")
     completion.on("pageerror", lambda error: errors.append(str(error)))
@@ -934,6 +941,83 @@ def verify_desktop_bridge(context, url):
     verify_mindmap_completion(completion, lambda action, **args: invoke_on(completion, action, **args))
     assert not errors, errors
     completion.close()
+
+
+def verify_layer_order(page, invoke):
+    source = project_payload(FIXTURE.read_bytes())
+    doc = source["document"]
+    shape = dict(doc["objects"]["flow-submit"], shape="rect", width=235, height=160)
+    memo = dict(shape, id="memo", at={"x": -110, "y": 35}, label="待办", fill="#F9E7A6",
+                content={"kind": "sticky", "fontSize": 19})
+    card = dict(shape, id="guide", at={"x": 45, "y": 62}, label="## 说明", fill="#FCFDFF",
+                content={"kind": "markdown", "fontSize": 16})
+    picture = dict(doc["objects"]["qa-picture"], id="picture", at={"x": 0, "y": 0}, width=210, height=155)
+    initial = ["memo", "picture", "guide"]
+    project = {**source, "document": {**doc, "order": initial, "objects": {o["id"]: o for o in (memo, card, picture)}}}
+    filename = "图层顺序.mgcanvas"
+
+    def open_project(data):
+        result = invoke("open", fileName=filename, encoded=data, fileId="layer-order-file")
+        assert result["ok"], result
+
+    def check_order(*ids):
+        snapshot = project_payload(invoke("snapshot")["encoded"])
+        assert snapshot["document"]["order"] == list(ids)
+        return snapshot
+
+    canvas = page.locator("#canvas")
+    menu = page.locator("#arrange-menu")
+    trigger = page.get_by_role("button", name="图层顺序", exact=True)
+
+    def right_click(x, y):
+        view = invoke("call", name="canvas_read")["viewport"]
+        canvas.click(button="right", position={"x": view["offset"]["x"] + x * view["zoom"],
+                                               "y": view["offset"]["y"] + y * view["zoom"]})
+
+    open_project(json.dumps(project))
+    expect(page.locator("#layers")).to_have_count(0)
+    before = check_order(*initial)
+    right_click(-75, 120)
+    expect(menu.locator("[data-arrange]:visible").filter(has_text="层")).to_have_count(4)
+    expect(menu.get_by_role("menuitem", name="置于底层")).to_be_disabled()
+    menu.get_by_role("menuitem", name="上移一层").click()
+    check_order("picture", "memo", "guide")
+
+    trigger.click()
+    expect(trigger).to_have_attribute("aria-expanded", "true")
+    expect(menu.get_by_role("menuitem")).to_have_count(4)
+    page.keyboard.press("Escape")
+    expect(trigger).to_be_focused()
+    trigger.press("Enter")
+    menu.get_by_role("menuitem", name="置于顶层").click()
+    check_order("picture", "guide", "memo")
+
+    right_click(92, 120)
+    expect(menu.get_by_role("menuitem", name="置于顶层")).to_be_disabled()
+    menu.get_by_role("menuitem", name="下移一层").click()
+    check_order("picture", "memo", "guide")
+    canvas.press("Control+z")
+    check_order("picture", "guide", "memo")
+    canvas.press("Control+Shift+z")
+    check_order("picture", "memo", "guide")
+
+    right_click(22, 20)
+    page.keyboard.press("Escape")
+    canvas.press("Shift+BracketRight")
+    check_order("memo", "guide", "picture")
+    right_click(92, 120)
+    menu.get_by_role("menuitem", name="置于底层").click()
+    after = check_order("picture", "memo", "guide")
+    assert after["document"]["objects"] == before["document"]["objects"]
+    assert after["assets"] == before["assets"]
+
+    native_menu(page, "save")
+    page.wait_for_function("() => desktopTestFiles.saves.length === 1")
+    saved = page.evaluate("desktopTestFiles.saves[0].encoded")
+    page.evaluate("fileName => desktopTestFiles.finish({fileId: 'layer-order-file', fileName})", filename)
+    expect(page.locator("#status")).to_have_text("已保存到工程文件")
+    open_project(saved)
+    assert check_order("picture", "memo", "guide")["document"] == after["document"]
 
 
 def verify_mindmap_completion(page, invoke):
@@ -944,8 +1028,11 @@ def verify_mindmap_completion(page, invoke):
     branch = topic("branch", "现场准备", ["first", "second"], collapsed=True)
     topics = {item["id"]: item for item in [root, branch, topic("first", "清点设备"), topic("second", "确认时间"), topic("leaf", "随访")]}
     mindmap = {"kind": "mindmap", "id": "map", "origin": {"x": 0, "y": 0}, "rootId": "root", "layout": "right", "topics": topics}
+    note = {"kind": "text", "id": "note", "at": {"x": 0, "y": 160}, "width": 120, "height": 36, "rotation": 0,
+            "text": "整理记录", "fontSize": 16, "color": "#334155", "align": "left"}
     initial = {"format": "mg-canvas.project", "version": 1, "assets": {}, "document": {
-        "schemaVersion": 1, "id": "mind-completion", "theme": "paper", "order": ["map"], "objects": {"map": mindmap}, "assets": {}}}
+        "schemaVersion": 1, "id": "mind-completion", "theme": "paper", "order": ["map", "note"],
+        "objects": {"map": mindmap, "note": note}, "assets": {}}}
     filename = "完成计划.mgcanvas"
 
     def open_project(encoded):
@@ -979,7 +1066,15 @@ def verify_mindmap_completion(page, invoke):
         page.get_by_role("menuitem", name=label, exact=True).click()
         expect(canvas).to_be_focused()
 
-    click_topic(216, 28.5)
+    click_topic(216, 28.5, button="right")
+    expect(page.get_by_role("separator", name="整张脑图的图层顺序")).to_be_visible()
+    page.get_by_role("menuitem", name="置于顶层").click()
+    reordered = project_payload(invoke("snapshot")["encoded"])["document"]
+    assert reordered["order"] == ["note", "map"]
+    assert reordered["objects"]["map"]["topics"] == topics
+    canvas.press("[")
+    assert project_payload(invoke("snapshot")["encoded"])["document"]["order"] == ["map", "note"]
+
     assert saved_flags() == {}
     command("分支操作", "标记完成")
     assert saved_flags() == {"leaf": True}
