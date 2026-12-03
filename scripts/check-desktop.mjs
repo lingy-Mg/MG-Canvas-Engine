@@ -121,7 +121,7 @@ const staged = resolve(host, build.frontendDist);
 assert.deepEqual((await readdir(staged)).sort(), ["app", "brand-mark.svg", "index.html", "png-render.html"]);
 assert.deepEqual(await readFile(resolve(staged, "brand-mark.svg")), await readFile(resolve(root, "app/brand-mark.svg")));
 assert.deepEqual((await readdir(resolve(staged, "app"))).sort(),
-  ["desktop-png.js", "main.js", "style.css"]);
+  ["desktop-png.js", "main.js", "mindmap-pdf.js", "mindmap-pptx.js", "style.css"]);
 for (const [path, references] of [
   ["index.html", ["./brand-mark.svg", "./app/style.css", "./app/main.js"]],
   ["png-render.html", ["./app/desktop-png.js"]],
@@ -132,7 +132,13 @@ for (const [path, references] of [
   assert.deepEqual([...html.matchAll(/\b(?:src|href)\s*=\s*["']([^"']+)["']/gi)]
     .map((match) => match[1]), references);
 }
-for (const path of ["app/main.js", "app/style.css"]) {
-  assert.deepEqual(await readFile(resolve(staged, path)), await readFile(resolve(root, "dist", path)));
+assert.deepEqual(await readFile(resolve(staged, "app/style.css")),
+  await readFile(resolve(root, "dist/app/style.css")));
+const nativeEditor = await readFile(resolve(staged, "app/main.js"));
+const webEditor = await readFile(resolve(root, "dist/app/main.js"));
+assert(nativeEditor.length < webEditor.length, "The native entry should defer PDF and PowerPoint export code");
+for (const file of ["mindmap-pdf.js", "mindmap-pptx.js"]) {
+  assert(nativeEditor.includes(`import("./${file}")`), `Missing deferred import of ${file}`);
 }
-console.log("Desktop asset allowlist, isolated IPC, NSIS configuration and shared frontend verified.");
+console.log(`Native entry ${nativeEditor.length} bytes (single-file entry ${webEditor.length} bytes).`);
+console.log("Desktop asset allowlist, deferred exports, isolated IPC and NSIS configuration verified.");

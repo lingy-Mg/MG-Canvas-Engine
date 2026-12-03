@@ -48,20 +48,28 @@ if(projectWorker.outputFiles.length!==1||Object.keys(projectWorker.metafile.inpu
   Object.values(projectWorker.metafile.outputs).some(file=>file.imports.length)){
   throw new Error("The project codec must be a self-contained production worker");
 }
-const editor=await build({
-  entryPoints:["app/main.tsx"],outfile:"dist/app/main.js",write:false,
-  bundle:true,platform:"browser",format:"esm",target:"es2022",jsx:"automatic",minify:true,metafile:true,
-  supported:{"inline-script":true},legalComments:"eof",charset:"utf8",
+const browserModuleOptions={
+  bundle:true,write:false,platform:"browser",format:"esm",target:"es2022",minify:true,metafile:true,
+  legalComments:"eof",charset:"utf8",
+};
+const editorOptions={
+  ...browserModuleOptions,entryPoints:["app/main.tsx"],jsx:"automatic",supported:{"inline-script":true},
   define:{"process.env.NODE_ENV":'"production"',__PROJECT_WORKER_SOURCE__:JSON.stringify(projectWorker.outputFiles[0].text)},
-});
-const [output]=editor.outputFiles;
-const editorInputs=Object.keys(editor.metafile.inputs);
-const testInput = [...built, ...editorInputs].find(path => path.startsWith("tests/"));
-if (testInput) throw new Error("Production entry imports a test file: " + testInput);
-if(editor.outputFiles.length!==1||Object.values(editor.metafile.outputs).some(file=>file.imports.length)||
-  !["react","react-dom"].every(name=>editorInputs.some(path=>path.startsWith(`node_modules/${name}/`)))){
-  throw new Error("The editor must bundle React and React DOM into one self-contained module");
+};
+async function buildEditor(outfile,plugins=[],deferredImports=[]){
+  const editor=await build({...editorOptions,outfile,plugins});
+  const inputs=Object.keys(editor.metafile.inputs);
+  const testInput=[...built,...inputs].find(path=>path.startsWith("tests/"));
+  if(testInput)throw new Error("Production entry imports a test file: "+testInput);
+  const imports=Object.values(editor.metafile.outputs).flatMap(file=>file.imports);
+  if(editor.outputFiles.length!==1||imports.length!==deferredImports.length||
+    imports.some(({path,kind,external})=>kind!=="dynamic-import"||!external||!deferredImports.includes(path))||
+    !["react","react-dom"].every(name=>inputs.some(path=>path.startsWith(`node_modules/${name}/`)))){
+    throw new Error("The editor must bundle React and React DOM with only the specified deferred imports: "+outfile);
+  }
+  return editor.outputFiles[0];
 }
+const output=await buildEditor("dist/app/main.js");
 if(/<\/script/i.test(output.text))throw new Error("The inline editor bundle contains an HTML script end tag");
 await writeFile(output.path,output.text);
 await writeFile("dist/app/index.html",index);
@@ -91,6 +99,32 @@ console.log("Built dist/app/index.html, dist/"+previewFile+" and dist/ai-render.
 // Keep the native package surface smaller than dist/ (no old previews or unrelated files).
 if(process.argv.includes("--desktop")){
   const target="dist/desktop";
+  // Keep the single-file web preview self-contained and defer the native export libraries.
+  const exportModules={
+    "pdf-lib":{file:"mindmap-pdf.js",exportName:"PDFDocument"},
+    "pptxgenjs":{file:"mindmap-pptx.js",exportName:"default"},
+  };
+  const exportPlugin={
+    name:"mindmap-export-modules",
+    setup({onResolve}){
+      onResolve({filter:/^(pdf-lib|pptxgenjs)$/},({kind,path})=>{
+        if(kind==="dynamic-import")return {path:`./${exportModules[path].file}`,external:true};
+      });
+    },
+  };
+  const nativeEditor=await buildEditor(target+"/app/main.js",[exportPlugin],
+    Object.values(exportModules).map(({file})=>`./${file}`));
+  const exportAssets=await Promise.all(Object.entries(exportModules).map(async ([library,{file,exportName}])=>{
+    const module=await build({
+      ...browserModuleOptions,outfile:`${target}/app/${file}`,
+      stdin:{contents:`export {${exportName}} from ${JSON.stringify(library)};`,resolveDir:root},
+    });
+    if(module.outputFiles.length!==1||Object.keys(module.metafile.inputs).some(path=>path.startsWith("tests/"))||
+      Object.values(module.metafile.outputs).some(output=>output.imports.length)){
+      throw new Error("The deferred export module must be self-contained: "+file);
+    }
+    return module.outputFiles[0];
+  }));
   await rm(target,{recursive:true,force:true});
   await mkdir(target,{recursive:true});
   const entry=index
@@ -100,7 +134,7 @@ if(process.argv.includes("--desktop")){
   await writeFile(target+"/brand-mark.svg",brandMark);
   await mkdir(target+"/app",{recursive:true});
   await copyFile("dist/app/style.css",target+"/app/style.css");
-  await copyFile(output.path,target+"/app/main.js");
+  for(const asset of [nativeEditor,...exportAssets])await writeFile(asset.path,asset.contents);
   await copyFile("app/png-render.html",target+"/png-render.html");
   const png=await build({
     entryPoints:["app/desktop-png.ts"],outfile:target+"/app/desktop-png.js",write:false,

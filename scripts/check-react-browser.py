@@ -1021,6 +1021,13 @@ def verify_layer_order(page, invoke):
 
 
 def verify_mindmap_completion(page, invoke):
+    def loaded_export_modules():
+        return page.evaluate("""() => performance.getEntriesByType('resource')
+            .map(entry => new URL(entry.name).pathname)
+            .filter(path => path === '/app/mindmap-pdf.js' || path === '/app/mindmap-pptx.js')""")
+
+    assert loaded_export_modules() == []
+
     def topic(topic_id, text, children=(), collapsed=False, **style):
         return {"id": topic_id, "text": text, "childIds": list(children), "collapsed": collapsed, **style}
 
@@ -1094,9 +1101,11 @@ def verify_mindmap_completion(page, invoke):
     assert saved_flags() == all_leaves
 
     exports = {}
-    for kind in ("svg", "pdf", "pptx"):
+    for kind, modules in (("svg", []), ("pdf", ["/app/mindmap-pdf.js"]),
+                          ("pptx", ["/app/mindmap-pdf.js", "/app/mindmap-pptx.js"])):
         native_menu(page, "mind-export-" + kind)
         expect(page.locator("#status")).to_contain_text("已导出脑图 · 完成计划." + kind)
+        assert loaded_export_modules() == modules
         exports[kind] = bytes(page.evaluate("kind => desktopTestFiles.exports[kind]", kind))
     svg = ET.fromstring(exports["svg"])
     ns = {"svg": "http://www.w3.org/2000/svg"}
@@ -1396,7 +1405,10 @@ def verify_desktop(browser):
     csp = config["app"]["security"]["csp"]
     assets = ROOT / "dist/desktop"
     origin = "http://127.0.0.1:45199"
-    content_types = {"/index.html": "text/html", "/brand-mark.svg": "image/svg+xml", "/app/main.js": "text/javascript", "/app/style.css": "text/css"}
+    content_types = {
+        "/index.html": "text/html", "/brand-mark.svg": "image/svg+xml", "/app/style.css": "text/css",
+        "/app/main.js": "text/javascript", "/app/mindmap-pdf.js": "text/javascript", "/app/mindmap-pptx.js": "text/javascript",
+    }
 
     def request(route):
         path = route.request.url.removeprefix(origin).split("?", 1)[0]
