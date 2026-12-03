@@ -124,6 +124,7 @@ import { topicBox,topicStructureView,topicTier } from "../features/mindmap-layou
 import { demo,demoTitle } from "./demo.ts";
 import { attachBridge, watchInspector } from "./cli-bridge.ts";
 import {attachDesktopBridge,bindDesktopProject,checkpointDesktop,closeDesktopProject,desktopFullscreen,desktopProjectPreferences,desktopProjectUpdate,isNewNativeWindow,listDesktopDrafts,newDesktopProject,openDesktopFile,openDesktopMindMap,readDesktopDraft,saveDesktopExport,saveDesktopProject,setDesktopFullscreen,setDesktopTheme,showDesktopProjectRecovery,usesNativeWorkspace,usesWindowsProjectFiles} from "./desktop-bridge.ts";
+import {desktopMaximized,minimizeDesktopWindow,toggleDesktopMaximized} from "./desktop-bridge.ts";
 import type {DesktopFilePage} from "./react/workspace-ui.ts";
 import type {DesktopOpen,DesktopPreferenceChange,DesktopRecovery,DesktopSavedProject,DesktopSaveMode} from "./desktop-bridge.ts";
 import {androidClipboard,isAndroidApp,saveAndroidFile} from "./android-files.ts";
@@ -2945,6 +2946,27 @@ if(nativeWorkspace){
   const syncFullscreen=()=>void desktopFullscreen().then(showFullscreen,()=>{});
   listen(window,"resize",syncFullscreen);
   syncFullscreen();
+  if(desktop){
+    function syncMaximized(){
+      void desktopMaximized().then(maximized=>{
+        if(!lifetime.signal.aborted)ui.patch("desktop-maximize",{"data-maximized":maximized?"true":undefined});
+      },()=>{});
+    }
+    function runWindowAction(action:()=>Promise<void>){
+      void action().catch(error=>{
+        if(!lifetime.signal.aborted){savedHint="窗口操作失败 · "+String(error);updateStatus();}
+      });
+    }
+    listen(window,"resize",syncMaximized);
+    syncMaximized();
+    ui.on("desktop-minimize","click",()=>runWindowAction(minimizeDesktopWindow));
+    ui.on("desktop-maximize","click",()=>runWindowAction(async()=>{
+      if(await desktopFullscreen()){await setDesktopFullscreen(false);syncFullscreen();}
+      else await toggleDesktopMaximized();
+      syncMaximized();
+    }));
+    ui.on("desktop-close","click",()=>void requestDesktopClose());
+  }
   ui.on("fullscreen","click",()=>void (async()=>{
     if(switchingFullscreen||lockControlsBusy())return;
     switchingFullscreen=true;
@@ -4126,6 +4148,7 @@ async function requestDesktopClose(){
   closingDesktop=true;
   const workspace=required("workspace");
   try{
+    desktopFileCenter?.close();
     if(root.querySelector<HTMLDialogElement>("#mind-timeline-dialog")?.open&&
       await chooseDialog(required<HTMLDialogElement>("desktop-close-timeline"),lifetime.signal)!=="discard")return;
     if(lifetime.signal.aborted)return;
@@ -4669,19 +4692,30 @@ if(nativeWorkspace){
   }
   listen(window,"mgcanvas-menu",event=>runWorkbenchCommand(event.detail));
   if(desktop&&desktopFileCenter){
-    function openFileCenter(page:DesktopFilePage){
+    const fileCenter=desktopFileCenter;
+    let fileCenterTrigger:HTMLElement|undefined;
+    function toggleFileCenter(trigger:HTMLElement,page:DesktopFilePage){
+      if(fileCenter.open){fileCenter.close();return;}
       if(reopening||closingDesktop||lockControlsBusy()||root.querySelector("dialog[open]"))return;
       textOverlay.finishOutside(null);
       if(textOverlay.active)return;
       dismissArrange(false);
       for(const popover of headerPopovers)(popover.parentElement as HTMLDetailsElement).open=false;
       present(()=>ui.desktopFilePage.set(page));
-      desktopFileCenter!.showModal();
+      fileCenterTrigger=trigger;
+      fileCenter.show();
+      viewport.inert=true;
+      required("desktop-file-return").focus({preventScroll:true});
       required("desktop-file-content").scrollTo(0,0);
       syncDesktopProjectSettings();void refreshDesktopDrafts();
     }
-    ui.on("desktop-start","click",()=>openFileCenter("start"));
-    ui.on("desktop-file","click",()=>openFileCenter("start"));
+    listen(fileCenter,"close",()=>{
+      if(fileCenter.open)return;
+      viewport.inert=false;
+      if(document.activeElement===document.body)fileCenterTrigger?.focus({preventScroll:true});
+    });
+    cleanups.push(()=>{fileCenter.close();viewport.inert=false;});
+    for(const id of ["desktop-start","desktop-file"])ui.on(id,"click",()=>toggleFileCenter(required(id),"start"));
     ui.on("desktop-recent-project","click",event=>{
       const path=event.target instanceof Element&&event.target.closest<HTMLElement>("[data-recent-project]")?.dataset.recentProject;
       if(!path||ui.control("desktop-open").read().disabled)return;
@@ -4692,6 +4726,9 @@ if(nativeWorkspace){
     listen(window,"keydown",event=>{
       if(event.defaultPrevented||event.isComposing||textOverlay.inComposition||event.keyCode===229||event.altKey||event.metaKey)return;
       const key=event.key.toLowerCase();
+      if(key==="escape"&&!event.ctrlKey&&!event.shiftKey&&fileCenter.open&&!root.querySelector("dialog[open]:not(#desktop-file-center)")){
+        event.preventDefault();fileCenter.close();return;
+      }
       const action=event.ctrlKey?event.shiftKey?key==="s"?"desktop-save-as":undefined:shortcuts[key]:
         !event.shiftKey&&key==="f11"?"fullscreen":undefined;
       if(!action)return;

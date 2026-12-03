@@ -515,6 +515,10 @@ def verify_native_shell(page):
     settings = page.get_by_role("dialog", name="设置")
     for size in (window, {"width": 320, "height": 400}):
         page.set_viewport_size(size)
+        caption = page.get_by_role("group", name="窗口控制")
+        for label in ("最小化", "最大化", "关闭窗口"):
+            box = caption.get_by_role("button", name=label).bounding_box()
+            assert box and box["y"] == 0 and box["x"] + box["width"] <= size["width"], (size, label, box)
         view_toggle.click()
         view_box = view.bounding_box()
         settings_toggle.click()
@@ -537,6 +541,15 @@ def verify_windows_file_center(page):
     expect(center.get_by_role("heading", name="开始", exact=True)).to_be_visible()
     expect(center.get_by_role("button", name="返回画板")).to_be_focused()
     expect(center.get_by_role("button", name="开始", exact=True)).to_have_attribute("aria-current", "page")
+    expect(page.locator("#viewport")).to_have_attribute("inert", "")
+    caption = page.get_by_role("group", name="窗口控制")
+    caption.get_by_role("button", name="最小化").click()
+    assert page.evaluate("desktopTestFiles.minimizeRequests") == 1
+    caption.get_by_role("button", name="最大化").click()
+    expect(caption.get_by_role("button", name="还原窗口")).to_be_visible()
+    expect(center).to_be_visible()
+    caption.get_by_role("button", name="还原窗口").click()
+    expect(caption.get_by_role("button", name="最大化")).to_be_visible()
     center.get_by_role("button", name="新建", exact=True).click()
     expect(center.get_by_role("heading", name="新建画板")).to_be_visible()
     expect(center.locator('[data-workbench-command="project-new"]')).to_be_visible()
@@ -557,6 +570,7 @@ def verify_windows_file_center(page):
     page.keyboard.press("Escape")
     expect(center).to_be_hidden()
     expect(trigger).to_be_focused()
+    expect(page.locator("#viewport")).not_to_have_attribute("inert", "")
 
     page.keyboard.press("Control+o")
     assert page.evaluate("desktopTestFiles.openCalls.at(-1).recent ?? null") is None
@@ -573,7 +587,8 @@ def verify_desktop_bridge(context, url):
         preferences: {openMode: "newWindow", startup: "blank", recentProjects: ["C:/Boards/最近使用的工程.mgcanvas"]}};
       const currentView = () => ({label: new URLSearchParams(location.search).get("window") || "main"});
       const files = window.desktopTestFiles = {
-        saves: [], checkpoints: [], bindings: [], draftReads: [], exports: {}, themes: [], openCalls: [], closeRequests: 0, fullscreen: false,
+        saves: [], checkpoints: [], bindings: [], draftReads: [], exports: {}, themes: [], openCalls: [], closeRequests: 0,
+        fullscreen: false, maximized: false, minimizeRequests: 0,
         finish(result, error) {
           const save = state.save;
           state.save = undefined;
@@ -597,6 +612,15 @@ def verify_desktop_bridge(context, url):
         metadata: {get currentWebview() { return currentView(); }, get currentWindow() { return currentView(); }},
         invoke: (command, args, options) => {
         if (command === "plugin:window|is_fullscreen") return Promise.resolve(files.fullscreen);
+        if (command === "plugin:window|is_maximized") return Promise.resolve(files.maximized);
+        if (command === "plugin:window|minimize") {
+          files.minimizeRequests++;
+          return Promise.resolve();
+        }
+        if (command === "plugin:window|toggle_maximize") {
+          files.maximized = !files.maximized;
+          return Promise.resolve();
+        }
         if (command === "plugin:window|set_fullscreen") {
           files.fullscreen = args.value;
           return Promise.resolve();

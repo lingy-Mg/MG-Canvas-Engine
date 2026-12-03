@@ -31,7 +31,7 @@ def wait_for(check, timeout=20):
     raise AssertionError(f"Timed out waiting for {check.__name__}")
 
 
-def assert_no_native_menu(pid):
+def assert_custom_title_bar(pid):
     user32 = ctypes.WinDLL("user32", use_last_error=True)
     handles = []
     callback = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
@@ -51,8 +51,16 @@ def assert_no_native_menu(pid):
     user32.EnumWindows.argtypes = [callback, wintypes.LPARAM]
     user32.GetMenu.argtypes = [wintypes.HWND]
     user32.GetMenu.restype = wintypes.HMENU
+    user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+    user32.ClientToScreen.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.POINT)]
+    user32.GetDpiForWindow.argtypes = [wintypes.HWND]
     assert user32.EnumWindows(owned_window, 0) and len(handles) == 1, handles
-    assert not user32.GetMenu(handles[0])
+    hwnd = handles[0]
+    assert not user32.GetMenu(hwnd)
+    outer, client = wintypes.RECT(), wintypes.POINT()
+    assert user32.GetWindowRect(hwnd, ctypes.byref(outer)) and user32.ClientToScreen(hwnd, ctypes.byref(client))
+    assert 0 <= client.y - outer.top <= 8 * user32.GetDpiForWindow(hwnd) / 96
+    return hwnd
 
 
 def workbench_menu(page, command):
@@ -201,7 +209,16 @@ def verify(cli, gui, directory, shots):
             page.set_default_timeout(8000)
             expect(page.locator("#project-title")).to_have_text("未命名")
             expect(page.locator(".header, #layers-panel, #save")).to_have_count(0)
-            assert_no_native_menu(running.pid)
+            assert_custom_title_bar(running.pid)
+            page.locator("#desktop-file").click()
+            maximize = page.locator("#desktop-maximize")
+            maximize.click()
+            expect(maximize).to_have_attribute("aria-label", "还原窗口")
+            expect(page.locator("#desktop-file-center")).to_be_visible()
+            maximize.click()
+            expect(maximize).to_have_attribute("aria-label", "最大化")
+            page.keyboard.press("Escape")
+            expect(page.locator("#desktop-file-center")).to_be_hidden()
             workbench_menu(page, "zoom-in")
             expect(page.locator("#zoom-read")).to_have_text("125%")
             fullscreen = page.locator("#fullscreen")
@@ -273,7 +290,7 @@ def verify(cli, gui, directory, shots):
             field = edit_label(page, close_value)
             expect(field).to_have_value(close_value)
             assert state(True)["objects"][0]["label"] == draft_value
-            workbench_menu(page, "window-close")
+            page.locator("#desktop-close").click()
             assert running.wait(timeout=20) == 0
         assert not sidecar.exists()
         reopened = project_payload(project.read_bytes())

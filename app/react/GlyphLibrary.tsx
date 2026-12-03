@@ -33,6 +33,8 @@ export function GlyphLibrary(){
   <symbol id="glyph-image" viewBox="0 0 24 24"><rect x="2.8" y="4.4" width="18.4" height="15.2" rx="2.6"/><path className="glyph-surface" d="m3.3 17 5.3-5.2 4.2 4.2 3-3.1 5.1 5.3c-.4.9-1.3 1.4-2.3 1.4H5c-.9 0-1.6-.8-1.7-2.6Z"/><circle className="glyph-solid" cx="15.6" cy="8.6" r="1.2" stroke="none"/></symbol>
   <symbol id="glyph-snap" viewBox="0 0 24 24"><path d="M4 5v14m4-10h10v6H8zM3 3h2m-2 18h2"/></symbol>
   <symbol id="glyph-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+  <symbol id="glyph-window-maximize" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="1"/></symbol>
+  <symbol id="glyph-window-restore" viewBox="0 0 24 24"><path d="M9 8V4h11v11h-4"/><rect x="5" y="8" width="11" height="11" rx="1"/></symbol>
   <symbol id="glyph-plus" viewBox="0 0 24 24"><path d="M5 12h14m-7-7v14"/></symbol>
   <symbol id="glyph-rect" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/></symbol>
   <symbol id="glyph-diamond" viewBox="0 0 24 24"><path d="m12 2 10 10-10 10L2 12Z"/></symbol>

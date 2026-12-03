@@ -30,7 +30,11 @@ assert.deepEqual((await readdir(resolve(host, "capabilities"))).sort(), ["androi
 assert.deepEqual(await json(resolve(host, "capabilities/workbench.json")), {
   identifier: "workbench",
   webviews: ["main", "project-*"],
-  permissions: ["allow-desktop-bridge", "core:window:allow-is-fullscreen", "core:window:allow-set-fullscreen", "core:window:allow-set-theme"],
+  permissions: [
+    "allow-desktop-bridge", "core:window:allow-is-fullscreen", "core:window:allow-set-fullscreen", "core:window:allow-set-theme",
+    "core:window:allow-minimize", "core:window:allow-is-maximized", "core:window:allow-toggle-maximize",
+    "core:window:allow-start-dragging", "core:window:allow-internal-toggle-maximize",
+  ],
 });
 assert.deepEqual((await readdir(resolve(host, "permissions"))).sort(), ["android-export.toml", "desktop-bridge.toml"]);
 assert.match(await read(resolve(host, "permissions/desktop-bridge.toml")),

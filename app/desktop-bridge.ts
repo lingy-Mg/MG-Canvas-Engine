@@ -126,6 +126,9 @@ export const usesWindowsProjectFiles=()=>/^Win/i.test(navigator.platform)||/Wind
 export const isNewNativeWindow=()=>getCurrentWindow().label.startsWith("project-");
 export const desktopFullscreen=()=>getCurrentWindow().isFullscreen();
 export const setDesktopFullscreen=(enabled:boolean)=>getCurrentWindow().setFullscreen(enabled);
+export const minimizeDesktopWindow=()=>getCurrentWindow().minimize();
+export const desktopMaximized=()=>getCurrentWindow().isMaximized();
+export const toggleDesktopMaximized=()=>getCurrentWindow().toggleMaximize();
 export const setDesktopTheme=(theme:"light"|"dark"|null)=>getCurrentWindow().setTheme(theme);
 export const attachDesktopBridge=createDesktopBridge(invoke);
 export const newDesktopProject=()=>invoke<void>("desktop_new_project");

@@ -89,7 +89,7 @@ function DesktopFileCenter(){
     <div className="desktop-file-layout">
       <nav className="desktop-file-sidebar" aria-label="文件操作">
         <form method="dialog">
-          <button className="desktop-file-return" autoFocus aria-label="返回画板">
+          <button id="desktop-file-return" className="desktop-file-return" aria-label="返回画板">
             <HeaderGlyph name="chevron"/><span>返回 {title??"画板"}</span><kbd aria-hidden="true">Esc</kbd>
           </button>
         </form>
@@ -125,6 +125,24 @@ function DesktopFileCenter(){
   </dialog>;
 }
 
+function DesktopWindowControls(){
+  const ui=useWorkspace();
+  const fullscreen=useView(ui.control("fullscreen")).selected;
+  const maximized=useView(ui.control("desktop-maximize"))["data-maximized"]==="true";
+  const maximizeLabel=fullscreen?"退出全屏":maximized?"还原窗口":"最大化";
+  return <div className="desktop-window-controls" role="group" aria-label="窗口控制">
+    <Control as="button" id="desktop-minimize" className="desktop-window-button" type="button" title="最小化" aria-label="最小化">
+      <HeaderGlyph name="minus"/>
+    </Control>
+    <Control as="button" id="desktop-maximize" className="desktop-window-button" type="button" title={maximizeLabel} aria-label={maximizeLabel}>
+      <HeaderGlyph name={fullscreen||maximized?"window-restore":"window-maximize"}/>
+    </Control>
+    <Control as="button" id="desktop-close" className="desktop-window-button desktop-window-close" type="button" title="关闭窗口" aria-label="关闭窗口">
+      <HeaderGlyph name="close"/>
+    </Control>
+  </div>;
+}
+
 export function DesktopWorkspaceChrome(){
   const ui=useWorkspace(),title=useView(ui.control("project-title")),status=useView(ui.control("status"));
   return <>
@@ -157,7 +175,8 @@ export function DesktopWorkspaceChrome(){
         <DesktopAction command="undo" label="撤销" glyph="undo" icon/>
         <DesktopAction command="redo" label="重做" glyph="redo" icon/>
       </div>
-      <div className="desktop-toolbar-project" title={status.caption?`${title.caption??"画板"} · ${status.caption}`:title.caption}>
+      <div className="desktop-toolbar-project" data-tauri-drag-region="deep"
+        title={status.caption?`${title.caption??"画板"} · ${status.caption}`:title.caption}>
         <strong dir="auto">{title.caption??"画板"}</strong>
       </div>
       <div className="desktop-toolbar-settings" role="group" aria-label="工作台设置">
@@ -165,6 +184,7 @@ export function DesktopWorkspaceChrome(){
           aria-label="设置" title="设置" aria-haspopup="dialog" aria-controls="desktop-settings"><HeaderGlyph name="settings"/></Control>
         <WorkspaceViewMenu floating/>
       </div>
+      <DesktopWindowControls/>
     </header>
     <DesktopFileCenter/>
   </>;

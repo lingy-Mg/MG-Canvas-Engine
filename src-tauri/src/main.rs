@@ -1130,6 +1130,7 @@ mod workbench {
 
         let mut context = mg_canvas_desktop::desktop_context();
         let main = &mut context.config_mut().app.windows[0];
+        main.decorations = false;
         main.visible = false;
         main.focus = false;
         let app = tauri::Builder::default()
