@@ -98,6 +98,17 @@ test("return to content frames a lone draft, an empty board and objects beyond t
   assert.equal(zoomAt(draftFit,{x:325,y:320},.01).zoom,.05);
 });
 
+test("camera fit accounts for an asymmetrical system safe area and floating history",()=>{
+  const view={width:844,height:390,safeInsets:{left:48,top:24,right:0,bottom:22}};
+  assert.deepEqual(fitCanvas([],view),{offset:{x:446,y:196},zoom:1});
+  const groups=[{id:"board",items:[],picks:[],bounds:{min:{x:0,y:0},max:{x:920,y:290}}}];
+  const history:CanvasControl={id:"phone-history",edge:"bottom",left:720,right:832,top:278,bottom:324};
+  const fit=fitCanvas(groups,{...view,occlusions:[history]});
+  assert.equal(fit.offset.x+460*fit.zoom,446);
+  assert.ok(fit.offset.x>=48&&fit.offset.x+920*fit.zoom<=844);
+  assert.ok(fit.offset.y>=24&&fit.offset.y+290*fit.zoom<=history.top-8);
+});
+
 test("session snapshots and disk saves carry the open project's name after an edit",async()=>{
   const p=fixture("MG-Canvas-Edit-Lifecycle"),b=board(p),names={title:p.title,fileName:"Lifecycle.mgcanvas"};
   const saved:string[]=[];

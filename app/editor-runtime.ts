@@ -134,7 +134,7 @@ import {DESKTOP_CLOSE_SETTING,DesktopAutosave,desktopNamingNode,untitledClose} f
 import {createCanvasTools} from "./canvas-tool-host.ts";
 import type {CanvasToolPayload} from "../platform/canvas-tools.ts";
 import {fitCanvas} from "./canvas-fit.ts";
-import type {CanvasControl,CanvasViewport} from "./canvas-fit.ts";
+import type {CanvasControl,CanvasInsets,CanvasViewport} from "./canvas-fit.ts";
 import {exposeCanvasTools} from "./canvas-webmcp.ts";
 import {createLiveCommands} from "../platform/live-commands.ts";
 import {reject} from "../features/board-commands.ts";
@@ -174,8 +174,9 @@ const mainDock=required("main-tools"),creationTools=required("creation-tools"),c
 const phoneView=isAndroidApp()?window.matchMedia("(max-width: 720px), (max-height: 500px)"):undefined;
 const compactTools=phoneView??window.matchMedia("(max-width: 800px)");
 const compactProperties=window.matchMedia("(max-width: 760px), (max-height: 520px)");
-const bottomControls=root.querySelectorAll<HTMLElement>(".tool-strip");
+const bottomControls=root.querySelectorAll<HTMLElement>(".tool-strip,[data-canvas-bottom]");
 const topControls=root.querySelectorAll<HTMLElement>("[data-canvas-top]");
+const phoneSafeArea=root.querySelector<HTMLElement>("#phone-canvas-safe-area");
 const layers=root.querySelector<HTMLElement>("#layers");
 const inspector=required("inspector");
 const pngDialog=required<HTMLDialogElement>("png-export-dialog");
@@ -1402,13 +1403,22 @@ function displayFrame(timestamp:number,firstFrame=false){
     frameMeter.rendered(timestamp,frameRequest,pace.expectedGap());
     if(motion.active)invalidate();
 }
+function canvasSafeInsets(rect:DOMRect):CanvasInsets|undefined{
+  const safe=phoneSafeArea?.getClientRects()[0];
+  if(!safe)return;
+  return {
+    left:Math.max(0,safe.left-rect.left),right:Math.max(0,rect.right-safe.right),
+    top:Math.max(0,safe.top-rect.top),bottom:Math.max(0,rect.bottom-safe.bottom),
+  };
+}
 function overlayViewport(rect:DOMRect):ScreenArea{
   const visual=window.visualViewport;
   const x=visual?visual.offsetLeft-rect.left:0, y=visual?visual.offsetTop-rect.top:0;
+  const insets=canvasSafeInsets(rect);
   return {
-    left:Math.max(0,x),top:Math.max(0,y),
-    right:Math.min(unobstructedWidth(),x+(visual?.width??width)),
-    bottom:Math.min(height,y+(visual?.height??height)),
+    left:Math.max(insets?.left??0,x),top:Math.max(insets?.top??0,y),
+    right:Math.min(width-(insets?.right??0),unobstructedWidth(),x+(visual?.width??width)),
+    bottom:Math.min(height-(insets?.bottom??0),y+(visual?.height??height)),
   };
 }
 function openHeaderPopover(){
@@ -1533,7 +1543,8 @@ function canvasViewport(revealCanvas=false):CanvasViewport{
   measure(topControls,"top");
   measure(bottomControls,"bottom");
   if(creationOpen())measure([creationTools],"bottom");
-  return {width:w,height:h,usableWidth,windowWidth:window.innerWidth,windowHeight:window.innerHeight,occlusions};
+  return {width:w,height:h,usableWidth,windowWidth:window.innerWidth,windowHeight:window.innerHeight,
+    safeInsets:canvasSafeInsets(rect),occlusions};
 }
 function fit(){
   if(ink.drawing)return;
@@ -1561,6 +1572,7 @@ function size(){
   }
 }
 const themeMedia=window.matchMedia?.("(prefers-color-scheme: dark)");
+const systemBars=android?(window as Window&{mgCanvasSystemBars?:{postMessage:(theme:WorkspaceTheme)=>void}}).mgCanvasSystemBars:undefined;
 const forcedColors=desktop?window.matchMedia("(forced-colors: active)"):undefined;
 const themeChoices=(["light","dark","system"] as const).map(preference=>({
   preference,input:required<HTMLInputElement>("theme-"+preference),
@@ -1582,6 +1594,7 @@ function updateTheme(){
   view.setTheme(resolved);
   for(const {input,preference} of themeChoices)ui.patch(input.id,{checked:preference===themePreference});
   syncDesktopTheme();
+  systemBars?.postMessage(resolved);
   invalidate();
 }
 for(const {input,preference} of themeChoices)ui.on(input.id,"change",()=>{

@@ -7,21 +7,15 @@ import {HeaderGlyph} from "./HeaderCanvasActions.tsx";
 
 const phoneQuickTools=[
   ["shapes","图形"],["sticky","便签"],["text","文字"],["connect","连接"],["mind","脑图"],
-  ["image","图片"],["ink","手写"],["table","表格"],["document","文档"],["section","区域框"],["path","路径"],
 ] as const;
-
-function PhoneInkGlyph(){
-  const {href}=useView(useWorkspace().control("ink-main-icon"));
-  return <svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href={href??"#glyph-ink-pen"}/></svg>;
-}
 
 function PhoneQuickTool({tool,label}:{tool:typeof phoneQuickTools[number][0];label:string}){
   const ui=useWorkspace(),command="tool-"+tool,state=useView(ui.control(command));
   return <button id={"phone-"+tool} type="button" className="tool" title={label} disabled={state.disabled}
     aria-pressed={state.selected??state["aria-pressed"]} aria-expanded={state["aria-expanded"]}
-    aria-controls={tool==="shapes"?"shape-palette":tool==="ink"?"ink-tools":undefined}
+    aria-controls={tool==="shapes"?"shape-palette":undefined}
     onClick={event=>ui.dispatch(command,"click",event.nativeEvent)}>
-    {tool==="ink"?<PhoneInkGlyph/>:<HeaderGlyph name={tool}/>}<span>{label}</span>
+    <HeaderGlyph name={tool}/><span>{label}</span>
   </button>;
 }
 
@@ -32,7 +26,7 @@ function PhoneQuickTools(){
     const group=host.current,dock=group?.closest("#main-tools");
     const workspace=dock?.closest(".android-workspace"),add=dock?.querySelector<HTMLButtonElement>("#toggle-creation");
     if(!group||!dock||!workspace||!add)return;
-    const reserved=[...dock.querySelectorAll("#tool-select,#tool-hand,#undo"),add];
+    const reserved=[...dock.querySelectorAll("#tool-select,#tool-hand"),add];
     const measure=()=>{
       if(!workspace.hasAttribute("data-phone")){setCount(0);return;}
       const style=getComputedStyle(dock);
@@ -68,24 +62,42 @@ function PhoneCanvasCommand({command,label,icon=command,initiallyDisabled=false}
   </button>;
 }
 
-export function ToolDock({phoneMenus=false}:{phoneMenus?:boolean}){
-  return (
-<>
-    {phoneMenus&&<div className="phone-canvas-bar">
+function PhoneCanvasChrome(){
+  const ui=useWorkspace(),zoom=useView(ui.control("zoom-read")).caption;
+  const title=useView(ui.control("project-title")).caption??"画板";
+  const status=useView(ui.control("status"));
+  return <>
+    <div id="phone-canvas-safe-area" aria-hidden="true"/>
+    <div className="phone-canvas-bar">
       <Control as="button" id="phone-menu-open" type="button" className="workspace-command phone-menu-open"
-        aria-label="菜单" title="菜单" aria-haspopup="dialog" aria-controls="phone-menu" data-canvas-top>
+        aria-label="菜单" aria-describedby="phone-board-context" title="菜单"
+        aria-haspopup="dialog" aria-controls="phone-menu" data-canvas-top>
         <HeaderGlyph name="menu"/>
+        <span id="phone-board-context" className="phone-board-context">
+          <strong dir="auto">{title}</strong>
+          <span className="phone-board-save" data-state={status["data-workspace"]}>
+            {status.caption==="已自动保存到此设备"?"已自动保存":status.caption??"未保存"}
+          </span>
+        </span>
       </Control>
-      <div id="phone-history" className="phone-canvas-controls" role="group" aria-label="编辑历史" data-canvas-top>
-        <PhoneCanvasCommand command="undo" label="撤销" initiallyDisabled/>
-        <PhoneCanvasCommand command="redo" label="重做" initiallyDisabled/>
-      </div>
       <div id="phone-zoom" className="phone-canvas-controls" role="group" aria-label="缩放" data-canvas-top>
         <PhoneCanvasCommand command="zoom-out" label="缩小" icon="minus"/>
+        <output id="phone-zoom-read" aria-label="当前缩放比例">{zoom??"100%"}</output>
         <PhoneCanvasCommand command="zoom-in" label="放大" icon="plus"/>
         <PhoneCanvasCommand command="fit" label="适合窗口"/>
       </div>
-    </div>}
+    </div>
+    <div id="phone-history" className="phone-canvas-controls" role="group" aria-label="编辑历史" data-canvas-bottom>
+      <PhoneCanvasCommand command="undo" label="撤销" initiallyDisabled/>
+      <PhoneCanvasCommand command="redo" label="重做" initiallyDisabled/>
+    </div>
+  </>;
+}
+
+export function ToolDock({phoneMenus=false}:{phoneMenus?:boolean}){
+  return (
+<>
+    {phoneMenus&&<PhoneCanvasChrome/>}
     <Control as="div" id="path-tools" className="tool-strip secondary-tools" role="group" aria-label="路径操作" hidden>
       <Control as="label" id="path-segment-label" className="dock-control" hidden><svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-point"/></svg><span>段</span> <Control as="input" id="path-segment" type="number" inputMode="numeric" min="1" step="1" aria-label="选中路径段"/></Control>
       <Control as="button" id="path-insert" className="tool" type="button" aria-pressed="false" title="点路径插入，Enter 在选中段的参数中点插入" hidden><svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-insert"/></svg><span>插入顶点</span></Control>
@@ -157,7 +169,8 @@ export function ToolDock({phoneMenus=false}:{phoneMenus?:boolean}){
       {phoneMenus&&<PhoneQuickTools/>}
       <Control as="button" id="toggle-creation" className="tool" type="button" aria-expanded="false"
         aria-controls="creation-tools" title="创作工具">
-        <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.4"/><rect x="14" y="3" width="7" height="7" rx="1.4"/><rect x="3" y="14" width="7" height="7" rx="1.4"/><path d="M17.5 14v7m-3.5-3.5h7"/></svg>
+        {phoneMenus?<HeaderGlyph name="plus"/>:
+          <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.4"/><rect x="14" y="3" width="7" height="7" rx="1.4"/><rect x="3" y="14" width="7" height="7" rx="1.4"/><path d="M17.5 14v7m-3.5-3.5h7"/></svg>}
         <span>{phoneMenus?"添加":"创作工具"}</span>
       </Control>
       <Control as="div" id="creation-tools" className="dock-group dock-creation" role="group" aria-label="创作工具">

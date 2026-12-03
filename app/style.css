@@ -992,36 +992,55 @@ button:disabled{cursor:default;opacity:.45}
   #zoom-read{min-width:34px}
 }
 .android-workspace .header .workspace-command{min-width:44px;min-height:44px}
-.phone-canvas-bar,.main-tools .phone-quick-tools{display:none}
-.phone-canvas-bar,.phone-sheet{-webkit-tap-highlight-color:transparent}
+.phone-canvas-bar,#phone-history,#phone-canvas-safe-area,.main-tools .phone-quick-tools{display:none}
+.phone-canvas-bar,#phone-history,.phone-sheet{-webkit-tap-highlight-color:transparent}
 #workspace.android-workspace{--dock-height:54px}
+#workspace.android-workspace:not([data-phone]){
+  --dock-bottom:var(--space);background:var(--canvas);
+  padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)
+}
 #workspace.android-workspace[data-phone]{
-  --dock-height:50px;--dock-bottom:max(4px,env(safe-area-inset-bottom));
-  --phone-canvas-top:max(var(--space),env(safe-area-inset-top));--phone-canvas-clearance:46px;
+  --phone-safe-top:env(safe-area-inset-top);--phone-safe-right:env(safe-area-inset-right);
+  --phone-safe-bottom:env(safe-area-inset-bottom);--phone-safe-left:env(safe-area-inset-left);
+  --phone-left:calc(var(--phone-safe-left) + 12px);--phone-right:calc(var(--phone-safe-right) + 12px);
+  --phone-center:calc(50% + (var(--phone-safe-left) - var(--phone-safe-right)) / 2);
+  --dock-height:64px;--dock-bottom:calc(var(--phone-safe-bottom) + 8px);
+  --phone-canvas-top:calc(var(--phone-safe-top) + 10px);--phone-canvas-clearance:56px;
   grid-template-areas:"viewport";grid-template-rows:minmax(0,1fr)
 }
 .android-workspace[data-phone] .header{display:none}
-.android-workspace[data-phone] #canvas-notice{max-width:calc(100% - 2 * var(--space))}
-.android-workspace[data-phone] #main-tools{
-  display:flex;justify-content:center;gap:1px;width:min(760px,calc(100% - 4px));max-width:none;
-  padding:2px;border-radius:13px;overflow:visible
+.android-workspace[data-phone] #phone-canvas-safe-area{
+  display:block;position:absolute;inset:var(--phone-safe-top) var(--phone-safe-right) var(--phone-safe-bottom) var(--phone-safe-left);
+  pointer-events:none
 }
-.android-workspace[data-phone] #main-tools>:is(.dock-group:not(.dock-creation),.phone-quick-tools){display:contents}
+.android-workspace[data-phone] .tool-strip{
+  left:var(--phone-center);max-width:calc(100% - var(--phone-left) - var(--phone-right))
+}
+.android-workspace[data-phone] #main-tools{
+  display:flex;justify-content:center;gap:2px;width:min(480px,calc(100% - var(--phone-left) - var(--phone-right)));
+  padding:5px;border-radius:19px;overflow:visible
+}
+.android-workspace[data-phone] #main-tools>:is(.dock-navigation,.phone-quick-tools){display:contents}
+.android-workspace[data-phone] #main-tools>.dock-history{display:none}
 .android-workspace[data-phone] #main-tools .tool:not(.dock-creation .tool){
-  display:flex;flex:1 1 0;flex-direction:column;justify-content:center;gap:1px;width:auto;min-width:44px;height:44px;
-  padding:1px;border-radius:9px;font-size:10px;line-height:14px
+  display:flex;flex:1 1 0;flex-direction:column;justify-content:center;gap:3px;width:auto;min-width:44px;height:52px;
+  padding:2px;border-radius:13px;font-size:11px;line-height:14px
 }
 .android-workspace #main-tools .tool>span{
   position:static;width:auto;height:auto;overflow:visible;clip-path:none;white-space:nowrap
 }
 .android-workspace #main-tools .tool>svg{width:18px;height:18px}
-.android-workspace #main-tools .dock-key,
-.android-workspace[data-phone] #main-tools #redo{display:none}
-.android-workspace[data-phone] #toggle-creation{border-color:var(--line);background:var(--well)}
-.android-workspace[data-phone] #toggle-creation[aria-expanded=true]{background:var(--soft)}
+.android-workspace[data-phone] #main-tools .tool:not(.dock-creation .tool)>svg{width:21px;height:21px}
+.android-workspace #main-tools .dock-key{display:none}
+.android-workspace[data-phone] #main-tools #toggle-creation{
+  border-color:transparent;background:var(--focus);color:var(--surface);font-weight:650
+}
+.android-workspace[data-phone] #main-tools #toggle-creation[aria-expanded=true]{background:var(--soft);color:var(--accent-ink)}
+.android-workspace[data-phone] #main-tools #toggle-creation:active{filter:brightness(.9)}
 .android-workspace[data-phone] #creation-tools{
   display:none;position:absolute;bottom:calc(100% + 6px);left:50%;transform:translateX(-50%);
-  width:min(420px,calc(100vw - 20px));max-height:min(330px,calc(100dvh - 135px));
+  width:min(420px,calc(100vw - var(--phone-left) - var(--phone-right)));
+  max-height:min(330px,calc(100dvh - var(--phone-canvas-top) - var(--phone-canvas-clearance) - var(--dock-bottom) - var(--dock-height) - 12px));
   padding:9px;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;overflow:auto;
   background:var(--surface);border:1px solid var(--line);border-radius:16px;box-shadow:var(--toolbar-shadow)
 }
@@ -1033,50 +1052,78 @@ button:disabled{cursor:default;opacity:.45}
 .android-workspace[data-phone] #creation-tools .tool-sep{display:none}
 
 .android-workspace[data-phone] .phone-canvas-bar{
-  position:absolute;inset-block-start:calc(var(--phone-canvas-top) - 7px);z-index:4;
-  inset-inline:env(safe-area-inset-left) env(safe-area-inset-right);
-  display:flex;flex-wrap:wrap;pointer-events:none
+  position:absolute;inset-block-start:var(--phone-canvas-top);z-index:4;
+  inset-inline:var(--phone-left) var(--phone-right);
+  display:grid;grid-template-columns:minmax(44px,1fr) max-content;align-items:center;gap:6px 8px;pointer-events:none
+}
+.phone-canvas-bar .phone-menu-open,.phone-canvas-controls{
+  border:1px solid var(--line);border-radius:14px;background:var(--surface);
+  box-shadow:var(--toolbar-shadow);pointer-events:auto
 }
 .phone-canvas-bar .phone-menu-open{
-  flex:0 0 44px;width:44px;height:44px;padding:0;margin-inline-start:var(--space);pointer-events:auto;
-  border-color:var(--line);border-radius:11px;background:var(--surface);box-shadow:var(--toolbar-shadow)
+  min-width:44px;max-width:min(100%,190px);width:max-content;height:48px;padding:0;justify-self:start;
+  justify-content:flex-start;gap:0;text-align:start
 }
 .phone-canvas-bar .phone-menu-open:hover{background:var(--hover)}
-.phone-canvas-bar .phone-menu-open .ui-icon{width:20px;height:20px}
-.phone-canvas-controls{position:relative;display:flex;pointer-events:auto}
-.phone-canvas-controls::before{
-  content:"";position:absolute;inset:7px var(--space);pointer-events:none;border-radius:9px;
-  border:1px solid color-mix(in srgb,var(--line) 70%,transparent);
-  background:color-mix(in srgb,var(--surface) 58%,transparent);box-shadow:0 1px 5px var(--shadow-xs)
+.phone-canvas-bar .phone-menu-open .ui-icon{width:20px;height:20px;margin-inline:11px}
+.phone-board-context{
+  min-width:0;max-width:140px;padding-inline:9px 11px;border-inline-start:1px solid var(--line);line-height:1.3
 }
+.phone-board-context>*{display:block;overflow:hidden;text-overflow:ellipsis}
+.phone-board-context strong{color:var(--head);font-size:14px}
+.phone-board-save{position:relative;padding-inline-start:10px;color:var(--muted);font-size:10px;font-weight:500}
+.phone-board-save::before{
+  content:"";position:absolute;inset-inline-start:0;inset-block-start:.45em;width:5px;height:5px;border-radius:50%;background:currentColor
+}
+.phone-board-save[data-state=saved]::before{background:#669a7a}
+.phone-board-save:is([data-state=pending],[data-state=failed],[data-state=quota],[data-state=conflict])::before{background:var(--focus)}
+.phone-canvas-controls{display:flex;align-items:center;flex:none}
 .phone-canvas-controls .workspace-command{
-  position:relative;width:44px;height:44px;padding:0 9px;border:0;border-radius:7px;background:transparent
+  flex:0 0 44px;width:44px;height:44px;padding:0;border-radius:9px
 }
-.phone-canvas-controls .workspace-command:first-child{justify-content:flex-end}
-.phone-canvas-controls .workspace-command:last-child{justify-content:flex-start}
-.phone-canvas-controls .ui-icon{width:14px;height:14px}
-#phone-history{display:none}
+.phone-canvas-controls .ui-icon{width:17px;height:17px}
 #phone-zoom{margin-inline-start:auto}
+#phone-zoom-read{
+  min-width:40px;text-align:center;color:var(--head);font-weight:650;font-variant-numeric:tabular-nums;white-space:nowrap
+}
+:is(#phone-zoom,#phone-history) .workspace-command:last-child{position:relative}
+:is(#phone-zoom,#phone-history) .workspace-command:last-child::before{
+  content:"";position:absolute;inset-block:11px;inset-inline-start:-1px;border-inline-start:1px solid var(--line)
+}
+.android-workspace[data-phone] #phone-history{
+  display:flex;position:absolute;z-index:4;inset-inline-end:var(--phone-right);
+  inset-block-end:calc(var(--dock-bottom) + var(--dock-height) + 10px + var(--phone-history-clearance,0px))
+}
+.android-workspace[data-phone] #viewport:has(.secondary-tools:not([hidden])){
+  --phone-history-clearance:calc(var(--toolbar-control-height) + 2 * var(--toolbar-padding) + 10px)
+}
+.android-workspace[data-phone] #viewport:has(#creation-tools[data-open]) #phone-history{display:none}
 .android-workspace[data-phone] #viewport :is(#canvas-notice,.flow-help){
-  inset-block-start:calc(var(--phone-canvas-top) + var(--phone-canvas-clearance) + var(--phone-mind-clearance,0px))
+  inset-block-start:calc(var(--phone-canvas-top) + var(--phone-canvas-clearance) + var(--phone-mind-clearance,0px));
+  inset-inline-start:var(--phone-left);max-width:min(450px,calc(100% - var(--phone-left) - var(--phone-right)))
 }
-@media(max-width:360px){
-  .android-workspace[data-phone] #main-tools>.dock-group.dock-history{display:none}
-  .android-workspace[data-phone] #phone-history{display:flex}
+.android-workspace[data-phone] #mind-workbench:not([data-open]){
+  inset-block-start:calc(var(--phone-canvas-top) + var(--phone-canvas-clearance))
 }
-@media(max-width:430px){
-  .android-workspace[data-phone] #mind-workbench:not([data-open]){
-    inset-block-start:calc(var(--phone-canvas-top) + var(--phone-canvas-clearance))
-  }
-  .android-workspace[data-phone] #viewport:has(#mind-workbench:not([hidden],[data-open])){
-    --phone-mind-clearance:calc(var(--toolbar-control-height) + 2 * var(--toolbar-padding) + 12px)
-  }
-  .android-workspace[data-phone] #viewport:has(#mind-workbench:not([hidden],[data-open])) #mind-quick-panel{
-    --mind-panel-top:calc(var(--phone-canvas-top) + var(--phone-canvas-clearance) + var(--phone-mind-clearance))
-  }
+.android-workspace[data-phone] #mind-workbench[data-open]{
+  padding:var(--phone-safe-top) var(--phone-safe-right) var(--phone-safe-bottom) var(--phone-safe-left)
 }
-@media(max-width:273px){
-  #workspace.android-workspace[data-phone]{--phone-canvas-clearance:90px}
+.android-workspace[data-phone] #viewport:has(#mind-workbench:not([hidden],[data-open])){
+  --phone-mind-clearance:calc(var(--toolbar-control-height) + 2 * var(--toolbar-padding) + 12px)
+}
+.android-workspace[data-phone] #mind-quick-panel{
+  --mind-panel-top:calc(var(--phone-canvas-top) + var(--phone-canvas-clearance) + var(--phone-mind-clearance,0px));
+  inset-inline-end:var(--phone-right)
+}
+.android-workspace[data-phone] #viewport:has(#mind-workbench[data-open]) #mind-quick-panel{
+  --mind-panel-bottom:calc(var(--phone-safe-bottom) + var(--space))
+}
+@media(max-width:300px){
+  .phone-board-context{display:none}
+}
+@media(max-width:252px){
+  #workspace.android-workspace[data-phone]{--phone-canvas-clearance:104px}
+  .android-workspace[data-phone] .phone-canvas-bar{grid-template-columns:1fr}
 }
 
 .android-workspace:not([data-phone]) #main-tools{
@@ -1092,16 +1139,23 @@ button:disabled{cursor:default;opacity:.45}
 .android-workspace:not([data-navigation-tools]) #main-tools #tool-hand{display:none}
 .android-workspace:not([data-navigation-tools]) #main-tools>.dock-navigation:has(#tool-select[aria-pressed=false]){display:contents}
 .android-workspace[data-phone] #layers-panel{
-  z-index:7;align-self:end;justify-self:center;width:min(480px,calc(100% - 12px));
-  margin:0 0 calc(var(--dock-bottom) + var(--dock-height) + 6px);
+  z-index:7;align-self:end;justify-self:center;width:min(480px,calc(100% - var(--phone-left) - var(--phone-right)));
+  margin:var(--phone-canvas-top) var(--phone-right) calc(var(--dock-bottom) + var(--dock-height) + 6px) var(--phone-left)
 }
 .android-workspace[data-phone] .layer-search-field input{font-size:16px}
 .android-workspace[data-phone] #layers .layer{min-height:44px}
 :root:has(.android-workspace[data-phone]) #arrange-menu{
-  inset:auto 0 0!important;margin-inline:auto;width:min(100%,480px);max-width:100%;
-  border-radius:18px 18px 0 0;padding:8px 12px max(8px,env(safe-area-inset-bottom))
+  inset:auto env(safe-area-inset-right) 0 env(safe-area-inset-left)!important;margin-inline:auto;
+  width:min(calc(100% - env(safe-area-inset-left) - env(safe-area-inset-right)),480px);max-width:100%;
+  max-height:calc(100dvh - env(safe-area-inset-top) - 8px);
+  border-radius:18px 18px 0 0;padding:8px 12px calc(8px + env(safe-area-inset-bottom))
 }
 :root:has(.android-workspace[data-phone]) #arrange-menu kbd{display:none}
+:root:has(.android-workspace) .workspace-dialog{
+  inset:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  max-width:calc(100% - env(safe-area-inset-left) - env(safe-area-inset-right) - 32px);
+  max-height:calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 32px)
+}
 .phone-sheet{
   --phone-gutter:clamp(16px,4.8vw,28px);--phone-rule:color-mix(in srgb,var(--line) 64%,transparent);
   position:fixed;inset:0;width:min(calc(100% - 32px),460px);height:fit-content;max-width:none;max-height:calc(100dvh - 28px);

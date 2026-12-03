@@ -19,6 +19,7 @@ IPC = """
 window.exports = [];
 window.cancelExport = true;
 window.isTauri = true;
+window.mgCanvasSystemBars = {postMessage: theme => { window.systemBarTheme = theme; }};
 window.androidClipboardText = null;
 let staging;
 window.__TAURI_INTERNALS__ = {
@@ -77,17 +78,6 @@ def canvas_tool(page, name="canvas_read", **args):
     return result
 
 
-def floating_face(group):
-    return group.evaluate("""control => {
-        const style = getComputedStyle(control, "::before");
-        const sample = document.createElement("canvas").getContext("2d");
-        sample.fillStyle = style.backgroundColor;
-        sample.fillRect(0, 0, 1, 1);
-        return {height: parseFloat(style.height), width: parseFloat(style.width),
-                alpha: sample.getImageData(0, 0, 1, 1).data[3]};
-    }""")
-
-
 def add_input_node(page, item_id):
     before = canvas_tool(page)
     camera = before["viewport"]
@@ -104,7 +94,7 @@ def node_position(page, item_id):
     return canvas_tool(page, ids=[item_id], detail="full")["objects"][0]["object"]["at"]
 
 
-def check_touch(page, compact):
+def check_touch(page):
     item_id = "android-touch-check"
     x, y = add_input_node(page, item_id)
     cdp = page.context.new_cdp_session(page)
@@ -136,13 +126,12 @@ def check_touch(page, compact):
     assert read()[0] == original
     page.keyboard.press("Control+Shift+z")
     assert read()[0] == moved
-    if compact:
-        page.locator("#phone-undo").tap()
-        expect(page.locator("#phone-redo")).to_be_enabled()
-        assert read()[0] == original
-        page.locator("#phone-redo").tap()
-        expect(page.locator("#phone-redo")).to_be_disabled()
-        assert read()[0] == moved
+    page.locator("#phone-undo").click()
+    expect(page.locator("#phone-redo")).to_be_enabled()
+    assert read()[0] == original
+    page.locator("#phone-redo").click()
+    expect(page.locator("#phone-redo")).to_be_disabled()
+    assert read()[0] == moved
     page.locator("#tool-hand").tap()
     touch(x + 48, y + 14, -34, -22)
     assert read() == (moved, {"x": after_drag["x"] - 34, "y": after_drag["y"] - 22})
@@ -216,6 +205,13 @@ def check(browser, width, height):
         expect(page.locator("#project-title")).to_have_text("未命名")
         phone = width <= 720 or height <= 500
         compact = phone and width <= 360
+        insets = {"left": 0, "right": 0, "top": 0, "bottom": 0}
+        if width == 844:
+            insets.update(left=48, top=28, bottom=22)
+            page.locator("#workspace").evaluate("""(workspace, safe) => {
+                for (const [side, pixels] of Object.entries(safe))
+                    workspace.style.setProperty('--phone-safe-' + side, pixels + 'px');
+            }""", insets)
         controls = ("#viewport #phone-menu-open", "#toggle-creation") if phone else (
             "#save", "#file-history summary", "#zoom-in", "#toggle-layers", "#diagnostics-toggle")
         for selector in controls:
@@ -261,13 +257,13 @@ def check(browser, width, height):
             expect(panel).to_be_hidden()
 
         dock = page.locator("#main-tools")
-        default_tools, all_tools = {280: (6, 6), 320: (6, 6), 390: (8, 8), 844: (13, 15)}.get(width, (13, 15))
+        default_tools, all_tools = {280: (5, 5), 320: (6, 6), 390: (6, 7), 844: (6, 8)}.get(width, (13, 15))
 
         def check_dock(count):
             visible_tools = dock.locator("button.tool:visible")
             expect(visible_tools).to_have_count(count)
             rail = dock.bounding_box()
-            assert rail["height"] == (50 if phone else 54)
+            assert rail["height"] == (64 if phone else 54)
             for control in visible_tools.all():
                 bounds = control.bounding_box()
                 assert bounds["width"] >= 44 and bounds["height"] >= 44, (control, bounds)
@@ -282,13 +278,10 @@ def check(browser, width, height):
         expect(page.locator("#tool-select")).to_be_hidden()
         expect(page.locator("#tool-hand")).to_be_hidden()
         if width == 390:
-            expect(page.locator("#phone-image")).to_be_visible()
             page.set_viewport_size({"width": 430, "height": height})
-            check_dock(9)
-            expect(page.locator("#phone-ink")).to_be_visible()
+            check_dock(6)
             page.set_viewport_size({"width": width, "height": height})
             check_dock(default_tools)
-            expect(page.locator("#phone-ink")).to_be_hidden()
 
         if phone:
             expect(page.locator(".header")).to_be_hidden()
@@ -297,20 +290,27 @@ def check(browser, width, height):
             assert canvas_bounds["y"] == 0 and canvas_bounds["height"] == height
             menu_open = page.locator("#viewport #phone-menu-open")
             menu_bounds = menu_open.bounding_box()
-            assert 0 < menu_bounds["x"] <= 16 and 0 <= menu_bounds["y"] <= 16
+            assert menu_bounds["x"] == insets["left"] + 12 and menu_bounds["y"] == insets["top"] + 10
             assert menu_bounds["width"] >= 44 and menu_bounds["height"] >= 44
+            board_context = menu_open.locator(".phone-board-context")
+            if width <= 300:
+                expect(board_context).to_be_hidden()
+            else:
+                expect(board_context).to_be_visible()
+                expect(board_context.locator("strong")).to_have_text("未命名")
             zoom = page.locator("#viewport #phone-zoom")
             expect(zoom).to_be_visible()
             zoom_bounds = zoom.bounding_box()
-            assert zoom_bounds["x"] + zoom_bounds["width"] == width
-            assert 0 <= zoom_bounds["y"] - canvas_bounds["y"] <= 16
+            assert abs(zoom_bounds["x"] + zoom_bounds["width"] - (width - insets["right"] - 12)) < 1
+            assert insets["top"] + 10 <= zoom_bounds["y"] <= insets["top"] + 16
+            assert menu_bounds["x"] + menu_bounds["width"] <= zoom_bounds["x"]
             assert all(button.bounding_box()["width"] >= 44 and button.bounding_box()["height"] >= 44
                        for button in zoom.get_by_role("button").all())
-            face = floating_face(zoom)
-            assert face["width"] < 120 and face["height"] < 34 and 120 <= face["alpha"] <= 170, face
             expect(page.locator(".header #phone-zoom")).to_have_count(0)
             zoom_value = page.locator("#zoom-read")
+            phone_zoom_value = zoom.locator("#phone-zoom-read")
             starting_scale = zoom_value.inner_text()
+            expect(phone_zoom_value).to_have_text(starting_scale)
             zoom.get_by_role("button", name="缩小", exact=True).tap()
             expect(zoom_value).not_to_have_text(starting_scale)
             zoom.get_by_role("button", name="放大", exact=True).tap()
@@ -318,43 +318,40 @@ def check(browser, width, height):
             zoom.get_by_role("button", name="放大", exact=True).tap()
             expect(zoom_value).not_to_have_text(starting_scale)
             enlarged_scale = zoom_value.inner_text()
+            expect(phone_zoom_value).to_have_text(enlarged_scale)
+            history = page.locator("#viewport #phone-history")
+            expect(history).to_be_visible()
+            history_bounds, rail_bounds = history.bounding_box(), dock.bounding_box()
+            assert history_bounds["y"] + history_bounds["height"] < rail_bounds["y"]
+            assert rail_bounds["y"] + rail_bounds["height"] == height - insets["bottom"] - 8
+            assert all(button.bounding_box()["width"] >= 44 and button.bounding_box()["height"] >= 44
+                       for button in history.get_by_role("button").all())
+            expect(page.locator("#undo")).to_be_hidden()
             if compact:
-                history = page.locator("#viewport #phone-history")
-                expect(history).to_be_visible()
-                history_bounds = history.bounding_box()
-                assert history_bounds["x"] >= menu_bounds["x"] + menu_bounds["width"]
-                assert zoom_bounds["x"] >= history_bounds["x"] + history_bounds["width"]
-                face = floating_face(history)
-                assert face["width"] < 75 and face["height"] < 34 and 120 <= face["alpha"] <= 170, face
-                for selector in ("#phone-undo", "#phone-redo"):
-                    top = page.locator(selector).bounding_box()
-                    assert top["width"] >= 44 and top["height"] >= 44
-                    assert 0 <= top["y"] - canvas_bounds["y"] <= 16
-                expect(page.locator("#undo")).to_be_hidden()
-                if width >= 232:
-                    page.locator("#phone-shapes").tap()
-                    expect(page.locator("#shape-palette")).to_be_visible()
-                    page.locator("#phone-shapes").tap()
-                    expect(page.locator("#shape-palette")).to_be_hidden()
-                if width >= 280:
-                    page.locator("#phone-sticky").tap()
-                    expect(page.locator("#sticky-palette")).to_be_visible()
-                    expect(page.locator("#tool-select")).to_be_visible()
-                    expect(page.locator("#phone-sticky")).to_have_attribute("aria-pressed", "true")
-                    check_dock(default_tools)
-                    page.locator("#tool-select").tap()
-                    expect(page.locator("#tool-select")).to_be_hidden()
-            else:
-                expect(page.locator("#phone-undo")).to_be_hidden()
-                expect(page.locator("#undo")).to_be_visible()
+                page.locator("#phone-shapes").tap()
+                expect(page.locator("#shape-palette")).to_be_visible()
+                palette = page.locator("#shape-palette").bounding_box()
+                current_history = history.bounding_box()
+                assert current_history["y"] + current_history["height"] <= palette["y"]
+                page.locator("#phone-shapes").tap()
+                expect(page.locator("#shape-palette")).to_be_hidden()
+                page.locator("#phone-sticky").tap()
+                expect(page.locator("#sticky-palette")).to_be_visible()
+                expect(page.locator("#tool-select")).to_be_visible()
+                expect(page.locator("#phone-sticky")).to_have_attribute("aria-pressed", "true")
+                check_dock(default_tools)
+                page.locator("#tool-select").tap()
+                expect(page.locator("#tool-select")).to_be_hidden()
             menu_open.tap()
             settings = page.get_by_role("dialog", name="菜单")
             settings.locator("#phone-menu-settings").tap()
             settings.get_by_role("button", name="浅色", exact=True).tap()
             expect(page.locator("html")).to_have_attribute("data-workspace-theme", "light")
+            page.wait_for_function("() => window.systemBarTheme === 'light'")
             settings.get_by_role("combobox", name="最大帧率").select_option("60")
             settings.get_by_role("button", name="深色", exact=True).tap()
             expect(page.locator("html")).to_have_attribute("data-workspace-theme", "dark")
+            page.wait_for_function("() => window.systemBarTheme === 'dark'")
             settings.get_by_role("button", name="返回菜单").tap()
             expect(settings.locator("#phone-menu-settings")).to_be_visible()
             assert page.evaluate("() => window.__MGCANVAS_ANDROID_BACK__()")
@@ -386,6 +383,9 @@ def check(browser, width, height):
             expect(page.locator("#layers-panel")).to_be_hidden()
             page.locator("#toggle-creation").tap()
             expect(page.locator("#creation-tools")).to_be_visible()
+            expect(page.locator("#creation-tools #tool-image")).to_be_visible()
+            expect(page.locator("#creation-tools #tool-ink")).to_be_visible()
+            expect(history).to_be_hidden()
             assert page.evaluate("() => window.__MGCANVAS_ANDROID_BACK__()")
             expect(page.locator("#creation-tools")).to_be_hidden()
         else:
@@ -400,7 +400,7 @@ def check(browser, width, height):
             check_dock(all_tools)
         if phone:
             if width in (320, 390) and height > 500:
-                check_touch(page, compact)
+                check_touch(page)
         if width in (320, 721):
             check_mouse_keyboard(page)
         toggle_navigation(False)
@@ -435,7 +435,7 @@ def check(browser, width, height):
         if phone:
             page.locator("#phone-fit").click()
             fitted = canvas_tool(page)["viewport"]
-            assert {"phone-menu-open", "phone-zoom"} <= {control["id"] for control in fitted["occlusions"]}
+            assert {"phone-menu-open", "phone-zoom", "phone-history"} <= {control["id"] for control in fitted["occlusions"]}
         pinch(page)
 
         if phone:
@@ -485,7 +485,7 @@ def check(browser, width, height):
             page.wait_for_function("""async () => !JSON.stringify(
                 (await mgCanvasTools.callTool("canvas_read", {detail:"full",limit:50})).structuredContent
             ).includes("Android clipboard check")""")
-            expect(page.locator("#phone-undo" if compact else "#undo")).to_be_enabled()
+            expect(page.locator("#phone-undo")).to_be_enabled()
         assert not errors, errors
 
 

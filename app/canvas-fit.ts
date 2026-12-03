@@ -4,18 +4,25 @@ import {fitBounds,groupBounds,mergeBounds} from "../scene/board.ts";
 import type {Scene} from "../scene/board.ts";
 
 export type CanvasControl={id:string;edge:"top"|"bottom";left:number;right:number;top:number;bottom:number};
-export type CanvasViewport={width:number;height:number;usableWidth?:number;windowWidth?:number;windowHeight?:number;occlusions?:readonly CanvasControl[]};
+export type CanvasInsets={left:number;right:number;top:number;bottom:number};
+export type CanvasViewport={width:number;height:number;usableWidth?:number;windowWidth?:number;windowHeight?:number;
+  safeInsets?:CanvasInsets;occlusions?:readonly CanvasControl[]};
 
 /** Keep the normal fit when possible. Only objects under a control's horizontal span need to clear it. */
 export function fitCanvas(groups:Scene,view:CanvasViewport,draft?:Rect):Camera{
-  const {height,usableWidth:width=view.width,occlusions=[]}=view;
-  const board=groupBounds(groups),box=draft?mergeBounds(board,draft):board,original=fitBounds(box,width,height);
+  const {safeInsets,occlusions=[]}=view;
+  const safeLeft=safeInsets?.left??0,safeTop=safeInsets?.top??0;
+  const right=Math.min(view.usableWidth??view.width,view.width-(safeInsets?.right??0));
+  const width=Math.max(1,right-safeLeft),height=Math.max(1,view.height-safeTop-(safeInsets?.bottom??0));
+  const centerOfView={x:safeLeft+width/2,y:safeTop+height/2};
+  const board=groupBounds(groups),box=draft?mergeBounds(board,draft):board,fit=fitBounds(box,width,height);
+  const original={zoom:fit.zoom,offset:{x:fit.offset.x+safeLeft,y:fit.offset.y+safeTop}};
   if(!box||!occlusions.length)return original;
   const frames=draft?[...groups,{bounds:draft}]:groups;
   const {min,max}=box,centerX=(min.x+max.x)/2,centerY=(min.y+max.y)/2;
   const gap=8;
   function atX(zoom:number,x:number):Camera|undefined{
-    let low=gap-min.y*zoom,high=height-gap-max.y*zoom;
+    let low=safeTop+gap-min.y*zoom,high=safeTop+height-gap-max.y*zoom;
     for(const {bounds} of frames){
       const left=x+bounds.min.x*zoom,right=x+bounds.max.x*zoom;
       for(const control of occlusions){
@@ -25,11 +32,11 @@ export function fitCanvas(groups:Scene,view:CanvasViewport,draft?:Rect):Camera{
       }
       if(low>high)return;
     }
-    const y=Math.min(high,Math.max(low,height/2-centerY*zoom));
+    const y=Math.min(high,Math.max(low,centerOfView.y-centerY*zoom));
     return {zoom,offset:{x,y}};
   }
   function placement(zoom:number,refine=false):Camera|undefined{
-    const center=width/2-centerX*zoom,centered=atX(zoom,center);
+    const center=centerOfView.x-centerX*zoom,centered=atX(zoom,center);
     if(centered)return centered;
     // A lateral shift can move the top row past the zoom controls or frame meter without reducing text size.
     const free=(width-(max.x-min.x)*zoom)/2-gap;
