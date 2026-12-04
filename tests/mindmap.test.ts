@@ -5,7 +5,7 @@ import { MindMapInput } from "../features/mindmap-input.ts";
 import { deleteTopic,dropPlan,finishTopicDraft,foldTopic,getMap,importTopicOutline,moveTopic,newMindDraft,parentIndex,reorderTopic,setMindStyle,topicDraft,topSide,visibleTopic } from "../features/mindmap.ts";
 import type { TopicDraft,TopicRef } from "../features/mindmap.ts";
 import { topicEditKey } from "../features/plain-text.ts";
-import { layoutMap,topicBox,topicBoxes } from "../features/mindmap-layout.ts";
+import { layoutGroups,layoutMap,topicBox,topicBoxes } from "../features/mindmap-layout.ts";
 import { buildScene,hitTest } from "../scene/board.ts";
 import { mindPalette } from "../scene/mindmap-palette.ts";
 import { worldToScreen,screenToWorld } from "../core/geometry.ts";
@@ -229,6 +229,42 @@ test("layout handles wrapped text, directional changes and per-map theme in the 
   const portable=decodeProject(encodeProject({...e.doc,order:e.doc.order.filter(id=>id!=="picture"),assets:{},objects:Object.fromEntries(Object.entries(e.doc.objects).filter(([id])=>id!=="picture"))},new AssetVault()));
   assert.deepEqual(portable.document.objects["map-a"],getMap(e,"map-a"));
 });
+
+test("directional layouts keep siblings compact and separate neighboring subtrees",()=>{
+  const topic=(id:string,text=id,childIds:readonly string[]=[]):Topic=>({id,text,childIds,collapsed:false});
+  const spacing=22,scale=1.4;
+  const map:MindMap={...mixed.objects["map-a"],rootId:"root",spacing,scale,topics:{
+    root:topic("root","后端程序",["access","approval"]),
+    access:{...topic("access","权限组",["access-first","access-last"]),side:"left"},
+    approval:{...topic("approval","预约审批",["approval-first","approval-last"]),side:"left"},
+    "access-first":topic("access-first","检查预约资格"),
+    "access-last":topic("access-last","校验权限\n确认时段",["detail"]),
+    detail:topic("detail","例如\n教师可预约\n学生不可预约\n查看时段说明"),
+    "approval-first":topic("approval-first","创建审批记录"),
+    "approval-last":topic("approval-last","同步结果"),
+  }};
+  for(const layout of ["left","balanced","right"] as const){
+    const view={...map,layout};
+    const box=(id:string)=>topicBox(view,id)!.box;
+    const bottom=(id:string)=>box(id).at.y+box(id).height;
+    const compactGap=box("approval-last").at.y-bottom("approval-first");
+    const beforeSiblingGap=spacing*scale*.8;
+    assert(compactGap>0&&compactGap<beforeSiblingGap);
+    const gapAboveDetail=Math.min(box("access-last").at.y,box("detail").at.y)-bottom("access-first");
+    assert(gapAboveDetail>0&&gapAboveDetail<beforeSiblingGap);
+    const branchGap=box("approval-first").at.y-Math.max(bottom("access-last"),bottom("detail"));
+    assert(branchGap>spacing*scale);
+  }
+
+  const embedded:MindMap={...map,layout:"left",topics:{...map.topics,
+    access:{...map.topics.access,branchStructure:{layout:"tree"}},
+    approval:{...map.topics.approval,branchStructure:{layout:"tree"}},
+  }};
+  const outer=layoutGroups(embedded,layoutMap(embedded))[0];
+  const accessFrame=outer.attachments!.get("access")!.frame,approvalFrame=outer.attachments!.get("approval")!.frame;
+  assert(approvalFrame.at.y-accessFrame.at.y-accessFrame.height>spacing*scale);
+});
+
 test("top-level reorder pins legacy implicit sides so unrelated branches do not flip",()=>{
   const {e}=env();
   const draft=newMindDraft(e,p(200,100));

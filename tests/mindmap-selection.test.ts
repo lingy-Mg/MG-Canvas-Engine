@@ -131,7 +131,7 @@ test("each map's five style settings reflow and paint, keep node overrides, undo
   assert(setMindStyle(e,map.id,"left","warm",{spacing:48,scale:1.3,skin:"capsule"}));
   const styled=current(),root=topicBox(styled,styled.rootId)!,a=topicBox(styled,"child-a")!,b=topicBox(styled,"child-b")!;
   assert.equal(root.box.width,size.width*1.3);assert.equal(a.side,"left");assert(a.box.at.x<root.box.at.x);
-  assert(Math.abs(b.box.at.y-a.box.at.y-a.box.height-48*1.3)<.001);
+  assert(Math.abs(b.box.at.y-a.box.at.y-a.box.height-48*1.3*.55)<.001);
   const boxes=buildScene(e.doc,undefined,[map.id])[0].items.filter(p=>p.kind==="box");
   assert(boxes.every(p=>p.kind==="box"&&p.radius===p.box.height/2));
   assert.equal(paint(styled,"child-a").fill,mindPalette("warm").branches[0].primary.fill);
@@ -252,7 +252,7 @@ test("five underlined children stay close to their own parent with level tangent
       assert(rule?.kind==="box");assert.equal(rule.underline,id==="u"?"joined":side);near(edge.junction.end,rule.strokeWidth!);
       near(edge.width,1.8*scale);if(parent==="u")near(edge.junction.start!,edge.width);
     }
-    for(let i=1;i<ids.length;i++){const prev=get(ids[i-1]);near(get(ids[i]).at.y-prev.at.y-prev.height,spacing*.65*scale);}
+    for(let i=1;i<ids.length;i++){const prev=get(ids[i-1]);near(get(ids[i]).at.y-prev.at.y-prev.height,spacing*.65*scale*.55);}
     const center=(id:string)=>get(id).at.x+get(id).width/2;
     near(Math.abs(center("a")-center("r")),(199+spacing)*scale);near(Math.abs(center("b")-center("a")),(188+spacing*.8)*scale);
   }

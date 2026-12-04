@@ -110,8 +110,22 @@ export function layoutGroups(map:MindMap,rows:readonly LocalTopic[]):readonly Mi
 }
 
 function directionalLayout(map:MindMap,layout:DirectionalMindLayout,measure:(topic:Topic,depth:number)=>TopicSize,scale:number,spacing:number){
-  const gapAt=(depth:number)=>spacing*scale*topicTier(depth).gap;
+  const levelGap=(depth:number)=>spacing*scale*topicTier(depth).gap;
   const root=map.topics[map.rootId], dimensions=new Map<Id,TopicSize>(), height=new Map<Id,number>();
+  const hasSubtree=(id:Id)=>{
+    const topic=map.topics[id];
+    // A nested layout arrives as a single measured box with a branch center.
+    return !topic.collapsed&&(topic.childIds.length>0||dimensions.get(id)!.branchCenterY!==undefined);
+  };
+  const stackGap=(above:Id,below:Id,depth:number)=>levelGap(depth)*(hasSubtree(above)&&hasSubtree(below)?2:.55);
+  function stackHeight(ids:readonly Id[],depth:number){
+    let span=0;
+    for(let i=0;i<ids.length;i++){
+      if(i>0)span+=stackGap(ids[i-1],ids[i],depth);
+      span+=height.get(ids[i])!;
+    }
+    return span;
+  }
   type Side="left"|"right";
   const widths:Record<Side,number[]>={left:[],right:[]};
   const pending:Array<[Topic,number,Side,boolean]>=[[root,0,"right",false]];
@@ -128,9 +142,8 @@ function directionalLayout(map:MindMap,layout:DirectionalMindLayout,measure:(top
         const childSide=depth?side:layout==="balanced"?(child.side??(i%2?"left":"right")):layout;
         pending.push([child,depth+1,childSide,false]);
       });
-    }else{
-      const h=kids.reduce((n,id)=>n+(height.get(id)??0),0)+Math.max(0,kids.length-1)*gapAt(depth+1);
-      height.set(topic.id,Math.max(h,dimensions.get(topic.id)!.height));
+    }else if(depth){
+      height.set(topic.id,Math.max(stackHeight(kids,depth+1),dimensions.get(topic.id)!.height));
     }
   }
   const rootSize=dimensions.get(root.id)!;
@@ -140,7 +153,7 @@ function directionalLayout(map:MindMap,layout:DirectionalMindLayout,measure:(top
     const columns:Record<Side,number[]>={left:[0],right:[0]};
     for(const side of ["left","right"] as const)for(let depth=1;depth<widths[side].length;depth++){
       const clearance=(widths[side][depth-1]+widths[side][depth])/2+32*scale;
-      columns[side][depth]=columns[side][depth-1]+Math.max(columnStep[depth]*scale,clearance)+gapAt(depth);
+      columns[side][depth]=columns[side][depth-1]+Math.max(columnStep[depth]*scale,clearance)+levelGap(depth);
     }
     const sides:{left:Id[];right:Id[]}={left:[],right:[]};
     const branchIndex=new Map<Id,number>();
@@ -150,16 +163,20 @@ function directionalLayout(map:MindMap,layout:DirectionalMindLayout,measure:(top
     });
     const rows:Array<{id:Id;depth:number;branch:number;y:number;side:"left"|"right";parent:Id;parentEdge:number}>=[];
     const enqueue=(ids:readonly Id[],depth:number,mid:number,side:"left"|"right",parent:Id,parentEdge:number,branch?:number)=>{
-      const gap=gapAt(depth);
-      let top=mid-(ids.reduce((n,id)=>n+(height.get(id)??0),0)+Math.max(0,ids.length-1)*gap)/2;
-      for(const id of ids){const h=height.get(id)!;rows.push({id,depth,branch:branch??branchIndex.get(id)!,y:top+h/2,side,parent,parentEdge});top+=h+gap;}
+      let top=mid-stackHeight(ids,depth)/2;
+      for(let i=0;i<ids.length;i++){
+        const id=ids[i],h=height.get(id)!;
+        if(i>0)top+=stackGap(ids[i-1],id,depth);
+        rows.push({id,depth,branch:branch??branchIndex.get(id)!,y:top+h/2,side,parent,parentEdge});
+        top+=h;
+      }
     };
     enqueue(sides.left,1,0,"left",root.id,-rootSize.width/2);enqueue(sides.right,1,0,"right",root.id,rootSize.width/2);
     for(let i=0;i<rows.length;i++){
       const r=rows[i],topic=map.topics[r.id],d=dimensions.get(r.id)!;
       const sign=r.side==="left"?-1:1;
       // Underlined descendants share an inward edge relative to their own parent, even when labels have different widths.
-      const x=r.depth<columnStep.length?sign*columns[r.side][r.depth]:r.parentEdge+sign*(30*scale+gapAt(r.depth)+d.width/2);
+      const x=r.depth<columnStep.length?sign*columns[r.side][r.depth]:r.parentEdge+sign*(30*scale+levelGap(r.depth)+d.width/2);
       output.push({topic,box:box(point(x-d.width/2,r.y-d.height/2),d.width,d.height),depth:r.depth,branch:r.branch,side:r.side,parent:r.parent,
         lines:d.lines,fontSize:d.fontSize,checkLabelWidth:d.checkLabelWidth});
       if(!topic.collapsed)enqueue(topic.childIds,r.depth+1,r.y,r.side,topic.id,x+sign*d.width/2,r.branch);
