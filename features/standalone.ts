@@ -129,15 +129,17 @@ type ImageImport<T>={
   dispose:(handle:T)=>void;
   isCurrent?:()=>boolean;
 };
-function imagePlacement(asset:ImageAsset){
-  const side=Math.max(asset.pixelWidth,asset.pixelHeight), scale=Math.min(32,Math.max(1,64/side),300/side);
+export type ImagePlacementSize="fit"|"original";
+function imagePlacement(asset:ImageAsset,size:ImagePlacementSize="fit"){
+  const side=Math.max(asset.pixelWidth,asset.pixelHeight);
+  const scale=size==="original"?1:Math.min(32,Math.max(1,64/side),300/side);
   return {width:asset.pixelWidth*scale,height:asset.pixelHeight*scale,rotation:0};
 }
-export function importStandalone<T>(options:ImageImport<T>){
-  return importImageAsset(options,"导入独立图片",asset=>newStandaloneImage(asset,options.at));
+export function importStandalone<T>(options:ImageImport<T>,size?:ImagePlacementSize){
+  return importImageAsset(options,"导入独立图片",asset=>newStandaloneImage(asset,options.at,size));
 }
-export function newStandaloneImage(asset:ImageAsset,at:Point):ImageObject{
-  return gridBox({kind:"image",id:draftId("image"),assetId:asset.id,at,...imagePlacement(asset)});
+export function newStandaloneImage(asset:ImageAsset,at:Point,size?:ImagePlacementSize):ImageObject{
+  return gridBox({kind:"image",id:draftId("image"),assetId:asset.id,at,...imagePlacement(asset,size)});
 }
 function editableImageNode(editor:EditorSession,id:Id):ShapeObject|undefined{
   const item=editor.doc.objects[id];

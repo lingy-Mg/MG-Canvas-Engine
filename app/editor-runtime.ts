@@ -105,6 +105,7 @@ import {MindOutlineEditor} from "./mind-outline-editor.ts";
 import {kindNames as names,layerTitle as title,layerQuery,LayerSearch,LAYER_PAGE_SIZE,layerPageIds,pageOfLayer} from "./layer-search.ts";
 import { MAX_LABEL_LENGTH,MAX_TEXT_LENGTH } from "../features/plain-text.ts";
 import { clearFlowImage,createText,deleteStandalone,duplicateStandalone,importFlowImage,importStandalone,moveStandaloneLayer,planTextStyle,referencedAssetIds,saveText,setTextStyle } from "../features/standalone.ts";
+import type {ImagePlacementSize} from "../features/standalone.ts";
 import { decodeBrowserImage, ImageCache, releaseBitmap } from "./image-cache.ts";
 import {PictureImports} from "./picture-imports.ts";
 import { limitTextInput,TextOverlay } from "./text-editor.ts";
@@ -3826,7 +3827,7 @@ async function importMindMapFile(read:()=>File|undefined|Promise<File|undefined>
   }catch(error){if(isCurrent())savedHint="导入脑图失败 · "+(error instanceof Error?error.message:String(error));}
   finally{importing--;updateStatus();}
 }
-type PicturePlacement={kind:"standalone"|"new-node";at:Point}|{kind:"node";id:Id};
+type PicturePlacement={kind:"standalone";at:Point;size?:ImagePlacementSize}|{kind:"new-node";at:Point}|{kind:"node";id:Id};
 let picturePickerTarget:{generation:symbol;placement:PicturePlacement}|undefined;
 function pictureNode(id:Id){
   const item=objectById(editor.doc,id),group=flowGroupOf(editor.doc,id);
@@ -3865,7 +3866,7 @@ async function readPicture(file:File,placement:PicturePlacement,generation:symbo
       decode:(bytes:Uint8Array,header:Parameters<typeof decodeBrowserImage>[1])=>decodeBrowserImage(bytes,header,{signal}),
       dispose:releaseBitmap,isCurrent:()=>current()&&!reopening&&!textOverlay.active&&!ink.drawing&&
         (placement.kind!=="node"||pictureNode(placement.id))};
-    const result=await (placement.kind==="standalone"?importStandalone(options):importFlowImage(options,placement.kind==="node"?placement.id:undefined));
+    const result=await (placement.kind==="standalone"?importStandalone(options,placement.size):importFlowImage(options,placement.kind==="node"?placement.id:undefined));
     if(!current()){if(result)releaseBitmap(result.handle);return;}
     if(result){
       imageCache.add(result.asset.id,result.handle);
@@ -3875,8 +3876,8 @@ async function readPicture(file:File,placement:PicturePlacement,generation:symbo
     else if(!reopening)savedHint="图片导入未完成";
   }catch(error){if(current())savedHint="导入失败："+imageFailureReason(error);}
 }
-function importCanvasFiles(files:readonly File[],at:Point){
-  if(files.length===1&&pictureFile(files[0])){importPicture(files[0],{kind:"standalone",at});return;}
+function importCanvasFiles(files:readonly File[],at:Point,imageSize:ImagePlacementSize){
+  if(files.length===1&&pictureFile(files[0])){importPicture(files[0],{kind:"standalone",at,size:imageSize});return;}
   if(lifetime.signal.aborted||reopening||closingDesktop||textOverlay.active||ink.drawing)return;
   const size=files.reduce((total,file)=>total+file.size,0);
   if(size>MAX_FILE_BYTES){clipboardStatus("这些文件超过画板 48 MiB 的容量。",true);return;}
@@ -3898,7 +3899,7 @@ function importCanvasFiles(files:readonly File[],at:Point){
         releaseBitmap(decoded.handle);
         imported.push({name:file.name,bytes,image:{mime:header.mime,pixelWidth:decoded.width,pixelHeight:decoded.height}});
       }
-      if(current()&&commitCanvasFiles(editor,vault,imported,at,expected)){
+      if(current()&&commitCanvasFiles(editor,vault,imported,at,expected,imageSize)){
         savedHint=imported.length===1?"已添加附件":"已添加 "+imported.length+" 个文件";
         recovery?.flush();
       }
@@ -3920,7 +3921,7 @@ listen(viewport,"drop",e=>{
   else if(files.length===1&&pictureFile(file)){
     const id=targetAt(screen);
     importPicture(file,id&&pictureNode(id)?{kind:"node",id}:{kind:"standalone",at});
-  }else importCanvasFiles(files,at);
+  }else importCanvasFiles(files,at,"fit");
 });
 // Clipboard shortcuts belong only to the canvas. Property/text fields keep
 // native behavior, and copy/paste use only the trusted event payload.
@@ -4179,7 +4180,7 @@ function pasteCanvasValue(value:string,files:File[],{payload,rows}:CanvasClipboa
     return;
   }
   activateSelectionTool();
-  if(files.length)importCanvasFiles(files,at);
+  if(files.length)importCanvasFiles(files,at,"original");
   else if(fragment){
     try{if(pasteClipboard(editor,vault,fragment,{anchor:at,expected:generation}))clipboardStatus("已粘贴画布对象");}
     catch(error){clipboardFailure("无法粘贴画布对象",error);}

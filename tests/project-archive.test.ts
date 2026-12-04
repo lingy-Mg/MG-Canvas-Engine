@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {BlobReader,BlobWriter,TextReader,Uint8ArrayWriter,ZipReader,ZipWriter} from "@zip.js/zip.js/lib/zip-core-custom.js";
 import {demo} from "../app/demo.ts";
 import {commitCanvasFiles} from "../features/attachments.ts";
+import type {ImagePlacementSize} from "../features/standalone.ts";
 import {captureClipboard,decodeClipboard,encodeClipboard,pasteClipboard} from "../features/clipboard.ts";
 import {deleteBoardSelection} from "../features/flow.ts";
 import {AssetVault} from "../features/image-assets.ts";
@@ -12,16 +13,19 @@ import {EditorSession} from "../session/editor.ts";
 import {png} from "./fixtures/images.ts";
 
 const camera={offset:{x:0,y:0},zoom:1},raw=Uint8Array.of(0,1,255,50);
-function fixture(){
+function fixture(imageSize?:ImagePlacementSize){
   const editor=new EditorSession(demo,camera),vault=new AssetVault();
   const files=[{name:"巡检记录.xlsx",bytes:raw},{name:"空.txt",bytes:new Uint8Array()},
     {name:"图.png",bytes:Uint8Array.fromBase64(png),image:{mime:"image/png" as const,pixelWidth:8,pixelHeight:5}}];
-  assert(commitCanvasFiles(editor,vault,files,{x:100,y:50},editor.generation));
+  assert(commitCanvasFiles(editor,vault,files,{x:100,y:50},editor.generation,imageSize));
   return {editor,vault,files};
 }
 
 test("ZIP keeps the manifest separate from original files, and older JSON remains readable",async()=>{
   const {editor,vault,files}=fixture(),names={title:"带附件的流程"};
+  const image=editor.doc.objects[editor.selectedIds[2]];
+  assert(image.kind==="image");
+  assert.deepEqual([image.width,image.height],[64,40]);
   const blob=await encodeProjectArchive(editor.doc,vault,names);
   const expected=Uint8Array.from(await blob.bytes());
   assert.deepEqual(expected.slice(0,4),Uint8Array.of(80,75,3,4));
@@ -46,7 +50,10 @@ test("ZIP keeps the manifest separate from original files, and older JSON remain
 });
 
 test("file paste, cross-board copy and deletion preserve original bytes and atomic history",()=>{
-  const {editor,vault}=fixture(),selected=[...editor.selectedIds],before=editor.doc;
+  const {editor,vault}=fixture("original"),selected=[...editor.selectedIds],before=editor.doc;
+  const image=before.objects[selected[2]];
+  assert(image.kind==="image");
+  assert.deepEqual([image.width,image.height],[8,5]);
   assert.equal(editor.history.past.length,1);
   editor.undo();assert.deepEqual(editor.doc,demo);
   editor.redo();assert.deepEqual(editor.doc,before);

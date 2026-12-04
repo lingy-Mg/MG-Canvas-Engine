@@ -296,6 +296,7 @@ def verify(page):
     item = new_item()
     assert state()["board"]["objectCount"] == len(ids) + 1 and item["kind"] == "image"
     assert item["at"] == world(view, {"x": 358, "y": 224})
+    assert (item["width"], item["height"]) == (8, 5)
     with page.expect_download() as downloaded:
         open_header_disclosure(page, "file-history")
         page.locator("#project-export").click()
@@ -304,6 +305,21 @@ def verify(page):
     assert paste("must not import fallback", image="PHN2Zy8+", mime="image/svg+xml")
     expect(status).to_contain_text("导入失败")
     assert not state()["canUndo"] and not paste("")
+
+    screenshot = page.evaluate("""() => {
+      const bitmap = document.createElement('canvas');
+      bitmap.width = 1920;
+      bitmap.height = 1080;
+      return bitmap.toDataURL('image/png').split(',')[1];
+    }""")
+    assert paste("", files=[{"name": "screenshot.png", "data": screenshot}, {"name": "icon.png", "data": encoded}])
+    expect(status).to_contain_text("已添加 2 个文件")
+    large, small = (row["object"] for row in state()["objects"] if row["id"] not in ids)
+    assert large["kind"] == small["kind"] == "image"
+    assert (large["width"], large["height"]) == (1920, 1080)
+    assert (small["width"], small["height"]) == (8, 5)
+    assert small["at"]["y"] > large["at"]["y"] + large["height"]
+    undo()
 
     binary = bytes([0, 255, 31, 27, 10, 126]) + b"file payload"
     attachments = [{"name": "现场记录.dat", "data": base64.b64encode(binary).decode()}, {"name": "空文件.txt", "data": ""}]
