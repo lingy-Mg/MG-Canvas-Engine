@@ -315,6 +315,7 @@ def other_panels(page):
             if name=="imageAspectLock":
                 shell=open_object_menu(page)
                 shell.get_by_role("menuitem",name="图片选项").click()
+                shell=page.locator("#arrange-submenu")
                 field=shell.get_by_role("menuitemcheckbox",name="锁定比例")
             else:
                 shell=page.locator("#inspector")

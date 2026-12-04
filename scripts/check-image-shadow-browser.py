@@ -170,7 +170,7 @@ def run(browser, preview, seed_clipboard=None, output=None, routes=((1,"file"),(
                     assert accent in detail and handle in detail,(theme,phase,detail)
                     menu=open_object_menu(p)
                     menu.get_by_role("menuitem",name="图片选项",exact=True).click()
-                    shadow=menu.get_by_role("menuitemcheckbox",name="图片阴影")
+                    shadow=p.locator("#arrange-submenu").get_by_role("menuitemcheckbox",name="图片阴影")
                     expect(shadow).to_be_checked();shadow.click()
                     canvas.click(position={"x":12,"y":135});frame(p);without=picture(p)
                     canvas.click(position={"x":(e+a*w/2+c*h/2)/ratio,"y":(f+b*w/2+d*h/2)/ratio})

@@ -227,9 +227,17 @@ def verify_right_pan(page):
     layers = menu.get_by_role("menuitem", name="图层顺序", exact=True)
     layers.focus()
     page.keyboard.press("ArrowRight")
-    expect(menu.get_by_role("menuitem", name="置于顶层")).to_be_visible()
+    submenu = page.locator("#arrange-submenu")
+    expect(submenu.get_by_role("menuitem", name="置于顶层")).to_be_visible()
+    expect(submenu.get_by_role("menuitem", name="置于底层")).to_have_count(1)
+    expect(menu).to_be_visible()
     page.keyboard.press("Escape")
     expect(layers).to_be_focused()
+    menu.get_by_role("menuitem", name="更多操作").click()
+    expect(submenu.get_by_role("menuitem", name="返回", exact=True)).to_be_hidden()
+    expect(submenu.get_by_role("menuitem", name="删除所选对象")).to_have_count(1)
+    expect(submenu.get_by_role("menuitem").last).to_have_accessible_name("删除所选对象")
+    page.keyboard.press("Escape")
     page.keyboard.press("Escape")
     expect(menu).to_be_hidden()
 
@@ -1090,7 +1098,7 @@ def verify_layer_order(page, invoke):
     check_order("memo", "guide", "picture")
     right_click(92, 120)
     menu.get_by_role("menuitem", name="图层顺序", exact=True).click()
-    menu.get_by_role("menuitem", name="置于底层").click()
+    page.locator("#arrange-submenu").get_by_role("menuitem", name="置于底层").click()
     after = check_order("picture", "memo", "guide")
     assert after["document"]["objects"] == before["document"]["objects"]
     assert after["assets"] == before["assets"]

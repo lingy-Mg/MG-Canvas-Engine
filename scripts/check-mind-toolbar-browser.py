@@ -17,9 +17,11 @@ def check(page, preview, shots, quick_add_only=False):
     page.on("dialog", lambda dialog: dialog.accept())
     page.add_init_script("""{
       window.topicPoints = {}; window.topicInks = {};
-      let clipboard = '';
+      let clipboard = [];
       Object.defineProperty(navigator, 'clipboard', {value: {
-        async writeText(text) {clipboard = text;}, async readText() {return clipboard;}
+        async write(items) {clipboard = items;}, async read() {return clipboard;},
+        async writeText(text) {clipboard = [new ClipboardItem({'text/plain':new Blob([text],{type:'text/plain'})})];},
+        async readText() {return clipboard[0]?(await clipboard[0].getType('text/plain')).text():'';}
       }});
       const fill = CanvasRenderingContext2D.prototype.fillText;
       CanvasRenderingContext2D.prototype.fillText = function(text,x,y,...rest) {
@@ -45,7 +47,7 @@ def check(page, preview, shots, quick_add_only=False):
     original_other = data["document"]["objects"]["archive-map"]
 
     def load(project):
-        page.locator("#project-picker").set_input_files({"name":"脑图浮栏.mgcanvas","mimeType":"application/json","buffer":json.dumps(project).encode()})
+        page.locator("#project-picker").set_input_files({"name":"脑图底栏.mgcanvas","mimeType":"application/json","buffer":json.dumps(project).encode()})
         expect(page.locator("#status")).to_contain_text("项目已打开")
         page.locator("#fit").click()
 
@@ -120,6 +122,7 @@ def check(page, preview, shots, quick_add_only=False):
             open_mind_section(page, group).get_by_role("button", name=name, exact=True).click()
 
     bar = page.locator("#text-format-bar")
+    dock = page.locator("#mind-tools")
     panel = page.locator("#mind-quick-panel")
     rail = panel.locator(".mind-panel-section > summary")
 
@@ -135,9 +138,13 @@ def check(page, preview, shots, quick_add_only=False):
     def branch_toolbar():
         frame()
         expect(panel).to_be_hidden()
-        expect(bar).to_be_visible()
+        expect(bar).to_be_hidden()
+        expect(dock).to_be_visible()
+        main = page.locator("#main-tools").bounding_box()
+        row = dock.bounding_box()
+        assert 0 <= main["y"]-row["y"]-row["height"] <= 10
         for label in [structure, look]:
-            expect(bar.get_by_role("button", name=label, exact=True)).to_be_visible()
+            expect(dock.get_by_role("button", name=label, exact=True)).to_be_visible()
         expect(page.locator('[name="mindLayout"]')).to_have_count(0)
 
     keyboard_project = deepcopy(data)
@@ -365,7 +372,7 @@ def check(page, preview, shots, quick_add_only=False):
     action(structure,"折叠分支")
     assert current()["topics"]["desk"]["collapsed"]
     branch = open_mind_section(page, structure)
-    bar.get_by_role("button", name=structure, exact=True).click()
+    dock.get_by_role("button", name=structure, exact=True).click()
     expect(branch).to_be_hidden()
     page.evaluate("delete topicPoints['分时预约']")
     action(structure, "展开分支")
@@ -574,13 +581,13 @@ def check(page, preview, shots, quick_add_only=False):
         page.keyboard.down("Shift")
         topic("预约管理")
         page.keyboard.up("Shift")
-        expect(bar.get_by_role("button", name=look, exact=True)).to_be_visible()
+        expect(dock.get_by_role("button", name=look, exact=True)).to_be_visible()
         expect(rail.filter(has_text=structure)).to_have_count(0)
     select_map()
     page.locator("#canvas").press("Control+a")
     expect(panel).to_be_hidden()
-    expect(bar.get_by_role("button", name=look, exact=True)).to_be_visible()
-    expect(bar.get_by_role("button", name=layout, exact=True)).to_have_count(0)
+    expect(dock.get_by_role("button", name=look, exact=True)).to_be_visible()
+    expect(dock.get_by_role("button", name=layout, exact=True)).to_have_count(0)
 
     page.set_viewport_size({"width":390,"height":780})
     set_workspace_theme(page, "dark")
@@ -603,7 +610,7 @@ def check(page, preview, shots, quick_add_only=False):
     branch_toolbar()
     page.locator("#canvas").focus()
     page.keyboard.press("Alt+F10")
-    expect(bar.locator(":focus")).to_have_count(1)
+    expect(dock.locator("#mind-format-tools :focus")).to_have_count(1)
     canvas = page.locator("#canvas")
     zoom = page.locator("#zoom-read")
     prior_zoom = zoom.inner_text()
@@ -611,7 +618,7 @@ def check(page, preview, shots, quick_add_only=False):
     expect(zoom).not_to_have_text(prior_zoom)
     frame()
     branch_toolbar()
-    box = bar.bounding_box()
+    box = dock.bounding_box()
     assert 0 <= box["x"] and box["x"] + box["width"] <= 391
     screenshot("narrow-dark-branch")
     canvas.click(position={"x": 20, "y": 80})

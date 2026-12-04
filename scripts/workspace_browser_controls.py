@@ -40,7 +40,7 @@ def open_object_section(page, name):
 
 def open_mind_section(page, name):
     panel = page.locator("#mind-quick-panel")
-    bar = page.locator("#text-format-bar")
+    bar = page.locator("#mind-format-tools")
     trigger = bar.get_by_role("button", name=name, exact=True)
     if trigger.is_visible():
         fields = page.locator("#inspector")

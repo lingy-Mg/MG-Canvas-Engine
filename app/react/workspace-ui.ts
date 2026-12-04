@@ -39,6 +39,7 @@ export class WorkspaceUI {
   readonly androidMenuPage=new ViewState<AndroidMenuPage>("menu");
   readonly desktopRecent=new ViewState<readonly string[]|undefined>(undefined);
   readonly menu=new ViewState<readonly MenuEntry[]>([]);
+  readonly submenu=new ViewState<readonly MenuEntry[]>([]);
   private controls=new Map<string,ViewState<Readonly<ControlState>>>();
   private actions=new Map<string,Map<string,(event:Event)=>void>>();
   control(id:string){

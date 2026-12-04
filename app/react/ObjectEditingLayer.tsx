@@ -43,7 +43,7 @@ function FormattingBar({views}:{views:Channels}){
         <div className="format-group" role="group" aria-label="快捷操作" hidden={!direct}>
           {model&&<PropertyActions model={model}/>}
         </div>
-        {model&&<PropertySections model={model}/>}
+        {model&&!model.mindDock&&<PropertySections model={model}/>}
       </div>
     </div>
     <button type="button" className="format-scroll" title="向右滚动格式栏" aria-label="向右滚动格式栏" hidden>›</button>
@@ -55,6 +55,11 @@ function FormattingBar({views}:{views:Channels}){
       {model?.open&&!model.fieldsOpen&&<FormatOptions key={model.open} model={model}/>}
     </div>
   </div>;
+}
+function MindFormatting({views,layer}:{views:Channels;layer:React.RefObject<HTMLDivElement|null>}){
+  const model=useChannel(views.toolbar);
+  const dock=layer.current?.parentElement?.querySelector("#mind-format-tools");
+  return model?.mindDock&&dock?createPortal(<PropertySections model={model}/>,dock):null;
 }
 const handles:readonly [TableAction,string,string][]=[
   ["addRow","在表格底部添加行","+"],["addCol","在表格右侧添加列","+"],["row","行操作",""],["col","列操作",""],["whole","选择整张表格",""],
@@ -145,7 +150,7 @@ export function ObjectEditingLayer(){
     return ()=>{lifetime.abort();unbind();views.tableAction=undefined;};
   },[views]);
   return <div ref={ref} data-object-editing-layer="" style={{display:"contents"}}>
-    <FormattingBar views={views}/>
+    <FormattingBar views={views}/><MindFormatting views={views} layer={ref}/>
     <div id="inspector" className="local-options object-properties" role="group" hidden>
       <button type="button" className="context-properties-close" aria-label="收起属性" hidden>×</button>
       <div data-property-content=""/>

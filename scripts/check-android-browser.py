@@ -129,8 +129,10 @@ def check_layer_order(page, phone):
     cdp.detach()
     menu = page.locator("#arrange-menu")
     menu.get_by_role("menuitem", name="图层顺序", exact=True).tap()
-    expect(menu.get_by_role("menuitem", name="置于顶层")).to_be_disabled()
-    bottom = menu.get_by_role("menuitem", name="置于底层")
+    submenu = page.locator("#arrange-submenu")
+    expect(submenu.get_by_role("menuitem", name="返回", exact=True)).to_have_count(1 if phone else 0)
+    expect(submenu.get_by_role("menuitem", name="置于顶层")).to_be_disabled()
+    bottom = submenu.get_by_role("menuitem", name="置于底层")
     assert bottom.bounding_box()["height"] >= 44
     bottom.tap()
     expect(menu).to_be_hidden()

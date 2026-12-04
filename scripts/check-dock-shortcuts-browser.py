@@ -177,7 +177,7 @@ def check(browser, preview, output, narrow=False, apple=False):
         redo=p.locator("#redo")
         groups=p.locator("#main-tools > .dock-group")
         expect(groups).to_have_count(3)
-        assert [len(group.locator("button").all()) for group in groups.all()]==[2,10,2]
+        assert [len(group.locator("button").all()) for group in groups.all()]==[2,11,2]
         expect(redo).to_have_attribute("aria-keyshortcuts","Meta+Shift+Z" if apple else "Control+Y Control+Shift+Z")
         expect(redo).to_have_attribute("title","重做（⇧⌘Z）" if apple else "重做（Ctrl+Y 或 Ctrl+Shift+Z）")
         if narrow:
@@ -276,13 +276,17 @@ def check(browser, preview, output, narrow=False, apple=False):
                 if row["id"]=="toggle-creation":
                     assert narrow and icon["w"]==icon["h"]==17 and row["captionClip"]=="none"
                     continue
-                assert icon["w"]==icon["h"]==26 and row["captionClip"]=="inset(50%)" and row["tip"],row["id"]
+                size,clip=(26,"inset(50%)") if narrow else (20,"none")
+                assert icon["w"]==icon["h"]==size and row["captionClip"]==clip and row["tip"],row["id"]
                 if k:
                     assert row["hintBorder"]=="0px"
                     assert k["x"]>=b["x"]-1 and k["x"]+k["w"]<=b["x"]+b["w"]+1
                     assert k["y"]>=icon["y"]+icon["h"]-1 and k["y"]+k["h"]<=b["y"]+b["h"]
-                    assert abs((b["x"]+b["w"])-(k["x"]+k["w"])-5)<1
-                    assert abs((b["y"]+b["h"])-(k["y"]+k["h"])-4)<1
+                    if narrow:
+                        assert abs((b["x"]+b["w"])-(k["x"]+k["w"])-5)<1
+                        assert abs((b["y"]+b["h"])-(k["y"]+k["h"])-4)<1
+                    else:
+                        assert abs((b["x"]+b["w"]/2)-(k["x"]+k["w"]/2))<1
                 if row["chip"]:
                     assert row["chip"]["x"]+row["chip"]["w"]<=b["x"]+b["w"]
                     assert row["chip"]["y"]+row["chip"]["h"]<=k["y"]

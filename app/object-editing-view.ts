@@ -9,6 +9,7 @@ export type MountedTextField={frame:HTMLElement;input:HTMLTextAreaElement;action
 export type CardFieldSpec={kind:"sticky"|"markdown";changeMode:()=>void};
 export type ToolbarModel={
   target?:FormatTarget;sections:readonly ObjectSection[];actions:readonly HTMLElement[];
+  mindDock:boolean;
   open?:string;fieldsOpen:boolean;
   apply:(change:FormatChange,gesture?:FormatGesture)=>void;
   markdown:(command:MarkdownAction)=>void;

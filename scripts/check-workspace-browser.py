@@ -30,7 +30,7 @@ def use_tool(page, tool, touch=False):
 def check_strip(page, selector):
     strip = page.locator(selector)
     expect(strip).to_be_visible()
-    items = strip.locator(":scope > button:visible, :scope > label:visible, :scope > .dock-group > button:visible")
+    items = strip.locator(":scope > button:visible, :scope > label:visible, :scope > .dock-group > button:visible, .mind-dock-group > .tool:visible")
     geometry = items.evaluate_all("""nodes => nodes.map(n => {
       const r=n.getBoundingClientRect();
       return {center:r.y+r.height/2, icon:!!n.querySelector("svg"), name:n.innerText.trim()};

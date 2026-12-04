@@ -180,6 +180,7 @@ const topControls=root.querySelectorAll<HTMLElement>("[data-canvas-top]");
 const phoneSafeArea=root.querySelector<HTMLElement>("#phone-canvas-safe-area");
 const layers=root.querySelector<HTMLElement>("#layers");
 const layerOrder=required<HTMLButtonElement>("layer-order");
+const mindLayerOrder=required<HTMLButtonElement>("mind-layer-order");
 const inspector=required("inspector"),propertyContent=inspector.querySelector<HTMLElement>("[data-property-content]")!;
 const pngDialog=required<HTMLDialogElement>("png-export-dialog");
 const desktopFileCenter=root.querySelector<HTMLDialogElement>("#desktop-file-center");
@@ -805,7 +806,7 @@ function updateSelectionControls(change?:ChangeSet) {
     mindPanelAvailable=false;
     mindPanelFields.replaceChildren();delete mindPanelFields.dataset.context;syncMindPanel();
   }
-  propertyContent.replaceChildren(inside);formatBar.configure(owner,sections,direct);
+  propertyContent.replaceChildren(inside);formatBar.configure(owner,sections,direct,mindDockSelection()&&!outlineEditor.active);
 
 }
 function focusedMapTopic(map:MindMap):TopicRef|undefined{
@@ -992,6 +993,9 @@ function contextPropertiesObject(item:BoardObject|undefined){
 function contextPropertiesSelection(){
   return editor.selectedIds.length>0&&editor.selectedIds.every(id=>contextPropertiesObject(editor.doc.objects[id]));
 }
+function mindDockSelection(){
+  return editor.selectedIds.length>0&&editor.selectedIds.every(id=>editor.doc.objects[id]?.kind==="mindmap");
+}
 function hasLayerOrderSelection(){
   return editor.selectedIds.length>0&&!contextPropertiesSelection()&&!editor.selectionLocked&&editor.tool==="select"&&!textOverlay.active&&
     !inkArmed&&!textArmed&&!paths.mode&&!mind.armed&&!flow.working&&(!flow.mode||flow.mode==="connect");
@@ -1015,7 +1019,9 @@ function updateChrome() {
   ui.patch("path-close",{hidden:!drawing,disabled:Boolean(paths.pointer)||paths.points.length<3});
   setPressed("tool-ink",inkArmed);setPressed("ink-finger",fingerInk);inkTools.sync(ink.erasing);
   ui.patch("ink-tools",{hidden:!inkArmed||textOverlay.active});
-  ui.patch("layer-order",{hidden:!hasLayerOrderSelection()});
+  const mindSelection=mindDockSelection(),canOrder=hasLayerOrderSelection();
+  ui.patch("layer-order",{hidden:!canOrder||mindSelection});
+  ui.patch("mind-layer-order",{hidden:!canOrder||!mindSelection});
   setPressed("tool-select",editor.tool==="select"&&!drawing&&!inkArmed&&!textArmed&&!flow.mode&&!mind.armed&&!mind.active);
   const hand=editor.tool==="hand"&&!textArmed;
   setPressed("tool-hand",hand);
@@ -1025,12 +1031,16 @@ function updateChrome() {
   const focused=mind.selected, map=focused&&getMap(editor,focused.mapId), topic=map&&focused?map.topics[focused.topicId]:undefined;
   const scope=map&&topic?topicStructureView(map,topic.id):undefined;
   const grid=scope?.layout==="grid";
-  ui.patch("mind-tools",{hidden:!topic&&!mind.armed});
-  for(const id of ["mind-child","mind-sibling","mind-edit","mind-fold"])ui.patch(id,{hidden:!topic});
+  const mindDock=editor.tool==="select"&&!inkArmed&&!textArmed&&!paths.mode&&(!flow.mode||flow.mode==="connect")&&
+    (mindSelection||mind.armed);
+  ui.patch("mind-tools",{hidden:!mindDock});
+  ui.patch("mind-format-tools",{hidden:textOverlay.active||!mindSelection});
+  ui.patch("mind-done",{hidden:!mind.active&&!mind.armed});
+  for(const id of ["mind-child","mind-edit"])ui.patch(id,{hidden:!topic});
+  ui.patch("mind-sibling",{hidden:!topic||topic.id===map?.rootId});
   ui.patch("mind-grid-column-control",{hidden:!grid});
   ui.patch("mind-grid-columns",{value:String(scope?.structureOptions?.gridColumns??""),disabled:textOverlay.active});
-  ui.patch("mind-sibling",{disabled:Boolean(map&&topic?.id===map.rootId)});
-  ui.patch("mind-fold",{disabled:!topic?.childIds.length,caption:topic?.collapsed?"展开":"折叠"});
+  ui.patch("mind-fold",{hidden:!topic?.childIds.length,caption:topic?.collapsed?"展开":"折叠"});
   ui.patch("tool-shapes",{"aria-expanded":paletteOpen});
   ui.patch("shape-palette",{hidden:!paletteOpen});
   const box=selectionBox();
@@ -1494,6 +1504,9 @@ function placeFormattingOverlay(previewingConnection=false){
     const frame=textOverlay.card?.frame.getBoundingClientRect();
     const anchor=frame?{left:frame.left-rect.left,top:frame.top-rect.top,right:frame.right-rect.left,bottom:frame.bottom-rect.top}:external.anchor;
     formatBar.show(external.target,anchor,barSpace);return;
+  }
+  if(mindDockSelection()&&!textOverlay.active){
+    formatBar.showMindDock(barSpace);return;
   }
   const id=editor.selection;
   const selected=id&&(editor.preview?.objects.get(id)??motion.objects.get(id)??editor.doc.objects[id]);
@@ -2198,6 +2211,7 @@ listen(canvas,"dblclick",event=>{
   else if(!flow.working&&flow.addWaypointAt({x:event.clientX-b.left,y:event.clientY-b.top}))event.preventDefault();
 });
 const arrangeMenu=required("arrange-menu");
+const arrangeSubmenu=required("arrange-submenu");
 type ArrangeMenuCommand=readonly [ArrangeCommand,string,string];
 const layerArrangeGroup=[["front","置于顶层","Shift+]"],["forward","上移一层","]"],["backward","下移一层","["],["back","置于底层","Shift+["]] as const;
 const geometryArrangeGroups:readonly (readonly ArrangeMenuCommand[])[]=[
@@ -2208,26 +2222,29 @@ const geometryArrangeGroups:readonly (readonly ArrangeMenuCommand[])[]=[
 const arrangeBindings=new Map([...layerArrangeGroup,...geometryArrangeGroups.flat()].map(([command,,shortcut])=>[shortcut,command] as const));
 let arrangeSource:HTMLElement|undefined;
 let arrangePoint:Point|undefined;
-const arrangeParents:{items:MenuEntry[];label:string;focusKey:string}[]=[];
+let arrangeSubmenuTrigger:HTMLButtonElement|undefined;
 let canvasMenuWorld:Point|undefined;
 let layoutContext:{history:typeof editor.history;ids:readonly Id[];generation:symbol;locks:number;visibility:number}|undefined;
+function isLayerOrderSource(source:HTMLElement|undefined){
+  return source===layerOrder||source===mindLayerOrder;
+}
 function dismissArrange(focus=false,preset?:DropNode){
   if(arrangeMenu.hidden)return;
+  dismissArrangeSubmenu();
   const drop=menuDrop;menuDrop=undefined;
   const source=arrangeSource;arrangeSource=undefined;
   present(()=>{
     ui.patch("arrange-menu",{hidden:true,"data-connection-drop":undefined});ui.menu.set([]);
-    if(source===layerOrder)ui.patch("layer-order",{"aria-expanded":false});
+    if(source&&isLayerOrderSource(source))ui.patch(source.id,{"aria-expanded":false});
   });
   arrangePoint=undefined;canvasMenuWorld=undefined;layoutContext=undefined;
-  arrangeParents.length=0;
   downstream.cancel();
   invalidate();
   if(drop&&flow.drop===drop){
     if(!flow.finishDrop(drop,preset)){savedHint="无法在此处创建连线。";updateChrome();invalidate();}
   }
   if(focus){
-    if(source&&(outlineEditor.root.contains(source)||source===layerOrder&&source.getClientRects().length)){
+    if(source&&(outlineEditor.root.contains(source)||isLayerOrderSource(source)&&source.getClientRects().length)){
       source.focus({preventScroll:true});return;
     }
     const id=source?.dataset.id;
@@ -2238,7 +2255,7 @@ function dismissArrange(focus=false,preset?:DropNode){
 function placeArrange(){
   if(arrangeMenu.hidden)return;
   let point=arrangePoint;
-  const trigger=arrangeSource===layerOrder?layerOrder.getBoundingClientRect():undefined;
+  const trigger=isLayerOrderSource(arrangeSource)?arrangeSource?.getBoundingClientRect():undefined;
   if(trigger)point={x:trigger.left,y:trigger.bottom+4};
   if(menuDrop){
     if(menuDrop!==flow.drop){dismissArrange(arrangeMenu.contains(document.activeElement));return;}
@@ -2258,38 +2275,65 @@ function placeArrange(){
   }else if(trigger&&y+height>top+h-8&&trigger.top-height-4>=top+8)y=trigger.top-height-4;
   arrangeMenu.style.left=Math.max(left+8,Math.min(left+w-width-8,x))+"px";
   arrangeMenu.style.top=Math.max(top+8,Math.min(top+h-height-8,y))+"px";
+  placeArrangeSubmenu();
+}
+function placeArrangeSubmenu(){
+  const trigger=arrangeSubmenuTrigger;if(!trigger)return;
+  const visual=window.visualViewport,left=visual?.offsetLeft??0,top=visual?.offsetTop??0;
+  const right=left+(visual?.width??window.innerWidth),bottom=top+(visual?.height??window.innerHeight);
+  let menu=arrangeMenu.getBoundingClientRect();
+  const gap=3,margin=8,width=arrangeSubmenu.offsetWidth;
+  const compact=Boolean(phoneView?.matches||menu.width+width+gap>right-left-2*margin);
+  arrangeMenu.toggleAttribute("data-submenu-replaced",compact);
+  arrangeSubmenu.toggleAttribute("data-compact",compact);
+  arrangeSubmenu.style.maxHeight=Math.max(0,bottom-top-2*margin)+"px";
+  if(!compact&&menu.right+gap+width>right-margin&&menu.left-gap-width<left+margin){
+    const toRight=right-menu.right>=menu.left-left;
+    arrangeMenu.style.left=(toRight?right-margin-menu.width-gap-width:left+margin+width+gap)+"px";
+    menu=arrangeMenu.getBoundingClientRect();
+  }
+  const x=menu.right+gap+width<=right-margin?menu.right+gap:menu.left-width-gap;
+  const y=compact?menu.top:trigger.getBoundingClientRect().top-5;
+  arrangeSubmenu.style.left=Math.max(left+margin,compact?menu.left:x)+"px";
+  arrangeSubmenu.style.top=Math.max(top+margin,Math.min(bottom-margin-arrangeSubmenu.offsetHeight,y))+"px";
+}
+function dismissArrangeSubmenu(focus=false){
+  const trigger=arrangeSubmenuTrigger;if(!trigger)return;
+  arrangeSubmenuTrigger=undefined;
+  trigger.setAttribute("aria-expanded","false");
+  arrangeMenu.removeAttribute("data-submenu-replaced");
+  present(()=>{
+    ui.patch("arrange-submenu",{hidden:true});ui.submenu.set([]);
+  });
+  if(focus){placeArrange();trigger.focus({preventScroll:true});}
+}
+function openArrangeSubmenu(trigger:HTMLButtonElement,item:MenuEntry){
+  if(arrangeSubmenuTrigger===trigger){dismissArrangeSubmenu(true);return;}
+  dismissArrangeSubmenu();
+  arrangeSubmenuTrigger=trigger;
+  trigger.setAttribute("aria-expanded","true");
+  present(()=>{
+    ui.submenu.set([{key:"submenu-return",label:"返回",run:()=>dismissArrangeSubmenu(true)},...item.children!]);
+    ui.patch("arrange-submenu",{hidden:false,"aria-label":item.label});
+  });
+  arrangeSubmenu.scrollTop=0;
+  placeArrangeSubmenu();focusArrange(arrangeSubmenu);
 }
 function showArrange(source:HTMLElement,items:MenuEntry[],label:string,client?:Point){
+  dismissArrangeSubmenu();
   arrangeSource=source;arrangePoint=client;
-  arrangeParents.length=0;
-  showArrangePage(items,label);
-}
-function previousArrangePage(){
-  const parent=arrangeParents.pop();
-  if(parent)showArrangePage(parent.items,parent.label,parent.focusKey);
-}
-function showArrangePage(items:MenuEntry[],label:string,focusKey?:string){
-  const entries=items.map(item=>{
-    const children=item.children;
-    if(!children)return item;
-    return {...item,run:()=>{
-      arrangeParents.push({items,label,focusKey:item.key});
-      showArrangePage(children,item.label??label);
-    }};
-  });
-  if(arrangeParents.length)entries.unshift({key:"back",label:"返回",run:previousArrangePage},{key:"back-separator",separator:true});
   present(()=>{
-    ui.menu.set(entries);
+    ui.menu.set(items.map(item=>item.children?{...item,run:()=>{
+      const trigger=arrangeMenu.querySelector<HTMLButtonElement>(`[data-menu-key="${CSS.escape(item.key)}"]`);
+      if(trigger)openArrangeSubmenu(trigger,item);
+    }}:item));
     ui.patch("arrange-menu",{hidden:false,"aria-label":label,"data-connection-drop":menuDrop?"true":undefined});
-    if(arrangeSource===layerOrder)ui.patch("layer-order",{"aria-expanded":true});
+    if(arrangeSource&&isLayerOrderSource(arrangeSource))ui.patch(arrangeSource.id,{"aria-expanded":true});
   });
   arrangeMenu.scrollTop=0;
   placeArrange();
   invalidate();
-  const enabled=enabledMenuItems();
-  const key=focusKey??items.find(item=>!item.hidden&&!item.disabled&&!item.separator&&!item.status)?.key;
-  const first=enabled.find(button=>button.dataset.menuKey===key)??enabled[0];
-  (first??arrangeMenu).focus({preventScroll:true});first?.scrollIntoView?.({block:"nearest"});
+  focusArrange(arrangeMenu);
 }
 function arrangeItems(commands:readonly ArrangeMenuCommand[],hidden=false):MenuEntry[]{
   const {doc,generation,selectedIds}=editor;
@@ -2300,11 +2344,11 @@ function arrangeItems(commands:readonly ArrangeMenuCommand[],hidden=false):MenuE
         arrangeSelection(editor,command);
     }}));
 }
-ui.on("layer-order","click",()=>{
-  if(arrangeSource===layerOrder){dismissArrange(true);return;}
+for(const button of [layerOrder,mindLayerOrder])ui.on(button.id,"click",()=>{
+  if(arrangeSource===button){dismissArrange(true);return;}
   if(!hasLayerOrderSelection()||lockControlsBusy())return;
   dismissArrange();formatBar.close();
-  showArrange(layerOrder,arrangeItems(layerArrangeGroup),singleTopicSelection()?"整张脑图的图层顺序":"图层顺序");
+  showArrange(button,arrangeItems(layerArrangeGroup),singleTopicSelection()?"整张脑图的图层顺序":"图层顺序");
 });
 function openOutlineMarkdownMenu(source:HTMLElement,ref:TopicRef,point?:Point){
   const map=getMap(editor,ref.mapId),generation=editor.generation;
@@ -2447,10 +2491,12 @@ function objectMenu(id:Id,pinIndex?:number):MenuEntry[]{
   const context=!hidden&&contextPropertiesSelection();
   const items:MenuEntry[]=[{key:"pin",label:"删除此拐点",hidden:!pin,disabled:!pin,run:end(()=>{if(!lockControlsBusy())flow.removeSelectedWaypoint();})}];
   const extra:MenuEntry[]=context?[]:items;
+  const selectedIds=editor.selectedIds,generation=editor.generation;
+  const removeSelection:MenuEntry={key:"delete-selection",label:"删除所选对象",shortcut:android?undefined:"Delete",disabled:editor.selectionLocked,
+    run:end(()=>{if(!lockControlsBusy()&&editor.generation===generation&&editor.selectedIds===selectedIds)deleteBoardSelection(editor);})};
   if(!context)items.push(...arrangeItems(layerArrangeGroup,hidden),{key:"layer-separator",separator:true,hidden});
   if(context&&!editor.selectionLocked)items.push(...contextPropertyItems(id,extra));
-  if(context||android&&!hidden)extra.push({key:"delete-selection",label:"删除所选对象",shortcut:android?undefined:"Delete",disabled:editor.selectionLocked,
-    run:end(()=>{if(!lockControlsBusy())deleteBoardSelection(editor);})});
+  if(!context&&android&&!hidden)items.push(removeSelection);
   const item=objectById(editor.doc,id);
   if(!hidden&&item?.kind==="attachment")items.push({key:"download-attachment",label:"下载附件",run:end(()=>downloadAttachment(id))});
   if(!hidden&&item?.kind==="shape"&&!isCard(item)&&editor.selectedIds.length===1){
@@ -2495,7 +2541,7 @@ function objectMenu(id:Id,pinIndex?:number):MenuEntry[]{
   if(context){
     items.push({key:"layer-order-actions",label:"图层顺序",children:arrangeItems(layerArrangeGroup)});
     if(geometry.length)items.push({key:"geometry-actions",label:"对齐与分布",children:geometry});
-    items.push({key:"object-actions",label:"更多操作",children:extra});
+    items.push({key:"object-actions",label:"更多操作",children:[...extra,removeSelection]});
   }
   layoutContext={history:editor.history,ids:editor.selectedIds,generation:editor.generation,locks:editor.lockRevision,visibility:editor.visibilityRevision};
   items.push({key:"layout",label:"按连接关系整理所选流程",flowLayout:"true",
@@ -2503,7 +2549,14 @@ function objectMenu(id:Id,pinIndex?:number):MenuEntry[]{
     {key:"feedback",status:true,hidden:true});
   return items;
 }
-function enabledMenuItems(){return Array.from(arrangeMenu.querySelectorAll<HTMLButtonElement>('button:not(:disabled):not([hidden])'));}
+function enabledMenuItems(menu:HTMLElement){
+  return Array.from(menu.querySelectorAll<HTMLButtonElement>("button:enabled")).filter(button=>button.getClientRects().length);
+}
+function focusArrange(menu:HTMLElement){
+  const enabled=enabledMenuItems(menu);
+  const first=enabled.find(button=>button.dataset.menuKey!=="submenu-return")??enabled[0];
+  (first??menu).focus({preventScroll:true});first?.scrollIntoView({block:"nearest"});
+}
 function applyMenuLayout(){
   const context=layoutContext;
   if(!context||arrangeMenu.hidden)return;
@@ -2519,12 +2572,12 @@ function applyMenuLayout(){
   }
   dismissArrange(true);savedHint=result.message;updateStatus();
 }
-ui.on("arrange-menu","keydown",event=>{
+for(const menu of [arrangeMenu,arrangeSubmenu])ui.on(menu.id,"keydown",event=>{
   const key=event.key;
   if(key==="Tab"){dismissArrange(true);return;}
-  if(key==="Escape"||key==="ArrowLeft"&&arrangeParents.length){
+  if(key==="Escape"||key==="ArrowLeft"&&arrangeSubmenuTrigger){
     event.preventDefault();event.stopPropagation();
-    if(arrangeParents.length)previousArrangePage();else dismissArrange(true);
+    if(arrangeSubmenuTrigger)dismissArrangeSubmenu(true);else dismissArrange(true);
     return;
   }
   if(key==="ArrowRight"&&event.target instanceof HTMLButtonElement&&event.target.getAttribute("aria-haspopup")==="menu"){
@@ -2532,7 +2585,8 @@ ui.on("arrange-menu","keydown",event=>{
   }
   if(key!=="ArrowDown"&&key!=="ArrowUp"&&key!=="Home"&&key!=="End")return;
   event.preventDefault();event.stopPropagation();
-  const items=enabledMenuItems();
+  if(menu===arrangeMenu)dismissArrangeSubmenu();
+  const items=enabledMenuItems(menu);
   if(!items.length)return;
   const current=items.indexOf(document.activeElement as HTMLButtonElement);
   const i=key==="Home"?0:key==="End"?items.length-1:key==="ArrowDown"?(current+1)%items.length:
@@ -2587,7 +2641,7 @@ function finishForControl(event:Event){
 listen(document,"pointerdown",event=>{
   if(event.target!==canvas)finishForControl(event);
   if(!arrangeMenu.hidden&&event.target instanceof Node&&!arrangeMenu.contains(event.target)&&
-    !(arrangeSource===layerOrder&&layerOrder.contains(event.target)))dismissArrange();
+    !arrangeSubmenu.contains(event.target)&&!(isLayerOrderSource(arrangeSource)&&arrangeSource?.contains(event.target)))dismissArrange();
 },true);
 listen(document,"focusin",event=>{
   if(menuDrop&&event.target instanceof Node&&!arrangeMenu.contains(event.target))dismissArrange();
@@ -2644,6 +2698,7 @@ listen(document,"keydown",event=>{
 },true);
 listen(window,"blur",()=>{touchMenuPress=undefined;hoverPoint=undefined;flow.clearHover();requestPointerFeedback();dismissArrange();});
 listen(window,"resize",placeArrange);
+listen(arrangeMenu,"scroll",placeArrangeSubmenu);
 listen(window.visualViewport,"resize",placeArrange);
 listen(window.visualViewport,"scroll",placeArrange);
 listen(canvas,"contextmenu",event=>{
@@ -4923,7 +4978,7 @@ if(phoneView){
       return true;
     }
     if(!arrangeMenu.hidden){
-      if(arrangeParents.length)previousArrangePage();else dismissArrange(true);
+      if(arrangeSubmenuTrigger)dismissArrangeSubmenu(true);else dismissArrange(true);
       return true;
     }
     if(creationOpen()){setCreationTools(false,true);return true;}

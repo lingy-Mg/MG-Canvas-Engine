@@ -108,21 +108,29 @@ export function ToolDock({phoneMenus=false}:{phoneMenus?:boolean}){
       <Control as="button" id="path-cancel" className="tool" type="button"><svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-close"/></svg><span>取消</span></Control>
     </Control>
     <Control as="div" id="mind-tools" className="tool-strip secondary-tools" role="group" aria-label="脑图主题操作" hidden>
-      <Control as="button" id="mind-child" className="tool" type="button" title="添加子主题"><svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-child"/></svg><span>子主题</span></Control>
-      <Control as="button" id="mind-sibling" className="tool" type="button" title="添加同级主题"><svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-sibling"/></svg><span>同级</span></Control>
-      <Control as="button" id="mind-edit" className="tool" type="button" title="编辑主题文字"><svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-edit"/></svg><span>改字</span></Control>
-      <Control as="label" id="mind-grid-column-control" className="dock-control" hidden>
-        <span>网格</span>
-        <Control as="select" id="mind-grid-columns" value="" aria-label="网格列数">
-          {gridColumnChoices.map(([value,label])=><option key={value} value={value}>{label}</option>)}
+      <div className="mind-dock-group" role="group" aria-label="编辑主题">
+        <Control as="button" id="mind-child" className="tool" type="button" title="添加子主题"><HeaderGlyph name="child"/><span>子主题</span></Control>
+        <Control as="button" id="mind-sibling" className="tool" type="button" title="添加同级主题"><HeaderGlyph name="sibling"/><span>同级</span></Control>
+        <Control as="button" id="mind-edit" className="tool" type="button" title="编辑主题文字"><HeaderGlyph name="edit"/><span>编辑文字</span></Control>
+        <Control as="button" id="mind-fold" className="tool" type="button"><HeaderGlyph name="fold"/><span>折叠</span></Control>
+        <Control as="label" id="mind-grid-column-control" className="dock-control" hidden>
+          <span>网格</span>
+          <Control as="select" id="mind-grid-columns" value="" aria-label="网格列数">
+            {gridColumnChoices.map(([value,label])=><option key={value} value={value}>{label}</option>)}
+          </Control>
         </Control>
-      </Control>
-      <span className="tool-sep mind-edit-sep" aria-hidden="true"/>
-      <Control as="button" id="mind-outline" className="tool" type="button" title="粘贴导入脑图"><svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-import"/></svg><span>粘贴导入</span></Control>
-      <Control as="button" id="mind-import-file" className="tool" type="button" title="从 Markdown、OPML 或 Word 创建脑图"><svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-file"/></svg><span>导入脑图文件…</span></Control>
-      <span className="tool-sep" aria-hidden="true"/>
-      <Control as="button" id="mind-fold" className="tool" type="button"><svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-fold"/></svg><span>折叠</span></Control>
-      <Control as="button" id="mind-done" className="tool" type="button" title="退出主题编辑"><svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-check"/></svg><span>完成</span></Control>
+      </div>
+      <div className="mind-dock-group" role="group" aria-label="脑图属性">
+        <div id="mind-panel-toggle-slot"/>
+        <Control id="mind-format-tools" hidden/>
+        <Control as="button" id="mind-layer-order" className="tool" type="button" aria-haspopup="menu"
+          aria-controls="arrange-menu" aria-expanded="false" hidden><HeaderGlyph name="layers"/><span>图层顺序</span></Control>
+      </div>
+      <div className="mind-dock-group" role="group" aria-label="导入与退出">
+        <Control as="button" id="mind-outline" className="tool" type="button" title="粘贴导入脑图"><HeaderGlyph name="import"/><span>粘贴导入</span></Control>
+        <Control as="button" id="mind-import-file" className="tool" type="button" title="从 Markdown、OPML 或 Word 创建脑图"><HeaderGlyph name="file"/><span>从文件导入…</span></Control>
+        <Control as="button" id="mind-done" className="tool" type="button" title="退出脑图编辑"><HeaderGlyph name="check"/><span>退出编辑</span></Control>
+      </div>
     </Control>
     <Control as="div" id="shape-palette" className="tool-strip secondary-tools" role="group" aria-label="形状工具" hidden>
       <Control as="button" id="shape-process" className="tool" type="button"><svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-rect"/></svg><span>矩形 · 流程</span></Control>

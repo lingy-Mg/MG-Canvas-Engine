@@ -44,7 +44,7 @@ def check(page, entry):
     source.click(button="right")
     expect(menu).to_be_visible()
     menu.get_by_role("menuitem", name="更多操作").click()
-    visibility = menu.locator("[data-visibility-action=toggle]")
+    visibility = page.locator("#arrange-submenu [data-visibility-action=toggle]")
     visibility.click()
     expect(source).to_have_attribute("data-hidden", "true")
     expect(source).to_be_focused()

@@ -275,13 +275,18 @@ def migrated(p,shots):
         assert abs(v-(value*3.141592653589793/180 if field=="textRotation" else value))<1e-6,(field,v)
         p.locator("#undo").click();assert state(id)==before,(field,"undo")
         p.locator("#redo").click();assert state(id)==after,(field,"redo")
-    choose(p,"qa-picture");menu=open_object_menu(p)
-    shadow=menu.get_by_role("menuitemcheckbox",name="图片阴影");lock=menu.get_by_role("menuitemcheckbox",name="锁定比例")
+    choose(p,"qa-picture");menu=open_object_menu(p);submenu=p.locator("#arrange-submenu")
+    shadow=submenu.get_by_role("menuitemcheckbox",name="图片阴影");lock=submenu.get_by_role("menuitemcheckbox",name="锁定比例")
     picture_options=menu.get_by_role("menuitem",name="图片选项",exact=True)
     expect(menu.get_by_role("menuitem")).to_have_count(4)
     if shots:p.screenshot(path=shots/"image-context-menu.png")
     picture_options.click()
-    menu.get_by_role("menuitem",name="返回",exact=True).click()
+    expect(menu).to_be_visible()
+    expect(submenu.get_by_role("menuitem",name="返回",exact=True)).to_be_hidden()
+    main,child=menu.bounding_box(),submenu.bounding_box()
+    assert child["x"]>=main["x"]+main["width"] or child["x"]+child["width"]<=main["x"]
+    if shots:p.screenshot(path=shots/"image-context-submenu.png")
+    p.keyboard.press("ArrowLeft")
     expect(picture_options).to_be_focused()
     picture_options.click()
     expect(shadow).to_be_checked();shadow.click()
@@ -293,7 +298,7 @@ def migrated(p,shots):
     expect(lock).to_be_checked();lock.click();open_group("变换")
     options.locator('[name="height"]').fill("23");p.keyboard.press("Escape")
     open_object_menu(p);picture_options.click()
-    menu.get_by_role("menuitem",name="恢复原始比例").click()
+    submenu.get_by_role("menuitem",name="恢复原始比例").click()
     img=state("qa-picture");asset=board["document"]["assets"][img["assetId"]]
     assert abs(img["width"]/img["height"]-asset["pixelWidth"]/asset["pixelHeight"])<.022
     saved=export(p,disk=True);load(p,saved);choose(p,"qa-picture")
@@ -303,7 +308,7 @@ def migrated(p,shots):
         choose(p,id);open_group(group);expect(options).to_contain_text(marker)
     choose(p,"mind-booking")
     expect(open_mind_section(p,"整图布局")).to_contain_text("整图大小")
-    expect(bar.get_by_role("button",name="图层顺序")).to_be_visible()
+    expect(p.locator("#mind-tools").get_by_role("button",name="图层顺序")).to_be_visible()
     choose(p,"open-path");react_control(bar.get_by_role("button",name="编辑顶点",exact=True))
     choose(p,"qa-label");open_group("更多");react_control(options.locator("summary").first)
     choose(p,"flow-submit");open_group("节点文字")
@@ -351,14 +356,14 @@ def migrated(p,shots):
     assert state("flow-submit")["at"]["x"]==before+12
     p.locator("#undo").click();assert state("flow-submit")["at"]["x"]==before
     align=open_object_menu(p).get_by_role("menuitem",name="对齐与分布")
-    align.click();expect(menu.get_by_role("menuitem",name="水平居中")).to_be_enabled()
-    expect(menu.get_by_role("menuitem",name="水平等距分布")).to_be_disabled()
+    align.click();expect(submenu.get_by_role("menuitem",name="水平居中")).to_be_enabled()
+    expect(submenu.get_by_role("menuitem",name="水平等距分布")).to_be_disabled()
     p.keyboard.press("ArrowLeft");expect(align).to_be_focused()
     menu.get_by_role("menuitem",name="更多操作").click()
-    menu.get_by_role("menuitem",name="创建流程组").click()
+    submenu.get_by_role("menuitem",name="创建流程组").click()
     assert export(p)["document"]["flowGroups"]["members"]
     open_object_menu(p).get_by_role("menuitem",name="更多操作").click()
-    menu.get_by_role("menuitem",name="取消分组").click()
+    submenu.get_by_role("menuitem",name="取消分组").click()
     for id,group in [("qa-picture","变换"),("flow-submit","变换"),("flow-first","端点与折点"),("open-path","路径样式"),("sample-ink","笔迹样式")]:
         p.set_viewport_size({"width":320,"height":640});p.locator("#fit").click();choose(p,id)
         open_group(group)

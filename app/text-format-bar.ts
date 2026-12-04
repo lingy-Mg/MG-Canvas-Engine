@@ -43,6 +43,10 @@ export class TextFormatBar{
   private fields:HTMLElement;
   private sheetClose:HTMLButtonElement;
   private contextClose:HTMLButtonElement;
+  private mount:HTMLElement;
+  private mindDock:HTMLElement;
+  private mindTools:HTMLElement;
+  private dockProperties=false;
   private sections:ObjectSection[]=[];
   private actions:HTMLElement[]=[];
   private owner="";
@@ -61,6 +65,9 @@ export class TextFormatBar{
   sheet=false;
   private history:(redo:boolean)=>boolean;
   constructor(mount:HTMLElement,fields:HTMLElement,history:(redo:boolean)=>boolean){
+    this.mount=mount;
+    this.mindDock=mount.querySelector<HTMLElement>("#mind-tools")!;
+    this.mindTools=mount.querySelector<HTMLElement>("#mind-format-tools")!;
     this.fields=fields;this.history=history;this.view=objectEditingView(mount);
     this.root=this.view.layer.querySelector<HTMLElement>("#text-format-bar")!;
     const root=this.root,strip=this.strip=root.querySelector<HTMLElement>(".format-strip")!;
@@ -77,16 +84,18 @@ export class TextFormatBar{
       trigger?.focus({preventScroll:true});
     },{signal});
     this.contextClose.addEventListener("click",()=>{
-      const context=this.open?.context;
-      this.close();context?.focus();
+      const op=this.open;
+      this.close();if(op?.context)op.context.focus();else op?.trigger?.focus({preventScroll:true});
     },{signal});
     document.addEventListener("pointerdown",event=>{
-      if(this.open&&!root.contains(event.target as Node)&&!fields.contains(event.target as Node))this.close();
+      const target=event.target as Node;
+      if(this.open&&!root.contains(target)&&!fields.contains(target)&&!this.mindTools.contains(target))this.close();
     },{capture:true,signal});
     document.addEventListener("keydown",event=>{
       if(event.key==="Escape"&&this.open&&!event.isComposing&&!this.target?.composing){
         event.preventDefault();event.stopPropagation();
-        const {trigger,context}=this.open,returnFocus=root.contains(document.activeElement)||fields.contains(document.activeElement);
+        const {trigger,context}=this.open,returnFocus=root.contains(document.activeElement)||fields.contains(document.activeElement)||
+          this.mindTools.contains(document.activeElement);
         this.close();
         if(returnFocus){if(context)context.focus();else trigger?.focus({preventScroll:true});}
       }
@@ -124,8 +133,13 @@ export class TextFormatBar{
       this.updateScroll();
       if(!root.hidden)this.placePopup(root.offsetLeft,root.offsetTop,root.offsetHeight);
     },{signal});
+    this.mindDock.addEventListener("scroll",()=>this.placeMindPopup(),{signal});
   }
   focus(){
+    if(this.dockProperties&&!this.mindDock.hidden){
+      const first=visibleControls(this.mindTools)[0]??visibleControls(this.mindDock)[0];
+      first?.focus();return Boolean(first);
+    }
     if(this.root.hidden||this.target?.composing)return false;
     const first=visibleControls(this.strip)[0]??(this.layerOrder.hidden?undefined:this.layerOrder);
     first?.focus();return Boolean(first);
@@ -149,7 +163,7 @@ export class TextFormatBar{
   private openFields(key:string,label:string){
     for(const section of this.sections)for(const part of section.parts)part.dataset.contextVisible=String(section.key===key);
     this.fields.dataset.options=key;this.fields.setAttribute("aria-label",label);
-    this.fields.hidden=false;this.contextClose.hidden=!this.open?.context;
+    this.fields.hidden=false;this.contextClose.hidden=!this.open?.context&&!this.dockProperties;
   }
   private menu=(trigger:HTMLButtonElement,key:string,fields:boolean,keyboard:boolean)=>{
     if(this.target?.composing)return;
@@ -159,7 +173,8 @@ export class TextFormatBar{
     const host=fields?this.fields:this.popup;
     if(fields)this.openFields(key,trigger.title);
     else{host.dataset.options=key;host.setAttribute("aria-label",trigger.title);}
-    this.renderControls();this.place();
+    this.renderControls();
+    if(this.dockProperties)this.placeMindPopup();else this.place();
     if(keyboard)visibleControls(host)[0]?.focus();
   };
   private apply=(change:FormatChange,gesture?:FormatGesture)=>{
@@ -173,31 +188,36 @@ export class TextFormatBar{
   private renderControls(force=false){
     if(this.view.signal.aborted)return;
     const t=this.target;
-    const signature=JSON.stringify([this.object,t?.id,t?.layout,t?.values,t?.capabilities,t?.backgroundColors,t?.markdown,t?.composing,
+    const signature=JSON.stringify([this.object,this.dockProperties,t?.id,t?.layout,t?.values,t?.capabilities,t?.backgroundColors,t?.markdown,t?.composing,
       this.open?.key,this.open?.fields,this.sections.map(section=>section.parts.every(part=>part.hidden)),this.actions.map(action=>action.hidden)]);
     if(!force&&this.signature===signature)return;
     this.signature=signature;
-    this.view.toolbar({target:t,sections:this.sections,actions:this.actions,open:this.open?.key,fieldsOpen:Boolean(this.open?.fields),
+    this.view.toolbar({target:t,sections:this.sections,actions:this.actions,mindDock:this.dockProperties,open:this.open?.key,fieldsOpen:Boolean(this.open?.fields),
       apply:this.apply,markdown:this.markdown,menu:this.menu,history:this.history});
   }
-  configure(owner:string,sections:ObjectSection[],actions:HTMLElement[]=[]){
-    const newOwner=owner!==this.owner;
+  configure(owner:string,sections:ObjectSection[],actions:HTMLElement[]=[],mindDock=false){
+    const newOwner=owner!==this.owner||mindDock!==this.dockProperties;
     const previous=!newOwner&&this.open?.fields?this.open:undefined;
     if(newOwner||this.open?.fields&&!previous?.context)this.close();
-    this.owner=owner;this.sections=sections.sort((a,b)=>Number(a.key==="geometry")-Number(b.key==="geometry"));
+    this.owner=owner;this.dockProperties=mindDock;
+    this.sections=sections.sort((a,b)=>Number(a.key==="geometry")-Number(b.key==="geometry"));
     this.actions=actions;this.renderControls(true);
     if(newOwner)this.strip.scrollLeft=0;
     if(previous?.context){
       const section=this.objectSections.find(s=>s.key===previous.key);
       if(section)this.openFields(section.key,section.label);else this.close();
     }else if(previous){
-      const b=Array.from(this.extras.querySelectorAll<HTMLButtonElement>("button[data-menu]")).find(i=>i.dataset.menu===previous.key);
+      const b=this.sectionButton(previous.key);
       if(b)this.menu(b,previous.key,true,false);
     }
   }
+  private sectionButton(key:string){
+    const host=this.dockProperties?this.mindTools:this.extras;
+    return host.querySelector<HTMLButtonElement>(`button[data-menu="${CSS.escape(key)}"]`);
+  }
   openObjectSection(key:string){
-    if(this.root.hidden||!this.object)return false;
-    const button=Array.from(this.extras.querySelectorAll<HTMLButtonElement>("button[data-menu]")).find(item=>item.dataset.menu===key);
+    if(this.dockProperties?this.mindDock.hidden:this.root.hidden||!this.object)return false;
+    const button=this.sectionButton(key);
     if(!button)return false;
     if(this.open?.trigger!==button)this.menu(button,key,true,false);
     visibleControls(this.fields)[0]?.focus();
@@ -214,6 +234,15 @@ export class TextFormatBar{
     if(!this.open?.context)this.close();
     this.target=undefined;this.object=false;this.overlapsTopic=undefined;this.root.hidden=true;
     this.viewport=viewport;this.placeContext();
+  }
+  showMindDock(viewport:ScreenArea){
+    this.root.hidden=true;this.target=undefined;this.object=false;this.viewport=viewport;
+    this.placeMindPopup();
+  }
+  private placeMindPopup(){
+    if(!this.dockProperties||!this.open?.trigger||!this.mindTools.contains(this.open.trigger)||this.mindDock.hidden)return;
+    const dock=this.mindDock.getBoundingClientRect(),origin=this.mount.getBoundingClientRect();
+    this.placePopup(dock.left-origin.left,dock.top-origin.top,dock.height,this.mindDock,this.mindDock);
   }
   private placeContext(){
     const context=this.open?.context,v=this.viewport;if(!context||!v)return;
@@ -253,15 +282,15 @@ export class TextFormatBar{
     if(this.object&&this.extras.hidden&&this.layerOrder.hidden){this.root.hidden=true;return;}
     this.renderControls();this.place();
   }
-  private placePopup(x:number,y:number,barHeight:number){
+  private placePopup(x:number,y:number,barHeight:number,bar=this.root,strip=this.strip){
     const op=this.open,v=this.viewport;if(!op?.trigger||!v)return;
     const panel=op.fields?this.fields:this.popup,margin=6;
     const sheet=op.fields&&this.sheet;
     panel.toggleAttribute("data-sheet",sheet);
     panel.style.maxWidth=Math.max(1,v.right-v.left-margin*2)+"px";
     panel.style.width=sheet?"440px":"";
-    const width=panel.offsetWidth,trigger=op.trigger.getBoundingClientRect(),rail=this.strip.getBoundingClientRect();
-    const origin=this.root.getBoundingClientRect();
+    const width=panel.offsetWidth,trigger=op.trigger.getBoundingClientRect(),rail=strip.getBoundingClientRect();
+    const origin=bar.getBoundingClientRect();
     const left=sheet?(v.left+v.right-width)/2:
       clamp(x+clamp(trigger.left,rail.left,rail.right)-origin.left,v.left+margin,v.right-margin-width);
     const ceiling=this.occupied.reduce((top,obstacle)=>left<obstacle.right+margin&&left+width>obstacle.left-margin

@@ -1,10 +1,18 @@
 import {topicCompletionLabel} from "../../features/mindmap-completion.ts";
+import {createPortal} from "react-dom";
+import {useRef} from "react";
 import {Control,useView,useWorkspace} from "./Controls.tsx";
 import {HeaderGlyph} from "./HeaderCanvasActions.tsx";
 
 export function MindOutlineWorkbench(){
   const view=useView(useWorkspace().mindOutline),body=view?.body,commands=view?.commands;
-  return <section id="mind-workbench" aria-label="脑图视图" hidden={!view} data-open={body?"":undefined}
+  const workbench=useRef<HTMLElement>(null);
+  const dock=workbench.current?.parentElement?.querySelector("#mind-panel-toggle-slot");
+  const properties=<Control as="button" id="toggle-mind-properties" type="button" aria-label="脑图属性" aria-controls="mind-quick-panel"
+    className={body?undefined:"mind-dock-opener"} title="脑图属性（Alt+F10）" hidden>
+    {body?<HeaderGlyph name="sliders"/>:<>整图属性<HeaderGlyph name="chevron"/></>}
+  </Control>;
+  return <section id="mind-workbench" ref={workbench} aria-label="脑图视图" hidden={!view} data-open={body?"":undefined}
     onKeyDown={e=>commands?.workbenchKey(e.nativeEvent)}
     onPointerMove={e=>commands?.moveDrag(e.nativeEvent)} onPointerUp={e=>commands?.endDrag(e.nativeEvent)}
     onPointerCancel={e=>commands?.cancelDrag(e.pointerId)} onLostPointerCapture={e=>commands?.cancelDrag(e.pointerId)}>
@@ -12,9 +20,9 @@ export function MindOutlineWorkbench(){
       <div className="format-strip mind-view-switch" role="group" aria-label="脑图与大纲视图">
         <button type="button" aria-pressed={!body} onClick={()=>commands.close()}>脑图</button>
         <button type="button" aria-pressed={Boolean(body)} onClick={()=>commands.open()}>大纲</button>
-        <Control as="button" id="toggle-mind-properties" type="button" aria-label="脑图属性" aria-controls="mind-quick-panel"
-          title="脑图属性（Alt+F10）" hidden><HeaderGlyph name="sliders"/></Control>
+        {body&&properties}
       </div>
+      {!body&&dock&&createPortal(properties,dock)}
       {body&&<div className="format-strip mind-outline-commands"
         onFocus={e=>{if(e.target.matches(":focus-visible"))e.target.scrollIntoView({block:"nearest",inline:"nearest"});}}>
         <div className="format-group" role="group" aria-label="主题编辑">
