@@ -12,7 +12,7 @@ import zipfile
 
 from project_test_utils import project_payload
 from playwright.sync_api import expect, sync_playwright
-from workspace_browser_controls import open_header_disclosure
+from workspace_browser_controls import open_header_disclosure, open_object_section
 
 ROOT = Path(__file__).resolve().parents[1]
 ENTRY = ROOT / "scripts" / "mgcanvas.mjs"
@@ -53,9 +53,7 @@ def select_layer(page, obj="flow-submit", *, section=None):
     show_panel(page, "layers")
     layer(page, obj).click()
     if section:
-        trigger = page.locator("#text-format-bar").get_by_role("button", name=section, exact=True)
-        if trigger.get_attribute("aria-expanded") != "true":
-            trigger.click()
+        open_object_section(page, section)
 
 
 def set_label(page, value, obj="flow-submit"):

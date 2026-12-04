@@ -34,16 +34,13 @@ function useChannel<T>(c:ReturnType<typeof channel<T>>){return useSyncExternalSt
 
 function FormattingBar({views}:{views:Channels}){
   const model=useChannel(views.toolbar);
-  const downstream=model?.actions.some(a=>a.id==="downstream-control")??false;
-  const direct=downstream||(model?.actions.some(a=>!a.hidden)??false);
+  const direct=model?.actions.some(a=>!a.hidden)??false;
   return <div id="text-format-bar" className="format-bar" hidden>
     <button type="button" className="format-scroll" title="向左滚动格式栏" aria-label="向左滚动格式栏" hidden>‹</button>
     <div className="format-strip" role="toolbar">
-      {model&&<FormatControls key={model.target?.id??model.shape?.id??"object"} model={model}/>}
+      {model&&<FormatControls key={model.target?.id??"object"} model={model}/>}
       <div className="format-extras">
         <div className="format-group" role="group" aria-label="快捷操作" hidden={!direct}>
-          <button id="downstream-control" type="button" hidden={!downstream} disabled={!downstream}
-            data-action={downstream?"arrange-downstream":undefined} title="预览并排列此节点沿出线连接的后续步骤" aria-describedby="flow-help">排列后续节点</button>
           {model&&<PropertyActions model={model}/>}
         </div>
         {model&&<PropertySections model={model}/>}
@@ -57,7 +54,6 @@ function FormattingBar({views}:{views:Channels}){
     <div className="local-options" id="format-options" role="group" hidden>
       {model?.open&&!model.fieldsOpen&&<FormatOptions key={model.open} model={model}/>}
     </div>
-    <div id="inspector" className="local-options object-properties" role="group" hidden/>
   </div>;
 }
 const handles:readonly [TableAction,string,string][]=[
@@ -149,6 +145,11 @@ export function ObjectEditingLayer(){
     return ()=>{lifetime.abort();unbind();views.tableAction=undefined;};
   },[views]);
   return <div ref={ref} data-object-editing-layer="" style={{display:"contents"}}>
-    <FormattingBar views={views}/><TableControls views={views}/><InlineEditors views={views}/><PropertyFields views={views}/>
+    <FormattingBar views={views}/>
+    <div id="inspector" className="local-options object-properties" role="group" hidden>
+      <button type="button" className="context-properties-close" aria-label="收起属性" hidden>×</button>
+      <div data-property-content=""/>
+    </div>
+    <TableControls views={views}/><InlineEditors views={views}/><PropertyFields views={views}/>
   </div>;
 }

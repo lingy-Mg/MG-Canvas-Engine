@@ -14,7 +14,6 @@ type ModelProps={model:ToolbarModel};
 const quickSizes={sticky:[16,20,24],text:[16,24,32],markdown:[14,16,20],table:[14,18,24]};
 const allSizes=[10,12,14,16,18,20,24,28,32,36,48,64];
 const colors=["#243854","#ffffff","#64748b","#be384c","#b7601b","#967316","#14785a","#3567bd","#8054b4"];
-const fills=[["无填充","transparent"],["白色","#ffffff"],["浅蓝","#dbeafe"],["薄荷绿","#cceee1"],["浅黄","#ffedb8"],["淡紫","#e6dcff"],["浅红","#ffd8d8"]] as const;
 const inkPresets=[["自动","auto"],["蓝色","#3567bd"],["红色","#be384c"]] as const;
 const faceNames={bold:"粗体",italic:"斜体",underline:"下划线",strike:"删除线"};
 const faceText={bold:"B",italic:"I",underline:"U",strike:"S"};
@@ -96,13 +95,13 @@ function PaintOptions({model,ink}:ModelProps&{ink:boolean}){
       write={(v,g)=>{if(!isHexPaint(v))return false;paint(model,ink,v,g);return true;}}/></>;
 }
 function QuickColors({name,scope,caption,presets,value,selected=value.toLowerCase(),choose,children}:{
-  name:"ink"|"background"|"fill";scope:string;caption:string;presets:readonly (readonly [string,string])[];
+  name:"ink"|"background";scope:string;caption:string;presets:readonly (readonly [string,string])[];
   value:string;selected?:string;choose:(value:string)=>void;children?:ReactNode;
 }){
   const preset=presets.find(([,v])=>v===selected),description=scope+" · "+(preset?.[0]??value);
   return <Group name={name} label={scope} caption={caption} data-quick-paint={name}
     data-current-paint={value} data-custom={String(!preset)} aria-description={description} style={{"--current-paint":value} as CSSProperties}>
-    {presets.map(([title,v])=><Choice key={v} className="quick-swatch" style={swatch(v)} label={v==="auto"?"自动字色":name==="fill"?title:scope+" · "+title}
+    {presets.map(([title,v])=><Choice key={v} className="quick-swatch" style={swatch(v)} label={v==="auto"?"自动字色":scope+" · "+title}
       pressed={selected===v} data-paint-value={v} onClick={()=>choose(v)}>{v==="auto"?"A":""}</Choice>)}{children}
   </Group>;
 }
@@ -144,7 +143,6 @@ function MarkdownControls({model}:ModelProps){
     <Group name="paper" label="整篇外观"><Menu model={model} name="paper" label="整篇文档外观">外观</Menu></Group></>;
 }
 export function FormatControls({model}:ModelProps){
-  if(model.shape)return <QuickColors name="fill" scope="填充" caption="填充" presets={fills} value={model.shape.fill} choose={model.paintFill}/>;
   const t=model.target;if(!t)return null;
   const {layout,capabilities:caps}=t;
   if(layout==="markdown")return <MarkdownControls model={model}/>;
@@ -185,10 +183,10 @@ function NativeAction({action}:{action:HTMLElement}){
   return <span ref={host} style={{display:"contents"}}/>;
 }
 export function PropertyActions({model}:ModelProps){
-  return model.actions.filter(a=>a.id!=="downstream-control").map((action,index)=><NativeAction key={index} action={action}/>);
+  return model.actions.map((action,index)=><NativeAction key={index} action={action}/>);
 }
 export function PropertySections({model}:ModelProps){
   return model.sections.map(s=><div className="format-group" key={s.key} hidden={s.parts.every(p=>p.hidden)}>
-    <Menu model={model} name={s.key} label={s.label} fields style={model.shape&&s.key==="outline"?swatch(model.shape.stroke):undefined}>{s.label}</Menu>
+    <Menu model={model} name={s.key} label={s.label} fields>{s.label}</Menu>
   </div>);
 }

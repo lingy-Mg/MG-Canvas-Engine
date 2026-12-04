@@ -2,7 +2,7 @@ import type {MarkdownAction,MarkdownState} from "../features/markdown-format.ts"
 import type {History} from "../core/history.ts";
 import type {TextFamily,TextWeight} from "../core/text-style.ts";
 import {objectEditingView} from "./object-editing-view.ts";
-import type {ObjectEditingView,ShapePaintTarget,ToolbarModel} from "./object-editing-view.ts";
+import type {ObjectEditingView} from "./object-editing-view.ts";
 import {bindPropertyEditor} from "./property-view.ts";
 import type {EditorSession} from "../session/editor.ts";
 
@@ -28,8 +28,10 @@ const clamp=(v:number,min:number,max:number)=>Math.max(min,Math.min(v,max));
 const visibleControls=(scope:HTMLElement)=>Array.from(scope.querySelectorAll<HTMLElement>("button:enabled,input:enabled,select:enabled,summary"))
   .filter(control=>control.getClientRects().length);
 export type ObjectSection={key:string;label:string;parts:HTMLElement[]};
+type OpenOptions={key:string;trigger:HTMLButtonElement;fields:boolean;context?:undefined}|
+  {key:string;trigger?:undefined;fields:true;context:{point:Point;focus:()=>void}};
+type Point={x:number;y:number};
 export class TextFormatBar{
-  readonly downstreamButton:HTMLButtonElement;
   readonly root:HTMLElement;
   private view:ObjectEditingView;
   private strip:HTMLElement;
@@ -40,15 +42,15 @@ export class TextFormatBar{
   private extras:HTMLElement;
   private fields:HTMLElement;
   private sheetClose:HTMLButtonElement;
+  private contextClose:HTMLButtonElement;
   private sections:ObjectSection[]=[];
   private actions:HTMLElement[]=[];
   private owner="";
   private readers=new Set<FormatReader>();
   private signature="";
   private object=false;
-  private open?:{key:string;trigger:HTMLButtonElement;fields:boolean};
+  private open?:OpenOptions;
   propertiesEnabled=true;
-  private shape?:ShapePaintTarget;
   private handles:readonly {x:number;y:number}[]=[];
   private overlapsTopic?:(area:ScreenArea)=>boolean;
   private target?:FormatTarget;
@@ -66,34 +68,40 @@ export class TextFormatBar{
     [this.back,this.forward]=Array.from(root.querySelectorAll<HTMLButtonElement>(".format-scroll"));
     this.extras=root.querySelector<HTMLElement>(".format-extras")!;
     this.popup=root.querySelector<HTMLElement>("#format-options")!;
-    this.downstreamButton=root.querySelector<HTMLButtonElement>("#downstream-control")!;
     this.sheetClose=root.querySelector<HTMLButtonElement>(".format-sheet-close")!;
+    this.contextClose=fields.querySelector<HTMLButtonElement>(".context-properties-close")!;
     const signal=this.view.signal;
     this.sheetClose.addEventListener("click",()=>{
       const trigger=this.open?.trigger;
       this.close();
       trigger?.focus({preventScroll:true});
     },{signal});
-    fields.hidden=true;fields.className="local-options object-properties";fields.setAttribute("role","group");
-    document.addEventListener("pointerdown",event=>{if(this.open&&!root.contains(event.target as Node))this.close();},{capture:true,signal});
+    this.contextClose.addEventListener("click",()=>{
+      const context=this.open?.context;
+      this.close();context?.focus();
+    },{signal});
+    document.addEventListener("pointerdown",event=>{
+      if(this.open&&!root.contains(event.target as Node)&&!fields.contains(event.target as Node))this.close();
+    },{capture:true,signal});
     document.addEventListener("keydown",event=>{
       if(event.key==="Escape"&&this.open&&!event.isComposing&&!this.target?.composing){
-        event.preventDefault();event.stopPropagation();const trigger=this.open.trigger,returnFocus=root.contains(document.activeElement);this.close();
-        if(returnFocus)trigger.focus({preventScroll:true});
+        event.preventDefault();event.stopPropagation();
+        const {trigger,context}=this.open,returnFocus=root.contains(document.activeElement)||fields.contains(document.activeElement);
+        this.close();
+        if(returnFocus){if(context)context.focus();else trigger?.focus({preventScroll:true});}
       }
     },{capture:true,signal});
     // Buttons leave the editor's native selection and composition in place.
     const guard=(event:MouseEvent)=>{
-      if(fields.contains(event.target as Node))return;
       if(this.target?.composing||(!(event.target instanceof HTMLInputElement)&&(event.target as HTMLElement).tagName!=="SELECT"))event.preventDefault();
     };
     root.addEventListener("pointerdown",event=>{if(event.pointerType==="mouse"||this.target?.composing)guard(event);},{signal});
     root.addEventListener("mousedown",guard,{signal});
     root.addEventListener("keydown",event=>{
-      if(event.isComposing||this.target?.composing||event.keyCode===229||fields.contains(event.target as Node))return;
+      if(event.isComposing||this.target?.composing||event.keyCode===229)return;
       if(!(event.target instanceof HTMLInputElement&&event.target.type!=="checkbox")&&this.historyKey(event))return;
       if(event.key==="Escape"||event.key==="Enter"&&event.target instanceof HTMLInputElement&&event.target.type!=="url"){
-        event.preventDefault();event.stopPropagation();this.close();(this.target??this.shape)?.focus();return;
+        event.preventDefault();event.stopPropagation();this.close();this.target?.focus();return;
       }
       if(event.target instanceof HTMLInputElement||!["ArrowLeft","ArrowRight","Home","End"].includes(event.key))return;
       const scope=this.popup.contains(event.target as Node)?this.popup:strip;
@@ -132,10 +140,16 @@ export class TextFormatBar{
   bindEditor(editor:EditorSession){bindPropertyEditor(editor,this.view.properties);}
   activeTarget(){for(const read of this.readers){const active=read();if(active)return active;}}
   get hasTools(){return !this.layerOrder.hidden||Boolean(this.sections.length||this.actions.length);}
-  get hasOpenOptions(){return Boolean(this.open);}
+  get objectSections(){return this.sections.filter(section=>section.parts.some(part=>!part.hidden));}
   close(){
     if(!this.open)return;
-    this.open=undefined;this.popup.hidden=true;this.fields.hidden=true;this.renderControls();this.place();
+    this.open=undefined;this.popup.hidden=true;this.fields.hidden=true;this.renderControls();
+    if(!this.root.hidden)this.place();
+  }
+  private openFields(key:string,label:string){
+    for(const section of this.sections)for(const part of section.parts)part.dataset.contextVisible=String(section.key===key);
+    this.fields.dataset.options=key;this.fields.setAttribute("aria-label",label);
+    this.fields.hidden=false;this.contextClose.hidden=!this.open?.context;
   }
   private menu=(trigger:HTMLButtonElement,key:string,fields:boolean,keyboard:boolean)=>{
     if(this.target?.composing)return;
@@ -143,8 +157,9 @@ export class TextFormatBar{
     if(same){this.close();return;}
     this.open={key,trigger,fields};this.popup.hidden=fields;this.fields.hidden=!fields;
     const host=fields?this.fields:this.popup;
-    if(fields)for(const section of this.sections)for(const part of section.parts)part.dataset.contextVisible=String(section.key===key);
-    host.dataset.options=key;host.setAttribute("aria-label",trigger.title);this.renderControls();this.place();
+    if(fields)this.openFields(key,trigger.title);
+    else{host.dataset.options=key;host.setAttribute("aria-label",trigger.title);}
+    this.renderControls();this.place();
     if(keyboard)visibleControls(host)[0]?.focus();
   };
   private apply=(change:FormatChange,gesture?:FormatGesture)=>{
@@ -155,30 +170,29 @@ export class TextFormatBar{
   private markdown=(command:MarkdownAction)=>{
     const t=this.target;if(!t||t.composing)return;this.close();t.command?.(command);t.focus();
   };
-  private paintFill:ToolbarModel["paintFill"]=color=>{
-    const shape=this.shape;if(!shape)return;
-    this.close();shape.applyFill(color);shape.focus();
-  };
   private renderControls(force=false){
     if(this.view.signal.aborted)return;
-    const t=this.target,s=this.shape;
+    const t=this.target;
     const signature=JSON.stringify([this.object,t?.id,t?.layout,t?.values,t?.capabilities,t?.backgroundColors,t?.markdown,t?.composing,
-      s?.id,s?.fill,s?.stroke,this.open?.key,this.open?.fields,this.sections.map(section=>section.parts.every(part=>part.hidden)),this.actions.map(action=>action.hidden)]);
+      this.open?.key,this.open?.fields,this.sections.map(section=>section.parts.every(part=>part.hidden)),this.actions.map(action=>action.hidden)]);
     if(!force&&this.signature===signature)return;
     this.signature=signature;
-    this.view.toolbar({target:t,shape:s,sections:this.sections,actions:this.actions,open:this.open?.key,fieldsOpen:Boolean(this.open?.fields),
-      apply:this.apply,markdown:this.markdown,paintFill:this.paintFill,menu:this.menu,history:this.history});
+    this.view.toolbar({target:t,sections:this.sections,actions:this.actions,open:this.open?.key,fieldsOpen:Boolean(this.open?.fields),
+      apply:this.apply,markdown:this.markdown,menu:this.menu,history:this.history});
   }
   configure(owner:string,sections:ObjectSection[],actions:HTMLElement[]=[]){
-    const previous=this.owner===owner&&this.open?.fields?this.open.key:undefined;
     const newOwner=owner!==this.owner;
-    if(newOwner||this.open?.fields)this.close();
+    const previous=!newOwner&&this.open?.fields?this.open:undefined;
+    if(newOwner||this.open?.fields&&!previous?.context)this.close();
     this.owner=owner;this.sections=sections.sort((a,b)=>Number(a.key==="geometry")-Number(b.key==="geometry"));
     this.actions=actions;this.renderControls(true);
     if(newOwner)this.strip.scrollLeft=0;
-    if(previous){
-      const b=Array.from(this.extras.querySelectorAll<HTMLButtonElement>("button[data-menu]")).find(i=>i.dataset.menu===previous);
-      if(b)this.menu(b,previous,true,false);
+    if(previous?.context){
+      const section=this.objectSections.find(s=>s.key===previous.key);
+      if(section)this.openFields(section.key,section.label);else this.close();
+    }else if(previous){
+      const b=Array.from(this.extras.querySelectorAll<HTMLButtonElement>("button[data-menu]")).find(i=>i.dataset.menu===previous.key);
+      if(b)this.menu(b,previous.key,true,false);
     }
   }
   openObjectSection(key:string){
@@ -189,20 +203,42 @@ export class TextFormatBar{
     visibleControls(this.fields)[0]?.focus();
     return true;
   }
-  hide(){this.close();this.target=undefined;this.shape=undefined;this.object=false;this.overlapsTopic=undefined;this.root.hidden=true;}
+  openContextSection(section:ObjectSection,point:Point,focus:()=>void){
+    this.close();
+    this.open={key:section.key,fields:true,context:{point,focus}};
+    this.openFields(section.key,section.label);
+    this.placeContext();
+    (visibleControls(this.fields).find(control=>control!==this.contextClose)??this.contextClose).focus({preventScroll:true});
+  }
+  showContext(viewport:ScreenArea){
+    if(!this.open?.context)this.close();
+    this.target=undefined;this.object=false;this.overlapsTopic=undefined;this.root.hidden=true;
+    this.viewport=viewport;this.placeContext();
+  }
+  private placeContext(){
+    const context=this.open?.context,v=this.viewport;if(!context||!v)return;
+    const panel=this.fields,margin=6;
+    panel.toggleAttribute("data-sheet",this.sheet);
+    panel.style.maxWidth=Math.max(1,v.right-v.left-margin*2)+"px";
+    panel.style.width=this.sheet?"440px":"";
+    const width=panel.offsetWidth;
+    const left=this.sheet?(v.left+v.right-width)/2:clamp(context.point.x,v.left+margin,v.right-margin-width);
+    const top=this.occupied.reduce((top,obstacle)=>left<obstacle.right+margin&&left+width>obstacle.left-margin
+      ?Math.max(top,obstacle.bottom+margin):top,v.top+margin);
+    panel.style.maxHeight=Math.max(1,v.bottom-top-margin)+"px";
+    panel.style.left=left+"px";
+    panel.style.top=(this.sheet?v.bottom-margin-panel.offsetHeight:clamp(context.point.y,top,v.bottom-margin-panel.offsetHeight))+"px";
+    panel.style.bottom="auto";
+  }
+  hide(){this.root.hidden=true;this.close();this.target=undefined;this.object=false;this.overlapsTopic=undefined;}
   showObject(anchor:ScreenArea,viewport:ScreenArea,handles:readonly {x:number;y:number}[]=[],overlapsTopic?:(area:ScreenArea)=>boolean){
-    if(!this.object)this.close();this.target=undefined;this.shape=undefined;this.handles=handles;this.object=true;
+    if(!this.object)this.close();this.target=undefined;this.handles=handles;this.object=true;
     this.overlapsTopic=overlapsTopic;
     this.present("object","所选对象工具",anchor,viewport);
   }
-  showShape(target:ShapePaintTarget,anchor:ScreenArea,viewport:ScreenArea,handles:readonly {x:number;y:number}[]){
-    if(this.shape?.id!==target.id)this.close();this.object=false;this.target=undefined;this.shape=target;this.handles=handles;
-    this.overlapsTopic=undefined;
-    this.present("shape","形状外观",anchor,viewport);
-  }
   show(target:FormatTarget,anchor:ScreenArea,viewport:ScreenArea){
     if(this.target?.id!==target.id||this.target?.layout!==target.layout){this.close();this.strip.scrollLeft=0;}
-    this.object=false;this.shape=undefined;this.target=target;this.handles=[];this.overlapsTopic=undefined;
+    this.object=false;this.target=target;this.handles=[];this.overlapsTopic=undefined;
     const label=target.layout==="markdown"?"Markdown 文档格式":target.layout==="sticky"?"便签格式":target.layout==="table"?"表格文字格式":"文字格式";
     this.present(target.layout??"generic",label,anchor,viewport);
   }
@@ -213,12 +249,12 @@ export class TextFormatBar{
     this.root.hidden=!this.docked&&(anchor.right<viewport.left||anchor.left>viewport.right||anchor.bottom<viewport.top||anchor.top>viewport.bottom);
     if(this.root.hidden)return;
     this.extras.hidden=!this.propertiesEnabled||!this.actions.some(a=>!a.hidden)&&!this.sections.some(s=>s.parts.some(p=>!p.hidden));
-    if(this.open?.fields&&!this.open.trigger.getClientRects().length)this.close();
+    if(this.open?.fields&&!this.open.trigger?.getClientRects().length)this.close();
     if(this.object&&this.extras.hidden&&this.layerOrder.hidden){this.root.hidden=true;return;}
     this.renderControls();this.place();
   }
   private placePopup(x:number,y:number,barHeight:number){
-    const op=this.open,v=this.viewport;if(!op||!v)return;
+    const op=this.open,v=this.viewport;if(!op?.trigger||!v)return;
     const panel=op.fields?this.fields:this.popup,margin=6;
     const sheet=op.fields&&this.sheet;
     panel.toggleAttribute("data-sheet",sheet);
@@ -230,17 +266,18 @@ export class TextFormatBar{
       clamp(x+clamp(trigger.left,rail.left,rail.right)-origin.left,v.left+margin,v.right-margin-width);
     const ceiling=this.occupied.reduce((top,obstacle)=>left<obstacle.right+margin&&left+width>obstacle.left-margin
       ?Math.max(top,obstacle.bottom+margin):top,v.top+margin);
-    panel.style.left=left-x+"px";
+    panel.style.left=(op.fields?left:left-x)+"px";
     if(sheet){
       panel.style.maxHeight=Math.max(1,y-ceiling-4)+"px";
-      panel.style.top=ceiling-y+"px";panel.style.bottom="auto";
+      panel.style.top=ceiling+"px";panel.style.bottom="auto";
       return;
     }
     const belowTop=Math.max(y+barHeight+4,ceiling);
     const above=y-4-ceiling,below=v.bottom-margin-belowTop;
     const up=above>=Math.min(panel.scrollHeight,245)||above>below;
     panel.style.maxHeight=Math.max(1,up?above:below)+"px";
-    panel.style.top=up?"auto":belowTop-y+"px";panel.style.bottom=up?barHeight+4+"px":"auto";
+    panel.style.top=op.fields?(up?y-4-panel.offsetHeight:belowTop)+"px":up?"auto":belowTop-y+"px";
+    panel.style.bottom=!op.fields&&up?barHeight+4+"px":"auto";
   }
   private updateScroll(){
     this.back.disabled=this.strip.scrollLeft<=1;

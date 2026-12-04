@@ -17,6 +17,27 @@ def set_workspace_theme(page, theme):
     summary.press("Escape")
 
 
+def open_object_menu(page, *, source=None, position=None):
+    if source is None:
+        page.locator("#canvas").press("Shift+F10")
+    else:
+        source.click(button="right", position=position)
+    return page.locator("#arrange-menu")
+
+
+def open_object_section(page, name):
+    bar = page.locator("#text-format-bar")
+    trigger = bar.get_by_role("button", name=name, exact=True)
+    fields = page.locator("#inspector")
+    if fields.is_visible() and fields.get_attribute("aria-label") == name:
+        return fields
+    if trigger.is_visible():
+        trigger.click()
+    else:
+        open_object_menu(page).get_by_role("menuitem", name=name+"…", exact=True).click()
+    return fields
+
+
 def open_mind_section(page, name):
     panel = page.locator("#mind-quick-panel")
     bar = page.locator("#text-format-bar")

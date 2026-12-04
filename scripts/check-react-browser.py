@@ -14,7 +14,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 from playwright.sync_api import expect, sync_playwright
-from workspace_browser_controls import open_header_disclosure, open_mind_section
+from workspace_browser_controls import open_header_disclosure, open_mind_section, open_object_menu, open_object_section
 from project_test_utils import project_payload
 
 
@@ -50,11 +50,11 @@ def verify_flow_images(context, url):
     if not layer.is_visible():
         page.locator("#toggle-layers").click()
     original, link = selection()
-    layer.click()
-    page.locator("#text-format-bar").get_by_role("button", name="节点图片", exact=True).click()
+    menu = open_object_menu(page, source=layer)
+    expect(page.locator("#text-format-bar")).to_be_hidden()
     svg = b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 40"><rect width="80" height="40" fill="#d21f57"/></svg>'
     with page.expect_file_chooser() as chooser:
-        page.get_by_role("button", name="添加图片…", exact=True).click()
+        menu.get_by_role("menuitem", name="添加节点图片…", exact=True).click()
     chooser.value.set_files({"name": "badge.svg", "mimeType": "image/svg+xml", "buffer": svg})
     expect(page.locator("#status")).to_contain_text("节点图片已更新")
     node, attached_link = selection()
@@ -74,6 +74,7 @@ def verify_flow_images(context, url):
     reopen(saved)
     assert selection()[0].get("assetId")
     layer.click(button="right")
+    page.get_by_role("menuitem", name="节点图片", exact=True).click()
     page.get_by_role("menuitem", name="移除节点图片").click()
     assert selection() == [original, link]
     canvas.press("Control+z")
@@ -122,6 +123,7 @@ def verify_png_export(context, url):
     if not layer.is_visible():
         page.locator("#toggle-layers").click()
     layer.click(button="right")
+    page.get_by_role("menuitem", name="更多操作", exact=True).click()
     page.get_by_role("menuitem", name="隐藏此层").click()
     page.locator("#canvas").focus()
     page.locator("#zoom-in").click()
@@ -222,8 +224,14 @@ def verify_right_pan(page):
 
     canvas.press("v")
     page.mouse.click(x + 60, y + 38, button="right")
+    layers = menu.get_by_role("menuitem", name="图层顺序", exact=True)
+    layers.focus()
+    page.keyboard.press("ArrowRight")
     expect(menu.get_by_role("menuitem", name="置于顶层")).to_be_visible()
     page.keyboard.press("Escape")
+    expect(layers).to_be_focused()
+    page.keyboard.press("Escape")
+    expect(menu).to_be_hidden()
 
     blank = (round(bounds["x"] + bounds["width"] / 4), round(bounds["y"] + bounds["height"] / 4))
     page.mouse.move(*blank)
@@ -283,7 +291,7 @@ def verify(context, url):
     page.get_by_role("button", name="清空图层搜索").click()
     expect(page.locator("#layers .layer")).to_have_count(len(expected["document"]["objects"]))
     layer.click()
-    page.locator("#text-format-bar").get_by_role("button", name="节点文字", exact=True).click()
+    open_object_section(page, "节点文字")
     direction = page.locator('select[name="flow-label-direction"]')
     expect(direction).to_have_value("horizontal")
     expect(page.get_by_role("spinbutton", name="字号", exact=True)).to_have_value("13")
@@ -295,7 +303,7 @@ def verify(context, url):
     assert result["objects"][0]["object"]["labelDirection"] == "vertical", result
     page.locator("#undo").click()
     if not direction.is_visible():
-        page.locator("#text-format-bar").get_by_role("button", name="节点文字", exact=True).click()
+        open_object_section(page, "节点文字")
     expect(direction).to_have_value("horizontal")
     label = page.get_by_role("textbox", name="节点文字", exact=True)
     label.fill("React QA")
@@ -337,7 +345,7 @@ def verify(context, url):
     inline.press("7")
     inline.press("Enter")
     expect(inline).to_be_hidden()
-    page.locator("#text-format-bar").get_by_role("button", name="节点文字", exact=True).click()
+    open_object_section(page, "节点文字")
     expect(label).to_have_value(device["label"].replace("26", "27"))
     label.press("Control+End")
     label.press("Backspace")
@@ -364,7 +372,7 @@ def verify(context, url):
     if not edge_layer.is_visible():
         page.locator("#toggle-layers").click()
     edge_layer.click()
-    page.locator("#text-format-bar").get_by_role("button", name="标签", exact=True).click()
+    open_object_section(page, "标签")
     caption = page.get_by_role("textbox", name="连线标签", exact=True)
     caption.fill("通过")
     caption.press("Enter")
@@ -875,7 +883,7 @@ def verify_desktop_bridge(context, url):
         "x": view["offset"]["x"] + view["zoom"] * (node["at"]["x"] + node["width"] / 2),
         "y": view["offset"]["y"] + view["zoom"] * (node["at"]["y"] + node["height"] / 2),
     })
-    page.locator("#text-format-bar").get_by_role("button", name="节点文字", exact=True).click()
+    open_object_section(page, "节点文字")
     label = page.get_by_role("textbox", name="节点文字", exact=True)
     current_project = json.dumps(snapshot()[1])
     label.focus()
@@ -1075,10 +1083,13 @@ def verify_layer_order(page, invoke):
     check_order("picture", "memo", "guide")
 
     right_click(22, 20)
+    expect(trigger).to_be_hidden()
+    expect(menu.get_by_role("menuitem", name="图层顺序")).to_be_visible()
     page.keyboard.press("Escape")
     canvas.press("Shift+BracketRight")
     check_order("memo", "guide", "picture")
     right_click(92, 120)
+    menu.get_by_role("menuitem", name="图层顺序", exact=True).click()
     menu.get_by_role("menuitem", name="置于底层").click()
     after = check_order("picture", "memo", "guide")
     assert after["document"]["objects"] == before["document"]["objects"]

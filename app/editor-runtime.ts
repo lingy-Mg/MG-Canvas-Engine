@@ -51,9 +51,6 @@ import {inkProperties} from "./ink-properties.ts";
 import {textProperties} from "./text-properties.ts";
 import {shapeProperties} from "./shape-properties.ts";
 import {sectionProperties} from "./section-properties.ts";
-import {planShapeTransform} from "../session/shape-properties.ts";
-import {DEFAULT_SHAPE_STROKE} from "../core/document.ts";
-import {movePatches} from "../session/transform.ts";
 import type {MovePlan} from "../session/transform.ts";
 import {mindProperties} from "./topic-properties.ts";
 import {overlapsArea,placeTopicQuickAdd,topicQuickAddAreas} from "./topic-quick-add.ts";
@@ -183,7 +180,7 @@ const topControls=root.querySelectorAll<HTMLElement>("[data-canvas-top]");
 const phoneSafeArea=root.querySelector<HTMLElement>("#phone-canvas-safe-area");
 const layers=root.querySelector<HTMLElement>("#layers");
 const layerOrder=required<HTMLButtonElement>("layer-order");
-const inspector=required("inspector");
+const inspector=required("inspector"),propertyContent=inspector.querySelector<HTMLElement>("[data-property-content]")!;
 const pngDialog=required<HTMLDialogElement>("png-export-dialog");
 const desktopFileCenter=root.querySelector<HTMLDialogElement>("#desktop-file-center");
 const mindPanel=required("mind-quick-panel"),mindPanelFields=required("mind-panel-fields");
@@ -373,19 +370,16 @@ let space=false,snapMoves=false;
 type RightPress={id:number;start:Point;lastPanPoint?:Point};
 let rightPress:RightPress|undefined;
 let rightContextPointer:number|undefined;
+let touchMenuPress:{id:number;point:Point;time:number}|undefined;
 try{snapMoves=window.localStorage?.getItem(snapStorageKey)==="on";}catch{/* Keep the first-use default in this session. */}
 const projector = new SceneProjection(editor.doc);
-const downstream=new DownstreamAction(editor,projector,fromHover=>{
-  if(reopening||!wholePathMode()||editor.busy||(fromHover&&formatBar.hasOpenOptions))return false;
-  formatBar.close();updateScene();return true;
-},()=>{updateChrome();invalidate();},message=>{
-  savedHint=message;updateStatus();canvas.focus({preventScroll:true});
-},lifetime.signal,formatBar.downstreamButton);
+const downstream=new DownstreamAction(editor,projector,()=>{updateChrome();invalidate();});
 let scenePatchDirty=false;
 let scenePatch:ReadonlyMap<string,DrawGroup>=new Map();
 let lastPick:{screen:Point;touch:boolean;camera:Camera;doc:BoardDocument;patch:typeof scenePatch;visibility:number;
   point:Point;tolerance:number;near:readonly DrawGroup[];hit?:SceneHit}|undefined;
 let inspectorDraft:{form:HTMLElement;reset():boolean;dispose():void;syncMode?():void;syncTheme?(theme:WorkspaceTheme):void}|undefined;
+let imageOptions:ReturnType<typeof imageProperties>["options"]|undefined;
 let sceneDoc = editor.doc;
 let openingProjection:SceneProjection|undefined;
 let scenePreview = editor.preview;
@@ -687,6 +681,7 @@ function showMindPanel(form:HTMLElement,sections:readonly {key:string;label:stri
 }
 function updateSelectionControls(change?:ChangeSet) {
   releaseProperties();resetPropertyPanel(editor);
+  imageOptions=undefined;
   updateLayers(change);
   const item = editor.selectedIds.length===1 && editor.selection ? objectById(editor.doc,editor.selection) : undefined;
   const sections:{key:string;label:string;parts:HTMLElement[]}[]=[],direct:HTMLElement[]=[];
@@ -727,16 +722,11 @@ function updateSelectionControls(change?:ChangeSet) {
       add("geometry","变换",properties.geometry.parentElement!);
     }else if(item.kind==="shape"){
       inspectorDraft=shapeProperties(editor,item,enabled);
-      direct.push(downstream.button);
       const [geometry,style]=Array.from(inspectorDraft.form.children) as HTMLElement[],label=nodeForm(item,inside);
       add("geometry","变换",geometry);add("outline","外观",style);add("label","节点文字",label);inside.append(label);
-      const pictures=node("div",undefined,"object-utilities");
-      actionButton(pictures,inside,item.assetId?"替换图片…":"添加图片…",()=>openPicturePicker({kind:"node",id:item.id}));
-      if(item.assetId)actionButton(pictures,inside,"移除图片",()=>removeNodePicture(item.id));
-      add("node-image","节点图片",pictures);inside.append(pictures);
     }else if(item.kind==="image"){
       const image=imageProperties(editor,item,enabled);inspectorDraft=image;
-      add("geometry","变换",image.form);direct.push(image.actions);
+      add("geometry","变换",image.form);imageOptions=image.options;
     }else if(item.kind==="attachment"){
       const actions=node("div",undefined,"object-utilities"),asset=editor.doc.assets[item.assetId];
       if(!isImageAsset(asset))actions.append(node("span",attachmentSizeLabel(asset.byteLength)));
@@ -744,7 +734,7 @@ function updateSelectionControls(change?:ChangeSet) {
       add("attachment","附件",actions);inside.append(actions);
     }else if(item.kind==="connector"){
       const properties=connectorProperties(editor,item,enabled);
-      inspectorDraft=properties;direct.push(properties.routes);
+      inspectorDraft=properties;
       const [label,style]=Array.from(inspectorDraft.form.children) as HTMLElement[],ends=connectorActions(item,inside);
       add("line","连线样式",style);add("label","标签",label);add("ends","端点与折点",ends);inside.append(ends);
     }else if(item.kind==="ink"&&!ink.drawing){
@@ -779,7 +769,7 @@ function updateSelectionControls(change?:ChangeSet) {
       inspectorDraft=properties;sections.push(...properties.sections);
     }
     if(inspectorDraft&&!inside.contains(inspectorDraft.form))inside.append(inspectorDraft.form);
-    if(item.kind==="text"||item.kind==="image"||item.kind==="ink"){
+    if(item.kind==="text"||item.kind==="ink"){
       const actions=node("div",undefined,"object-utilities");
       const current=()=>inspector.contains(actions)&&editor.selection===item.id&&!editor.selectionLocked;
       for(const [key,label,fn] of [["copy","复制",()=>duplicateStandalone(editor)],["delete","删除",()=>deleteStandalone(editor)],
@@ -795,7 +785,7 @@ function updateSelectionControls(change?:ChangeSet) {
     }
   }
   const group=availableGroupActions();
-  if(group.length){
+  if(group.length&&!contextPropertiesSelection()){
     const box=node("div",undefined,"standalone-actions");
     for(const action of group){
       const b=actionButton(box,inside,groupLabels[action],()=>{if(invokeGroup(action))canvas.focus({preventScroll:true});});
@@ -815,7 +805,7 @@ function updateSelectionControls(change?:ChangeSet) {
     mindPanelAvailable=false;
     mindPanelFields.replaceChildren();delete mindPanelFields.dataset.context;syncMindPanel();
   }
-  inspector.replaceChildren(inside);formatBar.configure(owner,sections,direct);
+  propertyContent.replaceChildren(inside);formatBar.configure(owner,sections,direct);
 
 }
 function focusedMapTopic(map:MindMap):TopicRef|undefined{
@@ -996,8 +986,14 @@ function dragSnapHint():string{
   const tips=editor.draggingCopies?"拖动副本 · "+alignment:alignment+" · Alt / Option 暂停";
   return tips+" · "+mode+" · Esc 取消";
 }
+function contextPropertiesObject(item:BoardObject|undefined){
+  return item?.kind==="image"||item?.kind==="connector"||item?.kind==="shape"&&!isCard(item);
+}
+function contextPropertiesSelection(){
+  return editor.selectedIds.length>0&&editor.selectedIds.every(id=>contextPropertiesObject(editor.doc.objects[id]));
+}
 function hasLayerOrderSelection(){
-  return editor.selectedIds.length>0&&!editor.selectionLocked&&editor.tool==="select"&&!textOverlay.active&&
+  return editor.selectedIds.length>0&&!contextPropertiesSelection()&&!editor.selectionLocked&&editor.tool==="select"&&!textOverlay.active&&
     !inkArmed&&!textArmed&&!paths.mode&&!mind.armed&&!flow.working&&(!flow.mode||flow.mode==="connect");
 }
 function updateChrome() {
@@ -1076,7 +1072,8 @@ function updateChrome() {
     box?.kind==="section"?"双击标题或按 F2 编辑 · 拖边框移动 · 拖四角改大小":
     box?.kind==="text"?"直接输入或双击编辑 · 拖左右手柄改变行宽":
     box?.kind==="path"?"拖角点等比缩放 · 拖圆柄旋转 · 编辑顶点可调整局部轮廓":
-    isCard(box)?"点文字编辑 · 拖动移动 · 拖角点调整大小":box?.kind==="shape"?"直接输入改名 · Tab 连接下一步 · 拖圆柄旋转":box?"拖圆柄旋转 · Shift 每 15° 吸附":"");
+    isCard(box)?"点文字编辑 · 拖动移动 · 拖角点调整大小":box?.kind==="shape"?"直接输入改名 · Tab 连接下一步 · 右键编辑属性":
+    box?.kind==="image"||selectedObject?.kind==="connector"?"右键编辑属性":box?"拖圆柄旋转 · Shift 每 15° 吸附":"");
 
   ui.patch("flow-help",{hidden:!guidance,caption:guidance});
   setPressed("tool-text",textArmed&&!tableArmed&&!cardArmed&&!sectionArmed);
@@ -1500,18 +1497,10 @@ function placeFormattingOverlay(previewingConnection=false){
   }
   const id=editor.selection;
   const selected=id&&(editor.preview?.objects.get(id)??motion.objects.get(id)??editor.doc.objects[id]);
-  if(!textOverlay.active&&editor.selectedIds.length===1&&selected&&selected.kind==="shape"&&!isCard(selected)&&editor.tool==="select"&&!editor.selectionLocked&&!editor.isHidden(selected.id)&&
-    !reopening&&!textArmed&&!inkArmed&&!mind.armed&&!mind.active&&!paths.mode&&!flow.working){
-    const camera=editor.camera,bounds=boxBounds(selected),a=worldToScreen(bounds.min,camera),b=worldToScreen(bounds.max,camera);
-    const handles=[rotationHandle(selected,camera).knob,...RESIZE_CORNERS.map(c=>worldToScreen(cornerPoint(selected,c),camera)),
-      ...PORT_IDS.map(p=>worldToScreen(portWorld(selected,selected.shape,p),camera))];
-    const generation=editor.generation;
-    formatBar.showShape({id:selected.id,fill:selected.fill,stroke:selected.stroke,focus:()=>canvas.focus({preventScroll:true}),applyFill(fill){
-      const item=editor.doc.objects[selected.id];
-      if(item?.kind!=="shape"||editor.selection!==item.id||editor.selectedIds.length!==1||editor.generation!==generation||editor.selectionLocked||editor.busy||textOverlay.active)return;
-      const changes=planShapeTransform(editor.doc,item,{...item.at,shapeStyle:{rotation:item.rotation,strokeWidth:item.strokeWidth??DEFAULT_SHAPE_STROKE,fill}},editor.hiddenIds);
-      if(changes?.size){inspectorDraft?.reset();editor.commitEdit({label:"设置形状填充",patches:movePatches(changes)},generation);}
-    }},{left:a.x,top:Math.min(a.y,handles[0].y-5),right:b.x,bottom:Math.max(b.y,handles[0].y+5)},barSpace,handles);return;
+  if(!textOverlay.active&&contextPropertiesSelection()){
+    if(reopening||!wholePathMode()||editor.busy)formatBar.hide();
+    else formatBar.showContext(barSpace);
+    return;
   }
   if(!textOverlay.active&&!reopening&&!textArmed&&!inkArmed&&!flow.working&&!editor.draggingCopies&&
     (editor.selectedIds.length>1||selected&&selected.kind!=="text"&&selected.kind!=="shape")){
@@ -1871,6 +1860,7 @@ function endRightPan(){
   if(press.lastPanPoint)updateChrome();
 }
 listen(canvas,"pointerdown",event=>{
+  touchMenuPress=undefined;
   if(rightPress)return;
   flushPointerPreview();
   hoverPoint=undefined;requestPointerFeedback();
@@ -1994,6 +1984,9 @@ function startCanvasPointer(event:PointerEvent,finishedText:boolean){
       if(item.kind==="shape")nodeTap={id:event.pointerId,start:p,finish:()=>startFlowLabel(item,p)};
       if(item.kind==="text")nodeTap={id:event.pointerId,start:p,finish:()=>startText(item)};
     }
+    if(touch&&event.button===0&&!handle&&!editor.busy&&wholePathMode()&&contextPropertiesObject(item)){
+      touchMenuPress={id:event.pointerId,point:p,time:event.timeStamp};
+    }
     editor.down(event.pointerId,event.pointerType,p,hit,space||event.button===1,event.shiftKey&&!extendTable);
   }
   try {canvas.setPointerCapture(event.pointerId);}catch{
@@ -2021,6 +2014,7 @@ listen(canvas,"pointerenter",event=>{
 });
 listen(canvas,"pointermove",event=>{
   const bounds=canvas.getBoundingClientRect(),point=local(event,bounds);
+  if(touchMenuPress?.id===event.pointerId&&Math.hypot(point.x-touchMenuPress.point.x,point.y-touchMenuPress.point.y)>=8)touchMenuPress=undefined;
   moveOnCanvas(event,point,bounds);
   rememberPastePointer(event,point);
 });
@@ -2077,6 +2071,8 @@ listen(canvas,"pointerleave",()=>{
 listen(canvas,"pointerup",event=>{
   if(pendingPreview?.id===event.pointerId)pendingPreview=undefined;
   const p=local(event);
+  const press=touchMenuPress?.id===event.pointerId?touchMenuPress:undefined;
+  if(press)touchMenuPress=undefined;
   const overCanvas=event.pointerType==="mouse"&&!event.buttons&&document.elementFromPoint(event.clientX,event.clientY)===canvas;
   if(overCanvas){
     hoverPoint=p;requestPointerFeedback();
@@ -2140,9 +2136,20 @@ listen(canvas,"pointerup",event=>{
     updateChrome();invalidate();return;
   }
   editor.up(event.pointerId,p,hitCanvasMarquee,event.shiftKey,bypassAlignment(event));
+  if(press&&event.timeStamp-press.time>=500&&Math.hypot(p.x-press.point.x,p.y-press.point.y)<8&&
+    document.elementFromPoint(event.clientX,event.clientY)===canvas){
+    const client={x:event.clientX,y:event.clientY},generation=editor.generation,selection=editor.selectedIds;
+    // Let Chromium dispatch the touch-generated click before placing menu items under the finger.
+    requestAnimationFrame(()=>{
+      if(!lifetime.signal.aborted&&editor.generation===generation&&editor.selectedIds===selection)
+        openCanvasContextMenu(p,client,true);
+    });
+    return;
+  }
   finishTap?.();
 });
 const cancelPointer=(event:PointerEvent)=>{
+  if(touchMenuPress?.id===event.pointerId)touchMenuPress=undefined;
   if(pendingPreview?.id===event.pointerId)pendingPreview=undefined;
   if(event.type==="pointercancel"){hoverPoint=undefined;requestPointerFeedback();}
   if(rightPress?.id===event.pointerId){endRightPan();return;}
@@ -2201,6 +2208,7 @@ const geometryArrangeGroups:readonly (readonly ArrangeMenuCommand[])[]=[
 const arrangeBindings=new Map([...layerArrangeGroup,...geometryArrangeGroups.flat()].map(([command,,shortcut])=>[shortcut,command] as const));
 let arrangeSource:HTMLElement|undefined;
 let arrangePoint:Point|undefined;
+const arrangeParents:{items:MenuEntry[];label:string;focusKey:string}[]=[];
 let canvasMenuWorld:Point|undefined;
 let layoutContext:{history:typeof editor.history;ids:readonly Id[];generation:symbol;locks:number;visibility:number}|undefined;
 function dismissArrange(focus=false,preset?:DropNode){
@@ -2212,6 +2220,8 @@ function dismissArrange(focus=false,preset?:DropNode){
     if(source===layerOrder)ui.patch("layer-order",{"aria-expanded":false});
   });
   arrangePoint=undefined;canvasMenuWorld=undefined;layoutContext=undefined;
+  arrangeParents.length=0;
+  downstream.cancel();
   invalidate();
   if(drop&&flow.drop===drop){
     if(!flow.finishDrop(drop,preset)){savedHint="无法在此处创建连线。";updateChrome();invalidate();}
@@ -2251,14 +2261,34 @@ function placeArrange(){
 }
 function showArrange(source:HTMLElement,items:MenuEntry[],label:string,client?:Point){
   arrangeSource=source;arrangePoint=client;
-  present(()=>{
-    ui.menu.set(items);
-    ui.patch("arrange-menu",{hidden:false,"aria-label":label,"data-connection-drop":menuDrop?"true":undefined});
-    if(source===layerOrder)ui.patch("layer-order",{"aria-expanded":true});
+  arrangeParents.length=0;
+  showArrangePage(items,label);
+}
+function previousArrangePage(){
+  const parent=arrangeParents.pop();
+  if(parent)showArrangePage(parent.items,parent.label,parent.focusKey);
+}
+function showArrangePage(items:MenuEntry[],label:string,focusKey?:string){
+  const entries=items.map(item=>{
+    const children=item.children;
+    if(!children)return item;
+    return {...item,run:()=>{
+      arrangeParents.push({items,label,focusKey:item.key});
+      showArrangePage(children,item.label??label);
+    }};
   });
+  if(arrangeParents.length)entries.unshift({key:"back",label:"返回",run:previousArrangePage},{key:"back-separator",separator:true});
+  present(()=>{
+    ui.menu.set(entries);
+    ui.patch("arrange-menu",{hidden:false,"aria-label":label,"data-connection-drop":menuDrop?"true":undefined});
+    if(arrangeSource===layerOrder)ui.patch("layer-order",{"aria-expanded":true});
+  });
+  arrangeMenu.scrollTop=0;
   placeArrange();
   invalidate();
-  const first=enabledMenuItems()[0];
+  const enabled=enabledMenuItems();
+  const key=focusKey??items.find(item=>!item.hidden&&!item.disabled&&!item.separator&&!item.status)?.key;
+  const first=enabled.find(button=>button.dataset.menuKey===key)??enabled[0];
   (first??arrangeMenu).focus({preventScroll:true});first?.scrollIntoView?.({block:"nearest"});
 }
 function arrangeItems(commands:readonly ArrangeMenuCommand[],hidden=false):MenuEntry[]{
@@ -2334,9 +2364,10 @@ function openTopicMenu(ref:TopicRef,client:Point):boolean{
 function openArrange(id:Id|undefined,client:Point,source:HTMLElement,pinIndex?:number){
   dismissArrange();
   if(lockControlsBusy())return false;
+  formatBar.close();
   if(id!==undefined){
     if(!objectById(editor.doc,id))return false;
-    showArrange(source,objectMenu(id,pinIndex),"图层、对齐与流程整理",client);
+    showArrange(source,objectMenu(id,pinIndex),"对象操作",client);
   }else{
     if(source!==canvas)return false;
     const rect=canvas.getBoundingClientRect();
@@ -2358,6 +2389,54 @@ function openArrange(id:Id|undefined,client:Point,source:HTMLElement,pinIndex?:n
   }
   return true;
 }
+function previewDownstream(){
+  if(lockControlsBusy()||!wholePathMode()||!arrangeSource)return;
+  updateScene();
+  const plan=downstream.preview();
+  const items:MenuEntry[]=plan.state==="planned"?[
+    {key:"apply-downstream",label:"应用排列",run:()=>{
+      if(!lockControlsBusy()){
+        const message=downstream.apply();
+        if(message)savedHint=message;
+      }
+      dismissArrange(true);updateStatus();
+    }},
+    {key:"cancel-downstream",label:"取消预览",run:()=>dismissArrange(true)},
+  ]:[
+    {key:"feedback",status:true,label:plan.message},
+    {key:"cancel-downstream",label:"关闭",run:()=>dismissArrange(true)},
+  ];
+  showArrange(arrangeSource,items,"排列后续节点",arrangePoint);
+}
+function contextPropertyItems(id:Id,extra:MenuEntry[]):MenuEntry[]{
+  const {generation,doc,selectedIds}=editor;
+  const current=()=>!lockControlsBusy()&&!textOverlay.active&&!editor.selectionLocked&&
+    editor.generation===generation&&editor.doc===doc&&editor.selectedIds===selectedIds;
+  const run=(action:()=>void)=>()=>{dismissArrange(true);if(current())action();};
+  const items:MenuEntry[]=formatBar.objectSections.map(section=>({
+    key:"properties-"+section.key,label:section.label+"…",run:()=>{
+      const origin=viewport.getBoundingClientRect(),point=arrangePoint;
+      dismissArrange(true);
+      if(!point||!current())return;
+      placeOverlay();
+      formatBar.openContextSection(section,{x:point.x-origin.left,y:point.y-origin.top},()=>canvas.focus({preventScroll:true}));
+    },
+  }));
+  if(selectedIds.length!==1)return items;
+  const item=doc.objects[id],options=imageOptions;
+  if(item?.kind==="image"&&options){
+    items.push({key:"image-options",label:"图片选项",children:[
+      {key:"image-lock-ratio",label:"锁定比例",checked:item.lockAspect!==false,run:run(options.toggleRatio)},
+      {key:"image-restore-ratio",label:"恢复原始比例",run:run(options.restoreRatio)},
+      {key:"image-shadow",label:"图片阴影",checked:item.shadow!==false,run:run(options.toggleShadow)},
+    ]});
+    extra.push({key:"image-duplicate",label:"复制图片",run:run(()=>duplicateStandalone(editor))});
+  }
+  if(item?.kind==="shape")items.push({key:"downstream",label:"排列后续节点…",run:()=>{
+    if(current())previewDownstream();else dismissArrange(true);
+  }});
+  return items;
+}
 function objectMenu(id:Id,pinIndex?:number):MenuEntry[]{
   activateSelectionTool();
   const hidden=editor.isHidden(id);
@@ -2365,17 +2444,21 @@ function objectMenu(id:Id,pinIndex?:number):MenuEntry[]{
   const pin=pinIndex!==undefined&&flow.selectWaypoint(id,pinIndex);
   if(pin){updateChrome();invalidate();}
   const available=hidden?[]:availableGroupActions(),end=(action:()=>void)=>()=>{action();dismissArrange(true);};
-  const items:MenuEntry[]=[{key:"pin",label:"删除此拐点",hidden:!pin,disabled:!pin,run:end(()=>{if(!lockControlsBusy())flow.removeSelectedWaypoint();})},
-    ...arrangeItems(layerArrangeGroup,hidden),{key:"layer-separator",separator:true,hidden}];
-  if(android&&!hidden)items.push({key:"delete-selection",label:"删除所选对象",disabled:editor.selectionLocked,
+  const context=!hidden&&contextPropertiesSelection();
+  const items:MenuEntry[]=[{key:"pin",label:"删除此拐点",hidden:!pin,disabled:!pin,run:end(()=>{if(!lockControlsBusy())flow.removeSelectedWaypoint();})}];
+  const extra:MenuEntry[]=context?[]:items;
+  if(!context)items.push(...arrangeItems(layerArrangeGroup,hidden),{key:"layer-separator",separator:true,hidden});
+  if(context&&!editor.selectionLocked)items.push(...contextPropertyItems(id,extra));
+  if(context||android&&!hidden)extra.push({key:"delete-selection",label:"删除所选对象",shortcut:android?undefined:"Delete",disabled:editor.selectionLocked,
     run:end(()=>{if(!lockControlsBusy())deleteBoardSelection(editor);})});
   const item=objectById(editor.doc,id);
   if(!hidden&&item?.kind==="attachment")items.push({key:"download-attachment",label:"下载附件",run:end(()=>downloadAttachment(id))});
   if(!hidden&&item?.kind==="shape"&&!isCard(item)&&editor.selectedIds.length===1){
-    items.push({key:"node-image",label:item.assetId?"替换节点图片…":"添加节点图片…",disabled:editor.isLocked(id),
-      run:()=>{dismissArrange(true);openPicturePicker({kind:"node",id});}});
-    if(item.assetId)items.push({key:"remove-node-image",label:"移除节点图片",disabled:editor.isLocked(id),
-      run:()=>{dismissArrange(true);removeNodePicture(id);}});
+    const picture:MenuEntry={key:"node-image",label:item.assetId?"替换节点图片…":"添加节点图片…",disabled:editor.isLocked(id),
+      run:()=>{dismissArrange(true);openPicturePicker({kind:"node",id});}};
+    if(item.assetId)items.push({key:"node-image-options",label:"节点图片",disabled:editor.isLocked(id),children:[picture,
+      {key:"remove-node-image",label:"移除节点图片",run:()=>{dismissArrange(true);removeNodePicture(id);}}]});
+    else items.push(picture);
   }
   if(!hidden&&item?.kind==="section"&&editor.selectedIds.length===1){
     items.push({key:"edit-section",label:"编辑区域信息",shortcut:"F2",disabled:editor.isLocked(id),
@@ -2383,7 +2466,7 @@ function objectMenu(id:Id,pinIndex?:number):MenuEntry[]{
       {key:"select-section-contents",label:"选择区域内对象",run:end(()=>selectSectionContents(item))});
   }
   if(!hidden&&editor.selectedIds.some(key=>editor.doc.objects[key]?.kind!=="section"))
-    items.push({key:"wrap-section",label:"为所选对象创建区域框",run:()=>{dismissArrange(true);wrapSelectionInSection();}});
+    extra.push({key:"wrap-section",label:"为所选对象创建区域框",run:()=>{dismissArrange(true);wrapSelectionInSection();}});
   const target=textConversionTarget(item);
   if(!hidden&&target)items.push({key:"convert-text",label:textConversionLabels[target],disabled:editor.isLocked(id)||editor.selectedIds.length!==1,
     run:()=>{dismissArrange(true);convertTextObject(id,target);}});
@@ -2397,16 +2480,26 @@ function objectMenu(id:Id,pinIndex?:number):MenuEntry[]{
   }
   for(const action of Object.keys(groupLabels) as GroupAction[]){
     const enabled=available.includes(action);
-    items.push({key:"group-"+action,group:action,label:groupLabels[action],shortcut:groupKeys[action],hidden:!enabled,disabled:!enabled,
+    if(context&&!enabled)continue;
+    extra.push({key:"group-"+action,group:action,label:groupLabels[action],shortcut:groupKeys[action],hidden:!enabled,disabled:!enabled,
       run:end(()=>invokeGroup(action,action==="enter"?id:undefined))});
   }
-  if(layers)items.push({key:"visibility",label:hidden?restoreCaption(id):"隐藏此层",disabled:lockControlsBusy(),run:end(()=>changeVisibility([id],editor.isHidden(id)))});
-  for(const [i,group] of geometryArrangeGroups.entries()){
-    if(i)items.push({key:"separator-"+i,separator:true,hidden});
-    items.push(...arrangeItems(group,hidden));
+  if(layers)extra.push({key:"visibility",label:hidden?restoreCaption(id):"隐藏此层",disabled:lockControlsBusy(),run:end(()=>changeVisibility([id],editor.isHidden(id)))});
+  const geometry:MenuEntry[]=context?[]:items;
+  if(!context||editor.selectedIds.length>1){
+    for(const [i,group] of geometryArrangeGroups.entries()){
+      if(i)geometry.push({key:"separator-"+i,separator:true,hidden});
+      geometry.push(...arrangeItems(group,hidden));
+    }
+  }
+  if(context){
+    items.push({key:"layer-order-actions",label:"图层顺序",children:arrangeItems(layerArrangeGroup)});
+    if(geometry.length)items.push({key:"geometry-actions",label:"对齐与分布",children:geometry});
+    items.push({key:"object-actions",label:"更多操作",children:extra});
   }
   layoutContext={history:editor.history,ids:editor.selectedIds,generation:editor.generation,locks:editor.lockRevision,visibility:editor.visibilityRevision};
-  items.push({key:"layout",label:"按连接关系整理所选流程",flowLayout:"true",hidden:hidden||!editor.selectedIds.some(key=>editor.doc.objects[key]?.kind==="shape"),run:applyMenuLayout},
+  items.push({key:"layout",label:"按连接关系整理所选流程",flowLayout:"true",
+    hidden:hidden||context&&editor.selectedIds.length<2||!editor.selectedIds.some(key=>editor.doc.objects[key]?.kind==="shape"),run:applyMenuLayout},
     {key:"feedback",status:true,hidden:true});
   return items;
 }
@@ -2429,7 +2522,14 @@ function applyMenuLayout(){
 ui.on("arrange-menu","keydown",event=>{
   const key=event.key;
   if(key==="Tab"){dismissArrange(true);return;}
-  if(key==="Escape"){event.preventDefault();event.stopPropagation();dismissArrange(true);return;}
+  if(key==="Escape"||key==="ArrowLeft"&&arrangeParents.length){
+    event.preventDefault();event.stopPropagation();
+    if(arrangeParents.length)previousArrangePage();else dismissArrange(true);
+    return;
+  }
+  if(key==="ArrowRight"&&event.target instanceof HTMLButtonElement&&event.target.getAttribute("aria-haspopup")==="menu"){
+    event.preventDefault();event.stopPropagation();event.target.click();return;
+  }
   if(key!=="ArrowDown"&&key!=="ArrowUp"&&key!=="Home"&&key!=="End")return;
   event.preventDefault();event.stopPropagation();
   const items=enabledMenuItems();
@@ -2448,7 +2548,7 @@ function matchingControl(host:HTMLElement,control:HTMLElement){
     control.getAttribute("aria-label")?el.getAttribute("aria-label")===control.getAttribute("aria-label"):el.textContent===control.textContent);
 }
 function finishForControl(event:Event){
-  if(event.target instanceof Node&&formatBar.root.contains(event.target))return;
+  if(event.target instanceof Node&&(formatBar.root.contains(event.target)||inspector.contains(event.target)))return;
   if(!textOverlay.active||desktop&&reopening)return;
   if(event.target instanceof Node&&(fitButton.contains(event.target)||redoButton.contains(event.target))){
     if(event.type==="pointerdown")event.preventDefault();
@@ -2498,7 +2598,7 @@ listen(document,"click",event=>{if(event.detail===0)finishForControl(event);},tr
 listen(document,"wheel",event=>{
   if(event.target===canvas||textOverlay.inComposition)return;
   if(outlineEditor.active&&event.target instanceof Node&&outlineEditor.root.contains(event.target))return;
-  if(!(event.target instanceof Node&&formatBar.root.contains(event.target)))textOverlay.finishOutside(event.target);
+  if(!(event.target instanceof Node&&(formatBar.root.contains(event.target)||inspector.contains(event.target))))textOverlay.finishOutside(event.target);
 },{capture:true,passive:true});
 listen(root,"wheel",event=>{
   const field=event.target;
@@ -2542,7 +2642,7 @@ listen(document,"keydown",event=>{
   }
   void save();
 },true);
-listen(window,"blur",()=>{hoverPoint=undefined;flow.clearHover();requestPointerFeedback();dismissArrange();});
+listen(window,"blur",()=>{touchMenuPress=undefined;hoverPoint=undefined;flow.clearHover();requestPointerFeedback();dismissArrange();});
 listen(window,"resize",placeArrange);
 listen(window.visualViewport,"resize",placeArrange);
 listen(window.visualViewport,"scroll",placeArrange);
@@ -2550,6 +2650,7 @@ listen(canvas,"contextmenu",event=>{
   event.preventDefault();
   // The browser can dispatch contextmenu on press or release. Handle the tracked mouse gesture once on release.
   if(event.button===2&&event.pointerId===rightContextPointer)return;
+  if(event.pointerType==="touch"&&touchMenuPress?.id===event.pointerId)return;
   openCanvasContextMenu(local(event),{x:event.clientX,y:event.clientY},event.pointerType==="touch");
 });
 function openCanvasContextMenu(point:Point,client:Point,touch=false){
@@ -4821,7 +4922,10 @@ if(phoneView){
       if(dialog.dispatchEvent(new Event("cancel",{cancelable:true})))dialog.close();
       return true;
     }
-    if(!arrangeMenu.hidden){dismissArrange(true);return true;}
+    if(!arrangeMenu.hidden){
+      if(arrangeParents.length)previousArrangePage();else dismissArrange(true);
+      return true;
+    }
     if(creationOpen()){setCreationTools(false,true);return true;}
     if(panel){dismissCanvasPanel();return true;}
     if(textOverlay.active){textOverlay.finishOutside(null);return true;}

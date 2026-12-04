@@ -17,15 +17,6 @@ export function connectorProperties(editor:EditorSession,item:Connector,enabled:
   const update=(d:BoardDocument,patch:Partial<ConnectorStyle>)=>{
     const s=line(d);return planConnectorStyle(d,s,{arrow:s.arrow,routing:s.routing,label:s.label,...patch});
   };
-  const routes=document.createElement("div");routes.style.display="contents";
-  const choices=propertyWidget(routes,{kind:"routes"},form);
-  for(const button of choices.querySelectorAll<HTMLButtonElement>("[data-route]")){
-    const routing=button.dataset.route as "curve"|"orthogonal";
-    button.addEventListener("click",()=>live.write(button,"修改连线走线",d=>update(d,{routing}),false));
-    live.watch(()=>button.setAttribute("aria-pressed",String(line(editor.doc).routing===routing)));
-  }
-  const straight=choices.querySelector<HTMLElement>(".format-caption")!;
-  live.watch(()=>{straight.hidden=line(editor.doc).routing!=="straight";});
   const labelFields=propertySection(form,"连线标签");
   const label=propertyWidget(labelFields,{kind:"input",name:"connectorLabel",label:"连线标签",
     placeholder:"连线标签",className:"flat-input"}) as HTMLInputElement;
@@ -40,5 +31,5 @@ export function connectorProperties(editor:EditorSession,item:Connector,enabled:
   live.watch(()=>{route.value=line(editor.doc).routing;arrow.value=line(editor.doc).arrow;});
   liveColor(live,()=>editor.doc,grid,"connectorStroke","描边颜色",d=>line(d).stroke,(d,stroke)=>update(d,{stroke}));
   live.number(grid,"connectorWidth","描边粗细",d=>line(d).strokeWidth??DEFAULT_CONNECTOR_STROKE,(d,strokeWidth)=>update(d,{strokeWidth}),.25,MAX_CONNECTOR_STROKE);
-  return {...live,routes};
+  return live;
 }

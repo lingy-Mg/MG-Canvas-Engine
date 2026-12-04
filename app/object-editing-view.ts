@@ -2,18 +2,16 @@ import type {FormatChange,FormatGesture,FormatTarget,ObjectSection} from "./text
 import type {MarkdownAction} from "../features/markdown-format.ts";
 import type {PropertyOutlet} from "./property-view.ts";
 
-export type ShapePaintTarget=Readonly<{id:string;fill:string;stroke:string;applyFill:(color:string)=>void;focus:()=>void}>;
 export type TableAction="whole"|"row"|"col"|"addRow"|"addCol";
 export type TableMenuChoice={label:string;disabled?:boolean;run:()=>void};
 export type TextFieldSpec={mode:"text"|"topic"|"label"|"cell";text:string;autoWidth?:boolean;finish:(save:boolean)=>void};
 export type MountedTextField={frame:HTMLElement;input:HTMLTextAreaElement;actions:HTMLElement|null;close:()=>void};
 export type CardFieldSpec={kind:"sticky"|"markdown";changeMode:()=>void};
 export type ToolbarModel={
-  target?:FormatTarget;shape?:ShapePaintTarget;sections:readonly ObjectSection[];actions:readonly HTMLElement[];
+  target?:FormatTarget;sections:readonly ObjectSection[];actions:readonly HTMLElement[];
   open?:string;fieldsOpen:boolean;
   apply:(change:FormatChange,gesture?:FormatGesture)=>void;
   markdown:(command:MarkdownAction)=>void;
-  paintFill:(color:string)=>void;
   menu:(button:HTMLButtonElement,key:string,fields:boolean,keyboard:boolean)=>void;
   history:(redo:boolean)=>boolean;
 };

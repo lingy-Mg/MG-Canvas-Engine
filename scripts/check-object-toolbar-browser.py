@@ -7,7 +7,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 
 from playwright.sync_api import expect, sync_playwright
-from workspace_browser_controls import open_mind_section, set_workspace_theme
+from workspace_browser_controls import open_mind_section, open_object_menu, open_object_section, set_workspace_theme
 from project_test_utils import project_payload
 
 
@@ -231,7 +231,7 @@ def check_table_switch(p,memo,shots):
         p.keyboard.press("End")
         transform=strip.get_by_role("button",name="变换",exact=True)
         expect(transform).to_be_focused()
-        p.keyboard.press("Enter");expect(bar.locator('#inspector [name="x"]')).to_be_focused()
+        p.keyboard.press("Enter");expect(p.locator('#inspector [name="x"]')).to_be_focused()
         p.keyboard.press("Escape");expect(transform).to_be_focused()
         assert transform.evaluate("b=>{const t=b.getBoundingClientRect(),s=b.closest('.format-strip').getBoundingClientRect();return t.left>=s.left-1&&t.right<=s.right+1}")
         if shots:p.screenshot(path=shots/f"M5BA-Toolbar-table-{theme}-narrow.png")
@@ -249,11 +249,10 @@ def migrated(p,shots):
     fixture=Path(__file__).resolve().parents[1]/"docs/fixtures/M5S-Cubic-Paths.mgcanvas"
     board=json.loads(fixture.read_bytes());p.set_viewport_size({"width":1180,"height":760});load(p,board)
     set_workspace_theme(p,"dark")
-    bar=p.locator("#text-format-bar");options=bar.locator("#inspector")
+    bar=p.locator("#text-format-bar");options=p.locator("#inspector")
     def state(id):return export(p)["document"]["objects"][id]
     def open_group(name):
-        b=bar.get_by_role("button",name=name,exact=True)
-        if b.get_attribute("aria-expanded")!="true":b.click()
+        open_object_section(p,name)
         expect(options).to_be_visible()
     for id,section,field,path,value in [
         ("flow-submit","变换","radius",["cornerRadius"],15),
@@ -263,7 +262,9 @@ def migrated(p,shots):
         ("sample-ink","笔迹样式","selectedInkWidth",["baseWidth"],13),
         ("qa-label","变换","textRotation",["rotation"],45),
         ("qa-picture","变换","x",["at","x"],137)]:
-        choose(p,id);check_rail(p)
+        choose(p,id)
+        if id.startswith("flow-") or id=="qa-picture":expect(bar).to_be_hidden()
+        else:check_rail(p)
         if shots:p.screenshot(path=shots/f"toolbar-{id}-dark.png")
         open_group(section)
         f=options.locator(f'[name="{field}"]');expect(f).to_be_visible()
@@ -274,20 +275,30 @@ def migrated(p,shots):
         assert abs(v-(value*3.141592653589793/180 if field=="textRotation" else value))<1e-6,(field,v)
         p.locator("#undo").click();assert state(id)==before,(field,"undo")
         p.locator("#redo").click();assert state(id)==after,(field,"redo")
-    choose(p,"qa-picture");shadow=bar.get_by_role("checkbox",name="图片阴影");lock=bar.get_by_role("checkbox",name="锁定图片宽高比")
-    expect(shadow).to_be_checked();shadow.uncheck();expect(shadow).not_to_be_checked()
+    choose(p,"qa-picture");menu=open_object_menu(p)
+    shadow=menu.get_by_role("menuitemcheckbox",name="图片阴影");lock=menu.get_by_role("menuitemcheckbox",name="锁定比例")
+    picture_options=menu.get_by_role("menuitem",name="图片选项",exact=True)
+    expect(menu.get_by_role("menuitem")).to_have_count(4)
+    if shots:p.screenshot(path=shots/"image-context-menu.png")
+    picture_options.click()
+    menu.get_by_role("menuitem",name="返回",exact=True).click()
+    expect(picture_options).to_be_focused()
+    picture_options.click()
+    expect(shadow).to_be_checked();shadow.click()
     projected=export(p);image=projected["document"]["objects"]["qa-picture"]
     assert image.get("shadow") is False or "qa-picture" in projected.get("shadowlessImages",[])
     assert projected["assets"]==board["assets"]
-    p.locator("#undo").click();expect(shadow).to_be_checked()
-    p.locator("#redo").click();expect(shadow).not_to_be_checked()
-    lock.uncheck();open_group("变换")
+    p.locator("#undo").click();open_object_menu(p);picture_options.click();expect(shadow).to_be_checked()
+    p.locator("#redo").click();open_object_menu(p);picture_options.click();expect(shadow).not_to_be_checked()
+    expect(lock).to_be_checked();lock.click();open_group("变换")
     options.locator('[name="height"]').fill("23");p.keyboard.press("Escape")
-    bar.get_by_role("button",name="恢复原始比例").click()
+    open_object_menu(p);picture_options.click()
+    menu.get_by_role("menuitem",name="恢复原始比例").click()
     img=state("qa-picture");asset=board["document"]["assets"][img["assetId"]]
     assert abs(img["width"]/img["height"]-asset["pixelWidth"]/asset["pixelHeight"])<.022
     saved=export(p,disk=True);load(p,saved);choose(p,"qa-picture")
-    expect(shadow).not_to_be_checked();expect(lock).not_to_be_checked()
+    open_object_menu(p);picture_options.click();expect(shadow).not_to_be_checked();expect(lock).not_to_be_checked()
+    p.keyboard.press("Escape");p.keyboard.press("Escape")
     for id,group,marker in [("flow-first","端点与折点","端点"),("flow-submit","节点文字","节点文字"),("closed-path","路径样式","填充")]:
         choose(p,id);open_group(group);expect(options).to_contain_text(marker)
     choose(p,"mind-booking")
@@ -297,7 +308,7 @@ def migrated(p,shots):
     choose(p,"qa-label");open_group("更多");react_control(options.locator("summary").first)
     choose(p,"flow-submit");open_group("节点文字")
     label=options.get_by_role("textbox",name="节点文字");remove=options.get_by_role("button",name="删除节点")
-    for control in [bar,options,label,remove,bar.get_by_role("button",name="排列后续节点")]:
+    for control in [options,label,remove]:
         react_control(control)
     original=state("flow-submit");label.focus();label.press("Control+a")
     native_field=label.element_handle()
@@ -339,14 +350,19 @@ def migrated(p,shots):
     before=state("flow-submit")["at"]["x"];options.locator('[name="deltaX"]').fill("12")
     assert state("flow-submit")["at"]["x"]==before+12
     p.locator("#undo").click();assert state("flow-submit")["at"]["x"]==before
-    open_group("流程组");options.get_by_role("button",name="创建流程组").click()
+    align=open_object_menu(p).get_by_role("menuitem",name="对齐与分布")
+    align.click();expect(menu.get_by_role("menuitem",name="水平居中")).to_be_enabled()
+    expect(menu.get_by_role("menuitem",name="水平等距分布")).to_be_disabled()
+    p.keyboard.press("ArrowLeft");expect(align).to_be_focused()
+    menu.get_by_role("menuitem",name="更多操作").click()
+    menu.get_by_role("menuitem",name="创建流程组").click()
     assert export(p)["document"]["flowGroups"]["members"]
-    open_group("流程组");expect(options.get_by_role("button",name="取消分组")).to_be_visible()
-    options.get_by_role("button",name="取消分组").click()
+    open_object_menu(p).get_by_role("menuitem",name="更多操作").click()
+    menu.get_by_role("menuitem",name="取消分组").click()
     for id,group in [("qa-picture","变换"),("flow-submit","变换"),("flow-first","端点与折点"),("open-path","路径样式"),("sample-ink","笔迹样式")]:
         p.set_viewport_size({"width":320,"height":640});p.locator("#fit").click();choose(p,id)
         open_group(group)
-        for el in [bar,options]:
+        for el in [options]+([bar] if bar.is_visible() else []):
             box=el.bounding_box();assert box["x"]>=-1 and box["x"]+box["width"]<=321 and box["y"]>=0 and box["y"]+box["height"]<=641,(id,box)
         p.keyboard.press("Escape")
     assert not errors,errors

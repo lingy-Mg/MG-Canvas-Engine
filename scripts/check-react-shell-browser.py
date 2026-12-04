@@ -7,7 +7,7 @@ import subprocess
 
 from project_test_utils import project_payload
 from playwright.sync_api import expect, sync_playwright
-from workspace_browser_controls import open_header_disclosure, set_workspace_theme
+from workspace_browser_controls import open_header_disclosure, open_object_menu, open_object_section, set_workspace_theme
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -43,6 +43,7 @@ def check(page, entry):
     menu = page.locator("#arrange-menu")
     source.click(button="right")
     expect(menu).to_be_visible()
+    menu.get_by_role("menuitem", name="更多操作").click()
     visibility = menu.locator("[data-visibility-action=toggle]")
     visibility.click()
     expect(source).to_have_attribute("data-hidden", "true")
@@ -74,17 +75,18 @@ def check(page, entry):
         expect(menu).to_be_hidden()
         expect(canvas).to_be_focused()
     page.locator("#toggle-layers").click()
-    source.click()
     bar = page.locator("#text-format-bar")
-    downstream = bar.locator('[data-action="arrange-downstream"]')
+    downstream = open_object_menu(page,source=source).get_by_role("menuitem",name="排列后续节点…",exact=True)
+    expect(bar).to_be_hidden()
     expect(downstream).to_be_visible()
     # Verify these two regressions on the visible controls, including the summary itself.
     owned = "el => Object.keys(el).some(key => key.startsWith('__reactFiber$'))"
     ownership = {"downstream": downstream.evaluate(owned)}
+    page.keyboard.press("Escape")
     layers.locator('[data-id="flow-heading"]').click()
     page.locator("#close-layers").click()
     bar.get_by_role("button", name="更多", exact=True).click()
-    disclosure = bar.locator("details.advanced-properties")
+    disclosure = page.locator("#inspector details.advanced-properties")
     summary = disclosure.locator(":scope > summary")
     expect(summary).to_have_text("完整文字属性")
     ownership.update({"details": disclosure.evaluate(owned), "summary": summary.evaluate(owned)})
@@ -228,7 +230,7 @@ def check_compact(page, entry, screenshots):
     history = page.locator("#file-history summary")
     history.focus()
     page.keyboard.press("Enter")
-    for id in ("project-open", "project-export", "open"):
+    for id in ("project-open", "project-export", "project-export-editable", "project-export-markdown", "project-export-png", "open"):
         page.keyboard.press("Tab")
         expect(page.locator("#" + id)).to_be_focused()
     expect(page.locator("#open")).to_be_focused()
@@ -258,7 +260,7 @@ def check_compact(page, entry, screenshots):
     page.keyboard.press("Tab")
     expect(page.get_by_role("button", name="关闭视图设置")).to_be_focused()
     page.keyboard.press("Tab")
-    expect(page.locator("#theme-system")).to_be_focused()
+    expect(page.locator('#workspace-theme input:checked')).to_be_focused()
     page.keyboard.press("Tab")
     expect(page.locator("#frame-rate")).to_be_focused()
     page.keyboard.press("Escape")
@@ -335,12 +337,11 @@ def check_compact(page, entry, screenshots):
     node = page.locator('#layers [data-id="flow-submit"]')
     node.click()
     search.fill("")
-    edit_node = strip.get_by_role("button", name="节点文字", exact=True)
-    edit_node.click()
+    fields = open_object_section(page, "节点文字")
     label = page.get_by_role("textbox", name="节点文字", exact=True)
     label.fill("小窗编辑")
     label.press("Enter")
-    strip.get_by_role("button", name="收起属性", exact=True).click()
+    fields.get_by_role("button", name="收起属性", exact=True).click()
     expect(node).to_contain_text("小窗编辑")
     page.locator("#undo").click()
     expect(node).to_contain_text("提交预约")

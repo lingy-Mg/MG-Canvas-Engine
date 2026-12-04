@@ -6,6 +6,7 @@ from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
 from project_test_utils import project_payload
+from workspace_browser_controls import open_object_section
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -446,9 +447,8 @@ def number_wheel(board):
     p = board.p
     board.open(project(shape("a","起始节点",0,0),mind()))
     p.mouse.click(*board.node("a"))
-    bar = p.locator("#text-format-bar")
-    bar.get_by_role("button",name="变换",exact=True).click()
-    field = bar.get_by_role("spinbutton",name="X",exact=True)
+    fields = open_object_section(p,"变换")
+    field = fields.get_by_role("spinbutton",name="X",exact=True)
     expect(field).to_be_visible()
     field.click()
     expect(field).to_have_value("0")
@@ -878,8 +878,7 @@ def select_all_fields(board):
 
     p.mouse.click(*board.at((451,267)))
     assert board.read()["selection"]["ids"] == ["wire"]
-    bar.get_by_role("button",name="标签",exact=True).click()
-    label = bar.get_by_role("textbox",name="连线标签",exact=True)
+    label = open_object_section(p,"标签").get_by_role("textbox",name="连线标签",exact=True)
     label.click()
     read["connector"]=select_all_in_field(label)
     p.keyboard.press("Escape")
@@ -913,9 +912,8 @@ def select_all_number(board):
     p = board.p
     board.open(select_all_focus_project())
     p.mouse.click(*board.node("a"))
-    bar = p.locator("#text-format-bar")
-    bar.get_by_role("button",name="变换",exact=True).click()
-    field = bar.get_by_role("spinbutton",name="X",exact=True)
+    fields = open_object_section(p,"变换")
+    field = fields.get_by_role("spinbutton",name="X",exact=True)
     field.click()
     expect(field).to_have_value("123")
     p.keyboard.press("End")

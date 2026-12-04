@@ -5,7 +5,7 @@ from pathlib import Path
 
 from project_test_utils import project_payload
 from playwright.sync_api import expect, sync_playwright
-from workspace_browser_controls import open_header_disclosure, open_mind_section, set_workspace_theme
+from workspace_browser_controls import open_header_disclosure, open_mind_section, open_object_menu, open_object_section, set_workspace_theme
 
 
 FIXTURES = Path(__file__).resolve().parents[1] / "docs/fixtures"
@@ -47,7 +47,8 @@ def ticks(page):
 
 def group(page,label):
     trigger=page.locator("#text-format-bar .format-strip").get_by_role("button",name=label,exact=True)
-    if trigger.get_attribute("aria-expanded")!="true":trigger.click()
+    if not trigger.is_visible():open_object_section(page,label)
+    elif trigger.get_attribute("aria-expanded")!="true":trigger.click()
 
 
 def full_text(page):
@@ -311,10 +312,18 @@ def other_panels(page):
             select(page,key)
             if name=="textSize":full_text(page)
             elif name!="imageAspectLock":group(page,{"width":"变换","strokeWidth":"外观","connectorRoute":"连线样式","selectedInkWidth":"笔迹样式"}.get(name,"路径样式"))
-            field=page.locator(f'#text-format-bar [name="{name}"]').first
+            if name=="imageAspectLock":
+                shell=open_object_menu(page)
+                shell.get_by_role("menuitem",name="图片选项").click()
+                field=shell.get_by_role("menuitemcheckbox",name="锁定比例")
+            else:
+                shell=page.locator("#inspector")
+                field=shell.locator(f'[name="{name}"]').first
             field.scroll_into_view_if_needed();expect(field).to_be_visible()
-            shell=page.locator("#inspector") if name!="imageAspectLock" else page.locator("#text-format-bar")
             assert shell.evaluate("n=>n.scrollWidth<=n.clientWidth+1"),(key,theme)
+            if name=="imageAspectLock":
+                page.keyboard.press("Escape")
+                page.keyboard.press("Escape")
         page.locator("#canvas").focus()
         page.keyboard.press("Control+a");group(page,"整体位移")
         expect(page.locator('#inspector [name="deltaX"]')).to_be_visible()
@@ -331,7 +340,9 @@ def shape_palette(page,project,output):
     load(page,project,"front")
     select(page,"front")
     bar=page.locator("#text-format-bar")
-    clear=bar.get_by_role("button",name="无填充",exact=True)
+    expect(bar).to_be_hidden()
+    fields=open_object_section(page,"外观")
+    clear=fields.get_by_role("button",name="无填充",exact=True)
     clear.click()
     expect(clear).to_have_attribute("aria-pressed","true")
     assert export_board(page)["document"]["objects"]["front"]==dict(shape,fill="transparent")
@@ -343,10 +354,7 @@ def shape_palette(page,project,output):
         surface="#121214" if theme=="dark" else "#fff1cb"
         assert sample==list(bytes.fromhex(surface[1:])),(theme,sample)
         assert contrast(page.evaluate("window.paints['流程步骤'].ink"),surface)>=4.5
-        canvas=page.locator("#canvas").bounding_box()
-        b=bar.bounding_box();bx=b["x"]-canvas["x"];by=b["y"]-canvas["y"]
-        for px,py in ((x+w/2,y-42),(x,y+h/2),(x+w,y+h/2),(x+w/2,y),(x+w/2,y+h),(x,y),(x+w,y+h)):
-            assert not (bx-8<=px<=bx+b["width"]+8 and by-8<=py<=by+b["height"]+8),(theme,b,px,py)
+        expect(bar).to_be_hidden()
         if output:page.screenshot(path=output/("shape-"+theme+".png"))
     page.locator("#undo").click()
     assert export_board(page)["document"]["objects"]["front"]==shape
@@ -359,17 +367,18 @@ def shape_palette(page,project,output):
     page.mouse.move(x,y);page.mouse.down();page.mouse.move(x+30,y+20,steps=5);page.mouse.up()
     moved=export_board(page)["document"]["objects"]
     assert moved["front"]["at"]!=shape["at"] and moved["under"]==under and moved[edge["id"]]==edge
-    blue=bar.get_by_role("button",name="浅蓝",exact=True)
+    open_object_section(page,"外观")
+    blue=fields.get_by_role("button",name="浅蓝",exact=True)
     blue.click()
     result=export_board(page)
     assert result["document"]["objects"]["front"]["fill"]=="#dbeafe"
-    red=bar.get_by_role("button",name="边框红色",exact=True)
+    red=fields.get_by_role("button",name="边框红色",exact=True)
     group(page,"外观");red.click()
     def appearance():
         item=export_board(page)["document"]["objects"]["front"]
         return item["fill"],item["stroke"]
     assert appearance()==("#dbeafe","#bd4054")
-    clear.click()
+    group(page,"外观");clear.click()
     assert appearance()==("transparent","#bd4054")
     page.locator("#undo").click()
     assert appearance()==("#dbeafe","#bd4054")
@@ -387,9 +396,10 @@ def shape_palette(page,project,output):
         rect=page.evaluate("shapeBox")
         assert sample(rect["x"]+rect["w"]*.4,rect["y"])==[189,64,84]
         select(page,"front")
+        group(page,"外观")
         expect(clear).to_have_attribute("aria-pressed","true")
         group(page,"外观");expect(red).to_have_attribute("aria-pressed","true");page.keyboard.press("Escape")
-    blue.click()
+    group(page,"外观");blue.click()
     filled_board=export_board(page)
     for theme in ("dark","light"):
         set_workspace_theme(page,theme);deselect()
@@ -403,22 +413,24 @@ def shape_palette(page,project,output):
             assert edge_color==[189,64,84] and inside==[219,234,254]
         assert export_board(page)["document"]["objects"]==filled_board["document"]["objects"]
     load(page,filled_board,"front");select(page,"front")
+    group(page,"外观")
     expect(blue).to_have_attribute("aria-pressed","true")
     group(page,"外观");expect(red).to_have_attribute("aria-pressed","true");page.keyboard.press("Escape")
-    clear.click()
+    group(page,"外观");clear.click()
     saved=export_board(page)
     load(page,saved,"front");select(page,"front")
+    group(page,"外观")
     expect(clear).to_have_attribute("aria-pressed","true")
     group(page,"外观");expect(red).to_have_attribute("aria-pressed","true");page.keyboard.press("Escape")
     assert export_board(page)["document"]["objects"]==saved["document"]["objects"]
     # Also retain the actual chosen pigment when it almost matches the underlying shape.
-    pale=bar.get_by_role("textbox",name="描边颜色",exact=True)
+    pale=fields.get_by_role("textbox",name="描边颜色",exact=True)
     group(page,"外观");pale.fill("#fff1cc");pale.press("Enter");deselect()
     rect=page.evaluate("shapeBox")
     assert sample(rect["x"]+rect["w"]*.4,rect["y"])==[255,241,204]
     select(page,"under")
-    clear.click()
-    custom=bar.get_by_role("textbox",name="描边颜色",exact=True)
+    group(page,"外观");clear.click()
+    custom=fields.get_by_role("textbox",name="描边颜色",exact=True)
     group(page,"外观");custom.fill("#229966");custom.press("Enter")
     ordinary=export_board(page)["document"]["objects"]["under"]
     assert (ordinary["fill"],ordinary["stroke"])==("transparent","#229966")
@@ -446,8 +458,6 @@ def live_field_recovery(page):
     initial=project["document"]["objects"][name]["width"]
     group(page,"变换");field.fill("")
     assert size()==initial
-    # Resizing the object can move a neighboring hover action underneath a stationary pointer.
-    page.locator('[data-action="arrange-downstream"]').hover()
     expect(field).to_be_visible();expect(field).to_be_focused()
     for digit,expected in (("2",2),("6",26),("4",264)):
         field.press(digit)

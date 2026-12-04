@@ -5,7 +5,7 @@ from pathlib import Path
 
 from project_test_utils import project_payload
 from playwright.sync_api import expect, sync_playwright
-from workspace_browser_controls import open_header_disclosure, open_mind_section, set_workspace_theme
+from workspace_browser_controls import open_header_disclosure, open_mind_section, open_object_section, set_workspace_theme
 
 
 def show(page, panel):
@@ -92,17 +92,14 @@ def check_layout(page, entry, width, height, output):
         page.keyboard.press("Escape")
         expect(page.locator("#file-history")).not_to_have_attribute("open", "")
         select(page, "flow-source")
-        trigger=page.locator("#text-format-bar").get_by_role("button",name="变换",exact=True)
-        page.evaluate("new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))")
-        assert trigger.is_visible(), (width,theme,page.locator("#tool-select").get_attribute("aria-pressed"),page.locator("#text-format-bar").get_attribute("data-layout"),page.locator("#layers [aria-pressed=true]").all_text_contents())
-        trigger.click()
+        open_object_section(page, "变换")
         p = initial.bounding_box()
         assert p["x"] > bounds["x"] and p["x"] + p["width"] < width
         assert initial.evaluate("n=>n.scrollWidth===n.clientWidth")
         assert canvas.bounding_box() == bounds
         initial.locator('input[name="x"]').focus()
         assert initial.locator('input[name="x"]').evaluate("n=>n.closest('label').matches(':focus-within')")
-        page.keyboard.press("Escape");expect(trigger).to_be_focused()
+        page.keyboard.press("Escape");expect(canvas).to_be_focused()
         use_tool(page, "shapes")
         check_strip(page,"#main-tools");check_strip(page,"#shape-palette")
         page.locator("#main-tools").evaluate("n=>n.scrollLeft=0")

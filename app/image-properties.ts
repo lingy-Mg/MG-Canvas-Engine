@@ -1,4 +1,3 @@
-import {propertyWidget} from "./property-view.ts";
 import type {BoardDocument,ImageObject} from "../core/document.ts";
 import {planImageTransform} from "../session/image-properties.ts";
 import type {ImageTransform} from "../session/image-properties.ts";
@@ -17,15 +16,13 @@ export function imageProperties(editor:EditorSession,item:ImageObject,enabled:()
       (d,n)=>change(d,{[key]:n,ratioDriver:size?key:undefined}),size?1:undefined,undefined,true);
   }
   live.number(grid,"rotation","旋转 °",d=>inspectorDegrees(image(d).rotation),(d,n)=>change(d,{imageRotation:n*Math.PI/180}));
-  const row=document.createElement("div");row.style.display="contents";
-  const options=propertyWidget(row,{kind:"image-options"},form);
-  const [lock,shadow]=Array.from(options.querySelectorAll("input")),restore=options.querySelector("button")!;
-  lock.addEventListener("change",()=>live.write(lock,"修改图片比例锁定",d=>change(d,{lockRatio:lock.checked}),false));
-  live.watch(()=>{lock.checked=image(editor.doc).lockAspect!==false;});
-  restore.addEventListener("click",()=>live.write(restore,"恢复图片原始比例",d=>change(d,{imageNaturalRatio:true,ratioDriver:"width"}),false));
-  shadow.addEventListener("change",()=>live.write(shadow,"设置图片阴影",d=>{
-    const next={...image(d)};if(shadow.checked)delete next.shadow;else next.shadow=false;return next;
-  },false));
-  live.watch(()=>{shadow.checked=image(editor.doc).shadow!==false;});
-  return {...live,actions:row};
+  return {...live,options:{
+    toggleRatio:()=>live.write(form,"修改图片比例锁定",d=>change(d,{lockRatio:image(d).lockAspect===false}),false),
+    restoreRatio:()=>live.write(form,"恢复图片原始比例",d=>change(d,{imageNaturalRatio:true,ratioDriver:"width"}),false),
+    toggleShadow:()=>live.write(form,"设置图片阴影",d=>{
+      const next={...image(d)};
+      if(next.shadow===false)delete next.shadow;else next.shadow=false;
+      return next;
+    },false),
+  }};
 }

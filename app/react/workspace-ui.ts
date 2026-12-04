@@ -24,7 +24,8 @@ export class ViewState<T>{
 export type LayerEntry={id:string;key:number;kind:string;glyph:string;label:string;title:string;group?:string;
   accessible:string;locked:boolean;hidden:boolean;visibility:string;selected:boolean};
 export type MenuEntry={key:string;label?:string;shortcut?:string;disabled?:boolean;hidden?:boolean;description?:string;
-  dropNode?:string;arrange?:string;group?:string;flowLayout?:string;separator?:boolean;status?:boolean;run?:()=>void};
+  dropNode?:string;arrange?:string;group?:string;flowLayout?:string;separator?:boolean;status?:boolean;checked?:boolean;
+  children?:MenuEntry[];run?:()=>void};
 export type DesktopFilePage="start"|"new"|"open"|"recover"|"export";
 type AndroidMenuPage="menu"|"settings"|"tablet-settings";
 export class WorkspaceUI {

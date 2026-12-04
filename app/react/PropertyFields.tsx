@@ -94,9 +94,10 @@ export const PropertyField=memo(function PropertyField({field:f}:{field:Property
       autoComplete="off" placeholder={f.placeholder??"#RRGGBB"} title={f.allowTransparent?"输入六位十六进制颜色或 transparent，或使用选色器":"输入六位十六进制颜色，或使用选色器"}
       aria-label={f.caption}/></label><label className="paint-choice" title={"选择"+f.caption}><span className="paint-chip" aria-hidden="true"/>
         <input type="color" name={f.name+"Picker"} aria-label={"选择"+f.caption}/></label></div>;
-    case "stroke-presets":return <div className="format-stroke-presets" role="group" aria-label="常用描边颜色">
+    case "paint-presets":return <div className="format-stroke-presets" role="group" aria-label={"常用"+f.caption+"颜色"}>
       {f.colors.map(([label,color])=><button type="button" key={color} className="format-swatch" style={{"--swatch":color} as CSSProperties}
-        data-shape-stroke={color} title={"边框"+label} aria-label={"边框"+label}/>)}
+        data-shape-stroke={f.paint==="stroke"?color:undefined} data-paint-value={f.paint==="fill"?color:undefined}
+        title={f.paint==="stroke"?"边框"+label:label} aria-label={f.paint==="stroke"?"边框"+label:label}/>)}
     </div>;
     case "font":return <details className="font-picker"><summary><span>字体</span><strong>{fontChoices[f.initial].label}</strong>
       <span className="font-sample" style={{fontFamily:fontChoices[f.initial].stack}}>中文 Ag 09</span></summary><div className="font-options">
@@ -104,10 +105,6 @@ export const PropertyField=memo(function PropertyField({field:f}:{field:Property
           {textFamilies.filter(f=>fontChoices[f].serif===serif).map(family=><label key={family}>
             <input type="radio" name="textFamily" value={family} defaultChecked={family===f.initial}/><span>{fontChoices[family].label}</span>
             <span aria-hidden="true" style={{fontFamily:fontChoices[family].stack}}>中文 Ag 09</span></label>)}</fieldset>)}</div></details>;
-    case "image-options":return <div className="ratio-options"><label className="format-toggle"><span>锁定比例</span>
-      <input type="checkbox" name="imageAspectLock" aria-label="锁定图片宽高比"/></label>
-      <button type="button" className="button">恢复原始比例</button>
-      <label className="format-toggle"><span>阴影</span><input type="checkbox" name="imageShadow" aria-label="图片阴影"/></label></div>;
     case "switch":return <label className="property-switch"><span>{f.caption}</span><input type="checkbox" name={f.name} aria-label={f.caption}/></label>;
     case "input":{
       const input=<input type={f.type??"text"} name={f.name} aria-label={f.label} placeholder={f.placeholder} className={f.className}
@@ -119,8 +116,6 @@ export const PropertyField=memo(function PropertyField({field:f}:{field:Property
     </select></label>;
     case "textarea":return <label className="mind-cell-input"><span>{f.caption}</span>
       <textarea name={f.name} maxLength={f.maxLength} aria-label={f.caption} rows={2}/></label>;
-    case "routes":return <div className="connector-routes" role="group" aria-label="连线走线">
-      <button type="button" data-route="curve">曲线</button><button type="button" data-route="orthogonal">折线</button><span className="format-caption">当前为直线</span></div>;
     case "stepper":return <div className="mind-number"><label htmlFor={"field-"+f.name}>{f.caption}</label><div className="mind-stepper">
       <button type="button" aria-label={"减小"+f.caption}>−</button><input id={"field-"+f.name} name={f.name} type="number" required aria-label={f.caption}
         min={f.min} max={f.max} step="1" inputMode="numeric"/><button type="button" aria-label={"增大"+f.caption}>+</button></div></div>;
