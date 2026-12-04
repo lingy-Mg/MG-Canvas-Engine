@@ -48,22 +48,24 @@ def check(page, preview):
       };
 
       // Exercise both clipboard entry points with isolated in-memory data.
-      let copied="";
+      let copied={};
       Object.defineProperty(navigator,"clipboard",{value:{
-        async writeText(text){copied=text;},async readText(){return copied;}
+        async writeText(text){copied={"text/plain":new Blob([text])};},
+        async write([item]){copied=Object.fromEntries(await Promise.all(item.types.map(async type=>[type,await item.getType(type)])));},
+        async read(){return [new ClipboardItem(copied)];}
       }});
       const listen=EventTarget.prototype.addEventListener,handlers=new Map();
       EventTarget.prototype.addEventListener=function(type,handler,options){
         if(this.id==="canvas"&&(type==="copy"||type==="paste"))handlers.set(type,handler);
         return listen.call(this,type,handler,options);
       };
-      window.canvasClipboardEvent=type=>{
+      window.canvasClipboardEvent=async type=>{
         const target=document.querySelector("#canvas"),clipboardData=new DataTransfer();
-        if(type==="paste")clipboardData.setData("text/plain",copied);
+        if(type==="paste")for(const [format,blob] of Object.entries(copied))clipboardData.setData(format,await blob.text());
         let handled=false;
         handlers.get(type).call(target,{target,clipboardData,isTrusted:true,cancelable:true,defaultPrevented:false,
           preventDefault(){handled=true;}});
-        if(handled&&type==="copy")copied=clipboardData.getData("text/plain");
+        if(handled&&type==="copy")copied=Object.fromEntries(clipboardData.types.map(format=>[format,new Blob([clipboardData.getData(format)])]));
         return handled;
       };
     }""")

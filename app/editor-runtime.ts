@@ -1,5 +1,7 @@
-import { captureClipboard, captureTopicClipboard, prepareClipboardCut, prepareDragCopies, decodeClipboard, isCanvasClipboardText, duplicateClipboardSelection, encodeClipboard, pasteClipboard, pasteTopicClipboard } from "../features/clipboard.ts";
+import { captureClipboard, captureTopicClipboard, prepareClipboardCut, prepareDragCopies, decodeClipboard, duplicateClipboardSelection, pasteClipboard, pasteTopicClipboard } from "../features/clipboard.ts";
 import type {ClipboardFragment} from "../features/clipboard.ts";
+import {canvasClipboardContents,readCanvasClipboard,readClipboardContents,setClipboardContents,writeClipboardContents} from "../platform/canvas-clipboard.ts";
+import type {CanvasClipboardData,ClipboardContents} from "../platform/canvas-clipboard.ts";
 import { allocateId } from "../core/id.ts";
 import {MAX_MIND_DIMENSION_TITLE,validDimensionTitle} from "../core/mind-structure.ts";
 import {cellAt,createTable} from "../features/table.ts";
@@ -3980,20 +3982,29 @@ async function copyCode(source:string){
   }
 }
 function writePlainClipboard(source:string){
-  if(android)return androidClipboard(source).then(()=>{});
+  if(android)return androidClipboard({text:source}).then(()=>{});
   const clipboard=navigator.clipboard;
   if(typeof clipboard?.writeText==="function")return clipboard.writeText(source);
+  copyThroughEvent({text:source});
+}
+function copyThroughEvent(contents:ClipboardContents){
   // HTTP development previews can still copy from a user-initiated command.
   let copied=false;
   const copy=(event:ClipboardEvent)=>{
     if(!event.clipboardData)return;
-    event.clipboardData.setData("text/plain",source);
+    setClipboardContents(event.clipboardData,contents);
     event.preventDefault();event.stopPropagation();copied=true;
   };
   document.addEventListener("copy",copy,true);
   try{
     if(!document.execCommand?.("copy")||!copied)throw new Error("当前环境没有可写的剪贴板。");
   }finally{document.removeEventListener("copy",copy,true);}
+}
+function writeCanvasClipboard(contents:ClipboardContents){
+  if(android)return androidClipboard(contents).then(()=>{});
+  const clipboard=navigator.clipboard;
+  if(typeof clipboard?.write==="function"&&typeof ClipboardItem==="function")return writeClipboardContents(clipboard,contents);
+  copyThroughEvent(contents);
 }
 function convertTextObject(id:Id,target:keyof typeof textConversionLabels){
   if(lockControlsBusy()||textOverlay.active||paths.mode||flow.working||editor.selectedIds.length!==1||editor.selection!==id)return;
@@ -4028,7 +4039,7 @@ function registerCanvasCopy(event:ClipboardEvent){
   if(!event.clipboardData)return false;
   const fragment=canvasClipboard();
   if(!fragment)return false;
-  event.clipboardData.setData("text/plain",encodeClipboard(fragment));
+  setClipboardContents(event.clipboardData,canvasClipboardContents(fragment));
   event.preventDefault();
   clipboardStatus(fragment.topic?"已复制脑图节点":"已向剪贴板提交所选对象");return true;
 }
@@ -4050,9 +4061,9 @@ listen(canvas,"cut",event=>{
   if(!cut){clipboardStatus(topic&&topic.topicId===getMap(editor,topic.mapId)?.rootId?"根节点可以复制":"当前选区无法剪切");return;}
   let clipboard:Clipboard|undefined;
   try{clipboard=window.navigator?.clipboard;}catch{/* unavailable in this origin */}
-  if(!android&&typeof clipboard?.writeText!=="function"){
+  if(!android&&(typeof clipboard?.write!=="function"||typeof ClipboardItem!=="function")){
     try{
-      if(event.clipboardData){event.clipboardData.setData("text/plain",cut.payload);clipboardStatus("当前环境仅提交复制，未剪切");}
+      if(event.clipboardData){setClipboardContents(event.clipboardData,canvasClipboardContents(cut.fragment,cut.payload));clipboardStatus("当前环境仅提交复制，未剪切");}
       else clipboardStatus("此环境不支持剪切；所选对象未删除");
     }catch(error){clipboardFailure("此环境不支持剪切；所选对象未删除",error);}
     return;
@@ -4062,7 +4073,9 @@ listen(canvas,"cut",event=>{
 async function writeClipboardCut(cut:NonNullable<ReturnType<typeof prepareClipboardCut>>,topic?:TopicRef){
   const map=topic&&getMap(editor,topic.mapId),parent=map&&topic?parentIndex(map).get(topic.topicId):undefined;
   try{
-    await writePlainClipboard(cut.payload);
+    const contents=canvasClipboardContents(cut.fragment,cut.payload);
+    if(android)await androidClipboard(contents);
+    else await writeClipboardContents(navigator.clipboard,contents);
     if(paths.mode||ink.drawing||reopening||textOverlay.active||mind.pointer||!cut.remove()){
       clipboardStatus("选择、锁定或画板已变化，未删除对象");return;
     }
@@ -4081,18 +4094,22 @@ async function topicClipboardAction(action:"cut"|"copy"|"paste",ref:TopicRef,cop
   const generation=editor.generation;
   try{
     const clipboard=navigator.clipboard;
-    if(!android&&!clipboard){clipboardStatus("请用键盘快捷键操作剪贴板");return;}
     if(action==="cut"){
       const cut=prepareClipboardCut(editor,vault,singleTopicSelection);
       if(cut)await writeClipboardCut(cut,ref);
     }else if(action==="copy"){
       const fragment=canvasClipboard();
-      if(fragment?.topic){await writePlainClipboard(encodeClipboard(fragment));clipboardStatus("已复制脑图节点");}
+      if(fragment?.topic){await writeCanvasClipboard(canvasClipboardContents(fragment));clipboardStatus("已复制脑图节点");}
     }else{
-      const source=android?await androidClipboard():await clipboard!.readText();
-      const fragment=source?decodeClipboard(source):undefined,target=singleTopicSelection();
+      if(!android&&!clipboard){clipboardStatus("请用键盘快捷键操作剪贴板");return;}
+      const source=android?await androidClipboard():await readClipboardContents(clipboard!);
+      const target=singleTopicSelection();
       if(generation!==editor.generation||!canvasClipboardReady()||target?.mapId!==ref.mapId||target.topicId!==ref.topicId)return;
-      if(fragment?.topic)pasteAsChild(fragment,ref);else clipboardStatus("剪贴板中没有可粘贴的脑图节点");
+      const {payload,rows}=source?readCanvasClipboard(source):{};
+      const fragment=payload?decodeClipboard(payload):undefined;
+      if(fragment?.topic)pasteAsChild(fragment,ref);
+      else if(rows)pasteCanvasValue("",[],{rows});
+      else clipboardStatus("剪贴板中没有可粘贴的脑图节点");
     }
   }catch(error){clipboardFailure("无法读取或写入剪贴板",error);}
 }
@@ -4121,7 +4138,10 @@ listen(canvas,"paste",event=>{
   const data=event.clipboardData;
   if(!trustedCanvasClipboard(event)||!data)return;
   const plain=data.getData("text/plain");
-  const canvasObject=isCanvasClipboardText(plain);
+  let contents:CanvasClipboardData;
+  try{contents=readCanvasClipboard({text:plain,html:data.types?.includes("text/html")?data.getData("text/html"):undefined});}
+  catch(error){event.preventDefault();clipboardFailure("无法读取剪贴板脑图或画布对象",error);return;}
+  const canvasObject=Boolean(contents.payload||contents.rows);
   // Capture File handles while the clipboard event owns them. A canvas envelope takes precedence over preview files.
   const files=canvasObject?[]:Array.from(data.files??[]);
   if(!canvasObject&&!files.length)for(const item of Array.from(data.items??[])){
@@ -4132,25 +4152,33 @@ listen(canvas,"paste",event=>{
   }
   const markdownSource=!files.length&&!canvasObject&&data.types?.includes("text/markdown")?data.getData("text/markdown"):"";
   const value=files.length?"":markdownSource||plain;
-  if(!files.length&&!value.trim())return;
+  if(!files.length&&!canvasObject&&!value.trim())return;
   event.preventDefault();
-  pasteCanvasValue(value,files,Boolean(markdownSource));
+  pasteCanvasValue(value,files,contents,Boolean(markdownSource));
 });
-function pasteCanvasValue(value:string,files:File[],markdown=false){
+function pasteCanvasValue(value:string,files:File[],{payload,rows}:CanvasClipboardData={},markdown=false){
   let fragment;
-  try{if(!files.length)fragment=decodeClipboard(value);}
+  try{if(payload)fragment=decodeClipboard(payload);}
   catch(error){clipboardFailure("剪贴板中的画布对象无法读取",error);return;}
-  const target=fragment?.topic?singleTopicSelection():undefined;
+  const target=fragment?.topic||rows?singleTopicSelection():undefined;
   if(fragment&&target){pasteAsChild(fragment,target);return;}
   const normalized=normalizeBreaks(value),limit=markdown?MAX_CARD_TEXT:MAX_TEXT_LENGTH;
-  if(!files.length&&!fragment&&normalized.length>limit){
+  if(!files.length&&!fragment&&!rows&&normalized.length>limit){
     savedHint="文字过长：最多 "+limit+" 个字符。";updateStatus();return;
   }
   const generation=editor.generation;
   const last=pastePointer?.generation===generation?pastePointer.point:undefined;
   const screen=last&&last.x<width&&last.y<height?last:{x:width/2,y:height/2};
   const at=screenToWorld(screen,editor.camera);
-  setInkMode(false);exitMind();setFlowMode();armText(false);editor.setTool("select");
+  if(rows){
+    try{
+      const imported=importTopicRows(editor,rows,at,{target,label:"粘贴 XMind 脑图"});
+      if(imported){enterMind(imported);clipboardStatus(target?"已粘贴 XMind 子主题":"已粘贴 XMind 脑图",true);}
+      else clipboardStatus("无法粘贴到此画板或主题",true);
+    }catch(error){clipboardFailure("无法粘贴 XMind 脑图",error,true);}
+    return;
+  }
+  activateSelectionTool();
   if(files.length)importCanvasFiles(files,at);
   else if(fragment){
     try{if(pasteClipboard(editor,vault,fragment,{anchor:at,expected:generation}))clipboardStatus("已粘贴画布对象");}
@@ -4763,7 +4791,7 @@ if(phoneView){
     try{
       const fragment=canvasClipboard();
       if(!fragment)return;
-      await writePlainClipboard(encodeClipboard(fragment));
+      await writeCanvasClipboard(canvasClipboardContents(fragment));
       if(editor.generation===generation)clipboardStatus("已复制所选对象",true);
     }catch(error){if(editor.generation===generation)clipboardFailure("复制失败",error,true);}
   })());
@@ -4774,7 +4802,8 @@ if(phoneView){
     try{
       const source=await androidClipboard();
       if(editor.generation!==generation||!canvasClipboardReady())return;
-      if(source?.trim())pasteCanvasValue(source,[]);
+      const contents=source?readCanvasClipboard(source):{};
+      if(source&&(source.text.trim()||contents.payload||contents.rows))pasteCanvasValue(source.text,[],contents);
       else clipboardStatus("剪贴板中没有可粘贴的文字或画布对象",true);
     }catch(error){if(editor.generation===generation)clipboardFailure("粘贴失败",error,true);}
   })());

@@ -30,6 +30,7 @@ class SaveRequest {
 @InvokeArg
 class ClipboardRequest {
   var text: String? = null
+  var html: String? = null
 }
 
 @Keep
@@ -47,15 +48,19 @@ class AndroidFiles(private val activity: Activity) : Plugin(activity) {
         val clipboard = activity.getSystemService(ClipboardManager::class.java)
         val text = args.text
         if (text != null) {
-          clipboard.setPrimaryClip(ClipData.newPlainText("图个明白", text))
+          val html = args.html
+          clipboard.setPrimaryClip(if (html == null) ClipData.newPlainText("图个明白", text)
+                                   else ClipData.newHtmlText("图个明白", text, html))
           invoke.resolve(JSObject())
         } else {
           val clip = clipboard.primaryClip
-          val contents = if (clip != null && clip.itemCount > 0) clip.getItemAt(0).text else null
-          if (contents != null && contents.length > 256 * 1024) {
+          val item = if (clip != null && clip.itemCount > 0) clip.getItemAt(0) else null
+          val text = item?.text?.toString()
+          val html = item?.htmlText
+          if ((text?.length ?: 0) + (html?.length ?: 0) > 256 * 1024) {
             invoke.reject("剪贴板内容过大，请通过文件导入。")
           } else {
-            invoke.resolve(JSObject().put("text", contents?.toString()))
+            invoke.resolve(JSObject().put("text", text).put("html", html))
           }
         }
       } catch (_: Exception) {

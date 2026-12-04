@@ -1,10 +1,14 @@
 import {invoke,isTauri} from "@tauri-apps/api/core";
 import {encodeBase64} from "../platform/project.ts";
+import type {ClipboardContents} from "../platform/canvas-clipboard.ts";
 
 export const isAndroidApp=()=>isTauri()&&/\bAndroid\b/i.test(navigator.userAgent);
 
-export async function androidClipboard(text?:string):Promise<string|null>{
-  try{return await invoke<string|null>("android_clipboard",{text});}
+export async function androidClipboard(contents?:ClipboardContents):Promise<ClipboardContents|undefined>{
+  try{
+    const {text,html}=await invoke<{text:string|null;html:string|null}>("android_clipboard",contents);
+    if(text!==null||html!==null)return {text:text??"",html:html??undefined};
+  }
   catch(error){throw new Error(String(error));}
 }
 

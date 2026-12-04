@@ -21,12 +21,17 @@ window.cancelExport = true;
 window.isTauri = true;
 window.mgCanvasSystemBars = {postMessage: theme => { window.systemBarTheme = theme; }};
 window.androidClipboardText = null;
+window.androidClipboardHtml = null;
 let staging;
 window.__TAURI_INTERNALS__ = {
-  invoke: async (cmd, {request,text}) => {
+  invoke: async (cmd, {request,text,html} = {}) => {
     if (cmd === "android_clipboard") {
-      if (typeof text === "string") { window.androidClipboardText = text; return null; }
-      return window.androidClipboardText;
+      if (typeof text === "string") {
+        window.androidClipboardText = text;
+        window.androidClipboardHtml = html ?? null;
+        return {text:null,html:null};
+      }
+      return {text:window.androidClipboardText,html:window.androidClipboardHtml};
     }
     if (cmd !== "android_export") throw new Error("Unexpected command " + cmd);
     if (request.kind === "begin") staging = {...request, sizeWritten: 0, chunks: []};
@@ -525,7 +530,8 @@ def check(browser, width, height):
             ).includes("Android clipboard check")""")
             edit_action("phone-copy")
             expect(page.locator("#canvas-notice")).to_contain_text("已复制所选对象")
-            assert page.evaluate("() => window.androidClipboardText") != "Android clipboard check"
+            assert page.evaluate("() => window.androidClipboardText") == "Android clipboard check"
+            assert "data-mgcanvas-clipboard=" in page.evaluate("() => window.androidClipboardHtml")
             edit_action("phone-object-actions")
             expect(page.locator("#arrange-menu [data-arrange]:visible").filter(has_text="层")).to_have_count(4)
             page.get_by_role("menuitem", name="删除所选对象").click()

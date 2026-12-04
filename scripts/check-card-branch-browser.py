@@ -617,7 +617,13 @@ def check(page, url, shots=None):
         page.mouse.click(*pos(item,None,.6,.68))
         canvas.focus()
         page.keyboard.press("Control+c")
-        copied=page.evaluate("""async()=>{const {decodeClipboard}=await import('../features/clipboard.js');return decodeClipboard(await navigator.clipboard.readText()).document}""")
+        copied=page.evaluate("""async()=>{
+          const {decodeClipboard}=await import('../features/clipboard.js');
+          const [item]=await navigator.clipboard.read();
+          const fragment=document.createElement('template');
+          fragment.innerHTML=await (await item.getType('text/html')).text();
+          return decodeClipboard(fragment.content.querySelector('[data-mgcanvas-clipboard]').getAttribute('data-mgcanvas-clipboard')).document;
+        }""")
         assert len(copied["order"])==1 and next(iter(copied["objects"].values()))["label"]==""
     # Exported paper keeps its fill and excludes the empty in-editor hint.
     png=page.context.new_page()

@@ -297,7 +297,7 @@ export function prepareClipboardCut(editor:EditorSession,vault:AssetVault,focuse
   patches.push(...releaseObjectAssets(before,removed));
   const transaction={label:focused?"剪切脑图节点":"剪切所选对象",patches};
   if(!editor.permitsEdit(transaction))return;
-  return {payload:encodeClipboard(fragment),remove(){
+  return {fragment,payload:encodeClipboard(fragment),remove(){
     const current=focusedTopic?.();
     if(current?.mapId!==focused?.mapId||current?.topicId!==focused?.topicId)return false;
     if(editor.history!==history||editor.selectedTopics!==ranges||editor.lockRevision!==locks||editor.visibilityRevision!==visibility||selected.length!==editor.selectedIds.length||

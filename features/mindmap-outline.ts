@@ -12,11 +12,11 @@ export class MindMapOutline {
 
   get section(){return this.headings.at(-1)?.index;}
 
-  add(text:string,parent?:number):number|undefined{
-    const label=normalizeBreaks(text).trim();
-    if(!label)return;
+  add(text:string,parent?:number,verbatim=false):number|undefined{
+    const normalized=normalizeBreaks(text),label=verbatim?normalized:normalized.trim();
+    if(!verbatim&&!label)return;
     if(label.length>MAX_TOPIC_LENGTH)throw new Error(`「${label.slice(0,24)}…」超过每个主题 ${MAX_TOPIC_LENGTH} 个字符的上限。`);
-    if(this.rows.length>=MAX_OUTLINE_TOPICS)throw new Error(`脑图文件最多可导入 ${MAX_OUTLINE_TOPICS} 个主题。`);
+    if(this.rows.length>=MAX_OUTLINE_TOPICS)throw new Error(`一次最多可导入 ${MAX_OUTLINE_TOPICS} 个脑图主题。`);
     return this.rows.push({text:label,parent})-1;
   }
 

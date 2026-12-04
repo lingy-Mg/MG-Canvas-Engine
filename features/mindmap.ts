@@ -286,7 +286,7 @@ export function withTopicRows(map:MindMap,rows:readonly TopicOutlineRow[],target
   if(!Object.hasOwn(map.topics,parentId))return;
   let roots=0;
   for(const [i,row] of rows.entries()){
-    if(!row.text.trim()||row.text.length>MAX_TOPIC_LENGTH||row.parent!==undefined&&
+    if(typeof row.text!=="string"||row.text.length>MAX_TOPIC_LENGTH||row.parent!==undefined&&
       (!Number.isInteger(row.parent)||row.parent<0||row.parent>=i))throw new Error("脑图大纲包含无效主题或层级。");
     if(row.parent===undefined)roots++;
   }

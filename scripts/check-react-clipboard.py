@@ -15,12 +15,28 @@ ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / "docs/fixtures/Meeting-Room-Mobile-QA.mgcanvas"
 HOOK = r"""(() => {
   Object.defineProperty(navigator, 'clipboard', {value: {
-    async writeText(text) {window.qaClipboardText = text;}
+    async writeText(text) {window.qaClipboardText = text;},
+    async write([item]) {
+      if (window.qaRejectWrite) throw new Error('clipboard write rejected');
+      window.qaClipboardText = await (await item.getType('text/plain')).text();
+      window.qaClipboardHtml = await (await item.getType('text/html')).text();
+    }
   }});
   const listen = EventTarget.prototype.addEventListener;
   EventTarget.prototype.addEventListener = function(type, handler, options) {
+    if (type === 'copy' && this.id === 'canvas') {
+      window.qaCopy = () => {
+        const clipboardData = new DataTransfer();
+        handler.call(this, {target:this, isTrusted:true, cancelable:true, clipboardData, preventDefault() {}});
+        return {text:clipboardData.getData('text/plain'), html:clipboardData.getData('text/html')};
+      };
+    }
+    if (type === 'cut' && this.id === 'canvas') {
+      window.qaCut = () => handler.call(this, {target:this, isTrusted:true, cancelable:true,
+        clipboardData:new DataTransfer(), preventDefault() {}});
+    }
     if (type === 'paste' && this.id === 'canvas') {
-      window.qaPaste = ({plain, markdown, image, mime, files=[], target, trusted=true}) => {
+      window.qaPaste = ({plain, html, markdown, image, mime, files=[], target, trusted=true}) => {
         let handled = false;
         const file = image && new File([Uint8Array.from(atob(image), ch=>ch.charCodeAt(0))], 'paste', {type:mime});
         handler.call(this, {
@@ -28,9 +44,10 @@ HOOK = r"""(() => {
           isTrusted: trusted, cancelable: true, defaultPrevented: false,
           clipboardData: {items: file ? [{kind:'file', type:mime, getAsFile:()=>file}] : [],
             files: files.map(({name, data}) => new File([Uint8Array.from(atob(data), ch=>ch.charCodeAt(0))], name)),
-            types: markdown === undefined ? ['text/plain'] : ['text/plain', 'text/markdown'],
+            types: ['text/plain', ...(html === undefined ? [] : ['text/html']), ...(markdown === undefined ? [] : ['text/markdown'])],
             getData(format) {
               if (format === 'text/plain') return plain;
+              if (format === 'text/html') return html;
               if (format === 'text/markdown') return markdown;
               throw new Error('Unexpected clipboard format');
             }},
@@ -116,6 +133,45 @@ def verify(page):
     short = new_item()
     assert short["content"] == {"kind": "sticky", "fontSize": 19} and short["label"] == "短"
     assert (short["width"], short["height"]) == (160, 96)
+    copied = page.evaluate("qaCopy()")
+    assert copied["text"] == "短" and 'data-mgcanvas-clipboard=' in copied["html"]
+    page.evaluate("() => { window.qaRejectWrite = true; qaCut(); }")
+    expect(status).to_contain_text("剪贴板写入失败")
+    assert new_item() == short
+    page.evaluate("() => { window.qaRejectWrite = false; qaCut(); }")
+    expect(status).to_contain_text("已剪切所选对象")
+    assert page.evaluate("[qaClipboardText,qaClipboardHtml]") == [copied["text"], copied["html"]]
+    assert {row["id"] for row in state()["objects"]} == ids
+    page.locator("#undo").click()
+    assert new_item() == short
+    undo()
+
+    xmind_text = "- 中心主题\n  - 分支一\n    - 细分\n  - 分支二"
+    xmind_html = ("<html><body><div xmind-vk-document-fragment-id=\"1796359271460-8914\"><ul>"
+                  "<li><p>中心主题</p><ul><li><p>分支一</p><ul><li><p>细分 &amp; 说明<br>第二行</p></li></ul></li>"
+                  "<li><p>分支二 &lt;示例&gt;</p></li><li><p></p><ul><li><p>空主题的子项</p></li></ul></li>"
+                  "</ul></li></ul></div></body></html>")
+    assert paste(xmind_text, html=xmind_html.replace("xmind-vk-document-fragment-id", "data-id"))
+    assert new_item()["label"] == xmind_text
+    undo()
+    assert paste(xmind_text, html=xmind_html)
+    expect(status).to_contain_text("已粘贴 XMind 脑图")
+    imported = new_item()
+    topics = imported["topics"]
+    root = topics[imported["rootId"]]
+    first, second, blank = (topics[key] for key in root["childIds"])
+    assert (root["text"], first["text"], second["text"]) == ("中心主题", "分支一", "分支二 <示例>")
+    assert topics[first["childIds"][0]]["text"] == "细分 & 说明\n第二行"
+    assert blank["text"] == "" and topics[blank["childIds"][0]]["text"] == "空主题的子项"
+    assert paste(xmind_text, html=xmind_html)
+    expect(status).to_contain_text("已粘贴 XMind 子主题")
+    appended = new_item()
+    assert appended["id"] == imported["id"] and len(appended["topics"]) == 12
+    appended_root = appended["topics"][appended["rootId"]]
+    assert appended_root["childIds"][:3] == root["childIds"]
+    assert appended["topics"][appended_root["childIds"][3]]["text"] == "中心主题"
+    page.locator("#undo").click()
+    assert new_item() == imported
     undo()
     widest = "会议计划与后续安排" * 3
     exact = f"  # 中文\n\n  {widest}  \n"
@@ -220,6 +276,18 @@ def verify(page):
     copied = new_item()
     assert copied["kind"] == "image"
     assert (copied["width"], copied["height"]) == (source["objects"]["qa-picture"]["width"], source["objects"]["qa-picture"]["height"])
+    image_contents = page.evaluate("qaCopy()")
+    assert "图片" in image_contents["text"] and "MG-CANVAS-CLIPBOARD" not in image_contents["text"]
+    undo()
+    assert paste(image_contents["text"], html=image_contents["html"], image="PHN2Zy8+", mime="image/svg+xml")
+    expect(status).to_contain_text("已粘贴画布对象")
+    pasted = new_item()
+    assert pasted["id"] != copied["id"]
+    assert pasted == copied | {"id": pasted["id"], "at": pasted["at"], "assetId": pasted["assetId"]}
+    with page.expect_download() as downloaded:
+        open_header_disclosure(page, "file-history")
+        page.locator("#project-export").click()
+    assert project_payload(downloaded.value.path().read_bytes())["assets"][pasted["assetId"]] == encoded
     undo()
     bounds = canvas.bounding_box()
     page.mouse.move(bounds["x"] + 358, bounds["y"] + 224)
@@ -289,7 +357,7 @@ def verify(page):
     assert "IMPORTING" not in state()["blockingReasons"]
     assert state()["board"]["id"] == "new-generation" and state()["board"]["objectCount"] == 0
     assert not errors, errors
-    print("React clipboard verified text, images, file attachments, ZIP reopening, exact downloads, undo and generation isolation.")
+    print("React clipboard verified XMind hierarchy, dual-format native objects, plain text, images, attachments, ZIP reopening, undo and generation isolation.")
 
 
 if __name__ == "__main__":

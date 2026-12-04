@@ -72,24 +72,25 @@ struct SavedFile {
     name: Option<String>,
 }
 
-#[derive(Deserialize)]
-struct ClipboardText {
+#[derive(Deserialize, Serialize)]
+pub(crate) struct ClipboardContents {
     text: Option<String>,
+    html: Option<String>,
 }
 
 #[tauri::command]
 pub(crate) async fn android_clipboard(
     plugin: State<'_, PluginHandle<Wry>>,
     text: Option<String>,
-) -> Result<Option<String>, String> {
-    if text.as_ref().is_some_and(|value| value.len() > 256 * 1024) {
+    html: Option<String>,
+) -> Result<ClipboardContents, String> {
+    if text.as_ref().map_or(0, String::len) + html.as_ref().map_or(0, String::len) > 256 * 1024 {
         return Err("内容过大，请导出工程或 Markdown 文件。".into());
     }
-    let result: ClipboardText = plugin
-        .run_mobile_plugin_async("clipboard", serde_json::json!({ "text": text }))
+    plugin
+        .run_mobile_plugin_async("clipboard", ClipboardContents { text, html })
         .await
-        .map_err(|error| error.to_string())?;
-    Ok(result.text)
+        .map_err(|error| error.to_string())
 }
 
 pub(crate) fn plugin() -> TauriPlugin<Wry> {
