@@ -47,6 +47,16 @@ export function WorkspaceApp({source}:{source:WorkspaceSource}){
         {native&&<NativeCanvasControls floatingSettings={!desktop}/>}
         {android&&<Control as="output" id="canvas-notice" role="status" hidden/>}
         <span id="selection-count" role="status" aria-atomic="true" hidden></span>
+        <div id="topic-quick-add" role="group" aria-label="脑图快捷添加" hidden>
+          <Control as="button" id="topic-quick-child" className="topic-quick-add" type="button"
+            aria-label="添加子主题" aria-keyshortcuts="Tab" title="添加子主题（Tab）" hidden>
+            <svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-plus"/></svg>
+          </Control>
+          <Control as="button" id="topic-quick-sibling" className="topic-quick-add" type="button"
+            aria-label="添加同级主题" aria-keyshortcuts="Enter" title="添加同级主题（Enter）" hidden>
+            <svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-plus"/></svg>
+          </Control>
+        </div>
         <Control as="output" id="flow-help" className="flow-help" aria-live="polite" hidden/>
         <ToolDock phoneMenus={android}/>
         <ObjectEditingLayer/>

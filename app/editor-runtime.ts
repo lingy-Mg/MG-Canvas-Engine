@@ -54,6 +54,7 @@ import {DEFAULT_SHAPE_STROKE} from "../core/document.ts";
 import {movePatches} from "../session/transform.ts";
 import type {MovePlan} from "../session/transform.ts";
 import {mindProperties} from "./topic-properties.ts";
+import {overlapsArea,placeTopicQuickAdd,topicQuickAddAreas} from "./topic-quick-add.ts";
 import {connectorProperties} from "./connector-properties.ts";
 import {flowLabelProperties} from "./flow-label-properties.ts";
 import { attachmentDownloadBox,flowLabelBox, hitDetail, marqueeHit, mergeBounds, topicPaint, topicLabelBox } from "../scene/board.ts";
@@ -183,6 +184,9 @@ const inspector=required("inspector");
 const pngDialog=required<HTMLDialogElement>("png-export-dialog");
 const desktopFileCenter=root.querySelector<HTMLDialogElement>("#desktop-file-center");
 const mindPanel=required("mind-quick-panel"),mindPanelFields=required("mind-panel-fields");
+const quickAddGroup=required("topic-quick-add");
+const quickAddButtons={child:required<HTMLButtonElement>("topic-quick-child"),sibling:required<HTMLButtonElement>("topic-quick-sibling")};
+let quickAddTarget:TopicRef|undefined;
 const compactMindPanel=window.matchMedia("(max-width: 880px)");
 let mindPanelAvailable=false;
 const mindPanelPreference:{canvas?:boolean;outline?:boolean}={};
@@ -284,7 +288,7 @@ const formatBar=new TextFormatBar(viewport,inspector,redo=>{
 formatBar.bindEditor(editor);
 const selectionBadge=required("selection-count");
 const selectionObstacles=[formatBar.root,inspector,...["format-options","flow-help","main-tools","layers-panel"].map(id=>root.querySelector<HTMLElement>("#"+id))];
-listen(formatBar.root,"click",()=>{if(!selectionBadge.hidden)invalidate();});
+listen(formatBar.root,"click",()=>{if(quickAddTarget||!selectionBadge.hidden)invalidate();});
 const tables=new CanvasTables(editor,textOverlay,canvas,viewport,()=>{if(tables.table)updateSelectionControls();updateChrome();invalidate();},clipboardStatus);
 formatBar.register(()=>{
   const table=tables.table;
@@ -636,6 +640,7 @@ function mindPanelView(){return ui.mindOutline.read()?.body?"outline":"canvas";}
 function syncMindPanel(){
   const view=mindPanelView();
   const open=mindPanelAvailable&&(mindPanelPreference[view]??(view==="canvas"&&!compactMindPanel.matches));
+  if(mindPanel.hidden===open)invalidate();
   present(()=>{
     ui.patch("mind-quick-panel",{hidden:!open});
     ui.patch("toggle-mind-properties",{hidden:!mindPanelAvailable,"aria-expanded":open});
@@ -1044,9 +1049,9 @@ function updateChrome() {
     inkArmed?(ink.erasing||inkTools.eraser?"划过笔迹即可擦除整笔 · Esc 取消":"压感随轻重，普通输入使用所选线宽")+" · 中键平移 · "+(fingerInk?"单指书写，双指缩放":"手指平移/缩放"):
     mind.armed?"点画布放置脑图，或粘贴导入缩进文本":
     scope?.layout==="matrix"?"点空单元格输入 · 点行标题改名 · F2 修改主题":
-    mind.active&&topic?.id===map?.rootId?"直接输入改名 · Tab 新增分支 · 拖动根节点移动整图":
+    mind.active&&topic?.id===map?.rootId?"点 + 添加分支 · 直接输入改名 · 拖动根节点移动整图":
     grid?"拖到另一行的同级卡片重排 · 左右缘插入":
-    mind.active?"直接输入改名 · Tab 子主题 · Enter 同级 · 拖到节点中部改挂，上下缘排序":
+    mind.active?"点 + 添加子主题或同级主题 · 直接输入改名 · 拖到节点中部改挂，上下缘排序":
     flow.drop?"选择终点节点 · Esc 仅保留连线":
     flow.pending?.kind==="rebind"?"点目标节点绑定端点，或点空白设为自由端":
     flow.pending?.kind==="new"?(flow.pending.route==="straight"?"点一下直线终点":flow.mode==="connect"?"点目标节点连接，或点空白补一个流程框":"点目标节点连接，或点空白留下自由端"):
@@ -1434,6 +1439,40 @@ function openHeaderPopover(){
   return root.querySelector<HTMLElement>(".header-disclosure[open] > .header-popover");
 }
 function placeOverlay(previewingConnection=false){
+  placeFormattingOverlay(previewingConnection);
+  placeTopicQuickAdds();
+}
+function quickTopicSelection():TopicRef|undefined{
+  if(lockControlsBusy()||textOverlay.active||outlineEditor.active||!arrangeMenu.hidden||editor.tool!=="select"||
+    editor.selectionLocked||space||textArmed||inkArmed||paths.mode||mind.armed||flow.mode||flow.working||downstream.scope)return;
+  const ref=singleTopicSelection();
+  if(ref&&!editor.isHidden(ref.mapId)&&(editor.selectedTopics.get(ref.mapId)?.size??0)<=1)return ref;
+}
+function placeTopicQuickAdds(){
+  const ref=quickTopicSelection(),map=ref&&getMap(editor,ref.mapId);
+  const row=map&&ref&&topicBox(mind.displayMap(map),ref.topicId,motion.topics.liveRows(map.id));
+  let areas:ReturnType<typeof topicQuickAddAreas>={};
+  if(map&&row){
+    const rect=viewport.getBoundingClientRect(),camera=editor.camera;
+    const controls=[...topControls,...bottomControls,...selectionObstacles,mindPanel,openHeaderPopover()];
+    const occupied=controls.flatMap(control=>{
+      const box=control?.getBoundingClientRect();
+      return box?.width&&box.height?[{left:box.left-rect.left,top:box.top-rect.top,right:box.right-rect.left,bottom:box.bottom-rect.top}]:[];
+    });
+    const bounds=boxBounds(row.box),a=worldToScreen(bounds.min,camera),b=worldToScreen(bounds.max,camera);
+    areas=topicQuickAddAreas(topicStructureView(map,row.topic.id),row,
+      {left:a.x,top:a.y,right:b.x,bottom:b.y},overlayViewport(rect),row.topic.id!==map.rootId,area=>{
+        if(occupied.some(box=>overlapsArea(area,box)))return true;
+        const region={min:screenToWorld({x:area.left,y:area.top},camera),max:screenToWorld({x:area.right,y:area.bottom},camera)};
+        return marqueeHit(projector.query(region,scenePatch),region,new Map()).length>0;
+      });
+  }
+  quickAddTarget=areas.child||areas.sibling?ref:undefined;
+  quickAddGroup.hidden=!quickAddTarget;
+  placeTopicQuickAdd(quickAddButtons.child,areas.child);
+  placeTopicQuickAdd(quickAddButtons.sibling,areas.sibling);
+}
+function placeFormattingOverlay(previewingConnection=false){
   if(outlineEditor.active){formatBar.hide();return;}
   if(previewingConnection||editor.marquee||mind.pointer?.moving){formatBar.hide();return;}
   const external=formatBar.activeTarget();
@@ -2170,6 +2209,7 @@ function dismissArrange(focus=false,preset?:DropNode){
     if(source===layerOrder)ui.patch("layer-order",{"aria-expanded":false});
   });
   arrangePoint=undefined;canvasMenuWorld=undefined;layoutContext=undefined;
+  invalidate();
   if(drop&&flow.drop===drop){
     if(!flow.finishDrop(drop,preset)){savedHint="无法在此处创建连线。";updateChrome();invalidate();}
   }
@@ -2214,6 +2254,7 @@ function showArrange(source:HTMLElement,items:MenuEntry[],label:string,client?:P
     if(source===layerOrder)ui.patch("layer-order",{"aria-expanded":true});
   });
   placeArrange();
+  invalidate();
   const first=enabledMenuItems()[0];
   (first??arrangeMenu).focus({preventScroll:true});first?.scrollIntoView?.({block:"nearest"});
 }
@@ -2522,7 +2563,7 @@ ui.on("layers","contextmenu",event=>{
   event.preventDefault();openArrange(row.dataset.id,{x:event.clientX,y:event.clientY},row);
 });
 listen(viewport,"wheel",event=>{
-  if(event.target!==canvas&&!(event.target instanceof Element&&event.target.closest(".canvas-code-copies .code-copy")))return;
+  if(event.target!==canvas&&!(event.target instanceof Element&&event.target.closest(".canvas-code-copies .code-copy,.topic-quick-add")))return;
   const zoom=event.ctrlKey||event.metaKey;
   event.preventDefault();
   const point=local(event);
@@ -2820,7 +2861,7 @@ listen(document,"keydown",event=>{
     }
   }
   if(event.repeat&&(toolKey||key==="0")){event.preventDefault();return;}
-  if(event.key===" "&&onCanvas){space=true;canvasCodeCopies.clear();updateChrome();event.preventDefault();}
+  if(event.key===" "&&onCanvas){space=true;canvasCodeCopies.clear();updateChrome();invalidate();event.preventDefault();}
   else if(key===dockEscapeKey.toLowerCase()){
     event.preventDefault();
     if(nodeTap){nodeTap=undefined;editor.resetPointers();}
@@ -3244,6 +3285,14 @@ for(const strip of bottomControls){
 ui.on("tool-mind","click",()=>armMind(!mind.armed));
 ui.on("mind-child","click",()=>requestTopic("child"));
 ui.on("mind-sibling","click",()=>requestTopic("sibling"));
+for(const relation of ["child","sibling"] as const){
+  const button=quickAddButtons[relation];
+  ui.on(button.id,"click",()=>{
+    const ref=quickTopicSelection();
+    if(button.hidden||!ref||ref.mapId!==quickAddTarget?.mapId||ref.topicId!==quickAddTarget.topicId)return;
+    requestTopic(relation,false,false,ref);
+  });
+}
 ui.on("mind-edit","click",()=>requestTopic());
 const mindGridColumns=required<HTMLSelectElement>("mind-grid-columns");
 ui.on("mind-grid-columns","change",()=>{
@@ -3310,8 +3359,8 @@ function chooseTreeTopic(ref:TopicRef,locate=true):boolean{
   }
   refreshMind();return true;
 }
-function requestTopic(relation?:TopicRelation,rootRename=false,fromTree=false){
-  const focused=mind.selected,map=focused&&getMap(editor,focused.mapId);
+function requestTopic(relation?:TopicRelation,rootRename=false,fromTree=false,focused=mind.selected){
+  const map=focused&&getMap(editor,focused.mapId);
   if(!focused||!map||editor.busy||textOverlay.active||mind.pointer)return;
   if(relation==="sibling"&&focused.topicId===map.rootId){
     if(!rootRename)return;

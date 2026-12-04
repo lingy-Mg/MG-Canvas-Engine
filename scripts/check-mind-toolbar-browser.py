@@ -10,7 +10,7 @@ from playwright.sync_api import expect, sync_playwright
 from workspace_browser_controls import open_mind_section, set_workspace_theme
 
 
-def check(page, preview, shots):
+def check(page, preview, shots, quick_add_only=False):
     page.set_default_timeout(5000)
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
@@ -154,6 +154,126 @@ def check(page, preview, shots):
     def focused(topic_id):
         assert selection()["selection"]["focusedTopic"] == {"mapId": map_id, "topicId": topic_id}
 
+    quick_child = page.locator("#topic-quick-child")
+    quick_sibling = page.locator("#topic-quick-sibling")
+    editing = page.locator(".node-editor textarea")
+    expect(quick_child).to_be_hidden()
+    topic("会议室预约")
+    expect(quick_child).to_be_visible()
+    expect(quick_sibling).to_be_hidden()
+    quick_child.click()
+    expect(editing).to_be_focused()
+    expect(quick_child).to_be_hidden()
+    editing.press("Escape")
+    assert current() == keyboard_map
+
+    for title, side in [("预约管理", "right"), ("顶部主题", "left")]:
+        x, y = topic(title)
+        expect(quick_child).to_be_visible()
+        expect(quick_sibling).to_be_visible()
+        box = quick_child.bounding_box()
+        assert (box["x"] > x if side == "right" else box["x"] + box["width"] < x), (title, box)
+        assert abs(box["y"] + box["height"] / 2 - y) < 10, (title, box)
+        screenshot(f"topic-quick-add-{side}")
+
+    topic("预约管理")
+    before = current()
+    quick_child.click()
+    expect(editing).to_be_focused()
+    editing.fill("现场登记")
+    editing.press("Enter")
+    after = current()
+    child_id = after["topics"]["booking"]["childIds"][-1]
+    assert after["topics"][child_id]["text"] == "现场登记"
+    page.locator("#undo").click()
+    assert current() == before
+
+    topic("会议室预约")
+    topic("预约管理")
+    expect(quick_sibling).to_be_visible()
+    quick_sibling.focus()
+    expect(quick_sibling).to_be_focused()
+    quick_sibling.press("Enter")
+    expect(editing).to_be_focused()
+    editing.fill("活动签到")
+    editing.press("Enter")
+    after = current()
+    sibling_id = after["topics"]["root"]["childIds"][1]
+    assert after["topics"]["root"]["childIds"][:3] == ["booking", sibling_id, "upper-left"]
+    assert after["topics"][sibling_id]["text"] == "活动签到"
+    assert after["topics"][sibling_id]["side"] == "right"
+    page.locator("#undo").click()
+    assert current() == before
+    page.locator("#redo").click()
+    assert current() == after
+    page.locator("#undo").click()
+
+    topic("会议室预约")
+    topic("预约管理")
+    original = quick_child.bounding_box()
+    page.mouse.move(original["x"] + original["width"] / 2, original["y"] + original["height"] / 2)
+    page.mouse.wheel(0, 60)
+    frame()
+    panned = quick_child.bounding_box()
+    assert panned["y"] < original["y"]
+    page.locator("#zoom-in").click()
+    frame()
+    zoomed = quick_child.bounding_box()
+    assert zoomed and zoomed["x"] != panned["x"] and zoomed["width"] == panned["width"]
+    load(keyboard_project)
+    page.keyboard.down("Shift")
+    topic("预约管理")
+    topic("归档")
+    page.keyboard.up("Shift")
+    assert len(selection()["selection"]["topics"]) == 2
+    expect(quick_child).to_be_hidden()
+    expect(quick_sibling).to_be_hidden()
+
+    load(keyboard_project)
+    topic("预约管理")
+    workbench = page.locator("#mind-workbench")
+    workbench.get_by_role("button", name="大纲", exact=True).click()
+    expect(quick_child).to_be_hidden()
+    expect(quick_sibling).to_be_hidden()
+    workbench.get_by_role("button", name="脑图", exact=True).click()
+    expect(quick_child).to_be_visible()
+    page.locator("#toggle-layers").click()
+    page.locator("#layer-lock").click()
+    expect(quick_child).to_be_hidden()
+    expect(quick_sibling).to_be_hidden()
+    page.locator("#layer-unlock").click()
+    if page.locator("#layers-panel").is_visible():
+        page.locator("#close-layers").click()
+
+    viewport = page.viewport_size
+    prior_theme = page.locator("html").get_attribute("data-workspace-theme")
+    page.set_viewport_size({"width":390,"height":780})
+    set_workspace_theme(page, "light")
+    load(keyboard_project)
+    topic("会议室预约")
+    page.locator("#canvas").press("ArrowRight")
+    focused("booking")
+    expect(quick_child).to_be_visible()
+    expect(quick_sibling).to_be_visible()
+    screenshot("topic-quick-add-narrow")
+    touch = page.context.new_cdp_session(page)
+    box = quick_child.bounding_box()
+    touch.send("Input.dispatchTouchEvent", {"type":"touchStart", "touchPoints":[{
+        "x":box["x"] + box["width"] / 2, "y":box["y"] + box["height"] / 2}]})
+    touch.send("Input.dispatchTouchEvent", {"type":"touchEnd", "touchPoints":[]})
+    touch.detach()
+    expect(editing).to_be_focused()
+    editing.press("Escape")
+    assert current() == keyboard_map
+    assert not errors, errors
+    print("Verified in-canvas topic addition with mouse, keyboard and simulated touch, including left and right branches, zoom, undo/redo, multi-selection, outline and locks.")
+    if quick_add_only:
+        return
+    page.set_viewport_size(viewport)
+    if prior_theme:
+        set_workspace_theme(page, prior_theme)
+
+    load(keyboard_project)
     revision = selection()["revision"]
     page.keyboard.down("Shift")
     topic("预约管理")
@@ -173,7 +293,6 @@ def check(page, preview, shots):
     page.keyboard.press("ArrowRight")
     focused("booking")
     page.keyboard.press("F2")
-    editing = page.locator(".node-editor textarea")
     expect(editing).to_be_focused()
     editing.evaluate("field => field.setSelectionRange(2, 2)")
     editing.press("ArrowLeft")
@@ -507,6 +626,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("preview", type=Path)
     parser.add_argument("--shots", type=Path)
+    parser.add_argument("--quick-add-only", action="store_true")
     args = parser.parse_args()
     with sync_playwright() as pw, pw.chromium.launch(channel="chrome") as browser:
-        check(browser.new_page(viewport={"width":1440,"height":900}), args.preview, args.shots)
+        check(browser.new_page(viewport={"width":1440,"height":900}), args.preview, args.shots, args.quick_add_only)
