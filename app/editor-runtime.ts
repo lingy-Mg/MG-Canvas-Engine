@@ -363,6 +363,9 @@ let cameraSettle:ReturnType<typeof setTimeout>|undefined;
 let sharpenNext=false;
 const snapStorageKey="mg-canvas:workspace-drag-snap";
 let space=false,snapMoves=false;
+type RightPress={id:number;start:Point;lastPanPoint?:Point};
+let rightPress:RightPress|undefined;
+let rightContextPointer:number|undefined;
 try{snapMoves=window.localStorage?.getItem(snapStorageKey)==="on";}catch{/* Keep the first-use default in this session. */}
 const projector = new SceneProjection(editor.doc);
 const downstream=new DownstreamAction(editor,projector,fromHover=>{
@@ -1076,7 +1079,7 @@ function updateChrome() {
   setPressed("tool-section",sectionArmed);
   ui.patch("layers-panel",{inert:ink.drawing});
   const tableAxis=editor.resizingTableAxis;
-  canvas.style.cursor=tableAxis?(tableAxis==="row"?"row-resize":"col-resize"):ink.panning?"grabbing":editor.draggingCopies?"copy":paths.mode?(paths.pointer&&editingAnchors&&!paths.inserting?"grabbing":"crosshair"):editor.resizingText&&box?.kind==="text"?textWidthCursor(box.rotation):editor.transforming?"grabbing":inkArmed?inkTools.cursor:sectionArmed?"crosshair":textArmed?"text":mind.armed||flow.mode||flow.pointer?"crosshair":editor.preview?"move":editor.tool==="hand"||space?"grab":"default";
+  canvas.style.cursor=tableAxis?(tableAxis==="row"?"row-resize":"col-resize"):rightPress?.lastPanPoint||ink.panning?"grabbing":editor.draggingCopies?"copy":paths.mode?(paths.pointer&&editingAnchors&&!paths.inserting?"grabbing":"crosshair"):editor.resizingText&&box?.kind==="text"?textWidthCursor(box.rotation):editor.transforming?"grabbing":inkArmed?inkTools.cursor:sectionArmed?"crosshair":textArmed?"text":mind.armed||flow.mode||flow.pointer?"crosshair":editor.preview?"move":editor.tool==="hand"||space?"grab":"default";
   const undoDisabled=!editor.canUndo&&!textOverlay.active,redoDisabled=!editor.canRedo||textOverlay.active;
   ui.patch("undo",{disabled:undoDisabled,title:undoDisabled&&editor.history.past.length?dockTitle("undo","解锁相关图层后可撤销",appleKeys):undoTitle});
   const redoHint=textOverlay.active?"完成或取消文字编辑后可重做":"解锁相关图层后可重做";
@@ -1810,9 +1813,37 @@ function inkDown(event:PointerEvent):boolean{
   }
   return true;
 }
+function moveRightPan(press:RightPress,point:Point){
+  const from=press.lastPanPoint??press.start;
+  const delta={x:point.x-from.x,y:point.y-from.y};
+  if(!press.lastPanPoint&&Math.hypot(delta.x,delta.y)<3)return;
+  if(!press.lastPanPoint)canvas.style.cursor="grabbing";
+  press.lastPanPoint=point;
+  editor.pan(delta);
+}
+function endRightPan(){
+  const press=rightPress;
+  if(!press)return;
+  rightPress=undefined;
+  if(canvas.hasPointerCapture(press.id))canvas.releasePointerCapture(press.id);
+  if(press.lastPanPoint)updateChrome();
+}
 listen(canvas,"pointerdown",event=>{
+  if(rightPress)return;
   flushPointerPreview();
   hoverPoint=undefined;requestPointerFeedback();
+  if(event.pointerType==="mouse"){
+    rightContextPointer=event.button===2?event.pointerId:undefined;
+    if(event.button===2){
+      event.preventDefault();
+      if(lockControlsBusy()||ink.panning)return;
+      textOverlay.finishOutside(canvas);
+      if(textOverlay.active)return;
+      try{canvas.setPointerCapture(event.pointerId);}catch{return;}
+      rightPress={id:event.pointerId,start:local(event)};
+      return;
+    }
+  }
   if(middleInkPan(event,"down"))return;
   const finishedText=textOverlay.finishOutside(canvas);
   startCanvasPointer(event,finishedText);
@@ -1952,6 +1983,13 @@ listen(canvas,"pointermove",event=>{
   rememberPastePointer(event,point);
 });
 function moveOnCanvas(event:PointerEvent,p:Point,bounds:DOMRect){
+  if(rightPress){
+    if(rightPress.id===event.pointerId){
+      if(event.buttons&2)moveRightPan(rightPress,p);
+      else endRightPan();
+    }
+    return;
+  }
   if(middleInkPan(event,"move",p))return;
   if(ink.owns(event.pointerId)){collectInkMotion(event,"move",bounds);return;}
   if(inkArmed)return;
@@ -1997,8 +2035,16 @@ listen(canvas,"pointerleave",()=>{
 listen(canvas,"pointerup",event=>{
   if(pendingPreview?.id===event.pointerId)pendingPreview=undefined;
   const p=local(event);
-  if(event.pointerType==="mouse"&&!event.buttons&&document.elementFromPoint?.(event.clientX,event.clientY)===canvas){
+  const overCanvas=event.pointerType==="mouse"&&!event.buttons&&document.elementFromPoint(event.clientX,event.clientY)===canvas;
+  if(overCanvas){
     hoverPoint=p;requestPointerFeedback();
+  }
+  if(rightPress?.id===event.pointerId){
+    const press=rightPress;
+    if(event.button===2)moveRightPan(press,p);
+    endRightPan();
+    if(event.button===2&&!press.lastPanPoint&&overCanvas)openCanvasContextMenu(p,{x:event.clientX,y:event.clientY});
+    return;
   }
   if(middleInkPan(event,"up",p))return;
   if(ink.owns(event.pointerId)){applyInkActions(ink.up(event.pointerId,p,event.timeStamp));return;}
@@ -2057,6 +2103,7 @@ listen(canvas,"pointerup",event=>{
 const cancelPointer=(event:PointerEvent)=>{
   if(pendingPreview?.id===event.pointerId)pendingPreview=undefined;
   if(event.type==="pointercancel"){hoverPoint=undefined;requestPointerFeedback();}
+  if(rightPress?.id===event.pointerId){endRightPan();return;}
   if(paths.pointer?.id===event.pointerId){paths.cancel();refreshPath();return;}
   if(ink.owns(event.pointerId)){applyInkActions(ink.cancel(event.pointerId));return;}
   if(inkArmed)return;
@@ -2457,15 +2504,18 @@ listen(window.visualViewport,"resize",placeArrange);
 listen(window.visualViewport,"scroll",placeArrange);
 listen(canvas,"contextmenu",event=>{
   event.preventDefault();
-  const point=local(event),touch=event.pointerType==="touch";
-  const client={x:event.clientX,y:event.clientY};
+  // The browser can dispatch contextmenu on press or release. Handle the tracked mouse gesture once on release.
+  if(event.button===2&&event.pointerId===rightContextPointer)return;
+  openCanvasContextMenu(local(event),{x:event.clientX,y:event.clientY},event.pointerType==="touch");
+});
+function openCanvasContextMenu(point:Point,client:Point,touch=false){
   const topic=editor.tool==="select"&&!space&&!inkArmed&&!textArmed&&!paths.mode&&!mind.armed&&!flow.working&&(!flow.mode||flow.mode==="connect")?
     mind.at(point,touch):undefined;
   if(topic&&openTopicMenu(topic,client))return;
   const pin=editor.tool==="select"&&!space&&!inkArmed&&!textArmed&&!paths.mode&&!mind.active&&!mind.armed&&!flow.working?
     flow.waypointAt(point,touch):undefined;
   openArrange(pin?.id??targetAt(point,touch),client,canvas,pin?.index);
-});
+}
 ui.on("layers","contextmenu",event=>{
   const row=keyboardLayer(event.target);
   if(!row)return;
@@ -2476,7 +2526,7 @@ listen(viewport,"wheel",event=>{
   const zoom=event.ctrlKey||event.metaKey;
   event.preventDefault();
   const point=local(event);
-  if(!paths.pointer&&!ink.drawing&&!flow.pointer&&!mind.pointer&&!textPointer){
+  if(!rightPress&&!paths.pointer&&!ink.drawing&&!flow.pointer&&!mind.pointer&&!textPointer){
     const mode=event.deltaMode as 0|1|2;
     let delta=normalizeWheel({x:event.deltaX,y:event.deltaY},mode,16,{x:width,y:height});
     if(event.shiftKey&&!delta.x&&!zoom)delta={x:delta.y,y:0};
@@ -2495,6 +2545,7 @@ listen(window,"beforeunload",event=>{
 });
 listen(window,"pagehide",()=>{if(menuDrop)dismissArrange();recovery?.protectExit();});
 listen(window,"blur",()=>{
+  endRightPan();
   outlineEditor.cancelDrag();
   if(!desktop&&!recovery&&!textOverlay.inComposition)textOverlay.finishOutside(null);
   const focused=document.activeElement as HTMLInputElement|null;
@@ -2509,6 +2560,7 @@ function updateViewportVisibility(){
   viewportPaused=paused;
   frameMeter.setPaused(paused);
   if(!paused){invalidate();return;}
+  endRightPan();
   clearTimeout(cameraSettle);cameraSettle=undefined;
   pendingPreview=undefined;motion.clear();scenePatchDirty=true;
   outlineEditor.cancelDrag();
@@ -3004,7 +3056,7 @@ if(desktop){
   ui.on("desktop-close","click",()=>void requestDesktopClose());
 }
 function lockControlsBusy(){
-  return reopening||editor.busy||ink.drawing||outlineEditor.dragging||Boolean(flow.pointer||mind.pointer||paths.pointer||textPointer);
+  return reopening||editor.busy||ink.drawing||outlineEditor.dragging||Boolean(rightPress||flow.pointer||mind.pointer||paths.pointer||textPointer);
 }
 function restoreCaption(id:Id):string{
   return editor.hasHiddenEndpoint(id)?"显示连线和端点":"显示此层";

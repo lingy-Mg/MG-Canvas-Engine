@@ -172,6 +172,78 @@ def verify_canvas_focus(page):
     expect(page.locator("#tool-select")).to_have_attribute("aria-pressed", "true")
 
 
+def verify_right_pan(page):
+    seed = {"format": "mg-canvas.project", "version": 3, "id": "right-pan-qa", "objects": [
+        {"id": "node", "kind": "shape", "at": {"x": 0, "y": 0}, "width": 160, "height": 100, "label": "流程"},
+    ]}
+    page.locator("#project-picker").set_input_files({
+        "name": "right-pan.mgcanvas", "mimeType": "application/json", "buffer": json.dumps(seed).encode(),
+    })
+    expect(page.locator("#status")).to_contain_text("项目已打开")
+    canvas = page.locator("#canvas")
+    menu = page.locator("#arrange-menu")
+    bounds = canvas.bounding_box()
+
+    def read():
+        return page.evaluate("async () => (await mgCanvasTools.callTool('canvas_read')).structuredContent")
+
+    canvas.press("t")
+    tool = page.locator("#tool-text")
+    expect(tool).to_have_attribute("aria-pressed", "true")
+    before = read()
+    camera = before["viewport"]
+    x = round(bounds["x"] + camera["offset"]["x"] + 80 * camera["zoom"])
+    y = round(bounds["y"] + camera["offset"]["y"] + 50 * camera["zoom"])
+    page.mouse.move(x, y)
+    canvas.evaluate("""el => el.addEventListener('pointerdown', event => {
+        el.dispatchEvent(new PointerEvent('contextmenu', {pointerId: event.pointerId,
+            pointerType: event.pointerType, button: 2, clientX: event.clientX, clientY: event.clientY,
+            bubbles: true, cancelable: true}));
+    }, {once: true})""")
+    page.mouse.down(button="right")
+    expect(menu).to_be_hidden()
+    page.mouse.move(x + 44, y - 28)
+    drag = read()
+    assert drag["viewport"]["offset"] == {"x": camera["offset"]["x"] + 44, "y": camera["offset"]["y"] - 28}
+    page.mouse.move(x, y)
+    page.mouse.up(button="right")
+    expect(menu).to_be_hidden()
+    assert read()["viewport"] == camera
+
+    page.mouse.down(button="right")
+    page.mouse.move(x + 60, y + 38)
+    page.mouse.up(button="right")
+    expect(menu).to_be_hidden()
+    expect(tool).to_have_attribute("aria-pressed", "true")
+    after = read()
+    assert after["viewport"]["offset"] == {"x": camera["offset"]["x"] + 60, "y": camera["offset"]["y"] + 38}
+    for key in ("selection", "revision", "objects"):
+        assert after[key] == before[key]
+
+    canvas.press("v")
+    page.mouse.click(x + 60, y + 38, button="right")
+    expect(menu.get_by_role("menuitem", name="置于顶层")).to_be_visible()
+    page.keyboard.press("Escape")
+
+    blank = (round(bounds["x"] + bounds["width"] / 4), round(bounds["y"] + bounds["height"] / 4))
+    page.mouse.move(*blank)
+    page.mouse.down(button="right")
+    page.evaluate("window.dispatchEvent(new Event('blur'))")
+    page.mouse.move(blank[0] + 20, blank[1])
+    page.mouse.up(button="right")
+    expect(menu).to_be_hidden()
+    assert read()["viewport"] == after["viewport"]
+
+    page.mouse.move(*blank)
+    page.mouse.down(button="right")
+    expect(menu).to_be_hidden()
+    page.mouse.move(blank[0] + 1, blank[1])
+    page.mouse.up(button="right")
+    expect(menu.get_by_role("menuitem", name="添加流程节点")).to_be_visible()
+    assert read()["viewport"] == after["viewport"]
+    page.keyboard.press("Escape")
+
+
 def verify(context, url):
     page = context.new_page()
     errors = []
@@ -186,6 +258,7 @@ def verify(context, url):
     expect(page.locator("#root #canvas")).to_be_visible()
     expect(page.locator("#project-open")).to_be_enabled()
     verify_canvas_focus(page)
+    verify_right_pan(page)
     page.locator("#project-picker").set_input_files(FIXTURE)
     expect(page.locator("#status")).to_contain_text("项目已打开")
     expected = json.loads(FIXTURE.read_bytes())
