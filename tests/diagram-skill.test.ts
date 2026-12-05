@@ -52,7 +52,7 @@ function run(script: string, ...args: string[]) {
   return runPython(join(examples, script), ...args);
 }
 
-test("a portable skill uses its file-capable CLI ahead of the desktop CLI on PATH", t => {
+test("the portable skill prefers its own CLI unless only the desktop CLI supports native regions", t => {
   const folder = mkdtempSync(join(tmpdir(), "mg-skill-cli-"));
   t.after(() => rmSync(folder, {recursive: true, force: true}));
   const check = `
@@ -67,10 +67,14 @@ root = Path(sys.argv[2])
 bundled = root / "bin" / "mgcanvas.exe"
 bundled.parent.mkdir()
 bundled.touch()
+desktop = root / "desktop" / "mgcanvas.exe"
 with patch.object(mgcanvas, "HERE", root / "examples"), \\
         patch.object(mgcanvas, "supports_files", return_value=True), \\
-        patch.object(mgcanvas.shutil, "which", return_value=str(root / "desktop" / "mgcanvas.exe")):
-    assert Path(mgcanvas.installed_cli()) == bundled
+        patch.object(mgcanvas, "desktop_cli_candidates", side_effect=lambda: iter([str(desktop)])):
+    with patch.object(mgcanvas, "png_usage", return_value="mgcanvas png --file PATH"):
+        assert Path(mgcanvas.installed_cli()) == bundled
+    with patch.object(mgcanvas, "png_usage", side_effect=lambda path: "mgcanvas png --region X,Y,W,H" if Path(path) == desktop else ""):
+        assert Path(mgcanvas.installed_cli()) == desktop
 `;
   const result = runPython("-c", check, examples, folder);
   assert.equal(result.status, 0, result.stderr);
@@ -122,6 +126,7 @@ def verify(*flags):
 with patch.dict(mgcanvas.os.environ, {}, clear=True), \\
         patch.object(mgcanvas, "HERE", root / "examples"), \\
         patch.object(mgcanvas, "supports_files", return_value=True), \\
+        patch.object(mgcanvas, "png_usage", return_value="mgcanvas png --region X,Y,W,H"), \\
         patch.object(mgcanvas, "desktop_cli_candidates", side_effect=lambda: iter([str(desktop)])), \\
         patch.object(mgcanvas.subprocess, "run", side_effect=child):
     desktop_supports_notes = False
@@ -146,6 +151,51 @@ with patch.dict(mgcanvas.os.environ, {}, clear=True), \\
 `;
   const result = runPython("-c", check, examples, folder);
   assert.equal(result.status, 0, result.stderr);
+});
+
+test("skill uses native path batches and falls back to one bounded Base64 batch", t => {
+  const folder=mkdtempSync(join(tmpdir(),"mg-skill-local-image-"));
+  t.after(()=>rmSync(folder,{recursive:true,force:true}));
+  const check=`
+import base64
+from pathlib import Path
+import sys
+from unittest.mock import patch
+
+sys.path.insert(0, sys.argv[1])
+import mgcanvas
+
+path = Path(sys.argv[2]) / "图片.png"
+op = {"op":"addImageFile", "path":str(path), "assetId":"image", "value":{"id":"photo"}}
+order = {"op":"order", "ids":["photo"]}
+batch = {"baseRevision":"rev", "operationId":"op", "operations":[op, order]}
+with patch.object(mgcanvas, "operation_catalog", return_value={"addImageFile":mgcanvas.FILE_IMAGE_FIELDS}):
+    assert mgcanvas.image_batch(["new-cli"], True, batch) == (batch, "path")
+
+path.write_bytes(b"original image bytes")
+with patch.object(mgcanvas, "operation_catalog", return_value={"addImage":[]}):
+    translated, mode = mgcanvas.image_batch(["old-cli"], True, batch)
+    command = translated["operations"][0]
+    assert mode == "base64" and command["op"] == "addImage" and "path" not in command
+    assert base64.b64decode(command["base64"]) == path.read_bytes()
+    assert translated["operations"][1] == order and batch["operations"][0] == op
+    assert translated["baseRevision"] == "rev" and translated["operationId"] == "op"
+    path.write_bytes(b"x" * 450000)
+    try:
+        mgcanvas.image_batch(["old-cli"], True, {**batch, "operations":[op, op, order]})
+        raise AssertionError("oversized legacy batch accepted")
+    except ValueError as error:
+        assert "1 MiB" in str(error)
+
+with patch.object(mgcanvas, "invoke", return_value={"usage":["mgcanvas png --region X,Y,W,H"]}), \\
+        patch.object(mgcanvas, "find_spec", return_value=None):
+    assert mgcanvas.region_mode("new-cli") == "native"
+with patch.object(mgcanvas, "invoke", return_value={"usage":["mgcanvas png --file PATH"]}), \\
+        patch.object(mgcanvas, "find_spec", return_value=object()):
+    assert mgcanvas.region_mode("old-cli") == "crop"
+`;
+  const result=runPython("-c",check,examples,folder);
+  assert.equal(result.status,0,result.stderr);
 });
 
 test("skill searches element notes with editable IDs and keeps multiline text across project encodings", async t => {

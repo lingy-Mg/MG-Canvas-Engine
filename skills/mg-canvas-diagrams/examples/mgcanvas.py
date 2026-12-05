@@ -1,18 +1,27 @@
 """Read, create, edit, verify and render Map It Out boards."""
 
 import argparse
+from base64 import b64encode
+from functools import cache
+import hashlib
+from importlib.util import find_spec
 import json
+import math
 import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 import uuid
 
-from project_file import new_output
+from project_file import ASSET_LIMIT, new_output
 
 
 HERE = Path(__file__).resolve().parent
+IMAGE_LIMIT = 8 * 1024 * 1024
+NATIVE_BATCH_LIMIT = 1024 * 1024
+FILE_IMAGE_FIELDS = ["assetId", "path", "value"]
 
 
 def desktop_cli_candidates():
@@ -50,6 +59,10 @@ def installed_cli():
         return str(companion)
     bundled = HERE.parent / "bin" / "mgcanvas.exe"
     if bundled.is_file() and supports_files(bundled):
+        if "--region " not in png_usage(bundled):
+            for candidate in desktop_cli_candidates():
+                if supports_files(candidate) and "--region " in png_usage(candidate):
+                    return candidate
         return str(bundled)
     candidates = desktop_cli_candidates()
     if bundled.is_file():
@@ -57,8 +70,12 @@ def installed_cli():
     return next(candidates, None)
 
 
+def json_bytes(data):
+    return json.dumps(data, separators=(",", ":")).encode()
+
+
 def invoke(command, data=None, *, error_fields=None):
-    result = subprocess.run([str(arg) for arg in command], input=None if data is None else json.dumps(data).encode(),
+    result = subprocess.run([str(arg) for arg in command], input=None if data is None else json_bytes(data),
                             capture_output=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     try:
         report = json.loads(result.stdout)
@@ -81,8 +98,26 @@ def source_cli(repo):
     return None
 
 
+@cache
+def cli_usage(cli):
+    return invoke([cli, "--help"]).get("usage", [])
+
+
 def supports_files(cli):
-    return any("apply --file" in s for s in invoke([cli, "--help"]).get("usage", []))
+    return any("apply --file" in line for line in cli_usage(str(cli)))
+
+
+def png_usage(cli):
+    return next((line for line in cli_usage(str(cli)) if line.startswith("mgcanvas png ")), "")
+
+
+def region_mode(cli):
+    if not cli:
+        return None
+    png = png_usage(cli)
+    if "--region " in png:
+        return "native"
+    return "crop" if png and find_spec("PIL") else None
 
 
 def file_engine(cli, repo):
@@ -127,6 +162,84 @@ def markdown_text(path):
     return sys.stdin.read() if path == "-" else Path(path).read_text(encoding="utf-8-sig")
 
 
+def operation_catalog(engine, native):
+    return invoke([*engine, "disk-tools" if native else "capabilities"])["operations"]
+
+
+def image_batch(engine, native, batch):
+    operations = batch["operations"]
+    files = [(index, op) for index, op in enumerate(operations) if isinstance(op, dict) and op.get("op") == "addImageFile"]
+    if not files:
+        return batch, None
+    catalog = operation_catalog(engine, native)
+    if "addImageFile" in catalog:
+        return batch, "path"
+    if "addImage" not in catalog:
+        raise ValueError("当前后端不支持导入图片。")
+    operations = list(operations)
+    translated = {**batch, "operations": operations}
+    remaining = ASSET_LIMIT
+    for index, op in files:
+        field = f"operations[{index}].path"
+        path = op.get("path")
+        if not isinstance(path, str) or not path or op.keys() != {"op", *FILE_IMAGE_FIELDS}:
+            raise ValueError(f"{field}：addImageFile 需要 assetId、path 和 value。")
+        source = Path(path)
+        if not source.is_file():
+            raise ValueError(f"{field}：未找到本地图片 {path}")
+        limit = min(remaining, IMAGE_LIMIT, NATIVE_BATCH_LIMIT * 3 // 4 if native else IMAGE_LIMIT)
+        with source.open("rb") as stream:
+            contents = stream.read(limit + 1)
+        if len(contents) > limit:
+            raise ValueError(f"{field}：图片超出此后端的导入上限。可指定支持 addImageFile 的 CLI，或缩小图片后重试。")
+        remaining -= len(contents)
+        operations[index] = {"op": "addImage", "assetId": op["assetId"], "value": op["value"],
+                             "base64": b64encode(contents).decode("ascii")}
+        if native and len(json_bytes(translated)) > NATIVE_BATCH_LIMIT:
+            raise ValueError("旧 CLI 的 Base64 批次超过 1 MiB。请按回执修订分批，或指定支持 addImageFile 的 CLI。")
+    return translated, "base64"
+
+
+def read_region(value):
+    try:
+        x, y, width, height = (float(part) for part in value.split(","))
+    except ValueError:
+        raise ValueError("--region 需要四个数值 X,Y,WIDTH,HEIGHT。") from None
+    if not all(map(math.isfinite, (x, y, x + width, y + height))) or x + width <= x or y + height <= y:
+        raise ValueError("--region 需要有限坐标和正的宽高。")
+    return x, y, width, height
+
+
+def crop_legacy_png(cli, board, output, region, scale):
+    from PIL import Image
+
+    x, y, width, height = region
+    with TemporaryDirectory(prefix="mgcanvas-crop-") as directory:
+        whole = Path(directory) / "board.png"
+        command = [cli, "png", "--file", board, "--out", whole]
+        if scale:
+            command.extend(["--scale", scale])
+        frame = invoke(command)
+        actual = frame["scale"]
+        pixels_w, pixels_h = width * actual, height * actual
+        if max(pixels_w, pixels_h) > 4096 or math.ceil(pixels_w) * math.ceil(pixels_h) > 8388608:
+            raise ValueError("区域 PNG 超出像素上限，请缩小区域或倍率。")
+        w, h = max(1, math.ceil(pixels_w)), max(1, math.ceil(pixels_h))
+        left, top = x * actual + frame["offset"]["x"], y * actual + frame["offset"]["y"]
+        if not math.isfinite(left) or not math.isfinite(top):
+            raise ValueError("区域 PNG 的坐标超出此倍率的范围。")
+        background = frame["background"]
+        with Image.open(whole) as image, new_output(output) as staged:
+            crop = image.convert("RGBA").transform((w, h), Image.Transform.AFFINE, (1, 0, left, 0, 1, top),
+                                                    resample=Image.Resampling.BILINEAR, fillcolor=background)
+            crop.save(staged, format="PNG")
+            data = staged.read_bytes()
+    return {"ok": True, "scope": {"kind": "region"}, "regionRender": "crop", "width": w, "height": h,
+            "scale": actual, "offset": {"x": -x * actual, "y": -y * actual}, "background": background,
+            "bounds": {"min": {"x": x, "y": y}, "max": {"x": x + width, "y": y + height}},
+            "path": str(output.resolve()), "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cli", default=os.environ.get("MGCANVAS_CLI"), help="Path to the software's mgcanvas.exe")
@@ -162,8 +275,9 @@ def main():
     png = sub.add_parser("png", help="Render a new PNG with the desktop software")
     png.add_argument("file", type=Path)
     png.add_argument("--out", type=Path, required=True)
-    png.add_argument("--id")
-    png.add_argument("--region", help="World rectangle as X,Y,WIDTH,HEIGHT")
+    scope = png.add_mutually_exclusive_group()
+    scope.add_argument("--id")
+    scope.add_argument("--region", help="World rectangle as X,Y,WIDTH,HEIGHT (use --region=… for negative X)")
     png.add_argument("--scale")
     args, extra = parser.parse_known_args()
     if args.command == "read":
@@ -176,12 +290,21 @@ def main():
     cli = args.cli or installed_cli()
     if args.command == "png":
         cli = renderer_for(args.file, cli, args.cli, args.repo)
+        region = read_region(args.region) if args.region is not None else None
+        mode = region_mode(cli) if region else None
+        if region and mode is None:
+            raise ValueError("当前 CLI 没有原生区域渲染。可用支持 --region 的 CLI，或使用 Pillow 从整板 PNG 裁切。")
         command = [cli, "png", "--file", args.file, "--out", args.out]
         for flag in ("id", "region", "scale"):
             if value := getattr(args, flag):
                 command.extend(["--" + flag, value])
         try:
-            report = invoke(command)
+            if mode == "crop":
+                report = crop_legacy_png(cli, args.file, args.out, region, args.scale)
+            else:
+                report = invoke(command)
+                if mode:
+                    report["regionRender"] = mode
         except SystemExit:
             with args.file.open("rb") as project:
                 if project.read(4) == b"PK\x03\x04" and not supports_files(cli):
@@ -190,10 +313,14 @@ def main():
     else:
         engine, native = file_engine(cli, args.repo)
         if args.command == "tools":
-            catalog = invoke([*engine, "disk-tools" if native else "capabilities"])["operations"]
+            catalog = operation_catalog(engine, native)
+            image_import = "path" if "addImageFile" in catalog else "base64" if "addImage" in catalog else None
+            if image_import == "base64":
+                catalog = {**catalog, "addImageFile": FILE_IMAGE_FIELDS}
             if args.op and args.op not in catalog:
                 parser.error("Unknown operation: " + args.op)
-            report = {"operations": {args.op:catalog[args.op]} if args.op else list(catalog)}
+            report = {"operations": {args.op:catalog[args.op]} if args.op else list(catalog),
+                      "imageImport": image_import, "pngRegion": region_mode(cli)}
         elif args.command == "new":
             if args.file.suffix.lower() != ".mgcanvas":
                 parser.error("Expected a .mgcanvas project path")
@@ -237,8 +364,11 @@ def main():
             ops = json.loads(markdown_text(args.ops))
             if not isinstance(ops, list):
                 parser.error("--ops expects a JSON array")
-            report = invoke([*engine, "apply", "--file", args.file, "--batch", "-"],
-                            {"baseRevision":args.rev, "operationId":str(uuid.uuid4()), "operations":ops})
+            batch, image_import = image_batch(engine, native,
+                {"baseRevision":args.rev, "operationId":str(uuid.uuid4()), "operations":ops})
+            report = invoke([*engine, "apply", "--file", args.file, "--batch", "-"], batch)
+            if image_import:
+                report["imageImport"] = image_import
         else:
             desktop_cli = None if args.cli or args.repo else next(desktop_cli_candidates(), None)
             report = verify_file(engine, args.file, desktop_cli)
