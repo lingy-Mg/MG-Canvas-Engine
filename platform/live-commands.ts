@@ -6,7 +6,7 @@ import type {ProjectEncoding,ProjectNames} from "./project.ts";
 import { isRecord, objectById } from "../core/document.ts";
 
 export type BlockReason="REOPENING"|"SAVING"|"IMPORTING"|"POINTER_GESTURE"|"INK_STROKE"|"FLOW_EDIT"|
-  "PATH_TOOL"|"PATH_DRAFT"|"TEXT_EDITOR"|"MIND_TOPIC_DRAFT"|"PROPERTY_PREVIEW"|"INSPECTOR_DRAFT"|"INSPECTOR_FOCUS"|"EDITOR_BUSY";
+  "PATH_TOOL"|"PATH_DRAFT"|"TEXT_EDITOR"|"MIND_TOPIC_DRAFT"|"ELEMENT_NOTE_DIALOG"|"PROPERTY_PREVIEW"|"INSPECTOR_DRAFT"|"INSPECTOR_FOCUS"|"EDITOR_BUSY";
 const draftReasons=new Set<BlockReason>(["INK_STROKE","FLOW_EDIT","PATH_DRAFT","TEXT_EDITOR","MIND_TOPIC_DRAFT","PROPERTY_PREVIEW","INSPECTOR_DRAFT"]);
 type Options = {
   editor:EditorSession; vault:AssetVault; epoch:string; busy:()=>boolean|readonly BlockReason[];

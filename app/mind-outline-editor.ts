@@ -14,6 +14,7 @@ type OutlineActions={
   edit:(ref:TopicRef,relation?:TopicRelation)=>void; finish:()=>void;
   history:(redo:boolean)=>void;
   menu:(source:HTMLElement,ref:TopicRef,point?:Point)=>void;
+  note:(ref:TopicRef,source:HTMLElement)=>void;
 };
 type OutlineBody={
   map:MindMap; rows:readonly OutlineRow[]; active:Id; cursor:Id; selected?:ReadonlySet<Id>;
@@ -106,6 +107,10 @@ export class MindOutlineEditor{
     if(!id)return;
     const row=this.row(id);
     row?.focus({preventScroll:true});row?.scrollIntoView({block:"nearest",inline:"nearest"});
+  }
+  note(id:Id,source:HTMLElement){
+    const ref=this.ref(id);
+    if(ref&&!this.draft&&this.actions.ready())this.actions.note(ref,source);
   }
   select(id:Id){
     const map=this.currentMap(),ref=this.ref(id,map),body=this.view?.body;

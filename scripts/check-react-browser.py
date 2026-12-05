@@ -27,6 +27,109 @@ def png_size(data):
     return struct.unpack_from(">II", data, 16)
 
 
+def verify_element_notes(context, url):
+    page = context.new_page()
+    page.on("dialog", lambda dialog: dialog.accept())
+    page.goto(url)
+    topics = [{"id": "root", "text": "交付总览"}, {"id": "fold", "parentId": "root", "text": "复核组",
+              "collapsed": True, "branchStructure": {"layout": "grid", "options": {"gridColumns": 6}}}]
+    topics += [{"id": f"review-{i}", "parentId": "fold", "text": "复核", "note": f"材料记录 {i:02}"} for i in range(72)]
+    project = {"format": "mg-canvas.project", "version": 3, "id": "note-qa", "objects": [
+        {"id": "map", "kind": "mindmap", "origin": {"x": 560, "y": 280}, "layout": "tree-table", "topics": topics},
+        {"id": "send", "kind": "shape", "at": {"x": 0, "y": 0}, "label": "提交"},
+        {"id": "review", "kind": "shape", "at": {"x": 152, "y": 75}, "label": "复核"},
+        {"id": "wire", "kind": "connector", "from": "send", "to": "review"},
+    ]}
+
+    def reopen(data):
+        page.locator("#project-picker").set_input_files({"name": "notes.mgcanvas", "mimeType": "application/octet-stream", "buffer": data})
+        expect(page.locator("#status")).to_contain_text("项目已打开")
+
+    def objects():
+        return page.evaluate("""async () => Object.fromEntries((await mgCanvasTools.callTool('canvas_read',
+            {detail: 'full', ids: ['map', 'send', 'wire']})).structuredContent.objects.map(row => [row.object.id, row.object]))""")
+
+    reopen(json.dumps(project).encode())
+    before = objects()
+    notes = page.locator("#element-notes")
+    field = notes.get_by_role("textbox", name="备注内容")
+    tool = page.locator("#tool-element-notes")
+    confirm = notes.get_by_role("button", name="保存备注")
+    close = notes.get_by_role("button", name="关闭备注")
+    send = page.locator('#layers [data-id="send"]')
+    if not send.is_visible():
+        page.locator("#toggle-layers").click()
+    menu = open_object_menu(page, source=send)
+    menu.get_by_role("menuitem", name="添加备注…").click()
+    expect(field).to_be_focused()
+    field.fill("补充凭据\n三天内回传")
+    confirm.click()
+    expect(notes).to_be_hidden()
+    expect(tool).to_have_attribute("data-has-note", "true")
+    assert objects()["send"] == {**before["send"], "note": "补充凭据\n三天内回传"}
+    page.locator("#undo").click()
+    assert objects()["send"] == before["send"]
+    page.locator("#redo").click()
+    assert objects()["send"]["note"] == "补充凭据\n三天内回传"
+
+    wire = page.locator('#layers [data-id="wire"]')
+    open_object_menu(page, source=wire).get_by_role("menuitem", name="添加备注…").click()
+    field.fill("超时走人工审批")
+    confirm.click()
+    assert objects()["wire"] == {**before["wire"], "note": "超时走人工审批"}
+    tool.click()
+    field.fill("草稿")
+    field.press("Escape")
+    expect(notes).to_be_hidden()
+    assert objects()["wire"]["note"] == "超时走人工审批"
+
+    page.set_viewport_size({"width": 360, "height": 640})
+    tool.click()
+    notes.get_by_role("button", name="全部备注").click()
+    search = notes.get_by_role("searchbox", name="搜索备注")
+    expect(search).to_be_focused()
+    expect(notes.get_by_role("button", name="再显示 14 条")).to_be_visible()
+    search.fill("材料记录 71")
+    row = notes.get_by_role("listitem")
+    expect(row).to_have_count(1)
+    row.get_by_role("button").click()
+    expect(field).to_have_value("材料记录 71")
+    assert notes.evaluate("el => el.scrollWidth <= el.clientWidth + 1 && el.getBoundingClientRect().right <= innerWidth")
+    notes.get_by_role("button", name="定位元素").click()
+    expect(notes).to_be_hidden()
+    state = page.evaluate("""async () => (await mgCanvasTools.callTool('canvas_read', {})).structuredContent""")
+    assert state["selection"]["focusedTopic"] == {"mapId": "map", "topicId": "review-71"}
+    assert objects()["map"] == before["map"], "Finding a hidden topic should not change its saved layout or folds"
+
+    page.set_viewport_size({"width": 1200, "height": 800})
+    open_object_menu(page).get_by_role("menuitem", name="查看备注…").click()
+    expect(field).to_have_value("材料记录 71")
+    close.click()
+    page.get_by_role("button", name="大纲", exact=True).click()
+    outline = page.locator("#mind-workbench")
+    expect(outline.locator('[data-outline-topic="review-71"]')).to_have_attribute("aria-label", "复核 · 有备注")
+    outline.get_by_role("button", name="查看备注", exact=True).click()
+    expect(field).to_have_value("材料记录 71")
+    notes.get_by_role("button", name="删除备注").click()
+    expect(notes).to_be_hidden()
+    assert "note" not in objects()["map"]["topics"]["review-71"]
+    outline.get_by_role("button", name="撤销", exact=True).click()
+    outline.get_by_role("button", name="查看备注", exact=True).click()
+    expect(field).to_have_value("材料记录 71")
+    close.click()
+    outline.get_by_role("button", name="脑图", exact=True).click()
+    open_header_disclosure(page, "file-history")
+    with page.expect_download() as exported:
+        page.locator("#project-export").click()
+    saved = exported.value.path().read_bytes()
+    reopen(saved)
+    reopened = objects()
+    assert reopened["map"] == before["map"]
+    assert reopened["send"]["note"] == "补充凭据\n三天内回传"
+    assert reopened["wire"]["note"] == "超时走人工审批"
+    page.close()
+
+
 def verify_flow_images(context, url):
     page = context.new_page()
     page.on("dialog", lambda dialog: dialog.accept())
@@ -1541,6 +1644,8 @@ def verify_web(browser):
                 verify_project_worker(context, address)
             with browser.new_context(accept_downloads=True, reduced_motion="reduce") as context:
                 verify_topic_connect(context, address)
+            with browser.new_context(accept_downloads=True, reduced_motion="reduce") as context:
+                verify_element_notes(context, address)
         finally:
             server.terminate()
     with browser.new_context(offline=True, accept_downloads=True) as context:

@@ -30,6 +30,8 @@ export function MindOutlineWorkbench(){
           <button type="button" disabled={body.locked||body.cursor===body.map.rootId}
             onClick={()=>commands.edit(body.cursor,"sibling")}><HeaderGlyph name="sibling"/>同级主题</button>
           <button type="button" disabled={body.locked} onClick={()=>commands.edit(body.cursor,"child")}><HeaderGlyph name="child"/>子主题</button>
+          <button type="button" disabled={Boolean(body.editing)||body.locked&&!body.map.topics[body.cursor].note} aria-haspopup="dialog"
+            onClick={event=>commands.note(body.cursor,event.currentTarget)}><HeaderGlyph name="note"/>{body.map.topics[body.cursor].note?"查看备注":"添加备注"}</button>
         </div>
         <div className="format-group" role="group" aria-label="大纲操作">
           <button type="button" disabled={!body.canUndo} onClick={()=>commands.history(false)}>撤销</button>
@@ -51,7 +53,7 @@ export function MindOutlineWorkbench(){
           const interactive=(target:EventTarget|null)=>target instanceof Element&&Boolean(target.closest("button,input,textarea"));
           return <div key={topic.id} role="treeitem" className="mind-outline-row" data-outline-topic={topic.id}
             data-root={depth===0?"":undefined} data-editing={editing?"":undefined}
-            aria-label={row.caption} aria-level={depth+1} aria-setsize={row.siblings} aria-posinset={row.position}
+            aria-label={row.caption+(topic.note?" · 有备注":"")} aria-level={depth+1} aria-setsize={row.siblings} aria-posinset={row.position}
             aria-selected={editing||(body.selected?.has(topic.id)??body.active===topic.id)} aria-expanded={opened}
             tabIndex={topic.id===body.cursor&&!editing?0:-1} style={{paddingInlineStart:`min(${8+depth*14}px,28%)`}}
             onClick={e=>{if(!interactive(e.target))commands.select(topic.id);}}
@@ -70,6 +72,7 @@ export function MindOutlineWorkbench(){
               <textarea aria-label="大纲主题文字" defaultValue={topic.text} rows={1}/>
               <button type="button" aria-label="完成编辑" title="完成编辑" onClick={()=>commands.finish()}><HeaderGlyph name="check"/></button>
             </div>:<span className="mind-outline-caption" dir="auto">{name}</span>}
+            {topic.note&&!editing&&<span className="mind-outline-note" title="有备注"><HeaderGlyph name="note"/></span>}
             {depth>0&&!body.locked&&!editing&&<button type="button" tabIndex={-1} className="mind-outline-grip"
               aria-label={"拖动 "+row.caption} title="拖到条目上下沿排序，拖到中间设为子主题"
               onPointerDown={e=>commands.startDrag(e.nativeEvent,topic.id,e.currentTarget)}>⠿</button>}

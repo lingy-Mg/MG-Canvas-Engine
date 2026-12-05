@@ -25,6 +25,7 @@ export function GlyphLibrary(){
   <symbol id="glyph-mind" viewBox="0 0 24 24"><path d="M7 12h2.2c3.5 0 2.5-6 6.3-6h1M9.2 12c3.5 0 2.5 6 6.3 6h1"/><rect className="glyph-surface" x="2" y="9.6" width="5.5" height="4.8" rx="1.4"/><rect x="16" y="3.7" width="5.5" height="4.6" rx="1.3"/><rect x="16" y="15.7" width="5.5" height="4.6" rx="1.3"/></symbol>
   <symbol id="glyph-text" viewBox="0 0 24 24"><path d="M5 7V4h14v3M12 4v16M9 20h6"/></symbol>
   <symbol id="glyph-document" viewBox="0 0 24 24"><path d="M5.2 3.2h9l4.8 4.9v12.7H5.2Z"/><path className="glyph-surface" d="M13.6 3.5v5.3h5.1"/><path d="M8.5 12.3h7.2m-7.2 4h5.2"/></symbol>
+  <symbol id="glyph-note" viewBox="0 0 24 24"><path d="M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-5 3v-3.3A2 2 0 0 1 3 16V6a2 2 0 0 1 2-2Z"/><path d="M7 9h10m-10 4h7"/></symbol>
   <symbol id="glyph-table" viewBox="0 0 24 24"><path className="glyph-surface" d="M3 9V6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v3Z"/><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18m-12 0v11m6-11v11"/></symbol>
   <symbol id="glyph-section" viewBox="0 0 24 24"><rect className="glyph-surface" x="3" y="4" width="18" height="16" rx="2"/><path d="M3 11h18M7 7.5h6"/></symbol>
   <symbol id="glyph-path" viewBox="0 0 24 24"><path d="M4 17c0-6 4-11 10-11h5"/><path className="glyph-surface" d="M2 15h4v4H2zm15-11h4v4h-4Z"/><path d="M4 17V9"/><circle cx="4" cy="8.5" r="1"/></symbol>

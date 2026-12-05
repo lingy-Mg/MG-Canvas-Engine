@@ -24,7 +24,11 @@ export type Endpoint = Anchor | Readonly<{ kind: "free"; point: Point }>;
 export type FlowLabelDirection="horizontal"|"vertical";
 export const isFlowLabelDirection=(value:unknown):value is FlowLabelDirection=>value==="horizontal"||value==="vertical";
 type FlowLabelStyle=Readonly<{labelFontSize?:number;labelFontWeight?:TextWeight}>;
-export type ShapeObject = Box & FlowLabelStyle & Readonly<{ kind: "shape"; id: Id; shape: ShapeKind; cornerRadius: number; fill: string; stroke: string; strokeWidth?: number; label: string; labelDirection?:FlowLabelDirection; content?:CardStyle; assetId?:Id }>;
+type ElementNote=Readonly<{note?:string}>;
+export const MAX_ELEMENT_NOTE=4000;
+export const validElementNote=(value:unknown):value is string=>
+  typeof value==="string"&&value.length<=MAX_ELEMENT_NOTE&&Boolean(value.trim())&&!value.includes("\r");
+export type ShapeObject = Box & FlowLabelStyle & ElementNote & Readonly<{ kind: "shape"; id: Id; shape: ShapeKind; cornerRadius: number; fill: string; stroke: string; strokeWidth?: number; label: string; labelDirection?:FlowLabelDirection; content?:CardStyle; assetId?:Id }>;
 export const MIN_FLOW_LABEL_SIZE=8,MAX_FLOW_LABEL_SIZE=72;
 export const flowLabelDefaults={shape:{size:13,weight:700},connector:{size:10,weight:560}} as const;
 export const validFlowLabelSize=(v:unknown):v is number=>typeof v==="number"&&Number.isInteger(v)&&v>=MIN_FLOW_LABEL_SIZE&&v<=MAX_FLOW_LABEL_SIZE;
@@ -44,7 +48,7 @@ export type AttachmentObject=Box&Readonly<{kind:"attachment";id:Id;assetId:Id;na
 export const MAX_ATTACHMENT_NAME=255;
 export const validAttachmentName=(name:unknown):name is string=>typeof name==="string"&&name.length<=MAX_ATTACHMENT_NAME&&
   Boolean(name.trim())&&name!=="."&&name!==".."&&!/[\\/\u0000-\u001f\u007f]/.test(name);
-export type Connector = FlowLabelStyle & Readonly<{
+export type Connector = FlowLabelStyle & ElementNote & Readonly<{
   kind: "connector"; id: Id; from: Endpoint; to: Endpoint;
   routing: "straight" | "orthogonal" | "curve";
   /** Curves authored with port tangents. Earlier curves use their original spline. */
@@ -59,7 +63,7 @@ export const DEFAULT_CONNECTOR_STROKE=1.65;
 export const MAX_CONNECTOR_STROKE=64;
 export const MIN_TOPIC_WIDTH=52, MAX_TOPIC_WIDTH=196, MAX_TOPIC_STROKE=8;
 export type TopicAppearance = Readonly<{fill?:string;textColor?:string;stroke?:string;strokeWidth?:number;width?:number}>;
-export type Topic = Readonly<{ id: Id; text: string; childIds: readonly Id[]; collapsed: boolean; side?: "left" | "right"; appearance?:TopicAppearance; completed?:boolean; date?:string; structureData?:MindStructureData; branchStructure?:MindBranchStructure }>;
+export type Topic = ElementNote & Readonly<{ id: Id; text: string; childIds: readonly Id[]; collapsed: boolean; side?: "left" | "right"; appearance?:TopicAppearance; completed?:boolean; date?:string; structureData?:MindStructureData; branchStructure?:MindBranchStructure }>;
 export type MindSkin="rounded"|"square"|"capsule";
 export const DIRECTIONAL_MIND_LAYOUTS=["left","right","balanced"] as const;
 export const STRUCTURED_MIND_LAYOUTS=["tree","logic","org","bracket","tree-table","grid","fishbone","timeline","matrix"] as const;
@@ -237,8 +241,9 @@ function validateStructure(input: unknown): readonly ValidationIssue[] {
     if (!ordered.has(id)) add(path, "object absent from order");
     if (!isId(id) || !isRecord(obj) || obj.id !== id) { add(path, "invalid or mismatched object id"); continue; }
     if (obj.kind === "shape") {
-      if (!isBox(obj) || !allowedKeys(obj, ["id", "kind", "at", "width", "height", "rotation", "shape", "cornerRadius", "fill", "stroke", "strokeWidth", "label","labelFontSize","labelFontWeight","labelDirection","content","assetId"]) || !inList(obj.shape, ["rect", "triangle", "diamond"]) || typeof obj.cornerRadius !== "number" || !Number.isFinite(obj.cornerRadius) || obj.cornerRadius < 0 || typeof obj.fill !== "string" || typeof obj.stroke !== "string" || ("strokeWidth" in obj && (typeof obj.strokeWidth !== "number" || !Number.isFinite(obj.strokeWidth) || obj.strokeWidth < 0 || obj.strokeWidth > MAX_SHAPE_STROKE)) || typeof obj.label !== "string" ||
+      if (!isBox(obj) || !allowedKeys(obj, ["id", "kind", "at", "width", "height", "rotation", "shape", "cornerRadius", "fill", "stroke", "strokeWidth", "label","labelFontSize","labelFontWeight","labelDirection","content","assetId","note"]) || !inList(obj.shape, ["rect", "triangle", "diamond"]) || typeof obj.cornerRadius !== "number" || !Number.isFinite(obj.cornerRadius) || obj.cornerRadius < 0 || typeof obj.fill !== "string" || typeof obj.stroke !== "string" || ("strokeWidth" in obj && (typeof obj.strokeWidth !== "number" || !Number.isFinite(obj.strokeWidth) || obj.strokeWidth < 0 || obj.strokeWidth > MAX_SHAPE_STROKE)) || typeof obj.label !== "string" ||
         ("assetId" in obj&&("content" in obj||!imageRef(obj.assetId))) ||
+        ("note" in obj&&("content" in obj||!validElementNote(obj.note))) ||
         ("labelFontSize" in obj&&(!validFlowLabelSize(obj.labelFontSize)||"content" in obj)) ||
         ("labelFontWeight" in obj&&(!isTextWeight(obj.labelFontWeight)||"content" in obj)) ||
         ("labelDirection" in obj&&(!isFlowLabelDirection(obj.labelDirection)||"content" in obj)) ||
@@ -340,7 +345,8 @@ function validateStructure(input: unknown): readonly ValidationIssue[] {
     };
     const from = endpoint(link.from, "from");
     const to = endpoint(link.to, "to");
-    if (!allowedKeys(link, ["id", "kind", "from", "to", "routing", "waypoints", "label","labelFontSize","labelFontWeight", "arrow", "stroke", "strokeWidth", "unedited","portCurve","autoPorts"]) ||
+    if (!allowedKeys(link, ["id", "kind", "from", "to", "routing", "waypoints", "label","labelFontSize","labelFontWeight", "arrow", "stroke", "strokeWidth", "unedited","portCurve","autoPorts","note"]) ||
+        ("note" in link&&!validElementNote(link.note)) ||
         ("labelFontSize" in link&&!validFlowLabelSize(link.labelFontSize)) ||
         ("labelFontWeight" in link&&!isTextWeight(link.labelFontWeight)) ||
         ("autoPorts" in link&&!inList(link.autoPorts,["from","to","both"])) ||
@@ -381,7 +387,7 @@ function validateTree(map: RecordValue, path: string, add: (path: string, msg: s
   const parent = new Map<Id, Id>();
   for (const [id, info] of Object.entries(topics)) {
     const topicPath = path + ".topics." + id;
-    if (!isId(id) || !isRecord(info) || info.id !== id || !allowedKeys(info, ["id", "text", "childIds", "collapsed", "side", "appearance", "completed", "date", "structureData", "branchStructure"]) || typeof info.text !== "string" || !Array.isArray(info.childIds) || typeof info.collapsed !== "boolean") {
+    if (!isId(id) || !isRecord(info) || info.id !== id || !allowedKeys(info, ["id", "text", "childIds", "collapsed", "side", "appearance", "completed", "date", "structureData", "branchStructure", "note"]) || typeof info.text !== "string" || !Array.isArray(info.childIds) || typeof info.collapsed !== "boolean") {
       add(topicPath, "invalid topic");
       continue;
     }
@@ -390,6 +396,7 @@ function validateTree(map: RecordValue, path: string, add: (path: string, msg: s
     if ("date" in info && calendarDay(info.date)===undefined) add(topicPath+".date", "invalid topic date");
     if ("structureData" in info && !isMindStructureData(info.structureData)) add(topicPath+".structureData", "invalid topic structure data");
     if ("branchStructure" in info && !isMindBranchStructure(info.branchStructure)) add(topicPath+".branchStructure", "invalid branch structure");
+    if ("note" in info && !validElementNote(info.note)) add(topicPath+".note", "invalid element note");
     if (info.side !== undefined && !inList(info.side, ["left", "right"])) add(topicPath, "invalid branch side");
     const validKids: Id[] = [];
     for (const child of info.childIds) {

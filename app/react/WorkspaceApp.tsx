@@ -19,6 +19,7 @@ import {MindQuickPanel} from "./MindQuickPanel.tsx";
 import {usesNativeWorkspace,usesWindowsProjectFiles} from "../desktop-bridge.ts";
 import {isAndroidApp} from "../android-files.ts";
 import {PhoneCommandSheet} from "./PhoneCommandSheet.tsx";
+import {ElementNotes} from "./ElementNotes.tsx";
 
 function ContextMenu({submenu=false}:{submenu?:boolean}){
   const ui=useWorkspace(),items=useView(submenu?ui.submenu:ui.menu);
@@ -79,6 +80,7 @@ export function WorkspaceApp({source}:{source:WorkspaceSource}){
     <Control as="input" id="mind-file-picker" type="file" accept=".md,.markdown,.opml,.docx" hidden/>
     <ContextMenu/><ContextMenu submenu/>
     <WorkspaceDialogs native={native}/>
+    <ElementNotes/>
     <PngExportDialog/>
     {android&&<PhoneCommandSheet/>}
   </WorkspaceContext.Provider>;

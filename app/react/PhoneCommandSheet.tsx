@@ -50,6 +50,7 @@ function PhoneEdit(){
       <PhoneAction command="redo" label="重做" icon="redo"/>
     </div>
     <PhoneAction command="phone-object-actions" label="所选对象的操作" icon="sliders"/>
+    <PhoneAction command="tool-element-notes" label="备注" icon="note"/>
   </section>;
 }
 

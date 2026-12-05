@@ -298,6 +298,39 @@ button:disabled{cursor:default;opacity:.45}
 .workspace-dialog-heading h2{margin:0;color:var(--head);font-size:19px;line-height:1.35}
 .workspace-dialog p{margin:4px 0 14px;color:var(--secondary);overflow-wrap:anywhere}
 .workspace-dialog-actions{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;margin-block-start:18px}
+.element-notes{width:min(540px,calc(100vw - 24px));padding:clamp(12px,4vw,22px);overscroll-behavior:contain}
+.element-notes[open]:has(.element-note-results){display:flex;flex-direction:column;overflow:hidden}
+.element-notes .workspace-dialog-heading{margin-block-end:12px}
+.element-notes :is(.workspace-dialog-heading,.element-note-search){flex:none}
+.element-note-results{min-height:0;overflow:auto;overscroll-behavior:contain;padding-inline:3px;margin-inline:-3px}
+.element-note-search,#element-note-text{
+  display:block;width:100%;min-width:0;padding:9px 11px;background:var(--well);color:var(--text);
+  border:1px solid var(--line);border-radius:8px;font:inherit;font-size:16px
+}
+#element-note-text{min-height:84px;height:clamp(84px,28dvh,220px);max-height:54dvh;resize:vertical;line-height:1.55;overflow-wrap:anywhere}
+.element-note-target{display:grid;gap:3px;margin-block-end:12px;min-width:0}
+.element-note-target strong,.element-note-context,.element-note-preview{
+  display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere
+}
+.element-note-context{font-size:12px;color:var(--secondary);-webkit-line-clamp:1}
+.element-note-list{display:grid;gap:3px;padding:0;margin:9px 0;list-style:none}
+.element-note-row{
+  display:grid;gap:3px;min-width:0;width:100%;padding:9px 10px;text-align:start;
+  border:1px solid var(--line);border-radius:8px;background:transparent;color:var(--text)
+}
+.element-note-row:hover{background:var(--hover)}
+.element-note-row strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.element-note-preview{font-size:13px;white-space:pre-wrap}
+.element-notes p.element-note-empty{margin-block:12px 0}
+.element-notes p.element-note-error{margin-block:8px 0;color:var(--warning)}
+.element-note-actions{margin-block-start:12px}
+.element-note-back{margin-inline-end:auto}
+#tool-element-notes[data-has-note=true]::after{
+  content:"";position:absolute;inset-block-start:7px;inset-inline-end:8px;width:7px;height:7px;
+  border-radius:50%;background:var(--focus);box-shadow:0 0 0 2px var(--surface)
+}
+:root:has(.android-workspace[data-phone]) #tool-element-notes{display:none}
+.mind-outline-note{display:grid;place-items:center;width:24px;flex:none;color:var(--accent-ink)}
 .timeline-dialog{width:min(380px,calc(100vw - 32px))}
 .timeline-dialog .transform-fields input{text-align:start;padding-inline:6px;font-size:16px}
 .timeline-error:not(:empty){margin-block-start:8px;color:var(--warning)}

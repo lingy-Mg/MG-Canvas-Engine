@@ -229,6 +229,9 @@ export function ToolDock({phoneMenus=false}:{phoneMenus?:boolean}){
           <span>图片</span>
         </Control>
       </Control>
+      <Control as="button" id="tool-element-notes" className="tool" type="button" title="画板备注" aria-haspopup="dialog" aria-controls="element-notes">
+        <HeaderGlyph name="note"/><span>备注</span>
+      </Control>
       <div className="dock-group dock-history" role="group" aria-label="编辑历史">
         <Control as="button" id="undo" className="tool" type="button" title="撤销" disabled>
           <HeaderGlyph name="undo"/>
