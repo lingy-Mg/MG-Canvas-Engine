@@ -109,7 +109,7 @@ def main():
     sub = parser.add_subparsers(dest="command", required=True)
     tools = sub.add_parser("tools", help="Discover available disk edit operations")
     tools.add_argument("--op", help="Show fields for one operation")
-    read = sub.add_parser("read", add_help=False, help="Board directory, Markdown branch, asset inventory or extraction")
+    read = sub.add_parser("read", add_help=False, help="Board directory, Markdown branch, element notes, or assets")
     read.add_argument("options", nargs=argparse.REMAINDER)
     new = sub.add_parser("new", help="Create a native project, optionally containing a Markdown mind map")
     new.add_argument("file", type=Path)

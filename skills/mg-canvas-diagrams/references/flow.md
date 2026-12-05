@@ -38,6 +38,13 @@ $state.revision
 
 补改位置使用 `update` 的 `fields.at:{x,y}`；改文字用 `label`，线的 `labelFontSize` 也可单独调整。调整连线终点可用 `fields.to:{kind:'anchor',objectId,portId}`，起点同理。绑脑图主题时 `objectId` 填脑图 ID，加 `topicId`，端口用 `east` 或 `west`。桌面 `edge` 简写的两端使用形状 ID；创建主题端点可在易读工程写完整锚点，或对已存在的线提交 `update`。保留已有绑定和手动 `waypoints`，移动或折叠主题后重新检查连接位置。用 `detail:'full'` 核对走线和端口，用无头 PNG 检查绕行、汇合、标签和箭头方向。工作台已确认时可用 `fit`、`measureIds` 或 `locate` 检查关键区域。
 
+## 区域、流程组与布局调整
+
+- 跨角色、系统或网络区规划可使用 `section`。易读工程写 `at`、`width`、`height`、`title`，可加 `description` 及 `color`（`slate`、`blue`、`teal`、`amber` 或 `violet`）。区域按几何位置涵盖对象。工作台拖动区域时，完整落在区内的可见对象和整组移动，跨区线的锚点继续绑定。磁盘 `update` 改区域坐标只会改框本身。若要求平移整区，可用工作台移动，或在同一批次平移已确认的框、框内对象和应随之移动的手动折点，再检查跨区线。
+- 语义上需要作为一组选择和移动的相连步骤用原生流程组。Mermaid 单层 `subgraph` 或 `graph.groups` 可在建图时生成组。修改现有成员前从读取结果确认 `group`；分区标题和组标题保持各自原有用途。
+- 对已有流程，磁盘 `layoutFlow` 接收互相连接的节点 ID，由引擎按流向整理，保留原绑定和手动折点。只想横平竖直或等距时用 `arrange` 的 `left`、`middle`、`distribute-x` 等命令，调整遮挡顺序可用 `front`、`back`、`forward`、`backward`。需沿一个起点展开时，工作台「排列后续节点…」提供预览。新增一个接在现有节点后的步骤可用磁盘 `addDownstream`，从回执取新节点和线 ID。先检查当前后端能力，再重读关键端点并检查实际走线。
+- 用连线标签表达决策条件、协议或链路容量。流程节点和连线的补充说明可写入[元素备注](project.md#元素备注)。普通流程节点支持多行标签、`labelDirection:"vertical"` 和节点内图片，按实际文字调整宽高。菱形和线上的标签保持简短。
+
 ## 网络拓扑
 
 - 节点改名会保留原来的宽高。文字变长时检查实际 PNG，若出现省略号或压到图标，在同一个 `update.fields` 中调整 `label` 和必要的 `width`、`height`，再复查两端绑定和邻线。

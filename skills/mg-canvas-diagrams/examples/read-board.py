@@ -1,10 +1,11 @@
-"""Print a compact board directory, a Markdown topic tree, or an asset inventory."""
+"""Print a board directory, a Markdown topic tree, element notes, or an asset inventory."""
 
 import argparse
 from collections import Counter, defaultdict
 from heapq import nlargest
 from itertools import islice
 from pathlib import Path
+from unicodedata import normalize
 from zipfile import BadZipFile
 
 from project_file import export_asset, open_package
@@ -41,7 +42,7 @@ def select(entries, value, noun):
     raise ValueError(f"Unknown {noun}: {value}")
 
 
-def tree_lines(root, topics, children, max_depth, show_ids):
+def walk_topics(root, children, max_depth=None):
     pending = [(root, 0)]
     seen = set()
     while pending:
@@ -49,12 +50,17 @@ def tree_lines(root, topics, children, max_depth, show_ids):
         if key in seen:
             raise ValueError("Repeated topic in branch: " + key)
         seen.add(key)
+        yield key, depth
+        if max_depth is None or depth < max_depth:
+            pending.extend((child, depth + 1) for child in reversed(children.get(key, [])))
+
+
+def tree_lines(root, topics, children, max_depth, show_ids):
+    for key, depth in walk_topics(root, children, max_depth):
         prefix = "# " if depth == 0 else "  " * (depth - 1) + "- "
         continuation = "\n" + "  " * max(1, depth)
         lines = topics[key]["text"].replace("\r\n", "\n").replace("\r", "\n").split("\n")
         yield prefix + continuation.join(lines) + (f" [{key}]" if show_ids else "") + ("\n" if depth == 0 else "")
-        if max_depth is None or depth < max_depth:
-            pending.extend((child, depth + 1) for child in reversed(children.get(key, [])))
 
 
 def overview(objects, maps, show_ids):
@@ -98,6 +104,36 @@ def asset_lines(document, objects):
         yield f'- {key} · {meta["mime"]} · {size} · ' + (", ".join(sample) or "无对象引用")
 
 
+def element_notes(package, objects):
+    flow_notes = package.get("flowNotes", {})
+    topic_notes = package.get("topicNotes", {})
+    for item in objects:
+        key = item["id"]
+        if item["kind"] == "mindmap":
+            root, topics, children = topic_tree(item)
+            legacy = topic_notes.get(key, {})
+            for topic_id, _ in walk_topics(root, children):
+                topic = topics[topic_id]
+                if note := topic.get("note", legacy.get(topic_id)):
+                    yield ((topics[root]["text"], key), (topic["text"], topic_id)), note
+        elif item["kind"] in ("shape", "connector") and not item.get("content"):
+            if note := item.get("note", flow_notes.get(key)):
+                yield ((item.get("label") or ("连线" if item["kind"] == "connector" else "流程节点"), key),), note
+
+
+def note_lines(package, objects, query, full):
+    needle = normalize("NFC", query.strip()).casefold()
+    for refs, note in element_notes(package, objects):
+        searchable = "\n".join([note, *(field for ref in refs for field in ref)])
+        if needle and needle not in normalize("NFC", searchable).casefold():
+            continue
+        target = " / ".join(f"{short(label)} [{key}]" for label, key in refs)
+        if full:
+            yield f"- {target}\n\n" + "\n".join("    " + line if line else "" for line in note.split("\n")) + "\n"
+        else:
+            yield f"- {target} · {short(note)}"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("file", type=Path)
@@ -105,7 +141,10 @@ def main():
     mode.add_argument("--map", help="Map object ID or exact root title")
     mode.add_argument("--assets", action="store_true", help="List media metadata and references")
     mode.add_argument("--asset", help="Export one resource by ID, using --out")
+    mode.add_argument("--notes", action="store_true", help="List notes on flow objects and mind map topics")
     parser.add_argument("--out", type=Path, help="New output file for the selected resource")
+    parser.add_argument("--query", help="Filter notes by label, ID or note text; requires --notes")
+    parser.add_argument("--full", action="store_true", help="Include full note text; requires --notes")
     parser.add_argument("--branch", help="Topic ID or exact title in the selected map")
     parser.add_argument("--depth", help="Depth relative to the selected root, or all")
     parser.add_argument("--ids", action="store_true", help="Include IDs in the outline")
@@ -116,6 +155,8 @@ def main():
         parser.error("--asset and --out must be used together")
     if (args.branch is not None or args.depth is not None) and args.map is None:
         parser.error("--branch and --depth require --map")
+    if (args.query is not None or args.full) and not args.notes:
+        parser.error("--query and --full require --notes")
     if args.offset < 0 or args.limit < 1:
         parser.error("--offset must be nonnegative and --limit must be positive")
     try:
@@ -133,6 +174,8 @@ def main():
                     print("没有图片或附件。")
                     return
                 rows = asset_lines(document, objects)
+            elif args.notes:
+                rows = note_lines(package, objects, args.query or "", args.full)
             else:
                 maps = {item["id"]: topic_tree(item) for item in objects if item["kind"] == "mindmap"}
                 if args.map is None:

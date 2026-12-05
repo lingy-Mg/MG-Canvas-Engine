@@ -16,7 +16,12 @@ const attachment = Buffer.from([3, 17, 255, 0]);
 
 async function boardFiles() {
   const seed = JSON.parse(readFileSync(join(examples, "mixed-layout.mgcanvas"), "utf8"));
-  seed.objects.find((item: {id: string}) => item.id === "notify").assetId = "asset:photo";
+  const find = (id: string) => seed.objects.find((item: {id: string}) => item.id === id);
+  Object.assign(find("notify"), {assetId:"asset:photo",note:"把回归记录附在归档单中。"});
+  find("notify-link").note = "确认门禁上线后再归档。";
+  const schedule = find("release-map").topics;
+  schedule.find((topic: {id: string}) => topic.id === "schedule").collapsed = true;
+  schedule.find((topic: {id: string}) => topic.id === "pilot").note = `${"试点期间每天核对设备运行情况。".repeat(8)}\n\n验收凭据：签字后的联调记录。`;
   seed.objects.push(
     {id: "photo", kind: "image", at: {x: 200, y: 10}, width: 80, height: 50, assetId: "asset:photo"},
     {id: "file", kind: "attachment", at: {x: 20, y: 20}, name: "巡检记录.bin", assetId: "asset:file"},
@@ -41,6 +46,26 @@ function run(script: string, ...args: string[]) {
   if (result.error) throw result.error;
   return result;
 }
+
+test("skill searches element notes with editable IDs and keeps multiline text across project encodings", async t => {
+  const folder = mkdtempSync(join(tmpdir(), "mg-skill-notes-"));
+  t.after(() => rmSync(folder, {recursive: true, force: true}));
+  for (const [format, bytes] of Object.entries(await boardFiles())) {
+    const path = join(folder, format + ".mgcanvas");
+    writeFileSync(path, bytes);
+    const notes = (...args: string[]) => {
+      const result = run("mgcanvas.py", "read", path, "--notes", ...args);
+      assert.equal(result.status, 0, result.stderr);
+      return result.stdout.replaceAll("\r\n", "\n");
+    };
+    const preview = notes("--query", "验收凭据");
+    assert.match(preview, /门禁上线计划 \[release-map\] \/ 试点联调 \[pilot\].*…/);
+    assert.doesNotMatch(preview, /签字后的联调记录|\[notify/);
+    assert.match(notes("--query", "PILOT", "--full"), /\n\n    验收凭据：签字后的联调记录。\n/);
+    assert.match(notes("--limit", "1"), /连线 \[notify-link\].*\n\n… 续读 --offset 1/);
+    assert.match(notes("--offset", "2"), /^- 归档门禁验收结果 \[notify\] · 把回归记录附在归档单中。\n$/);
+  }
+});
 
 test("skill reads the directory, a single branch and referenced media across archive and both JSON encodings", async t => {
   const folder = mkdtempSync(join(tmpdir(), "mg-skill-"));
@@ -101,6 +126,7 @@ test("an outline and a targeted extraction do not open unrelated ZIP resources",
   const path = join(folder, "corrupt.mgcanvas");
   writeFileSync(path, archive);
   assert.equal(run("read-board.py", path, "--map", "release-map").status, 0);
+  assert.match(run("read-board.py", path, "--notes").stdout, /试点联调 \[pilot\]/);
   assert.equal(run("read-board.py", path, "--assets").status, 0);
   const out = join(folder, "good.bin");
   assert.equal(run("read-board.py", path, "--asset", goodId, "--out", out).status, 0);

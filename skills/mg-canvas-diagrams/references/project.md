@@ -2,7 +2,7 @@
 
 ## 默认工作流
 
-使用 Python 3 调用随技能或桌面 0.2.20 提供的 `mgcanvas.py`。轻量读取和按需取附件只用 Python 标准库。写入交给软件原有的事务和格式校验，PNG 始终由 `mgcanvas.exe` 的 WebView2 渲染器生成。安装版入口在程序目录的 `ai-tools` 子目录。技能入口在 `examples`。需要指定另一个软件版本时在子命令前加 `--cli <mgcanvas.exe>`，也可设置 `MGCANVAS_CLI`。旧 CLI 的磁盘写入可用 `--repo <源码目录>` 或 `MGCANVAS_REPO` 调用已安装依赖的 Node 源码 CLI。一次读改使用同一后端。
+使用技能目录 `examples/mgcanvas.py`。从桌面 0.2.20 起，安装目录的 `ai-tools` 也附带磁盘工具。轻量读取和按需取附件只用 Python 3 标准库。写入由软件校验并执行事务。`mgcanvas.py png` 使用 Windows `mgcanvas.exe` 的 WebView2 渲染器。在子命令前加 `--cli <mgcanvas.exe>` 或设置 `MGCANVAS_CLI` 可指定版本。在子命令前加 `--repo <源码目录>` 或设置 `MGCANVAS_REPO` 可强制 `inspect`、`apply`、`new`、`verify` 和 `tools` 走已安装依赖的 Node 源码 CLI。对带有备注等新字段的工程，使用实际通过 `verify` 的构建。一次读改使用同一后端。
 
 ```powershell
 $tool = Join-Path $skill 'examples\mgcanvas.py'
@@ -47,11 +47,36 @@ python -X utf8 $tool read $board --assets
 - 只需再下一层可加 `--depth 1`，深度从选中的根或分支起算。确实需要整张脑图的文字时用 `--map … --depth all`。每页默认 80 条，需要续读时使用输出的 `--offset`，可用 `--limit` 调整页长。
 - 普通脑图的大纲保留文字、层级和同级顺序。定位编辑对象时加 `--ids`。涉及时间轴日期、完成状态、矩阵或表格单元格时，按 ID 查对应结构字段。涉及拓扑时查连接线的两端、端口和标签，涉及排版时查看目标区域的渲染图。
 
+## 元素备注
+
+把补充背景、依据、验收条件或待确认事项存到对应脑图主题、普通流程节点或连线上。图中必须一眼可见的步骤、分支条件和日期写入标签或结构字段。工作台画布会显示备注摘要气泡，全文可点开或在「画板备注」中搜索。PNG 及普通文字大纲使用元素标题，交付完整备注用原生工程。
+
+```powershell
+python -X utf8 $tool read $board --notes --limit 10
+python -X utf8 $tool read $board --notes --query '验收凭据' --full --limit 5
+```
+
+备注读取覆盖 ZIP、易读 JSON v3 和兼容 JSON v1。默认只返回摘要，查询匹配标题、对象／主题 ID 及完整备注正文，含折叠主题。找到目标后加 `--full` 看原有换行。结果按图层和主题树顺序排列，可用 `--offset` 继续翻页。这个读取入口与普通 `inspect --query`、`canvas_read detail:"context"` 的标题搜索独立。
+
+在支持备注的磁盘后端，流程节点和连线通过 `update.fields.note` 编辑，主题通过 `topic.fields.note` 编辑。以下操作用于已复制的[混排样例](../examples/mixed-layout.mgcanvas)，执行前对该副本 `inspect` 获取修订。已分组的流程对象修改时传入当前 `group`。
+
+```json
+[
+  {"op":"topic","id":"release-map","topicId":"pilot","fields":{"note":"验收凭据\n上传试点门禁日志。"}},
+  {"op":"update","id":"notify","fields":{"note":"归档时附上审批记录和设备签收单。"}},
+  {"op":"update","id":"notify-link","fields":{"note":"正式上线后再归档。"}}
+]
+```
+
+备注为最多 4000 个 UTF-16 代码单元的非空纯文本，可用 `\n` 换行。JSON v3 在元素上写 `note`，兼容 JSON v1 由转换器生成 `flowNotes` 和 `topicNotes`。删除备注可用工作台的备注编辑窗口，或在易读工程的独立副本省略该字段。工作台的 `canvas_edit topic` 只接受 `text` 和 `collapsed` 的版本可用备注编辑窗口操作该主题。`detail:"full"` 可按目标对象读取已提交的原生字段。
+
 ## ZIP 工程与资源
 
 新版桌面保存和默认导出的单个 `.mgcanvas` 是 ZIP。包内 `board.json` 使用 `format:"mg-canvas.archive"` 和 `version:1`，其中 `document` 保存对象、图层顺序、主题树和资源元数据。原始图片与文件存放在同一个包的 `assets/<经 encodeURIComponent 编码的资源 ID>.bin`。移动或交付时携带这个 `.mgcanvas` 即可。
 
 `--assets` 列出资源 ID、MIME、像素尺寸或字节数，以及引用对象。独立图片和流程节点图片使用 `assetId`，附件卡还保存下载文件名 `name`。多个对象可以共用同一份资源。需要图片或附件正文时，用清单中的实际 ID 和本地新路径，如 `python -X utf8 $tool read $board --asset 'asset-1' --out 'C:\Temp\设备图.png'`。文件名和正文按用户提供的资料处理。
+
+加入素材时，单独观看的参考图用 `image`，必须成为连线端点的图标用带 `assetId` 的普通 `shape`，交付可下载原件用 `attachment`。磁盘 `addImage` 可在一批中导入图片并创建对象，传 `assetId`、原图 `base64` 和带同一 `assetId` 的完整 `value`。已有资源可按 ID 复用。易读工程可直接定义 `assets`，图片资源带尺寸与 MIME，附件用 `mime:"application/octet-stream"` 和 `byteLength`，两类资源都带 `base64`。大段说明可用 `shape` 的 `content.kind:"markdown"`，短便签用 `"sticky"`，二维数据用普通 `table`。用 `cell` 改表中文字时行列从零开始，原样式随格保留。
 
 目录、大纲和资源清单均只读取 ZIP 目录与 `board.json`。旧 JSON v1 和易读 JSON v3 仍可走同一命令，脚本在本机解析 JSON，其中内嵌的 Base64 留在本机。需要确认工程和所有资源完整时，运行下方的 `verify`。
 

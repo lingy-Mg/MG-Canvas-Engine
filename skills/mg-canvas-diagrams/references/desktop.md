@@ -29,7 +29,9 @@ if (!$mg -or !(Test-Path -LiteralPath $mg -PathType Leaf)) { throw 'Locate the i
 | 桌面项目与图片 | `open PATH`、`export --out PATH`、`png (--active 或 --file PATH) --out PATH [--id ID] [--scale auto 或数值]`。CLI 在标准输出返回一行 JSON，通过 `ok` 与退出码检查。 |
 | 桌面 MCP stdio | 客户端配置 `mcpServers.mgcanvas.command` 为安装的 CLI 绝对路径，`args` 为 `["mcp"]`。客户端完成 MCP 初始化并用 `tools/list`、`tools/call`，后者的参数为 `{"name":"canvas_read","arguments":{"limit":1}}`。读工具结果 `structuredContent`，需要时可解析 `content` 的 JSON 文本。工具失败可见 `isError` 或 JSON-RPC `error`（桥接失败含 `error.data.code`）。 |
 
-桌面工具目录通常是 `canvas_read`、`canvas_edit`、`canvas_draw_flow`、`canvas_history`、`canvas_view`。桌面 MCP 复用这五个工具。`canvas_edit` 提供 `node`、`edge`、`update`、`remove`，新版还提供 `topic`、`cell`。能力以实时工具 Schema 为准。源码 Node CLI 的 `context`、`apply`、`new`、`verify` 和结构批次操作参见[磁盘工作流](project.md)。
+桌面 MCP 复用同一套 `canvas_read`、`canvas_edit`、`canvas_draw_flow`、`canvas_history`、`canvas_view`。先确认实际工具 Schema。支持结构编辑的版本可在 `canvas_edit` 新建脑图、增删移动主题、设置整图布局和主分支侧别，也可改节点、连线及普通表格单元格。磁盘 `disk-tools` 另有 `create`、`addImage`、`arrange`、`layoutFlow`、`addDownstream` 等操作，磁盘修订来自磁盘读取。需要操作 `canvas_edit` 未公布的字段时，按请求使用工作台界面或在已确认的磁盘副本上处理。[磁盘工作流](project.md)
+
+同一工程正在窗口里编辑时优先走实时工具，修改会进入工作台的撤销历史，落盘可用 Ctrl+S，交付独立快照可用 `export`。后台 `apply` 成功即保存，空闲且无未保存修改的工作台会重新载入原文件。有未保存修改时，工作台保留当前画板并在保存原路径时检查磁盘冲突。打开文件或切换窗口后重新核对目标，用当前入口的修订继续。
 
 PowerShell 传递含中文的参数可先写临时 UTF-8 文件，BOM 也受支持。下面的辅助函数可直接用于命令示例。它把 CLI 输出作为普通 JSON 读取。
 
@@ -102,3 +104,10 @@ $export, $activePng, $filePng
 ```
 
 `export` 和 `png --active` 取已提交快照并返回 `revision`，应分别核对是否对应准备交付的版本。`png --file` 从指定磁盘文件渲染，可在桌面关闭后运行，依赖 Windows WebView2。省略 `--id` 就渲染全图，指定一个实际对象 ID 可拍单个对象（整棵脑图也是一个对象）。PNG 默认自动缩放，可选固定倍率 `0.05` 至 `8`。检查 `ok`、实际文件、`path`、`bytes`、`sha256` 和 PNG 的宽高。全图 PNG 的自动缩放可能使标签很小，可另用桌面局部适配检查入口与分支。需试重开时在明确的独立窗口打开副本并读回关键对象。
+
+| 用途 | 交付方式 |
+| --- | --- |
+| 继续修改或交接素材 | `.mgcanvas` 保留对象、图层、备注、日期、样式、绑定端点和内嵌资源。先 `verify`，再按任务重读关键字段。 |
+| 看全图与局部 | Windows「文件 → 导出 → 导出画板为 PNG」可选 100%–400%，或用 CLI 后台导出。大图可用多份局部图补充总览。Windows 工作台的整板导出使用可见图层。 |
+| 让人或 AI 阅读内容 | 空白处右键「复制整张画布为 Markdown」，或 Windows「文件 → 导出 → 导出为 Markdown」。包含折叠主题、流程组、表格和隐藏图层内容。文件导出会嵌入图片和绘制预览。只需一支时，优先从大纲复制所选分支或用磁盘 `read --map … --branch …`。 |
+| 在报告或演示中放一张脑图 | 在 Windows 选定目标脑图，进「文件 → 导出 → 导出脑图」。SVG 保留矢量图形和文字，PDF 与 PowerPoint 分别把图放在单页和单张幻灯片，遵循当前折叠状态。 |
