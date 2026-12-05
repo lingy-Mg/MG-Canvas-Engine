@@ -186,7 +186,12 @@ const pngDialog=required<HTMLDialogElement>("png-export-dialog");
 const desktopFileCenter=root.querySelector<HTMLDialogElement>("#desktop-file-center");
 const mindPanel=required("mind-quick-panel"),mindPanelFields=required("mind-panel-fields");
 const quickAddGroup=required("topic-quick-add");
-const quickAddButtons={child:required<HTMLButtonElement>("topic-quick-child"),sibling:required<HTMLButtonElement>("topic-quick-sibling")};
+const quickAddRelations=["child","sibling-before","sibling"] as const;
+const quickAddButtons={
+  child:required<HTMLButtonElement>("topic-quick-child"),
+  "sibling-before":required<HTMLButtonElement>("topic-quick-sibling-before"),
+  sibling:required<HTMLButtonElement>("topic-quick-sibling"),
+};
 let quickAddTarget:TopicRef|undefined;
 const compactMindPanel=window.matchMedia("(max-width: 880px)");
 let mindPanelAvailable=false;
@@ -1477,10 +1482,9 @@ function placeTopicQuickAdds(){
         return marqueeHit(projector.query(region,scenePatch),region,new Map()).length>0;
       });
   }
-  quickAddTarget=areas.child||areas.sibling?ref:undefined;
+  quickAddTarget=quickAddRelations.some(relation=>areas[relation])?ref:undefined;
   quickAddGroup.hidden=!quickAddTarget;
-  placeTopicQuickAdd(quickAddButtons.child,areas.child);
-  placeTopicQuickAdd(quickAddButtons.sibling,areas.sibling);
+  for(const relation of quickAddRelations)placeTopicQuickAdd(quickAddButtons[relation],areas[relation]);
 }
 function placeFormattingOverlay(previewingConnection=false){
   if(outlineEditor.active){formatBar.hide();return;}
@@ -3444,7 +3448,7 @@ for(const strip of bottomControls){
 ui.on("tool-mind","click",()=>armMind(!mind.armed));
 ui.on("mind-child","click",()=>requestTopic("child"));
 ui.on("mind-sibling","click",()=>requestTopic("sibling"));
-for(const relation of ["child","sibling"] as const){
+for(const relation of quickAddRelations){
   const button=quickAddButtons[relation];
   ui.on(button.id,"click",()=>{
     const ref=quickTopicSelection();
@@ -3577,9 +3581,11 @@ function startTopic(draft:TopicDraft,fromTree=false){
     const row=topicBox(mind.displayMap(map,draft.topicId),draft.topicId);
     invalidate();return row?topicLabelBox(row,map.scale):labelBox;
   }
+  const addition=draft.addition;
   const target:DraftTarget=draft.matrixCell?{...draft.matrixCell,kind:"matrix-cell",id:draft.topicId}:
     !draft.before?{kind:"map",id:draft.topicId,mapId:draft.map.id,at:draft.map.origin}:
-    draft.addition?{kind:draft.addition.relation,id:draft.topicId,mapId:draft.map.id,relativeTo:draft.addition.relativeTo}:
+    addition?{id:draft.topicId,mapId:draft.map.id,relativeTo:addition.relativeTo,
+      ...(addition.relation==="sibling-before"?{kind:"sibling",before:true} as const:{kind:addition.relation})}:
     {kind:"topic",id:draft.topicId,mapId:draft.map.id};
   textOverlay.show(item,(text,follow,outside)=>{
     const shown=mindDraft?.map;
@@ -3840,7 +3846,7 @@ function restoreTextDraft(draft:TextDraft){
     if(!objectById(editor.doc,t.mapId))startTopic(newMindDraft(editor,t.at,t.mapId,t.id));
   }else{
     const ref={mapId:t.mapId,topicId:t.kind==="topic"?t.id:t.relativeTo};
-    const plan=t.kind==="topic"?topicDraft(editor,ref):topicDraft(editor,ref,t.kind,t.id);
+    const plan=t.kind==="topic"?topicDraft(editor,ref):topicDraft(editor,ref,t.kind==="sibling"&&t.before?"sibling-before":t.kind,t.id);
     if(plan&&mind.focus(ref.mapId,ref.topicId,true))startTopic(plan);
   }
   textOverlay.restoreDraft(draft);

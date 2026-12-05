@@ -162,12 +162,14 @@ def check(page, preview, shots, quick_add_only=False):
         assert selection()["selection"]["focusedTopic"] == {"mapId": map_id, "topicId": topic_id}
 
     quick_child = page.locator("#topic-quick-child")
-    quick_sibling = page.locator("#topic-quick-sibling")
+    quick_before = page.locator("#topic-quick-sibling-before")
+    quick_after = page.locator("#topic-quick-sibling")
     editing = page.locator(".node-editor textarea")
     expect(quick_child).to_be_hidden()
     topic("会议室预约")
     expect(quick_child).to_be_visible()
-    expect(quick_sibling).to_be_hidden()
+    expect(quick_before).to_be_hidden()
+    expect(quick_after).to_be_hidden()
     quick_child.click()
     expect(editing).to_be_focused()
     expect(quick_child).to_be_hidden()
@@ -177,7 +179,6 @@ def check(page, preview, shots, quick_add_only=False):
     for title, side in [("预约管理", "right"), ("顶部主题", "left")]:
         x, y = topic(title)
         expect(quick_child).to_be_visible()
-        expect(quick_sibling).to_be_visible()
         box = quick_child.bounding_box()
         assert (box["x"] > x if side == "right" else box["x"] + box["width"] < x), (title, box)
         assert abs(box["y"] + box["height"] / 2 - y) < 10, (title, box)
@@ -195,27 +196,57 @@ def check(page, preview, shots, quick_add_only=False):
     page.locator("#undo").click()
     assert current() == before
 
-    topic("会议室预约")
-    topic("预约管理")
-    expect(quick_sibling).to_be_visible()
-    quick_sibling.focus()
-    expect(quick_sibling).to_be_focused()
-    quick_sibling.press("Enter")
-    expect(editing).to_be_focused()
-    editing.fill("活动签到")
-    editing.press("Enter")
-    after = current()
-    sibling_id = after["topics"]["root"]["childIds"][1]
-    assert after["topics"]["root"]["childIds"][:3] == ["booking", sibling_id, "upper-left"]
-    assert after["topics"][sibling_id]["text"] == "活动签到"
-    assert after["topics"][sibling_id]["side"] == "right"
-    page.locator("#undo").click()
-    assert current() == before
-    page.locator("#redo").click()
-    assert current() == after
-    page.locator("#undo").click()
+    spacing_project = deepcopy(keyboard_project)
+    spaced = spacing_project["document"]["objects"][map_id]
+    peers = [("top", "上方主题"), ("middle", "中间主题"), ("bottom", "下方主题")]
+    order = [key for key, _ in peers]
+    spaced["topics"] = {"root": {**spaced["topics"]["root"], "childIds":order}, **{
+        key: {"id":key, "text":label, "childIds":[], "collapsed":False, "side":"right"} for key, label in peers
+    }}
+    spaced["spacing"] = 4
+    load(spacing_project)
 
-    topic("会议室预约")
+    def check_peer_buttons(text, above, below):
+        x, y = topic(text)
+        expect(quick_child).to_be_visible()
+        for button, visible, upper in [(quick_before, above, True), (quick_after, below, False)]:
+            if visible:
+                expect(button).to_be_visible()
+                box = button.bounding_box()
+                assert abs(box["x"] + box["width"] / 2 - x) < 2, box
+                assert (box["y"] + box["height"] < y if upper else box["y"] > y), box
+            else:
+                expect(button).to_be_hidden()
+
+    check_peer_buttons("上方主题", True, False)
+    screenshot("topic-quick-add-upper-only")
+    check_peer_buttons("中间主题", False, False)
+    check_peer_buttons("下方主题", False, True)
+
+    spaced["spacing"] = 80
+    load(spacing_project)
+    check_peer_buttons("中间主题", True, True)
+    screenshot("topic-quick-add-both")
+    before = current()
+    for button, index, text in [(quick_before, 1, "前一项"), (quick_after, 2, "后一项")]:
+        button.press("Enter")
+        expect(editing).to_be_focused()
+        editing.fill(text)
+        editing.press("Enter")
+        after = current()
+        sibling_id = after["topics"]["root"]["childIds"][index]
+        assert after["topics"]["root"]["childIds"] == order[:index] + [sibling_id] + order[index:]
+        assert after["topics"][sibling_id]["text"] == text
+        assert after["topics"][sibling_id]["side"] == "right"
+        page.locator("#undo").click()
+        assert current() == before
+        page.locator("#redo").click()
+        assert current() == after
+        page.locator("#undo").click()
+        topic("会议室预约")
+        check_peer_buttons("中间主题", True, True)
+
+    load(keyboard_project)
     topic("预约管理")
     original = quick_child.bounding_box()
     page.mouse.move(original["x"] + original["width"] / 2, original["y"] + original["height"] / 2)
@@ -234,20 +265,23 @@ def check(page, preview, shots, quick_add_only=False):
     page.keyboard.up("Shift")
     assert len(selection()["selection"]["topics"]) == 2
     expect(quick_child).to_be_hidden()
-    expect(quick_sibling).to_be_hidden()
+    expect(quick_before).to_be_hidden()
+    expect(quick_after).to_be_hidden()
 
     load(keyboard_project)
     topic("预约管理")
     workbench = page.locator("#mind-workbench")
     workbench.get_by_role("button", name="大纲", exact=True).click()
     expect(quick_child).to_be_hidden()
-    expect(quick_sibling).to_be_hidden()
+    expect(quick_before).to_be_hidden()
+    expect(quick_after).to_be_hidden()
     workbench.get_by_role("button", name="脑图", exact=True).click()
     expect(quick_child).to_be_visible()
     page.locator("#toggle-layers").click()
     page.locator("#layer-lock").click()
     expect(quick_child).to_be_hidden()
-    expect(quick_sibling).to_be_hidden()
+    expect(quick_before).to_be_hidden()
+    expect(quick_after).to_be_hidden()
     page.locator("#layer-unlock").click()
     if page.locator("#layers-panel").is_visible():
         page.locator("#close-layers").click()
@@ -261,7 +295,6 @@ def check(page, preview, shots, quick_add_only=False):
     page.locator("#canvas").press("ArrowRight")
     focused("booking")
     expect(quick_child).to_be_visible()
-    expect(quick_sibling).to_be_visible()
     screenshot("topic-quick-add-narrow")
     touch = page.context.new_cdp_session(page)
     box = quick_child.bounding_box()
@@ -273,7 +306,7 @@ def check(page, preview, shots, quick_add_only=False):
     editing.press("Escape")
     assert current() == keyboard_map
     assert not errors, errors
-    print("Verified in-canvas topic addition with mouse, keyboard and simulated touch, including left and right branches, zoom, undo/redo, multi-selection, outline and locks.")
+    print("Verified topic quick add, independent space checks above and below, sibling order, undo/redo, zoom, simulated touch, outline and locks.")
     if quick_add_only:
         return
     page.set_viewport_size(viewport)

@@ -16,7 +16,7 @@ import {topicCompletionLabel,withTopicCompletion} from "./mindmap-completion.ts"
 import {fillMatrixColumn,materializeMatrixRows,matrixCellTopic,withMatrixCellRow} from "./mindmap-table-data.ts";
 
 export type TopicRef=Readonly<{mapId:Id;topicId:Id}>;
-export type TopicRelation="child"|"sibling";
+export type TopicRelation="child"|"sibling"|"sibling-before";
 export type TopicDrop=Readonly<{target:Id;place:"child"|"before"|"after";side?:Topic["side"]}>;
 export const MIND_THEMES=["spectrum","indigo","mint","warm"] as const;
 export {MAX_TOPIC_LENGTH} from "./plain-text.ts";
@@ -203,9 +203,9 @@ export function planTopicAddition(map:MindMap,targetId:Id,relation:TopicRelation
   const parent=relation==="child"?target:map.topics[parentIndex(map).get(target.id)??""];
   if(!parent)return;
   const children=[...parent.childIds];
-  const position=relation==="child"?children.length:children.indexOf(target.id)+1;
+  const position=relation==="child"?children.length:children.indexOf(target.id)+(relation==="sibling"?1:0);
   children.splice(position,0,id);
-  const side=parent.id!==map.rootId?undefined:relation==="sibling"?topSide(map,target.id):newRootSide(map,parent.childIds.length);
+  const side=parent.id!==map.rootId?undefined:relation==="child"?newRootSide(map,parent.childIds.length):topSide(map,target.id);
   const newTopic:Topic={id,text:"新主题",childIds:[],collapsed:false,...(side?{side}:{})};
   const topics={...map.topics,[parent.id]:{...parent,childIds:children,collapsed:false},[id]:newTopic};
   const next=keepBranchColors(map,{...map,topics:parent.id===map.rootId?stabilizeRootSides(map,topics):topics});

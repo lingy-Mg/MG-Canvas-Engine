@@ -280,3 +280,11 @@ test("malformed workspace metadata never authorizes a write over an unreadable s
   await assert.rejects(()=>w.prepare(Promise.resolve({read:async()=>{throw Error("corrupt");},write:async()=>{writes++;return true;}})));
   w.activate(false,true);w.flush();assert.equal(writes,0);assert.equal(w.protectExit(),false);
 });
+test("sibling drafts preserve insertion before a topic and accept existing drafts without a position",()=>{
+  const head:WorkspaceHead={version:1,token:"abc",camera:frame().camera};
+  const draft={target:{kind:"sibling",id:"new",mapId:"map",relativeTo:"existing"},value:"议程",start:0,end:2};
+  assert.deepEqual(checkedHead({...head,draft}).draft,draft);
+  const before={...draft,target:{...draft.target,before:true}};
+  assert.deepEqual(checkedHead({...head,draft:before}).draft,before);
+  assert.throws(()=>checkedHead({...head,draft:{...draft,target:{...draft.target,before:"true"}}}));
+});

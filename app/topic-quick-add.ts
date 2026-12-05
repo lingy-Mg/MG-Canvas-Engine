@@ -24,22 +24,24 @@ function branchEdge(scope:MindMap,row:LocalTopic):Edge{
 export function topicQuickAddAreas(scope:MindMap,row:LocalTopic,node:ScreenArea,view:ScreenArea,hasParent:boolean,
   blocked:(area:ScreenArea)=>boolean){
   if(!overlapsArea(node,view))return {};
-  const branch=branchEdge(scope,row), peer=branch==="left"||branch==="right"?"bottom":"right";
+  const branch=branchEdge(scope,row);
   const {left,top,right,bottom}=node, middleX=(left+right-size)/2,middleY=(top+bottom-size)/2;
-  function at(edge:Edge,shift=0):ScreenArea{
-    const x=Math.round(edge==="left"?left-step:edge==="right"?right+gap:middleX+shift);
-    const y=Math.round(edge==="top"?top-step:edge==="bottom"?bottom+gap:middleY+shift);
+  function at(edge:Edge):ScreenArea{
+    const x=Math.round(edge==="left"?left-step:edge==="right"?right+gap:middleX);
+    const y=Math.round(edge==="top"?top-step:edge==="bottom"?bottom+gap:middleY);
     return {left:x,top:y,right:x+size,bottom:y+size};
   }
   function available(area:ScreenArea){
     return area.left>=view.left+gap&&area.right<=view.right-gap&&
       area.top>=view.top+gap&&area.bottom<=view.bottom-gap&&!blocked(area);
   }
-  // The next topic may leave too little space below. Move its control just around the corner.
-  const child=[at(branch),at(opposite[branch]),at(opposite[peer]),at(peer)].find(available);
-  const sibling=hasParent?[at(peer),at(branch,step),at(opposite[peer]),at(branch,-step),
-    at(opposite[branch],step),at(opposite[branch])].find(area=>(!child||!overlapsArea(area,child))&&available(area)):undefined;
-  return {child,sibling};
+  const above=at("top"),below=at("bottom");
+  const before=hasParent&&available(above)?above:undefined;
+  const after=hasParent&&available(below)?below:undefined;
+  const cross:readonly Edge[]=branch==="left"||branch==="right"?["top","bottom"]:["left","right"];
+  const child=[branch,opposite[branch],...cross].map(at).find(area=>
+    (!before||!overlapsArea(area,before))&&(!after||!overlapsArea(area,after))&&available(area));
+  return {child,"sibling-before":before,sibling:after};
 }
 
 export function placeTopicQuickAdd(button:HTMLButtonElement,area?:ScreenArea){

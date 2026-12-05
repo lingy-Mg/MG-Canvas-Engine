@@ -58,7 +58,11 @@ export function WorkspaceApp({source}:{source:WorkspaceSource}){
             <svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-plus"/></svg>
           </Control>
           <Control as="button" id="topic-quick-sibling" className="topic-quick-add" type="button"
-            aria-label="添加同级主题" aria-keyshortcuts="Enter" title="添加同级主题（Enter）" hidden>
+            aria-label="在下方添加同级主题" aria-keyshortcuts="Enter" title="在下方添加同级主题（Enter）" hidden>
+            <svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-plus"/></svg>
+          </Control>
+          <Control as="button" id="topic-quick-sibling-before" className="topic-quick-add" type="button"
+            aria-label="在上方添加同级主题" title="在上方添加同级主题" hidden>
             <svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-plus"/></svg>
           </Control>
         </div>

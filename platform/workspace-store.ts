@@ -19,7 +19,7 @@ export type DraftTarget =
   | {kind:"cell";id:string;row:number;col:number;style?:CellStyle}
   | {kind:"matrix-cell";id:string;mapId:string;rootId:string;columnId:string;rowSlot:number}
   | {kind:"topic";mapId:string;id:string}
-  | {kind:"child"|"sibling";mapId:string;id:string;relativeTo:string}
+  | {kind:"child"|"sibling";mapId:string;id:string;relativeTo:string;before?:true}
   | {kind:"map";mapId:string;id:string;at:Point};
 export type DraftStyle=TextFace&TextPaint&Readonly<{fontSize:number;align:"left"|"center"|"right"}>;
 export type TextDraft = Readonly<{target:DraftTarget;value:string;start:number;end:number;style?:DraftStyle}>;
@@ -43,7 +43,8 @@ function validTarget(t:unknown):t is DraftTarget {
   if(t.kind==="text")return t.at===undefined||isPoint(t.at)&&onGrid(t.at);
   if(!isId(t.mapId))return false;
   if(t.kind==="matrix-cell")return isId(t.rootId)&&isId(t.columnId)&&Number.isSafeInteger(t.rowSlot)&&Number(t.rowSlot)>=0;
-  return t.kind==="topic"||(t.kind==="child"||t.kind==="sibling")&&isId(t.relativeTo)||
+  return t.kind==="topic"||t.kind==="child"&&isId(t.relativeTo)||
+    t.kind==="sibling"&&isId(t.relativeTo)&&(t.before===undefined||t.before===true)||
     t.kind==="map"&&isPoint(t.at)&&onGrid(t.at);
 }
 export function checkedHead(value:unknown):WorkspaceHead {
