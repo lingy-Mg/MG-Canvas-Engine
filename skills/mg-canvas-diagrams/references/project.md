@@ -2,7 +2,7 @@
 
 ## 默认工作流
 
-使用技能目录 `examples/mgcanvas.py`。从桌面 0.2.20 起，安装目录的 `ai-tools` 也附带磁盘工具。轻量读取和按需取附件只用 Python 3 标准库。写入由软件校验并执行事务。`mgcanvas.py png` 使用 Windows `mgcanvas.exe` 的 WebView2 渲染器。脚本优先使用自身安装中的配套 CLI。在子命令前加 `--cli <mgcanvas.exe>` 或设置 `MGCANVAS_CLI` 可指定版本。在子命令前加 `--repo <源码目录>` 或设置 `MGCANVAS_REPO` 可强制 `inspect`、`apply`、`new`、`verify` 和 `tools` 走已安装依赖的 Node 源码 CLI。对带有备注等新字段的工程，使用实际通过 `verify` 的构建。一次读改使用同一后端。
+使用技能目录 `examples/mgcanvas.py`。从桌面 0.2.20 起，安装目录的 `ai-tools` 也附带磁盘工具。轻量读取和按需取附件只用 Python 3 标准库。写入由软件校验并执行事务。`mgcanvas.py png` 使用 Windows `mgcanvas.exe` 的 WebView2 渲染器。脚本优先使用自身安装中的配套 CLI。在子命令前加 `--cli <mgcanvas.exe>` 或设置 `MGCANVAS_CLI` 可指定 CLI。在子命令前加 `--repo <源码目录>` 或设置 `MGCANVAS_REPO` 可强制 `inspect`、`apply`、`new`、`verify` 和 `tools` 走已安装依赖的 Node 源码 CLI。一次读改使用同一后端，交付时另按目标构建校验。
 
 ```powershell
 $tool = Join-Path $skill 'examples\mgcanvas.py'
@@ -104,6 +104,10 @@ python -X utf8 $tool read $board --notes --query '验收凭据' --full --limit 5
 已有文件沿用其格式和 ID，保留图层顺序、资源、端点、分组和原有结构字段。兼容版 `version:1` 使用 `document.order`、`document.objects`，主题用 `rootId` 和每条记录的 `childIds`。该格式可能将新布局、样式等存入额外元数据，按原文件或项目的格式转换工具处理。旧版读取兼容工程时，部分新结构会以向右脑图展示。需要新版结构时，用目标版本实际渲染样例并确认所需能力。
 
 ### 检查与转换
+
+默认 `verify` 先用选定的磁盘后端校验。找到本机安装版 CLI 时，再用安装版校验同一文件。成功回执的 `validator` 是磁盘后端，`desktopCli` 是通过校验的安装版路径。`desktopCli` 为 `null` 时，回执只反映所用后端的结果。自动校验使用实际程序路径，两个 CLI 的版本号相同也会分别检查。
+
+指定 `--cli` 或 `--repo` 时，`verify` 只用指定后端。交付给不同环境时，用 `mgcanvas.py --cli <目标安装目录的 mgcanvas.exe> verify <工程>` 直接检查目标构建。失败回执的 `validator` 标出拒绝文件的后端。若目标构建对备注等关键字段的支持有差异，用该 CLI 的 `inspect` 再读对应对象，核对交付需要的字段。
 
 直接使用 Windows `mgcanvas.exe png --file <工程> --out <新PNG>`。放大检查某张图时加 `--id <对象ID>`，它使用脑图对象 ID。检查 PNG 实际画面和工具返回的尺寸、路径及 `sha256`。如果手边有 MG Canvas 源码，Node CLI 另提供完整验证、查询和格式转换，以下命令从源码根目录执行。
 

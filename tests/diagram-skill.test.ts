@@ -75,6 +75,78 @@ with patch.object(mgcanvas, "HERE", root / "examples"), \\
   assert.equal(result.status, 0, result.stderr);
 });
 
+test("skill verification checks both CLI builds and reports a desktop rejection", t => {
+  const folder = mkdtempSync(join(tmpdir(), "mg-skill-verify-"));
+  t.after(() => rmSync(folder, {recursive: true, force: true}));
+  const check = `
+import io
+import json
+import sys
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from subprocess import CompletedProcess
+from unittest.mock import patch
+
+sys.path.insert(0, sys.argv[1])
+import mgcanvas
+
+root = Path(sys.argv[2])
+bundled = root / "bin" / "mgcanvas.exe"
+bundled.parent.mkdir()
+bundled.touch()
+desktop = root / "installed" / "mgcanvas.exe"
+board = root / "notes.mgcanvas"
+verified_by = []
+
+def child(command, **options):
+    assert command[1:] == ["verify", "--file", str(board)]
+    cli = Path(command[0])
+    verified_by.append(cli)
+    incompatible = cli == desktop and not desktop_supports_notes
+    report = ({"ok": False, "code": "INVALID", "message": "objects.issue-01: invalid shape geometry or style"}
+              if incompatible else {"ok": True, "verified": True})
+    return CompletedProcess(command, 2 if incompatible else 0, json.dumps(report).encode())
+
+def verify(*flags):
+    verified_by.clear()
+    output, errors = io.StringIO(), io.StringIO()
+    with patch.object(sys, "argv", ["mgcanvas.py", *flags, "verify", str(board)]), \\
+            redirect_stdout(output), redirect_stderr(errors):
+        try:
+            code = mgcanvas.main()
+        except SystemExit as error:
+            code = error.code
+    return code, json.loads(errors.getvalue() if code else output.getvalue())
+
+with patch.dict(mgcanvas.os.environ, {}, clear=True), \\
+        patch.object(mgcanvas, "HERE", root / "examples"), \\
+        patch.object(mgcanvas, "supports_files", return_value=True), \\
+        patch.object(mgcanvas, "desktop_cli_candidates", side_effect=lambda: iter([str(desktop)])), \\
+        patch.object(mgcanvas.subprocess, "run", side_effect=child):
+    desktop_supports_notes = False
+    code, failure = verify()
+    assert code == 2 and failure["code"] == "INVALID"
+    assert failure["validator"] == failure["desktopCli"] == str(desktop)
+    assert verified_by == [bundled, desktop]
+    code, explicit = verify("--cli", str(bundled))
+    assert code == 0 and explicit["desktopCli"] is None
+    assert verified_by == [bundled]
+
+    desktop_supports_notes = True
+    code, report = verify()
+    assert code == 0 and report["verified"]
+    assert report["validator"] == str(bundled) and report["desktopCli"] == str(desktop)
+    assert verified_by == [bundled, desktop]
+
+    with patch.object(mgcanvas, "installed_cli", return_value=str(desktop)):
+        code, report = verify()
+        assert code == 0 and report["desktopCli"] == str(desktop)
+        assert verified_by == [desktop]
+`;
+  const result = runPython("-c", check, examples, folder);
+  assert.equal(result.status, 0, result.stderr);
+});
+
 test("skill searches element notes with editable IDs and keeps multiline text across project encodings", async t => {
   const folder = mkdtempSync(join(tmpdir(), "mg-skill-notes-"));
   t.after(() => rmSync(folder, {recursive: true, force: true}));

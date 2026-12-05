@@ -15,16 +15,10 @@ from project_file import new_output
 HERE = Path(__file__).resolve().parent
 
 
-def installed_cli():
+def desktop_cli_candidates():
     companion = HERE.parent / "mgcanvas.exe"
     if companion.is_file():
-        return str(companion)
-    bundled = HERE.parent / "bin" / "mgcanvas.exe"
-    if bundled.is_file() and supports_files(bundled):
-        return str(bundled)
-    candidates = []
-    if found := shutil.which("mgcanvas.exe"):
-        candidates.append(found)
+        yield str(companion)
     if sys.platform == "win32":
         import winreg
         for name in ("图个明白 · Map It Out", "MG Canvas"):
@@ -33,19 +27,37 @@ def installed_cli():
                 with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key_path) as key:
                     folder = winreg.QueryValueEx(key, "InstallLocation")[0].strip('"')
                 if (path := Path(folder) / "mgcanvas.exe").is_file():
-                    candidates.append(str(path))
+                    yield str(path)
             except OSError:
                 continue
+        # Sandboxed callers can have a redirected LOCALAPPDATA.
+        roots = [Path.home() / "AppData" / "Local"]
         if root := os.environ.get("LOCALAPPDATA"):
-            path = Path(root) / "MG Canvas" / "mgcanvas.exe"
-            if path.is_file():
-                candidates.append(str(path))
+            roots.insert(0, Path(root))
+        for root in dict.fromkeys(roots):
+            for name in ("图个明白 · Map It Out", "MG Canvas"):
+                if (path := root / name / "mgcanvas.exe").is_file():
+                    yield str(path)
+    if found := shutil.which("mgcanvas.exe"):
+        bundled = HERE.parent / "bin" / "mgcanvas.exe"
+        if Path(found).resolve() != bundled.resolve():
+            yield found
+
+
+def installed_cli():
+    companion = HERE.parent / "mgcanvas.exe"
+    if companion.is_file():
+        return str(companion)
+    bundled = HERE.parent / "bin" / "mgcanvas.exe"
+    if bundled.is_file() and supports_files(bundled):
+        return str(bundled)
+    candidates = desktop_cli_candidates()
     if bundled.is_file():
         return next((path for path in dict.fromkeys(candidates) if supports_files(path)), str(bundled))
-    return candidates[0] if candidates else None
+    return next(candidates, None)
 
 
-def invoke(command, data=None):
+def invoke(command, data=None, *, error_fields=None):
     result = subprocess.run([str(arg) for arg in command], input=None if data is None else json.dumps(data).encode(),
                             capture_output=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     try:
@@ -53,6 +65,8 @@ def invoke(command, data=None):
     except ValueError:
         raise ValueError(result.stderr.decode("utf-8", errors="replace").strip() or "Software returned no JSON reply.")
     if result.returncode or not report.get("ok"):
+        if error_fields:
+            report.update(error_fields)
         print(json.dumps(report, ensure_ascii=False), file=sys.stderr)
         raise SystemExit(result.returncode or 1)
     return report
@@ -82,6 +96,15 @@ def file_engine(cli, repo):
     if engine := source_cli(repo):
         return engine, False
     raise ValueError("File editing requires a desktop CLI with 'apply --file', or --repo pointing to the software source with Node dependencies installed.")
+
+
+def verify_file(engine, path, desktop_cli):
+    args = ["verify", "--file", path]
+    validator = str(engine[-1])
+    report = invoke([*engine, *args], error_fields={"validator": validator})
+    if desktop_cli and (len(engine) != 1 or Path(validator).resolve() != Path(desktop_cli).resolve()):
+        invoke([desktop_cli, *args], error_fields={"validator": desktop_cli, "desktopCli": desktop_cli})
+    return {**report, "validator": validator, "desktopCli": desktop_cli}
 
 
 def renderer_for(path, cli, explicit, repo):
@@ -134,7 +157,7 @@ def main():
     apply.add_argument("file", type=Path)
     apply.add_argument("--rev", required=True)
     apply.add_argument("--ops", required=True, help="JSON operations array, UTF-8 file or - for stdin")
-    verify = sub.add_parser("verify", help="Verify native objects, references and all resource data")
+    verify = sub.add_parser("verify", help="Verify native objects and resources, also with the installed desktop CLI when found")
     verify.add_argument("file", type=Path)
     png = sub.add_parser("png", help="Render a new PNG with the desktop software")
     png.add_argument("file", type=Path)
@@ -216,7 +239,8 @@ def main():
             report = invoke([*engine, "apply", "--file", args.file, "--batch", "-"],
                             {"baseRevision":args.rev, "operationId":str(uuid.uuid4()), "operations":ops})
         else:
-            report = invoke([*engine, "verify", "--file", args.file])
+            desktop_cli = None if args.cli or args.repo else next(desktop_cli_candidates(), None)
+            report = verify_file(engine, args.file, desktop_cli)
     print(json.dumps(report, ensure_ascii=False))
     return 0
 
