@@ -25,6 +25,22 @@ python -X utf8 $tool png 后端.mgcanvas --out 后端.png
 
 Windows 安装包从 0.2.0 起包含控制台程序 `mgcanvas.exe`。从安装目录运行，或用安装目录下该文件的完整路径。打开平时使用的 图个明白工作台后，同一 Windows 用户和登录会话中的 CLI 会自动连接该窗口。桌面控制通过本机命名管道，无需启动开发服务。0.1.0 工作台没有此控制入口。
 
+### 构建、兼容性与本地图片
+
+`mgcanvas.exe --version` 返回版本号和 `buildId`。`buildId` 是当前 CLI 可执行文件的 SHA-256，带 `sha256.` 前缀。比较构建时使用这个字段。`disk-tools` 的 `project` 列出该构建可读取的工程格式、文档版本和已公布的功能标识，同时列出磁盘编辑操作及 PNG 选项能力。
+
+`verify --file PATH` 成功时返回工程的 `requirements`。其中 `schemaVersion` 是文档版本，`features` 包含工程用到的功能。例如元素备注项返回 `elementNotes`、总数和最多 100 个备注路径。遇到文档校验错误时，`path` 指向第一条问题，`issues` 包含最多 100 条对象字段路径和原因，`issueCount` 是问题总数。错误 `objects.issue-01.note` 指向该对象的备注，`objects.issue-01.notePreview` 指向该对象上的不受支持字段。交付时可结合需求和目标构建能力排查，再用目标构建验证实际文件。
+
+磁盘 `apply` 支持 `addImageFile`。图片路径用绝对路径或相对于 CLI 运行目录的路径，`value` 使用普通原生 `image` 或图片节点 `shape` 的完整字段，`assetId` 在操作和对象中一致。把下面的操作和读取到的 `baseRevision`、新的 `operationId` 放进同一个批次。需要还原遮挡顺序时，可在同批最后添加 `order` 操作。
+
+```json
+{"op":"addImageFile","path":"素材/登录页.png","assetId":"login-photo","value":{"id":"login-image","kind":"image","assetId":"login-photo","at":{"x":40,"y":80},"width":320,"height":568,"rotation":0}}
+```
+
+批次 JSON 只传路径和对象数据，图片字节由 CLI 本地读取。每张图片最多 8 MiB，工程资源总额最多 48 MiB，批次参数仍受 1 MiB 限制。CLI 按图片内容识别格式并内嵌原始字节。所有操作校验完成后才保存。图片缺失、内容无效或修订冲突时，工程保留原有数据。
+
+### 实时工作台
+
 ```powershell
 $mg = '.\mgcanvas.exe'
 & $mg --help
@@ -63,9 +79,10 @@ $drawing = & $mg call canvas_draw_flow --args-file $argsPath | ConvertFrom-Json
 & $mg export --out 'C:\Boards\会议室副本.mgcanvas'
 & $mg png --active --out 'C:\Boards\会议室全图.png'
 & $mg png --file 'C:\Boards\会议室副本.mgcanvas' --id flow-submit --scale 2 --out 'C:\Boards\提交节点.png'
+& $mg png --file 'C:\Boards\会议室副本.mgcanvas' --region '812,148,765,674' --scale 2 --out 'C:\Boards\修改密码区.png'
 ```
 
-`export` 导出工作台当前已提交的工程和原始图片。`png --active` 读取同一快照及其 `revision`。`png --file` 直接读取磁盘工程，可以在未启动工作台时运行。桌面 PNG 使用隐藏且不激活的系统 WebView2 渲染器。省略 `--id` 时渲染全图，缩放默认为 `auto`，也可以指定 `0.05` 至 `8`。成功的输出包含绝对 `path`、`bytes`、`sha256`，PNG 还包含像素宽高、实际倍率、世界坐标范围和偏移。工程和 PNG 的输出都要求目标路径尚不存在。打开工程的 UTF-8 文件上限为 72 MiB，工具参数上限为 1 MiB。
+`export` 导出工作台当前已提交的工程和原始图片。`png --active` 读取同一快照及其 `revision`。`png --file` 直接读取磁盘工程，可以在未启动工作台时运行。桌面 PNG 使用隐藏且不激活的系统 WebView2 渲染器。`--id` 渲染一个对象，`--region X,Y,WIDTH,HEIGHT` 按世界坐标裁切，保留区域内所有可见对象的叠放顺序，区域截图不加外边距。省略两者时渲染全图。缩放默认为 `auto`，也可以指定 `0.05` 至 `8`。成功的输出包含绝对 `path`、`bytes`、`sha256`，PNG 还包含像素宽高、实际倍率、世界坐标范围和偏移。工程和 PNG 的输出都要求目标路径尚不存在。打开工程的 UTF-8 文件上限为 72 MiB，工具参数上限为 1 MiB。
 
 `self-test [--out PATH]` 使用同一个后台渲染器检查内置样例的编辑、撤销重做、工程重开和 PNG 像素。成功时 JSON 的 `checks` 字段列出通过的检查，指定 `--out` 时还会保存样例图。[安装版后台自检](Device-Testing.md#安装版后台自检)
 

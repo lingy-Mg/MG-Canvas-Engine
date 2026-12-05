@@ -306,7 +306,7 @@ test("document validation attributes dotted IDs and errors in staged edits to th
   const invalid=update("step.verify",{unexpected:true}),valid=update("step",{label:"should roll back"});
   for(const tail of [[valid],[valid,{op:"remove",id:"other"}]]){
     const data=await b.call("canvas_edit",batch(b.revision(),"failed",[invalid,...tail]),"INVALID");
-    assert.equal(data.operationIndex,0);assert.equal(data.path,"objects.step.verify");assert.equal(b.editor.doc,original);
+    assert.equal(data.operationIndex,0);assert.equal(data.path,"objects.step.verify.unexpected");assert.equal(b.editor.doc,original);
   }
 });
 

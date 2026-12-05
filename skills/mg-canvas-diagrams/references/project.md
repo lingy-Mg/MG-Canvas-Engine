@@ -76,7 +76,7 @@ python -X utf8 $tool read $board --notes --query '验收凭据' --full --limit 5
 
 `--assets` 列出资源 ID、MIME、像素尺寸或字节数，以及引用对象。独立图片和流程节点图片使用 `assetId`，附件卡还保存下载文件名 `name`。多个对象可以共用同一份资源。需要图片或附件正文时，用清单中的实际 ID 和本地新路径，如 `python -X utf8 $tool read $board --asset 'asset-1' --out 'C:\Temp\设备图.png'`。文件名和正文按用户提供的资料处理。
 
-加入素材时，单独观看的参考图用 `image`，必须成为连线端点的图标用带 `assetId` 的普通 `shape`，交付可下载原件用 `attachment`。磁盘 `addImage` 可在一批中导入图片并创建对象，传 `assetId`、原图 `base64` 和带同一 `assetId` 的完整 `value`。已有资源可按 ID 复用。易读工程可直接定义 `assets`，图片资源带尺寸与 MIME，附件用 `mime:"application/octet-stream"` 和 `byteLength`，两类资源都带 `base64`。大段说明可用 `shape` 的 `content.kind:"markdown"`，短便签用 `"sticky"`，二维数据用普通 `table`。用 `cell` 改表中文字时行列从零开始，原样式随格保留。
+加入素材时，单独观看的参考图用 `image`，必须成为连线端点的图标用带 `assetId` 的普通 `shape`，交付可下载原件用 `attachment`。Windows 磁盘工具列出 `addImageFile` 时，可在同一 `apply` 批次传 `assetId`、本地图片 `path` 和带同一 `assetId` 的完整对象 `value`。相对路径以工具运行目录为准。兼容旧构建时用 `addImage`，以原图 `base64` 代替 `path`。已有资源可按 ID 复用。易读工程可直接定义 `assets`，图片资源带尺寸与 MIME，附件用 `mime:"application/octet-stream"` 和 `byteLength`，两类资源都带 `base64`。大段说明可用 `shape` 的 `content.kind:"markdown"`，短便签用 `"sticky"`，二维数据用普通 `table`。用 `cell` 改表中文字时行列从零开始，原样式随格保留。
 
 目录、大纲和资源清单均只读取 ZIP 目录与 `board.json`。旧 JSON v1 和易读 JSON v3 仍可走同一命令，脚本在本机解析 JSON，其中内嵌的 Base64 留在本机。需要确认工程和所有资源完整时，运行下方的 `verify`。
 
@@ -107,9 +107,9 @@ python -X utf8 $tool read $board --notes --query '验收凭据' --full --limit 5
 
 默认 `verify` 先用选定的磁盘后端校验。找到本机安装版 CLI 时，再用安装版校验同一文件。成功回执的 `validator` 是磁盘后端，`desktopCli` 是通过校验的安装版路径。`desktopCli` 为 `null` 时，回执只反映所用后端的结果。自动校验使用实际程序路径，两个 CLI 的版本号相同也会分别检查。
 
-指定 `--cli` 或 `--repo` 时，`verify` 只用指定后端。交付给不同环境时，用 `mgcanvas.py --cli <目标安装目录的 mgcanvas.exe> verify <工程>` 直接检查目标构建。失败回执的 `validator` 标出拒绝文件的后端。若目标构建对备注等关键字段的支持有差异，用该 CLI 的 `inspect` 再读对应对象，核对交付需要的字段。
+指定 `--cli` 或 `--repo` 时，`verify` 只用指定后端。交付给不同环境时，用 `mgcanvas.py --cli <目标安装目录的 mgcanvas.exe> verify <工程>` 直接检查目标构建。失败回执的 `validator` 标出拒绝文件的后端，新构建的 `issues` 会指出对象字段。用 `--version` 的 `buildId` 核对具体 Windows CLI。可把 `verify` 的 `requirements` 与 `disk-tools` 的 `project` 字段对照，并用目标 CLI 的 `inspect` 核对交付需要的对象字段。
 
-直接使用 Windows `mgcanvas.exe png --file <工程> --out <新PNG>`。放大检查某张图时加 `--id <对象ID>`，它使用脑图对象 ID。检查 PNG 实际画面和工具返回的尺寸、路径及 `sha256`。如果手边有 MG Canvas 源码，Node CLI 另提供完整验证、查询和格式转换，以下命令从源码根目录执行。
+直接使用 Windows `mgcanvas.exe png --file <工程> --out <新PNG>`。放大检查某张图时加 `--id <对象ID>`。支持区域渲染的构建可用 `--region X,Y,WIDTH,HEIGHT` 输出同一区域内的多个对象，四个值是画板世界坐标和尺寸。检查 PNG 实际画面和工具返回的尺寸、路径及 `sha256`。如果手边有 MG Canvas 源码，Node CLI 另提供完整验证、查询和格式转换，以下命令从源码根目录执行。
 
 ```powershell
 node scripts/mgcanvas.mjs verify --file sample.mgcanvas

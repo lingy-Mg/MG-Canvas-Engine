@@ -32,7 +32,7 @@ test("negative size, non-finite coordinates and zero-length free segments are re
     "free-line": { ...mixed.objects["free-line"], to: mixed.objects["free-line"].from },
   } };
   const paths = validateDocument(bad).map(i => i.path);
-  for (const path of ["objects.shape-start", "objects.note", "objects.free-line"]) assert(paths.includes(path));
+  for (const path of ["objects.shape-start.width", "objects.note", "objects.free-line"]) assert(paths.includes(path));
 });
 test("cycle, repeated ownership, missing children and disconnected topics are rejected", () => {
   const map = mixed.objects["map-a"];
@@ -191,7 +191,7 @@ test("camera and derived topic coordinates are rejected as persistent fields", (
   };
   const paths = validateDocument(bad).map(i => i.path);
   assert(paths.includes("$"));
-  assert(paths.includes("objects.map-a.topics.root-a"));
+  assert(paths.includes("objects.map-a.topics.root-a.at"));
 });
 
 test("drawing order replays explicit order, removal and reinsertion within one history step",()=>{

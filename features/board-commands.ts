@@ -186,7 +186,7 @@ function planSelectedFlow(editor:EditorSession, doc:BoardDocument, op:Record<str
   if (plan.state === "refused") reject("CONFLICT",plan.message);
   return plan.state === "planned" ? plan.nodes : [];
 }
-function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boolean) {
+function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boolean,imageFiles?:ReadonlyMap<number,Uint8Array>) {
   const doc = editor.doc;
   if (!Array.isArray(input) || !input.length || input.length > 1000) reject("INVALID", "A batch requires 1–1000 operations");
   const objects = new Map(Object.entries(doc.objects));
@@ -263,10 +263,11 @@ function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boole
       const value = record(op.value), id = string(value.id, "object ID");
       if (objects.has(id)) reject("INVALID", "Object already exists: " + id);
       if (name === "addImage") {
-        const assetId = string(op.assetId, "assetId"), data = string(op.base64, "base64");
+        const assetId = string(op.assetId, "assetId"), local = imageFiles?.get(index);
+        const data=local===undefined?string(op.base64,"base64"):"";
         if ((value.kind !== "image" && value.kind !== "shape") || value.assetId !== assetId || data.length > Math.ceil(MAX_IMAGE_BYTES/3)*4)
           reject("INVALID", "Image reference or byte length is invalid");
-        const bytes = Uint8Array.from(atob(data), c => c.charCodeAt(0));
+        const bytes = local??Uint8Array.from(atob(data), c => c.charCodeAt(0));
         const {width, height, mime} = inspectImage(bytes);
         const meta = {id:assetId, pixelWidth:width, pixelHeight:height, mime};
         images.push({meta, bytes}); patches.push({op:"putAsset", value:meta});
@@ -342,8 +343,9 @@ export function readBoard(doc: BoardDocument, query: Record<string, unknown> = {
   const rows = Array.from(walkTopics(map),({topic,parentId,depth})=>({parent:parentId,depth,...topic}));
   return {id:map.id, rootId:map.rootId, topics:rows};
 }
-export function executeBatch(editor: EditorSession, vault: AssetVault, operations: unknown, label = "CLI 批量编辑",options:{detachEdgesOnRemove?:boolean}={}) {
-  const {patches, images, results} = prepare(editor, operations,Boolean(options.detachEdgesOnRemove));
+export function executeBatch(editor: EditorSession, vault: AssetVault, operations: unknown, label = "CLI 批量编辑",
+  options:{detachEdgesOnRemove?:boolean;imageFiles?:ReadonlyMap<number,Uint8Array>}={}) {
+  const {patches, images, results} = prepare(editor, operations,Boolean(options.detachEdgesOnRemove),options.imageFiles);
   const tx = {label, patches};
   let retainAssets=false;
   try{

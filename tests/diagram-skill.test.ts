@@ -10,6 +10,7 @@ import {readProjectInput, encodeProjectArchive} from "../platform/project-archiv
 import {decodeProject, encodeProject} from "../platform/project.ts";
 import {png} from "./fixtures/images.ts";
 import {runDiskTool} from "../app/desktop-disk-tools.ts";
+import {DocumentValidationError} from "../core/document.ts";
 
 const examples = fileURLToPath(new URL("../skills/mg-canvas-diagrams/examples/", import.meta.url));
 const attachment = Buffer.from([3, 17, 255, 0]);
@@ -253,4 +254,37 @@ test("the packaged file engine reopens edits with the original image and attachm
     const full = await runDiskTool("read",{arguments:{detail:"full",ids:["notify-link"]}},await output.bytes());
     assert.deepEqual(full.report,{objects:[{id:"notify-link",object:before.document.objects["notify-link"]}]});
   }
+});
+
+test("disk verification identifies element note requirements and malformed fields by object ID", async () => {
+  const {archive,editable}=await boardFiles();
+  const {report}=await runDiskTool("verify",{},archive);
+  assert.deepEqual((report.requirements as {features:unknown}).features,[{
+    feature:"elementNotes",count:3,paths:["objects.notify-link.note","objects.release-map.topics.pilot.note","objects.notify.note"],
+  }]);
+  const data=JSON.parse(editable.toString("utf8"));
+  const row=data.objects.find((item:{id:string})=>item.id==="notify");
+  Object.assign(row,{note:123,notePreview:"unknown"});
+  await assert.rejects(runDiskTool("verify",{},Buffer.from(JSON.stringify(data))),error=>{
+    assert.ok(error instanceof DocumentValidationError);
+    assert.deepEqual(error.issues.slice(0,2).map(issue=>issue.path),["objects.notify.notePreview","objects.notify.note"]);
+    return true;
+  });
+});
+
+test("disk batches import local image bytes through the same atomic transaction", async () => {
+  const {archive}=await boardFiles();
+  const assetId="asset:local",id="local-image",image=Buffer.from(png,"base64");
+  const operation={op:"addImageFile",assetId,path:"素材/截图.png",value:{id,kind:"image",assetId,at:{x:-20,y:0},width:80,height:50,rotation:0}};
+  const options={arguments:{operationId:"local-image",baseRevision:"test",operations:[operation]}};
+  const {output}=await runDiskTool("apply",options,archive,async index=>{
+    assert.equal(index,0);
+    return image;
+  });
+  assert.ok(output);
+  const decoded=await readProjectInput(await output.bytes());
+  assert.deepEqual(decoded.document.objects[id],operation.value);
+  assert.deepEqual(Buffer.from(decoded.assets.find(asset=>asset.meta.id===assetId)!.bytes),image);
+  await assert.rejects(runDiskTool("apply",options,archive),/addImageFile/);
+  await assert.rejects(runDiskTool("apply",options,archive,async()=>new Uint8Array([0,1,2])),/图片|image/i);
 });

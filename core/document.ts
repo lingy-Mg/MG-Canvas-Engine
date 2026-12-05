@@ -94,7 +94,8 @@ export type BoardObject = ShapeObject | TextObject | ImageObject | AttachmentObj
 export function objectAssetId(item:BoardObject|undefined):Id|undefined{
   return item?.kind==="shape"||item?.kind==="image"||item?.kind==="attachment"?item.assetId:undefined;
 }
-export type ObjectVersion=1|2|3|4|6|7;
+export const DOCUMENT_SCHEMA_VERSIONS=[1,2,3,4,5,6,7] as const;
+export type ObjectVersion=Exclude<typeof DOCUMENT_SCHEMA_VERSIONS[number],5>;
 export type GroupMembers=Readonly<Record<Id,readonly Id[]>>;
 export type FlowGroups=Readonly<{baseVersion:ObjectVersion;members:GroupMembers}>;
 export type BoardDocument = Readonly<{
@@ -203,11 +204,40 @@ export function validSectionBox(value:unknown):boolean{
     inRange(value.height,SECTION_MIN.height,SECTION_MAX_SIZE);
 }
 
+type AddIssue=(path:string,message:string)=>void;
+function reportUnknownFields(row:RecordValue,keys:readonly string[],path:string,add:AddIssue){
+  for(const key of Object.keys(row))if(!keys.includes(key))add(path+"."+key,"unsupported field");
+}
+
+function validateShape(row:RecordValue,path:string,add:AddIssue,imageRef:(id:unknown)=>boolean){
+  reportUnknownFields(row,["id","kind","at","width","height","rotation","shape","cornerRadius","fill","stroke","strokeWidth","label",
+    "labelFontSize","labelFontWeight","labelDirection","content","assetId","note"],path,add);
+  const field=(key:string,valid:boolean,message:string)=>{if(!valid)add(path+"."+key,message);};
+  const card="content" in row;
+  field("at",isPoint(row.at),"expected a finite point");
+  field("width",isPositive(row.width),"expected a positive finite width");
+  field("height",isPositive(row.height),"expected a positive finite height");
+  field("rotation",Number.isFinite(row.rotation),"expected a finite angle");
+  field("shape",inList(row.shape,["rect","triangle","diamond"]),"unsupported shape");
+  field("cornerRadius",typeof row.cornerRadius==="number"&&Number.isFinite(row.cornerRadius)&&row.cornerRadius>=0,"expected a non-negative finite radius");
+  for(const key of ["fill","stroke","label"])field(key,typeof row[key]==="string","expected a string");
+  if("strokeWidth" in row)field("strokeWidth",inRange(row.strokeWidth,0,MAX_SHAPE_STROKE),"invalid shape stroke width");
+  if("assetId" in row)field("assetId",!card&&imageRef(row.assetId),"expected an image asset on a non-card shape");
+  if("note" in row)field("note",!card&&validElementNote(row.note),"expected a non-empty element note of at most 4000 characters on a non-card shape");
+  if("labelFontSize" in row)field("labelFontSize",!card&&validFlowLabelSize(row.labelFontSize),"invalid flow label size");
+  if("labelFontWeight" in row)field("labelFontWeight",!card&&isTextWeight(row.labelFontWeight),"invalid flow label weight");
+  if("labelDirection" in row)field("labelDirection",!card&&isFlowLabelDirection(row.labelDirection),"invalid flow label direction");
+  if(card){
+    field("content",row.shape==="rect"&&validCardStyle(row.content),"invalid rectangular card style");
+    if(typeof row.label==="string")field("label",row.label.length<=MAX_CARD_TEXT,"card text is too long");
+  }
+}
+
 function validateStructure(input: unknown): readonly ValidationIssue[] {
   const errors: ValidationIssue[] = [];
   const add = (path: string, message: string) => { errors.push({ path, message }); };
   if (!isRecord(input)) return [{ path: "$", message: "expected document object" }];
-  if (!inList(input.schemaVersion,[1,2,3,4,5,6,7] as const)) return [{ path: "schemaVersion", message: "unsupported format version" }];
+  if (!inList(input.schemaVersion,DOCUMENT_SCHEMA_VERSIONS)) return [{ path: "schemaVersion", message: "unsupported format version" }];
   if (!isId(input.id)) add("id", "invalid id");
   if (!allowedKeys(input, ["schemaVersion", "id", "theme", "objects", "assets", "order",...(input.schemaVersion>=5?["flowGroups"]:[])])) add("$", "unexpected document fields");
   if (typeof input.theme !== "string") add("theme", "expected theme token");
@@ -241,57 +271,51 @@ function validateStructure(input: unknown): readonly ValidationIssue[] {
     if (!ordered.has(id)) add(path, "object absent from order");
     if (!isId(id) || !isRecord(obj) || obj.id !== id) { add(path, "invalid or mismatched object id"); continue; }
     if (obj.kind === "shape") {
-      if (!isBox(obj) || !allowedKeys(obj, ["id", "kind", "at", "width", "height", "rotation", "shape", "cornerRadius", "fill", "stroke", "strokeWidth", "label","labelFontSize","labelFontWeight","labelDirection","content","assetId","note"]) || !inList(obj.shape, ["rect", "triangle", "diamond"]) || typeof obj.cornerRadius !== "number" || !Number.isFinite(obj.cornerRadius) || obj.cornerRadius < 0 || typeof obj.fill !== "string" || typeof obj.stroke !== "string" || ("strokeWidth" in obj && (typeof obj.strokeWidth !== "number" || !Number.isFinite(obj.strokeWidth) || obj.strokeWidth < 0 || obj.strokeWidth > MAX_SHAPE_STROKE)) || typeof obj.label !== "string" ||
-        ("assetId" in obj&&("content" in obj||!imageRef(obj.assetId))) ||
-        ("note" in obj&&("content" in obj||!validElementNote(obj.note))) ||
-        ("labelFontSize" in obj&&(!validFlowLabelSize(obj.labelFontSize)||"content" in obj)) ||
-        ("labelFontWeight" in obj&&(!isTextWeight(obj.labelFontWeight)||"content" in obj)) ||
-        ("labelDirection" in obj&&(!isFlowLabelDirection(obj.labelDirection)||"content" in obj)) ||
-        ("content" in obj && (obj.shape!=="rect"||!validCardStyle(obj.content)||obj.label.length>MAX_CARD_TEXT))) {
-        add(path, "invalid shape geometry or style");
-      } else {
-        validShapes.set(id, obj as unknown as ShapeObject);
-      }
+      const count=errors.length;
+      validateShape(obj,path,add,imageRef);
+      if(errors.length===count)validShapes.set(id,obj as unknown as ShapeObject);
     } else if (obj.kind === "text") {
-      if (!isBox(obj) || !allowedKeys(obj, ["id","kind","at","width","height","rotation","text","fontSize","color","align","heightMode","background","colorMode","fontFamily","fontWeight","italic"]) ||
-          typeof obj.text!=="string" || !isPositive(obj.fontSize) || typeof obj.color!=="string" || !inList(obj.align,["left","center","right"]) ||
+      reportUnknownFields(obj,["id","kind","at","width","height","rotation","text","fontSize","color","align","heightMode","background","colorMode","fontFamily","fontWeight","italic"],path,add);
+      if (!isBox(obj) || typeof obj.text!=="string" || !isPositive(obj.fontSize) || typeof obj.color!=="string" || !inList(obj.align,["left","center","right"]) ||
           ("heightMode" in obj && obj.heightMode!=="fixed") || ("background" in obj && !isHexPaint(obj.background)) ||
           ("colorMode" in obj && !inList(obj.colorMode,["auto","custom"])) || ("fontFamily" in obj && !inList(obj.fontFamily,textFamilies)) ||
           ("fontWeight" in obj && !isTextWeight(obj.fontWeight)) || ("italic" in obj && typeof obj.italic!=="boolean")) add(path,"invalid text object");
     } else if (obj.kind === "table") {
+      reportUnknownFields(obj,["kind","id","at","width","height","rotation","cells","style","rowWeights","columnWeights"],path,add);
       hasTable=true;
       if(input.schemaVersion<6||!isBox(obj)||obj.rotation!==0||
-        !allowedKeys(obj,["kind","id","at","width","height","rotation","cells","style","rowWeights","columnWeights"])||
         !validTableCells(obj.cells)||("rowWeights" in obj&&!validTableWeights(obj.rowWeights,obj.cells.length))||
         ("columnWeights" in obj&&!validTableWeights(obj.columnWeights,obj.cells[0].length))||
         ("style" in obj&&!validCellStyle(obj.style)))add(path,"表格尺寸、单元格、样式或工程版本无效");
     } else if (obj.kind === "section") {
+      reportUnknownFields(obj,["kind","id","at","width","height","rotation","title","description","color"],path,add);
       hasSection=true;
       if(input.schemaVersion!==7||!validSectionBox(obj)||
-        !allowedKeys(obj,["kind","id","at","width","height","rotation","title","description","color"])||
         typeof obj.title!=="string"||obj.title.length>SECTION_TITLE_LIMIT||/[\r\n]/.test(obj.title)||
         typeof obj.description!=="string"||obj.description.length>SECTION_DESCRIPTION_LIMIT||!inList(obj.color,SECTION_COLORS))
         add(path,"区域框尺寸、标题、说明、颜色或工程版本无效");
     } else if (obj.kind === "image") {
-      if (!isBox(obj) || !allowedKeys(obj, ["id", "kind", "at", "width", "height", "rotation", "assetId", "lockAspect", "shadow"]) || ("lockAspect" in obj && obj.lockAspect!==false) || ("shadow" in obj && obj.shadow!==false) || !imageRef(obj.assetId)) add(path, "invalid image geometry or missing asset");
+      reportUnknownFields(obj,["id", "kind", "at", "width", "height", "rotation", "assetId", "lockAspect", "shadow"],path,add);
+      if (!isBox(obj) || ("lockAspect" in obj && obj.lockAspect!==false) || ("shadow" in obj && obj.shadow!==false) || !imageRef(obj.assetId)) add(path, "invalid image geometry or missing asset");
     } else if(obj.kind==="attachment"){
-      if(!isBox(obj)||obj.rotation!==0||!allowedKeys(obj,["id","kind","at","width","height","rotation","assetId","name"])||
-        !validAttachmentName(obj.name)||!isId(obj.assetId)||!has(assets,obj.assetId)||
+      reportUnknownFields(obj,["id","kind","at","width","height","rotation","assetId","name"],path,add);
+      if(!isBox(obj)||obj.rotation!==0||!validAttachmentName(obj.name)||!isId(obj.assetId)||!has(assets,obj.assetId)||
         !isRecord(assets[obj.assetId])||assets[obj.assetId].mime!==FILE_ASSET_MIME)add(path,"invalid attachment or missing file asset");
     } else if(obj.kind==="path"){
-      if(input.schemaVersion<3||!allowedKeys(obj,["id","kind","at","vertices","closed","stroke","strokeWidth","fill","curves"])||
-        !isPoint(obj.at)||typeof obj.closed!=="boolean"||!isHexPaint(obj.stroke)||!inRange(obj.strokeWidth,.25,MAX_PATH_STROKE)||
+      reportUnknownFields(obj,["id","kind","at","vertices","closed","stroke","strokeWidth","fill","curves"],path,add);
+      if(input.schemaVersion<3||!isPoint(obj.at)||typeof obj.closed!=="boolean"||!isHexPaint(obj.stroke)||!inRange(obj.strokeWidth,.25,MAX_PATH_STROKE)||
         ("fill" in obj&&(!obj.closed||!isHexPaint(obj.fill)))||!validVertices(obj.vertices,obj.closed,obj.at)||
         ("curves" in obj&&(input.schemaVersion<4||!validCurveMap(obj.curves,obj.vertices,obj.closed,obj.at))))add(path,"路径顶点、曲线控制柄或文档版本无效");
       else {pathVertices+=obj.vertices.length;if("curves" in obj)hasCurves=true;}
     } else if(obj.kind === "ink") {
-      if(input.schemaVersion===1||!allowedKeys(obj,["id","kind","at","color","baseWidth","brushVersion","samples","subpixel"])||
-        !isPoint(obj.at)||!validInkGeometry(obj))add(path,"invalid ink stroke or unsupported document version");
+      reportUnknownFields(obj,["id","kind","at","color","baseWidth","brushVersion","samples","subpixel"],path,add);
+      if(input.schemaVersion===1||!isPoint(obj.at)||!validInkGeometry(obj))add(path,"invalid ink stroke or unsupported document version");
       else inkSamples+=obj.samples.length;
     } else if (obj.kind === "connector") {
       connectors.push([id, obj]);
     } else if (obj.kind === "mindmap") {
-      if (!isPoint(obj.origin) || !allowedKeys(obj, ["id", "kind", "origin", "rootId", "layout", "topics", "theme","spacing","scale","skin","branchColors","fishboneDirection","structureOptions"]) || !isMindLayout(obj.layout) || (obj.theme !== undefined && typeof obj.theme !== "string") ||
+      reportUnknownFields(obj,["id", "kind", "origin", "rootId", "layout", "topics", "theme","spacing","scale","skin","branchColors","fishboneDirection","structureOptions"],path,add);
+      if (!isPoint(obj.origin) || !isMindLayout(obj.layout) || (obj.theme !== undefined && typeof obj.theme !== "string") ||
         obj.fishboneDirection!==undefined&&!inList(obj.fishboneDirection,["left","right"])||
         obj.structureOptions!==undefined&&!isMindStructureOptions(obj.structureOptions)||
         obj.spacing!==undefined&&!inRange(obj.spacing,4,80)||obj.scale!==undefined&&!inRange(obj.scale,.5,2)||
@@ -345,9 +369,9 @@ function validateStructure(input: unknown): readonly ValidationIssue[] {
     };
     const from = endpoint(link.from, "from");
     const to = endpoint(link.to, "to");
-    if (!allowedKeys(link, ["id", "kind", "from", "to", "routing", "waypoints", "label","labelFontSize","labelFontWeight", "arrow", "stroke", "strokeWidth", "unedited","portCurve","autoPorts","note"]) ||
-        ("note" in link&&!validElementNote(link.note)) ||
-        ("labelFontSize" in link&&!validFlowLabelSize(link.labelFontSize)) ||
+    reportUnknownFields(link,["id", "kind", "from", "to", "routing", "waypoints", "label","labelFontSize","labelFontWeight", "arrow", "stroke", "strokeWidth", "unedited","portCurve","autoPorts","note"],path,add);
+    if("note" in link&&!validElementNote(link.note))add(path+".note","invalid element note");
+    if (("labelFontSize" in link&&!validFlowLabelSize(link.labelFontSize)) ||
         ("labelFontWeight" in link&&!isTextWeight(link.labelFontWeight)) ||
         ("autoPorts" in link&&!inList(link.autoPorts,["from","to","both"])) ||
         ("portCurve" in link && (link.portCurve !== true || link.routing !== "curve")) ||
@@ -387,10 +411,11 @@ function validateTree(map: RecordValue, path: string, add: (path: string, msg: s
   const parent = new Map<Id, Id>();
   for (const [id, info] of Object.entries(topics)) {
     const topicPath = path + ".topics." + id;
-    if (!isId(id) || !isRecord(info) || info.id !== id || !allowedKeys(info, ["id", "text", "childIds", "collapsed", "side", "appearance", "completed", "date", "structureData", "branchStructure", "note"]) || typeof info.text !== "string" || !Array.isArray(info.childIds) || typeof info.collapsed !== "boolean") {
+    if (!isId(id) || !isRecord(info) || info.id !== id || typeof info.text !== "string" || !Array.isArray(info.childIds) || typeof info.collapsed !== "boolean") {
       add(topicPath, "invalid topic");
       continue;
     }
+    reportUnknownFields(info,["id","text","childIds","collapsed","side","appearance","completed","date","structureData","branchStructure","note"],topicPath,add);
     if ("appearance" in info && !isTopicAppearance(info.appearance)) add(topicPath+".appearance", "invalid topic appearance");
     if ("completed" in info && typeof info.completed !== "boolean") add(topicPath+".completed", "invalid topic completion");
     if ("date" in info && calendarDay(info.date)===undefined) add(topicPath+".date", "invalid topic date");

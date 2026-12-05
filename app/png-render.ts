@@ -1,4 +1,4 @@
-import { isId,isImageAsset,objectById } from "../core/document.ts";
+import { isId,isImageAsset,isRecord,objectById } from "../core/document.ts";
 import type {BoardDocument,Id} from "../core/document.ts";
 import type {AssetPayload} from "../features/image-assets.ts";
 import {readProjectInput} from "../platform/project-archive.ts";
@@ -29,33 +29,48 @@ class RenderFailure extends Error {
   code:string;
   constructor(code:string,message:string){super(message);this.code=code;}
 }
+function readRegion(region:unknown){
+  const invalid=()=>new RenderFailure("INVALID","Expected a finite PNG region with positive width and height");
+  if(!isRecord(region))throw invalid();
+  const {x,y,width,height}=region;
+  if(typeof x!=="number"||typeof y!=="number"||typeof width!=="number"||typeof height!=="number"||
+    ![x,y,width,height,x+width,y+height].every(Number.isFinite)||x+width<=x||y+height<=y)throw invalid();
+  return {min:{x,y},max:{x:x+width,y:y+height}};
+}
 export async function renderPng(canvas:HTMLCanvasElement,encodedProject:string,options:unknown) {
-  if(options===null||typeof options!=="object"||Array.isArray(options))throw new RenderFailure("INVALID","Expected PNG render options");
-  const {id,scale:requested}=options as {id?:unknown,scale?:unknown};
+  if(!isRecord(options))throw new RenderFailure("INVALID","Expected PNG render options");
+  const {id,scale:requested,region}=options;
   if(id!==undefined&&!isId(id))throw new RenderFailure("INVALID","Expected a valid board object ID");
+  if(id!==undefined&&region!==undefined)throw new RenderFailure("INVALID","Use an object ID or a world region");
+  const regionBounds=region===undefined?undefined:readRegion(region);
   const project=await readProjectInput(encodedProject);
   if(id!==undefined&&!objectById(project.document,id))throw new RenderFailure("NOT_FOUND","Unknown object ID");
   if(requested!==undefined&&(typeof requested!=="number"||!Number.isFinite(requested)||requested<0.05||requested>8))
     throw new RenderFailure("INVALID","Scale must be between 0.05 and 8 pixels per world unit");
-  const {png,metadata}=await renderBoardPng(canvas,project.document,project.assets,id===undefined?undefined:[id],requested);
-  return {png,metadata:{...metadata,scope:id===undefined?{kind:"board"}:{kind:"object",id}}};
+  const {png,metadata}=await renderBoardPng(canvas,project.document,project.assets,id===undefined?undefined:[id],requested,regionBounds);
+  const scope=regionBounds?{kind:"region"}:id===undefined?{kind:"board"}:{kind:"object",id};
+  return {png,metadata:{...metadata,scope}};
 }
 
-export async function renderBoardPng(canvas:HTMLCanvasElement,doc:BoardDocument,assets:readonly AssetPayload[],ids?:readonly Id[],requested?:number){
+export async function renderBoardPng(canvas:HTMLCanvasElement,doc:BoardDocument,assets:readonly AssetPayload[],ids?:readonly Id[],requested?:number,
+  region?:NonNullable<PngFrame["bounds"]>){
   await document.fonts.ready;
-  const scene=buildScene(doc,undefined,ids);
-  const bounds=groupBounds(scene);
+  const board=buildScene(doc,undefined,ids);
+  const scene=region?board.filter(({bounds})=>bounds.min.x<=region.max.x&&bounds.max.x>=region.min.x&&
+    bounds.min.y<=region.max.y&&bounds.max.y>=region.min.y):board;
+  const bounds=region??groupBounds(scene),pad=region?0:padding;
   const spanX=bounds?bounds.max.x-bounds.min.x:0,spanY=bounds?bounds.max.y-bounds.min.y:0;
-  const scale=requested??Math.min(1,(1600-2*padding)/Math.max(1,spanX),(1200-2*padding)/Math.max(1,spanY));
+  const scale=requested??Math.min(1,(1600-2*pad)/Math.max(1,spanX),(1200-2*pad)/Math.max(1,spanY));
   function extent(span:number,limit:number){
-    const pixels=Math.max(1,Math.ceil(span*scale))+2*padding;
+    const pixels=Math.max(1,Math.ceil(span*scale))+2*pad;
     // A limiting extent can round a fraction of a pixel above its integral cap.
     return requested===undefined?Math.min(limit,pixels):pixels;
   }
   const width=bounds?extent(spanX,1600):256,height=bounds?extent(spanY,1200):192;
   if(!Number.isSafeInteger(width)||!Number.isSafeInteger(height)||width>4096||height>4096||width*height>8388608)
-    throw new RenderFailure("TOO_LARGE","PNG exceeds the pixel limit. Use auto scale, a smaller scale or one object ID.");
-  const offset=bounds?{x:padding-bounds.min.x*scale,y:padding-bounds.min.y*scale}:{x:width/2,y:height/2};
+    throw new RenderFailure("TOO_LARGE","PNG exceeds the pixel limit. Use auto scale, a smaller scale or a smaller region.");
+  const offset=bounds?{x:pad-bounds.min.x*scale,y:pad-bounds.min.y*scale}:{x:width/2,y:height/2};
+  if(!Number.isFinite(offset.x)||!Number.isFinite(offset.y))throw new RenderFailure("INVALID","PNG coordinates exceed the supported scale");
   const byId=new Map(assets.map(asset=>[asset.meta.id,asset]));
   return paintBoardPng(canvas,scene,id=>byId.get(id),{width,height,scale,offset,bounds});
 }

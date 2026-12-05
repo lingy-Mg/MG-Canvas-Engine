@@ -163,6 +163,7 @@ def main():
     png.add_argument("file", type=Path)
     png.add_argument("--out", type=Path, required=True)
     png.add_argument("--id")
+    png.add_argument("--region", help="World rectangle as X,Y,WIDTH,HEIGHT")
     png.add_argument("--scale")
     args, extra = parser.parse_known_args()
     if args.command == "read":
@@ -176,7 +177,7 @@ def main():
     if args.command == "png":
         cli = renderer_for(args.file, cli, args.cli, args.repo)
         command = [cli, "png", "--file", args.file, "--out", args.out]
-        for flag in ("id", "scale"):
+        for flag in ("id", "region", "scale"):
             if value := getattr(args, flag):
                 command.extend(["--" + flag, value])
         try:

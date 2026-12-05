@@ -18,13 +18,14 @@ mod cli {
         collections::BTreeMap,
         ffi::{OsStr, OsString},
         fmt::Write as _,
-        io::{self, Write},
+        io::{self, Read, Write},
         path::{Path, PathBuf},
     };
 
     type Result<T> = std::result::Result<T, Failure>;
 
     const USAGE: &[&str] = &[
+        "mgcanvas --version",
         "mgcanvas tools",
         "mgcanvas disk-tools",
         "mgcanvas read [--args-file PATH | --stdin]",
@@ -35,7 +36,7 @@ mod cli {
         "mgcanvas call canvas_TOOL [--args-file PATH | --stdin]",
         "mgcanvas open PATH",
         "mgcanvas export --out PATH",
-        "mgcanvas png (--file PATH | --active) --out PATH [--id ID] [--scale auto|NUMBER]",
+        "mgcanvas png (--file PATH | --active) --out PATH [--id ID | --region X,Y,WIDTH,HEIGHT] [--scale auto|NUMBER]",
         "mgcanvas self-test [--out PATH]",
         "mgcanvas mcp [--stdio]",
     ];
@@ -123,6 +124,34 @@ mod cli {
             return Err(invalid("Expected a Unicode file path"));
         }
         Ok(path)
+    }
+
+    fn png_region(value: &OsStr) -> Result<Value> {
+        let invalid_region = || {
+            invalid("Expected --region X,Y,WIDTH,HEIGHT with finite coordinates and positive size")
+        };
+        let coordinates = value.to_str().ok_or_else(invalid_region)?;
+        let mut values = coordinates.split(',').map(|number| {
+            number
+                .trim()
+                .parse::<f64>()
+                .ok()
+                .filter(|value| value.is_finite())
+        });
+        let [Some(Some(x)), Some(Some(y)), Some(Some(width)), Some(Some(height))] =
+            [values.next(), values.next(), values.next(), values.next()]
+        else {
+            return Err(invalid_region());
+        };
+        if values.next().is_some()
+            || x + width <= x
+            || y + height <= y
+            || !(x + width).is_finite()
+            || !(y + height).is_finite()
+        {
+            return Err(invalid_region());
+        }
+        Ok(json!({"x":x,"y":y,"width":width,"height":height}))
     }
 
     fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Command> {
@@ -241,8 +270,11 @@ mod cli {
                 )?)?))
             }
             "png" => {
-                let mut flags =
-                    flags(args, &["--file", "--out", "--id", "--scale"], &["--active"])?;
+                let mut flags = flags(
+                    args,
+                    &["--file", "--out", "--id", "--region", "--scale"],
+                    &["--active"],
+                )?;
                 let input = match (flags.remove("--file"), flags.contains_key("--active")) {
                     (Some(path), false) => Some(absolute(path)?),
                     (None, true) => None,
@@ -250,6 +282,12 @@ mod cli {
                 };
                 let output = absolute(required_path(&mut flags, "--out")?)?;
                 let mut options = Map::new();
+                if let Some(region) = flags.get("--region") {
+                    if flags.contains_key("--id") {
+                        return Err(invalid("Use --id or --region"));
+                    }
+                    options.insert("region".into(), png_region(region)?);
+                }
                 if let Some(id) = flags.get("--id") {
                     options.insert(
                         "id".into(),
@@ -350,11 +388,19 @@ mod cli {
             Command::Help => Ok(
                 json!({"ok":true,"usage":USAGE,"target":"active Windows workbench","arguments":"One UTF-8 JSON object. Omitted arguments default to {}."}),
             ),
-            Command::Version => Ok(json!({"ok":true,"version":env!("CARGO_PKG_VERSION")})),
+            Command::Version => {
+                let path = std::env::current_exe().map_err(Failure::io)?;
+                let mut exe = open_input(&path)?;
+                let mut digest = Sha256::new();
+                io::copy(&mut exe, &mut digest).map_err(Failure::io)?;
+                Ok(json!({"ok":true,"version":env!("CARGO_PKG_VERSION"),
+                    "buildId":format!("sha256.{:x}", digest.finalize())}))
+            }
             Command::Workbench(request) => exchange(request),
             Command::DiskTools => {
-                let (_, report) = desktop_png::disk_tool(None, json!({"diskCommand":"tools"}))
-                    .map_err(render_failure)?;
+                let (_, report) =
+                    desktop_png::disk_tool(None, json!({"diskCommand":"tools"}), BTreeMap::new())
+                        .map_err(render_failure)?;
                 Ok(report)
             }
             Command::Disk {
@@ -402,6 +448,62 @@ mod cli {
         format!("disk.sha256.{:x}", Sha256::digest(bytes))
     }
 
+    fn read_local_image(path: &Path, remaining: usize) -> Result<Vec<u8>> {
+        // The same decoded-asset limits are enforced by the engine during the transaction.
+        let limit = remaining.min(8 * 1024 * 1024);
+        let file = open_input(path)?;
+        let metadata = file.metadata().map_err(Failure::io)?;
+        if !metadata.is_file() {
+            return Err(invalid("Expected a regular image file"));
+        }
+        let too_large = || {
+            Failure::new(
+                "TOO_LARGE",
+                "Image files exceed 8 MiB per image or 48 MiB per batch",
+            )
+        };
+        if metadata.len() > limit as u64 {
+            return Err(too_large());
+        }
+        let mut bytes = Vec::new();
+        file.take(limit as u64 + 1)
+            .read_to_end(&mut bytes)
+            .map_err(Failure::io)?;
+        if bytes.len() > limit {
+            return Err(too_large());
+        }
+        Ok(bytes)
+    }
+
+    fn local_image_inputs(
+        arguments: &Value,
+    ) -> std::result::Result<BTreeMap<usize, Vec<u8>>, (usize, Failure)> {
+        let mut images = BTreeMap::new();
+        let mut remaining = 48 * 1024 * 1024;
+        if let Some(operations) = arguments["operations"]
+            .as_array()
+            .filter(|ops| ops.len() <= 1000)
+        {
+            for (index, op) in operations
+                .iter()
+                .enumerate()
+                .filter(|(_, op)| op["op"] == "addImageFile")
+            {
+                let bytes = (|| {
+                    let path = op["path"]
+                        .as_str()
+                        .filter(|path| !path.is_empty())
+                        .ok_or_else(|| invalid("Expected a local image path"))?;
+                    read_local_image(&absolute(path)?, remaining)
+                })()
+                .map_err(|error| (index, error))?;
+                remaining -= bytes.len();
+                images.insert(index, bytes);
+            }
+        }
+        Ok(images)
+    }
+
     fn disk_tool(tool: &str, path: PathBuf, arguments: Value) -> Result<Value> {
         if !path
             .extension()
@@ -426,9 +528,25 @@ mod cli {
                 "Read the current disk revision before editing or paging",
             ));
         }
-        let (bytes, mut report) =
-            desktop_png::disk_tool(input, json!({"diskCommand":tool,"arguments":arguments}))
-                .map_err(render_failure)?;
+        let images = if tool == "apply" {
+            match local_image_inputs(&arguments) {
+                Ok(images) => images,
+                Err((index, error)) => {
+                    let mut report = error.result();
+                    report["operationIndex"] = json!(index);
+                    report["path"] = json!(format!("arguments.operations[{index}].path"));
+                    return Ok(report);
+                }
+            }
+        } else {
+            BTreeMap::new()
+        };
+        let (bytes, mut report) = desktop_png::disk_tool(
+            input,
+            json!({"diskCommand":tool,"arguments":arguments}),
+            images,
+        )
+        .map_err(render_failure)?;
         if report["ok"] != true {
             return Ok(report);
         }
@@ -563,6 +681,16 @@ mod cli {
             assert!(
                 parse_png("png --file board.mgcanvas --out result.png --scale 2 --id 节点").is_ok()
             );
+            let Command::Png { options, .. } = parse_png("png --active --out result.png --region -32,18,160,120")
+                .unwrap_or_else(|error| panic!("{error}")) else { panic!("Expected PNG command") };
+            assert_eq!(options["region"], json!({"x":-32.0,"y":18.0,"width":160.0,"height":120.0}));
+            for args in [
+                "png --active --out result.png --region 0,0,0,80",
+                "png --active --out result.png --region Inf,0,50,80",
+                "png --active --out result.png --region 0,0,50,80 --id node",
+            ] {
+                assert!(parse_png(args).is_err());
+            }
         }
 
         #[test]

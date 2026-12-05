@@ -1,5 +1,6 @@
 use serde_json::Value;
 use std::{
+    collections::BTreeMap,
     fs,
     os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
     sync::{mpsc, Arc, Mutex},
@@ -30,16 +31,26 @@ type RenderResult = Result<(Vec<u8>, Value), String>;
 
 /// Run one offline render on the Windows CLI's main thread.
 pub fn render(project: Option<String>, options: Value) -> RenderResult {
-    run(project.map(String::into_bytes), options, decode_result)
+    run(
+        project.map(String::into_bytes),
+        options,
+        BTreeMap::new(),
+        decode_result,
+    )
 }
 
-pub fn disk_tool(project: Option<Vec<u8>>, options: Value) -> RenderResult {
-    run(project, options, decode_disk_result)
+pub fn disk_tool(
+    project: Option<Vec<u8>>,
+    options: Value,
+    images: BTreeMap<usize, Vec<u8>>,
+) -> RenderResult {
+    run(project, options, images, decode_disk_result)
 }
 
 fn run(
     project: Option<Vec<u8>>,
     options: Value,
+    images: BTreeMap<usize, Vec<u8>>,
     decode: fn(Vec<u8>) -> RenderResult,
 ) -> RenderResult {
     let profile = tempfile::Builder::new()
@@ -62,6 +73,7 @@ fn run(
     let script = packaged(SCRIPT)?;
 
     let project = Mutex::new(project);
+    let images = Mutex::new(images);
     let options = options.to_string().into_bytes();
     let (result_tx, result_rx) = mpsc::sync_channel(1);
     let protocol_result = result_tx.clone();
@@ -95,6 +107,16 @@ fn run(
                     "application/json; charset=utf-8",
                     options.clone(),
                 ),
+                (&Method::GET, path) if path.starts_with("/image/") => {
+                    match path[7..]
+                        .parse::<usize>()
+                        .ok()
+                        .and_then(|index| images.lock().unwrap().remove(&index))
+                    {
+                        Some(bytes) => response(StatusCode::OK, "application/octet-stream", bytes),
+                        None => missing(),
+                    }
+                }
                 (&Method::POST, "/result") => {
                     complete(
                         ctx.app_handle(),
