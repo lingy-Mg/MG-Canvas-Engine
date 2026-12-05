@@ -19,6 +19,9 @@ def installed_cli():
     companion = HERE.parent / "mgcanvas.exe"
     if companion.is_file():
         return str(companion)
+    bundled = HERE.parent / "bin" / "mgcanvas.exe"
+    if bundled.is_file() and supports_files(bundled):
+        return str(bundled)
     candidates = []
     if found := shutil.which("mgcanvas.exe"):
         candidates.append(found)
@@ -37,7 +40,6 @@ def installed_cli():
             path = Path(root) / "MG Canvas" / "mgcanvas.exe"
             if path.is_file():
                 candidates.append(str(path))
-    bundled = HERE.parent / "bin" / "mgcanvas.exe"
     if bundled.is_file():
         return next((path for path in dict.fromkeys(candidates) if supports_files(path)), str(bundled))
     return candidates[0] if candidates else None

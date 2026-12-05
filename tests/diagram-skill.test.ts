@@ -40,12 +40,40 @@ async function boardFiles() {
   };
 }
 
-function run(script: string, ...args: string[]) {
+function runPython(...args: string[]) {
   const python = process.platform === "win32" ? "python" : "python3";
-  const result = spawnSync(python, ["-B", "-X", "utf8", join(examples, script), ...args], {encoding: "utf8", windowsHide: true});
+  const result = spawnSync(python, ["-B", "-X", "utf8", ...args], {encoding: "utf8", windowsHide: true});
   if (result.error) throw result.error;
   return result;
 }
+
+function run(script: string, ...args: string[]) {
+  return runPython(join(examples, script), ...args);
+}
+
+test("a portable skill uses its file-capable CLI ahead of the desktop CLI on PATH", t => {
+  const folder = mkdtempSync(join(tmpdir(), "mg-skill-cli-"));
+  t.after(() => rmSync(folder, {recursive: true, force: true}));
+  const check = `
+import sys
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, sys.argv[1])
+import mgcanvas
+
+root = Path(sys.argv[2])
+bundled = root / "bin" / "mgcanvas.exe"
+bundled.parent.mkdir()
+bundled.touch()
+with patch.object(mgcanvas, "HERE", root / "examples"), \\
+        patch.object(mgcanvas, "supports_files", return_value=True), \\
+        patch.object(mgcanvas.shutil, "which", return_value=str(root / "desktop" / "mgcanvas.exe")):
+    assert Path(mgcanvas.installed_cli()) == bundled
+`;
+  const result = runPython("-c", check, examples, folder);
+  assert.equal(result.status, 0, result.stderr);
+});
 
 test("skill searches element notes with editable IDs and keeps multiline text across project encodings", async t => {
   const folder = mkdtempSync(join(tmpdir(), "mg-skill-notes-"));
