@@ -10,9 +10,12 @@ import type {ScreenArea} from "./text-format-bar.ts";
 
 type BubbleSize={width:number;height:number;text:string};
 type BubbleTarget={ref:ElementNoteRef;name:string;note:string;area:ScreenArea};
-type BubblePlacement={area:ScreenArea;from:Point;to:Point;size:BubbleSize};
+const bubbleSides=[["right","left"],["top","bottom"],["left","right"],["bottom","top"]] as const;
+type TailSide=typeof bubbleSides[number][1];
+type BubblePlacement={area:ScreenArea;from:Point;to:Point;tail:TailSide;size:BubbleSize};
 const padding=8,lineHeight=16,fontSize=12;
-const normalWidth=184,compactWidth=110;
+const textInset=padding*2+2+16+6;
+const normalWidth=196,compactWidth=122;
 const pin:BubbleSize={width:28,height:28,text:""};
 const svgNS="http://www.w3.org/2000/svg";
 const notedTopics=new WeakMap<Readonly<Record<Id,Topic>>,readonly Topic[]>();
@@ -24,8 +27,8 @@ const clamp=(value:number,min:number,max:number)=>Math.max(min,Math.min(value,ma
 
 export function noteBubbleSize(note:string,width:number,maxLines:number,measure:(text:string)=>number):BubbleSize{
   const full=note.trim().replace(/\s+/gu," "),prefix=graphemePrefix(full,240);
-  const rows=textRows(prefix,width-padding*2-2,fontSize,{measure,maxLines,wordWrap:true,truncated:prefix!==full});
-  return {width:Math.min(width,Math.max(40,Math.ceil(Math.max(0,...rows.map(measure)))+padding*2+2)),
+  const rows=textRows(prefix,width-textInset,fontSize,{measure,maxLines,wordWrap:true,truncated:prefix!==full});
+  return {width:Math.min(width,Math.ceil(Math.max(0,...rows.map(measure)))+textInset),
     height:12+rows.length*lineHeight,text:rows.join("\n")};
 }
 
@@ -34,9 +37,9 @@ export function placeNoteBubble(anchor:ScreenArea,viewport:ScreenArea,sizes:read
   const x=(anchor.left+anchor.right)/2,y=(anchor.top+anchor.bottom)/2;
   for(const size of sizes){
     const {width,height}=size;
-    for(const gap of [8,25,46]){
+    for(const gap of [11,25,46]){
       for(const shift of [0,-22,22,-46,46]){
-        for(const side of ["right","top","left","bottom"] as const){
+        for(const [side,tail] of bubbleSides){
           const vertical=side==="top"||side==="bottom";
           const left=vertical?clamp(x-width/2+shift,viewport.left,viewport.right-width):
             side==="right"?anchor.right+gap:anchor.left-gap-width;
@@ -48,7 +51,7 @@ export function placeNoteBubble(anchor:ScreenArea,viewport:ScreenArea,sizes:read
             y:vertical?(side==="top"?anchor.top:anchor.bottom):clamp(top+height/2,anchor.top,anchor.bottom)};
           const to={x:vertical?clamp(from.x,left+9,area.right-9):side==="right"?left:area.right,
             y:vertical?(side==="top"?area.bottom:top):clamp(from.y,top+9,area.bottom-9)};
-          return {area,from,to,size};
+          return {area,from,to,tail,size};
         }
       }
     }
@@ -172,12 +175,13 @@ export class ElementNoteBubbles{
       entry.button.remove();entry.leader.remove();this.controls.delete(key);
     }
   }
-  private draw(key:string,ref:ElementNoteRef,name:string,{area,from,to,size}:BubblePlacement,highlight:boolean){
+  private draw(key:string,ref:ElementNoteRef,name:string,{area,from,to,tail,size}:BubblePlacement,highlight:boolean){
     let entry=this.controls.get(key);
     if(!entry){
       const button=document.createElement("button"),text=document.createElement("span"),leader=document.createElementNS(svgNS,"line");
       const icon=document.createElementNS(svgNS,"svg"),use=document.createElementNS(svgNS,"use");
       icon.setAttribute("viewBox","0 0 24 24");icon.setAttribute("class","ui-icon");
+      icon.setAttribute("aria-hidden","true");
       use.setAttribute("href","#glyph-note");icon.append(use);
       button.type="button";button.className="element-note-bubble";button.setAttribute("aria-haspopup","dialog");
       button.addEventListener("click",()=>this.open(ref,button));
@@ -187,6 +191,9 @@ export class ElementNoteBubbles{
     const {button,text,leader}=entry;
     button.style.transform=`translate(${area.left}px,${area.top}px)`;
     button.style.width=size.width+"px";button.style.height=size.height+"px";
+    button.dataset.tail=tail;
+    const tailOffset=tail==="top"||tail==="bottom"?to.x-area.left:to.y-area.top;
+    button.style.setProperty("--note-tail-offset",tailOffset+"px");
     button.toggleAttribute("data-pin",!size.text);button.toggleAttribute("data-selected",highlight);
     if(text.textContent!==size.text)text.textContent=size.text;
     button.setAttribute("aria-label",`${name}，查看备注${size.text?" · "+size.text:""}`);

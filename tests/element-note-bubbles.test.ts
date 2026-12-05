@@ -20,6 +20,7 @@ test("bubble placement changes sides to avoid a neighbor and remains in the view
   const result=placeNoteBubble(anchor,viewport,[size],area=>area.bottom<=100);
   assert(result);
   assert(result.area.right<=anchor.left);
+  assert.equal(result.tail,"right");
   assert.equal(result.from.x,anchor.left);
   assert.equal(result.to.x,result.area.right);
 });

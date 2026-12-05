@@ -70,6 +70,9 @@ def verify_element_notes(context, url):
     canvas_notes = page.get_by_role("group", name="画布元素备注")
     short_bubble = canvas_notes.get_by_role("button", name="提交，查看备注 · 补充凭据 三天内回传")
     expect(short_bubble).to_be_visible()
+    expect(short_bubble.locator("svg")).to_be_visible()
+    assert short_bubble.get_attribute("data-tail") in {"left", "right", "top", "bottom"}
+    assert short_bubble.evaluate("el => !['none', 'normal'].includes(getComputedStyle(el, '::before').content)")
     short_bubble.click()
     expect(field).to_have_value("补充凭据\n三天内回传")
     close.click()
