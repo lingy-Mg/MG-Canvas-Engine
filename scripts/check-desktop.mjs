@@ -31,7 +31,7 @@ assert.deepEqual(await json(resolve(host, "capabilities/workbench.json")), {
   identifier: "workbench",
   webviews: ["main", "project-*"],
   permissions: [
-    "allow-desktop-bridge", "core:window:allow-set-theme",
+    "allow-desktop-bridge", "core:app:allow-version", "core:window:allow-set-theme",
     "core:window:allow-minimize", "core:window:allow-is-maximized", "core:window:allow-toggle-maximize",
     "core:window:allow-start-dragging", "core:window:allow-internal-toggle-maximize",
   ],

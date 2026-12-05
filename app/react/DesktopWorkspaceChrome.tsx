@@ -1,3 +1,5 @@
+import {useEffect,useState} from "react";
+import {getDesktopVersion} from "../desktop-bridge.ts";
 import {BrandMark} from "./BrandMark.tsx";
 import {Control,useView,useWorkspace} from "./Controls.tsx";
 import {HeaderGlyph,WorkspaceViewMenu} from "./HeaderCanvasActions.tsx";
@@ -85,6 +87,10 @@ function ExportProjects(){
 
 function DesktopFileCenter(){
   const ui=useWorkspace(),page=useView(ui.desktopFilePage),title=useView(ui.control("project-title")).caption;
+  const [version,setVersion]=useState<string>();
+  useEffect(()=>{
+    void getDesktopVersion().then(setVersion,()=>setVersion("未知"));
+  },[]);
   return <dialog id="desktop-file-center" className="desktop-file-center" aria-labelledby="desktop-file-title">
     <div className="desktop-file-layout">
       <nav className="desktop-file-sidebar" aria-label="文件操作">
@@ -109,7 +115,10 @@ function DesktopFileCenter(){
       </nav>
       <div id="desktop-file-content" className="desktop-file-content">
         <div className="desktop-file-inner">
-          <h1 id="desktop-file-title">{page==="new"?"新建画板":page==="open"?"打开工程":page==="recover"?"恢复画板":page==="export"?"导出画板":"开始"}</h1>
+          <header className="desktop-file-heading">
+            <h1 id="desktop-file-title">{page==="new"?"新建画板":page==="open"?"打开工程":page==="recover"?"恢复画板":page==="export"?"导出画板":"开始"}</h1>
+            {page==="start"&&version&&<p className="desktop-app-version">版本 {version}</p>}
+          </header>
           {(page==="start"||page==="new"||page==="open")&&<div className="desktop-file-cards">
             {page!=="open"&&<DesktopAction command="project-new" label="空白画板" glyph="plus" description="在独立窗口创建无限画布" shortcut="Ctrl+N" primary/>}
             {page!=="new"&&<DesktopAction command="open-project" label="浏览文件" glyph="file" description="打开 .mgcanvas 工程或恢复文件" shortcut="Ctrl+O" primary={page==="open"}/>}

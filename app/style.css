@@ -114,7 +114,9 @@ button:disabled{cursor:default;opacity:.45}
 .desktop-file-links [aria-current=page] .desktop-action-glyph{color:inherit}
 .desktop-file-content{overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable}
 .desktop-file-inner{max-width:1120px;margin-inline:auto;padding:clamp(20px,4vw,52px)}
-.desktop-file-inner h1{margin:0 0 24px;color:var(--head);font-size:clamp(24px,3.2vw,38px);line-height:1.18;letter-spacing:-.025em}
+.desktop-file-heading{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:8px 16px;margin-block-end:24px}
+.desktop-file-heading h1{margin:0;color:var(--head);font-size:clamp(24px,3.2vw,38px);line-height:1.18;letter-spacing:-.025em}
+.desktop-app-version{margin:0;color:var(--muted);font-size:13px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 .desktop-file-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:12px}
 .desktop-file-card{
   display:flex;align-items:center;gap:13px;min-height:91px;padding:15px;min-width:0;

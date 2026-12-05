@@ -770,6 +770,7 @@ def verify_windows_file_center(page):
     trigger = page.locator("#desktop-file")
     trigger.press("Enter")
     expect(center.get_by_role("heading", name="开始", exact=True)).to_be_visible()
+    expect(center.get_by_text("版本 98.76.54", exact=True)).to_be_visible()
     expect(center.get_by_role("button", name="返回画板")).to_be_focused()
     expect(center.get_by_role("button", name="开始", exact=True)).to_have_attribute("aria-current", "page")
     expect(page.locator("#viewport")).to_have_attribute("inert", "")
@@ -842,6 +843,7 @@ def verify_desktop_bridge(context, url):
       window.__TAURI_INTERNALS__ = {
         metadata: {get currentWebview() { return currentView(); }, get currentWindow() { return currentView(); }},
         invoke: (command, args, options) => {
+        if (command === "plugin:app|version") return Promise.resolve("98.76.54");
         if (command === "plugin:window|is_maximized") return Promise.resolve(files.maximized);
         if (command === "plugin:window|minimize") {
           files.minimizeRequests++;

@@ -1,3 +1,4 @@
+import {getVersion} from "@tauri-apps/api/app";
 import {invoke,isTauri} from "@tauri-apps/api/core";
 import {getCurrentWindow} from "@tauri-apps/api/window";
 import {isRecord} from "../core/document.ts";
@@ -123,6 +124,7 @@ function pause(ms:number,signal:AbortSignal):Promise<void>{
 
 export const usesNativeWorkspace=(source:WorkspaceSource)=>source.kind==="local"&&!source.embeddedProject&&isTauri()&&!isAndroidApp();
 export const usesWindowsProjectFiles=()=>/^Win/i.test(navigator.platform)||/Windows NT/i.test(navigator.userAgent);
+export const getDesktopVersion=getVersion;
 export const isNewNativeWindow=()=>getCurrentWindow().label.startsWith("project-");
 export const minimizeDesktopWindow=()=>getCurrentWindow().minimize();
 export const desktopMaximized=()=>getCurrentWindow().isMaximized();
