@@ -1,0 +1,201 @@
+import {boxBounds,worldToScreen} from "../core/geometry.ts";
+import type {Camera,Point,Rect} from "../core/geometry.ts";
+import type {BoardDocument,BoardObject,Id,Topic} from "../core/document.ts";
+import {flowLabelAnchor} from "../features/flow.ts";
+import type {ElementNoteRef} from "../features/element-notes.ts";
+import {graphemePrefix,textRows} from "../features/text-layout.ts";
+import type {DrawGroup,Scene} from "../scene/board.ts";
+import {topicPlacement} from "../scene/topic-placement.ts";
+import type {ScreenArea} from "./text-format-bar.ts";
+
+type BubbleSize={width:number;height:number;text:string};
+type BubbleTarget={ref:ElementNoteRef;name:string;note:string;area:ScreenArea};
+type BubblePlacement={area:ScreenArea;from:Point;to:Point;size:BubbleSize};
+const padding=8,lineHeight=16,fontSize=12;
+const normalWidth=184,compactWidth=110;
+const pin:BubbleSize={width:28,height:28,text:""};
+const svgNS="http://www.w3.org/2000/svg";
+const notedTopics=new WeakMap<Readonly<Record<Id,Topic>>,readonly Topic[]>();
+const pickIndexes=new WeakMap<DrawGroup,ReadonlyMap<Id,Rect>>();
+const overlaps=(a:ScreenArea,b:ScreenArea,margin=0)=>a.left<b.right+margin&&a.right>b.left-margin&&
+  a.top<b.bottom+margin&&a.bottom>b.top-margin;
+const contains=(outer:ScreenArea,box:ScreenArea)=>box.left>=outer.left&&box.right<=outer.right&&box.top>=outer.top&&box.bottom<=outer.bottom;
+const clamp=(value:number,min:number,max:number)=>Math.max(min,Math.min(value,max));
+
+export function noteBubbleSize(note:string,width:number,maxLines:number,measure:(text:string)=>number):BubbleSize{
+  const full=note.trim().replace(/\s+/gu," "),prefix=graphemePrefix(full,240);
+  const rows=textRows(prefix,width-padding*2-2,fontSize,{measure,maxLines,wordWrap:true,truncated:prefix!==full});
+  return {width:Math.min(width,Math.max(40,Math.ceil(Math.max(0,...rows.map(measure)))+padding*2+2)),
+    height:12+rows.length*lineHeight,text:rows.join("\n")};
+}
+
+export function placeNoteBubble(anchor:ScreenArea,viewport:ScreenArea,sizes:readonly BubbleSize[],
+  blocked:(area:ScreenArea)=>boolean):BubblePlacement|undefined{
+  const x=(anchor.left+anchor.right)/2,y=(anchor.top+anchor.bottom)/2;
+  for(const size of sizes){
+    const {width,height}=size;
+    for(const gap of [8,25,46]){
+      for(const shift of [0,-22,22,-46,46]){
+        for(const side of ["right","top","left","bottom"] as const){
+          const vertical=side==="top"||side==="bottom";
+          const left=vertical?clamp(x-width/2+shift,viewport.left,viewport.right-width):
+            side==="right"?anchor.right+gap:anchor.left-gap-width;
+          const top=vertical?(side==="bottom"?anchor.bottom+gap:anchor.top-gap-height):
+            clamp(y-height/2+shift,viewport.top,viewport.bottom-height);
+          const area={left,top,right:left+width,bottom:top+height};
+          if(!contains(viewport,area)||blocked(area))continue;
+          const from={x:vertical?clamp(left+width/2,anchor.left,anchor.right):side==="right"?anchor.right:anchor.left,
+            y:vertical?(side==="top"?anchor.top:anchor.bottom):clamp(top+height/2,anchor.top,anchor.bottom)};
+          const to={x:vertical?clamp(from.x,left+9,area.right-9):side==="right"?left:area.right,
+            y:vertical?(side==="top"?area.bottom:top):clamp(from.y,top+9,area.bottom-9)};
+          return {area,from,to,size};
+        }
+      }
+    }
+  }
+}
+
+function notesOnMap(item:Extract<BoardObject,{kind:"mindmap"}>){
+  let notes=notedTopics.get(item.topics);
+  if(!notes){notes=Object.values(item.topics).filter(topic=>topic.note);notedTopics.set(item.topics,notes);}
+  return notes;
+}
+function screenArea(bounds:Rect,camera:Camera,origin:Point={x:0,y:0}):ScreenArea{
+  const min=worldToScreen({x:bounds.min.x+origin.x,y:bounds.min.y+origin.y},camera);
+  const max=worldToScreen({x:bounds.max.x+origin.x,y:bounds.max.y+origin.y},camera);
+  return {left:min.x,top:min.y,right:max.x,bottom:max.y};
+}
+function topicPicks(group:DrawGroup){
+  let picks=pickIndexes.get(group);
+  if(!picks){
+    const index=new Map<Id,Rect>();
+    group.topicIds?.forEach((id,i)=>{
+      const pick=group.picks[i];
+      if("box" in pick&&!index.has(id))index.set(id,boxBounds(pick.box));
+    });
+    picks=index;pickIndexes.set(group,picks);
+  }
+  return picks;
+}
+function connectorArea(group:DrawGroup,camera:Camera):ScreenArea|undefined{
+  const label=group.items.find(item=>item.kind==="text"),path=group.items.find(item=>item.kind==="path");
+  if(label){
+    const width=fontSize*graphemePrefix(label.text,100).length*camera.zoom/1.5,height=label.size*camera.zoom;
+    const {x,y}=worldToScreen(label.at,camera),left=label.align==="center"?x-width/2:x;
+    return {left,top:y-height,right:left+width,bottom:y+height/2};
+  }
+  const point=path&&flowLabelAnchor(path.points,true,0)?.point;
+  if(point){
+    const {x,y}=worldToScreen(point,camera);
+    return {left:x-2,top:y-2,right:x+2,bottom:y+2};
+  }
+}
+function targets(doc:BoardDocument,groups:Scene,camera:Camera,viewport:ScreenArea):BubbleTarget[]{
+  const result:BubbleTarget[]=[];
+  for(const group of groups){
+    const item=doc.objects[group.id];
+    if(item?.kind==="mindmap"){
+      const topics=notesOnMap(item);
+      if(!topics.length)continue;
+      const pose=topicPlacement(group),picks=topicPicks(pose?.local??group);
+      for(const {id,text,note} of topics){
+        const pick=picks.get(id);
+        if(!pick||!note)continue;
+        const area=screenArea(pick,camera,pose?.origin);
+        if(overlaps(area,viewport))result.push({ref:{objectId:group.id,topicId:id},name:text||"脑图主题",note,area});
+      }
+    }else if((item?.kind==="shape"||item?.kind==="connector")&&item.note){
+      const area=item.kind==="shape"?screenArea(group.bounds,camera):connectorArea(group,camera);
+      if(area&&overlaps(area,viewport))result.push({ref:{objectId:item.id},name:item.label||
+        (item.kind==="shape"?"流程节点":"连接线"),note:item.note,area});
+    }
+  }
+  return result;
+}
+const sameTarget=(ref:ElementNoteRef,selected?:ElementNoteRef)=>ref.objectId===selected?.objectId&&ref.topicId===selected.topicId;
+
+export class ElementNoteBubbles{
+  private layer=document.createElement("div");
+  private lines=document.createElementNS(svgNS,"svg");
+  private controls=new Map<string,{button:HTMLButtonElement;text:HTMLSpanElement;leader:SVGLineElement}>();
+  private measure=document.createElement("canvas").getContext("2d");
+  private summaries=new Map<string,readonly BubbleSize[]>();
+  private document?:BoardDocument;
+  private visibleNotes=false;
+  private font="";
+  private open:(ref:ElementNoteRef,source:HTMLElement)=>void;
+  constructor(viewport:HTMLElement,open:(ref:ElementNoteRef,source:HTMLElement)=>void){
+    this.open=open;
+    this.layer.className="element-note-bubbles";
+    this.layer.setAttribute("role","group");
+    this.layer.setAttribute("aria-label","画布元素备注");
+    this.lines.setAttribute("aria-hidden","true");
+    this.layer.append(this.lines);viewport.append(this.layer);
+  }
+  hasNotes(doc:BoardDocument){
+    if(this.document!==doc){
+      this.document=doc;
+      this.visibleNotes=doc.order.some(id=>{
+        const item=doc.objects[id];
+        return item.kind==="mindmap"?notesOnMap(item).length>0:(item.kind==="shape"||item.kind==="connector")&&Boolean(item.note);
+      });
+    }
+    return this.visibleNotes;
+  }
+  private sizes(note:string){
+    let sizes=this.summaries.get(note);
+    if(!sizes){
+      const measure=(text:string)=>this.measure?.measureText(text).width??text.length*fontSize;
+      const full=noteBubbleSize(note,normalWidth,2,measure),compact=noteBubbleSize(note,compactWidth,1,measure);
+      sizes=full.text===compact.text?[full,pin]:[full,compact,pin];
+      if(this.summaries.size>=256)this.summaries.clear();
+      this.summaries.set(note,sizes);
+    }
+    return sizes;
+  }
+  place(doc:BoardDocument,groups:Scene,camera:Camera,viewport:ScreenArea,occupied:readonly ScreenArea[],
+    selected:ElementNoteRef|undefined,blocked:(area:ScreenArea)=>boolean){
+    const frame={left:viewport.left+4,top:viewport.top+4,right:viewport.right-4,bottom:viewport.bottom-4};
+    const font=`500 ${fontSize}px ${getComputedStyle(this.layer).fontFamily}`;
+    if(this.measure&&this.font!==font){this.font=font;this.measure.font=font;this.summaries.clear();}
+    const candidates=targets(doc,groups,camera,frame);
+    candidates.sort((a,b)=>Number(sameTarget(b.ref,selected))-Number(sameTarget(a.ref,selected)));
+    const placed=[...occupied],next=new Set<string>();
+    for(const entry of candidates){
+      const {ref,area,name,note}=entry,highlight=sameTarget(ref,selected);
+      const spot=placeNoteBubble(area,frame,this.sizes(note),box=>placed.some(other=>overlaps(box,other,3))||blocked(box));
+      if(!spot)continue;
+      const key=JSON.stringify(ref);
+      next.add(key);placed.push(spot.area);this.draw(key,ref,name,spot,highlight);
+    }
+    for(const [key,entry] of this.controls)if(!next.has(key)){
+      entry.button.remove();entry.leader.remove();this.controls.delete(key);
+    }
+  }
+  private draw(key:string,ref:ElementNoteRef,name:string,{area,from,to,size}:BubblePlacement,highlight:boolean){
+    let entry=this.controls.get(key);
+    if(!entry){
+      const button=document.createElement("button"),text=document.createElement("span"),leader=document.createElementNS(svgNS,"line");
+      const icon=document.createElementNS(svgNS,"svg"),use=document.createElementNS(svgNS,"use");
+      icon.setAttribute("viewBox","0 0 24 24");icon.setAttribute("class","ui-icon");
+      use.setAttribute("href","#glyph-note");icon.append(use);
+      button.type="button";button.className="element-note-bubble";button.setAttribute("aria-haspopup","dialog");
+      button.addEventListener("click",()=>this.open(ref,button));
+      text.dir="auto";button.append(icon,text);this.layer.append(button);this.lines.append(leader);
+      entry={button,text,leader};this.controls.set(key,entry);
+    }
+    const {button,text,leader}=entry;
+    button.style.transform=`translate(${area.left}px,${area.top}px)`;
+    button.style.width=size.width+"px";button.style.height=size.height+"px";
+    button.toggleAttribute("data-pin",!size.text);button.toggleAttribute("data-selected",highlight);
+    if(text.textContent!==size.text)text.textContent=size.text;
+    button.setAttribute("aria-label",`${name}，查看备注${size.text?" · "+size.text:""}`);
+    leader.setAttribute("x1",String(from.x));leader.setAttribute("y1",String(from.y));
+    leader.setAttribute("x2",String(to.x));leader.setAttribute("y2",String(to.y));
+  }
+  clear(){
+    if(!this.controls.size)return;
+    this.controls.clear();this.lines.replaceChildren();this.layer.replaceChildren(this.lines);
+  }
+  dispose(){this.clear();this.layer.remove();}
+}

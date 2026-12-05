@@ -67,21 +67,32 @@ def verify_element_notes(context, url):
     expect(notes).to_be_hidden()
     expect(tool).to_have_attribute("data-has-note", "true")
     assert objects()["send"] == {**before["send"], "note": "补充凭据\n三天内回传"}
+    canvas_notes = page.get_by_role("group", name="画布元素备注")
+    short_bubble = canvas_notes.get_by_role("button", name="提交，查看备注 · 补充凭据 三天内回传")
+    expect(short_bubble).to_be_visible()
+    short_bubble.click()
+    expect(field).to_have_value("补充凭据\n三天内回传")
+    close.click()
     page.locator("#undo").click()
     assert objects()["send"] == before["send"]
+    expect(short_bubble).to_have_count(0)
     page.locator("#redo").click()
     assert objects()["send"]["note"] == "补充凭据\n三天内回传"
 
     wire = page.locator('#layers [data-id="wire"]')
     open_object_menu(page, source=wire).get_by_role("menuitem", name="添加备注…").click()
-    field.fill("超时走人工审批")
+    wire_note = "超时走人工审批。请复核发出的通知、提交的文件及各项检查结果，并在下周工作排期前补齐记录。"
+    field.fill(wire_note)
     confirm.click()
-    assert objects()["wire"] == {**before["wire"], "note": "超时走人工审批"}
+    assert objects()["wire"] == {**before["wire"], "note": wire_note}
+    long_bubble = canvas_notes.get_by_role("button", name="连接线，查看备注", exact=False)
+    expect(long_bubble).to_contain_text("…")
+    expect(long_bubble).not_to_contain_text("补齐记录")
     tool.click()
     field.fill("草稿")
     field.press("Escape")
     expect(notes).to_be_hidden()
-    assert objects()["wire"]["note"] == "超时走人工审批"
+    assert objects()["wire"]["note"] == wire_note
 
     page.set_viewport_size({"width": 360, "height": 640})
     tool.click()
@@ -102,6 +113,7 @@ def verify_element_notes(context, url):
     assert objects()["map"] == before["map"], "Finding a hidden topic should not change its saved layout or folds"
 
     page.set_viewport_size({"width": 1200, "height": 800})
+    expect(canvas_notes.locator("[data-selected]")).to_have_accessible_name("复核，查看备注 · 材料记录 71")
     open_object_menu(page).get_by_role("menuitem", name="查看备注…").click()
     expect(field).to_have_value("材料记录 71")
     close.click()
@@ -126,7 +138,7 @@ def verify_element_notes(context, url):
     reopened = objects()
     assert reopened["map"] == before["map"]
     assert reopened["send"]["note"] == "补充凭据\n三天内回传"
-    assert reopened["wire"]["note"] == "超时走人工审批"
+    assert reopened["wire"]["note"] == wire_note
     page.close()
 
 

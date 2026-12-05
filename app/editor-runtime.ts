@@ -124,6 +124,7 @@ import {topicCompletionAction} from "../features/mindmap-completion.ts";
 import {elementNoteTarget,saveElementNote} from "../features/element-notes.ts";
 import type {ElementNoteRef} from "../features/element-notes.ts";
 import {boardNoteEntries,noteEntry} from "./element-note-view.ts";
+import {ElementNoteBubbles} from "./element-note-bubbles.ts";
 import { topicBox,topicStructureView,topicTier } from "../features/mindmap-layout.ts";
 import { demo,demoTitle } from "./demo.ts";
 import { attachBridge, watchInspector } from "./cli-bridge.ts";
@@ -279,6 +280,7 @@ let nodeTap:{id:number;start:Point;finish:()=>void}|undefined;
 let vault=new AssetVault();
 const textOverlay=new TextOverlay(viewport,copyCode,placeOverlay);
 const canvasCodeCopies=new CanvasCodeCopies(viewport,source=>canvasCodeCopiesActive()?copyCode(source):Promise.resolve(false));
+const elementNoteBubbles=new ElementNoteBubbles(viewport,(ref,source)=>openElementNotes(ref,source));
 let desktopDraftId=allocateId("draft"),desktopChanged=false,desktopImported=false,closingDesktop=false,desktopClosePending=false;
 let closeMode=untitledClose(undefined),desktopSaveError:string|undefined,desktopRenameHint:string|undefined;
 let desktopDiskState:"changed"|"invalid"|"unavailable"|undefined,rejectedDesktopRevision:string|undefined;
@@ -1433,6 +1435,7 @@ function displayFrame(timestamp:number,firstFrame=false){
       const rect=viewport.getBoundingClientRect();
       placeSelectionCount(selectionBadge,frame,count,overlayViewport(rect),rect,[...selectionObstacles,openHeaderPopover()]);
     }else selectionBadge.hidden=true;
+    placeCanvasNotes(content||damage?undefined:displayed);
     if(menuDrop)placeArrange();
     frameTrace.record(timestamp,frameRequest,{start:traceStart,scene:traceScene,cache:traceCache,query:traceQuery,canvas:traceCanvas,end:performance.now()},
       {phase:cameraChanged?(old&&old.camera.zoom!==camera.zoom?"zoom":"pan"):editor.draggingObjects?"drag":sharpen?"settle":"edit",
@@ -1465,6 +1468,25 @@ function openHeaderPopover(){
 function placeOverlay(previewingConnection=false){
   placeFormattingOverlay(previewingConnection);
   placeTopicQuickAdds();
+}
+function placeCanvasNotes(groups?:readonly DrawGroup[]){
+  if(reopening||outlineEditor.active||textOverlay.active||lockControlsBusy()||inkArmed||textArmed||paths.mode||
+    mind.armed||flow.mode||flow.working||space||editor.tool!=="select"||!elementNoteBubbles.hasNotes(editor.doc)){
+    elementNoteBubbles.clear();return;
+  }
+  const rect=viewport.getBoundingClientRect(),camera=editor.camera,topics=new Map<Id,Set<Id>>();
+  const occupied=[...topControls,...bottomControls,...selectionObstacles,...Object.values(quickAddButtons),
+    outlineEditor.root,mindPanel,selectionBadge,openHeaderPopover()].flatMap(control=>{
+    if(!control?.getClientRects().length)return [];
+    const box=control.getBoundingClientRect();
+    return [{left:box.left-rect.left,top:box.top-rect.top,right:box.right-rect.left,bottom:box.bottom-rect.top}];
+  });
+  elementNoteBubbles.place(editor.doc,groups??visibleScene([]),camera,overlayViewport(rect),occupied,selectedNoteRef(),area=>{
+    const region={min:screenToWorld({x:area.left-2,y:area.top-2},camera),
+      max:screenToWorld({x:area.right+2,y:area.bottom+2},camera)};
+    topics.clear();
+    return marqueeHit(projector.query(region,scenePatch),region,topics).length>0;
+  });
 }
 function quickTopicSelection():TopicRef|undefined{
   if(lockControlsBusy()||textOverlay.active||outlineEditor.active||!arrangeMenu.hidden||editor.tool!=="select"||
@@ -2744,7 +2766,7 @@ ui.on("layers","contextmenu",event=>{
   event.preventDefault();openArrange(row.dataset.id,{x:event.clientX,y:event.clientY},row);
 });
 listen(viewport,"wheel",event=>{
-  if(event.target!==canvas&&!(event.target instanceof Element&&event.target.closest(".canvas-code-copies .code-copy,.topic-quick-add")))return;
+  if(event.target!==canvas&&!(event.target instanceof Element&&event.target.closest(".canvas-code-copies .code-copy,.topic-quick-add,.element-note-bubble")))return;
   const zoom=event.ctrlKey||event.metaKey;
   event.preventDefault();
   const point=local(event);
@@ -5306,6 +5328,7 @@ return ()=>{
   boardDownloads.dispose();
   pictureImports.cancel();
   canvasCodeCopies.dispose();
+  elementNoteBubbles.dispose();
   lifetime.abort();
   for(const dispose of cleanups.reverse())dispose();
   mounted=false;

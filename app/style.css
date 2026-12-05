@@ -331,6 +331,19 @@ button:disabled{cursor:default;opacity:.45}
 }
 :root:has(.android-workspace[data-phone]) #tool-element-notes{display:none}
 .mind-outline-note{display:grid;place-items:center;width:24px;flex:none;color:var(--accent-ink)}
+.element-note-bubbles{position:absolute;inset:0;z-index:1;pointer-events:none}
+.element-note-bubbles>svg{position:absolute;inset:0;width:100%;height:100%;stroke:var(--focus);stroke-width:1;opacity:.7}
+.element-note-bubble{
+  position:absolute;inset:0 auto auto 0;display:grid;place-items:center;pointer-events:auto;
+  border:1px solid color-mix(in srgb,var(--focus) 58%,var(--line));border-radius:8px;
+  padding:4px 8px;background:color-mix(in srgb,var(--soft) 64%,var(--surface));color:var(--text);
+  font-size:12px;font-weight:500;line-height:16px;text-align:start;box-shadow:0 2px 5px var(--shadow-sm)
+}
+.element-note-bubble:hover,.element-note-bubble[data-selected]{border-color:var(--focus);background:var(--soft)}
+.element-note-bubble>span{display:block;width:100%;white-space:pre;overflow:hidden}
+.element-note-bubble>.ui-icon,.element-note-bubble[data-pin]>span{display:none}
+.element-note-bubble[data-pin]{padding:0}
+.element-note-bubble[data-pin]>.ui-icon{display:block;width:15px;height:15px;color:var(--accent-ink)}
 .timeline-dialog{width:min(380px,calc(100vw - 32px))}
 .timeline-dialog .transform-fields input{text-align:start;padding-inline:6px;font-size:16px}
 .timeline-error:not(:empty){margin-block-start:8px;color:var(--warning)}
