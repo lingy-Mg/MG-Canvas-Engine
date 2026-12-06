@@ -1,5 +1,6 @@
-"""Exercise mind-map files and project exports through the file center and native dialogs."""
+"""Exercise mind-map files, project exports and attachments through native dialogs."""
 import argparse
+import base64
 import ctypes
 from ctypes import wintypes
 from io import BytesIO
@@ -146,10 +147,19 @@ def tree(item):
     return visit(item["rootId"])
 
 
-def verify(cli, gui, work):
+def verify(cli, gui, work, attachments_only=False):
     project = work / "接收项目.mgcanvas"
-    project.write_text(json.dumps({"format": "mg-canvas.project", "version": 1, "assets": {}, "document": {
-        "schemaVersion": 1, "id": "mind-file-qa", "theme": "paper", "objects": {}, "order": [], "assets": {}}}), encoding="utf-8")
+    binary = b"\x00\xff\x1f\x0aattachment"
+    files = {"file": ("连接配置.rdp", binary), "empty": ("空文件", b"")}
+    attachments = {key: {"id": key, "kind": "attachment", "name": name, "assetId": key + "-data",
+                         "at": {"x": 0, "y": index * 80}, "width": 272, "height": 54, "rotation": 0}
+                   for index, (key, (name, _)) in enumerate(files.items())}
+    assets = {key + "-data": {"id": key + "-data", "mime": "application/octet-stream", "byteLength": len(data)}
+              for key, (_, data) in files.items()}
+    project.write_text(json.dumps({"format": "mg-canvas.project", "version": 1, "document": {
+        "schemaVersion": 1, "id": "mind-file-qa", "theme": "paper", "objects": attachments,
+        "order": list(attachments), "assets": assets}, "assets": {
+        key + "-data": base64.b64encode(data).decode("ascii") for key, (_, data) in files.items()}}), encoding="utf-8")
     markdown = work / "发布笔记.md"
     markdown.write_text("# Markdown 发布方案\n\n## 需求\n\n- 测试环境\n  - 检查连接\n\n## 上线\n", encoding="utf-8")
     opml = work / "部门协作.opml"
@@ -189,6 +199,29 @@ def verify(cli, gui, work):
             errors, downloads = [], []
             page.on("pageerror", lambda error: errors.append(str(error)))
             page.on("download", lambda download: downloads.append(download.suggested_filename))
+            canvas = page.locator("#canvas")
+            page.locator("#fit").click()
+            view = maps(0)["viewport"]
+
+            def click_arrow(key):
+                item = attachments[key]
+                arrow = {"x": item["at"]["x"] + item["width"] - 27, "y": item["at"]["y"] + item["height"] / 2}
+                canvas.click(position={axis: point * view["zoom"] + view["offset"][axis] for axis, point in arrow.items()})
+
+            click_arrow("file")
+            dismiss_file_dialog(process.pid, "保存附件")
+            page.wait_for_function("!document.getElementById('mind-import-file').disabled")
+            assert not (work / files["file"][0]).exists()
+            for key, (name, data) in files.items():
+                click_arrow(key)
+                choose_file(process.pid, "保存附件", work / name, name)
+                expect(page.locator("#canvas-notice")).to_have_text("已保存附件 · " + name)
+                assert (work / name).read_bytes() == data
+            assert maps(0)["revision"] == blank["revision"]
+            assert not downloads and not errors, (downloads, errors)
+            if attachments_only:
+                return
+
             workbench_menu(page, "mind-export-pdf")
             expect(page.locator("#canvas-notice")).to_contain_text("没有可导出的脑图")
             workbench_menu(page, "mind-import-file")
@@ -316,15 +349,20 @@ def main():
     parser.add_argument("--cli", required=True, type=Path)
     parser.add_argument("--gui", required=True, type=Path)
     parser.add_argument("--evidence-dir", type=Path)
+    parser.add_argument("--attachments-only", action="store_true", help="run only the native attachment checks")
     args = parser.parse_args()
     evidence = args.evidence_dir
     if evidence:
         evidence.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="mgcanvas-mindmap-test-", ignore_cleanup_errors=True) as temporary:
         work = Path(temporary)
-        verify(args.cli.resolve(strict=True), args.gui.resolve(strict=True), work)
-        verify_files(work, evidence)
-    print("Verified native outline imports, undo/redo, project reopen, and ZIP project, editable project, Markdown, PDF, SVG and PPTX exports.")
+        verify(args.cli.resolve(strict=True), args.gui.resolve(strict=True), work, args.attachments_only)
+        if not args.attachments_only:
+            verify_files(work, evidence)
+    if args.attachments_only:
+        print("Verified native attachment filenames, original bytes, empty files and cancellation.")
+        return
+    print("Verified native attachment saving and cancellation, outline imports, project reopening, undo/redo and document exports.")
 
 
 if __name__ == "__main__":

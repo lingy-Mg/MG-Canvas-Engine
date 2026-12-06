@@ -4827,18 +4827,19 @@ async function importProject(fileName:string,read:()=>ProjectInput|undefined|Pro
 const boardDownloads=new BoardDownloads(android?(file,name)=>saveAndroidFile(file,name,lifetime.signal):undefined);
 async function downloadAttachment(id:Id){
   const {doc}=editor,item=objectById(doc,id);
-  if(reopening||android&&choosingDesktopFile||item?.kind!=="attachment"||editor.isHidden(id))return;
-  const key="attachment:"+item.assetId;
+  const nativePicker=desktop||android;
+  if(reopening||closingDesktop||nativePicker&&choosingDesktopFile||item?.kind!=="attachment"||editor.isHidden(id))return;
   const file=vault.get(item.assetId);
   if(!file||file.meta.mime!==FILE_ASSET_MIME){clipboardStatus("附件数据缺失。",true);return;}
-  if(android){choosingDesktopFile=true;updateStatus();}
+  if(nativePicker){choosingDesktopFile=true;updateStatus();}
   try{
-    const name=await boardDownloads.download(doc,key,FILE_ASSET_MIME,item.name,
-      ()=>new Blob([file.bytes as Uint8Array<ArrayBuffer>],{type:FILE_ASSET_MIME}));
-    if(android&&name&&!lifetime.signal.aborted)clipboardStatus("已保存附件 · "+name,true);
+    const name=await (desktop?saveDesktopExport(file.bytes,"attachment",item.name):
+      boardDownloads.download(doc,"attachment:"+item.assetId,FILE_ASSET_MIME,item.name,
+        ()=>new Blob([file.bytes as Uint8Array<ArrayBuffer>],{type:FILE_ASSET_MIME})));
+    if(nativePicker&&name&&!lifetime.signal.aborted)clipboardStatus("已保存附件 · "+name,true);
   }catch(error){
     if(!lifetime.signal.aborted)clipboardStatus("保存附件失败 · "+String(error),true);
-  }finally{if(android){choosingDesktopFile=false;updateStatus();}}
+  }finally{if(nativePicker){choosingDesktopFile=false;updateStatus();}}
 }
 let exportingProject:{doc:BoardDocument;key:string;blob:Promise<Blob>}|undefined;
 async function exportProjectFile(encoding:"archive"|"editable"){

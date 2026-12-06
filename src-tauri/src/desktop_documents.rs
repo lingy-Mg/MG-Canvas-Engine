@@ -24,6 +24,7 @@ pub enum DocumentExportFormat {
     Html,
     ProjectArchive,
     EditableProject,
+    Attachment,
 }
 
 impl DocumentExportFormat {
@@ -37,6 +38,7 @@ impl DocumentExportFormat {
             "html" => Some(Self::Html),
             "mgcanvas" => Some(Self::ProjectArchive),
             "mgcanvas-editable" => Some(Self::EditableProject),
+            "attachment" => Some(Self::Attachment),
             _ => None,
         }
     }
@@ -50,6 +52,7 @@ impl DocumentExportFormat {
             Self::Png => "png",
             Self::Html => "html",
             Self::ProjectArchive | Self::EditableProject => "mgcanvas",
+            Self::Attachment => "",
         }
     }
 
@@ -108,6 +111,7 @@ impl DocumentExportFormat {
                 w!("图个明白工程 · Map It Out project (*.mgcanvas)"),
                 w!("*.mgcanvas"),
             ),
+            Self::Attachment => (w!("保存附件"), w!(""), w!("所有文件 (*.*)"), w!("*.*")),
         };
         (
             title,
@@ -138,6 +142,7 @@ impl DocumentExportFormat {
                 Self::ProjectArchive => bytes.starts_with(b"PK\x03\x04"),
                 Self::EditableProject => std::str::from_utf8(bytes)
                     .is_ok_and(|text| text.starts_with('{') && text.trim_end().ends_with('}')),
+                Self::Attachment => true,
             }
     }
 }

@@ -826,6 +826,10 @@ fn show_dialog(
     start_in: Option<&Path>,
 ) -> Result<Option<PathBuf>, String> {
     let owner = owner.hwnd().map_err(|error| error.to_string())?;
+    let attachment = matches!(
+        purpose,
+        ProjectDialog::ExportDocument(DocumentExportFormat::Attachment, _)
+    );
     let (title, extension, filter, save_name) = match &purpose {
         ProjectDialog::Save(name) => (
             w!("选择工程文件的保存位置"),
@@ -878,16 +882,18 @@ fn show_dialog(
                 CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
             open.into()
         };
-        let options = dialog.GetOptions()? | FOS_FORCEFILESYSTEM | FOS_STRICTFILETYPES;
-        if let Some(name) = save_name {
+        let mut options = dialog.GetOptions()? | FOS_FORCEFILESYSTEM;
+        if !attachment {
+            options |= FOS_STRICTFILETYPES;
+        }
+        if save_name.is_some() {
             dialog.SetOptions(options | FOS_OVERWRITEPROMPT)?;
-            dialog.SetFileName(&HSTRING::from(name.as_str()))?;
         } else {
             dialog.SetOptions(options | FOS_FILEMUSTEXIST)?;
         }
         dialog.SetTitle(title)?;
         dialog.SetFileTypes(&[filter])?;
-        if !matches!(purpose, ProjectDialog::ImportMindMap) {
+        if !attachment && !matches!(purpose, ProjectDialog::ImportMindMap) {
             dialog.SetDefaultExtension(extension)?;
         }
         if let Some(folder) = start_in {
@@ -897,6 +903,9 @@ fn show_dialog(
             ) {
                 let _ = dialog.SetFolder(&location);
             }
+        }
+        if let Some(name) = save_name {
+            dialog.SetFileName(&HSTRING::from(name.as_str()))?;
         }
         match dialog.Show(Some(owner)) {
             Ok(()) => {
@@ -916,6 +925,7 @@ fn show_dialog(
         ProjectDialog::Open => &["mgcanvas", RECOVERY_EXT],
         ProjectDialog::Import => &["mgcanvas", "json", "md", "markdown"],
         ProjectDialog::ImportMindMap => OUTLINE_EXTENSIONS,
+        ProjectDialog::ExportDocument(DocumentExportFormat::Attachment, _) => &[],
         ProjectDialog::ExportDocument(format, _) => {
             export_extension = format.extension();
             std::slice::from_ref(&export_extension)
@@ -924,11 +934,12 @@ fn show_dialog(
     if path.as_ref().is_some_and(|path| {
         !path.is_absolute()
             || path.file_name().and_then(|name| name.to_str()).is_none()
-            || !path.extension().is_some_and(|ext| {
-                allowed
-                    .iter()
-                    .any(|allowed| ext.eq_ignore_ascii_case(allowed))
-            })
+            || !allowed.is_empty()
+                && !path.extension().is_some_and(|ext| {
+                    allowed
+                        .iter()
+                        .any(|allowed| ext.eq_ignore_ascii_case(allowed))
+                })
     }) {
         return Err("请选择有效的文件名及扩展名。".into());
     }

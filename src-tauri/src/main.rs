@@ -239,26 +239,22 @@ mod workbench {
         Automatic,
     }
 
-    fn workbench_file_name(suggested_name: &str, extension: &str) -> String {
-        let name: String = suggested_name
-            .chars()
-            .take(110)
-            .map(|c| {
-                if c.is_control() || r#"<>:"/\|?*"#.contains(c) {
-                    '_'
-                } else {
-                    c
-                }
-            })
-            .collect();
-        let mut stem = name.trim_matches([' ', '.']);
-        let first = stem
+    fn windows_file_character(c: char) -> char {
+        if c.is_control() || r#"<>:"/\|?*"#.contains(c) {
+            '_'
+        } else {
+            c
+        }
+    }
+
+    fn reserved_windows_file_name(name: &str) -> bool {
+        let first = name
             .split('.')
             .next()
             .unwrap_or_default()
             .trim_end()
             .to_ascii_uppercase();
-        if matches!(
+        matches!(
             first.as_str(),
             "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
         ) || (first.starts_with("COM") || first.starts_with("LPT"))
@@ -266,13 +262,35 @@ mod workbench {
                 first.get(3..),
                 Some("1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³")
             )
-        {
-            stem = "未命名";
-        }
+    }
+
+    fn workbench_file_name(suggested_name: &str, extension: &str) -> String {
+        let name: String = suggested_name
+            .chars()
+            .take(110)
+            .map(windows_file_character)
+            .collect();
+        let stem = name.trim_matches([' ', '.']);
         format!(
             "{}.{extension}",
-            if stem.is_empty() { "未命名" } else { stem }
+            if stem.is_empty() || reserved_windows_file_name(stem) {
+                "未命名"
+            } else {
+                stem
+            }
         )
+    }
+
+    fn attachment_file_name(name: &str) -> String {
+        let mut name: String = name.chars().map(windows_file_character).collect();
+        name.truncate(name.trim_end_matches([' ', '.']).len());
+        if name.is_empty() {
+            return "附件".into();
+        }
+        if reserved_windows_file_name(&name) {
+            name.replace_range(..1, "_");
+        }
+        name
     }
 
     #[tauri::command]
@@ -716,7 +734,15 @@ mod workbench {
         let title = percent_encoding::percent_decode_str(header("x-mgcanvas-title").unwrap_or(""))
             .decode_utf8_lossy();
         let project_copy = format.project_copy_suffix();
-        let mut suggested = workbench_file_name(&title, format.extension());
+        let attachment = matches!(format, DocumentExportFormat::Attachment);
+        let mut suggested = if attachment {
+            if title.encode_utf16().count() > 255 {
+                return Err("附件文件名过长。".into());
+            }
+            attachment_file_name(&title)
+        } else {
+            workbench_file_name(&title, format.extension())
+        };
         if let Some(suffix) = project_copy {
             suggested.insert_str(suggested.len() - ".mgcanvas".len(), suffix);
         }
@@ -733,7 +759,7 @@ mod workbench {
         tokio::task::spawn_blocking(move || {
             let workbenches = webview.state::<Workbenches>();
             let _guard = workbenches.disk_writes.lock().unwrap();
-            if project_copy.is_some() {
+            if attachment || project_copy.is_some() {
                 let location =
                     ProjectLocation::resolve(path.clone()).map_err(|error| error.message)?;
                 workbenches
