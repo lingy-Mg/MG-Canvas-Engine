@@ -151,6 +151,7 @@ import {createViewportFrameRequest,observeViewportSize} from "./viewport-lifecyc
 import {chooseRecovery as chooseDialog} from "./recovery-dialog.ts";
 import {BoardDownloads} from "./board-downloads.ts";
 import {BOARD_PNG_SCALES,boardPngFrame,paintBoardPng} from "./png-render.ts";
+import {renderBoardHtml} from "./html-export.ts";
 import type {WorkspaceUI,LayerEntry,MenuEntry} from "./react/workspace-ui.ts";
 
 import type {WorkspaceSource} from "./workspace-source.ts";
@@ -976,6 +977,7 @@ function updateStatus() {
   ui.patch("mind-import-file",{disabled:fileActionBusy});
   ui.patch("project-export-markdown",{disabled:fileActionBusy});
   ui.patch("project-export-png",{disabled:fileActionBusy});
+  ui.patch("project-export-html",{disabled:fileActionBusy});
   ui.patch("tool-image",{disabled:reopening});
   if(desktopClosePending&&!reopening&&!importBusy&&!choosingDesktopFile){
     desktopClosePending=false;queueMicrotask(requestDesktopClose);
@@ -4859,6 +4861,7 @@ async function exportProjectFile(encoding:"archive"|"editable"){
 ui.on("project-export","click",()=>exportProjectFile("archive"));
 ui.on("project-export-editable","click",()=>exportProjectFile("editable"));
 ui.on("project-export-markdown","click",()=>void exportBoardMarkdownFile());
+ui.on("project-export-html","click",()=>void exportBoardHtmlFile());
 
 const pngScale=required<HTMLSelectElement>("png-export-scale");
 let pngPlan:{doc:BoardDocument;scene:ReturnType<typeof buildScene>;bounds:ReturnType<typeof groupBounds>;hidden:ReadonlySet<Id>}|undefined;
@@ -4951,6 +4954,31 @@ listen(required("png-export-form"),"submit",async event=>{
 });
 
 const exportFileStem=(title:string)=>Array.from(title).slice(0,120).join("").replace(/[<>:"/\\|?*\u0000-\u001f]/g,"_").replace(/^[. ]+|[. ]+$/g,"");
+async function exportBoardHtmlFile(){
+  textOverlay.finishOutside(null);
+  if(!canUseMindMapFile()||importsBusy()||root.querySelector("dialog[open]"))return;
+  const generation=editor.generation;
+  const isCurrent=()=>!lifetime.signal.aborted&&generation===editor.generation;
+  choosingDesktopFile=true;savedHint=undefined;updateStatus();
+  try{
+    await document.fonts.ready;
+    if(!isCurrent())return;
+    const {doc,hiddenIds}=editor,title=currentBoardTitle(),theme=activeTheme;
+    const file=(exportFileStem(title)||"画板")+".html",key=JSON.stringify(["html",title,theme,...hiddenIds]);
+    const content=()=>renderBoardHtml(projector.all(),id=>vault.get(id),title,theme);
+    let name:string|null;
+    if(desktop){
+      const bytes=new Uint8Array(await content().arrayBuffer());
+      if(!isCurrent())return;
+      name=await saveDesktopExport(bytes,"html",title);
+    }else name=await boardDownloads.download(doc,key,"text/html;charset=utf-8",file,content);
+    if(name&&isCurrent()){
+      savedHint="已导出 HTML · "+name;
+      showCanvasNotice(savedHint);
+    }
+  }catch(error){if(isCurrent())savedHint="导出 HTML 失败 · "+(error instanceof Error?error.message:String(error));}
+  finally{choosingDesktopFile=false;updateStatus();}
+}
 async function exportBoardMarkdownFile(){
   if(reopening||closingDesktop||choosingDesktopFile||importsBusy()||saving||ink.drawing)return;
   textOverlay.finishOutside(null);
@@ -5125,7 +5153,7 @@ if(phoneView){
 
 if(nativeWorkspace){
   const fileActions=new Set(["open-project","save","desktop-save-as","project-open","project-export","project-export-editable","project-export-markdown","reopen-local","desktop-legacy-open",
-    "project-export-png","mind-import-file",...mindExportFormats.map(format=>"mind-export-"+format)]);
+    "project-export-png","project-export-html","mind-import-file",...mindExportFormats.map(format=>"mind-export-"+format)]);
   const actions=new Set([...fileActions,"project-new","desktop-settings-open","desktop-drafts-open","view-options","fit","zoom-in","zoom-out","zoom-reset","undo","redo","window-close"]);
   function runWorkbenchCommand(action:string,event?:Event){
     if(pngDialog.open||root.querySelector("#mind-timeline-dialog[open]"))return;

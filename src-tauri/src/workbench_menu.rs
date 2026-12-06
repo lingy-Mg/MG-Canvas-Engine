@@ -46,6 +46,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
             None,
         )?)
         .item(&item(app, "project-export-png", "导出画板为 PNG…", None)?)
+        .item(&item(app, "project-export-html", "导出画板为 HTML…", None)?)
         .separator()
         .item(&item(app, "window-close", "关闭窗口", Some("CmdOrCtrl+W"))?)
         .build()?;
@@ -99,6 +100,7 @@ pub fn dispatch(app: &AppHandle, event: MenuEvent) {
         "project-export-editable" => "project-export-editable",
         "project-export-markdown" => "project-export-markdown",
         "project-export-png" => "project-export-png",
+        "project-export-html" => "project-export-html",
         "window-close" => "window-close",
         "undo" => "undo",
         "redo" => "redo",

@@ -10,6 +10,7 @@ from pathlib import Path
 import struct
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 import xml.etree.ElementTree as ET
 import zipfile
 
@@ -205,6 +206,113 @@ def verify_flow_images(context, url):
         dialog.get_by_role("button", name="导出…").click()
     assert png_size(export.value.path().read_bytes())[0] > 1600
     page.close()
+
+
+def verify_html_export(browser, url):
+    fixture = json.loads((FIXTURE.parent / "M5R-Vector-Paths.mgcanvas").read_bytes())
+    doc = fixture["document"]
+    shape = doc["objects"]["flow-submit"]
+    shape["label"] = "中文 </script><p id=unexpected>"
+    hidden = shape | {"id": "hidden", "at": {"x": 9600, "y": 0}, "label": "仅编辑者可见"}
+    distant = shape | {"id": "distant", "at": {"x": 1600, "y": 0}}
+    doc["objects"].update(hidden=hidden, distant=distant)
+    doc["order"] += ["hidden", "distant"]
+    topics = doc["objects"]["mind-booking"]["topics"]
+    topics["topic-booking"].update(collapsed=True, childIds=["folded"])
+    topics["folded"] = {"id": "folded", "text": "折叠内容", "childIds": [], "collapsed": False}
+
+    with browser.new_context(accept_downloads=True) as workbench, TemporaryDirectory() as temp:
+        page = workbench.new_page()
+        page.add_init_script("localStorage.setItem('mgcanvas:workspace-theme','dark')")
+        page.goto(url)
+        page.locator("#project-picker").set_input_files({
+            "name": "只读示例.mgcanvas", "mimeType": "application/json",
+            "buffer": json.dumps(fixture).encode(),
+        })
+        expect(page.locator("#status")).to_contain_text("项目已打开")
+        layer = page.locator('#layers [data-id="hidden"]')
+        if not layer.is_visible():
+            page.locator("#toggle-layers").click()
+        layer.click(button="right")
+        page.get_by_role("menuitem", name="更多操作", exact=True).click()
+        page.get_by_role("menuitem", name="隐藏此层").click()
+        open_header_disclosure(page, "file-history")
+        with page.expect_download() as result:
+            page.locator("#project-export-html").click()
+        assert result.value.suggested_filename == "只读示例.html"
+        html = Path(temp) / result.value.suggested_filename
+        result.value.save_as(html)
+        content = html.read_text(encoding="utf-8")
+        assert "仅编辑者可见" not in content and "折叠内容" not in content
+
+        with browser.new_context(offline=True, has_touch=True, viewport={"width": 1100, "height": 750}) as offline:
+            viewer = offline.new_page()
+            errors, requests = [], []
+            viewer.on("pageerror", lambda error: errors.append(str(error)))
+            viewer.on("request", lambda request: requests.append(request.url))
+            viewer.goto(html.as_uri())
+            fit = viewer.get_by_role("button", name="适配画板")
+            expect(fit).to_be_enabled()
+            assert viewer.title() == "只读示例"
+            expect(viewer.locator("html")).to_have_attribute("data-theme", "dark")
+            expect(viewer.locator("#unexpected, input, textarea, [contenteditable]")).to_have_count(0)
+            assert requests == [html.as_uri()] and not errors, (requests, errors)
+            canvas, scale = viewer.locator("#board"), viewer.locator("#zoom")
+            frame = lambda: canvas.evaluate("canvas => canvas.toDataURL()")
+            full = frame()
+            fit_scale = int(scale.inner_text().rstrip("%"))
+            assert 0 < fit_scale < 100
+            size = canvas.bounding_box()
+            doc["order"].remove("hidden")
+            # Render directly from the source document at the same fit and device scale.
+            reference = page.evaluate("""async ({doc,assets,width,height}) => {
+                const {buildScene,groupBounds,fitBounds} = await import('/scene/board.js');
+                const {CanvasView} = await import('/renderers/canvas2d/canvas.js');
+                const scene = buildScene(doc);
+                const canvas = document.createElement('canvas');
+                const view = new CanvasView(canvas,{cardPlaceholders:true,overviewDetail:true});
+                view.setTheme('dark');
+                view.size(width,height,devicePixelRatio);
+                const bitmaps = new Map();
+                for (const [id,data] of Object.entries(assets)) {
+                    const bytes = Uint8Array.from(atob(data), byte => byte.charCodeAt(0));
+                    bitmaps.set(id,await createImageBitmap(new Blob([bytes],{type:doc.assets[id].mime})));
+                }
+                const camera = fitBounds(groupBounds(scene),width,height);
+                view.draw(scene,camera,[],undefined,id=>bitmaps.get(id));
+                return canvas.toDataURL();
+            }""", {"doc": doc, "assets": fixture["assets"], "width": size["width"], "height": size["height"]})
+            assert full == reference, "HTML fit should match the original canvas pixels"
+
+            viewer.get_by_role("button", name="放大", exact=True).click()
+            expect(scale).not_to_have_text(f"{fit_scale}%")
+            assert frame() != full
+            viewer.get_by_role("button", name="缩小", exact=True).click()
+            expect(scale).to_have_text(f"{fit_scale}%")
+            scale.click()
+            expect(scale).to_have_text("100%")
+            at_original_size = frame()
+            viewer.mouse.move(400, 260)
+            viewer.mouse.down()
+            viewer.mouse.move(485, 310, steps=5)
+            viewer.mouse.up()
+            viewer.wait_for_function("before => document.getElementById('board').toDataURL() !== before", arg=at_original_size)
+            viewer.mouse.wheel(0, -150)
+            expect(scale).not_to_have_text("100%")
+            before_pinch = scale.inner_text()
+            touch = offline.new_cdp_session(viewer)
+            for kind, radius in (("touchStart", 25), ("touchMove", 60), ("touchEnd", 0)):
+                points = [{"x": 500 + sign * radius, "y": 320, "id": i}
+                          for i, sign in enumerate((-1, 1))] if radius else []
+                touch.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": points})
+            expect(scale).not_to_have_text(before_pinch)
+            fit.click()
+            expect(scale).to_have_text(f"{fit_scale}%")
+            assert frame() == full
+            canvas.dblclick(position={"x": 300, "y": 200})
+            canvas.press("Delete")
+            assert frame() == full and not errors
+    print("Offline HTML export matches the original canvas and supports read-only zoom and pan.")
 
 
 def verify_png_export(context, url):
@@ -1068,6 +1176,10 @@ def verify_desktop_bridge(context, url):
     png.get_by_role("button", name="导出…").click()
     expect(page.locator("#canvas-notice")).to_have_text("已导出 PNG · " + FIXTURE.stem + ".png")
     assert png_size(bytes(page.evaluate("desktopTestFiles.exports.png"))) == (2 * width, 2 * height)
+    native_menu(page, "project-export-html")
+    expect(page.locator("#canvas-notice")).to_have_text("已导出 HTML · " + FIXTURE.stem + ".html")
+    html = bytes(page.evaluate("desktopTestFiles.exports.html")).decode("utf-8")
+    assert html.startswith("<!doctype html>") and expected["assets"]["asset-1"] in html
     assert not downloads, downloads
     assert latest_revision == read()["revision"]
     expect(page.locator("#status")).to_contain_text("已自动保存恢复文件")
@@ -1655,6 +1767,7 @@ def verify_web(browser):
                 verify(context, address)
             with browser.new_context(accept_downloads=True) as context:
                 verify_png_export(context, address)
+            verify_html_export(browser, address)
             with browser.new_context(accept_downloads=True) as context:
                 verify_flow_images(context, address)
             with browser.new_context(accept_downloads=True) as context:

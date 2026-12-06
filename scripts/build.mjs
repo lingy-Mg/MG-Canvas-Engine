@@ -1,4 +1,5 @@
 import { mkdir, readFile, writeFile, copyFile, rm } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import { stripTypeScriptTypes } from "node:module";
 import { dirname, posix } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -52,9 +53,21 @@ const browserModuleOptions={
   bundle:true,write:false,platform:"browser",format:"esm",target:"es2022",minify:true,metafile:true,
   legalComments:"eof",charset:"utf8",
 };
+const boardViewer=await build({
+  ...browserModuleOptions,entryPoints:["app/html-viewer.ts"],format:"iife",supported:{"inline-script":true},
+});
+const boardViewerScript=boardViewer.outputFiles[0].text;
+if(boardViewer.outputFiles.length!==1||Object.keys(boardViewer.metafile.inputs).some(path=>path.startsWith("tests/"))||
+  Object.values(boardViewer.metafile.outputs).some(file=>file.imports.length)||/<\/script/i.test(boardViewerScript)){
+  throw new Error("The HTML board viewer must be a self-contained inline script");
+}
+const boardViewerTemplate=(await readFile("app/html-viewer.html","utf8")).replace(
+  "__BOARD_VIEWER_HASH__",createHash("sha256").update(boardViewerScript).digest("base64"),
+).replace("<!-- mgcanvas-viewer-script -->",()=>boardViewerScript);
 const editorOptions={
   ...browserModuleOptions,entryPoints:["app/main.tsx"],jsx:"automatic",supported:{"inline-script":true},
-  define:{"process.env.NODE_ENV":'"production"',__PROJECT_WORKER_SOURCE__:JSON.stringify(projectWorker.outputFiles[0].text)},
+  define:{"process.env.NODE_ENV":'"production"',__PROJECT_WORKER_SOURCE__:JSON.stringify(projectWorker.outputFiles[0].text),
+    __BOARD_HTML_TEMPLATE__:JSON.stringify(boardViewerTemplate)},
 };
 async function buildEditor(outfile,plugins=[],deferredImports=[]){
   const editor=await build({...editorOptions,outfile,plugins});

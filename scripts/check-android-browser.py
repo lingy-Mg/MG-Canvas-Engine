@@ -517,6 +517,11 @@ def check(browser, width, height):
         page.locator("#png-export-submit").click()
         expect(page.locator("#png-export-dialog")).to_be_hidden()
         assert exported(page)[1].startswith(b"\x89PNG\r\n\x1a\n")
+        file_action("#project-export-html")
+        expect(page.locator("#canvas-notice")).to_contain_text("已导出 HTML")
+        html_name, html = exported(page)
+        assert html_name.endswith(".html") and html.startswith(b"<!doctype html>")
+        assert page.evaluate("() => window.exports.at(-1).mime") == "text/html;charset=utf-8"
 
         file_action("#project-new")
         expect(page.locator("#project-title")).to_have_text("未命名")

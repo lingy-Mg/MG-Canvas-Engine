@@ -73,6 +73,7 @@ function ExportProjects(){
       <DesktopAction command="project-export-editable" label="导出易读工程" glyph="file" description="可用文本编辑器查看的 .mgcanvas 工程"/>
       <DesktopAction command="project-export-markdown" label="导出为 Markdown" glyph="upload" description="将整板内容写入 Markdown 文档"/>
       <DesktopAction command="project-export-png" label="导出画板为 PNG" glyph="upload" description="选择倍率，保存整板图像"/>
+      <DesktopAction command="project-export-html" label="导出画板为 HTML" glyph="upload" description="离线打开，可缩放的只读画板"/>
     </div>
     <section className="desktop-file-section" aria-labelledby="desktop-mind-export-title">
       <h2 id="desktop-mind-export-title">导出脑图</h2>

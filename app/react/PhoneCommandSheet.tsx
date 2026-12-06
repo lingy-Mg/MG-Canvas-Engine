@@ -60,6 +60,7 @@ function PhoneExports(){
     <div className="phone-action-list phone-export-list">
       <PhoneAction command="project-export" icon="save" label="工程文件" accessibleLabel="导出工程文件" hint=".mgcanvas"/>
       <PhoneAction command="project-export-png" icon="image" label="画板图片" accessibleLabel="导出画板图片为 PNG" hint=".png"/>
+      <PhoneAction command="project-export-html" icon="document" label="只读画板" accessibleLabel="导出画板为 HTML" hint=".html"/>
       <PhoneAction command="project-export-markdown" icon="document" label="Markdown 文档" accessibleLabel="导出 Markdown 文档" hint=".md"/>
       <PhoneAction command="project-export-editable" icon="edit" label="易读工程" accessibleLabel="导出易读工程" hint="文本格式"/>
     </div>

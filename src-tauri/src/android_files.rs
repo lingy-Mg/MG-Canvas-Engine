@@ -119,6 +119,7 @@ pub(crate) async fn android_export(
             let mime = match mime.split(';').next() {
                 Some("image/png") => "image/png",
                 Some("text/markdown") => "text/markdown",
+                Some("text/html") => "text/html",
                 _ => "application/octet-stream",
             };
             let dir = app.path().app_cache_dir().map_err(|e| e.to_string())?;

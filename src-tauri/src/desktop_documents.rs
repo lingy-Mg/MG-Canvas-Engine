@@ -21,6 +21,7 @@ pub enum DocumentExportFormat {
     PowerPoint,
     Markdown,
     Png,
+    Html,
     ProjectArchive,
     EditableProject,
 }
@@ -33,6 +34,7 @@ impl DocumentExportFormat {
             "pptx" => Some(Self::PowerPoint),
             "md" => Some(Self::Markdown),
             "png" => Some(Self::Png),
+            "html" => Some(Self::Html),
             "mgcanvas" => Some(Self::ProjectArchive),
             "mgcanvas-editable" => Some(Self::EditableProject),
             _ => None,
@@ -46,6 +48,7 @@ impl DocumentExportFormat {
             Self::PowerPoint => "pptx",
             Self::Markdown => "md",
             Self::Png => "png",
+            Self::Html => "html",
             Self::ProjectArchive | Self::EditableProject => "mgcanvas",
         }
     }
@@ -90,6 +93,12 @@ impl DocumentExportFormat {
                 w!("PNG 图像 (*.png)"),
                 w!("*.png"),
             ),
+            Self::Html => (
+                w!("导出画板为 HTML"),
+                w!("html"),
+                w!("HTML 网页 (*.html)"),
+                w!("*.html"),
+            ),
             Self::ProjectArchive | Self::EditableProject => (
                 match self {
                     Self::ProjectArchive => w!("导出工程文件"),
@@ -112,7 +121,7 @@ impl DocumentExportFormat {
 
     pub fn valid_bytes(self, bytes: &[u8]) -> bool {
         let limit = match self {
-            Self::Markdown => 2 * PROJECT_LIMIT,
+            Self::Markdown | Self::Html => 2 * PROJECT_LIMIT,
             Self::Png | Self::ProjectArchive | Self::EditableProject => PROJECT_LIMIT,
             _ => MAX_EXPORT_BYTES,
         };
@@ -123,6 +132,9 @@ impl DocumentExportFormat {
                 Self::PowerPoint => bytes.starts_with(b"PK\x03\x04"),
                 Self::Markdown => !bytes.is_empty() && std::str::from_utf8(bytes).is_ok(),
                 Self::Png => bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
+                Self::Html => std::str::from_utf8(bytes).is_ok_and(|text| {
+                    text.starts_with("<!doctype html>") && text.trim_end().ends_with("</html>")
+                }),
                 Self::ProjectArchive => bytes.starts_with(b"PK\x03\x04"),
                 Self::EditableProject => std::str::from_utf8(bytes)
                     .is_ok_and(|text| text.starts_with('{') && text.trim_end().ends_with('}')),
