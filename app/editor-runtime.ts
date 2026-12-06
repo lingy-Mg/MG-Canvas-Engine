@@ -121,7 +121,7 @@ import {renameMatrixRowAt} from "../features/mindmap-table-data.ts";
 import {convertMarkdownToMindMap,convertMindMapToMarkdown} from "../features/mindmap-conversion.ts";
 import {mindMapMarkdown} from "../features/mindmap-markdown.ts";
 import {topicCompletionAction} from "../features/mindmap-completion.ts";
-import {elementNoteTarget,saveElementNote} from "../features/element-notes.ts";
+import {deleteElementNotes,elementNoteTarget,saveElementNote} from "../features/element-notes.ts";
 import type {ElementNoteRef} from "../features/element-notes.ts";
 import {boardNoteEntries,noteEntry} from "./element-note-view.ts";
 import {ElementNoteBubbles,noteOverlapsMindBranches} from "./element-note-bubbles.ts";
@@ -281,7 +281,12 @@ let nodeTap:{id:number;start:Point;finish:()=>void}|undefined;
 let vault=new AssetVault();
 const textOverlay=new TextOverlay(viewport,copyCode,placeOverlay);
 const canvasCodeCopies=new CanvasCodeCopies(viewport,source=>canvasCodeCopiesActive()?copyCode(source):Promise.resolve(false));
-const elementNoteBubbles=new ElementNoteBubbles(viewport,(ref,source)=>openElementNotes(ref,source));
+const elementNoteBubbles=new ElementNoteBubbles(viewport,{
+  open:(ref,source)=>openElementNotes(ref,source),
+  editable:({objectId})=>!editor.isLocked(objectId)&&!editor.isHidden(objectId),
+  remove:notes=>!lockControlsBusy()&&deleteElementNotes(editor,notes,editor.generation),
+  focusCanvas:()=>canvas.focus({preventScroll:true}),
+});
 let desktopDraftId=allocateId("draft"),desktopChanged=false,desktopImported=false,closingDesktop=false,desktopClosePending=false;
 let closeMode=untitledClose(undefined),desktopSaveError:string|undefined,desktopRenameHint:string|undefined;
 let desktopDiskState:"changed"|"invalid"|"unavailable"|undefined,rejectedDesktopRevision:string|undefined;
@@ -2688,6 +2693,7 @@ function finishForControl(event:Event){
   }
 }
 listen(document,"pointerdown",event=>{
+  if(!elementNoteBubbles.owns(event.target))elementNoteBubbles.clearSelection();
   if(event.target!==canvas)finishForControl(event);
   if(!arrangeMenu.hidden&&event.target instanceof Node&&!arrangeMenu.contains(event.target)&&
     !arrangeSubmenu.contains(event.target)&&!(isLayerOrderSource(arrangeSource)&&arrangeSource?.contains(event.target)))dismissArrange();
@@ -2879,6 +2885,11 @@ listen(document,"keydown",event=>{
   if(event.key==="Escape"&&!event.ctrlKey&&!event.metaKey&&!event.altKey&&event.target instanceof Element&&
     !ignoreShortcut(event.target)&&resetInspectorForCanvas()){event.preventDefault();return;}
   if(ignoreShortcut(event.target))return;
+  if(elementNoteBubbles.owns(event.target)){
+    const historyKey=dockHistory(event);
+    if(historyKey){event.preventDefault();changeHistory(historyKey==="redo");}
+    return;
+  }
   const onCanvas=event.target===canvas,row=keyboardLayer(event.target);
   if(!onCanvas&&!row)return;
   const cmd=event.ctrlKey||event.metaKey,key=event.key.toLowerCase();
@@ -3613,6 +3624,10 @@ function openElementNotes(ref?:ElementNoteRef,source?:HTMLElement,fromList=false
   }else{
     present(()=>ui.elementNotes.set({mode:"list",entries:boardNoteEntries(editor),
       open:target=>{if(editor.generation===generation)openElementNotes(target,undefined,true);},
+      remove:notes=>{
+        if(lockControlsBusy()||!deleteElementNotes(editor,notes,generation))return false;
+        browse();return true;
+      },
     }));
   }
   if(!notesDialog.open)notesDialog.showModal();
@@ -4031,6 +4046,7 @@ function adopt(project:ProjectPackage,saved:boolean,names:ProjectNames=project,d
   const staged=refreshAssets??new AssetVault(project.assets);
   const selection=refreshAssets&&editor.doc.id===project.document.id?editor.selectedIds:undefined;
   pictureImports.cancel();pictureBackpressure=false;
+  elementNoteBubbles.clearSelection();
   dismissArrange();
   applyInkActions(ink.interrupt(true));setInkMode(false);
   textOverlay.close();armText(false);setFlowMode();exitMind();imageCache.reset();

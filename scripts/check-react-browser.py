@@ -75,6 +75,9 @@ def verify_element_notes(context, url):
     assert short_bubble.get_attribute("data-tail") in {"left", "right", "top", "bottom"}
     assert short_bubble.evaluate("el => !['none', 'normal'].includes(getComputedStyle(el, '::before').content)")
     short_bubble.click()
+    expect(short_bubble).to_have_attribute("aria-pressed", "true")
+    expect(notes).to_be_hidden()
+    short_bubble.press("Enter")
     expect(field).to_have_value("补充凭据\n三天内回传")
     close.click()
     page.locator("#undo").click()
@@ -92,6 +95,22 @@ def verify_element_notes(context, url):
     long_bubble = canvas_notes.get_by_role("button", name="连接线，查看备注", exact=False)
     expect(long_bubble).to_contain_text("…")
     expect(long_bubble).not_to_contain_text("补齐记录")
+    short_bubble.click()
+    long_bubble.click(modifiers=["Shift"])
+    expect(canvas_notes.locator("[data-selected]")).to_have_count(2)
+    short_bubble.click(modifiers=["Control"])
+    expect(short_bubble).to_have_attribute("aria-pressed", "false")
+    short_bubble.click(modifiers=["Control"])
+    expect(canvas_notes.locator("[data-selected]")).to_have_count(2)
+    page.keyboard.press("Delete")
+    expect(canvas_notes.locator("[data-selected]")).to_have_count(0)
+    assert objects() == before
+    page.keyboard.press("Control+z")
+    assert objects()["send"]["note"] == "补充凭据\n三天内回传"
+    assert objects()["wire"]["note"] == wire_note
+    long_bubble.dblclick()
+    expect(field).to_have_value(wire_note)
+    close.click()
     tool.click()
     field.fill("草稿")
     field.press("Escape")
@@ -109,6 +128,9 @@ def verify_element_notes(context, url):
     expect(row).to_have_count(1)
     row.get_by_role("button").click()
     expect(field).to_have_value("材料记录 71")
+    notes.get_by_role("button", name="全部备注").click()
+    expect(search).to_have_value("材料记录 71")
+    row.get_by_role("button").click()
     assert notes.evaluate("el => el.scrollWidth <= el.clientWidth + 1 && el.getBoundingClientRect().right <= innerWidth")
     notes.get_by_role("button", name="定位元素").click()
     expect(notes).to_be_hidden()
@@ -117,7 +139,7 @@ def verify_element_notes(context, url):
     assert objects()["map"] == before["map"], "Finding a hidden topic should not change its saved layout or folds"
 
     page.set_viewport_size({"width": 1200, "height": 800})
-    expect(canvas_notes.locator("[data-selected]")).to_have_accessible_name("复核，查看备注 · 材料记录 71")
+    expect(canvas_notes.locator("[data-anchor-selected]")).to_have_accessible_name("复核，查看备注 · 材料记录 71")
     open_object_menu(page).get_by_role("menuitem", name="查看备注…").click()
     expect(field).to_have_value("材料记录 71")
     close.click()
@@ -143,6 +165,30 @@ def verify_element_notes(context, url):
     assert reopened["map"] == before["map"]
     assert reopened["send"]["note"] == "补充凭据\n三天内回传"
     assert reopened["wire"]["note"] == wire_note
+
+    page.set_viewport_size({"width": 360, "height": 640})
+    tool.click()
+    expect(search).to_be_focused()
+    search.fill("材料记录")
+    expect(notes.get_by_role("listitem")).to_have_count(60)
+    notes.get_by_role("checkbox", name="全选结果").check()
+    expect(notes.get_by_role("button", name="删除所选备注（72）")).to_be_enabled()
+    keep = notes.get_by_role("listitem").filter(has_text="材料记录 00")
+    keep.get_by_role("checkbox").uncheck()
+    notes.get_by_role("button", name="删除所选备注（71）").click()
+    expect(search).to_have_value("材料记录")
+    expect(notes.get_by_role("listitem")).to_have_count(1)
+    expect(keep).to_be_visible()
+    remaining = objects()
+    assert remaining["send"] == reopened["send"] and remaining["wire"] == reopened["wire"]
+    assert remaining["map"]["topics"] == {
+        topic_id: topic if topic_id == "review-0" else {k: v for k, v in topic.items() if k != "note"}
+        for topic_id, topic in reopened["map"]["topics"].items()
+    }
+    close.click()
+    page.set_viewport_size({"width": 1200, "height": 800})
+    page.locator("#undo").click()
+    assert objects() == reopened
     page.close()
 
 

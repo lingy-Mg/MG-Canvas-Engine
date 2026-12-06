@@ -4,7 +4,8 @@ import type {BoardDocument,BoardObject,Id,Topic} from "../core/document.ts";
 import {segmentDistance} from "../core/path-geometry.ts";
 import type {PathSegment} from "../core/path-geometry.ts";
 import {flowLabelAnchor} from "../features/flow.ts";
-import type {ElementNoteRef} from "../features/element-notes.ts";
+import {elementNoteKey} from "../features/element-notes.ts";
+import type {ElementNoteRef,ElementNoteSnapshot} from "../features/element-notes.ts";
 import {graphemePrefix,textRows} from "../features/text-layout.ts";
 import type {DrawGroup,Scene} from "../scene/board.ts";
 import {localRect,topicPlacement} from "../scene/topic-placement.ts";
@@ -152,23 +153,67 @@ function targets(doc:BoardDocument,groups:Scene,camera:Camera,viewport:ScreenAre
 }
 const sameTarget=(ref:ElementNoteRef,selected?:ElementNoteRef)=>ref.objectId===selected?.objectId&&ref.topicId===selected.topicId;
 
+type NoteBubbleActions={
+  open:(ref:ElementNoteRef,source:HTMLElement)=>void;
+  editable:(ref:ElementNoteRef)=>boolean;
+  remove:(notes:readonly ElementNoteSnapshot[])=>boolean;
+  focusCanvas:()=>void;
+};
+
 export class ElementNoteBubbles{
   private layer=document.createElement("div");
   private lines=document.createElementNS(svgNS,"svg");
-  private controls=new Map<string,{button:HTMLButtonElement;text:HTMLSpanElement;leader:SVGLineElement}>();
+  private controls=new Map<string,{button:HTMLButtonElement;text:HTMLSpanElement;leader:SVGLineElement;target:BubbleTarget}>();
+  private selected=new Map<string,ElementNoteSnapshot>();
   private measure=document.createElement("canvas").getContext("2d");
   private summaries=new Map<string,readonly BubbleSize[]>();
   private document?:BoardDocument;
   private visibleNotes=false;
   private font="";
-  private open:(ref:ElementNoteRef,source:HTMLElement)=>void;
-  constructor(viewport:HTMLElement,open:(ref:ElementNoteRef,source:HTMLElement)=>void){
-    this.open=open;
+  private actions:NoteBubbleActions;
+  constructor(viewport:HTMLElement,actions:NoteBubbleActions){
+    this.actions=actions;
     this.layer.className="element-note-bubbles";
     this.layer.setAttribute("role","group");
     this.layer.setAttribute("aria-label","画布元素备注");
     this.lines.setAttribute("aria-hidden","true");
     this.layer.append(this.lines);viewport.append(this.layer);
+    this.layer.addEventListener("focusout",event=>{
+      if(!this.owns(event.relatedTarget))this.clearSelection();
+    });
+  }
+  owns(target:EventTarget|null){return target instanceof Node&&this.layer.contains(target);}
+  clearSelection(){
+    if(!this.selected.size)return;
+    this.selected.clear();this.markSelection();
+  }
+  private markSelection(){
+    for(const [key,{button}] of this.controls){
+      const selected=this.selected.has(key);
+      button.toggleAttribute("data-selected",selected);
+      if(button.hasAttribute("aria-pressed"))button.setAttribute("aria-pressed",String(selected));
+    }
+  }
+  private select(key:string,entry:BubbleTarget,additive:boolean){
+    if(!additive)this.selected.clear();
+    if(additive&&this.selected.has(key))this.selected.delete(key);
+    else this.selected.set(key,{ref:entry.ref,note:entry.note});
+    this.markSelection();
+  }
+  private noteKeydown(event:KeyboardEvent,key:string,entry:BubbleTarget){
+    if(event.isComposing||event.keyCode===229||event.altKey||event.ctrlKey||event.metaKey)return;
+    if(event.key===" "&&this.actions.editable(entry.ref)){
+      event.preventDefault();
+      if(!event.repeat)this.select(key,entry,event.shiftKey);
+    }else if(event.key==="Escape"){
+      event.preventDefault();
+      this.clearSelection();this.actions.focusCanvas();
+    }else if((event.key==="Delete"||event.key==="Backspace")&&this.selected.size){
+      event.preventDefault();
+      if(!event.repeat&&this.actions.remove([...this.selected.values()])){
+        this.clearSelection();this.actions.focusCanvas();
+      }
+    }
   }
   hasNotes(doc:BoardDocument){
     if(this.document!==doc){
@@ -200,17 +245,19 @@ export class ElementNoteBubbles{
     candidates.sort((a,b)=>Number(sameTarget(b.ref,selected))-Number(sameTarget(a.ref,selected)));
     const placed=[...occupied],next=new Set<string>();
     for(const entry of candidates){
-      const {ref,area,name,note}=entry,highlight=sameTarget(ref,selected);
+      const {ref,area,note}=entry,highlight=sameTarget(ref,selected);
       const spot=placeNoteBubble(area,frame,this.sizes(note),(box,leader)=>placed.some(other=>overlaps(box,other,3))||blocked(box,leader));
       if(!spot)continue;
-      const key=JSON.stringify(ref);
-      next.add(key);placed.push(spot.area);this.draw(key,ref,name,spot,highlight);
+      const key=elementNoteKey(ref);
+      next.add(key);placed.push(spot.area);this.draw(key,entry,spot,highlight);
     }
     for(const [key,entry] of this.controls)if(!next.has(key)){
       entry.button.remove();entry.leader.remove();this.controls.delete(key);
+      this.selected.delete(key);
     }
   }
-  private draw(key:string,ref:ElementNoteRef,name:string,{area,from,to,tail,size}:BubblePlacement,highlight:boolean){
+  private draw(key:string,target:BubbleTarget,{area,from,to,tail,size}:BubblePlacement,highlight:boolean){
+    const {ref,name,note}=target,editable=this.actions.editable(ref);
     let entry=this.controls.get(key);
     if(!entry){
       const button=document.createElement("button"),text=document.createElement("span"),leader=document.createElementNS(svgNS,"line");
@@ -219,23 +266,39 @@ export class ElementNoteBubbles{
       icon.setAttribute("aria-hidden","true");
       use.setAttribute("href","#glyph-note");icon.append(use);
       button.type="button";button.className="element-note-bubble";button.setAttribute("aria-haspopup","dialog");
-      button.addEventListener("click",()=>this.open(ref,button));
+      const control={button,text,leader,target};
+      button.addEventListener("click",event=>{
+        if(event.detail===0||event instanceof PointerEvent&&event.pointerType==="touch"||!this.actions.editable(ref)){
+          this.actions.open(ref,button);return;
+        }
+        const additive=event.shiftKey||event.ctrlKey||event.metaKey;
+        if(!additive&&event.detail>1)this.actions.open(ref,button);
+        else this.select(key,control.target,additive);
+      });
+      button.addEventListener("keydown",event=>this.noteKeydown(event,key,control.target));
       text.dir="auto";button.append(icon,text);this.layer.append(button);this.lines.append(leader);
-      entry={button,text,leader};this.controls.set(key,entry);
+      entry=control;this.controls.set(key,entry);
     }
+    entry.target=target;
     const {button,text,leader}=entry;
     button.style.transform=`translate(${area.left}px,${area.top}px)`;
     button.style.width=size.width+"px";button.style.height=size.height+"px";
     button.dataset.tail=tail;
     const tailOffset=tail==="top"||tail==="bottom"?to.x-area.left:to.y-area.top;
     button.style.setProperty("--note-tail-offset",tailOffset+"px");
-    button.toggleAttribute("data-pin",!size.text);button.toggleAttribute("data-selected",highlight);
+    if(!editable||this.selected.get(key)?.note!==note)this.selected.delete(key);
+    const selected=this.selected.has(key);
+    button.toggleAttribute("data-pin",!size.text);
+    button.toggleAttribute("data-anchor-selected",highlight);button.toggleAttribute("data-selected",selected);
+    if(editable)button.setAttribute("aria-pressed",String(selected));else button.removeAttribute("aria-pressed");
+    button.title=editable?"单击选择 · Ctrl 或 Shift 多选 · 双击查看备注":"查看备注";
     if(text.textContent!==size.text)text.textContent=size.text;
     button.setAttribute("aria-label",`${name}，查看备注${size.text?" · "+size.text:""}`);
     leader.setAttribute("x1",String(from.x));leader.setAttribute("y1",String(from.y));
     leader.setAttribute("x2",String(to.x));leader.setAttribute("y2",String(to.y));
   }
   clear(){
+    this.selected.clear();
     if(!this.controls.size)return;
     this.controls.clear();this.lines.replaceChildren();this.layer.replaceChildren(this.lines);
   }

@@ -2,14 +2,14 @@ import {objectById} from "../core/document.ts";
 import type {Endpoint,Id,MindMap,Topic} from "../core/document.ts";
 import {walkTopics} from "../core/topic-tree.ts";
 import {elementNoteTarget} from "../features/element-notes.ts";
-import type {ElementNoteRef} from "../features/element-notes.ts";
+import type {ElementNoteRef,ElementNoteSnapshot} from "../features/element-notes.ts";
 import {parentIndex} from "../features/mindmap.ts";
 import type {EditorSession} from "../session/editor.ts";
 import {layerName} from "./layer-search.ts";
 
 export type NoteEntry=Readonly<{ref:ElementNoteRef;name:string;context:string;note?:string;readOnly?:string;canLocate:boolean}>;
 export type ElementNoteView=Readonly<{
-  mode:"list";entries:readonly NoteEntry[];open:(ref:ElementNoteRef)=>void;
+  mode:"list";entries:readonly NoteEntry[];open:(ref:ElementNoteRef)=>void;remove:(notes:readonly ElementNoteSnapshot[])=>boolean;
 }|{
   mode:"edit";entry:NoteEntry;back:()=>void;save:(text:string)=>boolean;locate:()=>void;
 }>;

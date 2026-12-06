@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import {test} from "node:test";
 import {MAX_ELEMENT_NOTE,readDocument} from "../core/document.ts";
 import {captureClipboard,captureTopicClipboard,decodeClipboard,encodeClipboard,pasteClipboard,pasteTopicClipboard} from "../features/clipboard.ts";
-import {elementNoteTarget,saveElementNote} from "../features/element-notes.ts";
+import {deleteElementNotes,elementNoteTarget,saveElementNote} from "../features/element-notes.ts";
 import {AssetVault} from "../features/image-assets.ts";
 import {layoutMap} from "../features/mindmap-layout.ts";
 import {getMap,moveTopic} from "../features/mindmap.ts";
@@ -55,6 +55,32 @@ test("an invalid target, locked/hidden layer or stale draft cannot update notes"
   assert(saveElementNote(editor,line,"新备注",generation));
   assert(!saveElementNote(editor,line,"旧草稿",generation));
   assert.equal(read(editor,line),"新备注");
+});
+
+test("batch deletion removes only notes, including multiple topics in one map, with one undo",()=>{
+  const editor=session(),generation=editor.generation;
+  const initial=JSON.parse(JSON.stringify(editor.doc));
+  const otherTopic={...topic,topicId:"child-b"};
+  const notes=[...refs,otherTopic].map((ref,i)=>({ref,note:`备注 ${i}`}));
+  for(const {ref,note} of notes)assert(saveElementNote(editor,ref,note,generation));
+  const noted=editor.doc,revision=editor.history.revision;
+  assert(!deleteElementNotes(editor,[],generation));
+  assert(!deleteElementNotes(editor,notes,Symbol()));
+  assert(!deleteElementNotes(editor,[notes[0],{...notes[1],note:"旧内容"}],generation));
+  editor.setLayerLocks([line.objectId],true);
+  assert(!deleteElementNotes(editor,notes,generation));
+  editor.setLayerLocks([line.objectId],false);
+  editor.setLayerVisibility([topic.objectId],false);
+  assert(!deleteElementNotes(editor,notes,generation));
+  editor.setLayerVisibility([topic.objectId],true);
+  assert.strictEqual(editor.doc,noted);
+  assert.equal(editor.history.revision,revision);
+  assert(deleteElementNotes(editor,[...notes,notes[2]],generation));
+  assert.deepEqual(JSON.parse(JSON.stringify(editor.doc)),initial);
+  editor.undo();
+  assert.deepEqual(editor.doc,noted);
+  editor.redo();
+  assert.deepEqual(JSON.parse(JSON.stringify(editor.doc)),initial);
 });
 
 test("notes round-trip through ZIP and both JSON formats, and native clipboard remaps them",async()=>{
