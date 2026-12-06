@@ -1,11 +1,14 @@
 import {boxBounds,worldToScreen} from "../core/geometry.ts";
 import type {Camera,Point,Rect} from "../core/geometry.ts";
 import type {BoardDocument,BoardObject,Id,Topic} from "../core/document.ts";
+import {segmentDistance} from "../core/path-geometry.ts";
+import type {PathSegment} from "../core/path-geometry.ts";
 import {flowLabelAnchor} from "../features/flow.ts";
 import type {ElementNoteRef} from "../features/element-notes.ts";
 import {graphemePrefix,textRows} from "../features/text-layout.ts";
 import type {DrawGroup,Scene} from "../scene/board.ts";
-import {topicPlacement} from "../scene/topic-placement.ts";
+import {localRect,topicPlacement} from "../scene/topic-placement.ts";
+import {topicBranchProfile} from "../renderers/topic-branch.ts";
 import type {ScreenArea} from "./text-format-bar.ts";
 
 type BubbleSize={width:number;height:number;text:string};
@@ -20,10 +23,37 @@ const pin:BubbleSize={width:28,height:28,text:""};
 const svgNS="http://www.w3.org/2000/svg";
 const notedTopics=new WeakMap<Readonly<Record<Id,Topic>>,readonly Topic[]>();
 const pickIndexes=new WeakMap<DrawGroup,ReadonlyMap<Id,Rect>>();
+const branchStrokes=new WeakMap<DrawGroup,readonly {segments:readonly PathSegment[];radius:number;curved?:boolean}[]>();
 const overlaps=(a:ScreenArea,b:ScreenArea,margin=0)=>a.left<b.right+margin&&a.right>b.left-margin&&
   a.top<b.bottom+margin&&a.bottom>b.top-margin;
 const contains=(outer:ScreenArea,box:ScreenArea)=>box.left>=outer.left&&box.right<=outer.right&&box.top>=outer.top&&box.bottom<=outer.bottom;
 const clamp=(value:number,min:number,max:number)=>Math.max(min,Math.min(value,max));
+
+export function noteOverlapsMindBranches(group:DrawGroup,region:Rect,curvesOnly=false):boolean{
+  if(!group.topicCount)return false;
+  const pose=topicPlacement(group),source=pose?.local??group;
+  let strokes=branchStrokes.get(source);
+  if(!strokes){
+    strokes=source.items.flatMap(item=>{
+      if(item.kind!=="path"||item.topicAlpha===0)return [];
+      const points=item.points,[from,c1,c2,to]=points;
+      let segments=item.segments;
+      if(item.junction){
+        const {x1,xStart,mid,xEnd,x2}=topicBranchProfile(item);
+        const a={x:xStart,y:from.y},b={x:xEnd,y:to.y};
+        segments=[{from:{x:x1,y:a.y},to:a},
+          {from:a,to:b,controls:{c1:{x:mid,y:a.y},c2:{x:mid,y:b.y}}},{from:b,to:{x:x2,y:b.y}}];
+      }else if(!segments){
+        segments=item.curved&&points.length===4?[{from,to,controls:{c1,c2}}]:points.slice(1).map((to,i)=>({from:points[i],to}));
+      }
+      return [{segments,radius:Math.max(item.width,item.junction?.end??0)/2,curved:item.curved}];
+    });
+    branchStrokes.set(source,strokes);
+  }
+  const bounds=pose?localRect(region,pose.origin):region;
+  return strokes.some(({segments,radius,curved})=>(!curvesOnly||curved)&&
+    segments.some(segment=>segmentDistance(segment,bounds,radius)<=radius));
+}
 
 export function noteBubbleSize(note:string,width:number,maxLines:number,measure:(text:string)=>number):BubbleSize{
   const full=note.trim().replace(/\s+/gu," "),prefix=graphemePrefix(full,240);
@@ -33,7 +63,7 @@ export function noteBubbleSize(note:string,width:number,maxLines:number,measure:
 }
 
 export function placeNoteBubble(anchor:ScreenArea,viewport:ScreenArea,sizes:readonly BubbleSize[],
-  blocked:(area:ScreenArea)=>boolean):BubblePlacement|undefined{
+  blocked:(area:ScreenArea,leader:ScreenArea)=>boolean):BubblePlacement|undefined{
   const x=(anchor.left+anchor.right)/2,y=(anchor.top+anchor.bottom)/2;
   for(const size of sizes){
     const {width,height}=size;
@@ -46,11 +76,16 @@ export function placeNoteBubble(anchor:ScreenArea,viewport:ScreenArea,sizes:read
           const top=vertical?(side==="bottom"?anchor.bottom+gap:anchor.top-gap-height):
             clamp(y-height/2+shift,viewport.top,viewport.bottom-height);
           const area={left,top,right:left+width,bottom:top+height};
-          if(!contains(viewport,area)||blocked(area))continue;
+          if(!contains(viewport,area))continue;
           const from={x:vertical?clamp(left+width/2,anchor.left,anchor.right):side==="right"?anchor.right:anchor.left,
             y:vertical?(side==="top"?anchor.top:anchor.bottom):clamp(top+height/2,anchor.top,anchor.bottom)};
           const to={x:vertical?clamp(from.x,left+9,area.right-9):side==="right"?left:area.right,
             y:vertical?(side==="top"?area.bottom:top):clamp(from.y,top+9,area.bottom-9)};
+          // Leave room for the leader to meet its own topic before checking the space it crosses.
+          const dx=to.x-from.x,dy=to.y-from.y,skip=Math.min(1,4/Math.hypot(dx,dy));
+          const startX=from.x+dx*skip,startY=from.y+dy*skip;
+          const leader={left:Math.min(startX,to.x),top:Math.min(startY,to.y),right:Math.max(startX,to.x),bottom:Math.max(startY,to.y)};
+          if(blocked(area,leader))continue;
           return {area,from,to,tail,size};
         }
       }
@@ -157,7 +192,7 @@ export class ElementNoteBubbles{
     return sizes;
   }
   place(doc:BoardDocument,groups:Scene,camera:Camera,viewport:ScreenArea,occupied:readonly ScreenArea[],
-    selected:ElementNoteRef|undefined,blocked:(area:ScreenArea)=>boolean){
+    selected:ElementNoteRef|undefined,blocked:(area:ScreenArea,leader:ScreenArea)=>boolean){
     const frame={left:viewport.left+4,top:viewport.top+4,right:viewport.right-4,bottom:viewport.bottom-4};
     const font=`500 ${fontSize}px ${getComputedStyle(this.layer).fontFamily}`;
     if(this.measure&&this.font!==font){this.font=font;this.measure.font=font;this.summaries.clear();}
@@ -166,7 +201,7 @@ export class ElementNoteBubbles{
     const placed=[...occupied],next=new Set<string>();
     for(const entry of candidates){
       const {ref,area,name,note}=entry,highlight=sameTarget(ref,selected);
-      const spot=placeNoteBubble(area,frame,this.sizes(note),box=>placed.some(other=>overlaps(box,other,3))||blocked(box));
+      const spot=placeNoteBubble(area,frame,this.sizes(note),(box,leader)=>placed.some(other=>overlaps(box,other,3))||blocked(box,leader));
       if(!spot)continue;
       const key=JSON.stringify(ref);
       next.add(key);placed.push(spot.area);this.draw(key,ref,name,spot,highlight);

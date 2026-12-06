@@ -123,7 +123,7 @@ test("mixed layouts use the stroke of each scope",()=>{
   for(const [outer,inner] of [["bracket","right"],["right","bracket"]] as const){
     const map=withBranchLayout({...sample,layout:outer},"branch-0",inner)!;
     const paths=buildScene(board(map))[0].items.filter(item=>item.kind==="path");
-    const braces=paths.filter(item=>item.segments),branches=paths.filter(item=>!item.segments);
+    const braces=paths.filter(item=>item.segments?.length===6),branches=paths.filter(item=>item.segments?.length!==6);
     assert(braces.length>0);
     assert(braces.every(line=>line.color===canvasThemes.light.mutedInk&&line.darkColor===canvasThemes.dark.mutedInk));
     assert(new Set(branches.map(line=>line.color)).size>1);

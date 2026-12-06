@@ -8,6 +8,8 @@ import { topicEditKey } from "../features/plain-text.ts";
 import { layoutGroups,layoutMap,topicBox,topicBoxes } from "../features/mindmap-layout.ts";
 import { buildScene,hitTest } from "../scene/board.ts";
 import { mindPalette } from "../scene/mindmap-palette.ts";
+import { mindBranches } from "../scene/mindmap-branches.ts";
+import { appendFlattenedSegment } from "../core/path-geometry.ts";
 import { worldToScreen,screenToWorld } from "../core/geometry.ts";
 import { AssetVault } from "../features/image-assets.ts";
 import { decodeProject,encodeProject } from "../platform/project.ts";
@@ -32,6 +34,57 @@ function center(map:MindMap,id:string,offset=0){
   const box=topicBoxes(map).find(t=>t.topic.id===id)?.box;assert(box);
   return p(box.at.x+box.width/2,box.at.y+box.height/2+offset);
 }
+
+test("directional sibling branches keep their vertical order when topic widths vary sharply",()=>{
+  const wide="电气设备安装、运行和调试前的操作步骤及验收记录".repeat(2);
+  const topic=(id:string,childIds:string[]=[],text=id):Topic=>({id,text,childIds,collapsed:false});
+  const data:Record<string,Topic>={
+    root:topic("root",["a","b","c","d"]),
+    a:topic("a",["side-a","side-b","side-c","side-d"]),b:topic("b",[],wide),c:topic("c",[],wide),d:topic("d"),
+    "side-a":topic("side-a"),"side-b":topic("side-b",[],wide),"side-c":topic("side-c",[],wide),"side-d":topic("side-d"),
+  };
+  for(const layout of ["left","right","balanced"] as const){
+    const topics=layout==="balanced"?{...data,root:topic("root",[...data.root.childIds,"opposite"]),
+      a:{...data.a,side:"right" as const},b:{...data.b,side:"right" as const},
+      c:{...data.c,side:"right" as const},d:{...data.d,side:"right" as const},
+      opposite:{...topic("opposite",[],wide),side:"left" as const}}:data;
+    const map:MindMap={...mixed.objects["map-a"],rootId:"root",topics,layout};
+    const rows=layoutMap(map),branches=[...mindBranches(map,rows)];
+    const inward=layout==="left"?-1:1;
+    for(const ids of [data.root.childIds,data.a.childIds]){
+      const paths=ids.map(id=>{
+        const branch=branches.find(line=>line.target===id)!;
+        const [from,c1,c2,to]=branch.points,entry=branch.points.at(-1)!;
+        const row=rows.find(row=>row.topic.id===id)!;
+        assert.deepEqual(entry,{x:row.box.at.x+(inward<0?row.box.width:0),y:row.box.at.y+row.box.height/2});
+        const path=[from];
+        for(const segment of branch.segments??[{from,to,controls:{c1,c2}}])appendFlattenedSegment(path,segment);
+        return path;
+      });
+      const start=paths[0][0].x,limit=Math.min(...paths.map(path=>inward*(path.at(-1)!.x-start)));
+      for(let distance=1;distance<limit;distance++){
+        const x=start+inward*distance;
+        const ys=paths.map(path=>{
+          const i=path.findIndex(point=>inward*(point.x-x)>=0),a=path[i-1],b=path[i];
+          return a.y+(b.y-a.y)*(x-a.x)/(b.x-a.x);
+        });
+        assert(ys.every((y,i)=>i===0||y>=ys[i-1]),`${layout}, ${ids[0]}, x=${x}: ${ys}`);
+      }
+    }
+    const scene=buildScene({...mixed,order:[map.id],objects:{[map.id]:map}})[0];
+    assert(scene.items.some(item=>item.kind==="path"&&item.segments?.length===2));
+  }
+
+  const embedded:MindMap={...mixed.objects["map-a"],rootId:"root",layout:"right",topics:{...data,
+    d:{...data.d,childIds:["extra"],branchStructure:{layout:"org"}},extra:topic("extra")}};
+  const [outer]=layoutGroups(embedded,layoutMap(embedded));
+  const [incoming,aroundFrame]=[...mindBranches(outer.view,outer.rows,outer.attachments)].filter(line=>line.target==="d");
+  assert.equal(incoming.segments?.length,2);
+  assert.equal(aroundFrame.segments,undefined);
+  assert.deepEqual(aroundFrame.points[0],incoming.points.at(-1));
+  const frameRoot=outer.attachments!.get("d")!.root;
+  assert.deepEqual(aroundFrame.points.at(-1),{x:frameRoot.at.x+frameRoot.width/2,y:frameRoot.at.y});
+});
 
 test("new independent map is staged without history; initial text and creation undo together",()=>{
   const {e}=env(),baseline=e.doc;

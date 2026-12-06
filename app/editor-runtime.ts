@@ -124,7 +124,7 @@ import {topicCompletionAction} from "../features/mindmap-completion.ts";
 import {elementNoteTarget,saveElementNote} from "../features/element-notes.ts";
 import type {ElementNoteRef} from "../features/element-notes.ts";
 import {boardNoteEntries,noteEntry} from "./element-note-view.ts";
-import {ElementNoteBubbles} from "./element-note-bubbles.ts";
+import {ElementNoteBubbles,noteOverlapsMindBranches} from "./element-note-bubbles.ts";
 import { topicBox,topicStructureView,topicTier } from "../features/mindmap-layout.ts";
 import { demo,demoTitle } from "./demo.ts";
 import { attachBridge, watchInspector } from "./cli-bridge.ts";
@@ -1483,11 +1483,15 @@ function placeCanvasNotes(groups?:readonly DrawGroup[]){
     const box=control.getBoundingClientRect();
     return [{left:box.left-rect.left,top:box.top-rect.top,right:box.right-rect.left,bottom:box.bottom-rect.top}];
   });
-  elementNoteBubbles.place(editor.doc,groups??visibleScene([]),camera,overlayViewport(rect),occupied,selectedNoteRef(),area=>{
-    const region={min:screenToWorld({x:area.left-2,y:area.top-2},camera),
-      max:screenToWorld({x:area.right+2,y:area.bottom+2},camera)};
+  const worldArea=(area:ScreenArea,pad:number)=>({min:screenToWorld({x:area.left-pad,y:area.top-pad},camera),
+    max:screenToWorld({x:area.right+pad,y:area.bottom+pad},camera)});
+  elementNoteBubbles.place(editor.doc,groups??visibleScene([]),camera,overlayViewport(rect),occupied,selectedNoteRef(),(area,leader)=>{
+    const region=worldArea(area,2);
     topics.clear();
-    return marqueeHit(projector.query(region,scenePatch),region,topics).length>0;
+    const nearby=projector.query(region,scenePatch);
+    if(marqueeHit(nearby,region,topics).length>0||nearby.some(group=>noteOverlapsMindBranches(group,region)))return true;
+    const leaderRegion=worldArea(leader,1);
+    return projector.query(leaderRegion,scenePatch).some(group=>noteOverlapsMindBranches(group,leaderRegion,true));
   });
 }
 function quickTopicSelection():TopicRef|undefined{
