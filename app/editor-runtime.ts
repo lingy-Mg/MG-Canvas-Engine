@@ -721,21 +721,9 @@ function updateSelectionControls(change?:ChangeSet) {
       const title=group.children[0]?.textContent??"共同外观";add(title==="整体位移"?"geometry":title,title,group);
     }
   }else if(item&&!editor.selectionLocked){
-    const target=textConversionTarget(item);
-    if(target){
-      const actions=node("span");actions.style.display="contents";
-      actionButton(actions,inside,textConversionLabels[target],()=>convertTextObject(item.id,target));
-      direct.push(actions);
-    }
     if(isCard(item)||item.kind==="table"){
       inspectorDraft=contentProperties(editor,item,enabled);
       add("geometry","变换",inspectorDraft.form);
-      if(isCard(item)&&item.content.kind==="markdown"){
-        const actions=node("div",undefined,"object-utilities");
-        actionButton(actions,inside,"复制为 Markdown",()=>void copyAsMarkdown(item.id));
-        actionButton(actions,inside,"转换为脑图",()=>convertMarkdownObject(item.id,"mindmap"));
-        add("markdown","文档操作",actions);inside.append(actions);
-      }
     }else if(item.kind==="section"){
       const properties=sectionProperties(editor,item,enabled);inspectorDraft=properties.live;
       add("section","区域框",properties.content.parentElement!);
@@ -770,8 +758,7 @@ function updateSelectionControls(change?:ChangeSet) {
       inspectorDraft=textProperties(editor,item,enabled,activeTheme);
       const [geometry,style,colors]=Array.from(inspectorDraft.form.children) as HTMLElement[];
       add("geometry","变换",geometry);
-      const details=propertyWidget(inspectorDraft.form,{kind:"disclosure",label:"完整文字属性",parts:[style,colors],className:"advanced-properties"});
-      add("actions","更多",details);
+      add("appearance","完整文字属性",style,colors);
     }else if(item.kind==="mindmap"&&(editor.selectedTopics.get(item.id)?.size??0)<2){
       const selected=focusedMapTopic(item),row=selected?topicBox(mind.displayMap(item),selected.topicId):undefined;
       owner=JSON.stringify([item.id,selected?.topicId??null]);
@@ -789,7 +776,7 @@ function updateSelectionControls(change?:ChangeSet) {
       inspectorDraft=properties;sections.push(...properties.sections);
     }
     if(inspectorDraft&&!inside.contains(inspectorDraft.form))inside.append(inspectorDraft.form);
-    if(item.kind==="text"||item.kind==="ink"){
+    if(item.kind==="ink"){
       const actions=node("div",undefined,"object-utilities");
       const current=()=>inspector.contains(actions)&&editor.selection===item.id&&!editor.selectionLocked;
       for(const [key,label,fn] of [["copy","复制",()=>duplicateStandalone(editor)],["delete","删除",()=>deleteStandalone(editor)],
@@ -798,9 +785,7 @@ function updateSelectionControls(change?:ChangeSet) {
         const i=editor.doc.order.indexOf(item.id);
         actionButton(actions,inside,label,()=>{if(current())fn();},{disabled:key==="up"&&i===editor.doc.order.length-1||key==="down"&&i===0}).dataset.action=key;
       }
-      if(item.kind==="text")actionButton(actions,inside,"编辑文字",()=>{const t=editor.doc.objects[item.id];if(current()&&t?.kind==="text")startText(t);});
-      const more=sections.find(s=>s.key==="actions");
-      if(more)more.parts.unshift(actions);else add("actions","操作",actions);
+      add("actions","操作",actions);
       inside.append(actions);
     }
   }
@@ -1008,7 +993,7 @@ function dragSnapHint():string{
   return tips+" · "+mode+" · Esc 取消";
 }
 function contextPropertiesObject(item:BoardObject|undefined){
-  return item?.kind==="image"||item?.kind==="connector"||item?.kind==="shape"&&!isCard(item);
+  return item?.kind==="image"||item?.kind==="connector"||item?.kind==="shape"||item?.kind==="text";
 }
 function contextPropertiesSelection(){
   return editor.selectedIds.length>0&&editor.selectedIds.every(id=>contextPropertiesObject(editor.doc.objects[id]));
@@ -1532,7 +1517,8 @@ function placeFormattingOverlay(previewingConnection=false){
   if(outlineEditor.active){formatBar.hide();return;}
   if(previewingConnection||editor.marquee||mind.pointer?.moving){formatBar.hide();return;}
   const external=formatBar.activeTarget();
-  formatBar.propertiesEnabled=!textOverlay.active;
+  const contextProperties=contextPropertiesSelection();
+  formatBar.propertiesEnabled=!textOverlay.active&&!contextProperties;
   if(!external&&!textOverlay.active&&(!editor.selectedIds.length||editor.selectionLocked)){formatBar.hide();return;}
   const rect=viewport.getBoundingClientRect(),available=overlayViewport(rect);
   textOverlay.place(editor.camera,available,activeTheme,textOverlay.card?view.labelBackdrop(textOverlay.card.item.id):undefined);
@@ -1556,7 +1542,8 @@ function placeFormattingOverlay(previewingConnection=false){
   }
   const id=editor.selection;
   const selected=id&&(editor.preview?.objects.get(id)??motion.objects.get(id)??editor.doc.objects[id]);
-  if(!textOverlay.active&&contextPropertiesSelection()){
+  const singleText=editor.selectedIds.length===1&&selected&&selected.kind==="text";
+  if(!textOverlay.active&&contextProperties&&!singleText){
     if(reopening||!wholePathMode()||editor.busy)formatBar.hide();
     else formatBar.showContext(barSpace);
     return;
@@ -2525,7 +2512,11 @@ function contextPropertyItems(id:Id,extra:MenuEntry[]):MenuEntry[]{
     ]});
     extra.push({key:"image-duplicate",label:"复制图片",run:run(()=>duplicateStandalone(editor))});
   }
-  if(item?.kind==="shape")items.push({key:"downstream",label:"排列后续节点…",run:()=>{
+  if(item?.kind==="text")extra.push(
+    {key:"edit-text",label:"编辑文字",run:run(()=>startText(item))},
+    {key:"duplicate-text",label:"复制",run:run(()=>duplicateStandalone(editor))},
+  );
+  if(item?.kind==="shape"&&!isCard(item))items.push({key:"downstream",label:"排列后续节点…",run:()=>{
     if(current())previewDownstream();else dismissArrange(true);
   }});
   return items;

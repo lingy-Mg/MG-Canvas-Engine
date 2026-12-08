@@ -38,6 +38,11 @@ def open_object_section(page, name):
     return fields
 
 
+def open_object_actions(page):
+    open_object_menu(page).get_by_role("menuitem", name="更多操作", exact=True).click()
+    return page.locator("#arrange-submenu")
+
+
 def open_mind_section(page, name):
     panel = page.locator("#mind-quick-panel")
     bar = page.locator("#mind-format-tools")

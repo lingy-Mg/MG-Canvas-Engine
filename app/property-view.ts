@@ -13,7 +13,6 @@ export type PropertyWidget=
   | {kind:"textarea";name:string;caption:string;maxLength?:number}
   | {kind:"stepper";name:string;caption:string;min:number;max:number}
   | {kind:"mind-choice";setting:"layout"|"skin"|"theme";name:string;caption:string;values:Record<string,string>}
-  | {kind:"disclosure";label:string;className:string;parts:readonly HTMLElement[]}
   | {kind:"action";label:string;disabled?:boolean;className?:string;title?:string;run?:()=>void};
 
 export type PropertyOutlet={widget:(form:HTMLElement,parent:HTMLElement,spec:PropertyWidget)=>HTMLElement;release:(form:HTMLElement)=>void};

@@ -543,8 +543,14 @@ def check(browser, width, height):
             assert page.evaluate("() => window.androidClipboardText") == "Android clipboard check"
             assert "data-mgcanvas-clipboard=" in page.evaluate("() => window.androidClipboardHtml")
             edit_action("phone-object-actions")
-            expect(page.locator("#arrange-menu [data-arrange]:visible").filter(has_text="层")).to_have_count(4)
-            page.get_by_role("menuitem", name="删除所选对象").click()
+            menu = page.locator("#arrange-menu")
+            submenu = page.locator("#arrange-submenu")
+            expect(menu.get_by_role("menuitem", name="转换为独立文字", exact=True)).to_be_visible()
+            menu.get_by_role("menuitem", name="图层顺序", exact=True).tap()
+            expect(submenu.locator("[data-arrange]:visible")).to_have_count(4)
+            submenu.get_by_role("menuitem", name="返回", exact=True).tap()
+            menu.get_by_role("menuitem", name="更多操作", exact=True).tap()
+            submenu.get_by_role("menuitem", name="删除所选对象").tap()
             page.wait_for_function("""async () => !JSON.stringify(
                 (await mgCanvasTools.callTool("canvas_read", {detail:"full",limit:50})).structuredContent
             ).includes("Android clipboard check")""")

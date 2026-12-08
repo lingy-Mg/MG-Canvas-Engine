@@ -79,31 +79,22 @@ def check(page, entry):
     downstream = open_object_menu(page,source=source).get_by_role("menuitem",name="排列后续节点…",exact=True)
     expect(bar).to_be_hidden()
     expect(downstream).to_be_visible()
-    # Verify these two regressions on the visible controls, including the summary itself.
     owned = "el => Object.keys(el).some(key => key.startsWith('__reactFiber$'))"
     ownership = {"downstream": downstream.evaluate(owned)}
     page.keyboard.press("Escape")
     layers.locator('[data-id="flow-heading"]').click()
     page.locator("#close-layers").click()
-    bar.get_by_role("button", name="更多", exact=True).click()
-    disclosure = page.locator("#inspector details.advanced-properties")
-    summary = disclosure.locator(":scope > summary")
-    expect(summary).to_have_text("完整文字属性")
-    ownership.update({"details": disclosure.evaluate(owned), "summary": summary.evaluate(owned)})
-    summary.focus()
-    summary.press("Enter")
-    expect(disclosure).to_have_attribute("open", "")
-    field = disclosure.get_by_role("spinbutton", name="字号", exact=True)
+    panel = open_object_section(page, "完整文字属性")
+    summary = panel.locator(".font-picker summary")
+    field = panel.get_by_role("spinbutton", name="字号", exact=True)
+    ownership.update({"field": field.evaluate(owned), "summary": summary.evaluate(owned)})
     expect(field).to_be_visible()
     initial_size = field.input_value()
     field.fill("22")
     field.press("Enter")
     expect(field).to_have_value("22")
     page.locator("#undo").click()
-    if not summary.is_visible():
-        bar.get_by_role("button", name="更多", exact=True).click()
-    if not disclosure.evaluate("el=>el.open"):
-        summary.click()
+    open_object_section(page, "完整文字属性")
     expect(field).to_have_value(initial_size)
     assert all(ownership.values()), ownership
     assert not errors, errors
@@ -230,7 +221,8 @@ def check_compact(page, entry, screenshots):
     history = page.locator("#file-history summary")
     history.focus()
     page.keyboard.press("Enter")
-    for id in ("project-open", "project-export", "project-export-editable", "project-export-markdown", "project-export-png", "open"):
+    for id in ("project-open", "project-export", "project-export-editable", "project-export-markdown", "project-export-png",
+               "project-export-html", "open"):
         page.keyboard.press("Tab")
         expect(page.locator("#" + id)).to_be_focused()
     expect(page.locator("#open")).to_be_focused()
@@ -275,7 +267,7 @@ def check_compact(page, entry, screenshots):
     heading.click()
     strip = page.locator("#text-format-bar")
     expect(strip).to_have_attribute("data-docked", "")
-    more = strip.get_by_role("button", name="更多", exact=True)
+    more = strip.get_by_role("button", name="更多颜色", exact=True)
     forward = strip.get_by_role("button", name="向右滚动格式栏")
     expect(forward).to_be_visible()
     for _ in range(6):
@@ -283,36 +275,33 @@ def check_compact(page, entry, screenshots):
             break
         forward.click()
     assert hit_test(more)
-    more.click()
-    panel = page.locator("#inspector")
+    panel = open_object_section(page, "完整文字属性")
     expect(panel).to_have_attribute("data-sheet", "")
-    details = panel.get_by_text("完整文字属性", exact=True)
-    details.click()
     field = panel.get_by_role("spinbutton", name="字号", exact=True)
     panel_height = panel.evaluate("element=>element.clientHeight")
     assert panel_height >= 165
     field.fill("22")
     field.press("Enter")
     expect(field).to_have_value("22")
-    close = strip.get_by_role("button", name="收起属性", exact=True)
+    close = panel.get_by_role("button", name="收起属性", exact=True)
     assert hit_test(diagnostics) and hit_test(close)
     if screenshots:
         page.screenshot(path=screenshots / "workbench-400x420-properties.png")
     page.keyboard.press("Escape")
-    expect(more).to_be_focused()
+    canvas = page.locator("#canvas")
+    expect(canvas).to_be_focused()
     page.locator("#close-layers").click()
     page.locator("#undo").click()
 
-    more.click()
-    panel.get_by_text("完整文字属性", exact=True).click()
+    open_object_section(page, "完整文字属性")
     assert panel.bounding_box()["height"] >= 165
     expect(panel.get_by_role("spinbutton", name="字号", exact=True)).to_be_visible()
     assert hit_test(diagnostics) and hit_test(close)
     close.click()
     expect(panel).to_be_hidden()
-    expect(more).to_be_focused()
+    expect(canvas).to_be_focused()
 
-    more.click()
+    open_object_section(page, "完整文字属性")
     diagnostics.click()
     expect(panel).to_be_hidden()
     expect(page.locator("#frame-rate")).to_be_visible()
@@ -396,17 +385,17 @@ def check_compact_touch(page, entry, screenshots):
     page.locator("#toggle-layers").tap()
     page.locator('#layers [data-id="flow-heading"]').tap()
     bar = page.locator("#text-format-bar")
-    more = bar.get_by_role("button", name="更多", exact=True)
+    more = bar.get_by_role("button", name="更多颜色", exact=True)
     forward = bar.get_by_role("button", name="向右滚动格式栏")
     for _ in range(6):
         if hit_test(more):
             break
         forward.tap()
     assert hit_test(more)
-    more.tap()
-    expect(page.locator("#inspector")).to_be_visible()
-    bar.get_by_role("button", name="收起属性").tap()
-    expect(page.locator("#inspector")).to_be_hidden()
+    panel = open_object_section(page, "完整文字属性")
+    expect(panel).to_be_visible()
+    panel.get_by_role("button", name="收起属性").tap()
+    expect(panel).to_be_hidden()
 
 
 if __name__ == "__main__":

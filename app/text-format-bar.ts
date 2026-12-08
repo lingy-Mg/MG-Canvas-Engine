@@ -254,9 +254,10 @@ export class TextFormatBar{
     const left=this.sheet?(v.left+v.right-width)/2:clamp(context.point.x,v.left+margin,v.right-margin-width);
     const top=this.occupied.reduce((top,obstacle)=>left<obstacle.right+margin&&left+width>obstacle.left-margin
       ?Math.max(top,obstacle.bottom+margin):top,v.top+margin);
-    panel.style.maxHeight=Math.max(1,v.bottom-top-margin)+"px";
+    const bottom=this.docked&&!this.root.hidden?Math.min(v.bottom,this.root.offsetTop):v.bottom;
+    panel.style.maxHeight=Math.max(1,bottom-top-margin)+"px";
     panel.style.left=left+"px";
-    panel.style.top=(this.sheet?v.bottom-margin-panel.offsetHeight:clamp(context.point.y,top,v.bottom-margin-panel.offsetHeight))+"px";
+    panel.style.top=(this.sheet?bottom-margin-panel.offsetHeight:clamp(context.point.y,top,bottom-margin-panel.offsetHeight))+"px";
     panel.style.bottom="auto";
   }
   hide(){this.root.hidden=true;this.close();this.target=undefined;this.object=false;this.overlapsTopic=undefined;}
@@ -276,11 +277,11 @@ export class TextFormatBar{
     if(this.root.dataset.layout!==layout)this.root.dataset.layout=layout;
     if(this.strip.getAttribute("aria-label")!==label)this.strip.setAttribute("aria-label",label);
     this.root.hidden=!this.docked&&(anchor.right<viewport.left||anchor.left>viewport.right||anchor.bottom<viewport.top||anchor.top>viewport.bottom);
-    if(this.root.hidden)return;
+    if(this.root.hidden){this.placeContext();return;}
     this.extras.hidden=!this.propertiesEnabled||!this.actions.some(a=>!a.hidden)&&!this.sections.some(s=>s.parts.some(p=>!p.hidden));
-    if(this.open?.fields&&!this.open.trigger?.getClientRects().length)this.close();
+    if(this.open?.fields&&this.open.trigger&&!this.open.trigger.getClientRects().length)this.close();
     if(this.object&&this.extras.hidden&&this.layerOrder.hidden){this.root.hidden=true;return;}
-    this.renderControls();this.place();
+    this.renderControls();this.place();this.placeContext();
   }
   private placePopup(x:number,y:number,barHeight:number,bar=this.root,strip=this.strip){
     const op=this.open,v=this.viewport;if(!op?.trigger||!v)return;
@@ -316,7 +317,7 @@ export class TextFormatBar{
     const a=this.anchor,v=this.viewport;if(!a||!v)return;
     const margin=6,gap=12,usable=Math.max(1,v.right-v.left-2*margin);
     this.root.style.maxWidth=Math.min(usable,1040)+"px";
-    const sheet=Boolean(this.sheet&&this.open?.fields);
+    const sheet=Boolean(this.sheet&&this.open?.fields&&this.open.trigger);
     const docked=this.docked||sheet;
     this.root.toggleAttribute("data-sheet-open",sheet);
     this.root.toggleAttribute("data-docked",docked);

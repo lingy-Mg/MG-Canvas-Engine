@@ -5,7 +5,7 @@ from pathlib import Path
 
 from project_test_utils import project_payload
 from playwright.sync_api import expect, sync_playwright
-from workspace_browser_controls import open_header_disclosure, open_mind_section, open_object_section, set_workspace_theme
+from workspace_browser_controls import open_header_disclosure, open_mind_section, open_object_actions, open_object_section, set_workspace_theme
 
 
 def show(page, panel):
@@ -174,8 +174,7 @@ def check_text(page, entry):
       p.remove();return family===ui && window.measured.includes(window.drawn.at(-1).font);
     }""")
     select(page, item["id"])
-    page.get_by_role("button", name="更多", exact=True).click()
-    page.get_by_role("button", name="编辑文字", exact=True).click()
+    open_object_actions(page).get_by_role("menuitem", name="编辑文字", exact=True).click()
     edit = page.locator("textarea.inline-text")
     expect(edit).to_have_value(text)
     assert edit.evaluate("""n=> {

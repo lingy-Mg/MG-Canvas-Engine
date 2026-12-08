@@ -192,7 +192,8 @@ def verify(page):
     converted = new_item()
     assert converted["kind"] == "text" and converted["text"] == exact
     assert (converted["id"], converted["at"]) == (item["id"], item["at"])
-    page.locator("#text-format-bar").get_by_role("button", name="转换为便签", exact=True).click()
+    canvas.press("Shift+F10")
+    page.get_by_role("menuitem", name="转换为便签", exact=True).click()
     expect(status).to_contain_text("已转换为便签")
     restored = new_item()
     assert restored["content"]["kind"] == "sticky" and restored["label"] == exact

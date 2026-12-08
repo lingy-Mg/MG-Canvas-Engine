@@ -1,4 +1,4 @@
-import React,{memo,useLayoutEffect,useRef} from "react";
+import React,{memo} from "react";
 import type {CSSProperties} from "react";
 import type {PropertyWidget} from "../property-view.ts";
 import {isMindLayout,type MindLayout} from "../../core/document.ts";
@@ -76,12 +76,6 @@ function MindSwatches({theme}:{theme:string}){
     style={{"--swatch-light":branch.line,"--swatch-dark":dark[i].line} as CSSProperties}/>)}</span>;
 }
 
-function Disclosure({field}:{field:Extract<PropertyWidget,{kind:"disclosure"}>}){
-  const content=useRef<HTMLDivElement>(null);
-  useLayoutEffect(()=>{content.current!.append(...field.parts);},[field]);
-  return <details className={field.className}><summary>{field.label}</summary><div ref={content} style={{display:"contents"}}/></details>;
-}
-
 /** Uncontrolled field values are synchronized by the current document transaction or the native IME. */
 export const PropertyField=memo(function PropertyField({field:f}:{field:PropertyWidget}){
   switch(f.kind){
@@ -123,7 +117,6 @@ export const PropertyField=memo(function PropertyField({field:f}:{field:Property
       {Object.entries(f.values).map(([v,title])=><label key={v}><input type="radio" name={f.name} value={v}/><span className="mind-choice-card">
         {f.setting==="theme"?<MindSwatches theme={v}/>:f.setting==="layout"?<MindLayoutGlyph layout={v}/>:
           <span className="mind-skin-icon" data-skin={v} aria-hidden="true"/>}<span>{title}</span></span></label>)}</div></fieldset>;
-    case "disclosure":return <Disclosure field={f}/>;
     case "action":return <button type="button" className={f.className??"button"} disabled={f.disabled} title={f.title} aria-label={f.title} onClick={f.run}>{f.label}</button>;
   }
 });

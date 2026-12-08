@@ -7,7 +7,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 
 from playwright.sync_api import expect, sync_playwright
-from workspace_browser_controls import open_mind_section, open_object_menu, open_object_section, set_workspace_theme
+from workspace_browser_controls import open_mind_section, open_object_actions, open_object_menu, open_object_section, set_workspace_theme
 from project_test_utils import project_payload
 
 
@@ -104,7 +104,25 @@ def run(page,preview,shots):
         choose(p,id);expect(bar).to_have_attribute("data-layout",kind);expect(bar).to_be_visible()
         check_rail(p)
         widths[kind]=bar.bounding_box()["width"]
-        expect(bar.get_by_role("button",name="图层顺序")).to_be_visible()
+        for label in ("图层顺序", "变换", "更多", "文档操作", "转换为便签", "转换为独立文字"):
+            expect(bar.get_by_role("button", name=label, exact=True)).to_be_hidden()
+        menu=open_object_menu(p)
+        command={"text":"转换为便签","sticky":"转换为独立文字","markdown":"转换为脑图"}[kind]
+        expect(menu.get_by_role("menuitem",name=command,exact=True)).to_be_enabled()
+        if shots:p.screenshot(path=shots/f"context-menu-{kind}.png")
+        menu.get_by_role("menuitem",name="图层顺序",exact=True).press("ArrowRight")
+        expect(p.locator("#arrange-submenu").get_by_role("menuitem",name="置于顶层")).to_be_visible()
+        p.keyboard.press("Escape")
+        menu.get_by_role("menuitem",name="变换…",exact=True).click()
+        fields=p.locator("#inspector")
+        x=fields.locator('[name="textX"]' if kind=="text" else '[name="x"]')
+        expect(x).to_be_focused()
+        old_x=x.input_value();x.fill(str(int(old_x)+10));x.press("Enter")
+        expect(x).to_be_visible()
+        assert export(p)["document"]["objects"][id]["at"]["x"]==int(old_x)+10
+        p.keyboard.press("Escape")
+        expect(p.locator("#canvas")).to_be_focused()
+        p.locator("#undo").click()
         assert widths[kind]<=min(1040,p.viewport_size["width"]-12) and strip.bounding_box()["height"]<52,(kind,widths,strip.bounding_box())
         size=strip.get_by_role("spinbutton",name="自定义字号");expect(size).to_have_count(1)
         if kind=="sticky":
@@ -310,7 +328,7 @@ def migrated(p,shots):
     expect(open_mind_section(p,"整图布局")).to_contain_text("整图大小")
     expect(p.locator("#mind-tools").get_by_role("button",name="图层顺序")).to_be_visible()
     choose(p,"open-path");react_control(bar.get_by_role("button",name="编辑顶点",exact=True))
-    choose(p,"qa-label");open_group("更多");react_control(options.locator("summary").first)
+    choose(p,"qa-label");open_group("完整文字属性");react_control(options.locator(".font-picker summary"))
     choose(p,"flow-submit");open_group("节点文字")
     label=options.get_by_role("textbox",name="节点文字");remove=options.get_by_role("button",name="删除节点")
     for control in [options,label,remove]:
@@ -397,8 +415,7 @@ def remounted(browser):
         p.goto(origin);p.evaluate("mountEditor()");ready(p);choose(p,"mind-heading")
         bar=p.locator("#text-format-bar")
         old_button=bar.get_by_role("button",name="24 像素",exact=True).element_handle()
-        bar.get_by_role("button",name="更多",exact=True).click()
-        p.locator("#inspector").get_by_role("button",name="编辑文字",exact=True).click()
+        open_object_actions(p).get_by_role("menuitem",name="编辑文字",exact=True).click()
         field=p.get_by_role("textbox",name="独立文字内容")
         expect(field).to_be_focused();field.fill("重挂后保留的输入");old_input=field.element_handle()
         p.evaluate("unmountEditor();mountEditor()");ready(p)

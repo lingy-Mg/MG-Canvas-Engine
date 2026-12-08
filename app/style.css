@@ -1006,7 +1006,6 @@ button:disabled{cursor:default;opacity:.45}
 #format-options:is([data-options=ink],[data-options=background]){display:flex;align-items:center;flex-wrap:wrap;gap:3px}
 #format-options input[type=text]{width:96px}
 #format-options input[type=color],.format-strip input[type=color]{width:30px;height:28px;padding:2px}
-.advanced-properties>summary{padding:6px 0;color:var(--secondary);cursor:pointer}
 .object-field-pages>.object-utilities{order:-1}
 #format-options:is([data-options=paper],[data-options=colors]){width:282px}
 #format-options:is([data-options=paper],[data-options=colors]) .format-group{flex-wrap:wrap;padding:4px 0;gap:2px;margin:0;border:0}

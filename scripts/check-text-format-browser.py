@@ -5,7 +5,7 @@ from pathlib import Path
 
 from project_test_utils import project_payload
 from playwright.sync_api import expect, sync_playwright
-from workspace_browser_controls import open_header_disclosure, open_mind_section, open_object_menu, open_object_section, set_workspace_theme
+from workspace_browser_controls import open_header_disclosure, open_mind_section, open_object_actions, open_object_menu, open_object_section, set_workspace_theme
 
 
 FIXTURES = Path(__file__).resolve().parents[1] / "docs/fixtures"
@@ -52,9 +52,7 @@ def group(page,label):
 
 
 def full_text(page):
-    group(page,"更多")
-    details=page.locator("details.advanced-properties")
-    if details.get_attribute("open") is None:details.locator(":scope>summary").click()
+    group(page,"完整文字属性")
 
 
 def contrast(fg, bg):
@@ -219,13 +217,11 @@ def text_panel(page,board,output):
 
 
 def toolbar(page,original,output):
-    panel=page.locator("#inspector")
     bar=page.locator("#text-format-bar")
     control=lambda key: bar.locator(f'.format-strip [data-format="{key}"]')
     expect(bar).to_be_visible()
     expect(control("strike")).to_be_hidden()
-    group(page,"更多")
-    panel.get_by_role("button",name="编辑文字").click()
+    open_object_actions(page).get_by_role("menuitem",name="编辑文字",exact=True).click()
     edit=page.locator("textarea.inline-text")
     text="文字 Ag 0123456789\n第二行中文 Mixed 09"
     edit.fill(text)
@@ -252,8 +248,7 @@ def toolbar(page,original,output):
     expect(edit).to_have_count(0)
     assert export_board(page)["document"]["objects"]["digits"]==original
     select(page,"digits")
-    group(page,"更多")
-    panel.get_by_role("button",name="编辑文字").click()
+    open_object_actions(page).get_by_role("menuitem",name="编辑文字",exact=True).click()
     edit.fill(text)
     group(page,"选择字体")
     bar.get_by_role("button",name="思源宋体",exact=True).click()

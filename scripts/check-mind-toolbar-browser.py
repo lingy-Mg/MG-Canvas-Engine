@@ -7,7 +7,7 @@ from subprocess import check_output
 
 from project_test_utils import project_payload
 from playwright.sync_api import expect, sync_playwright
-from workspace_browser_controls import open_mind_section, set_workspace_theme
+from workspace_browser_controls import open_mind_section, open_object_menu, set_workspace_theme
 
 
 def check(page, preview, shots, quick_add_only=False):
@@ -93,11 +93,7 @@ def check(page, preview, shots, quick_add_only=False):
             subject.screenshot(path=shots / (name + ".png"))
 
     def show(group, field):
-        if group == "文档操作":
-            if not field.is_visible():
-                bar.get_by_role("button", name=group, exact=True).click()
-        else:
-            open_mind_section(page, group)
+        open_mind_section(page, group)
         expect(field).to_be_visible()
         return field
 
@@ -116,10 +112,7 @@ def check(page, preview, shots, quick_add_only=False):
         frame()
 
     def action(group, name):
-        if group == "文档操作":
-            show(group, page.get_by_role("button", name=name, exact=True)).click()
-        else:
-            open_mind_section(page, group).get_by_role("button", name=name, exact=True).click()
+        open_mind_section(page, group).get_by_role("button", name=name, exact=True).click()
 
     bar = page.locator("#text-format-bar")
     dock = page.locator("#mind-tools")
@@ -538,9 +531,9 @@ def check(page, preview, shots, quick_add_only=False):
     card = current()
     assert card["kind"] == "shape" and card["label"] == markdown
     assert card["at"] == original["origin"]
-    action("文档操作", "复制为 Markdown")
+    open_object_menu(page).get_by_role("menuitem", name="复制为 Markdown", exact=True).click()
     assert page.evaluate("navigator.clipboard.readText()") == card["label"]
-    action("文档操作", "转换为脑图")
+    open_object_menu(page).get_by_role("menuitem", name="转换为脑图", exact=True).click()
     expect(page.locator("#status")).to_contain_text("已转换为脑图")
 
     def outline(tree, key):
