@@ -22,7 +22,7 @@ npx skills add lingy-Mg/MG-Canvas-Engine --skill mg-canvas-diagrams -a codex -a 
 
 > $mg-canvas-diagrams 读取技能自带的 `examples/mixed-layout.mgcanvas`，展开「上线排期」分支。
 
-读取工程只需要 Python 3。创建、修改和校验需要支持相应操作的图个明白 CLI 或 Node 源码 CLI。Windows PNG 导出和实时编辑需要配套的 Windows 工具。[安装与使用指南](docs/AI-CLI.md#安装与使用绘图技能) · [技能及示例画板](skills/mg-canvas-diagrams/SKILL.md)
+读取工程只需要 Python 3。创建、修改和校验需要支持相应操作的图个明白 CLI 或 Node 源码 CLI。Windows PNG 导出和实时编辑需要配套的 Windows 工具。[安装与使用指南](docs/AI-CLI.md#安装与使用绘图技能) · [技能及示例画板](skills/mg-canvas-diagrams/SKILL.md) · [skills.sh 技能页](https://skills.sh/lingy-mg/mg-canvas-engine/mg-canvas-diagrams)
 
 ## 本地开发
 
