@@ -1,6 +1,6 @@
-# MG Canvas Engine
+# 图个明白 · Map It Out
 
-在同一张无限画布上自由绘图、连接流程节点和编辑自动布局的思维导图。画板支持文字、Markdown 文档、便签、表格、图片和压感笔迹，可导出为包含图片的 `.mgcanvas` 工程。
+图个明白是一款无限画布工具，可以自由绘图、连接流程节点和编辑自动布局的思维导图。画板支持文字、Markdown 文档、便签、表格、图片和压感笔迹。保存为 `.mgcanvas` 后可继续编辑，也能用 AI 绘图技能读取或修改。
 
 ## 下载与许可
 
@@ -10,18 +10,19 @@
 
 ## 安装 AI 绘图技能
 
-可以用 Vercel 的 `skills` CLI 安装。先在包含本技能的源码目录运行以下命令。第一条只列出可安装技能，第二条将技能复制到当前项目的 Codex 和 Claude Code 技能目录。向其他项目安装时，在目标项目中运行，并将 `.` 换成源码目录的绝对路径。只用一个客户端时，保留对应的 `-a`。加 `-g` 可安装到个人目录，供多个项目使用。[CLI 命令参考](https://github.com/vercel-labs/skills/blob/main/docs/commands.md#skills-add) · [支持的客户端](https://github.com/vercel-labs/skills/blob/main/docs/agents.md)
+图个明白绘图技能 `mg-canvas-diagrams` 可读取 `.mgcanvas` 画板上的思维导图、流程、备注和附件。配合图个明白的命令行工具，可以新建或改图，再交付可继续编辑的 `.mgcanvas` 工程。
+
+有 Node.js 和 `npx` 时，在要使用技能的项目目录执行下面的命令。只用一个客户端时保留对应的 `-a`。要在多个项目使用时加 `-g`。
 
 ```sh
-npx skills add . --list
-npx skills add . --skill mg-canvas-diagrams -a codex -a claude-code --copy
+npx skills add lingy-Mg/MG-Canvas-Engine --skill mg-canvas-diagrams -a codex -a claude-code --copy
 ```
 
-在目标项目中可运行 `npx skills add lingy-Mg/MG-Canvas-Engine --skill mg-canvas-diagrams -a codex --copy`，直接从 GitHub 安装。也可在仓库名后用 `@标签` 或 `@完整提交号` 选择固定版本。[Git 来源与版本语法](https://github.com/vercel-labs/skills/blob/main/docs/commands.md#source-formats)
+安装后，在 Codex 的聊天框试用这句话。Claude Code 中可直接让助手用 `mg-canvas-diagrams` 完成同样的任务。
 
-从包含本技能的项目源码或共享副本取得整个 [`mg-canvas-diagrams`](skills/mg-canvas-diagrams) 目录，保留 `SKILL.md`、示例、参考文件和 `LICENSE`。Codex 个人安装放到 `~/.agents/skills/mg-canvas-diagrams`（Windows 为 `%USERPROFILE%\.agents\skills\mg-canvas-diagrams`）；随某个 Git 项目使用时放到该项目的 `.agents/skills/mg-canvas-diagrams`。安装后可用 `$mg-canvas-diagrams` 选用。其他支持 Agent Skills 的客户端可将同一目录放到该客户端的技能发现路径。[Codex 技能安装与分发](https://learn.chatgpt.com/docs/build-skills#where-codex-loads-local-skills) · [Agent Skills 格式规范](https://agentskills.io/specification)
+> $mg-canvas-diagrams 读取技能自带的 `examples/mixed-layout.mgcanvas`，展开「上线排期」分支。
 
-在本机运行或渲染画板还需要支持所用格式和布局的 MG Canvas。Windows 由 `mgcanvas.exe png --file` 后台生成 PNG，实时编辑才使用已打开的工作台及其 CLI 或 MCP。遇到较新样例，先用本机 `mgcanvas.exe --version` 和 `--help` 核对工具，再用样例 PNG 确认布局。[技能入口](skills/mg-canvas-diagrams/SKILL.md) · [桌面工具说明](docs/AI-CLI.md)
+读取工程只需要 Python 3。创建、修改和校验需要支持相应操作的图个明白 CLI 或 Node 源码 CLI。Windows PNG 导出和实时编辑需要配套的 Windows 工具。[安装与使用指南](docs/AI-CLI.md#安装与使用绘图技能) · [技能及示例画板](skills/mg-canvas-diagrams/SKILL.md)
 
 ## 本地开发
 

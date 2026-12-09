@@ -1,4 +1,36 @@
-# AI 画板 CLI
+# AI 绘图技能与 CLI
+
+## 安装与使用绘图技能
+
+安装 Node.js 和 Python 3 后，在目标项目目录执行一条对应的命令。
+
+| 客户端 | 项目内安装 |
+| --- | --- |
+| Codex | `npx skills add lingy-Mg/MG-Canvas-Engine --skill mg-canvas-diagrams -a codex --copy` |
+| Claude Code | `npx skills add lingy-Mg/MG-Canvas-Engine --skill mg-canvas-diagrams -a claude-code --copy` |
+
+加 `-g` 可安装到个人目录。本地克隆安装时，把 `lingy-Mg/MG-Canvas-Engine` 换成源码目录的绝对路径。手动给 Codex 安装时，复制整个 `skills/mg-canvas-diagrams/` 目录到项目的 `.agents/skills/` 或个人的 `~/.agents/skills/`，保留示例、参考文件和许可。GitHub 来源可加 `@标签` 或 `@完整提交号` 固定版本。[安装命令参考](https://github.com/vercel-labs/skills/blob/main/docs/commands.md#skills-add)
+
+### 用随附画板试用
+
+在 Codex 输入「`$mg-canvas-diagrams` 读取技能自带的 `examples/mixed-layout.mgcanvas`，展开『上线排期』分支」。在 Claude Code 中，把开头换成「使用 mg-canvas-diagrams 技能」。也可以从 GitHub 克隆的源码根目录直接运行脚本，只需 Python 3。
+
+```powershell
+$skill = 'skills/mg-canvas-diagrams'
+$board = Join-Path $skill 'examples/mixed-layout.mgcanvas'
+$tool = Join-Path $skill 'examples/mgcanvas.py'
+python -X utf8 $tool read $board
+python -X utf8 $tool read $board --map release-map --branch '上线排期'
+python -X utf8 $tool read $board --notes
+```
+
+### 制图、改图和导出
+
+- 新建画板时，可让助手「用 mg-canvas-diagrams 把 `审批.mmd` 做成可编辑流程图，保存为 `审批流程.mgcanvas`」。如果配有支持 `flowchart` 的后端，助手可直接调用 `new --mermaid`。
+- 修改现有画板时，提供文件名和具体节点或分支。助手先读取对象 ID 和工程修订，再提交修改，并重读核对。要修改当前 Windows 工作台中尚未保存的内容，明确说「修改当前窗口」。
+- 分享时索要可继续编辑的 `.mgcanvas`。如需 PNG，请提供整板、某个对象或区域的范围。渲染由 Windows CLI 和 WebView2 执行。
+
+GitHub 技能包包含 Python 脚本、示例和说明。编辑和渲染需要另行提供对应的工具。现有 Windows 0.2.0 发行包可用于其支持的旧格式渲染和实时控制。较新的 ZIP 工程、备注编辑、Markdown 或 Mermaid 磁盘导入及原生区域截图，需要支持相应能力的构建。可在计划制图前用 `mgcanvas.py tools` 检查实际后端，再按[磁盘工具用法](../skills/mg-canvas-diagrams/references/project.md#默认工作流)指定配套 CLI 或 Node 源码。
 
 ## Windows 桌面工作台
 

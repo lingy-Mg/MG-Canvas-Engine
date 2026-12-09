@@ -1,13 +1,15 @@
-"""Append the portable native mind map to a new copy of an MG Canvas export."""
+"""Append the portable native mind map to a new copy of a Map It Out export."""
 
 import argparse
 import json
 from pathlib import Path
 import re
 import uuid
+from zipfile import BadZipFile
+
+from project_file import open_package, write_new_copy
 
 
-PROJECT_LIMIT = 72 * 1024 * 1024
 SAFE_INTEGER = 2**53 - 1
 SEED = Path(__file__).with_name("native-map.mgcanvas")
 PROTOTYPE_NAMES = {
@@ -15,18 +17,6 @@ PROTOTYPE_NAMES = {
     "toLocaleString", "toString", "valueOf", "__defineGetter__", "__defineSetter__",
     "__lookupGetter__", "__lookupSetter__", "__proto__",
 }
-
-
-def read_package(path):
-    with path.open("rb") as stream:
-        data = stream.read(PROJECT_LIMIT + 1)
-    if len(data) > PROJECT_LIMIT:
-        raise ValueError("Project exceeds the desktop 72 MiB limit.")
-    package = json.loads(data.decode("utf-8-sig"))
-    version = package.get("version")
-    if package.get("format") != "mg-canvas.project" or type(version) is not int or version not in (1, 3):
-        raise ValueError("Expected a legacy (1) or editable (3) .mgcanvas project.")
-    return package
 
 
 def editable_map(mindmap):
@@ -51,35 +41,35 @@ def append_map(source, output, map_id, x, y):
     if abs(x) > SAFE_INTEGER or abs(y) > SAFE_INTEGER:
         raise ValueError("Map origin must use safe integer world coordinates.")
 
-    package = read_package(source)
-    legacy = package["version"] == 1
-    document = package["document"] if legacy else package
-    if legacy:
+    with open_package(SEED) as (seed, _):
+        mindmap = seed["document"]["objects"]["mind-delivery"]
+    mindmap.update(id=map_id, origin={"x": x, "y": y})
+    with open_package(source) as (package, archive):
+        document = package.get("document", package)
+        insert_map(document, mindmap)
+        size = write_new_copy(output, package, archive)
+    return {"path": str(output.resolve()), "boardId": document["id"], "mapId": map_id,
+            "rootId": mindmap["rootId"], "bytes": size}
+
+
+def insert_map(document, mindmap):
+    native = isinstance(document["objects"], dict)
+    if native:
         occupied = set(document["objects"]) | set(document["assets"])
         occupied.update(document.get("flowGroups", {}).get("members", {}))
     else:
         occupied = {item["id"] for item in document["objects"]}
         occupied.update(item["id"] for item in document.get("assets", []))
         occupied.update(document.get("groups", {}))
+    map_id = mindmap["id"]
     if map_id in occupied:
         raise ValueError(f"ID is already used by an object, asset or group: {map_id}")
 
-    mindmap = read_package(SEED)["document"]["objects"]["mind-delivery"]
-    mindmap.update(id=map_id, origin={"x": x, "y": y})
-    if legacy:
+    if native:
         document["objects"][map_id] = mindmap
         document["order"].append(map_id)
     else:
         document["objects"].append(editable_map(mindmap))
-    payload = json.dumps(package, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
-    encoded = payload.encode("utf-8", errors="backslashreplace")
-    if len(encoded) > PROJECT_LIMIT:
-        raise ValueError("Output exceeds the desktop 72 MiB limit.")
-
-    with output.open("xb") as stream:
-        stream.write(encoded)
-    return {"path": str(output.resolve()), "boardId": document["id"], "mapId": map_id,
-            "rootId": mindmap["rootId"], "bytes": len(encoded)}
 
 
 def main():
@@ -92,7 +82,7 @@ def main():
     args = parser.parse_args()
     try:
         result = append_map(args.source, args.out, args.id, args.x, args.y)
-    except (AttributeError, KeyError, OSError, TypeError, ValueError) as error:
+    except (AttributeError, BadZipFile, KeyError, OSError, RuntimeError, TypeError, ValueError) as error:
         parser.exit(1, f"{error}\n")
     print(json.dumps(result))
 

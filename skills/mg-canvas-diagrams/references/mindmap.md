@@ -1,6 +1,8 @@
 # 创建与补改原生脑图
 
-新脑图默认在后台用[易读工程](project.md)写原生 `mindmap`。桌面 `canvas_edit` 可用 `topic` 局部改已存在主题的 `text` 或 `collapsed`（以实时 Schema 为准），也可用 `update` 提交整张主题表或原生布局字段。创建脑图可写入磁盘工程或用工作台的脑图工具。桌面 `node` 创建流程形状。`addTopic`、`deleteTopic`、`moveTopic`、`setMapLayout` 和 `setBranchSide` 属于源码 Node CLI 的批次操作。
+阅读已有脑图时，先按[磁盘读取示例](project.md#先读目录再展开分支)取目标图的一层大纲或所问分支。纯文字需求可直接用这份 Markdown 回答。要判断左右分支、日期、表格内容或节点外观，再读取相关字段或局部渲染图。
+
+新脑图默认用[磁盘工具](project.md)从 Markdown 创建原生主题树。现有窗口支持 `mindmap` 操作时，可在 `canvas_edit` 提供新 `id`、空区的整数 `x`、`y` 与 `markdown`。局部修改用 `topic`、`addTopic`、`deleteTopic` 或 `moveTopic`，布局和侧别用 `setMapLayout`、`setBranchSide`。公开范围以当前磁盘操作目录或实时工具 Schema 为准。[种子示例](#创建并选择正确的画板)可用于不支持结构操作的旧版本。
 
 ## 选择方向与安排阅读顺序
 
@@ -27,9 +29,14 @@
 
 同一图的子树需要不同结构时，在分支起点主题写 `branchStructure:{"layout":"timeline","options":{"timelineFlow":"vertical"}}`。未覆写的子树继承上层，原来的主题 ID、父子层级和顺序继续有效。确认每个分支的结构都有实际用途，再核对混排后相邻子树、同侧顺序、轴与日期、数据行列及跨对象连线。[混排工程样例](../examples/mixed-layout.mgcanvas)
 
+用磁盘 `topic.fields` 可改 `date`、`completed`、`appearance`、`branchStructure` 和 `structureData`。嵌套字段会整体替换，先用 `inspect --id` 读取原值，再合并相关列或样式。时间轴按日历日期排布，未标日期的子项跟随最近的已排期父主题，其他未排期事项在轴末端，大纲顺序沿用原主题树。矩阵单元格与树型表格行列使用 `structureData`，普通画布表格的 `cell` 操作适用于独立的 `table` 对象。界面上可从「整图属性」调整布局与配色，从「分支操作」选「子分支结构」或改日期、外观和完成状态。
+
+后台新增里程碑可在同一批次先用 `addTopic` 指定 `newId`，再用 `topic` 对该 ID 设置 `date:"YYYY-MM-DD"`。工作台有「新增时间点」时可在时间轴工具条打开日期表单，也可点轴线空位采用预填日期。经轴线操作后复核实际日期、所属父主题和同日顺序。
+
 ## 大纲、完成状态与交付
 
-- 工作台可从 Markdown、OPML、Word `.docx` 或缩进大纲创建脑图。需要批改层级时用「大纲」视图，它和画布共用同一棵树。工作台可将脑图或选中分支复制为 Markdown，也可在脑图和 Markdown 文档卡之间转换。文本转换重建的是文字与层级，需要保留布局、日期、样式和端点时交付 `.mgcanvas`。
+- 工作台「导入脑图文件」支持 Markdown、OPML 和 Word `.docx`，「粘贴导入」支持缩进大纲。源内容已在 XMind 中时，可复制主题后在图个明白的空白画布粘贴成独立脑图，或选中目标主题粘贴到其下。粘贴保留主题文字、父子层级及同级顺序，可一步撤销。手头只有文件时，可用来源软件导出的 OPML 或 Markdown 走导入入口。无头 `new --markdown` 接收 UTF-8 Markdown。[实时窗口检查](desktop.md#找到并确认目标)
+- 「大纲」和画布共用同一棵树，适合重排、批改与勾选完成。可以把脑图或所选分支复制为 Markdown，也可与 Markdown 文档卡互转。要补充主题正文之外的作业说明，用[元素备注](project.md#元素备注)。保留布局、日期、备注、样式和端点时交付 `.mgcanvas`。
 - 叶主题可保存 `completed:true`，分支对勾按后代完成状态计算，折叠的后代也计入。文档 JSON 要用真正的换行字符交给编码器，或在手写 JSON 字符串中用 `\n`。
 - 交付可编辑主题树用 `.mgcanvas`，审阅图用无头 PNG。需要 PDF、SVG 或 PowerPoint 时使用支持这些格式的 Windows 工作台「导出脑图」菜单。SVG 保留矢量，PDF 和 PowerPoint 使用单页或单张的图片。导出前确认目标脑图和折叠状态。
 
@@ -89,7 +96,7 @@ if (!$png.ok) { throw ($png | ConvertTo-Json -Compress) }
 $appended, $png
 ```
 
-脚本支持兼容版（1）和易读版（3），在新文件中按原格式追加一个脑图，保留原对象、主题、分组、图片和包级元数据。可用 `--id` 指定空闲 ID，省略时随机分配。源快照不变，输出若已存在就停止。这个独立 `.mgcanvas` 与打开窗口各有自己的历史。继续实时编辑副本时，打开后核对窗口标题、新脑图 ID 和修订。大图可用 `png --file ... --id $appended.mapId` 补拍脑图。
+脚本支持原生 ZIP、兼容 JSON v1 和易读 JSON v3，在新文件中按原格式追加脑图。原对象、主题、分组、端点和包级元数据随副本保留，ZIP 中的图片与附件逐项按原始字节复制。可用 `--id` 指定空闲 ID，省略时随机分配。输出若已存在就停止。这个独立 `.mgcanvas` 与打开窗口各有自己的历史。继续实时编辑副本时，打开后核对窗口标题、新脑图 ID 和修订。大图可用 `png --file ... --id $appended.mapId` 补拍脑图。
 
 ## 运行分支编辑示例
 

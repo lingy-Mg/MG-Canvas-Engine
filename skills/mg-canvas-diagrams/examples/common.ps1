@@ -4,7 +4,7 @@ function Invoke-MgCommand {
     $exitCode = $LASTEXITCODE
     $result = $response | ConvertFrom-Json
     if ($exitCode -ne 0 -or !$result.ok) {
-        throw "MG Canvas exit $exitCode. $response"
+        throw "Map It Out exit $exitCode. $response"
     }
     $result
 }

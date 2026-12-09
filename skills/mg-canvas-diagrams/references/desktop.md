@@ -2,19 +2,24 @@
 
 ## 找到并确认目标
 
-MG Canvas Windows 安装包从 0.2.0 起附带桌面 CLI。先找 PATH 上的 `mgcanvas.exe`，再检查默认安装目录 `%LOCALAPPDATA%\MG Canvas`；自定义安装可从开始菜单快捷方式或正在运行的 `mg-canvas-desktop.exe` 的文件位置找到同目录 CLI。缺少时使用 [MG Canvas Windows 发行页](https://github.com/lingy-Mg/MG-Canvas-Engine/releases)。
+图个明白（Map It Out）的 Windows 安装包从 0.2.0 起附带桌面 CLI。先查 PATH，再从当前用户的安装记录查实际目录。0.2.17 起使用双语产品名，旧版使用 MG Canvas。也可从开始菜单快捷方式定位同目录的 CLI。[Windows 发行页](https://github.com/lingy-Mg/MG-Canvas-Engine/releases)
 
 ```powershell
 $found = Get-Command mgcanvas.exe -CommandType Application -ErrorAction SilentlyContinue
-$mg = if ($found) { $found.Source } else { Join-Path $env:LOCALAPPDATA 'MG Canvas\mgcanvas.exe' }
-if (!(Test-Path -LiteralPath $mg -PathType Leaf)) { throw 'Locate the installed mgcanvas.exe first.' }
+$mg = if ($found) { $found.Source } else {
+  foreach ($name in '图个明白 · Map It Out', 'MG Canvas') {
+    $entry = Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\$name" -ErrorAction SilentlyContinue
+    if ($entry.InstallLocation) { Join-Path $entry.InstallLocation.Trim('"') 'mgcanvas.exe'; break }
+  }
+}
+if (!$mg -or !(Test-Path -LiteralPath $mg -PathType Leaf)) { throw 'Locate the installed mgcanvas.exe first.' }
 & $mg --version
 & $mg --help
 ```
 
 仅当用户要求实时工作台编辑时查询 `& $mg tools`。CLI 与工作台需在同一 Windows 用户和登录会话。`NO_WINDOW` 时按需打开工作台，`NOT_READY` 时稍等并重试读取。核对 `& $mg read | ConvertFrom-Json` 返回的 `board.id/title/objectCount`、`revision`、`selection` 和已知对象。实时工具使用最近活动的工作台，CLI 没有按窗口句柄定址的选项。切换窗口或打开文件后重新核对。对无版本参数的视口和导出操作，在操作前后检查是否仍是目标。
 
-用户要求打开明确指定的工程时，可在工作台已运行的情况下使用 `& $mg open $projectPath`，或从资源管理器打开关联文件。新版会聚焦已打开的同一工程，不同工程默认开新窗口，也可按用户设置复用当前窗口。打开会影响焦点。已有画板的草稿和保存由工作台管理。需要独立副本时使用 `export`；后台新建画板直接写[易读工程](project.md)。
+用户要求打开明确指定的工程时，可在工作台已运行的情况下使用 `& $mg open $projectPath`，或从资源管理器打开关联文件。新版会聚焦已打开的同一工程，不同工程默认开新窗口，也可按用户设置复用当前窗口。打开会影响焦点。已有画板的草稿和保存由工作台管理。需要独立副本时使用 `export`，后台新建使用[磁盘工具](project.md)的 `new`。
 
 ## CLI 与 MCP
 
@@ -24,7 +29,9 @@ if (!(Test-Path -LiteralPath $mg -PathType Leaf)) { throw 'Locate the installed 
 | 桌面项目与图片 | `open PATH`、`export --out PATH`、`png (--active 或 --file PATH) --out PATH [--id ID] [--scale auto 或数值]`。CLI 在标准输出返回一行 JSON，通过 `ok` 与退出码检查。 |
 | 桌面 MCP stdio | 客户端配置 `mcpServers.mgcanvas.command` 为安装的 CLI 绝对路径，`args` 为 `["mcp"]`。客户端完成 MCP 初始化并用 `tools/list`、`tools/call`，后者的参数为 `{"name":"canvas_read","arguments":{"limit":1}}`。读工具结果 `structuredContent`，需要时可解析 `content` 的 JSON 文本。工具失败可见 `isError` 或 JSON-RPC `error`（桥接失败含 `error.data.code`）。 |
 
-桌面工具目录通常是 `canvas_read`、`canvas_edit`、`canvas_draw_flow`、`canvas_history`、`canvas_view`。桌面 MCP 复用这五个工具。`canvas_edit` 提供 `node`、`edge`、`update`、`remove`，新版还提供 `topic`、`cell`。能力以实时工具 Schema 为准。源码 Node CLI 的 `context`、`apply`、`new`、`verify` 和结构批次操作参见[磁盘工作流](project.md)。
+桌面 MCP 复用同一套 `canvas_read`、`canvas_edit`、`canvas_draw_flow`、`canvas_history`、`canvas_view`。先确认实际工具 Schema。支持结构编辑的版本可在 `canvas_edit` 新建脑图、增删移动主题、设置整图布局和主分支侧别，也可改节点、连线及普通表格单元格。磁盘 `disk-tools` 另有 `create`、`addImage`、`arrange`、`layoutFlow`、`addDownstream` 等操作，磁盘修订来自磁盘读取。需要操作 `canvas_edit` 未公布的字段时，按请求使用工作台界面或在已确认的磁盘副本上处理。[磁盘工作流](project.md)
+
+同一工程正在窗口里编辑时优先走实时工具，修改会进入工作台的撤销历史，落盘可用 Ctrl+S，交付独立快照可用 `export`。后台 `apply` 成功即保存，空闲且无未保存修改的工作台会重新载入原文件。有未保存修改时，工作台保留当前画板并在保存原路径时检查磁盘冲突。打开文件或切换窗口后重新核对目标，用当前入口的修订继续。
 
 PowerShell 传递含中文的参数可先写临时 UTF-8 文件，BOM 也受支持。下面的辅助函数可直接用于命令示例。它把 CLI 输出作为普通 JSON 读取。
 
@@ -43,6 +50,8 @@ function Invoke-MgTool([string]$Name, [hashtable]$Arguments) {
 ```
 
 ## 精确读取和局部编辑
+
+要总览当前窗口，使用 `canvas_read {"detail":"outline"}`。点名某支时加 `map` 和 `branch`，准备编辑时加 `includeIds:true`。确认返回的画板和修订后再写入。旧工作台的 Schema 若缺少 `outline`，可导出已确认修订的临时快照并用[磁盘工具](project.md)读分支。实时编辑以目标窗口当前修订为准。
 
 支持 `detail:"context"` 的版本返回 `mgcanvas-context/1`，可通过 `ids`、`kind`、`query` 搜索正文、主题（含折叠分支）和普通表格单元格。主题条目 `id` 是脑图 ID，`topicId` 是主题 ID，并带 `parentId`、`depth` 和从零开始的 `position`；单元格 `row`、`col` 也从零开始。带 `textTruncated` 的条目是摘录，完整对象用 `detail:"full"` 加 `ids` 读取，数据在 `objects[].object` 中，每页最多 10 个。继续翻页时保留原查询，传入 `nextOffset` 与上一页 `revision` 作为 `baseRevision`。
 
@@ -95,3 +104,10 @@ $export, $activePng, $filePng
 ```
 
 `export` 和 `png --active` 取已提交快照并返回 `revision`，应分别核对是否对应准备交付的版本。`png --file` 从指定磁盘文件渲染，可在桌面关闭后运行，依赖 Windows WebView2。省略 `--id` 就渲染全图，指定一个实际对象 ID 可拍单个对象（整棵脑图也是一个对象）。PNG 默认自动缩放，可选固定倍率 `0.05` 至 `8`。检查 `ok`、实际文件、`path`、`bytes`、`sha256` 和 PNG 的宽高。全图 PNG 的自动缩放可能使标签很小，可另用桌面局部适配检查入口与分支。需试重开时在明确的独立窗口打开副本并读回关键对象。
+
+| 用途 | 交付方式 |
+| --- | --- |
+| 继续修改或交接素材 | `.mgcanvas` 保留对象、图层、备注、日期、样式、绑定端点和内嵌资源。先 `verify`，再按任务重读关键字段。 |
+| 看全图与局部 | Windows「文件 → 导出 → 导出画板为 PNG」可选 100%–400%，或用 CLI 后台导出。大图可用多份局部图补充总览。Windows 工作台的整板导出使用可见图层。 |
+| 让人或 AI 阅读内容 | 空白处右键「复制整张画布为 Markdown」，或 Windows「文件 → 导出 → 导出为 Markdown」。包含折叠主题、流程组、表格和隐藏图层内容。文件导出会嵌入图片和绘制预览。只需一支时，优先从大纲复制所选分支或用磁盘 `read --map … --branch …`。 |
+| 在报告或演示中放一张脑图 | 在 Windows 选定目标脑图，进「文件 → 导出 → 导出脑图」。SVG 保留矢量图形和文字，PDF 与 PowerPoint 分别把图放在单页和单张幻灯片，遵循当前折叠状态。 |
