@@ -311,7 +311,7 @@ def check(browser, width, height):
             expect(panel).to_be_hidden()
 
         dock = page.locator("#main-tools")
-        default_tools, all_tools = {280: (5, 5), 320: (6, 6), 390: (6, 7), 844: (6, 8)}.get(width, (13, 15))
+        default_tools, all_tools = {280: (5, 5), 320: (6, 6), 390: (6, 7), 844: (6, 8)}.get(width, (14, 16))
 
         def check_dock(count):
             visible_tools = dock.locator("button.tool:visible")
@@ -338,6 +338,7 @@ def check(browser, width, height):
             check_dock(default_tools)
 
         if phone:
+            expect(page.locator("#tool-element-notes")).to_be_hidden()
             expect(page.locator(".header")).to_be_hidden()
             expect(dock.get_by_role("button", name="画布", exact=True)).to_have_count(0)
             canvas_bounds = page.locator("#canvas").bounding_box()

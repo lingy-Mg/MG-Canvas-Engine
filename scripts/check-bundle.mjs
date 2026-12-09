@@ -16,4 +16,8 @@ assert.doesNotMatch(html.replace(inlineIcon,""),/<script\b[^>]*\bsrc=|<link\b[^>
 const index=readFileSync("dist/app/index.html","utf8");
 assert.match(index,/<script type="module" src="\.\/main\.js"><\/script>/);
 assert.match(index,/<link rel="stylesheet" href="\.\/style\.css">/);
-console.log("Offline preview and HTTP entry use the same local React and CSS bytes.");
+const png=readFileSync("dist/ai-render.html","utf8");
+assert(png.includes("<!-- mgcanvas-input -->"));
+assert.match(png,/<script type="module" data-mgcanvas-png-renderer>[^<]/);
+assert.doesNotMatch(png,/<script\b[^>]*\bsrc=/i);
+console.log("Offline preview and HTTP entry use the same local React and CSS bytes. The PNG renderer is self-contained.");

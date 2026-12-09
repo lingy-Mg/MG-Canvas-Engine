@@ -16,7 +16,7 @@ const camera={offset:{x:0,y:0},zoom:1},raw=Uint8Array.of(0,1,255,50);
 function fixture(imageSize?:ImagePlacementSize){
   const editor=new EditorSession(demo,camera),vault=new AssetVault();
   const files=[{name:"巡检记录.xlsx",bytes:raw},{name:"空.txt",bytes:new Uint8Array()},
-    {name:"图.png",bytes:Uint8Array.fromBase64(png),image:{mime:"image/png" as const,pixelWidth:8,pixelHeight:5}}];
+    {name:"图.png",bytes:Uint8Array.from(Buffer.from(png,"base64")),image:{mime:"image/png" as const,pixelWidth:8,pixelHeight:5}}];
   assert(commitCanvasFiles(editor,vault,files,{x:100,y:50},editor.generation,imageSize));
   return {editor,vault,files};
 }

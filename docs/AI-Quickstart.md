@@ -65,7 +65,7 @@ python -X utf8 $tool png 审批流程.mgcanvas --out 审批流程.png
 
 将 `inspect` 返回的 ID 写入操作数组 JSON，然后用 `apply <工程> --rev <实际修订> --ops <操作数组.json>` 提交。可用 `new --markdown 计划.md` 创建脑图。查备注加 `read --notes`，列资源加 `read --assets`，区域导出用 `png --region X,Y,WIDTH,HEIGHT`。[操作参数与示例](AI-CLI.md) · [完整磁盘工作流](../skills/mg-canvas-diagrams/references/project.md)
 
-从源码读写时，先在克隆目录运行 `npm ci`，随后在子命令前加 `--repo <源码目录>`。读图、生成及事务编辑可用源码 CLI。上述 `mgcanvas.py png` 使用 Windows 原生渲染器。[源码开发 CLI](AI-CLI.md#仓库中的-node-cli)
+从源码读写时，先在克隆目录运行 `npm ci`，随后在子命令前加 `--repo <源码目录>`。读图、生成及事务编辑可用源码 CLI。上述 `mgcanvas.py png` 使用 Windows 原生渲染器。源码也可用 `node scripts/mgcanvas.mjs png` 导出 PNG，需要先构建，并准备 Python Playwright 和本地 Chromium 浏览器。[源码开发 CLI](AI-CLI.md#仓库中的-node-cli)
 
 ## 连接当前工作台
 

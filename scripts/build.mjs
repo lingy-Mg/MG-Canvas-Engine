@@ -104,7 +104,7 @@ if(pngDownload.outputFiles.length!==1||Object.keys(pngDownload.metafile.inputs).
 const pngPage=`<!doctype html><html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' blob:; img-src blob: data:; connect-src 'none'; base-uri 'none'">
 </head><body><!-- mgcanvas-input --><canvas id="png-canvas"></canvas><a id="png-download" download="canvas.png">PNG</a><output id="status"></output>
-<script type="module">${pngBoot}</script></body></html>`;
+<script type="module" data-mgcanvas-png-renderer>${pngBoot}</script></body></html>`;
 await writeFile("dist/ai-render.html",pngPage);
 console.log("Built dist/app/index.html, dist/"+previewFile+" and dist/ai-render.html");
 

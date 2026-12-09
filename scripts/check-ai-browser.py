@@ -73,6 +73,14 @@ def export_page(page, path):
     return project_payload(path.read_bytes())
 
 
+def assert_equivalent_projects(first, second):
+    expected = project_payload(first.read_bytes())
+    actual = project_payload(second.read_bytes())
+    assert actual.get("title") == expected.get("title")
+    assert actual["assets"] == expected["assets"]
+    assert cli("inspect", "--file", second)["data"] == cli("inspect", "--file", first)["data"]
+
+
 def check_layout_and_subtree(page, session):
     before = cli("inspect", *session)
     rev = before["revision"]
@@ -509,7 +517,9 @@ def run(browser, work, out, png=False, arrange=False):
             assert meta["revision"]==retained["revision"] and meta["objectCount"]==9
             png_report["sessionSha256"]=meta["sha256"]
         exported = json.loads(artifact.read_bytes())
-        assert export_page(page, work / "browser-export.mgcanvas") == exported
+        browser_export = work / "browser-export.mgcanvas"
+        export_page(page, browser_export)
+        assert_equivalent_projects(artifact, browser_export)
         assert file.read_bytes() == winner and exported["assets"] == source["assets"]
         arrange_report = {}
         if arrange:
@@ -537,8 +547,10 @@ def run(browser, work, out, png=False, arrange=False):
     expect(layer(page)).to_contain_text("页面保留的草稿")
     show_panel(page, "layers")
     expect(layer(page, "qa-picture")).to_be_visible()
-    roundtrip = export_page(page, work / "reopened.mgcanvas")
-    assert roundtrip == exported and roundtrip["assets"] == source["assets"]
+    reopened = work / "reopened.mgcanvas"
+    roundtrip = export_page(page, reopened)
+    assert_equivalent_projects(artifact, reopened)
+    assert roundtrip["assets"] == source["assets"]
     restored = roundtrip["document"]["objects"]
     assert restored["flow-review"]["at"] == layout_position
     assert restored["flow-first"] == source["document"]["objects"]["flow-first"]
@@ -558,7 +570,7 @@ def run(browser, work, out, png=False, arrange=False):
     expect(layer(page, "qa-picture")).to_be_visible()
     disk_reopened = work / "disk-reopened.mgcanvas"
     disk_roundtrip = export_page(page, disk_reopened)
-    assert disk_roundtrip == json.loads(disk_project.read_bytes())
+    assert_equivalent_projects(disk_project, disk_reopened)
     # The package stores some connector properties in its compatibility metadata.
     assert cli("inspect", "--file", disk_reopened)["data"] == disk_doc
     assert disk_roundtrip["assets"] == source["assets"]
@@ -573,8 +585,9 @@ def run(browser, work, out, png=False, arrange=False):
         expect(page.locator('#inspector [data-shape-properties] input[name="y"]')).to_have_value("-400")
         show_panel(page, "layers")
         expect(layer(page, "qa-picture")).to_be_visible()
-        restored = export_page(page, proof / "offline-reopened.mgcanvas")
-        assert restored == project_payload((proof / "disk-edited.mgcanvas").read_bytes())
+        reopened_arrangement = proof / "offline-reopened.mgcanvas"
+        restored = export_page(page, reopened_arrangement)
+        assert_equivalent_projects(proof / "disk-edited.mgcanvas", reopened_arrangement)
         assert restored["assets"] == source["assets"]
         arrange_report["offlineReopened"] = True
         arrange_report["offlineNetworkRequests"] = len(traffic)

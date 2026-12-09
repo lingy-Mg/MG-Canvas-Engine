@@ -60,6 +60,8 @@ jobs:
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           npm run verify
+          New-Item -ItemType Directory -Force dist/qa | Out-Null
+          node scripts/mgcanvas.mjs png --file docs/fixtures/Book-Swap.mgcanvas --out dist/qa/source-cli.png
           npm run desktop:assets
           npm run check:desktop
           cargo test --manifest-path src-tauri/Cargo.toml --target x86_64-pc-windows-msvc --release --locked --features custom-protocol

@@ -337,7 +337,7 @@ button:disabled{cursor:default;opacity:.45}
   content:"";position:absolute;inset-block-start:7px;inset-inline-end:8px;width:7px;height:7px;
   border-radius:50%;background:var(--focus);box-shadow:0 0 0 2px var(--surface)
 }
-:root:has(.android-workspace[data-phone]) #tool-element-notes{display:none}
+.android-workspace[data-phone] #main-tools #tool-element-notes{display:none}
 .mind-outline-note{display:grid;place-items:center;width:24px;flex:none;color:var(--accent-ink)}
 .element-note-bubbles{
   position:absolute;inset:0;z-index:1;pointer-events:none;
@@ -1258,6 +1258,9 @@ button:disabled{cursor:default;opacity:.45}
 
 .android-workspace:not([data-phone]) #main-tools{
   width:min(1040px,calc(100% - 20px));max-width:none;gap:2px;padding:4px;overflow:visible
+}
+@media(max-width:764px){
+  .android-workspace:not([data-phone]) #main-tools{width:calc(100% - 8px);gap:0;padding-inline:0}
 }
 .android-workspace:not([data-phone]) #main-tools>.dock-group{display:contents}
 .android-workspace:not([data-phone]) #main-tools .tool{

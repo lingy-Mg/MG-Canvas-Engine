@@ -1,6 +1,6 @@
 [package]
 name = "mg-canvas-desktop"
-version = "0.2.34"
+version = "0.2.35"
 edition = "2021"
 description = "图个明白桌面工作台 · Map It Out desktop workbench"
 default-run = "mg-canvas-desktop"
