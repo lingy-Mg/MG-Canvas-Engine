@@ -11,6 +11,8 @@ mod desktop_recovery;
 #[cfg(windows)]
 mod desktop_settings;
 #[cfg(windows)]
+mod desktop_shutdown;
+#[cfg(windows)]
 mod desktop_windows;
 #[cfg(not(target_os = "android"))]
 mod workbench_menu;
@@ -24,6 +26,7 @@ mod workbench {
     };
     use super::desktop_queue::Job;
     use super::desktop_settings::{instance_storage, PreferenceChange, ProjectSettings};
+    use super::desktop_shutdown::watch_session_end;
     use super::desktop_windows::{
         closed_workbench, OpenOrigin, OpenRoute, OpeningProject, ProjectFiles, ProjectWindow,
         Workbenches,
@@ -164,9 +167,11 @@ mod workbench {
         config.label = label.to_owned();
         config.visible = visible;
         config.focus = visible;
-        WebviewWindowBuilder::from_config(app, &config)
+        let window = WebviewWindowBuilder::from_config(app, &config)
             .and_then(|builder| builder.on_navigation(workbench_page).build())
-            .map_err(|error| error.to_string())
+            .map_err(|error| error.to_string())?;
+        watch_session_end(&window);
+        Ok(window)
     }
 
     fn activate(window: &WebviewWindow) {
@@ -1233,12 +1238,14 @@ mod workbench {
                 let settings = ProjectSettings::for_app(app.path().app_local_data_dir().ok());
                 let workbenches = app.state::<Workbenches>();
                 workbenches.init_settings(settings);
+                let main = app.get_webview_window("main").expect("main workbench");
+                watch_session_end(&main);
                 let initial = match request {
                     Request::Open { path } => Some((path, false)),
                     _ => workbenches.startup_project().map(|path| (path, true)),
                 };
                 if initial.is_none() {
-                    reveal(&app.get_webview_window("main").expect("main workbench"))?;
+                    reveal(&main)?;
                 }
                 start_server.send((app.handle().clone(), initial))?;
                 Ok(())

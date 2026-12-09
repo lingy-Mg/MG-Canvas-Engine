@@ -58,6 +58,7 @@ export class DesktopAutosave {
     }).finally(()=>{this.running=undefined;this.schedule();this.report();});
     this.report();return this.running;
   }
+  waitForWrite(){return this.running;}
   async flush():Promise<boolean>{
     this.stopTimer();
     while(!this.stopped&&(this.running||this.pending)){

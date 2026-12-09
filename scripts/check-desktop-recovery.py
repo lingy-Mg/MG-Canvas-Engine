@@ -31,7 +31,7 @@ def wait_for(check, timeout=20):
     raise AssertionError(f"Timed out waiting for {check.__name__}")
 
 
-def assert_custom_title_bar(pid):
+def workbench_windows(pid):
     user32 = ctypes.WinDLL("user32", use_last_error=True)
     handles = []
     callback = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
@@ -49,18 +49,36 @@ def assert_custom_title_bar(pid):
     user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
     user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
     user32.EnumWindows.argtypes = [callback, wintypes.LPARAM]
+    assert user32.EnumWindows(owned_window, 0)
+    return set(handles)
+
+
+def assert_custom_title_bar(pid):
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
     user32.GetMenu.argtypes = [wintypes.HWND]
     user32.GetMenu.restype = wintypes.HMENU
     user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
     user32.ClientToScreen.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.POINT)]
     user32.GetDpiForWindow.argtypes = [wintypes.HWND]
-    assert user32.EnumWindows(owned_window, 0) and len(handles) == 1, handles
-    hwnd = handles[0]
+    handles = workbench_windows(pid)
+    assert len(handles) == 1, handles
+    hwnd, = handles
     assert not user32.GetMenu(hwnd)
     outer, client = wintypes.RECT(), wintypes.POINT()
     assert user32.GetWindowRect(hwnd, ctypes.byref(outer)) and user32.ClientToScreen(hwnd, ctypes.byref(client))
     assert 0 <= client.y - outer.top <= 8 * user32.GetDpiForWindow(hwnd) / 96
     return hwnd
+
+
+def query_end_session(hwnd):
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    result = ctypes.c_size_t()
+    user32.SendMessageTimeoutW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM,
+                                         wintypes.UINT, wintypes.UINT, ctypes.POINTER(ctypes.c_size_t)]
+    user32.SendMessageTimeoutW.restype = ctypes.c_ssize_t
+    # Only query the workbench. This does not end the Windows session.
+    assert user32.SendMessageTimeoutW(hwnd, 0x0011, 0, 0, 0x0003, 1000, ctypes.byref(result))
+    assert result.value == 1
 
 
 def workbench_menu(page, command):
@@ -121,7 +139,7 @@ def read_checkpoint(path):
         draft, inserted = payload[12:12+draft_size], payload[12+draft_size:]
         content = anchor[:prefix] + inserted + anchor[len(anchor)-suffix:]
         frames = frames[36+size:]
-    return base, json.loads(draft), project_payload(content)
+    return base, json.loads(draft), project_payload(content.decode("utf-8"))
 
 
 def verify(cli, gui, directory, shots):
@@ -299,6 +317,51 @@ def verify(cli, gui, directory, shots):
         assert reopened["document"]["objects"]["flow-submit"]["label"] == close_value
         assert reopened["assets"] == json.loads(original)["assets"]
         print("Verified the Windows workbench menu, zoom, settings, forced-exit recovery and save on menu close.")
+
+        running, port = launch("session-end", project)
+        wait_for(lambda: (current if (current := state()) and current["board"]["id"] == "meeting-room-mobile-qa" else None))
+        with sync_playwright() as pw:
+            browser = pw.chromium.connect_over_cdp(f"http://127.0.0.1:{port}", timeout=15000)
+            context = browser.contexts[0]
+            page = context.pages[0]
+            hwnd = assert_custom_title_bar(running.pid)
+            value = "计划关机时写回工程的修改"
+            field = edit_label(page, value)
+            field.press("Enter")
+            query_end_session(hwnd)
+            wait_for(lambda: project_payload(project.read_bytes())["document"]["objects"]["flow-submit"]["label"] == value)
+            wait_for(lambda: not sidecar.exists())
+            assert not page.is_closed()
+
+            field = edit_label(page, "关机时保留正在输入的草稿")
+            query_end_session(hwnd)
+            wait_for(lambda: sidecar.exists() and (read_checkpoint(sidecar)[1] or {}).get("value") == "关机时保留正在输入的草稿")
+            expect(field).to_be_focused()
+            assert project_payload(project.read_bytes())["document"]["objects"]["flow-submit"]["label"] == value
+
+            with context.expect_page() as created:
+                page.evaluate("window.__TAURI_INTERNALS__.invoke('desktop_new_project', {})")
+            blank = created.value
+            blank.locator("#desktop-settings-open").press("Enter")
+            settings = blank.locator("#desktop-settings")
+            settings.locator("#close-choose-path").check()
+            settings.get_by_role("button", name="关闭设置").press("Enter")
+            label = "关机时保留未命名画板"
+            edit = blank.evaluate("""async label => {
+                const read = (await mgCanvasTools.callTool('canvas_read', {})).structuredContent;
+                return (await mgCanvasTools.callTool('canvas_edit', {baseRevision:read.revision,
+                    operationId:'session-end', operations:[{op:'node', id:'flow-submit', label, x:0, y:0}]})).structuredContent;
+            }""", label)
+            assert edit["ok"], edit
+            second_hwnd, = wait_for(lambda: workbench_windows(running.pid) - {hwnd})
+            query_end_session(second_hwnd)
+            directory_key = hashlib.sha256(env["MGCANVAS_INSTANCE"].encode()).hexdigest()
+            recovery = temporary / "mgcanvas-instances" / directory_key / "recovery"
+            draft = wait_for(lambda: next(iter(recovery.glob("*.mgcanvas-recovery")), None))
+            assert read_checkpoint(draft)[2]["document"]["objects"]["flow-submit"]["label"] == label
+            expect(blank.locator("dialog[open]")).to_have_count(0)
+            expect(blank.locator("#project-title")).to_have_text("未命名")
+        print("Verified immediate session-end replies and saves for bound projects, active text and unnamed workbenches.")
     finally:
         for process in processes:
             if process.poll() is None:

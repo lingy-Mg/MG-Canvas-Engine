@@ -28,7 +28,7 @@ npm run desktop:build
 
 安装向导在新装和升级时自动使用 Windows 显示语言。中文 Windows 直接进入简体中文向导，其他语言使用英文。验收时可从曾保存英文的旧版升级，确认中文 Windows 直接显示中文欢迎页和升级提示。静默安装可继续使用 `/S`。
 
-已有 Windows 桌面和命令行二进制时，可运行 `python scripts/check-desktop-recovery.py --gui 路径/mg-canvas-desktop.exe --cli 路径/mgcanvas.exe`。脚本在隔离实例中检查工作台菜单、画布导航、强制结束后的恢复和正常关闭时的保存，并通过 Python Playwright 连接 WebView2。
+已有 Windows 桌面和命令行二进制时，可运行 `python scripts/check-desktop-recovery.py --gui 路径/mg-canvas-desktop.exe --cli 路径/mgcanvas.exe`。脚本通过 Python Playwright 连接隔离实例的 WebView2，检查工作台菜单、画布导航、强制结束后的恢复和正常关闭时的保存。脚本也会向测试窗口发送关机查询，检查窗口答复和保存结果。Windows 会话会继续运行。
 
 运行 `python scripts/check-desktop-windows.py --gui 路径/mg-canvas-desktop.exe --cli 路径/mgcanvas.exe`，验收工程窗口去重、两种打开方式、复用时的恢复与保存，以及正常退出后立即重启时的两种启动行为。脚本检查新窗口打开工程后可见、有恢复草稿时会显示选择框，并模拟设置文件被占用，验证同一路径可重试，以及强制结束后按最后一次成功写入的路径启动。脚本通过 Python Playwright 连接隔离实例的 WebView2，并操作 Windows 原生窗口。
 

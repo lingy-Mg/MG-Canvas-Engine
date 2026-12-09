@@ -159,7 +159,7 @@ import type {WorkspaceSource} from "./workspace-source.ts";
 export function startEditor(hosts:{viewport:HTMLElement;canvas:HTMLCanvasElement;feedback:HTMLCanvasElement},ui:WorkspaceUI,source:WorkspaceSource){
 const root=hosts.viewport.closest<HTMLElement>("#workspace")!.parentElement!;
 const lifetime=new AbortController();
-type NativeEvents=HTMLElementEventMap&WindowEventMap&DocumentEventMap&{pointerrawupdate:PointerEvent;"mgcanvas-close-request":Event;"mgcanvas-menu":CustomEvent<string>;"mgcanvas-project-settings-changed":Event};
+type NativeEvents=HTMLElementEventMap&WindowEventMap&DocumentEventMap&{pointerrawupdate:PointerEvent;"mgcanvas-close-request":Event;"mgcanvas-session-ending":Event;"mgcanvas-menu":CustomEvent<string>;"mgcanvas-project-settings-changed":Event};
 function listen<K extends keyof NativeEvents>(target:EventTarget|undefined|null,type:K,callback:(event:NativeEvents[K])=>void,options:boolean|AddEventListenerOptions={}){
   if(!target)return;
   const opts=typeof options==="boolean"?{capture:options}:options;
@@ -3818,14 +3818,18 @@ async function writeDesktopCheckpoint():Promise<string|null>{
     return await checkpoint()??(error instanceof Error?error.message:String(error));
   }
 }
-function saveToProjectFile(mode?:DesktopSaveMode,switching=false):Promise<boolean>{
+
+function saveToProjectFile(mode?:DesktopSaveMode,reason?:"switching"|"shutdown"):Promise<boolean>{
   if(desktopSaveTask)return desktopSaveTask;
-  if(storageRead==="checking"||reopening&&!switching||saving||importsBusy()||textOverlay.active||ink.drawing)return Promise.resolve(false);
+  if(storageRead==="checking"||reopening&&reason!=="switching"||saving||importsBusy()||textOverlay.active||ink.drawing)return Promise.resolve(false);
   const generation=editor.generation;
   saving++;savedHint=undefined;desktopSaveError=undefined;updateStatus();
   desktopSaveTask=(async()=>{
     try{
-      await desktopAutosave?.flush();
+      // A project write stages its own recovery. During shutdown only wait for
+      // a checkpoint already in flight, which may change the file binding.
+      if(reason==="shutdown")await desktopAutosave?.waitForWrite();
+      else await desktopAutosave?.flush();
       if(lifetime.signal.aborted||generation!==editor.generation)return false;
       const revision=editor.history.revision;
       const nodeName=desktopNodeName();
@@ -3853,7 +3857,7 @@ function saveToProjectFile(mode?:DesktopSaveMode,switching=false):Promise<boolea
 }
 
 async function preserveDesktopBeforeOpen():Promise<boolean>{
-  if(desktopFileId&&desktopChanged&&await saveToProjectFile(undefined,true))return true;
+  if(desktopFileId&&desktopChanged&&await saveToProjectFile(undefined,"switching"))return true;
   return await desktopAutosave!.flush();
 }
 
@@ -4589,7 +4593,14 @@ async function chooseDesktopProject(copy=false,recent?:string){
   finally{choosingDesktopFile=false;updateStatus();}
 }
 ui.on("desktop-open","click",()=>void chooseDesktopProject());
-if(desktop)listen(window,"mgcanvas-close-request",()=>void requestDesktopClose());
+if(desktop){
+  listen(window,"mgcanvas-close-request",()=>void requestDesktopClose());
+  listen(window,"mgcanvas-session-ending",async()=>{
+    if(!desktopChanged||reopening||closingDesktop||desktopSaveTask)return;
+    if(desktopFileId&&!choosingDesktopFile&&await saveToProjectFile("current","shutdown"))return;
+    if(!reopening&&!closingDesktop&&!desktopSaveTask)await desktopAutosave!.flush();
+  });
+}
 async function requestDesktopClose(){
   if(closingDesktop)return;
   if(reopening||importing||choosingDesktopFile){
