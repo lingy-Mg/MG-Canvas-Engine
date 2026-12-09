@@ -1229,8 +1229,13 @@ def verify_desktop_bridge(context, url):
     assert not downloads, downloads
     assert latest_revision == read()["revision"]
     expect(page.locator("#status")).to_contain_text("已自动保存恢复文件")
-    checkpoint = page.evaluate("desktopTestFiles.checkpoints.at(-1)")
-    assert checkpoint["fileId"] == "original-file" and project_payload(checkpoint["encoded"])["document"] == latest["document"]
+    # A later draft-only checkpoint can refer to the existing saved project without uploading it again.
+    checkpoint = page.evaluate("""() => desktopTestFiles.checkpoints.findLast(
+        item => item.fileId === "original-file" && typeof item.encoded === "string")
+    """)
+    assert checkpoint, "The project did not write a full recovery checkpoint."
+    recovered = project_payload(checkpoint["encoded"])
+    assert recovered["document"] == latest["document"] and recovered["assets"] == latest["assets"]
     page.evaluate("bytes => localStorage.setItem('mg-canvas-engine:m1:board', bytes)", encoded)
     page.reload()
     assert not project_payload(invoke("snapshot")["encoded"])["document"]["order"]
