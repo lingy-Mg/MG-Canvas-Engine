@@ -19,6 +19,8 @@ import tempfile
 import uuid
 
 from PIL import Image, ImageCms, ImageDraw
+from project_test_utils import project_payload
+from workspace_browser_controls import open_header_disclosure, set_workspace_theme
 
 
 SIZE = (128, 96)
@@ -260,8 +262,9 @@ def run(opts):
                         expect(p.locator("#status")).to_contain_text("项目已打开")
                     def save():
                         with p.expect_download() as dl:
+                            open_header_disclosure(p, "file-history")
                             p.locator("#project-export").click()
-                        return json.loads(Path(dl.value.path()).read_bytes())
+                        return project_payload(Path(dl.value.path()).read_bytes())
                     def settle():
                         p.evaluate("new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))")
                     load(doc)
@@ -313,20 +316,20 @@ def run(opts):
                     row["deviceOrigin"]=[tx,ty]
                     xy = [[math.floor(tx+px), math.floor(ty+py)] for px,py in POINTS]
                     for theme in ("light","dark"):
-                        p.locator("#theme-"+theme).check()
+                        set_workspace_theme(p, theme)
                         settle()
                         rgb = points(p,xy)
                         image = Image.open(io.BytesIO(canvas.screenshot())).convert("RGB")
                         screen = [list(image.getpixel(tuple(pt))) for pt in xy]
                         assert screen == rgb, (theme, rgb, screen)
                         row["themes"][theme] = {"canvas":rgb, "screenshot":screen}
-                    p.locator("#theme-light").check()
+                    set_workspace_theme(p, "light")
                     settle()
                     row["lightAfterThemeRoundTrip"]=points(p,xy)
                     load(doc)
                     expect(p.locator("#layers .layer")).to_have_count(0)
                     for theme, values in row["themes"].items():
-                        p.locator("#theme-"+theme).check()
+                        set_workspace_theme(p, theme)
                         settle()
                         bg = points(p,xy)
                         expected = [[round((ch*rgba[3]+back*(255-rgba[3]))/255) for ch,back in zip(rgb,bgp)]

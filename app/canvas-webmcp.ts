@@ -1,4 +1,5 @@
 import type {CanvasTools} from "../platform/canvas-tools.ts";
+import {abortOnEither} from "../platform/abort-signal.ts";
 
 type ModelContext={registerTool:(definition:Record<string,unknown>,options:{signal:AbortSignal})=>Promise<void>|void};
 type WithContext={modelContext?:ModelContext};
@@ -7,7 +8,7 @@ export async function exposeCanvasTools(host:Window,doc:Document,tools:CanvasToo
   const controller=new AbortController();
   const facade:CanvasTools=lifetime?{
     listTools:()=>tools.listTools(),
-    callTool:(name,args,signal)=>tools.callTool(name,args,signal?AbortSignal.any([lifetime,signal]):lifetime),
+    callTool:(name,args,signal)=>tools.callTool(name,args,signal?abortOnEither(lifetime,signal):lifetime),
   }:tools;
   Object.defineProperty(host,"mgCanvasTools",{value:Object.freeze(facade),configurable:true});
   const hide=(event:PageTransitionEvent)=>{if(!event.persisted)dispose();};

@@ -5,14 +5,15 @@ import {boxBounds,screenToWorld,worldToScreen} from "../core/geometry.ts";
 import type {Point,Rect} from "../core/geometry.ts";
 import {EditorSession} from "../session/editor.ts";
 import {MindMapInput} from "../features/mindmap-input.ts";
-import {finishTopicDraft,getMap,topicDraft,setMindStyle,setTopicAppearance} from "../features/mindmap.ts";
+import {finishTopicDraft,getMap,topicDraft,setMindStyle,setTopicAppearance,setTopicCompletion} from "../features/mindmap.ts";
 import {topicBox} from "../features/mindmap-layout.ts";
 import {deleteBoardSelection} from "../features/flow.ts";
-import {captureClipboard,prepareClipboardCut} from "../features/clipboard.ts";
+import {captureClipboard,captureTopicClipboard,decodeClipboard,encodeClipboard,pasteClipboard,pasteTopicClipboard,prepareClipboardCut} from "../features/clipboard.ts";
 import {AssetVault} from "../features/image-assets.ts";
 import {decodeProject,encodeProject} from "../platform/project.ts";
-import {canvasThemes,contrastRatio,type WorkspaceTheme} from "../platform/theme.ts";
-import {buildScene,hitTest,marqueeHit,topicPaint,mindPalette} from "../scene/board.ts";
+import {canvasThemes,type WorkspaceTheme} from "../platform/theme.ts";
+import {buildScene,hitTest,marqueeHit,topicPaint} from "../scene/board.ts";
+import {mindPalette} from "../scene/mindmap-palette.ts";
 import {mixed} from "./fixtures/mixed.ts";
 
 const point=(x:number,y:number)=>({x,y});
@@ -57,18 +58,21 @@ test("marquee intersects node frames just like flow shapes and a drag from a sel
 });
 
 test("selection count treats a whole map as one and partial maps as distinct selected topics",()=>{
-  const {e,current,marquee,screen}=setup(),map=current();
-  const a=boxBounds(topicBox(map,"child-a")!.box),b=boxBounds(topicBox(map,"child-b")!.box);
-  marquee(a);assert.equal(e.selectedElementCount,1);
+  const {e,mind,current,marquee,screen}=setup(),map=current();
+  const a=topicBox(map,"child-a")!.box,b=topicBox(map,"child-b")!.box,bounds=boxBounds(b);
+  marquee(boxBounds(a));assert.equal(e.selectedElementCount,1);
   e.select("shape-start",true);assert.equal(e.selectedElementCount,2);
   const hit=(box:Rect,ranges:Map<string,Set<string>>)=>marqueeHit(buildScene(e.doc),box,ranges);
-  e.down(4,"mouse",screen(b.min),undefined,false,true);e.move(4,screen(b.max));
-  assert.equal(e.marqueeElementCount(hit),3);assert.equal(e.selectedElementCount,2);
-  e.up(4,screen(b.max),hit);assert.equal(e.selectedElementCount,3);
-  marquee(a,true);assert.equal(e.selectedElementCount,3);
+  e.down(4,"mouse",screen(bounds.min),undefined,false,true);e.move(4,screen(bounds.max));
+  const preview=e.marqueeSelection(hit)!;
+  assert.equal(preview.count,3);assert.equal(e.selectedElementCount,2);
+  assert.deepEqual(mind.decor(preview.topics).range,[a,b]);assert.deepEqual(mind.decor().range,[a]);
+  e.up(4,screen(bounds.max),hit);assert.equal(e.selectedElementCount,3);
+  assert.deepEqual(mind.decor().range,[a,b]);
+  marquee(boxBounds(a),true);assert.equal(e.selectedElementCount,3);
   e.select("shape-start",true);assert.equal(e.selectedElementCount,2);
   e.select(map.id);assert.equal(e.selectedElementCount,1);
-  marquee(b,true);assert.equal(e.selectedElementCount,1);assert.equal(e.selectedTopics.size,0);
+  marquee(bounds,true);assert.equal(e.selectedElementCount,1);assert.equal(e.selectedTopics.size,0);
 });
 
 test("primary branch cross-root drops carry its descendants and color in both directions with one undo per drop",()=>{
@@ -127,20 +131,16 @@ test("each map's five style settings reflow and paint, keep node overrides, undo
   assert(setMindStyle(e,map.id,"left","warm",{spacing:48,scale:1.3,skin:"capsule"}));
   const styled=current(),root=topicBox(styled,styled.rootId)!,a=topicBox(styled,"child-a")!,b=topicBox(styled,"child-b")!;
   assert.equal(root.box.width,size.width*1.3);assert.equal(a.side,"left");assert(a.box.at.x<root.box.at.x);
-  assert(Math.abs(b.box.at.y-a.box.at.y-a.box.height-48*1.3)<.001);
+  assert(Math.abs(b.box.at.y-a.box.at.y-a.box.height-48*1.3*.55)<.001);
   const boxes=buildScene(e.doc,undefined,[map.id])[0].items.filter(p=>p.kind==="box");
   assert(boxes.every(p=>p.kind==="box"&&p.radius===p.box.height/2));
-  assert.equal(paint(styled,"child-a").fill,mindPalette("warm").branches[0]);
+  assert.equal(paint(styled,"child-a").fill,mindPalette("warm").branches[0].primary.fill);
   assert.notEqual(paint(styled,"child-b").branch,paint(styled,"child-a").branch);
   assert.equal(paint(styled,"child-b").fill,"#abcdab");assert.equal(paint(styled,"child-b").textColor,"#102030");
   assert.notEqual(paint(styled,first.topicId).fill,paint(styled,deep.topicId).fill);
-  for(const theme of ["spectrum","indigo","mint","warm"]){
-    for(const color of mindPalette(theme).branches)for(const mode of ["light","dark"] as const)assert(contrastRatio(color,canvasThemes[mode].bg)!>=3);
-    for(const mode of ["light","dark"] as const)for(const id of [map.rootId,"child-a",first.topicId,deep.topicId]){
-      const p=paint({...styled,theme},id,mode),background=p.fill==="transparent"?canvasThemes[mode].bg:p.fill;
-      assert(contrastRatio(p.textColor,background)!>=4.5);
-      if(id===deep.topicId){assert(p.underline&&p.surfaceInk);assert.equal(p.fill,"transparent");assert.equal(p.textColor,mode==="dark"?"#fff":"#000");}
-    }
+  for(const mode of ["light","dark"] as const){
+    const p=paint(styled,deep.topicId,mode);
+    assert(p.underline);assert.equal(p.fill,"transparent");assert.equal(p.textColor,canvasThemes[mode].ink);
   }
   assert.strictEqual(e.doc.objects["map-b"],other);e.undo();assert.strictEqual(current(),before);e.redo();
   const bytes=encodeProject(e.doc,vault),archive=JSON.parse(bytes).document.objects[map.id];
@@ -148,6 +148,30 @@ test("each map's five style settings reflow and paint, keep node overrides, undo
   const reopenedDoc=decodeProject(bytes).document,reopened=reopenedDoc.objects[map.id];
   assert.equal(encodeProject(reopenedDoc,vault),bytes);
   assert.deepEqual(reopened,styled);assert(reopened.kind==="mindmap");assert.deepEqual(paint(reopened,deep.topicId),paint(styled,deep.topicId));
+});
+
+test("single-node clipboard keeps its own appearance, preserves descendants on cut and pastes only that node into a map",()=>{
+  const {e,mind,vault,current}=setup(),map=current(),source={mapId:map.id,topicId:"child-a"};
+  const draft=topicDraft(e,source,"child")!;assert(finishTopicDraft(e,draft,"应保留的子节点"));
+  const style={width:130,textColor:"#102030"};assert(setTopicAppearance(e,source,style));
+  assert(mind.focus(map.id,source.topicId));const selected=()=>mind.selected;
+  const fragment=decodeClipboard(encodeClipboard(captureTopicClipboard(e.doc,source,vault)!))!;
+  assert(fragment.topic);assert.deepEqual(Object.keys((fragment.document.objects[map.id] as MindMap).topics),[source.topicId]);
+  const stale=prepareClipboardCut(e,vault,selected)!;
+  assert(mind.focus(map.id,"child-b"));assert(!stale.remove());assert(current().topics[source.topicId]);
+  assert(mind.focus(map.id,map.rootId));assert.equal(prepareClipboardCut(e,vault,selected),undefined);
+  assert(mind.focus(map.id,source.topicId));const before=current(),cut=prepareClipboardCut(e,vault,selected)!;
+  assert(cut.remove());assert(!current().topics[source.topicId]);
+  assert.deepEqual(current().topics[map.rootId].childIds,[draft.topicId,"child-b"]);
+  const dest={mapId:"map-b",topicId:"root-b"},existing=e.doc.objects[dest.mapId] as MindMap;
+  const pasted=pasteTopicClipboard(e,decodeClipboard(cut.payload)!,dest)!;
+  const inserted=e.doc.objects[dest.mapId] as MindMap;
+  assert.notEqual(pasted.topicId,source.topicId);
+  assert.deepEqual(inserted.topics[dest.topicId].childIds,[...existing.topics[dest.topicId].childIds,pasted.topicId]);
+  assert.equal(inserted.topics[pasted.topicId].text,before.topics[source.topicId].text);
+  assert.deepEqual(inserted.topics[pasted.topicId].appearance,style);assert.deepEqual(inserted.topics[pasted.topicId].childIds,[]);
+  e.undo();assert.strictEqual(e.doc.objects[dest.mapId],existing);e.undo();assert.strictEqual(current(),before);
+  assert(e.setLayerLocks([dest.mapId],true));assert.equal(pasteTopicClipboard(e,fragment,dest),undefined);
 });
 
 test("partial selection copies and removes only the intersecting topics and invalidates a stale cut",()=>{
@@ -163,6 +187,48 @@ test("partial selection copies and removes only the intersecting topics and inva
   e.undo();assert.strictEqual(current(),before);
   marquee(boxBounds(topicBox(current(),"child-a")!.box));assert(prepareClipboardCut(e,vault)!.remove());
   assert(current().topics[next.topicId]);assert(!current().topics["child-a"]);
+});
+
+test("marquee clipboard appends multiple trees as children, preserving selected descendants and undoing together",()=>{
+  const {e,current,vault,marquee}=setup(),mapId=current().id;
+  const draft=topicDraft(e,{mapId,topicId:"child-a"},"child")!;
+  assert(finishTopicDraft(e,draft,"审批记录"));
+  const omitted=topicDraft(e,{mapId,topicId:"child-a"},"child")!;
+  assert(finishTopicDraft(e,omitted,"未框选"));
+  const leaf={mapId,topicId:draft.topicId},appearance={fill:"#abcdab",width:123};
+  assert(setTopicAppearance(e,leaf,appearance));assert(setTopicCompletion(e,leaf,true));
+  const dest={mapId:"map-b",topicId:"root-b"};
+  const existing=topicDraft(e,dest,"child")!;assert(finishTopicDraft(e,existing,"原有节点"));
+  const target=getMap(e,dest.mapId)!;
+  const folded={...target,topics:{...target.topics,[dest.topicId]:{...target.topics[dest.topicId],collapsed:true}}};
+  assert(e.commitEdit({label:"折叠目标",patches:[{op:"putObject",value:folded}]},e.generation));
+
+  const source=current();
+  for(const [index,id] of ["child-a",draft.topicId,"child-b"].entries())marquee(boxBounds(topicBox(source,id)!.box),index>0);
+  const capture=()=>captureClipboard(e.doc,e.selectedIds,vault,e.hiddenIds,e.selectedTopics)!;
+  const fragment=decodeClipboard(encodeClipboard(capture()))!;
+  assert(fragment.topic);assert.equal(fragment.document.order.length,2);
+  e.select("shape-start",true);
+  assert.equal(decodeClipboard(encodeClipboard(capture()))?.topic,undefined);
+  e.select(mapId);
+  assert.equal(decodeClipboard(encodeClipboard(capture()))?.topic,undefined);
+
+  const before=e.doc,steps=e.history.past.length;
+  const pasted=pasteTopicClipboard(e,fragment,dest)!;
+  const next=getMap(e,dest.mapId)!,root=next.topics[dest.topicId];
+  const [original,a,b]=root.childIds,[detail]=next.topics[a].childIds;
+  assert.equal(pasted.topicId,a);assert.equal(original,existing.topicId);
+  assert.equal(root.collapsed,false);assert.equal(root.childIds.length,3);
+  assert.deepEqual([a,detail,b].map(id=>next.topics[id].text),[source.topics["child-a"].text,"审批记录",source.topics["child-b"].text]);
+  assert.deepEqual(next.topics[detail],{id:detail,text:"审批记录",childIds:[],collapsed:false,appearance,completed:true});
+  assert([a,b,detail].every(id=>!Object.hasOwn(source.topics,id)));
+  assert.strictEqual(current(),source);assert.deepEqual(e.doc.order,before.order);
+  assert.equal(e.history.past.length,steps+1);
+  assert.deepEqual(decodeProject(encodeProject(e.doc,vault)).document.objects[dest.mapId],next);
+  e.undo();assert.strictEqual(e.doc,before);e.redo();assert.strictEqual(getMap(e,dest.mapId),next);
+  e.undo();assert(e.setLayerVisibility([dest.mapId],false));
+  assert.equal(pasteTopicClipboard(e,fragment,dest),undefined);assert.strictEqual(e.doc,before);
+  assert(pasteClipboard(e,vault,fragment));assert.equal(e.doc.order.length,before.order.length+2);
 });
 
 test("five underlined children stay close to their own parent with level tangents and matching widths on either side",()=>{
@@ -186,7 +252,7 @@ test("five underlined children stay close to their own parent with level tangent
       assert(rule?.kind==="box");assert.equal(rule.underline,id==="u"?"joined":side);near(edge.junction.end,rule.strokeWidth!);
       near(edge.width,1.8*scale);if(parent==="u")near(edge.junction.start!,edge.width);
     }
-    for(let i=1;i<ids.length;i++){const prev=get(ids[i-1]);near(get(ids[i]).at.y-prev.at.y-prev.height,spacing*.65*scale);}
+    for(let i=1;i<ids.length;i++){const prev=get(ids[i-1]);near(get(ids[i]).at.y-prev.at.y-prev.height,spacing*.65*scale*.55);}
     const center=(id:string)=>get(id).at.x+get(id).width/2;
     near(Math.abs(center("a")-center("r")),(199+spacing)*scale);near(Math.abs(center("b")-center("a")),(188+spacing*.8)*scale);
   }

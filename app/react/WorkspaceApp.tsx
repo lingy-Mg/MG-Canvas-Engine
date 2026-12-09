@@ -7,40 +7,81 @@ import {WorkspaceUI} from "./workspace-ui.ts";
 import {Control,WorkspaceContext,useView,useWorkspace} from "./Controls.tsx";
 import {WorkspaceHeader} from "./WorkspaceHeader.tsx";
 import {LayersPanel} from "./LayersPanel.tsx";
-import {ViewportControls} from "./ViewportControls.tsx";
 import {ToolDock} from "./ToolDock.tsx";
 import {GlyphLibrary} from "./GlyphLibrary.tsx";
 import {ObjectEditingLayer} from "./ObjectEditingLayer.tsx";
+import {WorkspaceDialogs} from "./WorkspaceDialogs.tsx";
+import {PngExportDialog} from "./PngExportDialog.tsx";
+import {NativeCanvasControls} from "./NativeCanvasControls.tsx";
+import {DesktopWorkspaceChrome} from "./DesktopWorkspaceChrome.tsx";
+import {MindOutlineWorkbench} from "./MindOutlineWorkbench.tsx";
+import {MindQuickPanel} from "./MindQuickPanel.tsx";
+import {usesNativeWorkspace,usesWindowsProjectFiles} from "../desktop-bridge.ts";
+import {isAndroidApp} from "../android-files.ts";
+import {PhoneCommandSheet} from "./PhoneCommandSheet.tsx";
+import {ElementNotes} from "./ElementNotes.tsx";
 
-function ContextMenu(){
-  const items=useView(useWorkspace().menu);
-  return <Control as="div" id="arrange-menu" className="arrange-menu" role="menu" aria-label="画布操作" tabIndex={-1} hidden>
-    {items.map(item=>item.separator?<div key={item.key} role="separator" hidden={item.hidden}/>:
+function ContextMenu({submenu=false}:{submenu?:boolean}){
+  const ui=useWorkspace(),items=useView(submenu?ui.submenu:ui.menu);
+  return <Control as="div" id={submenu?"arrange-submenu":"arrange-menu"} className="arrange-menu" role="menu" aria-label="画布操作" tabIndex={-1} hidden>
+    {items.map(item=>item.separator?<div key={item.key} role="separator" hidden={item.hidden} aria-label={item.label}>{item.label}</div>:
       item.status?<p key={item.key} id="flow-layout-feedback" className="layout-feedback" role="status" hidden={item.hidden}>{item.label}</p>:
-      <button key={item.key} type="button" role="menuitem" tabIndex={-1} hidden={item.hidden} disabled={item.disabled}
+      <button key={item.key} type="button" role={item.checked===undefined?"menuitem":"menuitemcheckbox"} aria-checked={item.checked}
+        tabIndex={-1} hidden={item.hidden} disabled={item.disabled}
+        data-menu-key={item.key} aria-haspopup={item.children?"menu":undefined} aria-controls={item.children?"arrange-submenu":undefined}
         data-arrange={item.arrange} data-group-action={item.group} data-visibility-action={item.key==="visibility"?"toggle":undefined} data-flow-layout={item.flowLayout} data-drop-node={item.dropNode}
         aria-label={item.label} aria-keyshortcuts={item.shortcut} aria-describedby={item.description} onClick={item.run}>
-        {item.shortcut?<><span>{item.label}</span><kbd>{item.shortcut}</kbd></>:item.label}
+        {item.key==="submenu-return"&&<span className="menu-chevron back" aria-hidden="true"/>}
+        <span>{item.label}</span>{item.shortcut&&<kbd>{item.shortcut}</kbd>}
+        {item.children&&<span className="menu-chevron" aria-hidden="true"/>}
+        {item.checked&&<span aria-hidden="true">✓</span>}
       </button>)}
   </Control>;
 }
-export function WorkspaceApp({source,version}:{source:WorkspaceSource;version:string}){
+export function WorkspaceApp({source}:{source:WorkspaceSource}){
   const [ui]=useState(()=>new WorkspaceUI());
   const bind=useCallback<BindCanvasViewport>(hosts=>startEditor(hosts,ui,source),[ui,source]);
+  const native=usesNativeWorkspace(source);
+  const desktop=native&&usesWindowsProjectFiles();
+  const android=isAndroidApp();
   return <WorkspaceContext.Provider value={ui}>
     <GlyphLibrary/>
-    <div id="workspace">
-      <WorkspaceHeader version={version}/>
-      <LayersPanel/>
+    <div id="workspace" className={desktop?"native-workspace windows-workspace":native?"native-workspace":android?"android-workspace":undefined}>
+      {desktop&&<DesktopWorkspaceChrome/>}
+      {!native&&<><WorkspaceHeader android={android}/><LayersPanel/></>}
       <CanvasViewport bind={bind}>
-        <ViewportControls/>
-        <ToolDock/>
+        {native&&<NativeCanvasControls floatingSettings={!desktop}/>}
+        {android&&<Control as="output" id="canvas-notice" role="status" hidden/>}
+        <span id="selection-count" role="status" aria-atomic="true" hidden></span>
+        <div id="topic-quick-add" role="group" aria-label="脑图快捷添加" hidden>
+          <Control as="button" id="topic-quick-child" className="topic-quick-add" type="button"
+            aria-label="添加子主题" aria-keyshortcuts="Tab" title="添加子主题（Tab）" hidden>
+            <svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-plus"/></svg>
+          </Control>
+          <Control as="button" id="topic-quick-sibling" className="topic-quick-add" type="button"
+            aria-label="在下方添加同级主题" aria-keyshortcuts="Enter" title="在下方添加同级主题（Enter）" hidden>
+            <svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-plus"/></svg>
+          </Control>
+          <Control as="button" id="topic-quick-sibling-before" className="topic-quick-add" type="button"
+            aria-label="在上方添加同级主题" title="在上方添加同级主题" hidden>
+            <svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-plus"/></svg>
+          </Control>
+        </div>
+        <Control as="output" id="flow-help" className="flow-help" aria-live="polite" hidden/>
+        <ToolDock phoneMenus={android}/>
         <ObjectEditingLayer/>
+        <MindOutlineWorkbench/>
+        <MindQuickPanel/>
       </CanvasViewport>
     </div>
-    <Control as="input" id="image-picker" type="file" accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp" hidden/>
-    <Control as="input" id="project-picker" type="file" accept=".mgcanvas,.md,.markdown,application/json,text/markdown" hidden/>
+    <Control as="input" id="image-picker" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp,image/svg+xml,.png,.jpg,.jpeg,.webp,.gif,.bmp,.svg" hidden/>
+    <Control as="input" id="project-picker" type="file" accept={android?undefined:".mgcanvas,.md,.markdown,application/json,text/markdown"} hidden/>
     <Control as="input" id="markdown-picker" type="file" accept=".md,.markdown,text/markdown,text/plain" hidden/>
-    <ContextMenu/>
+    <Control as="input" id="mind-file-picker" type="file" accept=".md,.markdown,.opml,.docx" hidden/>
+    <ContextMenu/><ContextMenu submenu/>
+    <WorkspaceDialogs native={native}/>
+    <ElementNotes/>
+    <PngExportDialog/>
+    {android&&<PhoneCommandSheet/>}
   </WorkspaceContext.Provider>;
 }

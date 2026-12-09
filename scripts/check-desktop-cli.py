@@ -1,7 +1,9 @@
 """Exercise the Windows console and workbench binaries in a private instance."""
 import argparse
+import base64
 import hashlib
 import json
+from project_test_utils import project_payload
 import os
 from pathlib import Path
 import shutil
@@ -74,11 +76,55 @@ def verify(cli, gui, directory, check_png):
         shutil.copyfile(fixtures / "M5AG-Layer-Locks.mgcanvas", first)
         shutil.copyfile(fixtures / "Meeting-Room-Mobile-QA.mgcanvas", meeting)
         cargo = tomllib.loads((ROOT / "src-tauri" / "Cargo.toml").read_text(encoding="utf-8"))
-        assert command("--version")["version"] == cargo["package"]["version"]
+        version = command("--version")
+        assert version["version"] == cargo["package"]["version"]
+        assert version["buildId"] == "sha256." + hashlib.sha256(cli.read_bytes()).hexdigest()
+        for disabled in [("pages",), ("page", "1")]:
+            removed = command(*disabled, status=2)
+            assert removed["code"] == "INVALID" and "Unknown command" in removed["message"], removed
         assert command("tools", status=4)["code"] == "NO_WINDOW"
         assert command("call", "canvas_read", "--stdin", status=2, payload=[])["code"] == "INVALID"
 
-        startup = [launch(first), launch()]
+        capabilities = command("disk-tools")
+        assert "elementNotes" in capabilities["project"]["features"]
+        assert capabilities["operations"]["addImageFile"] == ["assetId", "path", "value"]
+        assert capabilities["png"]["region"] is True
+        field_board = directory / "备注诊断.mgcanvas"
+        manifest = {"format": "mg-canvas.project", "version": 3, "id": "diagnostics", "objects": [
+            {"id": "issue-01", "kind": "shape", "at": {"x": 10, "y": 10}, "note": 123, "notePreview": "unknown"},
+        ]}
+        field_board.write_text(json.dumps(manifest), encoding="utf-8")
+        invalid_fields = command("verify", "--file", field_board, status=2)
+        assert {entry["path"] for entry in invalid_fields["issues"]} == {"objects.issue-01.notePreview", "objects.issue-01.note"}
+        manifest["objects"][0].pop("notePreview")
+        manifest["objects"][0]["note"] = "复查备注"
+        field_board.write_text(json.dumps(manifest), encoding="utf-8")
+        disk = command("verify", "--file", field_board)
+        assert disk["requirements"]["features"] == [{"feature": "elementNotes", "count": 1, "paths": ["objects.issue-01.note"]}]
+
+        image_path = directory / "示例 图片.png"
+        image_bytes = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAgAAAAFCAIAAAD38zoCAAAAFElEQVR4nGMs7zjDgA0wYRWlrgQA3yIB1XK2g/QAAAAASUVORK5CYII=")
+        image_path.write_bytes(image_bytes)
+        operation = {"op": "addImageFile", "assetId": "photo", "path": image_path.name, "value": {
+            "id": "photo-item", "kind": "image", "assetId": "photo", "at": {"x": -30, "y": -10},
+            "width": 80, "height": 50, "rotation": 0,
+        }}
+        batch = {"baseRevision": disk["revision"], "operationId": "local-image-test", "operations": [operation]}
+        before = field_board.read_bytes()
+        broken = batch | {"operations": [operation, operation | {"path": "不存在.png"}]}
+        assert command("apply", "--file", field_board, "--batch", "-", status=4, payload=broken)["path"] == "arguments.operations[1].path"
+        assert field_board.read_bytes() == before
+        command("apply", "--file", field_board, "--batch", "-", payload=batch)
+        assert base64.b64decode(json.loads(field_board.read_bytes())["assets"][0]["base64"]) == image_bytes
+        if check_png:
+            region_path = directory / "截图与卡片.png"
+            region = command("png", "--file", field_board, "--out", region_path, "--region", "-35,-12,100,70", "--scale", "2")
+            assert region["scope"] == {"kind": "region"} and (region["width"], region["height"]) == (200, 140)
+            assert region["imageCount"] == 1 and region["objectCount"] == 2
+            assert region["offset"] == {"x": 70, "y": 24} and region["bounds"]["min"] == {"x": -35, "y": -12}
+            assert check_output(region, region_path).startswith(b"\x89PNG\r\n\x1a\n")
+
+        startup = [launch(first)]
         deadline = time.monotonic() + 45
         while time.monotonic() < deadline:
             board = command("read", allow_other_status=True)
@@ -90,9 +136,17 @@ def verify(cli, gui, directory, check_png):
         else:
             raise AssertionError(f"Workbench did not load the cold-start project: {board}")
 
-        while time.monotonic() < deadline and all(p.poll() is None for p in startup):
-            time.sleep(0.1)
+        startup.append(launch())
+        assert startup[-1].wait(timeout=45) == 0
         assert sum(p.poll() is None for p in startup) == 1, [p.poll() for p in startup]
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            empty = command("read", allow_other_status=True)
+            if empty.get("board", {}).get("id", "").startswith("board-"):
+                break
+            time.sleep(0.1)
+        else:
+            raise AssertionError(f"A second launch did not open a blank board: {empty}")
         tools = command("tools")["tools"]
         assert {tool["name"] for tool in tools} == {
             "canvas_read", "canvas_edit", "canvas_history", "canvas_view", "canvas_draw_flow",
@@ -142,7 +196,7 @@ def verify(cli, gui, directory, check_png):
         snapshot = command("export", "--out", exported)
         export_data = check_output(snapshot, exported)
         assert snapshot["revision"] == after["revision"]
-        assert json.loads(export_data)["assets"] == json.loads(meeting.read_bytes())["assets"]
+        assert project_payload(export_data)["assets"] == json.loads(meeting.read_bytes())["assets"]
         assert command("export", "--out", exported, status=3)["code"] == "EXISTS"
         assert exported.read_bytes() == export_data
 

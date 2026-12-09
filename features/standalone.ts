@@ -1,16 +1,17 @@
 import { transformCompletedInk } from "./ink.ts";
 import type { InkBrush } from "./ink.ts";
 import { allocateId as draftId } from "../core/id.ts";
-import type { BoardObject, Id, ImageAsset, ImageObject, InkObject, TextObject } from "../core/document.ts";
-import {isBox,isHexPaint,isPoint} from "../core/document.ts";
+import type { BoardObject, Id, ImageAsset, ImageObject, InkObject, ShapeObject, TextObject } from "../core/document.ts";
+import {isBox,isCard,isHexPaint,isPoint} from "../core/document.ts";
 import {automaticTextColor,DEFAULT_TEXT_COLOR,textFamilies} from "../core/text-style.ts";
 import type {TextFace} from "../core/text-style.ts";
 import {boxBounds,gridBox,gridPoint,gridSize} from "../core/geometry.ts";
 import type { Point } from "../core/geometry.ts";
 import type {History,Patch} from "../core/history.ts";
 import type { EditorSession } from "../session/editor.ts";
-import { AssetVault, inspectImage, metadataMatches } from "./image-assets.ts";
+import { AssetVault, inspectImage, metadataMatches, releaseObjectAssets } from "./image-assets.ts";
 import type { ImageHeader } from "./image-assets.ts";
+import {shapePreset} from "./flow.ts";
 import {boundedTextEdit,normalizeBreaks} from "./text-layout.ts";
 import { MAX_TEXT_LENGTH,MAX_TEXT_WIDTH,MIN_TEXT_WIDTH,plainTextWidth,textBoxWithSize,textHeight } from "./plain-text.ts";
 
@@ -95,9 +96,7 @@ export function deleteStandalone(editor:EditorSession):boolean{
   if(!ids.size)return false;
   for(const id of ids){const item=editor.doc.objects[id];if(item?.kind!=="text"&&item?.kind!=="image"&&item?.kind!=="ink")return false;}
   const patches:Patch[]=[...ids].map(id=>({op:"removeObject",id}));
-  const removedAssets=new Set([...ids].map(id=>editor.doc.objects[id]).filter(item=>item.kind==="image").map(item=>item.assetId));
-  for(const item of Object.values(editor.doc.objects))if(!ids.has(item.id)&&item.kind==="image")removedAssets.delete(item.assetId);
-  for(const id of removedAssets)patches.push({op:"removeAsset",id});
+  patches.push(...releaseObjectAssets(editor.doc,ids));
   return editor.commitEdit({label:"删除独立对象",patches},editor.generation,[]);
 }
 export function duplicateStandalone(editor:EditorSession):boolean{
@@ -116,22 +115,59 @@ export function moveStandaloneLayer(editor:EditorSession,direction:-1|1):boolean
   return editor.commitEdit({label:"改变图层顺序",patches:[{op:"setOrder",ids:order}]},editor.generation);
 }
 export function referencedAssetIds(editor:EditorSession):Set<Id>{
-  const ids=new Set<Id>();
-  for(const doc of [editor.doc,...editor.history.past.map(f=>f.doc),...editor.history.future.map(f=>f.doc)])
-    for(const id of Object.keys(doc.assets))ids.add(id);
+  const ids=new Set<Id>(Object.keys(editor.doc.assets));
+  for(const frame of [...editor.history.past,...editor.history.future])
+    for(const id of Object.keys(frame.assets))ids.add(id);
   return ids;
 }
 
 export type Decoded<T>=Readonly<{ width:number;height:number;handle:T }>;
-export type ImportResult<T> = Readonly<{ image:ImageObject;asset:ImageAsset;handle:T }>;
-export async function importStandalone<T>(options:{
+type ImageImport<T>={
   editor:EditorSession;vault:AssetVault;expected:symbol;at:Point;
   read:()=>Promise<Uint8Array>;
   decode:(bytes:Uint8Array,header:ImageHeader)=>Promise<Decoded<T>>;
   dispose:(handle:T)=>void;
   isCurrent?:()=>boolean;
-}):Promise<ImportResult<T>|undefined>{
-  const {editor,vault,expected,at}=options;
+};
+export type ImagePlacementSize="fit"|"original";
+function imagePlacement(asset:ImageAsset,size:ImagePlacementSize="fit"){
+  const side=Math.max(asset.pixelWidth,asset.pixelHeight);
+  const scale=size==="original"?1:Math.min(32,Math.max(1,64/side),300/side);
+  return {width:asset.pixelWidth*scale,height:asset.pixelHeight*scale,rotation:0};
+}
+export function importStandalone<T>(options:ImageImport<T>,size?:ImagePlacementSize){
+  return importImageAsset(options,"导入独立图片",asset=>newStandaloneImage(asset,options.at,size));
+}
+export function newStandaloneImage(asset:ImageAsset,at:Point,size?:ImagePlacementSize):ImageObject{
+  return gridBox({kind:"image",id:draftId("image"),assetId:asset.id,at,...imagePlacement(asset,size)});
+}
+function editableImageNode(editor:EditorSession,id:Id):ShapeObject|undefined{
+  const item=editor.doc.objects[id];
+  if(item?.kind==="shape"&&!isCard(item)&&!editor.isLocked(id)&&!editor.isHidden(id))return item;
+}
+export function importFlowImage<T>(options:ImageImport<T>,id?:Id){
+  const {editor,at}=options;
+  return importImageAsset({...options,isCurrent:()=>
+    (id===undefined||Boolean(editableImageNode(editor,id)))&&(options.isCurrent?.()??true)},
+  id===undefined?"创建图片流程节点":"设置节点图片",(asset):ShapeObject=>{
+    if(id!==undefined){
+      const node=editableImageNode(editor,id)!;
+      return node.assetId===asset.id?node:{...node,assetId:asset.id};
+    }
+    const size=imagePlacement(asset),width=Math.max(72,size.width+24),height=Math.max(52,size.height+24);
+    const box=gridBox({at:{x:at.x-width/2,y:at.y-height/2},width,height,rotation:0});
+    return {...shapePreset("process",at),...box,assetId:asset.id,label:""};
+  });
+}
+export function clearFlowImage(editor:EditorSession,id:Id):boolean{
+  const node=editableImageNode(editor,id);
+  if(!node?.assetId)return false;
+  const {assetId,...value}=node;
+  return editor.commitEdit({label:"移除节点图片",patches:[{op:"putObject",value},...releaseObjectAssets(editor.doc,new Set([id]))]},editor.generation);
+}
+
+async function importImageAsset<T,O extends ShapeObject|ImageObject>(options:ImageImport<T>,label:string,place:(asset:ImageAsset)=>O){
+  const {editor,vault,expected}=options;
   const current=()=>editor.generation===expected&&(options.isCurrent?.()??true);
   if(!current())return;
   const bytes=await options.read();
@@ -144,9 +180,10 @@ export async function importStandalone<T>(options:{
     const meta:ImageAsset={id:draftId("asset"),mime:header.mime,pixelWidth:decoded.width,pixelHeight:decoded.height};
     if(!metadataMatches(meta,header))throw new Error("图片解码尺寸与文件不一致。");
     const asset=vault.add({ meta,bytes },true);
-    const side=Math.max(asset.pixelWidth,asset.pixelHeight), scale=Math.min(32,Math.max(1,64/side),300/side);
-    const image:ImageObject=gridBox({kind:"image",id:draftId("image"),assetId:asset.id,at,width:asset.pixelWidth*scale,height:asset.pixelHeight*scale,rotation:0});
-    accepted=editor.commitEdit({label:"导入独立图片",patches:[{op:"putAsset",value:asset},{op:"putObject",value:image}]},expected,[image.id]);
+    const image=place(asset),previous=editor.doc.objects[image.id];
+    const patches:Patch[]=[{op:"putAsset",value:asset},{op:"putObject",value:image}];
+    if(previous?.kind==="shape"&&previous.assetId!==asset.id)patches.push(...releaseObjectAssets(editor.doc,new Set([previous.id])));
+    accepted=previous===image||editor.commitEdit({label,patches},expected,previous?undefined:[image.id]);
     if(accepted)return {image,asset,handle:decoded.handle};
   }finally{
     if(!accepted){options.dispose(decoded.handle);if(current())vault.retain(referencedAssetIds(editor));}

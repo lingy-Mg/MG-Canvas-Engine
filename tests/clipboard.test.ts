@@ -37,6 +37,7 @@ test("mixed fragment neither leaks other objects/assets nor retains anchors outs
   assert.equal(decodeClipboard("普通剪贴板文本"),undefined);
   const roundtrip=decodeClipboard(encoded);assert(roundtrip);
   assert.deepEqual(roundtrip.document,fragment.document);assert.deepEqual(roundtrip.assets,fragment.assets);
+  assert.deepEqual(decodeClipboard(encoded.replace("\n","\r\n")),roundtrip);
   assert.throws(()=>decodeClipboard(encoded.slice(0,-9)));
 });
 

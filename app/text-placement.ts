@@ -2,10 +2,14 @@ import type {WorkspaceUI} from "./react/workspace-ui.ts";
 import {DEFAULT_SHAPE_STROKE} from "../core/document.ts";
 import {worldToScreen} from "../core/geometry.ts";
 import type {Camera,Point} from "../core/geometry.ts";
-import {cardPadding,cardPlaceholders,defaultStickyFill,initialCardFontSizes} from "../features/card-content.ts";
+import {cardPadding,cardPlaceholders,defaultMarkdownFill,defaultStickyFill,initialCardFontSizes} from "../features/card-content.ts";
 import {flowPresets,isFlowPreset} from "../features/flow.ts";
+import type {Preset} from "../features/flow.ts";
 import {placementBox} from "../features/placement.ts";
 import type {PlacementTool} from "../features/placement.ts";
+import {SECTION_HEADER_HEIGHT} from "../features/sections.ts";
+import {canvasThemes,type WorkspaceTheme} from "../platform/theme.ts";
+import {darkFlowPaint} from "../scene/flow-palette.ts";
 export {placementBox} from "../features/placement.ts";
 export type {PlacementTool} from "../features/placement.ts";
 export const paperSwatches=[
@@ -17,12 +21,15 @@ export const stickyColors=[...paperSwatches.map(([,color])=>color),"#14785a","#3
 export class TextPlacement{
   color:string=defaultStickyFill;
   private tool?:PlacementTool;
+  private theme:WorkspaceTheme="light";
   private hover?:Point;
   private frame:HTMLElement;
   private rounded:SVGRectElement|null;
   private ui:WorkspaceUI;
   constructor(frame:HTMLElement,ui:WorkspaceUI,returnFocus:()=>void){
     this.frame=frame;this.ui=ui;this.rounded=frame.querySelector("rect");
+    frame.style.setProperty("--document-paper",defaultMarkdownFill);
+    frame.style.setProperty("--paper-ink",canvasThemes.light.ink);
     for(const [i,[,color]] of paperSwatches.entries()){
       const id="paper-"+color.slice(1);
       ui.on(id,"click",()=>{this.choose(color);returnFocus();});
@@ -41,6 +48,16 @@ export class TextPlacement{
     for(const [,hex] of paperSwatches)this.ui.patch("paper-"+hex.slice(1),{"aria-checked":hex===color,tabIndex:hex===color?0:-1});
     if(this.tool==="sticky")this.frame.style.backgroundColor=color;
   }
+  private paintShape(tool:Preset){
+    const preset=flowPresets[tool];
+    const {fill,stroke}=this.theme==="dark"?darkFlowPaint(preset):preset;
+    this.frame.style.fill=fill;this.frame.style.stroke=stroke;
+  }
+  setTheme(theme:WorkspaceTheme){
+    if(this.theme===theme)return;
+    this.theme=theme;
+    if(isFlowPreset(this.tool))this.paintShape(this.tool);
+  }
   arm(tool?:PlacementTool){
     if(tool===this.tool)return;
     this.tool=tool;this.ui.patch("sticky-palette",{hidden:tool!=="sticky"});
@@ -48,9 +65,7 @@ export class TextPlacement{
     else{delete this.frame.dataset.hint;this.frame.style.padding="";this.frame.style.fontSize="";}
     if(tool){this.frame.dataset.kind=tool;this.frame.style.backgroundColor=tool==="sticky"?this.color:"";}
     else this.frame.hidden=true;
-    if(isFlowPreset(tool)){
-      const {fill,stroke}=flowPresets[tool];this.frame.style.fill=fill;this.frame.style.stroke=stroke;
-    }
+    if(isFlowPreset(tool))this.paintShape(tool);
   }
   track(point?:Point){this.hover=point;if(!point)this.frame.hidden=true;}
   paint(camera:Camera,suspended=false,gesture?:{current:Point;start:Point;dragged:boolean}){
@@ -60,6 +75,7 @@ export class TextPlacement{
     const box=placementBox(tool,point,camera,gesture?.dragged?gesture.start:undefined),screen=worldToScreen(box.at,camera);
     const style=this.frame.style;style.left=screen.x+"px";style.top=screen.y+"px";
     style.width=box.width*camera.zoom+"px";style.height=box.height*camera.zoom+"px";
+    if(tool==="section")style.setProperty("--section-preview-header",SECTION_HEADER_HEIGHT*camera.zoom+"px");
     if(isFlowPreset(tool)){
       style.strokeWidth=Math.max(1,DEFAULT_SHAPE_STROKE*camera.zoom)+"px";
       if(tool==="process"){

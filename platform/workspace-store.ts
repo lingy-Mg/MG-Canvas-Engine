@@ -7,7 +7,7 @@ import type {CardStyle} from "../core/card.ts";
 import type {TextFace,TextPaint} from "../core/text-style.ts";
 import {onGrid,ZOOM} from "../core/geometry.ts";
 import type {Camera,Point} from "../core/geometry.ts";
-import {assertAsset,AssetVault,MAX_TOTAL_ASSET_BYTES} from "../features/image-assets.ts";
+import {assertAsset,AssetVault,MAX_TOTAL_ASSET_BYTES,sameAssetMetadata} from "../features/image-assets.ts";
 import type {AssetPayload} from "../features/image-assets.ts";
 import {decodeProject,encodeProject,readProjectNames} from "./project.ts";
 import type {ProjectNames,ProjectPackage} from "./project.ts";
@@ -17,8 +17,9 @@ export type DraftTarget =
   | {kind:"label";id:string}
   | {kind:"card";id:string;at:Point;content:CardStyle;fill:string;sourceMode?:boolean}
   | {kind:"cell";id:string;row:number;col:number;style?:CellStyle}
+  | {kind:"matrix-cell";id:string;mapId:string;rootId:string;columnId:string;rowSlot:number}
   | {kind:"topic";mapId:string;id:string}
-  | {kind:"child"|"sibling";mapId:string;id:string;relativeTo:string}
+  | {kind:"child"|"sibling";mapId:string;id:string;relativeTo:string;before?:true}
   | {kind:"map";mapId:string;id:string;at:Point};
 export type DraftStyle=TextFace&TextPaint&Readonly<{fontSize:number;align:"left"|"center"|"right"}>;
 export type TextDraft = Readonly<{target:DraftTarget;value:string;start:number;end:number;style?:DraftStyle}>;
@@ -41,13 +42,15 @@ function validTarget(t:unknown):t is DraftTarget {
     (t.style===undefined||validCellStyle(t.style));
   if(t.kind==="text")return t.at===undefined||isPoint(t.at)&&onGrid(t.at);
   if(!isId(t.mapId))return false;
-  return t.kind==="topic"||(t.kind==="child"||t.kind==="sibling")&&isId(t.relativeTo)||
+  if(t.kind==="matrix-cell")return isId(t.rootId)&&isId(t.columnId)&&Number.isSafeInteger(t.rowSlot)&&Number(t.rowSlot)>=0;
+  return t.kind==="topic"||t.kind==="child"&&isId(t.relativeTo)||
+    t.kind==="sibling"&&isId(t.relativeTo)&&(t.before===undefined||t.before===true)||
     t.kind==="map"&&isPoint(t.at)&&onGrid(t.at);
 }
 export function checkedHead(value:unknown):WorkspaceHead {
   if(!isRecord(value)||value.version!==1||!isId(value.token)||!isRecord(value.camera)||!isPoint(value.camera.offset)||
     typeof value.camera.zoom!=="number"||!(value.camera.zoom>0&&value.camera.zoom<=ZOOM.max)||
-    value.lineage!==undefined&&(typeof value.lineage!=="number"||![1,2,3,4,5,6].includes(value.lineage)))throw new Error("自动保存的现场信息无效。");
+    value.lineage!==undefined&&(typeof value.lineage!=="number"||![1,2,3,4,5,6,7].includes(value.lineage)))throw new Error("自动保存的现场信息无效。");
   const draft=value.draft;
   if(draft!==undefined&&(!isRecord(draft)||!validTarget(draft.target)||typeof draft.value!=="string"||
     !Number.isSafeInteger(draft.start)||!Number.isSafeInteger(draft.end)||Number(draft.start)<0||
@@ -61,8 +64,7 @@ export function checkedProject(data:unknown,images:unknown):ProjectPackage {
   const seen=new Set<string>();let total=0;
   for(const item of images){
     const meta=document.assets[item?.meta?.id];
-    if(!meta||seen.has(meta.id)||!(item.bytes instanceof Uint8Array)||item.meta.mime!==meta.mime||
-      item.meta.pixelWidth!==meta.pixelWidth||item.meta.pixelHeight!==meta.pixelHeight)throw new Error("现场的图片资源不匹配。");
+    if(!meta||seen.has(meta.id)||!(item.bytes instanceof Uint8Array)||!sameAssetMetadata(meta,item.meta))throw new Error("现场的资源不匹配。");
     total+=item.bytes.length;
     if(total>MAX_TOTAL_ASSET_BYTES)throw new Error("现场图片超出总容量。");
     assertAsset(meta,item.bytes);seen.add(meta.id);
@@ -109,21 +111,35 @@ export function indexedWorkspace(factory:IDBFactory,entry:string):Promise<Worksp
   });
 }
 
-/** A fallback needs a cross-tab lock. A failed second write leaves the previous head and project usable. */
+const LOCAL_SNAPSHOT="MG-CANVAS-LOCAL/2\n";
+type LocalCheckpoint={head:WorkspaceHead;slot:0|1;docSlot?:0|1;assetToken?:string;project:string};
+
+/** The asset slot itself commits a complete snapshot in one localStorage write. */
 export function localWorkspace(storage:Storage,locks:LockManager,entry:string):WorkspaceStore {
   const key="mg-canvas:workspace-local:"+entry;
-  const load=()=>{
-    const raw=storage.getItem(key);
-    if(raw===null)return;
-    const parsed=JSON.parse(raw),head=checkedHead(parsed.head);
-    if(parsed.slot!==0&&parsed.slot!==1||parsed.docSlot!==undefined&&parsed.docSlot!==0&&parsed.docSlot!==1)throw new Error("本地现场指针无效。");
-    return {head,slot:parsed.slot as number,docSlot:parsed.docSlot as number|undefined};
+  const load=():LocalCheckpoint|undefined=>{
+    const raw=storage.getItem(key),pointer=raw===null?undefined:JSON.parse(raw);
+    const head=raw===null?undefined:checkedHead(pointer.head);
+    if(pointer&&(pointer.slot!==0&&pointer.slot!==1||pointer.docSlot!==undefined&&pointer.docSlot!==0&&pointer.docSlot!==1))
+      throw new Error("本地现场指针无效。");
+    const slot:0|1=pointer?.slot??0;
+    const project=storage.getItem(key+":"+slot);
+    if(project?.startsWith(LOCAL_SNAPSHOT)){
+      const line=project.indexOf("\n",LOCAL_SNAPSHOT.length);
+      if(line<0)throw new Error("缺少自动保存的工程。");
+      const assetHead=checkedHead(JSON.parse(project.slice(LOCAL_SNAPSHOT.length,line)));
+      const current=Boolean(head&&pointer.assetToken===assetHead.token);
+      return {head:current?head!:assetHead,slot,docSlot:current?pointer.docSlot:undefined,assetToken:assetHead.token,project:project.slice(line+1)};
+    }
+    if(!head)return;
+    if(project===null)throw new Error("缺少自动保存的工程。");
+    return {head,slot,docSlot:pointer.docSlot,project};
   };
+  const discard=(suffix:string)=>{try{storage.removeItem(key+suffix);}catch{/* Neither slot is needed after publication. */}};
   return {
     read:()=>locks.request(key,()=>{
       const record=load();if(!record)return;
-      const bytes=storage.getItem(key+":"+record.slot);if(bytes===null)throw new Error("缺少自动保存的工程。");
-      let project=decodeProject(bytes);
+      let project=decodeProject(record.project);
       if(record.docSlot!==undefined){
         const doc=storage.getItem(key+":doc:"+record.docSlot);if(doc===null)throw new Error("缺少自动保存的画板。");
         project=checkedProject(JSON.parse(doc),project.assets);
@@ -132,13 +148,25 @@ export function localWorkspace(storage:Storage,locks:LockManager,entry:string):W
     }),
     write:(base,head,frame,changes)=>locks.request(key,()=>{
       const prior=load();if((prior?.head.token??null)!==base)return false;
-      let slot=prior?.slot??1,docSlot=prior?.docSlot;
+      const slot=prior?.slot??0;
+      let docSlot=prior?.docSlot;
       if(!prior||changes.assets){
-        slot=1-slot;docSlot=undefined;storage.setItem(key+":"+slot,encodeProject(frame.doc,frame.vault));
-      }else if(changes.document){
-        docSlot=1-(docSlot??1);storage.setItem(key+":doc:"+docSlot,JSON.stringify(frame.doc));
+        const project=encodeProject(frame.doc,frame.vault);
+        discard(":"+(1-slot));
+        if(docSlot!==0)discard(":doc:0");
+        if(docSlot!==1)discard(":doc:1");
+        // The old pointer and its document stay usable until this single write succeeds.
+        storage.setItem(key+":"+slot,LOCAL_SNAPSHOT+JSON.stringify(head)+"\n"+project);
+        if(docSlot!==undefined)discard(":doc:"+docSlot);
+      }else{
+        if(changes.document){
+          docSlot=docSlot===0?1:0;
+          storage.setItem(key+":doc:"+docSlot,JSON.stringify(frame.doc));
+        }
+        storage.setItem(key,JSON.stringify({head,slot,docSlot,assetToken:prior.assetToken}));
+        if(docSlot!==undefined)discard(":doc:"+(1-docSlot));
       }
-      storage.setItem(key,JSON.stringify({head,slot,docSlot}));return true;
+      return true;
     }),
   };
 }

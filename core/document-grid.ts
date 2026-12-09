@@ -6,7 +6,7 @@ import { gridInk } from "../features/ink.ts";
 /** Called after the ordinary schema checks, or for geometry on a validated object. */
 export function hasIntegerGeometry(item: BoardObject): boolean {
   switch (item.kind) {
-    case "shape": case "text": case "image": case "table":
+    case "shape": case "text": case "image": case "attachment": case "table": case "section":
       return onGrid(item.at) && Number.isInteger(item.width) && Number.isInteger(item.height);
     case "mindmap":
       return onGrid(item.origin) && Object.values(item.topics).every(topic =>
@@ -82,7 +82,7 @@ export function gridEndpoint(end: Endpoint): Endpoint {
 
 export function migrateObjectGeometry(item: BoardObject): BoardObject {
   switch (item.kind) {
-    case "shape": case "text": case "image": case "table": return gridBox(item);
+    case "shape": case "text": case "image": case "attachment": case "table": case "section": return gridBox(item);
     case "path": return gridPath(item, true);
     case "ink": return gridInk(item);
     case "connector":

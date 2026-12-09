@@ -2,6 +2,7 @@
 import argparse
 import json
 from pathlib import Path
+from project_test_utils import project_payload
 from playwright.sync_api import expect, sync_playwright
 
 
@@ -64,7 +65,7 @@ def check(page, preview):
     def export():
         with page.expect_download() as event:
             page.locator("#project-export").evaluate("e=>e.click()")
-        return json.loads(Path(event.value.path()).read_bytes())
+        return project_payload(Path(event.value.path()).read_bytes())
 
     def select_tool(kind):
         page.locator("#tool-shapes").click()
@@ -214,10 +215,48 @@ def check(page, preview):
     expect(page.locator("#tool-hand")).to_have_attribute("aria-pressed","true")
     contents=export()["document"]["objects"]
     assert contents["step"]["label"]=="会议审批" and contents["map"]["topics"]["root"]["text"]=="8"
+
+    ai_text = "AI 第一行\nAI 第二行"
+    topics = {"root": {**contents["map"]["topics"]["root"], "text": ai_text}}
+    edited = page.evaluate("""async topics => {
+      const {revision} = (await mgCanvasTools.callTool('canvas_read')).structuredContent;
+      return (await mgCanvasTools.callTool('canvas_edit', {baseRevision: revision, operationId: 'multiline-topic',
+        operations: [{op: 'update', id: 'map', fields: {topics}}]})).structuredContent;
+    }""", topics)
+    assert edited["ok"], edited
+    page.wait_for_function("() => paints['AI 第一行']?.[1] < paints['AI 第二行']?.[1]")
+    page.locator("#tool-select").click()
+    select("AI 第一行")
+    page.keyboard.press("F2")
+    expect(field).to_have_value(ai_text)
+    field.dispatch_event("compositionstart")
+    field.press("Enter")
+    expect(field).to_have_value(ai_text)
+    field.dispatch_event("compositionend")
+    page.wait_for_timeout(55)  # Allow the next key after the candidate-confirmation guard.
+    field.press("Shift+Enter")
+    expect(field).to_be_focused()
+    expect(field).to_have_value(ai_text + "\n")
+    field.press("Control+z")
+    expect(field).to_have_value(ai_text)
+    field.press("Shift+Enter")
+    page.keyboard.insert_text("手动第三行")
+    expect(field).to_have_value(ai_text + "\n手动第三行")
+    field.press("Enter")
+    expect(field).not_to_be_attached()
+    page.wait_for_function("() => paints['AI 第二行']?.[1] < paints['手动第三行']?.[1]")
+    edited_project = export()
+    assert edited_project["document"]["objects"]["map"]["topics"]["root"]["text"] == ai_text + "\n手动第三行"
+    page.locator("#undo").click()
+    page.wait_for_function("() => !!paints['AI 第二行'] && !paints['手动第三行']")
+    page.locator("#redo").click()
+    page.wait_for_function("() => !!paints['手动第三行']")
+    open_board(edited_project)
+    page.wait_for_function("() => paints['AI 第二行']?.[1] < paints['手动第三行']?.[1]")
     assert not errors,errors
     print("Verified three flow silhouettes, cancelled idle placement without a save, the exact projected bounds after pan/zoom, "
           "left and right animated branches, sibling reflow, immediate IME input, chained Tab, interrupted deletion, undo and reopening. "
-          "Direct typing, a second click to edit, and one-click exits to another node, the blank canvas and the bottom dock also passed.")
+          "Direct typing, one-click exits, AI topic line breaks and native Shift+Enter with undo/redo and reopening also passed.")
 
 
 if __name__=="__main__":

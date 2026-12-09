@@ -41,13 +41,29 @@ test("small maps, full views and unavailable ink metrics use complete paint list
   assert.equal(fallback.query(g,q).items,g.items);const again=fallback.query(g,q);
   assert.equal(again.work.mode,"fallback");assert(!again.work.built);assert.equal(fallback.measures(),1);
 });
-test("strokes, fold badges and crossing cubics survive paint culling; picking and selection retain the full canonical scene",()=>{
+
+test("large matrices index derived row captions without registering selectable topics for them",()=>{
+  const doc=mindViewportBoard(160,"tree"),map={...doc.objects.map as MindMap,layout:"matrix"} as const;
+  const [group]=buildScene({...doc,objects:{map}}),{query}=setup();
+  const caption=group.items.find(item=>item.kind==="nodeLabel"&&item.topicId===undefined);
+  assert(caption?.kind==="nodeLabel");
+  const {at,width,height}=caption.box,visible=query(group,area(at.x+width/2-2,at.y+height/2-2,4,4));
+  assert.equal(visible.work.mode,"indexed");
+  assert(visible.items.includes(caption));
+  assert.equal(group.topicCount,160);
+  assert.equal(group.picks.length,160);
+});
+test("strokes, checks, fold badges and crossing cubics survive paint culling without changing picking",()=>{
   const doc=mindViewportBoard(160,"fan"),map=doc.objects.map as MindMap;
-  const topics={...map.topics,t1:{...map.topics.t1,collapsed:true,childIds:["deep"],appearance:{width:140,strokeWidth:8}},deep:{id:"deep",text:"深处",collapsed:false,childIds:[]}};
+  const topics={...map.topics,t1:{...map.topics.t1,collapsed:true,childIds:["deep"],appearance:{width:140,strokeWidth:8}},
+    deep:{id:"deep",text:"深处",collapsed:false,childIds:[],completed:true}};
   const base={...doc,objects:{map:{...map,topics}}},projector=new SceneProjection(base),g=projector.all()[0];
   const {query}=setup(),label=g.items.find(i=>i.kind==="nodeLabel"&&i.topicId==="t1")!,index=g.items.indexOf(label);
-  const box=g.items[index-1],badge=g.items[index+1];assert(box.kind==="box"&&badge.kind==="text");
+  const box=g.items[index-1],check=g.items[index+1],badge=g.items[index+2];
+  assert(box.kind==="box"&&check.kind==="path"&&!check.curved&&badge.kind==="text");
   const b=box.box;assert(query(g,area(b.at.x+b.width+1,b.at.y+9,1,2)).items.includes(box));
+  const checked=query(g,area(check.points[1].x-1,check.points[1].y-1,2,2));
+  assert.equal(checked.work.mode,"indexed");assert(checked.items.includes(check));
   assert(query(g,area(badge.at.x-2,badge.at.y-3,5,6)).items.includes(badge));
   const edge=g.items[0];assert(edge.kind==="path");const [a,c,d,z]=edge.points;
   const mid={x:(a.x+3*c.x+3*d.x+z.x)/8,y:(a.y+3*c.y+3*d.y+z.y)/8};

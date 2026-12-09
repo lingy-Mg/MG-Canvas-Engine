@@ -15,10 +15,11 @@ type AnchorMatch=Pose & {kind:"alignment";target:Target;edge:Anchor;acrossGap:nu
 type Slot="before"|"between"|"after";
 type SpacingMatch=Pose & {kind:"spacing";first:Target;second:Target;slot:Slot;gap:number;lane:Span};
 type Match=AnchorMatch|SpacingMatch;
-type Query=(neighborhood:Rect,spacingStrips:readonly Rect[])=>readonly Target[];
-const ACQUIRE=4,RELEASE=8,NEAR=72,LEAVE_NEAR=84;
+type Query=(neighborhood:Rect,strips:readonly Rect[])=>readonly Target[];
+const ALIGN_ACQUIRE=10,ALIGN_RELEASE=20,PRECISE_ACQUIRE=4,PRECISE_RELEASE=8;
 const axes=["x","y"] as const;
 const anchors:readonly Anchor[]=[0,1,2];
+const centerAnchor:readonly Anchor[]=[1];
 const other=(axis:Axis):Axis=>axis==="x"?"y":"x";
 const value=(b:Rect,a:Axis,i:Anchor)=>i===0?b.min[a]:i===2?b.max[a]:b.min[a]/2+b.max[a]/2;
 const apart=(a:Rect,b:Rect,axis:Axis)=>Math.max(0,a.min[axis]-b.max[axis],b.min[axis]-a.max[axis]);
@@ -157,47 +158,58 @@ export class DragAlignment{
   constructor(source:Rect,viewport:Rect,zoom:number,query:Query){
     this.source=source;this.viewport=viewport;this.zoom=zoom;this.query=query;
   }
-  private choose(axis:Axis,box:Rect,raw:Point,targets:readonly Target[]):Match|undefined{
+  private choose(axis:Axis,box:Rect,raw:Point,targets:readonly Target[],centersOnly:boolean):Match|undefined{
     const prior=this.held[axis],across=other(axis),view=this.viewport,z=this.zoom;
     let best:Match|undefined,latched=false;
     const consider=(match:Match)=>{
+      const held=sameMatch(match,prior),sameAnchor=match.kind==="alignment"&&match.source===match.edge;
+      const acquire=sameAnchor?ALIGN_ACQUIRE:PRECISE_ACQUIRE,release=sameAnchor?ALIGN_RELEASE:PRECISE_RELEASE;
       const distance=Math.abs(match.delta)*z;
-      if(distance>RELEASE||match.at<view.min[axis]||match.at>view.max[axis]||(!raw[axis]&&match.delta!==0))return;
+      if(distance>(held?release:acquire)||!held&&latched||match.at<view.min[axis]||match.at>view.max[axis]||
+        (!held&&!centersOnly&&!raw[axis]&&match.delta!==0))return;
       // moveObjects commits a whole-world-unit translation. Never promise equal
       // gutters it cannot produce, or show an alignment line visibly off the object.
       const initial=value(this.source,axis,match.source),offset=match.at-initial;
       const roundoff=8*Number.EPSILON*Math.max(1,Math.abs(initial),Math.abs(match.at));
       const tolerance=match.kind==="spacing"?roundoff:Math.max(roundoff,.5/z);
       if(Math.abs(offset-roundWorld(offset))>tolerance)return;
-      const held=sameMatch(match,prior);
-      if(!held&&(latched||distance>ACQUIRE||match.kind==="alignment"&&match.acrossGap*z>NEAR))return;
       if((held&&!latched)||!best||preferred(match,best)){best=match;latched=held;}
     };
+    const candidates=centersOnly?centerAnchor:anchors;
     for(const target of targets){
+      if(apart(box,target.bounds,axis)*z>ALIGN_RELEASE)continue;
       const acrossGap=apart(box,target.bounds,across);
-      if(acrossGap*z>LEAVE_NEAR||apart(box,target.bounds,axis)*z>RELEASE)continue;
-      for(const i of anchors)for(const j of anchors){
+      for(const i of candidates)for(const j of candidates){
         const at=value(target.bounds,axis,j),delta=at-value(box,axis,i);
-        if(Math.abs(delta)*z<=RELEASE)consider({kind:"alignment",target,source:i,edge:j,at,delta,acrossGap});
+        if(Math.abs(delta)*z<=ALIGN_RELEASE)consider({kind:"alignment",target,source:i,edge:j,at,delta,acrossGap});
       }
     }
-    if(!latched)spacingMatches(axis,box,targets,view,consider);
+    if(!centersOnly&&!latched)spacingMatches(axis,box,targets,view,consider);
     return best;
   }
-  resolve(raw:Point,bypass=false):Point{
+  private targetSpan(box:Rect,axis:Axis):Span{
+    const pad=ALIGN_ACQUIRE/this.zoom,view=this.viewport,prior=this.held[axis];
+    let min=box.min[axis]-pad,max=box.max[axis]+pad;
+    // Extend the search only toward a held guide when it is outside the entry band.
+    if(prior?.kind==="alignment"&&Math.abs(prior.at-value(box,axis,prior.source))*this.zoom<=ALIGN_RELEASE){
+      min=Math.min(min,prior.at);max=Math.max(max,prior.at);
+    }
+    return {min:Math.max(view.min[axis],min),max:Math.min(view.max[axis],max)};
+  }
+  resolve(raw:Point,bypass=false,centersOnly=false):Point{
     this.guides=[];
     const box=shifted(this.source,raw),view=this.viewport;
     if(bypass||(!raw.x&&!raw.y)||!Number.isFinite(raw.x)||!Number.isFinite(raw.y)||
       apart(box,view,"x")||apart(box,view,"y")){
       this.held={};return raw;
     }
-    const pad=LEAVE_NEAR/this.zoom;
-    const region={min:{x:Math.max(view.min.x,box.min.x-pad),y:Math.max(view.min.y,box.min.y-pad)},
-      max:{x:Math.min(view.max.x,box.max.x+pad),y:Math.min(view.max.y,box.max.y+pad)}};
-    const row={min:{x:view.min.x,y:Math.max(view.min.y,box.min.y)},max:{x:view.max.x,y:Math.min(view.max.y,box.max.y)}};
-    const column={min:{x:Math.max(view.min.x,box.min.x),y:view.min.y},max:{x:Math.min(view.max.x,box.max.x),y:view.max.y}};
+    const horizontal=this.targetSpan(box,"x"),vertical=this.targetSpan(box,"y");
+    const region={min:{x:horizontal.min,y:vertical.min},max:{x:horizontal.max,y:vertical.max}};
+    // A target only has to be near on the axis being aligned.
+    const row={min:{x:view.min.x,y:region.min.y},max:{x:view.max.x,y:region.max.y}};
+    const column={min:{x:region.min.x,y:view.min.y},max:{x:region.max.x,y:view.max.y}};
     const targets=this.query(region,[row,column]);
-    this.held={x:this.choose("x",box,raw,targets),y:this.choose("y",box,raw,targets)};
+    this.held={x:this.choose("x",box,raw,targets,centersOnly),y:this.choose("y",box,raw,targets,centersOnly)};
     // Subtract from the original anchor to avoid drift at a snap boundary.
     const {x,y}=this.held;
     const delta={x:x?x.at-value(this.source,"x",x.source):raw.x,y:y?y.at-value(this.source,"y",y.source):raw.y};

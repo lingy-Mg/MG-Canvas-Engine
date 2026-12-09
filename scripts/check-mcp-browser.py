@@ -1,4 +1,4 @@
-"""Exercise the stdio adapter against a visible, disposable Chrome canvas."""
+"""Exercise the stdio adapter against a disposable headless Chrome canvas."""
 
 import asyncio
 import json
@@ -123,7 +123,7 @@ async def main():
         try:
             authorized = json.loads(await asyncio.wait_for(bridge.stdout.readline(), 15))["url"]
             async with async_playwright() as playwright:
-                browser = await playwright.chromium.launch(channel="chrome", headless=False)
+                browser = await playwright.chromium.launch(channel="chrome", headless=True)
                 page = await browser.new_page(viewport={"width": 1280, "height": 900})
                 async with page.expect_response("**/page/open") as open_response:
                     await page.goto(authorized)

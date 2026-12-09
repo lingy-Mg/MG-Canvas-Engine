@@ -50,6 +50,10 @@ export function topicEditKey(action:{key:string;ctrlKey:boolean;metaKey:boolean;
   composing:boolean,justEnded:boolean):"child"|"commit"|"newline"|"cancel"|undefined{
   if(composing||justEnded||action.isComposing||action.keyCode===229)return;
   if(action.key==="Escape")return "cancel";
-  if(action.key==="Enter")return action.ctrlKey||action.metaKey?"newline":"commit";
+  if(action.key==="Enter"){
+    if(action.ctrlKey||action.metaKey)return "newline";
+    // Shift+Enter uses the textarea's native line break and undo.
+    if(!action.shiftKey)return "commit";
+  }
   if(action.key==="Tab"&&!action.shiftKey&&!action.ctrlKey&&!action.metaKey)return "child";
 }

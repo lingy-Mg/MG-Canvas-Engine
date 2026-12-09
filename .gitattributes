@@ -2,3 +2,4 @@
 preview/*.html -text
 docs/fixtures/*.html -text
 docs/fixtures/*.mgcanvas -text
+src-tauri/gen/android/gradlew text eol=lf

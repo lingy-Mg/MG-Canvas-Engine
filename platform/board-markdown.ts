@@ -1,0 +1,180 @@
+import type {BoardDocument,BoardObject,Connector,Endpoint,Id,MindMap,ShapeObject} from "../core/document.ts";
+import {isImageAsset,objectAssetId} from "../core/document.ts";
+import {flowGroupOf} from "../core/flow-groups.ts";
+import type {MindStructureData} from "../core/mind-structure.ts";
+import {walkTopics} from "../core/topic-tree.ts";
+import {completedTopicIds} from "../features/mindmap-completion.ts";
+import {escapeMarkdownLine} from "../features/mindmap-markdown.ts";
+import {normalizeBreaks} from "../features/text-layout.ts";
+import {encodeBase64} from "./project.ts";
+import {DEFAULT_SECTION_TITLE} from "../core/section.ts";
+
+type PositionedObject=Exclude<BoardObject,Connector>;
+const position=(item:PositionedObject)=>item.kind==="mindmap"?item.origin:item.at;
+const singleLine=(text:string)=>text.replace(/\s+/g," ").trim();
+const inline=(text:string)=>normalizeBreaks(text).trim().split("\n").map(line=>escapeMarkdownLine(line.trim())).join("<br>");
+const firstLine=(text:string)=>normalizeBreaks(text).trim().split("\n",1)[0].trim();
+const maxListIndent=24;
+
+function itemLabels(entries:readonly (readonly [Id,string])[],kind:string):Map<Id,string>{
+  const counts=new Map<string,number>();
+  for(const [,label] of entries)counts.set(label,(counts.get(label)??0)+1);
+  return new Map(entries.map(([id,label],i)=>[id,!label?`未命名${kind} ${i+1}`:
+    counts.get(label)===1?label:`${label}（${kind} ${i+1}）`]));
+}
+
+function mindMapSection(map:MindMap,title:string){
+  const rows=[...walkTopics(map)],completed=completedTopicIds(map);
+  const labels=itemLabels(rows.slice(1).map(({topic})=>[topic.id,topic.text.trim()]),"主题");
+  labels.set(map.rootId,title);
+  const columns:MindStructureData["columns"][]=[],matrixRows:MindStructureData["rows"][]=[];
+  const lines:string[]=[];
+  for(const {topic,parentId,depth} of rows){
+    const data=topic.structureData;
+    columns[depth]=data?.columns??columns[depth-1];
+    matrixRows[depth]=data?.rows??matrixRows[depth-1];
+    const details:string[]=[];
+    // Very deep trees can exhaust a Markdown parser's stack or repeat huge amounts of indentation.
+    if(parentId!==null&&depth>maxListIndent+1)details.push("上级主题："+inline(labels.get(parentId)!));
+    if(topic.date)details.push(topic.date);
+    if(data?.columns?.length)details.push("列："+data.columns.map(column=>inline(column.title)).join("、"));
+    if(data?.rows?.length)details.push("行："+data.rows.map(row=>inline(row.title)).join("、"));
+    const row=data?.rowId&&matrixRows[depth]?.find(row=>row.id===data.rowId);
+    if(row)details.push("行："+inline(row.title));
+    for(const [id,text] of Object.entries(data?.cells??{})){
+      details.push(inline(columns[depth]?.find(column=>column.id===id)?.title??id)+"："+inline(text));
+    }
+    const label=inline(labels.get(topic.id)!)+(details.length?" · "+details.join(" · "):"");
+    if(depth===0)lines.push("### "+label+(completed.has(topic.id)?" · 已完成":""),"");
+    else lines.push("  ".repeat(Math.min(depth-1,maxListIndent))+"- "+(completed.has(topic.id)?"[x] ":"")+label);
+  }
+  return {labels,markdown:lines.join("\n").trimEnd()};
+}
+
+const arrows={none:"—",start:"←",end:"→",both:"↔"} as const;
+const shapeNames={rect:"矩形",triangle:"三角形",diamond:"菱形"} as const;
+function flowSection(doc:BoardDocument,shapes:readonly ShapeObject[],links:readonly Connector[],mindLabels:ReadonlyMap<Id,ReadonlyMap<Id,string>>){
+  const bound=new Set<Id>();
+  for(const link of links)for(const endpoint of [link.from,link.to])if(endpoint.kind==="anchor")bound.add(endpoint.objectId);
+  const nodes=shapes.filter(shape=>!shape.content||bound.has(shape.id)||flowGroupOf(doc,shape.id));
+  const labels=itemLabels(nodes.map(({id,content,label})=>[id,content?
+    (content.kind==="sticky"?"便签":"Markdown 文档")+(label.trim()?`「${firstLine(label)}」`:""):label.trim()]),"节点");
+  function endpointLabel(endpoint:Endpoint){
+    if(endpoint.kind==="free")return `自由端点（${endpoint.point.x}, ${endpoint.point.y}）`;
+    if(endpoint.topicId===undefined)return inline(labels.get(endpoint.objectId)!);
+    const map=doc.objects[endpoint.objectId] as MindMap;
+    const names=mindLabels.get(map.id)!;
+    const root="脑图「"+inline(names.get(map.rootId)!)+"」";
+    return endpoint.topicId===map.rootId?root:root+" / "+inline(names.get(endpoint.topicId)!);
+  }
+  const groups=new Map<Id|undefined,{nodes:string[];links:string[]}>();
+  function groupFor(id:Id){
+    const key=flowGroupOf(doc,id);
+    let group=groups.get(key);
+    if(!group){group={nodes:[],links:[]};groups.set(key,group);}
+    return group;
+  }
+  for(const node of nodes){
+    const shape=!node.content&&(node.shape!=="rect"||!node.label.trim())?`（${shapeNames[node.shape]}）`:"";
+    groupFor(node.id).nodes.push("- "+inline(labels.get(node.id)!)+shape);
+  }
+  for(const {id,from,to,arrow,label} of links){
+    const connection=`- ${endpointLabel(from)} ${arrows[arrow]} ${endpointLabel(to)}`;
+    groupFor(id).links.push(connection+(label.trim()?`（${inline(label)}）`:""));
+  }
+  const parts:string[]=[];
+  let groupNumber=0;
+  for(const [id,group] of groups){
+    if(id)parts.push(`### 流程组 ${++groupNumber}`);
+    else if(groups.size>1)parts.push("### 未分组");
+    if(group.nodes.length)parts.push("**节点**\n\n"+group.nodes.join("\n"));
+    if(group.links.length)parts.push("**连线**\n\n"+group.links.join("\n"));
+  }
+  return parts;
+}
+
+function quoteMarkdown(source:string){
+  return normalizeBreaks(source).split("\n").map(line=>line?"> "+line:">").join("\n");
+}
+
+function plainMarkdown(source:string){
+  const lines=normalizeBreaks(source).trim().split("\n").map(line=>escapeMarkdownLine(line.trim()));
+  return lines.map((line,i)=>line&&lines[i+1]?line+"  ":line).join("\n");
+}
+
+type MarkdownMedia=Readonly<{images:ReadonlyMap<Id,Uint8Array>;drawingPng?:Uint8Array}>;
+
+/** Read the whole document, including folded topics and locally hidden layers. */
+export function encodeBoardMarkdown(doc:BoardDocument,title:string,media?:MarkdownMedia):string{
+  const objects=doc.order.map(id=>doc.objects[id]);
+  const positioned=objects.filter(item=>item.kind!=="connector").sort((a,b)=>{
+    const p=position(a),q=position(b);
+    return p.y-q.y||p.x-q.x;
+  });
+  const parts=["# "+(inline(singleLine(title))||"未命名画板")];
+  function section(heading:string,entries:readonly string[]){
+    if(!entries.length)return;
+    parts.push("## "+heading);
+    for(const entry of entries)parts.push(entry);
+  }
+  section("区域框",positioned.filter(item=>item.kind==="section").map(({title,description})=>
+    "### "+(inline(title)||DEFAULT_SECTION_TITLE)+(description.trim()?"\n\n"+plainMarkdown(description):"")));
+
+  const maps=positioned.filter(item=>item.kind==="mindmap");
+  const mapTitles=itemLabels(maps.map(map=>[map.id,map.topics[map.rootId].text.trim()]),"脑图");
+  const mindLabels=new Map<Id,ReadonlyMap<Id,string>>();
+  section("思维导图",maps.map(map=>{
+    const {labels,markdown}=mindMapSection(map,mapTitles.get(map.id)!);
+    mindLabels.set(map.id,labels);
+    return markdown;
+  }));
+
+  const shapes=positioned.filter(item=>item.kind==="shape");
+  section("流程与连线",flowSection(doc,shapes,objects.filter(item=>item.kind==="connector"),mindLabels));
+  section("文字、便签与文档",positioned.flatMap(item=>{
+    if(item.kind==="text")return ["### 文字\n\n"+(plainMarkdown(item.text)||"（空白）")];
+    if(item.kind!=="shape"||!item.content)return [];
+    if(item.content.kind==="sticky")return ["### 便签\n\n"+(plainMarkdown(item.label)||"（空白）")];
+    return ["### Markdown 文档\n\n"+(item.label.trim()?quoteMarkdown(item.label):"（空白）")];
+  }));
+  section("表格",positioned.filter(item=>item.kind==="table").map(({cells})=>{
+    const [header,...body]=cells.map(row=>"| "+row.map(cell=>inline(cell.text)).join(" | ")+" |");
+    return [header,"| "+cells[0].map(()=>"---").join(" | ")+" |",...body].join("\n");
+  }));
+
+  const definitions:string[]=[],imageRefs=new Map<Id,string>();
+  const reference=(name:string,mime:string,bytes:Uint8Array)=>{
+    const key=`mgcanvas-${doc.id}-${name}`;
+    definitions.push(`[${key}]: data:${mime};base64,${encodeBase64(bytes)}`);
+    return key;
+  };
+  const pictures=positioned.flatMap(item=>{
+    const assetId=objectAssetId(item),asset=assetId?doc.assets[assetId]:undefined;
+    return isImageAsset(asset)?[{item,asset}]:[];
+  });
+  section("图片",pictures.map(({item,asset:{id:assetId,pixelWidth,pixelHeight,mime}},i)=>{
+    const name=item.kind==="shape"?"节点图片"+(item.label.trim()?" · "+inline(singleLine(item.label)):""):`图片 ${i+1}`;
+    const label=`${name}（${pixelWidth} × ${pixelHeight}）`;
+    if(!media)return "- "+label;
+    let key=imageRefs.get(assetId);
+    if(!key){
+      const bytes=media.images.get(assetId);
+      if(!bytes)throw new Error("画板中的图片原始数据缺失。");
+      key=reference(`image-${i+1}`,mime,bytes);imageRefs.set(assetId,key);
+    }
+    return `![${label}][${key}]`;
+  }));
+  section("附件",positioned.filter(item=>item.kind==="attachment").map(item=>"- "+inline(item.name)));
+  const inkCount=positioned.filter(item=>item.kind==="ink").length,pathCount=positioned.filter(item=>item.kind==="path").length;
+  if(inkCount||pathCount){
+    const drawings=[[
+      inkCount?`- 手写笔迹 ${inkCount} 条`:"",
+      pathCount?`- 矢量路径 ${pathCount} 条`:"",
+    ].filter(Boolean).join("\n")];
+    if(media?.drawingPng)drawings.push(`![手绘与路径预览][${reference("drawings","image/png",media.drawingPng)}]`);
+    section("手绘与路径",drawings);
+  }
+  if(definitions.length)parts.push(definitions.join("\n"));
+  if(!objects.length)parts.push("（空白画板）");
+  return parts.join("\n\n")+"\n";
+}

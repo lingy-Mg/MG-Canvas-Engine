@@ -1,9 +1,10 @@
 import type { BoardDocument, BoardObject, Connector, Endpoint, Id, MindMap } from "../core/document.ts";
-import type { Point } from "../core/geometry.ts";
+import type { Point, Rect } from "../core/geometry.ts";
 import { gridPoint } from "../core/geometry.ts";
 import type { Patch } from "../core/history.ts";
 
-export type MovePlan = Readonly<{ movers: readonly BoardObject[]; connectors: readonly Connector[] }>;
+type MovingPins=Readonly<{from:boolean;to:boolean;waypoints:ReadonlySet<number>}>;
+export type MovePlan = Readonly<{ movers: readonly BoardObject[]; connectors: readonly Connector[];partialRoutes?:ReadonlyMap<Id,MovingPins> }>;
 export type MovePreview = Readonly<{ ids: readonly Id[]; objects: ReadonlyMap<Id, BoardObject> }>;
 export type ObjectCopies = MovePreview & {groupPatch?:Extract<Patch,{op:"setFlowGroups"}>};
 const shifted=(p:Point,d:Point):Point=>({x:p.x+d.x,y:p.y+d.y});
@@ -14,27 +15,38 @@ export function objectOrigin(object:BoardObject):Point|undefined {
 
 /** An indexed caller supplies its incident and explicitly selected connectors.
  * Other callers use the same eligibility rules against the document. */
-export function planMove(document:BoardDocument, selected: readonly Id[],related?:Iterable<Connector>,hidden?:ReadonlySet<Id>):MovePlan {
+export function planMove(document:BoardDocument, selected: Iterable<Id>,related?:Iterable<Connector>,hidden?:ReadonlySet<Id>,areas:readonly Rect[]=[]):MovePlan {
   const selectedIds = new Set(selected);
   const movers: BoardObject[]=[];
-  const shapes=new Set<Id>();
+  const movingAnchors=new Set<Id>();
   let selectedLine=false;
   for(const id of selectedIds){
     const object=document.objects[id];
     if(!object||hidden?.has(id))continue;
     if(object.kind==="connector"){selectedLine=true;continue;}
-    if(object.kind==="shape")shapes.add(id);
+    if(object.kind==="shape"||object.kind==="mindmap")movingAnchors.add(id);
     movers.push(object);
   }
   const connectors:Connector[]=[];
-  if(!shapes.size&&!selectedLine)return {movers,connectors};
+  if(!movingAnchors.size&&!selectedLine&&!areas.length)return {movers,connectors};
+  const inside=(p:Point)=>areas.some(({min,max})=>min.x<=p.x&&p.x<=max.x&&min.y<=p.y&&p.y<=max.y);
+  const partialRoutes=new Map<Id,MovingPins>();
   for(const object of related??Object.values(document.objects)){
     if(object.kind!=="connector"||hidden?.has(object.id))continue;
-    const anchored=[object.from,object.to].filter(e=>e.kind==="anchor");
-    if(anchored.some(e=>!shapes.has(e.objectId)))continue; // cross-selection pins stay put
-    if(anchored.length===2 || selectedIds.has(object.id))connectors.push(object);
+    const from=object.from.kind==="anchor"?movingAnchors.has(object.from.objectId):inside(object.from.point);
+    const to=object.to.kind==="anchor"?movingAnchors.has(object.to.objectId):inside(object.to.point);
+    const wholeSelection=selectedIds.has(object.id)&&(object.from.kind==="free"||from)&&(object.to.kind==="free"||to);
+    if(wholeSelection||from&&to){connectors.push(object);continue;}
+    if(!areas.length||!from&&!to)continue;
+    // A crossing line keeps its remote end and outside bends fixed. Bound ends follow their owners.
+    const waypoints=new Set<number>();
+    object.waypoints.forEach((p,i)=>{if(inside(p))waypoints.add(i);});
+    if(from&&object.from.kind==="free"||to&&object.to.kind==="free"||waypoints.size){
+      partialRoutes.set(object.id,{from,to,waypoints});
+      connectors.push(object);
+    }
   }
-  return {movers,connectors};
+  return partialRoutes.size?{movers,connectors,partialRoutes}:{movers,connectors};
 }
 
 export function moveObjects(plan:MovePlan, delta:Point):ReadonlyMap<Id,BoardObject>{
@@ -48,7 +60,9 @@ export function moveObjects(plan:MovePlan, delta:Point):ReadonlyMap<Id,BoardObje
   const endpoint=(e:Endpoint):Endpoint=>e.kind==="free"?{...e,point:shifted(e.point,delta)}:e;
   for(const line of plan.connectors){
     if(line.from.kind!=="free"&&line.to.kind!=="free"&&!line.waypoints.length)continue;
-    out.set(line.id,{...line,from:endpoint(line.from),to:endpoint(line.to),waypoints:line.waypoints.map(p=>shifted(p,delta))});
+    const parts=plan.partialRoutes?.get(line.id);
+    out.set(line.id,{...line,from:!parts||parts.from?endpoint(line.from):line.from,to:!parts||parts.to?endpoint(line.to):line.to,
+      waypoints:line.waypoints.map((p,i)=>!parts||parts.waypoints.has(i)?shifted(p,delta):p)});
   }
   return out;
 }

@@ -237,15 +237,24 @@ def verify(chromium, url, native, replay_dir, group_board, evidence_dir):
             sizes = {v["id"]: v["minFontPx"] for v in result["screenText"]}
             assert set(sizes) == set(SAMPLE)
             page.wait_for_function("expected => qaText.some(t => Math.abs(t.size - expected) < .012)", arg=sizes[SAMPLE[0]])
-            return {"canvasCss": [view["width"], view["height"]], "zoom": view["zoom"], "fontCssPx": sizes}
+            return {"canvasCss": [view["width"], view["height"]], "zoom": view["zoom"], "fontCssPx": sizes}, view
 
-        horizontal = fit()
+        horizontal, _ = fit()
         assert round(100 * horizontal["zoom"]) == 45, horizontal
         call("canvas_history", {"action": "undo", "operationId": "restore-portrait", "baseRevision": edit["revision"]})
-        portrait = fit()
-        # The unconstrained 119% fit puts content under the HUD. The usable portrait layout still fits at 114% or higher.
-        assert 1.14 <= portrait["zoom"] <= 1.19, portrait
+        portrait, view = fit()
+        assert portrait["zoom"] >= 1.14, portrait
         assert portrait["fontCssPx"][SAMPLE[0]] > horizontal["fontCssPx"][SAMPLE[0]] * 2
+        # Check the actual viewport and HUD rectangles instead of assuming the height of browser controls.
+        assert view["occlusions"]
+        for item in call("canvas_read", {"limit": 100})["objects"]:
+            bounds = item["bounds"]
+            left, top = (view["offset"][axis] + bounds["min"][axis] * view["zoom"] for axis in ("x", "y"))
+            right, bottom = (view["offset"][axis] + bounds["max"][axis] * view["zoom"] for axis in ("x", "y"))
+            assert 0 <= left <= right <= view["usableWidth"] and 0 <= top <= bottom <= view["height"], (item["id"], view)
+            for control in view["occlusions"]:
+                assert (right <= control["left"] or left >= control["right"] or
+                        bottom <= control["top"] or top >= control["bottom"]), (item["id"], control)
         # A caller can measure all matches in one search, including labels on different native object types.
         call("canvas_view", {"action": "fit", "ids": ["undo", "change-note"]})
         search = call("canvas_read", {"query": "撤销", "limit": 8})
@@ -288,7 +297,8 @@ def verify(chromium, url, native, replay_dir, group_board, evidence_dir):
         toolbar = verify_toolbar_fit(page, call, group_board, evidence_dir if native else None) if group_board else None
         return {"chrome": browser.version, "transport": "WebMCP" if native else "page",
                 "horizontal": horizontal, "portrait": portrait, "searchCalls": 1, "searchFontCssPx": found,
-                "restoredObjects": restored["board"]["objectCount"], "originalAndNewGroups": 4, "replay": replay, "toolbar": toolbar}
+                "restoredObjects": restored["board"]["objectCount"], "originalAndNewGroups": 4,
+                "replay": replay, "toolbar": toolbar}
 
 
 if __name__ == "__main__":

@@ -1,43 +1,64 @@
-# Windows 与手机验收
+# Windows 验收与手机调试
+
+## 安装版后台自检
+
+从终端运行安装目录里的 `mgcanvas.exe self-test`。以下命令从当前用户的卸载记录读取实际安装路径，适用于 0.2.17 及以上版本的全新安装和原位升级。
+
+```powershell
+$install = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\图个明白 · Map It Out'
+$mg = Join-Path $install.InstallLocation.Trim('"') 'mgcanvas.exe'
+& $mg self-test
+& $mg self-test --out '.\Map It Out 自检.png'
+```
+
+自检在隐藏且不激活的 WebView2 中运行。它使用内置样例检查图形创建、撤销重做、工程编码与重新读取，以及 PNG 尺寸和像素。成功返回一行含 `ok: true` 和检查项的 JSON，退出码为 0。可选的 `--out` 要求目标文件尚不存在。自检使用已安装的 WebView2 运行时，可在断网时执行。
 
 ## 桌面前端与安装包
 
 在项目根目录执行 `npm run desktop:assets` 和 `npm run check:desktop`。检查会核对工作台与独立 PNG 渲染页的本地资源、工作台的 IPC 权限，以及 Chrome 中的工程导出结果。[Tauri 配置](../src-tauri/tauri.conf.json)
 
-在已安装 Node.js、Rust x64 MSVC 工具链、Windows SDK 和 C++ Build Tools 的构建机上，从 x64 Native Tools 终端运行以下命令。npm 和 Cargo 使用仓库里的锁文件。首次构建需要取得依赖及 Tauri 的 NSIS 工具。每次打包时 Tauri 会联网查询微软当前的 WebView2 x64 离线安装器，并复用匹配的缓存。
+在已安装 Node.js、Rust x64 MSVC 工具链、Windows SDK 和 C++ Build Tools 的构建机上，从 x64 Native Tools 终端运行以下命令。npm 和 Cargo 使用仓库里的锁文件。首次构建需要取得依赖及 Tauri 的 NSIS 工具。安装包使用 Tauri 的 `downloadBootstrapper` 模式。
 
 ```powershell
 npm ci
 npm run desktop:build
 ```
 
-默认安装包在 `src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/`，实际路径以构建输出为准。包按当前用户安装，并内嵌微软 WebView2 Evergreen 离线安装器。需要调试原生宿主时，可用 `npm exec -- tauri build --debug --no-bundle --target x86_64-pc-windows-msvc -- --locked` 单独构建调试程序。
+默认安装包在 `src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/`，实际路径以构建输出为准。包按当前用户安装。目标机已有 WebView2 时直接使用，缺失时由安装向导联网下载引导程序并安装运行时。需要调试原生宿主时，可用 `npm exec -- tauri build --debug --no-bundle --target x86_64-pc-windows-msvc -- --locked` 单独构建调试程序。
 
-安装目录包含 [MG Canvas 软件许可](../LICENSE)、[第三方声明](../THIRD-PARTY-NOTICES.md) 和 [Rust 依赖许可](../THIRD-PARTY-RUST.txt)。
+安装向导在新装和升级时自动使用 Windows 显示语言。中文 Windows 直接进入简体中文向导，其他语言使用英文。验收时可从曾保存英文的旧版升级，确认中文 Windows 直接显示中文欢迎页和升级提示。静默安装可继续使用 `/S`。
 
-如果 Windows 尚未为 `.mgcanvas` 选择打开程序，安装后可在资源管理器中双击打开画板。已有默认程序时，右键文件并从「打开方式」选择 MG Canvas，或在 Windows 设置中更改默认程序。卸载只移除 MG Canvas 注册的文件关联。
+已有 Windows 桌面和命令行二进制时，可运行 `python scripts/check-desktop-recovery.py --gui 路径/mg-canvas-desktop.exe --cli 路径/mgcanvas.exe`。脚本通过 Python Playwright 连接隔离实例的 WebView2，检查工作台菜单、画布导航、强制结束后的恢复和正常关闭时的保存。脚本也会向测试窗口发送关机查询，检查窗口答复和保存结果。Windows 会话会继续运行。
 
-安装目录中的 `mgcanvas.exe` 是命令行入口。默认安装位置可用以下命令验证。如果安装时选择了其他位置，请使用该目录中的 `mgcanvas.exe`。
+运行 `python scripts/check-desktop-windows.py --gui 路径/mg-canvas-desktop.exe --cli 路径/mgcanvas.exe`，验收工程窗口去重、两种打开方式、复用时的恢复与保存，以及正常退出后立即重启时的两种启动行为。脚本检查新窗口打开工程后可见、有恢复草稿时会显示选择框，并模拟设置文件被占用，验证同一路径可重试，以及强制结束后按最后一次成功写入的路径启动。脚本通过 Python Playwright 连接隔离实例的 WebView2，并操作 Windows 原生窗口。
 
-```powershell
-& "$env:LOCALAPPDATA\MG Canvas\mgcanvas.exe" --help
-```
+验证 Windows 深目录写入时，运行 Rust 回归 `publishes_from_long_staging_paths_and_to_long_destinations`，并用 `mgcanvas.exe png` 向深目录导出。回归覆盖暂存文件名超过系统普通路径长度、目标路径本身超过该长度，以及目标文件已存在时的覆盖保护。
 
-在未注册 MG Canvas 的 Windows 测试账户中，使用 PowerShell 7.4 或更新版本运行下面的安装包检查。脚本使用临时安装和独立 WebView2 数据目录，并核对含中文与空格路径的冷启动和热打开、安装版 CLI 编辑与撤销、两种 PNG 导出、卸载及默认关联。可以用 `-PreviousInstaller` 先在同一个临时目录装入上一版，以测试升级。
+运行 `python scripts/check-desktop-mindmap.py --gui 路径/mg-canvas-desktop.exe --cli 路径/mgcanvas.exe --evidence-dir dist/qa/mindmap-files`，可通过工作台文件页和 Windows 文件对话框验收中文 Markdown、OPML 和 Word 导入、撤销重做和工程重开。脚本使用 Python `comtypes` 操作 Windows 文件对话框，并检查工程 ZIP 与易读 JSON 均可连续导出和校验。用 PDF 阅读器、浏览器和 PowerPoint 打开脑图导出文件，核对中文文字、枝线和页面边界。
+
+安装目录包含 [非商业软件许可](../LICENSE)、[第三方声明](../THIRD-PARTY-NOTICES.md) 和 [Rust 依赖许可](../THIRD-PARTY-RUST.txt)。
+
+如果 Windows 尚未为 `.mgcanvas` 选择打开程序，安装后可在资源管理器中双击打开画板。已有默认程序时，右键文件并从「打开方式」选择「图个明白 · Map It Out」，或在 Windows 设置中更改默认程序。卸载只移除本程序注册的文件关联。
+
+在未注册图个明白或旧版 MG Canvas 的 Windows 测试账户中，使用 PowerShell 7.4 或更新版本运行下面的安装包检查。脚本使用临时安装和独立 WebView2 数据目录，并核对后台自检、含中文与空格路径的冷启动和热打开、安装版 CLI 编辑与撤销、两种 PNG 导出、卸载及默认关联。可以用 `-PreviousInstaller` 先在同一个临时目录装入上一版，以测试升级。
 
 ```powershell
 pwsh -File scripts/check-installed-desktop.ps1 -Installer "安装包路径.exe" -EvidenceDirectory dist/qa/windows-installed
 ```
 
-在 Windows 测试账户安装 NSIS 包，从安装目录启动应用并验证卸载。用尚未安装 WebView2 的测试环境断网安装，验证内嵌安装器能够补齐运行时。记录安装包 SHA-256、设备、DPI、系统和 WebView2 版本，再检查以下操作。
+在 Windows 测试账户安装 NSIS 包，从安装目录启动应用并验证卸载。在已有 WebView2 的测试环境断网安装并运行自检。在缺少 WebView2 的干净环境联网安装，验证安装向导从微软取得运行时并完成自检。离线部署到缺少运行时的电脑时，先单独安装微软的 Evergreen 独立安装程序。记录安装包 SHA-256、设备、DPI、系统和 WebView2 版本，再检查以下操作。
 
 - 打开或导入混排画板，移动图形、调整绑定连线并撤销。用实体触控板平移、缩放，在不同 DPI 的显示器间移动窗口，核对指针命中与文字清晰度。
 - 用中文输入法编辑流程节点和脑图主题，检查候选词确认、Tab、Enter、Esc 和失焦。用系统剪贴板复制文字、图片和混合选区。
 - 用压感笔试写轻重笔画，让手掌和笔尖同时接触，再测试橡皮和撤销。用鼠标复查等宽笔迹。
-- 手动保存、重启并恢复画板。在系统文件应用中找到导出的 `.mgcanvas`，重新导入，核对中文、图片字节、流程连线和脑图结构。
+- 在窄窗口检查顶部工具栏、文件页、画布右上角的缩放控件和底部绘图工具的位置。移入和移出缩放组检查透明度变化，点百分比恢复 100%，再用「适配画布」查看整板。通过「视图 → 视图设置」切换浅色、深色和跟随系统，检查标题栏、工具栏和文件页。用 Esc 返回画板。用右上角「设置」确认面板的位置与内容。
+- 拖动画板名称旁的顶栏空白区域移动窗口，双击该区域检查最大化和还原。拖动窗口边缘调整尺寸。在文件页测试顶栏的最小化、最大化、还原和关闭。用有未保存内容的画板检查关闭流程。
+- 通过「文件 → 新建 → 空白画板」和 Ctrl+N 打开独立窗口，确认原窗口仍可操作。用「文件 → 打开」中的最近工程回到已打开的窗口。分别检查两种未命名关闭策略。桌面自动保存遇到重名时应创建新文件。询问路径时，取消应回到当前画板，确认后应保存并关闭。
+- 打开两份不同目录的同名工程。最小化其中一份，再从资源管理器打开它，检查原窗口恢复并保留选区和草稿。在设置中切换复用窗口，再打开第三份工程，检查最近活动的工作台及原工程的保存结果。分别重启验证两种启动设置，并移走上次工程验证空白回退。
+- 将「启动时」设为「新建空白画板」。从含中文及空格的路径打开工程，编辑后在工程旁核对同名 `.mgcanvas-recovery`。结束桌面进程，再启动并检查空白画板。重新打开原工程时选择恢复，核对最新已写入的内容、图片和文字草稿。正常关闭后确认工程可直接重开并核对恢复文件清理。用副本模拟主文件已由外部修改，检查能否单独恢复草稿。
 
-## 手机网页
+## 手机浏览器调试
 
-在测试机运行 `npm run desktop:assets`，再运行 `npm run preview -- --lan 192.168.1.20`。将示例地址换成测试机当前的局域网 IPv4，在同一局域网的手机上打开终端给出的网址，结束后用 Ctrl+C 关闭服务。
+调试触控和窄屏适配时，在测试机运行 `npm run desktop:assets`，再运行 `npm run preview -- --lan 192.168.1.20`。将示例地址换成测试机当前的局域网 IPv4，在同一局域网的手机上打开终端给出的网址，结束后用 Ctrl+C 关闭服务。
 
 用 Android Chrome 或 iPhone Safari 核对单指拖动、双指缩放和松开一指后的行为。切换横竖屏并唤起中文键盘，检查节点编辑、工具栏焦点和项目文件导出重开。可使用同一份会议室工程比较不同设备的结果。[会议室样例](fixtures/Meeting-Room-Mobile-QA.mgcanvas)

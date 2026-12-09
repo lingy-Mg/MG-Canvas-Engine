@@ -25,7 +25,7 @@ $progId = 'MGCanvas.Project'
 
 function Get-InstalledCanvas {
   Get-ItemProperty -Path $uninstallRegistry -ErrorAction SilentlyContinue |
-    Where-Object { $_.DisplayName -eq 'MG Canvas' -or $_.MainBinaryName -eq 'mg-canvas-desktop.exe' }
+    Where-Object { $_.DisplayName -in @('图个明白 · Map It Out', 'MG Canvas') -or $_.MainBinaryName -eq 'mg-canvas-desktop.exe' }
 }
 function Get-AssociationDefaults {
   $choice = Get-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\.mgcanvas\UserChoice' -ErrorAction SilentlyContinue
@@ -42,7 +42,7 @@ function Assert-AssociationDefaults($Expected, [string]$Stage) {
   }
 }
 if ((Get-InstalledCanvas) -or (Test-Path -LiteralPath "$classes\$progId")) {
-  throw 'This account already has a registered MG Canvas installation or project handler. Use a separate test account.'
+  throw 'This account already has a registered Map It Out or legacy MG Canvas installation or project handler. Use a separate test account.'
 }
 $associationBefore = Get-AssociationDefaults
 $testDefault = !$associationBefore.User -and !$associationBefore.Machine -and !$associationBefore.Choice
@@ -164,12 +164,13 @@ function Assert-Png([string]$Path, [hashtable]$Result) {
   } finally { $image.Dispose() }
   Assert-Canvas ((Get-FileHash -LiteralPath $Path).Hash -eq $Result.sha256) "PNG checksum disagreed at $Path."
 }
-function Install-Canvas([string]$Path) {
+function Install-Canvas([string]$Path, [switch]$UseRegisteredDirectory) {
   # NSIS treats /D as a raw final argument, including spaces in the path.
-  $setup = Start-Process -FilePath $Path -ArgumentList "/S /NS /D=$installDir" -Wait -PassThru -WindowStyle Hidden
+  $arguments = if ($UseRegisteredDirectory) { '/S /NS' } else { "/S /NS /D=$installDir" }
+  $setup = Start-Process -FilePath $Path -ArgumentList $arguments -Wait -PassThru -WindowStyle Hidden
   Assert-Canvas ($setup.ExitCode -eq 0) "NSIS returned $($setup.ExitCode)."
-  $registration = Get-InstalledCanvas
-  Assert-Canvas ($registration -and $registration.InstallLocation.Trim('"') -eq $installDir) 'Unexpected NSIS registration.'
+  $registrations = @(Get-InstalledCanvas)
+  Assert-Canvas ($registrations.Count -eq 1 -and $registrations[0].InstallLocation.Trim('"') -eq $installDir) 'Expected one registration in the original directory.'
 }
 
 $scratch = [IO.Directory]::CreateTempSubdirectory('mgcanvas-installed-').FullName
@@ -188,19 +189,25 @@ try {
   Start-Transcript -LiteralPath (Join-Path $evidence 'native-smoke.log') -NoClobber | Out-Null
   $transcript = $true
   if ($previousPath) { Install-Canvas $previousPath }
-  Install-Canvas $installerPath
+  Install-Canvas $installerPath -UseRegisteredDirectory:([bool]$previousPath)
   Assert-Canvas ((Test-Path -LiteralPath $gui -PathType Leaf) -and (Test-Path -LiteralPath $cli -PathType Leaf)) 'NSIS did not deploy both binaries.'
   foreach ($notice in $notices) {
     Assert-Canvas ((Get-FileHash -LiteralPath (Join-Path $installDir $notice)).Hash -eq (Get-FileHash -LiteralPath (Join-Path $repo $notice)).Hash) "Installed notice differs from checkout: $notice"
   }
   $version = Invoke-Canvas -Arguments @('--version')
+  $registeredApp = Get-InstalledCanvas
+  Assert-Canvas ($registeredApp.DisplayName -ceq '图个明白 · Map It Out' -and $registeredApp.DisplayVersion -eq $version.version) 'Installed name or version disagrees with the CLI.'
+  foreach ($file in @($installerPath, $gui, $cli)) {
+    $info = (Get-Item -LiteralPath $file).VersionInfo
+    Assert-Canvas ($info.ProductName -ceq $registeredApp.DisplayName -and $info.ProductVersion -eq $version.version) "Unexpected product metadata at $file."
+  }
   Write-Host "Installed GUI and CLI $($version.version); NSIS SHA-256 $((Get-FileHash -LiteralPath $installerPath).Hash)"
   $associationExpected = [ordered]@{}
   foreach ($key in $associationBefore.Keys) { $associationExpected[$key] = $associationBefore[$key] }
   if ($testDefault) { $associationExpected.User = $progId }
   Assert-AssociationDefaults $associationExpected 'Install'
   $registered = Get-Item -LiteralPath "$classes\$progId"
-  Assert-Canvas ($registered.GetValue('') -eq 'MG Canvas 画板') 'Missing file type display name.'
+  Assert-Canvas ($registered.GetValue('') -eq '图个明白画板 · Map It Out board') 'Missing file type display name.'
   Assert-Canvas ((Get-Item -LiteralPath "$classes\$progId\DefaultIcon").GetValue('') -eq ('"{0}",0' -f $gui)) 'Unexpected association icon.'
   Assert-Canvas ((Get-Item -LiteralPath "$classes\$progId\shell\open\command").GetValue('') -eq ('"{0}" "%1"' -f $gui)) 'Unexpected association command.'
   Assert-Canvas ((Get-Item -LiteralPath "$extension\OpenWithProgids").GetValueNames() -contains $progId) 'Missing Open With registration.'
@@ -217,10 +224,20 @@ try {
   $withoutWindow = Invoke-Canvas -Arguments @('read') -AllowFailure
   Assert-Canvas (!$withoutWindow.ok -and $withoutWindow.code -eq 'NO_WINDOW') 'The test instance unexpectedly had a workbench before startup.'
   Add-Type -AssemblyName System.Drawing.Common
+  $selfTestPng = Join-Path $evidence 'self-test.png'
+  $selfTest = Invoke-Canvas -Arguments @('self-test', '--out', $selfTestPng)
+  Assert-Canvas ($selfTest.version -eq $version.version -and
+    ($selfTest.checks -join ',') -eq 'edit-undo-redo,project-round-trip,png-pixels') 'The installed self-test did not report all checks.'
+  Assert-Png $selfTestPng $selfTest
+  Write-Host "PASS: standalone self-test checked edit history, project round-trip and PNG pixels ($($selfTest.width)x$($selfTest.height))."
   $filePng = Join-Path $evidence 'project-file.png'
   $file = Invoke-Canvas -Arguments @('png', '--file', $hotFile, '--out', $filePng)
   Assert-Png $filePng $file
   Write-Host "PASS: standalone project PNG rendered without a workbench ($($file.width)x$($file.height))."
+
+  $aiEvidence = Join-Path $evidence 'ai-workflow'
+  python -B (Join-Path $PSScriptRoot 'check-installed-ai.py') --install-dir $installDir --evidence $aiEvidence
+  Assert-Canvas ($LASTEXITCODE -eq 0) 'Installed AI workflow failed.'
 
   # Without a pre-existing default, omit the class to exercise the same lookup as double-click.
   $shellClass = if (!$testDefault) { $progId }
@@ -237,6 +254,24 @@ try {
   }
   $tools = Invoke-Canvas -Arguments @('tools')
   Assert-Canvas ($tools.tools.name -contains 'canvas_edit' -and $tools.tools.name -contains 'canvas_history') 'CLI tool discovery is incomplete.'
+  $mcpRequests = @(
+    @{jsonrpc='2.0'; id=1; method='initialize'; params=@{
+      protocolVersion='2025-06-18'; capabilities=@{}; clientInfo=@{name='installed-smoke'; version='1'}
+    }}
+    @{jsonrpc='2.0'; method='notifications/initialized'}
+    @{jsonrpc='2.0'; id=2; method='tools/list'}
+    @{jsonrpc='2.0'; id=3; method='tools/call'; params=@{name='canvas_read'; arguments=@{ids=@('flow-submit')}}}
+  )
+  $mcpLines = @($mcpRequests | ForEach-Object { ConvertTo-Json -InputObject $_ -Depth 10 -Compress })
+  $mcpOutput = @($mcpLines | & $cli mcp --stdio)
+  Assert-Canvas ($LASTEXITCODE -eq 0 -and $mcpOutput.Count -eq 3) 'Installed MCP did not return the three requested replies.'
+  $mcp = @($mcpOutput | ForEach-Object { ConvertFrom-Json -InputObject $_ -AsHashtable })
+  Assert-Canvas ((($mcp.id) -join ',') -eq '1,2,3' -and
+    $mcp[0].result.protocolVersion -eq '2025-06-18' -and
+    $mcp[1].result.tools.name -contains 'canvas_draw_flow' -and
+    $mcp[2].result.structuredContent.objects[0].id -eq 'flow-submit') 'Installed MCP did not discover the tools or read the active project.'
+  Write-Host 'PASS: installed MCP initialized, listed the tools and read the open board.'
+
   $invalidFile = Join-Path $scratch '无效 工程.mgcanvas'
   '{}' | Set-Content -LiteralPath $invalidFile -Encoding utf8
   $invalid = Invoke-Canvas -Arguments @('open', $invalidFile) -AllowFailure
@@ -253,9 +288,24 @@ try {
   $null = Invoke-Tool 'canvas_history' @{baseRevision=$edit.revision; operationId=[guid]::NewGuid().ToString(); action='undo'}
   $roundtrip = Join-Path $evidence 'installed-workbench.mgcanvas'
   $null = Invoke-Canvas -Arguments @('export', '--out', $roundtrip)
-  $exported = Get-Content -LiteralPath $roundtrip -Raw | ConvertFrom-Json -AsHashtable
+  $archive = [IO.Compression.ZipFile]::OpenRead($roundtrip)
+  try {
+    $reader = [IO.StreamReader]::new($archive.GetEntry('board.json').Open())
+    try { $exported = ConvertFrom-Json -InputObject $reader.ReadToEnd() -AsHashtable }
+    finally { $reader.Dispose() }
+    $exportedAssets = @{}
+    foreach ($id in $exported.document.assets.Keys) {
+      $stream = $archive.GetEntry("assets/$([uri]::EscapeDataString($id)).bin").Open()
+      $buffer = [IO.MemoryStream]::new()
+      try { $stream.CopyTo($buffer); $exportedAssets[$id] = [Convert]::ToBase64String($buffer.ToArray()) }
+      finally { $stream.Dispose(); $buffer.Dispose() }
+    }
+  } finally { $archive.Dispose() }
   Assert-Canvas ($exported.document.objects['flow-submit'].label -eq $fixture.document.objects['flow-submit'].label) 'Undo did not restore the label.'
-  Assert-Canvas (($exported.assets | ConvertTo-Json -Depth 15 -Compress) -eq ($fixture.assets | ConvertTo-Json -Depth 15 -Compress)) 'The installed round-trip changed the embedded image.'
+  Assert-Canvas ($exportedAssets.Count -eq $fixture.assets.Count) 'The installed round-trip changed the asset count.'
+  foreach ($id in $fixture.assets.Keys) {
+    Assert-Canvas ($exportedAssets[$id] -ceq $fixture.assets[$id]) 'The installed round-trip changed the embedded image.'
+  }
   Write-Host 'PASS: installed CLI edit, shared undo and export preserved the embedded image.'
 
   $activePng = Join-Path $evidence 'active-workbench.png'
@@ -281,7 +331,7 @@ try {
         Assert-Canvas (!(Test-Path -LiteralPath (Join-Path $installDir $notice))) "Uninstall left the notice $notice."
       }
       $openWith = Get-Item -LiteralPath "$extension\OpenWithProgids" -ErrorAction SilentlyContinue
-      Assert-Canvas (!(Test-Path -LiteralPath "$classes\$progId") -and !($openWith -and $openWith.GetValueNames() -contains $progId)) 'Uninstall left the MG Canvas handler registered.'
+      Assert-Canvas (!(Test-Path -LiteralPath "$classes\$progId") -and !($openWith -and $openWith.GetValueNames() -contains $progId)) 'Uninstall left the Map It Out handler registered.'
       Assert-AssociationDefaults $associationBefore 'Uninstall'
       Write-Host 'PASS: uninstall removed GUI, CLI and this handler without changing default programs.'
     }

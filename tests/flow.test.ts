@@ -9,6 +9,9 @@ import { worldToScreen,screenToWorld } from "../core/geometry.ts";
 import { resolveEndpoint } from "../core/document.ts";
 import { decodeProject,encodeProject } from "../platform/project.ts";
 import { AssetVault } from "../features/image-assets.ts";
+import {clearFlowImage,importFlowImage,importStandalone,referencedAssetIds} from "../features/standalone.ts";
+import {captureClipboard,decodeClipboard,encodeClipboard,pasteClipboard,prepareClipboardCut} from "../features/clipboard.ts";
+import {png} from "./fixtures/images.ts";
 import { demo } from "../app/demo.ts";
 import type { Connector, Endpoint } from "../core/document.ts";
 const p=(x:number,y:number)=>({x,y});
@@ -27,6 +30,43 @@ function lineAt(editor:EditorSession,id:string):Connector{
   const item=editor.doc.objects[id];assert(item?.kind==="connector");return item;
 }
 
+test("flow pictures keep node geometry and links, and travel with the project and clipboard",async()=>{
+  const {editor,from,to}=fixture(),vault=new AssetVault();assert(from.kind==="anchor");const id=from.objectId;
+  const line=connectFlow(editor,from,to)!;
+  const original=editor.doc.objects[id];assert(original.kind==="shape");
+  const svg=new TextEncoder().encode(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 40"><path d="M0 0H80V40H0Z" fill="#d21f57"/></svg>`);
+  const raster=Uint8Array.from(Buffer.from(png,"base64"));
+  const options=(data:Uint8Array)=>({editor,vault,expected:editor.generation,at:p(0,0),read:async()=>data,
+    decode:async(_bytes:Uint8Array,{width,height}:{width:number;height:number})=>({width,height,handle:null}),dispose:()=>{}});
+  const first=await importFlowImage(options(svg),id);
+  assert(first);assert.deepEqual(first.image,{...original,assetId:first.asset.id});
+  assert.deepEqual(lineAt(editor,line.id),line);
+  const items=buildScene(editor.doc).find(group=>group.id===id)!.items;
+  assert.deepEqual(items.map(item=>item.kind),["box","image","nodeLabel"]);
+  const image=items[1];assert(image.kind==="image");assert.equal(image.box.width/image.box.height,2);
+  assert.equal(hitTest(buildScene(editor.doc),p(original.at.x+original.width/2,original.at.y+original.height/2),0),id);
+  for(const encoding of ["legacy","editable"] as const){
+    const reopened=decodeProject(encodeProject(editor.doc,vault,undefined,encoding));
+    assert.deepEqual(reopened.document.objects[id],first.image);assert.deepEqual(reopened.assets[0].bytes,svg);
+  }
+  const clipboard=decodeClipboard(encodeClipboard(captureClipboard(editor.doc,[id],vault)!))!;
+  const target=fixture().editor,destination=new AssetVault();
+  assert(pasteClipboard(target,destination,clipboard));
+  const copy=target.doc.objects[target.selection!];assert(copy.kind==="shape"&&copy.assetId);
+  assert.deepEqual(destination.get(copy.assetId)?.bytes,svg);
+
+  const second=await importFlowImage(options(raster),id);assert(second);
+  assert(!Object.hasOwn(editor.doc.assets,first.asset.id));
+  vault.retain(referencedAssetIds(editor));assert(vault.get(first.asset.id));
+  editor.undo();assert.deepEqual(editor.doc.objects[id],first.image);
+  editor.redo();assert.deepEqual(editor.doc.objects[id],second.image);
+  const independent=await importStandalone(options(raster));assert.equal(independent?.asset.id,second.asset.id);
+  assert(clearFlowImage(editor,id));assert(Object.hasOwn(editor.doc.assets,second.asset.id));
+  editor.undo();editor.select(id);assert(prepareClipboardCut(editor,vault)?.remove());
+  assert(Object.hasOwn(editor.doc.assets,second.asset.id));
+  target.select(copy.id);assert(deleteFlowSelection(target));assert.equal(Object.keys(target.doc.assets).length,0);
+});
+
 test("flow node presets place process, diamond and triangle and can change label",()=>{
   const {editor,flow,screen}=fixture();
   flow.setMode("decision");
@@ -39,6 +79,23 @@ test("flow node presets place process, diamond and triangle and can change label
   assert.equal(createFlowNode(editor,"process",p(580,-240))?.shape,"rect");
   assert.equal(createFlowNode(editor,"triangle",p(720,-240))?.shape,"triangle");
   assert.equal(editor.history.past.length,4);editor.undo();assert.equal(editor.history.past.length,3);
+});
+
+test("editing an imported multiline device label preserves its breaks across history and project formats",()=>{
+  const id="switch",original="接入交换机\r\n话务席\r\n端口 26";
+  const imported=decodeProject(JSON.stringify({format:"mg-canvas.project",version:3,id:"topology",
+    objects:[{id,kind:"shape",at:p(0,0),label:original}]})).document;
+  const editor=new EditorSession(imported,{offset:p(0,0),zoom:1});
+  const updated="接入交换机\n话务席\n端口 27";
+  assert(!setFlowNodeLabel(editor,id,original.replaceAll("\r\n","\n")));
+  assert(setFlowNodeLabel(editor,id,original.replace("26","27")));
+  const changed=editor.doc.objects[id];assert(changed.kind==="shape");assert.equal(changed.label,updated);
+  editor.undo();assert.deepEqual(editor.doc.objects[id],imported.objects[id]);
+  editor.redo();assert.deepEqual(editor.doc.objects[id],changed);
+  for(const encoding of ["editable","legacy"] as const){
+    const reopened=decodeProject(encodeProject(editor.doc,new AssetVault(),{},encoding));
+    assert.deepEqual(reopened.document.objects[id],changed);
+  }
 });
 
 test("armed presets draft and commit the dragged mouse or touch bounds, including reverse drag",()=>{
@@ -135,15 +192,15 @@ test("a continuous drag to blank holds its draft until the user keeps the free e
   editor.undo();assert.strictEqual(editor.doc,before);
 });
 
-test("cancel, stale generation, same port and mindmap interior do not write a connection",()=>{
+test("cancel, stale generation, same port and pressing a topic away from its ports do not start a connection",()=>{
   const {editor,flow,screen,from,fromScreen}=fixture();
   const map=editor.doc.objects["mind-room"];assert(map.kind==="mindmap");
   flow.setMode("connect");
   flow.down(1,"mouse",fromScreen);flow.move(1,screen(p(540,260)));flow.cancel();
   assert.equal(flow.up(1,screen(p(540,260))),false);
   assert.equal(editor.history.past.length,0);
-  flow.down(2,"touch",fromScreen);flow.up(2,fromScreen);
-  flow.down(3,"touch",screen(map.origin));flow.up(3,screen(map.origin));
+  assert(!flow.down(2,"touch",screen(map.origin)));
+  assert(!flow.up(2,screen(map.origin)));
   assert.equal(editor.history.past.length,0);
   assert.equal(pickPort(editor.doc,map.origin,4),undefined);
   assert.equal(connectFlow(editor,from,from),undefined);

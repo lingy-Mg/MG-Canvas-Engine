@@ -7,7 +7,9 @@ from io import BytesIO
 from pathlib import Path
 
 from PIL import Image
+from project_test_utils import project_payload
 from playwright.sync_api import expect, sync_playwright
+from workspace_browser_controls import open_header_disclosure, open_object_menu, open_object_section, set_workspace_theme
 
 
 def png(image):
@@ -31,8 +33,9 @@ def frame(page):
 
 def board(page):
     with page.expect_download() as dl:
+        open_header_disclosure(page, "file-history")
         page.locator("#project-export").click()
-    return json.loads(Path(dl.value.path()).read_bytes())
+    return project_payload(Path(dl.value.path()).read_bytes())
 
 
 def load(page, data):
@@ -68,11 +71,15 @@ def check_pixels(painted, base, draw, kind, ratio):
         assert painted.getpixel(xy(.42,.5))==(42,133,196)
         pt=xy(.58,.51)
         expected=[round((s*128+t*127)/255) for s,t in zip((181,82,52),base.getpixel(pt))]
-        assert max(abs(x-y) for x,y in zip(expected,painted.getpixel(pt)))<=1
+        actual=painted.getpixel(pt)
+        assert max(abs(x-y) for x,y in zip(expected,actual))<=1,(expected,actual)
     else:
         expected=(255,255,255) if kind=="white" else (27,29,35)
         for point in ((.04,.43),(.51,.5),(.94,.66)):
-            assert painted.getpixel(xy(*point))==base.getpixel(xy(*point))==expected
+            pixel=xy(*point)
+            assert painted.getpixel(pixel)==expected
+            # The light theme paints the backing shape's fill.
+            if kind=="white":assert base.getpixel(pixel)==expected
     return near
 
 
@@ -82,7 +89,8 @@ def run(browser, preview, seed_clipboard=None, output=None, routes=((1,"file"),(
     template = next(x for x in proto["objects"].values() if x["kind"]=="shape" and x["shape"]=="rect")
     errors=[]
     for ratio,entry in routes:
-        ctx=browser.new_context(viewport={"width":1180,"height":820},device_scale_factor=ratio,permissions=["clipboard-read","clipboard-write"])
+        ctx=browser.new_context(viewport={"width":1180,"height":820},device_scale_factor=ratio,reduced_motion="reduce",
+                                permissions=["clipboard-read","clipboard-write"])
         url="http://127.0.0.1/mg-image-frame"
         ctx.route(url,lambda r:r.fulfill(path=preview,content_type="text/html; charset=utf-8"))
         ctx.add_init_script("""{
@@ -140,14 +148,14 @@ def run(browser, preview, seed_clipboard=None, output=None, routes=((1,"file"),(
                     a,b,c,d,e,f,w,h=p.evaluate("frameBox");area=canvas.bounding_box()
                     cx=area["x"]+(e+a*w/2+c*h/2)/ratio;cy=area["y"]+(f+b*w/2+d*h/2)/ratio
                     p.mouse.move(cx,cy);p.mouse.down();p.mouse.move(cx+28,cy+16,steps=5);p.mouse.up()
-                    p.locator("#text-format-bar").get_by_role("button",name="变换",exact=True).click()
+                    open_object_section(p,"变换")
                     for key,value in (("rotation","32"),("width","165")):
                         field=p.locator(f'#inspector [name="{key}"]');field.fill(value);field.press("Enter")
                     p.keyboard.press("Escape");p.locator("#zoom-in").click();frame(p)
                     moved=board(p)["document"]["objects"][iid]
                     assert moved["at"]!=obj["at"] and moved["width"]==165 and abs(moved["rotation"]-math.radians(32))<1e-5
                 for theme in (("dark","light") if kind=="clear" else (("light",) if kind=="white" else ("dark",))):
-                    p.locator("#theme-"+theme).check()
+                    set_workspace_theme(p, theme)
                     canvas.click(position={"x":12,"y":135});frame(p)
                     expect(p.locator('#layers .layer[aria-pressed=true]')).to_have_count(0)
                     painted=picture(p);matrix=p.evaluate("frameBox")
@@ -156,12 +164,14 @@ def run(browser, preview, seed_clipboard=None, output=None, routes=((1,"file"),(
                     expect(p.locator(f'#layers [data-id="{iid}"]')).to_have_attribute("aria-pressed","true")
                     frame(p);selected=picture(p)
                     # Corner resize grip contains both its theme accent and its opaque handle fill.
-                    accent,handle=((53,102,231),(255,255,255)) if theme=="light" else ((132,167,255),(37,41,56))
+                    accent,handle=((163,67,22),(255,255,255)) if theme=="light" else ((255,172,114),(36,36,39))
                     rx,ry=int(e),int(f);pad=7*ratio
                     detail=set(selected.crop((rx-pad,ry-pad,rx+pad,ry+pad)).getdata())
                     assert accent in detail and handle in detail,(theme,phase,detail)
-                    shadow=p.locator("#text-format-bar").get_by_role("checkbox",name="图片阴影")
-                    expect(shadow).to_be_checked();shadow.uncheck()
+                    menu=open_object_menu(p)
+                    menu.get_by_role("menuitem",name="图片选项",exact=True).click()
+                    shadow=p.locator("#arrange-submenu").get_by_role("menuitemcheckbox",name="图片阴影")
+                    expect(shadow).to_be_checked();shadow.click()
                     canvas.click(position={"x":12,"y":135});frame(p);without=picture(p)
                     canvas.click(position={"x":(e+a*w/2+c*h/2)/ratio,"y":(f+b*w/2+d*h/2)/ratio})
                     canvas.press("Delete");expect(p.locator(f'#layers [data-id="{iid}"]')).to_have_count(0);frame(p)

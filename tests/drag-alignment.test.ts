@@ -29,15 +29,20 @@ function setup(doc=one,camera:Camera=cam){
   const index=new SceneProjection(doc),e=new EditorSession(doc,camera,(ids,c)=>index.prepareDrag(ids,view,c.zoom));
   e.listen(change=>{if(change)index.update(e.doc,change);});return e;
 }
-test("CSS acquisition/release bands are inclusive, keep the old line through jitter and rearm only inside the entry band",()=>{
+test("same anchors use wider CSS acquisition and release bands at every zoom",()=>{
   for(const z of [.05,1,16]){
-    const t=1024/z,a=helper([target("near",t,32/z)],z,rect(-100/z,-100/z,2000/z,2000/z)),ideal=t-src.max.x;
-    const sample=(css:number,locked:boolean)=>{
-      const raw=ideal-css/z,d=a.resolve(p(raw,0));near(d.x,locked?ideal:raw);
-      assert.equal(a.guides.some(g=>g.axis==="x"),locked);
-      if(locked)assert.equal(a.guides.find(g=>g.axis==="x")!.at,t);
+    const t=1024/z,span=64/z,viewport=rect(-100/z,-100/z,2000/z,2000/z);
+    const alignment=()=>new DragAlignment(rect(0,0,span,span),viewport,z,
+      ()=>[target("fixed",t,640/z,span,span)]);
+    const check=(drag:DragAlignment,ideal:number,samples:readonly (readonly [number,boolean])[])=>{
+      for(const [css,locked] of samples){
+        const raw=ideal-css/z;
+        near(drag.resolve(p(raw,0)).x,locked?ideal:raw);
+        assert.equal(drag.guides.some(g=>g.axis==="x"),locked);
+      }
     };
-    sample(4.1,false);sample(4,true);sample(7.9,true);sample(8,true);sample(8.1,false);sample(4.1,false);sample(3.9,true);
+    check(alignment(),t,[[10.1,false],[10,true],[19.9,true],[20,true],[20.1,false],[11,false],[9.9,true]]);
+    check(alignment(),t-span,[[4.1,false],[4,true],[8,true],[8.1,false],[4.1,false],[3.9,true]]);
   }
 });
 test("anchor ties are deterministic and the two axes choose independently",()=>{
@@ -52,6 +57,9 @@ test("anchor ties are deterministic and the two axes choose independently",()=>{
   assert.deepEqual(center.resolve(p(117,54)),p(120,55));assert.deepEqual(center.guides.map(g=>g.at),[130,60]);
   const side=helper([target("wide",100,34,60,60)]);assert.equal(side.resolve(p(97,0)).x,100);
   const stationary=helper([target("other",70,3)]);assert.equal(stationary.resolve(p(48,0)).y,0);
+  const tied=helper([target("distant",100,600),target("nearby",100,30)]);
+  assert.equal(tied.resolve(p(77,0)).x,80);
+  assert.equal(tied.guides[0].targetId,"nearby");
 });
 test("either edge and the center of a dragged box can meet every anchor of a neighbor on both axes",()=>{
   const fixed=target("fixed",100,100,60,60);
@@ -176,12 +184,57 @@ test("a gap that cannot be bisected with an integer translation does not adverti
   assert.deepEqual((e.preview!.objects.get("a") as ShapeObject).at,p(169,0));
   assert(!e.alignmentGuides?.some(g=>g.kind==="spacing"));
 });
-test("nearby-only matching, per-axis visibility, clipped guides and bypass all release stale targets",()=>{
+test("visible distant objects snap on both axes, and long guides stay clear of intervening objects",()=>{
+  for(const zoom of [.005,.01,.05,1,16]){
+    const scaled=(id:string,x:number,y:number,w:number,h:number)=>shape(id,x/zoom,y/zoom,w/zoom,h/zoom);
+    const rows=[scaled("moving",48,64,64,32),scaled("below",208,944,48,32),scaled("right",1728,192,64,32),
+      scaled("between",96,496,320,64)];
+    const index=new SceneProjection(board(rows)),viewport=rect(0,0,1920/zoom,1080/zoom);
+    const drag=index.prepareDrag(["moving"],viewport,zoom).alignment!;
+    const delta=drag.resolve(p(93/zoom,93/zoom));
+    near(delta.x,96/zoom);near(delta.y,96/zoom);
+    assert.deepEqual(drag.guides.map(g=>[g.kind,g.axis,g.targetId]),[["alignment","x","below"],["alignment","y","right"]]);
+    const vertical=drag.guides[0];assert(vertical.kind==="alignment");
+    assert(vertical.runs.every(run=>run.max<=496/zoom||run.min>=560/zoom));
+    assert([250,700].every(y=>vertical.runs.some(run=>run.min<y/zoom&&run.max>y/zoom)));
+  }
+});
+test("a distant edge stays locked as the selection slides along it past the entry band",()=>{
+  const index=new SceneProjection(board([shape("moving",0,0,60,20),shape("fixed",180,740,6,20)]));
+  const drag=index.prepareDrag(["moving"],rect(0,0,1000,1000),1).alignment!;
+  assert.deepEqual(drag.resolve(p(172,0)),p(180,0));
+  assert.deepEqual(drag.resolve(p(199,330)),p(180,330));
+  assert.deepEqual(drag.guides.map(g=>[g.axis,g.targetId]),[["x","fixed"]]);
+  assert.deepEqual(drag.resolve(p(201,400)),p(201,400));
+  assert.deepEqual(drag.guides,[]);
+});
+test("Shift switches a moving selection to center lines in place, preserves Alt bypass, and commits the locked position",()=>{
+  const e=setup(board([shape("a",0,0,20,20),shape("b",40,0,20,20),
+    shape("below",400,650,76,20),shape("right",760,8,44,20)]));
+  const original=encode(e.doc),start=p(10,10),edge=p(410,10),along=p(435,342);
+  e.select("a");e.select("b",true);e.down(1,"mouse",start,"a",false);e.move(1,edge);
+  const preview=()=>["a","b"].map(id=>(e.preview!.objects.get(id) as ShapeObject).at);
+  assert.deepEqual(preview(),[p(400,0),p(440,0)]);
+  e.setMoveCenterSnap(true);
+  assert(e.alignmentCentersOnly);
+  assert.deepEqual(preview(),[p(408,8),p(448,8)]);
+  assert.deepEqual(e.alignmentGuides?.map(g=>g.kind==="alignment"&&[g.axis,g.source,g.edge,g.targetId]),
+    [["x",1,1,"below"],["y",1,1,"right"]]);
+  e.setMoveBypass(true);assert.deepEqual(preview(),[p(400,0),p(440,0)]);assert.deepEqual(e.alignmentGuides,[]);
+  e.setMoveBypass(false);assert.deepEqual(preview(),[p(408,8),p(448,8)]);
+  e.move(1,along,true);assert.deepEqual(preview(),[p(408,332),p(448,332)]);
+  e.setMoveCenterSnap(false);assert(!e.alignmentCentersOnly);
+  assert.deepEqual(preview(),[p(408,332),p(448,332)]);
+  assert.equal(encode(e.doc),original);
+  e.up(1,along);assert.equal(e.history.past.length,1);
+  assert.deepEqual((e.doc.objects.a as ShapeObject).at,p(408,332));
+  e.undo();assert.equal(encode(e.doc),original);
+});
+test("per-axis visibility, clipped guides and bypass all release stale targets",()=>{
   const t=target("fixed",100,100),a=helper([t],1,rect(0,0,160,112));
-  assert.equal(a.resolve(p(77,17)).x,77); // 73 CSS px across the other axis.
   assert.equal(a.resolve(p(77,18)).x,80);
   assert.equal(a.guides[0].from,14);assert.equal(a.guides[0].to,112);
-  assert.equal(a.resolve(p(75,7)).x,80);assert.equal(a.resolve(p(75,5)).x,75);
+  assert.equal(a.resolve(p(75,5)).x,80);assert.equal(a.resolve(p(71,5)).x,71);
   a.resolve(p(77,18));assert.deepEqual(a.resolve(p(77,18),true),p(77,18));assert.deepEqual(a.guides,[]);
   assert.equal(a.resolve(p(75,18)).x,75);assert.equal(a.resolve(p(78,18)).x,80);
   assert.deepEqual(a.resolve(p(0,0)),p(0,0));assert.deepEqual(a.guides,[]);
@@ -286,8 +339,9 @@ test("dense or overwide regions fall back to raw movement and regular local samp
   const dense=board(Array.from({length:600},(_,i)=>shape("n"+i,50+i%10,50)));
   const busy=new SceneProjection(dense).prepareDrag(["n0"],view,1).alignment!;
   assert.deepEqual(busy.resolve(p(3,5)),p(3,5));assert.deepEqual(busy.guides,[]);
-  const broad=new SceneProjection(board([shape("wide",0,0,80000,5000),shape("n",80024,60)]));
-  const full=broad.prepareDrag(["wide"],rect(-100,-100,81000,6000),1).alignment!;
+  const width=2_200_000;
+  const broad=new SceneProjection(board([shape("wide",0,0,width,5000),shape("n",width+24,60)]));
+  const full=broad.prepareDrag(["wide"],rect(-100,-100,width+1000,6000),1).alignment!;
   assert.deepEqual(full.resolve(p(22,10)),p(22,10));assert.deepEqual(full.guides,[]);
   const source=largeBoard(6000).document;let reads=0,watch=false;
   const guarded={...source,objects:new Proxy(source.objects,{

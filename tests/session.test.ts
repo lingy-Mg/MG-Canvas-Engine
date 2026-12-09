@@ -5,7 +5,7 @@ import { buildScene, fitScene, hitTest, layoutMap, marqueeHit } from "../scene/b
 import { MemoryDocumentStore, SaveCoordinator } from "../platform/store.ts";
 import type { DocumentStore } from "../platform/store.ts";
 import { parseDocument } from "../core/document.ts";
-import { rectBetween, screenToWorld, worldToScreen } from "../core/geometry.ts";
+import { rectBetween, screenToWorld, worldToScreen, ZOOM } from "../core/geometry.ts";
 import { mixed } from "./fixtures/mixed.ts";
 
 const p=(x:number,y:number)=>({x,y});
@@ -232,16 +232,17 @@ test("live marquee counts follow the latest pointer without committing until rel
     return area.max.x>=40?["link-main","shape-start","shape-start"]:["shape-start"];
   };
   e.select("map-b");e.down(1,"mouse",p(0,0),undefined,false,true);
-  e.move(1,p(50,30));assert.equal(e.marqueeElementCount(hit),3);
-  e.move(1,p(50,30));assert.equal(e.marqueeElementCount(hit),3);assert.equal(queries,1);
-  e.move(1,p(20,30));assert.equal(e.marqueeElementCount(hit),2);
+  e.move(1,p(50,30));const first=e.marqueeSelection(hit)!;
+  assert.equal(first.count,3);assert.deepEqual(first.ids,["map-b","link-main","shape-start"]);
+  e.move(1,p(50,30));assert.strictEqual(e.marqueeSelection(hit),first);assert.equal(queries,1);
+  e.move(1,p(20,30));assert.equal(e.marqueeSelection(hit)?.count,2);
   assert.deepEqual(e.selectedIds,["map-b"]);assert.equal(e.selectedElementCount,1);
   e.up(1,p(20,30),hit);assert.equal(queries,2);assert.equal(commits,1);
   assert.equal(e.selectedElementCount,2);
-  e.down(2,"mouse",p(0,0),undefined,false);e.move(2,p(45,30));assert.equal(e.marqueeElementCount(hit),2);
+  e.down(2,"mouse",p(0,0),undefined,false);e.move(2,p(45,30));assert.equal(e.marqueeSelection(hit)?.count,2);
   e.up(2,p(10,30),hit);assert.deepEqual(e.selectedIds,["shape-start"]);assert.equal(commits,2);
-  e.down(3,"mouse",p(0,0),undefined,false);e.move(3,p(60,30));assert.equal(e.marqueeElementCount(hit),2);
-  e.pointerCancelled(3);assert.equal(commits,2);assert.equal(e.selectedElementCount,1);
+  e.down(3,"mouse",p(0,0),undefined,false);e.move(3,p(60,30));assert.equal(e.marqueeSelection(hit)?.count,2);
+  e.pointerCancelled(3);assert.equal(e.marqueeSelection(hit),undefined);assert.equal(commits,2);assert.equal(e.selectedElementCount,1);
   e.select(undefined);assert.equal(e.selectedElementCount,0);assert.equal(e.history.revision,0);
 });
 
@@ -290,4 +291,78 @@ test("nudge and numerical transform are atomic and respect bound geometry",()=>{
   assert.deepEqual(anchor(e.doc),p(-3,4));
   e.undo();assert.deepEqual(anchor(e.doc),previous);
   e.select("link-main");assert.equal(e.moveSelection(p(10,0)),false);
+});
+
+test("zero and clamped wheel inputs leave the camera and observers unchanged; reverse zoom anchors",()=>{
+  for(const [zoom,beyond] of [[ZOOM.min,120],[ZOOM.max,-120]]){
+    const origin={offset:p(124,-208),zoom},e=new EditorSession(mixed,origin),anchor=p(91,326);
+    let changes=0;
+    e.listen(()=>{changes++;});
+    e.wheel(anchor,p(0,beyond),true);
+    e.wheel(anchor,p(12,0),true);
+    e.wheel(anchor,p(0,0),false);
+    assert.strictEqual(e.camera,origin);
+    assert.equal(changes,0);
+    const before=screenToWorld(anchor,e.camera);
+    e.wheel(anchor,p(0,-beyond),true);
+    const after=screenToWorld(anchor,e.camera);
+    assert(Math.hypot(after.x-before.x,after.y-before.y)<1e-9);
+    const offset=e.camera.offset;
+    e.wheel(anchor,p(9,-21),false);
+    assert.deepEqual(e.camera.offset,p(offset.x-9,offset.y+21));
+    assert.equal(changes,2);
+  }
+});
+
+test("equivalent drag and marquee samples do not publish duplicate previews; release owns its final point",()=>{
+  const e=new EditorSession(mixed,camera),id="shape-start",original=e.doc.objects[id];
+  assert(original.kind==="shape");
+  let changes=0;
+  e.listen(()=>{changes++;});
+  e.down(1,"mouse",p(0,0),id,false);
+  e.move(1,p(10,15));
+  assert(e.previewsOnFrame(1));
+  const prior=changes,preview=e.preview;
+  e.move(1,p(10,15));
+  e.move(1,p(10.2,15.2));
+  assert.equal(changes,prior);
+  assert.strictEqual(e.preview,preview);
+  e.up(1,p(23,31));
+  const moved=e.doc.objects[id];
+  assert(moved.kind==="shape");
+  assert.deepEqual(moved.at,p(original.at.x+23,original.at.y+31));
+  e.down(2,"mouse",p(0,0),undefined,false);
+  e.move(2,p(61,58));
+  const marquee=e.marquee,observed=changes;
+  for(let i=0;i<8;i++)e.move(2,p(61,58));
+  assert.strictEqual(e.marquee,marquee);
+  assert.equal(changes,observed);
+  e.pointerCancelled(2);
+  assert.equal(e.marquee,undefined);
+  assert.strictEqual(e.doc.objects[id],moved);
+});
+
+test("batch assets are staged after validation and lock checks but before the document event",()=>{
+  const e=new EditorSession(mixed,camera),id="shape-start",item=e.doc.objects[id];
+  assert(item.kind==="shape");
+  const change={label:"batch",patches:[{op:"putObject" as const,value:{...item,label:"批量更新"}}]};
+  let calls=0;
+  const stage=()=>{calls++;};
+  e.setLayerLocks([id],true);
+  assert.equal(e.commitBatchEdit(change,e.generation,stage),"conflict");
+  assert.equal(calls,0);
+  e.setLayerLocks([id],false);
+  e.setLayerVisibility([id],false);
+  assert.equal(e.commitBatchEdit(change,e.generation,stage),"conflict");
+  assert.equal(calls,0);
+  e.setLayerVisibility([id],true);
+  const old=e.doc;
+  assert.throws(()=>e.commitBatchEdit(change,e.generation,()=>{throw Error("assets unavailable");}),/assets unavailable/);
+  assert.strictEqual(e.doc,old);
+  let notifications=0;
+  e.listen(delta=>{if(delta?.updated.includes(id)){notifications++;assert.equal(calls,1);}});
+  assert.equal(e.commitBatchEdit(change,e.generation,stage),"committed");
+  assert.equal(e.commitBatchEdit(change,e.generation,stage),"unchanged");
+  assert.equal(notifications,1);
+  e.undo();assert.strictEqual(e.doc,old);
 });

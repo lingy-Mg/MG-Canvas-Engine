@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="330" viewBox="0 0 1120 330" role="img" aria-labelledby="title desc">
+  <title id="title">图个明白 / Map It Out</title>
+  <desc id="desc">一张折叠展开的画布上，便签依次连到流程节点和脑图分支。A note, a flowchart and a branching mind map share one folded sheet.</desc>
+  <defs>
+    <pattern id="dots" width="13" height="13" patternUnits="userSpaceOnUse">
+      <circle cx="3" cy="3" r="1.2" fill="#303035" opacity=".22"/>
+    </pattern>
+  </defs>
+  <rect width="1120" height="330" rx="18" fill="#151517"/>
+  <g font-family="'Microsoft YaHei','PingFang SC','Noto Sans CJK SC',sans-serif">
+    <path d="M52 59h29" stroke="#ffac72" stroke-width="3"/>
+    <text x="94" y="65" font-size="18" fill="#c4c4cb">无限画布</text>
+    <text x="186" y="64" font-size="15" letter-spacing="2" fill="#c4c4cb">INFINITE CANVAS</text>
+    <text x="49" y="170" font-weight="700" font-size="83" letter-spacing="2" fill="#f5f5f6">图个明白</text>
+  </g>
+  <text x="52" y="253" font-family="Georgia,'Times New Roman',serif" font-style="italic" font-size="74" fill="#ffac72">Map It Out</text>
+  <!-- Each panel uses its own coordinate system so the ink follows the fold. -->
+  <path d="m532 104 168-46 154 44 173-50v181l-173 50-154-44-168 46z" fill="#09090B" transform="translate(12 13)"/>
+  <g transform="matrix(1 -.28 0 1 521 99)">
+    <rect width="172" height="184" fill="#f3f3f4"/>
+    <rect width="172" height="184" fill="url(#dots)"/>
+    <path d="M49 106h57q8 0 8 9v13q0 9 10 9h48" fill="none" stroke="#303035" stroke-width="4"/>
+    <path d="M32 46h74v61l-14 14H32z" fill="#37373D" opacity=".22" transform="translate(4 5)"/>
+    <path d="M32 46h74v61l-14 14H32z" fill="#ffac72" stroke="#39353a" stroke-width="2.5"/>
+    <path d="M92 120v-13h13" fill="none" stroke="#39353a" stroke-width="2"/>
+    <path d="M47 65h43M47 77h36M47 89h22" stroke="#634431" stroke-linecap="round" stroke-width="3.5"/>
+  </g>
+  <g transform="matrix(1 .28 0 1 693 50.84)">
+    <rect width="158" height="184" fill="#9898a2"/>
+    <rect width="158" height="184" fill="url(#dots)"/>
+    <g stroke="#303035" fill="none" stroke-width="4">
+      <path d="M0 137h45q12 0 12-12v-21m0-19V63q0-10 10-10h91"/>
+    </g>
+    <path d="m57 65 27 27-27 27-27-27z" fill="#f4f4f5" stroke="#303035" stroke-width="3"/>
+    <rect x="93" y="40" width="44" height="26" rx="5" fill="#44444b"/>
+  </g>
+  <g transform="matrix(1 -.28 0 1 851 95.08)">
+    <rect width="177" height="184" fill="#d5d5db"/>
+    <rect width="177" height="184" fill="url(#dots)"/>
+    <g stroke="#303035" stroke-width="4" fill="none">
+      <path d="M0 53h41q12 0 12 13v26m0 0h67m-67 0q15 0 20-14l6-17q4-12 18-12h16m-60 43q15 0 20 15l6 17q4 12 18 12h16"/>
+    </g>
+    <circle cx="53" cy="92" r="11" fill="#303035" stroke="#e2e2e7" stroke-width="2"/>
+    <g fill="#f4f4f5" stroke="#303035" stroke-width="2.5">
+      <rect x="106" y="38" width="39" height="22" rx="11"/>
+      <rect x="113" y="81" width="40" height="22" rx="11" fill="#ffac72"/>
+      <rect x="106" y="125" width="39" height="22" rx="11"/>
+    </g>
+  </g>
+</svg>

@@ -14,7 +14,7 @@ if not preview.is_file() or not preview.match("Canvas-M*-Preview.html"):
 destination = args.destination.resolve()
 folders = ("app", "core", "docs", "features", "platform", "preview", "renderers", "scene",
            "scripts", "session", "src-tauri", "tests")
-root_files = (".gitattributes", ".gitignore", "AGENTS.md", "README.md", "package.json", "package-lock.json")
+root_files = (".gitattributes", ".gitignore", "AGENTS.md", "README.md", "README.en.md", "package.json", "package-lock.json")
 files = {name: root / name for name in root_files}
 ignored_dirs = {"__pycache__", ".pytest_cache", "target", "node_modules"}
 for folder in folders:

@@ -38,8 +38,18 @@ function ink(m:TextMetrics|undefined):Extent|undefined{
   const bounds=rect(-m.actualBoundingBoxLeft,-m.actualBoundingBoxAscent,m.actualBoundingBoxRight,m.actualBoundingBoxDescent);
   if(finite(bounds))return bounds;
 }
+function pathExtent(item:Extract<Primitive,{kind:"path"}>):Extent{
+  const pad=Math.max(item.width,item.junction?.end??0)/2+1,bounds=empty();
+  for(const p of item.points)include(bounds,rect(p.x-pad,p.y-pad,p.x+pad,p.y+pad));
+  for(const {controls} of item.segments??[]){
+    if(!controls)continue;
+    const {c1,c2}=controls;
+    include(bounds,rect(Math.min(c1.x,c2.x)-pad,Math.min(c1.y,c2.y)-pad,Math.max(c1.x,c2.x)+pad,Math.max(c1.y,c2.y)+pad));
+  }
+  return bounds;
+}
 
-/** Contiguous paint spans keep all branches behind topic boxes, labels and fold markers. */
+/** Contiguous paint spans keep all branches behind topic boxes, labels and markers. */
 export class TopicViewport{
   private indexes=new WeakMap<DrawGroup,Index|null>();
   private labels=new WeakMap<readonly string[],{font:string;bounds:Extent}>();
@@ -77,15 +87,17 @@ export class TopicViewport{
     const spans:Span[]=[];
     for(let i=0;i<items.length;){
       const first=i,item=items[i++];let bounds:Extent;
-      if(item.kind==="path"&&item.curved&&item.points.length===4&&!item.segments&&!item.arrow&&!item.closed){
-        // A cubic remains inside its control hull. Include its round stroke and the dark-theme halo.
-        const pad=Math.max(item.width,item.junction?.end??0)/2+1;bounds=empty();
-        for(const p of item.points)include(bounds,rect(p.x-pad,p.y-pad,p.x+pad,p.y+pad));
+      if(item.kind==="path"&&!item.arrow&&!item.closed){
+        // Include the whole polyline or cubic control hull, plus the stroke and the dark-theme halo.
+        bounds=pathExtent(item);
+      }else if(item.kind==="nodeLabel"&&item.topicId===undefined){
+        const label=this.labelBounds(item);if(!label)return null;bounds=label;
       }else if(item.kind==="box"&&item.box.rotation===0){
         const {at,width,height}=item.box,pad=(item.strokeWidth??DEFAULT_SHAPE_STROKE)/2;
         bounds=rect(at.x-pad,at.y-pad,at.x+width+pad,at.y+height+pad);
         const label=items[i++];if(label?.kind!=="nodeLabel")return null;
         const text=this.labelBounds(label);if(!text)return null;include(bounds,text);
+        const check=items[i];if(check?.kind==="path"&&!check.curved&&check.points.length===3){include(bounds,pathExtent(check));i++;}
         const marker=items[i];if(marker?.kind==="text"){
           const mark=this.markerBounds(marker);if(!mark)return null;include(bounds,mark);i++;
         }

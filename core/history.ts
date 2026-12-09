@@ -1,15 +1,15 @@
-import { assertDocument, DocumentValidationError,isRecord,contentVersion, freezeData, has, isBox,isPoint,objectById,readDocument,resolveEndpoint,zeroLengthConnector } from "./document.ts";
+import { assertDocument, DocumentValidationError,isRecord,contentVersion, freezeData, has, isBox,isPoint,objectById,readDocument,resolveEndpoint,schemaForContent,validSectionBox,zeroLengthConnector } from "./document.ts";
 import { hasIntegerGeometry } from "./document-grid.ts";
 import { onGrid } from "./geometry.ts";
 import { validInkGeometry } from "../features/ink.ts";
-import type { BoardDocument, BoardObject,GroupMembers,ImageAsset,Id } from "./document.ts";
+import type { BoardAsset,BoardDocument,BoardObject,GroupMembers,Id,ValidatedDocument } from "./document.ts";
 
 export type Patch =
   | Readonly<{ op: "putObject"; value: BoardObject; automaticDetach?: true; automaticRoute?: true }>
   | Readonly<{ op: "removeObject"; id: Id }>
   | Readonly<{ op:"setFlowGroups"; members:GroupMembers }>
   | Readonly<{ op: "setOrder"; ids: readonly Id[] }>
-  | Readonly<{ op: "putAsset"; value: ImageAsset }>
+  | Readonly<{ op: "putAsset"; value: BoardAsset }>
   | Readonly<{ op: "removeAsset"; id: Id }>
   | Readonly<{ op: "setTheme"; theme: string }>;
 export type Transaction = Readonly<{ label: string; patches: readonly Patch[] }>;
@@ -18,27 +18,55 @@ export type ChangeSet = Readonly<{
   invalidatedMaps: readonly Id[]; invalidatedConnectors: readonly Id[];
   assetsChanged: readonly Id[]; groupsChanged?:boolean; orderChanged: boolean; themeChanged: boolean;
 }>;
-type Frame = Readonly<{ label: string; doc: BoardDocument; forward: ChangeSet }>;
+type Frame = Readonly<{label:string;forward:ChangeSet;assets:BoardDocument["assets"]}&(
+  {kind:"snapshot";doc:BoardDocument}|
+  {kind:"geometry";source:WeakRef<BoardDocument>;objects:readonly BoardObject[]}
+)>;
 export type History = Readonly<{ doc: BoardDocument; revision: number; past: readonly Frame[]; future: readonly Frame[] }>;
 export type HistoryResult = Readonly<{ state: History; changeSet: ChangeSet }>;
 
 const HISTORY_LIMIT = 100;
 const checkedDocuments=new WeakSet<BoardDocument>();
+/** Only snapshots already published by history may skip a second document validation. */
+export function isValidatedHistoryDocument(doc:BoardDocument):doc is ValidatedDocument{
+  return checkedDocuments.has(doc);
+}
 const unchanged = freezeData<ChangeSet>({
   added: [], updated: [], removed: [], invalidatedMaps: [], invalidatedConnectors: [],
   assetsChanged: [], orderChanged: false, themeChanged: false,
 });
 export function createHistory(doc: BoardDocument): History {
-  const checked=readDocument(structuredClone(doc));checkedDocuments.add(checked);
-  return asState(checked, 0, [], []);
+  return historyFromSnapshot(readDocument(structuredClone(doc)));
+}
+export function createValidatedHistory(doc:ValidatedDocument):History{
+  return historyFromSnapshot(doc);
+}
+function historyFromSnapshot(doc:BoardDocument):History{
+  checkedDocuments.add(doc);
+  return asState(doc,0,[],[]);
 }
 
 function asState(doc: BoardDocument, revision: number, past: Frame[], future: Frame[]): History {
   // Document snapshots share their frozen unchanged objects. Do not re-walk history.
   return Object.freeze({ doc, revision, past: Object.freeze(past), future: Object.freeze(future) });
 }
-function frame(label: string, doc: BoardDocument, forward:ChangeSet): Frame {
-  return Object.freeze({ label, doc, forward });
+function frame(label:string, doc:BoardDocument, forward:ChangeSet, geometry=false):Frame {
+  const summary={label,forward,assets:doc.assets};
+  if(!geometry)return Object.freeze({...summary,kind:"snapshot",doc});
+  // Geometry keeps order, bindings and assets. The complete object table can be rebuilt when needed.
+  const objects=Object.freeze(forward.updated.map(id=>doc.objects[id]));
+  return Object.freeze({...summary,kind:"geometry",source:new WeakRef(doc),objects});
+}
+function frameDocument(entry:Frame):BoardDocument|undefined {
+  return entry.kind==="snapshot"?entry.doc:entry.source.deref();
+}
+function restoreFrame(doc:BoardDocument, entry:Frame):BoardDocument {
+  if(entry.kind==="snapshot")return entry.doc;
+  const prior=entry.source.deref();if(prior)return prior;
+  const restored=withGeometry(doc,entry.objects),links=linked.get(doc);
+  if(links)linked.set(restored,links);
+  checkedDocuments.add(restored);
+  return restored;
 }
 function appendCapped(frames: readonly Frame[], entry: Frame): Frame[] {
   return [...frames.slice(-(HISTORY_LIMIT - 1)), entry];
@@ -47,7 +75,7 @@ function appendCapped(frames: readonly Frame[], entry: Frame): Frame[] {
 /** A freshly placed object's first edit completes the same undo step. Both revisions remain observable to persistence. */
 export function completeInsertion(placed:History,edited:History,id:Id):History{
   const creation=placed.past.at(-1),edit=edited.past.at(-1);
-  if(!creation||edit?.doc!==placed.doc||creation.forward.added.length!==1||creation.forward.added[0]!==id)return edited;
+  if(creation?.kind!=="snapshot"||!edit||frameDocument(edit)!==placed.doc||creation.forward.added.length!==1||creation.forward.added[0]!==id)return edited;
   const combined=frame(creation.label,creation.doc,diffDocuments(creation.doc,edited.doc));
   return asState(edited.doc,edited.revision,[...placed.past.slice(0,-1),combined],[]);
 }
@@ -65,19 +93,21 @@ export function dispatch(state: History, transaction: Transaction): HistoryResul
   if(fast)return fast;
   const { doc } = state;
   let objects: Record<Id, BoardObject> | undefined;
-  let assets: Record<Id, ImageAsset> | undefined;
+  let assets: Record<Id, BoardAsset> | undefined;
   let order = doc.order;
+  const removedFromOrder = new Set<Id>();
+  const appendedToOrder = new Set<Id>();
   let theme = doc.theme;
   let members=doc.flowGroups?.members,explicitGroups=false,removed=false;
   // Null-prototype staging cannot reinterpret a malformed key as a setter.
   const objectsForWrite = (): Record<Id, BoardObject> => objects ??= Object.assign(Object.create(null), doc.objects);
-  const assetsForWrite = (): Record<Id, ImageAsset> => assets ??= Object.assign(Object.create(null), doc.assets);
+  const assetsForWrite = (): Record<Id, BoardAsset> => assets ??= Object.assign(Object.create(null), doc.assets);
   for (const patch of transaction.patches) {
     switch (patch.op) {
       case "putObject": {
         const next = objectsForWrite();
         const id = patch.value.id;
-        if (!has(next, id)) order = [...order, id];
+        if (!has(next, id)) appendedToOrder.add(id);
         const previous = has(next,id) ? next[id] : undefined;
         let copy = structuredClone(patch.value);
         // A committed edit stays recorded even if a later edit restores all visible properties.
@@ -99,7 +129,8 @@ export function dispatch(state: History, transaction: Transaction): HistoryResul
         if (!has(next, patch.id)) break;
         removed=true;
         delete next[patch.id];
-        order = order.filter(id => id !== patch.id);
+        removedFromOrder.add(patch.id);
+        appendedToOrder.delete(patch.id);
         break;
       }
       case "putAsset":
@@ -113,6 +144,8 @@ export function dispatch(state: History, transaction: Transaction): HistoryResul
         members=structuredClone(patch.members);explicitGroups=true;break;
       case "setOrder":
         order = [...patch.ids];
+        removedFromOrder.clear();
+        appendedToOrder.clear();
         break;
       case "setTheme":
         theme = patch.theme;
@@ -120,6 +153,12 @@ export function dispatch(state: History, transaction: Transaction): HistoryResul
       default:
         throw new Error("unsupported patch");
     }
+  }
+  if (removedFromOrder.size || appendedToOrder.size) {
+    // An explicit order is a new starting sequence. Leave duplicates for the final validator.
+    const nextOrder = removedFromOrder.size ? order.filter(id => !removedFromOrder.has(id)) : [...order];
+    for (const id of appendedToOrder) nextOrder.push(id);
+    order = nextOrder;
   }
   let schemaVersion=doc.schemaVersion;
   let flowGroups=doc.flowGroups;
@@ -137,7 +176,7 @@ export function dispatch(state: History, transaction: Transaction): HistoryResul
     const previous=doc.flowGroups?.baseVersion??doc.schemaVersion;
     const base=required===1&&previous===2?2:required;
     flowGroups=members&&Object.keys(members).length?freezeData({baseVersion:base,members}):undefined;
-    schemaVersion=flowGroups&&base!==6?5:base;
+    schemaVersion=schemaForContent(base,Boolean(flowGroups));
   }
   const {flowGroups:oldGroups,...ordinary}=doc;
   const next = {
@@ -161,16 +200,18 @@ export function dispatch(state: History, transaction: Transaction): HistoryResul
 export function undo(state: History): HistoryResult {
   const target = state.past.at(-1);
   if (!target) return { state, changeSet: unchanged };
+  const doc=restoreFrame(state.doc,target);
   return {
-    state: asState(target.doc, state.revision + 1, state.past.slice(0, -1), [...state.future, frame(target.label, state.doc, target.forward)]),
+    state: asState(doc, state.revision + 1, state.past.slice(0, -1), [...state.future, frame(target.label, state.doc, target.forward,target.kind==="geometry")]),
     changeSet: Object.freeze({...target.forward,added:target.forward.removed,removed:target.forward.added}),
   };
 }
 export function redo(state: History): HistoryResult {
   const target = state.future.at(-1);
   if (!target) return { state, changeSet: unchanged };
+  const doc=restoreFrame(state.doc,target);
   return {
-    state: asState(target.doc, state.revision + 1, appendCapped(state.past, frame(target.label, state.doc, target.forward)), state.future.slice(0, -1)),
+    state: asState(doc, state.revision + 1, appendCapped(state.past, frame(target.label, state.doc, target.forward,target.kind==="geometry")), state.future.slice(0, -1)),
     changeSet: target.forward,
   };
 }
@@ -187,7 +228,7 @@ function incident(doc:BoardDocument):ReadonlyMap<Id,readonly Id[]>{
   }
   linked.set(doc,next);return next;
 }
-export function incidentConnectorIds(doc:BoardDocument,shape:Id):readonly Id[]{return incident(doc).get(shape)??[];}
+export function incidentConnectorIds(doc:BoardDocument,objectId:Id):readonly Id[]{return incident(doc).get(objectId)??[];}
 const boxKeys=new Set(["at","width","height","rotation"]),originKeys=new Set(["origin"]),
   inkKeys=new Set(["at","color","baseWidth","samples"]);
 function sameExceptGeometry(before:BoardObject,next:BoardObject):boolean{
@@ -199,6 +240,19 @@ function sameExceptGeometry(before:BoardObject,next:BoardObject):boolean{
   return keys.length===Reflect.ownKeys(a).length&&keys.every(key=>
     typeof key==="string"&&has(a,key)&&(allowed.has(key)||a[key]===b[key]));
 }
+// Geometry keeps the same table keys, including their enumeration order. Share one
+// key list through the geometry chain without retaining any old object table.
+const geometryKeys=new WeakMap<BoardDocument,readonly Id[]>();
+function withGeometry(doc:BoardDocument,updates:Iterable<BoardObject>):BoardDocument{
+  const keys=geometryKeys.get(doc)??Object.keys(doc.objects);
+  const objects:Record<Id,BoardObject>=Object.create(null);
+  for(const id of keys)objects[id]=doc.objects[id];
+  for(const item of updates)objects[item.id]=item;
+  const next=Object.freeze({...doc,objects:Object.freeze(objects)});
+  geometryKeys.set(doc,keys);
+  geometryKeys.set(next,keys);
+  return next;
+}
 /** Narrow transformation of already-validated rows. Geometry fields are revalidated,
  * and all affected bound connectors are checked against the final draft. Identity,
  * assets, ordering, routes, tree internals and structural edits use the full validator. */
@@ -206,7 +260,7 @@ function geometryDispatch(state:History,transaction:Transaction):HistoryResult|u
   if(transaction.patches.length>128)return;
   const doc=state.doc;
   if(!checkedDocuments.has(doc))return;
-  const seen=new Set<Id>(), updates=new Map<Id,BoardObject>(),shapeIds:Id[]=[];
+  const seen=new Set<Id>(), updates=new Map<Id,BoardObject>(),anchorIds:Id[]=[];
   for(const patch of transaction.patches){
     if(patch.op!=="putObject"||!patch.value||typeof patch.value!=="object")return;
     const candidate=patch.value,id=candidate.id,old=objectById(doc,id);
@@ -217,6 +271,7 @@ function geometryDispatch(state:History,transaction:Transaction):HistoryResult|u
       const origin={x:candidate.origin.x,y:candidate.origin.y};
       if(equal(origin,old.origin))continue;
       updates.set(id,Object.freeze({...old,origin:Object.freeze(origin)}));
+      anchorIds.push(id);
       continue;
     }
     if(old.kind==="ink"&&candidate.kind==="ink"){
@@ -230,29 +285,27 @@ function geometryDispatch(state:History,transaction:Transaction):HistoryResult|u
       continue;
     }
     if(old.kind==="connector"||old.kind==="mindmap"||old.kind==="ink"||old.kind==="path"||!isBox(candidate)||!hasIntegerGeometry(candidate))return;
-    if(old.kind==="table"&&candidate.rotation!==0)return;
+    if(old.kind==="table"&&candidate.rotation!==0||old.kind==="section"&&!validSectionBox(candidate))return;
     const at={x:candidate.at.x,y:candidate.at.y},width=candidate.width,height=candidate.height,rotation=candidate.rotation;
     if(width===old.width&&height===old.height&&rotation===old.rotation&&equal(at,old.at))continue;
     updates.set(id,Object.freeze({...old,at:Object.freeze(at),width,height,rotation}));
-    if(old.kind==="shape")shapeIds.push(id);
+    if(old.kind==="shape")anchorIds.push(id);
   }
   if(!updates.size)return {state,changeSet:unchanged};
-  const changed=Object.assign(Object.create(null),doc.objects) as Record<Id,BoardObject>;
-  for(const [id,value] of updates)changed[id]=value;
-  const next:BoardDocument=Object.freeze({...doc,objects:Object.freeze(changed)});
-  const lookup=shapeIds.length?incident(doc):linked.get(doc);
+  const next=withGeometry(doc,updates.values());
+  const lookup=anchorIds.length?incident(doc):linked.get(doc);
   const connectors=new Set<Id>();
-  for(const id of shapeIds)for(const other of lookup?.get(id)??[])connectors.add(other);
+  for(const id of anchorIds)for(const other of lookup?.get(id)??[])connectors.add(other);
   for(const id of connectors){
     const item=next.objects[id];
     if(item?.kind!=="connector")return;
     const from=resolveEndpoint(next,item.from),to=resolveEndpoint(next,item.to);
-    if(!from||!to||zeroLengthConnector(from,to,item.routing,item.waypoints))return; // authoritative full diagnostics
+    if(from&&to&&zeroLengthConnector(from,to,item.routing,item.waypoints))return; // authoritative full diagnostics
   }
   if(lookup)linked.set(next,lookup);
   checkedDocuments.add(next);
   const changeSet=freezeData<ChangeSet>({...unchanged,updated:[...updates.keys()],invalidatedConnectors:[...connectors]});
-  return {state:asState(next,state.revision+1,appendCapped(state.past,frame(transaction.label,doc,changeSet)),[]),changeSet};
+  return {state:asState(next,state.revision+1,appendCapped(state.past,frame(transaction.label,doc,changeSet,true)),[]),changeSet};
 }
 function hasChanges(change: ChangeSet): boolean {
   return Boolean(change.added.length || change.updated.length || change.removed.length || change.assetsChanged.length || change.orderChanged || change.themeChanged || change.groupsChanged);
@@ -278,7 +331,7 @@ export function diffDocuments(before: BoardDocument, after: BoardDocument): Chan
   const removed: Id[] = [];
   const invalidatedMaps = new Set<Id>();
   const invalidatedConnectors = new Set<Id>();
-  const movedShapes = new Set<Id>();
+  const movedAnchors = new Set<Id>();
   const allIds = new Set([...before.order, ...after.order]);
   for (const id of allIds) {
     const old = objectById(before, id);
@@ -287,21 +340,18 @@ export function diffDocuments(before: BoardDocument, after: BoardDocument): Chan
     if (old && next) updated.push(id);
     else if (old) removed.push(id);
     else added.push(id);
-    if (dimsChanged(old, next)) movedShapes.add(id);
+    if (dimsChanged(old, next)) movedAnchors.add(id);
     if (old?.kind === "connector" || next?.kind === "connector") invalidatedConnectors.add(id);
     if (old?.kind === "mindmap" || next?.kind === "mindmap") {
       if (old?.kind !== "mindmap" || next?.kind !== "mindmap" || old.layout !== next.layout ||
           old.rootId !== next.rootId || old.theme !== next.theme || old.scale!==next.scale || old.spacing!==next.spacing ||
           old.skin!==next.skin || !equal(old.branchColors,next.branchColors) || !equal(old.topics, next.topics)) invalidatedMaps.add(id);
+      if(invalidatedMaps.has(id)||old?.kind==="mindmap"&&next?.kind==="mindmap"&&!equal(old.origin,next.origin))movedAnchors.add(id);
     }
   }
-  if (movedShapes.size) {
+  if (movedAnchors.size) {
     for (const doc of [before, after]) {
-      for (const item of Object.values(doc.objects)) {
-        if (item.kind === "connector" &&
-            ((item.from.kind === "anchor" && movedShapes.has(item.from.objectId)) ||
-             (item.to.kind === "anchor" && movedShapes.has(item.to.objectId)))) invalidatedConnectors.add(item.id);
-      }
+      for(const id of movedAnchors)for(const line of incidentConnectorIds(doc,id))invalidatedConnectors.add(line);
     }
   }
   const assetsChanged = [...new Set([...Object.keys(before.assets), ...Object.keys(after.assets)])].filter(id =>

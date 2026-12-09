@@ -1,12 +1,14 @@
 # 连接 Windows 工作台的 MCP 客户端
 
-安装 MG Canvas 后，打开工作台并载入要编辑的画板。在支持本地 MCP stdio 的客户端中加入以下服务配置。将 `command` 改为安装目录中 `mgcanvas.exe` 的绝对路径。默认目录可在 PowerShell 中用 `Join-Path $env:LOCALAPPDATA 'MG Canvas\mgcanvas.exe'` 查看。
+第一次用 Codex 或 Claude Code 配置时，按[连接当前工作台](AI-Quickstart.md#连接当前工作台)执行客户端命令。本页提供通用 stdio 配置和工具参数。
+
+安装图个明白后，打开工作台并载入要编辑的画板。在支持本地 MCP stdio 的客户端中加入以下配置，将 `command` 换成实际安装目录中 `mgcanvas.exe` 的绝对路径。示例使用全新安装的默认目录，从 MG Canvas 升级的用户可继续使用原来的 CLI 路径。
 
 ```json
 {
   "mcpServers": {
     "mgcanvas": {
-      "command": "C:/Users/your-name/AppData/Local/MG Canvas/mgcanvas.exe",
+      "command": "C:/Users/your-name/AppData/Local/图个明白 · Map It Out/mgcanvas.exe",
       "args": ["mcp"]
     }
   }
@@ -17,8 +19,8 @@
 
 | 工具 | 用法 |
 | --- | --- |
-| `canvas_read` | 读取画板、选区和视口。可用 `ids` 或 `query` 定位对象，返回当前 `revision`。 |
-| `canvas_edit` | 在一次事务中新增、修改或删除对象与连线。批次对应一次撤销。 |
+| `canvas_read` | 读取画板、选区和视口。用 `detail:"context"` 读取可搜索的结构化内容，返回当前 `revision`。 |
+| `canvas_edit` | 在一次事务中编辑对象、连线、脑图主题或表格单元格。批次对应一次撤销。 |
 | `canvas_draw_flow` | 用 Mermaid 或结构化图定义创建可编辑的流程图。 |
 | `canvas_history` | 在当前工作台的历史中执行撤销或重做。 |
 | `canvas_view` | 定位对象或适配视口，返回当前显示位置与字号。 |
@@ -28,3 +30,31 @@
 收到 `NO_WINDOW` 时，打开工作台后重试。遇到 `BUSY` 时，在界面完成当前输入或文件操作。遇到 `STALE` 时，先读取最新对象和修订，再决定下一次编辑。工具调用返回结构化结果及同内容的 JSON 文本，客户端可据此显示或处理错误。
 
 [画布工具参数与示例](AI-CLI.md#页面画布工具)
+
+## 查找和编辑画板内容
+
+`canvas_read` 的 `detail:"context"` 从已提交的画板生成 `mgcanvas-context/1`。用 `query` 搜索 ID 或文字正文，用 `ids` 限定对象，用 `kind` 限定返回条目的类型。例如下面的 `tools/call` 参数可定位名称含「门口屏幕」的脑图主题，包括折叠分支中的主题。
+
+```json
+{"name":"canvas_read","arguments":{"detail":"context","kind":"topic","query":"门口屏幕"}}
+```
+
+`entries` 包含对象 ID 和与其类型相关的信息。连线的 `from`、`to` 保留锚定对象及端口，分组成员带 `group`。主题的 `id` 是脑图 ID，`topicId` 是主题 ID，同时返回 `parentId`、`depth`、从零开始的兄弟顺序 `position` 和折叠状态。单元格的 `id` 是表格 ID，`row`、`col` 从零开始。Markdown 和便签可按正文搜索，图片返回元数据。
+
+长文字的 `text` 提供命中附近的片段，并标记 `textTruncated:true`。需要完整文本、样式或几何时，按 `ids` 读取 `detail:"full"`。结构化读取默认每页 20 条，最多 100 条。继续读取时保持查询条件，将 `nextOffset` 传给 `offset`，并用上一页的 `revision` 设置 `baseRevision`。跨页查找宜使用默认画板范围或明确的 `ids`。若工程在读取期间更新，重新从第一页查找。
+
+找到目标后可将下列操作放入 `canvas_edit` 的 `operations`，用查询返回的 `revision` 设置 `baseRevision`，并提供新的 `operationId`。填写实际查询返回的 ID 与行列。
+
+```json
+[
+  {"op":"topic","id":"mind-booking","topicId":"topic-display","fields":{"text":"入口看板"}},
+  {"op":"cell","id":"table-booking","row":1,"col":0,"text":"入口看板"}
+]
+```
+
+主题操作也可设置 `fields.collapsed`。单元格操作保留原有样式。桌面 CLI 的 `read --args-file` 支持同样的查询参数。在源码仓库可以直接从磁盘或已授权的浏览器会话读取相同的结构化结果，并将上述操作交给 `apply`。
+
+```powershell
+node scripts/mgcanvas.mjs context --file docs/fixtures/Meeting-Room-Mobile-QA.mgcanvas --kind topic --query 门口屏幕
+node scripts/mgcanvas.mjs context --session $session --id mind-booking --kind topic --limit 10
+```

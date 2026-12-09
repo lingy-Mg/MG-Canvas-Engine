@@ -3,7 +3,7 @@ import type {ButtonHTMLAttributes,CSSProperties,HTMLAttributes,ReactNode} from "
 import {textFamilies} from "../../core/text-style.ts";
 import type {TextFamily} from "../../core/text-style.ts";
 import {isHexPaint} from "../../core/document.ts";
-import {defaultStickyFill} from "../../features/card-content.ts";
+import {defaultMarkdownFill,defaultStickyFill} from "../../features/card-content.ts";
 import type {MarkdownBlock} from "../../features/markdown-format.ts";
 import {fontChoices} from "../../platform/text-metrics.ts";
 import {quickPaperColors} from "../text-placement.ts";
@@ -14,8 +14,6 @@ type ModelProps={model:ToolbarModel};
 const quickSizes={sticky:[16,20,24],text:[16,24,32],markdown:[14,16,20],table:[14,18,24]};
 const allSizes=[10,12,14,16,18,20,24,28,32,36,48,64];
 const colors=["#243854","#ffffff","#64748b","#be384c","#b7601b","#967316","#14785a","#3567bd","#8054b4"];
-const fills=[["无填充","transparent"],["白色","#ffffff"],["浅蓝","#dbeafe"],["薄荷绿","#cceee1"],["浅黄","#ffedb8"],["淡紫","#e6dcff"],["浅红","#ffd8d8"]] as const;
-const strokes=[["墨灰","#35445c"],["蓝色","#457ada"],["绿色","#23836c"],["橙色","#b96826"],["红色","#bd4054"],["紫色","#8158ad"]] as const;
 const inkPresets=[["自动","auto"],["蓝色","#3567bd"],["红色","#be384c"]] as const;
 const faceNames={bold:"粗体",italic:"斜体",underline:"下划线",strike:"删除线"};
 const faceText={bold:"B",italic:"I",underline:"U",strike:"S"};
@@ -96,17 +94,24 @@ function PaintOptions({model,ink}:ModelProps&{ink:boolean}){
     <LiveValue model={model} label={ink?"自定义字色":"自定义背景色"} value={color}
       write={(v,g)=>{if(!isHexPaint(v))return false;paint(model,ink,v,g);return true;}}/></>;
 }
+function QuickColors({name,scope,caption,presets,value,selected=value.toLowerCase(),choose,children}:{
+  name:"ink"|"background";scope:string;caption:string;presets:readonly (readonly [string,string])[];
+  value:string;selected?:string;choose:(value:string)=>void;children?:ReactNode;
+}){
+  const preset=presets.find(([,v])=>v===selected),description=scope+" · "+(preset?.[0]??value);
+  return <Group name={name} label={scope} caption={caption} data-quick-paint={name}
+    data-current-paint={value} data-custom={String(!preset)} aria-description={description} style={{"--current-paint":value} as CSSProperties}>
+    {presets.map(([title,v])=><Choice key={v} className="quick-swatch" style={swatch(v)} label={v==="auto"?"自动字色":scope+" · "+title}
+      pressed={selected===v} data-paint-value={v} onClick={()=>choose(v)}>{v==="auto"?"A":""}</Choice>)}{children}
+  </Group>;
+}
 function QuickPaint({model,ink,children}:ModelProps&{ink:boolean;children?:ReactNode}){
   const {layout,values}=model.target!,sticky=layout==="sticky",doc=layout==="markdown";
   const caption=ink?"字色":sticky?"纸色":"底色",scope=ink?(doc?"整篇字色":"字色"):sticky?"便签纸色":doc?"页面背景":"文字背景";
-  const presets=ink?inkPresets:sticky?quickPaperColors:[[doc?"纸白":"透明",doc?"#ffffff":"transparent"],["浅黄",defaultStickyFill]];
-  const value=ink?values.color:values.background??"transparent",selected=ink&&values.autoInk?"auto":value.toLowerCase();
-  const preset=presets.find(([,v])=>v===selected),description=scope+" · "+(preset?.[0]??(selected==="transparent"?"透明":value));
-  return <Group name={ink?"ink":"background"} label={scope} caption={caption} data-quick-paint={ink?"ink":"background"}
-    data-current-paint={value} data-custom={String(!preset)} aria-description={description} style={{"--current-paint":value} as CSSProperties}>
-    {presets.map(([name,v])=><Choice key={v} className="quick-swatch" style={swatch(v)} label={v==="auto"?"自动字色":scope+" · "+name}
-      pressed={selected===v} data-paint-value={v} onClick={()=>paint(model,ink,v)}>{v==="auto"?"A":""}</Choice>)}{children}
-  </Group>;
+  const presets=ink?inkPresets:sticky?quickPaperColors:[[doc?"纸白":"透明",doc?defaultMarkdownFill:"transparent"],["浅黄",defaultStickyFill]] as const;
+  return <QuickColors name={ink?"ink":"background"} scope={scope} caption={caption} presets={presets}
+    value={ink?values.color:values.background??"transparent"} selected={ink&&values.autoInk?"auto":undefined}
+    choose={value=>paint(model,ink,value)}>{children}</QuickColors>;
 }
 function Fonts({model}:ModelProps){
   return <>{[false,true].map(serif=><Group key={String(serif)} name={serif?"serif":"sans"} label={serif?"衬线":"无衬线"} caption={serif?"衬线":"无衬线"}>
@@ -137,15 +142,7 @@ function MarkdownControls({model}:ModelProps){
     <Sizes model={model}/><QuickPaint model={model} ink/><QuickPaint model={model} ink={false}/>
     <Group name="paper" label="整篇外观"><Menu model={model} name="paper" label="整篇文档外观">外观</Menu></Group></>;
 }
-function ShapeChoices({model,stroke=false}:ModelProps&{stroke?:boolean}){
-  const key=stroke?"stroke":"fill";
-  return <>{(stroke?strokes:fills).map(([name,color])=><Choice key={color} label={stroke?"边框"+name:name} pressed={model.shape![key].toLowerCase()===color}
-    data-shape-fill={stroke?undefined:color} data-shape-stroke={stroke?color:undefined} className="format-swatch" style={swatch(color)}
-    onClick={()=>model.paintShape(key,color)}>{color==="transparent"?name:""}</Choice>)}</>;
-}
 export function FormatControls({model}:ModelProps){
-  if(model.shape)return <><Group name="fill" label="填充" caption="填充"><ShapeChoices model={model}/></Group>
-    <Group name="stroke" label="边框"><Menu model={model} name="stroke" label="边框颜色" style={swatch(model.shape.stroke)}>边框</Menu></Group></>;
   const t=model.target;if(!t)return null;
   const {layout,capabilities:caps}=t;
   if(layout==="markdown")return <MarkdownControls model={model}/>;
@@ -156,20 +153,17 @@ export function FormatControls({model}:ModelProps){
     {caps.includes("list")&&<Group name="list" label="列表" caption="列表">{([["bullet","项目符号"],["number","编号列表"],["plain","普通段落"]] as const).map(([list,label])=>
       <Choice key={list} label={label} onClick={()=>model.apply({list})}>{label}</Choice>)}</Group>}{caps.includes("link")&&<Group name="link" label="链接"><LinkForm model={model}/></Group>}</>;
   const font=fontChoices[t.values.fontFamily],sticky=layout==="sticky",table=layout==="table";
-  return <>{sticky?<QuickPaint model={model} ink={false}><Menu model={model} name="background" label="更多纸色">⋯</Menu></QuickPaint>:
-    <Group name="family" label="字体"><Menu model={model} name="family" label="选择字体" style={{fontFamily:font.stack}}>{font.label}</Menu></Group>}
-    <Sizes model={model}/><Faces model={model} keys={sticky?["bold"]:table?faces:["bold","italic"]}/>
+  return <>{!sticky&&<Group name="family" label="字体"><Menu model={model} name="family" label="选择字体" style={{fontFamily:font.stack}}>{font.label}</Menu></Group>}
+    <Faces model={model} keys={sticky?["bold"]:table?faces:["bold","italic"]}/><Align model={model}/><Sizes model={model}/>
     {!sticky&&<QuickPaint model={model} ink>{table&&<Menu model={model} name="ink" label="更多字色">⋯</Menu>}</QuickPaint>}
-    {!sticky&&!table&&<QuickPaint model={model} ink={false}><Menu model={model} name="colors" label="更多颜色">⋯</Menu></QuickPaint>}
-    <Align model={model}/></>;
+    {!table&&<QuickPaint model={model} ink={false}>{sticky?<Menu model={model} name="background" label="更多纸色">⋯</Menu>:
+      <Menu model={model} name="colors" label="更多颜色">⋯</Menu>}</QuickPaint>}</>;
 }
 export function FormatOptions({model}:ModelProps){
   switch(model.open){
     case "size":return <ExactSize model={model}/>;
     case "family":return <Fonts model={model}/>;
     case "ink":case "background":return <PaintOptions model={model} ink={model.open==="ink"}/>;
-    case "stroke":return <><ShapeChoices model={model} stroke/><LiveValue model={model} label="自定义边框色" value={model.shape!.stroke}
-      write={(color,g)=>{if(!isHexPaint(color))return false;model.paintShape("stroke",color,g);return true;}}/></>;
     case "block":return <>{Object.entries(blocks).map(([key,label])=><Choice key={key} label={label} pressed={model.target!.markdown!.block===key}
       onClick={()=>model.markdown({block:key as MarkdownBlock})}>{label}</Choice>)}</>;
     case "link":return <LinkForm model={model}/>;
@@ -188,7 +182,11 @@ function NativeAction({action}:{action:HTMLElement}){
   useLayoutEffect(()=>{host.current!.append(action);return ()=>{action.remove();};},[action]);
   return <span ref={host} style={{display:"contents"}}/>;
 }
+export function PropertyActions({model}:ModelProps){
+  return model.actions.map((action,index)=><NativeAction key={index} action={action}/>);
+}
 export function PropertySections({model}:ModelProps){
-  return <>{model.actions.filter(a=>a.id!=="downstream-control").map((a,index)=><NativeAction key={index} action={a}/>)}
-    {model.sections.map(s=><Menu key={s.key} model={model} name={s.key} label={s.label} fields hidden={s.parts.every(p=>p.hidden)}>{s.label}</Menu>)}</>;
+  return model.sections.map(s=><div className="format-group" key={s.key} hidden={s.parts.every(p=>p.hidden)}>
+    <Menu model={model} name={s.key} label={s.label} fields>{s.label}</Menu>
+  </div>);
 }

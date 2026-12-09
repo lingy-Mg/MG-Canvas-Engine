@@ -1,4 +1,4 @@
-import type {BoardDocument,BoardObject,Connector,Id} from "../core/document.ts";
+import {objectAssetId,type BoardDocument,type BoardObject,type Connector,type Id} from "../core/document.ts";
 import type {Point,Rect} from "../core/geometry.ts";
 import type {ChangeSet} from "../core/history.ts";
 import {objectOrigin} from "../session/transform.ts";
@@ -45,7 +45,10 @@ export class SceneMotion{
   get active(){return this.tracks.size>0||this.topics.active;}
   get departingImageAssets(){
     const ids=new Set<Id>();
-    for(const [,track] of this.exits)if(track.from.object?.kind==="image")ids.add(track.from.object.assetId);
+    for(const [,track] of this.exits){
+      const item=track.from.object,asset=objectAssetId(item);
+      if(asset&&item?.kind!=="attachment")ids.add(asset);
+    }
     return ids;
   }
   clear(){this.tracks.clear();this.exits=[];this.objects.clear();this.paint.clear();this.topics.clear();}

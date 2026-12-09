@@ -1,26 +1,35 @@
 import { readFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
+import { MIND_LAYOUTS } from "../core/document.ts";
 import { AssetVault } from "../features/image-assets.ts";
 import { arrangeSchema, executeBatch, CommandError, operationFields, readBoard, reject } from "../features/board-commands.ts";
+import { CONTEXT_FORMAT, readBoardContext } from "../features/board-context.ts";
+import {readBoardOutline} from "../features/board-outline.ts";
+import { canvasReadSchema } from "../platform/canvas-tools.ts";
+import { validateToolInput } from "../platform/canvas-tool-input.ts";
 import { encodeProject } from "../platform/project.ts";
+import {encodeProjectArchive,readProjectInput} from "../platform/project-archive.ts";
+import { canvasThemes } from "../platform/theme.ts";
 import { EditorSession } from "../session/editor.ts";
 import { startBridge, sessionCall } from "./ai/bridge.mjs";
-import { newOutput, openProject, preview, saveProject } from "./ai/files.mjs";
+import { newOutput, openOutline, openProject, preview, saveProject } from "./ai/files.mjs";
 import { pack, verifyArchive } from "./ai/archive.mjs";
 import { renderPng } from "./ai/png.mjs";
 
 const flags={
-  help:[], capabilities:[], new:["out","id"], serve:["file","session","port"],
-  inspect:["file","session","id","map","kind"], status:["file","session"],
+  help:[], capabilities:[], new:["out","id","format"], serve:["file","session","port"],
+  inspect:["file","session","id","map","kind"], context:["file","session","id","kind","query","offset","limit","rev"], status:["file","session"],
+  outline:["file","session","map","branch","depth","ids","offset","limit","rev"],
   "edit-state":["session","id"], "set-layer":["session","id","rev","locked","visible"],
   apply:["file","session","batch"], save:["session","rev"], undo:["session","rev"], redo:["session","rev"],
-  receipt:["session","id"], export:["file","session","out"], preview:["file","session","out"],
+  receipt:["session","id"], export:["file","session","out","format"], preview:["file","session","out"],
   png:["file","session","out","id","scale"], pack:["file","session","out"], verify:["file"],
 };
 const exits={USAGE:2,INVALID:2,NOT_FOUND:2,TOO_LARGE:2,STALE:3,CONFLICT:3,ID_CONFLICT:3,BUSY:3,EXISTS:3,
   IO:4,OFFLINE:4,FORBIDDEN:4,RENDER_DEPENDENCY:4,BROWSER_UNAVAILABLE:4,RENDER_FAILED:4,UNKNOWN_OUTCOME:5};
 const help={protocol:"mgcanvas-cli/1",usage:"node scripts/mgcanvas.mjs COMMAND --file PATH | --session DESCRIPTOR [options]",
-  commands:flags,operations:operationFields,objectKinds:["shape","connector","mindmap","text","image","ink","path"],
+  commands:flags,operations:operationFields,objectKinds:["shape","connector","mindmap","text","image","attachment","ink","path","table","section"],
+  outline:"Board directory by default. --map ID|TITLE reads one level; --branch ID|TITLE reads a subtree. --depth N|all, --ids true, --limit N, --offset N, --rev REV. Markdown is in the markdown field.",
   operationDetails:{
     arrange:{inputSchema:arrangeSchema,
       align:"left/center/right/top/middle/bottom: align the selection bounds along one axis. Requires two movable units.",
@@ -42,22 +51,25 @@ const help={protocol:"mgcanvas-cli/1",usage:"node scripts/mgcanvas.mjs COMMAND -
       result:"topicId (created), parentId, zero-based position, actual text and displayed side"},
     deleteTopic:{required:["id","topicId"],limits:"Explicit non-root branch only, including all collapsed descendants. Protected targets are refused.",
       result:"parentId and removedIds in tree order"},
-    setMapLayout:{required:["id","layout"],layout:["left","right","balanced"],result:"layout and changed; stored branch side preferences are retained"},
-    setBranchSide:{required:["id","topicId","side"],side:["left","right"],limits:"Direct child of the root only. Switching sides enables balanced layout and preserves the displayed sides of other branches. Same side is a no-op.",result:"layout, side and changed"},
+    setMapLayout:{required:["id","layout"],layout:MIND_LAYOUTS,result:"layout and changed; stored branch side preferences are retained"},
+    setBranchSide:{required:["id","topicId","side"],side:["left","right"],limits:"Direct child of the root only. Changing sides in a directional layout enables balanced layout. In a structured layout, it stores the preference for balanced layout. Same side is a no-op.",result:"layout, side and changed"},
     addDownstream:{required:["id"],optional:["nodeId","connectorId","group"],limits:"One visible, unlocked source shape. Supply its current group ID for a member. Uses Tab placement around visible non-connectors, process preset and facing port. New node is ungrouped; no free slot rejects the batch.",
       result:"nodeId, connectorId, node at and bound from/to endpoints"},
     ids:"New topics accept map-local newId. New downstream objects accept board-level nodeId and connectorId. Omit to allocate; supplied IDs must be valid and unused.",
     batching:"Operations use preceding staged edits. A successful batch is one session undo step. results entries for arrange and the structural commands carry their zero-based operation index; a live replay/receipt returns the original results.",
   },
+  context:{format:CONTEXT_FORMAT,usage:"context --file PATH | --session DESCRIPTOR [--id OBJECT_ID] [--kind KIND] [--query TEXT] [--offset N] [--limit N] [--rev REVISION]",
+    entries:"Same compact entries as canvas_read detail:context. kind also accepts topic and cell. Use nextOffset and the same revision (--rev) for the next page."},
   editState:{read:"edit-state --session DESCRIPTOR [--id ID] returns selectedIds, focusedTopic, selectedTopics, busy, activeDraft, blockingReasons, locked/hidden layers, hiddenBy endpoint IDs and stateRevision. No field values or draft text.",
     write:"set-layer --session DESCRIPTOR --id ID --rev STATE_REVISION --locked true|false OR --visible true|false. One explicit layer, no document write or undo step. Returns affectedIds. Showing a bound line can show its endpoints, matching the UI; visibility never changes locks. Read state after a lost reply.",
     blockers:["INSPECTOR_DRAFT","INSPECTOR_FOCUS","TEXT_EDITOR","MIND_TOPIC_DRAFT","PROPERTY_PREVIEW","POINTER_GESTURE","INK_STROKE","FLOW_EDIT","PATH_DRAFT","PATH_TOOL","IMPORTING","REOPENING","SAVING","EDITOR_BUSY"]},
   geometry:"Integer world coordinates and sizes; rotations in radians. Nested fields replace one whole field.",
   targets:{disk:"apply checks the file revision and saves atomically",session:"apply is one undo step in the open page; save writes the attached file"},
   png:{scope:"Whole committed board by default; --id renders that object alone, resolving bound endpoints against the board. Includes locally hidden layers. Drafts and selection overlays are excluded.",
-    scale:"auto (default) fits in 1600x1200 at up to 1 px/world unit; explicit 0.05–8. Light grid #f3f5f9, DPR 1, 24px padding, max 4096px/side and 8388608 pixels. Empty board 256x192.",
+    scale:`auto (default) fits in 1600x1200 at up to 1 px/world unit; explicit 0.05–8. Light grid on ${canvasThemes.light.bg}, DPR 1, 24px padding, max 4096px/side and 8388608 pixels. Empty board 256x192.`,
     output:"PNG plus width, height, scale, world bounds, offset, revision and SHA-256. Requires a new --out path."},
   outputs:"new, export, preview, png and pack require a new --out path. Batch accepts a UTF-8 JSON file or - for stdin.",
+  projectFormat:"New projects default to ZIP. export --format archive writes ZIP, --format editable writes version 3 JSON, and --format legacy writes version 1 JSON. Disk exports and edits preserve the source encoding by default.",
   batchExample:{operationId:"edit-001",baseRevision:"<revision from inspect>",operations:[{op:"update",id:"flow-submit",fields:{label:"已确认"}}]},
   revisions:"Session operationId is bound to full batch content. receipt returns appliedRevision and current revision. Inspect after a missing reply.",
   requirements:{runtime:"Node >=24.3",preview:"npm run build",png:"npm run build, Python 3, Python playwright and an installed local Chrome/Edge/Chromium (optional absolute MGCANVAS_BROWSER). Offline render; no installation or server.",zip:"python 3 on PATH"},exitCodes:{success:0,...exits}};
@@ -93,11 +105,14 @@ async function batchData(path) {
 }
 async function main() {
   const {command,opts}=parse(process.argv.slice(2));
+  const format=opts.format;
+  if(format!==undefined&&!["legacy","editable","archive"].includes(format))reject("USAGE","Expected --format archive, editable or legacy");
   if(command==="help"||command==="capabilities"){print(help);return;}
   if(command==="new"){
     const document={schemaVersion:1,id:opts.id??"board-"+randomUUID(),theme:"paper",order:[],objects:{},assets:{}};
     const path=required(opts,"out");
-    const output=await newOutput(path,encodeProject(document,new AssetVault()));
+    const output=await newOutput(path,format===undefined||format==="archive"?await archiveBytes(document,new AssetVault()):
+      encodeProject(document,new AssetVault(),undefined,format));
     print({source:"disk",...output,revision:(await openProject(path)).revision});return;
   }
   if(command==="serve"){
@@ -113,7 +128,7 @@ async function main() {
     return;
   }
   if(Boolean(opts.file)===Boolean(opts.session))reject("USAGE","Choose exactly one of --file and --session");
-  const disk=opts.file?await openProject(opts.file):undefined, project=disk?.project;
+  const disk=opts.file?await (command==="outline"?openOutline:openProject)(opts.file):undefined, project=disk?.project;
   const source=disk?"disk":"session", revision=disk?.revision;
   const call=(name,args={})=>sessionCall(required(opts,"session"),name,args);
   if(command==="status"){
@@ -129,24 +144,55 @@ async function main() {
     const {id,map,kind}=opts, query=Object.fromEntries(Object.entries({id,map,kind}).filter(([,v])=>v!==undefined));
     print(disk?{source,revision,data:readBoard(project.document,query)}:await call("inspect",query));return;
   }
+  if(command==="context"||command==="outline"){
+    const {id,kind,query,offset,limit,rev,map,branch,depth}=opts;
+    if(opts.ids!==undefined&&!["true","false"].includes(opts.ids))reject("USAGE","Expected --ids true or false");
+    const args=Object.fromEntries(Object.entries({detail:command,ids:id===undefined?undefined:[id],kind,query,map,branch,
+      depth:depth==="all"?Number.MAX_SAFE_INTEGER:depth===undefined?undefined:Number(depth),includeIds:opts.ids===undefined?undefined:opts.ids==="true",baseRevision:rev,
+      offset:offset===undefined?undefined:Number(offset),limit:limit===undefined?undefined:Number(limit)}).filter(([,value])=>value!==undefined));
+    validateToolInput(canvasReadSchema,args);
+    if(disk){
+      if(rev!==undefined&&rev!==revision){
+        const error=new CommandError("STALE","Disk revision has changed. Read the first page again.");error.revision=revision;throw error;
+      }
+      const read=command==="outline"?readBoardOutline:readBoardContext;
+      print({source,revision,...read(project.document,args,project.title??project.fileName)});
+    }else{
+      const {structuredContent:result}=await call("tools/call",{name:"canvas_read",arguments:args});
+      if(!result.ok){const error=new CommandError(result.code,result.message);error.revision=result.revision;throw error;}
+      print(result);
+    }
+    return;
+  }
   if(command==="apply"){
     const batch=await batchData(required(opts,"batch"));
     if(!disk){print(await call("apply",batch));return;}
     if(batch.baseRevision!==revision)reject("STALE","Disk revision has changed");
     const editor=new EditorSession(project.document,{offset:{x:0,y:0},zoom:1}),vault=new AssetVault(project.assets);
     const {changed,results}=executeBatch(editor,vault,batch.operations,batch.label);
-    const next=await saveProject(disk.path,revision,changed?encodeProject(editor.doc,vault,project):disk.text);
+    const encoded=changed?(disk.archive?await archiveBytes(editor.doc,vault,project):encodeProject(editor.doc,vault,project,project.encoding)):disk.bytes;
+    const next=await saveProject(disk.path,revision,encoded);
     print({source,revision:next,appliedRevision:next,operationId:batch.operationId,changed,results});return;
   }
   if(command==="receipt"){print(await call("receipt",{operationId:required(opts,"id")}));return;}
   if(["undo","redo","save"].includes(command)){print(await call(command,{baseRevision:required(opts,"rev")}));return;}
   const path=required(opts,"out");
-  const snap=disk?{revision,project:encodeProject(project.document,new AssetVault(project.assets),project)}:await call("snapshot");
+  const exportArchive=command==="export"&&(format==="archive"||format===undefined&&disk?.archive);
+  const jsonFormat=format==="archive"?undefined:format;
+  const snap=disk
+    ?{revision,project:exportArchive?undefined:encodeProject(project.document,new AssetVault(project.assets),project,jsonFormat??project.encoding)}
+    :await call("snapshot",jsonFormat===undefined?{}:{format:jsonFormat});
   let artifact;
   if(command==="png")artifact=await renderPng(path,snap.project,opts);
   else if(command==="pack")artifact=await pack(path,snap.project);
-  else artifact=await newOutput(path,command==="preview"?await preview(snap.project):snap.project);
+  else if(exportArchive){
+    const opened=project??await readProjectInput(snap.project);
+    artifact=await newOutput(path,await archiveBytes(opened.document,new AssetVault(opened.assets),opened));
+  }else artifact=await newOutput(path,command==="preview"?await preview(snap.project):snap.project);
   print({source,revision:snap.revision,...artifact});
+}
+async function archiveBytes(document,vault,names){
+  return new Uint8Array(await (await encodeProjectArchive(document,vault,names)).arrayBuffer());
 }
 main().catch(error=>{
   let code=error instanceof CommandError?error.code:"IO";

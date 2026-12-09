@@ -7,6 +7,7 @@ from pathlib import Path
 
 from PIL import Image
 from playwright.sync_api import expect, sync_playwright
+from workspace_browser_controls import set_workspace_theme
 
 
 def check_rich_size(page,rich,frame):
@@ -51,8 +52,17 @@ def check(page, url, shots=None):
       const make=URL.createObjectURL.bind(URL);
       URL.createObjectURL=blob=>{window.lastBlob=blob;return make(blob)};
       const click=HTMLAnchorElement.prototype.click;
-      HTMLAnchorElement.prototype.click=function(){if(!this.download)return click.call(this)};
-      window.readBoard=async()=>{document.querySelector('#project-export').click();const raw=await lastBlob.text();window.projectWire=raw;return decodeProject(raw).document};
+      HTMLAnchorElement.prototype.click=function(){
+        if(this.download.endsWith('.mgcanvas')){window.projectFile=fetch(this.href).then(r=>r.text());return;}
+        return click.call(this);
+      };
+      window.readBoard=async()=>{
+        window.projectFile=undefined;
+        document.querySelector('#project-export-editable').click();
+        const start=performance.now();
+        while(!window.projectFile&&performance.now()-start<5000)await new Promise(requestAnimationFrame);
+        const raw=await window.projectFile;window.projectWire=raw;return decodeProject(raw).document;
+      };
       window.position=async(object,topic,x,y)=>{
         const box=topic?topicBox(object,topic).box:object;
         const p=worldToScreen({x:box.at.x+box.width*x,y:box.at.y+box.height*y},await readCamera());
@@ -140,7 +150,7 @@ def check(page, url, shots=None):
     moved = get()["objects"][mid]
     assert moved["origin"] != mind["origin"] and moved["topics"] == mind["topics"]
     page.locator("#undo").click()
-    drag(pos(mind,"child-a"), pos(mind,"child-b",.5,.75))
+    drag(pos(mind,"child-a"), pos(mind,"child-b",.5,.85))
     sorted_map = get()["objects"][mid]
     assert sorted_map["origin"] == mind["origin"] and sorted_map["topics"][root]["childIds"] == ["child-b","child-a"]
     # A reorder updates the document before the animated topic reaches its new hit location.
@@ -265,7 +275,7 @@ def check(page, url, shots=None):
     toolbar.locator('button[data-format="bold"]').click()
     expect(field).to_have_value("预约会议\n第二行")
     expect(field).to_have_css("font-weight","700")
-    expect(field).to_have_css("color","rgb(255, 255, 255)")
+    expect(field).to_have_css("color","rgb(238, 243, 252)")
     custom=toolbar.get_by_role("spinbutton",name="自定义字号")
     custom.fill("")
     custom.press_sequentially("37")
@@ -507,15 +517,15 @@ def check(page, url, shots=None):
     page.locator("#project-picker").set_input_files({"name":"旧便签.mgcanvas","mimeType":"application/json","buffer":json.dumps(stacked).encode()})
     expect(page.locator("#status")).to_contain_text("项目已打开")
     frame()
-    assert page.evaluate("labelInks['预约会议']")=="#ffffff"
+    assert page.evaluate("labelInks['预约会议']")=="#eef3fc"
     page.mouse.click(*pos(old))
     canvas.press("F2")
     expect(field).to_have_value("预约会议\n第二行")
-    expect(field).to_have_css("color","rgb(255, 255, 255)")
+    expect(field).to_have_css("color","rgb(238, 243, 252)")
     expect(page.locator(".card-editor")).to_have_css("background-color","rgba(0, 0, 0, 0)")
     toolbar.get_by_role("button",name="更多纸色").click()
     toolbar.get_by_role("button",name="#ffffff",exact=True).click()
-    expect(field).to_have_css("color","rgb(38, 48, 65)")
+    expect(field).to_have_css("color","rgb(29, 43, 67)")
     page.keyboard.press("Control+Enter")
     assert save_reopen()["objects"][old["id"]]["label"]==old["label"]
 
@@ -598,7 +608,7 @@ def check(page, url, shots=None):
     assert len(empty["order"])==2 and all(o["label"]=="" for o in empty["objects"].values())
     assert all(h not in page.evaluate("projectWire") for h in [hint,"写点什么…"])
     for theme in ["dark","light"]:
-        page.locator('label:has(#theme-'+theme+')').click()
+        set_workspace_theme(page, theme)
         frame()
         displayed=page.evaluate("paintedText.join('')")
         assert hint in displayed and "写点什么…" in displayed
@@ -607,9 +617,15 @@ def check(page, url, shots=None):
         page.mouse.click(*pos(item,None,.6,.68))
         canvas.focus()
         page.keyboard.press("Control+c")
-        copied=page.evaluate("""async()=>{const {decodeClipboard}=await import('../features/clipboard.js');return decodeClipboard(await navigator.clipboard.readText()).document}""")
+        copied=page.evaluate("""async()=>{
+          const {decodeClipboard}=await import('../features/clipboard.js');
+          const [item]=await navigator.clipboard.read();
+          const fragment=document.createElement('template');
+          fragment.innerHTML=await (await item.getType('text/html')).text();
+          return decodeClipboard(fragment.content.querySelector('[data-mgcanvas-clipboard]').getAttribute('data-mgcanvas-clipboard')).document;
+        }""")
         assert len(copied["order"])==1 and next(iter(copied["objects"].values()))["label"]==""
-    # Exercise the actual PNG entry. The interior of an exported empty white document is all paper.
+    # Exported paper keeps its fill and excludes the empty in-editor hint.
     png=page.context.new_page()
     try:
         worker_url=page.url.rsplit("/",1)[0]+"/empty-card-export.html"
@@ -620,7 +636,7 @@ def check(page, url, shots=None):
         png.evaluate("""async ([wire,id])=>{
           document.querySelector('#mgcanvas-project').textContent=wire;
           document.querySelector('#png-options').textContent=JSON.stringify({id,scale:1});
-          await import('./png-render.js');
+          await import('./png-download.js');
         }""",[page.evaluate("projectWire"),document["id"]])
         png.wait_for_function("document.querySelector('#status').textContent.length>0")
         exported=json.loads(png.locator("#status").inner_text())
@@ -630,7 +646,8 @@ def check(page, url, shots=None):
           const bitmap=await createImageBitmap(png),canvas=document.createElement('canvas');canvas.width=bitmap.width;canvas.height=bitmap.height;
           const ctx=canvas.getContext('2d');ctx.drawImage(bitmap,0,0);bitmap.close();
           const data=ctx.getImageData(Math.round(offset.x+item.at.x+12),Math.round(offset.y+item.at.y+12),item.width-24,item.height-24).data;
-          return data.every(v=>v===255);
+          const rgb=parseInt(item.fill.slice(1),16),paper=[rgb>>16,(rgb>>8)&255,rgb&255,255];
+          return data.every((value,index)=>value===paper[index%4]);
         }""",[document,exported["offset"]])
     finally:
         png.close()

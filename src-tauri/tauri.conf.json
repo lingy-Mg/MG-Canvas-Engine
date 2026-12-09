@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "MG Canvas",
+  "productName": "图个明白 · Map It Out",
   "identifier": "app.mgcanvas.desktop",
   "build": {
     "beforeBuildCommand": "npm run desktop:assets",
@@ -11,7 +11,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "MG Canvas · 绘图工作台",
+        "title": "图个明白 · Map It Out",
         "url": "index.html",
         "width": 1280,
         "height": 800,
@@ -22,14 +22,17 @@
     ],
     "security": {
       "capabilities": ["workbench"],
-      "csp": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; font-src 'self'; connect-src ipc: http://ipc.localhost; form-action 'none'; object-src 'none'; base-uri 'none'; frame-src 'none'"
+      "csp": "default-src 'none'; script-src 'self'; worker-src blob:; style-src 'self'; img-src 'self' blob:; font-src 'self'; connect-src ipc: http://ipc.localhost; form-action 'none'; object-src 'none'; base-uri 'none'; frame-src 'none'"
     }
   },
   "bundle": {
     "active": true,
     "targets": ["nsis"],
-    "icon": ["icons/icon.ico"],
+    "icon": ["icons/icon.ico", "icons/icon.png"],
     "resources": {
+      "../skills/mg-canvas-diagrams/examples/mgcanvas.py": "ai-tools/mgcanvas.py",
+      "../skills/mg-canvas-diagrams/examples/read-board.py": "ai-tools/read-board.py",
+      "../skills/mg-canvas-diagrams/examples/project_file.py": "ai-tools/project_file.py",
       "../LICENSE": "LICENSE",
       "../THIRD-PARTY-NOTICES.md": "THIRD-PARTY-NOTICES.md",
       "../THIRD-PARTY-RUST.txt": "THIRD-PARTY-RUST.txt"
@@ -37,11 +40,20 @@
     "fileAssociations": [{
       "ext": ["mgcanvas"],
       "name": "MGCanvas.Project",
-      "description": "MG Canvas 画板"
+      "description": "图个明白画板 · Map It Out board"
     }],
     "windows": {
-      "nsis": { "installMode": "currentUser", "installerHooks": "windows/installer-hooks.nsh" },
-      "webviewInstallMode": { "type": "offlineInstaller" }
+      "nsis": {
+        "installMode": "currentUser",
+        "installerIcon": "icons/icon.ico",
+        "uninstallerIcon": "icons/icon.ico",
+        "headerImage": "icons/installer-header.bmp",
+        "sidebarImage": "icons/installer-sidebar.bmp",
+        "installerHooks": "windows/installer-hooks.nsh",
+        "languages": ["SimpChinese", "English"],
+        "displayLanguageSelector": false
+      },
+      "webviewInstallMode": { "type": "downloadBootstrapper" }
     }
   }
 }

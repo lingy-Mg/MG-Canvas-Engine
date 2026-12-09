@@ -1,0 +1,1152 @@
+{
+  "format": "mg-canvas.project",
+  "version": 1,
+  "document": {
+    "schemaVersion": 1,
+    "id": "mg-one-board",
+    "theme": "paper",
+    "objects": {
+      "mg-one-title": {
+        "id": "mg-one-title",
+        "kind": "shape",
+        "shape": "rect",
+        "at": {
+          "x": 30,
+          "y": 22
+        },
+        "width": 1350,
+        "height": 104,
+        "rotation": 0,
+        "fill": "transparent",
+        "stroke": "mgcanvas:card-style/1:[\"transparent\",{\"kind\":\"markdown\",\"fontSize\":18,\"fontFamily\":\"yahei\"}]",
+        "strokeWidth": 0,
+        "cornerRadius": 0,
+        "label": "# MG Canvas 核心架构与编辑流程\n从手势或自动化请求出发，沿箭头追踪文档提交、屏幕重绘、现场恢复及 PNG 输出。"
+      },
+      "mg-one-heading-input": {
+        "id": "mg-one-heading-input",
+        "kind": "text",
+        "at": {
+          "x": 33,
+          "y": 162
+        },
+        "width": 690,
+        "height": 30,
+        "rotation": 0,
+        "text": "工作台交互",
+        "fontSize": 17,
+        "fontFamily": "yahei",
+        "fontWeight": 700,
+        "color": "#315679",
+        "colorMode": "auto",
+        "align": "left",
+        "heightMode": "fixed"
+      },
+      "mg-one-heading-window": {
+        "id": "mg-one-heading-window",
+        "kind": "text",
+        "at": {
+          "x": 1358,
+          "y": 162
+        },
+        "width": 465,
+        "height": 30,
+        "rotation": 0,
+        "text": "窗口重绘",
+        "fontSize": 17,
+        "fontFamily": "yahei",
+        "fontWeight": 700,
+        "color": "#315679",
+        "colorMode": "auto",
+        "align": "left",
+        "heightMode": "fixed"
+      },
+      "mg-one-desktop": {
+        "id": "mg-one-desktop",
+        "kind": "shape",
+        "shape": "rect",
+        "at": {
+          "x": 33,
+          "y": 224
+        },
+        "width": 244,
+        "height": 136,
+        "rotation": 0,
+        "fill": "#E8F0FA",
+        "stroke": "mgcanvas:card-style/1:[\"#6C88B1\",{\"kind\":\"markdown\",\"fontSize\":15.5,\"fontFamily\":\"yahei\",\"color\":\"#1B3B63\"}]",
+        "strokeWidth": 1.7,
+        "cornerRadius": 12,
+        "label": "## 打开工作台\nWeb／离线 HTML\nTauri／本地 WebView2"
+      },
+      "mg-one-gesture": {
+        "id": "mg-one-gesture",
+        "kind": "shape",
+        "shape": "rect",
+        "at": {
+          "x": 425,
+          "y": 224
+        },
+        "width": 244,
+        "height": 136,
+        "rotation": 0,
+        "fill": "#F8FAFC",
+        "stroke": "mgcanvas:card-style/1:[\"#A0ABBB\",{\"kind\":\"markdown\",\"fontSize\":15.5,\"fontFamily\":\"yahei\",\"color\":\"#25384E\"}]",
+        "strokeWidth": 1.7,
+        "cornerRadius": 12,
+        "label": "## 接收交互\napp 接指针与快捷键\n管理文字与中文输入"
+      },
+      "mg-one-features": {
+        "id": "mg-one-features",
+        "kind": "shape",
+        "shape": "rect",
+        "at": {
+          "x": 820,
+          "y": 224
+        },
+        "width": 244,
+        "height": 136,
+        "rotation": 0,
+        "fill": "#E8F5F4",
+        "stroke": "mgcanvas:card-style/1:[\"#6A9F9D\",{\"kind\":\"markdown\",\"fontSize\":15.5,\"fontFamily\":\"yahei\",\"color\":\"#163F43\"}]",
+        "strokeWidth": 1.7,
+        "cornerRadius": 12,
+        "label": "## 暂存手势\nfeatures 约束操作\nsession 保留草稿"
+      },
+      "mg-one-scene": {
+        "id": "mg-one-scene",
+        "kind": "shape",
+        "shape": "rect",
+        "at": {
+          "x": 1358,
+          "y": 224
+        },
+        "width": 244,
+        "height": 136,
+        "rotation": 0,
+        "fill": "#E8F5F4",
+        "stroke": "mgcanvas:card-style/1:[\"#6A9F9D\",{\"kind\":\"markdown\",\"fontSize\":15.5,\"fontFamily\":\"yahei\",\"color\":\"#163F43\"}]",
+        "strokeWidth": 1.7,
+        "cornerRadius": 12,
+        "label": "## 派生场景\nscene 更新布局与索引\n叠加预览、按视口查询"
+      },
+      "mg-one-pace": {
+        "id": "mg-one-pace",
+        "kind": "shape",
+        "shape": "rect",
+        "at": {
+          "x": 1818,
+          "y": 224
+        },
+        "width": 244,
+        "height": 136,
+        "rotation": 0,
+        "fill": "#E8F5F4",
+        "stroke": "mgcanvas:card-style/1:[\"#6A9F9D\",{\"kind\":\"markdown\",\"fontSize\":15.5,\"fontFamily\":\"yahei\",\"color\":\"#163F43\"}]",
+        "strokeWidth": 1.7,
+        "cornerRadius": 12,
+        "label": "## 调度重绘\n单个待执行动画帧\nFramePace 控制刷新"
+      },
+      "mg-one-frame": {
+        "id": "mg-one-frame",
+        "kind": "shape",
+        "shape": "rect",
+        "at": {
+          "x": 2318,
+          "y": 224
+        },
+        "width": 244,
+        "height": 136,
+        "rotation": 0,
+        "fill": "#E8F5F4",
+        "stroke": "mgcanvas:card-style/1:[\"#6A9F9D\",{\"kind\":\"markdown\",\"fontSize\":15.5,\"fontFamily\":\"yahei\",\"color\":\"#163F43\"}]",
+        "strokeWidth": 1.7,
+        "cornerRadius": 12,
+        "label": "## 绘制窗口\nCanvas 2D 主层与反馈\nCSS 像素 → 设备像素"
+      },
+      "mg-one-heading-auto": {
+        "id": "mg-one-heading-auto",
+        "kind": "text",
+        "at": {
+          "x": 33,
+          "y": 552
+        },
+        "width": 150,
+        "height": 26,
+        "rotation": 0,
+        "text": "CLI／MCP 接入",
+        "fontSize": 17,
+        "fontFamily": "yahei",
+        "fontWeight": 700,
+        "color": "#315679",
+        "colorMode": "auto",
+        "align": "left",
+        "heightMode": "fixed"
+      },
+      "mg-one-heading-transaction": {
+        "id": "mg-one-heading-transaction",
+        "kind": "text",
+        "at": {
+          "x": 1519,
+          "y": 552
+        },
+        "width": 100,
+        "height": 26,
+        "rotation": 0,
+        "text": "文档事务",
+        "fontSize": 17,
+        "fontFamily": "yahei",
+        "fontWeight": 700,
+        "color": "#315679",
+        "colorMode": "auto",
+        "align": "left",
+        "heightMode": "fixed"
+      },
+      "mg-one-heading-png": {
+        "id": "mg-one-heading-png",
+        "kind": "text",
+        "at": {
+          "x": 2318,
+          "y": 552
+        },
+        "width": 190,
+        "height": 26,
+        "rotation": 0,
+        "text": "按需导出",
+        "fontSize": 17,
+        "fontFamily": "yahei",
+        "fontWeight": 700,
+        "color": "#315679",
+        "colorMode": "auto",
+        "align": "left",
+        "heightMode": "fixed"
+      },
+      "mg-one-request": {
+        "id": "mg-one-request",
+        "kind": "shape",
+        "shape": "rect",
+        "at": {
+          "x": 33,
+          "y": 610
+        },
+        "width": 244,
+        "height": 136,
+        "rotation": 0,
+        "fill": "#E8F0FA",
+        "stroke": "mgcanvas:card-style/1:[\"#6C88B1\",{\"kind\":\"markdown\",\"fontSize\":15.5,\"fontFamily\":\"yahei\",\"color\":\"#1B3B63\"}]",
+        "strokeWidth": 1.7,
+        "cornerRadius": 12,
+        "label": "## 提交联机批次\n桌面 CLI 走命名管道\n浏览器会话走回环"
+      },
+      "mg-one-known": {
+        "id": "mg-one-known",
+        "kind": "shape",
+        "shape": "diamond",
+        "at": {
+          "x": 425,
+          "y": 610
+        },
+        "width": 244,
+        "height": 136,
+        "rotation": 0,
+        "fill": "#FFF3D7",
+        "stroke": "#B98D42",
+        "strokeWidth": 1.7,
+        "cornerRadius": 0,
+        "label": "已有回执？"
+      },
+      "mg-one-gate": {
+        "id": "mg-one-gate",
+        "kind": "shape",
+        "shape": "diamond",
+        "at": {
+          "x": 816,
+          "y": 610
+        },
+        "width": 252,
+        "height": 136,
+        "rotation": 0,
+        "fill": "#FFF3D7",
+        "stroke": "#B98D42",
+        "strokeWidth": 1.7,
+        "cornerRadius": 0,
+        "label": "修订一致且空闲？"
+      },
+      "mg-one-core": {
+        "id": "mg-one-core",
+        "kind": "shape",
+        "shape": "rect",
+        "at": {
+          "x": 1358,
+          "y": 610
+        },
+        "width": 244,
+        "height": 136,
+        "rotation": 0,
+        "fill": "#EDF4FA",
+        "stroke": "mgcanvas:card-style/1:[\"#668BAA\",{\"kind\":\"markdown\",\"fontSize\":15.5,\"fontFamily\":\"yahei\",\"color\":\"#193F60\"}]",
+        "strokeWidth": 2.5,
+        "cornerRadius": 12,
+        "label": "## 校验并应用\ncore 原子校验全批\n检查引用与图层锁定"
+      },
+      "mg-one-commit": {
+        "id": "mg-one-commit",
+        "kind": "shape",
+        "shape": "rect",
+        "at": {
+          "x": 1818,
+          "y": 610
+        },
+        "width": 244,
+        "height": 136,
+        "rotation": 0,
+        "fill": "#EDF4FA",
+        "stroke": "mgcanvas:card-style/1:[\"#668BAA\",{\"kind\":\"markdown\",\"fontSize\":15.5,\"fontFamily\":\"yahei\",\"color\":\"#193F60\"}]",
+        "strokeWidth": 2.5,
+        "cornerRadius": 12,
+        "label": "## 发布变更\n更新 BoardDocument\n记一次撤销，发变更集"
+      },
+      "mg-one-live": {
+        "id": "mg-one-live",
+        "kind": "shape",
+        "shape": "rect",
+        "at": {
+          "x": 2318,
+          "y": 610
+        },
+        "width": 244,
+        "height": 136,
+        "rotation": 0,
+        "fill": "#F2EFF9",
+        "stroke": "mgcanvas:card-style/1:[\"#9A89BB\",{\"kind\":\"markdown\",\"fontSize\":15.5,\"fontFamily\":\"yahei\",\"color\":\"#443066\"}]",
+        "strokeWidth": 1.7,
+        "cornerRadius": 12,
+        "label": "## 取活动快照\n读取已提交文档、图片\n记录快照修订"
+      },
+      "mg-one-retry": {
+        "id": "mg-one-retry",
+        "kind": "shape",
+        "shape": "rect",
+        "at": {
+          "x": 33,
+          "y": 979
+        },
+        "width": 244,
+        "height": 136,
+        "rotation": 0,
+        "fill": "#FFF2EB",
+        "stroke": "mgcanvas:card-style/1:[\"#BD8970\",{\"kind\":\"markdown\",\"fontSize\":15.5,\"fontFamily\":\"yahei\",\"color\":\"#693D2D\"}]",
+        "strokeWidth": 1.7,
+        "cornerRadius": 12,
+        "label": "## 选择重试参数\n无响应 → 原样重发\n保留 ID、修订和参数"
+      },
+      "mg-one-receipt": {
+        "id": "mg-one-receipt",
+        "kind": "shape",
+        "shape": "rect",
+        "at": {
+          "x": 425,
+          "y": 897
+        },
+        "width": 244,
+        "height": 136,
+        "rotation": 0,
+        "fill": "#FFF2EB",
+        "stroke": "mgcanvas:card-style/1:[\"#BD8970\",{\"kind\":\"markdown\",\"fontSize\":15.5,\"fontFamily\":\"yahei\",\"color\":\"#693D2D\"}]",
+        "strokeWidth": 1.7,
+        "cornerRadius": 12,
+        "label": "## 比对请求摘要\n相同 → 返回原回执\n不同 → ID_CONFLICT"
+      },
+      "mg-one-busy": {
+        "id": "mg-one-busy",
+        "kind": "shape",
+        "shape": "rect",
+        "at": {
+          "x": 820,
+          "y": 925
+        },
+        "width": 244,
+        "height": 136,
+        "rotation": 0,
+        "fill": "#FFF2EB",
+        "stroke": "mgcanvas:card-style/1:[\"#BD8970\",{\"kind\":\"markdown\",\"fontSize\":15.5,\"fontFamily\":\"yahei\",\"color\":\"#693D2D\"}]",
+        "strokeWidth": 1.7,
+        "cornerRadius": 12,
+        "label": "## 退回本次请求\nSTALE → 重读再规划\nBUSY → 等编辑结束"
+      },
+      "mg-one-nochange": {
+        "id": "mg-one-nochange",
+        "kind": "shape",
+        "shape": "rect",
+        "at": {
+          "x": 1358,
+          "y": 897
+        },
+        "width": 244,
+        "height": 136,
+        "rotation": 0,
+        "fill": "#FFF2EB",
+        "stroke": "mgcanvas:card-style/1:[\"#BD8970\",{\"kind\":\"markdown\",\"fontSize\":15.5,\"fontFamily\":\"yahei\",\"color\":\"#693D2D\"}]",
+        "strokeWidth": 1.7,
+        "cornerRadius": 12,
+        "label": "## 不写入文档\n无效 → 整批退回\n无变化 → 登记回执"
+      },
+      "mg-one-queue": {
+        "id": "mg-one-queue",
+        "kind": "shape",
+        "shape": "rect",
+        "at": {
+          "x": 1818,
+          "y": 970
+        },
+        "width": 244,
+        "height": 136,
+        "rotation": 0,
+        "fill": "#EAF4E9",
+        "stroke": "mgcanvas:card-style/1:[\"#759C74\",{\"kind\":\"markdown\",\"fontSize\":15.5,\"fontFamily\":\"yahei\",\"color\":\"#274B31\"}]",
+        "strokeWidth": 1.7,
+        "cornerRadius": 12,
+        "label": "## 安排现场恢复\n提交或文字草稿触发\n采样工程、相机和草稿"
+      },
+      "mg-one-png": {
+        "id": "mg-one-png",
+        "kind": "shape",
+        "shape": "rect",
+        "at": {
+          "x": 2318,
+          "y": 1040
+        },
+        "width": 244,
+        "height": 136,
+        "rotation": 0,
+        "fill": "#F2EFF9",
+        "stroke": "mgcanvas:card-style/1:[\"#9A89BB\",{\"kind\":\"markdown\",\"fontSize\":15.5,\"fontFamily\":\"yahei\",\"color\":\"#443066\"}]",
+        "strokeWidth": 1.7,
+        "cornerRadius": 12,
+        "label": "## 生成 PNG\n共用 Canvas 2D\n全图或单对象"
+      },
+      "mg-one-guide": {
+        "id": "mg-one-guide",
+        "kind": "shape",
+        "shape": "rect",
+        "at": {
+          "x": 33,
+          "y": 1360
+        },
+        "width": 294,
+        "height": 140,
+        "rotation": 0,
+        "fill": "#F0F3F7",
+        "stroke": "mgcanvas:card-style/1:[\"#A9B5C1\",{\"kind\":\"markdown\",\"fontSize\":15.5,\"fontFamily\":\"yahei\",\"color\":\"#33475F\"}]",
+        "strokeWidth": 1.7,
+        "cornerRadius": 12,
+        "label": "## 手动保存与撤销\n撤销和重做也会发布变更。\n手动副本或 CLI 写盘，\n与现场恢复各自保存。"
+      },
+      "mg-one-restore": {
+        "id": "mg-one-restore",
+        "kind": "shape",
+        "shape": "rect",
+        "at": {
+          "x": 816,
+          "y": 1400
+        },
+        "width": 252,
+        "height": 136,
+        "rotation": 0,
+        "fill": "#EAF4E9",
+        "stroke": "mgcanvas:card-style/1:[\"#759C74\",{\"kind\":\"markdown\",\"fontSize\":15.5,\"fontFamily\":\"yahei\",\"color\":\"#274B31\"}]",
+        "strokeWidth": 1.7,
+        "cornerRadius": 12,
+        "label": "## 下次打开时恢复\n校验恢复点与退出日志\n以父令牌识别有效日志"
+      },
+      "mg-one-conflict": {
+        "id": "mg-one-conflict",
+        "kind": "shape",
+        "shape": "rect",
+        "at": {
+          "x": 1358,
+          "y": 1400
+        },
+        "width": 244,
+        "height": 136,
+        "rotation": 0,
+        "fill": "#FFF2EB",
+        "stroke": "mgcanvas:card-style/1:[\"#BD8970\",{\"kind\":\"markdown\",\"fontSize\":15.5,\"fontFamily\":\"yahei\",\"color\":\"#693D2D\"}]",
+        "strokeWidth": 1.7,
+        "cornerRadius": 12,
+        "label": "## 处理写入结果\n基线冲突 → 暂停写入\n临时故障 → 5 秒后重试"
+      },
+      "mg-one-storage": {
+        "id": "mg-one-storage",
+        "kind": "shape",
+        "shape": "rect",
+        "at": {
+          "x": 1818,
+          "y": 1400
+        },
+        "width": 244,
+        "height": 136,
+        "rotation": 0,
+        "fill": "#EAF4E9",
+        "stroke": "mgcanvas:card-style/1:[\"#759C74\",{\"kind\":\"markdown\",\"fontSize\":15.5,\"fontFamily\":\"yahei\",\"color\":\"#274B31\"}]",
+        "strokeWidth": 1.7,
+        "cornerRadius": 12,
+        "label": "## 写入恢复点\n比对基线，主用 IndexedDB\n回退须有 Web Locks"
+      },
+      "mg-one-file": {
+        "id": "mg-one-file",
+        "kind": "shape",
+        "shape": "rect",
+        "at": {
+          "x": 2318,
+          "y": 1450
+        },
+        "width": 244,
+        "height": 136,
+        "rotation": 0,
+        "fill": "#F2EFF9",
+        "stroke": "mgcanvas:card-style/1:[\"#9A89BB\",{\"kind\":\"markdown\",\"fontSize\":15.5,\"fontFamily\":\"yahei\",\"color\":\"#443066\"}]",
+        "strokeWidth": 1.7,
+        "cornerRadius": 12,
+        "label": "## 读取磁盘工程\n关闭工作台也可导出\n校验工程和内嵌资源"
+      },
+      "mg-one-edge-desktop-gesture": {
+        "id": "mg-one-edge-desktop-gesture",
+        "kind": "connector",
+        "from": {
+          "kind": "anchor",
+          "objectId": "mg-one-desktop",
+          "portId": "east"
+        },
+        "to": {
+          "kind": "anchor",
+          "objectId": "mg-one-gesture",
+          "portId": "west"
+        },
+        "routing": "straight",
+        "waypoints": [],
+        "label": "",
+        "arrow": "end",
+        "stroke": "#3F7F82",
+        "strokeWidth": 2.25
+      },
+      "mg-one-edge-gesture-features": {
+        "id": "mg-one-edge-gesture-features",
+        "kind": "connector",
+        "from": {
+          "kind": "anchor",
+          "objectId": "mg-one-gesture",
+          "portId": "east"
+        },
+        "to": {
+          "kind": "anchor",
+          "objectId": "mg-one-features",
+          "portId": "west"
+        },
+        "routing": "straight",
+        "waypoints": [],
+        "label": "",
+        "arrow": "end",
+        "stroke": "#3F7F82",
+        "strokeWidth": 2.25
+      },
+      "mg-one-edge-features-scene": {
+        "id": "mg-one-edge-features-scene",
+        "kind": "connector",
+        "from": {
+          "kind": "anchor",
+          "objectId": "mg-one-features",
+          "portId": "east"
+        },
+        "to": {
+          "kind": "anchor",
+          "objectId": "mg-one-scene",
+          "portId": "west"
+        },
+        "routing": "straight",
+        "waypoints": [],
+        "label": "预览",
+        "arrow": "end",
+        "stroke": "#3F7F82",
+        "strokeWidth": 2.25
+      },
+      "mg-one-edge-scene-pace": {
+        "id": "mg-one-edge-scene-pace",
+        "kind": "connector",
+        "from": {
+          "kind": "anchor",
+          "objectId": "mg-one-scene",
+          "portId": "east"
+        },
+        "to": {
+          "kind": "anchor",
+          "objectId": "mg-one-pace",
+          "portId": "west"
+        },
+        "routing": "straight",
+        "waypoints": [],
+        "label": "",
+        "arrow": "end",
+        "stroke": "#3F7F82",
+        "strokeWidth": 2.25
+      },
+      "mg-one-edge-pace-frame": {
+        "id": "mg-one-edge-pace-frame",
+        "kind": "connector",
+        "from": {
+          "kind": "anchor",
+          "objectId": "mg-one-pace",
+          "portId": "east"
+        },
+        "to": {
+          "kind": "anchor",
+          "objectId": "mg-one-frame",
+          "portId": "west"
+        },
+        "routing": "straight",
+        "waypoints": [],
+        "label": "",
+        "arrow": "end",
+        "stroke": "#3F7F82",
+        "strokeWidth": 2.25
+      },
+      "mg-one-edge-features-core": {
+        "id": "mg-one-edge-features-core",
+        "kind": "connector",
+        "from": {
+          "kind": "anchor",
+          "objectId": "mg-one-features",
+          "portId": "south"
+        },
+        "to": {
+          "kind": "anchor",
+          "objectId": "mg-one-core",
+          "portId": "north"
+        },
+        "routing": "orthogonal",
+        "waypoints": [
+          {
+            "x": 942,
+            "y": 491
+          },
+          {
+            "x": 1480,
+            "y": 491
+          }
+        ],
+        "label": "确认编辑",
+        "arrow": "end",
+        "stroke": "#3F7F82",
+        "strokeWidth": 2.25
+      },
+      "mg-one-edge-request-known": {
+        "id": "mg-one-edge-request-known",
+        "kind": "connector",
+        "from": {
+          "kind": "anchor",
+          "objectId": "mg-one-request",
+          "portId": "east"
+        },
+        "to": {
+          "kind": "anchor",
+          "objectId": "mg-one-known",
+          "portId": "west"
+        },
+        "routing": "straight",
+        "waypoints": [],
+        "label": "带修订",
+        "arrow": "end",
+        "stroke": "#315F8F",
+        "strokeWidth": 3
+      },
+      "mg-one-edge-known-gate": {
+        "id": "mg-one-edge-known-gate",
+        "kind": "connector",
+        "from": {
+          "kind": "anchor",
+          "objectId": "mg-one-known",
+          "portId": "east"
+        },
+        "to": {
+          "kind": "anchor",
+          "objectId": "mg-one-gate",
+          "portId": "west"
+        },
+        "routing": "straight",
+        "waypoints": [],
+        "label": "新请求",
+        "arrow": "end",
+        "stroke": "#315F8F",
+        "strokeWidth": 3
+      },
+      "mg-one-edge-gate-core": {
+        "id": "mg-one-edge-gate-core",
+        "kind": "connector",
+        "from": {
+          "kind": "anchor",
+          "objectId": "mg-one-gate",
+          "portId": "east"
+        },
+        "to": {
+          "kind": "anchor",
+          "objectId": "mg-one-core",
+          "portId": "west"
+        },
+        "routing": "straight",
+        "waypoints": [],
+        "label": "通过",
+        "arrow": "end",
+        "stroke": "#315F8F",
+        "strokeWidth": 3
+      },
+      "mg-one-edge-core-commit": {
+        "id": "mg-one-edge-core-commit",
+        "kind": "connector",
+        "from": {
+          "kind": "anchor",
+          "objectId": "mg-one-core",
+          "portId": "east"
+        },
+        "to": {
+          "kind": "anchor",
+          "objectId": "mg-one-commit",
+          "portId": "west"
+        },
+        "routing": "straight",
+        "waypoints": [],
+        "label": "有变更",
+        "arrow": "end",
+        "stroke": "#315F8F",
+        "strokeWidth": 3
+      },
+      "mg-one-edge-known-receipt": {
+        "id": "mg-one-edge-known-receipt",
+        "kind": "connector",
+        "from": {
+          "kind": "anchor",
+          "objectId": "mg-one-known",
+          "portId": "south"
+        },
+        "to": {
+          "kind": "anchor",
+          "objectId": "mg-one-receipt",
+          "portId": "north"
+        },
+        "routing": "straight",
+        "waypoints": [],
+        "label": "已登记",
+        "arrow": "end",
+        "stroke": "#AA6048",
+        "strokeWidth": 2.25
+      },
+      "mg-one-edge-gate-busy": {
+        "id": "mg-one-edge-gate-busy",
+        "kind": "connector",
+        "from": {
+          "kind": "anchor",
+          "objectId": "mg-one-gate",
+          "portId": "south"
+        },
+        "to": {
+          "kind": "anchor",
+          "objectId": "mg-one-busy",
+          "portId": "north"
+        },
+        "routing": "straight",
+        "waypoints": [],
+        "label": "未通过",
+        "arrow": "end",
+        "stroke": "#AA6048",
+        "strokeWidth": 2.25
+      },
+      "mg-one-edge-busy-retry": {
+        "id": "mg-one-edge-busy-retry",
+        "kind": "connector",
+        "from": {
+          "kind": "anchor",
+          "objectId": "mg-one-busy",
+          "portId": "south"
+        },
+        "to": {
+          "kind": "anchor",
+          "objectId": "mg-one-retry",
+          "portId": "south"
+        },
+        "routing": "orthogonal",
+        "waypoints": [
+          {
+            "x": 942,
+            "y": 1190
+          },
+          {
+            "x": 155,
+            "y": 1190
+          }
+        ],
+        "label": "重读后重试／等待后重试",
+        "arrow": "end",
+        "stroke": "#AA6048",
+        "strokeWidth": 2.25
+      },
+      "mg-one-edge-core-nochange": {
+        "id": "mg-one-edge-core-nochange",
+        "kind": "connector",
+        "from": {
+          "kind": "anchor",
+          "objectId": "mg-one-core",
+          "portId": "south"
+        },
+        "to": {
+          "kind": "anchor",
+          "objectId": "mg-one-nochange",
+          "portId": "north"
+        },
+        "routing": "straight",
+        "waypoints": [],
+        "label": "无有效变更",
+        "arrow": "end",
+        "stroke": "#AA6048",
+        "strokeWidth": 2.25
+      },
+      "mg-one-edge-request-retry": {
+        "id": "mg-one-edge-request-retry",
+        "kind": "connector",
+        "from": {
+          "kind": "anchor",
+          "objectId": "mg-one-request",
+          "portId": "south"
+        },
+        "to": {
+          "kind": "anchor",
+          "objectId": "mg-one-retry",
+          "portId": "north"
+        },
+        "routing": "straight",
+        "waypoints": [],
+        "label": "无响应",
+        "arrow": "end",
+        "stroke": "#AA6048",
+        "strokeWidth": 2.25
+      },
+      "mg-one-edge-retry-request": {
+        "id": "mg-one-edge-retry-request",
+        "kind": "connector",
+        "from": {
+          "kind": "anchor",
+          "objectId": "mg-one-retry",
+          "portId": "west"
+        },
+        "to": {
+          "kind": "anchor",
+          "objectId": "mg-one-request",
+          "portId": "west"
+        },
+        "routing": "orthogonal",
+        "waypoints": [
+          {
+            "x": 3,
+            "y": 1047
+          },
+          {
+            "x": 3,
+            "y": 678
+          }
+        ],
+        "label": "",
+        "arrow": "end",
+        "stroke": "#AA6048",
+        "strokeWidth": 2.25
+      },
+      "mg-one-edge-commit-scene": {
+        "id": "mg-one-edge-commit-scene",
+        "kind": "connector",
+        "from": {
+          "kind": "anchor",
+          "objectId": "mg-one-commit",
+          "portId": "north"
+        },
+        "to": {
+          "kind": "anchor",
+          "objectId": "mg-one-scene",
+          "portId": "south"
+        },
+        "routing": "orthogonal",
+        "waypoints": [
+          {
+            "x": 1940,
+            "y": 421
+          },
+          {
+            "x": 1480,
+            "y": 421
+          }
+        ],
+        "label": "已提交变更",
+        "arrow": "end",
+        "stroke": "#3F7F82",
+        "strokeWidth": 2.25
+      },
+      "mg-one-edge-commit-live": {
+        "id": "mg-one-edge-commit-live",
+        "kind": "connector",
+        "from": {
+          "kind": "anchor",
+          "objectId": "mg-one-commit",
+          "portId": "east"
+        },
+        "to": {
+          "kind": "anchor",
+          "objectId": "mg-one-live",
+          "portId": "west"
+        },
+        "routing": "straight",
+        "waypoints": [],
+        "label": "按需",
+        "arrow": "end",
+        "stroke": "#7A63A0",
+        "strokeWidth": 2.25
+      },
+      "mg-one-edge-commit-queue": {
+        "id": "mg-one-edge-commit-queue",
+        "kind": "connector",
+        "from": {
+          "kind": "anchor",
+          "objectId": "mg-one-commit",
+          "portId": "south"
+        },
+        "to": {
+          "kind": "anchor",
+          "objectId": "mg-one-queue",
+          "portId": "north"
+        },
+        "routing": "straight",
+        "waypoints": [],
+        "label": "",
+        "arrow": "end",
+        "stroke": "#517F53",
+        "strokeWidth": 2.25
+      },
+      "mg-one-edge-live-png": {
+        "id": "mg-one-edge-live-png",
+        "kind": "connector",
+        "from": {
+          "kind": "anchor",
+          "objectId": "mg-one-live",
+          "portId": "south"
+        },
+        "to": {
+          "kind": "anchor",
+          "objectId": "mg-one-png",
+          "portId": "north"
+        },
+        "routing": "straight",
+        "waypoints": [],
+        "label": "",
+        "arrow": "end",
+        "stroke": "#7A63A0",
+        "strokeWidth": 2.25
+      },
+      "mg-one-edge-file-png": {
+        "id": "mg-one-edge-file-png",
+        "kind": "connector",
+        "from": {
+          "kind": "anchor",
+          "objectId": "mg-one-file",
+          "portId": "north"
+        },
+        "to": {
+          "kind": "anchor",
+          "objectId": "mg-one-png",
+          "portId": "south"
+        },
+        "routing": "straight",
+        "waypoints": [],
+        "label": "",
+        "arrow": "end",
+        "stroke": "#7A63A0",
+        "strokeWidth": 2.25
+      },
+      "mg-one-edge-queue-storage": {
+        "id": "mg-one-edge-queue-storage",
+        "kind": "connector",
+        "from": {
+          "kind": "anchor",
+          "objectId": "mg-one-queue",
+          "portId": "south"
+        },
+        "to": {
+          "kind": "anchor",
+          "objectId": "mg-one-storage",
+          "portId": "north"
+        },
+        "routing": "straight",
+        "waypoints": [],
+        "label": "",
+        "arrow": "end",
+        "stroke": "#517F53",
+        "strokeWidth": 2.25
+      },
+      "mg-one-edge-storage-conflict": {
+        "id": "mg-one-edge-storage-conflict",
+        "kind": "connector",
+        "from": {
+          "kind": "anchor",
+          "objectId": "mg-one-storage",
+          "portId": "west"
+        },
+        "to": {
+          "kind": "anchor",
+          "objectId": "mg-one-conflict",
+          "portId": "east"
+        },
+        "routing": "straight",
+        "waypoints": [],
+        "label": "失败",
+        "arrow": "end",
+        "stroke": "#AA6048",
+        "strokeWidth": 2.25
+      },
+      "mg-one-edge-conflict-queue": {
+        "id": "mg-one-edge-conflict-queue",
+        "kind": "connector",
+        "from": {
+          "kind": "anchor",
+          "objectId": "mg-one-conflict",
+          "portId": "north"
+        },
+        "to": {
+          "kind": "anchor",
+          "objectId": "mg-one-queue",
+          "portId": "west"
+        },
+        "routing": "orthogonal",
+        "waypoints": [
+          {
+            "x": 1480,
+            "y": 1288
+          },
+          {
+            "x": 1738,
+            "y": 1288
+          },
+          {
+            "x": 1738,
+            "y": 1038
+          }
+        ],
+        "label": "临时故障",
+        "arrow": "end",
+        "stroke": "#AA6048",
+        "strokeWidth": 2.25
+      },
+      "mg-one-edge-storage-restore": {
+        "id": "mg-one-edge-storage-restore",
+        "kind": "connector",
+        "from": {
+          "kind": "anchor",
+          "objectId": "mg-one-storage",
+          "portId": "south"
+        },
+        "to": {
+          "kind": "anchor",
+          "objectId": "mg-one-restore",
+          "portId": "south"
+        },
+        "routing": "orthogonal",
+        "waypoints": [
+          {
+            "x": 1940,
+            "y": 1632
+          },
+          {
+            "x": 942,
+            "y": 1632
+          }
+        ],
+        "label": "写入成功",
+        "arrow": "end",
+        "stroke": "#517F53",
+        "strokeWidth": 2.25
+      }
+    },
+    "order": [
+      "mg-one-title",
+      "mg-one-heading-input",
+      "mg-one-heading-window",
+      "mg-one-desktop",
+      "mg-one-gesture",
+      "mg-one-features",
+      "mg-one-scene",
+      "mg-one-pace",
+      "mg-one-frame",
+      "mg-one-heading-auto",
+      "mg-one-heading-transaction",
+      "mg-one-heading-png",
+      "mg-one-request",
+      "mg-one-known",
+      "mg-one-gate",
+      "mg-one-core",
+      "mg-one-commit",
+      "mg-one-live",
+      "mg-one-retry",
+      "mg-one-receipt",
+      "mg-one-busy",
+      "mg-one-nochange",
+      "mg-one-queue",
+      "mg-one-png",
+      "mg-one-guide",
+      "mg-one-restore",
+      "mg-one-conflict",
+      "mg-one-storage",
+      "mg-one-file",
+      "mg-one-edge-desktop-gesture",
+      "mg-one-edge-gesture-features",
+      "mg-one-edge-features-scene",
+      "mg-one-edge-scene-pace",
+      "mg-one-edge-pace-frame",
+      "mg-one-edge-features-core",
+      "mg-one-edge-request-known",
+      "mg-one-edge-known-gate",
+      "mg-one-edge-gate-core",
+      "mg-one-edge-core-commit",
+      "mg-one-edge-known-receipt",
+      "mg-one-edge-gate-busy",
+      "mg-one-edge-busy-retry",
+      "mg-one-edge-core-nochange",
+      "mg-one-edge-request-retry",
+      "mg-one-edge-retry-request",
+      "mg-one-edge-commit-scene",
+      "mg-one-edge-commit-live",
+      "mg-one-edge-commit-queue",
+      "mg-one-edge-live-png",
+      "mg-one-edge-file-png",
+      "mg-one-edge-queue-storage",
+      "mg-one-edge-storage-conflict",
+      "mg-one-edge-conflict-queue",
+      "mg-one-edge-storage-restore"
+    ],
+    "assets": {}
+  },
+  "assets": {},
+  "title": "MG Canvas 核心架构与编辑流程",
+  "fileName": "MG-Canvas-架构与流程.mgcanvas",
+  "flowLabelSizes": {
+    "mg-one-known": 21,
+    "mg-one-gate": 21,
+    "mg-one-edge-features-scene": 16,
+    "mg-one-edge-features-core": 16,
+    "mg-one-edge-request-known": 16,
+    "mg-one-edge-known-gate": 16,
+    "mg-one-edge-gate-core": 16,
+    "mg-one-edge-core-commit": 16,
+    "mg-one-edge-known-receipt": 16,
+    "mg-one-edge-gate-busy": 16,
+    "mg-one-edge-busy-retry": 16,
+    "mg-one-edge-core-nochange": 16,
+    "mg-one-edge-request-retry": 16,
+    "mg-one-edge-commit-scene": 16,
+    "mg-one-edge-commit-live": 16,
+    "mg-one-edge-storage-conflict": 16,
+    "mg-one-edge-conflict-queue": 16,
+    "mg-one-edge-storage-restore": 16
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "identifier": "android-workbench",
+  "platforms": ["android"],
+  "webviews": ["main"],
+  "permissions": ["allow-android-export", "allow-android-clipboard"]
+}

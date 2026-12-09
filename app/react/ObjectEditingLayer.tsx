@@ -3,9 +3,11 @@ import {createPortal,flushSync} from "react-dom";
 import {cardPlaceholders} from "../../features/card-content.ts";
 import {bindObjectEditingView} from "../object-editing-view.ts";
 import type {CardFieldSpec,ObjectEditingView,TableAction,TableMenuChoice,TextFieldSpec,ToolbarModel} from "../object-editing-view.ts";
-import {FormatControls,FormatOptions,PropertySections} from "./format-controls.tsx";
+import {FormatControls,FormatOptions,PropertyActions,PropertySections} from "./format-controls.tsx";
 import {PropertyField} from "./PropertyFields.tsx";
 import type {PropertyWidget} from "../property-view.ts";
+import {Control} from "./Controls.tsx";
+import {HeaderGlyph} from "./HeaderCanvasActions.tsx";
 
 function channel<T>(initial:T){
   let value=initial;
@@ -32,24 +34,32 @@ function useChannel<T>(c:ReturnType<typeof channel<T>>){return useSyncExternalSt
 
 function FormattingBar({views}:{views:Channels}){
   const model=useChannel(views.toolbar);
-  const downstream=model?.actions.some(a=>a.id==="downstream-control")??false;
+  const direct=model?.actions.some(a=>!a.hidden)??false;
   return <div id="text-format-bar" className="format-bar" hidden>
     <button type="button" className="format-scroll" title="向左滚动格式栏" aria-label="向左滚动格式栏" hidden>‹</button>
     <div className="format-strip" role="toolbar">
-      {model&&<FormatControls key={model.target?.id??model.shape?.id??"object"} model={model}/>}
+      {model&&<FormatControls key={model.target?.id??"object"} model={model}/>}
       <div className="format-extras">
-        <button id="downstream-control" type="button" hidden={!downstream} disabled={!downstream}
-          data-action={downstream?"arrange-downstream":undefined} title="预览并排列此节点沿出线连接的后续步骤" aria-describedby="flow-help">排列后续节点</button>
-        {model&&<PropertySections model={model}/>}
+        <div className="format-group" role="group" aria-label="快捷操作" hidden={!direct}>
+          {model&&<PropertyActions model={model}/>}
+        </div>
+        {model&&!model.mindDock&&<PropertySections model={model}/>}
       </div>
     </div>
     <button type="button" className="format-scroll" title="向右滚动格式栏" aria-label="向右滚动格式栏" hidden>›</button>
+    <Control as="button" id="layer-order" type="button" aria-haspopup="menu" aria-controls="arrange-menu" aria-expanded="false" hidden>
+      <HeaderGlyph name="layers"/>图层顺序
+    </Control>
     <button type="button" className="format-sheet-close" aria-label="收起属性">关闭</button>
     <div className="local-options" id="format-options" role="group" hidden>
       {model?.open&&!model.fieldsOpen&&<FormatOptions key={model.open} model={model}/>}
     </div>
-    <div id="inspector" className="local-options object-properties" role="group" hidden/>
   </div>;
+}
+function MindFormatting({views,layer}:{views:Channels;layer:React.RefObject<HTMLDivElement|null>}){
+  const model=useChannel(views.toolbar);
+  const dock=layer.current?.parentElement?.querySelector("#mind-format-tools");
+  return model?.mindDock&&dock?createPortal(<PropertySections model={model}/>,dock):null;
 }
 const handles:readonly [TableAction,string,string][]=[
   ["addRow","在表格底部添加行","+"],["addCol","在表格右侧添加列","+"],["row","行操作",""],["col","列操作",""],["whole","选择整张表格",""],
@@ -85,8 +95,11 @@ function CardInput({spec,source}:{spec:CardFieldSpec;source:boolean}){
     <div className="card-sheet">
       <textarea className="card-input" aria-label={sticky?"便签内容":"Markdown 源文"} placeholder={cardPlaceholders[spec.kind]}
         spellCheck={false} hidden={formatted}/>
-      <div className="markdown-field" contentEditable suppressContentEditableWarning spellCheck={false} role="textbox" aria-label="Markdown 文档内容"
-        aria-multiline="true" aria-placeholder={cardPlaceholders.markdown} hidden={!formatted}/>
+      <div className="markdown-content" hidden={!formatted}>
+        <div className="markdown-field" contentEditable suppressContentEditableWarning spellCheck={false} role="textbox" aria-label="Markdown 文档内容"
+          aria-multiline="true" aria-placeholder={cardPlaceholders.markdown}/>
+        <div className="markdown-code-copies"/>
+      </div>
     </div>
     <button type="button" className="card-source-switch" hidden={sticky} aria-pressed={source} onPointerDown={e=>e.preventDefault()}
       onClick={spec.changeMode}>{source?"排版视图":"Markdown 源文"}</button>
@@ -130,13 +143,18 @@ export function ObjectEditingLayer(){
         const id=++session;views.field.set({kind:"card",spec,source:false,session:id});
         const frame=layer.querySelector<HTMLElement>(".card-editor")!;
         return {frame,sheet:frame.querySelector<HTMLElement>(".card-sheet")!,plain:frame.querySelector("textarea")!,
-          rich:frame.querySelector<HTMLDivElement>(".markdown-field")!,
+          rich:frame.querySelector<HTMLDivElement>(".markdown-field")!,codeCopies:frame.querySelector<HTMLElement>(".markdown-code-copies")!,
           mode(source){const f=views.field.read();if(f?.session===id&&f.kind==="card"&&f.source!==source)views.field.set({...f,source});},close:()=>close(id)};
       }};
     const unbind=bindObjectEditingView(port);
     return ()=>{lifetime.abort();unbind();views.tableAction=undefined;};
   },[views]);
   return <div ref={ref} data-object-editing-layer="" style={{display:"contents"}}>
-    <FormattingBar views={views}/><TableControls views={views}/><InlineEditors views={views}/><PropertyFields views={views}/>
+    <FormattingBar views={views}/><MindFormatting views={views} layer={ref}/>
+    <div id="inspector" className="local-options object-properties" role="group" hidden>
+      <button type="button" className="context-properties-close" aria-label="收起属性" hidden>×</button>
+      <div data-property-content=""/>
+    </div>
+    <TableControls views={views}/><InlineEditors views={views}/><PropertyFields views={views}/>
   </div>;
 }

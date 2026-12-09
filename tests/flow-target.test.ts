@@ -1,21 +1,27 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {resolveEndpoint} from "../core/document.ts";
-import type {BoardDocument,BoardObject,Endpoint,ShapeObject} from "../core/document.ts";
+import {resolveEndpoint,validateDocument} from "../core/document.ts";
+import type {BoardDocument,BoardObject,Endpoint,MindMap,ShapeObject} from "../core/document.ts";
 import {gridPoint,localToWorld,screenToWorld,worldToScreen} from "../core/geometry.ts";
 import type {Point,PortId} from "../core/geometry.ts";
 import {newCard} from "../features/card-content.ts";
 import {FlowInput} from "../features/flow-input.ts";
 import {directionalTarget,endpointTarget} from "../features/flow-target.ts";
-import {connectFlow,free,shapePorts,shapePreset} from "../features/flow.ts";
+import {addWaypoint,connectFlow,free,shapePorts,shapePreset} from "../features/flow.ts";
+import {resolveFlowEndpoint} from "../features/flow-ports.ts";
+import {captureClipboard,pasteClipboard,prepareClipboardCut} from "../features/clipboard.ts";
+import {deleteTopic,foldTopic,setTopicAppearance} from "../features/mindmap.ts";
+import {layoutMap,topicBox} from "../features/mindmap-layout.ts";
 import {AssetVault} from "../features/image-assets.ts";
 import {decodeProject,encodeProject} from "../platform/project.ts";
 import {buildScene,hitTest} from "../scene/board.ts";
 import {SceneProjection} from "../scene/projector.ts";
 import {EditorSession} from "../session/editor.ts";
+import {mindViewportBoard} from "./fixtures/mind-viewport.ts";
 
 const p=(x:number,y:number)=>({x,y});
 const anchor=(objectId:string,portId:PortId)=>({kind:"anchor",objectId,portId} as const);
+const topicAnchor=(topicId:string,portId:"east"|"west")=>({...anchor("map",portId),topicId});
 function box(id:string,x:number,y:number,width=100,height=64):ShapeObject{
   return {...shapePreset("process",p(0,0),id),at:p(x,y),width,height,cornerRadius:0};
 }
@@ -26,7 +32,7 @@ function setup(items:readonly BoardObject[],zoom=1){
   const flow=new FlowInput(editor,screen=>hitTest(buildScene(editor.doc),screenToWorld(screen,editor.camera),3/zoom),
     rect=>{scene.update(editor.doc);return scene.query(rect).map(g=>g.id);});
   const pos=(point:Point)=>worldToScreen(point,editor.camera);
-  const point=(end:Endpoint)=>resolveEndpoint(editor.doc,end)!;
+  const point=(end:Endpoint)=>resolveFlowEndpoint(editor.doc,end)!;
   const line=(id=editor.selection!)=>{const obj=editor.doc.objects[id];assert(obj?.kind==="connector");return obj;};
   return {editor,flow,pos,point,line};
 }
@@ -224,4 +230,125 @@ test("occupied or snapped drops bypass the menu and stale menu choices cannot ed
   editor.open(original,true);assert(!flow.finishDrop(next,"process"));assert(!flow.working);assert.equal(editor.history.past.length,0);
   drag(blank);const hidden=flow.drop;assert(hidden);editor.setLayerVisibility(["a"],false);
   assert(!flow.finishDrop(hidden));assert.equal(editor.history.past.length,0);
+});
+
+test("Connect exposes visible topic ports and binds a flow shape in either direction",()=>{
+  const map=mindViewportBoard(5).objects.map as MindMap;
+  const {editor,flow,pos,point,line}=setup([map,box("step",800,30)],1.4);
+  const from=topicAnchor("t3","east"),to=anchor("step","west"),leaf=topicBox(map,"t3")!.box;
+  const tip=p(leaf.at.x+leaf.width,leaf.at.y+leaf.height);
+  assert.deepEqual(point(from),tip);
+  flow.move(1,pos(tip));
+  assert.deepEqual(flow.decor().markers,[]);
+  assert(!flow.down(1,"mouse",pos(tip)));
+  flow.setMode("connect");
+  assert.equal(flow.decor().markers.length,14);
+  assert(flow.decor().markers.some(mark=>mark.kind==="output"&&mark.point.x===tip.x&&mark.point.y===tip.y));
+  assert(flow.down(1,"mouse",pos(tip)));
+  flow.move(1,pos(point(to)));
+  const draft=flow.decor().draft;
+  assert.deepEqual(draft?.[0],tip);
+  assert.deepEqual(draft?.at(-1),point(to));
+  assert.deepEqual(active(flow),[point(to)]);
+  assert(flow.up(1,pos(point(to))));
+  const wire=line();
+  assert.deepEqual([wire.from,wire.to],[from,to]);
+  const painted=buildScene(editor.doc).find(group=>group.id===wire.id)?.items[0];
+  assert(painted?.kind==="path");
+  assert.deepEqual(painted.points,draft);
+
+  const target=topicAnchor("t1","west"),body=topicBox(map,"t1")!.box;
+  const center=pos(p(body.at.x+body.width/2,body.at.y+body.height/2));
+  assert(flow.down(2,"touch",pos(point(to))));
+  assert(flow.up(2,pos(point(to))));
+  assert(flow.down(3,"touch",center));
+  assert.deepEqual(active(flow),[point(topicAnchor("t1","east"))]);
+  assert(flow.up(3,center));
+  const reverse=line();
+  assert.deepEqual([reverse.from,reverse.to],[to,topicAnchor("t1","east")]);
+  assert(flow.beginRebind(reverse.id,"to"));
+  assert(flow.down(4,"mouse",pos(point(target))));
+  assert(flow.up(4,pos(point(target))));
+  assert.deepEqual(line(reverse.id).to,target);
+  editor.undo();
+  assert.deepEqual(line(reverse.id).to,topicAnchor("t1","east"));
+});
+
+test("mixed connectors follow topic reflow, drag previews, folding and saved projects",()=>{
+  const map=mindViewportBoard(4).objects.map as MindMap;
+  const {editor,flow,point,line}=setup([map,box("step",800,35)]);
+  const projection=new SceneProjection(editor.doc);
+  editor.listen(change=>projection.update(editor.doc,change));
+  const from=topicAnchor("t3","east"),to=anchor("step","west");
+  const wire=connectFlow(editor,from,to)!;
+  assert(addWaypoint(editor,wire.id,p(655,115)));
+  const stored=line(wire.id);
+  const path=(group=projection.group(wire.id))=>{
+    const item=group?.items[0];assert(item?.kind==="path");return item.points;
+  };
+  const original=point(from);
+  assert.deepEqual(path()[0],original);
+  const live=layoutMap(map).map(row=>row.topic.id==="t3"?{...row,box:{...row.box,width:row.box.width+24}}:row);
+  const overlay=projection.overlay({objects:new Map(),topicLayouts:new Map([[map.id,live]])});
+  assert.deepEqual(path(overlay.get(wire.id))[0],p(original.x+24,original.y));
+  assert(setTopicAppearance(editor,{mapId:map.id,topicId:"t3"},{width:153}));
+  assert.notDeepEqual(point(from),original);
+  assert.deepEqual(path()[0],point(from));
+  editor.select(map.id);
+  assert(editor.moveSelection(p(-30,25)));
+  assert.deepEqual(path()[0],point(from));
+  assert.deepEqual(path().at(-1),point(to));
+  assert.strictEqual(line(wire.id),stored);
+  assert.deepEqual(stored.waypoints,[p(655,115)]);
+
+  assert(foldTopic(editor,{mapId:map.id,topicId:"t2"}));
+  const folded=point(topicAnchor("t2","east"));
+  assert.deepEqual(path()[0],folded);
+  flow.setMode("connect");
+  assert.equal(flow.decor().markers.filter(mark=>mark.kind==="output").length,10);
+  const saved=decodeProject(encodeProject(editor.doc,new AssetVault())).document;
+  const reopened=saved.objects[wire.id];assert(reopened.kind==="connector");
+  assert.deepEqual(reopened.from,from);
+  assert.deepEqual(resolveFlowEndpoint(saved,reopened.from),folded);
+  editor.undo();
+  assert.notDeepEqual(path()[0],folded);
+  editor.redo();
+  assert.deepEqual(path()[0],folded);
+  assert(editor.setLayerVisibility([map.id],false));
+  assert(editor.isHidden(wire.id));
+  assert.equal(flow.decor().markers.length,4);
+});
+
+test("copying, cutting and deleting topics keep surviving connector ends valid",()=>{
+  const map=mindViewportBoard(5,"tree").objects.map as MindMap;
+  const {editor,line,point}=setup([map,box("step",800,35)]);
+  const from=topicAnchor("t2","west"),to=anchor("step","west");
+  const wire=connectFlow(editor,from,to)!;
+  const end=point(from),vault=new AssetVault();
+  const parts=captureClipboard(editor.doc,[map.id,"step",wire.id],vault,undefined,new Map([[map.id,new Set(["t1","t2"])]]))!;
+  assert(pasteClipboard(editor,vault,parts));
+  const copy=line(editor.selectedIds.find(id=>editor.doc.objects[id].kind==="connector")!);
+  assert(copy.from.kind==="anchor"&&copy.from.topicId&&copy.from.objectId!==map.id&&copy.from.topicId!==from.topicId);
+  const owner=editor.doc.objects[copy.from.objectId];
+  assert(owner.kind==="mindmap"&&owner.topics[copy.from.topicId].text===map.topics.t2.text);
+  assert(copy.to.kind==="anchor"&&copy.to.objectId!=="step");
+  const isolated=captureClipboard(editor.doc,[wire.id],vault)!;
+  const detached=isolated.document.objects[wire.id];assert(detached.kind==="connector");
+  assert.deepEqual(detached.from,free(end));
+
+  for(const invalid of [{...from,topicId:"absent"},{...from,portId:"north"},{...from,objectId:"step"}]){
+    const doc={...editor.doc,objects:{...editor.doc.objects,[wire.id]:{...wire,from:invalid}}};
+    assert(validateDocument(doc).some(issue=>issue.path==="objects."+wire.id+".from"));
+  }
+  const ref={mapId:map.id,topicId:"t2"};
+  editor.select(map.id);
+  const cut=prepareClipboardCut(editor,vault,()=>ref);
+  assert(cut?.remove());
+  assert.deepEqual(line(wire.id).from,free(end));assert.deepEqual(line(wire.id).to,to);
+  editor.undo();
+  assert.deepEqual(line(wire.id).from,from);
+  assert.equal(deleteTopic(editor,ref),map.rootId);
+  assert.deepEqual(line(wire.id).from,free(end));
+  editor.undo();
+  assert.deepEqual(line(wire.id).from,from);
 });

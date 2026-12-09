@@ -1,5 +1,6 @@
 import {objectEditingView} from "./object-editing-view.ts";
-import { autoLabelInk,canvasThemes,contrastInk,labelSurface,standaloneInk } from "../platform/theme.ts";
+import type {MountedTextField} from "./object-editing-view.ts";
+import { canvasThemes,diagramInk,labelSurface,standaloneInk } from "../platform/theme.ts";
 import type { WorkspaceTheme } from "../platform/theme.ts";
 import { nodeFont, standaloneFont } from "../platform/text-metrics.ts";
 import { boxBounds,worldToScreen } from "../core/geometry.ts";
@@ -7,11 +8,12 @@ import type { Box,Camera } from "../core/geometry.ts";
 import type { TextObject } from "../core/document.ts";
 import type {CardObject} from "../core/document.ts";
 import {CardEditor} from "./card-editor.ts";
+import type {CopyCode} from "./code-copy-button.ts";
 import type {DraftTarget,TextDraft} from "../platform/workspace-store.ts";
 import {overflowEdit} from "../features/text-layout.ts";
 import { editKey, topicEditKey,textBoxWithSize,textHeight,MAX_LABEL_LENGTH,MAX_TOPIC_LENGTH,MAX_TEXT_LENGTH } from "../features/plain-text.ts";
-type NodeStyle=Readonly<{fill:string;weight:number}&({kind:"label";backdrop?:()=>string|undefined}|{kind:"topic";autoWidth:boolean;surfaceInk:boolean;layout:(value:string)=>Box;present?:()=>Box|undefined})>
-  | Readonly<{kind:"cell";next:(step:number)=>void}>;
+type NodeStyle=Readonly<{fill:string;weight:number}&({kind:"label";multiline:boolean;darkFill?:string;vertical?:boolean;backdrop?:()=>string|undefined}|{kind:"topic";autoWidth:boolean;darkFill:string;darkColor:string;layout:(value:string)=>Box;present?:()=>Box|undefined})>
+  | Readonly<{kind:"cell";next?:(step:number)=>void;maxLength?:number}>;
 type Follow="child"|"sibling";
 type Finish=(text?:string,follow?:Follow,outside?:boolean)=>void;
 
@@ -36,12 +38,13 @@ export class TextOverlay {
   private lastCardItem?:CardObject;
   private edited=false;
   private endCard?:(save:boolean,outside:boolean)=>void;
-  private session?:{item:TextObject;box:Box;layoutValue:string;node?:NodeStyle;frame:HTMLElement;actions?:HTMLElement;input:HTMLTextAreaElement;unmount:()=>void;finish:Finish;target?:DraftTarget;styled?:boolean};
+  private session?:{item:TextObject;box:Box;layoutValue:string;node?:NodeStyle;frame:HTMLElement;actions?:HTMLElement;input:HTMLTextAreaElement;unmount:()=>void;finish:Finish;target?:DraftTarget;styled?:boolean;inline?:boolean};
   private composing=false;
   private beforeComposition={value:"",start:0,end:0};
   private endedAt=-Infinity;
   private reflow?:()=>void;
-  constructor(mount:HTMLElement,reflow?:()=>void){this.mount=mount;this.reflow=reflow;}
+  private copyCode:CopyCode;
+  constructor(mount:HTMLElement,copyCode:CopyCode,reflow?:()=>void){this.mount=mount;this.copyCode=copyCode;this.reflow=reflow;}
   onDraftChange?:()=>void;
   private editDraft(){this.edited=true;this.onDraftChange?.();}
   private clearDraft(){
@@ -86,7 +89,7 @@ export class TextOverlay {
       this.reflow?.();
       const next=this.card?.item;
       if(next&&next!==this.lastCardItem){this.lastCardItem=next;this.editDraft();}
-    },end,offset);
+    },end,this.copyCode,offset);
     if(creating)this.editDraft();
   }
   restyle(item:TextObject,target?:DraftTarget){
@@ -95,17 +98,22 @@ export class TextOverlay {
     if(target)current.target=target;
     this.reflow?.();this.editDraft();
   }
-  show(item:TextObject,finish:Finish,node?:NodeStyle,replaceAll=false,target?:DraftTarget){
+  show(item:TextObject,finish:Finish,node?:NodeStyle,replaceAll=false,target?:DraftTarget,inline?:MountedTextField,
+    draft?:Pick<TextDraft,"value"|"start"|"end">){
     this.close();
     const mode=node?.kind??"text";
-    const view=objectEditingView(this.mount).text({mode,text:item.text,autoWidth:node?.kind==="topic"&&node.autoWidth,
+    const continueOnEnter=inline&&(target?.kind==="child"||target?.kind==="sibling");
+    const view=inline??objectEditingView(this.mount).text({mode,text:draft?.value??item.text,autoWidth:node?.kind==="topic"&&node.autoWidth,
       finish:save=>{if(this.session?.input===input){if(save)this.submit();else this.close();}}});
     const {frame,input}=view,actions=view.actions??undefined;
-    const limit=limitTextInput(input,Math.max(item.text.length,mode==="topic"?MAX_TOPIC_LENGTH:mode==="label"?MAX_LABEL_LENGTH:MAX_TEXT_LENGTH));
-    if(node){frame.dataset.value=input.value;frame.style.color=item.color;}
+    if(draft&&inline)input.value=draft.value;
+    const budget=node?.kind==="cell"?node.maxLength??MAX_TEXT_LENGTH:
+      mode==="topic"?MAX_TOPIC_LENGTH:mode==="label"?MAX_LABEL_LENGTH:MAX_TEXT_LENGTH;
+    const limit=limitTextInput(input,Math.max(item.text.length,budget));
+    if(node&&!inline){frame.dataset.value=input.value;frame.style.color=item.color;}
     this.composing=false;this.endedAt=-Infinity;
-    this.session={item,box:item,layoutValue:input.value,node,frame,actions,input,unmount:view.close,finish,target};
-    if(mode==="cell")input.addEventListener("beforeinput",event=>{
+    this.session={item,box:item,layoutValue:input.value,node,frame,actions,input,unmount:view.close,finish,target,inline:Boolean(inline)};
+    if(node)input.addEventListener("beforeinput",event=>{
       // Some IMEs also send a textarea line break with the candidate-confirmation Enter.
       if((event.inputType==="insertLineBreak"||event.inputType==="insertParagraph")&&
         (this.composing||event.isComposing||performance.now()-this.endedAt<45))event.preventDefault();
@@ -131,17 +139,20 @@ export class TextOverlay {
         if(this.composing||after||event.isComposing||event.keyCode===229)return;
         if(event.key==="Escape"){event.preventDefault();this.close();}
         else if(event.key==="Tab"&&!event.ctrlKey&&!event.metaKey){
-          event.preventDefault();this.submit();node.next(event.shiftKey?-1:1);
+          event.preventDefault();this.submit();node.next?.(event.shiftKey?-1:1);
         }else if(event.key==="Enter"&&!event.shiftKey&&!event.ctrlKey&&!event.metaKey){event.preventDefault();this.submit();}
         return;
       }
-      const action=mode==="topic"?topicEditKey(event,this.composing,after):mode==="label"&&event.key==="Enter"?
+      const action=mode==="topic"?topicEditKey(event,this.composing,after):node?.kind==="label"&&event.key==="Enter"&&(!node.multiline||!event.shiftKey)?
         (this.composing||after||event.isComposing||event.keyCode===229?undefined:"commit"):editKey(event,this.composing,after);
       event.stopPropagation();
       if(!action)return;
       event.preventDefault();
+      if(mode==="topic"&&event.repeat&&(action==="child"||action==="commit"))return;
       if(action==="newline"){input.setRangeText("\n",input.selectionStart,input.selectionEnd,"end");limit();this.refreshInput(input);return;}
-      if(action==="commit"||action==="child"||action==="sibling")this.submit(action==="commit"?undefined:action);else this.close();
+      if(action==="commit")this.submit(continueOnEnter?"sibling":undefined);
+      else if(action==="child"||action==="sibling")this.submit(action);
+      else this.close();
     });
     frame.addEventListener("keydown",event=>{
       event.stopPropagation();
@@ -149,14 +160,19 @@ export class TextOverlay {
         event.preventDefault();this.close();
       }
     });
-    input.focus({preventScroll:true});input.setSelectionRange(replaceAll?0:input.value.length,input.value.length);
+    if(draft){
+      this.edited=true;
+      input.setSelectionRange(draft.start,draft.end);
+    }
+    input.focus({preventScroll:true});
+    if(!draft)input.setSelectionRange(replaceAll?0:input.value.length,input.value.length);
     if(target?.kind==="map"||target?.kind==="child"||target?.kind==="sibling"||target?.kind==="text"&&target.at)this.editDraft();
   }
   private refreshInput(input:HTMLTextAreaElement,record=true){
     const current=this.session;
     if(!current||current.input!==input||current.layoutValue===input.value)return;
     current.layoutValue=input.value;current.frame.dataset.value=input.value;
-    if(current.node?.kind==="topic")current.box=current.node.layout(input.value);
+    if(!current.inline&&current.node?.kind==="topic")current.box=current.node.layout(input.value);
     this.reflow?.();
     if(record&&!this.composing)this.editDraft();
   }
@@ -185,7 +201,7 @@ export class TextOverlay {
   place(camera:Camera,visible:Readonly<{left:number;top:number;right:number;bottom:number}>,theme:WorkspaceTheme="light",backdrop?:string){
     if(this.card){this.card.place(camera,visible,theme,backdrop);return;}
     const current=this.session;
-    if(!current)return;
+    if(!current||current.inline)return;
     const {left,top,right,bottom}=visible;
     if(right<=left||bottom<=top)return;
     const width=right-left,height=bottom-top;
@@ -203,7 +219,7 @@ export class TextOverlay {
       const linesHeight=textHeight(current.input.value,wrapWidth,item.fontSize,item)*font/item.fontSize;
       Object.assign(style,{left:Math.max(left,Math.min(origin.x,right-cellW))+"px",top:Math.max(top,Math.min(origin.y,bottom-cellH))+"px",
         width:cellW+"px",height:cellH+"px",font:standaloneFont(font,item),lineHeight:"1.4",
-        color:standaloneInk(item,theme),backgroundColor:item.background??canvasThemes[theme].handle});
+        color:standaloneInk(item,theme),backgroundColor:item.background??canvasThemes[theme].table});
       Object.assign(current.input.style,{textAlign:item.align,paddingLeft:paddingX+"px",paddingRight:paddingX+"px",
         paddingTop:Math.max(paddingY,(cellH-linesHeight)/2)+"px",paddingBottom:paddingY+"px"});
       return;
@@ -211,21 +227,23 @@ export class TextOverlay {
     if(current.node){
       const lineHeight=current.node.kind==="topic"?1.35:1.28;
       const topic=current.node.kind==="topic";
-      const fieldWidth=topic?Math.min(Math.max(1,width-16),Math.max(48,current.box.width*font/current.item.fontSize)):Math.max(1,boxW);
+      const vertical=current.node.kind==="label"&&current.node.vertical;
+      const fieldWidth=topic?Math.min(Math.max(1,width-16),Math.max(48,current.box.width*font/current.item.fontSize)):
+        vertical?Math.min(Math.max(1,width-16),Math.max(boxW,font*10)):Math.max(1,boxW);
       const maxHeight=topic?Math.max(1,height-16):Math.max(boxH,font*lineHeight+4);
       style.width=fieldWidth+"px";style.maxHeight=maxHeight+"px";
       style.font=nodeFont(font,current.node.weight);style.lineHeight=String(lineHeight);
       const fieldHeight=topic?Math.min(maxHeight,current.frame.offsetHeight||Math.max(boxH,font*lineHeight+4)):maxHeight;
-      const x=topic?Math.max(left+8,Math.min(origin.x+(boxW-fieldWidth)/2,right-8-fieldWidth)):origin.x;
+      const x=topic||vertical?Math.max(left+8,Math.min(origin.x+(boxW-fieldWidth)/2,right-8-fieldWidth)):origin.x;
       const y=topic?Math.max(top+8+fieldHeight/2,Math.min(origin.y+boxH/2,bottom-8-fieldHeight/2)):origin.y+boxH/2;
       style.left=x+"px";style.top=y+"px";
       if(!topic)style.transform="translateY(-50%) rotate("+current.box.rotation+"rad)";
       // A small or off-screen node needs a legible surface at the clamped position.
       const fits=fieldWidth<=boxW+.5&&font*lineHeight<=boxH&&Math.abs(y-origin.y-boxH/2)<1&&Math.abs(x-origin.x)<1;
-      const bg=canvasThemes[theme].bg;
-      const surface=(current.node.kind==="label"&&current.node.backdrop?.())||labelSurface(current.node.fill,theme);
+      const fill=theme==="dark"?current.node.darkFill??current.node.fill:current.node.fill;
+      const surface=(current.node.kind==="label"&&current.node.backdrop?.())||labelSurface(fill,theme);
       style.backgroundColor=fits?"transparent":surface;
-      style.color=current.node.kind==="label"?autoLabelInk("#212735",surface):current.node.surfaceInk?contrastInk(bg):current.item.color;
+      style.color=current.node.kind==="label"?diagramInk(surface,theme):theme==="dark"?current.node.darkColor:current.item.color;
       return;
     }
     const boxWidth=freshText?boxW:Math.min(Math.max(1,width-18),Math.max(font*1.2,boxW));

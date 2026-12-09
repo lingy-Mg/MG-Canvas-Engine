@@ -1,8 +1,8 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {demo} from "../app/demo.ts";
-import type {Connector,BoardDocument} from "../core/document.ts";
-import {resolveEndpoint} from "../core/document.ts";
+import type {Connector,BoardDocument,ShapeObject} from "../core/document.ts";
+import {DEFAULT_SHAPE_STROKE,resolveEndpoint} from "../core/document.ts";
 import {PORT_IDS} from "../core/geometry.ts";
 import type {Point} from "../core/geometry.ts";
 import {buildScene,fitScene,hitTest,marqueeHit} from "../scene/board.ts";
@@ -11,25 +11,51 @@ import {canvasStroke,canvasThemes,contrastRatio} from "../platform/theme.ts";
 import type {Scene} from "../scene/board.ts";
 import {CanvasView} from "../renderers/canvas2d/canvas.ts";
 import {cardDisplayLayout,cardLayout,cardOffsetAt,cardPlaceholders,newCard} from "../features/card-content.ts";
+import {shapePreset} from "../features/flow.ts";
+import {createSection} from "../features/sections.ts";
 import {placementBox} from "../app/text-placement.ts";
 import {topicBox,topicTier} from "../features/mindmap-layout.ts";
 
 function recorded(scene:Scene,editing?:{objectId:string;topicId?:string},theme:"light"|"dark"="light",cardPlaceholders=false,overviewZoom?:number){
   const texts=new Set<string>(),textColors=new Map<string,string>(),fills=new Set<string>(),triangles:Point[][]=[];
-  const strokes:{color:string;cap:string;points:Point[]}[]=[];
+  const captions:{text:string;x:number;y:number;font:string;align:string}[]=[];
+  const strokes:{color:string;cap:string;points:Point[];width:number}[]=[];
+  const paints:{color:string;path?:Path2D}[]=[];
   let path:Point[]=[];
   const arcs=new Map<string,number>();
   const methods={beginPath:()=>{path=[];},moveTo:(x:number,y:number)=>path.push({x,y}),lineTo:(x:number,y:number)=>path.push({x,y}),
-    strokeStyle:"",lineCap:"",stroke(){strokes.push({color:this.strokeStyle,cap:this.lineCap,points:path});},
-    fillStyle:"",fill(){fills.add(this.fillStyle);if(path.length===3)triangles.push(path);},
+    strokeStyle:"",lineCap:"",lineWidth:0,stroke(){strokes.push({color:this.strokeStyle,cap:this.lineCap,points:path,width:this.lineWidth});},
+    fillStyle:"",fill(outline?:Path2D){fills.add(this.fillStyle);paints.push({color:this.fillStyle,path:outline});if(path.length===3)triangles.push(path);},
     arc(){arcs.set(this.fillStyle,(arcs.get(this.fillStyle)??0)+1);},
-    fillText(text:string){texts.add(text);textColors.set(text,this.fillStyle);},measureText:(text:string)=>({width:Array.from(text).length*8})};
+    font:"",textAlign:"",fillText(text:string,x:number,y:number){
+      texts.add(text);textColors.set(text,this.fillStyle);captions.push({text,x,y,font:this.font,align:this.textAlign});
+    },measureText:(text:string)=>({width:Array.from(text).length*8})};
   const context=new Proxy(methods,{get:(target,key)=>Reflect.get(target,key)??(()=>{})});
   const view=new CanvasView({getContext:()=>context} as unknown as HTMLCanvasElement,{cardPlaceholders,overviewDetail:overviewZoom!==undefined});
   const camera=overviewZoom===undefined?fitScene(scene,800,550):{zoom:overviewZoom,offset:{x:40,y:40}};
   view.setTheme(theme);view.size(800,550,1);view.draw(scene,camera,[],undefined,undefined,editing);
-  return {texts,textColors,fills,triangles,strokes,arcs};
+  return {texts,textColors,fills,triangles,strokes,arcs,paints,captions};
 }
+test("zoomed-out section names stay centered and visible over contents in both themes",()=>{
+  const region={...createSection({at:{x:0,y:0},width:540,height:330}),title:"审批流程",description:"用途说明"};
+  const shape={...shapePreset("process",{x:270,y:165}),label:"确认"};
+  const scene=buildScene({...demo,schemaVersion:7,order:[region.id,shape.id],objects:{[region.id]:region,[shape.id]:shape}});
+  for(const theme of ["light","dark"] as const){
+    const detail=recorded(scene,undefined,theme,false,1);
+    assert(detail.texts.has(region.description));
+    assert.equal(detail.captions.find(row=>row.text===region.title)?.align,"left");
+    for(const zoom of [.35,.05]){
+      const overview=recorded(scene,undefined,theme,false,zoom);
+      const label=overview.captions.at(-1)!;
+      assert.equal(label.text,region.title);assert.equal(label.align,"center");
+      assert.equal(label.x,40+270*zoom);assert.equal(label.y,40+165*zoom);
+      assert(parseFloat(label.font.split(" ")[1])>17*zoom);
+      assert.equal(overview.captions.filter(row=>row.text===region.title).length,1);
+      assert(!overview.texts.has(region.description));
+      assert.equal(overview.textColors.get(region.title),detail.textColors.get(region.title));
+    }
+  }
+});
 test("overview rendering drops unreadable labels while keeping their shape, selection and full-detail rendering",()=>{
   const original=demo.objects["flow-source"];assert(original.kind==="shape");
   const shape={...original,at:{x:0,y:0},label:"节点文字"};
@@ -38,6 +64,47 @@ test("overview rendering drops unreadable labels while keeping their shape, sele
   assert(overview.fills.has(shape.fill));assert.equal(overview.texts.size,0);
   assert.equal(hitTest(scene,{x:shape.width/2,y:shape.height/2},0),shape.id);
   assert(recorded(scene,undefined,"light",false,1).texts.has(shape.label));
+});
+test("dark flow outlines honor preset and custom paints without rewriting the light appearance",()=>{
+  const center={x:100,y:100},process=shapePreset("process",center),decision=shapePreset("decision",center);
+  const triangle={...shapePreset("triangle",center),label:"节点"};
+  const legacyProcess=demo.objects["flow-source"],legacyDecision=demo.objects["flow-decision"];
+  assert(legacyProcess.kind==="shape"&&legacyDecision.kind==="shape");
+  const sceneFor=(shape:ShapeObject)=>buildScene({...demo,order:[shape.id],objects:{[shape.id]:shape}});
+  const outlines=[[process,"#7e9acb"],[decision,"#b29261"],[triangle,"#73a799"],
+    [legacyProcess,"#7e9acb"],[legacyDecision,"#b29261"]] as const;
+  for(const [shape,stroke] of outlines){
+    const scene=sceneFor(shape),light=recorded(scene),dark=recorded(scene,undefined,"dark");
+    assert(light.fills.has(shape.fill)&&light.strokes.some(path=>path.color===shape.stroke));
+    assert(dark.fills.has(canvasThemes.dark.bg)&&!dark.fills.has(shape.fill));
+    assert(dark.strokes.some(path=>path.color===stroke));
+    assert.equal(dark.textColors.get(shape.label),canvasThemes.dark.ink);
+    assert(contrastRatio(stroke,canvasThemes.dark.bg)!>=3);
+    assert.equal(hitTest(scene,{x:shape.at.x+shape.width/2,y:shape.at.y+shape.height/2},0),shape.id);
+  }
+  const custom=[{...process,fill:"#ffe0ba",stroke:"#bf86cb",strokeWidth:3},
+    {...decision,fill:"#dbeafe",stroke:"#2e282f"},
+    {...triangle,fill:"#bfb5ef",stroke:"transparent",strokeWidth:5},
+    {...process,fill:"#eebf69",strokeWidth:0},
+    {...process,fill:decision.fill,stroke:decision.stroke}];
+  for(const shape of custom){
+    const saved=structuredClone(shape);
+    const scene=sceneFor(shape),dark=recorded(scene,undefined,"dark"),light=recorded(scene);
+    assert(dark.fills.has(canvasThemes.dark.bg)&&!dark.fills.has(shape.fill));
+    assert.equal(dark.textColors.get(shape.label),canvasThemes.dark.ink);
+    const outline=dark.strokes[0],needsOutline=shape.strokeWidth===0||shape.stroke==="transparent";
+    assert.equal(outline.width,needsOutline?DEFAULT_SHAPE_STROKE:shape.strokeWidth??DEFAULT_SHAPE_STROKE);
+    assert(contrastRatio(outline.color,canvasThemes.dark.bg)!>=4.5);
+    if((contrastRatio(shape.stroke,canvasThemes.dark.bg)??0)>=4.5&&!needsOutline)assert.equal(outline.color,shape.stroke);
+    assert(light.fills.has(shape.fill));
+    assert.equal(light.strokes[0]?.color,shape.strokeWidth===0?undefined:shape.stroke);
+    assert.deepEqual(shape,saved);
+  }
+  const card={...newCard("sticky",center,"便签"),fill:process.fill,stroke:process.stroke};
+  const paper=recorded(sceneFor(card),undefined,"dark");
+  assert(paper.fills.has(card.fill)&&paper.strokes.some(path=>path.color===card.stroke));
+  const clear=recorded(sceneFor({...process,fill:"transparent"}),undefined,"dark");
+  assert(!clear.fills.has(canvasThemes.dark.bg)&&clear.strokes.some(path=>path.color===process.stroke));
 });
 test("overview ink reuses a reduced centerline and leaves full-resolution paths and hits intact",()=>{
   const ink={kind:"ink",id:"overview-ink",at:{x:0,y:0},baseWidth:4,color:"#263655",brushVersion:1,
@@ -100,7 +167,7 @@ test("inline edit suppresses exactly one label while its shape, siblings and unr
   assert(editTopic.texts.has(collision.label));assert(editTopic.fills.has(collision.fill));
   const restored=recorded(scene);assert(restored.texts.has("预约管理")&&restored.texts.has(collision.label));
 });
-test("third-level topics paint one branch-colored underline, use canvas contrast and remain fully hittable",()=>{
+test("third-level topics keep their underline, explicit fill and hit area in both themes",()=>{
   const original=demo.objects["mind-room"];assert(original.kind==="mindmap");
   const map={...original,topics:{...original.topics,"child-a":{...original.topics["child-a"],childIds:["secondary"]},
     secondary:{id:"secondary",text:"第二级",childIds:["leaf"],collapsed:false},leaf:{id:"leaf",text:"第三级",childIds:[],collapsed:false,
@@ -114,19 +181,21 @@ test("third-level topics paint one branch-colored underline, use canvas contrast
   assert(topicTier(3).gap<topicTier(2).gap&&topicTier(2).gap<topicTier(1).gap);
   const leaf=rows[3].box,cap=scene[0].items.find(p=>p.kind==="box"&&p.underline);assert(cap?.kind==="box");
   assert.deepEqual(cap.box,leaf);
+  const link=scene[0].items.find(p=>p.kind==="path"&&p.points.at(-1)?.x===leaf.at.x);assert(link?.kind==="path");
+  assert.equal(link.points.at(-1)?.y,leaf.at.y+leaf.height);
   const p={x:leaf.at.x+leaf.width/2,y:leaf.at.y+2};assert.equal(hitTest(scene,p,0),map.id);
   for(const theme of ["light","dark"] as const){
     const drawn=recorded(scene,undefined,theme);
-    assert(!drawn.fills.has("transparent")&&!drawn.fills.has("#010203"));
-    assert.equal(drawn.textColors.get("预约管理"),"#fff");assert.equal(drawn.textColors.get("第二级"),"#000");
-    assert.equal(drawn.textColors.get("第三级"),theme==="light"?"#000":"#fff");
+    assert(!drawn.fills.has("transparent")&&drawn.fills.has("#010203"));
+    assert.equal(drawn.textColors.get("预约管理"),canvasThemes[theme].ink);
+    assert.equal(drawn.textColors.get("第二级"),canvasThemes[theme].ink);
+    assert.equal(drawn.textColors.get("第三级"),canvasThemes.dark.ink);
+    assert(drawn.strokes.some(s=>s.color===(theme==="dark"?link.darkColor:link.color)));
     const cam=fitScene(scene,800,550);
     const snapped=(x:number)=>(Math.round(x*cam.zoom+cam.offset.x)-cam.offset.x)/cam.zoom;
     assert(drawn.strokes.some(s=>s.color===cap.stroke&&s.cap==="butt"&&s.points.length===2&&s.points[0].x===snapped(leaf.at.x)&&
       s.points[1].x===snapped(leaf.at.x+leaf.width)&&s.points.every(p=>p.y===leaf.at.y+leaf.height)));
   }
-  const link=scene[0].items.find(p=>p.kind==="path"&&p.points.at(-1)?.x===leaf.at.x);assert(link?.kind==="path");
-  assert.equal(link.points.at(-1)?.y,leaf.at.y+leaf.height);
 });
 
 test("all four ports on orthogonal links point outwards and both painted arrowheads terminate on the ports",()=>{
@@ -181,4 +250,28 @@ test("short double arrows share the available length; sampled curves span sample
   assert.deepEqual(elbow.shaft.slice(0,2),[p(0),p(12)]);
   assert.equal(elbow.heads[0][1].y,0);assert.equal(elbow.heads[0][2].y,0);
   assert.equal(connectorArrows([p(0),p(20)],2,"none"),undefined);
+});
+
+test("overview outlines reuse local geometry without changing overlap or rotated shapes",t=>{
+  const previous=Object.getOwnPropertyDescriptor(globalThis,"Path2D");
+  class RecordingOutline {
+    roundRect(){}
+    moveTo(){}
+    arc(){}
+    lineTo(){}
+    closePath(){}
+  }
+  Object.defineProperty(globalThis,"Path2D",{configurable:true,value:RecordingOutline});
+  t.after(()=>{if(previous)Object.defineProperty(globalThis,"Path2D",previous);else Reflect.deleteProperty(globalThis,"Path2D");});
+  const first=demo.objects["flow-source"];assert(first.kind==="shape");
+  const upper={...first,id:"paint-upper",fill:"#654daa"},rotated={...first,id:"paint-rotated",fill:"#ac4466",rotation:.5};
+  const scene=buildScene({...demo,order:[first.id,upper.id,rotated.id],objects:{[first.id]:first,[upper.id]:upper,[rotated.id]:rotated}});
+  const overview=recorded(scene,undefined,"light",false,.05);
+  const colors=[first.fill,upper.fill,rotated.fill];
+  const layers=overview.paints.filter(paint=>colors.includes(paint.color));
+  assert.deepEqual(layers.map(paint=>paint.color),colors);
+  assert(layers[0].path);
+  assert.strictEqual(layers[0].path,layers[1].path);
+  assert.equal(layers[2].path,undefined);
+  assert.equal(hitTest(scene,{x:first.at.x+first.width/2,y:first.at.y+first.height/2},0),rotated.id);
 });

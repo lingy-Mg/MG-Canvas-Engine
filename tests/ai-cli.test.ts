@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync, rmdirSync, unlinkSync, readdirSync } from "node:fs";
+import { once } from "node:events";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmdirSync, unlinkSync, readdirSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -9,6 +10,8 @@ import { AssetVault } from "../features/image-assets.ts";
 import { commitBatch, executeBatch } from "../features/board-commands.ts";
 import { arrangeCommands, arrangeSelection } from "../features/arrange.ts";
 import { decodeProject, encodeProject } from "../platform/project.ts";
+import {readProjectInput} from "../platform/project-archive.ts";
+import {projectDownload,readProjectForOpen} from "../app/project-transfer.ts";
 import { EditorSession } from "../session/editor.ts";
 import { createLiveCommands } from "../platform/live-commands.ts";
 import { layoutSelectedFlow } from "../features/flow-layout.ts";
@@ -27,6 +30,21 @@ function run(args:string[],expected=0,input?:object) {
 const update=(label:string)=>({op:"update",id:"flow-submit",fields:{label}});
 const topic=(text:string)=>({op:"topic",id:"mind-booking",topicId:"topic-root",fields:{text}});
 const batch=(revision:string,operations:unknown[],operationId="first")=>({baseRevision:revision,operationId,operations});
+test("disk commands build a mixed board from Markdown and Mermaid and keep a failed edit atomic",t=>{
+  const file=join(temp(t),"mixed.mgcanvas"),start=run(["new","--out",file]);
+  const ops=[{op:"mindmap",id:"ideas",x:0,y:0,markdown:"# 交付\n\n- 编制\n  - 验收"},
+    {op:"flowchart",origin:{x:800,y:0},mermaid:"flowchart LR\nA[准备] --> B[完成]"}];
+  const saved=run(["apply","--file",file,"--batch","-"],0,batch(start.revision,ops));
+  const flow=saved.results[1];
+  const line=run(["inspect","--file",file,"--id",flow.edgeIds[0]]).data;
+  assert.equal(line.from.objectId,flow.nodeIdMap.A);assert.equal(line.to.objectId,flow.nodeIdMap.B);
+  const outline=["outline","--file",file,"--map","交付","--branch","编制"];
+  assert.equal(run(outline).markdown,"# 编制\n\n- 验收\n");
+  const before=readFileSync(file);
+  run(["apply","--file",file,"--batch","-"],2,batch(saved.revision,[{op:"update",id:flow.nodeIdMap.B,fields:{label:"已改"}},{op:"mindmap",x:0,y:0,markdown:" "}]));
+  assert.deepEqual(readFileSync(file),before);
+  assert.equal(run([...outline,"--rev",start.revision],3).code,"STALE");
+});
 function temp(t:{after:(cb:()=>void)=>void}){
   const dir=mkdtempSync(join(tmpdir(),"mgcanvas-cli-test-"));
   t.after(()=>{for(const name of readdirSync(dir))unlinkSync(join(dir,name));rmdirSync(dir);});
@@ -48,11 +66,67 @@ test("disk CLI rejects partial, fractional and stale batches; saved edits retain
   assert.equal(run([...inspect,"--map","mind-booking"]).data.topics[0].text,"edited tree");
   assert.deepEqual(run([...inspect,"--kind","connector"]).data,before.data.order.map((id:string)=>before.data.objects[id]).filter((v:{kind:string})=>v.kind==="connector"));
   const changed=readFileSync(file,"utf8");
+  const saved=JSON.parse(changed);
+  assert.equal(saved.version,1);
+  assert.equal(saved.document.id,before.data.id);
+  assert.ok(!("pages" in saved)&&!("activePageId" in saved));
   assert.deepEqual(decodeProject(changed).assets,decodeProject(initial).assets);
   assert.equal(run(apply,3,batch(before.revision,[update("stale")],"late")).code,"STALE");
   assert.equal(readFileSync(file,"utf8"),changed);
   assert.equal(run(apply,0,batch(after.revision,[update("approved")],"noop")).revision,after.revision);
   assert.equal(run(["export","--file",file,"--out",file],3).code,"EXISTS");
+});
+test("disk CLI bypasses a proven crashed same-project lock while preserving live and unknown locks",{timeout:15000},async t=>{
+  const dir=mkdtempSync(join(tmpdir(),"mgcanvas-cli-lock-test-")),file=join(dir,"locked.mgcanvas");
+  writeFileSync(file,initial);
+  const lock=realpathSync.native(file)+".mgcanvas.lock";
+  const revision=run(["inspect","--file",file]).revision,apply=["apply","--file",file,"--batch","-"];
+  const edit=batch(revision,[update("saved after a crash")]);
+  const child=spawn(process.execPath,["--input-type=module","-e",`
+    import { mkdirSync, writeFileSync, realpathSync } from "node:fs";
+    import { hostname } from "node:os";
+    import { randomUUID } from "node:crypto";
+    import { join } from "node:path";
+    const file=realpathSync.native(process.argv[1]),directory=file+".mgcanvas.lock",token=randomUUID();
+    mkdirSync(directory);
+    writeFileSync(join(directory,"owner-"+token+".json"),JSON.stringify({format:"mgcanvas-cli-lock/1",host:hostname(),file,token,pid:process.pid}));
+    writeFileSync(join(directory,"stage-"+token+".tmp"),"partially written project");
+    console.log(token);
+    setInterval(()=>{},1000);
+  `,file],{windowsHide:true});
+  const stopped=once(child,"exit");
+  t.after(async()=>{
+    if(child.exitCode===null&&child.signalCode===null){child.kill();await stopped;}
+    try{for(const name of readdirSync(lock))unlinkSync(join(lock,name));rmdirSync(lock);}
+    catch{try{unlinkSync(lock);}catch{}}
+    unlinkSync(file);rmdirSync(dir);
+  });
+  const token=await Promise.race([
+    once(child.stdout,"data").then(([data])=>String(data).trim()),
+    stopped.then(()=>{throw new Error("Lock owner exited before publishing its marker");}),
+  ]);
+  assert.equal(run(apply,3,edit).code,"BUSY");
+  assert.equal(readFileSync(file,"utf8"),initial);
+  assert.equal(readFileSync(join(lock,"stage-"+token+".tmp"),"utf8"),"partially written project");
+  child.kill();
+  await stopped;
+  writeFileSync(join(lock,"user-notes.txt"),"keep this");
+  try{assert.equal(run(apply,3,edit).code,"BUSY");}
+  finally{
+    assert.equal(readFileSync(join(lock,"user-notes.txt"),"utf8"),"keep this");
+    unlinkSync(join(lock,"user-notes.txt"));
+  }
+  assert.ok(run(apply,0,edit).ok);
+  assert.deepEqual(readdirSync(dir),["locked.mgcanvas"]);
+  const after=run(["inspect","--file",file]).revision;
+  const legacy=JSON.stringify({pid:child.pid,time:"2001-01-01T00:00:00Z"});
+  writeFileSync(lock,legacy);
+  assert.equal(run(apply,3,batch(after,[update("must stay saved")])).code,"BUSY");
+  assert.equal(readFileSync(lock,"utf8"),legacy);
+  unlinkSync(lock);
+  mkdirSync(lock);
+  assert.equal(run(apply,3,batch(after,[update("unknown directory")])).code,"BUSY");
+  rmdirSync(lock);
 });
 test("legacy raw snapshots, path, cubic and group projects reopen through CLI export",t=>{
   const dir=temp(t),file=join(dir,"source.mgcanvas"),raw=JSON.parse(initial).document;
@@ -62,6 +136,86 @@ test("legacy raw snapshots, path, cubic and group projects reopen through CLI ex
   for(const name of ["M5R-Vector-Paths","M5S-Cubic-Paths","M5X-Flow-Groups","MG-Canvas-Edit-Lifecycle"]){
     writeFileSync(file,fixture(name));const out=join(dir,name+".mgcanvas");
     run(["export","--file",file,"--out",out]);assert.deepEqual(decodeProject(readFileSync(out,"utf8")),decodeProject(fixture(name)));
+  }
+});
+test("CLI creates and converts editable project files and keeps their encoding on a revision-checked write",t=>{
+  const dir=temp(t),legacy=join(dir,"old.mgcanvas"),file=join(dir,"readable.mgcanvas"),copy=join(dir,"compatible.mgcanvas");
+  writeFileSync(legacy,initial);
+  run(["export","--file",legacy,"--format","editable","--out",file]);
+  assert.equal(readFileSync(legacy,"utf8"),initial);
+  const text=readFileSync(file,"utf8"),raw=JSON.parse(text);
+  assert.equal(raw.version,3);assert.ok(Array.isArray(raw.objects));
+  const read=run(["inspect","--file",file]);
+  assert.deepEqual(read.data,decodeProject(initial).document);
+  const batchArgs=["apply","--file",file,"--batch","-"];
+  const edit=run(batchArgs,0,batch(read.revision,[update("易读工程已更新"),topic("预约看板")]));
+  assert.equal(JSON.parse(readFileSync(file,"utf8")).version,3);
+  assert.equal(run(batchArgs,3,batch(read.revision,[update("旧修订")],"stale")).code,"STALE");
+  assert.equal(run(batchArgs,0,batch(edit.revision,[update("易读工程已更新")],"no-op")).revision,edit.revision);
+  run(["export","--file",file,"--format","legacy","--out",copy]);
+  assert.equal(JSON.parse(readFileSync(copy,"utf8")).version,1);
+  assert.deepEqual(decodeProject(readFileSync(file,"utf8")),{...decodeProject(readFileSync(copy,"utf8")),encoding:"editable"});
+
+  const blank=join(dir,"blank.mgcanvas");
+  run(["new","--format","editable","--out",blank,"--id","new-board"]);
+  assert.deepEqual(JSON.parse(readFileSync(blank,"utf8")),{format:"mg-canvas.project",version:3,id:"new-board",objects:[]});
+  assert.ok(run(["verify","--file",blank]).verified);
+});
+test("CLI creates ZIP projects and retains original assets when editing a ZIP export",async t=>{
+  const dir=temp(t),legacy=join(dir,"old.mgcanvas"),file=join(dir,"zipped.mgcanvas"),blank=join(dir,"blank.mgcanvas");
+  writeFileSync(legacy,initial);
+  run(["new","--out",blank,"--id","new-archive"]);
+  assert.equal((await readProjectInput(readFileSync(blank))).document.id,"new-archive");
+  assert.equal(readFileSync(blank).subarray(0,4).toString(),"PK\x03\x04");
+  run(["export","--file",legacy,"--format","archive","--out",file]);
+  const old=await readProjectInput(readFileSync(file)),verified=run(["verify","--file",file]);
+  const changed=run(["apply","--file",file,"--batch","-"],0,batch(verified.revision,[update("ZIP 工程已更新")]));
+  const raw=readFileSync(file),reopened=await readProjectInput(raw);
+  assert.equal(raw.subarray(0,4).toString(),"PK\x03\x04");
+  assert.equal(reopened.document.objects["flow-submit"].label,"ZIP 工程已更新");
+  assert.deepEqual(reopened.assets,old.assets);
+  assert.equal(run(["verify","--file",file]).revision,changed.revision);
+});
+test("disk context pages resolve semantic edits while preserving original images and connector bindings on reopen",t=>{
+  const file=join(temp(t),"context.mgcanvas"),p=decodeProject(initial),doc=p.document;
+  const table={kind:"table",id:"sheet",at:{x:100,y:700},width:180,height:90,rotation:0,
+    cells:[[{text:"区域"}],[{text:"门口屏幕"}]]} as const;
+  const source=encodeProject({...doc,schemaVersion:6,order:[...doc.order,table.id],objects:{...doc.objects,[table.id]:table}},new AssetVault(p.assets),p);
+  writeFileSync(file,source);
+  const context=["context","--file",file];
+  const hit=run([...context,"--query","门口屏幕","--limit","1"]);
+  assert.equal(hit.format,"mgcanvas-context/1");assert.equal(hit.nextOffset,1);
+  assert.deepEqual(hit.entries,[{kind:"topic",id:"mind-booking",topicId:"topic-display",parentId:"topic-root",depth:1,position:1,collapsed:false,childCount:0,text:"门口屏幕"}]);
+  const next=[...context,"--query","门口屏幕","--limit","1","--offset",String(hit.nextOffset),"--rev",hit.revision];
+  assert.deepEqual(run(next).entries,[{kind:"cell",id:table.id,row:1,col:0,text:"门口屏幕"}]);
+  assert.equal(run([...context,"--limit","101"],2).code,"INVALID");
+  assert.equal(run([...context,"--id","missing"],2).code,"NOT_FOUND");
+  assert.equal(readFileSync(file,"utf8"),source);
+
+  const edit=run(["apply","--file",file,"--batch","-"],0,batch(hit.revision,[
+    {op:"topic",id:"mind-booking",topicId:"topic-display",fields:{text:"门口看板"}},
+    {op:"cell",id:table.id,row:1,col:0,text:"门口看板"},
+  ]));
+  assert.equal(run(next,3).code,"STALE");
+  const changed=run([...context,"--query","门口看板","--rev",edit.revision]);
+  assert.deepEqual(changed.entries.map((entry:{kind:string})=>entry.kind),["topic","cell"]);
+  const links=run([...context,"--kind","connector"]).entries;
+  const link=doc.order.map(id=>doc.objects[id]).find(item=>item.kind==="connector")!;
+  assert.deepEqual([links[0].from,links[0].to],[link.from,link.to]);
+  assert.deepEqual(decodeProject(readFileSync(file,"utf8")).assets,p.assets);
+});
+test("disk CLI rejects the withdrawn project format and page navigation commands",t=>{
+  const file=join(temp(t),"withdrawn.mgcanvas");
+  const original=JSON.parse(initial);
+  const withdrawn=JSON.stringify({format:original.format,version:2,activePageId:"review",
+    pages:[{...original,id:"review",title:"校阅"}]});
+  writeFileSync(file,withdrawn);
+  assert.equal(run(["inspect","--file",file],2).code,"INVALID");
+  assert.equal(readFileSync(file,"utf8"),withdrawn);
+  const help=run(["help"]);
+  for(const name of ["pages","page"]){
+    assert.ok(!Object.hasOwn(help.commands,name));
+    assert.equal(run([name,"--file",file],2).code,"USAGE");
   }
 });
 test("simultaneous conditional saves from independent CLI processes produce one winner",async t=>{
@@ -304,3 +458,19 @@ test("native align moves free wires and equal-delta bound bends; an unselected l
 });
 
 
+
+test("project transfer fallback keeps immutable document, BOM input, encoding and image bytes",async()=>{
+  const signal=new AbortController().signal;
+  const source=await readProjectForOpen("\ufeff"+initial,signal);
+  const editor=new EditorSession(source.document,{offset:{x:0,y:0},zoom:1});
+  editor.openValidated(source.document,true);
+  assert.strictEqual(editor.doc,source.document);
+  assert(Object.isFrozen(editor.doc.objects[editor.doc.order[0]]));
+  const blob=await projectDownload(editor.doc,new AssetVault(source.assets),source,"editable",signal);
+  const reopened=await readProjectForOpen(await blob.text(),signal);
+  assert.equal(reopened.encoding,"editable");
+  assert.deepEqual(reopened.document.order,source.document.order);
+  assert.deepEqual(reopened.assets,source.assets);
+  const abort=new AbortController();abort.abort();
+  await assert.rejects(readProjectForOpen(initial,abort.signal),{name:"AbortError"});
+});

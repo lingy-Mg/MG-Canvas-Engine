@@ -7,6 +7,20 @@ const BACKTRACK=8;
 export const normalizeBreaks=(text:string)=>text.replace(/\r\n?/g,"\n");
 export const isTextKey=(key:string):boolean=>Boolean(key)&&!/[\u0000-\u001f\u007f]/u.test(key)&&segmenter.segment(key).containing(0)?.segment===key;
 
+/** Stack intact graphemes in one column. Explicit line breaks already advance to the next glyph. */
+export function verticalTextRows(text:string,maxRows:number,fits:(glyph:string)=>boolean):string[]{
+  const rows:string[]=[];
+  for(const {segment} of segmenter.segment(normalizeBreaks(text))){
+    if(segment==="\n")continue;
+    if(rows.length===maxRows||!fits(segment)){
+      if(maxRows>0&&fits("…"))rows[Math.min(rows.length,maxRows-1)]="…";
+      break;
+    }
+    rows.push(segment);
+  }
+  return rows;
+}
+
 /** Keep the existing UTF-16 budget but never cut inside a grapheme. */
 export function graphemePrefix(text:string,budget:number):string{
   if(text.length<=budget)return text;

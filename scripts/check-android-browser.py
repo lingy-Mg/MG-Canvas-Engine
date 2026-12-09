@@ -1,0 +1,565 @@
+"""Check the packaged Android frontend at phone and tablet sizes in Chromium."""
+
+import base64
+import json
+import os
+from pathlib import Path
+
+from playwright.sync_api import expect, sync_playwright
+
+from project_test_utils import project_payload
+
+
+ROOT = Path(__file__).resolve().parents[1]
+APP = ROOT / "dist/desktop"
+FIXTURE = ROOT / "docs/fixtures/Book-Swap.mgcanvas"
+ORIGIN = "https://tauri.localhost"
+USER_AGENT = "Mozilla/5.0 (Linux; Android 16; wv) AppleWebKit/537.36 Chrome/145.0.0.0 Safari/537.36"
+IPC = """
+window.exports = [];
+window.cancelExport = true;
+window.isTauri = true;
+window.mgCanvasSystemBars = {postMessage: theme => { window.systemBarTheme = theme; }};
+window.androidClipboardText = null;
+window.androidClipboardHtml = null;
+let staging;
+window.__TAURI_INTERNALS__ = {
+  invoke: async (cmd, {request,text,html} = {}) => {
+    if (cmd === "android_clipboard") {
+      if (typeof text === "string") {
+        window.androidClipboardText = text;
+        window.androidClipboardHtml = html ?? null;
+        return {text:null,html:null};
+      }
+      return {text:window.androidClipboardText,html:window.androidClipboardHtml};
+    }
+    if (cmd !== "android_export") throw new Error("Unexpected command " + cmd);
+    if (request.kind === "begin") staging = {...request, sizeWritten: 0, chunks: []};
+    else if (request.kind === "append") {
+      const size = atob(request.data).length;
+      if (!staging || staging.sizeWritten !== request.offset || size > 256 * 1024)
+        throw new Error("Invalid export chunk");
+      staging.chunks.push(request.data);
+      staging.sizeWritten += size;
+    } else if (request.kind === "finish") {
+      if (staging.size !== staging.sizeWritten) throw new Error("Incomplete export");
+      const file = staging;
+      staging = undefined;
+      window.exports.push(file);
+      if (window.cancelExport) {
+        window.cancelExport = false;
+        return null;
+      }
+      return file.name;
+    } else if (request.kind === "cancel") staging = undefined;
+    return null;
+  }
+};
+"""
+
+
+def pinch(page):
+    canvas = page.locator("#canvas").bounding_box()
+    x, y = canvas["x"] + canvas["width"] / 2, canvas["y"] + canvas["height"] / 2
+    cdp = page.context.new_cdp_session(page)
+    before = page.locator("#zoom-read").inner_text()
+    for kind, radius in (("touchStart", 25), ("touchMove", 55), ("touchMove", 85), ("touchEnd", 0)):
+        points = [{"x": x + direction * radius, "y": y, "id": i}
+                  for i, direction in enumerate((-1, 1))] if radius else []
+        cdp.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": points})
+    expect(page.locator("#zoom-read")).not_to_have_text(before)
+    cdp.detach()
+
+
+def exported(page):
+    record = page.evaluate("() => window.exports.at(-1)")
+    return record["name"], b"".join(base64.b64decode(chunk) for chunk in record["chunks"])
+
+
+def canvas_tool(page, name="canvas_read", **args):
+    result = page.evaluate("async ([name,args]) => (await mgCanvasTools.callTool(name,args)).structuredContent",
+                           [name, args])
+    assert result["ok"], result
+    return result
+
+
+def add_input_node(page, item_id):
+    before = canvas_tool(page)
+    camera = before["viewport"]
+    canvas = page.locator("#canvas").bounding_box()
+    x = round((canvas["width"] / 2 - camera["offset"]["x"]) / camera["zoom"] - 55)
+    y = round((canvas["height"] / 2 - camera["offset"]["y"]) / camera["zoom"] - 35)
+    canvas_tool(page, "canvas_edit", baseRevision=before["revision"], operationId=item_id,
+                operations=[{"op": "node", "id": item_id, "x": x, "y": y, "width": 110,
+                             "height": 70, "label": item_id}])
+    return canvas["x"] + canvas["width"] / 2, canvas["y"] + canvas["height"] / 2
+
+
+def node_position(page, item_id):
+    return canvas_tool(page, ids=[item_id], detail="full")["objects"][0]["object"]["at"]
+
+
+def check_layer_order(page, phone):
+    select = page.locator("#tool-select")
+    select.click()
+    expect(select).to_have_attribute("aria-pressed", "true")
+    canvas = page.locator("#canvas")
+    canvas.press("Escape")
+    lower, upper = "touch-layer-lower", "touch-layer-upper"
+    x, y = add_input_node(page, lower)
+    add_input_node(page, upper)
+    box = canvas.bounding_box()
+    overlap = {"x": x - box["x"], "y": y - box["y"]}
+
+    def order():
+        return [item["id"] for item in canvas_tool(page)["objects"] if item["id"] in (lower, upper)]
+
+    def selected():
+        return canvas_tool(page)["selection"]["ids"]
+
+    canvas.tap(position=overlap)
+    state = selected()
+    assert state == [upper], (page.viewport_size, state)
+    trigger = page.get_by_role("button", name="图层顺序", exact=True)
+    expect(trigger).to_be_hidden()
+    cdp = page.context.new_cdp_session(page)
+    cdp.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": x, "y": y}]})
+    page.wait_for_timeout(550)
+    cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+    cdp.detach()
+    menu = page.locator("#arrange-menu")
+    menu.get_by_role("menuitem", name="图层顺序", exact=True).tap()
+    submenu = page.locator("#arrange-submenu")
+    expect(submenu.get_by_role("menuitem", name="返回", exact=True)).to_have_count(1 if phone else 0)
+    expect(submenu.get_by_role("menuitem", name="置于顶层")).to_be_disabled()
+    bottom = submenu.get_by_role("menuitem", name="置于底层")
+    assert bottom.bounding_box()["height"] >= 44
+    bottom.tap()
+    expect(menu).to_be_hidden()
+    assert selected() == [upper] and order() == [upper, lower]
+    canvas.tap(position={"x": box["width"] * .15, "y": box["height"] * .68})
+    assert not selected()
+    canvas.tap(position=overlap)
+    assert selected() == [lower]
+
+    page.locator("#phone-undo" if phone else "#undo").tap()
+    assert order() == [lower, upper]
+    page.locator("#phone-redo" if phone else "#redo").tap()
+    assert order() == [upper, lower]
+
+
+def check_touch(page):
+    item_id = "android-touch-check"
+    x, y = add_input_node(page, item_id)
+    cdp = page.context.new_cdp_session(page)
+
+    def touch(x, y, dx=0, dy=0):
+        cdp.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": x, "y": y}]})
+        if dx or dy:
+            for step in (0.5, 1):
+                cdp.send("Input.dispatchTouchEvent", {"type": "touchMove",
+                         "touchPoints": [{"x": x + dx * step, "y": y + dy * step}]})
+        cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+
+    def read():
+        state = canvas_tool(page, ids=[item_id], detail="full")
+        return state["objects"][0]["object"]["at"], state["viewport"]["offset"]
+
+    page.locator("#tool-select").tap()
+    assert not canvas_tool(page, scope="selection")["objects"]
+    original, offset = read()
+    touch(x, y, 0, 28)
+    assert read() == (original, {**offset, "y": offset["y"] + 28})
+    y += 28
+    touch(x, y)
+    assert [item["id"] for item in canvas_tool(page, scope="selection")["objects"]] == [item_id]
+    touch(x, y, 48, 14)
+    moved, after_drag = read()
+    assert moved["x"] > original["x"] and after_drag["y"] == offset["y"] + 28
+    page.keyboard.press("Control+z")
+    assert read()[0] == original
+    page.keyboard.press("Control+Shift+z")
+    assert read()[0] == moved
+    page.locator("#phone-undo").click()
+    expect(page.locator("#phone-redo")).to_be_enabled()
+    assert read()[0] == original
+    page.locator("#phone-redo").click()
+    expect(page.locator("#phone-redo")).to_be_disabled()
+    assert read()[0] == moved
+    page.locator("#tool-hand").tap()
+    touch(x + 48, y + 14, -34, -22)
+    assert read() == (moved, {"x": after_drag["x"] - 34, "y": after_drag["y"] - 22})
+    cdp.detach()
+
+
+def check_mouse_keyboard(page):
+    item_id = "android-mouse-check"
+    x, y = add_input_node(page, item_id)
+    original = node_position(page, item_id)
+    page.locator("#tool-select").click()
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x + 39, y - 24, steps=4)
+    page.mouse.up()
+    moved = node_position(page, item_id)
+    assert moved["x"] > original["x"] and moved["y"] < original["y"]
+    assert [item["id"] for item in canvas_tool(page, scope="selection")["objects"]] == [item_id]
+    page.keyboard.press("Control+z")
+    assert node_position(page, item_id) == original
+    page.keyboard.press("Control+Shift+z")
+    assert node_position(page, item_id) == moved
+    page.mouse.move(x - 83, y - 78)
+    page.mouse.down()
+    page.mouse.move(x + 105, y + 56, steps=5)
+    page.mouse.up()
+    assert item_id in [item["id"] for item in canvas_tool(page, scope="selection")["objects"]]
+    page.mouse.click(x + 39, y - 24)
+    count = canvas_tool(page)["board"]["objectCount"]
+    page.keyboard.press("Control+c")
+    page.keyboard.press("Control+v")
+    page.wait_for_function("""async count => (await mgCanvasTools.callTool('canvas_read'))
+        .structuredContent.board.objectCount === count""", arg=count + 1)
+    view = canvas_tool(page)["viewport"]
+    page.mouse.wheel(0, 60)
+    page.wait_for_function("""async y => (await mgCanvasTools.callTool('canvas_read'))
+        .structuredContent.viewport.offset.y < y""", arg=view["offset"]["y"])
+    page.keyboard.down("Control")
+    try:
+        page.mouse.wheel(0, -120)
+        page.wait_for_function("""async zoom => (await mgCanvasTools.callTool('canvas_read'))
+            .structuredContent.viewport.zoom > zoom""", arg=view["zoom"])
+    finally:
+        page.keyboard.up("Control")
+
+
+def check(browser, width, height):
+    config = json.loads((ROOT / "src-tauri/tauri.android.conf.json").read_text("utf-8"))
+    csp = config["app"]["security"]["csp"]
+    paths = {"/index.html": "text/html", "/app/main.js": "text/javascript",
+             "/app/style.css": "text/css", "/brand-mark.svg": "image/svg+xml"}
+
+    def serve(route):
+        path = route.request.url.removeprefix(ORIGIN)
+        if path in paths:
+            route.fulfill(path=APP / path.lstrip("/"), content_type=paths[path],
+                          headers={"Content-Security-Policy": csp})
+        else:
+            route.abort()
+
+    with browser.new_context(viewport={"width": width, "height": height}, has_touch=True,
+                             is_mobile=True, user_agent=USER_AGENT, reduced_motion="reduce") as context:
+        context.route(ORIGIN + "/**", serve)
+        context.grant_permissions(["clipboard-read", "clipboard-write"], origin=ORIGIN)
+        context.add_init_script(IPC)
+        page = context.new_page()
+        errors = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        page.goto(ORIGIN + "/index.html")
+        expect(page.locator("#workspace")).to_have_class("android-workspace")
+        expect(page.locator("#project-title")).to_have_text("未命名")
+        phone = width <= 720 or height <= 500
+        compact = phone and width <= 360
+        insets = {"left": 0, "right": 0, "top": 0, "bottom": 0}
+        if width == 844:
+            insets.update(left=48, top=28, bottom=22)
+            page.locator("#workspace").evaluate("""(workspace, safe) => {
+                for (const [side, pixels] of Object.entries(safe))
+                    workspace.style.setProperty('--phone-safe-' + side, pixels + 'px');
+            }""", insets)
+        controls = ("#viewport #phone-menu-open", "#toggle-creation") if phone else (
+            "#save", "#file-history summary", "#zoom-in", "#toggle-layers", "#diagnostics-toggle")
+        for selector in controls:
+            box = page.locator(selector).bounding_box()
+            assert box["width"] >= 44 and box["height"] >= 44 and box["x"] + box["width"] <= width, (selector, box)
+
+        # File workflows share a browser context with raw CDP touch gestures.
+        def file_action(selector):
+            if not phone:
+                page.locator("#file-history summary").click()
+                page.locator(selector).click()
+                return
+            page.locator("#phone-menu-open").click()
+            sheet = page.get_by_role("dialog", name="菜单")
+            sheet.locator(f'button[data-command="{selector[1:]}"]').click()
+            expect(sheet).to_be_hidden()
+
+        def settings_panel():
+            if phone:
+                page.locator("#phone-menu-open").click()
+                panel = page.get_by_role("dialog", name="菜单")
+                panel.locator("#phone-menu-settings").click()
+            else:
+                page.locator("#file-history summary").tap()
+                page.locator("#tablet-settings-open").tap()
+                panel = page.get_by_role("dialog", name="设置")
+            return panel
+
+        def toggle_navigation(visible):
+            panel = settings_panel()
+            option = panel.get_by_role("checkbox", name="显示选择和平移工具")
+            assert option.is_checked() is not visible
+            if visible:
+                panel.get_by_text("显示选择和平移工具", exact=True).tap()
+                expect(option).to_be_checked()
+            else:
+                option.press("Space")
+                expect(option).not_to_be_checked()
+            assert page.evaluate("() => window.__MGCANVAS_ANDROID_BACK__()")
+            if phone:
+                expect(panel.locator("#phone-menu-settings")).to_be_visible()
+                assert page.evaluate("() => window.__MGCANVAS_ANDROID_BACK__()")
+            expect(panel).to_be_hidden()
+
+        dock = page.locator("#main-tools")
+        default_tools, all_tools = {280: (5, 5), 320: (6, 6), 390: (6, 7), 844: (6, 8)}.get(width, (13, 15))
+
+        def check_dock(count):
+            visible_tools = dock.locator("button.tool:visible")
+            expect(visible_tools).to_have_count(count)
+            rail = dock.bounding_box()
+            assert rail["height"] == (64 if phone else 54)
+            for control in visible_tools.all():
+                bounds = control.bounding_box()
+                assert bounds["width"] >= 44 and bounds["height"] >= 44, (control, bounds)
+                assert rail["x"] <= bounds["x"] and bounds["x"] + bounds["width"] <= rail["x"] + rail["width"] + 0.1
+                assert control.evaluate("""button => {
+                    const {left,top,width,height}=button.getBoundingClientRect();
+                    return button.contains(document.elementFromPoint(left+width/2,top+height/2));
+                }"""), control
+                assert control.locator("span").evaluate("label => label.getBoundingClientRect().height >= 12")
+
+        check_dock(default_tools)
+        expect(page.locator("#tool-select")).to_be_hidden()
+        expect(page.locator("#tool-hand")).to_be_hidden()
+        if width == 390:
+            page.set_viewport_size({"width": 430, "height": height})
+            check_dock(6)
+            page.set_viewport_size({"width": width, "height": height})
+            check_dock(default_tools)
+
+        if phone:
+            expect(page.locator(".header")).to_be_hidden()
+            expect(dock.get_by_role("button", name="画布", exact=True)).to_have_count(0)
+            canvas_bounds = page.locator("#canvas").bounding_box()
+            assert canvas_bounds["y"] == 0 and canvas_bounds["height"] == height
+            menu_open = page.locator("#viewport #phone-menu-open")
+            menu_bounds = menu_open.bounding_box()
+            assert menu_bounds["x"] == insets["left"] + 12 and menu_bounds["y"] == insets["top"] + 10
+            assert menu_bounds["width"] >= 44 and menu_bounds["height"] >= 44
+            board_context = menu_open.locator(".phone-board-context")
+            if width <= 300:
+                expect(board_context).to_be_hidden()
+            else:
+                expect(board_context).to_be_visible()
+                expect(board_context.locator("strong")).to_have_text("未命名")
+            zoom = page.locator("#viewport #phone-zoom")
+            expect(zoom).to_be_visible()
+            zoom_bounds = zoom.bounding_box()
+            assert abs(zoom_bounds["x"] + zoom_bounds["width"] - (width - insets["right"] - 12)) < 1
+            assert insets["top"] + 10 <= zoom_bounds["y"] <= insets["top"] + 16
+            assert menu_bounds["x"] + menu_bounds["width"] <= zoom_bounds["x"]
+            assert all(button.bounding_box()["width"] >= 44 and button.bounding_box()["height"] >= 44
+                       for button in zoom.get_by_role("button").all())
+            expect(page.locator(".header #phone-zoom")).to_have_count(0)
+            zoom_value = page.locator("#zoom-read")
+            phone_zoom_value = zoom.locator("#phone-zoom-read")
+            starting_scale = zoom_value.inner_text()
+            expect(phone_zoom_value).to_have_text(starting_scale)
+            zoom.get_by_role("button", name="缩小", exact=True).tap()
+            expect(zoom_value).not_to_have_text(starting_scale)
+            zoom.get_by_role("button", name="放大", exact=True).tap()
+            expect(zoom_value).to_have_text(starting_scale)
+            zoom.get_by_role("button", name="放大", exact=True).tap()
+            expect(zoom_value).not_to_have_text(starting_scale)
+            enlarged_scale = zoom_value.inner_text()
+            expect(phone_zoom_value).to_have_text(enlarged_scale)
+            history = page.locator("#viewport #phone-history")
+            expect(history).to_be_visible()
+            history_bounds, rail_bounds = history.bounding_box(), dock.bounding_box()
+            assert history_bounds["y"] + history_bounds["height"] < rail_bounds["y"]
+            assert rail_bounds["y"] + rail_bounds["height"] == height - insets["bottom"] - 8
+            assert all(button.bounding_box()["width"] >= 44 and button.bounding_box()["height"] >= 44
+                       for button in history.get_by_role("button").all())
+            expect(page.locator("#undo")).to_be_hidden()
+            if compact:
+                page.locator("#phone-shapes").tap()
+                expect(page.locator("#shape-palette")).to_be_visible()
+                palette = page.locator("#shape-palette").bounding_box()
+                current_history = history.bounding_box()
+                assert current_history["y"] + current_history["height"] <= palette["y"]
+                page.locator("#phone-shapes").tap()
+                expect(page.locator("#shape-palette")).to_be_hidden()
+                page.locator("#phone-sticky").tap()
+                expect(page.locator("#sticky-palette")).to_be_visible()
+                expect(page.locator("#tool-select")).to_be_visible()
+                expect(page.locator("#phone-sticky")).to_have_attribute("aria-pressed", "true")
+                check_dock(default_tools)
+                page.locator("#tool-select").tap()
+                expect(page.locator("#tool-select")).to_be_hidden()
+            menu_open.tap()
+            settings = page.get_by_role("dialog", name="菜单")
+            settings.locator("#phone-menu-settings").tap()
+            settings.get_by_role("button", name="浅色", exact=True).tap()
+            expect(page.locator("html")).to_have_attribute("data-workspace-theme", "light")
+            page.wait_for_function("() => window.systemBarTheme === 'light'")
+            settings.get_by_role("combobox", name="最大帧率").select_option("60")
+            settings.get_by_role("button", name="深色", exact=True).tap()
+            expect(page.locator("html")).to_have_attribute("data-workspace-theme", "dark")
+            page.wait_for_function("() => window.systemBarTheme === 'dark'")
+            settings.get_by_role("button", name="返回菜单").tap()
+            expect(settings.locator("#phone-menu-settings")).to_be_visible()
+            assert page.evaluate("() => window.__MGCANVAS_ANDROID_BACK__()")
+            expect(settings).to_be_hidden()
+            menu_open.press("Enter")
+            sheet = page.get_by_role("dialog", name="菜单")
+            expect(sheet).to_be_visible()
+            expect(sheet.get_by_role("heading", name="未命名", exact=True)).to_be_visible()
+            expect(sheet.locator(".phone-menu-document [role=status]")).to_have_text(page.locator("#status").inner_text())
+            back = sheet.get_by_role("button", name="返回画板")
+            expect(back).to_be_focused()
+            bounds = sheet.bounding_box()
+            assert bounds == {"x": 0, "y": 0, "width": width, "height": height}
+            primary = sheet.locator('button[data-command="project-new"],button[data-command="project-open"]')
+            expect(primary).to_have_count(2)
+            for entry in primary.all():
+                box = entry.bounding_box()
+                assert box["width"] >= 44 and box["height"] >= 44 and box["x"] + box["width"] <= width
+            expect(sheet.locator('button[data-command="project-export"]')).to_be_visible()
+            back.tap()
+            expect(sheet).to_be_hidden()
+            expect(menu_open).to_be_focused()
+            menu_open.tap()
+            expect(sheet.get_by_role("heading", name="未命名", exact=True)).to_be_visible()
+            expect(sheet.locator('output[aria-label="当前缩放比例"]')).to_have_text(enlarged_scale)
+            sheet.locator('button[data-command="toggle-layers"]').tap()
+            expect(page.locator("#layers-panel")).to_be_visible()
+            assert page.evaluate("() => window.__MGCANVAS_ANDROID_BACK__()")
+            expect(page.locator("#layers-panel")).to_be_hidden()
+            page.locator("#toggle-creation").tap()
+            expect(page.locator("#creation-tools")).to_be_visible()
+            expect(page.locator("#creation-tools #tool-image")).to_be_visible()
+            expect(page.locator("#creation-tools #tool-ink")).to_be_visible()
+            expect(history).to_be_hidden()
+            assert page.evaluate("() => window.__MGCANVAS_ANDROID_BACK__()")
+            expect(page.locator("#creation-tools")).to_be_hidden()
+        else:
+            expect(page.locator("#phone-menu-open")).to_be_hidden()
+            expect(page.locator("#phone-zoom")).to_be_hidden()
+        toggle_navigation(True)
+        check_dock(all_tools)
+        if compact:
+            expect(page.locator("#phone-connect")).to_be_hidden()
+        if width == 721:
+            page.reload()
+            check_dock(all_tools)
+        if phone:
+            if width in (320, 390) and height > 500:
+                check_touch(page)
+        if width in (320, 721):
+            check_mouse_keyboard(page)
+        if width in (320, 390, 721, 844):
+            check_layer_order(page, phone)
+        toggle_navigation(False)
+
+        picker = page.locator("#project-picker")
+        assert picker.get_attribute("accept") is None
+        with page.expect_file_chooser() as chooser:
+            file_action("#project-open")
+
+        def replace_input_fixture(dialog):
+            assert dialog.type == "confirm" and "放弃当前编辑并打开这个项目" in dialog.message
+            dialog.accept()
+
+        page.on("dialog", replace_input_fixture)
+        try:
+            chooser.value.set_files(FIXTURE)
+            expect(page.locator("#status")).to_contain_text("项目已打开")
+        finally:
+            page.remove_listener("dialog", replace_input_fixture)
+        if screenshots := os.environ.get("MGCANVAS_ANDROID_QA_SCREENSHOTS"):
+            folder = Path(screenshots)
+            page.screenshot(path=folder / f"{width}x{height}.png")
+            if width == 1024:
+                toggle_navigation(True)
+                page.screenshot(path=folder / "1024x768-all-tools.png")
+                toggle_navigation(False)
+            if width == 390:
+                page.locator("#phone-menu-open").click()
+                sheet = page.get_by_role("dialog", name="菜单")
+                page.screenshot(path=folder / "390x844-menu.png")
+                sheet.get_by_role("button", name="返回画板").click()
+        if phone:
+            page.locator("#phone-fit").click()
+            fitted = canvas_tool(page)["viewport"]
+            assert {"phone-menu-open", "phone-zoom", "phone-history"} <= {control["id"] for control in fitted["occlusions"]}
+        pinch(page)
+
+        if phone:
+            page.locator("#phone-fit").click()
+            restored = canvas_tool(page)["viewport"]
+            assert (restored["zoom"], restored["offset"]) == (fitted["zoom"], fitted["offset"])
+            file_action("#project-export")
+        else:
+            page.locator("#save").click()
+        page.wait_for_function("() => window.exports.length === 1")
+        expect(page.locator("#canvas-notice")).to_be_hidden()
+        if phone:
+            file_action("#project-export")
+        else:
+            page.locator("#save").click()
+        expect(page.locator("#canvas-notice")).to_contain_text("已导出工程")
+        name, data = exported(page)
+        assert name.endswith(".mgcanvas")
+        sample = project_payload(FIXTURE.read_bytes())
+        assert project_payload(data)["document"]["id"] == sample.get("document", sample)["id"]
+
+        file_action("#project-export-png")
+        page.locator("#png-export-submit").click()
+        expect(page.locator("#png-export-dialog")).to_be_hidden()
+        assert exported(page)[1].startswith(b"\x89PNG\r\n\x1a\n")
+        file_action("#project-export-html")
+        expect(page.locator("#canvas-notice")).to_contain_text("已导出 HTML")
+        html_name, html = exported(page)
+        assert html_name.endswith(".html") and html.startswith(b"<!doctype html>")
+        assert page.evaluate("() => window.exports.at(-1).mime") == "text/html;charset=utf-8"
+
+        file_action("#project-new")
+        expect(page.locator("#project-title")).to_have_text("未命名")
+        picker.set_input_files({"name": name, "mimeType": "application/octet-stream", "buffer": data})
+        expect(page.locator("#status")).to_contain_text("项目已打开")
+        if phone:
+            def edit_action(command):
+                page.locator("#phone-menu-open").click()
+                sheet = page.get_by_role("dialog", name="菜单")
+                sheet.locator(f'button[data-command="{command}"]').click()
+
+            page.evaluate("() => {window.androidClipboardText='Android clipboard check';}")
+            edit_action("phone-paste")
+            page.wait_for_function("""async () => JSON.stringify(
+                (await mgCanvasTools.callTool("canvas_read", {detail:"full",limit:50})).structuredContent
+            ).includes("Android clipboard check")""")
+            edit_action("phone-copy")
+            expect(page.locator("#canvas-notice")).to_contain_text("已复制所选对象")
+            assert page.evaluate("() => window.androidClipboardText") == "Android clipboard check"
+            assert "data-mgcanvas-clipboard=" in page.evaluate("() => window.androidClipboardHtml")
+            edit_action("phone-object-actions")
+            menu = page.locator("#arrange-menu")
+            submenu = page.locator("#arrange-submenu")
+            expect(menu.get_by_role("menuitem", name="转换为独立文字", exact=True)).to_be_visible()
+            menu.get_by_role("menuitem", name="图层顺序", exact=True).tap()
+            expect(submenu.locator("[data-arrange]:visible")).to_have_count(4)
+            submenu.get_by_role("menuitem", name="返回", exact=True).tap()
+            menu.get_by_role("menuitem", name="更多操作", exact=True).tap()
+            submenu.get_by_role("menuitem", name="删除所选对象").tap()
+            page.wait_for_function("""async () => !JSON.stringify(
+                (await mgCanvasTools.callTool("canvas_read", {detail:"full",limit:50})).structuredContent
+            ).includes("Android clipboard check")""")
+            expect(page.locator("#phone-undo")).to_be_enabled()
+        assert not errors, errors
+
+
+if __name__ == "__main__":
+    with sync_playwright() as playwright, playwright.chromium.launch(channel="chrome") as browser:
+        for viewport in ((280, 650), (320, 720), (390, 844), (844, 390), (721, 768), (1024, 768)):
+            check(browser, *viewport)
+    print("Android phone, floating menu and zoom, tablet dock, touch, mouse, keyboard, Back and file exports verified.")

@@ -1,4 +1,4 @@
 [[permission]]
 identifier = "allow-desktop-bridge"
-description = "Allow the main workbench to receive and complete local desktop requests."
-commands.allow = ["desktop_next", "desktop_complete"]
+description = "Allow local workbench windows to handle desktop requests, projects and mind map files."
+commands.allow = ["desktop_next", "desktop_complete", "desktop_show_project_recovery", "desktop_new_project", "desktop_close_project", "desktop_project_settings", "desktop_save_project", "desktop_checkpoint", "desktop_drafts", "desktop_project_update", "desktop_bind_project", "desktop_open_project", "desktop_import_mindmap", "desktop_export_document"]

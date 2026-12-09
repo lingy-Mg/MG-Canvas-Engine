@@ -1,10 +1,17 @@
-import { DocumentValidationError, isId, isRecord, objectById } from "../core/document.ts";
+import { DocumentValidationError, isId, isRecord, MIND_LAYOUTS, objectAssetId, objectById } from "../core/document.ts";
 import type { BoardDocument, BoardObject, Topic } from "../core/document.ts";
+import { walkTopics } from "../core/topic-tree.ts";
 import { expandGroupSelection, flowGroupOf } from "../core/flow-groups.ts";
 import { SceneProjection } from "../scene/projector.ts";
 import { planFlowLayout } from "./flow-layout.ts";
 import { arrangeCommands, isArrangeCommand, planArrange } from "./arrange.ts";
-import { planTopicAddition, planTopicDeletion, planTopicMove, topSide, withBranchSide, withMindLayout, withTopicInput } from "./mindmap.ts";
+import { newMindDraft, planTopicAddition, planTopicDeletion, planTopicMove, topSide, withBranchSide, withMindLayout, withTopicInput, withTopicRows } from "./mindmap.ts";
+import {markdownOutline} from "./mindmap-markdown.ts";
+import {planCanvasFlow} from "./canvas-flow-plan.ts";
+import {CommandError} from "./command-error.ts";
+export {CommandError} from "./command-error.ts";
+import { MAX_CELL_TEXT } from "../core/table.ts";
+import { cellRange, changeCells, withinTable } from "./table.ts";
 import { planDownstream } from "./flow-keyboard.ts";
 import { allocateId } from "../core/id.ts";
 import { dispatch } from "../core/history.ts";
@@ -14,13 +21,8 @@ import { AssetVault, inspectImage, MAX_IMAGE_BYTES } from "./image-assets.ts";
 import type { AssetPayload } from "./image-assets.ts";
 import { referencedAssetIds } from "./standalone.ts";
 import { removedEndpointPatches } from "./flow.ts";
+import { removedTopicEndpointPatches } from "./flow-ports.ts";
 
-export class CommandError extends Error {
-  code: string;
-  operationIndex?:number;
-  path?:string;
-  constructor(code: string, message: string) { super(message); this.code = code; }
-}
 export function reject(code: string, message: string): never { throw new CommandError(code, message); }
 function operationError(error:unknown,index:number):CommandError{
   const result=error instanceof CommandError?error:new CommandError("INVALID",error instanceof Error?error.message:String(error));
@@ -58,7 +60,7 @@ const structureFields = {
   addDownstream:["id","nodeId","connectorId","group"],
 };
 type StructureOperation = keyof typeof structureFields;
-type OperationResult = {index:number;op:StructureOperation|"arrange"} & Record<string,unknown>;
+type OperationResult = {index:number;op:StructureOperation|"arrange"|"mindmap"|"flowchart"} & Record<string,unknown>;
 function newId(value:unknown,prefix:string,exists:(id:string)=>boolean):string {
   if(value!==undefined){
     if(!isId(value))reject("INVALID","Invalid new " + prefix + " ID");
@@ -70,7 +72,7 @@ function newId(value:unknown,prefix:string,exists:(id:string)=>boolean):string {
   return id;
 }
 function planStructure(editor:EditorSession,doc:BoardDocument,name:StructureOperation,op:Record<string,unknown>,
-    put:(value:BoardObject)=>void):Record<string,unknown> {
+    put:(value:BoardObject,automaticDetach?:true)=>void):Record<string,unknown> {
   const id=string(op.id,"object ID"),item=objectById(doc,id);
   if(!item)reject("NOT_FOUND","Unknown object: " + id);
   const hidden=editor.hiddenIdsFor(doc);
@@ -93,7 +95,7 @@ function planStructure(editor:EditorSession,doc:BoardDocument,name:StructureOper
   if(item.kind!=="mindmap")reject("INVALID","Expected a mind map: " + id);
   if(name==="setMapLayout"){
     const next=withMindLayout(item,op.layout);
-    if(!next)reject("INVALID","Expected layout left, right or balanced");
+    if(!next)reject("INVALID","Expected a mind map layout: "+MIND_LAYOUTS.join(", "));
     if(next!==item)put(next);
     return {id,layout:next.layout,changed:next!==item};
   }
@@ -113,6 +115,7 @@ function planStructure(editor:EditorSession,doc:BoardDocument,name:StructureOper
     const plan=planTopicDeletion(item,topicId);
     if(!plan)reject("INVALID","The root cannot be deleted as a branch");
     put(plan.map);
+    for(const patch of removedTopicEndpointPatches(doc,plan.map))put(patch.value,true);
     return {id,topicId,parentId:plan.parentId,removedIds:plan.removedIds};
   }
   if(op.side!=="left"&&op.side!=="right")reject("INVALID","Expected side left or right");
@@ -132,9 +135,11 @@ export const arrangeSchema={
 };
 export const operationFields = {
   ...structureFields,
+  mindmap:["id","x","y","markdown","rootId","layout"],
+  flowchart:["origin","mermaid","graph"],
   arrange:Object.keys(arrangeArguments),
   create: ["value"], update: ["id", "fields", "group"], remove: ["id", "group"],
-  topic: ["id", "topicId", "fields"], order: ["ids"], groups: ["members"], theme: ["theme"],
+  topic: ["id", "topicId", "fields"], cell: ["id", "row", "col", "text"], order: ["ids"], groups: ["members"], theme: ["theme"],
   addImage: ["assetId", "base64", "value"],
   layoutFlow: ["ids", "group"], moveTopic: ["id", "topicId", "targetId", "place", "side"],
 };
@@ -181,7 +186,7 @@ function planSelectedFlow(editor:EditorSession, doc:BoardDocument, op:Record<str
   if (plan.state === "refused") reject("CONFLICT",plan.message);
   return plan.state === "planned" ? plan.nodes : [];
 }
-function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boolean) {
+function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boolean,imageFiles?:ReadonlyMap<number,Uint8Array>) {
   const doc = editor.doc;
   if (!Array.isArray(input) || !input.length || input.length > 1000) reject("INVALID", "A batch requires 1–1000 operations");
   const objects = new Map(Object.entries(doc.objects));
@@ -197,15 +202,33 @@ function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boole
     }
     return staged.doc;
   }
-  const put = (value: BoardObject) => {
-    const old = objects.get(value.id);
-    if (old?.kind === "image" && (value.kind !== "image" || old.assetId !== value.assetId)) released.add(old.assetId);
-    objects.set(value.id, value); patches.push({op:"putObject", value});
+  const put = (value: BoardObject,automaticDetach?:true) => {
+    const oldAsset = objectAssetId(objects.get(value.id));
+    if (oldAsset && oldAsset !== objectAssetId(value)) released.add(oldAsset);
+    objects.set(value.id, value); patches.push({op:"putObject",value,...(automaticDetach?{automaticDetach}:{})});
   };
   function planOperation(raw:unknown,index:number){
     const op = record(raw), name = string(op.op, "op") as keyof typeof operationFields;
     if (!Object.hasOwn(operationFields, name)) reject("INVALID", "Unknown operation: " + name);
     keys(op, ["op", ...operationFields[name]]);
+    if(name==="flowchart"){
+      const plan=planCanvasFlow(stagedDocument(),op);
+      for(const generated of plan.operations)planOperation(generated,index);
+      results.push({index,op:name,...plan.report});return;
+    }
+    if(name==="mindmap"){
+      const current=stagedDocument();
+      const id=newId(op.id,"map",key=>Object.hasOwn(current.objects,key)||Object.hasOwn(current.assets,key)||Object.hasOwn(current.flowGroups?.members??{},key));
+      if(!Number.isSafeInteger(op.x)||!Number.isSafeInteger(op.y))reject("INVALID","Expected integer world coordinates x and y");
+      const rootId=newId(op.rootId,"topic",()=>false);
+      let map=newMindDraft(editor,{x:op.x as number,y:op.y as number},id,rootId).map;
+      if(op.layout!==undefined)map=withMindLayout(map,op.layout)??reject("INVALID","Unknown mind map layout");
+      const markdown=string(op.markdown,"Markdown outline");
+      if(markdown.length>100000)reject("TOO_LARGE","Markdown exceeds 100000 characters");
+      const imported=withTopicRows(map,markdownOutline(markdown));
+      if(!imported)reject("INVALID","Markdown contains no topics");
+      put(imported);results.push({index,op:name,id,rootId});return;
+    }
     if (Object.hasOwn(structureFields,name)) {
       const opName=name as StructureOperation;
       const result=planStructure(editor,stagedDocument(),opName,op,put);
@@ -240,10 +263,11 @@ function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boole
       const value = record(op.value), id = string(value.id, "object ID");
       if (objects.has(id)) reject("INVALID", "Object already exists: " + id);
       if (name === "addImage") {
-        const assetId = string(op.assetId, "assetId"), data = string(op.base64, "base64");
-        if (value.kind !== "image" || value.assetId !== assetId || data.length > Math.ceil(MAX_IMAGE_BYTES/3)*4)
+        const assetId = string(op.assetId, "assetId"), local = imageFiles?.get(index);
+        const data=local===undefined?string(op.base64,"base64"):"";
+        if ((value.kind !== "image" && value.kind !== "shape") || value.assetId !== assetId || data.length > Math.ceil(MAX_IMAGE_BYTES/3)*4)
           reject("INVALID", "Image reference or byte length is invalid");
-        const bytes = Uint8Array.from(atob(data), c => c.charCodeAt(0));
+        const bytes = local??Uint8Array.from(atob(data), c => c.charCodeAt(0));
         const {width, height, mime} = inspectImage(bytes);
         const meta = {id:assetId, pixelWidth:width, pixelHeight:height, mime};
         images.push({meta, bytes}); patches.push({op:"putAsset", value:meta});
@@ -261,7 +285,7 @@ function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boole
     const group = flowGroupOf(doc, id);
     if (group !== op.group) reject("CONFLICT", "Member edits require the current group ID: " + (group ?? "(none)"));
     if (name === "remove") {
-      if(detachEdgesOnRemove&&current.kind==="shape"){
+      if(detachEdgesOnRemove&&(current.kind==="shape"||current.kind==="mindmap")){
         for(const patch of removedEndpointPatches(stagedDocument(),new Set([id]))){
           const linked=patch.op==="putObject"?patch.value.id:patch.op==="removeObject"?patch.id:undefined;
           if(!linked)continue;
@@ -270,8 +294,18 @@ function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boole
           patches.push(patch);
         }
       }
-      if (current.kind === "image") released.add(current.assetId);
+      const asset=objectAssetId(current);if(asset)released.add(asset);
       objects.delete(id); patches.push({op:"removeObject", id}); return;
+    }
+    if (name === "cell") {
+      const {row,col,text}=op;
+      if (current.kind!=="table") reject("INVALID","Expected a table: "+id);
+      if (typeof row!=="number"||typeof col!=="number"||!withinTable(current,{row,col}))
+        reject("INVALID","Expected a zero-based row and col in the table");
+      if (typeof text!=="string"||text.length>MAX_CELL_TEXT) reject("INVALID","Invalid cell text");
+      const next=changeCells(current,cellRange({row,col}),cell=>text===cell.text?cell:{...cell,text});
+      if(next!==current)put(next);
+      return;
     }
     const fields = record(op.fields);
     if (Object.hasOwn(fields,"id") || Object.hasOwn(fields,"kind")) reject("INVALID", "Object identity is immutable");
@@ -289,7 +323,7 @@ function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boole
     }
   }
   if (released.size) {
-    for (const item of objects.values()) if (item.kind === "image") released.delete(item.assetId);
+    for (const item of objects.values()){const asset=objectAssetId(item);if(asset)released.delete(asset);}
     for (const id of released) patches.push({op:"removeAsset",id});
   }
   return {patches, images, results};
@@ -300,38 +334,36 @@ export function readBoard(doc: BoardDocument, query: Record<string, unknown> = {
   if (Object.keys(query).length > 1) reject("INVALID", "Choose one inspect filter");
   if (query.id !== undefined) return objectById(doc, string(query.id,"id")) ?? reject("NOT_FOUND","Unknown object");
   if (query.kind !== undefined) {
-    if (!["shape","connector","mindmap","text","image","ink","path","table"].includes(string(query.kind,"kind"))) reject("INVALID","Unknown object kind");
+    if (!["shape","connector","mindmap","text","image","attachment","ink","path","table","section"].includes(string(query.kind,"kind"))) reject("INVALID","Unknown object kind");
     return doc.order.map(id => doc.objects[id]).filter(item => item.kind === query.kind);
   }
   if (query.map === undefined) return doc;
   const map = objectById(doc, string(query.map,"map"));
   if (map?.kind !== "mindmap") reject("NOT_FOUND", "Unknown mind map");
-  const rows = [], stack: {id:string; parent:string|null; depth:number}[] = [{id:map.rootId,parent:null,depth:0}];
-  while (stack.length) {
-    const {id,parent,depth} = stack.pop()!, topic = map.topics[id];
-    rows.push({parent,depth,...topic});
-    for (let i = topic.childIds.length-1; i >= 0; i--) stack.push({id:topic.childIds[i],parent:id,depth:depth+1});
-  }
+  const rows = Array.from(walkTopics(map),({topic,parentId,depth})=>({parent:parentId,depth,...topic}));
   return {id:map.id, rootId:map.rootId, topics:rows};
 }
-export function executeBatch(editor: EditorSession, vault: AssetVault, operations: unknown, label = "CLI 批量编辑",options:{detachEdgesOnRemove?:boolean}={}) {
-  const {patches, images, results} = prepare(editor, operations,Boolean(options.detachEdgesOnRemove));
+export function executeBatch(editor: EditorSession, vault: AssetVault, operations: unknown, label = "CLI 批量编辑",
+  options:{detachEdgesOnRemove?:boolean;imageFiles?:ReadonlyMap<number,Uint8Array>}={}) {
+  const {patches, images, results} = prepare(editor, operations,Boolean(options.detachEdgesOnRemove),options.imageFiles);
   const tx = {label, patches};
-  // Full validation before touching the live asset vault. EditorSession also enforces lock/visibility rules.
-  let result;
-  try{result=dispatch(editor.history,tx);}catch(error){
+  let retainAssets=false;
+  try{
+    const result=editor.commitBatchEdit(tx,editor.generation,()=>{
+      retainAssets=true;
+      for(const item of images)vault.add(item);
+    });
+    if(result==="conflict")reject("CONFLICT","The editor is busy or the edit touches protected layers");
+    return {changed:result==="committed",results};
+  }catch(error){
     if(error instanceof DocumentValidationError&&Array.isArray(operations)){
       const index=issueOperation(error,operations);
       if(index>=0)throw operationError(error,index);
     }
     throw error;
+  }finally{
+    if(retainAssets)vault.retain(referencedAssetIds(editor));
   }
-  if (result.state === editor.history) return {changed:false,results};
-  try {
-    for (const item of images) vault.add(item);
-    if (!editor.commitEdit(tx, editor.generation)) reject("CONFLICT", "The editor is busy or the edit touches protected layers");
-  } finally { vault.retain(referencedAssetIds(editor)); }
-  return {changed:true,results};
 }
 export function commitBatch(editor:EditorSession,vault:AssetVault,operations:unknown,label?:string):boolean {
   return executeBatch(editor,vault,operations,label).changed;

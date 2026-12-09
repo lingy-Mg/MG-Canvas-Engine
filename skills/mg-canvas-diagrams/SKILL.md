@@ -6,7 +6,7 @@ license: LicenseRef-MG-Canvas-NonCommercial-1.0
 
 # 图个明白 · Map It Out
 
-`read` 只需要 Python 3。磁盘编辑和校验先用 `tools` 确认后端能力，PNG 和工作台控制需要 Windows CLI。可按[配套工具说明](references/project.md#默认工作流)选用支持目标操作的版本。
+`read` 只需要 Python 3。磁盘编辑与校验用 `tools` 检查后端能力。Windows PNG 或工作台控制使用配套 CLI。[安装与使用指南](https://github.com/lingy-Mg/MG-Canvas-Engine/blob/main/docs/AI-Quickstart.md)
 
 1. 给了文件或要后台制图时，用 [mgcanvas.py](examples/mgcanvas.py)。`read` 看整板目录或按 `--map`、`--branch` 取 Markdown。查补充说明用 `read --notes`，找图片与附件用 `read --assets`。新建用 `new --markdown` 或 `new --mermaid`。补改先用 `inspect` 取 ID 与修订，再用 `apply` 提交局部操作。导入本地图片用 `addImageFile`，拍局部用 `png --region`。`tools` 公布选定构建的原生或兼容路径。[磁盘、备注与资源](references/project.md)
 2. 用户要改当前窗口或内容还在工作台里时，用 Windows 桌面 CLI 或已连接的 MCP。先用 `canvas_read` 核对 `board.id`、修订和编辑状态。按标题或 ID 搜索用 `detail:"context"`，需要原生字段时按 ID 取 `full`。用实时 Schema 和最新修订提交，按需保存或导出已提交快照。[连接、操作范围与重试](references/desktop.md)

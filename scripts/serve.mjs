@@ -15,7 +15,7 @@ if(args.length&&(!lan||args.length!==2||!validPrivateAddress)){
 }
 const port=Number(process.env.PORT??5173);
 const base=fileURLToPath(new URL(lan?"../dist/desktop/":"../dist/",import.meta.url));
-const mime={".html":"text/html; charset=utf-8",".js":"text/javascript; charset=utf-8",".css":"text/css; charset=utf-8"};
+const mime={".html":"text/html; charset=utf-8",".js":"text/javascript; charset=utf-8",".css":"text/css; charset=utf-8",".svg":"image/svg+xml"};
 createServer(async (request,response)=>{
   try{
     const path=decodeURIComponent(new URL(request.url,"http://localhost").pathname);

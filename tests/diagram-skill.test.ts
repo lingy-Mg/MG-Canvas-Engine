@@ -1,0 +1,340 @@
+import assert from "node:assert/strict";
+import {spawnSync} from "node:child_process";
+import {existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import {test} from "node:test";
+import {fileURLToPath} from "node:url";
+import {AssetVault} from "../features/image-assets.ts";
+import {readProjectInput, encodeProjectArchive} from "../platform/project-archive.ts";
+import {decodeProject, encodeProject} from "../platform/project.ts";
+import {png} from "./fixtures/images.ts";
+import {runDiskTool} from "../app/desktop-disk-tools.ts";
+import {DocumentValidationError} from "../core/document.ts";
+
+const examples = fileURLToPath(new URL("../skills/mg-canvas-diagrams/examples/", import.meta.url));
+const attachment = Buffer.from([3, 17, 255, 0]);
+
+async function boardFiles() {
+  const seed = JSON.parse(readFileSync(join(examples, "mixed-layout.mgcanvas"), "utf8"));
+  const find = (id: string) => seed.objects.find((item: {id: string}) => item.id === id);
+  Object.assign(find("notify"), {assetId:"asset:photo",note:"把回归记录附在归档单中。"});
+  find("notify-link").note = "确认门禁上线后再归档。";
+  const schedule = find("release-map").topics;
+  schedule.find((topic: {id: string}) => topic.id === "schedule").collapsed = true;
+  schedule.find((topic: {id: string}) => topic.id === "pilot").note = `${"试点期间每天核对设备运行情况。".repeat(8)}\n\n验收凭据：签字后的联调记录。`;
+  seed.objects.push(
+    {id: "photo", kind: "image", at: {x: 200, y: 10}, width: 80, height: 50, assetId: "asset:photo"},
+    {id: "file", kind: "attachment", at: {x: 20, y: 20}, name: "巡检记录.bin", assetId: "asset:file"},
+  );
+  seed.assets = [
+    {id: "asset:photo", mime: "image/png", pixelWidth: 8, pixelHeight: 5, base64: png},
+    {id: "asset:file", mime: "application/octet-stream", byteLength: attachment.length, base64: attachment.toString("base64")},
+  ];
+  const {document, assets} = decodeProject(JSON.stringify(seed));
+  const vault = new AssetVault(assets);
+  const names = {title: seed.title};
+  return {
+    archive: Buffer.from(await (await encodeProjectArchive(document, vault, names)).bytes()),
+    editable: Buffer.from(encodeProject(document, vault, names, "editable")),
+    legacy: Buffer.from(encodeProject(document, vault, names, "legacy")),
+  };
+}
+
+function runPython(...args: string[]) {
+  const python = process.platform === "win32" ? "python" : "python3";
+  const result = spawnSync(python, ["-B", "-X", "utf8", ...args], {encoding: "utf8", windowsHide: true});
+  if (result.error) throw result.error;
+  return result;
+}
+
+function run(script: string, ...args: string[]) {
+  return runPython(join(examples, script), ...args);
+}
+
+test("the portable skill prefers its own CLI unless only the desktop CLI supports native regions", t => {
+  const folder = mkdtempSync(join(tmpdir(), "mg-skill-cli-"));
+  t.after(() => rmSync(folder, {recursive: true, force: true}));
+  const check = `
+import sys
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, sys.argv[1])
+import mgcanvas
+
+root = Path(sys.argv[2])
+bundled = root / "bin" / "mgcanvas.exe"
+bundled.parent.mkdir()
+bundled.touch()
+desktop = root / "desktop" / "mgcanvas.exe"
+with patch.object(mgcanvas, "HERE", root / "examples"), \\
+        patch.object(mgcanvas, "supports_files", return_value=True), \\
+        patch.object(mgcanvas, "desktop_cli_candidates", side_effect=lambda: iter([str(desktop)])):
+    with patch.object(mgcanvas, "png_usage", return_value="mgcanvas png --file PATH"):
+        assert Path(mgcanvas.installed_cli()) == bundled
+    with patch.object(mgcanvas, "png_usage", side_effect=lambda path: "mgcanvas png --region X,Y,W,H" if Path(path) == desktop else ""):
+        assert Path(mgcanvas.installed_cli()) == desktop
+`;
+  const result = runPython("-c", check, examples, folder);
+  assert.equal(result.status, 0, result.stderr);
+});
+
+test("skill verification checks both CLI builds and reports a desktop rejection", t => {
+  const folder = mkdtempSync(join(tmpdir(), "mg-skill-verify-"));
+  t.after(() => rmSync(folder, {recursive: true, force: true}));
+  const check = `
+import io
+import json
+import sys
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from subprocess import CompletedProcess
+from unittest.mock import patch
+
+sys.path.insert(0, sys.argv[1])
+import mgcanvas
+
+root = Path(sys.argv[2])
+bundled = root / "bin" / "mgcanvas.exe"
+bundled.parent.mkdir()
+bundled.touch()
+desktop = root / "installed" / "mgcanvas.exe"
+board = root / "notes.mgcanvas"
+verified_by = []
+
+def child(command, **options):
+    assert command[1:] == ["verify", "--file", str(board)]
+    cli = Path(command[0])
+    verified_by.append(cli)
+    incompatible = cli == desktop and not desktop_supports_notes
+    report = ({"ok": False, "code": "INVALID", "message": "objects.issue-01: invalid shape geometry or style"}
+              if incompatible else {"ok": True, "verified": True})
+    return CompletedProcess(command, 2 if incompatible else 0, json.dumps(report).encode())
+
+def verify(*flags):
+    verified_by.clear()
+    output, errors = io.StringIO(), io.StringIO()
+    with patch.object(sys, "argv", ["mgcanvas.py", *flags, "verify", str(board)]), \\
+            redirect_stdout(output), redirect_stderr(errors):
+        try:
+            code = mgcanvas.main()
+        except SystemExit as error:
+            code = error.code
+    return code, json.loads(errors.getvalue() if code else output.getvalue())
+
+with patch.dict(mgcanvas.os.environ, {}, clear=True), \\
+        patch.object(mgcanvas, "HERE", root / "examples"), \\
+        patch.object(mgcanvas, "supports_files", return_value=True), \\
+        patch.object(mgcanvas, "png_usage", return_value="mgcanvas png --region X,Y,W,H"), \\
+        patch.object(mgcanvas, "desktop_cli_candidates", side_effect=lambda: iter([str(desktop)])), \\
+        patch.object(mgcanvas.subprocess, "run", side_effect=child):
+    desktop_supports_notes = False
+    code, failure = verify()
+    assert code == 2 and failure["code"] == "INVALID"
+    assert failure["validator"] == failure["desktopCli"] == str(desktop)
+    assert verified_by == [bundled, desktop]
+    code, explicit = verify("--cli", str(bundled))
+    assert code == 0 and explicit["desktopCli"] is None
+    assert verified_by == [bundled]
+
+    desktop_supports_notes = True
+    code, report = verify()
+    assert code == 0 and report["verified"]
+    assert report["validator"] == str(bundled) and report["desktopCli"] == str(desktop)
+    assert verified_by == [bundled, desktop]
+
+    with patch.object(mgcanvas, "installed_cli", return_value=str(desktop)):
+        code, report = verify()
+        assert code == 0 and report["desktopCli"] == str(desktop)
+        assert verified_by == [desktop]
+`;
+  const result = runPython("-c", check, examples, folder);
+  assert.equal(result.status, 0, result.stderr);
+});
+
+test("skill uses native path batches and falls back to one bounded Base64 batch", t => {
+  const folder=mkdtempSync(join(tmpdir(),"mg-skill-local-image-"));
+  t.after(()=>rmSync(folder,{recursive:true,force:true}));
+  const check=`
+import base64
+from pathlib import Path
+import sys
+from unittest.mock import patch
+
+sys.path.insert(0, sys.argv[1])
+import mgcanvas
+
+path = Path(sys.argv[2]) / "图片.png"
+op = {"op":"addImageFile", "path":str(path), "assetId":"image", "value":{"id":"photo"}}
+order = {"op":"order", "ids":["photo"]}
+batch = {"baseRevision":"rev", "operationId":"op", "operations":[op, order]}
+with patch.object(mgcanvas, "operation_catalog", return_value={"addImageFile":mgcanvas.FILE_IMAGE_FIELDS}):
+    assert mgcanvas.image_batch(["new-cli"], True, batch) == (batch, "path")
+
+path.write_bytes(b"original image bytes")
+with patch.object(mgcanvas, "operation_catalog", return_value={"addImage":[]}):
+    translated, mode = mgcanvas.image_batch(["old-cli"], True, batch)
+    command = translated["operations"][0]
+    assert mode == "base64" and command["op"] == "addImage" and "path" not in command
+    assert base64.b64decode(command["base64"]) == path.read_bytes()
+    assert translated["operations"][1] == order and batch["operations"][0] == op
+    assert translated["baseRevision"] == "rev" and translated["operationId"] == "op"
+    path.write_bytes(b"x" * 450000)
+    try:
+        mgcanvas.image_batch(["old-cli"], True, {**batch, "operations":[op, op, order]})
+        raise AssertionError("oversized legacy batch accepted")
+    except ValueError as error:
+        assert "1 MiB" in str(error)
+
+with patch.object(mgcanvas, "invoke", return_value={"usage":["mgcanvas png --region X,Y,W,H"]}), \\
+        patch.object(mgcanvas, "find_spec", return_value=None):
+    assert mgcanvas.region_mode("new-cli") == "native"
+with patch.object(mgcanvas, "invoke", return_value={"usage":["mgcanvas png --file PATH"]}), \\
+        patch.object(mgcanvas, "find_spec", return_value=object()):
+    assert mgcanvas.region_mode("old-cli") == "crop"
+`;
+  const result=runPython("-c",check,examples,folder);
+  assert.equal(result.status,0,result.stderr);
+});
+
+test("skill searches element notes with editable IDs and keeps multiline text across project encodings", async t => {
+  const folder = mkdtempSync(join(tmpdir(), "mg-skill-notes-"));
+  t.after(() => rmSync(folder, {recursive: true, force: true}));
+  for (const [format, bytes] of Object.entries(await boardFiles())) {
+    const path = join(folder, format + ".mgcanvas");
+    writeFileSync(path, bytes);
+    const notes = (...args: string[]) => {
+      const result = run("mgcanvas.py", "read", path, "--notes", ...args);
+      assert.equal(result.status, 0, result.stderr);
+      return result.stdout.replaceAll("\r\n", "\n");
+    };
+    const preview = notes("--query", "验收凭据");
+    assert.match(preview, /门禁上线计划 \[release-map\] \/ 试点联调 \[pilot\].*…/);
+    assert.doesNotMatch(preview, /签字后的联调记录|\[notify/);
+    assert.match(notes("--query", "PILOT", "--full"), /\n\n    验收凭据：签字后的联调记录。\n/);
+    assert.match(notes("--limit", "1"), /连线 \[notify-link\].*\n\n… 续读 --offset 1/);
+    assert.match(notes("--offset", "2"), /^- 归档门禁验收结果 \[notify\] · 把回归记录附在归档单中。\n$/);
+  }
+});
+
+test("skill reads the directory, a single branch and referenced media across archive and both JSON encodings", async t => {
+  const folder = mkdtempSync(join(tmpdir(), "mg-skill-"));
+  t.after(() => rmSync(folder, {recursive: true, force: true}));
+  for (const [format, bytes] of Object.entries(await boardFiles())) {
+    const path = join(folder, format + ".mgcanvas");
+    writeFileSync(path, bytes);
+    const read = (...args: string[]) => {
+      const result = run("read-board.py", path, ...args);
+      assert.equal(result.status, 0, result.stderr);
+      return result.stdout.replaceAll("\r\n", "\n");
+    };
+    assert.match(read(), /门禁上线计划 · 上线排期 \/ 验收分工/);
+    assert.equal(read("--map", "门禁上线计划"), "# 门禁上线计划\n\n- 上线排期\n- 验收分工\n");
+    assert.equal(read("--map", "release-map", "--branch", "上线排期"), "# 上线排期\n\n- 本地部署\n- 试点联调\n- 正式上线\n");
+    const selection = ["--map", "release-map", "--branch", "schedule", "--ids"];
+    assert.match(read(...selection, "--limit", "2"), /\[prep\]\n\n… 续读 --offset 2/);
+    assert.equal(read(...selection, "--offset", "2"), "- 试点联调 [pilot]\n- 正式上线 [launch]\n");
+    const inventory = read("--assets");
+    assert.match(inventory, /asset:file · application\/octet-stream · 4 B · file 巡检记录.bin/);
+    assert.match(inventory, /asset:photo · image\/png · 8×5 · notify 归档门禁验收结果, photo/);
+    assert(!inventory.includes(png));
+    const extracted = join(folder, format + ".bin");
+    read("--asset", "asset:file", "--out", extracted);
+    assert.deepEqual(readFileSync(extracted), attachment);
+
+    const copy = join(folder, format + "-copy.mgcanvas");
+    const append = () => run("append-map-copy.py", "--source", path, "--out", copy, "--id", "new-map", "--x", "800", "--y", "100");
+    const result = append();
+    assert.equal(result.status, 0, result.stderr);
+    const saved = readFileSync(copy);
+    const source = await readProjectInput(bytes);
+    const reopened = await readProjectInput(saved);
+    assert.equal(reopened.encoding, source.encoding);
+    assert.equal(reopened.title, source.title);
+    assert.deepEqual(reopened.assets, source.assets);
+    assert.deepEqual(reopened.document.order, [...source.document.order, "new-map"]);
+    for (const id of source.document.order) assert.deepEqual(reopened.document.objects[id], source.document.objects[id]);
+    assert.equal(reopened.document.objects["new-map"].kind, "mindmap");
+    assert.notEqual(append().status, 0);
+    assert.deepEqual(readFileSync(copy), saved);
+    assert.deepEqual(readFileSync(path), bytes);
+  }
+});
+
+test("an outline and a targeted extraction do not open unrelated ZIP resources", async t => {
+  const folder = mkdtempSync(join(tmpdir(), "mg-skill-crc-"));
+  t.after(() => rmSync(folder, {recursive: true, force: true}));
+  const {archive} = await boardFiles();
+  const nameLength = archive.readUInt16LE(26);
+  const filename = archive.toString("utf8", 30, 30 + nameLength);
+  const corruptId = decodeURIComponent(filename.slice("assets/".length, -".bin".length));
+  const goodId = corruptId === "asset:photo" ? "asset:file" : "asset:photo";
+  archive[30 + nameLength + archive.readUInt16LE(28)] ^= 1;
+  const outline = await runDiskTool("read", {arguments:{map:"release-map", branch:"schedule"}}, archive);
+  assert.match(JSON.stringify(outline.report), /试点联调/);
+  await assert.rejects(runDiskTool("verify", {}, archive));
+  const path = join(folder, "corrupt.mgcanvas");
+  writeFileSync(path, archive);
+  assert.equal(run("read-board.py", path, "--map", "release-map").status, 0);
+  assert.match(run("read-board.py", path, "--notes").stdout, /试点联调 \[pilot\]/);
+  assert.equal(run("read-board.py", path, "--assets").status, 0);
+  const out = join(folder, "good.bin");
+  assert.equal(run("read-board.py", path, "--asset", goodId, "--out", out).status, 0);
+  assert.deepEqual(readFileSync(out), goodId === "asset:file" ? attachment : Buffer.from(png, "base64"));
+  const bad = join(folder, "bad.bin");
+  assert.notEqual(run("read-board.py", path, "--asset", corruptId, "--out", bad).status, 0);
+  assert(!existsSync(bad));
+  const copy = join(folder, "copy.mgcanvas");
+  assert.notEqual(run("append-map-copy.py", "--source", path, "--out", copy, "--x", "0", "--y", "0").status, 0);
+  assert(!existsSync(copy));
+});
+
+test("the packaged file engine reopens edits with the original image and attachment in every encoding", async () => {
+  const formats = await boardFiles();
+  for (const bytes of Object.values(formats)) {
+    const before = await readProjectInput(bytes);
+    const {output} = await runDiskTool("apply", {arguments:{
+      operationId:"file-test",baseRevision:"test",operations:[{op:"topic",id:"release-map",topicId:"prep",fields:{text:"完成部署"}}],
+    }}, bytes);
+    assert.ok(output);
+    const saved = await readProjectInput(output);
+    assert.deepEqual(saved.assets, before.assets);
+    assert.equal(saved.encoding, before.encoding);
+    const full = await runDiskTool("read",{arguments:{detail:"full",ids:["notify-link"]}},await output.bytes());
+    assert.deepEqual(full.report,{objects:[{id:"notify-link",object:before.document.objects["notify-link"]}]});
+  }
+});
+
+test("disk verification identifies element note requirements and malformed fields by object ID", async () => {
+  const {archive,editable}=await boardFiles();
+  const {report}=await runDiskTool("verify",{},archive);
+  assert.deepEqual((report.requirements as {features:unknown}).features,[{
+    feature:"elementNotes",count:3,paths:["objects.notify-link.note","objects.release-map.topics.pilot.note","objects.notify.note"],
+  }]);
+  const data=JSON.parse(editable.toString("utf8"));
+  const row=data.objects.find((item:{id:string})=>item.id==="notify");
+  Object.assign(row,{note:123,notePreview:"unknown"});
+  await assert.rejects(runDiskTool("verify",{},Buffer.from(JSON.stringify(data))),error=>{
+    assert.ok(error instanceof DocumentValidationError);
+    assert.deepEqual(error.issues.slice(0,2).map(issue=>issue.path),["objects.notify.notePreview","objects.notify.note"]);
+    return true;
+  });
+});
+
+test("disk batches import local image bytes through the same atomic transaction", async () => {
+  const {archive}=await boardFiles();
+  const assetId="asset:local",id="local-image",image=Buffer.from(png,"base64");
+  const operation={op:"addImageFile",assetId,path:"素材/截图.png",value:{id,kind:"image",assetId,at:{x:-20,y:0},width:80,height:50,rotation:0}};
+  const options={arguments:{operationId:"local-image",baseRevision:"test",operations:[operation]}};
+  const {output}=await runDiskTool("apply",options,archive,async index=>{
+    assert.equal(index,0);
+    return image;
+  });
+  assert.ok(output);
+  const decoded=await readProjectInput(await output.bytes());
+  assert.deepEqual(decoded.document.objects[id],operation.value);
+  assert.deepEqual(Buffer.from(decoded.assets.find(asset=>asset.meta.id===assetId)!.bytes),image);
+  await assert.rejects(runDiskTool("apply",options,archive),/addImageFile/);
+  await assert.rejects(runDiskTool("apply",options,archive,async()=>new Uint8Array([0,1,2])),/图片|image/i);
+});

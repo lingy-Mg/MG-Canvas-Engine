@@ -1,4 +1,4 @@
-import { autoLabelInk,canvasStroke,canvasThemes,contrastInk,contrastRatio,labelSurface,standaloneInk } from "../../platform/theme.ts";
+import { canvasStroke,canvasThemes,contrastInk,contrastRatio,diagramInk,labelSurface,standaloneInk } from "../../platform/theme.ts";
 import type { WorkspaceTheme } from "../../platform/theme.ts";
 import { DEFAULT_SHAPE_STROKE } from "../../core/document.ts";
 import { HIGHLIGHTER_BRUSH_VERSION,inkPoints,inkSegmentHull } from "../../features/ink.ts";
@@ -11,6 +11,7 @@ import { NodeLabelPainter } from "./node-text.ts";
 import {MIN_INDEXED_TOPICS,TopicViewport} from "./topic-viewport.ts";
 import { DotGridPainter } from "./dot-grid.ts";
 import {topicPlacement} from "../../scene/topic-placement.ts";
+import {topicBranchProfile,traceBranchTaper} from "../topic-branch.ts";
 import {paintFlowDraft,paintFlowMarkers} from "./flow-decor.ts";
 import {traceShape} from "./shape-outline.ts";
 import {revealPrimitive} from "./reveal.ts";
@@ -23,12 +24,14 @@ import { TEXT_EDGES,textWidthGrip } from "../../session/text-width.ts";
 import { cornerPoint,rotationHandle } from "../../session/resize.ts";
 import type { MindDecor } from "../../features/mindmap-input.ts";
 import type { FlowDecor } from "../../features/flow-input.ts";
-import type { Primitive, Scene } from "../../scene/board.ts";
+import type { DrawGroup, Primitive, Scene } from "../../scene/board.ts";
+import {compactSection} from "../../scene/section-layout.ts";
 import {cardDisplayLayout,cardInk,cardPlaceholderInk} from "../../features/card-content.ts";
 import type {CellAddress} from "../../features/table.ts";
 
 const readableText=5;
 const smallImage=24;
+type BoxPrimitive=Extract<Primitive,{kind:"box"}>;
 type OverviewInk=Readonly<{step:number;points:readonly InkPoint[];minRadius:number;maxRadius:number}>;
 type InkPath={ox:number;oy:number;width?:number;body:Path2D;halo?:Path2D};
 
@@ -116,17 +119,29 @@ export class CanvasView {
   private labels=new NodeLabelPainter();
   private readonly cardPlaceholders:boolean;
   private readonly overviewDetail:boolean;
+  private readonly deferSectionTitles:boolean;
+  private readonly backgroundGrid:boolean;
   private detailScale=Infinity;
   private inkStep=0;
   private overviewInk=new WeakMap<readonly InkPoint[],readonly OverviewInk[]>();
   private inkPaths=new WeakMap<readonly InkPoint[],InkPath>();
+  private readonly cacheOverviewPaths=typeof Path2D!=="undefined"&&typeof Path2D.prototype.roundRect==="function";
+  private overviewBoxPaths=new Map<string,Path2D>();
+  private overviewBoxPath({shape,box,radius}:BoxPrimitive):Path2D|undefined{
+    const {width,height}=box,key=shape+"/"+width+"/"+height+"/"+(shape==="rect"?radius:0);
+    let path=this.overviewBoxPaths.get(key);
+    if(path||this.overviewBoxPaths.size>=192)return path;
+    path=new Path2D();
+    traceShape(path,shape,width,height,radius);
+    this.overviewBoxPaths.set(key,path);
+    return path;
+  }
   private textBaselines=new Map<string,number>();
   private editingSurface?:{id:string;color:string};
   labelBackdrop(id:string){return this.editingSurface?.id===id?this.editingSurface.color:undefined;}
   private topics:TopicViewport;
   private grid=new DotGridPainter();
   private theme:WorkspaceTheme="light";
-  private surfaceInk=contrastInk(canvasThemes.light.bg);
   private inks=new Map<string,ReturnType<typeof canvasStroke>>();
   private ratio=1;
   private pixelsPerUnit=1;
@@ -134,14 +149,17 @@ export class CanvasView {
   private pixelOriginY=0;
   private width=1;
   private height=1;
-  constructor(canvas:HTMLCanvasElement|OffscreenCanvas,options:{cardPlaceholders?:boolean;overviewDetail?:boolean}={}) {
+  private readonly transparentBackground:boolean;
+  constructor(canvas:HTMLCanvasElement|OffscreenCanvas,options:{cardPlaceholders?:boolean;overviewDetail?:boolean;deferSectionTitles?:boolean;backgroundGrid?:boolean;transparentBackground?:boolean}={}) {
     const ctx=canvas.getContext("2d") as CanvasRenderingContext2D|null;
     if (!ctx) throw new Error("Canvas 2D unavailable");
     this.canvas=canvas;this.ctx=ctx;this.topics=new TopicViewport(ctx);this.cardPlaceholders=Boolean(options.cardPlaceholders);
-    this.overviewDetail=Boolean(options.overviewDetail);
+    this.overviewDetail=Boolean(options.overviewDetail);this.backgroundGrid=options.backgroundGrid!==false;
+    this.deferSectionTitles=Boolean(options.deferSectionTitles);
+    this.transparentBackground=Boolean(options.transparentBackground);
   }
   setTheme(theme:WorkspaceTheme){
-    if(this.theme!==theme){this.theme=theme;this.surfaceInk=contrastInk(canvasThemes[theme].bg);this.inks.clear();}
+    if(this.theme!==theme){this.theme=theme;this.inks.clear();}
   }
   private ink(ink:string){
     const existing=this.inks.get(ink);
@@ -159,7 +177,7 @@ export class CanvasView {
     if (this.canvas.width!==w) this.canvas.width=w;
     if (this.canvas.height!==h) this.canvas.height=h;
   }
-  draw(scene:Scene,camera:Camera,selected:readonly string[]=[],marquee?:Rect,bitmap?:(assetId:string)=>CanvasImageSource|undefined,editing?:{objectId:string;topicId?:string;cell?:CellAddress;card?:boolean},flow?:FlowDecor,mind?:MindDecor,resize?:Box & {kind?:string;outline?:Box},draft?:InkGeometry|readonly InkGeometry[],vector?:PathDecor,guides?:readonly AlignmentGuide[],motion?:ReadonlyMap<string,MotionPaint>,reuse?:{damage?:Rect;content?:(context:CanvasRenderingContext2D)=>void}) {
+  draw(scene:Scene,camera:Camera,selected:readonly string[]=[],marquee?:Rect,bitmap?:(assetId:string)=>CanvasImageSource|undefined,editing?:{objectId:string;topicId?:string;cell?:CellAddress;card?:boolean},flow?:FlowDecor,mind?:MindDecor,resize?:Box & {kind?:string;outline?:Box},draft?:InkGeometry|readonly InkGeometry[],vector?:PathDecor,guides?:readonly AlignmentGuide[],motion?:ReadonlyMap<string,MotionPaint>,reuse?:{damage?:Rect;content?:(context:CanvasRenderingContext2D)=>Scene}) {
     const c=this.ctx,r=this.ratio,w=this.width,h=this.height,z=camera.zoom,o=camera.offset,palette=canvasThemes[this.theme];
     this.pixelsPerUnit=z*r;this.pixelOriginX=o.x*r;this.pixelOriginY=o.y*r;
     const detailScale=this.overviewDetail?z:Infinity;
@@ -170,17 +188,20 @@ export class CanvasView {
     if(damage){
       c.save();c.beginPath();c.rect(damage.min.x,damage.min.y,damage.max.x-damage.min.x,damage.max.y-damage.min.y);c.clip();
     }
-    if(reuse?.content)reuse.content(c);
-    else{
+    const cachedSections=reuse?.content?.(c);
+    if(!reuse?.content){
       const area=damage??{min:{x:0,y:0},max:{x:w,y:h}};
-      c.fillStyle=palette.bg;c.fillRect(area.min.x,area.min.y,area.max.x-area.min.x,area.max.y-area.min.y);
-      c.fillStyle=palette.grid;
-      this.grid.draw(c,w,h,r,z,o);
+      const width=area.max.x-area.min.x,height=area.max.y-area.min.y;
+      if(this.transparentBackground)c.clearRect(area.min.x,area.min.y,width,height);
+      else{c.fillStyle=palette.bg;c.fillRect(area.min.x,area.min.y,width,height);}
+      if(this.backgroundGrid){c.fillStyle=palette.grid;this.grid.draw(c,w,h,r,z,o);}
     }
     c.setTransform(z*r,0,0,z*r,o.x*r,o.y*r);
     let textOutline:Box|undefined,topicWindow:Rect|undefined;
+    const trackPainted=detailScale>=.25||Boolean(editing)||resize?.kind==="text";
     let paintedLeft=Infinity,paintedTop=Infinity,paintedRight=-Infinity,paintedBottom=-Infinity;
     this.editingSurface=undefined;
+    const compactGroups:DrawGroup[]=[];
     for (const group of reuse?.content?[]:scene) {
       const resizingText=resize?.kind==="text"&&selected.length===1&&group.id===selected[0];
       // A selected text box keeps its real glyph layout during width previews.
@@ -188,22 +209,34 @@ export class CanvasView {
       if(resizingText){
         const pick=group.picks[0];if(pick&&"box" in pick)textOutline=pick.box;
       }
-      const a=worldToScreen(group.bounds.min,camera), b=worldToScreen(group.bounds.max,camera);
-      if (a.x>w+30 || a.y>h+30 || b.x< -30 || b.y< -30) continue;
-      let items:readonly Primitive[];
-      if((group.topicCount??0)>=MIN_INDEXED_TOPICS&&(a.x<0||a.y<0||b.x>w||b.y>h)){
+      const {min,max}=group.bounds;
+      const left=min.x*z+o.x,top=min.y*z+o.y,right=max.x*z+o.x,bottom=max.y*z+o.y;
+      if(left>w+30||top>h+30||right< -30||bottom< -30)continue;
+      let items:readonly Primitive[],place:ReturnType<typeof topicPlacement>;
+      const compact=compactSection(group,detailScale);
+      if(compact){
+        items=compact.frame;
+        if(!this.deferSectionTitles)compactGroups.push(group);
+      }else if((group.topicCount??0)>=MIN_INDEXED_TOPICS&&(left<0||top<0||right>w||bottom>h)){
         const pad=4/r;
         topicWindow??={min:{x:(-o.x-pad)/z,y:(-o.y-pad)/z},max:{x:(w-o.x+pad)/z,y:(h-o.y+pad)/z}};
         items=this.topics.items(group,topicWindow);
         // The map's branch pass sets these before any topic boxes, even if all visible branches are culled.
         if(items.length!==(topicPlacement(group)?.local??group).items.length){c.lineJoin="round";c.lineCap="round";}
-      }else items=group.items;
+      }else{
+        // Small maps can skip projecting local text which is below the display threshold.
+        place=this.detailScale<.25?topicPlacement(group):undefined;
+        items=place?.local.items??group.items;
+      }
       let backdrop:string|undefined;
       const editingCard=editing?.objectId===group.id&&editing.card;
       const effect=motion?.get(group.id);
       if(effect){c.save();c.globalAlpha=effect.alpha;}
-      for(const item of items){
-        if(item.kind==="box"&&!item.underline&&(item.fill==="transparent"||editingCard)&&!group.topicCount){
+      for(const source of items){
+        if(place&&source.kind==="nodeLabel"&&source.fontSize*this.detailScale<readableText)continue;
+        const item=place?.worldItem(source)??source;
+        if(item.kind==="box"&&!item.underline&&!group.topicCount&&
+          (editingCard||(this.theme==="dark"?item.darkFill??item.fill:item.fill)==="transparent")){
           const center=worldToScreen({x:item.box.at.x+item.box.width/2,y:item.box.at.y+item.box.height/2},camera);
           backdrop=palette.bg;
           // Only read the already-painted layer when geometry could be underneath this transparent frame.
@@ -222,7 +255,30 @@ export class CanvasView {
         if(faded)c.restore();
       }
       if(effect)c.restore();
-      paintedLeft=Math.min(a.x,paintedLeft);paintedTop=Math.min(a.y,paintedTop);paintedRight=Math.max(b.x,paintedRight);paintedBottom=Math.max(b.y,paintedBottom);
+      if(trackPainted){
+        paintedLeft=Math.min(left,paintedLeft);paintedTop=Math.min(top,paintedTop);
+        paintedRight=Math.max(right,paintedRight);paintedBottom=Math.max(bottom,paintedBottom);
+      }
+    }
+    // Keep overview names legible above the section's contents, including cached drag layers.
+    const sections=cachedSections??compactGroups;
+    if(sections.length){
+      c.save();c.setTransform(r,0,0,r,0,0);
+      c.textAlign="center";c.textBaseline="middle";c.lineJoin="round";c.strokeStyle=palette.bg;
+      for(const group of sections){
+        const label=compactSection(group,detailScale);
+        if(!label)continue;
+        const center=worldToScreen(label.center,camera),size=label.size*z;
+        c.font=nodeFont(size,700);c.lineWidth=size*.12;
+        c.fillStyle=this.theme==="dark"?label.darkColor:label.color;
+        c.globalAlpha=motion?.get(group.id)?.alpha??1;
+        label.rows.forEach((row,i)=>{
+          const y=center.y+(i-(label.rows.length-1)/2)*size*1.15;
+          c.strokeText(row,center.x,y,label.width*z);
+          c.fillText(row,center.x,y,label.width*z);
+        });
+      }
+      c.restore();
     }
     if(reuse?.content&&resize?.kind==="text"&&selected.length===1){
       const pick=scene.find(group=>group.id===selected[0])?.picks[0];
@@ -264,14 +320,28 @@ export class CanvasView {
       const outline=(box:MindDecor["selected"],color:string)=>{if(!box)return;const a=worldToScreen(box.at,camera);
         c.strokeStyle=color;c.strokeRect(a.x-3,a.y-3,box.width*z+6,box.height*z+6);};
       outline(mind.selected,palette.accent);
-      for(const box of mind.range??[])outline(box,palette.accent);
+      if(mind.range?.length){
+        c.lineWidth=4.5;
+        for(const box of mind.range)outline(box,palette.bg);
+        c.lineWidth=2.25;
+        for(const box of mind.range)outline(box,palette.accent);
+        c.lineWidth=1.6;
+      }
       if(mind.drop){
-        const {box,drop,valid}=mind.drop;
+        const {box,drop,axis,valid}=mind.drop;
         const color=valid?palette.valid:palette.invalid;
         if(drop.place==="child")outline(box,color);
         else{
-          const a=worldToScreen(box.at,camera),y=a.y+(drop.place==="before"?-5:box.height*z+5);
-          c.strokeStyle=color;c.lineWidth=2.3;c.beginPath();c.moveTo(a.x-4,y);c.lineTo(a.x+box.width*z+4,y);c.stroke();
+          const a=worldToScreen(box.at,camera),before=drop.place==="before";
+          c.strokeStyle=color;c.lineWidth=2.3;c.beginPath();
+          if(axis==="x"){
+            const x=a.x+(before?-5:box.width*z+5);
+            c.moveTo(x,a.y-4);c.lineTo(x,a.y+box.height*z+4);
+          }else{
+            const y=a.y+(before?-5:box.height*z+5);
+            c.moveTo(a.x-4,y);c.lineTo(a.x+box.width*z+4,y);
+          }
+          c.stroke();
         }
       }
     }
@@ -288,7 +358,7 @@ export class CanvasView {
       else{
         c.fillStyle=palette.handle;
         for(const corner of corners){const p=worldToScreen(cornerPoint(resize,corner),camera);c.fillRect(p.x-4.5,p.y-4.5,9,9);c.strokeRect(p.x-4.5,p.y-4.5,9,9);}
-        if(resize.kind!=="table"){
+        if(resize.kind!=="table"&&resize.kind!=="section"){
           const {base,knob}=rotationHandle(resize,camera);
           c.beginPath();c.moveTo(base.x,base.y);c.lineTo(knob.x,knob.y);c.stroke();
           c.beginPath();c.arc(knob.x,knob.y,5.5,0,2*Math.PI);c.fill();c.stroke();
@@ -334,28 +404,15 @@ export class CanvasView {
   }
   // Both adjoining strokes end at the same device-pixel boundary. Two abutting
   // antialiased caps at a fractional column would leave a translucent seam.
-  private joinX(x:number){
-    return (Math.round(x*this.pixelsPerUnit+this.pixelOriginX)-this.pixelOriginX)/this.pixelsPerUnit;
-  }
-  private drawTopicBranch(item:Extract<Primitive,{kind:"path"}>){
+  private joinX=(x:number)=>(Math.round(x*this.pixelsPerUnit+this.pixelOriginX)-this.pixelOriginX)/this.pixelsPerUnit;
+  private drawTopicBranch(item:Extract<Primitive,{kind:"path"}>,color:string){
     const c=this.ctx,[a,,,b]=item.points,{start,end}=item.junction!,width=item.width;
-    const x1=start===undefined?a.x:this.joinX(a.x),x2=this.joinX(b.x),sign=Math.sign(x2-x1);
-    const shoulder=Math.min(Math.abs(x2-x1)/4,Math.max(8,3*Math.max(start??width,end,width)));
-    const xStart=start===undefined||start===width?x1:this.joinX(x1+sign*shoulder);
-    const xEnd=end===width?x2:this.joinX(x2-sign*shoulder);
-    const mid=(xStart+xEnd)/2;
-    c.save();c.fillStyle=c.strokeStyle=item.color;c.lineWidth=width;c.lineCap="butt";
+    const {x1,xStart,mid,xEnd,x2}=topicBranchProfile(item,this.joinX);
+    c.save();c.fillStyle=c.strokeStyle=color;c.lineWidth=width;c.lineCap="butt";
     c.beginPath();c.moveTo(xStart,a.y);c.bezierCurveTo(mid,a.y,mid,b.y,xEnd,b.y);c.stroke();
-    // A custom underline can be thicker, thinner or hidden. Ease the width on
-    // a short horizontal tangent, leaving the curved part at its full weight.
-    function taper(from:number,to:number,y:number,w1:number,w2:number){
-      if(from===to)return;
-      const mid=(from+to)/2,h1=w1/2,h2=w2/2;
-      c.beginPath();c.moveTo(from,y-h1);c.bezierCurveTo(mid,y-h1,mid,y-h2,to,y-h2);
-      c.lineTo(to,y+h2);c.bezierCurveTo(mid,y+h2,mid,y+h1,from,y+h1);c.closePath();c.fill();
-    }
-    if(start!==undefined)taper(x1,xStart,a.y,start,width);
-    taper(xEnd,x2,b.y,width,end);c.restore();
+    if(start!==undefined&&x1!==xStart){c.beginPath();traceBranchTaper(c,x1,xStart,a.y,start,width);c.fill();}
+    if(xEnd!==x2){c.beginPath();traceBranchTaper(c,xEnd,x2,b.y,width,end);c.fill();}
+    c.restore();
   }
   private drawItem(item:Primitive,bitmap?:(id:string)=>CanvasImageSource|undefined,backdrop?:string) {
     const c=this.ctx,palette=canvasThemes[this.theme];
@@ -367,7 +424,14 @@ export class CanvasView {
       c.save();c.translate(b.at.x+w/2,b.at.y+h/2);c.rotate(b.rotation);c.translate(-w/2,-h/2);
       c.beginPath();c.rect(0,0,w,h);c.clip();c.fillStyle=ink;
       for(const band of layout.bands){
-        c.save();c.globalAlpha*=band.kind==="code"?.07:.42;c.fillRect(band.x,band.y,band.width,band.height);c.restore();
+        c.save();
+        if(band.kind==="code"){
+          c.globalAlpha*=.08;c.beginPath();
+          c.roundRect(band.x,band.y,band.width,band.height,Math.min(8,band.width/2,band.height/2));c.fill();
+        }else{
+          c.globalAlpha*=.42;c.fillRect(band.x,band.y,band.width,band.height);
+        }
+        c.restore();
       }
       c.textAlign="left";c.textBaseline="alphabetic";
       for(const run of layout.glyphs){
@@ -380,18 +444,20 @@ export class CanvasView {
       c.restore();
     }else if(item.kind==="nodeLabel"){
       if(item.fontSize*this.detailScale<readableText)return;
-      const ink=item.labelFill!==undefined?autoLabelInk("#212735",backdrop??labelSurface(item.labelFill,this.theme)):item.surfaceInk?this.surfaceInk:item.color;
+      const darkInk=this.theme==="dark"?item.darkColor:undefined;
+      const ink=darkInk??(item.labelFill!==undefined?diagramInk(backdrop??labelSurface(item.labelFill,this.theme),this.theme):item.color);
       this.labels.draw(c,item,ink);
     } else if (item.kind==="text") {
       if(item.size*this.detailScale<readableText)return;
-      c.font=nodeFont(item.size,item.weight); c.fillStyle=item.surfaceInk?this.surfaceInk:item.canvasInk&&this.ink(item.color).contrast<4.5?palette.ink:item.color; c.textAlign=item.align; c.textBaseline="middle";
+      const ink=this.theme==="dark"?item.darkColor??item.color:item.color;
+      c.font=nodeFont(item.size,item.weight); c.fillStyle=ink; c.textAlign=item.align; c.textBaseline="middle";
       if (item.maxWidth && item.maxWidth>0) c.fillText(item.text,item.at.x,item.at.y,item.maxWidth);
       else c.fillText(item.text,item.at.x,item.at.y);
     } else if(item.kind==="tableGrid"){
       const {at,width,height}=item.box;
-      c.save();c.fillStyle=palette.handle;c.fillRect(at.x,at.y,width,height);
+      c.save();c.fillStyle=palette.table;c.fillRect(at.x,at.y,width,height);
       for(const {box,color} of item.backgrounds){c.fillStyle=color;c.fillRect(box.at.x,box.at.y,box.width,box.height);}
-      c.strokeStyle=palette.placeholderBorder;c.lineWidth=1;c.lineCap="butt";c.beginPath();c.rect(at.x,at.y,width,height);
+      c.strokeStyle=palette.tableGrid;c.lineWidth=1;c.lineCap="butt";c.beginPath();c.rect(at.x,at.y,width,height);
       let last=0;
       for(let i=1;i<item.rowEdges.length-1;i++){
         const edge=item.rowEdges[i];if(Math.min(edge-last,height-edge)*this.detailScale<2)continue;
@@ -479,11 +545,18 @@ export class CanvasView {
       c.restore();
     } else if (item.kind==="box") {
       const { box:b, shape:s }=item,w=b.width,h=b.height;
-      const outline=item.strokeWidth??DEFAULT_SHAPE_STROKE;
+      const strokeWidth=this.theme==="dark"?item.darkStrokeWidth??item.strokeWidth:item.strokeWidth;
+      const outline=strokeWidth??DEFAULT_SHAPE_STROKE;
+      const fill=this.theme==="dark"?item.darkFill??item.fill:item.fill;
+      const stroke=this.theme==="dark"?item.darkStroke??item.stroke:item.stroke;
       if(item.underline){
+        if(fill!=="transparent"){
+          c.save();c.translate(b.at.x,b.at.y);c.fillStyle=fill;
+          c.beginPath();traceShape(c,s,w,h,item.radius);c.fill();c.restore();
+        }
         if(outline===0)return;
         const x1=this.joinX(b.at.x),x2=this.joinX(b.at.x+w),y=b.at.y+h;
-        c.save();c.strokeStyle=c.fillStyle=item.stroke;c.lineWidth=outline;c.lineCap="butt";
+        c.save();c.strokeStyle=c.fillStyle=stroke;c.lineWidth=outline;c.lineCap="butt";
         c.beginPath();c.moveTo(x1,y);c.lineTo(x2,y);c.stroke();
         if(item.underline!=="joined"){
           const right=item.underline==="right",angle=right?-Math.PI/2:Math.PI/2;
@@ -492,35 +565,39 @@ export class CanvasView {
         c.restore();return;
       }
       c.save(); c.translate(b.at.x+w/2,b.at.y+h/2); c.rotate(b.rotation);c.translate(-w/2,-h/2);
-      c.fillStyle=item.fill;c.strokeStyle=item.stroke;
+      c.fillStyle=fill;c.strokeStyle=stroke;
       // Rounded stroke joins keep the visual bounds within a half-stroke of the shape path.
-      if(item.strokeWidth!==undefined&&outline>0){c.lineWidth=outline;c.lineJoin="round";}
+      if(strokeWidth!==undefined&&outline>0){c.lineWidth=outline;c.lineJoin="round";}
       else if(outline>0)c.lineWidth=outline;
-      c.beginPath();
-      traceShape(c,s,w,h,item.radius);
-      if(item.fill!=="transparent")c.fill();
+      const path=this.detailScale<.25&&b.rotation===0&&this.cacheOverviewPaths?
+        this.overviewBoxPath(item):undefined;
+      if(!path){c.beginPath();traceShape(c,s,w,h,item.radius);}
+      if(fill!=="transparent"){if(path)c.fill(path);else c.fill();}
       if(outline>0){
-        if(backdrop&&(contrastRatio(item.stroke,backdrop)??Infinity)<3){
+        if(backdrop&&(contrastRatio(stroke,backdrop)??Infinity)<3){
           c.save();c.strokeStyle=contrastInk(backdrop);c.globalAlpha*=.3;
-          c.lineWidth=outline+1.5*this.ratio/this.pixelsPerUnit;c.stroke();c.restore();
+          c.lineWidth=outline+1.5*this.ratio/this.pixelsPerUnit;
+          if(path)c.stroke(path);else c.stroke();
+          c.restore();
         }
-        c.stroke();
+        if(path)c.stroke(path);else c.stroke();
       }
       c.restore();
     } else {
-      if(item.junction){this.drawTopicBranch(item);return;}
+      const color=this.theme==="dark"?item.darkColor??item.color:item.color;
+      if(item.junction){this.drawTopicBranch(item,color);return;}
       const p=item.arrows?.shaft??item.points;
       if(p.length<2)return;
-      c.strokeStyle=item.color;
+      c.strokeStyle=color;
       if(item.arrow!==undefined&&this.theme==="dark")c.strokeStyle=this.ink(c.strokeStyle).connector;
       c.fillStyle=c.strokeStyle;c.lineWidth=item.width;c.lineCap=item.arrows?"butt":"round";c.lineJoin="round";c.beginPath();c.moveTo(p[0].x,p[0].y);
       if(item.segments)for(const segment of item.segments)traceSegment(c,segment);
       else if(item.curved && p.length===4) c.bezierCurveTo(p[1].x,p[1].y,p[2].x,p[2].y,p[3].x,p[3].y);
       else for(let i=1;i<p.length;i++)c.lineTo(p[i].x,p[i].y);
       if(item.closed){c.closePath();if(item.fill){c.fillStyle=item.fill;c.fill("evenodd");}}
-      if(item.arrow===undefined&&this.theme==="dark"&&this.ink(item.color).contrast<2.4){
+      if(item.arrow===undefined&&item.darkColor===undefined&&this.theme==="dark"&&this.ink(color).contrast<2.4){
         c.strokeStyle=palette.halo;c.lineWidth=item.width+2;c.stroke();
-        c.strokeStyle=item.color;c.lineWidth=item.width;
+        c.strokeStyle=color;c.lineWidth=item.width;
       }
       c.stroke();
       if(item.arrows)for(const [tip,left,right] of item.arrows.heads){

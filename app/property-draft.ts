@@ -95,7 +95,7 @@ export function liveProperties(editor:EditorSession,form:HTMLFormElement,enabled
     return committed;
   }
   function watch(fn:(skip?:Field)=>void){watchers.add(fn);fn();}
-  function input(field:HTMLInputElement,label:string,read:(doc:BoardDocument)=>string|number|undefined,plan:Plan,clear?:Plan){
+  function input(field:HTMLInputElement|HTMLTextAreaElement,label:string,read:(doc:BoardDocument)=>string|number|undefined,plan:Plan,clear?:Plan){
     watch(skip=>{if(skip!==field){const value=String(read(editor.doc)??"");if(field.value!==value)field.value=value;}});
     const apply=()=>write(field,label,plan);
     field.addEventListener("input",apply);
@@ -129,13 +129,14 @@ export function liveProperties(editor:EditorSession,form:HTMLFormElement,enabled
     const key=event.key.toLowerCase();
     if((event.ctrlKey||event.metaKey)&&!event.altKey&&(key==="z"||key==="y")){
       event.preventDefault();event.stopPropagation();finish();
-      const field=event.target as HTMLInputElement,root=form.closest("#inspector");
+      const field=event.target as HTMLInputElement,root=form.closest("#inspector,#mind-quick-panel");
       const attr=field?.getAttribute("aria-label"),name=field?.name;
       if(key==="y"||event.shiftKey)editor.redo();else editor.undo();
-      const controls=root?.querySelectorAll?.<HTMLInputElement>("input");
+      const controls=root?.querySelectorAll?.<HTMLInputElement|HTMLTextAreaElement>("input,textarea");
       if(controls)Array.from(controls).find(i=>i.name===name&&i.getAttribute("aria-label")===attr&&
         (field.type!=="radio"||i.value===field.value))?.focus({preventScroll:true});
-    }else if((key==="enter"||key==="escape")&&(event.target as HTMLElement)?.tagName==="INPUT"){
+    }else if((key==="enter"||key==="escape")&&(event.target instanceof HTMLInputElement||
+      event.target instanceof HTMLTextAreaElement&&event.target.enterKeyHint==="done"&&(key==="escape"||!event.shiftKey))){
       event.preventDefault();event.stopPropagation();finish();
     }
   });

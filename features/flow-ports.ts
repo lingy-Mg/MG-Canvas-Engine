@@ -1,0 +1,113 @@
+import {objectById,TOPIC_PORT_IDS,zeroLengthConnector} from "../core/document.ts";
+import type {Anchor,BoardDocument,BoardObject,Connector,Endpoint,Id,MindMap,ShapeObject} from "../core/document.ts";
+import {gridPoint,PORT_IDS,portWorld} from "../core/geometry.ts";
+import type {Box,Point,PortId,Rect,ShapeKind} from "../core/geometry.ts";
+import {restoreConnectorSpan} from "../core/document-grid.ts";
+import {incidentConnectorIds} from "../core/history.ts";
+import type {Patch} from "../core/history.ts";
+import {layoutIndex,layoutMap,parentIndex,topicCornerRadius,topicSidePort,topicUnderlined,topicWorldBox} from "./mindmap-layout.ts";
+import type {LocalTopic} from "./mindmap-layout.ts";
+
+export type Port=Readonly<{end:Anchor;point:Point}>;
+export type TopicRows=(id:Id)=>readonly LocalTopic[]|undefined;
+export type PortSurface=Readonly<{objectId:Id;topicId?:Id;box:Box;shape:ShapeKind;cornerRadius:number;underlined?:boolean}>;
+
+function shapeSurface(shape:ShapeObject):PortSurface{
+  return {objectId:shape.id,box:shape,shape:shape.shape,cornerRadius:shape.cornerRadius};
+}
+function topicSurface(map:MindMap,row:LocalTopic):PortSurface{
+  const underlined=topicUnderlined(row.scopeLayout??map.layout,row.depth);
+  return {objectId:map.id,topicId:row.topic.id,box:topicWorldBox(map,row.box),shape:"rect",underlined,
+    cornerRadius:underlined?0:topicCornerRadius(map,row)};
+}
+function portPoint(surface:PortSurface,portId:PortId):Point{
+  return surface.topicId===undefined?portWorld(surface.box,surface.shape,portId):
+    topicSidePort(surface.box,portId==="west",surface.underlined);
+}
+export function surfacePorts(surface:PortSurface):Port[]{
+  const {objectId,topicId}=surface;
+  const ids=topicId===undefined?PORT_IDS:TOPIC_PORT_IDS;
+  return ids.map(portId=>({
+    end:{kind:"anchor",objectId,portId,...(topicId===undefined?{}:{topicId})},
+    point:portPoint(surface,portId),
+  }));
+}
+export function shapePorts(shape:ShapeObject):Port[]{return surfacePorts(shapeSurface(shape));}
+
+/** Topic rows are stored in map-local coordinates and visited in reverse paint order. */
+export function* portSurfaces(item:BoardObject|undefined,area?:Rect,rows?:readonly LocalTopic[]):Iterable<PortSurface>{
+  if(item?.kind==="shape"){yield shapeSurface(item);return;}
+  if(item?.kind!=="mindmap")return;
+  const local=rows??layoutMap(item),{x,y}=item.origin;
+  for(let i=local.length-1;i>=0;i--){
+    const row=local[i],{at,width,height}=row.box;
+    if(area&&(at.x+x>area.max.x||at.y+y>area.max.y||at.x+x+width<area.min.x||at.y+y+height<area.min.y))continue;
+    yield topicSurface(item,row);
+  }
+}
+export function portSearchArea(point:Point,radius:number):Rect{
+  const {x,y}=point;
+  return {min:{x:x-radius,y:y-radius},max:{x:x+radius,y:y+radius}};
+}
+export function pickPort(doc:BoardDocument,point:Point,tolerance:number,allow?:ReadonlySet<Id>,ordered:readonly Id[]=doc.order,
+  includeTopics=true,topicRows?:TopicRows):Port|undefined{
+  let nearest:Port|undefined,best=tolerance;
+  const area=portSearchArea(point,tolerance);
+  for(let i=ordered.length-1;i>=0;i--){
+    const id=ordered[i];
+    if(allow&&!allow.has(id))continue;
+    const item=doc.objects[id];
+    if(!includeTopics&&item?.kind==="mindmap")continue;
+    for(const surface of portSurfaces(item,area,topicRows?.(id)))for(const port of surfacePorts(surface)){
+      const d=Math.hypot(point.x-port.point.x,point.y-port.point.y);
+      if(d<best||(!nearest&&d===best)){best=d;nearest=port;}
+    }
+  }
+  return nearest;
+}
+
+/** A folded endpoint follows the closest visible ancestor until its own topic expands. */
+export function anchorSurface(item:BoardObject|undefined,end:Anchor,rows?:readonly LocalTopic[]):PortSurface|undefined{
+  if(item?.kind==="shape"&&end.topicId===undefined)return shapeSurface(item);
+  if(item?.kind!=="mindmap"||end.topicId===undefined||!Object.hasOwn(item.topics,end.topicId))return;
+  const index=layoutIndex(rows??layoutMap(item));
+  const visible=index.get(end.topicId);
+  if(visible)return topicSurface(item,visible);
+  const parents=parentIndex(item);
+  for(let id=parents.get(end.topicId);id;id=parents.get(id)){
+    const row=index.get(id);
+    if(row)return topicSurface(item,row);
+  }
+}
+export function endpointPoint(end:Endpoint,lookup:(id:Id)=>BoardObject|undefined,topicRows?:TopicRows):Point|undefined{
+  if(end.kind==="free")return end.point;
+  const surface=anchorSurface(lookup(end.objectId),end,topicRows?.(end.objectId));
+  if(surface)return portPoint(surface,end.portId);
+}
+export function resolveFlowEndpoint(doc:BoardDocument,end:Endpoint,topicRows?:TopicRows):Point|undefined{
+  return endpointPoint(end,id=>objectById(doc,id),topicRows);
+}
+
+/** Detaching a derived port turns it into a stored grid point. Keep the surviving end fixed. */
+export function detachEndpoints(doc:BoardDocument,line:Connector,detach:(end:Anchor,field:"from"|"to")=>boolean):Connector{
+  const freeFrom=line.from.kind==="anchor"&&detach(line.from,"from");
+  const freeTo=line.to.kind==="anchor"&&detach(line.to,"to");
+  if(!freeFrom&&!freeTo)return line;
+  const originalFrom=resolveFlowEndpoint(doc,line.from)!,originalTo=resolveFlowEndpoint(doc,line.to)!;
+  const from=freeFrom?gridPoint(originalFrom):originalFrom,to=freeTo?gridPoint(originalTo):originalTo;
+  const next:Connector={...line,from:freeFrom?{kind:"free",point:from}:line.from,to:freeTo?{kind:"free",point:to}:line.to};
+  return zeroLengthConnector(from,to,next.routing,next.waypoints)
+    ?restoreConnectorSpan(next,from,originalFrom,originalTo,freeTo?"to":"from"):next;
+}
+export function missingTopic(end:Anchor,map:MindMap|undefined):boolean{
+  return end.topicId!==undefined&&map!==undefined&&!Object.hasOwn(map.topics,end.topicId);
+}
+export function removedTopicEndpointPatches(doc:BoardDocument,map:MindMap):Extract<Patch,{op:"putObject"}>[]{
+  const patches:Extract<Patch,{op:"putObject"}>[]=[];
+  for(const id of incidentConnectorIds(doc,map.id)){
+    const line=doc.objects[id] as Connector;
+    const next=detachEndpoints(doc,line,end=>end.objectId===map.id&&missingTopic(end,map));
+    if(next!==line)patches.push({op:"putObject",value:next,automaticDetach:true});
+  }
+  return patches;
+}

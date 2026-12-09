@@ -2,19 +2,22 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { EditorSession } from "../session/editor.ts";
 import { MindMapInput } from "../features/mindmap-input.ts";
-import { deleteTopic,dropPlan,finishTopicDraft,foldTopic,getMap,moveTopic,newMindDraft,parentIndex,reorderTopic,setMindStyle,topicDraft,topSide,visibleTopic } from "../features/mindmap.ts";
+import { deleteTopic,dropPlan,finishTopicDraft,foldTopic,getMap,importTopicOutline,moveTopic,newMindDraft,parentIndex,reorderTopic,setMindStyle,topicDraft,topSide,visibleTopic } from "../features/mindmap.ts";
 import type { TopicDraft,TopicRef } from "../features/mindmap.ts";
 import { topicEditKey } from "../features/plain-text.ts";
-import { layoutMap,topicBoxes } from "../features/mindmap-layout.ts";
+import { layoutGroups,layoutMap,topicBox,topicBoxes } from "../features/mindmap-layout.ts";
 import { buildScene,hitTest } from "../scene/board.ts";
+import { mindPalette } from "../scene/mindmap-palette.ts";
+import { mindBranches } from "../scene/mindmap-branches.ts";
+import { appendFlattenedSegment } from "../core/path-geometry.ts";
 import { worldToScreen,screenToWorld } from "../core/geometry.ts";
 import { AssetVault } from "../features/image-assets.ts";
 import { decodeProject,encodeProject } from "../platform/project.ts";
 import { mixed } from "./fixtures/mixed.ts";
-import type { MindMap } from "../core/document.ts";
+import type { BoardDocument,MindMap,Topic } from "../core/document.ts";
 const p=(x:number,y:number)=>({x,y});
-function env(){
-  const e=new EditorSession(mixed,{offset:p(193,270),zoom:1.4});
+function env(document:BoardDocument=mixed){
+  const e=new EditorSession(document,{offset:p(193,270),zoom:1.4});
   const ready:TopicDraft[]=[];
   const query=(point:ReturnType<typeof p>)=>hitTest(buildScene(e.doc),screenToWorld(point,e.camera),5/e.camera.zoom);
   const mind=new MindMapInput(e,query,draft=>ready.push(draft));
@@ -32,6 +35,57 @@ function center(map:MindMap,id:string,offset=0){
   return p(box.at.x+box.width/2,box.at.y+box.height/2+offset);
 }
 
+test("directional sibling branches keep their vertical order when topic widths vary sharply",()=>{
+  const wide="电气设备安装、运行和调试前的操作步骤及验收记录".repeat(2);
+  const topic=(id:string,childIds:string[]=[],text=id):Topic=>({id,text,childIds,collapsed:false});
+  const data:Record<string,Topic>={
+    root:topic("root",["a","b","c","d"]),
+    a:topic("a",["side-a","side-b","side-c","side-d"]),b:topic("b",[],wide),c:topic("c",[],wide),d:topic("d"),
+    "side-a":topic("side-a"),"side-b":topic("side-b",[],wide),"side-c":topic("side-c",[],wide),"side-d":topic("side-d"),
+  };
+  for(const layout of ["left","right","balanced"] as const){
+    const topics=layout==="balanced"?{...data,root:topic("root",[...data.root.childIds,"opposite"]),
+      a:{...data.a,side:"right" as const},b:{...data.b,side:"right" as const},
+      c:{...data.c,side:"right" as const},d:{...data.d,side:"right" as const},
+      opposite:{...topic("opposite",[],wide),side:"left" as const}}:data;
+    const map:MindMap={...mixed.objects["map-a"],rootId:"root",topics,layout};
+    const rows=layoutMap(map),branches=[...mindBranches(map,rows)];
+    const inward=layout==="left"?-1:1;
+    for(const ids of [data.root.childIds,data.a.childIds]){
+      const paths=ids.map(id=>{
+        const branch=branches.find(line=>line.target===id)!;
+        const [from,c1,c2,to]=branch.points,entry=branch.points.at(-1)!;
+        const row=rows.find(row=>row.topic.id===id)!;
+        assert.deepEqual(entry,{x:row.box.at.x+(inward<0?row.box.width:0),y:row.box.at.y+row.box.height/2});
+        const path=[from];
+        for(const segment of branch.segments??[{from,to,controls:{c1,c2}}])appendFlattenedSegment(path,segment);
+        return path;
+      });
+      const start=paths[0][0].x,limit=Math.min(...paths.map(path=>inward*(path.at(-1)!.x-start)));
+      for(let distance=1;distance<limit;distance++){
+        const x=start+inward*distance;
+        const ys=paths.map(path=>{
+          const i=path.findIndex(point=>inward*(point.x-x)>=0),a=path[i-1],b=path[i];
+          return a.y+(b.y-a.y)*(x-a.x)/(b.x-a.x);
+        });
+        assert(ys.every((y,i)=>i===0||y>=ys[i-1]),`${layout}, ${ids[0]}, x=${x}: ${ys}`);
+      }
+    }
+    const scene=buildScene({...mixed,order:[map.id],objects:{[map.id]:map}})[0];
+    assert(scene.items.some(item=>item.kind==="path"&&item.segments?.length===2));
+  }
+
+  const embedded:MindMap={...mixed.objects["map-a"],rootId:"root",layout:"right",topics:{...data,
+    d:{...data.d,childIds:["extra"],branchStructure:{layout:"org"}},extra:topic("extra")}};
+  const [outer]=layoutGroups(embedded,layoutMap(embedded));
+  const [incoming,aroundFrame]=[...mindBranches(outer.view,outer.rows,outer.attachments)].filter(line=>line.target==="d");
+  assert.equal(incoming.segments?.length,2);
+  assert.equal(aroundFrame.segments,undefined);
+  assert.deepEqual(aroundFrame.points[0],incoming.points.at(-1));
+  const frameRoot=outer.attachments!.get("d")!.root;
+  assert.deepEqual(aroundFrame.points.at(-1),{x:frameRoot.at.x+frameRoot.width/2,y:frameRoot.at.y});
+});
+
 test("new independent map is staged without history; initial text and creation undo together",()=>{
   const {e}=env(),baseline=e.doc;
   const abandoned=newMindDraft(e,p(300,500));
@@ -41,6 +95,27 @@ test("new independent map is staged without history; initial text and creation u
   assert(!e.doc.objects[draft.map.id]);assert(finishTopicDraft(e,draft,"网络规划"));
   assert.equal(getMap(e,draft.map.id)?.topics[draft.topicId].text,"网络规划");assert.equal(e.history.past.length,1);
   e.undo();assert.strictEqual(e.doc,baseline);e.redo();assert.equal(e.doc.objects[draft.map.id].kind,"mindmap");
+});
+
+test("mind layout reuses recent settings and recomputes older settings after eviction or undo",()=>{
+  const {e}=env(),initial=getMap(e,"map-a")!,original=layoutMap(initial);
+  const tune=(spacing:number)=>setMindStyle(e,initial.id,initial.layout,initial.theme,{spacing});
+  assert(tune(25));
+  const recent=layoutMap(getMap(e,initial.id)!);
+  for(let spacing=26;spacing<44;spacing++){
+    assert(tune(spacing));
+    const map=getMap(e,initial.id)!;
+    assert.equal(map.topics,initial.topics);
+    layoutMap(map);
+    assert.equal(layoutMap({...map,spacing:25}),recent);
+  }
+  for(let i=0;i<19;i++)e.undo();
+  const fromUndo=layoutMap(getMap(e,initial.id)!);
+  assert.notEqual(fromUndo,original);
+  assert.deepEqual(fromUndo,original);
+  assert.equal(layoutMap(initial),fromUndo);
+  e.redo();
+  assert.equal(layoutMap(getMap(e,initial.id)!),recent);
 });
 
 test("child and sibling prepare and apply ordered trees; a root never gets a sibling",()=>{
@@ -91,6 +166,103 @@ test("fold hides descendants, focus falls back to visible ancestor; subtree dele
   assert.equal(deleteTopic(e,ref("child-a")),"root-a");
   assert(!getMap(e,"map-a")!.topics[child]);e.undo();assert.strictEqual(e.doc,prior);
 });
+
+function navigationEnv(){
+  const topics:Record<string,Topic>={};
+  function topic(id:string,childIds:readonly string[]=[],side?:Topic["side"]){
+    topics[id]={id,text:id,childIds,collapsed:false,...(side?{side}:{})};
+  }
+  topic("root-a",["left-top","left-middle","right-top","right-middle","right-bottom","left-bottom"]);
+  topic("left-top",["lt-only"],"left");
+  topic("left-middle",["lm-first","lm-last"],"left");
+  topic("left-bottom",["lb-first","lb-last"],"left");
+  topic("right-top",["rt-first","rt-last"],"right");
+  topic("right-middle",["rm-first","rm-center","rm-last"],"right");
+  topic("right-bottom",["rb-first","rb-center","rb-last"],"right");
+  for(const id of Object.values(topics).slice(1).flatMap(value=>value.childIds))topic(id);
+  const map:MindMap={...mixed.objects["map-a"],topics,scale:1.2};
+  const {e,mind}=env({...mixed,objects:{...mixed.objects,[map.id]:map}});
+  const current=()=>getMap(e,map.id)!;
+  const select=(id:string,fromTree=false)=>assert(mind.focus(map.id,id,fromTree));
+  function step(key:"left"|"right"|"up"|"down",id:string){
+    const before=e.doc,revision=e.history.revision,moved=mind.selected?.topicId!==id;
+    const box=mind.navigate("arrow"+key);
+    assert.deepEqual(mind.selected,ref(id),`Arrow ${key}`);
+    assert.deepEqual(box,moved?topicBox(mind.displayMap(current()),id)?.box:undefined);
+    assert.strictEqual(e.doc,before);
+    assert.equal(e.history.revision,revision);
+  }
+  return {e,mind,current,select,step};
+}
+
+test("horizontal arrows cross the root at the starting row and retrace both sides",()=>{
+  const {select,step}=navigationEnv();
+  select("right-top");
+  step("left","root-a");step("left","left-top");step("left","lt-only");step("left","lt-only");
+  step("right","left-top");step("right","root-a");step("right","right-top");
+  select("lb-last");
+  step("right","left-bottom");step("right","root-a");step("right","right-bottom");
+  step("left","root-a");step("left","left-bottom");step("left","lb-last");
+  select("right-middle");
+  step("left","root-a");step("left","left-middle");
+  select("right-top");step("left","root-a");
+  select("root-a");step("left","left-middle");
+});
+
+test("arrows follow the displayed side in one-sided layouts and enter the closest visible child",()=>{
+  const {e,select,step}=navigationEnv();
+  for(const side of ["left","right"] as const){
+    const inward=side==="left"?"right":"left";
+    assert(setMindStyle(e,"map-a",side,undefined));
+    select("right-middle"); // This topic retains its stored right-side preference in a left-only layout.
+    step(side,"rm-center");step(side,"rm-center");
+    step("up","rm-first");step("down","rm-center");step("down","rm-last");
+    step(inward,"right-middle");step(inward,"root-a");step(inward,"root-a");
+    step(side,"right-middle");step(side,"rm-last");
+  }
+});
+
+test("reversing horizontal arrows returns through a tall branch even when its neighbor is closer to the starting row",()=>{
+  const {e,current,select,step}=navigationEnv();
+  let child="rt-last";
+  for(let i=0;i<10;i++)child=add(e,ref("right-top"),"多行主题\n第二行\n第三行");
+  const map=current(),y=center(map,child).y;
+  assert(Math.abs(y-center(map,"right-middle").y)<Math.abs(y-center(map,"right-top").y));
+  select(child);
+  step("left","right-top");step("left","root-a");
+  step("right","right-top");step("right",child);
+});
+
+test("vertical arrows use visible rows at the same level, including across neighboring branches",()=>{
+  const {select,step}=navigationEnv();
+  select("right-top");
+  step("up","right-top");step("down","right-middle");step("down","right-bottom");step("down","right-bottom");
+  step("up","right-middle");
+  select("lt-only");
+  step("down","lm-first");step("down","lm-last");step("up","lm-first");step("up","lt-only");
+  select("root-a");step("up","left-middle");
+  select("root-a");step("down","left-bottom");
+  select("right-top");step("left","root-a");step("down","left-bottom");
+  step("right","root-a");step("left","left-bottom");
+});
+
+test("arrows respect folding, temporary tree reveals, and layout changes during navigation",()=>{
+  const {e,mind,current,select,step}=navigationEnv();
+  assert(foldTopic(e,ref("right-top")));
+  select("right-top");step("right","right-top");
+  select("rt-first",true);assert(mind.revealed);
+  step("left","right-top");assert(!mind.revealed);
+  step("right","right-top");assert(current().topics["right-top"].collapsed);
+  select("right-bottom");step("left","root-a");
+  assert(setMindStyle(e,"map-a","left",undefined));
+  step("left","right-middle");
+  select("root-a");assert(foldTopic(e,ref("root-a")));
+  for(const key of ["left","right","up","down"] as const)step(key,"root-a");
+  assert(mind.focus("map-b"));
+  for(const key of ["left","right","up","down"])assert.equal(mind.navigate("arrow"+key),undefined);
+  assert.deepEqual(mind.selected,ref("root-b","map-b"));
+});
+
 test("layout handles wrapped text, directional changes and per-map theme in the mixed scene",()=>{
   const {e}=env();
   const a=add(e,ref("child-a"),"很长的主题反复测试间距\n第二行以及余量".repeat(12));
@@ -102,7 +274,7 @@ test("layout handles wrapped text, directional changes and per-map theme in the 
   const top=computed.find(t=>t.topic.id===a)!,bottom=computed.find(t=>t.topic.id===b)!;
   assert(top.lines.length>1);assert(top.box.at.y+top.box.height<bottom.box.at.y);
   const root=buildScene(e.doc).find(g=>g.id==="map-a")?.items.find(x=>x.kind==="box");
-  assert(root?.kind==="box");assert.equal(root.fill,"#13564d");
+  assert(root?.kind==="box");assert.equal(root.fill,mindPalette("mint").root.fill);
   assert.strictEqual(e.doc.objects["map-b"],other);assert.strictEqual(e.doc.objects["link-main"],before);
   assert(setMindStyle(e,"map-a","right","warm"));
   assert(layoutMap(getMap(e,"map-a")!).every(t=>t.depth===0||t.box.at.x>0));
@@ -110,6 +282,42 @@ test("layout handles wrapped text, directional changes and per-map theme in the 
   const portable=decodeProject(encodeProject({...e.doc,order:e.doc.order.filter(id=>id!=="picture"),assets:{},objects:Object.fromEntries(Object.entries(e.doc.objects).filter(([id])=>id!=="picture"))},new AssetVault()));
   assert.deepEqual(portable.document.objects["map-a"],getMap(e,"map-a"));
 });
+
+test("directional layouts keep siblings compact and separate neighboring subtrees",()=>{
+  const topic=(id:string,text=id,childIds:readonly string[]=[]):Topic=>({id,text,childIds,collapsed:false});
+  const spacing=22,scale=1.4;
+  const map:MindMap={...mixed.objects["map-a"],rootId:"root",spacing,scale,topics:{
+    root:topic("root","后端程序",["access","approval"]),
+    access:{...topic("access","权限组",["access-first","access-last"]),side:"left"},
+    approval:{...topic("approval","预约审批",["approval-first","approval-last"]),side:"left"},
+    "access-first":topic("access-first","检查预约资格"),
+    "access-last":topic("access-last","校验权限\n确认时段",["detail"]),
+    detail:topic("detail","例如\n教师可预约\n学生不可预约\n查看时段说明"),
+    "approval-first":topic("approval-first","创建审批记录"),
+    "approval-last":topic("approval-last","同步结果"),
+  }};
+  for(const layout of ["left","balanced","right"] as const){
+    const view={...map,layout};
+    const box=(id:string)=>topicBox(view,id)!.box;
+    const bottom=(id:string)=>box(id).at.y+box(id).height;
+    const compactGap=box("approval-last").at.y-bottom("approval-first");
+    const beforeSiblingGap=spacing*scale*.8;
+    assert(compactGap>0&&compactGap<beforeSiblingGap);
+    const gapAboveDetail=Math.min(box("access-last").at.y,box("detail").at.y)-bottom("access-first");
+    assert(gapAboveDetail>0&&gapAboveDetail<beforeSiblingGap);
+    const branchGap=box("approval-first").at.y-Math.max(bottom("access-last"),bottom("detail"));
+    assert(branchGap>spacing*scale);
+  }
+
+  const embedded:MindMap={...map,layout:"left",topics:{...map.topics,
+    access:{...map.topics.access,branchStructure:{layout:"tree"}},
+    approval:{...map.topics.approval,branchStructure:{layout:"tree"}},
+  }};
+  const outer=layoutGroups(embedded,layoutMap(embedded))[0];
+  const accessFrame=outer.attachments!.get("access")!.frame,approvalFrame=outer.attachments!.get("approval")!.frame;
+  assert(approvalFrame.at.y-accessFrame.at.y-accessFrame.height>spacing*scale);
+});
+
 test("top-level reorder pins legacy implicit sides so unrelated branches do not flip",()=>{
   const {e}=env();
   const draft=newMindDraft(e,p(200,100));
@@ -137,9 +345,32 @@ test("mouse target preview marks valid reparent, rejects a cycle, and cancels wi
   assert(mind.down(2,"mouse",source));mind.move(2,valid);assert.equal(mind.decor().drop?.valid,true);
   mind.cancelPointer();assert(!mind.up(2,valid));assert.strictEqual(e.doc,before);
   assert(mind.down(3,"mouse",source));mind.move(3,valid);mind.up(3,valid);
-  assert.equal(parentIndex(getMap(e,map.id)!).get("child-a"),map.rootId);
+  assert.equal(parentIndex(getMap(e,map.id)!).get("child-a"),"child-b");
   assert.equal(topSide(getMap(e,map.id)!,"child-a"),topSide(map,"child-b"));
   assert.equal(mind.selected?.topicId,"child-a");e.undo();assert.strictEqual(e.doc,before);
+});
+
+test("Shift selects peers and their branches move together under an expanded target in tree order",()=>{
+  const {e,mind,screen}=env(),mapId="map-a";
+  const leaf=add(e,ref("child-a"),"保留子分支"),other=add(e,ref("root-a"),"另一个一级主题");
+  const target=add(e,ref("root-a"),"放置目标");
+  const existing=add(e,ref(target),"已有子节点");assert(foldTopic(e,ref(target)));
+  const before=getMap(e,mapId)!;
+  const tap=(topic:string,shift=false)=>{const p=screen(center(before,topic));assert(mind.down(1,"mouse",p,shift));mind.up(1,p);};
+  tap(other);tap(leaf,true);tap("child-a",true);
+  assert.deepEqual(new Set(e.selectedTopics.get(mapId)),new Set([other,leaf,"child-a"]));
+  const from=screen(center(before,leaf)),invalid=screen(center(before,other)),destination=screen(center(before,target));
+  assert(mind.down(2,"mouse",from));mind.move(2,invalid);assert.equal(mind.decor().drop?.valid,false);mind.up(2,invalid);
+  assert.strictEqual(getMap(e,mapId),before);
+  const revision=e.history.revision;
+  assert(mind.down(3,"mouse",from));mind.move(3,destination);assert(mind.decor().drop?.valid);mind.up(3,destination);
+  const after=getMap(e,mapId)!;
+  assert.equal(e.history.revision,revision+1);
+  assert.equal(after.topics[target].collapsed,false);
+  assert.deepEqual(after.topics[target].childIds,[existing,"child-a",other]);
+  assert.deepEqual(after.topics["child-a"].childIds,[leaf]);
+  assert.deepEqual(after.origin,before.origin);
+  e.undo();assert.strictEqual(getMap(e,mapId),before);
 });
 
 test("tap selects nested topic; top-edge drop reorders and a different map is not a valid drop target",()=>{
@@ -167,9 +398,47 @@ test("create gesture issues a draft; keyboard actions protect composition and su
   assert.equal(topicEditKey(key,false,true),undefined);
   assert.equal(topicEditKey({...key,isComposing:true},false,false),undefined);
   assert.equal(topicEditKey({...key,keyCode:229},false,false),undefined);
+  assert.equal(topicEditKey({...key,shiftKey:true},false,false),undefined,"allow the native textarea line break");
   assert.equal(topicEditKey({...key,ctrlKey:true},false,false),"newline");
+  assert.equal(topicEditKey({...key,metaKey:true},false,false),"newline");
   assert.equal(topicEditKey({...key,key:"Tab"},false,false),"child");
   assert.equal(topicEditKey({...key,key:"Tab",shiftKey:true},false,false),undefined);
   assert.equal(topicEditKey(key,false,false),"commit");
   assert.equal(topicEditKey({...key,key:"Escape"},false,false),"cancel");
+});
+
+test("pasted outlines accept mixed list markers and indentation and commit the full hierarchy once",()=>{
+  const {e}=env(),before=e.doc;
+  const outline="- 会议室预约与门禁系统升级需求\r\n  服务器\r\n    - 服务器迁移\r\n      将现有系统迁移至校内服务器\r\n    Linux 环境搭建\r\n  - 后端程序\r\n    .NET 10\r\n  - 微信小程序\r\n  - 嵌入式门禁系统开发";
+  const root=importTopicOutline(e,outline,p(240,340))!;
+  const map=getMap(e,root.mapId)!,labels=(map:MindMap,id:string)=>map.topics[id].childIds.map(child=>map.topics[child].text);
+  assert.equal(map.topics[root.topicId].text,"会议室预约与门禁系统升级需求");
+  assert.deepEqual(labels(map,root.topicId),["服务器","后端程序","微信小程序","嵌入式门禁系统开发"]);
+  const [server,backend]=map.topics[root.topicId].childIds;
+  assert.deepEqual(labels(map,server),["服务器迁移","Linux 环境搭建"]);
+  assert.deepEqual(labels(map,backend),[".NET 10"]);
+  assert.equal(e.history.past.length,1);
+  assert(foldTopic(e,ref(backend,map.id)));
+  const target={mapId:map.id,topicId:backend};
+  assert(importTopicOutline(e,"\\- 功能一\\\n&#x20; \\- 补充说明\\\n功能二\n\t保留 Windows 路径 C:\\",p(0,0),target));
+  const inserted=getMap(e,map.id)!;
+  assert.equal(inserted.topics[backend].collapsed,false);
+  assert.deepEqual(labels(inserted,backend),[".NET 10","功能一","功能二"]);
+  const [,first,second]=inserted.topics[backend].childIds;
+  assert.deepEqual(labels(inserted,first),["补充说明"]);
+  assert.deepEqual(labels(inserted,second),["保留 Windows 路径 C:\\"]);
+  assert.throws(()=>importTopicOutline(e,"- \n ",p(0,0),target),/至少一行/);
+  assert.strictEqual(getMap(e,map.id),inserted);
+  e.undo();assert.deepEqual(labels(getMap(e,map.id)!,backend),[".NET 10"]);
+  e.undo();e.undo();assert.strictEqual(e.doc,before);
+});
+
+test("pasted outlines keep explicit line breaks inside their topics",()=>{
+  const {e}=env();
+  const outline=[String.raw`- 预约计划\n审核规则`,String.raw`  - 提交\n\n确认`,String.raw`  - C:\\notes`].join("\r\n");
+  const root=importTopicOutline(e,outline,p(240,340))!,map=getMap(e,root.mapId)!;
+  const topic=map.topics[root.topicId];
+  assert.equal(topic.text,"预约计划\n审核规则");
+  assert.deepEqual(topic.childIds.map(id=>map.topics[id].text),["提交\n\n确认",String.raw`C:\notes`]);
+  assert.deepEqual(layoutMap(map).find(row=>row.topic.id===topic.childIds[0])?.lines,["提交","","确认"]);
 });

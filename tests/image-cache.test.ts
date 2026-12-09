@@ -2,7 +2,8 @@ import test from "node:test";
 import type {TestContext} from "node:test";
 import assert from "node:assert/strict";
 import {setImmediate as tick} from "node:timers/promises";
-import {ImageCache,decodeBrowserImage} from "../app/image-cache.ts";
+import {ImageCache,decodeBrowserImage,releaseBitmap} from "../app/image-cache.ts";
+import {PictureImports} from "../app/picture-imports.ts";
 import type {Bitmap} from "../app/image-cache.ts";
 import {inspectImage} from "../features/image-assets.ts";
 import {cacheFixture,cacheId,cachePNG} from "./fixtures/cache-images.ts";
@@ -89,6 +90,40 @@ test("an offscreen failure is discarded and an in-progress file decode shares th
   assert.equal(cache.get(ids[3]),wanted.bitmap);assert.equal(peak(),1);cache.reset();
 });
 
+test("picture imports bound waiting bytes and read only the first file before a switch or close",async()=>{
+  const active=Promise.withResolvers<void>(),started:number[]=[];
+  let signal:AbortSignal|undefined,held=false;
+  const imports=new PictureImports(()=>held,()=>{});
+  const input=(id:number)=>(s:AbortSignal)=>{
+    started.push(id);
+    if(id===0){signal=s;return active.promise;}
+    return Promise.resolve();
+  };
+  const size=5_072_913;
+  for(let id=0;id<12;id++)assert.equal(imports.enqueue(size,input(id)),id<3);
+  assert(imports.busy);assert.deepEqual(started,[0]);
+  imports.cancel();assert(signal?.aborted);assert(!imports.busy);
+  held=true;
+  for(let i=20;i<25;i++)assert.equal(imports.enqueue(1,input(i)),i<24);
+  active.resolve();await tick();assert.deepEqual(started,[0]);
+  held=false;imports.resume();await tick();
+  assert.deepEqual(started,[0,20,21,22,23]);assert(!imports.busy);
+});
+
+test("an aborted file queued behind another decode never reaches the native decoder",async t=>{
+  const {requests}=setup(t),bytes=cachePNG(42),header=inspectImage(bytes);
+  const live=decodeBrowserImage(bytes,header),stop=new AbortController();
+  const skipped=decodeBrowserImage(bytes,header,{signal:stop.signal});
+  const rejection=assert.rejects(skipped,{name:"AbortError"});
+  stop.abort();await tick();
+  assert.equal(requests.length,1);
+  const picture=handle();
+  requests[0].resolve(picture.bitmap);
+  assert.equal((await live).handle,picture.bitmap);
+  await rejection;
+  assert.equal(requests.length,1);assert.equal(picture.closes(),0);
+});
+
 test("an extremely thin source stays within the per-preview pixel allowance after integer rounding",async t=>{
   const oldBitmap=globalThis.createImageBitmap,oldDoc=globalThis.document,raw=handle(24_000_000,1);
   const reduced={width:0,height:0,getContext:()=>({drawImage(){}})};
@@ -97,4 +132,33 @@ test("an extremely thin source stays within the per-preview pixel allowance afte
   t.after(()=>{globalThis.createImageBitmap=oldBitmap;globalThis.document=oldDoc;});
   const bytes=cachePNG(1),result=await decodeBrowserImage(bytes,{mime:"image/png",width:24_000_000,height:1});
   assert.equal(raw.closes(),1);assert.deepEqual([result.handle.width,result.handle.height],[1_500_000,1]);
+});
+
+test("a large PNG preview uses a sized bitmap, and raster export and EXIF use native dimensions",async t=>{
+  const oldBitmap=globalThis.createImageBitmap,oldDoc=globalThis.document;
+  const bytes=Buffer.from(cachePNG(1));
+  bytes.writeUInt32BE(2000,16);bytes.writeUInt32BE(2000,20);
+  const calls:({options?:ImageBitmapOptions;picture:ReturnType<typeof handle>})[]=[];
+  const makeCanvas=()=>({width:0,height:0,getContext:()=>({drawImage(){}})});
+  globalThis.createImageBitmap=(async(_blob:Blob,options?:ImageBitmapOptions)=>{
+    const picture=handle(options?.resizeWidth??2000,options?.resizeHeight??2000);
+    calls.push({options,picture});
+    return picture.bitmap;
+  }) as typeof createImageBitmap;
+  globalThis.document={createElement:makeCanvas} as unknown as Document;
+  t.after(()=>{globalThis.createImageBitmap=oldBitmap;globalThis.document=oldDoc;});
+  const header=inspectImage(bytes),preview=await decodeBrowserImage(bytes,header);
+  assert.deepEqual(calls[0].options,{resizeWidth:1224,resizeHeight:1224,resizeQuality:"high"});
+  assert.equal(preview.handle,calls[0].picture.bitmap);
+  assert.deepEqual([preview.width,preview.height],[2000,2000]);
+  releaseBitmap(preview.handle);assert.equal(calls[0].picture.closes(),1);
+  const raster=await decodeBrowserImage(bytes,header,{exportRaster:true});
+  assert.equal(calls[1].options,undefined);assert.equal(calls[1].picture.closes(),1);
+  assert.deepEqual([raster.handle.width,raster.handle.height],[1224,1224]);
+  releaseBitmap(raster.handle);assert.deepEqual([raster.handle.width,raster.handle.height],[0,0]);
+  const exif=Buffer.from([0,0,0,0,101,88,73,102,0,0,0,0]);
+  const oriented=Buffer.concat([bytes.subarray(0,33),exif,bytes.subarray(33)]);
+  assert.equal(inspectImage(oriented).exif,true);
+  const prior=await decodeBrowserImage(oriented,header);
+  assert.equal(calls[2].options,undefined);releaseBitmap(prior.handle);
 });

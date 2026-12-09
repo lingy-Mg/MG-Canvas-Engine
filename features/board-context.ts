@@ -1,0 +1,74 @@
+import {isImageAsset,objectById} from "../core/document.ts";
+import type {BoardDocument,BoardObject,Id} from "../core/document.ts";
+import {flowGroupOf} from "../core/flow-groups.ts";
+import {walkTopics} from "../core/topic-tree.ts";
+import {reject} from "./board-commands.ts";
+import {graphemePrefix} from "./text-layout.ts";
+import {DEFAULT_SECTION_TITLE} from "../core/section.ts";
+
+export const CONTEXT_FORMAT="mgcanvas-context/1";
+const TEXT_LIMIT=512;
+export type ContextKind=BoardObject["kind"]|"topic"|"cell";
+export type ContextQuery={ids?:readonly Id[];kind?:ContextKind;query?:string;offset?:number;limit?:number};
+type Entry={kind:ContextKind;id:Id;topicId?:Id;text?:string}&Record<string,unknown>;
+
+function objectEntry(doc:BoardDocument,item:BoardObject):Entry{
+  const {id,kind}=item,group=flowGroupOf(doc,id),base={id,kind,...(group?{group}:{})};
+  switch(item.kind){
+    case "shape":return {...base,shape:item.shape,text:item.label,...(item.content?{contentKind:item.content.kind}:{}),
+      ...(item.assetId?{assetId:item.assetId}:{})};
+    case "connector":return {...base,text:item.label,from:item.from,to:item.to,arrow:item.arrow};
+    case "mindmap":return {...base,rootId:item.rootId,layout:item.layout,text:item.topics[item.rootId].text};
+    case "text":return {...base,text:item.text};
+    case "table":return {...base,rows:item.cells.length,cols:item.cells[0].length};
+    case "section":return {...base,text:item.title.trim()||DEFAULT_SECTION_TITLE,description:item.description,color:item.color};
+    case "image":{
+      const asset=doc.assets[item.assetId];
+      return isImageAsset(asset)?{...base,assetId:asset.id,mime:asset.mime,pixelWidth:asset.pixelWidth,pixelHeight:asset.pixelHeight}:base;
+    }
+    case "attachment":{
+      const asset=doc.assets[item.assetId];
+      return {...base,text:item.name,assetId:item.assetId,...(!isImageAsset(asset)?{byteLength:asset.byteLength}:{})};
+    }
+    default:return base;
+  }
+}
+
+function* contextEntries(doc:BoardDocument,ids:readonly Id[],kind:ContextKind|undefined):Generator<Entry>{
+  for(const id of ids){
+    const item=doc.objects[id];
+    if(!kind||kind===item.kind)yield objectEntry(doc,item);
+    if(item.kind==="mindmap"&&(!kind||kind==="topic")){
+      for(const {topic,parentId,depth,position} of walkTopics(item)){
+        yield {kind:"topic",id,topicId:topic.id,parentId,depth,position,collapsed:topic.collapsed,
+          childCount:topic.childIds.length,text:topic.text};
+      }
+    }
+    if(item.kind==="table"&&(!kind||kind==="cell")){
+      for(const [row,cells] of item.cells.entries())for(const [col,cell] of cells.entries()){
+        yield {kind:"cell",id,row,col,text:cell.text};
+      }
+    }
+  }
+}
+
+export function readBoardContext(doc:BoardDocument,{ids,kind,query,offset=0,limit=20}:ContextQuery,title?:string){
+  for(const id of ids??[])if(!objectById(doc,id))reject("NOT_FOUND","Unknown object ID: "+id);
+  const needle=query?.trim().normalize("NFC");
+  const pattern=needle&&new RegExp(needle.replace(/[.*+?^${}()|[\]\\]/g,"\\$&"),"iu");
+  const entries:Entry[]=[];
+  let skipped=0,nextOffset:number|null=null;
+  for(const entry of contextEntries(doc,ids??doc.order,kind)){
+    const source=(pattern?entry.text?.normalize("NFC"):entry.text)??"";
+    const match=pattern?pattern.exec(source):null;
+    if(pattern&&!match&&!pattern.test(entry.topicId??entry.id))continue;
+    if(skipped<offset){skipped++;continue;}
+    if(entries.length===limit){nextOffset=offset+entries.length;break;}
+    if(entry.text!==undefined&&entry.text.length>TEXT_LIMIT){
+      const start=graphemePrefix(source,Math.max(0,(match?.index??0)-80)).length;
+      entries.push({...entry,text:graphemePrefix(source.slice(start),TEXT_LIMIT),textTruncated:true});
+    }else entries.push(entry);
+  }
+  return {format:CONTEXT_FORMAT,board:{id:doc.id,title:title&&graphemePrefix(title,TEXT_LIMIT),schemaVersion:doc.schemaVersion,objectCount:doc.order.length},
+    offset,nextOffset,entries};
+}

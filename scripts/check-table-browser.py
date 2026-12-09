@@ -5,7 +5,9 @@ from io import BytesIO
 from pathlib import Path
 
 from PIL import Image
+from project_test_utils import project_payload
 from playwright.sync_api import expect, sync_playwright
+from workspace_browser_controls import open_header_disclosure, set_workspace_theme
 from ai.render_png import local_browser
 
 
@@ -296,8 +298,9 @@ def check(page, context, preview, shots):
 
     def export():
         with page.expect_download() as pending:
+            open_header_disclosure(page, "file-history")
             page.locator("#project-export").click()
-        return json.loads(Path(pending.value.path()).read_text(encoding="utf-8"))
+        return project_payload(Path(pending.value.path()).read_bytes())
 
     def tables():
         return [item for item in export()["document"]["objects"].values() if item["kind"] == "table"]
@@ -569,7 +572,7 @@ def check(page, context, preview, shots):
     # Read painted glyphs and cell fill from the canvas in both themes.
     fills = {}
     for theme in ("dark", "light"):
-        page.locator(f'label:has(#theme-{theme})').click()
+        set_workspace_theme(page, theme)
         page.evaluate("()=>new Promise(requestAnimationFrame)")
         area = chrome.bounding_box()
         pixels = canvas.evaluate("""(canvas,b)=>{
@@ -645,6 +648,7 @@ def check(page, context, preview, shots):
         driver.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": [
             {"x": x, "y": y, "id": i + 1} for i, (x, y) in enumerate(points)]})
 
+    page.locator("#toggle-creation").click()
     page.locator("#tool-table").click()
     bounds = canvas.bounding_box()
     x, y = bounds["x"] + 46, bounds["y"] + 220

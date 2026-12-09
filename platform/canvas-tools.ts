@@ -1,5 +1,7 @@
+import {MAX_CELL_TEXT} from "../core/table.ts";
+import {MIND_LAYOUTS} from "../core/document.ts";
 import {drawingShapes,flowDirections} from "../features/flow-drawing-model.ts";
-import {MAX_LABEL_LENGTH} from "../features/plain-text.ts";
+import {MAX_LABEL_LENGTH,MAX_TOPIC_LENGTH} from "../features/plain-text.ts";
 
 /** The page, WebMCP registration and local MCP transport share these JSON Schema definitions. */
 export type ToolSchema={
@@ -16,6 +18,7 @@ const text=(maxLength:number):ToolSchema=>({type:"string",maxLength});
 const stableId:ToolSchema={type:"string",pattern:"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$",description:"Stable document ID."};
 const ids:ToolSchema={type:"array",items:stableId,minItems:1,maxItems:100,uniqueItems:true};
 const integer:ToolSchema={type:"integer"},size:ToolSchema={type:"integer",minimum:1};
+const index:ToolSchema={type:"integer",minimum:0};
 const point=schemaObject({x:integer,y:integer},["x","y"]);
 const write={
   baseRevision:{type:"string",minLength:1,maxLength:160,description:"Exact revision from canvas_read or the last successful write."},
@@ -24,21 +27,30 @@ const write={
 const shape=choice("rect","diamond","triangle"),port=choice("north","east","south","west");
 const label=text(MAX_LABEL_LENGTH);
 const labelFontSize:ToolSchema={type:"integer",minimum:8,maximum:72,description:"Native node or edge label size in world pixels at 100% zoom."};
-const nodeFields={id:stableId,label,labelFontSize,shape,width:size,height:size,fill:text(128),stroke:text(128)};
+const labelDirection=choice("horizontal","vertical");
+const nodeFields={id:stableId,label,labelFontSize,labelDirection,shape,width:size,height:size,fill:text(128),stroke:text(128)};
 const edgeFields={id:stableId,from:stableId,to:stableId,fromPort:port,toPort:port,label,labelFontSize,
   routing:choice("straight","orthogonal","curve"),arrow:choice("none","start","end","both"),stroke:text(128)};
 const op=(name:string,fields:Record<string,ToolSchema>,required:string[])=>schemaObject({op:{const:name},...fields},["op",...required]);
 const endpoint:ToolSchema={oneOf:[
-  schemaObject({kind:{const:"anchor"},objectId:stableId,portId:port},["kind","objectId","portId"]),
+  schemaObject({kind:{const:"anchor"},objectId:stableId,topicId:stableId,portId:port},["kind","objectId","portId"]),
   schemaObject({kind:{const:"free"},point},["kind","point"]),
 ]};
-const updateFields:ToolSchema={type:"object",properties:{at:point,origin:point,width:size,height:size,labelFontSize,from:endpoint,to:endpoint},
-  description:"Changed native fields only, e.g. {label}, {at:{x,y}} or {text}. To rewire a connector, set from or to to {kind:'anchor',objectId,portId}. Use canvas_read detail full to inspect other fields."};
+const updateFields:ToolSchema={type:"object",properties:{at:point,origin:point,width:size,height:size,labelFontSize,labelDirection,from:endpoint,to:endpoint},
+  description:"Changed native fields only, e.g. {label}, {at:{x,y}} or {text}. To rewire a connector, set from or to to {kind:'anchor',objectId,portId}. For a mind-map port, use the map as objectId, add topicId, and choose east or west. Use canvas_read detail full to inspect other fields."};
 const editOperation:ToolSchema={oneOf:[
+  op("mindmap",{id:stableId,rootId:stableId,x:integer,y:integer,markdown:text(100000),layout:choice(...MIND_LAYOUTS)},["id","x","y","markdown"]),
+  op("addTopic",{id:stableId,topicId:stableId,newId:stableId,relation:choice("child","sibling"),text:text(MAX_TOPIC_LENGTH)},["id","topicId","relation"]),
+  op("deleteTopic",{id:stableId,topicId:stableId},["id","topicId"]),
+  op("moveTopic",{id:stableId,topicId:stableId,targetId:stableId,place:choice("child","before","after"),side:choice("left","right")},["id","topicId","targetId","place"]),
+  op("setMapLayout",{id:stableId,layout:choice(...MIND_LAYOUTS)},["id","layout"]),
+  op("setBranchSide",{id:stableId,topicId:stableId,side:choice("left","right")},["id","topicId","side"]),
   op("node",{...nodeFields,x:integer,y:integer},["id","x","y"]),
   op("edge",edgeFields,["id","from","to"]),
   op("update",{id:stableId,group:stableId,fields:updateFields},["id","fields"]),
   op("remove",{id:stableId,group:stableId},["id"]),
+  op("topic",{id:stableId,topicId:stableId,fields:schemaObject({text:text(MAX_TOPIC_LENGTH),collapsed:{type:"boolean"}})},["id","topicId","fields"]),
+  op("cell",{id:stableId,row:index,col:index,text:text(MAX_CELL_TEXT)},["id","row","col","text"]),
 ]};
 const graph=schemaObject({
   direction:choice(...flowDirections),
@@ -46,12 +58,18 @@ const graph=schemaObject({
   edges:{type:"array",maxItems:1000,items:schemaObject({id:stableId,from:stableId,to:stableId,label,arrow:choice("end","none","both")},["from","to"])},
   groups:{type:"array",maxItems:1000,items:schemaObject({id:stableId,label,nodeIds:{type:"array",minItems:1,maxItems:1000,uniqueItems:true,items:stableId}},["id","nodeIds"])},
 },["nodes","edges"]);
+export const outlineFields={map:text(MAX_TOPIC_LENGTH),branch:text(MAX_TOPIC_LENGTH),depth:index,includeIds:{type:"boolean"}};
+export const canvasReadSchema=schemaObject({scope:choice("board","selection","viewport"),ids,...outlineFields,
+  kind:{...choice("shape","connector","text","mindmap","ink","image","attachment","path","table","section","topic","cell"),description:"Row type. topic and cell require detail:context."},
+  query:text(256),detail:choice("summary","full","context","outline"),offset:index,limit:{type:"integer",minimum:1,maximum:100},
+  baseRevision:{...write.baseRevision,description:"Optional exact document revision from the previous page. A changed document returns STALE."},
+});
+export const diskReadSchema=schemaObject({...canvasReadSchema.properties,scope:choice("board"),detail:choice("outline","context","full")});
 export const canvasToolDefinitions=[
-  {name:"canvas_read",description:"Inspect the open board, selection and camera. Use ids, a text query, or selection/viewport scope to get screenText (font sizes in CSS pixels by ID) with each result page. Filter by kind and page with nextOffset. Full native objects are limited to 10 per page.",
-    inputSchema:schemaObject({scope:choice("board","selection","viewport"),ids,kind:choice("shape","connector","text","mindmap","ink","image","path","table"),
-      query:text(256),detail:choice("summary","full"),offset:{type:"integer",minimum:0},limit:{type:"integer",minimum:1,maximum:100}}),
+  {name:"canvas_read",description:"Use detail:outline for a board directory or Markdown tree. Set map and optional branch by exact title or ID, depth relative to that root, includeIds for editing. Default map depth is one, branch depth is unlimited. Page using nextOffset and baseRevision. Use detail:context to search topics, endpoints or cells; full returns up to ten native objects.",
+    inputSchema:canvasReadSchema,
     annotations:{readOnlyHint:true}},
-  {name:"canvas_edit",description:"Atomically create positioned nodes and bound edges, update fields or remove objects by stable ID. Node x/y locate the top-left in integer world units. Use the group ID for member edits. One successful batch is one undo step.",
+  {name:"canvas_edit",description:"Atomically edit the board by stable ID. Create a mindmap from Markdown, add, rename, move or delete topics, set layout or branch side. Create nodes and bound edges, update or remove objects, edit table cells. Use the group ID for member edits. One successful batch is one undo step.",
     inputSchema:schemaObject({...write,label:text(160),operations:{type:"array",minItems:1,maxItems:1000,items:editOperation}},["baseRevision","operationId","operations"])},
   {name:"canvas_draw_flow",description:"Add a laid-out flowchart in one undo step. Supply exactly one of graph (unused document IDs and optional groups) or mermaid (local IDs; one level of subgraph). Returns editable node/edge ID maps and groups with actual id, titleId and nodeIds.",
     inputSchema:schemaObject({...write,graph,mermaid:text(100000),origin:point},["baseRevision","operationId"])},

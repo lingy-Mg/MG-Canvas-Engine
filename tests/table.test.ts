@@ -137,7 +137,7 @@ test("whole table and rectangular formatting, automatic theme ink and portable T
   assert.equal(pasteCells(fresh(),a,'"原样粘贴')!.cells[0][0].text,'"原样粘贴');
   for(const theme of ["light","dark"] as const){
     const ink=standaloneInk(cellAppearance(table,table.cells[0][0]),theme);
-    assert.ok(contrastRatio(ink,canvasThemes[theme].handle)!>=4.5);
+    assert.ok(contrastRatio(ink,canvasThemes[theme].table)!>=4.5);
   }
   assert.equal(pasteCells(table,a,"x".repeat(MAX_CELL_TEXT+1)),undefined);
   assert.equal(pasteCells(table,a,"x\t".repeat(256)+"x"),undefined);

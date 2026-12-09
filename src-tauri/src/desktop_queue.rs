@@ -29,6 +29,7 @@ struct Work {
     executing: Option<(String, Reply)>,
     completed: Option<String>,
     generation: u64,
+    closed: bool,
 }
 
 #[derive(Default)]
@@ -44,6 +45,9 @@ impl Queue {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed).to_string();
         {
             let mut work = self.work.lock().unwrap();
+            if work.closed {
+                return closed_result();
+            }
             if work.queued.len() >= pipe::CAPACITY {
                 return Failure::new("BUSY", "The workbench already has pending requests").result();
             }
@@ -88,7 +92,7 @@ impl Queue {
                 let changed = self.changed.notified();
                 {
                     let mut work = self.work.lock().unwrap();
-                    if work.generation != generation {
+                    if work.closed || work.generation != generation {
                         return None;
                     }
                     if work.executing.is_none() {
@@ -147,6 +151,25 @@ impl Queue {
         }
         self.changed.notify_waiters();
     }
+
+    pub fn close(&self) {
+        let mut work = self.work.lock().unwrap();
+        work.closed = true;
+        let executing = work.executing.take();
+        for send in work
+            .queued
+            .drain(..)
+            .map(|(_, send)| send)
+            .chain(executing.map(|(_, send)| send))
+        {
+            let _ = send.send(closed_result());
+        }
+        self.changed.notify_waiters();
+    }
+}
+
+fn closed_result() -> Value {
+    super::desktop_windows::closed_workbench().result()
 }
 
 #[cfg(test)]

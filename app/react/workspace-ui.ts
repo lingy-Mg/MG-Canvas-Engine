@@ -1,6 +1,8 @@
 import {initialMeter} from "../frame-meter.ts";
 import type {CSSProperties} from "react";
 import type {TopicTreeView} from "../topic-tree.ts";
+import type {MindOutlineView} from "../mind-outline-editor.ts";
+import type {ElementNoteView} from "../element-note-view.ts";
 
 export type ControlState = {
   caption?:string; selected?:boolean; hidden?:boolean; disabled?:boolean; inert?:boolean;
@@ -23,13 +25,23 @@ export class ViewState<T>{
 export type LayerEntry={id:string;key:number;kind:string;glyph:string;label:string;title:string;group?:string;
   accessible:string;locked:boolean;hidden:boolean;visibility:string;selected:boolean};
 export type MenuEntry={key:string;label?:string;shortcut?:string;disabled?:boolean;hidden?:boolean;description?:string;
-  dropNode?:string;arrange?:string;group?:string;flowLayout?:string;separator?:boolean;status?:boolean;run?:()=>void};
+  dropNode?:string;arrange?:string;group?:string;flowLayout?:string;separator?:boolean;status?:boolean;checked?:boolean;
+  children?:MenuEntry[];run?:()=>void};
+export type DesktopFilePage="start"|"new"|"open"|"recover"|"export";
+type AndroidMenuPage="menu"|"settings"|"tablet-settings";
 export class WorkspaceUI {
   readonly frameMeter=new ViewState(initialMeter);
   readonly layers=new ViewState<readonly LayerEntry[]>([]);
   readonly searchVersion=new ViewState(0);
   readonly topics=new ViewState<TopicTreeView|undefined>(undefined);
+  readonly mindOutline=new ViewState<MindOutlineView|undefined>(undefined);
+  readonly elementNotes=new ViewState<ElementNoteView|undefined>(undefined);
+  readonly desktopDrafts=new ViewState<readonly {id:string;modified:number;restore:()=>void}[]|undefined>(undefined);
+  readonly desktopFilePage=new ViewState<DesktopFilePage>("start");
+  readonly androidMenuPage=new ViewState<AndroidMenuPage>("menu");
+  readonly desktopRecent=new ViewState<readonly string[]|undefined>(undefined);
   readonly menu=new ViewState<readonly MenuEntry[]>([]);
+  readonly submenu=new ViewState<readonly MenuEntry[]>([]);
   private controls=new Map<string,ViewState<Readonly<ControlState>>>();
   private actions=new Map<string,Map<string,(event:Event)=>void>>();
   control(id:string){

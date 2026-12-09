@@ -10,29 +10,32 @@ import type {ShapeTransform} from "./shape-properties.ts";
 import { objectById } from "../core/document.ts";
 import {isCard} from "../core/document.ts";
 import {cardLayout,minimumCardWidth} from "../features/card-content.ts";
-import { completeInsertion,createHistory, dispatch, groupEdits, redo, undo } from "../core/history.ts";
-import { localToWorld, moveZoomAnchor, panBy, rectBetween, screenToWorld, worldToScreen, zoomAt } from "../core/geometry.ts";
+import { completeInsertion,createHistory,createValidatedHistory, dispatch, groupEdits, redo, undo } from "../core/history.ts";
+import { gridPoint, localToWorld, moveZoomAnchor, panBy, rectBetween, screenToWorld, worldToScreen, zoomAt } from "../core/geometry.ts";
 import {pathFrame,pathHandleBox,transformPath} from "../core/path-transform.ts";
 import type {PathFrame} from "../core/path-transform.ts";
-import { constrainRotation,cornerPoint,dragRotation,resizable,resizeAroundOpposite } from "./resize.ts";
+import { constrainRotation,cornerPoint,dragRotation,resizable,resizeAroundOpposite,rotatable } from "./resize.ts";
+import { SECTION_MIN } from "../core/section.ts";
 import type { BoxHandle,Resizable,ResizeOptions } from "./resize.ts";
 import {resizeTextWidth,textWidthTravel} from "./text-width.ts";
 import type {TextEdge} from "./text-width.ts";
 import {resizeTableBand} from "../features/table-geometry.ts";
 import type {TableDivider} from "../features/table-geometry.ts";
 import type {TableObject} from "../core/table.ts";
-import { moveObjects, movePatches, objectOrigin, planMapOrigin, planMove } from "./transform.ts";
+import { moveObjects, movePatches, objectOrigin, planMapOrigin } from "./transform.ts";
+import {planBoardMove} from "../scene/section-move.ts";
 import type {DragAlignment} from "./drag-alignment.ts";
 import type { MovePlan, MovePreview, ObjectCopies } from "./transform.ts";
 import type { BoardDocument,Id,TextObject,VectorPath } from "../core/document.ts";
+import type { ValidatedDocument } from "../core/document.ts";
 import type { Box,Camera, Point, Rect } from "../core/geometry.ts";
-import type { ChangeSet, History, Transaction } from "../core/history.ts";
+import type { ChangeSet, History, HistoryResult, Transaction } from "../core/history.ts";
 
 export type Tool = "select" | "hand";
 export type DragSetup={plan:MovePlan;alignment?:DragAlignment;copies?:ObjectCopies};
 type PrepareDrag=(ids:readonly Id[],camera:Camera,copy:boolean)=>DragSetup|undefined;
 type MarqueeHit=(world:Rect,topics:Map<Id,Set<Id>>)=>readonly Id[];
-type MarqueeSelection={ids:readonly Id[];topics:Map<Id,Set<Id>>;count:number};
+type MarqueeSelection=Readonly<{ids:readonly Id[];topics:ReadonlyMap<Id,ReadonlySet<Id>>;count:number}>;
 const emptyMarquee:MarqueeHit=()=>[];
 function elementCount(ids:readonly Id[],topics:ReadonlyMap<Id,ReadonlySet<Id>>){
   let count=ids.length;
@@ -42,7 +45,8 @@ function elementCount(ids:readonly Id[],topics:ReadonlyMap<Id,ReadonlySet<Id>>){
 type Active = Readonly<{ point: Point; type: string }>;
 type Gesture =
   | { kind: "pending"; id: number; start: Point; target?: Id; action: "drag" | "pan" | "marquee" | "tap" | "resize";
-      shift:boolean; tapSelect:boolean; moved:boolean; copy?:boolean; bypass?:boolean; dragIds?:readonly Id[]; drag?:DragSetup; resize?:ResizeOptions&{item:Resizable} }
+      shift:boolean; tapSelect:boolean; moved:boolean; copy?:boolean; bypass?:boolean; centersOnly?:boolean;
+      dragIds?:readonly Id[]; drag?:DragSetup; delta?:Point; resize?:ResizeOptions&{item:Resizable} }
   | { kind: "pinch"; ids: [number, number]; midpoint: Point; distance: number }
   | { kind: "rotate"; id:number; item:Resizable; pivot:Point; start:Point; rawAngle:number; moved:boolean }
   | { kind:"pathTransform"; id:number; item:VectorPath; frame:PathFrame; box:Box; pivot:Point; start:Point;
@@ -112,7 +116,8 @@ export class EditorSession {
   }
   private permittedHistory(){
     if(this.historyAccess?.state===this.state)return this.historyAccess;
-    const allowed=(frame:History["past"][number]|undefined)=>Boolean(frame&&preservesLayerLocks(this.doc,frame.doc,frame.forward,this.locked));
+    const allowed=(frame:History["past"][number]|undefined)=>Boolean(frame&&
+      preservesLayerLocks(this.doc,frame.kind==="geometry"?this.doc:frame.doc,frame.forward,this.locked));
     return this.historyAccess={state:this.state,undo:allowed(this.state.past.at(-1)),redo:allowed(this.state.future.at(-1))};
   }
   get canUndo():boolean{return this.permittedHistory().undo;}
@@ -147,9 +152,23 @@ export class EditorSession {
   get busy(): boolean { return this.pointers.size > 0; }
   get navigating():boolean{return this.gesture?.kind==="pinch"||this.gesture?.kind==="pending"&&this.gesture.action==="pan";}
   get draggingObjects():boolean{return this.gesture?.kind==="pending"&&this.gesture.action==="drag";}
+  previewsOnFrame(id:number):boolean{
+    const g=this.gesture;
+    return g?.kind==="pending"&&g.id===id&&g.moved&&(g.action==="drag"||g.action==="marquee");
+  }
+  repeatsPointerPreview(id:number,screen:Point,snap:boolean,bypass:boolean):boolean{
+    const g=this.gesture,point=this.pointers.get(id)?.point;
+    return g?.kind==="pending"&&g.id===id&&g.moved&&point?.x===screen.x&&point.y===screen.y&&
+      (g.action==="marquee"||g.action==="drag"&&g.bypass===bypass&&g.centersOnly===snap);
+  }
   get draggingCopies():boolean{return this.gesture?.kind==="pending"&&this.gesture.action==="drag"&&this.gesture.copy===true;}
+  get dragTranslation():{plan:MovePlan;delta:Point}|undefined{
+    const g=this.gesture;
+    if(g?.kind==="pending"&&g.drag&&!g.copy&&g.delta&&this.preview?.objects.size)return {plan:g.drag.plan,delta:g.delta};
+  }
   get alignmentGuides(){return this.gesture?.kind==="pending"?this.gesture.drag?.alignment?.guides:undefined;}
   get alignmentBypassed(){return this.gesture?.kind==="pending"&&this.gesture.bypass===true;}
+  get alignmentCentersOnly(){return this.gesture?.kind==="pending"&&this.gesture.centersOnly===true;}
   get rotating(): boolean { return this.gesture?.kind==="rotate"; }
   get pathTransforming():boolean {return this.gesture?.kind==="pathTransform";}
   get resizingText():boolean {return this.gesture?.kind==="textWidth";}
@@ -234,19 +253,48 @@ export class EditorSession {
     return this.keep(this.picked.filter(item=>!unit.has(item)));
   }
   select(id?: Id, shift=false): void { if(this.pick(id,shift)){if(this.transforming||this.draggingObjects)this.cancel();else this.emit();} }
-  selectAll():void { const inGroup=Boolean(this.groupScope)||this.topicRanges.size>0;if(this.topicRanges.size)this.topicRanges=new Map();this.groupScope=undefined;if(this.keep(this.doc.order)||inGroup){if(this.transforming||this.draggingObjects)this.cancel();else this.emit();} }
+  toggleTopic(mapId:Id,topicId:Id,focused?:{mapId:Id;topicId:Id}):void {
+    const map=objectById(this.doc,mapId);
+    if(this.busy||map?.kind!=="mindmap"||this.isHidden(mapId)||!Object.hasOwn(map.topics,topicId))return;
+    const ranges=new Map(this.topicRanges);
+    if(focused&&this.picked.includes(focused.mapId))ranges.set(focused.mapId,new Set([focused.topicId]));
+    const topics=new Set(ranges.get(mapId));
+    if(topics.has(topicId))topics.delete(topicId);else topics.add(topicId);
+    if(topics.size)ranges.set(mapId,topics);else ranges.delete(mapId);
+    this.topicRanges=ranges;
+    this.keep(topics.size?[...this.picked,mapId]:this.picked.filter(id=>id!==mapId));
+    this.emit();
+  }
+  selectObjects(ids:readonly Id[]):void {
+    const inGroup=Boolean(this.groupScope)||this.topicRanges.size>0;
+    if(this.topicRanges.size)this.topicRanges=new Map();
+    this.groupScope=undefined;
+    if(this.keep(ids)||inGroup){if(this.transforming||this.draggingObjects)this.cancel();else this.emit();}
+  }
+  selectAll():void {this.selectObjects(this.doc.order);}
   setTool(tool: Tool): void { this.cancel(); this.tool = tool; this.emit(); }
-  setCamera(camera: Camera): void { this.camera = camera; if(this.transforming||this.draggingObjects)this.cancel();else this.emit(); }
+  setCamera(camera: Camera): void {
+    if(camera.zoom===this.camera.zoom&&camera.offset.x===this.camera.offset.x&&camera.offset.y===this.camera.offset.y)return;
+    this.camera=camera;
+    if(this.transforming||this.draggingObjects)this.cancel();else this.emit();
+  }
   zoomAt(screen: Point, factor: number): void { this.setCamera(zoomAt(this.camera, screen, this.camera.zoom * factor)); }
   pan(delta: Point): void { this.setCamera(panBy(this.camera, delta)); }
   wheel(screen: Point, delta: Point, zoom: boolean): void {
     if (this.busy) return;
-    if (zoom) this.zoomAt(screen, Math.exp(Math.max(-1, Math.min(1, -delta.y * 0.003))));
+    if (zoom) {
+      if (delta.y) this.zoomAt(screen, Math.exp(Math.max(-1, Math.min(1, -delta.y * 0.003))));
+    }
     else this.pan({ x:-delta.x, y:-delta.y });
   }
   open(doc: BoardDocument, saved: boolean): void {
+    this.switchBoard(createHistory(doc),saved);
+  }
+  openValidated(doc:ValidatedDocument,saved:boolean):void{
+    this.switchBoard(createValidatedHistory(doc),saved);
+  }
+  private switchBoard(state:History,saved:boolean):void{
     this.resetPointers();
-    const state=createHistory(doc);
     this.state=state;this.groupScope=undefined;this.visibility.clear();this.locked.clear();this.locksRevision++;this.historyAccess=undefined;
     this.savedRevision = saved ? 0 : -1;
     this.sessionId = Symbol("board session");
@@ -272,15 +320,19 @@ export class EditorSession {
     if(r.state===this.history)return;
     this.state=r.state;this.keep(this.picked);this.emit(r.changeSet);
   }
+  private accepts(result:HistoryResult,report:boolean):boolean{
+    if(!preservesLayerLocks(this.doc,result.state.doc,result.changeSet,this.locked)){
+      if(report)this.onLockedEdit?.();
+      return false;
+    }
+    if(preservesLayerLocks(this.doc,result.state.doc,result.changeSet,this.hiddenIds))return true;
+    if(report)this.onHiddenEdit?.();
+    return false;
+  }
   private proposal(transaction:Transaction,report=false){
     try{
-      const r=dispatch(this.history,transaction);
-      if(r.state===this.state)return;
-      if(!preservesLayerLocks(this.doc,r.state.doc,r.changeSet,this.locked)){
-        if(report)this.onLockedEdit?.();return;
-      }
-      if(preservesLayerLocks(this.doc,r.state.doc,r.changeSet,this.hiddenIds))return r;
-      if(report)this.onHiddenEdit?.();
+      const result=dispatch(this.history,transaction);
+      if(result.state!==this.state&&this.accepts(result,report))return result;
     }catch(error){
       // An invalid final overlap or numeric transform must not publish partial history.
       if(!(error instanceof Error && error.name==="DocumentValidationError"))throw error;
@@ -304,9 +356,24 @@ export class EditorSession {
     }
     this.keep(selected??this.picked);this.emit(r);return true;
   }
+  /** Stage the validated result once. Publish resource bytes before notifying document observers. */
+  commitBatchEdit(transaction:Transaction,generation:symbol,stageAssets:()=>void):"unchanged"|"conflict"|"committed" {
+    const previous=this.state;
+    const result=dispatch(previous,transaction);
+    if(result.state===previous)return "unchanged";
+    if(this.busy||this.generation!==generation||!this.accepts(result,true))return "conflict";
+    const locks=this.lockRevision,visibility=this.visibilityRevision;
+    stageAssets();
+    if(this.busy||this.generation!==generation||this.state!==previous)return "conflict";
+    if((this.lockRevision!==locks||this.visibilityRevision!==visibility)&&!this.accepts(result,true))return "conflict";
+    this.state=result.state;
+    this.keep(this.picked);
+    this.emit(result.changeSet);
+    return "committed";
+  }
   moveSelection(delta:Point):boolean {
     if(this.busy||!this.picked.length||this.selectionLocked)return false;
-    const r=this.apply({label:"微移对象",patches:movePatches(moveObjects(planMove(this.doc,this.picked,undefined,this.hiddenIds),delta))});
+    const r=this.apply({label:"微移对象",patches:movePatches(moveObjects(planBoardMove(this.doc,this.picked,this.hiddenIds),delta))});
     if(r)this.emit(r);
     return Boolean(r);
   }
@@ -335,7 +402,7 @@ export class EditorSession {
     if(!origin)return false;
     const delta={x:values.x-origin.x,y:values.y-origin.y};
     if(!delta.x&&!delta.y)return false;
-    const moved=moveObjects(planMove(this.doc,this.picked,undefined,this.hiddenIds),delta);
+    const moved=moveObjects(planBoardMove(this.doc,this.picked,this.hiddenIds),delta);
     const r=this.apply({label:"修改对象变换",patches:movePatches(moved)});
     if(r)this.emit(r);
     return Boolean(r);
@@ -388,13 +455,15 @@ export class EditorSession {
       this.gesture={kind:"pathTransform",id,item:box,frame,box:outline,pivot,start:screen,axis,moved:false,rawAngle:0,angle:0,scale:1};
       this.emit();return;
     }else if(options&&resizable(box)){
-      if("rotate" in options){
+      if("rotate" in options&&rotatable(box)){
         const pivot=worldToScreen(localToWorld({x:box.width/2,y:box.height/2},box),this.camera);
         this.gesture={kind:"rotate",id,item:box,pivot,start:screen,rawAngle:box.rotation,moved:false};
         this.emit();return;
       }
-      this.gesture={kind:"pending",id,start:screen,target:options.id,action:"resize",shift:false,tapSelect:false,moved:false,resize:{...options,item:box}};
-      return;
+      if("corner" in options){
+        this.gesture={kind:"pending",id,start:screen,target:options.id,action:"resize",shift:false,tapSelect:false,moved:false,resize:{...options,item:box}};
+        return;
+      }
     }
     const target = !useHand && hit && !this.isHidden(hit) && objectById(this.doc,hit) ? hit : undefined;
     const isTouch = type === "touch";
@@ -414,14 +483,22 @@ export class EditorSession {
     }
   }
   setMoveBypass(bypass:boolean):void{
+    this.refreshMoveSnap(this.alignmentCentersOnly,bypass);
+  }
+  setMoveCenterSnap(centersOnly:boolean):void{
+    this.refreshMoveSnap(centersOnly,this.alignmentBypassed);
+  }
+  private refreshMoveSnap(centersOnly:boolean,bypass:boolean):void{
     const g=this.gesture;
     if(g?.kind!=="pending"||g.action!=="drag"||!g.moved)return;
-    const held=this.pointers.get(g.id);if(held)this.move(g.id,held.point,false,bypass);
+    const held=this.pointers.get(g.id);if(held)this.move(g.id,held.point,centersOnly,bypass);
   }
   move(id: number, screen: Point, snap=false,bypass=false): void {
     const old = this.pointers.get(id);
     if (!old) return;
-    this.pointers.set(id, { ...old, point:screen });
+    if(this.repeatsPointerPreview(id,screen,snap,bypass))return;
+    const samePoint=old.point.x===screen.x&&old.point.y===screen.y;
+    if(!samePoint)this.pointers.set(id,{ ...old,point:screen });
     const g = this.gesture;
     if (!g || g.kind === "blocked") return;
     if (g.kind === "pinch") {
@@ -430,10 +507,10 @@ export class EditorSession {
       if (!a || !b) return;
       const midpoint = centre(a,b), distance = dist(a,b);
       const scale = g.distance > 2 && distance > 2 ? distance / g.distance : 1;
-      this.camera = moveZoomAnchor(this.camera, g.midpoint, midpoint, scale);
+      const camera = moveZoomAnchor(this.camera, g.midpoint, midpoint, scale);
       g.midpoint = midpoint;
       g.distance = distance;
-      this.emit();
+      this.setCamera(camera);
     } else if(g.kind==="tableBand"&&g.id===id){
       const coord=g.divider.axis==="row"?"y":"x",travel=screen[coord]-g.start[coord];
       if(!g.moved&&Math.abs(travel)<(old.type==="touch"?8:3))return;
@@ -491,7 +568,7 @@ export class EditorSession {
       if(g.action==="resize"&&g.resize){
         const {id,item,corner,lockRatio}=g.resize;
         const delta=sub(screenToWorld(screen,this.camera),screenToWorld(g.start,this.camera));
-        const minimum=item.kind==="table"?{width:item.cells[0].length*32,height:item.cells.length*24}:
+        const minimum=item.kind==="section"?SECTION_MIN:item.kind==="table"?{width:item.cells[0].length*32,height:item.cells.length*24}:
           isCard(item)?{width:minimumCardWidth(item.content.kind),height:48}:undefined;
         let geometry=resizeAroundOpposite(item,corner,delta,lockRatio,minimum);
         if(isCard(item)&&geometry!==item){
@@ -502,20 +579,23 @@ export class EditorSession {
         this.emit();return;
       }
       if(g.action==="marquee"){
-        if(!this.marquee||old.point.x!==screen.x||old.point.y!==screen.y)this.marquee=rectBetween(g.start,screen);
+        this.marquee=rectBetween(g.start,screen);
         this.emit();return;
       }
       if(g.action!=="drag"||!g.dragIds)return;
       if(!g.drag){
         const prepared=this.prepareDrag?.(g.dragIds,this.camera,Boolean(g.copy));
         if(g.copy&&!prepared?.copies){g.action="tap";this.emit();return;}
-        g.drag=prepared??{plan:planMove(this.doc,g.dragIds,undefined,this.hiddenIds)};
+        g.drag=prepared??{plan:planBoardMove(this.doc,g.dragIds,this.hiddenIds)};
       }
       const {plan,alignment,copies}=g.drag;
       if(!plan.movers.length&&!plan.connectors.length)return;
       const raw=sub(screenToWorld(screen,this.camera),screenToWorld(g.start,this.camera));
-      g.bypass=bypass;
-      const delta=alignment?.resolve(raw,bypass)??raw;
+      const priorGuides=alignment?.guides,modified=g.bypass!==bypass||g.centersOnly!==snap;
+      g.bypass=bypass;g.centersOnly=snap;
+      const delta=gridPoint(alignment?.resolve(raw,bypass,snap)??raw);
+      if(!modified&&g.delta?.x===delta.x&&g.delta.y===delta.y&&priorGuides===alignment?.guides)return;
+      g.delta=delta;
       const objects=moveObjects(plan,delta);
       if(copies){
         // Fully bound connectors without bends follow their copied endpoints and
@@ -530,7 +610,7 @@ export class EditorSession {
       this.emit();
     }
   }
-  private resolveMarquee(hit:MarqueeHit):MarqueeSelection|undefined{
+  marqueeSelection(hit:MarqueeHit):MarqueeSelection|undefined{
     const area=this.marquee,g=this.gesture;
     if(!area||g?.kind!=="pending"||g.action!=="marquee")return;
     const cached=this.marqueeCache;
@@ -552,7 +632,6 @@ export class EditorSession {
     this.marqueeCache={area,camera:this.camera,picked:this.picked,ranges:this.topicRanges,hit,result};
     return result;
   }
-  marqueeElementCount(hit:MarqueeHit):number{return this.resolveMarquee(hit)?.count??0;}
   invalidateMarqueeHits(){this.marqueeCache=undefined;}
   up(id: number, screen: Point, hitMarquee?:MarqueeHit, snap=false,bypass=false): void {
     if (!this.pointers.has(id)) return;
@@ -574,8 +653,8 @@ export class EditorSession {
           g.kind==="textWidth"?"调整文字行宽":g.kind==="pathTransform"?(g.axis?"等比缩放路径":"旋转路径"):g.kind==="rotate"?"旋转对象":g.action==="resize"?"调整对象尺寸":"移动对象";
         change=this.apply({label,patches:movePatches(this.preview.objects)});
       } else if (g.kind==="pending"&&g.action==="marquee" && this.marquee) {
-        const result=this.resolveMarquee(hitMarquee??emptyMarquee)!;
-        this.topicRanges=result.topics;
+        const result=this.marqueeSelection(hitMarquee??emptyMarquee)!;
+        this.topicRanges=new Map([...result.topics].map(([id,topics])=>[id,new Set(topics)]));
         this.keep(result.ids);
         this.onMarqueeCommit?.();
       } else if (g.kind==="pending"&&(g.action!=="pan" || (g.tapSelect&&!g.moved))) {

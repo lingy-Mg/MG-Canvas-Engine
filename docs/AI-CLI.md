@@ -1,40 +1,47 @@
-# AI 绘图技能与 CLI
+# AI 画板 CLI
 
-## 安装与使用绘图技能
+首次安装、聊天提示词和完整流程见[安装和使用 AI 绘图](AI-Quickstart.md)。本页提供磁盘工具、实时工作台和源码 CLI 的命令参考。
 
-安装 Node.js 和 Python 3 后，在目标项目目录执行一条对应的命令。
+## Python 与原生 CLI
 
-| 客户端 | 项目内安装 |
-| --- | --- |
-| Codex | `npx skills add lingy-Mg/MG-Canvas-Engine --skill mg-canvas-diagrams -a codex --copy` |
-| Claude Code | `npx skills add lingy-Mg/MG-Canvas-Engine --skill mg-canvas-diagrams -a claude-code --copy` |
-
-加 `-g` 可安装到个人目录。本地克隆安装时，把 `lingy-Mg/MG-Canvas-Engine` 换成源码目录的绝对路径。手动给 Codex 安装时，复制整个 `skills/mg-canvas-diagrams/` 目录到项目的 `.agents/skills/` 或个人的 `~/.agents/skills/`，保留示例、参考文件和许可。GitHub 来源可加 `@标签` 或 `@完整提交号` 固定版本。[安装命令参考](https://github.com/vercel-labs/skills/blob/main/docs/commands.md#skills-add)
-
-### 用随附画板试用
-
-在 Codex 输入「`$mg-canvas-diagrams` 读取技能自带的 `examples/mixed-layout.mgcanvas`，展开『上线排期』分支」。在 Claude Code 中，把开头换成「使用 mg-canvas-diagrams 技能」。也可以从 GitHub 克隆的源码根目录直接运行脚本，只需 Python 3。
+0.2.20 安装目录提供 `ai-tools/mgcanvas.py`。轻量读取在本机用 Python 标准库完成。需要建图、校验或更新工程时调用同目录安装的原生 CLI，PNG 一律由软件渲染器生成。下面的命令在安装目录执行。
 
 ```powershell
-$skill = 'skills/mg-canvas-diagrams'
-$board = Join-Path $skill 'examples/mixed-layout.mgcanvas'
-$tool = Join-Path $skill 'examples/mgcanvas.py'
-python -X utf8 $tool read $board
-python -X utf8 $tool read $board --map release-map --branch '上线排期'
-python -X utf8 $tool read $board --notes
+$tool = '.\ai-tools\mgcanvas.py'
+python -X utf8 $tool tools --op addTopic
+python -X utf8 $tool new 后端.mgcanvas --markdown 需求.md
+python -X utf8 $tool new 审批.mgcanvas --mermaid 审批.mmd
+python -X utf8 $tool read 后端.mgcanvas --map '后端程序' --branch '管理员密码'
+python -X utf8 $tool inspect 后端.mgcanvas --query '管理员密码'
+python -X utf8 $tool verify 后端.mgcanvas
+python -X utf8 $tool png 后端.mgcanvas --out 后端.png
 ```
 
-### 制图、改图和导出
+修改时用 `inspect` 返回的 `revision` 和 ID 执行 `apply <工程> --rev <修订> --ops <操作数组.json>`。原生等效入口有 `mgcanvas.exe disk-tools`、`new --out`、`read --file`、`apply --file ... --batch ...` 和 `verify --file`，可在工作台关闭时运行。完整批次包含 `baseRevision`、`operationId` 和 `operations`。磁盘读取默认返回整板目录，`--args-file` 或 `--stdin` 可传 `{"detail":"outline","map":"后端程序","branch":"管理员密码","includeIds":true}`。定向查找用 `context`，已知 ID 时用 `{"detail":"full","ids":["对象ID"]}`。磁盘和实时窗口分别使用自身的修订。磁盘的 `apply` 在原子替换文件前再次核对修订，已有文件保持原始编码。
 
-- 新建画板时，可让助手「用 mg-canvas-diagrams 把 `审批.mmd` 做成可编辑流程图，保存为 `审批流程.mgcanvas`」。如果配有支持 `flowchart` 的后端，助手可直接调用 `new --mermaid`。
-- 修改现有画板时，提供文件名和具体节点或分支。助手先读取对象 ID 和工程修订，再提交修改，并重读核对。要修改当前 Windows 工作台中尚未保存的内容，明确说「修改当前窗口」。
-- 分享时索要可继续编辑的 `.mgcanvas`。如需 PNG，请提供整板、某个对象或区域的范围。渲染由 Windows CLI 和 WebView2 执行。
+制图技能随附的 `examples/mgcanvas.py` 支持 `read <工程> --notes --query <关键词>` 搜索流程节点、连线和脑图主题的备注。默认输出摘要，加 `--full` 可读取多行正文。读取只需 Python 标准库，ZIP 工程按清单读取。需要编辑备注时，用支持该字段的磁盘后端按 ID 提交，并重新读取核对。[备注操作示例](../skills/mg-canvas-diagrams/references/project.md#元素备注)
 
-GitHub 技能包包含 Python 脚本、示例和说明。编辑和渲染需要另行提供对应的工具。现有 Windows 0.2.0 发行包可用于其支持的旧格式渲染和实时控制。较新的 ZIP 工程、备注编辑、Markdown 或 Mermaid 磁盘导入及原生区域截图，需要支持相应能力的构建。可在计划制图前用 `mgcanvas.py tools` 检查实际后端，再按[磁盘工具用法](../skills/mg-canvas-diagrams/references/project.md#默认工作流)指定配套 CLI 或 Node 源码。
+当前窗口用 `canvas_read` 的 `outline` 直接读取未保存的已提交内容。原生脑图可在 `canvas_edit` 内传 `{"op":"mindmap","id":"backend","x":0,"y":0,"markdown":"# 后端程序\n\n- 审批"}` 新建。分支增删、移动、布局和侧别复用磁盘 CLI 的同名操作。源码 CLI 同样提供 `outline --file` 或 `outline --session`。[磁盘操作示例](../skills/mg-canvas-diagrams/references/project.md)
 
 ## Windows 桌面工作台
 
-Windows 安装包从 0.2.0 起包含控制台程序 `mgcanvas.exe`。从安装目录运行，或用安装目录下该文件的完整路径。打开平时使用的 MG Canvas 工作台后，同一 Windows 用户和登录会话中的 CLI 会自动连接该窗口。桌面控制通过本机命名管道，无需启动开发服务。0.1.0 工作台没有此控制入口。
+Windows 安装包从 0.2.0 起包含控制台程序 `mgcanvas.exe`。从安装目录运行，或用安装目录下该文件的完整路径。打开平时使用的 图个明白工作台后，同一 Windows 用户和登录会话中的 CLI 会自动连接该窗口。桌面控制通过本机命名管道，无需启动开发服务。0.1.0 工作台没有此控制入口。
+
+### 构建、兼容性与本地图片
+
+`mgcanvas.exe --version` 返回版本号和 `buildId`。`buildId` 是当前 CLI 可执行文件的 SHA-256，带 `sha256.` 前缀。比较构建时使用这个字段。`disk-tools` 的 `project` 列出该构建可读取的工程格式、文档版本和已公布的功能标识，同时列出磁盘编辑操作及 PNG 选项能力。
+
+`verify --file PATH` 成功时返回工程的 `requirements`。其中 `schemaVersion` 是文档版本，`features` 包含工程用到的功能。例如元素备注项返回 `elementNotes`、总数和最多 100 个备注路径。遇到文档校验错误时，`path` 指向第一条问题，`issues` 包含最多 100 条对象字段路径和原因，`issueCount` 是问题总数。错误 `objects.issue-01.note` 指向该对象的备注，`objects.issue-01.notePreview` 指向该对象上的不受支持字段。交付时可结合需求和目标构建能力排查，再用目标构建验证实际文件。
+
+磁盘 `apply` 支持 `addImageFile`。图片路径用绝对路径或相对于 CLI 运行目录的路径，`value` 使用普通原生 `image` 或图片节点 `shape` 的完整字段，`assetId` 在操作和对象中一致。把下面的操作和读取到的 `baseRevision`、新的 `operationId` 放进同一个批次。需要还原遮挡顺序时，可在同批最后添加 `order` 操作。
+
+```json
+{"op":"addImageFile","path":"素材/登录页.png","assetId":"login-photo","value":{"id":"login-image","kind":"image","assetId":"login-photo","at":{"x":40,"y":80},"width":320,"height":568,"rotation":0}}
+```
+
+批次 JSON 只传路径和对象数据，图片字节由 CLI 本地读取。每张图片最多 8 MiB，工程资源总额最多 48 MiB，批次参数仍受 1 MiB 限制。CLI 按图片内容识别格式并内嵌原始字节。所有操作校验完成后才保存。图片缺失、内容无效或修订冲突时，工程保留原有数据。
+
+### 实时工作台
 
 ```powershell
 $mg = '.\mgcanvas.exe'
@@ -45,7 +52,7 @@ $state = & $mg read | ConvertFrom-Json
 $state.objects | Format-Table id,kind,label
 ```
 
-Explorer 双击已关联的 `.mgcanvas` 文件会打开桌面工作台。已有工作台时，文件交给当前窗口。`mgcanvas open` 同样沿用打开项目的流程，包括对活动编辑和未保存内容的检查。`NO_WINDOW` 表示需要先打开工作台。
+Explorer 双击已关联的 `.mgcanvas` 文件会打开桌面工作台。已打开多个窗口时，桌面 CLI 和 Explorer 打开请求使用最近获得焦点的工作台窗口。`mgcanvas open` 同样沿用打开项目的流程，包括对活动编辑和未保存内容的检查。`NO_WINDOW` 表示需要先打开工作台。
 
 `tools` 返回实时工具目录、输入 Schema 和注解。`read` 等同于 `call canvas_read`。每次 `call` 接受一个 JSON 参数对象，省略时使用 `{}`。中文参数可通过 UTF-8 文件 `--args-file PATH` 传入，支持 BOM。自动化也可用 `--stdin` 或 `--args-file -` 写入 UTF-8 标准输入，再关闭输入流。单次命令在标准输出返回一行 JSON，中文和其他非 ASCII 字符用 JSON 转义保留。
 
@@ -74,9 +81,12 @@ $drawing = & $mg call canvas_draw_flow --args-file $argsPath | ConvertFrom-Json
 & $mg export --out 'C:\Boards\会议室副本.mgcanvas'
 & $mg png --active --out 'C:\Boards\会议室全图.png'
 & $mg png --file 'C:\Boards\会议室副本.mgcanvas' --id flow-submit --scale 2 --out 'C:\Boards\提交节点.png'
+& $mg png --file 'C:\Boards\会议室副本.mgcanvas' --region '812,148,765,674' --scale 2 --out 'C:\Boards\修改密码区.png'
 ```
 
-`export` 导出工作台当前已提交的工程和原始图片。`png --active` 读取同一快照及其 `revision`，`png --file` 可以在关掉工作台后运行。桌面 PNG 使用系统 WebView2。省略 `--id` 时渲染全图，缩放默认为 `auto`，也可以指定 `0.05` 至 `8`。成功的输出包含绝对 `path`、`bytes`、`sha256`，PNG 还包含像素宽高、实际倍率、世界坐标范围和偏移。工程和 PNG 的输出都要求目标路径尚不存在。打开工程的 UTF-8 文件上限为 72 MiB，工具参数上限为 1 MiB。
+`export` 导出工作台当前已提交的工程和原始图片。`png --active` 读取同一快照及其 `revision`。`png --file` 直接读取磁盘工程，可以在未启动工作台时运行。桌面 PNG 使用隐藏且不激活的系统 WebView2 渲染器。`--id` 渲染一个对象，`--region X,Y,WIDTH,HEIGHT` 按世界坐标裁切，保留区域内所有可见对象的叠放顺序，区域截图不加外边距。省略两者时渲染全图。缩放默认为 `auto`，也可以指定 `0.05` 至 `8`。成功的输出包含绝对 `path`、`bytes`、`sha256`，PNG 还包含像素宽高、实际倍率、世界坐标范围和偏移。工程和 PNG 的输出都要求目标路径尚不存在。打开工程的 UTF-8 文件上限为 72 MiB，工具参数上限为 1 MiB。
+
+`self-test [--out PATH]` 使用同一个后台渲染器检查内置样例的编辑、撤销重做、工程重开和 PNG 像素。成功时 JSON 的 `checks` 字段列出通过的检查，指定 `--out` 时还会保存样例图。[安装版后台自检](Device-Testing.md#安装版后台自检)
 
 | 退出码 | 含义 |
 | --- | --- |
@@ -87,6 +97,12 @@ $drawing = & $mg call canvas_draw_flow --args-file $argsPath | ConvertFrom-Json
 | 5 | 工作台可能已执行请求，结果待核对 |
 
 开发时可用 `python -B scripts/check-desktop-cli.py --cli <mgcanvas.exe> --gui <mg-canvas-desktop.exe>` 验证这两个已构建的桌面程序。检查使用独立实例名称 `MGCANVAS_INSTANCE` 和独立的 WebView2 数据目录。
+
+### 外部保存与实时协作
+
+Windows 工作台会检查当前窗口打开的 `.mgcanvas` 原文件。外部编辑器保存后，空闲且没有未保存修改的画板会在约一秒内开始载入。工作台会先校验工程和内嵌图片，保留同一画板的缩放、视角和仍存在的所选对象，并从这次载入开始记录撤销历史。文件暂时缺失、正在写入或校验失败时，窗口会保留当前画板并继续检查。脚本可先在同目录写完整工程，再用原子替换更新原文件。
+
+当前窗口有未保存修改时，两份内容会分别保留。此时保存原路径会检测到磁盘版本变化，使用「文件 → 另存为」可把窗口里的修改保存到新文件。需要人和 AI 在同一窗口持续编辑时，优先使用上文的 CLI 或 MCP 工具。AI 读取当前修订后提交批次，修改会立即显示在画布上，并进入同一份撤销历史。修改完成后可用 Ctrl+S 写入磁盘。
 
 ## 仓库中的 Node CLI
 
@@ -115,6 +131,8 @@ node scripts/mgcanvas.mjs serve --file "$demo\board.mgcanvas" --session "$demo\s
 
 在第二个窗口运行以下命令。批次同时修改流程节点和脑图根主题。页面会立即显示两处修改，按一次撤销即可还原两处。
 
+脑图主题的 `text` 可以包含多行。直接编写 JSON 时用 `"text":"预约评审\n确认时间"`。在代码中构造参数时，先写入真实换行，再交给 JSON 编码器。
+
 ```powershell
 $demo = Join-Path $env:TEMP 'mgcanvas-first-session'
 $session = Join-Path $demo 'session.json'
@@ -124,7 +142,7 @@ $batch = @{
   operationId = [guid]::NewGuid().ToString()
   operations = @(
     @{ op='update'; id='flow-submit'; fields=@{label='审批完成'} }
-    @{ op='topic'; id='mind-booking'; topicId='topic-root'; fields=@{text='预约评审'} }
+    @{ op='topic'; id='mind-booking'; topicId='topic-root'; fields=@{text="预约评审`n确认时间"} }
   )
 }
 $batch | ConvertTo-Json -Depth 12 | Set-Content -Encoding utf8 "$demo\batch.json"
@@ -166,9 +184,9 @@ node scripts/mgcanvas.mjs verify --file "$demo\offline.zip"
 }
 ```
 
-一个 stdio 进程启动时固定到一个会话凭证。可把 `--session` 固定为一个绝对路径，每次先结束旧桥接，再用同一路径启动新桥接、打开它新打印的授权地址，并重启客户端里的 MG Canvas MCP 连接。这样复用同一份客户端配置。若异常退出留下旧描述符，确认旧桥接已停止后清理该文件，再用同一路径启动。需要同时连接多张画板时，为每张画板配置不同的描述符路径和 MCP 连接。stdio 通过本机桥接工作，浏览器无需 WebMCP。
+一个 stdio 进程启动时固定到一个会话凭证。可把 `--session` 固定为一个绝对路径，每次先结束旧桥接，再用同一路径启动新桥接、打开它新打印的授权地址，并重启客户端里的 Map It Out MCP 连接。这样复用同一份客户端配置。若异常退出留下旧描述符，确认旧桥接已停止后清理该文件，再用同一路径启动。需要同时连接多张画板时，为每张画板配置不同的描述符路径和 MCP 连接。stdio 通过本机桥接工作，浏览器无需 WebMCP。
 
-本地联调需要 Python 的官方 `mcp` SDK、`playwright` 和已安装的 Chrome。构建后运行 `python scripts/check-mcp-browser.py`，它会复制示例工程，在独立的可见 Chrome 窗口验证工具目录、批量编辑、旧修订拒绝、撤销和授权页隔离。
+本地联调需要 Python 的官方 `mcp` SDK、`playwright` 和已安装的 Chrome。构建后运行 `python scripts/check-mcp-browser.py`，它会复制示例工程，在无头 Chrome 中验证工具目录、批量编辑、旧修订拒绝、撤销和授权页隔离。
 
 内部桥接沿用 `POST /cli` 与页面轮询。命令 `tools/list` 的页面返回值为 `{tools}`，`tools/call` 的参数为 `{name, arguments}`，页面返回 MCP 工具结果。传输错误保留会话错误码，结果未知时先按页面工具说明核对修订与原操作 ID。适配器按顺序转发请求，已发给页面的命令由原会话收尾。会话描述符和授权地址均含凭证，应保存在本机。
 
@@ -223,7 +241,7 @@ await call("canvas_view", { action: "fit", ids: drawing.nodeIds, measureIds: [dr
 
 会话 `apply` 收不到响应时，先用 `receipt --session ... --id ...` 查询。`appliedRevision` 是该批次生效时的修订，`revision` 是当前修订。在原会话内，相同 ID 和相同批次可以取回旧结果。更改已用 ID 的内容返回 `ID_CONFLICT`，新 ID 提交旧修订返回 `STALE`。页重载、会话重启、找不到凭证或磁盘命令断连时，先读取当前文件或编辑页并核对内容，再决定是否创建新批次。每个会话最多保留 4096 个成功批次的回执，容量用尽时可保存再开始新会话。
 
-回环地址是 `127.0.0.1`，默认由系统分配端口。页面与 CLI 分用各自的随机凭证。服务校验端口对应的 Host 与 Origin，只接受已声明的命令，保存目标固定在启动时指定的工程。关闭启动命令即可停止服务。异常退出遗留的锁会报告 `BUSY`，应先核对锁文件中记录的进程和当前磁盘内容。磁盘并发保证覆盖采用此锁的写入者；其他程序直接改文件时会在替换前再次检查。
+回环地址是 `127.0.0.1`，默认由系统分配端口。页面与 CLI 分用各自的随机凭证。服务校验端口对应的 Host 与 Origin，只接受已声明的命令，保存目标固定在启动时指定的工程。关闭启动命令即可停止服务。开发 CLI 会回收能确认由本机已退出进程留下、且属于同一项目的锁和暂存内容。活跃锁、旧式锁和无法确认归属的锁会报告 `BUSY`。桌面工作台和开发 CLI 使用同一路径的保存锁。直接写文件的程序可照常操作，工作台和 CLI 会在替换前复核磁盘版本。
 
 | 退出码 | 含义 |
 | --- | --- |
@@ -273,8 +291,8 @@ node scripts/mgcanvas.mjs inspect @target --map mind-booking
 | --- | --- | --- |
 | `addTopic` | `id, topicId, relation`，可选 `newId, text` | `child` 加为末个子主题，`sibling` 紧随参照主题，两种操作都会展开父主题。根不能添加同级。根级子主题沿用 UI 侧别规则。空文字采用“新主题”，输入按页面规则处理换行和 800 个 UTF-16 单元的字素边界。返回新 `topicId`、`parentId`、从零开始的 `position`、实际文字和显示侧别 |
 | `deleteTopic` | `id, topicId` | 按根至叶的树序返回 `removedIds` 及保留的 `parentId`，折叠的后代也会删除。根主题、未知主题、锁定或隐藏的脑图会拒绝。删除范围可在提交前用 `inspect --map` 核对，`baseRevision` 保护核对后的版本。与页面“删除此分支”相同，指定分支后直接执行 |
-| `setMapLayout` | `id, layout` | `left` 全部向左，`right` 全部向右，`balanced` 双侧。沿用整张脑图的样式表单，保留各分支已有的侧别偏好。返回 `layout, changed` |
-| `setBranchSide` | `id, topicId, side` | 根的直接子主题可设置 `left` 或 `right`。切换时转入双侧布局，保持其他根分支当时的显示侧别及顺序。指定当前侧别返回 `changed:false` 并保留当前布局。返回实际布局和侧别 |
+| `setMapLayout` | `id, layout` | `left` 向左、`right` 向右、`balanced` 双向、`tree` 树形图、`logic` 逻辑图、`org` 组织结构图、`bracket` 括号图、`tree-table` 树型表格、`grid` 网格、`fishbone` 鱼骨图、`timeline` 时间轴、`matrix` 矩阵图。保留各分支已有的侧别偏好。返回 `layout, changed` |
+| `setBranchSide` | `id, topicId, side` | 根的直接子主题可设置 `left` 或 `right`。在向左、向右布局中改变侧别时转入双向布局，保持其他根分支的侧别及顺序。在结构布局中保存供双向布局使用的偏好。指定当前侧别返回 `changed:false`。返回实际布局和侧别 |
 | `addDownstream` | `id`，可选 `nodeId, connectorId, group` | 与流程节点 Tab 一致，从源节点东端口出发，避开可见的非连线对象，创建流程矩形并连到面向源节点的端口。有限范围内没有空位时整批拒绝。组内源节点须给当前 `group`，新节点位于组外。返回两个 ID、节点左上角 `at` 和两端绑定 `from, to`。可在同批用稳定 ID 设置新节点文字 |
 
 成功响应的 `results` 按执行顺序列出上述操作的结果。`index` 是它在原始 `operations` 中从零开始的位置。结果记录操作生效当时的事实，例如同批稍后删除的主题仍有创建记录。会话的 `receipt` 和相同内容、相同 ID 的重试返回当时的结果，包括自动分配的 ID。`appliedRevision` 是当时的修订，`revision` 是查询时的修订。磁盘模式用文件修订保护保存，跨进程重开没有会话回执和撤销栈。
@@ -371,7 +389,7 @@ node scripts/mgcanvas.mjs png --file $board --out "$out\board.png"
 node scripts/mgcanvas.mjs png --file $board --id flow-submit --scale 2 --out "$out\node.png"
 ```
 
-已有授权页面时可运行 `node scripts/mgcanvas.mjs png --session $session --out "$out\session.png"`。全图采用文档图层顺序。`--id` 单独绘制一个对象，连线照常解析两端锚点，脑图遵守保存的折叠状态。PNG 使用与 UI 相同的 Canvas2D 绘制、中文字体、嵌入图片解码和浅色点阵背景（`#f3f5f9`），像素比固定为 1。默认 `--scale auto` 保留 24 像素边距，以至多每世界单位 1 像素缩放到 1600 × 1200 以内。固定缩放可用 `0.05` 至 `8`。单边上限 4096 像素，总面积上限 8,388,608 像素，范围内解码后的图片共用 3000 万像素预算。超过限制时可用自动缩放或单对象模式。空文档生成 256 × 192 的背景图。
+已有授权页面时可运行 `node scripts/mgcanvas.mjs png --session $session --out "$out\session.png"`。全图采用文档图层顺序。`--id` 单独绘制一个对象，连线照常解析两端锚点，脑图遵守保存的折叠状态。PNG 使用与 UI 相同的 Canvas2D 绘制、中文字体、嵌入图片解码和浅色点阵背景（`#F5F5F6`），像素比固定为 1。默认 `--scale auto` 保留 24 像素边距，以至多每世界单位 1 像素缩放到 1600 × 1200 以内。固定缩放可用 `0.05` 至 `8`。单边上限 4096 像素，总面积上限 8,388,608 像素，范围内解码后的图片共用 3000 万像素预算。超过限制时可用自动缩放或单对象模式。空文档生成 256 × 192 的背景图。
 
 成功 JSON 包含 PNG 路径、字节数、SHA-256、`width/height`、实际 `scale`、世界坐标 `bounds`、像素偏移 `offset` 和渲染对象数。像素位置按 `world × scale + offset` 换算。输出路径必须为新文件。字体来自本机，跨系统的字形和抗锯齿可能不同。
 

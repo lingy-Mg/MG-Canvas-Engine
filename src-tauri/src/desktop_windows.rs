@@ -1,0 +1,510 @@
+use super::{
+    desktop_project::{ProjectFile, ProjectLocation},
+    desktop_queue::Queue,
+    desktop_settings::{OpenMode, PreferenceChange, ProjectPreferences, ProjectSettings},
+};
+use mg_canvas_desktop::desktop_control::Failure;
+use serde_json::Value;
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    sync::{
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        Arc, Mutex,
+    },
+};
+use tokio::sync::{watch, Notify};
+
+#[derive(Default)]
+pub struct ProjectFiles {
+    pub current: Option<ProjectFile>,
+    pub pending: Option<ProjectFile>,
+}
+
+#[derive(Default)]
+pub struct ProjectWindow {
+    pub queue: Queue,
+    pub files: tokio::sync::Mutex<ProjectFiles>,
+    pub opening: tokio::sync::Mutex<()>,
+    pub close_ready: AtomicBool,
+    pub reset_binding: AtomicBool,
+    pub minimized: AtomicBool,
+}
+
+pub enum OpenOrigin {
+    Startup { restore_last: bool },
+    Picker(String),
+    External,
+}
+
+pub struct OpeningProject {
+    pub location: ProjectLocation,
+    pub label: String,
+    pub new_window: bool,
+    pub restore_last: bool,
+    result: watch::Sender<Option<Value>>,
+}
+
+impl OpeningProject {
+    pub async fn result(&self) -> Value {
+        let mut receiver = self.result.subscribe();
+        // The reservation publishes exactly one result, including when its window closes.
+        let result = receiver.wait_for(Option::is_some).await.unwrap();
+        result.clone().unwrap()
+    }
+}
+
+pub enum OpenRoute {
+    Focus(String),
+    Join(Arc<OpeningProject>),
+    Load(Arc<OpeningProject>),
+}
+
+struct Workbench {
+    label: String,
+    state: Arc<ProjectWindow>,
+    project: Option<ProjectLocation>,
+}
+
+#[derive(Default)]
+struct Windows {
+    // Least to most recently active. A new workbench is inactive until focused.
+    workbenches: Vec<Workbench>,
+    openings: Vec<Arc<OpeningProject>>,
+    settings: Arc<ProjectSettings>,
+}
+
+#[derive(Default)]
+pub struct Workbenches {
+    windows: Mutex<Windows>,
+    serial: AtomicU64,
+    pub disk_writes: Arc<Mutex<()>>,
+    pub drafts: Mutex<HashMap<String, String>>,
+    pub settings_changed: Notify,
+}
+
+pub fn closed_workbench() -> Failure {
+    Failure::new(
+        "NO_WINDOW",
+        "工作台已关闭。 / The Map It Out workbench is closed.",
+    )
+}
+
+impl Workbenches {
+    pub fn id(&self) -> String {
+        self.serial.fetch_add(1, Ordering::Relaxed).to_string()
+    }
+
+    pub fn register(&self, label: String) {
+        let workbench = Workbench {
+            label,
+            state: Arc::default(),
+            project: None,
+        };
+        self.windows
+            .lock()
+            .unwrap()
+            .workbenches
+            .insert(0, workbench);
+    }
+
+    pub fn get(&self, label: &str) -> Option<Arc<ProjectWindow>> {
+        self.windows
+            .lock()
+            .unwrap()
+            .workbenches
+            .iter()
+            .find(|window| window.label == label)
+            .map(|window| window.state.clone())
+    }
+
+    pub fn active_label(&self) -> Option<String> {
+        self.windows
+            .lock()
+            .unwrap()
+            .workbenches
+            .last()
+            .map(|window| window.label.clone())
+    }
+
+    pub fn focus(&self, label: &str) {
+        let mut windows = self.windows.lock().unwrap();
+        if let Some(index) = windows
+            .workbenches
+            .iter()
+            .position(|window| window.label == label)
+        {
+            let window = windows.workbenches.remove(index);
+            if let Some(project) = &window.project {
+                if windows.settings.remember(&project.path) {
+                    self.settings_changed.notify_one();
+                }
+            }
+            windows.workbenches.push(window);
+        }
+    }
+
+    pub fn remove(&self, label: &str) {
+        self.windows.lock().unwrap().remove(label);
+        self.drafts.lock().unwrap().remove(label);
+    }
+
+    pub fn init_settings(&self, settings: ProjectSettings) {
+        self.windows.lock().unwrap().settings = Arc::new(settings);
+    }
+
+    pub fn startup_project(&self) -> Option<PathBuf> {
+        self.windows.lock().unwrap().settings.startup_project()
+    }
+
+    pub fn preferences(
+        &self,
+        update: Option<PreferenceChange>,
+    ) -> Result<(ProjectPreferences, bool), String> {
+        let settings = self.project_settings();
+        let changed = match update {
+            Some(change) => settings.change(change)?,
+            None => false,
+        };
+        Ok((settings.preferences(), changed))
+    }
+
+    pub fn project_settings(&self) -> Arc<ProjectSettings> {
+        self.windows.lock().unwrap().settings.clone()
+    }
+
+    pub fn route(
+        &self,
+        location: ProjectLocation,
+        origin: OpenOrigin,
+    ) -> Result<OpenRoute, Failure> {
+        let mut windows = self.windows.lock().unwrap();
+        if let Some(opening) = windows
+            .openings
+            .iter()
+            .find(|opening| opening.location.same_file(&location))
+        {
+            return Ok(OpenRoute::Join(opening.clone()));
+        }
+        if let Some(window) = windows.workbenches.iter().find(|window| {
+            window
+                .project
+                .as_ref()
+                .is_some_and(|project| project.same_file(&location))
+        }) {
+            return Ok(OpenRoute::Focus(window.label.clone()));
+        }
+
+        let restore_last = matches!(origin, OpenOrigin::Startup { restore_last: true });
+        let reuse = windows.settings.preferences().open_mode == OpenMode::ReuseWindow;
+        let target = match origin {
+            OpenOrigin::Startup { .. } => Some("main".to_owned()),
+            OpenOrigin::Picker(label) if reuse => Some(label),
+            OpenOrigin::External if reuse => windows
+                .workbenches
+                .last()
+                .map(|window| window.label.clone()),
+            _ => None,
+        };
+        let new_window = target.is_none();
+        let label = target.unwrap_or_else(|| format!("project-open-{}", self.id()));
+        if !new_window
+            && !windows
+                .workbenches
+                .iter()
+                .any(|window| window.label == label)
+        {
+            return Err(closed_workbench());
+        }
+        let opening = Arc::new(OpeningProject {
+            location,
+            label,
+            new_window,
+            restore_last,
+            result: watch::channel(None).0,
+        });
+        windows.openings.push(opening.clone());
+        Ok(OpenRoute::Load(opening))
+    }
+
+    pub fn finish_open(&self, opening: &Arc<OpeningProject>, result: Value) {
+        let mut windows = self.windows.lock().unwrap();
+        if let Some(index) = windows
+            .openings
+            .iter()
+            .position(|entry| Arc::ptr_eq(entry, opening))
+        {
+            windows.openings.remove(index);
+            if opening.new_window && result["ok"] != true {
+                windows.remove(&opening.label);
+            }
+            opening.result.send_replace(Some(result));
+        }
+    }
+
+    pub fn check_save(&self, label: &str, location: &ProjectLocation) -> Result<(), Failure> {
+        let windows = self.windows.lock().unwrap();
+        if !windows
+            .workbenches
+            .iter()
+            .any(|window| window.label == label)
+        {
+            return Err(closed_workbench());
+        }
+        if windows.occupied(Some(label), location) {
+            return Err(Failure::new(
+                "CONFLICT",
+                "这个工程已在另一窗口中打开或正在打开。",
+            ));
+        }
+        if windows
+            .openings
+            .iter()
+            .any(|opening| opening.label == label && opening.location.same_file(location))
+        {
+            return Err(Failure::new("BUSY", "这个工程正在打开。"));
+        }
+        Ok(())
+    }
+
+    pub fn check_project_export(&self, location: &ProjectLocation) -> Result<(), Failure> {
+        if self.windows.lock().unwrap().occupied(None, location) {
+            return Err(Failure::new(
+                "CONFLICT",
+                "此工程正在打开或已在工作台中打开，请选择其他导出位置。",
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn bind(&self, label: &str, location: Option<ProjectLocation>) -> Result<(), Failure> {
+        let mut windows = self.windows.lock().unwrap();
+        if location
+            .as_ref()
+            .is_some_and(|project| windows.occupied(Some(label), project))
+        {
+            return Err(Failure::new(
+                "CONFLICT",
+                "这个工程已在另一窗口中打开或正在打开。",
+            ));
+        }
+        let active = windows
+            .workbenches
+            .last()
+            .is_some_and(|window| window.label == label);
+        let window = windows
+            .workbenches
+            .iter_mut()
+            .find(|window| window.label == label)
+            .ok_or_else(closed_workbench)?;
+        window.project = location.clone();
+        if let Some(project) = location.filter(|_| active) {
+            if windows.settings.remember(&project.path) {
+                self.settings_changed.notify_one();
+            }
+        }
+        Ok(())
+    }
+
+    pub fn claim_draft(&self, label: &str, key: &str) -> Result<(), String> {
+        let mut drafts = self.drafts.lock().unwrap();
+        if drafts.iter().any(|(owner, id)| owner != label && id == key) {
+            return Err("这个恢复文件已在另一窗口中打开。".into());
+        }
+        drafts.insert(label.to_owned(), key.to_owned());
+        Ok(())
+    }
+}
+
+impl Windows {
+    fn remove(&mut self, label: &str) {
+        self.workbenches.retain(|window| {
+            if window.label != label {
+                return true;
+            }
+            window.state.queue.close();
+            false
+        });
+        self.openings.retain(|opening| {
+            if opening.label != label {
+                return true;
+            }
+            opening
+                .result
+                .send_replace(Some(closed_workbench().result()));
+            false
+        });
+    }
+
+    fn occupied(&self, except: Option<&str>, location: &ProjectLocation) -> bool {
+        self.workbenches.iter().any(|window| {
+            Some(window.label.as_str()) != except
+                && window
+                    .project
+                    .as_ref()
+                    .is_some_and(|project| project.same_file(location))
+        }) || self.openings.iter().any(|opening| {
+            Some(opening.label.as_str()) != except && opening.location.same_file(location)
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::desktop_settings::Startup;
+    use mg_canvas_desktop::desktop_control::pipe;
+    use serde_json::json;
+    use std::{fs, path::Path};
+
+    fn file(folder: &Path, name: &str) -> ProjectLocation {
+        let path = folder.join(name);
+        fs::write(&path, "{}").unwrap();
+        ProjectLocation::resolve(path).unwrap()
+    }
+
+    fn loading(route: OpenRoute) -> Arc<OpeningProject> {
+        let OpenRoute::Load(opening) = route else {
+            panic!("Expected a new open reservation")
+        };
+        opening
+    }
+
+    #[test]
+    fn concurrent_duplicate_open_joins_the_first_load_and_failure_releases_it() {
+        let root = tempfile::tempdir().unwrap();
+        let a = file(root.path(), "a.mgcanvas");
+        let alias = root.path().join("alias.mgcanvas");
+        fs::hard_link(&a.path, &alias).unwrap();
+        let alias = ProjectLocation::resolve(alias).unwrap();
+        let windows = Workbenches::default();
+        windows.register("main".into());
+        let first = loading(windows.route(a.clone(), OpenOrigin::External).unwrap());
+        assert!(first.new_window);
+        let OpenRoute::Join(same) = windows
+            .route(alias.clone(), OpenOrigin::Picker("main".into()))
+            .unwrap()
+        else {
+            panic!("Duplicate did not join the active load")
+        };
+        assert!(Arc::ptr_eq(&first, &same));
+        assert!(windows.check_save("main", &alias).is_err());
+        assert!(windows.check_project_export(&alias).is_err());
+        windows.register(first.label.clone());
+        windows.finish_open(&first, json!({"ok":false,"code":"INVALID"}));
+        assert_eq!(
+            pipe::runtime().unwrap().block_on(same.result())["code"],
+            "INVALID"
+        );
+        assert!(windows.get(&first.label).is_none());
+        assert!(windows.check_project_export(&alias).is_ok());
+
+        let retry = loading(windows.route(a.clone(), OpenOrigin::External).unwrap());
+        windows.register(retry.label.clone());
+        windows.bind(&retry.label, Some(a.clone())).unwrap();
+        windows.finish_open(&retry, json!({"ok":true}));
+        assert!(windows.check_project_export(&a).is_err());
+        assert!(windows.check_project_export(&alias).is_err());
+        assert!(
+            matches!(windows.route(alias, OpenOrigin::External).unwrap(), OpenRoute::Focus(label) if label == retry.label)
+        );
+        windows.remove(&retry.label);
+        assert!(matches!(
+            windows.route(a, OpenOrigin::External).unwrap(),
+            OpenRoute::Load(_)
+        ));
+    }
+
+    #[test]
+    fn reuse_routes_to_picker_or_most_recent_workbench_and_changes_binding_on_success() {
+        let root = tempfile::tempdir().unwrap();
+        let a = file(root.path(), "a.mgcanvas");
+        let b = file(root.path(), "b.mgcanvas");
+        let c = file(root.path(), "c.mgcanvas");
+        let d = file(root.path(), "d.mgcanvas");
+        let windows = Workbenches::default();
+        windows.init_settings(ProjectSettings::load(Some(
+            root.path().join("settings.json"),
+        )));
+        windows.register("main".into());
+        windows.register("second".into());
+        windows
+            .preferences(Some(PreferenceChange::OpenMode(OpenMode::ReuseWindow)))
+            .unwrap();
+        windows
+            .preferences(Some(PreferenceChange::Startup(Startup::LastProject)))
+            .unwrap();
+        windows.bind("main", Some(a.clone())).unwrap();
+        windows.bind("second", Some(b.clone())).unwrap();
+        windows.focus("main");
+        windows.focus("second");
+        assert_eq!(windows.startup_project(), Some(b.path.clone()));
+
+        let via_picker = loading(
+            windows
+                .route(c.clone(), OpenOrigin::Picker("main".into()))
+                .unwrap(),
+        );
+        assert_eq!(via_picker.label, "main");
+        windows.finish_open(&via_picker, json!({"ok":false,"code":"CANCELLED"}));
+        assert!(
+            matches!(windows.route(a, OpenOrigin::External).unwrap(), OpenRoute::Focus(label) if label == "main")
+        );
+        let via_cli = loading(windows.route(c.clone(), OpenOrigin::External).unwrap());
+        assert_eq!(via_cli.label, "second");
+        windows.bind("second", Some(c.clone())).unwrap();
+        windows.finish_open(&via_cli, json!({"ok":true}));
+        assert_eq!(windows.startup_project(), Some(c.path));
+        assert!(matches!(
+            windows.route(b, OpenOrigin::External).unwrap(),
+            OpenRoute::Load(_)
+        ));
+        let startup = loading(
+            windows
+                .route(
+                    d,
+                    OpenOrigin::Startup {
+                        restore_last: false,
+                    },
+                )
+                .unwrap(),
+        );
+        assert_eq!(startup.label, "main");
+    }
+
+    #[test]
+    fn final_flush_persists_the_latest_active_binding_after_windows_are_removed() {
+        let root = tempfile::tempdir().unwrap();
+        let settings_file = root.path().join("settings.json");
+        let a = file(root.path(), "a.mgcanvas");
+        let b = file(root.path(), "b.mgcanvas");
+        let c = file(root.path(), "c.mgcanvas");
+        let windows = Workbenches::default();
+        windows.init_settings(ProjectSettings::load(Some(settings_file.clone())));
+        windows.register("main".into());
+        windows.register("second".into());
+        windows.bind("main", Some(a.clone())).unwrap();
+        windows
+            .preferences(Some(PreferenceChange::Startup(Startup::LastProject)))
+            .unwrap();
+        let settings = windows.project_settings();
+
+        windows.focus("second");
+        windows.bind("second", Some(b.clone())).unwrap();
+        windows.bind("main", Some(c.clone())).unwrap();
+        assert_eq!(windows.startup_project(), Some(b.path));
+        windows.focus("main");
+        windows.remove("second");
+        windows.remove("main");
+        assert_eq!(
+            ProjectSettings::load(Some(settings_file.clone())).startup_project(),
+            Some(a.path)
+        );
+        assert!(settings.flush().unwrap());
+        assert_eq!(
+            ProjectSettings::load(Some(settings_file)).startup_project(),
+            Some(c.path)
+        );
+        assert!(!settings.flush().unwrap());
+    }
+}

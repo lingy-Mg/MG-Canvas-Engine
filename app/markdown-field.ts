@@ -1,10 +1,12 @@
-import {blockSize,cardBlocks} from "../features/card-content.ts";
+import {blockSize,cardBlocks,codeBlockOutset} from "../features/card-content.ts";
 import type {InlineMark} from "../features/card-content.ts";
+import {codeCopyButton,codeCopyInset,codeCopySize} from "./code-copy-button.ts";
+import type {CopyCode} from "./code-copy-button.ts";
 
 type Delimiters={open:string;close:string};
 export type SourceRange={start:number;end:number};
 type Stop={node:Node;at:number;length:number};
-const inlineTag={bold:"strong",italic:"em",strike:"s",code:"code",link:"a"} as const;
+const inlineTag={bold:"strong",italic:"em",strike:"s",code:"code",link:"a",escape:"span"} as const;
 
 /** Source delimiters belong to the displayed DOM nodes. Browser selections, native edits and IME
  * operate on their visible text; the writer restores the original delimiters around those edits. */
@@ -13,8 +15,13 @@ export class MarkdownField{
   private syntax=new WeakMap<Node,Delimiters>();
   private stops:Stop[]=[];
   private offsets=new WeakMap<Node,number>();
-  constructor(root:HTMLDivElement){
+  private codeButtons:{block:HTMLElement;button:HTMLButtonElement}[]=[];
+  private copyLayer:HTMLElement;
+  private copy:CopyCode;
+  constructor(root:HTMLDivElement,copyLayer:HTMLElement,copy:CopyCode){
     this.root=root;
+    this.copyLayer=copyLayer;
+    this.copy=copy;
     this.root.addEventListener("click",e=>{
       const link=e.target instanceof Element&&e.target.closest("a");
       if(link&&!e.ctrlKey&&!e.metaKey)e.preventDefault();
@@ -23,7 +30,8 @@ export class MarkdownField{
   render(source:string,size:number){
     this.root.toggleAttribute("data-empty",!source);
     this.stops=[];this.offsets=new WeakMap();
-    const all=document.createDocumentFragment();
+    this.codeButtons=[];
+    const all=document.createDocumentFragment(),buttons=document.createDocumentFragment();
     for(const block of cardBlocks(source)){
       const el=document.createElement(block.kind==="heading"?"h"+block.level:block.kind==="quote"?"blockquote":block.kind==="code"?"pre":"p");
       el.className="card-block";el.dataset.block=block.kind;el.style.fontSize=blockSize(block,size)+"px";
@@ -50,8 +58,27 @@ export class MarkdownField{
       }
       if(!el.textContent)el.append(document.createElement("br"));
       all.append(el);
+      if(block.kind==="code"){
+        const button=codeCopyButton(()=>this.copy(source.slice(block.bodyStart,block.bodyEnd)));
+        this.codeButtons.push({block:el,button});buttons.append(button);
+      }
     }
     this.root.replaceChildren(all);
+    this.copyLayer.replaceChildren(buttons);
+  }
+  placeCodeButtons(gutter:number){
+    const outset=codeBlockOutset(gutter);
+    this.root.parentElement?.style.setProperty("--code-block-outset",outset+"px");
+    const positions=this.codeButtons.map(({block})=>({
+      top:block.offsetTop+2+codeCopyInset,size:codeCopySize(block.offsetHeight-4,parseFloat(getComputedStyle(block).paddingRight))
+    }));
+    this.codeButtons.forEach(({button},index)=>{
+      const {top,size}=positions[index];
+      button.hidden=size<16;
+      button.style.top=top+"px";
+      button.style.right=codeCopyInset-outset+"px";
+      button.style.setProperty("--code-copy-size",size+"px");
+    });
   }
   setRange(start:number,end=start){
     const locate=(n:number)=>{

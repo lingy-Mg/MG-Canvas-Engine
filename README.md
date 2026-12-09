@@ -1,32 +1,79 @@
-# 图个明白 · Map It Out
+**简体中文** · [English](README.en.md)
 
-图个明白是一款无限画布工具，可以自由绘图、连接流程节点和编辑自动布局的思维导图。画板支持文字、Markdown 文档、便签、表格、图片和压感笔迹。保存为 `.mgcanvas` 后可继续编辑，也能用 AI 绘图技能读取或修改。
+# ![图个明白 · Map It Out](docs/images/map-it-out.svg)
+
+**图个明白**是一款适用于 Windows 和 Android 的无限画布工具。你可以先贴一张便签记下想法，拉出一棵思维导图拆解任务，再把办事顺序连成流程。文字、图片、表格和压感笔迹都可以放在同一张画板上，存成一个能继续编辑的 `.mgcanvas` 文件。
+
+[下载 Windows x64 版](https://github.com/lingy-Mg/MG-Canvas-Engine/releases/latest) · [AI 安装与使用](docs/AI-Quickstart.md) · [自行构建 Android 版](docs/Android.md) · [下载示例画板](docs/fixtures/Book-Swap.mgcanvas?raw=true) · [使用许可](LICENSE)
+
+工作台默认使用炭黑画布，暖橙轮廓标出当前选择。在「视图 → 外观」里可以切换浅色或跟随系统。
+
+## 用一张图筹备社区换书日
+
+有人带来一本旧书，怎么领券、挑书，又该找谁帮忙？左边的便签记下时间、地点和换书规则。右边的脑图把准备工作分给场地和人手。沿底部的箭头走一遍，就是读者到场后的换书流程。
+
+![工作台里的社区换书日画板。左侧是活动便签，右侧是准备脑图，底部是四步换书流程和绘图工具栏](docs/images/book-swap-workbench.png)
+
+**打开这张图试试。** 双击下载的 `Book-Swap.mgcanvas`，选中脑图里的「人手 / People」，按 Tab 添加一项「补充书券」。再拖动下方「领书券」的方框，两边的箭头会跟着走。按 Ctrl+S 保存，下次可以接着改。[查看画板导出的 PNG](docs/images/book-swap.png)
+
+<details>
+<summary>看看新增的「补充书券」在大纲里是什么样</summary>
+
+选中脑图，点工作区上方的「大纲」。刚加的任务就在「人手」下面，点左侧的复选框可以标记完成。
+
+![同一棵脑图的大纲视图，人手分支下的补充书券已被选中](docs/images/book-swap-outline.png)
+
+</details>
+
+## 从文档开始，把结果带走
+
+| 手头有什么 | 可以怎么用 |
+| --- | --- |
+| 一份会议提纲 | 从 Markdown、OPML 或 Word（`.docx`）导入脑图。用「大纲」逐条编辑，切回「脑图」查看自动排好的分支。 |
+| 几张参考图和零散笔记 | 把图片、便签、Markdown 文档和表格放在一起，用压感笔圈出重点，也可以把脑图主题直接连到流程节点。 |
+| 一张要分享的画板 | 导出整板 PNG 或可缩放的[只读 HTML](docs/Editing.md#导出画板为-html)，或将整板复制为 Markdown 粘贴到文档或 AI 对话。把 `.mgcanvas` 工程发给对方，连同内嵌图片和可下载附件一起交接。 |
+| 一棵要放进报告的脑图 | 在 Windows 的「文件 → 导出」页面下方选择脑图的 SVG、PDF 或 PowerPoint。SVG 保留矢量图形与文字，PDF 和 PowerPoint 各把脑图放在一页。 |
+
+[画布操作与快捷键](docs/Editing.md) · [脑图导入与导出](docs/Editing.md#思维导图) · [整板 Markdown](docs/Editing.md#整板-markdown)
 
 ## 下载与许可
 
-在 GitHub Releases 下载 Windows x64 安装程序 `MG-Canvas-版本-windows-x64-setup.exe`。同页的 `.sha256` 文件用于校验下载。安装按当前用户进行，包含桌面工作台、`mgcanvas.exe` 和 WebView2 Evergreen 离线安装器。[Windows 发行版本](https://github.com/lingy-Mg/MG-Canvas-Engine/releases)
+在发行页下载 `Map-It-Out-版本-windows-x64-setup.exe`，用同页的 `.sha256` 文件校验。安装包按当前用户安装，包含桌面工作台和 `mgcanvas.exe`。从 0.2.17 起，安装向导、开始菜单和 Windows「已安装的应用」均显示「图个明白 · Map It Out」。从 MG Canvas 升级会沿用原安装目录。[Windows 发行版本](https://github.com/lingy-Mg/MG-Canvas-Engine/releases)
 
-项目公开源码，采用 MG Canvas Engine 非商业软件许可 1.0。个人和组织可为非商业目的使用、研究、修改，并在保留声明的条件下再分发。商业使用、收费分发和收费托管须取得另行书面许可。第三方组件继续依各自许可授权。[非商业许可全文](LICENSE) · [第三方软件声明](THIRD-PARTY-NOTICES.md)
+从 0.2.19 起，安装向导会使用电脑上已有的 WebView2，仅在缺失时联网从微软下载。离线电脑可以先安装微软的 Evergreen 独立安装程序，再运行图个明白安装包。[微软 WebView2 下载](https://developer.microsoft.com/microsoft-edge/webview2/#download-section)
+
+<details>
+<summary>查看 Windows 安装向导</summary>
+
+![中文 Windows 安装向导。左侧是带暖橙节点的折页图标，以及「图个明白 · Map It Out」中英字标](docs/images/windows-setup.png)
+
+</details>
+
+项目源码公开，采用《MG Canvas Engine 非商业软件许可 1.0》。个人和组织可为非商业目的使用、研究和修改，并按许可条件再分发。商业使用、收费分发和收费托管须事先取得另行书面许可。你自行创作的画板和导出作品由你享有相应权利，第三方组件遵循各自的许可。[许可全文](LICENSE) · [第三方软件声明](THIRD-PARTY-NOTICES.md)
 
 ## 安装 AI 绘图技能
 
-图个明白绘图技能 `mg-canvas-diagrams` 可读取 `.mgcanvas` 画板上的思维导图、流程、备注和附件。配合图个明白的命令行工具，可以新建或改图，再交付可继续编辑的 `.mgcanvas` 工程。
+先按[完整安装指南](docs/AI-Quickstart.md)安装桌面版、Python 3 和技能。只读 `.mgcanvas` 可直接使用技能内的 Python 工具。Windows 桌面版提供完整的制图、编辑、校验、PNG 导出和当前窗口 MCP。
 
-有 Node.js 和 `npx` 时，在要使用技能的项目目录执行下面的命令。只用一个客户端时保留对应的 `-a`。要在多个项目使用时加 `-g`。
+使用 Codex 或 Claude Code 时，可以让助手生成可继续编辑的流程图和脑图。在目标项目目录运行下面的命令，按需保留对应的 `-a` 参数。加 `-g` 可安装到个人目录。
 
 ```sh
 npx skills add lingy-Mg/MG-Canvas-Engine --skill mg-canvas-diagrams -a codex -a claude-code --copy
 ```
 
-安装后，在 Codex 的聊天框试用这句话。Claude Code 中可直接让助手用 `mg-canvas-diagrams` 完成同样的任务。
+从本地克隆安装时，将仓库名换成源码目录路径。在源码根目录可先运行 `npx skills add . --list` 查看技能。也可以将完整的 `skills/mg-canvas-diagrams/` 复制到项目的 `.agents/skills/` 或个人的 `~/.agents/skills/`，保留示例、参考文件及许可。在 Codex 中用 `$mg-canvas-diagrams` 选用，在 Claude Code 中可请助手使用 `mg-canvas-diagrams`。试用时，读取技能自带的 `examples/mixed-layout.mgcanvas` 并展开「上线排期」。[技能与示例](skills/mg-canvas-diagrams/SKILL.md) · [skills.sh 技能页](https://skills.sh/lingy-mg/mg-canvas-engine/mg-canvas-diagrams) · [安装选项与版本固定](https://github.com/vercel-labs/skills/blob/main/docs/commands.md#skills-add)
 
-> $mg-canvas-diagrams 读取技能自带的 `examples/mixed-layout.mgcanvas`，展开「上线排期」分支。
+安装配套的 Windows 桌面工具后，可在其安装目录运行以下命令，在后台将示例渲染为 PNG。将工程路径换成实际下载位置。实时编辑可连接已打开的工作台。[CLI 与 MCP](docs/AI-CLI.md) · [用 Mermaid 创建流程图](docs/AI-Flow-Drawing.md)
 
-读取工程只需要 Python 3。创建、修改和校验需要支持相应操作的图个明白 CLI 或 Node 源码 CLI。Windows PNG 导出和实时编辑需要配套的 Windows 工具。[安装与使用指南](docs/AI-CLI.md#安装与使用绘图技能) · [技能及示例画板](skills/mg-canvas-diagrams/SKILL.md) · [skills.sh 技能页](https://skills.sh/lingy-mg/mg-canvas-engine/mg-canvas-diagrams)
+从 0.2.20 起，安装目录的 `ai-tools/mgcanvas.py` 提供统一的磁盘工具。用 `read` 看目录和 Markdown 分支，`new` 从 Markdown 或 Mermaid 建图，`inspect` 和 `apply` 定位并修改原生对象，`verify` 检查工程与附件，`png` 调用软件渲染。[命令与示例](docs/AI-CLI.md#python-与原生-cli)
+
+```powershell
+.\mgcanvas.exe png --file "C:\Boards\Book-Swap.mgcanvas" --out "C:\Boards\Book-Swap.png"
+```
 
 ## 本地开发
 
-使用 Node.js 24.3 或更新版本。在项目根目录运行以下命令，然后打开终端显示的本机地址。
+日常使用和人工验收请启动 Windows 桌面程序 `mg-canvas-desktop.exe`。调试网页入口需要 Node.js 24.3 或更高版本。在源码根目录运行以下命令，再打开终端给出的本机地址。
 
 ```sh
 npm ci
@@ -34,31 +81,26 @@ npm run build
 npm run preview
 ```
 
-React 入口为 `app/main.tsx`。浏览器、CLI 导出和 Tauri 桌面前端共用本地构建。离线可直接打开构建生成的 `dist/Canvas-M5BE-Preview.html`。已封存的版本也可以直接试用。[M5AS 基线](preview/Canvas-M5AS-Preview.html) · [M5BD 冻结预览](preview/Canvas-M5BD-Preview.html)
-
-在 Windows x64 构建机执行 `npm ci` 和 `npm run desktop:build` 生成当前用户使用的 NSIS 安装包。安装包内含 WebView2 离线安装器。[Windows 构建条件与验收](docs/Device-Testing.md#桌面前端与安装包)
+React 入口为 `app/main.tsx`。浏览器、CLI 导出和 Tauri 桌面前端共用本地构建。离线调试可打开 `dist/Canvas-M5BE-Preview.html`。在 Windows x64 构建机执行 `npm run desktop:build` 生成 NSIS 安装包。[M5AS 冻结预览](preview/Canvas-M5AS-Preview.html) · [M5BD 冻结预览](preview/Canvas-M5BD-Preview.html) · [Windows 构建与验收](docs/Device-Testing.md#桌面前端与安装包)
 
 ## 验证与清理
 
 | 命令 | 用途 |
 | --- | --- |
 | `npm test` | 运行 Node 回归，包含旧工程读取、编辑事务、撤销和剪贴板 |
-| `npm run verify` | 运行语法检查、Node 回归、构建、打包校验和浏览器界面冒烟 |
+| `npm run verify` | 运行语法检查、Node 回归、构建、打包一致性检查和浏览器界面冒烟 |
 | `npm run check:storage-smoke` | 构建后验证浏览器自动保存、冲突与恢复 |
-| `npm run desktop:assets`、`npm run check:desktop` | 生成桌面前端并在 Chrome 中按 Tauri 的 CSP 验证 |
-| `npm run clean` | 清空整个 `dist/`（含导出样本）、测试报告目录和脚本的 Python 缓存 |
+| `npm run desktop:assets`、`npm run check:desktop` | 生成桌面前端并在 Chrome 中按 Tauri 的内容安全策略验证 |
+| `npm run clean` | 清空 `dist/`、测试报告和 Python 缓存。加 `-- --native` 可一并清理 Rust 构建缓存与 Tauri 生成的 schema |
 
-浏览器检查需要 Python Playwright 和 Google Chrome。运行产生的截图和报告放入 `dist/qa/` 或系统临时目录。个人画板请保存在构建目录之外。
+浏览器检查需要 Python Playwright 和 Google Chrome。测试截图和报告写入 `dist/qa/` 或系统临时目录，长期保存的画板请放在 `dist/` 之外。安装 Windows 版后，可用 `mgcanvas.exe self-test` 后台自检，加 `--out` 保存样例 PNG。[安装版自检](docs/Device-Testing.md#安装版后台自检)
 
-## 开发规范
+## 反馈与参与
 
-全项目遵循根目录的开发指南。修改模块前也要查看对应目录的 `AGENTS.md`。日常修改在验证后提交到本地 Git。用户明确要求发布版本时，可从公共 `main` 按发布手册执行发版命令。[项目开发与提交规范](AGENTS.md) · [Windows 发版手册](docs/Releasing.md)
+遇到安装或画图问题，可提交应用版本、系统、复现步骤和可公开的最小示例。参与开发前可先查看项目开发指南与架构说明。[GitHub Issues](https://github.com/lingy-Mg/MG-Canvas-Engine/issues) · [开发指南](AGENTS.md)
 
 ## 使用与架构
 
-- [画布操作与快捷键](docs/Editing.md) · [手写与笔压](docs/Ink.md) · [图文精确属性](docs/Precise-text-image-properties.md)
-- [项目与渲染架构](docs/Architecture.md) · [Windows 和手机验收](docs/Device-Testing.md)
-- [AI CLI、MCP 与页面工具](docs/AI-CLI.md) · [通过 Mermaid 创建流程图](docs/AI-Flow-Drawing.md)
-- [MG Canvas 绘图技能](skills/mg-canvas-diagrams/SKILL.md) · [安装方法](#安装-ai-绘图技能)
-
-维护者的原始工作副本保留清理前的预览、里程碑记录和旧验收脚本。公共仓库从审阅后的快照开始。
+- [手写与笔压](docs/Ink.md) · [图文精确属性](docs/Precise-text-image-properties.md)
+- [项目与渲染架构](docs/Architecture.md) · [直接编写 `.mgcanvas` 工程](docs/Project-Format.md)
+- [项目开发与提交规范](AGENTS.md) · [Windows 发版手册](docs/Releasing.md)

@@ -38,6 +38,30 @@ const edge=(id:string,from:string,to:string)=>({op:"edge",id,from,to});
 const update=(id:string,fields:Record<string,unknown>)=>({op:"update",id,fields});
 const batch=(baseRevision:string,operationId:string,operations:unknown[])=>({baseRevision,operationId,operations});
 
+test("desktop tools create a Markdown mind map, page folded branches and edit them in one undo step",async()=>{
+  const b=board(),create=batch(b.revision(),"from-md",[{op:"mindmap",id:"map",rootId:"root",x:0,y:0,markdown:"# 需求\n\n- 审批\n  - 待办\n- 权限"}]);
+  const first=await b.call("canvas_edit",create);
+  const directory=await b.call("canvas_read",{detail:"outline"});
+  assert.match(String(directory.markdown),/需求 · 审批 \/ 权限/);
+  const shallow=await b.call("canvas_read",{detail:"outline",map:"需求"});
+  assert.equal(shallow.markdown,"# 需求\n\n- 审批\n- 权限\n");
+  const args={detail:"outline",map:"map",branch:"审批",limit:1,includeIds:true};
+  const selected=await b.call("canvas_read",args);
+  const parent=String(selected.markdown).match(/\[([^\]]+)\]/)![1];
+  assert.equal(selected.nextOffset,1);
+  const next=await b.call("canvas_read",{...args,offset:1,baseRevision:first.revision});
+  assert.match(String(next.markdown),/待办/);
+  await b.call("canvas_edit",batch(b.revision(),"edit-tree",[
+    {op:"addTopic",id:"map",topicId:"root",newId:"record",relation:"child",text:"记录"},
+    {op:"moveTopic",id:"map",topicId:"record",targetId:parent,place:"child"},
+    {op:"topic",id:"map",topicId:parent,fields:{collapsed:true}},
+  ]));
+  assert.match(String((await b.call("canvas_read",{detail:"outline",map:"map",branch:parent})).markdown),/- 待办\n- 记录/);
+  await b.call("canvas_read",{...args,baseRevision:first.revision},"STALE");
+  await b.call("canvas_history",{operationId:"undo-tree",baseRevision:b.revision(),action:"undo"});
+  assert.equal((await b.call("canvas_read",{detail:"outline",map:"需求"})).markdown,shallow.markdown);
+});
+
 test("camera fit translates clear of the dock at the original zoom and shrinks only between overlapping controls",()=>{
   const groups=[{id:"column",items:[],picks:[],bounds:{min:{x:0,y:0},max:{x:100,y:480}}}];
   const canvas={width:650,height:640},original=fitCanvas(groups,canvas);
@@ -74,6 +98,17 @@ test("return to content frames a lone draft, an empty board and objects beyond t
   assert.equal(zoomAt(draftFit,{x:325,y:320},.01).zoom,.05);
 });
 
+test("camera fit accounts for an asymmetrical system safe area and floating history",()=>{
+  const view={width:844,height:390,safeInsets:{left:48,top:24,right:0,bottom:22}};
+  assert.deepEqual(fitCanvas([],view),{offset:{x:446,y:196},zoom:1});
+  const groups=[{id:"board",items:[],picks:[],bounds:{min:{x:0,y:0},max:{x:920,y:290}}}];
+  const history:CanvasControl={id:"phone-history",edge:"bottom",left:720,right:832,top:278,bottom:324};
+  const fit=fitCanvas(groups,{...view,occlusions:[history]});
+  assert.equal(fit.offset.x+460*fit.zoom,446);
+  assert.ok(fit.offset.x>=48&&fit.offset.x+920*fit.zoom<=844);
+  assert.ok(fit.offset.y>=24&&fit.offset.y+290*fit.zoom<=history.top-8);
+});
+
 test("session snapshots and disk saves carry the open project's name after an edit",async()=>{
   const p=fixture("MG-Canvas-Edit-Lifecycle"),b=board(p),names={title:p.title,fileName:"Lifecycle.mgcanvas"};
   const saved:string[]=[];
@@ -86,9 +121,24 @@ test("session snapshots and disk saves carry the open project's name after an ed
   const project=decodeProject(saved[0]);assert.equal(project.title,"MG Canvas 编辑流程");assert.equal(project.fileName,names.fileName);
 });
 
+test("live editable export can convert projects while saves retain the open file encoding",async()=>{
+  const p=fixture("Meeting-Room-Mobile-QA"),b=board(p),saved:string[]=[];
+  const live=createLiveCommands({editor:b.editor,vault:b.vault,encoding:"editable",epoch:"editable",busy:()=>false,names:p,
+    save:async bytes=>{saved.push(bytes);return {diskRevision:"saved"};}});
+  const legacy=await live.request("snapshot",{format:"legacy"}),context=await live.request("snapshot");
+  assert.equal(JSON.parse(legacy.project as string).version,1);
+  assert.equal(JSON.parse(context.project as string).version,3);
+  assert.deepEqual(decodeProject(context.project as string),{...decodeProject(legacy.project as string),encoding:"editable"});
+  await live.request("save",{baseRevision:context.revision});
+  assert.equal(saved[0],context.project);
+});
+
 test("page catalog, bounded read, visible scope and query text measurements share the native projection",async()=>{
   const b=board(),catalog=b.tools.listTools();
-  assert.equal(catalog.length,5);catalog[0].description="changed";assert.notEqual(b.tools.listTools()[0].description,"changed");
+  assert.deepEqual(catalog.map(tool=>tool.name),["canvas_read","canvas_edit","canvas_draw_flow","canvas_history","canvas_view"]);
+  catalog[0].description="changed";assert.notEqual(b.tools.listTools()[0].description,"changed");
+  await b.call("canvas_pages",{},"NOT_FOUND");
+  await b.call("canvas_switch_page",{index:1},"NOT_FOUND");
   const ops=Array.from({length:110},(_,i)=>({...node("item"+i,i*180),label:i<12?"撤销 "+i:"别的对象"}));
   await b.call("canvas_edit",batch(b.revision(),"setup",ops));
   const first=await b.call("canvas_read",{limit:2});
@@ -110,6 +160,56 @@ test("page catalog, bounded read, visible scope and query text measurements shar
     {...node("large",120,350),labelFontSize:22},{...edge("caption","item0","large"),label:"说明",labelFontSize:18}]));
   assert.deepEqual((await b.call("canvas_read",{ids:["large","caption"]})).screenText,
     [{id:"large",minFontPx:22,maxFontPx:22},{id:"caption",minFontPx:18,maxFontPx:18}]);
+});
+
+test("context locates folded topics, card text and table cells, then edits exact targets in one undo step",async()=>{
+  const p=fixture("Meeting-Room-Mobile-QA"),doc=p.document,map=doc.objects["mind-booking"],shape=doc.objects["flow-submit"];
+  assert.ok(map.kind==="mindmap"&&shape.kind==="shape");
+  const table={kind:"table",id:"table",at:{x:200,y:900},width:180,height:64,rotation:0,
+    cells:[[{text:"设备"},{text:"每周 ".repeat(200)+"检查 [A] 门锁",style:{fontWeight:700}}]]} as const;
+  const card={...shape,id:"brief",label:"说明 ".repeat(200)+"Cafe\u0301 操作指南",content:{kind:"markdown",fontSize:16}} as const;
+  const b=board({...p,document:{...doc,schemaVersion:6,order:[...doc.order,table.id,card.id],objects:{...doc.objects,table,brief:card,
+    [map.id]:{...map,topics:{...map.topics,[map.rootId]:{...map.topics[map.rootId],collapsed:true}}}}}});
+  const revision=b.revision(),before=b.editor.doc;
+  const topicArgs={detail:"context",kind:"topic",ids:[map.id],limit:1};
+  const first=await b.call("canvas_read",topicArgs);
+  assert.equal(first.format,"mgcanvas-context/1");assert.equal(first.nextOffset,1);
+  assert.deepEqual(first.entries,[{kind:"topic",id:map.id,topicId:map.rootId,parentId:null,depth:0,position:0,collapsed:true,childCount:2,text:"会议室预约"}]);
+  const second=await b.call("canvas_read",{...topicArgs,baseRevision:revision,offset:first.nextOffset});
+  assert.equal(second.nextOffset,2);
+  const found=await b.call("canvas_read",{detail:"context",kind:"topic",query:"门口屏幕"});
+  const target=(found.entries as {id:string;topicId:string;parentId:string;position:number}[])[0];
+  assert.equal(target.topicId,"topic-display");assert.equal(target.parentId,map.rootId);assert.equal(target.position,1);
+  const cell=await b.call("canvas_read",{detail:"context",kind:"cell",query:"[a] 门锁"});
+  const [hit]=cell.entries as {id:string;row:number;col:number;text:string;textTruncated?:boolean}[];
+  assert.deepEqual([hit.id,hit.row,hit.col,hit.textTruncated],[table.id,0,1,true]);
+  assert.ok(hit.text.length<=512&&hit.text.includes("[A] 门锁"));
+  const markdown=await b.call("canvas_read",{detail:"context",query:"CAFÉ 操作"});
+  const [excerpt]=markdown.entries as {contentKind:string;text:string}[];
+  assert.equal(excerpt.contentKind,"markdown");assert.match(excerpt.text,/Café 操作指南/);
+  await b.call("canvas_read",{kind:"cell"},"INVALID");
+  await b.call("canvas_read",{detail:"context",ids:[table.id,"missing"],limit:1},"NOT_FOUND");
+  assert.deepEqual((await b.call("canvas_read",{detail:"context",scope:"selection"})).entries,[]);
+
+  const rename={op:"topic",id:target.id,topicId:target.topicId,fields:{text:"已验证的屏幕"}};
+  const setCell={op:"cell",id:hit.id,row:hit.row,col:hit.col,text:"每月检查门锁"};
+  const invalid=await b.call("canvas_edit",batch(revision,"invalid-cell",[rename,{...setCell,col:2}]),"INVALID");
+  assert.equal(invalid.operationIndex,1);assert.equal(b.editor.doc,before);
+  await b.call("canvas_edit",batch(revision,"invalid-toggle",[{...rename,fields:{collapsed:"false"}}]),"INVALID");
+  b.editor.setLayerLocks([table.id],true);
+  await b.call("canvas_edit",batch(revision,"protected-context",[rename,setCell]),"CONFLICT");
+  assert.equal(b.editor.doc,before);
+  b.editor.setLayerLocks([table.id],false);
+  const edit=await b.call("canvas_edit",batch(revision,"context-edit",[rename,setCell]));
+  assert.deepEqual(edit.updatedIds,[map.id,table.id]);
+  const next=b.editor.doc.objects[table.id];assert.ok(next.kind==="table");
+  assert.deepEqual(next.cells[0][1],{text:setCell.text,style:table.cells[0][1].style});
+  assert.match(JSON.stringify((await b.call("canvas_read",{...topicArgs,query:rename.fields.text})).entries),/已验证的屏幕/);
+  assert.equal(b.editor.history.past.length,1);
+  await b.call("canvas_read",{...topicArgs,baseRevision:revision,offset:first.nextOffset},"STALE");
+  assert.equal((await b.call("canvas_edit",batch(b.revision(),"cell-noop",[setCell]))).changed,false);
+  await b.call("canvas_history",{baseRevision:b.revision(),operationId:"undo-context",action:"undo"});
+  assert.equal(b.editor.doc,before);
 });
 
 test("one batch creates native bindings and one history step, guarded retries cannot repeat a later undo",async()=>{
@@ -206,7 +306,7 @@ test("document validation attributes dotted IDs and errors in staged edits to th
   const invalid=update("step.verify",{unexpected:true}),valid=update("step",{label:"should roll back"});
   for(const tail of [[valid],[valid,{op:"remove",id:"other"}]]){
     const data=await b.call("canvas_edit",batch(b.revision(),"failed",[invalid,...tail]),"INVALID");
-    assert.equal(data.operationIndex,0);assert.equal(data.path,"objects.step.verify");assert.equal(b.editor.doc,original);
+    assert.equal(data.operationIndex,0);assert.equal(data.path,"objects.step.verify.unexpected");assert.equal(b.editor.doc,original);
   }
 });
 

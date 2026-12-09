@@ -10,7 +10,9 @@ import subprocess
 import tempfile
 import zipfile
 
+from project_test_utils import project_payload
 from playwright.sync_api import expect, sync_playwright
+from workspace_browser_controls import open_header_disclosure, open_object_section
 
 ROOT = Path(__file__).resolve().parents[1]
 ENTRY = ROOT / "scripts" / "mgcanvas.mjs"
@@ -51,9 +53,7 @@ def select_layer(page, obj="flow-submit", *, section=None):
     show_panel(page, "layers")
     layer(page, obj).click()
     if section:
-        trigger = page.locator("#text-format-bar").get_by_role("button", name=section, exact=True)
-        if trigger.get_attribute("aria-expanded") != "true":
-            trigger.click()
+        open_object_section(page, section)
 
 
 def set_label(page, value, obj="flow-submit"):
@@ -67,9 +67,10 @@ def set_label(page, value, obj="flow-submit"):
 
 def export_page(page, path):
     with page.expect_download() as download:
+        open_header_disclosure(page, "file-history")
         page.locator("#project-export").click()
     download.value.save_as(path)
-    return json.loads(path.read_text(encoding="utf-8"))
+    return project_payload(path.read_bytes())
 
 
 def check_layout_and_subtree(page, session):
@@ -268,7 +269,7 @@ def check_png_pixels(work, out, seed):
     empty=work/"empty.mgcanvas"
     cli("new","--out",empty)
     blank,background=paint(empty,work/"empty.png")
-    assert blank["objectCount"]==0 and background.size==(256,192) and background.getpixel((0,0))==(243,245,249)
+    assert blank["objectCount"]==0 and background.size==(256,192) and background.getpixel((0,0))==(245,245,246)
     return {"fullSize":list(whole.size),"boardSha256":full["sha256"],"rotatedSize":list(shape.size),
             "negativeChecks":["unknown-object","invalid-scale","missing-browser","too-large","no-overwrite"],
             "imageQuadrants":colors,"distinctChineseGlyphPixels":changed,"renderNetworkRequests":full["networkRequests"]}
@@ -385,6 +386,12 @@ def run(browser, work, out, png=False, arrange=False):
         assert page.evaluate("boardDatabasesOpened") == [], "CLI page opened the local board stores"
         before = cli("status", *session)
         assert not before["dirty"]
+        search = ["--kind", "topic", "--query", "预约明细"]
+        context = cli("context", *session, *search, "--rev", before["revision"])
+        offline = cli("context", *disk, *search)
+        assert context["format"] == offline["format"] == "mgcanvas-context/1"
+        assert context["entries"] == offline["entries"] and context["revision"] == before["revision"]
+        assert [(row["topicId"], row["parentId"]) for row in context["entries"]] == [("topic-detail", "topic-booking")]
         png_report = {}
         if png:
             png_report = check_png_pixels(work, out, source)
@@ -417,6 +424,7 @@ def run(browser, work, out, png=False, arrange=False):
                 break
             page.wait_for_timeout(20)
         assert observed.get("appliedRevision")
+        assert cli("context", *session, *search, "--rev", before["revision"], code=3)["code"] == "STALE"
         assert cli("inspect", *disk, "--id", "flow-submit")["data"]["label"] == "提交预约"
         select_layer(page, section="节点文字")
         field = page.get_by_role("textbox", name="节点文字", exact=True)
@@ -566,7 +574,7 @@ def run(browser, work, out, png=False, arrange=False):
         show_panel(page, "layers")
         expect(layer(page, "qa-picture")).to_be_visible()
         restored = export_page(page, proof / "offline-reopened.mgcanvas")
-        assert restored == json.loads((proof / "disk-edited.mgcanvas").read_bytes())
+        assert restored == project_payload((proof / "disk-edited.mgcanvas").read_bytes())
         assert restored["assets"] == source["assets"]
         arrange_report["offlineReopened"] = True
         arrange_report["offlineNetworkRequests"] = len(traffic)

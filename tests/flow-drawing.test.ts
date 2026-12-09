@@ -7,6 +7,7 @@ import {AssetVault} from "../features/image-assets.ts";
 import {EditorSession} from "../session/editor.ts";
 import {buildScene,fitScene} from "../scene/board.ts";
 import {decodeProject,encodeProject} from "../platform/project.ts";
+import {readProjectInput,encodeProjectArchive} from "../platform/project-archive.ts";
 import {encodeClipboard,decodeClipboard} from "../features/clipboard.ts";
 import {boxBounds} from "../core/geometry.ts";
 import {isId,validateDocument} from "../core/document.ts";
@@ -154,6 +155,68 @@ test("generated type sizes stay with native nodes and edges through projects and
     assert.throws(()=>decodeProject(JSON.stringify({...encoded,flowLabelSizes:bad})),/字号/);
   }
   assert.equal(flowLabelSizes.B,node(doc,"B").labelFontSize);
+});
+test("vertical label direction survives saving, reopening, clipboard and undo without changing ports",()=>{
+  const {doc}=document({mermaid:"flowchart LR; A[运维保障体系] --> B[处理]"});
+  const editor=new EditorSession(doc),vault=new AssetVault();
+  const before=editor.doc;
+  executeBatch(editor,vault,[{op:"update",id:"A",fields:{labelDirection:"vertical"}}]);
+  const changed=editor.doc;
+  assert.equal(node(changed,"A").label,"运维保障体系");
+  assert.equal(node(changed,"A").labelDirection,"vertical");
+  for(const id of before.order.filter(id=>before.objects[id].kind==="connector"))assert.deepEqual(changed.objects[id],before.objects[id]);
+  for(const format of ["editable","legacy"] as const){
+    const encoded=encodeProject(changed,vault,{},format);
+    assert.deepEqual(decodeProject(encoded).document,structuredClone(changed));
+    if(format==="legacy"){
+      const {flowLabelDirections,...fallback}=JSON.parse(encoded);
+      assert.deepEqual(flowLabelDirections,{A:"vertical"});
+      assert.equal(fallback.document.objects.A.labelDirection,undefined);
+      assert.equal(node(decodeProject(JSON.stringify(fallback)).document,"A").labelDirection,undefined);
+      assert.throws(()=>decodeProject(JSON.stringify({...fallback,flowLabelDirections:{unknown:"vertical"}})),/流程标签方向/);
+    }
+  }
+  const clipboard=decodeClipboard(encodeClipboard({document:changed,assets:[]}))!;
+  assert.equal(node(clipboard.document,"A").labelDirection,"vertical");
+  executeBatch(editor,vault,[{op:"update",id:"A",fields:{labelDirection:"horizontal"}}]);
+  assert.equal(node(editor.doc,"A").labelDirection,"horizontal");
+  editor.undo();assert.equal(editor.doc,changed);
+  editor.undo();assert.equal(editor.doc,before);
+  editor.redo();assert.equal(editor.doc,changed);
+});
+test("node and connector label weights render and survive ZIP, editable JSON and the object clipboard",async()=>{
+  const {doc}=document({mermaid:"flowchart LR; A[提交] next@-->|通过| B[处理]"});
+  const editor=new EditorSession(doc),vault=new AssetVault(),before=editor.doc;
+  const nodeStyle={...node(before,"A"),labelFontSize:24,labelFontWeight:400 as const};
+  const lineStyle={...edge(before,"next"),labelFontSize:20,labelFontWeight:700 as const};
+  assert(editor.commitEdit({label:"修改流程文字",patches:[{op:"putObject",value:nodeStyle},{op:"putObject",value:lineStyle}]},editor.generation));
+  const changed=editor.doc;
+  const scene=buildScene(changed);
+  const label=scene.find(g=>g.id==="A")?.items.find(item=>item.kind==="nodeLabel");
+  assert(label);assert.equal(label.fontSize,24);assert.equal(label.weight,400);
+  const line=scene.find(g=>g.id==="next")?.items.find(item=>item.kind==="text");
+  assert(line);assert.equal(line.size,20);assert.equal(line.weight,700);
+  assert.deepEqual(edge(changed,"next").from,lineStyle.from);
+  assert.deepEqual(edge(changed,"next").to,lineStyle.to);
+  assert.deepEqual(edge(changed,"next").waypoints,lineStyle.waypoints);
+  const archive=await encodeProjectArchive(changed,vault);
+  assert.deepEqual((await readProjectInput(archive)).document,structuredClone(changed));
+  assert.deepEqual(decodeProject(encodeProject(changed,vault,{},"editable")).document,structuredClone(changed));
+  const clipboard=decodeClipboard(encodeClipboard({document:changed,assets:[]}))!;
+  assert.deepEqual(clipboard.document,structuredClone(changed));
+  const {flowLabelWeights,...legacy}=JSON.parse(encodeProject(changed,vault));
+  assert.deepEqual(flowLabelWeights,{A:400,next:700});
+  assert.equal(legacy.document.objects.A.labelFontWeight,undefined);
+  assert.equal(legacy.document.objects.next.labelFontWeight,undefined);
+  assert.equal(decodeProject(JSON.stringify(legacy)).document.objects.next.kind,"connector");
+  for(const bad of [{missing:400},{next:555},[],null]){
+    assert.throws(()=>decodeProject(JSON.stringify({...legacy,flowLabelWeights:bad})),/流程标签字重/);
+  }
+  editor.undo();assert.equal(editor.doc,before);
+  const oldScene=buildScene(editor.doc);
+  assert.equal(oldScene.find(g=>g.id==="A")?.items.find(item=>item.kind==="nodeLabel")?.weight,700);
+  assert.equal(oldScene.find(g=>g.id==="next")?.items.find(item=>item.kind==="text")?.weight,560);
+  editor.redo();assert.equal(editor.doc,changed);
 });
 test("two generated diagrams and an existing note retain readable type at 650 × 760 whole-board fit",()=>{
   const note:ShapeObject={id:"existing-note",kind:"shape",shape:"rect",at:{x:0,y:0},width:188,height:72,

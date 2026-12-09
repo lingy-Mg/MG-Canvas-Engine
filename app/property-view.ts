@@ -5,14 +5,14 @@ export type PropertyWidget=
   | {kind:"number";name:string;caption:string;value?:number;min?:number;max?:number}
   | {kind:"radio";name:string;caption:string;values:readonly (readonly [string,string])[];initial:string;change:(el:HTMLInputElement)=>void}
   | {kind:"color";name:string;caption:string;placeholder?:string;allowTransparent?:boolean}
+  | {kind:"paint-presets";paint:"fill"|"stroke";caption:string;colors:readonly (readonly [string,string])[]}
   | {kind:"font";initial:TextFamily}
-  | {kind:"image-options"}
   | {kind:"switch";name:string;caption:string}
-  | {kind:"input";name:string;label:string;caption?:string;placeholder?:string;className?:string;inputMode?:"numeric";type?:"range";min?:number;max?:number}
-  | {kind:"routes"}
+  | {kind:"input";name:string;label:string;caption?:string;placeholder?:string;className?:string;inputMode?:"numeric";type?:"range"|"date";min?:number|string;max?:number|string}
+  | {kind:"select";name:string;caption:string;values:readonly (readonly [string,string])[]}
+  | {kind:"textarea";name:string;caption:string;maxLength?:number}
   | {kind:"stepper";name:string;caption:string;min:number;max:number}
   | {kind:"mind-choice";setting:"layout"|"skin"|"theme";name:string;caption:string;values:Record<string,string>}
-  | {kind:"disclosure";label:string;className:string;parts:readonly HTMLElement[]}
   | {kind:"action";label:string;disabled?:boolean;className?:string;title?:string;run?:()=>void};
 
 export type PropertyOutlet={widget:(form:HTMLElement,parent:HTMLElement,spec:PropertyWidget)=>HTMLElement;release:(form:HTMLElement)=>void};

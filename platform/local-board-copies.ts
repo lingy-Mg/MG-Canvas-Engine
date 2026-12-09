@@ -5,6 +5,7 @@ import type {SaveSnapshot} from "./store.ts";
 
 const legacyKey="mg-canvas-engine:m1:board";
 const keys={
+  section:legacyKey+":protected-section-v7",
   table:legacyKey+":protected-table-v6",
   group:legacyKey+":protected-group-v5",
   curve:legacyKey+":protected-curve-v4",
@@ -15,29 +16,35 @@ const keys={
   fallback:legacyKey,
 };
 const legacySlots=["indexed","fallback"] as const;
-const versionedSlots=[[6,"table"],[5,"group"],[4,"curve"],[3,"path"],[2,"ink"]] as const;
-const protectedSlots=["table","group","curve","path","ink","protected"] as const;
+const versionedSlots=[[7,"section"],[6,"table"],[5,"group"],[4,"curve"],[3,"path"],[2,"ink"]] as const;
+const protectedSlots=["section","table","group","curve","path","ink","protected"] as const;
 const copyOrder=[...protectedSlots,...legacySlots];
 export type CopySlot=keyof typeof keys;
 export type ProtectedSlot=typeof protectedSlots[number];
 type SaveSlot=ProtectedSlot|"fallback";
-type CopyProbe=Readonly<{kind:"unavailable"|"failed"|"empty"}|{kind:"present";bytes:string}>;
+type CopyProbe=Readonly<{kind:"unavailable"|"failed"|"empty"|"listed"}|{kind:"present";bytes:string}>;
 export type Copies=Readonly<Record<CopySlot,CopyProbe>>;
+export const copyVersion=(slot:CopySlot|undefined)=>versionedSlots.find(([,candidate])=>candidate===slot)?.[0];
 
-export function isProtected(slot:CopySlot):slot is ProtectedSlot{
-  return slot!=="indexed"&&slot!=="fallback";
+export function isSaveSlot(slot:CopySlot):slot is SaveSlot{
+  return slot!=="indexed";
 }
 
 /** Manual Save/Reopen retains the historical keys and uses exact bytes as the CAS baseline. */
-export function openLocalBoardCopies(host:Pick<Window,"localStorage"|"indexedDB">,signal:AbortSignal){
+export function openLocalBoardCopies(host:Pick<Window,"localStorage"|"indexedDB">&{navigator:{locks?:LockManager}},signal:AbortSignal){
   let indexedStore:Awaited<ReturnType<typeof openIndexedStore>>|undefined;
+  let fallbackStore:LocalDocumentStore|undefined;
   let indexed:SaveCoordinator|undefined, fallback:SaveCoordinator|undefined;
-  const expected:Partial<Record<ProtectedSlot,string>>={};
+  const locks=host.navigator.locks;
+  const expected:Partial<Record<SaveSlot,string>>={};
   const probes:Partial<Record<ProtectedSlot,CopyProbe["kind"]>>={};
   const writes=new Set<Promise<unknown>>();
   try{
     const storage=host.localStorage;
-    if(storage)fallback=new SaveCoordinator(new LocalDocumentStore(storage));
+    if(storage){
+      fallbackStore=new LocalDocumentStore(storage,locks);
+      fallback=new SaveCoordinator(fallbackStore);
+    }
   }catch{/* Access to browser storage may be denied. */}
   const ready=Promise.resolve().then(()=>openIndexedStore(host.indexedDB)).then(store=>{
     if(signal.aborted){store.close();return;}
@@ -59,17 +66,40 @@ export function openLocalBoardCopies(host:Pick<Window,"localStorage"|"indexedDB"
       return bytes===undefined?{kind:"empty"}:{kind:"present",bytes};
     }catch{return {kind:"failed"};}
   }
-  async function inspect(){
+  async function list(slot:CopySlot):Promise<CopyProbe>{
+    if(slot==="fallback"){
+      if(!fallbackStore)return {kind:"unavailable"};
+      try{return {kind:fallbackStore.has(keys[slot])?"listed":"empty"};}
+      catch{return {kind:"failed"};}
+    }
+    if(!indexedStore)return {kind:"unavailable"};
+    try{return {kind:await indexedStore.has(keys[slot])?"listed":"empty"};}
+    catch{return {kind:"failed"};}
+  }
+  async function startupProbes(){
+    const protectedCopies=await Promise.all(protectedSlots.map(list));
+    let chosen=false;
+    for(const [index,slot] of protectedSlots.entries()){
+      if(protectedCopies[index].kind!=="listed")continue;
+      protectedCopies[index]=await probe(slot);
+      if(protectedCopies[index].kind==="present"){chosen=true;break;}
+    }
+    // Legacy copies can be duplicates or require an explicit choice.
+    const legacy=await Promise.all(legacySlots.map(chosen?list:probe));
+    return [...protectedCopies,...legacy];
+  }
+  async function inspect(startup=false){
     await ready;
     signal.throwIfAborted();
-    const [table,group,curve,path,ink,current,indexedCopy,fallbackCopy]=await Promise.all(copyOrder.map(probe));
+    const results=await (startup?startupProbes():Promise.all(copyOrder.map(probe)));
     signal.throwIfAborted();
-    const copies:Copies={table,group,curve,path,ink,protected:current,indexed:indexedCopy,fallback:fallbackCopy};
+    const copies=Object.fromEntries(copyOrder.map((slot,i)=>[slot,results[i]])) as Copies;
     for(const slot of protectedSlots)probes[slot]=copies[slot].kind;
     const failed=copyOrder.filter(slot=>copies[slot].kind==="failed");
     const unique=new Set<string>();
     const readable=copyOrder.filter(slot=>{
       const copy=copies[slot];
+      if(copy.kind==="listed")return true;
       if(copy.kind!=="present"||unique.has(copy.bytes))return false;
       unique.add(copy.bytes);
       return true;
@@ -82,32 +112,33 @@ export function openLocalBoardCopies(host:Pick<Window,"localStorage"|"indexedDB"
       available:copyOrder.some(slot=>copies[slot].kind!=="unavailable"),
       unreadable,
       requireChoice:!protectedSlots.some(slot=>copies[slot].kind==="present")&&readable.length>0&&(readable.length>1||unreadable),
-      defaultCopy:readable[0]??failed[0]??firstEmpty,
+      defaultCopy:readable.find(slot=>copies[slot].kind==="present")??failed[0]??firstEmpty,
     };
   }
   function target(version:BoardDocument["schemaVersion"],lineage:BoardDocument["schemaVersion"]|undefined,active:CopySlot|undefined):SaveSlot|undefined{
     const owned=lineage===undefined?active:versionedSlots.find(([version])=>version===lineage)?.[1];
     // A migrated copy keeps its versioned destination until it needs a newer one.
     const slot=versionedSlots.find(([candidate,slot])=>version===candidate||owned===slot)?.[1];
-    if(!indexedStore)return slot?undefined:fallback?"fallback":undefined;
+    if(!indexedStore)return !slot&&fallback&&locks?"fallback":undefined;
     return slot??"protected";
   }
   async function save(slot:SaveSlot,snapshot:SaveSnapshot,vault:AssetVault){
     signal.throwIfAborted();
-    const write=slot==="fallback"
-      ? fallback!.saveProject(keys[slot],snapshot,vault)
-      : indexed!.saveProtectedProject(keys[slot],snapshot,vault,()=>expected[slot],bytes=>{
-        expected[slot]=bytes;
-        probes[slot]="present";
-      },indexedStore!);
+    const coordinator=slot==="fallback"?fallback:indexed;
+    const store=slot==="fallback"?fallbackStore:indexedStore;
+    const write=coordinator!.saveProtectedProject(keys[slot],snapshot,vault,()=>expected[slot],bytes=>{
+      expected[slot]=bytes;
+      if(slot!=="fallback")probes[slot]="present";
+    },store!);
     writes.add(write);
     try{return await write;}finally{writes.delete(write);}
   }
   return {
     inspect,target,save,
     hasIndexed:()=>Boolean(indexedStore),
+    fallbackReadOnly:()=>!indexedStore&&Boolean(fallbackStore)&&!locks,
     vacant:(slot:ProtectedSlot)=>probes[slot]==="empty",
-    baseline:(slot:ProtectedSlot)=>expected[slot],
-    adoptBaseline:(slot:ProtectedSlot,bytes:string)=>{expected[slot]=bytes;},
+    baseline:(slot:SaveSlot)=>expected[slot],
+    adoptBaseline:(slot:SaveSlot,bytes:string|undefined)=>{expected[slot]=bytes;},
   };
 }

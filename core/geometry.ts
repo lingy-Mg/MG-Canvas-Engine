@@ -44,12 +44,14 @@ export function clientToScreen(client: Point, viewportOrigin: Point): Point {
   return { x: client.x - viewportOrigin.x, y: client.y - viewportOrigin.y };
 }
 export function panBy(camera: Camera, deltaCss: Point): Camera {
+  if (deltaCss.x === 0 && deltaCss.y === 0) return camera;
   return { offset: { x: camera.offset.x + deltaCss.x, y: camera.offset.y + deltaCss.y }, zoom: camera.zoom };
 }
 export function zoomAt(camera: Camera, screen: Point, requestedZoom: number): Camera {
   requirePositive(requestedZoom, "zoom");
   // A whole-board overview can be below the manual floor. Zoom back in from its current scale.
   const zoom = Math.max(Math.min(ZOOM.min,camera.zoom), Math.min(ZOOM.max, requestedZoom));
+  if (zoom === camera.zoom) return camera;
   const world = screenToWorld(screen, camera);
   return { offset: { x: screen.x - world.x * zoom, y: screen.y - world.y * zoom }, zoom };
 }

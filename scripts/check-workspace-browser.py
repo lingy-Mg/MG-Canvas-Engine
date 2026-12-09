@@ -3,7 +3,9 @@ import argparse
 import json
 from pathlib import Path
 
+from project_test_utils import project_payload
 from playwright.sync_api import expect, sync_playwright
+from workspace_browser_controls import open_header_disclosure, open_mind_section, open_object_actions, open_object_section, set_workspace_theme
 
 
 def show(page, panel):
@@ -28,7 +30,7 @@ def use_tool(page, tool, touch=False):
 def check_strip(page, selector):
     strip = page.locator(selector)
     expect(strip).to_be_visible()
-    items = strip.locator(":scope > button:visible, :scope > label:visible, :scope > .dock-group > button:visible")
+    items = strip.locator(":scope > button:visible, :scope > label:visible, :scope > .dock-group > button:visible, .mind-dock-group > .tool:visible")
     geometry = items.evaluate_all("""nodes => nodes.map(n => {
       const r=n.getBoundingClientRect();
       return {center:r.y+r.height/2, icon:!!n.querySelector("svg"), name:n.innerText.trim()};
@@ -76,31 +78,28 @@ def check_layout(page, entry, width, height, output):
     expect(page.locator("#inspector-panel,#toggle-inspector")).to_have_count(0)
     initial = page.locator("#inspector")
     for theme in ("light", "dark"):
-        page.locator("#theme-" + theme).check()
+        set_workspace_theme(page, theme)
         expect(page.locator("html")).to_have_attribute("data-workspace-theme", theme)
         assert page.evaluate("document.documentElement.scrollWidth === innerWidth")
-        for control in ("#save", "#project-open", "#project-export", "#file-history summary",
-                        "#theme-system", "#toggle-layers"):
+        for control in ("#save", "#file-history summary", "#diagnostics-toggle", "#toggle-layers"):
             assert page.locator(control).evaluate("""n=>{
               const r=n.getBoundingClientRect(), p=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);
               return r.x>=0 && r.right<=innerWidth && n.contains(p);
             }"""), (width, control)
-        page.locator("#file-history summary").click()
-        expect(page.locator("#open")).to_be_visible()
+        open_header_disclosure(page, "file-history")
+        for control in ("#project-open", "#project-export", "#open"):
+            expect(page.locator(control)).to_be_visible()
         page.keyboard.press("Escape")
         expect(page.locator("#file-history")).not_to_have_attribute("open", "")
         select(page, "flow-source")
-        trigger=page.locator("#text-format-bar").get_by_role("button",name="变换",exact=True)
-        page.evaluate("new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))")
-        assert trigger.is_visible(), (width,theme,page.locator("#tool-select").get_attribute("aria-pressed"),page.locator("#text-format-bar").get_attribute("data-layout"),page.locator("#layers [aria-pressed=true]").all_text_contents())
-        trigger.click()
+        open_object_section(page, "变换")
         p = initial.bounding_box()
         assert p["x"] > bounds["x"] and p["x"] + p["width"] < width
         assert initial.evaluate("n=>n.scrollWidth===n.clientWidth")
         assert canvas.bounding_box() == bounds
         initial.locator('input[name="x"]').focus()
         assert initial.locator('input[name="x"]').evaluate("n=>n.closest('label').matches(':focus-within')")
-        page.keyboard.press("Escape");expect(trigger).to_be_focused()
+        page.keyboard.press("Escape");expect(canvas).to_be_focused()
         use_tool(page, "shapes")
         check_strip(page,"#main-tools");check_strip(page,"#shape-palette")
         page.locator("#main-tools").evaluate("n=>n.scrollLeft=0")
@@ -122,13 +121,13 @@ def check_layout(page, entry, width, height, output):
     select(page, "mind-room")
     if width==1440:
         for theme in ("light","dark"):
-            page.locator("#theme-"+theme).check()
+            set_workspace_theme(page, theme)
             shot(page,output,"workspace-map-"+theme)
         style = page.locator(".mind-style")
-        expect(style.locator("select")).to_have_count(0)
-        for group, count in (("mindLayout", 3), ("mindSkin", 3), ("mindPalette", 4)):
+        expect(style.locator('select[name="mindLayout"],select[name="mindSkin"],select[name="mindPalette"]')).to_have_count(0)
+        for group, count in (("mindLayout", 12), ("mindSkin", 3), ("mindPalette", 4)):
             expect(style.locator(f'input[type="radio"][name="{group}"]')).to_have_count(count)
-        page.get_by_role("button",name="主题与配色",exact=True).click()
+        open_mind_section(page, "主题与配色")
         warm = style.get_by_role("radio", name="暖橙")
         warm.check()
         expect(warm).to_be_focused()
@@ -136,8 +135,7 @@ def check_layout(page, entry, width, height, output):
         spectrum = style.get_by_role("radio", name="缤纷")
         expect(spectrum).to_be_checked()
         expect(spectrum).to_be_focused()
-    page.get_by_role("button",name="脑图操作",exact=True).click()
-    page.get_by_role("button", name="编辑脑图", exact=True).click()
+    open_mind_section(page, "脑图操作").get_by_role("button", name="编辑脑图", exact=True).click()
     check_strip(page, "#mind-tools")
     point=canvas.evaluate("""c=>{
       const box=c.getBoundingClientRect();
@@ -176,8 +174,7 @@ def check_text(page, entry):
       p.remove();return family===ui && window.measured.includes(window.drawn.at(-1).font);
     }""")
     select(page, item["id"])
-    page.get_by_role("button", name="更多", exact=True).click()
-    page.get_by_role("button", name="编辑文字", exact=True).click()
+    open_object_actions(page).get_by_role("menuitem", name="编辑文字", exact=True).click()
     edit = page.locator("textarea.inline-text")
     expect(edit).to_have_value(text)
     assert edit.evaluate("""n=> {
@@ -186,8 +183,9 @@ def check_text(page, entry):
     }""")
     page.keyboard.press("Escape")
     with page.expect_download() as downloading:
+        open_header_disclosure(page, "file-history")
         page.locator("#project-export").click()
-    exported = json.loads(Path(downloading.value.path()).read_text(encoding="utf8"))
+    exported = project_payload(Path(downloading.value.path()).read_bytes())
     assert exported["document"]["objects"][item["id"]] == item
 
 
@@ -197,7 +195,7 @@ def actual_fonts(page):
         cdp.send("DOM.enable")
         cdp.send("CSS.enable")
         root = cdp.send("DOM.getDocument")["root"]["nodeId"]
-        node = cdp.send("DOM.querySelector", {"nodeId": root, "selector": ".doc strong"})["nodeId"]
+        node = cdp.send("DOM.querySelector", {"nodeId": root, "selector": "#project-title"})["nodeId"]
         return [font["familyName"] for font in cdp.send("CSS.getPlatformFontsForNode", {"nodeId": node})["fonts"]]
     finally:
         cdp.detach()

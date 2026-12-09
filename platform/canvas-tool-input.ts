@@ -38,6 +38,8 @@ export function validateToolInput(schema:ToolSchema,value:unknown,path="argument
     if(typeof value!=="string")invalid(path,"must be a string");
     if(value.length<(schema.minLength??0)||value.length>(schema.maxLength??Infinity)||schema.pattern&&!new RegExp(schema.pattern).test(value))
       invalid(path,"has an invalid length or format");
+  }else if(schema.type==="boolean"){
+    if(typeof value!=="boolean")invalid(path,"must be a boolean");
   }else if(schema.type==="integer"||schema.type==="number"){
     if(typeof value!=="number"||!Number.isFinite(value)||schema.type==="integer"&&!Number.isSafeInteger(value)||
       value<(schema.minimum??-Infinity)||value>(schema.maximum??Infinity))invalid(path,"must be a valid "+schema.type+" in range");

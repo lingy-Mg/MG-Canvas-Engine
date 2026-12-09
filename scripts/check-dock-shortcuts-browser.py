@@ -5,6 +5,7 @@ from pathlib import Path
 
 from PIL import Image
 from playwright.sync_api import expect, sync_playwright
+from workspace_browser_controls import set_workspace_theme
 
 
 def contrast(a,b):
@@ -74,11 +75,11 @@ def capture_reference(browser, preview, output, version):
             path=output/f"{version}-{state}.png"
             p.screenshot(path=path,clip={"x":0,"y":height-150,"width":width,"height":150})
             return path
-        p.locator("#theme-dark").check()
+        set_workspace_theme(p, "dark")
         p.locator("#canvas").focus()
         expect(p.locator("#tool-select")).to_have_attribute("aria-pressed","true")
         shoot("select-dark")
-        p.locator("#theme-light").check()
+        set_workspace_theme(p, "light")
         select=p.locator("#tool-select").bounding_box()
         hand=p.locator("#tool-hand").bounding_box()
         with Image.open(shoot("select-light")) as shot:
@@ -87,8 +88,9 @@ def capture_reference(browser, preview, output, version):
                 y=int(button["y"]+button["height"]-9)-(height-150)
                 return shot.getpixel((x,y))
             selection_ratio=contrast(tile_fill(select),tile_fill(hand))
-        p.locator("#theme-dark").check()
+        set_workspace_theme(p, "dark")
         p.locator("#tool-ink").click()
+        p.locator("#ink-swatch-223344").click()
         dot=p.locator("#ink-main-color").bounding_box()
         btn=p.locator("#tool-ink").bounding_box()
         with Image.open(shoot("ink-black-dark")) as shot:
@@ -102,7 +104,7 @@ def capture_reference(browser, preview, output, version):
             assert selection_ratio>=3 and ring_ratio>=3 and center[:3]==(34,51,68)
         p.locator("#ink-swatch-e34935").click()
         shoot("ink-dark")
-        p.locator("#theme-light").check()
+        set_workspace_theme(p, "light")
         shoot("ink-light")
         print(version,"1002 CSS px, DPR 1, page and board at 100%",dock.evaluate(
             "e=>({width:e.getBoundingClientRect().width,overflow:e.scrollWidth-e.clientWidth})"),flush=True)
@@ -124,7 +126,7 @@ def check_touch(browser,preview):
         cdp.send("Input.synthesizeTapGesture",{**point,"duration":100,"gestureSourceType":"touch"})
 
     for theme in ("light","dark"):
-        p.locator("#theme-"+theme).check()
+        set_workspace_theme(p, theme)
         toggle=p.locator("#toggle-creation")
         ink=p.locator("#tool-ink")
         tap(toggle)
@@ -175,7 +177,7 @@ def check(browser, preview, output, narrow=False, apple=False):
         redo=p.locator("#redo")
         groups=p.locator("#main-tools > .dock-group")
         expect(groups).to_have_count(3)
-        assert [len(group.locator("button").all()) for group in groups.all()]==[2,10,2]
+        assert [len(group.locator("button").all()) for group in groups.all()]==[2,11,2]
         expect(redo).to_have_attribute("aria-keyshortcuts","Meta+Shift+Z" if apple else "Control+Y Control+Shift+Z")
         expect(redo).to_have_attribute("title","重做（⇧⌘Z）" if apple else "重做（Ctrl+Y 或 Ctrl+Shift+Z）")
         if narrow:
@@ -227,7 +229,7 @@ def check(browser, preview, output, narrow=False, apple=False):
             assert item.evaluate("""e=>{const r=e.getBoundingClientRect(),l=e.querySelector('span').getBoundingClientRect(),
                 k=e.querySelector('kbd').getBoundingClientRect();return r.height>=44&&l.bottom<=k.top+1&&k.right<=r.right}""")
         if not narrow and not apple:
-            p.locator("#theme-light").check()
+            set_workspace_theme(p, "light")
             p.locator("#shape-process").hover()
             top=p.locator("#shape-palette").bounding_box()
             dock=p.locator("#main-tools").bounding_box()
@@ -249,7 +251,7 @@ def check(browser, preview, output, narrow=False, apple=False):
         pressed("tool-ink")
         p.locator("#ink-swatch-e34935").click()
         for theme in ("light","dark"):
-            p.locator("#theme-"+theme).check()
+            set_workspace_theme(p, theme)
             rects=p.locator("#main-tools").evaluate("""dock=>{
               const box=e=>{const b=e.getBoundingClientRect();return {x:b.x,y:b.y,w:b.width,h:b.height};};
               const rows=Array.from(dock.querySelectorAll('button')).filter(b=>b.getClientRects().length).map(b=>{
@@ -274,13 +276,17 @@ def check(browser, preview, output, narrow=False, apple=False):
                 if row["id"]=="toggle-creation":
                     assert narrow and icon["w"]==icon["h"]==17 and row["captionClip"]=="none"
                     continue
-                assert icon["w"]==icon["h"]==26 and row["captionClip"]=="inset(50%)" and row["tip"],row["id"]
+                size,clip=(26,"inset(50%)") if narrow else (20,"none")
+                assert icon["w"]==icon["h"]==size and row["captionClip"]==clip and row["tip"],row["id"]
                 if k:
                     assert row["hintBorder"]=="0px"
                     assert k["x"]>=b["x"]-1 and k["x"]+k["w"]<=b["x"]+b["w"]+1
                     assert k["y"]>=icon["y"]+icon["h"]-1 and k["y"]+k["h"]<=b["y"]+b["h"]
-                    assert abs((b["x"]+b["w"])-(k["x"]+k["w"])-5)<1
-                    assert abs((b["y"]+b["h"])-(k["y"]+k["h"])-4)<1
+                    if narrow:
+                        assert abs((b["x"]+b["w"])-(k["x"]+k["w"])-5)<1
+                        assert abs((b["y"]+b["h"])-(k["y"]+k["h"])-4)<1
+                    else:
+                        assert abs((b["x"]+b["w"]/2)-(k["x"]+k["w"]/2))<1
                 if row["chip"]:
                     assert row["chip"]["x"]+row["chip"]["w"]<=b["x"]+b["w"]
                     assert row["chip"]["y"]+row["chip"]["h"]<=k["y"]
@@ -332,15 +338,15 @@ if __name__=="__main__":
     parser.add_argument("preview",type=Path)
     parser.add_argument("output",type=Path)
     parser.add_argument("--touch-cdp",help="Use a narrow Android test browser at this loopback CDP endpoint")
-    parser.add_argument("--reference",choices=["before","after"],help="Capture native-size views in desktop Chrome")
+    parser.add_argument("--reference",choices=["before","after"],help="Capture native-size screenshots in Chrome")
     args=parser.parse_args()
     args.output.mkdir(parents=True,exist_ok=True)
     with sync_playwright() as pw:
         if args.touch_cdp:
             check_touch(pw.chromium.connect_over_cdp(args.touch_cdp),args.preview.resolve())
         else:
-            browser=pw.chromium.launch(channel="chrome",chromium_sandbox=True,headless=False,
-                args=["--force-device-scale-factor=1","--window-position=-12000,20"])
+            browser=pw.chromium.launch(channel="chrome",chromium_sandbox=True,headless=True,
+                args=["--force-device-scale-factor=1"])
             try:
                 if args.reference:
                     capture_reference(browser,args.preview.resolve(),args.output,args.reference)

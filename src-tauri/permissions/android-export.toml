@@ -1,0 +1,9 @@
+[[permission]]
+identifier = "allow-android-export"
+description = "Allow the local Android workbench to export a file through the system picker."
+commands.allow = ["android_export"]
+
+[[permission]]
+identifier = "allow-android-clipboard"
+description = "Allow the foreground Android workbench to read and write text to the system clipboard."
+commands.allow = ["android_clipboard"]

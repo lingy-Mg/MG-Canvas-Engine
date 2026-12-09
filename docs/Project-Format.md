@@ -1,0 +1,73 @@
+# `.mgcanvas` 工程格式
+
+桌面工作台保存以及「文件 → 导出工程文件…」默认生成 `.mgcanvas` ZIP 包。压缩的 `board.json` 保存 `format:"mg-canvas.archive"`、`version:1`、可选名称和一份 `document`。`document` 包含画板结构、文字和资源元数据。图片与附件的原始字节存于 `assets/<资源 ID>.bin`，路径中的资源 ID 按 `encodeURIComponent` 编码。每个资源 ID 对应一个条目，可被多个对象引用。工程打开时校验清单、条目大小与 CRC。
+
+## 易读 JSON 工程
+
+`mg-canvas.project` 版本 3 是可用文本编辑器或脚本直接编写的 UTF-8 JSON 工程。可通过「文件 → 导出易读工程…」生成。工作台和 CLI 也能直接打开旧的版本 1 工程。用桌面工作台修改并保存旧工程时会写成 ZIP。CLI 对已有工程执行编辑时沿用原格式。[会议室预约示例](fixtures/Editable-Project.mgcanvas)
+
+在 Windows 上，通过「文件 → 导出」选取格式，两种导出都通过系统保存对话框写出独立的 `.mgcanvas` 文件。对话框默认建议在画板名后加上「副本」或「易读」。要更换当前画板的保存位置，请用文件侧栏的「另存为…」。
+
+下列文件可以直接保存成 `.mgcanvas`。添加节点时在 `objects` 中添加一条记录即可。`from` 和 `to` 引用节点 ID。
+
+```json
+{
+  "format": "mg-canvas.project",
+  "version": 3,
+  "id": "booking-flow",
+  "objects": [
+    {"id": "request", "kind": "shape", "at": {"x": 0, "y": 0}, "label": "提交预约"},
+    {"id": "review", "kind": "shape", "at": {"x": 220, "y": 0}, "label": "审批"},
+    {"id": "link", "kind": "connector", "from": "request", "to": "review"}
+  ]
+}
+```
+
+## 工程字段
+
+- `id` 是工程 ID，`objects` 按从底到顶排列。对象 ID 在工程中唯一。ID 最多 128 个字符，以英文字母或数字开头，其余可以含字母、数字、`_`、`.`、`:` 和 `-`。
+- `title`、`fileName` 和 `theme` 可省略。默认主题为 `paper`。`groups` 可按组 ID 列出流程节点 ID，例如 `{"intake":["request","review"]}`。组至少含两个节点，每个节点最多属于一个组。
+- `assets` 可省略。图片资源包含 `id`、`mime`、`pixelWidth` 和 `pixelHeight`。附件资源包含 `id`、`mime:"application/octet-stream"` 和 `byteLength`。易读 JSON 工程的资源还包含原始文件字节的 `base64`。
+- `baseVersion:2` 只用于保留旧手写工程在删除全部笔迹后的文档版本。新工程由对象内容推导内部版本。
+
+## 对象写法
+
+每条记录都要包含 `id` 和 `kind`。`at` 是对象左上角的整数世界坐标，`origin` 是脑图原点。对象支持旋转时，`rotation` 用弧度表示，省略时为 `0`。
+
+| `kind` | 常用字段 |
+| --- | --- |
+| `shape` | 写 `at` 和 `label`。默认矩形，也可写 `shape:"diamond"` 或 `"triangle"`。按形状补充默认宽高、圆角与颜色，可直接覆写 `width`、`height`、`cornerRadius`、`fill`、`stroke` 等字段。Markdown 和便签将正文写入 `label`，并写 `content:{"kind":"markdown"}` 或 `content:{"kind":"sticky"}`。默认字号分别为 16 和 19。 |
+| `connector` | 写 `from`、`to`。纯 ID 分别使用东侧出口和西侧入口。自选端口写 `{"kind":"anchor","objectId":"request","portId":"south"}`，自由端写 `{"kind":"free","point":{"x":0,"y":0}}`。默认直角路由 `orthogonal`、末端箭头 `end` 和空拐点列表。说明文字写入 `label`，手动拐点写入 `waypoints`。 |
+| `mindmap` | 写 `origin` 和 `topics` 数组。根主题写 `id` 和 `text`，子主题增加 `parentId`。同一父主题下的顺序由数组顺序决定。主题可直接带 `collapsed`、`side`、`appearance` 和 `date`。`date` 是 `YYYY-MM-DD` 格式的日历日期。脑图的 `layout` 默认 `balanced`。 |
+| `text` | 写 `at` 和 `text`。默认宽高 `240 × 24`、字号 16、左对齐。可直接写其他尺寸和文字样式。 |
+| `table` | 写 `at` 和等宽的二维 `cells`。普通单元格直接写字符串，单独设置样式时用 `{"text":"待办","style":{"fontWeight":700}}`。默认宽高 `288 × 96`。 |
+| `section` | 写 `at`、`width`、`height`。宽高最小为 `96 × 80`，各自最大为 `1000000`。`title` 为单行标题，最多 120 个 UTF-16 代码单元，默认「未命名区域」。`description` 默认为空，最多 400 个 UTF-16 代码单元。`color` 可写 `slate`、`blue`、`teal`、`amber` 或 `violet`，默认 `blue`。 |
+| `image` | 写 `at`、`assetId`、`width` 和 `height`。图片的 `shadow:false` 等属性直接写在对象上。 |
+| `attachment` | 写 `at`、`assetId` 和 `name`。`name` 是下载时使用的文件名。默认宽高为 `272 × 54`。 |
+| `path`、`ink` | 沿用原生路径顶点、曲柄和笔压采样字段。可以先导出已有对象作为精确编写模板。 |
+
+`section` 推导出内部文档 v7，可与现有表格和流程组共存。区域框始终画在普通对象下方。其范围由自身坐标和尺寸决定，框内各对象仍是独立记录。
+
+普通流程形状可用 `labelDirection:"vertical"` 将 `label` 从上到下排成一列。省略该字段时横排，也可显式写 `"horizontal"`。兼容格式导出在 `flowLabelDirections` 中保存方向，由支持竖排的版本读取。
+
+普通流程形状和连线可用 `labelFontSize`（8–72 的整数）设置标签字号，用 `labelFontWeight`（400、500、600、700）设置字重。省略时采用该对象类型的默认样式。兼容 JSON 将这两个字段分别放在按对象 ID 索引的 `flowLabelSizes` 和 `flowLabelWeights` 中。
+
+普通流程形状可以同时设置 `label` 和 `assetId`。添加图片后的节点仍为 `kind:"shape"`，连线使用原来的节点 ID 与端口。读取带节点图片或新增图片格式的工程需要支持相应功能的版本。
+
+普通流程形状、连线和脑图主题可选填 `note`，用于保存多行纯文字备注，最多 4000 个 UTF-16 代码单元。换行写为 `\n`，没有备注时省略字段。ZIP 和易读 JSON 直接保存 `note`。兼容 JSON 的 `flowNotes` 按对象 ID 保存流程节点和连线的备注，`topicNotes` 按脑图 ID、主题 ID 两级保存主题备注。旧版读取兼容 JSON 时可打开图形和标题，备注需要支持该字段的版本。
+
+## 用 CLI 新建、转换和验证
+
+```powershell
+node scripts/mgcanvas.mjs new --format editable --out booking.mgcanvas
+node scripts/mgcanvas.mjs export --file old.mgcanvas --format archive --out booking-zipped.mgcanvas
+node scripts/mgcanvas.mjs export --file old.mgcanvas --format editable --out readable.mgcanvas
+node scripts/mgcanvas.mjs verify --file readable.mgcanvas
+node scripts/mgcanvas.mjs export --file readable.mgcanvas --format legacy --out compatible.mgcanvas
+```
+
+`export --session` 同样接受 `--format archive` 和 `--format editable`。转换输出到新文件。`verify` 检查对象 ID、引用、主题结构、整数坐标、表格和资源数据。文件也可交给 CLI 的 `apply` 进行带修订检查的批量修改。
+
+脑图的 `structureOptions` 保存方向、网格及边框设置。树型表格的根主题可在 `structureData.columns` 保存带 `id` 和 `title` 的数据列，行主题在 `structureData.cells` 按列 ID 保存文字。矩阵根主题在 `structureData.rows` 保存行定义，单元格主题在 `structureData.rowId` 引用其行。
+
+需要指定分支自身的结构时，可在子主题写 `branchStructure`，例如 `{"layout":"timeline","options":{"timelineFlow":"vertical"}}`。未指定的后代沿用上一级布局。

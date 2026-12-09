@@ -18,21 +18,27 @@ assert.deepEqual(build, {
 });
 assert.equal(app.windows.length, 1);
 assert.equal(app.windows[0].label, "main");
+assert.equal(app.windows[0].title, "图个明白 · Map It Out");
+assert.equal(config.productName, app.windows[0].title);
 assert.equal(app.windows[0].url, "index.html");
 assert.equal(app.windows[0].dragDropEnabled, false);
 assert.equal(app.withGlobalTauri, false);
 assert.deepEqual(app.security.capabilities, ["workbench"]);
 assert.equal(app.security.assetProtocol, undefined);
 assert.equal(config.plugins, undefined);
-assert.deepEqual(await readdir(resolve(host, "capabilities")), ["workbench.json"]);
+assert.deepEqual((await readdir(resolve(host, "capabilities"))).sort(), ["android-workbench.json", "workbench.json"]);
 assert.deepEqual(await json(resolve(host, "capabilities/workbench.json")), {
   identifier: "workbench",
-  webviews: ["main"],
-  permissions: ["allow-desktop-bridge"],
+  webviews: ["main", "project-*"],
+  permissions: [
+    "allow-desktop-bridge", "core:app:allow-version", "core:window:allow-set-theme",
+    "core:window:allow-minimize", "core:window:allow-is-maximized", "core:window:allow-toggle-maximize",
+    "core:window:allow-start-dragging", "core:window:allow-internal-toggle-maximize",
+  ],
 });
-assert.deepEqual(await readdir(resolve(host, "permissions")), ["desktop-bridge.toml"]);
+assert.deepEqual((await readdir(resolve(host, "permissions"))).sort(), ["android-export.toml", "desktop-bridge.toml"]);
 assert.match(await read(resolve(host, "permissions/desktop-bridge.toml")),
-  /^\[\[permission\]\]\s+identifier = "allow-desktop-bridge"\s+description = "[^"\r\n]+"\s+commands\.allow = \["desktop_next", "desktop_complete"\]\s*$/);
+  /^\[\[permission\]\]\s+identifier = "allow-desktop-bridge"\s+description = "[^"\r\n]+"\s+commands\.allow = \["desktop_next", "desktop_complete", "desktop_show_project_recovery", "desktop_new_project", "desktop_close_project", "desktop_project_settings", "desktop_save_project", "desktop_checkpoint", "desktop_drafts", "desktop_project_update", "desktop_bind_project", "desktop_open_project", "desktop_import_mindmap", "desktop_export_document"\]\s*$/);
 
 function checkCsp(csp, expected) {
   assert.deepEqual(csp.split(";").map((entry) => entry.trim()).filter(Boolean).sort(),
@@ -40,13 +46,21 @@ function checkCsp(csp, expected) {
 }
 
 checkCsp(app.security.csp, [
-  "default-src 'none'", "script-src 'self'", "style-src 'self'", "img-src 'self' blob:",
+  "default-src 'none'", "script-src 'self'", "worker-src blob:", "style-src 'self'", "img-src 'self' blob:",
   "font-src 'self'", "connect-src ipc: http://ipc.localhost", "form-action 'none'",
   "object-src 'none'", "base-uri 'none'", "frame-src 'none'",
 ]);
 const renderer = await read(resolve(host, "src/desktop_png.rs"));
+const nativeContext = await read(resolve(host, "src/lib.rs"));
+const workbench = await read(resolve(host, "src/main.rs"));
+assert.equal((nativeContext.match(/tauri::generate_context!\(/g) ?? []).length, 1);
+for (const source of [workbench, renderer]) {
+  assert.match(source, /mg_canvas_desktop::desktop_context\(\)/);
+  assert.doesNotMatch(source, /generate_context!\(/);
+}
 assert.match(renderer, /const WEBVIEW: &str = "png-render";/);
 assert.match(renderer, /const SCHEME: &str = "mgcanvas-render";/);
+assert.match(renderer, /\.visible\(false\)\s*\.focused\(false\)\s*\.focusable\(false\)\s*\.skip_taskbar\(true\)/);
 const renderCsp = renderer.match(/const CSP: &str = "([^"]+)";/)?.[1];
 assert(renderCsp, "missing PNG renderer CSP");
 checkCsp(renderCsp, [
@@ -59,42 +73,72 @@ assert.equal(bundle.active, true);
 assert.deepEqual(bundle.targets, ["nsis"]);
 assert.equal(bundle.externalBin, undefined);
 assert.deepEqual(bundle.resources, {
+  "../skills/mg-canvas-diagrams/examples/mgcanvas.py": "ai-tools/mgcanvas.py",
+  "../skills/mg-canvas-diagrams/examples/read-board.py": "ai-tools/read-board.py",
+  "../skills/mg-canvas-diagrams/examples/project_file.py": "ai-tools/project_file.py",
   "../LICENSE": "LICENSE",
   "../THIRD-PARTY-NOTICES.md": "THIRD-PARTY-NOTICES.md",
   "../THIRD-PARTY-RUST.txt": "THIRD-PARTY-RUST.txt",
 });
 assert.deepEqual(bundle.fileAssociations, [{
-  ext: ["mgcanvas"], name: "MGCanvas.Project", description: "MG Canvas 画板",
+  ext: ["mgcanvas"], name: "MGCanvas.Project", description: "图个明白画板 · Map It Out board",
 }]);
 assert.deepEqual(bundle.windows, {
-  nsis: { installMode: "currentUser", installerHooks: "windows/installer-hooks.nsh" },
-  webviewInstallMode: { type: "offlineInstaller" },
+  nsis: {
+    installMode: "currentUser",
+    installerHooks: "windows/installer-hooks.nsh",
+    installerIcon: "icons/icon.ico",
+    uninstallerIcon: "icons/icon.ico",
+    headerImage: "icons/installer-header.bmp",
+    sidebarImage: "icons/installer-sidebar.bmp",
+    languages: ["SimpChinese", "English"],
+    displayLanguageSelector: false,
+  },
+  webviewInstallMode: { type: "downloadBootstrapper" },
 });
 const hooks = await read(resolve(host, bundle.windows.nsis.installerHooks));
+assert.doesNotMatch(hooks, /^\s*!(?:define|insertmacro)\s+MUI_LANGDLL_/m);
 assert.match(hooks, /WriteRegStr SHCTX "\S+\\OpenWithProgids" "\$\{FILECLASS\}" ""/);
 assert.doesNotMatch(hooks, /(?:WriteReg\w+|DeleteReg\w+)[^\r\n]*\bUserChoice\b/);
 const crate = await read(resolve(host, "Cargo.toml"));
 assert.match(crate, /^\s*default-run = "mg-canvas-desktop"\s*$/m);
 assert.deepEqual(await readdir(resolve(host, "src/bin")), ["mgcanvas.rs"]);
-assert.deepEqual(bundle.icon, ["icons/icon.ico"]);
+assert.deepEqual(bundle.icon, ["icons/icon.ico", "icons/icon.png"]);
 const icon = await readFile(resolve(host, bundle.icon[0]));
 assert.equal(icon.readUInt16LE(2), 1);
-assert(icon.readUInt16LE(4) >= 1);
+const iconSizes = Array.from({length:icon.readUInt16LE(4)}, (_,i)=>icon[6+i*16] || 256);
+for (const size of [16, 24, 32, 48, 128, 256]) assert(iconSizes.includes(size));
+for (const [path,width,height] of [[bundle.windows.nsis.headerImage,150,57],[bundle.windows.nsis.sidebarImage,164,314]]) {
+  const bitmap = await readFile(resolve(host, path));
+  assert.equal(bitmap.toString("ascii",0,2),"BM");
+  assert.equal(bitmap.readInt32LE(18),width);
+  assert.equal(bitmap.readInt32LE(22),height);
+}
+const macIcon = await readFile(resolve(host, bundle.icon[1]));
+assert.equal(macIcon.subarray(0, 8).toString("hex"), "89504e470d0a1a0a");
 
 const staged = resolve(host, build.frontendDist);
-assert.deepEqual((await readdir(staged)).sort(), ["app", "index.html", "png-render.html"]);
+assert.deepEqual((await readdir(staged)).sort(), ["app", "brand-mark.svg", "index.html", "png-render.html"]);
+assert.deepEqual(await readFile(resolve(staged, "brand-mark.svg")), await readFile(resolve(root, "app/brand-mark.svg")));
 assert.deepEqual((await readdir(resolve(staged, "app"))).sort(),
-  ["desktop-png.js", "main.js", "style.css"]);
+  ["desktop-png.js", "main.js", "mindmap-pdf.js", "mindmap-pptx.js", "style.css"]);
 for (const [path, references] of [
-  ["index.html", ["./app/style.css", "./app/main.js"]],
+  ["index.html", ["./brand-mark.svg", "./app/style.css", "./app/main.js"]],
   ["png-render.html", ["./app/desktop-png.js"]],
 ]) {
   const html = await read(resolve(staged, path));
+  if (path === "index.html") assert(html.includes(`<title>${app.windows[0].title}</title>`));
   assert.doesNotMatch(html, /<script\b[^>]*>\s*[^<\s]/i);
   assert.deepEqual([...html.matchAll(/\b(?:src|href)\s*=\s*["']([^"']+)["']/gi)]
     .map((match) => match[1]), references);
 }
-for (const path of ["app/main.js", "app/style.css"]) {
-  assert.deepEqual(await readFile(resolve(staged, path)), await readFile(resolve(root, "dist", path)));
+assert.deepEqual(await readFile(resolve(staged, "app/style.css")),
+  await readFile(resolve(root, "dist/app/style.css")));
+const nativeEditor = await readFile(resolve(staged, "app/main.js"));
+const webEditor = await readFile(resolve(root, "dist/app/main.js"));
+assert(nativeEditor.length < webEditor.length, "The native entry should defer PDF and PowerPoint export code");
+for (const file of ["mindmap-pdf.js", "mindmap-pptx.js"]) {
+  assert(nativeEditor.includes(`import("./${file}")`), `Missing deferred import of ${file}`);
 }
-console.log("Desktop asset allowlist, isolated IPC, NSIS configuration and shared frontend verified.");
+console.log(`Native entry ${nativeEditor.length} bytes (single-file entry ${webEditor.length} bytes).`);
+console.log("Desktop asset allowlist, deferred exports, isolated IPC and NSIS configuration verified.");

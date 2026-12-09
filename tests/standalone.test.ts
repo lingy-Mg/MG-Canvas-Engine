@@ -3,13 +3,15 @@ import assert from "node:assert/strict";
 import { mkdtemp,readFile,rename,rm,writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import {crc32} from "node:zlib";
 import { EditorSession } from "../session/editor.ts";
-import { AssetVault,inspectImage,MAX_IMAGE_BYTES } from "../features/image-assets.ts";
+import { AssetCapacityError,AssetVault,inspectImage,MAX_IMAGE_BYTES } from "../features/image-assets.ts";
 import type { ImageHeader } from "../features/image-assets.ts";
 import { createText,deleteStandalone,duplicateStandalone,importStandalone,moveStandaloneLayer,referencedAssetIds,saveText,setTextStyle } from "../features/standalone.ts";
 import { editKey,plainText,textFrame,textHeight,wrapPlainText } from "../features/plain-text.ts";
 import {placementBox} from "../app/text-placement.ts";
 import {localToWorld} from "../core/geometry.ts";
+import type {BoardDocument} from "../core/document.ts";
 import { decodeProject, encodeProject } from "../platform/project.ts";
 import { MemoryDocumentStore,SaveCoordinator } from "../platform/store.ts";
 import type { DocumentStore } from "../platform/store.ts";
@@ -168,6 +170,37 @@ test("async import is disposed when switching board, reopening same file or canc
     assert.equal(e.history.past.length,0);assert.equal(Object.keys(e.doc.assets).length,0);
   }
 });
+
+test("capacity feedback distinguishes deleted image bytes kept by history from the current board",async()=>{
+  const e=newEditor(),vault=new AssetVault();
+  e.listen(()=>vault.retain(referencedAssetIds(e)));
+  const sample=Buffer.from(images.png,"base64");
+  function insert(mark:number){
+    // A distinct, valid ancillary PNG chunk exercises the real vault limit cheaply.
+    const text=Buffer.alloc(7.5*1024*1024-sample.length);
+    text.writeUInt32BE(text.length-12);
+    text.write("tEXtcapacity\0",4);
+    text[17]=48+mark;
+    text.writeUInt32BE(crc32(text.subarray(4,-4)),text.length-4);
+    return importStandalone({editor:e,vault,expected:e.generation,at:point(0,0),
+      read:async()=>Buffer.concat([sample.subarray(0,-12),text,sample.subarray(-12)]),decode:pretendDecode,dispose:()=>{}});
+  }
+  for(let mark=0;mark<6;mark++){
+    assert(await insert(mark));
+    assert(deleteStandalone(e));
+  }
+  assert.deepEqual(Object.keys(e.doc.assets),[]);
+  await assert.rejects(insert(6),error=>{
+    assert(error instanceof AssetCapacityError);
+    assert.match(vault.capacityMessage(error,e.doc.assets),/当前画板使用 0 MiB，撤销与重做保留 45 MiB/);
+    return true;
+  });
+  e.undo();assert.equal(Object.keys(e.doc.assets).length,1);
+  e.redo();assert.equal(Object.keys(e.doc.assets).length,0);
+  const reopened=decodeProject(encodeProject(e.doc,vault));
+  e.open(reopened.document,true);
+  assert(await insert(6));
+});
 test("invalid data or decoder failure leaves no document/history entry",async()=>{
   const e=newEditor(),vault=new AssetVault();
   for(const isInvalidHeader of [true,false]){
@@ -202,6 +235,66 @@ test("portable save/reopen keeps exact original bytes after source path moves an
     }
   }finally{await rm(temp,{recursive:true,force:true});}
 });
+test("editable project files preserve legacy content, object order, styling, and exact image bytes",async()=>{
+  const fixtures=["Meeting-Room-Mobile-QA","M5R-Vector-Paths","M5S-Cubic-Paths","M5X-Flow-Groups","M5AI-Topic-Tree","M5AA-Connector-Colors","M5AE-Image-Cache"];
+  for(const name of fixtures){
+    const p=decodeProject(await readFile(new URL(`../docs/fixtures/${name}.mgcanvas`,import.meta.url),"utf8"));
+    const assetVault=new AssetVault(p.assets),wire=encodeProject(p.document,assetVault,p,"editable");
+    const raw=JSON.parse(wire);
+    assert.equal(raw.version,3);assert.deepEqual(raw.objects.map((item:{id:string})=>item.id),p.document.order);
+    assert.deepEqual(decodeProject(wire),{...p,encoding:"editable"},name);
+    assert.equal(encodeProject(decodeProject(wire).document,assetVault,p,"editable"),wire);
+  }
+
+  const {document}=decodeProject(await readFile(new URL("../docs/fixtures/Editable-Project.mgcanvas",import.meta.url),"utf8"));
+  const card={...document.objects.request,kind:"shape",shape:"rect",at:point(0,440),width:470,height:240,rotation:0,
+    cornerRadius:5,fill:"#fcfdff",stroke:"#b7c5d9",label:"# 多行\n正文",content:{kind:"markdown",fontSize:16}} as const;
+  const map=document.objects.checklist,link=document.objects.approval,table=document.objects.actions;
+  assert.ok(map.kind==="mindmap"&&link.kind==="connector"&&table.kind==="table");
+  const styled:BoardDocument={...document,order:[...document.order,"memo"],objects:{...document.objects,memo:{...card,id:"memo"},
+    checklist:{...map,theme:"indigo",spacing:24,scale:1.2,skin:"capsule",branchColors:[2,6],topics:{...map.topics,
+      root:{...map.topics.root,childIds:["access","terminal"],collapsed:true}}},
+    approval:{...link,autoPorts:"both" as const,portCurve:true as const,unedited:true as const,routing:"curve" as const,labelFontSize:21},
+    actions:{...table,cells:[[table.cells[0][0],{text:"任务",style:{fontWeight:700 as const}}],table.cells[1]]}}};
+  const vault=new AssetVault(),legacy=encodeProject(styled,vault),old=decodeProject(legacy);
+  const editable=encodeProject(old.document,vault,old,"editable"),wire=JSON.parse(editable);
+  assert.deepEqual(wire.objects.find((item:{id:string})=>item.id==="memo").content,{kind:"markdown"});
+  assert.deepEqual(wire.objects.find((item:{id:string})=>item.id==="checklist").topics.map((topic:{id:string})=>topic.id),["root","access","terminal"]);
+  assert.equal(wire.objects.find((item:{id:string})=>item.id==="approval").labelFontSize,21);
+  assert.deepEqual(decodeProject(editable).document,old.document);
+
+  const historyOnly={...demo,schemaVersion:2 as const};
+  const migrated=encodeProject(historyOnly,vault,undefined,"editable");
+  assert.equal(JSON.parse(migrated).baseVersion,2);
+  assert.deepEqual(decodeProject(migrated).document,historyOnly);
+});
+
+test("editable projects accept direct file edits and validate IDs, tree relations, geometry and assets",async()=>{
+  const seed=JSON.parse(await readFile(new URL("../docs/fixtures/Editable-Project.mgcanvas",import.meta.url),"utf8"));
+  const raw=structuredClone(seed),map=raw.objects.find((item:{id:string})=>item.id==="checklist");
+  raw.objects.splice(1,0,{id:"receipt",kind:"text",at:point(144,85),text:"审批单"});
+  map.topics.push({id:"subtask",parentId:"terminal",text:"上传验收记录"});
+  const p=decodeProject(JSON.stringify(raw));
+  assert.deepEqual(p.document.order.slice(0,3),["request","receipt","review"]);
+  const tree=p.document.objects.checklist,edge=p.document.objects.approval;
+  assert.ok(tree.kind==="mindmap"&&edge.kind==="connector");
+  assert.deepEqual(tree.topics.terminal.childIds,["subtask"]);
+  assert.deepEqual(edge.from,{kind:"anchor",objectId:"request",portId:"east"});
+  assert.deepEqual(edge.to,{kind:"anchor",objectId:"review",portId:"west"});
+
+  for(const invalid of [
+    {...raw,order:[]},
+    {...raw,objects:[...raw.objects,raw.objects[0]]},
+    {...raw,objects:[...raw.objects,{...raw.objects[0],id:"fraction",at:point(0.5,0)}]},
+    {...raw,objects:[...raw.objects,{id:"broken",kind:"connector",from:"missing",to:"review"}]},
+    {...raw,objects:[...raw.objects,{id:"ragged",kind:"table",at:point(0,0),cells:[["a"],["b","c"]]}]},
+    {...raw,objects:raw.objects.map((item:{id:string})=>item.id===map.id?{...map,topics:[...map.topics,{id:"other-root",text:"多出的根"}]}:item)},
+    {...raw,objects:raw.objects.map((item:{id:string})=>item.id===map.id?{...map,topics:[...map.topics,{id:"cycle",parentId:"cycle",text:"循环"}]}:item)},
+    {...raw,objects:raw.objects.map((item:{id:string})=>item.id===map.id?{...map,topics:[...map.topics,{id:"orphan",parentId:"missing",text:"缺少父主题"}]}:item)},
+    {...raw,assets:[{id:"picture",mime:"image/png",pixelWidth:1,pixelHeight:1,base64:"!!!="}]},
+  ])assert.throws(()=>decodeProject(JSON.stringify(invalid)));
+});
+
 test("queued save A retains captured asset bytes across pruning, later save B wins destination ordering",async()=>{
   const e=newEditor(),vault=new AssetVault(), memory=new MemoryDocumentStore();
   const result=await importSample(e,vault);assert(result);

@@ -1,0 +1,443 @@
+"""Exercise project routing and startup in an isolated Windows workbench."""
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+import ctypes
+from ctypes import wintypes
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+from runpy import run_path
+import socket
+import subprocess
+import tempfile
+from time import perf_counter
+import uuid
+
+from project_test_utils import project_payload
+from playwright.sync_api import expect, sync_playwright
+
+
+helpers = run_path(str(Path(__file__).with_name("check-desktop-recovery.py")))
+ROOT, workbench_menu, dismiss_file_dialog, wait_for = (
+    helpers[name] for name in ("ROOT", "workbench_menu", "dismiss_file_dialog", "wait_for")
+)
+
+
+def foreground_window(pid):
+    user32 = ctypes.WinDLL("user32")
+    user32.GetForegroundWindow.restype = wintypes.HWND
+    user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    hwnd = user32.GetForegroundWindow()
+    owner = wintypes.DWORD()
+    if hwnd and user32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner)) and owner.value == pid:
+        return hwnd
+
+
+def minimize_active(pid):
+    user32 = ctypes.WinDLL("user32")
+    user32.ShowWindowAsync.argtypes = [wintypes.HWND, ctypes.c_int]
+    user32.IsIconic.argtypes = [wintypes.HWND]
+
+    hwnd = wait_for(lambda: foreground_window(pid))
+    assert user32.ShowWindowAsync(hwnd, 6)  # SW_MINIMIZE
+    wait_for(lambda: user32.IsIconic(hwnd))
+    return lambda: not user32.IsIconic(hwnd) and foreground_window(pid) == hwnd
+
+
+def visible_workbenches(pid):
+    user32 = ctypes.WinDLL("user32")
+    callback = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    user32.EnumWindows.argtypes = [callback, wintypes.LPARAM]
+    user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    user32.GetMenu.argtypes = [wintypes.HWND]
+    user32.GetMenu.restype = wintypes.HMENU
+    user32.IsWindowVisible.argtypes = [wintypes.HWND]
+    windows = []
+
+    @callback
+    def owned(hwnd, _):
+        owner = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
+        if owner.value == pid and user32.IsWindowVisible(hwnd) and user32.GetMenu(hwnd):
+            windows.append(hwnd)
+        return True
+
+    assert user32.EnumWindows(owned, 0)
+    return set(windows)
+
+
+def close_last_window(process, page):
+    user32 = ctypes.WinDLL("user32")
+    user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+
+    def last_workbench():
+        # A visible workbench can close normally when another application has focus.
+        windows = visible_workbenches(process.pid)
+        return next(iter(windows)) if len(windows) == 1 else None
+
+    with page.expect_event("close"):
+        hwnd = wait_for(last_workbench)
+        assert user32.PostMessageW(hwnd, 0x0010, 0, 0)  # WM_CLOSE
+    assert process.wait(timeout=15) == 0
+
+
+def verify_external_sync(page, project):
+    def read():
+        return page.evaluate("""async () => (await mgCanvasTools.callTool('canvas_read',
+            {ids: ['flow-submit']})).structuredContent""")
+
+    def replace(contents):
+        staged = project.with_suffix(".tmp")
+        staged.write_bytes(contents)
+        # A reader can briefly hold the path open while validating a snapshot.
+        def publish():
+            try:
+                staged.replace(project)
+                return True
+            except PermissionError:
+                return False
+        wait_for(publish)
+
+    def encode(label):
+        data = json.loads(original)
+        data["document"]["objects"]["flow-submit"]["label"] = label
+        return json.dumps(data, ensure_ascii=False).encode("utf-8")
+
+    original = project.read_bytes()
+    notice = page.locator("#canvas-notice")
+    initial = read()
+    replace(b'{"document":')
+    expect(notice).to_contain_text("外部工程内容无效")
+    assert read()["revision"] == initial["revision"]
+
+    page.locator("#desktop-settings-open").click()
+    synced = encode("外部更新已载入")
+    replace(synced)
+    expect(notice).to_contain_text("当前操作结束后同步")
+    assert read()["revision"] == initial["revision"]
+    page.get_by_role("button", name="关闭设置").click()
+    expect(notice).to_contain_text("已同步外部修改")
+    active = read()
+    assert active["objects"][0]["label"] == "外部更新已载入"
+    assert active["viewport"]["zoom"] == initial["viewport"]["zoom"]
+    stale = page.evaluate("""async baseRevision => (await mgCanvasTools.callTool('canvas_edit', {
+        baseRevision, operationId: 'before-external-sync', operations: [
+            {op: 'update', id: 'flow-submit', fields: {label: '旧修订'}}]
+    })).structuredContent""", initial["revision"])
+    assert stale["code"] == "STALE", stale
+
+    local = page.evaluate("""async baseRevision => (await mgCanvasTools.callTool('canvas_edit', {
+        baseRevision, operationId: 'local-before-external-save', operations: [
+            {op: 'update', id: 'flow-submit', fields: {label: '窗口内待保存'}}]
+    })).structuredContent""", active["revision"])
+    assert local["ok"], local
+    outside = encode("并发写入的外部版本")
+    replace(outside)
+    expect(notice).to_contain_text("另存为")
+    assert read()["objects"][0]["label"] == "窗口内待保存"
+    page.locator("#canvas").press("Control+s")
+    expect(page.locator("#status")).to_have_text(re.compile("保存失败"))
+    assert project.read_bytes() == outside
+    assert read()["objects"][0]["label"] == "窗口内待保存"
+
+    replace(synced)
+    page.locator("#canvas").press("Control+s")
+    wait_for(lambda: project_payload(project.read_bytes())["document"]["objects"]["flow-submit"]["label"] == "窗口内待保存")
+    print("Verified external reload, modal deferral, invalid files, and local save conflict protection.")
+
+
+def verify(cli, gui, work):
+    fixture = ROOT / "docs/fixtures/Meeting-Room-Mobile-QA.mgcanvas"
+
+    def project(folder, title, key):
+        path = work / folder / "项目 Draft.mgcanvas"
+        path.parent.mkdir()
+        data = json.loads(fixture.read_bytes())
+        data["title"] = title
+        data["document"]["id"] = key
+        path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        return path
+
+    def write_recovery(path, title):
+        original = path.read_bytes()
+        recovery = json.loads(original)
+        recovery["title"] = title
+        payload = hashlib.sha256(original).hexdigest().encode() + b"\nnull\n" + json.dumps(recovery).encode()
+        sidecar = path.with_suffix(".mgcanvas-recovery")
+        sidecar.write_bytes(b"MG-CANVAS-RECOVERY/1\n" + hashlib.sha256(payload).hexdigest().encode() + b"\n" + payload)
+        return sidecar
+
+    first = project("one", "工程甲", "windows-a")
+    second = project("two", "工程乙", "windows-b")
+    third = project("three", "工程丙", "windows-c")
+    alias = work / "乙硬链接.mgcanvas"
+    os.link(second, alias)
+    different_spelling = first.parent / ".." / "one" / "项目 draft.MGCANVAS"
+    second_spelling = second.parent / ".." / "two" / "项目 draft.MGCANVAS"
+    broken = work / "错误.mgcanvas"
+    broken.write_text("{}", encoding="utf-8")
+    processes = []
+    env = os.environ | {"MGCANVAS_INSTANCE": f"desktop-windows-test-{uuid.uuid4()}",
+                        "TMP": str(work), "TEMP": str(work)}
+    instance = hashlib.sha256(env["MGCANVAS_INSTANCE"].encode()).hexdigest()
+    settings_file = work / "mgcanvas-instances" / instance / "project-settings.json"
+
+    def saved_project():
+        return Path(json.loads(settings_file.read_bytes())["lastProject"])
+
+    def wait_for_preference(page, key, value):
+        page.wait_for_function("""([key, value]) => window.__TAURI_INTERNALS__
+            .invoke('desktop_project_settings', {}).then(settings => settings[key] === value)
+        """, arg=[key, value])
+
+    def launch(*args, debug_port=None):
+        launch_env = env | {"WEBVIEW2_USER_DATA_FOLDER": str(work / "webview")}
+        if debug_port:
+            launch_env["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = f"--remote-debugging-port={debug_port}"
+        process = subprocess.Popen([gui, *args], cwd=work, env=launch_env)
+        processes.append(process)
+        return process
+
+    def command(*args, data=None):
+        result = subprocess.run([cli, *args], env=env, cwd=work, capture_output=True, timeout=35,
+                                input=None if data is None else json.dumps(data).encode("utf-8"))
+        assert result.stdout, (args, result.returncode, result.stderr)
+        return json.loads(result.stdout)
+
+    def start(pw, *args):
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+        process = launch(*args, debug_port=port)
+
+        def debugger_ready():
+            assert process.poll() is None, process.returncode
+            try:
+                with socket.create_connection(("127.0.0.1", port), timeout=0.3):
+                    return True
+            except OSError:
+                return False
+
+        wait_for(debugger_ready)
+        browser = pw.chromium.connect_over_cdp(f"http://127.0.0.1:{port}", timeout=20000)
+        context = browser.contexts[0]
+        page = context.pages[0] if context.pages else context.wait_for_event("page")
+        errors = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        try:
+            expect(page.locator("#canvas")).to_be_visible(timeout=10000)
+        except AssertionError as error:
+            page.on("console", lambda msg: errors.append(msg.text) if msg.type == "error" else None)
+            with page.expect_response("**/app/main.js") as script:
+                page.reload()
+            page.wait_for_timeout(500)
+            response = script.value
+            raise AssertionError(page.url, response.status, response.header_value("content-type"),
+                                 response.body()[:120], errors) from error
+        return process, context, page
+
+    def settings(page):
+        page.locator("#desktop-settings-open").click()
+        return page.locator("#desktop-settings")
+
+    def close(page):
+        with page.expect_event("close"):
+            page.evaluate("() => setTimeout(() => window.dispatchEvent(new Event('mgcanvas-close-request')), 0)")
+
+    def title(page, expected):
+        expect(page.locator("#project-title")).to_have_text(expected)
+
+    try:
+        with sync_playwright() as pw:
+            running, context, main = start(pw)
+            title(main, "未命名")
+            initial = settings(main)
+            expect(initial.locator("#desktop-open-mode")).to_have_value("newWindow")
+            expect(initial.locator("#desktop-startup")).to_have_value("blank")
+            initial.get_by_role("button", name="关闭设置").click()
+
+            workbench_menu(initial, "open-project")
+            dismiss_file_dialog(running.pid, "打开工程 · Open Map It Out project")
+            with context.expect_page() as opened:
+                assert launch(first).wait(timeout=20) == 0
+            a = opened.value
+            title(a, "工程甲")
+            wait_for(lambda: len(visible_workbenches(running.pid)) == 2)
+            title(main, "未命名")
+            verify_external_sync(a, first)
+            write_recovery(second, "乙的恢复内容")
+            with context.expect_page() as opened, ThreadPoolExecutor(max_workers=2) as clients:
+                clients_open = [clients.submit(command, "open", path) for path in (second, second_spelling)]
+                b = opened.value
+                dialog = b.locator("#desktop-project-recovery")
+                expect(dialog).to_be_visible()
+                wait_for(lambda: len(visible_workbenches(running.pid)) == 3)
+                dialog.get_by_role("button", name="打开原工程").click()
+                replies = [client.result() for client in clients_open]
+                assert all(reply["ok"] for reply in replies), replies
+            title(b, "工程乙")
+            assert len(context.pages) == 3
+
+            state = command("read")
+            assert state["board"]["id"] == "windows-b", state
+            changed = "复用窗口前的修改"
+            edit = command("call", "canvas_edit", "--stdin", data={"baseRevision": state["revision"],
+                "operationId": "window-switch", "operations": [
+                    {"op": "update", "id": "flow-submit", "fields": {"label": changed}}]})
+            assert edit["ok"], edit
+            b.locator("#tool-text").click()
+            b.locator("#canvas").click(position={"x": 180, "y": 220})
+            draft = b.locator("textarea.inline-text")
+            draft.fill("继续编辑的草稿")
+            before = command("read")
+            restored = minimize_active(running.pid)
+            frame_state = b.locator("#frame-meter-state")
+            expect(frame_state).to_have_text("后台暂停")
+            assert command("open", alias)["ok"]
+            wait_for(restored)
+            expect(frame_state).not_to_have_text("后台暂停")
+            expect(draft).to_have_value("继续编辑的草稿")
+            after = command("read")
+            assert after["revision"] == before["revision"] and after["selection"] == before["selection"]
+            assert len(context.pages) == 3
+
+            draft.press("Control+o")
+            dismiss_file_dialog(running.pid, "打开工程 · Open Map It Out project")
+            expect(draft).to_have_value("继续编辑的草稿")
+            assert len(context.pages) == 3
+            assert launch(different_spelling).wait(timeout=20) == 0
+            assert command("read")["board"]["id"] == "windows-a"
+            title(a, "工程甲")
+
+            a_settings, b_settings = settings(a), settings(b)
+            b_settings.locator("#desktop-open-mode").select_option("reuseWindow")
+            expect(a_settings.locator("#desktop-open-mode")).to_have_value("reuseWindow")
+            b_settings.locator("#desktop-startup").select_option("lastProject")
+            expect(a_settings.locator("#desktop-startup")).to_have_value("lastProject")
+            for dialog in (a_settings, b_settings):
+                dialog.get_by_role("button", name="关闭设置").click()
+
+            assert command("open", second)["ok"]
+            b.locator("#tool-text").click()
+            b.locator("#canvas").click(position={"x": 240, "y": 250})
+            draft.fill("切换前正在编辑")
+            sidecar = write_recovery(third, "丙的恢复内容")
+            with ThreadPoolExecutor(max_workers=1) as client:
+                pending = client.submit(command, "open", third)
+                dialog = b.locator("#desktop-project-recovery")
+                expect(dialog).to_be_visible()
+                dialog.get_by_role("button", name="取消").click()
+                assert pending.result()["code"] == "CANCELLED"
+            title(b, "工程乙")
+            expect(draft).to_have_value("切换前正在编辑")
+            assert project_payload(second.read_bytes())["document"]["objects"]["flow-submit"]["label"] != changed
+            sidecar.unlink()
+
+            assert command("open", third)["ok"]
+            title(b, "工程丙")
+            saved = project_payload(second.read_bytes())["document"]["objects"]
+            assert saved["flow-submit"]["label"] == changed, saved["flow-submit"]
+            assert any(item.get("text") == "切换前正在编辑" for item in saved.values())
+            assert command("open", broken)["code"] == "INVALID"
+            title(b, "工程丙")
+            assert len(context.pages) == 3
+            assert command("open", first)["ok"]
+            assert command("read")["board"]["id"] == "windows-a"
+            assert command("open", third)["ok"]
+            assert command("read")["board"]["id"] == "windows-c"
+
+            close(main)
+            close(a)
+            assert command("open", third)["ok"]
+            before = saved_project()
+            started = perf_counter()
+            close_last_window(running, b)
+            elapsed = (perf_counter() - started) * 1000
+            saved = saved_project()
+
+            running, context, main = start(pw)
+            title(main, "工程丙")
+            assert saved.samefile(third)
+            print(f"Normal close to process exit {elapsed:.1f} ms. Recent path {before.parent.name} to {saved.parent.name}.")
+
+            # A regular Windows reader prevents replacement until its handle is closed.
+            with settings_file.open("rb"):
+                assert command("open", second)["ok"]
+                title(main, "工程乙")
+                error = main.evaluate("""() => window.__TAURI_INTERNALS__.invoke('desktop_project_settings',
+                    {change: {key: 'openMode', value: 'newWindow'}}).then(() => null, error => String(error))""")
+                assert error and saved_project().samefile(third), error
+            started = perf_counter()
+            assert command("open", second)["ok"]
+            wait_for(lambda: saved_project().samefile(second))
+            print(f"Same-path focus after a rejected settings write persisted in {(perf_counter() - started) * 1000:.1f} ms.")
+
+            with settings_file.open("rb"):
+                assert command("open", third)["ok"]
+                title(main, "工程丙")
+                running.kill()
+                assert running.wait(timeout=15) != 0
+            assert saved_project().samefile(second)
+            running, context, main = start(pw)
+            title(main, "工程乙")
+            print("Forced termination restored the last written path while the new path was blocked.")
+
+            with context.expect_page() as opened:
+                main.locator("#canvas").press("Control+n")
+            title(opened.value, "未命名")
+            close(opened.value)
+            before = saved_project()
+            started = perf_counter()
+            assert command("open", third)["ok"]
+            close_last_window(running, main)
+            elapsed = (perf_counter() - started) * 1000
+            saved = saved_project()
+            running, _, main = start(pw)
+            title(main, "工程丙")
+            assert before.samefile(second) and saved.samefile(third)
+            print(f"Immediate reuse and close in {elapsed:.1f} ms. Recent path {before.parent.name} to {saved.parent.name}.")
+            close_last_window(running, main)
+
+            running, _, main = start(pw, first)
+            title(main, "工程甲")
+            dialog = settings(main)
+            expect(dialog.locator("#desktop-open-mode")).to_have_value("reuseWindow")
+            dialog.locator("#desktop-startup").select_option("blank")
+            wait_for_preference(main, "startup", "blank")
+            dialog.get_by_role("button", name="关闭设置").click()
+            close(main)
+            assert running.wait(timeout=15) == 0
+
+            running, _, main = start(pw)
+            title(main, "未命名")
+            dialog = settings(main)
+            dialog.locator("#desktop-startup").select_option("lastProject")
+            wait_for_preference(main, "startup", "lastProject")
+            dialog.get_by_role("button", name="关闭设置").click()
+            close(main)
+            assert running.wait(timeout=15) == 0
+            first.unlink()
+
+            running, context, main = start(pw)
+            title(main, "未命名")
+            assert command("read")["board"]["id"].startswith("board-")
+            assert len(context.pages) == 1
+            close(main)
+            assert running.wait(timeout=15) == 0
+        print("Verified Windows project routing, draft preservation and both startup choices.")
+    finally:
+        for process in reversed(processes):
+            if process.poll() is None:
+                process.kill()
+                process.wait(timeout=15)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--cli", required=True, type=Path)
+    parser.add_argument("--gui", required=True, type=Path)
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory(prefix="mgcanvas-windows-test-", ignore_cleanup_errors=True) as directory:
+        verify(args.cli.resolve(strict=True), args.gui.resolve(strict=True), Path(directory))

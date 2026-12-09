@@ -102,7 +102,7 @@ def verify(exe, work, compare):
     empty = write(work / "empty.mgcanvas", seed)
     metadata, blank = cli(command, empty, work / "empty.png")
     assert metadata["objectCount"] == 0 and metadata["bounds"] is None
-    assert blank.size == (256, 192) and blank.getpixel((0, 0)) == (243, 245, 249)
+    assert blank.size == (256, 192) and blank.getpixel((0, 0)) == (245, 245, 246)
     return {"imageSize": pixels.size, "imageQuadrants": COLORS,
             "chineseGlyphPixels": sum(mask.histogram()[1:]), "emptySize": blank.size,
             "chromiumSamePixelRatio": same_ratio}

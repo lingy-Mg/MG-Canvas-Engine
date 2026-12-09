@@ -3,10 +3,13 @@ import assert from "node:assert/strict";
 import {assertDocument,isCard,resolveEndpoint} from "../core/document.ts";
 import {formatMarkdown,markdownState} from "../features/markdown-format.ts";
 import {validCardStyle} from "../core/card.ts";
-import {cardBlocks,cardInk,cardLayout,cardOffsetAt,hasMarkdown,newCard} from "../features/card-content.ts";
+import {cardBlocks,cardInk,cardLayout,cardOffsetAt,newCard,newFittedSticky} from "../features/card-content.ts";
 import {captureClipboard,decodeClipboard,encodeClipboard,pasteClipboard} from "../features/clipboard.ts";
-import {shapePorts} from "../features/flow.ts";
+import {free,newConnector,shapePorts} from "../features/flow.ts";
 import {AssetVault} from "../features/image-assets.ts";
+import {MAX_TEXT_LENGTH} from "../features/plain-text.ts";
+import {createText} from "../features/standalone.ts";
+import {convertTextAndSticky} from "../features/text-conversion.ts";
 import {decodeProject,encodeProject} from "../platform/project.ts";
 import {buildScene} from "../scene/board.ts";
 import {EditorSession} from "../session/editor.ts";
@@ -50,7 +53,74 @@ test("sticky text preserves literal Markdown and empty rows, with ink chosen fro
   assert(layout.glyphs.every(g=>!g.marker&&!g.link&&g.size===note.content.fontSize));
   const legacy={...note,content:{...note.content,color:"#141414"}};
   assert.notEqual(cardInk({...legacy,fill:"#242424"},"light"),cardInk({...legacy,fill:"#fafafa"},"dark"));
-  assert.equal(hasMarkdown("普通文字\n123\nroom_booking_id"),false);assert(hasMarkdown(label));
+});
+
+test("a text-fitted sticky sizes to the widest row and soft-wraps only above its width limit",()=>{
+  const at={x:40,y:60},first="  # 备忘  ",middle="甲A 乙，".repeat(7),last="最后一行";
+  const label=[first,"",middle,last,""].join("\n");
+  const note=newFittedSticky(at,label.replaceAll("\n","\r\n")),layout=cardLayout(note);
+  assert.equal(note.label,label);
+  assert(note.width>newFittedSticky(at,first).width&&note.width<640);
+  const line=note.content.fontSize*1.5;
+  assert.deepEqual(layout.blocks.map(b=>Math.round((b.bottom-b.top)/line)),[1,1,1,1,1]);
+  assert.equal(note.height,layout.height);
+  const long="字".repeat(100),wide=newFittedSticky(at,[first,long,last].join("\n")),wrapped=cardLayout(wide);
+  const rows=wrapped.blocks.map(b=>Math.round((b.bottom-b.top)/line));
+  assert.equal(wide.width,640);
+  assert.equal(rows[0],1);assert(rows[1]>1);assert.equal(rows[2],1);
+  assert.equal(wrapped.glyphs.map(g=>g.text).join(""),first+long+last);
+  assert.equal(wide.height,wrapped.height);
+});
+
+test("independent text and sticky conversion keep the same layer, source and typography through history and project reopen",()=>{
+  const editor=new EditorSession(demo,{offset:{x:0,y:0},zoom:1}),vault=new AssetVault();
+  const text={...createText({x:37,y:64}),text:"第一行\n\n  **原样** \n",rotation:.3,background:"#d3e5c6",
+    fontSize:22,fontFamily:"simsun" as const,fontWeight:700 as const,italic:true,align:"right" as const};
+  assert(editor.commitEdit({label:"放置文字",patches:[{op:"putObject",value:text}]},editor.generation,[text.id]));
+  const original=editor.doc;
+  assert(convertTextAndSticky(editor,text.id,"sticky"));
+  const converted=editor.doc,note=converted.objects[text.id];
+  assert(isCard(note));assert.equal(note.label,text.text);
+  assert.deepEqual(note.content,{kind:"sticky",fontSize:22,fontFamily:"simsun",fontWeight:700,italic:true,align:"right"});
+  assert.equal(note.fill,text.background);assert.deepEqual(note.at,text.at);assert.equal(note.rotation,text.rotation);
+  assert.deepEqual(converted.order,original.order);assert.deepEqual(editor.selectedIds,[text.id]);
+  assert.deepEqual(decodeProject(encodeProject(converted,vault)).document,JSON.parse(JSON.stringify(converted)));
+  editor.undo();assert.strictEqual(editor.doc,original);editor.redo();assert.strictEqual(editor.doc,converted);
+
+  assert(convertTextAndSticky(editor,note.id,"text"));
+  const restored=editor.doc,standalone=restored.objects[text.id];
+  assert(standalone.kind==="text");
+  for(const key of ["text","rotation","background","fontSize","fontFamily","fontWeight","italic","align"] as const)assert.equal(standalone[key],text[key]);
+  assert.deepEqual(standalone.at,text.at);
+  assert.deepEqual(restored.order,original.order);assert.deepEqual(editor.selectedIds,[text.id]);
+  assert.deepEqual(decodeProject(encodeProject(restored,vault)).document,JSON.parse(JSON.stringify(restored)));
+  editor.undo();assert.strictEqual(editor.doc,converted);editor.redo();assert.strictEqual(editor.doc,restored);
+});
+
+test("sticky conversion leaves protected layers, group membership, bindings and oversized source intact",()=>{
+  const editor=new EditorSession(demo,{offset:{x:0,y:0},zoom:1}),note=newFittedSticky({x:30,y:50},"便签");
+  const commit=(patches:Parameters<EditorSession["commitEdit"]>[0]["patches"])=>editor.commitEdit({label:"准备",patches},editor.generation);
+  assert(commit([{op:"putObject",value:note}]));
+  const ready=editor.history;
+  assert(editor.setLayerLocks([note.id],true));assert(!convertTextAndSticky(editor,note.id,"text"));
+  assert(editor.setLayerLocks([note.id],false));assert(editor.setLayerVisibility([note.id],false));
+  assert(!convertTextAndSticky(editor,note.id,"text"));assert(editor.setLayerVisibility([note.id],true));
+  assert.strictEqual(editor.history,ready);
+  const line=newConnector(shapePorts(note)[0].end,free({x:500,y:900}),"straight");
+  assert(commit([{op:"putObject",value:line}]));
+  const connected=editor.history;
+  assert.throws(()=>convertTextAndSticky(editor,note.id,"text"),/解除便签的连线/);
+  assert.strictEqual(editor.history,connected);
+  const member=demo.order.find(id=>demo.objects[id].kind==="shape")!;
+  assert(commit([{op:"setFlowGroups",members:{"sticky-group":[note.id,member]}}]));
+  const grouped=editor.history;
+  assert.throws(()=>convertTextAndSticky(editor,note.id,"text"),/取消便签所在的流程分组/);
+  assert.strictEqual(editor.history,grouped);
+  const long={...note,id:"long-sticky",label:"a".repeat(MAX_TEXT_LENGTH+1)};
+  assert(commit([{op:"putObject",value:long}]));
+  const oversized=editor.history;
+  assert.throws(()=>convertTextAndSticky(editor,long.id,"text"),/独立文字最多/);
+  assert.strictEqual(editor.history,oversized);
 });
 
 test("painted graphemes map back into original nested Markdown and list syntax",()=>{
@@ -60,6 +130,19 @@ test("painted graphemes map back into original nested Markdown and list syntax",
   assert.equal(cardOffsetAt(doc,{x:g.x+g.width-.1,y:g.baseline-g.size*.3},true),doc.label.indexOf("入口")+2);
   assert.equal(cardOffsetAt(doc,{x:doc.width-2,y:g.baseline},true),undefined);
   for(const glyph of layout.glyphs.filter(g=>!g.marker))assert.equal(doc.label.slice(glyph.at,glyph.at+glyph.text.length),glyph.text);
+});
+
+test("escaped topic punctuation displays literally and keeps source offsets through formatting",()=>{
+  const source="# \\[规划\\] \\*保留\\* \\<标签\\> \\\\n";
+  const item=newCard("markdown",{x:0,y:0},source);
+  const literal="[规划] *保留* <标签> \\n";
+  assert.equal(cardBlocks(item.label)[0].runs.map(run=>run.text).join(""),literal);
+  const glyphs=cardLayout(item).glyphs;
+  assert(glyphs.every(glyph=>source.slice(glyph.at,glyph.at+glyph.text.length)===glyph.text));
+  const bold=formatMarkdown(source,{start:3,end:source.length},{mark:"bold"})!;
+  const runs=cardBlocks(bold.source)[0].runs;
+  assert.equal(runs.map(run=>run.text).join(""),literal);
+  assert(runs.every(run=>run.bold));
 });
 
 test("Markdown paragraph actions preserve the source selection, indentation and fenced code",()=>{

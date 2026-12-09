@@ -4,17 +4,17 @@ import type {CardObject} from "../core/document.ts";
 import {gridPoint} from "../core/geometry.ts";
 import type {Point} from "../core/geometry.ts";
 import {allocateId} from "../core/id.ts";
-import {autoLabelInk,contrastInk,labelSurface} from "../platform/theme.ts";
+import {autoLabelInk,canvasThemes,contrastInk,diagramInk,labelSurface} from "../platform/theme.ts";
 import type {WorkspaceTheme} from "../platform/theme.ts";
 import {standaloneFont,topicMeasureContext} from "../platform/text-metrics.ts";
 import {estimatedTextWidth,normalizeBreaks,textRows} from "./text-layout.ts";
 
-export type InlineMark=Readonly<{kind:"bold"|"italic"|"strike"|"code"|"link";open:string;close:string;url?:string}>;
+export type InlineMark=Readonly<{kind:"bold"|"italic"|"strike"|"code"|"link"|"escape";open:string;close:string;url?:string}>;
 export type Inline=Readonly<{text:string;at?:number;marks?:readonly InlineMark[];bold?:boolean;italic?:boolean;strike?:boolean;code?:boolean;link?:string}>;
 export type CardBlock=Readonly<{kind:"heading"|"paragraph"|"list"|"quote"|"code"|"space";start:number;end:number;bodyStart:number;bodyEnd:number;runs:readonly Inline[];level?:number;marker?:string}>;
 type Delimiter={char:string;start:number;end:number;length:number;both:boolean};
 type InlineSpan={start:number;end:number;mark:InlineMark};
-const inlineToken=/\x60([^\x60\n]+)\x60|\[([^[\]\n]+)\]\(((?:[^()\s]|\([^()\s]*\))+)\)|\*+|_+|~{2,}/g;
+const inlineToken=/\\[!-/:-@[-\x60{-~]|\x60([^\x60\n]+)\x60|\[([^[\]\n]+)\]\(((?:[^()\s]|\([^()\s]*\))+)\)|\*+|_+|~{2,}/g;
 const punctuation=/[\p{P}\p{S}]/u;
 
 function inlineRuns(text:string,at:number,inherited:readonly InlineMark[]=[]):Inline[]{
@@ -24,9 +24,9 @@ function inlineRuns(text:string,at:number,inherited:readonly InlineMark[]=[]):In
   const bottoms=new Map<string,number>();
   for(const token of text.matchAll(inlineToken)){
     const raw=token[0],index=token.index;
-    if(token[1]||token[2]){
-      const mark:InlineMark=token[1]?{kind:"code",open:raw[0],close:raw[0]}:
-        {kind:"link",open:"[",close:"]("+token[3]+")",url:token[3]};
+    if(raw[0]==="\\"||token[1]||token[2]){
+      const mark:InlineMark=raw[0]==="\\"?{kind:"escape",open:"\\",close:""}:
+        token[1]?{kind:"code",open:raw[0],close:raw[0]}:{kind:"link",open:"[",close:"]("+token[3]+")",url:token[3]};
       spans.push({start:index,end:index+raw.length,mark});continue;
     }
     const char=raw[0],before=text[index-1]??" ",after=text[index+raw.length]??" ";
@@ -98,10 +98,6 @@ export function cardBlocks(source:string):CardBlock[]{
 }
 export const cardName=(kind:CardKind)=>kind==="sticky"?"便签":"Markdown 文档";
 export const cardPlaceholders={sticky:"写点什么…",markdown:"输入或粘贴 Markdown…"} as const;
-export function hasMarkdown(source:string){
-  if(source.length>MAX_CARD_TEXT)return false;
-  return cardBlocks(source).some(b=>!["paragraph","space"].includes(b.kind)||b.runs.some(r=>r.marks?.length));
-}
 function stickyBlocks(source:string):CardBlock[]{
   let start=0;
   return source.split("\n").map(text=>{
@@ -118,13 +114,14 @@ function cardSurface(item:CardObject,theme:WorkspaceTheme,backdrop?:string){
   return item.fill==="transparent"&&backdrop?backdrop:labelSurface(item.fill,theme);
 }
 export function cardInk(item:CardObject,theme:WorkspaceTheme,backdrop?:string){
-  return (item.content.kind==="markdown"&&item.content.color)||autoLabelInk("#263041",cardSurface(item,theme,backdrop));
+  return (item.content.kind==="markdown"&&item.content.color)||diagramInk(cardSurface(item,theme,backdrop),theme);
 }
 export function cardPlaceholderInk(item:CardObject,theme:WorkspaceTheme,backdrop?:string){
   const surface=cardSurface(item,theme,backdrop);
-  return autoLabelInk(contrastInk(surface)==="#fff"?"#b5becc":"#626d7c",surface);
+  return autoLabelInk(canvasThemes[contrastInk(surface)==="#fff"?"dark":"light"].mutedInk,surface);
 }
 export const cardPadding=(kind:CardKind,width:number,size:number)=>Math.min(width*.14,kind==="markdown"?Math.max(20,size*1.75):Math.max(12,size*.9));
+export const codeBlockOutset=(padding:number)=>Math.min(18,padding*.8);
 export function blockSize(block:CardBlock,base:number){
   return base*(block.kind==="heading"?[1,2,1.55,1.28,1.13,1.05,1][block.level??1]:block.kind==="code"?.91:1);
 }
@@ -134,19 +131,29 @@ export function runFont(style:CardStyle,block:CardBlock,run:Inline){
   return standaloneFont(size,{fontFamily:style.fontFamily,fontWeight:weight,italic:style.italic||run.italic});
 }
 export type CardGlyphs=Readonly<{text:string;at:number;marker?:true;x:number;baseline:number;width:number;font:string;size:number;link?:boolean;strike?:boolean;underline?:boolean}>;
-type Band=Readonly<{kind:"quote"|"code";x:number;y:number;width:number;height:number}>;
+type Band=Readonly<{x:number;y:number;width:number;height:number}>&(
+  Readonly<{kind:"quote"}>|Readonly<{kind:"code";bodyStart:number;bodyEnd:number;rightPadding:number}>
+);
 export type CardLayout=Readonly<{glyphs:readonly CardGlyphs[];bands:readonly Band[];height:number;blocks:readonly {start:number;top:number;bottom:number}[]}>;
 const wordParts=/[A-Za-z0-9_]+|[^\S\n]+|[^\sA-Za-z0-9_]+|\n/gu;
+function cardMeasure(ctx:CanvasRenderingContext2D|undefined,font:string,size:number){
+  if(!ctx)return (text:string)=>estimatedTextWidth(text,size);
+  ctx.font=font;
+  return (text:string)=>ctx.measureText(text).width;
+}
 const cache=new WeakMap<CardStyle,{label:string;width:number;context?:CanvasRenderingContext2D;layout:CardLayout}>();
 export function cardLayout(item:Pick<CardObject,"content"|"width"|"label">):CardLayout{
   const {width,content:style,label}=item,ctx=topicMeasureContext(),cached=cache.get(style);
   if(cached?.label===label&&cached.width===width&&cached.context===ctx)return cached.layout;
   const pad=cardPadding(style.kind,width,style.fontSize),glyphs:CardGlyphs[]=[],bands:Band[]=[],blocks:{start:number;top:number;bottom:number}[]=[];
+  const codeOutset=codeBlockOutset(pad);
   let y=pad;
   for(const block of style.kind==="sticky"?stickyBlocks(label):cardBlocks(label)){
     const size=blockSize(block,style.fontSize),line=size*(block.kind==="heading"?1.28:1.5);
     const indent=block.kind==="list"?size*(1.5+(block.level??0)):block.kind==="quote"||block.kind==="code"?size*.8:0;
     const left=pad+Math.min(indent,Math.max(0,width-2*pad-size)),room=Math.max(1,width-pad-left-(block.kind==="code"?size*.6:0));
+    // Reuse the card padding for the control so existing cards keep their wrap width and height.
+    const textLeft=block.kind==="code"?left-codeOutset/2:left;
     const top=y;
     if(block.kind==="space"){y+=line*.58;blocks.push({start:block.start,top,bottom:y});continue;}
     if(block.kind==="heading"&&y>pad)y+=size*.23;
@@ -162,10 +169,9 @@ export function cardLayout(item:Pick<CardObject,"content"|"width"|"label">):Card
     for(const run of block.runs){
       const font=runFont(style,block,run);
       let at=run.at??block.bodyStart;
-      if(ctx)ctx.font=font;
-      const measure=(s:string)=>ctx?ctx.measureText(s).width:estimatedTextWidth(s,size);
+      const measure=cardMeasure(ctx,font,size);
       const add=(s:string,w:number)=>{
-        glyphs.push({text:s,at,x:left+x,baseline:y+(line-size)/2+size*.85,width:w,font,size,
+        glyphs.push({text:s,at,x:textLeft+x,baseline:y+(line-size)/2+size*.85,width:w,font,size,
           ...(run.link?{link:true}:{}),...(run.strike||style.strike?{strike:true}:{}),...(style.underline?{underline:true}:{})});x+=w;at+=s.length;
       };
       for(const token of run.text.match(wordParts)??[]){
@@ -178,7 +184,12 @@ export function cardLayout(item:Pick<CardObject,"content"|"width"|"label">):Card
       }
     }
     endLine();
-    if(block.kind==="code"){y+=size*.5;bands.push({kind:"code",x:pad,y:top,width:width-2*pad,height:y-top});}
+    if(block.kind==="code"){
+      y+=size*.5;
+      const right=width-pad+codeOutset;
+      bands.push({kind:"code",x:pad-codeOutset,y:top+2,width:width-2*(pad-codeOutset),height:y-top-4,
+        bodyStart:block.bodyStart,bodyEnd:block.bodyEnd,rightPadding:right-textLeft-room});
+    }
     if(block.kind==="quote")bands.push({kind:"quote",x:pad,y:top,width:Math.max(2,size*.15),height:y-top});
     blocks.push({start:block.start,top,bottom:y});
   }
@@ -221,15 +232,42 @@ export const minimumCardWidth=(kind:CardKind)=>kind==="markdown"?160:84;
 export const initialStickyBox=Object.freeze({width:216,height:188});
 export const initialDocumentBox=Object.freeze({width:470,height:240});
 export const initialCardFontSizes={sticky:19,markdown:16} as const;
-export const defaultStickyFill="#fff0a6";
+export const defaultStickyFill="#f9e7a6",defaultMarkdownFill="#fcfdff";
 export function fittedCard(item:CardObject):CardObject{
   const height=Math.max(item.height,cardLayout(item).height);return height===item.height?item:{...item,height};
 }
-export function newCard(kind:CardKind,at:Point,source="",fill=kind==="sticky"?defaultStickyFill:"#ffffff"):CardObject{
-  const label=normalizeBreaks(source.replace(/^\uFEFF/,""));
+function cardDraft(kind:CardKind,at:Point,label:string,fill:string):CardObject{
   if(label.length>MAX_CARD_TEXT)throw new Error("内容超过 256 Ki 个字符");
   const note=kind==="sticky";
-  return fittedCard({id:allocateId(kind),kind:"shape",shape:"rect",at:gridPoint(at),...(note?initialStickyBox:initialDocumentBox),rotation:0,
-    cornerRadius:note?3:5,fill,stroke:note?"#dfc773":"#cbd3dd",strokeWidth:1,
-    label,content:{kind,fontSize:initialCardFontSizes[kind]}});
+  return {id:allocateId(kind),kind:"shape",shape:"rect",at:gridPoint(at),...(note?initialStickyBox:initialDocumentBox),rotation:0,
+    cornerRadius:note?3:5,fill,stroke:note?"#be9b50":"#b7c5d9",strokeWidth:1,
+    label,content:{kind,fontSize:initialCardFontSizes[kind]}};
+}
+export function newCard(kind:CardKind,at:Point,source="",fill=kind==="sticky"?defaultStickyFill:defaultMarkdownFill):CardObject{
+  return fittedCard(cardDraft(kind,at,normalizeBreaks(source.replace(/^\uFEFF/,"")),fill));
+}
+const maxFittedStickyWidth=640;
+const pastedStickyMinimum={width:160,height:96};
+export function newPastedSticky(at:Point,source:string):CardObject{
+  return newFittedSticky(at,source,{minimum:pastedStickyMinimum});
+}
+export function newFittedSticky(at:Point,source:string,options:{
+  style?:Omit<CardStyle,"kind">;fill?:string;minimum?:Readonly<{width:number;height:number}>;
+}={}):CardObject{
+  const {style={fontSize:initialCardFontSizes.sticky},fill=defaultStickyFill,minimum={width:minimumCardWidth("sticky"),height:48}}=options;
+  const item=cardDraft("sticky",at,normalizeBreaks(source),fill);
+  const content:CardStyle={...style,kind:"sticky"};
+  const {fontSize}=content, font=standaloneFont(fontSize,{...content,fontWeight:content.fontWeight??400});
+  const measure=cardMeasure(topicMeasureContext(),font,fontSize);
+  const padding=2*cardPadding("sticky",maxFittedStickyWidth,fontSize);
+  let widest=0;
+  for(const row of item.label.split("\n")){
+    let width=0;
+    // Measure the same runs the card paints, including whitespace and punctuation.
+    for(const token of row.match(wordParts)??[])width+=measure(token);
+    widest=Math.max(widest,width);
+    if(widest+padding>=maxFittedStickyWidth)break;
+  }
+  const width=Math.min(maxFittedStickyWidth,Math.max(minimum.width,Math.ceil(widest+padding)+1));
+  return fittedCard({...item,content,width,height:minimum.height});
 }

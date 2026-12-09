@@ -1,3 +1,48 @@
+; NSIS otherwise derives its upgrade identity from the new display name. An
+; existing per-user installation supplies its actual directory, including /D paths.
+!define LEGACY_UNINSTALL "Software\Microsoft\Windows\CurrentVersion\Uninstall\MG Canvas"
+InstallDirRegKey HKCU "${LEGACY_UNINSTALL}" "InstallLocation"
+
+!macro NSIS_HOOK_PREINSTALL
+  ReadRegStr $R0 HKCU "${LEGACY_UNINSTALL}" "MainBinaryName"
+  ReadRegStr $R1 HKCU "${LEGACY_UNINSTALL}" "InstallLocation"
+  ${If} $R0 == "${MAINBINARYNAME}.exe"
+  ${AndIf} $R1 != ""
+  ${AndIf} $R1 != '"$INSTDIR"'
+    MessageBox MB_OK|MB_ICONSTOP "请在旧版目录 $R1 中升级。$\r$\nUpgrade in the existing installation directory $R1." /SD IDOK
+    SetErrorLevel 2
+    Abort
+  ${EndIf}
+!macroend
+
+!macro MigrateCanvasShortcut folder
+  !insertmacro IsShortcutTarget "${folder}\MG Canvas.lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
+  Pop $R0
+  ${If} $R0 == 1
+    ${If} ${FileExists} "${folder}\${PRODUCTNAME}.lnk"
+      !insertmacro IsShortcutTarget "${folder}\${PRODUCTNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
+      Pop $R0
+      ${IfThen} $R0 == 1 ${|} Delete "${folder}\MG Canvas.lnk" ${|}
+    ${Else}
+      Rename "${folder}\MG Canvas.lnk" "${folder}\${PRODUCTNAME}.lnk"
+    ${EndIf}
+  ${EndIf}
+!macroend
+
+!macro NSIS_HOOK_POSTINSTALL
+  ReadRegStr $R0 HKCU "${LEGACY_UNINSTALL}" "MainBinaryName"
+  ReadRegStr $R1 HKCU "${LEGACY_UNINSTALL}" "InstallLocation"
+  ${If} $R0 == "${MAINBINARYNAME}.exe"
+  ${AndIf} $R1 == '"$INSTDIR"'
+    !insertmacro MigrateCanvasShortcut "$SMPROGRAMS"
+    !insertmacro MigrateCanvasShortcut "$DESKTOP"
+    DeleteRegKey HKCU "${LEGACY_UNINSTALL}"
+    ReadRegStr $R0 HKCU "Software\mgcanvas\MG Canvas" ""
+    ${IfThen} $R0 == $INSTDIR ${|} DeleteRegValue HKCU "Software\mgcanvas\MG Canvas" "" ${|}
+    DeleteRegKey /ifempty HKCU "Software\mgcanvas\MG Canvas"
+  ${EndIf}
+!macroend
+
 ; Keep Tauri's file association metadata and always provide an Open With
 ; choice. Use the extension default only when Windows has no other choice.
 !macroundef APP_ASSOCIATE

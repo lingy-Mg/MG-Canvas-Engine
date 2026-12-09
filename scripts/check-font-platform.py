@@ -8,6 +8,8 @@ from pathlib import Path
 
 from PIL import Image
 from playwright.sync_api import sync_playwright, expect
+from workspace_browser_controls import open_header_disclosure
+from project_test_utils import project_payload
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -19,7 +21,7 @@ TRACE = """{
   const create=URL.createObjectURL;
   URL.createObjectURL=function(blob){
     if(blob.type==='image/png')window.qaPNG=blob;
-    if(blob.type==='application/json')window.qaProject=blob;
+    if(blob.type==='application/zip')window.qaProject=blob;
     return create.call(this,blob);
   };
   const click=HTMLAnchorElement.prototype.click;
@@ -154,8 +156,11 @@ def run(browser, opts):
         edit = Image.open(io.BytesIO(field.screenshot())).convert("RGB")
         edit.save(opts.output/(family+"-edit.png"))
         field.press("Escape")
+        open_header_disclosure(p, "file-history")
+        p.evaluate("window.qaProject=undefined")
         p.locator("#project-export").click()
-        saved=p.evaluate("async()=>JSON.parse(await qaProject.text())")
+        p.wait_for_function("Boolean(window.qaProject)")
+        saved=project_payload(bytes(p.evaluate("async()=>Array.from(new Uint8Array(await qaProject.arrayBuffer()))")))
         saved_item=saved["document"]["objects"]["sample"]
         assert saved_item["fontFamily"]==family and saved_item["text"]==SAMPLE
         pages["reopen-"+family] = tagged(app,saved)

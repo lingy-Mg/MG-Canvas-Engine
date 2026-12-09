@@ -1,8 +1,10 @@
 import type {Id,MindMap} from "../core/document.ts";
+import {isDirectionalMindLayout} from "../core/document.ts";
 import type {Box} from "../core/geometry.ts";
 import {layoutIndex,layoutMap} from "../features/mindmap-layout.ts";
 import type {LocalTopic} from "../features/mindmap-layout.ts";
 import {reflowDuration,easeMovement} from "./motion-timing.ts";
+import {mindBranchOrigin} from "./mindmap-branches.ts";
 
 export type PaintedTopic=LocalTopic&{alpha?:number;retiring?:MindMap};
 type Step={row:PaintedTopic;from:Box;to:Box;alpha:number;endAlpha:number};
@@ -11,8 +13,8 @@ const mix=(a:number,b:number,t:number)=>a+(b-a)*t;
 function sameTree(a:readonly LocalTopic[],b:readonly LocalTopic[]){
   return a.length===b.length&&a.every((v,i)=>v.topic.id===b[i].topic.id&&v.parent===b[i].parent&&v.side===b[i].side);
 }
-function portBox(parent:Box,row:LocalTopic,parentDepth:number):Box{
-  return {at:{x:parent.at.x+(row.side==="left"?0:parent.width),y:parent.at.y+parent.height*(parentDepth>=3?1:.5)},width:0,height:0,rotation:0};
+function portBox(map:MindMap,parent:Box,row:LocalTopic):Box{
+  return {at:mindBranchOrigin(map,parent,row),width:0,height:0,rotation:0};
 }
 function frame(step:Step,t:number):PaintedTopic{
   const {from,to,row}=step;
@@ -43,9 +45,16 @@ export class MindLayoutMotion{
   }
   transition(before:MindMap,after:MindMap,now:number){
     const id=after.id,track=this.tracks.get(id);
-    if(before.id!==id||before.rootId!==after.rootId){this.forget(id);return;}
+    if(before.id!==id||before.rootId!==after.rootId||after.layout==="matrix"||
+      before.structureOptions!==after.structureOptions||
+      after.layout==="fishbone"&&(before.fishboneDirection??"left")!==(after.fishboneDirection??"left")||
+      before.layout!==after.layout&&!(isDirectionalMindLayout(before.layout)&&isDirectionalMindLayout(after.layout))){
+      this.forget(id);return;
+    }
     if(track?.goal===after)return;
-    const target=layoutMap(after),priorGoal=layoutMap(track?.goal??before),structural=!sameTree(priorGoal,target);
+    const target=layoutMap(after),priorGoal=layoutMap(track?.goal??before);
+    if(target[0]?.timelineAxis||priorGoal[0]?.timelineAxis||target[0]?.scopeRoot||priorGoal[0]?.scopeRoot){this.forget(id);return;}
+    const structural=!sameTree(priorGoal,target);
     if(!structural&&!track)return;
     if(track&&target===priorGoal){track.goal=after;return;}
     if(track)this.sample(id,track,now);
@@ -54,13 +63,13 @@ export class MindLayoutMotion{
     const starts=new Map<Id,Box>(),ends=new Map<Id,Box>(),steps:Step[]=[];
     for(const row of target){
       const key=row.topic.id,existing=old.get(key),parent=row.parent&&starts.get(row.parent);
-      const from=existing?.box??(parent?portBox(parent,row,row.depth-1):row.box);
+      const from=existing?.box??(parent?portBox(after,parent,row):row.box);
       starts.set(key,from);ends.set(key,row.box);
       steps.push({row,from,to:row.box,alpha:existing?existing.alpha??1:0,endAlpha:1});
     }
     for(const row of source){
       const key=row.topic.id;if(next.has(key))continue;
-      const parent=row.parent&&ends.get(row.parent),to=parent?portBox(parent,row,row.depth-1):row.box;
+      const parent=row.parent&&ends.get(row.parent),to=parent?portBox(row.retiring??before,parent,row):row.box;
       ends.set(key,to);steps.push({row:{...row,retiring:row.retiring??before},from:row.box,to,alpha:row.alpha??1,endAlpha:0});
     }
     // Typing updates the destination and keeps the current deadline. A new structural edit starts at the displayed pose.

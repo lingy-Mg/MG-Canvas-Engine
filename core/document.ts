@@ -1,34 +1,61 @@
 import { validInkGeometry } from "../features/ink.ts";
 import type { InkGeometry } from "../features/ink.ts";
-import { PORT_IDS, gridPoint, portWorld } from "./geometry.ts";
+import { PORT_IDS, portWorld } from "./geometry.ts";
 import type { Box, Point, PortId, ShapeKind } from "./geometry.ts";
 import { hasIntegerGeometry, migrateObjectGeometry, restoreConnectorSpan } from "./document-grid.ts";
-import {textFamilies} from "./text-style.ts";
+import {isTextWeight,textFamilies} from "./text-style.ts";
+import {calendarDay} from "./calendar-date.ts";
+import {isMindStructureData,isMindStructureOptions} from "./mind-structure.ts";
+import type {MindStructureData,MindStructureOptions} from "./mind-structure.ts";
+import {isId} from "./id.ts";
+export {isId} from "./id.ts";
 import {MAX_CARD_TEXT,validCardStyle} from "./card.ts";
 import type {CardStyle} from "./card.ts";
 import {validCellStyle,validTableCells,validTableWeights} from "./table.ts";
 import type {TableObject} from "./table.ts";
-import type {TextFace,TextPaint} from "./text-style.ts";
+import type {TextFace,TextPaint,TextWeight} from "./text-style.ts";
+import {SECTION_COLORS,SECTION_DESCRIPTION_LIMIT,SECTION_MAX_SIZE,SECTION_MIN,SECTION_TITLE_LIMIT} from "./section.ts";
+import type {SectionObject} from "./section.ts";
 
 export type Id = string;
-export type Endpoint = Readonly<{ kind: "anchor"; objectId: Id; portId: PortId } | { kind: "free"; point: Point }>;
-export type ShapeObject = Box & Readonly<{ kind: "shape"; id: Id; shape: ShapeKind; cornerRadius: number; fill: string; stroke: string; strokeWidth?: number; label: string; labelFontSize?:number; content?:CardStyle }>;
-export const validFlowLabelSize=(v:unknown):v is number=>typeof v==="number"&&Number.isInteger(v)&&v>=8&&v<=72;
+export const TOPIC_PORT_IDS = ["east", "west"] as const;
+export type Anchor = Readonly<{ kind: "anchor"; objectId: Id; portId: PortId; topicId?: Id }>;
+export type Endpoint = Anchor | Readonly<{ kind: "free"; point: Point }>;
+export type FlowLabelDirection="horizontal"|"vertical";
+export const isFlowLabelDirection=(value:unknown):value is FlowLabelDirection=>value==="horizontal"||value==="vertical";
+type FlowLabelStyle=Readonly<{labelFontSize?:number;labelFontWeight?:TextWeight}>;
+type ElementNote=Readonly<{note?:string}>;
+export const MAX_ELEMENT_NOTE=4000;
+export const validElementNote=(value:unknown):value is string=>
+  typeof value==="string"&&value.length<=MAX_ELEMENT_NOTE&&Boolean(value.trim())&&!value.includes("\r");
+export type ShapeObject = Box & FlowLabelStyle & ElementNote & Readonly<{ kind: "shape"; id: Id; shape: ShapeKind; cornerRadius: number; fill: string; stroke: string; strokeWidth?: number; label: string; labelDirection?:FlowLabelDirection; content?:CardStyle; assetId?:Id }>;
+export const MIN_FLOW_LABEL_SIZE=8,MAX_FLOW_LABEL_SIZE=72;
+export const flowLabelDefaults={shape:{size:13,weight:700},connector:{size:10,weight:560}} as const;
+export const validFlowLabelSize=(v:unknown):v is number=>typeof v==="number"&&Number.isInteger(v)&&v>=MIN_FLOW_LABEL_SIZE&&v<=MAX_FLOW_LABEL_SIZE;
 export type CardObject=ShapeObject & Readonly<{content:CardStyle}>;
 export function isCard(item:BoardObject|undefined):item is CardObject{return item?.kind==="shape"&&item.content!==undefined;}
 export const DEFAULT_SHAPE_STROKE = 1.3;
 export const MAX_SHAPE_STROKE = 256;
 export type TextObject = Box & TextFace & TextPaint & Readonly<{ kind: "text"; id: Id; text: string; fontSize: number; align: "left" | "center" | "right"; heightMode?: "fixed" }>;
 export type ImageObject = Box & Readonly<{ kind: "image"; id: Id; assetId: Id; lockAspect?: false; shadow?: false }>;
-export type ImageAsset = Readonly<{ id: Id; mime: "image/png" | "image/jpeg" | "image/webp"; pixelWidth: number; pixelHeight: number }>;
-export type Connector = Readonly<{
+export const IMAGE_MIMES=["image/png","image/jpeg","image/webp","image/gif","image/bmp","image/svg+xml"] as const;
+export type ImageAsset = Readonly<{ id: Id; mime: typeof IMAGE_MIMES[number]; pixelWidth: number; pixelHeight: number }>;
+export const FILE_ASSET_MIME="application/octet-stream";
+export type FileAsset=Readonly<{id:Id;mime:typeof FILE_ASSET_MIME;byteLength:number}>;
+export type BoardAsset=ImageAsset|FileAsset;
+export const isImageAsset=(asset:BoardAsset|undefined):asset is ImageAsset=>Boolean(asset&&asset.mime!==FILE_ASSET_MIME);
+export type AttachmentObject=Box&Readonly<{kind:"attachment";id:Id;assetId:Id;name:string;rotation:0}>;
+export const MAX_ATTACHMENT_NAME=255;
+export const validAttachmentName=(name:unknown):name is string=>typeof name==="string"&&name.length<=MAX_ATTACHMENT_NAME&&
+  Boolean(name.trim())&&name!=="."&&name!==".."&&!/[\\/\u0000-\u001f\u007f]/.test(name);
+export type Connector = FlowLabelStyle & ElementNote & Readonly<{
   kind: "connector"; id: Id; from: Endpoint; to: Endpoint;
   routing: "straight" | "orthogonal" | "curve";
   /** Curves authored with port tangents. Earlier curves use their original spline. */
   portCurve?: true;
   /** Ports chosen by expansion or proximity. A user can fix either end by rebinding it. */
   autoPorts?:"from"|"to"|"both";
-  waypoints: readonly Point[]; label: string; labelFontSize?:number; arrow: "none" | "start" | "end" | "both"; stroke: string; strokeWidth?: number;
+  waypoints: readonly Point[]; label: string; arrow: "none" | "start" | "end" | "both"; stroke: string; strokeWidth?: number;
   /** Set at creation. Absent on edited connectors and in projects with unknown edit history. */
   unedited?: true;
 }>;
@@ -36,10 +63,26 @@ export const DEFAULT_CONNECTOR_STROKE=1.65;
 export const MAX_CONNECTOR_STROKE=64;
 export const MIN_TOPIC_WIDTH=52, MAX_TOPIC_WIDTH=196, MAX_TOPIC_STROKE=8;
 export type TopicAppearance = Readonly<{fill?:string;textColor?:string;stroke?:string;strokeWidth?:number;width?:number}>;
-export type Topic = Readonly<{ id: Id; text: string; childIds: readonly Id[]; collapsed: boolean; side?: "left" | "right"; appearance?:TopicAppearance }>; 
+export type Topic = ElementNote & Readonly<{ id: Id; text: string; childIds: readonly Id[]; collapsed: boolean; side?: "left" | "right"; appearance?:TopicAppearance; completed?:boolean; date?:string; structureData?:MindStructureData; branchStructure?:MindBranchStructure }>;
 export type MindSkin="rounded"|"square"|"capsule";
+export const DIRECTIONAL_MIND_LAYOUTS=["left","right","balanced"] as const;
+export const STRUCTURED_MIND_LAYOUTS=["tree","logic","org","bracket","tree-table","grid","fishbone","timeline","matrix"] as const;
+export const MIND_LAYOUTS=[...DIRECTIONAL_MIND_LAYOUTS,...STRUCTURED_MIND_LAYOUTS] as const;
+export type DirectionalMindLayout=typeof DIRECTIONAL_MIND_LAYOUTS[number];
+export type StructuredMindLayout=typeof STRUCTURED_MIND_LAYOUTS[number];
+export type MindLayout=typeof MIND_LAYOUTS[number];
+export const isDirectionalMindLayout=(value:unknown):value is DirectionalMindLayout=>inList(value,DIRECTIONAL_MIND_LAYOUTS);
+export const isStructuredMindLayout=(value:unknown):value is StructuredMindLayout=>inList(value,STRUCTURED_MIND_LAYOUTS);
+export const isMindLayout=(value:unknown):value is MindLayout=>inList(value,MIND_LAYOUTS);
+export type MindBranchStructure=Readonly<{layout:MindLayout;options?:MindStructureOptions}>;
+export function isMindBranchStructure(value:unknown):value is MindBranchStructure{
+  return isRecord(value)&&allowedKeys(value,["layout","options"])&&isMindLayout(value.layout)&&
+    (!("options" in value)||isMindStructureOptions(value.options));
+}
 export type MindMap = Readonly<{
-  kind: "mindmap"; id: Id; origin: Point; rootId: Id; layout: "left" | "right" | "balanced";
+  kind: "mindmap"; id: Id; origin: Point; rootId: Id; layout: MindLayout;
+  fishboneDirection?: "left" | "right";
+  structureOptions?:MindStructureOptions;
   topics: Readonly<Record<Id, Topic>>; theme?: string; spacing?:number; scale?:number; skin?:MindSkin;branchColors?:readonly number[];
 }>;
 export type InkObject = InkGeometry & Readonly<{ kind:"ink"; id:Id }>;
@@ -47,25 +90,31 @@ export type CubicHandles=Readonly<{out:Point;in:Point}>;
 export type VectorPath = Readonly<{kind:"path";id:Id;at:Point;vertices:readonly Point[];closed:boolean;stroke:string;strokeWidth:number;fill?:string;curves?:Readonly<Record<string,CubicHandles>>}>;
 export const MAX_PATH_VERTICES=4096, MAX_BOARD_PATH_VERTICES=200_000, MAX_PATH_STROKE=64;
 export const MAX_BOARD_INK_SAMPLES = 200_000;
-export type BoardObject = ShapeObject | TextObject | ImageObject | Connector | MindMap | InkObject | VectorPath | TableObject;
-export type ObjectVersion=1|2|3|4|6;
+export type BoardObject = ShapeObject | TextObject | ImageObject | AttachmentObject | Connector | MindMap | InkObject | VectorPath | TableObject | SectionObject;
+export function objectAssetId(item:BoardObject|undefined):Id|undefined{
+  return item?.kind==="shape"||item?.kind==="image"||item?.kind==="attachment"?item.assetId:undefined;
+}
+export const DOCUMENT_SCHEMA_VERSIONS=[1,2,3,4,5,6,7] as const;
+export type ObjectVersion=Exclude<typeof DOCUMENT_SCHEMA_VERSIONS[number],5>;
 export type GroupMembers=Readonly<Record<Id,readonly Id[]>>;
 export type FlowGroups=Readonly<{baseVersion:ObjectVersion;members:GroupMembers}>;
 export type BoardDocument = Readonly<{
   schemaVersion:ObjectVersion|5; flowGroups?:FlowGroups; id: Id; theme: string; objects: Readonly<Record<Id, BoardObject>>;
-  assets: Readonly<Record<Id, ImageAsset>>; order: readonly Id[];
+  assets: Readonly<Record<Id, BoardAsset>>; order: readonly Id[];
 }>;
 
 /** Minimum schema for this set of objects, including isolated clipboard selections. */
 export function contentVersion(objects:Iterable<BoardObject>):ObjectVersion{
   let version:ObjectVersion=1;
   for(const item of objects){
-    if(item.kind==="table")return 6;
-    if(item.kind==="path"){if(item.curves)version=4;else if(version<3)version=3;}
+    if(item.kind==="section")return 7;
+    if(item.kind==="table")version=6;
+    else if(item.kind==="path"&&version<6){if(item.curves)version=4;else if(version<3)version=3;}
     else if(item.kind==="ink"&&version===1)version=2;
   }
   return version;
 }
+export const schemaForContent=(base:ObjectVersion,grouped:boolean)=>grouped&&base<6?5:base;
 type RecordValue = Record<string, unknown>;
 export type ValidationIssue = Readonly<{ path: string; message: string }>;
 export class DocumentValidationError extends Error {
@@ -83,16 +132,19 @@ function lookup<T>(obj: Readonly<Record<Id, T>>, key: Id): T | undefined {
   return has(obj, key) ? obj[key] : undefined;
 }
 export function objectById(document: BoardDocument, id: Id): BoardObject | undefined { return lookup(document.objects, id); }
+export function sameAnchor(a: Endpoint | undefined, b: Endpoint | undefined): boolean {
+  return a?.kind === "anchor" && b?.kind === "anchor" &&
+    a.objectId === b.objectId && a.topicId === b.topicId && a.portId === b.portId;
+}
+/** Resolve endpoints whose geometry is stored in the document. Topic ports are derived by layout. */
 export function resolveEndpoint(document: BoardDocument, endpoint: Endpoint): Point | undefined {
   if (endpoint.kind === "free") return endpoint.point;
+  if (endpoint.topicId !== undefined) return;
   const shape = objectById(document, endpoint.objectId);
   return shape?.kind === "shape" ? portWorld(shape, shape.shape, endpoint.portId) : undefined;
 }
 export function isRecord(x: unknown): x is RecordValue {
   return x !== null && typeof x === "object" && (Object.getPrototypeOf(x) === Object.prototype || Object.getPrototypeOf(x) === null);
-}
-export function isId(x: unknown): x is Id {
-  return typeof x === "string" && /^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$/.test(x) && !has(Object.prototype, x);
 }
 export const isHexPaint=(value:unknown):value is string=>typeof value==="string"&&/^#[0-9a-f]{6}$/i.test(value);
 function inRange(value:unknown,min:number,max:number):value is number{
@@ -147,12 +199,45 @@ function inList<T>(x: unknown, values: readonly T[]): x is T {
 export function isBox(x: unknown): x is Box {
   return isRecord(x) && isPoint(x.at) && isPositive(x.width) && isPositive(x.height) && Number.isFinite(x.rotation);
 }
+export function validSectionBox(value:unknown):boolean{
+  return isBox(value)&&value.rotation===0&&inRange(value.width,SECTION_MIN.width,SECTION_MAX_SIZE)&&
+    inRange(value.height,SECTION_MIN.height,SECTION_MAX_SIZE);
+}
+
+type AddIssue=(path:string,message:string)=>void;
+function reportUnknownFields(row:RecordValue,keys:readonly string[],path:string,add:AddIssue){
+  for(const key of Object.keys(row))if(!keys.includes(key))add(path+"."+key,"unsupported field");
+}
+
+function validateShape(row:RecordValue,path:string,add:AddIssue,imageRef:(id:unknown)=>boolean){
+  reportUnknownFields(row,["id","kind","at","width","height","rotation","shape","cornerRadius","fill","stroke","strokeWidth","label",
+    "labelFontSize","labelFontWeight","labelDirection","content","assetId","note"],path,add);
+  const field=(key:string,valid:boolean,message:string)=>{if(!valid)add(path+"."+key,message);};
+  const card="content" in row;
+  field("at",isPoint(row.at),"expected a finite point");
+  field("width",isPositive(row.width),"expected a positive finite width");
+  field("height",isPositive(row.height),"expected a positive finite height");
+  field("rotation",Number.isFinite(row.rotation),"expected a finite angle");
+  field("shape",inList(row.shape,["rect","triangle","diamond"]),"unsupported shape");
+  field("cornerRadius",typeof row.cornerRadius==="number"&&Number.isFinite(row.cornerRadius)&&row.cornerRadius>=0,"expected a non-negative finite radius");
+  for(const key of ["fill","stroke","label"])field(key,typeof row[key]==="string","expected a string");
+  if("strokeWidth" in row)field("strokeWidth",inRange(row.strokeWidth,0,MAX_SHAPE_STROKE),"invalid shape stroke width");
+  if("assetId" in row)field("assetId",!card&&imageRef(row.assetId),"expected an image asset on a non-card shape");
+  if("note" in row)field("note",!card&&validElementNote(row.note),"expected a non-empty element note of at most 4000 characters on a non-card shape");
+  if("labelFontSize" in row)field("labelFontSize",!card&&validFlowLabelSize(row.labelFontSize),"invalid flow label size");
+  if("labelFontWeight" in row)field("labelFontWeight",!card&&isTextWeight(row.labelFontWeight),"invalid flow label weight");
+  if("labelDirection" in row)field("labelDirection",!card&&isFlowLabelDirection(row.labelDirection),"invalid flow label direction");
+  if(card){
+    field("content",row.shape==="rect"&&validCardStyle(row.content),"invalid rectangular card style");
+    if(typeof row.label==="string")field("label",row.label.length<=MAX_CARD_TEXT,"card text is too long");
+  }
+}
 
 function validateStructure(input: unknown): readonly ValidationIssue[] {
   const errors: ValidationIssue[] = [];
   const add = (path: string, message: string) => { errors.push({ path, message }); };
   if (!isRecord(input)) return [{ path: "$", message: "expected document object" }];
-  if (input.schemaVersion !== 1 && input.schemaVersion !== 2 && input.schemaVersion !== 3 && input.schemaVersion !== 4 && input.schemaVersion !== 5 && input.schemaVersion !== 6) return [{ path: "schemaVersion", message: "unsupported format version" }];
+  if (!inList(input.schemaVersion,DOCUMENT_SCHEMA_VERSIONS)) return [{ path: "schemaVersion", message: "unsupported format version" }];
   if (!isId(input.id)) add("id", "invalid id");
   if (!allowedKeys(input, ["schemaVersion", "id", "theme", "objects", "assets", "order",...(input.schemaVersion>=5?["flowGroups"]:[])])) add("$", "unexpected document fields");
   if (typeof input.theme !== "string") add("theme", "expected theme token");
@@ -169,54 +254,70 @@ function validateStructure(input: unknown): readonly ValidationIssue[] {
   }
   const validShapes = new Map<Id, ShapeObject>();
   const connectors: Array<readonly [Id, RecordValue]> = [];
+  const imageRef=(id:unknown)=>isId(id)&&has(assets,id)&&isRecord(assets[id])&&inList(assets[id].mime,IMAGE_MIMES);
   for (const [key, asset] of Object.entries(assets)) {
-    if (!isId(key) || !isRecord(asset) || asset.id !== key || !allowedKeys(asset, ["id", "mime", "pixelWidth", "pixelHeight"]) || !inList(asset.mime, ["image/png", "image/jpeg", "image/webp"])
-        || !isPositive(asset.pixelWidth) || !Number.isSafeInteger(asset.pixelWidth) || !isPositive(asset.pixelHeight) || !Number.isSafeInteger(asset.pixelHeight)) {
+    if (!isId(key) || !isRecord(asset) || asset.id !== key) {add("assets."+key,"invalid asset metadata");continue;}
+    if(asset.mime===FILE_ASSET_MIME){
+      if(!allowedKeys(asset,["id","mime","byteLength"])||typeof asset.byteLength!=="number"||
+        !Number.isSafeInteger(asset.byteLength)||asset.byteLength<0)add("assets."+key,"invalid file asset metadata");
+    }else if (!allowedKeys(asset,["id","mime","pixelWidth","pixelHeight"])||!inList(asset.mime,IMAGE_MIMES)||
+        !isPositive(asset.pixelWidth)||!Number.isSafeInteger(asset.pixelWidth)||!isPositive(asset.pixelHeight)||!Number.isSafeInteger(asset.pixelHeight)) {
       add("assets." + key, "invalid asset metadata");
     }
   }
-  let inkSamples=0,pathVertices=0,hasCurves=false,hasTable=false;
+  let inkSamples=0,pathVertices=0,hasCurves=false,hasTable=false,hasSection=false;
   for (const [id, obj] of Object.entries(objects)) {
     const path = "objects." + id;
     if (!ordered.has(id)) add(path, "object absent from order");
     if (!isId(id) || !isRecord(obj) || obj.id !== id) { add(path, "invalid or mismatched object id"); continue; }
     if (obj.kind === "shape") {
-      if (!isBox(obj) || !allowedKeys(obj, ["id", "kind", "at", "width", "height", "rotation", "shape", "cornerRadius", "fill", "stroke", "strokeWidth", "label","labelFontSize","content"]) || !inList(obj.shape, ["rect", "triangle", "diamond"]) || typeof obj.cornerRadius !== "number" || !Number.isFinite(obj.cornerRadius) || obj.cornerRadius < 0 || typeof obj.fill !== "string" || typeof obj.stroke !== "string" || ("strokeWidth" in obj && (typeof obj.strokeWidth !== "number" || !Number.isFinite(obj.strokeWidth) || obj.strokeWidth < 0 || obj.strokeWidth > MAX_SHAPE_STROKE)) || typeof obj.label !== "string" ||
-        ("labelFontSize" in obj&&(!validFlowLabelSize(obj.labelFontSize)||"content" in obj)) ||
-        ("content" in obj && (obj.shape!=="rect"||!validCardStyle(obj.content)||obj.label.length>MAX_CARD_TEXT))) {
-        add(path, "invalid shape geometry or style");
-      } else {
-        validShapes.set(id, obj as unknown as ShapeObject);
-      }
+      const count=errors.length;
+      validateShape(obj,path,add,imageRef);
+      if(errors.length===count)validShapes.set(id,obj as unknown as ShapeObject);
     } else if (obj.kind === "text") {
-      if (!isBox(obj) || !allowedKeys(obj, ["id","kind","at","width","height","rotation","text","fontSize","color","align","heightMode","background","colorMode","fontFamily","fontWeight","italic"]) ||
-          typeof obj.text!=="string" || !isPositive(obj.fontSize) || typeof obj.color!=="string" || !inList(obj.align,["left","center","right"]) ||
+      reportUnknownFields(obj,["id","kind","at","width","height","rotation","text","fontSize","color","align","heightMode","background","colorMode","fontFamily","fontWeight","italic"],path,add);
+      if (!isBox(obj) || typeof obj.text!=="string" || !isPositive(obj.fontSize) || typeof obj.color!=="string" || !inList(obj.align,["left","center","right"]) ||
           ("heightMode" in obj && obj.heightMode!=="fixed") || ("background" in obj && !isHexPaint(obj.background)) ||
           ("colorMode" in obj && !inList(obj.colorMode,["auto","custom"])) || ("fontFamily" in obj && !inList(obj.fontFamily,textFamilies)) ||
-          ("fontWeight" in obj && ![400,500,600,700].includes(obj.fontWeight as number)) || ("italic" in obj && typeof obj.italic!=="boolean")) add(path,"invalid text object");
+          ("fontWeight" in obj && !isTextWeight(obj.fontWeight)) || ("italic" in obj && typeof obj.italic!=="boolean")) add(path,"invalid text object");
     } else if (obj.kind === "table") {
+      reportUnknownFields(obj,["kind","id","at","width","height","rotation","cells","style","rowWeights","columnWeights"],path,add);
       hasTable=true;
-      if(input.schemaVersion!==6||!isBox(obj)||obj.rotation!==0||
-        !allowedKeys(obj,["kind","id","at","width","height","rotation","cells","style","rowWeights","columnWeights"])||
+      if(input.schemaVersion<6||!isBox(obj)||obj.rotation!==0||
         !validTableCells(obj.cells)||("rowWeights" in obj&&!validTableWeights(obj.rowWeights,obj.cells.length))||
         ("columnWeights" in obj&&!validTableWeights(obj.columnWeights,obj.cells[0].length))||
         ("style" in obj&&!validCellStyle(obj.style)))add(path,"表格尺寸、单元格、样式或工程版本无效");
+    } else if (obj.kind === "section") {
+      reportUnknownFields(obj,["kind","id","at","width","height","rotation","title","description","color"],path,add);
+      hasSection=true;
+      if(input.schemaVersion!==7||!validSectionBox(obj)||
+        typeof obj.title!=="string"||obj.title.length>SECTION_TITLE_LIMIT||/[\r\n]/.test(obj.title)||
+        typeof obj.description!=="string"||obj.description.length>SECTION_DESCRIPTION_LIMIT||!inList(obj.color,SECTION_COLORS))
+        add(path,"区域框尺寸、标题、说明、颜色或工程版本无效");
     } else if (obj.kind === "image") {
-      if (!isBox(obj) || !allowedKeys(obj, ["id", "kind", "at", "width", "height", "rotation", "assetId", "lockAspect", "shadow"]) || ("lockAspect" in obj && obj.lockAspect!==false) || ("shadow" in obj && obj.shadow!==false) || !isId(obj.assetId) || !has(assets, obj.assetId)) add(path, "invalid image geometry or missing asset");
+      reportUnknownFields(obj,["id", "kind", "at", "width", "height", "rotation", "assetId", "lockAspect", "shadow"],path,add);
+      if (!isBox(obj) || ("lockAspect" in obj && obj.lockAspect!==false) || ("shadow" in obj && obj.shadow!==false) || !imageRef(obj.assetId)) add(path, "invalid image geometry or missing asset");
+    } else if(obj.kind==="attachment"){
+      reportUnknownFields(obj,["id","kind","at","width","height","rotation","assetId","name"],path,add);
+      if(!isBox(obj)||obj.rotation!==0||!validAttachmentName(obj.name)||!isId(obj.assetId)||!has(assets,obj.assetId)||
+        !isRecord(assets[obj.assetId])||assets[obj.assetId].mime!==FILE_ASSET_MIME)add(path,"invalid attachment or missing file asset");
     } else if(obj.kind==="path"){
-      if(input.schemaVersion<3||!allowedKeys(obj,["id","kind","at","vertices","closed","stroke","strokeWidth","fill","curves"])||
-        !isPoint(obj.at)||typeof obj.closed!=="boolean"||!isHexPaint(obj.stroke)||!inRange(obj.strokeWidth,.25,MAX_PATH_STROKE)||
+      reportUnknownFields(obj,["id","kind","at","vertices","closed","stroke","strokeWidth","fill","curves"],path,add);
+      if(input.schemaVersion<3||!isPoint(obj.at)||typeof obj.closed!=="boolean"||!isHexPaint(obj.stroke)||!inRange(obj.strokeWidth,.25,MAX_PATH_STROKE)||
         ("fill" in obj&&(!obj.closed||!isHexPaint(obj.fill)))||!validVertices(obj.vertices,obj.closed,obj.at)||
         ("curves" in obj&&(input.schemaVersion<4||!validCurveMap(obj.curves,obj.vertices,obj.closed,obj.at))))add(path,"路径顶点、曲线控制柄或文档版本无效");
       else {pathVertices+=obj.vertices.length;if("curves" in obj)hasCurves=true;}
     } else if(obj.kind === "ink") {
-      if(input.schemaVersion===1||!allowedKeys(obj,["id","kind","at","color","baseWidth","brushVersion","samples","subpixel"])||
-        !isPoint(obj.at)||!validInkGeometry(obj))add(path,"invalid ink stroke or unsupported document version");
+      reportUnknownFields(obj,["id","kind","at","color","baseWidth","brushVersion","samples","subpixel"],path,add);
+      if(input.schemaVersion===1||!isPoint(obj.at)||!validInkGeometry(obj))add(path,"invalid ink stroke or unsupported document version");
       else inkSamples+=obj.samples.length;
     } else if (obj.kind === "connector") {
       connectors.push([id, obj]);
     } else if (obj.kind === "mindmap") {
-      if (!isPoint(obj.origin) || !allowedKeys(obj, ["id", "kind", "origin", "rootId", "layout", "topics", "theme","spacing","scale","skin","branchColors"]) || !inList(obj.layout, ["left", "right", "balanced"]) || (obj.theme !== undefined && typeof obj.theme !== "string") ||
+      reportUnknownFields(obj,["id", "kind", "origin", "rootId", "layout", "topics", "theme","spacing","scale","skin","branchColors","fishboneDirection","structureOptions"],path,add);
+      if (!isPoint(obj.origin) || !isMindLayout(obj.layout) || (obj.theme !== undefined && typeof obj.theme !== "string") ||
+        obj.fishboneDirection!==undefined&&!inList(obj.fishboneDirection,["left","right"])||
+        obj.structureOptions!==undefined&&!isMindStructureOptions(obj.structureOptions)||
         obj.spacing!==undefined&&!inRange(obj.spacing,4,80)||obj.scale!==undefined&&!inRange(obj.scale,.5,2)||
         obj.skin!==undefined&&!inList(obj.skin,["rounded","square","capsule"])) add(path, "invalid mind map origin, layout or style");
       validateTree(obj, path, add);
@@ -225,12 +326,13 @@ function validateStructure(input: unknown): readonly ValidationIssue[] {
     }
   }
   if(input.schemaVersion===6&&!hasTable)add("schemaVersion","版本 6 需要包含表格");
-  if(input.schemaVersion===5||input.schemaVersion===6&&"flowGroups" in input){
+  if(input.schemaVersion===7&&!hasSection)add("schemaVersion","版本 7 需要包含区域框");
+  if(input.schemaVersion===5||input.schemaVersion>=6&&"flowGroups" in input){
     const groups=input.flowGroups;
     if(!isRecord(groups)||!allowedKeys(groups,["baseVersion","members"])||!isRecord(groups.members)||!Object.keys(groups.members).length){
       add("flowGroups","分组工程需要有效的成员表");
     }else{
-      const base=hasTable?6:hasCurves?4:pathVertices?3:inkSamples?2:1;
+      const base=hasSection?7:hasTable?6:hasCurves?4:pathVertices?3:inkSamples?2:1;
       if(groups.baseVersion!==base&&!(base===1&&groups.baseVersion===2))add("flowGroups.baseVersion","原工程版本与内容不一致");
       const claimed=new Set<Id>();
       for(const [gid,members] of Object.entries(groups.members)){
@@ -249,27 +351,41 @@ function validateStructure(input: unknown): readonly ValidationIssue[] {
   if(inkSamples>MAX_BOARD_INK_SAMPLES)add("objects","ink sample budget exceeded");
   for (const [id, link] of connectors) {
     const path = "objects." + id;
-    const endpoint = (value: unknown, field: string): Point | undefined => {
+    const endpoint = (value: unknown, field: string): Endpoint | undefined => {
       if (isRecord(value)) {
-        if (value.kind === "free" && allowedKeys(value, ["kind", "point"]) && isPoint(value.point)) return value.point;
-        if (value.kind === "anchor" && allowedKeys(value, ["kind", "objectId", "portId"]) && isId(value.objectId) && inList(value.portId, PORT_IDS)) {
-          const shape = validShapes.get(value.objectId);
-          if (shape) return portWorld(shape, shape.shape, value.portId);
+        if (value.kind === "free" && allowedKeys(value, ["kind", "point"]) && isPoint(value.point)) return {kind:"free",point:value.point};
+        if (value.kind === "anchor" && allowedKeys(value, ["kind", "objectId", "portId", "topicId"]) && isId(value.objectId)) {
+          const {objectId,portId,topicId} = value;
+          if (!has(value,"topicId") && validShapes.has(objectId) && inList(portId,PORT_IDS)) return {kind:"anchor",objectId,portId};
+          if (isId(topicId) && inList(portId,TOPIC_PORT_IDS)) {
+            const map = lookup(objects,objectId);
+            if (isRecord(map) && map.kind === "mindmap" && isRecord(map.topics) && has(map.topics,topicId))
+              return {kind:"anchor",objectId,topicId,portId};
+          }
         }
       }
-      add(path + "." + field, "endpoint must be finite or bound to a shape port");
+      add(path + "." + field, "endpoint must be finite or bound to a shape or topic port");
       return undefined;
     };
     const from = endpoint(link.from, "from");
     const to = endpoint(link.to, "to");
-    if (!allowedKeys(link, ["id", "kind", "from", "to", "routing", "waypoints", "label","labelFontSize", "arrow", "stroke", "strokeWidth", "unedited","portCurve","autoPorts"]) ||
-        ("labelFontSize" in link&&!validFlowLabelSize(link.labelFontSize)) ||
+    reportUnknownFields(link,["id", "kind", "from", "to", "routing", "waypoints", "label","labelFontSize","labelFontWeight", "arrow", "stroke", "strokeWidth", "unedited","portCurve","autoPorts","note"],path,add);
+    if("note" in link&&!validElementNote(link.note))add(path+".note","invalid element note");
+    if (("labelFontSize" in link&&!validFlowLabelSize(link.labelFontSize)) ||
+        ("labelFontWeight" in link&&!isTextWeight(link.labelFontWeight)) ||
         ("autoPorts" in link&&!inList(link.autoPorts,["from","to","both"])) ||
         ("portCurve" in link && (link.portCurve !== true || link.routing !== "curve")) ||
         ("unedited" in link && link.unedited !== true) || !inList(link.routing, ["straight", "orthogonal", "curve"]) || !inList(link.arrow, ["none", "start", "end", "both"]) || typeof link.label !== "string" || typeof link.stroke !== "string" || ("strokeWidth" in link && !inRange(link.strokeWidth,.25,MAX_CONNECTOR_STROKE)) || !Array.isArray(link.waypoints) || !Array.from(link.waypoints).every(isPoint)) {
       add(path, "invalid connector route or style");
-    } else if (from && to && zeroLengthConnector(from,to,link.routing,link.waypoints)) {
-      add(path, "zero-length connector");
+    } else if (from && to) {
+      const point = (end:Endpoint) => {
+        if(end.kind==="free")return end.point;
+        const shape=validShapes.get(end.objectId);
+        if(shape)return portWorld(shape,shape.shape,end.portId);
+      };
+      const a=point(from),b=point(to);
+      if(a&&b?zeroLengthConnector(a,b,link.routing,link.waypoints):
+        sameAnchor(from,to)&&(link.routing==="straight"||!link.waypoints.length))add(path,"zero-length connector");
     }
   }
   return errors;
@@ -277,19 +393,6 @@ function validateStructure(input: unknown): readonly ValidationIssue[] {
 
 export function zeroLengthConnector(from:Point,to:Point,route:Connector["routing"],waypoints:readonly Point[]):boolean{
   return from.x===to.x&&from.y===to.y&&(route==="straight"||waypoints.every(p=>p.x===from.x&&p.y===from.y));
-}
-
-/** Detaching a derived port turns it into a stored grid point. Keep the surviving end fixed. */
-export function detachEndpoints(doc: BoardDocument, line: Connector, detach: (objectId: Id, field: "from" | "to") => boolean): Connector {
-  const freeFrom = line.from.kind === "anchor" && detach(line.from.objectId, "from");
-  const freeTo = line.to.kind === "anchor" && detach(line.to.objectId, "to");
-  if (!freeFrom && !freeTo) return line;
-  const originalFrom = resolveEndpoint(doc, line.from)!, originalTo = resolveEndpoint(doc, line.to)!;
-  const from = freeFrom ? gridPoint(originalFrom) : originalFrom, to = freeTo ? gridPoint(originalTo) : originalTo;
-  const next: Connector = { ...line, from: freeFrom ? { kind: "free", point: from } : line.from,
-    to: freeTo ? { kind: "free", point: to } : line.to };
-  return zeroLengthConnector(from, to, next.routing, next.waypoints)
-    ? restoreConnectorSpan(next, from, originalFrom, originalTo, freeTo ? "to" : "from") : next;
 }
 
 export function isBranchColors(value:unknown,count:number):value is readonly number[]{
@@ -308,11 +411,17 @@ function validateTree(map: RecordValue, path: string, add: (path: string, msg: s
   const parent = new Map<Id, Id>();
   for (const [id, info] of Object.entries(topics)) {
     const topicPath = path + ".topics." + id;
-    if (!isId(id) || !isRecord(info) || info.id !== id || !allowedKeys(info, ["id", "text", "childIds", "collapsed", "side", "appearance"]) || typeof info.text !== "string" || !Array.isArray(info.childIds) || typeof info.collapsed !== "boolean") {
+    if (!isId(id) || !isRecord(info) || info.id !== id || typeof info.text !== "string" || !Array.isArray(info.childIds) || typeof info.collapsed !== "boolean") {
       add(topicPath, "invalid topic");
       continue;
     }
+    reportUnknownFields(info,["id","text","childIds","collapsed","side","appearance","completed","date","structureData","branchStructure","note"],topicPath,add);
     if ("appearance" in info && !isTopicAppearance(info.appearance)) add(topicPath+".appearance", "invalid topic appearance");
+    if ("completed" in info && typeof info.completed !== "boolean") add(topicPath+".completed", "invalid topic completion");
+    if ("date" in info && calendarDay(info.date)===undefined) add(topicPath+".date", "invalid topic date");
+    if ("structureData" in info && !isMindStructureData(info.structureData)) add(topicPath+".structureData", "invalid topic structure data");
+    if ("branchStructure" in info && !isMindBranchStructure(info.branchStructure)) add(topicPath+".branchStructure", "invalid branch structure");
+    if ("note" in info && !validElementNote(info.note)) add(topicPath+".note", "invalid element note");
     if (info.side !== undefined && !inList(info.side, ["left", "right"])) add(topicPath, "invalid branch side");
     const validKids: Id[] = [];
     for (const child of info.childIds) {
@@ -360,6 +469,9 @@ export function validateDocument(input: unknown): readonly ValidationIssue[] {
   }
   return errors;
 }
+declare const validatedDocument:unique symbol;
+/** Owned, deeply frozen data after final structural and reference checks. */
+export type ValidatedDocument=BoardDocument & {readonly [validatedDocument]:true};
 export function assertDocument(input: unknown): asserts input is BoardDocument {
   const errors = validateDocument(input);
   if (errors.length) throw new DocumentValidationError(errors);
@@ -379,8 +491,8 @@ export function readDocument(input: unknown): BoardDocument {
   const next = { ...doc, objects };
   for (const item of Object.values(objects)) {
     if (item.kind !== "connector") continue;
-    const from = resolveEndpoint(next, item.from)!, to = resolveEndpoint(next, item.to)!;
-    if (zeroLengthConnector(from, to, item.routing, item.waypoints)) {
+    const from = resolveEndpoint(next, item.from), to = resolveEndpoint(next, item.to);
+    if (from && to && zeroLengthConnector(from, to, item.routing, item.waypoints)) {
       const old = doc.objects[item.id] as Connector;
       objects[item.id] = restoreConnectorSpan(item, from, resolveEndpoint(doc, old.from)!, resolveEndpoint(doc, old.to)!);
     }

@@ -10,6 +10,7 @@ import {cardInk,cardLayout,cardPadding,cardPlaceholderInk,fittedCard} from "../f
 import {boundedTextEdit,normalizeBreaks} from "../features/text-layout.ts";
 import {MarkdownField} from "./markdown-field.ts";
 import type {SourceRange} from "./markdown-field.ts";
+import type {CopyCode} from "./code-copy-button.ts";
 import {fontChoices} from "../platform/text-metrics.ts";
 import {labelSurface} from "../platform/theme.ts";
 import type {WorkspaceTheme} from "../platform/theme.ts";
@@ -63,6 +64,7 @@ export class CardEditor{
   private sourceMode=false;
   private revealField=true;
   private clippedTop=0;
+  private codePlacement?:{width:number;style:CardObject["content"]};
   private past:Snapshot[]=[];private future:Snapshot[]=[];
   private last:Snapshot;
   private gesture?:FormatGesture;
@@ -75,7 +77,7 @@ export class CardEditor{
     const pos=this.rich.selection();
     if(pos&&(pos.start!==this.last.start||pos.end!==this.last.end)){this.last={item:this.item,...pos};this.changed();}
   };
-  constructor(mount:HTMLElement,item:CardObject,changed:()=>void,finish:(save:boolean,outside:boolean)=>void,at=0){
+  constructor(mount:HTMLElement,item:CardObject,changed:()=>void,finish:(save:boolean,outside:boolean)=>void,copy:CopyCode,at=0){
     this.item=item;this.last={item,start:at,end:at};this.changed=changed;this.finish=finish;
     const host=objectEditingView(mount);
     this.view=host.card({kind:item.content.kind,changeMode:()=>{
@@ -83,7 +85,7 @@ export class CardEditor{
       const pos=this.selection();this.sourceMode=!this.sourceMode;this.render(pos.start,pos.end);this.changed();
     }});
     const {frame,plain}=this.view;
-    this.frame=frame;this.plain=plain;this.sheet=this.view.sheet;this.rich=new MarkdownField(this.view.rich);
+    this.frame=frame;this.plain=plain;this.sheet=this.view.sheet;this.rich=new MarkdownField(this.view.rich,this.view.codeCopies,copy);
     for(const field of [plain,this.rich.root]){
       field.addEventListener("compositionstart",()=>{this.last={item:this.item,...this.selection()};this.composing=true;frame.dataset.composing="true";});
       field.addEventListener("compositionend",()=>{this.composing=false;delete frame.dataset.composing;this.endedAt=performance.now();this.sync();});
@@ -171,6 +173,7 @@ export class CardEditor{
     const {item,plain}=this,field=this.input;
     this.view.mode(this.sourceMode);
     if(this.formatted){
+      this.codePlacement=undefined;
       this.rich.render(item.label,item.content.fontSize);
       if(takeFocus){field.focus({preventScroll:true});this.rich.setRange(start,end);}
     }else{
@@ -237,7 +240,11 @@ export class CardEditor{
     frame.style.fontFamily=fontChoices[item.content.fontFamily??"system"].stack;frame.style.fontStyle=item.content.italic?"italic":"normal";
     frame.style.fontWeight=String(item.content.fontWeight??400);frame.style.fontSize=item.content.fontSize+"px";
     frame.style.textAlign=item.content.align??"left";sheet.style.textDecoration=[item.content.strike?"line-through":"",item.content.underline?"underline":""].filter(Boolean).join(" ");
-    sheet.style.padding=cardPadding(item.content.kind,w,item.content.fontSize)+"px";this.fitInput();
+    const padding=cardPadding(item.content.kind,w,item.content.fontSize);
+    sheet.style.padding=padding+"px";this.fitInput();
+    if(this.formatted&&(this.codePlacement?.width!==w||this.codePlacement.style!==item.content)){
+      this.rich.placeCodeButtons(padding);this.codePlacement={width:w,style:item.content};
+    }
     if(clip!==this.clippedTop){sheet.scrollTop+=clip-this.clippedTop;this.clippedTop=clip;}
     if(this.revealField){
       const selection=this.formatted?window.getSelection():undefined;

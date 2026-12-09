@@ -1,5 +1,6 @@
 use serde_json::Value;
 use std::{
+    collections::BTreeMap,
     fs,
     os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
     sync::{mpsc, Arc, Mutex},
@@ -29,13 +30,35 @@ const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
 type RenderResult = Result<(Vec<u8>, Value), String>;
 
 /// Run one offline render on the Windows CLI's main thread.
-pub fn render(project: String, options: Value) -> Result<(Vec<u8>, Value), String> {
+pub fn render(project: Option<String>, options: Value) -> RenderResult {
+    run(
+        project.map(String::into_bytes),
+        options,
+        BTreeMap::new(),
+        decode_result,
+    )
+}
+
+pub fn disk_tool(
+    project: Option<Vec<u8>>,
+    options: Value,
+    images: BTreeMap<usize, Vec<u8>>,
+) -> RenderResult {
+    run(project, options, images, decode_disk_result)
+}
+
+fn run(
+    project: Option<Vec<u8>>,
+    options: Value,
+    images: BTreeMap<usize, Vec<u8>>,
+    decode: fn(Vec<u8>) -> RenderResult,
+) -> RenderResult {
     let profile = tempfile::Builder::new()
         .prefix("mgcanvas-webview-")
         .tempdir()
         .map_err(dependency_error)?;
     let data_directory = profile.path().to_path_buf();
-    let mut context = tauri::generate_context!();
+    let mut context = mg_canvas_desktop::desktop_context();
     context.config_mut().app.windows.clear();
     let packaged = |path: &str| {
         context
@@ -49,7 +72,8 @@ pub fn render(project: String, options: Value) -> Result<(Vec<u8>, Value), Strin
     let page = packaged(PAGE)?;
     let script = packaged(SCRIPT)?;
 
-    let project = Mutex::new(Some(project.into_bytes()));
+    let project = Mutex::new(project);
+    let images = Mutex::new(images);
     let options = options.to_string().into_bytes();
     let (result_tx, result_rx) = mpsc::sync_channel(1);
     let protocol_result = result_tx.clone();
@@ -83,11 +107,21 @@ pub fn render(project: String, options: Value) -> Result<(Vec<u8>, Value), Strin
                     "application/json; charset=utf-8",
                     options.clone(),
                 ),
+                (&Method::GET, path) if path.starts_with("/image/") => {
+                    match path[7..]
+                        .parse::<usize>()
+                        .ok()
+                        .and_then(|index| images.lock().unwrap().remove(&index))
+                    {
+                        Some(bytes) => response(StatusCode::OK, "application/octet-stream", bytes),
+                        None => missing(),
+                    }
+                }
                 (&Method::POST, "/result") => {
                     complete(
                         ctx.app_handle(),
                         &protocol_result,
-                        decode_result(request.into_body()),
+                        decode(request.into_body()),
                     );
                     response(StatusCode::NO_CONTENT, "text/plain", Vec::new())
                 }
@@ -122,6 +156,7 @@ pub fn render(project: String, options: Value) -> Result<(Vec<u8>, Value), Strin
             let window = WebviewWindowBuilder::new(app, WEBVIEW, WebviewUrl::CustomProtocol(page))
                 .visible(false)
                 .focused(false)
+                .focusable(false)
                 .skip_taskbar(true)
                 .disable_drag_drop_handler()
                 .devtools(false)
@@ -262,6 +297,21 @@ fn decode_result(mut body: Vec<u8>) -> RenderResult {
         }
         _ => Err(invalid()),
     }
+}
+
+fn decode_disk_result(mut body: Vec<u8>) -> RenderResult {
+    let invalid = || "RENDER_FAILED: Invalid response from the project engine".to_string();
+    let end = body
+        .iter()
+        .take(8 * 1024 * 1024)
+        .position(|&b| b == b'\n')
+        .ok_or_else(invalid)?;
+    let report: Value = serde_json::from_slice(&body[..end]).map_err(|_| invalid())?;
+    if report["ok"].as_bool().is_none() || body.len() - end - 1 > 72 * 1024 * 1024 {
+        return Err(invalid());
+    }
+    body.drain(..=end);
+    Ok((body, report))
 }
 
 #[cfg(test)]

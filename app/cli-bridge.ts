@@ -36,7 +36,7 @@ export async function attachBridge(hooks:Hooks) {
   // The new editor has a new local history. Reject retries against a previous mount's revision.
   page.mounts++;
   const epoch=page.mounts===1?initial.epoch:initial.epoch+".mount"+page.mounts;
-  const live=createLiveCommands({editor:hooks.editor,vault:hooks.vault(),names:{title:project.title,fileName:project.fileName},epoch,busy:hooks.busy,focusedTopic:hooks.focusedTopic,
+  const live=createLiveCommands({editor:hooks.editor,vault:hooks.vault(),names:project,encoding:project.encoding,epoch,busy:hooks.busy,focusedTopic:hooks.focusedTopic,
     save:async(encoded,revision)=>{
       hooks.signal?.throwIfAborted();
       const document=hooks.editor.doc;
@@ -51,7 +51,7 @@ export async function attachBridge(hooks:Hooks) {
   hooks.signal?.addEventListener("abort",()=>{
     const document=hooks.editor.doc,vault=hooks.vault();
     // Only immutable project data is retained between mounts, including unsaved edits and their images.
-    if(document!==project.document)initial.project={title:project.title,fileName:project.fileName,document,
+    if(document!==project.document)initial.project={...project,document,
       assets:Object.keys(document.assets).map(id=>vault.get(id)!)};
     initial.saved=!hooks.editor.dirty;
     page.receiver=undefined;

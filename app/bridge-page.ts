@@ -1,5 +1,5 @@
 import {CommandError} from "../features/board-commands.ts";
-import {decodeProject} from "../platform/project.ts";
+import {readProjectInput} from "../platform/project-archive.ts";
 import type {ProjectPackage} from "../platform/project.ts";
 
 type Job={id?:string;command:string;args?:Record<string,unknown>};
@@ -34,7 +34,7 @@ export function authorizedBridgePage():Connection{
     return data;
   }
   // A transient mount cannot tell whether the server already accepted an interrupted claim.
-  const ready=post("/page/open",{}).then(({epoch,diskRevision,project})=>({epoch,diskRevision,project:decodeProject(project),saved:true}));
+  const ready=post("/page/open",{}).then(async ({epoch,diskRevision,project})=>({epoch,diskRevision,project:await readProjectInput(project),saved:true}));
   return page={post,ready,mounts:0,polling:false};
 }
 

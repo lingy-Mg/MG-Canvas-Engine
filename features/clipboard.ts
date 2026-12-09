@@ -1,7 +1,9 @@
-import { assertDocument, contentVersion, detachEndpoints, freezeData } from "../core/document.ts";
+import { assertDocument, contentVersion, freezeData, objectAssetId, schemaForContent } from "../core/document.ts";
 import {groupUnit} from "../core/flow-groups.ts";
-import {selectedTopicTrees,withoutSelectedTopics} from "./mindmap.ts";
-import type { BoardDocument, BoardObject, Endpoint, Id, ImageAsset, Topic } from "../core/document.ts";
+import {getMap,planTopicPaste,selectedTopicTrees,withoutSelectedTopics} from "./mindmap.ts";
+import type {TopicRef} from "./mindmap.ts";
+import {detachEndpoints,missingTopic} from "./flow-ports.ts";
+import type { Anchor, BoardAsset, BoardDocument, BoardObject, Endpoint, Id, MindMap, Topic } from "../core/document.ts";
 import type { Point } from "../core/geometry.ts";
 import { gridPoint } from "../core/geometry.ts";
 import type { Patch } from "../core/history.ts";
@@ -12,15 +14,17 @@ import { buildScene, groupBounds } from "../scene/board.ts";
 import type { EditorSession } from "../session/editor.ts";
 import {movePatches} from "../session/transform.ts";
 import type {ObjectCopies} from "../session/transform.ts";
-import { AssetVault, assertAsset, MAX_TOTAL_ASSET_BYTES } from "./image-assets.ts";
+import { AssetVault, assertAsset, MAX_TOTAL_ASSET_BYTES, releaseObjectAssets,sameAssetMetadata } from "./image-assets.ts";
 import type { AssetPayload } from "./image-assets.ts";
 
 // Frozen readers recognize this prefix and can reject the v5 document explicitly.
-const CLIP_PREFIX="MG-CANVAS-CLIPBOARD/1\n";
+const CLIP_HEADER="MG-CANVAS-CLIPBOARD/1";
+const TOPIC_CLIP_HEADER="MG-CANVAS-CLIPBOARD/TOPIC/1";
+const TOPIC_RANGE_CLIP_HEADER="MG-CANVAS-CLIPBOARD/TOPICS/1";
 export const isCanvasClipboardText=(text:string):boolean=>text.startsWith("MG-CANVAS-CLIPBOARD/");
 const nudge={x:18,y:18};
 const shift=(p:Point,d:Point):Point=>({x:p.x+d.x,y:p.y+d.y});
-export type ClipboardFragment=ProjectPackage;
+export type ClipboardFragment=ProjectPackage&Readonly<{topic?:true}>;
 export type PastePosition=Readonly<{anchor?:Point;delta?:Point;expected?:symbol}>;
 
 function checkedAssets(fragment:ClipboardFragment):Map<Id,AssetPayload>{
@@ -29,8 +33,7 @@ function checkedAssets(fragment:ClipboardFragment):Map<Id,AssetPayload>{
   let bytes=0;
   for(const payload of fragment.assets){
     const id=payload.meta.id,expected=Object.hasOwn(fragment.document.assets,id)?fragment.document.assets[id]:undefined;
-    if(byId.has(id)||!expected||expected.mime!==payload.meta.mime||expected.pixelWidth!==payload.meta.pixelWidth||
-      expected.pixelHeight!==payload.meta.pixelHeight)throw new Error("剪贴板图片清单不一致。");
+    if(byId.has(id)||!expected||!sameAssetMetadata(expected,payload.meta))throw new Error("剪贴板中的资源清单不一致。");
     if(!(payload.bytes instanceof Uint8Array))throw new Error("剪贴板图片数据无效。");
     assertAsset(payload.meta,payload.bytes);bytes+=payload.bytes.length;
     if(bytes>MAX_TOTAL_ASSET_BYTES)throw new Error("剪贴板图片总容量过大。");
@@ -51,23 +54,46 @@ function selectionDocument(doc:BoardDocument,selected:readonly Id[],hidden?:Read
   }
   const order:Id[]=[];
   const objects:Record<Id,BoardObject>=Object.create(null);
-  const assets:Record<Id,ImageAsset>=Object.create(null);
+  const assets:Record<Id,BoardAsset>=Object.create(null);
+  const copiedTopics=new Map<Id,Map<Id,Id>>();
   for(const id of doc.order){
     if(!ids.has(id))continue;
     const item=doc.objects[id];
     const range=ranges?.get(id);
     if(item.kind==="mindmap"&&range&&range.size<Object.keys(item.topics).length){
-      for(const tree of selectedTopicTrees(item,id=>range.has(id))){order.push(tree.id);objects[tree.id]=tree;}
+      const owners=new Map<Id,Id>();
+      copiedTopics.set(id,owners);
+      for(const tree of selectedTopicTrees(item,id=>range.has(id))){
+        order.push(tree.id);objects[tree.id]=tree;
+        for(const topicId of Object.keys(tree.topics))owners.set(topicId,tree.id);
+      }
       continue;
     }
     order.push(id);
-    objects[id]=item.kind==="connector"?detachEndpoints(doc,item,id=>!ids.has(id)):item;
-    if(item.kind==="image")assets[item.assetId]=doc.assets[item.assetId];
+    objects[id]=item;
+    const asset=objectAssetId(item);
+    if(asset)assets[asset]=doc.assets[asset];
   }
   if(!order.length)return;
+  const owner=(end:Anchor):Id|undefined=>{
+    const partial=copiedTopics.get(end.objectId);
+    if(partial&&end.topicId!==undefined)return partial.get(end.topicId);
+    if(objects[end.objectId])return end.objectId;
+  };
+  const remap=(end:Endpoint):Endpoint=>{
+    if(end.kind==="free")return end;
+    const objectId=owner(end)!;
+    return end.objectId===objectId?end:{...end,objectId};
+  };
+  for(const id of order){
+    const item=objects[id];
+    if(item.kind!=="connector")continue;
+    const next=detachEndpoints(doc,item,end=>!owner(end)),from=remap(next.from),to=remap(next.to);
+    objects[id]=from===next.from&&to===next.to?next:{...next,from,to};
+  }
   const baseVersion=contentVersion(Object.values(objects)),grouped=Object.keys(members).length>0;
   return {
-    schemaVersion:grouped&&baseVersion!==6?5:baseVersion,...(grouped?{flowGroups:{baseVersion,members}}:{}),id:"clipboard-fragment",theme:doc.theme,order,objects,assets,
+    schemaVersion:schemaForContent(baseVersion,grouped),...(grouped?{flowGroups:{baseVersion,members}}:{}),id:"clipboard-fragment",theme:doc.theme,order,objects,assets,
   };
 }
 export function captureClipboard(doc:BoardDocument,selected:readonly Id[],vault:AssetVault,hidden?:ReadonlySet<Id>,ranges?:ReadonlyMap<Id,ReadonlySet<Id>>):ClipboardFragment|undefined{
@@ -77,22 +103,44 @@ export function captureClipboard(doc:BoardDocument,selected:readonly Id[],vault:
     const payload=vault.get(id);if(!payload)throw new Error("找不到要复制的图片原始数据。");
     return payload;
   });
-  const fragment={document:freezeData(structuredClone(source)),assets:payloads};
+  const topic=ranges?.size&&selected.every(id=>hidden?.has(id)||doc.objects[id]?.kind==="mindmap"&&ranges.has(id));
+  const fragment:ClipboardFragment={document:freezeData(structuredClone(source)),assets:payloads,...(topic?{topic:true}:{})};
   checkedAssets(fragment);
   return fragment;
 }
+export function captureTopicClipboard(doc:BoardDocument,ref:TopicRef,vault:AssetVault,hidden?:ReadonlySet<Id>):ClipboardFragment|undefined{
+  const map=doc.objects[ref.mapId];
+  if(map?.kind!=="mindmap"||!Object.hasOwn(map.topics,ref.topicId))return;
+  return captureClipboard(doc,[ref.mapId],vault,hidden,new Map([[ref.mapId,new Set([ref.topicId])]]));
+}
+function clipboardTopicTrees({document,assets}:ProjectPackage):MindMap[]|undefined{
+  if(assets.length||!document.order.length)return;
+  const maps=document.order.map(id=>document.objects[id]);
+  if(maps.every((map):map is MindMap=>map?.kind==="mindmap"))return maps;
+}
+const singleClipboardTopic=(trees:readonly MindMap[])=>trees.length===1&&!trees[0].topics[trees[0].rootId].childIds.length;
 
 export function encodeClipboard(fragment:ClipboardFragment):string {
   checkedAssets(fragment);
-  return CLIP_PREFIX+encodeProject(fragment.document,new AssetVault(fragment.assets));
+  let header=CLIP_HEADER;
+  if(fragment.topic){
+    const trees=clipboardTopicTrees(fragment);
+    if(!trees)throw new Error("剪贴板必须包含脑图节点。");
+    header=singleClipboardTopic(trees)?TOPIC_CLIP_HEADER:TOPIC_RANGE_CLIP_HEADER;
+  }
+  return header+"\n"+encodeProject(fragment.document,new AssetVault(fragment.assets));
 }
 export function decodeClipboard(text:string):ClipboardFragment|undefined{
-  if(!text.startsWith(CLIP_PREFIX)){
-    if(isCanvasClipboardText(text))throw new Error("不支持此画布剪贴板版本。");
-    return;
-  }
-  if(text.length-CLIP_PREFIX.length>MAX_PROJECT_CHARS)throw new Error("画布剪贴板内容过大。");
-  return decodeProject(text.slice(CLIP_PREFIX.length));
+  if(!isCanvasClipboardText(text))return;
+  const end=text.indexOf("\n"),header=end<0?"":text.slice(0,end).replace(/\r$/,"");
+  if(header!==CLIP_HEADER&&header!==TOPIC_CLIP_HEADER&&header!==TOPIC_RANGE_CLIP_HEADER)
+    throw new Error("不支持此画布剪贴板版本。");
+  if(text.length-end-1>MAX_PROJECT_CHARS)throw new Error("画布剪贴板内容过大。");
+  const fragment=decodeProject(text.slice(end+1));
+  if(header===CLIP_HEADER)return fragment;
+  const trees=clipboardTopicTrees(fragment);
+  if(!trees||header===TOPIC_CLIP_HEADER&&!singleClipboardTopic(trees))throw new Error("剪贴板中的脑图节点无效。");
+  return {...fragment,topic:true};
 }
 
 function pasteDelta(fragment:ClipboardFragment,position:PastePosition):Point|undefined{
@@ -103,15 +151,16 @@ function pasteDelta(fragment:ClipboardFragment,position:PastePosition):Point|und
   }
   return position.delta?gridPoint(position.delta):nudge;
 }
-function remapObject(item:BoardObject,id:Id,objects:ReadonlyMap<Id,Id>,assets:ReadonlyMap<Id,Id>,delta:Point):BoardObject{
+function remapObject(item:BoardObject,id:Id,objects:ReadonlyMap<Id,Id>,assets:ReadonlyMap<Id,Id>,
+  mapTopics:ReadonlyMap<Id,ReadonlyMap<Id,Id>>,delta:Point):BoardObject{
   if(item.kind==="connector"){
-    // The fragment validator guarantees retained anchors target selected shapes.
     const endpoint=(end:Endpoint):Endpoint=>end.kind==="free"?{kind:"free",point:shift(end.point,delta)}:
-      {...end,objectId:objects.get(end.objectId)!};
+      {...end,objectId:objects.get(end.objectId)!,
+        ...(end.topicId===undefined?{}:{topicId:mapTopics.get(end.objectId)!.get(end.topicId)!})};
     return {...item,id,from:endpoint(item.from),to:endpoint(item.to),waypoints:item.waypoints.map(point=>shift(point,delta))};
   }
   if(item.kind==="mindmap"){
-    const topicIds=new Map(Object.keys(item.topics).map(old=>[old,allocateId("topic")]));
+    const topicIds=mapTopics.get(item.id)!;
     const topics:Record<Id,Topic>=Object.create(null);
     for(const topic of Object.values(item.topics)){
       const id=topicIds.get(topic.id)!;
@@ -119,19 +168,24 @@ function remapObject(item:BoardObject,id:Id,objects:ReadonlyMap<Id,Id>,assets:Re
     }
     return {...item,id,origin:shift(item.origin,delta),rootId:topicIds.get(item.rootId)!,topics};
   }
-  if(item.kind==="image")return {...item,id,assetId:assets.get(item.assetId)!,at:shift(item.at,delta)};
+  if(item.kind==="image"||item.kind==="attachment")return {...item,id,assetId:assets.get(item.assetId)!,at:shift(item.at,delta)};
+  if(item.kind==="shape"&&item.assetId)return {...item,id,assetId:assets.get(item.assetId)!,at:shift(item.at,delta)};
   return {...item,id,at:shift(item.at,delta)};
 }
 /** Allocate identities once, in source paint order. An in-board drag can then
  * translate the same copies for every frame without staging image data. */
 function cloneFragment(before:BoardDocument,source:BoardDocument,assetIds:ReadonlyMap<Id,Id>,delta:Point):ObjectCopies|undefined{
-  const ids=new Map<Id,Id>(),objects=new Map<Id,BoardObject>();
+  const ids=new Map<Id,Id>(),objects=new Map<Id,BoardObject>(),mapTopics=new Map<Id,ReadonlyMap<Id,Id>>();
   const occupied=new Set([...before.order,...Object.keys(before.flowGroups?.members??{}),...Object.keys(before.assets),...assetIds.values()]);
   for(const old of source.order){
     const id=allocateId(source.objects[old].kind);if(occupied.has(id))return;
     occupied.add(id);ids.set(old,id);
   }
-  for(const [old,id] of ids)objects.set(id,remapObject(source.objects[old],id,ids,assetIds,delta));
+  for(const old of ids.keys()){
+    const item=source.objects[old];
+    if(item.kind==="mindmap")mapTopics.set(old,new Map(Object.keys(item.topics).map(topicId=>[topicId,allocateId("topic")])));
+  }
+  for(const [old,id] of ids)objects.set(id,remapObject(source.objects[old],id,ids,assetIds,mapTopics,delta));
   const copies={objects,ids:[...ids.values()]};
   if(!source.flowGroups)return copies;
   const members={...before.flowGroups?.members};
@@ -187,51 +241,68 @@ function paste(editor:EditorSession,vault:AssetVault,fragment:ClipboardFragment,
 export function pasteClipboard(editor:EditorSession,vault:AssetVault,fragment:ClipboardFragment,position:PastePosition={}):boolean{
   return paste(editor,vault,fragment,position,"粘贴所选对象");
 }
+export function pasteTopicClipboard(editor:EditorSession,fragment:ClipboardFragment,target:TopicRef):TopicRef|undefined{
+  if(!fragment.topic||editor.busy||editor.isLocked(target.mapId)||editor.isHidden(target.mapId))return;
+  const map=getMap(editor,target.mapId),trees=clipboardTopicTrees(fragment);
+  if(!map||!trees)return;
+  const plan=planTopicPaste(map,target.topicId,trees);
+  if(!plan)return;
+  if(editor.commitEdit({label:"粘贴脑图子节点",patches:[{op:"putObject",value:plan.map}]},editor.generation,[map.id]))
+    return {mapId:map.id,topicId:plan.topicId};
+}
 export function duplicateClipboardSelection(editor:EditorSession,vault:AssetVault):boolean {
   const fragment=captureClipboard(editor.doc,editor.selectedIds,vault,editor.hiddenIds,editor.selectedTopics);
   return Boolean(fragment&&paste(editor,vault,fragment,{},"复制所选对象"));
 }
 
 /** Preflight the entire deletion, including surviving lines, before offering data to a clipboard writer. */
-export function prepareClipboardCut(editor:EditorSession,vault:AssetVault){
+export function prepareClipboardCut(editor:EditorSession,vault:AssetVault,focusedTopic?:()=>TopicRef|undefined){
   if(editor.busy||!editor.selectedIds.length||editor.selectionLocked)return;
   const before=editor.doc,generation=editor.generation,history=editor.history,locks=editor.lockRevision,visibility=editor.visibilityRevision;
   const ranges=editor.selectedTopics,cutRanges=new Map(ranges);
+  const focused=focusedTopic?.();
+  if(focused){
+    const map=getMap(editor,focused.mapId);
+    if(!map||editor.selectedIds.length!==1||editor.selection!==map.id||focused.topicId===map.rootId)return;
+    cutRanges.set(map.id,new Set([focused.topicId]));
+  }
   for(const [id,topics] of ranges){
     const map=before.objects[id];
     if(map.kind==="mindmap"&&topics.has(map.rootId)&&topics.size<Object.keys(map.topics).length){
       const removable=new Set(topics);removable.delete(map.rootId);cutRanges.set(id,removable);
     }
   }
-  const selected=[...editor.selectedIds],fragment=captureClipboard(before,selected,vault,editor.hiddenIds,cutRanges);
+  const selected=[...editor.selectedIds],fragment=focused?captureTopicClipboard(before,focused,vault,editor.hiddenIds):
+    captureClipboard(before,selected,vault,editor.hiddenIds,cutRanges);
   if(!fragment)return;
-  const removed=new Set<Id>(),patches:Patch[]=[];
+  const removed=new Set<Id>(),maps=new Map<Id,MindMap>(),patches:Patch[]=[];
   for(const id of fragment.document.order){
     const item=before.objects[id];
     if(!item)continue;
     const range=cutRanges.get(id);
     if(range&&item.kind==="mindmap"){
       const rest=withoutSelectedTopics(item,range);
-      if(rest){if(rest!==item)patches.push({op:"putObject",value:rest});continue;}
+      if(rest){
+        if(rest!==item){patches.push({op:"putObject",value:rest});maps.set(id,rest);}
+        continue;
+      }
     }
     removed.add(id);patches.push({op:"removeObject",id});
   }
-  const referenced=new Set<Id>(),dropped=new Set<Id>();
   for(const item of Object.values(before.objects)){
-    if(item.kind==="image"){
-      (removed.has(item.id)?dropped:referenced).add(item.assetId);continue;
-    }
     if(item.kind!=="connector"||removed.has(item.id))continue;
-    const next=detachEndpoints(before,item,id=>removed.has(id));
+    const next=detachEndpoints(before,item,end=>removed.has(end.objectId)||missingTopic(end,maps.get(end.objectId)));
     if(next!==item)patches.push({op:"putObject",value:next,automaticDetach:true});
   }
-  for(const id of dropped)if(!referenced.has(id))patches.push({op:"removeAsset",id});
-  const transaction={label:"剪切所选对象",patches};
+  patches.push(...releaseObjectAssets(before,removed));
+  const transaction={label:focused?"剪切脑图节点":"剪切所选对象",patches};
   if(!editor.permitsEdit(transaction))return;
-  return {payload:encodeClipboard(fragment),remove(){
+  return {fragment,payload:encodeClipboard(fragment),remove(){
+    const current=focusedTopic?.();
+    if(current?.mapId!==focused?.mapId||current?.topicId!==focused?.topicId)return false;
     if(editor.history!==history||editor.selectedTopics!==ranges||editor.lockRevision!==locks||editor.visibilityRevision!==visibility||selected.length!==editor.selectedIds.length||
       selected.some((id,i)=>id!==editor.selectedIds[i]))return false;
-    return editor.commitEdit(transaction,generation,[]);
+    return editor.commitEdit(transaction,generation,focused?[focused.mapId]:[]);
   }};
 }
 /** Delete only after an acknowledged write and a matching workspace snapshot. */

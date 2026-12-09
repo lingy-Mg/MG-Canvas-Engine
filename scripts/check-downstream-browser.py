@@ -3,7 +3,9 @@ import argparse
 import json
 from pathlib import Path
 
+from project_test_utils import project_payload
 from playwright.sync_api import expect, sync_playwright
+from workspace_browser_controls import open_object_menu, set_workspace_theme
 
 
 def fixture():
@@ -81,7 +83,7 @@ def check(page, preview, shots):
     def saved():
         with page.expect_download() as download:
             page.locator("#project-export").evaluate("e=>e.click()")
-        return json.loads(Path(download.value.path()).read_bytes())
+        return project_payload(Path(download.value.path()).read_bytes())
 
     labels = ["审批", "通过", "退回", "汇合", "上游", "独立"]
 
@@ -96,13 +98,27 @@ def check(page, preview, shots):
         page.mouse.click(*xy)
         frame()
 
-    button = page.get_by_role("button", name="排列后续节点", exact=True)
+    menu = page.locator("#arrange-menu")
+    preview_action = menu.get_by_role("menuitem", name="排列后续节点…", exact=True)
+    apply = menu.get_by_role("menuitem", name="应用排列", exact=True)
+    close = menu.get_by_role("menuitem", name="关闭", exact=True)
+
+    def start_preview():
+        open_object_menu(page)
+        preview_action.click()
+
     help_text = page.locator("#flow-help")
     undo, redo = page.locator("#undo"), page.locator("#redo")
     load(original)
     select("审批")
     before = points()
-    button.hover()
+    expect(page.locator("#text-format-bar")).to_be_hidden()
+    page.mouse.click(*before["审批"],button="right")
+    expect(menu.get_by_role("menuitem")).to_have_count(7)
+    if shots:
+        shots.mkdir(parents=True,exist_ok=True)
+        page.screenshot(path=shots/"flow-context-menu.png")
+    preview_action.click()
     expect(help_text).to_contain_text("预览 3 个后续节点")
     projected = points()
     assert projected["通过"][1] < projected["审批"][1] < projected["退回"][1]
@@ -114,18 +130,15 @@ def check(page, preview, shots):
     page.keyboard.press("Escape")
     expect(help_text).not_to_contain_text("预览")
     assert points() == before
-    expect(button).to_be_visible()
-    page.mouse.move(1, 1)
-    button.hover()
-    page.mouse.move(1, 1)
+    expect(menu).to_be_hidden()
+    start_preview()
+    menu.get_by_role("menuitem",name="取消预览",exact=True).click()
     expect(help_text).not_to_contain_text("预览")
     assert points() == before
 
-    # Re-enter the action and apply the exact on-screen preview with one pointer click.
-    page.mouse.move(1, 1)
-    button.hover()
+    start_preview()
     expect(help_text).to_contain_text("预览 3 个后续节点")
-    button.click()
+    apply.click()
     expect(page.locator("#status")).to_contain_text("已排列 3 个后续节点")
     assert points() == projected
     arranged = saved()
@@ -143,20 +156,21 @@ def check(page, preview, shots):
     load(arranged)
     assert saved() == arranged
     select("审批")
-    button.focus()
+    start_preview()
     expect(help_text).to_contain_text("3 个后续节点已按当前流向排齐")
-    button.press("Enter")
+    close.press("Enter")
     expect(undo).to_be_disabled()
     select("独立")
-    button.hover()
+    start_preview()
     expect(help_text).to_contain_text("没有可排列的后续节点")
-    button.click()
+    close.click()
     expect(undo).to_be_disabled()
 
     for routing in ["curve", "orthogonal"]:
         initial = successive_forks(routing)
         labels = [n["label"] for n in initial["document"]["objects"].values() if n["kind"]=="shape"]
         load(initial)
+        before_save = saved()
         for _ in range(2):
             page.locator("#zoom-out").click()
         select("流程 A")
@@ -164,14 +178,14 @@ def check(page, preview, shots):
         if shots:
             shots.mkdir(parents=True,exist_ok=True)
             page.screenshot(path=shots / ("downstream-"+routing+"-before.png"))
-        button.hover()
+        start_preview()
         expect(help_text).to_contain_text("预览 6 个后续节点")
         shown = points()
         assert shown["流程 A"]==before_forks["流程 A"]
         assert all(abs(shown["流程 "+k][1]-shown["流程 A"][1])<.01 for k in "BDFG"),shown
         assert abs(shown["流程 C"][1]-shown["流程 E"][1])<.01 and shown["流程 C"][1]<shown["流程 D"][1],shown
-        assert saved()==initial
-        button.click()
+        assert saved()==before_save
+        apply.click()
         expect(page.locator("#status")).to_contain_text("已排列 6 个后续节点")
         page.wait_for_function("before=>Object.entries(before).every(([k,p])=>painted[k]?.every((n,i)=>Math.abs(n-p[i])<.01))",arg=shown)
         page.mouse.move(1,1)
@@ -183,12 +197,12 @@ def check(page, preview, shots):
             assert line["from"]==dict(kind="anchor",objectId=key[0],portId="east")
             assert line["to"]==dict(kind="anchor",objectId=key[1],portId="west")
             assert line["routing"]==routing
-        button.hover()
+        start_preview()
         expect(help_text).to_contain_text("已按当前流向排齐")
-        button.click()
+        close.click()
         assert saved()==final
         undo.click()
-        assert saved()==initial
+        assert saved()==before_save
         expect(undo).to_be_disabled()
         redo.click()
         assert saved()==final
@@ -197,24 +211,25 @@ def check(page, preview, shots):
 
     labels = ["审批", "通过", "退回", "汇合", "上游", "独立"]
     page.set_viewport_size({"width": 390, "height": 780})
-    page.locator("label:has(#theme-dark)").click()
+    set_workspace_theme(page, "dark")
     load(original)
     # At fit-to-board on a narrow phone the renderer omits labels smaller than five pixels.
     for _ in range(2):
         page.locator("#zoom-in").click()
     select("审批")
-    bar = page.locator("#text-format-bar").bounding_box()
-    assert bar["x"] >= 0 and bar["x"] + bar["width"] <= 391, bar
-    button.tap()
+    open_object_menu(page)
+    bounds = menu.bounding_box()
+    assert bounds["x"] >= 0 and bounds["x"] + bounds["width"] <= 391, bounds
+    preview_action.tap()
     expect(help_text).to_contain_text("预览 3 个后续节点")
     expect(undo).to_be_disabled()
-    button.tap()
+    apply.tap()
     expect(undo).to_be_enabled()
     assert saved() == arranged
     assert not errors, errors
     print("Verified paint coordinates before/during/after preview, fixed upstream and unrelated nodes, "
           "decision ports, joined branch with a feedback edge, consecutive forks in curve and orthogonal routing, "
-          "Esc, one click/two taps, undo/redo and reopening.")
+          "menu preview, cancel/apply, touch activation, undo/redo and reopening.")
 
 
 if __name__ == "__main__":

@@ -2,99 +2,137 @@ import {localPoint,localRect,placeTopics,topicPlacement} from "./topic-placement
 import {SceneGrid} from "./spatial-grid.ts";
 import {connectorArrows} from "./connector-arrows.ts";
 import {layoutSceneLabels,registerConnectorLabel} from "./connector-labels.ts";
-import {isCard} from "../core/document.ts";
-import type {CardObject} from "../core/document.ts";
+import {isCard,isImageAsset} from "../core/document.ts";
+import type {AttachmentObject,CardObject} from "../core/document.ts";
+import {attachmentSizeLabel} from "../features/attachments.ts";
+import {graphemePrefix} from "../features/text-layout.ts";
 import {cardLayout} from "../features/card-content.ts";
 import type {CardLayout} from "../features/card-content.ts";
 import {tablePrimitives} from "./table-layout.ts";
 import type {CellAddress} from "../features/table.ts";
 import type {ConnectorArrows} from "./connector-arrows.ts";
-import { autoLabelInk,canvasThemes,contrastInk } from "../platform/theme.ts";
+import { canvasThemes,diagramInk,paintWithContrast } from "../platform/theme.ts";
 import type {WorkspaceTheme} from "../platform/theme.ts";
-import { DEFAULT_CONNECTOR_STROKE,DEFAULT_SHAPE_STROKE } from "../core/document.ts";
-import {closestSegment,insideVector,pathSegments,segmentDistance,vectorBounds} from "../core/path-geometry.ts";
+import { DEFAULT_CONNECTOR_STROKE,DEFAULT_SHAPE_STROKE,flowLabelDefaults,zeroLengthConnector } from "../core/document.ts";
+import {closestSegment,insideVector,mapSegment,pathSegments,segmentDistance,vectorBounds} from "../core/path-geometry.ts";
 import type {PathSegment} from "../core/path-geometry.ts";
-import { boxBounds, localToWorld, portWorld, shapeOutlinePoints, worldToLocal } from "../core/geometry.ts";
+import { boxBounds, localToWorld, shapeOutlinePoints, worldToLocal } from "../core/geometry.ts";
 import { HIGHLIGHTER_BRUSH_VERSION,hitInk,inkBounds,inkPoints,inkSegmentHull } from "../features/ink.ts";
 import type { InkPoint } from "../features/ink.ts";
 import type {TextFace,TextPaint} from "../core/text-style.ts";
 import {automaticTextColor} from "../core/text-style.ts";
 import { plainTextWidth,textBoxWithSize,textFrame,wrapPlainText } from "../features/plain-text.ts";
 import { anchoredFlowPath,flowLabelAnchor } from "../features/flow.ts";
-import { layoutIndex,layoutMap,topicTier } from "../features/mindmap-layout.ts";
+import {endpointPoint} from "../features/flow-ports.ts";
+import { layoutGroups,layoutIndex,layoutMap,topicCornerRadius,topicHorizontalPadding,topicTableSource,topicTier,topicUnderlined,TOPIC_CHECK_SPACE } from "../features/mindmap-layout.ts";
 import type {LocalTopic} from "../features/mindmap-layout.ts";
+import {TIMELINE_TICK_FONT} from "../features/mindmap-timeline.ts";
 import type {PaintedTopic} from "./mindmap-motion.ts";
+import {darkFlowPaint} from "./flow-palette.ts";
+import {mindPalette} from "./mindmap-palette.ts";
+import {mindBranches,mindBranchWidth} from "./mindmap-branches.ts";
+import type {UnderlineJunction} from "./mindmap-branches.ts";
+import {registerMatrixPicks} from "./matrix-picks.ts";
+import type {MatrixLayout} from "../features/mindmap-matrix.ts";
+import {compactSection,projectSection,type SectionOverview} from "./section-layout.ts";
 export { layoutMap } from "../features/mindmap-layout.ts";
 import type { Box, Camera, Point, Rect, ShapeKind } from "../core/geometry.ts";
-import type { BoardDocument, BoardObject, Endpoint, Id, MindMap, ShapeObject, Topic } from "../core/document.ts";
+import type { BoardDocument, BoardObject, Id, ImageAsset, MindMap, ShapeObject, Topic, TopicAppearance } from "../core/document.ts";
 
 export type Bounds = Rect;
 type Underline="joined"|"left"|"right";
-type UnderlineJunction=Readonly<{start?:number;end:number}>;
 export type Primitive = Readonly<{topicAlpha?:number}>&(
   | Readonly<{kind:"cardText";box:CardObject;layout:CardLayout}>
   | Readonly<{kind:"tableGrid";box:Box;rowEdges:readonly number[];columnEdges:readonly number[];backgrounds:readonly {box:Box;color:string}[]}>
-  | Readonly<{ kind:"box"; box:Box; shape:ShapeKind; radius:number; fill:string; stroke:string; strokeWidth?:number; underline?:Underline }>
-  | Readonly<{ kind:"text"; at:Point; text:string; color:string; size:number; align:"left"|"center"|"right"; weight:number; maxWidth?:number; canvasInk?:true; surfaceInk?:true }>
-  | Readonly<{ kind:"path"; points:readonly Point[]; color:string; width:number; segments?:readonly PathSegment[]; curved?:boolean; closed?:boolean; fill?:string; arrow?:"none"|"start"|"end"|"both"; arrows?:ConnectorArrows; junction?:UnderlineJunction }>
+  | Readonly<{ kind:"box"; box:Box; shape:ShapeKind; radius:number; fill:string; darkFill?:string; stroke:string; darkStroke?:string; strokeWidth?:number; darkStrokeWidth?:number; underline?:Underline }>
+  | Readonly<{ kind:"text"; at:Point; text:string; color:string; darkColor?:string; size:number; align:"left"|"center"|"right"; weight:number; maxWidth?:number }>
+  | Readonly<{ kind:"path"; points:readonly Point[]; color:string; darkColor?:string; width:number; segments?:readonly PathSegment[]; curved?:boolean; closed?:boolean; fill?:string; arrow?:"none"|"start"|"end"|"both"; arrows?:ConnectorArrows; junction?:UnderlineJunction }>
   | Readonly<{ kind:"image"; box:Box; assetId:Id;shadow?:false }>
   | Readonly<{ kind:"ink"; points:readonly InkPoint[]; color:string; highlighter?:true; subpixel?:true }>
-  | Readonly<{ kind:"nodeLabel"; box:Box; topicId?:Id; text:string; rows?:readonly string[]; fontSize:number; color:string; weight:number; maxLines:number; surfaceInk?:true; labelFill?:string }>
+  | Readonly<{ kind:"nodeLabel"; box:Box; topicId?:Id; text:string; rows?:readonly string[]; fontSize:number; color:string; darkColor?:string; weight:number; maxLines:number; labelFill?:string; vertical?:true }>
   | Readonly<TextFace & TextPaint & { kind:"textBlock"; box:Box; lines:readonly string[]; textAlign:"left"|"center"|"right"; fontSize:number;clip?:true;cell?:CellAddress;strike?:boolean;underline?:boolean }>);
 export type ScenePick = Readonly<{ shape:ShapeKind; box:Box; radius?:number } | { points:readonly Point[]; hitPad?:number } | {segments:readonly PathSegment[];hitPad:number;filled:boolean} | { ink:readonly InkPoint[] }>;
 type Pick=ScenePick;
 const outlineRadii=new WeakMap<Box,number>();
 export function outlineRadius(box:Box){return outlineRadii.get(box)??0;}
-export type DrawGroup = Readonly<{ id:Id; items:readonly Primitive[]; picks:readonly Pick[]; bounds:Bounds; topicCount?:number; topicIds?:readonly Id[] }>;
+export type DrawGroup = Readonly<{ id:Id; items:readonly Primitive[]; picks:readonly Pick[]; bounds:Bounds; section?:SectionOverview; topicCount?:number; topicIds?:readonly Id[] }>;
 export type Scene = readonly DrawGroup[];
-const dark = "#212735";
-const grey = "#64748b";
+export function sectionsBehind(scene:Scene):Scene{
+  if(!scene.some(group=>group.section))return scene;
+  return [...scene.filter(group=>group.section),...scene.filter(group=>!group.section)];
+}
 const point = (x:number,y:number):Point => ({ x,y });
 const topicGeometry=new WeakMap<ReturnType<typeof layoutMap>,{id:Id;theme:MindMap["theme"];skin:MindMap["skin"];colors:MindMap["branchColors"];group:DrawGroup}>();
+const monochromeLayouts=new Set<MindMap["layout"]>(["tree","org","bracket","fishbone","timeline"]);
 const makeBox = (at:Point,width:number,height:number):Box => ({ at,width,height,rotation:0 });
 
+export function attachmentDownloadBox(item:AttachmentObject):Box{
+  const size=Math.min(34,item.height*.68,item.width*.24),margin=Math.min(10,item.width*.06);
+  return makeBox(point(item.at.x+item.width-size-margin,item.at.y+(item.height-size)/2),size,size);
+}
+
+function withinShape(shape:ShapeObject,x:number,y:number,width:number,height:number):Box{
+  const center=localToWorld(point(x+width/2,y+height/2),shape);
+  return {at:point(center.x-width/2,center.y-height/2),width,height,rotation:shape.rotation};
+}
+function imageNodeContent(shape:ShapeObject,caption:boolean){
+  const {width,height}=shape,short=Math.min(width,height);
+  const padding=Math.min(short*.23,Math.max(Math.min(8,short*.12),Math.min(shape.cornerRadius,short/2)*.30));
+  let x=padding,y=padding,w=width-2*padding,h=height-2*padding;
+  if(shape.shape==="triangle"){x=width*.23;y=height*.57;w=width*.54;h=height*.36;}
+  else if(shape.shape==="diamond"){x=width*.23;y=height*.29;w=width*.54;h=height*.42;}
+  const font=shape.labelFontSize??flowLabelDefaults.shape.size;
+  const gap=Math.min(5,w*.05,h*.10);
+  if(!caption)return {image:{x,y,w,h}};
+  if(shape.labelDirection==="vertical"){
+    const size=Math.min(w*.33,font*1.4);
+    return {image:{x,y,w:w-size-gap,h},label:withinShape(shape,x+w-size,y,size,h)};
+  }
+  const rows=shape.shape==="diamond"?1:Math.min(3,shape.label.split("\n",3).length);
+  const size=Math.min(h*.5,font*1.4*rows);
+  return {image:{x,y,w,h:h-size-gap},label:withinShape(shape,x,y+h-size,w,size)};
+}
+function flowImageBox(shape:ShapeObject,asset:ImageAsset):Box{
+  const {x,y,w,h}=imageNodeContent(shape,Boolean(shape.label.trim())).image;
+  const scale=Math.min(w/asset.pixelWidth,h/asset.pixelHeight);
+  const width=asset.pixelWidth*scale,height=asset.pixelHeight*scale;
+  return withinShape(shape,x+(w-width)/2,y+(h-height)/2,width,height);
+}
 export function flowLabelBox(shape:ShapeObject):Box{
+  if(shape.assetId)return imageNodeContent(shape,true).label!;
   const triangle=shape.shape==="triangle",diamond=shape.shape==="diamond";
   const center=localToWorld(point(shape.width/2,shape.height*(triangle?.66:.5)),shape);
   const width=Math.max(0,shape.width*(triangle?.56:diamond?.82:1)-(diamond?10:16));
   const height=Math.max(0,shape.height*(triangle?.48:diamond?.34:1)-(diamond?8:10));
   return {at:point(center.x-width/2,center.y-height/2),width,height,rotation:shape.rotation};
 }
-export function topicLabelBox(box:Box,scale=1,depth=1):Box{
-  const tier=topicTier(depth),x=tier.padX*scale,y=tier.padY*scale;
-  return makeBox(point(box.at.x+x,box.at.y+y),box.width-2*x,box.height-2*y);
+export function topicLabelBox({box,depth,checkLabelWidth,timelineDateHeight=0}:LocalTopic,scale=1):Box{
+  const completed=checkLabelWidth!==undefined,check=completed?TOPIC_CHECK_SPACE*scale:0;
+  const x=topicHorizontalPadding(box.width,depth,completed,scale),y=topicTier(depth).padY*scale;
+  return makeBox(point(box.at.x+x+check,box.at.y+y),box.width-2*x-check,box.height-2*y-timelineDateHeight);
 }
-function topicPort(row:LocalTopic,left:boolean):Point{
-  const b=row.box;
-  return point(b.at.x+(left?0:b.width),b.at.y+(row.depth>=3?b.height:b.height/2));
-}
-const branchWidth=(map:MindMap)=>1.8*(map.scale??1);
-
-const mindColors={
-  spectrum:{root:"#24223f",branches:["#c74450","#bd782e","#9e8531","#24846d","#3e71bd","#7759ae"]},
-  indigo:{root:"#282b50",branches:["#527bba","#8264ae","#328984","#b3667b","#a4773b","#627b9b"]},
-  mint:{root:"#13564d",branches:["#319078","#5087ae","#a28b3f","#6c86b1","#9771a4","#58936b"]},
-  warm:{root:"#70452b",branches:["#b76c44","#b08632","#af637a","#7b7561","#8b69a1","#4b887d"]},
-};
-export function mindPalette(theme?:string){
-  return theme&&Object.hasOwn(mindColors,theme)?mindColors[theme as keyof typeof mindColors]:mindColors.indigo;
-}
-function tint(hex:string,white:number){
-  const rgb=[1,3,5].map(offset=>Math.round(parseInt(hex.slice(offset,offset+2),16)*(1-white)+255*white));
-  return "#"+rgb.map(c=>c.toString(16).padStart(2,"0")).join("");
+function topicColors(theme:string|undefined,workspace:WorkspaceTheme,slot:number,depth:number,noFrame:boolean,style?:TopicAppearance){
+  const palette=mindPalette(theme,workspace),branch=palette.branches[slot%palette.branches.length];
+  const frame=depth===0?palette.root:depth===1?branch.primary:noFrame?undefined:branch.secondary;
+  const {bg,ink}=canvasThemes[workspace];
+  let fill=style?.fill??frame?.fill??"transparent";
+  if(style?.textColor&&!style.fill){
+    const surface=fill==="transparent"?bg:fill,readable=paintWithContrast(surface,style.textColor);
+    if(readable!==surface)fill=readable;
+  }
+  const textColor=style?.textColor??(style?.fill?diagramInk(fill,workspace):ink);
+  return {fill,stroke:style?.stroke??frame?.stroke??branch.line,textColor,branch:branch.line};
 }
 export function topicPaint(map:MindMap,topic:Topic,placement:LocalTopic|"left"|"right",workspace:WorkspaceTheme="light"){
-  const palette=mindPalette(map.theme);
   const row=typeof placement==="string"?layoutIndex(layoutMap(map)).get(topic.id):placement;
-  const root=topic.id===map.rootId,style=topic.appearance;
-  const depth=row?.depth??1;
-  const index=Math.max(0,row?.branch??0),branch=palette.branches[(map.branchColors?.[index]??index)%palette.branches.length];
-  const underline=depth>=3;
-  const fill=underline?"transparent":style?.fill??(root?palette.root:depth===1?branch:tint(branch,.79));
-  const stroke=style?.stroke??(underline?branch:root?tint(palette.root,.32):depth===1?branch:tint(branch,.36));
-  const background=fill==="transparent"?canvasThemes[workspace].bg:fill;
-  return {fill,stroke,textColor:style?.textColor??contrastInk(background),strokeWidth:style?.strokeWidth??(underline?branchWidth(map):undefined),branch,
-    underline,surfaceInk:fill==="transparent"&&style?.textColor===undefined};
+  const depth=row?.depth??(topic.id===map.rootId?0:1),style=topic.appearance;
+  const index=Math.max(0,row?.branch??0),slot=row?.scopeRoot&&row.scopeRoot!==map.rootId?index:map.branchColors?.[index]??index;
+  const layout=row?.scopeLayout??map.layout,underline=topicUnderlined(layout,depth);
+  const plain=layout==="bracket"&&depth>=2||layout==="matrix"&&depth===2;
+  const dark=topicColors(map.theme,"dark",slot,depth,underline||plain,style);
+  const paint=workspace==="dark"?dark:topicColors(map.theme,"light",slot,depth,underline||plain,style);
+  const strokeWidth=style?.strokeWidth??(underline?mindBranchWidth(map):plain&&!style?.stroke?0:undefined);
+  return {...paint,darkFill:dark.fill,darkStroke:dark.stroke,darkColor:dark.textColor,strokeWidth,underline};
 }
 export function mergeBounds(a:Bounds|undefined,b:Bounds):Bounds {
   if (!a) return b;
@@ -116,18 +154,13 @@ export function buildScene(doc:BoardDocument,preview?:Preview,ids?:readonly Id[]
     // An individual PNG uses the same label position as the full board.
     const all=[...new Set([...doc.order,...(preview?.extra??[]),...ids])];
     const groups=new Map(layoutSceneLabels(projectGeometry(doc,preview,all)).map(g=>[g.id,g]));
-    return ids.flatMap(id=>groups.get(id)??[]);
+    return sectionsBehind(ids.flatMap(id=>groups.get(id)??[]));
   }
-  return layoutSceneLabels(projectGeometry(doc,preview,ids));
+  return sectionsBehind(layoutSceneLabels(projectGeometry(doc,preview,ids)));
 }
 export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly Id[]):Scene {
   const lookup = (id:Id) => preview?.objects.get(id) ?? doc.objects[id];
-  const endpoint = (e:Endpoint):Point|undefined => {
-    if (e.kind === "free") return e.point;
-    const shape = lookup(e.objectId);
-    if (shape?.kind !== "shape") return;
-    return portWorld(shape,shape.shape,e.portId);
-  };
+  const topicRows=preview?.topicLayouts&&((id:Id)=>preview.topicLayouts?.get(id));
   const groups: DrawGroup[] = [];
   const ordered=ids ?? (preview?.extra?.length ? [...doc.order,...preview.extra] : doc.order);
   for (const id of ordered) {
@@ -135,82 +168,152 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
     if(!object)continue;
     const items: Primitive[] = [], picks: Pick[] = [];
     let bounds: Bounds|undefined;
-    const box = (range:Box, shape:ShapeKind, radius:number, fill:string, stroke:string, strokeWidth?:number,underline?:Underline) => {
-      items.push({ kind:"box",box:range,shape,radius,fill,stroke,...(strokeWidth===undefined?{}:{strokeWidth}),...(underline?{underline}:{}) });
+    const box = (range:Box, shape:ShapeKind, radius:number, fill:string, stroke:string, strokeWidth?:number,underline?:Underline,
+      dark?:{fill:string;stroke:string;strokeWidth?:number}) => {
+      items.push({ kind:"box",box:range,shape,radius,fill,stroke,...(strokeWidth===undefined?{}:{strokeWidth}),...(underline?{underline}:{}),
+        ...(dark&&dark.fill!==fill?{darkFill:dark.fill}:{}),...(dark&&dark.stroke!==stroke?{darkStroke:dark.stroke}:{}),
+        ...(dark?.strokeWidth!==undefined?{darkStrokeWidth:dark.strokeWidth}:{}) });
       picks.push({ box:range,shape });outlineRadii.set(range,radius);
       const b=boxBounds(range), pad=strokeWidth!==undefined&&strokeWidth>DEFAULT_SHAPE_STROKE?strokeWidth/2:0;
       bounds = mergeBounds(bounds,pad?{min:point(b.min.x-pad,b.min.y-pad),max:point(b.max.x+pad,b.max.y+pad)}:b);
     };
-    const label = (at:Point,text:string,size:number,color = dark,align:"left"|"center"|"right"="center",weight = 600,maxWidth?:number,canvasInk?:true) => {
-      if (text) items.push({ kind:"text",at,text,size,color,align,weight,maxWidth,...(canvasInk?{canvasInk}:{}) });
-    };
-    const line = (points:readonly Point[], color:string, width:number, arrow?:"none"|"start"|"end"|"both", curved=false, pick=true, pad=0,junction?:UnderlineJunction) => {
+    const line = (points:readonly Point[], color:string, width:number, arrow?:"none"|"start"|"end"|"both", curved=false, pick=true, pad=0,
+      branch?:{darkColor:string;junction?:UnderlineJunction;segments?:readonly PathSegment[]}) => {
       const arrows=arrow&&connectorArrows(points,width,arrow);
-      items.push({ kind:"path",points,color,width,arrow,curved,...(arrows?{arrows}:{}),...(junction?{junction}:{}) });
+      items.push({ kind:"path",points,color,width,arrow,curved,...(arrows?{arrows}:{}),...branch });
       if (pick) picks.push({ points:arrows?.shaft??points,...(pad?{hitPad:pad}:{}) });
-      const b=pathBounds(points);
+      const b=branch?.segments?vectorBounds(branch.segments):pathBounds(points);
       bounds = mergeBounds(bounds,pad?{min:point(b.min.x-pad,b.min.y-pad),max:point(b.max.x+pad,b.max.y+pad)}:b);
       if(arrows)for(const head of arrows.heads){
         bounds=mergeBounds(bounds,pathBounds(head));
         picks.push({segments:head.map((from,i)=>({from,to:head[(i+1)%3]})),hitPad:0,filled:true});
       }
     };
+    if(object.kind==="section"){
+      groups.push(projectSection(object));continue;
+    }
     if (object.kind === "shape") {
-      const range = object;
-      box(range,object.shape,object.cornerRadius,object.fill,object.stroke,object.strokeWidth);
-      if(isCard(object)){
+      const card=isCard(object),dark=card?undefined:darkFlowPaint(object);
+      box(object,object.shape,object.cornerRadius,object.fill,object.stroke,object.strokeWidth,undefined,dark);
+      if(card){
         items.push({kind:"cardText",box:object,layout:cardLayout(object)});
-      }else if(object.label){
-        items.push({kind:"nodeLabel",box:flowLabelBox(object),text:object.label,
-          fontSize:object.labelFontSize??13,weight:700,color:autoLabelInk(dark,object.fill),labelFill:object.fill,maxLines:object.shape==="diamond"?1:3});
+      }else{
+        const asset=object.assetId&&doc.assets[object.assetId];
+        if(asset&&isImageAsset(asset))items.push({kind:"image",box:flowImageBox(object,asset),assetId:asset.id,shadow:false});
+        if(object.label)items.push({kind:"nodeLabel",box:flowLabelBox(object),text:object.label,
+          fontSize:object.labelFontSize??flowLabelDefaults.shape.size,weight:object.labelFontWeight??flowLabelDefaults.shape.weight,
+          color:diagramInk(object.fill,"light"),
+          ...(object.labelDirection==="vertical"?{vertical:true as const}:{}),
+          labelFill:object.fill,...(dark&&dark.fill!=="transparent"?{darkColor:canvasThemes.dark.ink}:{}),maxLines:object.shape==="diamond"?1:3});
       }
     } else if (object.kind === "connector") {
-      const from = endpoint(object.from),to = endpoint(object.to);
+      const from=endpointPoint(object.from,lookup,topicRows),to=endpointPoint(object.to,lookup,topicRows);
       if (!from || !to) continue;
-      const path=anchoredFlowPath(from,to,object.routing,object.waypoints,object.from,object.to,lookup,object);
+      if(zeroLengthConnector(from,to,object.routing,object.waypoints)){
+        // Folded topics may resolve to the same visible port. Keep an empty group in the overlay.
+        groups.push({id,items,picks,bounds:{min:from,max:from}});
+        continue;
+      }
+      const path=anchoredFlowPath(from,to,object.routing,object.waypoints,object.from,object.to,lookup,
+        {portCurve:object.portCurve,topicRows});
       const width=object.strokeWidth??DEFAULT_CONNECTOR_STROKE;
       line(path,object.stroke,width,object.arrow,false,true,width>DEFAULT_CONNECTOR_STROKE?width/2:0);
-      const size=object.labelFontSize??10,anchor=object.label&&flowLabelAnchor(path,object.portCurve,size);
-      if(anchor)label(anchor.point,object.label,size,grey,anchor.align,560,undefined,true);
+      const size=object.labelFontSize??flowLabelDefaults.connector.size,anchor=object.label&&flowLabelAnchor(path,object.portCurve,size);
+      if(anchor)items.push({kind:"text",at:anchor.point,text:object.label,size,align:anchor.align,weight:object.labelFontWeight??flowLabelDefaults.connector.weight,
+        color:canvasThemes.light.mutedInk,darkColor:canvasThemes.dark.mutedInk});
     } else if (object.kind === "mindmap") {
       const local:readonly PaintedTopic[]=preview?.topicLayouts?.get(id)??layoutMap(object),cached=topicGeometry.get(local);
       if(cached?.id===id&&cached.theme===object.theme&&cached.skin===object.skin&&cached.colors===object.branchColors){groups.push(placeTopics(cached.group,object.origin));continue;}
-      const index = layoutIndex(local),branches=mindPalette(object.theme).branches,baseWidth=branchWidth(object);
-      for (const node of local) {
-        const inside = node.parent ? index.get(node.parent) : undefined;
-        if (!inside) continue;
-        const left = node.side === "left";
-        const a=topicPort(inside,left),b=topicPort(node,!left);
-        const center = (a.x+b.x)/2;
-        const junction=node.depth<3?undefined:{start:inside.depth>=3?inside.topic.appearance?.strokeWidth??baseWidth:undefined,
-          end:node.topic.appearance?.strokeWidth??baseWidth};
-        const width=(junction?.start??baseWidth)||junction?.end||baseWidth;
-        const colors=node.retiring?mindPalette(node.retiring.theme).branches:branches;
-        const slot=(node.retiring??object).branchColors?.[node.branch]??node.branch;
-        line([a,point(center,a.y),point(center,b.y),b],colors[slot%colors.length],width,undefined,true,false,
-          junction?Math.max(width,junction.end)/2:0,junction);
-        if(node.alpha!==undefined&&node.alpha<1)items[items.length-1]={...items[items.length-1],topicAlpha:node.alpha};
+      const light=mindPalette(object.theme),dark=mindPalette(object.theme,"dark");
+      const matrixScopes:{rootId:Id;layout:MatrixLayout;offset:Point}[]=[];
+      for(const scope of layoutGroups(object,local)){
+        const {view,rows,offset,attachments}=scope;
+        const shift=({x,y}:Point)=>point(x+offset.x,y+offset.y);
+        const shiftBox=(box:Box):Box=>offset.x||offset.y?{...box,at:shift(box.at)}:box;
+        const style=view.rootId===object.rootId?object:{...view,theme:object.theme,skin:object.skin};
+        for(const {map,branch,alpha,points,segments,width,curved,junction,rule} of mindBranches(style,rows,attachments)){
+          const colors=map.theme===object.theme?light:mindPalette(map.theme);
+          const darkColors=map.theme===object.theme?dark:mindPalette(map.theme,"dark");
+          const slot=map.branchColors?.[branch]??branch;
+          const monochrome=monochromeLayouts.has(map.layout);
+          const color=monochrome?canvasThemes.light.mutedInk:rule?canvasThemes.light.tableGrid:
+            slot<0?colors.root.stroke:colors.branches[slot%colors.branches.length].line;
+          const darkColor=monochrome?canvasThemes.dark.mutedInk:rule?canvasThemes.dark.tableGrid:
+            slot<0?darkColors.root.stroke:darkColors.branches[slot%darkColors.branches.length].line;
+          const shifted=offset.x||offset.y,placed=shifted?points.map(shift):points;
+          const curves=segments&&(shifted?segments.map(segment=>mapSegment(segment,shift)):segments);
+          line(placed,color,width,undefined,curved,false,
+            junction?Math.max(width,junction.end)/2:curved&&!segments?0:width/2,
+            {darkColor,...(junction?{junction}:{}),...(curves?{segments:curves}:{})});
+          if(alpha!==undefined&&alpha<1)items[items.length-1]={...items[items.length-1],topicAlpha:alpha};
+        }
+        const root=rows[0];
+        if(root?.matrixLayout)matrixScopes.push({rootId:root.topic.id,layout:root.matrixLayout,offset});
+        for(const {box,lines,fontSize} of root?.matrixLayout?.labels??[]){
+          items.push({kind:"nodeLabel",box:shiftBox(box),rows:lines,text:lines.join("\n"),fontSize,weight:topicTier(2).weight,
+            color:canvasThemes.light.mutedInk,darkColor:canvasThemes.dark.mutedInk,maxLines:lines.length});
+        }
+        for(const {box,lines,fontSize,header} of root?.treeTableLayout?.labels??[]){
+          items.push({kind:"nodeLabel",box:shiftBox(box),rows:lines,text:lines.join("\n"),fontSize,weight:header?700:500,
+            color:canvasThemes.light.mutedInk,darkColor:canvasThemes.dark.mutedInk,maxLines:lines.length});
+        }
+        const axis=root?.timelineAxis;
+        if(axis){
+          const scale=object.scale??1,vertical=style.structureOptions?.timelineFlow==="vertical";
+          const edge=(vertical?root.box.at.x+root.box.width/2:root.box.at.y+root.box.height/2)+7*scale;
+          function tickLabel(coordinate:number,text:string){
+            const box=makeBox(shift(vertical?point(edge,coordinate-7.5*scale):point(coordinate-39*scale,edge)),78*scale,15*scale);
+            items.push({kind:"nodeLabel",box,text,fontSize:TIMELINE_TICK_FONT*scale,weight:560,maxLines:1,
+              color:canvasThemes.light.mutedInk,darkColor:canvasThemes.dark.mutedInk});
+            bounds=mergeBounds(bounds,boxBounds(box));
+          }
+          for(const tick of axis.ticks)tickLabel(tick.x,tick.label);
+          if(axis.undated)tickLabel(axis.undated.start+(vertical?14:36)*scale,"未排期");
+        }
       }
+      const topicIds:Id[]=[];
+      let topicCount=0;
       for (const node of local) {
         const at=node.box.at;
-        const isRoot=node.depth===0;
         const left=node.side==="left";
         const first=items.length,paint=topicPaint(node.retiring??object,node.topic,node);
-        const radius=object.skin==="square"?2:object.skin==="capsule"?node.box.height/2:(isRoot?12:8)*(object.scale??1);
+        const radius=topicCornerRadius(object,node);
         const underline=paint.underline?(node.topic.collapsed||!node.topic.childIds.length?node.side:"joined"):undefined;
-        box(node.box,"rect",radius,paint.fill,paint.stroke,paint.strokeWidth,underline);
+        box(node.box,"rect",radius,paint.fill,paint.stroke,paint.strokeWidth,underline,{fill:paint.darkFill,stroke:paint.darkStroke});
         if(node.retiring)picks.pop();
-        const textBox=topicLabelBox(node.box,object.scale,node.depth);
-        items.push({kind:"nodeLabel",box:textBox,topicId:node.topic.id,text:node.topic.text||"未命名",rows:node.lines,fontSize:node.fontSize,
-          weight:topicTier(node.depth).weight,color:paint.textColor,maxLines:node.lines.length,...(paint.surfaceInk?{surfaceInk:true}:{})});
+        else{
+          topicIds.push(node.topic.id);topicCount++;
+          const root=topicTableSource(local,node),table=root?.treeTableLayout;
+          if(table){
+            const left=table.edges[0];
+            picks.push({shape:"rect",box:makeBox(point(left+(root?.scopeOffset?.x??0),at.y),table.edges.at(-1)!-left,node.box.height)});
+            topicIds.push(node.topic.id);
+          }
+        }
+        const scale=(node.retiring??object).scale??1,textBox=topicLabelBox(node,scale);
+        const tone=paint.darkColor!==paint.textColor?{darkColor:paint.darkColor}:{};
+        const cell=node.depth===2&&node.matrixAddress!==undefined;
+        items.push({kind:"nodeLabel",box:textBox,topicId:node.topic.id,text:cell?node.topic.text:node.topic.text||"未命名",rows:node.lines,fontSize:node.fontSize,
+          weight:topicTier(node.depth).weight,color:paint.textColor,maxLines:node.lines.length,...tone});
+        if(node.timelineDateHeight&&node.topic.date){
+          const dateBox=makeBox(point(at.x+4*scale,at.y+node.box.height-node.timelineDateHeight-3*scale),node.box.width-8*scale,node.timelineDateHeight);
+          items.push({kind:"nodeLabel",box:dateBox,text:node.topic.date,fontSize:TIMELINE_TICK_FONT*scale,weight:560,
+            color:paint.textColor,maxLines:1,...tone});
+        }
+        if(node.checkLabelWidth!==undefined){
+          const x=textBox.at.x+(textBox.width-node.checkLabelWidth*scale)/2,y=textBox.at.y+textBox.height/2;
+          line([point(x-15*scale,y),point(x-12*scale,y+3*scale),point(x-6*scale,y-3*scale)],
+            paint.textColor,1.8*scale,undefined,false,false,.9*scale,{darkColor:paint.darkColor});
+        }
         if(node.topic.collapsed&&node.topic.childIds.length){
           const x=at.x+(left?5:node.box.width-5),y=at.y+7;
-          items.push({kind:"text",at:point(x,y),text:"+",size:10,color:paint.textColor,align:"center",weight:700,...(paint.surfaceInk?{surfaceInk:true}:{})});
+          items.push({kind:"text",at:point(x,y),text:"+",size:10,color:paint.textColor,align:"center",weight:700,...tone});
         }
         if(node.alpha!==undefined&&node.alpha<1)for(let i=first;i<items.length;i++)items[i]={...items[i],topicAlpha:node.alpha};
       }
       if(bounds){
-        const group={id,items,picks,bounds,topicCount:picks.length,topicIds:local.filter(row=>!row.retiring).map(row=>row.topic.id)};
+        const group={id,items,picks,bounds,topicCount,topicIds};
+        if(matrixScopes.length)registerMatrixPicks(group,matrixScopes);
         topicGeometry.set(local,{id,theme:object.theme,skin:object.skin,colors:object.branchColors,group});groups.push(placeTopics(group,object.origin));
       }
       continue;
@@ -240,6 +343,19 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
       items.push({kind:"ink",points,color:object.color,...(object.brushVersion===HIGHLIGHTER_BRUSH_VERSION?{highlighter:true as const}:{}),
         ...(object.subpixel?{subpixel:true as const}:{})});
       picks.push({ink:points});bounds=inkBounds(points);
+    } else if(object.kind==="attachment"){
+      const download=attachmentDownloadBox(object),{x,y}=object.at;
+      const ink="#203653",darkInk="#e7efff",left=x+Math.min(14,object.width*.08);
+      box(object,"rect",9,"#f1f6ff","#91a8c8",undefined,undefined,{fill:"#243247",stroke:"#56729a"});
+      items.push({kind:"box",box:download,shape:"rect",radius:7,fill:"#dbe9fc",stroke:"transparent",darkFill:"#405976"});
+      items.push({kind:"text",at:point(download.at.x+download.width/2,y+object.height/2),text:"↓",color:ink,darkColor:darkInk,
+        size:Math.min(19,download.height*.62),weight:700,align:"center"});
+      const limit=Math.max(1,Math.floor((download.at.x-left-8)/7)),short=graphemePrefix(object.name,limit);
+      items.push({kind:"text",at:point(left,y+object.height*.34),text:short===object.name?short:short+"…",color:ink,darkColor:darkInk,
+        size:Math.min(14,object.height*.29),weight:700,align:"left",maxWidth:Math.max(1,download.at.x-left-8)});
+      const asset=doc.assets[object.assetId];
+      if(!isImageAsset(asset))items.push({kind:"text",at:point(left,y+object.height*.69),text:attachmentSizeLabel(asset.byteLength),
+        color:"#52677f",darkColor:"#b0c6e1",size:Math.min(11,object.height*.23),weight:500,align:"left"});
     } else {
       const range = object;
       items.push({kind:"image",box:range,assetId:object.assetId,...(object.shadow===false?{shadow:false as const}:{})});
@@ -280,12 +396,13 @@ function nearbyTopics(source:DrawGroup,region:Rect){
   const nearby=new Set<Id>();
   if(grid.collect(region,source.picks.length,nearby))return Array.from(nearby,Number).sort((a,b)=>a-b);
 }
-export function hitDetail(scene:Scene, world:Point,tolerance:number):SceneHit|undefined {
+export function hitDetail(scene:Scene, world:Point,tolerance:number,zoom=1):SceneHit|undefined {
   for (let i=scene.length-1;i>=0;i--) {
     const group=scene[i],pose=topicPlacement(group),point=pose?localPoint(world,pose.origin):world;
     const source=pose?.local??group,near=nearbyTopics(source,{min:point,max:point});
-    for(let j=0,n=near?.length??source.picks.length;j<n;j++){
-      const index=near?near[n-1-j]:source.picks.length-1-j,target=source.picks[index];
+    const picks=compactSection(group,zoom)?.picks??source.picks;
+    for(let j=0,n=near?.length??picks.length;j<n;j++){
+      const index=near?near[n-1-j]:picks.length-1-j,target=picks[index];
       if ("box" in target ? hitShape(point,target.box,target.shape) : "ink" in target ? hitInk(target.ink,point,tolerance) :
         "segments" in target ? closestSegment(target.segments,point,tolerance+target.hitPad)!==undefined||target.filled&&insideVector(target.segments,point) : target.points.some((b,index) => index > 0 && nearSegment(point,target.points[index-1],b)<=tolerance+(target.hitPad??0)))
         return {group,target,topicId:source.topicIds?.[index],origin:pose?.origin};
@@ -314,6 +431,7 @@ function corners(r:Bounds):Point[]{return [r.min,point(r.max.x,r.min.y),r.max,po
 export function marqueeHit(scene:Scene, world:Bounds,topics?:Map<Id,Set<Id>>):Id[]{
   return scene.filter(group=>{
     if(!overlaps(group.bounds,world))return false;
+    if(group.section)return contains(world,group.bounds.min)&&contains(world,group.bounds.max);
     const pose=topicPlacement(group),rectangle=pose?localRect(world,pose.origin):world;
     const source=pose?.local??group;
     if(topics&&source.topicIds){

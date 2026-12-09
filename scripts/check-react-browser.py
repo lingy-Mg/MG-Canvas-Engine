@@ -2,17 +2,534 @@
 
 import argparse
 import base64
+from contextlib import nullcontext
+from io import BytesIO
 import json
 import os
 from pathlib import Path
+import struct
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
+import xml.etree.ElementTree as ET
+import zipfile
 
 from playwright.sync_api import expect, sync_playwright
+from workspace_browser_controls import open_header_disclosure, open_mind_section, open_object_menu, open_object_section
+from project_test_utils import project_payload
 
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / "docs/fixtures/Meeting-Room-Mobile-QA.mgcanvas"
+
+
+def png_size(data):
+    assert data.startswith(b"\x89PNG\r\n\x1a\n") and data[12:16] == b"IHDR"
+    return struct.unpack_from(">II", data, 16)
+
+
+def verify_element_notes(context, url):
+    page = context.new_page()
+    page.on("dialog", lambda dialog: dialog.accept())
+    page.goto(url)
+    topics = [{"id": "root", "text": "交付总览"}, {"id": "fold", "parentId": "root", "text": "复核组",
+              "collapsed": True, "branchStructure": {"layout": "grid", "options": {"gridColumns": 6}}}]
+    topics += [{"id": f"review-{i}", "parentId": "fold", "text": "复核", "note": f"材料记录 {i:02}"} for i in range(72)]
+    project = {"format": "mg-canvas.project", "version": 3, "id": "note-qa", "objects": [
+        {"id": "map", "kind": "mindmap", "origin": {"x": 560, "y": 280}, "layout": "tree-table", "topics": topics},
+        {"id": "send", "kind": "shape", "at": {"x": 0, "y": 0}, "label": "提交"},
+        {"id": "review", "kind": "shape", "at": {"x": 152, "y": 75}, "label": "复核"},
+        {"id": "wire", "kind": "connector", "from": "send", "to": "review"},
+    ]}
+
+    def reopen(data):
+        page.locator("#project-picker").set_input_files({"name": "notes.mgcanvas", "mimeType": "application/octet-stream", "buffer": data})
+        expect(page.locator("#status")).to_contain_text("项目已打开")
+
+    def objects():
+        return page.evaluate("""async () => Object.fromEntries((await mgCanvasTools.callTool('canvas_read',
+            {detail: 'full', ids: ['map', 'send', 'wire']})).structuredContent.objects.map(row => [row.object.id, row.object]))""")
+
+    reopen(json.dumps(project).encode())
+    before = objects()
+    notes = page.locator("#element-notes")
+    field = notes.get_by_role("textbox", name="备注内容")
+    tool = page.locator("#tool-element-notes")
+    confirm = notes.get_by_role("button", name="保存备注")
+    close = notes.get_by_role("button", name="关闭备注")
+    send = page.locator('#layers [data-id="send"]')
+    if not send.is_visible():
+        page.locator("#toggle-layers").click()
+    menu = open_object_menu(page, source=send)
+    menu.get_by_role("menuitem", name="添加备注…").click()
+    expect(field).to_be_focused()
+    field.fill("补充凭据\n三天内回传")
+    confirm.click()
+    expect(notes).to_be_hidden()
+    expect(tool).to_have_attribute("data-has-note", "true")
+    assert objects()["send"] == {**before["send"], "note": "补充凭据\n三天内回传"}
+    canvas_notes = page.get_by_role("group", name="画布元素备注")
+    short_bubble = canvas_notes.get_by_role("button", name="提交，查看备注 · 补充凭据 三天内回传")
+    expect(short_bubble).to_be_visible()
+    expect(short_bubble.locator("svg")).to_be_visible()
+    assert short_bubble.get_attribute("data-tail") in {"left", "right", "top", "bottom"}
+    assert short_bubble.evaluate("el => !['none', 'normal'].includes(getComputedStyle(el, '::before').content)")
+    short_bubble.click()
+    expect(short_bubble).to_have_attribute("aria-pressed", "true")
+    expect(notes).to_be_hidden()
+    short_bubble.press("Enter")
+    expect(field).to_have_value("补充凭据\n三天内回传")
+    close.click()
+    page.locator("#undo").click()
+    assert objects()["send"] == before["send"]
+    expect(short_bubble).to_have_count(0)
+    page.locator("#redo").click()
+    assert objects()["send"]["note"] == "补充凭据\n三天内回传"
+
+    wire = page.locator('#layers [data-id="wire"]')
+    open_object_menu(page, source=wire).get_by_role("menuitem", name="添加备注…").click()
+    wire_note = "超时走人工审批。请复核发出的通知、提交的文件及各项检查结果，并在下周工作排期前补齐记录。"
+    field.fill(wire_note)
+    confirm.click()
+    assert objects()["wire"] == {**before["wire"], "note": wire_note}
+    long_bubble = canvas_notes.get_by_role("button", name="连接线，查看备注", exact=False)
+    expect(long_bubble).to_contain_text("…")
+    expect(long_bubble).not_to_contain_text("补齐记录")
+    short_bubble.click()
+    long_bubble.click(modifiers=["Shift"])
+    expect(canvas_notes.locator("[data-selected]")).to_have_count(2)
+    short_bubble.click(modifiers=["Control"])
+    expect(short_bubble).to_have_attribute("aria-pressed", "false")
+    short_bubble.click(modifiers=["Control"])
+    expect(canvas_notes.locator("[data-selected]")).to_have_count(2)
+    page.keyboard.press("Delete")
+    expect(canvas_notes.locator("[data-selected]")).to_have_count(0)
+    assert objects() == before
+    page.keyboard.press("Control+z")
+    assert objects()["send"]["note"] == "补充凭据\n三天内回传"
+    assert objects()["wire"]["note"] == wire_note
+    long_bubble.dblclick()
+    expect(field).to_have_value(wire_note)
+    close.click()
+    tool.click()
+    field.fill("草稿")
+    field.press("Escape")
+    expect(notes).to_be_hidden()
+    assert objects()["wire"]["note"] == wire_note
+
+    page.set_viewport_size({"width": 360, "height": 640})
+    tool.click()
+    notes.get_by_role("button", name="全部备注").click()
+    search = notes.get_by_role("searchbox", name="搜索备注")
+    expect(search).to_be_focused()
+    expect(notes.get_by_role("button", name="再显示 14 条")).to_be_visible()
+    search.fill("材料记录 71")
+    row = notes.get_by_role("listitem")
+    expect(row).to_have_count(1)
+    row.get_by_role("button").click()
+    expect(field).to_have_value("材料记录 71")
+    notes.get_by_role("button", name="全部备注").click()
+    expect(search).to_have_value("材料记录 71")
+    row.get_by_role("button").click()
+    assert notes.evaluate("el => el.scrollWidth <= el.clientWidth + 1 && el.getBoundingClientRect().right <= innerWidth")
+    notes.get_by_role("button", name="定位元素").click()
+    expect(notes).to_be_hidden()
+    state = page.evaluate("""async () => (await mgCanvasTools.callTool('canvas_read', {})).structuredContent""")
+    assert state["selection"]["focusedTopic"] == {"mapId": "map", "topicId": "review-71"}
+    assert objects()["map"] == before["map"], "Finding a hidden topic should not change its saved layout or folds"
+
+    page.set_viewport_size({"width": 1200, "height": 800})
+    expect(canvas_notes.locator("[data-anchor-selected]")).to_have_accessible_name("复核，查看备注 · 材料记录 71")
+    open_object_menu(page).get_by_role("menuitem", name="查看备注…").click()
+    expect(field).to_have_value("材料记录 71")
+    close.click()
+    page.get_by_role("button", name="大纲", exact=True).click()
+    outline = page.locator("#mind-workbench")
+    expect(outline.locator('[data-outline-topic="review-71"]')).to_have_attribute("aria-label", "复核 · 有备注")
+    outline.get_by_role("button", name="查看备注", exact=True).click()
+    expect(field).to_have_value("材料记录 71")
+    notes.get_by_role("button", name="删除备注").click()
+    expect(notes).to_be_hidden()
+    assert "note" not in objects()["map"]["topics"]["review-71"]
+    outline.get_by_role("button", name="撤销", exact=True).click()
+    outline.get_by_role("button", name="查看备注", exact=True).click()
+    expect(field).to_have_value("材料记录 71")
+    close.click()
+    outline.get_by_role("button", name="脑图", exact=True).click()
+    open_header_disclosure(page, "file-history")
+    with page.expect_download() as exported:
+        page.locator("#project-export").click()
+    saved = exported.value.path().read_bytes()
+    reopen(saved)
+    reopened = objects()
+    assert reopened["map"] == before["map"]
+    assert reopened["send"]["note"] == "补充凭据\n三天内回传"
+    assert reopened["wire"]["note"] == wire_note
+
+    page.set_viewport_size({"width": 360, "height": 640})
+    tool.click()
+    expect(search).to_be_focused()
+    search.fill("材料记录")
+    expect(notes.get_by_role("listitem")).to_have_count(60)
+    notes.get_by_role("checkbox", name="全选结果").check()
+    expect(notes.get_by_role("button", name="删除所选备注（72）")).to_be_enabled()
+    keep = notes.get_by_role("listitem").filter(has_text="材料记录 00")
+    keep.get_by_role("checkbox").uncheck()
+    notes.get_by_role("button", name="删除所选备注（71）").click()
+    expect(search).to_have_value("材料记录")
+    expect(notes.get_by_role("listitem")).to_have_count(1)
+    expect(keep).to_be_visible()
+    remaining = objects()
+    assert remaining["send"] == reopened["send"] and remaining["wire"] == reopened["wire"]
+    assert remaining["map"]["topics"] == {
+        topic_id: topic if topic_id == "review-0" else {k: v for k, v in topic.items() if k != "note"}
+        for topic_id, topic in reopened["map"]["topics"].items()
+    }
+    close.click()
+    page.set_viewport_size({"width": 1200, "height": 800})
+    page.locator("#undo").click()
+    assert objects() == reopened
+    page.close()
+
+
+def verify_flow_images(context, url):
+    page = context.new_page()
+    page.on("dialog", lambda dialog: dialog.accept())
+    page.goto(url)
+    canvas = page.locator("#canvas")
+    seed = {"format": "mg-canvas.project", "version": 3, "id": "picture-flow-qa", "objects": [
+        {"id": "send", "kind": "shape", "at": {"x": 0, "y": 0}, "width": 160, "height": 100, "label": "提交"},
+        {"id": "review", "kind": "shape", "at": {"x": 260, "y": 20}, "label": "审核"},
+        {"id": "link", "kind": "connector", "from": "send", "to": "review"},
+    ]}
+    def reopen(data):
+        page.locator("#project-picker").set_input_files({"name": "flow.mgcanvas", "mimeType": "application/json", "buffer": data})
+        expect(page.locator("#status")).to_contain_text("项目已打开")
+
+    def selection():
+        return page.evaluate("""async () => (await mgCanvasTools.callTool('canvas_read',
+            {detail: 'full', ids: ['send', 'link']})).structuredContent.objects.map(row => row.object)""")
+
+    reopen(json.dumps(seed).encode())
+    layer = page.locator('#layers [data-id="send"]')
+    if not layer.is_visible():
+        page.locator("#toggle-layers").click()
+    original, link = selection()
+    menu = open_object_menu(page, source=layer)
+    expect(page.locator("#text-format-bar")).to_be_hidden()
+    svg = b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 40"><rect width="80" height="40" fill="#d21f57"/></svg>'
+    with page.expect_file_chooser() as chooser:
+        menu.get_by_role("menuitem", name="添加节点图片…", exact=True).click()
+    chooser.value.set_files({"name": "badge.svg", "mimeType": "image/svg+xml", "buffer": svg})
+    expect(page.locator("#status")).to_contain_text("节点图片已更新")
+    node, attached_link = selection()
+    assert node.pop("assetId") and node == original and attached_link == link
+    page.wait_for_function("""() => {
+      const canvas = document.querySelector('#canvas'), ctx = canvas.getContext('2d');
+      const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+      for (let i=0; i<data.length; i+=4) if(data[i]===210 && data[i+1]===31 && data[i+2]===87) return true;
+      return false;
+    }""")
+    open_header_disclosure(page, "file-history")
+    with page.expect_download() as export:
+        page.locator("#project-export-editable").click()
+    saved = export.value.path().read_bytes()
+    reopened = json.loads(saved)
+    assert base64.b64decode(reopened["assets"][0]["base64"]) == svg
+    reopen(saved)
+    assert selection()[0].get("assetId")
+    layer.click(button="right")
+    page.get_by_role("menuitem", name="节点图片", exact=True).click()
+    page.get_by_role("menuitem", name="移除节点图片").click()
+    assert selection() == [original, link]
+    canvas.press("Control+z")
+    assert selection()[0].get("assetId")
+    open_header_disclosure(page, "file-history")
+    page.locator("#project-export-png").click()
+    dialog = page.get_by_role("dialog", name="导出画板为 PNG")
+    dialog.get_by_role("combobox", name="导出倍率").select_option("4")
+    with page.expect_download() as export:
+        dialog.get_by_role("button", name="导出…").click()
+    assert png_size(export.value.path().read_bytes())[0] > 1600
+    page.close()
+
+
+def verify_html_export(browser, url):
+    fixture = json.loads((FIXTURE.parent / "M5R-Vector-Paths.mgcanvas").read_bytes())
+    doc = fixture["document"]
+    shape = doc["objects"]["flow-submit"]
+    shape["label"] = "中文 </script><p id=unexpected>"
+    hidden = shape | {"id": "hidden", "at": {"x": 9600, "y": 0}, "label": "仅编辑者可见"}
+    distant = shape | {"id": "distant", "at": {"x": 1600, "y": 0}}
+    doc["objects"].update(hidden=hidden, distant=distant)
+    doc["order"] += ["hidden", "distant"]
+    topics = doc["objects"]["mind-booking"]["topics"]
+    topics["topic-booking"].update(collapsed=True, childIds=["folded"])
+    topics["folded"] = {"id": "folded", "text": "折叠内容", "childIds": [], "collapsed": False}
+
+    with browser.new_context(accept_downloads=True) as workbench, TemporaryDirectory() as temp:
+        page = workbench.new_page()
+        page.add_init_script("localStorage.setItem('mgcanvas:workspace-theme','dark')")
+        page.goto(url)
+        page.locator("#project-picker").set_input_files({
+            "name": "只读示例.mgcanvas", "mimeType": "application/json",
+            "buffer": json.dumps(fixture).encode(),
+        })
+        expect(page.locator("#status")).to_contain_text("项目已打开")
+        layer = page.locator('#layers [data-id="hidden"]')
+        if not layer.is_visible():
+            page.locator("#toggle-layers").click()
+        layer.click(button="right")
+        page.get_by_role("menuitem", name="更多操作", exact=True).click()
+        page.get_by_role("menuitem", name="隐藏此层").click()
+        open_header_disclosure(page, "file-history")
+        with page.expect_download() as result:
+            page.locator("#project-export-html").click()
+        assert result.value.suggested_filename == "只读示例.html"
+        html = Path(temp) / result.value.suggested_filename
+        result.value.save_as(html)
+        content = html.read_text(encoding="utf-8")
+        assert "仅编辑者可见" not in content and "折叠内容" not in content
+
+        with browser.new_context(offline=True, has_touch=True, viewport={"width": 1100, "height": 750}) as offline:
+            viewer = offline.new_page()
+            errors, requests = [], []
+            viewer.on("pageerror", lambda error: errors.append(str(error)))
+            viewer.on("request", lambda request: requests.append(request.url))
+            viewer.goto(html.as_uri())
+            fit = viewer.get_by_role("button", name="适配画板")
+            expect(fit).to_be_enabled()
+            assert viewer.title() == "只读示例"
+            expect(viewer.locator("html")).to_have_attribute("data-theme", "dark")
+            expect(viewer.locator("#unexpected, input, textarea, [contenteditable]")).to_have_count(0)
+            assert requests == [html.as_uri()] and not errors, (requests, errors)
+            canvas, scale = viewer.locator("#board"), viewer.locator("#zoom")
+            frame = lambda: canvas.evaluate("canvas => canvas.toDataURL()")
+            full = frame()
+            fit_scale = int(scale.inner_text().rstrip("%"))
+            assert 0 < fit_scale < 100
+            size = canvas.bounding_box()
+            doc["order"].remove("hidden")
+            # Render directly from the source document at the same fit and device scale.
+            reference = page.evaluate("""async ({doc,assets,width,height}) => {
+                const {buildScene,groupBounds,fitBounds} = await import('/scene/board.js');
+                const {CanvasView} = await import('/renderers/canvas2d/canvas.js');
+                const scene = buildScene(doc);
+                const canvas = document.createElement('canvas');
+                const view = new CanvasView(canvas,{cardPlaceholders:true,overviewDetail:true});
+                view.setTheme('dark');
+                view.size(width,height,devicePixelRatio);
+                const bitmaps = new Map();
+                for (const [id,data] of Object.entries(assets)) {
+                    const bytes = Uint8Array.from(atob(data), byte => byte.charCodeAt(0));
+                    bitmaps.set(id,await createImageBitmap(new Blob([bytes],{type:doc.assets[id].mime})));
+                }
+                const camera = fitBounds(groupBounds(scene),width,height);
+                view.draw(scene,camera,[],undefined,id=>bitmaps.get(id));
+                return canvas.toDataURL();
+            }""", {"doc": doc, "assets": fixture["assets"], "width": size["width"], "height": size["height"]})
+            assert full == reference, "HTML fit should match the original canvas pixels"
+
+            viewer.get_by_role("button", name="放大", exact=True).click()
+            expect(scale).not_to_have_text(f"{fit_scale}%")
+            assert frame() != full
+            viewer.get_by_role("button", name="缩小", exact=True).click()
+            expect(scale).to_have_text(f"{fit_scale}%")
+            scale.click()
+            expect(scale).to_have_text("100%")
+            at_original_size = frame()
+            viewer.mouse.move(400, 260)
+            viewer.mouse.down()
+            viewer.mouse.move(485, 310, steps=5)
+            viewer.mouse.up()
+            viewer.wait_for_function("before => document.getElementById('board').toDataURL() !== before", arg=at_original_size)
+            viewer.mouse.wheel(0, -150)
+            expect(scale).not_to_have_text("100%")
+            before_pinch = scale.inner_text()
+            touch = offline.new_cdp_session(viewer)
+            for kind, radius in (("touchStart", 25), ("touchMove", 60), ("touchEnd", 0)):
+                points = [{"x": 500 + sign * radius, "y": 320, "id": i}
+                          for i, sign in enumerate((-1, 1))] if radius else []
+                touch.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": points})
+            expect(scale).not_to_have_text(before_pinch)
+            fit.click()
+            expect(scale).to_have_text(f"{fit_scale}%")
+            assert frame() == full
+            canvas.dblclick(position={"x": 300, "y": 200})
+            canvas.press("Delete")
+            assert frame() == full and not errors
+    print("Offline HTML export matches the original canvas and supports read-only zoom and pan.")
+
+
+def verify_png_export(context, url):
+    page = context.new_page()
+    page.goto(url)
+    seed = json.loads((FIXTURE.parent / "M5AF-Layer-Search.mgcanvas").read_bytes())
+    shape = seed["document"]["objects"]["s-0"]
+    shape.update(at={"x": -200, "y": -100}, label="中文细节")
+    remote = shape | {"id": "far", "at": {"x": 5000, "y": 0}, "label": "远处图层"}
+    seed["document"].update(objects={"s-0": shape, "far": remote}, order=["s-0", "far"])
+    page.locator("#project-picker").set_input_files({
+        "name": "高清画板.mgcanvas", "mimeType": "application/json",
+        "buffer": json.dumps(seed).encode(),
+    })
+    expect(page.locator("#status")).to_contain_text("项目已打开")
+    dialog = page.get_by_role("dialog", name="导出画板为 PNG")
+    scale = dialog.get_by_role("combobox", name="导出倍率")
+    submit = dialog.get_by_role("button", name="导出…")
+
+    def open_export():
+        open_header_disclosure(page, "file-history")
+        page.locator("#project-export-png").click()
+        expect(scale).to_be_focused()
+
+    open_export()
+    expect(dialog.locator("#png-export-size")).to_have_text("5358 × 200 像素")
+    scale.select_option("4")
+    expect(dialog.get_by_role("status").last).to_contain_text("超过导出上限")
+    expect(submit).to_be_disabled()
+    page.keyboard.press("Escape")
+    expect(dialog).to_be_hidden()
+
+    layer = page.locator('#layers [data-id="far"]')
+    if not layer.is_visible():
+        page.locator("#toggle-layers").click()
+    layer.click(button="right")
+    page.get_by_role("menuitem", name="更多操作", exact=True).click()
+    page.get_by_role("menuitem", name="隐藏此层").click()
+    page.locator("#canvas").focus()
+    page.locator("#zoom-in").click()
+
+    images = []
+    for factor in (1, 4):
+        open_export()
+        expect(scale).to_have_value("1")
+        scale.select_option(str(factor))
+        expect(dialog.locator("#png-export-size")).to_have_text(f"{158 * factor} × {100 * factor} 像素")
+        with page.expect_download() as result:
+            submit.click()
+        expect(dialog).to_be_hidden()
+        assert result.value.suggested_filename == "高清画板.png"
+        data = result.value.path().read_bytes()
+        assert png_size(data) == (158 * factor, 100 * factor)
+        images.append(base64.b64encode(data).decode("ascii"))
+
+    # A 4x export has freshly rasterized glyph edges inside the shape.
+    ink, changed = page.evaluate("""async ([small, large]) => {
+        const decode = data => createImageBitmap(new Blob(
+            [Uint8Array.from(atob(data), c => c.charCodeAt(0))], {type:'image/png'}));
+        const [one, four] = await Promise.all([decode(small),decode(large)]);
+        const c = new OffscreenCanvas(four.width,four.height).getContext('2d');
+        const crop = () => c.getImageData(46*4,38*4,66*4,24*4).data;
+        c.drawImage(four,0,0);
+        const actual = crop();
+        c.drawImage(one,0,0,four.width,four.height);
+        const stretched = crop();
+        let ink = 0, changed = 0;
+        for (let i=0;i<actual.length;i+=4) {
+            if (actual[i]<110) ink++;
+            if (Math.abs(actual[i]-stretched[i])>24) changed++;
+        }
+        return [ink,changed];
+    }""", images)
+    assert ink > 500 and changed > 150, (ink, changed)
+    page.close()
+
+
+def verify_canvas_focus(page):
+    canvas = page.locator("#canvas")
+    canvas.press("h")
+    expect(canvas).to_be_focused()
+    expect(canvas).to_have_css("outline-style", "none")
+    expect(page.locator("#tool-hand")).to_have_attribute("aria-pressed", "true")
+    canvas.press("v")
+    expect(page.locator("#tool-select")).to_have_attribute("aria-pressed", "true")
+
+
+def verify_right_pan(page):
+    seed = {"format": "mg-canvas.project", "version": 3, "id": "right-pan-qa", "objects": [
+        {"id": "node", "kind": "shape", "at": {"x": 0, "y": 0}, "width": 160, "height": 100, "label": "流程"},
+    ]}
+    page.locator("#project-picker").set_input_files({
+        "name": "right-pan.mgcanvas", "mimeType": "application/json", "buffer": json.dumps(seed).encode(),
+    })
+    expect(page.locator("#status")).to_contain_text("项目已打开")
+    canvas = page.locator("#canvas")
+    menu = page.locator("#arrange-menu")
+    bounds = canvas.bounding_box()
+
+    def read():
+        return page.evaluate("async () => (await mgCanvasTools.callTool('canvas_read')).structuredContent")
+
+    canvas.press("t")
+    tool = page.locator("#tool-text")
+    expect(tool).to_have_attribute("aria-pressed", "true")
+    before = read()
+    camera = before["viewport"]
+    x = round(bounds["x"] + camera["offset"]["x"] + 80 * camera["zoom"])
+    y = round(bounds["y"] + camera["offset"]["y"] + 50 * camera["zoom"])
+    page.mouse.move(x, y)
+    canvas.evaluate("""el => el.addEventListener('pointerdown', event => {
+        el.dispatchEvent(new PointerEvent('contextmenu', {pointerId: event.pointerId,
+            pointerType: event.pointerType, button: 2, clientX: event.clientX, clientY: event.clientY,
+            bubbles: true, cancelable: true}));
+    }, {once: true})""")
+    page.mouse.down(button="right")
+    expect(menu).to_be_hidden()
+    page.mouse.move(x + 44, y - 28)
+    drag = read()
+    assert drag["viewport"]["offset"] == {"x": camera["offset"]["x"] + 44, "y": camera["offset"]["y"] - 28}
+    page.mouse.move(x, y)
+    page.mouse.up(button="right")
+    expect(menu).to_be_hidden()
+    assert read()["viewport"] == camera
+
+    page.mouse.down(button="right")
+    page.mouse.move(x + 60, y + 38)
+    page.mouse.up(button="right")
+    expect(menu).to_be_hidden()
+    expect(tool).to_have_attribute("aria-pressed", "true")
+    after = read()
+    assert after["viewport"]["offset"] == {"x": camera["offset"]["x"] + 60, "y": camera["offset"]["y"] + 38}
+    for key in ("selection", "revision", "objects"):
+        assert after[key] == before[key]
+
+    canvas.press("v")
+    page.mouse.click(x + 60, y + 38, button="right")
+    layers = menu.get_by_role("menuitem", name="图层顺序", exact=True)
+    layers.focus()
+    page.keyboard.press("ArrowRight")
+    submenu = page.locator("#arrange-submenu")
+    expect(submenu.get_by_role("menuitem", name="置于顶层")).to_be_visible()
+    expect(submenu.get_by_role("menuitem", name="置于底层")).to_have_count(1)
+    expect(menu).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(layers).to_be_focused()
+    menu.get_by_role("menuitem", name="更多操作").click()
+    expect(submenu.get_by_role("menuitem", name="返回", exact=True)).to_be_hidden()
+    expect(submenu.get_by_role("menuitem", name="删除所选对象")).to_have_count(1)
+    expect(submenu.get_by_role("menuitem").last).to_have_accessible_name("删除所选对象")
+    page.keyboard.press("Escape")
+    page.keyboard.press("Escape")
+    expect(menu).to_be_hidden()
+
+    blank = (round(bounds["x"] + bounds["width"] / 4), round(bounds["y"] + bounds["height"] / 4))
+    page.mouse.move(*blank)
+    page.mouse.down(button="right")
+    page.evaluate("window.dispatchEvent(new Event('blur'))")
+    page.mouse.move(blank[0] + 20, blank[1])
+    page.mouse.up(button="right")
+    expect(menu).to_be_hidden()
+    assert read()["viewport"] == after["viewport"]
+
+    page.mouse.move(*blank)
+    page.mouse.down(button="right")
+    expect(menu).to_be_hidden()
+    page.mouse.move(blank[0] + 1, blank[1])
+    page.mouse.up(button="right")
+    expect(menu.get_by_role("menuitem", name="添加流程节点")).to_be_visible()
+    assert read()["viewport"] == after["viewport"]
+    page.keyboard.press("Escape")
 
 
 def verify(context, url):
@@ -28,11 +545,22 @@ def verify(context, url):
     page.goto(url)
     expect(page.locator("#root #canvas")).to_be_visible()
     expect(page.locator("#project-open")).to_be_enabled()
+    verify_canvas_focus(page)
+    verify_right_pan(page)
     page.locator("#project-picker").set_input_files(FIXTURE)
     expect(page.locator("#status")).to_contain_text("项目已打开")
     expected = json.loads(FIXTURE.read_bytes())
-    actual = page.evaluate("mgCanvasTools.callTool('canvas_read')")
-    assert actual["structuredContent"]["board"]["id"] == expected["document"]["id"]
+    actual = page.evaluate("async () => (await mgCanvasTools.callTool('canvas_read')).structuredContent")
+    assert actual["board"]["id"] == expected["document"]["id"]
+    expect(page.get_by_role("navigation", name="工程页面")).to_have_count(0)
+    withdrawn = {"format": expected["format"], "version": 2, "activePageId": "review",
+                 "pages": [expected | {"id": "review", "title": "校阅"}]}
+    page.locator("#project-picker").set_input_files({
+        "name": "withdrawn.mgcanvas", "mimeType": "application/json", "buffer": json.dumps(withdrawn).encode(),
+    })
+    expect(page.locator("#status")).to_contain_text("不支持此项目格式")
+    after = page.evaluate("async () => (await mgCanvasTools.callTool('canvas_read')).structuredContent")
+    assert (after["revision"], after["board"], after["objects"]) == (actual["revision"], actual["board"], actual["objects"])
     page.locator("#fit").click()
     layer = page.locator('#layers [data-id="flow-submit"]')
     if not layer.is_visible():
@@ -43,7 +571,20 @@ def verify(context, url):
     page.get_by_role("button", name="清空图层搜索").click()
     expect(page.locator("#layers .layer")).to_have_count(len(expected["document"]["objects"]))
     layer.click()
-    page.locator("#text-format-bar").get_by_role("button", name="节点文字", exact=True).click()
+    open_object_section(page, "节点文字")
+    direction = page.locator('select[name="flow-label-direction"]')
+    expect(direction).to_have_value("horizontal")
+    expect(page.get_by_role("spinbutton", name="字号", exact=True)).to_have_value("13")
+    expect(page.get_by_role("combobox", name="字重", exact=True)).to_have_value("")
+    direction.select_option("vertical")
+    expect(direction).to_have_value("vertical")
+    result = page.evaluate("""async () => (await mgCanvasTools.callTool('canvas_read',
+        {detail: 'full', ids: ['flow-submit']})).structuredContent""")
+    assert result["objects"][0]["object"]["labelDirection"] == "vertical", result
+    page.locator("#undo").click()
+    if not direction.is_visible():
+        open_object_section(page, "节点文字")
+    expect(direction).to_have_value("horizontal")
     label = page.get_by_role("textbox", name="节点文字", exact=True)
     label.fill("React QA")
     label.press("Enter")
@@ -51,10 +592,129 @@ def verify(context, url):
     page.locator("#undo").click()
     expect(layer).to_contain_text(expected["document"]["objects"]["flow-submit"]["label"])
     with page.expect_download() as downloaded:
+        open_header_disclosure(page, "file-history")
         page.locator("#project-export").click()
-    saved = json.loads(downloaded.value.path().read_bytes())
+    archive = downloaded.value.path().read_bytes()
+    assert archive.startswith(b"PK\x03\x04")
+    saved = project_payload(archive)
+    assert saved["version"] == 1 and "pages" not in saved and "activePageId" not in saved
     assert saved["document"] == expected["document"] and saved["assets"] == expected["assets"]
+    with page.expect_download() as downloaded:
+        open_header_disclosure(page, "file-history")
+        page.locator("#project-export-editable").click()
+    editable = json.loads(downloaded.value.path().read_bytes())
+    assert editable["version"] == 3 and [item["id"] for item in editable["objects"]] == expected["document"]["order"]
+    assert editable["assets"][0]["base64"] == expected["assets"]["asset-1"]
+    device = next(item for item in editable["objects"] if item["id"] == "flow-submit")
+    device["label"] = "接入交换机\n话务席\n端口 26"
+    page.on("dialog", lambda dialog: dialog.accept())
+    page.locator("#project-picker").set_input_files({
+        "name": "editable.mgcanvas", "mimeType": "application/json", "buffer": json.dumps(editable).encode(),
+    })
+    expect(page.locator("#status")).to_contain_text("项目已打开")
+    expect(layer).to_contain_text("接入交换机")
+    layer.click()
+    page.locator("#canvas").press("F2")
+    inline = page.get_by_role("textbox", name="流程节点名称", exact=True)
+    expect(inline).to_have_value(device["label"])
+    inline.evaluate("el => { const n = el.value.indexOf('\\n'); el.setSelectionRange(n, n + 1) }")
+    inline.press("Shift+Enter")
+    expect(inline).to_have_value(device["label"])
+    inline.press("Control+End")
+    inline.press("Backspace")
+    inline.press("7")
+    inline.press("Enter")
+    expect(inline).to_be_hidden()
+    open_object_section(page, "节点文字")
+    expect(label).to_have_value(device["label"].replace("26", "27"))
+    label.press("Control+End")
+    label.press("Backspace")
+    label.press("8")
+    label.press("Enter")
+    device["label"] = device["label"].replace("26", "28")
+    size = page.get_by_role("spinbutton", name="字号", exact=True)
+    weight = page.get_by_role("combobox", name="字重", exact=True)
+    size.fill("73")
+    expect(size).to_have_attribute("aria-invalid", "true")
+    size.fill("24")
+    size.press("Enter")
+    weight.select_option("400")
+    weight.select_option("")
+    expect(weight).to_have_value("")
+    weight.select_option("400")
+    device.update(labelFontSize=24, labelFontWeight=400)
+    page.locator("#canvas").press("F2")
+    expect(inline).to_have_css("font-weight", "400")
+    inline.press("Escape")
+
+    edge = next(item for item in editable["objects"] if item["id"] == "flow-first")
+    edge_layer = page.locator('#layers [data-id="flow-first"]')
+    if not edge_layer.is_visible():
+        page.locator("#toggle-layers").click()
+    edge_layer.click()
+    open_object_section(page, "标签")
+    caption = page.get_by_role("textbox", name="连线标签", exact=True)
+    caption.fill("通过")
+    caption.press("Enter")
+    size.fill("20")
+    size.press("Enter")
+    weight.select_option("700")
+    edge.update(label="通过", labelFontSize=20, labelFontWeight=700)
+    with page.expect_download() as downloaded:
+        open_header_disclosure(page, "file-history")
+        page.locator("#project-export-editable").click()
+    exported = downloaded.value.path().read_bytes()
+    assert json.loads(exported) == editable
+    page.locator("#project-picker").set_input_files({
+        "name": "reopened.mgcanvas", "mimeType": "application/json", "buffer": exported,
+    })
+    expect(page.locator("#project-title")).to_have_text("reopened")
+    reopened = page.evaluate("""async () => (await mgCanvasTools.callTool('canvas_read',
+        {detail: 'full', ids: ['flow-submit', 'flow-first']})).structuredContent""")
+    rows = {row["id"]: row["object"] for row in reopened["objects"]}
+    for item in (device, edge):
+        assert all(rows[item["id"]][field] == item[field] for field in ("label", "labelFontSize", "labelFontWeight"))
+
+    drawings = ROOT / "docs/fixtures/M5R-Vector-Paths.mgcanvas"
+    page.locator("#project-picker").set_input_files(drawings)
+    expect(page.locator("#project-title")).to_have_text(drawings.stem)
+    with page.expect_download() as downloaded:
+        open_header_disclosure(page, "file-history")
+        page.get_by_role("button", name="导出为 Markdown…", exact=True).click()
+    assert downloaded.value.suggested_filename == drawings.stem + ".md"
+    markdown = downloaded.value.path().read_text(encoding="utf-8")
+    assert markdown.startswith(f"# {drawings.stem}\n")
+    assert "### 会议室预约" in markdown and "- 提交预约 → 审核" in markdown
+    assert "触摸验收：审核 → 显示预约待连接" in markdown
+    assert "手写笔迹 1 条" in markdown and "矢量路径 2 条" in markdown
+    payloads = [line.split("base64,", 1)[1] for line in markdown.splitlines() if "]: data:image/" in line]
+    assert len(payloads) == 2
+    assert payloads[0] == expected["assets"]["asset-1"]
+    assert base64.b64decode(payloads[1]).startswith(b"\x89PNG\r\n\x1a\n")
     assert not errors, errors
+    page.close()
+
+
+def verify_editable_desktop_save(context, url, invoke_on):
+    page = context.new_page()
+    page.goto(url)
+    fixture = ROOT / "docs/fixtures/Editable-Project.mgcanvas"
+    opened = invoke_on(page, "open", fileName=fixture.name, encoded=fixture.read_text(encoding="utf-8"), fileId="editable-file")
+    assert opened["ok"], opened
+    result = invoke_on(page, "call", name="canvas_edit", arguments={
+        "baseRevision": opened["revision"], "operationId": "edit-readable-file",
+        "operations": [{"op": "update", "id": "request", "fields": {"label": "保存新版工程"}}],
+    })
+    assert result["ok"], result
+    native_menu(page, "save")
+    page.wait_for_function("() => desktopTestFiles.saves.length === 1")
+    save = page.evaluate("desktopTestFiles.saves[0]")
+    assert save["fileId"] == "editable-file" and save["mode"] == "current"
+    assert save["encoded"].startswith("MG-CANVAS-ZIP/1\n")
+    data = project_payload(save["encoded"])
+    assert data["document"]["objects"]["request"]["label"] == "保存新版工程"
+    page.evaluate("fileName => desktopTestFiles.finish({fileId: 'editable-file', fileName})", fixture.name)
+    expect(page.locator("#status")).to_have_text("已保存到工程文件")
     page.close()
 
 
@@ -65,12 +725,337 @@ def preview_file():
     return ROOT / "dist" / name
 
 
+def verify_topic_connect(context, url):
+    page = context.new_page()
+    page.goto(url)
+    topics = {
+        name: {"id": name, "text": name, "childIds": children, "collapsed": False,
+               "appearance": {"width": width}}
+        for name, children, width in (("root", ["branch"], 126), ("branch", ["group"], 84),
+                                      ("group", ["leaf"], 74), ("leaf", [], 110))
+    }
+    mind = {"id": "map", "kind": "mindmap", "origin": {"x": 0, "y": 0}, "rootId": "root", "layout": "right", "topics": topics}
+    shape = {"id": "step", "kind": "shape", "shape": "rect", "at": {"x": 785, "y": -10},
+             "width": 120, "height": 60, "rotation": 0, "cornerRadius": 8, "fill": "#dee9fd", "stroke": "#627ba8", "label": "流程步骤"}
+    fixture = {"format": "mg-canvas.project", "version": 1, "assets": {}, "document": {
+        "schemaVersion": 1, "id": "topic-connect", "theme": "paper", "assets": {},
+        "order": ["map", "step"], "objects": {"map": mind, "step": shape},
+    }}
+    picker = page.locator("#project-picker")
+    picker.set_input_files({"name": "topic-connect.mgcanvas", "mimeType": "application/json", "buffer": json.dumps(fixture).encode()})
+    expect(page.locator("#status")).to_contain_text("项目已打开")
+    page.locator("#fit").click()
+    read = """async kind => (await mgCanvasTools.callTool('canvas_read', kind ? {kind} : {})).structuredContent"""
+    camera = page.evaluate(read)["viewport"]
+    canvas = page.locator("#canvas")
+    bounds = canvas.bounding_box()
+
+    def local(x, y):
+        return [camera["offset"]["x"] + x * camera["zoom"], camera["offset"]["y"] + y * camera["zoom"]]
+
+    def drag(source, target):
+        page.mouse.move(source[0] + bounds["x"], source[1] + bounds["y"])
+        page.mouse.down()
+        page.mouse.move(target[0] + bounds["x"], target[1] + bounds["y"])
+        page.mouse.up()
+
+    # The fixed widths put the third-level topic's outer underline tip at (605.65, 13.5).
+    leaf = local(605.65, 13.5)
+    marker = """(point) => {
+        const canvas = document.querySelector('#canvas'), r = canvas.width / canvas.clientWidth;
+        const [x, y] = point;
+        const pixels = canvas.getContext('2d').getImageData(Math.round((x + 1) * r), Math.round((y - 3) * r),
+            Math.ceil(6 * r), Math.ceil(6 * r)).data;
+        const accent = parseInt(getComputedStyle(canvas).getPropertyValue('--focus').trim().slice(1), 16);
+        for (let i = 0; i < pixels.length; i += 4) {
+            if (((pixels[i] << 16) | (pixels[i+1] << 8) | pixels[i+2]) === accent) return true;
+        }
+        return false;
+    }"""
+    assert not page.evaluate(marker, leaf)
+    page.locator("#tool-connect").click()
+    page.wait_for_function(marker, arg=leaf)
+    step = local(785, 20)
+    drag(leaf, step)
+    first, = page.evaluate(read, "connector")["objects"]
+    topic_anchor = {"kind": "anchor", "objectId": "map", "topicId": "leaf", "portId": "east"}
+    step_anchor = {"kind": "anchor", "objectId": "step", "portId": "west"}
+    assert first["from"] == topic_anchor and first["to"] == step_anchor
+    drag(step, local(174, 0))
+    first, second = page.evaluate(read, "connector")["objects"]
+    assert second["from"] == step_anchor
+    assert second["to"] == {**topic_anchor, "topicId": "branch", "portId": "west"}
+    page.locator("#undo").click()
+    assert [line["id"] for line in page.evaluate(read, "connector")["objects"]] == [first["id"]]
+    with page.expect_download() as download:
+        open_header_disclosure(page, "file-history")
+        page.locator("#project-export").click()
+    saved = download.value.path().read_bytes()
+    page.once("dialog", lambda dialog: dialog.accept())
+    picker.set_input_files({"name": "topic-reopen.mgcanvas", "mimeType": "application/json", "buffer": saved})
+    expect(page.locator("#status")).to_contain_text("项目已打开")
+    reopened, = page.evaluate(read, "connector")["objects"]
+    assert reopened["from"] == topic_anchor and reopened["to"] == step_anchor
+    page.close()
+
+
+def native_menu(page, action):
+    page.evaluate("action => window.dispatchEvent(new CustomEvent('mgcanvas-menu', {detail: action}))", action)
+
+
+def verify_native_shell(page):
+    expect(page.locator(".native-workspace #viewport")).to_be_visible()
+    expect(page.locator(".header, #layers-panel, #toggle-layers, #save")).to_have_count(0)
+    expect(page.get_by_role("banner", name="工作台菜单")).to_be_visible()
+    verify_canvas_focus(page)
+    expect(page.locator('#fullscreen, [data-workbench-command="fullscreen"]')).to_have_count(0)
+    window = page.viewport_size
+    canvas = page.locator("#canvas")
+    navigation = page.locator("#canvas-navigation")
+    zoom = navigation.get_by_role("group", name="缩放", exact=True)
+    zoom_out, reset, zoom_in = (zoom.locator(selector) for selector in ("#zoom-out", "#zoom-reset", "#zoom-in"))
+    ratio = reset.locator("#zoom-read")
+    fit = navigation.locator("#fit")
+    for width in (1280, 800, 480, 400):
+        page.set_viewport_size({"width": width, "height": 420 if width <= 480 else window["height"]})
+        board = canvas.bounding_box()
+        nav = navigation.bounding_box()
+        assert 0 < nav["y"] - board["y"] <= 16, (width, board, nav)
+        assert 0 < board["x"] + board["width"] - nav["x"] - nav["width"] <= 16, (width, board, nav)
+        gap = [(board["x"] + nav["x"]) / 2, nav["y"] + nav["height"] / 2]
+        assert canvas.evaluate("(el, [x, y]) => document.elementFromPoint(x, y) === el", gap), width
+        minus, percent, plus = (button.bounding_box() for button in (zoom_out, reset, zoom_in))
+        assert minus["x"] + minus["width"] == percent["x"]
+        assert percent["x"] + percent["width"] == plus["x"]
+        dock = page.locator(".main-tools").bounding_box()
+        assert 0 < board["y"] + board["height"] - dock["y"] - dock["height"] <= 16, (width, board, dock)
+        for button in (fit, zoom_out, reset, zoom_in, page.locator("#tool-select")):
+            point = button.bounding_box()
+            x, y = point["x"] + point["width"] / 2, point["y"] + point["height"] / 2
+            assert button.evaluate("(el, [x, y]) => el.contains(document.elementFromPoint(x, y))", [x, y]), width
+    page.locator("#toggle-creation").click()
+    expect(page.locator("#creation-tools")).to_be_visible()
+    creation = page.locator("#creation-tools").bounding_box()
+    assert creation["y"] + creation["height"] <= dock["y"], (creation, dock)
+    page.locator("#toggle-creation").click()
+    page.set_viewport_size(window)
+
+    reset.click()
+    expect(ratio).to_have_text("100%")
+    zoom_out.hover()
+    expect(navigation).to_have_css("opacity", "1")
+    zoom_out.click()
+    expect(ratio).to_have_text("80%")
+    page.mouse.move(window["width"] / 2, window["height"] / 2)
+    expect(navigation).to_have_css("opacity", "0.65")
+    fit.press("Tab")
+    expect(zoom_out).to_be_focused()
+    expect(navigation).to_have_css("opacity", "1")
+    zoom_in.click()
+    expect(ratio).to_have_text("100%")
+    native_menu(page, "zoom-in")
+    expect(ratio).to_have_text("125%")
+    reset.click()
+    expect(ratio).to_have_text("100%")
+    zoom_in.click()
+    fit.click()
+    expect(ratio).to_have_text("100%")
+    zoom_out.click()
+    canvas.press("0")
+    expect(ratio).to_have_text("100%")
+
+    view_toggle = page.locator("#diagnostics-toggle")
+    view = page.locator("#view-settings")
+    native_menu(page, "view-options")
+    expect(view).to_be_visible()
+    expect(view_toggle).to_be_focused()
+    assert page.evaluate("desktopTestFiles.themes.at(-1)") == "dark"
+    page.locator("#theme-dark").check()
+    expect(page.locator("html")).to_have_attribute("data-workspace-theme", "dark")
+    page.locator("#theme-light").check()
+    expect(page.locator("html")).to_have_attribute("data-workspace-theme", "light")
+    assert page.evaluate("desktopTestFiles.themes.at(-1)") == "light"
+    page.emulate_media(forced_colors="active")
+    page.wait_for_function("() => desktopTestFiles.themes.at(-1) === null")
+    page.emulate_media(forced_colors="none")
+    page.wait_for_function("() => desktopTestFiles.themes.at(-1) === 'light'")
+    page.locator("#theme-system").check()
+    page.emulate_media(color_scheme="dark")
+    page.wait_for_function("() => desktopTestFiles.themes.at(-1) === 'dark'")
+    page.emulate_media(color_scheme="light")
+    page.wait_for_function("() => desktopTestFiles.themes.at(-1) === 'light'")
+    snap = view.get_by_role("switch", name="拖动吸附")
+    expect(snap).not_to_be_checked()
+    snap.press("Space")
+    expect(snap).to_be_checked()
+    expect(snap).to_be_focused()
+    assert page.evaluate("localStorage.getItem('mg-canvas:workspace-drag-snap')") == "on"
+    snap.press("Space")
+    expect(snap).not_to_be_checked()
+    view.get_by_role("button", name="关闭视图设置").click()
+    expect(view).to_be_hidden()
+    expect(view_toggle).to_be_focused()
+
+    settings_toggle = page.locator("#desktop-settings-open")
+    settings = page.get_by_role("dialog", name="设置")
+    for size in (window, {"width": 320, "height": 400}):
+        page.set_viewport_size(size)
+        caption = page.get_by_role("group", name="窗口控制")
+        for label in ("最小化", "最大化", "关闭窗口"):
+            box = caption.get_by_role("button", name=label).bounding_box()
+            assert box and box["y"] == 0 and box["x"] + box["width"] <= size["width"], (size, label, box)
+        view_toggle.click()
+        view_box = view.bounding_box()
+        settings_toggle.click()
+        expect(view).to_be_hidden()
+        expect(settings).to_be_visible()
+        box = settings.bounding_box()
+        for key in ("x", "y", "width"):
+            assert abs(box[key] - view_box[key]) < 1, (size, box, view_box)
+        assert 0 <= box["x"] and box["x"] + box["width"] <= size["width"], (size, box)
+        page.keyboard.press("Escape")
+        expect(settings).to_be_hidden()
+        expect(settings_toggle).to_be_focused()
+    page.set_viewport_size(window)
+
+
+def verify_windows_file_center(page):
+    center = page.locator("#desktop-file-center")
+    trigger = page.locator("#desktop-file")
+    trigger.press("Enter")
+    expect(center.get_by_role("heading", name="开始", exact=True)).to_be_visible()
+    expect(center.get_by_text("版本 98.76.54", exact=True)).to_be_visible()
+    expect(center.get_by_role("button", name="返回画板")).to_be_focused()
+    expect(center.get_by_role("button", name="开始", exact=True)).to_have_attribute("aria-current", "page")
+    expect(page.locator("#viewport")).to_have_attribute("inert", "")
+    caption = page.get_by_role("group", name="窗口控制")
+    caption.get_by_role("button", name="最小化").click()
+    assert page.evaluate("desktopTestFiles.minimizeRequests") == 1
+    caption.get_by_role("button", name="最大化").click()
+    expect(caption.get_by_role("button", name="还原窗口")).to_be_visible()
+    expect(center).to_be_visible()
+    caption.get_by_role("button", name="还原窗口").click()
+    expect(caption.get_by_role("button", name="最大化")).to_be_visible()
+    center.get_by_role("button", name="新建", exact=True).click()
+    expect(center.get_by_role("heading", name="新建画板")).to_be_visible()
+    expect(center.locator('[data-workbench-command="project-new"]')).to_be_visible()
+    center.get_by_role("button", name="打开", exact=True).click()
+    expect(center.get_by_role("heading", name="打开工程")).to_be_visible()
+    expect(center.get_by_role("heading", name="最近打开")).to_be_visible()
+    recent = "C:/Boards/最近使用的工程.mgcanvas"
+    center.get_by_role("button", name="最近使用的工程.mgcanvas").click()
+    expect(center).to_be_hidden()
+    assert page.evaluate("desktopTestFiles.openCalls.at(-1).recent") == recent
+
+    trigger.click()
+    center.get_by_role("button", name="恢复", exact=True).click()
+    expect(center.get_by_text("没有可恢复的未命名画板。")).to_be_visible()
+    center.get_by_role("button", name="导出", exact=True).click()
+    expect(center.get_by_role("heading", name="导出画板", exact=True)).to_be_visible()
+    expect(center.get_by_role("button", name="PowerPoint")).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(center).to_be_hidden()
+    expect(trigger).to_be_focused()
+    expect(page.locator("#viewport")).not_to_have_attribute("inert", "")
+
+    page.keyboard.press("Control+o")
+    assert page.evaluate("desktopTestFiles.openCalls.at(-1).recent ?? null") is None
+    page.locator(".desktop-toolbar-nav").get_by_text("视图", exact=True).click()
+    page.locator('.desktop-toolbar-nav [data-workbench-command="zoom-in"]').click()
+    expect(page.locator("#zoom-read")).to_have_text("125%")
+    page.locator("#zoom-reset").click()
+
+
 def verify_desktop_bridge(context, url):
     # Exercise the official Tauri JS wrapper against a queue in this isolated context.
     context.add_init_script("""{
-      const state = {next: null, serial: 0, jobs: [], replies: new Map()};
+      const state = {next: null, serial: 0, jobs: [], replies: new Map(),
+        preferences: {openMode: "newWindow", startup: "blank", recentProjects: ["C:/Boards/最近使用的工程.mgcanvas"]}};
+      const currentView = () => ({label: new URLSearchParams(location.search).get("window") || "main"});
+      const files = window.desktopTestFiles = {
+        saves: [], checkpoints: [], bindings: [], draftReads: [], exports: {}, themes: [], openCalls: [], closeRequests: 0,
+        maximized: false, minimizeRequests: 0,
+        finish(result, error) {
+          const save = state.save;
+          state.save = undefined;
+          if (error) save.reject(error);
+          else save.resolve(result);
+        },
+      };
+      if (currentView().label === "project-open-first-frame") {
+        // A hidden WebView2 can suppress animation frames while the project is opening.
+        Object.defineProperty(document, "hidden", {value: true});
+        window.requestAnimationFrame = () => 0;
+        const drawImage = CanvasRenderingContext2D.prototype.drawImage;
+        files.paintedImages = 0;
+        CanvasRenderingContext2D.prototype.drawImage = function (...args) {
+          drawImage.apply(this, args);
+          if (this.canvas.id === "canvas") files.paintedImages++;
+        };
+      }
       window.isTauri = true;
-      window.__TAURI_INTERNALS__ = {invoke: (command, args) => {
+      window.__TAURI_INTERNALS__ = {
+        metadata: {get currentWebview() { return currentView(); }, get currentWindow() { return currentView(); }},
+        invoke: (command, args, options) => {
+        if (command === "plugin:app|version") return Promise.resolve("98.76.54");
+        if (command === "plugin:window|is_maximized") return Promise.resolve(files.maximized);
+        if (command === "plugin:window|minimize") {
+          files.minimizeRequests++;
+          return Promise.resolve();
+        }
+        if (command === "plugin:window|toggle_maximize") {
+          files.maximized = !files.maximized;
+          return Promise.resolve();
+        }
+        if (command === "plugin:window|set_theme") {
+          files.themes.push(args.value);
+          return Promise.resolve();
+        }
+        if (command === "desktop_new_project") {
+          window.open("/index.html?window=project-" + crypto.randomUUID(), "_blank");
+          return Promise.resolve();
+        }
+        if (command === "desktop_open_project") {
+          files.openCalls.push(args);
+          return Promise.resolve(args.copy ? files.imported : {ok: false, code: "CANCELLED"});
+        }
+        if (command === "desktop_close_project") {
+          files.closeRequests++;
+          return Promise.resolve();
+        }
+        if (command === "desktop_project_settings") {
+          if (args.change) state.preferences[args.change.key] = args.change.value;
+          return Promise.resolve({...state.preferences});
+        }
+        if (command === "desktop_save_project") {
+          if (state.save) throw Error("Overlapping desktop saves");
+          files.saves.push(args);
+          return new Promise((resolve, reject) => { state.save = {resolve, reject}; });
+        }
+        if (command === "desktop_export_document") {
+          const format = options.headers['x-mgcanvas-format'];
+          if (files.cancelNextExport) {
+            files.cancelNextExport = false;
+            return Promise.resolve(null);
+          }
+          files.exports[format] = Array.from(args);
+          const title = decodeURIComponent(options.headers['x-mgcanvas-title']);
+          const extension = format === "mgcanvas-editable" ? "mgcanvas" : format;
+          return Promise.resolve(`${title}.${extension}`);
+        }
+        if (command === "desktop_checkpoint") {
+          files.checkpoints.push(args);
+          return Promise.resolve(null);
+        }
+        if (command === "desktop_bind_project") {
+          files.bindings.push(args);
+          return Promise.resolve();
+        }
+        if (command === "desktop_drafts") {
+          files.draftReads.push(args?.draftId ?? null);
+          return Promise.resolve([]);
+        }
+        if (command === "desktop_project_update") return {kind: "current"};
         if (command === "desktop_next") {
           if (state.next) throw Error("Overlapping desktop polls");
           return state.jobs.length ? state.jobs.shift() : new Promise(resolve => { state.next = resolve; });
@@ -91,38 +1076,58 @@ def verify_desktop_bridge(context, url):
           next(job);
         } else state.jobs.push(job);
       });
-      const startup = sessionStorage.getItem("desktop-test-startup");
-      if (startup) {
-        sessionStorage.removeItem("desktop-test-startup");
-        window.startupOpen = window.desktopTest(["open", JSON.parse(startup)]);
-      }
     }""")
     page = context.new_page()
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
+    dialogs = []
+    page.on("dialog", lambda dialog: (dialogs.append(dialog.message), dialog.dismiss()))
     page.goto(url)
 
-    def invoke(action, **args):
-        return page.evaluate("""request => Promise.race([
+    def invoke_on(target, action, **args):
+        return target.evaluate("""request => Promise.race([
           window.desktopTest(request),
           new Promise((_, reject) => setTimeout(() => reject(Error("Desktop request timed out: " + request[0])), 10000))
         ])""", [action, args])
 
+    def invoke(action, **args):
+        return invoke_on(page, action, **args)
+
+    first_frame = context.new_page()
+    first_frame.goto(url + "?window=project-open-first-frame")
+    picture = ROOT / "docs/fixtures/M5AE-Image-Cache.mgcanvas"
+    result = invoke_on(first_frame, "open", fileName=picture.name, encoded=picture.read_text(encoding="utf-8"),
+                       fileId="first-frame-file", firstFrame=True)
+    assert result["ok"], result
+    assert first_frame.evaluate("desktopTestFiles.paintedImages") > 0
+    first_frame.close()
+
     encoded = FIXTURE.read_text(encoding="utf-8")
     expected = json.loads(encoded)
     original = expected["document"]["objects"]["flow-submit"]["label"]
-    opened = invoke("open", fileName=FIXTURE.name, encoded="\ufeff" + encoded)
+    assert not project_payload(invoke("snapshot")["encoded"])["document"]["order"]
+    assert page.evaluate("desktopTestFiles.draftReads") == []
+    verify_native_shell(page)
+    assert page.evaluate("desktopTestFiles.draftReads") != []
+    verify_windows_file_center(page)
+    opened = invoke("open", fileName=FIXTURE.name, encoded="\ufeff" + encoded, fileId="original-file")
     assert opened["ok"], opened
     expect(page.locator("#status")).to_contain_text("项目已打开")
     expect(page.locator("#canvas")).to_be_focused()
     expect(page.locator("#project-title")).to_have_text(expected.get("title", FIXTURE.stem))
+    native_menu(page, "save")
+    expect(page.locator("#status")).to_have_text("保存中…")
+    page.wait_for_function("() => desktopTestFiles.saves.length === 1")
+    assert page.evaluate("desktopTestFiles.saves[0].fileId") == "original-file"
+    page.evaluate("fileName => desktopTestFiles.finish({fileId: 'original-file', fileName})", FIXTURE.name)
+    expect(page.locator("#status")).to_have_text("已保存到工程文件")
     assert {tool["name"] for tool in invoke("tools")["tools"]} == {
         "canvas_read", "canvas_edit", "canvas_draw_flow", "canvas_history", "canvas_view"}
 
     def snapshot():
         reply = invoke("snapshot")
         assert reply["ok"] and reply["fileName"] == FIXTURE.name, reply
-        return reply["revision"], json.loads(reply["encoded"])
+        return reply["revision"], project_payload(reply["encoded"])
 
     def read():
         return invoke("call", name="canvas_read", arguments={"ids": ["flow-submit", "flow-first", "mind-booking", "qa-picture"]})
@@ -131,6 +1136,10 @@ def verify_desktop_bridge(context, url):
     assert revision == opened["revision"] == read()["revision"]
     assert project["document"] == expected["document"] and project["assets"] == expected["assets"]
     assert {item["kind"] for item in read()["objects"]} == {"shape", "connector", "mindmap", "image"}
+    verify_auto_named_desktop(page, invoke_on)
+    verify_new_desktop_project(page, invoke_on)
+    verify_editable_desktop_save(context, url, invoke_on)
+    assert snapshot() == (revision, project)
     assert invoke("open", fileName="invalid.mgcanvas", encoded="{}")["code"] == "INVALID"
     # Preserve PNG container framing but corrupt its compressed image payload.
     corrupt = json.loads(encoded)
@@ -139,32 +1148,35 @@ def verify_desktop_bridge(context, url):
     start = damaged.index(b"IDAT") + 4
     damaged[start:start+2] = b"\x00\x00"
     corrupt["assets"][asset_id] = base64.b64encode(damaged).decode()
-    assert invoke("open", fileName="invalid-image.mgcanvas", encoded=json.dumps(corrupt))["code"] == "INVALID"
+    assert invoke("open", fileName="invalid-image.mgcanvas", encoded=json.dumps(corrupt), fileId="invalid-image")["code"] == "INVALID"
     assert snapshot() == (revision, project)
 
-    layer = page.locator('#layers [data-id="flow-submit"]')
-    if not layer.is_visible():
-        page.locator("#toggle-layers").click()
     ops = [{"op": "update", "id": "flow-submit", "fields": {"label": "桌面 API 修改"}}]
     batch = {"baseRevision": revision, "operationId": "desktop-edit", "operations": ops}
     remote = invoke("call", name="canvas_edit", arguments=batch)
     assert remote["ok"] and not remote["replayed"], remote
-    expect(layer).to_contain_text("桌面 API 修改")
+    assert read()["objects"][0]["label"] == "桌面 API 修改"
     stale = invoke("call", name="canvas_edit", arguments={**batch, "operationId": "desktop-stale"})
     assert stale["code"] == "STALE", stale
 
-    layer.click()
-    page.locator("#text-format-bar").get_by_role("button", name="节点文字", exact=True).click()
+    view = invoke("call", name="canvas_view", arguments={"action": "locate", "ids": ["flow-submit"]})["viewport"]
+    node = project["document"]["objects"]["flow-submit"]
+    page.locator("#canvas").click(position={
+        "x": view["offset"]["x"] + view["zoom"] * (node["at"]["x"] + node["width"] / 2),
+        "y": view["offset"]["y"] + view["zoom"] * (node["at"]["y"] + node["height"] / 2),
+    })
+    open_object_section(page, "节点文字")
     label = page.get_by_role("textbox", name="节点文字", exact=True)
+    current_project = json.dumps(snapshot()[1])
     label.focus()
     label.dispatch_event("compositionstart")
     label.fill("桌面手动草稿")
-    busy = invoke("open", fileName="other.mgcanvas", encoded=encoded)
+    busy = invoke("open", fileName=FIXTURE.name, encoded=current_project, fileId="busy-file")
     assert busy["code"] == "BUSY" and "INSPECTOR_DRAFT" in busy["blockingReasons"], busy
     assert snapshot()[1]["document"]["objects"]["flow-submit"]["label"] == "桌面 API 修改"
     label.dispatch_event("compositionend")
     label.press("Enter")
-    expect(layer).to_contain_text("桌面手动草稿")
+    assert read()["objects"][0]["label"] == "桌面手动草稿"
     current = read()["revision"]
     replay = invoke("call", name="canvas_edit", arguments=batch)
     assert replay["replayed"] and replay["revision"] == current and replay["appliedRevision"] == remote["appliedRevision"]
@@ -173,40 +1185,592 @@ def verify_desktop_bridge(context, url):
     history = invoke("call", name="canvas_history", arguments={
         "baseRevision": current, "operationId": "desktop-undo", "action": "undo"})
     assert history["ok"], history
-    expect(layer).to_contain_text("桌面 API 修改")
-    page.locator("#undo").click()
-    expect(layer).to_contain_text(original)
-    page.locator("#redo").click()
-    expect(layer).to_contain_text("桌面 API 修改")
-    page.once("dialog", lambda dialog: dialog.dismiss())
-    cancelled = invoke("open", fileName="other.mgcanvas", encoded=encoded)
-    assert cancelled["code"] == "CANCELLED" and read()["objects"][0]["label"] == "桌面 API 修改", cancelled
-    with page.expect_download() as downloaded:
-        page.locator("#project-export").click()
-    saved = json.loads(downloaded.value.path().read_bytes())
+    assert read()["objects"][0]["label"] == "桌面 API 修改"
+    native_menu(page, "undo")
+    assert read()["objects"][0]["label"] == original
+    native_menu(page, "redo")
+    assert read()["objects"][0]["label"] == "桌面 API 修改"
+    downloads = []
+    page.on("download", lambda download: downloads.append(download.suggested_filename))
+    page.evaluate("desktopTestFiles.cancelNextExport = true")
+    native_menu(page, "project-export")
+    page.wait_for_function("() => desktopTestFiles.cancelNextExport === false")
+    assert not page.evaluate("desktopTestFiles.exports.mgcanvas")
+    native_menu(page, "project-export")
+    expect(page.locator("#canvas-notice")).to_have_text("已导出工程 · " + FIXTURE.name)
+    saved = project_payload(bytes(page.evaluate("desktopTestFiles.exports.mgcanvas")))
     latest_revision, latest = snapshot()
     assert latest_revision == read()["revision"]
     assert latest["document"] == saved["document"]
     assert latest["assets"] == saved["assets"] == expected["assets"]
-    expect(page.locator("#status")).to_have_attribute("data-workspace", "saved")
-
-    # The next navigation queues a request before the workbench bundle runs.
-    page.evaluate("args => sessionStorage.setItem('desktop-test-startup', JSON.stringify(args))",
-                  {"fileName": "next.mgcanvas", "encoded": encoded})
-    page.once("dialog", lambda dialog: dialog.dismiss())
+    native_menu(page, "project-export-editable")
+    page.wait_for_function("() => Array.isArray(desktopTestFiles.exports['mgcanvas-editable'])")
+    editable = json.loads(bytes(page.evaluate("desktopTestFiles.exports['mgcanvas-editable']")))
+    assert editable["format"] == "mg-canvas.project" and editable["id"] == saved["document"]["id"]
+    assert {obj["id"] for obj in editable["objects"]} == set(saved["document"]["objects"])
+    native_menu(page, "project-export-markdown")
+    expect(page.locator("#canvas-notice")).to_have_text("已导出 Markdown · " + FIXTURE.stem + ".md")
+    markdown = bytes(page.evaluate("desktopTestFiles.exports.md")).decode("utf-8")
+    assert markdown.startswith(f"# {FIXTURE.stem}\n")
+    assert "- 桌面 API 修改 → 审核" in markdown and "### 会议室预约" in markdown
+    assert expected["assets"]["asset-1"] in markdown
+    native_menu(page, "project-export-png")
+    png = page.get_by_role("dialog", name="导出画板为 PNG")
+    expect(png).to_be_visible()
+    width, height = map(int, png.locator("#png-export-size").inner_text().removesuffix(" 像素").split(" × "))
+    png.get_by_role("combobox", name="导出倍率").select_option("2")
+    png.get_by_role("button", name="导出…").click()
+    expect(page.locator("#canvas-notice")).to_have_text("已导出 PNG · " + FIXTURE.stem + ".png")
+    assert png_size(bytes(page.evaluate("desktopTestFiles.exports.png"))) == (2 * width, 2 * height)
+    native_menu(page, "project-export-html")
+    expect(page.locator("#canvas-notice")).to_have_text("已导出 HTML · " + FIXTURE.stem + ".html")
+    html = bytes(page.evaluate("desktopTestFiles.exports.html")).decode("utf-8")
+    assert html.startswith("<!doctype html>") and expected["assets"]["asset-1"] in html
+    assert not downloads, downloads
+    assert latest_revision == read()["revision"]
+    expect(page.locator("#status")).to_contain_text("已自动保存恢复文件")
+    checkpoint = page.evaluate("desktopTestFiles.checkpoints.at(-1)")
+    assert checkpoint["fileId"] == "original-file" and project_payload(checkpoint["encoded"])["document"] == latest["document"]
+    page.evaluate("bytes => localStorage.setItem('mg-canvas-engine:m1:board', bytes)", encoded)
     page.reload()
-    assert page.evaluate("""() => Promise.race([
-      window.startupOpen,
-      new Promise((_, reject) => setTimeout(() => reject(Error("Startup open timed out")), 10000))
-    ])""")["code"] == "CANCELLED"
-    restored = read()
-    assert restored["objects"][0]["label"] == "桌面 API 修改" and restored["revision"] != latest_revision
+    assert not project_payload(invoke("snapshot")["encoded"])["document"]["order"]
+
+    draft_value = "正在编辑的草稿"
+    args = {"fileName":FIXTURE.name, "encoded":encoded, "fileId":"resumed-file",
+            "recovery":{"encoded":json.dumps(latest), "copyOnly":False,
+                        "draft":{"target":{"kind":"label", "id":"flow-submit"},
+                                 "value":draft_value, "start":2, "end":5}}}
+    start_open = "args => { window.recoveryOpen = desktopTest(['open', args]); }"
+    page.evaluate(start_open, args)
+    dialog = page.get_by_role("dialog", name="发现工程恢复文件")
+    expect(dialog).to_be_visible()
+    dialog.get_by_role("button", name="取消").click()
+    assert page.evaluate("window.recoveryOpen")["code"] == "CANCELLED"
+    page.evaluate("""() => {
+      document.addEventListener('focusin', event => {
+        const field = event.target;
+        if (field instanceof HTMLTextAreaElement && field.getAttribute('aria-label') === '流程节点名称') {
+          window.draftAtFirstFocus ??= [field.value, field.selectionStart, field.selectionEnd, event.isTrusted];
+        }
+      }, true);
+    }""")
+    page.evaluate(start_open, args)
+    dialog.get_by_role("button", name="恢复编辑").click()
+    restored = page.evaluate("window.recoveryOpen")
+    assert restored["ok"] and read()["objects"][0]["label"] == "桌面 API 修改"
+    draft = page.get_by_role("textbox", name="流程节点名称")
+    expect(draft).to_have_value(draft_value)
+    expect(draft).to_be_focused()
+    first_focus = page.evaluate("window.draftAtFirstFocus")
+    assert first_focus == [draft_value, 2, 5, True], first_focus
+    page.keyboard.press("Control+a")
+    assert draft.evaluate("field => [field.selectionStart, field.selectionEnd]") == [0, len(draft_value)]
     assert snapshot()[1]["assets"] == expected["assets"]
-    page.once("dialog", lambda dialog: dialog.accept())
-    replaced = invoke("open", fileName="next.mgcanvas", encoded=encoded)
-    assert replaced["ok"] and replaced["fileName"] == "next.mgcanvas", replaced
-    assert read()["objects"][0]["label"] == original and read()["revision"] == replaced["revision"]
+    page.evaluate("window.dispatchEvent(new Event('mgcanvas-close-request'))")
+    expect(page.locator("#status")).to_have_text("保存中…")
+    page.wait_for_function("() => desktopTestFiles.saves.length === 1")
+    assert page.evaluate("desktopTestFiles.saves[0].mode") == "current"
+    saved_label = project_payload(page.evaluate("desktopTestFiles.saves[0].encoded"))["document"]["objects"]["flow-submit"]["label"]
+    assert saved_label == draft_value
+    page.evaluate("fileName => desktopTestFiles.finish({fileId: 'resumed-file', fileName})", FIXTURE.name)
+    page.wait_for_function("() => desktopTestFiles.closeRequests === 1")
     assert invoke("call", name="canvas_edit", arguments=batch)["code"] == "STALE"
+    assert not errors and not dialogs, (errors, dialogs)
+    page.close()
+
+    legacy = context.new_page()
+    legacy.goto(url)
+    assert not project_payload(invoke_on(legacy, "snapshot")["encoded"])["document"]["order"]
+    native_menu(legacy, "desktop-legacy-open")
+    expect(legacy.locator("#status")).to_contain_text("项目已打开")
+    assert project_payload(invoke_on(legacy, "snapshot")["encoded"])["document"] == expected["document"]
+    assert legacy.evaluate("localStorage.getItem('mg-canvas-engine:m1:board')") == encoded
+    legacy.evaluate("encoded => { desktopTestFiles.imported = {ok: true, fileName: '导入副本.mgcanvas', encoded}; }", encoded)
+    native_menu(legacy, "project-open")
+    legacy.wait_for_function("() => desktopTestFiles.bindings.length === 2")
+    copied = invoke_on(legacy, "snapshot")
+    assert copied["fileName"] == "导入副本.mgcanvas" and project_payload(copied["encoded"])["document"] == expected["document"]
+    assert legacy.evaluate("desktopTestFiles.bindings.at(-1).fileId") is None
+    legacy.close()
+
+
+    layers = context.new_page()
+    layers.emulate_media(reduced_motion="reduce")
+    layers.on("pageerror", lambda error: errors.append(str(error)))
+    layers.goto(url)
+    verify_layer_order(layers, lambda action, **args: invoke_on(layers, action, **args))
+    layers.close()
+
+    completion = context.new_page()
+    completion.emulate_media(reduced_motion="reduce")
+    completion.on("pageerror", lambda error: errors.append(str(error)))
+    completion.goto(url)
+    verify_mindmap_completion(completion, lambda action, **args: invoke_on(completion, action, **args))
+    assert not errors, errors
+    completion.close()
+
+
+def verify_layer_order(page, invoke):
+    source = project_payload(FIXTURE.read_bytes())
+    doc = source["document"]
+    shape = dict(doc["objects"]["flow-submit"], shape="rect", width=235, height=160)
+    memo = dict(shape, id="memo", at={"x": -110, "y": 35}, label="待办", fill="#F9E7A6",
+                content={"kind": "sticky", "fontSize": 19})
+    card = dict(shape, id="guide", at={"x": 45, "y": 62}, label="## 说明", fill="#FCFDFF",
+                content={"kind": "markdown", "fontSize": 16})
+    picture = dict(doc["objects"]["qa-picture"], id="picture", at={"x": 0, "y": 0}, width=210, height=155)
+    initial = ["memo", "picture", "guide"]
+    project = {**source, "document": {**doc, "order": initial, "objects": {o["id"]: o for o in (memo, card, picture)}}}
+    filename = "图层顺序.mgcanvas"
+
+    def open_project(data):
+        result = invoke("open", fileName=filename, encoded=data, fileId="layer-order-file")
+        assert result["ok"], result
+
+    def check_order(*ids):
+        snapshot = project_payload(invoke("snapshot")["encoded"])
+        assert snapshot["document"]["order"] == list(ids)
+        return snapshot
+
+    canvas = page.locator("#canvas")
+    menu = page.locator("#arrange-menu")
+    trigger = page.get_by_role("button", name="图层顺序", exact=True)
+    submenu = page.locator("#arrange-submenu")
+    layer_order = menu.get_by_role("menuitem", name="图层顺序", exact=True)
+
+    def right_click(x, y):
+        view = invoke("call", name="canvas_read")["viewport"]
+        canvas.click(button="right", position={"x": view["offset"]["x"] + x * view["zoom"],
+                                               "y": view["offset"]["y"] + y * view["zoom"]})
+
+    open_project(json.dumps(project))
+    expect(page.locator("#layers")).to_have_count(0)
+    before = check_order(*initial)
+    right_click(-75, 120)
+    expect(trigger).to_be_hidden()
+    layer_order.click()
+    expect(submenu.locator("[data-arrange]:visible")).to_have_count(4)
+    expect(submenu.get_by_role("menuitem", name="置于底层")).to_be_disabled()
+    submenu.get_by_role("menuitem", name="上移一层").click()
+    check_order("picture", "memo", "guide")
+
+    canvas.press("Shift+F10")
+    layer_order.press("ArrowRight")
+    expect(layer_order).to_have_attribute("aria-expanded", "true")
+    page.keyboard.press("Escape")
+    expect(layer_order).to_be_focused()
+    layer_order.press("Enter")
+    submenu.get_by_role("menuitem", name="置于顶层").click()
+    check_order("picture", "guide", "memo")
+
+    right_click(92, 120)
+    layer_order.click()
+    expect(submenu.get_by_role("menuitem", name="置于顶层")).to_be_disabled()
+    submenu.get_by_role("menuitem", name="下移一层").click()
+    check_order("picture", "memo", "guide")
+    canvas.press("Control+z")
+    check_order("picture", "guide", "memo")
+    canvas.press("Control+Shift+z")
+    check_order("picture", "memo", "guide")
+
+    right_click(22, 20)
+    expect(trigger).to_be_hidden()
+    expect(menu.get_by_role("menuitem", name="图层顺序")).to_be_visible()
+    page.keyboard.press("Escape")
+    canvas.press("Shift+BracketRight")
+    check_order("memo", "guide", "picture")
+    right_click(92, 120)
+    menu.get_by_role("menuitem", name="图层顺序", exact=True).click()
+    page.locator("#arrange-submenu").get_by_role("menuitem", name="置于底层").click()
+    after = check_order("picture", "memo", "guide")
+    assert after["document"]["objects"] == before["document"]["objects"]
+    assert after["assets"] == before["assets"]
+
+    native_menu(page, "save")
+    page.wait_for_function("() => desktopTestFiles.saves.length === 1")
+    saved = page.evaluate("desktopTestFiles.saves[0].encoded")
+    page.evaluate("fileName => desktopTestFiles.finish({fileId: 'layer-order-file', fileName})", filename)
+    expect(page.locator("#status")).to_have_text("已保存到工程文件")
+    open_project(saved)
+    assert check_order("picture", "memo", "guide")["document"] == after["document"]
+
+
+def verify_mindmap_completion(page, invoke):
+    def loaded_export_modules():
+        return page.evaluate("""() => performance.getEntriesByType('resource')
+            .map(entry => new URL(entry.name).pathname)
+            .filter(path => path === '/app/mindmap-pdf.js' || path === '/app/mindmap-pptx.js')""")
+
+    assert loaded_export_modules() == []
+
+    def topic(topic_id, text, children=(), collapsed=False, **style):
+        return {"id": topic_id, "text": text, "childIds": list(children), "collapsed": collapsed, **style}
+
+    root = topic("root", "完成计划", ["branch", "leaf"], appearance={"fill": "#ffffff", "textColor": "#307755"})
+    branch = topic("branch", "现场准备", ["first", "second"], collapsed=True)
+    topics = {item["id"]: item for item in [root, branch, topic("first", "清点设备"), topic("second", "确认时间"), topic("leaf", "随访")]}
+    mindmap = {"kind": "mindmap", "id": "map", "origin": {"x": 0, "y": 0}, "rootId": "root", "layout": "right", "topics": topics}
+    note = {"kind": "text", "id": "note", "at": {"x": 0, "y": 160}, "width": 120, "height": 36, "rotation": 0,
+            "text": "整理记录", "fontSize": 16, "color": "#334155", "align": "left"}
+    initial = {"format": "mg-canvas.project", "version": 1, "assets": {}, "document": {
+        "schemaVersion": 1, "id": "mind-completion", "theme": "paper", "order": ["map", "note"],
+        "objects": {"map": mindmap, "note": note}, "assets": {}}}
+    filename = "完成计划.mgcanvas"
+
+    def open_project(encoded):
+        opened = invoke("open", fileName=filename, encoded=encoded, fileId="completion-file")
+        assert opened["ok"], opened
+        return invoke("call", name="canvas_view", arguments={"action": "locate", "ids": ["map"]})["viewport"]
+
+    def saved_flags():
+        snapshot = project_payload(invoke("snapshot")["encoded"])
+        return {topic_id: topic["completed"] for topic_id, topic in snapshot["document"]["objects"]["map"]["topics"].items()
+                if "completed" in topic}
+
+    canvas = page.locator("#canvas")
+    open_project(json.dumps(initial))
+
+    def screen(x, y):
+        page.evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
+        camera = invoke("call", name="canvas_read", arguments={"scope": "viewport"})["viewport"]
+        return camera["offset"]["x"] + x * camera["zoom"], camera["offset"]["y"] + y * camera["zoom"]
+
+    def click_topic(x, y, button="left"):
+        sx, sy = screen(x, y)
+        canvas.click(position={"x": sx, "y": sy}, button=button)
+
+    def command(section, name):
+        open_mind_section(page, section).get_by_role("button", name=name, exact=True).click()
+        expect(canvas).to_be_focused()
+
+    def context_action(x, y, label):
+        click_topic(x, y, button="right")
+        page.get_by_role("menuitem", name=label, exact=True).click()
+        expect(canvas).to_be_focused()
+
+    click_topic(216, 28.5, button="right")
+    expect(page.get_by_role("separator", name="整张脑图的图层顺序")).to_be_visible()
+    page.get_by_role("menuitem", name="置于顶层").click()
+    reordered = project_payload(invoke("snapshot")["encoded"])["document"]
+    assert reordered["order"] == ["note", "map"]
+    assert reordered["objects"]["map"]["topics"] == topics
+    canvas.press("[")
+    assert project_payload(invoke("snapshot")["encoded"])["document"]["order"] == ["map", "note"]
+
+    assert saved_flags() == {}
+    command("分支操作", "标记完成")
+    assert saved_flags() == {"leaf": True}
+    context_action(216, 28.5, "取消完成")
+    assert saved_flags() == {}
+    canvas.click(position={"x": 20, "y": 150})
+    context_action(216, -28.5, "完成整个分支")
+    hidden_leaves = {"first": True, "second": True}
+    assert saved_flags() == hidden_leaves
+    context_action(216, -28.5, "重开整个分支")
+    assert saved_flags() == {}
+    native_menu(page, "undo")
+    assert saved_flags() == hidden_leaves
+    click_topic(0, 0)
+    command("脑图操作", "完成整张脑图")
+    all_leaves = hidden_leaves | {"leaf": True}
+    assert saved_flags() == all_leaves
+
+    exports = {}
+    for kind, modules in (("svg", []), ("pdf", ["/app/mindmap-pdf.js"]),
+                          ("pptx", ["/app/mindmap-pdf.js", "/app/mindmap-pptx.js"])):
+        native_menu(page, "mind-export-" + kind)
+        expect(page.locator("#status")).to_contain_text("已导出脑图 · 完成计划." + kind)
+        assert loaded_export_modules() == modules
+        exports[kind] = bytes(page.evaluate("kind => desktopTestFiles.exports[kind]", kind))
+    svg = ET.fromstring(exports["svg"])
+    ns = {"svg": "http://www.w3.org/2000/svg"}
+    assert ["".join(label.itertext()) for label in svg.findall(".//svg:text", ns)] == ["完成计划", "现场准备", "+", "随访"]
+    checks = svg.findall(".//svg:polyline", ns)
+    assert len(checks) == 3
+    root_mark = checks[0]
+    assert root_mark.attrib["stroke"] == "#307755"
+    _, _, x, y, _, _ = map(float, root_mark.attrib["points"].split())
+    sx, sy = screen(x, y)
+    pixels = canvas.evaluate("""(canvas, [x,y]) => {
+      const px = Math.floor(x * canvas.width / canvas.clientWidth), py = Math.floor(y * canvas.height / canvas.clientHeight);
+      return [...canvas.getContext('2d').getImageData(px-1, py-1, 3, 3).data];
+    }""", [sx, sy])
+
+    def mark_pixels(rgba):
+        return any(sum(abs(a - b) for a, b in zip(rgba[i:i+3], [48, 119, 85])) < 40 for i in range(0, len(rgba), 4))
+
+    assert mark_pixels(pixels), pixels
+    assert exports["pdf"].startswith(b"%PDF-") and b"/Subtype /Image" in exports["pdf"]
+    with zipfile.ZipFile(BytesIO(exports["pptx"])) as deck:
+        image = next(name for name in deck.namelist() if name.startswith("ppt/media/") and name.endswith(".png"))
+        png = base64.b64encode(deck.read(image)).decode("ascii")
+    left, top, width, _ = map(float, svg.attrib["viewBox"].split())
+    raster = page.evaluate("""async ([png, x, y, width]) => {
+      const image = await createImageBitmap(new Blob([Uint8Array.from(atob(png), c=>c.charCodeAt(0))], {type:'image/png'}));
+      const canvas = new OffscreenCanvas(image.width, image.height), c = canvas.getContext('2d');
+      c.drawImage(image, 0, 0); image.close();
+      const scale = canvas.width / width;
+      return [...c.getImageData(Math.floor(x * scale)-1, Math.floor(y * scale)-1, 3, 3).data];
+    }""", [png, x - left, y - top, width])
+    assert mark_pixels(raster), raster
+
+    saves = page.evaluate("desktopTestFiles.saves.length")
+    native_menu(page, "save")
+    expect(page.locator("#status")).to_have_text("保存中…")
+    page.wait_for_function("count => desktopTestFiles.saves.length === count", arg=saves + 1)
+    saved = page.evaluate("desktopTestFiles.saves.at(-1).encoded")
+    page.evaluate("fileName => desktopTestFiles.finish({fileId:'completion-file', fileName})", filename)
+    expect(page.locator("#status")).to_have_text("已保存到工程文件")
+    page.reload()
+    camera = open_project(saved)
+    assert saved_flags() == all_leaves
+    context_action(0, 0, "重开整张脑图")
+    assert saved_flags() == {}
+    native_menu(page, "undo")
+    assert saved_flags() == all_leaves
+
+
+def verify_auto_named_desktop(main, invoke):
+    with main.expect_popup() as opened:
+        native_menu(main, "project-new")
+    project = opened.value
+    canvas = project.locator("#canvas")
+    title, status = project.locator("#project-title"), project.locator("#status")
+    expect(canvas).to_be_visible()
+    if project.locator("#toggle-creation").is_visible():
+        project.locator("#toggle-creation").click()
+    project.locator("#tool-mind").click()
+    canvas.click(position={"x": 320, "y": 220})
+    topic = project.get_by_role("textbox", name="脑图主题内容")
+    topic.fill("会议室预约")
+    project.wait_for_function("() => desktopTestFiles.checkpoints.at(-1)?.draft?.value === '会议室预约'")
+    assert project.evaluate("desktopTestFiles.saves.length") == 0
+    topic.press("Enter")
+    project.wait_for_function("() => desktopTestFiles.saves.length === 1")
+    initial = project.evaluate("desktopTestFiles.saves[0]")
+    assert initial["mode"] == "automatic" and initial["suggestedName"] == "会议室预约"
+    assert initial.get("fileId") is None
+    document = project_payload(initial["encoded"])["document"]
+    mind = document["objects"][document["order"][0]]
+    assert mind["topics"][mind["rootId"]]["text"] == "会议室预约"
+    project.evaluate("desktopTestFiles.finish({fileId: 'auto-file', fileName: '会议室预约 (2).mgcanvas'})")
+    expect(title).to_have_text("会议室预约 (2)")
+    expect(status).to_have_text("已保存到工程文件")
+
+    canvas.press("F2")
+    topic.fill("门禁管理")
+    project.wait_for_function("() => desktopTestFiles.checkpoints.at(-1)?.draft?.value === '门禁管理'")
+    assert project.evaluate("desktopTestFiles.saves.length") == 1
+    topic.fill("门禁管理草稿")
+    project.wait_for_function("() => desktopTestFiles.checkpoints.at(-1)?.draft?.value === '门禁管理草稿'")
+    assert project.evaluate("desktopTestFiles.checkpoints.at(-1).encoded === undefined")
+    topic.fill("门禁管理")
+    topic.press("Enter")
+    project.wait_for_function("() => desktopTestFiles.saves.length === 2")
+    rename = project.evaluate("desktopTestFiles.saves[1]")
+    assert rename["mode"] == "automatic" and rename["fileId"] == "auto-file"
+    assert rename["suggestedName"] == "门禁管理"
+    old_path = "C:/isolated/会议室预约 (2).mgcanvas"
+    project.evaluate("filePath => desktopTestFiles.finish({fileId: 'auto-file', fileName: '会议室预约 (2).mgcanvas', filePath, renameError:'目标已存在'})", old_path)
+    expect(title).to_have_text("会议室预约 (2)")
+    expect(status).to_contain_text(f"已保存到 {old_path} · 自动改名失败 · 目标已存在")
+    assert invoke(project, "snapshot")["fileName"] == "会议室预约 (2).mgcanvas"
+    native_menu(project, "save")
+    project.wait_for_function("() => desktopTestFiles.saves.length === 3")
+    retry = project.evaluate("desktopTestFiles.saves.at(-1)")
+    assert retry["mode"] == "automatic" and retry["fileId"] == "auto-file"
+    assert retry["suggestedName"] == "门禁管理" and retry.get("encoded") is None
+    project.evaluate("desktopTestFiles.finish({fileId: 'auto-file', fileName: '门禁管理.mgcanvas'})")
+    expect(title).to_have_text("门禁管理")
+    expect(status).to_have_text("已保存到工程文件")
+    assert invoke(project, "snapshot")["fileName"] == "门禁管理.mgcanvas"
+    project.evaluate("window.dispatchEvent(new Event('mgcanvas-close-request'))")
+    project.wait_for_function("() => desktopTestFiles.closeRequests === 1")
+    assert project.evaluate("desktopTestFiles.saves.length") == 3
+    project.close()
+
+
+def verify_new_desktop_project(main, invoke):
+    with main.expect_popup() as opened:
+        native_menu(main, "project-new")
+    project = opened.value
+    title, status = project.locator("#project-title"), project.locator("#status")
+    expect(title).to_have_text("未命名")
+    expect(status).to_have_text("新建画板")
+    initial = invoke(project, "snapshot")
+    empty = project_payload(initial["encoded"])
+    assert not empty["document"]["order"] and not empty["assets"], initial
+    assert empty["document"]["id"] != project_payload(invoke(main, "snapshot")["encoded"])["document"]["id"]
+
+    with project.expect_popup() as opened:
+        project.keyboard.press("Control+n")
+    another = opened.value
+    expect(another.locator("#project-title")).to_have_text("未命名")
+    other = project_payload(invoke(another, "snapshot")["encoded"])
+    assert not other["document"]["order"] and other["document"]["id"] != empty["document"]["id"]
+    another.close()
+
+    project.locator("#desktop-settings-open").click()
+    settings = project.get_by_role("dialog", name="设置")
+    expect(settings).to_be_visible()
+    expect(settings.locator("#close-to-desktop")).to_be_checked()
+    settings.get_by_role("radio", name="自动保存到桌面").press("ArrowDown")
+    expect(settings.get_by_role("radio", name="询问保存位置")).to_be_checked()
+    settings.get_by_role("button", name="关闭设置").click()
+    edited = invoke(project, "call", name="canvas_edit", arguments={
+        "baseRevision": initial["revision"], "operationId": "new-shape",
+        "operations": [{"op": "node", "id": "flow-submit", "label": "独立窗口草稿", "x": 0, "y": 0}],
+    })
+    assert edited["ok"], edited
+    expect(status).to_have_text("已自动保存恢复文件")
+    assert project.evaluate("desktopTestFiles.checkpoints[0].draftId.startsWith('draft-')")
+    project.evaluate("window.dispatchEvent(new Event('mgcanvas-close-request'))")
+    expect(status).to_have_text("保存中…")
+    project.wait_for_function("() => desktopTestFiles.saves.length === 1")
+    calls = project.evaluate("desktopTestFiles.saves")
+    assert calls[0].get("fileId") is None and calls[0]["suggestedName"] == "独立窗口草稿" and calls[0]["mode"] == "choose"
+    assert project_payload(calls[0]["encoded"])["document"]["objects"]["flow-submit"]["label"] == "独立窗口草稿"
+    project.evaluate("desktopTestFiles.finish(null)")
+    expect(status).to_contain_text("已取消选择保存位置")
+    expect(title).to_have_text("未命名")
+    assert project.evaluate("desktopTestFiles.closeRequests") == 0
+    project.locator("#desktop-settings-open").click()
+    expect(settings.locator("#close-choose-path")).to_be_checked()
+    settings.locator("#close-to-desktop").check()
+    settings.get_by_role("button", name="关闭设置").click()
+    project.wait_for_function("() => desktopTestFiles.saves.length === 2")
+    assert project.evaluate("desktopTestFiles.saves.at(-1).mode") == "automatic"
+    project.evaluate("desktopTestFiles.finish({fileId: 'first-save', fileName: '巡检 初稿.mgcanvas'})")
+    expect(title).to_have_text("巡检 初稿")
+    expect(status).to_have_text("已保存到工程文件")
+    saved = invoke(project, "snapshot")
+    assert saved["fileName"] == "巡检 初稿.mgcanvas" and saved["revision"] == edited["revision"]
+    assert project_payload(saved["encoded"])["fileName"] == saved["fileName"]
+
+    project.locator("#desktop-settings-open").click()
+    settings.locator("#close-choose-path").check()
+    settings.get_by_role("button", name="关闭设置").click()
+    edited_again = invoke(project, "call", name="canvas_edit", arguments={
+        "baseRevision": saved["revision"], "operationId": "rename-shape",
+        "operations": [{"op": "update", "id": "flow-submit", "fields": {"label": "再次编辑"}}],
+    })
+    assert edited_again["ok"], edited_again
+    expect(status).to_have_text("已自动保存恢复文件")
+    saves = project.evaluate("desktopTestFiles.saves.length")
+    native_menu(project, "save")
+    expect(status).to_have_text("保存中…")
+    project.wait_for_function("count => desktopTestFiles.saves.length === count", arg=saves + 1)
+    assert project.evaluate("desktopTestFiles.saves.at(-1).fileId") == "first-save"
+    project.evaluate("desktopTestFiles.finish(null, '磁盘上的工程文件已更改')")
+    expect(status).to_contain_text("保存失败 · 磁盘上的工程文件已更改")
+    native_menu(project, "save")
+    expect(status).to_have_text("保存中…")
+    project.wait_for_function("count => desktopTestFiles.saves.length === count", arg=saves + 2)
+    project.evaluate("desktopTestFiles.finish({fileId: 'first-save', fileName: '巡检 初稿.mgcanvas'})")
+    expect(status).to_have_text("已保存到工程文件")
+    project.evaluate("window.dispatchEvent(new Event('mgcanvas-close-request'))")
+    project.wait_for_function("() => desktopTestFiles.closeRequests === 1")
+    project.evaluate("localStorage.removeItem('mg-canvas:untitled-close')")
+    project.close()
+
+
+def verify_macos_frontend(context, url):
+    context.add_init_script("""{
+      Object.defineProperty(navigator, 'platform', {value: 'MacIntel'});
+      window.isTauri = true;
+      window.__TAURI_INTERNALS__ = {
+        metadata: {currentWindow: {label: 'project-macos-qa'}},
+        invoke(command) {
+          throw Error(command);
+        },
+      };
+    }""")
+    page = context.new_page()
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.goto(url)
+    expect(page.locator("#project-title")).to_have_text("未命名")
+    native_menu(page, "desktop-settings-open")
+    expect(page.locator("#desktop-settings")).to_be_visible()
+    expect(page.locator("#desktop-save-settings")).to_be_hidden()
+    page.keyboard.press("Escape")
+    native_menu(page, "open-project")
+    picker = page.get_by_role("dialog", name="打开工程")
+    expect(picker).to_be_visible()
+    with page.expect_file_chooser() as chosen:
+        picker.get_by_role("button", name="选择文件…").click()
+    chosen.value.set_files(FIXTURE)
+    expect(picker).to_be_hidden()
+    expect(page.locator("#status")).to_contain_text("项目已打开")
+    assert not errors, errors
+
+
+def verify_project_worker(context, url, worker=True):
+    if not worker:
+        context.add_init_script("window.Worker = undefined")
+    page = context.new_page()
+    errors, workers = [], []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.on("worker", lambda child: workers.append(child.url))
+    page.goto(url)
+    expect(page.locator("#root #canvas")).to_be_visible()
+    assert page.evaluate("typeof Worker") == ("function" if worker else "undefined")
+    order = [f"qa-worker-{i}" for i in range(2800)]
+    objects = {id: {"id": id, "kind": "shape", "shape": "rect", "at": {"x": i % 40 * 100, "y": i // 40 * 72},
+                    "width": 85, "height": 53, "rotation": 0, "cornerRadius": 5,
+                    "fill": "#eaf2ff", "stroke": "#668cdd", "label": f"测试节点 {i}"}
+               for i, id in enumerate(order)}
+    picture = json.loads((ROOT / "docs/fixtures/M5AE-Image-Cache.mgcanvas").read_bytes())
+    image = next(item for item in picture["document"]["objects"].values() if item["kind"] == "image")
+    asset_id = image["assetId"]
+    encoded = picture["assets"][asset_id]
+    objects[image["id"]] = image
+    order.append(image["id"])
+    document = {"schemaVersion": 1, "id": "qa-project-worker", "theme": "paper", "objects": objects,
+                "order": order, "assets": {asset_id: picture["document"]["assets"][asset_id]}}
+    package = {"format": "mg-canvas.project", "version": 1, "document": document, "assets": {asset_id: encoded}}
+    picker = page.locator("#project-picker")
+    status = page.locator("#status")
+
+    def codec_launch():
+        return page.expect_event("worker", timeout=12000) if worker else nullcontext()
+
+    def upload(name, data, caption):
+        assert len(data.decode("utf-8")) >= 256 * 1024
+        with codec_launch() as launched:
+            picker.set_input_files({"name": name + ".mgcanvas", "mimeType": "application/json", "buffer": data})
+        if worker:
+            assert launched.value.url.startswith("blob:")
+        expect(status).to_contain_text(caption, timeout=12000)
+
+    def board():
+        return page.evaluate("""async () => (await mgCanvasTools.callTool("canvas_read",{limit:1})).structuredContent.board""")
+
+    upload("worker-legacy", json.dumps(package, ensure_ascii=False).encode(), "项目已打开")
+    assert board()["objectCount"] == len(order)
+    open_header_disclosure(page, "file-history")
+    export = page.locator("#project-export-editable")
+    with codec_launch(), page.expect_download() as download:
+        export.click()
+    editable = download.value.path().read_bytes()
+    assert json.loads(editable)["assets"][0]["base64"] == encoded
+    codecs = len(workers)
+    open_header_disclosure(page, "file-history")
+    with page.expect_download() as repeat:
+        export.click()
+    assert repeat.value.url == download.value.url
+    assert repeat.value.path().read_bytes() == editable
+    assert len(workers) == codecs
+
+    upload("worker-editable", editable, "项目已打开")
+    adopted = board()
+    assert adopted["id"] == "qa-project-worker" and adopted["objectCount"] == len(order)
+    # An invalid large file must leave the currently published board intact.
+    document["order"] = [*order, order[-1]]
+    document["id"] = "qa-invalid-worker"
+    upload("worker-invalid", json.dumps(package, ensure_ascii=False).encode(), "打开失败")
+    assert board() == adopted
+    assert len(workers) == (4 if worker else 0)
     assert not errors, errors
     page.close()
 
@@ -216,10 +1780,13 @@ def verify_desktop(browser):
     csp = config["app"]["security"]["csp"]
     assets = ROOT / "dist/desktop"
     origin = "http://127.0.0.1:45199"
-    content_types = {"/index.html": "text/html", "/app/main.js": "text/javascript", "/app/style.css": "text/css"}
+    content_types = {
+        "/index.html": "text/html", "/brand-mark.svg": "image/svg+xml", "/app/style.css": "text/css",
+        "/app/main.js": "text/javascript", "/app/mindmap-pdf.js": "text/javascript", "/app/mindmap-pptx.js": "text/javascript",
+    }
 
     def request(route):
-        path = route.request.url.removeprefix(origin)
+        path = route.request.url.removeprefix(origin).split("?", 1)[0]
         if path in content_types:
             route.fulfill(path=assets / path[1:], content_type=content_types[path],
                           headers={"Content-Security-Policy": csp})
@@ -231,8 +1798,14 @@ def verify_desktop(browser):
         verify(context, f"{origin}/index.html")
     with browser.new_context(accept_downloads=True) as context:
         context.route("**/*", request)
+        verify_project_worker(context, f"{origin}/index.html")
+    with browser.new_context(accept_downloads=True) as context:
+        context.route("**/*", request)
         verify_desktop_bridge(context, f"{origin}/index.html")
-    print("React desktop assets opened, edited, undid and round-tripped a project in Chrome with the Tauri CSP.")
+    with browser.new_context(user_agent="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)") as context:
+        context.route("**/*", request)
+        verify_macos_frontend(context, f"{origin}/index.html")
+    print("React desktop assets verified canvas controls, menu actions, separate workbenches, saves and round-trip in Chrome with the Tauri CSP.")
 
 
 def verify_web(browser):
@@ -243,10 +1816,25 @@ def verify_web(browser):
             assert address.startswith("http://127.0.0.1:")
             with browser.new_context(accept_downloads=True) as context:
                 verify(context, address)
+            with browser.new_context(accept_downloads=True) as context:
+                verify_png_export(context, address)
+            verify_html_export(browser, address)
+            with browser.new_context(accept_downloads=True) as context:
+                verify_flow_images(context, address)
+            with browser.new_context(accept_downloads=True) as context:
+                verify_project_worker(context, address)
+            with browser.new_context(accept_downloads=True, reduced_motion="reduce") as context:
+                verify_topic_connect(context, address)
+            with browser.new_context(accept_downloads=True, reduced_motion="reduce") as context:
+                verify_element_notes(context, address)
         finally:
             server.terminate()
     with browser.new_context(offline=True, accept_downloads=True) as context:
         verify(context, preview_file().as_uri())
+    with browser.new_context(offline=True, accept_downloads=True) as context:
+        verify_project_worker(context, preview_file().as_uri())
+    with browser.new_context(offline=True, accept_downloads=True) as context:
+        verify_project_worker(context, preview_file().as_uri(), worker=False)
     print("React HTTP preview and offline HTML opened, edited, undid and round-tripped a project.")
 
 

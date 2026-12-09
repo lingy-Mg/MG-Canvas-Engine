@@ -8,6 +8,7 @@ from pathlib import Path
 
 from PIL import Image
 from playwright.sync_api import expect, sync_playwright
+from workspace_browser_controls import set_workspace_theme
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -68,7 +69,7 @@ class Board:
             };
           }
           proto.stroke=function(){
-            if(this.canvas.id==="pointer-feedback"&&["#18778c","#78d6e5"].includes(this.strokeStyle)){
+            if(this.canvas.id==="pointer-feedback"&&["#087968","#72d4c0"].includes(this.strokeStyle)){
               window.hoverStrokes++;window.hovers=ops.slice();window.hoverWidth=this.lineWidth;
             }
             return stroke.apply(this,arguments);
@@ -141,7 +142,7 @@ def check_hover(board):
     data["assets"]=prior["assets"]; data["document"]["assets"]=prior["document"]["assets"]
     board.load(data)
     for theme in ["light","dark"]:
-        page.locator("#theme-"+theme).check()
+        set_workspace_theme(page, theme)
         for x,y,op in [(7,25,"roundRect"),(85,35,"lineTo"),(250,30,"roundRect"),(165,28,"lineTo"),(450,11,"roundRect"),
                        (651,25,"roundRect"),(0,140,"bezierCurveTo"),(228,163,"lineTo"),(455,165,"roundRect"),
                        (648,162,"roundRect"),(45,325,"roundRect"),(337,337,"roundRect")]:
@@ -166,7 +167,7 @@ def record_motion(board, output):
     page=board.page
     rows=[shape("start",-260,-60,"收集需求"),shape("review",-25,90,"评审","#e1f0e9"),
           shape("deliver",250,-65,"交付","#f6e5d0"),link("a","start","review"),link("b","review","deliver")]
-    board.load(project(rows));page.locator("#theme-light").check()
+    board.load(project(rows));set_workspace_theme(page, "light")
     for _ in range(2):page.locator("#zoom-out").click()
     board.frame()
     # Capture presented browser frames, including the editor controls, at their actual presentation times.
@@ -233,10 +234,17 @@ def benchmark(board,count=512):
         page.evaluate("paintTimes.length=costs.length=0")
         page.keyboard.press(key);page.wait_for_timeout(330)
         stamps,costs=page.evaluate("[paintTimes,costs]")
-        assert len(stamps)>=2 and costs,(name,stamps,costs)
+        assert costs, (name, stamps, costs)
+        if count <= 512:
+            assert len(stamps) >= 2, (name, stamps)
+        else:
+            assert len(stamps) == 1, (name, stamps)
+        actual = page.evaluate("""async () => (await mgCanvasTools.callTool("canvas_read",{limit:1})).structuredContent.board.objectCount""")
+        assert actual == (0 if name == "remove" else count), (name, actual)
         intervals=[b-a for a,b in zip(stamps,stamps[1:])]
+        cadence=f"frame interval median {statistics.median(intervals):.1f} ms" if intervals else "single paint"
         print(f"5% / {len(rows)} {name}: {len(costs)} paints, CPU median {statistics.median(costs):.1f} ms, "
-              f"max {max(costs):.1f} ms, frame interval median {statistics.median(intervals):.1f} ms.")
+              f"max {max(costs):.1f} ms, {cadence}.")
     board.hover(60,28,"roundRect",jitter=0)
     page.emulate_media(reduced_motion="reduce")
     page.keyboard.press("Delete");page.wait_for_timeout(75)

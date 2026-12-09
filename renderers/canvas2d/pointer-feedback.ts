@@ -2,13 +2,16 @@ import {boxBounds,worldToScreen,type Camera,type Point,type Rect} from "../../co
 import type {FlowDecor} from "../../features/flow-input.ts";
 import {canvasThemes,type WorkspaceTheme} from "../../platform/theme.ts";
 import {mergeBounds,outlineRadius,type DrawGroup,type SceneHit,type ScenePick} from "../../scene/board.ts";
+import {compactSection} from "../../scene/section-layout.ts";
 import {paintFlowDraft,paintFlowMarkers} from "./flow-decor.ts";
 import {traceShape} from "./shape-outline.ts";
 
 type Part=Pick<DrawGroup,"bounds"|"picks">;
 export type HoverOutline={owner:object;topic?:string;visibility:number;parts:()=>readonly Part[]};
 
-export function hitOutline(hit:SceneHit):Part{
+export function hitOutline(hit:SceneHit,zoom=1):Part{
+  const overview=compactSection(hit.group,zoom);
+  if(overview)return {bounds:hit.group.bounds,picks:[overview.picks[0]]};
   if(!hit.topicId||!("box" in hit.target))return hit.group;
   const local=hit.target.box,origin=hit.origin;
   const box=origin?{...local,at:{x:local.at.x+origin.x,y:local.at.y+origin.y}}:local;

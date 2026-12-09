@@ -42,6 +42,14 @@ export function arrangeLayerOrder(order:readonly Id[],selected:readonly Id[],com
   }
   return next;
 }
+function arrangeBoardLayers(doc:BoardDocument,selected:readonly Id[],command:LayerCommand){
+  if(doc.schemaVersion!==7)return arrangeLayerOrder(doc.order,selected,command);
+  const section=(id:Id)=>doc.objects[id].kind==="section";
+  const background=arrangeLayerOrder(doc.order.filter(section),selected,command);
+  const foreground=arrangeLayerOrder(doc.order.filter(id=>!section(id)),selected,command);
+  let back=0,front=0;
+  return doc.order.map(id=>section(id)?background[back++]:foreground[front++]);
+}
 function selectedMovers(doc:BoardDocument,selected:readonly Id[]):BoardObject[]{
   return [...new Set(selected)].flatMap(id=>{
     const item=objectById(doc,id);
@@ -120,7 +128,7 @@ function candidates(editor:ArrangeSelection,command:ArrangeCommand):Inactive|Ord
   if(editor.busy||!editor.selectedIds.length||editor.selectionLocked)
     return {kind:"refused",message:"The selection is empty, locked or busy"};
   if(layer(command)){
-    const order=arrangeLayerOrder(editor.doc.order,editor.selectedIds,command);
+    const order=arrangeBoardLayers(editor.doc,editor.selectedIds,command);
     if(order.every((id,index)=>id===editor.doc.order[index]))return {kind:"unchanged"};
     return editor.permitsOrder(order)?{kind:"order",order}:{kind:"refused",message:"Cannot cross a locked or hidden layer"};
   }

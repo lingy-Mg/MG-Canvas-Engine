@@ -1,4 +1,4 @@
-# MG Canvas 架构
+# 图个明白 · Map It Out 架构
 
 双击 HTML 可打开装入对应工程的离线编辑器。原生工程可直接导入画板，修改卡片文字、移动节点和调整连线。
 
@@ -6,6 +6,7 @@
 | --- | --- | --- |
 | 项目总体架构 | [打开 HTML](fixtures/MG-Canvas-Project-Architecture.html) | [打开工程](fixtures/MG-Canvas-Project-Architecture.mgcanvas) |
 | 核心渲染引擎 | [打开 HTML](fixtures/MG-Canvas-Rendering-Engine.html) | [打开工程](fixtures/MG-Canvas-Rendering-Engine.mgcanvas) |
+| MG Canvas 架构与流程（单张画布） | | [打开工程](fixtures/MG-Canvas-架构与流程/MG-Canvas-架构与流程.mgcanvas) |
 
 ## 项目总体架构
 
@@ -23,7 +24,17 @@
 
 一次提交经 `editor.listen` 更新场景、图片引用、控件和绘制失效。文档变更与可恢复草稿变更同时进入保存调度。手动保存和现场恢复各有自己的存储键与并发检查。手动保存按工程格式及来源版本选择副本槽位，保留 v1–v6 工程与旧存储键的读取路径。现场恢复按入口路径记录文档、相机、图片和文字草稿，使用 IndexedDB，或在具备 Web Locks 时降级到本地存储，并用退出日志保护待写入现场。[运行时订阅](../app/editor-runtime.ts) · [手动副本](../platform/local-board-copies.ts) · [保存调度](../platform/workspace-recovery.ts) · [存储后端](../platform/workspace-store.ts)
 
-工程文件由 `decodeProject` 校验。资源字节由 `AssetVault` 持有，并按当前文档及撤销、重做引用保留。工作台导入项目时还会验证浏览器实际解码的图片尺寸。位图缓存随可见区域加载资源，释放已淘汰的位图；原始字节仍可用于工程导出。[工程格式](../platform/project.ts) · [图片资源](../features/image-assets.ts) · [位图缓存](../app/image-cache.ts)
+每个工程文件保存一张无限画布。ZIP 容器把压缩的 `BoardDocument` 清单和每份原始图片、附件分开存放。文档结构由 `schemaVersion` 单独标记。工程读取入口同时识别 ZIP、易读 JSON 和旧 JSON。资源字节由 `AssetVault` 持有，并按当前文档及撤销、重做引用保留。工作台导入时还会验证浏览器实际解码的图片尺寸。位图缓存随可见区域加载资源，原始字节用于工程导出和附件下载。[ZIP 工程](../platform/project-archive.ts) · [资源管理](../features/image-assets.ts) · [位图缓存](../app/image-cache.ts)
+
+无 EXIF 方向数据的大 PNG 直接请求预览尺寸的位图。PNG 栅格导出继续使用原有的取样流程，工程导出保留原图字节。淘汰离屏画布时释放其像素存储。[取样与释放](../app/image-cache.ts) · [离屏画布](../renderers/canvas2d/camera-raster.ts)
+
+同一脑图主题表最多复用最近四组布局参数。撤销到较早的参数时重新计算布局，派生图元随对应布局释放。[脑图布局](../features/mindmap-layout.ts) · [场景图元](../scene/board.ts)
+
+在向左、向右和双向脑图中，一级和二级的同侧兄弟主题共用一段横向弯曲区间。曲线在最近的同级端口所在列结束，较远的端口用水平线接入。这使宽窄不同的主题仍按垂直顺序接线。备注气泡避开脑图结构线，备注引线也避开弯曲枝线。[脑图枝线](../scene/mindmap-branches.ts) · [备注气泡](../app/element-note-bubbles.ts)
+
+移动、缩放等几何事务在撤销历史中保留被修改的对象和共享资产清单。较早的对象表可回收，需要撤销或重做时按当时的对象重建。[编辑历史](../core/history.ts)
+
+桌面恢复选择的事件监听由当前弹窗持有，在弹窗关闭或工作台退出时释放。[恢复弹窗](../app/recovery-dialog.ts)
 
 CLI 与 stdio MCP 可读取磁盘工程，或通过回环桥接操作授权浏览器页。联机命令通过活跃会话执行，使用修订号、操作 ID 和编辑阻塞条件保护批量事务。CLI 页以磁盘工程启动，手动保存发回桥接服务。本地页从内置样板或内嵌工程启动，再尝试恢复现场或打开手动副本。WebMCP 与页面工具复用同一批工具定义和会话操作。[CLI](../scripts/mgcanvas.mjs) · [联机会话](../app/cli-bridge.ts) · [页面工具](../app/canvas-tool-host.ts) · [MCP 用法](AI-CLI.md)
 
@@ -33,7 +44,7 @@ CLI 与 stdio MCP 可读取磁盘工程，或通过回环桥接操作授权浏�
 | --- | --- |
 | Web | `npm run build` 生成 `dist/app` 的 HTML、CSS 和本地 React bundle。`npm run preview` 提供 HTTP 入口，存储由该来源提供。 |
 | 离线 HTML | 构建将同一 bundle 和 CSS 内嵌。CLI 可向 HTML 加入工程。文件来源的存储可用性由浏览器决定，工程导入和导出用于跨来源迁移。 |
-| Tauri | `npm run desktop:assets` 以严格 CSP 所需的外链形式暂存同一 bundle、CSS 和入口。Rust 启动器加载本地 WebView2，现有工程导入、导出和现场恢复沿用 Web API。Web 预览与桌面各有自己的存储来源。 |
+| Tauri | `npm run desktop:assets` 为 Windows 和 Android 暂存本地入口、CSS 和主模块。脑图 PDF 和 PowerPoint 导出库随应用打包，在首次导出对应格式时加载。Windows 通过 WebView2 运行，每个工作台窗口持有自己的会话和文件关联。原生保存由 Rust 打开 Windows 文件对话框、检查磁盘修订并写入同一工程格式。启动窗口的现场恢复沿用 Web API。 |
 
 [构建脚本](../scripts/build.mjs) · [预览服务器](../scripts/serve.mjs) · [Tauri 启动器](../src-tauri/src/main.rs) · [Tauri 配置](../src-tauri/tauri.conf.json)
 
@@ -43,10 +54,35 @@ CLI 与 stdio MCP 可读取磁盘工程，或通过回环桥接操作授权浏�
 
 `SceneProjection` 用提交后的变更集更新场景，也能在既有图元上叠加拖动预览及相连的线。相机平移和缩放沿用场景几何。视口查询保留绘制顺序，大板在满足条件时可使用离屏位图或只重绘拖动影响的区域。[场景投影](../scene/projector.ts) · [空间索引](../scene/spatial-grid.ts) · [相机位图](../renderers/canvas2d/camera-raster.ts) · [Canvas 2D](../renderers/canvas2d/canvas.ts)
 
+普通对象拖动和框选在帧内合并预览，松手坐标直接用于提交。框选可复用静止底图，位于绘制顺序顶部、统一平移的实心流程节点可分层绘制。大批删除保留一份可供紧邻撤销或重做复用的投影。一次更改超过 512 个对象时直接绘制提交后的场景。Windows 工作台最小化时根据原生窗口状态暂停视口和场景动画，恢复时重绘。
+
+网页和桌面工作台打开大工程时，由随构建嵌入的 Worker 解码和校验。主线程分段预建场景，再切换到已校验的不可变文档。低倍绘制复用同尺寸的轮廓，并在投影脑图时跳过低于可读阈值的标签。导出大工程时，主线程按时间片传送已经通过编辑历史校验的快照，并保留一次原图快照供失败后重试。每次编解码完成后终止 Worker。离线 HTML 也携带该 Worker。同一文档版本和格式重复下载时复用已生成的 Blob。压缩几何历史重建对象表时复用键序列，并保持绘制顺序。[工程传输](../app/project-transfer.ts) · [工程编解码 Worker](../platform/project-worker.ts)
+
+## 工作区配色
+
+首次打开工作台默认为炭黑画布与石墨灰面板。暖橙用于选中轮廓与键盘焦点。选择浅色或跟随系统后，工作台会记住这项偏好。
+
+| 用途 | 浅色 | 深色 |
+| --- | --- | --- |
+| 画布、网格 | `#F5F5F6`、`#D3D3D8` | `#121214`、`#323237` |
+| 工具栏与面板、凹槽、边框 | `#FFFFFF`、`#ECECEE`、`#D3D3D8` | `#202023`、`#19191C`、`#404047` |
+| 界面正文、次要文字、弱文字 | `#29292C`、`#46464C`、`#5D5D64` | `#E8E8EB`、`#D2D2D8`、`#AAAAB2` |
+| 选择轮廓、选中浅底、键盘焦点 | `#A34316`、`#F8E6D9`、`#A34316` | `#FFAC72`、`#3B2C24`、`#FFAC72` |
+| 主按钮与当前工具底、前景 | `#242427`、`#FFFFFF` | `#FFAC72`、`#23180F` |
+| 画布悬停轮廓、控件悬停底 | `#913F16`、`#E3E3E6` | `#FFD0A8`、`#2E2E33` |
+| 表格底与分隔线 | `#FFFFFF`、`#AAB9CF` | `#202A3B`、`#586C8A` |
+| 图片占位底、描边、文字 | `#E7EEF8`、`#B0C0D6`、`#465872` | `#263348`、`#627897`、`#C5D4EA` |
+
+脑图色板为缤纷、靛蓝、薄荷和暖橙分别提供明暗根节点与六组配对的分支线色。浅色模式下，一级和二级节点的底色分别混入 26% 和 10.5% 的分支线色。深色模式下，根节点底色混入 7% 的根节点描边色，一级和二级节点使用与画布同色的底，描边分别混入 71% 和 56% 的分支线色。三级及更深默认使用分支色下划线。分支槽位沿用工程记录。场景同时派生两种绘制颜色，工作区切换复用布局和命中索引。SVG、PDF、PowerPoint 和 PNG 使用浅色。[脑图色板](../scene/mindmap-palette.ts) · [画布色板](../platform/theme.ts) · [界面色板](../app/style.css)
+
+流程、路径、笔迹及纸面对象在新建时写入固定色。流程步骤用 `#DEE9FD`／`#627BA8`，判断用 `#F6E7CF`／`#A27842`，三角形用 `#D8EFE9`／`#37877C`，连线用 `#617797`。深色模式把所有带填色的流程节点绘制成线框，框内用画布底色和浅色字。内置矩形、判断、三角形的描边分别用 `#7E9ACB`、`#B29261`、`#73A799`。自选描边按需要提高对比度，原来没有可见描边时用填色派生细边。工程保存原来的颜色和线宽，浅色按保存值绘制。[流程线框配色](../scene/flow-palette.ts)
+
+闭合路径用 `#DCE8FC`／`#5C77A4`，普通笔用 `#697D99`，荧光笔用 `#E9BB57`。便签用 `#F9E7A6`／`#BE9B50`，文档纸用 `#FCFDFF`／`#B7C5D9`。
+
 ## 迁移顺序与验收
 
 1. **启动和持久化边界（已实施）。** 工作台通过 `WorkspaceSource` 接收本地或授权会话的启动方式。只有本地工作台打开本地画板存储。平台层持有手动副本的历史键、探测结果、并发比较基线与连接；卸载时已受理的手动保存按序完成，迟到的打开连接会关闭。工作台负责确认切换、应用保存回执及恢复焦点。验收覆盖 Web 和离线编辑、撤销、剪贴板、旧工程回读、手动重开、自动恢复冲突、组合输入，以及 CLI 页的磁盘操作。
-2. **Tauri 封装和工作台 UI。** 桌面继续使用 `WorkspaceSource` 的本地入口、`WorkspaceApp` 及现有控件动作，沿用同一工程格式。布局调整须照顾画布可用区域、窗口最小尺寸、高 DPI、主题、面板焦点和快捷键。若增加系统文件对话框或原生保存，先将相应 I/O 交给平台适配，复用 `decodeProject`、图片校验和文档代次检查。仅授权实际使用的 Tauri 能力。验收先运行 `npm run desktop:assets` 和 `npm run check:desktop`，再在 Windows 安装和启动 NSIS 产物，用 WebView2 实测重开及导出、跨重启恢复、IME、剪贴板、触控板和手写笔。
-3. **按交互边界继续拆分运行时。** `editor-runtime.ts` 仍同时协调手势、文件／剪贴板、工具状态和选区浮层。后续优先提取需要接入原生宿主的 I/O 及其生命周期，然后按独立的工具或面板迁移。每次从正常应用入口覆盖触发、取消、提交和卸载；以同一份带图片的工程验证重开，以单次撤销验证事务边界。场景失效和坐标转换在修改前后应由现有渲染与设备回归对照。
+2. **Tauri 封装和工作台 UI。** 桌面使用 `WorkspaceSource` 的本地入口、`WorkspaceApp` 及现有控件动作。布局调整须照顾画布可用区域、窗口最小尺寸、高 DPI、主题、面板焦点和快捷键。原生打开复用 `readProjectForOpen`、图片校验和文档代次检查。原生保存只接受 Windows 对话框选择或本机打开命令提供的路径，界面通过当前窗口的文件标识保存。验收先运行 `npm run desktop:assets` 和 `npm run check:desktop`，再在 Windows 安装和启动 NSIS 产物，用 WebView2 实测新建及保存、重开及导出、跨重启恢复、IME、剪贴板、触控板和手写笔。
+3. **按交互边界继续拆分运行时。** `editor-runtime.ts` 仍同时协调手势、文件／剪贴板、工具状态和选区浮层。后续优先提取需要接入原生宿主的 I/O 及其生命周期，然后按独立的工具或面板迁移。每次从正常应用入口覆盖触发、取消、提交和卸载。以同一份带图片和附件的工程验证重开，以单次撤销验证事务边界。场景失效和坐标转换在修改前后应由现有渲染与设备回归对照。
 
 [设备验收](Device-Testing.md) · [项目验证命令](../package.json)
