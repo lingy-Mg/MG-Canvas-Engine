@@ -46,6 +46,11 @@ DESKTOP_MOCK = r"""(() => {
   window.__TAURI_INTERNALS__ = {
     metadata: {currentWebview:{label:"main"}, currentWindow:{label:"main"}},
     async invoke(command, args, options) {
+      if ((command==="desktop_save_project" || command==="desktop_checkpoint") && args instanceof ArrayBuffer) {
+        const offset=4+new DataView(args).getUint32(0,true);
+        const meta=JSON.parse(new TextDecoder().decode(new Uint8Array(args,4,offset-4)));
+        args={...meta,encoded:"MG-CANVAS-ZIP/1"+String.fromCharCode(10)+new Uint8Array(args,offset).toBase64()};
+      }
       switch (command) {
         case "desktop_next": return new Promise(() => {});
         case "desktop_project_settings": return {openMode:"newWindow", startup:"blank"};
@@ -563,6 +568,10 @@ def timeline_close(board):
         p.evaluate("() => window.dispatchEvent(new Event('mgcanvas-close-request'))")
         expect(dialog).to_be_visible()
 
+    def save_after_discarding_input():
+        dialog.get_by_role("button",name="放弃输入并关闭").click()
+        p.get_by_role("dialog",name="保存当前画板？").get_by_role("button",name="保存…",exact=True).click()
+
     add.click()
     date.fill("2026-06-12")
     title.fill("已确认日期")
@@ -589,17 +598,18 @@ def timeline_close(board):
     title.fill("未确认日期")
     p.evaluate("() => { testFiles.cancelSave = true; }")
     request_close()
-    dialog.get_by_role("button",name="放弃输入并关闭").click()
+    save_after_discarding_input()
     expect(board.status).to_contain_text("取消选择保存位置")
     assert p.evaluate("() => testFiles.closeCount") == 0
     expect(date).to_have_value("2026-06-18")
     expect(title).to_have_value("未确认日期")
     request_close()
-    dialog.get_by_role("button",name="放弃输入并关闭").click()
+    save_after_discarding_input()
     p.wait_for_function("() => testFiles.closeCount===1")
     saved = project_payload(p.evaluate("testFiles.saves.at(-1).encoded"))
-    assert saved["topicDates"]["map"][confirmed["id"]] == confirmed["date"]
-    assert all(t["text"]!="未确认日期" for t in saved["document"]["objects"]["map"]["topics"].values())
+    saved_topics = saved["document"]["objects"]["map"]["topics"]
+    assert saved_topics[confirmed["id"]]["date"] == confirmed["date"]
+    assert all(t["text"]!="未确认日期" for t in saved_topics.values())
     # Reopen the bytes produced by the mocked save in a fresh native workbench.
     reopened = desktop_page(p.context)
     reopened.open(saved)

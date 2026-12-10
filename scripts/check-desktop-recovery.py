@@ -383,7 +383,29 @@ def verify(cli, gui, directory, shots):
             assert read_checkpoint(draft)[2]["document"]["objects"]["flow-submit"]["label"] == label
             expect(blank.locator("dialog[open]")).to_have_count(0)
             expect(blank.locator("#project-title")).to_have_text("未命名")
-        print("Verified immediate session-end replies and saves for bound projects, active text and unnamed workbenches.")
+            print("Verified immediate session-end replies and saves for bound projects, active text and unnamed workbenches.")
+
+            project_bytes = project.read_bytes()
+            blank.locator("#desktop-close").click()
+            close_dialog = blank.get_by_role("dialog", name="保存当前画板？")
+            expect(close_dialog).to_be_visible()
+            blank.keyboard.press("Escape")
+            expect(close_dialog).to_be_hidden()
+            assert draft.exists() and not blank.is_closed()
+            blank.locator("#desktop-close").click()
+            close_dialog.get_by_role("button", name="保存…", exact=True).click()
+            dismiss_file_dialog(running.pid, "选择工程文件的保存位置")
+            expect(blank.locator("#status")).to_contain_text("已取消选择保存位置")
+            assert draft.exists() and not blank.is_closed()
+            before_discard = set(directory.glob("*.mgcanvas"))
+            blank.locator("#desktop-close").click()
+            with blank.expect_event("close"):
+                close_dialog.get_by_role("button", name="不保存", exact=True).click()
+            wait_for(lambda: second_hwnd not in workbench_windows(running.pid))
+            assert not draft.exists(), draft
+            assert not page.is_closed() and project.read_bytes() == project_bytes
+            assert set(directory.glob("*.mgcanvas")) == before_discard
+        print("Verified close cancellation, native picker cancellation and discarding the unnamed draft.")
     finally:
         for process in processes:
             if process.poll() is None:

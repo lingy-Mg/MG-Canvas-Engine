@@ -4779,9 +4779,20 @@ async function requestDesktopClose(){
     if(paths.mode==="draw"&&!paths.pointer&&paths.points.length>=2)endPath(false);else paths.cancel();
     desktopSettings.close();workspace.inert=true;
     if(desktopSaveTask)await desktopSaveTask;
+    await desktopAutosave!.waitForWrite();
     if(desktopChanged&&(desktopFileId||desktopImported||editor.history.revision>0)){
       const policy=readDesktopCloseMode();
-      if(!await saveToProjectFile()){
+      const choosePath=!desktopFileId&&(practice||policy==="choose");
+      if(choosePath){
+        const choice=await chooseDialog(required<HTMLDialogElement>("desktop-close-unsaved"),lifetime.signal);
+        if(choice==="discard"){
+          await closeDesktopProject();
+          desktopAutosave!.reset();
+          return;
+        }
+        if(choice!=="save")return;
+      }
+      if(!await saveToProjectFile(choosePath?"choose":undefined)){
         if(!desktopFileId)return;
         desktopAutosave!.changed();
         if(!await desktopAutosave!.flush()||!desktopAutosave!.fallback||!await saveToProjectFile(policy))return;

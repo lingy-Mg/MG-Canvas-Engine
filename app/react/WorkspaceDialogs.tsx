@@ -48,7 +48,7 @@ export function WorkspaceDialogs({native}:{native:boolean}){
               <HeaderGlyph name="check"/>
             </label>
             <label><Control as="input" id="close-choose-path" type="radio" name="untitled-close" value="choose" aria-labelledby="close-choose-path-label" aria-describedby="close-choose-path-hint"/>
-              <span><strong id="close-choose-path-label">询问保存位置</strong><small id="close-choose-path-hint">保存或关闭时选择文件夹和文件名。</small></span>
+              <span><strong id="close-choose-path-label">询问保存位置</strong><small id="close-choose-path-hint">关闭未命名画板时先确认是否保存。</small></span>
               <HeaderGlyph name="check"/>
             </label>
           </div>
@@ -79,6 +79,15 @@ export function WorkspaceDialogs({native}:{native:boolean}){
         <Control as="button" id="restore-project" className="button primary" value="restore">恢复编辑</Control>
       </form>
     </dialog>
+    {native&&<dialog id="desktop-close-unsaved" className="workspace-dialog" aria-labelledby="desktop-close-unsaved-title" aria-describedby="desktop-close-unsaved-message">
+      <div className="workspace-dialog-heading"><h2 id="desktop-close-unsaved-title">保存当前画板？</h2></div>
+      <p id="desktop-close-unsaved-message">选择「不保存」将丢弃当前修改和恢复草稿。</p>
+      <form method="dialog" className="workspace-dialog-actions">
+        <button className="button" value="cancel">取消</button>
+        <button className="button" value="discard">不保存</button>
+        <button className="button primary" value="save">保存…</button>
+      </form>
+    </dialog>}
     {native&&<dialog id="desktop-close-timeline" className="workspace-dialog" aria-labelledby="desktop-close-timeline-title" aria-describedby="desktop-close-timeline-message">
       <div className="workspace-dialog-heading"><h2 id="desktop-close-timeline-title">时间点尚未确认</h2></div>
       <p id="desktop-close-timeline-message">关闭窗口将放弃本次日期和主题输入。</p>

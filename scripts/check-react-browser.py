@@ -1203,8 +1203,17 @@ def verify_desktop_onboarding(page, url, invoke_on):
     expect(guide).to_have_attribute("data-practice-step", "write")
     replay.locator("textarea.inline-text").press("Escape")
     expect(guide).to_have_attribute("data-practice-step", "add")
+    replay.locator("#canvas").press("Tab")
+    replay.locator("textarea.inline-text").fill("放弃练习的修改")
+    replay.locator("textarea.inline-text").press("Enter")
+    expect(guide).to_have_attribute("data-practice-step", "save")
     replay.get_by_role("button", name="退出引导").click()
     expect(replay.locator(".practice-guide")).to_have_count(0)
+    replay.locator("#desktop-close").click()
+    close_dialog = replay.get_by_role("dialog", name="保存当前画板？")
+    close_dialog.get_by_role("button", name="不保存", exact=True).click()
+    replay.wait_for_function("() => desktopTestFiles.closeRequests === 1")
+    assert replay.evaluate("desktopTestFiles.saves.length") == 0
     assert project_payload(invoke_on(blank, "snapshot")["encoded"])["document"] == board
     for window in (replay, blank, practice):
         window.close()
@@ -1927,6 +1936,13 @@ def verify_new_desktop_project(main, invoke):
     expect(status).to_have_text("已自动保存恢复文件")
     assert project.evaluate("desktopTestFiles.checkpoints[0].draftId.startsWith('draft-')")
     project.evaluate("window.dispatchEvent(new Event('mgcanvas-close-request'))")
+    close_dialog = project.get_by_role("dialog", name="保存当前画板？")
+    expect(close_dialog.get_by_role("button", name="取消")).to_be_focused()
+    close_dialog.get_by_role("button", name="取消").click()
+    expect(close_dialog).to_be_hidden()
+    assert project.evaluate("desktopTestFiles.saves.length + desktopTestFiles.closeRequests") == 0
+    project.locator("#desktop-close").click()
+    close_dialog.get_by_role("button", name="保存…", exact=True).click()
     expect(status).to_have_text("保存中…")
     project.wait_for_function("() => desktopTestFiles.saves.length === 1")
     calls = project.evaluate("desktopTestFiles.saves")
