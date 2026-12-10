@@ -64,3 +64,7 @@ pwsh -File scripts/check-installed-desktop.ps1 -Installer "安装包路径.exe" 
 构建后可用 `python scripts/check-workspace-browser.py dist/Canvas-M5BE-Preview.html --channel chrome` 检查从 400 × 420 起的 Windows 工作台布局，以及 320 像素宽度下的模拟触控滚动。
 
 用 Android Chrome 或 iPhone Safari 核对单指拖动、双指缩放和松开一指后的行为。切换横竖屏并唤起中文键盘，检查节点编辑、工具栏焦点和项目文件导出重开。可使用同一份会议室工程比较不同设备的结果。[会议室样例](fixtures/Meeting-Room-Mobile-QA.mgcanvas)
+
+## 视口性能复验
+
+运行 `npm run build` 后，执行 `node scripts/bench-viewport.mjs` 测量视口查询耗时、对象访问次数和绘制顺序。执行 `python scripts/bench-overview.py dist/Canvas-M5BE-Preview.html --runs 1` 测量 Chrome 在 5% 缩放下的平移和缩放。加 `--check-camera` 可核对平移和缩放后的缓存与画面。

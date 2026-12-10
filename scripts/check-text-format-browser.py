@@ -10,7 +10,6 @@ from workspace_browser_controls import open_header_disclosure, open_mind_section
 
 FIXTURES = Path(__file__).resolve().parents[1] / "docs/fixtures"
 BRANCHES = ["预约管理", "门禁控制", "黄色分支", "绿色分支", "蓝色分支", "紫色分支"]
-FILLS = ["#c74450", "#bd782e", "#9e8531", "#24846d", "#3e71bd", "#7759ae"]
 
 
 def export_board(page, preserve_focus=False):
@@ -63,7 +62,7 @@ def contrast(fg, bg):
     return (b+.05)/(a+.05)
 
 
-def compare_theme(page, output, baseline):
+def compare_theme(page, output):
     board = export_board(page)
     objects = board["document"]["objects"]
     # Use the original two heading records to exercise old files without color provenance.
@@ -91,46 +90,35 @@ def compare_theme(page, output, baseline):
         page.locator("#fit").click()
         page.wait_for_function("Object.keys(window.paints).some(text => text.includes('功能脑图'))")
         paints,strokes=page.evaluate("[window.paints,window.outlines]")
-        if baseline:
-            bg="#1b1d23" if theme=="dark" else "#f3f5f9"
-        else:
-            bg="#121214" if theme=="dark" else "#f5f5f6"
+        bg="#121214" if theme=="dark" else "#f5f5f6"
         head=next(key for key in paints if "功能脑图" in key)
-        if baseline and theme=="dark":
-            assert head in strokes and "123123" in strokes
-            assert contrast(paints["123123"]["ink"],bg)<2
-        else:
-            assert head not in strokes and "123123" not in strokes
-            for text in (head,"123123","进入审批"):
-                assert contrast(paints[text]["ink"],bg)>=4.5,(text,theme,paints[text])
-            # Count actual opaque text-colored pixels inside the draw call's transformed ink bounds.
-            for text in (head,"123123"):
-                assert paints[text]["pixels"]>=4,(text,theme,paints[text])
+        assert head not in strokes and "123123" not in strokes
+        for text in (head,"123123","进入审批"):
+            assert contrast(paints[text]["ink"],bg)>=4.5,(text,theme,paints[text])
+        # Count actual opaque text-colored pixels inside the draw call's transformed ink bounds.
+        for text in (head,"123123"):
+            assert paints[text]["pixels"]>=4,(text,theme,paints[text])
         assert paints["Custom ink"]["ink"]=="#a64276"
         flow_paint=paints["提交预约"]
-        flow_fill=bg if theme=="dark" and not baseline else objects["flow-source"]["fill"]
+        flow_fill=bg if theme=="dark" else objects["flow-source"]["fill"]
         assert contrast(flow_paint["ink"],flow_fill)>=4.5
-        if baseline:
-            for label,fill in zip(BRANCHES,FILLS):
-                assert contrast(paints[label]["ink"],fill)>=4.5,(label,fill,paints[label])
+        ink="#eef3fc" if theme=="dark" else "#1d2b43"
+        assert flow_paint["ink"]==ink and flow_paint["surface"]==flow_fill,(theme,flow_paint)
+        for label in BRANCHES:
+            paint=paints[label]
+            assert paint["ink"]==ink and contrast(ink,paint["surface"])>=4.5,(label,theme,paint)
+        surfaces={paints[label]["surface"] for label in BRANCHES}
+        background_colors=page.locator("#canvas").evaluate("""canvas=>{
+            const pixels=canvas.getContext('2d').getImageData(0,0,24,24).data;
+            const colors=new Set();
+            for(let i=0;i<pixels.length;i+=4)colors.add(pixels.slice(i,i+3).join(','));
+            return colors.size;
+        }""")
+        assert background_colors>1,(theme,background_colors)
+        if theme=="dark":
+            assert surfaces=={bg},(theme,surfaces)
         else:
-            ink="#eef3fc" if theme=="dark" else "#1d2b43"
-            assert flow_paint["ink"]==ink and flow_paint["surface"]==flow_fill,(theme,flow_paint)
-            for label in BRANCHES:
-                paint=paints[label]
-                assert paint["ink"]==ink and contrast(ink,paint["surface"])>=4.5,(label,theme,paint)
-            surfaces={paints[label]["surface"] for label in BRANCHES}
-            background_colors=page.locator("#canvas").evaluate("""canvas=>{
-                const pixels=canvas.getContext('2d').getImageData(0,0,24,24).data;
-                const colors=new Set();
-                for(let i=0;i<pixels.length;i+=4)colors.add(pixels.slice(i,i+3).join(','));
-                return colors.size;
-            }""")
-            assert background_colors>1,(theme,background_colors)
-            if theme=="dark":
-                assert surfaces=={bg},(theme,surfaces)
-            else:
-                assert len(surfaces)==len(BRANCHES),(theme,surfaces)
+            assert len(surfaces)==len(BRANCHES),(theme,surfaces)
         if output: page.screenshot(path=output/("board-"+theme+".png"))
     return board
 
@@ -530,7 +518,6 @@ def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("preview",type=Path)
     parser.add_argument("--channel",default="msedge")
-    parser.add_argument("--baseline",action="store_true")
     parser.add_argument("--screenshots",type=Path)
     args=parser.parse_args()
     if args.screenshots: args.screenshots.mkdir(parents=True,exist_ok=True)
@@ -577,17 +564,16 @@ def main():
         }""".replace("__SURFACE_LABELS__",json.dumps([*BRANCHES,"提交预约"])))
         page.goto(args.preview.resolve().as_uri())
         expect(page.locator("#layers .layer").first).to_be_attached()
-        board=compare_theme(page,args.screenshots,args.baseline)
-        if not args.baseline:
-            flow_outline_editing(page)
-            original=text_panel(page,board,args.screenshots)
-            toolbar(page,original,args.screenshots)
-            other_panels(page)
-            shape_palette(page,board,args.screenshots)
-            new_text_theme(page)
-            live_field_recovery(page)
+        board=compare_theme(page,args.screenshots)
+        flow_outline_editing(page)
+        original=text_panel(page,board,args.screenshots)
+        toolbar(page,original,args.screenshots)
+        other_panels(page)
+        shape_palette(page,board,args.screenshots)
+        new_text_theme(page)
+        live_field_recovery(page)
         assert not errors,errors
-        print(args.channel,browser.version,"verified", "original fills and outlines" if args.baseline else "theme pixels, property panels, type metrics, caret, composition events, toolbar tracking, transparent shapes, bound endpoints, per-field undo, IME commit and autosave reload")
+        print(args.channel,browser.version,"verified theme pixels, property panels, type metrics, caret, composition events, toolbar tracking, transparent shapes, bound endpoints, per-field undo, IME commit and autosave reload")
 
 
 if __name__=="__main__":main()

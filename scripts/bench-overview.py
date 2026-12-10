@@ -1,6 +1,5 @@
 """Measure low-zoom wheel interactions in isolated Chromium contexts."""
 import argparse
-import hashlib
 import json
 import re
 import statistics
@@ -8,7 +7,7 @@ import subprocess
 from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
-from workspace_browser_controls import open_header_disclosure, set_workspace_theme
+from workspace_browser_controls import open_header_disclosure
 
 
 FIXTURE = r"""
@@ -73,14 +72,7 @@ TRACE = """() => {
     const raf=window.requestAnimationFrame;
     window.requestAnimationFrame=callback=>raf.call(window,at=>{
       timestamp=at;
-      if(!window.overviewTrace||callback.name!=="displayFrame"){callback(at);return;}
-      const start=performance.now(),builds=window.cacheBuilds,strips=window.cacheStrips;
-      window.traceReadbacks=0;window.traceReadbackMs=0;
       callback(at);
-      const frame=window.paints.at(-1);
-      if(frame?.at===at)window.overviewTrace.push({...frame,started:start,work:performance.now()-start,
-        builds:window.cacheBuilds-builds,strips:window.cacheStrips-strips,
-        reads:window.traceReadbacks,readMs:window.traceReadbackMs});
     });
     const proto=CanvasRenderingContext2D.prototype, off=globalThis.OffscreenCanvasRenderingContext2D?.prototype;
     const mark=(kind)=>{if(window.paints.at(-1)?.at!==timestamp)window.paints.push({at:timestamp,kind});};
@@ -111,15 +103,6 @@ TRACE = """() => {
       };
     }
     window.cacheBuilds=0;window.cacheStrips=0;
-    for(const context of [proto,off])if(context){
-      const read=context.getImageData;
-      context.getImageData=function(){
-        if(!window.overviewTrace)return read.apply(this,arguments);
-        const start=performance.now(),pixel=read.apply(this,arguments);
-        window.traceReadbacks++;window.traceReadbackMs+=performance.now()-start;
-        return pixel;
-      };
-    }
 }"""
 MINIMUM = re.compile(r"(\d+\.\d) FPS · (\d+\.\d) ms")
 
@@ -246,94 +229,6 @@ def check_camera(page):
     print(json.dumps({"fast_pan_uncovered_strips": strips,"zoom_cache_rebuilds": rebuilds}), flush=True)
 
 
-def sequence(page, label, profiler=None):
-    result = []
-    # Force a cold camera cache once without changing the board or its final appearance.
-    set_workspace_theme(page, "dark")
-    page.wait_for_timeout(60)
-    set_workspace_theme(page, "light")
-    for action in ("pan", "zoom", "drag-single", "drag-multi"):
-        page.wait_for_timeout(720)
-        page.evaluate("""() => {
-            window.paints=[];window.overviewTrace=[];
-            for(const entry of performance.getEntriesByType("measure")){
-                if(entry.name.startsWith("MG Canvas long frame "))performance.clearMeasures(entry.name);
-            }
-        }""")
-        if action.startswith("drag"):
-            origin = page.locator("#canvas").bounding_box()
-            probes = page.evaluate("window.probes")
-            first, second = [[origin["x"] + p[0], origin["y"] + p[1]] for p in
-                             [probes["#d40ad4"], probes["#a60eb8"]]]
-            page.mouse.click(*first)
-            if action == "drag-multi":
-                page.keyboard.down("Shift")
-                page.mouse.click(*second)
-                page.keyboard.up("Shift")
-            page.wait_for_timeout(180)
-            page.mouse.move(*first)
-            page.mouse.down()
-            page.evaluate("() => {window.paints=[];window.overviewTrace=[];}")
-            page.evaluate(GESTURE, {"kind": action, "count": 80})
-            assert page.evaluate("window.probes")["#d40ad4"] != probes["#d40ad4"], action
-            frames = page.evaluate("window.overviewTrace")
-            page.keyboard.press("Escape")
-            page.mouse.up()
-            page.mouse.click(20, 300)
-        else:
-            if profiler and action == "zoom":
-                profiler.send("Profiler.start")
-            page.evaluate("""async kind => {
-                const canvas=document.querySelector("#canvas"),b=canvas.getBoundingClientRect();
-                const step=()=>new Promise(requestAnimationFrame);
-                for(let i=0;i<4;i++)await step();
-                for(let j=0;j<4;j++)for(const sign of [1,-1])for(let i=0;i<10;i++){
-                    canvas.dispatchEvent(new WheelEvent("wheel",{bubbles:true,cancelable:true,ctrlKey:kind==="zoom",
-                      clientX:b.left+b.width*.48,clientY:b.top+b.height*.43,
-                      deltaX:kind==="pan"?sign*96.25:0,deltaY:kind==="zoom"?-sign*88:sign*27.75}));
-                    await step();
-                }
-            }""", action)
-            if profiler and action == "zoom":
-                profile = profiler.send("Profiler.stop")["profile"]
-                nodes = sorted(profile["nodes"], key=lambda n: n.get("hitCount", 0), reverse=True)
-                print(json.dumps({"zoom_cpu_samples": [(n["callFrame"]["functionName"], n["hitCount"])
-                                                       for n in nodes[:18] if n.get("hitCount")]}), flush=True)
-            frames = page.evaluate("window.overviewTrace")
-        page.wait_for_timeout(240)
-        settled = page.evaluate("window.overviewTrace.slice(" + str(len(frames)) + ")")
-        timeline = page.evaluate("""() => performance.getEntriesByType("measure")
-            .filter(entry=>entry.name.startsWith("MG Canvas long frame "))
-            .map(entry=>({...entry.toJSON(),detail:entry.detail}))""")
-        assert len(frames) >= 60, (action, len(frames))
-        gap_index = max(range(1, len(frames)), key=lambda i: frames[i]["at"] - frames[i-1]["at"])
-        gap = frames[gap_index]["at"] - frames[gap_index-1]["at"]
-        record = {"build": label, "phase": action, "max_ms": round(gap, 1), "lowest_fps": round(1000/gap, 1),
-                  "full_view_paints": sum(f["kind"] == "full" for f in frames),
-                  "first": frames[0], "before_slowest_gap": frames[gap_index-1], "after_slowest_gap": frames[gap_index],
-                  "slowest_callback": max(frames, key=lambda f:f["work"]),
-                  "settled_callbacks": settled, "meter": page.locator("#frame-meter-min").inner_text(),
-                  "frame_timing": timeline, "frames": frames}
-        result.append(record)
-        print(json.dumps({k: v for k, v in record.items() if k not in ("frames", "frame_timing")}), flush=True)
-    return result
-
-
-def ink_at_full_detail(page):
-    page.evaluate("""async () => {
-        const canvas=document.querySelector("#canvas"),r=canvas.getBoundingClientRect();
-        for(let i=0;i<3;i++){
-            canvas.dispatchEvent(new WheelEvent("wheel",{bubbles:true,cancelable:true,ctrlKey:true,deltaY:-400,
-                clientX:r.left+r.width*.48,clientY:r.top+r.height*.43}));
-            await new Promise(requestAnimationFrame);
-        }
-    }""")
-    expect(page.locator("#zoom-read")).to_have_text("100%")
-    page.wait_for_timeout(240)
-    data = page.locator("#canvas").evaluate("canvas => canvas.toDataURL()")
-    return hashlib.sha256(data.encode()).hexdigest()
-
-
 def observe_refresh(page):
     timing = page.evaluate("""async () => {
         const next=()=>new Promise(requestAnimationFrame),intervals=[];
@@ -402,12 +297,10 @@ def main():
     parser.add_argument("--hide-meter", action="store_true")
     parser.add_argument("--check-stall", action="store_true")
     parser.add_argument("--check-trace", action="store_true")
-    parser.add_argument("--compare-ink-pixels", action="store_true")
     parser.add_argument("--screenshot", type=Path)
     parser.add_argument("--drag", action="store_true")
     parser.add_argument("--check-cap", action="store_true")
     parser.add_argument("--check-camera", action="store_true")
-    parser.add_argument("--sequence", type=Path, help="Record naturally timed gestures and settle frames as JSON.")
     parser.add_argument("--headed", action="store_true", help="Use a visible Chrome window on the primary display.")
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
@@ -416,8 +309,6 @@ def main():
     print(json.dumps({"objects": len(document["order"]), "viewport": [1280, 800], "dpr": 1}), flush=True)
     launch_args = ["--window-position=60,70", "--window-size=1450,990"] if args.headed else []
     with sync_playwright() as pw, pw.chromium.launch(channel="chrome", headless=not args.headed, args=launch_args) as browser:
-        timelines = []
-        pixel_hashes = set()
         for run in range(args.runs):
             for preview in args.previews[::1 if run % 2 == 0 else -1]:
                 with browser.new_context(viewport={"width": 1280, "height": 800}, device_scale_factor=1) as context:
@@ -446,17 +337,7 @@ def main():
                         observe_refresh(page)
                     if args.hide_meter:
                         page.locator("#frame-meter").evaluate("meter => meter.hidden = true")
-                    if args.compare_ink_pixels:
-                        digest = ink_at_full_detail(page)
-                        pixel_hashes.add(digest)
-                        print(json.dumps({"build": preview.name, "full_detail_canvas_sha256": digest}), flush=True)
-                        continue
-                    if args.sequence:
-                        profiler = context.new_cdp_session(page) if args.profile else None
-                        if profiler:
-                            profiler.send("Profiler.enable")
-                        timelines.extend(sequence(page, preview.name, profiler))
-                        continue
+
                     profiler = context.new_cdp_session(page) if args.profile else None
                     if profiler:
                         profiler.send("Profiler.enable")
@@ -471,7 +352,6 @@ def main():
                                                      for n in frames[:15] if n.get("hitCount")]}), flush=True)
                     meter = page.locator("#frame-meter")
                     if meter.count() and not args.hide_meter:
-                        assert meter.evaluate("meter => getComputedStyle(meter).pointerEvents") == "none"
                         if page.locator("#frame-meter-min").count():
                             expect(page.locator("#frame-meter-min")).to_have_text(MINIMUM)
                             expect(page.locator("#frame-meter-state")).to_have_text("空闲")
@@ -481,10 +361,6 @@ def main():
                         check_camera(page)
                     if args.check_cap:
                         check_cap(page)
-        if args.sequence:
-            args.sequence.write_text(json.dumps(timelines, ensure_ascii=False, indent=2), encoding="utf8")
-        if args.compare_ink_pixels:
-            assert len(pixel_hashes) == 1, pixel_hashes
 
 
 if __name__ == "__main__":

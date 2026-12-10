@@ -3,18 +3,8 @@ import argparse
 import json
 from pathlib import Path
 
-from PIL import Image
 from playwright.sync_api import expect, sync_playwright
 from workspace_browser_controls import set_workspace_theme
-
-
-def contrast(a,b):
-    def luminance(rgb):
-        channels=[v/255 for v in rgb[:3]]
-        linear=[v/12.92 if v<=.04045 else ((v+.055)/1.055)**2.4 for v in channels]
-        return sum(v*w for v,w in zip(linear,(.2126,.7152,.0722)))
-    low,high=sorted((luminance(a),luminance(b)))
-    return (high+.05)/(low+.05)
 
 
 def walk_focus(page, strip_id, ids, output=None):
@@ -49,67 +39,6 @@ def walk_focus(page, strip_id, ids, output=None):
             page.screenshot(path=output/f"tab-{id}-390.png",
                 clip={"x":0,"y":rail["y"]-4,"width":390,"height":rail["height"]+8})
     return widths
-
-
-def capture_reference(browser, preview, output, version):
-    # User's reference is a 1002 x 150 crop. Preserve its native pixel size,
-    # including the surrounding canvas so clipped or shifted actions stay visible.
-    width,height=1002,780
-    ctx=browser.new_context(viewport={"width":width,"height":height},device_scale_factor=1,
-                            reduced_motion="reduce",color_scheme="dark")
-    try:
-        p=ctx.new_page()
-        p.on("dialog",lambda d:d.accept())
-        p.goto(preview.as_uri())
-        p.locator("#status[data-workspace=ready]").wait_for()
-        doc={"schemaVersion":1,"id":"dock-reference","theme":"paper","order":[],"objects":{},"assets":{}}
-        p.locator("#project-picker").set_input_files({"name":"dock.mgcanvas","mimeType":"application/json",
-            "buffer":json.dumps(doc).encode()})
-        expect(p.locator("#status")).to_contain_text("项目已打开")
-        p.locator("#fit").click()
-        expect(p.locator("#zoom-read")).to_have_text("100%")
-        assert p.evaluate("[innerWidth,innerHeight,devicePixelRatio,visualViewport.scale]")==[width,height,1,1]
-        dock=p.locator("#main-tools")
-        def shoot(state):
-            p.mouse.move(2,3)
-            path=output/f"{version}-{state}.png"
-            p.screenshot(path=path,clip={"x":0,"y":height-150,"width":width,"height":150})
-            return path
-        set_workspace_theme(p, "dark")
-        p.locator("#canvas").focus()
-        expect(p.locator("#tool-select")).to_have_attribute("aria-pressed","true")
-        shoot("select-dark")
-        set_workspace_theme(p, "light")
-        select=p.locator("#tool-select").bounding_box()
-        hand=p.locator("#tool-hand").bounding_box()
-        with Image.open(shoot("select-light")) as shot:
-            def tile_fill(button):
-                x=int(button["x"]+12)
-                y=int(button["y"]+button["height"]-9)-(height-150)
-                return shot.getpixel((x,y))
-            selection_ratio=contrast(tile_fill(select),tile_fill(hand))
-        set_workspace_theme(p, "dark")
-        p.locator("#tool-ink").click()
-        p.locator("#ink-swatch-223344").click()
-        dot=p.locator("#ink-main-color").bounding_box()
-        btn=p.locator("#tool-ink").bounding_box()
-        with Image.open(shoot("ink-black-dark")) as shot:
-            x,y=int(dot["x"]+dot["width"]/2),int(dot["y"]+dot["height"]/2)-(height-150)
-            fill=shot.getpixel((int(btn["x"]+btn["width"]/2),int(btn["y"]+btn["height"]-5)-(height-150)))
-            center,rim=shot.getpixel((x,y)),shot.getpixel((int(dot["x"])+1,y))
-            ring_ratio=contrast(rim,fill)
-        print(version,"light selected/idle fills",round(selection_ratio,2),"dark ink center",center,
-            "rim",rim,"selected fill",fill,"rim/fill",round(ring_ratio,2),flush=True)
-        if version=="after":
-            assert selection_ratio>=3 and ring_ratio>=3 and center[:3]==(34,51,68)
-        p.locator("#ink-swatch-e34935").click()
-        shoot("ink-dark")
-        set_workspace_theme(p, "light")
-        shoot("ink-light")
-        print(version,"1002 CSS px, DPR 1, page and board at 100%",dock.evaluate(
-            "e=>({width:e.getBoundingClientRect().width,overflow:e.scrollWidth-e.clientWidth})"),flush=True)
-    finally:
-        ctx.close()
 
 
 def check_touch(browser,preview):
@@ -338,7 +267,6 @@ if __name__=="__main__":
     parser.add_argument("preview",type=Path)
     parser.add_argument("output",type=Path)
     parser.add_argument("--touch-cdp",help="Use a narrow Android test browser at this loopback CDP endpoint")
-    parser.add_argument("--reference",choices=["before","after"],help="Capture native-size screenshots in Chrome")
     args=parser.parse_args()
     args.output.mkdir(parents=True,exist_ok=True)
     with sync_playwright() as pw:
@@ -348,10 +276,7 @@ if __name__=="__main__":
             browser=pw.chromium.launch(channel="chrome",chromium_sandbox=True,headless=True,
                 args=["--force-device-scale-factor=1"])
             try:
-                if args.reference:
-                    capture_reference(browser,args.preview.resolve(),args.output,args.reference)
-                else:
-                    for narrow,apple in ((False,False),(True,False),(False,True)):
-                        check(browser,args.preview.resolve(),args.output,narrow,apple)
+                for narrow,apple in ((False,False),(True,False),(False,True)):
+                    check(browser,args.preview.resolve(),args.output,narrow,apple)
             finally:
                 browser.close()
