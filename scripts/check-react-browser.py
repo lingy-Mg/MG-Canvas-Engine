@@ -269,7 +269,7 @@ def verify_html_export(browser, url):
 
     with browser.new_context(accept_downloads=True) as workbench, TemporaryDirectory() as temp:
         page = workbench.new_page()
-        page.add_init_script("localStorage.setItem('mgcanvas:workspace-theme','dark')")
+        page.add_init_script("localStorage.setItem('mg-canvas:workspace-theme','dark')")
         page.goto(url)
         page.locator("#project-picker").set_input_files({
             "name": "只读示例.mgcanvas", "mimeType": "application/json",
@@ -297,18 +297,25 @@ def verify_html_export(browser, url):
             viewer.on("pageerror", lambda error: errors.append(str(error)))
             viewer.on("request", lambda request: requests.append(request.url))
             viewer.goto(html.as_uri())
-            fit = viewer.get_by_role("button", name="适配画板")
+            navigation = viewer.get_by_role("group", name="画布导航")
+            fit = navigation.get_by_role("button", name="适配画布")
             expect(fit).to_be_enabled()
             assert viewer.title() == "只读示例"
-            expect(viewer.locator("html")).to_have_attribute("data-theme", "dark")
-            expect(viewer.locator("#unexpected, input, textarea, [contenteditable]")).to_have_count(0)
+            expect(viewer.locator("html")).to_have_attribute("data-workspace-theme", "dark")
+            expect(viewer.locator("footer, #unexpected, input, textarea, [contenteditable]")).to_have_count(0)
             assert requests == [html.as_uri()] and not errors, (requests, errors)
-            canvas, scale = viewer.locator("#board"), viewer.locator("#zoom")
+            canvas, scale = viewer.locator("#board"), navigation.locator("#zoom-read")
             frame = lambda: canvas.evaluate("canvas => canvas.toDataURL()")
             full = frame()
             fit_scale = int(scale.inner_text().rstrip("%"))
             assert 0 < fit_scale < 100
             size = canvas.bounding_box()
+            assert size == {"x": 0, "y": 0, **viewer.viewport_size}
+            controls = navigation.bounding_box()
+            assert controls["y"] == 16 and controls["x"] + controls["width"] == size["width"] - 16
+            assert navigation.locator("button").evaluate_all("buttons => buttons.map(button => button.id)") == [
+                "fit", "zoom-out", "zoom-reset", "zoom-in",
+            ]
             doc["order"].remove("hidden")
             # Render directly from the source document at the same fit and device scale.
             reference = page.evaluate("""async ({doc,assets,width,height}) => {
@@ -335,16 +342,33 @@ def verify_html_export(browser, url):
             assert frame() != full
             viewer.get_by_role("button", name="缩小", exact=True).click()
             expect(scale).to_have_text(f"{fit_scale}%")
-            scale.click()
+            navigation.get_by_role("button", name="缩放比例，恢复 100%").click()
             expect(scale).to_have_text("100%")
-            at_original_size = frame()
-            viewer.mouse.move(400, 260)
-            viewer.mouse.down()
-            viewer.mouse.move(485, 310, steps=5)
-            viewer.mouse.up()
-            viewer.wait_for_function("before => document.getElementById('board').toDataURL() !== before", arg=at_original_size)
+            fit.click()
+            expect(scale).to_have_text(f"{fit_scale}%")
+            canvas.evaluate("""board => {
+                board.dataset.suppressed = '';
+                for (const type of ['contextmenu', 'mousedown', 'auxclick']) {
+                    board.addEventListener(type, event => {
+                        if (event.defaultPrevented) board.dataset.suppressed += type + ' ';
+                    });
+                }
+            }""")
+            for button in ("left", "right", "middle"):
+                viewer.mouse.move(400, 260)
+                viewer.mouse.down(button=button)
+                assert canvas.get_attribute("data-panning") == "", button
+                viewer.mouse.move(485, 310, steps=5)
+                viewer.mouse.up(button=button)
+                assert canvas.get_attribute("data-panning") is None, button
+                viewer.wait_for_function("before => document.getElementById('board').toDataURL() !== before", arg=full)
+                fit.click()
+                viewer.wait_for_function("fit => document.getElementById('board').toDataURL() === fit", arg=full)
+            assert set(canvas.get_attribute("data-suppressed").split()) == {"contextmenu", "mousedown", "auxclick"}
+
+            viewer.mouse.move(485, 310)
             viewer.mouse.wheel(0, -150)
-            expect(scale).not_to_have_text("100%")
+            expect(scale).not_to_have_text(f"{fit_scale}%")
             before_pinch = scale.inner_text()
             touch = offline.new_cdp_session(viewer)
             for kind, radius in (("touchStart", 25), ("touchMove", 60), ("touchEnd", 0)):
@@ -352,13 +376,13 @@ def verify_html_export(browser, url):
                           for i, sign in enumerate((-1, 1))] if radius else []
                 touch.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": points})
             expect(scale).not_to_have_text(before_pinch)
-            fit.click()
+            canvas.press("0")
             expect(scale).to_have_text(f"{fit_scale}%")
             assert frame() == full
             canvas.dblclick(position={"x": 300, "y": 200})
             canvas.press("Delete")
             assert frame() == full and not errors
-    print("Offline HTML export matches the original canvas and supports read-only zoom and pan.")
+    print("Offline HTML export matches the original canvas and supports top-right zoom, touch pinch and all three mouse pan buttons.")
 
 
 def verify_png_export(context, url):

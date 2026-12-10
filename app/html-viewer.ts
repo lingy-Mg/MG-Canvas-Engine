@@ -9,18 +9,19 @@ import type {Bitmap} from "./image-cache.ts";
 import type {ViewerBoard} from "./html-export.ts";
 
 const canvas=document.querySelector<HTMLCanvasElement>("#board")!;
-const status=document.getElementById("status")!;
-const controls=document.querySelectorAll<HTMLButtonElement>("footer button");
+const status=document.getElementById("canvas-notice")!;
+const controls=document.querySelectorAll<HTMLButtonElement>("#canvas-navigation button");
 const zoomOut=document.querySelector<HTMLButtonElement>("#zoom-out")!;
 const zoomIn=document.querySelector<HTMLButtonElement>("#zoom-in")!;
-const actualSize=document.querySelector<HTMLButtonElement>("#zoom")!;
+const actualSize=document.querySelector<HTMLButtonElement>("#zoom-reset")!;
+const zoomRead=document.getElementById("zoom-read")!;
 const fitButton=document.querySelector<HTMLButtonElement>("#fit")!;
 const source=document.getElementById("board-data")!;
 
 async function openBoard(){
   const {title,theme,scene,images}=JSON.parse(source.textContent!) as ViewerBoard;
   document.title=title;
-  document.documentElement.dataset.theme=theme;
+  document.documentElement.dataset.workspaceTheme=theme;
   const view=new CanvasView(canvas,{cardPlaceholders:true,overviewDetail:true});
   view.setTheme(theme);
   const bounds=groupBounds(scene),bitmaps=new Map<string,Bitmap>();
@@ -40,7 +41,7 @@ async function openBoard(){
     view.size(width,height,window.devicePixelRatio||1);
     view.draw(scene,camera,[],undefined,id=>bitmaps.get(id));
     const percent=camera.zoom*100;
-    actualSize.textContent=percent<1?"<1%":Math.round(percent)+"%";
+    zoomRead.textContent=percent<1?"<1%":Math.round(percent)+"%";
     zoomOut.disabled=camera.zoom<=minZoom();
     zoomIn.disabled=camera.zoom>=ZOOM.max;
   };
@@ -81,11 +82,16 @@ async function openBoard(){
     const {y}=normalizeWheel({x:event.deltaX,y:event.deltaY},event.deltaMode,16,height);
     magnify(camera.zoom*Math.exp(Math.max(-2,Math.min(2,-y*.002))),local(event));
   },{passive:false});
+  canvas.addEventListener("contextmenu",event=>event.preventDefault());
+  const suppressMiddleDefault=(event:MouseEvent)=>{if(event.button===1)event.preventDefault();};
+  canvas.addEventListener("mousedown",suppressMiddleDefault);
+  canvas.addEventListener("auxclick",suppressMiddleDefault);
   const pointers=new Map<number,Point>();
   const midpoint=(a:Point,b:Point)=>({x:(a.x+b.x)/2,y:(a.y+b.y)/2});
   const distance=(a:Point,b:Point)=>Math.hypot(a.x-b.x,a.y-b.y);
   canvas.addEventListener("pointerdown",event=>{
-    if(event.button!==0||pointers.size>=2)return;
+    const mousePan=event.pointerType==="mouse"&&(event.button===1||event.button===2);
+    if((event.button!==0&&!mousePan)||pointers.size>=2)return;
     pointers.set(event.pointerId,local(event));
     canvas.setPointerCapture(event.pointerId);
     canvas.setAttribute("data-panning","");
@@ -107,6 +113,11 @@ async function openBoard(){
     if(!pointers.size)canvas.removeAttribute("data-panning");
   };
   for(const event of ["pointerup","pointercancel","lostpointercapture"] as const)canvas.addEventListener(event,end);
+  window.addEventListener("blur",()=>{
+    for(const id of pointers.keys())if(canvas.hasPointerCapture(id))canvas.releasePointerCapture(id);
+    pointers.clear();
+    canvas.removeAttribute("data-panning");
+  });
   window.addEventListener("keydown",event=>{
     if(event.ctrlKey||event.metaKey||event.altKey)return;
     switch(event.key){
@@ -127,5 +138,6 @@ async function openBoard(){
   draw();
 }
 
+status.hidden=false;
 status.textContent="正在打开画板…";
 void openBoard().catch(()=>{status.textContent="无法读取此画板。";});

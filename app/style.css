@@ -1,3 +1,4 @@
+/* html-viewer:start */
 /* Workspace colors for the DOM shell. Canvas drawing uses platform/theme.ts. */
 :root{
   font-family:var(--workspace-font,system-ui,sans-serif);
@@ -32,9 +33,10 @@ button:disabled{cursor:default;opacity:.45}
 :where(button,summary,input,select,textarea,[tabindex]):focus-visible{outline:2px solid var(--focus);outline-offset:2px}
 [hidden]{display:none!important}
 .icon-library{position:absolute;width:0;height:0;overflow:hidden;pointer-events:none}
+.ui-icon,.tool svg{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round}
+/* html-viewer:end */
 .brand-mark{display:block;flex:none}
 #desktop-settings-title{display:flex;align-items:center;gap:8px}
-.ui-icon,.tool svg{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round}
 #workspace{
   --dock-bottom:max(var(--space),env(safe-area-inset-bottom));--dock-height:60px;
   display:grid;grid-template-areas:"header" "viewport";grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);
@@ -216,6 +218,7 @@ button:disabled{cursor:default;opacity:.45}
 .mind-panel-section>summary:hover{background:var(--hover);border-radius:6px}
 .mind-panel-section>.property-section{padding:1px 5px 12px;border:0}
 #toggle-mind-properties{min-width:34px}
+/* html-viewer:start */
 #canvas-controls{
   --command-width:var(--canvas-utility-size);--header-inset:var(--space);
   position:absolute;z-index:6;inset-block-start:var(--space);inset-inline:var(--space);
@@ -255,6 +258,7 @@ button:disabled{cursor:default;opacity:.45}
 #canvas-notice{position:absolute;inset-block-start:var(--space);inset-inline-start:var(--space);z-index:5;max-width:calc(100% - 120px);
   padding:6px 10px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--warning);overflow-wrap:anywhere}
 #canvas-controls>#canvas-notice{position:static;min-width:0;max-width:none;margin-inline-end:auto}
+/* html-viewer:end */
 .header{
   --header-inset:16px;--command-width:34px;
   grid-area:header;position:relative;z-index:6;display:flex;align-items:center;justify-content:space-between;
@@ -269,6 +273,7 @@ button:disabled{cursor:default;opacity:.45}
 #status{color:var(--muted);font-size:11px;line-height:15px}
 .header-canvas-actions{gap:4px}
 .header-zoom{gap:1px;margin-inline-end:7px;padding:2px;border:1px solid var(--line);border-radius:9px;background:var(--well)}
+/* html-viewer:start */
 .workspace-command{
   display:inline-flex;align-items:center;justify-content:center;gap:6px;min-width:var(--command-width);height:34px;
   padding:0 9px;border:1px solid transparent;border-radius:8px;background:transparent;color:var(--secondary);
@@ -285,6 +290,7 @@ button:disabled{cursor:default;opacity:.45}
 .header-zoom .workspace-command{height:29px;padding:0 6px;border-radius:6px}
 .header-fit .ui-icon{width:14px;height:14px}
 #zoom-read{min-width:38px;text-align:center;font-size:12px;color:var(--head);font-variant-numeric:tabular-nums}
+/* html-viewer:end */
 .header-disclosure{position:relative}
 .header-disclosure>summary{list-style:none}
 .header-disclosure>summary::-webkit-details-marker{display:none}

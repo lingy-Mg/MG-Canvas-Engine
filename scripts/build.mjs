@@ -61,9 +61,14 @@ if(boardViewer.outputFiles.length!==1||Object.keys(boardViewer.metafile.inputs).
   Object.values(boardViewer.metafile.outputs).some(file=>file.imports.length)||/<\/script/i.test(boardViewerScript)){
   throw new Error("The HTML board viewer must be a self-contained inline script");
 }
+const workspaceCss=await readFile("app/style.css","utf8");
+const workspaceFont=":root{--workspace-font:"+textFallback+"}\n";
+const viewerCss=workspaceFont+[...workspaceCss.matchAll(/\/\* html-viewer:start \*\/([\s\S]*?)\/\* html-viewer:end \*\//g)]
+  .map(([,css])=>css).join("\n");
 const boardViewerTemplate=(await readFile("app/html-viewer.html","utf8")).replace(
   "__BOARD_VIEWER_HASH__",createHash("sha256").update(boardViewerScript).digest("base64"),
-).replace("<!-- mgcanvas-viewer-script -->",()=>boardViewerScript);
+).replace("/* mgcanvas-viewer-css */",()=>viewerCss)
+  .replace("<!-- mgcanvas-viewer-script -->",()=>boardViewerScript);
 const editorOptions={
   ...browserModuleOptions,entryPoints:["app/main.tsx"],jsx:"automatic",supported:{"inline-script":true},
   define:{"process.env.NODE_ENV":'"production"',__PROJECT_WORKER_SOURCE__:JSON.stringify(projectWorker.outputFiles[0].text),
@@ -87,7 +92,7 @@ if(/<\/script/i.test(output.text))throw new Error("The inline editor bundle cont
 await writeFile(output.path,output.text);
 await writeFile("dist/app/index.html",index);
 await writeFile("dist/app/brand-mark.svg",brandMark);
-const inlineCss=":root{--workspace-font:"+textFallback+"}\n"+await readFile("app/style.css","utf8");
+const inlineCss=workspaceFont+workspaceCss;
 await writeFile("dist/app/style.css",inlineCss);
 const html=index
   .replace(iconHref,()=>`href="data:image/svg+xml;base64,${brandMark.toString("base64")}"`)
