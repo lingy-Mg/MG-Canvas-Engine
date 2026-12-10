@@ -152,7 +152,6 @@ import {createViewportFrameRequest,observeViewportSize} from "./viewport-lifecyc
 import {chooseRecovery as chooseDialog} from "./recovery-dialog.ts";
 import {BoardDownloads} from "./board-downloads.ts";
 import {BOARD_PNG_SCALES,boardPngFrame,paintBoardPng} from "./png-render.ts";
-import {renderBoardHtml} from "./html-export.ts";
 import type {WorkspaceUI,LayerEntry,MenuEntry} from "./react/workspace-ui.ts";
 
 import type {WorkspaceSource} from "./workspace-source.ts";
@@ -5133,7 +5132,7 @@ async function exportBoardHtmlFile(){
   const isCurrent=()=>!lifetime.signal.aborted&&generation===editor.generation;
   choosingDesktopFile=true;savedHint=undefined;updateStatus();
   try{
-    await document.fonts.ready;
+    const [, {renderBoardHtml}]=await Promise.all([document.fonts.ready,import("./html-export.ts")]);
     if(!isCurrent())return;
     const {doc,hiddenIds}=editor,title=currentBoardTitle(),theme=activeTheme;
     const file=(exportFileStem(title)||"画板")+".html",key=JSON.stringify(["html",title,theme,...hiddenIds]);

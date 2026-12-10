@@ -2047,7 +2047,8 @@ def verify_desktop(browser):
     origin = "http://127.0.0.1:45199"
     content_types = {
         "/index.html": "text/html", "/brand-mark.svg": "image/svg+xml", "/app/style.css": "text/css",
-        "/app/main.js": "text/javascript", "/app/mindmap-pdf.js": "text/javascript", "/app/mindmap-pptx.js": "text/javascript",
+        "/app/main.js": "text/javascript", "/app/board-html.js": "text/javascript",
+        "/app/mindmap-pdf.js": "text/javascript", "/app/mindmap-pptx.js": "text/javascript",
     }
 
     def request(route):

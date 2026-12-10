@@ -121,11 +121,12 @@ if(process.argv.includes("--desktop")){
   const exportModules={
     "pdf-lib":{file:"mindmap-pdf.js",exportName:"PDFDocument"},
     "pptxgenjs":{file:"mindmap-pptx.js",exportName:"default"},
+    "./html-export.ts":{file:"board-html.js",exportName:"renderBoardHtml"},
   };
   const exportPlugin={
-    name:"mindmap-export-modules",
+    name:"desktop-export-modules",
     setup({onResolve}){
-      onResolve({filter:/^(pdf-lib|pptxgenjs)$/},({kind,path})=>{
+      onResolve({filter:/^(pdf-lib|pptxgenjs|\.\/html-export\.ts)$/},({kind,path})=>{
         if(kind==="dynamic-import")return {path:`./${exportModules[path].file}`,external:true};
       });
     },
@@ -134,8 +135,8 @@ if(process.argv.includes("--desktop")){
     Object.values(exportModules).map(({file})=>`./${file}`));
   const exportAssets=await Promise.all(Object.entries(exportModules).map(async ([library,{file,exportName}])=>{
     const module=await build({
-      ...browserModuleOptions,outfile:`${target}/app/${file}`,
-      stdin:{contents:`export {${exportName}} from ${JSON.stringify(library)};`,resolveDir:root},
+      ...browserModuleOptions,outfile:`${target}/app/${file}`,define:editorOptions.define,
+      stdin:{contents:`export {${exportName}} from ${JSON.stringify(library==="./html-export.ts"?"./app/html-export.ts":library)};`,resolveDir:root},
     });
     if(module.outputFiles.length!==1||Object.keys(module.metafile.inputs).some(path=>path.startsWith("tests/"))||
       Object.values(module.metafile.outputs).some(output=>output.imports.length)){
