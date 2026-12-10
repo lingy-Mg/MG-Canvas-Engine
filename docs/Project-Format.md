@@ -10,6 +10,8 @@ Windows 工作台的工程保存、自动保存、正常打开和外部修改重
 
 Windows 磁盘路径可用 `cargo test --release --offline --locked --manifest-path src-tauri/Cargo.toml --bin mg-canvas-desktop bench_native_project_io -- --ignored --nocapture` 单独测量。此基准在临时目录测量 45 MiB ZIP 大小的读盘、恢复检查点、保存变更和复用检查点保存，输出各阶段的中位数。
 
+可在 Windows 上运行 `node --expose-gc scripts/bench-project-tail.ts`，对照整包保存和只重写 ZIP 尾部的实验。样例在临时目录生成，分别带 0、8 和 45 MiB 附件，连续交替修改同一条文字。脚本报告编码耗时、应用层写入量与原生写盘耗时，原型计入旧尾部备份和同步开销。
+
 ## 易读 JSON 工程
 
 `mg-canvas.project` 版本 3 是可用文本编辑器或脚本直接编写的 UTF-8 JSON 工程。可通过「文件 → 导出易读工程…」生成。工作台和 CLI 也能直接打开旧的版本 1 工程。用桌面工作台修改并保存旧工程时会写成 ZIP。CLI 对已有工程执行编辑时沿用原格式。[会议室预约示例](fixtures/Editable-Project.mgcanvas)

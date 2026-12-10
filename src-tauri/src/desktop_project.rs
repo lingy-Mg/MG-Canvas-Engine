@@ -1139,6 +1139,151 @@ mod tests {
         );
     }
 
+    // Experiment confined to a temporary copy. The log is written and synced
+    // here to include that cost. Only the shipping save path includes recovery.
+    fn publish_benchmark_tail(
+        path: &Path,
+        version: &mut FileVersion,
+        prefix: &Sha256,
+        offset: u64,
+        new_tail: &[u8],
+    ) -> usize {
+        let _lock = lock_project(path).unwrap();
+        let mut file = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .share_mode(0)
+            .open(path)
+            .unwrap();
+        assert!(version.agrees(&mut file, PROJECT_LIMIT).unwrap());
+        let old_length = file.metadata().unwrap().len();
+        let mut old_tail = vec![0; (old_length - offset) as usize];
+        file.seek(SeekFrom::Start(offset)).unwrap();
+        file.read_exact(&mut old_tail).unwrap();
+
+        let mut hash = prefix.clone();
+        hash.update(new_tail);
+        let next: Revision = hash.finalize().into();
+        let new_length = offset + new_tail.len() as u64;
+        let rollback = path.with_extension("bench-rollback");
+        let fields = [
+            &offset.to_le_bytes()[..],
+            &old_length.to_le_bytes()[..],
+            &new_length.to_le_bytes()[..],
+            &version.hash[..],
+            &next[..],
+            &old_tail[..],
+        ];
+        let written = new_tail.len() + fields.iter().map(|part| part.len()).sum::<usize>();
+        drop(
+            stage_output_parts(&rollback, &fields)
+                .unwrap()
+                .publish(false)
+                .unwrap(),
+        );
+        file.seek(SeekFrom::Start(offset)).unwrap();
+        file.write_all(new_tail).unwrap();
+        file.set_len(new_length).unwrap();
+        file.sync_all().unwrap();
+        let mut readback = vec![0; new_tail.len()];
+        file.seek(SeekFrom::Start(offset)).unwrap();
+        file.read_exact(&mut readback).unwrap();
+        assert_eq!(readback, new_tail);
+        *version = FileVersion::new(&file, next);
+        drop(file);
+        fs::remove_file(rollback).unwrap();
+        written
+    }
+
+    #[test]
+    #[ignore = "run through scripts/bench-project-tail.ts with generated fixtures"]
+    fn bench_tail_publication() {
+        #[derive(serde::Deserialize)]
+        struct Case {
+            mib: usize,
+            original: String,
+            replacement: String,
+            offset: usize,
+        }
+        fn stats(mut times: Vec<f64>) -> Value {
+            times.sort_by(f64::total_cmp);
+            let n = times.len();
+            serde_json::json!({
+                "medianMs": (times[(n - 1) / 2] + times[n / 2]) / 2.0,
+                "p95Ms": times[(n as f64 * 0.95).ceil() as usize - 1],
+            })
+        }
+        let inputs = PathBuf::from(std::env::var_os("MGCANVAS_TAIL_QA").unwrap());
+        let samples: usize = std::env::var("MGCANVAS_TAIL_SAMPLES")
+            .unwrap()
+            .parse()
+            .unwrap();
+        let cases: Vec<Case> =
+            serde_json::from_slice(&fs::read(inputs.join("cases.json")).unwrap()).unwrap();
+        let disk = tempfile::tempdir().unwrap();
+        let mut results = Vec::new();
+        for case in cases {
+            let before = Arc::new(fs::read(inputs.join(case.original)).unwrap());
+            let after = Arc::new(fs::read(inputs.join(case.replacement)).unwrap());
+            assert_eq!(before[..case.offset], after[..case.offset]);
+            let full_path = disk.path().join(format!("full-{}.mgcanvas", case.mib));
+            let tail_path = disk.path().join(format!("tail-{}.mgcanvas", case.mib));
+            let mut full = ProjectFile::new("benchmark".into(), full_path.clone());
+            full.save_archive_as(&before).unwrap();
+            fs::write(&tail_path, &*before).unwrap();
+            let initial_hash = full.revision.unwrap().hash;
+            let mut version = FileVersion::new(&fs::File::open(&tail_path).unwrap(), initial_hash);
+            let started = Instant::now();
+            let mut prefix = Sha256::new();
+            prefix.update(&fs::read(&tail_path).unwrap()[..case.offset]);
+            let prepare_ms = started.elapsed().as_secs_f64() * 1000.0;
+            let (header, checksum, _) =
+                Journal::start(Some(initial_hash), after.clone(), None).unwrap();
+            let full_writes = after.len() * 2 + header.len() + checksum.len();
+            let mut tail_writes = 0;
+            let mut full_times = Vec::new();
+            let mut tail_times = Vec::new();
+            let mut expected = &before;
+            for i in 0..samples + 2 {
+                expected = if i % 2 == 0 { &after } else { &before };
+                for is_full in [i % 2 == 0, i % 2 != 0] {
+                    let started = Instant::now();
+                    if is_full {
+                        full.save_archive(expected.clone()).unwrap();
+                    } else {
+                        let written = publish_benchmark_tail(
+                            &tail_path,
+                            &mut version,
+                            &prefix,
+                            case.offset as u64,
+                            &expected[case.offset..],
+                        );
+                        if i % 2 == 0 {
+                            tail_writes = written;
+                        }
+                    }
+                    if i >= 2 {
+                        let times = if is_full {
+                            &mut full_times
+                        } else {
+                            &mut tail_times
+                        };
+                        times.push(started.elapsed().as_secs_f64() * 1000.0);
+                    }
+                }
+            }
+            assert_eq!(fs::read(&full_path).unwrap(), **expected);
+            assert_eq!(fs::read(&tail_path).unwrap(), **expected);
+            assert_eq!(full.revision.unwrap().hash, version.hash);
+            results.push(serde_json::json!({
+                "mib":case.mib,"prefixPreparationMs":prepare_ms,
+                "fullWriteBytes":full_writes,"tailWriteBytes":tail_writes,
+                "full":stats(full_times),"tail":stats(tail_times),
+            }));
+        }
+        println!("TAIL_BENCHMARK {}", Value::Array(results));
+    }
+
     struct RecoveryProcess(Child);
     impl Drop for RecoveryProcess {
         fn drop(&mut self) {
