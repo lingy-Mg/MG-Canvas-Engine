@@ -14,6 +14,7 @@ import subprocess
 import tempfile
 from time import perf_counter
 import uuid
+from zipfile import ZIP_DEFLATED, ZipFile
 
 from project_test_utils import project_payload
 from playwright.sync_api import expect, sync_playwright
@@ -259,18 +260,51 @@ def verify(cli, gui, work, persistence_only=False):
                 close(main)
                 assert running.wait(timeout=15) == 0
 
+                # Exercise the actual native binary transfers at the large-project size.
+                entry = "assets/qa-large-file.bin"
+                original_bytes = b"\xa5" * (45 * 1024 * 1024)
+                replacement = first.with_suffix(".tmp")
+                with ZipFile(first) as archive, ZipFile(replacement, "w") as zipped:
+                    manifest = json.loads(archive.read("board.json"))
+                    doc = manifest["document"]
+                    doc["assets"]["qa-large-file"] = {"id": "qa-large-file", "mime": "application/octet-stream", "byteLength": len(original_bytes)}
+                    doc["objects"]["qa-large-attachment"] = {"id": "qa-large-attachment", "kind": "attachment",
+                        "assetId": "qa-large-file", "name": "qa-large-file.bin", "at": {"x": 0, "y": 0},
+                        "width": 220, "height": 56, "rotation": 0}
+                    doc["order"].append("qa-large-attachment")
+                    for name in archive.namelist():
+                        if name != "board.json":
+                            zipped.writestr(name, archive.read(name))
+                    zipped.writestr(entry, original_bytes)
+                    zipped.writestr("board.json", json.dumps(manifest, ensure_ascii=False), ZIP_DEFLATED)
+                replacement.replace(first)
+
                 running, _, main = start(pw, first)
                 title(main, "工程甲")
-                state = command("read")
-                assert state["board"]["id"] == "windows-a"
-                changed = "二进制检查点"
-                edit = command("call", "canvas_edit", "--stdin", data={"baseRevision": state["revision"],
-                    "operationId": "binary-checkpoint", "operations": [
-                        {"op": "update", "id": "flow-submit", "fields": {"label": changed}}]})
-                assert edit["ok"], edit
                 sidecar = first.with_suffix(".mgcanvas-recovery")
-                wait_for(lambda: sidecar.exists())
-                expect(main.locator("#status")).to_contain_text("已自动保存")
+
+                def edit_and_checkpoint(label):
+                    state = command("read")
+                    assert state["board"]["id"] == "windows-a"
+                    edit = command("call", "canvas_edit", "--stdin", data={"baseRevision": state["revision"],
+                        "operationId": f"checkpoint-{uuid.uuid4()}", "operations": [
+                            {"op": "update", "id": "flow-submit", "fields": {"label": label}}]})
+                    assert edit["ok"], edit
+                    expect(main.locator("#status")).to_contain_text("已自动保存", timeout=20000)
+                    with sidecar.open("rb") as checkpoint:
+                        assert checkpoint.read(21) == b"MG-CANVAS-RECOVERY/3\n"
+
+                saved = "复用二进制检查点保存"
+                edit_and_checkpoint(saved)
+                main.locator("#canvas").press("Control+s")
+                wait_for(lambda: not sidecar.exists())
+                with ZipFile(first) as zipped:
+                    actual = json.loads(zipped.read("board.json"))
+                    assert actual["document"]["objects"]["flow-submit"]["label"] == saved
+                    assert zipped.read(entry) == original_bytes
+
+                changed = "二进制检查点"
+                edit_and_checkpoint(changed)
                 running.kill()
                 running.wait(timeout=15)
 
@@ -281,7 +315,7 @@ def verify(cli, gui, work, persistence_only=False):
                 restored = main.evaluate("""async () => (await mgCanvasTools.callTool('canvas_read',
                     {ids:['flow-submit']})).structuredContent.objects[0].label""")
                 assert restored == changed
-                print("Verified the Windows ZIP round trip and binary autosave recovery.")
+                print("Verified a 45 MiB attachment through Windows ZIP save and binary autosave recovery.")
                 return
             running, context, main = start(pw)
             title(main, "未命名")

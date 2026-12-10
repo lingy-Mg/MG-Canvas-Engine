@@ -25,6 +25,13 @@ pub struct ProjectFiles {
 pub struct PendingProject {
     pub file: ProjectFile,
     pub bytes: Option<Vec<u8>>,
+    pub recovery: Option<Vec<u8>>,
+}
+
+pub struct ProjectUpload {
+    pub id: String,
+    pub size: usize,
+    pub bytes: Vec<u8>,
 }
 
 #[derive(Default)]
@@ -32,6 +39,7 @@ pub struct ProjectWindow {
     pub queue: Queue,
     pub files: tokio::sync::Mutex<ProjectFiles>,
     pub opening: tokio::sync::Mutex<()>,
+    pub upload: Mutex<Option<ProjectUpload>>,
     pub close_ready: AtomicBool,
     pub reset_binding: AtomicBool,
     pub minimized: AtomicBool,

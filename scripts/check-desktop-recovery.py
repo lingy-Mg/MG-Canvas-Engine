@@ -119,6 +119,39 @@ def dismiss_file_dialog(pid, title):
 
 def read_checkpoint(path):
     data = path.read_bytes()
+    binary = b"MG-CANVAS-RECOVERY/3\n"
+    if data.startswith(binary):
+        start = len(binary) + 4
+        size, = struct.unpack_from("<I", data, len(binary))
+        end = start + size
+        flag = data[start]
+        assert flag in (0, 1)
+        base = data[start+1:start+33].hex().encode() if flag else b"-"
+        draft_size, = struct.unpack_from("<I", data, start + 33)
+        anchor_at = start + 37 + draft_size
+        draft, anchor = data[start+37:anchor_at], data[anchor_at:end]
+        anchor_digest, frames = data[end:end+32], data[end+32:]
+        assert hashlib.sha256(data[:end]).digest() == anchor_digest
+    else:
+        base, draft, anchor, frames = read_legacy_checkpoint(data)
+        anchor_digest = hashlib.sha256(anchor).digest()
+    content = anchor
+    while len(frames) >= 36:
+        size, = struct.unpack_from("<I", frames)
+        checksum, payload = frames[4:36], frames[36:36+size]
+        if len(payload) != size or hashlib.sha256(anchor_digest + payload).digest() != checksum:
+            break
+        prefix, suffix, draft_size = struct.unpack_from("<III", payload)
+        draft, inserted = payload[12:12+draft_size], payload[12+draft_size:]
+        if prefix != 0xffffffff:
+            content = anchor[:prefix] + inserted + anchor[len(anchor)-suffix:]
+        frames = frames[36+size:]
+    if content.startswith(b"MG-CANVAS-ZIP/1\n"):
+        content = content.decode("utf-8")
+    return base, json.loads(draft), project_payload(content)
+
+
+def read_legacy_checkpoint(data):
     if data.startswith(b"MG-CANVAS-RECOVERY/2\n"):
         _, length, remaining = data.split(b"\n", 2)
         size = int(length)
@@ -128,18 +161,7 @@ def read_checkpoint(path):
     magic, digest, payload = data.split(b"\n", 2)
     assert magic == b"MG-CANVAS-RECOVERY/1" and hashlib.sha256(payload).hexdigest().encode() == digest
     base, draft, anchor = payload.split(b"\n", 2)
-    content = anchor
-    anchor_digest = hashlib.sha256(anchor).digest()
-    while len(frames) >= 36:
-        size, = struct.unpack_from("<I", frames)
-        checksum, payload = frames[4:36], frames[36:36+size]
-        if len(payload) != size or hashlib.sha256(anchor_digest + payload).digest() != checksum:
-            break
-        prefix, suffix, draft_size = struct.unpack_from("<III", payload)
-        draft, inserted = payload[12:12+draft_size], payload[12+draft_size:]
-        content = anchor[:prefix] + inserted + anchor[len(anchor)-suffix:]
-        frames = frames[36+size:]
-    return base, json.loads(draft), project_payload(content.decode("utf-8"))
+    return base, draft, anchor, frames
 
 
 def verify(cli, gui, directory, shots):

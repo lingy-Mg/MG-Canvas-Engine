@@ -3775,7 +3775,11 @@ function navigateTopic(key:string):boolean{
 }
 
 let desktopSaveTask:Promise<boolean>|undefined;
-let checkpointed:Readonly<{fileId:string;doc:BoardDocument;assets:AssetVault;names:ProjectNames;encoding:ProjectEncoding}>|undefined;
+let checkpointed:Readonly<{fileId:string;doc:BoardDocument;assets:AssetVault;names:ProjectNames;receipt:string|null}>|undefined;
+function currentCheckpoint(fileId:string|undefined,doc:BoardDocument,assets:AssetVault,names:ProjectNames){
+  if(fileId&&checkpointed?.fileId===fileId&&checkpointed.doc===doc&&checkpointed.assets===assets&&checkpointed.names===names)
+    return checkpointed;
+}
 const desktopNodeName=()=>desktopNamingNode(editor.doc,desktopNamingId,desktopConfirmedNode)?.name;
 function acceptDesktopSave(result:DesktopSavedProject,generation:symbol,revision:number,mode:DesktopSaveMode,suggestedName:string){
   desktopFileId=result.fileId;
@@ -3794,17 +3798,20 @@ function acceptDesktopSave(result:DesktopSavedProject,generation:symbol,revision
 async function writeDesktopCheckpoint():Promise<string|null>{
   const generation=editor.generation,revision=editor.history.revision,doc=editor.doc;
   const fileId=desktopFileId,draftId=desktopDraftId,draft=textOverlay.recoverable;
-  const names=projectNames,assets=vault,encoding=projectEncoding;
+  const names=projectNames,assets=vault;
+  function acceptCheckpoint(result:Awaited<ReturnType<typeof checkpointDesktop>>){
+    if(fileId&&generation===editor.generation){
+      checkpointed=result.warning?undefined:{fileId,doc,assets,names,receipt:result.checkpoint};
+    }
+    return result.warning;
+  }
   const checkpoint=async()=>{
-    if(fileId&&checkpointed?.fileId===fileId&&checkpointed.doc===doc&&checkpointed.assets===assets&&
-      checkpointed.names===names&&checkpointed.encoding===encoding){
-      try{return await checkpointDesktop(undefined,fileId,draftId,draft);}
+    if(currentCheckpoint(fileId,doc,assets,names)){
+      try{return acceptCheckpoint(await checkpointDesktop(undefined,fileId,draftId,draft));}
       catch{checkpointed=undefined;}
     }
     const archive=await projectDownload(doc,assets,fileId?{title:names.title}:names,"archive",lifetime.signal);
-    const result=await checkpointDesktop(archive,fileId,draftId,draft);
-    if(fileId&&result===null&&generation===editor.generation)checkpointed={fileId,doc,assets,names,encoding};
-    return result;
+    return acceptCheckpoint(await checkpointDesktop(archive,fileId,draftId,draft));
   };
   const nodeName=desktopNodeName();
   const needsName=Boolean(nodeName&&(!fileId&&revision>0||desktopAutoNamed&&nodeName!==desktopAutomaticName));
@@ -3839,9 +3846,12 @@ function saveToProjectFile(mode?:DesktopSaveMode,reason?:"switching"|"shutdown")
       const revision=editor.history.revision,nodeName=desktopNodeName();
       const fallbackName=projectNames.fileName?.replace(/\.(mgcanvas|json)$/i,"")||projectNames.title||"未命名";
       const suggestedName=desktopFileId?(target==="automatic"?nodeName??"":fallbackName):nodeName??fallbackName;
-      const unchanged=Boolean(desktopFileId&&!desktopChanged&&(target==="current"||target==="automatic"));
-      const archive=unchanged?undefined:await projectDownload(editor.doc,vault,{title:projectNames.title},"archive",lifetime.signal);
-      const result=await saveDesktopProject(archive,desktopFileId,suggestedName,target);
+      const boundTarget=target==="current"||target==="automatic";
+      const unchanged=Boolean(desktopFileId&&!desktopChanged&&boundTarget);
+      const receipt=!unchanged&&boundTarget?currentCheckpoint(desktopFileId,editor.doc,vault,projectNames)?.receipt??undefined:undefined;
+      const archive=unchanged||receipt?undefined:await projectDownload(editor.doc,vault,{title:projectNames.title},"archive",lifetime.signal);
+      if(receipt)checkpointed=undefined;
+      const result=await saveDesktopProject(archive,desktopFileId,suggestedName,target,receipt);
       if(lifetime.signal.aborted||generation!==editor.generation)return false;
       if(!result){savedHint="已取消选择保存位置";return false;}
       acceptDesktopSave(result,generation,revision,target,suggestedName);
@@ -4690,7 +4700,7 @@ async function openLegacyDesktop(){
       const names=workspace.head.names??workspace.project;
       const encoded=encodeProject(workspace.project.document,new AssetVault(workspace.project.assets),names);
       await importProject(names.fileName??"旧版画板.mgcanvas",()=>undefined,
-        {draftId:allocateId("draft"),recovery:{encoded,draft:workspace.head.draft,copyOnly:true}});
+        {draftId:allocateId("draft"),recovery:{read:()=>encoded,draft:workspace.head.draft,copyOnly:true}});
       return;
     }
     const result=await copies.inspect(),slot=result.defaultCopy??result.choices[0];
@@ -4770,7 +4780,7 @@ async function importProject(fileName:string,read:()=>ProjectInput|undefined|Pro
     if(!project&&native?.restoreLast)return {ok:false,code:"INVALID",message:"无法读取上次使用的工程。"};
     if(native?.recovery){
       try{
-        const recovered=await decode(native.recovery.encoded);
+        const recovered=await decode(await native.recovery.read());
         if(!stillCurrent())return changed();
         let recoveredDraft:TextDraft|undefined;
         try{recoveredDraft=checkedHead({version:1,token:"desktop",camera:editor.camera,draft:native.recovery.draft??undefined}).draft;}

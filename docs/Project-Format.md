@@ -6,7 +6,9 @@
 
 Windows 工作台的工程保存、自动保存、正常打开和外部修改重读通过二进制 IPC 交换工程内容。手动保存已经绑定的工程时，工作台等待正在写入的检查点，随后由本次原子写入保护恢复。另存时仍会在打开文件选择器前保存恢复检查点。磁盘写入保留修订检查和临时文件同步，恢复文件兼容已有版本。工程打开前校验图片，随后直接用已解码的预览绘制画板。
 
-Windows 磁盘路径可用 `cargo test --offline --locked --manifest-path src-tauri/Cargo.toml --bin mg-canvas-desktop bench_native_project_io -- --ignored --nocapture` 单独测量。此基准在临时目录跑 45 MiB ZIP 大小的原生读盘、恢复检查点和保存，输出各阶段的中位数。
+新版 Windows 恢复文件使用 `MG-CANVAS-RECOVERY/3` 日志，直接保存 ZIP 字节和 UTF-8 草稿。检查点以 SHA-256 校验封装，后续帧可以记录字节变更，或在工程内容相同时只记录草稿。打开时可读取第 1、2、3 版恢复文件。手动保存当前工程时，如果本次编辑已有经校验且不含未提交草稿的检查点，工作台可以直接发布该快照，并重新检查两个磁盘文件的修订。大工程按 4 MiB 分块传入 Windows 原生层，快照收齐后才开始保存。
+
+Windows 磁盘路径可用 `cargo test --release --offline --locked --manifest-path src-tauri/Cargo.toml --bin mg-canvas-desktop bench_native_project_io -- --ignored --nocapture` 单独测量。此基准在临时目录测量 45 MiB ZIP 大小的读盘、恢复检查点、保存变更和复用检查点保存，输出各阶段的中位数。
 
 ## 易读 JSON 工程
 

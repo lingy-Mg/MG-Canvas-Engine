@@ -355,6 +355,10 @@ impl StagedOutput {
 }
 
 pub fn stage_output(path: &Path, data: &[u8]) -> Result<StagedOutput, Failure> {
+    stage_output_parts(path, &[data])
+}
+
+pub fn stage_output_parts(path: &Path, parts: &[&[u8]]) -> Result<StagedOutput, Failure> {
     let path = std::path::absolute(path).map_err(Failure::io)?;
     let parent = path
         .parent()
@@ -385,7 +389,9 @@ pub fn stage_output(path: &Path, data: &[u8]) -> Result<StagedOutput, Failure> {
         tempfile::NamedTempFile::new_in(&parent)
     }
     .map_err(Failure::io)?;
-    temp.write_all(data).map_err(Failure::io)?;
+    for part in parts {
+        temp.write_all(part).map_err(Failure::io)?;
+    }
     temp.as_file().sync_all().map_err(Failure::io)?;
     Ok(StagedOutput {
         file: temp,

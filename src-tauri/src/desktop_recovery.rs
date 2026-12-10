@@ -1,21 +1,23 @@
-use mg_canvas_desktop::desktop_control::{Failure, PROJECT_LIMIT, PROJECT_WIRE_LIMIT};
-use serde::Serialize;
+use mg_canvas_desktop::desktop_control::{
+    project_disk_bytes, Failure, PROJECT_LIMIT, PROJECT_WIRE_LIMIT,
+};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 pub type Revision = [u8; 32];
 const LEGACY_MAGIC: &str = "MG-CANVAS-RECOVERY/1";
-const JOURNAL_MAGIC: &str = "MG-CANVAS-RECOVERY/2\n";
+const TEXT_JOURNAL_MAGIC: &[u8] = b"MG-CANVAS-RECOVERY/2\n";
+const JOURNAL_MAGIC: &[u8] = b"MG-CANVAS-RECOVERY/3\n";
+const HEADER_FIELDS: usize = 1 + 32 + 4;
+const REUSE_CHECKPOINT: u32 = u32::MAX;
 const DRAFT_LIMIT: usize = 2 * 1024 * 1024;
 const TAIL_LIMIT: usize = 256 * 1024;
 const FRAME_LIMIT: usize = 128;
 pub const RECOVERY_LIMIT: usize = PROJECT_WIRE_LIMIT + DRAFT_LIMIT + TAIL_LIMIT + 512;
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
 pub struct Recovery {
-    pub encoded: String,
+    pub contents: Vec<u8>,
     pub draft: Option<Value>,
     pub copy_only: bool,
 }
@@ -39,7 +41,7 @@ fn parse_revision(value: &str) -> Option<Revision> {
     Some(revision)
 }
 
-pub fn check_project_size(encoded: &str) -> Result<(), Failure> {
+fn check_project_size(encoded: &str) -> Result<(), Failure> {
     let limit = if encoded.starts_with("MG-CANVAS-ZIP/1\n") {
         PROJECT_WIRE_LIMIT
     } else {
@@ -59,23 +61,12 @@ fn draft_json(draft: Option<&Value>) -> Result<String, Failure> {
     Ok(draft)
 }
 
-pub fn recovery_bytes(
+#[cfg(test)]
+pub(crate) fn legacy_recovery_bytes(
     base: Option<Revision>,
     encoded: &str,
     draft: Option<&Value>,
 ) -> Result<Vec<u8>, Failure> {
-    let header = recovery_header(base, encoded, draft)?;
-    let mut bytes = Vec::with_capacity(header.len() + encoded.len());
-    bytes.extend_from_slice(header.as_bytes());
-    bytes.extend_from_slice(encoded.as_bytes());
-    Ok(bytes)
-}
-
-fn recovery_header(
-    base: Option<Revision>,
-    encoded: &str,
-    draft: Option<&Value>,
-) -> Result<String, Failure> {
     check_project_size(encoded)?;
     let base = base.map(hex).unwrap_or_else(|| "-".into());
     let draft = draft_json(draft)?;
@@ -86,10 +77,12 @@ fn recovery_header(
     checksum.update(b"\n");
     checksum.update(encoded.as_bytes());
     let checksum = hex(checksum.finalize().into());
-    Ok(format!("{LEGACY_MAGIC}\n{checksum}\n{base}\n{draft}\n"))
+    let mut bytes = format!("{LEGACY_MAGIC}\n{checksum}\n{base}\n{draft}\n").into_bytes();
+    bytes.extend_from_slice(encoded.as_bytes());
+    Ok(bytes)
 }
 
-fn legacy_recovery(bytes: &[u8]) -> Option<(Option<Revision>, Recovery)> {
+fn legacy_recovery(bytes: &[u8]) -> Option<(Option<Revision>, &str, Option<Value>)> {
     let (magic, rest) = std::str::from_utf8(bytes).ok()?.split_once('\n')?;
     let (checksum, payload) = rest.split_once('\n')?;
     if magic != LEGACY_MAGIC || parse_revision(checksum)? != digest(payload.as_bytes()) {
@@ -105,77 +98,61 @@ fn legacy_recovery(bytes: &[u8]) -> Option<(Option<Revision>, Recovery)> {
     if draft.len() > DRAFT_LIMIT || check_project_size(encoded).is_err() {
         return None;
     }
-    Some((
-        base,
-        Recovery {
-            encoded: encoded.to_owned(),
-            draft: serde_json::from_str(draft).ok()?,
-            copy_only: false,
-        },
-    ))
+    Some((base, encoded, serde_json::from_str(draft).ok()?))
 }
 
 #[derive(Clone)]
 struct Splice {
     prefix: usize,
     suffix: usize,
-    inserted: Arc<str>,
+    inserted: Arc<[u8]>,
 }
 
 impl Splice {
-    fn between(anchor: &str, encoded: &str) -> Self {
+    fn between(anchor: &[u8], contents: &[u8], limit: usize) -> Option<Self> {
         const BLOCK: usize = 32 * 1024;
-        let common = anchor.len().min(encoded.len());
-        let anchor_bytes = anchor.as_bytes();
-        let encoded_bytes = encoded.as_bytes();
-        let mut prefix: usize = anchor_bytes[..common]
+        let common = anchor.len().min(contents.len());
+        let mut prefix: usize = anchor[..common]
             .chunks(BLOCK)
-            .zip(encoded_bytes[..common].chunks(BLOCK))
+            .zip(contents[..common].chunks(BLOCK))
             .take_while(|(a, b)| a == b)
             .map(|(bytes, _)| bytes.len())
             .sum();
-        prefix += anchor_bytes[prefix..common]
+        prefix += anchor[prefix..common]
             .iter()
-            .zip(&encoded_bytes[prefix..common])
+            .zip(&contents[prefix..common])
             .take_while(|(a, b)| a == b)
             .count();
-        while !anchor.is_char_boundary(prefix) || !encoded.is_char_boundary(prefix) {
-            prefix -= 1;
-        }
         let common = common - prefix;
-        let mut suffix: usize = anchor_bytes[anchor.len() - common..]
+        let mut suffix: usize = anchor[anchor.len() - common..]
             .rchunks(BLOCK)
-            .zip(encoded_bytes[encoded.len() - common..].rchunks(BLOCK))
+            .zip(contents[contents.len() - common..].rchunks(BLOCK))
             .take_while(|(a, b)| a == b)
             .map(|(bytes, _)| bytes.len())
             .sum();
-        suffix += anchor_bytes[anchor.len() - common..anchor.len() - suffix]
+        suffix += anchor[anchor.len() - common..anchor.len() - suffix]
             .iter()
             .rev()
             .zip(
-                encoded_bytes[encoded.len() - common..encoded.len() - suffix]
+                contents[contents.len() - common..contents.len() - suffix]
                     .iter()
                     .rev(),
             )
             .take_while(|(a, b)| a == b)
             .count();
-        while !anchor.is_char_boundary(anchor.len() - suffix)
-            || !encoded.is_char_boundary(encoded.len() - suffix)
-        {
-            suffix -= 1;
-        }
-        Self {
+        let inserted = &contents[prefix..contents.len() - suffix];
+        (inserted.len() <= limit).then(|| Self {
             prefix,
             suffix,
-            inserted: Arc::from(&encoded[prefix..encoded.len() - suffix]),
-        }
+            inserted: Arc::from(inserted),
+        })
     }
 
-    fn restore(&self, anchor: &str) -> String {
-        let mut out = String::with_capacity(self.prefix + self.suffix + self.inserted.len());
-        out.push_str(&anchor[..self.prefix]);
-        out.push_str(&self.inserted);
-        out.push_str(&anchor[anchor.len() - self.suffix..]);
+    fn restore(&self, anchor: &[u8]) -> Vec<u8> {
+        let mut out = Vec::with_capacity(self.prefix + self.suffix + self.inserted.len());
+        out.extend_from_slice(&anchor[..self.prefix]);
+        out.extend_from_slice(&self.inserted);
+        out.extend_from_slice(&anchor[anchor.len() - self.suffix..]);
         out
     }
 }
@@ -189,9 +166,10 @@ fn frame_checksum(anchor: Revision, payload: &[u8]) -> Revision {
 
 #[derive(Clone)]
 pub struct Journal {
-    anchor: Arc<str>,
-    anchor_revision: OnceLock<Revision>,
+    anchor: Arc<Vec<u8>>,
+    anchor_revision: Revision,
     latest: Splice,
+    has_draft: bool,
     hash: Sha256,
     size: usize,
     tail: usize,
@@ -200,43 +178,72 @@ pub struct Journal {
 
 pub struct JournalFrame {
     pub bytes: Vec<u8>,
-    splice: Splice,
+    splice: Option<Splice>,
+    has_draft: bool,
 }
 
 impl Journal {
     pub fn start(
         base: Option<Revision>,
-        encoded: &str,
+        anchor: Arc<Vec<u8>>,
         draft: Option<&Value>,
-    ) -> Result<(Vec<u8>, Self), Failure> {
-        let header = recovery_header(base, encoded, draft)?;
-        let len = header.len() + encoded.len();
-        let prefix = format!("{JOURNAL_MAGIC}{len}\n");
-        let mut bytes = Vec::with_capacity(prefix.len() + len);
-        bytes.extend_from_slice(prefix.as_bytes());
-        bytes.extend_from_slice(header.as_bytes());
-        bytes.extend_from_slice(encoded.as_bytes());
-        let size = bytes.len();
+    ) -> Result<(Vec<u8>, Revision, Self), Failure> {
+        if anchor.len() > PROJECT_LIMIT {
+            return Err(Failure::new("TOO_LARGE", "工程文件超过 72 MiB。"));
+        }
+        let draft = draft_json(draft)?;
+        let len = HEADER_FIELDS + draft.len() + anchor.len();
+        let mut header = Vec::with_capacity(JOURNAL_MAGIC.len() + 4 + HEADER_FIELDS + draft.len());
+        header.extend_from_slice(JOURNAL_MAGIC);
+        header.extend_from_slice(&(len as u32).to_le_bytes());
+        header.push(u8::from(base.is_some()));
+        header.extend_from_slice(&base.unwrap_or_default());
+        header.extend_from_slice(&(draft.len() as u32).to_le_bytes());
+        header.extend_from_slice(draft.as_bytes());
+
+        // The checksum follows the anchor, so the same hash state can also
+        // track the version of the full sidecar as frames are appended.
         let mut hash = Sha256::new();
-        hash.update(&bytes);
+        hash.update(&header);
+        hash.update(&*anchor);
+        let anchor_revision = hash.clone().finalize().into();
+        hash.update(anchor_revision);
+        let size = header.len() + anchor.len() + 32;
         let journal = Self {
-            anchor: Arc::from(encoded),
-            anchor_revision: OnceLock::new(),
+            anchor_revision,
             latest: Splice {
-                prefix: encoded.len(),
+                prefix: anchor.len(),
                 suffix: 0,
-                inserted: Arc::from(""),
+                inserted: Arc::from([]),
             },
+            anchor,
+            has_draft: draft != "null",
             hash,
             size,
             tail: 0,
             frames: 0,
         };
-        Ok((bytes, journal))
+        Ok((header, anchor_revision, journal))
     }
 
-    pub fn encoded(&self) -> String {
-        self.latest.restore(&self.anchor)
+    pub fn snapshot(&self) -> Arc<Vec<u8>> {
+        if self.latest.prefix == self.anchor.len() && self.latest.inserted.is_empty() {
+            self.anchor.clone()
+        } else {
+            Arc::new(self.latest.restore(&self.anchor))
+        }
+    }
+
+    pub fn parts(&self) -> [&[u8]; 3] {
+        [
+            &self.anchor[..self.latest.prefix],
+            &self.latest.inserted,
+            &self.anchor[self.anchor.len() - self.latest.suffix..],
+        ]
+    }
+
+    pub fn has_draft(&self) -> bool {
+        self.has_draft
     }
 
     pub fn len(&self) -> u64 {
@@ -249,42 +256,61 @@ impl Journal {
 
     pub fn frame(
         &self,
-        encoded: Option<&str>,
+        contents: Option<&[u8]>,
         draft: Option<&Value>,
     ) -> Result<Option<JournalFrame>, Failure> {
         let draft = draft_json(draft)?;
         if self.frames == FRAME_LIMIT {
             return Ok(None);
         }
-        let splice = match encoded {
-            Some(encoded) => {
-                check_project_size(encoded)?;
-                Splice::between(&self.anchor, encoded)
-            }
-            None => self.latest.clone(),
-        };
-        let len = 12 + draft.len() + splice.inserted.len();
-        if self.tail + 36 + len > TAIL_LIMIT {
+        let Some(limit) = TAIL_LIMIT.checked_sub(self.tail + 36 + 12 + draft.len()) else {
             return Ok(None);
-        }
+        };
+        let splice = match contents {
+            Some(contents) => {
+                if contents.len() > PROJECT_LIMIT {
+                    return Err(Failure::new("TOO_LARGE", "工程文件超过 72 MiB。"));
+                }
+                let Some(splice) = Splice::between(&self.anchor, contents, limit) else {
+                    return Ok(None);
+                };
+                Some(splice)
+            }
+            None => None,
+        };
+        let (prefix, suffix, inserted) =
+            splice
+                .as_ref()
+                .map_or((REUSE_CHECKPOINT, 0, &[][..]), |splice| {
+                    (
+                        splice.prefix as u32,
+                        splice.suffix as u32,
+                        &splice.inserted[..],
+                    )
+                });
+        let len = 12 + draft.len() + inserted.len();
         let mut bytes = Vec::with_capacity(36 + len);
         bytes.extend_from_slice(&(len as u32).to_le_bytes());
         bytes.extend_from_slice(&[0; 32]);
-        for n in [splice.prefix, splice.suffix, draft.len()] {
-            bytes.extend_from_slice(&(n as u32).to_le_bytes());
+        for n in [prefix, suffix, draft.len() as u32] {
+            bytes.extend_from_slice(&n.to_le_bytes());
         }
         bytes.extend_from_slice(draft.as_bytes());
-        bytes.extend_from_slice(splice.inserted.as_bytes());
-        let anchor = self
-            .anchor_revision
-            .get_or_init(|| digest(self.anchor.as_bytes()));
-        let checksum = frame_checksum(*anchor, &bytes[36..]);
+        bytes.extend_from_slice(inserted);
+        let checksum = frame_checksum(self.anchor_revision, &bytes[36..]);
         bytes[4..36].copy_from_slice(&checksum);
-        Ok(Some(JournalFrame { bytes, splice }))
+        Ok(Some(JournalFrame {
+            bytes,
+            splice,
+            has_draft: draft != "null",
+        }))
     }
 
     pub fn commit(&mut self, frame: JournalFrame) -> Revision {
-        self.latest = frame.splice;
+        if let Some(splice) = frame.splice {
+            self.latest = splice;
+        }
+        self.has_draft = frame.has_draft;
         self.hash.update(&frame.bytes);
         self.size += frame.bytes.len();
         self.tail += frame.bytes.len();
@@ -299,9 +325,10 @@ fn as_usize(data: &[u8]) -> Option<usize> {
 
 fn next_frame<'a>(
     data: &mut &'a [u8],
-    anchor: &str,
+    anchor_len: usize,
     revision: Revision,
-) -> Option<(Splice, Option<Value>)> {
+    legacy: Option<&str>,
+) -> Option<(Option<Splice>, Option<Value>)> {
     let len = as_usize(data.get(..4)?)?;
     if !(12..=TAIL_LIMIT).contains(&len) {
         return None;
@@ -313,59 +340,144 @@ fn next_frame<'a>(
     let prefix = as_usize(&payload[..4])?;
     let suffix = as_usize(&payload[4..8])?;
     let draft_len = as_usize(&payload[8..12])?;
-    let start_suffix = anchor.len().checked_sub(suffix)?;
-    if prefix > start_suffix
-        || !anchor.is_char_boundary(prefix)
-        || !anchor.is_char_boundary(start_suffix)
-        || draft_len > DRAFT_LIMIT
-    {
+    if draft_len > DRAFT_LIMIT {
         return None;
     }
     let draft = serde_json::from_slice(payload.get(12..12 + draft_len)?).ok()?;
-    let inserted = std::str::from_utf8(payload.get(12 + draft_len..)?).ok()?;
-    if prefix + suffix + inserted.len() > PROJECT_WIRE_LIMIT {
+    let inserted = payload.get(12 + draft_len..)?;
+    if legacy.is_none() && prefix == REUSE_CHECKPOINT as usize && suffix == 0 && inserted.is_empty()
+    {
+        *data = &data[36 + len..];
+        return Some((None, draft));
+    }
+    let start_suffix = anchor_len.checked_sub(suffix)?;
+    if prefix > start_suffix {
+        return None;
+    }
+    if let Some(anchor) = legacy {
+        if !anchor.is_char_boundary(prefix) || !anchor.is_char_boundary(start_suffix) {
+            return None;
+        }
+        std::str::from_utf8(inserted).ok()?;
+    }
+    let limit = if legacy.is_some() {
+        PROJECT_WIRE_LIMIT
+    } else {
+        PROJECT_LIMIT
+    };
+    if prefix + suffix + inserted.len() > limit {
         return None;
     }
     *data = &data[36 + len..];
     Some((
-        Splice {
+        Some(Splice {
             prefix,
             suffix,
             inserted: Arc::from(inserted),
-        },
+        }),
         draft,
     ))
 }
 
-pub fn decode_recovery(bytes: &[u8]) -> Option<(Option<Revision>, Recovery)> {
-    let Some(rest) = bytes.strip_prefix(JOURNAL_MAGIC.as_bytes()) else {
-        return legacy_recovery(bytes);
-    };
-    let end = rest
-        .get(..rest.len().min(12))?
-        .iter()
-        .position(|byte| *byte == b'\n')?;
-    let len: usize = std::str::from_utf8(&rest[..end]).ok()?.parse().ok()?;
-    let rest = &rest[end + 1..];
-    let (base, mut recovery) = legacy_recovery(rest.get(..len)?)?;
-    let mut remaining = &rest[len..];
-    remaining = &remaining[..remaining.len().min(TAIL_LIMIT)];
-    if !remaining.is_empty() {
-        let revision = digest(recovery.encoded.as_bytes());
-        let mut latest = None;
-        for _ in 0..FRAME_LIMIT {
-            let Some(frame) = next_frame(&mut remaining, &recovery.encoded, revision) else {
-                break;
-            };
-            latest = Some(frame);
-        }
-        // A terminated append cannot displace the most recent checked frame.
-        if let Some((splice, draft)) = latest {
-            recovery.encoded = splice.restore(&recovery.encoded);
-            recovery.draft = draft;
-        }
+fn last_frame(
+    tail: &[u8],
+    anchor_len: usize,
+    revision: Revision,
+    legacy: Option<&str>,
+) -> Option<(Option<Splice>, Option<Value>)> {
+    let mut remaining = &tail[..tail.len().min(TAIL_LIMIT)];
+    let mut latest = None;
+    for _ in 0..FRAME_LIMIT {
+        let Some((splice, draft)) = next_frame(&mut remaining, anchor_len, revision, legacy) else {
+            break;
+        };
+        latest = Some((splice.or(latest.and_then(|(previous, _)| previous)), draft));
     }
-    Some((base, recovery))
+    // A terminated append cannot displace the most recent checked frame.
+    latest
+}
+
+fn decode_binary(bytes: &[u8]) -> Option<(Option<Revision>, Recovery)> {
+    let start = JOURNAL_MAGIC.len() + 4;
+    let len = as_usize(bytes.get(JOURNAL_MAGIC.len()..start)?)?;
+    if !(HEADER_FIELDS..=HEADER_FIELDS + DRAFT_LIMIT + PROJECT_LIMIT).contains(&len) {
+        return None;
+    }
+    let end = start + len;
+    let payload = bytes.get(start..end)?;
+    let checksum: Revision = bytes.get(end..end + 32)?.try_into().ok()?;
+    if checksum != digest(&bytes[..end]) {
+        return None;
+    }
+    let base = match payload[0] {
+        0 => None,
+        1 => Some(payload[1..33].try_into().ok()?),
+        _ => return None,
+    };
+    let draft_len = as_usize(&payload[33..HEADER_FIELDS])?;
+    if draft_len > DRAFT_LIMIT {
+        return None;
+    }
+    let draft_end = HEADER_FIELDS + draft_len;
+    let draft = serde_json::from_slice(payload.get(HEADER_FIELDS..draft_end)?).ok()?;
+    let anchor = payload.get(draft_end..)?;
+    if anchor.len() > PROJECT_LIMIT {
+        return None;
+    }
+    let (contents, draft) = match last_frame(&bytes[end + 32..], anchor.len(), checksum, None) {
+        Some((splice, draft)) => (
+            splice.map_or_else(|| anchor.to_vec(), |splice| splice.restore(anchor)),
+            draft,
+        ),
+        None => (anchor.to_vec(), draft),
+    };
+    Some((
+        base,
+        Recovery {
+            contents,
+            draft,
+            copy_only: false,
+        },
+    ))
+}
+
+pub fn decode_recovery(bytes: &[u8]) -> Option<(Option<Revision>, Recovery)> {
+    if bytes.starts_with(JOURNAL_MAGIC) {
+        return decode_binary(bytes);
+    }
+    let (initial, tail) = if let Some(rest) = bytes.strip_prefix(TEXT_JOURNAL_MAGIC) {
+        let end = rest[..rest.len().min(12)]
+            .iter()
+            .position(|byte| *byte == b'\n')?;
+        let len: usize = std::str::from_utf8(&rest[..end]).ok()?.parse().ok()?;
+        rest[end + 1..].split_at_checked(len)?
+    } else {
+        (bytes, &[][..])
+    };
+    let (base, anchor, mut draft) = legacy_recovery(initial)?;
+    let restored;
+    let encoded = if !tail.is_empty() {
+        if let Some((Some(splice), latest_draft)) =
+            last_frame(tail, anchor.len(), digest(anchor.as_bytes()), Some(anchor))
+        {
+            restored = splice.restore(anchor.as_bytes());
+            draft = latest_draft;
+            std::str::from_utf8(&restored).ok()?
+        } else {
+            anchor
+        }
+    } else {
+        anchor
+    };
+    let contents = project_disk_bytes(encoded).ok()?.into_owned();
+    Some((
+        base,
+        Recovery {
+            contents,
+            draft,
+            copy_only: false,
+        },
+    ))
 }
 
 #[cfg(test)]
@@ -374,23 +486,29 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn small_utf8_frames_keep_the_image_and_a_torn_frame_keeps_the_last_checkpoint() {
-        let asset = "a".repeat(1024 * 1024);
-        let initial = format!(r#"{{"title":"甲字","assets":{{"pic":"{asset}"}}}}"#);
-        let changed = initial.replacen("甲字", "电工🧰", 1);
-        let base = Some(digest(initial.as_bytes()));
-        let (mut bytes, mut journal) = Journal::start(base, &initial, None).unwrap();
+    fn small_binary_frames_keep_the_resource_and_a_torn_frame_keeps_the_last_checkpoint() {
+        let mut initial = b"PK\x03\x04original".to_vec();
+        initial.resize(1024 * 1024, 0xff);
+        let mut changed = initial.clone();
+        changed[5..100_000].fill(0x80);
+        let base = Some(digest(&initial));
+        let (mut bytes, checksum, mut journal) =
+            Journal::start(base, Arc::new(initial.clone()), None).unwrap();
+        bytes.extend_from_slice(&initial);
+        bytes.extend_from_slice(&checksum);
+        assert_eq!(journal.revision(), digest(&bytes));
         let frame = journal
             .frame(Some(&changed), Some(&json!({"value":"草稿"})))
             .unwrap()
             .unwrap();
-        assert!(frame.bytes.len() < 160);
+        assert!(frame.bytes.len() > 99_000);
         bytes.extend_from_slice(&frame.bytes);
         assert_eq!(journal.commit(frame), digest(&bytes));
         let stable = journal
             .frame(None, Some(&json!({"value":"最新"})))
             .unwrap()
             .unwrap();
+        assert!(stable.bytes.len() < 96);
         bytes.extend_from_slice(&stable.bytes);
         journal.commit(stable);
         let torn = journal
@@ -400,15 +518,30 @@ mod tests {
         bytes.extend_from_slice(&torn.bytes[..torn.bytes.len() - 1]);
         let (expected, recovered) = decode_recovery(&bytes).unwrap();
         assert_eq!(expected, base);
-        assert_eq!(recovered.encoded, changed);
+        assert_eq!(recovered.contents, changed);
         assert_eq!(recovered.draft, Some(json!({"value":"最新"})));
-        assert_eq!(journal.encoded(), changed);
-        assert_eq!(
-            decode_recovery(&recovery_bytes(base, &initial, None).unwrap())
-                .unwrap()
-                .1
-                .encoded,
-            initial
-        );
+        assert_eq!(*journal.snapshot(), changed);
+        bytes[JOURNAL_MAGIC.len() + 4 + HEADER_FIELDS + 5] ^= 0x80;
+        assert!(decode_recovery(&bytes).is_none());
+    }
+
+    #[test]
+    fn text_recovery_and_text_journal_frames_convert_old_zip_envelopes() {
+        use mg_canvas_desktop::desktop_control::zip_project_wire;
+        let original = b"PK\x03\x04old\x00\xff";
+        let changed = b"PK\x03\x04new\n\x80";
+        let anchor = zip_project_wire(original);
+        let encoded = zip_project_wire(changed);
+        let initial = legacy_recovery_bytes(None, &anchor, None).unwrap();
+        assert_eq!(decode_recovery(&initial).unwrap().1.contents, original);
+        let mut journal = format!("MG-CANVAS-RECOVERY/2\n{}\n", initial.len()).into_bytes();
+        journal.extend_from_slice(&initial);
+        let mut payload = [0u32.to_le_bytes(), 0u32.to_le_bytes(), 4u32.to_le_bytes()].concat();
+        payload.extend_from_slice(b"null");
+        payload.extend_from_slice(encoded.as_bytes());
+        journal.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+        journal.extend_from_slice(&frame_checksum(digest(anchor.as_bytes()), &payload));
+        journal.extend_from_slice(&payload);
+        assert_eq!(decode_recovery(&journal).unwrap().1.contents, changed);
     }
 }

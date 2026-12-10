@@ -969,7 +969,7 @@ def verify_windows_file_center(page):
 def verify_desktop_bridge(context, url):
     # Exercise the official Tauri JS wrapper against a queue in this isolated context.
     context.add_init_script("""{
-      const state = {next: null, serial: 0, jobs: [], replies: new Map(),
+      const state = {next: null, serial: 0, jobs: [], replies: new Map(), recovery: new Map(),
         preferences: {openMode: "newWindow", startup: "blank", recentProjects: ["C:/Boards/最近使用的工程.mgcanvas"]}};
       const currentView = () => ({label: new URLSearchParams(location.search).get("window") || "main"});
       const files = window.desktopTestFiles = {
@@ -1036,6 +1036,11 @@ def verify_desktop_bridge(context, url):
         }
         if (command === "desktop_save_project") {
           if (state.save) throw Error("Overlapping desktop saves");
+          if (args.checkpoint) {
+            const saved = state.recovery.get(args.fileId);
+            if (args.encoded || saved?.receipt !== args.checkpoint) throw Error("Expected a current checkpoint receipt without an archive");
+            args = {...args, encoded:saved.encoded};
+          }
           files.saves.push(args);
           return new Promise((resolve, reject) => { state.save = {resolve, reject}; });
         }
@@ -1052,7 +1057,9 @@ def verify_desktop_bridge(context, url):
         }
         if (command === "desktop_checkpoint") {
           files.checkpoints.push(args);
-          return Promise.resolve(null);
+          const receipt = args.fileId && !args.draft ? String(files.checkpoints.length) : null;
+          if (args.fileId) state.recovery.set(args.fileId, {receipt, encoded:args.encoded ?? state.recovery.get(args.fileId)?.encoded});
+          return Promise.resolve({warning:null,checkpoint:receipt});
         }
         if (command === "desktop_bind_project") {
           files.bindings.push(args);
