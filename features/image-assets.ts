@@ -170,16 +170,24 @@ export class AssetVault {
     if(this.data.has(item.meta.id))throw invalid("重复的图片资产 ID。");
     if(this.bytes+item.bytes.length>MAX_TOTAL_ASSET_BYTES)throw new AssetCapacityError();
     const meta=Object.freeze({...item.meta});
-    this.data.set(meta.id,{meta,bytes:item.bytes.slice()});this.bytes+=item.bytes.length;return meta;
+    this.data.set(meta.id,{meta,bytes:new Uint8Array(item.bytes)});this.bytes+=item.bytes.length;return meta;
   }
   capture(doc:BoardDocument):ReadonlyMap<Id,Uint8Array> {
-    const owned=new Map<Id,Uint8Array>();
+    return this.captureSnapshot(doc)();
+  }
+  /** Pin the original assets while a save runs, even if editing releases them from the vault. */
+  captureSnapshot(doc:BoardDocument):()=>ReadonlyMap<Id,Uint8Array>{
+    const selected=new Map<Id,Uint8Array>();
     for(const id of Object.keys(doc.assets)){
       const item=this.data.get(id);
       if(!item)throw invalid("画板中的资源原始数据缺失。");
-      owned.set(id,item.bytes.slice());
+      selected.set(id,item.bytes);
     }
-    return owned;
+    return ()=>{
+      const owned=new Map<Id,Uint8Array>();
+      for(const [id,bytes] of selected)owned.set(id,new Uint8Array(bytes));
+      return owned;
+    };
   }
   capacityMessage(error:AssetCapacityError,active:BoardDocument["assets"]):string {
     let current=0;

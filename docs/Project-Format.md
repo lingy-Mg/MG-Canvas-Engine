@@ -2,6 +2,8 @@
 
 桌面工作台保存以及「文件 → 导出工程文件…」默认生成 `.mgcanvas` ZIP 包。压缩的 `board.json` 保存 `format:"mg-canvas.archive"`、`version:1`、可选名称和一份 `document`。`document` 包含画板结构、文字和资源元数据。图片与附件的原始字节存于 `assets/<资源 ID>.bin`，路径中的资源 ID 按 `encodeURIComponent` 编码。每个资源 ID 对应一个条目，可被多个对象引用。工程打开时校验清单、条目大小与 CRC。
 
+图片和附件条目采用 ZIP 的存储模式。桌面工作台和网页在项目工作线程中编解码，保存时转移资源快照的缓冲区。读取大 ZIP 文件时按条目取数据。可运行 `node --expose-gc scripts/bench-project-archive.ts`，测量小画板、大型清单和两种附件规模的编解码耗时。该基准覆盖文件数据和桌面传输字符串在 Node 中的处理时间。
+
 ## 易读 JSON 工程
 
 `mg-canvas.project` 版本 3 是可用文本编辑器或脚本直接编写的 UTF-8 JSON 工程。可通过「文件 → 导出易读工程…」生成。工作台和 CLI 也能直接打开旧的版本 1 工程。用桌面工作台修改并保存旧工程时会写成 ZIP。CLI 对已有工程执行编辑时沿用原格式。[会议室预约示例](fixtures/Editable-Project.mgcanvas)

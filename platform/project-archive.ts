@@ -1,7 +1,7 @@
-import {BlobReader,BlobWriter,TextReader,Uint8ArrayReader,ZipReader,ZipWriter} from "@zip.js/zip.js/lib/zip-core-custom.js";
+import {BlobReader,Uint8ArrayReader,ZipReader,ZipWriter} from "@zip.js/zip.js/lib/zip-core-custom.js";
 import type {FileEntry} from "@zip.js/zip.js";
 import {assertDocument,isRecord,readDocument} from "../core/document.ts";
-import type {BoardDocument,Id} from "../core/document.ts";
+import type {BoardDocument,Id,ValidatedDocument} from "../core/document.ts";
 import {assertAsset,assetByteLimit,MAX_TOTAL_ASSET_BYTES} from "../features/image-assets.ts";
 import type {AssetPayload,AssetVault} from "../features/image-assets.ts";
 import {decodeBase64,decodeProject,encodeBase64,MAX_PROJECT_CHARS,readProjectNames} from "./project.ts";
@@ -11,32 +11,52 @@ const ARCHIVE_FORMAT="mg-canvas.archive";
 const MANIFEST="board.json";
 const ZIP_WIRE="MG-CANVAS-ZIP/1\n";
 const MAX_ARCHIVE_ENTRIES=16_384;
+const MAX_BUFFERED_ARCHIVE_BYTES=16*1024*1024;
 export const MAX_PROJECT_ARCHIVE_BYTES=MAX_PROJECT_CHARS;
 export type ProjectInput=string|Blob|Uint8Array;
+export type ValidatedProjectPackage=ProjectPackage&{document:ValidatedDocument};
 const entryName=(id:Id)=>"assets/"+encodeURIComponent(id)+".bin";
 export const isProjectArchive=(bytes:Uint8Array)=>bytes[0]===80&&bytes[1]===75&&bytes[2]===3&&bytes[3]===4;
 export const isProjectArchiveWire=(text:string)=>text.startsWith(ZIP_WIRE);
 const invalid=()=>new Error("ZIP 工程清单或资源不完整。");
+const tooLarge=()=>new Error("ZIP 工程文件超过 72 MiB。");
 const date=new Date(1980,0,1);
 
+// The archive codec runs locally inside the project worker (or CLI).
+// Its streams can read from the input snapshot without copying each chunk.
+class ProjectBytesReader extends Uint8ArrayReader {
+  private readonly bytes:Uint8Array;
+  constructor(bytes:Uint8Array){super(bytes);this.bytes=bytes;}
+  override readUint8Array(offset:number,length:number){
+    return this.bytes.subarray(offset,offset+length);
+  }
+}
+
 export async function writeProjectArchive(doc:BoardDocument,assets:ReadonlyMap<Id,Uint8Array>,names?:ProjectNames,signal?:AbortSignal):Promise<Blob>{
+  signal?.throwIfAborted();
   const ids=Object.keys(doc.assets);
   if(ids.length>=MAX_ARCHIVE_ENTRIES||ids.length!==assets.size)throw invalid();
-  const manifest=JSON.stringify({format:ARCHIVE_FORMAT,version:1,...readProjectNames(names),document:doc});
-  if(new TextEncoder().encode(manifest).length>MAX_PROJECT_CHARS)throw new Error("项目内容过大。");
-  const zip=new ZipWriter(new BlobWriter("application/zip"),{useWebWorkers:false});
+  const manifest=new Blob([JSON.stringify({format:ARCHIVE_FORMAT,version:1,...readProjectNames(names),document:doc})]);
+  if(manifest.size>MAX_PROJECT_CHARS)throw new Error("项目内容过大。");
+  // Assemble the final Blob directly from ZIP chunks instead of flattening the stream first.
+  const chunks:Uint8Array<ArrayBuffer>[]=[];
+  let size=0;
+  const zip=new ZipWriter(new WritableStream<Uint8Array<ArrayBuffer>>({write(chunk){
+    size+=chunk.byteLength;
+    if(size>MAX_PROJECT_ARCHIVE_BYTES)throw tooLarge();
+    chunks.push(chunk);
+  }}),{useWebWorkers:false});
   const options={lastModDate:date,extendedTimestamp:false,signal};
   // Stored assets keep their bytes and CRC stable across text edits. The manifest is compressed separately.
   for(const id of ids){
     const bytes=assets.get(id);
     if(!bytes)throw invalid();
-    await zip.add(entryName(id),new Uint8ArrayReader(bytes),{...options,level:0});
+    await zip.add(entryName(id),new ProjectBytesReader(bytes),{...options,level:0});
   }
-  await zip.add(MANIFEST,new TextReader(manifest),{...options,level:6});
-  const blob=await zip.close();
+  await zip.add(MANIFEST,new BlobReader(manifest),{...options,level:6});
+  await zip.close();
   signal?.throwIfAborted();
-  if(blob.size>MAX_PROJECT_ARCHIVE_BYTES)throw new Error("ZIP 工程文件超过 72 MiB。");
-  return blob;
+  return new Blob(chunks,{type:"application/zip"});
 }
 
 export function encodeProjectArchive(doc:BoardDocument,vault:AssetVault,names?:ProjectNames){
@@ -56,10 +76,17 @@ async function entryBytes(entry:FileEntry,limit:number,signal?:AbortSignal){
   return bytes;
 }
 
-async function readArchive(blob:Blob,loadResources:boolean,signal?:AbortSignal){
+async function readArchive(input:Blob|Uint8Array,loadResources:boolean,signal?:AbortSignal){
   signal?.throwIfAborted();
-  if(blob.size>MAX_PROJECT_ARCHIVE_BYTES)throw new Error("ZIP 工程文件超过 72 MiB。");
-  const zip=new ZipReader(new BlobReader(blob),{useWebWorkers:false});
+  if((input instanceof Blob?input.size:input.byteLength)>MAX_PROJECT_ARCHIVE_BYTES)throw tooLarge();
+  // One bounded read avoids a Blob read for every local header in projects with many small assets.
+  // Keep large archives and structure-only reads on the range-based reader.
+  if(input instanceof Blob&&loadResources&&input.size<=MAX_BUFFERED_ARCHIVE_BYTES){
+    input=new Uint8Array(await input.arrayBuffer());
+    signal?.throwIfAborted();
+  }
+  const reader=input instanceof Blob?new BlobReader(input):new ProjectBytesReader(input);
+  const zip=new ZipReader(reader,{useWebWorkers:false});
   try{
     const parts=new Map<string,FileEntry>();
     for await(const entry of zip.getEntriesGenerator()){
@@ -89,14 +116,14 @@ async function readArchive(blob:Blob,loadResources:boolean,signal?:AbortSignal){
   }finally{await zip.close();}
 }
 
-export function readProjectArchive(blob:Blob,signal?:AbortSignal):Promise<ProjectPackage>{
+export function readProjectArchive(blob:Blob,signal?:AbortSignal):Promise<ValidatedProjectPackage>{
   return readArchive(blob,true,signal);
 }
 
 /** Read native ZIP structure without opening the resource entries. Never use this view to save. */
 export async function readProjectStructure(bytes:Uint8Array){
   const project=isProjectArchive(bytes)
-    ?await readArchive(new Blob([bytes as Uint8Array<ArrayBuffer>]),false)
+    ?await readArchive(bytes,false)
     :await readProjectInput(bytes);
   return {document:project.document,title:project.title,fileName:project.fileName};
 }
@@ -106,16 +133,33 @@ export async function projectArchiveWire(blob:Blob){
   return ZIP_WIRE+encodeBase64(new Uint8Array(await blob.arrayBuffer()));
 }
 
-export async function readProjectInput(input:ProjectInput,signal?:AbortSignal):Promise<ProjectPackage>{
+export function readProjectInput(input:ProjectInput,signal?:AbortSignal):Promise<ProjectPackage>{
+  return readInput(input,decodeProject,signal);
+}
+
+export function readValidatedProjectInput(input:ProjectInput,signal?:AbortSignal):Promise<ValidatedProjectPackage>{
+  return readInput(input,text=>{
+    const project=decodeProject(text);
+    // Compatibility fields are applied after the original legacy document has been read.
+    assertDocument(project.document);
+    return project as ValidatedProjectPackage;
+  },signal);
+}
+
+async function readInput<T extends ProjectPackage>(input:ProjectInput,readLegacy:(text:string)=>T,
+    signal?:AbortSignal):Promise<T|ValidatedProjectPackage>{
   signal?.throwIfAborted();
   if(typeof input==="string"){
-    if(!isProjectArchiveWire(input))return decodeProject(input.replace(/^\uFEFF/,""));
+    if(!isProjectArchiveWire(input))return readLegacy(input.replace(/^\uFEFF/,""));
     const bytes=decodeBase64(input.slice(ZIP_WIRE.length),MAX_PROJECT_ARCHIVE_BYTES);
     if(!isProjectArchive(bytes))throw invalid();
-    return readProjectArchive(new Blob([bytes as Uint8Array<ArrayBuffer>]),signal);
+    return readArchive(bytes,true,signal);
   }
-  const blob=input instanceof Blob?input:new Blob([input as Uint8Array<ArrayBuffer>]);
-  if(blob.size>MAX_PROJECT_ARCHIVE_BYTES)throw new Error("项目文件过大。");
-  if(isProjectArchive(new Uint8Array(await blob.slice(0,4).arrayBuffer())))return readProjectArchive(blob,signal);
-  return decodeProject((await blob.text()).replace(/^\uFEFF/,""));
+  if((input instanceof Blob?input.size:input.byteLength)>MAX_PROJECT_ARCHIVE_BYTES)throw new Error("项目文件过大。");
+  if(input instanceof Blob){
+    if(isProjectArchive(new Uint8Array(await input.slice(0,4).arrayBuffer())))return readProjectArchive(input,signal);
+    return readLegacy((await input.text()).replace(/^\uFEFF/,""));
+  }
+  if(isProjectArchive(input))return readArchive(Uint8Array.from(input),true,signal);
+  return readLegacy(new TextDecoder().decode(input).replace(/^\uFEFF/,""));
 }

@@ -3,16 +3,16 @@ import type {BoardDocument,BoardObject,Id,ValidatedDocument} from "../core/docum
 import {isValidatedHistoryDocument} from "../core/history.ts";
 import type {AssetVault} from "../features/image-assets.ts";
 import {encodeProject,encodeValidatedProject} from "../platform/project.ts";
-import type {ProjectNames,ProjectPackage} from "../platform/project.ts";
-import {isProjectArchiveWire,projectArchiveWire,readProjectInput,writeProjectArchive} from "../platform/project-archive.ts";
-import type {ProjectInput} from "../platform/project-archive.ts";
+import type {ProjectNames} from "../platform/project.ts";
+import {isProjectArchiveWire,projectArchiveWire,readValidatedProjectInput,writeProjectArchive} from "../platform/project-archive.ts";
+import type {ProjectInput,ValidatedProjectPackage} from "../platform/project-archive.ts";
 import type {ProjectFileEncoding,ProjectReply,ProjectWork} from "../platform/project-worker.ts";
 
 declare const __PROJECT_WORKER_SOURCE__:string;
 const WORKER_MIN_CHARS=256*1024;
 const WRITE_BATCH=1024;
 const WRITE_SLICE_MS=6;
-export type OpenProjectPackage=Omit<ProjectPackage,"document">&{document:ValidatedDocument};
+export type OpenProjectPackage=ValidatedProjectPackage;
 
 export function yieldToEditor():Promise<void>{
   const scheduler=(globalThis as {scheduler?:{yield?:()=>Promise<void>}}).scheduler;
@@ -71,10 +71,7 @@ export async function readProjectForOpen(encoded:ProjectInput,signal:AbortSignal
     },worker=>worker.postMessage({kind:"read",encoded} satisfies ProjectWork));
     if(result)return result;
   }
-  signal.throwIfAborted();
-  const project=await readProjectInput(encoded,signal);
-  assertDocument(project.document);
-  return {...project,document:project.document as ValidatedDocument};
+  return readValidatedProjectInput(encoded,signal);
 }
 export async function projectDownload(doc:BoardDocument,vault:AssetVault,names:ProjectNames,
     encoding:ProjectFileEncoding,signal:AbortSignal):Promise<Blob>{
@@ -85,16 +82,16 @@ export async function projectDownload(doc:BoardDocument,vault:AssetVault,names:P
     assertDocument(doc);
     return writeProjectArchive(doc,vault.capture(doc),names,signal);
   }
-  // Retain the same byte snapshot for a retry if a private Worker is unavailable or fails.
-  const assets=vault.capture(doc);
-  if(encoding==="archive"||doc.order.length>=WRITE_BATCH||assets.size){
+  const capture=vault.captureSnapshot(doc);
+  if(encoding==="archive"||doc.order.length>=WRITE_BATCH||Object.keys(doc.assets).length){
     const result=await exchange<Blob>(signal,reply=>reply.kind==="written"?reply.blob:undefined,async(worker,active)=>{
+      const assets=capture(),transfer=[...assets.values()].map(bytes=>bytes.buffer);
       if(doc.order.length<WRITE_BATCH){
-        worker.postMessage({kind:"write",doc,assets,names,encoding} satisfies ProjectWork);
+        worker.postMessage({kind:"write",doc,assets,names,encoding} satisfies ProjectWork,transfer);
         return;
       }
       const {objects,...header}=doc;
-      worker.postMessage({kind:"write-start",header,assets,names,encoding} satisfies ProjectWork);
+      worker.postMessage({kind:"write-start",header,assets,names,encoding} satisfies ProjectWork,transfer);
       await yieldToEditor();
       if(!active())return;
       let slice=performance.now();
@@ -113,6 +110,7 @@ export async function projectDownload(doc:BoardDocument,vault:AssetVault,names:P
     if(result)return result;
   }
   signal.throwIfAborted();
+  const assets=capture();
   if(encoding==="archive")return writeProjectArchive(doc,assets,names,signal);
   return new Blob([encodeValidatedProject(doc,assets,names,encoding)],{type:"application/json"});
 }

@@ -7,8 +7,8 @@ import type {ImagePlacementSize} from "../features/standalone.ts";
 import {captureClipboard,decodeClipboard,encodeClipboard,pasteClipboard} from "../features/clipboard.ts";
 import {deleteBoardSelection} from "../features/flow.ts";
 import {AssetVault} from "../features/image-assets.ts";
-import {encodeProject} from "../platform/project.ts";
-import {encodeProjectArchive,projectArchiveWire,readProjectInput} from "../platform/project-archive.ts";
+import {decodeBase64,encodeProject} from "../platform/project.ts";
+import {encodeProjectArchive,projectArchiveWire,readProjectInput,readProjectStructure} from "../platform/project-archive.ts";
 import {EditorSession} from "../session/editor.ts";
 import {png} from "./fixtures/images.ts";
 
@@ -41,11 +41,31 @@ test("ZIP keeps the manifest separate from original files, and older JSON remain
     const manifest=await board.getData(new Uint8ArrayWriter());
     assert(!new TextDecoder().decode(manifest).includes("base64"));
   }finally{await zip.close();}
-  for(const input of [blob,expected,await projectArchiveWire(blob),encodeProject(editor.doc,vault,names)]){
+  const padded=new Uint8Array(expected.length+9);
+  padded.set(expected,3);
+  for(const input of [blob,padded.subarray(3,3+expected.length),await projectArchiveWire(blob),encodeProject(editor.doc,vault,names)]){
     const project=await readProjectInput(input);
     assert.deepEqual(project.document,JSON.parse(JSON.stringify(editor.doc)));
     assert.equal(project.title,names.title);assert.equal(project.assets.length,3);
     assert.deepEqual(project.assets.map(asset=>asset.bytes),files.map(item=>item.bytes));
+  }
+});
+
+test("the same asset snapshot can be retried after transferring bytes and releasing vault entries",()=>{
+  const {editor,vault,files}=fixture();
+  const capture=vault.captureSnapshot(editor.doc),first=capture();
+  const transferred=structuredClone(first,{transfer:[...first.values()].map(bytes=>bytes.buffer)});
+  vault.retain(new Set());
+  assert.equal(vault.assetIds().length,0);
+  assert.deepEqual([...transferred.values()],files.map(item=>item.bytes));
+  transferred.values().next().value![0]^=0xff;
+  assert.deepEqual([...capture().values()],files.map(item=>item.bytes));
+});
+
+test("the fast Base64 reader keeps the archive wire compact",()=>{
+  assert.deepEqual(decodeBase64("AQ==",1),Uint8Array.of(1));
+  for(const malformed of ["A Q=","AQ==    ","A Q = =\n","AA=A","AQ==AAAA","AB-_","A==="]){
+    assert.throws(()=>decodeBase64(malformed,64),/资源编码不完整/);
   }
 });
 
@@ -73,7 +93,9 @@ test("ZIP open rejects unfamiliar entries, a missing asset, and corrupt original
   // Resources are stored first. Flip a byte in the first local entry's payload.
   const header=new DataView(corrupt.buffer,corrupt.byteOffset,30);
   corrupt[30+header.getUint16(26,true)+header.getUint16(28,true)]^=0x80;
-  await assert.rejects(readProjectInput(corrupt));
+  const corruptBlob=new Blob([corrupt]);
+  for(const input of [corrupt,corruptBlob,await projectArchiveWire(corruptBlob)])await assert.rejects(readProjectInput(input));
+  assert.deepEqual((await readProjectStructure(corrupt)).document,JSON.parse(JSON.stringify(editor.doc)));
   for(const extra of [undefined,"../unexpected.bin"]){
     const zip=new ZipWriter(new BlobWriter(),{useWebWorkers:false});
     await zip.add("board.json",new TextReader(JSON.stringify({format:"mg-canvas.archive",version:1,document:editor.doc})));

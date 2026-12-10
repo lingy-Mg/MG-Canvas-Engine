@@ -477,7 +477,7 @@ export function assertDocument(input: unknown): asserts input is BoardDocument {
   if (errors.length) throw new DocumentValidationError(errors);
 }
 /** Load an owned snapshot (freshly parsed or cloned). Validate old data before converting it. */
-export function readDocument(input: unknown): BoardDocument {
+export function readDocument(input: unknown): ValidatedDocument {
   const errors = validateStructure(input);
   if (errors.length) throw new DocumentValidationError(errors);
   const doc = input as BoardDocument;
@@ -487,7 +487,7 @@ export function readDocument(input: unknown): BoardDocument {
     objects ??= { ...doc.objects };
     objects[item.id] = migrateObjectGeometry(item);
   }
-  if (!objects) return freezeData(doc);
+  if (!objects) return freezeData(doc) as ValidatedDocument;
   const next = { ...doc, objects };
   for (const item of Object.values(objects)) {
     if (item.kind !== "connector") continue;
@@ -498,7 +498,7 @@ export function readDocument(input: unknown): BoardDocument {
     }
   }
   assertDocument(next);
-  return freezeData(next);
+  return freezeData(next) as ValidatedDocument;
 }
 export function parseDocument(json: string): BoardDocument {
   return readDocument(JSON.parse(json));

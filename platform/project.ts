@@ -193,8 +193,17 @@ export function encodeBase64(bytes:Uint8Array):string {
   return btoa(chunks.join(""));
 }
 export function decodeBase64(src:unknown,limit:number):Uint8Array {
-  if(typeof src!=="string"||src.length>Math.ceil(limit/3)*4||src.length%4!==0||!/^[A-Za-z0-9+/]*={0,2}$/.test(src))throw new Error("资源编码不完整。");
-  if(typeof Uint8Array.fromBase64==="function")return Uint8Array.fromBase64(src);
+  const invalid=()=>new Error("资源编码不完整。");
+  if(typeof src!=="string"||src.length>Math.ceil(limit/3)*4||src.length%4!==0)throw invalid();
+  if(typeof Uint8Array.fromBase64==="function"){
+    const padding=src.endsWith("==")?2:src.endsWith("=")?1:0;
+    let bytes:Uint8Array;
+    try{bytes=Uint8Array.fromBase64(src);}catch{throw invalid();}
+    // The native decoder accepts whitespace. Enforce the project's compact wire length.
+    if(bytes.length!==src.length/4*3-padding)throw invalid();
+    return bytes;
+  }
+  if(!/^[A-Za-z0-9+/]*={0,2}$/.test(src))throw invalid();
   const binary=atob(src),result=new Uint8Array(binary.length);
   for(let i=0;i<binary.length;i++)result[i]=binary.charCodeAt(i);
   return result;
