@@ -1,5 +1,6 @@
 import { parseDocument } from "../core/document.ts";
-import { decodeProject, encodeProject } from "./project.ts";
+import { isValidatedHistoryDocument } from "../core/history.ts";
+import { decodeProject, encodeProject, encodeValidatedProject } from "./project.ts";
 import type { ProjectNames, ProjectPackage } from "./project.ts";
 import type { AssetVault } from "../features/image-assets.ts";
 import type { BoardDocument } from "../core/document.ts";
@@ -60,7 +61,9 @@ export class SaveCoordinator {
   }
   saveProtectedProject(key:string,snapshot:SaveSnapshot,vault:AssetVault,expected:()=>string|undefined,
     advanced:(encoded:string)=>void,store:AtomicDocumentStore):Promise<SaveCommit> {
-    const encoded=encodeProject(snapshot.document,vault,snapshot.names);
+    const {document,names}=snapshot;
+    const encoded=isValidatedHistoryDocument(document)?
+      encodeValidatedProject(document,vault.capture(document),names??{},"legacy"):encodeProject(document,vault,names);
     return this.queue(key,snapshot,encoded,async()=>{
       if(!await store.compareAndSet(key,expected(),encoded))throw new SaveConflictError();
       // Advance to our own committed bytes only, before the next same-tab

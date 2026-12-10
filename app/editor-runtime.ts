@@ -128,7 +128,7 @@ import {ElementNoteBubbles,noteOverlapsMindBranches} from "./element-note-bubble
 import { topicBox,topicStructureView,topicTier } from "../features/mindmap-layout.ts";
 import { demo,demoTitle } from "./demo.ts";
 import { attachBridge, watchInspector } from "./cli-bridge.ts";
-import {attachDesktopBridge,bindDesktopProject,checkpointDesktop,closeDesktopProject,desktopProjectPreferences,desktopProjectUpdate,isNewNativeWindow,listDesktopDrafts,newDesktopProject,openDesktopFile,openDesktopMindMap,readDesktopDraft,saveDesktopExport,saveDesktopProject,setDesktopTheme,showDesktopProjectRecovery,usesNativeWorkspace,usesWindowsProjectFiles} from "./desktop-bridge.ts";
+import {attachDesktopBridge,bindDesktopProject,checkpointDesktop,closeDesktopProject,desktopProjectPreferences,desktopProjectUpdate,isNewNativeWindow,listDesktopDrafts,newDesktopProject,openDesktopFile,openDesktopMindMap,readDesktopDraft,readDesktopProjectData,saveDesktopExport,saveDesktopProject,setDesktopTheme,showDesktopProjectRecovery,usesNativeWorkspace,usesWindowsProjectFiles} from "./desktop-bridge.ts";
 import {desktopMaximized,minimizeDesktopWindow,toggleDesktopMaximized} from "./desktop-bridge.ts";
 import type {DesktopFilePage} from "./react/workspace-ui.ts";
 import type {DesktopOpen,DesktopPreferenceChange,DesktopRecovery,DesktopSavedProject,DesktopSaveMode} from "./desktop-bridge.ts";
@@ -3801,8 +3801,8 @@ async function writeDesktopCheckpoint():Promise<string|null>{
       try{return await checkpointDesktop(undefined,fileId,draftId,draft);}
       catch{checkpointed=undefined;}
     }
-    const encoded=await desktopProjectWire(doc,assets,fileId?{title:names.title}:names,lifetime.signal);
-    const result=await checkpointDesktop(encoded,fileId,draftId,draft);
+    const archive=await projectDownload(doc,assets,fileId?{title:names.title}:names,"archive",lifetime.signal);
+    const result=await checkpointDesktop(archive,fileId,draftId,draft);
     if(fileId&&result===null&&generation===editor.generation)checkpointed={fileId,doc,assets,names,encoding};
     return result;
   };
@@ -3810,7 +3810,8 @@ async function writeDesktopCheckpoint():Promise<string|null>{
   const needsName=Boolean(nodeName&&(!fileId&&revision>0||desktopAutoNamed&&nodeName!==desktopAutomaticName));
   if(!needsName||!nodeName||draft||desktopLabelDraft?.matches(":focus")||saving||closeMode!=="desktop")return checkpoint();
   try{
-    const result=await saveDesktopProject(await desktopProjectWire(doc,assets,{title:names.title},lifetime.signal),fileId,nodeName,"automatic");
+    const archive=await projectDownload(doc,assets,{title:names.title},"archive",lifetime.signal);
+    const result=await saveDesktopProject(archive,fileId,nodeName,"automatic");
     if(!result)throw new Error("未能保存到桌面。");
     if(!lifetime.signal.aborted&&generation===editor.generation)acceptDesktopSave(result,generation,revision,"automatic",nodeName);
     return null;
@@ -3826,21 +3827,21 @@ function saveToProjectFile(mode?:DesktopSaveMode,reason?:"switching"|"shutdown")
   saving++;savedHint=undefined;desktopSaveError=undefined;updateStatus();
   desktopSaveTask=(async()=>{
     try{
-      // A project write stages its own recovery. During shutdown only wait for
-      // a checkpoint already in flight, which may change the file binding.
-      if(reason==="shutdown")await desktopAutosave?.waitForWrite();
-      else await desktopAutosave?.flush();
+      // A current-file write stages its own recovery. An interactive picker
+      // still needs a checkpoint in case it is left open or cancelled.
+      await desktopAutosave?.waitForWrite();
       if(lifetime.signal.aborted||generation!==editor.generation)return false;
-      const revision=editor.history.revision;
-      const nodeName=desktopNodeName();
       const policy=readDesktopCloseMode();
       const automatic=policy==="desktop"&&(desktopAutoNamed||!desktopFileId);
       const target=mode??(automatic?"automatic":desktopFileId?"current":policy);
+      if(target==="choose"&&reason!=="shutdown")await desktopAutosave?.flush();
+      if(lifetime.signal.aborted||generation!==editor.generation)return false;
+      const revision=editor.history.revision,nodeName=desktopNodeName();
       const fallbackName=projectNames.fileName?.replace(/\.(mgcanvas|json)$/i,"")||projectNames.title||"未命名";
       const suggestedName=desktopFileId?(target==="automatic"?nodeName??"":fallbackName):nodeName??fallbackName;
       const unchanged=Boolean(desktopFileId&&!desktopChanged&&(target==="current"||target==="automatic"));
-      const encoded=unchanged?undefined:await desktopProjectWire(editor.doc,vault,{title:projectNames.title},lifetime.signal);
-      const result=await saveDesktopProject(encoded,desktopFileId,suggestedName,target);
+      const archive=unchanged?undefined:await projectDownload(editor.doc,vault,{title:projectNames.title},"archive",lifetime.signal);
+      const result=await saveDesktopProject(archive,desktopFileId,suggestedName,target);
       if(lifetime.signal.aborted||generation!==editor.generation)return false;
       if(!result){savedHint="已取消选择保存位置";return false;}
       acceptDesktopSave(result,generation,revision,target,suggestedName);
@@ -4660,7 +4661,7 @@ async function openDesktopProject(source:DesktopOpen):Promise<CanvasToolPayload>
   const blockers=projectOpenBlockers();
   if(textOverlay.inComposition)blockers.push("TEXT_EDITOR");
   if(blockers.length)return {ok:false,code:"BUSY",message:"请先结束当前编辑或文件操作。",blockingReasons:blockers};
-  return importProject(source.fileName,()=>source.encoded,source);
+  return importProject(source.fileName,source.read??(()=>source.encoded),source);
 }
 async function restoreDesktopDraft(id:string){
   if(reopening||saving||closingDesktop)return;
@@ -4718,7 +4719,7 @@ function recoveryChoice(fileName:string,original:boolean,copyOnly:boolean,firstF
   return choice;
 }
 type DesktopImport={fileId?:string;draftId?:string;recovery?:DesktopRecovery;restoreLast?:boolean;firstFrame?:boolean};
-async function prepareProjectView(project:OpenProjectPackage,check:()=>void,previews?:ImageCache){
+async function prepareProjectView(project:OpenProjectPackage,check:()=>void,previews:ImageCache){
   for(const {meta,bytes} of project.assets){
     check();
     if(!isImageAsset(meta))continue;
@@ -4726,7 +4727,7 @@ async function prepareProjectView(project:OpenProjectPackage,check:()=>void,prev
     if(decoded.width!==meta.pixelWidth||decoded.height!==meta.pixelHeight){
       releaseBitmap(decoded.handle);throw new Error("项目图片尺寸不一致。");
     }
-    if(previews)previews.add(meta.id,decoded.handle);else releaseBitmap(decoded.handle);
+    previews.add(meta.id,decoded.handle,false);
   }
   check();
   const doc=project.document;
@@ -4757,11 +4758,14 @@ async function importProject(fileName:string,read:()=>ProjectInput|undefined|Pro
     return {ok:false,code:"BUSY",message:savedHint};
   }
   try{
-    const bytes=await read();
-    if(!stillCurrent())return changed();
     const decode=(value:ProjectInput)=>readProjectForOpen(value,lifetime.signal);
+    let bytes:ProjectInput|undefined;
     let project:OpenProjectPackage|undefined,draft:TextDraft|undefined,fileId=native?.fileId,useRecovery=false,decodeError:unknown;
-    try{if(bytes!==undefined)project=await decode(bytes);}catch(error){decodeError=error;}
+    try{
+      bytes=await read();
+      if(!stillCurrent())return changed();
+      if(bytes!==undefined)project=await decode(bytes);
+    }catch(error){decodeError=error;}
     if(!stillCurrent())return changed();
     if(!project&&native?.restoreLast)return {ok:false,code:"INVALID",message:"无法读取上次使用的工程。"};
     if(native?.recovery){
@@ -4782,7 +4786,7 @@ async function importProject(fileName:string,read:()=>ProjectInput|undefined|Pro
     }
     if(!project)throw decodeError??new Error("无法读取工程或恢复文件。");
     const opened=project,doc=opened.document;
-    if(native?.firstFrame)previews=createImageCache();
+    previews=createImageCache();
     const projection=await prepareProjectView(project,()=>{if(!stillCurrent())throw superseded;},previews);
     if(!stillCurrent())return changed();
     if(desktop){
@@ -5291,16 +5295,20 @@ async function refreshDesktopProject(fileId:string){
   if(update.kind==="invalid"||update.revision===rejectedDesktopRevision){
     rejectedDesktopRevision=update.revision;report("invalid");return;
   }
-  if(!canApply()||update.encoded===undefined){report("changed");return;}
+  if(!canApply()||!update.hasData){report("changed");return;}
 
   const superseded=Symbol("external update superseded");
   let project:OpenProjectPackage,projection:SceneProjection|undefined,assets:AssetVault;
+  const previews=createImageCache();
   try{
-    project=await readProjectForOpen(update.encoded,lifetime.signal);
-    projection=await prepareProjectView(project,()=>{if(!canApply())throw superseded;});
-    if(!canApply())return;
+    const data=await readDesktopProjectData(fileId,update.revision);
+    if(!canApply())throw superseded;
+    project=await readProjectForOpen(data,lifetime.signal);
+    projection=await prepareProjectView(project,()=>{if(!canApply())throw superseded;},previews);
+    if(!canApply())throw superseded;
     assets=new AssetVault(project.assets);
   }catch(error){
+    previews.reset();
     if(error!==superseded&&canApply()){rejectedDesktopRevision=update.revision;report("invalid");}
     return;
   }
@@ -5313,11 +5321,13 @@ async function refreshDesktopProject(fileId:string){
     if(!bound())return;
     if(!accepted){report(accepted===null?"changed":"unavailable");return;}
     adopt(project,true,{title:project.title,fileName:projectNames.fileName},undefined,fileId,undefined,()=>{
+      imageCache=previews;
       openingProjection=projection;
       editor.openValidated(project.document,true);
     },assets);
     savedHint="已同步外部修改";showCanvasNotice(savedHint);
   }finally{
+    if(imageCache!==previews)previews.reset();
     workspace.inert=false;reopening=false;
     if(!lifetime.signal.aborted&&document.hasFocus()&&focused instanceof HTMLElement&&focused.isConnected)focused.focus({preventScroll:true});
     desktopAutosave?.schedule();updateStatus();

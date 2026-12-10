@@ -18,7 +18,13 @@ use tokio::sync::{watch, Notify};
 #[derive(Default)]
 pub struct ProjectFiles {
     pub current: Option<ProjectFile>,
-    pub pending: Option<ProjectFile>,
+    pub pending: Option<PendingProject>,
+    pub external: Option<(String, Vec<u8>)>,
+}
+
+pub struct PendingProject {
+    pub file: ProjectFile,
+    pub bytes: Option<Vec<u8>>,
 }
 
 #[derive(Default)]

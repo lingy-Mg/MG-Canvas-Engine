@@ -148,7 +148,7 @@ def verify_external_sync(page, project):
     print("Verified external reload, modal deferral, invalid files, and local save conflict protection.")
 
 
-def verify(cli, gui, work):
+def verify(cli, gui, work, persistence_only=False):
     fixture = ROOT / "docs/fixtures/Meeting-Room-Mobile-QA.mgcanvas"
 
     def project(folder, title, key):
@@ -251,6 +251,38 @@ def verify(cli, gui, work):
 
     try:
         with sync_playwright() as pw:
+            if persistence_only:
+                running, _, main = start(pw, first)
+                title(main, "工程甲")
+                verify_external_sync(main, first)
+                assert first.read_bytes().startswith(b"PK\x03\x04")
+                close(main)
+                assert running.wait(timeout=15) == 0
+
+                running, _, main = start(pw, first)
+                title(main, "工程甲")
+                state = command("read")
+                assert state["board"]["id"] == "windows-a"
+                changed = "二进制检查点"
+                edit = command("call", "canvas_edit", "--stdin", data={"baseRevision": state["revision"],
+                    "operationId": "binary-checkpoint", "operations": [
+                        {"op": "update", "id": "flow-submit", "fields": {"label": changed}}]})
+                assert edit["ok"], edit
+                sidecar = first.with_suffix(".mgcanvas-recovery")
+                wait_for(lambda: sidecar.exists())
+                expect(main.locator("#status")).to_contain_text("已自动保存")
+                running.kill()
+                running.wait(timeout=15)
+
+                running, _, main = start(pw, first)
+                dialog = main.locator("#desktop-project-recovery")
+                dialog.get_by_role("button", name="恢复编辑").click()
+                title(main, "工程甲")
+                restored = main.evaluate("""async () => (await mgCanvasTools.callTool('canvas_read',
+                    {ids:['flow-submit']})).structuredContent.objects[0].label""")
+                assert restored == changed
+                print("Verified the Windows ZIP round trip and binary autosave recovery.")
+                return
             running, context, main = start(pw)
             title(main, "未命名")
             initial = settings(main)
@@ -438,6 +470,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cli", required=True, type=Path)
     parser.add_argument("--gui", required=True, type=Path)
+    parser.add_argument("--persistence-only", action="store_true")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="mgcanvas-windows-test-", ignore_cleanup_errors=True) as directory:
-        verify(args.cli.resolve(strict=True), args.gui.resolve(strict=True), Path(directory))
+        verify(args.cli.resolve(strict=True), args.gui.resolve(strict=True), Path(directory), args.persistence_only)

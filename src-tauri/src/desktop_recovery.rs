@@ -2,7 +2,7 @@ use mg_canvas_desktop::desktop_control::{Failure, PROJECT_LIMIT, PROJECT_WIRE_LI
 use serde::Serialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 pub type Revision = [u8; 32];
 const LEGACY_MAGIC: &str = "MG-CANVAS-RECOVERY/1";
@@ -64,6 +64,18 @@ pub fn recovery_bytes(
     encoded: &str,
     draft: Option<&Value>,
 ) -> Result<Vec<u8>, Failure> {
+    let header = recovery_header(base, encoded, draft)?;
+    let mut bytes = Vec::with_capacity(header.len() + encoded.len());
+    bytes.extend_from_slice(header.as_bytes());
+    bytes.extend_from_slice(encoded.as_bytes());
+    Ok(bytes)
+}
+
+fn recovery_header(
+    base: Option<Revision>,
+    encoded: &str,
+    draft: Option<&Value>,
+) -> Result<String, Failure> {
     check_project_size(encoded)?;
     let base = base.map(hex).unwrap_or_else(|| "-".into());
     let draft = draft_json(draft)?;
@@ -74,9 +86,7 @@ pub fn recovery_bytes(
     checksum.update(b"\n");
     checksum.update(encoded.as_bytes());
     let checksum = hex(checksum.finalize().into());
-    let mut bytes = format!("{LEGACY_MAGIC}\n{checksum}\n{base}\n{draft}\n").into_bytes();
-    bytes.extend_from_slice(encoded.as_bytes());
-    Ok(bytes)
+    Ok(format!("{LEGACY_MAGIC}\n{checksum}\n{base}\n{draft}\n"))
 }
 
 fn legacy_recovery(bytes: &[u8]) -> Option<(Option<Revision>, Recovery)> {
@@ -114,18 +124,39 @@ struct Splice {
 
 impl Splice {
     fn between(anchor: &str, encoded: &str) -> Self {
-        let mut prefix = anchor
-            .bytes()
-            .zip(encoded.bytes())
+        const BLOCK: usize = 32 * 1024;
+        let common = anchor.len().min(encoded.len());
+        let anchor_bytes = anchor.as_bytes();
+        let encoded_bytes = encoded.as_bytes();
+        let mut prefix: usize = anchor_bytes[..common]
+            .chunks(BLOCK)
+            .zip(encoded_bytes[..common].chunks(BLOCK))
+            .take_while(|(a, b)| a == b)
+            .map(|(bytes, _)| bytes.len())
+            .sum();
+        prefix += anchor_bytes[prefix..common]
+            .iter()
+            .zip(&encoded_bytes[prefix..common])
             .take_while(|(a, b)| a == b)
             .count();
         while !anchor.is_char_boundary(prefix) || !encoded.is_char_boundary(prefix) {
             prefix -= 1;
         }
-        let mut suffix = anchor[prefix..]
-            .bytes()
+        let common = common - prefix;
+        let mut suffix: usize = anchor_bytes[anchor.len() - common..]
+            .rchunks(BLOCK)
+            .zip(encoded_bytes[encoded.len() - common..].rchunks(BLOCK))
+            .take_while(|(a, b)| a == b)
+            .map(|(bytes, _)| bytes.len())
+            .sum();
+        suffix += anchor_bytes[anchor.len() - common..anchor.len() - suffix]
+            .iter()
             .rev()
-            .zip(encoded[prefix..].bytes().rev())
+            .zip(
+                encoded_bytes[encoded.len() - common..encoded.len() - suffix]
+                    .iter()
+                    .rev(),
+            )
             .take_while(|(a, b)| a == b)
             .count();
         while !anchor.is_char_boundary(anchor.len() - suffix)
@@ -159,7 +190,7 @@ fn frame_checksum(anchor: Revision, payload: &[u8]) -> Revision {
 #[derive(Clone)]
 pub struct Journal {
     anchor: Arc<str>,
-    anchor_revision: Revision,
+    anchor_revision: OnceLock<Revision>,
     latest: Splice,
     hash: Sha256,
     size: usize,
@@ -178,15 +209,19 @@ impl Journal {
         encoded: &str,
         draft: Option<&Value>,
     ) -> Result<(Vec<u8>, Self), Failure> {
-        let first = recovery_bytes(base, encoded, draft)?;
-        let mut bytes = format!("{JOURNAL_MAGIC}{}\n", first.len()).into_bytes();
-        bytes.extend_from_slice(&first);
+        let header = recovery_header(base, encoded, draft)?;
+        let len = header.len() + encoded.len();
+        let prefix = format!("{JOURNAL_MAGIC}{len}\n");
+        let mut bytes = Vec::with_capacity(prefix.len() + len);
+        bytes.extend_from_slice(prefix.as_bytes());
+        bytes.extend_from_slice(header.as_bytes());
+        bytes.extend_from_slice(encoded.as_bytes());
         let size = bytes.len();
         let mut hash = Sha256::new();
         hash.update(&bytes);
         let journal = Self {
             anchor: Arc::from(encoded),
-            anchor_revision: digest(encoded.as_bytes()),
+            anchor_revision: OnceLock::new(),
             latest: Splice {
                 prefix: encoded.len(),
                 suffix: 0,
@@ -206,6 +241,10 @@ impl Journal {
 
     pub fn len(&self) -> u64 {
         self.size as u64
+    }
+
+    pub fn revision(&self) -> Revision {
+        self.hash.clone().finalize().into()
     }
 
     pub fn frame(
@@ -236,7 +275,10 @@ impl Journal {
         }
         bytes.extend_from_slice(draft.as_bytes());
         bytes.extend_from_slice(splice.inserted.as_bytes());
-        let checksum = frame_checksum(self.anchor_revision, &bytes[36..]);
+        let anchor = self
+            .anchor_revision
+            .get_or_init(|| digest(self.anchor.as_bytes()));
+        let checksum = frame_checksum(*anchor, &bytes[36..]);
         bytes[4..36].copy_from_slice(&checksum);
         Ok(Some(JournalFrame { bytes, splice }))
     }
@@ -247,7 +289,7 @@ impl Journal {
         self.size += frame.bytes.len();
         self.tail += frame.bytes.len();
         self.frames += 1;
-        self.hash.clone().finalize().into()
+        self.revision()
     }
 }
 

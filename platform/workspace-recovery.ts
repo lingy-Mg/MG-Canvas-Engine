@@ -48,11 +48,11 @@ export class WorkspaceRecovery {
   private status(value:State){if(value!==this.state){this.state=value;if(!this.disposed)this.notify();}}
   get pending(){return this.serial!==this.durable;}
   /** A closing page leaves a synchronous, parent-tagged record until the browser finishes its transaction. */
-  private journals(saved:WorkspaceData|undefined){
-    const found:{key:string;time:number;data:WorkspaceData;changes:WorkspaceChanges}[]=[],s=this.storage;
-    if(!s)return found;
+  private newestJournal(saved:WorkspaceData|undefined){
+    const candidates:{key:string;time:number;head:WorkspaceHead;project?:unknown;document?:unknown}[]=[],s=this.storage;
+    if(!s)return;
     let keys:string[];
-    try{keys=Array.from({length:s.length},(_,i)=>s.key(i)).filter((k):k is string=>!!k&&k.startsWith(this.prefix));}catch{return found;}
+    try{keys=Array.from({length:s.length},(_,i)=>s.key(i)).filter((k):k is string=>!!k&&k.startsWith(this.prefix));}catch{return;}
     for(const key of keys){try{
       const row=JSON.parse(s.getItem(key)??"null"),head=checkedHead(row.head);
       if(head.token===saved?.head.token){s.removeItem(key);continue;}
@@ -60,12 +60,15 @@ export class WorkspaceRecovery {
         if(Date.now()-row.time>7*86400000)s.removeItem(key);
         continue;
       }
+      if(Number.isFinite(row.time))candidates.push({key,time:row.time,head,project:row.project,document:row.document});
+    }catch{/* A torn or unavailable exit record cannot displace a verified checkpoint. */}}
+    candidates.sort((a,b)=>b.time-a.time||b.key.localeCompare(a.key));
+    for(const row of candidates){try{
+      const assets=typeof row.project==="string";
       const project=typeof row.project==="string"?decodeProject(row.project):row.document&&saved?
         checkedProject(row.document,saved.project.assets):saved?.project;
-      if(project&&Number.isFinite(row.time))found.push({key,time:row.time,data:{head,project},
-        changes:{document:typeof row.project==="string"||row.document!==undefined,assets:typeof row.project==="string"}});
-    }catch{/* A torn or unavailable exit record cannot displace a verified checkpoint. */}}
-    return found.sort((a,b)=>b.time-a.time||b.key.localeCompare(a.key));
+      if(project)return {key:row.key,data:{head:row.head,project},changes:{document:assets||row.document!==undefined,assets}};
+    }catch{/* Try the preceding compatible checkpoint. */}}
   }
   async prepare(backend:Promise<WorkspaceStore>):Promise<WorkspaceData|undefined>{
     try{
@@ -76,9 +79,9 @@ export class WorkspaceRecovery {
         const saved=await store.read();
         if(this.disposed)return;
         this.base=saved?.head.token??null;
-        const journal=this.journals(saved)[0];if(!journal)return saved;
+        const journal=this.newestJournal(saved);if(!journal)return saved;
         const {project,head}=journal.data;
-        const frame={doc:project.document,vault:new AssetVault(project.assets),camera:head.camera};
+        const frame={doc:project.document,vault:new AssetVault(journal.changes.assets?project.assets:[]),camera:head.camera};
         try{
           if(!await store.write(this.base,head,frame,journal.changes))continue;
           this.base=head.token;

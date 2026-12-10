@@ -105,7 +105,7 @@ pub fn read_project_bytes(path: &Path) -> Result<Vec<u8>, Failure> {
             "Project exceeds the 72 MiB file limit",
         ));
     }
-    let mut bytes = Vec::new();
+    let mut bytes = Vec::with_capacity(metadata.len() as usize);
     file.take(PROJECT_LIMIT as u64 + 1)
         .read_to_end(&mut bytes)
         .map_err(Failure::io)?;
@@ -120,11 +120,16 @@ pub fn read_project_bytes(path: &Path) -> Result<Vec<u8>, Failure> {
 
 pub fn project_wire(bytes: Vec<u8>) -> Result<String, Failure> {
     if bytes.starts_with(b"PK\x03\x04") {
-        let mut encoded = String::from(ZIP_WIRE);
-        STANDARD.encode_string(bytes, &mut encoded);
-        return Ok(encoded);
+        return Ok(zip_project_wire(&bytes));
     }
     String::from_utf8(bytes).map_err(|_| Failure::new("INVALID", "工程文件不是有效的 UTF-8。"))
+}
+
+pub fn zip_project_wire(bytes: &[u8]) -> String {
+    let mut encoded = String::with_capacity(ZIP_WIRE.len() + bytes.len().div_ceil(3) * 4);
+    encoded.push_str(ZIP_WIRE);
+    STANDARD.encode_string(bytes, &mut encoded);
+    encoded
 }
 
 pub fn project_disk_bytes(encoded: &str) -> Result<Cow<'_, [u8]>, Failure> {

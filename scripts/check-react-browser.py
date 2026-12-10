@@ -1027,6 +1027,13 @@ def verify_desktop_bridge(context, url):
           if (args.change) state.preferences[args.change.key] = args.change.value;
           return Promise.resolve({...state.preferences});
         }
+        if ((command === "desktop_save_project" || command === "desktop_checkpoint") && args instanceof ArrayBuffer) {
+          const offset = 4 + new DataView(args).getUint32(0, true);
+          const meta = JSON.parse(new TextDecoder().decode(new Uint8Array(args, 4, offset - 4)));
+          const bytes = new Uint8Array(args, offset);
+          if (bytes[0] !== 80 || bytes[1] !== 75 || bytes[2] !== 3 || bytes[3] !== 4) throw Error("Expected raw ZIP project bytes");
+          args = {...meta, encoded: "MG-CANVAS-ZIP/1" + String.fromCharCode(10) + bytes.toBase64()};
+        }
         if (command === "desktop_save_project") {
           if (state.save) throw Error("Overlapping desktop saves");
           files.saves.push(args);
@@ -1056,6 +1063,12 @@ def verify_desktop_bridge(context, url):
           return Promise.resolve([]);
         }
         if (command === "desktop_project_update") return {kind: "current"};
+        if (command === "desktop_project_data") {
+          const incoming = files.projectData?.[args.fileId];
+          if (!incoming) throw Error("Unexpected project data request");
+          delete files.projectData[args.fileId];
+          return new TextEncoder().encode(incoming).buffer;
+        }
         if (command === "desktop_next") {
           if (state.next) throw Error("Overlapping desktop polls");
           return state.jobs.length ? state.jobs.shift() : new Promise(resolve => { state.next = resolve; });
@@ -1096,7 +1109,8 @@ def verify_desktop_bridge(context, url):
     first_frame = context.new_page()
     first_frame.goto(url + "?window=project-open-first-frame")
     picture = ROOT / "docs/fixtures/M5AE-Image-Cache.mgcanvas"
-    result = invoke_on(first_frame, "open", fileName=picture.name, encoded=picture.read_text(encoding="utf-8"),
+    first_frame.evaluate("text => { desktopTestFiles.projectData = {'first-frame-file': text}; }", picture.read_text(encoding="utf-8"))
+    result = invoke_on(first_frame, "open", fileName=picture.name, hasData=True,
                        fileId="first-frame-file", firstFrame=True)
     assert result["ok"], result
     assert first_frame.evaluate("desktopTestFiles.paintedImages") > 0

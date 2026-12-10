@@ -4,6 +4,10 @@
 
 图片和附件条目采用 ZIP 的存储模式。桌面工作台和网页在项目工作线程中编解码，保存时转移资源快照的缓冲区。读取大 ZIP 文件时按条目取数据。可运行 `node --expose-gc scripts/bench-project-archive.ts`，测量小画板、大型清单和两种附件规模的编解码耗时。该基准覆盖文件数据和桌面传输字符串在 Node 中的处理时间。
 
+Windows 工作台的工程保存、自动保存、正常打开和外部修改重读通过二进制 IPC 交换工程内容。手动保存已经绑定的工程时，工作台等待正在写入的检查点，随后由本次原子写入保护恢复。另存时仍会在打开文件选择器前保存恢复检查点。磁盘写入保留修订检查和临时文件同步，恢复文件兼容已有版本。工程打开前校验图片，随后直接用已解码的预览绘制画板。
+
+Windows 磁盘路径可用 `cargo test --offline --locked --manifest-path src-tauri/Cargo.toml --bin mg-canvas-desktop bench_native_project_io -- --ignored --nocapture` 单独测量。此基准在临时目录跑 45 MiB ZIP 大小的原生读盘、恢复检查点和保存，输出各阶段的中位数。
+
 ## 易读 JSON 工程
 
 `mg-canvas.project` 版本 3 是可用文本编辑器或脚本直接编写的 UTF-8 JSON 工程。可通过「文件 → 导出易读工程…」生成。工作台和 CLI 也能直接打开旧的版本 1 工程。用桌面工作台修改并保存旧工程时会写成 ZIP。CLI 对已有工程执行编辑时沿用原格式。[会议室预约示例](fixtures/Editable-Project.mgcanvas)

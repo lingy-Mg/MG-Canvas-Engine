@@ -9,14 +9,14 @@ import type {WorkspaceSource} from "./workspace-source.ts";
 import type {MindMapExportFormat} from "./mindmap-export.ts";
 import {isAndroidApp} from "./android-files.ts";
 
-type Job={id:string;action:string;args:unknown};
+type Job={id:string;action:string;args:unknown;data?:Promise<Blob>};
 type Invoke=typeof invoke;
 export type DesktopRecovery=Readonly<{encoded:string;draft?:unknown;copyOnly:boolean}>;
 export type DesktopDraft=Readonly<{id:string;modified:number}>;
-export type DesktopOpen=Readonly<{fileName:string;encoded?:string;fileId:string;recovery?:DesktopRecovery;restoreLast?:boolean;firstFrame?:boolean}>;
+export type DesktopOpen=Readonly<{fileName:string;encoded?:string;read?:()=>Promise<Blob>;fileId:string;recovery?:DesktopRecovery;restoreLast?:boolean;firstFrame?:boolean}>;
 export type DesktopSaveMode="current"|"choose"|"desktop"|"automatic";
 export type DesktopSavedProject=Readonly<{fileId:string;fileName:string;filePath:string;renameError?:string}>;
-type DesktopProjectUpdate={kind:"current"}|{kind:"changed";revision:string;encoded?:string}|{kind:"invalid";revision:string};
+type DesktopProjectUpdate={kind:"current"}|{kind:"changed";revision:string;hasData?:boolean}|{kind:"invalid";revision:string};
 type DesktopProjectUpdateRequest={kind:"probe";read:boolean;rejected?:string}|{kind:"accept";revision:string};
 export type DesktopProjectPreferences=Readonly<{openMode:"newWindow"|"reuseWindow";startup:"blank"|"lastProject";recentProjects?:readonly string[]}>;
 export type DesktopPreferenceChange=
@@ -30,7 +30,7 @@ type Hooks={
   snapshot:()=>CanvasToolPayload|Promise<CanvasToolPayload>;
 };
 
-async function dispatch(job:Job,hooks:Hooks):Promise<CanvasToolPayload>{
+async function dispatch(job:Job,hooks:Hooks,transport:Invoke):Promise<CanvasToolPayload>{
   const args=job.args;
   try{
     if(!isRecord(args))return {ok:false,code:"INVALID",message:"桌面请求必须提供参数对象。"};
@@ -44,8 +44,12 @@ async function dispatch(job:Job,hooks:Hooks):Promise<CanvasToolPayload>{
         const encoded=typeof args.encoded==="string"?args.encoded:undefined;
         const entry=args.recovery;
         const recovery=isRecord(entry)&&typeof entry.encoded==="string"?{encoded:entry.encoded,draft:entry.draft??undefined,copyOnly:entry.copyOnly===true}:undefined;
-        if(!fileName||typeof args.fileId!=="string"||encoded===undefined&&!recovery)return {ok:false,code:"INVALID",message:"桌面打开请求缺少项目名称或内容。"};
-        return await hooks.open({fileName,encoded,fileId:args.fileId,recovery,restoreLast:args.restoreLast===true,firstFrame:args.firstFrame===true});
+        const fileId=args.fileId;
+        if(!fileName||typeof fileId!=="string"||encoded===undefined&&!recovery&&args.hasData!==true)
+          return {ok:false,code:"INVALID",message:"桌面打开请求缺少项目名称或内容。"};
+        // If the editor remounts before acknowledging the job, reuse the delivered file.
+        const read=args.hasData===true?()=>job.data??=readDesktopProjectData(fileId,undefined,transport):undefined;
+        return await hooks.open({fileName,encoded,read,fileId,recovery,restoreLast:args.restoreLast===true,firstFrame:args.firstFrame===true});
       }
       case "snapshot":return hooks.snapshot();
       default:return {ok:false,code:"INVALID",message:"未知的桌面操作。"};
@@ -82,7 +86,7 @@ export function createDesktopBridge(transport:Invoke){
           if(!pending.result){
             if(!receiver?.ready)break;
             const current=receiver.hooks;
-            try{pending.result=await dispatch(pending.job,current);}
+            try{pending.result=await dispatch(pending.job,current,transport);}
             catch(error){
               if(current.signal.aborted&&error===current.signal.reason)continue;
               throw error;
@@ -151,13 +155,26 @@ export function saveDesktopExport(bytes:Uint8Array,format:MindMapExportFormat|"m
   return invoke<string|null>("desktop_export_document",bytes,{headers:{"x-mgcanvas-format":format,
     "x-mgcanvas-title":encodeURIComponent(suggestedName)}});
 }
-export const saveDesktopProject=(encoded:string|undefined,fileId:string|undefined,suggestedName:string,mode:DesktopSaveMode)=>
-  invoke<DesktopSavedProject|null>("desktop_save_project",{encoded,fileId,suggestedName,mode});
-export const checkpointDesktop=(encoded:string|undefined,fileId:string|undefined,draftId:string,draft?:unknown)=>
-  invoke<string|null>("desktop_checkpoint",{encoded,fileId,draftId,draft});
+async function writeNativeProject<T>(command:string,args:Record<string,unknown>,archive?:Blob){
+  if(!archive)return invoke<T>(command,args);
+  const meta=new TextEncoder().encode(JSON.stringify(args)),header=new Uint8Array(4);
+  new DataView(header.buffer).setUint32(0,meta.length,true);
+  const frame=await new Blob([header,meta,archive]).arrayBuffer();
+  return invoke<T>(command,frame);
+}
+export function saveDesktopProject(archive:Blob|undefined,fileId:string|undefined,suggestedName:string,mode:DesktopSaveMode){
+  // Native filenames use the first 110 Unicode characters of the suggestion.
+  return writeNativeProject<DesktopSavedProject|null>("desktop_save_project",
+    {fileId,suggestedName:Array.from(suggestedName).slice(0,110).join(""),mode},archive);
+}
+export const checkpointDesktop=(archive:Blob|undefined,fileId:string|undefined,draftId:string,draft?:unknown)=>
+  writeNativeProject<string|null>("desktop_checkpoint",{fileId,draftId,draft},archive);
 export const bindDesktopProject=(previousId?:string,fileId?:string,draftId?:string)=>
   invoke<void>("desktop_bind_project",{previousId,fileId,draftId});
 export const desktopProjectUpdate=(fileId:string,request:DesktopProjectUpdateRequest)=>
   invoke<DesktopProjectUpdate|null>("desktop_project_update",{fileId,request});
+export async function readDesktopProjectData(fileId:string,revision?:string,transport:Invoke=invoke):Promise<Blob>{
+  return new Blob([await transport<ArrayBuffer>("desktop_project_data",{fileId,revision})]);
+}
 export const listDesktopDrafts=()=>invoke<DesktopDraft[]>("desktop_drafts");
 export const readDesktopDraft=(draftId:string)=>invoke<DesktopRecovery>("desktop_drafts",{draftId});
