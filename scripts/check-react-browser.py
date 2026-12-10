@@ -920,12 +920,24 @@ def verify_native_shell(page):
 
     settings_toggle = page.locator("#desktop-settings-open")
     settings = page.get_by_role("dialog", name="设置")
-    for size in (window, {"width": 320, "height": 400}):
+    tools = page.get_by_role("group", name="快捷操作")
+    for button, (label, key) in zip(tools.get_by_role("button").all(), (
+        ("保存到工程文件", "S"), ("撤销", "Z"), ("重做", "Y"),
+    ), strict=True):
+        expect(button).to_have_accessible_name(label)
+        expect(button).to_have_attribute("title", f"{label}（Ctrl+{key}）")
+        expect(button).to_have_attribute("aria-keyshortcuts", f"Control+{key}")
+    for size in (window, {"width": 520, "height": 420}, {"width": 400, "height": 420}, {"width": 320, "height": 400}):
         page.set_viewport_size(size)
         caption = page.get_by_role("group", name="窗口控制")
+        order = [page.get_by_role("navigation", name="主菜单"), *tools.get_by_role("button").all(),
+                 page.locator(".desktop-toolbar-project"), settings_toggle, caption]
+        boxes = [item.bounding_box() for item in order]
+        assert all(boxes), (size, boxes)
+        assert all(left["x"] + left["width"] <= right["x"] for left, right in zip(boxes, boxes[1:])), (size, boxes)
         for label in ("最小化", "最大化", "关闭窗口"):
             box = caption.get_by_role("button", name=label).bounding_box()
-            assert box and box["y"] == 0 and box["x"] + box["width"] <= size["width"], (size, label, box)
+            assert box and box["y"] == 0 and box["x"] + box["width"] <= size["width"], (size, label, boxes)
         view_toggle.click()
         view_box = view.bounding_box()
         settings_toggle.click()
@@ -939,6 +951,78 @@ def verify_native_shell(page):
         expect(settings).to_be_hidden()
         expect(settings_toggle).to_be_focused()
     page.set_viewport_size(window)
+    settings_toggle.press("Enter")
+    expect(settings).to_be_visible()
+    settings.get_by_role("button", name="关闭设置").click()
+    expect(settings).to_be_hidden()
+    expect(settings_toggle).to_be_focused()
+
+
+def verify_windows_toolbar_commands(context, url, invoke_on, encoded):
+    page = context.new_page()
+    page.goto(url + "?window=project-toolbar")
+    assert invoke_on(page, "open", fileName=FIXTURE.name, encoded=encoded, fileId="toolbar-file")["ok"]
+
+    def read():
+        return invoke_on(page, "call", name="canvas_read", arguments={"ids": ["flow-submit"]})
+
+    tools = page.get_by_role("group", name="快捷操作")
+    undo = tools.get_by_role("button", name="撤销", exact=True)
+    redo = tools.get_by_role("button", name="重做", exact=True)
+    expect(undo).to_be_disabled()
+    expect(redo).to_be_disabled()
+    initial = read()
+    original = initial["objects"][0]["label"]
+    label = "顶栏编辑"
+    change = invoke_on(page, "call", name="canvas_edit", arguments={
+        "baseRevision": initial["revision"], "operationId": "toolbar-edit", "operations": [
+            {"op": "update", "id": "flow-submit", "fields": {"label": label}},
+        ],
+    })
+    assert change["ok"], change
+    expect(undo).to_be_enabled()
+    expect(redo).to_be_disabled()
+    undo.click()
+    assert read()["objects"][0]["label"] == original
+    expect(undo).to_be_disabled()
+    expect(redo).to_be_enabled()
+    redo.click()
+    assert read()["objects"][0]["label"] == label
+    expect(redo).to_be_disabled()
+    canvas = page.locator("#canvas")
+    canvas.press("Control+z")
+    assert read()["objects"][0]["label"] == original
+    canvas.press("Control+y")
+    assert read()["objects"][0]["label"] == label
+
+    view = invoke_on(page, "call", name="canvas_view", arguments={"action": "locate", "ids": ["flow-submit"]})["viewport"]
+    node = initial["objects"][0]
+    canvas.click(position={
+        "x": view["offset"]["x"] + view["zoom"] * (node["at"]["x"] + node["width"] / 2),
+        "y": view["offset"]["y"] + view["zoom"] * (node["at"]["y"] + node["height"] / 2),
+    })
+    canvas.press("F2")
+    inline = page.locator(".node-editor textarea")
+    expect(inline).to_be_focused()
+    inline.press("End")
+    inline.press("x")
+    expect(inline).to_have_value(label + "x")
+    inline.press("Control+z")
+    expect(inline).to_have_value(label)
+    inline.press("Control+y")
+    expect(inline).to_have_value(label + "x")
+    inline.press("Escape")
+    assert read()["objects"][0]["label"] == label
+
+    tools.get_by_role("button", name="保存到工程文件").click()
+    page.wait_for_function("() => desktopTestFiles.saves.length === 1")
+    save = page.evaluate("desktopTestFiles.saves[0]")
+    assert save["fileId"] == "toolbar-file" and save["mode"] == "current", save
+    assert project_payload(save["encoded"])["document"]["objects"]["flow-submit"]["label"] == label
+    page.evaluate("fileName => desktopTestFiles.finish({fileId: 'toolbar-file', fileName})", FIXTURE.name)
+    expect(page.locator("#status")).to_have_text("已保存到工程文件")
+    page.close()
+    print("Windows toolbar verified layouts, settings focus, save, and canvas and text history.")
 
 
 def verify_windows_file_center(page):
@@ -1176,6 +1260,7 @@ def verify_desktop_bridge(context, url):
     verify_native_shell(page)
     assert page.evaluate("desktopTestFiles.draftReads") != []
     verify_windows_file_center(page)
+    verify_windows_toolbar_commands(context, url, invoke_on, encoded)
     opened = invoke("open", fileName=FIXTURE.name, encoded="\ufeff" + encoded, fileId="original-file")
     assert opened["ok"], opened
     expect(page.locator("#status")).to_contain_text("项目已打开")

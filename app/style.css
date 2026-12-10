@@ -171,25 +171,34 @@ button:disabled{cursor:default;opacity:.45}
 }
 @media(max-width:520px){
   body{--desktop-toolbar-inset:7px}
-  .desktop-toolbar{gap:4px}
-  .desktop-toolbar-nav .workspace-command{padding-inline:7px}
+  .desktop-toolbar{--command-width:28px;gap:3px}
+  .desktop-toolbar-nav .workspace-command{padding-inline:3px}
   .desktop-toolbar-nav summary .ui-icon{display:none}
   .desktop-toolbar-project{min-width:20px;padding-inline:3px}
-  .desktop-toolbar-tools{display:none}
-  .desktop-window-button{width:35px}
+  .desktop-toolbar-tools{padding-inline-start:4px}
+  .desktop-toolbar .desktop-icon{padding-inline:5px}
+  .desktop-window-button{width:31px}
   .desktop-file-layout{grid-template-columns:112px minmax(0,1fr)}
   .desktop-file-sidebar kbd{display:none}
   .desktop-file-sidebar .desktop-menu-item{gap:7px;padding-inline:6px}
   .desktop-file-inner{padding:18px 12px}
   .desktop-file-card{padding:11px;gap:8px}
 }
+@media(max-width:440px){
+  .desktop-toolbar{--command-width:24px;gap:2px}
+  .desktop-toolbar-nav,.desktop-toolbar-tools{gap:1px}
+  .desktop-toolbar .desktop-brand,.desktop-toolbar .desktop-icon{padding-inline:2px}
+  .desktop-toolbar .brand-mark{width:20px;height:20px}
+  .desktop-toolbar-nav .workspace-command{padding-inline:2px;font-size:12px}
+  .desktop-toolbar-project{min-width:12px}
+  .desktop-window-button{width:24px}
+}
 @media(max-width:380px){
-  .desktop-toolbar{gap:3px}
-  .desktop-toolbar .desktop-brand,.desktop-toolbar-nav .workspace-command{min-width:28px;padding-inline:3px}
-  .desktop-toolbar-settings{--command-width:26px;gap:1px}
-  .desktop-toolbar-settings .workspace-command{padding-inline:4px}
-  .desktop-toolbar-project{min-width:16px}
-  .desktop-window-button{width:31px}
+  body{--desktop-toolbar-inset:4px}
+  .desktop-toolbar{gap:1px}
+  .desktop-toolbar-nav .workspace-command,.desktop-toolbar-project{padding-inline:0}
+  .desktop-toolbar-project{min-width:8px}
+  .desktop-toolbar-tools{padding-inline-start:0}
 }
 #mind-quick-panel{
   --mind-panel-top:calc(var(--space) + max(var(--canvas-utility-size),var(--toolbar-control-height) + 2 * var(--toolbar-padding) + 2px) + var(--canvas-popup-gap));

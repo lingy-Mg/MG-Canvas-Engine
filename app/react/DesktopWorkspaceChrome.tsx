@@ -183,8 +183,8 @@ export function DesktopWorkspaceChrome(){
       </nav>
       <div className="desktop-toolbar-tools" role="group" aria-label="快捷操作">
         <DesktopAction command="save" label="保存到工程文件" glyph="save" shortcut="Ctrl+S" icon/>
-        <DesktopAction command="undo" label="撤销" glyph="undo" icon/>
-        <DesktopAction command="redo" label="重做" glyph="redo" icon/>
+        <DesktopAction command="undo" label="撤销" glyph="undo" shortcut="Ctrl+Z" icon/>
+        <DesktopAction command="redo" label="重做" glyph="redo" shortcut="Ctrl+Y" icon/>
       </div>
       <div className="desktop-toolbar-project" data-tauri-drag-region="deep"
         title={status.caption?`${title.caption??"画板"} · ${status.caption}`:title.caption}>
