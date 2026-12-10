@@ -13,10 +13,10 @@ type Job={id:string;action:string;args:unknown;data?:Promise<Blob>;recovery?:Pro
 type Invoke=typeof invoke;
 export type DesktopRecovery=Readonly<{read:()=>string|Blob|Promise<Blob>;draft?:unknown;copyOnly:boolean}>;
 export type DesktopDraft=Readonly<{id:string;modified:number}>;
-export type DesktopOpen=Readonly<{fileName:string;encoded?:string;read?:()=>Promise<Blob>;fileId:string;recovery?:DesktopRecovery;restoreLast?:boolean;firstFrame?:boolean}>;
+export type DesktopOpen=Readonly<{fileName:string;encoded?:string;read?:()=>Promise<Blob>;fileId:string;recovery?:DesktopRecovery;restoreLast?:boolean;firstFrame?:boolean;tailSave?:boolean}>;
 export type DesktopSaveMode="current"|"choose"|"desktop"|"automatic";
-export type DesktopSavedProject=Readonly<{fileId:string;fileName:string;filePath:string;renameError?:string}>;
-type CheckpointSaved=Readonly<{warning:string|null;checkpoint:string|null}>;
+export type DesktopSavedProject=Readonly<{fileId:string;fileName:string;filePath:string;renameError?:string;tailSave?:boolean}>;
+type CheckpointSaved=Readonly<{warning:string|null;checkpoint:string|null;needsArchive?:boolean}>;
 type DesktopProjectUpdate={kind:"current"}|{kind:"changed";revision:string;hasData?:boolean}|{kind:"invalid";revision:string};
 type DesktopProjectUpdateRequest={kind:"probe";read:boolean;rejected?:string}|{kind:"accept";revision:string};
 export type DesktopProjectPreferences=Readonly<{openMode:"newWindow"|"reuseWindow";startup:"blank"|"lastProject";recentProjects?:readonly string[]}>;
@@ -58,7 +58,7 @@ async function dispatch(job:Job,hooks:Hooks,transport:Invoke):Promise<CanvasTool
           return {ok:false,code:"INVALID",message:"桌面打开请求缺少项目名称或内容。"};
         // If the editor remounts before acknowledging the job, reuse the delivered file.
         const read=args.hasData===true?()=>job.data??=readDesktopProjectData(fileId,undefined,transport):undefined;
-        return await hooks.open({fileName,encoded,read,fileId,recovery,restoreLast:args.restoreLast===true,firstFrame:args.firstFrame===true});
+        return await hooks.open({fileName,encoded,read,fileId,recovery,restoreLast:args.restoreLast===true,firstFrame:args.firstFrame===true,tailSave:args.tailSave===true});
       }
       case "snapshot":return hooks.snapshot();
       default:return {ok:false,code:"INVALID",message:"未知的桌面操作。"};
@@ -183,13 +183,13 @@ async function writeNativeProject<T>(command:string,args:Record<string,unknown>,
   const frame=await new Blob([header,meta,archive]).arrayBuffer();
   return invoke<T>(command,frame);
 }
-export function saveDesktopProject(archive:Blob|undefined,fileId:string|undefined,suggestedName:string,mode:DesktopSaveMode,checkpoint?:string){
+export function saveDesktopProject(archive:Blob|undefined,fileId:string|undefined,suggestedName:string,mode:DesktopSaveMode,checkpoint?:string,manifest=false){
   // Native filenames use the first 110 Unicode characters of the suggestion.
   return writeNativeProject<DesktopSavedProject|null>("desktop_save_project",
-    {fileId,suggestedName:Array.from(suggestedName).slice(0,110).join(""),mode,checkpoint},archive);
+    {fileId,suggestedName:Array.from(suggestedName).slice(0,110).join(""),mode,checkpoint,...manifest&&{manifest}},archive);
 }
-export const checkpointDesktop=(archive:Blob|undefined,fileId:string|undefined,draftId:string,draft?:unknown)=>
-  writeNativeProject<CheckpointSaved>("desktop_checkpoint",{fileId,draftId,draft},archive);
+export const checkpointDesktop=(archive:Blob|undefined,fileId:string|undefined,draftId:string,draft?:unknown,manifest=false)=>
+  writeNativeProject<CheckpointSaved>("desktop_checkpoint",{fileId,draftId,draft,...manifest&&{manifest}},archive);
 export const bindDesktopProject=(previousId?:string,fileId?:string,draftId?:string)=>
   invoke<void>("desktop_bind_project",{previousId,fileId,draftId});
 export const desktopProjectUpdate=(fileId:string,request:DesktopProjectUpdateRequest)=>

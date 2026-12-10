@@ -282,6 +282,7 @@ def verify(cli, gui, work, persistence_only=False):
                 running, _, main = start(pw, first)
                 title(main, "工程甲")
                 sidecar = first.with_suffix(".mgcanvas-recovery")
+                file_id = first.stat().st_ino
 
                 def edit_and_checkpoint(label):
                     state = command("read")
@@ -298,13 +299,17 @@ def verify(cli, gui, work, persistence_only=False):
                 edit_and_checkpoint(saved)
                 main.locator("#canvas").press("Control+s")
                 wait_for(lambda: not sidecar.exists())
+                assert first.stat().st_ino == file_id, "Expected an in-place ZIP tail save"
                 with ZipFile(first) as zipped:
                     actual = json.loads(zipped.read("board.json"))
                     assert actual["document"]["objects"]["flow-submit"]["label"] == saved
                     assert zipped.read(entry) == original_bytes
 
-                changed = "二进制检查点"
+                edit_and_checkpoint("二进制检查点")
+                checkpoint_size = sidecar.stat().st_size
+                changed = "二进制检查点追加"
                 edit_and_checkpoint(changed)
+                assert 0 < sidecar.stat().st_size - checkpoint_size < 32 * 1024
                 running.kill()
                 running.wait(timeout=15)
 
@@ -315,7 +320,16 @@ def verify(cli, gui, work, persistence_only=False):
                 restored = main.evaluate("""async () => (await mgCanvasTools.callTool('canvas_read',
                     {ids:['flow-submit']})).structuredContent.objects[0].label""")
                 assert restored == changed
-                print("Verified a 45 MiB attachment through Windows ZIP save and binary autosave recovery.")
+
+                state = command("read")
+                removed = command("call", "canvas_edit", "--stdin", data={"baseRevision": state["revision"],
+                    "operationId": f"remove-{uuid.uuid4()}", "operations": [{"op": "remove", "id": "qa-large-attachment"}]})
+                assert removed["ok"], removed
+                main.locator("#canvas").press("Control+s")
+                wait_for(lambda: first.stat().st_ino != file_id and not sidecar.exists())
+                with ZipFile(first) as zipped:
+                    assert entry not in zipped.namelist()
+                print("Verified an in-place 45 MiB ZIP save, incremental autosave recovery and full save after asset removal.")
                 return
             running, context, main = start(pw)
             title(main, "未命名")

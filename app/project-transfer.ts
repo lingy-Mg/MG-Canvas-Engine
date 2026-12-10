@@ -4,7 +4,7 @@ import {isValidatedHistoryDocument} from "../core/history.ts";
 import type {AssetVault} from "../features/image-assets.ts";
 import {encodeProject,encodeValidatedProject} from "../platform/project.ts";
 import type {ProjectNames} from "../platform/project.ts";
-import {isProjectArchiveWire,projectArchiveWire,readValidatedProjectInput,writeProjectArchive} from "../platform/project-archive.ts";
+import {isProjectArchiveWire,projectArchiveWire,readValidatedProjectInput,writeProjectArchive,writeProjectManifest} from "../platform/project-archive.ts";
 import type {ProjectInput,ValidatedProjectPackage} from "../platform/project-archive.ts";
 import type {ProjectFileEncoding,ProjectReply,ProjectWork} from "../platform/project-worker.ts";
 
@@ -74,45 +74,58 @@ export async function readProjectForOpen(encoded:ProjectInput,signal:AbortSignal
   return readValidatedProjectInput(encoded,signal);
 }
 export async function projectDownload(doc:BoardDocument,vault:AssetVault,names:ProjectNames,
-    encoding:ProjectFileEncoding,signal:AbortSignal):Promise<Blob>{
+    encoding:ProjectFileEncoding,signal:AbortSignal,pinned?:()=>ReadonlyMap<Id,Uint8Array>):Promise<Blob>{
   signal.throwIfAborted();
   const validated=isValidatedHistoryDocument(doc);
   if(!validated){
     if(encoding!=="archive")return new Blob([encodeProject(doc,vault,names,encoding)],{type:"application/json"});
     assertDocument(doc);
-    return writeProjectArchive(doc,vault.capture(doc),names,signal);
+    return writeProjectArchive(doc,pinned?.()??vault.capture(doc),names,signal);
   }
-  const capture=vault.captureSnapshot(doc);
+  const capture=pinned??vault.captureSnapshot(doc);
   if(encoding==="archive"||doc.order.length>=WRITE_BATCH||Object.keys(doc.assets).length){
-    const result=await exchange<Blob>(signal,reply=>reply.kind==="written"?reply.blob:undefined,async(worker,active)=>{
-      const assets=capture(),transfer=[...assets.values()].map(bytes=>bytes.buffer);
-      if(doc.order.length<WRITE_BATCH){
-        worker.postMessage({kind:"write",doc,assets,names,encoding} satisfies ProjectWork,transfer);
-        return;
-      }
-      const {objects,...header}=doc;
-      worker.postMessage({kind:"write-start",header,assets,names,encoding} satisfies ProjectWork,transfer);
-      await yieldToEditor();
-      if(!active())return;
-      let slice=performance.now();
-      const ids=Object.keys(objects);
-      for(let start=0;start<ids.length;start+=WRITE_BATCH){
-        if(!active())return;
-        const entries=ids.slice(start,start+WRITE_BATCH).map(id=>[id,objects[id]] as const);
-        worker.postMessage({kind:"objects",entries} satisfies ProjectWork);
-        if(start+WRITE_BATCH<ids.length&&performance.now()-slice>=WRITE_SLICE_MS){
-          await yieldToEditor();
-          slice=performance.now();
-        }
-      }
-      if(active())worker.postMessage({kind:"write-end"} satisfies ProjectWork);
-    });
+    const result=await writeWithWorker(doc,names,encoding,signal,capture);
     if(result)return result;
   }
   signal.throwIfAborted();
   const assets=capture();
   if(encoding==="archive")return writeProjectArchive(doc,assets,names,signal);
   return new Blob([encodeValidatedProject(doc,assets,names,encoding)],{type:"application/json"});
+}
+
+export async function projectManifestDownload(doc:BoardDocument,names:ProjectNames,signal:AbortSignal):Promise<Blob>{
+  if(isValidatedHistoryDocument(doc)){
+    const result=await writeWithWorker(doc,names,"manifest",signal);
+    if(result)return result;
+  }else assertDocument(doc);
+  return writeProjectManifest(doc,names,signal);
+}
+
+function writeWithWorker(doc:ValidatedDocument,names:ProjectNames,encoding:ProjectFileEncoding|"manifest",signal:AbortSignal,
+    capture?:()=>ReadonlyMap<Id,Uint8Array>){
+  return exchange<Blob>(signal,reply=>reply.kind==="written"?reply.blob:undefined,async(worker,active)=>{
+    const assets=capture?.()??new Map<Id,Uint8Array>(),transfer=[...assets.values()].map(bytes=>bytes.buffer);
+    if(doc.order.length<WRITE_BATCH){
+      worker.postMessage({kind:"write",doc,assets,names,encoding} satisfies ProjectWork,transfer);
+      return;
+    }
+    const {objects,...header}=doc;
+    worker.postMessage({kind:"write-start",header,assets,names,encoding} satisfies ProjectWork,transfer);
+    await yieldToEditor();
+    if(!active())return;
+    let slice=performance.now();
+    const ids=Object.keys(objects);
+    for(let start=0;start<ids.length;start+=WRITE_BATCH){
+      if(!active())return;
+      const entries=ids.slice(start,start+WRITE_BATCH).map(id=>[id,objects[id]] as const);
+      worker.postMessage({kind:"objects",entries} satisfies ProjectWork);
+      if(start+WRITE_BATCH<ids.length&&performance.now()-slice>=WRITE_SLICE_MS){
+        await yieldToEditor();
+        slice=performance.now();
+      }
+    }
+    if(active())worker.postMessage({kind:"write-end"} satisfies ProjectWork);
+  });
 }
 
 export async function desktopProjectWire(doc:BoardDocument,vault:AssetVault,names:ProjectNames,signal:AbortSignal){

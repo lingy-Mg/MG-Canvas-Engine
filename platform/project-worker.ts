@@ -2,13 +2,13 @@ import type {BoardDocument,BoardObject,Id,ValidatedDocument} from "../core/docum
 import type {AssetPayload} from "../features/image-assets.ts";
 import {encodeValidatedProject} from "./project.ts";
 import type {ProjectEncoding,ProjectNames,ProjectPackage} from "./project.ts";
-import {readValidatedProjectInput,writeProjectArchive} from "./project-archive.ts";
+import {readValidatedProjectInput,writeProjectArchive,writeProjectManifest} from "./project-archive.ts";
 import type {ProjectInput} from "./project-archive.ts";
 
 type DocumentHeader=Omit<BoardDocument,"objects">;
 type ObjectBatch=readonly (readonly [Id,BoardObject])[];
 export type ProjectFileEncoding=ProjectEncoding|"archive";
-type WriteSnapshot={assets:ReadonlyMap<Id,Uint8Array>;names:ProjectNames;encoding:ProjectFileEncoding};
+type WriteSnapshot={assets:ReadonlyMap<Id,Uint8Array>;names:ProjectNames;encoding:ProjectFileEncoding|"manifest"};
 export type ProjectWork=
   | {kind:"read";encoded:ProjectInput}
   | ({kind:"write";doc:ValidatedDocument}&WriteSnapshot)
@@ -32,7 +32,8 @@ const objects:Record<Id,BoardObject>=Object.create(null);
 
 /** Only the editor's private transport supplies validated history snapshots. */
 async function writeProject(doc:ValidatedDocument,{assets,names,encoding}:WriteSnapshot){
-  const blob=encoding==="archive"?await writeProjectArchive(doc,assets,names):
+  const blob=encoding==="manifest"?await writeProjectManifest(doc,names):
+    encoding==="archive"?await writeProjectArchive(doc,assets,names):
     new Blob([encodeValidatedProject(doc,assets,names,encoding)],{type:"application/json"});
   port.postMessage({kind:"written",blob});
 }

@@ -231,6 +231,7 @@ mod workbench {
         file_id: String,
         file_name: String,
         file_path: String,
+        tail_save: bool,
         #[serde(skip_serializing_if = "Option::is_none")]
         rename_error: Option<String>,
     }
@@ -252,6 +253,8 @@ mod workbench {
         mode: SaveMode,
         checkpoint: Option<String>,
         upload_id: Option<String>,
+        #[serde(default)]
+        manifest: bool,
     }
 
     #[derive(Deserialize)]
@@ -261,12 +264,16 @@ mod workbench {
         draft_id: String,
         draft: Option<Value>,
         upload_id: Option<String>,
+        #[serde(default)]
+        manifest: bool,
     }
 
     #[derive(Serialize)]
+    #[serde(rename_all = "camelCase")]
     struct CheckpointSaved {
         warning: Option<String>,
         checkpoint: Option<String>,
+        needs_archive: bool,
     }
 
     fn project_write_request<T: serde::de::DeserializeOwned>(
@@ -490,6 +497,7 @@ mod workbench {
                 mode,
                 checkpoint,
                 upload_id,
+                manifest,
             },
             archive,
         ) = project_write_request(request.body(), 64 * 1024)?;
@@ -516,6 +524,13 @@ mod workbench {
         let has_name = !suggested_name.is_empty();
         let suggested = workbench_file_name(&suggested_name, "mgcanvas");
         let archive = project_write_bytes(&state, archive, upload_id.as_deref())?;
+        if manifest
+            && (existing.is_none()
+                || archive.is_none()
+                || !matches!(mode, SaveMode::Current | SaveMode::Automatic))
+        {
+            return Err("增量保存需要已绑定的工程。".into());
+        }
         let selected = match mode {
             SaveMode::Current => None,
             SaveMode::Choose => {
@@ -591,13 +606,17 @@ mod workbench {
                 Ok::<_, Failure>(Some(path))
             })();
             let written = match (archive, checkpoint.as_deref()) {
-                (Some(project), _) if save_as => file.save_archive_as(&project),
-                (Some(project), _) => file.save_archive(Arc::new(project)),
-                (None, Some(receipt)) => file.save_checkpoint(receipt),
-                (None, None) if !choose && !unused && !save_as => file.verify(),
+                (Some(project), _) if manifest => file.save_manifest(&project),
+                (Some(project), _) if save_as => file.save_archive_as(&project).map(|()| true),
+                (Some(project), _) => file.save_archive(Arc::new(project)).map(|()| true),
+                (None, Some(receipt)) => file.save_checkpoint(receipt).map(|()| true),
+                (None, None) if !choose && !unused && !save_as => file.verify().map(|()| true),
                 (None, None) => Err(Failure::new("INVALID", "更换保存位置需要完整的工程。")),
             };
-            let result = written.map(|()| {
+            if let Ok(false) = written {
+                return Ok((file, None));
+            }
+            let result = written.map(|_| {
                 rename_plan
                     .and_then(|path| match path {
                         Some(path) => file.rename_saved(path),
@@ -614,11 +633,14 @@ mod workbench {
                 let saved = ProjectLocation::at_canonical_path(file.path.clone());
                 workbenches.bind(owner.label(), Some(saved))?;
             }
-            Ok::<_, Failure>((file, result))
+            Ok::<_, Failure>((file, Some(result)))
         })
         .await
         .map_err(|error| error.to_string())?
         .map_err(|failure| failure.message)?;
+        let Some(result) = result else {
+            return Ok(None);
+        };
         if files
             .current
             .as_ref()
@@ -638,6 +660,7 @@ mod workbench {
                 .to_string_lossy()
                 .into_owned(),
             file_path: file.path.to_string_lossy().into_owned(),
+            tail_save: file.can_save_tail(),
             rename_error: rename_error.map(|failure| failure.message),
         }))
     }
@@ -654,6 +677,7 @@ mod workbench {
                 draft_id,
                 draft,
                 upload_id,
+                manifest,
             },
             archive,
         ) = project_write_request(request.body(), 2 * 1024 * 1024 + 4096)?;
@@ -662,18 +686,34 @@ mod workbench {
         let workbenches = webview.state::<Workbenches>();
         let writes = workbenches.disk_writes.clone();
         let archive = project_write_bytes(&state, archive, upload_id.as_deref())?.map(Arc::new);
-        let (file, archive, draft, error) = tokio::task::spawn_blocking(move || {
+        let (file, archive, draft, error, needs_archive) = tokio::task::spawn_blocking(move || {
             let _guard = writes.lock().unwrap();
+            if manifest {
+                let saved = match (&mut file, &archive) {
+                    (Some(current), Some(bytes)) => current
+                        .checkpoint_manifest(bytes, draft.as_ref())
+                        .unwrap_or(false),
+                    _ => false,
+                };
+                return (file, archive, draft, None, !saved);
+            }
             let error = file.as_mut().and_then(|current| {
                 current
                     .checkpoint_archive(archive.clone(), draft.as_ref())
                     .err()
             });
-            (file, archive, draft, error)
+            (file, archive, draft, error, false)
         })
         .await
         .map_err(|error| error.to_string())?;
         files.current = file;
+        if needs_archive {
+            return Ok(CheckpointSaved {
+                warning: None,
+                checkpoint: None,
+                needs_archive: true,
+            });
+        }
         let checkpoint = if files.current.is_none() || error.is_some() {
             let directory = drafts_directory(&webview)?;
             let path = draft_path(&directory, &draft_id).map_err(|failure| failure.message)?;
@@ -697,6 +737,7 @@ mod workbench {
         Ok(CheckpointSaved {
             warning: error.map(|failure| failure.message),
             checkpoint,
+            needs_archive: false,
         })
     }
 
@@ -1175,6 +1216,7 @@ mod workbench {
             activate(&window);
         }
         let id = file.id.clone();
+        let tail_save = file.can_save_tail();
         let has_data = bytes.is_some();
         let (recovery_bytes, recovery) = match recovery {
             Some(recovery) => (
@@ -1192,7 +1234,7 @@ mod workbench {
             .queue
             .submit(
                 "open",
-                json!({"fileName":file_name,"hasData":has_data,"fileId":id,"recovery":recovery,"restoreLast":opening.restore_last,"firstFrame":first_frame}),
+                json!({"fileName":file_name,"hasData":has_data,"fileId":id,"tailSave":tail_save,"recovery":recovery,"restoreLast":opening.restore_last,"firstFrame":first_frame}),
                 pipe::OPEN_TIMEOUT,
             )
             .await;

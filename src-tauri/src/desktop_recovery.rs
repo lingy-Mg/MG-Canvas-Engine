@@ -242,6 +242,16 @@ impl Journal {
         ]
     }
 
+    pub fn archive_tail(&self, mut offset: usize) -> Vec<u8> {
+        let mut tail = Vec::new();
+        for part in self.parts() {
+            let skip = offset.min(part.len());
+            tail.extend_from_slice(&part[skip..]);
+            offset -= skip;
+        }
+        tail
+    }
+
     pub fn has_draft(&self) -> bool {
         self.has_draft
     }
@@ -260,10 +270,7 @@ impl Journal {
         draft: Option<&Value>,
     ) -> Result<Option<JournalFrame>, Failure> {
         let draft = draft_json(draft)?;
-        if self.frames == FRAME_LIMIT {
-            return Ok(None);
-        }
-        let Some(limit) = TAIL_LIMIT.checked_sub(self.tail + 36 + 12 + draft.len()) else {
+        let Some(limit) = self.frame_capacity(&draft) else {
             return Ok(None);
         };
         let splice = match contents {
@@ -278,6 +285,38 @@ impl Journal {
             }
             None => None,
         };
+        Ok(Some(self.encode_frame(splice, &draft)))
+    }
+
+    pub fn frame_for_tail(
+        &self,
+        offset: usize,
+        tail: &[u8],
+        draft: Option<&Value>,
+    ) -> Result<Option<JournalFrame>, Failure> {
+        let draft = draft_json(draft)?;
+        let Some(limit) = self.frame_capacity(&draft) else {
+            return Ok(None);
+        };
+        let Some(mut splice) = self
+            .anchor
+            .get(offset..)
+            .and_then(|anchor| Splice::between(anchor, tail, limit))
+        else {
+            return Ok(None);
+        };
+        splice.prefix += offset;
+        Ok(Some(self.encode_frame(Some(splice), &draft)))
+    }
+
+    fn frame_capacity(&self, draft: &str) -> Option<usize> {
+        if self.frames == FRAME_LIMIT {
+            return None;
+        }
+        TAIL_LIMIT.checked_sub(self.tail + 36 + 12 + draft.len())
+    }
+
+    fn encode_frame(&self, splice: Option<Splice>, draft: &str) -> JournalFrame {
         let (prefix, suffix, inserted) =
             splice
                 .as_ref()
@@ -299,11 +338,11 @@ impl Journal {
         bytes.extend_from_slice(inserted);
         let checksum = frame_checksum(self.anchor_revision, &bytes[36..]);
         bytes[4..36].copy_from_slice(&checksum);
-        Ok(Some(JournalFrame {
+        JournalFrame {
             bytes,
             splice,
             has_draft: draft != "null",
-        }))
+        }
     }
 
     pub fn commit(&mut self, frame: JournalFrame) -> Revision {

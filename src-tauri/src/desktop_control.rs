@@ -18,10 +18,10 @@ use std::{
 use windows_sys::Win32::{
     Foundation::{CloseHandle, ERROR_INVALID_PARAMETER, FILETIME, HANDLE, MAX_PATH},
     Storage::FileSystem::{
-        FileDispositionInfo, GetFileType, SetFileInformationByHandle, DELETE,
+        FileDispositionInfo, GetFileType, MoveFileExW, SetFileInformationByHandle, DELETE,
         FILE_ATTRIBUTE_REPARSE_POINT, FILE_DISPOSITION_INFO, FILE_FLAG_DELETE_ON_CLOSE,
-        FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ, FILE_TYPE_DISK, SECURITY_IDENTIFICATION,
-        SECURITY_SQOS_PRESENT,
+        FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ, FILE_TYPE_DISK, MOVEFILE_WRITE_THROUGH,
+        SECURITY_IDENTIFICATION, SECURITY_SQOS_PRESENT,
     },
     System::Threading::{
         GetCurrentProcess, GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
@@ -94,6 +94,7 @@ pub fn read_project_bytes(path: &Path) -> Result<Vec<u8>, Failure> {
     {
         return Err(Failure::new("INVALID", "Expected a .mgcanvas project file"));
     }
+    crate::project_tail::require_idle(path)?;
     let file = open_input(path)?;
     let metadata = file.metadata().map_err(Failure::io)?;
     if !metadata.is_file() {
@@ -351,6 +352,26 @@ impl StagedOutput {
             self.file.persist_noclobber(&self.destination)
         }
         .map_err(|error| error.error)
+    }
+
+    pub fn publish_new_durably(self) -> io::Result<()> {
+        let from: Vec<u16> = self
+            .file
+            .path()
+            .as_os_str()
+            .encode_wide()
+            .chain(Some(0))
+            .collect();
+        let to: Vec<u16> = self
+            .destination
+            .as_os_str()
+            .encode_wide()
+            .chain(Some(0))
+            .collect();
+        if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), MOVEFILE_WRITE_THROUGH) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
     }
 }
 

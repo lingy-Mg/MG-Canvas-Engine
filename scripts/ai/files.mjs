@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { open, link, realpath, rename, unlink, lstat, readFile, mkdir, readdir, rmdir } from "node:fs/promises";
 import { hostname } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, extname, join, resolve } from "node:path";
 import { MAX_PROJECT_CHARS } from "../../platform/project.ts";
 import {isProjectArchive,readProjectInput,readProjectStructure,writeProjectArchive} from "../../platform/project-archive.ts";
 import { reject } from "../../features/board-commands.ts";
@@ -9,12 +9,21 @@ import { previewFile } from "../release.mjs";
 
 export const sha256 = bytes => createHash("sha256").update(bytes).digest("hex");
 export const privateTemp = path => join(dirname(resolve(path)), "."+basename(path)+"."+randomUUID()+".tmp");
+async function requireFinishedSave(path) {
+  const ext=extname(path);
+  if(ext.toLowerCase()!==".mgcanvas")return;
+  try { await lstat(path.slice(0,-ext.length)+".mgcanvas-tail"); }
+  catch(error) { if(error.code==="ENOENT")return;throw error; }
+  reject("CONFLICT","An interrupted save is pending. Reopen the project in the desktop workbench to recover it.");
+}
 async function snapshot(path) {
+  await requireFinishedSave(path);
   const handle=await open(path,"r");
   try {
     const before=await handle.stat({bigint:true});
     if (!before.isFile() || before.size>BigInt(MAX_PROJECT_CHARS*4)) reject("INVALID","Expected a supported project file");
     const bytes=await handle.readFile(), after=await handle.stat({bigint:true});
+    await requireFinishedSave(path);
     if (before.mtimeNs!==after.mtimeNs || before.size!==after.size) reject("STALE","File changed while reading");
     return {bytes,revision:"disk."+after.ino+"."+after.mtimeNs+"."+sha256(bytes)};
   } finally { await handle.close(); }

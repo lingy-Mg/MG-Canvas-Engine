@@ -151,9 +151,11 @@ export function releaseObjectAssets(doc:BoardDocument,removed:ReadonlySet<Id>):P
 export class AssetVault {
   private data=new Map<Id,AssetPayload>();
   private bytes=0;
+  private version=0;
   constructor(initial:Iterable<AssetPayload>=[]){
     for(const item of initial)this.add(item);
   }
+  get revision(){return this.version;}
   assetIds():readonly Id[]{return [...this.data.keys()];}
   metadata(id:Id):BoardAsset|undefined{return this.data.get(id)?.meta;}
   get(id:Id):AssetPayload|undefined {
@@ -170,7 +172,7 @@ export class AssetVault {
     if(this.data.has(item.meta.id))throw invalid("重复的图片资产 ID。");
     if(this.bytes+item.bytes.length>MAX_TOTAL_ASSET_BYTES)throw new AssetCapacityError();
     const meta=Object.freeze({...item.meta});
-    this.data.set(meta.id,{meta,bytes:new Uint8Array(item.bytes)});this.bytes+=item.bytes.length;return meta;
+    this.data.set(meta.id,{meta,bytes:new Uint8Array(item.bytes)});this.bytes+=item.bytes.length;this.version++;return meta;
   }
   capture(doc:BoardDocument):ReadonlyMap<Id,Uint8Array> {
     return this.captureSnapshot(doc)();
@@ -199,7 +201,7 @@ export class AssetVault {
   }
   retain(ids:ReadonlySet<Id>):void {
     for(const [id,item] of this.data){
-      if(!ids.has(id)){this.bytes-=item.bytes.length;this.data.delete(id);}
+      if(!ids.has(id)){this.bytes-=item.bytes.length;this.data.delete(id);this.version++;}
     }
   }
 }

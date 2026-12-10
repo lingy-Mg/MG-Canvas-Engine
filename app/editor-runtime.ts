@@ -89,7 +89,7 @@ import type {WorkspaceRecovery} from "../platform/workspace-recovery.ts";
 import type {DraftTarget,TextDraft,WorkspaceData} from "../platform/workspace-store.ts";
 import { decodeProject, encodeProject,MAX_PROJECT_CHARS,readProjectNames } from "../platform/project.ts";
 import type { ProjectEncoding,ProjectNames,ProjectPackage } from "../platform/project.ts";
-import {desktopProjectWire,projectDownload,readProjectForOpen,yieldToEditor} from "./project-transfer.ts";
+import {desktopProjectWire,projectDownload,projectManifestDownload,readProjectForOpen,yieldToEditor} from "./project-transfer.ts";
 import {isProjectArchive,type ProjectInput} from "../platform/project-archive.ts";
 import type {OpenProjectPackage} from "./project-transfer.ts";
 import {encodeBoardMarkdown} from "../platform/board-markdown.ts";
@@ -3775,13 +3775,22 @@ function navigateTopic(key:string):boolean{
 }
 
 let desktopSaveTask:Promise<boolean>|undefined;
-let checkpointed:Readonly<{fileId:string;doc:BoardDocument;assets:AssetVault;names:ProjectNames;receipt:string|null}>|undefined;
+type SavedResources=Readonly<{index:BoardDocument["assets"];vault:AssetVault;revision:number}>;
+let desktopTailBase:Readonly<{fileId:string;resources:SavedResources}>|undefined;
+let checkpointed:Readonly<{fileId:string;doc:BoardDocument;assets:AssetVault;assetRevision:number;names:ProjectNames;receipt:string|null}>|undefined;
+const savedResources=(doc:BoardDocument,assets:AssetVault):SavedResources=>({index:doc.assets,vault:assets,revision:assets.revision});
+function canSaveManifest(fileId:string|undefined,resources:SavedResources){
+  const base=desktopTailBase?.resources;
+  return Boolean(fileId&&desktopTailBase?.fileId===fileId&&base?.index===resources.index&&base.vault===resources.vault&&base.revision===resources.revision);
+}
 function currentCheckpoint(fileId:string|undefined,doc:BoardDocument,assets:AssetVault,names:ProjectNames){
-  if(fileId&&checkpointed?.fileId===fileId&&checkpointed.doc===doc&&checkpointed.assets===assets&&checkpointed.names===names)
+  if(fileId&&checkpointed?.fileId===fileId&&checkpointed.doc===doc&&checkpointed.assets===assets&&checkpointed.assetRevision===assets.revision&&checkpointed.names===names)
     return checkpointed;
 }
 const desktopNodeName=()=>desktopNamingNode(editor.doc,desktopNamingId,desktopConfirmedNode)?.name;
-function acceptDesktopSave(result:DesktopSavedProject,generation:symbol,revision:number,mode:DesktopSaveMode,suggestedName:string){
+function acceptDesktopSave(result:DesktopSavedProject,generation:symbol,revision:number,mode:DesktopSaveMode,suggestedName:string,resources?:SavedResources){
+  if(result.tailSave&&resources)desktopTailBase={fileId:result.fileId,resources};
+  else if(!result.tailSave||desktopTailBase?.fileId!==result.fileId)desktopTailBase=undefined;
   desktopFileId=result.fileId;
   desktopDiskState=undefined;rejectedDesktopRevision=undefined;
   checkpointed=undefined;
@@ -3799,9 +3808,10 @@ async function writeDesktopCheckpoint():Promise<string|null>{
   const generation=editor.generation,revision=editor.history.revision,doc=editor.doc;
   const fileId=desktopFileId,draftId=desktopDraftId,draft=textOverlay.recoverable;
   const names=projectNames,assets=vault;
+  const resources=savedResources(doc,assets);
   function acceptCheckpoint(result:Awaited<ReturnType<typeof checkpointDesktop>>){
     if(fileId&&generation===editor.generation){
-      checkpointed=result.warning?undefined:{fileId,doc,assets,names,receipt:result.checkpoint};
+      checkpointed=result.warning?undefined:{fileId,doc,assets,assetRevision:resources.revision,names,receipt:result.checkpoint};
     }
     return result.warning;
   }
@@ -3810,17 +3820,31 @@ async function writeDesktopCheckpoint():Promise<string|null>{
       try{return acceptCheckpoint(await checkpointDesktop(undefined,fileId,draftId,draft));}
       catch{checkpointed=undefined;}
     }
-    const archive=await projectDownload(doc,assets,fileId?{title:names.title}:names,"archive",lifetime.signal);
+    const pinned=canSaveManifest(fileId,resources)?assets.captureSnapshot(doc):undefined;
+    if(pinned){
+      const manifest=await projectManifestDownload(doc,{title:names.title},lifetime.signal);
+      const result=await checkpointDesktop(manifest,fileId,draftId,draft,true);
+      if(!result.needsArchive)return acceptCheckpoint(result);
+    }
+    const archive=await projectDownload(doc,assets,fileId?{title:names.title}:names,"archive",lifetime.signal,pinned);
     return acceptCheckpoint(await checkpointDesktop(archive,fileId,draftId,draft));
   };
   const nodeName=desktopNodeName();
   const needsName=Boolean(nodeName&&(!fileId&&revision>0||desktopAutoNamed&&nodeName!==desktopAutomaticName));
   if(!needsName||!nodeName||draft||desktopLabelDraft?.matches(":focus")||saving||closeMode!=="desktop")return checkpoint();
   try{
-    const archive=await projectDownload(doc,assets,{title:names.title},"archive",lifetime.signal);
-    const result=await saveDesktopProject(archive,fileId,nodeName,"automatic");
+    const pinned=canSaveManifest(fileId,resources)?assets.captureSnapshot(doc):undefined;
+    let result:DesktopSavedProject|null=null;
+    if(pinned){
+      const manifest=await projectManifestDownload(doc,{title:names.title},lifetime.signal);
+      result=await saveDesktopProject(manifest,fileId,nodeName,"automatic",undefined,true);
+    }
+    if(!result){
+      const archive=await projectDownload(doc,assets,{title:names.title},"archive",lifetime.signal,pinned);
+      result=await saveDesktopProject(archive,fileId,nodeName,"automatic");
+    }
     if(!result)throw new Error("未能保存到桌面。");
-    if(!lifetime.signal.aborted&&generation===editor.generation)acceptDesktopSave(result,generation,revision,"automatic",nodeName);
+    if(!lifetime.signal.aborted&&generation===editor.generation)acceptDesktopSave(result,generation,revision,"automatic",nodeName,resources);
     return null;
   }catch(error){
     return await checkpoint()??(error instanceof Error?error.message:String(error));
@@ -3847,14 +3871,23 @@ function saveToProjectFile(mode?:DesktopSaveMode,reason?:"switching"|"shutdown")
       const fallbackName=projectNames.fileName?.replace(/\.(mgcanvas|json)$/i,"")||projectNames.title||"未命名";
       const suggestedName=desktopFileId?(target==="automatic"?nodeName??"":fallbackName):nodeName??fallbackName;
       const boundTarget=target==="current"||target==="automatic";
-      const unchanged=Boolean(desktopFileId&&!desktopChanged&&boundTarget);
-      const receipt=!unchanged&&boundTarget?currentCheckpoint(desktopFileId,editor.doc,vault,projectNames)?.receipt??undefined:undefined;
-      const archive=unchanged||receipt?undefined:await projectDownload(editor.doc,vault,{title:projectNames.title},"archive",lifetime.signal);
+      const fileId=desktopFileId,doc=editor.doc,assets=vault,names=projectNames,resources=savedResources(doc,assets);
+      const unchanged=Boolean(fileId&&!desktopChanged&&boundTarget);
+      const receipt=!unchanged&&boundTarget?currentCheckpoint(fileId,doc,assets,names)?.receipt??undefined:undefined;
       if(receipt)checkpointed=undefined;
-      const result=await saveDesktopProject(archive,desktopFileId,suggestedName,target,receipt);
+      let result:DesktopSavedProject|null=null;
+      const pinned=!unchanged&&!receipt&&boundTarget&&canSaveManifest(fileId,resources)?assets.captureSnapshot(doc):undefined;
+      if(pinned){
+        const manifest=await projectManifestDownload(doc,{title:names.title},lifetime.signal);
+        result=await saveDesktopProject(manifest,fileId,suggestedName,target,undefined,true);
+      }
+      if(!result){
+        const archive=unchanged||receipt?undefined:await projectDownload(doc,assets,{title:names.title},"archive",lifetime.signal,pinned);
+        result=await saveDesktopProject(archive,fileId,suggestedName,target,receipt);
+      }
       if(lifetime.signal.aborted||generation!==editor.generation)return false;
       if(!result){savedHint="已取消选择保存位置";return false;}
-      acceptDesktopSave(result,generation,revision,target,suggestedName);
+      acceptDesktopSave(result,generation,revision,target,suggestedName,unchanged?undefined:resources);
       if(!desktopChanged)desktopAutosave?.reset();
       return true;
     }catch(error){
@@ -4063,7 +4096,7 @@ function adopt(project:ProjectPackage,saved:boolean,names:ProjectNames=project,d
     desktopAutoNamed=false;desktopAutomaticName=undefined;desktopRenameHint=undefined;
   }
   desktopDiskState=undefined;rejectedDesktopRevision=undefined;
-  checkpointed=undefined;desktopNamingId=undefined;desktopConfirmedNode=undefined;desktopLabelDraft=undefined;
+  desktopTailBase=undefined;checkpointed=undefined;desktopNamingId=undefined;desktopConfirmedNode=undefined;desktopLabelDraft=undefined;
   vault=staged;
   if(install)install(saved);else editor.open(project.document,saved);
   projectNames=readProjectNames(names);updateProjectHeading();
@@ -4728,7 +4761,7 @@ function recoveryChoice(fileName:string,original:boolean,copyOnly:boolean,firstF
   if(firstFrame&&dialog.open)void showDesktopProjectRecovery().catch(()=>dialog.close("cancel"));
   return choice;
 }
-type DesktopImport={fileId?:string;draftId?:string;recovery?:DesktopRecovery;restoreLast?:boolean;firstFrame?:boolean};
+type DesktopImport={fileId?:string;draftId?:string;recovery?:DesktopRecovery;restoreLast?:boolean;firstFrame?:boolean;tailSave?:boolean};
 async function prepareProjectView(project:OpenProjectPackage,check:()=>void,previews:ImageCache){
   for(const {meta,bytes} of project.assets){
     check();
@@ -4820,6 +4853,7 @@ async function importProject(fileName:string,read:()=>ProjectInput|undefined|Pro
       present(install);
       size();displayFrame(performance.now(),true);
     }else install();
+    if(fileId&&!useRecovery&&native?.tailSave)desktopTailBase={fileId,resources:savedResources(editor.doc,vault)};
     if(activeCopy&&isSaveSlot(activeCopy)&&importedVersion&&importedVersion!==2&&copyVersion(activeCopy)===importedVersion&&
       localCopies!.baseline(activeCopy)!==undefined&&localCopies!.baseline(activeCopy)!==bytes)unopenedLocalBoard=true;
     if(native&&!draft)canvas.focus({preventScroll:true});
