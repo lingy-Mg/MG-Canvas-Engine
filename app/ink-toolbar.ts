@@ -12,8 +12,10 @@ export const inkColors=[["蓝灰",defaultPenColor],["墨黑","#223344"],["朱红
 
 export function inkToolbar(ui:WorkspaceUI,onToolChange:(focusCanvas:boolean)=>void){
   const settings={pen:{color:defaultPenColor,width:4},highlighter:{color:defaultHighlighterColor,width:16},eraser:{color:"",width:18}};
-  let selected:Tool="pen",shown:Tool="pen",previousDisplay="",cursor="crosshair";
-  for(const tool of Object.keys(tools) as Tool[])ui.on("ink-"+tool,"click",event=>{selected=tool;onToolChange(event.detail>0);});
+  let selected:Tool="pen",brushTool:Exclude<Tool,"eraser">="pen",shown:Tool="pen",previousDisplay="",cursor="crosshair";
+  for(const tool of Object.keys(tools) as Tool[])ui.on("ink-"+tool,"click",event=>{
+    selected=tool;if(tool!=="eraser")brushTool=tool;onToolChange(event.detail>0);
+  });
   for(const [index,id] of ["ink-thin","ink-thick"].entries())ui.on(id,"click",event=>{
     settings[shown].width=tools[shown].weights[index];onToolChange(event.detail>0);
   });
@@ -52,5 +54,5 @@ export function inkToolbar(ui:WorkspaceUI,onToolChange:(focusCanvas:boolean)=>vo
   sync();
   return {get eraser(){return selected==="eraser";},get cursor(){return cursor;},
     get eraserDiameter(){return settings.eraser.width;},
-    brush():InkBrush{return {color:settings[selected].color,baseWidth:settings[selected].width,...(selected==="highlighter"?{brushVersion:HIGHLIGHTER_BRUSH_VERSION}:{})};},sync};
+    brush():InkBrush{return {color:settings[brushTool].color,baseWidth:settings[brushTool].width,...(brushTool==="highlighter"?{brushVersion:HIGHLIGHTER_BRUSH_VERSION}:{})};},sync};
 }

@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 
 from project_test_utils import project_payload
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 from workspace_browser_controls import open_header_disclosure
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -82,6 +82,85 @@ def units(file):
         if item["path"] in needed:
             needed.update(item["deps"].values())
     return [item for item in graph if item["path"] in needed]
+
+
+def pen_direct(page):
+    canvas = page.locator("#canvas")
+    session = page.context.new_cdp_session(page)
+    doc = {"schemaVersion": 1, "id": "pen-direct", "theme": "paper", "order": [], "objects": {}, "assets": {}}
+    page.locator("#project-picker").set_input_files({"name": "pen.mgcanvas", "mimeType": "application/json", "buffer": json.dumps(doc).encode()})
+    expect(page.locator("#status")).to_contain_text("项目已打开")
+    page.wait_for_function("() => Boolean(window.mgCanvasTools)")
+
+    def read():
+        data = page.evaluate("""async ()=>(await mgCanvasTools.callTool('canvas_read',{detail:'full'})).structuredContent""")
+        assert data["ok"], data
+        return data
+
+    def pen(kind, x, y, force, click_count=1):
+        session.send("Input.dispatchMouseEvent", {"type": kind, "x": x, "y": y, "force": force,
+                     "pointerType": "pen", "button": "none" if kind == "mouseMoved" else "left",
+                     "buttons": 0 if kind == "mouseReleased" else 1, "clickCount": click_count})
+
+    page.locator("#tool-ink").click()
+    page.locator("#ink-color").fill("#116677")
+    page.locator("#ink-eraser").click()
+    # Leaving the ink tool restores the last writing brush for direct pen input.
+    for index, (key, tool) in enumerate((("v", "select"), ("h", "hand"), ("c", "connect"),
+                                         ("m", "mind"), ("t", "text"), (None, "path"))):
+        if key:
+            canvas.focus()
+            page.keyboard.press(key)
+        else:
+            page.locator("#tool-path").click()
+            page.mouse.click(260, 270)
+        active = page.locator("#tool-" + tool)
+        assert active.get_attribute("aria-pressed") == "true", tool
+        assert page.locator("#ink-tools").is_hidden()
+        x, y = 310 + index * 60, 310 + index * 20
+        before = read()
+        pen("mousePressed", x, y, .2)
+        pen("mouseMoved", x + 20, y + 5, .8)
+        if index == 0:
+            page.wait_for_function(
+                """([x,y]) => inkQA['#116677']?.every((n,i)=>Math.abs(n-[x,y][i]) < .02)""",
+                arg=[x + 20, y + 5],
+            )
+            # The preview is visible before anything can be undone.
+            assert page.locator("#undo").is_disabled()
+        pen("mouseReleased", x + 26, y + 7, 0)
+        after = read()
+        assert len(after["objects"]) == len(before["objects"]) + 1, (tool, after)
+        mark = after["objects"][-1]["object"]
+        assert mark["kind"] == "ink" and mark["color"] == "#116677", mark
+        assert abs(mark["samples"][0][2] - .2) < 1e-5 and abs(mark["samples"][-1][2] - .8) < 1e-5, mark
+        assert active.get_attribute("aria-pressed") == "true", tool
+        assert after["viewport"] == before["viewport"], tool
+        if tool == "path":
+            page.mouse.click(290, 280)
+            assert page.locator("#path-finish").is_enabled()
+
+    # Cancel a pen stroke while a different tool remains active.
+    before = read()
+    pen("mousePressed", 640, 510, .5)
+    pen("mouseMoved", 680, 530, .5)
+    page.keyboard.press("Escape")
+    pen("mouseReleased", 680, 530, 0)
+    assert read()["revision"] == before["revision"]
+    assert page.locator("#tool-path").get_attribute("aria-pressed") == "true"
+    page.keyboard.press("v")
+
+    # Hardware eraser uses the Pointer Events eraser flag independently of the dock.
+    canvas.evaluate("""canvas => {
+      for (const [type,buttons] of [['pointerdown',32],['pointerup',0]]) {
+        canvas.dispatchEvent(new PointerEvent(type,{pointerType:'pen',pointerId:97,
+          button:5,buttons,clientX:310,clientY:310,bubbles:true,cancelable:true}));
+      }
+    }""")
+    assert len(read()["objects"]) == len(before["objects"]) - 1
+    page.keyboard.press("Control+z")
+    assert read()["objects"] == before["objects"]
+    session.detach()
 
 
 def mouse_pan(page):
@@ -276,6 +355,7 @@ def main():
         browser=pw.chromium.launch(channel=None if args.chrome else "chrome",executable_path=args.chrome,headless=True)
         context=browser.new_context(viewport={"width":1280,"height":820},device_scale_factor=1.5)
         page=editor_page(context,args.current)
+        pen_direct(page)
         ui=mouse_pan(page)
         if args.capture_zoom:
             url=module_url("replay-ink-zoom.mjs",["replay-ink.mjs","ink-zoom-traces.mjs"])

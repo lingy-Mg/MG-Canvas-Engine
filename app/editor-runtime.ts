@@ -389,6 +389,7 @@ let space=false,snapMoves=false;
 type RightPress={id:number;start:Point;lastPanPoint?:Point};
 let rightPress:RightPress|undefined;
 let rightContextPointer:number|undefined;
+let penCanvasPress=false;
 let touchMenuPress:{id:number;point:Point;time:number}|undefined;
 try{snapMoves=window.localStorage?.getItem(snapStorageKey)==="on";}catch{/* Keep the first-use default in this session. */}
 const projector = new SceneProjection(editor.doc);
@@ -1146,7 +1147,7 @@ cleanups.push(editor.listen(change=>{
   if(previousDoc!==editor.doc||previousSelection!==editor.selectedIds||previousLocks!==editor.lockRevision||
     previousVisibility!==editor.visibilityRevision||!wholePathMode()||editor.busy)downstream.cancel();
   tables.sync();
-  paths.sync();mind.sync();
+  paths.sync(writingInk);mind.sync();
   if (previousDoc!==editor.doc) {
     recovery?.changed();
     if(desktop)desktopNamingId=desktopNamingNode(editor.doc,desktopNamingId)?.id;
@@ -1331,7 +1332,7 @@ function displayFrame(timestamp:number,firstFrame=false){
     const copying=editor.draggingCopies&&Boolean(editor.preview);
     // Keep the latest stroke available for copy and undo without painting a
     // selection frame across the next line of handwriting.
-    const selected=inkArmed||textOverlay.active||mind.active&&!copying&&!marquee?[]:(editor.preview?.ids??marquee?.ids??editor.selectedIds);
+    const selected=inkArmed||ink.drawing||textOverlay.active||mind.active&&!copying&&!marquee?[]:(editor.preview?.ids??marquee?.ids??editor.selectedIds);
     const editing=mindDraft?{objectId:mindDraft.map.id,topicId:mindDraft.topicId}:
       textOverlay.id?{objectId:textOverlay.id,cell:tables.editing,card:Boolean(textOverlay.card)}:undefined;
     const paintedImages=new Set<Id>();
@@ -1339,8 +1340,8 @@ function displayFrame(timestamp:number,firstFrame=false){
     const proposed=downstream.poses;
     paintedLayout=proposed&&new Map(proposed.map(item=>[item.id,item]));
     const flowDecor=flowFeedback(),passive=passiveFlow();
-    const mindDecor=textOverlay.active||copying||inkArmed?undefined:mind.decor(marquee?.topics);
-    const resize=downstream.scope||editor.marquee?undefined:selectionBox();
+    const mindDecor=textOverlay.active||copying||inkArmed||ink.drawing?undefined:mind.decor(marquee?.topics);
+    const resize=downstream.scope||editor.marquee||ink.drawing?undefined:selectionBox();
     const camera=editor.camera,old=priorPaint;
     const stable=old?.doc===editor.doc&&old.visibility===editor.visibilityRevision&&old.width===width&&old.height===height&&
       old.ratio===ratio&&old.theme===activeTheme;
@@ -1778,7 +1779,8 @@ function applyInkActions(actions:readonly InkAction[]){
         const objects=pieces.map(stroke=>({id:allocateId("ink"),kind:"ink" as const,...stroke}));
         writingInk=true;
         try{
-          if(!editor.commitEdit({label:"添加手写笔迹",patches:objects.map(value=>({op:"putObject",value}))},generation,objects.map(o=>o.id)))
+          const selected=inkArmed?objects.map(o=>o.id):undefined;
+          if(!editor.commitEdit({label:"添加手写笔迹",patches:objects.map(value=>({op:"putObject",value}))},generation,selected))
             savedHint="无法添加笔迹，可能已达到项目容量。";
         }finally{writingInk=false;}
       }
@@ -1788,6 +1790,10 @@ function applyInkActions(actions:readonly InkAction[]){
     }
   }
   if(update){
+    if("onpointerrawupdate" in canvas){
+      if(ink.ownerId!==undefined&&!ink.erasing)listen(canvas,"pointerrawupdate",onRawInkMotion,{passive:true});
+      else canvas.removeEventListener("pointerrawupdate",onRawInkMotion);
+    }
     // Pointer cancellation can leave the same selected stroke and history in place.
     // Retire its old form on contact, then restore a fresh one when contact ends.
     if(editor.doc===before&&editor.selectedIds.length===1&&editor.doc.objects[editor.selectedIds[0]]?.kind==="ink")updateSelectionControls();
@@ -1837,15 +1843,12 @@ function resetInspectorForCanvas(){
 }
 function setInkMode(active:boolean){
   if(active)paths.cancel();
+  if(!active)applyInkActions(ink.interrupt());
   if(inkArmed===active||active&&(textOverlay.active||reopening))return;
   resetInspectorForCanvas();
   if(active){
     exitMind();setFlowMode();armText(false);nodeTap=undefined;editor.resetPointers();editor.setTool("select");editor.select();
     dismissArrange();canvas.focus({preventScroll:true});
-  }else applyInkActions(ink.interrupt());
-  if("onpointerrawupdate" in canvas){
-    if(active)listen(canvas,"pointerrawupdate",onRawInkMotion,{passive:true});
-    else canvas.removeEventListener("pointerrawupdate",onRawInkMotion);
   }
   inkArmed=active;updateChrome();invalidate();
 }
@@ -1858,7 +1861,7 @@ function penEraser(event:PointerEvent):boolean{
   return event.pointerType==="pen"&&(event.button===5||(event.buttons&32)!==0);
 }
 function middleInkPan(event:PointerEvent,phase:"down"|"move"|"up",point?:Point):boolean{
-  if(!inkArmed||reopening||event.pointerType!=="mouse")return false;
+  if((!inkArmed&&!ink.drawing)||reopening||event.pointerType!=="mouse")return false;
   const middle=phase!=="up"&&((event.buttons&4)!==0||phase==="down"&&event.button===1);
   if(!middle&&!ink.panning)return false;
   const mouse:InkPointer={id:event.pointerId,device:"mouse",at:point??local(event),pressure:event.pressure,
@@ -1877,13 +1880,24 @@ function middleInkPan(event:PointerEvent,phase:"down"|"move"|"up",point?:Point):
 }
 function inkDown(event:PointerEvent):boolean{
   const id=event.pointerId,device=event.pointerType||"mouse";
-  if(!inkArmed&&!ink.owns(id))return false;
-  if(!inkArmed||textOverlay.active||reopening)return true;
+  if(ink.owns(id))return true;
+  if(!inkArmed&&!ink.drawing&&device!=="pen")return false;
+  if(textOverlay.active||reopening)return true;
   if(device!=="pen"&&device!=="touch"&&device!=="mouse")return true;
   const hardwareEraser=penEraser(event);
+  const eraser=hardwareEraser||inkArmed&&inkTools.eraser;
+  if(device==="pen"&&!inkArmed&&!ink.drawing){
+    // End an in-flight canvas gesture before the pen takes ownership.
+    endRightPan();
+    paths.cancelPointer();
+    if(flow.pointer)flow.cancel();
+    mind.cancelPointer();
+    textPointer=undefined;nodeTap=undefined;
+    editor.resetPointers();
+  }
   const pointer:InkPointer={id,device,at:local(event),primaryTip:event.button===0||hardwareEraser,pressure:event.pressure,timeStamp:event.timeStamp};
   applyInkActions(ink.down(pointer,{camera:editor.camera,fingerInk,
-    brush:inkTools.brush(),eraserDiameterCss:hardwareEraser||inkTools.eraser?inkTools.eraserDiameter:undefined}));
+    brush:inkTools.brush(),eraserDiameterCss:eraser?inkTools.eraserDiameter:undefined}));
   if(ink.owns(id)){
     if(device!=="touch")canvas.focus({preventScroll:true});
     event.preventDefault();try{canvas.setPointerCapture(id);}catch{}
@@ -1906,8 +1920,9 @@ function endRightPan(){
   if(press.lastPanPoint)updateChrome();
 }
 listen(canvas,"pointerdown",event=>{
+  penCanvasPress=event.pointerType==="pen";
   touchMenuPress=undefined;
-  if(rightPress)return;
+  if(rightPress&&!penCanvasPress)return;
   flushPointerPreview();
   hoverPoint=undefined;requestPointerFeedback();
   if(event.pointerType==="mouse"){
@@ -1927,7 +1942,7 @@ listen(canvas,"pointerdown",event=>{
   startCanvasPointer(event,finishedText);
 });
 function startCanvasPointer(event:PointerEvent,finishedText:boolean){
-  if(event.button!==0 && event.button!==1 && !(inkArmed&&penEraser(event))) return;
+  if(event.pointerType==="pen"?event.button!==0&&!penEraser(event):event.button!==0&&event.button!==1)return;
   resetInspectorForCanvas();
   if(inkDown(event))return;
   if(textOverlay.active)return;
@@ -2074,7 +2089,7 @@ function moveOnCanvas(event:PointerEvent,p:Point,bounds:DOMRect){
   }
   if(middleInkPan(event,"move",p))return;
   if(ink.owns(event.pointerId)){collectInkMotion(event,"move",bounds);return;}
-  if(inkArmed)return;
+  if(inkArmed||ink.drawing||event.pointerType==="pen")return;
   hoverPoint=event.pointerType==="mouse"&&!event.buttons?p:undefined;
   if(paths.mode){paths.move(event.pointerId,p,event.pointerType);invalidate();return;}
   if(textPointer?.id===event.pointerId){
@@ -2132,7 +2147,7 @@ listen(canvas,"pointerup",event=>{
   }
   if(middleInkPan(event,"up",p))return;
   if(ink.owns(event.pointerId)){applyInkActions(ink.up(event.pointerId,p,event.timeStamp));return;}
-  if(inkArmed)return;
+  if(inkArmed||ink.drawing||event.pointerType==="pen")return;
   if(paths.mode){paths.up(event.pointerId,p);refreshPath();return;}
   if(textArmed){
     if(editor.busy){editor.up(event.pointerId,p);return;}
@@ -2210,11 +2225,11 @@ const cancelPointer=(event:PointerEvent)=>{
 };
 listen(canvas,"pointercancel",cancelPointer);
 listen(canvas,"lostpointercapture",cancelPointer);
-function suppressMiddleDefault(event:MouseEvent){if(inkArmed&&event.button===1)event.preventDefault();}
+function suppressMiddleDefault(event:MouseEvent){if((inkArmed||ink.drawing)&&event.button===1)event.preventDefault();}
 listen(canvas,"mousedown",suppressMiddleDefault);
 listen(canvas,"auxclick",suppressMiddleDefault);
 listen(canvas,"dblclick",event=>{
-  if(paths.mode||inkArmed)return;
+  if(penCanvasPress||paths.mode||inkArmed||ink.drawing)return;
   if(textOverlay.active||textArmed||mind.armed||(flow.mode&&flow.mode!=="connect")||flow.working||editor.tool==="hand")return;
   const b=canvas.getBoundingClientRect();
   const point={x:event.clientX-b.left,y:event.clientY-b.top};
@@ -2752,6 +2767,7 @@ listen(canvas,"contextmenu",event=>{
   event.preventDefault();
   // The browser can dispatch contextmenu on press or release. Handle the tracked mouse gesture once on release.
   if(event.button===2&&event.pointerId===rightContextPointer)return;
+  if(ink.drawing||event.pointerType==="pen"&&event.button!==2)return;
   if(event.pointerType==="touch"&&touchMenuPress?.id===event.pointerId)return;
   openCanvasContextMenu(local(event),{x:event.clientX,y:event.clientY},event.pointerType==="touch");
 });
@@ -2893,6 +2909,12 @@ listen(document,"keydown",event=>{
   }
   const plainCommand=cmd&&!event.altKey&&!event.shiftKey;
   const historyKey=dockHistory(event),toolKey=dockTool(key),panning=space||editor.tool==="hand"&&!textArmed;
+  if(ink.drawing){
+    if(!cmd&&!event.altKey&&key==="escape"){applyInkActions(ink.interrupt());event.preventDefault();}
+    else if(onCanvas&&(historyKey||(plainCommand&&["a","c","d","s","v","x"].includes(key))||
+      (!cmd&&!event.altKey&&(event.key===" "||key.startsWith("arrow")))))event.preventDefault();
+    return;
+  }
   if(paths.mode&&onCanvas){
     if(paths.mode==="anchors"&&historyKey){
       event.preventDefault();if(!event.repeat)changeHistory(historyKey==="redo");return;
@@ -2936,12 +2958,6 @@ listen(document,"keydown",event=>{
     }
     else if(historyKey||arrangeCommand(event)||(plainCommand&&["a","c","d","s","v","x"].includes(key))||
       (!cmd&&!event.altKey&&(key.startsWith("arrow")||[" ","tab","enter","f2","delete","backspace","p","t","m","c","r","l","h","v","0"].includes(key))))event.preventDefault();
-    return;
-  }
-  if(ink.drawing){
-    if(!cmd&&!event.altKey&&key==="escape"){applyInkActions(ink.interrupt());event.preventDefault();}
-    else if(onCanvas&&(historyKey||(plainCommand&&["a","c","d","s","v","x"].includes(key))||
-      (!cmd&&!event.altKey&&(event.key===" "||key.startsWith("arrow")))))event.preventDefault();
     return;
   }
   if(key==="escape"&&inkArmed&&!cmd&&!event.altKey){setInkMode(false);event.preventDefault();return;}
@@ -4460,10 +4476,11 @@ async function topicClipboardAction(action:"cut"|"copy"|"paste",ref:TopicRef,cop
 let pastePointer:{point:Point;generation:symbol}|undefined;
 function paintPlacement(){
   const pointer=sectionArmed?textPointer:undefined;
-  placement.paint(editor.camera,space||editor.busy||reopening,pointer?{...pointer,dragged:Boolean(pointer.moved)}:flow.shapePointer);
+  placement.paint(editor.camera,space||editor.busy||reopening||ink.drawing,pointer?{...pointer,dragged:Boolean(pointer.moved)}:flow.shapePointer);
 }
 function rememberPastePointer(event:PointerEvent|WheelEvent,point:Point){
   pastePointer=!("pointerType" in event&&event.pointerType==="touch")&&point.x>=0&&point.y>=0&&point.x<width&&point.y<height?{point,generation:editor.generation}:undefined;
+  if("pointerType" in event&&event.pointerType==="pen")return;
   placement.track(pastePointer?.point);
   if(textArmed||flow.shapeTool)paintPlacement();
 }
@@ -5199,6 +5216,7 @@ if(phoneView){
 
   const androidWindow=window as Window&{__MGCANVAS_ANDROID_BACK__?:()=>boolean};
   const handleBack=()=>{
+    if(ink.drawing){applyInkActions(ink.interrupt());return true;}
     const dialog=[...root.querySelectorAll<HTMLDialogElement>("dialog[open]")].at(-1);
     if(dialog){
       if(dialog.dispatchEvent(new Event("cancel",{cancelable:true})))dialog.close();

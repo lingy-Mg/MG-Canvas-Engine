@@ -1,5 +1,6 @@
 """Check the packaged Android frontend at phone and tablet sizes in Chromium."""
 
+import argparse
 import base64
 import json
 import os
@@ -81,6 +82,59 @@ def canvas_tool(page, name="canvas_read", **args):
                            [name, args])
     assert result["ok"], result
     return result
+
+
+def check_pen(page):
+    expect(page.locator("#status[data-workspace=ready]")).to_be_attached()
+    page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
+    canvas = page.locator("#canvas").bounding_box()
+    x, y = canvas["x"] + canvas["width"] / 2, canvas["y"] + canvas["height"] / 2
+    session = page.context.new_cdp_session(page)
+    connect = page.locator("#tool-connect")
+    connect.evaluate("el => el.click()")
+    expect(connect).to_have_attribute("aria-pressed", "true")
+    before = canvas_tool(page, detail="full")
+
+    def pen(kind, dx, force):
+        session.send("Input.dispatchMouseEvent", {"type": kind, "x": x + dx, "y": y, "force": force,
+                     "pointerType": "pen", "button": "none" if kind == "mouseMoved" else "left",
+                     "buttons": 0 if kind == "mouseReleased" else 1, "clickCount": 1})
+
+    def touch(kind, dx):
+        points = [{"x": x + dx, "y": y + 65, "id": 34}] if kind != "touchEnd" else []
+        session.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": points})
+
+    # A finger already on the screen and a later contact must not move the board or place objects.
+    touch("touchStart", -65)
+    pen("mousePressed", 0, .15)
+    touch("touchMove", -35)
+    touch("touchEnd", 0)
+    touch("touchStart", -65)
+    touch("touchMove", -25)
+    pen("mouseMoved", 25, .85)
+    pen("mouseReleased", 40, 0)
+    touch("touchMove", -10)
+    touch("touchEnd", 0)
+    after = canvas_tool(page, detail="full")
+    assert len(after["objects"]) == len(before["objects"]) + 1, after
+    mark = after["objects"][-1]["object"]
+    assert mark["kind"] == "ink" and abs(mark["samples"][0][2] - .15) < 1e-5, mark
+    assert abs(mark["samples"][-1][2] - .85) < 1e-5, mark
+    for field in ("zoom", "offset"):
+        assert after["viewport"][field] == before["viewport"][field], (field, before["viewport"], after["viewport"])
+    expect(connect).to_have_attribute("aria-pressed", "true")
+
+    pen("mousePressed", 60, .5)
+    pen("mouseMoved", 75, .5)
+    assert page.evaluate("() => window.__MGCANVAS_ANDROID_BACK__()")
+    pen("mouseReleased", 90, 0)
+    assert canvas_tool(page)["revision"] == after["revision"]
+    expect(connect).to_have_attribute("aria-pressed", "true")
+    page.locator("#tool-select").click()
+    pinch(page)
+    page.locator("#phone-undo" if page.locator("#phone-undo").is_visible() else "#undo").click()
+    assert canvas_tool(page, detail="full")["objects"] == before["objects"]
+    session.detach()
 
 
 def add_input_node(page, item_id):
@@ -232,7 +286,7 @@ def check_mouse_keyboard(page):
         page.keyboard.up("Control")
 
 
-def check(browser, width, height):
+def check(browser, width, height, pen_only=False):
     config = json.loads((ROOT / "src-tauri/tauri.android.conf.json").read_text("utf-8"))
     csp = config["app"]["security"]["csp"]
     paths = {"/index.html": "text/html", "/app/main.js": "text/javascript",
@@ -257,6 +311,10 @@ def check(browser, width, height):
         page.goto(ORIGIN + "/index.html")
         expect(page.locator("#workspace")).to_have_class("android-workspace")
         expect(page.locator("#project-title")).to_have_text("未命名")
+        if pen_only:
+            check_pen(page)
+            assert not errors, errors
+            return
         phone = width <= 720 or height <= 500
         compact = phone and width <= 360
         insets = {"left": 0, "right": 0, "top": 0, "bottom": 0}
@@ -459,6 +517,8 @@ def check(browser, width, height):
             check_mouse_keyboard(page)
         if width in (320, 390, 721, 844):
             check_layer_order(page, phone)
+        if width in (390, 721) and height > 500:
+            check_pen(page)
         toggle_navigation(False)
 
         picker = page.locator("#project-picker")
@@ -559,7 +619,16 @@ def check(browser, width, height):
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--pen-only", action="store_true", help="Run pen and touch arbitration on a phone and a tablet.")
+    args = parser.parse_args()
+    viewports = ((390, 844), (721, 768)) if args.pen_only else (
+        (280, 650), (320, 720), (390, 844), (844, 390), (721, 768), (1024, 768),
+    )
     with sync_playwright() as playwright, playwright.chromium.launch(channel="chrome") as browser:
-        for viewport in ((280, 650), (320, 720), (390, 844), (844, 390), (721, 768), (1024, 768)):
-            check(browser, *viewport)
-    print("Android phone, floating menu and zoom, tablet dock, touch, mouse, keyboard, Back and file exports verified.")
+        for viewport in viewports:
+            check(browser, *viewport, pen_only=args.pen_only)
+    if args.pen_only:
+        print("Android phone and tablet pressure, pen priority, Back cancellation and touch zoom verified.")
+    else:
+        print("Android phone, floating menu and zoom, tablet dock, touch, mouse, keyboard, Back and file exports verified.")

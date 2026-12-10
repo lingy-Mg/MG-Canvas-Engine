@@ -102,7 +102,12 @@ export class PathInput {
     this.segments=[];this.marker=undefined;this.inserting=false;this.canInsert=false;
     this.source=undefined;this.generation=undefined;this.item=undefined;this.candidate=undefined;this.preview=undefined;
   }
-  sync(){
+  cancelPointer(){
+    this.pointer=undefined;this.candidate=undefined;this.preview=undefined;this.leave();
+  }
+  sync(inkEdit=false){
+    // An unrelated ink edit can advance the document while a path stays open.
+    if(inkEdit&&this.mode&&(!this.item||this.editor.doc.objects[this.item.id]===this.item))this.source=this.editor.doc;
     if(this.inserting&&!this.pointer)this.marker=undefined;
     if(this.mode&&(this.source!==this.editor.doc||this.generation!==this.editor.generation||
       this.pointer&&this.pointer.camera!==this.editor.camera||
