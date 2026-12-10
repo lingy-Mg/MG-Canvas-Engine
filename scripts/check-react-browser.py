@@ -818,6 +818,27 @@ def verify_topic_connect(context, url):
     expect(page.locator("#status")).to_contain_text("项目已打开")
     reopened, = page.evaluate(read, "connector")["objects"]
     assert reopened["from"] == topic_anchor and reopened["to"] == step_anchor
+
+    page.locator("#fit").click()
+    camera = page.evaluate(read)["viewport"]
+    root_x, root_y = local(0, 0)
+    root = {"x": root_x, "y": root_y}
+    for key in ("Delete", "Backspace", None):
+        canvas.click(position=root, button="left" if key else "right")
+        if key:
+            page.keyboard.press(key)
+        else:
+            page.get_by_role("menuitem", name="删除整张脑图", exact=True).click()
+        assert page.evaluate(read, "mindmap")["objects"] == []
+        step, = page.evaluate(read, "shape")["objects"]
+        assert step["id"] == "step"
+        detached, = page.evaluate(read, "connector")["objects"]
+        assert detached["from"]["kind"] == "free" and detached["to"] == step_anchor
+        expect(canvas).to_be_focused()
+        page.keyboard.press("Control+z")
+        restored, = page.evaluate(read, "mindmap")["objects"]
+        assert restored["id"] == "map"
+        assert page.evaluate(read, "connector")["objects"] == [reopened]
     page.close()
 
 

@@ -224,7 +224,8 @@ export function deleteBoardSelection(editor:EditorSession):boolean{
   for(const id of ids){
     const range=editor.selectedTopics.get(id),item=editor.doc.objects[id];
     if(range&&item.kind==="mindmap"){
-      const rest=withoutSelectedTopics(item,range);
+      const onlyRoot=ids.size===1&&range.size===1&&range.has(item.rootId);
+      const rest=onlyRoot?undefined:withoutSelectedTopics(item,range);
       if(rest){
         if(rest!==item){patches.push({op:"putObject",value:rest});maps.set(id,rest);}
         continue;

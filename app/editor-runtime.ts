@@ -2470,7 +2470,8 @@ function openTopicMenu(ref:TopicRef,client:Point):boolean{
     key:action,label,shortcut:copyRange?undefined:key+shortcut,disabled:action==="cut"&&ref.topicId===map.rootId,
     run:runOnTopic(()=>void topicClipboardAction(action,ref))
   }));
-  if(android&&ref.topicId!==map.rootId)items.push({key:"delete-topic",label:"删除节点",run:runOnTopic(deleteFocusedTopic)});
+  items.push({key:"delete-topic",label:ref.topicId===map.rootId?"删除整张脑图":"删除此分支",shortcut:android?undefined:"Delete",
+    run:runOnTopic(()=>deleteFocusedTopic(ref))});
   if(copyRange)items.unshift({key:"copy-selection",label:"复制所选节点",shortcut:key+"C",
     run:()=>{
       dismissArrange(true);
@@ -3806,7 +3807,12 @@ function changeTopicCompletion(ref:TopicRef,complete:boolean){
   formatBar.close();canvas.focus({preventScroll:true});
 }
 function deleteFocusedTopic(current=mind.selected){
-  if(!current)return;
+  if(!current||lockControlsBusy())return;
+  const map=getMap(editor,current.mapId);
+  if(map?.rootId===current.topicId){
+    if(editor.selectedIds.length===1&&editor.selection===map.id)deleteBoardSelection(editor);
+    return;
+  }
   const parent=deleteTopic(editor,current);
   if(parent){mind.focus(current.mapId,parent);refreshMind();}
 }
