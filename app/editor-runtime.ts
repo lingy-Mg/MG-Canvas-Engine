@@ -127,9 +127,10 @@ import {boardNoteEntries,noteEntry} from "./element-note-view.ts";
 import {ElementNoteBubbles,noteOverlapsMindBranches} from "./element-note-bubbles.ts";
 import { topicBox,topicStructureView,topicTier } from "../features/mindmap-layout.ts";
 import { demo,demoTitle } from "./demo.ts";
+import {createBookSwapPractice,practiceParent,welcomeSeen,welcomeSeenKey} from "./book-swap-practice.ts";
 import { attachBridge, watchInspector } from "./cli-bridge.ts";
 import {attachDesktopBridge,bindDesktopProject,checkpointDesktop,closeDesktopProject,desktopProjectPreferences,desktopProjectUpdate,isNewNativeWindow,listDesktopDrafts,newDesktopProject,openDesktopFile,openDesktopMindMap,readDesktopDraft,readDesktopProjectData,saveDesktopExport,saveDesktopProject,setDesktopTheme,showDesktopProjectRecovery,usesNativeWorkspace,usesWindowsProjectFiles} from "./desktop-bridge.ts";
-import {desktopMaximized,minimizeDesktopWindow,toggleDesktopMaximized} from "./desktop-bridge.ts";
+import {desktopMaximized,isPracticeWindow,minimizeDesktopWindow,toggleDesktopMaximized} from "./desktop-bridge.ts";
 import type {DesktopFilePage} from "./react/workspace-ui.ts";
 import type {DesktopOpen,DesktopPreferenceChange,DesktopRecovery,DesktopSavedProject,DesktopSaveMode} from "./desktop-bridge.ts";
 import {androidClipboard,isAndroidApp,saveAndroidFile} from "./android-files.ts";
@@ -218,7 +219,10 @@ let viewportPaused=false;
 const nativeWindow=window as Window&{__MGCANVAS_MINIMIZED__?:boolean};
 const newNativeWindow=nativeWorkspace&&isNewNativeWindow();
 const emptyBoard=():BoardDocument=>({schemaVersion:1,id:allocateId("board"),theme:"paper",assets:{},objects:{},order:[]});
-const startingBoard=desktop||newNativeWindow||android?emptyBoard():demo;
+let practice=desktop&&isPracticeWindow()?createBookSwapPractice():undefined;
+const practiceTarget=root.querySelector<HTMLElement>("#practice-target");
+let centerPracticeOnOpen=Boolean(practice);
+const startingBoard=practice?.document??(desktop||newNativeWindow||android?emptyBoard():demo);
 ui.patch("project-new",{hidden:!desktop&&!android});
 ui.patch("file-recovery",{hidden:desktop});
 for(const id of ["desktop-open","desktop-save-as","desktop-legacy-open","desktop-save-settings","desktop-project-settings"])ui.patch(id,{hidden:!desktop});
@@ -231,7 +235,7 @@ const motion=new SceneMotion(),motionPreference=window.matchMedia?.("(prefers-re
 listen(motionPreference,"change",()=>{if(!motionPreference.matches){motion.clear();scenePatchDirty=true;invalidate();}});
 const frameMeter=new FrameMeter(next=>ui.frameMeter.set(next));
 const editor = new EditorSession(startingBoard,{ offset:{ x:0,y:0 },zoom:1 },prepareObjectDrag);
-let projectNames:ProjectNames={};
+let projectNames:ProjectNames=practice?{title:"换书日练习"}:{};
 let projectEncoding:ProjectEncoding="legacy";
 let desktopFileId:string|undefined;
 let desktopAutoNamed=false,desktopAutomaticName:string|undefined;
@@ -1007,6 +1011,11 @@ function hasLayerOrderSelection(){
     !inkArmed&&!textArmed&&!paths.mode&&!mind.armed&&!flow.working&&(!flow.mode||flow.mode==="connect");
 }
 function updateChrome() {
+  if(practice?.visible){
+    const writing=mindDraft?.map.id===practiceParent.mapId&&mindDraft.addition?.relation==="child"&&
+      mindDraft.addition.relativeTo===practiceParent.topicId;
+    ui.onboarding.set(practice.step(editor.doc,singleTopicSelection(),writing));
+  }
   placement.arm(textArmed?(sectionArmed?"section":tableArmed?"table":cardArmed??"text"):flow.shapeTool);
   inspectorDraft?.syncMode?.();
   const drawing=paths.mode==="draw",editingAnchors=paths.mode==="anchors";
@@ -1149,6 +1158,7 @@ cleanups.push(editor.listen(change=>{
   tables.sync();
   paths.sync(writingInk);mind.sync();
   if (previousDoc!==editor.doc) {
+    dismissWelcome();
     recovery?.changed();
     if(desktop)desktopNamingId=desktopNamingNode(editor.doc,desktopNamingId)?.id;
     desktopEdited();
@@ -1461,6 +1471,24 @@ function openHeaderPopover(){
 function placeOverlay(previewingConnection=false){
   placeFormattingOverlay(previewingConnection);
   placeTopicQuickAdds();
+  if(practiceTarget){
+    const row=ui.onboarding.read()==="select"&&!outlineEditor.active&&practiceParentRow();
+    practiceTarget.hidden=!row;
+    if(row){
+      const {min,max}=boxBounds(row.box),a=worldToScreen(min,editor.camera),b=worldToScreen(max,editor.camera);
+      Object.assign(practiceTarget.style,{left:(a.x-4)+"px",top:(a.y-4)+"px",width:(b.x-a.x+8)+"px",height:(b.y-a.y+8)+"px"});
+    }
+  }
+}
+function practiceParentRow(){
+  const map=getMap(editor,practiceParent.mapId);
+  return map&&!editor.isHidden(map.id)?topicBox(map,practiceParent.topicId):undefined;
+}
+function centerPracticeParent(){
+  const row=practiceParentRow();
+  if(!row)return;
+  const {at,width:topicWidth,height:topicHeight}=row.box;
+  editor.setCamera({zoom:1,offset:{x:(width-topicWidth)/2-at.x,y:(height-topicHeight)/2-at.y}});
 }
 function placeCanvasNotes(groups?:readonly DrawGroup[]){
   if(reopening||outlineEditor.active||textOverlay.active||lockControlsBusy()||inkArmed||textArmed||paths.mode||
@@ -1655,7 +1683,10 @@ function size(){
     fitPending=false;
     updateScene();
     const draft=textOverlay.worldBox;
-    editor.setCamera(fitCanvas(projector.all(scenePatch),canvasViewport(true),draft&&boxBounds(draft)));
+    const fitted=fitCanvas(projector.all(scenePatch),canvasViewport(true),draft&&boxBounds(draft));
+    if(centerPracticeOnOpen&&fitted.zoom<.85)centerPracticeParent();
+    else editor.setCamera(fitted);
+    centerPracticeOnOpen=false;
   }
 }
 const themeMedia=window.matchMedia?.("(prefers-color-scheme: dark)");
@@ -3847,7 +3878,7 @@ async function writeDesktopCheckpoint():Promise<string|null>{
   };
   const nodeName=desktopNodeName();
   const needsName=Boolean(nodeName&&(!fileId&&revision>0||desktopAutoNamed&&nodeName!==desktopAutomaticName));
-  if(!needsName||!nodeName||draft||desktopLabelDraft?.matches(":focus")||saving||closeMode!=="desktop")return checkpoint();
+  if((practice&&!fileId)||!needsName||!nodeName||draft||desktopLabelDraft?.matches(":focus")||saving||closeMode!=="desktop")return checkpoint();
   try{
     const pinned=canSaveManifest(fileId,resources)?assets.captureSnapshot(doc):undefined;
     let result:DesktopSavedProject|null=null;
@@ -3878,14 +3909,14 @@ function saveToProjectFile(mode?:DesktopSaveMode,reason?:"switching"|"shutdown")
       // still needs a checkpoint in case it is left open or cancelled.
       await desktopAutosave?.waitForWrite();
       if(lifetime.signal.aborted||generation!==editor.generation)return false;
-      const policy=readDesktopCloseMode();
+      const policy=practice&&!desktopFileId?"choose":readDesktopCloseMode();
       const automatic=policy==="desktop"&&(desktopAutoNamed||!desktopFileId);
       const target=mode??(automatic?"automatic":desktopFileId?"current":policy);
       if(target==="choose"&&reason!=="shutdown")await desktopAutosave?.flush();
       if(lifetime.signal.aborted||generation!==editor.generation)return false;
       const revision=editor.history.revision,nodeName=desktopNodeName();
       const fallbackName=projectNames.fileName?.replace(/\.(mgcanvas|json)$/i,"")||projectNames.title||"未命名";
-      const suggestedName=desktopFileId?(target==="automatic"?nodeName??"":fallbackName):nodeName??fallbackName;
+      const suggestedName=desktopFileId?(target==="automatic"?nodeName??"":fallbackName):practice?fallbackName:nodeName??fallbackName;
       const boundTarget=target==="current"||target==="automatic";
       const fileId=desktopFileId,doc=editor.doc,assets=vault,names=projectNames,resources=savedResources(doc,assets);
       const unchanged=Boolean(fileId&&!desktopChanged&&boundTarget);
@@ -3903,7 +3934,12 @@ function saveToProjectFile(mode?:DesktopSaveMode,reason?:"switching"|"shutdown")
       }
       if(lifetime.signal.aborted||generation!==editor.generation)return false;
       if(!result){savedHint="已取消选择保存位置";return false;}
+      if(practice){
+        practice.savedDocument=doc;
+        ui.patch("practice-saved-path",{caption:result.filePath||result.fileName});
+      }
       acceptDesktopSave(result,generation,revision,target,suggestedName,unchanged?undefined:resources);
+      if(practice?.visible)updateChrome();
       if(!desktopChanged)desktopAutosave?.reset();
       return true;
     }catch(error){
@@ -4099,6 +4135,7 @@ function adopt(project:ProjectPackage,saved:boolean,names:ProjectNames=project,d
     install?:(saved:boolean)=>void,refreshAssets?:AssetVault){
   if(lifetime.signal.aborted)return;
   const staged=refreshAssets??new AssetVault(project.assets);
+  practice=undefined;centerPracticeOnOpen=false;ui.onboarding.set(undefined);
   const selection=refreshAssets&&editor.doc.id===project.document.id?editor.selectedIds:undefined;
   pictureImports.cancel();pictureBackpressure=false;
   elementNoteBubbles.clearSelection();
@@ -4550,10 +4587,51 @@ function pasteCanvasValue(value:string,files:File[],{payload,rows}:CanvasClipboa
     if(editor.commitEdit({label:"粘贴"+name,patches:[{op:"putObject",value:card}]},generation,[card.id]))clipboardStatus("已粘贴"+name);
   }
 }
-async function createProjectWindow(){
-  if(!desktop)return;
-  try{await newDesktopProject();}
-  catch(error){savedHint="无法新建文件："+(error instanceof Error?error.message:String(error));updateStatus();}
+async function createProjectWindow(withPractice=false){
+  if(!desktop)return false;
+  try{await newDesktopProject(withPractice);return true;}
+  catch(error){savedHint="新建窗口失败 · "+(error instanceof Error?error.message:String(error));updateStatus();return false;}
+}
+function dismissWelcome(){
+  if(ui.onboarding.read()==="welcome")ui.onboarding.set(undefined);
+}
+if(desktop){
+  let startedWorking=false;
+  const startWorking=()=>{startedWorking=true;dismissWelcome();};
+  listen(viewport,"pointerdown",startWorking,{capture:true});
+  listen(viewport,"keydown",event=>{if(event.key!=="Tab")startWorking();},{capture:true});
+  if(!practice&&!welcomeSeen()){
+    const generation=editor.generation,blankDocument=editor.doc;
+    void desktopProjectPreferences().then(({blankStart})=>{
+      if(!blankStart||startedWorking||lifetime.signal.aborted||editor.generation!==generation||
+        editor.doc!==blankDocument||reopening||desktopFileId||welcomeSeen())return;
+      try{
+        localStorage.setItem(welcomeSeenKey,"seen");
+      }catch{/* The welcome can still be dismissed in this window. */}
+      ui.onboarding.set("welcome");
+    }).catch(()=>{});
+  }
+  let launching=false;
+  ui.on("practice-start","click",async()=>{
+    if(launching)return;
+    launching=true;ui.patch("practice-start",{disabled:true});
+    try{if(await createProjectWindow(true))dismissWelcome();}
+    finally{launching=false;ui.patch("practice-start",{disabled:false});}
+  });
+  ui.on("practice-locate","click",()=>{
+    if(!practice?.visible||textOverlay.active||lockControlsBusy())return;
+    centerPracticeParent();enterMind(practiceParent);
+  });
+  ui.on("practice-dismiss","click",()=>{
+    if(practice)practice.visible=false;
+    ui.onboarding.set(undefined);invalidate();canvas.focus({preventScroll:true});
+  });
+  ui.on("practice-new","click",async()=>{
+    if(launching)return;
+    launching=true;
+    try{if(await createProjectWindow()&&practice){practice.visible=false;ui.onboarding.set(undefined);}}
+    finally{launching=false;}
+  });
 }
 ui.on("project-new","click",()=>{
   if(!android){void createProjectWindow();return;}
@@ -5243,7 +5321,7 @@ if(phoneView){
 if(nativeWorkspace){
   const fileActions=new Set(["open-project","save","desktop-save-as","project-open","project-export","project-export-editable","project-export-markdown","reopen-local","desktop-legacy-open",
     "project-export-png","project-export-html","mind-import-file",...mindExportFormats.map(format=>"mind-export-"+format)]);
-  const actions=new Set([...fileActions,"project-new","desktop-settings-open","desktop-drafts-open","view-options","fit","zoom-in","zoom-out","zoom-reset","undo","redo","window-close"]);
+  const actions=new Set([...fileActions,"project-new","practice-start","desktop-settings-open","desktop-drafts-open","view-options","fit","zoom-in","zoom-out","zoom-reset","undo","redo","window-close"]);
   function runWorkbenchCommand(action:string,event?:Event){
     if(pngDialog.open||root.querySelector("#mind-timeline-dialog[open]"))return;
     if(!actions.has(action)||reopening||closingDesktop)return;

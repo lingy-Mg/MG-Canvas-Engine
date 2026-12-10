@@ -1,0 +1,29 @@
+{
+  "format": "mg-canvas.project",
+  "version": 3,
+  "id": "community-book-swap",
+  "title": "换书日 · Book Swap",
+  "objects": [
+    {"id":"board-title","kind":"text","at":{"x":0,"y":0},"width":850,"height":58,"text":"社区换书日  /  Community Book Swap","fontSize":36,"fontWeight":700,"color":"#242427","colorMode":"auto"},
+    {"id":"brief-heading","kind":"text","at":{"x":0,"y":90},"width":300,"height":32,"text":"活动便签  /  Field note","fontSize":21,"fontWeight":700,"color":"#46464c","colorMode":"auto"},
+    {"id":"brief","kind":"shape","at":{"x":0,"y":141},"width":265,"height":150,"rotation":-0.025,"fill":"#f9e1cc","stroke":"#c39776","label":"一本书换一张券。\nOne book, one token.\n\n周六 · 社区阅览室\nSaturday · Reading room","content":{"kind":"sticky","fontSize":17,"color":"#594726"}},
+    {"id":"prep-heading","kind":"text","at":{"x":325,"y":90},"width":470,"height":32,"text":"需要准备什么？  /  What do we need?","fontSize":21,"fontWeight":700,"color":"#46464c","colorMode":"auto"},
+    {"id":"prep","kind":"mindmap","origin":{"x":395,"y":218},"layout":"right","theme":"warm","topics":[
+      {"id":"root","text":"准备\nPrep","appearance":{"fill":"#303035","textColor":"#ffffff","stroke":"#888891"}},
+      {"id":"room","parentId":"root","text":"场地 / Space","appearance":{"fill":"#e2e2e6","textColor":"#303035","stroke":"#92929c"}},
+      {"id":"tables","parentId":"room","text":"摆好书桌 / Set up tables"},
+      {"id":"signs","parentId":"room","text":"贴好指示牌 / Put up signs"},
+      {"id":"people","parentId":"root","text":"人手 / People","appearance":{"fill":"#ffdfc8","textColor":"#634738","stroke":"#d49d78"}},
+      {"id":"hosts","parentId":"people","text":"迎接读者 / Greet readers"},
+      {"id":"sorters","parentId":"people","text":"整理书架 / Sort books"}
+    ]},
+    {"id":"flow-heading","kind":"text","at":{"x":0,"y":354},"width":560,"height":35,"text":"到场后怎么换书？  /  How does the swap work?","fontSize":21,"fontWeight":700,"color":"#46464c","colorMode":"auto"},
+    {"id":"deposit-token","kind":"connector","from":"deposit","to":"token","stroke":"#767680","strokeWidth":3},
+    {"id":"token-browse","kind":"connector","from":"token","to":"browse","stroke":"#767680","strokeWidth":3},
+    {"id":"browse-redeem","kind":"connector","from":"browse","to":"redeem","stroke":"#767680","strokeWidth":3},
+    {"id":"deposit","kind":"shape","at":{"x":0,"y":412},"width":156,"height":64,"cornerRadius":12,"fill":"#e2e2e6","stroke":"#92929c","label":"交旧书\nDrop off a book","labelFontSize":16},
+    {"id":"token","kind":"shape","at":{"x":221,"y":412},"width":156,"height":64,"cornerRadius":12,"fill":"#ffe3cd","stroke":"#cc9c7d","label":"领书券\nCollect a token","labelFontSize":16},
+    {"id":"browse","kind":"shape","at":{"x":442,"y":412},"width":156,"height":64,"cornerRadius":12,"fill":"#eeeef0","stroke":"#a8a8b1","label":"挑一本书\nBrowse the shelf","labelFontSize":16},
+    {"id":"redeem","kind":"shape","at":{"x":663,"y":412},"width":156,"height":64,"cornerRadius":12,"fill":"#303035","stroke":"#303035","label":"凭券换书\nUse your token","labelFontSize":16}
+  ]
+}

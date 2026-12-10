@@ -14,6 +14,7 @@ import {WorkspaceDialogs} from "./WorkspaceDialogs.tsx";
 import {PngExportDialog} from "./PngExportDialog.tsx";
 import {NativeCanvasControls} from "./NativeCanvasControls.tsx";
 import {DesktopWorkspaceChrome} from "./DesktopWorkspaceChrome.tsx";
+import {DesktopOnboarding} from "./DesktopOnboarding.tsx";
 import {MindOutlineWorkbench} from "./MindOutlineWorkbench.tsx";
 import {MindQuickPanel} from "./MindQuickPanel.tsx";
 import {usesNativeWorkspace,usesWindowsProjectFiles} from "../desktop-bridge.ts";
@@ -48,11 +49,13 @@ export function WorkspaceApp({source}:{source:WorkspaceSource}){
     <GlyphLibrary/>
     <div id="workspace" className={desktop?"native-workspace windows-workspace":native?"native-workspace":android?"android-workspace":undefined}>
       {desktop&&<DesktopWorkspaceChrome/>}
+      {desktop&&<DesktopOnboarding/>}
       {!native&&<><WorkspaceHeader android={android}/><LayersPanel/></>}
       <CanvasViewport bind={bind}>
         {native&&<NativeCanvasControls floatingSettings={!desktop}/>}
         {android&&<Control as="output" id="canvas-notice" role="status" hidden/>}
         <span id="selection-count" role="status" aria-atomic="true" hidden></span>
+        {desktop&&<span id="practice-target" aria-hidden="true" hidden/>}
         <div id="topic-quick-add" role="group" aria-label="脑图快捷添加" hidden>
           <Control as="button" id="topic-quick-child" className="topic-quick-add" type="button"
             aria-label="添加子主题" aria-keyshortcuts="Tab" title="添加子主题（Tab）" hidden>

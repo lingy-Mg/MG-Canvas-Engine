@@ -19,7 +19,7 @@ export type DesktopSavedProject=Readonly<{fileId:string;fileName:string;filePath
 type CheckpointSaved=Readonly<{warning:string|null;checkpoint:string|null;needsArchive?:boolean}>;
 type DesktopProjectUpdate={kind:"current"}|{kind:"changed";revision:string;hasData?:boolean}|{kind:"invalid";revision:string};
 type DesktopProjectUpdateRequest={kind:"probe";read:boolean;rejected?:string}|{kind:"accept";revision:string};
-export type DesktopProjectPreferences=Readonly<{openMode:"newWindow"|"reuseWindow";startup:"blank"|"lastProject";recentProjects?:readonly string[]}>;
+export type DesktopProjectPreferences=Readonly<{openMode:"newWindow"|"reuseWindow";startup:"blank"|"lastProject";blankStart:boolean;recentProjects?:readonly string[]}>;
 export type DesktopPreferenceChange=
   {key:"openMode";value:DesktopProjectPreferences["openMode"]}|
   {key:"startup";value:DesktopProjectPreferences["startup"]};
@@ -139,12 +139,13 @@ export const usesNativeWorkspace=(source:WorkspaceSource)=>source.kind==="local"
 export const usesWindowsProjectFiles=()=>/^Win/i.test(navigator.platform)||/Windows NT/i.test(navigator.userAgent);
 export const getDesktopVersion=getVersion;
 export const isNewNativeWindow=()=>getCurrentWindow().label.startsWith("project-");
+export const isPracticeWindow=()=>getCurrentWindow().label.startsWith("project-practice-");
 export const minimizeDesktopWindow=()=>getCurrentWindow().minimize();
 export const desktopMaximized=()=>getCurrentWindow().isMaximized();
 export const toggleDesktopMaximized=()=>getCurrentWindow().toggleMaximize();
 export const setDesktopTheme=(theme:"light"|"dark"|null)=>getCurrentWindow().setTheme(theme);
 export const attachDesktopBridge=createDesktopBridge(invoke);
-export const newDesktopProject=()=>invoke<void>("desktop_new_project");
+export const newDesktopProject=(practice=false)=>invoke<void>("desktop_new_project",{practice});
 export const closeDesktopProject=()=>invoke<void>("desktop_close_project");
 export const showDesktopProjectRecovery=()=>invoke<void>("desktop_show_project_recovery");
 export const desktopProjectPreferences=(change?:DesktopPreferenceChange)=>

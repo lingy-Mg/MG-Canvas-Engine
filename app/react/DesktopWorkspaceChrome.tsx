@@ -124,6 +124,7 @@ function DesktopFileCenter(){
           </header>
           {(page==="start"||page==="new"||page==="open")&&<div className="desktop-file-cards">
             {page!=="open"&&<DesktopAction command="project-new" label="空白画板" glyph="plus" description="在独立窗口创建无限画布" shortcut="Ctrl+N" primary/>}
+            {page==="start"&&<DesktopAction command="practice-start" label="入门练习" glyph="layers" description="在换书日画板上添加任务，保存自己的第一张图"/>}
             {page!=="new"&&<DesktopAction command="open-project" label="浏览文件" glyph="file" description="打开 .mgcanvas 工程或恢复文件" shortcut="Ctrl+O" primary={page==="open"}/>}
             <DesktopAction command="project-open" label="导入为副本" glyph="import" description="从工程或 Markdown 文件创建可编辑副本"/>
             {page==="open"&&<DesktopAction command="mind-import-file" label="导入脑图文件" glyph="import" description="将 Markdown、OPML 或 Word 大纲加入当前画板"/>}

@@ -43,6 +43,7 @@ pub struct ProjectWindow {
     pub close_ready: AtomicBool,
     pub reset_binding: AtomicBool,
     pub minimized: AtomicBool,
+    pub blank_start: AtomicBool,
 }
 
 pub enum OpenOrigin {

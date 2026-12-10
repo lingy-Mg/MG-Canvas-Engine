@@ -142,14 +142,23 @@ mod workbench {
     }
 
     #[tauri::command]
-    async fn desktop_new_project(webview: Webview, app: AppHandle) -> Result<(), String> {
+    async fn desktop_new_project(
+        webview: Webview,
+        app: AppHandle,
+        practice: Option<bool>,
+    ) -> Result<(), String> {
         authorize(&webview)?;
-        create_project_window(&app)
+        create_project_window(&app, practice.unwrap_or(false))
     }
 
-    fn create_project_window(app: &AppHandle) -> Result<(), String> {
+    fn create_project_window(app: &AppHandle, practice: bool) -> Result<(), String> {
         let workbenches = app.state::<Workbenches>();
-        let label = format!("project-{}", workbenches.id());
+        let prefix = if practice {
+            "project-practice"
+        } else {
+            "project-blank"
+        };
+        let label = format!("{prefix}-{}", workbenches.id());
         workbenches.register(label.clone());
         let result = build_project_window(app, &label, true).map(|window| activate(&window));
         if result.is_err() {
@@ -193,7 +202,7 @@ mod workbench {
         webview: Webview,
         change: Option<PreferenceChange>,
     ) -> Result<Value, String> {
-        authorize(&webview)?;
+        let state = authorize(&webview)?;
         let owner = webview.clone();
         let (preferences, changed) =
             tokio::task::spawn_blocking(move || owner.state::<Workbenches>().preferences(change))
@@ -211,6 +220,8 @@ mod workbench {
         Ok(json!({
             "openMode": preferences.open_mode,
             "startup": preferences.startup,
+            "blankStart": webview.label().starts_with("project-blank-") ||
+                state.blank_start.load(Ordering::Acquire),
             "recentProjects": webview.state::<Workbenches>().project_settings().recent_projects(),
         }))
     }
@@ -1250,7 +1261,7 @@ mod workbench {
     async fn dispatch(app: &AppHandle, request: Request) -> Value {
         let request = match request {
             Request::NewWindow => {
-                return match create_project_window(app) {
+                return match create_project_window(app, false) {
                     Ok(()) => json!({"ok":true}),
                     Err(error) => Failure::new("IO", error).result(),
                 }
@@ -1567,6 +1578,9 @@ mod workbench {
                     _ => workbenches.startup_project().map(|path| (path, true)),
                 };
                 if initial.is_none() {
+                    if let Some(state) = workbenches.get("main") {
+                        state.blank_start.store(true, Ordering::Release);
+                    }
                     reveal(&main)?;
                 }
                 start_server.send((app.handle().clone(), initial))?;

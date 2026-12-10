@@ -1095,6 +1095,96 @@ def verify_windows_file_center(page):
     page.locator("#zoom-reset").click()
 
 
+def verify_desktop_onboarding(page, url, invoke_on):
+    shots = ROOT / "dist/qa/onboarding"
+    shots.mkdir(parents=True, exist_ok=True)
+    expect(page.locator(".practice-welcome")).to_be_visible()
+    page.screenshot(path=shots / "welcome.png")
+    with page.expect_popup() as popup:
+        page.get_by_role("button", name="开始练习").click()
+    practice = popup.value
+    guide = practice.locator(".practice-guide")
+    expect(guide).to_have_attribute("data-practice-step", "select")
+    expect(page.locator(".practice-welcome")).to_have_count(0)
+    target = practice.locator("#practice-target")
+    expect(target).to_be_visible()
+    practice.screenshot(path=shots / "select-people.png")
+    box = target.bounding_box()
+    practice.mouse.click(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    expect(guide).to_have_attribute("data-practice-step", "add")
+    practice.screenshot(path=shots / "add-child.png")
+    practice.locator("#topic-quick-child").click()
+    field = practice.locator("textarea.inline-text")
+    expect(guide).to_have_attribute("data-practice-step", "write")
+    field.dispatch_event("compositionstart")
+    field.fill("补充书券")
+    field.press("Enter")
+    expect(guide).to_have_attribute("data-practice-step", "write")
+    field.dispatch_event("compositionend")
+    practice.wait_for_timeout(70)  # The candidate-confirmation Enter belongs to the IME.
+    field.press("Enter")
+    expect(guide).to_have_attribute("data-practice-step", "save")
+    practice.wait_for_function("() => desktopTestFiles.checkpoints.length > 0")
+    assert practice.evaluate("desktopTestFiles.saves.length") == 0
+    save = practice.get_by_role("button", name="保存到工程文件")
+    save.click()
+    practice.wait_for_function("() => desktopTestFiles.saves.length === 1")
+    assert practice.evaluate("desktopTestFiles.saves[0].mode") == "choose"
+    practice.evaluate("desktopTestFiles.finish(null)")
+    expect(guide).to_have_attribute("data-practice-step", "save")
+    expect(save).to_be_enabled()
+    practice.keyboard.press("Control+s")
+    practice.wait_for_function("() => desktopTestFiles.saves.length === 2")
+    encoded = practice.evaluate("desktopTestFiles.saves[1].encoded")
+    path = "C:/Boards/换书日练习.mgcanvas"
+    practice.evaluate("path => desktopTestFiles.finish({fileId:'practice-file',fileName:'换书日练习.mgcanvas',filePath:path})", path)
+    expect(guide).to_have_attribute("data-practice-step", "done")
+    expect(guide).to_contain_text(path)
+    with practice.expect_popup() as popup:
+        practice.get_by_role("button", name="新建自己的画板").click()
+    blank = popup.value
+    expect(blank.locator("#canvas")).to_be_visible()
+    expect(blank.locator(".practice-welcome, .practice-guide")).to_have_count(0)
+    expect(guide).to_have_count(0)
+    opened = invoke_on(blank, "open", fileId="reopened", fileName="换书日练习.mgcanvas", encoded=encoded)
+    assert opened["ok"], opened
+    board = project_payload(invoke_on(blank, "snapshot")["encoded"])["document"]
+    topics = board["objects"]["prep"]["topics"]
+    assert any(topics[id]["text"].strip() == "补充书券" for id in topics["people"]["childIds"])
+    blank.locator("#desktop-file").click()
+    with blank.expect_popup() as popup:
+        blank.get_by_role("button", name="入门练习").click()
+    replay = popup.value
+    guide = replay.locator(".practice-guide")
+    expect(guide).to_have_attribute("data-practice-step", "select")
+    replay.set_viewport_size({"width": 400, "height": 500})
+    replay.get_by_role("button", name="定位到人手").click()
+    expect(guide).to_have_attribute("data-practice-step", "add")
+    replay.screenshot(path=shots / "narrow-guide.png")
+    replay.locator("#canvas").press("Tab")
+    expect(guide).to_have_attribute("data-practice-step", "write")
+    replay.locator("textarea.inline-text").press("Escape")
+    expect(guide).to_have_attribute("data-practice-step", "add")
+    replay.get_by_role("button", name="退出引导").click()
+    expect(replay.locator(".practice-guide")).to_have_count(0)
+    assert project_payload(invoke_on(blank, "snapshot")["encoded"])["document"] == board
+    for window in (replay, blank, practice):
+        window.close()
+    # A file-window launch must leave the first blank launch eligible.
+    page.evaluate("localStorage.removeItem('mg-canvas:book-swap-welcome-v1')")
+    direct = page.context.new_page()
+    direct.goto(url + "?window=project-from-file")
+    invoke_on(direct, "snapshot")
+    expect(direct.locator(".practice-welcome")).to_have_count(0)
+    direct.goto(url + "?window=project-blank-direct")
+    direct.get_by_role("button", name="直接使用空白画板").click()
+    expect(direct.locator("#canvas")).to_be_focused()
+    direct.reload()
+    invoke_on(direct, "snapshot")
+    expect(direct.locator(".practice-welcome")).to_have_count(0)
+    direct.close()
+
+
 def verify_desktop_bridge(context, url):
     # Exercise the official Tauri JS wrapper against a queue in this isolated context.
     context.add_init_script("""{
@@ -1141,7 +1231,8 @@ def verify_desktop_bridge(context, url):
           return Promise.resolve();
         }
         if (command === "desktop_new_project") {
-          window.open("/index.html?window=project-" + crypto.randomUUID(), "_blank");
+          const prefix = args.practice ? "project-practice-" : "project-blank-";
+          window.open("/index.html?window=" + prefix + crypto.randomUUID(), "_blank");
           return Promise.resolve();
         }
         if (command === "desktop_open_project") {
@@ -1154,7 +1245,8 @@ def verify_desktop_bridge(context, url):
         }
         if (command === "desktop_project_settings") {
           if (args.change) state.preferences[args.change.key] = args.change.value;
-          return Promise.resolve({...state.preferences});
+          return Promise.resolve({...state.preferences,
+            blankStart: currentView().label === "main" || currentView().label.startsWith("project-blank-")});
         }
         if ((command === "desktop_save_project" || command === "desktop_checkpoint") && args instanceof ArrayBuffer) {
           const offset = 4 + new DataView(args).getUint32(0, true);
@@ -1242,6 +1334,7 @@ def verify_desktop_bridge(context, url):
     def invoke(action, **args):
         return invoke_on(page, action, **args)
 
+    verify_desktop_onboarding(page, url, invoke_on)
     first_frame = context.new_page()
     first_frame.goto(url + "?window=project-open-first-frame")
     picture = ROOT / "docs/fixtures/M5AE-Image-Cache.mgcanvas"
