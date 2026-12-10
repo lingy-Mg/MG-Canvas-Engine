@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
+import {validateDocument} from "../core/document.ts";
 import type {MindMap,Topic} from "../core/document.ts";
 import {decodeProject,encodeProject} from "../platform/project.ts";
 import {AssetVault} from "../features/image-assets.ts";
@@ -23,7 +24,12 @@ test("topic style planning validates nullable overrides, changes only the stable
   assert.equal(next.topics[topic.id].childIds,topic.childIds);
   const e=new EditorSession(doc);assert(setTopicAppearance(e,ref,style));assert(!setTopicAppearance(e,ref,style));
   assert.equal(e.history.past.length,1);assert.equal((e.doc.objects[map.id] as MindMap).topics.desk.collapsed,true);
+  const edited=e.doc,reopened=decodeProject(encodeProject(edited,new AssetVault())).document.objects[map.id];
+  assert(reopened.kind==="mindmap");assert.deepEqual(reopened.topics[topic.id].appearance,style);
+  assert(setTopicAppearance(e,ref));e.undo();assert.equal(e.doc,edited);
   e.undo();assert.equal(encodeProject(e.doc,new AssetVault()),raw);
+  const invalid={...map,topics:{...map.topics,[topic.id]:{...topic,appearance:{width:-1}}}};
+  assert(validateDocument({...doc,objects:{...doc.objects,[map.id]:invalid}}).some(issue=>issue.path.includes("appearance")));
 });
 test("batch appearance preserves per-node overrides, validates all targets and shares topology",()=>{
   const base=withTopicAppearance(map,ref.topicId,{width:90})!,ids=[ref.topicId,"root"],parents=parentIndex(base);

@@ -39,7 +39,7 @@ test("image preview uses the same anchored box, projected bounds, and hit as one
 });
 
 test("current, original, and unlocked image proportions follow the explicit driving side",()=>{
-  const {editor:e,item}=setup({width:112,height:56,rotation:.123456789012345});
+  const {editor:e,item,vault}=setup({width:112,height:56,rotation:.123456789012345});
   const planned=(values:Parameters<typeof planImageTransform>[2])=>planImageTransform(e.doc,item,values)!.get(item.id) as ImageObject;
   assert.deepEqual(planned({...item.at,height:42,ratioDriver:"height"}),{...item,width:84,height:42});
   assert.deepEqual(planned({...item.at,width:144,ratioDriver:"width"}),{...item,width:144,height:72});
@@ -49,6 +49,15 @@ test("current, original, and unlocked image proportions follow the explicit driv
   const moved=planned({x:0,y:-24,imageRotation:0});assert.deepEqual(moved,{...item,at:{x:0,y:-24},rotation:0});
   assert.equal(planImageTransform(e.doc,item,{...item.at,width:112,height:56,lockRatio:true})?.size,0);
   assert.equal(imageCompanion(item,e.doc.assets[item.assetId],"height",56,false),112);
+  const unlock={...item.at,width:144,height:61,lockRatio:false,imageRotation:Math.PI/6};
+  const unlocked=planned(unlock);
+  assert(e.transformSelection(unlock));
+  assert.deepEqual(decodeProject(encodeProject(e.doc,vault)).document.objects[item.id],unlocked);
+  assert(e.transformSelection({...item.at,height:50,ratioDriver:"height",imageNaturalRatio:true,lockRatio:true}));
+  const restored=e.doc.objects[item.id];assert(restored.kind==="image");
+  assert.deepEqual([restored.width,restored.height,restored.lockAspect],[80,50,undefined]);
+  e.undo();assert.deepEqual(e.doc.objects[item.id],unlocked);
+  e.undo();assert.equal(e.doc.objects[item.id],item);
 });
 
 test("invalid, stale or overflowing image transforms leave history and revision untouched",()=>{

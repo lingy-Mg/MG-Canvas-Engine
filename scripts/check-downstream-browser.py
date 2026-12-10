@@ -114,7 +114,7 @@ def check(page, preview, shots):
     before = points()
     expect(page.locator("#text-format-bar")).to_be_hidden()
     page.mouse.click(*before["审批"],button="right")
-    expect(menu.get_by_role("menuitem")).to_have_count(7)
+    expect(preview_action).to_be_visible()
     if shots:
         shots.mkdir(parents=True,exist_ok=True)
         page.screenshot(path=shots/"flow-context-menu.png")

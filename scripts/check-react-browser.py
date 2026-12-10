@@ -552,11 +552,9 @@ def verify(context, url):
     expected = json.loads(FIXTURE.read_bytes())
     actual = page.evaluate("async () => (await mgCanvasTools.callTool('canvas_read')).structuredContent")
     assert actual["board"]["id"] == expected["document"]["id"]
-    expect(page.get_by_role("navigation", name="工程页面")).to_have_count(0)
-    withdrawn = {"format": expected["format"], "version": 2, "activePageId": "review",
-                 "pages": [expected | {"id": "review", "title": "校阅"}]}
+    unsupported = expected | {"version": 999}
     page.locator("#project-picker").set_input_files({
-        "name": "withdrawn.mgcanvas", "mimeType": "application/json", "buffer": json.dumps(withdrawn).encode(),
+        "name": "unsupported.mgcanvas", "mimeType": "application/json", "buffer": json.dumps(unsupported).encode(),
     })
     expect(page.locator("#status")).to_contain_text("不支持此项目格式")
     after = page.evaluate("async () => (await mgCanvasTools.callTool('canvas_read')).structuredContent")
@@ -597,7 +595,7 @@ def verify(context, url):
     archive = downloaded.value.path().read_bytes()
     assert archive.startswith(b"PK\x03\x04")
     saved = project_payload(archive)
-    assert saved["version"] == 1 and "pages" not in saved and "activePageId" not in saved
+    assert saved["version"] == 1
     assert saved["document"] == expected["document"] and saved["assets"] == expected["assets"]
     with page.expect_download() as downloaded:
         open_header_disclosure(page, "file-history")

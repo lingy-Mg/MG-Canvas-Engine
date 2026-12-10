@@ -116,6 +116,7 @@ test("map origin keeps local layout cache; local edit reprojects same map only",
   const state=createHistory(mixed),idx=new SceneProjection(state.doc),m=map(state.doc.objects["map-a"]);
   const oldLayout=layoutMap(m),neighbor=idx.all().find(g=>g.id==="map-b"),flow=idx.all().find(g=>g.id==="link-main");
   let r=apply(state,{op:"putObject",value:{...m,origin:p(84,-307)}});
+  assert.deepEqual(r.changeSet.updated,[m.id]);
   assert.deepEqual(r.changeSet.invalidatedMaps,[]);
   assert.deepEqual(idx.update(r.state.doc,r.changeSet),{mode:"incremental",projected:1});
   assert.strictEqual(layoutMap(map(r.state.doc.objects[m.id])),oldLayout);
@@ -123,6 +124,7 @@ test("map origin keeps local layout cache; local edit reprojects same map only",
   const moved=map(r.state.doc.objects[m.id]),root=moved.topics[moved.rootId];
   r=apply(r.state,{op:"putObject",value:{...moved,topics:{...moved.topics,[root.id]:{...root,collapsed:true}}}});
   assert.deepEqual(r.changeSet.invalidatedMaps,[m.id]);
+  assert.deepEqual(r.changeSet.invalidatedConnectors,[]);
   assert.deepEqual(idx.update(r.state.doc,r.changeSet),{mode:"incremental",projected:1});
   assert.strictEqual(idx.all().find(g=>g.id==="map-b"),neighbor);assert.strictEqual(idx.all().find(g=>g.id==="link-main"),flow);
   assert.equal(layoutMap(map(r.state.doc.objects[m.id])).length,1);equivalent(idx,r);

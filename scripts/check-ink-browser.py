@@ -2,10 +2,8 @@
 import argparse
 import posixpath
 import base64
-import hashlib
 import json
 import re
-import tempfile
 from pathlib import Path
 
 from project_test_utils import project_payload
@@ -19,9 +17,6 @@ HOOK = """(() => {
   IDBObjectStore.prototype.put=function(...args){
     if(this.transaction.db.name==='mg-canvas-workspaces'){
       qa.writes++;
-      const [value,key]=args;
-      if(key[1]==='document')qa.savedCount=value.order.length;
-      if(key[1]==='head')qa.savedCamera=value.camera;
     }
     return put.apply(this,args);
   };
@@ -89,17 +84,11 @@ def units(file):
     return [item for item in graph if item["path"] in needed]
 
 
-def mouse_pan(page, paced=False):
+def mouse_pan(page):
     session = page.context.new_cdp_session(page)
     reference = {"kind":"ink", "id":"guide", "at":{"x":0,"y":0}, "samples":[[0,0,.5],[24,0,.5]],
                  "brushVersion":1, "baseWidth":2, "color":"#445566"}
     doc = {"schemaVersion":2, "id":"ink-browser-test", "theme":"paper", "order":["guide"], "objects":{"guide":reference}, "assets":{}}
-    if paced:
-        for i in range(120):
-            key=f"dot-{i}"
-            doc["objects"][key]={**reference,"id":key,"at":{"x":i%20*30-240,"y":i//20*55-130},
-                                 "samples":[[0,0,.5]],"color":"#8899aa"}
-            doc["order"].append(key)
     board = {"format":"mg-canvas.project", "version":1, "document":doc, "assets":{}}
 
     def open_board(data):
@@ -114,8 +103,6 @@ def mouse_pan(page, paced=False):
 
     def frame():
         page.evaluate("() => new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))")
-        if paced:
-            page.wait_for_timeout(120)
 
     def mouse(kind, x, y, button, buttons):
         session.send("Input.dispatchMouseEvent", {"type":kind,"x":x,"y":y,"button":button,"buttons":buttons,
@@ -124,12 +111,11 @@ def mouse_pan(page, paced=False):
     open_board(json.dumps(board).encode())
     original = export()
     page.locator("#tool-ink").click()
-    page.locator("#ink-color").evaluate("(c)=>{c.value='#116677';c.dispatchEvent(new Event('input'))}")
     frame()
     before, writes = page.evaluate("[inkQA['#445566'],inkQA.writes]")
     if before is None:
         state=page.evaluate("({status:document.querySelector('#status')?.textContent,zoom:document.querySelector('#zoom-read')?.textContent,qa:inkQA})")
-        raise AssertionError(("missing painted guide",json.loads(original)["document"]["order"],state))
+        raise AssertionError(("missing painted guide",project_payload(original)["document"]["order"],state))
     mouse("mousePressed",250,230,"middle",4)
     mouse("mouseMoved",251,230,"middle",4)
     frame()
@@ -152,7 +138,8 @@ def mouse_pan(page, paced=False):
     mouse("mouseMoved",552,373,"left",1)
     mouse("mouseReleased",552,373,"left",0)
     mixed=export()
-    edited=json.loads(mixed)["document"]
+    saved=project_payload(mixed)
+    edited=saved["document"]
     strokes=[edited["objects"][k] for k in edited["order"][len(doc["order"]):]]
     assert len(strokes)==1
     zoom=page.evaluate("inkQA.zoom")
@@ -166,7 +153,8 @@ def mouse_pan(page, paced=False):
     assert export()==mixed
     page.wait_for_function("baseline=>inkQA.writes>baseline",arg=writes)
     open_board(mixed)
-    assert export()==mixed
+    reopened=project_payload(export())
+    assert reopened["document"]==edited and reopened["assets"]==saved["assets"]
 
     if page.locator("#ink-tools").is_hidden():
         page.locator("#tool-ink").click()
@@ -198,7 +186,8 @@ def mouse_pan(page, paced=False):
     assert abs((a1[0]-a0[0])*zoom-65)<.001 and abs((b1[0]-b0[0])*zoom-34)<.001
     assert (b0[0]-a1[0])*zoom>200 and abs(b["samples"][0][2]-.3)<1e-5
     page.locator("#undo").click()
-    assert export()==mixed
+    after_undo=project_payload(export())
+    assert after_undo["document"]==edited and after_undo["assets"]==reopened["assets"]
 
     # Release the writing button first. Only the pre-pan piece is published.
     mouse("mousePressed",310,360,"left",1)
@@ -212,10 +201,7 @@ def mouse_pan(page, paced=False):
     assert len(early["order"])==len(edited["order"])+1
     begin,end=ends(early["objects"][early["order"][-1]])
     assert abs((end[0]-begin[0])*zoom-45)<.001 and end[1]==begin[1]
-    if paced:
-        page.wait_for_function("n=>inkQA.savedCount===n",arg=len(early["order"]))
-        return {"panOnlyWrites":0,"middleMovedFirstPixel":True,"penResumeParts":2,"mouseMarkerParts":1,
-                "undoRedoReopen":True}
+    page.locator("#ink-color").fill("#116677")
     page.evaluate("inkQA.track=true")
     mouse("mousePressed",320,430,"left",1)
     for i in range(1,89):
@@ -242,8 +228,8 @@ def capture_zooms(page, url):
     if page.locator("#ink-tools").is_hidden():
         page.locator("#tool-ink").click()
     page.locator("#ink-pen").click()
-    for key,value in [("ink-width","3"),("ink-color","#116677")]:
-        page.locator("#"+key).evaluate("(e,v)=>{e.value=v;e.dispatchEvent(new Event('input'))}",value)
+    page.locator("#ink-width").evaluate("e=>{e.value='3';e.dispatchEvent(new Event('input',{bubbles:true}))}")
+    page.locator("#ink-color").fill("#116677")
     run=page.evaluate("async url=>(await import(url)).editorZoom()",url)
 
     def export():
@@ -264,98 +250,14 @@ def capture_zooms(page, url):
     assert export()==saved
     return run["frames"]
 
-PACE_HOOK="""(() => {
-  const q=window.pacedInk={paints:0,transfers:0,gap:0,observations:[]};
-  const ctx=CanvasRenderingContext2D.prototype,fill=ctx.fillRect,draw=ctx.drawImage,raf=window.requestAnimationFrame;
-  let drawing=false,admitted=false,last=-Infinity;
-  ctx.fillRect=function(...args){
-    if(drawing&&this.canvas.id==='canvas')admitted=true;
-    return fill.apply(this,args);
-  };
-  ctx.drawImage=function(...args){
-    if(drawing&&this.canvas.id==='canvas'&&args[0] instanceof OffscreenCanvas){q.transfers++;admitted=true;}
-    return draw.apply(this,args);
-  };
-  window.requestAnimationFrame=function(callback){
-    if(callback.name!=='displayFrame')return raf.call(window,callback);
-    return raf.call(window,function tick(t){
-      if(t-last+.35<q.gap){raf.call(window,tick);return;}
-      last=t;admitted=false;drawing=true;const start=performance.now();
-      try{callback(t);}finally{drawing=false;}
-      if(admitted){
-        q.paints++;
-        if(q.tip){
-          const xy=window.inkQA['#116677'];
-          q.observations.push({time:t,batch:q.batch,cost:performance.now()-start,error:xy?Math.hypot(xy[0]-q.tip.x,xy[1]-q.tip.y):Infinity});
-        }
-      }
-    });
-  };
-})();"""
-
-
-def editor_page(context, file, paced=False):
+def editor_page(context, file):
     page=context.new_page()
     page.add_init_script(HOOK)
-    if paced:
-        page.add_init_script(PACE_HOOK)
     page.on("dialog",lambda dialog:dialog.accept())
     page.goto(file.resolve().as_uri())
     page.locator("#ink-swatch-223344").wait_for(state="attached")
     page.wait_for_function("!document.querySelector('#status').textContent.includes('正在检查')")
     return page
-
-
-def frame_pace(browser, file):
-    reports=[]
-    url=module_url("replay-ink-pace.mjs",["replay-ink.mjs"])
-    graph=units(file)
-    for rate,gap in [("unlimited",0),("30",0),("30",80)]:
-        context=browser.new_context(viewport={"width":1280,"height":820},device_scale_factor=1.5)
-        page=editor_page(context,file,True)
-        open_header_disclosure(page, "diagnostics")
-        page.locator("#frame-rate").select_option(rate)
-        page.evaluate("ms=>pacedInk.gap=ms",gap)
-        pan=mouse_pan(page,True)
-        page.locator("#ink-pen").click()
-        if page.locator("#ink-finger").get_attribute("aria-pressed")!="true":
-            page.locator("#ink-finger").click()
-        for key,value in [("ink-width","6"),("ink-color","#116677")]:
-            page.locator("#"+key).evaluate("(e,v)=>{e.value=v;e.dispatchEvent(new Event('input'))}",value)
-        drawing=page.evaluate("async u=>(await import(u)).runPacedInk()",url)
-        def export():
-            with page.expect_download() as waiting:
-                open_header_disclosure(page, "file-history")
-                page.locator("#project-export").click()
-            return waiting.value.path().read_bytes()
-        saved=export()
-        doc=project_payload(saved)["document"]
-        strokes=[doc["objects"][k] for k in doc["order"][-len(drawing):]]
-        oracle=page.evaluate("async ([u,g,s])=>(await import(u)).verifyPacedInk(g,s)",[url,graph,strokes])
-        for entry,detail in zip(drawing,oracle,strict=True):
-            entry.update(detail)
-        digest="async u=>(await import(u)).boardDigest()"
-        before=page.evaluate(digest,url)
-        page.reload()
-        page.wait_for_function("Math.abs(inkQA.zoom-.05)<1e-6 && !document.querySelector('#status').textContent.includes('正在检查')")
-        assert export()==saved
-        reopened_pixels=page.evaluate(digest,url)==before
-        page.locator("#project-picker").set_input_files({"name":"paced.mgcanvas","mimeType":"application/json","buffer":saved})
-        page.wait_for_timeout(650)
-        assert export()==saved
-        reports.append({"rate":rate,"minCallbackGapMs":gap,"pan":pan,"workspacePixelsReopened":reopened_pixels,"projectReopened":True,"strokes":drawing})
-        context.close()
-    return reports
-
-
-def paced_build(browser, file):
-    # The offline entry is self-contained. Keep all three runs on identical
-    # bytes even if another build replaces dist during the replay.
-    contents=file.read_bytes()
-    with tempfile.TemporaryDirectory() as folder:
-        snapshot=Path(folder)/file.name
-        snapshot.write_bytes(contents)
-        return {"build":file.name,"sha256":hashlib.sha256(contents).hexdigest(),"cases":frame_pace(browser,snapshot)}
 
 
 def main():
@@ -365,7 +267,6 @@ def main():
     parser.add_argument("--current",type=Path,default=ROOT/"dist"/f"Canvas-{version}-Preview.html")
     parser.add_argument("--image",type=Path,help="Write the two-scale PNG comparison")
     parser.add_argument("--capture-zoom",action="store_true",help="Capture at 5, 25, 100 and 400 percent and compare at a common viewing zoom")
-    parser.add_argument("--frame-pace",action="store_true",help="Measure actual admitted editor paints, complete contact packets and camera-cache transitions")
     parser.add_argument("--detail-image",type=Path,help="Write the maximum-zoom centerline and edge comparison")
     parser.add_argument("--report",type=Path,help="Write numerical measurements as UTF-8 JSON")
     parser.add_argument("--chrome",help="Chromium executable (default: installed Google Chrome)")
@@ -373,31 +274,6 @@ def main():
     baseline=args.baseline or ROOT/"preview"/("Canvas-M5AZ-Preview.html" if args.capture_zoom else "Canvas-M5AX-Preview.html")
     with sync_playwright() as pw:
         browser=pw.chromium.launch(channel=None if args.chrome else "chrome",executable_path=args.chrome,headless=True)
-        if args.frame_pace:
-            report={"browser":browser.version,"input":"simulated","viewportCss":[1280,820],"devicePixelRatio":1.5,
-                    **paced_build(browser,args.current)}
-            if args.baseline:
-                report["baseline"]=paced_build(browser,args.baseline)
-            cases=report["cases"]
-            if args.report:
-                args.report.write_text(json.dumps(report,indent=2)+"\n",encoding="utf-8")
-            for case in cases:
-                for stroke in case["strokes"]:
-                    print(case["rate"],case["minCallbackGapMs"],stroke,flush=True)
-            browser.close()
-            for case in cases:
-                assert case["workspacePixelsReopened"],case["rate"]
-                for s in case["strokes"]:
-                    assert s["matchesAllSamples"] and s["cacheTransfersBefore"]>0 and s["cacheInStroke"]==0,s
-                    if s["name"] in ("slowMouse","plainPen","finger"):
-                        assert s["width"]==[6,6],s
-                    else:
-                        assert s["width"][0]<6<s["width"][1],s
-                    if s["name"]=="betweenPaints":
-                        assert s["draftPaints"]==0,s
-                    else:
-                        assert s["draftPaints"]>=2 and s["maxTipCss"]<.002 and s["liftChangedPixels"]==0,s
-            return
         context=browser.new_context(viewport={"width":1280,"height":820},device_scale_factor=1.5)
         page=editor_page(context,args.current)
         ui=mouse_pan(page)

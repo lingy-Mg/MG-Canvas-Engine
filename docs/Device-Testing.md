@@ -61,4 +61,6 @@ pwsh -File scripts/check-installed-desktop.ps1 -Installer "安装包路径.exe" 
 
 调试触控和窄屏适配时，在测试机运行 `npm run desktop:assets`，再运行 `npm run preview -- --lan 192.168.1.20`。将示例地址换成测试机当前的局域网 IPv4，在同一局域网的手机上打开终端给出的网址，结束后用 Ctrl+C 关闭服务。
 
+构建后可用 `python scripts/check-workspace-browser.py dist/Canvas-M5BE-Preview.html --channel chrome` 检查从 400 × 420 起的 Windows 工作台布局，以及 320 像素宽度下的模拟触控滚动。
+
 用 Android Chrome 或 iPhone Safari 核对单指拖动、双指缩放和松开一指后的行为。切换横竖屏并唤起中文键盘，检查节点编辑、工具栏焦点和项目文件导出重开。可使用同一份会议室工程比较不同设备的结果。[会议室样例](fixtures/Meeting-Room-Mobile-QA.mgcanvas)

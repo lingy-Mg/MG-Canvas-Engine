@@ -96,20 +96,6 @@ test("a dangling deletion is rejected and legal multi-patch detach/delete undo r
   assert.deepEqual(undo(detached.state).state.doc.objects["link-main"], link);
 });
 
-test("fold invalidates only its map; moving the whole map only changes transform", () => {
-  const initial = createHistory(mixed);
-  const map = mixed.objects["map-a"];
-  const fold = dispatch(initial, { label: "fold", patches: [{ op: "putObject", value: {
-    ...map, topics: { ...map.topics, "root-a": { ...map.topics["root-a"], collapsed: true } },
-  } }] });
-  assert.deepEqual(fold.changeSet.invalidatedMaps, ["map-a"]);
-  assert.deepEqual(fold.changeSet.invalidatedConnectors, []);
-  assert.strictEqual(fold.state.doc.objects["map-b"], initial.doc.objects["map-b"]);
-  const move = dispatch(initial, { label: "move", patches: [{ op: "putObject", value: { ...map, origin: { x: 31, y: 22 } } }] });
-  assert.deepEqual(move.changeSet.updated, ["map-a"]);
-  assert.deepEqual(move.changeSet.invalidatedMaps, []);
-});
-
 test("image + asset transaction stays atomic, immutable and redoable; new edit clears redo", () => {
   const initial = createHistory(mixed);
   const input = { ...mixed.objects.picture, id: "extra-image", assetId: "extra-asset", at: { x: 2, y: 3 } };

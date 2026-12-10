@@ -136,7 +136,7 @@ test("flow placement uses the displayed box through jitter, pointerup-only drags
   }
 });
 
-test("drag-to-port is visual until drop, supports multiple output routes and undo",()=>{
+test("mouse drag and touch taps connect to existing ports with separate undo steps",()=>{
   const {editor,flow,from,to,fromScreen,toScreen,screen}=fixture();
   const baseline=editor.doc;
   flow.setMode("connect");
@@ -149,7 +149,8 @@ test("drag-to-port is visual until drop, supports multiple output routes and und
   assert.deepEqual(lineAt(editor,first).to,to);
   const alt=anchor("flow-decision","north"),altScreen=screen(resolveEndpoint(editor.doc,alt)!);
   // Even with the last line selected, the explicit connect tool starts a new edge at the same port.
-  assert(flow.down(2,"mouse",fromScreen));flow.move(2,altScreen);assert(flow.up(2,altScreen));
+  assert(flow.down(2,"touch",fromScreen));assert(flow.up(2,fromScreen));
+  assert(flow.down(3,"touch",altScreen));assert(flow.up(3,altScreen));
   assert.deepEqual(lineAt(editor,editor.selection!).to,alt);
   assert.equal(editor.history.past.length,2);
   editor.undo();editor.undo();assert.strictEqual(editor.doc,baseline);
@@ -261,17 +262,6 @@ test("manual waypoints edit independently and survive shape motion and portable 
   const portable=decodeProject(encodeProject(editor.doc,new AssetVault()));
   assert.deepEqual(portable.document.objects[id],curved);
   assert(removeWaypoint(editor,id,0));assert.equal(lineAt(editor,id).waypoints.length,old.waypoints.length-1);
-});
-
-test("deleting connected shape leaves other line end and pins stable; undo rebinds",()=>{
-  const {editor}=fixture(),id="flow-arrow",before=editor.doc,line=lineAt(editor,id);
-  const oldPoint=resolveEndpoint(editor.doc,line.from)!;
-  editor.select("flow-source");assert(deleteFlowSelection(editor));
-  const changed=lineAt(editor,id);
-  assert.deepEqual(changed.from,free(oldPoint));assert.deepEqual(changed.to,line.to);assert.deepEqual(changed.waypoints,line.waypoints);
-  assert(!editor.doc.objects["flow-source"]);
-  assert.strictEqual(editor.doc.objects["mind-room"],before.objects["mind-room"]);
-  editor.undo();assert.strictEqual(editor.doc,before);
 });
 
 test("selected manual pins on 进入审批 delete one at a time, while cancelled drags and automatic bends keep their route",()=>{

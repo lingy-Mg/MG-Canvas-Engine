@@ -5,6 +5,7 @@ import {DEFAULT_CONNECTOR_STROKE,resolveEndpoint} from "../core/document.ts";
 import type {BoardDocument,Connector} from "../core/document.ts";
 import {bindPropertyColor} from "../app/property-color.ts";
 import {EditorSession} from "../session/editor.ts";
+import {buildScene,hitTest} from "../scene/board.ts";
 import {SceneProjection} from "../scene/projector.ts";
 import {FlowInput} from "../features/flow-input.ts";
 import {flowHandles,planConnectorStyle,styleConnector} from "../features/flow.ts";
@@ -21,6 +22,8 @@ const withLine=(line:Connector):BoardDocument=>({...board,objects:{...board.obje
 
 test("connector width alone preserves named stroke, bindings and pins; absent and explicit default widths remain distinct",()=>{
   const {strokeWidth,...old}=initial,doc=withLine(old);
+  const group=buildScene(doc,undefined,[old.id])[0],path=group.items.find(item=>item.kind==="path");
+  assert.equal(path?.width,DEFAULT_CONNECTOR_STROKE);
   assert.equal(planConnectorStyle(doc,old,{...appearance(old),strokeWidth:DEFAULT_CONNECTOR_STROKE}),old);
   for(const width of [.25,3,64]){
     const next=planConnectorStyle(doc,old,{...appearance(old),strokeWidth:width});assert(next);
@@ -65,9 +68,14 @@ test("twelve arrow and route combinations share projected endpoints and paint, w
 
 test("combined connector property edits commit once, restore exact source with undo, and reopen with manual bends on switching back",()=>{
   const editor=new EditorSession(board,camera),line=asLine(editor.doc),before=encodeProject(editor.doc,vault);
-  const style={label:"审批",stroke:"#000000",strokeWidth:6,arrow:"both",routing:"straight"} as const;
+  const style={label:"审批",stroke:"#000000",strokeWidth:25,arrow:"both",routing:"straight"} as const;
   const candidate=planConnectorStyle(editor.doc,line,style);assert(candidate);assert(styleConnector(editor,line.id,style));
   assert.equal(editor.history.past.length,1);assert.deepEqual(asLine(editor.doc),candidate);
+  const group=buildScene(editor.doc,undefined,[line.id])[0],path=group.items.find(item=>item.kind==="path");
+  assert(path&&path.points.length===2);
+  const [a,b]=path.points,distance=Math.hypot(b.x-a.x,b.y-a.y);
+  const withinStroke={x:(a.x+b.x)/2+8*(a.y-b.y)/distance,y:(a.y+b.y)/2+8*(b.x-a.x)/distance};
+  assert.equal(hitTest([group],withinStroke,0),line.id);
   for(const id of board.order.filter(id=>id!==line.id))assert.deepEqual(editor.doc.objects[id],board.objects[id]);
   const after=encodeProject(editor.doc,vault),reopen=new EditorSession(decodeProject(after).document,camera);
   assert.deepEqual(asLine(reopen.doc),candidate);assert(styleConnector(reopen,line.id,{...style,routing:"orthogonal"}));
