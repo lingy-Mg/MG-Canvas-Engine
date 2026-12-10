@@ -127,7 +127,8 @@ import {boardNoteEntries,noteEntry} from "./element-note-view.ts";
 import {ElementNoteBubbles,noteOverlapsMindBranches} from "./element-note-bubbles.ts";
 import { topicBox,topicStructureView,topicTier } from "../features/mindmap-layout.ts";
 import { demo,demoTitle } from "./demo.ts";
-import {createBookSwapPractice,practiceParent,welcomeSeen,welcomeSeenKey} from "./book-swap-practice.ts";
+import {createBookSwapPractice,practiceParent,welcomeHiddenKey,welcomeSeen,welcomeSeenKey} from "./book-swap-practice.ts";
+import {placePracticeGuide} from "./practice-guide-placement.ts";
 import { attachBridge, watchInspector } from "./cli-bridge.ts";
 import {attachDesktopBridge,bindDesktopProject,checkpointDesktop,closeDesktopProject,desktopProjectPreferences,desktopProjectUpdate,isNewNativeWindow,listDesktopDrafts,newDesktopProject,openDesktopFile,openDesktopMindMap,readDesktopDraft,readDesktopProjectData,saveDesktopExport,saveDesktopProject,setDesktopTheme,showDesktopProjectRecovery,usesNativeWorkspace,usesWindowsProjectFiles} from "./desktop-bridge.ts";
 import {desktopMaximized,isPracticeWindow,minimizeDesktopWindow,toggleDesktopMaximized} from "./desktop-bridge.ts";
@@ -1478,6 +1479,7 @@ function placeOverlay(previewingConnection=false){
       const {min,max}=boxBounds(row.box),a=worldToScreen(min,editor.camera),b=worldToScreen(max,editor.camera);
       Object.assign(practiceTarget.style,{left:(a.x-4)+"px",top:(a.y-4)+"px",width:(b.x-a.x+8)+"px",height:(b.y-a.y+8)+"px"});
     }
+    if(practice?.visible)placePracticeGuide(root);
   }
 }
 function practiceParentRow(){
@@ -4631,6 +4633,14 @@ if(desktop){
   ui.on("practice-dismiss","click",()=>{
     if(practice)practice.visible=false;
     ui.onboarding.set(undefined);invalidate();canvas.focus({preventScroll:true});
+  });
+  ui.on("practice-hide-welcome","click",()=>{
+    try{localStorage.setItem(welcomeHiddenKey,"1");}
+    catch{showCanvasNotice("已关闭提示。本机未能保存「不再显示」设置。");}
+    dismissWelcome();canvas.focus({preventScroll:true});
+  });
+  listen(window,"storage",event=>{
+    if(event.key===welcomeHiddenKey&&event.newValue==="1")dismissWelcome();
   });
   ui.on("practice-new","click",async()=>{
     if(launching)return;

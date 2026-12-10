@@ -44,10 +44,9 @@ button:disabled{cursor:default;opacity:.45}
 }
 #workspace.native-workspace{grid-template-areas:"viewport";grid-template-rows:minmax(0,1fr)}
 #workspace.windows-workspace{grid-template-areas:"header" "viewport";grid-template-rows:var(--desktop-toolbar-height) minmax(0,1fr)}
-#workspace.windows-workspace:has(.practice-guide){grid-template-areas:"header" "guide" "viewport";grid-template-rows:var(--desktop-toolbar-height) auto minmax(0,1fr)}
 .practice-welcome,.practice-guide{background:var(--surface);color:var(--text)}
 #workspace:has(#desktop-file-center[open]) :is(.practice-welcome,.practice-guide){visibility:hidden}
-#workspace:has([data-practice-step=add]) #flow-help{display:none}
+#workspace:has(.practice-guide) #flow-help{display:none}
 .practice-welcome{
   grid-area:viewport;place-self:center;position:relative;z-index:3;width:min(360px,calc(100% - 32px));
   border:1px solid var(--line);border-radius:12px;padding:20px;box-shadow:var(--toolbar-shadow)
@@ -55,23 +54,52 @@ button:disabled{cursor:default;opacity:.45}
 .practice-welcome h2{margin:0;font-size:18px;color:var(--head)}
 .practice-welcome p{margin:6px 0 16px;color:var(--secondary)}
 .practice-guide{
-  grid-area:guide;display:flex;flex-wrap:wrap;align-items:center;gap:6px 16px;padding:8px var(--space);
-  border-bottom:1px solid var(--line)
+  position:fixed;z-index:6;left:var(--space);top:calc(var(--desktop-toolbar-height) + var(--space));
+  width:286px;padding:15px 16px;border:1px solid var(--focus);border-radius:10px;
+  box-shadow:0 6px 22px var(--shadow-lg)
 }
-.practice-copy{flex:1 1 300px;min-width:0;overflow-wrap:anywhere}
-.practice-copy strong{margin-inline-end:10px;color:var(--accent-ink)}
+.practice-guide[data-tail]{left:var(--guide-x);top:var(--guide-y)}
+.practice-guide[data-tail]::before{
+  content:"";position:absolute;width:10px;height:10px;background:var(--surface);border:solid var(--focus);
+  pointer-events:none;transform:translate(-50%,-50%) rotate(45deg)
+}
+.practice-guide[data-tail=left]::before{left:0;top:var(--guide-tip);border-width:0 0 1px 1px}
+.practice-guide[data-tail=right]::before{left:100%;top:var(--guide-tip);border-width:1px 1px 0 0}
+.practice-guide[data-tail=top]::before{left:var(--guide-tip);top:0;border-width:1px 0 0 1px}
+.practice-guide[data-tail=bottom]::before{left:var(--guide-tip);top:100%;border-width:0 1px 1px 0}
+.practice-copy{min-width:0;overflow-wrap:anywhere}
+.practice-progress{color:var(--accent-ink);font-size:12px;font-weight:650}
+.practice-copy h2{margin:5px 0 2px;color:var(--head);font-size:17px;line-height:1.35}
+.practice-copy p{margin:0;color:var(--secondary)}
+.practice-guide .practice-actions{margin-top:12px}
 #practice-saved-path{display:block;font-size:12px;color:var(--muted);max-height:3em;overflow:auto;user-select:text}
-.practice-actions{display:flex;gap:6px;align-items:center}
+.practice-actions{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 .practice-actions button{padding:4px 9px;border-radius:6px;border:1px solid var(--line);background:var(--surface)}
+.practice-actions .practice-quiet,.practice-guide #practice-dismiss{border-color:transparent;color:var(--muted)}
+.practice-welcome .practice-quiet{margin-inline-start:auto}
+.practice-actions .ui-icon{width:15px;height:15px;vertical-align:-3px;margin-inline-end:5px}
 .practice-actions button:hover{background:var(--hover)}
 .practice-actions .practice-primary{background:var(--dock-selected);border-color:var(--dock-selected);color:var(--dock-on-selected)}
 .practice-actions .practice-primary:hover{background:var(--blue-hover)}
 #practice-target{
-  position:absolute;pointer-events:none;z-index:1;border:2px dashed var(--focus);border-radius:9px;
-  outline:1px solid var(--surface)
+  position:absolute;pointer-events:none;z-index:1;border:2px solid var(--focus);border-radius:9px;
+  outline:2px solid var(--surface);box-shadow:0 0 0 7px color-mix(in srgb,var(--focus) 24%,transparent)
 }
 #workspace:has([data-practice-step=add]) #topic-quick-child,
-#workspace:has([data-practice-step=save]) .desktop-toolbar [data-workbench-command=save]{outline:2px solid var(--focus);outline-offset:2px}
+#workspace:has([data-practice-step=save]) .desktop-toolbar [data-workbench-command=save]{
+  outline:2px solid var(--focus);outline-offset:2px;box-shadow:0 0 0 7px color-mix(in srgb,var(--focus) 24%,transparent)
+}
+@media(max-width:720px),(max-height:500px){
+  #workspace.windows-workspace:has(.practice-guide){grid-template-areas:"header" "guide" "viewport";grid-template-rows:var(--desktop-toolbar-height) auto minmax(0,1fr)}
+  .practice-guide{
+    grid-area:guide;position:static;display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;
+    width:auto;padding:8px var(--space);border:0;border-bottom:1px solid var(--line);border-radius:0;box-shadow:none
+  }
+  .practice-guide::before{display:none}
+  .practice-copy{flex:1 1 250px}
+  .practice-copy h2{font-size:15px;margin:2px 0}
+  .practice-guide .practice-actions{margin:0}
+}
 .desktop-toolbar{
   --header-inset:var(--desktop-toolbar-inset);--command-width:32px;
   grid-area:header;position:relative;z-index:8;display:flex;align-items:center;gap:8px;

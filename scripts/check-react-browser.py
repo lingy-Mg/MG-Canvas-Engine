@@ -1133,13 +1133,16 @@ def verify_desktop_onboarding(page, url, invoke_on):
     practice = popup.value
     guide = practice.locator(".practice-guide")
     expect(guide).to_have_attribute("data-practice-step", "select")
+    expect(guide).to_contain_text("第 1 步，共 3 步")
     expect(page.locator(".practice-welcome")).to_have_count(0)
     target = practice.locator("#practice-target")
     expect(target).to_be_visible()
+    expect(practice.locator(".practice-guide[data-tail]")).to_be_visible()
     practice.screenshot(path=shots / "select-people.png")
     box = target.bounding_box()
     practice.mouse.click(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
     expect(guide).to_have_attribute("data-practice-step", "add")
+    expect(guide).to_contain_text("第 2 步，共 3 步")
     practice.screenshot(path=shots / "add-child.png")
     practice.locator("#topic-quick-child").click()
     field = practice.locator("textarea.inline-text")
@@ -1152,9 +1155,16 @@ def verify_desktop_onboarding(page, url, invoke_on):
     practice.wait_for_timeout(70)  # The candidate-confirmation Enter belongs to the IME.
     field.press("Enter")
     expect(guide).to_have_attribute("data-practice-step", "save")
+    expect(guide).to_contain_text("第 3 步，共 3 步")
+    expect(practice.locator("#flow-help")).to_be_hidden()
+    expect(guide).to_have_attribute("data-tail", "top")
+    page.evaluate("localStorage.setItem('mg-canvas:workspace-theme', 'light')")
+    expect(practice.locator("html")).to_have_attribute("data-workspace-theme", "light")
+    practice.screenshot(path=shots / "save-practice.png")
+    page.evaluate("localStorage.removeItem('mg-canvas:workspace-theme')")
     practice.wait_for_function("() => desktopTestFiles.checkpoints.length > 0")
     assert practice.evaluate("desktopTestFiles.saves.length") == 0
-    save = practice.get_by_role("button", name="保存到工程文件")
+    save = guide.get_by_role("button", name="保存练习", exact=True)
     save.click()
     practice.wait_for_function("() => desktopTestFiles.saves.length === 1")
     assert practice.evaluate("desktopTestFiles.saves[0].mode") == "choose"
@@ -1211,6 +1221,26 @@ def verify_desktop_onboarding(page, url, invoke_on):
     invoke_on(direct, "snapshot")
     expect(direct.locator(".practice-welcome")).to_have_count(0)
     direct.close()
+
+    page.evaluate("localStorage.removeItem('mg-canvas:book-swap-welcome-v1')")
+    opted_out = page.context.new_page()
+    opted_out.goto(url + "?window=project-blank-opt-out")
+    opted_out.get_by_role("button", name="不再显示").press("Enter")
+    expect(opted_out.locator("#canvas")).to_be_focused()
+    expect(opted_out.locator(".practice-welcome")).to_have_count(0)
+    # The explicit preference also suppresses a future welcome with a fresh seen marker.
+    opted_out.evaluate("localStorage.removeItem('mg-canvas:book-swap-welcome-v1')")
+    opted_out.close()
+    later = page.context.new_page()
+    later.goto(url + "?window=project-blank-later")
+    invoke_on(later, "snapshot")
+    expect(later.locator(".practice-welcome")).to_have_count(0)
+    later.locator("#desktop-file").click()
+    with later.expect_popup() as popup:
+        later.get_by_role("button", name="入门练习").click()
+    expect(popup.value.locator(".practice-guide")).to_have_attribute("data-practice-step", "select")
+    popup.value.close()
+    later.close()
 
 
 def verify_desktop_bridge(context, url):

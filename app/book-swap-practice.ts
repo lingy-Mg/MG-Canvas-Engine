@@ -7,8 +7,9 @@ import type {TopicRef} from "../features/mindmap.ts";
 export const practiceParent={mapId:"prep",topicId:"people"} as const;
 export type PracticeStep="select"|"add"|"write"|"save"|"done"|"missing";
 export const welcomeSeenKey="mg-canvas:book-swap-welcome-v1";
+export const welcomeHiddenKey="mg-canvas:hide-practice-welcome";
 export function welcomeSeen(){
-  try{return Boolean(localStorage.getItem(welcomeSeenKey));}
+  try{return localStorage.getItem(welcomeHiddenKey)==="1"||Boolean(localStorage.getItem(welcomeSeenKey));}
   catch{return false;}
 }
 
