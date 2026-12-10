@@ -2,15 +2,17 @@ import {useEffect,useState} from "react";
 import {getDesktopVersion} from "../desktop-bridge.ts";
 import {BrandMark} from "./BrandMark.tsx";
 import {Control,useView,useWorkspace} from "./Controls.tsx";
+import {DesktopAiGuide} from "./DesktopAiGuide.tsx";
 import {HeaderGlyph,WorkspaceViewMenu} from "./HeaderCanvasActions.tsx";
 import type {DesktopFilePage} from "./workspace-ui.ts";
 
-const pages:Record<DesktopFilePage,{label:string;glyph:string}>={
-  start:{label:"开始",glyph:"layers"},
-  new:{label:"新建",glyph:"plus"},
-  open:{label:"打开",glyph:"file"},
-  recover:{label:"恢复",glyph:"history"},
-  export:{label:"导出",glyph:"upload"},
+const pages:Record<DesktopFilePage,{label:string;title:string;glyph:string}>={
+  start:{label:"开始",title:"开始",glyph:"layers"},
+  new:{label:"新建",title:"新建画板",glyph:"plus"},
+  open:{label:"打开",title:"打开工程",glyph:"file"},
+  recover:{label:"恢复",title:"恢复画板",glyph:"history"},
+  export:{label:"导出",title:"导出画板",glyph:"upload"},
+  ai:{label:"AI",title:"如何使用 AI",glyph:"sparkles"},
 };
 
 function DesktopAction({command,label,glyph,shortcut,description,icon=false,primary=false}:{
@@ -117,7 +119,7 @@ function DesktopFileCenter(){
       <div id="desktop-file-content" className="desktop-file-content">
         <div className="desktop-file-inner">
           <header className="desktop-file-heading">
-            <h1 id="desktop-file-title">{page==="new"?"新建画板":page==="open"?"打开工程":page==="recover"?"恢复画板":page==="export"?"导出画板":"开始"}</h1>
+            <h1 id="desktop-file-title">{pages[page].title}</h1>
             {page==="start"&&version&&<p className="desktop-app-version">版本 {version}</p>}
           </header>
           {(page==="start"||page==="new"||page==="open")&&<div className="desktop-file-cards">
@@ -129,6 +131,7 @@ function DesktopFileCenter(){
           {(page==="start"||page==="open")&&<RecentProjects/>}
           {page==="recover"&&<RecoverProjects/>}
           {page==="export"&&<ExportProjects/>}
+          {page==="ai"&&<DesktopAiGuide/>}
         </div>
       </div>
     </div>

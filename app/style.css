@@ -134,6 +134,20 @@ button:disabled{cursor:default;opacity:.45}
 .desktop-file-card small,.desktop-recent-row small{margin-block-start:3px;color:var(--muted);font-size:12px}
 .desktop-file-section{margin-block-start:26px}
 .desktop-file-section h2{margin:0 0 10px;color:var(--head);font-size:15px;font-weight:650}
+.desktop-ai-guide p{margin:0 0 10px;color:var(--muted);line-height:1.6}
+.desktop-ai-guide .desktop-ai-intro{color:var(--text);font-size:15px}
+.desktop-ai-guide .desktop-ai-snippet+p{margin-block-start:10px}
+.desktop-ai-snippets{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:12px}
+.desktop-ai-snippet{min-width:0;padding:12px;border:1px solid var(--line);border-radius:10px;background:var(--surface)}
+.desktop-ai-snippet-heading{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px 12px}
+.desktop-ai-snippet-heading strong{color:var(--head);font-size:13px}
+.desktop-ai-copy.button{display:inline-flex;align-items:center;gap:5px;padding:4px 8px;min-height:30px}
+.desktop-ai-copy .ui-icon{width:15px;height:15px}
+.desktop-ai-snippet code{
+  display:block;margin-block-start:8px;padding:8px 10px;border-radius:6px;
+  background:var(--well);color:var(--text);font-size:12px;line-height:1.55;overflow-wrap:anywhere;user-select:text
+}
+.desktop-ai-copy-status:not(:empty){margin-block-start:7px;color:var(--muted);font-size:12px}
 .desktop-file-empty{margin:0;padding:14px 16px;color:var(--muted);border:1px dashed var(--line);border-radius:10px}
 .desktop-file-section+.desktop-file-cards{margin-block-start:14px}
 .desktop-recent-list{margin:0;padding:4px;list-style:none;border:1px solid var(--line);border-radius:12px;background:var(--surface)}

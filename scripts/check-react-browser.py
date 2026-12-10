@@ -953,6 +953,29 @@ def verify_windows_file_center(page):
     center.get_by_role("button", name="导出", exact=True).click()
     expect(center.get_by_role("heading", name="导出画板", exact=True)).to_be_visible()
     expect(center.get_by_role("button", name="PowerPoint")).to_be_visible()
+    ai = center.get_by_role("navigation", name="文件操作").get_by_role("button", name="AI", exact=True)
+    ai.press("Enter")
+    expect(ai).to_have_attribute("aria-current", "page")
+    expect(center.get_by_role("heading", name="如何使用 AI", exact=True)).to_be_visible()
+    expect(center.get_by_role("heading", name="导出画板", exact=True)).to_have_count(0)
+    expect(center.get_by_role("heading", name="让 AI 操作当前画板")).to_be_visible()
+    page.context.grant_permissions(["clipboard-read", "clipboard-write"])
+    center.get_by_role("button", name="复制 Codex 安装命令").click()
+    expect(center.get_by_text("已复制", exact=True)).to_be_visible()
+    assert page.evaluate("navigator.clipboard.readText()") == (
+        "npx skills add lingy-Mg/MG-Canvas-Engine --skill mg-canvas-diagrams -a codex --copy"
+    )
+    center.get_by_role("button", name="复制 Claude Code 安装命令").click()
+    expect(center.get_by_text("已复制", exact=True)).to_have_count(2)
+    assert page.evaluate("navigator.clipboard.readText()") == (
+        "npx skills add lingy-Mg/MG-Canvas-Engine --skill mg-canvas-diagrams -a claude-code --copy"
+    )
+    size = page.viewport_size
+    page.set_viewport_size({"width": 320, "height": 400})
+    content = center.locator("#desktop-file-content")
+    assert content.evaluate("el => el.scrollWidth === el.clientWidth")
+    expect(center.get_by_role("button", name="复制示例提示词")).to_be_enabled()
+    page.set_viewport_size(size)
     page.keyboard.press("Escape")
     expect(center).to_be_hidden()
     expect(trigger).to_be_focused()
