@@ -391,7 +391,7 @@ def verify_png_export(context, url):
     seed = json.loads((FIXTURE.parent / "M5AF-Layer-Search.mgcanvas").read_bytes())
     shape = seed["document"]["objects"]["s-0"]
     shape.update(at={"x": -200, "y": -100}, label="中文细节")
-    remote = shape | {"id": "far", "at": {"x": 5000, "y": 0}, "label": "远处图层"}
+    remote = shape | {"id": "far", "at": {"x": 9748, "y": 6869}, "label": "远处图层"}
     seed["document"].update(objects={"s-0": shape, "far": remote}, order=["s-0", "far"])
     page.locator("#project-picker").set_input_files({
         "name": "高清画板.mgcanvas", "mimeType": "application/json",
@@ -408,12 +408,19 @@ def verify_png_export(context, url):
         expect(scale).to_be_focused()
 
     open_export()
-    expect(dialog.locator("#png-export-size")).to_have_text("5358 × 200 像素")
     scale.select_option("4")
-    expect(dialog.get_by_role("status").last).to_contain_text("超过导出上限")
-    expect(submit).to_be_disabled()
+    expect(dialog.locator("#png-export-size")).to_have_text("40424 × 28276 像素")
+    expect(submit).to_be_enabled()
     page.keyboard.press("Escape")
     expect(dialog).to_be_hidden()
+
+    open_export()
+    expect(scale).to_have_value("1")
+    expect(dialog.locator("#png-export-size")).to_have_text("10106 × 7069 像素")
+    with page.expect_download() as result:
+        submit.click()
+    expect(dialog).to_be_hidden()
+    assert png_size(result.value.path().read_bytes()) == (10106, 7069)
 
     layer = page.locator('#layers [data-id="far"]')
     if not layer.is_visible():

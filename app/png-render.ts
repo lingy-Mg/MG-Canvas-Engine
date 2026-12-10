@@ -21,8 +21,7 @@ export function boardPngFrame(bounds:PngFrame["bounds"],scale:BoardPngScale){
   const baseHeight=bounds?Math.max(1,Math.ceil(bounds.max.y-bounds.min.y))+2*padding:192;
   const width=baseWidth*scale,height=baseHeight*scale;
   const offset=bounds?{x:(padding-bounds.min.x)*scale,y:(padding-bounds.min.y)*scale}:{x:width/2,y:height/2};
-  const fits=width<=16384&&height<=16384&&width*height<=16777216;
-  return {width,height,scale,offset,bounds,fits};
+  return {width,height,scale,offset,bounds};
 }
 
 class RenderFailure extends Error {
@@ -96,6 +95,7 @@ export async function paintBoardPng(canvas:HTMLCanvasElement,scene:Scene,
       if(pixels>MAX_CACHE_PIXELS)throw new RenderFailure("TOO_LARGE","Image bitmap budget exceeded. Render an individual object.");
     }
     view.setTheme("light");view.size(width/ratio,height/ratio,ratio);
+    if(canvas.width!==width||canvas.height!==height)throw new Error("Canvas cannot allocate the requested PNG dimensions");
     view.draw(scene,{zoom:scale/ratio,offset:{x:offset.x/ratio,y:offset.y/ratio}},[],undefined,id=>bitmaps.get(id));
     const png=await new Promise<Blob|null>(resolve=>canvas.toBlob(resolve,"image/png"));
     if(!png)throw new Error("Canvas PNG encoding failed");

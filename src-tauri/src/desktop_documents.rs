@@ -125,8 +125,9 @@ impl DocumentExportFormat {
 
     pub fn valid_bytes(self, bytes: &[u8]) -> bool {
         let limit = match self {
+            Self::Png => usize::MAX,
             Self::Markdown | Self::Html => 2 * PROJECT_LIMIT,
-            Self::Png | Self::ProjectArchive | Self::EditableProject => PROJECT_LIMIT,
+            Self::ProjectArchive | Self::EditableProject => PROJECT_LIMIT,
             _ => MAX_EXPORT_BYTES,
         };
         bytes.len() <= limit

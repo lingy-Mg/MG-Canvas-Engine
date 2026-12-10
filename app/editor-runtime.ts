@@ -5046,8 +5046,7 @@ function showPngSize(){
   const frame=selectedPngFrame();
   if(!frame)return;
   ui.patch("png-export-size",{caption:`${frame.width} × ${frame.height} 像素`});
-  ui.patch("png-export-submit",{disabled:!frame.fits});
-  pngExportStatus(frame.fits?"":frame.scale===1?"画板尺寸超过 PNG 导出上限。":"图片尺寸超过导出上限，请选择较低倍率。");
+  pngExportStatus();
 }
 ui.on("project-export-png","click",async ()=>{
   if(!canUseMindMapFile()||importsBusy()||root.querySelector("dialog[open]"))return;
@@ -5069,7 +5068,7 @@ listen(pngDialog,"close",()=>{if(!pngDialog.open)pngPlan=undefined;});
 listen(required("png-export-form"),"submit",async event=>{
   event.preventDefault();
   const plan=pngPlan,frame=selectedPngFrame();
-  if(!pngDialog.open||!plan||!frame?.fits||choosingDesktopFile)return;
+  if(!pngDialog.open||!plan||!frame||choosingDesktopFile)return;
   const {doc,scene,hidden}=plan;
   if(doc!==editor.doc||hidden!==editor.hiddenIds){
     pngExportStatus("画板内容已更新，请关闭窗口后重新导出。");
