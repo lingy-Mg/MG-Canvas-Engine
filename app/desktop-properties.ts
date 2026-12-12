@@ -14,7 +14,6 @@ export function propertyScopes(sections:readonly Pick<ObjectSection,"key"|"label
   }
   const order=["appearance","structure","map"];
   if(mind)groups.sort((a,b)=>order.indexOf(a.key)-order.indexOf(b.key));
-  else groups.sort((a,b)=>Number(a.key==="geometry")-Number(b.key==="geometry"));
   return groups;
 }
 
@@ -53,7 +52,8 @@ export class DesktopProperties{
     if(!force)remembered=this.active;
     this.buttons.hidden=this.scopes.length<2;
     // Committing a text draft during pointerdown rebuilds the form. Keep the pressed tab alive through click.
-    if(changed)this.buttons.replaceChildren(...this.scopes.map(scope=>{
+    if(changed&&this.buttons.hidden)this.buttons.replaceChildren();
+    else if(changed)this.buttons.replaceChildren(...this.scopes.map(scope=>{
       const button=document.createElement("button");
       button.type="button";button.textContent=scope.label;button.dataset.scope=scope.key;
       button.setAttribute("aria-controls",this.fields.id);

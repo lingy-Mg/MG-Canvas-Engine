@@ -459,7 +459,7 @@ button:disabled{cursor:default;opacity:.45}
   content:"";position:absolute;inset-block-start:7px;inset-inline-end:8px;width:7px;height:7px;
   border-radius:50%;background:var(--focus);box-shadow:0 0 0 2px var(--surface)
 }
-:root:has(.android-workspace[data-phone]) #tool-element-notes{display:none}
+.android-workspace[data-phone] #main-tools #tool-element-notes{display:none}
 .mind-outline-note{display:grid;place-items:center;width:24px;flex:none;color:var(--accent-ink)}
 .element-note-bubbles{
   position:absolute;inset:0;z-index:1;pointer-events:none;
@@ -1019,7 +1019,6 @@ button:disabled{cursor:default;opacity:.45}
 .text-properties .property-section:last-of-type .property-choice{display:flex;align-items:center;gap:8px}
 .text-properties .property-section:last-of-type .property-choice legend{float:left;min-width:70px;margin:auto auto auto 0}
 .text-properties .property-section:last-of-type .choice-strip{flex:1;max-width:160px}
-.text-properties .property-choice:has([name=textHeightMode]){grid-column:auto}
 .waypoint-row>label{min-width:0}
 .waypoint-row>label>span{display:block;color:var(--secondary);font-size:11px}
 .object-properties input[aria-invalid="true"]{outline:1px solid var(--warning);outline-offset:-1px}
@@ -1046,15 +1045,6 @@ button:disabled{cursor:default;opacity:.45}
 .format-scroll{flex:none;align-self:stretch;width:max(24px,calc(var(--toolbar-control-height) - 5px));padding:0;background:transparent;border:0;color:var(--secondary);font-size:19px;line-height:1}
 .format-scroll:first-child{border-inline-end:1px solid var(--line);border-radius:var(--toolbar-radius) 0 0 var(--toolbar-radius)}
 .format-strip+.format-scroll{border-inline-start:1px solid var(--line);border-radius:0 var(--toolbar-radius) var(--toolbar-radius) 0}
-.format-strip+.format-scroll:has(+ #layer-order:not([hidden])){border-radius:0}
-#layer-order{
-  display:inline-flex;align-items:center;justify-content:center;gap:5px;flex:none;align-self:stretch;
-  min-height:var(--toolbar-control-height);padding:0 7px;border:0;border-inline-start:1px solid var(--line);
-  border-radius:0 var(--toolbar-radius) var(--toolbar-radius) 0;background:transparent;white-space:nowrap
-}
-#layer-order .ui-icon{width:16px;height:16px}
-#layer-order:is(:hover,[aria-expanded=true]){background:var(--soft);color:var(--accent-ink)}
-#layer-order:focus-visible{outline-offset:-2px}
 .format-scroll:enabled:hover{background:var(--hover);color:var(--accent-ink)}.format-scroll:disabled{color:var(--muted);opacity:.5}
 .format-scroll:focus-visible{outline-offset:-2px}
 .format-group,.format-group form{flex:none;display:flex;align-items:center;gap:2px}
@@ -1380,6 +1370,9 @@ button:disabled{cursor:default;opacity:.45}
 
 .android-workspace:not([data-phone]) #main-tools{
   width:min(1040px,calc(100% - 20px));max-width:none;gap:2px;padding:4px;overflow:visible
+}
+@media (max-width:763px){
+  .android-workspace:not([data-phone])[data-navigation-tools] #main-tools{gap:0;width:calc(100% - 6px)}
 }
 .android-workspace:not([data-phone]) #main-tools>.dock-group{display:contents}
 .android-workspace:not([data-phone]) #main-tools .tool{

@@ -1688,8 +1688,9 @@ def verify_layer_order(page, invoke):
     expect(page.locator("#layers")).to_have_count(0)
     before = check_order(*initial)
     right_click(-75, 120)
-    expect(trigger).to_be_visible()
+    expect(trigger).to_have_count(0)
     expect(page.locator("#mind-panel-title")).to_have_text("便签属性")
+    expect(menu.get_by_text("变换…", exact=True)).to_have_count(0)
     shadow = page.locator("#text-format-bar").get_by_role("button", name="阴影", exact=True)
     expect(shadow).to_be_hidden()
     layer_order.click()
@@ -1718,8 +1719,9 @@ def verify_layer_order(page, invoke):
     check_order("picture", "memo", "guide")
 
     right_click(22, 20)
-    expect(trigger).to_be_visible()
-    expect(page.locator("#mind-panel-title")).to_have_text("独立图片属性")
+    expect(trigger).to_have_count(0)
+    expect(page.locator("#mind-quick-panel")).to_be_hidden()
+    expect(menu.get_by_text("变换…", exact=True)).to_have_count(0)
     expect(menu.get_by_role("menuitem", name="图层顺序")).to_be_visible()
     page.keyboard.press("Escape")
     enabled = picture.get("shadow", True)
@@ -1763,7 +1765,10 @@ def verify_mixed_tools(page, invoke):
                 cells=[[dict(text=t) for t in row] for row in [["人员", "职责"], ["小张", "登记"], ["小李", "整理"]]])
     text = dict(kind="text", id="title", at={"x": 204, "y": 362}, width=140, height=40, rotation=0,
                 text="活动计划", fontSize=24, color="#334155", align="left")
-    objects = {o["id"]: o for o in (shape, note, card, grid, text)}
+    wire = {"kind": "connector", "id": "wire", "routing": "straight", "waypoints": [], "label": "",
+            "from": {"kind": "free", "point": {"x": 400, "y": 435}},
+            "to": {"kind": "free", "point": {"x": 620, "y": 435}}, "arrow": "end", "stroke": "#334155"}
+    objects = {o["id"]: o for o in (shape, note, card, grid, text, wire)}
     doc = dict(schemaVersion=6, id="mixed", theme="paper", order=list(objects), objects=objects, assets={})
     initial = dict(format="mg-canvas.project", version=1, assets={}, document=doc)
     opened = invoke("open", fileName="活动计划.mgcanvas", encoded=json.dumps(initial), fileId="mixed-tools")
@@ -1777,6 +1782,10 @@ def verify_mixed_tools(page, invoke):
         view = invoke("call", name="canvas_read")["viewport"]
         canvas.click(position={k: view["offset"][k] + n * view["zoom"] for k, n in (("x", x), ("y", y))})
         expect(panel.locator("#mind-panel-title")).to_have_text(label + "属性")
+        expect(page.locator('#layer-order,#mind-layer-order,[data-scope="geometry"]')).to_have_count(0)
+        expect(panel.locator('input:is([name=x],[name=y],[name=width],[name=height],[name=rotation],[name=textRotation],[name=textWidth])')).to_have_count(0)
+        if label in ("便签", "文档", "独立文字"):
+            expect(panel.locator("[data-scope]")).to_have_count(0)
         assert panel.evaluate("e => e.scrollWidth <= e.clientWidth")
 
     select(90, 110, "文档")
@@ -1800,8 +1809,8 @@ def verify_mixed_tools(page, invoke):
     bar.get_by_role("button", name="编辑文档").click()
     page.keyboard.press("End")
     page.keyboard.insert_text("确认")
-    panel.locator('[data-scope="geometry"]').click()
-    expect(panel.locator('[name="width"]')).to_be_visible()
+    panel.locator("h3").first.click()
+    expect(page.locator(".markdown-field")).to_be_hidden()
     assert "确认" in item("doc")["label"]
     canvas.press("Control+z")
     assert item("doc")["label"] == card["label"]
@@ -1823,11 +1832,31 @@ def verify_mixed_tools(page, invoke):
     panel.locator('[name="contentAlign"][value="center"]').check()
     assert item("note")["fill"] == "#cde5fd" and item("note")["content"]["align"] == "center"
     select(230, 375, "独立文字")
-    expect(panel.locator('[data-scope="appearance"]')).to_have_text("外观")
+    expect(panel.locator('[name="textSize"]')).to_be_visible()
     expect(panel.locator('[name="contentSize"]')).to_have_count(0)
     bar.get_by_role("button", name="编辑文字").click()
     page.keyboard.press("Escape")
+    select(480, 435, "连接线")
+    point = bar.get_by_role("button", name="添加拐点")
+    expect(point).to_be_hidden()
+    panel.locator('[name="connectorRoute"][value="orthogonal"]').check()
+    expect(point).to_be_visible()
+    point.click()
+    assert len(item("wire")["waypoints"]) == 1
+    panel.locator('[data-scope="ends"]').click()
+    expect(panel.get_by_role("button", name="添加拐点")).to_have_count(0)
+    expect(panel.get_by_role("heading", name="手动拐点")).to_be_visible()
+    panel.locator('[data-scope="line"]').click()
+    panel.locator('[name="connectorRoute"][value="straight"]').check()
+    expect(point).to_be_hidden()
+    panel.locator('[data-scope="ends"]').click()
+    expect(panel.get_by_role("heading", name="手动拐点")).to_be_hidden()
     select(55, 370, "流程节点")
+    expect(panel.locator("[data-scope]")).to_have_text(["外观", "节点文字"])
+    expect(panel.locator('[name="radius"]')).to_be_visible()
+    panel.locator('[data-scope="label"]').click()
+    expect(panel.locator("#flow-label")).to_be_visible()
+    panel.locator('[data-scope="outline"]').click()
     panel.locator('[data-shape-stroke="#457ada"]').click()
     assert item("step")["stroke"] == "#457ada"
     page.locator("#tool-shapes").click()
@@ -1856,7 +1885,8 @@ def verify_mixed_tools(page, invoke):
     panel.locator('[data-shape-stroke="#457ada"]').click()
     expect(panel.locator('[name="pathStroke"]')).to_have_value("#457ada")
     page.locator("#path-finish").click()
-    expect(panel.locator('[data-scope="geometry"]')).to_be_visible()
+    expect(panel.locator("[data-scope]")).to_have_count(0)
+    expect(bar.get_by_role("button", name="编辑顶点")).to_be_visible()
     page.locator("#tool-ink").click()
     page.mouse.move(300, 335)
     page.mouse.down()
@@ -1869,9 +1899,13 @@ def verify_mixed_tools(page, invoke):
     expect(panel.locator('[data-action="delete"]')).to_be_hidden()
     panel.locator('[data-paint-value="#e34935"]').click()
     expect(panel.locator('[name="selectedInkColor"]')).to_have_value("#e34935")
-    panel.locator('[data-scope="actions"]').click()
-    expect(panel.locator('[data-action="delete"]')).to_be_visible()
-    expect(panel.locator('[name="selectedInkColor"]')).to_be_hidden()
+    expect(panel.locator("[data-scope]")).to_have_count(0)
+    expect(bar).to_be_hidden()
+    canvas.press("Shift+F10")
+    menu = page.locator("#arrange-menu")
+    expect(menu.get_by_role("menuitem", name="复制笔迹")).to_be_enabled()
+    expect(menu.get_by_role("menuitem", name="删除所选对象")).to_be_enabled()
+    page.keyboard.press("Escape")
 
 
 def verify_mindmap_completion(page, invoke):

@@ -6,12 +6,11 @@ import type {EditorSession} from "../session/editor.ts";
 import {liveColor,liveSwatches,strokePresets} from "./property-color.ts";
 import {propertySection} from "./property-choices.ts";
 import {liveProperties} from "./property-draft.ts";
-import {pathTransformProperties} from "./path-transform-properties.ts";
 
 export function pathInspector(editor:EditorSession,item:VectorPath,whole:()=>boolean,canStyle:()=>boolean,editVertices:()=>void,desktop=false){
   const form=document.createElement("div"),style=document.createElement("form"),actions=document.createElement("div");
   form.className="path-sections";style.className="transform";actions.style.display="contents";
-  const geometry=pathTransformProperties(editor,item,whole),live=liveProperties(editor,style,canStyle);
+  const live=liveProperties(editor,style,canStyle);
   const grid=propertySection(style,(item.closed?"闭合路径":"开放路径")+" · "+item.vertices.length+" 个顶点");
   const path=(d:BoardDocument)=>d.objects[item.id] as VectorPath;
   liveColor(live,()=>editor.doc,grid,"pathStroke","描边颜色",d=>path(d).stroke,(d,v)=>withPathAppearance(path(d),v,path(d).strokeWidth,path(d).fill));
@@ -27,7 +26,7 @@ export function pathInspector(editor:EditorSession,item:VectorPath,whole:()=>boo
   }
   propertyWidget(actions,{kind:"action",label:"编辑顶点",className:"button inline-action",
     run:()=>{if(live.current()){live.finish();editVertices();}}},style);
-  form.append(geometry.form,style,actions);
-  const syncMode=()=>{geometry.form.hidden=!whole();actions.hidden=!whole();style.hidden=!canStyle();};
-  syncMode();return {form,syncMode,reset:live.reset,dispose(){live.dispose();geometry.dispose();}};
+  form.append(style,actions);
+  const syncMode=()=>{actions.hidden=!whole();style.hidden=!canStyle();};
+  syncMode();return {form,syncMode,reset:live.reset,dispose:live.dispose};
 }

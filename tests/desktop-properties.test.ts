@@ -19,10 +19,10 @@ test("desktop mind scopes keep map controls reachable from a branch without dupl
 });
 
 test("desktop object scopes preserve supplied labels, order and selection-specific availability",()=>{
-  const fields=sections("geometry","appearance","label");
+  const fields=sections("appearance","label");
   const scopes=propertyScopes(fields,false);
-  assert.deepEqual(scopes.map(s=>s.label),["字段 appearance","字段 label","字段 geometry"]);
-  assert.deepEqual(fields.map(s=>s.key),["geometry","appearance","label"]);
+  assert.deepEqual(scopes.map(s=>s.label),["字段 appearance","字段 label"]);
+  assert.deepEqual(fields.map(s=>s.key),["appearance","label"]);
   assert.deepEqual(propertyScopes([],false),[]);
 });
 

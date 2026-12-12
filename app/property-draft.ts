@@ -31,10 +31,6 @@ export function draftNumber(grid:HTMLElement,name:string,caption:string,value:nu
 export function integerFields(...inputs:HTMLInputElement[]){
   for(const input of inputs){input.step="1";input.inputMode="numeric";}
 }
-export function inspectorDegrees(radians:number):number{
-  const raw=radians*(180/Math.PI);
-  return Number((Number.isFinite(raw)?raw:radians%(2*Math.PI)*(180/Math.PI)).toFixed(6));
-}
 export function numericInput(input:HTMLInputElement,integer=input.step==="1"):number|undefined{
   if(input.validity?.badInput)return NaN;
   const raw=input.value.trim();

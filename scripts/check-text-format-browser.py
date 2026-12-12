@@ -155,13 +155,12 @@ def text_panel(page,board,output):
     expect(form.get_by_role("button",name="应用文字属性")).to_have_count(0)
     for theme in ("light","dark"):
         set_workspace_theme(page, theme)
-        group(page,"变换")
-        expect(field("textHeight")).to_be_disabled()
+        full_text(page)
+        expect(field("textHeight")).to_have_count(0)
         expect(field("textBackground")).to_be_disabled()
         radio("textHeightMode","fit").focus()
         page.keyboard.press("ArrowRight")
         expect(radio("textHeightMode","fixed")).to_be_checked()
-        expect(field("textHeight")).to_be_enabled()
         assert radio("textHeightMode","fixed").evaluate("n=>getComputedStyle(n.nextElementSibling).outlineStyle==='solid'")
         if output:
             page.locator("#inspector").screenshot(path=output/("panel-"+theme+".png"))
@@ -290,11 +289,11 @@ def other_panels(page):
     load(page,project,"qa-picture")
     for theme in ("light","dark"):
         set_workspace_theme(page, theme)
-        for key,name in [("qa-label","textSize"),("flow-submit","width"),("flow-review","strokeWidth"),("flow-first","connectorRoute"),
+        for key,name in [("qa-label","textSize"),("flow-submit","radius"),("flow-review","strokeWidth"),("flow-first","connectorRoute"),
                          ("open-path","pathWidth"),("closed-path","pathFilled"),("sample-ink","selectedInkWidth"),("qa-picture","imageAspectLock")]:
             select(page,key)
             if name=="textSize":full_text(page)
-            elif name!="imageAspectLock":group(page,{"width":"变换","strokeWidth":"外观","connectorRoute":"连线样式","selectedInkWidth":"笔迹样式"}.get(name,"路径样式"))
+            elif name!="imageAspectLock":group(page,{"radius":"外观","strokeWidth":"外观","connectorRoute":"连线样式","selectedInkWidth":"笔迹样式"}.get(name,"路径样式"))
             if name=="imageAspectLock":
                 shell=open_object_menu(page)
                 shell.get_by_role("menuitem",name="图片选项").click()
@@ -309,8 +308,9 @@ def other_panels(page):
                 page.keyboard.press("Escape")
                 page.keyboard.press("Escape")
         page.locator("#canvas").focus()
-        page.keyboard.press("Control+a");group(page,"整体位移")
-        expect(page.locator('#inspector [name="deltaX"]')).to_be_visible()
+        page.keyboard.press("Control+a")
+        expect(page.locator('#inspector [name="deltaX"]')).to_have_count(0)
+        expect(page.locator("#text-format-bar")).to_be_hidden()
 
 
 def shape_palette(page,project,output):
@@ -437,10 +437,10 @@ def live_field_recovery(page):
     load(page,project,"flow-submit")
     select(page,"flow-submit")
     name="flow-submit"
-    field=page.locator('#inspector [name="width"]')
-    size=lambda:export_board(page,preserve_focus=True)["document"]["objects"][name]["width"]
-    initial=project["document"]["objects"][name]["width"]
-    group(page,"变换");field.fill("")
+    field=page.locator('#inspector [name="radius"]')
+    size=lambda:export_board(page,preserve_focus=True)["document"]["objects"][name]["cornerRadius"]
+    initial=project["document"]["objects"][name]["cornerRadius"]
+    group(page,"外观");field.fill("")
     assert size()==initial
     expect(field).to_be_visible();expect(field).to_be_focused()
     for digit,expected in (("2",2),("6",26),("4",264)):

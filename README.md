@@ -95,6 +95,6 @@ React 入口为 `app/main.tsx`。浏览器、CLI 导出和 Tauri 桌面前端共
 
 ## 使用与架构
 
-- [手写与笔压](docs/Ink.md) · [图文精确属性](docs/Precise-text-image-properties.md)
+- [手写与笔压](docs/Ink.md) · [图片与文字属性](docs/Precise-text-image-properties.md)
 - [项目与渲染架构](docs/Architecture.md) · [直接编写 `.mgcanvas` 工程](docs/Project-Format.md)
 - [项目开发与提交规范](AGENTS.md) · [Windows 发版手册](docs/Releasing.md)

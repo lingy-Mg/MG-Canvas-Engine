@@ -6,8 +6,6 @@ import type {CardFieldSpec,ObjectEditingView,TableAction,TableMenuChoice,TextFie
 import {FormatControls,FormatOptions,PropertyActions,PropertySections} from "./format-controls.tsx";
 import {PropertyField} from "./PropertyFields.tsx";
 import type {PropertyWidget} from "../property-view.ts";
-import {Control} from "./Controls.tsx";
-import {HeaderGlyph} from "./HeaderCanvasActions.tsx";
 
 function channel<T>(initial:T){
   let value=initial;
@@ -47,9 +45,6 @@ function FormattingBar({views}:{views:Channels}){
       </div>
     </div>
     <button type="button" className="format-scroll" title="向右滚动格式栏" aria-label="向右滚动格式栏" hidden>›</button>
-    <Control as="button" id="layer-order" type="button" aria-haspopup="menu" aria-controls="arrange-menu" aria-expanded="false" hidden>
-      <HeaderGlyph name="layers"/>图层顺序
-    </Control>
     <button type="button" className="format-sheet-close" aria-label="收起属性">关闭</button>
     <div className="local-options" id="format-options" role="group" hidden>
       {model?.open&&!model.fieldsOpen&&<FormatOptions key={model.open} model={model}/>}

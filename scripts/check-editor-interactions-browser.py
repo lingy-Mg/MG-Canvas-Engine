@@ -452,25 +452,25 @@ def number_wheel(board):
     p = board.p
     board.open(project(shape("a","起始节点",0,0),mind()))
     p.mouse.click(*board.node("a"))
-    fields = open_object_section(p,"变换")
-    field = fields.get_by_role("spinbutton",name="X",exact=True)
+    fields = open_object_section(p,"外观")
+    field = fields.get_by_role("spinbutton",name="圆角",exact=True)
     expect(field).to_be_visible()
     field.click()
-    expect(field).to_have_value("0")
+    expect(field).to_have_value("8")
     before = board.read()
     p.mouse.move(*center(field))
     p.mouse.wheel(0,-100)
     board.frame()
-    expect(field).to_have_value("0")
+    expect(field).to_have_value("8")
     expect(field).to_be_focused()
-    assert p.evaluate("() => inputEvents.some(e => e.type==='wheel' && e.target==='x' && e.trusted && e.prevented)")
+    assert p.evaluate("() => inputEvents.some(e => e.type==='wheel' && e.target==='radius' && e.trusted && e.prevented)")
     assert board.read()["revision"] == before["revision"] and board.read()["viewport"] == before["viewport"]
 
     field.press("ArrowUp")
-    expect(field).to_have_value("1")
-    assert board.objects()["a"]["at"]["x"] == 1
+    expect(field).to_have_value("9")
+    assert board.objects()["a"]["cornerRadius"] == 9
     board.key("Control+z")
-    assert board.objects()["a"]["at"]["x"] == 0
+    assert board.objects()["a"]["cornerRadius"] == 8
 
     p.set_viewport_size(dict(width=1440,height=520))
     p.locator("#fit").click()
@@ -500,7 +500,7 @@ def number_wheel(board):
     p.mouse.wheel(0,100)
     board.frame()
     assert board.read()["viewport"]["offset"] != before["viewport"]["offset"]
-    return {"valueAfterWheel":0,"valueAfterArrow":1,"panelTravel":scroll-start_scroll,"canvasStillPans":True}
+    return {"valueAfterWheel":8,"valueAfterArrow":9,"panelTravel":scroll-start_scroll,"canvasStillPans":True}
 
 
 def dock_wheel(board):
@@ -920,10 +920,12 @@ def select_all_fields(board):
 
 def select_all_number(board):
     p = board.p
-    board.open(select_all_focus_project())
+    data = select_all_focus_project()
+    data["document"]["objects"]["a"]["cornerRadius"] = 123
+    board.open(data)
     p.mouse.click(*board.node("a"))
-    fields = open_object_section(p,"变换")
-    field = fields.get_by_role("spinbutton",name="X",exact=True)
+    fields = open_object_section(p,"外观")
+    field = fields.get_by_role("spinbutton",name="圆角",exact=True)
     field.click()
     expect(field).to_have_value("123")
     p.keyboard.press("End")
@@ -932,9 +934,9 @@ def select_all_number(board):
     p.keyboard.type("17")
     expect(field).to_have_value("17")
     p.keyboard.press("Enter")
-    assert board.objects()["a"]["at"]["x"] == 17
+    assert board.objects()["a"]["cornerRadius"] == 17
     board.key("Control+z")
-    assert board.objects()["a"]["at"]["x"] == 123
+    assert board.objects()["a"]["cornerRadius"] == 123
     return {"numberReplaced":17,"undoRestored":123}
 
 

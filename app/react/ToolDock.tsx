@@ -123,8 +123,6 @@ export function ToolDock({phoneMenus=false}:{phoneMenus?:boolean}){
       <div className="mind-dock-group" role="group" aria-label="脑图属性">
         <div id="mind-panel-toggle-slot"/>
         <Control id="mind-format-tools" hidden/>
-        <Control as="button" id="mind-layer-order" className="tool" type="button" aria-haspopup="menu"
-          aria-controls="arrange-menu" aria-expanded="false" hidden><HeaderGlyph name="layers"/><span>图层顺序</span></Control>
       </div>
       <div className="mind-dock-group" role="group" aria-label="导入与退出">
         <Control as="button" id="mind-outline" className="tool" type="button" title="粘贴导入脑图"><HeaderGlyph name="import"/><span>粘贴导入</span></Control>

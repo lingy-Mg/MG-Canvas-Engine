@@ -35,7 +35,6 @@ export class TextFormatBar{
   readonly root:HTMLElement;
   private view:ObjectEditingView;
   private strip:HTMLElement;
-  private readonly layerOrder:HTMLButtonElement;
   private back:HTMLButtonElement;
   private forward:HTMLButtonElement;
   private popup:HTMLElement;
@@ -73,7 +72,6 @@ export class TextFormatBar{
     this.fields=fields;this.history=history;this.view=objectEditingView(mount);
     this.root=this.view.layer.querySelector<HTMLElement>("#text-format-bar")!;
     const root=this.root,strip=this.strip=root.querySelector<HTMLElement>(".format-strip")!;
-    this.layerOrder=root.querySelector<HTMLButtonElement>("#layer-order")!;
     [this.back,this.forward]=Array.from(root.querySelectorAll<HTMLButtonElement>(".format-scroll"));
     this.extras=root.querySelector<HTMLElement>(".format-extras")!;
     this.popup=root.querySelector<HTMLElement>("#format-options")!;
@@ -143,7 +141,7 @@ export class TextFormatBar{
       first?.focus();return Boolean(first);
     }
     if(this.root.hidden||this.target?.composing)return false;
-    const first=visibleControls(this.strip)[0]??(this.layerOrder.hidden?undefined:this.layerOrder);
+    const first=visibleControls(this.strip)[0];
     first?.focus();return Boolean(first);
   }
   private historyKey(event:KeyboardEvent){
@@ -155,7 +153,7 @@ export class TextFormatBar{
   register(read:FormatReader){this.readers.add(read);return ()=>this.readers.delete(read);}
   bindEditor(editor:EditorSession){bindPropertyEditor(editor,this.view.properties);}
   activeTarget(){for(const read of this.readers){const active=read();if(active)return active;}}
-  get hasTools(){return !this.layerOrder.hidden||Boolean(this.toolbarSections.length||this.actions.length);}
+  get hasTools(){return this.actions.some(a=>!a.hidden)||this.toolbarSections.some(s=>s.parts.some(p=>!p.hidden));}
   private get toolbarSections(){return this.showPropertySection?[]:this.sections;}
   get objectSections(){return this.sections.filter(section=>section.parts.some(part=>!part.hidden));}
   close(){
@@ -203,7 +201,7 @@ export class TextFormatBar{
     const previous=!newOwner&&this.open?.fields?this.open:undefined;
     if(newOwner||this.open?.fields&&!previous?.context)this.close();
     this.owner=owner;this.dockProperties=mindDock;
-    this.sections=sections.sort((a,b)=>Number(a.key==="geometry")-Number(b.key==="geometry"));
+    this.sections=sections;
     this.actions=actions;this.renderControls(true);
     if(newOwner)this.strip.scrollLeft=0;
     if(previous?.context){
@@ -285,9 +283,9 @@ export class TextFormatBar{
     if(this.strip.getAttribute("aria-label")!==label)this.strip.setAttribute("aria-label",label);
     this.root.hidden=!this.docked&&(anchor.right<viewport.left||anchor.left>viewport.right||anchor.bottom<viewport.top||anchor.top>viewport.bottom);
     if(this.root.hidden){this.placeContext();return;}
-    this.extras.hidden=!this.propertiesEnabled||!this.actions.some(a=>!a.hidden)&&!this.toolbarSections.some(s=>s.parts.some(p=>!p.hidden));
+    this.extras.hidden=!this.propertiesEnabled||!this.hasTools;
     if(this.open?.fields&&this.open.trigger&&!this.open.trigger.getClientRects().length)this.close();
-    if(this.object&&this.extras.hidden&&this.layerOrder.hidden){this.root.hidden=true;return;}
+    if(this.object&&this.extras.hidden){this.root.hidden=true;return;}
     this.renderControls();this.place();this.placeContext();
   }
   private placePopup(x:number,y:number,barHeight:number,bar=this.root,strip=this.strip){
@@ -330,7 +328,7 @@ export class TextFormatBar{
     const docked=this.docked||sheet;
     this.root.toggleAttribute("data-sheet-open",sheet);
     this.root.toggleAttribute("data-docked",docked);
-    const scrollCapacity=this.root.clientWidth-this.sheetClose.offsetWidth-this.layerOrder.offsetWidth;
+    const scrollCapacity=this.root.clientWidth-this.sheetClose.offsetWidth;
     const overflow=this.strip.scrollWidth>scrollCapacity+1;
     if(this.back.hidden===overflow)this.back.hidden=this.forward.hidden=!overflow;
     if(overflow)this.updateScroll();

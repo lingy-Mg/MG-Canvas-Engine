@@ -94,8 +94,8 @@ def check_layout_and_subtree(page, session):
     topics = rows["mind-booking"]["topics"]
     assert topics["topic-display"]["childIds"] == ["topic-booking"] and not topics["topic-display"]["collapsed"]
     assert topics["topic-booking"]["childIds"] == ["topic-detail"]
-    select_layer(page, "flow-review", section="变换")
-    expect(page.locator('#inspector [data-shape-properties] input[name="x"]')).to_have_value("-35")
+    select_layer(page, "flow-review", section="外观")
+    expect(layer(page, "flow-review")).to_have_attribute("aria-pressed","true")
     select_layer(page, "mind-booking")
     expect(page.locator('#topic-tree [data-topic-id="topic-detail"]')).to_have_attribute("aria-level", "4")
     page.locator("#undo").click()
@@ -509,7 +509,11 @@ def run(browser, work, out, png=False, arrange=False):
             assert meta["revision"]==retained["revision"] and meta["objectCount"]==9
             png_report["sessionSha256"]=meta["sha256"]
         exported = json.loads(artifact.read_bytes())
-        assert export_page(page, work / "browser-export.mgcanvas") == exported
+        # JSON and ZIP store connector flags differently. Compare the complete decoded boards and asset bytes.
+        session_doc = cli("inspect", "--file", artifact)["data"]
+        browser_path = work / "browser-export.mgcanvas"
+        assert export_page(page, browser_path)["assets"] == exported["assets"]
+        assert cli("inspect", "--file", browser_path)["data"] == session_doc
         assert file.read_bytes() == winner and exported["assets"] == source["assets"]
         arrange_report = {}
         if arrange:
@@ -538,7 +542,8 @@ def run(browser, work, out, png=False, arrange=False):
     show_panel(page, "layers")
     expect(layer(page, "qa-picture")).to_be_visible()
     roundtrip = export_page(page, work / "reopened.mgcanvas")
-    assert roundtrip == exported and roundtrip["assets"] == source["assets"]
+    assert cli("inspect", "--file", work / "reopened.mgcanvas")["data"] == session_doc
+    assert roundtrip["assets"] == source["assets"]
     restored = roundtrip["document"]["objects"]
     assert restored["flow-review"]["at"] == layout_position
     assert restored["flow-first"] == source["document"]["objects"]["flow-first"]
@@ -558,7 +563,6 @@ def run(browser, work, out, png=False, arrange=False):
     expect(layer(page, "qa-picture")).to_be_visible()
     disk_reopened = work / "disk-reopened.mgcanvas"
     disk_roundtrip = export_page(page, disk_reopened)
-    assert disk_roundtrip == json.loads(disk_project.read_bytes())
     # The package stores some connector properties in its compatibility metadata.
     assert cli("inspect", "--file", disk_reopened)["data"] == disk_doc
     assert disk_roundtrip["assets"] == source["assets"]
@@ -568,13 +572,14 @@ def run(browser, work, out, png=False, arrange=False):
         page.goto(built_html.as_uri())
         page.locator("#project-picker").set_input_files(proof / "session-edited.mgcanvas")
         expect(page.locator("#status")).to_contain_text("项目已打开")
-        select_layer(page, arrange_report["arrangedCapture"]["id"], section="变换")
-        expect(page.locator('#inspector [data-shape-properties] input[name="x"]')).to_have_value("-422")
-        expect(page.locator('#inspector [data-shape-properties] input[name="y"]')).to_have_value("-400")
+        target = arrange_report["arrangedCapture"]["id"]
+        select_layer(page, target, section="外观")
         show_panel(page, "layers")
         expect(layer(page, "qa-picture")).to_be_visible()
         restored = export_page(page, proof / "offline-reopened.mgcanvas")
-        assert restored == project_payload((proof / "disk-edited.mgcanvas").read_bytes())
+        assert restored["document"]["objects"][target]["at"] == {"x":-422,"y":-400}
+        assert cli("inspect", "--file", proof / "offline-reopened.mgcanvas")["data"] == cli(
+            "inspect", "--file", proof / "disk-edited.mgcanvas")["data"]
         assert restored["assets"] == source["assets"]
         arrange_report["offlineReopened"] = True
         arrange_report["offlineNetworkRequests"] = len(traffic)

@@ -1,9 +1,7 @@
 import type {BoardDocument} from "../core/document.ts";
-import {DEFAULT_SECTION_TITLE,SECTION_DESCRIPTION_LIMIT,SECTION_MAX_SIZE,SECTION_MIN,SECTION_TITLE_LIMIT} from "../core/section.ts";
+import {DEFAULT_SECTION_TITLE,SECTION_DESCRIPTION_LIMIT,SECTION_TITLE_LIMIT} from "../core/section.ts";
 import type {SectionObject} from "../core/section.ts";
 import type {EditorSession} from "../session/editor.ts";
-import {moveObjects} from "../session/transform.ts";
-import {planBoardMove} from "../scene/section-move.ts";
 import {propertySection} from "./property-choices.ts";
 import {liveProperties} from "./property-draft.ts";
 import {propertyWidget} from "./property-view.ts";
@@ -14,7 +12,7 @@ const shades=[["blue","蓝色"],["teal","青色"],["amber","琥珀色"],["violet
 export function sectionProperties(editor:EditorSession,item:SectionObject,enabled:()=>boolean){
   const form=document.createElement("form");form.className="transform";
   const live=liveProperties(editor,form,enabled),section=(doc:BoardDocument)=>doc.objects[item.id] as SectionObject;
-  const content=propertySection(form,"区域框"),geometry=propertySection(form,"位置与尺寸");
+  const content=propertySection(form,"区域框");
   const title=propertyWidget(content,{kind:"input",name:"section-title",label:"区域标题",caption:"区域标题",
     placeholder:DEFAULT_SECTION_TITLE,className:"flat-input"},form).querySelector("input")!;
   limitTextInput(title,SECTION_TITLE_LIMIT);
@@ -29,10 +27,5 @@ export function sectionProperties(editor:EditorSession,item:SectionObject,enable
   }},form);
   live.watch(()=>{for(const field of form.querySelectorAll<HTMLInputElement>('input[name="section-color"]'))
     field.checked=field.value===section(editor.doc).color;});
-  for(const [key,caption] of [["x","X"],["y","Y"]] as const)
-    live.number(geometry,key,caption,d=>section(d).at[key],(d,n)=>
-      moveObjects(planBoardMove(d,[item.id],editor.hiddenIds),{x:0,y:0,[key]:n-section(d).at[key]}),undefined,undefined,true);
-  for(const [key,caption] of [["width","W 宽度"],["height","H 高度"]] as const)
-    live.number(geometry,key,caption,d=>section(d)[key],(d,n)=>({...section(d),[key]:n}),SECTION_MIN[key],SECTION_MAX_SIZE,true);
-  return {live,content,geometry};
+  return live;
 }

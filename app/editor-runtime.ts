@@ -44,7 +44,6 @@ import type {DragSetup} from "../session/editor.ts";
 import {liveProperties,publishingProperty,resetPropertyPanel} from "./property-draft.ts";
 import {pathFrame,pathHandleBox,pathStrokeBox} from "../core/path-transform.ts";
 import {pathInspector} from "./path-inspector.ts";
-import {contentProperties} from "./content-properties.ts";
 import {contentAppearance,tableScope,tableStructure} from "./content-appearance.ts";
 import { selectionProperties } from "./selection-properties.ts";
 import {imageProperties} from "./image-properties.ts";
@@ -103,7 +102,7 @@ import {TopicTree} from "./topic-tree.ts";
 import {MindOutlineEditor} from "./mind-outline-editor.ts";
 import {kindNames as names,layerTitle as title,layerQuery,LayerSearch,LAYER_PAGE_SIZE,layerPageIds,pageOfLayer} from "./layer-search.ts";
 import { MAX_LABEL_LENGTH,MAX_TEXT_LENGTH } from "../features/plain-text.ts";
-import { clearFlowImage,createText,deleteStandalone,duplicateStandalone,importFlowImage,importStandalone,moveStandaloneLayer,planTextStyle,referencedAssetIds,saveText,setTextStyle } from "../features/standalone.ts";
+import { clearFlowImage,createText,duplicateStandalone,importFlowImage,importStandalone,planTextStyle,referencedAssetIds,saveText,setTextStyle } from "../features/standalone.ts";
 import type {ImagePlacementSize} from "../features/standalone.ts";
 import { decodeBrowserImage, ImageCache, releaseBitmap } from "./image-cache.ts";
 import {PictureImports} from "./picture-imports.ts";
@@ -189,8 +188,6 @@ const bottomControls=root.querySelectorAll<HTMLElement>(".tool-strip:not("+topTo
 const topControls=root.querySelectorAll<HTMLElement>("[data-canvas-top],"+topToolSelector+",.windows-workspace #mind-workbench");
 const phoneSafeArea=root.querySelector<HTMLElement>("#phone-canvas-safe-area");
 const layers=root.querySelector<HTMLElement>("#layers");
-const layerOrder=required<HTMLButtonElement>("layer-order");
-const mindLayerOrder=required<HTMLButtonElement>("mind-layer-order");
 const inspector=required("inspector"),propertyContent=inspector.querySelector<HTMLElement>("[data-property-content]")!;
 const pngDialog=required<HTMLDialogElement>("png-export-dialog");
 const notesDialog=required<HTMLDialogElement>("element-notes");
@@ -741,14 +738,12 @@ function updateSelectionControls(change?:ChangeSet) {
     if(batchTopics)owner=JSON.stringify(editor.selectedIds.map(id=>[id,[...(editor.selectedTopics.get(id)??[])]]));
     inspectorDraft=selectionProperties(editor,()=>enabled()&&!lockControlsBusy(),batchTopics);inside.append(inspectorDraft.form);
     for(const group of Array.from(inspectorDraft.form.children) as HTMLElement[]){
-      const title=group.children[0]?.textContent??"共同外观";add(title==="整体位移"?"geometry":title,title,group);
+      const title=group.children[0]?.textContent??"共同外观";add(title,title,group);
     }
   }else if(item&&!editor.selectionLocked){
     if(isCard(item)||item.kind==="table"){
-      const live=contentProperties(editor,item,enabled);
-      inspectorDraft=live;
       if(desktop){
-        const geometry=live.form.firstElementChild as HTMLElement;
+        const live=liveProperties(editor,node("form",undefined,"transform"),enabled);
         const appearance=contentAppearance(editor,item,live,tables,activeTheme);
         inspectorDraft={...live,syncTheme:appearance.syncTheme};
         add("appearance","外观",...appearance.parts);
@@ -759,23 +754,21 @@ function updateSelectionControls(change?:ChangeSet) {
         }else shortcut("edit",item.content.kind==="sticky"?"编辑便签":"编辑文档",()=>{
           const value=editor.doc.objects[item.id];if(isCard(value))startCard(value);
         });
-        add("geometry","变换",geometry);
-      }else add("geometry","变换",live.form);
+      }
     }else if(item.kind==="section"){
-      const properties=sectionProperties(editor,item,enabled);inspectorDraft=properties.live;
-      add("section","区域框",properties.content.parentElement!);
-      add("geometry","变换",properties.geometry.parentElement!);
+      inspectorDraft=sectionProperties(editor,item,enabled);
+      add("section","区域框",inspectorDraft.form);
     }else if(item.kind==="shape"){
       inspectorDraft=shapeProperties(editor,item,enabled,desktop);
       if(desktop){
         shortcut("edit","编辑文字",()=>startFlowLabel(editor.doc.objects[item.id] as ShapeObject));
         shortcut("connect","连接",()=>setFlowMode("connect"));
       }
-      const [geometry,style]=Array.from(inspectorDraft.form.children) as HTMLElement[],label=nodeForm(item,inside);
-      add("geometry","变换",geometry);add("outline","外观",style);add("label","节点文字",label);inside.append(label);
+      const label=nodeForm(item,inside);
+      add("outline","外观",inspectorDraft.form);add("label","节点文字",label);inside.append(label);
     }else if(item.kind==="image"){
       const image=imageProperties(editor,item,enabled);inspectorDraft=image;
-      add("geometry","变换",image.form);imageOptions=image.options;
+      imageOptions=image.options;
       if(desktop){
         const ratio=shortcut("ratio","锁定比例",image.options.toggleRatio);
         shortcut("undo","恢复原始比例",image.options.restoreRatio);
@@ -795,30 +788,27 @@ function updateSelectionControls(change?:ChangeSet) {
     }else if(item.kind==="connector"){
       const properties=connectorProperties(editor,item,enabled,desktop);
       inspectorDraft=properties;
-      const [label,style]=Array.from(inspectorDraft.form.children) as HTMLElement[],ends=connectorActions(item,inside);
+      const [label,style]=Array.from(inspectorDraft.form.children) as HTMLElement[],ends=connectorActions(item,inside,properties);
       add("line","连线样式",style);add("label","标签",label);add("ends","端点与折点",ends);inside.append(ends);
       if(desktop){
         shortcut("edit","编辑标签",()=>formatBar.openObjectSection("label"));
         const point=shortcut("point","添加拐点",()=>addWaypoint(editor,item.id));
-        properties.watch(()=>{point.disabled=(editor.doc.objects[item.id] as Connector).routing==="straight";});
+        properties.watch(()=>{point.parentElement!.hidden=(editor.doc.objects[item.id] as Connector).routing==="straight";});
       }
     }else if(item.kind==="ink"&&!ink.drawing){
       inspectorDraft=inkProperties(editor,item,enabled,desktop);
-      const [geometry,paint]=Array.from(inspectorDraft.form.children) as HTMLElement[];
-      add("ink","笔迹样式",paint);add("geometry","变换",geometry);
+      add("ink","笔迹样式",inspectorDraft.form);
     }else if(item.kind==="path"){
       const canStyle=()=>!reopening&&(wholePathMode()||paths.mode==="anchors"&&!paths.pointer&&!paths.inserting);
       inspectorDraft=pathInspector(editor,item,wholePathMode,canStyle,()=>{const current=editor.doc.objects[item.id];if(current?.kind==="path")beginPathMode(current);},desktop);
-      const [geometry,style,vertices]=Array.from(inspectorDraft.form.children) as HTMLElement[];
-      add("path","路径样式",style);add("geometry","变换",geometry);direct.push(vertices);
+      const [style,vertices]=Array.from(inspectorDraft.form.children) as HTMLElement[];
+      add("path","路径样式",style);direct.push(vertices);
     }else if(item.kind==="text"){
       if(desktop)shortcut("edit","编辑文字",()=>{
         const value=editor.doc.objects[item.id];if(value.kind==="text")startText(value);
       });
       inspectorDraft=textProperties(editor,item,enabled,activeTheme);
-      const [geometry,style,colors]=Array.from(inspectorDraft.form.children) as HTMLElement[];
-      add("geometry","变换",geometry);
-      add("appearance","完整文字属性",style,colors);
+      add("appearance","完整文字属性",inspectorDraft.form);
     }else if(item.kind==="mindmap"&&(editor.selectedTopics.get(item.id)?.size??0)<2){
       const selected=focusedMapTopic(item),row=selected?topicBox(mind.displayMap(item),selected.topicId):undefined;
       owner=JSON.stringify([item.id,selected?.topicId??null]);
@@ -837,18 +827,6 @@ function updateSelectionControls(change?:ChangeSet) {
       inspectorDraft=properties;sections.push(...properties.sections);
     }
     if(inspectorDraft&&!inside.contains(inspectorDraft.form))inside.append(inspectorDraft.form);
-    if(item.kind==="ink"){
-      const actions=node("div",undefined,"object-utilities");
-      const current=()=>propertyHost.contains(actions)&&editor.selection===item.id&&!editor.selectionLocked;
-      for(const [key,label,fn] of [["copy","复制",()=>duplicateStandalone(editor)],["delete","删除",()=>deleteStandalone(editor)],
-        ["up","上移一层",()=>moveStandaloneLayer(editor,1)],["down","下移一层",()=>moveStandaloneLayer(editor,-1)]] as const){
-        if(!layers&&(key==="up"||key==="down"))continue;
-        const i=editor.doc.order.indexOf(item.id);
-        actionButton(actions,inside,label,()=>{if(current())fn();},{disabled:key==="up"&&i===editor.doc.order.length-1||key==="down"&&i===0}).dataset.action=key;
-      }
-      add("actions","操作",actions);
-      inside.append(actions);
-    }
   }
   const group=availableGroupActions();
   if(group.length&&!contextPropertiesSelection()){
@@ -880,7 +858,7 @@ function updateSelectionControls(change?:ChangeSet) {
     const focused=focusedMapTopic(item),range=Boolean(batchTopics),topic=item.topics[focused?.topicId??item.rootId];
     const context=range?"range":topic.id===item.rootId?"root":"topic";
     const caption=range?editor.selectedElementCount+" 个主题":topic.text.replace(/\s+/gu," ").trim()||"未命名主题";
-    const defaultSection=range?sections.find(section=>section.key!=="geometry")?.key:context==="root"?"layout":"structure";
+    const defaultSection=range?sections[0]?.key:context==="root"?"layout":"structure";
     showMindPanel(inspectorDraft.form,sections,caption,item.id+":"+context,defaultSection);
     sections.length=0;
   }else if(mindPanelAvailable){
@@ -934,10 +912,10 @@ function nodeForm(item:ShapeObject,owner:HTMLElement):HTMLDivElement{
     return labelDirection===(shape.labelDirection??"horizontal")?shape:{...shape,labelDirection};
   },false));
   block.append(form);
-  actionButton(block,owner,"删除节点",()=>{if(live.current())deleteFlowSelection(editor);}).dataset.action="delete";
+  if(!desktop)actionButton(block,owner,"删除节点",()=>{if(live.current())deleteFlowSelection(editor);}).dataset.action="delete";
   return block;
 }
-function connectorActions(item:Connector,owner:HTMLElement):HTMLDivElement{
+function connectorActions(item:Connector,owner:HTMLElement,properties:ReturnType<typeof connectorProperties>):HTMLDivElement{
   const block=node("div",undefined,"flow-properties");
   function run(fn:()=>void){
     if(!propertyHost.contains(block)||editor.busy||textOverlay.active||reopening||editor.selection!==item.id)return;
@@ -953,7 +931,8 @@ function connectorActions(item:Connector,owner:HTMLElement):HTMLDivElement{
   }
   const waypoints=node("div",undefined,"flow-properties");
   waypoints.append(node("h3","手动拐点"));
-  actionButton(waypoints,owner,"添加拐点",()=>run(()=>addWaypoint(editor,item.id)));
+  properties.watch(()=>{waypoints.hidden=desktop&&!item.waypoints.length||(editor.doc.objects[item.id] as Connector).routing==="straight";});
+  if(!desktop)actionButton(waypoints,owner,"添加拐点",()=>run(()=>addWaypoint(editor,item.id)));
   for(let i=0;i<item.waypoints.length;i++){
     const row=node("form",undefined,"waypoint-row"),live=liveProperties(editor,row,()=>propertyHost.contains(block)&&!textOverlay.active&&!reopening);
     auxiliaryProperties.push(live.dispose);
@@ -964,12 +943,11 @@ function connectorActions(item:Connector,owner:HTMLElement):HTMLDivElement{
         return {...line,waypoints:line.waypoints.map((p,k)=>k===i?{...p,[axis]:n}:p)};
       },undefined,undefined,true);
     }
-    live.watch(()=>{row.hidden=(editor.doc.objects[item.id] as Connector).routing==="straight";});
     actionButton(row,owner,"删除",()=>run(()=>removeWaypoint(editor,item.id,i)),{title:"删除第 "+(i+1)+" 个手动拐点"});
     waypoints.append(row);
   }
   block.append(waypoints);
-  actionButton(block,owner,"删除连线",()=>run(()=>deleteFlowSelection(editor))).dataset.action="delete";
+  if(!desktop)actionButton(block,owner,"删除连线",()=>run(()=>deleteFlowSelection(editor))).dataset.action="delete";
   return block;
 }
 function updateStatus() {
@@ -1081,10 +1059,6 @@ function contextPropertiesSelection(){
 function mindDockSelection(){
   return editor.selectedIds.length>0&&editor.selectedIds.every(id=>editor.doc.objects[id]?.kind==="mindmap");
 }
-function hasLayerOrderSelection(){
-  return editor.selectedIds.length>0&&(desktop||!contextPropertiesSelection())&&!editor.selectionLocked&&editor.tool==="select"&&!textOverlay.active&&
-    !inkArmed&&!textArmed&&!paths.mode&&!mind.armed&&!flow.working&&(!flow.mode||flow.mode==="connect");
-}
 function updateChrome() {
   if(practice?.visible){
     const writing=mindDraft?.map.id===practiceParent.mapId&&mindDraft.addition?.relation==="child"&&
@@ -1117,9 +1091,7 @@ function updateChrome() {
   ui.patch("path-close",{hidden:!drawing,disabled:Boolean(paths.pointer)||paths.points.length<3});
   setPressed("tool-ink",inkArmed);setPressed("ink-finger",fingerInk);inkTools.sync(ink.erasing);
   ui.patch("ink-tools",{hidden:!inkArmed||textOverlay.active});
-  const mindSelection=mindDockSelection(),canOrder=hasLayerOrderSelection();
-  ui.patch("layer-order",{hidden:!canOrder||mindSelection});
-  ui.patch("mind-layer-order",{hidden:!canOrder||!mindSelection});
+  const mindSelection=mindDockSelection();
   setPressed("tool-select",editor.tool==="select"&&!drawing&&!inkArmed&&!textArmed&&!flow.mode&&!mind.armed&&(desktop?!paletteOpen:!mind.active));
   const hand=editor.tool==="hand"&&!textArmed;
   setPressed("tool-hand",hand);
@@ -1131,7 +1103,7 @@ function updateChrome() {
   const scope=map&&topic?topicStructureView(map,topic.id):undefined;
   const grid=scope?.layout==="grid";
   const mindDock=editor.tool==="select"&&!inkArmed&&!textArmed&&!paths.mode&&(!flow.mode||flow.mode==="connect")&&
-    (mindSelection&&!selectionToolsPaused||mind.armed);
+    (mindSelection&&!selectionToolsPaused&&(!desktop||mind.active)||mind.armed);
   ui.patch("mind-tools",{hidden:!mindDock});
   if(desktop){
     ui.patch("mind-outline",{hidden:!mind.armed});
@@ -1190,7 +1162,8 @@ function updateChrome() {
     box?.kind==="text"?"直接输入或双击编辑 · 拖左右手柄改变行宽":
     box?.kind==="path"?"拖角点等比缩放 · 拖圆柄旋转 · 编辑顶点可调整局部轮廓":
     isCard(box)?"点文字编辑 · 拖动移动 · 拖角点调整大小":box?.kind==="shape"?"直接输入改名 · Tab 连接下一步 · 右键编辑属性":
-    box?.kind==="image"||selectedObject?.kind==="connector"?"右键编辑属性":box?"拖圆柄旋转 · Shift 每 15° 吸附":"");
+    box?.kind==="image"?"拖角点缩放 · 拖圆柄旋转 · 右键打开图片选项":
+    selectedObject?.kind==="ink"?"拖动移动 · 右键复制或删除笔迹":selectedObject?.kind==="connector"?"右键编辑属性":box?"拖圆柄旋转 · Shift 每 15° 吸附":"");
 
   // Passive selection hints belong in the property header. Keep live drawing and drag feedback on canvas.
   const passive=desktop&&!!selectedObject&&!hand&&!space&&!inkArmed&&!textArmed&&!mind.armed&&!paths.mode&&
@@ -2411,9 +2384,6 @@ let arrangePoint:Point|undefined;
 let arrangeSubmenuTrigger:HTMLButtonElement|undefined;
 let canvasMenuWorld:Point|undefined;
 let layoutContext:{history:typeof editor.history;ids:readonly Id[];generation:symbol;locks:number;visibility:number}|undefined;
-function isLayerOrderSource(source:HTMLElement|undefined){
-  return source===layerOrder||source===mindLayerOrder;
-}
 function dismissArrange(focus=false,preset?:DropNode){
   if(arrangeMenu.hidden)return;
   dismissArrangeSubmenu();
@@ -2421,7 +2391,6 @@ function dismissArrange(focus=false,preset?:DropNode){
   const source=arrangeSource;arrangeSource=undefined;
   present(()=>{
     ui.patch("arrange-menu",{hidden:true,"data-connection-drop":undefined});ui.menu.set([]);
-    if(source&&isLayerOrderSource(source))ui.patch(source.id,{"aria-expanded":false});
   });
   arrangePoint=undefined;canvasMenuWorld=undefined;layoutContext=undefined;
   downstream.cancel();
@@ -2430,7 +2399,7 @@ function dismissArrange(focus=false,preset?:DropNode){
     if(!flow.finishDrop(drop,preset)){savedHint="无法在此处创建连线。";updateChrome();invalidate();}
   }
   if(focus){
-    if(source&&(outlineEditor.root.contains(source)||isLayerOrderSource(source)&&source.getClientRects().length)){
+    if(source&&outlineEditor.root.contains(source)){
       source.focus({preventScroll:true});return;
     }
     const id=source?.dataset.id;
@@ -2441,8 +2410,6 @@ function dismissArrange(focus=false,preset?:DropNode){
 function placeArrange(){
   if(arrangeMenu.hidden)return;
   let point=arrangePoint;
-  const trigger=isLayerOrderSource(arrangeSource)?arrangeSource?.getBoundingClientRect():undefined;
-  if(trigger)point={x:trigger.left,y:trigger.bottom+4};
   if(menuDrop){
     if(menuDrop!==flow.drop){dismissArrange(arrangeMenu.contains(document.activeElement));return;}
     const screen=worldToScreen(menuDrop.point,editor.camera),canvasRect=canvas.getBoundingClientRect();
@@ -2458,7 +2425,7 @@ function placeArrange(){
   if(menuDrop){
     x+=x+width+16<=left+w?8:-width-8;
     y+=y+height+16<=top+h?8:-height-8;
-  }else if(trigger&&y+height>top+h-8&&trigger.top-height-4>=top+8)y=trigger.top-height-4;
+  }
   arrangeMenu.style.left=Math.max(left+8,Math.min(left+w-width-8,x))+"px";
   arrangeMenu.style.top=Math.max(top+8,Math.min(top+h-height-8,y))+"px";
   placeArrangeSubmenu();
@@ -2514,7 +2481,6 @@ function showArrange(source:HTMLElement,items:MenuEntry[],label:string,client?:P
       if(trigger)openArrangeSubmenu(trigger,item);
     }}:item));
     ui.patch("arrange-menu",{hidden:false,"aria-label":label,"data-connection-drop":menuDrop?"true":undefined});
-    if(arrangeSource&&isLayerOrderSource(arrangeSource))ui.patch(arrangeSource.id,{"aria-expanded":true});
   });
   arrangeMenu.scrollTop=0;
   placeArrange();
@@ -2530,12 +2496,6 @@ function arrangeItems(commands:readonly ArrangeMenuCommand[],hidden=false):MenuE
         arrangeSelection(editor,command);
     }}));
 }
-for(const button of [layerOrder,mindLayerOrder])ui.on(button.id,"click",()=>{
-  if(arrangeSource===button){dismissArrange(true);return;}
-  if(!hasLayerOrderSelection()||lockControlsBusy())return;
-  dismissArrange();formatBar.close();
-  showArrange(button,arrangeItems(layerArrangeGroup),singleTopicSelection()?"整张脑图的图层顺序":"图层顺序");
-});
 function openOutlineMarkdownMenu(source:HTMLElement,ref:TopicRef,point?:Point){
   const map=getMap(editor,ref.mapId),generation=editor.generation;
   if(!map||!outlineEditor.shows(map)||lockControlsBusy()||textOverlay.active)return;
@@ -2690,8 +2650,11 @@ function objectMenu(id:Id,pinIndex?:number):MenuEntry[]{
     run:end(()=>{if(!lockControlsBusy()&&editor.generation===generation&&editor.selectedIds===selectedIds)deleteBoardSelection(editor);})};
   if(!context)items.push(...arrangeItems(layerArrangeGroup,hidden),{key:"layer-separator",separator:true,hidden});
   if(context&&!editor.selectionLocked)items.push(...contextPropertyItems(id,extra));
-  if(!context&&android&&!hidden)items.push(removeSelection);
   const item=objectById(editor.doc,id);
+  const pen=!hidden&&item?.kind==="ink"&&selectedIds.length===1;
+  if(pen)items.push({key:"duplicate-ink",label:"复制笔迹",disabled:editor.selectionLocked,
+    run:end(()=>{if(!lockControlsBusy()&&editor.generation===generation&&editor.selectedIds===selectedIds)duplicateStandalone(editor);})});
+  if(!context&&!hidden&&(android||pen))items.push(removeSelection);
   if(item&&!hidden){
     const ref={objectId:id,...(item.kind==="mindmap"?{topicId:item.rootId}:{})};
     const target=elementNoteTarget(editor.doc,ref);
@@ -2731,7 +2694,7 @@ function objectMenu(id:Id,pinIndex?:number):MenuEntry[]{
   }
   if(layers)extra.push({key:"visibility",label:hidden?restoreCaption(id):"隐藏此层",disabled:lockControlsBusy(),run:end(()=>changeVisibility([id],editor.isHidden(id)))});
   const geometry:MenuEntry[]=context?[]:items;
-  if(!context||editor.selectedIds.length>1){
+  if(editor.selectedIds.length>1){
     for(const [i,group] of geometryArrangeGroups.entries()){
       if(i)geometry.push({key:"separator-"+i,separator:true,hidden});
       geometry.push(...arrangeItems(group,hidden));
@@ -2744,7 +2707,7 @@ function objectMenu(id:Id,pinIndex?:number):MenuEntry[]{
   }
   layoutContext={history:editor.history,ids:editor.selectedIds,generation:editor.generation,locks:editor.lockRevision,visibility:editor.visibilityRevision};
   items.push({key:"layout",label:"按连接关系整理所选流程",flowLayout:"true",
-    hidden:hidden||context&&editor.selectedIds.length<2||!editor.selectedIds.some(key=>editor.doc.objects[key]?.kind==="shape"),run:applyMenuLayout},
+    hidden:hidden||editor.selectedIds.length<2||!editor.selectedIds.some(key=>{const obj=editor.doc.objects[key];return obj?.kind==="shape"&&!isCard(obj);}),run:applyMenuLayout},
     {key:"feedback",status:true,hidden:true});
   return items;
 }
@@ -2842,7 +2805,7 @@ listen(document,"pointerdown",event=>{
   if(!elementNoteBubbles.owns(event.target))elementNoteBubbles.clearSelection();
   if(event.target!==canvas)finishForControl(event);
   if(!arrangeMenu.hidden&&event.target instanceof Node&&!arrangeMenu.contains(event.target)&&
-    !arrangeSubmenu.contains(event.target)&&!(isLayerOrderSource(arrangeSource)&&arrangeSource?.contains(event.target)))dismissArrange();
+    !arrangeSubmenu.contains(event.target))dismissArrange();
 },true);
 listen(document,"focusin",event=>{
   if(menuDrop&&event.target instanceof Node&&!arrangeMenu.contains(event.target))dismissArrange();

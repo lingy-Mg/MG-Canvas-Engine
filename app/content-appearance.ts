@@ -41,7 +41,6 @@ export function tableStructure(table:TableObject,live:LiveProperties,tables:Canv
   return parts;
 }
 
-/** One form and one history gesture for both the appearance and geometry pages. */
 export function contentAppearance(editor:EditorSession,item:CardObject|TableObject,live:LiveProperties,tables:CanvasTables,theme:WorkspaceTheme){
   const table=item.kind==="table",sticky=!table&&item.content.kind==="sticky",range=table?tables.range:undefined;
   const current=(d:BoardDocument)=>d.objects[item.id] as typeof item;

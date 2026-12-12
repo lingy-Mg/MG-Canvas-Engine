@@ -19,7 +19,10 @@ export async function renderPng(path,project,{id,scale:rawScale}){
   let template;
   try{template=await readFile(new URL("../../dist/ai-render.html",import.meta.url),"utf8");}
   catch(error){if(error.code==="ENOENT")reject("RENDER_DEPENDENCY","Build the PNG renderer with npm run build");throw error;}
-  if(!template.includes(inputMarker)||!template.includes('"app/png-render.js"'))reject("RENDER_DEPENDENCY","Rebuild the PNG renderer with npm run build");
+  // The offline build inlines the renderer, so its source filename is absent after minification.
+  if(!template.includes(inputMarker)||!template.includes('<canvas id="png-canvas">')||
+    !template.includes('<a id="png-download"')||!template.includes('<script type="module">'))
+    reject("RENDER_DEPENDENCY","Rebuild the PNG renderer with npm run build");
   const tag=(key,json)=>'<script type="application/json" id="'+key+'">'+json.replaceAll("<","\\u003c")+'</script>';
   const html=template.replace(inputMarker,()=>tag("mgcanvas-project",project)+tag("png-options",JSON.stringify({id,scale})));
   const dir=await mkdtemp(join(tmpdir(),"mgcanvas-png-")),page=join(dir,"render.html"),file=join(dir,"image.png");

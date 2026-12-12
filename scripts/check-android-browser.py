@@ -85,7 +85,7 @@ def canvas_tool(page, name="canvas_read", **args):
 
 
 def check_pen(page):
-    expect(page.locator("#status[data-workspace=ready]")).to_be_attached()
+    expect(page.locator("#status:is([data-workspace=ready],[data-workspace=saved])")).to_be_attached()
     page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
     canvas = page.locator("#canvas").bounding_box()
     x, y = canvas["x"] + canvas["width"] / 2, canvas["y"] + canvas["height"] / 2
@@ -175,7 +175,7 @@ def check_layer_order(page, phone):
     state = selected()
     assert state == [upper], (page.viewport_size, state)
     trigger = page.get_by_role("button", name="图层顺序", exact=True)
-    expect(trigger).to_be_hidden()
+    expect(trigger).to_have_count(0)
     cdp = page.context.new_cdp_session(page)
     cdp.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": x, "y": y}]})
     page.wait_for_timeout(550)
@@ -290,7 +290,7 @@ def check(browser, width, height, pen_only=False):
     config = json.loads((ROOT / "src-tauri/tauri.android.conf.json").read_text("utf-8"))
     csp = config["app"]["security"]["csp"]
     paths = {"/index.html": "text/html", "/app/main.js": "text/javascript",
-             "/app/style.css": "text/css", "/brand-mark.svg": "image/svg+xml"}
+             "/app/style.css": "text/css", "/brand-mark.svg": "image/svg+xml", "/app/board-html.js": "text/javascript"}
 
     def serve(route):
         path = route.request.url.removeprefix(ORIGIN)
@@ -341,19 +341,23 @@ def check(browser, width, height, pen_only=False):
             sheet.locator(f'button[data-command="{selector[1:]}"]').click()
             expect(sheet).to_be_hidden()
 
-        def settings_panel():
+        def settings_panel(use_touch):
             if phone:
                 page.locator("#phone-menu-open").click()
                 panel = page.get_by_role("dialog", name="菜单")
                 panel.locator("#phone-menu-settings").click()
             else:
-                page.locator("#file-history summary").tap()
-                page.locator("#tablet-settings-open").tap()
+                # Exercise touch to enable navigation, then the external mouse to turn it back off.
+                for control in ("#file-history summary", "#tablet-settings-open"):
+                    if use_touch:
+                        page.locator(control).tap()
+                    else:
+                        page.locator(control).click()
                 panel = page.get_by_role("dialog", name="设置")
             return panel
 
         def toggle_navigation(visible):
-            panel = settings_panel()
+            panel = settings_panel(use_touch=visible)
             option = panel.get_by_role("checkbox", name="显示选择和平移工具")
             assert option.is_checked() is not visible
             if visible:
@@ -369,7 +373,7 @@ def check(browser, width, height, pen_only=False):
             expect(panel).to_be_hidden()
 
         dock = page.locator("#main-tools")
-        default_tools, all_tools = {280: (5, 5), 320: (6, 6), 390: (6, 7), 844: (6, 8)}.get(width, (13, 15))
+        default_tools, all_tools = {280: (5, 5), 320: (6, 6), 390: (6, 7), 844: (6, 8)}.get(width, (14, 16))
 
         def check_dock(count):
             visible_tools = dock.locator("button.tool:visible")
@@ -387,6 +391,7 @@ def check(browser, width, height, pen_only=False):
                 assert control.locator("span").evaluate("label => label.getBoundingClientRect().height >= 12")
 
         check_dock(default_tools)
+        expect(dock.locator("#tool-element-notes")).to_be_visible(visible=not phone)
         expect(page.locator("#tool-select")).to_be_hidden()
         expect(page.locator("#tool-hand")).to_be_hidden()
         if width == 390:
