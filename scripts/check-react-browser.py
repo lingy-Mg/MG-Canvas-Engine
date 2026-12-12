@@ -1161,10 +1161,125 @@ def verify_windows_file_center(page):
 
     page.keyboard.press("Control+o")
     assert page.evaluate("desktopTestFiles.openCalls.at(-1).recent ?? null") is None
-    page.locator(".desktop-toolbar-nav").get_by_text("视图", exact=True).click()
-    page.locator('.desktop-toolbar-nav [data-workbench-command="zoom-in"]').click()
-    expect(page.locator("#zoom-read")).to_have_text("125%")
+
+
+def verify_windows_canvas_menus(page, invoke):
+    shots = ROOT / "dist/qa/desktop-menus"
+    shots.mkdir(parents=True, exist_ok=True)
+    nav = page.get_by_role("navigation", name="主菜单")
+    canvas = page.locator("#canvas")
+    edit, arrange = (nav.get_by_text(label, exact=True) for label in ("编辑", "排列"))
+    expect(nav.locator("summary")).to_have_text(["编辑", "排列"])
+
+    def command(key):
+        return nav.locator(f'[data-workbench-command="{key}"]')
+
+    def run(trigger, key):
+        trigger.click()
+        command(key).click()
+        expect(nav.locator("details[open]")).to_have_count(0)
+        expect(canvas).to_be_focused()
+
+    def snapshot():
+        return project_payload(invoke("snapshot")["encoded"])["document"]
+
+    page.evaluate("""() => { Object.defineProperty(navigator, "clipboard", {value:{
+        async write(items) { if(window.rejectCut) throw Error("denied"); window.copied = items; },
+        async read() { return window.copied; }
+    }}); }""")
+    edit.press("ArrowDown")
+    expect(command("paste")).to_be_focused()
+    for key in ("undo", "redo"):
+        expect(command(key)).to_have_count(0)
+    for key in ("copy", "cut", "delete", "duplicate", "select-all"):
+        expect(command(key)).to_be_disabled()
+    page.keyboard.press("ArrowRight")
+    expect(command("front")).to_be_disabled()
+    page.keyboard.press("Escape")
+    expect(arrange).to_be_focused()
+    for width in (320, 480, 520):
+        page.set_viewport_size({"width": width, "height": 380})
+        for trigger in (edit, arrange):
+            trigger.click()
+            popup = nav.locator("details[open] .header-popover")
+            expect(popup.locator("button").first).to_be_visible()
+            box = popup.bounding_box()
+            assert 0 <= box["x"] and box["x"] + box["width"] <= width and box["y"] + box["height"] <= 380
+            assert popup.evaluate("e => e.scrollWidth <= e.clientWidth")
+            page.keyboard.press("Escape")
+            expect(trigger).to_be_focused()
+    page.set_viewport_size({"width": 1280, "height": 800})
+    project = {"format": "mg-canvas.project", "version": 3, "id": "menu-test", "objects": [
+        {"id": key, "kind": "shape", "at": {"x": x, "y": y}, "width": 140, "height": 64, "label": label}
+        for key, x, y, label in (("a", 0, 0, "提交需求"), ("b", 176, 85, "确认方案"), ("c", 448, 30, "安排开发"))
+    ]}
+    result = invoke("open", fileName="需求评审.mgcanvas", encoded=json.dumps(project), fileId="canvas-menus")
+    assert result["ok"], result
+    initial = snapshot()
+    view = invoke("call", name="canvas_read")["viewport"]
+    canvas.click(position={k: view["offset"][k] + n * view["zoom"] for k, n in (("x", 70), ("y", 32))})
+    arrange.click()
+    expect(command("back")).to_be_disabled()
+    expect(command("left")).to_be_disabled()
+    command("front").click()
+    assert snapshot()["order"] == ["b", "c", "a"]
+    canvas.press("Control+z")
+    run(edit, "select-all")
+    page.locator("#toggle-mind-properties").click()
     page.locator("#zoom-reset").click()
+    page.mouse.move(640, 500)
+    page.mouse.down(button="right")
+    page.mouse.move(875, 610, steps=6)
+    page.mouse.up(button="right")
+    arrange.click()
+    for key in ("zoom-in", "zoom-out", "zoom-reset", "fit"):
+        expect(command(key)).to_have_count(0)
+    expect(command("distribute-x")).to_be_enabled()
+    command("middle").hover()
+    page.screenshot(path=shots / "arrange.png")
+    command("middle").click()
+    assert len({obj["at"]["y"] for obj in snapshot()["objects"].values()}) == 1
+    run(arrange, "distribute-x")
+    assert snapshot()["objects"]["b"]["at"]["x"] == 224
+    canvas.press("Control+z")
+    canvas.press("Control+z")
+    assert snapshot() == initial
+    page.locator("#desktop-theme-toggle").click()
+    edit.click()
+    expect(command("copy")).to_have_attribute("aria-keyshortcuts", "Control+C")
+    command("copy").hover()
+    page.screenshot(path=shots / "edit.png")
+    command("copy").click()
+    page.wait_for_function("() => !!window.copied")
+    run(edit, "paste")
+    expect(page.locator("#status")).to_contain_text("已粘贴画布对象")
+    assert len(snapshot()["order"]) == 6
+    page.evaluate("window.rejectCut = true")
+    run(edit, "cut")
+    expect(page.locator("#canvas-notice")).to_contain_text("未删除对象")
+    assert len(snapshot()["order"]) == 6
+    page.evaluate("window.rejectCut = false")
+    run(edit, "cut")
+    expect(page.locator("#status")).to_contain_text("已剪切所选对象")
+    assert snapshot() == initial
+    run(edit, "select-all")
+    run(edit, "duplicate")
+    assert len(snapshot()["order"]) == 6
+    run(edit, "delete")
+    assert snapshot() == initial
+    canvas.press("Control+z")
+    assert len(snapshot()["order"]) == 6
+    canvas.press("Control+z")
+    run(edit, "select-all")
+    run(arrange, "group")
+    assert len(snapshot()["flowGroups"]["members"]) == 1
+    run(arrange, "ungroup")
+    assert not snapshot().get("flowGroups", {}).get("members")
+    run(edit, "select-all")
+    arrange.click()
+    command("wrap-section").click()
+    assert any(item["kind"] == "section" for item in snapshot()["objects"].values())
+    print("Windows menus verified selection, ordering, alignment, clipboard, undo, focus and narrow layouts.")
 
 
 def verify_desktop_onboarding(page, url, invoke_on):
@@ -1466,6 +1581,12 @@ def verify_desktop_bridge(context, url):
     assert page.evaluate("desktopTestFiles.draftReads") != []
     verify_windows_file_center(page)
     verify_windows_toolbar_commands(context, url, invoke_on, encoded)
+    menus = context.new_page()
+    menus.emulate_media(reduced_motion="reduce")
+    menus.on("pageerror", lambda error: errors.append(str(error)))
+    menus.goto(url + "?window=project-menus")
+    verify_windows_canvas_menus(menus, lambda action, **args: invoke_on(menus, action, **args))
+    menus.close()
     opened = invoke("open", fileName=FIXTURE.name, encoded="\ufeff" + encoded, fileId="original-file")
     assert opened["ok"], opened
     expect(page.locator("#status")).to_contain_text("项目已打开")
@@ -1843,6 +1964,22 @@ def verify_mixed_tools(page, invoke):
     cells = item("grid")["cells"]
     assert cells[1][0]["style"] == {"fontWeight": 700, "background": "#cceee1"}
     assert all("style" not in c for row in cells for c in row if c["text"] != "小张")
+    edit = page.locator('[data-desktop-menu="edit"]')
+    page.evaluate("""() => { Object.defineProperty(navigator, "clipboard", {value:{
+        async write(items) { window.cells = items; }, async read() { return window.cells; }
+    }}); }""")
+    edit.locator("summary").click()
+    expect(edit.get_by_role("button", name="清空单元格")).to_be_enabled()
+    edit.get_by_role("button", name="剪切").click()
+    expect(page.locator("#status")).to_contain_text("已剪切单元格")
+    assert item("grid")["cells"][1][0]["text"] == ""
+    edit.locator("summary").click()
+    edit.get_by_role("button", name="粘贴").click()
+    expect(page.locator("#status")).not_to_contain_text("已剪切单元格")
+    pasted = item("grid")["cells"]
+    # Pasting includes the effective defaults as well as the cell's explicit styles.
+    assert pasted[1][0]["text"] == "小张" and cells[1][0]["style"].items() <= pasted[1][0]["style"].items(), pasted
+    assert pasted[0] == cells[0] and pasted[2] == cells[2] and pasted[1][1] == cells[1][1]
     panel.locator('[data-scope="structure"]').click()
     panel.get_by_role("button", name="在下方插入行").click()
     assert len(item("grid")["cells"]) == 4

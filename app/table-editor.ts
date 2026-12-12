@@ -193,21 +193,24 @@ export class CanvasTables{
     const selection=copyCells(table,range);
     try{data.setData("text/plain",selection.plain);}catch{this.report("无法复制所选单元格");return true;}
     try{data.setData(CELL_CLIPBOARD,selection.formatted);}catch{/* Plain TSV also works in spreadsheets. */}
-    if(cut&&!this.editor.isLocked(table.id)){
-      const history=this.editor.history;
-      void (async()=>{
-        try{
-          const clipboard=window.navigator?.clipboard;
-          if(!clipboard?.write||typeof ClipboardItem==="undefined"){this.report("已复制单元格，此环境无法确认剪切");return;}
-          await clipboard.write([clipboardTable(selection)]);
-          if(this.editor.history===history&&this.table===table&&this.range===range&&!this.overlay.active&&
-            !this.editor.busy&&!this.editor.isLocked(table.id)){
-            this.clearCells();this.report("已剪切单元格");
-          }else this.report("画布状态已变化，已保留原单元格");
-        }catch{this.report("剪贴板写入失败，单元格内容已保留");}
-      })();
-    }
+    if(cut&&!this.editor.isLocked(table.id))void this.writeCells(true,selection);
     return true;
+  }
+  async writeCells(cut:boolean,selection?:ReturnType<typeof copyCells>){
+    const table=this.table,range=this.range,history=this.editor.history;
+    if(!table||!range)return;
+    try{
+      const clipboard=window.navigator?.clipboard;
+      if(!clipboard?.write||typeof ClipboardItem==="undefined"){
+        this.report(selection?"已复制单元格，此环境无法确认剪切":"请使用键盘快捷键复制单元格");return;
+      }
+      await clipboard.write([clipboardTable(selection??copyCells(table,range))]);
+      if(!cut){this.report("已复制单元格");return;}
+      if(this.editor.history===history&&this.table===table&&this.range===range&&!this.overlay.active&&
+        !this.editor.busy&&!this.editor.isLocked(table.id)){
+        this.clearCells();this.report("已剪切单元格");
+      }else this.report("画布状态已变化，已保留原单元格");
+    }catch{this.report("剪贴板写入失败，单元格内容已保留");}
   }
   paste(plain:string,data:DataTransfer,canvasObject:boolean):boolean{
     const table=this.table,range=this.range;if(!table||!range)return false;

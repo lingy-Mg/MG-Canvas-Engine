@@ -92,6 +92,25 @@ export async function readClipboardContents(clipboard:Clipboard):Promise<Clipboa
   return {text:""};
 }
 
+/** A menu click has no ClipboardEvent. Feed the same formats to canvas and cell paste. */
+export async function readClipboardTransfer(clipboard:Clipboard):Promise<DataTransfer>{
+  const data=new DataTransfer();
+  if(typeof clipboard.read!=="function"){
+    data.setData("text/plain",await clipboard.readText());return data;
+  }
+  for(const item of await clipboard.read()){
+    for(const type of ["text/plain","text/html","text/markdown"]){
+      if(item.types.includes(type))data.setData(type,await (await item.getType(type)).text());
+    }
+    if(item.types.includes("image/png")){
+      const png=await item.getType("image/png");
+      data.items.add(new File([png],"image.png",{type:png.type}));
+    }
+    if(data.types.length)break;
+  }
+  return data;
+}
+
 export function writeClipboardContents(clipboard:Clipboard,{text,html}:ClipboardContents){
   return clipboard.write([new ClipboardItem({
     "text/plain":new Blob([text],{type:"text/plain"}),

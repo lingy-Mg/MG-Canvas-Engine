@@ -1,6 +1,6 @@
 import { captureClipboard, captureTopicClipboard, prepareClipboardCut, prepareDragCopies, decodeClipboard, duplicateClipboardSelection, pasteClipboard, pasteTopicClipboard } from "../features/clipboard.ts";
 import type {ClipboardFragment} from "../features/clipboard.ts";
-import {canvasClipboardContents,readCanvasClipboard,readClipboardContents,setClipboardContents,writeClipboardContents} from "../platform/canvas-clipboard.ts";
+import {canvasClipboardContents,readCanvasClipboard,readClipboardContents,readClipboardTransfer,setClipboardContents,writeClipboardContents} from "../platform/canvas-clipboard.ts";
 import type {CanvasClipboardData,ClipboardContents} from "../platform/canvas-clipboard.ts";
 import { allocateId } from "../core/id.ts";
 import {MAX_MIND_DIMENSION_TITLE,validDimensionTitle} from "../core/mind-structure.ts";
@@ -31,8 +31,10 @@ import { eraserHitsInk } from "../features/ink.ts";
 import { inkToolbar } from "./ink-toolbar.ts";
 import {appleShortcuts,dockContextKey,dockEscapeKey,dockHistory,dockTitle,dockTool} from "./dock-shortcuts.ts";
 import type { InkAction,InkPointer } from "../features/ink-input.ts";
-import { arrangeSelection, canArrange } from "../features/arrange.ts";
-import type { ArrangeCommand } from "../features/arrange.ts";
+import { arrangeSelection, canArrange, isArrangeCommand } from "../features/arrange.ts";
+import type {ArrangeCommand} from "../features/arrange.ts";
+import {desktopMenuSections,geometryArrangeGroups,layerArrangeGroup} from "./desktop-menus.ts";
+import type {ArrangeMenuCommand,DesktopMenuCommand,DesktopMenuKind} from "./desktop-menus.ts";
 import { objectById } from "../core/document.ts";
 import type { ChangeSet } from "../core/history.ts";
 import type { BoardDocument,BoardObject,Connector,Id,ImageObject,MindMap,ShapeObject,TextObject } from "../core/document.ts";
@@ -179,6 +181,7 @@ const required = <T extends HTMLElement>(id:string):T => {
 };
 const {canvas,viewport}=hosts;
 const headerPopovers=root.querySelectorAll<HTMLElement>(".header-popover");
+const desktopMenus=Array.from(root.querySelectorAll<HTMLDetailsElement>("[data-desktop-menu]"));
 const mainDock=required("main-tools"),creationTools=required("creation-tools"),creationToggle=required("toggle-creation");
 const phoneView=isAndroidApp()?window.matchMedia("(max-width: 720px), (max-height: 500px)"):undefined;
 const compactTools=phoneView??window.matchMedia("(max-width: 800px)");
@@ -1192,6 +1195,7 @@ function updateChrome() {
   }
   ui.patch("zoom-read",{caption:editor.camera.zoom<.01?"<1%":Math.round(editor.camera.zoom*100)+"%"});
   outlineEditor.sync();
+  if(desktop&&ui.desktopMenu.read())refreshDesktopMenu();
   updateStatus();
 }
 let previousDoc=editor.doc;
@@ -2371,14 +2375,7 @@ listen(canvas,"dblclick",event=>{
 });
 const arrangeMenu=required("arrange-menu");
 const arrangeSubmenu=required("arrange-submenu");
-type ArrangeMenuCommand=readonly [ArrangeCommand,string,string];
-const layerArrangeGroup=[["front","置于顶层","Shift+]"],["forward","上移一层","]"],["backward","下移一层","["],["back","置于底层","Shift+["]] as const;
-const geometryArrangeGroups:readonly (readonly ArrangeMenuCommand[])[]=[
-  [["left","左对齐","Alt+A"],["center","水平居中","Alt+H"],["right","右对齐","Alt+D"],
-    ["top","顶对齐","Alt+W"],["middle","垂直居中","Alt+V"],["bottom","底对齐","Alt+S"]],
-  [["distribute-x","水平等距分布","Alt+Shift+H"],["distribute-y","垂直等距分布","Alt+Shift+V"]],
-];
-const arrangeBindings=new Map([...layerArrangeGroup,...geometryArrangeGroups.flat()].map(([command,,shortcut])=>[shortcut,command] as const));
+const arrangeBindings=new Map<string,ArrangeCommand>([...layerArrangeGroup,...geometryArrangeGroups.flat()].map(([command,,shortcut])=>[shortcut,command] as const));
 let arrangeSource:HTMLElement|undefined;
 let arrangePoint:Point|undefined;
 let arrangeSubmenuTrigger:HTMLButtonElement|undefined;
@@ -2573,10 +2570,8 @@ function openArrange(id:Id|undefined,client:Point,source:HTMLElement,pinIndex?:n
       item("picture-node","添加图片流程节点…",()=>{activateSelectionTool();openPicturePicker({kind:"new-node",at:point});}),
       item("text","添加文字",()=>{activateSelectionTool();startText(createText(point));}),
       item("section","添加区域框",()=>{const size=placementBox("section",worldToScreen(point,editor.camera),editor.camera);placeSection(size);}),
-      item("all","全选可见对象",()=>{activateSelectionTool();editor.selectAll();},!editor.doc.order.some(key=>!editor.isHidden(key))),
-      item("copy-board-markdown","复制整张画布为 Markdown",()=>{
-        void copyMarkdown(()=>encodeBoardMarkdown(editor.doc,currentBoardTitle()),"已复制整张画布为 Markdown",true);
-      },!editor.doc.order.length),
+      item("all","全选可见对象",selectBoardObjects,!editor.doc.order.some(key=>!editor.isHidden(key))),
+      item("copy-board-markdown","复制整张画布为 Markdown",copyBoardMarkdown,!editor.doc.order.length),
       item("board-notes","画板备注…",()=>openElementNotes()),
       item("fit","查看整板",fit)
     ],"画布操作",client);
@@ -3129,8 +3124,7 @@ listen(document,"keydown",event=>{
   if(plainCommand&&key==="d"&&onCanvas&&editor.selectedIds.length){
     event.preventDefault();
     if(event.repeat||!canvasClipboardReady())return;
-    try{if(duplicateClipboardSelection(editor,vault))clipboardStatus("已复制一份所选对象");}
-    catch(error){clipboardFailure("无法复制所选对象",error);}
+    duplicateSelection();
     return;
   }
   if(historyKey){
@@ -3245,6 +3239,14 @@ listen(document,"keyup",event=>{
 });
 listen(canvas,"blur",releaseSpace);
 function activateSelectionTool(){setInkMode(false);exitMind();setFlowMode();armText(false);editor.setTool("select");}
+function selectBoardObjects(){activateSelectionTool();editor.selectAll();}
+function copyBoardMarkdown(){
+  void copyMarkdown(()=>encodeBoardMarkdown(editor.doc,currentBoardTitle()),"已复制整张画布为 Markdown",true);
+}
+function duplicateSelection(){
+  try{if(duplicateClipboardSelection(editor,vault))clipboardStatus("已复制一份所选对象");}
+  catch(error){clipboardFailure("无法复制所选对象",error,true);}
+}
 ui.on("tool-select","click",activateSelectionTool);
 function activateHandTool(){setInkMode(false);exitMind();setFlowMode();armText(false);editor.setTool("hand");}
 ui.on("tool-hand","click",activateHandTool);
@@ -3531,6 +3533,79 @@ if(layerPanel){
   });
 }
 listen(compactPanels,"change",invalidate);
+function desktopMenuBlock(){
+  if(outlineEditor.active)return "请先从大纲切回脑图";
+  if(textOverlay.active||textOverlay.inComposition)return "请先完成文字编辑";
+  if(paths.mode||flow.working||lockControlsBusy()||closingDesktop||root.querySelector("dialog[open]"))return "请先完成当前操作";
+}
+function currentDesktopSections(kind:DesktopMenuKind){
+  const ref=singleTopicSelection();
+  return desktopMenuSections(kind,editor,{
+    topic:ref?(getMap(editor,ref.mapId)?.rootId===ref.topicId?"root":"branch"):undefined,
+    cells:!!tables.range,waypoint:!!flow.selectedWaypoint,placing:selectionToolsPaused,
+    groups:kind==="arrange"?availableGroupActions():[],
+  });
+}
+// Layer eligibility scans the order. Only derive it while the menu is visible.
+function refreshDesktopMenu(){
+  const disclosure=desktopMenus.find(menu=>menu.open);
+  if(!disclosure){ui.desktopMenu.set(undefined);return;}
+  const kind=disclosure.dataset.desktopMenu as DesktopMenuKind;
+  ui.desktopMenu.set({kind,sections:currentDesktopSections(kind),blocked:desktopMenuBlock(),run(command){
+    if(!disclosure.open||desktopMenuBlock())return;
+    if(!currentDesktopSections(kind).some(section=>section.items.some(item=>item.command===command&&!item.disabled)))return;
+    disclosure.open=false;
+    canvas.focus({preventScroll:true});
+    runDesktopCanvasCommand(command);
+  }});
+}
+function runDesktopCanvasCommand(command:DesktopMenuCommand){
+  if(isArrangeCommand(command)){arrangeSelection(editor,command);return;}
+  switch(command){
+    case "cut":case "copy":case "paste":void desktopClipboard(command);return;
+    case "select-all":if(tables.range)tables.select();else selectBoardObjects();return;
+    case "copy-board-markdown":copyBoardMarkdown();return;
+    case "duplicate":duplicateSelection();return;
+    case "delete":{
+      const topic=singleTopicSelection();
+      if(tables.range)tables.clearCells();
+      else if(flow.selectedWaypoint)flow.removeSelectedWaypoint();
+      else if(topic)deleteFocusedTopic(topic);
+      else deleteBoardSelection(editor);
+      return;
+    }
+    case "group":case "ungroup":invokeGroup(command);return;
+    case "wrap-section":wrapSelectionInSection();return;
+  }
+}
+for(const [index,menu] of desktopMenus.entries()){
+  listen(menu,"toggle",()=>{
+    if(menu.open){
+      desktopFileCenter?.close();
+      menu.querySelector(".header-popover")!.scrollTop=0;
+    }
+    refreshDesktopMenu();
+  });
+  listen(menu,"keydown",event=>{
+    if(event.defaultPrevented||event.isComposing||event.keyCode===229||event.ctrlKey||event.metaKey||event.altKey||event.shiftKey)return;
+    const {key}=event;
+    if(menu.open&&(key==="ArrowLeft"||key==="ArrowRight")){
+      event.preventDefault();
+      const next=desktopMenus[(index+(key==="ArrowRight"?1:-1)+desktopMenus.length)%desktopMenus.length];
+      next.querySelector("summary")!.focus({preventScroll:true});next.open=true;
+      return;
+    }
+    if(key!=="ArrowDown"&&key!=="ArrowUp"&&!(menu.open&&(key==="Home"||key==="End")))return;
+    event.preventDefault();
+    if(!menu.open||ui.desktopMenu.read()?.kind!==menu.dataset.desktopMenu){
+      menu.open=true;desktopFileCenter?.close();present(refreshDesktopMenu);
+    }
+    const items=enabledMenuItems(menu),at=items.indexOf(event.target as HTMLButtonElement);
+    if(!items.length)return;
+    const target=key==="Home"?0:key==="End"?items.length-1:key==="ArrowDown"?at+1:at<0?-1:at-1;
+    items.at(target%items.length)?.focus();
+  });
+}
 for(const popover of headerPopovers){
   const disclosure=popover.parentElement as HTMLDetailsElement;
   const summary=disclosure.querySelector("summary")!;
@@ -4399,8 +4474,7 @@ listen(viewport,"drop",e=>{
     importPicture(file,id&&pictureNode(id)?{kind:"node",id}:{kind:"standalone",at});
   }else importCanvasFiles(files,at,"fit");
 });
-// Clipboard shortcuts belong only to the canvas. Property/text fields keep
-// native behavior, and copy/paste use only the trusted event payload.
+// Clipboard shortcuts belong only to the canvas. Property/text fields keep native behavior.
 function canvasClipboardReady(copyOnly=false){
   const preview=editor.preview;
   const groupCopy=copyOnly&&editor.draggingObjects&&editor.doc.flowGroups&&preview&&
@@ -4512,6 +4586,38 @@ function canvasClipboard(){
   return topic?captureTopicClipboard(editor.doc,topic,vault,editor.hiddenIds):
     captureClipboard(editor.doc,editor.selectedIds,vault,editor.hiddenIds,editor.selectedTopics);
 }
+async function copyCanvasSelection(){
+  const generation=editor.generation;
+  try{
+    const fragment=canvasClipboard();
+    if(!fragment)return;
+    await writeCanvasClipboard(canvasClipboardContents(fragment));
+    if(editor.generation===generation)clipboardStatus("已复制所选对象",true);
+  }catch(error){if(editor.generation===generation)clipboardFailure("复制失败",error,true);}
+}
+async function desktopClipboard(action:"copy"|"cut"|"paste"){
+  if(!canvasClipboardReady())return;
+  if(action!=="paste"&&tables.range)return tables.writeCells(action==="cut");
+  if(action==="copy")return copyCanvasSelection();
+  const topic=singleTopicSelection();
+  if(action==="cut"){
+    try{
+      const cut=prepareClipboardCut(editor,vault,singleTopicSelection);
+      if(cut)await writeClipboardCut(cut,topic);
+      else clipboardStatus("当前选区无法剪切",true);
+    }catch(error){clipboardFailure("无法剪切所选对象",error,true);}
+    return;
+  }
+  const {generation,history,selectedIds,selectedTopics}=editor,range=tables.range;
+  try{
+    const data=await readClipboardTransfer(navigator.clipboard);
+    const current=singleTopicSelection();
+    if(lifetime.signal.aborted||editor.generation!==generation||editor.history!==history||!canvasClipboardReady()||
+      editor.selectedIds!==selectedIds||editor.selectedTopics!==selectedTopics||range!==tables.range||
+      current?.mapId!==topic?.mapId||current?.topicId!==topic?.topicId)return;
+    if(!pasteTransfer(data))clipboardStatus("剪贴板中没有可粘贴的内容",true);
+  }catch{clipboardStatus("无法读取剪贴板，请在画布上按 Ctrl+V 粘贴",true);}
+}
 function registerCanvasCopy(event:ClipboardEvent){
   if(!event.clipboardData)return false;
   const fragment=canvasClipboard();
@@ -4558,7 +4664,7 @@ async function writeClipboardCut(cut:NonNullable<ReturnType<typeof prepareClipbo
     }
     if(topic&&parent)enterMind({mapId:topic.mapId,topicId:parent});
     clipboardStatus(topic?"已剪切脑图节点":"已剪切所选对象");
-  }catch(error){clipboardFailure("剪贴板写入失败，未删除对象",error);}
+  }catch(error){clipboardFailure("剪贴板写入失败，未删除对象",error,true);}
 }
 function pasteAsChild(fragment:ClipboardFragment,target:TopicRef){
   const ref=pasteTopicClipboard(editor,fragment,target);
@@ -4615,25 +4721,26 @@ listen(canvas,"blur",()=>{pastePointer=undefined;});
 listen(canvas,"paste",event=>{
   const data=event.clipboardData;
   if(!trustedCanvasClipboard(event)||!data)return;
+  if(pasteTransfer(data))event.preventDefault();
+});
+function pasteTransfer(data:DataTransfer):boolean{
   const plain=data.getData("text/plain");
   let contents:CanvasClipboardData;
   try{contents=readCanvasClipboard({text:plain,html:data.types?.includes("text/html")?data.getData("text/html"):undefined});}
-  catch(error){event.preventDefault();clipboardFailure("无法读取剪贴板脑图或画布对象",error);return;}
+  catch(error){clipboardFailure("无法读取剪贴板脑图或画布对象",error,true);return true;}
   const canvasObject=Boolean(contents.payload||contents.rows);
   // Capture File handles while the clipboard event owns them. A canvas envelope takes precedence over preview files.
   const files=canvasObject?[]:Array.from(data.files??[]);
   if(!canvasObject&&!files.length)for(const item of Array.from(data.items??[])){
     if(item.kind==="file"){const file=item.getAsFile();if(file)files.push(file);}
   }
-  if(!files.length&&tables.paste(plain,data,canvasObject)){
-    event.preventDefault();return;
-  }
+  if(!files.length&&tables.paste(plain,data,canvasObject))return true;
   const markdownSource=!files.length&&!canvasObject&&data.types?.includes("text/markdown")?data.getData("text/markdown"):"";
   const value=files.length?"":markdownSource||plain;
-  if(!files.length&&!canvasObject&&!value.trim())return;
-  event.preventDefault();
+  if(!files.length&&!canvasObject&&!value.trim())return false;
   pasteCanvasValue(value,files,contents,Boolean(markdownSource));
-});
+  return true;
+}
 function pasteCanvasValue(value:string,files:File[],{payload,rows}:CanvasClipboardData={},markdown=false){
   let fragment;
   try{if(payload)fragment=decodeClipboard(payload);}
@@ -5361,17 +5468,10 @@ if(phoneView){
     const id=editor.selectedIds[0];
     if(id)openArrange(id,anchor,canvas);
   });
-  ui.on("phone-copy","click",()=>void (async()=>{
+  ui.on("phone-copy","click",()=>{
     canvas.focus({preventScroll:true});
-    if(!canvasClipboardReady())return;
-    const generation=editor.generation;
-    try{
-      const fragment=canvasClipboard();
-      if(!fragment)return;
-      await writeCanvasClipboard(canvasClipboardContents(fragment));
-      if(editor.generation===generation)clipboardStatus("已复制所选对象",true);
-    }catch(error){if(editor.generation===generation)clipboardFailure("复制失败",error,true);}
-  })());
+    if(canvasClipboardReady())void copyCanvasSelection();
+  });
   ui.on("phone-paste","click",()=>void (async()=>{
     canvas.focus({preventScroll:true});
     if(!canvasClipboardReady())return;
@@ -5431,10 +5531,6 @@ if(nativeWorkspace){
     const id=action==="open-project"?(desktop?"desktop-open":"project-open"):action==="reopen-local"?"open":action;
     if(ui.control(id).read().disabled)return;
     desktopFileCenter?.close();
-    if(event?.target instanceof Element){
-      const disclosure=event.target.closest<HTMLDetailsElement>(".desktop-toolbar details[open]");
-      if(disclosure){disclosure.open=false;disclosure.querySelector("summary")?.focus({preventScroll:true});}
-    }
     if(action==="window-close"){if(desktop)void requestDesktopClose();return;}
     if(action==="view-options"){
       if(desktop){openDesktopSettings();return;}

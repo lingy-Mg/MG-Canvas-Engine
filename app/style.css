@@ -201,6 +201,37 @@ button:disabled{cursor:default;opacity:.45}
 .desktop-menu-item kbd,.desktop-file-return kbd,.desktop-file-card kbd{
   margin-inline-start:auto;font:11px/1.3 var(--workspace-font,system-ui,sans-serif);color:var(--muted);white-space:nowrap
 }
+.desktop-toolbar-nav .desktop-toolbar-popover{width:244px}
+[data-desktop-menu=arrange] .desktop-toolbar-popover{width:288px}
+.desktop-menu-group:not([data-layout=align])+.desktop-menu-group{
+  margin-top:5px;padding-top:5px;border-top:1px solid var(--line)
+}
+.desktop-menu-heading{
+  grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;gap:8px;
+  padding:5px 10px;color:var(--secondary);font-size:12px;font-weight:600
+}
+.desktop-menu-heading span{font-weight:400;color:var(--muted)}
+.desktop-menu-group[data-layout=layers]{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+.desktop-menu-group[data-layout=layers] .desktop-menu-item{padding-inline:6px;gap:5px}
+.desktop-menu-group[data-layout=align]{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:3px;margin-bottom:4px}
+.desktop-menu-group[data-layout=align] .desktop-menu-item{
+  flex-direction:column;justify-content:center;gap:3px;font-size:12px;
+  padding:6px 2px;background:var(--well)
+}
+.desktop-toolbar-popover .desktop-menu-item:enabled:is(:hover,:focus-visible){
+  background:var(--soft);color:var(--accent-ink)
+}
+.desktop-toolbar-popover .desktop-menu-item:enabled:is(:hover,:focus-visible) .desktop-action-glyph{color:inherit}
+.desktop-toolbar-popover [data-workbench-command=delete]:enabled:is(:hover,:focus-visible){color:var(--danger);background:var(--hover)}
+.desktop-toolbar-popover .desktop-menu-item kbd{font-size:12px}
+@media(max-width:480px){
+  .desktop-toolbar-nav .desktop-toolbar-popover{
+    position:fixed;inset-inline-start:var(--header-inset);inset-block-start:calc(var(--desktop-toolbar-height) + 4px)
+  }
+}
+@media(pointer:coarse){
+  .desktop-toolbar-popover .desktop-menu-item{min-height:44px}
+}
 .desktop-file-center{
   position:fixed;z-index:7;inset:var(--desktop-toolbar-height) 0 0;margin:0;padding:0;
   inline-size:100%;block-size:calc(100% - var(--desktop-toolbar-height));max-inline-size:none;max-block-size:none;

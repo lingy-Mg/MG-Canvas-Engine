@@ -4,6 +4,7 @@ import type {TopicTreeView} from "../topic-tree.ts";
 import type {MindOutlineView} from "../mind-outline-editor.ts";
 import type {ElementNoteView} from "../element-note-view.ts";
 import type {PracticeStep} from "../book-swap-practice.ts";
+import type {DesktopMenu} from "../desktop-menus.ts";
 
 export type ControlState = {
   caption?:string; selected?:boolean; hidden?:boolean; disabled?:boolean; inert?:boolean;
@@ -39,6 +40,7 @@ export class WorkspaceUI {
   readonly elementNotes=new ViewState<ElementNoteView|undefined>(undefined);
   readonly desktopDrafts=new ViewState<readonly {id:string;modified:number;restore:()=>void}[]|undefined>(undefined);
   readonly desktopFilePage=new ViewState<DesktopFilePage>("start");
+  readonly desktopMenu=new ViewState<DesktopMenu|undefined>(undefined);
   readonly onboarding=new ViewState<"welcome"|PracticeStep|undefined>(undefined);
   readonly androidMenuPage=new ViewState<AndroidMenuPage>("menu");
   readonly desktopRecent=new ViewState<readonly string[]|undefined>(undefined);

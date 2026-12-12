@@ -1,5 +1,6 @@
 import {useEffect,useState} from "react";
 import {getDesktopVersion} from "../desktop-bridge.ts";
+import type {DesktopMenuKind} from "../desktop-menus.ts";
 import {BrandDiagram,BrandMark,BrandWordmark} from "./BrandMark.tsx";
 import {Control,useView,useWorkspace} from "./Controls.tsx";
 import {DesktopAiGuide} from "./DesktopAiGuide.tsx";
@@ -25,6 +26,28 @@ function DesktopAction({command,label,glyph,shortcut,description,icon=false,prim
     {!icon&&(description?<span><strong>{label}</strong><small>{description}</small></span>:<span>{label}</span>)}
     {!icon&&shortcut&&<kbd aria-hidden="true">{shortcut}</kbd>}
   </button>;
+}
+
+function DesktopCanvasMenu({kind,label}:{kind:DesktopMenuKind;label:string}){
+  const menu=useView(useWorkspace().desktopMenu);
+  return <details className="header-disclosure" name="workspace-header" data-desktop-menu={kind}>
+    <summary className="workspace-command">{label}<HeaderGlyph name="chevron"/></summary>
+    <div className="header-popover desktop-toolbar-popover" role="group" aria-label={label}>
+      {menu?.kind===kind&&menu.blocked&&<div className="desktop-menu-heading">{menu.blocked}</div>}
+      {menu?.kind===kind&&menu.sections.map(({title,hint,layout,items},index)=>
+        <div key={index} className="desktop-menu-group" data-layout={layout} role={title?"group":undefined} aria-label={title}>
+          {title&&<div className="desktop-menu-heading">{title}<span>{hint}</span></div>}
+          {items.map(({command,label,shortcut,disabled})=>
+            <button type="button" className="desktop-menu-item" key={command} data-workbench-command={command}
+              disabled={disabled||!!menu.blocked} aria-keyshortcuts={shortcut?.replace("Ctrl","Control")}
+              title={layout==="align"?`${label}（${shortcut}）`:undefined} onClick={()=>menu.run(command)}>
+              <span className="desktop-action-glyph"><HeaderGlyph name={command}/></span>
+              <span>{label}</span>
+              {layout!=="align"&&shortcut&&<kbd aria-hidden="true">{shortcut}</kbd>}
+            </button>)}
+        </div>)}
+    </div>
+  </details>;
 }
 
 function RecentProjects(){
@@ -174,22 +197,8 @@ export function DesktopWorkspaceChrome(){
       </Control>
       <nav className="desktop-toolbar-nav" aria-label="主菜单">
         <Control as="button" id="desktop-file" className="workspace-command" type="button" aria-haspopup="dialog" aria-controls="desktop-file-center">文件</Control>
-        <details className="header-disclosure" name="workspace-header">
-          <summary className="workspace-command">编辑<HeaderGlyph name="chevron"/></summary>
-          <div className="header-popover desktop-toolbar-popover">
-            <DesktopAction command="undo" label="撤销画布编辑" glyph="undo" shortcut="Ctrl+Z"/>
-            <DesktopAction command="redo" label="重做画布编辑" glyph="redo" shortcut="Ctrl+Y"/>
-          </div>
-        </details>
-        <details className="header-disclosure" name="workspace-header">
-          <summary className="workspace-command">视图<HeaderGlyph name="chevron"/></summary>
-          <div className="header-popover desktop-toolbar-popover">
-            <DesktopAction command="zoom-in" label="放大" glyph="plus"/>
-            <DesktopAction command="zoom-out" label="缩小" glyph="minus"/>
-            <DesktopAction command="zoom-reset" label="实际大小 (100%)" glyph="display"/>
-            <DesktopAction command="fit" label="适配画布" glyph="fit"/>
-          </div>
-        </details>
+        <DesktopCanvasMenu kind="edit" label="编辑"/>
+        <DesktopCanvasMenu kind="arrange" label="排列"/>
       </nav>
       <div className="desktop-toolbar-tools" role="group" aria-label="快捷操作">
         <DesktopAction command="save" label="保存到工程文件" glyph="save" shortcut="Ctrl+S" icon/>

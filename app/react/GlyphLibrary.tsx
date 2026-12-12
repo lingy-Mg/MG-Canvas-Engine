@@ -54,6 +54,27 @@ export function GlyphLibrary(){
   <symbol id="glyph-shadow" viewBox="0 0 24 24"><rect x="3" y="3" width="14" height="14" rx="3"/><path d="M8 20h9a3 3 0 0 0 3-3V8"/></symbol>
   <symbol id="glyph-rotate" viewBox="0 0 24 24"><path d="M21 4v6h-6M21 10a9 9 0 1 0-2.6 8.5"/></symbol>
   <symbol id="glyph-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="3"/><path d="M16 8V7a3 3 0 0 0-3-3H7a3 3 0 0 0-3 3v6a3 3 0 0 0 3 3h1"/></symbol>
+  <symbol id="glyph-cut" viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M8.3 8 20 20M8.3 16 20 4"/></symbol>
+  <symbol id="glyph-paste" viewBox="0 0 24 24"><rect x="8" y="3" width="8" height="4" rx="1.5"/><path d="M8 5H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2M8 12h8m-8 4h5"/></symbol>
+  <symbol id="glyph-duplicate" viewBox="0 0 24 24"><use href="#glyph-copy"/><path d="M11 14h6m-3-3v6"/></symbol>
+  <symbol id="glyph-delete" viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15m-8 4v7m4-7v7"/></symbol>
+  <symbol id="glyph-select-all" viewBox="0 0 24 24"><path d="M3 7V3h4m4 0h2m4 0h4v4m0 4v2m0 4v4h-4m-4 0h-2m-4 0H3v-4m0-4v-2"/><rect x="8" y="8" width="8" height="8" rx="1"/></symbol>
+  <symbol id="glyph-copy-board-markdown" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M5.5 15V9l3 4 3-4v6m5-6v6m-2-2 2 2 2-2"/></symbol>
+  <symbol id="glyph-front" viewBox="0 0 24 24"><path d="M4 4h16M7 13l5-5 5 5m-5-5v12"/></symbol>
+  <symbol id="glyph-back" viewBox="0 0 24 24"><path d="M4 20h16M7 11l5 5 5-5m-5 5V4"/></symbol>
+  <symbol id="glyph-forward" viewBox="0 0 24 24"><path d="M6 11l6-6 6 6m-6-6v14"/></symbol>
+  <symbol id="glyph-backward" viewBox="0 0 24 24"><path d="m6 13 6 6 6-6m-6 6V5"/></symbol>
+  <symbol id="glyph-left" viewBox="0 0 24 24"><path d="M4 3v18M8 5h12v5H8zM8 14h8v5H8z"/></symbol>
+  <symbol id="glyph-center" viewBox="0 0 24 24"><path d="M12 2v3m0 5v4m0 5v3M3 5h18v5H3zM7 14h10v5H7z"/></symbol>
+  <symbol id="glyph-right" viewBox="0 0 24 24"><path d="M20 3v18M4 5h12v5H4zM8 14h8v5H8z"/></symbol>
+  <symbol id="glyph-top" viewBox="0 0 24 24"><path d="M3 4h18M5 8h5v12H5zM14 8h5v8h-5z"/></symbol>
+  <symbol id="glyph-middle" viewBox="0 0 24 24"><path d="M2 12h3m5 0h4m5 0h3M5 3h5v18H5zM14 7h5v10h-5z"/></symbol>
+  <symbol id="glyph-bottom" viewBox="0 0 24 24"><path d="M3 20h18M5 4h5v12H5zM14 8h5v8h-5z"/></symbol>
+  <symbol id="glyph-distribute-x" viewBox="0 0 24 24"><path d="M3 4v16m18-16v16M10 5h4v14h-4zM6 12h1m10 0h1"/></symbol>
+  <symbol id="glyph-distribute-y" viewBox="0 0 24 24"><path d="M4 3h16M4 21h16M5 10h14v4H5zM12 6v1m0 10v1"/></symbol>
+  <symbol id="glyph-group" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2" strokeDasharray="3 3"/><path d="M7 7h6v6H7zm4 6v4h6v-6h-4"/></symbol>
+  <symbol id="glyph-ungroup" viewBox="0 0 24 24"><path d="M3 3h7v7H3zm11 11h7v7h-7zM15 4h5v5m-5 0 5-5M9 20H4v-5m0 5 5-5"/></symbol>
+  <symbol id="glyph-wrap-section" viewBox="0 0 24 24"><use href="#glyph-section"/></symbol>
   <symbol id="glyph-curve" viewBox="0 0 24 24"><path d="M3 18c8 0 3-12 12-12h6m-18 9v6m15-18v6"/></symbol>
   <symbol id="glyph-insert" viewBox="0 0 24 24"><path d="m3 18 10-10m2-4v8m-4-4h8"/><rect x="2" y="16" width="5" height="5" rx="1"/></symbol>
   <symbol id="glyph-loop" viewBox="0 0 24 24"><path d="m5 18 7-13 7 13Z"/><circle cx="5" cy="18" r="2"/></symbol>
