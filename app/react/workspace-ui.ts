@@ -28,7 +28,7 @@ export type LayerEntry={id:string;key:number;kind:string;glyph:string;label:stri
 export type MenuEntry={key:string;label?:string;shortcut?:string;disabled?:boolean;hidden?:boolean;description?:string;
   dropNode?:string;arrange?:string;group?:string;flowLayout?:string;separator?:boolean;status?:boolean;checked?:boolean;
   children?:MenuEntry[];run?:()=>void};
-export type DesktopFilePage="start"|"new"|"open"|"recover"|"export"|"ai";
+export type DesktopFilePage="start"|"recover"|"export"|"ai";
 type AndroidMenuPage="menu"|"settings"|"tablet-settings";
 export class WorkspaceUI {
   readonly frameMeter=new ViewState(initialMeter);

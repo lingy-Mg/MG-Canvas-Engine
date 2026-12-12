@@ -15,7 +15,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 from playwright.sync_api import expect, sync_playwright
-from workspace_browser_controls import open_header_disclosure, open_mind_section, open_object_menu, open_object_section
+from workspace_browser_controls import open_header_disclosure, open_object_menu, open_object_section
 from project_test_utils import project_payload
 
 
@@ -868,6 +868,9 @@ def verify_native_shell(page):
     fit = navigation.locator("#fit")
     for width in (1280, 800, 480, 400):
         page.set_viewport_size({"width": width, "height": 420 if width <= 480 else window["height"]})
+        if width == 1280:
+            expect(page.locator("#main-tools .tool:visible")).to_have_count(14)
+            expect(page.locator("#main-tools .dock-history:visible, #main-tools .dock-key:visible")).to_have_count(0)
         board = canvas.bounding_box()
         nav = navigation.bounding_box()
         assert 0 < nav["y"] - board["y"] <= 16, (width, board, nav)
@@ -1057,10 +1060,10 @@ def verify_windows_file_center(page):
     center = page.locator("#desktop-file-center")
     trigger = page.locator("#desktop-file")
     trigger.press("Enter")
-    expect(center.get_by_role("heading", name="开始", exact=True)).to_be_visible()
+    expect(center.get_by_role("heading", name="最近打开", exact=True)).to_be_visible()
     expect(center.get_by_text("版本 98.76.54", exact=True)).to_be_visible()
     expect(center.get_by_role("button", name="返回画板")).to_be_focused()
-    expect(center.get_by_role("button", name="开始", exact=True)).to_have_attribute("aria-current", "page")
+    expect(center.get_by_role("button", name="最近打开", exact=True)).to_have_attribute("aria-current", "page")
     expect(page.locator("#viewport")).to_have_attribute("inert", "")
     caption = page.get_by_role("group", name="窗口控制")
     caption.get_by_role("button", name="最小化").click()
@@ -1070,12 +1073,15 @@ def verify_windows_file_center(page):
     expect(center).to_be_visible()
     caption.get_by_role("button", name="还原窗口").click()
     expect(caption.get_by_role("button", name="最大化")).to_be_visible()
-    center.get_by_role("button", name="新建", exact=True).click()
-    expect(center.get_by_role("heading", name="新建画板")).to_be_visible()
-    expect(center.locator('[data-workbench-command="project-new"]')).to_be_visible()
-    center.get_by_role("button", name="打开", exact=True).click()
-    expect(center.get_by_role("heading", name="打开工程")).to_be_visible()
-    expect(center.get_by_role("heading", name="最近打开")).to_be_visible()
+    for command in ("project-new", "open-project", "project-open", "mind-import-file"):
+        expect(center.locator(f'[data-workbench-command="{command}"]')).to_be_visible()
+    expect(center.locator(".desktop-projects strong")).to_have_text("最近使用的工程")
+    expect(center.locator(".desktop-projects small")).to_have_text("C:/Boards")
+    original_size = page.viewport_size
+    for width in (1280, 760, 400, 320):
+        page.set_viewport_size({"width": width, "height": 720})
+        assert center.locator("#desktop-file-content").evaluate("node => node.scrollWidth === node.clientWidth")
+    page.set_viewport_size(original_size)
     recent = "C:/Boards/最近使用的工程.mgcanvas"
     center.get_by_role("button", name="最近使用的工程.mgcanvas").click()
     expect(center).to_be_hidden()
@@ -1087,7 +1093,7 @@ def verify_windows_file_center(page):
     center.get_by_role("button", name="导出", exact=True).click()
     expect(center.get_by_role("heading", name="导出画板", exact=True)).to_be_visible()
     expect(center.get_by_role("button", name="PowerPoint")).to_be_visible()
-    ai = center.get_by_role("navigation", name="文件操作").get_by_role("button", name="AI", exact=True)
+    ai = center.get_by_role("navigation", name="文件操作").get_by_role("button", name="AI 使用指南", exact=True)
     ai.press("Enter")
     expect(ai).to_have_attribute("aria-current", "page")
     expect(center.get_by_role("heading", name="如何使用 AI", exact=True)).to_be_visible()
@@ -1114,6 +1120,10 @@ def verify_windows_file_center(page):
     expect(center).to_be_hidden()
     expect(trigger).to_be_focused()
     expect(page.locator("#viewport")).not_to_have_attribute("inert", "")
+    page.locator("#desktop-export").click()
+    expect(center.get_by_role("heading", name="导出画板", exact=True)).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(page.locator("#desktop-export")).to_be_focused()
 
     page.keyboard.press("Control+o")
     assert page.evaluate("desktopTestFiles.openCalls.at(-1).recent ?? null") is None
@@ -1658,7 +1668,10 @@ def verify_layer_order(page, invoke):
     expect(page.locator("#layers")).to_have_count(0)
     before = check_order(*initial)
     right_click(-75, 120)
-    expect(trigger).to_be_hidden()
+    expect(trigger).to_be_visible()
+    expect(page.locator("#mind-panel-title")).to_have_text("便签属性")
+    shadow = page.locator("#text-format-bar").get_by_role("button", name="阴影", exact=True)
+    expect(shadow).to_be_hidden()
     layer_order.click()
     expect(submenu.locator("[data-arrange]:visible")).to_have_count(4)
     expect(submenu.get_by_role("menuitem", name="置于底层")).to_be_disabled()
@@ -1685,9 +1698,17 @@ def verify_layer_order(page, invoke):
     check_order("picture", "memo", "guide")
 
     right_click(22, 20)
-    expect(trigger).to_be_hidden()
+    expect(trigger).to_be_visible()
+    expect(page.locator("#mind-panel-title")).to_have_text("独立图片属性")
     expect(menu.get_by_role("menuitem", name="图层顺序")).to_be_visible()
     page.keyboard.press("Escape")
+    enabled = picture.get("shadow", True)
+    expect(shadow).to_have_attribute("aria-pressed", str(enabled).lower())
+    shadow.click()
+    expect(shadow).to_have_attribute("aria-pressed", str(not enabled).lower())
+    assert check_order("picture", "memo", "guide")["document"]["objects"]["picture"].get("shadow", True) != enabled
+    canvas.press("Control+z")
+    expect(shadow).to_have_attribute("aria-pressed", str(enabled).lower())
     canvas.press("Shift+BracketRight")
     check_order("memo", "guide", "picture")
     right_click(92, 120)
@@ -1751,7 +1772,10 @@ def verify_mindmap_completion(page, invoke):
         canvas.click(position={"x": sx, "y": sy}, button=button)
 
     def command(section, name):
-        open_mind_section(page, section).get_by_role("button", name=name, exact=True).click()
+        panel = page.locator("#mind-quick-panel")
+        expect(panel).to_be_visible()
+        panel.get_by_role("button", name="分支", exact=True).click()
+        panel.get_by_role("region", name=section, exact=True).get_by_role("button", name=name, exact=True).click()
         expect(canvas).to_be_focused()
 
     def context_action(x, y, label):
@@ -1769,6 +1793,24 @@ def verify_mindmap_completion(page, invoke):
     assert project_payload(invoke("snapshot")["encoded"])["document"]["order"] == ["map", "note"]
 
     assert saved_flags() == {}
+    panel = page.locator("#mind-quick-panel")
+    expect(page.locator("#tool-select")).to_have_attribute("aria-pressed", "true")
+    expect(page.locator("#tool-mind")).to_have_attribute("aria-pressed", "false")
+    expect(panel.locator("#mind-panel-topic")).to_have_text("随访")
+    expect(panel.locator("[data-scope]")).to_have_text(["主题", "分支", "整图"])
+    panel.locator('[data-scope="map"]').click()
+    expect(panel.locator('[name="mindLayout"][value="right"]')).to_be_checked()
+    switch = page.locator(".mind-view-switch")
+    switch.get_by_role("button", name="大纲", exact=True).click()
+    expect(page.locator('[data-outline-topic="leaf"]')).to_have_attribute("aria-selected", "true")
+    expect(panel.locator('[data-scope="map"]')).to_have_attribute("aria-pressed", "true")
+    switch.get_by_role("button", name="脑图", exact=True).click()
+    expect(panel.locator("#mind-panel-topic")).to_have_text("随访")
+    panel.locator("#close-mind-properties").click()
+    expect(panel).to_be_hidden()
+    canvas.press("Alt+F10")
+    expect(page.locator("#toggle-mind-properties")).to_have_attribute("aria-expanded", "true")
+    expect(panel.locator(":focus")).to_have_count(1)
     command("分支操作", "标记完成")
     assert saved_flags() == {"leaf": True}
     context_action(216, 28.5, "取消完成")
@@ -1839,6 +1881,24 @@ def verify_mindmap_completion(page, invoke):
     assert saved_flags() == {}
     native_menu(page, "undo")
     assert saved_flags() == all_leaves
+
+    # All map layouts are editable without leaving the selected branch.
+    click_topic(216, 28.5)
+    panel.locator('[data-scope="map"]').click()
+    choices = panel.locator('input[name="mindLayout"]')
+    expect(choices).to_have_count(12)
+    layouts = choices.evaluate_all("inputs => inputs.map(input => input.value)")
+    for layout in layouts:
+        choice = panel.locator(f'input[name="mindLayout"][value="{layout}"]')
+        choice.check()
+        expect(choice).to_be_checked()
+        expect(panel.locator("#mind-panel-topic")).to_have_text("随访")
+        state = project_payload(invoke("snapshot")["encoded"])["document"]
+        assert state["objects"]["map"]["layout"] == layout
+        assert saved_flags() == all_leaves
+    assert panel.evaluate("e => e.scrollWidth <= e.clientWidth")
+    canvas.press("Control+z")
+    expect(panel.locator(f'input[name="mindLayout"][value="{layouts[-2]}"]')).to_be_checked()
 
 
 def verify_auto_named_desktop(main, invoke):

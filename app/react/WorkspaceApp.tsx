@@ -73,8 +73,8 @@ export function WorkspaceApp({source}:{source:WorkspaceSource}){
         <Control as="output" id="flow-help" className="flow-help" aria-live="polite" hidden/>
         <ToolDock phoneMenus={android}/>
         <ObjectEditingLayer/>
-        <MindOutlineWorkbench/>
-        <MindQuickPanel/>
+        <MindOutlineWorkbench desktop={desktop}/>
+        <MindQuickPanel desktop={desktop}/>
       </CanvasViewport>
     </div>
     <Control as="input" id="image-picker" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp,image/svg+xml,.png,.jpg,.jpeg,.webp,.gif,.bmp,.svg" hidden/>

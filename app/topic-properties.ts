@@ -70,6 +70,8 @@ function mapStyleControls(editor:EditorSession,map:MindMap,live:LiveProperties,s
 }
 
 type TopicActions=Readonly<{
+  desktopScopes?:boolean;
+  hasTopicActions?:boolean;
   focus:(ref:TopicRef)=>void;rename:(ref:TopicRef)=>void;remove:(ref:TopicRef)=>void;pasteOutline:(ref:TopicRef)=>void;
   add:(ref:TopicRef,relation:TopicRelation)=>void;
   copyMarkdown:(ref:TopicRef)=>void;toMarkdown:(id:Id)=>void;
@@ -128,7 +130,7 @@ export function mindProperties(editor:EditorSession,map:MindMap,ref:TopicRef|und
     sections.push({key,label:title,parts:[part]});return body;
   }
   const root=!ref||ref.topicId===map.rootId;
-  const layout=root?mapStyleControls(editor,map,live,section):undefined;
+  const layout=root||actions.desktopScopes?mapStyleControls(editor,map,live,section):undefined;
   if(ref){
     const appearance=section("appearance",root?"根节点外观":"节点外观");
     topicAppearanceControls(editor,new Map([[map.id,[ref.topicId]]]),live,appearance,{ref,row,theme:()=>workspace});
@@ -137,7 +139,7 @@ export function mindProperties(editor:EditorSession,map:MindMap,ref:TopicRef|und
   const target=ref??{mapId:map.id,topicId:map.rootId},topic=map.topics[target.topicId];
   topicDateControl(editor,live,structure,target,actions.reveal);
   if(!root)branchStructureControls(editor,live,structure,target);
-  mindTableProperties(editor,map,target,live,layout??structure,structure);
+  mindTableProperties(editor,map,target,live,root&&layout?layout:structure,structure);
   if(map.topics[map.rootId].childIds.includes(topic.id)){
     const get=(d:BoardDocument)=>d.objects[map.id] as MindMap;
     const group=propertyWidget(structure,{kind:"radio",name:"topicSide",caption:"主分支位置",
@@ -156,24 +158,29 @@ export function mindProperties(editor:EditorSession,map:MindMap,ref:TopicRef|und
   function command(label:string,fn:()=>void,disabled=false){
     return propertyWidget(structure,{kind:"action",label,disabled,run:()=>{if(live.current())fn();}});
   }
-  if(!ref)command("编辑脑图",()=>actions.focus(target));
-  else command("编辑节点文字",()=>actions.rename(target));
-  command("新增子主题",()=>actions.add(target,"child"));
-  if(!root)command("新增同级主题",()=>actions.add(target,"sibling"));
+  if(!actions.hasTopicActions){
+    if(!ref)command("编辑脑图",()=>actions.focus(target));
+    else command("编辑节点文字",()=>actions.rename(target));
+    command("新增子主题",()=>actions.add(target,"child"));
+    if(!root)command("新增同级主题",()=>actions.add(target,"sibling"));
+  }
   const completion=topicCompletionAction(map,topic);
-  command(completion.label,()=>actions.complete(target,completion.complete));
+  const completionButton=command(completion.label,()=>actions.complete(target,completion.complete));
+  completionButton.dataset.topicAction="completion";
   command("粘贴导入",()=>actions.pasteOutline(target));
   command("复制为 Markdown",()=>actions.copyMarkdown(target));
   if(root)command("转换为 Markdown 文档",()=>actions.toMarkdown(map.id));
-  if(ref&&actions.selectMap)command("选择整张脑图",()=>actions.selectMap?.(ref));
-  const name=root?"脑图":"分支";
-  const fold=command((topic.collapsed?"展开":"折叠")+name,()=>foldTopic(editor,target),!topic.childIds.length);
-  if(root)fold.id="fold";
+  if(ref&&actions.selectMap)command("选择整张脑图",()=>actions.selectMap?.(ref)).dataset.topicAction="select-map";
+  if(!actions.hasTopicActions){
+    const name=root?"脑图":"分支";
+    const fold=command((topic.collapsed?"展开":"折叠")+name,()=>foldTopic(editor,target),!topic.childIds.length);
+    if(root)fold.id="fold";
+  }
   if(!root){
     const parent=map.topics[parentIndex(map).get(topic.id)??""],index=parent?.childIds.indexOf(topic.id)??-1;
     command("上移",()=>reorderTopic(editor,target,-1),index<=0);
     command("下移",()=>reorderTopic(editor,target,1),!parent||index<0||index>=parent.childIds.length-1);
-    command("删除此分支",()=>actions.remove(target));
+    command("删除此分支",()=>actions.remove(target)).dataset.topicAction="delete";
   }
   return {...live,sections,syncTheme(theme:WorkspaceTheme){workspace=theme;live.sync();}};
 }

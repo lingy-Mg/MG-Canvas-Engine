@@ -35,7 +35,7 @@ import { arrangeSelection, canArrange } from "../features/arrange.ts";
 import type { ArrangeCommand } from "../features/arrange.ts";
 import { objectById } from "../core/document.ts";
 import type { ChangeSet } from "../core/history.ts";
-import type { BoardDocument,BoardObject,Connector,Id,MindMap,ShapeObject,TextObject } from "../core/document.ts";
+import type { BoardDocument,BoardObject,Connector,Id,ImageObject,MindMap,ShapeObject,TextObject } from "../core/document.ts";
 import { boxBounds,clientToScreen,normalizeWheel,portWorld,PORT_IDS,rectBetween,screenToWorld,worldToScreen } from "../core/geometry.ts";
 import type { Box,Camera,Point,Rect } from "../core/geometry.ts";
 import {flowGroupOf,groupUnit} from "../core/flow-groups.ts";
@@ -77,6 +77,7 @@ import { FramePace,frameRate } from "./frame-pace.ts";
 import { canvasThemes,diagramInk,labelSurface,parseTheme,resolveTheme,standaloneInk,THEME_STORAGE_KEY } from "../platform/theme.ts";
 import {automaticTextColor} from "../core/text-style.ts";
 import {TextFormatBar,standaloneCapabilities,formatSeries} from "./text-format-bar.ts";
+import {DesktopProperties} from "./desktop-properties.ts";
 import type {FormatChange,FormatGesture,ScreenArea} from "./text-format-bar.ts";
 import {placeSelectionCount} from "./selection-count.ts";
 import type { WorkspaceTheme } from "../platform/theme.ts";
@@ -182,8 +183,8 @@ const mainDock=required("main-tools"),creationTools=required("creation-tools"),c
 const phoneView=isAndroidApp()?window.matchMedia("(max-width: 720px), (max-height: 500px)"):undefined;
 const compactTools=phoneView??window.matchMedia("(max-width: 800px)");
 const compactProperties=window.matchMedia("(max-width: 760px), (max-height: 520px)");
-const bottomControls=root.querySelectorAll<HTMLElement>(".tool-strip,[data-canvas-bottom]");
-const topControls=root.querySelectorAll<HTMLElement>("[data-canvas-top]");
+const bottomControls=root.querySelectorAll<HTMLElement>(".tool-strip:not(.windows-workspace #mind-tools),[data-canvas-bottom]");
+const topControls=root.querySelectorAll<HTMLElement>("[data-canvas-top],.windows-workspace #mind-tools,.windows-workspace #mind-workbench");
 const phoneSafeArea=root.querySelector<HTMLElement>("#phone-canvas-safe-area");
 const layers=root.querySelector<HTMLElement>("#layers");
 const layerOrder=required<HTMLButtonElement>("layer-order");
@@ -214,6 +215,8 @@ const bridgePage=source.kind==="cli";
 const embeddedProject=source.kind==="local"?source.embeddedProject:undefined;
 const nativeWorkspace=usesNativeWorkspace(source);
 const desktop=nativeWorkspace&&usesWindowsProjectFiles();
+const desktopProperties=desktop?new DesktopProperties(required("desktop-property-scopes"),mindPanelFields):undefined;
+const propertyHost=desktop?mindPanelFields:inspector;
 const android=isAndroidApp();
 const localPlace=android?"此设备":"此浏览器";
 let viewportPaused=false;
@@ -310,6 +313,7 @@ const formatBar=new TextFormatBar(viewport,inspector,redo=>{
   changeHistory(redo);placeOverlay();return true;
 });
 formatBar.bindEditor(editor);
+if(desktopProperties)formatBar.showPropertySection=key=>desktopProperties.show(key)&&openMindPanel();
 const selectionBadge=required("selection-count");
 const selectionObstacles=[formatBar.root,inspector,...["format-options","flow-help","main-tools","layers-panel"].map(id=>root.querySelector<HTMLElement>("#"+id))];
 listen(formatBar.root,"click",()=>{if(quickAddTarget||!selectionBadge.hidden)invalidate();});
@@ -659,20 +663,21 @@ function releaseProperties(){
   inspectorDraft?.dispose();inspectorDraft=undefined;
   for(const release of auxiliaryProperties.splice(0))release();
 }
-function mindPanelView(){return ui.mindOutline.read()?.body?"outline":"canvas";}
+function mindPanelView(){return !desktop&&ui.mindOutline.read()?.body?"outline":"canvas";}
 function syncMindPanel(){
   const view=mindPanelView();
   const open=mindPanelAvailable&&(mindPanelPreference[view]??(view==="canvas"&&!compactMindPanel.matches));
   if(mindPanel.hidden===open)invalidate();
   present(()=>{
     ui.patch("mind-quick-panel",{hidden:!open});
-    ui.patch("toggle-mind-properties",{hidden:!mindPanelAvailable,"aria-expanded":open});
+    ui.patch("toggle-mind-properties",{hidden:!desktop&&!mindPanelAvailable,disabled:!mindPanelAvailable,"aria-expanded":open});
   });
 }
 function openMindPanel(){
   if(!mindPanelAvailable)return false;
   mindPanelPreference[mindPanelView()]=true;syncMindPanel();
-  (mindPanelFields.querySelector<HTMLElement>("summary")??required("close-mind-properties")).focus({preventScroll:true});
+  if(desktopProperties)desktopProperties.focus();
+  else (mindPanelFields.querySelector<HTMLElement>("summary")??required("close-mind-properties")).focus({preventScroll:true});
   return true;
 }
 function closeMindPanel(restoreFocus=true){
@@ -718,6 +723,15 @@ function updateSelectionControls(change?:ChangeSet) {
     const valid=parts.filter(Boolean);if(valid.length)sections.push({key,label,parts:valid});
   };
   const enabled=()=>!reopening&&!textOverlay.active&&!ink.drawing&&!flow.working;
+  const shortcut=(glyph:string,label:string,action:()=>void)=>{
+    // Move the portal container into the toolbar, never the React-owned button itself.
+    const host=node("span");
+    const button=actionButton(host,inside,label,()=>{
+      if(enabled()&&!editor.busy&&item&&editor.selection===item.id)action();
+    },{glyph});
+    direct.push(host);
+    return button;
+  };
   const batchTopics=editor.selectedElementCount>1&&editor.selectedIds.every(id=>editor.doc.objects[id]?.kind==="mindmap")?
     new Map(editor.selectedIds.map(id=>[id,[...(editor.selectedTopics.get(id)??Object.keys((editor.doc.objects[id] as MindMap).topics))]])):undefined;
   if(!editor.selectionLocked&&(batchTopics||editor.selectedIds.length>1)){
@@ -736,11 +750,25 @@ function updateSelectionControls(change?:ChangeSet) {
       add("geometry","变换",properties.geometry.parentElement!);
     }else if(item.kind==="shape"){
       inspectorDraft=shapeProperties(editor,item,enabled);
+      if(desktop){
+        shortcut("edit","编辑文字",()=>startFlowLabel(editor.doc.objects[item.id] as ShapeObject));
+        shortcut("connect","连接",()=>setFlowMode("connect"));
+      }
       const [geometry,style]=Array.from(inspectorDraft.form.children) as HTMLElement[],label=nodeForm(item,inside);
       add("geometry","变换",geometry);add("outline","外观",style);add("label","节点文字",label);inside.append(label);
     }else if(item.kind==="image"){
       const image=imageProperties(editor,item,enabled);inspectorDraft=image;
       add("geometry","变换",image.form);imageOptions=image.options;
+      if(desktop){
+        const ratio=shortcut("ratio","锁定比例",image.options.toggleRatio);
+        shortcut("undo","恢复原始比例",image.options.restoreRatio);
+        const shadow=shortcut("shadow","阴影",image.options.toggleShadow);
+        image.watch(()=>{
+          const value=editor.doc.objects[item.id] as ImageObject;
+          ratio.setAttribute("aria-pressed",String(value.lockAspect!==false));
+          shadow.setAttribute("aria-pressed",String(value.shadow!==false));
+        });
+      }
     }else if(item.kind==="attachment"){
       const actions=node("div",undefined,"object-utilities"),asset=editor.doc.assets[item.assetId];
       if(!isImageAsset(asset))actions.append(node("span",attachmentSizeLabel(asset.byteLength)));
@@ -751,6 +779,11 @@ function updateSelectionControls(change?:ChangeSet) {
       inspectorDraft=properties;
       const [label,style]=Array.from(inspectorDraft.form.children) as HTMLElement[],ends=connectorActions(item,inside);
       add("line","连线样式",style);add("label","标签",label);add("ends","端点与折点",ends);inside.append(ends);
+      if(desktop){
+        shortcut("edit","编辑标签",()=>formatBar.openObjectSection("label"));
+        const point=shortcut("point","添加拐点",()=>addWaypoint(editor,item.id));
+        properties.watch(()=>{point.disabled=(editor.doc.objects[item.id] as Connector).routing==="straight";});
+      }
     }else if(item.kind==="ink"&&!ink.drawing){
       inspectorDraft=inkProperties(editor,item,enabled);
       const [geometry,paint]=Array.from(inspectorDraft.form.children) as HTMLElement[];
@@ -770,7 +803,8 @@ function updateSelectionControls(change?:ChangeSet) {
       owner=JSON.stringify([item.id,selected?.topicId??null]);
       const properties=mindProperties(editor,item,selected,row,activeTheme,
         ()=>focusedMapTopic(item)?.topicId===selected?.topicId&&!lockControlsBusy()&&!mindDraft,
-        {focus:enterMind,rename:ref=>{enterMind(ref);requestTopic();},remove:deleteFocusedTopic,pasteOutline:openMindOutline,complete:changeTopicCompletion,
+        {desktopScopes:desktop,hasTopicActions:desktop&&!!selected&&(mind.selected?.mapId===item.id||outlineEditor.active),
+          focus:enterMind,rename:ref=>{enterMind(ref);requestTopic();},remove:deleteFocusedTopic,pasteOutline:openMindOutline,complete:changeTopicCompletion,
           add:(ref,relation)=>{enterMind(ref);requestTopic(relation);},
           reveal:ref=>{
             if(outlineEditor.active)return;
@@ -784,7 +818,7 @@ function updateSelectionControls(change?:ChangeSet) {
     if(inspectorDraft&&!inside.contains(inspectorDraft.form))inside.append(inspectorDraft.form);
     if(item.kind==="ink"){
       const actions=node("div",undefined,"object-utilities");
-      const current=()=>inspector.contains(actions)&&editor.selection===item.id&&!editor.selectionLocked;
+      const current=()=>propertyHost.contains(actions)&&editor.selection===item.id&&!editor.selectionLocked;
       for(const [key,label,fn] of [["copy","复制",()=>duplicateStandalone(editor)],["delete","删除",()=>deleteStandalone(editor)],
         ["up","上移一层",()=>moveStandaloneLayer(editor,1)],["down","下移一层",()=>moveStandaloneLayer(editor,-1)]] as const){
         if(!layers&&(key==="up"||key==="down"))continue;
@@ -804,7 +838,21 @@ function updateSelectionControls(change?:ChangeSet) {
     }
     add("group","流程组",box);inside.append(box);
   }
-  if(item?.kind==="mindmap"&&inspectorDraft&&!editor.selectionLocked&&
+  const hasDesktopFields=desktopProperties&&sections.some(section=>section.parts.some(part=>!part.hidden));
+  if(hasDesktopFields){
+    const focused=document.activeElement instanceof HTMLElement&&mindPanel.contains(document.activeElement)?document.activeElement:undefined;
+    const map=item?.kind==="mindmap"&&!batchTopics?item:undefined;
+    const topic=map&&focusedMapTopic(map);
+    const kind=!item||batchTopics?"选区":map?"脑图":isCard(item)?item.content.kind==="sticky"?"便签":"文档":names[item.kind];
+    const caption=batchTopics?editor.selectedElementCount+" 个主题":map?map.topics[topic?.topicId??map.rootId].text:
+      item?title(item):editor.selectedElementCount+" 个元素";
+    const defaultScope=map&&(!topic||topic.topicId===map.rootId)?"map":undefined;
+    desktopProperties.mount(owner,inside,sections,Boolean(map),defaultScope);
+    ui.patch("mind-panel-title",{caption:kind+"属性"});
+    ui.patch("mind-panel-topic",{caption,title:caption,hidden:!caption||caption===kind});
+    mindPanelAvailable=true;syncMindPanel();
+    if(focused)matchingControl(mindPanel,focused)?.focus({preventScroll:true});
+  }else if(item?.kind==="mindmap"&&inspectorDraft&&!editor.selectionLocked&&
     (mindPanelView()==="outline"||!batchTopics&&(focusedMapTopic(item)?.topicId??item.rootId)===item.rootId)){
     const focused=focusedMapTopic(item),range=Boolean(batchTopics),topic=item.topics[focused?.topicId??item.rootId];
     const context=range?"range":topic.id===item.rootId?"root":"topic";
@@ -814,9 +862,11 @@ function updateSelectionControls(change?:ChangeSet) {
     sections.length=0;
   }else if(mindPanelAvailable){
     mindPanelAvailable=false;
+    desktopProperties?.clear();
     mindPanelFields.replaceChildren();delete mindPanelFields.dataset.context;syncMindPanel();
   }
-  propertyContent.replaceChildren(inside);formatBar.configure(owner,sections,direct,mindDockSelection()&&!outlineEditor.active);
+  if(!hasDesktopFields)propertyContent.replaceChildren(inside);
+  formatBar.configure(owner,sections,direct,mindDockSelection()&&!outlineEditor.active);
 
 }
 function focusedMapTopic(map:MindMap):TopicRef|undefined{
@@ -824,12 +874,12 @@ function focusedMapTopic(map:MindMap):TopicRef|undefined{
   const range=editor.selectedTopics.get(map.id);
   if(range?.size===1)return {mapId:map.id,topicId:range.values().next().value!};
 }
-function actionButton(parent:HTMLElement,owner:HTMLElement,label:string,run:()=>void,options:{disabled?:boolean;title?:string}={}){
+function actionButton(parent:HTMLElement,owner:HTMLElement,label:string,run:()=>void,options:{disabled?:boolean;title?:string;glyph?:string}={}){
   return propertyWidget(parent,{kind:"action",label,run,...options},owner) as HTMLButtonElement;
 }
 function nodeForm(item:ShapeObject,owner:HTMLElement):HTMLDivElement{
   const block=node("div",undefined,"flow-properties"),form=node("form",undefined,"transform");
-  const live=liveProperties(editor,form,()=>inspector.contains(block)&&!textOverlay.active&&!reopening);
+  const live=liveProperties(editor,form,()=>propertyHost.contains(block)&&!textOverlay.active&&!reopening);
   auxiliaryProperties.push(live.dispose);
   const field={name:"flow-label",caption:"节点文字"};
   const input=item.shape==="diamond"
@@ -867,7 +917,7 @@ function nodeForm(item:ShapeObject,owner:HTMLElement):HTMLDivElement{
 function connectorActions(item:Connector,owner:HTMLElement):HTMLDivElement{
   const block=node("div",undefined,"flow-properties");
   function run(fn:()=>void){
-    if(!inspector.contains(block)||editor.busy||textOverlay.active||reopening||editor.selection!==item.id)return;
+    if(!propertyHost.contains(block)||editor.busy||textOverlay.active||reopening||editor.selection!==item.id)return;
     inspectorDraft?.reset();fn();
   }
   block.append(node("h3","端点绑定"));
@@ -882,7 +932,7 @@ function connectorActions(item:Connector,owner:HTMLElement):HTMLDivElement{
   waypoints.append(node("h3","手动拐点"));
   actionButton(waypoints,owner,"添加拐点",()=>run(()=>addWaypoint(editor,item.id)));
   for(let i=0;i<item.waypoints.length;i++){
-    const row=node("form",undefined,"waypoint-row"),live=liveProperties(editor,row,()=>inspector.contains(block)&&!textOverlay.active&&!reopening);
+    const row=node("form",undefined,"waypoint-row"),live=liveProperties(editor,row,()=>propertyHost.contains(block)&&!textOverlay.active&&!reopening);
     auxiliaryProperties.push(live.dispose);
     row.append(node("span",String(i+1)));
     for(const axis of ["x","y"] as const){
@@ -944,7 +994,8 @@ function updateStatus() {
     activeCopy&&activeCopy!==writeSlot()&&localCopies?.hasIndexed()&&!localCopies!.vacant(writeSlot()==="ink"?"ink":"protected")?(writeSlot()==="ink"?"手写副本已存在，请打开它或导出当前画板":"旧副本可以查看或导出，不会覆盖当前副本"):
     activeCopy&&activeCopy!==writeSlot()&&localCopies?.hasIndexed()?(writeSlot()==="ink"?"首次保存会另建手写副本，保留原件":"旧副本；首次保存会另建当前副本"):
     editor.dirty?"未保存":"已保存到"+localPlace);
-  ui.patch("status",{caption,title:caption,"data-workspace":recovery?.state});
+  ui.patch("status",{caption,title:caption,"data-workspace":recovery?.state,
+    "data-save-label":desktop?(caption.startsWith("已保存到工程文件")?"已保存":caption.startsWith("已自动保存恢复文件")?"仅存恢复副本":caption):undefined});
   if(!savedHint)ui.patch("mind-workbench-status",{hidden:true,caption:""});
   const warning=diskNotice??desktopSaveError??desktopRenameHint??(journal?.error?"自动保存失败 · "+journal.error:journal?.fallback?"已保存在恢复副本 · "+journal.fallback:
     savedHint?.includes("失败")?savedHint:undefined);
@@ -1008,7 +1059,7 @@ function mindDockSelection(){
   return editor.selectedIds.length>0&&editor.selectedIds.every(id=>editor.doc.objects[id]?.kind==="mindmap");
 }
 function hasLayerOrderSelection(){
-  return editor.selectedIds.length>0&&!contextPropertiesSelection()&&!editor.selectionLocked&&editor.tool==="select"&&!textOverlay.active&&
+  return editor.selectedIds.length>0&&(desktop||!contextPropertiesSelection())&&!editor.selectionLocked&&editor.tool==="select"&&!textOverlay.active&&
     !inkArmed&&!textArmed&&!paths.mode&&!mind.armed&&!flow.working&&(!flow.mode||flow.mode==="connect");
 }
 function updateChrome() {
@@ -1038,18 +1089,22 @@ function updateChrome() {
   const mindSelection=mindDockSelection(),canOrder=hasLayerOrderSelection();
   ui.patch("layer-order",{hidden:!canOrder||mindSelection});
   ui.patch("mind-layer-order",{hidden:!canOrder||!mindSelection});
-  setPressed("tool-select",editor.tool==="select"&&!drawing&&!inkArmed&&!textArmed&&!flow.mode&&!mind.armed&&!mind.active);
+  setPressed("tool-select",editor.tool==="select"&&!drawing&&!inkArmed&&!textArmed&&!flow.mode&&!mind.armed&&(desktop||!mind.active));
   const hand=editor.tool==="hand"&&!textArmed;
   setPressed("tool-hand",hand);
   setPressed("tool-connect",flow.mode==="connect");
   setPressed("tool-shapes",Boolean(flow.mode&&flow.mode!=="connect"));
-  setPressed("tool-mind",mind.armed||mind.active);
+  setPressed("tool-mind",mind.armed||!desktop&&mind.active);
   const focused=mind.selected, map=focused&&getMap(editor,focused.mapId), topic=map&&focused?map.topics[focused.topicId]:undefined;
   const scope=map&&topic?topicStructureView(map,topic.id):undefined;
   const grid=scope?.layout==="grid";
   const mindDock=editor.tool==="select"&&!inkArmed&&!textArmed&&!paths.mode&&(!flow.mode||flow.mode==="connect")&&
     (mindSelection||mind.armed);
   ui.patch("mind-tools",{hidden:!mindDock});
+  if(desktop){
+    ui.patch("mind-outline",{hidden:!mind.armed});
+    ui.patch("mind-import-file",{hidden:!mind.armed});
+  }
   ui.patch("mind-format-tools",{hidden:textOverlay.active||!mindSelection});
   ui.patch("mind-done",{hidden:!mind.active&&!mind.armed});
   for(const id of ["mind-child","mind-edit"])ui.patch(id,{hidden:!topic});
@@ -1104,7 +1159,11 @@ function updateChrome() {
     isCard(box)?"点文字编辑 · 拖动移动 · 拖角点调整大小":box?.kind==="shape"?"直接输入改名 · Tab 连接下一步 · 右键编辑属性":
     box?.kind==="image"||selectedObject?.kind==="connector"?"右键编辑属性":box?"拖圆柄旋转 · Shift 每 15° 吸附":"");
 
-  ui.patch("flow-help",{hidden:!guidance,caption:guidance});
+  // Passive selection hints belong in the property header. Keep live drawing and drag feedback on canvas.
+  const passive=desktop&&!!selectedObject&&!hand&&!space&&!inkArmed&&!textArmed&&!mind.armed&&!paths.mode&&
+    !flow.working&&!flow.mode&&!editor.busy&&!textOverlay.active&&!downstream.hint&&!selectedPin&&!editor.editingGroup;
+  ui.patch("flow-help",{hidden:!guidance||passive,caption:guidance});
+  if(desktop)ui.patch("mind-panel-title",{title:passive?guidance:undefined});
   setPressed("tool-text",textArmed&&!tableArmed&&!cardArmed&&!sectionArmed);
   setPressed("tool-document",cardArmed==="markdown");
   setPressed("tool-sticky",cardArmed==="sticky");
@@ -1549,7 +1608,7 @@ function placeFormattingOverlay(previewingConnection=false){
   if(previewingConnection||editor.marquee||mind.pointer?.moving){formatBar.hide();return;}
   const external=formatBar.activeTarget();
   const contextProperties=contextPropertiesSelection();
-  formatBar.propertiesEnabled=!textOverlay.active&&!contextProperties;
+  formatBar.propertiesEnabled=!textOverlay.active&&(desktop||!contextProperties);
   if(!external&&!textOverlay.active&&(!editor.selectedIds.length||editor.selectionLocked)){formatBar.hide();return;}
   const rect=viewport.getBoundingClientRect(),available=overlayViewport(rect);
   textOverlay.place(editor.camera,available,activeTheme,textOverlay.card?view.labelBackdrop(textOverlay.card.item.id):undefined);
@@ -1576,6 +1635,7 @@ function placeFormattingOverlay(previewingConnection=false){
   const singleText=editor.selectedIds.length===1&&selected&&selected.kind==="text";
   if(!textOverlay.active&&contextProperties&&!singleText){
     if(reopening||!wholePathMode()||editor.busy)formatBar.hide();
+    else if(desktop&&formatBar.hasTools)formatBar.showObject(barSpace,barSpace);
     else formatBar.showContext(barSpace);
     return;
   }
@@ -2275,9 +2335,10 @@ listen(canvas,"dblclick",event=>{
         placeOverlay();
         formatBar.openObjectSection("structure");
       }
+      desktopProperties?.show("structure");
       const section=mindPanelFields.querySelector<HTMLDetailsElement>('details[data-section="structure"]');
       if(section)section.open=true;
-      (section??inspector).querySelector<HTMLTextAreaElement>(`textarea[name="${CSS.escape("treeValue-"+topic.columnId)}"]`)?.focus();
+      (section??propertyHost).querySelector<HTMLTextAreaElement>(`textarea[name="${CSS.escape("treeValue-"+topic.columnId)}"]`)?.focus();
     }else requestTopic();
     return;
   }
@@ -3218,7 +3279,7 @@ function editSection(section:SectionObject){
   if(reopening||editor.busy||editor.isLocked(section.id)||editor.isHidden(section.id))return;
   editor.select(section.id);placeOverlay();
   if(formatBar.openObjectSection("section")&&section.title===DEFAULT_SECTION_TITLE)
-    inspector.querySelector<HTMLInputElement>('input[name="section-title"]')?.select();
+    propertyHost.querySelector<HTMLInputElement>('input[name="section-title"]')?.select();
 }
 function wrapSelectionInSection(){
   const patch=displayPatch();
@@ -3521,7 +3582,7 @@ listen(compactTools,"change",()=>{
   setCreationTools(false,compactTools.matches&&creationTools.contains(document.activeElement));
 });
 
-for(const strip of bottomControls){
+for(const strip of root.querySelectorAll<HTMLElement>(".tool-strip,[data-canvas-bottom]")){
   listen(strip,"focusin",event=>{
     const target=event.target;
     if(!(target instanceof HTMLElement)||!target.matches(":focus-visible")||strip.scrollWidth<=strip.clientWidth)return;
@@ -5369,7 +5430,10 @@ if(nativeWorkspace){
       view.open=true;required("diagnostics-toggle").focus({preventScroll:true});
       return;
     }
-    if((action==="undo"||action==="redo")&&(textOverlay.active||ignoreShortcut(document.activeElement)))return;
+    if(action==="undo"||action==="redo"){
+      if(textOverlay.active||ignoreShortcut(document.activeElement))return;
+      if(outlineEditor.active){outlineEditor.history(action==="redo");return;}
+    }
     ui.dispatch(id,"click",event??new Event("click"));
   }
   listen(window,"mgcanvas-menu",event=>runWorkbenchCommand(event.detail));
@@ -5398,6 +5462,7 @@ if(nativeWorkspace){
     });
     cleanups.push(()=>{fileCenter.close();viewport.inert=false;});
     for(const id of ["desktop-start","desktop-file"])ui.on(id,"click",()=>toggleFileCenter(required(id),"start"));
+    ui.on("desktop-export","click",()=>toggleFileCenter(required("desktop-export"),"export"));
     ui.on("desktop-recent-project","click",event=>{
       const path=event.target instanceof Element&&event.target.closest<HTMLElement>("[data-recent-project]")?.dataset.recentProject;
       if(!path||ui.control("desktop-open").read().disabled)return;

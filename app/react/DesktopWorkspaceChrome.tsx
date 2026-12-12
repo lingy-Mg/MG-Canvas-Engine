@@ -7,12 +7,10 @@ import {HeaderGlyph,WorkspaceViewMenu} from "./HeaderCanvasActions.tsx";
 import type {DesktopFilePage} from "./workspace-ui.ts";
 
 const pages:Record<DesktopFilePage,{label:string;title:string;glyph:string}>={
-  start:{label:"开始",title:"开始",glyph:"layers"},
-  new:{label:"新建",title:"新建画板",glyph:"plus"},
-  open:{label:"打开",title:"打开工程",glyph:"file"},
-  recover:{label:"恢复",title:"恢复画板",glyph:"history"},
+  start:{label:"最近打开",title:"最近打开",glyph:"history"},
+  recover:{label:"恢复",title:"恢复画板",glyph:"layers"},
   export:{label:"导出",title:"导出画板",glyph:"upload"},
-  ai:{label:"AI",title:"如何使用 AI",glyph:"sparkles"},
+  ai:{label:"AI 使用指南",title:"如何使用 AI",glyph:"sparkles"},
 };
 
 function DesktopAction({command,label,glyph,shortcut,description,icon=false,primary=false}:{
@@ -21,7 +19,7 @@ function DesktopAction({command,label,glyph,shortcut,description,icon=false,prim
   const ui=useWorkspace(),{disabled}=useView(ui.control(command==="open-project"?"desktop-open":command));
   return <button type="button" className={icon?"workspace-command desktop-icon":description?`desktop-file-card${primary?" primary-card":""}`:"desktop-menu-item"}
     disabled={disabled} data-workbench-command={command} aria-label={icon?label:undefined}
-    title={icon?shortcut?`${label}（${shortcut}）`:label:undefined} aria-keyshortcuts={shortcut?.replace("Ctrl","Control")}
+    title={shortcut?`${label}（${shortcut}）`:icon?label:undefined} aria-keyshortcuts={shortcut?.replace("Ctrl","Control")}
     onClick={event=>ui.dispatch("workbench-command-"+command,"click",event.nativeEvent)}>
     <span className="desktop-action-glyph"><HeaderGlyph name={glyph}/></span>
     {!icon&&(description?<span><strong>{label}</strong><small>{description}</small></span>:<span>{label}</span>)}
@@ -31,20 +29,22 @@ function DesktopAction({command,label,glyph,shortcut,description,icon=false,prim
 
 function RecentProjects(){
   const ui=useWorkspace(),recent=useView(ui.desktopRecent),opening=useView(ui.control("desktop-open")).disabled;
-  return <section className="desktop-file-section" aria-labelledby="desktop-recent-title">
-    <h2 id="desktop-recent-title">最近打开</h2>
-    {recent?.length?<ul className="desktop-recent-list">
+  return <section className="desktop-file-section desktop-projects" aria-labelledby="desktop-file-title">
+    {recent?.length?<><div className="desktop-project-columns" aria-hidden="true"><span>画板名称</span><span>所在位置</span></div>
+    <ul className="desktop-recent-list">
       {recent.map(path=>{
         const display=path.startsWith("\\\\?\\UNC\\")?"\\\\"+path.slice(8):path.startsWith("\\\\?\\")?path.slice(4):path;
         const split=Math.max(display.lastIndexOf("\\"),display.lastIndexOf("/"));
-        return <li key={path}><button type="button" className="desktop-recent-row" title={display} disabled={opening}
+        const name=display.slice(split+1),folder=display.slice(0,split);
+        return <li key={path}><button type="button" className="desktop-recent-row" title={display} aria-label={name+" · "+folder} disabled={opening}
           onClick={event=>ui.dispatch("desktop-recent-project","click",event.nativeEvent)} data-recent-project={path}>
-          <span className="desktop-action-glyph"><HeaderGlyph name="file"/></span>
-          <span><strong dir="auto">{display.slice(split+1)}</strong><small dir="auto">{display.slice(0,split)}</small></span>
+          <span className="desktop-action-glyph"><HeaderGlyph name="document"/></span>
+          <strong dir="auto">{name.replace(/\.mgcanvas$/i,"")||name}</strong>
+          <small><bdi>{folder}</bdi></small>
           <HeaderGlyph name="chevron"/>
         </button></li>;
       })}
-    </ul>:<p className="desktop-file-empty">{recent?"还没有打开过工程。":"正在读取最近工程…"}</p>}
+    </ul></>:<p className="desktop-file-empty">{recent?"还没有最近画板。新建画板或打开本地工程后，会在这里显示。":"正在读取最近工程…"}</p>}
   </section>;
 }
 
@@ -91,6 +91,11 @@ function ExportProjects(){
 function DesktopFileCenter(){
   const ui=useWorkspace(),page=useView(ui.desktopFilePage),title=useView(ui.control("project-title")).caption;
   const [version,setVersion]=useState<string>();
+  const link=(id:DesktopFilePage)=><button type="button" className="desktop-menu-item"
+    aria-current={page===id?"page":undefined} data-file-page={id}
+    onClick={()=>{ui.desktopFilePage.set(id);document.getElementById("desktop-file-content")?.scrollTo(0,0);}}>
+    <span className="desktop-action-glyph"><HeaderGlyph name={pages[id].glyph}/></span><span>{pages[id].label}</span>
+  </button>;
   useEffect(()=>{
     void getDesktopVersion().then(setVersion,()=>setVersion("未知"));
   },[]);
@@ -98,38 +103,39 @@ function DesktopFileCenter(){
     <div className="desktop-file-layout">
       <nav className="desktop-file-sidebar" aria-label="文件操作">
         <form method="dialog">
-          <button id="desktop-file-return" className="desktop-file-return" aria-label="返回画板">
-            <HeaderGlyph name="chevron"/><span>返回 {title??"画板"}</span><kbd aria-hidden="true">Esc</kbd>
+          <button id="desktop-file-return" className="desktop-file-return" aria-label="返回画板" title={title}>
+            <HeaderGlyph name="chevron"/><span>返回画板</span><kbd aria-hidden="true">Esc</kbd>
           </button>
         </form>
         <div className="desktop-file-links">
-          {(Object.keys(pages) as DesktopFilePage[]).map(id=><button key={id} type="button" className="desktop-menu-item"
-            aria-current={page===id?"page":undefined} data-file-page={id}
-            onClick={()=>{ui.desktopFilePage.set(id);document.getElementById("desktop-file-content")?.scrollTo(0,0);}}>
-            <span className="desktop-action-glyph"><HeaderGlyph name={pages[id].glyph}/></span><span>{pages[id].label}</span>
-          </button>)}
+          {link("start")}{link("recover")}
         </div>
         <div className="desktop-file-secondary">
+          <span className="desktop-file-label">当前画板</span>
           <DesktopAction command="save" label="保存" glyph="save" shortcut="Ctrl+S"/>
           <DesktopAction command="desktop-save-as" label="另存为…" glyph="file" shortcut="Ctrl+Shift+S"/>
+          <DesktopAction command="mind-import-file" label="导入脑图…" glyph="mind"/>
+          {link("export")}
+        </div>
+        <div className="desktop-file-secondary desktop-file-help">
+          <DesktopAction command="practice-start" label="入门练习" glyph="layers"/>
+          {link("ai")}
           <DesktopAction command="desktop-settings-open" label="设置" glyph="settings"/>
           <DesktopAction command="window-close" label="关闭窗口" glyph="close" shortcut="Ctrl+W"/>
+          {version&&<p className="desktop-app-version">版本 {version}</p>}
         </div>
       </nav>
       <div id="desktop-file-content" className="desktop-file-content">
         <div className="desktop-file-inner">
           <header className="desktop-file-heading">
             <h1 id="desktop-file-title">{pages[page].title}</h1>
-            {page==="start"&&version&&<p className="desktop-app-version">版本 {version}</p>}
+            {page==="start"&&<div className="desktop-file-actions">
+              <DesktopAction command="project-open" label="导入为副本" glyph="import"/>
+              <DesktopAction command="open-project" label="打开文件" glyph="file" shortcut="Ctrl+O"/>
+              <DesktopAction command="project-new" label="新建画板" glyph="plus" shortcut="Ctrl+N"/>
+            </div>}
           </header>
-          {(page==="start"||page==="new"||page==="open")&&<div className="desktop-file-cards">
-            {page!=="open"&&<DesktopAction command="project-new" label="空白画板" glyph="plus" description="在独立窗口创建无限画布" shortcut="Ctrl+N" primary/>}
-            {page==="start"&&<DesktopAction command="practice-start" label="入门练习" glyph="layers" description="在换书日画板上添加任务，保存自己的第一张图"/>}
-            {page!=="new"&&<DesktopAction command="open-project" label="浏览文件" glyph="file" description="打开 .mgcanvas 工程或恢复文件" shortcut="Ctrl+O" primary={page==="open"}/>}
-            <DesktopAction command="project-open" label="导入为副本" glyph="import" description="从工程或 Markdown 文件创建可编辑副本"/>
-            {page==="open"&&<DesktopAction command="mind-import-file" label="导入脑图文件" glyph="import" description="将 Markdown、OPML 或 Word 大纲加入当前画板"/>}
-          </div>}
-          {(page==="start"||page==="open")&&<RecentProjects/>}
+          {page==="start"&&<RecentProjects/>}
           {page==="recover"&&<RecoverProjects/>}
           {page==="export"&&<ExportProjects/>}
           {page==="ai"&&<DesktopAiGuide/>}
@@ -190,8 +196,14 @@ export function DesktopWorkspaceChrome(){
       <div className="desktop-toolbar-project" data-tauri-drag-region="deep"
         title={status.caption?`${title.caption??"画板"} · ${status.caption}`:title.caption}>
         <strong dir="auto">{title.caption??"画板"}</strong>
+        <span className="desktop-save-state">{status["data-save-label"]}</span>
       </div>
       <div className="desktop-toolbar-settings" role="group" aria-label="工作台设置">
+        <Control as="button" id="desktop-export" className="workspace-command" type="button" aria-haspopup="dialog" aria-controls="desktop-file-center">
+          <HeaderGlyph name="upload"/>导出
+        </Control>
+        <Control as="button" id="toggle-mind-properties" type="button" className="workspace-command desktop-icon"
+          title="属性面板（Alt+F10）" aria-label="属性面板" aria-controls="mind-quick-panel" aria-keyshortcuts="Alt+F10" disabled><HeaderGlyph name="properties"/></Control>
         <Control as="button" id="desktop-settings-open" type="button" className="workspace-command desktop-icon"
           aria-label="设置" title="设置" aria-haspopup="dialog" aria-controls="desktop-settings"><HeaderGlyph name="settings"/></Control>
         <WorkspaceViewMenu floating/>

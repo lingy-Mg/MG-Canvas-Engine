@@ -110,7 +110,7 @@ export function ToolDock({phoneMenus=false}:{phoneMenus?:boolean}){
     <Control as="div" id="mind-tools" className="tool-strip secondary-tools" role="group" aria-label="脑图主题操作" hidden>
       <div className="mind-dock-group" role="group" aria-label="编辑主题">
         <Control as="button" id="mind-child" className="tool" type="button" title="添加子主题"><HeaderGlyph name="child"/><span>子主题</span></Control>
-        <Control as="button" id="mind-sibling" className="tool" type="button" title="添加同级主题"><HeaderGlyph name="sibling"/><span>同级</span></Control>
+        <Control as="button" id="mind-sibling" className="tool" type="button" title="添加同级主题"><HeaderGlyph name="sibling"/><span>同级主题</span></Control>
         <Control as="button" id="mind-edit" className="tool" type="button" title="编辑主题文字"><HeaderGlyph name="edit"/><span>编辑文字</span></Control>
         <Control as="button" id="mind-fold" className="tool" type="button"><HeaderGlyph name="fold"/><span>折叠</span></Control>
         <Control as="label" id="mind-grid-column-control" className="dock-control" hidden>

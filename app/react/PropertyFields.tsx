@@ -1,6 +1,7 @@
 import React,{memo} from "react";
 import type {CSSProperties} from "react";
 import type {PropertyWidget} from "../property-view.ts";
+import {HeaderGlyph} from "./HeaderCanvasActions.tsx";
 import {isMindLayout,type MindLayout} from "../../core/document.ts";
 import {textFamilies} from "../../core/text-style.ts";
 import {fontChoices} from "../../platform/text-metrics.ts";
@@ -117,6 +118,8 @@ export const PropertyField=memo(function PropertyField({field:f}:{field:Property
       {Object.entries(f.values).map(([v,title])=><label key={v}><input type="radio" name={f.name} value={v}/><span className="mind-choice-card">
         {f.setting==="theme"?<MindSwatches theme={v}/>:f.setting==="layout"?<MindLayoutGlyph layout={v}/>:
           <span className="mind-skin-icon" data-skin={v} aria-hidden="true"/>}<span>{title}</span></span></label>)}</div></fieldset>;
-    case "action":return <button type="button" className={f.className??"button"} disabled={f.disabled} title={f.title} aria-label={f.title} onClick={f.run}>{f.label}</button>;
+    case "action":return <button type="button" className={f.className??"button"} disabled={f.disabled} title={f.title} aria-label={f.title} onClick={f.run}>
+      {f.glyph&&<HeaderGlyph name={f.glyph}/>}{f.label}
+    </button>;
   }
 });

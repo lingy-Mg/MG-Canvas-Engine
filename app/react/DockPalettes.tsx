@@ -26,7 +26,7 @@ export function DockRail({children}:{children:ReactNode}){
       if(node.hidden)return;
       const left=Math.max(8,Math.min(window.innerWidth-node.offsetWidth-8,face.left+(face.width-node.offsetWidth)/2));
       const secondary=strip.parentElement?.querySelector(".secondary-tools:not([hidden])")?.getBoundingClientRect();
-      const top=secondary&&left+node.offsetWidth>secondary.left&&left<secondary.right?secondary.top:bar.top;
+      const top=secondary&&secondary.bottom>=bar.top-12&&left+node.offsetWidth>secondary.left&&left<secondary.right?secondary.top:bar.top;
       node.style.left=left+"px";node.style.top=Math.max(4,top-node.offsetHeight-4)+"px";
     }
     button.setAttribute("aria-describedby","dock-hint");place();

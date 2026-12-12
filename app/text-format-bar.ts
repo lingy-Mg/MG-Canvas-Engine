@@ -55,6 +55,8 @@ export class TextFormatBar{
   private object=false;
   private open?:OpenOptions;
   propertiesEnabled=true;
+  /** Desktop commands and context menus address the same live fields in the side panel. */
+  showPropertySection?:(key:string)=>boolean;
   private handles:readonly {x:number;y:number}[]=[];
   private overlapsTopic?:(area:ScreenArea)=>boolean;
   private target?:FormatTarget;
@@ -153,7 +155,8 @@ export class TextFormatBar{
   register(read:FormatReader){this.readers.add(read);return ()=>this.readers.delete(read);}
   bindEditor(editor:EditorSession){bindPropertyEditor(editor,this.view.properties);}
   activeTarget(){for(const read of this.readers){const active=read();if(active)return active;}}
-  get hasTools(){return !this.layerOrder.hidden||Boolean(this.sections.length||this.actions.length);}
+  get hasTools(){return !this.layerOrder.hidden||Boolean(this.toolbarSections.length||this.actions.length);}
+  private get toolbarSections(){return this.showPropertySection?[]:this.sections;}
   get objectSections(){return this.sections.filter(section=>section.parts.some(part=>!part.hidden));}
   close(){
     if(!this.open)return;
@@ -192,7 +195,7 @@ export class TextFormatBar{
       this.open?.key,this.open?.fields,this.sections.map(section=>section.parts.every(part=>part.hidden)),this.actions.map(action=>action.hidden)]);
     if(!force&&this.signature===signature)return;
     this.signature=signature;
-    this.view.toolbar({target:t,sections:this.sections,actions:this.actions,mindDock:this.dockProperties,open:this.open?.key,fieldsOpen:Boolean(this.open?.fields),
+    this.view.toolbar({target:t,sections:this.toolbarSections,actions:this.actions,mindDock:this.dockProperties,open:this.open?.key,fieldsOpen:Boolean(this.open?.fields),
       apply:this.apply,markdown:this.markdown,menu:this.menu,history:this.history});
   }
   configure(owner:string,sections:ObjectSection[],actions:HTMLElement[]=[],mindDock=false){
@@ -216,6 +219,7 @@ export class TextFormatBar{
     return host.querySelector<HTMLButtonElement>(`button[data-menu="${CSS.escape(key)}"]`);
   }
   openObjectSection(key:string){
+    if(this.showPropertySection)return this.showPropertySection(key);
     if(this.dockProperties?this.mindDock.hidden:this.root.hidden||!this.object)return false;
     const button=this.sectionButton(key);
     if(!button)return false;
@@ -225,6 +229,7 @@ export class TextFormatBar{
   }
   openContextSection(section:ObjectSection,point:Point,focus:()=>void){
     this.close();
+    if(this.showPropertySection){this.showPropertySection(section.key);return;}
     this.open={key:section.key,fields:true,context:{point,focus}};
     this.openFields(section.key,section.label);
     this.placeContext();
@@ -278,7 +283,7 @@ export class TextFormatBar{
     if(this.strip.getAttribute("aria-label")!==label)this.strip.setAttribute("aria-label",label);
     this.root.hidden=!this.docked&&(anchor.right<viewport.left||anchor.left>viewport.right||anchor.bottom<viewport.top||anchor.top>viewport.bottom);
     if(this.root.hidden){this.placeContext();return;}
-    this.extras.hidden=!this.propertiesEnabled||!this.actions.some(a=>!a.hidden)&&!this.sections.some(s=>s.parts.some(p=>!p.hidden));
+    this.extras.hidden=!this.propertiesEnabled||!this.actions.some(a=>!a.hidden)&&!this.toolbarSections.some(s=>s.parts.some(p=>!p.hidden));
     if(this.open?.fields&&this.open.trigger&&!this.open.trigger.getClientRects().length)this.close();
     if(this.object&&this.extras.hidden&&this.layerOrder.hidden){this.root.hidden=true;return;}
     this.renderControls();this.place();this.placeContext();
@@ -316,7 +321,9 @@ export class TextFormatBar{
   private place(){
     const a=this.anchor,v=this.viewport;if(!a||!v)return;
     const margin=6,gap=12,usable=Math.max(1,v.right-v.left-2*margin);
-    this.root.style.maxWidth=Math.min(usable,1040)+"px";
+    const topBar=this.showPropertySection&&!this.sheet;
+    const edge=topBar?this.occupied.reduce((x,box)=>box.left>v.left+80?Math.min(x,box.left-10):x,v.right):v.right;
+    this.root.style.maxWidth=Math.min(topBar?Math.max(1,edge-v.left-16):usable,1040)+"px";
     const sheet=Boolean(this.sheet&&this.open?.fields&&this.open.trigger);
     const docked=this.docked||sheet;
     this.root.toggleAttribute("data-sheet-open",sheet);
@@ -326,6 +333,11 @@ export class TextFormatBar{
     if(this.back.hidden===overflow)this.back.hidden=this.forward.hidden=!overflow;
     if(overflow)this.updateScroll();
     const w=this.root.offsetWidth??270,h=this.root.offsetHeight??38;
+    if(topBar){
+      const x=v.left+16,y=v.top+16;
+      this.root.style.left=x+"px";this.root.style.top=y+"px";
+      this.placePopup(x,y,h);return;
+    }
     if(docked){
       const x=v.left+margin;
       const y=Math.max(v.top+margin,v.bottom-margin-h);
