@@ -2,6 +2,7 @@ import {useLayoutEffect,useRef} from "react";
 import {Control,useView,useWorkspace} from "./Controls.tsx";
 import type {PracticeStep} from "../book-swap-practice.ts";
 import {placePracticeGuide} from "../practice-guide-placement.ts";
+import {BrandDiagram} from "./BrandMark.tsx";
 import {HeaderGlyph} from "./HeaderCanvasActions.tsx";
 
 const steps:Record<PracticeStep,{number?:number;title:string;instruction:string}>={
@@ -22,8 +23,9 @@ export function DesktopOnboarding(){
   },[step]);
   if(!step)return null;
   if(step==="welcome")return <section className="practice-welcome" aria-labelledby="practice-welcome-title">
+    <BrandDiagram/>
     <h2 id="practice-welcome-title">试着做一张活动筹备图</h2>
-    <p>跟着 3 个步骤，给换书日加一项任务，再保存画板。约 2 分钟。</p>
+    <p>用 3 步给脑图添加任务并保存画板，约需 2 分钟。</p>
     <div className="practice-actions">
       <Control as="button" type="button" id="practice-start" className="practice-primary">开始练习</Control>
       <Control as="button" type="button" id="practice-dismiss">直接使用空白画板</Control>

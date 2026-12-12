@@ -1,12 +1,12 @@
 **简体中文** · [English](README.en.md)
 
-# ![图个明白 · Map It Out](docs/images/map-it-out.svg)
+# ![图个明白 · Map It Out](docs/images/map-it-out.png)
 
 **图个明白**是一款适用于 Windows 和 Android 的无限画布工具。你可以先贴一张便签记下想法，拉出一棵思维导图拆解任务，再把办事顺序连成流程。文字、图片、表格和压感笔迹都可以放在同一张画板上，存成一个能继续编辑的 `.mgcanvas` 文件。
 
 [下载 Windows x64 版](https://github.com/lingy-Mg/MG-Canvas-Engine/releases) · [Android 手机和平板](docs/Android.md) · [下载双语示例画板](docs/fixtures/Book-Swap.mgcanvas?raw=true) · [查看使用许可](LICENSE)
 
-工作台默认使用炭黑画布，暖橙轮廓标出当前选择。Windows 版点画布右下角的太阳或月亮切换明暗，也可以在右上角「设置 → 画布」开启「外观跟随系统」。
+左上角的橙色笑脸可以打开最近画板。工作台默认使用炭黑画布，亮橙色标出当前工具，橙色轮廓标出画布选区。Windows 版点画布右下角的太阳或月亮切换明暗，也可以在右上角「设置 → 画布」开启「外观跟随系统」。
 
 ## 用一张图筹备社区换书日
 
@@ -45,7 +45,7 @@
 <details>
 <summary>查看 Windows 安装向导</summary>
 
-![中文 Windows 安装向导。左侧是带暖橙节点的折页图标，以及「图个明白 · Map It Out」中英字标](docs/images/windows-setup.png)
+![中文 Windows 安装向导。左侧是由三个节点连成的橙色笑脸图标，以及「图个明白 · Map It Out」中英字标](docs/images/windows-setup.png)
 
 </details>
 
@@ -97,4 +97,4 @@ React 入口为 `app/main.tsx`。浏览器、CLI 导出和 Tauri 桌面前端共
 
 - [手写与笔压](docs/Ink.md) · [图片与文字属性](docs/Precise-text-image-properties.md)
 - [项目与渲染架构](docs/Architecture.md) · [直接编写 `.mgcanvas` 工程](docs/Project-Format.md)
-- [项目开发与提交规范](AGENTS.md) · [Windows 发版手册](docs/Releasing.md)
+- [品牌与界面设计规范](docs/Design.md) · [项目开发与提交规范](AGENTS.md) · [Windows 发版手册](docs/Releasing.md)

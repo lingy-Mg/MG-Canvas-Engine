@@ -7,12 +7,16 @@
 每次交付打包都先使用一个更高且未交付过的版本号。本地试用包、便携包、单独交付的桌面 EXE 和正式安装包都适用。默认递增补丁号，例如 `0.2.0` 到 `0.2.1`。同一次交付的安装包和便携包共用一个版本号。
 
 1. 更新 `src-tauri/Cargo.toml` 的 `[package].version` 和 `Cargo.lock` 中 `mg-canvas-desktop` 的锁定版本。如果 Tauri 配置显式设置了 `version`，同步更新。
-2. 从更新后的源码执行 `npm run desktop:build`。便携包使用同次构建生成的桌面和 CLI 程序。
+2. 从更新后的源码执行 `npm run desktop:build`。若本地试用窗口占用目标 EXE，核对可执行文件的完整路径后正常关闭该构建目录的开发版窗口。遇到保存提示时先保留编辑内容，不强制结束进程。便携包使用同次构建生成的桌面和 CLI 程序。
 3. 在包名里带上新版本号。检查安装包和桌面 EXE 的 Windows 文件属性，以及 `mgcanvas.exe --version`，确认三者都显示新版本。
 
 从 0.2.17 起，对外交付文件名为 `Map-It-Out-X.Y.Z-windows-x64-setup.exe`，系统显示名为「图个明白 · Map It Out」。在干净的 Windows 测试账户中，给 `scripts/check-installed-desktop.ps1` 同时传入 `-PreviousInstaller` 和 `-Installer` 可验证旧安装目录、唯一卸载记录、文件关联和版本。
 
-图标母版在 `app/brand-mark.svg`。更新图标后，在安装了 Pillow 和 resvg-py 的 Windows 环境运行 `python scripts/generate-brand-assets.py`，重新生成多尺寸 ICO、PNG 和安装向导位图。网页标签、独立 HTML 和工作台直接使用母版。
+「图个明白」的橙色笑脸由两个深色节点和一个白色节点组成，右上角有两道橙色光。透明 PNG 母版为 [app/brand-mark.png](../app/brand-mark.png)，主色为 `#FF6000`、`#171614` 和白色。保留原有留白和透明背景，避免给图标加方形底板。
+
+界面颜色和状态遵循 [品牌与界面设计规范](Design.md)。更新母版后，在已安装 Pillow 的 Windows 环境运行 `python scripts/generate-brand-assets.py`，同步生成工作台和浏览器共用的 `app/brand-icon.png`、Windows 多尺寸 ICO、PNG、安装向导位图、Android 各密度启动图标与中英文首页横幅。运行 `python scripts/generate-brand-assets.py --check` 核对资源。重新构建后，复查明暗两种主题、Android 圆形遮罩、README 中的工作台和大纲截图，以及新版本安装向导的实际截图。
+
+架构说明中的两张离线编辑器来自 `docs/fixtures/MG-Canvas-Project-Architecture.mgcanvas` 和 `docs/fixtures/MG-Canvas-Rendering-Engine.mgcanvas`。运行 `npm run build` 后，分别使用 `node scripts/mgcanvas.mjs preview --file <工程路径> --out <新文件路径>` 生成 HTML，在断网条件下核对画板和标识，再更新同名的文档附件。保留 `preview/` 里的冻结版本。
 
 ## 准备版本并发布
 

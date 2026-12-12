@@ -1,12 +1,12 @@
 [简体中文](README.md) · **English**
 
-# ![Map It Out · 图个明白](docs/images/map-it-out.svg)
+# ![Map It Out · 图个明白](docs/images/map-it-out.png)
 
 **Map It Out** is an infinite canvas for Windows and Android. Start with a sticky note, branch an idea into a mind map, then draw a flowchart to show what happens next. Text, images, tables and pressure-sensitive ink share the same board. Save it all in one editable `.mgcanvas` file.
 
 [Download for Windows x64](https://github.com/lingy-Mg/MG-Canvas-Engine/releases) · [Build for Android phones and tablets](docs/Android.md) · [Download the bilingual sample board](docs/fixtures/Book-Swap.mgcanvas?raw=true) · [Read the license](LICENSE)
 
-The workbench opens with a charcoal canvas and warm orange selection outlines. On Windows, click the sun or moon in the lower-right corner to switch between light and dark. To match your system theme, turn on 外观跟随系统 under Settings → Canvas (设置 → 画布).
+Click the orange smile in the upper left to see recent boards. The charcoal workspace uses solid orange for the active tool and an orange outline for selected objects. On Windows, click the sun or moon in the lower-right corner to switch between light and dark. To match your system theme, turn on 外观跟随系统 under Settings → Canvas (设置 → 画布).
 
 ## Plan a community book swap
 
@@ -45,7 +45,7 @@ Starting with 0.2.19, setup uses the WebView2 Runtime already on the PC and down
 <details>
 <summary>Preview the Windows installer</summary>
 
-![Windows welcome screen in Simplified Chinese. The folded-map icon and bilingual Map It Out wordmark appear on the left.](docs/images/windows-setup.png)
+![Windows welcome screen in Simplified Chinese. The smiling orange node icon and bilingual Map It Out wordmark appear on the left.](docs/images/windows-setup.png)
 
 </details>
 
@@ -97,4 +97,4 @@ Browser checks require Python Playwright and Google Chrome. Screenshots and repo
 
 - [Handwriting and pen pressure](docs/Ink.md) · [Text and image properties](docs/Precise-text-image-properties.md)
 - [Project and renderer architecture](docs/Architecture.md) · [Author a `.mgcanvas` file](docs/Project-Format.md)
-- [Development and commit guidelines](AGENTS.md) · [Windows release guide](docs/Releasing.md)
+- [Brand and interface guidelines (Chinese)](docs/Design.md) · [Development and commit guidelines](AGENTS.md) · [Windows release guide](docs/Releasing.md)

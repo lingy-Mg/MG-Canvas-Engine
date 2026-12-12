@@ -32,8 +32,8 @@ async function compile(path){
 }
 for(const path of sources)await compile(path);
 const template=await readFile("app/index.html","utf8");
-const brandMark=await readFile("app/brand-mark.svg");
-const iconHref='href="./brand-mark.svg"';
+const brandMark=await readFile("app/brand-icon.png");
+const iconHref='href="./brand-icon.png"';
 const entryScript='<script type="module" src="./main.js"></script>';
 const cssLink='<link rel="stylesheet" href="./style.css">';
 if(template.split(entryScript).length!==2||!template.includes(cssLink)||!template.includes("<!-- mgcanvas-input -->")||
@@ -55,6 +55,7 @@ const browserModuleOptions={
 };
 const boardViewer=await build({
   ...browserModuleOptions,entryPoints:["app/html-viewer.ts"],format:"iife",supported:{"inline-script":true},
+  define:{__BRAND_PNG__:JSON.stringify(brandMark.toString("base64"))},
 });
 const boardViewerScript=boardViewer.outputFiles[0].text;
 if(boardViewer.outputFiles.length!==1||Object.keys(boardViewer.metafile.inputs).some(path=>path.startsWith("tests/"))||
@@ -91,11 +92,11 @@ const output=await buildEditor("dist/app/main.js");
 if(/<\/script/i.test(output.text))throw new Error("The inline editor bundle contains an HTML script end tag");
 await writeFile(output.path,output.text);
 await writeFile("dist/app/index.html",index);
-await writeFile("dist/app/brand-mark.svg",brandMark);
+await writeFile("dist/app/brand-icon.png",brandMark);
 const inlineCss=workspaceFont+workspaceCss;
 await writeFile("dist/app/style.css",inlineCss);
 const html=index
-  .replace(iconHref,()=>`href="data:image/svg+xml;base64,${brandMark.toString("base64")}"`)
+  .replace(iconHref,()=>`href="data:image/png;base64,${brandMark.toString("base64")}"`)
   .replace(cssLink,()=>"<style>\n"+inlineCss+"\n</style>")
   .replace(entryScript,()=>'<script type="module" data-mgcanvas-editor>\n'+output.text+'</script>');
 await writeFile("dist/"+previewFile,html);
@@ -149,7 +150,7 @@ if(process.argv.includes("--desktop")){
     .replace('href="./style.css"','href="./app/style.css"')
     .replace('src="./main.js"','src="./app/main.js"');
   await writeFile(target+"/index.html",entry);
-  await writeFile(target+"/brand-mark.svg",brandMark);
+  await writeFile(target+"/brand-icon.png",brandMark);
   await mkdir(target+"/app",{recursive:true});
   await copyFile("dist/app/style.css",target+"/app/style.css");
   for(const asset of [nativeEditor,...exportAssets])await writeFile(asset.path,asset.contents);

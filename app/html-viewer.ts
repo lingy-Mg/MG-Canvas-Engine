@@ -8,6 +8,14 @@ import {decodeBrowserImage} from "./image-cache.ts";
 import type {Bitmap} from "./image-cache.ts";
 import type {ViewerBoard} from "./html-export.ts";
 
+// The offline viewer allows local image blobs only. Keep the tab icon inside that policy.
+declare const __BRAND_PNG__:string;
+const icon=document.createElement("link");
+icon.rel="icon";
+icon.type="image/png";
+icon.href=URL.createObjectURL(new Blob([decodeBase64(__BRAND_PNG__,MAX_IMAGE_BYTES)],{type:icon.type}));
+document.head.append(icon);
+
 const canvas=document.querySelector<HTMLCanvasElement>("#board")!;
 const status=document.getElementById("canvas-notice")!;
 const controls=document.querySelectorAll<HTMLButtonElement>("#canvas-navigation button");

@@ -22,8 +22,8 @@ export function GlyphLibrary(){
   <symbol id="glyph-redo" viewBox="0 0 24 24"><path d="m15 6 5 5-5 5m5-5H10a5 5 0 0 0-5 5v2"/></symbol>
   <symbol id="glyph-shapes" viewBox="0 0 24 24"><rect x="2.8" y="4.2" width="11.2" height="10" rx="2.1"/><path className="glyph-surface" d="m15.8 9 6.5 6.4-6.5 6.2-6.5-6.2Z"/></symbol>
   <symbol id="glyph-sticky" viewBox="0 0 24 24"><path className="glyph-surface" d="M4.4 3.7h15.1a1 1 0 0 1 1 1v9.6l-6.8 6.2H4.4a1 1 0 0 1-1-1V4.7a1 1 0 0 1 1-1Z"/><path d="M13.6 20.1v-5a1 1 0 0 1 1-1h5.5"/></symbol>
-  <symbol id="glyph-connect" viewBox="0 0 24 24"><path d="M5.7 17H8c5 0 2.7-10 8-10h2.2"/><circle className="glyph-surface" cx="4.5" cy="17" r="2.1"/><circle className="glyph-surface" cx="19.5" cy="7" r="2.1"/></symbol>
-  <symbol id="glyph-mind" viewBox="0 0 24 24"><path d="M7 12h2.2c3.5 0 2.5-6 6.3-6h1M9.2 12c3.5 0 2.5 6 6.3 6h1"/><rect className="glyph-surface" x="2" y="9.6" width="5.5" height="4.8" rx="1.4"/><rect x="16" y="3.7" width="5.5" height="4.6" rx="1.3"/><rect x="16" y="15.7" width="5.5" height="4.6" rx="1.3"/></symbol>
+  <symbol id="glyph-connect" viewBox="0 0 24 24"><path d="M5 17h2c5 0 5-10 10-10h2"/><circle cx="5" cy="17" r="2.7" fill="currentColor" stroke="none"/><circle cx="19" cy="7" r="2.7" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="glyph-mind" viewBox="0 0 24 24"><path d="M6 12h2c4 0 3-6 8-6M8 12c4 0 3 6 8 6"/><circle cx="5" cy="12" r="3.1" fill="currentColor" stroke="none"/><rect x="15" y="3.6" width="6.5" height="4.8" rx="2"/><rect x="15" y="15.6" width="6.5" height="4.8" rx="2"/></symbol>
   <symbol id="glyph-text" viewBox="0 0 24 24"><path d="M5 7V4h14v3M12 4v16M9 20h6"/></symbol>
   <symbol id="glyph-document" viewBox="0 0 24 24"><path d="M5.2 3.2h9l4.8 4.9v12.7H5.2Z"/><path className="glyph-surface" d="M13.6 3.5v5.3h5.1"/><path d="M8.5 12.3h7.2m-7.2 4h5.2"/></symbol>
   <symbol id="glyph-note" viewBox="0 0 24 24"><path d="M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-5 3v-3.3A2 2 0 0 1 3 16V6a2 2 0 0 1 2-2Z"/><path d="M7 9h10m-10 4h7"/></symbol>

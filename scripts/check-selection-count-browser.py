@@ -42,7 +42,7 @@ def check(page, preview):
         if(this.canvas.id==="canvas"){
           const r=this.canvas.getBoundingClientRect(),box=[r.left+x,r.top+y,w,h];
           if(this.getLineDash().join(",")==="4,3")window.dashed=box;
-          if(this.lineWidth>2&&["#a34316","#ffac72"].includes(this.strokeStyle))topicOutlines.push(box);
+          if(this.lineWidth>2&&this.strokeStyle===getComputedStyle(document.documentElement).getPropertyValue("--focus").trim())topicOutlines.push(box);
         }
         return stroke.apply(this,arguments);
       };

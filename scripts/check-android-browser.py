@@ -290,7 +290,7 @@ def check(browser, width, height, pen_only=False):
     config = json.loads((ROOT / "src-tauri/tauri.android.conf.json").read_text("utf-8"))
     csp = config["app"]["security"]["csp"]
     paths = {"/index.html": "text/html", "/app/main.js": "text/javascript",
-             "/app/style.css": "text/css", "/brand-mark.svg": "image/svg+xml", "/app/board-html.js": "text/javascript"}
+             "/app/style.css": "text/css", "/brand-icon.png": "image/png", "/app/board-html.js": "text/javascript"}
 
     def serve(route):
         path = route.request.url.removeprefix(ORIGIN)
@@ -338,6 +338,7 @@ def check(browser, width, height, pen_only=False):
                 return
             page.locator("#phone-menu-open").click()
             sheet = page.get_by_role("dialog", name="菜单")
+            expect(sheet.locator(".brand-mark")).to_have_js_property("naturalWidth", 128)
             sheet.locator(f'button[data-command="{selector[1:]}"]').click()
             expect(sheet).to_be_hidden()
 

@@ -301,9 +301,14 @@ def verify_html_export(browser, url):
             fit = navigation.get_by_role("button", name="适配画布")
             expect(fit).to_be_enabled()
             assert viewer.title() == "只读示例"
+            brand = viewer.locator('link[rel="icon"]').evaluate(
+                "async link => {const img = new Image(); img.src = link.href; await img.decode(); return img.naturalWidth}")
+            assert brand == 128
             expect(viewer.locator("html")).to_have_attribute("data-workspace-theme", "dark")
             expect(viewer.locator("footer, #unexpected, input, textarea, [contenteditable]")).to_have_count(0)
-            assert requests == [html.as_uri()] and not errors, (requests, errors)
+            icon_url = viewer.locator('link[rel="icon"]').get_attribute("href")
+            assert icon_url.startswith("blob:")
+            assert [url for url in requests if url != icon_url] == [html.as_uri()] and not errors, (requests, errors)
             canvas, scale = viewer.locator("#board"), navigation.locator("#zoom-read")
             frame = lambda: canvas.evaluate("canvas => canvas.toDataURL()")
             full = frame()
@@ -1074,6 +1079,10 @@ def verify_windows_file_center(page):
     trigger = page.locator("#desktop-file")
     trigger.press("Enter")
     expect(center.get_by_role("heading", name="最近打开", exact=True)).to_be_visible()
+    expect(page.locator(".desktop-brand .brand-mark")).to_have_js_property("naturalWidth", 128)
+    create = center.locator('[data-workbench-command="project-new"]')
+    expect(create).to_have_css("background-color", "rgb(255, 96, 0)")
+    expect(create).to_have_css("color", "rgb(23, 22, 20)")
     expect(center.get_by_text("版本 98.76.54", exact=True)).to_be_visible()
     expect(center.get_by_role("button", name="返回画板")).to_be_focused()
     expect(center.get_by_role("button", name="最近打开", exact=True)).to_have_attribute("aria-current", "page")
@@ -1150,6 +1159,7 @@ def verify_desktop_onboarding(page, url, invoke_on):
     shots = ROOT / "dist/qa/onboarding"
     shots.mkdir(parents=True, exist_ok=True)
     expect(page.locator(".practice-welcome")).to_be_visible()
+    expect(page.locator(".practice-welcome .brand-mark")).to_have_js_property("naturalWidth", 128)
     page.screenshot(path=shots / "welcome.png")
     with page.expect_popup() as popup:
         page.get_by_role("button", name="开始练习").click()
@@ -2340,7 +2350,7 @@ def verify_desktop(browser):
     assets = ROOT / "dist/desktop"
     origin = "http://127.0.0.1:45199"
     content_types = {
-        "/index.html": "text/html", "/brand-mark.svg": "image/svg+xml", "/app/style.css": "text/css",
+        "/index.html": "text/html", "/brand-icon.png": "image/png", "/app/style.css": "text/css",
         "/app/main.js": "text/javascript", "/app/mindmap-pdf.js": "text/javascript", "/app/mindmap-pptx.js": "text/javascript",
     }
 

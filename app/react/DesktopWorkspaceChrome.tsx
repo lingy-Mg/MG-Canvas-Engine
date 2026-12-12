@@ -1,6 +1,6 @@
 import {useEffect,useState} from "react";
 import {getDesktopVersion} from "../desktop-bridge.ts";
-import {BrandMark} from "./BrandMark.tsx";
+import {BrandDiagram,BrandMark} from "./BrandMark.tsx";
 import {Control,useView,useWorkspace} from "./Controls.tsx";
 import {DesktopAiGuide} from "./DesktopAiGuide.tsx";
 import {HeaderGlyph} from "./HeaderCanvasActions.tsx";
@@ -44,7 +44,9 @@ function RecentProjects(){
           <HeaderGlyph name="chevron"/>
         </button></li>;
       })}
-    </ul></>:<p className="desktop-file-empty">{recent?"还没有最近画板。新建画板或打开本地工程后，会在这里显示。":"正在读取最近工程…"}</p>}
+    </ul></>:<div className="desktop-file-empty">
+      {recent?<><BrandDiagram/><span>新建画板或打开本地工程后，就能在这里继续编辑。</span></>:"正在读取最近工程…"}
+    </div>}
   </section>;
 }
 

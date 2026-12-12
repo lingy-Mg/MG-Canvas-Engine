@@ -118,12 +118,12 @@ const macIcon = await readFile(resolve(host, bundle.icon[1]));
 assert.equal(macIcon.subarray(0, 8).toString("hex"), "89504e470d0a1a0a");
 
 const staged = resolve(host, build.frontendDist);
-assert.deepEqual((await readdir(staged)).sort(), ["app", "brand-mark.svg", "index.html", "png-render.html"]);
-assert.deepEqual(await readFile(resolve(staged, "brand-mark.svg")), await readFile(resolve(root, "app/brand-mark.svg")));
+assert.deepEqual((await readdir(staged)).sort(), ["app", "brand-icon.png", "index.html", "png-render.html"]);
+assert.deepEqual(await readFile(resolve(staged, "brand-icon.png")), await readFile(resolve(root, "app/brand-icon.png")));
 assert.deepEqual((await readdir(resolve(staged, "app"))).sort(),
   ["desktop-png.js", "main.js", "mindmap-pdf.js", "mindmap-pptx.js", "style.css"]);
 for (const [path, references] of [
-  ["index.html", ["./brand-mark.svg", "./app/style.css", "./app/main.js"]],
+  ["index.html", ["./brand-icon.png", "./app/style.css", "./app/main.js"]],
   ["png-render.html", ["./app/desktop-png.js"]],
 ]) {
   const html = await read(resolve(staged, path));

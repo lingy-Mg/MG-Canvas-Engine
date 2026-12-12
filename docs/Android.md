@@ -1,4 +1,6 @@
-# Android 手机和平板
+# <img src="../app/brand-icon.png" width="32" height="32" alt="图个明白"> Android 手机和平板
+
+启动图标和菜单共用橙色笑脸。工具栏以亮橙底标出当前工具，打开的选项使用淡橙底。[界面与触控规范](Design.md#交互与布局)
 
 需要 Android 9 或更新版本和已更新的 Android System WebView。画板可以离线编辑。手机在 WebView 144 及更新版本上使用边到边画布，顶部状态栏和底部系统导航仍然可见。较早的 WebView 会在系统安全区内显示画布。
 
