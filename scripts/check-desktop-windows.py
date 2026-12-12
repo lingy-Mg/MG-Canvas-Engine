@@ -367,6 +367,9 @@ def verify(cli, gui, work, persistence_only=False):
                 "operationId": "window-switch", "operations": [
                     {"op": "update", "id": "flow-submit", "fields": {"label": changed}}]})
             assert edit["ok"], edit
+            debug_settings = settings(b)
+            debug_settings.get_by_role("switch", name="帧率调试").click()
+            debug_settings.get_by_role("button", name="关闭设置").click()
             b.locator("#tool-text").click()
             b.locator("#canvas").click(position={"x": 180, "y": 220})
             draft = b.locator("textarea.inline-text")

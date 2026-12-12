@@ -942,10 +942,15 @@ def verify_native_shell(page):
     settings = page.get_by_role("dialog", name="设置")
     settings_toggle.click()
     settings.get_by_role("switch", name="外观跟随系统").click()
-    settings.locator("#frame-rate").select_option("60")
-    expect(settings.locator("#frame-meter")).to_be_visible()
+    frame_debug = settings.get_by_role("switch", name="帧率调试")
+    cap, meter = settings.locator("#frame-rate"), page.locator("#viewport > #frame-meter")
+    expect(frame_debug).not_to_be_checked()
+    expect(cap).to_be_hidden()
+    expect(meter).to_have_count(0)
+    frame_debug.press("Space")
+    expect(frame_debug).to_be_checked()
+    cap.select_option("60")
     assert page.evaluate("localStorage.getItem('mg-canvas:workspace-frame-rate')") == "60"
-    settings.locator("#frame-rate").select_option("unlimited")
     page.emulate_media(color_scheme="dark")
     page.wait_for_function("() => desktopTestFiles.themes.at(-1) === 'dark'")
     page.emulate_media(color_scheme="light")
@@ -961,6 +966,17 @@ def verify_native_shell(page):
     settings.get_by_role("button", name="关闭设置").click()
     expect(settings).to_be_hidden()
     expect(settings_toggle).to_be_focused()
+    expect(meter).to_be_visible()
+    expect(meter).to_have_css("pointer-events", "none")
+    assert meter.evaluate("""meter => {
+        const box=meter.getBoundingClientRect();
+        return document.elementFromPoint(box.x+box.width/2, box.y+box.height/2)?.id === 'canvas';
+    }""")
+    settings_toggle.click()
+    frame_debug.click()
+    expect(cap).to_be_hidden()
+    expect(meter).to_have_count(0)
+    settings.get_by_role("button", name="关闭设置").click()
     tools = page.get_by_role("group", name="快捷操作")
     for button, (label, key) in zip(tools.get_by_role("button").all(), (
         ("保存到工程文件", "S"), ("撤销", "Z"), ("重做", "Y"),

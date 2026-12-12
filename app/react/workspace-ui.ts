@@ -1,4 +1,4 @@
-import {initialMeter} from "../frame-meter.ts";
+import type {FrameMeterView} from "../frame-meter.ts";
 import type {CSSProperties} from "react";
 import type {TopicTreeView} from "../topic-tree.ts";
 import type {MindOutlineView} from "../mind-outline-editor.ts";
@@ -32,7 +32,7 @@ export type MenuEntry={key:string;label?:string;shortcut?:string;disabled?:boole
 export type DesktopFilePage="start"|"recover"|"export"|"ai";
 type AndroidMenuPage="menu"|"settings"|"tablet-settings";
 export class WorkspaceUI {
-  readonly frameMeter=new ViewState(initialMeter);
+  readonly frameMeter=new ViewState<FrameMeterView|undefined>(undefined);
   readonly layers=new ViewState<readonly LayerEntry[]>([]);
   readonly searchVersion=new ViewState(0);
   readonly topics=new ViewState<TopicTreeView|undefined>(undefined);

@@ -23,7 +23,7 @@ export function frameColumns(frames:readonly Frame[],end:number,width:number){
 }
 
 export type FrameMeterView={state:string;minimum:string;line:string;marker?:{x:string;y:string;late:boolean};budget?:string};
-export const initialMeter:FrameMeterView={state:"空闲",minimum:"—",line:""};
+const initialMeter:FrameMeterView={state:"空闲",minimum:"—",line:""};
 
 /** Collect timing samples independently of React, publishing only at the reporting cadence. */
 export class FrameMeter {
@@ -41,13 +41,18 @@ export class FrameMeter {
 
   constructor(publish:(next:FrameMeterView)=>void){this.publish=publish;}
   private show(next:FrameMeterView){this.view=next;this.publish(next);}
-  dispose(){clearTimeout(this.idleTimer);clearTimeout(this.plotTimer);this.paused=true;}
+  private stopTimers(){
+    clearTimeout(this.idleTimer);clearTimeout(this.plotTimer);
+    this.idleTimer=this.plotTimer=undefined;
+  }
+  dispose(){this.stopTimers();this.requested=undefined;this.paused=true;}
 
   setCap(rate:string){
+    this.stopTimers();
     this.cap=rate==="unlimited"?"":rate+" 上限";
     this.frames.length=0;
     this.requested=this.lastFrame=this.lastCompleted=undefined;
-    this.show({...initialMeter,state:this.cap||"空闲"});
+    this.show({...initialMeter,state:this.paused?"后台暂停":this.cap||"空闲"});
   }
 
   request(){
@@ -81,8 +86,7 @@ export class FrameMeter {
   setPaused(paused:boolean){
     this.paused=paused;
     if(paused){
-      clearTimeout(this.idleTimer);clearTimeout(this.plotTimer);
-      this.idleTimer=this.plotTimer=undefined;
+      this.stopTimers();
       this.paint("后台暂停");
       this.requested=this.lastFrame=this.lastCompleted=undefined;
     }else this.show({...this.view,state:"空闲"});

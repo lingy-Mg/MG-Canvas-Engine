@@ -76,6 +76,7 @@ import { CameraRaster } from "../renderers/canvas2d/camera-raster.ts";
 import { FrameMeter } from "./frame-meter.ts";
 import { FrameTrace } from "./frame-trace.ts";
 import { FramePace,frameRate } from "./frame-pace.ts";
+import type { FrameRate } from "./frame-pace.ts";
 import { canvasThemes,diagramInk,labelSurface,parseTheme,resolveTheme,standaloneInk,THEME_STORAGE_KEY } from "../platform/theme.ts";
 import {automaticTextColor} from "../core/text-style.ts";
 import {TextFormatBar,standaloneCapabilities,formatSeries} from "./text-format-bar.ts";
@@ -239,7 +240,6 @@ const view = new CanvasView(canvas,{cardPlaceholders:true,overviewDetail:true});
 const pointerFeedback=new PointerFeedback(hosts.feedback);
 const motion=new SceneMotion(),motionPreference=window.matchMedia?.("(prefers-reduced-motion: no-preference)");
 listen(motionPreference,"change",()=>{if(!motionPreference.matches){motion.clear();scenePatchDirty=true;invalidate();}});
-const frameMeter=new FrameMeter(next=>ui.frameMeter.set(next));
 const editor = new EditorSession(startingBoard,{ offset:{ x:0,y:0 },zoom:1 },prepareObjectDrag);
 let projectNames:ProjectNames=practice?{title:"换书日练习"}:{};
 let projectEncoding:ProjectEncoding="legacy";
@@ -369,22 +369,45 @@ function topMovingShapes(plan:MovePlan):ReadonlySet<Id>|undefined{
   if(doc.order.slice(-ids.size).every(id=>ids.has(id)))cached.ids=ids;
   return cached.ids;
 }
-const frameTrace=new FrameTrace();
-const pace=new FramePace(),rateSelect=required<HTMLSelectElement>("frame-rate"),rateKey="mg-canvas:workspace-frame-rate";
-try{rateSelect.value=frameRate(window.localStorage.getItem(rateKey));}catch{rateSelect.value="unlimited";}
-pace.set(frameRate(rateSelect.value));frameMeter.setCap(frameRate(rateSelect.value));
-if(android)ui.patch("phone-frame-rate",{value:rateSelect.value});
-ui.on("frame-rate","change",()=>{
-  const rate=frameRate(rateSelect.value);
+const rateKey="mg-canvas:workspace-frame-rate";
+let frameDebug:{meter:FrameMeter;pace:FramePace;trace:FrameTrace}|undefined;
+let debugRate:FrameRate="unlimited";
+function setDebugRate(rate:FrameRate){
+  if(!frameDebug)return;
+  ui.patch("frame-rate",{value:rate});
   if(android)ui.patch("phone-frame-rate",{value:rate});
-  pace.set(rate);frameMeter.setCap(rate);
-  try{window.localStorage.setItem(rateKey,rate);}catch{/* This session keeps the chosen limit. */}
-  invalidate();
-});
-if(android)ui.on("phone-frame-rate","change",event=>{
-  rateSelect.value=(event.target as HTMLSelectElement).value;
-  ui.dispatch("frame-rate","change",event);
-});
+  frameDebug.pace.set(rate);frameDebug.meter.setCap(rate);
+}
+function setFrameDebug(enabled:boolean){
+  if(enabled){
+    try{debugRate=frameRate(window.localStorage.getItem(rateKey)??debugRate);}catch{/* Use the session preference. */}
+    frameDebug={meter:new FrameMeter(next=>ui.frameMeter.set(next)),pace:new FramePace(),trace:new FrameTrace()};
+    setDebugRate(debugRate);
+    if(viewportPaused)frameDebug.meter.setPaused(true);
+  }else if(frameDebug){
+    frameDebug.meter.dispose();frameDebug.trace.dispose();frameDebug=undefined;
+    ui.frameMeter.set(undefined);
+  }else return;
+  ui.patch("frame-debug",{"aria-checked":enabled});
+  ui.patch("frame-rate-setting",{hidden:!enabled});
+  if(android){
+    ui.patch("phone-frame-debug",{"aria-checked":enabled});
+    ui.patch("phone-frame-rate-setting",{hidden:!enabled});
+  }
+}
+function changeDebugRate(event:Event){
+  if(!frameDebug)return;
+  debugRate=frameRate((event.target as HTMLSelectElement).value);
+  setDebugRate(debugRate);
+  try{window.localStorage.setItem(rateKey,debugRate);}catch{/* This session keeps the chosen limit. */}
+}
+const toggleFrameDebug=()=>setFrameDebug(!frameDebug);
+ui.on("frame-debug","click",toggleFrameDebug);
+ui.on("frame-rate","change",changeDebugRate);
+if(android){
+  ui.on("phone-frame-debug","click",toggleFrameDebug);
+  ui.on("phone-frame-rate","change",changeDebugRate);
+}
 const createImageCache=()=>new ImageCache(()=>{cameraRaster.clear();clearInteractionRaster();priorPaint=undefined;invalidate();});
 let imageCache=createImageCache();
 const requestDisplay=createViewportFrameRequest(displayFrame,lifetime.signal);
@@ -1367,14 +1390,14 @@ function flowFeedback(){
 function passiveFlow(){return !flow.mode&&!flow.working;}
 function requestPointerFeedback(){
   if(viewportPaused)return;
-  frameMeter.request();
+  frameDebug?.meter.request();
   requestDisplay();
 }
 function invalidate(){
   if(lifetime.signal.aborted)return;
   repaintMain=true;
   if(viewportPaused)return;
-  frameMeter.request();
+  frameDebug?.meter.request();
   if(!flushingPreview)requestDisplay();
 }
 function flushPointerPreview(){
@@ -1383,21 +1406,22 @@ function flushPointerPreview(){
   if(move&&editor.previewsOnFrame(move.id))editor.move(move.id,move.point,move.snap,move.bypass);
 }
 function displayFrame(timestamp:number,firstFrame=false){
+    const debug=frameDebug;
     // A hidden workbench has no animation frames until Windows shows it.
     if(!firstFrame){
       if(viewportPaused)return;
-      if(!pace.ready(Number.isFinite(timestamp)?timestamp:performance.now())){requestDisplay();return;}
+      if(debug&&!debug.pace.ready(Number.isFinite(timestamp)?timestamp:performance.now())){requestDisplay();return;}
     }
-    const traceStart=performance.now();
+    const traceStart=debug?performance.now():0;
     flushingPreview=true;
     try{flushPointerPreview();}finally{flushingPreview=false;}
-    const frameRequest=frameMeter.started();
+    const frameRequest=debug?.meter.started();
     if(!repaintMain){
       const decor=passiveFlow()?flowFeedback():undefined;
       const updated=pointerFeedback.draw(pointerOutline(),decor,editor.camera,activeTheme,width,height,ratio);
       const preview=Boolean(decor?.draft&&decor.arrow);
       if(passiveFlow()&&hoveringConnection!==preview){hoveringConnection=preview;placeOverlay(preview);}
-      if(updated)frameMeter.rendered(timestamp,frameRequest,pace.expectedGap());
+      if(updated)debug?.meter.rendered(timestamp,frameRequest,debug.pace.expectedGap());
       return;
     }
     repaintMain=false;
@@ -1431,7 +1455,7 @@ function displayFrame(timestamp:number,firstFrame=false){
     const canDamage=simpleContent&&!editor.marquee&&!editor.alignmentGuides?.length&&!mindDecor?.range?.length&&!mindDecor?.drop;
     const sampleBitmap=(image:Id)=>{paintedImages.add(image);return imageCache.get(image);};
     if(!stable||old.patch!==scenePatch)cameraRaster.clear();
-    const traceScene=performance.now();
+    const traceScene=debug?performance.now():0;
     let content:ReturnType<CameraRaster["paint"]>,damage:Rect|undefined,drag:Rect|undefined;
     const large=editor.doc.order.length>=120;
     const translation=editor.dragTranslation;
@@ -1465,7 +1489,7 @@ function displayFrame(timestamp:number,firstFrame=false){
         },120);
       }
     }
-    const traceCache=performance.now();
+    const traceCache=debug?performance.now():0;
     if(!content&&large&&canDamage&&stable&&!cameraChanged&&old.canDamage&&old.selection===editor.selectedIds&&editor.draggingObjects&&editor.preview){
       for(const id of scenePatch.keys()){
         const next=scenePatch.get(id),before=projector.group(id);
@@ -1489,10 +1513,10 @@ function displayFrame(timestamp:number,firstFrame=false){
       max:screenToWorld({x:damage.max.x+32,y:damage.max.y+32},camera)
     },scenePatch,selected):content?selected.flatMap(id=>projector.group(id,scenePatch)??[]):visibleScene(selected,downstream.patch);
     const displayed=motion.active?motion.drawList(visible,id=>projector.paintOrder(id)):visible;
-    const traceQuery=performance.now();
+    const traceQuery=debug?performance.now():0;
     const frame=view.draw(displayed,camera,downstream.scope??outlined,editor.marquee,sampleBitmap,editing,passive?undefined:flowDecor,
       mindDecor,resize,ink.preview,paths.decor(),editor.alignmentGuides,motion.active?motion.paint:undefined,{content,damage});
-    const traceCanvas=performance.now();
+    const traceCanvas=debug?performance.now():0;
     priorPaint={camera,doc:editor.doc,patch:scenePatch,visibility:editor.visibilityRevision,selection:editor.selectedIds,
       width,height,ratio,theme:activeTheme,assets:paintedImages,drag,canDamage:canDamage&&!content};
     imageCache.updateVisible(paintedImages,vault);
@@ -1510,11 +1534,11 @@ function displayFrame(timestamp:number,firstFrame=false){
     }else selectionBadge.hidden=true;
     placeCanvasNotes(content||damage?undefined:displayed);
     if(menuDrop)placeArrange();
-    frameTrace.record(timestamp,frameRequest,{start:traceStart,scene:traceScene,cache:traceCache,query:traceQuery,canvas:traceCanvas,end:performance.now()},
+    debug?.trace.record(timestamp,frameRequest,{start:traceStart,scene:traceScene,cache:traceCache,query:traceQuery,canvas:traceCanvas,end:performance.now()},
       {phase:cameraChanged?(old&&old.camera.zoom!==camera.zoom?"zoom":"pan"):editor.draggingObjects?"drag":sharpen?"settle":"edit",
         paint:content?"bitmap":damage?"damage":"full",cache:content?usedRaster.work:"none",zoom:camera.zoom,
         canvasGroups:displayed.length,cacheGroups:content?usedRaster.queriedGroups+extraRasterGroups:0,selected:selected.length});
-    frameMeter.rendered(timestamp,frameRequest,pace.expectedGap());
+    debug?.meter.rendered(timestamp,frameRequest,debug.pace.expectedGap());
     if(motion.active)invalidate();
 }
 function canvasSafeInsets(rect:DOMRect):CanvasInsets|undefined{
@@ -2218,7 +2242,7 @@ function moveOnCanvas(event:PointerEvent,p:Point,bounds:DOMRect){
     if(viewportPaused)return;
     if(!pendingPreview&&editor.repeatsPointerPreview(id,p,snap,bypass))return;
     pendingPreview={id,point:p,snap,bypass};
-    frameMeter.request();
+    frameDebug?.meter.request();
     requestDisplay();
     return;
   }
@@ -2920,13 +2944,13 @@ function updateViewportVisibility(){
   const paused=document.hidden||desktop&&nativeWindow.__MGCANVAS_MINIMIZED__===true;
   if(paused===viewportPaused)return;
   viewportPaused=paused;
-  frameMeter.setPaused(paused);
+  frameDebug?.meter.setPaused(paused);
   if(!paused){invalidate();return;}
   endRightPan();
   clearTimeout(cameraSettle);cameraSettle=undefined;
   pendingPreview=undefined;motion.clear();scenePatchDirty=true;
   outlineEditor.cancelDrag();
-  frameTrace.pause();
+  frameDebug?.trace.pause();
   if(menuDrop)dismissArrange();
   if(!desktop&&!recovery)textOverlay.finishOutside(null);
   resetInspectorForCanvas();paths.cancel();applyInkActions(ink.interrupt(true));space=false;textPointer=undefined;nodeTap=undefined;
@@ -5732,7 +5756,7 @@ return ()=>{
   lifetime.abort();
   for(const dispose of cleanups.reverse())dispose();
   mounted=false;
-  clearTimeout(cameraSettle);frameMeter.dispose();
+  clearTimeout(cameraSettle);setFrameDebug(false);
   imageCache.reset();cameraRaster.clear();motion.clear();
   releaseProperties();
   ui.mindOutline.set(undefined);

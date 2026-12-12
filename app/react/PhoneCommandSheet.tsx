@@ -122,12 +122,15 @@ function PhoneSettings(){
           onClick={event=>ui.dispatch("drag-snap","click",event.nativeEvent)}>
           <HeaderGlyph name="snap"/><span>拖动吸附</span><span className="phone-switch" aria-hidden="true"/>
         </button>
-        <label className="phone-preference phone-frame-rate">
+        <Control as="button" id="phone-frame-debug" type="button" className="phone-preference" role="switch" aria-checked={false}>
+          <HeaderGlyph name="display"/><span>帧率调试</span><span className="phone-switch" aria-hidden="true"/>
+        </Control>
+        <Control as="label" id="phone-frame-rate-setting" className="phone-preference phone-frame-rate" hidden>
           <HeaderGlyph name="display"/><span>最大帧率</span>
           <Control as="select" id="phone-frame-rate" defaultValue="unlimited">
             {frameRates.map(rate=><option key={rate} value={rate}>{rate==="unlimited"?"无限制":rate+" FPS"}</option>)}
           </Control>
-        </label>
+        </Control>
       </div>
     </section>
   </div>;

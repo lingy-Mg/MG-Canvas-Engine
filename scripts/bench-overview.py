@@ -107,6 +107,14 @@ TRACE = """() => {
 MINIMUM = re.compile(r"(\d+\.\d) FPS · (\d+\.\d) ms")
 
 
+def enable_frame_debug(page):
+    switch = page.locator("#frame-debug")
+    if switch.count() and switch.get_attribute("aria-checked") == "false":
+        summary = open_header_disclosure(page, "diagnostics")
+        switch.click()
+        summary.press("Escape")
+
+
 def check_stall(page, screenshot, check_trace=False):
     state = page.locator("#frame-meter-state")
     marker = page.locator("#frame-meter-low")
@@ -191,9 +199,26 @@ def check_cap(page):
     assert gap >= 430
     print(json.dumps({"cap": "30", "injected_pause_ms": 441, "longest_queued_frame_ms": gap}), flush=True)
     open_header_disclosure(page, "diagnostics")
-    control.select_option("140")
+    debug = page.locator("#frame-debug")
+    if debug.count():
+        debug.click()
+        expect(page.locator("#frame-meter")).to_have_count(0)
+        page.keyboard.press("Escape")
+        page.evaluate("() => window.paints=[]")
+        page.evaluate(GESTURE, {"kind": "pan", "count": 82, "stall": 441, "stallAt": 60})
+        assert page.evaluate("window.paints.length") >= 76
+        assert not page.evaluate("""() => performance.getEntriesByType('measure')
+            .some(entry => entry.name.startsWith('MG Canvas long frame '))""")
+    else:
+        control.select_option("30")
     page.reload()
-    expect(control).to_have_value("140")
+    if debug.count():
+        open_header_disclosure(page, "diagnostics")
+        expect(debug).not_to_be_checked()
+        expect(control).to_be_hidden()
+        expect(page.locator("#frame-meter")).to_have_count(0)
+        debug.click()
+    expect(control).to_have_value("30")
 
 def check_camera(page):
     board = page.locator("#canvas")
@@ -335,7 +360,9 @@ def main():
                         page.bring_to_front()
                         page.wait_for_timeout(720)
                         observe_refresh(page)
-                    if args.hide_meter:
+                    if not args.hide_meter:
+                        enable_frame_debug(page)
+                    elif page.locator("#frame-meter").count():
                         page.locator("#frame-meter").evaluate("meter => meter.hidden = true")
 
                     profiler = context.new_cdp_session(page) if args.profile else None
@@ -355,6 +382,8 @@ def main():
                         if page.locator("#frame-meter-min").count():
                             expect(page.locator("#frame-meter-min")).to_have_text(MINIMUM)
                             expect(page.locator("#frame-meter-state")).to_have_text("空闲")
+                    if args.check_stall or args.check_cap:
+                        enable_frame_debug(page)
                     if args.check_stall:
                         check_stall(page, args.screenshot, args.check_trace)
                     if args.check_camera:

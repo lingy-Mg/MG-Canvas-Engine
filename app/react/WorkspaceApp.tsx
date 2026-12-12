@@ -13,7 +13,7 @@ import {ObjectEditingLayer} from "./ObjectEditingLayer.tsx";
 import {WorkspaceDialogs} from "./WorkspaceDialogs.tsx";
 import {PngExportDialog} from "./PngExportDialog.tsx";
 import {NativeCanvasControls} from "./NativeCanvasControls.tsx";
-import {HeaderGlyph} from "./HeaderCanvasActions.tsx";
+import {FrameMeterDisplay,HeaderGlyph} from "./HeaderCanvasActions.tsx";
 import {DesktopWorkspaceChrome} from "./DesktopWorkspaceChrome.tsx";
 import {DesktopOnboarding} from "./DesktopOnboarding.tsx";
 import {MindOutlineWorkbench} from "./MindOutlineWorkbench.tsx";
@@ -58,6 +58,7 @@ export function WorkspaceApp({source}:{source:WorkspaceSource}){
           <HeaderGlyph name="sun"/><HeaderGlyph name="moon"/>
         </Control>}
         {android&&<Control as="output" id="canvas-notice" role="status" hidden/>}
+        <FrameMeterDisplay/>
         <span id="selection-count" role="status" aria-atomic="true" hidden></span>
         {desktop&&<span id="practice-target" aria-hidden="true" hidden/>}
         <div id="topic-quick-add" role="group" aria-label="脑图快捷添加" hidden>

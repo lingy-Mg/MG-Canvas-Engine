@@ -1,4 +1,5 @@
 import {Control,useView,useWorkspace} from "./Controls.tsx";
+import {frameRates} from "../frame-pace.ts";
 
 export function HeaderGlyph({name}:{name:string}){
   return <svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href={"#glyph-"+name}/></svg>;
@@ -52,16 +53,17 @@ export function CanvasPreferences({snap,desktop=false}:{snap:boolean;desktop?:bo
           <HeaderGlyph name="display"/><span>外观跟随系统</span><span className="view-switch" aria-hidden="true"/>
         </Control>}
         <div className="view-performance">
-          <label className="frame-rate"><span className="overlay-label">最大帧率</span>
+          <Control as="button" id="frame-debug" className="view-snap" type="button" role="switch" aria-checked={false}>
+            <HeaderGlyph name="display"/><span>帧率调试</span><span className="view-switch" aria-hidden="true"/>
+          </Control>
+          <Control as="label" id="frame-rate-setting" className="frame-rate" hidden><span className="overlay-label">最大帧率</span>
             <span className="frame-rate-control">
               <Control as="select" id="frame-rate" defaultValue="unlimited">
-                <option value="30">30 FPS</option><option value="60">60 FPS</option><option value="120">120 FPS</option>
-                <option value="140">140 FPS</option><option value="170">170 FPS</option><option value="unlimited">无限制</option>
+                {frameRates.map(rate=><option key={rate} value={rate}>{rate==="unlimited"?"无限制":rate+" FPS"}</option>)}
               </Control>
               <HeaderGlyph name="chevron"/>
             </span>
-          </label>
-          <FrameMeterDisplay/>
+          </Control>
         </div>
         {snap&&<div className="view-interaction">
           <Control as="button" id="drag-snap" className="view-snap" type="button" role="switch" aria-checked="false" title="拖动时按 Shift 吸附中心线，按 Alt / Option 暂停吸附">
@@ -71,8 +73,9 @@ export function CanvasPreferences({snap,desktop=false}:{snap:boolean;desktop?:bo
   </>;
 }
 
-function FrameMeterDisplay(){
+export function FrameMeterDisplay(){
   const view=useView(useWorkspace().frameMeter);
+  if(!view)return null;
   return <div id="frame-meter" role="group" aria-label="画布性能，最近六秒。限帧时虚线表示估算的正常慢帧间隔。">
     <div className="frame-meter-heading"><span>近 6 秒最低帧率</span><span id="frame-meter-state">{view.state}</span></div>
     <div className="frame-meter-reading">
