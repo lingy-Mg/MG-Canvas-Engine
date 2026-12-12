@@ -41,6 +41,16 @@ export function WorkspaceViewMenu({floating=false}:{floating?:boolean}){
             <label><Control as="input" id="theme-system" type="radio" name="appearance" value="system"/><span><HeaderGlyph name="display"/>跟随系统</span></label>
           </Control>
         </div>
+        <CanvasPreferences snap={floating}/>
+      </div>
+    </details>;
+}
+
+export function CanvasPreferences({snap,desktop=false}:{snap:boolean;desktop?:boolean}){
+  return <>
+        {desktop&&<Control as="button" id="theme-follow-system" className="view-snap" type="button" role="switch" aria-checked="false">
+          <HeaderGlyph name="display"/><span>外观跟随系统</span><span className="view-switch" aria-hidden="true"/>
+        </Control>}
         <div className="view-performance">
           <label className="frame-rate"><span className="overlay-label">最大帧率</span>
             <span className="frame-rate-control">
@@ -53,13 +63,12 @@ export function WorkspaceViewMenu({floating=false}:{floating?:boolean}){
           </label>
           <FrameMeterDisplay/>
         </div>
-        {floating&&<div className="view-interaction">
+        {snap&&<div className="view-interaction">
           <Control as="button" id="drag-snap" className="view-snap" type="button" role="switch" aria-checked="false" title="拖动时按 Shift 吸附中心线，按 Alt / Option 暂停吸附">
             <HeaderGlyph name="snap"/><span>拖动吸附</span><span className="view-switch" aria-hidden="true"/>
           </Control>
         </div>}
-      </div>
-    </details>;
+  </>;
 }
 
 function FrameMeterDisplay(){

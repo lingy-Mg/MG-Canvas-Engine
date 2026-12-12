@@ -52,6 +52,7 @@ export function GlyphLibrary(){
   <symbol id="glyph-properties" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M14 4v16"/></symbol>
   <symbol id="glyph-ratio" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 9v6m0 0h6m-6 0 10-6"/></symbol>
   <symbol id="glyph-shadow" viewBox="0 0 24 24"><rect x="3" y="3" width="14" height="14" rx="3"/><path d="M8 20h9a3 3 0 0 0 3-3V8"/></symbol>
+  <symbol id="glyph-rotate" viewBox="0 0 24 24"><path d="M21 4v6h-6M21 10a9 9 0 1 0-2.6 8.5"/></symbol>
   <symbol id="glyph-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="3"/><path d="M16 8V7a3 3 0 0 0-3-3H7a3 3 0 0 0-3 3v6a3 3 0 0 0 3 3h1"/></symbol>
   <symbol id="glyph-curve" viewBox="0 0 24 24"><path d="M3 18c8 0 3-12 12-12h6m-18 9v6m15-18v6"/></symbol>
   <symbol id="glyph-insert" viewBox="0 0 24 24"><path d="m3 18 10-10m2-4v8m-4-4h8"/><rect x="2" y="16" width="5" height="5" rx="1"/></symbol>

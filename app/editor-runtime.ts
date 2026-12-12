@@ -45,6 +45,7 @@ import {liveProperties,publishingProperty,resetPropertyPanel} from "./property-d
 import {pathFrame,pathHandleBox,pathStrokeBox} from "../core/path-transform.ts";
 import {pathInspector} from "./path-inspector.ts";
 import {contentProperties} from "./content-properties.ts";
+import {contentAppearance,tableScope,tableStructure} from "./content-appearance.ts";
 import { selectionProperties } from "./selection-properties.ts";
 import {imageProperties} from "./image-properties.ts";
 import {inkProperties} from "./ink-properties.ts";
@@ -183,8 +184,9 @@ const mainDock=required("main-tools"),creationTools=required("creation-tools"),c
 const phoneView=isAndroidApp()?window.matchMedia("(max-width: 720px), (max-height: 500px)"):undefined;
 const compactTools=phoneView??window.matchMedia("(max-width: 800px)");
 const compactProperties=window.matchMedia("(max-width: 760px), (max-height: 520px)");
-const bottomControls=root.querySelectorAll<HTMLElement>(".tool-strip:not(.windows-workspace #mind-tools),[data-canvas-bottom]");
-const topControls=root.querySelectorAll<HTMLElement>("[data-canvas-top],.windows-workspace #mind-tools,.windows-workspace #mind-workbench");
+const topToolSelector=".windows-workspace :is(#mind-tools,#ink-tools,#path-tools)";
+const bottomControls=root.querySelectorAll<HTMLElement>(".tool-strip:not("+topToolSelector+"),[data-canvas-bottom]");
+const topControls=root.querySelectorAll<HTMLElement>("[data-canvas-top],"+topToolSelector+",.windows-workspace #mind-workbench");
 const phoneSafeArea=root.querySelector<HTMLElement>("#phone-canvas-safe-area");
 const layers=root.querySelector<HTMLElement>("#layers");
 const layerOrder=required<HTMLButtonElement>("layer-order");
@@ -204,7 +206,7 @@ const quickAddButtons={
 };
 let quickAddTarget:TopicRef|undefined;
 const compactMindPanel=window.matchMedia("(max-width: 880px)");
-let mindPanelAvailable=false;
+let mindPanelAvailable=false,selectionToolsPaused=false;
 const mindPanelPreference:{canvas?:boolean;outline?:boolean}={};
 const alternateButtons=["open-other","open-legacy","open-fourth","open-fifth","open-sixth","open-seventh","open-eighth","open-ninth"];
 const appleKeys=appleShortcuts(navigator);
@@ -334,7 +336,7 @@ formatBar.register(()=>{
   const box=boxBounds(item),a=worldToScreen(box.min,editor.camera),b=worldToScreen(box.max,editor.camera);
   const style=item.content,generation=editor.generation;
   const top=editing?a.y:Math.min(a.y,rotationHandle(item,editor.camera).knob.y-5);
-  return {anchor:{left:a.x,top,right:b.x,bottom:b.y},target:{id:item.id,layout:style.kind,markdown:style.kind==="markdown"?markdownState(item.label,editing?.selection()??{start:0,end:0}):undefined,
+  return {anchor:{left:a.x,top,right:b.x,bottom:b.y},target:{id:item.id,layout:style.kind,markdown:style.kind==="markdown"&&(!desktop||editing)?markdownState(item.label,editing?.selection()??{start:0,end:0}):undefined,
     command:(action:MarkdownAction)=>{if(!editing&&editor.selection===item.id&&editor.doc.objects[item.id]===item)startCard(item);textOverlay.card?.markdown(action);},capabilities:style.kind==="sticky"?stickyCapabilities:cardCapabilities,backgroundColors:style.kind==="sticky"?stickyColors:undefined,
     values:{color:cardInk(item,activeTheme),autoInk:!style.color,background:item.fill==="transparent"?undefined:item.fill,
       fontFamily:style.fontFamily??"system",fontSize:style.fontSize,fontWeight:style.fontWeight??400,italic:Boolean(style.italic),
@@ -666,15 +668,16 @@ function releaseProperties(){
 function mindPanelView(){return !desktop&&ui.mindOutline.read()?.body?"outline":"canvas";}
 function syncMindPanel(){
   const view=mindPanelView();
-  const open=mindPanelAvailable&&(mindPanelPreference[view]??(view==="canvas"&&!compactMindPanel.matches));
+  const available=mindPanelAvailable&&!selectionToolsPaused;
+  const open=available&&(mindPanelPreference[view]??(view==="canvas"&&!compactMindPanel.matches));
   if(mindPanel.hidden===open)invalidate();
   present(()=>{
     ui.patch("mind-quick-panel",{hidden:!open});
-    ui.patch("toggle-mind-properties",{hidden:!desktop&&!mindPanelAvailable,disabled:!mindPanelAvailable,"aria-expanded":open});
+    ui.patch("toggle-mind-properties",{hidden:!desktop&&!available,disabled:!available,"aria-expanded":open});
   });
 }
 function openMindPanel(){
-  if(!mindPanelAvailable)return false;
+  if(!mindPanelAvailable||selectionToolsPaused)return false;
   mindPanelPreference[mindPanelView()]=true;syncMindPanel();
   if(desktopProperties)desktopProperties.focus();
   else (mindPanelFields.querySelector<HTMLElement>("summary")??required("close-mind-properties")).focus({preventScroll:true});
@@ -742,14 +745,28 @@ function updateSelectionControls(change?:ChangeSet) {
     }
   }else if(item&&!editor.selectionLocked){
     if(isCard(item)||item.kind==="table"){
-      inspectorDraft=contentProperties(editor,item,enabled);
-      add("geometry","变换",inspectorDraft.form);
+      const live=contentProperties(editor,item,enabled);
+      inspectorDraft=live;
+      if(desktop){
+        const geometry=live.form.firstElementChild as HTMLElement;
+        const appearance=contentAppearance(editor,item,live,tables,activeTheme);
+        inspectorDraft={...live,syncTheme:appearance.syncTheme};
+        add("appearance","外观",...appearance.parts);
+        if(item.kind==="table"){
+          add("structure","行列",...tableStructure(item,live,tables));
+          shortcut("edit","编辑单元格",()=>tables.startEdit());
+          if(tables.range)shortcut("table","选择整表",()=>{tables.select();canvas.focus({preventScroll:true});});
+        }else shortcut("edit",item.content.kind==="sticky"?"编辑便签":"编辑文档",()=>{
+          const value=editor.doc.objects[item.id];if(isCard(value))startCard(value);
+        });
+        add("geometry","变换",geometry);
+      }else add("geometry","变换",live.form);
     }else if(item.kind==="section"){
       const properties=sectionProperties(editor,item,enabled);inspectorDraft=properties.live;
       add("section","区域框",properties.content.parentElement!);
       add("geometry","变换",properties.geometry.parentElement!);
     }else if(item.kind==="shape"){
-      inspectorDraft=shapeProperties(editor,item,enabled);
+      inspectorDraft=shapeProperties(editor,item,enabled,desktop);
       if(desktop){
         shortcut("edit","编辑文字",()=>startFlowLabel(editor.doc.objects[item.id] as ShapeObject));
         shortcut("connect","连接",()=>setFlowMode("connect"));
@@ -763,6 +780,7 @@ function updateSelectionControls(change?:ChangeSet) {
         const ratio=shortcut("ratio","锁定比例",image.options.toggleRatio);
         shortcut("undo","恢复原始比例",image.options.restoreRatio);
         const shadow=shortcut("shadow","阴影",image.options.toggleShadow);
+        shortcut("rotate","旋转 90°",image.options.rotate);
         image.watch(()=>{
           const value=editor.doc.objects[item.id] as ImageObject;
           ratio.setAttribute("aria-pressed",String(value.lockAspect!==false));
@@ -775,7 +793,7 @@ function updateSelectionControls(change?:ChangeSet) {
       actionButton(actions,inside,"下载附件",()=>downloadAttachment(item.id));
       add("attachment","附件",actions);inside.append(actions);
     }else if(item.kind==="connector"){
-      const properties=connectorProperties(editor,item,enabled);
+      const properties=connectorProperties(editor,item,enabled,desktop);
       inspectorDraft=properties;
       const [label,style]=Array.from(inspectorDraft.form.children) as HTMLElement[],ends=connectorActions(item,inside);
       add("line","连线样式",style);add("label","标签",label);add("ends","端点与折点",ends);inside.append(ends);
@@ -785,15 +803,18 @@ function updateSelectionControls(change?:ChangeSet) {
         properties.watch(()=>{point.disabled=(editor.doc.objects[item.id] as Connector).routing==="straight";});
       }
     }else if(item.kind==="ink"&&!ink.drawing){
-      inspectorDraft=inkProperties(editor,item,enabled);
+      inspectorDraft=inkProperties(editor,item,enabled,desktop);
       const [geometry,paint]=Array.from(inspectorDraft.form.children) as HTMLElement[];
       add("ink","笔迹样式",paint);add("geometry","变换",geometry);
     }else if(item.kind==="path"){
       const canStyle=()=>!reopening&&(wholePathMode()||paths.mode==="anchors"&&!paths.pointer&&!paths.inserting);
-      inspectorDraft=pathInspector(editor,item,wholePathMode,canStyle,()=>{const current=editor.doc.objects[item.id];if(current?.kind==="path")beginPathMode(current);});
+      inspectorDraft=pathInspector(editor,item,wholePathMode,canStyle,()=>{const current=editor.doc.objects[item.id];if(current?.kind==="path")beginPathMode(current);},desktop);
       const [geometry,style,vertices]=Array.from(inspectorDraft.form.children) as HTMLElement[];
       add("path","路径样式",style);add("geometry","变换",geometry);direct.push(vertices);
     }else if(item.kind==="text"){
+      if(desktop)shortcut("edit","编辑文字",()=>{
+        const value=editor.doc.objects[item.id];if(value.kind==="text")startText(value);
+      });
       inspectorDraft=textProperties(editor,item,enabled,activeTheme);
       const [geometry,style,colors]=Array.from(inspectorDraft.form.children) as HTMLElement[];
       add("geometry","变换",geometry);
@@ -845,9 +866,11 @@ function updateSelectionControls(change?:ChangeSet) {
     const topic=map&&focusedMapTopic(map);
     const kind=!item||batchTopics?"选区":map?"脑图":isCard(item)?item.content.kind==="sticky"?"便签":"文档":names[item.kind];
     const caption=batchTopics?editor.selectedElementCount+" 个主题":map?map.topics[topic?.topicId??map.rootId].text:
+      item?.kind==="table"?tableScope(item,tables.range):
       item?title(item):editor.selectedElementCount+" 个元素";
     const defaultScope=map&&(!topic||topic.topicId===map.rootId)?"map":undefined;
-    desktopProperties.mount(owner,inside,sections,Boolean(map),defaultScope);
+    const pages=sections.map(s=>!map&&["appearance","ink","path"].includes(s.key)?{...s,label:"外观"}:s);
+    desktopProperties.mount(owner,inside,pages,Boolean(map),defaultScope);
     ui.patch("mind-panel-title",{caption:kind+"属性"});
     ui.patch("mind-panel-topic",{caption,title:caption,hidden:!caption||caption===kind});
     mindPanelAvailable=true;syncMindPanel();
@@ -1070,7 +1093,15 @@ function updateChrome() {
   }
   placement.arm(textArmed?(sectionArmed?"section":tableArmed?"table":cardArmed??"text"):flow.shapeTool);
   inspectorDraft?.syncMode?.();
+  desktopProperties?.syncVisibility();
   const drawing=paths.mode==="draw",editingAnchors=paths.mode==="anchors";
+  // Keep the selection for Escape, but do not offer commands against the old object while placing a new one.
+  const pause=desktop&&!textOverlay.active&&(paletteOpen||drawing||inkArmed||textArmed||mind.armed||Boolean(flow.mode)||editor.tool==="hand");
+  if(selectionToolsPaused!==pause){
+    selectionToolsPaused=pause;
+    viewport.toggleAttribute("data-placing",pause);
+    syncMindPanel();
+  }
   setPressed("tool-path",drawing);
   ui.patch("path-tools",{hidden:!paths.mode||textOverlay.active});
   const finishCaption=editingAnchors?"完成编辑":"完成开放路径";
@@ -1089,17 +1120,18 @@ function updateChrome() {
   const mindSelection=mindDockSelection(),canOrder=hasLayerOrderSelection();
   ui.patch("layer-order",{hidden:!canOrder||mindSelection});
   ui.patch("mind-layer-order",{hidden:!canOrder||!mindSelection});
-  setPressed("tool-select",editor.tool==="select"&&!drawing&&!inkArmed&&!textArmed&&!flow.mode&&!mind.armed&&(desktop||!mind.active));
+  setPressed("tool-select",editor.tool==="select"&&!drawing&&!inkArmed&&!textArmed&&!flow.mode&&!mind.armed&&(desktop?!paletteOpen:!mind.active));
   const hand=editor.tool==="hand"&&!textArmed;
   setPressed("tool-hand",hand);
   setPressed("tool-connect",flow.mode==="connect");
-  setPressed("tool-shapes",Boolean(flow.mode&&flow.mode!=="connect"));
+  const choosingShape=paletteOpen||desktop&&Boolean(flow.mode&&flow.mode!=="connect");
+  setPressed("tool-shapes",Boolean(flow.mode&&flow.mode!=="connect")||desktop&&paletteOpen);
   setPressed("tool-mind",mind.armed||!desktop&&mind.active);
   const focused=mind.selected, map=focused&&getMap(editor,focused.mapId), topic=map&&focused?map.topics[focused.topicId]:undefined;
   const scope=map&&topic?topicStructureView(map,topic.id):undefined;
   const grid=scope?.layout==="grid";
   const mindDock=editor.tool==="select"&&!inkArmed&&!textArmed&&!paths.mode&&(!flow.mode||flow.mode==="connect")&&
-    (mindSelection||mind.armed);
+    (mindSelection&&!selectionToolsPaused||mind.armed);
   ui.patch("mind-tools",{hidden:!mindDock});
   if(desktop){
     ui.patch("mind-outline",{hidden:!mind.armed});
@@ -1112,8 +1144,9 @@ function updateChrome() {
   ui.patch("mind-grid-column-control",{hidden:!grid});
   ui.patch("mind-grid-columns",{value:String(scope?.structureOptions?.gridColumns??""),disabled:textOverlay.active});
   ui.patch("mind-fold",{hidden:!topic?.childIds.length,caption:topic?.collapsed?"展开":"折叠"});
-  ui.patch("tool-shapes",{"aria-expanded":paletteOpen});
-  ui.patch("shape-palette",{hidden:!paletteOpen});
+  ui.patch("tool-shapes",{"aria-expanded":choosingShape});
+  ui.patch("shape-palette",{hidden:!choosingShape});
+  if(desktop)for(const kind of ["process","decision","triangle","line"] as const)setPressed("shape-"+kind,flow.mode===kind);
   const box=selectionBox();
   const selectedPin=flow.selectedWaypoint;
   const selectedObject=editor.selectedIds.length===1&&editor.selection?editor.doc.objects[editor.selection]:undefined;
@@ -1162,7 +1195,7 @@ function updateChrome() {
   // Passive selection hints belong in the property header. Keep live drawing and drag feedback on canvas.
   const passive=desktop&&!!selectedObject&&!hand&&!space&&!inkArmed&&!textArmed&&!mind.armed&&!paths.mode&&
     !flow.working&&!flow.mode&&!editor.busy&&!textOverlay.active&&!downstream.hint&&!selectedPin&&!editor.editingGroup;
-  ui.patch("flow-help",{hidden:!guidance||passive,caption:guidance});
+  ui.patch("flow-help",{hidden:!guidance||passive||desktop&&paletteOpen,caption:guidance});
   if(desktop)ui.patch("mind-panel-title",{title:passive?guidance:undefined});
   setPressed("tool-text",textArmed&&!tableArmed&&!cardArmed&&!sectionArmed);
   setPressed("tool-document",cardArmed==="markdown");
@@ -1216,7 +1249,7 @@ cleanups.push(editor.listen(change=>{
   if(previousDoc!==editor.doc||previousSelection!==editor.selectedIds||previousLocks!==editor.lockRevision||
     previousVisibility!==editor.visibilityRevision||!wholePathMode()||editor.busy)downstream.cancel();
   tables.sync();
-  paths.sync(writingInk);mind.sync();
+  paths.sync(writingInk,publishingProperty(editor));mind.sync();
   if (previousDoc!==editor.doc) {
     dismissWelcome();
     recovery?.changed();
@@ -1604,7 +1637,7 @@ function placeTopicQuickAdds(){
   for(const relation of quickAddRelations)placeTopicQuickAdd(quickAddButtons[relation],areas[relation]);
 }
 function placeFormattingOverlay(previewingConnection=false){
-  if(outlineEditor.active){formatBar.hide();return;}
+  if(outlineEditor.active||selectionToolsPaused){formatBar.hide();return;}
   if(previewingConnection||editor.marquee||mind.pointer?.moving){formatBar.hide();return;}
   const external=formatBar.activeTarget();
   const contextProperties=contextPropertiesSelection();
@@ -1754,7 +1787,7 @@ function size(){
 const themeMedia=window.matchMedia?.("(prefers-color-scheme: dark)");
 const systemBars=android?(window as Window&{mgCanvasSystemBars?:{postMessage:(theme:WorkspaceTheme)=>void}}).mgCanvasSystemBars:undefined;
 const forcedColors=desktop?window.matchMedia("(forced-colors: active)"):undefined;
-const themeChoices=(["light","dark","system"] as const).map(preference=>({
+const themeChoices=desktop?[]:(["light","dark","system"] as const).map(preference=>({
   preference,input:required<HTMLInputElement>("theme-"+preference),
 }));
 let themePreference=parseTheme(undefined);
@@ -1773,16 +1806,27 @@ function updateTheme(){
   placement.setTheme(resolved);
   view.setTheme(resolved);
   for(const {input,preference} of themeChoices)ui.patch(input.id,{checked:preference===themePreference});
+  if(desktop){
+    const label=resolved==="dark"?"切换到浅色模式":"切换到深色模式";
+    ui.patch("desktop-theme-toggle",{title:label,"aria-label":label});
+    ui.patch("theme-follow-system",{"aria-checked":themePreference==="system"});
+  }
   syncDesktopTheme();
   systemBars?.postMessage(resolved);
   invalidate();
 }
-for(const {input,preference} of themeChoices)ui.on(input.id,"change",()=>{
-  if(!input.checked)return;
+function chooseTheme(preference:typeof themePreference){
   themePreference=preference;
   updateTheme();
   try{window.localStorage.setItem(THEME_STORAGE_KEY,themePreference);}catch{/* still valid for this session */}
+}
+for(const {input,preference} of themeChoices)ui.on(input.id,"change",()=>{
+  if(input.checked)chooseTheme(preference);
 });
+if(desktop){
+  ui.on("desktop-theme-toggle","click",()=>chooseTheme(activeTheme==="dark"?"light":"dark"));
+  ui.on("theme-follow-system","click",()=>chooseTheme(themePreference==="system"?activeTheme:"system"));
+}
 listen(themeMedia,"change",()=>{if(themePreference==="system")updateTheme();});
 listen(forcedColors,"change",syncDesktopTheme);
 if(desktop)listen(window,"storage",event=>{
@@ -2759,7 +2803,8 @@ function matchingControl(host:HTMLElement,control:HTMLElement){
 function finishForControl(event:Event){
   if(event.target instanceof Node&&(formatBar.root.contains(event.target)||inspector.contains(event.target)))return;
   if(!textOverlay.active||desktop&&reopening)return;
-  if(event.target instanceof Node&&(fitButton.contains(event.target)||redoButton.contains(event.target))){
+  if(event.target instanceof Node&&(fitButton.contains(event.target)||redoButton.contains(event.target)||
+    desktop&&required("desktop-theme-toggle").contains(event.target))){
     if(event.type==="pointerdown")event.preventDefault();
     return;
   }
@@ -3242,7 +3287,10 @@ function activateHandTool(){setInkMode(false);exitMind();setFlowMode();armText(f
 ui.on("tool-hand","click",activateHandTool);
 ui.on("tool-connect","click",()=>setFlowMode(flow.mode==="connect"?undefined:"connect"));
 ui.on("tool-shapes","click",()=>{
-  setInkMode(false);exitMind();armText(false);const next=!paletteOpen;setFlowMode();paletteOpen=next;updateChrome();invalidate();
+  const next=!paletteOpen&&(!desktop||!flow.mode||flow.mode==="connect");
+  setInkMode(false);exitMind();armText(false);setFlowMode();paletteOpen=next;
+  if(desktop)editor.setTool("select");
+  updateChrome();invalidate();
 });
 for(const mode of ["process","decision","triangle","line"] as const)ui.on("shape-"+mode,"click",()=>{
   setFlowMode(mode);canvas.focus({preventScroll:true});
@@ -4780,7 +4828,7 @@ async function refreshDesktopDrafts(){
 function openDesktopSettings(){
   if(!nativeWorkspace||desktopSettings.open||closingDesktop||reopening)return;
   textOverlay.finishOutside(null);if(textOverlay.active)return;
-  required<HTMLDetailsElement>("diagnostics").open=false;
+  if(!desktop)required<HTMLDetailsElement>("diagnostics").open=false;
   if(desktop)readDesktopCloseMode();
   ui.patch("desktop-settings-status",{hidden:true});
   desktopSettings.showModal();
@@ -5426,6 +5474,7 @@ if(nativeWorkspace){
     }
     if(action==="window-close"){if(desktop)void requestDesktopClose();return;}
     if(action==="view-options"){
+      if(desktop){openDesktopSettings();return;}
       const view=required<HTMLDetailsElement>("diagnostics");
       view.open=true;required("diagnostics-toggle").focus({preventScroll:true});
       return;

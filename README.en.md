@@ -6,7 +6,7 @@
 
 [Download for Windows x64](https://github.com/lingy-Mg/MG-Canvas-Engine/releases) · [Build for Android phones and tablets](docs/Android.md) · [Download the bilingual sample board](docs/fixtures/Book-Swap.mgcanvas?raw=true) · [Read the license](LICENSE)
 
-The workbench opens with a charcoal canvas and warm orange selection outlines. Choose Light or Follow system in View → Appearance (视图 → 外观) to change the theme.
+The workbench opens with a charcoal canvas and warm orange selection outlines. On Windows, click the sun or moon in the lower-right corner to switch between light and dark. To match your system theme, turn on 外观跟随系统 under Settings → Canvas (设置 → 画布).
 
 ## Plan a community book swap
 

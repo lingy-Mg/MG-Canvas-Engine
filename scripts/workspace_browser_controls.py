@@ -12,6 +12,16 @@ def open_header_disclosure(page, name):
 
 
 def set_workspace_theme(page, theme):
+    quick = page.locator("#desktop-theme-toggle")
+    if quick.count():
+        system = page.locator("#theme-follow-system")
+        if (theme == "system") != (system.get_attribute("aria-checked") == "true"):
+            page.locator("#desktop-settings-open").click()
+            system.click()
+            page.keyboard.press("Escape")
+        if theme != "system" and page.locator("html").get_attribute("data-workspace-theme") != theme:
+            quick.click()
+        return
     summary = open_header_disclosure(page, "diagnostics")
     page.locator(f"#theme-{theme}").check()
     summary.press("Escape")

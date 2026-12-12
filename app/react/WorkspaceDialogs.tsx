@@ -1,8 +1,8 @@
 import {Control,useView,useWorkspace} from "./Controls.tsx";
 import {BrandMark} from "./BrandMark.tsx";
-import {HeaderGlyph} from "./HeaderCanvasActions.tsx";
+import {CanvasPreferences,HeaderGlyph} from "./HeaderCanvasActions.tsx";
 
-export function WorkspaceDialogs({native}:{native:boolean}){
+export function WorkspaceDialogs({native,desktop}:{native:boolean;desktop:boolean}){
   const drafts=useView(useWorkspace().desktopDrafts);
   return <>
     <dialog id="desktop-settings" className={"workspace-dialog workspace-overlay"+(native?" canvas-settings":"")} aria-labelledby="desktop-settings-title">
@@ -17,7 +17,12 @@ export function WorkspaceDialogs({native}:{native:boolean}){
           <Control as="span" id="status" role="status" aria-live="polite"/>
         </div>
       </div>}
+      {desktop&&<section className="settings-section canvas-preferences" aria-label="画布">
+        <h3 className="overlay-label">画布</h3>
+        <CanvasPreferences snap desktop/>
+      </section>}
       {native&&<Control as="section" id="desktop-project-settings" className="settings-section project-preferences" hidden>
+        {desktop&&<h3 className="overlay-label">工程与启动</h3>}
         <label className="frame-rate"><span className="overlay-label">打开不同工程时</span>
           <span className="frame-rate-control">
             <Control as="select" id="desktop-open-mode" defaultValue="newWindow">

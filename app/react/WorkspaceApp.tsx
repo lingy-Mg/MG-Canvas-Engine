@@ -13,6 +13,7 @@ import {ObjectEditingLayer} from "./ObjectEditingLayer.tsx";
 import {WorkspaceDialogs} from "./WorkspaceDialogs.tsx";
 import {PngExportDialog} from "./PngExportDialog.tsx";
 import {NativeCanvasControls} from "./NativeCanvasControls.tsx";
+import {HeaderGlyph} from "./HeaderCanvasActions.tsx";
 import {DesktopWorkspaceChrome} from "./DesktopWorkspaceChrome.tsx";
 import {DesktopOnboarding} from "./DesktopOnboarding.tsx";
 import {MindOutlineWorkbench} from "./MindOutlineWorkbench.tsx";
@@ -53,6 +54,9 @@ export function WorkspaceApp({source}:{source:WorkspaceSource}){
       {!native&&<><WorkspaceHeader android={android}/><LayersPanel/></>}
       <CanvasViewport bind={bind}>
         {native&&<NativeCanvasControls floatingSettings={!desktop}/>}
+        {desktop&&<Control as="button" id="desktop-theme-toggle" className="workspace-command" type="button" aria-label="切换明暗模式">
+          <HeaderGlyph name="sun"/><HeaderGlyph name="moon"/>
+        </Control>}
         {android&&<Control as="output" id="canvas-notice" role="status" hidden/>}
         <span id="selection-count" role="status" aria-atomic="true" hidden></span>
         {desktop&&<span id="practice-target" aria-hidden="true" hidden/>}
@@ -82,7 +86,7 @@ export function WorkspaceApp({source}:{source:WorkspaceSource}){
     <Control as="input" id="markdown-picker" type="file" accept=".md,.markdown,text/markdown,text/plain" hidden/>
     <Control as="input" id="mind-file-picker" type="file" accept=".md,.markdown,.opml,.docx" hidden/>
     <ContextMenu/><ContextMenu submenu/>
-    <WorkspaceDialogs native={native}/>
+    <WorkspaceDialogs native={native} desktop={desktop}/>
     <ElementNotes/>
     <PngExportDialog/>
     {android&&<PhoneCommandSheet/>}

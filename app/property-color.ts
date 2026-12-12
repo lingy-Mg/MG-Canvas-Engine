@@ -3,6 +3,20 @@ import type {BoardDocument} from "../core/document.ts";
 import type {LiveProperties,PropertyResult} from "./property-draft.ts";
 import {isHexPaint} from "../core/document.ts";
 
+export const strokePresets=[["墨灰","#35445c"],["蓝色","#457ada"],["绿色","#23836c"],["橙色","#b96826"],["红色","#bd4054"],["紫色","#8158ad"]] as const;
+
+/** A preset and its custom color field use the same transaction and selection. */
+export function liveSwatches(live:LiveProperties,grid:HTMLElement,paint:"fill"|"stroke",caption:string,
+  colors:readonly (readonly [string,string])[],read:()=>string|undefined,plan:(d:BoardDocument,color:string)=>PropertyResult){
+  const group=propertyWidget(grid,{kind:"paint-presets",paint,colors,caption});
+  for(const [i,button] of Array.from(group.querySelectorAll("button")).entries()){
+    const color=colors[i][1];
+    button.addEventListener("click",()=>live.write(button,"修改"+caption,d=>plan(d,color),false));
+    live.watch(()=>button.setAttribute("aria-pressed",String(read()?.toLowerCase()===color.toLowerCase())));
+  }
+  return group;
+}
+
 const shortHex=/^#[0-9a-f]{3}$/i;
 function literalHex(token:string):string|undefined{
   if(isHexPaint(token))return token.toLowerCase();

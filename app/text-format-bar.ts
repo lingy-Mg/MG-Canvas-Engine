@@ -272,7 +272,9 @@ export class TextFormatBar{
     this.present("object","所选对象工具",anchor,viewport);
   }
   show(target:FormatTarget,anchor:ScreenArea,viewport:ScreenArea){
-    if(this.target?.id!==target.id||this.target?.layout!==target.layout){this.close();this.strip.scrollLeft=0;}
+    if(this.target?.id!==target.id||this.target?.layout!==target.layout||Boolean(this.target?.markdown)!==Boolean(target.markdown)){
+      this.close();this.strip.scrollLeft=0;
+    }
     this.object=false;this.target=target;this.handles=[];this.overlapsTopic=undefined;
     const label=target.layout==="markdown"?"Markdown 文档格式":target.layout==="sticky"?"便签格式":target.layout==="table"?"表格文字格式":"文字格式";
     this.present(target.layout??"generic",label,anchor,viewport);

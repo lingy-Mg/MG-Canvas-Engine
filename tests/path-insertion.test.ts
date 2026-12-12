@@ -7,7 +7,7 @@ import type {Point} from "../core/geometry.ts";
 import {gridPoint} from "../core/geometry.ts";
 import {pathSegments,segmentPoint,nearestParameter} from "../core/path-geometry.ts";
 import type {PathSegment} from "../core/path-geometry.ts";
-import {withInsertedVertex,commitPathEdit} from "../features/vector-path.ts";
+import {withInsertedVertex,withPathAppearance,commitPathEdit} from "../features/vector-path.ts";
 import {PathInput} from "../features/path-input.ts";
 import {EditorSession} from "../session/editor.ts";
 import {decodeProject,encodeProject} from "../platform/project.ts";
@@ -22,6 +22,30 @@ const arch=sample.document.objects.arch as VectorPath,closing=sample.document.ob
 const p=(x:number,y:number):Point=>({x,y}),camera={zoom:1,offset:p(0,0)};
 const near=(a:Point,b:Point,epsilon=1e-9)=>assert(Math.hypot(a.x-b.x,a.y-b.y)<epsilon,JSON.stringify([a,b,epsilon]));
 const board=(shape:VectorPath):BoardDocument=>({...sample.document,schemaVersion:shape.curves?4:3,order:[shape.id],objects:{[shape.id]:shape}});
+
+test("the active path segment survives a property color edit and the next edit preserves its paint",()=>{
+  const e=new EditorSession(board(arch),camera),input=new PathInput(e);
+  e.select(arch.id);
+  const path=e.doc.objects[arch.id] as VectorPath;
+  input.start(path);
+  let styling=true;
+  e.listen(()=>input.sync(false,styling));
+  const changed=withPathAppearance(path,"#457ada",3)!;
+  assert(commitPathEdit(e,path,changed,e.generation,"修改描边"));
+  assert.equal(input.mode,"anchors");
+  styling=false;
+  input.armInsert();
+  assert(input.insertMidpoint());
+  assert.equal((e.doc.objects[arch.id] as VectorPath).stroke,"#457ada");
+  input.history(false);
+  assert.deepEqual(e.doc.objects[arch.id],changed);
+  input.history(false);
+  assert.deepEqual(e.doc.objects[arch.id],path);
+  styling=true;
+  const restored=e.doc.objects[arch.id] as VectorPath;
+  assert(commitPathEdit(e,restored,withInsertedVertex(restored,0,.5),e.generation));
+  assert.equal(input.mode,undefined,"a geometry change must still discard stale handles");
+});
 const bytes=(d:BoardDocument)=>encodeProject(d,new AssetVault());
 function compareSplit(s:PathSegment,children:readonly PathSegment[],t:number){
   const [a,b]=children;assert.deepEqual(a.to,b.from);

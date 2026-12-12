@@ -23,6 +23,8 @@ export class DesktopProperties{
   private buttons:HTMLElement;
   private fields:HTMLElement;
   private sections:readonly ObjectSection[]=[];
+  private all:readonly ObjectSection[]=[];
+  private mind=false;
   private scopes:PropertyScope[]=[];
   private owner="";
   private active="";
@@ -30,18 +32,28 @@ export class DesktopProperties{
     this.buttons=buttons;this.fields=fields;
   }
   clear(){
-    this.sections=[];this.scopes=[];this.owner="";this.active="";
+    this.all=[];this.sections=[];this.scopes=[];this.owner="";this.active="";
     this.buttons.replaceChildren();this.fields.replaceChildren();
   }
   mount(owner:string,content:HTMLElement,sections:ObjectSection[],mind:boolean,initial?:string){
     const same=this.owner===owner,scroll=same?this.fields.scrollTop:0;
     this.owner=owner;
-    this.sections=sections.filter(section=>section.parts.some(part=>!part.hidden));
-    this.scopes=propertyScopes(this.sections,mind);
-    const remembered=same?this.active:initial;
+    this.all=sections;this.mind=mind;
     this.fields.replaceChildren(content);
+    this.syncVisibility(true,same?this.active:initial);
+    this.fields.scrollTop=scroll;
+  }
+  syncVisibility(force=false,remembered?:string){
+    const visible=this.all.filter(section=>section.parts.some(part=>!part.hidden));
+    if(!force&&this.sections.length===visible.length&&visible.every((s,i)=>this.sections[i]===s))return;
+    this.sections=visible;
+    const next=propertyScopes(visible,this.mind);
+    const changed=next.length!==this.scopes.length||next.some((s,i)=>s.key!==this.scopes[i].key||s.label!==this.scopes[i].label);
+    this.scopes=next;
+    if(!force)remembered=this.active;
     this.buttons.hidden=this.scopes.length<2;
-    this.buttons.replaceChildren(...this.scopes.map(scope=>{
+    // Committing a text draft during pointerdown rebuilds the form. Keep the pressed tab alive through click.
+    if(changed)this.buttons.replaceChildren(...this.scopes.map(scope=>{
       const button=document.createElement("button");
       button.type="button";button.textContent=scope.label;button.dataset.scope=scope.key;
       button.setAttribute("aria-controls",this.fields.id);
@@ -49,7 +61,6 @@ export class DesktopProperties{
       return button;
     }));
     if(!remembered||!this.show(remembered))this.show(this.scopes[0]?.key);
-    this.fields.scrollTop=scroll;
   }
   show(key?:string){
     const page=this.scopes.find(scope=>scope.key===key||key&&scope.sections.includes(key));

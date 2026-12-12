@@ -3,7 +3,7 @@ import {getDesktopVersion} from "../desktop-bridge.ts";
 import {BrandMark} from "./BrandMark.tsx";
 import {Control,useView,useWorkspace} from "./Controls.tsx";
 import {DesktopAiGuide} from "./DesktopAiGuide.tsx";
-import {HeaderGlyph,WorkspaceViewMenu} from "./HeaderCanvasActions.tsx";
+import {HeaderGlyph} from "./HeaderCanvasActions.tsx";
 import type {DesktopFilePage} from "./workspace-ui.ts";
 
 const pages:Record<DesktopFilePage,{label:string;title:string;glyph:string}>={
@@ -184,7 +184,6 @@ export function DesktopWorkspaceChrome(){
             <DesktopAction command="zoom-out" label="缩小" glyph="minus"/>
             <DesktopAction command="zoom-reset" label="实际大小 (100%)" glyph="display"/>
             <DesktopAction command="fit" label="适配画布" glyph="fit"/>
-            <DesktopAction command="view-options" label="视图设置…" glyph="sliders"/>
           </div>
         </details>
       </nav>
@@ -206,7 +205,6 @@ export function DesktopWorkspaceChrome(){
           title="属性面板（Alt+F10）" aria-label="属性面板" aria-controls="mind-quick-panel" aria-keyshortcuts="Alt+F10" disabled><HeaderGlyph name="properties"/></Control>
         <Control as="button" id="desktop-settings-open" type="button" className="workspace-command desktop-icon"
           aria-label="设置" title="设置" aria-haspopup="dialog" aria-controls="desktop-settings"><HeaderGlyph name="settings"/></Control>
-        <WorkspaceViewMenu floating/>
       </div>
       <DesktopWindowControls/>
     </header>

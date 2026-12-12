@@ -6,7 +6,7 @@
 
 [下载 Windows x64 版](https://github.com/lingy-Mg/MG-Canvas-Engine/releases) · [Android 手机和平板](docs/Android.md) · [下载双语示例画板](docs/fixtures/Book-Swap.mgcanvas?raw=true) · [查看使用许可](LICENSE)
 
-工作台默认使用炭黑画布，暖橙轮廓标出当前选择。在「视图 → 外观」里可以切换浅色或跟随系统。
+工作台默认使用炭黑画布，暖橙轮廓标出当前选择。Windows 版点画布右下角的太阳或月亮切换明暗，也可以在右上角「设置 → 画布」开启「外观跟随系统」。
 
 ## 用一张图筹备社区换书日
 

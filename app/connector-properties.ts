@@ -7,11 +7,11 @@ import {MAX_LABEL_LENGTH} from "../features/plain-text.ts";
 import type {EditorSession} from "../session/editor.ts";
 import {limitTextInput} from "./text-editor.ts";
 import {flowLabelProperties} from "./flow-label-properties.ts";
-import {liveColor} from "./property-color.ts";
+import {liveColor,liveSwatches,strokePresets} from "./property-color.ts";
 import {propertyChoice,propertySection} from "./property-choices.ts";
 import {liveProperties} from "./property-draft.ts";
 
-export function connectorProperties(editor:EditorSession,item:Connector,enabled:()=>boolean){
+export function connectorProperties(editor:EditorSession,item:Connector,enabled:()=>boolean,desktop=false){
   const form=document.createElement("form");form.className="transform";
   const live=liveProperties(editor,form,enabled),line=(d:BoardDocument)=>d.objects[item.id] as Connector;
   const update=(d:BoardDocument,patch:Partial<ConnectorStyle>)=>{
@@ -30,6 +30,7 @@ export function connectorProperties(editor:EditorSession,item:Connector,enabled:
     input=>live.write(input,"修改连线箭头",d=>update(d,{arrow:arrow.value}),false));
   live.watch(()=>{route.value=line(editor.doc).routing;arrow.value=line(editor.doc).arrow;});
   liveColor(live,()=>editor.doc,grid,"connectorStroke","描边颜色",d=>line(d).stroke,(d,stroke)=>update(d,{stroke}));
+  if(desktop)liveSwatches(live,grid,"stroke","描边",strokePresets,()=>line(editor.doc).stroke,(d,stroke)=>update(d,{stroke}));
   live.number(grid,"connectorWidth","描边粗细",d=>line(d).strokeWidth??DEFAULT_CONNECTOR_STROKE,(d,strokeWidth)=>update(d,{strokeWidth}),.25,MAX_CONNECTOR_STROKE);
   return live;
 }

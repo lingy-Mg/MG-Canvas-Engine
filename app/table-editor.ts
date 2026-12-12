@@ -14,7 +14,7 @@ import type { TextOverlay } from "./text-editor.ts";
 import { formatSeries } from "./text-format-bar.ts";
 import type { FormatCapability, FormatChange, FormatGesture, FormatTarget, ScreenArea } from "./text-format-bar.ts";
 
-function styleChange(change:FormatChange):CellStyle{
+export function tableStyleChange(change:FormatChange):CellStyle{
   const {colorMode,...patch}=change;
   return colorMode==="auto"?{...patch,color:"auto"}:patch;
 }
@@ -125,6 +125,10 @@ export class CanvasTables{
     const table=this.table;if(!table)return;
     if(this.menuAxis===axis){this.closeMenu();return;}
     this.closeMenu();this.menuAxis=axis;this.controls[axis].setAttribute("aria-expanded","true");
+    this.view.tableMenu(this.axisCommands(table,axis));
+    this.menu.hidden=false;this.refresh();this.menu.querySelector("button")?.focus({preventScroll:true});
+  }
+  axisCommands(table:TableObject,axis:TableAxis){
     const at=this.range?.focus??firstCell,{rows,cols}=tableLimits(table),row=axis==="row",name=row?"行":"列";
     const index=at[axis],length=row?rows:cols;
     const choose=()=>{
@@ -133,9 +137,8 @@ export class CanvasTables{
     };
     const insert=(after:boolean)=>({label:(row?(after?"在下方":"在上方"):(after?"在右侧":"在左侧"))+"插入"+name,
       disabled:!fitsTable(rows+Number(row),cols+Number(!row)),run:()=>this.changeAxis(axis,index+Number(after))});
-    this.view.tableMenu([{label:"选择整"+name,run:choose},insert(false),insert(true),
-      {label:"删除此"+name,disabled:length<=1,run:()=>this.changeAxis(axis,index,true)}]);
-    this.menu.hidden=false;this.refresh();this.menu.querySelector("button")?.focus({preventScroll:true});
+    return [{label:"选择整"+name,run:choose},insert(false),insert(true),
+      {label:"删除此"+name,destructive:true,disabled:length<=1,run:()=>this.changeAxis(axis,index,true)}];
   }
   private textFor(table:TableObject,at:CellAddress,patch:CellStyle={}):TextObject & CellStyle{
     const cell=table.cells[at.row][at.col],style=cellAppearance(table,{...cell,style:{...cell.style,...patch}});
@@ -265,7 +268,7 @@ export class CanvasTables{
       apply:(change,gesture)=>{
         const current=this.table;
         if(!current||current.id!==table.id||this.range!==range||this.editor.busy||this.editor.isLocked(current.id))return;
-        const patch=styleChange(change);
+        const patch=tableStyleChange(change);
         if(this.edit){
           this.edit.patch={...this.edit.patch,...patch};
           const field=this.textFor(current,focus,this.edit.patch);this.decorateField(field);

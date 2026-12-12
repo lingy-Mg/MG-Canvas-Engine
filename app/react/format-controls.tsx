@@ -145,7 +145,7 @@ function MarkdownControls({model}:ModelProps){
 export function FormatControls({model}:ModelProps){
   const t=model.target;if(!t)return null;
   const {layout,capabilities:caps}=t;
-  if(layout==="markdown")return <MarkdownControls model={model}/>;
+  if(layout==="markdown"&&t.markdown)return <MarkdownControls model={model}/>;
   if(!layout)return <>{caps.includes("size")&&<Sizes model={model}/>}<Faces model={model} keys={faces.filter(f=>caps.includes(f))}/>
     {caps.includes("align")&&<Align model={model}/>}
     {(["background","ink"] as const).filter(k=>caps.includes(k)).map(k=><Group name={k} label={k==="ink"?"字色":"背景"} key={k} caption={k==="ink"?"字色":"背景"}><PaintOptions model={model} ink={k==="ink"}/></Group>)}
