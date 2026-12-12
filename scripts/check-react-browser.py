@@ -968,10 +968,15 @@ def verify_native_shell(page):
         expect(button).to_have_accessible_name(label)
         expect(button).to_have_attribute("title", f"{label}（Ctrl+{key}）")
         expect(button).to_have_attribute("aria-keyshortcuts", f"Control+{key}")
-    for size in (window, {"width": 520, "height": 420}, {"width": 400, "height": 420}, {"width": 320, "height": 400}):
+    brand = page.locator("#desktop-start")
+    for size in (window, {"width": 761, "height": 420}, {"width": 760, "height": 420},
+                 {"width": 521, "height": 420}, {"width": 520, "height": 420},
+                 {"width": 400, "height": 420}, {"width": 320, "height": 400}):
         page.set_viewport_size(size)
         caption = page.get_by_role("group", name="窗口控制")
-        order = [page.get_by_role("navigation", name="主菜单"), *tools.get_by_role("button").all(),
+        expect(brand.locator(".brand-mark")).to_be_visible()
+        expect(brand.locator(".brand-wordmark")).to_be_visible(visible=size["width"] > 760)
+        order = [brand, page.get_by_role("navigation", name="主菜单"), *tools.get_by_role("button").all(),
                  page.locator(".desktop-toolbar-project"), settings_toggle, caption]
         boxes = [item.bounding_box() for item in order]
         assert all(boxes), (size, boxes)
@@ -1076,6 +1081,13 @@ def verify_windows_toolbar_commands(context, url, invoke_on, encoded):
 
 def verify_windows_file_center(page):
     center = page.locator("#desktop-file-center")
+    brand = page.get_by_role("button", name="图个明白，查看最近画板")
+    brand.press("Enter")
+    expect(center.get_by_role("heading", name="最近打开", exact=True)).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(center).to_be_hidden()
+    expect(brand).to_be_focused()
+
     trigger = page.locator("#desktop-file")
     trigger.press("Enter")
     expect(center.get_by_role("heading", name="最近打开", exact=True)).to_be_visible()

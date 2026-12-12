@@ -135,8 +135,26 @@ button:disabled{cursor:default;opacity:.45}
 }
 .desktop-toolbar-nav,.desktop-toolbar-tools,.desktop-toolbar-settings{display:flex;align-items:center;gap:2px;flex:none}
 .desktop-toolbar .workspace-command{height:32px;border-radius:var(--radius-control)}
-.desktop-toolbar .desktop-brand{gap:8px;padding-inline:5px 10px;color:var(--head);font-weight:680}
-.desktop-toolbar .brand-mark{width:26px;height:26px}
+.desktop-toolbar .desktop-brand{
+  flex:none;height:38px;gap:6px;padding-inline:4px 10px;border:0;border-radius:10px;color:var(--head)
+}
+.desktop-brand .brand-mark{width:32px;height:32px;margin-block-start:-3px}
+.desktop-toolbar .desktop-brand:hover{background:color-mix(in srgb,var(--brand) 9%,var(--surface))}
+.desktop-toolbar .desktop-brand:active{background:var(--soft)}
+.desktop-toolbar .desktop-brand:focus-visible{outline-offset:0}
+@media(pointer:coarse){
+  .desktop-toolbar .desktop-brand{min-width:44px;height:44px}
+  .desktop-toolbar .desktop-brand:focus-visible{outline-offset:-2px}
+}
+@media(prefers-reduced-motion:no-preference) and (hover:hover){
+  .desktop-toolbar .desktop-brand{transition:background-color .15s ease-out}
+  .desktop-brand .brand-mark{transition:transform .18s ease-out}
+  .desktop-brand:hover .brand-mark{transform:rotate(-6deg)}
+  .desktop-brand:active .brand-mark{transform:scale(.94)}
+}
+@media(min-width:761px){
+  .desktop-toolbar-nav::before{content:"";height:18px;width:1px;background:var(--line);margin-inline-end:5px}
+}
 .desktop-toolbar summary .ui-icon{width:11px;height:11px;color:var(--muted)}
 .desktop-toolbar .desktop-icon{padding:0 7px}
 .desktop-toolbar .desktop-action-glyph{display:grid;place-items:center}
@@ -292,11 +310,11 @@ button:disabled{cursor:default;opacity:.45}
 .desktop-export-formats .desktop-menu-item{width:auto;padding-inline:13px;border-color:var(--line);background:var(--surface)}
 @media(max-width:760px){
   .desktop-toolbar .desktop-brand{padding-inline:3px}
-  .desktop-brand span,.desktop-file-card kbd{display:none}
+  .brand-wordmark,.desktop-file-card kbd{display:none}
   .desktop-file-layout{grid-template-columns:158px minmax(0,1fr)}
   .desktop-file-sidebar{padding-inline:8px}
 }
-@media(max-width:520px){
+@media(max-width:560px){
   body{--desktop-toolbar-inset:7px}
   .desktop-toolbar{--command-width:28px;gap:3px}
   .desktop-toolbar-nav .workspace-command{padding-inline:3px}
@@ -305,6 +323,8 @@ button:disabled{cursor:default;opacity:.45}
   .desktop-toolbar-tools{padding-inline-start:4px}
   .desktop-toolbar .desktop-icon{padding-inline:5px}
   .desktop-window-button{width:31px}
+}
+@media(max-width:520px){
   .desktop-file-layout{grid-template-columns:112px minmax(0,1fr)}
   .desktop-file-sidebar kbd{display:none}
   .desktop-file-sidebar .desktop-menu-item{gap:7px;padding-inline:6px}
@@ -315,7 +335,7 @@ button:disabled{cursor:default;opacity:.45}
   .desktop-toolbar{--command-width:24px;gap:2px}
   .desktop-toolbar-nav,.desktop-toolbar-tools{gap:1px}
   .desktop-toolbar .desktop-brand,.desktop-toolbar .desktop-icon{padding-inline:2px}
-  .desktop-toolbar .brand-mark{width:22px;height:22px}
+  .desktop-brand .brand-mark{width:26px;height:26px;margin-block-start:-2px}
   .desktop-toolbar-nav .workspace-command{padding-inline:2px;font-size:12px}
   .desktop-toolbar-project{min-width:12px}
   .desktop-window-button{width:24px}
@@ -1749,7 +1769,6 @@ button:disabled{cursor:default;opacity:.45}
 /* Windows workspace. Keep the document, selection commands and creation tools in stable regions. */
 :root:has(.windows-workspace){--toolbar-control-height:32px}
 .windows-workspace .desktop-toolbar .workspace-command{font-weight:500}
-.windows-workspace .desktop-toolbar .desktop-brand{font-weight:650}
 .desktop-toolbar-project{justify-content:center;gap:10px}
 .desktop-save-state{font-size:12px;color:var(--muted);max-width:42%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:none}
 .desktop-toolbar-project strong{font-weight:600;color:var(--head)}

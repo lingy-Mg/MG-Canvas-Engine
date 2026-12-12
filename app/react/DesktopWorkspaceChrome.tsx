@@ -1,6 +1,6 @@
 import {useEffect,useState} from "react";
 import {getDesktopVersion} from "../desktop-bridge.ts";
-import {BrandDiagram,BrandMark} from "./BrandMark.tsx";
+import {BrandDiagram,BrandMark,BrandWordmark} from "./BrandMark.tsx";
 import {Control,useView,useWorkspace} from "./Controls.tsx";
 import {DesktopAiGuide} from "./DesktopAiGuide.tsx";
 import {HeaderGlyph} from "./HeaderCanvasActions.tsx";
@@ -168,8 +168,10 @@ export function DesktopWorkspaceChrome(){
   const ui=useWorkspace(),title=useView(ui.control("project-title")),status=useView(ui.control("status"));
   return <>
     <header className="desktop-toolbar" aria-label="工作台菜单">
-      <Control as="button" id="desktop-start" className="workspace-command desktop-brand" type="button" title="开始"
-        aria-label="开始" aria-haspopup="dialog" aria-controls="desktop-file-center"><BrandMark/><span>图个明白</span></Control>
+      <Control as="button" id="desktop-start" className="workspace-command desktop-brand" type="button" title="查看最近画板"
+        aria-label="图个明白，查看最近画板" aria-haspopup="dialog" aria-controls="desktop-file-center">
+        <BrandMark/><BrandWordmark/>
+      </Control>
       <nav className="desktop-toolbar-nav" aria-label="主菜单">
         <Control as="button" id="desktop-file" className="workspace-command" type="button" aria-haspopup="dialog" aria-controls="desktop-file-center">文件</Control>
         <details className="header-disclosure" name="workspace-header">
