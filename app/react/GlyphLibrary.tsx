@@ -40,6 +40,7 @@ export function GlyphLibrary(){
   <symbol id="glyph-diamond" viewBox="0 0 24 24"><path d="m12 2 10 10-10 10L2 12Z"/></symbol>
   <symbol id="glyph-triangle" viewBox="0 0 24 24"><path d="m12 3 10 17H2Z"/></symbol>
   <symbol id="glyph-line" viewBox="0 0 24 24"><path d="m4 19 16-14"/></symbol>
+  <symbol id="glyph-arrow" viewBox="0 0 24 24"><path d="M4 20 19 5M9 5h10v10"/></symbol>
   <symbol id="glyph-child" viewBox="0 0 24 24"><path d="M4 5h6v5H4zM7 10v6h6M17 12v8m-4-4h8"/></symbol>
   <symbol id="glyph-sibling" viewBox="0 0 24 24"><path d="M4 4h6v5H4zm0 11h6v5H4zm13-4v8m-4-4h8"/></symbol>
   <symbol id="glyph-edit" viewBox="0 0 24 24"><path d="m4 16-1 5 5-1L20 8l-4-4Z"/></symbol>

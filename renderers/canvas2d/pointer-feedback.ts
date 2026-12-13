@@ -21,7 +21,7 @@ const samePoint=(a:Point,b:Point)=>a.x===b.x&&a.y===b.y;
 function sameFlow(a?:FlowDecor,b?:FlowDecor){
   if(a===b)return true;
   const points=a?.draft??[],other=b?.draft??[],marks=a?.markers??[],rest=b?.markers??[];
-  return a?.arrow===b?.arrow&&points.length===other.length&&marks.length===rest.length&&
+  return a?.arrow===b?.arrow&&a?.stroke===b?.stroke&&points.length===other.length&&marks.length===rest.length&&
     points.every((p,i)=>samePoint(p,other[i]))&&marks.every((m,i)=>m.kind===rest[i].kind&&m.active===rest[i].active&&
       m.selected===rest[i].selected&&samePoint(m.point,rest[i].point));
 }

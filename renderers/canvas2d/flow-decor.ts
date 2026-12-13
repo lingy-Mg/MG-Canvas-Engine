@@ -10,10 +10,10 @@ export function paintFlowDraft(c:CanvasRenderingContext2D,flow:FlowDecor,camera:
     c.setTransform(r,0,0,r,0,0);
     const points=flow.draft.map(p=>worldToScreen(p,camera));
     const arrows=flow.arrow&&connectorArrows(points,2,flow.arrow),shaft=arrows?.shaft??points;
-    c.strokeStyle=palette.accent;c.lineWidth=2;c.setLineDash([5,4]);c.beginPath();
+    c.strokeStyle=flow.stroke??palette.accent;c.lineWidth=2;c.setLineDash([5,4]);c.beginPath();
     c.moveTo(shaft[0].x,shaft[0].y);for(const p of shaft.slice(1))c.lineTo(p.x,p.y);
     c.stroke();c.setLineDash([]);
-    c.fillStyle=palette.accent;
+    c.fillStyle=c.strokeStyle;
     for(const [tip,a,b] of arrows?.heads??[]){c.beginPath();c.moveTo(tip.x,tip.y);c.lineTo(a.x,a.y);c.lineTo(b.x,b.y);c.closePath();c.fill();}
   }
 }

@@ -135,6 +135,7 @@ export function ToolDock({phoneMenus=false}:{phoneMenus?:boolean}){
       <Control as="button" id="shape-decision" className="tool" type="button"><svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-diamond"/></svg><span>菱形 · 判断</span></Control>
       <Control as="button" id="shape-triangle" className="tool" type="button"><svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-triangle"/></svg><span>三角形</span></Control>
       <Control as="button" id="shape-line" className="tool" type="button"><svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-line"/></svg><span>自由直线</span></Control>
+      <Control as="button" id="shape-arrow" className="tool" type="button"><svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-arrow"/></svg><span>箭头</span></Control>
     </Control>
     <Control as="div" id="ink-tools" className="tool-strip secondary-tools ink-tools" role="group" aria-label="手写工具设置" hidden>
       <Control as="button" id="ink-pen" className="tool ink-tool" type="button" title="普通笔" aria-label="普通笔" aria-pressed="true"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-ink-pen"/></svg></Control>

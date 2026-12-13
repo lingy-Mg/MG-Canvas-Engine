@@ -19,6 +19,7 @@ export type {Port} from "./flow-ports.ts";
 
 export type DropNode="process"|"decision";
 export const DEFAULT_FLOW_ROUTE="curve" as const;
+export const freeArrowStyle={arrow:"end",stroke:"#ff6000"} as const;
 export type Preset=DropNode|"triangle";
 export const flowPresets={
   process:{shape:"rect",width:136,height:62,cornerRadius:9,fill:"#dee9fd",stroke:"#627ba8",label:"流程步骤"},
@@ -62,9 +63,11 @@ export function newConnector(from:Endpoint,to:Endpoint,route:Connector["routing"
   return {id,kind:"connector",from:gridEndpoint(from),to:gridEndpoint(to),routing:route,...(route==="curve"?{portCurve:true as const}:{}),
     waypoints:[],label:"",arrow:route==="straight"?"none":"end",stroke:"#617797",unedited:true};
 }
-export function connectFlow(editor:EditorSession,from:Endpoint,to:Endpoint,route:Connector["routing"]=DEFAULT_FLOW_ROUTE,autoTarget=false):Connector|undefined{
+export function connectFlow(editor:EditorSession,from:Endpoint,to:Endpoint,route:Connector["routing"]=DEFAULT_FLOW_ROUTE,
+  autoTarget=false,style?:Pick<Connector,"arrow"|"stroke">):Connector|undefined{
   if(sameAnchor(from,to))return;
-  const line={...newConnector(from,to,route),...(autoTarget&&to.kind==="anchor"&&to.topicId===undefined?{autoPorts:"to" as const}:{})};
+  const line={...newConnector(from,to,route),...style,
+    ...(autoTarget&&to.kind==="anchor"&&to.topicId===undefined?{autoPorts:"to" as const}:{})};
   if(!hasFlowSpan(editor.doc,line))return;
   if(editor.commitEdit({label:"创建连接线",patches:[{op:"putObject",value:line}]},editor.generation,[line.id]))return line;
 }

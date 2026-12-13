@@ -217,12 +217,52 @@ test("free straight line is not bound even when sketched over a shape port",()=>
   const end=p(-130,220);
   assert(flow.down(1,"mouse",fromScreen));flow.move(1,screen(end));assert(flow.up(1,screen(end)));
   const line=lineAt(editor,editor.selection!);
-  assert.equal(line.routing,"straight");assert(line.from.kind==="free");
+  assert.equal(line.routing,"straight");assert.equal(line.arrow,"none");assert.equal(line.stroke,"#617797");
+  assert(line.from.kind==="free");
   const start=resolveEndpoint(editor.doc,from)!;
   assert(Math.abs(line.from.point.x-start.x)<1e-9&&Math.abs(line.from.point.y-start.y)<1e-9);
   assert.equal(line.to.kind,"free");
   if(line.to.kind==="free"){assert(Math.abs(line.to.point.x-end.x)<1e-9);assert(Math.abs(line.to.point.y-end.y)<1e-9);}
 });
+test("a free arrow previews and commits from tail to tip even when dragged backwards across ports",()=>{
+  const {editor,flow,from,to,fromScreen,toScreen}=fixture(),before=editor.doc;
+  const tail=resolveEndpoint(before,to)!,tip=resolveEndpoint(before,from)!;
+  flow.setMode("arrow");
+  assert(flow.down(1,"mouse",toScreen));flow.move(1,fromScreen);
+  assert.deepEqual(flow.decor(),{markers:[],draft:[tail,tip],arrow:"end",stroke:"#ff6000"});
+  assert.strictEqual(editor.doc,before);
+  assert(flow.up(1,fromScreen));
+  const line=lineAt(editor,editor.selection!);
+  assert.equal(line.routing,"straight");assert.equal(line.arrow,"end");assert.equal(line.stroke,"#ff6000");
+  assert.deepEqual(line.from,free(tail));assert.deepEqual(line.to,free(tip));
+  const path=buildScene(editor.doc).find(group=>group.id===line.id)!.items[0];
+  assert(path.kind==="path");assert.deepEqual(path.arrows?.heads.map(head=>head[0]),[tip]);
+  assert.equal(editor.history.past.length,1);
+  editor.undo();assert.strictEqual(editor.doc,before);
+  editor.redo();assert.deepEqual(lineAt(editor,line.id),line);
+  const reopened=decodeProject(encodeProject(editor.doc,new AssetVault()));
+  assert.deepEqual(reopened.document.objects[line.id],line);
+});
+
+test("free arrows support touch taps, final release coordinates and cancellation without stray edits",()=>{
+  const {editor,flow,screen}=fixture(),before=editor.history;
+  const a=p(180,300),b=p(180,140),start=screen(a),end=screen(b);
+  flow.setMode("arrow");
+  assert(flow.down(1,"touch",start));flow.move(1,end,true);flow.cancel();
+  assert(!flow.up(1,end));assert(!flow.decor().draft);
+  assert(flow.down(2,"mouse",start));flow.move(2,end);assert(flow.up(2,start));
+  assert(!flow.working);assert.strictEqual(editor.history,before);
+  assert(flow.down(3,"touch",start));assert(flow.up(3,start));
+  assert.strictEqual(editor.history,before);assert(flow.pending);
+  assert(flow.down(4,"touch",end));assert(flow.up(4,end));
+  const first=lineAt(editor,editor.selection!);
+  assert.deepEqual(first.from,free(a));assert.deepEqual(first.to,free(b));assert.equal(first.arrow,"end");
+  assert(flow.down(5,"mouse",end));assert(flow.up(5,start));
+  const second=lineAt(editor,editor.selection!);
+  assert.deepEqual(second.from,free(b));assert.deepEqual(second.to,free(a));assert.equal(second.arrow,"end");
+  assert.equal(editor.history.past.length,2);
+});
+
 test("rebind to a port, detach at exact point, and undo restore the original endpoints",()=>{
   const {editor,flow,screen}=fixture();
   const id="flow-arrow",original=lineAt(editor,id);

@@ -7,10 +7,23 @@ import { setSelectedInkStyle } from "../features/standalone.ts";
 import { INK_BRUSH_VERSION,inkBounds,inkPoints,transformCompletedInk } from "../features/ink.ts";
 import type { InkObject } from "../core/document.ts";
 import { demo } from "../app/demo.ts";
+import {inkToolbar} from "../app/ink-toolbar.ts";
+import {WorkspaceUI} from "../app/react/workspace-ui.ts";
 import { buildScene,hitTest } from "../scene/board.ts";
 import { captureClipboard,pasteClipboard } from "../features/clipboard.ts";
 import { AssetVault } from "../features/image-assets.ts";
 import { decodeProject,encodeProject } from "../platform/project.ts";
+
+test("the pen starts red and keeps its chosen color independently of the highlighter",()=>{
+  const ui=new WorkspaceUI(),tools=inkToolbar(ui,()=>{});
+  const press=(id:string)=>{ui.dispatch(id,"click",new Event("click"));tools.sync();};
+  assert.equal(tools.brush().color,"#e34935");
+  assert.equal(ui.control("ink-swatch-e34935").read()["aria-pressed"],true);
+  assert.equal(ui.control("ink-color").read().value,"#e34935");
+  press("ink-swatch-697d99");
+  press("ink-highlighter");assert.equal(tools.brush().color,"#e9bb57");
+  press("ink-pen");assert.equal(tools.brush().color,"#697d99");
+});
 
 test("selected ink appearance is undoable and round trips without changing the pressure path",()=>{
   const stroke:InkObject={kind:"ink",id:"typed-stroke",at:{x:22,y:41},brushVersion:INK_BRUSH_VERSION,

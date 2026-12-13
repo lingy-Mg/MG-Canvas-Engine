@@ -6,8 +6,8 @@ import {dockTitle} from "./dock-shortcuts.ts";
 type Tool="pen"|"highlighter"|"eraser";
 const tools={pen:{name:"普通笔",icon:"glyph-ink-pen",weights:[4,8]},highlighter:{name:"荧光笔",icon:"glyph-marker",weights:[8,16]},
   eraser:{name:"笔迹橡皮",icon:"glyph-ink-eraser",weights:[8,18]}} as const;
-export const defaultPenColor="#697d99",defaultHighlighterColor="#e9bb57";
-export const inkColors=[["蓝灰",defaultPenColor],["墨黑","#223344"],["朱红","#e34935"],["橙色","#ec9639"],["金黄",defaultHighlighterColor],
+export const defaultPenColor="#e34935",defaultHighlighterColor="#e9bb57";
+export const inkColors=[["蓝灰","#697d99"],["墨黑","#223344"],["朱红",defaultPenColor],["橙色","#ec9639"],["金黄",defaultHighlighterColor],
   ["绿色","#60ca78"],["天蓝","#38aee0"],["紫色","#8955de"],["白色","#ffffff"]] as const;
 
 export function inkToolbar(ui:WorkspaceUI,onToolChange:(focusCanvas:boolean)=>void){

@@ -113,7 +113,7 @@ import { limitTextInput,TextOverlay } from "./text-editor.ts";
 import {layoutSelectedFlow} from "../features/flow-layout.ts";
 import {DownstreamAction} from "./downstream-action.ts";
 import { addDownstream } from "../features/flow-keyboard.ts";
-import { FlowInput } from "../features/flow-input.ts";
+import { FlowInput,shapeModes } from "../features/flow-input.ts";
 import type { ConnectionDrop, FlowMode } from "../features/flow-input.ts";
 import type { DropNode } from "../features/flow.ts";
 import { addWaypoint, createFlowNode, deleteBoardSelection, deleteFlowSelection, detachConnectorEnd, removeWaypoint, setFlowNodeLabel, withFlowNodeLabel } from "../features/flow.ts";
@@ -1144,7 +1144,7 @@ function updateChrome() {
   ui.patch("mind-fold",{hidden:!topic?.childIds.length,caption:topic?.collapsed?"展开":"折叠"});
   ui.patch("tool-shapes",{"aria-expanded":choosingShape});
   ui.patch("shape-palette",{hidden:!choosingShape});
-  if(desktop)for(const kind of ["process","decision","triangle","line"] as const)setPressed("shape-"+kind,flow.mode===kind);
+  if(desktop)for(const kind of shapeModes)setPressed("shape-"+kind,flow.mode===kind);
   const box=selectionBox();
   const selectedPin=flow.selectedWaypoint;
   const selectedObject=editor.selectedIds.length===1&&editor.selection?editor.doc.objects[editor.selection]:undefined;
@@ -1168,6 +1168,7 @@ function updateChrome() {
     mind.active?"点 + 添加子主题或同级主题 · 直接输入改名 · 拖到节点中部改挂，上下缘排序":
     flow.drop?"选择终点节点 · Esc 仅保留连线":
     flow.pending?.kind==="rebind"?"点目标节点绑定端点，或点空白设为自由端":
+    flow.pending?.kind==="new"&&flow.mode==="arrow"?"点一下确定箭尖位置 · Esc 取消":
     flow.pending?.kind==="new"?(flow.pending.route==="straight"?"点一下直线终点":flow.mode==="connect"?"点目标节点连接，或点空白补一个流程框":"点目标节点连接，或点空白留下自由端"):
     flow.pointer?.action.kind==="rebind"?"靠近图形吸附端口 · 拖至空白留下自由端 · Esc 取消":
     flow.pointer?.action.kind==="new"&&flow.pointer.action.route!=="straight"?"靠近图形吸附端口 · 在空白处松手选择节点 · Esc 取消":
@@ -1175,6 +1176,7 @@ function updateChrome() {
     selectedPin?"已选手动拐点 "+(selectedPin.index+1)+" · Delete 删除 · Esc 取消选择":
     flow.mode==="connect"?"从端口拖向脑图节点或流程图形 · 触屏可依次点起点和终点":
     flow.mode==="line"?"拖出自由直线，或分别点起点和终点":
+    flow.mode==="arrow"?"从箭尾拖到箭尖，或依次点两端 · Esc 退出":
     flow.mode?"拖出图形大小，或点一下放置默认大小":
     editor.editingGroup?"组内编辑 · Esc 返回整组":
     editor.doc.flowGroups&&editor.selectedGroup?"拖动整组 · 双击成员或按 Enter 进入组内":
@@ -3281,7 +3283,7 @@ ui.on("tool-shapes","click",()=>{
   if(desktop)editor.setTool("select");
   updateChrome();invalidate();
 });
-for(const mode of ["process","decision","triangle","line"] as const)ui.on("shape-"+mode,"click",()=>{
+for(const mode of shapeModes)ui.on("shape-"+mode,"click",()=>{
   setFlowMode(mode);canvas.focus({preventScroll:true});
 });
 function setFlowMode(mode?:FlowMode){

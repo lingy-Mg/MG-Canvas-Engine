@@ -151,7 +151,7 @@ def check(browser, preview, output, narrow=False, apple=False):
         click_tool("tool-shapes")
         expect(p.locator("#shape-palette")).to_be_visible()
         if narrow:
-            walk_focus(p,"shape-palette",["shape-process","shape-decision","shape-triangle","shape-line"])
+            walk_focus(p,"shape-palette",["shape-process","shape-decision","shape-triangle","shape-line","shape-arrow"])
         for id in ("shape-process","shape-line"):
             item=p.locator("#"+id)
             item.scroll_into_view_if_needed()
@@ -164,6 +164,25 @@ def check(browser, preview, output, narrow=False, apple=False):
             dock=p.locator("#main-tools").bounding_box()
             p.screenshot(path=output/"dock-shapes.png",clip={"x":dock["x"]-6,"y":top["y"]-6,
                 "width":dock["width"]+12,"height":dock["y"]+dock["height"]-top["y"]+12})
+        p.locator("#shape-palette").get_by_role("button",name="箭头",exact=True).click()
+        expect(canvas).to_be_focused()
+        expect(p.locator("#flow-help")).to_contain_text("箭尾")
+        bounds=canvas.bounding_box()
+        p.mouse.move(bounds["x"]+255,bounds["y"]+350)
+        p.mouse.down()
+        p.mouse.move(bounds["x"]+115,bounds["y"]+245,steps=5)
+        expect(p.locator("#layers .layer")).to_have_count(1)
+        p.mouse.up()
+        arrow,=p.evaluate("""async ()=>(await mgCanvasTools.callTool('canvas_read',
+            {kind:'connector', detail:'full'})).structuredContent.objects.map(row=>row.object)""")
+        assert arrow["routing"]=="straight" and arrow["arrow"]=="end"
+        assert arrow["stroke"]==canvas.evaluate("e=>getComputedStyle(e).getPropertyValue('--brand').trim()")
+        assert arrow["from"]["kind"]==arrow["to"]["kind"]=="free"
+        assert all(arrow["from"]["point"][axis]>arrow["to"]["point"][axis] for axis in ("x","y"))
+        press("Escape")
+        pressed("tool-select")
+        press(mod+"+z")
+        expect(p.locator("#layers .layer")).to_have_count(1)
         click_tool("tool-path")
         canvas.click(position={"x":130,"y":160})
         canvas.click(position={"x":170,"y":170})
@@ -178,7 +197,7 @@ def check(browser, preview, output, narrow=False, apple=False):
         expect(p.locator("#undo")).to_be_enabled()
         press("p")
         pressed("tool-ink")
-        p.locator("#ink-swatch-e34935").click()
+        pressed("ink-swatch-e34935")
         for theme in ("light","dark"):
             set_workspace_theme(p, theme)
             rects=p.locator("#main-tools").evaluate("""dock=>{

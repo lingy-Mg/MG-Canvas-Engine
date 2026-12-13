@@ -448,6 +448,8 @@ def check(browser, width, height, pen_only=False):
             if compact:
                 page.locator("#phone-shapes").tap()
                 expect(page.locator("#shape-palette")).to_be_visible()
+                if width >= 320:
+                    expect(page.locator("#shape-arrow")).to_be_in_viewport(ratio=1)
                 palette = page.locator("#shape-palette").bounding_box()
                 current_history = history.bounding_box()
                 assert current_history["y"] + current_history["height"] <= palette["y"]
