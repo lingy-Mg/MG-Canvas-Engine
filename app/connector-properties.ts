@@ -1,7 +1,8 @@
 import {propertyWidget} from "./property-view.ts";
 import {DEFAULT_CONNECTOR_STROKE,MAX_CONNECTOR_STROKE} from "../core/document.ts";
 import type {BoardDocument,Connector} from "../core/document.ts";
-import {planConnectorStyle} from "../features/flow.ts";
+import {routes,arrows,heads,patterns} from "./connector-options.ts";
+import {connectorOrange,planConnectorStyle} from "../features/flow.ts";
 import type {ConnectorStyle} from "../features/flow.ts";
 import {MAX_LABEL_LENGTH} from "../features/plain-text.ts";
 import type {EditorSession} from "../session/editor.ts";
@@ -24,13 +25,22 @@ export function connectorProperties(editor:EditorSession,item:Connector,enabled:
   live.input(label,"修改连线标签",d=>line(d).label,d=>update(d,{label:label.value}));
   flowLabelProperties(labelFields,live,editor,item);
   const grid=propertySection(form,"连线样式");
-  const route=propertyChoice(grid,"connectorRoute","走线",[["straight","直线"],["orthogonal","折线"],["curve","曲线"]],item.routing,
+  const route=propertyChoice(grid,"connectorRoute","走线",routes,item.routing,
     input=>live.write(input,"修改连线走线",d=>update(d,{routing:route.value}),false));
-  const arrow=propertyChoice(grid,"connectorArrow","箭头",[["none","无"],["start","起点"],["end","终点"],["both","两端"]],item.arrow,
+  const pattern=propertyChoice(grid,"connectorPattern","线型",patterns,item.linePattern??"solid",
+    input=>live.write(input,"修改连线线型",d=>update(d,{linePattern:pattern.value}),false));
+  const arrow=propertyChoice(grid,"connectorArrow","箭头",arrows,item.arrow,
     input=>live.write(input,"修改连线箭头",d=>update(d,{arrow:arrow.value}),false));
-  live.watch(()=>{route.value=line(editor.doc).routing;arrow.value=line(editor.doc).arrow;});
+  const head=propertyChoice(grid,"connectorHead","端点样式",heads,item.arrowhead??"triangle",
+    input=>live.write(input,"修改箭头样式",d=>update(d,{arrowhead:head.value}),false));
+  live.watch(()=>{
+    const current=line(editor.doc);
+    route.value=current.routing;arrow.value=current.arrow;
+    pattern.value=current.linePattern??"solid";head.value=current.arrowhead??"triangle";
+    head.field.toggleAttribute("disabled",current.arrow==="none");
+  });
   liveColor(live,()=>editor.doc,grid,"connectorStroke","描边颜色",d=>line(d).stroke,(d,stroke)=>update(d,{stroke}));
-  if(desktop)liveSwatches(live,grid,"stroke","描边",strokePresets,()=>line(editor.doc).stroke,(d,stroke)=>update(d,{stroke}));
+  if(desktop)liveSwatches(live,grid,"stroke","描边",[["主题橙",connectorOrange],...strokePresets],()=>line(editor.doc).stroke,(d,stroke)=>update(d,{stroke}));
   live.number(grid,"connectorWidth","描边粗细",d=>line(d).strokeWidth??DEFAULT_CONNECTOR_STROKE,(d,strokeWidth)=>update(d,{strokeWidth}),.25,MAX_CONNECTOR_STROKE);
   return live;
 }

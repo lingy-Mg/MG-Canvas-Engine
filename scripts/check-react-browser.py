@@ -2099,6 +2099,15 @@ def verify_mixed_tools(page, invoke):
     bar.get_by_role("button", name="编辑文字").click()
     page.keyboard.press("Escape")
     select(480, 435, "连接线")
+    for name, value, key in (("connectorPattern", "dashDot", "linePattern"), ("connectorArrow", "both", "arrow"),
+                             ("connectorHead", "stealth", "arrowhead")):
+        panel.locator(f'[name="{name}"][value="{value}"]').check()
+        assert item("wire")[key] == value
+    panel.locator('[name="connectorArrow"][value="none"]').check()
+    expect(panel.locator('[name="connectorHead"][value="stealth"]')).to_be_disabled()
+    canvas.press("Control+z")
+    assert item("wire")["arrow"] == "both"
+    expect(panel.locator('[name="connectorHead"][value="stealth"]')).to_be_enabled()
     point = bar.get_by_role("button", name="添加拐点")
     expect(point).to_be_hidden()
     panel.locator('[name="connectorRoute"][value="orthogonal"]').check()
@@ -2135,7 +2144,7 @@ def verify_mixed_tools(page, invoke):
         expect(panel).to_be_hidden()
         expect(bar).to_be_hidden()
         expect(page.locator("#main-tools .tool[aria-pressed=true]")).to_have_count(1)
-        expect(page.locator(".secondary-tools:visible")).to_have_count(int(tool in ("sticky", "document", "ink", "path")))
+        expect(page.locator(".secondary-tools:visible")).to_have_count(int(tool in ("sticky", "document", "connect", "ink", "path")))
     canvas.press("Escape")
     expect(page.locator("#tool-select")).to_have_attribute("aria-pressed", "true")
     page.locator("#tool-path").click()

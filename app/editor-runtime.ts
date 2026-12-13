@@ -56,6 +56,7 @@ import {sectionProperties} from "./section-properties.ts";
 import type {MovePlan} from "../session/transform.ts";
 import {mindProperties} from "./topic-properties.ts";
 import {overlapsArea,placeTopicQuickAdd,topicQuickAddAreas} from "./topic-quick-add.ts";
+import {connectionMenus} from "./connector-options.ts";
 import {connectorProperties} from "./connector-properties.ts";
 import {flowLabelProperties} from "./flow-label-properties.ts";
 import { attachmentDownloadBox,flowLabelBox, hitDetail, marqueeHit, mergeBounds, topicPaint, topicLabelBox } from "../scene/board.ts";
@@ -655,7 +656,7 @@ function updateLayers(change?:ChangeSet){
 }
 function wholePathMode(){
   return !paths.mode&&!inkArmed&&!textArmed&&!textOverlay.active&&!mind.active&&!mind.armed&&
-    (!flow.mode||flow.mode==="connect")&&!flow.working&&!space&&editor.tool==="select";
+    !flow.mode&&!flow.working&&!space&&editor.tool==="select";
 }
 function canvasCodeCopiesActive(){
   return wholePathMode()&&!flow.mode&&!editor.busy&&!motion.active&&!reopening&&!outlineEditor.active;
@@ -1122,6 +1123,12 @@ function updateChrome() {
   const hand=editor.tool==="hand"&&!textArmed;
   setPressed("tool-hand",hand);
   setPressed("tool-connect",flow.mode==="connect");
+  ui.patch("connect-tools",{hidden:flow.mode!=="connect"||textOverlay.active});
+  if(flow.mode==="connect"){
+    const opts=flow.options,disabled=flow.working;
+    ui.patch("connect-snap",{selected:opts.snap,disabled});
+    for(const [key] of connectionMenus)ui.patch("connect-"+key,{value:opts[key],disabled:disabled||key==="arrowhead"&&opts.arrow==="none"});
+  }
   const choosingShape=paletteOpen||desktop&&Boolean(flow.mode&&flow.mode!=="connect");
   setPressed("tool-shapes",Boolean(flow.mode&&flow.mode!=="connect")||desktop&&paletteOpen);
   setPressed("tool-mind",mind.armed||!desktop&&mind.active);
@@ -1168,15 +1175,16 @@ function updateChrome() {
     mind.active?"点 + 添加子主题或同级主题 · 直接输入改名 · 拖到节点中部改挂，上下缘排序":
     flow.drop?"选择终点节点 · Esc 仅保留连线":
     flow.pending?.kind==="rebind"?"点目标节点绑定端点，或点空白设为自由端":
-    flow.pending?.kind==="new"&&flow.mode==="arrow"?"点一下确定箭尖位置 · Esc 取消":
-    flow.pending?.kind==="new"?(flow.pending.route==="straight"?"点一下直线终点":flow.mode==="connect"?"点目标节点连接，或点空白补一个流程框":"点目标节点连接，或点空白留下自由端"):
+    flow.pending?.kind==="new"&&flow.pending.from.kind==="free"?"点一下确定终点 · Esc 取消":
+    flow.pending?.kind==="new"?(flow.mode==="connect"?"点目标节点连接，或点空白补一个流程框":"点目标节点连接，或点空白留下自由端"):
     flow.pointer?.action.kind==="rebind"?"靠近图形吸附端口 · 拖至空白留下自由端 · Esc 取消":
     flow.pointer?.action.kind==="new"&&flow.pointer.action.route!=="straight"?"靠近图形吸附端口 · 在空白处松手选择节点 · Esc 取消":
     flow.pointer?.action.kind==="waypoint"?"拖动手动拐点 · 松手应用 · Esc 取消":
     selectedPin?"已选手动拐点 "+(selectedPin.index+1)+" · Delete 删除 · Esc 取消选择":
-    flow.mode==="connect"?"从端口拖向脑图节点或流程图形 · 触屏可依次点起点和终点":
-    flow.mode==="line"?"拖出自由直线，或分别点起点和终点":
-    flow.mode==="arrow"?"从箭尾拖到箭尖，或依次点两端 · Esc 退出":
+    flow.freeDrawing&&flow.options.arrow==="end"?"从箭尾拖到箭尖，或依次点两端 · Esc 退出":
+    flow.freeDrawing&&flow.options.arrow==="none"&&flow.options.routing==="auto"?"拖出自由直线，或分别点起点和终点":
+    flow.freeDrawing?"拖动或依次点两端 · 开启吸附可连接节点 · Esc 退出":
+    flow.mode==="connect"?"从空白处或节点端口起笔 · 拖动或依次点两端 · Esc 退出":
     flow.mode?"拖出图形大小，或点一下放置默认大小":
     editor.editingGroup?"组内编辑 · Esc 返回整组":
     editor.doc.flowGroups&&editor.selectedGroup?"拖动整组 · 双击成员或按 Enter 进入组内":
@@ -1436,16 +1444,17 @@ function displayFrame(timestamp:number,firstFrame=false){
     updateScene();
     const marquee=editor.marqueeSelection(hitCanvasMarquee),ranges=marquee?.topics??editor.selectedTopics;
     const copying=editor.draggingCopies&&Boolean(editor.preview);
-    // Keep the latest stroke available for copy and undo without painting a
-    // selection frame across the next line of handwriting.
-    const selected=inkArmed||ink.drawing||textOverlay.active||mind.active&&!copying&&!marquee?[]:(editor.preview?.ids??marquee?.ids??editor.selectedIds);
+    // Keep the last stroke or connector available for copy and undo while drawing.
+    const selected=inkArmed||ink.drawing||flow.mode==="connect"||textOverlay.active||mind.active&&!copying&&!marquee?[]:(editor.preview?.ids??marquee?.ids??editor.selectedIds);
     const editing=mindDraft?{objectId:mindDraft.map.id,topicId:mindDraft.topicId}:
       textOverlay.id?{objectId:textOverlay.id,cell:tables.editing,card:Boolean(textOverlay.card)}:undefined;
     const paintedImages=new Set<Id>();
-    const outlined=ranges.size?selected.filter(id=>!ranges.has(id)):selected;
     const proposed=downstream.poses;
     paintedLayout=proposed&&new Map(proposed.map(item=>[item.id,item]));
     const flowDecor=flowFeedback(),passive=passiveFlow();
+    // Endpoint rings already indicate a single editable connector, even on a diagonal.
+    const endpoints=!marquee&&selected.length===1&&flowDecor?.markers.some(mark=>mark.kind==="endpoint");
+    const outlined=endpoints?[]:ranges.size?selected.filter(id=>!ranges.has(id)):selected;
     const mindDecor=textOverlay.active||copying||inkArmed||ink.drawing?undefined:mind.decor(marquee?.topics);
     const resize=downstream.scope||editor.marquee||ink.drawing?undefined:selectionBox();
     const camera=editor.camera,old=priorPaint;
@@ -3277,6 +3286,14 @@ ui.on("tool-select","click",activateSelectionTool);
 function activateHandTool(){setInkMode(false);exitMind();setFlowMode();armText(false);editor.setTool("hand");}
 ui.on("tool-hand","click",activateHandTool);
 ui.on("tool-connect","click",()=>setFlowMode(flow.mode==="connect"?undefined:"connect"));
+ui.on("connect-snap","click",()=>{
+  flow.configure({snap:!flow.options.snap});updateChrome();invalidate();
+});
+for(const [key,,values] of connectionMenus)ui.on("connect-"+key,"change",event=>{
+  const value=(event.target as HTMLSelectElement).value;
+  if(values.some(([option])=>option===value))flow.configure({[key]:value});
+  updateChrome();invalidate();
+});
 ui.on("tool-shapes","click",()=>{
   const next=!paletteOpen&&(!desktop||!flow.mode||flow.mode==="connect");
   setInkMode(false);exitMind();armText(false);setFlowMode();paletteOpen=next;

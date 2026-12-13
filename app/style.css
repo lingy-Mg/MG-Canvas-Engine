@@ -834,6 +834,27 @@ button:disabled{cursor:default;opacity:.45}
 }
 .dock-creation .tool-sep{height:23px;margin-inline:3px}
 .secondary-tools{bottom:calc(var(--dock-bottom) + var(--dock-height) + 8px)}
+.connector-sample{display:block;width:32px;height:15px;flex:none}
+#connect-tools{gap:3px;border-radius:var(--toolbar-radius)}
+#connect-snap,.connect-choice{
+  position:relative;display:flex;align-items:center;justify-content:center;gap:6px;
+  padding:0 9px;min-width:44px;min-height:38px;color:var(--text);
+  font-size:12px;font-weight:550;line-height:16px;white-space:nowrap;border-radius:var(--toolbar-control-radius)
+}
+#connect-snap{border:0;background:transparent}
+#connect-snap svg{width:18px;height:18px}
+#connect-snap[aria-pressed=true]{color:var(--accent-ink);background:var(--soft)}
+.connect-choice::after{content:"";width:5px;height:5px;margin:-2px 2px 0 1px;border:solid var(--muted);border-width:0 1.5px 1.5px 0;transform:rotate(45deg)}
+.connect-choice select{position:absolute;inset:0;width:100%;height:100%;min-width:0;opacity:0;cursor:pointer}
+.connect-choice:has(:focus-visible){outline:2px solid var(--focus);outline-offset:-2px}
+.connect-choice:has(:disabled),#connect-snap:disabled{opacity:.52}
+.connect-choice:hover:has(:enabled),#connect-snap[aria-pressed=false]:hover{background:var(--hover)}
+@media(max-width:580px),(pointer:coarse){
+  #connect-snap,.connect-choice{flex-direction:column;gap:1px;padding:2px 6px;min-height:44px;font-size:11px}
+  .connect-choice::after{position:absolute;bottom:9px;right:5px;width:4px;height:4px}
+  .connect-choice{min-width:51px}
+  .connect-choice span{padding-right:5px}
+}
 .sticky-palette{gap:1px}
 .sticky-swatch{display:grid;place-items:center;flex:none;width:var(--toolbar-control-height);height:var(--toolbar-control-height);padding:0;border:0;border-radius:var(--toolbar-control-radius);background:transparent}
 .sticky-swatch span{width:17px;height:17px;border:1px solid color-mix(in srgb,var(--text) 28%,transparent);border-radius:4px}
@@ -1047,6 +1068,12 @@ button:disabled{cursor:default;opacity:.45}
 .object-properties .choice-strip label{display:block;position:relative;flex:1;min-width:0;min-height:0;padding:0;border:0;background:transparent;outline:0;cursor:pointer}
 .choice-strip input{position:absolute;inset:0;width:100%;height:100%;padding:0;margin:0;opacity:0;cursor:pointer}
 .object-properties .choice-strip label>span{display:flex;align-items:center;justify-content:center;gap:5px;min-height:29px;padding:3px 2px;border-radius:6px;color:var(--secondary);font-size:12px;white-space:nowrap;pointer-events:none}
+.object-properties .choice-strip label>span:has(.connector-sample){flex-direction:column;gap:2px;min-height:44px;line-height:16px}
+.property-choice:disabled:has(.connector-sample){opacity:.52}
+.windows-workspace #mind-panel-fields .property-section:has(.connector-sample)>h3{display:none}
+@media(pointer:fine){
+  .windows-workspace .choice-strip label>span:has(.connector-sample){min-height:38px;gap:1px;line-height:14px}
+}
 .choice-strip label:hover span{background:var(--hover)}
 .object-properties .choice-strip input:checked+span{
   color:var(--accent-ink);background:var(--soft);font-weight:600;box-shadow:inset 0 0 0 1px var(--accent-line)
@@ -1833,7 +1860,7 @@ button:disabled{cursor:default;opacity:.45}
 :root:not([data-workspace-theme=dark]) #desktop-theme-toggle svg:first-child{display:none}
 @media(max-width:400px),(min-width:801px) and (max-width:860px){
   #desktop-theme-toggle{bottom:calc(var(--dock-bottom) + var(--dock-height) + 8px);width:34px;height:34px}
-  .windows-workspace :is(#shape-palette,#sticky-palette){max-width:calc(100% - 2 * var(--space) - 44px);left:calc(50% - 22px)}
+  .windows-workspace :is(#shape-palette,#sticky-palette,#connect-tools){max-width:calc(100% - 2 * var(--space) - 44px);left:calc(50% - 22px)}
 }
 .windows-workspace #main-tools .dock-history{display:none}
 .windows-workspace .main-tools .tool{

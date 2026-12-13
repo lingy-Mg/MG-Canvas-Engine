@@ -1,5 +1,5 @@
-import { assertDocument, freezeData, isBranchColors, isCard, isFlowLabelDirection, isMindBranchStructure, isRecord, isStructuredMindLayout, objectById, readDocument, validElementNote, validFlowLabelSize } from "../core/document.ts";
-import type { BoardDocument, BoardObject, Id, MindBranchStructure, MindMap, StructuredMindLayout, Topic, ValidatedDocument } from "../core/document.ts";
+import { assertDocument, connectorHeads, connectorPatterns, freezeData, isBranchColors, isCard, isFlowLabelDirection, isMindBranchStructure, isRecord, isStructuredMindLayout, objectById, readDocument, validElementNote, validFlowLabelSize } from "../core/document.ts";
+import type { BoardDocument, BoardObject, Connector, Id, MindBranchStructure, MindMap, StructuredMindLayout, Topic, ValidatedDocument } from "../core/document.ts";
 import {calendarDay} from "../core/calendar-date.ts";
 import {isMindStructureData,isMindStructureOptions} from "../core/mind-structure.ts";
 import type {MindStructureData,MindStructureOptions} from "../core/mind-structure.ts";
@@ -246,6 +246,7 @@ function encodeSnapshot(doc:BoardDocument,captured:ReadonlyMap<Id,Uint8Array>,na
   const topicBranchStructures:TopicValues<MindBranchStructure>=Object.create(null);
   const topicNotes:TopicValues<string>=Object.create(null);
   const flowNotes:Record<Id,string>=Object.create(null);
+  const connectorStyles:Record<Id,Pick<Connector,"linePattern"|"arrowhead">>=Object.create(null);
   const mindLayouts:Record<Id,StructuredMindLayout>=Object.create(null);
   const fishboneDirections:Record<Id,NonNullable<MindMap["fishboneDirection"]>>=Object.create(null);
   const mindStructureOptions:Record<Id,MindStructureOptions>=Object.create(null);
@@ -283,6 +284,10 @@ function encodeSnapshot(doc:BoardDocument,captured:ReadonlyMap<Id,Uint8Array>,na
       }
       return packCard(item);
     }
+    if(item.kind==="connector"&&(item.linePattern||item.arrowhead)){
+      const {linePattern,arrowhead,...rest}=item;
+      connectorStyles[item.id]={linePattern,arrowhead};item=rest;
+    }
     if(item.kind==="connector"&&(item.unedited||item.portCurve||item.autoPorts)){
       if(item.autoPorts==="from"||item.autoPorts==="both")autoFrom.push(item.id);
       if(item.autoPorts==="to"||item.autoPorts==="both")autoTo.push(item.id);
@@ -296,6 +301,7 @@ function encodeSnapshot(doc:BoardDocument,captured:ReadonlyMap<Id,Uint8Array>,na
     return item;
   });
   const result=JSON.stringify({format:PROJECT_NAME,version:1,document,assets,...readProjectNames(names),...(Object.keys(flowLabelSizes).length?{flowLabelSizes}:{}),
+    ...(Object.keys(connectorStyles).length?{connectorStyles}:{}),
     ...(Object.keys(flowLabelWeights).length?{flowLabelWeights}:{}),
     ...(Object.keys(flowLabelDirections).length?{flowLabelDirections}:{}),
     ...(Object.keys(topicCompletions).length?{topicCompletions}:{}),...(Object.keys(mindLayouts).length?{mindLayouts}:{}),
@@ -339,8 +345,24 @@ export function decodeProject(json:string):ProjectPackage {
   const table=unpackTopicField(dated,"topicStructureData" in data?data.topicStructureData:undefined,"structureData",isMindStructureData,"工程中的脑图表格数据无效。");
   const branches=unpackTopicField(table,"topicBranchStructures" in data?data.topicBranchStructures:undefined,"branchStructure",isMindBranchStructure,"工程中的子分支结构无效。");
   const noted=unpackTopicField(branches,"topicNotes" in data?data.topicNotes:undefined,"note",validElementNote,"工程中的主题备注无效。");
-  const doc=unpackFlowNotes(noted,"flowNotes" in data?data.flowNotes:undefined);
+  const lines=unpackConnectorStyles(noted,"connectorStyles" in data?data.connectorStyles:undefined);
+  const doc=unpackFlowNotes(lines,"flowNotes" in data?data.flowNotes:undefined);
   return {document:doc,assets:readAssets(doc,data.assets as Record<Id,unknown>),...readProjectNames(data)};
+}
+function unpackConnectorStyles(doc:BoardDocument,styles:unknown):BoardDocument{
+  if(styles===undefined)return doc;
+  const error="工程中的连线样式或对象引用无效。";
+  if(!isRecord(styles))throw new Error(error);
+  const objects={...doc.objects};
+  for(const [id,style] of Object.entries(styles)){
+    const item=objectById(doc,id);
+    if(item?.kind!=="connector"||!isRecord(style)||Object.keys(style).some(key=>key!=="linePattern"&&key!=="arrowhead"))throw new Error(error);
+    const {linePattern,arrowhead}=style;
+    if(linePattern!==undefined&&(!connectorPatterns.some(p=>p===linePattern)||item.linePattern&&item.linePattern!==linePattern)||
+       arrowhead!==undefined&&(!connectorHeads.some(h=>h===arrowhead)||item.arrowhead&&item.arrowhead!==arrowhead))throw new Error(error);
+    objects[id]={...item,...style};
+  }
+  return freezeData({...doc,objects});
 }
 function unpackFlowNotes(doc:BoardDocument,notes:unknown):BoardDocument{
   if(notes===undefined)return doc;

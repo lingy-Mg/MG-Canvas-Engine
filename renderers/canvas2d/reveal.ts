@@ -20,7 +20,7 @@ export function revealPrimitive(item:Primitive,t:number):Primitive{
   if(item.kind!=="path")return item;
   if(item.arrow!==undefined&&item.points.length>1){
     const points=linePrefix(item.points,t);
-    return {...item,points,arrows:connectorArrows(points,item.width,item.arrow)};
+    return {...item,points,arrows:connectorArrows(points,item.width,item.arrow,item.arrowhead)};
   }
   if(item.segments?.length&&!item.closed){
     const progress=item.segments.length*t,i=Math.min(item.segments.length-1,Math.floor(progress));

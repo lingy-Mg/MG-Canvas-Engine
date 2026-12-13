@@ -10,6 +10,8 @@ import {connectorArrows} from "../scene/connector-arrows.ts";
 import {canvasStroke,canvasThemes,contrastRatio} from "../platform/theme.ts";
 import type {Scene} from "../scene/board.ts";
 import {CanvasView} from "../renderers/canvas2d/canvas.ts";
+import {paintConnector} from "../renderers/canvas2d/connector.ts";
+import {revealPrimitive} from "../renderers/canvas2d/reveal.ts";
 import {cardDisplayLayout,cardLayout,cardOffsetAt,cardPlaceholders,newCard} from "../features/card-content.ts";
 import {shapePreset} from "../features/flow.ts";
 import {createSection} from "../features/sections.ts";
@@ -235,6 +237,35 @@ test("a connector paints one contrasting shaft behind both tips, with pickable w
       const wing={x:end[1].x+.1,y:end[1].y*.9};
       assert(Math.abs(wing.y)>width/2);
       assert.equal(hitTest(scene,wing,0),line.id);assert.deepEqual(marqueeHit(scene,{min:wing,max:wing}),[line.id]);
+    }
+  }
+});
+
+test("each arrowhead keeps both tips pickable and follows the reveal, and dashes stay on the shaft",()=>{
+  const before=demo.objects["flow-arrow"];assert(before.kind==="connector");
+  const a={x:0,y:0},b={x:360,y:0};
+  for(const [arrowhead,count] of [["triangle",3],["open",6],["stealth",4],["diamond",4]] as const){
+    const line:Connector={...before,arrowhead,arrow:"both",routing:"straight",strokeWidth:4,linePattern:"dashDot",
+      from:{kind:"free",point:a},to:{kind:"free",point:b},waypoints:[],label:""};
+    const scene=buildScene({...demo,objects:{...demo.objects,[line.id]:line}},undefined,[line.id]);
+    const path=scene[0].items[0];assert(path.kind==="path"&&path.arrows);
+    const {shaft,heads}=path.arrows;
+    assert.deepEqual(heads.map(head=>head[0]),[a,b]);
+    assert.deepEqual(heads.map(head=>head.length),[count,count]);
+    for(const point of heads.flat()){
+      assert.equal(hitTest(scene,point,.01),line.id);
+      assert(point.y>=scene[0].bounds.min.y&&point.y<=scene[0].bounds.max.y);
+    }
+    const part=revealPrimitive(path,.5);assert(part.kind==="path"&&part.arrows);
+    assert.equal(part.arrows.heads[1].length,count);assert.deepEqual(part.arrows.heads[1][0],{x:180,y:0});
+    for(const pattern of ["dashed","dotted","dashDot"] as const){
+      const dashes:number[][]=[];
+      const c=new Proxy({setLineDash:(dash:number[])=>dashes.push(dash)},{get:(obj,key)=>Reflect.get(obj,key)??(()=>{})});
+      paintConnector(c as unknown as CanvasRenderingContext2D,path.points,path.width,path.arrows,pattern);
+      const [dash,reset]=dashes;assert.deepEqual(reset,[]);
+      assert.equal(dash.length,pattern==="dashDot"?4:2);
+      const repeats=(shaft.at(-1)!.x-shaft[0].x-dash[0])/dash.reduce((a,b)=>a+b,0);
+      assert(Math.abs(repeats-Math.round(repeats))<1e-6);
     }
   }
 });

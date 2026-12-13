@@ -221,7 +221,8 @@ def check_touch_scrolling(browser, entry):
         page.wait_for_function("document.querySelector('#shape-palette').scrollLeft>0")
         page.locator("#shape-line").tap()
         expect(page.locator("#shape-palette")).to_be_hidden()
-        expect(page.locator("#tool-shapes")).to_have_attribute("aria-pressed", "true")
+        expect(page.locator("#tool-connect")).to_have_attribute("aria-pressed", "true")
+        expect(page.locator("#connect-snap")).to_have_attribute("aria-pressed", "false")
 
 
 def main():

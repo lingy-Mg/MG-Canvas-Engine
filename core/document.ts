@@ -48,6 +48,8 @@ export type AttachmentObject=Box&Readonly<{kind:"attachment";id:Id;assetId:Id;na
 export const MAX_ATTACHMENT_NAME=255;
 export const validAttachmentName=(name:unknown):name is string=>typeof name==="string"&&name.length<=MAX_ATTACHMENT_NAME&&
   Boolean(name.trim())&&name!=="."&&name!==".."&&!/[\\/\u0000-\u001f\u007f]/.test(name);
+export const connectorPatterns=["solid","dashed","dotted","dashDot"] as const;
+export const connectorHeads=["triangle","open","stealth","diamond"] as const;
 export type Connector = FlowLabelStyle & ElementNote & Readonly<{
   kind: "connector"; id: Id; from: Endpoint; to: Endpoint;
   routing: "straight" | "orthogonal" | "curve";
@@ -56,6 +58,7 @@ export type Connector = FlowLabelStyle & ElementNote & Readonly<{
   /** Ports chosen by expansion or proximity. A user can fix either end by rebinding it. */
   autoPorts?:"from"|"to"|"both";
   waypoints: readonly Point[]; label: string; arrow: "none" | "start" | "end" | "both"; stroke: string; strokeWidth?: number;
+  linePattern?:typeof connectorPatterns[number]; arrowhead?:typeof connectorHeads[number];
   /** Set at creation. Absent on edited connectors and in projects with unknown edit history. */
   unedited?: true;
 }>;
@@ -369,10 +372,12 @@ function validateStructure(input: unknown): readonly ValidationIssue[] {
     };
     const from = endpoint(link.from, "from");
     const to = endpoint(link.to, "to");
-    reportUnknownFields(link,["id", "kind", "from", "to", "routing", "waypoints", "label","labelFontSize","labelFontWeight", "arrow", "stroke", "strokeWidth", "unedited","portCurve","autoPorts","note"],path,add);
+    reportUnknownFields(link,["id", "kind", "from", "to", "routing", "waypoints", "label","labelFontSize","labelFontWeight", "arrow", "stroke", "strokeWidth", "linePattern", "arrowhead", "unedited","portCurve","autoPorts","note"],path,add);
     if("note" in link&&!validElementNote(link.note))add(path+".note","invalid element note");
     if (("labelFontSize" in link&&!validFlowLabelSize(link.labelFontSize)) ||
         ("labelFontWeight" in link&&!isTextWeight(link.labelFontWeight)) ||
+        ("linePattern" in link&&!inList(link.linePattern,connectorPatterns)) ||
+        ("arrowhead" in link&&!inList(link.arrowhead,connectorHeads)) ||
         ("autoPorts" in link&&!inList(link.autoPorts,["from","to","both"])) ||
         ("portCurve" in link && (link.portCurve !== true || link.routing !== "curve")) ||
         ("unedited" in link && link.unedited !== true) || !inList(link.routing, ["straight", "orthogonal", "curve"]) || !inList(link.arrow, ["none", "start", "end", "both"]) || typeof link.label !== "string" || typeof link.stroke !== "string" || ("strokeWidth" in link && !inRange(link.strokeWidth,.25,MAX_CONNECTOR_STROKE)) || !Array.isArray(link.waypoints) || !Array.from(link.waypoints).every(isPoint)) {

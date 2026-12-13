@@ -12,6 +12,7 @@ import {MIN_INDEXED_TOPICS,TopicViewport} from "./topic-viewport.ts";
 import { DotGridPainter } from "./dot-grid.ts";
 import {topicPlacement} from "../../scene/topic-placement.ts";
 import {topicBranchProfile,traceBranchTaper} from "../topic-branch.ts";
+import {paintConnector} from "./connector.ts";
 import {paintFlowDraft,paintFlowMarkers} from "./flow-decor.ts";
 import {traceShape} from "./shape-outline.ts";
 import {revealPrimitive} from "./reveal.ts";
@@ -586,23 +587,23 @@ export class CanvasView {
     } else {
       const color=this.theme==="dark"?item.darkColor??item.color:item.color;
       if(item.junction){this.drawTopicBranch(item,color);return;}
-      const p=item.arrows?.shaft??item.points;
+      const p=item.points;
       if(p.length<2)return;
       c.strokeStyle=color;
-      if(item.arrow!==undefined&&this.theme==="dark")c.strokeStyle=this.ink(c.strokeStyle).connector;
-      c.fillStyle=c.strokeStyle;c.lineWidth=item.width;c.lineCap=item.arrows?"butt":"round";c.lineJoin="round";c.beginPath();c.moveTo(p[0].x,p[0].y);
+      if(item.arrow!==undefined){
+        if(this.theme==="dark")c.strokeStyle=this.ink(c.strokeStyle).connector;
+        return paintConnector(c,p,item.width,item.arrows,item.linePattern);
+      }
+      c.fillStyle=c.strokeStyle;c.lineWidth=item.width;c.lineCap="round";c.lineJoin="round";c.beginPath();c.moveTo(p[0].x,p[0].y);
       if(item.segments)for(const segment of item.segments)traceSegment(c,segment);
       else if(item.curved && p.length===4) c.bezierCurveTo(p[1].x,p[1].y,p[2].x,p[2].y,p[3].x,p[3].y);
       else for(let i=1;i<p.length;i++)c.lineTo(p[i].x,p[i].y);
       if(item.closed){c.closePath();if(item.fill){c.fillStyle=item.fill;c.fill("evenodd");}}
-      if(item.arrow===undefined&&item.darkColor===undefined&&this.theme==="dark"&&this.ink(color).contrast<2.4){
+      if(item.darkColor===undefined&&this.theme==="dark"&&this.ink(color).contrast<2.4){
         c.strokeStyle=palette.halo;c.lineWidth=item.width+2;c.stroke();
         c.strokeStyle=color;c.lineWidth=item.width;
       }
       c.stroke();
-      if(item.arrows)for(const [tip,left,right] of item.arrows.heads){
-        c.beginPath();c.moveTo(tip.x,tip.y);c.lineTo(left.x,left.y);c.lineTo(right.x,right.y);c.closePath();c.fill();
-      }
     }
   }
   private inkOverview(points:readonly InkPoint[]):OverviewInk|undefined{

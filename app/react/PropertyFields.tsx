@@ -1,6 +1,7 @@
 import React,{memo} from "react";
 import type {CSSProperties} from "react";
 import type {PropertyWidget} from "../property-view.ts";
+import {ConnectorSample} from "./ConnectorTools.tsx";
 import {HeaderGlyph} from "./HeaderCanvasActions.tsx";
 import {isMindLayout,type MindLayout} from "../../core/document.ts";
 import {textFamilies} from "../../core/text-style.ts";
@@ -84,7 +85,7 @@ export const PropertyField=memo(function PropertyField({field:f}:{field:Property
       min={f.min} max={f.max} defaultValue={f.value}/></label>;
     case "radio":return <fieldset className="property-choice"><legend>{f.caption}</legend><div className="choice-strip">
       {f.values.map(([value,title])=><label key={value}><input type="radio" name={f.name} value={value} defaultChecked={value===f.initial}
-        onChange={e=>f.change(e.currentTarget)}/><span>{title}</span></label>)}</div></fieldset>;
+        onChange={e=>f.change(e.currentTarget)}/><span>{f.name.startsWith("connector")&&<ConnectorSample value={value}/>}{title}</span></label>)}</div></fieldset>;
     case "color":return <div className="appearance-paint"><label><span>{f.caption}</span><input type="text" name={f.name} spellCheck={false}
       autoComplete="off" placeholder={f.placeholder??"#RRGGBB"} title={f.allowTransparent?"输入六位十六进制颜色或 transparent，或使用选色器":"输入六位十六进制颜色，或使用选色器"}
       aria-label={f.caption}/></label><label className="paint-choice" title={"选择"+f.caption}><span className="paint-chip" aria-hidden="true"/>

@@ -1,5 +1,6 @@
 import {useLayoutEffect,useRef,useState} from "react";
 import {Control,useView,useWorkspace} from "./Controls.tsx";
+import {ConnectorTools} from "./ConnectorTools.tsx";
 import {DockRail,InkSwatches,PaperSwatches} from "./DockPalettes.tsx";
 import {defaultPenColor} from "../ink-toolbar.ts";
 import {gridColumnChoices} from "../mind-structure-options.ts";
@@ -130,6 +131,7 @@ export function ToolDock({phoneMenus=false}:{phoneMenus?:boolean}){
         <Control as="button" id="mind-done" className="tool" type="button" title="退出脑图编辑"><HeaderGlyph name="check"/><span>退出编辑</span></Control>
       </div>
     </Control>
+    <ConnectorTools/>
     <Control as="div" id="shape-palette" className="tool-strip secondary-tools" role="group" aria-label="形状工具" hidden>
       <Control as="button" id="shape-process" className="tool" type="button"><svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-rect"/></svg><span>矩形 · 流程</span></Control>
       <Control as="button" id="shape-decision" className="tool" type="button"><svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-diamond"/></svg><span>菱形 · 判断</span></Control>
@@ -185,7 +187,7 @@ export function ToolDock({phoneMenus=false}:{phoneMenus?:boolean}){
           <HeaderGlyph name="shapes"/>
           <span>图形</span>
         </Control>
-        <Control as="button" id="tool-connect" className="tool" type="button" title="连接" aria-pressed="false">
+        <Control as="button" id="tool-connect" className="tool" type="button" aria-controls="connect-tools" title="连接与箭头" aria-pressed="false">
           <HeaderGlyph name="connect"/>
           <span>连接</span>
         </Control>

@@ -3,7 +3,7 @@ import {SceneGrid} from "./spatial-grid.ts";
 import {connectorArrows} from "./connector-arrows.ts";
 import {layoutSceneLabels,registerConnectorLabel} from "./connector-labels.ts";
 import {isCard,isImageAsset} from "../core/document.ts";
-import type {AttachmentObject,CardObject} from "../core/document.ts";
+import type {AttachmentObject,CardObject,Connector} from "../core/document.ts";
 import {attachmentSizeLabel} from "../features/attachments.ts";
 import {graphemePrefix} from "../features/text-layout.ts";
 import {cardLayout} from "../features/card-content.ts";
@@ -46,7 +46,7 @@ export type Primitive = Readonly<{topicAlpha?:number}>&(
   | Readonly<{kind:"tableGrid";box:Box;rowEdges:readonly number[];columnEdges:readonly number[];backgrounds:readonly {box:Box;color:string}[]}>
   | Readonly<{ kind:"box"; box:Box; shape:ShapeKind; radius:number; fill:string; darkFill?:string; stroke:string; darkStroke?:string; strokeWidth?:number; darkStrokeWidth?:number; underline?:Underline }>
   | Readonly<{ kind:"text"; at:Point; text:string; color:string; darkColor?:string; size:number; align:"left"|"center"|"right"; weight:number; maxWidth?:number }>
-  | Readonly<{ kind:"path"; points:readonly Point[]; color:string; darkColor?:string; width:number; segments?:readonly PathSegment[]; curved?:boolean; closed?:boolean; fill?:string; arrow?:"none"|"start"|"end"|"both"; arrows?:ConnectorArrows; junction?:UnderlineJunction }>
+  | Readonly<{ kind:"path"; points:readonly Point[]; color:string; darkColor?:string; width:number; segments?:readonly PathSegment[]; curved?:boolean; closed?:boolean; fill?:string; arrow?:Connector["arrow"]; arrowhead?:Connector["arrowhead"]; linePattern?:Connector["linePattern"]; arrows?:ConnectorArrows; junction?:UnderlineJunction }>
   | Readonly<{ kind:"image"; box:Box; assetId:Id;shadow?:false }>
   | Readonly<{ kind:"ink"; points:readonly InkPoint[]; color:string; highlighter?:true; subpixel?:true }>
   | Readonly<{ kind:"nodeLabel"; box:Box; topicId?:Id; text:string; rows?:readonly string[]; fontSize:number; color:string; darkColor?:string; weight:number; maxLines:number; labelFill?:string; vertical?:true }>
@@ -177,16 +177,16 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
       const b=boxBounds(range), pad=strokeWidth!==undefined&&strokeWidth>DEFAULT_SHAPE_STROKE?strokeWidth/2:0;
       bounds = mergeBounds(bounds,pad?{min:point(b.min.x-pad,b.min.y-pad),max:point(b.max.x+pad,b.max.y+pad)}:b);
     };
-    const line = (points:readonly Point[], color:string, width:number, arrow?:"none"|"start"|"end"|"both", curved=false, pick=true, pad=0,
-      branch?:{darkColor:string;junction?:UnderlineJunction;segments?:readonly PathSegment[]}) => {
-      const arrows=arrow&&connectorArrows(points,width,arrow);
+    const line = (points:readonly Point[], color:string, width:number, arrow?:Connector["arrow"], curved=false, pick=true, pad=0,
+      branch?:{darkColor?:string;junction?:UnderlineJunction;segments?:readonly PathSegment[];arrowhead?:Connector["arrowhead"];linePattern?:Connector["linePattern"]}) => {
+      const arrows=arrow&&connectorArrows(points,width,arrow,branch?.arrowhead);
       items.push({ kind:"path",points,color,width,arrow,curved,...(arrows?{arrows}:{}),...branch });
       if (pick) picks.push({ points:arrows?.shaft??points,...(pad?{hitPad:pad}:{}) });
       const b=branch?.segments?vectorBounds(branch.segments):pathBounds(points);
       bounds = mergeBounds(bounds,pad?{min:point(b.min.x-pad,b.min.y-pad),max:point(b.max.x+pad,b.max.y+pad)}:b);
       if(arrows)for(const head of arrows.heads){
         bounds=mergeBounds(bounds,pathBounds(head));
-        picks.push({segments:head.map((from,i)=>({from,to:head[(i+1)%3]})),hitPad:0,filled:true});
+        picks.push({segments:head.map((from,i)=>({from,to:head[(i+1)%head.length]})),hitPad:0,filled:true});
       }
     };
     if(object.kind==="section"){
@@ -217,7 +217,8 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
       const path=anchoredFlowPath(from,to,object.routing,object.waypoints,object.from,object.to,lookup,
         {portCurve:object.portCurve,topicRows});
       const width=object.strokeWidth??DEFAULT_CONNECTOR_STROKE;
-      line(path,object.stroke,width,object.arrow,false,true,width>DEFAULT_CONNECTOR_STROKE?width/2:0);
+      line(path,object.stroke,width,object.arrow,false,true,width>DEFAULT_CONNECTOR_STROKE?width/2:0,
+        {arrowhead:object.arrowhead,linePattern:object.linePattern});
       const size=object.labelFontSize??flowLabelDefaults.connector.size,anchor=object.label&&flowLabelAnchor(path,object.portCurve,size);
       if(anchor)items.push({kind:"text",at:anchor.point,text:object.label,size,align:anchor.align,weight:object.labelFontWeight??flowLabelDefaults.connector.weight,
         color:canvasThemes.light.mutedInk,darkColor:canvasThemes.dark.mutedInk});
