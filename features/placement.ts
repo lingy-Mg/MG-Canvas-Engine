@@ -2,19 +2,37 @@ import {gridPoint,screenToWorld} from "../core/geometry.ts";
 import type {Camera,Point} from "../core/geometry.ts";
 import {initialDocumentBox,initialStickyBox} from "./card-content.ts";
 import {flowPresets,isFlowPreset} from "./flow.ts";
+import {initialMindMap} from "./mindmap.ts";
+import {layoutMap,topicCornerRadius,topicTier} from "./mindmap-layout.ts";
 import {initialTextBox} from "./standalone.ts";
 import {initialTableBox} from "./table.ts";
 import {initialSectionBox} from "./sections.ts";
 import {SECTION_MAX_SIZE,SECTION_MIN} from "../core/section.ts";
 
 const initialBoxes={sticky:initialStickyBox,markdown:initialDocumentBox,text:initialTextBox,table:initialTableBox,section:initialSectionBox,...flowPresets};
-export type PlacementTool=keyof typeof initialBoxes;
+export type PlacementTool=keyof typeof initialBoxes|"mind";
+
+// Measure the same single root as a new draft, without allocating a document ID on hover.
+function measureMindRoot(){
+  const sample=initialMindMap({x:0,y:0},"preview-map","preview-root");
+  const [root]=layoutMap(sample);
+  return {box:root.box,label:root.topic.text,theme:sample.theme,radius:topicCornerRadius(sample,root),
+    fontSize:root.fontSize,weight:topicTier(root.depth).weight} as const;
+}
+let mindRoot:ReturnType<typeof measureMindRoot>|undefined;
+export const mindPlacement=()=>mindRoot??=measureMindRoot();
+
 /** A placement becomes a drag in screen pixels, independently of zoom or display density. */
 export const placementDragged=(start:Point,end:Point)=>Math.hypot(end.x-start.x,end.y-start.y)>=12;
 
-/** Content frames start at the pointer. Shapes and sections can be stretched between two corners. */
+/** A mind map snaps its origin (root center). Content frames snap their upper left corner. */
 export function placementBox(tool:PlacementTool,screen:Point,camera:Camera,dragStart?:Point){
-  const world=screenToWorld(screen,camera),{width,height}=initialBoxes[tool];
+  const world=screenToWorld(screen,camera);
+  if(tool==="mind"){
+    const origin=gridPoint(world),{at,width,height}=mindPlacement().box;
+    return {at:{x:origin.x+at.x,y:origin.y+at.y},width,height};
+  }
+  const {width,height}=initialBoxes[tool];
   const flow=isFlowPreset(tool);
   if(!dragStart||!flow&&tool!=="section"){
     const at=flow?{x:world.x-width/2,y:world.y-height/2}:world;

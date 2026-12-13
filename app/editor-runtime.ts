@@ -19,7 +19,7 @@ import {cardName,cardInk,cardOffsetAt,fittedCard,newCard,newPastedSticky} from "
 import {convertTextAndSticky,textConversionLabels,textConversionTarget} from "../features/text-conversion.ts";
 import {cardCapabilities,stickyCapabilities,styledCard} from "./card-editor.ts";
 import {CanvasCodeCopies} from "./canvas-code-copies.ts";
-import {placementBox,stickyColors,TextPlacement} from "./text-placement.ts";
+import {placementBox,stickyColors,PlacementPreview} from "./text-placement.ts";
 import {placementDragged} from "../features/placement.ts";
 import type {History} from "../core/history.ts";
 import {worldToLocal} from "../core/geometry.ts";
@@ -308,7 +308,7 @@ const desktopAutosave=desktop?new DesktopAutosave(writeDesktopCheckpoint,
 function desktopEdited(){if(desktopAutosave){desktopChanged=true;desktopAutosave.changed();}}
 const hasUnsavedDesktopContent=()=>editor.dirty||Boolean(textOverlay.recoverable);
 const stickyPalette=required("sticky-palette");
-const placement=new TextPlacement(required("placement-preview"),ui,()=>canvas.focus({preventScroll:true}));
+const placement=new PlacementPreview(required("placement-preview"),ui,()=>canvas.focus({preventScroll:true}));
 let recovery:WorkspaceRecovery|undefined;
 const formatBar=new TextFormatBar(viewport,inspector,redo=>{
   if(textOverlay.card){textOverlay.card.history(redo);return true;}
@@ -1092,7 +1092,11 @@ function updateChrome() {
       mindDraft.addition.relativeTo===practiceParent.topicId;
     ui.onboarding.set(practice.step(editor.doc,singleTopicSelection(),writing));
   }
-  placement.arm(textArmed?(sectionArmed?"section":tableArmed?"table":cardArmed??"text"):flow.shapeTool);
+  if(mind.armed)placement.arm("mind");
+  else if(textArmed)placement.arm(sectionArmed?"section":tableArmed?"table":cardArmed??"text");
+  else if(inkArmed&&!inkTools.eraser)placement.arm("ink",inkTools.brush());
+  else if(paths.mode==="draw"&&!paths.points.length)placement.arm("path");
+  else placement.arm(flow.shapeTool??(flow.mode==="connect"&&!flow.working?"connector":undefined));
   inspectorDraft?.syncMode?.();
   desktopProperties?.syncVisibility();
   const drawing=paths.mode==="draw",editingAnchors=paths.mode==="anchors";
@@ -1440,7 +1444,6 @@ function displayFrame(timestamp:number,firstFrame=false){
     if(motion.active&&motion.tick(Number.isFinite(timestamp)?timestamp:performance.now()))scenePatchDirty=true;
     const dpr=window.devicePixelRatio||1;
     if(width&&height&&dpr!==ratio){ratio=dpr;view.size(width,height,dpr);}
-    paintPlacement();
     updateScene();
     const marquee=editor.marqueeSelection(hitCanvasMarquee),ranges=marquee?.topics??editor.selectedTopics;
     const copying=editor.draggingCopies&&Boolean(editor.preview);
@@ -1532,7 +1535,11 @@ function displayFrame(timestamp:number,firstFrame=false){
       width,height,ratio,theme:activeTheme,assets:paintedImages,drag,canDamage:canDamage&&!content};
     imageCache.updateVisible(paintedImages,vault);
     if(holdingExitImages&&!motion.active){imageCache.retain(new Set(Object.keys(editor.doc.assets)));holdingExitImages=false;}
-    pointerFeedback.draw(pointerOutline(),passive?flowDecor:undefined,editor.camera,activeTheme,width,height,ratio);
+    const outline=pointerOutline();
+    // At a snap target the port or its suggested connection already marks the start.
+    const portFeedback=flow.mode==="connect"&&!flow.freeDrawing&&(!!outline||!!flowDecor?.markers.some(mark=>mark.active));
+    paintPlacement(portFeedback);
+    pointerFeedback.draw(outline,passive?flowDecor:undefined,editor.camera,activeTheme,width,height,ratio);
     hoveringConnection=Boolean(flowDecor?.draft&&flowDecor.arrow);
     placeOverlay(hoveringConnection);
     if(canvasCodeCopiesActive())canvasCodeCopies.place(content?visibleScene([]):displayed,camera,width,height,activeTheme,
@@ -2244,7 +2251,6 @@ function moveOnCanvas(event:PointerEvent,p:Point,bounds:DOMRect){
   if(textPointer?.id===event.pointerId){
     textPointer.current=p;
     if(placementDragged(textPointer.start,p))textPointer.moved=true;
-    if(sectionArmed)paintPlacement();
   }
   if(nodeTap?.id===event.pointerId&&Math.hypot(p.x-nodeTap.start.x,p.y-nodeTap.start.y)>=(event.pointerType==="touch"?8:3))nodeTap=undefined;
   if(mind.move(event.pointerId,p)){invalidate();return;}
@@ -2285,12 +2291,13 @@ listen(canvas,"pointerup",event=>{
   if(press)touchMenuPress=undefined;
   const overCanvas=event.pointerType==="mouse"&&!event.buttons&&document.elementFromPoint(event.clientX,event.clientY)===canvas;
   if(overCanvas){
-    hoverPoint=p;requestPointerFeedback();
+    hoverPoint=p;placement.track(p);requestPointerFeedback();
   }
   if(rightPress?.id===event.pointerId){
     const press=rightPress;
     if(event.button===2)moveRightPan(press,p);
     endRightPan();
+    if(press.lastPanPoint&&overCanvas)paintPlacement();
     if(event.button===2&&!press.lastPanPoint&&overCanvas)openCanvasContextMenu(p,{x:event.clientX,y:event.clientY});
     return;
   }
@@ -2325,7 +2332,7 @@ listen(canvas,"pointerup",event=>{
         if(isCard(placed))startCard(placed,undefined,editor.history);
         else if(placed.kind==="text")startText(placed,true,editor.history);
       }
-    }
+    }else if(overCanvas)paintPlacement();
     return;
   }
   const tap=nodeTap?.id===event.pointerId?nodeTap:undefined;
@@ -2361,7 +2368,7 @@ listen(canvas,"pointerup",event=>{
 const cancelPointer=(event:PointerEvent)=>{
   if(touchMenuPress?.id===event.pointerId)touchMenuPress=undefined;
   if(pendingPreview?.id===event.pointerId)pendingPreview=undefined;
-  if(event.type==="pointercancel"){hoverPoint=undefined;requestPointerFeedback();}
+  if(event.type==="pointercancel"){hoverPoint=undefined;placement.track();requestPointerFeedback();}
   if(rightPress?.id===event.pointerId){endRightPan();return;}
   if(paths.pointer?.id===event.pointerId){paths.cancel();refreshPath();return;}
   if(ink.owns(event.pointerId)){applyInkActions(ink.cancel(event.pointerId));return;}
@@ -3693,8 +3700,9 @@ ui.on("creation-tools","click",event=>{
   }
 });
 // Pointer users can immediately use the displayed shortcuts. Keyboard users keep their place in the dock.
-if(desktop)listen(mainDock,"click",event=>{
-  if(event.detail>0&&event.target instanceof Element&&event.target.closest("button[aria-pressed]"))canvas.focus({preventScroll:true});
+listen(mainDock,"click",event=>{
+  const selector=desktop?"button[aria-pressed]":"#tool-mind,#tool-connect";
+  if(event.detail>0&&event.target instanceof Element&&event.target.closest(selector))canvas.focus({preventScroll:true});
 });
 listen(mainDock,"keydown",event=>{
   if(event.key==="Escape"&&creationOpen()){
@@ -4464,7 +4472,7 @@ function removeNodePicture(id:Id){
   if(lockControlsBusy()||textOverlay.active||!pictureNode(id))return;
   if(clearFlowImage(editor,id))canvas.focus({preventScroll:true});
 }
-ui.on("tool-image","click",()=>{setFlowMode();setInkMode(false);armText(false);openPicturePicker();});
+ui.on("tool-image","click",()=>{if(mind.armed)exitMind();setFlowMode();setInkMode(false);armText(false);openPicturePicker();});
 listen(imagePicker,"cancel",()=>{picturePickerTarget=undefined;});
 ui.on("image-picker","change",()=>{
   const file=imagePicker.files?.[0],target=picturePickerTarget;imagePicker.value="";picturePickerTarget=undefined;
@@ -4768,15 +4776,17 @@ async function topicClipboardAction(action:"cut"|"copy"|"paste",ref:TopicRef,cop
   }catch(error){clipboardFailure("无法读取或写入剪贴板",error);}
 }
 let pastePointer:{point:Point;generation:symbol}|undefined;
-function paintPlacement(){
+function paintPlacement(portFeedback=false){
+  if(!placement.active)return;
   const pointer=sectionArmed?textPointer:undefined;
-  placement.paint(editor.camera,space||editor.busy||reopening||ink.drawing,pointer?{...pointer,dragged:Boolean(pointer.moved)}:flow.shapePointer);
+  const suspended=portFeedback||space||editor.busy||reopening||ink.drawing||!!rightPress||textOverlay.active||
+    !!paths.pointer||!!mind.pointer?.moving||(!sectionArmed&&!!textPointer?.moved);
+  placement.paint(editor.camera,suspended,pointer?{...pointer,dragged:Boolean(pointer.moved)}:flow.shapePointer);
 }
 function rememberPastePointer(event:PointerEvent|WheelEvent,point:Point){
   pastePointer=!("pointerType" in event&&event.pointerType==="touch")&&point.x>=0&&point.y>=0&&point.x<width&&point.y<height?{point,generation:editor.generation}:undefined;
-  if("pointerType" in event&&event.pointerType==="pen")return;
-  placement.track(pastePointer?.point);
-  if(textArmed||flow.shapeTool)paintPlacement();
+  placement.track("pointerType" in event&&event.pointerType==="pen"?undefined:pastePointer?.point);
+  if(flow.mode!=="connect")paintPlacement();
 }
 listen(canvas,"pointerdown",event=>rememberPastePointer(event,local(event)));
 listen(canvas,"pointerleave",e=>{

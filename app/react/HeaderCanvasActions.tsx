@@ -1,5 +1,6 @@
 import {Control,useView,useWorkspace} from "./Controls.tsx";
 import {frameRates} from "../frame-pace.ts";
+import {placementLevels} from "../text-placement.ts";
 
 export function HeaderGlyph({name}:{name:string}){
   return <svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href={"#glyph-"+name}/></svg>;
@@ -47,6 +48,12 @@ export function WorkspaceViewMenu({floating=false}:{floating?:boolean}){
     </details>;
 }
 
+export function PlacementLevel({phone=false}:{phone?:boolean}){
+  return <Control as="select" id={phone?"phone-placement-level":"placement-level"} defaultValue="standard" aria-label="放置预览">
+    {placementLevels.map(({value,label})=><option key={value} value={value}>{label}</option>)}
+  </Control>;
+}
+
 export function CanvasPreferences({snap,desktop=false}:{snap:boolean;desktop?:boolean}){
   return <>
         {desktop&&<Control as="button" id="theme-follow-system" className="view-snap" type="button" role="switch" aria-checked="false">
@@ -65,11 +72,15 @@ export function CanvasPreferences({snap,desktop=false}:{snap:boolean;desktop?:bo
             </span>
           </Control>
         </div>
-        {snap&&<div className="view-interaction">
-          <Control as="button" id="drag-snap" className="view-snap" type="button" role="switch" aria-checked="false" title="拖动时按 Shift 吸附中心线，按 Alt / Option 暂停吸附">
+        <div className="view-interaction">
+          {snap&&<Control as="button" id="drag-snap" className="view-snap" type="button" role="switch" aria-checked="false" title="拖动时按 Shift 吸附中心线，按 Alt / Option 暂停吸附">
             <HeaderGlyph name="snap"/><span>拖动吸附</span><span className="view-switch" aria-hidden="true"/>
-          </Control>
-        </div>}
+          </Control>}
+          <label className="frame-rate" title="选择工具后，预览随鼠标移动的落点与大小">
+            <span className="overlay-label">放置预览</span>
+            <span className="frame-rate-control"><PlacementLevel/><HeaderGlyph name="chevron"/></span>
+          </label>
+        </div>
   </>;
 }
 

@@ -153,11 +153,14 @@ export function revealTopicPath(map:MindMap,id:Id):MindMap{
   revealedPaths.set(map.topics,{id,topics:topics??map.topics});
   return topics?{...map,topics}:map;
 }
-export function newMindDraft(editor:EditorSession,origin:Point,id=allocateId("map"),rootId=allocateId("topic")):TopicDraft{
-  return {generation:editor.generation,topicId:rootId,newTopic:true,map:{
+export function initialMindMap(origin:Point,id:Id,rootId:Id):MindMap{
+  return {
     id,kind:"mindmap",origin:gridPoint(origin),rootId,layout:"balanced",theme:"spectrum",
     topics:{[rootId]:{id:rootId,text:"中心主题",collapsed:false,childIds:[]}},
-  }};
+  };
+}
+export function newMindDraft(editor:EditorSession,origin:Point,id=allocateId("map"),rootId=allocateId("topic")):TopicDraft{
+  return {generation:editor.generation,topicId:rootId,newTopic:true,map:initialMindMap(origin,id,rootId)};
 }
 export function topicDraft(editor:EditorSession,ref:TopicRef,relation?:TopicRelation,newId?:Id):TopicDraft|undefined{
   const map=getMap(editor,ref.mapId);

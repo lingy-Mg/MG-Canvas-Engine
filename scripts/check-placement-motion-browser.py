@@ -1,9 +1,10 @@
-"""Exercise flow shape placement and animated mind map naming through the built canvas in Chrome."""
+"""Exercise hover previews, flow placement and animated mind map naming in Chrome."""
 import argparse
 import json
 from pathlib import Path
 from project_test_utils import project_payload
 from playwright.sync_api import expect, sync_playwright
+from workspace_browser_controls import set_workspace_theme
 
 
 def project(items):
@@ -73,7 +74,30 @@ def check(page, preview):
 
     ghost=page.locator("#placement-preview")
     undo=page.locator("#undo")
+    level=page.locator("#placement-level")
+    def set_level(value):
+        page.locator("#diagnostics-toggle").click()
+        level.select_option(value)
+        page.keyboard.press("Escape")
+    expect(level).to_have_value("standard")
+    set_level("off")
+    page.reload()
+    expect(level).to_have_value("off")
     open_board(project({}))
+    page.locator("#tool-mind").click()
+    page.mouse.move(530,390)
+    expect(ghost).to_be_hidden()
+    select_tool("process")
+    page.mouse.move(530,390)
+    expect(ghost).to_be_hidden()
+    page.mouse.down()
+    page.mouse.move(610,450)
+    expect(ghost).to_be_visible()  # Turning off hover must keep live drag sizing.
+    page.keyboard.press("Escape")
+    page.mouse.up()
+    expect(ghost).to_be_hidden()
+    expect(undo).to_be_disabled()
+    set_level("standard")
     # Zoom and pan before arming. Pick the actual projection used by Canvas2D for the comparisons.
     page.locator("#zoom-in").click()
     page.mouse.move(520,327)
@@ -85,6 +109,47 @@ def check(page, preview):
     assert cam["k"]>1,cam
     expect(page.locator("#status")).to_have_attribute("data-workspace","saved")
     baseline=page.evaluate("storeWrites")
+    for tool,kind in [("path","path"),("connect","connector"),("ink","ink")]:
+        page.locator("#tool-"+tool).click()
+        page.mouse.move(520,322)
+        expect(ghost).to_have_attribute("data-kind",kind)
+        expect(ghost).to_be_visible()
+        page.keyboard.press("Escape")
+        expect(ghost).to_be_hidden()
+    page.locator("#tool-mind").click()
+    expect(ghost).to_be_hidden()
+    canvas.dispatch_event("pointerenter",dict(pointerType="touch",pointerId=3,clientX=462,clientY=333))
+    frame()
+    expect(ghost).to_be_hidden()
+    page.mouse.move(422,301)
+    expect(ghost).to_have_attribute("data-kind","mind")
+    expect(ghost).to_have_attribute("data-hint","中心主题")
+    expect(ghost).to_have_css("pointer-events","none")
+    expect(ghost.locator("rect")).to_be_visible()
+    start=ghost.bounding_box()
+    page.mouse.move(485,341)
+    b=ghost.bounding_box()
+    assert abs(b["x"]-start["x"]-63)<1 and abs(b["y"]-start["y"]-40)<1,(start,b)
+    assert abs(b["width"]-126*cam["k"])<.06 and abs(b["height"]-48*cam["k"])<.06,b
+    assert abs(b["x"]+b["width"]/2-485)<1 and abs(b["y"]+b["height"]/2-341)<1,b
+    page.keyboard.down("Space")
+    expect(ghost).to_be_hidden()
+    page.keyboard.up("Space")
+    expect(ghost).to_be_visible()
+    page.mouse.down(button="right")
+    page.mouse.move(513,365)
+    frame()
+    expect(ghost).to_be_hidden()
+    page.mouse.up(button="right")
+    expect(ghost).to_be_visible()
+    cam=page.evaluate("worldScreen")
+    page.keyboard.press("Escape")
+    expect(ghost).to_be_hidden()
+    page.keyboard.press("m")
+    expect(ghost).to_be_visible()  # Keyboard activation reuses the resting mouse position.
+    page.mouse.move(10,10)
+    expect(ghost).to_be_hidden()
+    page.locator("#tool-select").click()
     select_tool("decision")
     page.mouse.move(422,301)
     expect(ghost).to_be_visible()
@@ -103,6 +168,41 @@ def check(page, preview):
     page.wait_for_timeout(360)  # Exceed the workspace's 280 ms debounce to detect an accidental write.
     assert page.evaluate("storeWrites")==baseline
     assert export()["document"]["objects"]=={}
+    page.locator("#tool-table").click()
+    page.mouse.move(408,272)
+    page.mouse.down()
+    page.mouse.move(512,298)
+    expect(ghost).to_be_hidden()
+    page.mouse.up()
+    expect(ghost).to_be_visible()
+    expect(undo).to_be_disabled()
+    page.keyboard.press("Escape")
+    field=page.get_by_role("textbox",name="脑图主题内容")
+    for theme,strength in [("light","soft"),("dark","strong")]:
+        set_workspace_theme(page,theme)
+        set_level(strength)
+        page.locator("#tool-mind").click()
+        page.mouse.move(625,386)
+        expect(ghost).to_be_visible()
+        current=ghost.evaluate("e=>[+getComputedStyle(e).opacity,getComputedStyle(e).stroke]")
+        if strength=="soft":
+            faint=current
+            page.keyboard.press("Escape")
+        else:
+            assert current[0]>faint[0]>0 and current[1]!=faint[1],(faint,current)
+    bounds=ghost.bounding_box()
+    page.mouse.click(625,386)
+    expect(ghost).to_be_hidden()
+    expect(field).to_be_focused()
+    expect(field).to_have_value("中心主题")
+    field.press("Enter")
+    obj=next(iter(export()["document"]["objects"].values()))
+    assert obj["kind"]=="mindmap" and len(obj["topics"])==1
+    for axis,span in [("x","width"),("y","height")]:
+        assert abs(cam[axis]+obj["origin"][axis]*cam["k"]-bounds[axis]-bounds[span]/2)<.06,(obj,bounds)
+    undo.click()
+    expect(undo).to_be_disabled()
+    set_level("standard")
     for kind,shape,drag in [("process","rect",False),("decision","diamond",True),("triangle","triangle",True)]:
         select_tool(kind)
         page.mouse.move(713,435)
@@ -138,7 +238,6 @@ def check(page, preview):
         xy=page.evaluate("text=>paints[text]",text)
         assert page.evaluate("xy=>document.elementFromPoint(...xy)?.id",xy)=="canvas",(text,xy)
         page.mouse.click(*xy)
-    field=page.get_by_role("textbox",name="脑图主题内容")
     def start(text):
         select(text)
         page.evaluate("watch()")
@@ -254,7 +353,7 @@ def check(page, preview):
     open_board(edited_project)
     page.wait_for_function("() => paints['AI 第二行']?.[1] < paints['手动第三行']?.[1]")
     assert not errors,errors
-    print("Verified three flow silhouettes, cancelled idle placement without a save, the exact projected bounds after pan/zoom, "
+    print("Verified hover settings, mind root, point and brush previews, three flow silhouettes, cancellation without saving, projected bounds after pan/zoom, "
           "left and right animated branches, sibling reflow, immediate IME input, chained Tab, interrupted deletion, undo and reopening. "
           "Direct typing, one-click exits, AI topic line breaks and native Shift+Enter with undo/redo and reopening also passed.")
 

@@ -1,6 +1,6 @@
 import {BrandMark} from "./BrandMark.tsx";
 import {Control,useView,useWorkspace} from "./Controls.tsx";
-import {HeaderGlyph} from "./HeaderCanvasActions.tsx";
+import {HeaderGlyph,PlacementLevel} from "./HeaderCanvasActions.tsx";
 import {frameRates} from "../frame-pace.ts";
 
 const recoveryCopies=["other","legacy","fourth","fifth","sixth","seventh","eighth","ninth"];
@@ -122,6 +122,9 @@ function PhoneSettings(){
           onClick={event=>ui.dispatch("drag-snap","click",event.nativeEvent)}>
           <HeaderGlyph name="snap"/><span>拖动吸附</span><span className="phone-switch" aria-hidden="true"/>
         </button>
+        <label className="phone-preference phone-frame-rate">
+          <HeaderGlyph name="rect"/><span>放置预览</span><PlacementLevel phone/>
+        </label>
         <Control as="button" id="phone-frame-debug" type="button" className="phone-preference" role="switch" aria-checked={false}>
           <HeaderGlyph name="display"/><span>帧率调试</span><span className="phone-switch" aria-hidden="true"/>
         </Control>
