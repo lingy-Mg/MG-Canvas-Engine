@@ -12,7 +12,7 @@ import type {WorkspaceUI} from "./react/workspace-ui.ts";
 import {projectPointer,readPresence} from "./share-presence.ts";
 import type {Presence} from "./share-presence.ts";
 
-type Invitation={link:string;port:number;ips:string[]};
+type Invitation={link?:string|null;port:number;ips:string[];localOnly:boolean};
 export type ShareView={
   mode:"idle"|"starting"|"invitation"|"joining"|"host"|"guest";
   people:number[];me?:number;info?:Invitation;message?:string;notice?:string;
@@ -52,6 +52,7 @@ export function attachSharing(hooks:Hooks){
   };
   function stop(reason?:string){
     const old=room;
+    if(view.read().mode==="invitation")void command("cancel").catch(()=>{});
     room=undefined;clearTimeout(drainTimer);clearTimeout(joinTimer);clearTimeout(pointerTimer);pointerTimer=0;
     for(const stream of old?.streams.values()??[])stream.close();
     if(old)void command("stop",{id:old.id}).catch(()=>{});
@@ -203,7 +204,7 @@ export function attachSharing(hooks:Hooks){
       }
     }catch{fail(r);}
   }
-  async function start(invitation?:Invitation){
+  async function start(invitation?:Invitation,localOnly=false){
     if(room||signal.aborted)return;
     if(hooks.blocked())return display({message:"请先完成当前编辑或文件操作。"});
     if(invitation&&(!hooks.blank()||editor.generation!==pendingGeneration))return stop("画板已更改，请重新打开邀请。");
@@ -212,7 +213,7 @@ export function attachSharing(hooks:Hooks){
     room=r;
     display({mode:invitation?"joining":"starting",message:undefined});
     try{
-      const info=invitation?await command("join",{id,link:invitation.link}):await command<Invitation>("host",{id});
+      const info=invitation?await command("join",{id}):await command<Invitation>("host",{id,localOnly});
       if(room!==r){await command("stop",{id});return;}
       if(info){
         r.host=new HostBoard(hooks);
@@ -248,6 +249,15 @@ export function attachSharing(hooks:Hooks){
     show();
   });
   ui.on("share-host","click",()=>void start());
+  ui.on("share-local","click",()=>void start(undefined,true));
+  ui.on("share-add-local","click",async()=>{
+    const r=room;
+    if(!r?.host)return;
+    try{
+      await command("openLocal",{id:r.id});
+      if(room===r)dialog.close();
+    }catch{if(room===r)display({message:"无法打开成员窗口，请重试。"});}
+  });
   ui.on("share-join","click",()=>{if(view.read().mode==="invitation")void start(view.read().info);});
   ui.on("share-stop","click",()=>{
     const pending=room?.guest?.waiting;
@@ -261,7 +271,7 @@ export function attachSharing(hooks:Hooks){
   });
   ui.on("share-copy","click",async()=>{
     const info=view.read().info;
-    if(!info)return;
+    if(!info?.link)return;
     try{
       await navigator.clipboard.writeText(info.link);
       if(view.read().info===info)display({message:"邀请链接已复制。"});

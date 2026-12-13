@@ -21,8 +21,8 @@ from playwright.sync_api import expect, sync_playwright
 
 
 helpers = run_path(str(Path(__file__).with_name("check-desktop-recovery.py")))
-ROOT, workbench_menu, dismiss_file_dialog, wait_for = (
-    helpers[name] for name in ("ROOT", "workbench_menu", "dismiss_file_dialog", "wait_for")
+ROOT, file_command, workbench_windows, dismiss_file_dialog, wait_for = (
+    helpers[name] for name in ("ROOT", "file_command", "workbench_windows", "dismiss_file_dialog", "wait_for")
 )
 
 
@@ -49,24 +49,8 @@ def minimize_active(pid):
 
 def visible_workbenches(pid):
     user32 = ctypes.WinDLL("user32")
-    callback = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
-    user32.EnumWindows.argtypes = [callback, wintypes.LPARAM]
-    user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
-    user32.GetMenu.argtypes = [wintypes.HWND]
-    user32.GetMenu.restype = wintypes.HMENU
     user32.IsWindowVisible.argtypes = [wintypes.HWND]
-    windows = []
-
-    @callback
-    def owned(hwnd, _):
-        owner = wintypes.DWORD()
-        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
-        if owner.value == pid and user32.IsWindowVisible(hwnd) and user32.GetMenu(hwnd):
-            windows.append(hwnd)
-        return True
-
-    assert user32.EnumWindows(owned, 0)
-    return set(windows)
+    return {hwnd for hwnd in workbench_windows(pid) if user32.IsWindowVisible(hwnd)}
 
 
 def close_last_window(process, page):
@@ -338,7 +322,7 @@ def verify(cli, gui, work, persistence_only=False):
             expect(initial.locator("#desktop-startup")).to_have_value("blank")
             initial.get_by_role("button", name="关闭设置").click()
 
-            workbench_menu(initial, "open-project")
+            file_command(main, "open-project")
             dismiss_file_dialog(running.pid, "打开工程 · Open Map It Out project")
             with context.expect_page() as opened:
                 assert launch(first).wait(timeout=20) == 0

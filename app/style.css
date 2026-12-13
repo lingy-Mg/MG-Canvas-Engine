@@ -1866,6 +1866,7 @@ button:disabled{cursor:default;opacity:.45}
 #desktop-share-panel{width:min(438px,calc(100vw - 32px))}
 #desktop-share-panel .workspace-dialog-heading button{padding-inline:6px}
 .share-link-row{display:flex;align-items:center;gap:8px}
+.share-link-row + #share-add-local{margin-top:12px}
 .share-link-row input{flex:1;min-width:0;height:34px;border:1px solid var(--line);border-radius:var(--radius-control);padding:0 10px;background:var(--well)}
 .share-join{display:grid;gap:9px;margin-top:20px;padding-top:15px;border-top:1px solid var(--line);font-weight:550}
 .share-join input{font-weight:400}

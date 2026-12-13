@@ -65,21 +65,24 @@ fn pending_links_belong_to_one_window_and_join_through_the_advertised_addresses(
         let info = host
             .handle(Action::Host {
                 id: "window-1".into(),
+                local_only: false,
             })
             .await
             .unwrap();
         let link = info["link"].as_str().unwrap().to_owned();
-        guest.invite(link.clone());
+        guest.invite(Invite::parse(&link).unwrap());
         assert_eq!(host.handle(Action::Pending).await.unwrap(), Value::Null);
-        assert_eq!(guest.handle(Action::Pending).await.unwrap(), info);
-        assert_eq!(guest.handle(Action::Pending).await.unwrap(), Value::Null);
+        let details = guest.handle(Action::Pending).await.unwrap();
+        assert_eq!(details["ips"], info["ips"]);
+        assert_eq!(details["port"], info["port"]);
+        assert!(details.get("link").is_none());
         guest
             .handle(Action::Join {
                 id: "window-2".into(),
-                link,
             })
             .await
             .unwrap();
+        assert_eq!(guest.handle(Action::Pending).await.unwrap(), Value::Null);
         assert_eq!(receive(&guest, "window-2").await["kind"], "connected");
         assert_eq!(receive(&host, "window-1").await["kind"], "connected");
         assert!(host
@@ -97,18 +100,24 @@ fn pending_links_belong_to_one_window_and_join_through_the_advertised_addresses(
 fn independent_rooms_authenticate_sync_and_close_in_isolation() {
     pipe::runtime().unwrap().block_on(async {
         let (a, b) = (Sharing::default(), Sharing::default());
-        let first = a.start("A".into(), None).unwrap();
-        let second = b.start("B".into(), None).unwrap();
+        let first = a
+            .start("A".into(), Mode::Host { local_only: false })
+            .unwrap();
+        let second = b
+            .start("B".into(), Mode::Host { local_only: false })
+            .unwrap();
         let one = Invite::parse(first["link"].as_str().unwrap()).unwrap();
         let two = Invite::parse(second["link"].as_str().unwrap()).unwrap();
         assert_ne!(one.port, two.port);
         assert_ne!(one.key, two.key);
         assert!(connect(local(one.port, two.key, false)).await.is_err());
-        assert!(a.start("extra".into(), None).is_err());
+        assert!(a
+            .start("extra".into(), Mode::Host { local_only: true })
+            .is_err());
         let (c, d) = (Sharing::default(), Sharing::default());
-        c.start("C".into(), Some(local(one.port, one.key, false)))
+        c.start("C".into(), Mode::Join(local(one.port, one.key, false)))
             .unwrap();
-        d.start("D".into(), Some(local(two.port, two.key, true)))
+        d.start("D".into(), Mode::Join(local(two.port, two.key, true)))
             .unwrap();
         assert_eq!(receive(&c, "C").await["kind"], "connected");
         let connected = receive(&a, "A").await;
@@ -141,5 +150,47 @@ fn independent_rooms_authenticate_sync_and_close_in_isolation() {
         assert_eq!(receive(&d, "D").await["data"], "ack");
         d.reset();
         assert_eq!(receive(&b, "B").await["kind"], "left");
+    });
+}
+
+#[test]
+fn local_members_require_a_live_host_and_a_single_use_window_invitation() {
+    pipe::runtime().unwrap().block_on(async {
+        let (socket, _) = listener(true).unwrap();
+        assert!(socket.local_addr().unwrap().ip().is_loopback());
+        let (host, guest) = (Sharing::default(), Sharing::default());
+        let info = host
+            .handle(Action::Host {
+                id: "test".into(),
+                local_only: true,
+            })
+            .await
+            .unwrap();
+        assert!(info["link"].is_null());
+        assert_eq!(info["ips"], json!(["127.0.0.1"]));
+        assert!(host.local_member("another").is_err());
+        let invite = host.local_member("test").unwrap();
+        assert!(Invite::parse(&invite.url()).is_err());
+        guest.invite(invite);
+        let pending = guest.handle(Action::Pending).await.unwrap();
+        assert_eq!(pending["localOnly"], true);
+        assert!(pending.get("link").is_none());
+        guest.handle(Action::Cancel).await.unwrap();
+        assert!(guest
+            .handle(Action::Join { id: "guest".into() })
+            .await
+            .is_err());
+        guest.invite(host.local_member("test").unwrap());
+        guest
+            .handle(Action::Join { id: "guest".into() })
+            .await
+            .unwrap();
+        assert_eq!(receive(&guest, "guest").await["kind"], "connected");
+        assert_eq!(receive(&host, "test").await["kind"], "connected");
+        assert!(guest.local_member("guest").is_err());
+        assert_eq!(guest.handle(Action::Pending).await.unwrap(), Value::Null);
+        host.reset();
+        assert!(host.local_member("test").is_err());
+        assert_eq!(receive(&guest, "guest").await["kind"], "left");
     });
 }

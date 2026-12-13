@@ -36,13 +36,36 @@ type Peers = Arc<Mutex<HashMap<u32, mpsc::Sender<String>>>>;
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Action {
     Pending,
-    Open { link: String },
-    Host { id: String },
-    Join { id: String, link: String },
-    Send { id: String, peer: u32, data: String },
-    Receive { id: String },
-    Disconnect { id: String, peer: u32 },
-    Stop { id: String },
+    Cancel,
+    Open {
+        link: String,
+    },
+    OpenLocal {
+        id: String,
+    },
+    Host {
+        id: String,
+        #[serde(default, rename = "localOnly")]
+        local_only: bool,
+    },
+    Join {
+        id: String,
+    },
+    Send {
+        id: String,
+        peer: u32,
+        data: String,
+    },
+    Receive {
+        id: String,
+    },
+    Disconnect {
+        id: String,
+        peer: u32,
+    },
+    Stop {
+        id: String,
+    },
 }
 
 #[derive(Serialize, Debug)]
@@ -55,6 +78,7 @@ enum Event {
 
 struct Session {
     id: String,
+    host: Option<Invite>,
     peers: Peers,
     events: Arc<tokio::sync::Mutex<mpsc::Receiver<Event>>>,
     task: JoinHandle<()>,
@@ -68,42 +92,63 @@ impl Drop for Session {
 
 #[derive(Default)]
 pub struct Sharing {
-    invitation: Mutex<Option<String>>,
+    invitation: Mutex<Option<Invite>>,
     session: Mutex<Option<Session>>,
 }
 
+enum Mode {
+    Host { local_only: bool },
+    Join(Invite),
+}
+
 impl Sharing {
-    pub fn invite(&self, link: String) {
-        *self.invitation.lock().unwrap() = Some(link);
+    pub fn invite(&self, invitation: Invite) {
+        *self.invitation.lock().unwrap() = Some(invitation);
+    }
+
+    pub fn local_member(&self, id: &str) -> Result<Invite, String> {
+        self.current(id, |session| {
+            session
+                .host
+                .as_ref()
+                .map(|host| Invite::loopback(host.port, host.key))
+        })?
+        .ok_or_else(|| CLOSED.into())
     }
 
     pub fn reset(&self) {
         self.session.lock().unwrap().take();
     }
 
-    fn start(&self, id: String, invitation: Option<Invite>) -> Result<Value, String> {
+    fn start(&self, id: String, mode: Mode) -> Result<Value, String> {
         let mut current = self.session.lock().unwrap();
         if current.is_some() || id.is_empty() || id.len() > 64 {
             return Err("此窗口已在共享中。".into());
         }
         let peers = Peers::default();
         let (events, rx) = mpsc::channel(32);
-        let (task, info) = match invitation {
-            None => {
-                let (server, dual) = listener().map_err(|_| "无法开启共享端口。")?;
+        let (task, info, host) = match mode {
+            Mode::Host { local_only } => {
+                let (server, dual) = listener(local_only).map_err(|_| "无法开启共享端口。")?;
                 let port = server
                     .local_addr()
                     .map_err(|_| "无法获取共享端口。")?
                     .port();
                 let key = wire::random().map_err(|_| "无法生成临时密钥。")?;
-                let invite = Invite::local(port, dual, key)?;
-                let info = json!({"link":invite.url(),"port":port,"ips":invite.ips});
+                let invite = if local_only {
+                    Invite::loopback(port, key)
+                } else {
+                    Invite::local(port, dual, key)?
+                };
+                let info = json!({"link":(!local_only).then(|| invite.url()),"port":port,
+                                  "ips":invite.ips,"localOnly":local_only});
                 (
                     tokio::spawn(serve(server, key, peers.clone(), events)),
                     info,
+                    Some(invite),
                 )
             }
-            Some(invite) => {
+            Mode::Join(invite) => {
                 let outgoing = peers.clone();
                 let task = tokio::spawn(async move {
                     if let Ok(Ok(connection)) =
@@ -112,11 +157,12 @@ impl Sharing {
                         run_peer(0, connection, outgoing, events).await;
                     }
                 });
-                (task, Value::Null)
+                (task, Value::Null, None)
             }
         };
         *current = Some(Session {
             id,
+            host,
             peers,
             events: Arc::new(tokio::sync::Mutex::new(rx)),
             task,
@@ -136,14 +182,25 @@ impl Sharing {
     pub async fn handle(&self, action: Action) -> Result<Value, String> {
         match action {
             Action::Pending => {
-                if let Some(link) = self.invitation.lock().unwrap().take() {
-                    let invite = Invite::parse(&link)?;
-                    return Ok(json!({"link":link,"port":invite.port,"ips":invite.ips}));
+                if let Some(invite) = self.invitation.lock().unwrap().as_ref() {
+                    return Ok(json!({"port":invite.port,"ips":invite.ips,
+                                     "localOnly":invite.ips[0].is_loopback()}));
                 }
             }
-            Action::Open { .. } => return Err(invite::INVALID.into()),
-            Action::Host { id } => return self.start(id, None),
-            Action::Join { id, link } => return self.start(id, Some(Invite::parse(&link)?)),
+            Action::Cancel => {
+                self.invitation.lock().unwrap().take();
+            }
+            Action::Open { .. } | Action::OpenLocal { .. } => return Err(invite::INVALID.into()),
+            Action::Host { id, local_only } => return self.start(id, Mode::Host { local_only }),
+            Action::Join { id } => {
+                let invite = self
+                    .invitation
+                    .lock()
+                    .unwrap()
+                    .take()
+                    .ok_or(invite::INVALID)?;
+                return self.start(id, Mode::Join(invite));
+            }
             Action::Stop { id } => {
                 let mut session = self.session.lock().unwrap();
                 if session.as_ref().is_some_and(|s| s.id == id) {
@@ -177,7 +234,12 @@ impl Sharing {
     }
 }
 
-fn listener() -> io::Result<(TcpListener, bool)> {
+fn listener(local_only: bool) -> io::Result<(TcpListener, bool)> {
+    if local_only {
+        let socket = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))?;
+        socket.set_nonblocking(true)?;
+        return Ok((TcpListener::from_std(socket)?, false));
+    }
     let ipv6 = || -> io::Result<TcpListener> {
         let socket = Socket::new(Domain::IPV6, Type::STREAM, None)?;
         socket.set_only_v6(false)?;

@@ -24,12 +24,15 @@ export function ShareDialog(){
   const close=()=>document.querySelector<HTMLDialogElement>("#desktop-share-panel")?.close();
   return <dialog id="desktop-share-panel" className="workspace-dialog" aria-labelledby="share-heading">
     <div className="workspace-dialog-heading">
-      <h2 id="share-heading">{invitation||joining?"加入共享画板":host?"正在共享此窗口":mode==="guest"?"正在协作":"局域网共享"}</h2>
+      <h2 id="share-heading">{invitation||joining?"加入共享画板":host?(info?.localOnly?"仅本机共享":"正在共享此窗口"):mode==="guest"?"正在协作":"局域网共享"}</h2>
       <button type="button" className="workspace-command" title="关闭" aria-label="关闭共享面板" onClick={close}><HeaderGlyph name="close"/></button>
     </div>
     {mode==="idle"&&<>
       <p>同伴可实时编辑整张画板，查看图片、附件和隐藏图层。邀请含本机网络地址和临时密钥，请只发给信任的人。</p>
-      <Control as="button" type="button" id="share-host" className="button primary">共享此窗口</Control>
+      <div className="share-link-row">
+        <Control as="button" type="button" id="share-host" className="button primary">共享此窗口</Control>
+        <Control as="button" type="button" id="share-local" className="button">仅本机测试</Control>
+      </div>
       <form className="share-join" onSubmit={e=>{
         e.preventDefault();
         if(link.trim()){ui.dispatch("share-open","click",e.nativeEvent);setLink("");}
@@ -43,14 +46,15 @@ export function ShareDialog(){
       </form>
     </>}
     {mode==="starting"&&<p>正在创建邀请…</p>}
-    {invitation&&<p>确认地址来自可信任的同伴后再连接。对方将看到你在这张共享画板上的操作。</p>}
+    {invitation&&<p>{info?.localOnly?"将以独立成员身份加入本机窗口，编辑和指针会实时同步。":"确认地址来自可信任的同伴后再连接。对方将看到你在这张共享画板上的操作。"}</p>}
     {joining&&<p>正在连接主持人并读取画板…</p>}
     {host&&info&&<>
-      <p>持有邀请的人可以查看和编辑画板。停止共享或切换画板后，链接立即失效。</p>
-      <div className="share-link-row">
+      <p>{info.localOnly?"仅允许本机窗口加入。每添加一个成员，都会打开一个独立窗口。":"持有邀请的人可以查看和编辑画板。停止共享或切换画板后，链接立即失效。"}</p>
+      {info.link&&<div className="share-link-row">
         <input id="share-link" type="text" readOnly value={info.link} aria-label="邀请链接" onFocus={e=>e.currentTarget.select()}/>
         <Control as="button" type="button" id="share-copy" className="button primary">复制链接</Control>
-      </div>
+      </div>}
+      <Control as="button" type="button" id="share-add-local" className={info.localOnly?"button primary":"button"}>在本机添加成员</Control>
     </>}
     {info&&<details className="share-addresses" open={invitation}>
       <summary>端口 {info.port} · {info.ips.length} 个网络地址</summary>

@@ -83,6 +83,8 @@ def query_end_session(hwnd):
 
 def file_command(page, command):
     page.locator("#desktop-file").click()
+    if command.startswith(("mind-export-", "project-export")):
+        page.locator('#desktop-file-center [data-file-page="export"]').click()
     page.locator(f'#desktop-file-center [data-workbench-command="{command}"]').click()
 
 

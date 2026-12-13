@@ -22,19 +22,24 @@ def verify_shared_workbench(context, url, invoke, encoded):
         const send = (target,kind,data) => bus.postMessage({target,value:{kind,peer:id,data}});
         window.shareTest = async action => {
           const {kind,peer,data} = action;
-          if (kind === "pending") return id ? info : null;
+          if (kind === "pending") return id ? {ips:info.ips,port:info.port,localOnly:false} : null;
           if (kind === "open") {
             if (action.link !== info.link) throw Error();
             window.openedInvitation = action.link;
             return;
           }
-          if (kind === "host") {active = action.id;return info;}
+          if (kind === "host") {
+            active = action.id;
+            return action.localOnly ? {ips:["127.0.0.1"],port:51001,localOnly:true} : info;
+          }
           if (kind === "join") {
+            if ("link" in action) throw Error("A member must use its native window invitation");
             active = action.id;
             event({kind:"connected",peer:0});send(0,"connected");
             return null;
           }
           if (action.id !== active) throw Error("Wrong window session");
+          if (kind === "openLocal") {window.openedMember = true;return;}
           if (kind === "receive") return queued.shift() || new Promise(resolve=>{pending=resolve;});
           if (kind === "send") send(peer,"data",data);
           if (kind === "disconnect") send(peer,"left");
@@ -129,6 +134,14 @@ def verify_shared_workbench(context, url, invoke, encoded):
     host.locator("#share-stop").click()
     expect(guest.locator("#desktop-share")).to_have_text("共享")
     synced(guest, "主持人修改")
+    host.locator("#desktop-share").click()
+    host.locator("#share-local").click()
+    expect(host.locator("#share-heading")).to_have_text("仅本机共享")
+    expect(host.locator("#share-link")).to_have_count(0)
+    expect(host.locator(".share-addresses code")).to_have_text("127.0.0.1")
+    host.locator("#share-add-local").click()
+    expect(host.locator("#desktop-share-panel")).not_to_be_visible()
+    assert host.evaluate("window.openedMember")
     for page in [host,guest,second]:
         page.close()
     assert not errors, errors

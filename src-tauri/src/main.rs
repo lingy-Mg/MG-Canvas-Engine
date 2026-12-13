@@ -157,21 +157,22 @@ mod workbench {
     #[tauri::command]
     async fn desktop_share(webview: Webview, action: Action) -> Result<Value, String> {
         let state = authorize(&webview)?;
-        if let Action::Open { link } = action {
-            create_project_window(webview.app_handle(), false, Some(link))?;
-            return Ok(Value::Null);
-        }
-        state.sharing.handle(action).await
+        let invite = match action {
+            Action::Open { link } => Invite::parse(&link)?,
+            Action::OpenLocal { id } => state.sharing.local_member(&id)?,
+            other => return state.sharing.handle(other).await,
+        };
+        create_project_window(webview.app_handle(), false, Some(invite))?;
+        Ok(Value::Null)
     }
 
     fn create_project_window(
         app: &AppHandle,
         practice: bool,
-        invitation: Option<String>,
+        invitation: Option<Invite>,
     ) -> Result<(), String> {
         let workbenches = app.state::<Workbenches>();
-        let prefix = if let Some(link) = &invitation {
-            Invite::parse(link)?;
+        let prefix = if invitation.is_some() {
             "project-join"
         } else if practice {
             "project-practice"
@@ -180,8 +181,8 @@ mod workbench {
         };
         let label = format!("{prefix}-{}", workbenches.id());
         workbenches.register(label.clone());
-        if let Some(link) = invitation {
-            workbenches.get(&label).unwrap().sharing.invite(link);
+        if let Some(invite) = invitation {
+            workbenches.get(&label).unwrap().sharing.invite(invite);
         }
         let result = build_project_window(app, &label, true).map(|window| activate(&window));
         if result.is_err() {
@@ -1285,7 +1286,10 @@ mod workbench {
         let request = match request {
             Request::NewWindow | Request::Join { .. } => {
                 let invitation = match request {
-                    Request::Join { link } => Some(link),
+                    Request::Join { link } => match Invite::parse(&link) {
+                        Ok(invite) => Some(invite),
+                        Err(message) => return Failure::new("INVALID", message).result(),
+                    },
                     _ => None,
                 };
                 return match create_project_window(app, false, invitation) {
@@ -1488,7 +1492,7 @@ mod workbench {
                 .get("main")
                 .unwrap()
                 .sharing
-                .invite(link.clone());
+                .invite(Invite::parse(link)?);
         }
         let (start_server, startup) =
             std::sync::mpsc::sync_channel::<(AppHandle, Option<(PathBuf, bool)>)>(1);

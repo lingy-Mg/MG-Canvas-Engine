@@ -32,6 +32,8 @@ npm run desktop:build
 
 运行 `python scripts/check-desktop-windows.py --gui 路径/mg-canvas-desktop.exe --cli 路径/mgcanvas.exe`，验收工程窗口去重、两种打开方式、复用时的恢复与保存，以及正常退出后立即重启时的两种启动行为。脚本检查新窗口打开工程后可见、有恢复草稿时会显示选择框，并模拟设置文件被占用，验证同一路径可重试，以及强制结束后按最后一次成功写入的路径启动。脚本通过 Python Playwright 连接隔离实例的 WebView2，并操作 Windows 原生窗口。
 
+安装后运行 `python scripts/check-desktop-sharing.py --gui 路径/mg-canvas-desktop.exe`，在同一台电脑验收两组三人协作。脚本要求传入当前系统注册的程序，使用临时工程和隔离的工作台配置，分别验证仅本机共享、局域网邀请、系统协议转发、冷启动、指针与拖动、离开和旧链接失效。第二组需要可用的局域网地址。截图保存在 `dist/qa/desktop-sharing/`，可用 `--evidence-dir` 指定其他目录。跨电脑连接和防火墙放行仍需在目标网络另行验证。[本机多开步骤](Collaboration.md#一台电脑模拟多人)
+
 验证 Windows 深目录写入时，运行 Rust 回归 `publishes_from_long_staging_paths_and_to_long_destinations`，并用 `mgcanvas.exe png` 向深目录导出。回归覆盖暂存文件名超过系统普通路径长度、目标路径本身超过该长度，以及目标文件已存在时的覆盖保护。
 
 运行 `python scripts/check-desktop-mindmap.py --gui 路径/mg-canvas-desktop.exe --cli 路径/mgcanvas.exe --evidence-dir dist/qa/mindmap-files`，可通过工作台文件页和 Windows 文件对话框验收中文 Markdown、OPML 和 Word 导入、撤销重做和工程重开。脚本使用 Python `comtypes` 操作 Windows 文件对话框，并检查工程 ZIP 与易读 JSON 均可连续导出和校验。用 PDF 阅读器、浏览器和 PowerPoint 打开脑图导出文件，核对中文文字、枝线和页面边界。

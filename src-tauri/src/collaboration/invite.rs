@@ -30,6 +30,16 @@ fn usable(ip: IpAddr) -> bool {
 }
 
 impl Invite {
+    // Only an active host window can issue this invitation. External links
+    // still have to pass usable(), which excludes all loopback addresses.
+    pub fn loopback(port: u16, key: [u8; 32]) -> Self {
+        Self {
+            ips: vec![IpAddr::V4(Ipv4Addr::LOCALHOST)],
+            port,
+            key,
+        }
+    }
+
     pub fn local(port: u16, ipv6: bool, key: [u8; 32]) -> Result<Self, String> {
         let mut ips: Vec<_> = interfaces()
             .map_err(|_| "无法读取本机网卡。")?
