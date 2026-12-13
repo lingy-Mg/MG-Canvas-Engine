@@ -904,6 +904,25 @@ def native_menu(page, action):
     page.evaluate("action => window.dispatchEvent(new CustomEvent('mgcanvas-menu', {detail: action}))", action)
 
 
+def verify_dock_keys(page, strip, labels):
+    keys = page.locator(f"#{strip} .dock-key:visible")
+    expect(keys).to_have_text(labels)
+    # A visible DOM node can still sit outside a scrolled toolbar or cover its icon or caption.
+    for key in keys.all():
+        assert key.evaluate("""key => {
+            const button = key.closest('button'), box = button.getBoundingClientRect(), k = key.getBoundingClientRect();
+            const hit = document.elementFromPoint(k.x + k.width/2, k.y + k.height/2);
+            const separate = el => {
+                const r = el.getBoundingClientRect();
+                return r.right <= k.left || r.left >= k.right || r.bottom <= k.top || r.top >= k.bottom;
+            };
+            return button.contains(hit) && k.left >= box.left && k.right <= box.right && k.top >= box.top && k.bottom <= box.bottom
+                && [...button.querySelectorAll('svg, span, i')].every(separate)
+                && key.getAttribute('aria-hidden') === 'true'
+                && button.getAttribute('aria-keyshortcuts').split(' ')[0].replace('Escape', 'Esc') === key.textContent;
+        }"""), (strip, key.text_content(), page.viewport_size)
+
+
 def verify_native_shell(page):
     expect(page.locator(".native-workspace #viewport")).to_be_visible()
     expect(page.locator(".header, #layers-panel, #toggle-layers, #save")).to_have_count(0)
@@ -917,11 +936,13 @@ def verify_native_shell(page):
     zoom_out, reset, zoom_in = (zoom.locator(selector) for selector in ("#zoom-out", "#zoom-reset", "#zoom-in"))
     ratio = reset.locator("#zoom-read")
     fit = navigation.locator("#fit")
-    for width in (1280, 800, 480, 400):
+    main_keys = ["V", "H", "C", "M", "T", "P"]
+    for width in (1280, 801, 800, 480, 400, 320):
         page.set_viewport_size({"width": width, "height": 420 if width <= 480 else window["height"]})
-        if width == 1280:
+        verify_dock_keys(page, "main-tools", main_keys if width > 800 else ["V", "H"])
+        if width > 800:
             expect(page.locator("#main-tools .tool:visible")).to_have_count(14)
-            expect(page.locator("#main-tools .dock-history:visible, #main-tools .dock-key:visible")).to_have_count(0)
+            expect(page.locator("#main-tools .dock-history")).to_be_hidden()
         board = canvas.bounding_box()
         nav = navigation.bounding_box()
         assert 0 < nav["y"] - board["y"] <= 16, (width, board, nav)
@@ -941,8 +962,25 @@ def verify_native_shell(page):
     expect(page.locator("#creation-tools")).to_be_visible()
     creation = page.locator("#creation-tools").bounding_box()
     assert creation["y"] + creation["height"] <= dock["y"], (creation, dock)
-    page.locator("#toggle-creation").click()
+    verify_dock_keys(page, "main-tools", main_keys)
+    page.locator("#tool-shapes").click()
+    expect(canvas).to_be_focused()
+    verify_dock_keys(page, "shape-palette", ["R", "L"])
+    page.keyboard.press("r")
+    expect(page.locator("#shape-process")).to_have_attribute("aria-pressed", "true")
+    page.keyboard.press("l")
+    expect(page.locator("#flow-help")).to_contain_text("自由直线")
+    page.keyboard.press("Escape")
     page.set_viewport_size(window)
+    page.locator("#tool-hand").click()
+    page.keyboard.press("p")
+    expect(page.locator("#ink-main-color")).to_be_visible()
+    verify_dock_keys(page, "main-tools", main_keys)
+    page.keyboard.press("v")
+    page.locator("#tool-select").press("Enter")
+    page.keyboard.press("Tab")
+    expect(page.locator("#tool-hand")).to_be_focused()
+    expect(page.locator("#dock-hint")).to_have_text("平移（H）")
 
     reset.click()
     expect(ratio).to_have_text("100%")
@@ -2101,6 +2139,7 @@ def verify_mixed_tools(page, invoke):
     canvas.press("Escape")
     expect(page.locator("#tool-select")).to_have_attribute("aria-pressed", "true")
     page.locator("#tool-path").click()
+    verify_dock_keys(page, "path-tools", ["Enter", "Esc"])
     for x, y in ((190, 145), (290, 222), (375, 160)):
         canvas.click(position={"x": x, "y": y})
     page.locator("#path-finish").click()
@@ -2202,6 +2241,7 @@ def verify_mindmap_completion(page, invoke):
     panel = page.locator("#mind-quick-panel")
     expect(page.locator("#tool-select")).to_have_attribute("aria-pressed", "true")
     expect(page.locator("#tool-mind")).to_have_attribute("aria-pressed", "false")
+    verify_dock_keys(page, "mind-tools", ["Tab", "Enter", "F2", "Esc"])
     expect(panel.locator("#mind-panel-topic")).to_have_text("随访")
     expect(panel.locator("[data-scope]")).to_have_text(["主题", "分支", "整图"])
     panel.locator('[data-scope="map"]').click()

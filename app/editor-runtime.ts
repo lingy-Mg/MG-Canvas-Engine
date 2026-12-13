@@ -3675,6 +3675,10 @@ ui.on("creation-tools","click",event=>{
     setCreationTools(false,creationTools.contains(document.activeElement));
   }
 });
+// Pointer users can immediately use the displayed shortcuts. Keyboard users keep their place in the dock.
+if(desktop)listen(mainDock,"click",event=>{
+  if(event.detail>0&&event.target instanceof Element&&event.target.closest("button[aria-pressed]"))canvas.focus({preventScroll:true});
+});
 listen(mainDock,"keydown",event=>{
   if(event.key==="Escape"&&creationOpen()){
     event.preventDefault();setCreationTools(false,true);
