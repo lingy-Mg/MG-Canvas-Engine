@@ -92,8 +92,12 @@ export class TextFormatBar{
       if(this.open&&!root.contains(target)&&!fields.contains(target)&&!this.mindTools.contains(target))this.close();
     },{capture:true,signal});
     document.addEventListener("keydown",event=>{
-      if(event.key==="Escape"&&this.open&&!event.isComposing&&!this.target?.composing){
+      if(event.key==="Escape"&&this.open&&!event.isComposing&&event.keyCode!==229&&!this.target?.composing){
         event.preventDefault();event.stopPropagation();
+        if(this.open.key==="link"){
+          const address=this.popup.querySelector<HTMLInputElement>('input[name="url"]');
+          if(address&&address.value!==address.defaultValue){address.focus({preventScroll:true});return;}
+        }
         const {trigger,context}=this.open,returnFocus=root.contains(document.activeElement)||fields.contains(document.activeElement)||
           this.mindTools.contains(document.activeElement);
         this.close();
@@ -194,7 +198,7 @@ export class TextFormatBar{
     if(!force&&this.signature===signature)return;
     this.signature=signature;
     this.view.toolbar({target:t,sections:this.toolbarSections,actions:this.actions,mindDock:this.dockProperties,open:this.open?.key,fieldsOpen:Boolean(this.open?.fields),
-      apply:this.apply,markdown:this.markdown,menu:this.menu,history:this.history});
+      apply:this.apply,markdown:this.markdown,menu:this.menu,cancelMenu:()=>{this.close();this.target?.focus();},history:this.history});
   }
   configure(owner:string,sections:ObjectSection[],actions:HTMLElement[]=[],mindDock=false){
     const newOwner=owner!==this.owner||mindDock!==this.dockProperties;

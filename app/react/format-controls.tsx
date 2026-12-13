@@ -127,7 +127,8 @@ function LinkForm({model}:ModelProps){
     if(/^(https?:\/\/|mailto:)[^\s()]+$/i.test(value)){if(md)model.markdown({link:value});else model.apply({link:value});field.value="";}
     else{field.setCustomValidity("请输入网页或邮件地址");field.reportValidity();}}}>
     <input type="url" name="url" required aria-label="链接地址" placeholder="https://" defaultValue={md?.link??""} onInput={e=>e.currentTarget.setCustomValidity("")}/>
-    <Choice type="submit" label={md?"应用链接":"插入链接"}>插入</Choice></form>;
+    <Choice type="submit" label={md?"应用链接":"插入链接"}>插入</Choice>
+    {model.open==="link"&&<Choice label="取消编辑链接" onClick={model.cancelMenu}>取消</Choice>}</form>;
 }
 function MarkdownControls({model}:ModelProps){
   const md=model.target!.markdown!,label=md.block==="mixed"?"混合段落":md.block==="code"?"代码块":blocks[md.block];

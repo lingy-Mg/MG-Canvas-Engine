@@ -1151,7 +1151,7 @@ function updateChrome() {
   const noteRef=selectedNoteRef(),noteTarget=noteRef&&elementNoteTarget(editor.doc,noteRef);
   const notesTitle=noteTarget?.note?"查看所选元素的备注":noteRef&&noteTarget&&!editor.isLocked(noteRef.objectId)?"给所选元素添加备注":"画板备注";
   ui.patch("tool-element-notes",{"aria-label":notesTitle,title:notesTitle,"data-has-note":noteTarget?.note?"true":undefined});
-  const guidance=hand||space?"拖动画布平移":downstream.hint??(textOverlay.active?"点其他位置完成编辑 · Esc 取消":
+  const guidance=hand||space?"拖动画布平移":downstream.hint??(textOverlay.active?"按 Esc 或点其他位置完成编辑":
     drawing?(paths.points.length===MAX_PATH_VERTICES?"已达到顶点上限，请完成路径":"逐点放置 · Enter 完成开放路径 · 点起点闭合 · Esc 取消"):
     paths.inserting?"点线上位置插入，避开端点 · Enter 取选中段中点 · Esc 取消":
     editingAnchors?"点线选段 · 方点移动顶点，圆点调整曲线 · I 插入顶点":
@@ -1209,7 +1209,7 @@ function updateChrome() {
   canvas.style.cursor=tableAxis?(tableAxis==="row"?"row-resize":"col-resize"):rightPress?.lastPanPoint||ink.panning?"grabbing":editor.draggingCopies?"copy":paths.mode?(paths.pointer&&editingAnchors&&!paths.inserting?"grabbing":"crosshair"):editor.resizingText&&box?.kind==="text"?textWidthCursor(box.rotation):editor.transforming?"grabbing":inkArmed?inkTools.cursor:sectionArmed?"crosshair":textArmed?"text":mind.armed||flow.mode||flow.pointer?"crosshair":editor.preview?"move":editor.tool==="hand"||space?"grab":"default";
   const undoDisabled=!editor.canUndo&&!textOverlay.active,redoDisabled=!editor.canRedo||textOverlay.active;
   ui.patch("undo",{disabled:undoDisabled,title:undoDisabled&&editor.history.past.length?dockTitle("undo","解锁相关图层后可撤销",appleKeys):undoTitle});
-  const redoHint=textOverlay.active?"完成或取消文字编辑后可重做":"解锁相关图层后可重做";
+  const redoHint=textOverlay.active?"文字编辑期间请在输入框内重做":"解锁相关图层后可重做";
   ui.patch("redo",{disabled:redoDisabled,title:redoDisabled&&editor.history.future.length?dockTitle("redo",redoHint,appleKeys):redoTitle});
   if(layers){
     const restricted=lockControlsBusy(),ids=editor.selectedIds;
@@ -3762,6 +3762,30 @@ function enterMind(ref:TopicRef){
   if(mind.focus(ref.mapId,ref.topicId)){dismissCanvasPanel();refreshMind();canvas.focus({preventScroll:true});}
 }
 const outlineDialog=required<HTMLDialogElement>("mind-outline-dialog"),outlineText=required<HTMLTextAreaElement>("mind-outline-text");
+// A dialog needs an explicit choice. Escape (or Android Back) must neither
+// discard a draft nor perform an import, a deletion or a date change.
+function protectDialogDraft(dialog:HTMLDialogElement|null,status:string,hint:string,dirty?:()=>boolean){
+  if(!dialog)return;
+  let initial:{field:HTMLInputElement|HTMLTextAreaElement;value:string}[]=[];
+  if(!dirty)listen(dialog,"beforetoggle",()=>{
+    if(dialog.open)return;
+    const fields=dialog.querySelectorAll<HTMLInputElement|HTMLTextAreaElement>("input,textarea");
+    initial=Array.from(fields,field=>({field,value:field.value}));
+  });
+  listen(dialog,"cancel",event=>{
+    const changed=dirty?dirty():initial.some(({field,value})=>field.value!==value);
+    if(!changed)return;
+    event.preventDefault();
+    ui.patch(status,{caption:hint});
+  });
+  const clearHint=()=>{if(ui.control(status).read().caption===hint)ui.patch(status,{caption:""});};
+  listen(dialog,"input",clearHint);
+  listen(dialog,"submit",clearHint);
+  listen(dialog,"close",clearHint);
+}
+protectDialogDraft(notesDialog,"element-note-status","备注尚未保存。请点「保存备注」，或点右上角关闭并放弃修改。",()=>Boolean(elementNoteDirty()));
+protectDialogDraft(outlineDialog,"mind-outline-status","大纲尚未导入。请点「导入」或「取消」。",()=>outlineText.value!=="");
+protectDialogDraft(root.querySelector("#mind-timeline-dialog"),"mind-timeline-status","输入尚未确认。请点「确定」或「取消」。");
 let outlineTarget:{ref?:TopicRef;generation:symbol}|undefined;
 function openMindOutline(ref?:TopicRef){
   if(lockControlsBusy()||textOverlay.active||outlineDialog.open||ref&&(editor.isLocked(ref.mapId)||editor.isHidden(ref.mapId)))return;

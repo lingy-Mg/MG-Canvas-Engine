@@ -114,6 +114,10 @@ def verify_element_notes(context, url):
     tool.click()
     field.fill("草稿")
     field.press("Escape")
+    expect(field).to_be_focused()
+    expect(field).to_have_value("草稿")
+    expect(notes.get_by_role("status")).to_contain_text("尚未保存")
+    close.click()
     expect(notes).to_be_hidden()
     assert objects()["wire"]["note"] == wire_note
 
@@ -568,6 +572,47 @@ def verify_right_pan(page):
     page.keyboard.press("Escape")
 
 
+def verify_sticky_escape(page):
+    canvas = page.locator("#canvas")
+    field = page.get_by_role("textbox", name="便签内容", exact=True)
+    def count():
+        return page.evaluate("async () => (await mgCanvasTools.callTool('canvas_read')).structuredContent.board.objectCount")
+
+    before = count()
+    original = "预约会议\n写到一半"
+    revised = original + "，继续补充"
+    page.locator("#tool-sticky").click()
+    canvas.click(position={"x": 510, "y": 250})
+    field.fill(original)
+    field.dispatch_event("compositionstart")
+    field.press("Escape")
+    expect(field).to_be_focused()
+    field.evaluate("""el => {
+        el.dispatchEvent(new CompositionEvent('compositionend', {bubbles: true}));
+        el.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}));
+    }""")
+    expect(field).to_be_focused()
+    page.wait_for_timeout(60)
+    field.press("Escape")
+    expect(canvas).to_be_focused()
+    canvas.press("F2")
+    expect(field).to_have_value(original)
+    field.fill(revised)
+    field.press("Escape")
+    expect(canvas).to_be_focused()
+    canvas.press("Control+z")
+    canvas.press("F2")
+    expect(field).to_have_value(original)
+    field.press("Escape")
+    canvas.press("Control+y")
+    canvas.press("F2")
+    expect(field).to_have_value(revised)
+    field.press("Escape")
+    canvas.press("Control+z")
+    canvas.press("Control+z")
+    assert count() == before
+
+
 def verify(context, url):
     page = context.new_page()
     errors = []
@@ -725,6 +770,7 @@ def verify(context, url):
     assert len(payloads) == 2
     assert payloads[0] == expected["assets"]["asset-1"]
     assert base64.b64decode(payloads[1]).startswith(b"\x89PNG\r\n\x1a\n")
+    verify_sticky_escape(page)
     assert not errors, errors
     page.close()
 
@@ -1082,6 +1128,7 @@ def verify_windows_toolbar_commands(context, url, invoke_on, encoded):
     inline.press("Control+y")
     expect(inline).to_have_value(label + "x")
     inline.press("Escape")
+    label += "x"
     assert read()["objects"][0]["label"] == label
 
     tools.get_by_role("button", name="保存到工程文件").click()
@@ -1964,6 +2011,8 @@ def verify_mixed_tools(page, invoke):
     expect(page.locator(".markdown-field")).to_contain_text("物资")
     theme.click()
     page.keyboard.press("Escape")
+    assert "物资" in item("doc")["label"]
+    canvas.press("Control+z")
     assert item("doc")["label"] == card["label"]
     bar.get_by_role("button", name="编辑文档").click()
     page.keyboard.press("End")

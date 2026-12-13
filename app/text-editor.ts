@@ -89,7 +89,7 @@ export class TextOverlay {
       this.reflow?.();
       const next=this.card?.item;
       if(next&&next!==this.lastCardItem){this.lastCardItem=next;this.editDraft();}
-    },end,this.copyCode,offset);
+    },outside=>end(this.edited,outside),this.copyCode,offset);
     if(creating)this.editDraft();
   }
   restyle(item:TextObject,target?:DraftTarget){
@@ -102,7 +102,9 @@ export class TextOverlay {
     draft?:Pick<TextDraft,"value"|"start"|"end">){
     this.close();
     const mode=node?.kind??"text";
-    const continueOnEnter=inline&&(target?.kind==="child"||target?.kind==="sibling");
+    const addition=target?.kind==="child"||target?.kind==="sibling";
+    const newTopic=addition||target?.kind==="map";
+    let untouchedTopic=newTopic;
     const view=inline??objectEditingView(this.mount).text({mode,text:draft?.value??item.text,autoWidth:node?.kind==="topic"&&node.autoWidth,
       finish:save=>{if(this.session?.input===input){if(save)this.submit();else this.close();}}});
     const {frame,input}=view,actions=view.actions??undefined;
@@ -118,47 +120,48 @@ export class TextOverlay {
       if((event.inputType==="insertLineBreak"||event.inputType==="insertParagraph")&&
         (this.composing||event.isComposing||performance.now()-this.endedAt<45))event.preventDefault();
     });
-    input.addEventListener("input",()=>this.refreshInput(input));
+    input.addEventListener("input",()=>{
+      if(!this.composing)untouchedTopic=false;
+      this.refreshInput(input);
+    });
     input.addEventListener("compositionstart",()=>{
       if(this.session?.input===input){
         this.beforeComposition={value:input.value,start:input.selectionStart??input.value.length,end:input.selectionEnd??input.value.length};
         this.composing=true;
       }
     });
-    input.addEventListener("compositionend",()=>{
+    input.addEventListener("compositionend",event=>{
       if(this.session?.input!==input)return;
       this.composing=false;this.endedAt=performance.now();
+      if(event.data)untouchedTopic=false;
       this.refreshInput(input,false);
       if(input.value!==this.beforeComposition.value)this.editDraft();
     });
-    input.addEventListener("keydown",event=>{
-      if(this.session?.input!==input)return;
+    frame.addEventListener("keydown",event=>{
+      event.stopPropagation();
+      if(this.session?.input!==input||event.target!==input&&event.key!=="Escape")return;
       const after=performance.now()-this.endedAt<45;
-      if(node?.kind==="cell"){
-        event.stopPropagation();
+      if(node?.kind==="cell"&&event.key!=="Escape"){
         if(this.composing||after||event.isComposing||event.keyCode===229)return;
-        if(event.key==="Escape"){event.preventDefault();this.close();}
-        else if(event.key==="Tab"&&!event.ctrlKey&&!event.metaKey){
+        if(event.key==="Tab"&&!event.ctrlKey&&!event.metaKey){
           event.preventDefault();this.submit();node.next?.(event.shiftKey?-1:1);
         }else if(event.key==="Enter"&&!event.shiftKey&&!event.ctrlKey&&!event.metaKey){event.preventDefault();this.submit();}
         return;
       }
       const action=mode==="topic"?topicEditKey(event,this.composing,after):node?.kind==="label"&&event.key==="Enter"&&(!node.multiline||!event.shiftKey)?
         (this.composing||after||event.isComposing||event.keyCode===229?undefined:"commit"):editKey(event,this.composing,after);
-      event.stopPropagation();
       if(!action)return;
       event.preventDefault();
       if(mode==="topic"&&event.repeat&&(action==="child"||action==="commit"))return;
       if(action==="newline"){input.setRangeText("\n",input.selectionStart,input.selectionEnd,"end");limit();this.refreshInput(input);return;}
-      if(action==="commit")this.submit(continueOnEnter?"sibling":undefined);
-      else if(action==="child"||action==="sibling")this.submit(action);
-      else this.close();
-    });
-    frame.addEventListener("keydown",event=>{
-      event.stopPropagation();
-      if(this.session?.input===input&&event.target!==input&&event.key==="Escape"&&!this.composing){
-        event.preventDefault();this.close();
+      // Escape finishes the current edit without creating an untouched placeholder
+      // or another sibling in the outline. Restored drafts can differ from item.text.
+      if(event.key==="Escape"){
+        const emptyTopic=newTopic&&(!input.value.trim()||untouchedTopic&&input.value===item.text);
+        if(!this.edited||emptyTopic){this.close();return;}
       }
+      const continueOnEnter=inline&&addition&&event.key==="Enter";
+      this.submit(action==="child"?"child":continueOnEnter?"sibling":undefined);
     });
     if(draft){
       this.edited=true;
@@ -166,7 +169,7 @@ export class TextOverlay {
     }
     input.focus({preventScroll:true});
     if(!draft)input.setSelectionRange(replaceAll?0:input.value.length,input.value.length);
-    if(target?.kind==="map"||target?.kind==="child"||target?.kind==="sibling"||target?.kind==="text"&&target.at)this.editDraft();
+    if(newTopic||target?.kind==="text"&&target.at)this.editDraft();
   }
   private refreshInput(input:HTMLTextAreaElement,record=true){
     const current=this.session;

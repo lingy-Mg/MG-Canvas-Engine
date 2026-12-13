@@ -8,6 +8,7 @@ import {worldToScreen} from "../core/geometry.ts";
 import type {Camera} from "../core/geometry.ts";
 import {cardInk,cardLayout,cardPadding,cardPlaceholderInk,fittedCard} from "../features/card-content.ts";
 import {boundedTextEdit,normalizeBreaks} from "../features/text-layout.ts";
+import {editKey} from "../features/plain-text.ts";
 import {MarkdownField} from "./markdown-field.ts";
 import type {SourceRange} from "./markdown-field.ts";
 import type {CopyCode} from "./code-copy-button.ts";
@@ -71,14 +72,14 @@ export class CardEditor{
   composing=false;private endedAt=-Infinity;
   item:CardObject;
   private changed:()=>void;
-  private finish:(save:boolean,outside:boolean)=>void;
+  private commit:(outside:boolean)=>void;
   private rememberSelection=()=>{
     if(!this.formatted||this.composing||!this.frame.isConnected)return;
     const pos=this.rich.selection();
     if(pos&&(pos.start!==this.last.start||pos.end!==this.last.end)){this.last={item:this.item,...pos};this.changed();}
   };
-  constructor(mount:HTMLElement,item:CardObject,changed:()=>void,finish:(save:boolean,outside:boolean)=>void,copy:CopyCode,at=0){
-    this.item=item;this.last={item,start:at,end:at};this.changed=changed;this.finish=finish;
+  constructor(mount:HTMLElement,item:CardObject,changed:()=>void,commit:(outside:boolean)=>void,copy:CopyCode,at=0){
+    this.item=item;this.last={item,start:at,end:at};this.changed=changed;this.commit=commit;
     const host=objectEditingView(mount);
     this.view=host.card({kind:item.content.kind,changeMode:()=>{
       if(this.composing)return;
@@ -198,8 +199,10 @@ export class CardEditor{
     const cmd=e.ctrlKey||e.metaKey,key=e.key.toLowerCase();
     if(cmd&&key==="s")return;
     e.stopPropagation();
-    if(this.composing||e.isComposing||e.keyCode===229||!cmd&&["enter","escape"].includes(key)&&performance.now()-this.endedAt<45)return;
-    if(key==="escape"||cmd&&key==="enter"){e.preventDefault();this.finish(key==="enter",false);return;}
+    if(editKey(e,this.composing,!cmd&&performance.now()-this.endedAt<45)==="commit"){
+      e.preventDefault();this.commit(false);return;
+    }
+    if(this.composing||e.isComposing||e.keyCode===229)return;
     if(cmd&&(key==="z"||key==="y")){e.preventDefault();this.history(key==="y"||e.shiftKey);return;}
     if(cmd&&(key==="b"||key==="i")){
       e.preventDefault();
@@ -258,7 +261,7 @@ export class CardEditor{
   outside(target:EventTarget|null){
     if(target instanceof Node&&this.frame.contains(target))return false;
     if(this.composing)this.input.blur();
-    this.finish(true,true);return true;
+    this.commit(true);return true;
   }
   result(){return fittedCard(this.item);}
 }

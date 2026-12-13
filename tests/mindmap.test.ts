@@ -404,7 +404,12 @@ test("create gesture issues a draft; keyboard actions protect composition and su
   assert.equal(topicEditKey({...key,key:"Tab"},false,false),"child");
   assert.equal(topicEditKey({...key,key:"Tab",shiftKey:true},false,false),undefined);
   assert.equal(topicEditKey(key,false,false),"commit");
-  assert.equal(topicEditKey({...key,key:"Escape"},false,false),"cancel");
+  const escape={...key,key:"Escape"};
+  assert.equal(topicEditKey(escape,true,false),undefined);
+  assert.equal(topicEditKey(escape,false,true),undefined);
+  assert.equal(topicEditKey({...escape,isComposing:true},false,false),undefined);
+  assert.equal(topicEditKey({...escape,keyCode:229},false,false),undefined);
+  assert.equal(topicEditKey(escape,false,false),"commit");
 });
 
 test("pasted outlines accept mixed list markers and indentation and commit the full hierarchy once",()=>{

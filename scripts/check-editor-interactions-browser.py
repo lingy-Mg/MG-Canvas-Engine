@@ -195,7 +195,9 @@ def redo_draft(board):
     field.press("Control+y")
     expect(field).to_have_value("还在输入的新草稿")
     assert board.read()["revision"] == previous["revision"] and board.read()["canRedo"]
+    field.press("Control+z")
     field.press("Escape")
+    assert board.read()["revision"] == previous["revision"]
     expect(redo).to_be_enabled()
     redo.click()
     assert board.objects()["a"]["label"] == "第一次修改"
@@ -271,6 +273,34 @@ def connector_drop(board):
     assert len(board.objects()) == 2
     return {"blockedToolbar":2,"blockedFloatingPanel":1,"unchangedRebinding":True,
             "dragCancelledByEscape":True,"validBindings":1,"freeEnds":1}
+
+
+def matrix_escape(board):
+    p = board.p
+    board.open(project(mind("matrix")))
+    initial = board.objects()["map"]
+    x, y = p.evaluate("() => [paintedLabels['分支二'][0], paintedLabels['第 1 行'][1]]")
+    p.mouse.click(x,y)
+    field = p.locator(".node-editor textarea")
+    expect(field).to_have_value("")
+    field.fill("待复核")
+    field.press("Escape")
+    expect(board.canvas).to_be_focused()
+    edited = board.objects()["map"]
+    cell, = edited["topics"]["second"]["childIds"]
+    assert edited["topics"][cell]["text"] == "待复核"
+    board.label("第 1 行")
+    heading = p.locator(".table-cell-editor textarea")
+    heading.fill("验收节点")
+    heading.press("Escape")
+    expect(board.canvas).to_be_focused()
+    renamed = board.objects()["map"]
+    assert renamed["topics"]["root"]["structureData"]["rows"][0]["title"] == "验收节点"
+    board.key("Control+z")
+    assert board.objects()["map"] == edited
+    board.key("Control+z")
+    assert board.objects()["map"] == initial
+    return {"cell":True,"rowHeading":True,"independentUndoSteps":2}
 
 
 def topic_repeat(board):
@@ -443,8 +473,10 @@ def hand_mode(board):
     board.key("Tab")
     expect(field).to_be_focused()
     field.fill("恢复编辑")
-    field.press("Enter")
-    assert len(board.objects()["map"]["topics"]) == 5
+    field.press("Escape")
+    expect(board.canvas).to_be_focused()
+    topics = board.objects()["map"]["topics"]
+    assert len(topics) == 5 and any(topic["text"]=="恢复编辑" for topic in topics.values())
     return {"temporaryPanPixels":[65,42],"temporaryTopicKept":True,"handEditingBlocked":True,"childAfterExit":1}
 
 
@@ -913,6 +945,9 @@ def select_all_fields(board):
     expect(modal.get_by_role("button",name="取消",exact=True)).to_be_focused()
     select_all_blocked(p,"模态框按钮")
     p.keyboard.press("Escape")
+    expect(outline).to_have_value("第一行输入\n  第二行输入")
+    expect(modal.get_by_role("status")).to_contain_text("尚未导入")
+    modal.get_by_role("button",name="取消",exact=True).click()
     expect(modal).to_be_hidden()
     expect(board.canvas).to_be_focused()
     return {"scopes":read}
@@ -992,6 +1027,10 @@ def select_all_timeline(board):
     p.keyboard.press("Tab")
     select_all_blocked(p,"时间轴模态框按钮")
     p.keyboard.press("Escape")
+    expect(date).to_have_value("2029-04-23")
+    expect(title).to_have_value("时间点标题文本")
+    expect(dialog.get_by_role("status")).to_contain_text("尚未确认")
+    dialog.get_by_role("button",name="取消",exact=True).click()
     expect(dialog).to_be_hidden()
     assert len(board.objects()["map"]["topics"])==4
     return {"date":date_count,"title":title_count,"cancelled":True}
@@ -1024,7 +1063,7 @@ def desktop_context(browser, assets):
 
 CASES = {
     "redo-draft":redo_draft, "connector-drop":connector_drop, "timeline-close":timeline_close,
-    "topic-repeat":topic_repeat, "ime-zoom":ime_zoom, "hand-mode":hand_mode,
+    "topic-repeat":topic_repeat, "matrix-escape":matrix_escape, "ime-zoom":ime_zoom, "hand-mode":hand_mode,
     "number-wheel":number_wheel, "dock-wheel":dock_wheel,
     "wheel-limits":wheel_limits, "mind-export-notice":mind_export_notice,
     "select-all-focus":select_all_focus, "select-all-fields":select_all_fields,

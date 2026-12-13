@@ -113,8 +113,12 @@ test("native text keys leave Enter for newline and candidate confirmation unhand
   assert.equal(editKey({...base,ctrlKey:true},false,true),undefined);
   assert.equal(editKey({...base,ctrlKey:true},false,false),"commit");
   assert.equal(editKey({...base,metaKey:true},false,false),"commit");
-  assert.equal(editKey({...base,key:"Escape"},true,false),undefined);
-  assert.equal(editKey({...base,key:"Escape"},false,false),"cancel");
+  const escape={...base,key:"Escape"};
+  assert.equal(editKey(escape,true,false),undefined);
+  assert.equal(editKey(escape,false,true),undefined);
+  assert.equal(editKey({...escape,isComposing:true},false,false),undefined);
+  assert.equal(editKey({...escape,keyCode:229},false,false),undefined);
+  assert.equal(editKey(escape,false,false),"commit");
 });
 test("real static PNG, JPEG and WebP fixture headers pass; APNG, animated WebP, invalid and oversized bytes fail",()=>{
   for(const [name,mime] of [["png","image/png"],["jpeg","image/jpeg"],["webp","image/webp"]] as const)

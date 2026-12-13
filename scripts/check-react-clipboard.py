@@ -261,6 +261,8 @@ def verify(page):
     assert state()["revision"] == before_copy["revision"]
     rich.press("Escape")
     expect(canvas_copies).to_have_count(2)
+    assert new_item()["label"] == markdown.replace(first_code, draft_code)
+    page.locator("#undo").click()
     assert new_item() == document
     undo()
     assert paste("x" * 12001)

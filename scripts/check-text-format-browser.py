@@ -233,6 +233,14 @@ def toolbar(page,original,output):
     assert edit.evaluate("n=>[n.selectionStart,n.selectionEnd]")==[2,7]
     edit.press("Escape")
     expect(edit).to_have_count(0)
+    committed=export_board(page)["document"]["objects"]["digits"]
+    assert committed["text"]==text and committed["fontSize"]==32
+    page.locator("#undo").click()
+    assert export_board(page)["document"]["objects"]["digits"]==original
+    select(page,"digits")
+    open_object_actions(page).get_by_role("menuitem",name="编辑文字",exact=True).click()
+    edit.fill("主动取消这次修改")
+    page.locator(".inline-actions").get_by_role("button",name="取消").click()
     assert export_board(page)["document"]["objects"]["digits"]==original
     select(page,"digits")
     open_object_actions(page).get_by_role("menuitem",name="编辑文字",exact=True).click()

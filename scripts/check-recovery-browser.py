@@ -239,7 +239,7 @@ def test_find_content(chromium, root, channel, entry, evidence_dir=None):
         p.wait_for_timeout(400)
         assert p.evaluate("recoveryWrites.length") == before and latest(p, "true")["head"] == draft
         field.press("Escape")
-        latest(p, "!s.head.draft")
+        latest(p, "!s.head.draft && s.doc.objects['flow-source'].label==='仍在编辑'")
         if p.locator("#layers-panel").is_visible():
             p.locator("#close-layers").click()
         leave_board()
@@ -497,7 +497,7 @@ def test_browser(chromium, root, channel, entry):
     p.reload()
     expect(field).to_have_value("刷新前的最后几个字")
     p.locator("textarea.inline-text").press("Escape")
-    state = latest(p, "!s.head.draft && " + label_is("first committed"))
+    state = latest(p, "!s.head.draft && " + label_is("刷新前的最后几个字"))
     # A fresh process restores the document and frames it using the actual startup viewport.
     navigate(p)
     expect(p.locator("#status")).to_have_attribute("data-workspace", "saved")
@@ -646,6 +646,8 @@ def test_fallback(chromium, root, channel, entry):
     p.reload()
     expect(p.locator("textarea.inline-text")).to_have_value("fallback draft")
     p.locator("textarea.inline-text").press("Escape")
+    latest(p, "!s.head.draft && " + label_is("fallback draft"))
+    p.locator("#undo").click()
     latest(p, "!s.head.draft && " + label_is("fallback next"))
     p.evaluate("window.failWorkspace=true")
     edit_label(p, "fallback staged quota")
@@ -868,8 +870,8 @@ def test_text_targets(chromium, root, channel, entry):
     note_id = json.dumps(draft["head"]["draft"]["target"]["id"])
     p.reload()
     expect(note).to_have_value("便签草稿")
-    note.press("Control+Enter")
-    latest(p, "s.doc.objects[" + note_id + "]?.content.fontWeight===700 && s.doc.objects[" + note_id + "].label==='便签草稿'")
+    note.press("Escape")
+    latest(p, "!s.head.draft && s.doc.objects[" + note_id + "]?.content.fontWeight===700 && s.doc.objects[" + note_id + "].label==='便签草稿'")
     writes = p.evaluate("recoveryWrites.slice()")
     p.locator("#tool-document").click()
     canvas.hover(position={"x":520,"y":245})

@@ -14,6 +14,7 @@ export type ToolbarModel={
   apply:(change:FormatChange,gesture?:FormatGesture)=>void;
   markdown:(command:MarkdownAction)=>void;
   menu:(button:HTMLButtonElement,key:string,fields:boolean,keyboard:boolean)=>void;
+  cancelMenu:()=>void;
   history:(redo:boolean)=>boolean;
 };
 export interface ObjectEditingView{
