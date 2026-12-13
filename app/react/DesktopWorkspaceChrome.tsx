@@ -4,6 +4,7 @@ import type {DesktopMenuKind} from "../desktop-menus.ts";
 import {BrandDiagram,BrandMark,BrandWordmark} from "./BrandMark.tsx";
 import {Control,useView,useWorkspace} from "./Controls.tsx";
 import {DesktopAiGuide} from "./DesktopAiGuide.tsx";
+import {ShareButton,ShareDialog} from "./DesktopSharing.tsx";
 import {HeaderGlyph} from "./HeaderCanvasActions.tsx";
 import type {DesktopFilePage} from "./workspace-ui.ts";
 
@@ -211,6 +212,7 @@ export function DesktopWorkspaceChrome(){
         <span className="desktop-save-state">{status["data-save-label"]}</span>
       </div>
       <div className="desktop-toolbar-settings" role="group" aria-label="工作台设置">
+        <ShareButton/>
         <Control as="button" id="desktop-export" className="workspace-command" type="button" aria-haspopup="dialog" aria-controls="desktop-file-center">
           <HeaderGlyph name="upload"/>导出
         </Control>
@@ -222,5 +224,6 @@ export function DesktopWorkspaceChrome(){
       <DesktopWindowControls/>
     </header>
     <DesktopFileCenter/>
+    <ShareDialog/>
   </>;
 }

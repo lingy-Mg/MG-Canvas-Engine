@@ -1,6 +1,8 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 #[cfg(windows)]
+mod collaboration;
+#[cfg(windows)]
 mod desktop_documents;
 #[cfg(windows)]
 mod desktop_project;
@@ -19,6 +21,7 @@ mod workbench_menu;
 
 #[cfg(windows)]
 mod workbench {
+    use super::collaboration::{Action, Invite};
     use super::desktop_documents::{read_mindmap_file, save_document_export, DocumentExportFormat};
     use super::desktop_project::{
         choose_path, draft_path, list_drafts, project_path, read_draft, read_import, save_draft,
@@ -148,18 +151,38 @@ mod workbench {
         practice: Option<bool>,
     ) -> Result<(), String> {
         authorize(&webview)?;
-        create_project_window(&app, practice.unwrap_or(false))
+        create_project_window(&app, practice.unwrap_or(false), None)
     }
 
-    fn create_project_window(app: &AppHandle, practice: bool) -> Result<(), String> {
+    #[tauri::command]
+    async fn desktop_share(webview: Webview, action: Action) -> Result<Value, String> {
+        let state = authorize(&webview)?;
+        if let Action::Open { link } = action {
+            create_project_window(webview.app_handle(), false, Some(link))?;
+            return Ok(Value::Null);
+        }
+        state.sharing.handle(action).await
+    }
+
+    fn create_project_window(
+        app: &AppHandle,
+        practice: bool,
+        invitation: Option<String>,
+    ) -> Result<(), String> {
         let workbenches = app.state::<Workbenches>();
-        let prefix = if practice {
+        let prefix = if let Some(link) = &invitation {
+            Invite::parse(link)?;
+            "project-join"
+        } else if practice {
             "project-practice"
         } else {
             "project-blank"
         };
         let label = format!("{prefix}-{}", workbenches.id());
         workbenches.register(label.clone());
+        if let Some(link) = invitation {
+            workbenches.get(&label).unwrap().sharing.invite(link);
+        }
         let result = build_project_window(app, &label, true).map(|window| activate(&window));
         if result.is_err() {
             workbenches.remove(&label);
@@ -1260,11 +1283,15 @@ mod workbench {
 
     async fn dispatch(app: &AppHandle, request: Request) -> Value {
         let request = match request {
-            Request::NewWindow => {
-                return match create_project_window(app, false) {
+            Request::NewWindow | Request::Join { .. } => {
+                let invitation = match request {
+                    Request::Join { link } => Some(link),
+                    _ => None,
+                };
+                return match create_project_window(app, false, invitation) {
                     Ok(()) => json!({"ok":true}),
                     Err(error) => Failure::new("IO", error).result(),
-                }
+                };
             }
             Request::Open { path } => return open_project(app, path, OpenOrigin::External).await,
             request => request,
@@ -1278,7 +1305,7 @@ mod workbench {
         };
         let queue = &state.queue;
         match request {
-            Request::NewWindow | Request::Open { .. } => unreachable!(),
+            Request::NewWindow | Request::Join { .. } | Request::Open { .. } => unreachable!(),
             Request::Focus => {
                 let Some(window) = app.get_webview_window(&label) else {
                     return closed_workbench().result();
@@ -1356,6 +1383,12 @@ mod workbench {
         };
         if args.next().is_some() {
             return Err(Failure::new("INVALID", "Expected one .mgcanvas file"));
+        }
+        if let Some(link) = path.to_str().filter(|s| s.starts_with("mgcanvas:")) {
+            Invite::parse(link).map_err(|message| Failure::new("INVALID", message))?;
+            return Ok(Request::Join {
+                link: link.to_owned(),
+            });
         }
         let path = std::path::absolute(path).map_err(Failure::io)?;
         if path.to_str().is_none() {
@@ -1450,6 +1483,13 @@ mod workbench {
 
         let workbenches = Workbenches::default();
         workbenches.register("main".into());
+        if let Request::Join { link } = &request {
+            workbenches
+                .get("main")
+                .unwrap()
+                .sharing
+                .invite(link.clone());
+        }
         let (start_server, startup) =
             std::sync::mpsc::sync_channel::<(AppHandle, Option<(PathBuf, bool)>)>(1);
         let (stop_server, shutdown) = tokio::sync::oneshot::channel();
@@ -1500,6 +1540,7 @@ mod workbench {
                 if matches!(payload.event(), tauri::webview::PageLoadEvent::Started) {
                     if let Some(state) = webview.state::<Workbenches>().get(webview.label()) {
                         state.queue.reset_page();
+                        state.sharing.reset();
                         state.upload.lock().unwrap().take();
                         if state.close_ready.swap(false, Ordering::AcqRel) {
                             state.reset_binding.store(true, Ordering::Release);
@@ -1550,6 +1591,7 @@ mod workbench {
                 }
             })
             .invoke_handler(tauri::generate_handler![
+                desktop_share,
                 desktop_next,
                 desktop_complete,
                 desktop_show_project_recovery,
@@ -1573,13 +1615,15 @@ mod workbench {
                 workbenches.init_settings(settings);
                 let main = app.get_webview_window("main").expect("main workbench");
                 watch_session_end(&main);
+                let blank = matches!(request, Request::NewWindow);
                 let initial = match request {
                     Request::Open { path } => Some((path, false)),
+                    Request::Join { .. } => None,
                     _ => workbenches.startup_project().map(|path| (path, true)),
                 };
                 if initial.is_none() {
                     if let Some(state) = workbenches.get("main") {
-                        state.blank_start.store(true, Ordering::Release);
+                        state.blank_start.store(blank, Ordering::Release);
                     }
                     reveal(&main)?;
                 }

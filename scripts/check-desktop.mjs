@@ -38,7 +38,7 @@ assert.deepEqual(await json(resolve(host, "capabilities/workbench.json")), {
 });
 assert.deepEqual((await readdir(resolve(host, "permissions"))).sort(), ["android-export.toml", "desktop-bridge.toml"]);
 assert.match(await read(resolve(host, "permissions/desktop-bridge.toml")),
-  /^\[\[permission\]\]\s+identifier = "allow-desktop-bridge"\s+description = "[^"\r\n]+"\s+commands\.allow = \["desktop_next", "desktop_complete", "desktop_show_project_recovery", "desktop_new_project", "desktop_close_project", "desktop_project_settings", "desktop_save_project", "desktop_checkpoint", "desktop_drafts", "desktop_project_update", "desktop_bind_project", "desktop_open_project", "desktop_import_mindmap", "desktop_export_document", "desktop_project_data", "desktop_project_upload"\]\s*$/);
+  /^\[\[permission\]\]\s+identifier = "allow-desktop-bridge"\s+description = "[^"\r\n]+"\s+commands\.allow = \["desktop_share", "desktop_next", "desktop_complete", "desktop_show_project_recovery", "desktop_new_project", "desktop_close_project", "desktop_project_settings", "desktop_save_project", "desktop_checkpoint", "desktop_drafts", "desktop_project_update", "desktop_bind_project", "desktop_open_project", "desktop_import_mindmap", "desktop_export_document", "desktop_project_data", "desktop_project_upload"\]\s*$/);
 
 function checkCsp(csp, expected) {
   assert.deepEqual(csp.split(";").map((entry) => entry.trim()).filter(Boolean).sort(),
@@ -97,6 +97,9 @@ assert.deepEqual(bundle.windows, {
   webviewInstallMode: { type: "downloadBootstrapper" },
 });
 const hooks = await read(resolve(host, bundle.windows.nsis.installerHooks));
+assert.match(hooks, /WriteRegStr HKCU "Software\\Classes\\mgcanvas" "URL Protocol" ""/);
+assert.match(hooks, /WriteRegStr HKCU "Software\\Classes\\mgcanvas\\shell\\open\\command".*MAINBINARYNAME.*%1/);
+assert.match(hooks, /!macro NSIS_HOOK_PREUNINSTALL[\s\S]*?ReadRegStr.*mgcanvas\\shell\\open\\command[\s\S]*?MAINBINARYNAME[^\n]*%1[\s\S]*?DeleteRegKey HKCU "Software\\Classes\\mgcanvas"/);
 assert.doesNotMatch(hooks, /^\s*!(?:define|insertmacro)\s+MUI_LANGDLL_/m);
 assert.match(hooks, /WriteRegStr SHCTX "\S+\\OpenWithProgids" "\$\{FILECLASS\}" ""/);
 assert.doesNotMatch(hooks, /(?:WriteReg\w+|DeleteReg\w+)[^\r\n]*\bUserChoice\b/);

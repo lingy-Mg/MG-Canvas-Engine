@@ -10,7 +10,7 @@ import type {ShapeTransform} from "./shape-properties.ts";
 import { objectById } from "../core/document.ts";
 import {isCard} from "../core/document.ts";
 import {cardLayout,minimumCardWidth} from "../features/card-content.ts";
-import { completeInsertion,createHistory,createValidatedHistory, dispatch, groupEdits, redo, undo } from "../core/history.ts";
+import { completeInsertion,createHistory,createValidatedHistory, dispatch, groupEdits, integrateDocument, redo, undo } from "../core/history.ts";
 import { gridPoint, localToWorld, moveZoomAnchor, panBy, rectBetween, screenToWorld, worldToScreen, zoomAt } from "../core/geometry.ts";
 import {pathFrame,pathHandleBox,transformPath} from "../core/path-transform.ts";
 import type {PathFrame} from "../core/path-transform.ts";
@@ -292,6 +292,16 @@ export class EditorSession {
   }
   openValidated(doc:ValidatedDocument,saved:boolean):void{
     this.switchBoard(createValidatedHistory(doc),saved);
+  }
+  integrate(doc:ValidatedDocument,stageAssets:()=>void):void{
+    if(this.busy||this.preview)throw new Error("请先完成当前操作。");
+    const result=integrateDocument(this.state,doc);
+    if(result.state===this.state)return;
+    stageAssets();
+    this.state=result.state;
+    for(const id of result.changeSet.removed)if(this.locked.delete(id))this.locksRevision++;
+    this.keep(this.picked);
+    this.emit(result.changeSet);
   }
   private switchBoard(state:History,saved:boolean):void{
     this.resetPointers();

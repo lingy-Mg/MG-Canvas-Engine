@@ -17,6 +17,7 @@ import zipfile
 from playwright.sync_api import expect, sync_playwright
 from workspace_browser_controls import open_header_disclosure, open_object_menu, open_object_section
 from project_test_utils import project_payload
+from shared_workspace_browser import verify_shared_workbench
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -1558,6 +1559,7 @@ def verify_desktop_bridge(context, url):
           files.themes.push(args.value);
           return Promise.resolve();
         }
+        if (command === "desktop_share") return window.shareTest?.(args.action) ?? Promise.resolve(null);
         if (command === "desktop_new_project") {
           const prefix = args.practice ? "project-practice-" : "project-blank-";
           window.open("/index.html?window=" + prefix + crypto.randomUUID(), "_blank");
@@ -1682,6 +1684,7 @@ def verify_desktop_bridge(context, url):
     assert page.evaluate("desktopTestFiles.draftReads") != []
     verify_windows_file_center(page)
     verify_windows_toolbar_commands(context, url, invoke_on, encoded)
+    verify_shared_workbench(context, url, invoke_on, encoded)
     menus = context.new_page()
     menus.emulate_media(reduced_motion="reduce")
     menus.on("pageerror", lambda error: errors.append(str(error)))

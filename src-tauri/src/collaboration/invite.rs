@@ -1,0 +1,204 @@
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+use std::{
+    io,
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV6},
+};
+use windows_sys::Win32::{
+    Foundation::ERROR_BUFFER_OVERFLOW,
+    NetworkManagement::{IpHelper::*, Ndis::IfOperStatusUp},
+    Networking::WinSock::*,
+};
+
+pub const INVALID: &str = "共享链接无效，请复制完整的 mgcanvas:// 邀请。";
+const PREFIX: &str = "mgcanvas://join/v1?";
+const MAX_ADDRESSES: usize = 128;
+
+pub struct Invite {
+    pub ips: Vec<IpAddr>,
+    pub port: u16,
+    pub key: [u8; 32],
+}
+
+fn usable(ip: IpAddr) -> bool {
+    !ip.is_unspecified()
+        && !ip.is_loopback()
+        && !ip.is_multicast()
+        && match ip {
+            IpAddr::V4(addr) => !addr.is_broadcast() && addr.octets()[0] != 0,
+            IpAddr::V6(addr) => addr.to_ipv4_mapped().is_none(),
+        }
+}
+
+impl Invite {
+    pub fn local(port: u16, ipv6: bool, key: [u8; 32]) -> Result<Self, String> {
+        let mut ips: Vec<_> = interfaces()
+            .map_err(|_| "无法读取本机网卡。")?
+            .into_iter()
+            .map(|(ip, _)| ip)
+            .filter(|ip| ipv6 || ip.is_ipv4())
+            .collect();
+        ips.sort_unstable();
+        ips.dedup();
+        if ips.is_empty() {
+            return Err("没有可共享的网络地址，请先连接局域网。".into());
+        }
+        if ips.len() > MAX_ADDRESSES {
+            return Err("网络地址过多，无法生成完整邀请。".into());
+        }
+        Ok(Self { ips, port, key })
+    }
+
+    pub fn url(&self) -> String {
+        let mut url = format!("{PREFIX}port={}", self.port);
+        for ip in &self.ips {
+            url.push_str(&format!("&ip={ip}"));
+        }
+        format!("{url}&token={}", URL_SAFE_NO_PAD.encode(self.key))
+    }
+
+    pub fn parse(link: &str) -> Result<Self, &'static str> {
+        if link.len() > 8192
+            || !link.starts_with(PREFIX)
+            || link.bytes().any(|c| !c.is_ascii_graphic() || c == b'#')
+        {
+            return Err(INVALID);
+        }
+        let url = tauri::Url::parse(link).map_err(|_| INVALID)?;
+        let mut ips = Vec::new();
+        let mut port = None;
+        let mut key = None;
+        for (name, value) in url.query_pairs() {
+            match name.as_ref() {
+                "port" if port.is_none() => {
+                    let n = value.parse::<u16>().map_err(|_| INVALID)?;
+                    if n < 1024 {
+                        return Err(INVALID);
+                    }
+                    port = Some(n);
+                }
+                "ip" if ips.len() < MAX_ADDRESSES => {
+                    let ip = value.parse::<IpAddr>().map_err(|_| INVALID)?;
+                    if !usable(ip) || ips.contains(&ip) {
+                        return Err(INVALID);
+                    }
+                    ips.push(ip);
+                }
+                "token" if key.is_none() => {
+                    key = Some(
+                        URL_SAFE_NO_PAD
+                            .decode(value.as_bytes())
+                            .map_err(|_| INVALID)?
+                            .try_into()
+                            .map_err(|_| INVALID)?,
+                    );
+                }
+                _ => return Err(INVALID),
+            }
+        }
+        if ips.is_empty() {
+            return Err(INVALID);
+        }
+        Ok(Self {
+            ips,
+            port: port.ok_or(INVALID)?,
+            key: key.ok_or(INVALID)?,
+        })
+    }
+
+    pub fn endpoints(&self) -> Vec<SocketAddr> {
+        let mut targets = Vec::new();
+        let mut scoped = Vec::new();
+        for &ip in &self.ips {
+            if let IpAddr::V6(v6) = ip {
+                if v6.is_unicast_link_local() {
+                    scoped.push(v6);
+                    continue;
+                }
+            }
+            targets.push(SocketAddr::new(ip, self.port));
+        }
+        // Interface indices belong to the joining machine, not the sender.
+        if !scoped.is_empty() {
+            let mut indices: Vec<_> = interfaces()
+                .unwrap_or_default()
+                .into_iter()
+                .filter_map(|(ip, index)| (ip.is_ipv6() && index != 0).then_some(index))
+                .collect();
+            indices.sort_unstable();
+            indices.dedup();
+            for index in indices {
+                for &ip in &scoped {
+                    if targets.len() >= MAX_ADDRESSES * 2 {
+                        return targets;
+                    }
+                    targets.push(SocketAddr::V6(SocketAddrV6::new(ip, self.port, 0, index)));
+                }
+            }
+        }
+        targets
+    }
+}
+
+fn interfaces() -> io::Result<Vec<(IpAddr, u32)>> {
+    let mut size = 15 * 1024;
+    for _ in 0..3 {
+        // GetAdaptersAddresses returns a linked list whose nodes point into this aligned buffer.
+        let mut storage = vec![0u64; (size as usize).div_ceil(8)];
+        let mut adapter = storage.as_mut_ptr().cast::<IP_ADAPTER_ADDRESSES_LH>();
+        unsafe {
+            let result = GetAdaptersAddresses(
+                AF_UNSPEC.into(),
+                GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER,
+                std::ptr::null(),
+                adapter,
+                &mut size,
+            );
+            if result == ERROR_BUFFER_OVERFLOW {
+                continue;
+            }
+            if result != 0 {
+                return Err(io::Error::from_raw_os_error(result as i32));
+            }
+            let mut result = Vec::new();
+            while let Some(nic) = adapter.as_ref() {
+                adapter = nic.Next;
+                if nic.OperStatus != IfOperStatusUp {
+                    continue;
+                }
+                let mut current = nic.FirstUnicastAddress;
+                while let Some(item) = current.as_ref() {
+                    current = item.Next;
+                    if item.DadState != IpDadStatePreferred && item.DadState != IpDadStateDeprecated
+                    {
+                        continue;
+                    }
+                    let addr = item.Address.lpSockaddr;
+                    if addr.is_null() {
+                        continue;
+                    }
+                    let len = item.Address.iSockaddrLength;
+                    let ip = match (*addr).sa_family {
+                        AF_INET if len >= size_of::<SOCKADDR_IN>() as i32 => {
+                            IpAddr::V4(Ipv4Addr::from(
+                                (*addr.cast::<SOCKADDR_IN>())
+                                    .sin_addr
+                                    .S_un
+                                    .S_addr
+                                    .to_ne_bytes(),
+                            ))
+                        }
+                        AF_INET6 if len >= size_of::<SOCKADDR_IN6>() as i32 => IpAddr::V6(
+                            Ipv6Addr::from((*addr.cast::<SOCKADDR_IN6>()).sin6_addr.u.Byte),
+                        ),
+                        _ => continue,
+                    };
+                    if usable(ip) {
+                        result.push((ip, nic.Ipv6IfIndex));
+                    }
+                }
+            }
+            return Ok(result);
+        }
+    }
+    Err(io::Error::other("Network interfaces changed repeatedly"))
+}

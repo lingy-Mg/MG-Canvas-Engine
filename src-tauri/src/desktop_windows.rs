@@ -36,6 +36,7 @@ pub struct ProjectUpload {
 
 #[derive(Default)]
 pub struct ProjectWindow {
+    pub sharing: super::collaboration::Sharing,
     pub queue: Queue,
     pub files: tokio::sync::Mutex<ProjectFiles>,
     pub opening: tokio::sync::Mutex<()>,
@@ -337,6 +338,7 @@ impl Windows {
             if window.label != label {
                 return true;
             }
+            window.state.sharing.reset();
             window.state.queue.close();
             false
         });

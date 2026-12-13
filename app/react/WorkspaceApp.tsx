@@ -22,6 +22,7 @@ import {usesNativeWorkspace,usesWindowsProjectFiles} from "../desktop-bridge.ts"
 import {isAndroidApp} from "../android-files.ts";
 import {PhoneCommandSheet} from "./PhoneCommandSheet.tsx";
 import {ElementNotes} from "./ElementNotes.tsx";
+import {SharePointers} from "./DesktopSharing.tsx";
 
 function ContextMenu({submenu=false}:{submenu?:boolean}){
   const ui=useWorkspace(),items=useView(submenu?ui.submenu:ui.menu);
@@ -53,6 +54,7 @@ export function WorkspaceApp({source}:{source:WorkspaceSource}){
       {desktop&&<DesktopOnboarding/>}
       {!native&&<><WorkspaceHeader android={android}/><LayersPanel/></>}
       <CanvasViewport bind={bind}>
+        {desktop&&<SharePointers/>}
         {native&&<NativeCanvasControls floatingSettings={!desktop}/>}
         {desktop&&<Control as="button" id="desktop-theme-toggle" className="workspace-command" type="button" aria-label="切换明暗模式">
           <HeaderGlyph name="sun"/><HeaderGlyph name="moon"/>

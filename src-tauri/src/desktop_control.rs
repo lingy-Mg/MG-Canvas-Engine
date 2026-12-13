@@ -46,6 +46,7 @@ pub const ARGUMENT_LIMIT: usize = 1024 * 1024;
 pub enum Request {
     Focus,
     NewWindow,
+    Join { link: String },
     Tools,
     Call { name: String, arguments: Value },
     Open { path: std::path::PathBuf },

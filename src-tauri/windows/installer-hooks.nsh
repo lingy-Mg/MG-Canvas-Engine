@@ -30,6 +30,10 @@ InstallDirRegKey HKCU "${LEGACY_UNINSTALL}" "InstallLocation"
 !macroend
 
 !macro NSIS_HOOK_POSTINSTALL
+  WriteRegStr HKCU "Software\Classes\mgcanvas" "" "URL:Map It Out"
+  WriteRegStr HKCU "Software\Classes\mgcanvas" "URL Protocol" ""
+  WriteRegStr HKCU "Software\Classes\mgcanvas\DefaultIcon" "" '"$INSTDIR\${MAINBINARYNAME}.exe",0'
+  WriteRegStr HKCU "Software\Classes\mgcanvas\shell\open\command" "" '$\"$INSTDIR\${MAINBINARYNAME}.exe$\" $\"%1$\"'
   ReadRegStr $R0 HKCU "${LEGACY_UNINSTALL}" "MainBinaryName"
   ReadRegStr $R1 HKCU "${LEGACY_UNINSTALL}" "InstallLocation"
   ${If} $R0 == "${MAINBINARYNAME}.exe"
@@ -40,6 +44,13 @@ InstallDirRegKey HKCU "${LEGACY_UNINSTALL}" "InstallLocation"
     ReadRegStr $R0 HKCU "Software\mgcanvas\MG Canvas" ""
     ${IfThen} $R0 == $INSTDIR ${|} DeleteRegValue HKCU "Software\mgcanvas\MG Canvas" "" ${|}
     DeleteRegKey /ifempty HKCU "Software\mgcanvas\MG Canvas"
+  ${EndIf}
+!macroend
+
+!macro NSIS_HOOK_PREUNINSTALL
+  ReadRegStr $R0 HKCU "Software\Classes\mgcanvas\shell\open\command" ""
+  ${If} $R0 == '$\"$INSTDIR\${MAINBINARYNAME}.exe$\" $\"%1$\"'
+    DeleteRegKey HKCU "Software\Classes\mgcanvas"
   ${EndIf}
 !macroend
 

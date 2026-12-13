@@ -5,6 +5,8 @@ import type {MindOutlineView} from "../mind-outline-editor.ts";
 import type {ElementNoteView} from "../element-note-view.ts";
 import type {PracticeStep} from "../book-swap-practice.ts";
 import type {DesktopMenu} from "../desktop-menus.ts";
+import type {ShareView} from "../desktop-sharing.ts";
+import type {PointerView} from "../share-presence.ts";
 
 export type ControlState = {
   caption?:string; selected?:boolean; hidden?:boolean; disabled?:boolean; inert?:boolean;
@@ -32,6 +34,8 @@ export type MenuEntry={key:string;label?:string;shortcut?:string;disabled?:boole
 export type DesktopFilePage="start"|"recover"|"export"|"ai";
 type AndroidMenuPage="menu"|"settings"|"tablet-settings";
 export class WorkspaceUI {
+  readonly sharing=new ViewState<ShareView>({mode:"idle",people:[]});
+  readonly pointers=new ViewState<readonly PointerView[]>([]);
   readonly frameMeter=new ViewState<FrameMeterView|undefined>(undefined);
   readonly layers=new ViewState<readonly LayerEntry[]>([]);
   readonly searchVersion=new ViewState(0);

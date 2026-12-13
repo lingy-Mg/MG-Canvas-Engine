@@ -71,6 +71,8 @@ npx skills add lingy-Mg/MG-Canvas-Engine --skill mg-canvas-diagrams -a codex -a 
 
 ## 本地开发
 
+Windows 开发版支持[局域网实时协作](docs/Collaboration.md)。在右上角点「共享 → 共享此窗口」生成邀请。同伴确认加入后能一起编辑画板，看到彼此的指针和操作预览。不同窗口分别管理共享，停止后原链接失效。
+
 日常使用和人工验收请启动 Windows 桌面程序 `mg-canvas-desktop.exe`。调试网页入口需要 Node.js 24.3 或更高版本。在源码根目录运行以下命令，再打开终端给出的本机地址。
 
 ```sh

@@ -1,0 +1,287 @@
+//! One transport per workbench. Only authenticated application frames reach the editor.
+mod invite;
+#[cfg(test)]
+mod tests;
+mod wire;
+
+pub use invite::Invite;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use socket2::{Domain, Socket, Type};
+use std::{
+    collections::HashMap,
+    io,
+    net::SocketAddr,
+    sync::{
+        atomic::{AtomicU32, Ordering},
+        Arc, Mutex,
+    },
+    time::Duration,
+};
+use tokio::{
+    net::{TcpListener, TcpStream},
+    sync::mpsc,
+    task::{JoinHandle, JoinSet},
+    time::timeout,
+};
+use wire::Connection;
+
+const CLOSED: &str = "共享已结束。";
+const MAX_CONNECTIONS: usize = 16;
+const HANDSHAKE: Duration = Duration::from_secs(4);
+const IO_TIMEOUT: Duration = Duration::from_secs(35);
+type Peers = Arc<Mutex<HashMap<u32, mpsc::Sender<String>>>>;
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum Action {
+    Pending,
+    Open { link: String },
+    Host { id: String },
+    Join { id: String, link: String },
+    Send { id: String, peer: u32, data: String },
+    Receive { id: String },
+    Disconnect { id: String, peer: u32 },
+    Stop { id: String },
+}
+
+#[derive(Serialize, Debug)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+enum Event {
+    Connected { peer: u32 },
+    Data { peer: u32, data: String },
+    Left { peer: u32 },
+}
+
+struct Session {
+    id: String,
+    peers: Peers,
+    events: Arc<tokio::sync::Mutex<mpsc::Receiver<Event>>>,
+    task: JoinHandle<()>,
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+#[derive(Default)]
+pub struct Sharing {
+    invitation: Mutex<Option<String>>,
+    session: Mutex<Option<Session>>,
+}
+
+impl Sharing {
+    pub fn invite(&self, link: String) {
+        *self.invitation.lock().unwrap() = Some(link);
+    }
+
+    pub fn reset(&self) {
+        self.session.lock().unwrap().take();
+    }
+
+    fn start(&self, id: String, invitation: Option<Invite>) -> Result<Value, String> {
+        let mut current = self.session.lock().unwrap();
+        if current.is_some() || id.is_empty() || id.len() > 64 {
+            return Err("此窗口已在共享中。".into());
+        }
+        let peers = Peers::default();
+        let (events, rx) = mpsc::channel(32);
+        let (task, info) = match invitation {
+            None => {
+                let (server, dual) = listener().map_err(|_| "无法开启共享端口。")?;
+                let port = server
+                    .local_addr()
+                    .map_err(|_| "无法获取共享端口。")?
+                    .port();
+                let key = wire::random().map_err(|_| "无法生成临时密钥。")?;
+                let invite = Invite::local(port, dual, key)?;
+                let info = json!({"link":invite.url(),"port":port,"ips":invite.ips});
+                (
+                    tokio::spawn(serve(server, key, peers.clone(), events)),
+                    info,
+                )
+            }
+            Some(invite) => {
+                let outgoing = peers.clone();
+                let task = tokio::spawn(async move {
+                    if let Ok(Ok(connection)) =
+                        timeout(Duration::from_secs(15), connect(invite)).await
+                    {
+                        run_peer(0, connection, outgoing, events).await;
+                    }
+                });
+                (task, Value::Null)
+            }
+        };
+        *current = Some(Session {
+            id,
+            peers,
+            events: Arc::new(tokio::sync::Mutex::new(rx)),
+            task,
+        });
+        Ok(info)
+    }
+
+    fn current<T>(&self, id: &str, read: impl FnOnce(&Session) -> T) -> Result<T, String> {
+        let session = self.session.lock().unwrap();
+        session
+            .as_ref()
+            .filter(|s| s.id == id)
+            .map(read)
+            .ok_or_else(|| CLOSED.into())
+    }
+
+    pub async fn handle(&self, action: Action) -> Result<Value, String> {
+        match action {
+            Action::Pending => {
+                if let Some(link) = self.invitation.lock().unwrap().take() {
+                    let invite = Invite::parse(&link)?;
+                    return Ok(json!({"link":link,"port":invite.port,"ips":invite.ips}));
+                }
+            }
+            Action::Open { .. } => return Err(invite::INVALID.into()),
+            Action::Host { id } => return self.start(id, None),
+            Action::Join { id, link } => return self.start(id, Some(Invite::parse(&link)?)),
+            Action::Stop { id } => {
+                let mut session = self.session.lock().unwrap();
+                if session.as_ref().is_some_and(|s| s.id == id) {
+                    session.take();
+                }
+            }
+            Action::Receive { id } => {
+                let events = self.current(&id, |s| s.events.clone())?;
+                let event = events.lock().await.recv().await.ok_or(CLOSED)?;
+                return Ok(json!(event));
+            }
+            Action::Disconnect { id, peer } => {
+                self.current(&id, |s| {
+                    s.peers.lock().unwrap().remove(&peer);
+                })?;
+            }
+            Action::Send { id, peer, data } => {
+                if data.is_empty() || data.len() > wire::MAX_FRAME {
+                    return Err("共享数据过长。".into());
+                }
+                let tx = self
+                    .current(&id, |s| s.peers.lock().unwrap().get(&peer).cloned())?
+                    .ok_or(CLOSED)?;
+                timeout(IO_TIMEOUT, tx.send(data))
+                    .await
+                    .map_err(|_| CLOSED)?
+                    .map_err(|_| CLOSED)?;
+            }
+        }
+        Ok(Value::Null)
+    }
+}
+
+fn listener() -> io::Result<(TcpListener, bool)> {
+    let ipv6 = || -> io::Result<TcpListener> {
+        let socket = Socket::new(Domain::IPV6, Type::STREAM, None)?;
+        socket.set_only_v6(false)?;
+        socket.bind(&SocketAddr::from(([0u16; 8], 0)).into())?;
+        socket.listen(32)?;
+        socket.set_nonblocking(true)?;
+        TcpListener::from_std(socket.into())
+    };
+    if let Ok(server) = ipv6() {
+        return Ok((server, true));
+    }
+    let socket = std::net::TcpListener::bind(("0.0.0.0", 0))?;
+    socket.set_nonblocking(true)?;
+    Ok((TcpListener::from_std(socket)?, false))
+}
+
+async fn serve(server: TcpListener, key: [u8; 32], peers: Peers, events: mpsc::Sender<Event>) {
+    let mut clients = JoinSet::new();
+    let next_member = Arc::new(AtomicU32::new(1));
+    loop {
+        let Ok((socket, _)) = server.accept().await else {
+            return;
+        };
+        while clients.try_join_next().is_some() {}
+        if clients.len() >= MAX_CONNECTIONS {
+            continue;
+        }
+        let next_member = next_member.clone();
+        let peers = peers.clone();
+        let events = events.clone();
+        clients.spawn(async move {
+            if let Ok(Ok(connection)) =
+                timeout(HANDSHAKE, wire::handshake(socket, &key, true)).await
+            {
+                let id = next_member.fetch_add(1, Ordering::Relaxed);
+                run_peer(id, connection, peers, events).await;
+            }
+        });
+    }
+}
+
+async fn connect(invite: Invite) -> io::Result<Connection> {
+    let mut candidates = invite.endpoints().into_iter();
+    let mut attempts = JoinSet::new();
+    loop {
+        while attempts.len() < 6 {
+            let Some(addr) = candidates.next() else {
+                break;
+            };
+            let key = invite.key;
+            attempts.spawn(timeout(HANDSHAKE, async move {
+                let socket = TcpStream::connect(addr).await?;
+                wire::handshake(socket, &key, false).await
+            }));
+        }
+        match attempts.join_next().await {
+            Some(Ok(Ok(Ok(mut connection)))) => {
+                connection.tx.send(&mut connection.socket, &[]).await?;
+                return Ok(connection);
+            }
+            None => return Err(io::Error::other("No reachable peer")),
+            _ => {}
+        }
+    }
+}
+
+async fn run_peer(peer: u32, connection: Connection, peers: Peers, events: mpsc::Sender<Event>) {
+    let Connection {
+        socket,
+        mut rx,
+        mut tx,
+    } = connection;
+    let (mut read, mut write) = socket.into_split();
+    let (out, mut outgoing) = mpsc::channel::<String>(8);
+    peers.lock().unwrap().insert(peer, out);
+    if events.send(Event::Connected { peer }).await.is_err() {
+        return;
+    }
+    let incoming = events.clone();
+    let mut tasks = JoinSet::new();
+    tasks.spawn(async move {
+        while let Ok(Ok(data)) = timeout(IO_TIMEOUT, rx.read(&mut read)).await {
+            if !data.is_empty() && incoming.send(Event::Data { peer, data }).await.is_err() {
+                break;
+            }
+        }
+    });
+    tasks.spawn(async move {
+        loop {
+            let data = match timeout(Duration::from_secs(10), outgoing.recv()).await {
+                Ok(Some(data)) => data,
+                Ok(None) => break,
+                Err(_) => String::new(),
+            };
+            if !matches!(
+                timeout(IO_TIMEOUT, tx.send(&mut write, data.as_bytes())).await,
+                Ok(Ok(()))
+            ) {
+                break;
+            }
+        }
+    });
+    tasks.join_next().await;
+    tasks.shutdown().await;
+    peers.lock().unwrap().remove(&peer);
+    let _ = events.send(Event::Left { peer }).await;
+}

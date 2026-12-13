@@ -138,6 +138,8 @@ import { attachBridge, watchInspector } from "./cli-bridge.ts";
 import {attachDesktopBridge,bindDesktopProject,checkpointDesktop,closeDesktopProject,desktopProjectPreferences,desktopProjectUpdate,isNewNativeWindow,listDesktopDrafts,newDesktopProject,openDesktopFile,openDesktopMindMap,readDesktopDraft,readDesktopProjectData,saveDesktopExport,saveDesktopProject,setDesktopTheme,showDesktopProjectRecovery,usesNativeWorkspace,usesWindowsProjectFiles} from "./desktop-bridge.ts";
 import {desktopMaximized,isPracticeWindow,minimizeDesktopWindow,toggleDesktopMaximized} from "./desktop-bridge.ts";
 import type {DesktopFilePage} from "./react/workspace-ui.ts";
+import {attachSharing} from "./desktop-sharing.ts";
+import {sketch} from "./share-presence.ts";
 import type {DesktopOpen,DesktopPreferenceChange,DesktopRecovery,DesktopSavedProject,DesktopSaveMode} from "./desktop-bridge.ts";
 import {androidClipboard,isAndroidApp,saveAndroidFile} from "./android-files.ts";
 import {abortOnEither} from "../platform/abort-signal.ts";
@@ -245,6 +247,7 @@ const editor = new EditorSession(startingBoard,{ offset:{ x:0,y:0 },zoom:1 },pre
 let projectNames:ProjectNames=practice?{title:"换书日练习"}:{};
 let projectEncoding:ProjectEncoding="legacy";
 let desktopFileId:string|undefined;
+let sharedCopy=false;
 let desktopAutoNamed=false,desktopAutomaticName:string|undefined;
 const workbenchTitle=document.title;
 function updateProjectHeading(){
@@ -4112,7 +4115,7 @@ async function writeDesktopCheckpoint():Promise<string|null>{
   };
   const nodeName=desktopNodeName();
   const needsName=Boolean(nodeName&&(!fileId&&revision>0||desktopAutoNamed&&nodeName!==desktopAutomaticName));
-  if((practice&&!fileId)||!needsName||!nodeName||draft||desktopLabelDraft?.matches(":focus")||saving||closeMode!=="desktop")return checkpoint();
+  if(((practice||sharedCopy)&&!fileId)||!needsName||!nodeName||draft||desktopLabelDraft?.matches(":focus")||saving||closeMode!=="desktop")return checkpoint();
   try{
     const pinned=canSaveManifest(fileId,resources)?assets.captureSnapshot(doc):undefined;
     let result:DesktopSavedProject|null=null;
@@ -4143,14 +4146,14 @@ function saveToProjectFile(mode?:DesktopSaveMode,reason?:"switching"|"shutdown")
       // still needs a checkpoint in case it is left open or cancelled.
       await desktopAutosave?.waitForWrite();
       if(lifetime.signal.aborted||generation!==editor.generation)return false;
-      const policy=practice&&!desktopFileId?"choose":readDesktopCloseMode();
+      const policy=(practice||sharedCopy)&&!desktopFileId?"choose":readDesktopCloseMode();
       const automatic=policy==="desktop"&&(desktopAutoNamed||!desktopFileId);
       const target=mode??(automatic?"automatic":desktopFileId?"current":policy);
       if(target==="choose"&&reason!=="shutdown")await desktopAutosave?.flush();
       if(lifetime.signal.aborted||generation!==editor.generation)return false;
       const revision=editor.history.revision,nodeName=desktopNodeName();
       const fallbackName=projectNames.fileName?.replace(/\.(mgcanvas|json)$/i,"")||projectNames.title||"未命名";
-      const suggestedName=desktopFileId?(target==="automatic"?nodeName??"":fallbackName):practice?fallbackName:nodeName??fallbackName;
+      const suggestedName=desktopFileId?(target==="automatic"?nodeName??"":fallbackName):practice||sharedCopy?fallbackName:nodeName??fallbackName;
       const boundTarget=target==="current"||target==="automatic";
       const fileId=desktopFileId,doc=editor.doc,assets=vault,names=projectNames,resources=savedResources(doc,assets);
       const unchanged=Boolean(fileId&&!desktopChanged&&boundTarget);
@@ -4369,7 +4372,7 @@ function adopt(project:ProjectPackage,saved:boolean,names:ProjectNames=project,d
     install?:(saved:boolean)=>void,refreshAssets?:AssetVault){
   if(lifetime.signal.aborted)return;
   const staged=refreshAssets??new AssetVault(project.assets);
-  practice=undefined;centerPracticeOnOpen=false;ui.onboarding.set(undefined);
+  sharedCopy=false;practice=undefined;centerPracticeOnOpen=false;ui.onboarding.set(undefined);
   const selection=refreshAssets&&editor.doc.id===project.document.id?editor.selectedIds:undefined;
   pictureImports.cancel();pictureBackpressure=false;
   elementNoteBubbles.clearSelection();
@@ -5042,7 +5045,7 @@ async function requestDesktopClose(){
     await desktopAutosave!.waitForWrite();
     if(desktopChanged&&(desktopFileId||desktopImported||editor.history.revision>0)){
       const policy=readDesktopCloseMode();
-      const choosePath=!desktopFileId&&(practice||policy==="choose");
+      const choosePath=!desktopFileId&&(practice||sharedCopy||policy==="choose");
       if(choosePath){
         const choice=await chooseDialog(required<HTMLDialogElement>("desktop-close-unsaved"),lifetime.signal);
         if(choice==="discard"){
@@ -5776,6 +5779,22 @@ if(embeddedProject)adopt(decodeProject(embeddedProject),false);
 if(!bridgePage){
   const ready=startBrowserWorkspace().finally(()=>{if(lifetime.signal.aborted)return;updateStatus();void exposeCanvasTools(window,document,canvasTools,lifetime.signal);});
   if(desktop){
+    attachSharing({
+      ui,editor,canvas,signal:lifetime.signal,vault:()=>vault,
+      blocked:()=>choosingDesktopFile||canvasBlockers().some(reason=>reason!=="PATH_TOOL"),
+      blank:()=>!desktopFileId&&!desktopChanged&&!editor.history.revision&&!editor.doc.order.length,
+      adopt(project){adopt(project,true,{title:"共享画板"});sharedCopy=true;},
+      preview(at,pressed){
+        const patch=displayPatch(),ids=editor.preview?.ids??editor.selectedIds;
+        const boxes=editor.marquee?[editor.marquee]:ids.slice(0,16).flatMap(id=>{
+          const bounds=projector.group(id,patch)?.bounds;
+          return bounds?[bounds]:[];
+        });
+        const stroke=flow.working?flow.decor({width,height}).draft?.slice(0,192)??[]:sketch(ink.draft);
+        const action=stroke.length||flow.working?"draw":textOverlay.active?"write":editor.preview?"move":pressed?"press":"select";
+        return {at,boxes,stroke,action};
+      },
+    });
     attachDesktopBridge({signal:lifetime.signal,ready,tools:canvasTools,open:openDesktopProject,snapshot:async()=>{
       const {revision}=currentLocalCommands().status(),names=projectNames;
       const encoded=await desktopProjectWire(editor.doc,vault,names,lifetime.signal);

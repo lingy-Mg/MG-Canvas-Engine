@@ -1,0 +1,79 @@
+import {assertDocument,contentVersion,freezeData,isId,isRecord,schemaForContent} from "./document.ts";
+import type {BoardAsset,BoardDocument,BoardObject,GroupMembers,Id,ValidatedDocument} from "./document.ts";
+import type {ChangeSet} from "./history.ts";
+
+/** Exact committed values, including automatic connector changes and undo. Normal
+ * insertions append to the receiver's order so two independent inserts commute. */
+export type Revision=Readonly<{
+  put:readonly BoardObject[];remove:readonly Id[];
+  assets:readonly BoardAsset[];drop:readonly Id[];
+  order?:readonly Id[];groups?:GroupMembers|null;theme?:string;
+}>;
+
+export function revisionBetween(before:BoardDocument,after:BoardDocument,change:ChangeSet):Revision{
+  const deleted=new Set(change.removed);
+  const natural=change.orderChanged?[...before.order.filter(id=>!deleted.has(id)),...change.added]:before.order;
+  return {
+    put:[...change.updated,...change.added].map(id=>after.objects[id]),remove:change.removed,
+    assets:change.assetsChanged.flatMap(id=>after.assets[id]??[]),
+    drop:change.assetsChanged.filter(id=>!after.assets[id]),
+    ...(natural.some((id,i)=>id!==after.order[i])?{order:after.order}:{}),
+    ...(change.groupsChanged?{groups:after.flowGroups?.members??null}:{}),
+    ...(change.themeChanged?{theme:after.theme}:{}),
+  };
+}
+
+export function revisionKeys(revision:Revision):string[]{
+  return [
+    ...revision.put.map(item=>"object/"+item.id),...revision.remove.map(id=>"object/"+id),
+    ...revision.assets.map(item=>"asset/"+item.id),...revision.drop.map(id=>"asset/"+id),
+    ...(revision.groups!==undefined?["groups"]:[]),...(revision.theme!==undefined?["theme"]:[]),
+    ...(revision.order?["order"]:[]),
+  ];
+}
+
+function invalid():never{throw new Error("画板变更无效。");}
+
+/** Consume an owned, decoded revision. Validate the whole candidate before publishing it. */
+export function applyRevision(doc:BoardDocument,revision:Revision):ValidatedDocument{
+  if(!isRecord(revision))invalid();
+  const {put,remove,assets,drop,theme,order,groups}=revision;
+  if(![put,remove,assets,drop].every(Array.isArray)||
+    order!==undefined&&!Array.isArray(order)||groups!==undefined&&groups!==null&&!isRecord(groups)||
+    theme!==undefined&&typeof theme!=="string")invalid();
+  const objects:Record<string,BoardObject>=Object.assign(Object.create(null),doc.objects);
+  const added:Id[]=[],changed=new Set<Id>();
+  for(const id of remove){
+    if(!isId(id)||!objects[id])invalid();
+    delete objects[id];changed.add(id);
+  }
+  for(const item of put){
+    if(!isRecord(item)||!isId(item.id)||changed.has(item.id))invalid();
+    if(!objects[item.id])added.push(item.id);
+    changed.add(item.id);objects[item.id]=item;
+  }
+  const resources:Record<string,BoardAsset>=Object.assign(Object.create(null),doc.assets);
+  for(const id of drop){
+    if(!isId(id)||!resources[id])invalid();
+    delete resources[id];
+  }
+  for(const meta of assets){
+    if(!isRecord(meta)||!isId(meta.id)||doc.assets[meta.id]||resources[meta.id])invalid();
+    resources[meta.id]=meta;
+  }
+  const members=groups===undefined?doc.flowGroups?.members:groups;
+  const needed=contentVersion(Object.values(objects));
+  const base=needed===1&&(doc.flowGroups?.baseVersion??doc.schemaVersion)===2?2:needed;
+  const next:BoardDocument={
+    id:doc.id,theme:theme??doc.theme,objects,assets:assets.length||drop.length?resources:doc.assets,
+    schemaVersion:schemaForContent(base,!!members),
+    ...(members?{flowGroups:{baseVersion:base,members}}:{}),
+    order:order??(remove.length||added.length?[...doc.order.filter(id=>objects[id]),...added]:doc.order),
+  };
+  assertDocument(next);
+  for(const item of put)freezeData(item);
+  for(const asset of assets)freezeData(asset);
+  if(next.flowGroups)freezeData(next.flowGroups);
+  Object.freeze(next.objects);Object.freeze(next.order);Object.freeze(next.assets);
+  return Object.freeze(next) as ValidatedDocument;
+}

@@ -1,5 +1,6 @@
 import { assertDocument, DocumentValidationError,isRecord,contentVersion, freezeData, has, isBox,isPoint,objectById,readDocument,resolveEndpoint,schemaForContent,validSectionBox,zeroLengthConnector } from "./document.ts";
 import { hasIntegerGeometry } from "./document-grid.ts";
+import {applyRevision,revisionBetween} from "./revision.ts";
 import { onGrid } from "./geometry.ts";
 import { validInkGeometry } from "../features/ink.ts";
 import type { BoardAsset,BoardDocument,BoardObject,GroupMembers,Id,ValidatedDocument } from "./document.ts";
@@ -18,7 +19,7 @@ export type ChangeSet = Readonly<{
   invalidatedMaps: readonly Id[]; invalidatedConnectors: readonly Id[];
   assetsChanged: readonly Id[]; groupsChanged?:boolean; orderChanged: boolean; themeChanged: boolean;
 }>;
-type Frame = Readonly<{label:string;forward:ChangeSet;assets:BoardDocument["assets"]}&(
+type Frame = Readonly<{label:string;forward:ChangeSet;assets:BoardDocument["assets"];tailBase?:BoardDocument}&(
   {kind:"snapshot";doc:BoardDocument}|
   {kind:"geometry";source:WeakRef<BoardDocument>;objects:readonly BoardObject[]}
 )>;
@@ -197,12 +198,52 @@ export function dispatch(state: History, transaction: Transaction): HistoryResul
     changeSet,
   };
 }
+/** Only the top undo/redo target needs to be ready. Keep the original base of
+ * the remaining stack so multiple incoming changes cost one rebase per side. */
+function rebaseTop(stack:readonly Frame[],before:BoardDocument,after:BoardDocument,
+    change=diffDocuments(before,after)):Frame[]{
+  const entry=stack.at(-1);
+  if(!entry)return [];
+  const local=entry.forward;
+  const touched=new Set([...change.added,...change.updated,...change.removed]);
+  const resources=new Set(change.assetsChanged);
+  if(local.themeChanged&&change.themeChanged||local.groupsChanged&&change.groupsChanged||
+    local.assetsChanged.some(id=>resources.has(id))||
+    [local.added,local.updated,local.removed].some(ids=>ids.some(id=>touched.has(id))))return [];
+  const source=restoreFrame(before,entry),revision=revisionBetween(before,after,change);
+  // The snapshot preceding a local append has no slot for that object.
+  const order=revision.order?.filter(id=>source.objects[id]||touched.has(id));
+  let target:ValidatedDocument;
+  try{target=applyRevision(source,order?{...revision,order}:revision);}
+  catch{
+    // E.g. undoing an insertion would orphan another editor's connector.
+    return [];
+  }
+  checkedDocuments.add(target);
+  const top=frame(entry.label,target,local,entry.kind==="geometry");
+  return stack.length===1?[top]:[...stack.slice(0,-1),Object.freeze({...top,tailBase:entry.tailBase??source})];
+}
+function remainingFrames(stack:readonly Frame[],target:Frame,doc:BoardDocument):Frame[]{
+  const rest=stack.slice(0,-1);
+  return target.tailBase?rebaseTop(rest,target.tailBase,doc):rest;
+}
+
+/** Remote edits never add local undo steps. */
+export function integrateDocument(state:History,doc:ValidatedDocument):HistoryResult {
+  if(doc.id!==state.doc.id)throw new Error("画板已切换。");
+  const changeSet=diffDocuments(state.doc,doc);
+  if(!hasChanges(changeSet))return {state,changeSet:unchanged};
+  checkedDocuments.add(doc);
+  return {state:asState(doc,state.revision+1,rebaseTop(state.past,state.doc,doc,changeSet),
+    rebaseTop(state.future,state.doc,doc,changeSet)),changeSet};
+}
+
 export function undo(state: History): HistoryResult {
   const target = state.past.at(-1);
   if (!target) return { state, changeSet: unchanged };
   const doc=restoreFrame(state.doc,target);
   return {
-    state: asState(doc, state.revision + 1, state.past.slice(0, -1), [...state.future, frame(target.label, state.doc, target.forward,target.kind==="geometry")]),
+    state: asState(doc, state.revision + 1, remainingFrames(state.past,target,doc), [...state.future, frame(target.label, state.doc, target.forward,target.kind==="geometry")]),
     changeSet: Object.freeze({...target.forward,added:target.forward.removed,removed:target.forward.added}),
   };
 }
@@ -211,7 +252,7 @@ export function redo(state: History): HistoryResult {
   if (!target) return { state, changeSet: unchanged };
   const doc=restoreFrame(state.doc,target);
   return {
-    state: asState(doc, state.revision + 1, appendCapped(state.past, frame(target.label, state.doc, target.forward,target.kind==="geometry")), state.future.slice(0, -1)),
+    state: asState(doc, state.revision + 1, appendCapped(state.past, frame(target.label, state.doc, target.forward,target.kind==="geometry")), remainingFrames(state.future,target,doc)),
     changeSet: target.forward,
   };
 }
