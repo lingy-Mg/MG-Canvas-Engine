@@ -1,6 +1,15 @@
 import {assertDocument,contentVersion,freezeData,isId,isRecord,schemaForContent} from "./document.ts";
 import type {BoardAsset,BoardDocument,BoardObject,GroupMembers,Id,ValidatedDocument} from "./document.ts";
-import type {ChangeSet} from "./history.ts";
+import type {ChangeSet,ReplayChange} from "./history.ts";
+
+// The snapshot preceding a local append has no slot for that object.
+export const replayRevision:ReplayChange=(source,before,after,change)=>{
+  const revision=revisionBetween(before,after,change);
+  if(!revision.order)return applyRevision(source,revision);
+  const touched=new Set([...change.added,...change.updated]);
+  const order=revision.order.filter(id=>source.objects[id]||touched.has(id));
+  return applyRevision(source,{...revision,order});
+};
 
 /** Exact committed values, including automatic connector changes and undo. Normal
  * insertions append to the receiver's order so two independent inserts commute. */

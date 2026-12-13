@@ -1,24 +1,15 @@
+import {createPortal,flushSync} from "react-dom";
+import {ViewState} from "./workspace-ui.ts";
+import type {WorkspaceUI} from "./workspace-ui.ts";
+import type {ShareView} from "../desktop-sharing.ts";
+import type {PointerView} from "../share-presence.ts";
 import {useState} from "react";
 import {memberColor,memberLabel} from "../share-presence.ts";
 import {Control,useView,useWorkspace} from "./Controls.tsx";
 import {HeaderGlyph} from "./HeaderCanvasActions.tsx";
 
-export function ShareButton(){
-  const {mode,people}=useView(useWorkspace().sharing);
-  const active=mode==="host"||mode==="guest";
-  const caption=active?people.length+" 人在线":mode==="joining"?"连接中":"共享";
-  return <Control as="button" type="button" id="desktop-share" className="workspace-command desktop-icon"
-    aria-haspopup="dialog" aria-controls="desktop-share-panel" aria-label={active?"共享 · "+caption:"共享"} title={active?caption+" · 管理共享":"局域网共享"}
-    data-active={active?"true":undefined}>
-    <svg className="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
-      <circle cx="9" cy="8" r="3.4"/><path d="M2.5 19.5V18a6.5 5 0 0 1 13 0v1.5M16 4.8a3.4 3.4 0 0 1 0 6.4m2 2.4q3.5 1.1 3.5 5.7"/>
-    </svg>
-    <span>{caption}</span>
-  </Control>;
-}
-
-export function ShareDialog(){
-  const ui=useWorkspace(),{mode,people,me,info,message}=useView(ui.sharing);
+function ShareDialog({view}:{view:ViewState<ShareView>}){
+  const ui=useWorkspace(),{mode,people,me,info,message}=useView(view);
   const [link,setLink]=useState("");
   const invitation=mode==="invitation",joining=mode==="joining",host=mode==="host";
   const close=()=>document.querySelector<HTMLDialogElement>("#desktop-share-panel")?.close();
@@ -76,9 +67,28 @@ export function ShareDialog(){
 }
 
 const actions={select:"",move:" · 拖动",draw:" · 绘制",write:" · 编辑",press:""};
-export function SharePointers(){
-  const ui=useWorkspace(),pointers=useView(ui.pointers);
-  const {notice}=useView(ui.sharing);
+
+export function mountSharing(ui:WorkspaceUI,viewport:HTMLElement){
+  const view=new ViewState<ShareView>({mode:"idle",people:[]});
+  const pointers=new ViewState<readonly PointerView[]>([]);
+  const panel=<>
+    <link rel="stylesheet" href="./app/share.css"/>
+    {createPortal(<ShareDialog view={view}/>,viewport.parentElement!)}
+    {createPortal(<SharePointers view={view} positions={pointers}/>,viewport)}
+  </>;
+  const refresh=()=>{
+    const {mode,people}=view.read();
+    const active=mode==="host"||mode==="guest";
+    const caption=active?people.length+" 人在线":mode==="joining"?"连接中":"共享";
+    ui.shareButton.set({caption,active,panel});
+  };
+  flushSync(refresh);
+  const unsubscribe=view.subscribe(refresh);
+  return {view,pointers,dispose(){unsubscribe();ui.shareButton.set({caption:"共享"});}};
+}
+
+function SharePointers({view,positions}:{view:ViewState<ShareView>;positions:ViewState<readonly PointerView[]>}){
+  const pointers=useView(positions),{notice}=useView(view);
   return <>
     {!!pointers.length&&<svg id="shared-pointers" aria-hidden="true" width="100%" height="100%">
       {pointers.map(({member,at,action,boxes,stroke})=>{

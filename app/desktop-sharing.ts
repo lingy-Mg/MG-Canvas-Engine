@@ -9,6 +9,8 @@ import {ShareStream} from "../platform/share-stream.ts";
 import {decodeBrowserImage,releaseBitmap} from "./image-cache.ts";
 import type {ProjectPackage} from "../platform/project.ts";
 import type {WorkspaceUI} from "./react/workspace-ui.ts";
+import {mountSharing} from "./react/DesktopSharing.tsx";
+export {sketch} from "./share-presence.ts";
 import {projectPointer,readPresence} from "./share-presence.ts";
 import type {Presence} from "./share-presence.ts";
 
@@ -19,12 +21,13 @@ export type ShareView={
 };
 type NativeEvent={kind:"connected"|"left";peer:number}|{kind:"data";peer:number;data:string};
 type Hooks=SharedEditor&{
-  ui:WorkspaceUI;canvas:HTMLCanvasElement;signal:AbortSignal;
+  ui:WorkspaceUI;canvas:HTMLCanvasElement;viewport:HTMLElement;signal:AbortSignal;
   blocked:()=>boolean;blank:()=>boolean;adopt:(project:ProjectPackage)=>void;
   preview:(at:Point,pressed:boolean)=>Presence;
 };
 type Message=Record<string,unknown>;
 type Room={
+  events:AbortController;
   id:string;generation:symbol;host?:HostBoard;guest?:GuestBoard;
   streams:Map<number,ShareStream>;pointers:Map<number,Presence>;
   queue:{peer:number;message:Message}[];buffered:number;
@@ -35,7 +38,8 @@ const disconnected="连接已断开，当前窗口保留本地副本。";
 const unavailable="无法加入。请检查邀请是否有效、网络是否互通，以及防火墙是否允许连接。";
 
 export function attachSharing(hooks:Hooks){
-  const {ui,editor,signal,canvas}=hooks,view=ui.sharing;
+  const {ui,editor,signal,canvas}=hooks;
+  const {view,pointers,dispose}=mountSharing(ui,hooks.viewport);
   const dialog=document.getElementById("desktop-share-panel") as HTMLDialogElement;
   let room:Room|undefined,applying=false,pendingGeneration=editor.generation;
   let noticeTimer=0,drainTimer=0,joinTimer=0,pointerTimer=0;
@@ -48,15 +52,16 @@ export function attachSharing(hooks:Hooks){
   const show=()=>{if(!dialog.open)dialog.showModal();};
   const paint=()=>{
     if(!room)return;
-    ui.pointers.set(Array.from(room.pointers,([member,p])=>projectPointer(member,p,editor.camera)));
+    pointers.set(Array.from(room.pointers,([member,p])=>projectPointer(member,p,editor.camera)));
   };
   function stop(reason?:string){
     const old=room;
     if(view.read().mode==="invitation")void command("cancel").catch(()=>{});
     room=undefined;clearTimeout(drainTimer);clearTimeout(joinTimer);clearTimeout(pointerTimer);pointerTimer=0;
+    old?.events.abort();mouse=undefined;pressed=false;
     for(const stream of old?.streams.values()??[])stream.close();
     if(old)void command("stop",{id:old.id}).catch(()=>{});
-    ui.pointers.set([]);view.set({mode:"idle",people:[],message:reason});
+    pointers.set([]);view.set({mode:"idle",people:[],message:reason});
     if(reason&&!signal.aborted)notify(reason);
   }
   function fail(r:Room){
@@ -74,12 +79,12 @@ export function attachSharing(hooks:Hooks){
       if(edit)r.streams.get(0)?.send(edit);
     }catch{stop("无法同步这次修改。已停止共享并保留当前画板。");}
   }
-  const unlisten=editor.listen(()=>{
-    if(!room||applying)return;
+  function changed(){
+    if(applying)return;
     local();
     if(room?.pointers.size)paint();
     schedulePointer();
-  });
+  }
 
   function broadcast(r:Room,message:object,pointer?:number){
     for(const [id,stream] of r.streams)if(id!==pointer)stream.send(message,pointer);
@@ -209,8 +214,9 @@ export function attachSharing(hooks:Hooks){
     if(hooks.blocked())return display({message:"请先完成当前编辑或文件操作。"});
     if(invitation&&(!hooks.blank()||editor.generation!==pendingGeneration))return stop("画板已更改，请重新打开邀请。");
     const id=allocateId("share");
-    const r:Room={id,generation:editor.generation,streams:new Map(),pointers:new Map(),queue:[],buffered:0};
+    const r:Room={id,events:new AbortController(),generation:editor.generation,streams:new Map(),pointers:new Map(),queue:[],buffered:0};
     room=r;
+    watch(r.events.signal);
     display({mode:invitation?"joining":"starting",message:undefined});
     try{
       const info=invitation?await command("join",{id}):await command<Invitation>("host",{id,localOnly});
@@ -236,18 +242,15 @@ export function attachSharing(hooks:Hooks){
     },40);
   }
   const hide=()=>{if(mouse){mouse=undefined;pressed=false;schedulePointer();}};
-  for(const type of ["pointerdown","pointermove","pointerup"] as const)canvas.addEventListener(type,event=>{
-    if(!room)return;
-    if(event.type==="pointerup"&&event.pointerType==="touch"){hide();return;}
-    mouse={x:event.clientX,y:event.clientY};pressed=!!event.buttons;schedulePointer();
-  },{capture:true,signal});
-  for(const type of ["pointerleave","pointercancel"])canvas.addEventListener(type,hide,{signal});
-  window.addEventListener("blur",hide,{signal});
-
-  ui.on("desktop-share","click",()=>{
-    document.querySelector<HTMLDialogElement>("#desktop-file-center")?.close();
-    show();
-  });
+  function watch(signal:AbortSignal){
+    signal.addEventListener("abort",editor.listen(changed),{once:true});
+    for(const type of ["pointerdown","pointermove","pointerup"] as const)canvas.addEventListener(type,event=>{
+      if(event.type==="pointerup"&&event.pointerType==="touch"){hide();return;}
+      mouse={x:event.clientX,y:event.clientY};pressed=!!event.buttons;schedulePointer();
+    },{capture:true,signal});
+    for(const type of ["pointerleave","pointercancel"])canvas.addEventListener(type,hide,{signal});
+    window.addEventListener("blur",hide,{signal});
+  }
   ui.on("share-host","click",()=>void start());
   ui.on("share-local","click",()=>void start(undefined,true));
   ui.on("share-add-local","click",async()=>{
@@ -280,10 +283,15 @@ export function attachSharing(hooks:Hooks){
       display({message:"请按 Ctrl+C 复制选中的链接。"});
     }
   });
-  signal.addEventListener("abort",()=>{unlisten();clearTimeout(noticeTimer);stop();},{once:true});
-  void command<Invitation|null>("pending").then(info=>{
-    if(!info||signal.aborted||room)return;
-    pendingGeneration=editor.generation;
-    display({mode:"invitation",info});show();
-  }).catch(()=>{});
+  signal.addEventListener("abort",()=>{clearTimeout(noticeTimer);stop();dispose();},{once:true});
+  return async (invited:boolean)=>{
+    if(invited){
+      const info=await command<Invitation|null>("pending");
+      if(!info||signal.aborted||room)return;
+      pendingGeneration=editor.generation;
+      display({mode:"invitation",info});
+    }
+    document.querySelector<HTMLDialogElement>("#desktop-file-center")?.close();
+    show();
+  };
 }

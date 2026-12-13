@@ -70,14 +70,14 @@ def add_member(host):
     return guest
 
 
-def launch(pw, gui, work, processes, name, arg):
+def launch(pw, gui, work, processes, name, arg=None):
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
     env = os.environ | {"MGCANVAS_INSTANCE": f"sharing-{uuid.uuid4()}", "TEMP": str(work), "TMP": str(work),
                         "WEBVIEW2_USER_DATA_FOLDER": str(work / name),
                         "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS": f"--remote-debugging-port={port}"}
-    process = subprocess.Popen([gui, arg], cwd=work, env=env)
+    process = subprocess.Popen([gui] if arg is None else [gui, arg], cwd=work, env=env)
     processes.append(process)
     deadline = time.monotonic() + 25
     while time.monotonic() < deadline and process.poll() is None:
@@ -158,6 +158,9 @@ def verify(pw, gui, work, output, processes):
     host, env = launch(pw, gui, work, processes, "primary", fixture("本机协作"))
     host.context.on("weberror", lambda e: errors.append(str(e.error)))
     expect(host.locator("#project-title")).to_have_text("本机协作")
+    expect(host.locator("#desktop-share-panel")).to_have_count(0)
+    assert not host.evaluate("""() => performance.getEntriesByType("resource")
+        .some(e=>e.name.endsWith("/sharing.js")||e.name.endsWith("/share.css"))""")
     panel(host)
     host.locator("#share-local").click()
     expect(host.locator("#share-add-local")).to_be_visible()

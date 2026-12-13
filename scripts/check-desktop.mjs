@@ -124,7 +124,7 @@ const staged = resolve(host, build.frontendDist);
 assert.deepEqual((await readdir(staged)).sort(), ["app", "brand-icon.png", "index.html", "png-render.html"]);
 assert.deepEqual(await readFile(resolve(staged, "brand-icon.png")), await readFile(resolve(root, "app/brand-icon.png")));
 assert.deepEqual((await readdir(resolve(staged, "app"))).sort(),
-  ["desktop-png.js", "main.js", "mindmap-pdf.js", "mindmap-pptx.js", "style.css"]);
+  ["desktop-png.js", "main.js", "mindmap-pdf.js", "mindmap-pptx.js", "share.css", "sharing.js", "style.css"]);
 for (const [path, references] of [
   ["index.html", ["./brand-icon.png", "./app/style.css", "./app/main.js"]],
   ["png-render.html", ["./app/desktop-png.js"]],
@@ -138,6 +138,11 @@ for (const [path, references] of [
 assert.deepEqual(await readFile(resolve(staged, "app/style.css")),
   await readFile(resolve(root, "dist/app/style.css")));
 const nativeEditor = await readFile(resolve(staged, "app/main.js"));
+const sharing = await readFile(resolve(staged, "app/sharing.js"));
+assert(nativeEditor.includes('import("./sharing.js")') && sharing.includes('from"./main.js"'));
+assert(!nativeEditor.includes("desktop_share") && sharing.includes("desktop_share"));
+assert.deepEqual(await readFile(resolve(staged, "app/share.css")), await readFile(resolve(root, "app/share.css")));
+assert(!(await read(resolve(staged, "app/style.css"))).includes("#shared-pointers"));
 const webEditor = await readFile(resolve(root, "dist/app/main.js"));
 assert(nativeEditor.length < webEditor.length, "The native entry should defer PDF and PowerPoint export code");
 for (const file of ["mindmap-pdf.js", "mindmap-pptx.js"]) {

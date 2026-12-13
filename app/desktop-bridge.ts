@@ -28,6 +28,7 @@ type Hooks={
   ready:Promise<void>;
   tools:CanvasTools;
   open:(project:DesktopOpen)=>Promise<CanvasToolPayload>;
+  invitation?:()=>Promise<void>;
   snapshot:()=>CanvasToolPayload|Promise<CanvasToolPayload>;
 };
 
@@ -36,6 +37,9 @@ async function dispatch(job:Job,hooks:Hooks,transport:Invoke):Promise<CanvasTool
   try{
     if(!isRecord(args))return {ok:false,code:"INVALID",message:"桌面请求必须提供参数对象。"};
     switch(job.action){
+      case "invitation":
+        await hooks.invitation?.();
+        return {ok:true};
       case "tools":return {ok:true,tools:hooks.tools.listTools()};
       case "call":
         if(typeof args.name!=="string")return {ok:false,code:"INVALID",message:"桌面请求缺少工具名称。"};

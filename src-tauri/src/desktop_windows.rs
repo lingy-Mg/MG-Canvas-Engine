@@ -10,7 +10,7 @@ use std::{
     path::PathBuf,
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
-        Arc, Mutex,
+        Arc, Mutex, OnceLock,
     },
 };
 use tokio::sync::{watch, Notify};
@@ -36,7 +36,7 @@ pub struct ProjectUpload {
 
 #[derive(Default)]
 pub struct ProjectWindow {
-    pub sharing: super::collaboration::Sharing,
+    pub sharing: OnceLock<Box<super::collaboration::Sharing>>,
     pub queue: Queue,
     pub files: tokio::sync::Mutex<ProjectFiles>,
     pub opening: tokio::sync::Mutex<()>,
@@ -338,7 +338,9 @@ impl Windows {
             if window.label != label {
                 return true;
             }
-            window.state.sharing.reset();
+            if let Some(sharing) = window.state.sharing.get() {
+                sharing.reset();
+            }
             window.state.queue.close();
             false
         });

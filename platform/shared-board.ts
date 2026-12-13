@@ -1,7 +1,7 @@
 import {isRecord,readDocument} from "../core/document.ts";
 import type {BoardAsset,BoardDocument,ValidatedDocument} from "../core/document.ts";
 import {diffDocuments} from "../core/history.ts";
-import {applyRevision,revisionBetween,revisionKeys} from "../core/revision.ts";
+import {applyRevision,replayRevision,revisionBetween,revisionKeys} from "../core/revision.ts";
 import type {Revision} from "../core/revision.ts";
 import {assertAsset,assetByteLimit,MAX_TOTAL_ASSET_BYTES,sameAssetMetadata} from "../features/image-assets.ts";
 import type {AssetPayload,AssetVault} from "../features/image-assets.ts";
@@ -49,7 +49,7 @@ export function changeAssets(edit:Change):AssetPayload[]{
 }
 
 function integrate({editor,vault}:SharedEditor,doc:ValidatedDocument,assets:Iterable<AssetPayload>){
-  editor.integrate(doc,()=>{
+  editor.integrate(doc,replayRevision,()=>{
     const storage=vault(),before=new Set(storage.assetIds());
     try{
       for(const asset of assets){

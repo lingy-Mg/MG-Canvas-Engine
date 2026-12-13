@@ -157,10 +157,11 @@ mod workbench {
     #[tauri::command]
     async fn desktop_share(webview: Webview, action: Action) -> Result<Value, String> {
         let state = authorize(&webview)?;
+        let sharing = state.sharing.get_or_init(Default::default);
         let invite = match action {
             Action::Open { link } => Invite::parse(&link)?,
-            Action::OpenLocal { id } => state.sharing.local_member(&id)?,
-            other => return state.sharing.handle(other).await,
+            Action::OpenLocal { id } => sharing.local_member(&id)?,
+            other => return sharing.handle(other).await,
         };
         create_project_window(webview.app_handle(), false, Some(invite))?;
         Ok(Value::Null)
@@ -182,7 +183,8 @@ mod workbench {
         let label = format!("{prefix}-{}", workbenches.id());
         workbenches.register(label.clone());
         if let Some(invite) = invitation {
-            workbenches.get(&label).unwrap().sharing.invite(invite);
+            let window = workbenches.get(&label).unwrap();
+            window.sharing.get_or_init(Default::default).invite(invite);
         }
         let result = build_project_window(app, &label, true).map(|window| activate(&window));
         if result.is_err() {
@@ -1492,6 +1494,7 @@ mod workbench {
                 .get("main")
                 .unwrap()
                 .sharing
+                .get_or_init(Default::default)
                 .invite(Invite::parse(link)?);
         }
         let (start_server, startup) =
@@ -1544,7 +1547,9 @@ mod workbench {
                 if matches!(payload.event(), tauri::webview::PageLoadEvent::Started) {
                     if let Some(state) = webview.state::<Workbenches>().get(webview.label()) {
                         state.queue.reset_page();
-                        state.sharing.reset();
+                        if let Some(sharing) = state.sharing.get() {
+                            sharing.reset();
+                        }
                         state.upload.lock().unwrap().take();
                         if state.close_ready.swap(false, Ordering::AcqRel) {
                             state.reset_binding.store(true, Ordering::Release);
@@ -1553,6 +1558,16 @@ mod workbench {
                     }
                 } else if let Some(state) = webview.state::<Workbenches>().get(webview.label()) {
                     publish_minimized(&webview, state.minimized.load(Ordering::Relaxed));
+                    // The existing workbench channel wakes only the invited page.
+                    // No credentials are sent with the notification.
+                    if state.sharing.get().is_some_and(|s| s.has_invitation()) {
+                        tauri::async_runtime::spawn(async move {
+                            state
+                                .queue
+                                .submit("invitation", json!({}), Duration::from_secs(60))
+                                .await;
+                        });
+                    }
                 }
             })
             .on_window_event(|window, event| {

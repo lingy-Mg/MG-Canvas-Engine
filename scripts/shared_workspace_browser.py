@@ -1,5 +1,6 @@
 """Exercise the shared desktop UI across isolated workbenches with simulated Tauri IPC."""
 import json
+import uuid
 
 from playwright.sync_api import expect
 
@@ -8,6 +9,18 @@ def verify_shared_workbench(context, url, invoke, encoded):
     context.add_init_script("""{
       const label = new URLSearchParams(location.search).get("window") || "";
       if (label.startsWith("project-share-")) {
+        const events = [], calls = [];
+        const listen = EventTarget.prototype.addEventListener;
+        EventTarget.prototype.addEventListener = function(type, callback, options) {
+          if (this.id==="canvas" && type.startsWith("pointer") && options?.signal)
+            events.push(options.signal);
+          return listen.call(this,type,callback,options);
+        };
+        window.shareActivity = () => ({
+          listeners:events.filter(signal=>!signal.aborted).length, calls,
+          resources:performance.getEntriesByType("resource").map(e=>new URL(e.name).pathname)
+                    .filter(path=>path==="/app/sharing.js" || path==="/app/share.css").sort()
+        });
         const id = Number(label.split("-").at(-1));
         const bus = new BroadcastChannel("shared-workbench-test");
         const info = {link: "mgcanvas://join/v1?port=51000&ip=10.0.0.1&token=test", port: 51000,
@@ -22,6 +35,7 @@ def verify_shared_workbench(context, url, invoke, encoded):
         const send = (target,kind,data) => bus.postMessage({target,value:{kind,peer:id,data}});
         window.shareTest = async action => {
           const {kind,peer,data} = action;
+          calls.push(kind);
           if (kind === "pending") return id ? {ips:info.ips,port:info.port,localOnly:false} : null;
           if (kind === "open") {
             if (action.link !== info.link) throw Error();
@@ -53,6 +67,8 @@ def verify_shared_workbench(context, url, invoke, encoded):
     def new(member):
         page = context.new_page()
         page.goto(url + "?window=project-share-" + str(member))
+        if member:
+            assert invoke(page, "invitation")["ok"]
         return page
 
     def read(page):
@@ -60,7 +76,7 @@ def verify_shared_workbench(context, url, invoke, encoded):
 
     def change(page, text):
         edit = invoke(page, "call", name="canvas_edit", arguments={
-            "baseRevision": read(page)["revision"], "operationId": "shared-edit",
+            "baseRevision": read(page)["revision"], "operationId": str(uuid.uuid4()),
             "operations": [{"op": "update", "id": "flow-submit", "fields": {"label": text}}],
         })
         assert edit["ok"], edit
@@ -74,8 +90,19 @@ def verify_shared_workbench(context, url, invoke, encoded):
     host = new(0)
     result = invoke(host, "open", fileName="协作.mgcanvas", encoded=encoded, fileId="host")
     assert result["ok"], result
+    change(host, "未共享的本地编辑")
+    host.mouse.move(240, 290)
+    assert invoke(host, "snapshot")["ok"]
+    expect(host.locator("#desktop-share-panel")).to_have_count(0)
+    idle = host.evaluate("shareActivity()")
+    assert not idle["calls"] and not idle["resources"], idle
     host.locator("#desktop-share").click()
+    expect(host.locator("#share-host")).to_be_visible()
+    host.wait_for_function("shareActivity().resources.length === 2")
+    opened = host.evaluate("shareActivity()")
+    assert opened["listeners"] == idle["listeners"] and not opened["calls"], opened
     host.locator("#share-host").click()
+    host.wait_for_function("n => shareActivity().listeners > n", arg=idle["listeners"])
     link = host.locator("#share-link").input_value()
     assert link.startswith("mgcanvas://join/")
     host.keyboard.press("Escape")
@@ -134,6 +161,13 @@ def verify_shared_workbench(context, url, invoke, encoded):
     host.locator("#share-stop").click()
     expect(guest.locator("#desktop-share")).to_have_text("共享")
     synced(guest, "主持人修改")
+    assert host.evaluate("shareActivity().listeners") == idle["listeners"]
+    before = host.evaluate("shareActivity().calls.length")
+    change(host, "共享结束后的编辑")
+    host.mouse.move(360, 280)
+    assert invoke(host, "snapshot")["ok"]
+    assert host.evaluate("shareActivity().calls.length") == before
+    print("Verified no sharing resources or IPC on normal open/edit/snapshot, and listener cleanup after stop.")
     host.locator("#desktop-share").click()
     host.locator("#share-local").click()
     expect(host.locator("#share-heading")).to_have_text("仅本机共享")

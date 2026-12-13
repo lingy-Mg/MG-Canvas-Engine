@@ -4,6 +4,7 @@ import { stripTypeScriptTypes } from "node:module";
 import { dirname, posix } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
+import { buildDesktopEntry } from "./build-desktop-entry.mjs";
 import { previewFile,previewVersion } from "./release.mjs";
 import { textFallback } from "../platform/text-metrics.ts";
 const root=fileURLToPath(new URL("../",import.meta.url));
@@ -72,12 +73,13 @@ const boardViewerTemplate=(await readFile("app/html-viewer.html","utf8")).replac
   .replace("<!-- mgcanvas-viewer-script -->",()=>boardViewerScript);
 const editorOptions={
   ...browserModuleOptions,entryPoints:["app/main.tsx"],jsx:"automatic",supported:{"inline-script":true},
-  define:{"process.env.NODE_ENV":'"production"',__PROJECT_WORKER_SOURCE__:JSON.stringify(projectWorker.outputFiles[0].text),
+  define:{"process.env.NODE_ENV":'"production"',__DESKTOP_SHARING__:"false",__PROJECT_WORKER_SOURCE__:JSON.stringify(projectWorker.outputFiles[0].text),
     __BOARD_HTML_TEMPLATE__:JSON.stringify(boardViewerTemplate)},
 };
 async function buildEditor(outfile,plugins=[],deferredImports=[]){
   const editor=await build({...editorOptions,outfile,plugins});
   const inputs=Object.keys(editor.metafile.inputs);
+  if(inputs.includes("app/desktop-sharing.ts"))throw new Error("The web preview must not include Windows sharing");
   const testInput=[...built,...inputs].find(path=>path.startsWith("tests/"));
   if(testInput)throw new Error("Production entry imports a test file: "+testInput);
   const imports=Object.values(editor.metafile.outputs).flatMap(file=>file.imports);
@@ -131,7 +133,7 @@ if(process.argv.includes("--desktop")){
       });
     },
   };
-  const nativeEditor=await buildEditor(target+"/app/main.js",[exportPlugin],
+  const nativeEditor=await buildDesktopEntry(target+"/app",editorOptions,exportPlugin,
     Object.values(exportModules).map(({file})=>`./${file}`));
   const exportAssets=await Promise.all(Object.entries(exportModules).map(async ([library,{file,exportName}])=>{
     const module=await build({
@@ -153,7 +155,8 @@ if(process.argv.includes("--desktop")){
   await writeFile(target+"/brand-icon.png",brandMark);
   await mkdir(target+"/app",{recursive:true});
   await copyFile("dist/app/style.css",target+"/app/style.css");
-  for(const asset of [nativeEditor,...exportAssets])await writeFile(asset.path,asset.contents);
+  await copyFile("app/share.css",target+"/app/share.css");
+  for(const asset of [...nativeEditor,...exportAssets])await writeFile(asset.path,asset.contents);
   await copyFile("app/png-render.html",target+"/png-render.html");
   const png=await build({
     entryPoints:["app/desktop-png.ts"],outfile:target+"/app/desktop-png.js",write:false,

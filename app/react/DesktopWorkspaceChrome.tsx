@@ -1,10 +1,9 @@
-import {useEffect,useState} from "react";
+import {memo,useEffect,useState} from "react";
 import {getDesktopVersion} from "../desktop-bridge.ts";
 import type {DesktopMenuKind} from "../desktop-menus.ts";
 import {BrandDiagram,BrandMark,BrandWordmark} from "./BrandMark.tsx";
 import {Control,useView,useWorkspace} from "./Controls.tsx";
 import {DesktopAiGuide} from "./DesktopAiGuide.tsx";
-import {ShareButton,ShareDialog} from "./DesktopSharing.tsx";
 import {HeaderGlyph} from "./HeaderCanvasActions.tsx";
 import type {DesktopFilePage} from "./workspace-ui.ts";
 
@@ -188,6 +187,18 @@ function DesktopWindowControls(){
   </div>;
 }
 
+const ShareButton=memo(function ShareButton(){
+  const {caption,active,panel}=useView(useWorkspace().shareButton);
+  return <><Control as="button" type="button" id="desktop-share" className="workspace-command desktop-icon"
+    aria-haspopup="dialog" aria-controls="desktop-share-panel" aria-label={active?"共享 · "+caption:"共享"} title={active?caption+" · 管理共享":"局域网共享"}
+    data-active={active?"true":undefined}>
+    <svg className="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
+      <circle cx="9" cy="8" r="3.4"/><path d="M2.5 19.5V18a6.5 5 0 0 1 13 0v1.5M16 4.8a3.4 3.4 0 0 1 0 6.4m2 2.4q3.5 1.1 3.5 5.7"/>
+    </svg>
+    <span>{caption}</span>
+  </Control>{panel}</>;
+});
+
 export function DesktopWorkspaceChrome(){
   const ui=useWorkspace(),title=useView(ui.control("project-title")),status=useView(ui.control("status"));
   return <>
@@ -224,6 +235,5 @@ export function DesktopWorkspaceChrome(){
       <DesktopWindowControls/>
     </header>
     <DesktopFileCenter/>
-    <ShareDialog/>
   </>;
 }

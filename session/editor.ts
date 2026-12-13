@@ -29,7 +29,7 @@ import type { MovePlan, MovePreview, ObjectCopies } from "./transform.ts";
 import type { BoardDocument,Id,TextObject,VectorPath } from "../core/document.ts";
 import type { ValidatedDocument } from "../core/document.ts";
 import type { Box,Camera, Point, Rect } from "../core/geometry.ts";
-import type { ChangeSet, History, HistoryResult, Transaction } from "../core/history.ts";
+import type { ChangeSet, History, HistoryResult, ReplayChange, Transaction } from "../core/history.ts";
 
 export type Tool = "select" | "hand";
 export type DragSetup={plan:MovePlan;alignment?:DragAlignment;copies?:ObjectCopies};
@@ -293,9 +293,9 @@ export class EditorSession {
   openValidated(doc:ValidatedDocument,saved:boolean):void{
     this.switchBoard(createValidatedHistory(doc),saved);
   }
-  integrate(doc:ValidatedDocument,stageAssets:()=>void):void{
+  integrate(doc:ValidatedDocument,replay:ReplayChange,stageAssets:()=>void):void{
     if(this.busy||this.preview)throw new Error("请先完成当前操作。");
-    const result=integrateDocument(this.state,doc);
+    const result=integrateDocument(this.state,doc,replay);
     if(result.state===this.state)return;
     stageAssets();
     this.state=result.state;

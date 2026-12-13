@@ -106,6 +106,10 @@ impl Sharing {
         *self.invitation.lock().unwrap() = Some(invitation);
     }
 
+    pub fn has_invitation(&self) -> bool {
+        self.invitation.lock().unwrap().is_some()
+    }
+
     pub fn local_member(&self, id: &str) -> Result<Invite, String> {
         self.current(id, |session| {
             session
