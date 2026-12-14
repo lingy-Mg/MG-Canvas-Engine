@@ -93,12 +93,6 @@ export const PropertyField=memo(function PropertyField({field:f}:{field:Property
           <button className="number-adjust" type="button" aria-label={"增大"+f.caption}><HeaderGlyph name="plus"/></button>
         </div></div>;
     }
-    case "shape-preview":return <div className="flow-color-preview">
-      <svg viewBox="0 0 36 24" aria-hidden="true" strokeLinejoin="round">
-        {f.shape==="rect"?<rect x="3" y="3" width="30" height="18"/>:
-          <path d={f.shape==="triangle"?"M18 2 33 22H3Z":"M18 2 34 12 18 22 2 12Z"}/>}
-      </svg>深色画布显示线框，左侧为浅色预览
-    </div>;
     case "faces":return <div className="property-faces" role="group" aria-label="字形">
       {([["Bold","粗体","B"],["Italic","斜体","I"],["Underline","下划线","U"],["Strike","删除线","S"]] as const)
         .map(([key,label,letter])=><label key={key} title={label}>
@@ -109,7 +103,8 @@ export const PropertyField=memo(function PropertyField({field:f}:{field:Property
       {f.values.map(([value,title])=><label key={value}><input type="radio" name={f.name} value={value} defaultChecked={value===f.initial}
         onChange={e=>f.change(e.currentTarget)}/><span>
           {f.name.startsWith("connector")&&<ConnectorSample value={value}/>}
-          {["textAlign","topicAlign","contentAlign"].includes(f.name)&&<HeaderGlyph name={"topic-align-"+value}/>}
+          {["textAlign","topicAlign","contentAlign","nodeAlign"].includes(f.name)&&<HeaderGlyph name={"topic-align-"+value}/>}
+          {f.name==="nodeVerticalAlign"&&<HeaderGlyph name={value}/>}
           {f.name==="section-color"&&<SectionColor color={value as keyof typeof sectionColors}/>}
           {title}</span></label>)}</div></fieldset>;
     case "color":return <div className="appearance-paint"><label><span>{f.caption}</span><input type="text" name={f.name} spellCheck={false}
@@ -120,7 +115,7 @@ export const PropertyField=memo(function PropertyField({field:f}:{field:Property
       {f.colors.map(([label,color])=><button type="button" key={color} className="format-swatch" style={{"--swatch":color} as CSSProperties}
         data-shape-stroke={f.paint==="stroke"?color:undefined} data-paint-value={f.paint==="fill"?color:undefined}
         data-text-color={f.paint==="text"?color:undefined}
-        title={f.caption+" · "+label} aria-label={f.caption+" · "+label}/>)}
+        title={f.prefix+label} aria-label={f.prefix+label}/>)}
     </div>;
     case "font":return <details className="font-picker"><summary><span>字体</span><strong>{fontChoices[f.initial].label}</strong>
       <span className="font-sample" style={{fontFamily:fontChoices[f.initial].stack}}>中文 Ag 09</span></summary><div className="font-options">

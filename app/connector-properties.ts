@@ -9,7 +9,7 @@ import type {EditorSession} from "../session/editor.ts";
 import {limitTextInput} from "./text-editor.ts";
 import {flowLabelProperties} from "./flow-label-properties.ts";
 import {liveColor,liveSwatches,strokePresets} from "./property-color.ts";
-import {propertyChoice,propertySection} from "./property-choices.ts";
+import {customFields,numberPresets,propertyChoice,propertySection} from "./property-choices.ts";
 import {liveProperties} from "./property-draft.ts";
 
 export function connectorProperties(editor:EditorSession,item:Connector,enabled:()=>boolean,desktop=false){
@@ -31,7 +31,14 @@ export function connectorProperties(editor:EditorSession,item:Connector,enabled:
     input=>live.write(input,"修改连线线型",d=>update(d,{linePattern:pattern.value}),false));
   const arrow=propertyChoice(grid,"connectorArrow","箭头",arrows,item.arrow,
     input=>live.write(input,"修改连线箭头",d=>update(d,{arrow:arrow.value}),false));
-  const head=propertyChoice(grid,"connectorHead","端点样式",heads,item.arrowhead??"triangle",
+  const width=(d:BoardDocument)=>line(d).strokeWidth??DEFAULT_CONNECTOR_STROKE;
+  const resize=(d:BoardDocument,strokeWidth:number)=>update(d,{strokeWidth});
+  if(desktop){
+    liveSwatches(live,grid,"stroke","描边",[["主题橙",connectorOrange],...strokePresets],()=>line(editor.doc).stroke,(d,stroke)=>update(d,{stroke}));
+    numberPresets(grid,live,editor,"线宽",[1,1.5,2,2.5,4],width,resize);
+  }
+  const detail=desktop?customFields(grid,"line","自定义连线"):grid;
+  const head=propertyChoice(detail,"connectorHead","端点样式",heads,item.arrowhead??"triangle",
     input=>live.write(input,"修改箭头样式",d=>update(d,{arrowhead:head.value}),false));
   live.watch(()=>{
     const current=line(editor.doc);
@@ -39,8 +46,7 @@ export function connectorProperties(editor:EditorSession,item:Connector,enabled:
     pattern.value=current.linePattern??"solid";head.value=current.arrowhead??"triangle";
     head.field.toggleAttribute("disabled",current.arrow==="none");
   });
-  liveColor(live,()=>editor.doc,grid,"connectorStroke","描边颜色",d=>line(d).stroke,(d,stroke)=>update(d,{stroke}));
-  if(desktop)liveSwatches(live,grid,"stroke","描边",[["主题橙",connectorOrange],...strokePresets],()=>line(editor.doc).stroke,(d,stroke)=>update(d,{stroke}));
-  live.number(grid,"connectorWidth","描边粗细",d=>line(d).strokeWidth??DEFAULT_CONNECTOR_STROKE,(d,strokeWidth)=>update(d,{strokeWidth}),.25,MAX_CONNECTOR_STROKE,false,desktop?0.25:undefined);
+  liveColor(live,()=>editor.doc,detail,"connectorStroke","描边颜色",d=>line(d).stroke,(d,stroke)=>update(d,{stroke}));
+  live.number(detail,"connectorWidth","描边粗细",width,resize,.25,MAX_CONNECTOR_STROKE,false,desktop?0.25:undefined);
   return live;
 }

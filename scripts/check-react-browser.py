@@ -1889,6 +1889,13 @@ def verify_desktop_bridge(context, url):
     verify_mixed_tools(mixed, lambda action, **args: invoke_on(mixed, action, **args))
     mixed.close()
 
+    flow = context.new_page()
+    flow.emulate_media(reduced_motion="reduce")
+    flow.on("pageerror", lambda error: errors.append(str(error)))
+    flow.goto(url)
+    verify_flow_properties(flow, lambda action, **args: invoke_on(flow, action, **args))
+    flow.close()
+
     completion = context.new_page()
     completion.emulate_media(reduced_motion="reduce")
     completion.on("pageerror", lambda error: errors.append(str(error)))
@@ -1977,6 +1984,11 @@ def verify_layer_order(page, invoke):
     expect(shadow).to_have_attribute("aria-pressed", str(enabled).lower())
     ratio = panel.locator('[name="imageLock"]')
     width, height = panel.locator('[name="imageWidth"]'), panel.locator('[name="imageHeight"]')
+    expect(width).to_be_hidden()
+    panel.get_by_role("button", name="原图比例 100%").click()
+    expect(ratio).to_be_checked()
+    canvas.press("Control+z")
+    panel.locator('[data-custom="image"] summary').click()
     expect(ratio).to_be_checked()
     width.fill("420")
     expect(height).to_have_value("310")
@@ -2019,6 +2031,117 @@ def verify_layer_order(page, invoke):
     assert check_order("picture", "memo", "guide")["document"] == after["document"]
 
 
+def verify_flow_properties(page, invoke):
+    page.set_viewport_size({"width": 1360, "height": 840})
+    canvas, panel = page.locator("#canvas"), page.locator("#mind-quick-panel")
+    first = dict(kind="shape", id="a", shape="rect", at={"x": 0, "y": 0}, width=136, height=64, rotation=0,
+                 fill="#dee9fd", stroke="#627ba8", cornerRadius=9, label="提交申请")
+    objects = [first, dict(first, id="b", label="复核资料", at={"x": 181, "y": 100}),
+               dict(first, id="c", label="通知结果", at={"x": 492, "y": 250})]
+    for start, end in (("a", "b"), ("b", "c")):
+        objects.append({"kind": "connector", "id": start + end, "routing": "orthogonal", "waypoints": [], "label": "",
+                        "from": {"kind": "anchor", "objectId": start, "portId": "east"},
+                        "to": {"kind": "anchor", "objectId": end, "portId": "west"}, "arrow": "end", "stroke": "#7a91ab"})
+    doc = dict(schemaVersion=1, id="alignment", theme="paper", order=[o["id"] for o in objects], objects={o["id"]: o for o in objects}, assets={})
+    initial = dict(format="mg-canvas.project", version=1, assets={}, document=doc)
+    assert invoke("open", fileName="流程.mgcanvas", encoded=json.dumps(initial), fileId="flow-properties")["ok"]
+
+    def click(i):
+        v = invoke("call", name="canvas_read")["viewport"]
+        canvas.click(modifiers=["Shift"] if i else [],
+                     position={k: v["offset"][k] + (objects[i]["at"][k] + 32) * v["zoom"] for k in ("x", "y")})
+
+    def read():
+        snapshot = project_payload(invoke("snapshot")["encoded"])["document"]["objects"]
+        for line in objects[3:]:
+            assert snapshot[line["id"]] == line
+        return {key: snapshot[key] for key in "abc"}
+
+    def tab(key):
+        panel.locator('[data-scope="' + key + '"]').click()
+
+    click(0)
+    expect(panel.locator('[data-arrange="left"]')).to_be_disabled()
+    expect(panel.locator('[name="radius"]')).to_be_hidden()
+    panel.get_by_role("button", name="薄荷", exact=True).click()
+    assert read()["a"]["nodeStyle"]["keepFill"]
+    panel.locator('[data-custom="node-paint"] summary').click()
+    panel.locator('[name="radius"]').fill("23")
+    panel.locator(".save-paint").click()
+    expect(panel.locator(".node-preset")).to_have_count(7)
+    panel.locator('[data-custom="node-paint"] summary').click()
+    panel.locator('[data-custom="node-geometry"] summary').click()
+    width = panel.locator('[name="node-width"]')
+    width.fill("166")
+    assert read()["a"]["width"] == 166
+    width.press("Control+z")
+    expect(width).to_have_value("136")
+    expect(width).to_be_visible()
+    tab("label")
+    panel.locator('[name="nodeAlign"][value="right"]').check()
+    panel.locator('[name="nodeVerticalAlign"][value="bottom"]').check()
+    expect(panel.locator('[name="flow-label-size"]')).to_be_hidden()
+    panel.locator('[data-custom="node-type"] summary').click()
+    panel.locator('[name="nodeTextColor"]').fill("#6b2b65")
+    panel.locator('[name="nodeTextColor"]').press("Tab")
+    assert read()["a"]["nodeStyle"] == {"align": "right", "verticalAlign": "bottom", "textColor": "#6b2b65", "keepFill": True}
+    canvas.press("F2")
+    expect(page.locator(".node-editor textarea")).to_have_css("text-align", "right")
+    page.keyboard.press("Escape")
+    click(1)
+    expect(panel.locator('[data-arrange="left"]')).to_be_enabled()
+    expect(panel.locator('[data-arrange="distribute-x"]')).to_be_disabled()
+    click(2)
+    expect(panel.locator('[data-arrange="distribute-x"]')).to_be_enabled()
+    panel.locator('[data-custom="spacing"] summary').click()
+    gap = panel.locator('[name="arrangeGap"]')
+    gap.fill("40")
+    panel.get_by_role("button", name="水平应用").click()
+    # Alignment uses projected bounds. The first node's 1.5 stroke extends .75 units past its right edge.
+    spaced = read()
+    assert [spaced[key]["at"]["x"] for key in "abc"] == [0, 177, 353]
+    expect(gap).to_have_value("40")
+    canvas.press("Control+z")
+    panel.get_by_role("button", name="样式 1", exact=True).click()
+    assert all(s["cornerRadius"] == 23 for s in read().values())
+    panel.get_by_role("button", name="删除预设 样式 1").click()
+    expect(panel.locator(".node-preset")).to_have_count(6)
+    assert all(s["cornerRadius"] == 23 for s in read().values())
+    tab("label")
+    expect(panel.locator('[name="nodeAlign"]:checked')).to_have_count(0)
+    panel.locator('[name="nodeAlign"][value="left"]').check()
+    assert all(s["nodeStyle"]["align"] == "left" for s in read().values())
+    canvas.press("Control+z")
+    expect(panel.locator('[name="nodeAlign"]:checked')).to_have_count(0)
+    tab("outline")
+    before = read()
+    for command, axis, target in (("left", "x", 0), ("center", "x", 246), ("right", "x", 492),
+                                  ("top", "y", 0), ("middle", "y", 125), ("bottom", "y", 250),
+                                  ("distribute-x", "x", 246), ("distribute-y", "y", 125)):
+        panel.locator('[data-arrange="' + command + '"]').click()
+        after = read()
+        assert after["b"]["at"][axis] == target, (command, after)
+        if command.startswith("distribute"):
+            assert after["a"] == before["a"] and after["c"] == before["c"]
+        else:
+            assert all(s["at"][axis] == target for s in after.values())
+        canvas.press("Control+z")
+        assert read() == before
+    canvas.press("Control+a")
+    expect(panel.locator('[data-arrange="top"]')).to_be_enabled()
+    expect(panel.locator('[data-scope="common"]')).to_be_visible()
+    tab("label")
+    panel.locator('[name="nodeVerticalAlign"][value="top"]').check()
+    assert all(s["nodeStyle"]["verticalAlign"] == "top" for s in read().values())
+    canvas.press("Control+z")
+    assert read() == before
+    page.set_viewport_size({"width": 360, "height": 645})
+    if not panel.is_visible():
+        page.locator("#toggle-mind-properties").click()
+    assert panel.locator("#mind-panel-fields").evaluate("e => e.scrollWidth <= e.clientWidth")
+    print("Verified node presets, precision edits, multi-selection, text alignment and all eight arrangement actions.")
+
+
 def verify_mixed_tools(page, invoke):
     page.set_viewport_size({"width": 1280, "height": 800})
     shape = dict(project_payload(FIXTURE.read_bytes())["document"]["objects"]["flow-submit"], id="step",
@@ -2059,6 +2182,8 @@ def verify_mixed_tools(page, invoke):
     select(90, 110, "文档")
     page.locator("#fit").click()
     expect(bar.locator('[data-format-group="block"]')).to_have_count(0)
+    expect(panel.locator('[name="contentSize"]')).to_be_hidden()
+    panel.locator('[data-custom="content-type"] > summary').click()
     panel.locator('[name="contentSize"]').fill("20")
     expect(bar.get_by_role("button", name="20 像素")).to_have_attribute("aria-pressed", "true")
     assert item("doc")["content"]["fontSize"] == 20
@@ -2094,6 +2219,7 @@ def verify_mixed_tools(page, invoke):
     select(450, 130, "表格")
     expect(panel.locator("#mind-panel-topic")).to_have_text("第 2 行 · 第 1 列")
     panel.locator('[name="contentBold"]').check()
+    panel.locator('[data-custom="paper"] summary').click()
     panel.locator('[name="contentBackground"]').fill("#cceee1")
     cells = item("grid")["cells"]
     assert cells[1][0]["style"] == {"fontWeight": 700, "background": "#cceee1"}
@@ -2137,6 +2263,7 @@ def verify_mixed_tools(page, invoke):
     assert item("note")["content"]["strike"]
     canvas.press("Control+z")
     select(230, 375, "独立文字")
+    panel.locator('[data-custom="text-type"] > summary').click()
     expect(panel.locator('[name="textSize"]')).to_be_visible()
     expect(panel.locator('[name="contentSize"]')).to_have_count(0)
     expect(panel.locator('[name="textHeight"]')).to_be_hidden()
@@ -2159,6 +2286,7 @@ def verify_mixed_tools(page, invoke):
     bar.get_by_role("button", name="编辑文字").click()
     page.keyboard.press("Escape")
     select(480, 435, "连接线")
+    panel.locator('[data-custom="line"] summary').click()
     for name, value, key in (("connectorPattern", "dashDot", "linePattern"), ("connectorArrow", "both", "arrow"),
                              ("connectorHead", "stealth", "arrowhead")):
         panel.locator(f'[name="{name}"][value="{value}"]').check()
@@ -2185,6 +2313,8 @@ def verify_mixed_tools(page, invoke):
     select(55, 370, "流程节点")
     expect(panel.locator("[data-scope]")).to_have_text(["外观", "节点文字"])
     radius = panel.locator('[name="radius"]')
+    expect(radius).to_be_hidden()
+    panel.locator('[data-custom="node-paint"] summary').click()
     expect(radius).to_be_visible()
     radius.press("Shift+ArrowUp")
     assert item("step")["cornerRadius"] == shape["cornerRadius"] + 10
@@ -2329,6 +2459,13 @@ def verify_mindmap_completion(page, invoke):
     align = arrange.get_by_role("group", name="节点文字对齐")
     center = panel.locator('[name="topicAlign"][value="center"]')
     expect(center).to_be_checked()
+    expect(panel.locator('[name="topicWidth"]')).to_be_hidden()
+    panel.get_by_role("button", name="宽度 144", exact=True).click()
+    panel.locator('[data-custom="topic"] > summary').click()
+    expect(panel.locator('[name="topicWidth"]')).to_have_value("144")
+    canvas.press("Control+z")
+    expect(panel.locator('[name="topicWidth"]')).to_have_value("")
+    panel.locator('[data-custom="topic"] > summary').click()
     trigger.click()
     expect(align.get_by_role("button")).to_have_text(["左对齐", "居中", "右对齐"])
     expect(align.get_by_role("button", name="居中")).to_have_attribute("aria-pressed", "true")
@@ -2348,6 +2485,8 @@ def verify_mindmap_completion(page, invoke):
     assert project_payload(invoke("snapshot")["encoded"])["document"]["objects"]["map"] == mindmap
     panel.locator('[data-scope="map"]').click()
     expect(panel.locator('[name="mindLayout"][value="right"]')).to_be_checked()
+    panel.locator('[data-custom="map-geometry"] > summary').click()
+    expect(panel.locator('[name="mindSpacing"]')).to_be_visible()
     fields = panel.locator("#mind-panel-fields")
     fields.evaluate("e => e.scrollTop = e.scrollHeight")
     offset = fields.evaluate("e => e.scrollTop")

@@ -20,7 +20,7 @@ export function selectionProperties(editor:EditorSession,enabled:()=>boolean,top
   if(topics){
     form.classList.add("mind-style");
     const section=propertySection(form,"节点外观");section.className="topic-section-body";
-    topicAppearanceControls(editor,topics,live,section);
+    topicAppearanceControls(editor,topics,live,section,undefined,desktop);
     return live;
   }
   const original=model(editor.doc);

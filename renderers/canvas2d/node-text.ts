@@ -25,12 +25,14 @@ export function nodeTextRuns(rows:readonly string[],fontSize:number,lineHeight:n
   if(!visible.length)return [];
   const top=Math.min(...measured.map(({metrics,y})=>y-bounds(metrics,fontSize).ascent));
   const bottom=Math.max(...measured.map(({metrics,y})=>y+bounds(metrics,fontSize).descent));
+  const origin=label?.verticalAlign==="top"?-label.box.height/2-top:
+    label?.verticalAlign==="bottom"?label.box.height/2-bottom:-(top+bottom)/2;
   return visible.map(({text,metrics,y})=>{
     const {actualBoundingBoxLeft:left,actualBoundingBoxRight:right}=metrics;
     const ink=Number.isFinite(left)&&Number.isFinite(right)&&left+right>0;
     const x=label?.align==="left"?(ink?left:metrics.width/2)-label.box.width/2:
       label?.align==="right"?label.box.width/2-(ink?right:metrics.width/2):ink?(left-right)/2:0;
-    return {text,x,baseline:y-(top+bottom)/2};
+    return {text,x,baseline:y+origin};
   });
 }
 export class NodeLabelPainter{
@@ -40,7 +42,7 @@ export class NodeLabelPainter{
     if(b.width<=0||b.height<fontSize*.8)return;
     const font=nodeFont(fontSize,weight);
     c.font=font;c.textBaseline="alphabetic";c.textAlign="center";c.fillStyle=color;
-    const key=JSON.stringify([font,item.rows??text,b.width,b.height,maxLines,vertical,item.align]);
+    const key=JSON.stringify([font,item.rows??text,b.width,b.height,maxLines,vertical,item.align,item.verticalAlign]);
     let runs=this.cache.get(key);
     if(!runs){
       const measure=(s:string)=>c.measureText(s)??{width:estimatedTextWidth(s,fontSize),actualBoundingBoxAscent:0,actualBoundingBoxDescent:0,actualBoundingBoxLeft:0,actualBoundingBoxRight:0};
@@ -53,7 +55,7 @@ export class NodeLabelPainter{
         do{
           const rows=vertical?verticalTextRows(text,cap,glyph=>inkWidth(measure(glyph))<=b.width):nodeTextRows(text,b.width,cap,measure);
           runs=nodeTextRuns(rows,fontSize,lineHeight,measure,item);
-          if(runs.every(({text,baseline})=>{const m=bounds(measure(text),fontSize);return baseline-m.ascent>=-b.height/2&&baseline+m.descent<=b.height/2;}))break;
+          if(runs.every(({text,baseline})=>{const m=bounds(measure(text),fontSize);return baseline-m.ascent>=-b.height/2-1e-6&&baseline+m.descent<=b.height/2+1e-6;}))break;
           if(--cap<1)runs=[];
         }while(cap>0);
       }

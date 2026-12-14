@@ -39,6 +39,23 @@ test("layer commands preserve selected internal order and step each run over one
   editor.undo();assert.strictEqual(editor.doc,before);
 });
 
+test("an explicit gap pins the leading edge and works for two unequal objects without enabling automatic distribution",()=>{
+  const editor=e(doc([shape("a",0,0,100,50),shape("b",200,90,70,80),shape("c",400,230,20,40)]));
+  select(editor,["b","a"]);
+  const before=editor.doc;
+  assert(!canArrange(editor,"distribute-x"));
+  for(const gap of [-1,NaN,Infinity,2.5])assert(!arrangeSelection(editor,"distribute-x",gap));
+  assert(arrangeSelection(editor,"distribute-x",32));
+  assert.deepEqual((editor.doc.objects.b as ShapeObject).at,p(132,90));
+  assert(!arrangeSelection(editor,"distribute-x",32));
+  editor.undo();assert.equal(editor.doc,before);
+  select(editor,["c","a","b"]);
+  assert(arrangeSelection(editor,"distribute-y",0));
+  assert.deepEqual((editor.doc.objects.b as ShapeObject).at,p(200,50));
+  assert.deepEqual((editor.doc.objects.c as ShapeObject).at,p(400,130));
+  editor.undo();assert.equal(editor.doc,before);
+});
+
 test("six alignments use shared axes, preserve the perpendicular coordinates, and undo once",()=>{
   const cases:readonly [ArrangeCommand,"x"|"y","min"|"max"|"middle"][]=[
     ["left","x","min"],["center","x","middle"],["right","x","max"],

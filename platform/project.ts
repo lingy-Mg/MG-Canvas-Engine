@@ -4,7 +4,7 @@ import {calendarDay} from "../core/calendar-date.ts";
 import {isMindStructureData,isMindStructureOptions} from "../core/mind-structure.ts";
 import type {MindStructureData,MindStructureOptions} from "../core/mind-structure.ts";
 import {MAX_CARD_TEXT,validCardStyle} from "../core/card.ts";
-import type {FlowLabelDirection,ShapeObject} from "../core/document.ts";
+import {isFlowNodeStyle,type FlowLabelDirection,type FlowNodeStyle,type ShapeObject} from "../core/document.ts";
 import {isTextWeight} from "../core/text-style.ts";
 import type {TextWeight} from "../core/text-style.ts";
 import { assertAsset, assetByteLimit, AssetVault, MAX_TOTAL_ASSET_BYTES } from "../features/image-assets.ts";
@@ -246,6 +246,7 @@ function encodeSnapshot(doc:BoardDocument,captured:ReadonlyMap<Id,Uint8Array>,na
   const flowLabelSizes:Record<Id,number>=Object.create(null);
   const flowLabelWeights:Record<Id,TextWeight>=Object.create(null);
   const flowLabelDirections:Record<Id,FlowLabelDirection>=Object.create(null);
+  const flowNodeStyles:Record<Id,FlowNodeStyle>=Object.create(null);
   const topicCompletions:TopicValues<boolean>=Object.create(null);
   const topicDates:TopicValues<string>=Object.create(null);
   const topicStructureData:TopicValues<MindStructureData>=Object.create(null);
@@ -284,6 +285,10 @@ function encodeSnapshot(doc:BoardDocument,captured:ReadonlyMap<Id,Uint8Array>,na
       return packTopicFields(packMapStyle(item),topicCompletions,topicDates,topicStructureData,topicBranchStructures,topicNotes,topicAlignments);
     }
     if(item.kind==="shape"){
+      if(item.nodeStyle!==undefined){
+        const {nodeStyle,...base}=item;
+        flowNodeStyles[item.id]=nodeStyle;item=base;
+      }
       if(item.labelDirection!==undefined){
         const {labelDirection,...stored}=item;
         flowLabelDirections[item.id]=labelDirection;
@@ -311,6 +316,7 @@ function encodeSnapshot(doc:BoardDocument,captured:ReadonlyMap<Id,Uint8Array>,na
     ...(Object.keys(connectorStyles).length?{connectorStyles}:{}),
     ...(Object.keys(flowLabelWeights).length?{flowLabelWeights}:{}),
     ...(Object.keys(flowLabelDirections).length?{flowLabelDirections}:{}),
+    ...(Object.keys(flowNodeStyles).length?{flowNodeStyles}:{}),
     ...(Object.keys(topicCompletions).length?{topicCompletions}:{}),...(Object.keys(mindLayouts).length?{mindLayouts}:{}),
     ...(Object.keys(topicDates).length?{topicDates}:{}),
     ...(Object.keys(topicStructureData).length?{topicStructureData}:{}),
@@ -345,7 +351,8 @@ export function decodeProject(json:string):ProjectPackage {
     "autoFrom" in data?data.autoFrom:undefined,"autoTo" in data?data.autoTo:undefined,"flowLabelSizes" in data?data.flowLabelSizes:undefined);
   const weighted=unpackFlowLabelWeights(unpacked,"flowLabelWeights" in data?data.flowLabelWeights:undefined);
   const directed=unpackFlowLabelDirections(weighted,"flowLabelDirections" in data?data.flowLabelDirections:undefined);
-  const layouts=unpackMindLayouts(directed,"mindLayouts" in data?data.mindLayouts:undefined);
+  const nodes=unpackFlowNodeStyles(directed,"flowNodeStyles" in data?data.flowNodeStyles:undefined);
+  const layouts=unpackMindLayouts(nodes,"mindLayouts" in data?data.mindLayouts:undefined);
   const fishbone=unpackFishboneDirections(layouts,"fishboneDirections" in data?data.fishboneDirections:undefined);
   const styles=unpackStructureOptions(fishbone,"mindStructureOptions" in data?data.mindStructureOptions:undefined);
   const completed=unpackTopicField(styles,"topicCompletions" in data?data.topicCompletions:undefined,"completed",value=>typeof value==="boolean","工程中的脑图完成记录无效。");
@@ -407,6 +414,18 @@ function unpackFlowLabelDirections(doc:BoardDocument,directions:unknown):BoardDo
     if(!isFlowLabelDirection(direction)||item?.kind!=="shape"||item.content||
       (item.labelDirection!==undefined&&item.labelDirection!==direction))throw new Error("工程中的流程标签方向或对象引用无效。");
     objects[id]={...item,labelDirection:direction};
+  }
+  return freezeData({...doc,objects});
+}
+function unpackFlowNodeStyles(doc:BoardDocument,styles:unknown):BoardDocument{
+  if(styles===undefined)return doc;
+  if(!isRecord(styles))throw new Error("工程中的流程节点样式表无效。");
+  const objects={...doc.objects};
+  for(const [id,style] of Object.entries(styles)){
+    const item=objectById(doc,id);
+    if(!isFlowNodeStyle(style)||item?.kind!=="shape"||item.content||item.nodeStyle!==undefined)
+      throw new Error("工程中的流程节点样式或对象引用无效。");
+    objects[id]={...item,nodeStyle:style};
   }
   return freezeData({...doc,objects});
 }

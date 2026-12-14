@@ -38,9 +38,14 @@ export class DesktopProperties{
   private scopes:PropertyScope[]=[];
   private owner="";
   private active="";
+  private gap="24";
   private scroll=new Map<string,number>();
   constructor(buttons:HTMLElement,fields:HTMLElement){
     this.buttons=buttons;this.fields=fields;
+    fields.addEventListener("input",event=>{
+      const field=event.target;
+      if(field instanceof HTMLInputElement&&field.name==="arrangeGap"&&field.validity.valid)this.gap=field.value;
+    });
     buttons.addEventListener("keydown",event=>{
       if(event.isComposing||event.altKey||event.ctrlKey||event.metaKey)return;
       const tabs=Array.from(buttons.querySelectorAll("button")),i=tabs.indexOf(event.target as HTMLButtonElement);
@@ -60,8 +65,13 @@ export class DesktopProperties{
   }
   mount(owner:string,content:HTMLElement,sections:ObjectSection[],mind:boolean,initial?:string){
     const same=this.owner===owner;
-    if(same)this.scroll.set(this.active,this.fields.scrollTop);
-    else this.scroll.clear();
+    if(same){
+      this.scroll.set(this.active,this.fields.scrollTop);
+      const open=new Set(Array.from(this.fields.querySelectorAll<HTMLDetailsElement>("details[data-custom][open]"),el=>el.dataset.custom));
+      for(const group of content.querySelectorAll<HTMLDetailsElement>("details[data-custom]"))group.open=open.has(group.dataset.custom);
+    }else this.scroll.clear();
+    const gap=content.querySelector<HTMLInputElement>('[name="arrangeGap"]');
+    if(gap)gap.value=this.gap;
     const selected=same?this.active:initial;
     this.active="";
     this.owner=owner;

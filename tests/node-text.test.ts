@@ -24,6 +24,27 @@ test("Chinese & mixed Latin ink is centered, not its em box",()=>{
   assert.equal(single.baseline,5.5); // A fixed middle baseline would retain the 11-unit ascent/descent asymmetry.
 });
 
+test("node alignment places two lines by their actual ink and invalidates the painter cache",()=>{
+  const calls:{x:number;y:number;text:string}[]=[];
+  const context={measureText:fake,fillText:(text:string,x:number,y:number)=>calls.push({text,x,y})};
+  const painter=new NodeLabelPainter(),box={at:{x:0,y:0},width:120,height:80,rotation:0};
+  for(const verticalAlign of ["top","middle","bottom","top"] as const){
+    for(const align of ["left","center","right"] as const){
+      calls.length=0;
+      painter.draw(context as unknown as CanvasRenderingContext2D,{kind:"nodeLabel",box,text:"审批\nDesk",align,verticalAlign,
+        color:"#111111",fontSize:13,weight:700,maxLines:3});
+      assert.equal(calls.length,2);
+      const top=calls[0].y-fake(calls[0].text).actualBoundingBoxAscent;
+      const bottom=calls[1].y+fake(calls[1].text).actualBoundingBoxDescent;
+      assert.equal(verticalAlign==="top"?top:verticalAlign==="bottom"?bottom-80:(top+bottom)/2-40,0);
+      for(const {x,text} of calls){
+        const left=x-fake(text).actualBoundingBoxLeft,right=x+fake(text).actualBoundingBoxRight;
+        assert.equal(align==="left"?left:align==="right"?right-120:(left+right)/2-60,0);
+      }
+    }
+  }
+});
+
 test("canvas and SVG align different length rows to the same ink edge and keep their baselines",t=>{
   const calls:{text:string;x:number;y:number}[]=[];
   const context={measureText:fake,fillText:(text:string,x:number,y:number)=>calls.push({text,x,y})};

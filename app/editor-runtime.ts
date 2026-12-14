@@ -59,6 +59,7 @@ import {overlapsArea,placeTopicQuickAdd,topicQuickAddAreas} from "./topic-quick-
 import {connectionMenus} from "./connector-options.ts";
 import {connectorProperties} from "./connector-properties.ts";
 import {flowLabelProperties} from "./flow-label-properties.ts";
+import {nodeAppearance,nodeTypography,objectAlignment} from "./flow-node-properties.ts";
 import { attachmentDownloadBox,flowLabelBox, hitDetail, marqueeHit, mergeBounds, topicPaint, topicLabelBox } from "../scene/board.ts";
 import {darkFlowPaint} from "../scene/flow-palette.ts";
 import {PointerFeedback,hitOutline,type HoverOutline} from "../renderers/canvas2d/pointer-feedback.ts";
@@ -778,7 +779,27 @@ function updateSelectionControls(change?:ChangeSet) {
   };
   const batchTopics=editor.selectedElementCount>1&&editor.selectedIds.every(id=>editor.doc.objects[id]?.kind==="mindmap")?
     new Map(editor.selectedIds.map(id=>[id,[...(editor.selectedTopics.get(id)??Object.keys((editor.doc.objects[id] as MindMap).topics))]])):undefined;
-  if(!editor.selectionLocked&&(batchTopics||editor.selectedIds.length>1)){
+  // Marquee selections often include the connecting lines. Label edits still target only the nodes.
+  const nodeIds=desktop&&!editor.selectionLocked&&editor.selectedIds.every(id=>{
+    const value=editor.doc.objects[id];return value.kind==="connector"||value.kind==="shape"&&!isCard(value);
+  })?editor.selectedIds.filter(id=>editor.doc.objects[id].kind==="shape"):[];
+  if(nodeIds.length){
+    const mixed=nodeIds.length!==editor.selectedIds.length;
+    const appearance=nodeAppearance(editor,nodeIds,enabled);
+    inside.append(appearance.form);add("outline",mixed?"节点外观":"外观",appearance.form);
+    if(item?.kind==="shape"){
+      shortcut("edit","编辑文字",()=>startFlowLabel(editor.doc.objects[item.id] as ShapeObject));
+      shortcut("connect","连接",()=>setFlowMode("connect"));
+    }
+    const label=nodeForm(item?.kind==="shape"?item:undefined,inside,nodeIds);
+    add("label","节点文字",label.block);inside.append(label.block);
+    inspectorDraft={...appearance,syncTheme:()=>label.live.sync()};
+    if(mixed){
+      const shared=selectionProperties(editor,enabled,undefined,true,activeTheme);
+      auxiliaryProperties.push(shared.dispose);
+      add("common","共同描边",shared.form);inside.append(shared.form);
+    }
+  }else if(!editor.selectionLocked&&(batchTopics||editor.selectedIds.length>1)){
     if(batchTopics)owner=JSON.stringify(editor.selectedIds.map(id=>[id,[...(editor.selectedTopics.get(id)??[])]]));
     inspectorDraft=selectionProperties(editor,()=>enabled()&&!lockControlsBusy(),batchTopics,desktop,activeTheme);inside.append(inspectorDraft.form);
     for(const group of Array.from(inspectorDraft.form.children) as HTMLElement[]){
@@ -803,12 +824,8 @@ function updateSelectionControls(change?:ChangeSet) {
       inspectorDraft=sectionProperties(editor,item,enabled);
       add("section","区域框",inspectorDraft.form);
     }else if(item.kind==="shape"){
-      inspectorDraft=shapeProperties(editor,item,enabled,desktop);
-      if(desktop){
-        shortcut("edit","编辑文字",()=>startFlowLabel(editor.doc.objects[item.id] as ShapeObject));
-        shortcut("connect","连接",()=>setFlowMode("connect"));
-      }
-      const label=nodeForm(item,inside);
+      inspectorDraft=shapeProperties(editor,item,enabled);
+      const label=nodeForm(item,inside).block;
       add("outline","外观",inspectorDraft.form);add("label","节点文字",label);inside.append(label);
     }else if(item.kind==="image"){
       const image=imageProperties(editor,item,enabled,desktop);inspectorDraft=image;
@@ -873,6 +890,13 @@ function updateSelectionControls(change?:ChangeSet) {
     }
     if(inspectorDraft&&!inside.contains(inspectorDraft.form))inside.append(inspectorDraft.form);
   }
+  if(desktop&&!editor.selectionLocked&&!editor.selectedTopics.size&&
+      (nodeIds.length||editor.selectedIds.length>1&&!batchTopics)){
+    const alignment=objectAlignment(inside,editor,enabled);
+    if(editor.selectedIds.length>1)inside.prepend(alignment);
+    if(sections.length)sections[0].parts.push(alignment);
+    else add("alignment","对齐与分布",alignment);
+  }
   const group=availableGroupActions();
   if(group.length&&!contextPropertiesSelection()){
     const box=node("div",undefined,"standalone-actions");
@@ -928,10 +952,15 @@ function focusedMapTopic(map:MindMap):TopicRef|undefined{
 function actionButton(parent:HTMLElement,owner:HTMLElement,label:string,run:()=>void,options:{disabled?:boolean;title?:string;glyph?:string}={}){
   return propertyWidget(parent,{kind:"action",label,run,...options},owner) as HTMLButtonElement;
 }
-function nodeForm(item:ShapeObject,owner:HTMLElement):HTMLDivElement{
+function nodeForm(item:ShapeObject|undefined,owner:HTMLElement,ids:readonly Id[]=editor.selectedIds){
   const block=node("div",undefined,"flow-properties"),form=node("form",undefined,"transform");
   const live=liveProperties(editor,form,()=>propertyHost.contains(block)&&!textOverlay.active&&!reopening);
   auxiliaryProperties.push(live.dispose);
+  block.append(form);
+  if(!item){
+    nodeTypography(form,live,editor,ids,()=>activeTheme);
+    return {block,live};
+  }
   const field={name:"flow-label",caption:"节点文字"};
   const input=item.shape==="diamond"
     ?propertyWidget(form,{...field,kind:"input",label:field.caption,className:"flat-input"}).querySelector("input")!
@@ -951,25 +980,26 @@ function nodeForm(item:ShapeObject,owner:HTMLElement):HTMLDivElement{
     });
   }
   live.input(input,"修改节点文字",d=>(d.objects[item.id] as ShapeObject).label,d=>withFlowNodeLabel(d.objects[item.id] as ShapeObject,input.value));
-  const typography=node("div",undefined,"transform-fields");
-  form.append(typography);
-  flowLabelProperties(typography,live,editor,item,desktop);
-  const direction=propertyWidget(typography,{kind:"select",name:"flow-label-direction",caption:"文字方向",values:[["horizontal","横排"],["vertical","竖排"]]}).querySelector("select")!;
-  live.watch(()=>{direction.value=(editor.doc.objects[item.id] as ShapeObject).labelDirection??"horizontal";});
-  direction.addEventListener("change",()=>live.write(direction,"修改节点文字方向",d=>{
-    const shape=d.objects[item.id] as ShapeObject;
-    const labelDirection=direction.value==="vertical"?"vertical":"horizontal";
-    return labelDirection===(shape.labelDirection??"horizontal")?shape:{...shape,labelDirection};
-  },false));
-  block.append(form);
   if(desktop){
+    nodeTypography(form,live,editor,ids,()=>activeTheme);
     const picture=node("div",undefined,"node-picture-actions");
     actionButton(picture,owner,item.assetId?"替换节点图片":"添加节点图片",()=>openPicturePicker({kind:"node",id:item.id}),{glyph:"image"});
     if(item.assetId)actionButton(picture,owner,"移除节点图片",()=>removeNodePicture(item.id)).dataset.action="delete";
     block.append(picture);
+  }else{
+    const typography=node("div",undefined,"transform-fields");
+    form.append(typography);
+    flowLabelProperties(typography,live,editor,item);
+    const direction=propertyWidget(typography,{kind:"select",name:"flow-label-direction",caption:"文字方向",values:[["horizontal","横排"],["vertical","竖排"]]}).querySelector("select")!;
+    live.watch(()=>{direction.value=(editor.doc.objects[item.id] as ShapeObject).labelDirection??"horizontal";});
+    direction.addEventListener("change",()=>live.write(direction,"修改节点文字方向",d=>{
+      const shape=d.objects[item.id] as ShapeObject;
+      const labelDirection=direction.value==="vertical"?"vertical":"horizontal";
+      return labelDirection===(shape.labelDirection??"horizontal")?shape:{...shape,labelDirection};
+    },false));
+    actionButton(block,owner,"删除节点",()=>{if(live.current())deleteFlowSelection(editor);}).dataset.action="delete";
   }
-  if(!desktop)actionButton(block,owner,"删除节点",()=>{if(live.current())deleteFlowSelection(editor);}).dataset.action="delete";
-  return block;
+  return {block,live};
 }
 function connectorActions(item:Connector,owner:HTMLElement,properties:ReturnType<typeof connectorProperties>):HTMLDivElement{
   const block=node("div",undefined,"flow-properties");
@@ -3459,7 +3489,7 @@ function startFlowLabel(item:ShapeObject,screen?:Point,draft?:TextDraft){
   const generation=editor.generation;
   const darkFill=darkFlowPaint(item).fill,fill=activeTheme==="dark"?darkFill:item.fill;
   const label:TextObject={...flowLabelBox(item),kind:"text",id:item.id,text:item.label,
-    fontSize:item.labelFontSize??flowLabelDefaults.shape.size,color:diagramInk(labelSurface(fill,activeTheme),activeTheme),align:"center"};
+    fontSize:item.labelFontSize??flowLabelDefaults.shape.size,color:item.nodeStyle?.textColor??diagramInk(labelSurface(fill,activeTheme),activeTheme),align:item.nodeStyle?.align??"center"};
   textOverlay.show(label,(text,_follow,outside)=>{
     if(text!==undefined&&editor.generation===generation&&objectById(editor.doc,item.id)===item){
       if(desktop&&item.id===desktopNamingId&&text.trim()===item.label&&item.label&&!desktopNodeName()){
@@ -3470,7 +3500,7 @@ function startFlowLabel(item:ShapeObject,screen?:Point,draft?:TextDraft){
     }
     updateChrome();invalidate();if(!outside)canvas.focus({preventScroll:true});
   },{kind:"label",fill:item.fill,darkFill,weight:item.labelFontWeight??flowLabelDefaults.shape.weight,
-    multiline:item.shape!=="diamond",vertical:item.labelDirection==="vertical",backdrop:()=>view.labelBackdrop(item.id)},true,{kind:"label",id:item.id},undefined,draft);
+    multiline:item.shape!=="diamond",vertical:item.labelDirection==="vertical",nodeStyle:item.nodeStyle,backdrop:()=>view.labelBackdrop(item.id)},true,{kind:"label",id:item.id},undefined,draft);
   updateChrome();placeOverlay();invalidate();
 }
 

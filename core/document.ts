@@ -28,7 +28,8 @@ type ElementNote=Readonly<{note?:string}>;
 export const MAX_ELEMENT_NOTE=4000;
 export const validElementNote=(value:unknown):value is string=>
   typeof value==="string"&&value.length<=MAX_ELEMENT_NOTE&&Boolean(value.trim())&&!value.includes("\r");
-export type ShapeObject = Box & FlowLabelStyle & ElementNote & Readonly<{ kind: "shape"; id: Id; shape: ShapeKind; cornerRadius: number; fill: string; stroke: string; strokeWidth?: number; label: string; labelDirection?:FlowLabelDirection; content?:CardStyle; assetId?:Id }>;
+export type FlowNodeStyle=Readonly<{align?:TextObject["align"];verticalAlign?:"top"|"middle"|"bottom";textColor?:string;keepFill?:true}>;
+export type ShapeObject = Box & FlowLabelStyle & ElementNote & Readonly<{ kind: "shape"; id: Id; shape: ShapeKind; cornerRadius: number; fill: string; stroke: string; strokeWidth?: number; label: string; labelDirection?:FlowLabelDirection; nodeStyle?:FlowNodeStyle; content?:CardStyle; assetId?:Id }>;
 export const MIN_FLOW_LABEL_SIZE=8,MAX_FLOW_LABEL_SIZE=72;
 export const flowLabelDefaults={shape:{size:13,weight:700},connector:{size:10,weight:560}} as const;
 export const validFlowLabelSize=(v:unknown):v is number=>typeof v==="number"&&Number.isInteger(v)&&v>=MIN_FLOW_LABEL_SIZE&&v<=MAX_FLOW_LABEL_SIZE;
@@ -154,6 +155,12 @@ export const isHexPaint=(value:unknown):value is string=>typeof value==="string"
 function inRange(value:unknown,min:number,max:number):value is number{
   return typeof value==="number"&&Number.isFinite(value)&&value>=min&&value<=max;
 }
+export function isFlowNodeStyle(value:unknown):value is FlowNodeStyle{
+  return isRecord(value)&&allowedKeys(value,["align","verticalAlign","textColor","keepFill"])&&
+    (!("align" in value)||isTextAlign(value.align))&&
+    (!("verticalAlign" in value)||inList(value.verticalAlign,["top","middle","bottom"]))&&
+    (!("textColor" in value)||isHexPaint(value.textColor))&&(!("keepFill" in value)||value.keepFill===true);
+}
 export function isTopicAppearance(value:unknown):value is TopicAppearance{
   return isRecord(value)&&allowedKeys(value,["fill","textColor","align","stroke","strokeWidth","width"])&&
     ["fill","textColor","stroke"].every(k=>!(k in value)||isHexPaint(value[k]))&&
@@ -216,7 +223,7 @@ function reportUnknownFields(row:RecordValue,keys:readonly string[],path:string,
 
 function validateShape(row:RecordValue,path:string,add:AddIssue,imageRef:(id:unknown)=>boolean){
   reportUnknownFields(row,["id","kind","at","width","height","rotation","shape","cornerRadius","fill","stroke","strokeWidth","label",
-    "labelFontSize","labelFontWeight","labelDirection","content","assetId","note"],path,add);
+    "labelFontSize","labelFontWeight","labelDirection","nodeStyle","content","assetId","note"],path,add);
   const field=(key:string,valid:boolean,message:string)=>{if(!valid)add(path+"."+key,message);};
   const card="content" in row;
   field("at",isPoint(row.at),"expected a finite point");
@@ -232,6 +239,7 @@ function validateShape(row:RecordValue,path:string,add:AddIssue,imageRef:(id:unk
   if("labelFontSize" in row)field("labelFontSize",!card&&validFlowLabelSize(row.labelFontSize),"invalid flow label size");
   if("labelFontWeight" in row)field("labelFontWeight",!card&&isTextWeight(row.labelFontWeight),"invalid flow label weight");
   if("labelDirection" in row)field("labelDirection",!card&&isFlowLabelDirection(row.labelDirection),"invalid flow label direction");
+  if("nodeStyle" in row)field("nodeStyle",!card&&isFlowNodeStyle(row.nodeStyle),"invalid flow node style");
   if(card){
     field("content",row.shape==="rect"&&validCardStyle(row.content),"invalid rectangular card style");
     if(typeof row.label==="string")field("label",row.label.length<=MAX_CARD_TEXT,"card text is too long");

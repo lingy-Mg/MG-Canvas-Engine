@@ -20,6 +20,14 @@ function setup(override:Partial<ImageObject>={}){
   return {editor,item:editor.doc.objects[id] as ImageObject,vault:new AssetVault(parsed.assets)};
 }
 
+test("original-size presets preserve the ratio lock choice and scale each pixel dimension exactly once",()=>{
+  for(const options of [{},{lockAspect:false as const}]){
+    const {editor,item}=setup({...options,width:175,height:201});
+    const next=planImageTransform(editor.doc,item,{...item.at,imageScale:.5})!.get(item.id) as ImageObject;
+    assert.deepEqual(next,{...item,width:4,height:3});
+    assert.equal(planImageTransform(editor.doc,item,{...item.at,imageScale:0}),undefined);
+  }
+});
 test("image preview uses the same anchored box, projected bounds, and hit as one committed edit",()=>{
   const {editor:e,item,vault}=setup(),before=e.history,idx=new SceneProjection(e.doc);
   const bytes=encodeProject(e.doc,vault),copy=()=>encodeClipboard(captureClipboard(e.doc,[item.id],vault)!);

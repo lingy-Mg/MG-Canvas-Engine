@@ -9,8 +9,8 @@ const textPresets=[["墨蓝","#243854"],["白色","#ffffff"],["蓝色","#3567bd"
 
 /** A preset and its custom color field use the same transaction and selection. */
 export function liveSwatches(live:LiveProperties,grid:HTMLElement,paint:"fill"|"stroke"|"text",caption:string,
-  colors:readonly (readonly [string,string])[],read:()=>string|undefined,plan:(d:BoardDocument,color:string)=>PropertyResult){
-  const group=propertyWidget(grid,{kind:"paint-presets",paint,colors,caption});
+  colors:readonly (readonly [string,string])[],read:()=>string|undefined,plan:(d:BoardDocument,color:string)=>PropertyResult,prefix=caption+" · "){
+  const group=propertyWidget(grid,{kind:"paint-presets",paint,colors,caption,prefix});
   const buttons=Array.from(group.querySelectorAll("button"));
   for(const [i,button] of buttons.entries()){
     const color=colors[i][1];

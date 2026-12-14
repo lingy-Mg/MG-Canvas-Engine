@@ -5,14 +5,14 @@ import type { WorkspaceTheme } from "../platform/theme.ts";
 import { nodeFont, standaloneFont } from "../platform/text-metrics.ts";
 import { boxBounds,worldToScreen } from "../core/geometry.ts";
 import type { Box,Camera } from "../core/geometry.ts";
-import type { TextObject } from "../core/document.ts";
+import type { FlowNodeStyle,TextObject } from "../core/document.ts";
 import type {CardObject} from "../core/document.ts";
 import {CardEditor} from "./card-editor.ts";
 import type {CopyCode} from "./code-copy-button.ts";
 import type {DraftTarget,TextDraft} from "../platform/workspace-store.ts";
 import {overflowEdit} from "../features/text-layout.ts";
 import { editKey, topicEditKey,textBoxWithSize,textHeight,MAX_LABEL_LENGTH,MAX_TOPIC_LENGTH,MAX_TEXT_LENGTH } from "../features/plain-text.ts";
-type NodeStyle=Readonly<{fill:string;weight:number}&({kind:"label";multiline:boolean;darkFill?:string;vertical?:boolean;backdrop?:()=>string|undefined}|{kind:"topic";autoWidth:boolean;darkFill:string;darkColor:string;layout:(value:string)=>Box;present?:()=>Box|undefined})>
+type NodeStyle=Readonly<{fill:string;weight:number}&({kind:"label";multiline:boolean;darkFill?:string;vertical?:boolean;nodeStyle?:FlowNodeStyle;backdrop?:()=>string|undefined}|{kind:"topic";autoWidth:boolean;darkFill:string;darkColor:string;layout:(value:string)=>Box;present?:()=>Box|undefined})>
   | Readonly<{kind:"cell";next?:(step:number)=>void;maxLength?:number}>;
 type Follow="child"|"sibling";
 type Finish=(text?:string,follow?:Follow,outside?:boolean)=>void;
@@ -113,7 +113,7 @@ export class TextOverlay {
       mode==="topic"?MAX_TOPIC_LENGTH:mode==="label"?MAX_LABEL_LENGTH:MAX_TEXT_LENGTH;
     const limit=limitTextInput(input,Math.max(item.text.length,budget));
     if(node&&!inline){frame.dataset.value=input.value;frame.style.color=item.color;}
-    if(node?.kind==="topic"&&!inline)frame.style.textAlign=item.align;
+    if((node?.kind==="topic"||node?.kind==="label")&&!inline)frame.style.textAlign=item.align;
     this.composing=false;this.endedAt=-Infinity;
     this.session={item,box:item,layoutValue:input.value,node,frame,actions,input,unmount:view.close,finish,target,inline:Boolean(inline)};
     if(node)input.addEventListener("beforeinput",event=>{
@@ -241,13 +241,18 @@ export class TextOverlay {
       const x=topic||vertical?Math.max(left+8,Math.min(origin.x+(boxW-fieldWidth)/2,right-8-fieldWidth)):origin.x;
       const y=topic?Math.max(top+8+fieldHeight/2,Math.min(origin.y+boxH/2,bottom-8-fieldHeight/2)):origin.y+boxH/2;
       style.left=x+"px";style.top=y+"px";
-      if(!topic)style.transform="translateY(-50%) rotate("+current.box.rotation+"rad)";
+      if(current.node.kind==="label"){
+        const edge=current.node.nodeStyle?.verticalAlign;
+        const shift=edge==="top"?" translateY(calc(50% - "+boxH/2+"px))":
+          edge==="bottom"?" translateY(calc("+boxH/2+"px - 50%))":"";
+        style.transform="translateY(-50%) rotate("+current.box.rotation+"rad)"+shift;
+      }
       // A small or off-screen node needs a legible surface at the clamped position.
       const fits=fieldWidth<=boxW+.5&&font*lineHeight<=boxH&&Math.abs(y-origin.y-boxH/2)<1&&Math.abs(x-origin.x)<1;
       const fill=theme==="dark"?current.node.darkFill??current.node.fill:current.node.fill;
       const surface=(current.node.kind==="label"&&current.node.backdrop?.())||labelSurface(fill,theme);
       style.backgroundColor=fits?"transparent":surface;
-      style.color=current.node.kind==="label"?diagramInk(surface,theme):theme==="dark"?current.node.darkColor:current.item.color;
+      style.color=current.node.kind==="label"?current.node.nodeStyle?.textColor??diagramInk(surface,theme):theme==="dark"?current.node.darkColor:current.item.color;
       return;
     }
     const boxWidth=freshText?boxW:Math.min(Math.max(1,width-18),Math.max(font*1.2,boxW));

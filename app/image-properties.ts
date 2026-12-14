@@ -3,7 +3,7 @@ import {planImageTransform} from "../session/image-properties.ts";
 import type {ImageTransform} from "../session/image-properties.ts";
 import type {EditorSession} from "../session/editor.ts";
 import {liveProperties} from "./property-draft.ts";
-import {propertySection} from "./property-choices.ts";
+import {customFields,numberPresets,propertySection} from "./property-choices.ts";
 import {propertyWidget} from "./property-view.ts";
 
 export function imageProperties(editor:EditorSession,item:ImageObject,enabled:()=>boolean,desktop=false){
@@ -27,14 +27,23 @@ export function imageProperties(editor:EditorSession,item:ImageObject,enabled:()
       const original=document.createElement("span");original.className="property-info";
       original.textContent=`原图 ${asset.pixelWidth} × ${asset.pixelHeight} px`;
       grid.previousElementSibling!.append(original);
+      const scales=[25,50,100,200];
+      numberPresets(grid,live,editor,"原图比例",scales,d=>{
+        const s=image(d);
+        return scales.find(n=>s.width===Math.max(1,Math.round(asset.pixelWidth*n/100))&&
+          s.height===Math.max(1,Math.round(asset.pixelHeight*n/100)));
+      },(d,n)=>change(d,{imageScale:n/100}),"%");
     }
+    const detail=customFields(grid,"image","自定义尺寸");
     for(const side of ["width","height"] as const){
-      live.number(grid,side==="width"?"imageWidth":"imageHeight",side==="width"?"宽度":"高度",d=>image(d)[side],
+      live.number(detail,side==="width"?"imageWidth":"imageHeight",side==="width"?"宽度":"高度",d=>image(d)[side],
         (d,n)=>change(d,{[side]:n,ratioDriver:side}),1,undefined,true,1);
     }
-    const ratio=propertyWidget(grid,{kind:"switch",name:"imageLock",caption:"锁定比例"}).querySelector("input")!;
+    const ratio=propertyWidget(detail,{kind:"switch",name:"imageLock",caption:"锁定比例"}).querySelector("input")!;
     ratio.onchange=options.toggleRatio;
-    propertyWidget(grid,{kind:"action",label:"恢复原始比例",glyph:"ratio",run:options.restoreRatio});
+    propertyWidget(detail,{kind:"action",label:"恢复原始比例",glyph:"ratio",run:options.restoreRatio});
+    live.number(detail,"imageRotation","旋转角度 °",d=>Number((image(d).rotation*180/Math.PI).toFixed(4)),
+      (d,n)=>change(d,{imageRotation:n*Math.PI/180}),undefined,undefined,false,1);
     const style=propertySection(form,"外观");
     const shadow=propertyWidget(style,{kind:"switch",name:"imageShadow",caption:"阴影"}).querySelector("input")!;
     shadow.onchange=options.toggleShadow;

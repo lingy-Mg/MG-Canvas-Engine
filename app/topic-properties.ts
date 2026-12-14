@@ -1,5 +1,5 @@
 import {propertyWidget} from "./property-view.ts";
-import {topicAlignmentChoices} from "./property-choices.ts";
+import {customFields,numberPresets,topicAlignmentChoices} from "./property-choices.ts";
 import {commonTopicAlignment,planTopicAlignment} from "../features/mindmap.ts";
 import {MAX_TOPIC_STROKE,MAX_TOPIC_WIDTH,MIN_TOPIC_WIDTH} from "../core/document.ts";
 import {MAX_CALENDAR_DATE,MIN_CALENDAR_DATE} from "../core/calendar-date.ts";
@@ -16,12 +16,12 @@ import {planMapOrigin} from "../session/transform.ts";
 import type {EditorSession} from "../session/editor.ts";
 import {draftNumber,integerFields,liveProperties,numericInput} from "./property-draft.ts";
 import type {LiveProperties} from "./property-draft.ts";
-import {liveColor} from "./property-color.ts";
+import {fillPresets,liveColor,liveSwatches,strokePresets} from "./property-color.ts";
 import type {ObjectSection} from "./text-format-bar.ts";
 import {mindTableProperties} from "./mind-table-properties.ts";
 import {mindLayoutLabels,structureOptionControls} from "./mind-structure-options.ts";
 
-function mapStyleControls(editor:EditorSession,map:MindMap,live:LiveProperties,section:(key:string,title:string)=>HTMLElement){
+function mapStyleControls(editor:EditorSession,map:MindMap,live:LiveProperties,section:(key:string,title:string)=>HTMLElement,desktop=false){
   const layout=section("layout","整图布局"),theme=section("theme","主题与配色");
   const grid=document.createElement("div");grid.className="mind-numbers";layout.append(grid);
   const get=(d:BoardDocument)=>d.objects[map.id] as MindMap;
@@ -69,7 +69,8 @@ function mapStyleControls(editor:EditorSession,map:MindMap,live:LiveProperties,s
   choice("layout","mindLayout","排列方式",mindLayoutLabels);
   structureOptionControls(editor,live,layout,get,(d,key,value)=>key==="fishboneDirection"?withFishboneDirection(get(d),value??"left"):
     withMindStructureOption(get(d),key,value));
-  layout.append(grid);
+  const size=desktop?customFields(layout,"map-geometry","自定义间距、大小与原点"):layout;
+  size.append(grid);
   choice("skin","mindSkin","主题皮肤",{rounded:"圆角",square:"方角",capsule:"胶囊"});
   choice("theme","mindPalette","分支色板",{spectrum:"缤纷",indigo:"靛蓝",mint:"薄荷",warm:"暖橙"});
   const origin=document.createElement("fieldset"),legend=document.createElement("legend"),position=document.createElement("div");
@@ -77,7 +78,7 @@ function mapStyleControls(editor:EditorSession,map:MindMap,live:LiveProperties,s
   for(const key of ["x","y"] as const)live.number(position,key,key.toUpperCase(),d=>get(d).origin[key],(d,n)=>{
     const m=get(d),at={...m.origin,[key]:n};return planMapOrigin(m,at.x,at.y);
   },undefined,undefined,true);
-  origin.append(legend,position);layout.append(origin);
+  origin.append(legend,position);size.append(origin);
   return layout;
 }
 
@@ -142,10 +143,10 @@ export function mindProperties(editor:EditorSession,map:MindMap,ref:TopicRef|und
     sections.push({key,label:title,parts:[part]});return body;
   }
   const root=!ref||ref.topicId===map.rootId;
-  const layout=root||actions.desktopScopes?mapStyleControls(editor,map,live,section):undefined;
+  const layout=root||actions.desktopScopes?mapStyleControls(editor,map,live,section,actions.desktopScopes):undefined;
   if(ref){
     const appearance=section("appearance",root?"根节点外观":"节点外观");
-    topicAppearanceControls(editor,new Map([[map.id,[ref.topicId]]]),live,appearance,{ref,row,theme:()=>workspace});
+    topicAppearanceControls(editor,new Map([[map.id,[ref.topicId]]]),live,appearance,{ref,row,theme:()=>workspace},actions.desktopScopes);
   }
   const structure=section("structure",root?"脑图操作":"分支操作");
   const target=ref??{mapId:map.id,topicId:map.rootId},topic=map.topics[target.topicId];
@@ -198,7 +199,7 @@ export function mindProperties(editor:EditorSession,map:MindMap,ref:TopicRef|und
 }
 
 export function topicAppearanceControls(editor:EditorSession,targets:ReadonlyMap<Id,readonly Id[]>,live:LiveProperties,section:HTMLElement,
-  single?:{ref:TopicRef;row?:LocalTopic;theme:()=>WorkspaceTheme}){
+  single?:{ref:TopicRef;row?:LocalTopic;theme:()=>WorkspaceTheme},desktop=false){
   const fills=new Map<Id,readonly Id[]>();
   let hasFrame=false;
   for(const [mapId,ids] of targets){
@@ -214,7 +215,6 @@ export function topicAppearanceControls(editor:EditorSession,targets:ReadonlyMap
     });
     if(editable.length)fills.set(mapId,editable);
   }
-  const grid=document.createElement("div");grid.className="transform-fields";section.append(grid);
   const effective=single&&((d:BoardDocument)=>{
     const map=d.objects[single.ref.mapId] as MindMap;
     return topicPaint(map,map.topics[single.ref.topicId],single.row??"right",single.theme());
@@ -246,6 +246,15 @@ export function topicAppearanceControls(editor:EditorSession,targets:ReadonlyMap
     }
     return {value:mixed?undefined:value,overridden,mixed};
   }
+  if(desktop){
+    const key=fills.size?"fill":"stroke",caption=fills.size?"节点填充":"下划线颜色";
+    const title=document.createElement("h3");title.textContent=caption;section.append(title);
+    liveSwatches(live,section,key,caption,fills.size?fillPresets.slice(1):strokePresets,
+      ()=>fieldValue(editor.doc,key).value as string|undefined,(d,v)=>appearance(d,key,v));
+    numberPresets(section,live,editor,"宽度",[80,112,144,176],d=>fieldValue(d,"width").value as number|undefined,(d,v)=>appearance(d,"width",v));
+  }
+  const grid=desktop?customFields(section,"topic","自定义节点"):document.createElement("div");
+  if(!desktop){grid.className="transform-fields";section.append(grid);}
   function fieldRow(key:keyof TopicAppearance,title:string){
     const row=document.createElement("div"),control=document.createElement("div");
     row.className="topic-field-row";control.className="topic-field-control";

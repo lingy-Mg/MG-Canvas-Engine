@@ -9,7 +9,7 @@ import type {WorkspaceTheme} from "../platform/theme.ts";
 import type {EditorSession} from "../session/editor.ts";
 import {styledCard} from "./card-editor.ts";
 import {fontPicker} from "./font-picker.ts";
-import {propertyChoice,propertySection} from "./property-choices.ts";
+import {customFields,numberPresets,propertyChoice,propertySection} from "./property-choices.ts";
 import {fillPresets,liveColor,liveSwatches,textPaintControls} from "./property-color.ts";
 import type {LiveProperties} from "./property-draft.ts";
 import {propertyWidget} from "./property-view.ts";
@@ -75,18 +75,16 @@ export function contentAppearance(editor:EditorSession,item:CardObject|TableObje
   function paper(){
     const colors=section(sticky?"便签纸色":table?"单元格背景":"页面背景");
     const readPaper=(d:BoardDocument)=>mixed(d,"background")?undefined:read(d).background??"transparent";
-    liveColor(live,doc,colors,"contentBackground",sticky?"纸色":"底色",readPaper,
+    liveSwatches(live,colors,"fill",sticky?"便签纸色":"底色",sticky?paperSwatches:fillPresets,()=>readPaper(doc()),(d,background)=>change(d,{background}));
+    liveColor(live,doc,customFields(colors,"paper",sticky?"自定义纸色":"自定义背景"),"contentBackground",sticky?"纸色":"底色",readPaper,
       (d,background)=>isHexPaint(background)||background==="transparent"?change(d,{background}):undefined,
       {allowTransparent:true,placeholder:"不同值"});
-    liveSwatches(live,colors,"fill",sticky?"便签纸色":"底色",sticky?paperSwatches:fillPresets,()=>readPaper(doc()),(d,background)=>change(d,{background}));
   }
   if(sticky)paper();
   const grid=section(sticky?"便签文字":table?"单元格文字":"整篇文字");
-  const family=fontPicker(grid,read(doc()).fontFamily??"system",el=>live.write(el,"修改字体",d=>change(d,{fontFamily:family.value}),false));
-  live.watch(()=>family.set(mixed(doc(),"fontFamily")?undefined:read(doc()).fontFamily??"system"));
-  const size=live.number(grid,"contentSize","字号",d=>mixed(d,"fontSize")?undefined:read(d).fontSize,
-    (d,fontSize)=>change(d,{fontSize}),6,160,false,1);
-  size.placeholder="不同值";
+  const fontSize=(d:BoardDocument)=>mixed(d,"fontSize")?undefined:read(d).fontSize;
+  const resize=(d:BoardDocument,fontSize:number)=>change(d,{fontSize});
+  numberPresets(grid,live,editor,"字号",[12,16,20,24,32],fontSize,resize);
   const faces=propertyWidget(grid,{kind:"faces"});
   for(const key of ["fontWeight","italic","underline","strike"] as const){
     const name=key==="fontWeight"?"Bold":key[0].toUpperCase()+key.slice(1);
@@ -101,8 +99,12 @@ export function contentAppearance(editor:EditorSession,item:CardObject|TableObje
   const align=propertyChoice(grid,"contentAlign","文字对齐",[["left","居左"],["center","居中"],["right","居右"]],read(doc()).align??"left",
     el=>live.write(el,"修改文字对齐",d=>change(d,{align:align.value}),false));
   live.watch(()=>{align.value=mixed(doc(),"align")?undefined:read(doc()).align??"left";});
+  const detail=customFields(grid,"content-type","自定义文字");
+  const family=fontPicker(detail,read(doc()).fontFamily??"system",el=>live.write(el,"修改字体",d=>change(d,{fontFamily:family.value}),false));
+  live.watch(()=>family.set(mixed(doc(),"fontFamily")?undefined:read(doc()).fontFamily??"system"));
+  live.number(detail,"contentSize","字号",fontSize,resize,6,160,false,1).placeholder="不同值";
   if(!sticky){
-    textPaintControls(live,doc,grid,"contentInk",d=>mixed(d,"color")?undefined:read(d).ink,
+    textPaintControls(live,doc,detail,"contentInk",d=>mixed(d,"color")?undefined:read(d).ink,
       d=>!mixed(d,"color")&&read(d).automatic,
       (d,color)=>change(d,color?{colorMode:"custom",color}:{colorMode:"auto"}));
     paper();

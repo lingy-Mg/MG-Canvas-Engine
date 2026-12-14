@@ -8,7 +8,7 @@ import {standaloneInk} from "../platform/theme.ts";
 import type {WorkspaceTheme} from "../platform/theme.ts";
 import type {EditorSession} from "../session/editor.ts";
 import {fontPicker} from "./font-picker.ts";
-import {propertyChoice,propertySection} from "./property-choices.ts";
+import {customFields,numberPresets,propertyChoice,propertySection} from "./property-choices.ts";
 import {fillPresets,liveColor,liveSwatches,textPaintControls} from "./property-color.ts";
 import {liveProperties} from "./property-draft.ts";
 
@@ -18,15 +18,18 @@ export function textProperties(editor:EditorSession,item:TextObject,enabled:()=>
   const change=(d:BoardDocument,patch:Partial<Parameters<typeof planTextStyle>[1]>)=>{
     const s=text(d);return planTextStyle(s,{width:s.width,align:s.align,color:s.color,fontSize:s.fontSize,...patch});
   };
-  const style=propertySection(form,"文字样式");
+  const top=propertySection(form,"文字样式");
+  const fontSize=(d:BoardDocument)=>text(d).fontSize,resize=(d:BoardDocument,fontSize:number)=>change(d,{fontSize});
+  if(desktop)numberPresets(top,live,editor,"字号",[12,16,20,24,32],fontSize,resize);
+  const align=propertyChoice(top,"textAlign","文字对齐",[["left","居左"],["center","居中"],["right","居右"]],item.align,
+    i=>live.write(i,"修改文字对齐",d=>change(d,{align:align.value}),false));
+  const style=desktop?customFields(top,"text-type","自定义文字"):top;
   const family=fontPicker(style,item.fontFamily??"system",i=>live.write(i,"修改字体",d=>change(d,{fontFamily:family.value}),false));
-  live.number(style,"textSize","字号",d=>text(d).fontSize,(d,fontSize)=>change(d,{fontSize}),6,160,false,desktop?1:undefined);
+  live.number(style,"textSize","字号",fontSize,resize,6,160,false,desktop?1:undefined);
   const italic=propertyWidget(style,{kind:"switch",name:"textItalic",caption:"斜体"}).querySelector("input")!;
   italic.addEventListener("change",()=>live.write(italic,"修改斜体",d=>change(d,{italic:italic.checked}),false));
   const weight=propertyChoice(style,"textWeight","字重",[["400","常规"],["500","中等"],["600","半粗"],["700","粗体"]],String(item.fontWeight??500),
     i=>live.write(i,"修改字重",d=>change(d,{fontWeight:Number(weight.value) as TextWeight}),false));
-  const align=propertyChoice(style,"textAlign","文字对齐",[["left","居左"],["center","居中"],["right","居右"]],item.align,
-    i=>live.write(i,"修改文字对齐",d=>change(d,{align:align.value}),false));
   const frame=desktop?propertySection(form,"文字框"):style;
   const mode=propertyChoice(frame,"textHeightMode","高度方式",[["fit","随文字"],["fixed","固定高度"]],item.heightMode??"fit",
     i=>live.write(i,"修改文字框高度方式",d=>change(d,{heightMode:mode.value,height:textFrame(text(d)).height}),false));
@@ -42,9 +45,9 @@ export function textProperties(editor:EditorSession,item:TextObject,enabled:()=>
     textPaintControls(live,doc,style,"textInk",ink,d=>automaticTextColor(text(d)),
       (d,color)=>change(d,color?{colorMode:"custom",color}:{colorMode:"auto"}));
     const background=(d:BoardDocument)=>text(d).background??"transparent";
-    liveColor(live,doc,frame,"textBackground","底色",background,
-      (d,v)=>v==="transparent"||isHexPaint(v)?change(d,{background:v}):undefined,{allowTransparent:true});
     liveSwatches(live,frame,"fill","底色",fillPresets,()=>background(doc()),(d,v)=>change(d,{background:v}));
+    liveColor(live,doc,customFields(frame,"text-paper","自定义背景"),"textBackground","底色",background,
+      (d,v)=>v==="transparent"||isHexPaint(v)?change(d,{background:v}):undefined,{allowTransparent:true});
     return {...live,syncTheme(value:WorkspaceTheme){theme=value;live.sync();}};
   }
   const paints=propertySection(form,"颜色与背景");

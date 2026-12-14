@@ -49,7 +49,7 @@ export type Primitive = Readonly<{topicAlpha?:number}>&(
   | Readonly<{ kind:"path"; points:readonly Point[]; color:string; darkColor?:string; width:number; segments?:readonly PathSegment[]; curved?:boolean; closed?:boolean; fill?:string; arrow?:Connector["arrow"]; arrowhead?:Connector["arrowhead"]; linePattern?:Connector["linePattern"]; arrows?:ConnectorArrows; junction?:UnderlineJunction }>
   | Readonly<{ kind:"image"; box:Box; assetId:Id;shadow?:false }>
   | Readonly<{ kind:"ink"; points:readonly InkPoint[]; color:string; highlighter?:true; subpixel?:true }>
-  | Readonly<{ kind:"nodeLabel"; box:Box; topicId?:Id; text:string; rows?:readonly string[]; align?:TopicAppearance["align"]; fontSize:number; color:string; darkColor?:string; weight:number; maxLines:number; labelFill?:string; vertical?:true }>
+  | Readonly<{ kind:"nodeLabel"; box:Box; topicId?:Id; text:string; rows?:readonly string[]; align?:TopicAppearance["align"]; verticalAlign?:"top"|"middle"|"bottom"; fontSize:number; color:string; darkColor?:string; weight:number; maxLines:number; labelFill?:string; vertical?:true }>
   | Readonly<TextFace & TextPaint & { kind:"textBlock"; box:Box; lines:readonly string[]; textAlign:"left"|"center"|"right"; fontSize:number;clip?:true;cell?:CellAddress;strike?:boolean;underline?:boolean }>);
 export type ScenePick = Readonly<{ shape:ShapeKind; box:Box; radius?:number } | { points:readonly Point[]; hitPad?:number } | {segments:readonly PathSegment[];hitPad:number;filled:boolean} | { ink:readonly InkPoint[] }>;
 type Pick=ScenePick;
@@ -202,9 +202,13 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
         if(asset&&isImageAsset(asset))items.push({kind:"image",box:flowImageBox(object,asset),assetId:asset.id,shadow:false});
         if(object.label)items.push({kind:"nodeLabel",box:flowLabelBox(object),text:object.label,
           fontSize:object.labelFontSize??flowLabelDefaults.shape.size,weight:object.labelFontWeight??flowLabelDefaults.shape.weight,
-          color:diagramInk(object.fill,"light"),
+          color:object.nodeStyle?.textColor??diagramInk(object.fill,"light"),
+          ...(object.nodeStyle?.align&&{align:object.nodeStyle.align}),
+          ...(object.nodeStyle?.verticalAlign&&{verticalAlign:object.nodeStyle.verticalAlign}),
           ...(object.labelDirection==="vertical"?{vertical:true as const}:{}),
-          labelFill:object.fill,...(dark&&dark.fill!=="transparent"?{darkColor:canvasThemes.dark.ink}:{}),maxLines:object.shape==="diamond"?1:3});
+          ...(!object.nodeStyle?.textColor&&{labelFill:object.fill}),
+          ...(dark&&dark.fill!=="transparent"&&!object.nodeStyle?.keepFill&&!object.nodeStyle?.textColor&&{darkColor:canvasThemes.dark.ink}),
+          maxLines:object.shape==="diamond"?1:3});
       }
     } else if (object.kind === "connector") {
       const from=endpointPoint(object.from,lookup,topicRows),to=endpointPoint(object.to,lookup,topicRows);
