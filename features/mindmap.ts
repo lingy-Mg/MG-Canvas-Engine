@@ -1,15 +1,15 @@
 import {MAX_TOPIC_LENGTH} from "./plain-text.ts";
 import {boundedTextEdit,normalizeBreaks} from "./text-layout.ts";
-import { isDirectionalMindLayout,isMindLayout,isTopicAppearance,objectById } from "../core/document.ts";
+import { isDirectionalMindLayout,isMindLayout,isTextAlign,isTopicAppearance,objectById } from "../core/document.ts";
 import {calendarDay} from "../core/calendar-date.ts";
 import {validStructureOption} from "../core/mind-structure.ts";
 import type {MindStructureOptions} from "../core/mind-structure.ts";
 import { allocateId } from "../core/id.ts";
-import type { Id,MindMap,Topic,TopicAppearance } from "../core/document.ts";
+import type { BoardDocument,Id,MindMap,Topic,TopicAppearance } from "../core/document.ts";
 import type { Point } from "../core/geometry.ts";
 import { gridPoint, roundWorld } from "../core/geometry.ts";
 import type { EditorSession } from "../session/editor.ts";
-import {inheritTopicParents,parentIndex,topicBox} from "./mindmap-layout.ts";
+import {inheritTopicParents,parentIndex,topicBox,topicTextAlign} from "./mindmap-layout.ts";
 import {removedTopicEndpointPatches} from "./flow-ports.ts";
 export {parentIndex} from "./mindmap-layout.ts";
 import {topicCompletionLabel,withTopicCompletion} from "./mindmap-completion.ts";
@@ -419,6 +419,38 @@ export function withTopicAppearances(map:MindMap,ids:Iterable<Id>,update:(style:
   if(!topics)return map;
   inheritTopicParents(map.topics,topics);
   return {...map,topics};
+}
+type TopicTargets=ReadonlyMap<Id,Iterable<Id>>;
+export function commonTopicAlignment(doc:BoardDocument,targets:TopicTargets){
+  let common:TopicAppearance["align"];
+  for(const [mapId,ids] of targets){
+    const map=objectById(doc,mapId);
+    if(map?.kind!=="mindmap")return;
+    for(const id of ids){
+      if(!Object.hasOwn(map.topics,id))return;
+      const align=topicTextAlign(map.topics[id]);
+      if(common&&common!==align)return;
+      common=align;
+    }
+  }
+  return common;
+}
+export function planTopicAlignment(doc:BoardDocument,targets:TopicTargets,align:unknown){
+  if(!isTextAlign(align))return;
+  const changed=new Map<Id,MindMap>();
+  for(const [mapId,ids] of targets){
+    const map=objectById(doc,mapId);
+    if(map?.kind!=="mindmap")return;
+    const next=withTopicAppearances(map,ids,old=>{
+      if(align!=="center")return {...old,align};
+      if(!old?.align||old.align==="center")return old;
+      const {align:_,...rest}=old;
+      return rest;
+    });
+    if(!next)return;
+    if(next!==map)changed.set(mapId,next);
+  }
+  return changed;
 }
 export function setTopicAppearance(editor:EditorSession,ref:TopicRef,style?:TopicAppearance):boolean{
   const map=getMap(editor,ref.mapId),next=map&&withTopicAppearance(map,ref.topicId,style);

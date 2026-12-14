@@ -68,6 +68,9 @@ export function GlyphLibrary(){
   <symbol id="glyph-left" viewBox="0 0 24 24"><path d="M4 3v18M8 5h12v5H8zM8 14h8v5H8z"/></symbol>
   <symbol id="glyph-center" viewBox="0 0 24 24"><path d="M12 2v3m0 5v4m0 5v3M3 5h18v5H3zM7 14h10v5H7z"/></symbol>
   <symbol id="glyph-right" viewBox="0 0 24 24"><path d="M20 3v18M4 5h12v5H4zM8 14h8v5H8z"/></symbol>
+  <symbol id="glyph-topic-align-left" viewBox="0 0 24 24"><path d="M3 5h18M3 10h12M3 15h18M3 20h9"/></symbol>
+  <symbol id="glyph-topic-align-center" viewBox="0 0 24 24"><path d="M3 5h18M6 10h12M3 15h18M7 20h10"/></symbol>
+  <symbol id="glyph-topic-align-right" viewBox="0 0 24 24"><path d="M3 5h18M9 10h12M3 15h18M12 20h9"/></symbol>
   <symbol id="glyph-top" viewBox="0 0 24 24"><path d="M3 4h18M5 8h5v12H5zM14 8h5v8h-5z"/></symbol>
   <symbol id="glyph-middle" viewBox="0 0 24 24"><path d="M2 12h3m5 0h4m5 0h3M5 3h5v18H5zM14 7h5v10h-5z"/></symbol>
   <symbol id="glyph-bottom" viewBox="0 0 24 24"><path d="M3 20h18M5 4h5v12H5zM14 8h5v8h-5z"/></symbol>

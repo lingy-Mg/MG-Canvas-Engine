@@ -171,7 +171,7 @@ test("completion checks follow the aligned text in a wide leaf",()=>{
     const label=group.items[index],check=group.items[index+1],row=topicBox(finished,topic.id)!;
     assert(label.kind==="nodeLabel"&&check.kind==="path");
     const gap=label.box.width-row.checkLabelWidth!*finished.scale;
-    const start=label.box.at.x+(align==="right"?gap:align==="center"?gap/2:0);
+    const start=label.box.at.x+(align==="right"?gap:align==="left"?0:gap/2);
     assert.equal(check.points[2].x,start-6*finished.scale);
   }
 });

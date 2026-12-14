@@ -1,4 +1,6 @@
 import {propertyWidget} from "./property-view.ts";
+import {topicAlignmentChoices} from "./property-choices.ts";
+import {commonTopicAlignment,planTopicAlignment} from "../features/mindmap.ts";
 import {MAX_TOPIC_STROKE,MAX_TOPIC_WIDTH,MIN_TOPIC_WIDTH} from "../core/document.ts";
 import {MAX_CALENDAR_DATE,MIN_CALENDAR_DATE} from "../core/calendar-date.ts";
 import type {BoardDocument,Id,MindMap,TopicAppearance} from "../core/document.ts";
@@ -264,13 +266,11 @@ export function topicAppearanceControls(editor:EditorSession,targets:ReadonlyMap
       return appearance(d,key,n);
     },d=>appearance(d,key,undefined));
   }
-  const align=propertyWidget(section,{kind:"radio",name:"topicAlign",caption:"文字对齐",initial:"auto",
-    values:[["auto","自动"],["left","左对齐"],["center","居中"],["right","右对齐"]],
-    change:input=>{if(input.checked)live.write(input,"修改节点文字对齐",d=>appearance(d,"align",input.value==="auto"?undefined:input.value),false);}});
-  align.querySelector("label")!.title="没有子主题的节点左对齐，根节点和有子主题的节点居中";
+  const align=propertyWidget(section,{kind:"radio",name:"topicAlign",caption:"文字对齐",initial:"center",values:topicAlignmentChoices,
+    change:input=>{if(input.checked)live.write(input,"修改节点文字对齐",d=>planTopicAlignment(d,targets,input.value),false);}});
   live.watch(()=>{
-    const {mixed,value}=fieldValue(editor.doc,"align");
-    for(const input of align.querySelectorAll("input"))input.checked=!mixed&&input.value===(value??"auto");
+    const value=commonTopicAlignment(editor.doc,targets);
+    for(const input of align.querySelectorAll("input"))input.checked=input.value===value;
   });
   const inherit=propertyWidget(section,{kind:"action",className:"button topic-inherit",label:"继承脑图样式",
     run:()=>live.write(inherit,"继承脑图样式",d=>appearance(d),false)}) as HTMLButtonElement;

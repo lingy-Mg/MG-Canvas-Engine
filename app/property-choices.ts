@@ -1,4 +1,5 @@
 import {propertyWidget} from "./property-view.ts";
+export const topicAlignmentChoices=[["left","左对齐"],["center","居中"],["right","右对齐"]] as const;
 export function propertySection(parent:HTMLElement,title:string){
   const section=document.createElement("section"),heading=document.createElement("h3"),grid=document.createElement("div");
   section.className="property-section";heading.textContent=title;grid.className="transform-fields";

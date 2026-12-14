@@ -33,7 +33,7 @@ import {appleShortcuts,dockContextKey,dockEscapeKey,dockHistory,dockTitle,dockTo
 import type { InkAction,InkPointer } from "../features/ink-input.ts";
 import { arrangeSelection, canArrange, isArrangeCommand } from "../features/arrange.ts";
 import type {ArrangeCommand} from "../features/arrange.ts";
-import {desktopMenuSections,geometryArrangeGroups,layerArrangeGroup} from "./desktop-menus.ts";
+import {alignDesktopTopics,desktopMenuSections,geometryArrangeGroups,layerArrangeGroup} from "./desktop-menus.ts";
 import type {ArrangeMenuCommand,DesktopMenuCommand,DesktopMenuKind} from "./desktop-menus.ts";
 import { objectById } from "../core/document.ts";
 import type { ChangeSet } from "../core/history.ts";
@@ -3592,9 +3592,8 @@ function desktopMenuBlock(){
   if(paths.mode||flow.working||lockControlsBusy()||closingDesktop||root.querySelector("dialog[open]"))return "请先完成当前操作";
 }
 function currentDesktopSections(kind:DesktopMenuKind){
-  const ref=singleTopicSelection();
   return desktopMenuSections(kind,editor,{
-    topic:ref?(getMap(editor,ref.mapId)?.rootId===ref.topicId?"root":"branch"):undefined,
+    topic:singleTopicSelection(),
     cells:!!tables.range,waypoint:!!flow.selectedWaypoint,placing:selectionToolsPaused,
     groups:kind==="arrange"?availableGroupActions():[],
   });
@@ -3615,6 +3614,8 @@ function refreshDesktopMenu(){
 function runDesktopCanvasCommand(command:DesktopMenuCommand){
   if(isArrangeCommand(command)){arrangeSelection(editor,command);return;}
   switch(command){
+    case "topic-align-left":case "topic-align-center":case "topic-align-right":
+      alignDesktopTopics(editor,singleTopicSelection(),command);return;
     case "cut":case "copy":case "paste":void desktopClipboard(command);return;
     case "select-all":if(tables.range)tables.select();else selectBoardObjects();return;
     case "copy-board-markdown":copyBoardMarkdown();return;

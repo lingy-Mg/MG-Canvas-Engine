@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
-import {desktopMenuSections} from "../app/desktop-menus.ts";
+import {alignDesktopTopics,desktopMenuSections} from "../app/desktop-menus.ts";
+import {getMap} from "../features/mindmap.ts";
 import {arrangeCommands,canArrange} from "../features/arrange.ts";
 import {EditorSession} from "../session/editor.ts";
 import {mixed} from "./fixtures/mixed.ts";
@@ -51,13 +52,59 @@ test("menu arrangement follows the same rules as keyboard commands for bound lin
 test("delete and cut identify their scope for topics, waypoints and table cells",()=>{
   const {editor,items}=setup();
   editor.select("map-a");
-  const root=items({topic:"root"});
+  const root=items({topic:{mapId:"map-a",topicId:"root-a"}});
   assert.equal(root.get("delete")!.label,"删除整张脑图");
   assert(root.get("cut")!.disabled&&root.get("duplicate")!.disabled);
-  assert.equal(items({topic:"branch"}).get("delete")!.label,"删除分支");
+  assert.equal(items({topic:{mapId:"map-a",topicId:"child-a"}}).get("delete")!.label,"删除分支");
   assert.equal(items({waypoint:true}).get("delete")!.label,"删除拐点");
   const cells=items({cells:true});
   assert.equal(cells.get("delete")!.label,"清空单元格");
   assert.equal(cells.get("select-all")!.label,"选择整张表格");
   assert(cells.get("duplicate")!.disabled&&cells.get("front")!.disabled);
+});
+
+test("Arrange changes only focused topic text, and whole-map selection keeps geometric alignment",()=>{
+  const {editor,items}=setup(),topic={mapId:"map-a",topicId:"child-a"};
+  editor.select(topic.mapId);
+  const menu=()=>items({topic}),current=()=>getMap(editor,topic.mapId)!;
+  const original=current();
+  assert(menu().get("topic-align-center")!.pressed);
+  assert(!menu().has("left")&&!menu().has("distribute-x"));
+  assert(menu().has("front")&&menu().has("wrap-section"));
+  assert(!alignDesktopTopics(editor,topic,"topic-align-center"));
+  assert(alignDesktopTopics(editor,topic,"topic-align-left"));
+  assert(menu().get("topic-align-left")!.pressed);
+  assert.deepEqual(current().topics[topic.topicId].appearance,{align:"left"});
+  assert.deepEqual(current().origin,original.origin);
+  assert.deepEqual(current().topics["child-b"],original.topics["child-b"]);
+  assert(!alignDesktopTopics(editor,topic,"topic-align-left"));
+  assert.equal(editor.history.past.length,1);
+  assert(alignDesktopTopics(editor,topic,"topic-align-center"));
+  assert.deepEqual(current(),original);
+  editor.selectObjects(["map-a","map-b"]);
+  assert(!items().has("topic-align-center")&&!items().get("left")!.disabled);
+  assert(!alignDesktopTopics(editor,topic,"topic-align-right"));
+});
+
+test("mixed topic alignment changes across maps are atomic and respect locked selections",()=>{
+  const {editor,items}=setup();
+  editor.toggleTopic("map-a","child-a");
+  assert(alignDesktopTopics(editor,undefined,"topic-align-left"));
+  editor.toggleTopic("map-a","child-b");
+  editor.toggleTopic("map-b","root-b");
+  assert(![...items().values()].some(item=>item.pressed));
+  const before=editor.doc;
+  assert(alignDesktopTopics(editor,undefined,"topic-align-right"));
+  assert(items().get("topic-align-right")!.pressed);
+  assert.equal(editor.selectedElementCount,3);
+  for(const [mapId,ids] of editor.selectedTopics)for(const id of ids)
+    assert.equal(getMap(editor,mapId)!.topics[id].appearance?.align,"right");
+  assert.equal(getMap(editor,"map-a")!.topics["root-a"].appearance,undefined);
+  editor.undo();assert.strictEqual(editor.doc,before);
+  editor.redo();assert(items().get("topic-align-right")!.pressed);
+  editor.setLayerLocks(["map-b"],true);
+  const locked=editor.history;
+  assert(items().get("topic-align-center")!.disabled);
+  assert(!alignDesktopTopics(editor,undefined,"topic-align-center"));
+  assert.strictEqual(editor.history,locked);
 });

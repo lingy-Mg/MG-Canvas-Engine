@@ -193,9 +193,8 @@ def check(page, preview, shots, quick_add_only=False):
     spaced = spacing_project["document"]["objects"][map_id]
     peers = [("top", "上方主题"), ("middle", "中间主题"), ("bottom", "下方主题")]
     order = [key for key, _ in peers]
-    # This check uses the painted text center as a proxy for each node's center.
     spaced["topics"] = {"root": {**spaced["topics"]["root"], "childIds":order}, **{
-        key: {"id":key, "text":label, "childIds":[], "collapsed":False, "side":"right", "appearance":{"align":"center"}} for key, label in peers
+        key: {"id":key, "text":label, "childIds":[], "collapsed":False, "side":"right"} for key, label in peers
     }}
     spaced["spacing"] = 4
     load(spacing_project)
@@ -337,7 +336,7 @@ def check(page, preview, shots, quick_add_only=False):
     assert selection()["revision"] == revision
     topic("顶部主题")
     page.keyboard.press("F2")
-    expect(editing).to_have_css("text-align", "left")
+    expect(editing).to_have_css("text-align", "center")
     editing.press("Escape")
 
     load(data)
@@ -386,14 +385,14 @@ def check(page, preview, shots, quick_add_only=False):
     assert current() == before
     topic("分时预约")
     branch_toolbar()
-    expect(show(look, page.locator('[name="topicAlign"][value="auto"]'))).to_be_checked()
+    expect(show(look, page.locator('[name="topicAlign"][value="center"]'))).to_be_checked()
     choice(look, "topicAlign", "right")
     assert current()["topics"]["dup-a"]["appearance"]["align"] == "right"
     close_options()
     page.keyboard.press("F2")
     expect(editing).to_have_css("text-align", "right")
     editing.press("Escape")
-    choice(look, "topicAlign", "auto")
+    choice(look, "topicAlign", "center")
     assert current()["topics"]["dup-a"]["appearance"] == {"fill":"#f6cd75"}
     number(look, "topicStrokeWidth", 2.5)
     expect(page.locator('[name="topicStrokeWidth"]')).to_have_attribute("aria-label", "下划线粗细")

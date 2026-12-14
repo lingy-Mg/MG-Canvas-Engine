@@ -37,10 +37,10 @@ function DesktopCanvasMenu({kind,label}:{kind:DesktopMenuKind;label:string}){
       {menu?.kind===kind&&menu.sections.map(({title,hint,layout,items},index)=>
         <div key={index} className="desktop-menu-group" data-layout={layout} role={title?"group":undefined} aria-label={title}>
           {title&&<div className="desktop-menu-heading">{title}<span>{hint}</span></div>}
-          {items.map(({command,label,shortcut,disabled})=>
+          {items.map(({command,label,shortcut,disabled,pressed})=>
             <button type="button" className="desktop-menu-item" key={command} data-workbench-command={command}
               disabled={disabled||!!menu.blocked} aria-keyshortcuts={shortcut?.replace("Ctrl","Control")}
-              title={layout==="align"?`${label}（${shortcut}）`:undefined} onClick={()=>menu.run(command)}>
+              aria-pressed={pressed} title={layout==="align"&&shortcut?`${label}（${shortcut}）`:undefined} onClick={()=>menu.run(command)}>
               <span className="desktop-action-glyph"><HeaderGlyph name={command}/></span>
               <span>{label}</span>
               {layout!=="align"&&shortcut&&<kbd aria-hidden="true">{shortcut}</kbd>}

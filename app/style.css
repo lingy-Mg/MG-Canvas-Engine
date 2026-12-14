@@ -217,10 +217,11 @@ button:disabled{cursor:default;opacity:.45}
   flex-direction:column;justify-content:center;gap:3px;font-size:12px;
   padding:6px 2px;background:var(--well)
 }
-.desktop-toolbar-popover .desktop-menu-item:enabled:is(:hover,:focus-visible){
+.desktop-toolbar-popover .desktop-menu-item[aria-pressed=true]{border-color:var(--accent-line)}
+.desktop-toolbar-popover .desktop-menu-item:enabled:is(:hover,:focus-visible,[aria-pressed=true]){
   background:var(--soft);color:var(--accent-ink)
 }
-.desktop-toolbar-popover .desktop-menu-item:enabled:is(:hover,:focus-visible) .desktop-action-glyph{color:inherit}
+.desktop-toolbar-popover .desktop-menu-item:enabled:is(:hover,:focus-visible,[aria-pressed=true]) .desktop-action-glyph{color:inherit}
 .desktop-toolbar-popover [data-workbench-command=delete]:enabled:is(:hover,:focus-visible){color:var(--danger);background:var(--hover)}
 .desktop-toolbar-popover .desktop-menu-item kbd{font-size:12px}
 @media(max-width:480px){

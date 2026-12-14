@@ -24,7 +24,7 @@ import {automaticTextColor} from "../core/text-style.ts";
 import { plainTextWidth,textBoxWithSize,textFrame,wrapPlainText } from "../features/plain-text.ts";
 import { anchoredFlowPath,flowLabelAnchor } from "../features/flow.ts";
 import {endpointPoint} from "../features/flow-ports.ts";
-import { layoutGroups,layoutIndex,layoutMap,topicCornerRadius,topicHorizontalPadding,topicTableSource,topicTier,topicUnderlined,TOPIC_CHECK_SPACE } from "../features/mindmap-layout.ts";
+import { layoutGroups,layoutIndex,layoutMap,topicCornerRadius,topicHorizontalPadding,topicTableSource,topicTextAlign,topicTier,topicUnderlined,TOPIC_CHECK_SPACE } from "../features/mindmap-layout.ts";
 import type {LocalTopic} from "../features/mindmap-layout.ts";
 import {TIMELINE_TICK_FONT} from "../features/mindmap-timeline.ts";
 import type {PaintedTopic} from "./mindmap-motion.ts";
@@ -132,8 +132,7 @@ export function topicPaint(map:MindMap,topic:Topic,placement:LocalTopic|"left"|"
   const dark=topicColors(map.theme,"dark",slot,depth,underline||plain,style);
   const paint=workspace==="dark"?dark:topicColors(map.theme,"light",slot,depth,underline||plain,style);
   const strokeWidth=style?.strokeWidth??(underline?mindBranchWidth(map):plain&&!style?.stroke?0:undefined);
-  const align=style?.align??(topic.id!==map.rootId&&!topic.childIds.length?"left":"center");
-  return {...paint,darkFill:dark.fill,darkStroke:dark.stroke,darkColor:dark.textColor,strokeWidth,underline,align};
+  return {...paint,darkFill:dark.fill,darkStroke:dark.stroke,darkColor:dark.textColor,strokeWidth,underline,align:topicTextAlign(topic)};
 }
 export function mergeBounds(a:Bounds|undefined,b:Bounds):Bounds {
   if (!a) return b;

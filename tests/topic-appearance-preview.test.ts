@@ -14,19 +14,19 @@ import {buildScene} from "../scene/board.ts";
 
 const raw=readFileSync(new URL("../docs/fixtures/M5AI-Topic-Tree.mgcanvas",import.meta.url),"utf8");
 const doc=decodeProject(raw).document,map=doc.objects["booking-map"] as MindMap,ref={mapId:map.id,topicId:"dup-a"};
-test("automatic alignment follows actual leaves on either side, including changes to the last child",()=>{
+test("all topics default to centered text, including underlined topics and parents changing to leaves",()=>{
   const e=new EditorSession(doc);
   function labels(id=map.id){
     const [group]=buildScene(e.doc,undefined,[id]);
     return Object.fromEntries(group.items.filter(i=>i.kind==="nodeLabel").map(i=>[i.topicId,i.align]));
   }
   assert.deepEqual(labels(),{root:"center",booking:"center",archive:"center","closed-other":"center",desk:"center",
-    calendar:"left","dup-b":"left",cafe:"left"});
-  assert.deepEqual(labels("archive-map"),{root:"center",booking:"left","dup-a":"left"});
+    calendar:"center","dup-b":"center",cafe:"center"});
+  assert.deepEqual(labels("archive-map"),{root:"center",booking:"center","dup-a":"center"});
   const target={mapId:map.id,topicId:"calendar"};
   const add=()=>finishTopicDraft(e,topicDraft(e,target,"child","new")!,"新主题");
-  assert(add());assert.equal(labels().calendar,"center");assert.equal(labels().new,"left");
-  e.undo();assert.equal(labels().calendar,"left");
+  assert(add());assert.equal(labels().calendar,"center");assert.equal(labels().new,"center");
+  e.undo();assert.equal(labels().calendar,"center");
   assert(setTopicAppearance(e,target,{align:"right"}));
   assert(!setTopicAppearance(e,target,{align:"right"}));
   assert(add());assert.equal(labels().calendar,"right");

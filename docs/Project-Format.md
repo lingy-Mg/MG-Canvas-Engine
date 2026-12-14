@@ -68,7 +68,7 @@ Windows 磁盘路径可用 `cargo test --release --offline --locked --manifest-p
 
 普通流程形状、连线和脑图主题可选填 `note`，用于保存多行纯文字备注，最多 4000 个 UTF-16 代码单元。换行写为 `\n`，没有备注时省略字段。ZIP 和易读 JSON 直接保存 `note`。兼容 JSON 的 `flowNotes` 按对象 ID 保存流程节点和连线的备注，`topicNotes` 按脑图 ID、主题 ID 两级保存主题备注。旧版读取兼容 JSON 时可打开图形和标题，备注需要支持该字段的版本。
 
-脑图主题的 `appearance.align` 可选 `left`、`center` 或 `right`。省略时按子主题自动判断，根主题和有子主题的节点居中，其余节点左对齐。ZIP 和易读 JSON 直接保存该字段，兼容 JSON 的 `topicAlignments` 按脑图 ID、主题 ID 两级保存手动设置的值。
+脑图主题的 `appearance.align` 可选 `left`、`center` 或 `right`。省略时所有层级的节点文字均居中。ZIP 和易读 JSON 直接保存该字段，兼容 JSON 的 `topicAlignments` 按脑图 ID、主题 ID 两级保存手动设置的值。
 
 ## 用 CLI 新建、转换和验证
 
