@@ -7,13 +7,13 @@ import {propertyWidget} from "./property-view.ts";
 
 const weights=[["","默认"],["400","常规"],["500","中等"],["600","半粗"],["700","粗体"]] as const;
 
-export function flowLabelProperties(grid:HTMLElement,live:LiveProperties,editor:EditorSession,item:ShapeObject|Connector){
+export function flowLabelProperties(grid:HTMLElement,live:LiveProperties,editor:EditorSession,item:ShapeObject|Connector,desktop=false){
   const current=(doc:BoardDocument)=>doc.objects[item.id] as ShapeObject|Connector;
   const defaultSize=flowLabelDefaults[item.kind].size;
   live.number(grid,"flow-label-size","字号",d=>current(d).labelFontSize??defaultSize,(d,labelFontSize)=>{
     const source=current(d);
     return labelFontSize===(source.labelFontSize??defaultSize)?source:{...source,labelFontSize};
-  },MIN_FLOW_LABEL_SIZE,MAX_FLOW_LABEL_SIZE,true);
+  },MIN_FLOW_LABEL_SIZE,MAX_FLOW_LABEL_SIZE,true,desktop?1:undefined);
   const weight=propertyWidget(grid,{kind:"select",name:"flow-label-weight",caption:"字重",values:weights}).querySelector("select")!;
   live.watch(()=>{weight.value=String(current(editor.doc).labelFontWeight??"");});
   weight.addEventListener("change",()=>live.write(weight,"修改字重",d=>{

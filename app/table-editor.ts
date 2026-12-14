@@ -5,7 +5,7 @@ import { worldToScreen } from "../core/geometry.ts";
 import { fitsTable } from "../core/table.ts";
 import type { CellStyle, TableObject } from "../core/table.ts";
 import { cellAppearance, cellRange, changeCells, copyCells, editTableAxis, firstCell, formatCells, pasteCells,
-  rangeAppearance, rangeBox, rangeEdges, tableLimits, withinTable, CELL_CLIPBOARD } from "../features/table.ts";
+  rangeFormatting, rangeBox, rangeEdges, tableLimits, withinTable, CELL_CLIPBOARD } from "../features/table.ts";
 import type { CellAddress, CellRange, TableAxis } from "../features/table.ts";
 import { standaloneInk } from "../platform/theme.ts";
 import type { WorkspaceTheme } from "../platform/theme.ts";
@@ -44,7 +44,7 @@ export class CanvasTables{
   private report:(message:string)=>void;
   private selection?:{id:string;generation:symbol;range:CellRange};
   private edit?:{id:string;at:CellAddress;patch:CellStyle};
-  private formatSnapshot?:{cells:TableObject["cells"];style?:CellStyle;range?:CellRange;appearance:ReturnType<typeof rangeAppearance>};
+  private formatSnapshot?:{cells:TableObject["cells"];style?:CellStyle;range?:CellRange;format:ReturnType<typeof rangeFormatting>};
   private view:ObjectEditingView;
   private root:HTMLElement;
   private highlight:HTMLElement;
@@ -76,13 +76,14 @@ export class CanvasTables{
     const s=this.selection,table=this.table;
     if(s&&table?.id===s.id&&s.generation===this.editor.generation&&withinTable(table,s.range.anchor)&&withinTable(table,s.range.focus))return s.range;
   }
-  appearance(table:TableObject,range=this.range){
+  formatting(table:TableObject,range=this.range){
     const last=this.formatSnapshot;
-    if(last&&last.cells===table.cells&&last.style===table.style&&last.range===range)return last.appearance;
-    const appearance=rangeAppearance(table,range);
-    this.formatSnapshot={cells:table.cells,style:table.style,range,appearance};
-    return appearance;
+    if(last&&last.cells===table.cells&&last.style===table.style&&last.range===range)return last.format;
+    const format=rangeFormatting(table,range);
+    this.formatSnapshot={cells:table.cells,style:table.style,range,format};
+    return format;
   }
+  appearance(table:TableObject,range=this.range){return this.formatting(table,range).appearance;}
   get editing(){return this.edit?.at;}
   sync(){
     if(this.selection&&!this.range){this.selection=undefined;this.closeMenu();}

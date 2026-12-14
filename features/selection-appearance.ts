@@ -1,17 +1,20 @@
-import { DEFAULT_CONNECTOR_STROKE, DEFAULT_SHAPE_STROKE, MAX_CONNECTOR_STROKE, MAX_PATH_STROKE, MAX_SHAPE_STROKE, isHexPaint, isPoint } from "../core/document.ts";
+import { DEFAULT_CONNECTOR_STROKE, DEFAULT_SHAPE_STROKE, MAX_CONNECTOR_STROKE, MAX_PATH_STROKE, MAX_SHAPE_STROKE, isCard, isHexPaint, isPoint } from "../core/document.ts";
 import type { BoardDocument, BoardObject, Id } from "../core/document.ts";
-import {automaticTextColor} from "../core/text-style.ts";
+import {automaticTextColor,DEFAULT_TEXT_COLOR} from "../core/text-style.ts";
 import type { Point } from "../core/geometry.ts";
 import { MIN_INK_WIDTH, MAX_INK_WIDTH, validInkGeometry } from "./ink.ts";
 import type { EditorSession } from "../session/editor.ts";
 import { moveObjects, movePatches } from "../session/transform.ts";
 import {planBoardMove} from "../scene/section-move.ts";
 import type { MovePlan } from "../session/transform.ts";
+import {fittedCard} from "./card-content.ts";
+import {planTextStyle} from "./standalone.ts";
+import {withPathAppearance} from "./vector-path.ts";
 
 type PaintValue = string | number;
-type StorageKey = "stroke" | "strokeWidth" | "baseWidth" | "color" | "fill" | "cornerRadius";
+type StorageKey = "stroke" | "strokeWidth" | "baseWidth" | "color" | "fill" | "cornerRadius" | "fontSize";
 type Member = {key:StorageKey; value:PaintValue; min?:number; max?:number};
-const captions = {lineColor:"线条颜色", lineWidth:"线条粗细", fill:"填充颜色", radius:"圆角", textColor:"文字颜色"} as const;
+const captions = {lineColor:"线条颜色", lineWidth:"线条粗细", fill:"填充颜色", radius:"圆角", textColor:"文字颜色",fontSize:"字号"} as const;
 export type AppearanceKey = keyof typeof captions;
 export type AppearanceField = Readonly<{key:AppearanceKey; label:string; numeric:boolean; value?:PaintValue; min?:number; max?:number}>;
 type Edits = ReadonlyMap<AppearanceKey, PaintValue>;
@@ -28,9 +31,12 @@ function member(item:BoardObject, field:AppearanceKey):Member|undefined {
       if(item.kind==="path")return {key:"strokeWidth",value:item.strokeWidth,min:.25,max:MAX_PATH_STROKE};
       if(item.kind==="ink")return {key:"baseWidth",value:item.baseWidth,min:MIN_INK_WIDTH,max:MAX_INK_WIDTH};
       break;
-    case "fill": if(item.kind==="shape"||item.kind==="path"&&item.closed&&item.fill)return {key:"fill",value:item.fill}; break;
+    case "fill": if(item.kind==="shape"||item.kind==="path"&&item.closed)return {key:"fill",value:item.fill??"transparent"}; break;
     case "radius": if(item.kind==="shape"&&item.shape==="rect")return {key:"cornerRadius",value:item.cornerRadius,min:0}; break;
-    case "textColor": if(item.kind==="text")return {key:"color",value:item.color}; break;
+    case "textColor": if(item.kind==="text")return {key:"color",value:automaticTextColor(item)?"auto":item.color}; break;
+    case "fontSize":
+      if(item.kind==="text"||isCard(item))return {key:"fontSize",value:item.kind==="text"?item.fontSize:item.content.fontSize,min:6,max:160};
+      break;
   }
 }
 
@@ -95,7 +101,8 @@ export class SelectionProperties {
       if(!field)return;
       if(field.numeric){
         if(typeof value!=="number"||!Number.isFinite(value)||value<(field.min??-Infinity)||value>(field.max??Infinity))return;
-      }else if(!isHexPaint(value)&&(typeof value!=="string"||value!==field.value))return;
+      }else if(typeof value!=="string"||value!==field.value&&!(key==="fill"&&value==="transparent")&&
+        !(key==="textColor"&&value==="auto")&&!isHexPaint(value))return;
     }
     const changed=new Map<Id,BoardObject>();
     if(delta.x||delta.y){
@@ -110,8 +117,22 @@ export class SelectionProperties {
       let updated=changed.get(id)??original;
       for(const [key,value] of edits){
         const spec=member(original,key)!;
-        if(key==="textColor"&&updated.kind==="text"&&typeof value==="string"){
-          if(comparable(updated.color)!==comparable(value)||automaticTextColor(updated)){
+        if(key==="fontSize"&&typeof value==="number"){
+          if(value===spec.value)continue;
+          if(isCard(updated))updated=fittedCard({...updated,content:{...updated.content,fontSize:value}});
+          else if(updated.kind==="text"){
+            const next=planTextStyle(updated,{fontSize:value,color:updated.color,width:updated.width,align:updated.align});
+            if(!next)return;
+            updated=next;
+          }else return;
+        }else if(key==="fill"&&updated.kind==="path"&&typeof value==="string"){
+          const next=withPathAppearance(updated,updated.stroke,updated.strokeWidth,value==="transparent"?undefined:value);
+          if(!next)return;
+          updated=next;
+        }else if(key==="textColor"&&updated.kind==="text"&&typeof value==="string"){
+          if(value==="auto"){
+            if(!automaticTextColor(updated))updated={...updated,color:DEFAULT_TEXT_COLOR,colorMode:"auto"};
+          }else if(comparable(updated.color)!==comparable(value)||automaticTextColor(updated)){
             const next={...updated,color:value};
             if(automaticTextColor({id:next.id,color:value}))next.colorMode="custom";else delete next.colorMode;
             updated=next;

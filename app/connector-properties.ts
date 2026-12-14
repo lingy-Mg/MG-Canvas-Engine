@@ -23,7 +23,7 @@ export function connectorProperties(editor:EditorSession,item:Connector,enabled:
     placeholder:"连线标签",className:"flat-input"}) as HTMLInputElement;
   limitTextInput(label,Math.max(item.label.length,MAX_LABEL_LENGTH));
   live.input(label,"修改连线标签",d=>line(d).label,d=>update(d,{label:label.value}));
-  flowLabelProperties(labelFields,live,editor,item);
+  flowLabelProperties(labelFields,live,editor,item,desktop);
   const grid=propertySection(form,"连线样式");
   const route=propertyChoice(grid,"connectorRoute","走线",routes,item.routing,
     input=>live.write(input,"修改连线走线",d=>update(d,{routing:route.value}),false));
@@ -41,6 +41,6 @@ export function connectorProperties(editor:EditorSession,item:Connector,enabled:
   });
   liveColor(live,()=>editor.doc,grid,"connectorStroke","描边颜色",d=>line(d).stroke,(d,stroke)=>update(d,{stroke}));
   if(desktop)liveSwatches(live,grid,"stroke","描边",[["主题橙",connectorOrange],...strokePresets],()=>line(editor.doc).stroke,(d,stroke)=>update(d,{stroke}));
-  live.number(grid,"connectorWidth","描边粗细",d=>line(d).strokeWidth??DEFAULT_CONNECTOR_STROKE,(d,strokeWidth)=>update(d,{strokeWidth}),.25,MAX_CONNECTOR_STROKE);
+  live.number(grid,"connectorWidth","描边粗细",d=>line(d).strokeWidth??DEFAULT_CONNECTOR_STROKE,(d,strokeWidth)=>update(d,{strokeWidth}),.25,MAX_CONNECTOR_STROKE,false,desktop?0.25:undefined);
   return live;
 }

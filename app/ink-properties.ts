@@ -10,7 +10,7 @@ export function inkProperties(editor:EditorSession,item:InkObject,enabled:()=>bo
   const form=document.createElement("form");form.className="transform";
   const live=liveProperties(editor,form,enabled),appearance=propertySection(form,"笔迹样式");
   const ink=(d:BoardDocument)=>d.objects[item.id] as InkObject;
-  live.number(appearance,"selectedInkWidth","基础笔宽",d=>ink(d).baseWidth,(d,n)=>transformCompletedInk(ink(d),{...ink(d),baseWidth:n},0,1),MIN_INK_WIDTH,MAX_INK_WIDTH);
+  live.number(appearance,"selectedInkWidth","基础笔宽",d=>ink(d).baseWidth,(d,n)=>transformCompletedInk(ink(d),{...ink(d),baseWidth:n},0,1),MIN_INK_WIDTH,MAX_INK_WIDTH,false,desktop?1:undefined);
   liveColor(live,()=>editor.doc,appearance,"selectedInkColor","颜色",d=>ink(d).color,(d,color)=>transformCompletedInk(ink(d),{...ink(d),color},0,1));
   if(desktop)liveSwatches(live,appearance,"fill","笔迹",inkColors,()=>ink(editor.doc).color,
     (d,color)=>transformCompletedInk(ink(d),{...ink(d),color},0,1));

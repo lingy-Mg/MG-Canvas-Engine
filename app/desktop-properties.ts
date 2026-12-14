@@ -1,4 +1,15 @@
 import type {ObjectSection} from "./text-format-bar.ts";
+import type {BoardObject} from "../core/document.ts";
+
+const icons:Record<BoardObject["kind"],string>={
+  shape:"shapes",connector:"connect",mindmap:"mind",text:"text",image:"image",attachment:"file",
+  ink:"ink-stroke",path:"path",table:"table",section:"section",
+};
+export function propertyIcon(item?:BoardObject){
+  if(!item)return "select-all";
+  if(item.kind==="shape")return item.content?(item.content.kind==="sticky"?"sticky":"document"):item.shape;
+  return icons[item.kind];
+}
 
 export type PropertyScope={key:string;label:string;sections:string[]};
 
@@ -27,20 +38,36 @@ export class DesktopProperties{
   private scopes:PropertyScope[]=[];
   private owner="";
   private active="";
+  private scroll=new Map<string,number>();
   constructor(buttons:HTMLElement,fields:HTMLElement){
     this.buttons=buttons;this.fields=fields;
+    buttons.addEventListener("keydown",event=>{
+      if(event.isComposing||event.altKey||event.ctrlKey||event.metaKey)return;
+      const tabs=Array.from(buttons.querySelectorAll("button")),i=tabs.indexOf(event.target as HTMLButtonElement);
+      if(i<0)return;
+      const index=event.key==="Home"?0:event.key==="End"?tabs.length-1:
+        event.key==="ArrowLeft"?(i+tabs.length-1)%tabs.length:event.key==="ArrowRight"?(i+1)%tabs.length:-1;
+      if(index<0)return;
+      event.preventDefault();event.stopPropagation();
+      this.show(tabs[index].dataset.scope);
+      tabs[index].focus({preventScroll:true});
+    });
   }
   clear(){
     this.all=[];this.sections=[];this.scopes=[];this.owner="";this.active="";
+    this.scroll.clear();
     this.buttons.replaceChildren();this.fields.replaceChildren();
   }
   mount(owner:string,content:HTMLElement,sections:ObjectSection[],mind:boolean,initial?:string){
-    const same=this.owner===owner,scroll=same?this.fields.scrollTop:0;
+    const same=this.owner===owner;
+    if(same)this.scroll.set(this.active,this.fields.scrollTop);
+    else this.scroll.clear();
+    const selected=same?this.active:initial;
+    this.active="";
     this.owner=owner;
     this.all=sections;this.mind=mind;
     this.fields.replaceChildren(content);
-    this.syncVisibility(true,same?this.active:initial);
-    this.fields.scrollTop=scroll;
+    this.syncVisibility(true,selected);
   }
   syncVisibility(force=false,remembered?:string){
     const visible=this.all.filter(section=>section.parts.some(part=>!part.hidden));
@@ -65,17 +92,23 @@ export class DesktopProperties{
   show(key?:string){
     const page=this.scopes.find(scope=>scope.key===key||key&&scope.sections.includes(key));
     if(!page)return false;
-    for(const button of this.buttons.querySelectorAll("button"))
-      button.setAttribute("aria-pressed",String(button.dataset.scope===page.key));
+    if(this.active&&this.active!==page.key)this.scroll.set(this.active,this.fields.scrollTop);
+    for(const button of this.buttons.querySelectorAll("button")){
+      const selected=button.dataset.scope===page.key;
+      button.setAttribute("aria-pressed",String(selected));
+      button.tabIndex=selected?0:-1;
+    }
     for(const section of this.sections)for(const part of section.parts)
       part.toggleAttribute("data-scope-hidden",!page.sections.includes(section.key));
-    if(this.active!==page.key)this.fields.scrollTop=0;
+    if(this.active!==page.key)this.fields.scrollTop=this.scroll.get(page.key)??0;
     this.active=page.key;
     return true;
   }
   focus(){
     const controls=this.fields.querySelectorAll<HTMLElement>("input:enabled,select:enabled,textarea:enabled,button:enabled,summary");
-    const first=Array.from(controls).find(el=>el.getClientRects().length);
-    (first??this.buttons.querySelector<HTMLButtonElement>('[aria-pressed="true"]'))?.focus({preventScroll:true});
+    const first=Array.from(controls).find(el=>el.getClientRects().length&&!el.matches("input[type=radio]:not(:checked),.number-adjust"));
+    const target=first??this.buttons.querySelector<HTMLButtonElement>('[aria-pressed="true"]')??this.fields;
+    target.focus({preventScroll:true});
+    target.scrollIntoView({block:"nearest"});
   }
 }

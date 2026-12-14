@@ -11,5 +11,8 @@ export function propertyChoice<T extends string>(parent:HTMLElement,name:string,
   const field=propertyWidget(parent,{kind:"radio",name,caption,values:options,initial,change:onChange});
   const inputs=Array.from(field.querySelectorAll("input"));
   return {field,get value(){return (inputs.find(i=>i.checked)?.value??initial) as T;},
-    set value(value:T){for(const input of inputs)input.checked=input.value===value;}};
+    set value(value:T|undefined){
+      field.toggleAttribute("data-mixed",value===undefined);
+      for(const input of inputs)input.checked=input.value===value;
+    }};
 }

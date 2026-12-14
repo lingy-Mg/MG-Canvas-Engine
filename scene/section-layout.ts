@@ -6,7 +6,7 @@ import {estimatedTextWidth,textRows} from "../features/text-layout.ts";
 import type {DrawGroup,Primitive,ScenePick} from "./board.ts";
 import type {Point} from "../core/geometry.ts";
 
-const colors={
+export const sectionColors={
   slate:["#738298","#7c8ca3","#33455c","#d2deee"],
   blue:["#5b83c6","#7299db","#254b85","#c5dbff"],
   teal:["#428d84","#60b4a8","#225d57","#b9eee5"],
@@ -25,7 +25,7 @@ export function compactSection(group:DrawGroup,zoom:number){
 
 export function projectSection(section:SectionObject):DrawGroup{
   const {id,at:{x,y},width,height}=section;
-  const [stroke,darkStroke,color,darkColor]=colors[section.color];
+  const [stroke,darkStroke,color,darkColor]=sectionColors[section.color];
   const header=sectionHeaderHeight(section),textWidth=width-32;
   const bounds=boxBounds(section),{min,max}=bounds;
   const divider=[{x,y:y+header},{x:x+width,y:y+header}];

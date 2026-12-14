@@ -3,11 +3,10 @@ import type {BoardDocument,ShapeObject} from "../core/document.ts";
 import {planShapeTransform} from "../session/shape-properties.ts";
 import type {ShapeTransform} from "../session/shape-properties.ts";
 import type {EditorSession} from "../session/editor.ts";
-import {liveColor,liveSwatches,strokePresets} from "./property-color.ts";
+import {fillPresets,liveColor,liveSwatches,strokePresets} from "./property-color.ts";
 import {propertySection} from "./property-choices.ts";
 import {liveProperties} from "./property-draft.ts";
-
-const fillPresets=[["无填充","transparent"],["白色","#ffffff"],["浅蓝","#dbeafe"],["薄荷绿","#cceee1"],["浅黄","#ffedb8"],["淡紫","#e6dcff"],["浅红","#ffd8d8"]] as const;
+import {propertyWidget} from "./property-view.ts";
 
 export function shapeProperties(editor:EditorSession,item:ShapeObject,enabled:()=>boolean,desktop=false){
   const form=document.createElement("form");form.className="transform";form.dataset.shapeProperties="true";
@@ -23,8 +22,18 @@ export function shapeProperties(editor:EditorSession,item:ShapeObject,enabled:()
     if(desktop)colorField(field);
     liveSwatches(live,appearance,field,caption,colors,()=>shape(editor.doc)[field],(d,color)=>paint(d,{[field]:color}));
   }
-  live.number(appearance,"strokeWidth","描边粗细",d=>shape(d).strokeWidth??DEFAULT_SHAPE_STROKE,(d,n)=>paint(d,{strokeWidth:n}),0,MAX_SHAPE_STROKE);
-  if(item.shape==="rect")live.number(appearance,"radius","圆角",d=>shape(d).cornerRadius,(d,radius)=>paint(d,{radius}),0);
+  live.number(appearance,"strokeWidth","描边粗细",d=>shape(d).strokeWidth??DEFAULT_SHAPE_STROKE,(d,n)=>paint(d,{strokeWidth:n}),0,MAX_SHAPE_STROKE,false,desktop?0.25:undefined);
+  if(item.shape==="rect")live.number(appearance,"radius","圆角",d=>shape(d).cornerRadius,(d,radius)=>paint(d,{radius}),0,undefined,false,desktop?1:undefined);
   if(!desktop){colorField("fill");colorField("stroke");}
+  else{
+    const hint=propertyWidget(appearance,{kind:"shape-preview",shape:item.shape});
+    const preview=hint.querySelector<SVGElement>("rect,path")!;
+    live.watch(()=>{
+      const s=shape(editor.doc);
+      preview.style.fill=s.fill;preview.style.stroke=s.stroke;
+      preview.style.strokeWidth=String(Math.min(4,s.strokeWidth??DEFAULT_SHAPE_STROKE));
+      if(s.shape==="rect")preview.setAttribute("rx",String(Math.min(9,s.cornerRadius*18/s.height)));
+    });
+  }
   return live;
 }

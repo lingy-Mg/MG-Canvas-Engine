@@ -49,22 +49,32 @@ export function cellAppearance(table:TableObject,cell:TableCell){
   return {...style,color:explicit?style.color:DEFAULT_TEXT_COLOR,
     colorMode:explicit?"custom" as const:undefined,background:style.background==="transparent"?undefined:style.background};
 }
-export function rangeAppearance(table:TableObject,range?:CellRange){
+/** The toolbar needs usable defaults for toggles. The inspector also needs to distinguish mixed values. */
+export function rangeFormatting(table:TableObject,range?:CellRange){
   const {top,bottom,left,right}=rangeEdges(table,range),first=table.cells[top][left];
-  if(top===bottom&&left===right)return cellAppearance(table,first);
+  const mixed=new Set<keyof CellStyle>();
+  if(top===bottom&&left===right)return {appearance:cellAppearance(table,first),mixed};
   const inherited={...defaults,...table.style};
   const shared:Partial<typeof inherited>={...inherited,...first.style};
+  const keys=Object.keys(shared) as (keyof CellStyle)[];
   for(let r=top;r<=bottom;r++)for(let c=left;c<=right;c++){
     const style=table.cells[r][c].style;
-    for(const key of Object.keys(shared) as (keyof CellStyle)[]){
+    for(const key of keys){
+      if(shared[key]===undefined)continue;
       const value=style?.[key]??inherited[key];
       if(key==="fontWeight"&&(Number(value)>=600)===(shared.fontWeight!>=600))continue;
-      if(shared[key]!==value)delete shared[key];
+      if(shared[key]===value)continue;
+      if((key==="color"||key==="background")&&String(shared[key]).toLowerCase()===String(value).toLowerCase())continue;
+      mixed.add(key);delete shared[key];
     }
   }
   // A toggle on a mixed selection turns that property on for every selected cell.
-  return cellAppearance(table,{text:"",style:{...shared,fontWeight:shared.fontWeight??400,italic:shared.italic??false,
+  const appearance=cellAppearance(table,{text:"",style:{...shared,fontWeight:shared.fontWeight??400,italic:shared.italic??false,
     underline:shared.underline??false,strike:shared.strike??false}});
+  return {appearance,mixed};
+}
+export function rangeAppearance(table:TableObject,range?:CellRange){
+  return rangeFormatting(table,range).appearance;
 }
 export function editTableAxis(table:TableObject,axis:TableAxis,index:number,remove=false):TableObject|undefined{
   const {rows,cols}=tableLimits(table),length=axis==="row"?rows:cols,delta=remove?-1:1;

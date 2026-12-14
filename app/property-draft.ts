@@ -109,14 +109,43 @@ export function liveProperties(editor:EditorSession,form:HTMLFormElement,enabled
     }
   }
   function number(grid:HTMLElement,name:string,caption:string,read:(doc:BoardDocument)=>number|undefined,
-    plan:(doc:BoardDocument,value:number)=>PropertyResult,min?:number,max?:number,integer=false){
-    const field=draftNumber(grid,name,caption,read(editor.doc),min,max,form);
+    plan:(doc:BoardDocument,value:number)=>PropertyResult,min?:number,max?:number,integer=false,increment?:number){
+    const row=propertyWidget(grid,{kind:"number",name,caption,value:read(editor.doc),min,max,increment},form);
+    const field=row.querySelector("input")!;
     if(integer)integerFields(field);
     input(field,"修改"+caption,read,d=>{
       const n=numericInput(field);
       if(n===undefined||!Number.isFinite(n)||min!==undefined&&n<min||max!==undefined&&n>max)return;
       return plan(d,n);
     });
+    if(increment){
+      const adjust=(source:HTMLElement,direction:number,large:boolean)=>{
+        // Repeated keys advance from the last good value but share the original undo step.
+        const value=read(editor.doc);
+        if(value===undefined)return;
+        const next=Number((value+direction*increment*(large?10:1)).toFixed(6));
+        const bounded=Math.max(min??-Infinity,Math.min(max??Infinity,next));
+        write(source,"修改"+caption,d=>plan(d,bounded),source===field);
+        if(source===field)field.value=String(read(editor.doc)??"");
+      };
+      for(const [i,button] of Array.from(row.querySelectorAll("button")).entries()){
+        const direction=i===0?-1:1;
+        watch(()=>{
+          const value=read(editor.doc);
+          button.disabled=value===undefined||(direction===-1?value<=(min??-Infinity):value>=(max??Infinity));
+        });
+        button.addEventListener("click",event=>adjust(button,direction,event.shiftKey));
+      }
+      field.addEventListener("keydown",event=>{
+        if(composing||event.isComposing||event.keyCode===229||event.ctrlKey||event.metaKey||event.altKey)return;
+        if(event.key!=="ArrowUp"&&event.key!=="ArrowDown")return;
+        event.preventDefault();event.stopPropagation();
+        adjust(field,event.key==="ArrowUp"?1:-1,event.shiftKey);
+      });
+      field.addEventListener("keyup",event=>{
+        if(event.key==="ArrowUp"||event.key==="ArrowDown")finish(field);
+      });
+    }
     return field;
   }
   form.addEventListener("submit",e=>e.preventDefault());
@@ -133,6 +162,7 @@ export function liveProperties(editor:EditorSession,form:HTMLFormElement,enabled
         (field.type!=="radio"||i.value===field.value))?.focus({preventScroll:true});
     }else if((key==="enter"||key==="escape")&&(event.target instanceof HTMLInputElement||
       event.target instanceof HTMLTextAreaElement&&event.target.enterKeyHint==="done"&&(key==="escape"||!event.shiftKey))){
+      if(key==="escape"&&!panel.gesture&&form.closest("#mind-quick-panel"))return;
       event.preventDefault();event.stopPropagation();finish();
     }
   });

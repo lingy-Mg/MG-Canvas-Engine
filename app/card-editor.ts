@@ -21,11 +21,9 @@ export const cardCapabilities:readonly FormatCapability[]=["background","ink","f
 export const stickyCapabilities:readonly FormatCapability[]=["size","background","bold","align"];
 export function styledCard(item:CardObject,change:FormatChange):CardObject{
   if(item.content.kind==="sticky"){
-    const {fontSize,fontWeight,align,background}=change,content={...item.content};
-    if(fontSize!==undefined)content.fontSize=fontSize;
-    if(fontWeight!==undefined)content.fontWeight=fontWeight;
-    if(align!==undefined)content.align=align;
-    return {...item,content,fill:background??item.fill};
+    // Sticky notes always derive the ink from the paper, even for imported legacy colors.
+    const {color:_ink,colorMode:_mode,background,list:_list,link:_link,...face}=change;
+    return {...item,content:{...item.content,...face},fill:background??item.fill};
   }
   const {colorMode,background,list:_list,link:_link,...face}=change;
   const content={...item.content,...face};

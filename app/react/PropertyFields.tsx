@@ -7,6 +7,7 @@ import {isMindLayout,type MindLayout} from "../../core/document.ts";
 import {textFamilies} from "../../core/text-style.ts";
 import {fontChoices} from "../../platform/text-metrics.ts";
 import {mindPalette} from "../../scene/mindmap-palette.ts";
+import {sectionColors} from "../../scene/section-layout.ts";
 
 type GlyphTopic=[x:number,y:number,width:number,height:number];
 
@@ -81,19 +82,45 @@ function MindSwatches({theme}:{theme:string}){
 /** Uncontrolled field values are synchronized by the current document transaction or the native IME. */
 export const PropertyField=memo(function PropertyField({field:f}:{field:PropertyWidget}){
   switch(f.kind){
-    case "number":return <label><span>{f.caption}</span><input name={f.name} type="number" step="any" required aria-label={f.caption}
-      min={f.min} max={f.max} defaultValue={f.value}/></label>;
+    case "number":{
+      const input=<input name={f.name} id={f.increment?"field-"+f.name:undefined} type="number" step="any" required aria-label={f.caption}
+        min={f.min} max={f.max} defaultValue={f.value}/>;
+      if(!f.increment)return <label><span>{f.caption}</span>{input}</label>;
+      return <div className="property-number"><label htmlFor={"field-"+f.name}>{f.caption}</label>
+        <div className="number-controls">
+          <button className="number-adjust" type="button" aria-label={"减小"+f.caption}><HeaderGlyph name="minus"/></button>
+          {input}
+          <button className="number-adjust" type="button" aria-label={"增大"+f.caption}><HeaderGlyph name="plus"/></button>
+        </div></div>;
+    }
+    case "shape-preview":return <div className="flow-color-preview">
+      <svg viewBox="0 0 36 24" aria-hidden="true" strokeLinejoin="round">
+        {f.shape==="rect"?<rect x="3" y="3" width="30" height="18"/>:
+          <path d={f.shape==="triangle"?"M18 2 33 22H3Z":"M18 2 34 12 18 22 2 12Z"}/>}
+      </svg>深色画布显示线框，左侧为浅色预览
+    </div>;
+    case "faces":return <div className="property-faces" role="group" aria-label="字形">
+      {([["Bold","粗体","B"],["Italic","斜体","I"],["Underline","下划线","U"],["Strike","删除线","S"]] as const)
+        .map(([key,label,letter])=><label key={key} title={label}>
+          <input type="checkbox" name={"content"+key} aria-label={label}/><span aria-hidden="true">{letter}</span>
+        </label>)}
+    </div>;
     case "radio":return <fieldset className="property-choice"><legend>{f.caption}</legend><div className="choice-strip">
       {f.values.map(([value,title])=><label key={value}><input type="radio" name={f.name} value={value} defaultChecked={value===f.initial}
-        onChange={e=>f.change(e.currentTarget)}/><span>{f.name.startsWith("connector")&&<ConnectorSample value={value}/>}{title}</span></label>)}</div></fieldset>;
+        onChange={e=>f.change(e.currentTarget)}/><span>
+          {f.name.startsWith("connector")&&<ConnectorSample value={value}/>}
+          {["textAlign","topicAlign","contentAlign"].includes(f.name)&&<HeaderGlyph name={"topic-align-"+value}/>}
+          {f.name==="section-color"&&<SectionColor color={value as keyof typeof sectionColors}/>}
+          {title}</span></label>)}</div></fieldset>;
     case "color":return <div className="appearance-paint"><label><span>{f.caption}</span><input type="text" name={f.name} spellCheck={false}
       autoComplete="off" placeholder={f.placeholder??"#RRGGBB"} title={f.allowTransparent?"输入六位十六进制颜色或 transparent，或使用选色器":"输入六位十六进制颜色，或使用选色器"}
       aria-label={f.caption}/></label><label className="paint-choice" title={"选择"+f.caption}><span className="paint-chip" aria-hidden="true"/>
         <input type="color" name={f.name+"Picker"} aria-label={"选择"+f.caption}/></label></div>;
-    case "paint-presets":return <div className="format-stroke-presets" role="group" aria-label={"常用"+f.caption+"颜色"}>
+    case "paint-presets":return <div className="format-stroke-presets" role="group" aria-label={f.caption+"预设"}>
       {f.colors.map(([label,color])=><button type="button" key={color} className="format-swatch" style={{"--swatch":color} as CSSProperties}
         data-shape-stroke={f.paint==="stroke"?color:undefined} data-paint-value={f.paint==="fill"?color:undefined}
-        title={f.paint==="stroke"?"边框"+label:label} aria-label={f.paint==="stroke"?"边框"+label:label}/>)}
+        data-text-color={f.paint==="text"?color:undefined}
+        title={f.caption+" · "+label} aria-label={f.caption+" · "+label}/>)}
     </div>;
     case "font":return <details className="font-picker"><summary><span>字体</span><strong>{fontChoices[f.initial].label}</strong>
       <span className="font-sample" style={{fontFamily:fontChoices[f.initial].stack}}>中文 Ag 09</span></summary><div className="font-options">
@@ -124,3 +151,8 @@ export const PropertyField=memo(function PropertyField({field:f}:{field:Property
     </button>;
   }
 });
+
+function SectionColor({color}:{color:keyof typeof sectionColors}){
+  const [light,dark]=sectionColors[color];
+  return <i className="section-color" aria-hidden="true" style={{"--swatch-light":light,"--swatch-dark":dark} as CSSProperties}/>;
+}

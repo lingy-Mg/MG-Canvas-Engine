@@ -10,16 +10,16 @@ export function fontPicker(parent:HTMLElement,initial:TextFamily,onChange:(input
     input.addEventListener("change",()=>{set(input.value as TextFamily);onChange(input);});
     input.addEventListener("click",event=>{if(event.detail){details.open=false;summary.focus({preventScroll:true});}});
     input.addEventListener("keydown",event=>{
-      if(event.key==="Enter"&&!event.isComposing){event.preventDefault();event.stopPropagation();details.open=false;summary.focus();}
+      if((event.key==="Enter"||event.key==="Escape")&&!event.isComposing){event.preventDefault();event.stopPropagation();details.open=false;summary.focus();}
     });
   }
   let selected=initial;
-  function set(family:TextFamily){
-    selected=family;const option=fontChoices[family];
-    name.textContent=option.label;summary.setAttribute("aria-label","字体，"+option.label);
-    sample.style.fontFamily=option.stack;
+  function set(family?:TextFamily){
+    selected=family??initial;const option=family&&fontChoices[family];
+    name.textContent=option?.label??"不同值";summary.setAttribute("aria-label","字体，"+name.textContent);
+    sample.hidden=!option;sample.style.fontFamily=option?.stack??"";
     for(const input of inputs)input.checked=input.value===family;
   }
   set(initial);
-  return {get value(){return selected;},reset(){set(initial);details.open=false;}};
+  return {get value(){return selected;},set,reset(){set(initial);details.open=false;}};
 }

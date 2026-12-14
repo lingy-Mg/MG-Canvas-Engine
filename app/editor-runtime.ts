@@ -81,7 +81,7 @@ import type { FrameRate } from "./frame-pace.ts";
 import { canvasThemes,diagramInk,labelSurface,parseTheme,resolveTheme,standaloneInk,THEME_STORAGE_KEY } from "../platform/theme.ts";
 import {automaticTextColor} from "../core/text-style.ts";
 import {TextFormatBar,standaloneCapabilities,formatSeries} from "./text-format-bar.ts";
-import {DesktopProperties} from "./desktop-properties.ts";
+import {DesktopProperties,propertyIcon} from "./desktop-properties.ts";
 import type {FormatChange,FormatGesture,ScreenArea} from "./text-format-bar.ts";
 import {placeSelectionCount} from "./selection-count.ts";
 import type { WorkspaceTheme } from "../platform/theme.ts";
@@ -740,6 +740,20 @@ function showMindPanel(form:HTMLElement,sections:readonly {key:string;label:stri
   mindPanelFields.scrollTop=scroll;
   if(focused)matchingControl(mindPanelFields,focused)?.focus({preventScroll:true});
 }
+function syncPropertyHeading(){
+  const item=editor.selectedIds.length===1&&editor.selection?editor.doc.objects[editor.selection]:undefined;
+  const batch=editor.selectedElementCount>1,topics=batch&&editor.selectedIds.every(id=>editor.doc.objects[id].kind==="mindmap");
+  const kind=!item||batch?"选区":item.kind==="mindmap"?"脑图":isCard(item)?item.content.kind==="sticky"?"便签":"文档":names[item.kind];
+  const caption=batch?editor.selectedElementCount+(topics?" 个主题":" 个元素"):
+    item?.kind==="mindmap"?item.topics[focusedMapTopic(item)?.topicId??item.rootId].text:
+    item?.kind==="table"?tableScope(item,tables.range):
+    item?.kind==="path"?(item.closed?"闭合":"开放")+"路径 · "+item.vertices.length+" 个顶点":
+    item?.kind==="image"?item.width+" × "+item.height:
+    item?title(item):"";
+  ui.patch("property-icon",{href:"#glyph-"+propertyIcon(batch&&!topics?undefined:item)});
+  ui.patch("mind-panel-title",{caption:kind+"属性"});
+  ui.patch("mind-panel-topic",{caption,title:caption,hidden:!caption||caption===kind});
+}
 function updateSelectionControls(change?:ChangeSet) {
   releaseProperties();resetPropertyPanel(editor);
   imageOptions=undefined;
@@ -766,7 +780,7 @@ function updateSelectionControls(change?:ChangeSet) {
     new Map(editor.selectedIds.map(id=>[id,[...(editor.selectedTopics.get(id)??Object.keys((editor.doc.objects[id] as MindMap).topics))]])):undefined;
   if(!editor.selectionLocked&&(batchTopics||editor.selectedIds.length>1)){
     if(batchTopics)owner=JSON.stringify(editor.selectedIds.map(id=>[id,[...(editor.selectedTopics.get(id)??[])]]));
-    inspectorDraft=selectionProperties(editor,()=>enabled()&&!lockControlsBusy(),batchTopics);inside.append(inspectorDraft.form);
+    inspectorDraft=selectionProperties(editor,()=>enabled()&&!lockControlsBusy(),batchTopics,desktop,activeTheme);inside.append(inspectorDraft.form);
     for(const group of Array.from(inspectorDraft.form.children) as HTMLElement[]){
       const title=group.children[0]?.textContent??"共同外观";add(title,title,group);
     }
@@ -797,9 +811,10 @@ function updateSelectionControls(change?:ChangeSet) {
       const label=nodeForm(item,inside);
       add("outline","外观",inspectorDraft.form);add("label","节点文字",label);inside.append(label);
     }else if(item.kind==="image"){
-      const image=imageProperties(editor,item,enabled);inspectorDraft=image;
+      const image=imageProperties(editor,item,enabled,desktop);inspectorDraft=image;
       imageOptions=image.options;
       if(desktop){
+        add("image","图片属性",image.form);
         const ratio=shortcut("ratio","锁定比例",image.options.toggleRatio);
         shortcut("undo","恢复原始比例",image.options.restoreRatio);
         const shadow=shortcut("shadow","阴影",image.options.toggleShadow);
@@ -837,7 +852,7 @@ function updateSelectionControls(change?:ChangeSet) {
       if(desktop)shortcut("edit","编辑文字",()=>{
         const value=editor.doc.objects[item.id];if(value.kind==="text")startText(value);
       });
-      inspectorDraft=textProperties(editor,item,enabled,activeTheme);
+      inspectorDraft=textProperties(editor,item,enabled,activeTheme,desktop);
       add("appearance","完整文字属性",inspectorDraft.form);
     }else if(item.kind==="mindmap"&&(editor.selectedTopics.get(item.id)?.size??0)<2){
       const selected=focusedMapTopic(item),row=selected?topicBox(mind.displayMap(item),selected.topicId):undefined;
@@ -867,20 +882,25 @@ function updateSelectionControls(change?:ChangeSet) {
     }
     add("group","流程组",box);inside.append(box);
   }
-  const hasDesktopFields=desktopProperties&&sections.some(section=>section.parts.some(part=>!part.hidden));
+  const pages=sections.map(s=>{
+    if(["ink","path"].includes(s.key)||s.key==="appearance"&&item?.kind!=="mindmap")return {...s,label:"外观"};
+    if(s.key==="ends")return {...s,label:"端点与拐点"};
+    return s;
+  });
+  if(desktopProperties&&editor.selectedIds.length&&!pages.length&&(editor.selectionLocked||editor.selectedIds.length>1)){
+    const info=node("div",undefined,"property-message");
+    info.append(node("p",editor.selectionLocked?"选区内有 "+editor.lockedSelectionCount+" 个已锁定图层。":"这些对象没有共同属性。单独选中一个对象即可调整。"));
+    if(editor.selectionLocked)actionButton(info,inside,"解锁所选图层",()=>toggleLayerLocks(false));
+    inside.append(info);pages.push({key:"selection",label:"选区",parts:[info]});
+  }
+  const hasDesktopFields=desktopProperties&&pages.some(section=>section.parts.some(part=>!part.hidden));
   if(hasDesktopFields){
     const focused=document.activeElement instanceof HTMLElement&&mindPanel.contains(document.activeElement)?document.activeElement:undefined;
     const map=item?.kind==="mindmap"&&!batchTopics?item:undefined;
     const topic=map&&focusedMapTopic(map);
-    const kind=!item||batchTopics?"选区":map?"脑图":isCard(item)?item.content.kind==="sticky"?"便签":"文档":names[item.kind];
-    const caption=batchTopics?editor.selectedElementCount+" 个主题":map?map.topics[topic?.topicId??map.rootId].text:
-      item?.kind==="table"?tableScope(item,tables.range):
-      item?title(item):editor.selectedElementCount+" 个元素";
     const defaultScope=map&&(!topic||topic.topicId===map.rootId)?"map":undefined;
-    const pages=sections.map(s=>!map&&["appearance","ink","path"].includes(s.key)?{...s,label:"外观"}:s);
     desktopProperties.mount(owner,inside,pages,Boolean(map),defaultScope);
-    ui.patch("mind-panel-title",{caption:kind+"属性"});
-    ui.patch("mind-panel-topic",{caption,title:caption,hidden:!caption||caption===kind});
+    syncPropertyHeading();
     mindPanelAvailable=true;syncMindPanel();
     if(focused)matchingControl(mindPanel,focused)?.focus({preventScroll:true});
   }else if(item?.kind==="mindmap"&&inspectorDraft&&!editor.selectionLocked&&
@@ -933,8 +953,8 @@ function nodeForm(item:ShapeObject,owner:HTMLElement):HTMLDivElement{
   live.input(input,"修改节点文字",d=>(d.objects[item.id] as ShapeObject).label,d=>withFlowNodeLabel(d.objects[item.id] as ShapeObject,input.value));
   const typography=node("div",undefined,"transform-fields");
   form.append(typography);
-  flowLabelProperties(typography,live,editor,item);
-  const direction=propertyWidget(form,{kind:"select",name:"flow-label-direction",caption:"文字方向",values:[["horizontal","横排"],["vertical","竖排"]]}).querySelector("select")!;
+  flowLabelProperties(typography,live,editor,item,desktop);
+  const direction=propertyWidget(typography,{kind:"select",name:"flow-label-direction",caption:"文字方向",values:[["horizontal","横排"],["vertical","竖排"]]}).querySelector("select")!;
   live.watch(()=>{direction.value=(editor.doc.objects[item.id] as ShapeObject).labelDirection??"horizontal";});
   direction.addEventListener("change",()=>live.write(direction,"修改节点文字方向",d=>{
     const shape=d.objects[item.id] as ShapeObject;
@@ -942,6 +962,12 @@ function nodeForm(item:ShapeObject,owner:HTMLElement):HTMLDivElement{
     return labelDirection===(shape.labelDirection??"horizontal")?shape:{...shape,labelDirection};
   },false));
   block.append(form);
+  if(desktop){
+    const picture=node("div",undefined,"node-picture-actions");
+    actionButton(picture,owner,item.assetId?"替换节点图片":"添加节点图片",()=>openPicturePicker({kind:"node",id:item.id}),{glyph:"image"});
+    if(item.assetId)actionButton(picture,owner,"移除节点图片",()=>removeNodePicture(item.id)).dataset.action="delete";
+    block.append(picture);
+  }
   if(!desktop)actionButton(block,owner,"删除节点",()=>{if(live.current())deleteFlowSelection(editor);}).dataset.action="delete";
   return block;
 }
@@ -954,7 +980,10 @@ function connectorActions(item:Connector,owner:HTMLElement,properties:ReturnType
   block.append(node("h3","端点绑定"));
   for(const field of ["from","to"] as const){
     const endpoint=node("div",undefined,"endpoint-rows"),name=field==="from"?"起点":"终点";
-    endpoint.append(node("span",name+" · "+(item[field].kind==="anchor"?"绑定":"自由")));
+    const end=item[field],target=end.kind==="anchor"?editor.doc.objects[end.objectId]:undefined;
+    const bound=target?.kind==="mindmap"&&end.kind==="anchor"&&end.topicId?target.topics[end.topicId]?.text:target&&title(target);
+    const caption=node("span",name+" · "+(end.kind==="anchor"?desktop&&bound||"绑定":"自由"));
+    caption.title=caption.textContent??"";endpoint.append(caption);
     actionButton(endpoint,owner,"重绑",()=>run(()=>{setFlowMode("connect");if(flow.beginRebind(item.id,field)){dismissCanvasPanel();updateChrome();invalidate();}}));
     if(item[field].kind==="anchor")actionButton(endpoint,owner,"解绑",()=>run(()=>detachConnectorEnd(editor,item.id,field)));
     block.append(endpoint);
@@ -1283,7 +1312,10 @@ cleanups.push(editor.listen(change=>{
   updateChrome();
   const changedSelection=previousSelection!==editor.selectedIds||previousTopics!==editor.selectedTopics||previousLocks!==editor.lockRevision||previousVisibility!==editor.visibilityRevision;
   if(changedSelection||previousDoc!==editor.doc&&!publishingProperty(editor))updateSelectionControls(change);
-  else if(previousDoc!==editor.doc)updateLayers(change);
+  else if(previousDoc!==editor.doc){
+    updateLayers(change);
+    if(desktop&&mindPanelAvailable)syncPropertyHeading();
+  }
   previousTopics=editor.selectedTopics;
   previousVisibility=editor.visibilityRevision;
   previousLocks=editor.lockRevision;previousDoc=editor.doc; previousSelection=editor.selectedIds;

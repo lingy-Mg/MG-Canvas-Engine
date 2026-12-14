@@ -51,9 +51,19 @@ function mapStyleControls(editor:EditorSession,map:MindMap,live:LiveProperties,s
     for(const input of group.querySelectorAll("input")){
       const value=input.value;
       live.watch(()=>{const m=get(editor.doc);input.checked=value===(key==="layout"?m.layout:key==="skin"?m.skin??"rounded":MIND_THEMES.find(t=>t===m.theme)??"indigo");});
-      input.addEventListener("change",()=>{if(input.checked)live.write(input,"修改"+caption,d=>{
-        const m=get(d);return withMindStyle(m,key==="layout"?value as MindMap["layout"]:m.layout,key==="theme"?value:m.theme,key==="skin"?{skin:value as MindMap["skin"]}:undefined);
-      },false);});
+      input.addEventListener("change",()=>{
+        if(!input.checked||!live.current())return;
+        const m=get(editor.doc);
+        if(key==="layout"){
+          // A new layout can replace frames with underlines or change the selected topic's table.
+          // Rebuild those controls through the normal selection refresh, preserving the active page.
+          const next=withMindStyle(m,value as MindMap["layout"],m.theme);
+          if(next&&next.layout!==m.layout)editor.commitEdit({label:"修改"+caption,patches:[{op:"putObject",value:next}]},editor.generation);
+          return;
+        }
+        live.write(input,"修改"+caption,()=>withMindStyle(m,m.layout,key==="theme"?value:m.theme,
+          key==="skin"?{skin:value as MindMap["skin"]}:undefined),false);
+      });
     }
   }
   choice("layout","mindLayout","排列方式",mindLayoutLabels);
@@ -236,11 +246,11 @@ export function topicAppearanceControls(editor:EditorSession,targets:ReadonlyMap
     }
     return {value:mixed?undefined:value,overridden,mixed};
   }
-  function fieldRow(key:keyof TopicAppearance,title:string,caption:string){
+  function fieldRow(key:keyof TopicAppearance,title:string){
     const row=document.createElement("div"),control=document.createElement("div");
     row.className="topic-field-row";control.className="topic-field-control";
     row.append(control);grid.append(row);
-    const reset=propertyWidget(row,{kind:"action",className:"topic-field-reset",label:caption,title,
+    const reset=propertyWidget(row,{kind:"action",className:"topic-field-reset",label:"",glyph:"undo",title,
       run:()=>live.write(reset,title,d=>appearance(d,key,undefined),false)}) as HTMLButtonElement;
     live.watch(()=>{reset.disabled=!fieldValue(editor.doc,key).overridden;});
     return control;
@@ -249,13 +259,13 @@ export function topicAppearanceControls(editor:EditorSession,targets:ReadonlyMap
   for(const [key,name,title] of [["fill","topicFill","填充"],["textColor","topicInk","文字"],["stroke","topicStroke",underline?"下划线颜色":"描边颜色"]] as const){
     if(key==="fill"&&!fills.size)continue;
     const caption=key==="textColor"?"自动":"继承";
-    const field=fieldRow(key,key==="textColor"?"恢复自动字色":"恢复继承的"+title,caption);
+    const field=fieldRow(key,key==="textColor"?"恢复自动字色":"恢复继承的"+title);
     const color=liveColor(live,()=>editor.doc,field,name,title,d=>fieldValue(d,key).value as string|undefined,(d,v)=>appearance(d,key,v||undefined),
       {placeholder:caption},effective&&((d)=>effective(d)[key]));
     live.watch(()=>{color.input.placeholder=fieldValue(editor.doc,key).mixed?"不同值":caption;});
   }
   for(const [key,name,title,min,max] of [["width","topicWidth","节点宽度",MIN_TOPIC_WIDTH,MAX_TOPIC_WIDTH],["strokeWidth","topicStrokeWidth",underline?"下划线粗细":"描边粗细",0,MAX_TOPIC_STROKE]] as const){
-    const control=fieldRow(key,key==="width"?"恢复自动宽度":"恢复继承的"+title,key==="width"?"自动":"继承");
+    const control=fieldRow(key,key==="width"?"恢复自动宽度":"恢复继承的"+title);
     const read=(d:BoardDocument)=>fieldValue(d,key).value as number|undefined;
     const field=draftNumber(control,name,title,read(editor.doc),min,max);
     if(key==="width")integerFields(field);
@@ -270,6 +280,7 @@ export function topicAppearanceControls(editor:EditorSession,targets:ReadonlyMap
     change:input=>{if(input.checked)live.write(input,"修改节点文字对齐",d=>planTopicAlignment(d,targets,input.value),false);}});
   live.watch(()=>{
     const value=commonTopicAlignment(editor.doc,targets);
+    align.toggleAttribute("data-mixed",value===undefined);
     for(const input of align.querySelectorAll("input"))input.checked=input.value===value;
   });
   const inherit=propertyWidget(section,{kind:"action",className:"button topic-inherit",label:"继承脑图样式",

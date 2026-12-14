@@ -1,6 +1,6 @@
 import {isHexPaint} from "../core/document.ts";
 import type {BoardDocument,CardObject} from "../core/document.ts";
-import type {TableObject} from "../core/table.ts";
+import type {CellStyle,TableObject} from "../core/table.ts";
 import {cardInk,fittedCard} from "../features/card-content.ts";
 import {formatCells,rangeEdges} from "../features/table.ts";
 import type {CellRange} from "../features/table.ts";
@@ -10,7 +10,7 @@ import type {EditorSession} from "../session/editor.ts";
 import {styledCard} from "./card-editor.ts";
 import {fontPicker} from "./font-picker.ts";
 import {propertyChoice,propertySection} from "./property-choices.ts";
-import {liveColor,liveSwatches} from "./property-color.ts";
+import {fillPresets,liveColor,liveSwatches,textPaintControls} from "./property-color.ts";
 import type {LiveProperties} from "./property-draft.ts";
 import {propertyWidget} from "./property-view.ts";
 import {tableStyleChange} from "./table-editor.ts";
@@ -44,6 +44,10 @@ export function tableStructure(table:TableObject,live:LiveProperties,tables:Canv
 export function contentAppearance(editor:EditorSession,item:CardObject|TableObject,live:LiveProperties,tables:CanvasTables,theme:WorkspaceTheme){
   const table=item.kind==="table",sticky=!table&&item.content.kind==="sticky",range=table?tables.range:undefined;
   const current=(d:BoardDocument)=>d.objects[item.id] as typeof item;
+  function mixed(d:BoardDocument,key:keyof CellStyle){
+    const value=current(d);
+    return value.kind==="table"&&tables.formatting(value,range).mixed.has(key);
+  }
   function read(d:BoardDocument){
     const value=current(d);
     if(value.kind==="table"){
@@ -70,32 +74,37 @@ export function contentAppearance(editor:EditorSession,item:CardObject|TableObje
   const doc=()=>editor.doc;
   function paper(){
     const colors=section(sticky?"便签纸色":table?"单元格背景":"页面背景");
-    if(sticky){
-      liveSwatches(live,colors,"fill","便签纸色",paperSwatches,()=>read(doc()).background,(d,background)=>change(d,{background}));
-    }
-    liveColor(live,doc,colors,"contentBackground",sticky?"纸色":"底色",d=>read(d).background??"transparent",
-      (d,background)=>isHexPaint(background)||background==="transparent"?change(d,{background}):undefined,{allowTransparent:true});
-    if(!sticky){
-      const clear=propertyWidget(colors,{kind:"action",label:"清除底色",run:()=>live.write(clear,"清除底色",d=>change(d,{background:"transparent"}),false)});
-    }
+    const readPaper=(d:BoardDocument)=>mixed(d,"background")?undefined:read(d).background??"transparent";
+    liveColor(live,doc,colors,"contentBackground",sticky?"纸色":"底色",readPaper,
+      (d,background)=>isHexPaint(background)||background==="transparent"?change(d,{background}):undefined,
+      {allowTransparent:true,placeholder:"不同值"});
+    liveSwatches(live,colors,"fill",sticky?"便签纸色":"底色",sticky?paperSwatches:fillPresets,()=>readPaper(doc()),(d,background)=>change(d,{background}));
   }
   if(sticky)paper();
   const grid=section(sticky?"便签文字":table?"单元格文字":"整篇文字");
-  if(!sticky){
-    const family=fontPicker(grid,read(doc()).fontFamily??"system",el=>live.write(el,"修改字体",d=>change(d,{fontFamily:family.value}),false));
+  const family=fontPicker(grid,read(doc()).fontFamily??"system",el=>live.write(el,"修改字体",d=>change(d,{fontFamily:family.value}),false));
+  live.watch(()=>family.set(mixed(doc(),"fontFamily")?undefined:read(doc()).fontFamily??"system"));
+  const size=live.number(grid,"contentSize","字号",d=>mixed(d,"fontSize")?undefined:read(d).fontSize,
+    (d,fontSize)=>change(d,{fontSize}),6,160,false,1);
+  size.placeholder="不同值";
+  const faces=propertyWidget(grid,{kind:"faces"});
+  for(const key of ["fontWeight","italic","underline","strike"] as const){
+    const name=key==="fontWeight"?"Bold":key[0].toUpperCase()+key.slice(1);
+    const input=faces.querySelector<HTMLInputElement>('[name="content'+name+'"]')!;
+    input.onchange=()=>live.write(input,"修改字形",d=>change(d,{[key]:key==="fontWeight"?(input.checked?700:400):input.checked}),false);
+    live.watch(()=>{
+      const face=read(doc());
+      input.indeterminate=mixed(doc(),key);
+      input.checked=!input.indeterminate&&(key==="fontWeight"?(face.fontWeight??400)>=600:Boolean(face[key]));
+    });
   }
-  live.number(grid,"contentSize","字号",d=>read(d).fontSize,(d,fontSize)=>change(d,{fontSize}),6,160);
-  const bold=propertyWidget(grid,{kind:"switch",name:"contentBold",caption:"粗体"}).querySelector("input")!;
-  bold.onchange=()=>live.write(bold,"修改字重",d=>change(d,{fontWeight:bold.checked?700:400}),false);
-  live.watch(()=>{bold.checked=(read(doc()).fontWeight??400)>=600;});
   const align=propertyChoice(grid,"contentAlign","文字对齐",[["left","居左"],["center","居中"],["right","居右"]],read(doc()).align??"left",
     el=>live.write(el,"修改文字对齐",d=>change(d,{align:align.value}),false));
-  live.watch(()=>{align.value=read(doc()).align??"left";});
+  live.watch(()=>{align.value=mixed(doc(),"align")?undefined:read(doc()).align??"left";});
   if(!sticky){
-    const mode=propertyChoice(grid,"contentColorMode","文字颜色",[["auto","自动"],["custom","自选"]],read(doc()).automatic?"auto":"custom",
-      el=>live.write(el,"修改文字颜色",d=>change(d,{colorMode:mode.value,color:read(d).ink}),false));
-    live.watch(()=>{mode.value=read(doc()).automatic?"auto":"custom";});
-    liveColor(live,doc,grid,"contentInk","字色",d=>read(d).ink,(d,color)=>isHexPaint(color)?change(d,{colorMode:"custom",color}):undefined);
+    textPaintControls(live,doc,grid,"contentInk",d=>mixed(d,"color")?undefined:read(d).ink,
+      d=>!mixed(d,"color")&&read(d).automatic,
+      (d,color)=>change(d,color?{colorMode:"custom",color}:{colorMode:"auto"}));
     paper();
   }
   return {parts,syncTheme(next:WorkspaceTheme){theme=next;live.sync();}};

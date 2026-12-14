@@ -4,16 +4,25 @@ import type {LiveProperties,PropertyResult} from "./property-draft.ts";
 import {isHexPaint} from "../core/document.ts";
 
 export const strokePresets=[["墨灰","#35445c"],["蓝色","#457ada"],["绿色","#23836c"],["橙色","#b96826"],["红色","#bd4054"],["紫色","#8158ad"]] as const;
+export const fillPresets=[["无填充","transparent"],["白色","#ffffff"],["浅蓝","#dbeafe"],["薄荷绿","#cceee1"],["浅黄","#ffedb8"],["淡紫","#e6dcff"],["浅红","#ffd8d8"]] as const;
+const textPresets=[["墨蓝","#243854"],["白色","#ffffff"],["蓝色","#3567bd"],["绿色","#14785a"],["橙色","#b7601b"],["红色","#be384c"],["紫色","#8054b4"]] as const;
 
 /** A preset and its custom color field use the same transaction and selection. */
-export function liveSwatches(live:LiveProperties,grid:HTMLElement,paint:"fill"|"stroke",caption:string,
+export function liveSwatches(live:LiveProperties,grid:HTMLElement,paint:"fill"|"stroke"|"text",caption:string,
   colors:readonly (readonly [string,string])[],read:()=>string|undefined,plan:(d:BoardDocument,color:string)=>PropertyResult){
   const group=propertyWidget(grid,{kind:"paint-presets",paint,colors,caption});
-  for(const [i,button] of Array.from(group.querySelectorAll("button")).entries()){
+  const buttons=Array.from(group.querySelectorAll("button"));
+  for(const [i,button] of buttons.entries()){
     const color=colors[i][1];
     button.addEventListener("click",()=>live.write(button,"修改"+caption,d=>plan(d,color),false));
-    live.watch(()=>button.setAttribute("aria-pressed",String(read()?.toLowerCase()===color.toLowerCase())));
   }
+  live.watch(()=>{
+    const value=read()?.toLowerCase();
+    for(const [i,button] of buttons.entries()){
+      const pressed=String(value===colors[i][1].toLowerCase());
+      if(button.getAttribute("aria-pressed")!==pressed)button.setAttribute("aria-pressed",pressed);
+    }
+  });
   return group;
 }
 
@@ -66,6 +75,7 @@ export function bindPropertyColor(input:HTMLInputElement,picker:HTMLInputElement
     const valid=isHexPaint(value);
     const transparent=options.allowTransparent&&value==="transparent";
     chip.style.backgroundColor=valid||transparent?value!:effective||"transparent";
+    chip.closest?.(".appearance-paint")?.toggleAttribute("data-transparent",(value??effective)==="transparent");
     lastPicker=valid?value.toLowerCase():seed;picker.value=lastPicker;
     input.setCustomValidity?.(value===undefined||valid||transparent?"":"请输入六位十六进制颜色，例如 #000000。");
   }
@@ -109,5 +119,18 @@ export function liveColor(live:LiveProperties,doc:()=>BoardDocument,grid:HTMLEle
   live.watch(skip=>{if(skip!==color.input&&skip!==color.picker)color.sync(read(doc()),effective?.(doc()));});
   for(const source of [color.input,color.picker])source.addEventListener("blur",()=>live.finish(source));
   color.picker.addEventListener("change",()=>live.finish(color.picker));
+  return color;
+}
+
+/** Presets, custom color and the automatic ink button edit the same text range. */
+export function textPaintControls(live:LiveProperties,doc:()=>BoardDocument,grid:HTMLElement,name:string,
+  read:(d:BoardDocument)=>string|undefined,automatic:(d:BoardDocument)=>boolean,
+  apply:(d:BoardDocument,color?:string)=>PropertyResult){
+  const row=document.createElement("div");row.className="text-ink-row";grid.append(row);
+  const color=liveColor(live,doc,row,name,"字色",read,(d,v)=>isHexPaint(v)?apply(d,v):undefined,{placeholder:"不同值"});
+  const auto=propertyWidget(row,{kind:"action",label:"自动",title:"自动字色",
+    run:()=>live.write(auto,"恢复自动字色",d=>apply(d),false)});
+  live.watch(()=>auto.setAttribute("aria-pressed",String(automatic(doc()))));
+  liveSwatches(live,grid,"text","字色",textPresets,()=>automatic(doc())?undefined:read(doc()),apply);
   return color;
 }
