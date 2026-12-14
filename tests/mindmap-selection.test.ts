@@ -153,7 +153,7 @@ test("each map's five style settings reflow and paint, keep node overrides, undo
 test("single-node clipboard keeps its own appearance, preserves descendants on cut and pastes only that node into a map",()=>{
   const {e,mind,vault,current}=setup(),map=current(),source={mapId:map.id,topicId:"child-a"};
   const draft=topicDraft(e,source,"child")!;assert(finishTopicDraft(e,draft,"应保留的子节点"));
-  const style={width:130,textColor:"#102030"};assert(setTopicAppearance(e,source,style));
+  const style={width:130,textColor:"#102030",align:"right"} as const;assert(setTopicAppearance(e,source,style));
   assert(mind.focus(map.id,source.topicId));const selected=()=>mind.selected;
   const fragment=decodeClipboard(encodeClipboard(captureTopicClipboard(e.doc,source,vault)!))!;
   assert(fragment.topic);assert.deepEqual(Object.keys((fragment.document.objects[map.id] as MindMap).topics),[source.topicId]);

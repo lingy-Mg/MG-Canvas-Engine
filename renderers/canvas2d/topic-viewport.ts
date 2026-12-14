@@ -3,7 +3,7 @@ import {DEFAULT_SHAPE_STROKE} from "../../core/document.ts";
 import type {Rect} from "../../core/geometry.ts";
 import {nodeFont} from "../../platform/text-metrics.ts";
 import type {DrawGroup,Primitive} from "../../scene/board.ts";
-import {centeredNodeRuns} from "./node-text.ts";
+import {nodeTextRuns} from "./node-text.ts";
 
 export const MIN_INDEXED_TOPICS=64;
 type Extent={left:number;top:number;right:number;bottom:number};
@@ -52,7 +52,7 @@ function pathExtent(item:Extract<Primitive,{kind:"path"}>):Extent{
 /** Contiguous paint spans keep all branches behind topic boxes, labels and markers. */
 export class TopicViewport{
   private indexes=new WeakMap<DrawGroup,Index|null>();
-  private labels=new WeakMap<readonly string[],{font:string;bounds:Extent}>();
+  private labels=new WeakMap<readonly string[],{font:string;align:TopicLabel["align"];width:number;bounds:Extent}>();
   private plus?:Extent;
   private context:CanvasRenderingContext2D;
   constructor(context:CanvasRenderingContext2D){this.context=context;}
@@ -61,7 +61,7 @@ export class TopicViewport{
     if(!label.rows)return;
     const font=nodeFont(label.fontSize,label.weight),cached=this.labels.get(label.rows);
     const x=label.box.at.x+label.box.width/2,y=label.box.at.y+label.box.height/2;
-    if(cached?.font===font)return translate(cached.bounds,x,y);
+    if(cached?.font===font&&cached.align===label.align&&cached.width===label.box.width)return translate(cached.bounds,x,y);
     const c=this.context,rows=label.rows,measured=new Map<string,TextMetrics>();
     c.font=font;c.textAlign="center";c.textBaseline="alphabetic";
     for(const row of rows){
@@ -71,9 +71,9 @@ export class TopicViewport{
     }
     const bounds=rect(0,0,0,0);
     // Use the same overhang shift and baseline as the painter, including oversized graphemes.
-    for(const run of centeredNodeRuns(rows,label.fontSize,label.fontSize*1.35,t=>measured.get(t)!))
+    for(const run of nodeTextRuns(rows,label.fontSize,label.fontSize*1.35,t=>measured.get(t)!,label))
       include(bounds,translate(ink(measured.get(run.text))!,run.x,run.baseline));
-    this.labels.set(rows,{font,bounds});return translate(bounds,x,y);
+    this.labels.set(rows,{font,align:label.align,width:label.box.width,bounds});return translate(bounds,x,y);
   }
   private markerBounds(mark:Marker):Extent|undefined{
     if(mark.text!=="+"||mark.size!==10||mark.weight!==700||mark.align!=="center"||mark.maxWidth)return;

@@ -3984,7 +3984,7 @@ function startTopic(draft:TopicDraft,fromTree=false){
   const paint=topicPaint(draft.map,topic,frame);
   const labelBox=topicLabelBox(frame,draft.map.scale);
   const item:TextObject={...labelBox,kind:"text",id:topic.id,
-    text:topic.text,fontSize:frame.fontSize,color:paint.textColor,align:"center"};
+    text:topic.text,fontSize:frame.fontSize,color:paint.textColor,align:paint.align};
   function layout(value:string):Box{
     const map=withTopicInput(draft.map,draft.topicId,value,draft.newTopic);
     if(mindDraft&&motion.topics.liveRows(map.id))motion.topics.transition(mindDraft.map,mind.displayMap(map,draft.topicId),performance.now());

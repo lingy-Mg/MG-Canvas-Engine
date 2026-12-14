@@ -49,7 +49,7 @@ export type Primitive = Readonly<{topicAlpha?:number}>&(
   | Readonly<{ kind:"path"; points:readonly Point[]; color:string; darkColor?:string; width:number; segments?:readonly PathSegment[]; curved?:boolean; closed?:boolean; fill?:string; arrow?:Connector["arrow"]; arrowhead?:Connector["arrowhead"]; linePattern?:Connector["linePattern"]; arrows?:ConnectorArrows; junction?:UnderlineJunction }>
   | Readonly<{ kind:"image"; box:Box; assetId:Id;shadow?:false }>
   | Readonly<{ kind:"ink"; points:readonly InkPoint[]; color:string; highlighter?:true; subpixel?:true }>
-  | Readonly<{ kind:"nodeLabel"; box:Box; topicId?:Id; text:string; rows?:readonly string[]; fontSize:number; color:string; darkColor?:string; weight:number; maxLines:number; labelFill?:string; vertical?:true }>
+  | Readonly<{ kind:"nodeLabel"; box:Box; topicId?:Id; text:string; rows?:readonly string[]; align?:TopicAppearance["align"]; fontSize:number; color:string; darkColor?:string; weight:number; maxLines:number; labelFill?:string; vertical?:true }>
   | Readonly<TextFace & TextPaint & { kind:"textBlock"; box:Box; lines:readonly string[]; textAlign:"left"|"center"|"right"; fontSize:number;clip?:true;cell?:CellAddress;strike?:boolean;underline?:boolean }>);
 export type ScenePick = Readonly<{ shape:ShapeKind; box:Box; radius?:number } | { points:readonly Point[]; hitPad?:number } | {segments:readonly PathSegment[];hitPad:number;filled:boolean} | { ink:readonly InkPoint[] }>;
 type Pick=ScenePick;
@@ -132,7 +132,8 @@ export function topicPaint(map:MindMap,topic:Topic,placement:LocalTopic|"left"|"
   const dark=topicColors(map.theme,"dark",slot,depth,underline||plain,style);
   const paint=workspace==="dark"?dark:topicColors(map.theme,"light",slot,depth,underline||plain,style);
   const strokeWidth=style?.strokeWidth??(underline?mindBranchWidth(map):plain&&!style?.stroke?0:undefined);
-  return {...paint,darkFill:dark.fill,darkStroke:dark.stroke,darkColor:dark.textColor,strokeWidth,underline};
+  const align=style?.align??(topic.id!==map.rootId&&!topic.childIds.length?"left":"center");
+  return {...paint,darkFill:dark.fill,darkStroke:dark.stroke,darkColor:dark.textColor,strokeWidth,underline,align};
 }
 export function mergeBounds(a:Bounds|undefined,b:Bounds):Bounds {
   if (!a) return b;
@@ -295,14 +296,15 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
         const tone=paint.darkColor!==paint.textColor?{darkColor:paint.darkColor}:{};
         const cell=node.depth===2&&node.matrixAddress!==undefined;
         items.push({kind:"nodeLabel",box:textBox,topicId:node.topic.id,text:cell?node.topic.text:node.topic.text||"未命名",rows:node.lines,fontSize:node.fontSize,
-          weight:topicTier(node.depth).weight,color:paint.textColor,maxLines:node.lines.length,...tone});
+          weight:topicTier(node.depth).weight,color:paint.textColor,maxLines:node.lines.length,align:paint.align,...tone});
         if(node.timelineDateHeight&&node.topic.date){
           const dateBox=makeBox(point(at.x+4*scale,at.y+node.box.height-node.timelineDateHeight-3*scale),node.box.width-8*scale,node.timelineDateHeight);
           items.push({kind:"nodeLabel",box:dateBox,text:node.topic.date,fontSize:TIMELINE_TICK_FONT*scale,weight:560,
             color:paint.textColor,maxLines:1,...tone});
         }
         if(node.checkLabelWidth!==undefined){
-          const x=textBox.at.x+(textBox.width-node.checkLabelWidth*scale)/2,y=textBox.at.y+textBox.height/2;
+          const offset=paint.align==="left"?0:paint.align==="right"?1:.5;
+          const x=textBox.at.x+(textBox.width-node.checkLabelWidth*scale)*offset,y=textBox.at.y+textBox.height/2;
           line([point(x-15*scale,y),point(x-12*scale,y+3*scale),point(x-6*scale,y-3*scale)],
             paint.textColor,1.8*scale,undefined,false,false,.9*scale,{darkColor:paint.darkColor});
         }

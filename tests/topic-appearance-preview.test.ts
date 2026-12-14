@@ -4,14 +4,58 @@ import {readFileSync} from "node:fs";
 import {validateDocument} from "../core/document.ts";
 import type {MindMap,Topic} from "../core/document.ts";
 import {decodeProject,encodeProject} from "../platform/project.ts";
+import {encodeProjectArchive,readProjectArchive} from "../platform/project-archive.ts";
 import {AssetVault} from "../features/image-assets.ts";
-import {withTopicAppearance,withTopicAppearances,parentIndex,revealTopicPath,setTopicAppearance} from "../features/mindmap.ts";
+import {finishTopicDraft,topicDraft,withTopicAppearance,withTopicAppearances,parentIndex,revealTopicPath,setTopicAppearance} from "../features/mindmap.ts";
 import {layoutMap,topicAt,topicBox,topicTier} from "../features/mindmap-layout.ts";
 import {MindMapInput} from "../features/mindmap-input.ts";
 import {EditorSession} from "../session/editor.ts";
+import {buildScene} from "../scene/board.ts";
 
 const raw=readFileSync(new URL("../docs/fixtures/M5AI-Topic-Tree.mgcanvas",import.meta.url),"utf8");
 const doc=decodeProject(raw).document,map=doc.objects["booking-map"] as MindMap,ref={mapId:map.id,topicId:"dup-a"};
+test("automatic alignment follows actual leaves on either side, including changes to the last child",()=>{
+  const e=new EditorSession(doc);
+  function labels(id=map.id){
+    const [group]=buildScene(e.doc,undefined,[id]);
+    return Object.fromEntries(group.items.filter(i=>i.kind==="nodeLabel").map(i=>[i.topicId,i.align]));
+  }
+  assert.deepEqual(labels(),{root:"center",booking:"center",archive:"center","closed-other":"center",desk:"center",
+    calendar:"left","dup-b":"left",cafe:"left"});
+  assert.deepEqual(labels("archive-map"),{root:"center",booking:"left","dup-a":"left"});
+  const target={mapId:map.id,topicId:"calendar"};
+  const add=()=>finishTopicDraft(e,topicDraft(e,target,"child","new")!,"新主题");
+  assert(add());assert.equal(labels().calendar,"center");assert.equal(labels().new,"left");
+  e.undo();assert.equal(labels().calendar,"left");
+  assert(setTopicAppearance(e,target,{align:"right"}));
+  assert(!setTopicAppearance(e,target,{align:"right"}));
+  assert(add());assert.equal(labels().calendar,"right");
+  assert(setTopicAppearance(e,target));assert.equal(labels().calendar,"center");
+  e.undo();assert.equal(labels().calendar,"right");
+  e.redo();assert.equal(labels().calendar,"center");
+});
+test("explicit alignments round-trip without changing legacy topic fields, box sizes or connections",async()=>{
+  const vault=new AssetVault(),base=revealTopicPath(map,ref.topicId);
+  const changed=withTopicAppearances(base,[ref.topicId,"booking","root"],style=>({...style,align:style?"right":"left"}))!;
+  const next=withTopicAppearance(changed,"calendar",{align:"center"})!;
+  const edited={...doc,objects:{...doc.objects,[map.id]:next}};
+  assert.deepEqual(layoutMap(next).map(t=>t.box),layoutMap(base).map(t=>t.box));
+  const paths=(m:MindMap)=>buildScene({...doc,objects:{...doc.objects,[m.id]:m}},undefined,[m.id])[0].items.filter(i=>i.kind==="path");
+  assert.deepEqual(paths(next),paths(base));
+  const legacy=encodeProject(edited,vault),wire=JSON.parse(legacy);
+  assert.deepEqual(wire.topicAlignments,{[map.id]:{"dup-a":"right",booking:"left",root:"left",calendar:"center"}});
+  assert.deepEqual(wire.document.objects[map.id].topics,base.topics);
+  for(const project of [decodeProject(legacy),decodeProject(encodeProject(edited,vault,{encoding:"editable"})),
+    await readProjectArchive(await encodeProjectArchive(edited,vault))]){
+    assert.deepEqual(project.document.objects[map.id],next);
+  }
+  for(const invalid of [{calendar:"auto"},{calendar:1},{missing:"left"}]){
+    assert.throws(()=>decodeProject(JSON.stringify({...wire,topicAlignments:{[map.id]:invalid}})),/文字对齐/);
+  }
+  wire.document.objects[map.id].topics.calendar.appearance={align:"right"};
+  assert.throws(()=>decodeProject(JSON.stringify(wire)),/文字对齐/);
+  assert.equal(withTopicAppearance(map,"calendar",{align:"auto" as never}),undefined);
+});
 test("topic style planning validates nullable overrides, changes only the stable target and shares the immutable parent index",()=>{
   const parents=parentIndex(map),topic=map.topics[ref.topicId],style={...topic.appearance,width:52,strokeWidth:0,textColor:"#000000"};
   assert.equal(withTopicAppearance(map,"missing",style),undefined);assert.equal(withTopicAppearance(map,"toString",style),undefined);

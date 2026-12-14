@@ -161,3 +161,17 @@ test("checks stay beside the label on scaled, narrow topics and keep the standar
   assert.equal(hitDetail([group],check.points[1],0)?.topicId,root.id);
   assert.equal(group.picks.length,1);
 });
+
+test("completion checks follow the aligned text in a wide leaf",()=>{
+  for(const align of [undefined,"left","center","right"] as const){
+    const topic={...mapA.topics["child-a"],text:"完成",completed:true,appearance:{width:196,...(align?{align}:{})}};
+    const finished={...mapA,scale:1.5,topics:{...mapA.topics,[topic.id]:topic}};
+    const [group]=buildScene({...board,objects:{...board.objects,[mapA.id]:finished}},undefined,[mapA.id]);
+    const index=group.items.findIndex(i=>i.kind==="nodeLabel"&&i.topicId===topic.id);
+    const label=group.items[index],check=group.items[index+1],row=topicBox(finished,topic.id)!;
+    assert(label.kind==="nodeLabel"&&check.kind==="path");
+    const gap=label.box.width-row.checkLabelWidth!*finished.scale;
+    const start=label.box.at.x+(align==="right"?gap:align==="center"?gap/2:0);
+    assert.equal(check.points[2].x,start-6*finished.scale);
+  }
+});

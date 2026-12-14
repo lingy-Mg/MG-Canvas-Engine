@@ -37,6 +37,7 @@ export function isCard(item:BoardObject|undefined):item is CardObject{return ite
 export const DEFAULT_SHAPE_STROKE = 1.3;
 export const MAX_SHAPE_STROKE = 256;
 export type TextObject = Box & TextFace & TextPaint & Readonly<{ kind: "text"; id: Id; text: string; fontSize: number; align: "left" | "center" | "right"; heightMode?: "fixed" }>;
+export const isTextAlign=(value:unknown):value is TextObject["align"]=>inList(value,["left","center","right"]);
 export type ImageObject = Box & Readonly<{ kind: "image"; id: Id; assetId: Id; lockAspect?: false; shadow?: false }>;
 export const IMAGE_MIMES=["image/png","image/jpeg","image/webp","image/gif","image/bmp","image/svg+xml"] as const;
 export type ImageAsset = Readonly<{ id: Id; mime: typeof IMAGE_MIMES[number]; pixelWidth: number; pixelHeight: number }>;
@@ -65,7 +66,7 @@ export type Connector = FlowLabelStyle & ElementNote & Readonly<{
 export const DEFAULT_CONNECTOR_STROKE=1.65;
 export const MAX_CONNECTOR_STROKE=64;
 export const MIN_TOPIC_WIDTH=52, MAX_TOPIC_WIDTH=196, MAX_TOPIC_STROKE=8;
-export type TopicAppearance = Readonly<{fill?:string;textColor?:string;stroke?:string;strokeWidth?:number;width?:number}>;
+export type TopicAppearance = Readonly<{fill?:string;textColor?:string;align?:TextObject["align"];stroke?:string;strokeWidth?:number;width?:number}>;
 export type Topic = ElementNote & Readonly<{ id: Id; text: string; childIds: readonly Id[]; collapsed: boolean; side?: "left" | "right"; appearance?:TopicAppearance; completed?:boolean; date?:string; structureData?:MindStructureData; branchStructure?:MindBranchStructure }>;
 export type MindSkin="rounded"|"square"|"capsule";
 export const DIRECTIONAL_MIND_LAYOUTS=["left","right","balanced"] as const;
@@ -154,8 +155,9 @@ function inRange(value:unknown,min:number,max:number):value is number{
   return typeof value==="number"&&Number.isFinite(value)&&value>=min&&value<=max;
 }
 export function isTopicAppearance(value:unknown):value is TopicAppearance{
-  return isRecord(value)&&allowedKeys(value,["fill","textColor","stroke","strokeWidth","width"])&&
+  return isRecord(value)&&allowedKeys(value,["fill","textColor","align","stroke","strokeWidth","width"])&&
     ["fill","textColor","stroke"].every(k=>!(k in value)||isHexPaint(value[k]))&&
+    (!("align" in value)||isTextAlign(value.align))&&
     (!("width" in value)||inRange(value.width,MIN_TOPIC_WIDTH,MAX_TOPIC_WIDTH))&&
     (!("strokeWidth" in value)||inRange(value.strokeWidth,0,MAX_TOPIC_STROKE));
 }
@@ -279,7 +281,7 @@ function validateStructure(input: unknown): readonly ValidationIssue[] {
       if(errors.length===count)validShapes.set(id,obj as unknown as ShapeObject);
     } else if (obj.kind === "text") {
       reportUnknownFields(obj,["id","kind","at","width","height","rotation","text","fontSize","color","align","heightMode","background","colorMode","fontFamily","fontWeight","italic"],path,add);
-      if (!isBox(obj) || typeof obj.text!=="string" || !isPositive(obj.fontSize) || typeof obj.color!=="string" || !inList(obj.align,["left","center","right"]) ||
+      if (!isBox(obj) || typeof obj.text!=="string" || !isPositive(obj.fontSize) || typeof obj.color!=="string" || !isTextAlign(obj.align) ||
           ("heightMode" in obj && obj.heightMode!=="fixed") || ("background" in obj && !isHexPaint(obj.background)) ||
           ("colorMode" in obj && !inList(obj.colorMode,["auto","custom"])) || ("fontFamily" in obj && !inList(obj.fontFamily,textFamilies)) ||
           ("fontWeight" in obj && !isTextWeight(obj.fontWeight)) || ("italic" in obj && typeof obj.italic!=="boolean")) add(path,"invalid text object");

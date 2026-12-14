@@ -3,7 +3,7 @@ import type {Point} from "../core/geometry.ts";
 import {textFallback,nodeFont,topicMeasureContext} from "../platform/text-metrics.ts";
 import {canvasThemes} from "../platform/theme.ts";
 import type {DrawGroup,Primitive} from "../scene/board.ts";
-import {centeredNodeRuns} from "./canvas2d/node-text.ts";
+import {nodeTextRuns} from "./canvas2d/node-text.ts";
 import {topicBranchProfile,traceBranchTaper} from "./topic-branch.ts";
 
 const entities:Record<string,string>={"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"};
@@ -64,7 +64,7 @@ export function renderMindMapSvg(group:DrawGroup,title:string,x:number,y:number,
     else if(item.kind==="nodeLabel"){
       const {box,fontSize,weight}=item,cx=box.at.x+box.width/2,cy=box.at.y+box.height/2;
       context.font=nodeFont(fontSize,weight);
-      const runs=centeredNodeRuns(item.rows??[item.text],fontSize,fontSize*1.35,text=>context.measureText(text));
+      const runs=nodeTextRuns(item.rows??[item.text],fontSize,fontSize*1.35,text=>context.measureText(text),item);
       const lines=runs.map(run=>`<tspan x="${coordinate(cx+run.x)}" y="${coordinate(cy+run.baseline)}">${svgText(run.text)}</tspan>`);
       markup.push(`<text fill="${svgText(item.color)}" font-size="${coordinate(fontSize)}" font-weight="${weight}">${lines.join("")}</text>`);
     }else if(item.kind==="text"){

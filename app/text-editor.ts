@@ -113,6 +113,7 @@ export class TextOverlay {
       mode==="topic"?MAX_TOPIC_LENGTH:mode==="label"?MAX_LABEL_LENGTH:MAX_TEXT_LENGTH;
     const limit=limitTextInput(input,Math.max(item.text.length,budget));
     if(node&&!inline){frame.dataset.value=input.value;frame.style.color=item.color;}
+    if(node?.kind==="topic"&&!inline)frame.style.textAlign=item.align;
     this.composing=false;this.endedAt=-Infinity;
     this.session={item,box:item,layoutValue:input.value,node,frame,actions,input,unmount:view.close,finish,target,inline:Boolean(inline)};
     if(node)input.addEventListener("beforeinput",event=>{

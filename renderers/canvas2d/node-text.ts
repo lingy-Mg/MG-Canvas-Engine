@@ -18,8 +18,8 @@ function bounds(m:Metric,size:number){
     return {ascent:m.actualBoundingBoxAscent,descent:m.actualBoundingBoxDescent};
   return fallbackBounds(size);
 }
-/** Center the union of visible ink around both axes, independent of em/OS baseline conventions. */
-export function centeredNodeRuns(rows:readonly string[],fontSize:number,lineHeight:number,measure:Measure):Run[]{
+/** Positions are relative to the box center. Keep the same optical baseline for all alignments. */
+export function nodeTextRuns(rows:readonly string[],fontSize:number,lineHeight:number,measure:Measure,label?:NodeLabel):Run[]{
   const measured=rows.map((text,i)=>({text,metrics:measure(text),y:i*lineHeight}));
   const visible=measured.filter(({text})=>text.length>0);
   if(!visible.length)return [];
@@ -27,8 +27,10 @@ export function centeredNodeRuns(rows:readonly string[],fontSize:number,lineHeig
   const bottom=Math.max(...measured.map(({metrics,y})=>y+bounds(metrics,fontSize).descent));
   return visible.map(({text,metrics,y})=>{
     const {actualBoundingBoxLeft:left,actualBoundingBoxRight:right}=metrics;
-    const shift=Number.isFinite(left)&&Number.isFinite(right)&&left+right>0?(left-right)/2:0;
-    return {text,x:shift,baseline:y-(top+bottom)/2};
+    const ink=Number.isFinite(left)&&Number.isFinite(right)&&left+right>0;
+    const x=label?.align==="left"?(ink?left:metrics.width/2)-label.box.width/2:
+      label?.align==="right"?label.box.width/2-(ink?right:metrics.width/2):ink?(left-right)/2:0;
+    return {text,x,baseline:y-(top+bottom)/2};
   });
 }
 export class NodeLabelPainter{
@@ -38,19 +40,19 @@ export class NodeLabelPainter{
     if(b.width<=0||b.height<fontSize*.8)return;
     const font=nodeFont(fontSize,weight);
     c.font=font;c.textBaseline="alphabetic";c.textAlign="center";c.fillStyle=color;
-    const key=JSON.stringify([font,item.rows??text,b.width,b.height,maxLines,vertical]);
+    const key=JSON.stringify([font,item.rows??text,b.width,b.height,maxLines,vertical,item.align]);
     let runs=this.cache.get(key);
     if(!runs){
       const measure=(s:string)=>c.measureText(s)??{width:estimatedTextWidth(s,fontSize),actualBoundingBoxAscent:0,actualBoundingBoxDescent:0,actualBoundingBoxLeft:0,actualBoundingBoxRight:0};
       if(item.rows){
-        runs=centeredNodeRuns(item.rows,fontSize,fontSize*1.35,measure);
+        runs=nodeTextRuns(item.rows,fontSize,fontSize*1.35,measure,item);
       }else{
         const lineHeight=fontSize*1.28;
         const capacity=Math.max(1,Math.floor((b.height-fontSize)/lineHeight)+1);
         let cap=vertical?capacity:Math.min(maxLines,capacity);
         do{
           const rows=vertical?verticalTextRows(text,cap,glyph=>inkWidth(measure(glyph))<=b.width):nodeTextRows(text,b.width,cap,measure);
-          runs=centeredNodeRuns(rows,fontSize,lineHeight,measure);
+          runs=nodeTextRuns(rows,fontSize,lineHeight,measure,item);
           if(runs.every(({text,baseline})=>{const m=bounds(measure(text),fontSize);return baseline-m.ascent>=-b.height/2&&baseline+m.descent<=b.height/2;}))break;
           if(--cap<1)runs=[];
         }while(cap>0);

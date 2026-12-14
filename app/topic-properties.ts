@@ -264,6 +264,14 @@ export function topicAppearanceControls(editor:EditorSession,targets:ReadonlyMap
       return appearance(d,key,n);
     },d=>appearance(d,key,undefined));
   }
+  const align=propertyWidget(section,{kind:"radio",name:"topicAlign",caption:"文字对齐",initial:"auto",
+    values:[["auto","自动"],["left","左对齐"],["center","居中"],["right","右对齐"]],
+    change:input=>{if(input.checked)live.write(input,"修改节点文字对齐",d=>appearance(d,"align",input.value==="auto"?undefined:input.value),false);}});
+  align.querySelector("label")!.title="没有子主题的节点左对齐，根节点和有子主题的节点居中";
+  live.watch(()=>{
+    const {mixed,value}=fieldValue(editor.doc,"align");
+    for(const input of align.querySelectorAll("input"))input.checked=!mixed&&input.value===(value??"auto");
+  });
   const inherit=propertyWidget(section,{kind:"action",className:"button topic-inherit",label:"继承脑图样式",
     run:()=>live.write(inherit,"继承脑图样式",d=>appearance(d),false)}) as HTMLButtonElement;
   live.watch(()=>{inherit.disabled=![...targets].some(([mapId,ids])=>{
