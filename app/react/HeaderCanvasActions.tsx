@@ -1,3 +1,4 @@
+import {ShortcutEntry} from "./ShortcutSettings.tsx";
 import {Control,useView,useWorkspace} from "./Controls.tsx";
 import {frameRates} from "../frame-pace.ts";
 import {placementLevels} from "../text-placement.ts";
@@ -10,7 +11,7 @@ export function HeaderCanvasActions(){
   return <div className="header-canvas-actions" role="group" aria-label="画布">
     <div id="view-zoom" className="header-zoom" role="group" aria-label="缩放">
       <Control as="button" id="zoom-out" className="workspace-command" aria-label="缩小" title="缩小" type="button"><HeaderGlyph name="minus"/></Control>
-      <Control as="button" id="fit" className="workspace-command header-fit" type="button" aria-label="回到内容" aria-describedby="zoom-read" aria-keyshortcuts="0" title="回到内容（快捷键 0）">
+      <Control as="button" id="fit" className="workspace-command header-fit" type="button" aria-label="回到内容" aria-describedby="zoom-read" title="回到内容">
         <HeaderGlyph name="fit"/><Control as="span" id="zoom-read">100%</Control>
       </Control>
       <Control as="button" id="zoom-in" className="workspace-command" aria-label="放大" title="放大" type="button"><HeaderGlyph name="plus"/></Control>
@@ -47,6 +48,7 @@ export function WorkspaceViewMenu({floating=false}:{floating?:boolean}){
           </Control>
         </div>
         <CanvasPreferences snap={floating}/>
+        <ShortcutEntry/>
       </div>
     </details>;
 }

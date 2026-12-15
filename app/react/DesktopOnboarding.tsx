@@ -15,7 +15,7 @@ const steps:Record<PracticeStep,{number?:number;title:string;instruction:string}
 };
 
 export function DesktopOnboarding(){
-  const ui=useWorkspace(),step=useView(ui.onboarding),save=useView(ui.control("save"));
+  const ui=useWorkspace(),step=useView(ui.onboarding),keys=useView(ui.shortcuts),save=useView(ui.control("save"));
   const guide=useRef<HTMLElement>(null);
   useLayoutEffect(()=>{
     const host=guide.current?.closest("#workspace");
@@ -32,7 +32,10 @@ export function DesktopOnboarding(){
       <Control as="button" type="button" id="practice-hide-welcome" className="practice-quiet">不再显示</Control>
     </div>
   </section>;
-  const {number,title,instruction}=steps[step];
+  const {number,title}=steps[step];
+  const instruction=step==="add"&&keys.changed("mind-child")?
+    "点击圈出的加号"+(keys.label("mind-child")?"，或按 "+keys.label("mind-child")+" ":"")+"新建子主题。":
+    step==="missing"&&keys.changed("undo")?"「人手」主题已移除。可撤销操作或重新开始练习。":steps[step].instruction;
   return <section ref={guide} className="practice-guide" aria-label="换书日入门练习" data-practice-step={step}>
     <div className="practice-copy" role="status" aria-atomic="true">
       <div className="practice-progress">{number?`换书日练习 · 第 ${number} 步，共 3 步`:step==="done"?"练习完成":"换书日练习"}</div>

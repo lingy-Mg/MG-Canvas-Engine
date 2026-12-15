@@ -2,7 +2,7 @@ import {memo,useEffect,useState} from "react";
 import {getDesktopVersion} from "../desktop-bridge.ts";
 import type {DesktopMenuKind} from "../desktop-menus.ts";
 import {BrandDiagram,BrandMark,BrandWordmark} from "./BrandMark.tsx";
-import {Control,useView,useWorkspace} from "./Controls.tsx";
+import {Control,useShortcut,useView,useWorkspace} from "./Controls.tsx";
 import {DesktopAiGuide} from "./DesktopAiGuide.tsx";
 import {HeaderGlyph} from "./HeaderCanvasActions.tsx";
 import type {DesktopFilePage} from "./workspace-ui.ts";
@@ -14,13 +14,14 @@ const pages:Record<DesktopFilePage,{label:string;title:string;glyph:string}>={
   ai:{label:"AI 使用指南",title:"如何使用 AI",glyph:"sparkles"},
 };
 
-function DesktopAction({command,label,glyph,shortcut,description,icon=false,primary=false}:{
-  command:string;label:string;glyph:string;shortcut?:string;description?:string;icon?:boolean;primary?:boolean;
+function DesktopAction({command,label,glyph,description,icon=false,primary=false}:{
+  command:string;label:string;glyph:string;description?:string;icon?:boolean;primary?:boolean;
 }){
+  const binding=useShortcut(command==="open-project"?"desktop-open":command),shortcut=binding?.keycap;
   const ui=useWorkspace(),{disabled}=useView(ui.control(command==="open-project"?"desktop-open":command));
   return <button type="button" className={icon?"workspace-command desktop-icon":description?`desktop-file-card${primary?" primary-card":""}`:"desktop-menu-item"}
     disabled={disabled} data-workbench-command={command} aria-label={icon?label:undefined}
-    title={shortcut?`${label}（${shortcut}）`:icon?label:undefined} aria-keyshortcuts={shortcut?.replace("Ctrl","Control")}
+    title={shortcut?`${label}（${shortcut}）`:icon?label:undefined} aria-keyshortcuts={binding?.keys.split(" ")[0]}
     onClick={event=>ui.dispatch("workbench-command-"+command,"click",event.nativeEvent)}>
     <span className="desktop-action-glyph"><HeaderGlyph name={glyph}/></span>
     {!icon&&(description?<span><strong>{label}</strong><small>{description}</small></span>:<span>{label}</span>)}
@@ -29,7 +30,7 @@ function DesktopAction({command,label,glyph,shortcut,description,icon=false,prim
 }
 
 function DesktopCanvasMenu({kind,label}:{kind:DesktopMenuKind;label:string}){
-  const menu=useView(useWorkspace().desktopMenu);
+  const ui=useWorkspace(),menu=useView(ui.desktopMenu),shortcuts=useView(ui.shortcuts);
   return <details className="header-disclosure" name="workspace-header" data-desktop-menu={kind}>
     <summary className="workspace-command">{label}<HeaderGlyph name="chevron"/></summary>
     <div className="header-popover desktop-toolbar-popover" role="group" aria-label={label}>
@@ -37,14 +38,16 @@ function DesktopCanvasMenu({kind,label}:{kind:DesktopMenuKind;label:string}){
       {menu?.kind===kind&&menu.sections.map(({title,hint,layout,items},index)=>
         <div key={index} className="desktop-menu-group" data-layout={layout} role={title?"group":undefined} aria-label={title}>
           {title&&<div className="desktop-menu-heading">{title}<span>{hint}</span></div>}
-          {items.map(({command,label,shortcut,disabled,pressed})=>
-            <button type="button" className="desktop-menu-item" key={command} data-workbench-command={command}
-              disabled={disabled||!!menu.blocked} aria-keyshortcuts={shortcut?.replace("Ctrl","Control")}
+          {items.map(({command,label,disabled,pressed})=>{
+            const binding=shortcuts.binding(command),shortcut=binding?.keycap;
+            return <button type="button" className="desktop-menu-item" key={command} data-workbench-command={command}
+              disabled={disabled||!!menu.blocked} aria-keyshortcuts={binding?.keys}
               aria-pressed={pressed} title={layout==="align"&&shortcut?`${label}（${shortcut}）`:undefined} onClick={()=>menu.run(command)}>
               <span className="desktop-action-glyph"><HeaderGlyph name={command}/></span>
               <span>{label}</span>
               {layout!=="align"&&shortcut&&<kbd aria-hidden="true">{shortcut}</kbd>}
-            </button>)}
+            </button>;
+          })}
         </div>)}
     </div>
   </details>;
@@ -137,8 +140,8 @@ function DesktopFileCenter(){
         </div>
         <div className="desktop-file-secondary">
           <span className="desktop-file-label">当前画板</span>
-          <DesktopAction command="save" label="保存" glyph="save" shortcut="Ctrl+S"/>
-          <DesktopAction command="desktop-save-as" label="另存为…" glyph="file" shortcut="Ctrl+Shift+S"/>
+          <DesktopAction command="save" label="保存" glyph="save"/>
+          <DesktopAction command="desktop-save-as" label="另存为…" glyph="file"/>
           <DesktopAction command="mind-import-file" label="导入脑图…" glyph="mind"/>
           {link("export")}
         </div>
@@ -146,7 +149,7 @@ function DesktopFileCenter(){
           <DesktopAction command="practice-start" label="入门练习" glyph="layers"/>
           {link("ai")}
           <DesktopAction command="desktop-settings-open" label="设置" glyph="settings"/>
-          <DesktopAction command="window-close" label="关闭窗口" glyph="close" shortcut="Ctrl+W"/>
+          <DesktopAction command="window-close" label="关闭窗口" glyph="close"/>
           {version&&<p className="desktop-app-version">版本 {version}</p>}
         </div>
       </nav>
@@ -156,8 +159,8 @@ function DesktopFileCenter(){
             <h1 id="desktop-file-title">{pages[page].title}</h1>
             {page==="start"&&<div className="desktop-file-actions">
               <DesktopAction command="project-open" label="导入为副本" glyph="import"/>
-              <DesktopAction command="open-project" label="打开文件" glyph="file" shortcut="Ctrl+O"/>
-              <DesktopAction command="project-new" label="新建画板" glyph="plus" shortcut="Ctrl+N"/>
+              <DesktopAction command="open-project" label="打开文件" glyph="file"/>
+              <DesktopAction command="project-new" label="新建画板" glyph="plus"/>
             </div>}
           </header>
           {page==="start"&&<RecentProjects/>}
@@ -213,9 +216,9 @@ export function DesktopWorkspaceChrome(){
         <DesktopCanvasMenu kind="arrange" label="排列"/>
       </nav>
       <div className="desktop-toolbar-tools" role="group" aria-label="快捷操作">
-        <DesktopAction command="save" label="保存到工程文件" glyph="save" shortcut="Ctrl+S" icon/>
-        <DesktopAction command="undo" label="撤销" glyph="undo" shortcut="Ctrl+Z" icon/>
-        <DesktopAction command="redo" label="重做" glyph="redo" shortcut="Ctrl+Y" icon/>
+        <DesktopAction command="save" label="保存到工程文件" glyph="save" icon/>
+        <DesktopAction command="undo" label="撤销" glyph="undo" icon/>
+        <DesktopAction command="redo" label="重做" glyph="redo" icon/>
       </div>
       <div className="desktop-toolbar-project" data-tauri-drag-region="deep"
         title={status.caption?`${title.caption??"画板"} · ${status.caption}`:title.caption}>
@@ -228,7 +231,7 @@ export function DesktopWorkspaceChrome(){
           <HeaderGlyph name="upload"/>导出
         </Control>
         <Control as="button" id="toggle-mind-properties" type="button" className="workspace-command desktop-icon"
-          title="属性面板（Alt+F10）" aria-label="属性面板" aria-controls="mind-quick-panel" aria-keyshortcuts="Alt+F10" disabled><HeaderGlyph name="properties"/></Control>
+          title="属性面板" aria-label="属性面板" aria-controls="mind-quick-panel" disabled><HeaderGlyph name="properties"/></Control>
         <Control as="button" id="desktop-settings-open" type="button" className="workspace-command desktop-icon"
           aria-label="设置" title="设置" aria-haspopup="dialog" aria-controls="desktop-settings"><HeaderGlyph name="settings"/></Control>
       </div>

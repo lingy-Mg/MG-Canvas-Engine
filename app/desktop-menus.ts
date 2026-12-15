@@ -18,7 +18,7 @@ export const geometryArrangeGroups=[
 const topicAlignments=topicAlignmentChoices.map(([align,label])=>({align,label,command:`topic-align-${align}` as const}));
 type TopicAlignCommand=typeof topicAlignments[number]["command"];
 export type DesktopMenuCommand=ArrangeCommand|TopicAlignCommand|"cut"|"copy"|"paste"|"duplicate"|"delete"|"select-all"|"copy-board-markdown"|"group"|"ungroup"|"wrap-section";
-type Item={command:DesktopMenuCommand;label:string;shortcut?:string;disabled:boolean;pressed?:boolean};
+type Item={command:DesktopMenuCommand;label:string;disabled:boolean;pressed?:boolean};
 type Section={title?:string;hint?:string;layout?:"layers"|"align";items:Item[]};
 export type DesktopMenuKind="edit"|"arrange";
 export type DesktopMenu={kind:DesktopMenuKind;sections:Section[];blocked?:string;run:(command:DesktopMenuCommand)=>void};
@@ -47,23 +47,23 @@ export function desktopMenuSections(kind:DesktopMenuKind,editor:EditorSession,co
     const remove=cells?"清空单元格":waypoint?"删除拐点":root?"删除整张脑图":topic?"删除分支":"删除";
     return [
       {items:[
-        {command:"cut",label:"剪切",shortcut:"Ctrl+X",disabled:!canWrite||!!root},
-        {command:"copy",label:"复制",shortcut:"Ctrl+C",disabled:!selected},
-        {command:"paste",label:"粘贴",shortcut:"Ctrl+V",disabled:placing||cells&&locked},
+        {command:"cut",label:"剪切",disabled:!canWrite||!!root},
+        {command:"copy",label:"复制",disabled:!selected},
+        {command:"paste",label:"粘贴",disabled:placing||cells&&locked},
       ]},
       {items:[
-        {command:"duplicate",label:"创建副本",shortcut:"Ctrl+D",disabled:!selected||cells||!!topic},
-        {command:"delete",label:remove,shortcut:"Delete",disabled:!canWrite},
+        {command:"duplicate",label:"创建副本",disabled:!selected||cells||!!topic},
+        {command:"delete",label:remove,disabled:!canWrite},
       ]},
       {items:[
-        {command:"select-all",label:cells?"选择整张表格":"全选可见对象",shortcut:"Ctrl+A",disabled:!editor.doc.order.some(id=>!editor.isHidden(id))},
+        {command:"select-all",label:cells?"选择整张表格":"全选可见对象",disabled:!editor.doc.order.some(id=>!editor.isHidden(id))},
         {command:"copy-board-markdown",label:"复制整板为 Markdown",disabled:!editor.doc.order.length},
       ]},
     ];
   }
   const objects=selected&&!cells&&!waypoint,geometry=objects&&!topic&&!editor.selectedTopics.size;
-  const actions=(commands:readonly ArrangeMenuCommand[],enabled:boolean)=>commands.map(([command,label,shortcut])=>({
-    command,label,shortcut,disabled:!enabled||!canArrange(editor,command),
+  const actions=(commands:readonly ArrangeMenuCommand[],enabled:boolean)=>commands.map(([command,label])=>({
+    command,label,disabled:!enabled||!canArrange(editor,command),
   }));
   const grouped=groups.includes("ungroup")||!!editor.editingGroup||!!editor.selectedGroup;
   const [front,forward,backward,back]=actions(layerArrangeGroup,objects);
@@ -85,8 +85,8 @@ export function desktopMenuSections(kind:DesktopMenuKind,editor:EditorSession,co
     {title:"对齐与分布",hint,layout:"align",items:align},
     {items:distribute},
     {items:[
-      grouped?{command:"ungroup",label:"取消分组",shortcut:"Ctrl+Shift+G",disabled:!geometry||!groups.includes("ungroup")}:
-        {command:"group",label:"创建流程组",shortcut:"Ctrl+G",disabled:!geometry||!groups.includes("group")},
+      grouped?{command:"ungroup",label:"取消分组",disabled:!geometry||!groups.includes("ungroup")}:
+        {command:"group",label:"创建流程组",disabled:!geometry||!groups.includes("group")},
       wrap,
     ]},
   ];

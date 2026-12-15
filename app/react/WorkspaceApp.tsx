@@ -10,6 +10,7 @@ import {LayersPanel} from "./LayersPanel.tsx";
 import {ToolDock} from "./ToolDock.tsx";
 import {GlyphLibrary} from "./GlyphLibrary.tsx";
 import {ObjectEditingLayer} from "./ObjectEditingLayer.tsx";
+import {ShortcutDialog} from "./ShortcutSettings.tsx";
 import {WorkspaceDialogs} from "./WorkspaceDialogs.tsx";
 import {PngExportDialog} from "./PngExportDialog.tsx";
 import {NativeCanvasControls} from "./NativeCanvasControls.tsx";
@@ -42,11 +43,11 @@ function ContextMenu({submenu=false}:{submenu?:boolean}){
   </Control>;
 }
 export function WorkspaceApp({source}:{source:WorkspaceSource}){
-  const [ui]=useState(()=>new WorkspaceUI());
-  const bind=useCallback<BindCanvasViewport>(hosts=>startEditor(hosts,ui,source),[ui,source]);
   const native=usesNativeWorkspace(source);
   const desktop=native&&usesWindowsProjectFiles();
   const android=isAndroidApp();
+  const [ui]=useState(()=>new WorkspaceUI(desktop?"desktop":native?"native":android?"android":"web"));
+  const bind=useCallback<BindCanvasViewport>(hosts=>startEditor(hosts,ui,source),[ui,source]);
   return <WorkspaceContext.Provider value={ui}>
     <GlyphLibrary/>
     <div id="workspace" className={desktop?"native-workspace windows-workspace":native?"native-workspace":android?"android-workspace":undefined}>
@@ -65,11 +66,11 @@ export function WorkspaceApp({source}:{source:WorkspaceSource}){
         {desktop&&<span id="practice-target" aria-hidden="true" hidden/>}
         <div id="topic-quick-add" role="group" aria-label="脑图快捷添加" hidden>
           <Control as="button" id="topic-quick-child" className="topic-quick-add" type="button"
-            aria-label="添加子主题" aria-keyshortcuts="Tab" title="添加子主题（Tab）" hidden>
+            aria-label="添加子主题" title="添加子主题" hidden>
             <svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-plus"/></svg>
           </Control>
           <Control as="button" id="topic-quick-sibling" className="topic-quick-add" type="button"
-            aria-label="在下方添加同级主题" aria-keyshortcuts="Enter" title="在下方添加同级主题（Enter）" hidden>
+            aria-label="在下方添加同级主题" title="在下方添加同级主题" hidden>
             <svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-plus"/></svg>
           </Control>
           <Control as="button" id="topic-quick-sibling-before" className="topic-quick-add" type="button"
@@ -90,6 +91,7 @@ export function WorkspaceApp({source}:{source:WorkspaceSource}){
     <Control as="input" id="mind-file-picker" type="file" accept=".md,.markdown,.opml,.docx" hidden/>
     <ContextMenu/><ContextMenu submenu/>
     <WorkspaceDialogs native={native} desktop={desktop}/>
+    <ShortcutDialog/>
     <ElementNotes/>
     <PngExportDialog/>
     {android&&<PhoneCommandSheet/>}

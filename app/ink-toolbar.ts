@@ -1,7 +1,6 @@
 import type {WorkspaceUI} from "./react/workspace-ui.ts";
 import {HIGHLIGHTER_BRUSH_VERSION} from "../features/ink.ts";
 import type {InkBrush} from "../features/ink.ts";
-import {dockTitle} from "./dock-shortcuts.ts";
 
 type Tool="pen"|"highlighter"|"eraser";
 const tools={pen:{name:"普通笔",icon:"glyph-ink-pen",weights:[4,8]},highlighter:{name:"荧光笔",icon:"glyph-marker",weights:[8,16]},
@@ -35,7 +34,7 @@ export function inkToolbar(ui:WorkspaceUI,onToolChange:(focusCanvas:boolean)=>vo
     config.weights.forEach((size,i)=>ui.patch(i?"ink-thick":"ink-thin",{"aria-pressed":size===diameter,title:(i?"粗":"细")+" · "+size}));
     ui.patch("ink-main-icon",{href:"#"+config.icon});
     ui.patch("ink-main-label",{caption:shown==="pen"?"手写":config.name});
-    ui.patch("tool-ink",{title:dockTitle("tool-ink",config.name)});
+    ui.patch("tool-ink",{title:config.name});
     ui.patch("ink-main-color",{hidden:erasing,style:{backgroundColor:hex}});
     ui.patch("ink-width-value",{caption:String(diameter)});
     ui.patch("ink-width",{"aria-label":erasing?"橡皮直径":"笔触粗细",value:String(diameter)});

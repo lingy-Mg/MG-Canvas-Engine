@@ -5,7 +5,7 @@ export function NativeCanvasControls({floatingSettings=true}:{floatingSettings?:
   return <div id="canvas-controls">
     <Control as="output" id="canvas-notice" role="status" hidden/>
     <div id="canvas-navigation" data-canvas-top role="group" aria-label="画布导航">
-      <Control as="button" id="fit" className="workspace-command" aria-label="适配画布" aria-keyshortcuts="0" title="适配画布（0）" type="button">
+      <Control as="button" id="fit" className="workspace-command" aria-label="适配画布" title="适配画布" type="button">
         <HeaderGlyph name="fit"/>
       </Control>
       <div className="canvas-zoom" role="group" aria-label="缩放">

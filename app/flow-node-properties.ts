@@ -14,18 +14,18 @@ import {fillPresets,liveColor,liveSwatches,strokePresets,textPaintControls} from
 import {liveProperties,type LiveProperties} from "./property-draft.ts";
 import {propertyWidget} from "./property-view.ts";
 
-export function objectAlignment(parent:HTMLElement,editor:EditorSession,enabled:()=>boolean){
+export function objectAlignment(parent:HTMLElement,editor:EditorSession,enabled:()=>boolean,shortcutLabel:(id:string)=>string|undefined){
   const grid=propertySection(parent,"对齐与分布"),hint=document.createElement("span");
   hint.className="property-info";grid.previousElementSibling!.append(hint);
   const align=canArrange(editor,"left"),distribute=canArrange(editor,"distribute-x");
   hint.textContent=!align?"Shift 多选后对齐":!distribute?"3 个起可等距":"";
   for(const [i,commands] of geometryArrangeGroups.entries()){
     const row=document.createElement("div");row.className=i?"node-distribution":"node-alignment";grid.append(row);
-    for(const [command,label,shortcut] of commands){
+    for(const [command,label] of commands){
       const b=propertyWidget(row,{kind:"action",label:i?label.replace("分布",""):"",glyph:command,
         title:label,disabled:!(i?distribute:align),className:"arrange-object",
         run:()=>{if(enabled()&&canArrange(editor,command))arrangeSelection(editor,command);}},parent);
-      b.dataset.arrange=command;b.title=label+" · "+shortcut;
+      const key=shortcutLabel(command);b.dataset.arrange=command;b.title=key?label+" · "+key:label;
     }
   }
   if(align){

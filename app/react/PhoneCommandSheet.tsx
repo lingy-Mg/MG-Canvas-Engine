@@ -1,3 +1,4 @@
+import {ShortcutEntry} from "./ShortcutSettings.tsx";
 import {BrandMark} from "./BrandMark.tsx";
 import {Control,useView,useWorkspace} from "./Controls.tsx";
 import {HeaderGlyph,PlacementLevel,WheelBehavior} from "./HeaderCanvasActions.tsx";
@@ -115,6 +116,7 @@ function PhoneSettings(){
     <section aria-labelledby="phone-canvas-settings-title">
       <div className="phone-section-heading"><h2 id="phone-canvas-settings-title">画布</h2></div>
       <div className="phone-action-list phone-settings-list">
+        <ShortcutEntry/>
         <label className="phone-preference">
           <HeaderGlyph name="hand"/><span>显示选择和平移工具</span>
           <Control as="input" id="show-android-navigation" className="phone-switch" type="checkbox" checked={false}/>

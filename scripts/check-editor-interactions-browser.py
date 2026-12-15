@@ -1079,6 +1079,188 @@ def select_all_timeline(board):
     return {"date":date_count,"title":title_count,"cancelled":True}
 
 
+def custom_shortcuts(board):
+    p, canvas = board.p, board.canvas
+    desktop = p.locator(".windows-workspace").count() > 0
+    dialog = p.locator("#shortcut-settings")
+    errors = []
+    p.on("pageerror", lambda error: errors.append(str(error)))
+    def open_keys():
+        expect(dialog).to_have_count(0)
+        if desktop:
+            p.locator("#desktop-settings-open").click()
+        elif p.locator("#diagnostics").get_attribute("open") is None:
+            p.locator("#diagnostics-toggle").click()
+        p.locator(".shortcut-entry:visible").click()
+        expect(dialog).to_be_visible()
+        expect(dialog.get_by_role("searchbox")).to_be_focused()
+
+    def close_keys():
+        dialog.get_by_label("关闭快捷键设置").click()
+        expect(dialog).to_have_count(0)
+        if desktop or p.locator("#diagnostics").get_attribute("open") is not None:
+            p.keyboard.press("Escape")
+        canvas.focus()
+
+    def row(id_):
+        return dialog.locator(f'[data-action="{id_}"]')
+
+    def record(id_, key):
+        button = row(id_).locator(".shortcut-key")
+        button.click()
+        expect(button).to_have_attribute("aria-pressed","true")
+        p.keyboard.press(key)
+        expect(button).to_have_attribute("aria-pressed","false")
+
+    board.frame()
+    open_keys()
+    count = dialog.locator(".shortcut-row").count()
+    assert count > 170
+    search = dialog.get_by_role("searchbox")
+    search.fill("便签")
+    expect(row("tool-sticky")).to_be_visible()
+    expect(row("tool-select")).to_have_count(0)
+    search.fill("")
+    record("tool-text", "Escape")
+    expect(row("tool-text").locator("kbd")).to_have_text("T")
+    record("tool-sticky", "t")
+    expect(dialog.get_by_role("alert")).to_contain_text("文字")
+    dialog.get_by_role("button",name="取消",exact=True).click()
+    expect(row("tool-text").locator("kbd")).to_have_text("T")
+    record("tool-sticky", "t")
+    dialog.get_by_role("button",name="确认",exact=True).click()
+    expect(row("tool-text").locator(".shortcut-key")).to_have_text("未设置")
+    record("tool-text", "Control+Shift+k")
+    record("mind-child", "F8")
+    record("undo", "F7")
+    record("copy", "F6")
+    record("save", "F9")
+    record("pan", "Alt+q")
+    record("tool-table", "b")
+    record("zoom-in", "Control+Alt+z")
+    record("map-layout-tree", "F4")
+    record("format-bold", "Control+Shift+b")
+    record("path-insert", "F3")
+    if desktop:
+        assert p.evaluate("testFiles.saves.length")==0
+        expect(p.locator('[data-workbench-command="save"]:visible')).to_have_attribute("aria-keyshortcuts","F9")
+    dialog.get_by_label("功能分类").select_option("changed")
+    expect(dialog.locator(".shortcut-row")).to_have_count(12)
+    shots = ROOT/"dist/qa/shortcuts"
+    shots.mkdir(parents=True,exist_ok=True)
+    dialog.screenshot(path=shots/("desktop.png" if desktop else "web.png"))
+    if not desktop:
+        p.set_viewport_size(dict(width=390,height=660))
+        assert dialog.evaluate("el=>el.scrollWidth<=el.clientWidth && el.querySelector('.shortcut-list').scrollWidth<=el.querySelector('.shortcut-list').clientWidth")
+        p.screenshot(path=shots/"narrow.png")
+        p.set_viewport_size(dict(width=1440,height=900))
+    close_keys()
+    expect(p.locator("#tool-text")).to_have_attribute("aria-keyshortcuts","Control+Shift+K")
+    board.key("t")
+    expect(p.locator("#tool-sticky")).to_have_attribute("aria-pressed","true")
+    board.key("Control+Shift+k")
+    expect(p.locator("#tool-text")).to_have_attribute("aria-pressed","true")
+    board.key("v")
+    p.keyboard.down("Alt")
+    p.keyboard.down("q")
+    expect(canvas).to_have_css("cursor","grab")
+    p.keyboard.up("Alt")
+    p.keyboard.up("q")
+    expect(canvas).not_to_have_css("cursor","grab")
+    p.reload()
+    expect(p.locator("#tool-sticky")).to_have_attribute("aria-keyshortcuts","T")
+    canvas.focus()
+    board.frame()
+    # Exercise the real listeners, excluding event allocation. Inactive keys must
+    # cause no storage I/O or paint, even with the custom map loaded.
+    sample = canvas.evaluate("""async canvas=>{
+      const e=new KeyboardEvent('keydown',{key:'F13',code:'F13',bubbles:true,cancelable:true});
+      const proto=Storage.prototype, get=proto.getItem, set=proto.setItem;
+      let reads=0,writes=0;
+      proto.getItem=function(...a){reads++;return get.apply(this,a)};
+      proto.setItem=function(...a){writes++;return set.apply(this,a)};
+      const paints=window.mainPaints;
+      try{
+        const start=performance.now();
+        for(let i=0;i<5000;i++)canvas.dispatchEvent(e);
+        const ms=performance.now()-start;
+        await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+        return {reads,writes,paints:window.mainPaints-paints,usPerDispatch:ms/5};
+      }finally{proto.getItem=get;proto.setItem=set}
+    }""")
+    assert sample["reads"]==sample["writes"]==sample["paints"]==0, sample
+    board.key("b")
+    expect(p.locator("#tool-table")).to_have_attribute("aria-pressed","true")
+    board.key("v")
+    board.open(project(mind()))
+    board.label("回归根主题")
+    # Keep the test completely off the system clipboard and count both routes.
+    p.evaluate("""() => {
+      window.shortcutCopies = {native:0, custom:0};
+      window.countCopy = () => shortcutCopies.native++;
+      document.addEventListener("copy",countCopy,true);
+      Object.defineProperty(navigator,"clipboard",{configurable:true,value:{
+        write:async items=>{if(items.length)shortcutCopies.custom++}
+      }});
+    }""")
+    board.key("Control+c")
+    board.key("F6")
+    assert p.evaluate("shortcutCopies")=={"native":0,"custom":1}
+    p.evaluate("() => {delete navigator.clipboard; document.removeEventListener('copy',countCopy,true)}")
+    board.key("F4")
+    assert board.objects()["map"]["layout"]=="tree"
+    board.key("F7")
+    assert board.objects()["map"]["layout"]=="right"
+    board.key("F8")
+    field = p.get_by_role("textbox",name="脑图主题内容",exact=True)
+    expect(field).to_be_focused()
+    field.fill("新主题")
+    field.press("b")
+    field.press("t")
+    expect(field).to_have_value("新主题bt")
+    field.press("Enter")
+    assert len(board.objects()["map"]["topics"])==5
+    board.key("Control+z")
+    assert len(board.objects()["map"]["topics"])==5
+    board.key("F7")
+    assert len(board.objects()["map"]["topics"])==4
+    board.key("Escape")
+    if desktop:
+        board.key("F9")
+        # Poll from the test so CSP never needs to evaluate a string predicate.
+        for _ in range(60):
+            if p.evaluate("testFiles.saves.length"):
+                break
+            board.frame()
+        assert p.evaluate("testFiles.saves.length")==1
+    else:
+        zoom = board.read()["viewport"]["zoom"]
+        board.key("Control+Alt+z")
+        assert board.read()["viewport"]["zoom"] > zoom
+    board.key("t")
+    canvas.click(position={"x":300,"y":300})
+    note = p.locator(".card-input")
+    expect(note).to_be_focused()
+    note.fill("快捷键测试")
+    board.frame()
+    note.press("Control+Shift+b")
+    expect(note).to_have_css("font-weight","700")
+    p.locator("#tool-select").click()
+    assert any(obj.get("content",{}).get("fontWeight")==700 for obj in board.objects().values())
+    open_keys()
+    row("undo").get_by_text("清除",exact=True).click()
+    expect(row("undo").locator(".shortcut-key")).to_have_text("未设置")
+    row("undo").get_by_text("恢复",exact=True).click()
+    expect(row("undo").locator("kbd")).to_have_text("Ctrl+Z")
+    dialog.get_by_role("button",name="恢复全部默认").click()
+    dialog.get_by_role("button",name="确认",exact=True).click()
+    close_keys()
+    expect(p.locator("#tool-text")).to_have_attribute("aria-keyshortcuts","T")
+    expect(p.locator("#tool-sticky")).not_to_have_attribute("aria-keyshortcuts","T")
+    assert not errors, errors
+    return {"commands":count, "persisted":True, "conflict":True, "reset":True,"miss":sample}
+
+
 def desktop_page(context):
     page = context.new_page()
     page.goto("http://127.0.0.1:45197/index.html")
@@ -1105,6 +1287,7 @@ def desktop_context(browser, assets):
 
 
 CASES = {
+    "shortcuts":custom_shortcuts,"desktop-shortcuts":custom_shortcuts,
     "redo-draft":redo_draft, "connector-drop":connector_drop, "timeline-close":timeline_close,
     "touch-navigation":touch_navigation,
     "topic-repeat":topic_repeat, "matrix-escape":matrix_escape, "ime-zoom":ime_zoom, "hand-mode":hand_mode,
@@ -1114,7 +1297,7 @@ CASES = {
     "select-all-number":select_all_number, "select-all-ime":select_all_ime,
     "select-all-timeline":select_all_timeline,
 }
-DESKTOP_CASES = {"timeline-close","mind-export-notice","select-all-timeline"}
+DESKTOP_CASES = {"timeline-close","mind-export-notice","select-all-timeline","desktop-shortcuts"}
 
 
 if __name__ == "__main__":

@@ -7,7 +7,7 @@ import {defaultMarkdownFill,defaultStickyFill} from "../../features/card-content
 import type {MarkdownBlock} from "../../features/markdown-format.ts";
 import {fontChoices} from "../../platform/text-metrics.ts";
 import {quickPaperColors} from "../text-placement.ts";
-import type {FormatGesture} from "../text-format-bar.ts";
+import {toggleFace,type FormatGesture} from "../text-format-bar.ts";
 import type {ToolbarModel} from "../object-editing-view.ts";
 
 type ModelProps={model:ToolbarModel};
@@ -72,7 +72,7 @@ function Faces({model,keys}:ModelProps&{keys:readonly (keyof typeof faceNames)[]
   return <Group name="face" label="字形">{keys.map(key=>{
     const on=key==="bold"?t.values.fontWeight>=600:Boolean(t.values[key]);
     return <Choice key={key} label={faceNames[key]} pressed={on} data-format={key}
-      onClick={()=>model.apply(key==="bold"?{fontWeight:on?(!t.layout||t.layout==="text"?500:400):700}:{[key]:!on})}>{faceText[key]}</Choice>;
+      onClick={()=>model.apply(toggleFace(t,key))}>{faceText[key]}</Choice>;
   })}</Group>;
 }
 function Align({model}:ModelProps){

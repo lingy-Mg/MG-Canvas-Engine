@@ -12,7 +12,7 @@ export function WorkspaceHeader({android=false}:{android?:boolean}){
           <BrandMark/><span className="header-command-label">文件</span><HeaderGlyph name="chevron"/>
         </summary>
         <div id="file-actions" className="header-popover header-file-actions">
-          <Control as="button" id="project-new" className="header-file-action" type="button" hidden title={android?"新建画板":"在新窗口新建文件（Ctrl+N）"} aria-keyshortcuts={android?undefined:"Control+N"}><HeaderGlyph name="plus"/>{android?"新建画板":"新建文件"}</Control>
+          <Control as="button" id="project-new" className="header-file-action" type="button" hidden title={android?"新建画板":"在新窗口新建文件"}><HeaderGlyph name="plus"/>{android?"新建画板":"新建文件"}</Control>
           <Control as="button" id="desktop-open" className="header-file-action" type="button" hidden><HeaderGlyph name="file"/>打开工程…</Control>
           <Control as="button" id="project-open" className="header-file-action" type="button" title="导入项目文件" aria-label="导入"><HeaderGlyph name="import"/>导入文件…</Control>
           <Control as="button" id="project-export" className="header-file-action" type="button" title="导出项目文件" aria-label="导出" hidden={android}><HeaderGlyph name="upload"/>导出工程文件…</Control>
@@ -37,7 +37,7 @@ export function WorkspaceHeader({android=false}:{android?:boolean}){
         <Control as="strong" id="project-title" dir="auto">画板</Control>
         <Control as="span" id="status" role="status" aria-live="polite">未保存</Control>
       </div>
-      <Control as="button" id="save" className="workspace-command header-save" type="button" aria-label={android?"保存工程副本":"保存"} title={android?"保存工程副本…":"保存（Ctrl+S）"}>
+      <Control as="button" id="save" className="workspace-command header-save" type="button" aria-label={android?"保存工程副本":"保存"} title={android?"保存工程副本…":"保存"}>
         <HeaderGlyph name="save"/><span className="header-command-label">{android?"保存副本":"保存"}</span>
       </Control>
     </div>

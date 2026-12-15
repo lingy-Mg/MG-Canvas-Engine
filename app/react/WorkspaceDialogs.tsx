@@ -1,3 +1,4 @@
+import {ShortcutEntry} from "./ShortcutSettings.tsx";
 import {Control,useView,useWorkspace} from "./Controls.tsx";
 import {BrandMark} from "./BrandMark.tsx";
 import {CanvasPreferences,HeaderGlyph} from "./HeaderCanvasActions.tsx";
@@ -20,6 +21,7 @@ export function WorkspaceDialogs({native,desktop}:{native:boolean;desktop:boolea
       {desktop&&<section className="settings-section canvas-preferences" aria-label="画布">
         <h3 className="overlay-label">画布</h3>
         <CanvasPreferences snap desktop/>
+        <ShortcutEntry/>
       </section>}
       {native&&<Control as="section" id="desktop-project-settings" className="settings-section project-preferences" hidden>
         {desktop&&<h3 className="overlay-label">工程与启动</h3>}

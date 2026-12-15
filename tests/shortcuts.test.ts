@@ -1,0 +1,82 @@
+import assert from "node:assert/strict";
+import {test} from "node:test";
+import {scope} from "../app/shortcut-commands.ts";
+import {Shortcuts,recordable,shortcutChord,type ShortcutEvent} from "../app/shortcuts.ts";
+import {arrangeCommands} from "../features/arrange.ts";
+import {shapeModes} from "../features/flow-input.ts";
+
+function key(key:string,mods:Partial<ShortcutEvent>={}):ShortcutEvent{
+  return {key,code:"",keyCode:0,isComposing:false,metaKey:false,ctrlKey:false,shiftKey:false,altKey:false,getModifierState:()=>false,...mods};
+}
+test("each command has a stable ID, unambiguous defaults and can be rebound in each supported scope",()=>{
+  for(const platform of ["desktop","web","native","android"] as const){
+    const shortcuts=new Shortcuts(platform);
+    const ids=new Set(shortcuts.commands.map(c=>c.id));
+    assert.equal(ids.size,shortcuts.commands.length);
+    assert.equal(shortcuts.count,0);
+    for(const id of [...arrangeCommands,...shapeModes.map(mode=>"shape-"+mode),"tool-multi","tool-sticky","tool-path","tool-document","tool-table","tool-image","tool-element-notes","zoom-in","zoom-out","zoom-reset","project-export-html"])
+      assert.ok(ids.has(id),id);
+    assert.equal(ids.has("desktop-save-as"),platform==="desktop");
+    for(const {id,mask,defaults} of shortcuts.commands){
+      assert.ok(defaults.every(recordable),id);
+      const custom=shortcuts.withKeys(id,["Ctrl+Shift+F8"]);
+      for(const context of Object.values(scope)){
+        if(!(mask&context))continue;
+        for(const chord of defaults){
+          assert.equal(shortcuts.lookup(chord,context),id);
+          assert.equal(custom.lookup(chord,context),undefined);
+        }
+        assert.equal(custom.lookup("Ctrl+Shift+F8",context),id);
+      }
+    }
+  }
+});
+test("changing shared keys respects the current editor and retains unrelated aliases",()=>{
+  const defaults=new Shortcuts("desktop");
+  assert.equal(defaults.lookup("Tab",scope.mind),"mind-child");
+  assert.equal(defaults.lookup("Tab",scope.shape),"downstream");
+  assert.equal(defaults.lookup("Tab",scope.cells),"cell-next");
+  assert.equal(defaults.lookup("Enter",scope.path),"path-finish");
+  assert.equal(defaults.lookup("Enter",scope.multiple),"enter");
+  const changed=defaults.withKeys("mind-child",["F8"]).withKeys("tool-sticky",["Ctrl+Y"]);
+  assert.equal(changed.lookup("Tab",scope.outline),undefined);
+  assert.equal(changed.lookup("Tab",scope.shape),"downstream");
+  assert.equal(changed.lookup("F8",scope.outline),"mind-child");
+  assert.equal(changed.lookup("F8"),undefined);
+  assert.equal(changed.lookup("Ctrl+Y"),"tool-sticky");
+  assert.equal(changed.lookup("Ctrl+Shift+Z"),"redo");
+  const restored=new Shortcuts("desktop",false,changed.serialize());
+  assert.equal(restored.lookup("Ctrl+Y"),"tool-sticky");
+  assert.deepEqual(restored.conflicts("redo",["Ctrl+Y","Ctrl+Shift+Z"]).map(c=>c.id),["tool-sticky"]);
+  assert.equal(restored.withKeys("redo",[]).binding("redo"),undefined);
+  assert.equal(restored.reset().serialize(),"{}");
+  assert.equal(defaults.binding("redo")?.keys,"Control+Y Control+Shift+Z");
+  assert.equal(new Shortcuts("web",true).label("redo"),"⇧⌘Z");
+});
+test("keyboard normalization handles shifted punctuation, Option, IME, aliases and invalid overrides",()=>{
+  assert.equal(shortcutChord(key("}",{shiftKey:true})),"Shift+]");
+  assert.equal(shortcutChord(key("!",{shiftKey:true,ctrlKey:true})),"Ctrl+Shift+1");
+  assert.equal(shortcutChord(key("å",{altKey:true,code:"KeyA"})),"Alt+A");
+  assert.equal(shortcutChord(key("z",{metaKey:true,shiftKey:true})),"Ctrl+Shift+Z");
+  assert.equal(shortcutChord(key(" ")),"Space");
+  for(const e of [key("t",{isComposing:true}),key("t",{keyCode:229}),key("x",{getModifierState:()=>true}),
+    key("Shift"),key("Dead"),key("Process"),key("a",{ctrlKey:true,metaKey:true})])
+    assert.equal(shortcutChord(e),"");
+  for(const raw of ["{","[]","null",'{"bad":["V"],"undo":[12],"save":"S","copy":["Shift"],"__proto__":["A"]}']){
+    assert.equal(new Shortcuts("desktop",false,raw).count,0);
+  }
+  const broken=new Shortcuts("desktop",false,'{"undo":["F7"],"redo":["F7"],"tool-hand":["V"]}');
+  assert.equal(broken.lookup("F7"),"undo");
+  assert.equal(broken.lookup("V"),"tool-hand");
+  assert.equal(broken.binding("tool-select"),undefined);
+  assert.equal(broken.binding("redo"),undefined);
+});
+test("key dispatch reads only the precomputed index even with a fully customized workspace",()=>{
+  const keys=new Shortcuts("desktop").withKeys("tool-table",["Ctrl+Alt+K"]);
+  const hit=key("k",{ctrlKey:true,altKey:true}),miss=key("F12");
+  Object.defineProperty(keys,"commands",{get(){throw new Error("scanned catalog during dispatch");}});
+  for(let i=0;i<10000;i++){
+    assert.equal(keys.match(hit),"tool-table");
+    assert.equal(keys.match(miss),undefined);
+  }
+});

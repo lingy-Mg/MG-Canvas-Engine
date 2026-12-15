@@ -136,10 +136,10 @@ export class CanvasTables{
       this.select(row?cellRange({row:index,col:cols-1},{row:index,col:0}):cellRange({row:rows-1,col:index},{row:0,col:index}));
       this.focusCanvas();
     };
-    const insert=(after:boolean)=>({label:(row?(after?"在下方":"在上方"):(after?"在右侧":"在左侧"))+"插入"+name,
+    const insert=(after:boolean)=>({id:after?"after":"before",label:(row?(after?"在下方":"在上方"):(after?"在右侧":"在左侧"))+"插入"+name,
       disabled:!fitsTable(rows+Number(row),cols+Number(!row)),run:()=>this.changeAxis(axis,index+Number(after))});
-    return [{label:"选择整"+name,run:choose},insert(false),insert(true),
-      {label:"删除此"+name,destructive:true,disabled:length<=1,run:()=>this.changeAxis(axis,index,true)}];
+    return [{id:"select",label:"选择整"+name,disabled:false,run:choose},insert(false),insert(true),
+      {id:"delete",label:"删除此"+name,destructive:true,disabled:length<=1,run:()=>this.changeAxis(axis,index,true)}];
   }
   private textFor(table:TableObject,at:CellAddress,patch:CellStyle={}):TextObject & CellStyle{
     const cell=table.cells[at.row][at.col],style=cellAppearance(table,{...cell,style:{...cell.style,...patch}});

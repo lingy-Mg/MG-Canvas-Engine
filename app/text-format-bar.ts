@@ -1,4 +1,5 @@
-import type {MarkdownAction,MarkdownState} from "../features/markdown-format.ts";
+import type {Shortcuts} from "./shortcuts.ts";
+import type {MarkdownAction,MarkdownState,MarkdownBlock} from "../features/markdown-format.ts";
 import type {History} from "../core/history.ts";
 import type {TextFamily,TextWeight} from "../core/text-style.ts";
 import {objectEditingView} from "./object-editing-view.ts";
@@ -20,6 +21,10 @@ export function formatSeries(gesture:FormatGesture|undefined,head:History){
 /** The caller owns selection, its supported properties and the editing transaction. */
 type FormatLayout="text"|"sticky"|"markdown"|"table";
 export type FormatTarget=Readonly<{id:string;layout?:FormatLayout;markdown?:MarkdownState;command?:(action:MarkdownAction)=>void;capabilities:readonly FormatCapability[];values:FormatValues;apply:(change:FormatChange,gesture?:FormatGesture)=>void;focus:()=>void;composing?:boolean;backgroundColors?:readonly string[]}>;
+export function toggleFace(target:FormatTarget,key:"bold"|"italic"|"underline"|"strike"):FormatChange{
+  if(key==="bold")return {fontWeight:target.values.fontWeight<600?700:!target.layout||target.layout==="text"?500:400};
+  return {[key]:!target.values[key]};
+}
 export type ScreenArea=Readonly<{left:number;top:number;right:number;bottom:number}>;
 export type AnchoredFormatTarget=Readonly<{target:FormatTarget;anchor:ScreenArea}>;
 /** Adapters return a target only while their own selection or editor is active. */
@@ -65,7 +70,9 @@ export class TextFormatBar{
   docked=false;
   sheet=false;
   private history:(redo:boolean)=>boolean;
-  constructor(mount:HTMLElement,fields:HTMLElement,history:(redo:boolean)=>boolean){
+  private shortcuts:()=>Shortcuts;
+  constructor(mount:HTMLElement,fields:HTMLElement,history:(redo:boolean)=>boolean,shortcuts:()=>Shortcuts){
+    this.shortcuts=shortcuts;
     this.mount=mount;
     this.mindDock=mount.querySelector<HTMLElement>("#mind-tools")!;
     this.mindTools=mount.querySelector<HTMLElement>("#mind-format-tools")!;
@@ -149,9 +156,9 @@ export class TextFormatBar{
     first?.focus();return Boolean(first);
   }
   private historyKey(event:KeyboardEvent){
-    if(event.isComposing||this.target?.composing||event.keyCode===229||event.altKey||!(event.ctrlKey||event.metaKey))return false;
-    const key=event.key.toLowerCase();if(key!=="z"&&key!=="y")return false;
-    if(!this.history(key==="y"||event.shiftKey))return false;
+    if(event.isComposing||this.target?.composing||event.keyCode===229)return false;
+    const action=this.shortcuts().match(event);
+    if(action!=="undo"&&action!=="redo"||!this.history(action==="redo"))return false;
     event.preventDefault();event.stopPropagation();return true;
   }
   register(read:FormatReader){this.readers.add(read);return ()=>this.readers.delete(read);}
@@ -190,6 +197,23 @@ export class TextFormatBar{
   private markdown=(command:MarkdownAction)=>{
     const t=this.target;if(!t||t.composing)return;this.close();t.command?.(command);t.focus();
   };
+  formatShortcut(action:string){
+    const target=this.target,key=action.slice(7);
+    if(!target||target.composing)return false;
+    if(key==="bold"||key==="italic"||key==="underline"||key==="strike"){
+      if(!target.capabilities.includes(key))return false;
+      if(target.layout==="markdown"&&key!=="underline")this.markdown({mark:key});
+      else this.apply(toggleFace(target,key));
+    }else if(key==="left"||key==="center"||key==="right"){
+      if(!target.capabilities.includes("align"))return false;
+      this.apply({align:key});
+    }else if(key==="larger"||key==="smaller"){
+      if(!target.capabilities.includes("size"))return false;
+      this.apply({fontSize:target.values.fontSize+(key==="larger"?1:-1)});
+    }else if(target.layout==="markdown")this.markdown({block:key as MarkdownBlock});
+    else return false;
+    return true;
+  }
   private renderControls(force=false){
     if(this.view.signal.aborted)return;
     const t=this.target;

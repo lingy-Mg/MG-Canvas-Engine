@@ -202,11 +202,9 @@ export class CardEditor{
     }
     if(this.composing||e.isComposing||e.keyCode===229)return;
     if(cmd&&(key==="z"||key==="y")){e.preventDefault();this.history(key==="y"||e.shiftKey);return;}
-    if(cmd&&(key==="b"||key==="i")){
-      e.preventDefault();
-      if(this.item.content.kind==="markdown")this.markdown({mark:key==="b"?"bold":"italic"});
-      else if(key==="b")this.apply({fontWeight:this.item.content.fontWeight===700?400:700});
-    }
+    // The workspace dispatches configured format commands in capture phase.
+    // Keep the browser from applying an unbound rich-text shortcut to the DOM.
+    if(cmd&&(key==="b"||key==="i"))e.preventDefault();
   }
   markdown(action:MarkdownAction){
     if(this.composing||this.item.content.kind!=="markdown")return;
