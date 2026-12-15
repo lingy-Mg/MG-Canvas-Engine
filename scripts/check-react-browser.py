@@ -19,6 +19,7 @@ from workspace_browser_controls import open_header_disclosure, open_object_menu,
 from project_test_utils import project_payload
 from markdown_math_browser import verify_markdown_math
 from shared_workspace_browser import verify_shared_workbench
+from animated_images_browser import verify_desktop_animation
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -1769,6 +1770,7 @@ def verify_desktop_bridge(context, url):
     menus.on("pageerror", lambda error: errors.append(str(error)))
     menus.goto(url + "?window=project-menus")
     verify_windows_canvas_menus(menus, lambda action, **args: invoke_on(menus, action, **args))
+    verify_desktop_animation(menus, lambda action, **args: invoke_on(menus, action, **args))
     menus.close()
     opened = invoke("open", fileName=FIXTURE.name, encoded="\ufeff" + encoded, fileId="original-file")
     assert opened["ok"], opened

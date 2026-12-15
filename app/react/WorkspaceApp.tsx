@@ -85,7 +85,7 @@ export function WorkspaceApp({source}:{source:WorkspaceSource}){
         <MindQuickPanel desktop={desktop}/>
       </CanvasViewport>
     </div>
-    <Control as="input" id="image-picker" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp,image/svg+xml,.png,.jpg,.jpeg,.webp,.gif,.bmp,.svg" hidden/>
+    <Control as="input" id="image-picker" type="file" accept="image/png,image/jpeg,image/webp,image/avif,image/gif,image/bmp,image/svg+xml,.png,.jpg,.jpeg,.webp,.avif,.avifs,.gif,.bmp,.svg" hidden/>
     <Control as="input" id="project-picker" type="file" accept={android?undefined:".mgcanvas,.md,.markdown,application/json,text/markdown"} hidden/>
     <Control as="input" id="markdown-picker" type="file" accept=".md,.markdown,text/markdown,text/plain" hidden/>
     <Control as="input" id="mind-file-picker" type="file" accept=".md,.markdown,.opml,.docx" hidden/>

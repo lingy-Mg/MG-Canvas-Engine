@@ -67,7 +67,7 @@ async function decodeBitmap(bytes:Uint8Array,header:ImageHeader,{signal,exportRa
     signal?.throwIfAborted();
     if(vector)return {width:header.width,height:header.height,handle:image};
     const {naturalWidth:width,naturalHeight:height}=image;
-    return {width,height,handle:reduceBitmap(image,width,height,header.mime==="image/gif")};
+    return {width,height,handle:reduceBitmap(image,width,height,header.mime==="image/gif"||header.mime==="image/webp"||header.mime==="image/avif")};
   }catch(error){releaseBitmap(image);throw error;}
   finally{URL.revokeObjectURL(url);}
 }

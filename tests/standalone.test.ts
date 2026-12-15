@@ -120,15 +120,46 @@ test("native text keys leave Enter for newline and candidate confirmation unhand
   assert.equal(editKey({...escape,keyCode:229},false,false),undefined);
   assert.equal(editKey(escape,false,false),"commit");
 });
-test("real static PNG, JPEG and WebP fixture headers pass; APNG, animated WebP, invalid and oversized bytes fail",()=>{
+test("static image headers pass and APNG, invalid and oversized bytes fail",()=>{
   for(const [name,mime] of [["png","image/png"],["jpeg","image/jpeg"],["webp","image/webp"]] as const)
     assert.deepEqual(inspectImage(bytes(images[name])),{mime,width:8,height:5});
   assert.throws(()=>inspectImage(bytes(images.apng)),/动态 PNG/);
-  assert.throws(()=>inspectImage(bytes(images.animatedWebp)),/动态 WebP/);
+  const singleGif=bytes("R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==");
+  assert.deepEqual(inspectImage(singleGif),{mime:"image/gif",width:1,height:1});
   assert.throws(()=>inspectImage(bytes(images.png).slice(0,35)),/无效|不完整/);
   assert.throws(()=>inspectImage(new Uint8Array(MAX_IMAGE_BYTES+1)),/最多 8 MiB/);
   const header=bytes(images.png);new DataView(header.buffer).setUint32(16,24_001_000,false);
   assert.throws(()=>inspectImage(header),/2400 万像素/);
+});
+test("animation detection stays outside the document and original bytes survive undo, redo and reopening",async()=>{
+  const editor=newEditor(),vault=new AssetVault();
+  for(const [file,mime,width,height] of [
+    [images.animatedGif,"image/gif",80,64],[images.animatedWebp,"image/webp",8,5],[images.animatedAvif,"image/avif",80,64]
+  ] as const){
+    const content=bytes(file);
+    assert.deepEqual(inspectImage(content),{mime,width,height,animated:true});
+    const result=await importStandalone({editor,vault,expected:editor.generation,at:point(0,0),
+      read:async()=>content,decode:pretendDecode,dispose:()=>{}});
+    assert(result);
+    const id=result.asset.id;
+    assert(vault.isAnimated(id));assert(!("animated" in result.asset));
+    editor.undo();assert(!editor.doc.assets[id]);
+    editor.redo();assert.equal(editor.doc.assets[id].mime,mime);
+    const restored=new AssetVault(decodeProject(encodeProject(editor.doc,vault)).assets);
+    assert(restored.isAnimated(id));assert.deepEqual(restored.get(id)?.bytes,content);
+  }
+  vault.retain(new Set());assert(!vault.hasAnimations);
+});
+test("animated containers reject missing controls, invalid frame rectangles and truncated boxes",()=>{
+  const webp=Buffer.from(images.animatedWebp,"base64");
+  const noControl=Buffer.from(webp);noControl[webp.indexOf("ANIM")]=0;
+  assert.throws(()=>inspectImage(noControl));
+  const outside=Buffer.from(webp);outside[webp.indexOf("ANMF")+8]=1;
+  assert.throws(()=>inspectImage(outside));
+  const avif=Buffer.from(images.animatedAvif,"base64");
+  assert.throws(()=>inspectImage(avif.subarray(0,-1)));
+  avif.writeUInt32BE(24_000_001,avif.indexOf("ispe")+8);
+  assert.throws(()=>inspectImage(avif),/2400 万像素/);
 });
 test("same original bytes reuse one asset, independent image drag/resize/reorder/delete preserve other objects",async()=>{
   const e=newEditor(),vault=new AssetVault();

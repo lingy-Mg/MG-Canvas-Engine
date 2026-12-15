@@ -40,7 +40,7 @@ export const MAX_SHAPE_STROKE = 256;
 export type TextObject = Box & TextFace & TextPaint & Readonly<{ kind: "text"; id: Id; text: string; fontSize: number; align: "left" | "center" | "right"; heightMode?: "fixed" }>;
 export const isTextAlign=(value:unknown):value is TextObject["align"]=>inList(value,["left","center","right"]);
 export type ImageObject = Box & Readonly<{ kind: "image"; id: Id; assetId: Id; lockAspect?: false; shadow?: false }>;
-export const IMAGE_MIMES=["image/png","image/jpeg","image/webp","image/gif","image/bmp","image/svg+xml"] as const;
+export const IMAGE_MIMES=["image/png","image/jpeg","image/webp","image/avif","image/gif","image/bmp","image/svg+xml"] as const;
 export type ImageAsset = Readonly<{ id: Id; mime: typeof IMAGE_MIMES[number]; pixelWidth: number; pixelHeight: number }>;
 export const FILE_ASSET_MIME="application/octet-stream";
 export type FileAsset=Readonly<{id:Id;mime:typeof FILE_ASSET_MIME;byteLength:number}>;

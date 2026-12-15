@@ -1,6 +1,6 @@
 import { captureClipboard, captureTopicClipboard, prepareClipboardCut, prepareDragCopies, decodeClipboard, duplicateClipboardSelection, pasteClipboard, pasteTopicClipboard } from "../features/clipboard.ts";
 import type {ClipboardFragment} from "../features/clipboard.ts";
-import {canvasClipboardContents,readCanvasClipboard,readClipboardContents,readClipboardTransfer,setClipboardContents,writeClipboardContents} from "../platform/canvas-clipboard.ts";
+import {canvasClipboardContents,clipboardAnimation,readCanvasClipboard,readClipboardContents,readClipboardTransfer,setClipboardContents,writeClipboardContents} from "../platform/canvas-clipboard.ts";
 import type {CanvasClipboardData,ClipboardContents} from "../platform/canvas-clipboard.ts";
 import { allocateId } from "../core/id.ts";
 import {MAX_MIND_DIMENSION_TITLE,validDimensionTitle} from "../core/mind-structure.ts";
@@ -112,6 +112,7 @@ import { MAX_LABEL_LENGTH,MAX_TEXT_LENGTH } from "../features/plain-text.ts";
 import { clearFlowImage,createText,duplicateStandalone,importFlowImage,importStandalone,planTextStyle,referencedAssetIds,saveText,setTextStyle } from "../features/standalone.ts";
 import type {ImagePlacementSize} from "../features/standalone.ts";
 import { decodeBrowserImage, ImageCache, releaseBitmap } from "./image-cache.ts";
+import {CanvasAnimations} from "./canvas-animations.ts";
 import {PictureImports} from "./picture-imports.ts";
 import { limitTextInput,TextOverlay } from "./text-editor.ts";
 import {layoutSelectedFlow} from "../features/flow-layout.ts";
@@ -429,6 +430,13 @@ if(android){
 }
 const createImageCache=()=>new ImageCache(()=>{cameraRaster.clear();clearInteractionRaster();priorPaint=undefined;invalidate();});
 let imageCache=createImageCache();
+let animationDamage:Rect|undefined,windowFocused=document.hasFocus();
+const animations=new CanvasAnimations(viewport,bounds=>{
+  if(!bounds){invalidate();return;}
+  cameraRaster.clear();clearInteractionRaster();
+  animationDamage=mergeBounds(animationDamage,bounds);
+  requestPointerFeedback();
+});
 const requestDisplay=createViewportFrameRequest(displayFrame,lifetime.signal);
 let repaintMain=false,hoverPoint:Point|undefined,hoveringConnection=false;
 let pendingPreview:{id:number;point:Point;snap:boolean;bypass:boolean}|undefined;
@@ -483,7 +491,10 @@ const topicTree=treeHost&&new TopicTree(treeHost,model=>present(()=>ui.topics.se
 const outlineEditor=new MindOutlineEditor(editor,required("mind-workbench"),model=>{
   const wasOutline=Boolean(ui.mindOutline.read()?.body);
   present(()=>ui.mindOutline.set(model));
-  if(wasOutline!==Boolean(model?.body))updateSelectionControls();
+  if(wasOutline!==Boolean(model?.body)){
+    if(model?.body)animations.suspend();
+    updateSelectionControls();invalidate();
+  }
 },{
   ready:()=>!lockControlsBusy()&&!textOverlay.active&&!flow.working&&!closingDesktop&&!(paths.mode==="draw"&&paths.points.length),
   prepare:()=>{
@@ -706,6 +717,7 @@ function groupName(id:Id):string{
 }
 const auxiliaryProperties:Array<()=>void>=[];
 function releaseProperties(){
+  animations.releasePanel();
   inspectorDraft?.dispose();inspectorDraft=undefined;
   for(const release of auxiliaryProperties.splice(0))release();
 }
@@ -802,6 +814,7 @@ function updateSelectionControls(change?:ChangeSet) {
   if(nodeIds.length){
     const mixed=nodeIds.length!==editor.selectedIds.length;
     const appearance=nodeAppearance(editor,nodeIds,enabled);
+    if(item?.kind==="shape")animations.properties(appearance.form,item.id,item.assetId,vault);
     inside.append(appearance.form);add("outline",mixed?"节点外观":"外观",appearance.form);
     if(item?.kind==="shape"){
       shortcut("edit","编辑文字",()=>startFlowLabel(editor.doc.objects[item.id] as ShapeObject));
@@ -847,6 +860,7 @@ function updateSelectionControls(change?:ChangeSet) {
       const image=imageProperties(editor,item,enabled,desktop);inspectorDraft=image;
       imageOptions=image.options;
       if(desktop){
+        animations.properties(image.form,item.id,item.assetId,vault);
         add("image","图片属性",image.form);
         const ratio=shortcut("ratio","锁定比例",image.options.toggleRatio);
         shortcut("undo","恢复原始比例",image.options.restoreRatio);
@@ -1368,7 +1382,7 @@ cleanups.push(editor.listen(change=>{
     const activeAssets=new Set(Object.keys(editor.doc.assets)),departing=motion.departingImageAssets;
     holdingExitImages=false;
     for(const id of departing)if(!activeAssets.has(id)){holdingExitImages=true;activeAssets.add(id);}
-    imageCache.retain(activeAssets);
+    imageCache.retain(activeAssets);animations.retain(editor.doc);
   }
   projector.setHidden(editor.hiddenIds);
   const changedSelection=previousSelection!==editor.selectedIds||previousTopics!==editor.selectedTopics||previousLocks!==editor.lockRevision||previousVisibility!==editor.visibilityRevision;
@@ -1531,7 +1545,9 @@ function displayFrame(timestamp:number,firstFrame=false){
     try{flushPointerPreview();}finally{flushingPreview=false;}
     if(refreshCameraChrome){refreshCameraChrome=false;updateChrome();}
     const frameRequest=debug?.meter.started();
-    if(!repaintMain){
+    const frameDamage=repaintMain?undefined:animationDamage;
+    animationDamage=undefined;
+    if(!repaintMain&&!frameDamage){
       const decor=passiveFlow()?flowFeedback():undefined;
       const updated=pointerFeedback.draw(pointerOutline(),decor,editor.camera,activeTheme,width,height,ratio);
       const preview=Boolean(decor?.draft&&decor.arrow);
@@ -1568,7 +1584,10 @@ function displayFrame(timestamp:number,firstFrame=false){
     const simpleContent=!motion.active&&!editing&&!paths.mode&&!ink.drawing&&!erasedInk.size&&!mind.pointer&&
       (passive||!flowDecor)&&!downstream.patch;
     const canDamage=simpleContent&&!editor.marquee&&!editor.alignmentGuides?.length&&!mindDecor?.range?.length&&!mindDecor?.drop;
-    const sampleBitmap=(image:Id)=>{paintedImages.add(image);return imageCache.get(image);};
+    const sampleBitmap=(image:Id,owner:Id)=>{
+      paintedImages.add(image);
+      return animations.frame(owner,image)??imageCache.get(image);
+    };
     if(!stable||old.patch!==scenePatch)cameraRaster.clear();
     const traceScene=debug?performance.now():0;
     let content:ReturnType<CameraRaster["paint"]>,damage:Rect|undefined,drag:Rect|undefined;
@@ -1622,7 +1641,14 @@ function displayFrame(timestamp:number,firstFrame=false){
         }
       }
     }
-    if(!content&&cameraSettle!==undefined){clearTimeout(cameraSettle);cameraSettle=undefined;}
+    // A timed image frame changes no geometry. Repaint its bounds with the original stacking order.
+    const partialAnimation=frameDamage&&stable&&!cameraChanged&&!content&&!damage&&!motion.active&&!editor.busy;
+    if(partialAnimation){
+      const a=worldToScreen(frameDamage.min,camera),b=worldToScreen(frameDamage.max,camera);
+      damage={min:{x:Math.max(0,Math.floor(a.x)-2),y:Math.max(0,Math.floor(a.y)-2)},
+        max:{x:Math.min(width,Math.ceil(b.x)+2),y:Math.min(height,Math.ceil(b.y)+2)}};
+    }
+    if(!content&&cameraSettle!==undefined&&!partialAnimation){clearTimeout(cameraSettle);cameraSettle=undefined;}
     const visible=damage?projector.query({
       min:screenToWorld({x:damage.min.x-32,y:damage.min.y-32},camera),
       max:screenToWorld({x:damage.max.x+32,y:damage.max.y+32},camera)
@@ -1632,9 +1658,19 @@ function displayFrame(timestamp:number,firstFrame=false){
     const frame=view.draw(displayed,camera,downstream.scope??outlined,editor.marquee,sampleBitmap,editing,passive?undefined:flowDecor,
       mindDecor,resize,ink.preview,paths.decor(),editor.alignmentGuides,motion.active?motion.paint:undefined,{content,damage});
     const traceCanvas=debug?performance.now():0;
+    if(partialAnimation){
+      pointerFeedback.draw(pointerOutline(),passive?flowDecor:undefined,editor.camera,activeTheme,width,height,ratio);
+      debug?.meter.rendered(timestamp,frameRequest,debug.pace.expectedGap());
+      return;
+    }
     priorPaint={camera,doc:editor.doc,patch:scenePatch,visibility:editor.visibilityRevision,selection:editor.selectedIds,
       width,height,ratio,theme:activeTheme,assets:paintedImages,drag,canDamage:canDamage&&!content};
     imageCache.updateVisible(paintedImages,vault);
+    if(vault.hasAnimations){
+      animations.place(content||damage?visibleScene([]):visible,camera,width,height,vault,imageCache,
+        windowFocused&&!viewportPaused&&!outlineEditor.active&&!viewport.inert,
+        canvasCodeCopiesActive()?point=>hitDetail(projector.query({min:point,max:point},scenePatch),point,0,camera.zoom)?.group.id:undefined);
+    }
     if(holdingExitImages&&!motion.active){imageCache.retain(new Set(Object.keys(editor.doc.assets)));holdingExitImages=false;}
     const outline=pointerOutline();
     // At a snap target the port or its suggested connection already marks the start.
@@ -3104,8 +3140,18 @@ function interruptCanvas(forget:boolean){
   applyInkActions(ink.interrupt(forget));editor.resetPointers();
   updateChrome();invalidate();
 }
-listen(window,"pagehide",()=>{interruptCanvas(true);if(menuDrop)dismissArrange();recovery?.protectExit();});
+function pauseImagePlayback(){
+  windowFocused=false;animations.suspend();animationDamage=undefined;
+}
+function resumeImagePlayback(){
+  windowFocused=document.hasFocus();
+  if(vault.hasAnimations)invalidate();
+}
+listen(window,"focus",resumeImagePlayback);
+listen(window,"pageshow",resumeImagePlayback);
+listen(window,"pagehide",()=>{pauseImagePlayback();interruptCanvas(true);if(menuDrop)dismissArrange();recovery?.protectExit();});
 listen(window,"blur",()=>{
+  pauseImagePlayback();
   if(!desktop&&!recovery&&!textOverlay.inComposition)textOverlay.finishOutside(null);
   const focused=document.activeElement as HTMLInputElement|null;
   const choosingColor=focused?.type==="color"&&(inspector.contains(focused)||mindPanel.contains(focused));
@@ -3116,6 +3162,7 @@ function updateViewportVisibility(){
   const paused=document.hidden||desktop&&nativeWindow.__MGCANVAS_MINIMIZED__===true;
   if(paused===viewportPaused)return;
   viewportPaused=paused;
+  if(paused){animations.suspend();animationDamage=undefined;}
   frameDebug?.meter.setPaused(paused);
   if(!paused){invalidate();return;}
   endRightPan();
@@ -4685,7 +4732,7 @@ function adopt(project:ProjectPackage,saved:boolean,names:ProjectNames=project,d
   elementNoteBubbles.clearSelection();
   dismissArrange();
   applyInkActions(ink.interrupt(true));setInkMode(false);
-  textOverlay.close();armText(false);setFlowMode();exitMind();imageCache.reset();
+  textOverlay.close();armText(false);setFlowMode();exitMind();animations.retain();animationDamage=undefined;imageCache.reset();
   importedVersion=saved?undefined:project.document.schemaVersion;
   projectEncoding=project.encoding??"legacy";
   if(!refreshAssets){
@@ -4710,7 +4757,7 @@ const projectPicker=required<HTMLInputElement>("project-picker");
 const markdownPicker=required<HTMLInputElement>("markdown-picker");
 const mindFilePicker=required<HTMLInputElement>("mind-file-picker");
 const markdownFile=(file:File)=>/\.(md|markdown)$/i.test(file.name)||file.type==="text/markdown";
-const pictureFile=(file:File)=>IMAGE_MIMES.some(mime=>mime===file.type)||/\.(png|jpe?g|webp|gif|bmp|svg)$/i.test(file.name);
+const pictureFile=(file:File)=>IMAGE_MIMES.some(mime=>mime===file.type)||/\.(png|jpe?g|webp|avifs?|gif|bmp|svg)$/i.test(file.name);
 ui.on("import-markdown","click",()=>markdownPicker.click());
 function markdownOrigin(){return screenToWorld({x:Math.max(20,unobstructedWidth()/2-235*editor.camera.zoom),y:Math.max(20,height/2-130*editor.camera.zoom)},editor.camera);}
 ui.on("markdown-picker","change",()=>{
@@ -5117,13 +5164,18 @@ listen(canvas,"paste",event=>{
 function pasteTransfer(data:DataTransfer):boolean{
   const plain=data.getData("text/plain");
   let contents:CanvasClipboardData;
-  try{contents=readCanvasClipboard({text:plain,html:data.types?.includes("text/html")?data.getData("text/html"):undefined});}
+  const html=data.types?.includes("text/html")?data.getData("text/html"):undefined;
+  try{contents=readCanvasClipboard({text:plain,html});}
   catch(error){clipboardFailure("无法读取剪贴板脑图或画布对象",error,true);return true;}
   const canvasObject=Boolean(contents.payload||contents.rows);
   // Capture File handles while the clipboard event owns them. A canvas envelope takes precedence over preview files.
   const files=canvasObject?[]:Array.from(data.files??[]);
   if(!canvasObject&&!files.length)for(const item of Array.from(data.items??[])){
     if(item.kind==="file"){const file=item.getAsFile();if(file)files.push(file);}
+  }
+  if(!canvasObject&&(!files.length||files.length===1&&files[0].type==="image/png")){
+    const original=clipboardAnimation(html);
+    if(original)files[0]=original;
   }
   if(!files.length&&tables.paste(plain,data,canvasObject))return true;
   const markdownSource=!files.length&&!canvasObject&&data.types?.includes("text/markdown")?data.getData("text/markdown"):"";
@@ -5977,7 +6029,7 @@ if(nativeWorkspace){
       present(()=>ui.desktopFilePage.set(page));
       fileCenterTrigger=trigger;
       fileCenter.show();
-      viewport.inert=true;
+      viewport.inert=true;animations.suspend();
       required("desktop-file-return").focus({preventScroll:true});
       required("desktop-file-content").scrollTo(0,0);
       syncDesktopProjectSettings();void refreshDesktopDrafts();
@@ -5985,6 +6037,7 @@ if(nativeWorkspace){
     listen(fileCenter,"close",()=>{
       if(fileCenter.open)return;
       viewport.inert=false;
+      if(vault.hasAnimations)invalidate();
       if(document.activeElement===document.body)fileCenterTrigger?.focus({preventScroll:true});
     });
     cleanups.push(()=>{fileCenter.close();viewport.inert=false;});
@@ -6170,7 +6223,7 @@ return ()=>{
   desktopAutosave?.dispose();
   boardDownloads.dispose();
   pictureImports.cancel();
-  canvasCodeCopies.dispose();
+  canvasCodeCopies.dispose();animations.dispose();
   elementNoteBubbles.dispose();
   lifetime.abort();
   for(const dispose of cleanups.reverse())dispose();

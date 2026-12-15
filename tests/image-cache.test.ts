@@ -3,11 +3,47 @@ import type {TestContext} from "node:test";
 import assert from "node:assert/strict";
 import {setImmediate as tick} from "node:timers/promises";
 import {ImageCache,decodeBrowserImage,releaseBitmap} from "../app/image-cache.ts";
+import {AnimatedImage} from "../app/animated-image.ts";
 import {PictureImports} from "../app/picture-imports.ts";
 import type {Bitmap} from "../app/image-cache.ts";
 import {inspectImage} from "../features/image-assets.ts";
 import {cacheFixture,cacheId,cachePNG} from "./fixtures/cache-images.ts";
 import {png} from "./fixtures/images.ts";
+
+test("an animation waits for paint, cancels pending frames and releases stale decoder results",async t=>{
+  t.mock.timers.enable({apis:["setTimeout"]});
+  const original=globalThis.ImageDecoder,previous=globalThis.document;
+  let closed=0,drawn=0,ended=0,released=0;
+  const calls:number[]=[],held=Promise.withResolvers<void>();
+  class Decoder {
+    tracks={ready:Promise.resolve(),selectedTrack:{frameCount:2,repetitionCount:0}};
+    close(){closed++;}
+    async decode({frameIndex}:{frameIndex:number}){
+      calls.push(frameIndex);
+      if(calls.length===1)await held.promise;
+      return {image:{duration:200_000,close(){released++;}}};
+    }
+  }
+  globalThis.ImageDecoder=Decoder as unknown as typeof ImageDecoder;
+  globalThis.document={createElement:()=>({getContext:()=>({drawImage(){drawn++;}})})} as unknown as Document;
+  t.after(()=>{globalThis.ImageDecoder=original;globalThis.document=previous;});
+  const image=new AnimatedImage(()=>{},()=>{ended++;});
+  const start=()=>image.start(new Uint8Array(),"image/gif",80,64);
+  const stale=start();await tick();image.suspend();
+  await start();held.resolve();await stale;
+  assert.equal(drawn,1);assert.equal(released,2);assert.equal(closed,1);
+  t.mock.timers.tick(1000);await tick();
+  assert.deepEqual(calls,[0,0]); // No presentation, no advance.
+  image.present();image.pause();t.mock.timers.tick(1000);await tick();
+  assert.deepEqual(calls,[0,0]);assert(!image.playing);
+  image.play(true);await start();
+  const canvas=image.present()!;
+  t.mock.timers.tick(210);await tick();
+  assert.deepEqual(calls,[0,0,0,1]);assert.equal(image.present(),canvas);
+  t.mock.timers.tick(210);await tick();
+  assert.equal(ended,1);assert(!image.playing);assert.equal(closed,3);
+  image.release();assert.equal(canvas.width,0);assert.equal(released,4);
+});
 
 function handle(width=1500,height=1000){
   let closed=0;return {bitmap:{width,height,close:()=>{closed++;}} as unknown as Bitmap,closes:()=>closed};

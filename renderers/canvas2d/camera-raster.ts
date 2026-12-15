@@ -26,7 +26,7 @@ export class CameraRaster{
   }
 
   paint(camera:Camera,w:number,h:number,ratio:number,theme:WorkspaceTheme,query:(region:Rect)=>Scene,
-    bitmap:(assetId:string)=>CanvasImageSource|undefined,visibleAssets:Set<string>):Paint|undefined{
+    bitmap:(assetId:string,owner:string)=>CanvasImageSource|undefined,visibleAssets:Set<string>):Paint|undefined{
     this.work="none";
     this.queriedGroups=0;
     if(typeof OffscreenCanvas==="undefined"||w<1||h<1)return;
@@ -58,7 +58,7 @@ export class CameraRaster{
       {x:previous.camera.offset.x+shiftX,y:previous.camera.offset.y+shiftY}:{x:baseX,y:baseY}};
     const assets=new Set<string>();
     let sections:Scene=[];
-    const lookup=(id:string)=>{assets.add(id);return bitmap(id);};
+    const lookup=(id:string,owner:string)=>{assets.add(id);return bitmap(id,owner);};
     view.size(width,height,ratio);view.setTheme(theme);
     const ctx=canvas.getContext("2d")!;
     // Align the cache to device pixels; the final crop retains the fractional camera position.

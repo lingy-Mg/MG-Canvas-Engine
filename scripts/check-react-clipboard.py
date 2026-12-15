@@ -9,6 +9,7 @@ import subprocess
 from playwright.sync_api import expect, sync_playwright
 from workspace_browser_controls import open_header_disclosure
 from project_test_utils import project_payload
+from animated_images_browser import verify_animated_clipboard
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -375,6 +376,7 @@ def verify(page):
     page.evaluate("qaResumeImage()")
     assert "IMPORTING" not in state()["blockingReasons"]
     assert state()["board"]["id"] == "new-generation" and state()["board"]["objectCount"] == 0
+    verify_animated_clipboard(page, paste, state)
     assert not errors, errors
     print("React clipboard verified XMind hierarchy, dual-format native objects, plain text, images, attachments, ZIP reopening, undo and generation isolation.")
 
