@@ -15,6 +15,7 @@ import {PngExportDialog} from "./PngExportDialog.tsx";
 import {NativeCanvasControls} from "./NativeCanvasControls.tsx";
 import {FrameMeterDisplay,HeaderGlyph} from "./HeaderCanvasActions.tsx";
 import {DesktopWorkspaceChrome} from "./DesktopWorkspaceChrome.tsx";
+import {DesktopAnnouncement} from "./DesktopAnnouncement.tsx";
 import {DesktopOnboarding} from "./DesktopOnboarding.tsx";
 import {MindOutlineWorkbench} from "./MindOutlineWorkbench.tsx";
 import {MindQuickPanel} from "./MindQuickPanel.tsx";
@@ -54,6 +55,7 @@ export function WorkspaceApp({source}:{source:WorkspaceSource}){
       {!native&&<><WorkspaceHeader android={android}/><LayersPanel/></>}
       <CanvasViewport bind={bind}>
         {native&&<NativeCanvasControls floatingSettings={!desktop}/>}
+        {desktop&&<DesktopAnnouncement/>}
         {desktop&&<Control as="button" id="desktop-theme-toggle" className="workspace-command" type="button" aria-label="切换明暗模式">
           <HeaderGlyph name="sun"/><HeaderGlyph name="moon"/>
         </Control>}

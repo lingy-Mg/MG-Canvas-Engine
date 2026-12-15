@@ -924,6 +924,55 @@ def verify_dock_keys(page, strip, labels):
         }"""), (strip, key.text_content(), page.viewport_size)
 
 
+def verify_windows_announcement(page):
+    toggle = page.get_by_role("button", name="公告", exact=True)
+    panel = page.get_by_role("region", name="公告", exact=True)
+    expect(toggle).to_have_attribute("aria-expanded", "false")
+    expect(panel).to_be_hidden()
+    toggle.press("Enter")
+    expect(toggle).to_have_attribute("aria-expanded", "true")
+    expect(panel.get_by_role("img", name="软件交流群 QQ 加群二维码")).to_be_visible()
+    expect(panel).to_contain_text("1128143826")
+    page.keyboard.press("Tab")
+    close = panel.get_by_role("button", name="关闭公告")
+    expect(close).to_be_focused()
+    page.keyboard.press("Escape")
+    expect(panel).to_be_hidden()
+    expect(toggle).to_be_focused()
+
+    page.evaluate("""Object.defineProperty(navigator, 'clipboard', {configurable:true, value:{
+        async writeText(value) { desktopTestFiles.copied = value; }
+    }})""")
+    toggle.click()
+    group = panel.get_by_role("button", name="复制群号")
+    group.click()
+    expect(group).to_have_text("已复制")
+    assert page.evaluate("desktopTestFiles.copied") == "1128143826"
+    repo = "https://github.com/lingy-Mg/MG-Canvas-Engine"
+    for key, label, suffix in (("home", "GitHub 项目主页", ""), ("releases", "版本下载", "/releases"),
+                               ("guide", "使用指南", "/blob/main/docs/Editing.md")):
+        link = panel.get_by_role("button", name=label, exact=True)
+        expect(link).to_have_attribute("title", repo + suffix)
+        link.click()
+        assert page.evaluate("desktopTestFiles.link") == {"resource": key}
+        panel.get_by_role("button", name=f"复制{label}链接", exact=True).click()
+        assert page.evaluate("desktopTestFiles.copied") == repo + suffix
+    page.evaluate("() => {navigator.clipboard.writeText = async () => { throw Error('denied') }}")
+    group.click()
+    expect(panel.get_by_role("alert")).to_contain_text("请手动复制 1128143826")
+    page.evaluate("delete navigator.clipboard")
+    page.evaluate("desktopTestFiles.failLink = true")
+    panel.get_by_role("button", name="版本下载", exact=True).click()
+    expect(panel.get_by_role("alert")).to_contain_text(repo + "/releases")
+    page.evaluate("delete desktopTestFiles.failLink")
+    close.click()
+    expect(toggle).to_be_focused()
+    toggle.click()
+    expect(panel.get_by_role("alert")).to_be_empty()
+    page.locator("#canvas").click(position={"x": 400, "y": 100})
+    expect(panel).to_be_hidden()
+
+
 def verify_native_shell(page):
     expect(page.locator(".native-workspace #viewport")).to_be_visible()
     expect(page.locator(".header, #layers-panel, #toggle-layers, #save")).to_have_count(0)
@@ -1009,6 +1058,7 @@ def verify_native_shell(page):
 
     expect(page.locator('#diagnostics, #view-settings, [data-workbench-command="view-options"]')).to_have_count(0)
     theme = page.locator("#desktop-theme-toggle")
+    verify_windows_announcement(page)
     expect(theme).to_have_accessible_name("切换到浅色模式")
     assert page.evaluate("desktopTestFiles.themes.at(-1)") == "dark"
     theme.click()
@@ -1086,6 +1136,19 @@ def verify_native_shell(page):
             box = caption.get_by_role("button", name=label).bounding_box()
             assert box and box["y"] == 0 and box["x"] + box["width"] <= size["width"], (size, label, boxes)
         toggle_box, dock = theme.bounding_box(), page.locator("#main-tools").bounding_box()
+        announcement = page.locator("#desktop-announcement-toggle")
+        corner = announcement.bounding_box()
+        assert corner["x"] >= 0 and corner["y"] == toggle_box["y"]
+        assert corner["x"] + corner["width"] <= dock["x"] or corner["y"] + corner["height"] <= dock["y"], (size, corner, dock)
+        if size["width"] <= 400:
+            announcement.click()
+            panel = page.locator("#desktop-announcement")
+            expect(panel).to_be_visible()
+            assert panel.evaluate("e => e.scrollWidth <= e.clientWidth")
+            assert panel.bounding_box()["y"] >= 0
+            panel.get_by_role("button", name="使用指南", exact=True).scroll_into_view_if_needed()
+            page.keyboard.press("Escape")
+            expect(panel).to_be_hidden()
         assert toggle_box["x"] + toggle_box["width"] <= size["width"]
         assert toggle_box["y"] >= size["height"] - 140
         assert toggle_box["x"] >= dock["x"] + dock["width"] or toggle_box["y"] + toggle_box["height"] <= dock["y"], (size, toggle_box, dock)
@@ -1561,6 +1624,11 @@ def verify_desktop_bridge(context, url):
           return Promise.resolve();
         }
         if (command === "desktop_share") return window.shareTest?.(args.action) ?? Promise.resolve(null);
+        if (command === "desktop_open_link") {
+          if (files.failLink) return Promise.reject(Error("No browser"));
+          files.link = args;
+          return Promise.resolve();
+        }
         if (command === "desktop_new_project") {
           const prefix = args.practice ? "project-practice-" : "project-blank-";
           window.open("/index.html?window=" + prefix + crypto.randomUUID(), "_blank");
