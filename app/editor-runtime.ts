@@ -97,6 +97,7 @@ import { decodeProject, encodeProject,MAX_PROJECT_CHARS,readProjectNames } from 
 import type { ProjectEncoding,ProjectNames,ProjectPackage } from "../platform/project.ts";
 import {desktopProjectWire,projectDownload,projectManifestDownload,readProjectForOpen,yieldToEditor} from "./project-transfer.ts";
 import {isProjectArchive,type ProjectInput} from "../platform/project-archive.ts";
+import {withBoardThumbnail} from "./board-thumbnail.ts";
 import type {OpenProjectPackage} from "./project-transfer.ts";
 import {encodeBoardMarkdown} from "../platform/board-markdown.ts";
 import { AssetCapacityError,AssetVault,inspectImage,MAX_FILE_BYTES,MAX_IMAGE_BYTES } from "../features/image-assets.ts";
@@ -4122,6 +4123,10 @@ function navigateTopic(key:string):boolean{
 }
 
 let desktopSaveTask:Promise<boolean>|undefined;
+let thumbnails=false,refreshThumbnail=false;
+function previewArchive(doc:BoardDocument,archive:Promise<Blob>){
+  return thumbnails?withBoardThumbnail(archive,doc,editor.hiddenIds,id=>imageCache.get(id)):archive;
+}
 type SavedResources=Readonly<{index:BoardDocument["assets"];vault:AssetVault;revision:number}>;
 let desktopTailBase:Readonly<{fileId:string;resources:SavedResources}>|undefined;
 let checkpointed:Readonly<{fileId:string;doc:BoardDocument;assets:AssetVault;assetRevision:number;names:ProjectNames;receipt:string|null}>|undefined;
@@ -4152,12 +4157,13 @@ function acceptDesktopSave(result:DesktopSavedProject,generation:symbol,revision
   updateProjectHeading();editor.markSaved(generation,revision);
 }
 async function writeDesktopCheckpoint():Promise<string|null>{
+  const preview=thumbnails;
   const generation=editor.generation,revision=editor.history.revision,doc=editor.doc;
   const fileId=desktopFileId,draftId=desktopDraftId,draft=textOverlay.recoverable;
   const names=projectNames,assets=vault;
   const resources=savedResources(doc,assets);
   function acceptCheckpoint(result:Awaited<ReturnType<typeof checkpointDesktop>>){
-    if(fileId&&generation===editor.generation){
+    if(fileId&&generation===editor.generation&&preview===thumbnails){
       checkpointed=result.warning?undefined:{fileId,doc,assets,assetRevision:resources.revision,names,receipt:result.checkpoint};
     }
     return result.warning;
@@ -4169,11 +4175,11 @@ async function writeDesktopCheckpoint():Promise<string|null>{
     }
     const pinned=canSaveManifest(fileId,resources)?assets.captureSnapshot(doc):undefined;
     if(pinned){
-      const manifest=await projectManifestDownload(doc,{title:names.title},lifetime.signal);
+      const manifest=await previewArchive(doc,projectManifestDownload(doc,{title:names.title},lifetime.signal));
       const result=await checkpointDesktop(manifest,fileId,draftId,draft,true);
       if(!result.needsArchive)return acceptCheckpoint(result);
     }
-    const archive=await projectDownload(doc,assets,fileId?{title:names.title}:names,"archive",lifetime.signal,pinned);
+    const archive=await previewArchive(doc,projectDownload(doc,assets,fileId?{title:names.title}:names,"archive",lifetime.signal,pinned));
     return acceptCheckpoint(await checkpointDesktop(archive,fileId,draftId,draft));
   };
   const nodeName=desktopNodeName();
@@ -4183,11 +4189,11 @@ async function writeDesktopCheckpoint():Promise<string|null>{
     const pinned=canSaveManifest(fileId,resources)?assets.captureSnapshot(doc):undefined;
     let result:DesktopSavedProject|null=null;
     if(pinned){
-      const manifest=await projectManifestDownload(doc,{title:names.title},lifetime.signal);
+      const manifest=await previewArchive(doc,projectManifestDownload(doc,{title:names.title},lifetime.signal));
       result=await saveDesktopProject(manifest,fileId,nodeName,"automatic",undefined,true);
     }
     if(!result){
-      const archive=await projectDownload(doc,assets,{title:names.title},"archive",lifetime.signal,pinned);
+      const archive=await previewArchive(doc,projectDownload(doc,assets,{title:names.title},"archive",lifetime.signal,pinned));
       result=await saveDesktopProject(archive,fileId,nodeName,"automatic");
     }
     if(!result)throw new Error("未能保存到桌面。");
@@ -4219,17 +4225,18 @@ function saveToProjectFile(mode?:DesktopSaveMode,reason?:"switching"|"shutdown")
       const suggestedName=desktopFileId?(target==="automatic"?nodeName??"":fallbackName):chooseFirstPath?fallbackName:nodeName??fallbackName;
       const boundTarget=target==="current"||target==="automatic";
       const fileId=desktopFileId,doc=editor.doc,assets=vault,names=projectNames,resources=savedResources(doc,assets);
-      const unchanged=Boolean(fileId&&!desktopChanged&&boundTarget);
+      const preview=thumbnails;
+      const unchanged=Boolean(fileId&&!desktopChanged&&boundTarget&&!refreshThumbnail);
       const receipt=!unchanged&&boundTarget?currentCheckpoint(fileId,doc,assets,names)?.receipt??undefined:undefined;
       if(receipt)checkpointed=undefined;
       let result:DesktopSavedProject|null=null;
       const pinned=!unchanged&&!receipt&&boundTarget&&canSaveManifest(fileId,resources)?assets.captureSnapshot(doc):undefined;
       if(pinned){
-        const manifest=await projectManifestDownload(doc,{title:names.title},lifetime.signal);
+        const manifest=await previewArchive(doc,projectManifestDownload(doc,{title:names.title},lifetime.signal));
         result=await saveDesktopProject(manifest,fileId,suggestedName,target,undefined,true);
       }
       if(!result){
-        const archive=unchanged||receipt?undefined:await projectDownload(doc,assets,{title:names.title},"archive",lifetime.signal,pinned);
+        const archive=unchanged||receipt?undefined:await previewArchive(doc,projectDownload(doc,assets,{title:names.title},"archive",lifetime.signal,pinned));
         result=await saveDesktopProject(archive,fileId,suggestedName,target,receipt);
       }
       if(lifetime.signal.aborted||generation!==editor.generation)return false;
@@ -4239,6 +4246,7 @@ function saveToProjectFile(mode?:DesktopSaveMode,reason?:"switching"|"shutdown")
         ui.patch("practice-saved-path",{caption:result.filePath||result.fileName});
       }
       acceptDesktopSave(result,generation,revision,target,suggestedName,unchanged?undefined:resources);
+      if(preview===thumbnails)refreshThumbnail=false;
       if(practice?.visible)updateChrome();
       if(!desktopChanged)desktopAutosave?.reset();
       return true;
@@ -5010,8 +5018,26 @@ function syncDesktopProjectSettings(change?:DesktopPreferenceChange){
       if(lifetime.signal.aborted)return;
       ui.patch("desktop-open-mode",{value:preferences.openMode});
       ui.patch("desktop-startup",{value:preferences.startup});
+      const installed=preferences.fileDisplayInstalled;
+      for(const icon of ["face","branch","tag"])ui.patch("file-icon-"+icon,{
+        checked:preferences.fileIcon===icon,disabled:!installed});
+      const enabled=installed&&preferences.thumbnails;
+      if(thumbnails!==enabled){
+        thumbnails=enabled;
+        checkpointed=undefined;
+        refreshThumbnail=Boolean(desktopFileId);
+      }
+      ui.patch("file-thumbnails",{"aria-checked":thumbnails,disabled:!installed});
+      ui.patch("file-display-hint",{caption:installed?
+        "保存时嵌入画板预览，小图标沿用上方样式。":"请在 Windows 安装版中更改文件显示方式。"});
+      if(change)ui.patch("file-display-error",{hidden:true});
       ui.desktopRecent.set(preferences.recentProjects??[]);
     }catch(error){
+      if(change?.key==="fileIcon"||change?.key==="thumbnails"){
+        ui.patch("file-display-error",{hidden:false,caption:"无法更改文件显示方式 · "+String(error)});
+        syncDesktopProjectSettings();
+        return;
+      }
       if(!lifetime.signal.aborted&&!ui.desktopRecent.read())ui.desktopRecent.set([]);
       if(desktopSettings.open&&!lifetime.signal.aborted)ui.patch("desktop-settings-status",{
         hidden:false,caption:(change?"无法保存设置 · ":"无法读取设置 · ")+String(error)});
@@ -5027,9 +5053,12 @@ if(desktop){
     const value=(event.target as HTMLSelectElement).value;
     if(value==="blank"||value==="lastProject")syncDesktopProjectSettings({key:"startup",value});
   });
-  listen(window,"mgcanvas-project-settings-changed",()=>{
-    if(desktopSettings.open||root.querySelector("#desktop-file-center[open]"))syncDesktopProjectSettings();
+  for(const value of ["face","branch","tag"] as const)ui.on("file-icon-"+value,"change",event=>{
+    if((event.target as HTMLInputElement).checked)syncDesktopProjectSettings({key:"fileIcon",value});
   });
+  ui.on("file-thumbnails","click",()=>syncDesktopProjectSettings({key:"thumbnails",value:!thumbnails}));
+  listen(window,"mgcanvas-project-settings-changed",()=>syncDesktopProjectSettings());
+  syncDesktopProjectSettings();
 }
 async function refreshDesktopDrafts(){
   try{
@@ -5302,6 +5331,7 @@ async function importProject(fileName:string,read:()=>ProjectInput|undefined|Pro
       size();displayFrame(performance.now(),true);
     }else install();
     if(fileId&&!useRecovery&&native?.tailSave)desktopTailBase={fileId,resources:savedResources(editor.doc,vault)};
+    refreshThumbnail=Boolean(fileId&&thumbnails);
     if(activeCopy&&isSaveSlot(activeCopy)&&importedVersion&&importedVersion!==2&&copyVersion(activeCopy)===importedVersion&&
       localCopies!.baseline(activeCopy)!==undefined&&localCopies!.baseline(activeCopy)!==bytes)unopenedLocalBoard=true;
     if(native&&!draft)canvas.focus({preventScroll:true});
@@ -5351,7 +5381,9 @@ async function exportProjectFile(encoding:"archive"|"editable"){
     let download=desktop?undefined:boardDownloads.repeat(doc,key,name);
     if(!download){
       if(exportingProject&&(exportingProject.doc!==doc||exportingProject.key!==key))return;
-      const pending=exportingProject??={doc,key,blob:projectDownload(doc,vault,{title},encoding,lifetime.signal)};
+      const pending=exportingProject??={doc,key,blob:encoding==="archive"?
+        previewArchive(doc,projectDownload(doc,vault,{title},encoding,lifetime.signal)):
+        projectDownload(doc,vault,{title},encoding,lifetime.signal)};
       try{
         const blob=await pending.blob;
         if(lifetime.signal.aborted||nativePicker&&generation!==editor.generation)return;

@@ -1,3 +1,4 @@
+use crate::file_display::{FileDisplay, FileIcon};
 use mg_canvas_desktop::desktop_control::stage_output;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -27,6 +28,8 @@ pub enum Startup {
 #[derive(Clone, Copy, Default, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct ProjectPreferences {
+    #[serde(skip)]
+    pub display: FileDisplay,
     pub open_mode: OpenMode,
     pub startup: Startup,
 }
@@ -34,6 +37,8 @@ pub struct ProjectPreferences {
 #[derive(Deserialize)]
 #[serde(tag = "key", content = "value", rename_all = "camelCase")]
 pub enum PreferenceChange {
+    FileIcon(FileIcon),
+    Thumbnails(bool),
     OpenMode(OpenMode),
     Startup(Startup),
 }
@@ -103,7 +108,12 @@ pub fn instance_storage(directory: Option<PathBuf>) -> Option<PathBuf> {
 
 impl ProjectSettings {
     pub fn for_app(directory: Option<PathBuf>) -> Self {
-        Self::load(instance_storage(directory).map(|dir| dir.join("project-settings.json")))
+        let mut settings =
+            Self::load(instance_storage(directory).map(|dir| dir.join("project-settings.json")));
+        let state = settings.state.get_mut().unwrap();
+        state.stored.preferences.display = FileDisplay::current();
+        state.durable.preferences.display = state.stored.preferences.display;
+        settings
     }
 
     pub(crate) fn load(file: Option<PathBuf>) -> Self {
@@ -148,9 +158,18 @@ impl ProjectSettings {
         match change {
             PreferenceChange::OpenMode(value) => candidate.preferences.open_mode = value,
             PreferenceChange::Startup(value) => candidate.preferences.startup = value,
+            PreferenceChange::FileIcon(value) => candidate.preferences.display.icon = value,
+            PreferenceChange::Thumbnails(value) => candidate.preferences.display.thumbnails = value,
         }
         if before == candidate.preferences {
             return Ok(false);
+        }
+        if before.display != candidate.preferences.display {
+            candidate.preferences.display.apply(before.display)?;
+            let mut state = self.state.lock().unwrap();
+            state.stored.preferences.display = candidate.preferences.display;
+            state.durable.preferences.display = candidate.preferences.display;
+            return Ok(true);
         }
         self.write(&candidate)?;
         let mut state = self.state.lock().unwrap();

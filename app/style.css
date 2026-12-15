@@ -640,6 +640,15 @@ button:disabled{cursor:default;opacity:.45}
 .save-options small,.draft-list small{display:block;margin-block-start:2px;color:var(--muted);font-size:11px}
 .save-options .ui-icon{width:15px;height:15px;visibility:hidden}
 .save-options input:checked~.ui-icon{visibility:visible}
+.file-icons{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}
+.file-icons label{flex-direction:column;gap:3px;padding:6px 0;font-size:12px;background:var(--well)}
+.file-icons label:has(input:checked){box-shadow:inset 0 0 0 1px var(--brand)}
+.file-icons label:has(input:disabled){cursor:default}
+.file-icons input{position:absolute;inset:0;margin:0;width:100%;height:100%;opacity:0;cursor:inherit}
+.file-display .view-snap{margin-block-start:6px}
+.file-display .settings-description{margin-block:0;line-height:1.5}
+#file-display-error{color:var(--warning);font-size:12px}
+@media(forced-colors:active){.file-icons label:has(input:checked){outline:2px solid Highlight;outline-offset:-2px}}
 .draft-list{margin:6px 0 0;padding:0;list-style:none}
 .draft-list li{display:flex;align-items:center;justify-content:space-between;gap:8px;padding-block:6px}
 #desktop-settings-status{margin-block-start:7px;color:var(--warning);font-size:12px;overflow-wrap:anywhere}

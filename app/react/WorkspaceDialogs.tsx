@@ -42,6 +42,25 @@ export function WorkspaceDialogs({native,desktop}:{native:boolean;desktop:boolea
           </span>
         </label>
       </Control>}
+      {desktop&&<section className="settings-section file-display" aria-label="工程文件图标">
+        <fieldset className="save-options">
+          <legend className="overlay-label">工程文件图标</legend>
+          <div className="file-icons">
+            {([["face","品牌笑脸"],["branch","橙色分支"],["tag","MG 文件签"]] as const).map(([style,label])=>
+              <label key={style}>
+                <Control as="input" id={"file-icon-"+style} type="radio" name="file-icon" value={style}
+                  checked={style==="branch"} disabled/>
+                <img src={"./board-"+style+".ico"} width="36" height="36" alt=""/>
+                <span>{label}</span>
+              </label>)}
+          </div>
+        </fieldset>
+        <Control as="button" id="file-thumbnails" className="view-snap" type="button" role="switch" aria-checked={false} disabled aria-describedby="file-display-hint">
+          <span>显示画板缩略图</span><span className="view-switch" aria-hidden="true"/>
+        </Control>
+        <Control as="p" id="file-display-hint" className="settings-description"/>
+        <Control id="file-display-error" role="status" hidden/>
+      </section>}
       <Control as="section" id="desktop-save-settings" className="settings-section" aria-labelledby="desktop-save-title">
         <h3 id="desktop-save-title" className="overlay-label">自动保存</h3>
         <p className="settings-description">编辑中的草稿会写入恢复文件。</p>

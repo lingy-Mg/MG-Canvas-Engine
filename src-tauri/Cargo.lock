@@ -1747,7 +1747,7 @@ dependencies = [
 
 [[package]]
 name = "mg-canvas-desktop"
-version = "0.2.44"
+version = "0.2.45"
 dependencies = [
  "base64 0.22.1",
  "percent-encoding",
@@ -1762,6 +1762,17 @@ dependencies = [
  "tokio",
  "windows",
  "windows-sys 0.61.2",
+ "winreg",
+]
+
+[[package]]
+name = "mgcanvas-thumbnail"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "png",
+ "windows",
+ "windows-core",
 ]
 
 [[package]]

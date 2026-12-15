@@ -2,6 +2,7 @@ import {test} from "node:test";
 import assert from "node:assert/strict";
 import {BlobReader,BlobWriter,TextReader,Uint8ArrayWriter,ZipReader,ZipWriter} from "@zip.js/zip.js/lib/zip-core-custom.js";
 import {demo} from "../app/demo.ts";
+import {attachBoardThumbnail} from "../app/board-thumbnail.ts";
 import {commitCanvasFiles} from "../features/attachments.ts";
 import type {ImagePlacementSize} from "../features/standalone.ts";
 import {captureClipboard,decodeClipboard,encodeClipboard,pasteClipboard} from "../features/clipboard.ts";
@@ -48,6 +49,20 @@ test("ZIP keeps the manifest separate from original files, and older JSON remain
     assert.deepEqual(project.document,JSON.parse(JSON.stringify(editor.doc)));
     assert.equal(project.title,names.title);assert.equal(project.assets.length,3);
     assert.deepEqual(project.assets.map(asset=>asset.bytes),files.map(item=>item.bytes));
+  }
+});
+
+test("a Windows preview leaves ZIP documents and attachments readable without adding entries",async()=>{
+  const {editor,vault,files}=fixture();
+  const blob=await encodeProjectArchive(editor.doc,vault);
+  const preview=await attachBoardThumbnail(blob,png);
+  assert.equal(await preview.slice(blob.size).text(),"MGCANVAS-PNG/1:"+png);
+  assert.equal(await attachBoardThumbnail(preview,png),preview);
+  assert.equal(await attachBoardThumbnail(blob,"x".repeat(65536)),blob);
+  for(const input of [preview,await preview.bytes(),await projectArchiveWire(preview)]){
+    const reopened=await readProjectInput(input);
+    assert.deepEqual(reopened.document,JSON.parse(JSON.stringify(editor.doc)));
+    assert.deepEqual(reopened.assets.map(a=>a.bytes),files.map(f=>f.bytes));
   }
 });
 

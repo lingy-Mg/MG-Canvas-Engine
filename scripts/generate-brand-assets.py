@@ -73,6 +73,40 @@ def lockup(width, height, scale, *, light=False):
     return surface.resize((width, height), RESAMPLE)
 
 
+def project_icon(style, size):
+    # Give the motifs more space in Explorer's small-icon and details views.
+    small = size <= 24
+    image = Image.new("RGBA", (512, 512))
+    draw = ImageDraw.Draw(image)
+    edge = "#939fab"
+    line = 18 if small else 7
+    draw.rounded_rectangle((68, 16, 444, 496), 40, fill="#f8fafc", outline=edge, width=line)
+    draw.polygon([(305, 14), (448, 157), (448, 14)], fill=(0, 0, 0, 0))
+    draw.polygon([(305, 16), (305, 126), (308, 141), (321, 153), (444, 155)], fill="#c3cdd8")
+    draw.line([(305, 19), (441, 155)], fill=edge, width=line)
+    if style == "face":
+        side = 314 if small else 278
+        image.alpha_composite(mark(side), ((512 - side) // 2, 285 - side // 2))
+    elif style == "branch":
+        stroke, radius = (37, 48) if small else (27, 41)
+        draw.line([(166, 286), (253, 286)], fill=ACCENT, width=stroke)
+        draw.line([(346, 197), (253, 197), (253, 375), (346, 375)],
+                  fill=ACCENT, width=stroke, joint="curve")
+        for y in (197, 375):
+            draw.ellipse((346-radius, y-radius, 346+radius, y+radius), fill=ACCENT)
+        r = radius + 7
+        draw.rounded_rectangle((166-r, 286-r, 166+r, 286+r), 29, fill=ACCENT)
+    else:
+        if not small:
+            for y in (125, 180):
+                draw.rounded_rectangle((122, y, 265, y+22), 11, fill="#b3bdc8")
+        box = (12, 170, 489, 433) if small else (26, 241, 415, 435)
+        draw.rounded_rectangle(box, 29, fill=ACCENT)
+        font = ImageFont.truetype("segoeuib.ttf", 238 if small else 174)
+        draw.text(((box[0]+box[2])/2, (box[1]+box[3])/2-6), "MG", font=font, anchor="mm", fill=DARK)
+    return image.resize((size, size), RESAMPLE)
+
+
 def generate(check):
     if MASTER.width != MASTER.height or MASTER.width < 512 or MASTER.getpixel((0, 0))[3]:
         raise ValueError("The brand master must be square with transparent padding and at least 512 px")
@@ -91,6 +125,9 @@ def generate(check):
     emit(ICONS / "icon.png", mark(512))
     sizes = [(s, s) for s in (16, 20, 24, 32, 40, 48, 64, 128, 256)]
     emit(ICONS / "icon.ico", MASTER, sizes=sizes, bitmap_format="bmp")
+    for style in ("face", "branch", "tag"):
+        frames = [project_icon(style, s) for s, _ in sizes]
+        emit(ICONS / f"board-{style}.ico", frames[-1], sizes=sizes, append_images=frames[:-1])
     emit(ICONS / "installer-header.bmp", lockup(150, 57, 4, light=True))
     emit(ICONS / "installer-sidebar.bmp", lockup(164, 314, 4))
     emit(ROOT / "docs/images/map-it-out.png", lockup(1120, 300, 3))

@@ -73,6 +73,9 @@ assert.equal(bundle.active, true);
 assert.deepEqual(bundle.targets, ["nsis"]);
 assert.equal(bundle.externalBin, undefined);
 assert.deepEqual(bundle.resources, {
+  "icons/board-face.ico": "board-face.ico",
+  "icons/board-branch.ico": "board-branch.ico",
+  "icons/board-tag.ico": "board-tag.ico",
   "../skills/mg-canvas-diagrams/examples/mgcanvas.py": "ai-tools/mgcanvas.py",
   "../skills/mg-canvas-diagrams/examples/read-board.py": "ai-tools/read-board.py",
   "../skills/mg-canvas-diagrams/examples/project_file.py": "ai-tools/project_file.py",
@@ -121,7 +124,14 @@ const macIcon = await readFile(resolve(host, bundle.icon[1]));
 assert.equal(macIcon.subarray(0, 8).toString("hex"), "89504e470d0a1a0a");
 
 const staged = resolve(host, build.frontendDist);
-assert.deepEqual((await readdir(staged)).sort(), ["app", "brand-icon.png", "index.html", "png-render.html"]);
+const fileIcons = ["board-branch.ico","board-face.ico","board-tag.ico"];
+assert.deepEqual((await readdir(staged)).sort(), ["app", ...fileIcons, "brand-icon.png", "index.html", "png-render.html"]);
+for (const name of fileIcons) {
+  const content = await readFile(resolve(staged,name));
+  assert.deepEqual(content,await readFile(resolve(host,"icons",name)));
+  assert.equal(content.readUInt16LE(2),1);
+  assert.deepEqual(Array.from({length:content.readUInt16LE(4)},(_,i)=>content[6+i*16]||256),iconSizes);
+}
 assert.deepEqual(await readFile(resolve(staged, "brand-icon.png")), await readFile(resolve(root, "app/brand-icon.png")));
 assert.deepEqual((await readdir(resolve(staged, "app"))).sort(),
   ["desktop-png.js", "main.js", "mindmap-pdf.js", "mindmap-pptx.js", "share.css", "sharing.js", "style.css"]);

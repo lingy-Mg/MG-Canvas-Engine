@@ -1,0 +1,7 @@
+{
+  "bundle": {
+    "resources": {
+      "target/x86_64-pc-windows-msvc/release/mgcanvas_thumbnail.dll": "mgcanvas_thumbnail.dll"
+    }
+  }
+}

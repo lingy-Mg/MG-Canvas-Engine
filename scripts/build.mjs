@@ -153,6 +153,9 @@ if(process.argv.includes("--desktop")){
     .replace('src="./main.js"','src="./app/main.js"');
   await writeFile(target+"/index.html",entry);
   await writeFile(target+"/brand-icon.png",brandMark);
+  for(const style of ["face","branch","tag"]){
+    await copyFile("src-tauri/icons/board-"+style+".ico",target+"/board-"+style+".ico");
+  }
   await mkdir(target+"/app",{recursive:true});
   await copyFile("dist/app/style.css",target+"/app/style.css");
   await copyFile("app/share.css",target+"/app/share.css");

@@ -1,6 +1,10 @@
 ; NSIS otherwise derives its upgrade identity from the new display name. An
 ; existing per-user installation supplies its actual directory, including /D paths.
 !define LEGACY_UNINSTALL "Software\Microsoft\Windows\CurrentVersion\Uninstall\MG Canvas"
+!define BOARD_SETTINGS "Software\app.mgcanvas.desktop\FileDisplay"
+!define BOARD_HANDLER "Software\Classes\.mgcanvas\ShellEx\{E357FCCD-A995-4576-B01F-234630154E96}"
+!define BOARD_CLASS "{679E50BA-16CC-4A1D-A785-2CB224F469BB}"
+!define BOARD_COM "Software\Classes\CLSID\${BOARD_CLASS}"
 InstallDirRegKey HKCU "${LEGACY_UNINSTALL}" "InstallLocation"
 
 !macro NSIS_HOOK_PREINSTALL
@@ -30,6 +34,18 @@ InstallDirRegKey HKCU "${LEGACY_UNINSTALL}" "InstallLocation"
 !macroend
 
 !macro NSIS_HOOK_POSTINSTALL
+  WriteRegStr HKCU "${BOARD_COM}\InprocServer32" "" "$INSTDIR\mgcanvas_thumbnail.dll"
+  WriteRegStr HKCU "${BOARD_COM}\InprocServer32" "ThreadingModel" "Apartment"
+  WriteRegDWORD HKCU "Software\Classes\MGCanvas.Project" "ThumbnailCutoff" 2
+  WriteRegStr HKCU "Software\Classes\MGCanvas.Project" "TypeOverlay" '"$INSTDIR\${MAINBINARYNAME}.exe",0'
+  ReadRegDWORD $R0 HKCU "${BOARD_SETTINGS}" "Thumbnails"
+  ReadRegStr $R1 HKCU "${BOARD_HANDLER}" ""
+  ${If} $R0 == 1
+  ${AndIf} $R1 == ""
+    WriteRegStr HKCU "${BOARD_HANDLER}" "" "${BOARD_CLASS}"
+  ${EndIf}
+  ClearErrors
+  !insertmacro UPDATEFILEASSOC
   WriteRegStr HKCU "Software\Classes\mgcanvas" "" "URL:Map It Out"
   WriteRegStr HKCU "Software\Classes\mgcanvas" "URL Protocol" ""
   WriteRegStr HKCU "Software\Classes\mgcanvas\DefaultIcon" "" '"$INSTDIR\${MAINBINARYNAME}.exe",0'
@@ -48,6 +64,17 @@ InstallDirRegKey HKCU "${LEGACY_UNINSTALL}" "InstallLocation"
 !macroend
 
 !macro NSIS_HOOK_PREUNINSTALL
+  ReadRegStr $R0 HKCU "${BOARD_COM}\InprocServer32" ""
+  ${If} $R0 == "$INSTDIR\mgcanvas_thumbnail.dll"
+    ReadRegStr $R1 HKCU "${BOARD_HANDLER}" ""
+    ${If} $R1 == "${BOARD_CLASS}"
+      DeleteRegValue HKCU "${BOARD_HANDLER}" ""
+    ${EndIf}
+    DeleteRegKey /ifempty HKCU "${BOARD_HANDLER}"
+    DeleteRegKey /ifempty HKCU "Software\Classes\.mgcanvas\ShellEx"
+    DeleteRegKey HKCU "${BOARD_COM}"
+  ${EndIf}
+  ClearErrors
   ReadRegStr $R0 HKCU "Software\Classes\mgcanvas\shell\open\command" ""
   ${If} $R0 == '$\"$INSTDIR\${MAINBINARYNAME}.exe$\" $\"%1$\"'
     DeleteRegKey HKCU "Software\Classes\mgcanvas"
@@ -59,7 +86,14 @@ InstallDirRegKey HKCU "${LEGACY_UNINSTALL}" "InstallLocation"
 !macroundef APP_ASSOCIATE
 !macro APP_ASSOCIATE EXT FILECLASS DESCRIPTION ICON COMMANDTEXT COMMAND
   WriteRegStr SHCTX "Software\Classes\${FILECLASS}" "" `${DESCRIPTION}`
-  WriteRegStr SHCTX "Software\Classes\${FILECLASS}\DefaultIcon" "" `${ICON}`
+  Push $R0
+  ReadRegStr $R0 HKCU "${BOARD_SETTINGS}" "Icon"
+  ${If} $R0 != "tag"
+  ${AndIf} $R0 != "face"
+    StrCpy $R0 "branch"
+  ${EndIf}
+  WriteRegStr SHCTX "Software\Classes\${FILECLASS}\DefaultIcon" "" '"$INSTDIR\board-$R0.ico",0'
+  Pop $R0
   WriteRegStr SHCTX "Software\Classes\${FILECLASS}\shell" "" "open"
   WriteRegStr SHCTX "Software\Classes\${FILECLASS}\shell\open" "" `${COMMANDTEXT}`
   WriteRegStr SHCTX "Software\Classes\${FILECLASS}\shell\open\command" "" `${COMMAND}`

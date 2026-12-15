@@ -208,7 +208,13 @@ try {
   Assert-AssociationDefaults $associationExpected 'Install'
   $registered = Get-Item -LiteralPath "$classes\$progId"
   Assert-Canvas ($registered.GetValue('') -eq '图个明白画板 · Map It Out board') 'Missing file type display name.'
-  Assert-Canvas ((Get-Item -LiteralPath "$classes\$progId\DefaultIcon").GetValue('') -eq ('"{0}",0' -f $gui)) 'Unexpected association icon.'
+  $style = Get-ItemPropertyValue 'HKCU:\Software\app.mgcanvas.desktop\FileDisplay' -Name Icon -ErrorAction SilentlyContinue
+  if ($style -notin @('tag','face')) { $style = 'branch' }
+  foreach ($resource in @('board-face.ico','board-branch.ico','board-tag.ico','mgcanvas_thumbnail.dll')) {
+    Assert-Canvas (Test-Path -LiteralPath (Join-Path $installDir $resource) -PathType Leaf) "Missing $resource"
+  }
+  Assert-Canvas ((Get-Item -LiteralPath "$classes\$progId\DefaultIcon").GetValue('') -eq ('"{0}\board-{1}.ico",0' -f $installDir,$style)) 'Unexpected association icon.'
+  Assert-Canvas ((Get-Item -LiteralPath "$classes\CLSID\{679E50BA-16CC-4A1D-A785-2CB224F469BB}\InprocServer32").GetValue('') -eq "$installDir\mgcanvas_thumbnail.dll") 'Unexpected thumbnail provider.'
   Assert-Canvas ((Get-Item -LiteralPath "$classes\$progId\shell\open\command").GetValue('') -eq ('"{0}" "%1"' -f $gui)) 'Unexpected association command.'
   Assert-Canvas ((Get-Item -LiteralPath "$extension\OpenWithProgids").GetValueNames() -contains $progId) 'Missing Open With registration.'
 

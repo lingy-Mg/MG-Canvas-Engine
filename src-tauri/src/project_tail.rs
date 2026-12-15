@@ -62,9 +62,9 @@ impl Layout {
         if bytes.len() > PROJECT_LIMIT {
             return None;
         }
-        let end = bytes.len().checked_sub(22)?;
+        let end = crate::zip_comment::end_record(bytes)?;
         let eocd = &bytes[end..];
-        if u32_at(eocd, 0)? != 0x06054b50 || u32_at(eocd, 4)? != 0 || u16_at(eocd, 20)? != 0 {
+        if u32_at(eocd, 4)? != 0 {
             return None;
         }
         let count = u16_at(eocd, 10)?;
@@ -154,7 +154,7 @@ impl Layout {
         if new.count != 1 || new.offset != 0 {
             return None;
         }
-        let end = standalone.len() - 22;
+        let end = crate::zip_comment::end_record(standalone)?;
         let mut tail = Vec::with_capacity(standalone.len() + self.assets.len());
         tail.extend_from_slice(&standalone[..new.central]);
         tail.extend_from_slice(&self.assets);
@@ -380,6 +380,45 @@ pub fn repair(path: &Path) -> Result<(), Failure> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn replacing_manifest_replaces_or_removes_its_preview() {
+        // Small single-entry ZIP with a deflated empty board.json.
+        let mut zip = vec![0; 42 + 56 + 22];
+        zip[..4].copy_from_slice(b"PK\x03\x04");
+        zip[8] = 8;
+        zip[18] = 2;
+        zip[26] = 10;
+        zip[30..40].copy_from_slice(b"board.json");
+        zip[40] = 3;
+        let central = &mut zip[42..];
+        central[..4].copy_from_slice(b"PK\x01\x02");
+        central[10] = 8;
+        central[20] = 2;
+        central[28] = 10;
+        central[46..56].copy_from_slice(b"board.json");
+        let end = &mut central[56..];
+        end[..4].copy_from_slice(b"PK\x05\x06");
+        end[8] = 1;
+        end[10] = 1;
+        end[12] = 56;
+        end[16] = 42;
+        let mut preview = zip.clone();
+        let comment = b"MGCANVAS-PNG/1:YWJj";
+        preview[118..].copy_from_slice(&(comment.len() as u16).to_le_bytes());
+        preview.extend(comment);
+        let old = Layout::inspect(&zip).unwrap();
+        assert_eq!(old.replace_manifest(&preview).unwrap(), preview);
+        assert_eq!(
+            Layout::inspect(&preview)
+                .unwrap()
+                .replace_manifest(&zip)
+                .unwrap(),
+            zip
+        );
+        preview.pop();
+        assert!(old.replace_manifest(&preview).is_none());
+    }
 
     #[test]
     fn interrupted_tail_save_recovers_old_or_keeps_completed_save() {

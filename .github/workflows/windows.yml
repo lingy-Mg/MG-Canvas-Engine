@@ -62,7 +62,7 @@ jobs:
           npm run verify
           npm run desktop:assets
           npm run check:desktop
-          cargo test --manifest-path src-tauri/Cargo.toml --target x86_64-pc-windows-msvc --release --locked --features custom-protocol
+          cargo test --manifest-path src-tauri/Cargo.toml --workspace --target x86_64-pc-windows-msvc --release --locked --features custom-protocol
       - name: Build and test the Windows installation
         env:
           RELEASE_VERSION: ${{ steps.version.outputs.version }}

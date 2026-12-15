@@ -4,6 +4,8 @@ mod android_files;
 pub mod desktop_control;
 #[cfg(windows)]
 pub mod project_tail;
+#[cfg(windows)]
+mod zip_comment;
 
 pub fn desktop_context() -> tauri::Context<tauri::Wry> {
     // Compile both binaries' embedded assets once so they cannot race on Tauri's cache files.

@@ -13,6 +13,8 @@ mod desktop_recovery;
 #[cfg(windows)]
 mod desktop_settings;
 #[cfg(windows)]
+mod file_display;
+#[cfg(windows)]
 mod desktop_shutdown;
 #[cfg(windows)]
 mod desktop_windows;
@@ -246,6 +248,9 @@ mod workbench {
         Ok(json!({
             "openMode": preferences.open_mode,
             "startup": preferences.startup,
+            "fileIcon": preferences.display.icon,
+            "thumbnails": preferences.display.thumbnails,
+            "fileDisplayInstalled": preferences.display.installed,
             "blankStart": webview.label().starts_with("project-blank-") ||
                 state.blank_start.load(Ordering::Acquire),
             "recentProjects": webview.state::<Workbenches>().project_settings().recent_projects(),

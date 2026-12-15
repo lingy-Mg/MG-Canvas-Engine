@@ -1,9 +1,12 @@
 [package]
 name = "mg-canvas-desktop"
-version = "0.2.44"
+version = "0.2.45"
 edition = "2021"
 description = "图个明白桌面工作台 · Map It Out desktop workbench"
 default-run = "mg-canvas-desktop"
+
+[workspace]
+members = ["thumbnail"]
 
 [lib]
 crate-type = ["cdylib", "rlib"]
@@ -24,6 +27,7 @@ tempfile = "3"
 tokio = { version = "1", features = ["io-util", "net", "rt", "sync", "time"] }
 
 [target.'cfg(windows)'.dependencies]
+winreg = "0.56"
 base64 = "0.22"
 percent-encoding = "2"
 ring = "0.17"

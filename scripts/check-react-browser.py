@@ -1518,7 +1518,8 @@ def verify_desktop_bridge(context, url):
     # Exercise the official Tauri JS wrapper against a queue in this isolated context.
     context.add_init_script("""{
       const state = {next: null, serial: 0, jobs: [], replies: new Map(), recovery: new Map(),
-        preferences: {openMode: "newWindow", startup: "blank", recentProjects: ["C:/Boards/最近使用的工程.mgcanvas"]}};
+        preferences: {openMode: "newWindow", startup: "blank", fileIcon:"branch", thumbnails:false,
+          fileDisplayInstalled:true, recentProjects: ["C:/Boards/最近使用的工程.mgcanvas"]}};
       const currentView = () => ({label: new URLSearchParams(location.search).get("window") || "main"});
       const files = window.desktopTestFiles = {
         saves: [], checkpoints: [], bindings: [], draftReads: [], exports: {}, themes: [], openCalls: [], closeRequests: 0,
@@ -2681,6 +2682,21 @@ def verify_new_desktop_project(main, invoke):
     settings = project.get_by_role("dialog", name="设置")
     expect(settings).to_be_visible()
     expect(settings.locator("#close-to-desktop")).to_be_checked()
+    expect(settings.get_by_role("radio", name="橙色分支")).to_be_checked()
+    thumbnails = settings.get_by_role("switch", name="显示画板缩略图")
+    expect(thumbnails).not_to_be_checked()
+    evidence = ROOT / "dist/qa/file-icons"
+    evidence.mkdir(parents=True, exist_ok=True)
+    settings.locator(".file-display").screenshot(path=evidence / "settings.png")
+    for label in ("品牌笑脸", "MG 文件签", "橙色分支"):
+        icon = settings.get_by_role("radio", name=label)
+        icon.click()
+        expect(icon).to_be_checked()
+    thumbnails.click()
+    expect(thumbnails).to_be_checked()
+    expect(settings.get_by_role("radio", name="橙色分支")).to_be_checked()
+    assert settings.locator(".file-icons img").evaluate_all("imgs => imgs.length === 3 && imgs.every(i => i.naturalWidth > 0)")
+    assert settings.evaluate("el => el.scrollWidth <= el.clientWidth")
     settings.get_by_role("radio", name="自动保存到桌面").press("ArrowDown")
     expect(settings.get_by_role("radio", name="询问保存位置")).to_be_checked()
     settings.get_by_role("button", name="关闭设置").click()
@@ -2704,16 +2720,26 @@ def verify_new_desktop_project(main, invoke):
     calls = project.evaluate("desktopTestFiles.saves")
     assert calls[0].get("fileId") is None and calls[0]["suggestedName"] == "独立窗口草稿" and calls[0]["mode"] == "choose"
     assert project_payload(calls[0]["encoded"])["document"]["objects"]["flow-submit"]["label"] == "独立窗口草稿"
+    with zipfile.ZipFile(BytesIO(base64.b64decode(calls[0]["encoded"].split("\n")[1]))) as board:
+        assert board.comment.startswith(b"MGCANVAS-PNG/1:")
+        png = base64.b64decode(board.comment.split(b":", 1)[1], validate=True)
+        assert png.startswith(b"\x89PNG") and max(struct.unpack(">II", png[16:24])) == 256
     project.evaluate("desktopTestFiles.finish(null)")
     expect(status).to_contain_text("已取消选择保存位置")
     expect(title).to_have_text("未命名")
     assert project.evaluate("desktopTestFiles.closeRequests") == 0
     project.locator("#desktop-settings-open").click()
     expect(settings.locator("#close-choose-path")).to_be_checked()
+    expect(thumbnails).to_be_checked()
+    thumbnails.click()
+    expect(thumbnails).not_to_be_checked()
     settings.locator("#close-to-desktop").check()
     settings.get_by_role("button", name="关闭设置").click()
     project.wait_for_function("() => desktopTestFiles.saves.length === 2")
     assert project.evaluate("desktopTestFiles.saves.at(-1).mode") == "automatic"
+    encoded = project.evaluate("desktopTestFiles.saves.at(-1).encoded")
+    with zipfile.ZipFile(BytesIO(base64.b64decode(encoded.split("\n")[1]))) as board:
+        assert not board.comment
     project.evaluate("desktopTestFiles.finish({fileId: 'first-save', fileName: '巡检 初稿.mgcanvas'})")
     expect(title).to_have_text("巡检 初稿")
     expect(status).to_have_text("已保存到工程文件")
@@ -2855,6 +2881,7 @@ def verify_desktop(browser):
     assets = ROOT / "dist/desktop"
     origin = "http://127.0.0.1:45199"
     content_types = {
+        **{f"/board-{style}.ico": "image/x-icon" for style in ("branch","face","tag")},
         "/index.html": "text/html", "/brand-icon.png": "image/png", "/app/style.css": "text/css",
         "/app/main.js": "text/javascript", "/app/mindmap-pdf.js": "text/javascript", "/app/mindmap-pptx.js": "text/javascript",
         "/app/sharing.js": "text/javascript", "/app/share.css": "text/css",
