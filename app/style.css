@@ -721,7 +721,7 @@ button:disabled{cursor:default;opacity:.45}
   border-radius:var(--toolbar-radius);box-shadow:var(--toolbar-shadow)
 }
 #viewport{grid-area:viewport;min-width:0;min-height:0;position:relative;overflow:hidden;isolation:isolate;background:var(--canvas)}
-#canvas{display:block;position:absolute;inset:0;width:100%;height:100%;touch-action:none;user-select:none;overscroll-behavior:none}
+#canvas{-webkit-touch-callout:none;-webkit-user-select:none;display:block;position:absolute;inset:0;width:100%;height:100%;touch-action:none;user-select:none;overscroll-behavior:none}
 #canvas:focus-visible{outline:none}
 #pointer-feedback{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 .topic-quick-add{
@@ -1343,7 +1343,8 @@ button:disabled{cursor:default;opacity:.45}
 
 .arrange-menu[hidden],.arrange-menu button[hidden]{display:none}
 .arrange-menu{position:fixed;z-index:20;width:210px;max-width:calc(100vw - 16px);max-height:calc(100dvh - 16px);overflow:auto;padding:5px;background:var(--surface);border:1px solid var(--line);border-radius:9px;box-shadow:0 10px 28px var(--shadow-lg)}
-.arrange-menu button{width:100%;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:5px 9px;min-height:26px;border:0;border-radius:5px;background:var(--surface);text-align:left}
+.arrange-menu{overscroll-behavior:contain}
+.arrange-menu button{touch-action:manipulation;user-select:none;width:100%;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:5px 9px;min-height:26px;border:0;border-radius:5px;background:var(--surface);text-align:left}
 .arrange-menu kbd{font:inherit;font-size:10px;color:var(--muted)}
 .arrange-menu button:enabled:is(:focus-visible,:hover){background:var(--soft);outline-offset:-2px}
 .arrange-menu .menu-chevron{width:6px;height:6px;flex:none;margin-inline-end:3px;border:solid currentColor;border-width:1px 1px 0 0;transform:rotate(45deg)}
@@ -1530,6 +1531,27 @@ button:disabled{cursor:default;opacity:.45}
 .android-workspace:not([data-navigation-tools]) #main-tools>.dock-group.dock-navigation,
 .android-workspace:not([data-navigation-tools]) #main-tools #tool-hand{display:none}
 .android-workspace:not([data-navigation-tools]) #main-tools>.dock-navigation:has(#tool-select[aria-pressed=false]){display:contents}
+/* Leave room for all sixteen tools on a narrow tablet with navigation enabled. */
+#compact-multi,#main-tools #tool-multi{display:none}
+.android-workspace:not([data-navigation-tools]) #main-tools:has(#tool-multi[aria-pressed=true]) #tool-select{display:none}
+@media(any-pointer:coarse){
+  #workspace:not(.android-workspace) #main-tools #tool-multi{display:grid}
+  #workspace .mind-outline-row .mind-outline-grip{width:44px;min-height:44px}
+  #workspace .workspace-command,#workspace .tool{touch-action:manipulation}
+  .arrange-menu button,.workspace-overlay .overlay-close,.inline-actions .button{min-height:44px}
+  .table-controls :is(.table-row,.table-col,.table-whole){width:44px;height:44px}
+  .table-controls :is(.table-row,.table-whole){left:-52px}
+  .table-controls :is(.table-col,.table-whole){top:-52px}
+  .table-addRow{height:44px}
+  .table-addCol{width:44px}
+  .table-axis-menu button{min-height:44px}
+}
+.android-workspace:not([data-phone]) #main-tools #tool-multi,
+.android-workspace[data-phone] #main-tools #tool-multi[aria-pressed=true]{display:flex}
+@media(max-width:809px){
+  .android-workspace:not([data-phone])[data-navigation-tools] #main-tools #tool-multi{display:none}
+  .android-workspace:not([data-phone])[data-navigation-tools] #compact-multi{display:flex}
+}
 .android-workspace[data-phone] #layers-panel{
   z-index:7;align-self:end;justify-self:center;width:min(480px,calc(100% - var(--phone-left) - var(--phone-right)));
   margin:var(--phone-canvas-top) var(--phone-right) calc(var(--dock-bottom) + var(--dock-height) + 6px) var(--phone-left)
@@ -2012,6 +2034,11 @@ button:disabled{cursor:default;opacity:.45}
 .windows-workspace #canvas-navigation :is(.workspace-command,.canvas-zoom){height:32px;min-height:32px;box-shadow:none;border:0;border-radius:7px}
 .windows-workspace #canvas-navigation .workspace-command{min-width:32px;padding-inline:6px}
 .windows-workspace #canvas-navigation .workspace-command:hover{background:var(--hover)}
+@media(any-pointer:coarse){
+  .windows-workspace #canvas-navigation :is(.workspace-command,.canvas-zoom){height:44px;min-height:44px}
+  .windows-workspace #canvas-navigation .workspace-command{min-width:44px}
+  .windows-workspace #canvas-navigation{opacity:1}
+}
 .windows-workspace #canvas-controls>#canvas-notice{position:absolute;inset-inline-start:0;top:48px;max-width:min(520px,100%);box-shadow:var(--toolbar-shadow)}
 .windows-workspace #mind-workbench:not([data-open]){inset-inline-start:var(--space);transform:none}
 .windows-workspace .mind-view-switch{width:116px;justify-content:space-between}

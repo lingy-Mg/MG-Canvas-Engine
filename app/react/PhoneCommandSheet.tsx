@@ -1,6 +1,6 @@
 import {BrandMark} from "./BrandMark.tsx";
 import {Control,useView,useWorkspace} from "./Controls.tsx";
-import {HeaderGlyph,PlacementLevel} from "./HeaderCanvasActions.tsx";
+import {HeaderGlyph,PlacementLevel,WheelBehavior} from "./HeaderCanvasActions.tsx";
 import {frameRates} from "../frame-pace.ts";
 
 const recoveryCopies=["other","legacy","fourth","fifth","sixth","seventh","eighth","ninth"];
@@ -49,6 +49,7 @@ function PhoneEdit(){
       <PhoneAction command="undo" label="撤销" icon="undo"/>
       <PhoneAction command="redo" label="重做" icon="redo"/>
     </div>
+    <PhoneAction command="tool-multi" label="多选" icon="select"/>
     <PhoneAction command="phone-object-actions" label="所选对象的操作" icon="sliders"/>
     <PhoneAction command="tool-element-notes" label="备注" icon="note"/>
   </section>;
@@ -122,6 +123,9 @@ function PhoneSettings(){
           onClick={event=>ui.dispatch("drag-snap","click",event.nativeEvent)}>
           <HeaderGlyph name="snap"/><span>拖动吸附</span><span className="phone-switch" aria-hidden="true"/>
         </button>
+        <label className="phone-preference phone-frame-rate">
+          <HeaderGlyph name="hand"/><span>滚动行为</span><WheelBehavior phone/>
+        </label>
         <label className="phone-preference phone-frame-rate">
           <HeaderGlyph name="rect"/><span>放置预览</span><PlacementLevel phone/>
         </label>

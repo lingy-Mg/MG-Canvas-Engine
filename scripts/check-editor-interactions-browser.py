@@ -303,6 +303,49 @@ def matrix_escape(board):
     return {"cell":True,"rowHeading":True,"independentUndoSteps":2}
 
 
+def touch_navigation(board):
+    page = board.p
+    board.open(project(mind()))
+    session = page.context.new_cdp_session(page)
+
+    def contact(kind, *points):
+        session.send("Input.dispatchTouchEvent", {"type":kind,"touchPoints":[
+            {"x":x,"y":y,"id":n+1} for n,(x,y) in enumerate(points)]})
+
+    initial = board.read()
+    for title in ("回归根主题", "分支一"):
+        x, y = page.evaluate("label=>paintedLabels[label]", title)
+        before = board.read()["viewport"]["offset"]
+        contact("touchStart", (x,y))
+        contact("touchMove", (x+32,y+25))
+        contact("touchEnd")
+        board.frame()
+        after = board.read()
+        assert after["revision"] == initial["revision"] and not after["selection"]["ids"], after["selection"]
+        assert math.dist(list(after["viewport"]["offset"].values()), [before["x"]+32,before["y"]+25]) < 1
+    x, y = page.evaluate("()=>paintedLabels['分支一']")
+    page.touchscreen.tap(x,y)
+    assert board.read()["selection"]["focusedTopic"]["topicId"] == "first"
+
+    # Three simultaneous contacts must not freeze the two already steering the camera.
+    z = board.read()["viewport"]["zoom"]
+    contact("touchStart", (400,400), (500,400))
+    contact("touchStart", (400,400), (500,400), (550,475))
+    contact("touchMove", (375,400), (525,400), (565,485))
+    assert abs(board.read()["viewport"]["zoom"] - z*1.5) < .001
+    contact("touchCancel")
+    view = board.read()["viewport"]
+    page.mouse.move(450,400)
+    page.mouse.wheel(21,17)
+    page.wait_for_function("""async old => (await mgCanvasTools.callTool("canvas_read", {}))
+        .structuredContent.viewport.offset.x < old""",arg=view["offset"]["x"])
+    after = board.read()
+    assert after["revision"] == initial["revision"]
+    assert after["selection"]["focusedTopic"]["topicId"] == "first"
+    session.detach()
+    return {"unselectedPan":True,"threeContacts":True,"dpr":page.evaluate("devicePixelRatio")}
+
+
 def topic_repeat(board):
     p = board.p
     original = mind()
@@ -1063,6 +1106,7 @@ def desktop_context(browser, assets):
 
 CASES = {
     "redo-draft":redo_draft, "connector-drop":connector_drop, "timeline-close":timeline_close,
+    "touch-navigation":touch_navigation,
     "topic-repeat":topic_repeat, "matrix-escape":matrix_escape, "ime-zoom":ime_zoom, "hand-mode":hand_mode,
     "number-wheel":number_wheel, "dock-wheel":dock_wheel,
     "wheel-limits":wheel_limits, "mind-export-notice":mind_export_notice,
@@ -1088,7 +1132,9 @@ if __name__ == "__main__":
                     result = CASES[name](desktop_page(context))
                 environment = "Tauri CSP and simulated desktop bridge"
             else:
-                with browser.new_context(viewport=dict(width=1440,height=900),reduced_motion="reduce") as context:
+                touch = name=="touch-navigation"
+                with browser.new_context(viewport=dict(width=1440,height=900),reduced_motion="reduce",
+                                         has_touch=touch,device_scale_factor=2 if touch else 1) as context:
                     context.add_init_script(RENDER_PROBE)
                     page = context.new_page()
                     page.on("dialog",lambda d:d.accept())

@@ -202,7 +202,7 @@ export class TextOverlay {
     if(this.session===current)this.close(this.composing?this.beforeComposition.value:current.input.value,undefined,true);
     return true;
   }
-  place(camera:Camera,visible:Readonly<{left:number;top:number;right:number;bottom:number}>,theme:WorkspaceTheme="light",backdrop?:string){
+  place(camera:Camera,visible:Readonly<{left:number;top:number;right:number;bottom:number}>,theme:WorkspaceTheme="light",backdrop?:string,touch=false){
     if(this.card){this.card.place(camera,visible,theme,backdrop);return;}
     const current=this.session;
     if(!current||current.inline)return;
@@ -214,7 +214,7 @@ export class TextOverlay {
     const boxW=box.width*camera.zoom,boxH=box.height*camera.zoom;
     const scaledFont=current.item.fontSize*camera.zoom;
     const freshText=current.target?.kind==="text"&&current.target.at!==undefined;
-    const font=current.node?.kind==="label"||freshText?scaledFont:Math.max(narrow?16:12,scaledFont);
+    const font=touch?Math.max(16,scaledFont):current.node?.kind==="label"||freshText?scaledFont:Math.max(narrow?16:12,scaledFont);
     const style=current.frame.style;
     if(current.node?.kind==="cell"){
       const item=current.item,cellW=Math.min(width,Math.max(32,boxW)),cellH=Math.min(height,Math.max(font*1.4+4,boxH));
@@ -232,30 +232,33 @@ export class TextOverlay {
       const lineHeight=current.node.kind==="topic"?1.35:1.28;
       const topic=current.node.kind==="topic";
       const vertical=current.node.kind==="label"&&current.node.vertical;
-      const fieldWidth=topic?Math.min(Math.max(1,width-16),Math.max(48,current.box.width*font/current.item.fontSize)):
+      const constrained=topic||touch;
+      const fieldWidth=constrained?Math.min(Math.max(1,width-16),Math.max(48,current.box.width*font/current.item.fontSize)):
         vertical?Math.min(Math.max(1,width-16),Math.max(boxW,font*10)):Math.max(1,boxW);
-      const maxHeight=topic?Math.max(1,height-16):Math.max(boxH,font*lineHeight+4);
+      const maxHeight=constrained?Math.max(1,height-16):Math.max(boxH,font*lineHeight+4);
       style.width=fieldWidth+"px";style.maxHeight=maxHeight+"px";
       style.font=nodeFont(font,current.node.weight);style.lineHeight=String(lineHeight);
-      const fieldHeight=topic?Math.min(maxHeight,current.frame.offsetHeight||Math.max(boxH,font*lineHeight+4)):maxHeight;
-      const x=topic||vertical?Math.max(left+8,Math.min(origin.x+(boxW-fieldWidth)/2,right-8-fieldWidth)):origin.x;
-      const y=topic?Math.max(top+8+fieldHeight/2,Math.min(origin.y+boxH/2,bottom-8-fieldHeight/2)):origin.y+boxH/2;
+      const fieldHeight=constrained?Math.min(maxHeight,current.frame.offsetHeight||Math.max(boxH,font*lineHeight+4)):maxHeight;
+      const x=constrained||vertical?Math.max(left+8,Math.min(origin.x+(boxW-fieldWidth)/2,right-8-fieldWidth)):origin.x;
+      const edge=current.node.kind==="label"?current.node.nodeStyle?.verticalAlign:undefined;
+      const offset=touch?(boxH-fieldHeight)/2*(edge==="top"?-1:edge==="bottom"?1:0):0;
+      const centerY=origin.y+boxH/2+offset;
+      const y=constrained?Math.max(top+8+fieldHeight/2,Math.min(centerY,bottom-8-fieldHeight/2)):centerY;
       style.left=x+"px";style.top=y+"px";
       if(current.node.kind==="label"){
-        const edge=current.node.nodeStyle?.verticalAlign;
-        const shift=edge==="top"?" translateY(calc(50% - "+boxH/2+"px))":
+        const shift=touch?"":edge==="top"?" translateY(calc(50% - "+boxH/2+"px))":
           edge==="bottom"?" translateY(calc("+boxH/2+"px - 50%))":"";
         style.transform="translateY(-50%) rotate("+current.box.rotation+"rad)"+shift;
       }
       // A small or off-screen node needs a legible surface at the clamped position.
-      const fits=fieldWidth<=boxW+.5&&font*lineHeight<=boxH&&Math.abs(y-origin.y-boxH/2)<1&&Math.abs(x-origin.x)<1;
+      const fits=fieldWidth<=boxW+.5&&font*lineHeight<=boxH&&Math.abs(y-centerY)<1&&Math.abs(x-origin.x)<1;
       const fill=theme==="dark"?current.node.darkFill??current.node.fill:current.node.fill;
       const surface=(current.node.kind==="label"&&current.node.backdrop?.())||labelSurface(fill,theme);
       style.backgroundColor=fits?"transparent":surface;
       style.color=current.node.kind==="label"?current.node.nodeStyle?.textColor??diagramInk(surface,theme):theme==="dark"?current.node.darkColor:current.item.color;
       return;
     }
-    const boxWidth=freshText?boxW:Math.min(Math.max(1,width-18),Math.max(font*1.2,boxW));
+    const boxWidth=freshText&&!touch?boxW:Math.min(Math.max(1,width-18),Math.max(font*1.2,boxW));
     const item=current.item;
     const fitted=item.heightMode==="fixed"?item.height:textHeight(current.input.value,item.width,item.fontSize,item);
     const desiredHeight=Math.max(font*1.4,fitted*camera.zoom);

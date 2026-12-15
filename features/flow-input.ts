@@ -84,6 +84,10 @@ export class FlowInput {
     };
     return {kind:"new",from,style,generation:this.editor.generation};
   }
+  // Keep a previously confirmed two-tap origin, but drop the live drag and hover.
+  cancelPointer(){
+    this.pointer=undefined;this.focusedPin=undefined;this.clearHover();
+  }
   cancel(clearMode=false){this.pointer=undefined;this.pending=undefined;this.released=undefined;this.focusedPin=undefined;this.screen=undefined;this.hovered=undefined;this.touch=false;if(clearMode)this.mode=undefined;}
   clearHover(){if(!this.pointer){this.screen=undefined;this.hovered=undefined;}}
   get drop():ConnectionDrop|undefined{

@@ -324,7 +324,7 @@ def verify_html_export(browser, url):
             controls = navigation.bounding_box()
             assert controls["y"] == 16 and controls["x"] + controls["width"] == size["width"] - 16
             assert navigation.locator("button").evaluate_all("buttons => buttons.map(button => button.id)") == [
-                "fit", "zoom-out", "zoom-reset", "zoom-in",
+                "viewer-wheel", "fit", "zoom-out", "zoom-reset", "zoom-in",
             ]
             doc["order"].remove("hidden")
             # Render directly from the source document at the same fit and device scale.
@@ -376,6 +376,15 @@ def verify_html_export(browser, url):
                 viewer.wait_for_function("fit => document.getElementById('board').toDataURL() === fit", arg=full)
             assert set(canvas.get_attribute("data-suppressed").split()) == {"contextmenu", "mousedown", "auxclick"}
 
+            viewer.mouse.move(485, 310)
+            viewer.mouse.wheel(0, -150)
+            viewer.wait_for_function("before => document.getElementById('board').toDataURL() !== before", arg=full)
+            expect(scale).to_have_text(f"{fit_scale}%")
+            fit.click()
+            canvas.evaluate("""el=>el.dispatchEvent(new WheelEvent("wheel",{deltaMode:2,deltaX:1,deltaY:-1,cancelable:true}))""")
+            viewer.wait_for_function("before => document.getElementById('board').toDataURL() !== before", arg=full)
+            fit.click()
+            viewer.locator("#viewer-wheel").click()
             viewer.mouse.move(485, 310)
             viewer.mouse.wheel(0, -150)
             expect(scale).not_to_have_text(f"{fit_scale}%")

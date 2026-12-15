@@ -38,6 +38,7 @@ import type {ArrangeMenuCommand,DesktopMenuCommand,DesktopMenuKind} from "./desk
 import { objectById } from "../core/document.ts";
 import type { ChangeSet } from "../core/history.ts";
 import type { BoardDocument,BoardObject,Connector,Id,ImageObject,MindMap,ShapeObject,TextObject } from "../core/document.ts";
+import {wheelPreference,wheelIntent,webkitPinch} from "./canvas-navigation.ts";
 import { boxBounds,clientToScreen,normalizeWheel,portWorld,PORT_IDS,rectBetween,screenToWorld,worldToScreen } from "../core/geometry.ts";
 import type { Box,Camera,Point,Rect } from "../core/geometry.ts";
 import {flowGroupOf,groupUnit} from "../core/flow-groups.ts";
@@ -190,6 +191,7 @@ const desktopMenus=Array.from(root.querySelectorAll<HTMLDetailsElement>("[data-d
 const mainDock=required("main-tools"),creationTools=required("creation-tools"),creationToggle=required("toggle-creation");
 const phoneView=isAndroidApp()?window.matchMedia("(max-width: 720px), (max-height: 500px)"):undefined;
 const compactTools=phoneView??window.matchMedia("(max-width: 800px)");
+const touchLayout=window.matchMedia("(any-pointer:coarse)");
 const compactProperties=window.matchMedia("(max-width: 760px), (max-height: 520px)");
 const topToolSelector=".windows-workspace :is(#mind-tools,#ink-tools,#path-tools)";
 const bottomControls=root.querySelectorAll<HTMLElement>(".tool-strip:not("+topToolSelector+"),[data-canvas-bottom]");
@@ -328,7 +330,7 @@ listen(formatBar.root,"click",()=>{if(quickAddTarget||!selectionBadge.hidden)inv
 const tables=new CanvasTables(editor,textOverlay,canvas,viewport,()=>{if(tables.table)updateSelectionControls();updateChrome();invalidate();},clipboardStatus);
 formatBar.register(()=>{
   const table=tables.table;
-  if(!table||reopening||editor.isLocked(table.id)||(!tables.editing&&!wholePathMode())||editor.draggingCopies&&editor.preview){
+  if(multiSelect||!table||reopening||editor.isLocked(table.id)||(!tables.editing&&!wholePathMode())||editor.draggingCopies&&editor.preview){
     tables.hide();return;
   }
   const preview=editor.preview?.objects.get(table.id);
@@ -430,6 +432,7 @@ type RightPress={id:number;start:Point;lastPanPoint?:Point};
 let rightPress:RightPress|undefined;
 let rightContextPointer:number|undefined;
 let penCanvasPress=false;
+let multiSelect=false;
 let touchMenuPress:{id:number;point:Point;time:number}|undefined;
 try{snapMoves=window.localStorage?.getItem(snapStorageKey)==="on";}catch{/* Keep the first-use default in this session. */}
 const projector = new SceneProjection(editor.doc);
@@ -1186,7 +1189,10 @@ function updateChrome() {
   setPressed("tool-ink",inkArmed);setPressed("ink-finger",fingerInk);inkTools.sync(ink.erasing);
   ui.patch("ink-tools",{hidden:!inkArmed||textOverlay.active});
   const mindSelection=mindDockSelection();
-  setPressed("tool-select",editor.tool==="select"&&!drawing&&!inkArmed&&!textArmed&&!flow.mode&&!mind.armed&&(desktop?!paletteOpen:!mind.active));
+  const multiLabel=multiSelect?"完成多选":"多选";
+  ui.patch("tool-multi",{selected:multiSelect,caption:multiSelect?"完成":"多选",title:multiLabel,"aria-label":multiLabel});
+  ui.patch("compact-multi",{selected:multiSelect,title:multiLabel,"aria-label":multiLabel});
+  setPressed("tool-select",!multiSelect&&editor.tool==="select"&&!drawing&&!inkArmed&&!textArmed&&!flow.mode&&!mind.armed&&(desktop?!paletteOpen:!mind.active));
   const hand=editor.tool==="hand"&&!textArmed;
   setPressed("tool-hand",hand);
   setPressed("tool-connect",flow.mode==="connect");
@@ -1225,7 +1231,7 @@ function updateChrome() {
   const noteRef=selectedNoteRef(),noteTarget=noteRef&&elementNoteTarget(editor.doc,noteRef);
   const notesTitle=noteTarget?.note?"查看所选元素的备注":noteRef&&noteTarget&&!editor.isLocked(noteRef.objectId)?"给所选元素添加备注":"画板备注";
   ui.patch("tool-element-notes",{"aria-label":notesTitle,title:notesTitle,"data-has-note":noteTarget?.note?"true":undefined});
-  const guidance=hand||space?"拖动画布平移":downstream.hint??(textOverlay.active?"按 Esc 或点其他位置完成编辑":
+  const guidance=multiSelect?"点按增减选区 · 在空白处拖动框选 · 双指移动或缩放":hand||space?"拖动画布平移":downstream.hint??(textOverlay.active?"按 Esc 或点其他位置完成编辑":
     drawing?(paths.points.length===MAX_PATH_VERTICES?"已达到顶点上限，请完成路径":"逐点放置 · Enter 完成开放路径 · 点起点闭合 · Esc 取消"):
     paths.inserting?"点线上位置插入，避开端点 · Enter 取选中段中点 · Esc 取消":
     editingAnchors?"点线选段 · 方点移动顶点，圆点调整曲线 · I 插入顶点":
@@ -1299,6 +1305,7 @@ function updateChrome() {
   updateStatus();
 }
 let previousDoc=editor.doc;
+let chromeCamera=editor.camera,refreshCameraChrome=false;
 let previousDrag=false,writingInk=false;
 let holdingExitImages=false;
 let paintedLayout:ReadonlyMap<Id,BoardObject>|undefined;
@@ -1340,8 +1347,11 @@ cleanups.push(editor.listen(change=>{
     imageCache.retain(activeAssets);
   }
   projector.setHidden(editor.hiddenIds);
-  updateChrome();
   const changedSelection=previousSelection!==editor.selectedIds||previousTopics!==editor.selectedTopics||previousLocks!==editor.lockRevision||previousVisibility!==editor.visibilityRevision;
+  // Keep the camera synchronous for hit tests, but refresh toolbars once per displayed frame.
+  refreshCameraChrome=chromeCamera!==editor.camera&&!change&&!changedSelection&&previousDoc===editor.doc;
+  chromeCamera=editor.camera;
+  if(!refreshCameraChrome)updateChrome();
   if(changedSelection||previousDoc!==editor.doc&&!publishingProperty(editor))updateSelectionControls(change);
   else if(previousDoc!==editor.doc){
     updateLayers(change);
@@ -1409,7 +1419,7 @@ function visibleScene(selected:readonly string[],patch?:ReadonlyMap<Id,DrawGroup
 function selectionBox(){
   // Idle Connect permits box handles; a pending line owns its gesture.
   const ids=editor.draggingObjects&&editor.preview?editor.preview.ids:editor.selectedIds;
-  if(!wholePathMode()||ids.length!==1||editor.isLocked(ids[0]))return;
+  if(multiSelect||!wholePathMode()||ids.length!==1||editor.isLocked(ids[0]))return;
   const id=ids[0];
   const item=editor.preview?.objects.get(id)??motion.objects.get(id)??objectById(editor.doc,id);
   if(resizable(item))return item;
@@ -1433,7 +1443,7 @@ function boxHandleAt(screen:Point,touch=false,shift=false,allowDivider=true):Box
   const {near,point,hit}=pickArea(screen,touch),front=hit?.group.id;
   for(let i=near.length-1;i>=0;i--){
     const id=near[i].id,table=editor.doc.objects[id];
-    if(table?.kind==="table"&&!editor.isLocked(id)){
+    if(table?.kind==="table"&&(!touch||editor.selection===id)&&!editor.isLocked(id)){
       const divider=hitTableDivider(table,point,(touch?9:5)/editor.camera.zoom);
       if(divider)return {id,divider};
     }
@@ -1464,7 +1474,7 @@ function pointerOutline():HoverOutline|undefined{
   return {owner:hit.group,topic:hit.topicId,visibility,parts:()=>[hitOutline(hit,editor.camera.zoom)]};
 }
 function flowFeedback(){
-  return flow.shapeTool||downstream.scope||editor.marquee||paths.mode||inkArmed||textArmed||textOverlay.active||editor.preview||motion.objects.size&&!flow.working||space||editor.tool==="hand"||mind.active||mind.armed?
+  return multiSelect||flow.shapeTool||downstream.scope||editor.marquee||paths.mode||inkArmed||textArmed||textOverlay.active||editor.preview||motion.objects.size&&!flow.working||space||editor.tool==="hand"||mind.active||mind.armed?
     undefined:flow.decor({width,height});
 }
 function passiveFlow(){return !flow.mode&&!flow.working;}
@@ -1495,6 +1505,7 @@ function displayFrame(timestamp:number,firstFrame=false){
     const traceStart=debug?performance.now():0;
     flushingPreview=true;
     try{flushPointerPreview();}finally{flushingPreview=false;}
+    if(refreshCameraChrome){refreshCameraChrome=false;updateChrome();}
     const frameRequest=debug?.meter.started();
     if(!repaintMain){
       const decor=passiveFlow()?flowFeedback():undefined;
@@ -1693,7 +1704,7 @@ function placeCanvasNotes(groups?:readonly DrawGroup[]){
   });
 }
 function quickTopicSelection():TopicRef|undefined{
-  if(lockControlsBusy()||textOverlay.active||outlineEditor.active||!arrangeMenu.hidden||editor.tool!=="select"||
+  if(multiSelect||lockControlsBusy()||textOverlay.active||outlineEditor.active||!arrangeMenu.hidden||editor.tool!=="select"||
     editor.selectionLocked||space||textArmed||inkArmed||paths.mode||mind.armed||flow.mode||flow.working||downstream.scope)return;
   const ref=singleTopicSelection();
   if(ref&&!editor.isHidden(ref.mapId)&&(editor.selectedTopics.get(ref.mapId)?.size??0)<=1)return ref;
@@ -1722,6 +1733,7 @@ function placeTopicQuickAdds(){
   for(const relation of quickAddRelations)placeTopicQuickAdd(quickAddButtons[relation],areas[relation]);
 }
 function placeFormattingOverlay(previewingConnection=false){
+  if(multiSelect&&!textOverlay.active){tables.hide();formatBar.hide();return;}
   if(outlineEditor.active||selectionToolsPaused){formatBar.hide();return;}
   if(previewingConnection||editor.marquee||mind.pointer?.moving){formatBar.hide();return;}
   const external=formatBar.activeTarget();
@@ -1729,10 +1741,12 @@ function placeFormattingOverlay(previewingConnection=false){
   formatBar.propertiesEnabled=!textOverlay.active&&(desktop||!contextProperties);
   if(!external&&!textOverlay.active&&(!editor.selectedIds.length||editor.selectionLocked)){formatBar.hide();return;}
   const rect=viewport.getBoundingClientRect(),available=overlayViewport(rect);
-  textOverlay.place(editor.camera,available,activeTheme,textOverlay.card?view.labelBackdrop(textOverlay.card.item.id):undefined);
   const dockTop=Math.min(...Array.from(bottomControls,el=>!el.getClientRects().length
     ?height:el.getBoundingClientRect().top-rect.top));
   const barSpace={...available,bottom:Math.min(available.bottom,dockTop-6)};
+  const touch=touchLayout.matches;
+  const editArea=touch&&barSpace.bottom>available.top+100?barSpace:available;
+  textOverlay.place(editor.camera,editArea,activeTheme,textOverlay.card?view.labelBackdrop(textOverlay.card.item.id):undefined,touch);
   formatBar.docked=Boolean(panel&&compactPanels?.matches);
   formatBar.sheet=compactProperties.matches;
   formatBar.occupied=[...topControls,openHeaderPopover(),outlineEditor.root].flatMap(control=>{
@@ -1851,7 +1865,7 @@ function size(){
   if(!w||!h)return;
   const resized=w!==width||h!==height;
   if(resized||ratio!==dpr){
-    if(resized&&ink.drawing)applyInkActions(ink.interrupt());
+    if(resized&&hasContact())interruptCanvas(false);
     const shift={x:(w-width)/2,y:(h-height)/2};
     width=w;height=h;ratio=dpr;
     view.size(w,h,dpr);
@@ -2064,6 +2078,7 @@ function resetInspectorForCanvas(){
   return inspectorDraft?.reset()??false;
 }
 function setInkMode(active:boolean){
+  multiSelect=false;
   if(active)paths.cancel();
   if(!active)applyInkActions(ink.interrupt());
   if(inkArmed===active||active&&(textOverlay.active||reopening))return;
@@ -2122,7 +2137,7 @@ function inkDown(event:PointerEvent):boolean{
     brush:inkTools.brush(),eraserDiameterCss:eraser?inkTools.eraserDiameter:undefined}));
   if(ink.owns(id)){
     if(device!=="touch")canvas.focus({preventScroll:true});
-    event.preventDefault();try{canvas.setPointerCapture(id);}catch{}
+    event.preventDefault();captureCanvas(event);
   }
   return true;
 }
@@ -2163,6 +2178,10 @@ listen(canvas,"pointerdown",event=>{
   const finishedText=textOverlay.finishOutside(canvas);
   startCanvasPointer(event,finishedText);
 });
+function captureCanvas(event:PointerEvent){
+  try{canvas.setPointerCapture(event.pointerId);}
+  catch{cancelPointer(event);}
+}
 function startCanvasPointer(event:PointerEvent,finishedText:boolean){
   if(event.pointerType==="pen"?event.button!==0&&!penEraser(event):event.button!==0&&event.button!==1)return;
   resetInspectorForCanvas();
@@ -2170,39 +2189,42 @@ function startCanvasPointer(event:PointerEvent,finishedText:boolean){
   if(textOverlay.active)return;
   event.preventDefault();
   if(android||event.pointerType!=="touch")canvas.focus({preventScroll:true});
-  const p=local(event);
-  if(paths.mode){
-    const first=paths.pointer;
-    if(first?.type==="touch"&&event.pointerType==="touch"&&first.id!==event.pointerId){
-      paths.cancel();
+  const p=local(event),touch=event.pointerType==="touch";
+  const first=paths.pointer??textPointer??flow.pointer??mind.pointer;
+  // A tool may own the first contact. Transfer both at their current positions,
+  // before any hit testing or tool-specific action for the second contact.
+  if(touch&&(editor.busy||first?.type==="touch")){
+    nodeTap=undefined;
+    if(first&&first.id!==event.pointerId){
+      paths.cancelPointer();flow.cancelPointer();mind.cancelPointer();textPointer=undefined;
       editor.down(first.id,"touch",first.current,undefined,true);
-      editor.down(event.pointerId,"touch",p,undefined,true);
-      try{canvas.setPointerCapture(event.pointerId);}catch{editor.pointerCancelled(event.pointerId);}
-      refreshPath();return;
     }
+    editor.down(event.pointerId,"touch",p,undefined,true);
+    captureCanvas(event);updateChrome();invalidate();return;
+  }
+  if(first&&first.type!==event.pointerType)return;
+  if(paths.mode){
     if(first)return;
     if(event.button===0&&!space&&paths.down(event.pointerId,event.pointerType,p)){
-      canvas.focus({preventScroll:true});
-      try{canvas.setPointerCapture(event.pointerId);}catch{paths.cancel();}
-      refreshPath();return;
+      canvas.focus({preventScroll:true});captureCanvas(event);refreshPath();return;
     }
     paths.cancel();refreshPath();
   }
   if(textArmed){
-    const type=event.pointerType, first=textPointer;
-    if(editor.busy||space||event.button===1)editor.down(event.pointerId,type,p,undefined,true);
-    else if(first?.type==="touch"&&type==="touch"&&first.id!==event.pointerId){
-      textPointer=undefined;
-      editor.down(first.id,"touch",first.current,undefined,true);
-      editor.down(event.pointerId,"touch",p,undefined,true);
-    }else if(!first&&event.button===0)textPointer={id:event.pointerId,type,start:p,current:p};
-    else textPointer=undefined;
-    try{canvas.setPointerCapture(event.pointerId);}catch{}
-    return;
+    if(editor.busy||space||event.button===1)editor.down(event.pointerId,event.pointerType,p,undefined,true);
+    else if(!first&&event.button===0)textPointer={id:event.pointerId,type:event.pointerType,start:p,current:p};
+    else return;
+    captureCanvas(event);return;
   }
-  const touch=event.pointerType==="touch";
   nodeTap=undefined;
-  const first=flow.pointer??mind.pointer;
+  if(multiSelect&&!space&&event.button===0&&!editor.busy){
+    const topic=mind.at(p,touch);
+    if(topic){
+      nodeTap={id:event.pointerId,start:p,finish:()=>editor.toggleTopic(topic.mapId,topic.topicId)};
+      editor.down(event.pointerId,event.pointerType,p,undefined,true);
+    }else editor.down(event.pointerId,event.pointerType,p,targetAt(p,touch),false,false,"multi");
+    captureCanvas(event);return;
+  }
   const handle=!first&&!editor.busy&&!space&&event.button===0?boxHandleAt(p,touch,event.shiftKey,!event.altKey&&!event.ctrlKey&&!event.metaKey):undefined;
   const mindPress=!first&&!editor.busy&&!space&&event.button===0&&(!event.shiftKey||!mind.armed)&&editor.tool==="select"&&
     (!flow.mode||flow.mode==="connect")&&!flow.working;
@@ -2216,14 +2238,10 @@ function startCanvasPointer(event:PointerEvent,finishedText:boolean){
   const sameTopic=topic&&mind.selected?.mapId===topic.mapId&&mind.selected.topicId===topic.topicId;
   const matrixTarget=renameOnTap&&!mind.armed&&!flow.mode&&!handle?matrixAt(p,touch):undefined;
   const matrixSource=matrixTarget&&getMap(editor,matrixTarget.mapId);
-  if(first?.type==="touch"&&touch){
-    // The original pointer already has capture. Hand both contacts back to the
-    // same camera owner when a second finger cancels a feature gesture.
-    flow.cancel();mind.cancelPointer();
-    editor.down(first.id,"touch",first.current,undefined,true);
-    editor.down(event.pointerId,"touch",p,undefined,true);
-    updateChrome();invalidate();
-  }else if(handle){
+  if(touch&&renameOnTap&&!handle&&!mind.armed&&!flow.mode&&targetAt(p,true)){
+    touchMenuPress={id:event.pointerId,point:p,time:event.timeStamp};
+  }
+  if(handle){
     if("rotate" in handle||"textEdge" in handle||"divider" in handle){flow.clearHover();canvas.focus({preventScroll:true});}
     editor.down(event.pointerId,event.pointerType,p,handle.id,false,false,handle);
   }else if(copyTarget&&(!topic||root)){
@@ -2239,6 +2257,11 @@ function startCanvasPointer(event:PointerEvent,finishedText:boolean){
       if(getMap(editor,matrixTarget.mapId)===matrixSource)startMatrixEdit(matrixTarget);
     }};
     editor.down(event.pointerId,event.pointerType,p,undefined,false);
+  }else if(touch&&topic&&!flow.mode&&!sameTopic&&!editor.selectedTopics.get(topic.mapId)?.has(topic.topicId)&&
+      !(root&&editor.selectedIds.includes(root.mapId)&&!mind.selected)){
+    // Touching an unselected branch must not move the map or reparent it.
+    nodeTap={id:event.pointerId,start:p,finish:()=>enterMind(topic)};
+    editor.down(event.pointerId,"touch",p,undefined,true);
   }else if(root&&!event.shiftKey){
     // Root tap focuses the topic, but a root drag translates the whole map
     // through the usual editor gesture and its single undo transaction.
@@ -2267,16 +2290,9 @@ function startCanvasPointer(event:PointerEvent,finishedText:boolean){
       if(item.kind==="shape")nodeTap={id:event.pointerId,start:p,finish:()=>startFlowLabel(item,p)};
       if(item.kind==="text")nodeTap={id:event.pointerId,start:p,finish:()=>startText(item)};
     }
-    if(touch&&event.button===0&&!handle&&!editor.busy&&wholePathMode()&&contextPropertiesObject(item)){
-      touchMenuPress={id:event.pointerId,point:p,time:event.timeStamp};
-    }
     editor.down(event.pointerId,event.pointerType,p,hit,space||event.button===1,event.shiftKey&&!extendTable);
   }
-  try {canvas.setPointerCapture(event.pointerId);}catch{
-    if(flow.pointer?.id===event.pointerId){flow.cancel();updateChrome();invalidate();}
-    if(mind.pointer?.id===event.pointerId){mind.cancelPointer();refreshMind();}
-    if(editor.transforming||editor.draggingObjects)editor.pointerCancelled(event.pointerId);
-  }
+  captureCanvas(event);
 }
 function collectInkMotion(event:PointerEvent,source:"raw"|"move",bounds=canvas.getBoundingClientRect()){
   const batch=event.getCoalescedEvents?.()??[];
@@ -2313,7 +2329,7 @@ function moveOnCanvas(event:PointerEvent,p:Point,bounds:DOMRect){
   if(ink.owns(event.pointerId)){collectInkMotion(event,"move",bounds);return;}
   if(inkArmed||ink.drawing||event.pointerType==="pen")return;
   hoverPoint=event.pointerType==="mouse"&&!event.buttons?p:undefined;
-  if(paths.mode){paths.move(event.pointerId,p,event.pointerType);invalidate();return;}
+  if(paths.mode&&!editor.pointers.has(event.pointerId)){paths.move(event.pointerId,p,event.pointerType);invalidate();return;}
   if(textPointer?.id===event.pointerId){
     textPointer.current=p;
     if(placementDragged(textPointer.start,p))textPointer.moved=true;
@@ -2370,7 +2386,11 @@ listen(canvas,"pointerup",event=>{
   if(middleInkPan(event,"up",p))return;
   if(ink.owns(event.pointerId)){applyInkActions(ink.up(event.pointerId,p,event.timeStamp));return;}
   if(inkArmed||ink.drawing||event.pointerType==="pen")return;
-  if(paths.mode){paths.up(event.pointerId,p);refreshPath();return;}
+  if(paths.mode){
+    if(editor.pointers.has(event.pointerId))editor.up(event.pointerId,p);
+    else paths.up(event.pointerId,p);
+    refreshPath();return;
+  }
   if(textArmed){
     if(editor.busy){editor.up(event.pointerId,p);return;}
     const pending=textPointer;
@@ -2401,6 +2421,17 @@ listen(canvas,"pointerup",event=>{
     }else if(overCanvas)paintPlacement();
     return;
   }
+  if(press&&event.timeStamp-press.time>=500&&Math.hypot(p.x-press.point.x,p.y-press.point.y)<8&&
+    document.elementFromPoint(event.clientX,event.clientY)===canvas){
+    // End the press without also opening an editor, following a link or creating a line.
+    cancelPointer(event);
+    const client={x:event.clientX,y:event.clientY},generation=editor.generation,selection=editor.selectedIds;
+    requestAnimationFrame(()=>{
+      if(!lifetime.signal.aborted&&!viewportPaused&&!lockControlsBusy()&&editor.generation===generation&&editor.selectedIds===selection)
+        openCanvasContextMenu(p,client,true);
+    });
+    return;
+  }
   const tap=nodeTap?.id===event.pointerId?nodeTap:undefined;
   if(tap)nodeTap=undefined;
   const finishTap=tap&&Math.hypot(p.x-tap.start.x,p.y-tap.start.y)<(event.pointerType==="touch"?8:3)?tap.finish:undefined;
@@ -2419,16 +2450,6 @@ listen(canvas,"pointerup",event=>{
     updateChrome();invalidate();return;
   }
   editor.up(event.pointerId,p,hitCanvasMarquee,event.shiftKey,bypassAlignment(event));
-  if(press&&event.timeStamp-press.time>=500&&Math.hypot(p.x-press.point.x,p.y-press.point.y)<8&&
-    document.elementFromPoint(event.clientX,event.clientY)===canvas){
-    const client={x:event.clientX,y:event.clientY},generation=editor.generation,selection=editor.selectedIds;
-    // Let Chromium dispatch the touch-generated click before placing menu items under the finger.
-    requestAnimationFrame(()=>{
-      if(!lifetime.signal.aborted&&editor.generation===generation&&editor.selectedIds===selection)
-        openCanvasContextMenu(p,client,true);
-    });
-    return;
-  }
   finishTap?.();
 });
 const cancelPointer=(event:PointerEvent)=>{
@@ -2436,13 +2457,12 @@ const cancelPointer=(event:PointerEvent)=>{
   if(pendingPreview?.id===event.pointerId)pendingPreview=undefined;
   if(event.type==="pointercancel"){hoverPoint=undefined;placement.track();requestPointerFeedback();}
   if(rightPress?.id===event.pointerId){endRightPan();return;}
-  if(paths.pointer?.id===event.pointerId){paths.cancel();refreshPath();return;}
+  if(paths.pointer?.id===event.pointerId){paths.cancelPointer();refreshPath();return;}
   if(ink.owns(event.pointerId)){applyInkActions(ink.cancel(event.pointerId));return;}
-  if(inkArmed)return;
   if(textPointer?.id===event.pointerId){textPointer=undefined;invalidate();}
   if(nodeTap?.id===event.pointerId)nodeTap=undefined;
   if(mind.pointer?.id===event.pointerId){mind.cancelPointer();refreshMind();}
-  if(flow.pointer?.id===event.pointerId){flow.cancel();updateChrome();invalidate();}
+  if(flow.pointer?.id===event.pointerId){flow.cancelPointer();updateChrome();invalidate();}
   editor.pointerCancelled(event.pointerId);
 };
 listen(canvas,"pointercancel",cancelPointer);
@@ -2451,7 +2471,7 @@ function suppressMiddleDefault(event:MouseEvent){if((inkArmed||ink.drawing)&&eve
 listen(canvas,"mousedown",suppressMiddleDefault);
 listen(canvas,"auxclick",suppressMiddleDefault);
 listen(canvas,"dblclick",event=>{
-  if(penCanvasPress||paths.mode||inkArmed||ink.drawing)return;
+  if(penCanvasPress||paths.mode||inkArmed||ink.drawing||multiSelect||editor.busy)return;
   if(textOverlay.active||textArmed||mind.armed||(flow.mode&&flow.mode!=="connect")||flow.working||editor.tool==="hand")return;
   const b=canvas.getBoundingClientRect();
   const point={x:event.clientX-b.left,y:event.clientY-b.top};
@@ -2967,6 +2987,27 @@ listen(document,"keydown",event=>{
 listen(window,"blur",()=>{touchMenuPress=undefined;hoverPoint=undefined;flow.clearHover();requestPointerFeedback();dismissArrange();});
 listen(window,"resize",placeArrange);
 listen(arrangeMenu,"scroll",placeArrangeSubmenu);
+// A tap just after the phone dialog closes can deliver touchend without a click.
+// Handle only submenu openers, leaving commands and scroll gestures to the browser.
+let submenuTap:{button:HTMLButtonElement;start:Touch}|undefined;
+listen(arrangeMenu,"touchstart",event=>{
+  const button=event.target instanceof Element?event.target.closest<HTMLButtonElement>('button[aria-haspopup="menu"]:enabled'):null;
+  submenuTap=button&&event.touches.length===1?{button,start:event.touches[0]}:undefined;
+},{passive:true});
+function sameMenuContact(start:Touch,point:Touch){
+  return start.identifier===point.identifier&&Math.hypot(start.clientX-point.clientX,start.clientY-point.clientY)<8;
+}
+listen(arrangeMenu,"touchmove",event=>{
+  if(submenuTap&&(event.touches.length!==1||!sameMenuContact(submenuTap.start,event.touches[0])))submenuTap=undefined;
+},{passive:true});
+listen(arrangeMenu,"touchcancel",()=>{submenuTap=undefined;});
+listen(arrangeMenu,"touchend",event=>{
+  const tap=submenuTap;submenuTap=undefined;
+  if(!tap||!event.cancelable||event.defaultPrevented||event.touches.length||event.changedTouches.length!==1)return;
+  const point=event.changedTouches[0];
+  if(!sameMenuContact(tap.start,point)||!tap.button.contains(document.elementFromPoint(point.clientX,point.clientY)))return;
+  event.preventDefault();tap.button.click();
+},{passive:false});
 listen(window.visualViewport,"resize",placeArrange);
 listen(window.visualViewport,"scroll",placeArrange);
 listen(canvas,"contextmenu",event=>{
@@ -2974,7 +3015,7 @@ listen(canvas,"contextmenu",event=>{
   // The browser can dispatch contextmenu on press or release. Handle the tracked mouse gesture once on release.
   if(event.button===2&&event.pointerId===rightContextPointer)return;
   if(ink.drawing||event.pointerType==="pen"&&event.button!==2)return;
-  if(event.pointerType==="touch"&&touchMenuPress?.id===event.pointerId)return;
+  if(event.pointerType==="touch"||touchMenuPress||multiSelect)return;
   openCanvasContextMenu(local(event),{x:event.clientX,y:event.clientY},event.pointerType==="touch");
 });
 function openCanvasContextMenu(point:Point,client:Point,touch=false){
@@ -2990,19 +3031,26 @@ ui.on("layers","contextmenu",event=>{
   if(!row)return;
   event.preventDefault();openArrange(row.dataset.id,{x:event.clientX,y:event.clientY},row);
 });
+const wheelPrefs=wheelPreference("editor");
+const wheelFields=android?["wheel-mode","phone-wheel-mode"]:["wheel-mode"];
+for(const field of wheelFields){
+  ui.patch(field,{value:wheelPrefs.mode});
+  ui.on(field,"change",event=>{
+    wheelPrefs.set((event.target as HTMLSelectElement).value);
+    for(const id of wheelFields)ui.patch(id,{value:wheelPrefs.mode});
+  });
+}
+const navigatingLocked=()=>Boolean(rightPress||paths.pointer||ink.drawing||flow.pointer||mind.pointer||textPointer||editor.busy);
+const webkitZoom=webkitPinch(canvas,navigatingLocked,(point,factor)=>editor.zoomAt(point,factor),lifetime.signal);
 listen(viewport,"wheel",event=>{
   if(event.target!==canvas&&!(event.target instanceof Element&&event.target.closest(".canvas-code-copies .code-copy,.topic-quick-add,.element-note-bubble")))return;
-  const zoom=event.ctrlKey||event.metaKey;
   event.preventDefault();
+  if(navigatingLocked()||webkitZoom())return;
   const point=local(event);
-  if(!rightPress&&!paths.pointer&&!ink.drawing&&!flow.pointer&&!mind.pointer&&!textPointer){
-    const mode=event.deltaMode as 0|1|2;
-    let delta=normalizeWheel({x:event.deltaX,y:event.deltaY},mode,16,{x:width,y:height});
-    if(event.shiftKey&&!delta.x&&!zoom)delta={x:delta.y,y:0};
-    if(zoom?delta.y:delta.x||delta.y){
-      if(!zoom&&!textOverlay.inComposition)textOverlay.finishOutside(canvas);
-      editor.wheel(point,delta,zoom);
-    }
+  const intent=wheelIntent(event,{x:width,y:height},wheelPrefs.mode);
+  if(intent){
+    if(!intent.zoom&&!textOverlay.inComposition)textOverlay.finishOutside(canvas);
+    editor.wheel(point,intent.delta,intent.zoom);
   }
   rememberPastePointer(event,point);
 },{passive:false});
@@ -3013,16 +3061,23 @@ listen(window,"beforeunload",event=>{
   if(recovery?.protectExit())return;
   if((editor.dirty&&editor.history.revision>0)||textOverlay.active||recovery?.pending){event.preventDefault();event.returnValue="";}
 });
-listen(window,"pagehide",()=>{if(menuDrop)dismissArrange();recovery?.protectExit();});
+function hasContact(){
+  return Boolean(editor.busy||ink.drawing||rightPress||paths.pointer||flow.pointer||textPointer||mind.pointer||outlineEditor.dragging);
+}
+function interruptCanvas(forget:boolean){
+  endRightPan();outlineEditor.cancelDrag();
+  touchMenuPress=undefined;nodeTap=undefined;textPointer=undefined;pendingPreview=undefined;
+  paths.cancelPointer();flow.cancelPointer();mind.cancelPointer();
+  applyInkActions(ink.interrupt(forget));editor.resetPointers();
+  updateChrome();invalidate();
+}
+listen(window,"pagehide",()=>{interruptCanvas(true);if(menuDrop)dismissArrange();recovery?.protectExit();});
 listen(window,"blur",()=>{
-  endRightPan();
-  outlineEditor.cancelDrag();
   if(!desktop&&!recovery&&!textOverlay.inComposition)textOverlay.finishOutside(null);
   const focused=document.activeElement as HTMLInputElement|null;
   const choosingColor=focused?.type==="color"&&(inspector.contains(focused)||mindPanel.contains(focused));
   if(!choosingColor)resetInspectorForCanvas();
-  paths.cancel();applyInkActions(ink.interrupt(true));space=false;textPointer=undefined;nodeTap=undefined;
-  flow.cancel();mind.cancelPointer();editor.resetPointers();updateChrome();invalidate();
+  space=false;interruptCanvas(true);
 });
 function updateViewportVisibility(){
   const paused=document.hidden||desktop&&nativeWindow.__MGCANVAS_MINIMIZED__===true;
@@ -3036,10 +3091,8 @@ function updateViewportVisibility(){
   outlineEditor.cancelDrag();
   frameDebug?.trace.pause();
   if(menuDrop)dismissArrange();
-  if(!desktop&&!recovery)textOverlay.finishOutside(null);
-  resetInspectorForCanvas();paths.cancel();applyInkActions(ink.interrupt(true));space=false;textPointer=undefined;nodeTap=undefined;
-  flow.cancel();mind.cancelPointer();editor.resetPointers();
-  updateChrome();invalidate();
+  if(!desktop&&!recovery&&!textOverlay.inComposition)textOverlay.finishOutside(null);
+  resetInspectorForCanvas();space=false;interruptCanvas(true);
 }
 listen(document,"visibilitychange",()=>{
   updateViewportVisibility();
@@ -3120,6 +3173,9 @@ listen(document,"keydown",event=>{
     else if(onCanvas&&(historyKey||(plainCommand&&["a","c","d","s","v","x"].includes(key))||
       (!cmd&&!event.altKey&&(event.key===" "||key.startsWith("arrow")))))event.preventDefault();
     return;
+  }
+  if(key==="escape"&&onCanvas&&editor.navigating){
+    event.preventDefault();interruptCanvas(false);return;
   }
   if(paths.mode&&onCanvas){
     if(paths.mode==="anchors"&&historyKey){
@@ -3297,6 +3353,7 @@ listen(document,"keydown",event=>{
   if(event.key===" "&&onCanvas){space=true;canvasCodeCopies.clear();updateChrome();invalidate();event.preventDefault();}
   else if(key===dockEscapeKey.toLowerCase()){
     event.preventDefault();
+    if(multiSelect){editor.cancel();activateSelectionTool();return;}
     if(nodeTap){nodeTap=undefined;editor.resetPointers();}
     if(textArmed)armText(false);
     else if(mind.pointer){mind.cancelPointer();refreshMind();}
@@ -3346,6 +3403,14 @@ listen(document,"keyup",event=>{
   }
 });
 listen(canvas,"blur",releaseSpace);
+function toggleMultiSelect(){
+  if(lockControlsBusy()||textOverlay.active)return;
+  const next=!multiSelect;
+  activateSelectionTool();
+  multiSelect=next;updateChrome();invalidate();canvas.focus({preventScroll:true});
+}
+ui.on("tool-multi","click",toggleMultiSelect);
+ui.on("compact-multi","click",toggleMultiSelect);
 function activateSelectionTool(){setInkMode(false);exitMind();setFlowMode();armText(false);editor.setTool("select");}
 function selectBoardObjects(){activateSelectionTool();editor.selectAll();}
 function copyBoardMarkdown(){
@@ -4443,6 +4508,7 @@ function adopt(project:ProjectPackage,saved:boolean,names:ProjectNames=project,d
     install?:(saved:boolean)=>void,refreshAssets?:AssetVault){
   if(lifetime.signal.aborted)return;
   const staged=refreshAssets??new AssetVault(project.assets);
+  if(hasContact())interruptCanvas(true);
   chooseFirstPath=false;practice=undefined;centerPracticeOnOpen=false;ui.onboarding.set(undefined);
   const selection=refreshAssets&&editor.doc.id===project.document.id?editor.selectedIds:undefined;
   pictureImports.cancel();pictureBackpressure=false;
@@ -5682,6 +5748,10 @@ if(phoneView){
       return true;
     }
     if(creationOpen()){setCreationTools(false,true);return true;}
+    if(hasContact()){interruptCanvas(false);return true;}
+    if(multiSelect){activateSelectionTool();return true;}
+    if(paths.mode){cancelPathStep();return true;}
+    if(flow.pending){flow.cancel();updateChrome();invalidate();return true;}
     if(panel){dismissCanvasPanel();return true;}
     if(textOverlay.active){textOverlay.finishOutside(null);return true;}
     if(outlineEditor.active){outlineEditor.close();return true;}

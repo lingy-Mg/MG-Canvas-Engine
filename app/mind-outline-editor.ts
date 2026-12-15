@@ -208,7 +208,8 @@ export class MindOutlineEditor{
   startDrag(event:PointerEvent,id:Id,handle:HTMLElement){
     const map=this.ready(),source=this.row(id);
     if(this.drag||!map||!source||id===map.rootId||!Object.hasOwn(map.topics,id)||!event.isPrimary||event.button!==0)return;
-    event.preventDefault();source.focus({preventScroll:true});handle.setPointerCapture(event.pointerId);
+    event.preventDefault();source.focus({preventScroll:true});
+    try{handle.setPointerCapture(event.pointerId);}catch{return;}
     const start={x:event.clientX,y:event.clientY};
     this.drag={id,pointer:event.pointerId,handle,source,map,start,point:start,started:false};
   }
@@ -216,7 +217,7 @@ export class MindOutlineEditor{
     const drag=this.drag;if(!drag||drag.pointer!==event.pointerId)return;
     drag.point={x:event.clientX,y:event.clientY};
     if(!drag.started){
-      if(Math.hypot(drag.point.x-drag.start.x,drag.point.y-drag.start.y)<5)return;
+      if(Math.hypot(drag.point.x-drag.start.x,drag.point.y-drag.start.y)<(event.pointerType==="touch"?8:5))return;
       drag.started=true;drag.source.dataset.outlineDragging="";
     }
     this.updateDrop(drag);

@@ -27,7 +27,7 @@ function PhoneQuickTools(){
     const group=host.current,dock=group?.closest("#main-tools");
     const workspace=dock?.closest(".android-workspace"),add=dock?.querySelector<HTMLButtonElement>("#toggle-creation");
     if(!group||!dock||!workspace||!add)return;
-    const reserved=[...dock.querySelectorAll("#tool-select,#tool-hand"),add];
+    const reserved=[...dock.querySelectorAll("#tool-select,#tool-hand,#tool-multi"),add];
     const measure=()=>{
       if(!workspace.hasAttribute("data-phone")){setCount(0);return;}
       const style=getComputedStyle(dock);
@@ -175,6 +175,9 @@ export function ToolDock({phoneMenus=false}:{phoneMenus?:boolean}){
           <span>平移</span>
         </Control>
       </div>
+      <Control as="button" id="tool-multi" className="tool" type="button" aria-pressed="false" title="多选">
+        <HeaderGlyph name="select"/><span>多选</span>
+      </Control>
       {phoneMenus&&<PhoneQuickTools/>}
       <Control as="button" id="toggle-creation" className="tool" type="button" aria-expanded="false"
         aria-controls="creation-tools" title="创作工具">

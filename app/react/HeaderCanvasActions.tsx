@@ -21,6 +21,9 @@ export function HeaderCanvasActions(){
     <Control as="button" id="toggle-layers" className="workspace-command" type="button" aria-label="图层" title="图层" aria-controls="layers-panel" aria-expanded="false">
       <HeaderGlyph name="layers"/><span className="header-command-label">图层</span>
     </Control>
+    <Control as="button" id="compact-multi" className="workspace-command" type="button" aria-label="多选" title="多选">
+      <HeaderGlyph name="select"/>
+    </Control>
     <WorkspaceViewMenu/>
   </div>;
 }
@@ -54,6 +57,12 @@ export function PlacementLevel({phone=false}:{phone?:boolean}){
   </Control>;
 }
 
+export function WheelBehavior({phone=false}:{phone?:boolean}){
+  return <Control as="select" id={phone?"phone-wheel-mode":"wheel-mode"} defaultValue="pan" aria-label="滚动行为">
+    <option value="pan">平移画布</option><option value="zoom">缩放画布</option>
+  </Control>;
+}
+
 export function CanvasPreferences({snap,desktop=false}:{snap:boolean;desktop?:boolean}){
   return <>
         {desktop&&<Control as="button" id="theme-follow-system" className="view-snap" type="button" role="switch" aria-checked="false">
@@ -73,6 +82,10 @@ export function CanvasPreferences({snap,desktop=false}:{snap:boolean;desktop?:bo
           </Control>
         </div>
         <div className="view-interaction">
+          <label className="frame-rate" title="触摸板双指滚动和鼠标滚轮。捏合或按 Ctrl / ⌘ 滚动始终缩放">
+            <span className="overlay-label">滚动行为</span>
+            <span className="frame-rate-control"><WheelBehavior/><HeaderGlyph name="chevron"/></span>
+          </label>
           {snap&&<Control as="button" id="drag-snap" className="view-snap" type="button" role="switch" aria-checked="false" title="拖动时按 Shift 吸附中心线，按 Alt / Option 暂停吸附">
             <HeaderGlyph name="snap"/><span>拖动吸附</span><span className="view-switch" aria-hidden="true"/>
           </Control>}

@@ -286,7 +286,159 @@ def check_mouse_keyboard(page):
         page.keyboard.up("Control")
 
 
-def check(browser, width, height, pen_only=False):
+def check_gestures(page, phone):
+    """Use real touch sequences for tools, and inject failed capture and Safari events separately."""
+    expect(page.locator("#status:is([data-workspace=ready],[data-workspace=saved])")).to_be_attached()
+    page.set_default_timeout(5000)
+    page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
+    canvas = page.locator("#canvas")
+    box = canvas.bounding_box()
+    x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+    cdp = page.context.new_cdp_session(page)
+
+    def touch(kind, *points):
+        cdp.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": [
+            {"x": x + dx, "y": y + dy, "id": i + 1} for i, (dx, dy) in enumerate(points)]})
+
+    def drag(start, end):
+        touch("touchStart", start)
+        touch("touchMove", end)
+        touch("touchEnd")
+
+    def camera():
+        view = canvas_tool(page)["viewport"]
+        return view["zoom"], view["offset"]
+
+    def tool(name):
+        page.locator("#tool-" + name).evaluate("el=>el.click()")
+
+    def back():
+        assert page.evaluate("window.__MGCANVAS_ANDROID_BACK__()")
+
+    def zoom_gesture():
+        touch("touchStart", (-40, 0))
+        touch("touchStart", (-40, 0), (40, 0))
+        touch("touchMove", (-50, 0), (50, 0))
+        touch("touchEnd")
+
+    for points in [[(0, 0)], [(-40, 0), (40, 0)]]:
+        before = camera()
+        touch("touchStart", *points)
+        back()
+        touch("touchMove", *((dx + 40, dy + 40) for dx, dy in points))
+        touch("touchEnd")
+        assert camera() == before, (phone, points, before, camera())
+
+    # No active device for this synthetic id. Failed capture must not strand the editor.
+    canvas.evaluate("""el=>el.dispatchEvent(new PointerEvent("pointerdown",{
+        pointerType:"touch",clientX:120,clientY:224,pointerId:7333,button:0,buttons:1,bubbles:true,cancelable:true}))""")
+    before = camera()
+    canvas.evaluate("""el=>el.dispatchEvent(new WheelEvent("wheel",{
+        deltaMode:1,deltaX:-1,deltaY:2,cancelable:true,bubbles:true}))""")
+    assert camera() == (before[0], {"x":before[1]["x"] + 16, "y":before[1]["y"] - 32})
+    canvas.evaluate("""el=>{
+        for(const [name,scale] of [["gesturestart",1],["gesturechange",1.2],["gesturechange",1.5],["gestureend",1.5]]){
+            const e=new MouseEvent(name,{clientX:185,clientY:250,cancelable:true});
+            Object.defineProperty(e,"scale",{value:scale});el.dispatchEvent(e);
+            if(name==="gesturechange")el.dispatchEvent(new WheelEvent("wheel",{deltaY:-20,ctrlKey:true,bubbles:true}));
+        }
+    }""")
+    assert abs(camera()[0] - before[0] * 1.5) < 1e-7
+
+    # Reload before placing test objects so both screen sizes start at 100%.
+    def reload():
+        page.reload()
+        expect(page.locator("#status:is([data-workspace=ready],[data-workspace=saved])")).to_be_attached()
+
+    def settings():
+        for sel in (("#phone-menu-open", "#phone-menu-settings") if phone else ("#file-history summary", "#tablet-settings-open")):
+            page.locator(sel).tap()
+        return page.locator("#phone-wheel-mode")
+
+    settings().select_option("zoom")
+    expect(page.locator("#wheel-mode")).to_have_value("zoom")
+    reload()
+    expect(settings()).to_have_value("zoom")
+    back()
+    if phone:
+        back()
+    before = camera()[0]
+    canvas.evaluate("""el=>el.dispatchEvent(new WheelEvent("wheel",{deltaY:-30,cancelable:true,bubbles:true}))""")
+    assert camera()[0] > before
+    settings().select_option("pan")
+    reload()
+    add_input_node(page, "touch-multi")
+    initial = canvas_tool(page)["revision"]
+    if phone:
+        page.locator("#phone-menu-open").tap()
+        page.locator('[data-command="tool-multi"]').tap()
+    else:
+        page.locator("#tool-multi").tap()
+    multi = page.locator("#tool-multi")
+    expect(multi).to_have_attribute("aria-pressed", "true")
+    before = camera()
+    drag((-99, -87), (97, 86))
+    assert canvas_tool(page)["selection"]["ids"] == ["touch-multi"]
+    assert camera() == before
+    page.touchscreen.tap(x, y)
+    assert not canvas_tool(page)["selection"]["ids"]
+    page.touchscreen.tap(x, y)
+    assert canvas_tool(page)["selection"]["ids"] == ["touch-multi"]
+    zoom_gesture()
+    assert canvas_tool(page)["selection"]["ids"] == ["touch-multi"]
+    assert canvas_tool(page)["revision"] == initial
+    back()
+    expect(multi).to_have_attribute("aria-pressed", "false")
+
+    before = node_position(page, "touch-multi")
+    touch("touchStart", (0, 0))
+    touch("touchMove", (21, 18))
+    touch("touchStart", (21, 18), (101, 18))
+    touch("touchMove", (21, 18), (121, 18))
+    touch("touchEnd")
+    assert node_position(page, "touch-multi") == before
+    assert canvas_tool(page)["revision"] == initial
+    for name in ("text", "table", "section", "sticky", "mind"):
+        tool(name)
+        zoom_gesture()
+        assert canvas_tool(page)["revision"] == initial, name
+        tool("select")
+
+    tool("path")
+    page.touchscreen.tap(x - 55, y - 90)
+    page.touchscreen.tap(x + 55, y - 90)
+    zoom_gesture()
+    expect(page.locator("#path-finish")).to_be_enabled()
+    page.locator("#path-finish").tap(timeout=4000)
+    objects = canvas_tool(page, detail="full")["objects"]
+    assert len(objects)==2 and len(objects[-1]["object"]["vertices"])==2
+    page.keyboard.press("Control+z")
+    page.keyboard.press("0")
+    tool("connect")
+    page.touchscreen.tap(x - 120, y - 116)
+    zoom_gesture()
+    page.touchscreen.tap(x + 120, y - 116)
+    objects = canvas_tool(page, detail="full")["objects"]
+    assert len(objects)==2 and objects[-1]["object"]["kind"]=="connector", objects
+
+    # Reduce the available height while an input is focused, as a keyboard would.
+    tool("text")
+    page.touchscreen.tap(x + 40, y + 100)
+    field = page.locator(".text-overlay .inline-text")
+    expect(field).to_be_focused()
+    field.fill("移动端输入")
+    original = page.viewport_size
+    page.set_viewport_size({"width": original["width"], "height": 430})
+    expect(field).to_be_in_viewport(ratio=0.99)
+    expect(field).to_have_value("移动端输入")
+    expect(field).to_be_focused()
+    assert field.evaluate("el=>parseFloat(getComputedStyle(el).fontSize)") >= 16
+    page.set_viewport_size(original)
+    page.keyboard.press("Escape")
+    cdp.detach()
+
+
+def check(browser, width, height, pen_only=False, gestures=False):
     config = json.loads((ROOT / "src-tauri/tauri.android.conf.json").read_text("utf-8"))
     csp = config["app"]["security"]["csp"]
     paths = {"/index.html": "text/html", "/app/main.js": "text/javascript",
@@ -311,6 +463,10 @@ def check(browser, width, height, pen_only=False):
         page.goto(ORIGIN + "/index.html")
         expect(page.locator("#workspace")).to_have_class("android-workspace")
         expect(page.locator("#project-title")).to_have_text("未命名")
+        if gestures:
+            check_gestures(page, width <= 720 or height <= 500)
+            assert not errors, errors
+            return
         if pen_only:
             check_pen(page)
             assert not errors, errors
@@ -374,7 +530,7 @@ def check(browser, width, height, pen_only=False):
             expect(panel).to_be_hidden()
 
         dock = page.locator("#main-tools")
-        default_tools, all_tools = {280: (5, 5), 320: (6, 6), 390: (6, 7), 844: (6, 8)}.get(width, (14, 16))
+        default_tools, all_tools = {280: (5, 5), 320: (6, 6), 390: (6, 7), 844: (6, 8)}.get(width, (15, 16 if width < 810 else 17))
 
         def check_dock(count):
             visible_tools = dock.locator("button.tool:visible")
@@ -534,6 +690,14 @@ def check(browser, width, height, pen_only=False):
         if width == 721:
             page.reload()
             check_dock(all_tools)
+            page.locator("#compact-multi").tap()
+            expect(page.locator("#tool-multi")).to_have_attribute("aria-pressed", "true")
+            for resized, count in ((809, 16), (810, 17), (721, 16)):
+                page.set_viewport_size({"width": resized, "height": height})
+                check_dock(count)
+                expect(page.locator("#compact-multi")).to_be_visible(visible=count == 16)
+            page.locator("#compact-multi").tap()
+            expect(page.locator("#tool-multi")).to_have_attribute("aria-pressed", "false")
         if phone:
             if width in (320, 390) and height > 500:
                 check_touch(page)
@@ -630,8 +794,11 @@ def check(browser, width, height, pen_only=False):
             menu = page.locator("#arrange-menu")
             submenu = page.locator("#arrange-submenu")
             expect(menu.get_by_role("menuitem", name="转换为独立文字", exact=True)).to_be_visible()
-            menu.get_by_role("menuitem", name="图层顺序", exact=True).tap()
+            trigger = menu.get_by_role("menuitem", name="图层顺序", exact=True)
+            trigger.evaluate("el=>{el.dataset.activations=0; el.addEventListener('click',()=>el.dataset.activations++)}")
+            trigger.tap()
             expect(submenu.locator("[data-arrange]:visible")).to_have_count(4)
+            expect(menu.locator("[data-activations]")).to_have_attribute("data-activations", "1")
             submenu.get_by_role("menuitem", name="返回", exact=True).tap()
             menu.get_by_role("menuitem", name="更多操作", exact=True).tap()
             submenu.get_by_role("menuitem", name="删除所选对象").tap()
@@ -645,14 +812,20 @@ def check(browser, width, height, pen_only=False):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--pen-only", action="store_true", help="Run pen and touch arbitration on a phone and a tablet.")
+    parser.add_argument("--gestures-only", action="store_true", help="Only check gesture transitions and input preferences.")
     args = parser.parse_args()
     viewports = ((390, 844), (721, 768)) if args.pen_only else (
         (280, 650), (320, 720), (390, 844), (844, 390), (721, 768), (1024, 768),
     )
     with sync_playwright() as playwright, playwright.chromium.launch(channel="chrome") as browser:
-        for viewport in viewports:
-            check(browser, *viewport, pen_only=args.pen_only)
+        if not args.gestures_only:
+            for viewport in viewports:
+                check(browser, *viewport, pen_only=args.pen_only)
+        if not args.pen_only:
+            for viewport in ((390, 844), (1024, 768)):
+                check(browser, *viewport, gestures=True)
+            print("Touch selection, draft handoff, Back, capture failure, WebKit scales and wheel modes verified.")
     if args.pen_only:
         print("Android phone and tablet pressure, pen priority, Back cancellation and touch zoom verified.")
-    else:
+    elif not args.gestures_only:
         print("Android phone, floating menu and zoom, tablet dock, touch, mouse, keyboard, Back and file exports verified.")
