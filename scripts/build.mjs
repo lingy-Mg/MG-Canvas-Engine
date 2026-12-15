@@ -21,6 +21,11 @@ async function compile(path){
   if(visiting.has(path))throw new Error("cyclic standalone module dependency: "+path);
   visiting.add(path);
   const js=path.replace(/\.ts$/,".js");
+  if(path==="platform/mathjax.ts"){
+    // Diagnostics import individual ES modules without a package resolver.
+    await build({entryPoints:[path],outfile:"dist/"+js,bundle:true,platform:"browser",format:"esm",target:"es2022",minify:true});
+    visiting.delete(path);built.add(path);return;
+  }
   const code=stripTypeScriptTypes(await readFile(path,"utf8")).replace(/(from\s+["'][^"'\n]+)\.ts(["'])/g,"$1.js$2");
   for(const [,target] of code.matchAll(/from\s+["']([^"'\n]+)["']/g)){
     const resolve=posix.normalize(posix.join(posix.dirname(js),target));
@@ -56,6 +61,10 @@ const browserModuleOptions={
 };
 const boardViewer=await build({
   ...browserModuleOptions,entryPoints:["app/html-viewer.ts"],format:"iife",supported:{"inline-script":true},
+  // The viewer receives precomputed vector paths and never typesets Markdown.
+  plugins:[{name:"precomputed-formulas",setup({onLoad}){
+    onLoad({filter:/[\\/]platform[\\/]mathjax\.ts$/},()=>({contents:"export const typesetFormula=()=>null"}));
+  }}],
   define:{__BRAND_PNG__:JSON.stringify(brandMark.toString("base64"))},
 });
 const boardViewerScript=boardViewer.outputFiles[0].text;

@@ -28,10 +28,28 @@ import type { FlowDecor } from "../../features/flow-input.ts";
 import type { DrawGroup, Primitive, Scene } from "../../scene/board.ts";
 import {compactSection} from "../../scene/section-layout.ts";
 import {cardDisplayLayout,cardInk,cardPlaceholderInk} from "../../features/card-content.ts";
+import type {Formula,MathShape} from "../../platform/mathjax.ts";
 import type {CellAddress} from "../../features/table.ts";
 
 const readableText=5;
 const smallImage=24;
+const formulaPaths=new WeakMap<MathShape,Path2D>();
+function drawFormula(c:CanvasRenderingContext2D,f:Formula,x:number,baseline:number,width:number){
+  c.save();c.translate(x,baseline);c.scale(width/f.width,width/f.width);
+  for(const shape of f.shapes){
+    c.save();c.translate(shape.x,shape.y);c.scale(shape.sx,shape.sy);
+    if("d" in shape){
+      let path=formulaPaths.get(shape);
+      if(!path){path=new Path2D(shape.d);formulaPaths.set(shape,path);}
+      if(shape.stroke){c.strokeStyle=c.fillStyle;c.lineWidth=shape.stroke;c.stroke(path);}
+      else c.fill(path);
+    }else{
+      c.font=shape.size+"px serif";c.fillText(shape.text,0,0);
+    }
+    c.restore();
+  }
+  c.restore();
+}
 type BoxPrimitive=Extract<Primitive,{kind:"box"}>;
 type OverviewInk=Readonly<{step:number;points:readonly InkPoint[];minRadius:number;maxRadius:number}>;
 type InkPath={ox:number;oy:number;width?:number;body:Path2D;halo?:Path2D};
@@ -437,6 +455,7 @@ export class CanvasView {
       c.textAlign="left";c.textBaseline="alphabetic";
       for(const run of layout.glyphs){
         if(run.size*this.detailScale<readableText)continue;
+        if(run.formula){drawFormula(c,run.formula,run.x,run.baseline,run.width);continue;}
         c.font=run.font;c.fillText(run.text,run.x,run.baseline);
         const thickness=Math.max(1,run.size/16);
         if(run.link||run.underline)c.fillRect(run.x,run.baseline+thickness,run.width,thickness);

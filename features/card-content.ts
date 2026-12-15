@@ -7,14 +7,18 @@ import {allocateId} from "../core/id.ts";
 import {autoLabelInk,canvasThemes,contrastInk,diagramInk,labelSurface} from "../platform/theme.ts";
 import type {WorkspaceTheme} from "../platform/theme.ts";
 import {standaloneFont,topicMeasureContext} from "../platform/text-metrics.ts";
+import {typesetFormula} from "../platform/mathjax.ts";
+import type {Formula} from "../platform/mathjax.ts";
 import {estimatedTextWidth,normalizeBreaks,textRows} from "./text-layout.ts";
 
-export type InlineMark=Readonly<{kind:"bold"|"italic"|"strike"|"code"|"link"|"escape";open:string;close:string;url?:string}>;
-export type Inline=Readonly<{text:string;at?:number;marks?:readonly InlineMark[];bold?:boolean;italic?:boolean;strike?:boolean;code?:boolean;link?:string}>;
-export type CardBlock=Readonly<{kind:"heading"|"paragraph"|"list"|"quote"|"code"|"space";start:number;end:number;bodyStart:number;bodyEnd:number;runs:readonly Inline[];level?:number;marker?:string}>;
+export type InlineMark=Readonly<{kind:"bold"|"italic"|"strike"|"code"|"link"|"escape"|"math";open:string;close:string;url?:string}>;
+export type Inline=Readonly<{text:string;at?:number;marks?:readonly InlineMark[];bold?:boolean;italic?:boolean;strike?:boolean;code?:boolean;math?:boolean;link?:string}>;
+export type CardBlock=Readonly<{kind:"heading"|"paragraph"|"list"|"quote"|"code"|"math"|"space";start:number;end:number;bodyStart:number;bodyEnd:number;runs:readonly Inline[];level?:number;marker?:string}>;
 type Delimiter={char:string;start:number;end:number;length:number;both:boolean};
 type InlineSpan={start:number;end:number;mark:InlineMark};
-const inlineToken=/\\[!-/:-@[-\x60{-~]|\x60([^\x60\n]+)\x60|\[([^[\]\n]+)\]\(((?:[^()\s]|\([^()\s]*\))+)\)|\*+|_+|~{2,}/g;
+// Consume TeX before Markdown can interpret its underscores, escapes or stars.
+// Dollar pairs cannot touch whitespace inside or start the next currency amount.
+const inlineToken=/(\\\((?:\\[^()]|[^\\\x60\n])+\\\)|(?<!\$)\$(?!\s)(?:\\.|[^\\$\x60\n])+(?<!\s)\$(?![\d$]))|\\[!-/:-@[-\x60{-~]|\x60([^\x60\n]+)\x60|\[([^[\]\n]+)\]\(((?:[^()\s]|\([^()\s]*\))+)\)|\*+|_+|~{2,}/g;
 const punctuation=/[\p{P}\p{S}]/u;
 
 function inlineRuns(text:string,at:number,inherited:readonly InlineMark[]=[]):Inline[]{
@@ -24,9 +28,9 @@ function inlineRuns(text:string,at:number,inherited:readonly InlineMark[]=[]):In
   const bottoms=new Map<string,number>();
   for(const token of text.matchAll(inlineToken)){
     const raw=token[0],index=token.index;
-    if(raw[0]==="\\"||token[1]||token[2]){
-      const mark:InlineMark=raw[0]==="\\"?{kind:"escape",open:"\\",close:""}:
-        token[1]?{kind:"code",open:raw[0],close:raw[0]}:{kind:"link",open:"[",close:"]("+token[3]+")",url:token[3]};
+    if(token[1]||raw[0]==="\\"||token[2]||token[3]){
+      const mark:InlineMark=token[1]?{kind:"math",open:"",close:""}:raw[0]==="\\"?{kind:"escape",open:"\\",close:""}:
+        token[2]?{kind:"code",open:raw[0],close:raw[0]}:{kind:"link",open:"[",close:"]("+token[4]+")",url:token[4]};
       spans.push({start:index,end:index+raw.length,mark});continue;
     }
     const char=raw[0],before=text[index-1]??" ",after=text[index+raw.length]??" ";
@@ -71,6 +75,27 @@ function inlineRuns(text:string,at:number,inherited:readonly InlineMark[]=[]):In
   return runs;
 }
 const fence=/^ {0,3}(`{3,}|~{3,})(.*)$/;
+// Keep the source intact, including indentation and line breaks around display math.
+export function formulaRange(text:string){
+  const raw=text.trim(),n=raw.startsWith("$")&&!raw.startsWith("$$")?1:2;
+  const body=raw.slice(n,-n),start=text.indexOf(raw)+n+body.length-body.trimStart().length;
+  return {start,end:start+body.trim().length};
+}
+export function formulaFor(text:string,display:boolean){
+  const {start,end}=formulaRange(text);
+  return typesetFormula(text.slice(start,end),display);
+}
+function displayEnd(lines:string[],i:number){
+  const open=lines[i].trimStart(),close=open.startsWith("$$")?"$$":open.startsWith("\\[")?"\\]":undefined;
+  if(!close)return;
+  const body=open.slice(2).trimEnd();
+  if(body.endsWith(close)&&body.length>2)return i;
+  if(body)return;
+  for(let j=i+1;j<lines.length;j++){
+    if(lines[j].trim()===close)return j;
+    if(fence.test(lines[j])||/^\s*(?:\$\$|\\\[)/.test(lines[j]))break;
+  }
+}
 /** Offsets address the LF-normalized source, including authored prefixes and fence lines. */
 export function cardBlocks(source:string):CardBlock[]{
   const lines=source.split("\n"),blocks:CardBlock[]=[];
@@ -83,6 +108,12 @@ export function cardBlocks(source:string):CardBlock[]{
       while(i<lines.length){const row=lines[i++];offset+=row.length+1;if(close.test(row))break;body.push(row);}
       const text=body.join("\n"),bodyStart=Math.min(offset-1,start+line.length+1);
       blocks.push({kind:"code",start,end:offset-1,bodyStart,bodyEnd:bodyStart+text.length,runs:[{text,at:bodyStart,code:true}]});continue;
+    }
+    const last=displayEnd(lines,i-1);
+    if(last!==undefined){
+      while(i<=last)offset+=lines[i++].length+1;
+      const end=offset-1,text=source.slice(start,end);
+      blocks.push({kind:"math",start,end,bodyStart:start,bodyEnd:end,runs:[{text,at:start,math:true}]});continue;
     }
     const heading=/^ {0,3}(#{1,6})[ \t]+(.*)$/.exec(line);
     const list=/^([ \t]*)([-*+]|\d+[.)])[ \t]+(.*)$/.exec(line);
@@ -130,7 +161,7 @@ export function runFont(style:CardStyle,block:CardBlock,run:Inline){
   if(run.code)return (style.italic||run.italic?"italic ":"")+weight+" "+size+'px Consolas, "Cascadia Mono", monospace';
   return standaloneFont(size,{fontFamily:style.fontFamily,fontWeight:weight,italic:style.italic||run.italic});
 }
-export type CardGlyphs=Readonly<{text:string;at:number;marker?:true;x:number;baseline:number;width:number;font:string;size:number;link?:boolean;strike?:boolean;underline?:boolean}>;
+export type CardGlyphs=Readonly<{text:string;at:number;marker?:true;x:number;baseline:number;width:number;font:string;size:number;link?:boolean;strike?:boolean;underline?:boolean;formula?:Formula}>;
 type Band=Readonly<{x:number;y:number;width:number;height:number}>&(
   Readonly<{kind:"quote"}>|Readonly<{kind:"code";bodyStart:number;bodyEnd:number;rightPadding:number}>
 );
@@ -158,20 +189,32 @@ export function cardLayout(item:Pick<CardObject,"content"|"width"|"label">):Card
     if(block.kind==="space"){y+=line*.58;blocks.push({start:block.start,top,bottom:y});continue;}
     if(block.kind==="heading"&&y>pad)y+=size*.23;
     if(block.kind==="code")y+=size*.5;
-    let x=0,lineStart=glyphs.length;
+    const ascent=(line-size)/2+size*.85;
+    let x=0,lineStart=glyphs.length,above=0,below=0;
     function endLine(){
-      const shift=style.align==="right"?room-x:style.align==="center"?(room-x)/2:0;
-      if(shift>0)for(let j=lineStart;j<glyphs.length;j++)glyphs[j]={...glyphs[j],x:glyphs[j].x+shift};
-      y+=line;x=0;lineStart=glyphs.length;
+      const shift=block.kind==="math"||style.align==="center"?(room-x)/2:style.align==="right"?room-x:0;
+      if(above||shift>0)for(let j=lineStart;j<glyphs.length;j++){
+        const g=glyphs[j];glyphs[j]={...g,x:g.x+(g.marker?0:Math.max(0,shift)),baseline:g.baseline+above};
+      }
+      y+=line+above+below;x=above=below=0;lineStart=glyphs.length;
     }
     if(block.marker)glyphs.push({text:block.marker,at:block.bodyStart,marker:true,x:Math.max(pad,left-size*1.4),baseline:y+size*1.05,width:size,font:runFont(style,block,{text:block.marker}),size});
-    lineStart=glyphs.length;
     for(const run of block.runs){
       const font=runFont(style,block,run);
       let at=run.at??block.bodyStart;
+      const formula=run.math&&formulaFor(run.text,block.kind==="math");
+      if(formula){
+        const scale=Math.min(size/1000,room/formula.width),w=formula.width*scale;
+        if(x>0&&x+w>room)endLine();
+        const gap=size*(block.kind==="math"?.45:.15);
+        above=Math.max(above,-formula.top*scale+gap-ascent);
+        below=Math.max(below,(formula.height+formula.top)*scale+gap-(line-ascent));
+        glyphs.push({text:run.text,at,x:textLeft+x,baseline:y+ascent,width:w,font,size,formula});
+        x+=w;continue;
+      }
       const measure=cardMeasure(ctx,font,size);
       const add=(s:string,w:number)=>{
-        glyphs.push({text:s,at,x:textLeft+x,baseline:y+(line-size)/2+size*.85,width:w,font,size,
+        glyphs.push({text:s,at,x:textLeft+x,baseline:y+ascent,width:w,font,size,
           ...(run.link?{link:true}:{}),...(run.strike||style.strike?{strike:true}:{}),...(style.underline?{underline:true}:{})});x+=w;at+=s.length;
       };
       for(const token of run.text.match(wordParts)??[]){
@@ -207,7 +250,9 @@ export function cardOffsetAt(item:CardObject,point:Point,inkOnly=false):number|u
   for(const glyph of layout.glyphs){
     if(row&&(glyph.baseline<row.top||glyph.baseline>row.bottom))continue;
     const dx=Math.max(0,glyph.x-point.x,point.x-glyph.x-glyph.width);
-    const dy=Math.abs(point.y-(glyph.baseline-glyph.size*.32));
+    const f=glyph.formula,scale=f?glyph.width/f.width:0;
+    const dy=f?Math.max(0,glyph.baseline+f.top*scale-point.y,point.y-glyph.baseline-(f.top+f.height)*scale):
+      Math.abs(point.y-(glyph.baseline-glyph.size*.32));
     if(inkOnly&&(dx>2||dy>glyph.size*.7))continue;
     const distance=Math.max(0,dy-glyph.size*.5)*item.width+dx;
     if(distance<best){nearest=glyph;best=distance;}
@@ -215,6 +260,7 @@ export function cardOffsetAt(item:CardObject,point:Point,inkOnly=false):number|u
   if(!nearest)return inkOnly?undefined:row?.start??0;
   if(!item.label)return 0;
   const g=nearest;
+  if(g.formula)return g.at+formulaRange(g.text).end;
   if(g.marker||point.x<=g.x)return g.at;
   if(point.x>=g.x+g.width)return g.at+g.text.length;
   const ctx=topicMeasureContext();if(ctx)ctx.font=g.font;

@@ -28,6 +28,8 @@
     "check:android": "python scripts/check-android-browser.py"
   },
   "dependencies": {
+    "@mathjax/mathjax-newcm-font": "4.1.3",
+    "@mathjax/src": "4.1.3",
     "@tauri-apps/api": "2.12.5",
     "@zip.js/zip.js": "2.25.0",
     "marked": "18.3.0",

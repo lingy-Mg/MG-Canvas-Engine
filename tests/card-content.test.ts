@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {assertDocument,isCard,resolveEndpoint} from "../core/document.ts";
 import {formatMarkdown,markdownState} from "../features/markdown-format.ts";
 import {validCardStyle} from "../core/card.ts";
-import {cardBlocks,cardInk,cardLayout,cardOffsetAt,newCard,newFittedSticky} from "../features/card-content.ts";
+import {cardBlocks,cardInk,cardLayout,cardOffsetAt,formulaFor,newCard,newFittedSticky} from "../features/card-content.ts";
 import {captureClipboard,decodeClipboard,encodeClipboard,pasteClipboard} from "../features/clipboard.ts";
 import {free,newConnector,shapePorts} from "../features/flow.ts";
 import {AssetVault} from "../features/image-assets.ts";
@@ -14,6 +14,67 @@ import {decodeProject,encodeProject} from "../platform/project.ts";
 import {buildScene} from "../scene/board.ts";
 import {EditorSession} from "../session/editor.ts";
 import {demo} from "../app/demo.ts";
+
+test("TeX in Markdown uses source offsets, skips code, escaped delimiters and currency, and keeps formatting outside math",()=>{
+  const inline="$a_1*b_2*+c$",other="\\(x_1+x_2\\)",matrix="$$\n\\begin{bmatrix}a&b\\\\c&d\\end{bmatrix}\n$$";
+  const source=["**面积 "+inline+"** 和 "+other,"$5 到 $10，\\$x\\$，\x60$x$\x60","~~~tex","$a$","~~~",
+    matrix,"\\[x^2\\]","\\[\n\\sqrt{2}\n\\]","$$a+b$$","未闭合 $x","$$","正文"].join("\n");
+  const rows=cardBlocks(source),math=rows.flatMap(b=>b.runs).filter(r=>r.math);
+  assert.deepEqual(math.map(r=>r.text),[inline,other,matrix,"\\[x^2\\]","\\[\n\\sqrt{2}\n\\]","$$a+b$$"]);
+  assert.equal(math[0].bold,true);assert(!math[0].italic);
+  assert.equal(rows.filter(b=>b.kind==="math").length,4);
+  assert.equal(rows.map(b=>source.slice(b.start,b.end)).join("\n"),source);
+  for(const run of math){
+    const start=run.at!,end=start+run.text.length;
+    assert.equal(source.slice(start,end),run.text);
+    assert.equal(formatMarkdown(source,{start,end},{mark:"bold"}),undefined);
+    assert(!markdownState(source,{start:start+2,end:start+2}).canLink);
+  }
+  assert(!formatMarkdown(source,{start:math[2].at!,end:math[2].at!+4},{block:"h2"}));
+  assert.equal(formatMarkdown("甲 $x_i$ 乙",{start:0,end:9},{mark:"bold"})?.source,"**甲 $x_i$ 乙**");
+  assert(!cardLayout(newCard("sticky",{x:0,y:0},source)).glyphs.some(g=>g.formula));
+});
+
+test("offline inline and display SVG geometry is complete, reusable, fitted and hit-testable",()=>{
+  const eq="$S=\\pi r^2$",block="$$\n\\frac{-b\\pm\\sqrt{b^2-4ac}}{2a}\n$$";
+  const label=["圆 "+eq+"。","甲 $\\dfrac{1}{2}$ 乙",block,"\\[\\begin{bmatrix}a&b\\\\c&d\\end{bmatrix}\\]",
+    "$$\\int_0^\\infty e^{-x^2}\\,dx=\\frac{\\sqrt{\\pi}}{2}$$","$\\mathbb{R}$","$\\text{面积}$"].join("\n");
+  const item=newCard("markdown",{x:12,y:68},label),layout=cardLayout(item),math=layout.glyphs.filter(g=>g.formula);
+  assert.equal(math.length,7);
+  assert(math[0].formula!.shapes.length>=5); // both sides of the equals sign
+  assert.strictEqual(math[0].formula,formulaFor(eq,false));
+  assert.notStrictEqual(math[0].formula,formulaFor("$$S=\\pi r^2$$",true));
+  assert(math.at(-1)!.formula!.shapes.some(s=>"text" in s&&s.text==="面积"));
+  assert.equal(layout.glyphs.find(g=>g.text==="甲")!.baseline,math[1].baseline);
+  assert.equal(layout.glyphs.find(g=>g.text==="乙")!.baseline,math[1].baseline);
+  assert.equal(math[2].x+math[2].width/2,item.width/2);
+  for(const [i,g] of math.entries()){
+    const {top,height,width}=g.formula!,scale=g.width/width,y=g.baseline+top*scale;
+    assert(y>=layout.blocks[i].top&&y+height*scale<=layout.blocks[i].bottom);
+    const offset=cardOffsetAt(item,{x:g.x+g.width/2,y:y+1},true)!;
+    assert(offset>g.at&&offset<g.at+g.text.length);
+    assert.equal(label.slice(g.at,g.at+g.text.length),g.text);
+  }
+  const narrow=cardLayout({...item,width:160,label:"$$"+"x+".repeat(60)+"1$$"});
+  assert.equal(narrow.glyphs.length,1);assert(narrow.glyphs[0].width<160);
+  assert.deepEqual(JSON.parse(JSON.stringify(layout)),layout);
+});
+
+test("unsupported and invalid TeX stays editable and cannot break later expressions or a saved project",()=>{
+  assert(formulaFor("$\\DeclareMathOperator{\\sample}{abc}\\sample$",false));
+  assert.equal(formulaFor("$\\sample$",false),null);
+  assert.equal(formulaFor("$"+"a".repeat(4097)+"$",false),null);
+  const label="$\\missing{1}$\n$$\\frac{x}{$$\n$\\href{https://example.org}{x}$\n$\\sqrt{4}$";
+  const item=newCard("markdown",{x:0,y:0},label),layout=cardLayout(item);
+  assert.deepEqual(layout.glyphs.filter(g=>g.formula).map(g=>g.text),["$\\sqrt{4}$"]);
+  assert.equal(layout.glyphs.map(g=>g.text).join(""),label.replaceAll("\n",""));
+  const editor=new EditorSession(demo),vault=new AssetVault();
+  assert(editor.commitEdit({label:"公式",patches:[{op:"putObject",value:item}]},editor.generation));
+  const raw=encodeProject(editor.doc,vault);
+  assert(!raw.includes('"shapes":'));
+  const reopened=decodeProject(raw).document.objects[item.id];assert(isCard(reopened));
+  assert.equal(reopened.label,label);assert.deepEqual(cardLayout(reopened),layout);
+});
 
 const source=["# 会议简报","","中文与 **粗体**、[链接](https://example.com)","- 项目一","2. 第二项","> 引用","```js","const n = 123;","```"].join("\n");
 test("Markdown offsets, rich runs, visible blocks and measured wraps preserve authored source",()=>{

@@ -1793,6 +1793,13 @@ button:disabled{cursor:default;opacity:.45}
 .card-editor:not([data-composing]) .markdown-field[data-empty]::before{content:attr(aria-placeholder);position:absolute;inset:0;color:var(--card-placeholder-ink);pointer-events:none;user-select:none}
 .markdown-field:focus-visible{outline:0}
 .markdown-field .card-block[data-block=space]{line-height:.87}
+.markdown-field [data-block=math]{text-align:center;padding-block:.35em}
+.markdown-math svg{display:inline-block;max-width:100%;height:auto;overflow:visible;fill:currentColor;cursor:text;user-select:none}
+.markdown-math:not([data-editing]) .math-source{display:inline-block;width:0;height:0;line-height:0;font-size:0;white-space:pre}
+.markdown-math[data-editing] .math-source{margin-inline-start:.4em;background:color-mix(in srgb,currentColor 9%,transparent);font-family:Consolas,monospace}
+[data-block=math] .markdown-math[data-editing] .math-source{display:block;margin:.3em 0 0;text-align:left}
+.markdown-math:hover svg{outline:1px solid color-mix(in srgb,currentColor 28%,transparent);outline-offset:2px}
+.math-error{text-decoration:underline wavy #da653c;text-underline-offset:.15em}
 .markdown-content{position:relative}
 .canvas-code-copies,.markdown-code-copies{position:absolute;inset:0;pointer-events:none}
 .canvas-code-copies{z-index:0}

@@ -17,6 +17,7 @@ import zipfile
 from playwright.sync_api import expect, sync_playwright
 from workspace_browser_controls import open_header_disclosure, open_object_menu, open_object_section
 from project_test_utils import project_payload
+from markdown_math_browser import verify_markdown_math
 from shared_workspace_browser import verify_shared_workbench
 
 
@@ -3008,6 +3009,8 @@ def verify_web(browser):
                 verify_element_notes(context, address)
         finally:
             server.terminate()
+    with browser.new_context(offline=True, accept_downloads=True) as context:
+        verify_markdown_math(context, preview_file().as_uri())
     with browser.new_context(offline=True, accept_downloads=True) as context:
         verify(context, preview_file().as_uri())
     with browser.new_context(offline=True, accept_downloads=True) as context:

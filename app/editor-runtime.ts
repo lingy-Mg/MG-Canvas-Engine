@@ -1745,7 +1745,13 @@ function placeFormattingOverlay(previewingConnection=false){
     ?height:el.getBoundingClientRect().top-rect.top));
   const barSpace={...available,bottom:Math.min(available.bottom,dockTop-6)};
   const touch=touchLayout.matches;
-  const editArea=touch&&barSpace.bottom>available.top+100?barSpace:available;
+  // Keep the Markdown source switch clear of both floating toolbars on tall documents.
+  const markdown=textOverlay.card?.item.content.kind==="markdown";
+  let editArea=(touch||markdown)&&barSpace.bottom>available.top+100?barSpace:available;
+  if(markdown&&editArea.bottom-editArea.top>180){
+    const space=(formatBar.root.offsetHeight||38)+18;
+    editArea=panel&&compactPanels?.matches?{...editArea,bottom:editArea.bottom-space}:{...editArea,top:editArea.top+space};
+  }
   textOverlay.place(editor.camera,editArea,activeTheme,textOverlay.card?view.labelBackdrop(textOverlay.card.item.id):undefined,touch);
   formatBar.docked=Boolean(panel&&compactPanels?.matches);
   formatBar.sheet=compactProperties.matches;
