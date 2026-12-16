@@ -533,8 +533,8 @@ def verify_right_pan(page):
     def read():
         return page.evaluate("async () => (await mgCanvasTools.callTool('canvas_read')).structuredContent")
 
-    canvas.press("t")
-    tool = page.locator("#tool-text")
+    tool = page.locator("#tool-table")
+    tool.click()
     expect(tool).to_have_attribute("aria-pressed", "true")
     before = read()
     camera = before["viewport"]
@@ -622,8 +622,28 @@ def verify_sticky_escape(page):
     before = count()
     original = "预约会议\n写到一半"
     revised = original + "，继续补充"
+    expect(page.locator("#tool-text, #phone-text")).to_have_count(0)
+    canvas.press("t")
+    expect(page.locator("#tool-sticky")).to_have_attribute("aria-pressed", "true")
+    expect(page.locator("#paper-transparent")).to_be_checked()
+    canvas.press("Escape")
     page.locator("#tool-sticky").click()
+    paper = page.locator("#sticky-palette")
+    paper.get_by_role("radio", name="无底色", exact=True).click()
+    expect(canvas).to_be_focused()
+    canvas.hover(position={"x": 510, "y": 250})
+    ghost = page.locator("#placement-preview")
+    expect(ghost).to_have_css("stroke", "none")
+    expect(ghost).to_have_css("background-color", "rgba(0, 0, 0, 0)")
     canvas.click(position={"x": 510, "y": 250})
+    expect(field).to_be_focused()
+    expect(page.locator(".card-editor")).to_have_css("background-color", "rgba(0, 0, 0, 0)")
+    bar = page.locator("#text-format-bar")
+    bar.get_by_role("button", name="便签纸色 · 天蓝").click()
+    expect(page.locator(".card-editor")).to_have_css("background-color", "rgb(205, 229, 253)")
+    bar.get_by_role("button", name="便签纸色 · 无底色").click()
+    bar.get_by_role("button", name="字色 · 蓝色", exact=True).click()
+    expect(field).to_have_css("color", "rgb(53, 103, 189)")
     field.fill(original)
     field.dispatch_event("compositionstart")
     field.press("Escape")
@@ -636,6 +656,10 @@ def verify_sticky_escape(page):
     page.wait_for_timeout(60)
     field.press("Escape")
     expect(canvas).to_be_focused()
+    note = page.evaluate("""async () => (await mgCanvasTools.callTool('canvas_read',
+        {scope:'selection',detail:'full'})).structuredContent.objects[0].object""")
+    assert note["content"]["kind"] == "sticky" and note["label"] == original
+    assert note["fill"] == "transparent" and note["strokeWidth"] == 0 and note["content"]["color"] == "#3567bd"
     canvas.press("F2")
     expect(field).to_have_value(original)
     field.fill(revised)
@@ -1027,12 +1051,12 @@ def verify_native_shell(page):
     zoom_out, reset, zoom_in = (zoom.locator(selector) for selector in ("#zoom-out", "#zoom-reset", "#zoom-in"))
     ratio = reset.locator("#zoom-read")
     fit = navigation.locator("#fit")
-    main_keys = ["V", "H", "C", "M", "T", "P"]
+    main_keys = ["V", "H", "C", "M", "P"]
     for width in (1280, 801, 800, 480, 400, 320):
         page.set_viewport_size({"width": width, "height": 420 if width <= 480 else window["height"]})
         verify_dock_keys(page, "main-tools", main_keys if width > 800 else ["V", "H"])
         if width > 800:
-            expect(page.locator("#main-tools .tool:visible")).to_have_count(14)
+            expect(page.locator("#main-tools .tool:visible")).to_have_count(13)
             expect(page.locator("#main-tools .dock-history")).to_be_hidden()
         board = canvas.bounding_box()
         nav = navigation.bounding_box()
@@ -2368,6 +2392,17 @@ def verify_mixed_tools(page, invoke):
     canvas.press("Control+z")
     assert len(item("grid")["cells"]) == 3
     select(443, 302, "便签")
+    original_note = item("note")
+    panel.get_by_role("button", name="便签纸色 · 无底色", exact=True).click()
+    assert item("note") == dict(original_note, fill="transparent", strokeWidth=0)
+    expect(bar.locator('[data-paint-value="transparent"]')).to_have_attribute("aria-pressed", "true")
+    panel.locator('[data-custom="content-type"] > summary').click()
+    panel.locator('[data-text-color="#3567bd"]').click()
+    assert item("note")["content"]["color"] == "#3567bd"
+    expect(bar.get_by_role("button", name="字色 · 蓝色", exact=True)).to_have_attribute("aria-pressed", "true")
+    canvas.press("Control+z")
+    canvas.press("Control+z")
+    assert item("note") == original_note
     panel.locator('[data-paint-value="#cde5fd"]').click()
     expect(bar.locator('[data-paint-value="#cde5fd"]')).to_have_attribute("aria-pressed", "true")
     panel.locator('[name="contentAlign"][value="center"]').check()
@@ -2453,7 +2488,7 @@ def verify_mixed_tools(page, invoke):
     canvas.press("Escape")
     expect(panel.locator("#mind-panel-title")).to_have_text("流程节点属性")
     expect(panel).to_be_visible()
-    for tool in ("sticky", "document", "table", "text", "connect", "ink", "path"):
+    for tool in ("sticky", "document", "table", "connect", "ink", "path"):
         page.locator("#tool-" + tool).click()
         expect(panel).to_be_hidden()
         expect(bar).to_be_hidden()

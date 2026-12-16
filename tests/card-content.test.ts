@@ -3,13 +3,13 @@ import assert from "node:assert/strict";
 import {assertDocument,isCard,resolveEndpoint} from "../core/document.ts";
 import {formatMarkdown,markdownState} from "../features/markdown-format.ts";
 import {validCardStyle} from "../core/card.ts";
-import {cardBlocks,cardInk,cardLayout,cardOffsetAt,formulaFor,newCard,newFittedSticky} from "../features/card-content.ts";
+import {cardBlocks,cardInk,cardLayout,cardOffsetAt,defaultStickyFill,formulaFor,newCard,newFittedSticky,withCardPaper} from "../features/card-content.ts";
 import {captureClipboard,decodeClipboard,encodeClipboard,pasteClipboard} from "../features/clipboard.ts";
 import {free,newConnector,shapePorts} from "../features/flow.ts";
 import {AssetVault} from "../features/image-assets.ts";
 import {MAX_TEXT_LENGTH} from "../features/plain-text.ts";
 import {createText} from "../features/standalone.ts";
-import {convertTextAndSticky} from "../features/text-conversion.ts";
+import {convertTextAndSticky,textConversionTarget} from "../features/text-conversion.ts";
 import {decodeProject,encodeProject} from "../platform/project.ts";
 import {buildScene} from "../scene/board.ts";
 import {EditorSession} from "../session/editor.ts";
@@ -133,7 +133,7 @@ test("a text-fitted sticky sizes to the widest row and soft-wraps only above its
   assert.equal(wide.height,wrapped.height);
 });
 
-test("independent text and sticky conversion keep the same layer, source and typography through history and project reopen",()=>{
+test("legacy text can become a sticky and switch paper without replacing the layer or reflowing",()=>{
   const editor=new EditorSession(demo,{offset:{x:0,y:0},zoom:1}),vault=new AssetVault();
   const text={...createText({x:37,y:64}),text:"第一行\n\n  **原样** \n",rotation:.3,background:"#d3e5c6",
     fontSize:22,fontFamily:"simsun" as const,fontWeight:700 as const,italic:true,align:"right" as const};
@@ -149,16 +149,18 @@ test("independent text and sticky conversion keep the same layer, source and typ
   editor.undo();assert.strictEqual(editor.doc,original);editor.redo();assert.strictEqual(editor.doc,converted);
 
   assert(convertTextAndSticky(editor,note.id,"text"));
-  const restored=editor.doc,standalone=restored.objects[text.id];
-  assert(standalone.kind==="text");
-  for(const key of ["text","rotation","background","fontSize","fontFamily","fontWeight","italic","align"] as const)assert.equal(standalone[key],text[key]);
-  assert.deepEqual(standalone.at,text.at);
+  const restored=editor.doc,plain=restored.objects[text.id];
+  assert.deepEqual(plain,{...note,fill:"transparent",strokeWidth:0});
+  assert.equal(textConversionTarget(plain),"paper");
+  assert(!convertTextAndSticky(editor,note.id,"text"));assert.strictEqual(editor.doc,restored);
   assert.deepEqual(restored.order,original.order);assert.deepEqual(editor.selectedIds,[text.id]);
   assert.deepEqual(decodeProject(encodeProject(restored,vault)).document,JSON.parse(JSON.stringify(restored)));
   editor.undo();assert.strictEqual(editor.doc,converted);editor.redo();assert.strictEqual(editor.doc,restored);
+  assert(convertTextAndSticky(editor,note.id,"paper"));
+  assert.deepEqual(editor.doc.objects[text.id],{...note,fill:defaultStickyFill});
 });
 
-test("sticky conversion leaves protected layers, group membership, bindings and oversized source intact",()=>{
+test("switching paper respects protected layers and preserves group membership, bindings and long source",()=>{
   const editor=new EditorSession(demo,{offset:{x:0,y:0},zoom:1}),note=newFittedSticky({x:30,y:50},"便签");
   const commit=(patches:Parameters<EditorSession["commitEdit"]>[0]["patches"])=>editor.commitEdit({label:"准备",patches},editor.generation);
   assert(commit([{op:"putObject",value:note}]));
@@ -169,19 +171,39 @@ test("sticky conversion leaves protected layers, group membership, bindings and 
   assert.strictEqual(editor.history,ready);
   const line=newConnector(shapePorts(note)[0].end,free({x:500,y:900}),"straight");
   assert(commit([{op:"putObject",value:line}]));
-  const connected=editor.history;
-  assert.throws(()=>convertTextAndSticky(editor,note.id,"text"),/解除便签的连线/);
-  assert.strictEqual(editor.history,connected);
   const member=demo.order.find(id=>demo.objects[id].kind==="shape")!;
   assert(commit([{op:"setFlowGroups",members:{"sticky-group":[note.id,member]}}]));
-  const grouped=editor.history;
-  assert.throws(()=>convertTextAndSticky(editor,note.id,"text"),/取消便签所在的流程分组/);
-  assert.strictEqual(editor.history,grouped);
+  const grouped=editor.doc;
+  assert(convertTextAndSticky(editor,note.id,"text"));
+  assert.deepEqual(editor.doc.objects[note.id],{...note,fill:"transparent",strokeWidth:0});
+  assert.deepEqual(editor.doc.flowGroups,grouped.flowGroups);
+  assert.deepEqual(editor.doc.objects[line.id],line);
+  assert.deepEqual(resolveEndpoint(editor.doc,line.from),resolveEndpoint(grouped,line.from));
+  editor.undo();assert.strictEqual(editor.doc,grouped);
   const long={...note,id:"long-sticky",label:"a".repeat(MAX_TEXT_LENGTH+1)};
   assert(commit([{op:"putObject",value:long}]));
-  const oversized=editor.history;
-  assert.throws(()=>convertTextAndSticky(editor,long.id,"text"),/独立文字最多/);
-  assert.strictEqual(editor.history,oversized);
+  assert(convertTextAndSticky(editor,long.id,"text"));
+  assert.deepEqual(editor.doc.objects[long.id],{...long,fill:"transparent",strokeWidth:0});
+});
+
+test("paperless notes keep their custom text color and copy as borderless editable stickies",()=>{
+  const editor=new EditorSession(demo),vault=new AssetVault();
+  const note=newCard("sticky",{x:90,y:112},"中文\n**原样**","transparent");
+  const plain={...note,content:{...note.content,color:"#3567bd",italic:true}};
+  assert.equal(plain.strokeWidth,0);assert.equal(plain.width,360);
+  assert.equal(cardInk(plain,"dark"),plain.content.color);
+  assert.strictEqual(withCardPaper(plain,"transparent"),plain);
+  const paper=withCardPaper(plain,"#c2ebd9");
+  assert.equal(paper.strokeWidth,1);assert.notEqual(cardInk(paper,"dark"),plain.content.color);
+  assert.deepEqual(withCardPaper(paper,"transparent"),plain);
+  const md=newCard("markdown",note.at);
+  assert.deepEqual(withCardPaper(md,"transparent"),{...md,fill:"transparent"});
+  assert(editor.commitEdit({label:"无底色便签",patches:[{op:"putObject",value:plain}]},editor.generation,[plain.id]));
+  const fragment=captureClipboard(editor.doc,[plain.id],vault)!;
+  assert(pasteClipboard(editor,vault,decodeClipboard(encodeClipboard(fragment)),{anchor:{x:700,y:100}}));
+  const copy=editor.doc.objects[editor.selectedIds[0]];
+  assert(isCard(copy));assert.notEqual(copy.id,plain.id);
+  assert.deepEqual(copy,{...plain,id:copy.id,at:copy.at});
 });
 
 test("painted graphemes map back into original nested Markdown and list syntax",()=>{

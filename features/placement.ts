@@ -1,15 +1,14 @@
 import {gridPoint,screenToWorld} from "../core/geometry.ts";
 import type {Camera,Point} from "../core/geometry.ts";
-import {initialDocumentBox,initialStickyBox} from "./card-content.ts";
+import {initialDocumentBox,initialPlainStickyBox,initialStickyBox} from "./card-content.ts";
 import {flowPresets,isFlowPreset} from "./flow.ts";
 import {initialMindMap} from "./mindmap.ts";
 import {layoutMap,topicCornerRadius,topicTier} from "./mindmap-layout.ts";
-import {initialTextBox} from "./standalone.ts";
 import {initialTableBox} from "./table.ts";
 import {initialSectionBox} from "./sections.ts";
 import {SECTION_MAX_SIZE,SECTION_MIN} from "../core/section.ts";
 
-const initialBoxes={sticky:initialStickyBox,markdown:initialDocumentBox,text:initialTextBox,table:initialTableBox,section:initialSectionBox,...flowPresets};
+const initialBoxes={sticky:initialStickyBox,markdown:initialDocumentBox,text:initialPlainStickyBox,table:initialTableBox,section:initialSectionBox,...flowPresets};
 export type PlacementTool=keyof typeof initialBoxes|"mind";
 
 // Measure the same single root as a new draft, without allocating a document ID on hover.

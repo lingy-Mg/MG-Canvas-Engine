@@ -398,7 +398,7 @@ def check_gestures(page, phone):
     touch("touchEnd")
     assert node_position(page, "touch-multi") == before
     assert canvas_tool(page)["revision"] == initial
-    for name in ("text", "table", "section", "sticky", "mind"):
+    for name in ("table", "section", "sticky", "mind"):
         tool(name)
         zoom_gesture()
         assert canvas_tool(page)["revision"] == initial, name
@@ -422,9 +422,10 @@ def check_gestures(page, phone):
     assert len(objects)==2 and objects[-1]["object"]["kind"]=="connector", objects
 
     # Reduce the available height while an input is focused, as a keyboard would.
-    tool("text")
+    tool("sticky")
+    page.locator("#paper-transparent").tap()
     page.touchscreen.tap(x + 40, y + 100)
-    field = page.locator(".text-overlay .inline-text")
+    field = page.locator("textarea.card-input")
     expect(field).to_be_focused()
     field.fill("移动端输入")
     original = page.viewport_size
@@ -530,7 +531,7 @@ def check(browser, width, height, pen_only=False, gestures=False):
             expect(panel).to_be_hidden()
 
         dock = page.locator("#main-tools")
-        default_tools, all_tools = {280: (5, 5), 320: (6, 6), 390: (6, 7), 844: (6, 8)}.get(width, (15, 16 if width < 810 else 17))
+        default_tools, all_tools = {280: (5, 5), 320: (5, 6), 390: (5, 7), 844: (5, 7)}.get(width, (14, 15 if width < 810 else 16))
 
         def check_dock(count):
             visible_tools = dock.locator("button.tool:visible")
@@ -553,7 +554,7 @@ def check(browser, width, height, pen_only=False, gestures=False):
         expect(page.locator("#tool-hand")).to_be_hidden()
         if width == 390:
             page.set_viewport_size({"width": 430, "height": height})
-            check_dock(6)
+            check_dock(5)
             page.set_viewport_size({"width": width, "height": height})
             check_dock(default_tools)
 
@@ -622,7 +623,7 @@ def check(browser, width, height, pen_only=False, gestures=False):
                 expect(page.locator("#sticky-palette")).to_be_visible()
                 expect(page.locator("#tool-select")).to_be_visible()
                 expect(page.locator("#phone-sticky")).to_have_attribute("aria-pressed", "true")
-                check_dock(default_tools)
+                check_dock(min(6, all_tools))
                 page.locator("#tool-select").tap()
                 expect(page.locator("#tool-select")).to_be_hidden()
             menu_open.tap()
@@ -686,16 +687,16 @@ def check(browser, width, height, pen_only=False, gestures=False):
         toggle_navigation(True)
         check_dock(all_tools)
         if compact:
-            expect(page.locator("#phone-connect")).to_be_hidden()
+            expect(page.locator("#phone-connect")).to_be_visible(visible=width >= 320)
         if width == 721:
             page.reload()
             check_dock(all_tools)
             page.locator("#compact-multi").tap()
             expect(page.locator("#tool-multi")).to_have_attribute("aria-pressed", "true")
-            for resized, count in ((809, 16), (810, 17), (721, 16)):
+            for resized, count in ((809, 15), (810, 16), (721, 15)):
                 page.set_viewport_size({"width": resized, "height": height})
                 check_dock(count)
-                expect(page.locator("#compact-multi")).to_be_visible(visible=count == 16)
+                expect(page.locator("#compact-multi")).to_be_visible(visible=count == 15)
             page.locator("#compact-multi").tap()
             expect(page.locator("#tool-multi")).to_have_attribute("aria-pressed", "false")
         if phone:
@@ -793,7 +794,7 @@ def check(browser, width, height, pen_only=False, gestures=False):
             edit_action("phone-object-actions")
             menu = page.locator("#arrange-menu")
             submenu = page.locator("#arrange-submenu")
-            expect(menu.get_by_role("menuitem", name="转换为独立文字", exact=True)).to_be_visible()
+            expect(menu.get_by_role("menuitem", name="设为无底色", exact=True)).to_be_visible()
             trigger = menu.get_by_role("menuitem", name="图层顺序", exact=True)
             trigger.evaluate("el=>{el.dataset.activations=0; el.addEventListener('click',()=>el.dataset.activations++)}")
             trigger.tap()

@@ -284,18 +284,16 @@ def verify(page):
     assert item["at"] == world(view, {"x": view["width"] / 2, "y": view["height"] / 2})
 
     canvas.press("Shift+F10")
-    page.get_by_role("menuitem", name="转换为独立文字", exact=True).click()
-    expect(status).to_contain_text("已转换为独立文字")
+    page.get_by_role("menuitem", name="设为无底色", exact=True).click()
+    expect(status).to_contain_text("已设为无底色")
     expect(canvas).to_be_focused()
     converted = new_item()
-    assert converted["kind"] == "text" and converted["text"] == exact
-    assert (converted["id"], converted["at"]) == (item["id"], item["at"])
+    assert converted == dict(item, fill="transparent", strokeWidth=0)
     canvas.press("Shift+F10")
-    page.get_by_role("menuitem", name="转换为便签", exact=True).click()
-    expect(status).to_contain_text("已转换为便签")
+    page.get_by_role("menuitem", name="恢复浅黄纸色", exact=True).click()
+    expect(status).to_contain_text("已恢复浅黄纸色")
     restored = new_item()
-    assert restored["content"]["kind"] == "sticky" and restored["label"] == exact
-    assert (restored["id"], restored["width"], restored["height"]) == (item["id"], width, item["height"])
+    assert restored == item
     page.locator("#undo").click()
     assert new_item() == converted
     page.locator("#undo").click()

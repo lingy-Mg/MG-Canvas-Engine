@@ -84,7 +84,7 @@ function paint(model:ToolbarModel,ink:boolean,value:string,gesture?:FormatGestur
 }
 function PaintOptions({model,ink}:ModelProps&{ink:boolean}){
   const {values,backgroundColors}=model.target!,color=ink?values.color:values.background??"transparent";
-  const selected=ink&&values.autoInk?"auto":color.toLowerCase(),mode=ink?"auto":"transparent",label=ink?"自动字色":"透明背景";
+  const selected=ink&&values.autoInk?"auto":color.toLowerCase(),mode=ink?"auto":"transparent",label=ink?"自动字色":model.target!.layout==="sticky"?"无底色":"透明背景";
   const gesture=useRef<FormatGesture>({});
   return <><Choice label={label} pressed={selected===mode} onClick={()=>paint(model,ink,mode)}>{label}</Choice>
     {(ink?colors:backgroundColors??colors).map(value=><Choice label={value} key={value} className="format-swatch" style={swatch(value)}
@@ -154,9 +154,9 @@ export function FormatControls({model}:ModelProps){
     {caps.includes("list")&&<Group name="list" label="列表" caption="列表">{([["bullet","项目符号"],["number","编号列表"],["plain","普通段落"]] as const).map(([list,label])=>
       <Choice key={list} label={label} onClick={()=>model.apply({list})}>{label}</Choice>)}</Group>}{caps.includes("link")&&<Group name="link" label="链接"><LinkForm model={model}/></Group>}</>;
   const font=fontChoices[t.values.fontFamily],sticky=layout==="sticky",table=layout==="table";
-  return <>{!sticky&&<Group name="family" label="字体"><Menu model={model} name="family" label="选择字体" style={{fontFamily:font.stack}}>{font.label}</Menu></Group>}
-    <Faces model={model} keys={sticky?["bold"]:table?faces:["bold","italic"]}/><Align model={model}/><Sizes model={model}/>
-    {!sticky&&<QuickPaint model={model} ink>{table&&<Menu model={model} name="ink" label="更多字色">⋯</Menu>}</QuickPaint>}
+  return <>{caps.includes("family")&&<Group name="family" label="字体"><Menu model={model} name="family" label="选择字体" style={{fontFamily:font.stack}}>{font.label}</Menu></Group>}
+    <Faces model={model} keys={faces.filter(key=>caps.includes(key))}/><Align model={model}/><Sizes model={model}/>
+    {caps.includes("ink")&&<QuickPaint model={model} ink>{(table||sticky)&&<Menu model={model} name="ink" label="更多字色">⋯</Menu>}</QuickPaint>}
     {!table&&<QuickPaint model={model} ink={false}>{sticky?<Menu model={model} name="background" label="更多纸色">⋯</Menu>:
       <Menu model={model} name="colors" label="更多颜色">⋯</Menu>}</QuickPaint>}</>;
 }

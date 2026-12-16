@@ -921,6 +921,8 @@ button:disabled{cursor:default;opacity:.45}
 .sticky-palette{gap:1px}
 .sticky-swatch{display:grid;place-items:center;flex:none;width:var(--toolbar-control-height);height:var(--toolbar-control-height);padding:0;border:0;border-radius:var(--toolbar-control-radius);background:transparent}
 .sticky-swatch span{width:17px;height:17px;border:1px solid color-mix(in srgb,var(--text) 28%,transparent);border-radius:4px}
+.sticky-swatch[data-color=transparent]{width:auto;grid-auto-flow:column;gap:5px;padding:0 8px;white-space:nowrap}
+.sticky-swatch[data-color=transparent] span{background:linear-gradient(135deg,transparent 45%,#bd4b65 46% 53%,transparent 54%),var(--well)}
 .sticky-swatch:hover{background:var(--hover)}
 /* Placement stays above the drawing, below controls and outside hit testing. */
 #placement-preview{
@@ -934,7 +936,7 @@ button:disabled{cursor:default;opacity:.45}
 .placement-shape polygon,#placement-preview:is([data-kind=decision],[data-kind=triangle]) rect,
 #placement-preview:is([data-kind=connector],[data-kind=path],[data-kind=ink]) .placement-shape{display:none}
 #placement-preview[data-kind=decision] .diamond,#placement-preview[data-kind=triangle] .triangle{display:block}
-#placement-preview[data-hint]::before,#placement-preview[data-kind=text]::before{
+#placement-preview[data-hint]::before{
   content:attr(data-hint);position:absolute;inset:0;z-index:1;display:grid;place-items:center;overflow:hidden
 }
 #placement-preview:is([data-kind=sticky],[data-kind=markdown]){
@@ -943,10 +945,7 @@ button:disabled{cursor:default;opacity:.45}
 #placement-preview:is([data-kind=sticky],[data-kind=markdown])::before{
   place-items:start;padding:var(--paper-padding);line-height:1.5
 }
-#placement-preview[data-kind=text]{background:color-mix(in srgb,var(--soft) 55%,transparent)}
-#placement-preview[data-kind=text]::before{
-  content:"输入文字";justify-items:start;inset:10% 0 10% .2em;line-height:1.1;padding-left:.3em;border-left:2px solid var(--focus)
-}
+#placement-preview[data-plain]{stroke:none;box-shadow:none}
 #placement-preview[data-kind=section]{background:color-mix(in srgb,var(--focus) 8%,transparent)}
 #placement-preview[data-kind=section]::before{
   justify-items:start;height:var(--section-preview-header);padding-inline:.9em;

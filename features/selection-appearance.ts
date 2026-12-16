@@ -7,7 +7,7 @@ import type { EditorSession } from "../session/editor.ts";
 import { moveObjects, movePatches } from "../session/transform.ts";
 import {planBoardMove} from "../scene/section-move.ts";
 import type { MovePlan } from "../session/transform.ts";
-import {fittedCard} from "./card-content.ts";
+import {fittedCard,withCardPaper} from "./card-content.ts";
 import {planTextStyle} from "./standalone.ts";
 import {withPathAppearance} from "./vector-path.ts";
 
@@ -125,6 +125,8 @@ export class SelectionProperties {
             if(!next)return;
             updated=next;
           }else return;
+        }else if(key==="fill"&&isCard(updated)&&typeof value==="string"){
+          updated=withCardPaper(updated,value);
         }else if(key==="fill"&&updated.kind==="path"&&typeof value==="string"){
           const next=withPathAppearance(updated,updated.stroke,updated.strokeWidth,value==="transparent"?undefined:value);
           if(!next)return;

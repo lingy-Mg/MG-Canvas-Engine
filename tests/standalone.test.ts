@@ -9,7 +9,6 @@ import { AssetCapacityError,AssetVault,inspectImage,MAX_IMAGE_BYTES } from "../f
 import type { ImageHeader } from "../features/image-assets.ts";
 import { createText,deleteStandalone,duplicateStandalone,importStandalone,moveStandaloneLayer,referencedAssetIds,saveText,setTextStyle } from "../features/standalone.ts";
 import { editKey,plainText,textFrame,textHeight,wrapPlainText } from "../features/plain-text.ts";
-import {placementBox} from "../app/text-placement.ts";
 import {localToWorld} from "../core/geometry.ts";
 import type {BoardDocument} from "../core/document.ts";
 import { decodeProject, encodeProject } from "../platform/project.ts";
@@ -44,15 +43,14 @@ test("placing an empty text box is immediately durable and only its uninterrupte
   e.undo();assert.strictEqual(e.doc,separate);
 });
 
-test("a T text box keeps its preview width for short, multiline and wrapped input, then respects manual width",()=>{
-  const e=newEditor(),box=placementBox("text",point(274,182),{zoom:1.65,offset:point(74,-52)}),item=createText(box.at);
-  assert.deepEqual([item.width,item.height],[box.width,box.height]);
+test("legacy text keeps its width for short, multiline and wrapped input, then respects manual width",()=>{
+  const e=newEditor(),item=createText(point(121,142));
   assert(e.commitEdit({label:"放置文字",patches:[{op:"putObject",value:item}]},e.generation,[item.id]));
   assert(saveText(e,e.generation,item,"中文短句",false,true,e.history));
   const short=e.doc.objects[item.id];assert(short.kind==="text");assert.equal(short.width,360);
   const first="这是一段正常宽度的中文文本",second="English words with spaces ".repeat(6),value=first+"\n"+second;
   assert(saveText(e,e.generation,short,value));
-  const long=e.doc.objects[item.id];assert(long.kind==="text");assert.equal(long.width,box.width);
+  const long=e.doc.objects[item.id];assert(long.kind==="text");assert.equal(long.width,item.width);
   const rows=wrapPlainText(value,long.width,long.fontSize,long);
   assert.equal(rows[0],first);assert.equal(rows.slice(1).join(""),second);assert(rows.length>2);
   assert.equal(long.height,textHeight(value,long.width,long.fontSize,long));

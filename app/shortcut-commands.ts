@@ -1,7 +1,7 @@
 import {geometryArrangeGroups,layerArrangeGroup} from "./desktop-menus.ts";
 import {connectionMenus} from "./connector-options.ts";
 import {inkColors} from "./ink-toolbar.ts";
-import {paperSwatches} from "./text-placement.ts";
+import {paperColors,paperControlId} from "./text-placement.ts";
 import {mindLayoutLabels} from "./mind-structure-options.ts";
 
 // Disjoint contexts can reuse a chord, e.g. Enter on a group, a topic and a path.
@@ -23,7 +23,7 @@ export function shortcutCommands(platform:ShortcutPlatform){
     ["tool-select","选择","V"],["tool-hand","平移","H"],["tool-multi","多选"],["tool-shapes","图形工具"],
     ["shape-process","矩形 · 流程","R"],["shape-decision","菱形 · 判断"],["shape-triangle","三角形"],
     ["shape-line","自由直线","L"],["shape-arrow","箭头"],["tool-connect","连接","C"],["tool-mind","脑图","M"],
-    ["tool-text","文字","T"],["tool-document","Markdown 文档"],["tool-sticky","便签"],["tool-table","表格"],
+    ["tool-document","Markdown 文档"],["tool-sticky","便签"],["tool-text","无底色便签（文字）","T"],["tool-table","表格"],
     ["tool-section","区域框"],["tool-path","路径"],["tool-ink","手写","P"],["tool-image","导入图片"],
     ["tool-element-notes","元素或画板备注",undefined,board|outline],
   ],tools);
@@ -36,7 +36,7 @@ export function shortcutCommands(platform:ShortcutPlatform){
     ["board-notes","查看全部画板备注"],["add-text","在指针处添加文字"],["add-section","在指针处添加区域框"],
     ["context-menu","打开右键菜单","Shift+F10 ContextMenu",board|outline],
     ["wrap-section","为选区创建区域框"],["select-section-contents","选择区域内对象"],
-    ["convert-text","文字与便签互转"],["convert-markdown","脑图与 Markdown 文档互转"],
+    ["convert-text","切换便签底色或将文字转为便签"],["convert-markdown","脑图与 Markdown 文档互转"],
     ["copy-markdown","复制对象或分支为 Markdown"],["copy-board-markdown","复制整板为 Markdown"],
     ["download-attachment","下载附件","Enter",attachment],
   ]);
@@ -133,6 +133,6 @@ export function shortcutCommands(platform:ShortcutPlatform){
     ["ink-pen","普通笔"],["ink-highlighter","荧光笔"],["ink-eraser","笔迹橡皮"],["ink-thin","细笔触"],["ink-thick","粗笔触"],
     ["ink-finger","手指书写"],...inkColors.map(([name,color])=>["ink-swatch-"+color.slice(1),"笔色 · "+name] as const),
   ]);
-  add("便签",paperSwatches.map(([name,color])=>["paper-"+color.slice(1),"纸色 · "+name] as const));
+  add("便签",paperColors.map(([name,color])=>[paperControlId(color),"纸色 · "+name] as const));
   return commands;
 }

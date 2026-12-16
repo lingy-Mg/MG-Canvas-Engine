@@ -1,7 +1,7 @@
 import {isHexPaint} from "../core/document.ts";
 import type {BoardDocument,CardObject} from "../core/document.ts";
 import type {CellStyle,TableObject} from "../core/table.ts";
-import {cardInk,fittedCard} from "../features/card-content.ts";
+import {cardInk,fittedCard,isPlainSticky} from "../features/card-content.ts";
 import {formatCells,rangeEdges} from "../features/table.ts";
 import type {CellRange} from "../features/table.ts";
 import {standaloneInk} from "../platform/theme.ts";
@@ -103,11 +103,17 @@ export function contentAppearance(editor:EditorSession,item:CardObject|TableObje
   const family=fontPicker(detail,read(doc()).fontFamily??"system",el=>live.write(el,"修改字体",d=>change(d,{fontFamily:family.value}),false));
   live.watch(()=>family.set(mixed(doc(),"fontFamily")?undefined:read(doc()).fontFamily??"system"));
   live.number(detail,"contentSize","字号",fontSize,resize,6,160,false,1).placeholder="不同值";
-  if(!sticky){
-    textPaintControls(live,doc,detail,"contentInk",d=>mixed(d,"color")?undefined:read(d).ink,
-      d=>!mixed(d,"color")&&read(d).automatic,
-      (d,color)=>change(d,color?{colorMode:"custom",color}:{colorMode:"auto"}));
-    paper();
+  const inkFields=sticky?document.createElement("div"):detail;
+  if(sticky){
+    inkFields.style.display="contents";detail.append(inkFields);
+    live.watch(()=>{
+      const value=current(doc());
+      inkFields.hidden=value.kind==="table"||!isPlainSticky(value);
+    });
   }
+  textPaintControls(live,doc,inkFields,"contentInk",d=>mixed(d,"color")?undefined:read(d).ink,
+    d=>!mixed(d,"color")&&read(d).automatic,
+    (d,color)=>change(d,color?{colorMode:"custom",color}:{colorMode:"auto"}));
+  if(!sticky)paper();
   return {parts,syncTheme(next:WorkspaceTheme){theme=next;live.sync();}};
 }

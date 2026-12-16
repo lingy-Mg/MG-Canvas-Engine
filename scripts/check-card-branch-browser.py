@@ -472,6 +472,7 @@ def check(page, url, shots=None):
     before=get()
     page.mouse.click(285,174)
     canvas.press("t")
+    expect(palette.get_by_role("radio",name="无底色")).to_be_checked()
     expect(ghost).to_be_visible()
     zoom_and_pan(335,182)
     page.mouse.move(390,212)
@@ -487,22 +488,26 @@ def check(page, url, shots=None):
     page.locator("#tool-sticky").click()
     page.mouse.move(412,221)
     expect(ghost).to_be_visible()
-    page.locator("#tool-text").click()
-    expect(palette).to_be_hidden()
+    palette.get_by_role("radio",name="浅黄").click()
+    expect(ghost).to_have_css("background-color","rgb(249, 231, 166)")
+    palette.get_by_role("radio",name="无底色").click()
+    expect(palette).to_be_visible()
     page.mouse.move(472,278)
-    expect(ghost).to_have_attribute("data-kind","text")
+    expect(ghost).to_have_attribute("data-kind","sticky")
     expect(ghost).to_be_visible()
-    assert not ghost.evaluate("e=>e.hasAttribute('data-hint')")
+    expect(ghost).to_have_css("stroke","none")
+    expect(ghost).to_have_css("background-color","rgba(0, 0, 0, 0)")
     actual=ghost.bounding_box()
     assert get()==before
     page.mouse.click(472,278)
-    plain=page.locator("textarea.inline-text")
+    plain=page.locator("textarea.card-input")
     assert not errors, errors
     expect(plain).to_be_focused()
-    obj=next(o for o in page.evaluate("readSelection()") if o["kind"]=="text")
+    obj=next(o for o in page.evaluate("readSelection()") if o.get("content",{}).get("kind")=="sticky")
+    assert obj["fill"]=="transparent" and obj["strokeWidth"]==0
     assert math.dist(pos(obj,None,0,0),[actual["x"],actual["y"]])<1.1
     assert abs(actual["width"]-obj["width"]*page.evaluate("readCamera().then(c=>c.zoom)"))<.1
-    assert obj["width"]==360 and abs(plain.bounding_box()["width"]-actual["width"])<1
+    assert obj["width"]==360 and abs(page.locator(".card-editor").bounding_box()["width"]-actual["width"])<1
     first_line="这是一段正常宽度的中文文本"
     english="English words with spaces "
     plain.fill(first_line)
@@ -516,16 +521,16 @@ def check(page, url, shots=None):
     screenshot("multiline-text-edit")
     page.mouse.click(260,123)
     written=get()["objects"][obj["id"]]
-    assert written["text"]==value and written["width"]==obj["width"]
+    assert written["label"]==value and written["width"]==obj["width"]
     page.mouse.click(*pos(written))
     frame()
-    right=pos(written,None,1,.5)
+    right=pos(written,None,1,1)
     drag(right,[right[0]-110*page.evaluate("readCamera().then(c=>c.zoom)"),right[1]])
     narrowed=get()["objects"][obj["id"]]
-    assert abs(narrowed["width"]-250)<=2 and narrowed["height"]>written["height"] and narrowed["text"]==value
-    page.mouse.click(*pos(narrowed))
+    assert abs(narrowed["width"]-250)<=2 and narrowed["height"]>written["height"] and narrowed["label"]==value
+    canvas.press("F2")
     expect(plain).to_be_focused()
-    assert abs(plain.bounding_box()["width"]-narrowed["width"]*page.evaluate("readCamera().then(c=>c.zoom)"))<1
+    assert abs(page.locator(".card-editor").bounding_box()["width"]-narrowed["width"]*page.evaluate("readCamera().then(c=>c.zoom)"))<1
     page.keyboard.press("Escape")
     page.locator("#undo").click()
     assert get()["objects"][obj["id"]]==written
@@ -623,7 +628,7 @@ def check(page, url, shots=None):
     page.keyboard.press("Backspace")
     assert field.evaluate("e=>e.matches(':placeholder-shown')")
     toolbar.get_by_role("button",name="更多纸色").click()
-    toolbar.get_by_role("button",name="透明背景",exact=True).click()
+    toolbar.get_by_role("button",name="无底色",exact=True).click()
     page.locator("#tool-select").click()
     empty=save_reopen()
     assert len(empty["order"])==2 and all(o["label"]=="" for o in empty["objects"].values())

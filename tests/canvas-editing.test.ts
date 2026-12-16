@@ -136,9 +136,10 @@ test("committed subpixel ink keeps its exact centerline and small pressure chang
   }
 });
 test("empty cards show editable hints on the canvas only, with their real authoring dimensions and contrast",()=>{
-  for(const kind of ["markdown","sticky"] as const){
-    const preview=placementBox(kind,{x:285,y:122},{zoom:.65,offset:{x:-85,y:185}});
-    const card=newCard(kind,preview.at,"","transparent");
+  for(const tool of ["markdown","sticky","text"] as const){
+    const kind=tool==="text"?"sticky":tool;
+    const preview=placementBox(tool,{x:285,y:122},{zoom:.65,offset:{x:-85,y:185}});
+    const card=newCard(kind,preview.at,"",tool==="sticky"?undefined:"transparent");
     assert.deepEqual([card.width,card.height],[preview.width,preview.height]);
     assert.equal(cardLayout(card).glyphs.length,0);
     const glyphs=cardDisplayLayout(card).glyphs;
@@ -148,7 +149,11 @@ test("empty cards show editable hints on the canvas only, with their real author
     const scene=buildScene({...demo,order:[card.id],objects:{[card.id]:card}});
     for(const theme of ["light","dark"] as const){
       const {texts,textColors}=recorded(scene,undefined,theme,true);
-      for(const g of glyphs){assert(texts.has(g.text));assert(contrastRatio(textColors.get(g.text)!,canvasThemes[theme].bg)!>=4.5);}
+      for(const g of glyphs){assert(texts.has(g.text));assert(contrastRatio(textColors.get(g.text)!,card.fill==="transparent"?canvasThemes[theme].bg:card.fill)!>=4.5);}
+      if(tool==="text"){
+        const paint=recorded(scene,undefined,theme,true);
+        assert(!paint.fills.has(card.fill));assert(!paint.strokes.some(stroke=>stroke.color===card.stroke));
+      }
       assert.equal(recorded(scene,undefined,theme).texts.size,0);
       assert.equal(recorded(scene,{objectId:card.id},theme,true).texts.size,0);
     }

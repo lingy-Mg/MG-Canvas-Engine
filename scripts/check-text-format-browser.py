@@ -504,9 +504,9 @@ def live_field_recovery(page):
 def new_text_theme(page):
     page.emulate_media(color_scheme="light")
     set_workspace_theme(page, "system")
-    page.locator("#tool-text").click()
+    page.locator("#canvas").press("t")
     page.locator("#canvas").click(position={"x":82,"y":165})
-    edit=page.locator("textarea.inline-text")
+    edit=page.locator("textarea.card-input")
     edit.fill("新文字 New 09")
     for mode,ink in (("dark","rgb(238, 243, 252)"),("light","rgb(29, 43, 67)")):
         page.emulate_media(color_scheme=mode)
@@ -515,11 +515,11 @@ def new_text_theme(page):
         expect(edit).to_have_css("-webkit-text-stroke-width","0px")
     edit.press("Control+Enter")
     ticks(page)
-    assert page.evaluate("window.paints['新文字 New 09'].ink")=="#1d2b43"
+    assert page.evaluate("window.paints['新文字'].ink")=="#1d2b43"
     page.emulate_media(color_scheme="dark")
     expect(page.locator("html")).to_have_attribute("data-workspace-theme","dark")
     ticks(page)
-    assert page.evaluate("window.paints['新文字 New 09'].ink")=="#eef3fc"
+    assert page.evaluate("window.paints['新文字'].ink")=="#eef3fc"
 
 
 def main():

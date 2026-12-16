@@ -116,6 +116,18 @@ test("automatic and explicit ink remain distinct for a selection even with ident
   e.undo();assert.equal(e.doc,before);
 });
 
+test("clearing a mixed selection's fill removes only sticky borders and undoes in one step",()=>{
+  const e=new EditorSession(demo,camera),note=newCard("sticky",{x:0,y:0},"便签");
+  const doc=newCard("markdown",{x:500,y:0},"# 文档");
+  assert(e.commitEdit({label:"fixture",patches:[{op:"putObject",value:note},{op:"putObject",value:doc}]},e.generation));
+  const form=pick(e,note.id,doc.id),before=e.doc;
+  assert(form.apply(edits(["fill","transparent"])));
+  assert.deepEqual(e.doc.objects[note.id],{...note,fill:"transparent",strokeWidth:0});
+  assert.deepEqual(e.doc.objects[doc.id],{...doc,fill:"transparent"});
+  assert(!pick(e,note.id,doc.id).apply(edits(["fill","transparent"])));
+  e.undo();assert.strictEqual(e.doc,before);
+});
+
 test("shared font size reflows the selected text and cards in a single undoable edit",()=>{
   const e=new EditorSession(demo,camera),note=newCard("sticky",{x:0,y:0},"长内容".repeat(32));
   const doc=newCard("markdown",{x:100,y:0},"# 标题");

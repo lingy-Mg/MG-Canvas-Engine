@@ -145,7 +145,7 @@ function cardSurface(item:CardObject,theme:WorkspaceTheme,backdrop?:string){
   return item.fill==="transparent"&&backdrop?backdrop:labelSurface(item.fill,theme);
 }
 export function cardInk(item:CardObject,theme:WorkspaceTheme,backdrop?:string){
-  return (item.content.kind==="markdown"&&item.content.color)||diagramInk(cardSurface(item,theme,backdrop),theme);
+  return ((item.content.kind==="markdown"||isPlainSticky(item))&&item.content.color)||diagramInk(cardSurface(item,theme,backdrop),theme);
 }
 export function cardPlaceholderInk(item:CardObject,theme:WorkspaceTheme,backdrop?:string){
   const surface=cardSurface(item,theme,backdrop);
@@ -279,14 +279,27 @@ export const initialStickyBox=Object.freeze({width:216,height:188});
 export const initialDocumentBox=Object.freeze({width:470,height:240});
 export const initialCardFontSizes={sticky:19,markdown:16} as const;
 export const defaultStickyFill="#f9e7a6",defaultMarkdownFill="#fcfdff";
+// A new text note starts one line tall. Changing paper later keeps the user's box.
+const plainWidth=360,plainSize=initialCardFontSizes.sticky;
+export const initialPlainStickyBox=Object.freeze({width:plainWidth,height:Math.ceil(2*cardPadding("sticky",plainWidth,plainSize)+plainSize*1.5)});
+export function isPlainSticky(item:CardObject){
+  return item.content.kind==="sticky"&&item.fill==="transparent"&&item.strokeWidth===0;
+}
+export function withCardPaper(item:CardObject,fill:string):CardObject{
+  if(item.content.kind==="sticky"){
+    if(fill==="transparent"&&!isPlainSticky(item))return {...item,fill,strokeWidth:0};
+    if(fill!=="transparent"&&isPlainSticky(item))return {...item,fill,strokeWidth:1};
+  }
+  return item.fill===fill?item:{...item,fill};
+}
 export function fittedCard(item:CardObject):CardObject{
   const height=Math.max(item.height,cardLayout(item).height);return height===item.height?item:{...item,height};
 }
 function cardDraft(kind:CardKind,at:Point,label:string,fill:string):CardObject{
   if(label.length>MAX_CARD_TEXT)throw new Error("内容超过 256 Ki 个字符");
-  const note=kind==="sticky";
-  return {id:allocateId(kind),kind:"shape",shape:"rect",at:gridPoint(at),...(note?initialStickyBox:initialDocumentBox),rotation:0,
-    cornerRadius:note?3:5,fill,stroke:note?"#be9b50":"#b7c5d9",strokeWidth:1,
+  const note=kind==="sticky",plain=note&&fill==="transparent";
+  return {id:allocateId(kind),kind:"shape",shape:"rect",at:gridPoint(at),...(plain?initialPlainStickyBox:note?initialStickyBox:initialDocumentBox),rotation:0,
+    cornerRadius:note?3:5,fill,stroke:note?"#be9b50":"#b7c5d9",strokeWidth:plain?0:1,
     label,content:{kind,fontSize:initialCardFontSizes[kind]}};
 }
 export function newCard(kind:CardKind,at:Point,source="",fill=kind==="sticky"?defaultStickyFill:defaultMarkdownFill):CardObject{

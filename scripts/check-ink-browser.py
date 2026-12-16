@@ -107,7 +107,7 @@ def pen_direct(page):
     page.locator("#ink-eraser").click()
     # Leaving the ink tool restores the last writing brush for direct pen input.
     for index, (key, tool) in enumerate((("v", "select"), ("h", "hand"), ("c", "connect"),
-                                         ("m", "mind"), ("t", "text"), (None, "path"))):
+                                         ("m", "mind"), ("t", "sticky"), (None, "path"))):
         if key:
             canvas.focus()
             page.keyboard.press(key)

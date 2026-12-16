@@ -15,7 +15,7 @@ import {FILE_ASSET_MIME,IMAGE_MIMES,flowLabelDefaults,isCard,isImageAsset,isReco
 import type {CardObject} from "../core/document.ts";
 import {MAX_CARD_TEXT} from "../core/card.ts";
 import type {CardKind} from "../core/card.ts";
-import {cardName,cardInk,cardOffsetAt,fittedCard,newCard,newPastedSticky} from "../features/card-content.ts";
+import {cardName,cardInk,cardOffsetAt,fittedCard,isPlainSticky,newCard,newPastedSticky,withCardPaper} from "../features/card-content.ts";
 import {convertTextAndSticky,textConversionLabels,textConversionTarget} from "../features/text-conversion.ts";
 import {cardCapabilities,stickyCapabilities,styledCard} from "./card-editor.ts";
 import {CanvasCodeCopies} from "./canvas-code-copies.ts";
@@ -358,7 +358,9 @@ formatBar.register(()=>{
   const style=item.content,generation=editor.generation;
   const top=editing?a.y:Math.min(a.y,rotationHandle(item,editor.camera).knob.y-5);
   return {anchor:{left:a.x,top,right:b.x,bottom:b.y},target:{id:item.id,layout:style.kind,markdown:style.kind==="markdown"&&(!desktop||editing)?markdownState(item.label,editing?.selection()??{start:0,end:0}):undefined,
-    command:(action:MarkdownAction)=>{if(!editing&&editor.selection===item.id&&editor.doc.objects[item.id]===item)startCard(item);textOverlay.card?.markdown(action);},capabilities:style.kind==="sticky"?stickyCapabilities:cardCapabilities,backgroundColors:style.kind==="sticky"?stickyColors:undefined,
+    command:(action:MarkdownAction)=>{if(!editing&&editor.selection===item.id&&editor.doc.objects[item.id]===item)startCard(item);textOverlay.card?.markdown(action);},
+    capabilities:style.kind==="markdown"?cardCapabilities:isPlainSticky(item)?standaloneCapabilities:stickyCapabilities,
+    backgroundColors:style.kind==="sticky"?stickyColors:undefined,
     values:{color:cardInk(item,activeTheme),autoInk:!style.color,background:item.fill==="transparent"?undefined:item.fill,
       fontFamily:style.fontFamily??"system",fontSize:style.fontSize,fontWeight:style.fontWeight??400,italic:Boolean(style.italic),
       strike:style.strike,underline:style.underline,align:style.align??"left"},get composing(){return editing?.composing;},
@@ -1186,7 +1188,7 @@ function updateChrome() {
     ui.onboarding.set(practice.step(editor.doc,singleTopicSelection(),writing));
   }
   if(mind.armed)placement.arm("mind");
-  else if(textArmed)placement.arm(sectionArmed?"section":tableArmed?"table":cardArmed??"text");
+  else if(textArmed)placement.arm(sectionArmed?"section":tableArmed?"table":cardArmed);
   else if(inkArmed&&!inkTools.eraser)placement.arm("ink",inkTools.brush());
   else if(paths.mode==="draw"&&!paths.points.length)placement.arm("path");
   else placement.arm(flow.shapeTool??(flow.mode==="connect"&&!flow.working?"connector":undefined));
@@ -1305,7 +1307,6 @@ function updateChrome() {
     !flow.working&&!flow.mode&&!editor.busy&&!textOverlay.active&&!downstream.hint&&!selectedPin&&!editor.editingGroup;
   ui.patch("flow-help",{hidden:!guidance||passive,caption:guidance});
   if(desktop)ui.patch("mind-panel-title",{title:passive?guidance:undefined});
-  setPressed("tool-text",textArmed&&!tableArmed&&!cardArmed&&!sectionArmed);
   setPressed("tool-document",cardArmed==="markdown");
   setPressed("tool-sticky",cardArmed==="sticky");
   ui.patch("document-tools",{hidden:cardArmed!=="markdown"});
@@ -2477,13 +2478,7 @@ listen(canvas,"pointerup",event=>{
         editor.commitEdit({label:"插入表格",patches:[{op:"putObject",value:table}]},editor.generation,[table.id]);
         canvas.focus({preventScroll:true});return;
       }
-      const kind=cardArmed??"text",box=placementBox(kind,p,editor.camera);
-      const draft=kind==="text"?createText(box.at):newCard(kind,box.at,"",kind==="sticky"?placement.color:undefined);
-      if(editor.commitEdit({label:"放置"+(kind==="text"?"文字框":cardName(kind)),patches:[{op:"putObject",value:draft}]},editor.generation,[draft.id])){
-        const placed=editor.doc.objects[draft.id];
-        if(isCard(placed))startCard(placed,undefined,editor.history);
-        else if(placed.kind==="text")startText(placed,true,editor.history);
-      }
+      if(cardArmed)placeCard(cardArmed,screenToWorld(p,editor.camera),cardArmed==="sticky"?placement.color:undefined);
     }else if(overCanvas)paintPlacement();
     return;
   }
@@ -2761,7 +2756,7 @@ function openArrange(id:Id|undefined,client:Point,source:HTMLElement,pinIndex?:n
     showArrange(source,[
       item("node","添加流程节点",()=>{activateSelectionTool();createFlowNode(editor,"process",point);}),
       item("picture-node","添加图片流程节点…",()=>{activateSelectionTool();openPicturePicker({kind:"new-node",at:point});}),
-      item("text","添加文字",()=>{activateSelectionTool();startText(createText(point));}),
+      item("text","添加文字",()=>{activateSelectionTool();placeCard("sticky",point,"transparent");}),
       item("section","添加区域框",()=>{const size=placementBox("section",worldToScreen(point,editor.camera),editor.camera);placeSection(size);}),
       item("all","全选可见对象",selectBoardObjects,!editor.doc.order.some(key=>!editor.isHidden(key))),
       item("copy-board-markdown","复制整张画布为 Markdown",copyBoardMarkdown,!editor.doc.order.length),
@@ -3251,7 +3246,7 @@ function selectionShortcut(action:string,event:KeyboardEvent){
       activateSelectionTool();
       if(action==="add-node")createFlowNode(editor,"process",point);
       else if(action==="picture-node")openPicturePicker({kind:"new-node",at:point});
-      else if(action==="add-text")startText(createText(point));
+      else if(action==="add-text")placeCard("sticky",point,"transparent");
       else placeSection(placementBox("section",screen,editor.camera));
       return;
     }
@@ -3612,7 +3607,7 @@ listen(document,"keydown",event=>{
   }
   event.preventDefault();
   if(event.repeat||lockControlsBusy()||closingDesktop)return;
-  if(action==="tool-text"){armText(true);return;}
+  if(action==="tool-text"){placement.choose("transparent");armText(true,"sticky");return;}
   if(action==="mind-child"||action==="mind-sibling"||action==="mind-edit"||action==="edit")return;
   if(tool||!flow.working)selectionShortcut(action,event);
 });
@@ -3684,13 +3679,12 @@ function setFlowMode(mode?:FlowMode){
   if(mode){editor.cancel();editor.setTool("select");}
   updateChrome();invalidate();
 }
-ui.on("tool-text","click",()=>{armText(!textArmed||tableArmed||sectionArmed||Boolean(cardArmed));canvas.focus({preventScroll:true});});
 for(const [id,kind] of [["tool-document","markdown"],["tool-sticky","sticky"]] as const){
   ui.on(id,"click",()=>{armText(cardArmed!==kind,kind);canvas.focus({preventScroll:true});});
 }
 ui.on("tool-table","click",()=>{armText(!tableArmed,"table");canvas.focus({preventScroll:true});});
 ui.on("tool-section","click",()=>{armText(!sectionArmed,"section");canvas.focus({preventScroll:true});});
-function armText(active:boolean,kind:"text"|"table"|"section"|CardKind="text"){
+function armText(active:boolean,kind?:"table"|"section"|CardKind){
   if(active){paths.cancel();setInkMode(false);}
   if(active&&textOverlay.active)textOverlay.close();
   if(active){editor.cancel();flow.cancel(true);mind.reset();}
@@ -3698,6 +3692,14 @@ function armText(active:boolean,kind:"text"|"table"|"section"|CardKind="text"){
   cardArmed=active&&(kind==="sticky"||kind==="markdown")?kind:undefined;
   textArmed=active;textPointer=undefined;
   updateChrome();invalidate();
+}
+function placeCard(kind:CardKind,at:Point,fill?:string){
+  if(reopening)return;
+  const draft=newCard(kind,at,"",fill);
+  if(editor.commitEdit({label:"放置"+cardName(kind),patches:[{op:"putObject",value:draft}]},editor.generation,[draft.id])){
+    const placed=editor.doc.objects[draft.id];
+    if(isCard(placed))startCard(placed,undefined,editor.history);
+  }
 }
 function placeSection(geometry:Parameters<typeof createSection>[0]){
   activateSelectionTool();
@@ -4672,8 +4674,9 @@ function restoreTextDraft(draft:TextDraft){
   }else if(t.kind==="card"){
     const existing=objectById(editor.doc,t.id);
     if(!existing||isCard(existing)){
-      const base=existing??{...newCard(t.content.kind,t.at),id:t.id};
-      startCard({...base,content:t.content,fill:t.fill});
+      const base=existing??{...newCard(t.content.kind,t.at,"",t.fill),id:t.id};
+      const paper=base.fill===t.fill?base:withCardPaper(base,t.fill);
+      startCard({...paper,content:t.content});
     }
   }else if(t.kind==="cell"){
     if(objectById(editor.doc,t.id)?.kind==="table"){editor.select(t.id);tables.startEdit({row:t.row,col:t.col},t.style);}
@@ -5017,7 +5020,7 @@ function convertTextObject(id:Id,target:keyof typeof textConversionLabels){
   try{
     if(!convertTextAndSticky(editor,id,target))return;
     formatBar.close();canvas.focus({preventScroll:true});
-    clipboardStatus(target==="sticky"?"已转换为便签":"已转换为独立文字");
+    clipboardStatus("已"+textConversionLabels[target]);
   }catch(error){clipboardFailure("转换失败",error);}
 }
 function convertMarkdownObject(id:Id,target:"markdown"|"mindmap"){

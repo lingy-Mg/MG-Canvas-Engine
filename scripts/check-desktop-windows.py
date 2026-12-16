@@ -354,9 +354,9 @@ def verify(cli, gui, work, persistence_only=False):
             debug_settings = settings(b)
             debug_settings.get_by_role("switch", name="帧率调试").click()
             debug_settings.get_by_role("button", name="关闭设置").click()
-            b.locator("#tool-text").click()
+            b.locator("#canvas").press("t")
             b.locator("#canvas").click(position={"x": 180, "y": 220})
-            draft = b.locator("textarea.inline-text")
+            draft = b.locator("textarea.card-input")
             draft.fill("继续编辑的草稿")
             before = command("read")
             restored = minimize_active(running.pid)
@@ -387,7 +387,7 @@ def verify(cli, gui, work, persistence_only=False):
                 dialog.get_by_role("button", name="关闭设置").click()
 
             assert command("open", second)["ok"]
-            b.locator("#tool-text").click()
+            b.locator("#canvas").press("t")
             b.locator("#canvas").click(position={"x": 240, "y": 250})
             draft.fill("切换前正在编辑")
             sidecar = write_recovery(third, "丙的恢复内容")
@@ -406,7 +406,7 @@ def verify(cli, gui, work, persistence_only=False):
             title(b, "工程丙")
             saved = project_payload(second.read_bytes())["document"]["objects"]
             assert saved["flow-submit"]["label"] == changed, saved["flow-submit"]
-            assert any(item.get("text") == "切换前正在编辑" for item in saved.values())
+            assert any(item.get("label") == "切换前正在编辑" and item.get("fill") == "transparent" for item in saved.values())
             assert command("open", broken)["code"] == "INVALID"
             title(b, "工程丙")
             assert len(context.pages) == 3

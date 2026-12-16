@@ -508,23 +508,24 @@ def test_browser(chromium, root, channel, entry):
     canvas = p.locator("#canvas")
     bounds = canvas.bounding_box()
     x, y = 775, 465
-    p.locator("#tool-text").click()
+    canvas.press("t")
     canvas.click(position={"x": x, "y": y})
-    p.locator("textarea.inline-text").fill("new uncommitted note")
-    # Reloading this new text must preserve its creation point and leave it outside the document.
+    p.locator("textarea.card-input").fill("new uncommitted note")
+    # The empty sticky is durable while uncommitted text stays in the recovery draft.
     d = latest(p, "s.head.draft?.value === 'new uncommitted note'")
     target = d["head"]["draft"]["target"]
     for axis, pixel in (("x", x), ("y", y)):
         assert abs(target["at"][axis] - (pixel - startup_view["offset"][axis]) / startup_view["zoom"]) <= .501, (target, startup_view, bounds)
     placed = d["doc"]["objects"][target["id"]]
-    assert placed["at"] == target["at"] and placed["text"] == ""
-    p.locator("textarea.inline-text").fill("last text before close")
+    assert placed["at"] == target["at"] and placed["label"] == ""
+    assert placed["fill"] == "transparent" and placed["strokeWidth"] == 0
+    p.locator("textarea.card-input").fill("last text before close")
     p.close(run_before_unload=True)
     ctx.close()
     ctx, p = boot(chromium, profile, channel, entry)
-    expect(p.locator("textarea.inline-text")).to_have_value("last text before close")
-    p.locator("textarea.inline-text").press("Control+Enter")
-    latest(p, "Object.values(s.doc.objects).some(o=>o.text==='last text before close') && !s.head.draft")
+    expect(p.locator("textarea.card-input")).to_have_value("last text before close")
+    p.locator("textarea.card-input").press("Control+Enter")
+    latest(p, "Object.values(s.doc.objects).some(o=>o.label==='last text before close' && o.strokeWidth===0 && o.fill==='transparent') && !s.head.draft")
     # Long pointer gestures may preview many samples. Only the released change goes into the project.
     p.locator("#tool-ink").click()
     origin = p.locator("#canvas").bounding_box()

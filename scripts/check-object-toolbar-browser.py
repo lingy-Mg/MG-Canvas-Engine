@@ -104,10 +104,10 @@ def run(page,preview,shots):
         choose(p,id);expect(bar).to_have_attribute("data-layout",kind);expect(bar).to_be_visible()
         check_rail(p)
         widths[kind]=bar.bounding_box()["width"]
-        for label in ("图层顺序", "变换", "更多", "文档操作", "转换为便签", "转换为独立文字"):
+        for label in ("图层顺序", "变换", "更多", "文档操作", "转换为便签", "设为无底色"):
             expect(bar.get_by_role("button", name=label, exact=True)).to_be_hidden()
         menu=open_object_menu(p)
-        command={"text":"转换为便签","sticky":"转换为独立文字","markdown":"转换为脑图"}[kind]
+        command={"text":"转换为便签","sticky":"设为无底色","markdown":"转换为脑图"}[kind]
         expect(menu.get_by_role("menuitem",name=command,exact=True)).to_be_enabled()
         if shots:p.screenshot(path=shots/f"context-menu-{kind}.png")
         menu.get_by_role("menuitem",name="图层顺序",exact=True).press("ArrowRight")
@@ -136,9 +136,10 @@ def run(page,preview,shots):
             assert style()["fontSize"]==n
         size.fill("19");size.press("Enter");expect(size).to_have_attribute("data-current",str(19 not in presets).lower())
         assert style()["fontSize"]==19
-        for paint in strip.locator("[data-quick-paint]").all():
-            key=paint.get_attribute("data-quick-paint");swatches=paint.locator("button[data-paint-value]")
-            assert 2<=swatches.count()<=4
+        for key in strip.locator("[data-quick-paint]").evaluate_all("els => els.map(el => el.dataset.quickPaint)"):
+            paint=strip.locator(f'[data-quick-paint="{key}"]')
+            swatches=paint.locator("button[data-paint-value]")
+            assert 2<=swatches.count()<=(5 if kind=="sticky" else 4)
             for direct in swatches.all():
                 value=direct.get_attribute("data-paint-value");direct.click()
                 expect(direct).to_have_attribute("aria-pressed","true")

@@ -1155,11 +1155,11 @@ def custom_shortcuts(board):
         p.screenshot(path=shots/"narrow.png")
         p.set_viewport_size(dict(width=1440,height=900))
     close_keys()
-    expect(p.locator("#tool-text")).to_have_attribute("aria-keyshortcuts","Control+Shift+K")
+    expect(p.locator("#paper-transparent")).to_have_attribute("aria-keyshortcuts","Control+Shift+K")
     board.key("t")
     expect(p.locator("#tool-sticky")).to_have_attribute("aria-pressed","true")
     board.key("Control+Shift+k")
-    expect(p.locator("#tool-text")).to_have_attribute("aria-pressed","true")
+    expect(p.locator("#paper-transparent")).to_be_checked()
     board.key("v")
     p.keyboard.down("Alt")
     p.keyboard.down("q")
@@ -1255,7 +1255,7 @@ def custom_shortcuts(board):
     dialog.get_by_role("button",name="恢复全部默认").click()
     dialog.get_by_role("button",name="确认",exact=True).click()
     close_keys()
-    expect(p.locator("#tool-text")).to_have_attribute("aria-keyshortcuts","T")
+    expect(p.locator("#paper-transparent")).to_have_attribute("aria-keyshortcuts","T")
     expect(p.locator("#tool-sticky")).not_to_have_attribute("aria-keyshortcuts","T")
     assert not errors, errors
     return {"commands":count, "persisted":True, "conflict":True, "reset":True,"miss":sample}

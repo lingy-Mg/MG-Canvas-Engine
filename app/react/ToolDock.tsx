@@ -7,7 +7,7 @@ import {gridColumnChoices} from "../mind-structure-options.ts";
 import {HeaderGlyph} from "./HeaderCanvasActions.tsx";
 
 const phoneQuickTools=[
-  ["shapes","图形"],["sticky","便签"],["text","文字"],["connect","连接"],["mind","脑图"],
+  ["shapes","图形"],["sticky","便签"],["connect","连接"],["mind","脑图"],
 ] as const;
 
 function PhoneQuickTool({tool,label}:{tool:typeof phoneQuickTools[number][0];label:string}){
@@ -199,15 +199,11 @@ export function ToolDock({phoneMenus=false}:{phoneMenus?:boolean}){
           <span>脑图</span>
         </Control>
         <div className="tool-sep" aria-hidden="true"></div>
-        <Control as="button" id="tool-text" className="tool" type="button" title="添加独立文字" aria-pressed="false">
-          <HeaderGlyph name="text"/>
-          <span>文字</span>
-        </Control>
         <Control as="button" id="tool-document" className="tool" type="button" title="放置 Markdown 文档" aria-pressed="false">
           <HeaderGlyph name="document"/>
           <span>文档</span>
         </Control>
-        <Control as="button" id="tool-sticky" className="tool" type="button" title="放置便签" aria-pressed="false">
+        <Control as="button" id="tool-sticky" className="tool" type="button" title="放置便签，选「无底色」写文字" aria-controls="sticky-palette" aria-pressed="false">
           <HeaderGlyph name="sticky"/>
           <span>便签</span>
         </Control>

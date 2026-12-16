@@ -3,24 +3,25 @@ import {flowLabelDefaults} from "../core/document.ts";
 import {DEFAULT_SECTION_TITLE} from "../core/section.ts";
 import {gridPoint,screenToWorld,worldToScreen} from "../core/geometry.ts";
 import type {Camera,Point} from "../core/geometry.ts";
-import {cardPadding,cardPlaceholders,defaultMarkdownFill,defaultStickyFill,initialCardFontSizes} from "../features/card-content.ts";
+import {cardPadding,cardPlaceholders,defaultMarkdownFill,defaultStickyFill,initialCardFontSizes,initialPlainStickyBox,initialStickyBox} from "../features/card-content.ts";
 import {flowPresets,isFlowPreset} from "../features/flow.ts";
 import type {InkBrush} from "../features/ink.ts";
 import {mindPlacement,placementBox} from "../features/placement.ts";
 import type {PlacementTool} from "../features/placement.ts";
 import {SECTION_HEADER_HEIGHT} from "../features/sections.ts";
-import {initialTextBox} from "../features/standalone.ts";
 import {mindPalette} from "../scene/mindmap-palette.ts";
 import {canvasThemes,type WorkspaceTheme} from "../platform/theme.ts";
 import {darkFlowPaint} from "../scene/flow-palette.ts";
 export {placementBox} from "../features/placement.ts";
 export type {PlacementTool} from "../features/placement.ts";
-export const paperSwatches=[
+export const paperColors=[
   ["纸白","#ffffff"],["雾灰","#e4e5ee"],["珊瑚红","#f5b9ad"],["杏橙","#ffceaa"],["浅黄",defaultStickyFill],
   ["草绿","#bfe5b9"],["薄荷","#c2ebd9"],["天蓝","#cde5fd"],["淡紫","#ded5fa"],["粉红","#fac9d8"],
 ] as const;
-export const quickPaperColors=paperSwatches.filter(([name])=>["浅黄","薄荷","天蓝","粉红"].includes(name));
-export const stickyColors=[...paperSwatches.map(([,color])=>color),"#14785a","#34445c"];
+export const paperSwatches=[["无底色","transparent"],...paperColors] as const;
+export const paperControlId=(color:string)=>"paper-"+color.replace(/^#/,"");
+export const quickPaperColors=paperSwatches.filter(([name])=>["无底色","浅黄","薄荷","天蓝","粉红"].includes(name));
+export const stickyColors=[...paperColors.map(([,color])=>color),"#14785a","#34445c"];
 export const placementLevels=[
   {value:"soft",label:"浅淡",opacity:.44},
   {value:"standard",label:"标准",opacity:.68},
@@ -40,7 +41,7 @@ function frameContent(tool:PlacementTool){
   if(tool==="sticky"||tool==="markdown")
     return {label:cardPlaceholders[tool],radius:tool==="sticky"?3:5,fontSize:initialCardFontSizes[tool],weight:400};
   if(tool==="section")return {label:DEFAULT_SECTION_TITLE,radius:9,fontSize:17,weight:700};
-  return {label:"",radius:tool==="table"?0:3,fontSize:initialTextBox.fontSize,weight:400};
+  return {label:"",radius:0,fontSize:initialCardFontSizes.sticky,weight:400};
 }
 
 export class PlacementPreview{
@@ -73,22 +74,28 @@ export class PlacementPreview{
       try{window.localStorage.setItem(levelKey,value);}catch{/* Keep the setting for this session. */}
     });
     for(const [i,[,color]] of paperSwatches.entries()){
-      const id="paper-"+color.slice(1);
+      const id=paperControlId(color);
       ui.on(id,"click",()=>{this.choose(color);returnFocus();});
       ui.on(id,"keydown",event=>{
         if(!["ArrowLeft","ArrowRight","Home","End"].includes(event.key))return;
         event.preventDefault();
         const n=paperSwatches.length,next=event.key==="Home"?0:event.key==="End"?n-1:(i+(event.key==="ArrowLeft"?-1:1)+n)%n;
         const hex=paperSwatches[next][1];this.choose(hex);
-        frame.parentElement?.querySelector<HTMLElement>("#paper-"+hex.slice(1))?.focus({preventScroll:true});
+        frame.parentElement?.querySelector<HTMLElement>("#"+paperControlId(hex))?.focus({preventScroll:true});
       });
     }
     this.choose(this.color);
   }
-  private choose(color:string){
+  choose(color:string){
     this.color=color;
-    for(const [,hex] of paperSwatches)this.ui.patch("paper-"+hex.slice(1),{"aria-checked":hex===color,tabIndex:hex===color?0:-1});
-    if(this.tool==="sticky")this.frame.style.backgroundColor=color;
+    for(const [,hex] of paperSwatches)this.ui.patch(paperControlId(hex),{"aria-checked":hex===color,tabIndex:hex===color?0:-1});
+    if(this.tool==="sticky"){
+      this.colors();
+      if(this.dimensions){
+        const box=color==="transparent"?initialPlainStickyBox:initialStickyBox;
+        this.size("sticky",box.width,box.height,this.dimensions.zoom);
+      }
+    }
   }
   private colors(){
     const {tool,theme}=this,style=this.frame.style;
@@ -97,7 +104,8 @@ export class PlacementPreview{
       isFlowPreset(tool)?(theme==="dark"?darkFlowPaint(flowPresets[tool]):flowPresets[tool]):undefined;
     style.fill=paint?.fill??"";
     style.stroke=paint?.stroke??"";
-    style.color=tool==="sticky"||tool==="markdown"?canvasThemes.light.ink:palette.ink;
+    this.frame.toggleAttribute("data-plain",tool==="sticky"&&this.color==="transparent");
+    style.color=tool==="sticky"&&this.color!=="transparent"||tool==="markdown"?canvasThemes.light.ink:palette.ink;
     style.backgroundColor=tool==="sticky"?this.color:tool==="markdown"?defaultMarkdownFill:
       tool==="table"?palette.table:tool==="ink"?this.brush?.color??"":"";
   }
@@ -155,7 +163,7 @@ export class PlacementPreview{
       style.borderRadius=tool==="path"?"1px":"50%";
       x=center.x-size/2;y=center.y-size/2;
     }else{
-      const box=placementBox(tool,point,camera,gesture?.dragged?gesture.start:undefined);
+      const box=placementBox(tool==="sticky"&&this.color==="transparent"?"text":tool,point,camera,gesture?.dragged?gesture.start:undefined);
       this.size(tool,box.width,box.height,camera.zoom);
       ({x,y}=worldToScreen(box.at,camera));
     }

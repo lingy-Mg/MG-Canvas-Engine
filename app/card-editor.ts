@@ -6,7 +6,7 @@ import {MAX_CARD_TEXT} from "../core/card.ts";
 import type {CardObject} from "../core/document.ts";
 import {worldToScreen} from "../core/geometry.ts";
 import type {Camera} from "../core/geometry.ts";
-import {cardInk,cardLayout,cardPadding,cardPlaceholderInk,fittedCard} from "../features/card-content.ts";
+import {cardInk,cardLayout,cardPadding,cardPlaceholderInk,fittedCard,isPlainSticky,withCardPaper} from "../features/card-content.ts";
 import {boundedTextEdit,normalizeBreaks} from "../features/text-layout.ts";
 import {editKey} from "../features/plain-text.ts";
 import {MarkdownField} from "./markdown-field.ts";
@@ -20,15 +20,13 @@ import type {FormatCapability,FormatChange,FormatGesture,ScreenArea} from "./tex
 export const cardCapabilities:readonly FormatCapability[]=["background","ink","family","size","bold","italic","strike","underline","align","list","link"];
 export const stickyCapabilities:readonly FormatCapability[]=["size","background","bold","align"];
 export function styledCard(item:CardObject,change:FormatChange):CardObject{
-  if(item.content.kind==="sticky"){
-    // Sticky notes always derive the ink from the paper, even for imported legacy colors.
-    const {color:_ink,colorMode:_mode,background,list:_list,link:_link,...face}=change;
-    return {...item,content:{...item.content,...face},fill:background??item.fill};
-  }
   const {colorMode,background,list:_list,link:_link,...face}=change;
+  const paper=background===undefined?item:withCardPaper(item,background);
+  if(item.content.kind==="sticky"&&!isPlainSticky(paper))delete face.color;
+  if(!colorMode&&!Object.keys(face).length)return paper;
   const content={...item.content,...face};
   if(colorMode==="auto")delete content.color;
-  return {...item,fill:background??item.fill,content};
+  return {...paper,content};
 }
 type Snapshot={item:CardObject;start:number;end:number};
 /** Rich clipboard producers normally supply text/plain. Read HTML-only selections as inert text. */
@@ -215,7 +213,8 @@ export class CardEditor{
   apply(change:FormatChange,gesture?:FormatGesture){
     if(this.composing)return;
     const pos=this.selection();
-    this.record(styledCard(this.item,change),pos,gesture);this.render(pos.start,pos.end,!gesture);this.changed();
+    const next=styledCard(this.item,change);if(next===this.item)return;
+    this.record(next,pos,gesture);this.render(pos.start,pos.end,!gesture);this.changed();
   }
   dispose(){document.removeEventListener("selectionchange",this.rememberSelection);this.view.close();}
   place(camera:Camera,area:ScreenArea,theme:WorkspaceTheme,backdrop?:string){
