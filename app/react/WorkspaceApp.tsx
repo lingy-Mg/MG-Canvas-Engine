@@ -27,7 +27,9 @@ import {ElementNotes} from "./ElementNotes.tsx";
 
 function ContextMenu({submenu=false}:{submenu?:boolean}){
   const ui=useWorkspace(),items=useView(submenu?ui.submenu:ui.menu);
-  return <Control as="div" id={submenu?"arrange-submenu":"arrange-menu"} className="arrange-menu" role="menu" aria-label="画布操作" tabIndex={-1} hidden>
+  // A late contextmenu can land on the menu that pointerup just opened under the cursor.
+  return <Control as="div" id={submenu?"arrange-submenu":"arrange-menu"} className="arrange-menu" role="menu" aria-label="画布操作" tabIndex={-1} hidden
+    onContextMenuCapture={event=>event.preventDefault()}>
     {items.map(item=>item.separator?<div key={item.key} role="separator" hidden={item.hidden} aria-label={item.label}>{item.label}</div>:
       item.status?<p key={item.key} id="flow-layout-feedback" className="layout-feedback" role="status" hidden={item.hidden}>{item.label}</p>:
       <button key={item.key} type="button" role={item.checked===undefined?"menuitem":"menuitemcheckbox"} aria-checked={item.checked}

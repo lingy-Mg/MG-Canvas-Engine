@@ -566,13 +566,22 @@ def verify_right_pan(page):
     for key in ("selection", "revision", "objects"):
         assert after[key] == before[key]
 
+    # On release, contextmenu can hit the newly opened menu instead of the canvas.
+    def check_native_menu_blocked(item):
+        assert item.evaluate("""el => !el.dispatchEvent(new PointerEvent('contextmenu', {
+            pointerType: 'mouse', button: 2, bubbles: true, cancelable: true
+        }))""")
+
     canvas.press("v")
     page.mouse.click(x + 60, y + 38, button="right")
     layers = menu.get_by_role("menuitem", name="图层顺序", exact=True)
+    check_native_menu_blocked(layers)
     layers.focus()
     page.keyboard.press("ArrowRight")
     submenu = page.locator("#arrange-submenu")
-    expect(submenu.get_by_role("menuitem", name="置于顶层")).to_be_visible()
+    top = submenu.get_by_role("menuitem", name="置于顶层")
+    expect(top).to_be_visible()
+    check_native_menu_blocked(top)
     expect(submenu.get_by_role("menuitem", name="置于底层")).to_have_count(1)
     expect(menu).to_be_visible()
     page.keyboard.press("Escape")
