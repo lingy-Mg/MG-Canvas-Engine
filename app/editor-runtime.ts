@@ -446,6 +446,7 @@ let repaintMain=false,hoverPoint:Point|undefined,hoveringConnection=false;
 let pendingPreview:{id:number;point:Point;snap:boolean;bypass:boolean}|undefined;
 let flushingPreview=false;
 let priorPaint:{camera:Camera;doc:BoardDocument;patch:ReadonlyMap<Id,DrawGroup>;visibility:number;selection:readonly Id[];
+  topics:typeof editor.selectedTopics;selectionFrame?:Rect;
   width:number;height:number;ratio:number;theme:WorkspaceTheme;assets:Set<Id>;drag?:Rect;canDamage:boolean}|undefined;
 let cameraSettle:ReturnType<typeof setTimeout>|undefined;
 let sharpenNext=false;
@@ -1672,6 +1673,7 @@ function displayFrame(timestamp:number,firstFrame=false){
       return;
     }
     priorPaint={camera,doc:editor.doc,patch:scenePatch,visibility:editor.visibilityRevision,selection:editor.selectedIds,
+      topics:editor.selectedTopics,selectionFrame:editor.marquee||editor.preview||downstream.scope?undefined:frame,
       width,height,ratio,theme:activeTheme,assets:paintedImages,drag,canDamage:canDamage&&!content};
     imageCache.updateVisible(paintedImages,vault);
     if(vault.hasAnimations){
@@ -2734,6 +2736,14 @@ function openDropMenu(drop:ConnectionDrop){
   showArrange(canvas,choices.map(([choice,label])=>({key:choice,label,dropNode:choice,
     run:()=>{if(menuDrop===drop)dismissArrange(true,choice==="free"?undefined:choice);}})),"在连线终点创建节点");
 }
+function copySelectionItem(label:string):MenuEntry{
+  const {generation,selectedIds,selectedTopics}=editor;
+  return {key:"copy-selection",label,shortcut:shortcutLabel("copy"),run:()=>{
+    dismissArrange(true);
+    if(generation===editor.generation&&selectedIds===editor.selectedIds&&selectedTopics===editor.selectedTopics&&canvasClipboardReady())
+      void copyCanvasSelection();
+  }};
+}
 function openTopicMenu(ref:TopicRef,client:Point):boolean{
   if(lockControlsBusy()||textOverlay.active)return false;
   const map=getMap(editor,ref.mapId),topic=map?.topics[ref.topicId];
@@ -2755,11 +2765,7 @@ function openTopicMenu(ref:TopicRef,client:Point):boolean{
   }));
   items.push({key:"delete-topic",label:ref.topicId===map.rootId?"删除整张脑图":"删除此分支",shortcut:android?undefined:shortcutLabel("delete"),
     run:runOnTopic(()=>deleteFocusedTopic(ref))});
-  if(copyRange)items.unshift({key:"copy-selection",label:"复制所选节点",shortcut:shortcutLabel("copy"),
-    run:()=>{
-      dismissArrange(true);
-      if(generation===editor.generation&&ids===editor.selectedIds&&ranges===editor.selectedTopics)void topicClipboardAction("copy",ref,true);
-    }});
+  if(copyRange)items.unshift(copySelectionItem("复制所选节点"));
   items.push(...selectionImageMenu(),noteMenuItem({objectId:ref.mapId,topicId:ref.topicId},topic.note));
   items.push({key:"copy-markdown",label:"复制为 Markdown",run:runOnTopic(()=>void copyAsMarkdown(ref.mapId,ref.topicId))});
   if(ref.topicId===map.rootId)items.push({key:"to-markdown",label:"转换为 Markdown 文档",
@@ -3134,13 +3140,31 @@ listen(canvas,"contextmenu",event=>{
   if(event.pointerType==="touch"||touchMenuPress||multiSelect)return;
   openCanvasContextMenu(local(event),{x:event.clientX,y:event.clientY},event.pointerType==="touch");
 });
+function insideSelectionFrame(point:Point){
+  // Use the painted CSS-pixel frame, including its padding and partial topic ranges.
+  const paint=priorPaint,frame=paint?.selectionFrame;
+  return frame&&paint.doc===editor.doc&&paint.camera===editor.camera&&paint.visibility===editor.visibilityRevision&&
+    paint.selection===editor.selectedIds&&paint.topics===editor.selectedTopics&&
+    point.x>=frame.min.x&&point.x<=frame.max.x&&point.y>=frame.min.y&&point.y<=frame.max.y;
+}
 function openCanvasContextMenu(point:Point,client:Point,touch=false){
   const topic=editor.tool==="select"&&!space&&!inkArmed&&!textArmed&&!paths.mode&&!mind.armed&&!flow.working&&(!flow.mode||flow.mode==="connect")?
     mind.at(point,touch):undefined;
   if(topic&&openTopicMenu(topic,client))return;
   const pin=editor.tool==="select"&&!space&&!inkArmed&&!textArmed&&!paths.mode&&!mind.active&&!mind.armed&&!flow.working?
     flow.waypointAt(point,touch):undefined;
-  openArrange(pin?.id??targetAt(point,touch),client,canvas,pin?.index);
+  const id=pin?.id??targetAt(point,touch);
+  if(id===undefined&&insideSelectionFrame(point)){
+    if(!editor.selectedTopics.size){openArrange(editor.selection,client,canvas);return;}
+    // A gap has no individual topic to edit, delete or use as a paste target.
+    dismissArrange();
+    if(lockControlsBusy())return;
+    formatBar.close();
+    const topicsOnly=editor.selectedIds.every(key=>editor.selectedTopics.has(key));
+    showArrange(canvas,[copySelectionItem(topicsOnly?"复制所选节点":"复制所选对象"),...selectionImageMenu()],"选区操作",client);
+    return;
+  }
+  openArrange(id,client,canvas,pin?.index);
 }
 ui.on("layers","contextmenu",event=>{
   const row=keyboardLayer(event.target);
@@ -5204,9 +5228,9 @@ function pasteAsChild(fragment:ClipboardFragment,target:TopicRef){
   if(!ref){clipboardStatus("无法粘贴到此节点");return;}
   enterMind(ref);clipboardStatus("已粘贴为子节点");
 }
-async function topicClipboardAction(action:"cut"|"copy"|"paste",ref:TopicRef,copyRange=false){
+async function topicClipboardAction(action:"cut"|"copy"|"paste",ref:TopicRef){
   const current=singleTopicSelection();
-  if(!canvasClipboardReady()||!copyRange&&(current?.mapId!==ref.mapId||current.topicId!==ref.topicId))return;
+  if(!canvasClipboardReady()||current?.mapId!==ref.mapId||current.topicId!==ref.topicId)return;
   const generation=editor.generation;
   try{
     const clipboard=navigator.clipboard;

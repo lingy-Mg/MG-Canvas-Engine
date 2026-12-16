@@ -126,6 +126,28 @@ def check(page, preview):
     dashed = page.evaluate("dashed")
     assert abs(base["x"]-dashed[0]) <= 1 and abs(base["y"]+base["height"]+3-dashed[1]) <= 1
 
+    def menu_at(point, label):
+        page.mouse.click(*point, button="right")
+        expect(page.get_by_role("menuitem", name=label, exact=True)).to_be_visible()
+        page.keyboard.press("Escape")
+        count(2)
+
+    # The gap and the padding up to the dashed border belong to the selection.
+    gap_x = at(-160, 35)[0]
+    menu_at(at(-160, 35), "复制为 PNG")
+    menu_at((gap_x, dashed[1]+2), "导出选区")
+    menu_at((gap_x, dashed[1]-3), "添加流程节点")
+    # Right-drag from the same gap must still pan without opening a menu.
+    page.mouse.move(gap_x, dashed[1]+12)
+    page.mouse.down(button="right")
+    page.mouse.move(gap_x+15, dashed[1]+42, steps=4)
+    page.mouse.up(button="right")
+    count(2)
+    expect(page.get_by_role("menuitem")).to_have_count(0)
+    assert abs(page.evaluate("dashed[1]")-dashed[1]-30) < 2
+    menu_at((gap_x, dashed[1]+12), "添加流程节点")
+    menu_at((gap_x, dashed[1]+42), "复制为 SVG")
+
     page.keyboard.down("Shift")
     for x, y, n in [(320, 96, 3), (0, 35, 2), (320, 96, 1)]:
         page.mouse.click(*at(x, y))
@@ -223,6 +245,16 @@ def check(page, preview):
         assert state["objects"][0]["object"]["topics"] == tree["topics"]
 
     select_branches()
+    # Only the selected branches define the frame, not the entire map.
+    menu_at(start, "添加流程节点")
+    page.mouse.click((a[0]+b[0])/2, (a[1]+b[1])/2, button="right")
+    expect(page.get_by_role("menuitem", name="复制所选节点")).to_be_visible()
+    expect(page.get_by_role("menuitem", name="导出选区")).to_be_visible()
+    page.get_by_role("menuitem", name="复制为 SVG").click()
+    expect(page.locator("#status")).to_contain_text("已将选区复制为 SVG")
+    svg = page.evaluate("navigator.clipboard.read().then(async ([item])=>(await item.getType('image/svg+xml')).text())")
+    assert "设计" in svg and "交付" in svg and "计划" not in svg
+    highlighted(a,b)
     assert page.evaluate("canvasClipboardEvent('copy')")
     page.mouse.click(*root, button="right")
     page.get_by_role("menuitem", name="粘贴为子节点").click()
