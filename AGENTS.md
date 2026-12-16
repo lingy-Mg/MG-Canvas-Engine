@@ -39,9 +39,14 @@
 - 每次 Windows 交付提升版本号后、构建前，AI 对照上次打包以来的提交补齐遗漏，提炼简短标题，执行 `node scripts/announcements.mjs archive "版本标题"`。脚本采用 Cargo 版本，将全部待发布条目归入一条新公告，保留历次公告。同一版本只归档一次，未打包时保持待发布，不提前占用版本号。
 - 运行 `node --test tests/publish.test.ts` 验证公告。交付前按 [Windows 发版手册](docs/Releasing.md) 核对公告与版本，提交归档。后续 AI 继续遵循本节，累计内容只写入公告数据。
 
+## GitHub 发布说明
+
+- 每次正式发布，由负责发版的 AI 汇总自上一次公开正式版以来、本次实际交付的全部用户可感知改动。用简体中文在「本次更新」下按功能合并成几条短句，写清新增、改进和修复。只在标题标明本次版本，不列中间版本号、版本数量或逐条提交记录。软件内公告仍按版本完整归档。
+- 发布后按[发版手册](docs/Releasing.md#github-发布说明)更新并读回 Release 正文，核对摘要、各平台下载和校验链接、必要的安装提醒与许可信息。
+
 ## Git 提交
 
 - 每次完成一项修改（包括源码、测试、配置和文档），运行与改动相关的验证，并在交付前执行 `git commit`，把这次修改提交到本地仓库。
 - 开始时用 `git status` 确认已有改动。提交前检查 `git diff` 和 `git diff --cached`，只暂存本次任务的文件或代码块。提交说明写明改了什么，同一提交包含对应的回归和文档。
 - 提交后用 `git status` 核对结果，交付时报告短提交号和验证结果。日常开发只做本地提交，不执行 `git push`。
-- 用户明确要求发布某个版本时，按 [Windows 发版手册](docs/Releasing.md) 校对版本、提交并从公共 `main` 运行 `node scripts/publish.mjs --version X.Y.Z`。此操作可将待发提交和版本标签推送至正式仓库，并跟踪 GitHub Actions 至 Release 可下载。
+- 用户明确要求发布某个版本时，按[发版手册](docs/Releasing.md)校对版本、提交并从公共 `main` 运行 `node scripts/publish.mjs --version X.Y.Z`，将待发提交和版本标签推送至正式仓库。跟踪 GitHub Actions 至 Release 可下载，完成上述发布说明核对后再交付。

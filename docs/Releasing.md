@@ -86,7 +86,22 @@ node scripts/publish.mjs --check-version X.Y.Z
    gh release view vX.Y.Z --repo lingy-Mg/MG-Canvas-Engine
    ```
 
+5. Release 可下载后，按下节写入并核对公开发布说明。
+
 发版命令原子推送 `main` 和新标签。相同版本已经发布时返回 Release 链接，已有同标签的运行在进行时返回运行链接，失败后可从指向同一提交的工作副本重跑命令。已有标签指向其他提交时，使用下一个版本。若 GitHub 上传中断留下草稿，维护者应先检查草稿及校验值，再决定发布草稿或清理草稿并重跑。
+
+## GitHub 发布说明
+
+沿用[精简版发布说明](https://github.com/lingy-Mg/MG-Canvas-Engine/releases/tag/v0.2.52)的结构。标题只标本次版本，正文先放「下载安装」，再放「本次更新」，末尾保留许可和代码变更链接。
+
+1. 找到上一次已公开的正式 Release。对照两个发行标签之间的实际差异和[软件内公告](../app/announcements.json)，覆盖这段时间交付的全部功能、改进和修复。仅打过标签、构建失败或仅供本地试用的版本不作为起点。
+2. 用简体中文按功能合并相关改动，每条用一两句说清用户能做什么、哪里更方便或修复了什么。多次调整只写最终效果，不列中间版本号、版本和条目总数、提交清单或构建过程。软件内的逐版公告保持完整。
+3. 保留各平台安装包和 SHA-256 下载链接、适用系统与必要的签名提醒。将完整正文保存为 UTF-8 Markdown 文件，用下列命令更新并读回。核对摘要无遗漏，确认下载和校验链接均指向本次实际发布的附件。
+
+```sh
+gh release edit vX.Y.Z --repo lingy-Mg/MG-Canvas-Engine --notes-file release-notes.md
+gh release view vX.Y.Z --repo lingy-Mg/MG-Canvas-Engine --json body,assets,url
+```
 
 ## Windows 验收
 
