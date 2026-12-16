@@ -11,6 +11,7 @@ fn invitations_cover_both_families_and_reject_unexpected_targets() {
         ],
         port: 53533,
         external: None,
+        forward: None,
         key: [22; 32],
     };
     let url = invite.url();
@@ -48,6 +49,7 @@ fn external_port_is_independent_of_lan_and_in_first_batch() {
         port: 45870,
         key: [7; 32],
         external: None,
+        forward: None,
     };
     let original = invite.url();
     assert!(!original.contains("wan="));
@@ -79,6 +81,59 @@ fn external_port_is_independent_of_lan_and_in_first_batch() {
     }
 }
 
+#[test]
+fn manual_forward_accepts_tcp_address_without_url_or_credentials() {
+    let mut invitation = Invite {
+        ips: vec!["10.2.3.4".parse().unwrap()],
+        port: 45871,
+        external: None,
+        forward: None,
+        key: [33; 32],
+    };
+    let plain = invitation.url();
+    for (address, canonical) in [
+        ("tcp://FRP.example.com:6000", "frp.example.com:6000"),
+        ("192.168.90.22:45898", "192.168.90.22:45898"),
+        ("[2001:db8::23]:65001", "[2001:db8::23]:65001"),
+    ] {
+        let via = invite::Forward::parse(address).unwrap();
+        assert_eq!(via.address, canonical);
+        invitation.forward = Some(via);
+        let link = invitation.url();
+        let parsed = Invite::parse(&link).unwrap();
+        assert_eq!(parsed.forward, invitation.forward);
+        assert_eq!(parsed.port, 45871);
+        assert_eq!(parsed.ips, invitation.ips);
+        assert_eq!(parsed.key, invitation.key);
+        assert!(Invite::parse(&format!("{link}&via={address}")).is_err());
+        assert!(Invite::parse(&format!("{link}&wan=1.2.3.4:6000")).is_err());
+    }
+    for bad in [
+        "frp.example.com",
+        "https://frp.example.com:6000",
+        "frp.example.com:6000/path",
+        "user@frp.example.com:6000",
+        "frp.example.com:6000?bad",
+        "a..test:6000",
+        "localhost:6000",
+        "test.localhost:6000",
+        "127.0.0.1:6000",
+        "[::1]:6000",
+        "[::ffff:127.0.0.1]:6000",
+        "[fe80::1%8]:6000",
+        "0.0.0.0:6000",
+        "1.2.3.999:6000",
+        "example.org:0",
+        "example.org:80",
+        "example.org:65536",
+    ] {
+        assert!(
+            Invite::parse(&format!("{plain}&via={bad}")).is_err(),
+            "{bad}"
+        );
+    }
+}
+
 async fn receive(room: &Sharing, id: &str) -> Value {
     timeout(
         Duration::from_secs(3),
@@ -94,6 +149,7 @@ fn local(port: u16, key: [u8; 32], v6: bool) -> Invite {
         ips: vec![if v6 { "::1" } else { "127.0.0.1" }.parse().unwrap()],
         port,
         external: None,
+        forward: None,
         key,
     }
 }
@@ -207,6 +263,13 @@ fn local_members_require_a_live_host_and_a_single_use_window_invitation() {
             .await
             .unwrap();
         assert!(info["link"].is_null());
+        assert!(host
+            .handle(Action::Forward {
+                id: "test".into(),
+                address: "frp.example.com:6000".into()
+            })
+            .await
+            .is_err());
         assert!(host
             .handle(Action::Mapping {
                 id: "test".into(),

@@ -8,20 +8,26 @@ import {memberColor,memberLabel} from "../share-presence.ts";
 import {Control,useView,useWorkspace} from "./Controls.tsx";
 import {HeaderGlyph} from "./HeaderCanvasActions.tsx";
 
+export function invitationLink({manual,mapping,info}:ShareView){
+  if(manual)return manual.applied?.link;
+  if(mapping?.state==="starting"||mapping?.state==="stopping")return;
+  return mapping?.state==="active"?mapping.link:info?.link;
+}
+
 function ShareDialog({view}:{view:ViewState<ShareView>}){
-  const ui=useWorkspace(),{mode,people,me,info,message,mapping,autoMap}=useView(view);
+  const ui=useWorkspace(),state=useView(view);
+  const {mode,people,me,info,message,mapping,autoMap,manual}=state;
   const [link,setLink]=useState("");
   const invitation=mode==="invitation",joining=mode==="joining",host=mode==="host";
-  const busy=mapping?.state==="starting"||mapping?.state==="stopping";
-  const inviteLink=mapping?.state==="active"?mapping.link:info?.link;
+  const inviteLink=invitationLink(state);
   const external=mapping?.state==="active"?mapping.external:info?.external;
   const network=<section className="share-network" aria-label="网络设置">
     <label className="share-map-row" htmlFor="share-map">
       自动映射路由器端口
       <Control as="input" type="checkbox" role="switch" id="share-map" checked={!!autoMap}
-        disabled={mapping?.state==="stopping"} aria-describedby="share-map-help"/>
+        disabled={!!manual||mapping?.state==="stopping"} aria-describedby="share-map-help"/>
     </label>
-    <div id="share-map-help">{autoMap
+    <div id="share-map-help">{manual?"使用已有 TCP 转发，不再申请路由器映射。":autoMap
       ?"共享时仅为此窗口申请临时 TCP 映射。成功后邀请会包含公网 IP 和外部端口。仅本机测试不映射。"
       :"需要跨网络加入时开启。只在共享期间尝试，默认关闭。"}</div>
     <div role="status" className="share-map-status">
@@ -33,6 +39,34 @@ function ShareDialog({view}:{view:ViewState<ShareView>}){
         <strong>{mapping.protocol} 已映射</strong>
         <code>外网 {mapping.external.ip}:{mapping.external.port} → 本机 {info?.port}</code>
         请复制最新邀请。外网能否连接还取决于防火墙和上级网络。
+      </>}
+    </div>
+    <div className="share-manual">
+      <label className="share-map-row" htmlFor="share-manual">
+        手动指定外网地址（frp）
+        <Control as="input" type="checkbox" role="switch" id="share-manual" checked={!!manual}
+          disabled={!!autoMap||mapping?.state==="stopping"} aria-describedby="share-forward-help"/>
+      </label>
+      <div id="share-forward-help">{manual?
+        <>填写 frps 服务器的 IP 或域名和 <code>remotePort</code>，请勿填写控制端口 <code>serverPort</code>。</>:
+        autoMap?"如已配置 frp，请先关闭自动映射。":"已有 frp 或手动转发规则？用服务器地址和外部端口生成邀请。"}</div>
+      {manual&&<>
+        <form className="share-link-row" onSubmit={e=>{
+          e.preventDefault();ui.dispatch(host?"share-forward-apply":"share-host","click",e.nativeEvent);
+        }}>
+          <Control as="input" id="share-address" value={manual.address} type="text" autoComplete="off"
+            spellCheck={false} maxLength={265} aria-label="外网地址和端口" placeholder="frp.example.com:6000"
+            aria-invalid={!!manual.error} aria-describedby="share-forward-help share-forward-target"/>
+          {host&&<button className="button" type="submit" id="share-forward-apply"
+            disabled={!manual.address.trim()||manual.pending||!!manual.applied}>{manual.applied?"已应用":"应用地址"}</button>}
+        </form>
+        <div id="share-forward-target">{host&&info?
+          <>本窗口 <strong>localPort = {info.port}</strong>，请核对 frpc 的转发目标{info.port!==45870?"，本窗口未使用默认端口":""}。</>:
+          "共享后请核对本机端口。支持域名、IPv4 或 [IPv6]:端口，端口范围 1024–65535。"}</div>
+        {manual.error&&<div className="share-map-status" role="alert">{manual.error}</div>}
+        {manual.applied&&<div className="share-map-status" role="status">
+          <strong>优先连接 {manual.applied.forward.address}</strong>。请复制新邀请。未检测转发是否可达，邀请仍含本机真实 IP。
+        </div>}
       </>}
     </div>
     <details className="share-firewall">
@@ -73,13 +107,16 @@ function ShareDialog({view}:{view:ViewState<ShareView>}){
     {host&&info&&<>
       <p>{info.localOnly?"仅允许本机窗口加入。每添加一个成员，都会打开一个独立窗口。":"邀请包含真实 IP 地址和临时密钥，只发给信任的人。停止共享或切换画板后，链接失效。"}</p>
       {!info.localOnly&&network}
-      {inviteLink&&<div className="share-link-row">
-        <input id="share-link" type="text" readOnly value={busy?"":inviteLink} placeholder="正在更新邀请…" aria-label="邀请链接" onFocus={e=>e.currentTarget.select()}/>
-        <Control as="button" type="button" id="share-copy" disabled={busy} className="button primary">复制链接</Control>
+      {info.link&&<div className="share-link-row">
+        <input id="share-link" type="text" readOnly value={inviteLink??""} placeholder={manual?"请先应用外网地址":"正在更新邀请…"} aria-label="邀请链接" onFocus={e=>e.currentTarget.select()}/>
+        <Control as="button" type="button" id="share-copy" disabled={!inviteLink} className="button primary">复制链接</Control>
       </div>}
       <Control as="button" type="button" id="share-add-local" className={info.localOnly?"button primary":"button"}>在本机添加成员</Control>
     </>}
     {invitation&&external&&<div className="share-external">外网 TCP <code>{external.ip}:{external.port}</code></div>}
+    {invitation&&info?.forward&&<div className="share-external">
+      优先连接手动映射的 TCP 地址 <code>{info.forward.address}</code>。中转服务器可看到你的连接 IP。若转发失败，将尝试下列地址。
+    </div>}
     {info&&<details className="share-addresses" open={invitation}>
       <summary>端口 {info.port} · {info.ips.length} 个网络地址</summary>
       {info.ips.map(ip=><code key={ip}>{ip}</code>)}

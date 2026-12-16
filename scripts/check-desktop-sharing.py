@@ -1,12 +1,15 @@
 """Run isolated collaboration checks in the installed Windows WebView2 workbench."""
 
 import argparse
+import ipaddress
 import json
 import os
 from pathlib import Path
+import select
 import socket
 import subprocess
 import tempfile
+import threading
 import time
 from urllib.parse import parse_qs, urlsplit
 from unittest.mock import patch
@@ -103,6 +106,38 @@ def shell_open(host, link, env):
         return opened.value
 
 
+def relay_to_window(ip, local_port):
+    """Forward one connection from this same machine, like a TCP frp mapping."""
+    ready = threading.Event()
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    listener.bind((ip, 0))
+    listener.listen(1)
+    listener.settimeout(20)
+    port = listener.getsockname()[1]
+
+    def relay():
+        with listener:
+            remote, source = listener.accept()
+        with remote:
+            assert source[0] == ip
+            with socket.create_connection(("127.0.0.1", local_port), timeout=5) as target:
+                while True:
+                    readable, _, _ = select.select([remote, target], [], [], 45)
+                    if not readable:
+                        return
+                    for sender in readable:
+                        try:
+                            data = sender.recv(65536)
+                            if not data:
+                                return
+                            (target if sender is remote else remote).sendall(data)
+                            ready.set()
+                        except OSError:
+                            return
+    threading.Thread(target=relay, daemon=True).start()
+    return f"{ip}:{port}", ready
+
+
 def node_center(page):
     page.bring_to_front()
     page.locator("#fit").click()
@@ -167,9 +202,15 @@ def verify(pw, gui, work, output, processes):
     host.locator(".share-firewall summary").click()
     expect(host.locator(".share-firewall")).to_contain_text("45870–45889")
     host.screenshot(path=output / "firewall.png")
+    host.locator(".share-firewall summary").click()
+    host.locator("#share-manual").check()
+    host.locator("#share-address").fill("frp.example.com:6000")
+    host.screenshot(path=output / "manual.png")
+    host.locator("#share-manual").uncheck()
     host.locator("#share-map").check()
     host.locator("#share-local").click()
     expect(host.locator("#share-map")).to_have_count(0)
+    expect(host.locator("#share-manual")).to_have_count(0)
     expect(host.locator("#share-add-local")).to_be_visible()
     expect(host.locator("#share-link")).to_have_count(0)
     expect(host.locator(".share-addresses code")).to_have_text("127.0.0.1")
@@ -219,12 +260,41 @@ def verify(pw, gui, work, output, processes):
     assert "wan" not in query and 45870 <= int(query["port"][0]) <= 45889
     print(f"Local-only and LAN ports {local_port}, {query['port'][0]}. Verified default-off mapping and IP notice.")
     assert query["ip"] == lan.locator(".share-addresses code").all_text_contents()
+    lan.locator("#share-manual").check()
+    expect(lan.locator("#share-map")).to_be_disabled()
+    expect(lan.locator("#share-copy")).to_be_disabled()
+    expect(lan.locator("#share-forward-target")).to_contain_text("localPort = " + query["port"][0])
+    field = lan.locator("#share-address")
+    field.fill("https://wrong.example/path:6000")
+    field.press("Enter")
+    expect(lan.locator(".share-manual [role=alert]")).to_be_visible()
+    field.fill("frp.example.com:6000")
+    field.press("Enter")
+    expect(lan.locator("#share-copy")).to_be_enabled()
+    assert parse_qs(urlsplit(lan.locator("#share-link").input_value()).query)["via"] == ["frp.example.com:6000"]
+    ip = next((s for s in query["ip"] if ipaddress.ip_address(s).version == 4
+               and ipaddress.ip_address(s).is_private and not ipaddress.ip_address(s).is_link_local), None)
+    via, forwarded = relay_to_window(ip, int(query["port"][0])) if ip else ("[2001:db8::12]:6000", None)
+    field.fill(via)
+    expect(lan.locator("#share-copy")).to_be_disabled()
+    lan.locator("#share-forward-apply").click()
+    expect(lan.locator("#share-copy")).to_be_enabled()
+    forwarded_link = lan.locator("#share-link").input_value()
+    assert parse_qs(urlsplit(forwarded_link).query) == {**query, "via": [via]}
+    lan.locator("#share-manual").uncheck()
+    expect(lan.locator("#share-link")).to_have_value(link)
     lan.keyboard.press("Escape")
-    hot = shell_open(lan, link, env)
+    hot = shell_open(lan, forwarded_link if forwarded else link, env)
     expect(hot.locator("#share-join")).to_be_visible(timeout=12000)
+    if forwarded:
+        expect(hot.locator(".share-external")).to_contain_text(via)
+        assert not forwarded.is_set()
     count([lan], 1)
     hot.locator("#share-join").click()
     count([lan, hot], 2)
+    if forwarded:
+        assert forwarded.is_set(), "The manual TCP endpoint was bypassed"
+        print("Manual address reached the guest via a real, local TCP relay on a distinct port.")
     print("Registered link opened a separate window in the existing process after ShellExecute.")
     cold, _ = launch(pw, gui, work, processes, "cold", link)
     cold.context.on("weberror", lambda e: errors.append(str(e.error)))

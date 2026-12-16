@@ -55,6 +55,10 @@ def verify_shared_workbench(context, url, invoke, encoded):
             return null;
           }
           if (action.id !== active) throw Error("Wrong window session");
+          if (kind === "forward") {
+            if (action.address !== "frp.example.com:6000") throw Error("invalid address");
+            return {link:info.link+"&via="+action.address,forward:{address:action.address,port:6000}};
+          }
           if (kind === "mapping") {
             const report = !action.enabled ? {state:"off"} : window.failMapping
               ? {state:"failed",message:"没有可用的公网 IPv4"}
@@ -122,6 +126,8 @@ def verify_shared_workbench(context, url, invoke, encoded):
     expect(host.locator(".share-map-status")).to_contain_text("198.51.100.20:53008")
     expect(host.locator(".share-map-status")).to_contain_text("本机 45870")
     assert "&wan=" in host.locator("#share-link").input_value()
+    manual = host.locator("#share-manual")
+    expect(manual).to_be_disabled()
     toggle.uncheck()
     expect(host.locator(".share-map-status")).to_be_empty()
     local_link = host.locator("#share-link").input_value()
@@ -132,6 +138,22 @@ def verify_shared_workbench(context, url, invoke, encoded):
     expect(toggle).not_to_be_checked()
     expect(host.locator("#share-link")).to_have_value(local_link)
     host.evaluate("window.failMapping=false")
+    manual.check()
+    expect(toggle).to_be_disabled()
+    expect(host.locator("#share-copy")).to_be_disabled()
+    field = host.locator("#share-address")
+    field.fill("frp.example.com:6000")
+    field.press("Enter")
+    expect(host.locator("#share-link")).to_have_value(local_link + "&via=frp.example.com:6000")
+    expect(host.locator("#share-forward-target")).to_contain_text("localPort = 45870")
+    field.fill("http://wrong")
+    expect(host.locator("#share-link")).to_have_value("")
+    expect(host.locator("#share-copy")).to_be_disabled()
+    host.locator("#share-forward-apply").click()
+    expect(host.locator(".share-manual [role=alert]")).to_be_visible()
+    manual.uncheck()
+    expect(host.locator("#share-link")).to_have_value(local_link)
+    print("Verified manual frp endpoint, exclusive switches, local port guidance and stale invite removal.")
     toggle.check()
     expect(host.locator(".share-map-status")).to_contain_text("UPnP")
     link = host.locator("#share-link").input_value()

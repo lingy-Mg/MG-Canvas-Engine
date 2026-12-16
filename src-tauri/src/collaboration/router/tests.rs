@@ -281,6 +281,7 @@ fn pmp_worker_uses_router_assigned_port_and_revokes_on_window_close() {
             ips: vec!["10.0.0.3".parse().unwrap()],
             port: LAN,
             external: None,
+            forward: None,
             key: [21; 32],
         };
         let (tx, rx) = mpsc::channel(1);

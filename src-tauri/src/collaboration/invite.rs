@@ -14,6 +14,85 @@ pub const INVALID: &str = "共享链接无效，请复制完整的 mgcanvas:// �
 const PREFIX: &str = "mgcanvas://join/v1?";
 const MAX_ADDRESSES: usize = 128;
 
+/// A manually provided TCP proxy. Parse and display literally without touching
+/// DNS until the recipient explicitly joins the invitation.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Forward {
+    pub address: String,
+    pub port: u16,
+}
+
+impl Forward {
+    pub fn parse(text: &str) -> Option<Self> {
+        let text = text.trim();
+        let text = text.strip_prefix("tcp://").unwrap_or(text);
+        let (name, raw_port) = text.rsplit_once(':')?;
+        if name.len() > 253 || !raw_port.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        let port = raw_port.parse::<u16>().ok().filter(|p| *p >= 1024)?;
+        let host = if let Ok(socket) = text.parse::<SocketAddr>() {
+            if !forwardable(socket.ip()) || text.contains('%') {
+                return None;
+            }
+            socket.to_string()
+        } else {
+            if !name.contains('.')
+                || name.ends_with('.')
+                || name.eq_ignore_ascii_case("localhost")
+                || name.to_ascii_lowercase().ends_with(".localhost")
+                || !name
+                    .rsplit('.')
+                    .next()?
+                    .bytes()
+                    .any(|c| c.is_ascii_alphabetic())
+                || name.split('.').any(|label| {
+                    label.is_empty()
+                        || label.len() > 63
+                        || label.starts_with('-')
+                        || label.ends_with('-')
+                        || !label
+                            .bytes()
+                            .all(|c| c.is_ascii_alphanumeric() || c == b'-')
+                })
+            {
+                return None;
+            }
+            format!("{}:{port}", name.to_ascii_lowercase())
+        };
+        Some(Self {
+            address: host,
+            port,
+        })
+    }
+
+    pub async fn resolve(&self) -> Vec<SocketAddr> {
+        let mut result = Vec::new();
+        if let Ok(answers) = tokio::net::lookup_host(self.address.as_str()).await {
+            for target in answers {
+                if target.port() == self.port
+                    && forwardable(target.ip())
+                    && !result.contains(&target)
+                {
+                    result.push(target);
+                    if result.len() == 6 {
+                        break;
+                    }
+                }
+            }
+        }
+        result
+    }
+}
+
+fn forwardable(ip: IpAddr) -> bool {
+    usable(ip)
+        && match ip {
+            IpAddr::V4(v4) => !v4.is_link_local() && v4.octets()[0] < 224,
+            IpAddr::V6(v6) => !v6.is_unicast_link_local() && v6.to_ipv4().is_none(),
+        }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct External {
     pub ip: Ipv4Addr,
@@ -44,6 +123,7 @@ pub struct Invite {
     pub ips: Vec<IpAddr>,
     pub port: u16,
     pub external: Option<External>,
+    pub forward: Option<Forward>,
     pub key: [u8; 32],
 }
 
@@ -65,6 +145,7 @@ impl Invite {
             ips: vec![IpAddr::V4(Ipv4Addr::LOCALHOST)],
             port,
             external: None,
+            forward: None,
             key,
         }
     }
@@ -89,6 +170,7 @@ impl Invite {
             port,
             key,
             external: None,
+            forward: None,
         })
     }
 
@@ -97,7 +179,9 @@ impl Invite {
         for ip in &self.ips {
             url.push_str(&format!("&ip={ip}"));
         }
-        if let Some(External { ip, port }) = self.external {
+        if let Some(forward) = &self.forward {
+            url.push_str(&format!("&via={}", forward.address));
+        } else if let Some(External { ip, port }) = self.external {
             url.push_str(&format!("&wan={ip}:{port}"));
         }
         format!("{url}&token={}", URL_SAFE_NO_PAD.encode(self.key))
@@ -114,6 +198,7 @@ impl Invite {
         let mut ips = Vec::new();
         let mut port = None;
         let mut external = None;
+        let mut forward = None;
         let mut key = None;
         for (name, value) in url.query_pairs() {
             match name.as_ref() {
@@ -131,7 +216,10 @@ impl Invite {
                     }
                     ips.push(ip);
                 }
-                "wan" if external.is_none() => {
+                "via" if forward.is_none() && external.is_none() => {
+                    forward = Some(Forward::parse(&value).ok_or(INVALID)?);
+                }
+                "wan" if external.is_none() && forward.is_none() => {
                     let addr = value.parse::<SocketAddrV4>().map_err(|_| INVALID)?;
                     let wan = External {
                         ip: *addr.ip(),
@@ -160,6 +248,7 @@ impl Invite {
         Ok(Self {
             ips,
             external,
+            forward,
             port: port.ok_or(INVALID)?,
             key: key.ok_or(INVALID)?,
         })

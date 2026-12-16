@@ -52,6 +52,10 @@ pub enum Action {
         id: String,
         enabled: bool,
     },
+    Forward {
+        id: String,
+        address: String,
+    },
     Join {
         id: String,
     },
@@ -203,7 +207,7 @@ impl Sharing {
             Action::Pending => {
                 if let Some(invite) = self.invitation.lock().unwrap().as_ref() {
                     return Ok(
-                        json!({"port":invite.port,"ips":invite.ips,"external":invite.external,
+                        json!({"port":invite.port,"ips":invite.ips,"external":invite.external,"forward":invite.forward,
                                      "localOnly":invite.ips[0].is_loopback()}),
                     );
                 }
@@ -213,6 +217,21 @@ impl Sharing {
             }
             Action::Open { .. } | Action::OpenLocal { .. } => return Err(invite::INVALID.into()),
             Action::Host { id, local_only } => return self.start(id, Mode::Host { local_only }),
+            Action::Forward { id, address } => {
+                let forward = invite::Forward::parse(&address).ok_or(
+                    "请填写域名或 IP 和 1024–65535 的外部 TCP 端口，例如 frp.example.com:6000。",
+                )?;
+                return self.current(&id, |session| {
+                    let host = session
+                        .host
+                        .as_ref()
+                        .filter(|h| !h.invite.ips[0].is_loopback())
+                        .ok_or_else(|| "仅网络共享的主持窗口可以填写外部地址。".to_owned())?;
+                    let mut invite = host.invite.clone();
+                    invite.forward = Some(forward);
+                    Ok(json!({"link":invite.url(),"forward":invite.forward}))
+                })?;
+            }
             Action::Mapping { id, enabled } => {
                 self.current(&id, |session| {
                     let host = session
@@ -295,14 +314,31 @@ async fn serve(server: TcpListener, key: [u8; 32], peers: Peers, events: mpsc::S
 }
 
 async fn connect(invite: Invite) -> io::Result<Connection> {
-    let mut candidates = invite.endpoints().into_iter();
+    if let Some(forward) = &invite.forward {
+        // Give an explicitly requested relay priority over local routes. Bound
+        // resolution and the handshake so a stale proxy still permits LAN use.
+        if let Ok(Ok(connection)) = timeout(Duration::from_secs(6), async {
+            try_endpoints(forward.resolve().await, invite.key).await
+        })
+        .await
+        {
+            return Ok(connection);
+        }
+    }
+    try_endpoints(invite.endpoints(), invite.key).await
+}
+
+async fn try_endpoints(
+    addresses: Vec<std::net::SocketAddr>,
+    key: [u8; 32],
+) -> io::Result<Connection> {
+    let mut candidates = addresses.into_iter();
     let mut attempts = JoinSet::new();
     loop {
         while attempts.len() < 6 {
             let Some(addr) = candidates.next() else {
                 break;
             };
-            let key = invite.key;
             attempts.spawn(timeout(HANDSHAKE, async move {
                 let socket = TcpStream::connect(addr).await?;
                 wire::handshake(socket, &key, false).await
