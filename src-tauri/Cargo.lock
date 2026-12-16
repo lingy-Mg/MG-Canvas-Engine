@@ -1747,7 +1747,7 @@ dependencies = [
 
 [[package]]
 name = "mg-canvas-desktop"
-version = "0.2.53"
+version = "0.2.54"
 dependencies = [
  "base64 0.22.1",
  "miniz_oxide 0.9.1",
