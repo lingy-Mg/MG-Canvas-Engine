@@ -70,10 +70,13 @@ export class CanvasAnimations {
     this.sync(entry);
   }
   private placeControl(entry:Entry,id:Id,box:Box,camera:Camera,width:number,height:number,hit?:(point:Point)=>Id|undefined){
-    const inset=23/camera.zoom;
-    if(hit&&Math.min(box.width,box.height)>=inset*2&&!entry.player.failed){
+    const shortSide=Math.min(box.width,box.height)*camera.zoom;
+    if(hit&&shortSide>=46&&!entry.player.failed){
+      const size=Math.min(30,Math.max(12,Math.round(shortSide/5))),radius=size/2;
+      // Leave room for the 24px hit target and keep the control in the rotated image's corner.
+      const inset=Math.max(12,radius+Math.round(size*8/30))/camera.zoom;
       const point=localToWorld({x:inset,y:box.height-inset},box),screen=worldToScreen(point,camera);
-      if(screen.x>=15&&screen.x<width-15&&screen.y>=15&&screen.y<height-15&&hit(point)===id){
+      if(screen.x>=radius&&screen.x<width-radius&&screen.y>=radius&&screen.y<height-radius&&hit(point)===id){
         if(!entry.button){
           const button=entry.button=document.createElement("button");
           button.className="animation-toggle";button.type="button";
@@ -81,7 +84,8 @@ export class CanvasAnimations {
           button.onclick=()=>this.toggle(entry);
           this.sync(entry);this.layer.append(button);
         }
-        entry.button.style.transform=`translate(${screen.x-15}px,${screen.y-15}px)`;
+        entry.button.style.setProperty("--animation-size",size+"px");
+        entry.button.style.transform=`translate(${screen.x-radius}px,${screen.y-radius}px)`;
         return;
       }
     }

@@ -1858,11 +1858,12 @@ button:disabled{cursor:default;opacity:.45}
 .canvas-code-copies{z-index:0}
 .canvas-animations{position:absolute;inset:0;z-index:0;overflow:hidden;pointer-events:none}
 .animation-toggle{
-  position:absolute;left:0;top:0;width:30px;height:30px;padding:0;border-radius:50%;cursor:pointer;
+  position:absolute;left:0;top:0;width:var(--animation-size);height:var(--animation-size);padding:0;border-radius:50%;cursor:pointer;
   display:grid;place-items:center;pointer-events:auto;touch-action:manipulation;
   color:white;background:rgb(18 18 20 / .78);border:1px solid rgb(255 255 255 / .5);box-shadow:0 1px 4px #0003
 }
-.animation-toggle::before{content:"";width:12px;height:14px;background:currentColor;clip-path:polygon(10% 0,100% 50%,10% 100%)}
+.animation-toggle::after{content:"";position:absolute;width:24px;height:24px;clip-path:circle(50%)}
+.animation-toggle::before{content:"";width:43%;height:50%;background:currentColor;clip-path:polygon(10% 0,100% 50%,10% 100%)}
 .animation-toggle[data-playing="true"]::before{clip-path:polygon(0 0,33% 0,33% 100%,67% 100%,67% 0,100% 0,100% 100%,0 100%)}
 .animation-toggle:is(:hover,:focus-visible){background:var(--brand);color:var(--on-brand)}
 .animation-toggle:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
