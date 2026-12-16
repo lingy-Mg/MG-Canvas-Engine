@@ -8,6 +8,15 @@ import {boardPngFrame,paintBoardPng} from "./png-render.ts";
 
 type AssetReader=(id:Id)=>AssetPayload|undefined;
 type Frame=ReturnType<typeof boardPngFrame>;
+// Keep the default clipboard bitmap below 16 MiB of raw RGBA. SVG and file
+// exports retain their original geometry, even for very sparse selections.
+export function clipboardPngFrame(frame:Frame){
+  const {width,height,offset}=frame;
+  const scale=Math.min(1,4096/Math.max(width,height),Math.sqrt(4194304/(width*height)));
+  if(scale===1)return frame;
+  return {...frame,width:Math.max(1,Math.floor(width*scale)),height:Math.max(1,Math.floor(height*scale)),
+    scale,offset:{x:offset.x*scale,y:offset.y*scale}};
+}
 export function selectionSvg(scene:Scene,title:string,{width,height,offset}:Frame,asset:AssetReader){
   return renderSceneSvg(scene,title,-offset.x,-offset.y,width,height,id=>{
     const source=asset(id);
@@ -16,10 +25,10 @@ export function selectionSvg(scene:Scene,title:string,{width,height,offset}:Fram
   });
 }
 
-export async function scenePng(scene:Scene,frame:Frame,asset:AssetReader,backgroundGrid:boolean){
+export async function scenePng(scene:Scene,frame:Frame,asset:AssetReader,backgroundGrid:boolean,signal?:AbortSignal){
   const output=document.createElement("canvas");
   try{
-    const {png}=await paintBoardPng(output,scene,asset,frame,frame.scale,backgroundGrid);
+    const {png}=await paintBoardPng(output,scene,asset,frame,Math.max(1,frame.scale),backgroundGrid,signal);
     return png;
   }finally{output.width=output.height=1;}
 }

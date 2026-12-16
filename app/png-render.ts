@@ -75,7 +75,7 @@ export async function renderBoardPng(canvas:HTMLCanvasElement,doc:BoardDocument,
 }
 
 export async function paintBoardPng(canvas:HTMLCanvasElement,scene:Scene,
-  asset:(id:Id)=>AssetPayload|undefined,{width,height,scale,offset,bounds}:PngFrame,ratio=1,backgroundGrid=true){
+  asset:(id:Id)=>AssetPayload|undefined,{width,height,scale,offset,bounds}:PngFrame,ratio=1,backgroundGrid=true,signal?:AbortSignal){
   const view=new CanvasView(canvas,{backgroundGrid});
   const needed=new Set<string>();
   for(const group of scene)for(const item of group.items)if(item.kind==="image")needed.add(item.assetId);
@@ -88,7 +88,7 @@ export async function paintBoardPng(canvas:HTMLCanvasElement,scene:Scene,
   try{
     let pixels=0;
     for(const {meta,bytes} of images){
-      const decoded=await decodeBrowserImage(bytes,{mime:meta.mime,width:meta.pixelWidth,height:meta.pixelHeight},{exportRaster:true});
+      const decoded=await decodeBrowserImage(bytes,{mime:meta.mime,width:meta.pixelWidth,height:meta.pixelHeight},{exportRaster:true,signal});
       bitmaps.set(meta.id,decoded.handle);
       if(decoded.width!==meta.pixelWidth||decoded.height!==meta.pixelHeight)throw new RenderFailure("INVALID","Decoded image dimensions differ for "+meta.id);
       pixels+=decoded.handle.width*decoded.handle.height;

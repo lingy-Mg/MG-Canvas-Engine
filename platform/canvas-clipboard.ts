@@ -119,6 +119,8 @@ export async function readClipboardTransfer(clipboard:Clipboard):Promise<DataTra
     for(const type of ["text/plain","text/html","text/markdown"]){
       if(item.types.includes(type))data.setData(type,await (await item.getType(type)).text());
     }
+    // A native selection already contains its assets. Avoid decoding its PNG preview on paste.
+    if(data.getData("text/html").includes(nativeAttribute+'="MG-CANVAS-CLIPBOARD/'))return data;
     for(const type of ["image/gif","image/webp","image/avif","web image/gif","web image/webp","web image/avif","image/png"]){
       if(!item.types.includes(type))continue;
       const mime=type.replace(/^web /,"");

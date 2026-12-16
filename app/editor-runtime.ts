@@ -164,6 +164,7 @@ import {BoardDownloads} from "./board-downloads.ts";
 import {BOARD_PNG_SCALES,boardPngFrame} from "./png-render.ts";
 import {selectionScene} from "../scene/selection.ts";
 import {copySelectionImage,scenePng,selectionSvg} from "./selection-image.ts";
+import {SelectionClipboard} from "./selection-clipboard.ts";
 import {renderBoardHtml} from "./html-export.ts";
 import type {WorkspaceUI,LayerEntry,MenuEntry} from "./react/workspace-ui.ts";
 
@@ -3533,7 +3534,18 @@ listen(document,"keydown",event=>{
     return;
   }
   if(action==="copy"||action==="cut"||action==="paste"){
-    if(action===native)return; // Retain the trusted clipboard event and file paste.
+    if(action===native){
+      // Do not let an empty synchronous copy event clear the clipboard while
+      // the promised image formats are being encoded.
+      if(event.isTrusted&&onCanvas&&!tables.range&&editor.selectedIds.length&&action==="copy"&&
+        !android&&typeof navigator.clipboard?.write==="function"&&typeof ClipboardItem==="function"&&canvasClipboardReady(true)){
+        event.preventDefault();
+        if(!event.repeat)void copyCanvasSelection();
+      }
+      if(action==="paste"&&event.isTrusted&&onCanvas&&selectionClipboard.pending&&canvasClipboardReady()&&pastePendingSelection())
+        event.preventDefault();
+      return; // Retain the trusted clipboard event and file paste.
+    }
     event.preventDefault();if(!event.repeat)void desktopClipboard(action);return;
   }
   if(action==="toggle-mind-properties"){
@@ -4762,6 +4774,7 @@ function adopt(project:ProjectPackage,saved:boolean,names:ProjectNames=project,d
     install?:(saved:boolean)=>void,refreshAssets?:AssetVault){
   if(lifetime.signal.aborted)return;
   const staged=refreshAssets??new AssetVault(project.assets);
+  selectionClipboard.dispose();
   if(hasContact())interruptCanvas(true);
   chooseFirstPath=false;practice=undefined;centerPracticeOnOpen=false;ui.onboarding.set(undefined);
   const selection=refreshAssets&&editor.doc.id===project.document.id?editor.selectedIds:undefined;
@@ -5006,6 +5019,7 @@ async function copyCode(source:string){
   }
 }
 function writePlainClipboard(source:string){
+  selectionClipboard.cancel();
   if(android)return androidClipboard({text:source}).then(()=>{});
   const clipboard=navigator.clipboard;
   if(typeof clipboard?.writeText==="function")return clipboard.writeText(source);
@@ -5059,19 +5073,40 @@ function canvasClipboard(){
   return topic?captureTopicClipboard(editor.doc,topic,vault,editor.hiddenIds):
     captureClipboard(editor.doc,editor.selectedIds,vault,editor.hiddenIds,editor.selectedTopics);
 }
-async function copyCanvasSelection(){
-  const generation=editor.generation;
+const selectionClipboard=new SelectionClipboard();
+cleanups.push(()=>selectionClipboard.dispose());
+listen(document,"copy",()=>selectionClipboard.cancel(),true);
+listen(document,"cut",()=>selectionClipboard.cancel(),true);
+async function copyCanvasSelection(event?:ClipboardEvent){
+  const {generation,doc,selectedIds,selectedTopics,hiddenIds}=editor;
   try{
-    const fragment=canvasClipboard();
-    if(!fragment)return;
-    await writeCanvasClipboard(canvasClipboardContents(fragment));
-    if(editor.generation===generation)clipboardStatus("已复制所选对象",true);
+    const clipboard=navigator.clipboard;
+    if(android||typeof clipboard?.write!=="function"||typeof ClipboardItem!=="function"){
+      const fragment=canvasClipboard();
+      if(!fragment)return;
+      const contents=canvasClipboardContents(fragment);
+      if(event?.clipboardData)setClipboardContents(event.clipboardData,contents);
+      else await writeCanvasClipboard(contents);
+      if(editor.generation===generation)clipboardStatus(fragment.topic?"已复制脑图节点":"已复制所选对象",!event);
+      return;
+    }
+    const topic=singleTopicSelection(),title=currentBoardTitle()+"-选区";
+    const ranges=topic?new Map([[topic.mapId,new Set([topic.topicId])]]):
+      new Map(Array.from(selectedTopics,([id,topics])=>[id,new Set(topics)] as const));
+    const key=JSON.stringify([title,vault.revision,editor.visibilityRevision,selectedIds,Array.from(ranges,([id,ids])=>[id,[...ids]])]);
+    const result=await selectionClipboard.write(clipboard,{doc,key,title,capture:canvasClipboard,
+      scene:()=>selectionScene(doc,selectedIds,hiddenIds,ranges,doc===editor.doc&&hiddenIds===editor.hiddenIds?projector:undefined)});
+    if(!result||generation!==editor.generation)return;
+    const nodes=topic||ranges.size&&selectedIds.every(id=>ranges.has(id));
+    const message=nodes?"已复制脑图节点":"已复制所选对象";
+    clipboardStatus(result==="native"?"已复制对象和文字，图片不可用":message,!event||result==="native");
   }catch(error){if(editor.generation===generation)clipboardFailure("复制失败",error,true);}
 }
 async function desktopClipboard(action:"copy"|"cut"|"paste"){
   if(!canvasClipboardReady())return;
   if(action!=="paste"&&tables.range)return tables.writeCells(action==="cut");
   if(action==="copy")return copyCanvasSelection();
+  if(action==="paste"&&pastePendingSelection())return;
   const topic=singleTopicSelection();
   if(action==="cut"){
     try{
@@ -5091,19 +5126,11 @@ async function desktopClipboard(action:"copy"|"cut"|"paste"){
     if(!pasteTransfer(data))clipboardStatus("剪贴板中没有可粘贴的内容",true);
   }catch{clipboardStatus(shortcuts().changed("paste")?"无法读取剪贴板，请检查剪贴板权限":"无法读取剪贴板，请在画布上按 Ctrl+V 粘贴",true);}
 }
-function registerCanvasCopy(event:ClipboardEvent){
-  if(!event.clipboardData)return false;
-  const fragment=canvasClipboard();
-  if(!fragment)return false;
-  setClipboardContents(event.clipboardData,canvasClipboardContents(fragment));
-  event.preventDefault();
-  clipboardStatus(fragment.topic?"已复制脑图节点":"已向剪贴板提交所选对象");return true;
-}
 listen(canvas,"copy",event=>{
   if(!trustedCanvasClipboard(event,true)||!editor.selectedIds.length)return;
   if(tables.copy(event))return;
-  try{if(!registerCanvasCopy(event))clipboardStatus("未获得可写的剪贴板");}
-  catch(error){clipboardFailure("无法复制所选对象",error);}
+  event.preventDefault();
+  void copyCanvasSelection(event);
 });
 listen(canvas,"cut",event=>{
   if(!trustedCanvasClipboard(event)||!editor.selectedIds.length)return;
@@ -5127,6 +5154,7 @@ listen(canvas,"cut",event=>{
   void writeClipboardCut(cut,topic);
 });
 async function writeClipboardCut(cut:NonNullable<ReturnType<typeof prepareClipboardCut>>,topic?:TopicRef){
+  selectionClipboard.cancel();
   const map=topic&&getMap(editor,topic.mapId),parent=map&&topic?parentIndex(map).get(topic.topicId):undefined;
   try{
     const contents=canvasClipboardContents(cut.fragment,cut.payload);
@@ -5154,8 +5182,7 @@ async function topicClipboardAction(action:"cut"|"copy"|"paste",ref:TopicRef,cop
       const cut=prepareClipboardCut(editor,vault,singleTopicSelection);
       if(cut)await writeClipboardCut(cut,ref);
     }else if(action==="copy"){
-      const fragment=canvasClipboard();
-      if(fragment?.topic){await writeCanvasClipboard(canvasClipboardContents(fragment));clipboardStatus("已复制脑图节点");}
+      await copyCanvasSelection();
     }else{
       if(!android&&!clipboard){clipboardStatus("请用键盘快捷键操作剪贴板");return;}
       const source=android?await androidClipboard():await readClipboardContents(clipboard!);
@@ -5193,9 +5220,17 @@ ui.on("sticky-palette","keydown",e=>{
 });
 listen(window,"blur",()=>{pastePointer=undefined;placement.track();});
 listen(canvas,"blur",()=>{pastePointer=undefined;});
+function pastePendingSelection(){
+  const fragment=selectionClipboard.pending;
+  if(!fragment)return false;
+  pasteCanvasValue("",[],{fragment});
+  return true;
+}
 listen(canvas,"paste",event=>{
   const data=event.clipboardData;
   if(!trustedCanvasClipboard(event)||!data)return;
+  // Ctrl+V can arrive before a large PNG has finished encoding.
+  if(pastePendingSelection()){event.preventDefault();return;}
   if(pasteTransfer(data))event.preventDefault();
 });
 function pasteTransfer(data:DataTransfer):boolean{
@@ -5221,8 +5256,7 @@ function pasteTransfer(data:DataTransfer):boolean{
   pasteCanvasValue(value,files,contents,Boolean(markdownSource));
   return true;
 }
-function pasteCanvasValue(value:string,files:File[],{payload,rows}:CanvasClipboardData={},markdown=false){
-  let fragment;
+function pasteCanvasValue(value:string,files:File[],{payload,rows,fragment}:CanvasClipboardData&{fragment?:ClipboardFragment}={},markdown=false){
   try{if(payload)fragment=decodeClipboard(payload);}
   catch(error){clipboardFailure("剪贴板中的画布对象无法读取",error);return;}
   const target=fragment?.topic||rows?singleTopicSelection():undefined;
@@ -5760,7 +5794,7 @@ async function selectionImage(action:"copy"|"export",format:"png"|"svg"){
   const prepare=async()=>{
     await document.fonts.ready;
     if(!current()||doc!==editor.doc||hiddenIds!==editor.hiddenIds)throw new Error("画板已更新，请重新选择。");
-    const scene=selectionScene(doc,selectedIds,hiddenIds,ranges);
+    const scene=selectionScene(doc,selectedIds,hiddenIds,ranges,projector);
     if(!scene.length)throw new Error("请先选中可见对象。");
     return scene;
   };
@@ -5771,6 +5805,7 @@ async function selectionImage(action:"copy"|"export",format:"png"|"svg"){
   };
   try{
     if(action==="copy"){
+      selectionClipboard.cancel();
       const message=await copySelectionImage(format,render,writePlainClipboard);
       if(current())clipboardStatus(message,true);
       return;

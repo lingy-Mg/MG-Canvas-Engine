@@ -15,28 +15,38 @@ from animated_images_browser import verify_animated_clipboard
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / "docs/fixtures/Meeting-Room-Mobile-QA.mgcanvas"
 HOOK = r"""(() => {
+  window.qaWrites = 0;
+  async function receive(item) {
+    if (window.qaRejectWrite) throw new Error('clipboard write rejected');
+    const blobs = await Promise.all(item.types.map(type=>item.getType(type)));
+    if (window.qaRejectImages && item.types.includes('image/png')) throw Error('images not supported');
+    const data = Object.fromEntries(item.types.map((type,i)=>[type,blobs[i]]));
+    if (data['image/png']) window.qaPng = data['image/png'];
+    if (data['image/svg+xml']) window.qaSvg = await data['image/svg+xml'].text();
+    if (data['text/plain']) window.qaClipboardText = await data['text/plain'].text();
+    if (data['text/html']) window.qaClipboardHtml = await data['text/html'].text();
+    return {types:item.types, text:window.qaClipboardText, html:window.qaClipboardHtml};
+  }
   Object.defineProperty(navigator, 'clipboard', {value: {
     async writeText(text) {window.qaClipboardText = text;},
-    async write([item]) {
-      if (window.qaRejectWrite) throw new Error('clipboard write rejected');
-      if (item.types.includes('image/png')) {
-        window.qaPng = await item.getType('image/png');
-        return;
-      }
-      window.qaClipboardText = await (await item.getType('text/plain')).text();
-      if (item.types.includes('image/svg+xml')) {
-        window.qaSvg = await (await item.getType('image/svg+xml')).text();
-        return;
-      }
-      window.qaClipboardHtml = await (await item.getType('text/html')).text();
+    write(items) {
+      if (items.length!==1) throw Error("Expected a single ClipboardItem");
+      window.qaWrites++;
+      return window.qaWrite=receive(items[0]);
     }
   }});
   const listen = EventTarget.prototype.addEventListener;
   EventTarget.prototype.addEventListener = function(type, handler, options) {
     if (type === 'copy' && this.id === 'canvas') {
-      window.qaCopy = () => {
+      window.qaCopy = async () => {
+        const start=performance.now(), count=qaWrites;
         const clipboardData = new DataTransfer();
         handler.call(this, {target:this, isTrusted:true, cancelable:true, clipboardData, preventDefault() {}});
+        const sync=performance.now()-start;
+        if (qaWrites>count) {
+          const result=await qaWrite;
+          return {...result, sync, total:performance.now()-start, writes:qaWrites-count};
+        }
         return {text:clipboardData.getData('text/plain'), html:clipboardData.getData('text/html')};
       };
     }
@@ -111,6 +121,25 @@ def verify_selection_images(page):
     click(55)
     click(415, modifiers=["Shift"])
     before = read()
+    formats = {"text/plain", "text/html", "image/png", "image/svg+xml"}
+    count = page.evaluate("qaWrites")
+    canvas.press("Control+c")
+    assert page.evaluate("qaWrites") == count + 1
+    assert set(page.evaluate("qaWrite.then(result=>result.types)")) == formats
+    copied = page.evaluate("qaCopy()")
+    assert copied["writes"] == 1 and set(copied["types"]) == formats
+    assert "start" in copied["text"] and "finish" in copied["text"] and "excluded" not in copied["text"]
+    assert "data-mgcanvas-clipboard" in copied["html"] and "excluded" not in copied["html"]
+    assert page.evaluate("qaSvg.includes('finish') && !qaSvg.includes('excluded')")
+    assert page.evaluate("async()=>{const im=await createImageBitmap(qaPng);return [im.width,im.height]}") == [518, 108]
+    assert page.evaluate("qaPaste", {"plain": copied["text"], "html": copied["html"],
+                                     "image": "YWJj", "mime": "image/png"})
+    expect(status).to_contain_text("已粘贴画布对象")
+    assert read()["board"]["objectCount"] == 5
+    page.locator("#undo").click()
+    click(55)
+    click(415, modifiers=["Shift"])
+    before = read()
     command("复制为 PNG")
     expect(status).to_contain_text("已将选区复制为 PNG")
     expect(canvas).to_be_focused()
@@ -169,7 +198,52 @@ def verify_selection_images(page):
       const pixel = (x,y) => ctx.getImageData(x,y,1,1).data.join();
       return pixel(img.width-80,img.height-60) !== pixel(0,0);
     }""")
+    # A slow image copy must not replace a more recent selection.
+    page.evaluate("() => {qaHoldImage(); window.delayedCopy=qaCopy().catch(()=>null);}")
+    page.wait_for_function("typeof qaResumeImage==='function'")
+    click(-140, -102)
+    newer = page.evaluate("qaCopy()")
+    assert newer["text"] == "提交预约"
+    page.evaluate("async()=>{await qaResumeImage(); await delayedCopy; delete window.qaResumeImage;}")
+    assert page.evaluate("qaClipboardText") == newer["text"]
     print("Selection PNG/SVG clipboard and downloads verified.")
+
+    seed["objects"] = [
+        {"id": f"node-{i}", "kind": "shape", "at": {"x": (i%30)*340, "y": (i//30)*360},
+         "width": 140, "height": 74, "label": f"任务 {i}"} for i in range(600)
+    ]
+    page.locator("#project-picker").set_input_files({
+        "name": "大选区.mgcanvas", "mimeType": "application/json", "buffer": json.dumps(seed).encode(),
+    })
+    expect(status).to_contain_text("项目已打开")
+    canvas.press("Control+a")
+    first = page.evaluate("qaCopy()")
+    assert set(first["types"]) == formats and first["writes"] == 1
+    page.evaluate("window.firstPng=qaPng")
+    repeat = page.evaluate("qaCopy()")
+    assert repeat["writes"] == 1 and page.evaluate("firstPng===qaPng")
+    w, h = page.evaluate("async()=>{const im=await createImageBitmap(qaPng);return [im.width,im.height]}")
+    assert w*h <= 4194304 and max(w,h) <= 4096
+    assert page.evaluate("qaSvg.includes('任务 599') && qaSvg.includes('width=\"10048\"')")
+    print(f"600 objects, PNG {w}x{h}, copy handler {first['sync']:.1f} ms, "
+          f"formats ready {first['total']:.1f} ms, repeat {repeat['total']:.1f} ms.")
+    # Simulate an immediate Ctrl+V before the clipboard supplies the new preview.
+    assert page.evaluate("""async () => {
+        const done = qaCopy();
+        const handled = qaPaste({plain:'old clipboard'});
+        await done;
+        return handled;
+    }""")
+    assert read()["board"]["objectCount"] == 1200
+    page.locator("#undo").click()
+    canvas.press("Control+a")
+    page.evaluate("""() => {
+      window.qaRejectImages=true;
+      qaCopy().catch(()=>{});
+    }""")
+    expect(status).to_contain_text("已复制对象和文字，图片不可用")
+    page.evaluate("window.qaRejectImages=false")
+    assert "data-mgcanvas-clipboard" in page.evaluate("qaClipboardHtml")
 
 
 def verify(page):
@@ -473,7 +547,7 @@ def verify(page):
     assert state()["board"]["id"] == "new-generation" and state()["board"]["objectCount"] == 0
     verify_animated_clipboard(page, paste, state)
     assert not errors, errors
-    print("React clipboard verified XMind hierarchy, dual-format native objects, plain text, images, attachments, ZIP reopening, undo and generation isolation.")
+    print("React clipboard verified XMind hierarchy, four-format selection copy, plain text, images, attachments, ZIP reopening, undo and generation isolation.")
 
 
 if __name__ == "__main__":

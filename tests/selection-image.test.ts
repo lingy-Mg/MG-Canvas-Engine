@@ -2,18 +2,37 @@ import assert from "node:assert/strict";
 import {test} from "node:test";
 import {demo} from "../app/demo.ts";
 import {boardPngFrame} from "../app/png-render.ts";
-import {selectionSvg} from "../app/selection-image.ts";
+import {clipboardPngFrame,selectionSvg} from "../app/selection-image.ts";
 import {newCard} from "../features/card-content.ts";
 import {createTable} from "../features/table.ts";
 import {buildScene,groupBounds} from "../scene/board.ts";
 import {selectionScene} from "../scene/selection.ts";
 import type {DrawGroup} from "../scene/board.ts";
+import {SceneProjection} from "../scene/projector.ts";
+
+test("automatic clipboard bitmaps fit the pixel budget and leave vector and export frames unchanged",()=>{
+  const small=boardPngFrame({min:{x:0,y:0},max:{x:800,y:200}},1);
+  assert.equal(clipboardPngFrame(small),small);
+  for(const [x,y] of [[1e7,1],[1,1e7],[9999,6999],[5000,5000]]){
+    const original=boardPngFrame({min:{x:-100,y:-200},max:{x,y}},1);
+    const frame=clipboardPngFrame(original);
+    assert.ok(frame.width>0&&frame.height>0&&Math.max(frame.width,frame.height)<=4096);
+    assert.ok(frame.width*frame.height<=4194304);
+    assert.equal(frame.offset.x,original.offset.x*frame.scale);
+    assert.equal(frame.offset.y,original.offset.y*frame.scale);
+    assert.equal(original.scale,1);
+  }
+});
 
 test("selection images retain stacking and bound connector geometry without adding the endpoints",()=>{
   const scene=selectionScene(demo,["flow-arrow","mind-heading","flow-source"],new Set(["mind-heading"]),new Map());
   assert.deepEqual(scene.map(g=>g.id),["flow-source","flow-arrow"]);
   const arrow=buildScene(demo).find(g=>g.id==="flow-arrow");
   assert.deepEqual(scene[1],arrow);
+  const projection=new SceneProjection(demo);
+  const projected=selectionScene(demo,["flow-arrow","mind-heading","flow-source"],new Set(["mind-heading"]),new Map(),projection);
+  assert.deepEqual(projected,scene);
+  assert.equal(projected[1],projection.group("flow-arrow"));
   assert.deepEqual(selectionScene(demo,["flow-source"],new Set(["flow-source"]),new Map()),[]);
   assert.deepEqual(selectionScene(demo,[],new Set(),new Map()),[]);
 });

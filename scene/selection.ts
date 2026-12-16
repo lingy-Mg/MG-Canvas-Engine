@@ -2,14 +2,20 @@ import type {BoardDocument,Id} from "../core/document.ts";
 import {layoutMap} from "../features/mindmap-layout.ts";
 import {buildScene,projectGeometry} from "./board.ts";
 import type {Scene} from "./board.ts";
+import type {SceneProjection} from "./projector.ts";
 
 /** Preserve stacking, connector endpoints and label placement from the visible board.
  * Project partial topic ranges separately so omitted topics cannot move bound wires. */
 export function selectionScene(doc:BoardDocument,selected:readonly Id[],hidden:ReadonlySet<Id>,
-  topics:ReadonlyMap<Id,ReadonlySet<Id>>):Scene{
+  topics:ReadonlyMap<Id,ReadonlySet<Id>>,projection?:SceneProjection):Scene{
   const ids=new Set(selected);
-  const visible=hidden.size?{...doc,order:doc.order.filter(id=>!hidden.has(id))}:doc;
-  const scene=buildScene(visible,undefined,visible.order.filter(id=>ids.has(id)));
+  function groups(){
+    if(projection)return [...ids].flatMap(id=>hidden.has(id)?[]:projection.group(id)??[])
+      .sort((a,b)=>projection.paintOrder(a.id)-projection.paintOrder(b.id));
+    const visible=hidden.size?{...doc,order:doc.order.filter(id=>!hidden.has(id))}:doc;
+    return buildScene(visible,undefined,visible.order.filter(id=>ids.has(id)));
+  }
+  const scene=groups();
   return scene.flatMap(group=>{
     const map=doc.objects[group.id],range=topics.get(group.id);
     if(map.kind!=="mindmap"||!range)return group.items.length?[group]:[];
