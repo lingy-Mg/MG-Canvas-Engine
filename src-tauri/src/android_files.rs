@@ -46,6 +46,9 @@ pub(crate) enum Export {
         data: String,
     },
     Finish,
+    Clipboard {
+        parts: Vec<(String, usize)>,
+    },
     Cancel,
 }
 
@@ -76,6 +79,8 @@ struct SavedFile {
 pub(crate) struct ClipboardContents {
     text: Option<String>,
     html: Option<String>,
+    mime: Option<String>,
+    data: Option<String>,
 }
 
 #[tauri::command]
@@ -88,7 +93,7 @@ pub(crate) async fn android_clipboard(
         return Err("内容过大，请导出工程或 Markdown 文件。".into());
     }
     plugin
-        .run_mobile_plugin_async("clipboard", ClipboardContents { text, html })
+        .run_mobile_plugin_async("clipboard", serde_json::json!({"text":text,"html":html}))
         .await
         .map_err(|error| error.to_string())
 }
@@ -172,7 +177,7 @@ pub(crate) async fn android_export(
             state.0.lock().unwrap().take();
             Ok(None)
         }
-        Export::Finish => {
+        Export::Finish | Export::Clipboard { .. } => {
             let staged = state
                 .0
                 .lock()
@@ -181,6 +186,32 @@ pub(crate) async fn android_export(
                 .ok_or("导出已取消，请重试。")?;
             if staged.written != staged.size {
                 return Err("文件数据不完整，请重试。".into());
+            }
+            if let Export::Clipboard { parts } = request {
+                if parts.is_empty()
+                    || parts.len() > 4
+                    || parts
+                        .iter()
+                        .any(|(mime, size)| mime.starts_with("text/") && *size > 32 * 1024 * 1024)
+                    || parts
+                        .iter()
+                        .try_fold(0usize, |total, (_, size)| total.checked_add(*size))
+                        != Some(staged.size)
+                {
+                    return Err("剪贴板数据不完整或文字片段超过 32 MiB。".into());
+                }
+                let parts: Vec<_> = parts
+                    .into_iter()
+                    .map(|(mime, size)| serde_json::json!({"mime":mime,"size":size}))
+                    .collect();
+                plugin
+                    .run_mobile_plugin_async::<serde_json::Value>(
+                        "copyFiles",
+                        serde_json::json!({"path":staged.file.path(),"parts":parts}),
+                    )
+                    .await
+                    .map_err(|e| e.to_string())?;
+                return Ok(None);
             }
             let result: SavedFile = plugin
                 .run_mobile_plugin_async(

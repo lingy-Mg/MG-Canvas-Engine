@@ -5,8 +5,11 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import android.net.Uri
+import android.util.Base64
+import androidx.core.content.FileProvider
 import android.provider.OpenableColumns
 import androidx.activity.result.ActivityResult
+import androidx.appcompat.app.AppCompatActivity
 import androidx.annotation.Keep
 import app.tauri.annotation.ActivityCallback
 import app.tauri.annotation.Command
@@ -16,6 +19,9 @@ import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
 import java.io.File
+import java.io.ByteArrayOutputStream
+import java.io.DataInputStream
+import java.io.InputStream
 import java.io.IOException
 import kotlin.concurrent.thread
 
@@ -41,8 +47,141 @@ class ClipboardRequest {
 }
 
 @Keep
+class ClipboardPart {
+  lateinit var mime: String
+  var size: Int = 0
+}
+
+@Keep
+@InvokeArg
+class ClipboardFileRequest {
+  lateinit var path: String
+  lateinit var parts: List<ClipboardPart>
+}
+
+@Keep
 @TauriPlugin
-class AndroidFiles(private val activity: Activity) : Plugin(activity) {
+class AndroidFiles(@Volatile private var activity: Activity) : Plugin(activity) {
+  // The plugin can outlive the Activity it was originally created with.
+  override fun onResume(activity: AppCompatActivity) {
+    this.activity = activity
+  }
+
+  private val imageTypes = mapOf("image/png" to "png", "image/jpeg" to "jpg", "image/gif" to "gif",
+    "image/webp" to "webp", "image/avif" to "avif", "image/bmp" to "bmp", "image/svg+xml" to "svg")
+  private val authority get() = activity.packageName + ".fileprovider"
+
+  // Keep large data out of the Binder transaction. Only grant access to individual cache files.
+  @Command
+  fun copyFiles(invoke: Invoke) {
+    thread(name = "clipboard-write") {
+      val created = mutableListOf<File>()
+      try {
+        val args = invoke.parseArgs(ClipboardFileRequest::class.java)
+        val dir = File(activity.cacheDir, "clipboard").apply { mkdirs() }
+        val images = mutableListOf<Uri>()
+        val documents = mutableListOf<Uri>()
+        val types = args.parts.map { it.mime }.toTypedArray()
+        var text: String? = null
+        var html: String? = null
+        var remaining = 120 * 1024
+        DataInputStream(File(args.path).inputStream().buffered()).use { input ->
+          for (part in args.parts) {
+            val plain = part.mime == "text/plain"
+            val markup = part.mime == "text/html"
+            if ((plain || markup) && part.size <= remaining) {
+              val value = ByteArray(part.size).also { input.readFully(it) }.toString(Charsets.UTF_8)
+              if (plain) text = value else html = value
+              remaining -= part.size
+              continue
+            }
+            val ext = if (plain || markup) "txt" else imageTypes[part.mime] ?: throw IOException()
+            val prefix = if (plain) "plain-" else if (markup) "fragment-" else "image-"
+            val file = File.createTempFile(prefix, ".$ext", dir)
+            created.add(file)
+            file.outputStream().use { out ->
+              val buffer = ByteArray(65536)
+              var left = part.size
+              while (left > 0) {
+                val n = minOf(left, buffer.size)
+                input.readFully(buffer, 0, n)
+                out.write(buffer, 0, n)
+                left -= n
+              }
+            }
+            val uri = FileProvider.getUriForFile(activity, authority, file)
+            if (plain || markup) documents.add(uri) else images.add(uri)
+          }
+        }
+        val uris = images + documents
+        val clip = ClipData("图个明白", types, ClipData.Item(text ?: if (html != null) "" else null, html, null, uris.firstOrNull()))
+        for (uri in uris.drop(1)) clip.addItem(ClipData.Item(uri))
+        activity.runOnUiThread {
+          try {
+            if (!activity.hasWindowFocus()) throw IOException()
+            activity.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
+            invoke.resolve(JSObject())
+            thread(name = "clipboard-cleanup") {
+              dir.listFiles()?.filter { it.lastModified() < System.currentTimeMillis() - 86400000L }?.forEach { it.delete() }
+            }
+          } catch (_: Exception) {
+            created.forEach { it.delete() }
+            invoke.reject("无法写入安卓剪贴板。")
+          }
+        }
+      } catch (_: Exception) {
+        created.forEach { it.delete() }
+        invoke.reject("无法准备剪贴板数据。")
+      }
+    }
+  }
+
+  private fun limited(input: InputStream, limit: Int): ByteArray = input.use {
+    val output = ByteArrayOutputStream()
+    val buffer = ByteArray(65536)
+    while (true) {
+      val n = it.read(buffer)
+      if (n < 0) break
+      if (output.size() + n > limit) throw IOException()
+      output.write(buffer, 0, n)
+    }
+    output.toByteArray()
+  }
+
+  private fun readClip(invoke: Invoke, clip: ClipData?) {
+    thread(name = "clipboard-read") {
+      try {
+        val items = (0 until (clip?.itemCount ?: 0)).map { clip!!.getItemAt(it) }
+        val result = JSObject()
+        result.put("text", items.firstOrNull()?.text?.toString())
+        result.put("html", items.firstOrNull()?.htmlText)
+        val resolver = activity.contentResolver
+        val uris = items.mapNotNull { it.uri }.filter { it.scheme == "content" }
+        for (uri in uris) {
+          val name = uri.lastPathSegment ?: continue
+          if (uri.authority != authority || uri.pathSegments.dropLast(1) != listOf("my_cache_images", "clipboard") || !name.endsWith(".txt")) continue
+          val key = if (name.startsWith("plain-")) "text" else if (name.startsWith("fragment-")) "html" else continue
+          val bytes = limited(resolver.openInputStream(uri) ?: throw IOException(), 32 * 1024 * 1024)
+          result.put(key, bytes.toString(Charsets.UTF_8))
+        }
+        if (!result.optString("html").contains("data-mgcanvas-clipboard")) {
+          for (uri in uris) {
+            val mime = resolver.getType(uri)?.takeIf { it in imageTypes }
+              ?: imageTypes.entries.find { uri.authority == authority && uri.lastPathSegment?.endsWith("." + it.value) == true }?.key
+              ?: continue
+            val bytes = limited(resolver.openInputStream(uri) ?: throw IOException(), 8 * 1024 * 1024)
+            result.put("mime", mime)
+            result.put("data", Base64.encodeToString(bytes, Base64.NO_WRAP))
+            break
+          }
+        }
+        invoke.resolve(result)
+      } catch (_: Exception) {
+        invoke.reject("无法读取剪贴板，请确认图片可访问且不超过 8 MiB。")
+      }
+    }
+  }
+
   @Command
   fun openStickyLink(invoke: Invoke) {
     activity.runOnUiThread {
@@ -77,15 +216,7 @@ class AndroidFiles(private val activity: Activity) : Plugin(activity) {
                                    else ClipData.newHtmlText("图个明白", text, html))
           invoke.resolve(JSObject())
         } else {
-          val clip = clipboard.primaryClip
-          val item = if (clip != null && clip.itemCount > 0) clip.getItemAt(0) else null
-          val text = item?.text?.toString()
-          val html = item?.htmlText
-          if ((text?.length ?: 0) + (html?.length ?: 0) > 256 * 1024) {
-            invoke.reject("剪贴板内容过大，请通过文件导入。")
-          } else {
-            invoke.resolve(JSObject().put("text", text).put("html", html))
-          }
+          readClip(invoke, clipboard.primaryClip)
         }
       } catch (_: Exception) {
         invoke.reject("无法访问安卓剪贴板。")

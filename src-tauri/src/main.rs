@@ -22,6 +22,8 @@ mod desktop_shutdown;
 mod desktop_windows;
 #[cfg(not(target_os = "android"))]
 mod workbench_menu;
+#[cfg(target_os = "macos")]
+mod macos;
 
 #[cfg(windows)]
 mod workbench {
@@ -1760,7 +1762,14 @@ fn main() {
 
 #[cfg(not(any(windows, target_os = "android")))]
 fn main() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder.invoke_handler(tauri::generate_handler![
+        macos::macos_clipboard,
+        macos::macos_export,
+        macos::open_sticky_link
+    ]);
+    builder
         .menu(workbench_menu::build)
         .on_menu_event(workbench_menu::dispatch)
         .run(mg_canvas_desktop::desktop_context())

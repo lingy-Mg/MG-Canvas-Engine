@@ -5,7 +5,7 @@ commands.allow = ["android_export"]
 
 [[permission]]
 identifier = "allow-android-clipboard"
-description = "Allow the foreground Android workbench to read and write text to the system clipboard."
+description = "Allow the foreground Android workbench to exchange text, HTML and images with the system clipboard."
 commands.allow = ["android_clipboard"]
 
 [[permission]]

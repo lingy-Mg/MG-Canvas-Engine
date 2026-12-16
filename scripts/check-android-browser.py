@@ -32,7 +32,7 @@ window.__TAURI_INTERNALS__ = {
         window.androidClipboardHtml = html ?? null;
         return {text:null,html:null};
       }
-      return {text:window.androidClipboardText,html:window.androidClipboardHtml};
+      return window.androidImage??{text:window.androidClipboardText,html:window.androidClipboardHtml};
     }
     if (cmd !== "android_export") throw new Error("Unexpected command " + cmd);
     if (request.kind === "begin") staging = {...request, sizeWritten: 0, chunks: []};
@@ -42,6 +42,16 @@ window.__TAURI_INTERNALS__ = {
         throw new Error("Invalid export chunk");
       staging.chunks.push(request.data);
       staging.sizeWritten += size;
+    } else if (request.kind === "clipboard") {
+      if (staging.size !== staging.sizeWritten) throw new Error("Incomplete clipboard");
+      const bytes = Uint8Array.from(staging.chunks.map(s=>atob(s)).join(""),c=>c.charCodeAt(0));
+      let offset=0;
+      const parts=window.androidParts={};
+      for(const [type,size] of request.parts)parts[type]=bytes.slice(offset,offset+=size);
+      if(offset!==bytes.length)throw Error("Invalid clipboard sizes");
+      window.androidClipboardText=new TextDecoder().decode(parts["text/plain"]);
+      window.androidClipboardHtml=new TextDecoder().decode(parts["text/html"]);
+      staging=undefined;
     } else if (request.kind === "finish") {
       if (staging.size !== staging.sizeWritten) throw new Error("Incomplete export");
       const file = staging;
@@ -803,15 +813,21 @@ def check(browser, width, height, pen_only=False, gestures=False):
                 sheet = page.get_by_role("dialog", name="菜单")
                 sheet.locator(f'button[data-command="{command}"]').click()
 
-            page.evaluate("() => {window.androidClipboardText='Android clipboard check';}")
+            page.evaluate("""() => {
+                window.androidClipboardHtml=null;window.androidParts={};
+                window.androidClipboardText='Android clipboard check';
+            }""")
             edit_action("phone-paste")
             page.wait_for_function("""async () => JSON.stringify(
                 (await mgCanvasTools.callTool("canvas_read", {detail:"full",limit:50})).structuredContent
             ).includes("Android clipboard check")""")
             edit_action("phone-copy")
+            page.wait_for_function("() => !!window.androidParts['image/png']")
             expect(page.locator("#canvas-notice")).to_contain_text("已复制所选对象")
-            assert page.evaluate("() => window.androidClipboardText") == "Android clipboard check"
+            assert page.evaluate("() => window.androidClipboardText") == "Android clipboard check", page.evaluate(
+                "[window.androidClipboardText?.slice(0,90),Object.keys(window.androidParts??{})]")
             assert "data-mgcanvas-clipboard=" in page.evaluate("() => window.androidClipboardHtml")
+            assert set(page.evaluate("Object.keys(androidParts)")) == {"text/plain","text/html","image/png","image/svg+xml"}
             edit_action("phone-object-actions")
             menu = page.locator("#arrange-menu")
             submenu = page.locator("#arrange-submenu")
@@ -828,6 +844,14 @@ def check(browser, width, height, pen_only=False, gestures=False):
                 (await mgCanvasTools.callTool("canvas_read", {detail:"full",limit:50})).structuredContent
             ).includes("Android clipboard check")""")
             expect(page.locator("#phone-undo")).to_be_enabled()
+            from animated_images_browser import fixtures
+            original = fixtures()["animatedGif"]
+            page.evaluate("data=>window.androidImage={mime:'image/gif',data}", original)
+            edit_action("phone-paste")
+            expect(page.locator("#status")).to_contain_text("图片已嵌入")
+            page.locator("#canvas").press("Control+c")
+            page.wait_for_function("() => !!window.androidParts['image/gif']")
+            assert page.evaluate("btoa(String.fromCharCode(...androidParts['image/gif']))") == original
         assert not errors, errors
 
 

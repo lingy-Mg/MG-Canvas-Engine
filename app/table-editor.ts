@@ -30,10 +30,10 @@ function clipboardTable(selection:ReturnType<typeof copyCells>){
     const tr=table.insertRow();
     for(const cell of row)tr.insertCell().textContent=cell.text;
   }
-  return new ClipboardItem({
+  return {
     "text/plain":new Blob([selection.plain],{type:"text/plain"}),
     "text/html":new Blob([table.outerHTML],{type:"text/html"}),
-  });
+  };
 }
 
 export class CanvasTables{
@@ -51,8 +51,10 @@ export class CanvasTables{
   private menu:HTMLElement;
   private controls:Record<TableAction,HTMLButtonElement>;
   private menuAxis?:TableAxis;
+  private nativeWrite?:import("./native-clipboard.ts").NativeWrite;
 
-  constructor(editor:EditorSession,overlay:TextOverlay,canvas:HTMLCanvasElement,mount:HTMLElement,refresh:()=>void,report:(message:string)=>void){
+  constructor(editor:EditorSession,overlay:TextOverlay,canvas:HTMLCanvasElement,mount:HTMLElement,refresh:()=>void,report:(message:string)=>void,nativeWrite?:import("./native-clipboard.ts").NativeWrite){
+    this.nativeWrite=nativeWrite;
     this.editor=editor;this.overlay=overlay;this.canvas=canvas;this.refresh=refresh;this.report=report;
     const view=this.view=objectEditingView(mount);
     this.root=view.layer.querySelector<HTMLElement>(".table-controls")!;
@@ -192,6 +194,7 @@ export class CanvasTables{
     const table=this.table,range=this.range,data=event.clipboardData;
     if(!table||!range)return false;
     event.preventDefault();
+    if(this.nativeWrite){void this.writeCells(cut);return true;}
     if(!data){this.report("未获得可写的剪贴板");return true;}
     const selection=copyCells(table,range);
     try{data.setData("text/plain",selection.plain);}catch{this.report("无法复制所选单元格");return true;}
@@ -204,10 +207,12 @@ export class CanvasTables{
     if(!table||!range)return;
     try{
       const clipboard=window.navigator?.clipboard;
-      if(!clipboard?.write||typeof ClipboardItem==="undefined"){
+      if(!this.nativeWrite&&(!clipboard?.write||typeof ClipboardItem==="undefined")){
         this.report(selection?"已复制单元格，此环境无法确认剪切":"请使用键盘快捷键复制单元格");return;
       }
-      await clipboard.write([clipboardTable(selection??copyCells(table,range))]);
+      const formats=clipboardTable(selection??copyCells(table,range));
+      if(this.nativeWrite)await this.nativeWrite(formats);
+      else await clipboard.write([new ClipboardItem(formats)]);
       if(!cut){this.report("已复制单元格");return;}
       if(this.editor.history===history&&this.table===table&&this.range===range&&!this.overlay.active&&
         !this.editor.busy&&!this.editor.isLocked(table.id)){

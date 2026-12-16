@@ -3278,9 +3278,25 @@ def verify_macos_frontend(context, url):
     context.add_init_script("""{
       Object.defineProperty(navigator, 'platform', {value: 'MacIntel'});
       window.isTauri = true;
+      window.macRead={text:"原生剪贴板"};
       window.__TAURI_INTERNALS__ = {
         metadata: {currentWindow: {label: 'project-macos-qa'}},
-        invoke(command) {
+        async invoke(command,body,options) {
+          if(command==="macos_clipboard"){
+            if(!(body instanceof ArrayBuffer))return macRead;
+            const parts=window.macParts={}, bytes=new Uint8Array(body);
+            let offset=0;
+            for(const [mime,size] of JSON.parse(options.headers["x-mgcanvas-parts"]))
+              parts[mime]=bytes.slice(offset,offset+=size);
+            if(offset!==bytes.length)throw Error("Invalid pasteboard lengths");
+            window.macRead={text:new TextDecoder().decode(parts["text/plain"]),html:new TextDecoder().decode(parts["text/html"])};
+            return null;
+          }
+          if(command==="macos_export"){
+            window.macFile=JSON.parse(options.headers["x-mgcanvas-name"]);
+            window.macSize=body.byteLength;
+            return macFile;
+          }
           throw Error(command);
         },
       };
@@ -3302,6 +3318,27 @@ def verify_macos_frontend(context, url):
     chosen.value.set_files(FIXTURE)
     expect(picker).to_be_hidden()
     expect(page.locator("#status")).to_contain_text("项目已打开")
+    canvas = page.locator("#canvas")
+    canvas.press("Meta+v")
+    expect(page.locator("#status")).to_contain_text("已粘贴")
+    canvas.press("Meta+c")
+    page.wait_for_function("() => !!window.macParts")
+    assert set(page.evaluate("Object.keys(macParts)")) == {"text/plain","text/html","image/png","image/svg+xml"}
+    assert page.evaluate("macRead.text") == "原生剪贴板"
+    assert "data-mgcanvas-clipboard" in page.evaluate("macRead.html")
+    canvas.press("Meta+v")
+    expect(page.locator("#status")).to_contain_text("已粘贴画布对象")
+    from animated_images_browser import fixtures
+    original = fixtures()["animatedGif"]
+    page.evaluate("data=>window.macRead={mime:'image/gif',data}", original)
+    canvas.press("Meta+v")
+    expect(page.locator("#status")).to_contain_text("图片已嵌入")
+    canvas.press("Meta+c")
+    page.wait_for_function("() => !!window.macParts['image/gif']")
+    assert page.evaluate("btoa(String.fromCharCode(...macParts['image/gif']))") == original
+    native_menu(page, "project-export")
+    page.wait_for_function("() => window.macSize>0")
+    assert page.evaluate("macFile.endsWith('.mgcanvas')")
     assert not errors, errors
 
 

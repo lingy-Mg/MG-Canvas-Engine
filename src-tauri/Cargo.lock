@@ -1750,6 +1750,9 @@ name = "mg-canvas-desktop"
 version = "0.2.52"
 dependencies = [
  "base64 0.22.1",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-foundation",
  "percent-encoding",
  "quick-xml",
  "reqwest",

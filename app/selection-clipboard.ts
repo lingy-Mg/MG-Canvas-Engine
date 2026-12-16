@@ -1,4 +1,5 @@
 import type {BoardDocument} from "../core/document.ts";
+import type {NativeWrite} from "./native-clipboard.ts";
 import type {ClipboardFragment} from "../features/clipboard.ts";
 import {canvasClipboardContents} from "../platform/canvas-clipboard.ts";
 import {groupBounds} from "../scene/board.ts";
@@ -9,6 +10,7 @@ import {clipboardPngFrame,scenePng,selectionSvg} from "./selection-image.ts";
 type CopySource={
   doc:BoardDocument;key:string;title:string;
   original?:boolean;
+  native?:NativeWrite;
   capture:()=>ClipboardFragment|undefined;
   scene:()=>Scene;
 };
@@ -16,7 +18,7 @@ type CopyCache={doc:BoardDocument;key:string;fragment:ClipboardFragment;data:Rec
 const yieldTask=()=>new Promise<void>(resolve=>setTimeout(resolve,0));
 
 function prepareCopy(source:CopySource,fragment:ClipboardFragment,signal:AbortSignal){
-  const svg=ClipboardItem.supports?.("image/svg+xml")??false;
+  const svg=!!source.native||ClipboardItem.supports?.("image/svg+xml");
   const contents=yieldTask().then(()=>{
     signal.throwIfAborted();
     return canvasClipboardContents(fragment);
@@ -74,20 +76,20 @@ export class SelectionClipboard{
     this.previous=undefined;
   }
 
-  async writeOriginal(fragment:ClipboardFragment,write:(bytes:Uint8Array,mime:string)=>Promise<void>){
+  async writeOriginal(fragment:ClipboardFragment,write:(bytes:Uint8Array,mime:string,signal:AbortSignal)=>Promise<void>){
     this.dispose();
     const task=this.active=new AbortController();
     this.pending=fragment;
     try{
       const {meta,bytes}=fragment.assets[0];
-      await write(bytes,meta.mime);
+      await write(bytes,meta.mime,task.signal);
       return !task.signal.aborted;
     }finally{
       if(this.active===task)this.cancel();
     }
   }
 
-  async write(clipboard:Clipboard,source:CopySource){
+  async write(clipboard:Clipboard|undefined,source:CopySource){
     this.cancel();
     const {doc,key}=source;
     const cached=this.previous?.doc===doc&&this.previous.key===key?this.previous:undefined;
@@ -99,15 +101,26 @@ export class SelectionClipboard{
       if(!cached)this.previous=undefined;
       const data=cached?.data??prepareCopy(source,fragment,signal);
       // Consume all promises even if the clipboard rejects the item immediately.
-      const write=async()=>clipboard.write([new ClipboardItem(data)]);
+      const write=async(formats:Record<string,Blob|Promise<Blob>>)=>{
+        const ready=Promise.all(Object.values(formats));
+        if(!source.native){
+          const publish=async()=>clipboard!.write([new ClipboardItem(formats)]);
+          const [blobs]=await Promise.all([ready,publish()]);
+          return blobs;
+        }
+        const blobs=await ready;
+        signal.throwIfAborted();
+        await source.native(Object.fromEntries(Object.keys(formats).map((key,i)=>[key,blobs[i]])),signal);
+        return blobs;
+      };
       let blobs:Blob[];
       try{
-        [blobs]=await Promise.all([Promise.all(Object.values(data)),write()]);
+        blobs=await write(data);
       }catch{
         if(signal.aborted)return;
         const [text,html]=await Promise.all([data["text/plain"],data["text/html"]]);
         if(signal.aborted)return;
-        await clipboard.write([new ClipboardItem({"text/plain":text,"text/html":html})]);
+        await write({"text/plain":text,"text/html":html});
         return signal.aborted?undefined:"native";
       }
       if(signal.aborted)return;

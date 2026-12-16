@@ -143,7 +143,8 @@ import {attachDesktopBridge,bindDesktopProject,checkpointDesktop,closeDesktopPro
 import {copyDesktopImage,desktopMaximized,isPracticeWindow,minimizeDesktopWindow,openNativeStickyLink,toggleDesktopMaximized} from "./desktop-bridge.ts";
 import type {DesktopFilePage} from "./react/workspace-ui.ts";
 import type {DesktopOpen,DesktopPreferenceChange,DesktopRecovery,DesktopSavedProject,DesktopSaveMode} from "./desktop-bridge.ts";
-import {androidClipboard,isAndroidApp,saveAndroidFile} from "./android-files.ts";
+import {isAndroidApp,saveAndroidFile} from "./android-files.ts";
+import {isMacApp,readNativeClipboard,saveMacFile,writeNativeClipboard,writeNativeText} from "./native-clipboard.ts";
 import {abortOnEither} from "../platform/abort-signal.ts";
 import type {MindMapExportFormat} from "./mindmap-export.ts";
 import {DESKTOP_CLOSE_SETTING,DesktopAutosave,desktopFileStem,desktopNamingNode,untitledClose} from "./desktop-autosave.ts";
@@ -241,6 +242,8 @@ const desktop=nativeWorkspace&&usesWindowsProjectFiles();
 const desktopProperties=desktop?new DesktopProperties(required("desktop-property-scopes"),mindPanelFields):undefined;
 const propertyHost=desktop?mindPanelFields:inspector;
 const android=isAndroidApp();
+const mac=nativeWorkspace&&isMacApp();
+const nativeWrite=android||mac?writeNativeClipboard:undefined;
 const localPlace=android?"此设备":"此浏览器";
 let viewportPaused=false;
 const nativeWindow=window as Window&{__MGCANVAS_MINIMIZED__?:boolean};
@@ -343,7 +346,7 @@ if(desktopProperties)formatBar.showPropertySection=key=>desktopProperties.show(k
 const selectionBadge=required("selection-count");
 const selectionObstacles=[formatBar.root,inspector,...["format-options","flow-help","main-tools","layers-panel"].map(id=>root.querySelector<HTMLElement>("#"+id))];
 listen(formatBar.root,"click",()=>{if(quickAddTarget||!selectionBadge.hidden)invalidate();});
-const tables=new CanvasTables(editor,textOverlay,canvas,viewport,()=>{if(tables.table)updateSelectionControls();updateChrome();invalidate();},clipboardStatus);
+const tables=new CanvasTables(editor,textOverlay,canvas,viewport,()=>{if(tables.table)updateSelectionControls();updateChrome();invalidate();},clipboardStatus,nativeWrite);
 formatBar.register(()=>{
   const table=tables.table;
   if(multiSelect||!table||reopening||editor.isLocked(table.id)||(!tables.editing&&!wholePathMode())||editor.draggingCopies&&editor.preview){
@@ -1151,8 +1154,8 @@ function updateStatus() {
   ui.patch("desktop-save-as",{disabled:switching||closingDesktop||importBusy});
   if(desktop)ui.patch("desktop-rename",{disabled:switching||closingDesktop||importBusy||storageRead==="checking"||ink.drawing});
   const fileActionBusy=Boolean(reopening||saving||importBusy||choosingDesktopFile||closingDesktop);
-  ui.patch("project-export",{disabled:reopening||(android||desktop)&&fileActionBusy});
-  ui.patch("project-export-editable",{disabled:reopening||(android||desktop)&&fileActionBusy});
+  ui.patch("project-export",{disabled:reopening||(android||mac||desktop)&&fileActionBusy});
+  ui.patch("project-export-editable",{disabled:reopening||(android||mac||desktop)&&fileActionBusy});
   if(android)ui.patch("project-new",{disabled:fileActionBusy||storageRead==="checking"});
   ui.patch("mind-import-file",{disabled:fileActionBusy});
   ui.patch("project-export-markdown",{disabled:fileActionBusy});
@@ -3582,6 +3585,11 @@ listen(document,"keydown",event=>{
     return;
   }
   if(action==="copy"||action==="cut"||action==="paste"){
+    if(nativeWrite&&onCanvas&&event.isTrusted&&canvasClipboardReady(action==="copy")){
+      event.preventDefault();
+      if(!event.repeat)void desktopClipboard(action);
+      return;
+    }
     if(action===native){
       // Do not let an empty synchronous copy event clear the clipboard while
       // the promised image formats are being encoded.
@@ -5069,7 +5077,7 @@ async function activateStickyLink(link:string,open:boolean){
     if(open){
       const href=stickyLinkHref(link);
       if(!href)return;
-      if(desktop||android)await openNativeStickyLink(href);
+      if(desktop||android||mac)await openNativeStickyLink(href);
       else window.open(href,"_blank","noopener,noreferrer");
     }else{
       await writePlainClipboard(link);
@@ -5091,7 +5099,7 @@ async function copyCode(source:string){
 }
 function writePlainClipboard(source:string){
   selectionClipboard.cancel();
-  if(android)return androidClipboard({text:source}).then(()=>{});
+  if(nativeWrite)return writeNativeText(source);
   const clipboard=navigator.clipboard;
   if(typeof clipboard?.writeText==="function")return clipboard.writeText(source);
   copyThroughEvent({text:source});
@@ -5110,7 +5118,7 @@ function copyThroughEvent(contents:ClipboardContents){
   }finally{document.removeEventListener("copy",copy,true);}
 }
 function writeCanvasClipboard(contents:ClipboardContents){
-  if(android)return androidClipboard(contents).then(()=>{});
+  if(nativeWrite)return writeNativeText(contents.text,contents.html);
   const clipboard=navigator.clipboard;
   if(typeof clipboard?.write==="function"&&typeof ClipboardItem==="function")return writeClipboardContents(clipboard,contents);
   copyThroughEvent(contents);
@@ -5152,14 +5160,15 @@ async function copyCanvasSelection(event?:ClipboardEvent){
   const {generation,doc,selectedIds,selectedTopics,hiddenIds}=editor;
   try{
     const original=selectedIds.length===1&&doc.objects[selectedIds[0]]?.kind==="image";
-    if(original&&desktop){
+    if(original&&(desktop||nativeWrite)){
       const fragment=canvasClipboard();
-      if(fragment&&await selectionClipboard.writeOriginal(fragment,copyDesktopImage)&&generation===editor.generation)
+      const write=nativeWrite?(bytes:Uint8Array,mime:string,signal:AbortSignal)=>nativeWrite({[mime]:new Blob([bytes],{type:mime})},signal):copyDesktopImage;
+      if(fragment&&await selectionClipboard.writeOriginal(fragment,write)&&generation===editor.generation)
         clipboardStatus("已复制原图",!event);
       return;
     }
     const clipboard=navigator.clipboard;
-    if(android||typeof clipboard?.write!=="function"||typeof ClipboardItem!=="function"){
+    if(!nativeWrite&&(typeof clipboard?.write!=="function"||typeof ClipboardItem!=="function")){
       const fragment=canvasClipboard();
       if(!fragment)return;
       const contents=canvasClipboardContents(fragment);
@@ -5172,7 +5181,7 @@ async function copyCanvasSelection(event?:ClipboardEvent){
     const ranges=topic?new Map([[topic.mapId,new Set([topic.topicId])]]):
       new Map(Array.from(selectedTopics,([id,topics])=>[id,new Set(topics)] as const));
     const key=JSON.stringify([title,vault.revision,editor.visibilityRevision,selectedIds,Array.from(ranges,([id,ids])=>[id,[...ids]])]);
-    const result=await selectionClipboard.write(clipboard,{doc,key,title,original,capture:canvasClipboard,
+    const result=await selectionClipboard.write(clipboard,{doc,key,title,original,native:nativeWrite,capture:canvasClipboard,
       scene:()=>selectionScene(doc,selectedIds,hiddenIds,ranges,doc===editor.doc&&hiddenIds===editor.hiddenIds?projector:undefined)});
     if(!result||generation!==editor.generation)return;
     const nodes=topic||ranges.size&&selectedIds.every(id=>ranges.has(id));
@@ -5181,7 +5190,7 @@ async function copyCanvasSelection(event?:ClipboardEvent){
   }catch(error){if(editor.generation===generation)clipboardFailure("复制失败",error,true);}
 }
 async function desktopClipboard(action:"copy"|"cut"|"paste"){
-  if(!canvasClipboardReady())return;
+  if(!canvasClipboardReady(action==="copy"))return;
   if(action!=="paste"&&tables.range)return tables.writeCells(action==="cut");
   if(action==="copy")return copyCanvasSelection();
   if(action==="paste"&&pastePendingSelection())return;
@@ -5196,13 +5205,16 @@ async function desktopClipboard(action:"copy"|"cut"|"paste"){
   }
   const {generation,history,selectedIds,selectedTopics}=editor,range=tables.range;
   try{
-    const data=await readClipboardTransfer(navigator.clipboard);
+    const data=nativeWrite?await readNativeClipboard():await readClipboardTransfer(navigator.clipboard);
     const current=singleTopicSelection();
     if(lifetime.signal.aborted||editor.generation!==generation||editor.history!==history||!canvasClipboardReady()||
       editor.selectedIds!==selectedIds||editor.selectedTopics!==selectedTopics||range!==tables.range||
       current?.mapId!==topic?.mapId||current?.topicId!==topic?.topicId)return;
     if(!pasteTransfer(data))clipboardStatus("剪贴板中没有可粘贴的内容",true);
-  }catch{clipboardStatus(shortcuts().changed("paste")?"无法读取剪贴板，请检查剪贴板权限":"无法读取剪贴板，请在画布上按 Ctrl+V 粘贴",true);}
+  }catch(error){
+    if(nativeWrite)clipboardFailure("粘贴失败",error,true);
+    else clipboardStatus(shortcuts().changed("paste")?"无法读取剪贴板，请检查剪贴板权限":"无法读取剪贴板，请在画布上按 Ctrl+V 粘贴",true);
+  }
 }
 listen(canvas,"copy",event=>{
   if(!trustedCanvasClipboard(event,true)||!editor.selectedIds.length)return;
@@ -5222,7 +5234,7 @@ listen(canvas,"cut",event=>{
   if(!cut){clipboardStatus(topic&&topic.topicId===getMap(editor,topic.mapId)?.rootId?"根节点可以复制":"当前选区无法剪切");return;}
   let clipboard:Clipboard|undefined;
   try{clipboard=window.navigator?.clipboard;}catch{/* unavailable in this origin */}
-  if(!android&&(typeof clipboard?.write!=="function"||typeof ClipboardItem!=="function")){
+  if(!nativeWrite&&(typeof clipboard?.write!=="function"||typeof ClipboardItem!=="function")){
     try{
       if(event.clipboardData){setClipboardContents(event.clipboardData,canvasClipboardContents(cut.fragment,cut.payload));clipboardStatus("当前环境仅提交复制，未剪切");}
       else clipboardStatus("此环境不支持剪切；所选对象未删除");
@@ -5236,7 +5248,7 @@ async function writeClipboardCut(cut:NonNullable<ReturnType<typeof prepareClipbo
   const map=topic&&getMap(editor,topic.mapId),parent=map&&topic?parentIndex(map).get(topic.topicId):undefined;
   try{
     const contents=canvasClipboardContents(cut.fragment,cut.payload);
-    if(android)await androidClipboard(contents);
+    if(nativeWrite)await writeNativeText(contents.text,contents.html);
     else await writeClipboardContents(navigator.clipboard,contents);
     if(paths.mode||ink.drawing||reopening||textOverlay.active||mind.pointer||!cut.remove()){
       clipboardStatus("选择、锁定或画板已变化，未删除对象");return;
@@ -5262,8 +5274,9 @@ async function topicClipboardAction(action:"cut"|"copy"|"paste",ref:TopicRef){
     }else if(action==="copy"){
       await copyCanvasSelection();
     }else{
-      if(!android&&!clipboard){clipboardStatus("请用键盘快捷键操作剪贴板");return;}
-      const source=android?await androidClipboard():await readClipboardContents(clipboard!);
+      if(!nativeWrite&&!clipboard){clipboardStatus("请用键盘快捷键操作剪贴板");return;}
+      const transfer=nativeWrite?await readNativeClipboard():undefined;
+      const source=transfer?{text:transfer.getData("text/plain"),html:transfer.getData("text/html")}:await readClipboardContents(clipboard!);
       const target=singleTopicSelection();
       if(generation!==editor.generation||!canvasClipboardReady()||target?.mapId!==ref.mapId||target.topicId!==ref.topicId)return;
       const {payload,rows}=source?readCanvasClipboard(source):{};
@@ -5306,7 +5319,9 @@ function pastePendingSelection(){
 }
 listen(canvas,"paste",event=>{
   const data=event.clipboardData;
-  if(!trustedCanvasClipboard(event)||!data)return;
+  if(!trustedCanvasClipboard(event))return;
+  if(nativeWrite){event.preventDefault();void desktopClipboard("paste");return;}
+  if(!data)return;
   // Ctrl+V can arrive before a large PNG has finished encoding.
   if(pastePendingSelection()){event.preventDefault();return;}
   if(pasteTransfer(data))event.preventDefault();
@@ -5799,10 +5814,11 @@ async function importProject(fileName:string,read:()=>ProjectInput|undefined|Pro
     desktopAutosave?.schedule();updateStatus();
   }
 }
-const boardDownloads=new BoardDownloads(android?(file,name)=>saveAndroidFile(file,name,lifetime.signal):undefined);
+const boardDownloads=new BoardDownloads(android?(file,name)=>saveAndroidFile(file,name,lifetime.signal):
+  mac?(file,name)=>saveMacFile(file,name,lifetime.signal):undefined);
 async function downloadAttachment(id:Id){
   const {doc}=editor,item=objectById(doc,id);
-  const nativePicker=desktop||android;
+  const nativePicker=desktop||android||mac;
   if(reopening||closingDesktop||nativePicker&&choosingDesktopFile||item?.kind!=="attachment"||editor.isHidden(id))return;
   const file=vault.get(item.assetId);
   if(!file||file.meta.mime!==FILE_ASSET_MIME){clipboardStatus("附件数据缺失。",true);return;}
@@ -5818,11 +5834,11 @@ async function downloadAttachment(id:Id){
 }
 let exportingProject:{doc:BoardDocument;key:string;blob:Promise<Blob>}|undefined;
 async function exportProjectFile(encoding:"archive"|"editable"){
-  const nativePicker=desktop||android;
+  const nativePicker=desktop||android||mac;
   if(reopening||textOverlay.active||nativePicker&&(choosingDesktopFile||saving||importsBusy()||closingDesktop))return;
   const {doc,generation}=editor,{title}=projectNames,revision=editor.history.revision;
   const boardTitle=currentBoardTitle();
-  const key=JSON.stringify([encoding,title]),name=(android?exportFileStem(boardTitle)||"画板":doc.id)+".mgcanvas";
+  const key=JSON.stringify([encoding,title]),name=(android||mac?exportFileStem(boardTitle)||"画板":doc.id)+".mgcanvas";
   if(nativePicker){choosingDesktopFile=true;savedHint=undefined;updateStatus();}
   try{
     let download=desktop?undefined:boardDownloads.repeat(doc,key,name);
@@ -5894,7 +5910,7 @@ async function selectionImage(action:"copy"|"export",format:"png"|"svg"){
   try{
     if(action==="copy"){
       selectionClipboard.cancel();
-      const message=await copySelectionImage(format,render,writePlainClipboard);
+      const message=await copySelectionImage(format,render,writePlainClipboard,nativeWrite);
       if(current())clipboardStatus(message,true);
       return;
     }
@@ -5971,7 +5987,7 @@ listen(required("png-export-form"),"submit",async event=>{
         pngExportStatus("请选择保存位置。");
         name=await saveDesktopExport(bytes,"png",title);
       }else if(isCurrent()){
-        if(android)pngExportStatus("请选择保存位置。");
+        if(android||mac)pngExportStatus("请选择保存位置。");
         name=await boardDownloads.download(doc,key,"image/png",file,()=>png);
       }
     }
@@ -6144,20 +6160,12 @@ if(phoneView){
   });
   ui.on("phone-copy","click",()=>{
     canvas.focus({preventScroll:true});
-    if(canvasClipboardReady())void copyCanvasSelection();
+    void desktopClipboard("copy");
   });
-  ui.on("phone-paste","click",()=>void (async()=>{
+  ui.on("phone-paste","click",()=>{
     canvas.focus({preventScroll:true});
-    if(!canvasClipboardReady())return;
-    const generation=editor.generation;
-    try{
-      const source=await androidClipboard();
-      if(editor.generation!==generation||!canvasClipboardReady())return;
-      const contents=source?readCanvasClipboard(source):{};
-      if(source&&(source.text.trim()||contents.payload||contents.rows))pasteCanvasValue(source.text,[],contents);
-      else clipboardStatus("剪贴板中没有可粘贴的文字或画布对象",true);
-    }catch(error){if(editor.generation===generation)clipboardFailure("粘贴失败",error,true);}
-  })());
+    void desktopClipboard("paste");
+  });
   listen(sheet,"click",event=>{
     if(event.target!==sheet)return;
     const area=sheet.getBoundingClientRect();

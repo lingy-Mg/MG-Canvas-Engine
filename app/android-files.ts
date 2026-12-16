@@ -4,10 +4,10 @@ import type {ClipboardContents} from "../platform/canvas-clipboard.ts";
 
 export const isAndroidApp=()=>isTauri()&&/\bAndroid\b/i.test(navigator.userAgent);
 
-export async function androidClipboard(contents?:ClipboardContents):Promise<ClipboardContents|undefined>{
+export async function androidClipboard(contents?:ClipboardContents){
   try{
-    const {text,html}=await invoke<{text:string|null;html:string|null}>("android_clipboard",contents);
-    if(text!==null||html!==null)return {text:text??"",html:html??undefined};
+    const {text,html,mime,data}=await invoke<{text?:string;html?:string;mime?:string;data?:string}>("android_clipboard",contents);
+    if(text!=null||html!=null||data)return {text:text??"",html:html??undefined,mime,data};
   }
   catch(error){throw new Error(String(error));}
 }
@@ -15,8 +15,8 @@ export async function androidClipboard(contents?:ClipboardContents):Promise<Clip
 const CHUNK_BYTES=256*1024;
 let exporting=false;
 
-export async function saveAndroidFile(file:Blob,name:string,signal:AbortSignal):Promise<string|null>{
-  if(exporting)return null;
+export async function saveAndroidFile(file:Blob,name:string,signal:AbortSignal,parts?:[string,number][]):Promise<string|null>{
+  if(exporting)throw new Error("正在传输文件，请稍后重试。");
   signal.throwIfAborted();
   exporting=true;
   const send=(request:Record<string,unknown>)=>invoke<string|null>("android_export",{request});
@@ -29,7 +29,7 @@ export async function saveAndroidFile(file:Blob,name:string,signal:AbortSignal):
       await send({kind:"append",offset,data:encodeBase64(chunk)});
     }
     signal.throwIfAborted();
-    return await send({kind:"finish"});
+    return await send(parts?{kind:"clipboard",parts}:{kind:"finish"});
   }catch(error){
     await send({kind:"cancel"}).catch(()=>{});
     throw error;

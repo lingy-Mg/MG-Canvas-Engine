@@ -34,7 +34,12 @@ export async function scenePng(scene:Scene,frame:Frame,asset:AssetReader,backgro
 }
 
 export async function copySelectionImage(format:"png"|"svg",render:()=>Promise<Blob>,
-  writeText:(source:string)=>void|Promise<void>){
+  writeText:(source:string)=>void|Promise<void>,native?:import("./native-clipboard.ts").NativeWrite){
+  if(native){
+    const blob=await render();
+    await native(format==="png"?{"image/png":blob}:{"image/svg+xml":blob,"text/plain":blob});
+    return "已将选区复制为 "+format.toUpperCase();
+  }
   const clipboard=navigator.clipboard;
   const writable=typeof clipboard?.write==="function"&&typeof ClipboardItem==="function";
   if(format==="png"){
