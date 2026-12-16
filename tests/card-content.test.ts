@@ -15,6 +15,32 @@ import {buildScene} from "../scene/board.ts";
 import {EditorSession} from "../session/editor.ts";
 import {demo} from "../app/demo.ts";
 
+test("card wrapping fits mixed Chinese and shortcut keys as a line, keeping source offsets",()=>{
+  for(const kind of ["sticky","markdown"] as const)for(const shortcut of ["（T）","(V)"]){
+    const label="选择文字"+shortcut+"后，如果没有进行任何输入，不保留空白的文本框。";
+    for(const width of [134,149,155,174,245,390]){
+      const card=newCard(kind,{x:0,y:0},label,undefined,width);
+      const {glyphs}=cardLayout(card);
+      const rows=new Map<number,string>();
+      for(const glyph of glyphs){
+        assert.equal(label.slice(glyph.at,glyph.at+glyph.text.length),glyph.text);
+        rows.set(glyph.baseline,(rows.get(glyph.baseline)??"")+glyph.text);
+      }
+      assert.equal([...rows.values()].join(""),label);
+      assert([...rows.values()].some(row=>row.includes(shortcut)));
+      for(const row of rows.values())assert(!/^[），。)]|[（(]$/u.test(row),row);
+      if(width===390)assert([...rows.values()][0].includes("进行任何"));
+    }
+  }
+});
+
+test("wrapped styled runs use the remaining line width and preserve explicit line breaks",()=>{
+  const card=newCard("markdown",{x:0,y:0},"**选择**文字（T）后，继续输入。\n\n下一段",undefined,166);
+  const layout=cardLayout(card),first=layout.glyphs[0];
+  assert.equal(layout.glyphs.filter(g=>g.baseline===first.baseline).map(g=>g.text).join(""),"选择文字（T）");
+  assert.equal(layout.glyphs.at(-1)?.at,card.label.indexOf("下一段"));
+});
+
 test("TeX in Markdown uses source offsets, skips code, escaped delimiters and currency, and keeps formatting outside math",()=>{
   const inline="$a_1*b_2*+c$",other="\\(x_1+x_2\\)",matrix="$$\n\\begin{bmatrix}a&b\\\\c&d\\end{bmatrix}\n$$";
   const source=["**面积 "+inline+"** 和 "+other,"$5 到 $10，\\$x\\$，\x60$x$\x60","~~~tex","$a$","~~~",

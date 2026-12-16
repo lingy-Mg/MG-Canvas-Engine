@@ -136,7 +136,7 @@ function imagePlacement(asset:ImageAsset,size:ImagePlacementSize="fit"){
   return {width:asset.pixelWidth*scale,height:asset.pixelHeight*scale,rotation:0};
 }
 export function importStandalone<T>(options:ImageImport<T>,size?:ImagePlacementSize){
-  return importImageAsset(options,"导入独立图片",asset=>newStandaloneImage(asset,options.at,size));
+  return importImageAsset(options,"导入独立图片",asset=>({...newStandaloneImage(asset,options.at,size),...options.editor.creationStyles.image}));
 }
 export function newStandaloneImage(asset:ImageAsset,at:Point,size?:ImagePlacementSize):ImageObject{
   return gridBox({kind:"image",id:draftId("image"),assetId:asset.id,at,...imagePlacement(asset,size)});
@@ -156,7 +156,7 @@ export function importFlowImage<T>(options:ImageImport<T>,id?:Id){
     }
     const size=imagePlacement(asset),width=Math.max(72,size.width+24),height=Math.max(52,size.height+24);
     const box=gridBox({at:{x:at.x-width/2,y:at.y-height/2},width,height,rotation:0});
-    return {...shapePreset("process",at),...box,assetId:asset.id,label:""};
+    return {...shapePreset("process",at),...editor.creationStyles.rect,...box,assetId:asset.id,label:""};
   });
 }
 export function clearFlowImage(editor:EditorSession,id:Id):boolean{

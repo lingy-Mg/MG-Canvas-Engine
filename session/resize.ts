@@ -1,19 +1,57 @@
 import {gridPoint,gridSize,localToWorld,worldToScreen} from "../core/geometry.ts";
 import type {Box,Camera,Point} from "../core/geometry.ts";
-import type {BoardObject,Id} from "../core/document.ts";
+import {isCard,type BoardObject,type Id,type TextObject,type VectorPath} from "../core/document.ts";
+import {SECTION_MIN} from "../core/section.ts";
+import {stretchPath} from "../core/path-transform.ts";
+import {cardLayout,minimumCardWidth} from "../features/card-content.ts";
+import {textFrame} from "../features/plain-text.ts";
 import type {TextEdge} from "./text-width.ts";
 import type {TableDivider} from "../features/table-geometry.ts";
-export type ResizeHandle="nw"|"ne"|"sw"|"se";
+export type ResizeSide="n"|"e"|"s"|"w";
+export type ResizeHandle="nw"|"ne"|"sw"|"se"|ResizeSide;
 export type Resizable=Extract<BoardObject,{kind:"shape"|"image"|"table"|"section"}>;
 export type ResizeOptions=Readonly<{id:Id;corner:ResizeHandle;lockRatio:boolean}>;
 export type BoxHandle=ResizeOptions|Readonly<{id:Id;rotate:true}>|Readonly<{id:Id;textEdge:TextEdge}>|Readonly<{id:Id;divider:TableDivider}>;
 export const RESIZE_CORNERS:readonly ResizeHandle[]=["nw","ne","sw","se"];
 export const resizable=(item:BoardObject|undefined):item is Resizable=>item?.kind==="shape"||item?.kind==="image"||item?.kind==="table"||item?.kind==="section";
 export const rotatable=(item:Resizable)=>item.kind==="shape"||item.kind==="image";
-function signs(corner:ResizeHandle){return {x:corner.endsWith("e")?1:-1,y:corner.startsWith("s")?1:-1};}
+function signs(corner:ResizeHandle){
+  return {x:corner.includes("e")?1:corner.includes("w")?-1:0,y:corner.includes("s")?1:corner.includes("n")?-1:0};
+}
+export function isResizeSide(handle:ResizeHandle):handle is ResizeSide{return handle.length===1;}
 export function cornerPoint(box:Box,corner:ResizeHandle,other=false):Point{
   const sign=signs(corner),step=other? -1:1;
-  return localToWorld({x:sign.x*step>0?box.width:0,y:sign.y*step>0?box.height:0},box);
+  return localToWorld({x:(1+sign.x*step)*box.width/2,y:(1+sign.y*step)*box.height/2},box);
+}
+/** The middle of a shape edge is a connection port. Leave it and the table
+ * dividers accessible, even when zoomed out. All offsets are in CSS pixels. */
+type GripBox=Box&{kind?:string;contour?:Pick<Box,"width"|"height">};
+export function sideGrips(box:GripBox,camera:Camera){
+  const grips=[];
+  for(const side of ["n","e","s","w"] as const){
+    const {x,y}=signs(side),horizontal=x!==0;
+    if(horizontal&&box.kind==="text")continue;
+    if(box.contour&&(horizontal?box.contour.width:box.contour.height)<1e-8)continue;
+    const span=(horizontal?box.height:box.width)*camera.zoom;
+    const normal=(horizontal?box.width:box.height)*camera.zoom;
+    const base=worldToScreen(cornerPoint(box,side),camera);
+    const reserved=box.kind==="shape"||box.kind==="table";
+    const offset=reserved&&span>=68?18:0;
+    const extension=Math.max(0,16-normal/2,reserved&&!offset?19:span<34?15:0);
+    const dx=x*extension+(horizontal?0:offset),dy=y*extension+(horizontal?offset:0);
+    const cos=Math.cos(box.rotation),sin=Math.sin(box.rotation);
+    const center={x:base.x+dx*cos-dy*sin,y:base.y+dx*sin+dy*cos};
+    grips.push({side,center,horizontal});
+  }
+  return grips;
+}
+export function hitResizeSide(box:GripBox,camera:Camera,screen:Point,touch=false):ResizeSide|undefined{
+  let nearest:ResizeSide|undefined,best=touch?15:8;
+  for(const {side,center} of sideGrips(box,camera)){
+    const d=Math.hypot(center.x-screen.x,center.y-screen.y);
+    if(d<=best){best=d;nearest=side;}
+  }
+  return nearest;
 }
 export function hitResizeHandle(box:Box,camera:Camera,screen:Point,touch=false):ResizeHandle|undefined{
   let nearest:ResizeHandle|undefined,best=touch?22:8;
@@ -55,7 +93,7 @@ export function resizeAroundOpposite(box:Box,corner:ResizeHandle,delta:Point,loc
   const requestedWidth=sign.x*(dx*c+dy*s),requestedHeight=sign.y*(-dx*s+dy*c);
   const max=1_000_000;
   let width=Math.min(max,Math.max(minimum.width,requestedWidth)),height=Math.min(max,Math.max(minimum.height,requestedHeight));
-  if(lockRatio){
+  if(lockRatio&&!isResizeSide(corner)){
     const w=box.width,h=box.height,diagonal=Math.hypot(w,h);
     const ratio=(requestedWidth*(w/diagonal)+requestedHeight*(h/diagonal))/diagonal;
     if(!Number.isFinite(ratio))return box;
@@ -63,7 +101,37 @@ export function resizeAroundOpposite(box:Box,corner:ResizeHandle,delta:Point,loc
     const scale=Math.min(ceil,Math.max(floor,ratio));
     width=w*scale;height=h*scale;
   }
-  width=gridSize(width);height=gridSize(height);
+  width=sign.x?gridSize(width):box.width;height=sign.y?gridSize(height):box.height;
+  if(width===box.width&&height===box.height)return box;
   const x=sign.x*width/2,y=sign.y*height/2;
   return {at:gridPoint({x:fixed.x+x*c-y*s-width/2,y:fixed.y+x*s+y*c-height/2}),width,height,rotation:box.rotation};
+}
+
+export function resizeObject(item:Resizable|VectorPath|TextObject,corner:ResizeHandle,delta:Point,lockRatio:boolean):BoardObject|undefined{
+  if(item.kind==="path")return stretchPath(item,corner==="e"||corner==="w",corner==="e"||corner==="s",delta);
+  if(item.kind==="text"){
+    const frame=textFrame(item),box=resizeAroundOpposite(frame,corner,delta,false,{width:1,height:1});
+    return box===frame?item:{...item,...box,heightMode:"fixed"};
+  }
+  const minimum=item.kind==="section"?SECTION_MIN:item.kind==="table"?{width:item.cells[0].length*32,height:item.cells.length*24}:
+    isCard(item)?{width:minimumCardWidth(item.content.kind),height:48}:{width:8,height:8};
+  let geometry=resizeAroundOpposite(item,corner,delta,lockRatio,minimum);
+  if(isCard(item)&&geometry!==item){
+    const height=cardLayout({...item,width:geometry.width}).height;
+    if(height>geometry.height){
+      if(corner==="e"||corner==="w"){
+        // Find the nearest fitting width without clipping lines or moving the other axis.
+        let good=item.width,bad=geometry.width;
+        while(Math.abs(good-bad)>1){
+          const width=Math.round(good/2+bad/2);
+          if(width===good||width===bad)break;
+          if(cardLayout({...item,width}).height<=item.height)good=width;else bad=width;
+        }
+        if(good===item.width)return item;
+        const travel=(good-item.width)*(corner==="e"?1:-1);
+        geometry=resizeAroundOpposite(item,corner,{x:travel*Math.cos(item.rotation),y:travel*Math.sin(item.rotation)},false,minimum);
+      }else geometry=resizeAroundOpposite(item,corner,delta,lockRatio,{width:minimum.width,height});
+    }
+  }
+  return geometry===item?item:{...item,at:geometry.at,width:geometry.width,height:geometry.height};
 }

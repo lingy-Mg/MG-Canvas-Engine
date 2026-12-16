@@ -284,7 +284,9 @@ export class MindMapInput {
     if(p.generation!==this.editor.generation)return true;
     if(!p.ref){
       if(!p.moving){
-        this.armed=false;this.draft(newMindDraft(this.editor,screenToWorld(screen,this.editor.camera)));
+        this.armed=false;
+        const draft=newMindDraft(this.editor,screenToWorld(screen,this.editor.camera));
+        this.draft({...draft,map:{...draft.map,...this.editor.creationStyles.mindmap}});
       }
     }else if(!p.moving){
       if(p.additive){

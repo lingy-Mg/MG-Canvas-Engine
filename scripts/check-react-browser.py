@@ -728,12 +728,116 @@ def verify_sticky_placement(page):
     page.locator("#tool-sticky").click()
     page.mouse.click(*a)
     expect(field).to_be_focused()
+    assert read()["board"]["objectCount"] == initial
+    field.fill("默认大小")
     item = read()["objects"][0]["object"]
     assert (item["fill"], item["width"], item["height"]) == ("#f9e7a6", 216, 188)
-    field.fill("默认大小")
     field.press("Escape")
     canvas.press("Control+z")
     assert read()["board"]["objectCount"] == initial
+
+
+def verify_creation_settings(context, url):
+    page = context.new_page()
+    page.goto(url)
+    canvas = page.locator("#canvas")
+    field = page.locator("textarea.card-input")
+    point = {"x": 276, "y": 122}
+    settings = page.locator("#diagnostics-toggle")
+    choice = page.locator("#canvas-double-click")
+    keep = page.locator("#keep-empty-text")
+    def read():
+        return page.evaluate("""async () => (await mgCanvasTools.callTool('canvas_read',
+            {scope:'selection',detail:'full'})).structuredContent""")
+    def selected():
+        return read()["objects"][0]["object"]
+    def close_settings():
+        page.locator("#view-settings-close").click()
+    expect(canvas).to_be_visible()
+    expect(choice).to_have_value("text")
+    expect(keep).to_have_attribute("aria-checked", "false")
+    original = read()
+    canvas.dblclick(position=point)
+    expect(field).to_be_focused()
+    expect(page.locator(".card-editor")).to_have_css("background-color", "rgba(0, 0, 0, 0)")
+    field.press("Escape")
+    canvas.press("t")
+    canvas.click(position=point)
+    expect(field).to_be_focused()
+    canvas.click(position={"x": 85, "y": 190})
+    assert read()["revision"] == original["revision"]
+    canvas.dblclick(position=point)
+    field.fill("文字（T）")
+    field.press("Escape")
+    note = selected()
+    assert note["fill"] == "transparent" and note["label"] == "文字（T）"
+    canvas.press("Control+z")
+    canvas.dblclick(position=point)
+    field.press("Escape")
+    canvas.press("Control+y")
+    assert read()["board"]["objectCount"] == original["board"]["objectCount"] + 1
+    canvas.press("Control+z")
+    settings.click()
+    choice.select_option("sticky")
+    keep.click()
+    close_settings()
+    canvas.dblclick(position=point)
+    expect(field).to_be_focused()
+    field.press("Escape")
+    assert selected()["label"] == "" and selected()["fill"] == "#f9e7a6"
+    canvas.press("Control+z")
+    canvas.press("t")
+    page.locator("#paper-cde5fd").click()
+    canvas.click(position=point)
+    field.fill("样式来源")
+    field.press("Escape")
+    source = selected()
+    settings.click()
+    page.locator(".creation-styles summary").click()
+    page.locator("#save-creation-style").click()
+    expect(page.locator("#reset-style-sticky")).to_be_visible()
+    close_settings()
+    assert selected() == source
+    # A separate canvas inherits local preferences without copying any content.
+    page.close()
+    page = context.new_page()
+    page.goto(url)
+    canvas = page.locator("#canvas")
+    field = page.locator("textarea.card-input")
+    expect(page.locator("#canvas-double-click")).to_have_value("sticky")
+    expect(page.locator("#keep-empty-text")).to_have_attribute("aria-checked", "true")
+    canvas.dblclick(position=point)
+    expect(field).to_have_value("")
+    field.fill("新便签")
+    field.press("Escape")
+    note = selected()
+    assert note["fill"] == "#cde5fd" and note["label"] == "新便签" and note["id"] != source["id"]
+    # Midpoints stay available as connection ports. The small adjacent grips resize.
+    view, bounds = read()["viewport"], canvas.bounding_box()
+    z = view["zoom"]
+    x, y = [bounds[k]+view["offset"][k]+note["at"][k]*z for k in ("x", "y")]
+    for side, dx, dy in (("e", 42, 18), ("s", 22, 36)):
+        sx = x + note["width"]*z*(1 if side=="e" else .5) + (0 if side=="e" else 18)
+        sy = y + note["height"]*z*(.5 if side=="e" else 1) + (18 if side=="e" else 0)
+        page.mouse.move(sx, sy)
+        expect(canvas).to_have_css("cursor", "ew-resize" if side=="e" else "ns-resize")
+        page.mouse.down()
+        page.mouse.move(sx+dx, sy+dy, steps=4)
+        page.mouse.up()
+        changed = selected()
+        assert changed["at"] == note["at"]
+        assert changed["width"] == note["width"] + (round(dx/z) if side=="e" else 0)
+        assert changed["height"] == note["height"] + (0 if side=="e" else round(dy/z))
+        canvas.press("Control+z")
+        assert selected() == note
+    page.locator("#diagnostics-toggle").click()
+    page.locator(".creation-styles summary").click()
+    page.locator("#reset-style-sticky").click()
+    close_settings()
+    assert selected() == note
+    canvas.press("t")
+    expect(page.locator("#paper-f9e7a6")).to_be_checked()
+    page.close()
 
 
 def verify_sticky_escape(page):
@@ -1307,6 +1411,10 @@ def verify_native_shell(page):
     settings_toggle = page.locator("#desktop-settings-open")
     settings = page.get_by_role("dialog", name="设置")
     settings_toggle.click()
+    canvas_settings = settings.locator(".canvas-preferences")
+    expect(canvas_settings.locator("#canvas-double-click")).to_have_value("text")
+    expect(canvas_settings.get_by_role("switch", name="保留空白文本框")).not_to_be_checked()
+    expect(canvas_settings.locator(".creation-styles summary")).to_be_visible()
     settings.get_by_role("switch", name="外观跟随系统").click()
     frame_debug = settings.get_by_role("switch", name="帧率调试")
     cap, meter = settings.locator("#frame-rate"), page.locator("#viewport > #frame-meter")
@@ -3453,6 +3561,8 @@ def verify_web(browser):
         try:
             address = server.stdout.readline().strip().removeprefix("Local preview ")
             assert address.startswith("http://127.0.0.1:")
+            with browser.new_context(reduced_motion="reduce") as context:
+                verify_creation_settings(context, address)
             with browser.new_context(accept_downloads=True) as context:
                 verify(context, address)
             with browser.new_context(accept_downloads=True) as context:

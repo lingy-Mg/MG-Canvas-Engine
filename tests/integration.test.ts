@@ -2,11 +2,67 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { worldToScreen } from "../core/geometry.ts";
 import { EditorSession } from "../session/editor.ts";
-import { cornerPoint,hitResizeHandle,resizeAroundOpposite } from "../session/resize.ts";
+import { cornerPoint,hitResizeHandle,hitResizeSide,resizeAroundOpposite,sideGrips } from "../session/resize.ts";
+import {textFrame} from "../features/plain-text.ts";
+import {newCard,cardLayout} from "../features/card-content.ts";
 import { SceneProjection } from "../scene/projector.ts";
 import { mixed } from "./fixtures/mixed.ts";
 const p=(x:number,y:number)=>({x,y});
 function approx(a:{x:number;y:number},b:{x:number;y:number}){assert(Math.abs(a.x-b.x)+Math.abs(a.y-b.y)<1e-8);}
+
+test("edge grips resize one local axis at a time and leave shape connection ports free",()=>{
+  for(const zoom of [.25,1,2.5])for(const rotation of [0,.52,Math.PI/2]){
+    const box={...mixed.objects["shape-start"],rotation},camera={offset:p(36,61),zoom};
+    const grips=sideGrips(box,camera);
+    assert.equal(grips.length,4);
+    for(const {side,center,horizontal} of grips){
+      const port=worldToScreen(cornerPoint(box,side),camera);
+      for(const touch of [false,true]){
+        assert.equal(hitResizeSide(box,camera,center,touch),side);
+        assert.equal(hitResizeSide(box,camera,port,touch),undefined);
+      }
+      const fixed=cornerPoint(box,side,true);
+      const outward="es".includes(side)?1:-1;
+      const dx=(horizontal?31:64)*outward,dy=(horizontal?64:31)*outward,c=Math.cos(rotation),s=Math.sin(rotation);
+      const change=resizeAroundOpposite(box,side,p(dx*c-dy*s,dx*s+dy*c),true);
+      assert.equal(change.width,box.width+(horizontal?31:0));
+      assert.equal(change.height,box.height+(horizontal?0:31));
+      const after=cornerPoint(change,side,true);
+      assert(Math.abs(after.x-fixed.x)<=.501&&Math.abs(after.y-fixed.y)<=.501);
+    }
+  }
+});
+
+test("side drags preview a single edit and keep existing text, shape and image semantics",()=>{
+  const e=new EditorSession(mixed,{offset:p(0,0),zoom:2});
+  for(const id of ["picture","shape-start","note"] as const){
+    const item=mixed.objects[id],box=item.kind==="text"?textFrame(item):item;
+    const start=worldToScreen(cornerPoint(box,"n"),e.camera),end=p(start.x+128,start.y-52);
+    e.select(id);
+    const drag=()=>{e.down(1,"mouse",start,id,false,false,{id,corner:"n",lockRatio:true});e.move(1,end);};
+    drag();assert(e.preview);e.pointerCancelled(1);
+    assert.deepEqual(e.doc,mixed);assert.equal(e.history.past.length,0);
+    drag();e.up(1,end);
+    const result=e.doc.objects[id];
+    assert(result.kind==="shape"||result.kind==="image"||result.kind==="text");
+    assert.equal(result.width,box.width);assert.equal(result.height,box.height+26);
+    assert.equal(result.at.y,box.at.y-26);
+    if(result.kind==="text")assert.equal(result.heightMode,"fixed");
+    assert.equal(e.history.past.length,1);e.undo();assert.deepEqual(e.doc,mixed);
+  }
+});
+
+test("narrowing a sticky by a side never clips content or changes its height",()=>{
+  const card=newCard("sticky",p(0,0),"多行便签的文字要完整保留。".repeat(4));
+  const e=new EditorSession({...mixed,objects:{[card.id]:card},order:[card.id]},{offset:p(0,0),zoom:1});
+  e.select(card.id);
+  e.down(1,"mouse",p(216,100),card.id,false,false,{id:card.id,corner:"e",lockRatio:false});
+  e.up(1,p(85,30));
+  const next=e.doc.objects[card.id];
+  assert(next.kind==="shape"&&next.content);
+  assert.equal(next.height,card.height);
+  assert(cardLayout({...next,content:next.content}).height<=card.height);
+});
 
 test("locked rotated image resize preserves opposite corner and natural aspect in all directions",()=>{
   const b={at:p(-40,72),width:140,height:70,rotation:.45};

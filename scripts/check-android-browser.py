@@ -367,8 +367,15 @@ def check_gestures(page, phone):
 
     settings().select_option("zoom")
     expect(page.locator("#wheel-mode")).to_have_value("zoom")
+    page.locator("#phone-canvas-double-click").select_option("sticky")
+    page.locator("#phone-keep-empty-text").tap()
+    expect(page.locator("#canvas-double-click")).to_have_value("sticky")
     reload()
     expect(settings()).to_have_value("zoom")
+    expect(page.locator("#phone-canvas-double-click")).to_have_value("sticky")
+    expect(page.locator("#phone-keep-empty-text")).to_have_attribute("aria-checked", "true")
+    page.locator("#phone-canvas-double-click").select_option("text")
+    page.locator("#phone-keep-empty-text").tap()
     back()
     if phone:
         back()

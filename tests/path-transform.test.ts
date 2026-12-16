@@ -26,6 +26,19 @@ const bytes=(doc:BoardDocument)=>encodeProject(doc,new AssetVault());
 function session(path=loop,camera=cam){
   const e=new EditorSession(alone(path),camera);e.select(path.id);return e;
 }
+test("side scaling stretches the contour and its cubic controls without changing stroke width",()=>{
+  const path:VectorPath={kind:"path",id:"stretch",at:p(5,7),vertices:[p(0,0),p(100,0),p(100,50)],closed:false,
+    curves:{1:{out:p(20,0),in:p(20,0)}},stroke:"#112233",strokeWidth:3};
+  const e=session(path),before=e.doc;
+  e.down(4,"mouse",p(120,32),path.id,false,false,{id:path.id,corner:"e",lockRatio:false});
+  e.up(4,p(235,68));
+  const next=e.doc.objects[path.id] as VectorPath;
+  assert.deepEqual(next.at,path.at);
+  assert.deepEqual(next.vertices,[p(0,0),p(200,0),p(200,50)]);
+  assert.deepEqual(next.curves?.[1],{out:p(40,0),in:p(40,0)});
+  assert.equal(next.strokeWidth,path.strokeWidth);
+  e.undo();assert.deepEqual(e.doc,before);
+});
 function grab(e:EditorSession,type="mouse",operation:"scale"|"rotate"="scale"){
   const id=e.selection!,item=e.doc.objects[id] as VectorPath,frame=pathFrame(item),box=pathHandleBox(frame,e.camera);
   const pivot=worldToScreen(frame.center,e.camera),corner=worldToScreen(cornerPoint(box,"se"),e.camera),knob=rotationHandle(box,e.camera).knob;

@@ -6,6 +6,7 @@ import type {Camera,Point} from "../core/geometry.ts";
 import {cardPadding,cardPlaceholders,defaultMarkdownFill,defaultStickyFill,initialCardFontSizes,initialPlainStickyBox,initialStickyBox} from "../features/card-content.ts";
 import {flowPresets,isFlowPreset} from "../features/flow.ts";
 import type {InkBrush} from "../features/ink.ts";
+import type {CreationStyles} from "../features/creation-styles.ts";
 import {mindPlacement,placementBox} from "../features/placement.ts";
 import type {PlacementTool} from "../features/placement.ts";
 import {SECTION_HEADER_HEIGHT} from "../features/sections.ts";
@@ -32,20 +33,32 @@ const standardLevel=placementLevels[1];
 const levelKey="mg-canvas:workspace-placement-preview";
 type PreviewTool=PlacementTool|"connector"|"path"|"ink";
 
-function frameContent(tool:PlacementTool){
+function frameContent(tool:PlacementTool,styles:CreationStyles,plain:boolean){
   if(tool==="mind")return mindPlacement();
   if(isFlowPreset(tool)){
     const {label,cornerRadius}=flowPresets[tool],{size,weight}=flowLabelDefaults.shape;
-    return {label,radius:cornerRadius,fontSize:size,weight};
+    const style=styles[flowPresets[tool].shape];
+    return {label,radius:style?.cornerRadius??cornerRadius,fontSize:style?.labelFontSize??size,weight:style?.labelFontWeight??weight};
   }
-  if(tool==="sticky"||tool==="markdown")
-    return {label:cardPlaceholders[tool],radius:tool==="sticky"?3:5,fontSize:initialCardFontSizes[tool],weight:400};
+  if(tool==="sticky"||tool==="markdown"){
+    const style=styles[tool==="sticky"&&plain?"text":tool];
+    return {label:cardPlaceholders[tool],radius:style?.cornerRadius??(tool==="sticky"?3:5),
+      fontSize:style?.content.fontSize??initialCardFontSizes[tool],weight:style?.content.fontWeight??400};
+  }
   if(tool==="section")return {label:DEFAULT_SECTION_TITLE,radius:9,fontSize:17,weight:700};
   return {label:"",radius:0,fontSize:initialCardFontSizes.sticky,weight:400};
 }
 
 export class PlacementPreview{
   color:string=defaultStickyFill;
+  private styles:CreationStyles={};
+  setDefaults(styles:CreationStyles){
+    const fill=this.styles.sticky?.fill??defaultStickyFill;
+    this.styles=styles;
+    this.dimensions=undefined;
+    if(this.color===fill)this.choose(styles.sticky?.fill??defaultStickyFill);
+    this.colors();
+  }
   private tool?:PreviewTool;
   private brush?:InkBrush;
   private enabled=true;
@@ -88,7 +101,8 @@ export class PlacementPreview{
   }
   choose(color:string){
     this.color=color;
-    for(const [,hex] of paperSwatches)this.ui.patch(paperControlId(hex),{"aria-checked":hex===color,tabIndex:hex===color?0:-1});
+    const focusColor=paperSwatches.some(([,hex])=>hex===color)?color:paperSwatches[0][1];
+    for(const [,hex] of paperSwatches)this.ui.patch(paperControlId(hex),{"aria-checked":hex===color,tabIndex:hex===focusColor?0:-1});
     if(this.tool==="sticky"){
       this.colors();
       if(this.dimensions){
@@ -100,13 +114,14 @@ export class PlacementPreview{
   private colors(){
     const {tool,theme}=this,style=this.frame.style;
     const palette=canvasThemes[theme];
-    const paint=tool==="mind"?mindPalette(mindPlacement().theme,theme).root:
-      isFlowPreset(tool)?(theme==="dark"?darkFlowPaint(flowPresets[tool]):flowPresets[tool]):undefined;
+    const shape=isFlowPreset(tool)?{...flowPresets[tool],...this.styles[flowPresets[tool].shape]}:undefined;
+    const paint=tool==="mind"?mindPalette(this.styles.mindmap?.theme??mindPlacement().theme,theme).root:
+      shape?(theme==="dark"?darkFlowPaint(shape):shape):undefined;
     style.fill=paint?.fill??"";
     style.stroke=paint?.stroke??"";
     this.frame.toggleAttribute("data-plain",tool==="sticky"&&this.color==="transparent");
     style.color=tool==="sticky"&&this.color!=="transparent"||tool==="markdown"?canvasThemes.light.ink:palette.ink;
-    style.backgroundColor=tool==="sticky"?this.color:tool==="markdown"?defaultMarkdownFill:
+    style.backgroundColor=tool==="sticky"?this.color:tool==="markdown"?this.styles.markdown?.fill??defaultMarkdownFill:
       tool==="table"?palette.table:tool==="ink"?this.brush?.color??"":"";
   }
   setTheme(theme:WorkspaceTheme){
@@ -136,7 +151,7 @@ export class PlacementPreview{
     this.dimensions={width,height,zoom};
     const style=this.frame.style,px=(n:number)=>n*zoom+"px";
     style.width=px(width);style.height=px(height);
-    const content=frameContent(tool);
+    const content=frameContent(tool,this.styles,this.color==="transparent");
     if(content.label)this.frame.dataset.hint=content.label;
     const radius=Math.min(width/2,height/2,content.radius);
     style.borderRadius=px(radius);

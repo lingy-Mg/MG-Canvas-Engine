@@ -2,7 +2,7 @@ import { boxBounds,portWorld,worldToLocal } from "../core/geometry.ts";
 import type { Point,PortId,Rect } from "../core/geometry.ts";
 import type { BoardDocument, Id, ShapeObject } from "../core/document.ts";
 import type { EditorSession } from "../session/editor.ts";
-import { commitConnectedNode, planConnectedNode, shapePreset } from "./flow.ts";
+import { commitConnectedNode, planConnectedNode, shapePreset, type NewLineStyle } from "./flow.ts";
 
 type Occupied=(area:Rect)=>boolean;
 
@@ -30,10 +30,12 @@ function searchSide(port:Point,direction:Point,{width,height}:{width:number;heig
 
 export function addDownstream(editor:EditorSession,source:ShapeObject,occupied:Occupied,aim?:Point){
   if(editor.isLocked(source.id))return;
-  const plan=planDownstream(editor.doc,source,occupied,undefined,undefined,aim);
+  // This command always points to the new child, even if the saved arrow points back.
+  const saved=editor.creationStyles.connector;
+  const plan=planDownstream(editor.doc,source,occupied,undefined,undefined,aim,saved&&{...saved,arrow:"end"});
   if(plan)return commitConnectedNode(editor,plan);
 }
-export function planDownstream(doc:BoardDocument,source:ShapeObject,occupied:Occupied,nodeId?:Id,connectorId?:Id,aim?:Point){
+export function planDownstream(doc:BoardDocument,source:ShapeObject,occupied:Occupied,nodeId?:Id,connectorId?:Id,aim?:Point,style?:NewLineStyle){
   if(source.content)return;
   const size=shapePreset("process",{x:0,y:0},"size");
   const relative=aim&&worldToLocal(aim,source),x=relative?relative.x-source.width/2:0,y=relative?relative.y-source.height/2:0;
@@ -61,12 +63,12 @@ export function planDownstream(doc:BoardDocument,source:ShapeObject,occupied:Occ
     const port=portWorld(source,source.shape,portId);
     const dx=port.x-source.at.x-source.width/2,dy=port.y-source.at.y-source.height/2,d=Math.hypot(dx,dy);
     const center=searchSide(port,{x:dx/d,y:dy/d},size,occupied);
-    const plan=center&&planConnectedNode(doc,{kind:"anchor",objectId:source.id,portId},center,"process",nodeId,connectorId);
+    const plan=center&&planConnectedNode(doc,{kind:"anchor",objectId:source.id,portId},center,"process",nodeId,connectorId,style);
     if(plan)return {...plan,line:{...plan.line,label,autoPorts:decision?"to" as const:"both" as const}};
     return;
   }
   // Use the same process geometry for obstacle search and for the committed node.
   const center=downstreamCenter(source,size,occupied);
-  const plan=center&&planConnectedNode(doc,{kind:"anchor",objectId:source.id,portId:"east"},center,"process",nodeId,connectorId);
+  const plan=center&&planConnectedNode(doc,{kind:"anchor",objectId:source.id,portId:"east"},center,"process",nodeId,connectorId,style);
   if(plan)return {...plan,line:{...plan.line,autoPorts:"both" as const}};
 }

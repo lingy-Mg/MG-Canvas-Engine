@@ -2,6 +2,7 @@ import {ShortcutEntry} from "./ShortcutSettings.tsx";
 import {Control,useView,useWorkspace} from "./Controls.tsx";
 import {frameRates} from "../frame-pace.ts";
 import {placementLevels} from "../text-placement.ts";
+import {styleKeys,styleNames} from "../../features/creation-styles.ts";
 
 export function HeaderGlyph({name}:{name:string}){
   return <svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href={"#glyph-"+name}/></svg>;
@@ -95,7 +96,35 @@ export function CanvasPreferences({snap,desktop=false}:{snap:boolean;desktop?:bo
             <span className="overlay-label">放置预览</span>
             <span className="frame-rate-control"><PlacementLevel/><HeaderGlyph name="chevron"/></span>
           </label>
+          <CreationSettings/>
         </div>
+  </>;
+}
+
+export function CreationSettings({phone=false}:{phone?:boolean}){
+  const prefix=phone?"phone-":"";
+  const choice=<Control as="select" id={prefix+"canvas-double-click"} defaultValue="text">
+    <option value="text">创建文本</option><option value="sticky">创建便签</option>
+  </Control>;
+  return <>
+    <label className={phone?"phone-preference phone-frame-rate":"frame-rate"} title="在选择模式下双击空白处，创建后直接输入">
+      {phone&&<HeaderGlyph name="select"/>}<span className={phone?undefined:"overlay-label"}>双击画布空白处</span>
+      {phone?choice:<span className="frame-rate-control">{choice}<HeaderGlyph name="chevron"/></span>}
+    </label>
+    <Control as="button" id={prefix+"keep-empty-text"} className={phone?"phone-preference":"view-snap"} type="button"
+      role="switch" aria-checked={false} title="新建文字或便签后，未输入就退出时保留空框">
+      {phone&&<HeaderGlyph name="rect"/>}<span>保留空白文本框</span><span className={phone?"phone-switch":"view-switch"} aria-hidden="true"/>
+    </Control>
+    <details className="creation-styles">
+      <summary>全局默认样式</summary>
+      <div className="settings-description">选中一个元素保存样式。所有画板中新建的同类元素都会沿用，已有元素保持原样。</div>
+      <Control as="button" id={prefix+"save-creation-style"} type="button" className="button" disabled>使用所选元素的样式</Control>
+      {styleKeys.map(key=><Control as="button" key={key} id={prefix+"reset-style-"+key} type="button" className="view-snap"
+        aria-label={"恢复"+styleNames[key]+"的内置样式"} hidden>
+        <span>{styleNames[key]}</span><span>恢复内置样式</span>
+      </Control>)}
+    </details>
+    <Control id={prefix+"creation-status"} className="settings-description" role="status" hidden/>
   </>;
 }
 

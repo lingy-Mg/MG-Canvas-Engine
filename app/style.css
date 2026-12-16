@@ -755,6 +755,13 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
   border:0;border-radius:7px;background:transparent;color:var(--head);font-size:12px;font-weight:650;text-align:start
 }
 .view-snap:hover{background:var(--hover)}
+.creation-styles summary{padding:7px 0;font-size:12px;font-weight:600;cursor:pointer}
+.creation-styles .button{margin-block:7px;width:100%;white-space:normal}
+.creation-styles .view-snap{justify-content:space-between}
+.creation-styles .view-snap span+span{font-weight:500;color:var(--accent-ink)}
+.phone-menu-preferences .creation-styles,.phone-menu-preferences #phone-creation-status{padding:6px 13px}
+.phone-menu-preferences .creation-styles summary{padding:13px 0;font-size:14px}
+.phone-menu-preferences .creation-styles button{min-height:44px}
 .view-snap:focus-visible{outline-offset:-2px}
 .view-snap .ui-icon{width:15px;height:15px;color:var(--muted)}
 .view-switch{

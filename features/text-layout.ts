@@ -1,7 +1,7 @@
 /** Row breaks are display data. Original graphemes (including whitespace) stay intact. */
 const segmenter=new Intl.Segmenter("zh",{granularity:"grapheme"});
-const opening=new Set([..."（《〈【「『〔［｛“‘"]);
-const closing=new Set([..."），。、！？；：》〉】」』〕］｝”’…"]);
+const opening=new Set([..."([{（《〈【「『〔［｛“‘"]);
+const closing=new Set([...")]}，）、。！？；：》〉】」』〕］｝”’…"]);
 const ideographic=/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Bopomofo}\p{Extended_Pictographic}\u3000-\u303f\uff01-\uff60]/u;
 const BACKTRACK=8;
 export const normalizeBreaks=(text:string)=>text.replace(/\r\n?/g,"\n");
@@ -67,7 +67,7 @@ export function estimatedTextWidth(text:string,size:number):number{
   return width;
 }
 export type MeasureWidth=(text:string)=>number;
-type RowOptions=Readonly<{measure?:MeasureWidth;maxLines?:number;truncated?:boolean;flowLabel?:boolean;wordWrap?:boolean}>;
+type RowOptions=Readonly<{measure?:MeasureWidth;maxLines?:number;truncated?:boolean;flowLabel?:boolean;wordWrap?:boolean;firstLineWidth?:number}>;
 
 /** A measured prefix includes kerning and overhang. Probe within the current
  * row, so a narrow label never measures each successively shorter paragraph. */
@@ -85,7 +85,7 @@ function measuredEnd(start:number,limit:number,fits:(end:number)=>boolean):numbe
   }
   return low;
 }
-function lineBreak(glyphs:readonly string[],start:number,fit:number,wordWrap:boolean):number{
+function lineBreak(glyphs:readonly string[],start:number,fit:number,wordWrap:boolean,continuation:boolean):number{
   if(fit===glyphs.length)return fit;
   const allowed=(end:number)=>!opening.has(glyphs[end-1][0])&&!closing.has(glyphs[end][0]);
   if(wordWrap){
@@ -96,8 +96,10 @@ function lineBreak(glyphs:readonly string[],start:number,fit:number,wordWrap:boo
     if(end>fit)return end;
     for(;end>start;end--){
       const before=glyphs[end-1],after=glyphs[end];
-      if(allowed(end)&&(before===" "||before==="-"||ideographic.test(before)||ideographic.test(after)))return end;
+      if(allowed(end)&&(before===" "||before==="-"||opening.has(after)||closing.has(before)||ideographic.test(before)||ideographic.test(after)))return end;
     }
+    // A partial line can defer a whole word to the next full-width line.
+    if(continuation)return start;
   }
   if(fit<=start+1)return fit;
   const minimum=Math.max(start+1,fit-BACKTRACK);
@@ -111,7 +113,7 @@ function lineBreak(glyphs:readonly string[],start:number,fit:number,wordWrap:boo
 export function textRows(input:string,width:number,fontSize:number,options:RowOptions={}):string[]{
   const {measure,maxLines=Infinity,truncated=false,flowLabel=false}=options;
   if(maxLines<1||flowLabel&&!(width>0))return [];
-  const limit=Math.max(0,width),rows:string[]=[],paragraphs=normalizeBreaks(input).split("\n");
+  const rows:string[]=[],paragraphs=normalizeBreaks(input).split("\n");
   for(let i=0;i<paragraphs.length;i++){
     const paragraph=paragraphs[i],glyphs:string[]=[],offsets=[0],advances=[0];
     for(const {index,segment} of segmenter.segment(paragraph)){
@@ -120,6 +122,8 @@ export function textRows(input:string,width:number,fontSize:number,options:RowOp
     }
     let start=0;
     do{
+      const continuation=!rows.length&&options.firstLineWidth!==undefined&&options.firstLineWidth<width;
+      const limit=Math.max(0,continuation?options.firstLineWidth!:width);
       const slice=(end:number)=>paragraph.slice(offsets[start],offsets[end]);
       const fitEnd=(until:number,suffix:string)=>{
         if(measure)return measuredEnd(start,until,end=>measure(slice(end)+suffix)<=limit);
@@ -134,7 +138,7 @@ export function textRows(input:string,width:number,fontSize:number,options:RowOp
         return rows;
       }
       // With no fitting glyph, ordinary text puts one complete glyph on its own row.
-      const end=lineBreak(glyphs,start,Math.min(glyphs.length,Math.max(start+1,fit)),options.wordWrap===true);
+      const end=lineBreak(glyphs,start,Math.min(glyphs.length,Math.max(continuation?start:start+1,fit)),options.wordWrap===true,continuation);
       const lastInput=end===glyphs.length&&i===paragraphs.length-1;
       if((rows.length+1===maxLines&&(!lastInput||truncated))||(lastInput&&truncated)){
         if(flowLabel&&(measure?measure("…"):fontSize)>limit)return rows;

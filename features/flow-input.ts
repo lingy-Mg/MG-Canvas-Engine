@@ -72,13 +72,22 @@ export class FlowInput {
     this.cancel();
     const shortcut=mode==="arrow"||mode==="line";
     this.mode=shortcut?"connect":mode;
-    this.settings=shortcut?{...defaults,snap:false,arrow:mode==="line"?"none":"end"}:defaults;
+    const base=this.connectionDefaults();
+    this.settings=shortcut?{...base,snap:false,arrow:mode==="line"?"none":"end"}:base;
+  }
+  private connectionDefaults():ConnectionOptions{
+    const saved=this.editor.creationStyles.connector;
+    return saved?{...defaults,routing:saved.routing,arrow:saved.arrow,
+      linePattern:saved.linePattern??"solid",arrowhead:saved.arrowhead??"triangle"}:defaults;
   }
   private startLine(from:Endpoint):Extract<Action,{kind:"new"}>{
-    const {routing,arrow,arrowhead,linePattern}=this.mode==="connect"?this.settings:defaults;
+    const {routing,arrow,arrowhead,linePattern}=this.mode==="connect"?this.settings:this.connectionDefaults();
+    const saved=this.editor.creationStyles.connector;
+    const base:Omit<NewLineStyle,"routing"|"arrow">=saved??(arrow==="none"?{stroke:"#617797"}:{stroke:connectorOrange,strokeWidth:2.5});
+    const {linePattern:_pattern,arrowhead:_head,...paint}=base;
     const style:NewLineStyle={
+      ...paint,
       routing:routing==="auto"?(from.kind==="anchor"?DEFAULT_FLOW_ROUTE:"straight"):routing,arrow,
-      ...(arrow==="none"?{stroke:"#617797"}:{stroke:connectorOrange,strokeWidth:2.5}),
       ...(linePattern!=="solid"?{linePattern}:{}),
       ...(arrow!=="none"&&arrowhead!=="triangle"?{arrowhead}:{})
     };

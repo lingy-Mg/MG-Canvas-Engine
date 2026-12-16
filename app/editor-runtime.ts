@@ -20,6 +20,7 @@ import {convertTextAndSticky,textConversionLabels,textConversionTarget} from "..
 import {cardCapabilities,stickyCapabilities,styledCard} from "./card-editor.ts";
 import {CanvasCodeCopies} from "./canvas-code-copies.ts";
 import {placementBox,stickyColors,PlacementPreview} from "./text-placement.ts";
+import {bindCreationPreferences} from "./creation-preferences.ts";
 import {placementDragged} from "../features/placement.ts";
 import type {History} from "../core/history.ts";
 import {worldToLocal} from "../core/geometry.ts";
@@ -71,7 +72,7 @@ import {hitMatrix} from "../scene/matrix-picks.ts";
 import type {MatrixTarget} from "../scene/matrix-picks.ts";
 import { SceneProjection } from "../scene/projector.ts";
 import {SceneMotion} from "../scene/motion.ts";
-import { cornerPoint,hitResizeHandle,hitRotationHandle,RESIZE_CORNERS,resizable,rotationHandle } from "../session/resize.ts";
+import { cornerPoint,hitResizeHandle,hitResizeSide,hitRotationHandle,isResizeSide,resizable,rotationHandle } from "../session/resize.ts";
 import type { BoxHandle } from "../session/resize.ts";
 import {hitTextWidthGrip,textWidthCursor} from "../session/text-width.ts";
 import { CanvasView } from "../renderers/canvas2d/canvas.ts";
@@ -356,6 +357,10 @@ formatBar.register(()=>{
   return tables.place(preview?.kind==="table"?preview:table,{left:0,top:0,right:unobstructedWidth(),bottom:height},activeTheme);
 });
 let textFormatDraft:TextObject|undefined;
+const creation=bindCreationPreferences(ui,editor,lifetime.signal,()=>tables.range?.focus,(styles,previous)=>{
+  placement.setDefaults(styles);
+  inkTools.setDefaults(styles,previous);
+});
 formatBar.register(()=>{
   const editing=textOverlay.card,id=editor.selection;
   const item=editing?.item??(id&&editor.selectedIds.length===1?(editor.preview?.objects.get(id)??editor.doc.objects[id]):undefined);
@@ -799,6 +804,7 @@ function syncPropertyHeading(){
   ui.patch("mind-panel-topic",{caption,title:caption,hidden:!caption||caption===kind});
 }
 function updateSelectionControls(change?:ChangeSet) {
+  creation.syncSelection();
   releaseProperties();resetPropertyPanel(editor);
   imageOptions=undefined;
   updateLayers(change);
@@ -1310,11 +1316,11 @@ function updateChrome() {
     cardArmed?"点画布放置"+cardName(cardArmed):
     tableArmed?"点画布放置表格":
     box?.kind==="table"?(tables.range?"直接输入编辑 · Shift 点选范围 · 拖格线调行高列宽":"拖格线调行高列宽 · 拖表体移动 · 拖四角缩放"):
-    box?.kind==="section"?"双击标题编辑"+keyHint("edit","编辑区域")+" · 拖边框移动 · 拖四角改大小":
-    box?.kind==="text"?"直接输入或双击编辑 · 拖左右手柄改变行宽":
-    box?.kind==="path"?"拖角点等比缩放 · 拖圆柄旋转 · 编辑顶点可调整局部轮廓":
-    isCard(box)?"点文字编辑 · 拖动移动 · 拖角点调整大小":box?.kind==="shape"?"直接输入改名"+keyHint("downstream","连接下一步")+" · 右键编辑属性":
-    box?.kind==="image"?"拖角点缩放 · 拖圆柄旋转 · 右键打开图片选项":
+    box?.kind==="section"?"双击标题编辑"+keyHint("edit","编辑区域")+" · 拖边框移动 · 拖边柄或四角改大小":
+    box?.kind==="text"?"直接输入或双击编辑 · 左右调行宽 · 上下固定高度":
+    box?.kind==="path"?"拖边柄调宽高 · 拖角点等比缩放 · 拖圆柄旋转":
+    isCard(box)?"点文字编辑 · 拖边柄调宽高 · 拖角点缩放":box?.kind==="shape"?"直接输入改名"+keyHint("downstream","连接下一步")+" · 拖边柄调宽高":
+    box?.kind==="image"?"拖边柄调宽高 · 拖角点缩放 · 拖圆柄旋转":
     selectedObject?.kind==="ink"?"拖动移动 · 右键复制或删除笔迹":selectedObject?.kind==="connector"?"右键编辑属性":box?"拖圆柄旋转 · Shift 每 15° 吸附":"");
 
   // Passive selection hints belong in the property header. Keep live drawing and drag feedback on canvas.
@@ -1480,7 +1486,7 @@ function selectionBox(){
   if(item?.kind==="text"&&!flow.mode)return {...item,...textFrame(item)};
   if(item?.kind==="path"){
     const frame=pathFrame(item);
-    return {id,kind:item.kind,...(editor.pathGestureBox??pathHandleBox(frame,editor.camera)),outline:pathStrokeBox(frame,item.strokeWidth)};
+    return {id,kind:item.kind,...(editor.pathGestureBox??pathHandleBox(frame,editor.camera)),outline:pathStrokeBox(frame,item.strokeWidth),contour:frame};
   }
 }
 function boxHandleAt(screen:Point,touch=false,shift=false,allowDivider=true):BoxHandle|undefined{
@@ -1492,6 +1498,10 @@ function boxHandleAt(screen:Point,touch=false,shift=false,allowDivider=true):Box
     if(item.kind!=="table"&&item.kind!=="section"&&hitRotationHandle(item,editor.camera,screen,touch))return {id:item.id,rotate:true};
     const corner=hitResizeHandle(item,editor.camera,screen,touch);
     if(corner)return {id:item.id,corner,lockRatio:shift||(item.kind==="image"&&item.lockAspect!==false)};
+  }
+  if(item){
+    const side=hitResizeSide(item,editor.camera,screen,touch);
+    if(side)return {id:item.id,corner:side,lockRatio:false};
   }
   if(!allowDivider||shift||editor.doc.schemaVersion<6||editor.selectedIds.length>1||!wholePathMode())return;
   const {near,point,hit}=pickArea(screen,touch),front=hit?.group.id;
@@ -1510,6 +1520,7 @@ function handleCursor(handle:BoxHandle):string{
   if("rotate" in handle)return "grab";
   const box=selectionBox();
   if("textEdge" in handle)return textWidthCursor(box?.rotation??0);
+  if(isResizeSide(handle.corner))return textWidthCursor((box?.rotation??0)+("ns".includes(handle.corner)?Math.PI/2:0));
   if(box?.kind!=="path")return handle.corner==="nw"||handle.corner==="se"?"nwse-resize":"nesw-resize";
   const corner=cornerPoint(box,handle.corner);
   const angle=Math.atan2(corner.y-box.at.y-box.height/2,corner.x-box.at.x-box.width/2);
@@ -2336,7 +2347,7 @@ function startCanvasPointer(event:PointerEvent,finishedText:boolean){
     touchMenuPress={id:event.pointerId,point:p,time:event.timeStamp};
   }
   if(handle){
-    if("rotate" in handle||"textEdge" in handle||"divider" in handle){flow.clearHover();canvas.focus({preventScroll:true});}
+    if("rotate" in handle||"textEdge" in handle||"divider" in handle||isResizeSide(handle.corner)){flow.clearHover();canvas.focus({preventScroll:true});}
     editor.down(event.pointerId,event.pointerType,p,handle.id,false,false,handle);
   }else if(copyTarget&&(!topic||root)){
     editor.down(event.pointerId,event.pointerType,p,copyTarget,false,event.shiftKey,"copy");
@@ -2515,8 +2526,9 @@ listen(canvas,"pointerup",event=>{
       if(tableArmed){
         if(reopening)return;
         const table=createTable(placementBox("table",p,editor.camera).at);
+        const style=editor.creationStyles.table;
         activateSelectionTool();
-        editor.commitEdit({label:"插入表格",patches:[{op:"putObject",value:table}]},editor.generation,[table.id]);
+        editor.commitEdit({label:"插入表格",patches:[{op:"putObject",value:style?{...table,style}:table}]},editor.generation,[table.id]);
         canvas.focus({preventScroll:true});return;
       }
       if(cardArmed)placeCard(cardArmed,screenToWorld(p,editor.camera));
@@ -2603,6 +2615,11 @@ listen(canvas,"dblclick",event=>{
   else if(item?.kind==="section"){event.preventDefault();editSection(item);}
   else if(item?.kind==="shape"){event.preventDefault();startFlowLabel(item,point);}
   else if(!flow.working&&flow.addWaypointAt({x:event.clientX-b.left,y:event.clientY-b.top}))event.preventDefault();
+  else if(!item&&editor.tool==="select"&&!flow.mode&&!space&&!reopening&&!downstream.scope&&
+    event.button===0&&!event.ctrlKey&&!event.metaKey&&!event.altKey&&!event.shiftKey){
+    event.preventDefault();
+    placeCard("sticky",screenToWorld(point,editor.camera),creation.doubleClick==="text"?"transparent":undefined);
+  }
 });
 const arrangeMenu=required("arrange-menu");
 const arrangeSubmenu=required("arrange-submenu");
@@ -3762,8 +3779,9 @@ function setFlowMode(mode?:FlowMode){
 }
 ui.on("tool-document","click",()=>{armText(cardArmed!=="markdown","markdown");canvas.focus({preventScroll:true});});
 ui.on("tool-sticky","click",()=>{
-  const active=cardArmed!=="sticky"||placement.color!==defaultStickyFill;
-  if(active)placement.choose(defaultStickyFill);
+  const fill=editor.creationStyles.sticky?.fill??defaultStickyFill;
+  const active=cardArmed!=="sticky"||placement.color!==fill;
+  if(active)placement.choose(fill);
   armText(active,"sticky");canvas.focus({preventScroll:true});
 });
 ui.on("tool-table","click",()=>{armText(!tableArmed,"table");canvas.focus({preventScroll:true});});
@@ -3779,8 +3797,13 @@ function armText(active:boolean,kind?:"table"|"section"|CardKind){
 }
 function placeCard(kind:CardKind,at:Point,fill?:string,size?:Pick<CardObject,"width"|"height">){
   if(reopening)return;
-  const card=newCard(kind,at,"",fill);
-  const draft=size?{...card,width:size.width,height:size.height}:card;
+  const style=editor.creationStyles[kind==="sticky"&&fill==="transparent"?"text":kind];
+  const card=newCard(kind,at,"",fill??style?.fill);
+  const draft=fittedCard({...card,...style,fill:card.fill,width:size?.width??card.width,height:size?.height??card.height});
+  if(kind==="sticky"&&!creation.keepEmpty){
+    startCard(draft,undefined,undefined,true);
+    return;
+  }
   if(editor.commitEdit({label:"放置"+cardName(kind),patches:[{op:"putObject",value:draft}]},editor.generation,[draft.id])){
     const placed=editor.doc.objects[draft.id];
     if(isCard(placed))startCard(placed,undefined,editor.history);
@@ -3788,7 +3811,7 @@ function placeCard(kind:CardKind,at:Point,fill?:string,size?:Pick<CardObject,"wi
 }
 function placeSection(geometry:Parameters<typeof createSection>[0]){
   activateSelectionTool();
-  const section=createSection(geometry);
+  const section={...createSection(geometry),...editor.creationStyles.section};
   if(editor.commitEdit({label:"创建区域框",patches:[{op:"putObject",value:section}]},editor.generation,[section.id]))
     editSection(editor.doc.objects[section.id] as SectionObject);
 }
@@ -3856,10 +3879,11 @@ function revealFlowNode(item:ShapeObject){
   const y=b.y-a.y>bottom-margin?(height-a.y-b.y)/2:a.y<margin?margin-a.y:b.y>bottom?bottom-b.y:0;
   if(x||y)editor.pan({x,y});
 }
-function startCard(item:CardObject,screen?:Point,placed?:History){
+function startCard(item:CardObject,screen?:Point,placed?:History,deferPlacement=false){
   if(reopening||editor.busy||textOverlay.active||editor.isLocked(item.id)||editor.isHidden(item.id))return;
   inspectorDraft?.reset();activateSelectionTool();dismissCanvasPanel();
-  const generation=editor.generation,existing=objectById(editor.doc,item.id);
+  const generation=editor.generation;
+  let existing=objectById(editor.doc,item.id);
   editor.select(existing?item.id:undefined);
   const offset=screen?cardOffsetAt(item,worldToLocal(screenToWorld(screen,editor.camera),item))??0:0;
   if(existing&&desktop&&!mindPanel.hidden&&!compactMindPanel.matches&&worldToScreen(boxBounds(item).max,editor.camera).x>unobstructedWidth())
@@ -3870,7 +3894,13 @@ function startCard(item:CardObject,screen?:Point,placed?:History){
     }
     updateSelectionControls();updateChrome();invalidate();
     if(!outside)canvas.focus({preventScroll:true});
-  },offset,!existing);
+  },offset,!existing&&!deferPlacement,deferPlacement?()=>{
+    // Keep an untouched field out of history, autosave and collaboration. Once typing
+    // begins, recovery needs the original frame, including its drag-defined size.
+    if(!objectById(editor.doc,item.id)&&editor.commitEdit({label:"放置便签",patches:[{op:"putObject",value:item}]},generation,[item.id])){
+      existing=editor.doc.objects[item.id];placed=editor.history;
+    }
+  }:undefined);
   updateChrome();placeOverlay();invalidate();
 }
 function startFlowLabel(item:ShapeObject,screen?:Point,draft?:TextDraft){

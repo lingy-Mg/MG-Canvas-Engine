@@ -12,7 +12,7 @@ export function finishPath(editor:EditorSession,generation:symbol,points:readonl
   points=points.map(gridPoint);
   const at=points[0],id=allocateId("path");
   const item:VectorPath={kind:"path",id,at,vertices:points.map(p=>({x:p.x-at.x,y:p.y-at.y})),
-    closed,stroke:pathStroke,strokeWidth:2,...(closed?{fill:pathFill}:{})};
+    closed,...(editor.creationStyles[closed?"closedPath":"path"]??{stroke:pathStroke,strokeWidth:2,...(closed?{fill:pathFill}:{})})};
   return editor.commitEdit({label:closed?"绘制闭合路径":"绘制开放路径",patches:[{op:"putObject",value:item}]},generation,[id]);
 }
 export function withPathVertex(item:VectorPath,index:number,delta:Point):VectorPath{

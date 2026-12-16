@@ -21,7 +21,7 @@ export type DropNode="process"|"decision";
 export const DEFAULT_FLOW_ROUTE="curve" as const;
 export const connectorOrange="#ff6000";
 export type ConnectorPaint=Pick<Connector,"arrow"|"stroke"|"strokeWidth"|"linePattern"|"arrowhead">;
-export type NewLineStyle=ConnectorPaint & Pick<Connector,"routing">;
+export type NewLineStyle=ConnectorPaint & Pick<Connector,"routing"|"labelFontSize"|"labelFontWeight">;
 export type Preset=DropNode|"triangle";
 export const flowPresets={
   process:{shape:"rect",width:136,height:62,cornerRadius:9,fill:"#dee9fd",stroke:"#627ba8",label:"流程步骤"},
@@ -40,7 +40,8 @@ export function shapePreset(preset:Preset,center:Point,id:Id=allocateId("node"))
   return {id,kind:"shape",...style,at:gridPoint({x:center.x-style.width/2,y:center.y-style.height/2}),rotation:0};
 }
 export function createFlowNode(editor:EditorSession,preset:Preset,point:Point,bounds?:Box):ShapeObject|undefined{
-  const item={...shapePreset(preset,point),...(bounds&&gridBox(bounds))};
+  const shape=shapePreset(preset,point);
+  const item={...shape,...editor.creationStyles[shape.shape],...(bounds&&gridBox(bounds))};
   if(editor.commitEdit({label:"创建图形",patches:[{op:"putObject",value:item}]},editor.generation,[item.id]))return item;
 }
 function editedLabel(value:string,original:string,multiline:boolean):string{
@@ -66,7 +67,7 @@ export function newConnector(from:Endpoint,to:Endpoint,style:Connector["routing"
   return {id,kind:"connector",from:gridEndpoint(from),to:gridEndpoint(to),...paint,
     ...(paint.routing==="curve"?{portCurve:true as const}:{}),waypoints:[],label:"",unedited:true};
 }
-export function connectFlow(editor:EditorSession,from:Endpoint,to:Endpoint,style:Connector["routing"]|NewLineStyle=DEFAULT_FLOW_ROUTE,
+export function connectFlow(editor:EditorSession,from:Endpoint,to:Endpoint,style:Connector["routing"]|NewLineStyle=editor.creationStyles.connector??DEFAULT_FLOW_ROUTE,
   autoTarget=false):Connector|undefined{
   if(sameAnchor(from,to))return;
   const line={...newConnector(from,to,style),
@@ -74,7 +75,7 @@ export function connectFlow(editor:EditorSession,from:Endpoint,to:Endpoint,style
   if(!hasFlowSpan(editor.doc,line))return;
   if(editor.commitEdit({label:"创建连接线",patches:[{op:"putObject",value:line}]},editor.generation,[line.id]))return line;
 }
-export function connectToNewNode(editor:EditorSession,from:Endpoint,center:Point,preset:Preset="process",style?:NewLineStyle):Connector|undefined{
+export function connectToNewNode(editor:EditorSession,from:Endpoint,center:Point,preset:Preset="process",style:NewLineStyle|undefined=editor.creationStyles.connector):Connector|undefined{
   const plan=planConnectedNode(editor.doc,from,center,preset,undefined,undefined,style);
   if(plan)return commitConnectedNode(editor,plan);
 }
@@ -87,7 +88,7 @@ function linkToNode(from:Endpoint,origin:Point,node:ShapeObject,connectorId?:Id,
   const target=facingPort(node,origin);
   return {node,line:{...newConnector(from,target.end,style??DEFAULT_FLOW_ROUTE,connectorId),autoPorts:"to" as const}};
 }
-export function connectDroppedNode(editor:EditorSession,from:Endpoint,point:Point,preset:DropNode,style?:NewLineStyle):Connector|undefined{
+export function connectDroppedNode(editor:EditorSession,from:Endpoint,point:Point,preset:DropNode,style:NewLineStyle|undefined=editor.creationStyles.connector):Connector|undefined{
   const origin=resolveFlowEndpoint(editor.doc,from),center=gridPoint(point);
   if(!origin||same(origin,center))return;
   let node=shapePreset(preset,center);
@@ -102,6 +103,7 @@ export function connectDroppedNode(editor:EditorSession,from:Endpoint,point:Poin
   return commitConnectedNode(editor,linkToNode(from,origin,node,undefined,style));
 }
 export function commitConnectedNode(editor:EditorSession,{node,line}:{node:ShapeObject;line:Connector}):Connector|undefined{
+  if(editor.creationStyles[node.shape])node={...node,...editor.creationStyles[node.shape]};
   if(editor.commitEdit({label:"创建节点并连接",patches:[{op:"putObject",value:node},{op:"putObject",value:line}]},editor.generation,[node.id]))return line;
 }
 function editLine(editor:EditorSession,id:Id,label:string,fn:(line:Connector)=>Connector):boolean{

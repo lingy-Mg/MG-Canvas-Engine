@@ -207,7 +207,6 @@ type Band=Readonly<{x:number;y:number;width:number;height:number}>&(
   Readonly<{kind:"quote"}>|Readonly<{kind:"code";bodyStart:number;bodyEnd:number;rightPadding:number}>
 );
 export type CardLayout=Readonly<{glyphs:readonly CardGlyphs[];bands:readonly Band[];height:number;blocks:readonly {start:number;top:number;bottom:number}[]}>;
-const wordParts=/[A-Za-z0-9_]+|[^\S\n]+|[^\sA-Za-z0-9_]+|\n/gu;
 function cardMeasure(ctx:CanvasRenderingContext2D|undefined,font:string,size:number){
   if(!ctx)return (text:string)=>estimatedTextWidth(text,size);
   ctx.font=font;
@@ -258,13 +257,18 @@ export function cardLayout(item:Pick<CardObject,"content"|"width"|"label">):Card
         glyphs.push({text:s,at,x:textLeft+x,baseline:y+ascent,width:w,font,size,
           ...(run.link?{link:run.link}:{}),...(run.strike||style.strike?{strike:true}:{}),...(style.underline?{underline:true}:{})});x+=w;at+=s.length;
       };
-      for(const token of run.text.match(wordParts)??[]){
-        if(token==="\n"){endLine();at++;continue;}
-        const w=measure(token);
-        if(x>0&&x+w>room)endLine();
-        if(w<=room){add(token,w);continue;}
-        const rows=textRows(token,room,size,{measure});
-        for(const [i,row] of rows.entries()){if(i)endLine();add(row,measure(row));}
+      const paintRow=(row:string)=>{
+        for(const word of row.match(/\s+|\S+/gu)??[])add(word,measure(word));
+      };
+      // Keep CJK, punctuation and Latin letters together while choosing breaks.
+      // Explicit newlines consume a source offset, visual wraps do not.
+      for(const [i,paragraph] of run.text.split("\n").entries()){
+        if(i){endLine();at++;}
+        if(!paragraph)continue;
+        const w=measure(paragraph);
+        if(x+w<=room){paintRow(paragraph);continue;}
+        const rows=textRows(paragraph,room,size,{measure,wordWrap:true,firstLineWidth:room-x});
+        for(const [j,row] of rows.entries()){if(j)endLine();paintRow(row);}
       }
     }
     endLine();
@@ -370,10 +374,7 @@ export function newFittedSticky(at:Point,source:string,options:{
   const padding=2*cardPadding("sticky",maxFittedStickyWidth,fontSize);
   let widest=0;
   for(const row of item.label.split("\n")){
-    let width=0;
-    // Measure the same runs the card paints, including whitespace and punctuation.
-    for(const token of row.match(wordParts)??[])width+=measure(token);
-    widest=Math.max(widest,width);
+    widest=Math.max(widest,measure(row));
     if(widest+padding>=maxFittedStickyWidth)break;
   }
   const width=Math.min(maxFittedStickyWidth,Math.max(minimum.width,Math.ceil(widest+padding)+1));

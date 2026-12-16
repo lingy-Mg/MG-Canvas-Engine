@@ -265,14 +265,15 @@ def check(page, url, shots=None):
     expected=ghost.bounding_box()
     page.mouse.click(850,180)
     expect(field).to_be_focused()
+    assert not page.evaluate("readSelection()")
+    expect(palette).to_be_hidden()
+    client.send("Input.imeSetComposition",{"text":"预约","selectionStart":2,"selectionEnd":2})
+    client.send("Input.insertText",{"text":"预约会议"})
     placed=[i for i in page.evaluate("readSelection()") if i.get("content",{}).get("kind")=="sticky"][0]
     assert placed["label"]=="" and placed["fill"]=="#c2ebd9"
     assert math.dist(pos(placed,None,0,0),[expected["x"],expected["y"]])<1.1
     assert abs(expected["width"]-placed["width"]*page.evaluate("readCamera().then(c=>c.zoom)"))<.1
     assert abs(expected["height"]-placed["height"]*page.evaluate("readCamera().then(c=>c.zoom)"))<.1
-    expect(palette).to_be_hidden()
-    client.send("Input.imeSetComposition",{"text":"预约","selectionStart":2,"selectionEnd":2})
-    client.send("Input.insertText",{"text":"预约会议"})
     page.keyboard.press("Enter")
     page.keyboard.insert_text("第二行")
     expect(field).to_have_value("预约会议\n第二行")
@@ -503,14 +504,15 @@ def check(page, url, shots=None):
     plain=page.locator("textarea.card-input")
     assert not errors, errors
     expect(plain).to_be_focused()
+    assert not page.evaluate("readSelection()")
+    first_line="这是一段正常宽度的中文文本"
+    plain.fill(first_line)
     obj=next(o for o in page.evaluate("readSelection()") if o.get("content",{}).get("kind")=="sticky")
     assert obj["fill"]=="transparent" and obj["strokeWidth"]==0
     assert math.dist(pos(obj,None,0,0),[actual["x"],actual["y"]])<1.1
     assert abs(actual["width"]-obj["width"]*page.evaluate("readCamera().then(c=>c.zoom)"))<.1
     assert obj["width"]==360 and abs(page.locator(".card-editor").bounding_box()["width"]-actual["width"])<1
-    first_line="这是一段正常宽度的中文文本"
     english="English words with spaces "
-    plain.fill(first_line)
     one_line=plain.bounding_box()["height"]
     page.keyboard.press("End")
     page.keyboard.press("Enter")
@@ -643,13 +645,23 @@ def check(page, url, shots=None):
         page.mouse.click(*pos(item,None,.6,.68))
         canvas.focus()
         page.keyboard.press("Control+c")
-        copied=page.evaluate("""async()=>{
+        copied=page.evaluate("""async id=>{
           const {decodeClipboard}=await import('../features/clipboard.js');
-          const [item]=await navigator.clipboard.read();
-          const fragment=document.createElement('template');
-          fragment.innerHTML=await (await item.getType('text/html')).text();
-          return decodeClipboard(fragment.content.querySelector('[data-mgcanvas-clipboard]').getAttribute('data-mgcanvas-clipboard')).document;
-        }""")
+          // The copy includes an asynchronously rendered image. Wait for this card's payload.
+          const until=performance.now()+5000;
+          while(performance.now()<until){
+            const [item]=await navigator.clipboard.read();
+            if(item?.types.includes('text/html')){
+              const fragment=document.createElement('template');
+              fragment.innerHTML=await (await item.getType('text/html')).text();
+              const data=fragment.content.querySelector('[data-mgcanvas-clipboard]')?.getAttribute('data-mgcanvas-clipboard');
+              const copy=data&&decodeClipboard(data).document;
+              if(copy?.order?.includes(id))return copy;
+            }
+            await new Promise(resolve=>setTimeout(resolve,50));
+          }
+          throw new Error('Missing clipboard data for '+id);
+        }""",item["id"])
         assert len(copied["order"])==1 and next(iter(copied["objects"].values()))["label"]==""
     # Exported paper keeps its fill and excludes the empty in-editor hint.
     png=page.context.new_page()

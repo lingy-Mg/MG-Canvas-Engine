@@ -76,7 +76,7 @@ export class TextOverlay {
   get id():string|undefined {return this.session?.item.id??this.card?.item.id;}
   get inComposition():boolean{return this.composing||Boolean(this.card?.composing);}
   get field(){return this.session?.input??this.card?.input;}
-  showCard(item:CardObject,finish:(value:CardObject|undefined,outside:boolean)=>void,offset=0,creating=false){
+  showCard(item:CardObject,finish:(value:CardObject|undefined,outside:boolean)=>void,offset=0,creating=false,onFirstInput?:()=>void){
     this.close();
     const end=(save:boolean,outside:boolean)=>{
       const card=this.card;if(!card)return;
@@ -88,7 +88,14 @@ export class TextOverlay {
     this.card=new CardEditor(this.mount,item,()=>{
       this.reflow?.();
       const next=this.card?.item;
-      if(next&&next!==this.lastCardItem){this.lastCardItem=next;this.editDraft();}
+      if(next&&next!==this.lastCardItem){
+        this.lastCardItem=next;
+        if(onFirstInput){
+          if(!next.label)return;
+          const place=onFirstInput;onFirstInput=undefined;place();
+        }
+        this.editDraft();
+      }
     },outside=>end(this.edited,outside),this.copyCode,offset);
     if(creating)this.editDraft();
   }

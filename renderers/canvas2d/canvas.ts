@@ -22,7 +22,7 @@ import type {PathSegment} from "../../core/path-geometry.ts";
 import type {AlignmentGuide} from "../../session/drag-alignment.ts";
 import type {PathDecor} from "../../features/path-input.ts";
 import { TEXT_EDGES,textWidthGrip } from "../../session/text-width.ts";
-import { cornerPoint,rotationHandle } from "../../session/resize.ts";
+import { cornerPoint,rotationHandle,sideGrips } from "../../session/resize.ts";
 import type { MindDecor } from "../../features/mindmap-input.ts";
 import type { FlowDecor } from "../../features/flow-input.ts";
 import type { DrawGroup, Primitive, Scene } from "../../scene/board.ts";
@@ -383,6 +383,16 @@ export class CanvasView {
           c.beginPath();c.arc(knob.x,knob.y,5.5,0,2*Math.PI);c.fill();c.stroke();
         }
       }
+    }
+    if(resize){
+      c.save();c.lineCap="round";
+      for(const {center,horizontal} of sideGrips(resize,camera)){
+        const angle=resize.rotation+(horizontal?Math.PI/2:0),dx=5*Math.cos(angle),dy=5*Math.sin(angle);
+        c.beginPath();c.moveTo(center.x-dx,center.y-dy);c.lineTo(center.x+dx,center.y+dy);
+        c.strokeStyle=palette.accent;c.lineWidth=7;c.stroke();
+        c.strokeStyle=palette.handle;c.lineWidth=4;c.stroke();
+      }
+      c.restore();
     }
     if(vector?.points.length){
       const points=vector.points.map(p=>worldToScreen(p,camera)),first=points[0],last=points[points.length-1];

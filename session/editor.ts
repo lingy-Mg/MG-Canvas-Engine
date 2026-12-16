@@ -1,4 +1,5 @@
 import {transformCompletedInk} from "../features/ink.ts";
+import type {CreationStyles} from "../features/creation-styles.ts";
 import {pinchDelta,wheelZoomFactor} from "./navigation.ts";
 import {LayerVisibility} from "./layer-visibility.ts";
 import {preservesLayerLocks,preservesLockedOrder} from "./layer-locks.ts";
@@ -9,14 +10,11 @@ import {planImageTransform} from "./image-properties.ts";
 import type {ImageTransform} from "./image-properties.ts";
 import type {ShapeTransform} from "./shape-properties.ts";
 import { objectById } from "../core/document.ts";
-import {isCard} from "../core/document.ts";
-import {cardLayout,minimumCardWidth} from "../features/card-content.ts";
 import { completeInsertion,createHistory,createValidatedHistory, dispatch, groupEdits, integrateDocument, redo, undo } from "../core/history.ts";
 import { gridPoint, localToWorld, moveZoomAnchor, panBy, rectBetween, screenToWorld, worldToScreen, zoomAt } from "../core/geometry.ts";
 import {pathFrame,pathHandleBox,transformPath} from "../core/path-transform.ts";
 import type {PathFrame} from "../core/path-transform.ts";
-import { constrainRotation,cornerPoint,dragRotation,resizable,resizeAroundOpposite,rotatable } from "./resize.ts";
-import { SECTION_MIN } from "../core/section.ts";
+import { constrainRotation,cornerPoint,dragRotation,isResizeSide,resizable,resizeObject,rotatable } from "./resize.ts";
 import type { BoxHandle,Resizable,ResizeOptions } from "./resize.ts";
 import {resizeTextWidth,textWidthTravel} from "./text-width.ts";
 import type {TextEdge} from "./text-width.ts";
@@ -47,7 +45,7 @@ type Active = Readonly<{ point: Point; type: string }>;
 type Gesture =
   | { kind: "pending"; id: number; start: Point; target?: Id; action: "drag" | "pan" | "marquee" | "tap" | "resize";
       shift:boolean; tapSelect:boolean; moved:boolean; copy?:boolean; bypass?:boolean; centersOnly?:boolean;
-      dragIds?:readonly Id[]; drag?:DragSetup; delta?:Point; resize?:ResizeOptions&{item:Resizable} }
+      dragIds?:readonly Id[]; drag?:DragSetup; delta?:Point; resize?:ResizeOptions&{item:Resizable|TextObject|VectorPath} }
   | { kind: "pinch"; ids: [number, number] }
   | { kind: "rotate"; id:number; item:Resizable; pivot:Point; start:Point; rawAngle:number; moved:boolean }
   | { kind:"pathTransform"; id:number; item:VectorPath; frame:PathFrame; box:Box; pivot:Point; start:Point;
@@ -59,6 +57,8 @@ const sub = (a: Point, b: Point): Point => ({ x: a.x-b.x, y: a.y-b.y });
 const dist = (a: Point, b: Point): number => Math.hypot(a.x-b.x,a.y-b.y);
 
 export class EditorSession {
+  /** Local defaults are consulted only by interactive creation tools. */
+  creationStyles:CreationStyles={};
   private state:History;
   private locked=new Set<Id>();
   private visibility=new LayerVisibility();
@@ -461,6 +461,10 @@ export class EditorSession {
         this.gesture={kind:"textWidth",id,item:box,edge:options.textEdge,start:screen,moved:false};
         this.emit();return;
       }
+    }else if(options&&"corner" in options&&isResizeSide(options.corner)&&
+      (box?.kind==="path"||box?.kind==="text"&&(options.corner==="n"||options.corner==="s"))){
+      this.gesture={kind:"pending",id,start:screen,target:box.id,action:"resize",shift:false,tapSelect:false,moved:false,resize:{...options,item:box}};
+      return;
     }else if(options&&box?.kind==="path"){
       const frame=pathFrame(box),outline=pathHandleBox(frame,this.camera),grab=paintedPath??outline;
       // Measure the gesture on the handle the user saw, and apply only its delta to the committed contour.
@@ -577,14 +581,8 @@ export class EditorSession {
       if(g.action==="resize"&&g.resize){
         const {id,item,corner,lockRatio}=g.resize;
         const delta=sub(screenToWorld(screen,this.camera),screenToWorld(g.start,this.camera));
-        const minimum=item.kind==="section"?SECTION_MIN:item.kind==="table"?{width:item.cells[0].length*32,height:item.cells.length*24}:
-          isCard(item)?{width:minimumCardWidth(item.content.kind),height:48}:undefined;
-        let geometry=resizeAroundOpposite(item,corner,delta,lockRatio,minimum);
-        if(isCard(item)&&geometry!==item){
-          const height=cardLayout({...item,width:geometry.width}).height;
-          if(geometry.height<height)geometry=resizeAroundOpposite(item,corner,delta,lockRatio,{width:minimum!.width,height});
-        }
-        this.preview={ids:[id],objects:new Map([[id,{...item,...geometry}]])};
+        const next=resizeObject(item,corner,delta,lockRatio);
+        this.preview=next&&next!==item?{ids:[id],objects:new Map([[id,next]])}:undefined;
         this.emit();return;
       }
       if(g.action==="marquee"){

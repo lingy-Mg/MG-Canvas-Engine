@@ -862,11 +862,15 @@ def test_text_targets(chromium, root, channel, entry):
     p.locator("#canvas").press("Escape")
     expect(p.locator("#placement-preview")).to_be_hidden()
     p.locator("#tool-sticky").click()
+    p.locator("#sticky-palette").get_by_role("radio",name="杏橙").click()
     canvas.click(position={"x": 680, "y": 320})
     note = p.locator(".card-input")
+    expect(note).to_be_focused()
+    p.wait_for_timeout(400)
+    assert p.evaluate("recoveryWrites") == writes
+    note.fill("便签草稿")
     placed = latest(p, "Object.values(s.doc.objects).some(o=>o.content?.kind==='sticky' && o.fill==='#ffceaa' && o.label==='')")
     assert len(placed["doc"]["order"]) == 2
-    note.fill("便签草稿")
     p.locator('#text-format-bar button[data-format="bold"]').click()
     draft = latest(p, "s.head.draft?.target.content?.fontWeight===700 && s.head.draft.value==='便签草稿'")
     note_id = json.dumps(draft["head"]["draft"]["target"]["id"])

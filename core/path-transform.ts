@@ -79,13 +79,34 @@ export function transformPath(path:VectorPath,angle:number,scale:number,frame?:P
   }
   frame??=pathFrame(path);
   const vector=(p:Point):Point=>({x:(p.x*c-p.y*s)*scale,y:(p.x*s+p.y*c)*scale});
+  return mapContour(path,frame,frame.center,vector,position);
+}
+
+/** Scale in the contour's local axes, about the opposite edge. Handles
+ * are relative vectors and must receive the same linear transformation. */
+export function stretchPath(path:VectorPath,horizontal:boolean,positive:boolean,delta:Point):VectorPath|undefined{
+  const frame=pathFrame(path),length=horizontal?frame.width:frame.height;
+  if(length<1e-8)return path;
+  const angle=frame.rotation+(horizontal?0:Math.PI/2),sign=positive?1:-1;
+  const x=sign*Math.cos(angle),y=sign*Math.sin(angle);
+  const travel=Math.max(Math.min(1,length)-length,Math.round(delta.x*x+delta.y*y));
+  if(!Number.isFinite(travel))return;
+  if(!travel)return path;
+  const anchor={x:frame.center.x-x*length/2,y:frame.center.y-y*length/2};
+  return mapContour(path,frame,anchor,p=>{
+    const shift=(p.x*x+p.y*y)*travel/length;
+    return {x:p.x+shift*x,y:p.y+shift*y};
+  });
+}
+
+function mapContour(path:VectorPath,frame:PathFrame,pivot:Point,vector:(p:Point)=>Point,position?:Partial<Point>){
   // Older files can place a valid short contour extremely far from its local
   // origin. Rebase only if the origin's rounding error threatens contour detail.
   const first=path.vertices[0];
   const rebase=Math.hypot(first.x,first.y)*Number.EPSILON>Math.max(frame.width,frame.height)*1e-12;
   const origin=rebase?{x:path.at.x+first.x,y:path.at.y+first.y}:path.at;
-  const offset=vector(minus(origin,frame.center));
-  const at={x:frame.center.x+offset.x,y:frame.center.y+offset.y};
+  const offset=vector(minus(origin,pivot));
+  const at={x:pivot.x+offset.x,y:pivot.y+offset.y};
   const vertices=rebase?path.vertices.map(p=>vector(minus(p,first))):path.vertices.map(vector);
   const next={...path,at,vertices};
   if(path.curves){

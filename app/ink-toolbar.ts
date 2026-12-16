@@ -1,6 +1,7 @@
 import type {WorkspaceUI} from "./react/workspace-ui.ts";
 import {HIGHLIGHTER_BRUSH_VERSION} from "../features/ink.ts";
 import type {InkBrush} from "../features/ink.ts";
+import type {CreationStyles} from "../features/creation-styles.ts";
 
 type Tool="pen"|"highlighter"|"eraser";
 const tools={pen:{name:"普通笔",icon:"glyph-ink-pen",weights:[4,8]},highlighter:{name:"荧光笔",icon:"glyph-marker",weights:[8,16]},
@@ -52,6 +53,15 @@ export function inkToolbar(ui:WorkspaceUI,onToolChange:(focusCanvas:boolean)=>vo
   }
   sync();
   return {get eraser(){return selected==="eraser";},get cursor(){return cursor;},
+    setDefaults(next:CreationStyles,previous:CreationStyles){
+      for(const key of ["pen","highlighter"] as const){
+        const value=next[key],before=previous[key];
+        if(value?.color===before?.color&&value?.baseWidth===before?.baseWidth)continue;
+        settings[key]=value?{color:value.color,width:value.baseWidth}:key==="pen"?
+          {color:defaultPenColor,width:4}:{color:defaultHighlighterColor,width:16};
+      }
+      sync();
+    },
     get eraserDiameter(){return settings.eraser.width;},
     brush():InkBrush{return {color:settings[brushTool].color,baseWidth:settings[brushTool].width,...(brushTool==="highlighter"?{brushVersion:HIGHLIGHTER_BRUSH_VERSION}:{})};},sync};
 }
