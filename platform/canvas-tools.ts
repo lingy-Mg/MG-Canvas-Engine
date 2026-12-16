@@ -35,6 +35,12 @@ const edgeFields={id:stableId,from:stableId,to:stableId,fromPort:port,toPort:por
 const op=(name:string,fields:Record<string,ToolSchema>,required:string[])=>schemaObject({op:{const:name},...fields},["op",...required]);
 const endpoint:ToolSchema={oneOf:[
   schemaObject({kind:{const:"anchor"},objectId:stableId,topicId:stableId,portId:port},["kind","objectId","portId"]),
+  schemaObject({kind:{const:"anchor"},objectId:stableId,relative:{
+    ...schemaObject({x:{type:"number"},y:{type:"number"}},["x","y"]),
+    description:"Local x/y fractions (0–1) on a box, or world-unit offsets from at for ink and paths."
+  }},["kind","objectId","relative"]),
+  schemaObject({kind:{const:"anchor"},objectId:stableId,along:{type:"number",minimum:0,maximum:1,
+    description:"Fraction along another connector from start to end. Cycles are invalid."}},["kind","objectId","along"]),
   schemaObject({kind:{const:"free"},point},["kind","point"]),
 ]};
 const updateFields:ToolSchema={type:"object",properties:{at:point,origin:point,width:size,height:size,labelFontSize,labelDirection,from:endpoint,to:endpoint},

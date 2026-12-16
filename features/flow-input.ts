@@ -9,6 +9,7 @@ import {pickPort,portSearchArea,portSurfaces,resolveFlowEndpoint,shapePorts,surf
 import type {Port,TopicRows} from "./flow-ports.ts";
 import {placementBox,placementDragged} from "./placement.ts";
 import {directionalTarget,endpointTarget} from "./flow-target.ts";
+import {dependentLines,objectTarget} from "./object-snap.ts";
 import type { ConnectorPaint, DropNode, FlowHandle, NewLineStyle, Preset } from "./flow.ts";
 
 export const shapeModes=["process","decision","triangle","line","arrow"] as const;
@@ -19,7 +20,7 @@ export type ConnectionOptions=Readonly<{
 }>;
 const defaults:ConnectionOptions={snap:true,routing:"auto",arrow:"end",arrowhead:"triangle",linePattern:"solid"};
 type Action=Readonly<{kind:"new";from:Endpoint;style:NewLineStyle;generation:symbol}
-  | {kind:"rebind";id:Id;field:"from"|"to";generation:symbol}
+  | {kind:"rebind";id:Id;field:"from"|"to";exclude:ReadonlySet<Id>;generation:symbol}
   | {kind:"waypoint";id:Id;index:number;generation:symbol}
   | {kind:"shape";preset:Preset;generation:symbol}>;
 type Pointer={id:number;type:string;start:Point;current:Point;action:Action;continuation:boolean;dragged:boolean};
@@ -73,7 +74,7 @@ export class FlowInput {
     const shortcut=mode==="arrow"||mode==="line";
     this.mode=shortcut?"connect":mode;
     const base=this.connectionDefaults();
-    this.settings=shortcut?{...base,snap:false,arrow:mode==="line"?"none":"end"}:base;
+    this.settings=shortcut?{...base,snap:mode==="arrow",arrow:mode==="line"?"none":"end"}:base;
   }
   private connectionDefaults():ConnectionOptions{
     const saved=this.editor.creationStyles.connector;
@@ -87,7 +88,7 @@ export class FlowInput {
     const {linePattern:_pattern,arrowhead:_head,...paint}=base;
     const style:NewLineStyle={
       ...paint,
-      routing:routing==="auto"?(from.kind==="anchor"?DEFAULT_FLOW_ROUTE:"straight"):routing,arrow,
+      routing:routing==="auto"?(from.kind==="anchor"&&from.portId?DEFAULT_FLOW_ROUTE:"straight"):routing,arrow,
       ...(linePattern!=="solid"?{linePattern}:{}),
       ...(arrow!=="none"&&arrowhead!=="triangle"?{arrowhead}:{})
     };
@@ -150,7 +151,20 @@ export class FlowInput {
     const body=press&&!this.mode?objectById(this.editor.doc,this.hit(screen,touch)??""):undefined;
     const radius=body?.kind==="shape"?(touch?6:5):(touch?PORT_TOUCH_RADIUS:PORT_MOUSE_RADIUS);
     const r=radius/this.editor.camera.zoom;
-    return pickPort(this.editor.doc,point,r,allow,this.nearby(point,r),this.mode==="connect",this.topicRows);
+    const ids=this.nearby(point,r);
+    return pickPort(this.editor.doc,point,r,allow,this.mode==="connect"?ids.filter(id=>{
+      const item=this.editor.doc.objects[id];
+      return item?.kind==="mindmap"||item?.kind==="shape"&&!item.content;
+    }):ids,this.mode==="connect",this.topicRows);
+  }
+  private objectStart(screen:Point,touch:boolean){
+    if(this.mode!=="connect"||this.freeDrawing)return;
+    const {camera,doc}=this.editor,point=screenToWorld(screen,camera);
+    const front=objectById(doc,this.hit(screen,touch)??"");
+    if(front?.kind==="mindmap"||front?.kind==="shape"&&!front.content)return;
+    const radius=(touch?TARGET_TOUCH_RADIUS:TARGET_MOUSE_RADIUS)/camera.zoom;
+    const edgeRadius=(touch?PORT_TOUCH_RADIUS:PORT_MOUSE_RADIUS)/camera.zoom;
+    return objectTarget(doc,this.nearby(point,radius),point,radius,edgeRadius,this.topicRows);
   }
   private directional(source:Port):Port|undefined{
     const r=DIRECTION_RADIUS/this.editor.camera.zoom;
@@ -172,6 +186,7 @@ export class FlowInput {
       if(this.freeDrawing)return empty;
     }
     if(action.kind==="new"&&fixed.kind==="anchor"&&tap&&!pointer?.continuation){
+      if(!fixed.portId)return;
       if(!touch||this.mode!=="connect"){
         const target=this.directional({end:fixed,point:origin});
         return target&&{...target,autoTarget:true};
@@ -184,11 +199,15 @@ export class FlowInput {
     const route=action.kind==="new"?action.style.routing:line?.kind==="connector"?line.routing:DEFAULT_FLOW_ROUTE;
     const allowLoop=!zeroLengthConnector(origin,origin,route,pins);
     const portRadius=(touch?PORT_TOUCH_RADIUS:PORT_MOUSE_RADIUS)/camera.zoom;
-    const target=endpointTarget(doc,this.nearby(point,radius),point,radius,portRadius,fixed,approach,allowLoop,this.topicRows);
-    if(target)return {...target,autoTarget:distance(point,target.point)>portRadius};
+    const target=endpointTarget(doc,this.nearby(point,radius),point,radius,portRadius,fixed,approach,allowLoop,this.topicRows,
+      action.kind==="rebind"?action.exclude:undefined);
+    if(target){
+      if(!allowLoop&&distance(origin,target.point)===0)return;
+      return {...target,autoTarget:distance(point,target.point)>portRadius};
+    }
     // The explicit two-tap Connect tool also offers its existing add-a-node
     // operation on blank space. A continuous drag previews its free endpoint.
-    if(action.kind==="new"&&fixed.kind==="anchor"&&this.mode==="connect"&&(pointer?pointer.continuation&&tap:this.pending===action)){
+    if(action.kind==="new"&&fixed.kind==="anchor"&&fixed.portId&&this.mode==="connect"&&(pointer?pointer.continuation&&tap:this.pending===action)){
       if(this.hit(screen,touch))return;
       const plan=planConnectedNode(doc,action.from,point,"process","~preview-node","~preview-line");
       if(!plan)return;
@@ -207,11 +226,12 @@ export class FlowInput {
   }
   private actionForHandle(hit:FlowHandle):Action{
     const generation=this.editor.generation;
-    return hit.kind==="endpoint"?{kind:"rebind",id:hit.id,field:hit.field,generation}:{kind:"waypoint",id:hit.id,index:hit.index,generation};
+    return hit.kind==="endpoint"?{kind:"rebind",id:hit.id,field:hit.field,generation,exclude:dependentLines(this.editor.doc,hit.id)}:
+      {kind:"waypoint",id:hit.id,index:hit.index,generation};
   }
   beginRebind(id:Id,field:"from"|"to"):boolean{
     if(this.editor.isHidden(id)||this.editor.isLocked(id)||objectById(this.editor.doc,id)?.kind!=="connector")return false;
-    this.setMode("connect");this.pending={kind:"rebind",id,field,generation:this.editor.generation};return true;
+    this.setMode("connect");this.pending={kind:"rebind",id,field,generation:this.editor.generation,exclude:dependentLines(this.editor.doc,id)};return true;
   }
   down(id:number,type:string,screen:Point):boolean{
     if(this.pointer||this.drop)return false;
@@ -226,8 +246,12 @@ export class FlowInput {
         const port=!this.freeDrawing&&this.port(screen,touch,this.sourceIds(),true);
         const handle=this.handle(screen,touch);
         if(port&&(this.mode==="connect"||!handle))action=this.startLine(port.end);
-        else if(handle)action=this.actionForHandle(handle);
-        else if(this.mode==="connect"&&(this.freeDrawing||!this.hit(screen,touch)))action=this.startLine(free(world));
+        else{
+          const start=this.objectStart(screen,touch);
+          if(start)action=this.startLine(start.end);
+          else if(handle)action=this.actionForHandle(handle);
+          else if(this.mode==="connect"&&(this.freeDrawing||!this.hit(screen,touch)))action=this.startLine(free(world));
+        }
       }
     }
     if(!action)return false;
@@ -274,7 +298,7 @@ export class FlowInput {
     if(!target)return true;
     if(action.kind==="rebind")setConnectorEnd(this.editor,action.id,action.field,target.end);
     else if(target.node)connectToNewNode(this.editor,action.from,world,"process",action.style);
-    else if(action.from.kind==="anchor"&&target.end.kind==="free"&&(moved||pointer.dragged)&&!this.hit(screen,type==="touch")){
+    else if(action.from.kind==="anchor"&&action.from.portId&&target.end.kind==="free"&&(moved||pointer.dragged)&&!this.hit(screen,type==="touch")){
       this.released={from:action.from,point:world,style:action.style,history:this.editor.history,generation:action.generation};
     }
     else{
@@ -317,7 +341,12 @@ export class FlowInput {
     const ids=allowed&&target?.end.kind==="anchor"?new Set([...allowed,target.end.objectId]):allowed??(bounds&&this.candidates?.(bounds))??doc.order;
     for(const id of ids){
       if(this.editor.isHidden(id))continue;
-      for(const surface of portSurfaces(objectById(doc,id),bounds,this.topicRows?.(id))){
+      const item=objectById(doc,id);
+      if(item?.kind!=="shape"&&item?.kind!=="mindmap")continue;
+      if(item.kind==="shape"&&item.content&&!allowed&&
+        !(source?.kind==="anchor"&&source.portId&&source.objectId===id)&&
+        !(target?.end.kind==="anchor"&&target.end.portId&&target.end.objectId===id))continue;
+      for(const surface of portSurfaces(item,bounds,this.topicRows?.(id))){
         if(allowed&&surface.topicId!==undefined&&
           (target?.end.kind!=="anchor"||target.end.objectId!==id||target.end.topicId!==surface.topicId))continue;
         for(const p of surfacePorts(surface)){
@@ -339,7 +368,15 @@ export class FlowInput {
         markers.push({point,kind:"waypoint",active:true,selected:true});
       }else markers.push({point:handle.point,kind:handle.kind,active});
     }
-    if(target?.node)markers.push({point:target.point,kind:"input",active:true});
+    if(source?.kind==="anchor"&&!source.portId){
+      const point=resolveFlowEndpoint(doc,source,this.topicRows);
+      if(point)markers.push({point,kind:"origin"});
+    }
+    if(target?.node||target?.end.kind==="anchor"&&!target.end.portId)markers.push({point:target.point,kind:"input",active:true});
+    if(screen&&!action&&!hover){
+      const start=this.objectStart(screen,touch);
+      if(start)markers.push({point:start.point,kind:"output",active:true});
+    }
     if(action?.kind==="new")return {markers,draft,...action.style,...(hover?{suggestion:true}:{})};
     const line=action&&(action.kind==="rebind"||action.kind==="waypoint")?objectById(doc,action.id):undefined;
     if(line?.kind==="connector"){

@@ -318,7 +318,7 @@ function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boole
     const group = flowGroupOf(doc, id);
     if (group !== op.group) reject("CONFLICT", "Member edits require the current group ID: " + (group ?? "(none)"));
     if (name === "remove") {
-      if(detachEdgesOnRemove&&(current.kind==="shape"||current.kind==="mindmap")){
+      if(detachEdgesOnRemove){
         for(const patch of removedEndpointPatches(stagedDocument(),new Set([id]))){
           const linked=patch.op==="putObject"?patch.value.id:patch.op==="removeObject"?patch.id:undefined;
           if(!linked)continue;

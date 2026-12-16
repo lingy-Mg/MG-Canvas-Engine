@@ -171,6 +171,8 @@ def check(browser, preview, output, narrow=False, apple=False):
         expect(canvas).to_be_focused()
         expect(p.locator("#flow-help")).to_contain_text("箭尾")
         pressed("tool-connect")
+        pressed("connect-snap")
+        p.locator("#connect-snap").click()
         pressed("connect-snap", False)
         expect(p.locator("#connect-tools")).to_be_visible()
         bounds=canvas.bounding_box()

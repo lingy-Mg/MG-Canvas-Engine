@@ -653,9 +653,9 @@ def check(browser, width, height, pen_only=False, gestures=False):
                 expect(page.locator("#connect-tools")).to_be_visible()
                 if width >= 320:
                     expect(page.locator("#connect-arrowhead")).to_be_in_viewport(ratio=1)
-                expect(page.locator("#connect-snap")).to_have_attribute("aria-pressed", "false")
-                page.locator("#connect-snap").tap()
                 expect(page.locator("#connect-snap")).to_have_attribute("aria-pressed", "true")
+                page.locator("#connect-snap").tap()
+                expect(page.locator("#connect-snap")).to_have_attribute("aria-pressed", "false")
                 page.locator("#tool-select").tap()
                 page.locator("#phone-sticky").tap()
                 expect(page.locator("#sticky-palette")).to_be_visible()

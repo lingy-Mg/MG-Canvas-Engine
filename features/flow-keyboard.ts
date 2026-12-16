@@ -45,7 +45,7 @@ export function planDownstream(doc:BoardDocument,source:ShapeObject,occupied:Occ
     for(const line of Object.values(doc.objects)){
       if(line.kind!=="connector")continue;
       const end=line.arrow==="start"?line.to:line.from;
-      if(end.kind!=="anchor"||end.objectId!==source.id)continue;
+      if(end.kind!=="anchor"||!end.portId||end.objectId!==source.id)continue;
       outgoing.add(end.portId);
       if(decision){
         const name=line.label.trim().toLowerCase();

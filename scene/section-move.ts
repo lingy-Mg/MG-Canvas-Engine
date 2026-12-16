@@ -46,5 +46,5 @@ export function planBoardMove(doc:BoardDocument,selected:readonly Id[],hidden?:R
       if(line.kind==="connector")lines.add(line);
     }
   }
-  return planMove(doc,ids,index?lines:undefined,hidden,areas);
+  return planMove(doc,ids,index?lines:undefined,hidden,areas,index?.incident);
 }

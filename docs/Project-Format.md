@@ -64,6 +64,8 @@ Windows 磁盘路径可用 `cargo test --release --offline --locked --manifest-p
 
 普通流程形状可用 `labelDirection:"vertical"` 将 `label` 从上到下排成一列。省略该字段时横排，也可显式写 `"horizontal"`。兼容格式导出在 `flowLabelDirections` 中保存方向，由支持竖排的版本读取。
 
+连线的 `from` 和 `to` 还可以绑定到对象上的具体位置。用 `{"kind":"anchor","objectId":"note","relative":{"x":1,"y":0.25}}` 指向便签右边缘从上往下四分之一处。带宽高的对象按旋转前的局部框计算，两个比例均在 0 到 1 之间。路径和笔迹的 `relative` 则是相对其 `at` 的世界坐标偏移量。用 `{"kind":"anchor","objectId":"line","along":0.5}` 指向另一条线按实际走线长度计算的中点，`along` 范围为 0 到 1。禁止引用自身或循环引用。每个绑定端点只使用 `portId`、`relative`、`along` 中的一种。旧工程的端口和自由端保持原样，含新绑定的工程需用支持该功能的版本打开。
+
 连线的 `arrow` 可设为 `none`、`start`、`end` 或 `both`。`linePattern` 可选 `solid`（默认实线）、`dashed`（虚线）、`dotted`（点线）或 `dashDot`（点划线）。`arrowhead` 可选 `triangle`（默认实心）、`open`（开放）、`stealth`（燕尾）或 `diamond`（菱形）。ZIP 和易读 JSON 在连线对象上保存线型和箭头形状。兼容 JSON 将两项放在顶层 `connectorStyles` 中，以连线 ID 为键，旧版可按实线和实心箭头显示。
 
 普通流程形状和连线可用 `labelFontSize`（8–72 的整数）设置标签字号，用 `labelFontWeight`（400、500、600、700）设置字重。省略时采用该对象类型的默认样式。兼容 JSON 将这两个字段分别放在按对象 ID 索引的 `flowLabelSizes` 和 `flowLabelWeights` 中。

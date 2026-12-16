@@ -227,7 +227,7 @@ test("free straight line is not bound even when sketched over a shape port",()=>
 test("a free arrow previews and commits from tail to tip even when dragged backwards across ports",()=>{
   const {editor,flow,from,to,fromScreen,toScreen}=fixture(),before=editor.doc;
   const tail=resolveEndpoint(before,to)!,tip=resolveEndpoint(before,from)!;
-  flow.setMode("arrow");
+  flow.setMode("arrow");assert(flow.options.snap);flow.configure({snap:false});
   assert(flow.down(1,"mouse",toScreen));flow.move(1,fromScreen);
   assert.deepEqual(flow.decor(),{markers:[],draft:[tail,tip],routing:"straight",arrow:"end",stroke:"#ff6000",strokeWidth:2.5});
   assert.strictEqual(editor.doc,before);
@@ -311,7 +311,7 @@ test("dropped nodes, free drops and two-tap nodes keep the chosen connection sty
 test("free arrows support touch taps, final release coordinates and cancellation without stray edits",()=>{
   const {editor,flow,screen}=fixture(),before=editor.history;
   const a=p(180,300),b=p(180,140),start=screen(a),end=screen(b);
-  flow.setMode("arrow");
+  flow.setMode("arrow");flow.configure({snap:false});
   assert(flow.down(1,"touch",start));flow.move(1,end,true);flow.cancel();
   assert(!flow.up(1,end));assert(!flow.decor().draft);
   assert(flow.down(2,"mouse",start));flow.move(2,end);assert(flow.up(2,start));

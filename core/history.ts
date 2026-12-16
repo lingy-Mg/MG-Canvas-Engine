@@ -258,7 +258,9 @@ const linked=new WeakMap<BoardDocument,ReadonlyMap<Id,readonly Id[]>>();
 function incident(doc:BoardDocument):ReadonlyMap<Id,readonly Id[]>{
   const before=linked.get(doc);if(before)return before;
   const next=new Map<Id,Id[]>();
-  for(const object of Object.values(doc.objects))if(object.kind==="connector"){
+  for(const id of doc.order){
+    const object=doc.objects[id];
+    if(object.kind!=="connector")continue;
     for(const end of [object.from,object.to]){
       if(end.kind!=="anchor")continue;
       let ids=next.get(end.objectId);if(!ids){ids=[];next.set(end.objectId,ids);}
@@ -305,7 +307,7 @@ function geometryDispatch(state:History,transaction:Transaction):HistoryResult|u
  * assets, ordering, routes, tree internals and structural edits use the full validator. */
 export function validatedGeometry(doc:BoardDocument,patches:readonly Patch[]):{doc:ValidatedDocument;changeSet:ChangeSet}|undefined{
   if(patches.length>128||!isValidatedHistoryDocument(doc))return;
-  const seen=new Set<Id>(), updates=new Map<Id,BoardObject>(),anchorIds:Id[]=[];
+  const seen=new Set<Id>(), updates=new Map<Id,BoardObject>();
   for(const patch of patches){
     if(patch.op!=="putObject"||!patch.value||typeof patch.value!=="object")return;
     const candidate=patch.value,id=candidate.id,old=objectById(doc,id);
@@ -316,7 +318,6 @@ export function validatedGeometry(doc:BoardDocument,patches:readonly Patch[]):{d
       const origin={x:candidate.origin.x,y:candidate.origin.y};
       if(equal(origin,old.origin))continue;
       updates.set(id,Object.freeze({...old,origin:Object.freeze(origin)}));
-      anchorIds.push(id);
       continue;
     }
     if(old.kind==="ink"&&candidate.kind==="ink"){
@@ -334,20 +335,20 @@ export function validatedGeometry(doc:BoardDocument,patches:readonly Patch[]):{d
     const at={x:candidate.at.x,y:candidate.at.y},width=candidate.width,height=candidate.height,rotation=candidate.rotation;
     if(width===old.width&&height===old.height&&rotation===old.rotation&&equal(at,old.at))continue;
     updates.set(id,Object.freeze({...old,at:Object.freeze(at),width,height,rotation}));
-    if(old.kind==="shape")anchorIds.push(id);
   }
   if(!updates.size)return {doc,changeSet:unchanged};
   const next=withGeometry(doc,updates.values());
-  const lookup=anchorIds.length?incident(doc):linked.get(doc);
+  const lookup=incident(doc);
   const connectors=new Set<Id>();
-  for(const id of anchorIds)for(const other of lookup?.get(id)??[])connectors.add(other);
+  for(const id of updates.keys())for(const other of lookup.get(id)??[])connectors.add(other);
   for(const id of connectors){
+    for(const other of lookup.get(id)??[])connectors.add(other);
     const item=next.objects[id];
     if(item?.kind!=="connector")return;
     const from=resolveEndpoint(next,item.from),to=resolveEndpoint(next,item.to);
     if(from&&to&&zeroLengthConnector(from,to,item.routing,item.waypoints))return; // authoritative full diagnostics
   }
-  if(lookup)linked.set(next,lookup);
+  linked.set(next,lookup);
   checkedDocuments.add(next);
   const changeSet=freezeData<ChangeSet>({...unchanged,updated:[...updates.keys()],invalidatedConnectors:[...connectors]});
   return {doc:next as ValidatedDocument,changeSet};
@@ -365,9 +366,13 @@ function equal(a: unknown, b: unknown): boolean {
   return keys.length === Object.keys(right).length && keys.every(key => has(right, key) && equal(left[key], right[key]));
 }
 function dimsChanged(before: BoardObject | undefined, after: BoardObject | undefined): boolean {
-  if (before?.kind !== "shape" && after?.kind !== "shape") return false;
-  if (before?.kind !== "shape" || after?.kind !== "shape") return true;
-  return before.shape !== after.shape || before.width !== after.width || before.height !== after.height || before.rotation !== after.rotation || !equal(before.at, after.at);
+  if(!before||!after||before.kind!==after.kind)return true;
+  if(!("at" in before)||!("at" in after))return false;
+  if(!equal(before.at,after.at))return true;
+  if(before.kind==="text"&&after.kind==="text"&&(before.heightMode!=="fixed"||after.heightMode!=="fixed"))return true;
+  if(!("width" in before)||!("width" in after))return false;
+  return before.width!==after.width||before.height!==after.height||before.rotation!==after.rotation||
+    before.kind==="shape"&&after.kind==="shape"&&before.shape!==after.shape;
 }
 /** Authoritative general diff for structural and non-geometry commands. */
 export function diffDocuments(before: BoardDocument, after: BoardDocument): ChangeSet {
@@ -394,9 +399,10 @@ export function diffDocuments(before: BoardDocument, after: BoardDocument): Chan
       if(invalidatedMaps.has(id)||old?.kind==="mindmap"&&next?.kind==="mindmap"&&!equal(old.origin,next.origin))movedAnchors.add(id);
     }
   }
-  if (movedAnchors.size) {
+  if (movedAnchors.size||invalidatedConnectors.size) {
     for (const doc of [before, after]) {
       for(const id of movedAnchors)for(const line of incidentConnectorIds(doc,id))invalidatedConnectors.add(line);
+      for(const id of invalidatedConnectors)for(const line of incidentConnectorIds(doc,id))invalidatedConnectors.add(line);
     }
   }
   const assetsChanged = [...new Set([...Object.keys(before.assets), ...Object.keys(after.assets)])].filter(id =>

@@ -1,5 +1,5 @@
-import {objectById,TOPIC_PORT_IDS,zeroLengthConnector} from "../core/document.ts";
-import type {Anchor,BoardDocument,BoardObject,Connector,Endpoint,Id,MindMap,ShapeObject} from "../core/document.ts";
+import {objectAnchorPoint,objectById,TOPIC_PORT_IDS,zeroLengthConnector} from "../core/document.ts";
+import type {Anchor,BoardDocument,BoardObject,Connector,Endpoint,Id,MindMap,PortAnchor,ShapeObject} from "../core/document.ts";
 import {gridPoint,PORT_IDS,portWorld} from "../core/geometry.ts";
 import type {Box,Point,PortId,Rect,ShapeKind} from "../core/geometry.ts";
 import {restoreConnectorSpan} from "../core/document-grid.ts";
@@ -7,8 +7,11 @@ import {incidentConnectorIds} from "../core/history.ts";
 import type {Patch} from "../core/history.ts";
 import {layoutIndex,layoutMap,parentIndex,topicCornerRadius,topicSidePort,topicUnderlined,topicWorldBox} from "./mindmap-layout.ts";
 import type {LocalTopic} from "./mindmap-layout.ts";
+import {routedFlowPath} from "./flow-route.ts";
+import {textFrame} from "./plain-text.ts";
 
-export type Port=Readonly<{end:Anchor;point:Point}>;
+export type Port=Readonly<{end:PortAnchor;point:Point}>;
+export type SnapTarget=Readonly<{end:Anchor;point:Point}>;
 export type TopicRows=(id:Id)=>readonly LocalTopic[]|undefined;
 export type PortSurface=Readonly<{objectId:Id;topicId?:Id;box:Box;shape:ShapeKind;cornerRadius:number;underlined?:boolean}>;
 
@@ -67,7 +70,7 @@ export function pickPort(doc:BoardDocument,point:Point,tolerance:number,allow?:R
 }
 
 /** A folded endpoint follows the closest visible ancestor until its own topic expands. */
-export function anchorSurface(item:BoardObject|undefined,end:Anchor,rows?:readonly LocalTopic[]):PortSurface|undefined{
+export function anchorSurface(item:BoardObject|undefined,end:PortAnchor,rows?:readonly LocalTopic[]):PortSurface|undefined{
   if(item?.kind==="shape"&&end.topicId===undefined)return shapeSurface(item);
   if(item?.kind!=="mindmap"||end.topicId===undefined||!Object.hasOwn(item.topics,end.topicId))return;
   const index=layoutIndex(rows??layoutMap(item));
@@ -79,10 +82,82 @@ export function anchorSurface(item:BoardObject|undefined,end:Anchor,rows?:readon
     if(row)return topicSurface(item,row);
   }
 }
-export function endpointPoint(end:Endpoint,lookup:(id:Id)=>BoardObject|undefined,topicRows?:TopicRows):Point|undefined{
+type Lookup=(id:Id)=>BoardObject|undefined;
+type FlowPathOptions=Readonly<{portCurve?:boolean;straightenSmallOffsets?:boolean;topicRows?:TopicRows}>;
+export function anchoredFlowPath(from:Point,to:Point,routing:Connector["routing"],manual:readonly Point[],
+  fromEnd:Endpoint|undefined,toEnd:Endpoint|undefined,lookup:Lookup,options:FlowPathOptions|boolean={}):readonly Point[]{
+  const settings:FlowPathOptions=typeof options==="boolean"?{straightenSmallOffsets:options}:options;
+  return routedFlowPath(from,to,routing,manual,fromEnd,toEnd,
+    end=>anchorSurface(lookup(end.objectId),end,settings.topicRows?.(end.objectId)),settings);
+}
+export function pointAlong(points:readonly Point[],fraction:number):Point{
+  if(fraction===0)return points[0];
+  if(fraction===1)return points[points.length-1];
+  const length=(i:number)=>Math.hypot(points[i].x-points[i-1].x,points[i].y-points[i-1].y);
+  let total=0;
+  for(let i=1;i<points.length;i++)total+=length(i);
+  let remaining=total*fraction;
+  for(let i=1;i<points.length;i++){
+    const d=length(i);
+    if(d&&remaining<=d){
+      const a=points[i-1],b=points[i],t=remaining/d;
+      return {x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t};
+    }
+    remaining-=d;
+  }
+  return points[points.length-1];
+}
+function directPoint(end:Endpoint,lookup:Lookup,topicRows?:TopicRows):Point|undefined{
   if(end.kind==="free")return end.point;
-  const surface=anchorSurface(lookup(end.objectId),end,topicRows?.(end.objectId));
+  const item=lookup(end.objectId);
+  if(end.relative&&item?.kind==="text")return objectAnchorPoint({...item,...textFrame(item)},end);
+  if(!end.topicId)return objectAnchorPoint(item,end);
+  const surface=anchorSurface(item,end,topicRows?.(end.objectId));
   if(surface)return portPoint(surface,end.portId);
+}
+
+/** Scoped to one immutable document or preview. Resolve shared upstream lines once,
+ * iteratively, so a deep chain never consumes the JavaScript call stack. */
+export function connectorRoutes(lookup:Lookup,topicRows?:TopicRows){
+  const paths=new Map<Id,readonly Point[]>();
+  function point(end:Endpoint){
+    if(end.kind!=="anchor"||end.along===undefined)return directPoint(end,lookup,topicRows);
+    const path=paths.get(end.objectId);
+    return path&&pointAlong(path,end.along);
+  }
+  function project(line:Connector){
+    const a=point(line.from),b=point(line.to);
+    if(!a||!b)return;
+    const path=zeroLengthConnector(a,b,line.routing,line.waypoints)?[a]:
+      anchoredFlowPath(a,b,line.routing,line.waypoints,line.from,line.to,lookup,{portCurve:line.portCurve,topicRows});
+    paths.set(line.id,path);
+    return path;
+  }
+  const unresolved=(e:Endpoint)=>e.kind==="anchor"&&e.along!==undefined&&!paths.has(e.objectId);
+  return (line:Connector):readonly Point[]|undefined=>{
+    const known=paths.get(line.id);
+    if(known)return known;
+    if(!unresolved(line.from)&&!unresolved(line.to))return project(line);
+    const stack=[line],visiting=new Set([line.id]);
+    while(stack.length){
+      const current=stack[stack.length-1];
+      const parent=[current.from,current.to].find(unresolved);
+      if(parent?.kind==="anchor"){
+        const owner=lookup(parent.objectId);
+        if(owner?.kind!=="connector"||visiting.has(owner.id))return;
+        visiting.add(owner.id);stack.push(owner);continue;
+      }
+      if(!project(current))return;
+      stack.pop();
+    }
+    return paths.get(line.id);
+  };
+}
+export function endpointPoint(end:Endpoint,lookup:Lookup,topicRows?:TopicRows):Point|undefined{
+  if(end.kind!=="anchor"||end.along===undefined)return directPoint(end,lookup,topicRows);
+  const owner=lookup(end.objectId);
+  const path=owner?.kind==="connector"&&connectorRoutes(lookup,topicRows)(owner);
+  if(path)return pointAlong(path,end.along);
 }
 export function resolveFlowEndpoint(doc:BoardDocument,end:Endpoint,topicRows?:TopicRows):Point|undefined{
   return endpointPoint(end,id=>objectById(doc,id),topicRows);

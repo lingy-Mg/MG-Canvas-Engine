@@ -1108,6 +1108,60 @@ def preview_file():
     return ROOT / "dist" / name
 
 
+def verify_object_snap(context, url):
+    page = context.new_page()
+    page.goto(url)
+    fixture = {"format": "mg-canvas.project", "version": 3, "id": "snap-qa", "objects": [
+        {"id": "note", "kind": "shape", "at": {"x": 0, "y": 0}, "content": {"kind": "sticky"},
+         "label": "说明", "width": 200, "height": 160},
+        {"id": "grid", "kind": "table", "at": {"x": 480, "y": 0}, "width": 240, "height": 160,
+         "cells": [["甲", "乙"], ["丙", "丁"]]},
+    ]}
+    page.locator("#project-picker").set_input_files({"name": "snap.mgcanvas", "mimeType": "application/json",
+                                                    "buffer": json.dumps(fixture).encode()})
+    expect(page.locator("#status")).to_contain_text("项目已打开")
+    page.locator("#fit").click()
+    canvas = page.locator("#canvas")
+    bounds = canvas.bounding_box()
+
+    def read():
+        return page.evaluate("""async ()=>(await mgCanvasTools.callTool('canvas_read',{detail:'full'})).structuredContent""")
+
+    camera = read()["viewport"]
+    zoom = camera["zoom"]
+
+    def drag(start, end):
+        def move(x, y):
+            page.mouse.move(bounds["x"]+camera["offset"]["x"]+x*zoom, bounds["y"]+camera["offset"]["y"]+y*zoom, steps=5)
+        move(*start)
+        page.mouse.down()
+        move(*end)
+        page.mouse.up()
+
+    def objects():
+        return {row["object"]["kind"]: row["object"] for row in read()["objects"]}
+
+    canvas.press("c")
+    expect(page.locator("#connect-snap")).to_have_attribute("aria-pressed", "true")
+    # Drag from an interior point to the table away from the midpoint.
+    drag((130, 105), (480-4/zoom, 40))
+    line = objects()["connector"]
+    assert line["from"]["objectId"] == "note" and line["to"]["objectId"] == "grid", line
+    assert abs(line["from"]["relative"]["x"]-.65) < .01 and abs(line["from"]["relative"]["y"]-105/160) < .01
+    assert line["to"]["relative"]["x"] == 0 and abs(line["to"]["relative"]["y"]-.25) < .01
+    canvas.press("Escape")
+    drag((480, 40), (240, 80))
+    assert objects()["connector"]["to"]["kind"] == "free"
+    canvas.press("Control+z")
+    assert objects()["connector"] == line
+    drag((60, 60), (100, 90))
+    moved = objects()
+    assert moved["connector"] == line and abs(moved["shape"]["at"]["x"]-40) <= 1, moved
+    canvas.press("Control+z")
+    assert objects()["shape"]["at"] == {"x": 0, "y": 0}
+    page.close()
+
+
 def verify_topic_connect(context, url):
     page = context.new_page()
     page.goto(url)
@@ -3574,6 +3628,8 @@ def verify_web(browser):
                 verify_project_worker(context, address)
             with browser.new_context(accept_downloads=True, reduced_motion="reduce") as context:
                 verify_topic_connect(context, address)
+            with browser.new_context(reduced_motion="reduce") as context:
+                verify_object_snap(context, address)
             with browser.new_context(accept_downloads=True, reduced_motion="reduce") as context:
                 verify_element_notes(context, address)
         finally:

@@ -61,7 +61,21 @@ function flowSection(doc:BoardDocument,shapes:readonly ShapeObject[],links:reado
     (content.kind==="sticky"?"便签":"Markdown 文档")+(label.trim()?`「${firstLine(label)}」`:""):label.trim()]),"节点");
   function endpointLabel(endpoint:Endpoint){
     if(endpoint.kind==="free")return `自由端点（${endpoint.point.x}, ${endpoint.point.y}）`;
-    if(endpoint.topicId===undefined)return inline(labels.get(endpoint.objectId)!);
+    if(endpoint.topicId===undefined){
+      const item=doc.objects[endpoint.objectId],label=labels.get(item.id);
+      if(label)return inline(label);
+      switch(item.kind){
+        case "text":return "文字「"+inline(firstLine(item.text))+"」";
+        case "attachment":return "附件「"+inline(item.name)+"」";
+        case "section":return "区域框「"+inline(item.title||DEFAULT_SECTION_TITLE)+"」";
+        case "connector":return "连线「"+inline(item.label||item.id)+"」";
+        case "image":return "图片「"+inline(item.id)+"」";
+        case "table":return "表格「"+inline(item.id)+"」";
+        case "path":return "路径「"+inline(item.id)+"」";
+        case "ink":return "笔迹「"+inline(item.id)+"」";
+        default:return inline(item.id);
+      }
+    }
     const map=doc.objects[endpoint.objectId] as MindMap;
     const names=mindLabels.get(map.id)!;
     const root="脑图「"+inline(names.get(map.rootId)!)+"」";

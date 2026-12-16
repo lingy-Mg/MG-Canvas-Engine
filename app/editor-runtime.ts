@@ -122,7 +122,7 @@ import { addDownstream } from "../features/flow-keyboard.ts";
 import { FlowInput,shapeModes } from "../features/flow-input.ts";
 import type { ConnectionDrop, FlowMode } from "../features/flow-input.ts";
 import type { DropNode } from "../features/flow.ts";
-import { addWaypoint, createFlowNode, deleteBoardSelection, deleteFlowSelection, detachConnectorEnd, removeWaypoint, setFlowNodeLabel, withFlowNodeLabel } from "../features/flow.ts";
+import { addWaypoint, createFlowNode, deleteBoardSelection, deleteFlowSelection, detachConnectorEnd, removedEndpointPatches, removeWaypoint, setFlowNodeLabel, withFlowNodeLabel } from "../features/flow.ts";
 import { MindMapInput } from "../features/mindmap-input.ts";
 import { deleteTopic,finishTopicDraft,foldTopic,getMap,importTopicOutline,importTopicRows,newMindDraft,parentIndex,reorderTopic,setTopicCompletion,topicDraft,withTopicInput } from "../features/mindmap.ts";
 import type { TopicDraft,TopicRelation,TopicRef } from "../features/mindmap.ts";
@@ -1295,17 +1295,17 @@ function updateChrome() {
     grid?"拖到另一行的同级卡片重排 · 左右缘插入":
     mind.active?"点 + 添加子主题或同级主题 · 直接输入改名 · 拖到节点中部改挂，上下缘排序":
     flow.drop?"选择终点节点 · Esc 仅保留连线":
-    flow.pending?.kind==="rebind"?"点目标节点绑定端点，或点空白设为自由端":
-    flow.pending?.kind==="new"&&flow.pending.from.kind==="free"?"点一下确定终点"+keyHint("cancel","取消"):
+    flow.pending?.kind==="rebind"?"点对象绑定端点，或点空白设为自由端":
+    flow.pending?.kind==="new"&&(flow.pending.from.kind==="free"||!flow.pending.from.portId)?"点一下确定终点"+keyHint("cancel","取消"):
     flow.pending?.kind==="new"?(flow.mode==="connect"?"点目标节点连接，或点空白补一个流程框":"点目标节点连接，或点空白留下自由端"):
-    flow.pointer?.action.kind==="rebind"?"靠近图形吸附端口 · 拖至空白留下自由端"+keyHint("cancel","取消"):
-    flow.pointer?.action.kind==="new"&&flow.pointer.action.route!=="straight"?"靠近图形吸附端口 · 在空白处松手选择节点"+keyHint("cancel","取消"):
+    flow.pointer?.action.kind==="new"&&flow.pointer.action.from.kind==="anchor"&&flow.pointer.action.from.portId?"拖至对象吸附 · 在空白处松手选择节点"+keyHint("cancel","取消"):
+    (flow.pointer?.action.kind==="rebind"||flow.pointer?.action.kind==="new"&&!flow.freeDrawing)?"拖至对象吸附，靠近边框优先贴边 · 拖至空白留下自由端"+keyHint("cancel","取消"):
     flow.pointer?.action.kind==="waypoint"?"拖动手动拐点 · 松手应用"+keyHint("cancel","取消"):
     selectedPin?"已选手动拐点 "+(selectedPin.index+1)+keyHint("delete","删除")+keyHint("cancel","取消选择"):
     flow.freeDrawing&&flow.options.arrow==="end"?"从箭尾拖到箭尖，或依次点两端"+keyHint("cancel","退出"):
     flow.freeDrawing&&flow.options.arrow==="none"&&flow.options.routing==="auto"?"拖出自由直线，或分别点起点和终点":
-    flow.freeDrawing?"拖动或依次点两端 · 开启吸附可连接节点"+keyHint("cancel","退出"):
-    flow.mode==="connect"?"从空白处或节点端口起笔 · 拖动或依次点两端"+keyHint("cancel","退出"):
+    flow.freeDrawing?"拖动或依次点两端 · 开启吸附可连接对象"+keyHint("cancel","退出"):
+    flow.mode==="connect"?(flow.options.arrow==="end"?"从箭尾拖到箭尖":"拖动或依次点两端")+" · 靠近边框优先贴边"+keyHint("cancel","退出"):
     flow.mode?"拖出图形大小，或点一下放置默认大小":
     editor.editingGroup?"组内编辑"+keyHint("cancel","返回整组"):
     editor.doc.flowGroups&&editor.selectedGroup?"拖动整组 · 双击成员进入组内"+keyHint("enter","编辑组成员"):
@@ -1459,10 +1459,7 @@ function bypassAlignment(event:MouseEvent|KeyboardEvent){
 function flowCandidates(bounds:Rect){
   updateScene();
   // Binding always uses document IDs, with live topic rows during reflow.
-  return projector.query(bounds,motion.topics.active?scenePatch:undefined).flatMap(({id})=>{
-    const kind=objectById(editor.doc,id)?.kind;
-    return kind==="shape"||kind==="mindmap"?[id]:[];
-  });
+  return projector.query(bounds,motion.topics.active?scenePatch:undefined).map(({id})=>id);
 }
 function displayPatch(){
   updateScene();
@@ -1490,7 +1487,9 @@ function selectionBox(){
   }
 }
 function boxHandleAt(screen:Point,touch=false,shift=false,allowDivider=true):BoxHandle|undefined{
+  if(flow.working)return;
   const item=selectionBox();
+  if(flow.mode==="connect"&&(item?.kind!=="shape"||isCard(item)))return;
   if(item?.kind==="text"){
     const textEdge=hitTextWidthGrip(item,editor.camera,screen,touch,{width,height});
     if(textEdge)return {id:item.id,textEdge};
@@ -2109,7 +2108,10 @@ function applyInkActions(actions:readonly InkAction[]){
       erasedInk.clear();inkGeneration=undefined;update=true;
       if(generation===editor.generation&&!reopening&&targets.length&&targets.every(item=>objectById(editor.doc,item.id)===item)){
         writingInk=true;
-        try{editor.commitEdit({label:"擦除手写笔迹",patches:targets.map(item=>({op:"removeObject",id:item.id}))},generation);}
+        const ids=new Set(targets.map(item=>item.id));
+        try{editor.commitEdit({label:"擦除手写笔迹",patches:[
+          ...targets.map(item=>({op:"removeObject" as const,id:item.id})),...removedEndpointPatches(editor.doc,ids)
+        ]},generation);}
         finally{writingInk=false;}
       }
     }

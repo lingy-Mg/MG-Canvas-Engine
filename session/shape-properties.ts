@@ -1,7 +1,7 @@
 import {DEFAULT_SHAPE_STROKE,MAX_SHAPE_STROKE,isBox,isHexPaint,isPoint,zeroLengthConnector} from "../core/document.ts";
-import {resolveFlowEndpoint} from "../features/flow-ports.ts";
+import {endpointPoint} from "../features/flow-ports.ts";
 import type {BoardDocument,BoardObject,Connector,Endpoint,Id,ShapeObject} from "../core/document.ts";
-import {boxBounds,gridPoint,gridSize,portWorld} from "../core/geometry.ts";
+import {boxBounds,gridPoint,gridSize} from "../core/geometry.ts";
 import {incidentConnectorIds} from "../core/history.ts";
 import {moveObjects} from "./transform.ts";
 
@@ -32,7 +32,7 @@ export function planShapeTransform(doc:BoardDocument,item:ShapeObject,values:Sha
   if(!geometry)return changed;
   const bounds=boxBounds(next);
   if(!isPoint(bounds.min)||!isPoint(bounds.max))return;
-  const endpoint=(end:Endpoint)=>end.kind==="anchor"&&end.objectId===item.id?portWorld(next,next.shape,end.portId):resolveFlowEndpoint(doc,end);
+  const endpoint=(end:Endpoint)=>endpointPoint(end,id=>id===item.id?next:doc.objects[id]);
   const loops:Connector[]=[];
   for(const id of incidentConnectorIds(doc,item.id)){
     const line=doc.objects[id];

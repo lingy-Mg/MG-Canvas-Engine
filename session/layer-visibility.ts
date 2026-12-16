@@ -17,8 +17,8 @@ export class LayerVisibility {
       const item=objectById(doc,id);
       if(!item)continue;
       next.add(id);
-      if(item.kind==="shape"||item.kind==="mindmap")for(const edge of incidentConnectorIds(doc,id))next.add(edge);
     }
+    for(const id of next)for(const edge of incidentConnectorIds(doc,id))next.add(edge);
     this.document=doc;
     if(next.size!==this.effective.size||[...next].some(id=>!this.effective.has(id)))this.effective=next;
     return this.effective;
@@ -26,17 +26,18 @@ export class LayerVisibility {
   isDirectlyHidden(id:Id):boolean{return this.direct.has(id);}
   hasHiddenEndpoint(doc:BoardDocument,id:Id):boolean{
     const item=objectById(doc,id);
-    return item?.kind==="connector"&&[item.from,item.to].some(end=>end.kind==="anchor"&&this.direct.has(end.objectId));
+    return item?.kind==="connector"&&[item.from,item.to].some(end=>end.kind==="anchor"&&this.hidden(doc).has(end.objectId));
   }
   set(doc:BoardDocument,ids:readonly Id[],visible:boolean):boolean{
     if(!ids.length||ids.some(id=>!objectById(doc,id)))return false;
     let changed=false;
-    for(const id of ids){
+    const affected=new Set(ids);
+    for(const id of affected){
       if(visible){
         if(this.direct.delete(id))changed=true;
         const item=doc.objects[id];
         if(item.kind==="connector")for(const end of [item.from,item.to]){
-          if(end.kind==="anchor"&&this.direct.delete(end.objectId))changed=true;
+          if(end.kind==="anchor")affected.add(end.objectId);
         }
       }else if(!this.direct.has(id)){this.direct.add(id);changed=true;}
     }

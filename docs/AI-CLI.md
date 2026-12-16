@@ -458,7 +458,9 @@ node scripts/mgcanvas.mjs set-layer --session $session --id flow-submit --rev $l
 
 ## 操作覆盖
 
-`inspect` 默认返回完整文档，包括模型版本、图层顺序、全部对象、资源元数据及流程组。`--kind connector` 可查看端口绑定和世界坐标拐点。`--map` 返回有序主题行，包含父 ID、深度及折叠主题的后代。导出工程包含原始图片字节。`capabilities` 列出每个操作接受的字段。
+`inspect` 默认返回完整文档，包括模型版本、图层顺序、全部对象、资源元数据及流程组。`--kind connector` 可查看端点绑定和世界坐标拐点。`--map` 返回有序主题行，包含父 ID、深度及折叠主题的后代。导出工程包含原始图片字节。`capabilities` 列出每个操作接受的字段。
+
+磁盘批次和实时 `canvas_edit` 都可用 `update` 修改连线的 `fields.from` 或 `fields.to`。例如 `{"kind":"anchor","objectId":"photo","relative":{"x":0.3,"y":0}}` 绑定到图片上边缘宽度的 30% 处。沿另一条连线绑定用 `along`。路径和笔迹用相对 `at` 的偏移量，详见[工程端点格式](Project-Format.md)。鼠标和触屏的边缘吸附由界面处理，脚本直接指定落点。
 
 | 分类 | 页面上可完成的工作 | CLI 的实际覆盖 |
 | --- | --- | --- |

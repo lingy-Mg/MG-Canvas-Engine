@@ -13,7 +13,7 @@ import type {CellAddress} from "../features/table.ts";
 import type {ConnectorArrows} from "./connector-arrows.ts";
 import { canvasThemes,diagramInk,paintWithContrast } from "../platform/theme.ts";
 import type {WorkspaceTheme} from "../platform/theme.ts";
-import { DEFAULT_CONNECTOR_STROKE,DEFAULT_SHAPE_STROKE,flowLabelDefaults,zeroLengthConnector } from "../core/document.ts";
+import { DEFAULT_CONNECTOR_STROKE,DEFAULT_SHAPE_STROKE,flowLabelDefaults } from "../core/document.ts";
 import {closestSegment,insideVector,mapSegment,pathSegments,segmentDistance,vectorBounds} from "../core/path-geometry.ts";
 import type {PathSegment} from "../core/path-geometry.ts";
 import { boxBounds, localToWorld, shapeOutlinePoints, worldToLocal } from "../core/geometry.ts";
@@ -22,8 +22,8 @@ import type { InkPoint } from "../features/ink.ts";
 import type {TextFace,TextPaint} from "../core/text-style.ts";
 import {automaticTextColor} from "../core/text-style.ts";
 import { plainTextWidth,textBoxWithSize,textFrame,wrapPlainText } from "../features/plain-text.ts";
-import { anchoredFlowPath,flowLabelAnchor } from "../features/flow.ts";
-import {endpointPoint} from "../features/flow-ports.ts";
+import { flowLabelAnchor } from "../features/flow.ts";
+import {connectorRoutes} from "../features/flow-ports.ts";
 import { layoutGroups,layoutIndex,layoutMap,topicCornerRadius,topicHorizontalPadding,topicTableSource,topicTextAlign,topicTier,topicUnderlined,TOPIC_CHECK_SPACE } from "../features/mindmap-layout.ts";
 import type {LocalTopic} from "../features/mindmap-layout.ts";
 import {TIMELINE_TICK_FONT} from "../features/mindmap-timeline.ts";
@@ -161,6 +161,7 @@ export function buildScene(doc:BoardDocument,preview?:Preview,ids?:readonly Id[]
 export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly Id[]):Scene {
   const lookup = (id:Id) => preview?.objects.get(id) ?? doc.objects[id];
   const topicRows=preview?.topicLayouts&&((id:Id)=>preview.topicLayouts?.get(id));
+  const route=connectorRoutes(lookup,topicRows);
   const groups: DrawGroup[] = [];
   const ordered=ids ?? (preview?.extra?.length ? [...doc.order,...preview.extra] : doc.order);
   for (const id of ordered) {
@@ -211,15 +212,13 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
           maxLines:object.shape==="diamond"?1:3});
       }
     } else if (object.kind === "connector") {
-      const from=endpointPoint(object.from,lookup,topicRows),to=endpointPoint(object.to,lookup,topicRows);
-      if (!from || !to) continue;
-      if(zeroLengthConnector(from,to,object.routing,object.waypoints)){
+      const path=route(object);
+      if (!path) continue;
+      if(path.length===1){
         // Folded topics may resolve to the same visible port. Keep an empty group in the overlay.
-        groups.push({id,items,picks,bounds:{min:from,max:from}});
+        groups.push({id,items,picks,bounds:{min:path[0],max:path[0]}});
         continue;
       }
-      const path=anchoredFlowPath(from,to,object.routing,object.waypoints,object.from,object.to,lookup,
-        {portCurve:object.portCurve,topicRows});
       const width=object.strokeWidth??DEFAULT_CONNECTOR_STROKE;
       line(path,object.stroke,width,object.arrow,false,true,width>DEFAULT_CONNECTOR_STROKE?width/2:0,
         {arrowhead:object.arrowhead,linePattern:object.linePattern});

@@ -1,5 +1,5 @@
 import {DEFAULT_SHAPE_STROKE} from "../core/document.ts";
-import type {Connector,Endpoint,Id,ShapeObject} from "../core/document.ts";
+import type {Connector,PortAnchor,Id,ShapeObject} from "../core/document.ts";
 import {boxBounds} from "../core/geometry.ts";
 import type {Point,Rect} from "../core/geometry.ts";
 import {flowGroupOf,groupUnit} from "../core/flow-groups.ts";
@@ -134,10 +134,9 @@ export function columnsByComponent(edges:number[][],spreadCycles=false):number[]
   return [...bands.filter((_,i)=>weak.groups[i].length>1),...bands.filter((_,i)=>weak.groups[i].length===1)];
 }
 
-type Anchor=Extract<Endpoint,{kind:"anchor"}>;
-export function boundFlowDirections(line:Connector):[Anchor,Anchor][]{
+export function boundFlowDirections(line:Connector):[PortAnchor,PortAnchor][]{
   const {from,to,arrow}=line;
-  if(from.kind!=="anchor"||to.kind!=="anchor"||from.objectId===to.objectId)return [];
+  if(from.kind!=="anchor"||to.kind!=="anchor"||!from.portId||!to.portId||from.objectId===to.objectId)return [];
   if(arrow==="both")return [[from,to],[to,from]];
   return arrow==="start"?[[to,from]]:[[from,to]];
 }

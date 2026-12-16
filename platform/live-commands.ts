@@ -51,7 +51,7 @@ export function createLiveCommands({editor,vault,epoch,busy,focusedTopic,save,na
     if(!item)reject("NOT_FOUND","Unknown layer ID: "+id);
     const locked=editor.isLocked(id),directlyHidden=editor.isDirectlyHidden(id);
     const hiddenBy=item.kind==="connector"?[...new Set([item.from,item.to].flatMap(end=>
-      end.kind==="anchor"&&editor.isDirectlyHidden(end.objectId)?[end.objectId]:[]))]:[];
+      end.kind==="anchor"&&editor.isHidden(end.objectId)?[end.objectId]:[]))]:[];
     const reasons=[];
     if(locked)reasons.push("LOCKED");
     if(directlyHidden)reasons.push("HIDDEN");

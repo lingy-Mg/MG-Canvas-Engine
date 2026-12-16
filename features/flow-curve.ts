@@ -1,4 +1,4 @@
-import type {Anchor,Endpoint} from "../core/document.ts";
+import type {PortAnchor,Endpoint} from "../core/document.ts";
 import {boxBounds,portNormal} from "../core/geometry.ts";
 import type {Point} from "../core/geometry.ts";
 import {appendFlattenedSegment} from "../core/path-geometry.ts";
@@ -38,9 +38,9 @@ function detour(from:Point,to:Point,start?:Dock,end?:Dock):Point[]{
 }
 
 export function portCurvePath(from:Point,to:Point,manual:readonly Point[],fromEnd:Endpoint|undefined,toEnd:Endpoint|undefined,
-  lookup:(end:Anchor)=>PortSurface|undefined):readonly Point[]{
+  lookup:(end:PortAnchor)=>PortSurface|undefined):readonly Point[]{
   const dock=(endpoint:Endpoint|undefined):Dock|undefined=>{
-    if(endpoint?.kind!=="anchor")return;
+    if(endpoint?.kind!=="anchor"||!endpoint.portId)return;
     const surface=lookup(endpoint);
     if(surface)return {surface,out:portNormal(surface.box,endpoint.portId)};
   };

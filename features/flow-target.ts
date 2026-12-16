@@ -3,7 +3,8 @@ import type {Box,Point,PortId} from "../core/geometry.ts";
 import {insideVector,nearestParameter,segmentPoint} from "../core/path-geometry.ts";
 import type {BoardDocument,Endpoint,Id} from "../core/document.ts";
 import {anchorSurface,portSearchArea,portSurfaces,resolveFlowEndpoint,surfacePorts} from "./flow-ports.ts";
-import type {Port,PortSurface,TopicRows} from "./flow-ports.ts";
+import type {Port,PortSurface,SnapTarget,TopicRows} from "./flow-ports.ts";
+import {objectTarget} from "./object-snap.ts";
 
 const distance=(a:Point,b:Point)=>Math.hypot(a.x-b.x,a.y-b.y);
 
@@ -32,13 +33,15 @@ function facingSide(box:Box,local:Point,horizontal:boolean):PortId{
 /** A deliberate port hit wins on the same surface. Near the outline use the
  * approached side; inside the node use the side facing the adjoining line. */
 export function endpointTarget(doc:BoardDocument,ids:readonly Id[],point:Point,radius:number,portRadius:number,
-  fixed:Endpoint,approach:Point,allowCoincident=false,topicRows?:TopicRows):Port|undefined{
+  fixed:Endpoint,approach:Point,allowCoincident=false,topicRows?:TopicRows,exclude?:ReadonlySet<Id>):SnapTarget|undefined{
   let best:Port|undefined,bestGap=Infinity,bestPortDistance=Infinity;
   const origin=resolveFlowEndpoint(doc,fixed,topicRows),area=portSearchArea(point,radius);
   const usable=(port:Port)=>allowCoincident||port.point.x!==origin?.x||port.point.y!==origin?.y;
   for(let i=ids.length-1;i>=0;i--){
     const id=ids[i];
-    for(const surface of portSurfaces(doc.objects[id],area,topicRows?.(id))){
+    const item=doc.objects[id];
+    if(item?.kind==="shape"&&item.content)continue;
+    for(const surface of portSurfaces(item,area,topicRows?.(id))){
       const {box,topicId}=surface;
       const local=worldToLocal(point,box),signed=outlineDistance(surface,local),gap=Math.max(0,signed);
       if(gap>radius||gap>bestGap)continue;
@@ -59,6 +62,11 @@ export function endpointTarget(doc:BoardDocument,ids:readonly Id[],point:Point,r
       best=candidate;
       bestGap=gap;bestPortDistance=portDistance;
     }
+  }
+  if(best&&bestPortDistance<=portRadius)return best;
+  const hit=objectTarget(doc,ids,point,radius,portRadius,topicRows,exclude);
+  if(hit&&(!best||hit.gap<bestGap||hit.gap===bestGap&&ids.lastIndexOf(hit.end.objectId)>ids.lastIndexOf(best.end.objectId))){
+    return {end:hit.end,point:hit.point};
   }
   return best;
 }

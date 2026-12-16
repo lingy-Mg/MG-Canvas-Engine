@@ -38,6 +38,29 @@ const edge=(id:string,from:string,to:string)=>({op:"edge",id,from,to});
 const update=(id:string,fields:Record<string,unknown>)=>({op:"update",id,fields});
 const batch=(baseRevision:string,operationId:string,operations:unknown[])=>({baseRevision,operationId,operations});
 
+test("canvas_edit can pin a connector to an object or another line and rejects invalid positions atomically",async()=>{
+  const b=board();
+  const pin={kind:"anchor",objectId:"note",relative:{x:.25,y:0}};
+  const branch={kind:"anchor",objectId:"main",along:.4};
+  await b.call("canvas_edit",batch(b.revision(),"pin",[
+    node("start"),node("finish",600),{op:"card",id:"note",x:260,y:180,text:"说明",kind:"sticky"},
+    edge("main","start","finish"),edge("side","start","finish"),
+    update("main",{to:pin}),update("side",{from:branch})
+  ]));
+  const before=b.editor.doc;
+  const {main,side}=before.objects;
+  assert(main.kind==="connector"&&side.kind==="connector");
+  assert.deepEqual(main.to,pin);assert.deepEqual(side.from,branch);
+  for(const [index,to] of [{...pin,relative:{x:1.1,y:0}},{...pin,portId:"north"},{...branch,objectId:"side"}].entries()){
+    await b.call("canvas_edit",batch(b.revision(),"invalid-"+index,[update("note",{label:"修改"}),update("main",{to})]),"INVALID");
+    assert.equal(b.editor.doc,before);
+  }
+  await b.call("canvas_edit",batch(b.revision(),"detach",[{op:"remove",id:"note"}]));
+  const detached=b.editor.doc.objects.main;
+  assert(detached.kind==="connector"&&detached.to.kind==="free");
+  assert.deepEqual(b.editor.doc.objects.side,side);
+});
+
 test("canvas_edit creates link and formula cards and completes folded branches with one undo",async()=>{
   const b=board(),operations=JSON.parse(readFileSync(new URL("../skills/mg-canvas-diagrams/examples/review-ops.json",import.meta.url),"utf8"));
   const done={op:"setTopicCompletion",id:"review",topicId:"qa",completed:true};

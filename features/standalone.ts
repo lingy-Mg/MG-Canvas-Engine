@@ -11,7 +11,7 @@ import type {History,Patch} from "../core/history.ts";
 import type { EditorSession } from "../session/editor.ts";
 import { AssetVault, inspectImage, metadataMatches, releaseObjectAssets } from "./image-assets.ts";
 import type { ImageHeader } from "./image-assets.ts";
-import {shapePreset} from "./flow.ts";
+import {removedEndpointPatches,shapePreset} from "./flow.ts";
 import {boundedTextEdit,normalizeBreaks} from "./text-layout.ts";
 import { MAX_TEXT_LENGTH,MAX_TEXT_WIDTH,MIN_TEXT_WIDTH,plainTextWidth,textBoxWithSize,textHeight } from "./plain-text.ts";
 
@@ -96,6 +96,7 @@ export function deleteStandalone(editor:EditorSession):boolean{
   if(!ids.size)return false;
   for(const id of ids){const item=editor.doc.objects[id];if(item?.kind!=="text"&&item?.kind!=="image"&&item?.kind!=="ink")return false;}
   const patches:Patch[]=[...ids].map(id=>({op:"removeObject",id}));
+  patches.push(...removedEndpointPatches(editor.doc,ids));
   patches.push(...releaseObjectAssets(editor.doc,ids));
   return editor.commitEdit({label:"删除独立对象",patches},editor.generation,[]);
 }

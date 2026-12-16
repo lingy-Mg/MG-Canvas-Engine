@@ -36,7 +36,9 @@ $state.revision
 ]
 ```
 
-补改位置使用 `update` 的 `fields.at:{x,y}`；改文字用 `label`，线的 `labelFontSize` 也可单独调整。调整连线终点可用 `fields.to:{kind:'anchor',objectId,portId}`，起点同理。绑脑图主题时 `objectId` 填脑图 ID，加 `topicId`，端口用 `east` 或 `west`。桌面 `edge` 简写的两端使用形状 ID；创建主题端点可在易读工程写完整锚点，或对已存在的线提交 `update`。保留已有绑定和手动 `waypoints`，移动或折叠主题后重新检查连接位置。用 `detail:'full'` 核对走线和端口，用无头 PNG 检查绕行、汇合、标签和箭头方向。工作台已确认时可用 `fit`、`measureIds` 或 `locate` 检查关键区域。
+补改位置使用 `update` 的 `fields.at:{x,y}`。改文字用 `label`，线的 `labelFontSize` 也可单独调整。调整连线终点可用 `fields.to:{kind:'anchor',objectId,portId}`，起点同理。绑脑图主题时 `objectId` 填脑图 ID，加 `topicId`，端口用 `east` 或 `west`。桌面 `edge` 简写的两端使用形状 ID。创建主题端点可在易读工程写完整锚点，或对已存在的线提交 `update`。保留已有绑定和手动 `waypoints`，移动或折叠主题后重新检查连接位置。用 `detail:'full'` 核对走线和端口，用无头 PNG 检查绕行、汇合、标签和箭头方向。工作台已确认时可用 `fit`、`measureIds` 或 `locate` 检查关键区域。
+
+若目标构建支持相对位置绑定，磁盘批次和实时工作台均可用 `update` 指定 `fields.to:{kind:'anchor',objectId:'photo',relative:{x:1,y:0.25}}`，把箭尖固定在图片右边缘距顶部四分之一处。便签、文字和表格等也按未旋转的局部框填写比例。路径和笔迹的 `relative` 表示相对 `at` 的世界坐标偏移量。连接到另一条线时用 `along:0.5` 替换 `relative` 表示走线中点，避免循环引用。
 
 ## 区域、流程组与布局调整
 

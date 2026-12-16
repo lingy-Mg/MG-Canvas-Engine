@@ -1,19 +1,25 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {resolveEndpoint,validateDocument} from "../core/document.ts";
+import {contentVersion,resolveEndpoint,validateDocument} from "../core/document.ts";
 import type {BoardDocument,BoardObject,Endpoint,MindMap,ShapeObject} from "../core/document.ts";
 import {gridPoint,localToWorld,screenToWorld,worldToScreen} from "../core/geometry.ts";
 import type {Point,PortId} from "../core/geometry.ts";
 import {newCard} from "../features/card-content.ts";
 import {FlowInput} from "../features/flow-input.ts";
 import {directionalTarget,endpointTarget} from "../features/flow-target.ts";
-import {addWaypoint,connectFlow,free,shapePorts,shapePreset} from "../features/flow.ts";
+import {addWaypoint,connectFlow,deleteBoardSelection,free,newConnector,shapePorts,shapePreset} from "../features/flow.ts";
 import {resolveFlowEndpoint} from "../features/flow-ports.ts";
-import {captureClipboard,pasteClipboard,prepareClipboardCut} from "../features/clipboard.ts";
+import {captureClipboard,decodeClipboard,encodeClipboard,pasteClipboard,prepareClipboardCut} from "../features/clipboard.ts";
+import {createTable} from "../features/table.ts";
+import {createSection} from "../features/sections.ts";
+import {createText} from "../features/standalone.ts";
+import {objectTarget} from "../features/object-snap.ts";
 import {deleteTopic,foldTopic,setTopicAppearance} from "../features/mindmap.ts";
 import {layoutMap,topicBox} from "../features/mindmap-layout.ts";
 import {AssetVault} from "../features/image-assets.ts";
 import {decodeProject,encodeProject} from "../platform/project.ts";
+import {encodeProjectArchive,readProjectInput} from "../platform/project-archive.ts";
+import {encodeBoardMarkdown} from "../platform/board-markdown.ts";
 import {buildScene,hitTest} from "../scene/board.ts";
 import {SceneProjection} from "../scene/projector.ts";
 import {EditorSession} from "../session/editor.ts";
@@ -25,9 +31,9 @@ const topicAnchor=(topicId:string,portId:"east"|"west")=>({...anchor("map",portI
 function box(id:string,x:number,y:number,width=100,height=64):ShapeObject{
   return {...shapePreset("process",p(0,0),id),at:p(x,y),width,height,cornerRadius:0};
 }
-function setup(items:readonly BoardObject[],zoom=1){
-  const doc:BoardDocument={schemaVersion:1,id:"nearby",theme:"paper",order:items.map(n=>n.id),
-    objects:Object.fromEntries(items.map(n=>[n.id,n])),assets:{}};
+function setup(items:readonly BoardObject[],zoom=1,assets:BoardDocument["assets"]={}){
+  const doc:BoardDocument={schemaVersion:contentVersion(items),id:"nearby",theme:"paper",order:items.map(n=>n.id),
+    objects:Object.fromEntries(items.map(n=>[n.id,n])),assets};
   const editor=new EditorSession(doc,{offset:p(11,27),zoom}),scene=new SceneProjection(editor.doc);
   const flow=new FlowInput(editor,screen=>hitTest(buildScene(editor.doc),screenToWorld(screen,editor.camera),3/zoom),
     rect=>{scene.update(editor.doc);return scene.query(rect).map(g=>g.id);});
@@ -37,6 +43,135 @@ function setup(items:readonly BoardObject[],zoom=1){
   return {editor,flow,pos,point,line};
 }
 function active(flow:FlowInput){return flow.decor().markers.filter(mark=>mark.kind==="input"&&mark.active).map(mark=>mark.point);}
+const relative=(objectId:string,x:number,y:number)=>({kind:"anchor",objectId,relative:p(x,y)} as const);
+const along=(objectId:string,fraction:number)=>({kind:"anchor",objectId,along:fraction} as const);
+const close=(a:Point,b:Point)=>assert(Math.hypot(a.x-b.x,a.y-b.y)<1e-7,JSON.stringify({a,b}));
+
+test("arrows bind both arbitrary card interiors and off-center borders through drag preview, undo, paste and reopen",async()=>{
+  const note={...newCard("sticky",p(0,0),"便签"),width:160,height:120};
+  const doc={...newCard("markdown",p(300,0),"# 说明"),width:240,height:160};
+  const {editor,flow,pos,point,line}=setup([note,doc],2);
+  flow.setMode("arrow");
+  const a=pos(p(60,80)),b=pos(p(298,36));
+  flow.move(1,a);assert(flow.decor().markers.some(m=>m.active&&m.kind==="output"));
+  assert(flow.down(1,"mouse",a));flow.move(1,b);
+  assert.deepEqual(flow.decor().draft,[p(60,80),p(300,36)]);
+  assert.deepEqual(active(flow),[p(300,36)]);
+  assert(flow.up(1,b));assert(!flow.drop);
+  const edge=line(),connected=editor.doc;
+  assert.deepEqual(edge.from,relative(note.id,60/160,80/120));
+  assert.deepEqual(edge.to,relative(doc.id,0,36/160));
+  assert.equal(edge.autoPorts,undefined);assert.equal(edge.routing,"straight");
+  const projection=new SceneProjection(editor.doc);
+  editor.listen(change=>projection.update(editor.doc,change));
+  flow.setMode();editor.select(doc.id);
+  editor.down(2,"mouse",pos(p(400,100)),doc.id,false);editor.move(2,pos(p(356,197)));
+  const preview=projection.overlay(editor.preview).get(edge.id)?.items[0];assert(preview?.kind==="path");
+  assert.deepEqual(preview.points,[p(60,80),p(256,133)]);assert.equal(editor.doc,connected);
+  editor.up(2,pos(p(356,197)));
+  assert.deepEqual(projection.group(edge.id)?.items[0],preview);
+  assert.equal(line(edge.id),edge);assert.deepEqual(point(edge.to),p(256,133));
+  assert.equal(editor.history.past.length,2);editor.undo();assert.equal(editor.doc,connected);editor.redo();
+  const vault=new AssetVault();
+  for(const file of [encodeProject(editor.doc,vault,{},"legacy"),encodeProject(editor.doc,vault,{},"editable"),await encodeProjectArchive(editor.doc,vault)]){
+    const reopened=(await readProjectInput(file)).document;
+    assert.deepEqual(reopened.objects[edge.id],edge);assert.deepEqual(resolveFlowEndpoint(reopened,edge.to),p(256,133));
+  }
+  const clip=decodeClipboard(encodeClipboard(captureClipboard(editor.doc,[doc.id,edge.id],vault)!))!;
+  assert(pasteClipboard(editor,vault,clip,{delta:p(10,22)}));
+  const copied=line(editor.selectedIds.find(id=>editor.doc.objects[id].kind==="connector"));
+  assert.deepEqual(copied.from,free(p(70,102)));assert.deepEqual(point(copied.to),p(266,155));
+  assert(copied.to.kind==="anchor"&&copied.to.objectId!==doc.id);
+  editor.select(note.id);assert(deleteBoardSelection(editor));assert.deepEqual(line(edge.id).from,free(p(60,80)));
+  editor.undo();assert.deepEqual(line(edge.id),edge);
+});
+
+test("image, attachment, table and text follow their rotated local coordinates and visibility",()=>{
+  const image={kind:"image",id:"photo",at:p(80,90),rotation:Math.PI/4,width:240,height:128,assetId:"png"} as const;
+  const file={kind:"attachment",id:"file",name:"文件",at:p(0,0),rotation:0,width:260,height:80,assetId:"bin"} as const;
+  const assets={png:{id:"png",mime:"image/png",pixelWidth:8,pixelHeight:5},bin:{id:"bin",mime:"application/octet-stream",byteLength:12}} as const;
+  const text={...createText(p(42,9)),text:"文字",heightMode:"fixed",height:100,rotation:-.7} as const;
+  for(const item of [image,file,text,createTable(p(0,0))]){
+    const {editor,pos,point,flow,line}=setup([item],1.5,assets);
+    const at=(x:number,y:number)=>localToWorld(p(x,y),item),start=p(-320,50),edge=at(item.width,25);
+    flow.setMode("connect");assert(flow.down(1,"mouse",pos(start)));assert(flow.up(1,pos(at(item.width-4,25))));
+    const wire=line();assert(wire.to.kind==="anchor"&&wire.to.objectId===item.id);
+    close(point(wire.to),edge);
+    editor.select(item.id);assert(editor.moveSelection(p(-43,12)));close(point(wire.to),p(edge.x-43,edge.y+12));
+    assert.doesNotThrow(()=>encodeBoardMarkdown(editor.doc,"画板"));
+    editor.setLayerVisibility([item.id],false);assert(editor.isHidden(wire.id));
+    flow.move(1,pos(point(wire.to)));assert(!flow.decor().markers.some(m=>m.active));
+    editor.setLayerVisibility([wire.id],true);assert(!editor.isHidden(item.id));
+  }
+});
+
+test("edge capture is in screen pixels, respects round corners and z order, and can be switched off",()=>{
+  for(const zoom of [.05,1,16])for(const type of ["mouse","touch"]){
+    const back={...newCard("sticky",p(0,0)),width:160/zoom,height:128/zoom,cornerRadius:32/zoom},front={...back,id:"front"};
+    const {editor,pos,flow,line,point}=setup([back,front],zoom);
+    const at=(x:number,y:number)=>pos(p(x/zoom,y/zoom));
+    flow.setMode("arrow");
+    const r=type==="mouse"?20:30;
+    assert(flow.down(1,type,at(-r+.1,40)));assert(flow.up(1,at(160+r+.1,88)));
+    const wire=line();assert.deepEqual(wire.from,relative(front.id,0,40/128));assert.equal(wire.to.kind,"free");
+    editor.undo();
+    const corner=objectTarget(editor.doc,editor.doc.order,p(0,0),r/zoom,9/zoom)!;
+    const c=(32-32/Math.SQRT2)/zoom;close(point(corner.end),p(c,c));
+    flow.configure({snap:false});assert(flow.down(2,type,at(0,50)));assert(flow.up(2,at(120,80)));
+    assert.equal(line().from.kind,"free");assert.equal(line().to.kind,"free");
+  }
+});
+
+test("two taps on one object, rebinding and free drops preserve pins without creating a flow step",()=>{
+  const table=createTable(p(0,0)),{flow,editor,pos,line}=setup([table]);
+  flow.setMode("connect");flow.configure({routing:"orthogonal",arrow:"none"});
+  const tap=(id:number,at:Point)=>{assert(flow.down(id,"touch",pos(at)));assert(flow.up(id,pos(at)));};
+  tap(1,p(34,34));assert(flow.pending);tap(2,p(151,91));
+  const wire=line();assert.deepEqual(wire.from,relative(table.id,34/288,34/96));assert.deepEqual(wire.to,relative(table.id,151/288,1));
+  assert(addWaypoint(editor,wire.id,p(320,166)));assert(flow.beginRebind(wire.id,"to"));
+  tap(3,p(8,42));assert.deepEqual(line(wire.id).to,relative(table.id,0,42/96));
+  assert.deepEqual(line(wire.id).waypoints,[p(320,166)]);
+  flow.setMode();assert(flow.down(4,"mouse",pos(p(0,42))));assert(flow.up(4,pos(p(-70,42))));
+  assert.deepEqual(line(wire.id).to,free(p(-70,42)));editor.undo();
+  flow.setMode("arrow");tap(5,p(105,1));tap(6,p(105,-144));
+  assert(!flow.drop);assert.equal(line().to.kind,"free");assert.equal(editor.doc.order.length,3);
+});
+
+test("paths, ink and section borders use the visible contour and keep offsets when translated",()=>{
+  const ink={kind:"ink",id:"ink",at:p(24,100),color:"#000000",baseWidth:2,brushVersion:1,samples:[[0,0,.5],[120,60,.5]]} as const;
+  const path={kind:"path",id:"path",at:p(24,100),stroke:"#000000",strokeWidth:2,closed:false,vertices:[p(0,0),p(120,0)],
+    curves:{"0":{out:p(0,80),in:p(0,80)}}} as const;
+  const section=createSection({at:p(24,100),width:350,height:220});
+  for(const [item,aim,expected] of [[ink,p(82,134),p(84,130)],[path,p(84,164),p(84,160)],[section,p(29,211),p(24,211)]] as const){
+    const {editor,flow,line,pos,point}=setup([item]);
+    flow.setMode("connect");assert(flow.down(1,"mouse",pos(p(-50,-55))));assert(flow.up(1,pos(aim)));
+    const wire=line();assert(wire.to.kind==="anchor");close(point(wire.to),expected);
+    editor.select(item.id);assert(editor.moveSelection(p(31,47)));close(point(wire.to),p(expected.x+31,expected.y+47));
+    assert.equal(objectTarget(editor.doc,[item.id],p(94,240),10,8),undefined);
+  }
+});
+
+test("connections to lines follow routed length through nested updates and reject cycles",()=>{
+  const a=newConnector(free(p(0,0)),free(p(300,0)),"straight","a");
+  const {editor,flow,pos,point,line}=setup([a]);
+  flow.setMode("arrow");assert(flow.down(1,"mouse",pos(p(150,5))));assert(flow.up(1,pos(p(150,240))));
+  const b=line();assert.deepEqual(b.from,along(a.id,.5));
+  assert(flow.down(2,"mouse",pos(p(154,120))));assert(flow.up(2,pos(p(400,120))));
+  const c=line();assert.deepEqual(c.from,along(b.id,.5));
+  const project=new SceneProjection(editor.doc);editor.listen(change=>project.update(editor.doc,change));
+  editor.select(a.id);assert(editor.moveSelection(p(0,-60)));
+  assert.deepEqual(point(b.from),p(150,-60));assert.deepEqual(point(c.from),p(150,90));
+  assert.deepEqual(project.group(c.id),buildScene(editor.doc,undefined,[c.id])[0]);
+  editor.setLayerVisibility([a.id],false);assert(editor.isHidden(c.id));
+  editor.setLayerVisibility([c.id],true);assert(!editor.isHidden(a.id));
+  for(const from of [along(c.id,.25),along(a.id,0),along(b.id,2),relative(b.id,0,0),relative("missing",1,0)]){
+    assert(validateDocument({...editor.doc,objects:{...editor.doc.objects,a:{...a,from}}}).length);
+  }
+  assert(flow.beginRebind(a.id,"from"));assert(flow.down(3,"mouse",pos(p(400,120))));assert(flow.up(3,pos(p(400,120))));
+  assert.deepEqual(line(a.id).from,free(p(400,120)));editor.undo();
+  editor.select(a.id);assert(deleteBoardSelection(editor));assert.deepEqual(line(b.id).from,free(p(150,-60)));
+  editor.undo();assert.deepEqual(line(b.id).from,b.from);
+});
 function checkShallowCurve(path:readonly Point[]|undefined,from:Point,to:Point){
   assert(path);assert.deepEqual(path[0],from);assert.deepEqual(path.at(-1),to);
   for(let i=1;i<path.length;i++)assert(path[i].x>path[i-1].x&&Math.abs(path[i].y-path[i-1].y)<(path[i].x-path[i-1].x)/12);
@@ -152,15 +287,15 @@ test("direction, visibility and rotated outlines govern target rank; overlap tie
   assert.deepEqual(target(west.point,10)?.end,west.end);
 });
 
-test("manual pins determine the facing side of an interior drop on either endpoint and survive undo",()=>{
-  const card=newCard("markdown",p(320,120),"# 设计"),start=box("a",0,0);
-  const {editor,flow,pos,point,line}=setup([start,card]);
+test("manual pins determine the facing side of an interior flow node drop on either endpoint and survive undo",()=>{
+  const node=box("node",320,120,300,180),start=box("a",0,0);
+  const {editor,flow,pos,point,line}=setup([start,node]);
   const a=anchor(start.id,"south"),b=free(p(190,30)),edge=connectFlow(editor,a,b,"curve")!;
   const pins=[p(90,80),p(530,490)];
   assert(editor.commitEdit({label:"手动拐点",patches:[{op:"putObject",value:{...edge,waypoints:pins}}]},editor.generation));
-  const center=p(card.at.x+card.width/2,card.at.y+card.height/2);
+  const center=p(node.at.x+node.width/2,node.at.y+node.height/2);
   for(const [field,side] of [["to","south"],["from","west"]] as const){
-    const before=line(edge.id),end=anchor(card.id,side);
+    const before=line(edge.id),end=anchor(node.id,side);
     assert(flow.beginRebind(edge.id,field));assert(flow.down(1,"mouse",pos(center)));
     const draft=flow.decor().draft!;
     assert.deepEqual(active(flow),[point(end)]);assert.deepEqual(field==="to"?draft.at(-1):draft[0],point(end));
@@ -224,7 +359,8 @@ test("occupied or snapped drops bypass the menu and stale menu choices cannot ed
   const original=editor.doc,from=anchor("a","east"),start=pos(point(from)),blank=p(520,190);
   const drag=(at:Point)=>{editor.select("a");assert(flow.down(1,"mouse",start));assert(flow.up(1,pos(at)));};
   drag(p(230,18));assert(!flow.drop);assert.deepEqual(line().to,anchor("b","west"));editor.undo();
-  drag(p(217,161));assert(!flow.drop);assert.deepEqual(line().to,free(p(217,161)));editor.undo();
+  drag(p(217,161));assert(!flow.drop);assert.deepEqual(point(line().to),p(210,161));
+  assert.equal(line().to.kind,"anchor");editor.undo();
   drag(blank);const previous=flow.drop;assert(previous);flow.cancel();
   drag(blank);const next=flow.drop;assert(next);assert(!flow.finishDrop(previous,"decision"));assert.strictEqual(flow.drop,next);
   editor.open(original,true);assert(!flow.finishDrop(next,"process"));assert(!flow.working);assert.equal(editor.history.past.length,0);
