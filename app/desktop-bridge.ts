@@ -15,7 +15,7 @@ type Invoke=typeof invoke;
 export type DesktopRecovery=Readonly<{read:()=>string|Blob|Promise<Blob>;draft?:unknown;copyOnly:boolean}>;
 export type DesktopDraft=Readonly<{id:string;modified:number}>;
 export type DesktopOpen=Readonly<{fileName:string;encoded?:string;read?:()=>Promise<Blob>;fileId:string;recovery?:DesktopRecovery;restoreLast?:boolean;firstFrame?:boolean;tailSave?:boolean}>;
-export type DesktopSaveMode="current"|"choose"|"desktop"|"automatic";
+export type DesktopSaveMode="current"|"choose"|"desktop"|"automatic"|"rename";
 export type DesktopSavedProject=Readonly<{fileId:string;fileName:string;filePath:string;renameError?:string;tailSave?:boolean}>;
 type CheckpointSaved=Readonly<{warning:string|null;checkpoint:string|null;needsArchive?:boolean}>;
 type DesktopProjectUpdate={kind:"current"}|{kind:"changed";revision:string;hasData?:boolean}|{kind:"invalid";revision:string};

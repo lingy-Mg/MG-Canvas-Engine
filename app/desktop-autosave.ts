@@ -8,6 +8,14 @@ export const DESKTOP_CLOSE_SETTING="mg-canvas:untitled-close";
 export type UntitledClose="desktop"|"choose";
 export const untitledClose=(value:unknown):UntitledClose=>value==="choose"?"choose":"desktop";
 
+export function desktopFileStem(input:string){
+  const name=input.trim().replace(/\.mgcanvas$/i,"").trim();
+  if(!name||/^[.]|[.]$|[<>:"/\\|?*\p{Cc}]/u.test(name))return;
+  const first=name.split(".",1)[0].trimEnd();
+  if(/^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[1-9¹²³])$/i.test(first))return;
+  if(Array.from(name).length<=110)return name;
+}
+
 const isNamingNode=(item:BoardObject|undefined)=>item?.kind==="mindmap"||item?.kind==="shape"&&!item.content;
 export function desktopNamingNode(doc:BoardDocument,current?:Id,confirmed?:Id){
   const id=current&&isNamingNode(objectById(doc,current))?current:doc.order.find(id=>isNamingNode(doc.objects[id]));

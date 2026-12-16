@@ -786,7 +786,7 @@ impl ProjectFile {
         {
             return Err(Failure::new(
                 "CONFLICT",
-                "有恢复文件占用工程位置，无法自动重命名。",
+                "有恢复文件占用工程位置，无法重命名。",
             ));
         }
         let from: Vec<u16> = self.path.as_os_str().encode_wide().chain(Some(0)).collect();
@@ -1856,6 +1856,25 @@ mod tests {
             Some("continued editing")
         );
         assert_eq!(fs::read_to_string(taken).unwrap(), "other project");
+    }
+
+    #[test]
+    fn manual_rename_after_saving_a_checkpoint_keeps_the_reopened_content() {
+        let root = tempfile::tempdir().unwrap();
+        let directory = fs::canonicalize(root.path()).unwrap();
+        let old = directory.join("原名.mgcanvas");
+        let new = directory.join("手动命名.mgcanvas");
+        let mut file = ProjectFile::selected("id".into(), old.clone()).unwrap();
+        file.save("original").unwrap();
+        file.checkpoint("recent edits", None).unwrap();
+        assert!(file.rename_saved(new.clone()).is_err());
+        let receipt = file.checkpoint_revision().unwrap();
+        file.save_checkpoint(&receipt).unwrap();
+        file.rename_saved(new.clone()).unwrap();
+        assert!(!old.exists() && !old.with_extension(RECOVERY_EXT).exists());
+        let (_, content, recovery) = ProjectFile::open("reopen".into(), new).unwrap();
+        assert_eq!(content.as_deref(), Some("recent edits"));
+        assert!(recovery.is_none());
     }
 
     #[test]

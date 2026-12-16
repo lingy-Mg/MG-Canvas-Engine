@@ -202,8 +202,31 @@ const ShareButton=memo(function ShareButton(){
   </Control>{panel}</>;
 });
 
+function DesktopFileName(){
+  const ui=useWorkspace(),{caption="画板",disabled}=useView(ui.control("desktop-rename"));
+  const [original,edit]=useState<string>();
+  if(original===undefined)return <button type="button" className="desktop-file-name" dir="auto"
+    disabled={disabled} title={caption+" · 点击重命名"} aria-label={"重命名文件，"+caption}
+    onClick={()=>edit(caption)}>{caption}</button>;
+  return <input id="desktop-filename" className="desktop-file-name" aria-label="文件名" dir="auto"
+    defaultValue={original} autoFocus autoComplete="off" spellCheck={false}
+    onFocus={event=>event.currentTarget.select()}
+    onKeyDown={event=>{
+      event.stopPropagation();
+      if(event.nativeEvent.isComposing||event.keyCode===229)return;
+      if(event.key!=="Enter"&&event.key!=="Escape")return;
+      event.preventDefault();
+      if(event.key==="Escape")event.currentTarget.value=original;
+      ui.dispatch("desktop-rename","keydown",event.nativeEvent);
+    }}
+    onBlur={event=>{
+      edit(undefined);
+      if(event.currentTarget.value!==original)ui.dispatch("desktop-rename","blur",event.nativeEvent);
+    }}/>;
+}
+
 export function DesktopWorkspaceChrome(){
-  const ui=useWorkspace(),title=useView(ui.control("project-title")),status=useView(ui.control("status"));
+  const ui=useWorkspace(),status=useView(ui.control("status"));
   return <>
     <header className="desktop-toolbar" aria-label="工作台菜单">
       <Control as="button" id="desktop-start" className="workspace-command desktop-brand" type="button" title="查看最近画板"
@@ -220,10 +243,9 @@ export function DesktopWorkspaceChrome(){
         <DesktopAction command="undo" label="撤销" glyph="undo" icon/>
         <DesktopAction command="redo" label="重做" glyph="redo" icon/>
       </div>
-      <div className="desktop-toolbar-project" data-tauri-drag-region="deep"
-        title={status.caption?`${title.caption??"画板"} · ${status.caption}`:title.caption}>
-        <strong dir="auto">{title.caption??"画板"}</strong>
-        <span className="desktop-save-state">{status["data-save-label"]}</span>
+      <div className="desktop-toolbar-project" data-tauri-drag-region="" title={status.caption}>
+        <DesktopFileName/>
+        <span className="desktop-save-state" data-tauri-drag-region="">{status["data-save-label"]}</span>
       </div>
       <div className="desktop-toolbar-settings" role="group" aria-label="工作台设置">
         <ShareButton/>

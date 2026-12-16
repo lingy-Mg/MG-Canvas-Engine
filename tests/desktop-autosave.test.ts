@@ -1,8 +1,15 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {DesktopAutosave,desktopNamingNode,untitledClose} from "../app/desktop-autosave.ts";
+import {DesktopAutosave,desktopFileStem,desktopNamingNode,untitledClose} from "../app/desktop-autosave.ts";
 import type {BoardDocument} from "../core/document.ts";
 import {shapePreset} from "../features/flow.ts";
+
+test("manual desktop file names accept a pasted extension without silently replacing invalid names",()=>{
+  assert.equal(desktopFileStem("  项目 1.2.MGCanvas  "),"项目 1.2");
+  assert.equal(desktopFileStem("📝".repeat(110)),"📝".repeat(110));
+  for(const invalid of [" ",".mgcanvas","..","a.","../board","c:\\board","NUL.txt","com1","lpt²","a?","a\0b","a".repeat(111)])
+    assert.equal(desktopFileStem(invalid),undefined);
+});
 
 test("the first flow node names the desktop file after confirmation and across layer reordering",()=>{
   const first=shapePreset("process",{x:0,y:0},"first");

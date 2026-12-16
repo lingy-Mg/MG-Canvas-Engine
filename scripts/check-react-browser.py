@@ -3031,9 +3031,46 @@ def verify_auto_named_desktop(main, invoke):
     expect(title).to_have_text("门禁管理")
     expect(status).to_have_text("已保存到工程文件")
     assert invoke(project, "snapshot")["fileName"] == "门禁管理.mgcanvas"
+    button = project.locator("button.desktop-file-name")
+    field = project.get_by_role("textbox", name="文件名", exact=True)
+    button.click()
+    expect(field).to_be_focused()
+    assert field.evaluate("el => el.selectionStart === 0 && el.selectionEnd === el.value.length")
+    field.fill("取消更名")
+    field.press("Escape")
+    expect(canvas).to_be_focused()
+    expect(button).to_have_text("门禁管理")
+    button.click()
+    field.fill("新文件.mgcanvas")
+    field.dispatch_event("keydown", {"key": "Enter", "isComposing": True})
+    expect(field).to_be_focused()
+    field.press("Enter")
+    project.wait_for_function("() => desktopTestFiles.saves.length === 4")
+    change = project.evaluate("desktopTestFiles.saves.at(-1)")
+    assert change["mode"] == "rename" and change["fileId"] == "auto-file"
+    assert change["suggestedName"] == "新文件" and change.get("encoded") is None
+    project.evaluate("desktopTestFiles.finish({fileId:'auto-file',fileName:'门禁管理.mgcanvas',renameError:'文件被占用'})")
+    expect(status).to_contain_text("改名失败 · 文件被占用")
+    expect(button).to_have_text("门禁管理")
+    button.click()
+    field.fill("新文件")
+    field.press("Tab")
+    project.wait_for_function("() => desktopTestFiles.saves.length === 5")
+    project.evaluate("desktopTestFiles.finish({fileId:'auto-file',fileName:'新文件 (2).mgcanvas'})")
+    expect(button).to_have_text("新文件 (2)")
+    assert invoke(project, "snapshot")["fileName"] == "新文件 (2).mgcanvas"
+    canvas.press("F2")
+    topic.fill("新的根主题")
+    topic.press("Enter")
+    expect(status).to_have_text("已自动保存恢复文件")
+    native_menu(project, "save")
+    project.wait_for_function("() => desktopTestFiles.saves.length === 6")
+    assert project.evaluate("desktopTestFiles.saves.at(-1).mode") == "current"
+    project.evaluate("desktopTestFiles.finish({fileId:'auto-file',fileName:'新文件 (2).mgcanvas'})")
+    expect(status).to_have_text("已保存到工程文件")
     project.evaluate("window.dispatchEvent(new Event('mgcanvas-close-request'))")
     project.wait_for_function("() => desktopTestFiles.closeRequests === 1")
-    assert project.evaluate("desktopTestFiles.saves.length") == 3
+    assert project.evaluate("desktopTestFiles.saves.length") == 6
     project.close()
 
 
@@ -3055,6 +3092,17 @@ def verify_new_desktop_project(main, invoke):
     expect(another.locator("#project-title")).to_have_text("未命名")
     other = project_payload(invoke(another, "snapshot")["encoded"])
     assert not other["document"]["order"] and other["document"]["id"] != empty["document"]["id"]
+    another.set_viewport_size({"width": 560, "height": 680})
+    another.locator("button.desktop-file-name").click()
+    field = another.locator("#desktop-filename")
+    expect(field).to_be_in_viewport()
+    field.fill("空白画板")
+    field.press("Enter")
+    another.wait_for_function("() => desktopTestFiles.saves.length === 1")
+    first = another.evaluate("desktopTestFiles.saves[0]")
+    assert first["mode"] == "desktop" and first["suggestedName"] == "空白画板" and first["encoded"]
+    another.evaluate("desktopTestFiles.finish({fileId:'blank',fileName:'空白画板.mgcanvas'})")
+    expect(another.locator("button.desktop-file-name")).to_have_text("空白画板")
     another.close()
 
     project.locator("#desktop-settings-open").click()

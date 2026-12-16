@@ -359,6 +359,7 @@ mod workbench {
     #[serde(rename_all = "camelCase")]
     enum SaveMode {
         Current,
+        Rename,
         Choose,
         Desktop,
         Automatic,
@@ -624,12 +625,14 @@ mod workbench {
         let mut files = state.files.lock().await;
         let existing = current_file(&files, file_id.as_deref())?;
         let automatic = matches!(mode, SaveMode::Automatic);
+        let rename = matches!(mode, SaveMode::Rename);
         let choose = matches!(mode, SaveMode::Choose);
+        let bound = matches!(mode, SaveMode::Current) || automatic || rename;
         if checkpoint.is_some()
             && (archive.is_some()
                 || upload_id.is_some()
                 || existing.is_none()
-                || !matches!(mode, SaveMode::Current | SaveMode::Automatic))
+                || !bound)
         {
             return Err("此保存位置需要完整的工程。".into());
         }
@@ -642,16 +645,15 @@ mod workbench {
         }
         let has_name = !suggested_name.is_empty();
         let suggested = workbench_file_name(&suggested_name, "mgcanvas");
+        if rename && suggested != format!("{suggested_name}.mgcanvas") {
+            return Err("请输入有效的工程文件名。".into());
+        }
         let archive = project_write_bytes(&state, archive, upload_id.as_deref())?;
-        if manifest
-            && (existing.is_none()
-                || archive.is_none()
-                || !matches!(mode, SaveMode::Current | SaveMode::Automatic))
-        {
+        if manifest && (existing.is_none() || archive.is_none() || !bound) {
             return Err("增量保存需要已绑定的工程。".into());
         }
         let selected = match mode {
-            SaveMode::Current => None,
+            SaveMode::Current | SaveMode::Rename => None,
             SaveMode::Choose => {
                 let Some(path) = choose_path(
                     webview.window(),
@@ -701,13 +703,13 @@ mod workbench {
                 _ => (ProjectFile::selected(id, location.path)?, true),
             };
             let rename_plan = (|| {
-                if !automatic
-                    || !has_name
-                    || !file
+                let changed = automatic
+                    && has_name
+                    && file
                         .automatic_name
                         .as_ref()
-                        .is_some_and(|name| name != &suggested)
-                {
+                        .is_some_and(|name| name != &suggested);
+                if !rename && !changed {
                     return Ok(None);
                 }
                 let path = unused_desktop_project(
@@ -746,7 +748,7 @@ mod workbench {
             if let Ok(ref rename_error) = result {
                 if automatic && has_name && rename_error.is_none() {
                     file.automatic_name = Some(suggested);
-                } else if choose {
+                } else if choose || (rename && rename_error.is_none()) {
                     file.automatic_name = None;
                 }
                 let saved = ProjectLocation::at_canonical_path(file.path.clone());

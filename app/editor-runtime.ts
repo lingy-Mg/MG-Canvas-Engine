@@ -146,7 +146,7 @@ import type {DesktopOpen,DesktopPreferenceChange,DesktopRecovery,DesktopSavedPro
 import {androidClipboard,isAndroidApp,saveAndroidFile} from "./android-files.ts";
 import {abortOnEither} from "../platform/abort-signal.ts";
 import type {MindMapExportFormat} from "./mindmap-export.ts";
-import {DESKTOP_CLOSE_SETTING,DesktopAutosave,desktopNamingNode,untitledClose} from "./desktop-autosave.ts";
+import {DESKTOP_CLOSE_SETTING,DesktopAutosave,desktopFileStem,desktopNamingNode,untitledClose} from "./desktop-autosave.ts";
 import {createCanvasTools} from "./canvas-tool-host.ts";
 import type {CanvasToolPayload} from "../platform/canvas-tools.ts";
 import {fitCanvas} from "./canvas-fit.ts";
@@ -273,7 +273,9 @@ function updateProjectHeading(){
   const fallback=editor.doc.id===demo.id?demoTitle:nativeWorkspace||android?"未命名":editor.doc.id;
   const name=(desktopAutoNamed&&stem)||projectNames.title||stem||fallback;
   ui.patch("project-title",{caption:name,title:name});
-  if(nativeWorkspace)document.title=name+" · "+workbenchTitle;
+  const fileLabel=desktopFileId&&stem||name;
+  if(desktop)ui.patch("desktop-rename",{caption:fileLabel});
+  if(nativeWorkspace)document.title=fileLabel+" · "+workbenchTitle;
 }
 updateProjectHeading();
 const currentBoardTitle=()=>ui.control("project-title").read().caption||editor.doc.id;
@@ -1147,6 +1149,7 @@ function updateStatus() {
   ui.patch("desktop-open",{disabled:switching||closingDesktop});
   ui.patch("desktop-legacy-open",{disabled:switching||closingDesktop});
   ui.patch("desktop-save-as",{disabled:switching||closingDesktop||importBusy});
+  if(desktop)ui.patch("desktop-rename",{disabled:switching||closingDesktop||importBusy||storageRead==="checking"||ink.drawing});
   const fileActionBusy=Boolean(reopening||saving||importBusy||choosingDesktopFile||closingDesktop);
   ui.patch("project-export",{disabled:reopening||(android||desktop)&&fileActionBusy});
   ui.patch("project-export-editable",{disabled:reopening||(android||desktop)&&fileActionBusy});
@@ -4519,9 +4522,12 @@ function acceptDesktopSave(result:DesktopSavedProject,generation:symbol,revision
   desktopDiskState=undefined;rejectedDesktopRevision=undefined;
   checkpointed=undefined;
   if(mode!=="current"){
-    desktopAutoNamed=mode==="automatic";
-    if(!result.renameError)desktopAutomaticName=desktopAutoNamed?suggestedName:undefined;
-    desktopRenameHint=result.renameError?"已保存到 "+(result.filePath||result.fileName)+" · 自动改名失败 · "+result.renameError:undefined;
+    if(!result.renameError){
+      desktopAutoNamed=mode==="automatic";
+      desktopAutomaticName=desktopAutoNamed?suggestedName:undefined;
+    }
+    const failure=mode==="rename"?"改名失败":"自动改名失败";
+    desktopRenameHint=result.renameError?"已保存到 "+(result.filePath||result.fileName)+" · "+failure+" · "+result.renameError:undefined;
   }
   projectNames={...projectNames,fileName:result.fileName};
   desktopSaveError=undefined;
@@ -4576,7 +4582,7 @@ async function writeDesktopCheckpoint():Promise<string|null>{
   }
 }
 
-function saveToProjectFile(mode?:DesktopSaveMode,reason?:"switching"|"shutdown"):Promise<boolean>{
+function saveToProjectFile(mode?:Exclude<DesktopSaveMode,"rename">|{rename:string},reason?:"switching"|"shutdown"):Promise<boolean>{
   if(desktopSaveTask)return desktopSaveTask;
   if(storageRead==="checking"||reopening&&reason!=="switching"||saving||importsBusy()||textOverlay.active||ink.drawing)return Promise.resolve(false);
   const generation=editor.generation;
@@ -4589,13 +4595,14 @@ function saveToProjectFile(mode?:DesktopSaveMode,reason?:"switching"|"shutdown")
       if(lifetime.signal.aborted||generation!==editor.generation)return false;
       const policy=chooseFirstPath&&!desktopFileId?"choose":readDesktopCloseMode();
       const automatic=policy==="desktop"&&(desktopAutoNamed||!desktopFileId);
-      const target=mode??(automatic?"automatic":desktopFileId?"current":policy);
+      const target=typeof mode==="object"?(desktopFileId?"rename":policy):mode??(automatic?"automatic":desktopFileId?"current":policy);
       if(target==="choose"&&reason!=="shutdown")await desktopAutosave?.flush();
       if(lifetime.signal.aborted||generation!==editor.generation)return false;
       const revision=editor.history.revision,nodeName=desktopNodeName();
       const fallbackName=projectNames.fileName?.replace(/\.(mgcanvas|json)$/i,"")||projectNames.title||"未命名";
-      const suggestedName=desktopFileId?(target==="automatic"?nodeName??"":fallbackName):chooseFirstPath?fallbackName:nodeName??fallbackName;
-      const boundTarget=target==="current"||target==="automatic";
+      const suggestedName=typeof mode==="object"?mode.rename:
+        desktopFileId?(target==="automatic"?nodeName??"":fallbackName):chooseFirstPath?fallbackName:nodeName??fallbackName;
+      const boundTarget=target==="current"||target==="automatic"||target==="rename";
       const fileId=desktopFileId,doc=editor.doc,assets=vault,names=projectNames,resources=savedResources(doc,assets);
       const preview=thumbnails;
       const unchanged=Boolean(fileId&&!desktopChanged&&boundTarget&&!refreshThumbnail);
@@ -5512,6 +5519,16 @@ ui.on("desktop-settings-open","click",openDesktopSettings);
 ui.on("desktop-drafts-open","click",openDesktopSettings);
 ui.on("desktop-legacy-open","click",()=>void openLegacyDesktop());
 ui.on("desktop-save-as","click",()=>void saveToProjectFile("choose"));
+ui.on("desktop-rename","keydown",()=>canvas.focus({preventScroll:true}));
+ui.on("desktop-rename","blur",event=>{
+  if(!desktop||closingDesktop||reopening||!(event.target instanceof HTMLInputElement))return;
+  const name=desktopFileStem(event.target.value);
+  if(!name){
+    showCanvasNotice("请输入有效的 Windows 文件名，最多 110 个字符。");
+    updateStatus();return;
+  }
+  if(name!==ui.control("desktop-rename").read().caption)void saveToProjectFile({rename:name});
+});
 async function chooseDesktopProject(copy=false,recent?:string){
   if(!desktop||choosingDesktopFile||reopening||saving||importsBusy()||closingDesktop)return;
   choosingDesktopFile=true;
@@ -6253,7 +6270,7 @@ function canvasBlockers(){
   if(ink.drawing)reasons.push("INK_STROKE");
   if(flow.working)reasons.push("FLOW_EDIT");
   if(paths.mode)reasons.push(paths.points.length||paths.preview?"PATH_DRAFT":"PATH_TOOL");
-  if(textOverlay.active)reasons.push("TEXT_EDITOR");
+  if(textOverlay.active||document.activeElement?.id==="desktop-filename")reasons.push("TEXT_EDITOR");
   if(mindDraft||outlineDialog.open)reasons.push("MIND_TOPIC_DRAFT");
   if(editor.preview)reasons.push("PROPERTY_PREVIEW");
   const inspectorReason=inspectorBlocker()??mindPanelBlocker();
