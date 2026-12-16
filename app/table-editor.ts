@@ -83,7 +83,9 @@ export class CanvasTables{
     this.formatSnapshot={cells:table.cells,style:table.style,range,format};
     return format;
   }
-  appearance(table:TableObject,range=this.range){return this.formatting(table,range).appearance;}
+  appearance(table:TableObject,range=this.range){
+    return this.edit?.id===table.id?this.textFor(table,this.edit.at,this.edit.patch):this.formatting(table,range).appearance;
+  }
   get editing(){return this.edit?.at;}
   sync(){
     if(this.selection&&!this.range){this.selection=undefined;this.closeMenu();}
@@ -263,7 +265,7 @@ export class CanvasTables{
       Object.assign(this.highlight.style,{left:(rect.at.x-table.at.x)*z+"px",top:(rect.at.y-table.at.y)*z+"px",
         width:rect.width*z+"px",height:rect.height*z+"px"});
     }
-    const item=this.edit?this.textFor(table,focus,this.edit.patch):this.appearance(table,range),overlay=this.overlay;
+    const item=this.appearance(table,range),overlay=this.overlay;
     const target:FormatTarget={layout:"table",id:[table.id,range?.anchor.row,range?.anchor.col,range?.focus.row,range?.focus.col].join("/"),
       capabilities:tableCapabilities,values:{color:standaloneInk(item,theme),autoInk:!item.colorMode,background:item.background,
         fontFamily:item.fontFamily??"system",fontSize:item.fontSize,fontWeight:item.fontWeight??400,italic:Boolean(item.italic),

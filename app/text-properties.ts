@@ -1,5 +1,5 @@
 import {propertyWidget} from "./property-view.ts";
-import {isHexPaint,type BoardDocument,type TextObject} from "../core/document.ts";
+import {isHexPaint,type BoardDocument,type BoardObject,type TextObject} from "../core/document.ts";
 import {automaticTextColor} from "../core/text-style.ts";
 import type {TextWeight} from "../core/text-style.ts";
 import {textFrame} from "../features/plain-text.ts";
@@ -14,7 +14,12 @@ import {liveProperties} from "./property-draft.ts";
 
 export function textProperties(editor:EditorSession,item:TextObject,enabled:()=>boolean,theme:WorkspaceTheme,desktop=false){
   const form=document.createElement("form");form.className="transform text-properties";
-  const live=liveProperties(editor,form,enabled),text=(d:BoardDocument)=>d.objects[item.id] as TextObject;
+  let preview:TextObject|undefined;
+  const live=liveProperties(editor,form,enabled),text=(d:BoardDocument)=>preview&&d===editor.doc?preview:d.objects[item.id] as TextObject;
+  function syncDraft(draft?:BoardObject){
+    const next=draft?.kind==="text"&&draft.id===item.id?draft:undefined;
+    if(next!==preview){preview=next;live.sync();}
+  }
   const change=(d:BoardDocument,patch:Partial<Parameters<typeof planTextStyle>[1]>)=>{
     const s=text(d);return planTextStyle(s,{width:s.width,align:s.align,color:s.color,fontSize:s.fontSize,...patch});
   };
@@ -48,7 +53,7 @@ export function textProperties(editor:EditorSession,item:TextObject,enabled:()=>
     liveSwatches(live,frame,"fill","底色",fillPresets,()=>background(doc()),(d,v)=>change(d,{background:v}));
     liveColor(live,doc,customFields(frame,"text-paper","自定义背景"),"textBackground","底色",background,
       (d,v)=>v==="transparent"||isHexPaint(v)?change(d,{background:v}):undefined,{allowTransparent:true});
-    return {...live,syncTheme(value:WorkspaceTheme){theme=value;live.sync();}};
+    return {...live,syncDraft,syncTheme(value:WorkspaceTheme){theme=value;live.sync();}};
   }
   const paints=propertySection(form,"颜色与背景");
   let custom=automaticTextColor(item)?undefined:item.color,solid=item.background??"#ffffff";

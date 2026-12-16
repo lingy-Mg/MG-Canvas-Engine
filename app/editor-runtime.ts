@@ -216,7 +216,7 @@ const quickAddButtons={
 };
 let quickAddTarget:TopicRef|undefined;
 const compactMindPanel=window.matchMedia("(max-width: 880px)");
-let mindPanelAvailable=false,selectionToolsPaused=false;
+let mindPanelAvailable=false,selectionToolsPaused=false,compactTextEditing=false;
 const mindPanelPreference:{canvas?:boolean;outline?:boolean}={};
 const alternateButtons=["open-other","open-legacy","open-fourth","open-fifth","open-sixth","open-seventh","open-eighth","open-ninth"];
 const desktopFileKeys=new Set(["project-new","desktop-open","desktop-save-as","window-close"]);
@@ -463,7 +463,7 @@ let scenePatchDirty=false;
 let scenePatch:ReadonlyMap<string,DrawGroup>=new Map();
 let lastPick:{screen:Point;touch:boolean;camera:Camera;doc:BoardDocument;patch:typeof scenePatch;visibility:number;
   point:Point;tolerance:number;near:readonly DrawGroup[];hit?:SceneHit}|undefined;
-let inspectorDraft:{form:HTMLElement;reset():boolean;dispose():void;syncMode?():void;syncTheme?(theme:WorkspaceTheme):void}|undefined;
+let inspectorDraft:{form:HTMLElement;reset():boolean;dispose():void;syncMode?():void;syncTheme?(theme:WorkspaceTheme):void;syncDraft?(draft?:BoardObject):void}|undefined;
 let imageOptions:ReturnType<typeof imageProperties>["options"]|undefined;
 let sceneDoc = editor.doc;
 let openingProjection:SceneProjection|undefined;
@@ -727,16 +727,21 @@ function releaseProperties(){
 function mindPanelView(){return !desktop&&ui.mindOutline.read()?.body?"outline":"canvas";}
 function syncMindPanel(){
   const view=mindPanelView();
-  const available=mindPanelAvailable&&!selectionToolsPaused;
+  // Keep the user's panel preference while making room for the on-canvas input.
+  compactTextEditing=desktop&&compactMindPanel.matches&&textOverlay.active;
+  const available=mindPanelAvailable&&!selectionToolsPaused&&!compactTextEditing;
   const open=available&&(mindPanelPreference[view]??(view==="canvas"&&!compactMindPanel.matches));
-  if(mindPanel.hidden===open)invalidate();
+  if(mindPanel.hidden===open){
+    if(desktop)formatBar.inspectorOpen=open;
+    invalidate();
+  }
   present(()=>{
     ui.patch("mind-quick-panel",{hidden:!open});
     ui.patch("toggle-mind-properties",{hidden:!desktop&&!available,disabled:!available,"aria-expanded":open});
   });
 }
 function openMindPanel(){
-  if(!mindPanelAvailable||selectionToolsPaused)return false;
+  if(!mindPanelAvailable||selectionToolsPaused||compactTextEditing)return false;
   mindPanelPreference[mindPanelView()]=true;syncMindPanel();
   if(desktopProperties)desktopProperties.focus();
   else (mindPanelFields.querySelector<HTMLElement>("summary")??required("close-mind-properties")).focus({preventScroll:true});
@@ -842,7 +847,7 @@ function updateSelectionControls(change?:ChangeSet) {
       if(desktop){
         const live=liveProperties(editor,node("form",undefined,"transform"),enabled);
         const appearance=contentAppearance(editor,item,live,tables,activeTheme);
-        inspectorDraft={...live,syncTheme:appearance.syncTheme};
+        inspectorDraft={...live,syncTheme:appearance.syncTheme,syncDraft:appearance.syncDraft};
         add("appearance","外观",...appearance.parts);
         if(item.kind==="table"){
           add("structure","行列",...tableStructure(item,live,tables));
@@ -1197,7 +1202,7 @@ function updateChrome() {
   const drawing=paths.mode==="draw",editingAnchors=paths.mode==="anchors";
   // Keep the selection for Escape, but do not offer commands against the old object while placing a new one.
   const pause=desktop&&!textOverlay.active&&(drawing||inkArmed||textArmed||mind.armed||Boolean(flow.mode)||editor.tool==="hand");
-  if(selectionToolsPaused!==pause){
+  if(selectionToolsPaused!==pause||desktop&&compactMindPanel.matches&&compactTextEditing!==textOverlay.active){
     selectionToolsPaused=pause;
     viewport.toggleAttribute("data-placing",pause);
     syncMindPanel();
@@ -1250,7 +1255,8 @@ function updateChrome() {
   ui.patch("mind-done",{hidden:!mind.active&&!mind.armed});
   for(const id of ["mind-child","mind-edit"])ui.patch(id,{hidden:!topic});
   ui.patch("mind-sibling",{hidden:!topic||topic.id===map?.rootId});
-  ui.patch("mind-grid-column-control",{hidden:!grid});
+  // A nested grid can belong to an ancestor branch that the current panel cannot edit.
+  ui.patch("mind-grid-column-control",{hidden:!grid,"data-in-panel":grid&&(scope.rootId===map?.rootId||scope.rootId===topic?.id)?"":undefined});
   ui.patch("mind-grid-columns",{value:String(scope?.structureOptions?.gridColumns??""),disabled:textOverlay.active});
   ui.patch("mind-fold",{hidden:!topic?.childIds.length,caption:topic?.collapsed?"展开":"折叠"});
   const box=selectionBox();
@@ -1797,6 +1803,7 @@ function placeFormattingOverlay(previewingConnection=false){
   if(multiSelect&&!textOverlay.active){tables.hide();formatBar.hide();return;}
   if(outlineEditor.active||selectionToolsPaused){formatBar.hide();return;}
   if(previewingConnection||editor.marquee||mind.pointer?.moving){formatBar.hide();return;}
+  if(formatBar.inspectorOpen)inspectorDraft?.syncDraft?.(textFormatDraft??textOverlay.card?.item);
   const external=formatBar.activeTarget();
   const contextProperties=contextPropertiesSelection();
   formatBar.propertiesEnabled=!textOverlay.active&&(desktop||!contextProperties);
@@ -1809,7 +1816,13 @@ function placeFormattingOverlay(previewingConnection=false){
   // Keep the Markdown source switch clear of both floating toolbars on tall documents.
   const markdown=textOverlay.card?.item.content.kind==="markdown";
   let editArea=(touch||markdown)&&barSpace.bottom>available.top+100?barSpace:available;
-  if(markdown&&editArea.bottom-editArea.top>180){
+  if(desktop&&textOverlay.active&&(textOverlay.card||textFormatDraft||tables.editing)){
+    // The toolbar can wrap onto a second row. Measure the actual controls, including the editing hint.
+    const top=Math.max(available.top,...[formatBar.root,required("canvas-navigation"),required("flow-help")]
+      .map(el=>el.hidden?0:el.getBoundingClientRect().bottom-rect.top+6));
+    const bottom=Math.min(barSpace.bottom,required("desktop-theme-toggle").getBoundingClientRect().top-rect.top-6);
+    if(bottom>top+48)editArea={...barSpace,top,bottom};
+  }else if(markdown&&editArea.bottom-editArea.top>180){
     const space=(formatBar.root.offsetHeight||38)+18;
     editArea=panel&&compactPanels?.matches?{...editArea,bottom:editArea.bottom-space}:{...editArea,top:editArea.top+space};
   }
@@ -1834,7 +1847,7 @@ function placeFormattingOverlay(previewingConnection=false){
   const singleText=editor.selectedIds.length===1&&selected&&selected.kind==="text";
   if(!textOverlay.active&&contextProperties&&!singleText){
     if(reopening||!wholePathMode()||editor.busy)formatBar.hide();
-    else if(desktop&&formatBar.hasTools)formatBar.showObject(barSpace,barSpace);
+    else if(desktop&&formatBar.hasTools&&!(selected?.kind==="image"&&formatBar.inspectorOpen))formatBar.showObject(barSpace,barSpace);
     else formatBar.showContext(barSpace);
     return;
   }
@@ -3777,6 +3790,8 @@ function startCard(item:CardObject,screen?:Point,placed?:History){
   const generation=editor.generation,existing=objectById(editor.doc,item.id);
   editor.select(existing?item.id:undefined);
   const offset=screen?cardOffsetAt(item,worldToLocal(screenToWorld(screen,editor.camera),item))??0:0;
+  if(existing&&desktop&&!mindPanel.hidden&&!compactMindPanel.matches&&worldToScreen(boxBounds(item).max,editor.camera).x>unobstructedWidth())
+    revealFlowNode(item);
   textOverlay.showCard(item,(next,outside)=>{
     if(next&&editor.generation===generation&&objectById(editor.doc,item.id)===existing){
       editor.commitEdit({label:(existing?"编辑":"插入")+cardName(item.content.kind),patches:[{op:"putObject",value:next}]},generation,[item.id],placed);
@@ -4341,7 +4356,7 @@ function startTopic(draft:TopicDraft,fromTree=false){
   const frame=topicBox(mind.displayMap(draft.map,draft.topicId),draft.topicId);
   if(!frame)return;
   const inline=Boolean(draft.before&&outlineEditor.shows(draft.before));
-  if(inline||compactMindPanel.matches)closeMindPanel(false);
+  if(inline||!desktop&&compactMindPanel.matches)closeMindPanel(false);
   if(!inline)keepTopicVisible(frame.box);
   if(!inline&&draft.before&&draft.newTopic&&motionPreference?.matches&&!viewportPaused)
     motion.topics.transition(mind.displayMap(draft.before),mind.displayMap(draft.map,draft.topicId),performance.now());

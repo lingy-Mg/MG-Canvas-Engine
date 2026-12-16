@@ -140,8 +140,8 @@ function MarkdownControls({model}:ModelProps){
     <Group name="list" label="段落列表">{(["bullet","number"] as const).map(k=><Choice key={k} label={blocks[k]} data-list={k} pressed={md.block===k}
       disabled={!md.canBlock} onClick={()=>model.markdown({block:md.block===k?"paragraph":k})}>{k==="bullet"?"•":"1."}</Choice>)}</Group>
     <Group name="link" label="链接"><Menu model={model} name="link" label="插入或编辑链接" disabled={!md.canLink}>链接</Menu></Group>
-    <Sizes model={model}/><QuickPaint model={model} ink/><QuickPaint model={model} ink={false}/>
-    <Group name="paper" label="整篇外观"><Menu model={model} name="paper" label="整篇文档外观">外观</Menu></Group></>;
+    {!model.inspectorOpen&&<><Sizes model={model}/><QuickPaint model={model} ink/><QuickPaint model={model} ink={false}/>
+      <Group name="paper" label="整篇外观"><Menu model={model} name="paper" label="整篇文档外观">外观</Menu></Group></>}</>;
 }
 export function FormatControls({model}:ModelProps){
   const t=model.target;if(!t)return null;

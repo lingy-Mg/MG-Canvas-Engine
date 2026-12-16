@@ -2118,7 +2118,10 @@ def verify_layer_order(page, invoke):
     expect(menu.get_by_role("menuitem", name="图层顺序")).to_be_visible()
     page.keyboard.press("Escape")
     enabled = picture.get("shadow", True)
-    expect(shadow).to_have_attribute("aria-pressed", str(enabled).lower())
+    toolbar = page.locator("#text-format-bar")
+    toggle = page.locator("#toggle-mind-properties")
+    expect(toolbar).to_be_hidden()
+    assert panel.locator('[name="imageShadow"]').is_checked() == enabled
     ratio = panel.locator('[name="imageLock"]')
     width, height = panel.locator('[name="imageWidth"]'), panel.locator('[name="imageHeight"]')
     expect(width).to_be_hidden()
@@ -2134,19 +2137,26 @@ def verify_layer_order(page, invoke):
     expect(width).to_have_value("210")
     expect(height).to_have_value("155")
     ratio.uncheck()
-    expect(page.locator("#text-format-bar").get_by_role("button", name="锁定比例")).to_have_attribute("aria-pressed", "false")
+    toggle.click()
+    expect(toolbar.get_by_role("button", name="锁定比例")).to_have_attribute("aria-pressed", "false")
+    toggle.click()
+    expect(toolbar).to_be_hidden()
     height.fill("100")
     expect(width).to_have_value("210")
     height.press("Control+z")
     canvas.press("Control+z")
     expect(ratio).to_be_checked()
+    toggle.click()
+    expect(shadow).to_have_attribute("aria-pressed", str(enabled).lower())
     shadow.click()
     expect(shadow).to_have_attribute("aria-pressed", str(not enabled).lower())
     assert panel.locator('[name="imageShadow"]').is_checked() != enabled
     assert check_order("picture", "memo", "guide")["document"]["objects"]["picture"].get("shadow", True) != enabled
     canvas.press("Control+z")
     expect(shadow).to_have_attribute("aria-pressed", str(enabled).lower())
-    page.locator("#text-format-bar").get_by_role("button", name="旋转 90°").click()
+    toggle.click()
+    expect(toolbar).to_be_hidden()
+    panel.get_by_role("button", name="旋转 90°").click()
     rotated = check_order("picture", "memo", "guide")["document"]["objects"]["picture"]
     assert abs(rotated["rotation"] - picture["rotation"] - 1.5707963268) < 1e-6
     canvas.press("Control+z")
@@ -2279,6 +2289,22 @@ def verify_flow_properties(page, invoke):
     print("Verified node presets, precision edits, multi-selection, text alignment and all eight arrangement actions.")
 
 
+def check_tool_spacing(page):
+    page.evaluate("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+    boxes = page.evaluate("""() => [...document.querySelectorAll(
+        '#canvas-navigation,#mind-workbench:not([data-open]),#text-format-bar,#mind-tools,#ink-tools,#path-tools,' +
+        '#mind-quick-panel,#main-tools,#desktop-theme-toggle,#desktop-announcement-toggle,#toggle-mind-properties,' +
+        '#flow-help,.card-editor'
+    )].filter(e => e.checkVisibility()).map(e => {
+        const {left,top,right,bottom} = e.getBoundingClientRect();
+        return {id:e.id,left,top,right,bottom};
+    })""")
+    for i, a in enumerate(boxes):
+        for b in boxes[:i]:
+            assert max(a["left"]-b["right"], b["left"]-a["right"],
+                       a["top"]-b["bottom"], b["top"]-a["bottom"]) >= 4, (page.viewport_size, a, b)
+
+
 def verify_mixed_tools(page, invoke):
     page.set_viewport_size({"width": 1280, "height": 800})
     shape = dict(project_payload(FIXTURE.read_bytes())["document"]["objects"]["flow-submit"], id="step",
@@ -2316,13 +2342,48 @@ def verify_mixed_tools(page, invoke):
         assert panel.evaluate("e => e.scrollWidth <= e.clientWidth")
         assert panel.locator("#mind-panel-fields").evaluate("e => e.scrollWidth <= e.clientWidth")
 
+    toggle = page.locator("#toggle-mind-properties")
+    def actions_only(*labels):
+        expect(panel).to_be_visible()
+        expect(bar.locator(".format-strip button:visible")).to_have_text(list(labels))
+        expect(bar.locator("[data-format-group]")).to_have_count(0)
+
+    # Default responsive mode, including a still-open palette as the inspector returns.
+    select(443, 302, "便签")
+    page.set_viewport_size({"width": 860, "height": 737})
+    expect(panel).to_be_hidden()
+    page.locator("#fit").click()
+    bar.get_by_role("button", name="更多纸色").click()
+    page.set_viewport_size({"width": 954, "height": 737})
+    actions_only("编辑便签")
+    expect(page.locator("#format-options")).to_be_hidden()
+    check_tool_spacing(page)
+    toggle.click()
+    toggle.click()
+    for w, h in [(860, 650), (740, 650), (400, 420), (360, 645)]:
+        page.set_viewport_size({"width": w, "height": h})
+        page.locator("#fit").click()
+        actions_only("编辑便签")
+        check_tool_spacing(page)
+    bar.get_by_role("button", name="编辑便签").click()
+    expect(panel).to_be_hidden()
+    expect(page.locator(".card-input")).to_be_focused()
+    expect(bar.locator('[data-format-group="size"]')).to_be_visible()
+    page.keyboard.press("Escape")
+    actions_only("编辑便签")
+    page.set_viewport_size({"width": 1280, "height": 800})
+    page.locator("#fit").click()
     select(90, 110, "文档")
     page.locator("#fit").click()
+    actions_only("编辑文档")
     expect(bar.locator('[data-format-group="block"]')).to_have_count(0)
     expect(panel.locator('[name="contentSize"]')).to_be_hidden()
     panel.locator('[data-custom="content-type"] > summary').click()
     panel.locator('[name="contentSize"]').fill("20")
+    toggle.click()
     expect(bar.get_by_role("button", name="20 像素")).to_have_attribute("aria-pressed", "true")
+    toggle.click()
+    actions_only("编辑文档")
     assert item("doc")["content"]["fontSize"] == 20
     panel.get_by_role("button", name="增大字号").click()
     assert item("doc")["content"]["fontSize"] == 21
@@ -2333,7 +2394,16 @@ def verify_mixed_tools(page, invoke):
     canvas.press("Control+z")
     bar.get_by_role("button", name="编辑文档").click()
     expect(bar.locator('[data-format-group="block"]')).to_be_visible()
+    expect(bar.locator('[data-format-group="inline"]')).to_be_visible()
+    expect(bar.locator('[data-format-group="size"],[data-quick-paint],[data-menu="paper"]')).to_have_count(0)
     expect(page.locator(".markdown-field")).to_contain_text("换书日")
+    page.set_viewport_size({"width": 400, "height": 420})
+    expect(panel).to_be_hidden()
+    page.locator("#fit").click()
+    check_tool_spacing(page)
+    page.set_viewport_size({"width": 1280, "height": 800})
+    expect(panel).to_be_visible()
+    page.locator("#fit").click()
     page.keyboard.press("End")
     page.keyboard.insert_text("物资")
     theme = page.locator("#desktop-theme-toggle")
@@ -2355,6 +2425,13 @@ def verify_mixed_tools(page, invoke):
     assert item("doc")["label"] == card["label"]
     select(450, 130, "表格")
     expect(panel.locator("#mind-panel-topic")).to_have_text("第 2 行 · 第 1 列")
+    actions_only("编辑单元格", "选择整表")
+    bar.get_by_role("button", name="编辑单元格").click()
+    expect(bar).to_be_hidden()
+    page.keyboard.press("Control+b")
+    expect(panel.locator('[name="contentBold"]')).to_be_checked()
+    page.keyboard.press("Control+b")
+    page.keyboard.press("Escape")
     panel.locator('[name="contentBold"]').check()
     panel.locator('[data-custom="paper"] summary').click()
     panel.locator('[name="contentBackground"]').fill("#cceee1")
@@ -2362,6 +2439,7 @@ def verify_mixed_tools(page, invoke):
     assert cells[1][0]["style"] == {"fontWeight": 700, "background": "#cceee1"}
     assert all("style" not in c for row in cells for c in row if c["text"] != "小张")
     bar.get_by_role("button", name="选择整表").click()
+    actions_only("编辑单元格")
     expect(panel.locator("#mind-panel-topic")).to_have_text("整表 · 3 行 × 2 列")
     assert panel.locator('[name="contentBold"]').evaluate("e => e.indeterminate")
     expect(panel.locator('[name="contentBackground"]')).to_have_value("")
@@ -2395,22 +2473,47 @@ def verify_mixed_tools(page, invoke):
     original_note = item("note")
     panel.get_by_role("button", name="便签纸色 · 无底色", exact=True).click()
     assert item("note") == dict(original_note, fill="transparent", strokeWidth=0)
+    toggle.click()
     expect(bar.locator('[data-paint-value="transparent"]')).to_have_attribute("aria-pressed", "true")
+    toggle.click()
     panel.locator('[data-custom="content-type"] > summary').click()
     panel.locator('[data-text-color="#3567bd"]').click()
     assert item("note")["content"]["color"] == "#3567bd"
+    toggle.click()
     expect(bar.get_by_role("button", name="字色 · 蓝色", exact=True)).to_have_attribute("aria-pressed", "true")
+    toggle.click()
     canvas.press("Control+z")
     canvas.press("Control+z")
     assert item("note") == original_note
+    actions_only("编辑便签")
     panel.locator('[data-paint-value="#cde5fd"]').click()
+    toggle.click()
     expect(bar.locator('[data-paint-value="#cde5fd"]')).to_have_attribute("aria-pressed", "true")
+    expect(bar.locator('[data-format-group="size"] input')).to_have_value("19")
+    bar.get_by_role("button", name="更多纸色").click()
+    expect(page.locator("#format-options")).to_be_visible()
+    canvas.press("Alt+F10")
+    actions_only("编辑便签")
+    expect(page.locator("#format-options")).to_be_hidden()
+    canvas.press("Control+b")
+    expect(panel.locator('[name="contentBold"]')).to_be_checked()
+    canvas.press("Control+z")
+    bar.get_by_role("button", name="编辑便签").click()
+    expect(bar).to_be_hidden()
+    page.keyboard.press("Control+b")
+    expect(panel.locator('[name="contentBold"]')).to_be_checked()
+    expect(page.locator(".card-input")).to_be_focused()
+    page.keyboard.press("Escape")
+    assert item("note")["content"]["fontWeight"] == 700
+    canvas.press("Control+z")
+    actions_only("编辑便签")
     panel.locator('[name="contentAlign"][value="center"]').check()
     assert item("note")["fill"] == "#cde5fd" and item("note")["content"]["align"] == "center"
     panel.locator('[name="contentStrike"]').check()
     assert item("note")["content"]["strike"]
     canvas.press("Control+z")
     select(230, 375, "独立文字")
+    actions_only("编辑文字")
     panel.locator('[data-custom="text-type"] > summary').click()
     expect(panel.locator('[name="textSize"]')).to_be_visible()
     expect(panel.locator('[name="contentSize"]')).to_have_count(0)
@@ -2432,8 +2535,12 @@ def verify_mixed_tools(page, invoke):
     expect(panel.locator('[name="textColor"]')).to_have_value("")
     select(230, 375, "独立文字")
     bar.get_by_role("button", name="编辑文字").click()
+    expect(bar).to_be_hidden()
+    page.keyboard.press("Control+b")
+    expect(panel.locator('[name="textWeight"][value="700"]')).to_be_checked()
     page.keyboard.press("Escape")
     select(480, 435, "连接线")
+    actions_only("编辑标签")
     panel.locator('[data-custom="line"] summary').click()
     for name, value, key in (("connectorPattern", "dashDot", "linePattern"), ("connectorArrow", "both", "arrow"),
                              ("connectorHead", "stealth", "arrowhead")):
@@ -2459,6 +2566,7 @@ def verify_mixed_tools(page, invoke):
     panel.locator('[data-scope="ends"]').click()
     expect(panel.get_by_role("heading", name="手动拐点")).to_be_hidden()
     select(55, 370, "流程节点")
+    actions_only("编辑文字", "连接")
     expect(panel.locator("[data-scope]")).to_have_text(["外观", "节点文字"])
     radius = panel.locator('[name="radius"]')
     expect(radius).to_be_hidden()
@@ -2600,6 +2708,7 @@ def verify_mindmap_completion(page, invoke):
     expect(page.locator("#tool-select")).to_have_attribute("aria-pressed", "true")
     expect(page.locator("#tool-mind")).to_have_attribute("aria-pressed", "false")
     verify_dock_keys(page, "mind-tools", ["Tab", "Enter", "F2", "Esc"])
+    check_tool_spacing(page)
     expect(panel.locator("#mind-panel-topic")).to_have_text("随访")
     expect(panel.locator("[data-scope]")).to_have_text(["主题", "分支", "整图"])
     arrange = page.locator('[data-desktop-menu="arrange"]')
@@ -2632,6 +2741,18 @@ def verify_mindmap_completion(page, invoke):
     expect(center).to_be_checked()
     assert project_payload(invoke("snapshot")["encoded"])["document"]["objects"]["map"] == mindmap
     panel.locator('[data-scope="map"]').click()
+    expect(panel.locator('[name="mindLayout"][value="right"]')).to_be_checked()
+    panel.locator('[name="mindLayout"][value="grid"]').check()
+    expect(panel.locator('[name="gridColumns"]')).to_be_visible()
+    expect(page.locator("#mind-grid-columns")).to_be_hidden()
+    panel.locator("#close-mind-properties").click()
+    expect(page.locator("#mind-grid-columns")).to_be_visible()
+    canvas.press("Alt+F10")
+    for w, h in [(820, 720), (740, 620), (400, 420), (1280, 800)]:
+        page.set_viewport_size({"width": w, "height": h})
+        check_tool_spacing(page)
+        assert panel.locator("#mind-panel-fields").evaluate("e => e.clientHeight >= 44 && e.scrollWidth <= e.clientWidth")
+    canvas.press("Control+z")
     expect(panel.locator('[name="mindLayout"][value="right"]')).to_be_checked()
     panel.locator('[data-custom="map-geometry"] > summary').click()
     expect(panel.locator('[name="mindSpacing"]')).to_be_visible()

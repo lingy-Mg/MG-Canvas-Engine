@@ -1,5 +1,5 @@
-import {isHexPaint} from "../core/document.ts";
-import type {BoardDocument,CardObject} from "../core/document.ts";
+import {isCard,isHexPaint} from "../core/document.ts";
+import type {BoardDocument,BoardObject,CardObject} from "../core/document.ts";
 import type {CellStyle,TableObject} from "../core/table.ts";
 import {cardInk,fittedCard,isPlainSticky} from "../features/card-content.ts";
 import {formatCells,rangeEdges} from "../features/table.ts";
@@ -43,7 +43,13 @@ export function tableStructure(table:TableObject,live:LiveProperties,tables:Canv
 
 export function contentAppearance(editor:EditorSession,item:CardObject|TableObject,live:LiveProperties,tables:CanvasTables,theme:WorkspaceTheme){
   const table=item.kind==="table",sticky=!table&&item.content.kind==="sticky",range=table?tables.range:undefined;
-  const current=(d:BoardDocument)=>d.objects[item.id] as typeof item;
+  let preview:CardObject|undefined;
+  const current=(d:BoardDocument)=>preview&&d===editor.doc?preview:d.objects[item.id] as typeof item;
+  function syncDraft(draft?:BoardObject){
+    const next=isCard(draft)&&draft.id===item.id?draft:undefined;
+    if(preview?.content===next?.content&&preview?.fill===next?.fill)return;
+    preview=next;live.sync();
+  }
   function mixed(d:BoardDocument,key:keyof CellStyle){
     const value=current(d);
     return value.kind==="table"&&tables.formatting(value,range).mixed.has(key);
@@ -115,5 +121,5 @@ export function contentAppearance(editor:EditorSession,item:CardObject|TableObje
     d=>!mixed(d,"color")&&read(d).automatic,
     (d,color)=>change(d,color?{colorMode:"custom",color}:{colorMode:"auto"}));
   if(!sticky)paper();
-  return {parts,syncTheme(next:WorkspaceTheme){theme=next;live.sync();}};
+  return {parts,syncDraft,syncTheme(next:WorkspaceTheme){theme=next;live.sync();}};
 }

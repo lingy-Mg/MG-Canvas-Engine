@@ -59,6 +59,15 @@ export class TextFormatBar{
   private object=false;
   private open?:OpenOptions;
   propertiesEnabled=true;
+  private panelOpen=false;
+  get inspectorOpen(){return this.panelOpen;}
+  set inspectorOpen(open:boolean){
+    if(this.panelOpen===open)return;
+    // A resize or Alt+F10 can remove the trigger while a quick colour or font menu is open.
+    this.close();
+    this.panelOpen=open;
+    this.strip.scrollLeft=0;
+  }
   /** Desktop commands and context menus address the same live fields in the side panel. */
   showPropertySection?:(key:string)=>boolean;
   private handles:readonly {x:number;y:number}[]=[];
@@ -217,11 +226,13 @@ export class TextFormatBar{
   private renderControls(force=false){
     if(this.view.signal.aborted)return;
     const t=this.target;
-    const signature=JSON.stringify([this.object,this.dockProperties,t?.id,t?.layout,t?.values,t?.capabilities,t?.backgroundColors,t?.markdown,t?.composing,
+    const signature=JSON.stringify([this.object,this.dockProperties,this.panelOpen,t?.id,t?.layout,t?.values,t?.capabilities,t?.backgroundColors,t?.markdown,t?.composing,
       this.open?.key,this.open?.fields,this.sections.map(section=>section.parts.every(part=>part.hidden)),this.actions.map(action=>action.hidden)]);
     if(!force&&this.signature===signature)return;
     this.signature=signature;
-    this.view.toolbar({target:t,sections:this.toolbarSections,actions:this.actions,mindDock:this.dockProperties,open:this.open?.key,fieldsOpen:Boolean(this.open?.fields),
+    // Keep the live target for shortcuts even when the inspector owns its appearance controls.
+    this.view.toolbar({target:this.panelOpen&&!t?.markdown?undefined:t,inspectorOpen:this.panelOpen,
+      sections:this.toolbarSections,actions:this.actions,mindDock:this.dockProperties,open:this.open?.key,fieldsOpen:Boolean(this.open?.fields),
       apply:this.apply,markdown:this.markdown,menu:this.menu,cancelMenu:()=>{this.close();this.target?.focus();},history:this.history});
   }
   configure(owner:string,sections:ObjectSection[],actions:HTMLElement[]=[],mindDock=false){
@@ -302,6 +313,9 @@ export class TextFormatBar{
       this.close();this.strip.scrollLeft=0;
     }
     this.object=false;this.target=target;this.handles=[];this.overlapsTopic=undefined;
+    if(this.panelOpen&&!target.markdown){
+      this.present("object","所选对象工具",anchor,viewport);return;
+    }
     const label=target.layout==="markdown"?"Markdown 文档格式":target.layout==="sticky"?"便签格式":target.layout==="table"?"表格文字格式":"文字格式";
     this.present(target.layout??"generic",label,anchor,viewport);
   }
@@ -313,7 +327,7 @@ export class TextFormatBar{
     if(this.root.hidden){this.placeContext();return;}
     this.extras.hidden=!this.propertiesEnabled||!this.hasTools;
     if(this.open?.fields&&this.open.trigger&&!this.open.trigger.getClientRects().length)this.close();
-    if(this.object&&this.extras.hidden){this.root.hidden=true;return;}
+    if(layout==="object"&&this.extras.hidden){this.root.hidden=true;return;}
     this.renderControls();this.place();this.placeContext();
   }
   private placePopup(x:number,y:number,barHeight:number,bar=this.root,strip=this.strip){
@@ -349,9 +363,9 @@ export class TextFormatBar{
   private place(){
     const a=this.anchor,v=this.viewport;if(!a||!v)return;
     const margin=6,gap=12,usable=Math.max(1,v.right-v.left-2*margin);
-    const topBar=this.showPropertySection&&!this.sheet;
-    const edge=topBar?this.occupied.reduce((x,box)=>box.left>v.left+80?Math.min(x,box.left-10):x,v.right):v.right;
-    this.root.style.maxWidth=Math.min(topBar?Math.max(1,edge-v.left-16):usable,1040)+"px";
+    // Desktop tools share a CSS row with navigation. Menus still use the unobstructed canvas.
+    const topBar=Boolean(this.showPropertySection);
+    if(!topBar)this.root.style.maxWidth=Math.min(usable,1040)+"px";
     const sheet=Boolean(this.sheet&&this.open?.fields&&this.open.trigger);
     const docked=this.docked||sheet;
     this.root.toggleAttribute("data-sheet-open",sheet);
@@ -362,9 +376,7 @@ export class TextFormatBar{
     if(overflow)this.updateScroll();
     const w=this.root.offsetWidth??270,h=this.root.offsetHeight??38;
     if(topBar){
-      const x=v.left+16,y=v.top+16;
-      this.root.style.left=x+"px";this.root.style.top=y+"px";
-      this.placePopup(x,y,h);return;
+      this.placePopup(this.root.offsetLeft,this.root.offsetTop,h);return;
     }
     if(docked){
       const x=v.left+margin;
