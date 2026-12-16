@@ -2015,36 +2015,62 @@ button:disabled{cursor:default;opacity:.45}
 #desktop-announcement{
   --panel-bottom:var(--above-dock);
   position:fixed;inset:auto auto var(--panel-bottom) var(--space);margin:0;
-  width:min(332px,100vw - 2 * var(--space));max-height:calc(100dvh - var(--panel-bottom) - var(--desktop-toolbar-height) - 8px);
-  padding:12px 14px;overflow:auto;background:var(--surface);border:1px solid var(--line);color:var(--text)
+  width:min(408px,100vw - 2 * var(--space));height:min(580px,100dvh - var(--panel-bottom) - var(--desktop-toolbar-height) - 8px);
+  padding:12px 14px 6px;overflow:hidden;background:var(--surface);border:1px solid var(--line);color:var(--text)
 }
+#desktop-announcement:popover-open{display:flex;flex-direction:column}
 #announcement-title{display:flex;align-items:center;gap:8px}
 #announcement-title .ui-icon{color:var(--accent-ink)}
+#desktop-announcement .announcement-qq-toggle{display:none;margin-left:auto;color:var(--accent-ink)}
+.announcement-links{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.announcement-link{display:flex;align-items:center;background:var(--well);border-radius:var(--radius-control)}
+.announcement-link .flat{flex:1;gap:5px;color:var(--text);white-space:nowrap}
+.announcement-link .icon-button{color:var(--muted)}
+.announcement-link .ui-icon,.announcement-group .ui-icon{width:15px;height:15px}
 .announcement-group{
-  display:grid;grid-template-columns:min(50%,148px) 1fr;gap:12px;align-items:center;margin-bottom:10px;
-  padding-bottom:14px;border-bottom:1px solid var(--line)
+  display:flex;align-items:center;justify-content:center;gap:22px;
+  padding-block:14px;border-bottom:1px solid var(--line)
 }
-.announcement-qr{width:100%;height:auto;border-radius:12px;outline:1px solid var(--line);forced-color-adjust:none}
-.announcement-group strong{font-size:15px;color:var(--head)}
-.announcement-group p{margin:3px 0 8px;font-size:12px;color:var(--muted)}
-.announcement-group span{display:block;font-size:17px;font-weight:600;font-variant-numeric:tabular-nums;user-select:all}
-.announcement-group .button{min-height:32px;min-width:100px;margin-top:8px}
-.announcement-group .ui-icon,.announcement-link .ui-icon{width:16px;height:16px}
-.announcement-link{display:flex;align-items:center;gap:4px}
-.announcement-link .flat{flex:1;justify-content:start;gap:10px;height:36px;font-size:13px;color:var(--text)}
-.announcement-link .flat .ui-icon:last-child{margin-left:auto;color:var(--muted);width:14px;height:14px}
+.announcement-qr{width:111px;height:auto;border-radius:10px;outline:1px solid var(--line);forced-color-adjust:none}
+.announcement-group strong{font-size:14px;color:var(--head)}
+.announcement-group p{margin:1px 0 4px;font-size:12px;color:var(--muted)}
+.announcement-group span{display:block;font-size:16px;font-weight:600;font-variant-numeric:tabular-nums;user-select:all}
+.announcement-group .button{min-height:32px;min-width:100px;margin-top:6px}
 .announcement-feedback{position:absolute;clip-path:inset(50%)}
-.announcement-error:not(:empty){position:sticky;bottom:0;background:var(--surface);padding-top:8px;color:var(--danger);overflow-wrap:anywhere;user-select:text}
-@media(max-height:520px){
-  #desktop-announcement{padding-block:8px}
+.announcement-error:not(:empty){margin-block:6px;color:var(--danger);overflow-wrap:anywhere;user-select:text;overflow:auto}
+.announcement-log{display:flex;flex-direction:column;min-height:0;flex:1}
+.announcement-log h3{display:flex;align-items:center;gap:7px;margin:10px 4px 4px;font-size:14px;color:var(--head)}
+.announcement-log h3 .ui-icon{width:16px;height:16px;color:var(--accent-ink)}
+.announcement-entries{overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}
+.announcement-entries details+details{border-top:1px solid var(--line)}
+.announcement-entries summary{display:flex;align-items:center;gap:10px;min-height:42px;padding:6px 4px;list-style:none;border-radius:7px;outline-offset:-2px}
+.announcement-entries summary:hover{background:var(--hover)}
+.announcement-entries summary span{min-width:56px;text-align:center;color:var(--muted);font-variant-numeric:tabular-nums;font-size:12px}
+.announcement-entries details:first-child summary span{background:var(--soft);color:var(--accent-ink);border-radius:6px;padding-block:2px}
+.announcement-entries strong{flex:1;font-weight:600;overflow-wrap:anywhere}
+.announcement-entries summary .ui-icon{width:14px;height:14px;color:var(--muted)}
+.announcement-entries details[open] .ui-icon{transform:rotate(180deg)}
+.announcement-entries ul{margin:0 8px 12px 0;padding-left:23px;color:var(--secondary);line-height:1.7;user-select:text}
+.announcement-entries li+li{margin-top:5px}
+.announcement-entries li::marker{color:var(--accent-ink)}
+@media(max-width:430px),(pointer:coarse){
+  #desktop-announcement{padding-inline:8px}
+  .announcement-links{gap:3px}
+  .announcement-link .flat{padding-inline:0;font-size:11px}
+  .announcement-link .flat .ui-icon{display:none}
+}
+@media(max-height:560px){
+  #desktop-announcement{padding-block:6px;height:min(100dvh - var(--panel-bottom) - 8px,460px)}
   #desktop-announcement .overlay-heading{margin-bottom:4px}
-  #desktop-announcement :is(.icon-button,.flat){height:32px;min-height:32px}
-  .announcement-group{grid-template-columns:111px 1fr;gap:16px;margin-bottom:6px;padding-bottom:8px}
-  .announcement-group p,.announcement-group .button{margin-block:4px 0}
+  #desktop-announcement .announcement-qq-toggle{display:inline-flex}
+  #desktop-announcement:has(.announcement-qq-toggle[aria-expanded=false]) .announcement-group,
+  #desktop-announcement:has(.announcement-qq-toggle[aria-expanded=true]) .announcement-log{display:none}
+  .announcement-group{flex:1;overflow:auto;padding-block:6px;border:0;align-items:safe center}
+  .announcement-log h3{margin-block:6px 0}
 }
 @media(pointer:coarse){
   .windows-workspace{--corner-size:44px}
-  #desktop-announcement :is(.button,.icon-button,.flat){min-width:44px;min-height:44px}
+  #desktop-announcement :is(.button,.icon-button,.flat,summary){min-width:44px;min-height:44px}
 }
 .windows-workspace #main-tools .dock-history{display:none}
 .windows-workspace .main-tools .tool{

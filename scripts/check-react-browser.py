@@ -989,6 +989,34 @@ def verify_dock_keys(page, strip, labels):
         }"""), (strip, key.text_content(), page.viewport_size)
 
 
+def verify_announcement_history(panel):
+    data = json.loads((ROOT / "app/announcements.json").read_bytes())
+    log = panel.get_by_role("region", name="更新日志")
+    entries = log.locator("details")
+    expect(entries).to_have_count(len(data["history"]) + bool(data["pending"]))
+    expect(entries.first.locator("li").first).to_be_visible()
+    expect(entries.first.locator("li")).to_have_text(data["pending"] or data["history"][0]["changes"])
+    entries.first.locator("summary").click()
+    expect(entries.first.locator("ul")).to_be_hidden()
+    expect(entries.nth(1).locator("ul")).to_be_hidden()
+    entries.nth(1).locator("summary").press("Enter")
+    expect(entries.nth(1).locator("ul")).to_be_visible()
+    entries.first.locator("summary").click()
+    expect(entries.first.locator("ul")).to_be_visible()
+    expect(entries.nth(1).locator("ul")).to_be_visible()
+    links = panel.get_by_role("group", name="项目链接")
+    top = links.bounding_box()
+    last = entries.last
+    last.locator("summary").click()
+    expect(last.locator("li")).to_have_text(data["history"][-1]["changes"])
+    last.locator("li").last.scroll_into_view_if_needed()
+    expect(last.locator("li").last).to_be_in_viewport()
+    assert log.locator(".announcement-entries").evaluate(
+        "e => e.scrollTop > 0 && e.clientHeight >= 80 && e.scrollWidth <= e.clientWidth")
+    assert links.bounding_box() == top
+    expect(panel.get_by_role("button", name="使用指南", exact=True)).to_be_in_viewport()
+
+
 def verify_windows_announcement(page):
     toggle = page.get_by_role("button", name="公告", exact=True)
     panel = page.get_by_role("region", name="公告", exact=True)
@@ -1030,11 +1058,14 @@ def verify_windows_announcement(page):
     panel.get_by_role("button", name="版本下载", exact=True).click()
     expect(panel.get_by_role("alert")).to_contain_text(repo + "/releases")
     page.evaluate("delete desktopTestFiles.failLink")
+    verify_announcement_history(panel)
     close.click()
     expect(toggle).to_be_focused()
     toggle.click()
     expect(panel.get_by_role("alert")).to_be_empty()
-    page.locator("#canvas").click(position={"x": 400, "y": 100})
+    expect(panel.locator("details").first.locator("summary")).to_be_in_viewport()
+    expect(panel.locator("details").last.locator("ul")).to_be_hidden()
+    page.locator("#canvas").click(position={"x": 550, "y": 100})
     expect(panel).to_be_hidden()
 
 
@@ -1213,7 +1244,10 @@ def verify_native_shell(page):
             expect(panel).to_be_visible()
             assert panel.evaluate("e => e.scrollWidth <= e.clientWidth")
             assert panel.bounding_box()["y"] >= 0
-            panel.get_by_role("button", name="使用指南", exact=True).scroll_into_view_if_needed()
+            panel.get_by_role("button", name="QQ 交流群", exact=True).click()
+            expect(panel.get_by_role("img", name="软件交流群 QQ 加群二维码")).to_be_in_viewport()
+            panel.get_by_role("button", name="返回更新日志").click()
+            verify_announcement_history(panel)
             page.keyboard.press("Escape")
             expect(panel).to_be_hidden()
         assert toggle_box["x"] + toggle_box["width"] <= size["width"]

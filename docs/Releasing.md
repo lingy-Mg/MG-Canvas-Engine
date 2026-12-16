@@ -7,8 +7,9 @@
 每次交付打包都先使用一个更高且未交付过的版本号。本地试用包、便携包、单独交付的桌面 EXE 和正式安装包都适用。默认递增补丁号，例如 `0.2.0` 到 `0.2.1`。同一次交付的安装包和便携包共用一个版本号。
 
 1. 更新 `src-tauri/Cargo.toml` 的 `[package].version` 和 `Cargo.lock` 中 `mg-canvas-desktop` 的锁定版本。如果 Tauri 配置显式设置了 `version`，同步更新。
-2. 从更新后的源码执行 `npm run desktop:build`。若本地试用窗口占用目标 EXE，核对可执行文件的完整路径后正常关闭该构建目录的开发版窗口。遇到保存提示时先保留编辑内容，不强制结束进程。便携包使用同次构建生成的桌面和 CLI 程序。
-3. 在包名里带上新版本号。检查安装包和桌面 EXE 的 Windows 文件属性，以及 `mgcanvas.exe --version`，确认三者都显示新版本。
+2. 按下节归档软件内公告，核对版本号。
+3. 从更新后的源码执行 `npm run desktop:build`。若本地试用窗口占用目标 EXE，核对可执行文件的完整路径后正常关闭该构建目录的开发版窗口。遇到保存提示时先保留编辑内容，不强制结束进程。便携包使用同次构建生成的桌面和 CLI 程序。
+4. 在包名里带上新版本号。检查安装包和桌面 EXE 的 Windows 文件属性，以及 `mgcanvas.exe --version`，确认三者都显示新版本。
 
 从 0.2.17 起，对外交付文件名为 `Map-It-Out-X.Y.Z-windows-x64-setup.exe`，系统显示名为「图个明白 · Map It Out」。在干净的 Windows 测试账户中，给 `scripts/check-installed-desktop.ps1` 同时传入 `-PreviousInstaller` 和 `-Installer` 可验证旧安装目录、唯一卸载记录、文件关联和版本。
 
@@ -19,6 +20,20 @@
 `npm run desktop:build` 先编译独立的 x64 缩略图 DLL，再通过 `windows/thumbnail.json` 与三款工程图标一起打包。安装后检查橙色分支默认值、图标切换、打开和关闭缩略图后保存同一画板的效果，以及覆盖升级后两项偏好是否保留。资源管理器需允许显示缩略图。只运行便携版或测试实例时，文件关联设置不可用。
 
 架构说明中的两张离线编辑器来自 `docs/fixtures/MG-Canvas-Project-Architecture.mgcanvas` 和 `docs/fixtures/MG-Canvas-Rendering-Engine.mgcanvas`。运行 `npm run build` 后，分别使用 `node scripts/mgcanvas.mjs preview --file <工程路径> --out <新文件路径>` 生成 HTML，在断网条件下核对画板和标识，再更新同名的文档附件。保留 `preview/` 里的冻结版本。
+
+## 归档软件内公告
+
+开发时由修改代码的 AI 按 [项目指令](../AGENTS.md#ai-维护软件内公告) 撰写中文说明，用 `node scripts/announcements.mjs add "更新说明"` 追加到 [公告数据](../app/announcements.json) 的 `pending`。程序随包读取这些文字，离线可用，不会在用户电脑上调用 AI。首次收录的历史根据仓库提交和本地打包记录整理，未能核实的版本跳过。
+
+每次 Windows 交付都核对上次打包后的改动。补齐、合并待发布说明后，执行以下命令，将标题和版本号换成本次实际内容。
+
+```sh
+node scripts/announcements.mjs archive "版本标题"
+node --test tests/publish.test.ts
+node scripts/publish.mjs --check-version X.Y.Z
+```
+
+归档读取 Cargo 版本，把累计的说明放到 `history` 首位并清空 `pending`。旧公告保留原文，同一版本的其他产物复用这次归档。将公告数据随版本号提交。正式发布和标签检查都会核对最新公告版本，并拒绝遗留的待发布条目。
 
 ## 准备版本并发布
 

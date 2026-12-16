@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { validateAnnouncements } from "./announcements.mjs";
 
 const repository = "lingy-Mg/MG-Canvas-Engine";
 const workflow = "windows.yml";
@@ -38,6 +39,7 @@ function checkVersion() {
   if (!crate || [cargoVersion, lockedVersion, tauriVersion].some((value) => value !== version)) {
     throw new Error(`版本须与 Cargo.toml、Cargo.lock 和 Tauri 有效版本一致（期望 ${version}，实际 ${cargoVersion} / ${lockedVersion} / ${tauriVersion}）。`);
   }
+  validateAnnouncements(JSON.parse(read("../app/announcements.json")), version);
 }
 
 function publish() {
