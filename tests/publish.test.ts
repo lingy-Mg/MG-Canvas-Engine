@@ -17,6 +17,15 @@ test("release versions fit Android version codes without overlapping the next mi
 });
 
 const bash = process.platform === "win32" ? join(process.env.ProgramFiles ?? "C:\\Program Files", "Git", "bin", "bash.exe") : "/bin/bash";
+test("only the Windows installer requests the mgcanvas CLI binary", () => {
+  const read = (name: string) => readFileSync(new URL("../" + name, import.meta.url), "utf8");
+  assert.match(read("src-tauri/Cargo.toml"), /name = "mgcanvas"\s+path = "src\/bin\/mgcanvas.rs"\s+required-features = \["windows-cli"\]/);
+  assert.match(JSON.parse(read("package.json")).scripts["desktop:build"], /--features windows-cli\b/);
+  const mac = read(".github/workflows/windows.yml").match(/^ +npm run tauri -- build .*universal-apple-darwin.*$/m)?.[0] ?? "";
+  assert.match(mac, /--no-default-features/);
+  assert.doesNotMatch(mac, /windows-cli/);
+});
+
 test("release job requires three matching packages and checksums before creating one release",
   {skip: !existsSync(bash)}, t => {
     const workflow = readFileSync(new URL("../.github/workflows/windows.yml", import.meta.url), "utf8").replaceAll("\r\n", "\n");

@@ -233,7 +233,7 @@ jobs:
           rustup toolchain install 1.97.1 --profile minimal --target aarch64-apple-darwin,x86_64-apple-darwin
           rustup override set 1.97.1
           npm ci
-          npm run tauri -- build --ci --target universal-apple-darwin --bundles dmg -- --locked
+          npm run tauri -- build --ci --target universal-apple-darwin --bundles dmg -- --locked --no-default-features
           images=(src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg)
           [[ ${#images[@]} == 1 && -s "${images[0]}" ]]
           mount="$RUNNER_TEMP/verify-dmg"
@@ -243,6 +243,7 @@ jobs:
           apps=("$mount"/*.app)
           [[ ${#apps[@]} == 1 ]]
           codesign --verify --deep --strict "${apps[0]}"
+          [[ ! -e "${apps[0]}/Contents/MacOS/mgcanvas" ]]
           plist="${apps[0]}/Contents/Info.plist"
           executable=$(plutil -extract CFBundleExecutable raw "$plist")
           lipo "${apps[0]}/Contents/MacOS/$executable" -verify_arch arm64 x86_64

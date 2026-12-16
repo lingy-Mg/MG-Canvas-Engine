@@ -1,6 +1,6 @@
 [package]
 name = "mg-canvas-desktop"
-version = "0.2.51"
+version = "0.2.52"
 edition = "2021"
 description = "图个明白桌面工作台 · Map It Out desktop workbench"
 default-run = "mg-canvas-desktop"
@@ -14,6 +14,7 @@ crate-type = ["cdylib", "rlib"]
 [[bin]]
 name = "mgcanvas"
 path = "src/bin/mgcanvas.rs"
+required-features = ["windows-cli"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -49,4 +50,6 @@ windows-sys = { version = "0.61", features = [
 base64 = "0.22"
 
 [features]
+default = ["windows-cli"]
+windows-cli = []
 custom-protocol = ["tauri/custom-protocol"]
