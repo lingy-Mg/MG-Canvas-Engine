@@ -135,13 +135,15 @@ fn manual_forward_accepts_tcp_address_without_url_or_credentials() {
 }
 
 async fn receive(room: &Sharing, id: &str) -> Value {
-    timeout(
+    let batch = timeout(
         Duration::from_secs(3),
         room.handle(Action::Receive { id: id.into() }),
     )
     .await
     .unwrap()
-    .unwrap()
+    .unwrap();
+    assert_eq!(batch.as_array().unwrap().len(), 1);
+    batch[0].clone()
 }
 
 fn local(port: u16, key: [u8; 32], v6: bool) -> Invite {
@@ -356,5 +358,179 @@ fn local_members_require_a_live_host_and_a_single_use_window_invitation() {
         host.reset();
         assert!(host.local_member("test").is_err());
         assert_eq!(receive(&guest, "guest").await["kind"], "left");
+    });
+}
+
+#[test]
+fn preview_fanout_skips_the_author_and_preserves_document_chunks() {
+    pipe::runtime().unwrap().block_on(async {
+        let host = Sharing::default();
+        host.start(
+            "H".into(),
+            Mode::Host {
+                local_only: true,
+                forward: None,
+            },
+        )
+        .unwrap();
+        let join = |id: &str| {
+            let guest = Sharing::default();
+            guest
+                .start(id.into(), Mode::Join(host.local_member("H").unwrap()))
+                .unwrap();
+            guest
+        };
+        let a = join("A");
+        assert_eq!(receive(&a, "A").await["realtime"], true);
+        assert_eq!(receive(&host, "H").await["peer"], 1);
+        let b = join("B");
+        assert_eq!(receive(&b, "B").await["realtime"], true);
+        assert_eq!(receive(&host, "H").await["peer"], 2);
+        let preview = |id: &str| Action::Preview {
+            id: id.into(),
+            member: 1,
+            data: "[1,0,3,4,0]".into(),
+        };
+        a.handle(preview("A")).await.unwrap();
+        let event = receive(&host, "H").await;
+        assert_eq!(
+            event,
+            json!({"kind":"preview","peer":1,"data":"[[1,0,3,4,0]]"})
+        );
+        let chunk = format!("+{}", "节点".repeat(40000));
+        for data in [&chunk[..], ".last"] {
+            host.handle(Action::Send {
+                id: "H".into(),
+                peer: 2,
+                data: data.into(),
+            })
+            .await
+            .unwrap();
+            if data.starts_with('+') {
+                assert_eq!(receive(&b, "B").await["data"], chunk);
+                host.handle(Action::Ready {
+                    id: "H".into(),
+                    peer: 2,
+                })
+                .await
+                .unwrap();
+                assert_eq!(receive(&b, "B").await["kind"], "preview");
+                // B sees A before the host even polls IPC.
+                a.handle(preview("A")).await.unwrap();
+                assert_eq!(receive(&b, "B").await["data"], "[[1,0,3,4,0]]");
+                assert_eq!(receive(&host, "H").await["kind"], "preview");
+            }
+        }
+        assert_eq!(receive(&b, "B").await["data"], ".last");
+        host.handle(Action::Send {
+            id: "H".into(),
+            peer: 1,
+            data: ".commit".into(),
+        })
+        .await
+        .unwrap();
+        assert_eq!(receive(&a, "A").await["data"], ".commit");
+        host.handle(Action::Disconnect {
+            id: "H".into(),
+            peer: 2,
+        })
+        .await
+        .unwrap();
+        assert_eq!(receive(&b, "B").await["kind"], "left");
+    });
+}
+
+#[test]
+fn full_room_keeps_a_fast_reader_live_while_the_host_ui_and_other_readers_stall() {
+    pipe::runtime().unwrap().block_on(async {
+        let host = Sharing::default();
+        host.start(
+            "H".into(),
+            Mode::Host {
+                local_only: true,
+                forward: None,
+            },
+        )
+        .unwrap();
+        let mut guests = Vec::new();
+        for member in 1..=MAX_CONNECTIONS {
+            let guest = Sharing::default();
+            guest
+                .start("G".into(), Mode::Join(host.local_member("H").unwrap()))
+                .unwrap();
+            assert_eq!(receive(&guest, "G").await["realtime"], true);
+            assert_eq!(receive(&host, "H").await["peer"], member);
+            host.handle(Action::Ready {
+                id: "H".into(),
+                peer: member as u32,
+            })
+            .await
+            .unwrap();
+            guests.push(guest);
+        }
+        let sample = |x| format!("[1,0,{x},0,0]");
+        let send = |data| Action::Preview {
+            id: "G".into(),
+            member: 1,
+            data,
+        };
+        // Only member 2 polls. The other readers will fill their bounded IPC
+        // queues and must continue to coalesce instead of delaying member 2.
+        for x in 1..=96 {
+            guests[0].handle(send(sample(x))).await.unwrap();
+            assert_eq!(
+                receive(&guests[1], "G").await["data"],
+                format!("[{}]", sample(x))
+            );
+            if x == 64 {
+                host.handle(Action::Send {
+                    id: "H".into(),
+                    peer: MAX_CONNECTIONS as u32,
+                    data: ".committed".into(),
+                })
+                .await
+                .unwrap();
+            }
+        }
+        let last = format!("[{}]", sample(96));
+        assert_eq!(receive(&host, "H").await["data"], last);
+        let mut edits = 0;
+        let mut samples = 0;
+        timeout(Duration::from_secs(3), async {
+            loop {
+                let batch = guests
+                    .last()
+                    .unwrap()
+                    .handle(Action::Receive { id: "G".into() })
+                    .await
+                    .unwrap();
+                for event in batch.as_array().unwrap() {
+                    if event["kind"] == "data" {
+                        assert_eq!(event["data"], ".committed");
+                        edits += 1;
+                    } else {
+                        samples += 1;
+                        if event["data"] == last {
+                            return;
+                        }
+                    }
+                }
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(edits, 1);
+        assert!(samples < 96);
+        // An invalid member ID must terminate only its sender.
+        guests[0].handle(send("[2]".into())).await.unwrap();
+        assert_eq!(receive(&host, "H").await, json!({"kind":"left","peer":1}));
+        host.handle(Action::Send {
+            id: "H".into(),
+            peer: 2,
+            data: ".still-live".into(),
+        })
+        .await
+        .unwrap();
+        assert_eq!(receive(&guests[1], "G").await["data"], ".still-live");
     });
 }

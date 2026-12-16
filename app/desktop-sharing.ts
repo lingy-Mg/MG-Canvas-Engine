@@ -1,17 +1,18 @@
 import {invoke} from "@tauri-apps/api/core";
 import {allocateId} from "../core/id.ts";
 import {isImageAsset} from "../core/document.ts";
+import type {BoardDocument} from "../core/document.ts";
 import {screenToWorld} from "../core/geometry.ts";
 import type {Point} from "../core/geometry.ts";
-import {changeAssets,GuestBoard,HostBoard,openSnapshot} from "../platform/shared-board.ts";
-import type {Decision,Proposal,SharedEditor,Snapshot} from "../platform/shared-board.ts";
-import {ShareStream} from "../platform/share-stream.ts";
+import {compactChange,GuestBoard,HostBoard,openSnapshot,probeChange} from "../platform/shared-board.ts";
+import type {Ack,Decision,Proposal,SharedEditor,Snapshot} from "../platform/shared-board.ts";
+import {EditInbox,ShareStream} from "../platform/share-stream.ts";
 import {decodeBrowserImage,releaseBitmap} from "./image-cache.ts";
 import type {ProjectPackage} from "../platform/project.ts";
 import type {WorkspaceUI} from "./react/workspace-ui.ts";
 import {idleShare,invitationLink,mountSharing} from "./react/DesktopSharing.tsx";
 export {sketch} from "./share-presence.ts";
-import {projectPointer,readPresence} from "./share-presence.ts";
+import {decodePointers,encodePointer,PointerTrack,readPresence} from "./share-presence.ts";
 import type {Presence} from "./share-presence.ts";
 
 type External={ip:string;port:number};
@@ -26,7 +27,7 @@ export type ShareView={
   autoMap?:boolean;localOnly?:boolean;mapping?:Report|{state:"starting"|"stopping"};
   manual?:{address:string;pending?:boolean;error?:string;applied?:Applied};
 };
-type NativeEvent={kind:"connected"|"left";peer:number}|{kind:"data";peer:number;data:string}
+type NativeEvent={kind:"connected";peer:number;realtime:boolean}|{kind:"left";peer:number}|{kind:"data"|"preview";peer:number;data:string}
   |{kind:"mapping";report:Report};
 type Hooks=SharedEditor&{
   ui:WorkspaceUI;canvas:HTMLCanvasElement;viewport:HTMLElement;signal:AbortSignal;
@@ -37,8 +38,8 @@ type Message=Record<string,unknown>;
 type Room={
   events:AbortController;
   id:string;generation:symbol;host?:HostBoard;guest?:GuestBoard;
-  streams:Map<number,ShareStream>;pointers:Map<number,Presence>;
-  queue:{peer:number;message:Message}[];buffered:number;
+  streams:Map<number,ShareStream>;pointers:Map<number,PointerTrack>;
+  inbox:EditInbox<Message>;outgoing:Map<number,string>;lastPointer?:string;
 };
 const command=<T=void>(kind:string,args:object={})=>invoke<T>("desktop_share",{action:{kind,...args}});
 const validMember=(v:unknown):v is number=>typeof v==="number"&&Number.isSafeInteger(v)&&v>=0&&v<=0xffffffff;
@@ -50,7 +51,8 @@ export function attachSharing(hooks:Hooks){
   const {view,pointers,dispose}=mountSharing(ui,hooks.viewport);
   const dialog=document.getElementById("desktop-share-panel") as HTMLDialogElement;
   let room:Room|undefined,applying=false,pendingGeneration=editor.generation;
-  let noticeTimer=0,drainTimer=0,joinTimer=0,pointerTimer=0,copyTimer=0;
+  let noticeTimer=0,joinTimer=0,pointerFrame=0,paintFrame=0,copyTimer=0,lastSample=0;
+  const reducedMotion=window.matchMedia("(prefers-reduced-motion: reduce)");
   let mouse:Point|undefined,pressed=false;
   const display=(changes:Partial<ShareView>)=>view.set({...view.read(),...changes});
   const notify=(notice:string)=>{
@@ -59,13 +61,28 @@ export function attachSharing(hooks:Hooks){
   };
   const show=()=>{if(!dialog.open)dialog.showModal();};
   const paint=()=>{
-    if(!room)return;
-    pointers.set(Array.from(room.pointers,([member,p])=>projectPointer(member,p,editor.camera)));
+    if(!room||paintFrame)return;
+    paintFrame=requestAnimationFrame(()=>{
+      paintFrame=0;
+      if(!room)return;
+      const now=performance.now(),camera=editor.camera;
+      let moving=false;
+      const positions=Array.from(room.pointers.values(),track=>{
+        const pointer=track.project(camera,now);
+        moving||=track.moving;
+        return pointer;
+      });
+      const old=pointers.read();
+      if(old.length!==positions.length||positions.some((p,i)=>p!==old[i]))pointers.set(positions);
+      if(moving)paint();
+    });
   };
   function stop(reason?:string){
     const old=room;
     if(view.read().mode==="invitation")void command("cancel").catch(()=>{});
-    room=undefined;clearTimeout(drainTimer);clearTimeout(joinTimer);clearTimeout(pointerTimer);clearTimeout(copyTimer);pointerTimer=0;
+    room=undefined;clearTimeout(joinTimer);clearTimeout(copyTimer);
+    cancelAnimationFrame(pointerFrame);cancelAnimationFrame(paintFrame);pointerFrame=paintFrame=lastSample=0;
+    old?.inbox.close();old?.outgoing.clear();
     old?.events.abort();mouse=undefined;pressed=false;
     for(const stream of old?.streams.values()??[])stream.close();
     if(old)void command("stop",{id:old.id}).catch(()=>{});
@@ -81,8 +98,10 @@ export function attachSharing(hooks:Hooks){
     if(!r||applying)return;
     if(r.generation!==editor.generation){stop("已切换画板，共享已结束。");return;}
     try{
-      const decision=r.host?.local();
-      if(decision)broadcast(r,decision);
+      if(r.host){
+        const before=r.host.document,decision=r.host.local();
+        if(decision?.kind==="commit")publish(r,before,decision);
+      }
       const edit=r.guest?.local();
       if(edit)r.streams.get(0)?.send(edit);
     }catch{stop("无法同步这次修改。已停止共享并保留当前画板。");}
@@ -94,12 +113,19 @@ export function attachSharing(hooks:Hooks){
     schedulePointer();
   }
 
-  function broadcast(r:Room,message:object,pointer?:number){
-    for(const [id,stream] of r.streams)if(id!==pointer)stream.send(message,pointer);
+  function publish(r:Room,before:BoardDocument,message:Extract<Decision,{kind:"commit"}>,ticket?:number){
+    let legacy:string|undefined,compact:string|undefined;
+    for(const [id,stream] of r.streams){
+      if(!stream.realtime)stream.sendJSON(legacy??=JSON.stringify(message));
+      else if(id===message.author)stream.send({kind:"ack",seq:message.seq,ticket});
+      else stream.sendJSON(compact??=JSON.stringify(compactChange(before,message)));
+    }
   }
   function roster(r:Room){
     const people=[0,...r.streams.keys()];
-    display({people});broadcast(r,{kind:"members",people});
+    display({people});
+    const json=JSON.stringify({kind:"members",people});
+    for(const stream of r.streams.values())stream.sendJSON(json);
   }
   function members(r:Room,value:unknown,me:number){
     if(!Array.isArray(value)||value.length>17||!value.every(validMember)||
@@ -113,56 +139,50 @@ export function attachSharing(hooks:Hooks){
     if(!r.host){fail(r);return;}
     r.streams.get(peer)?.close();
     if(r.streams.delete(peer)){
+      r.host.leave(peer);r.inbox.remove(peer);r.outgoing.delete(peer);
       r.pointers.delete(peer);paint();roster(r);
       void command("disconnect",{id:r.id,peer}).catch(()=>{});
     }
   }
-  function connect(r:Room,peer:number){
-    const stream=new ShareStream(data=>command("send",{id:r.id,peer,data}),()=>drop(r,peer));
+  function connect(r:Room,peer:number,realtime:boolean){
+    const stream=new ShareStream(data=>command("send",{id:r.id,peer,data}),()=>drop(r,peer),realtime);
     r.streams.set(peer,stream);
     if(r.host){
       stream.send({kind:"welcome",me:peer,people:[0,...r.streams.keys()],snapshot:r.host.snapshot()});
       roster(r);
-      for(const [member,presence] of r.pointers)stream.send({kind:"pointer",member,presence},member);
-      schedulePointer();
+      if(!realtime){
+        for(const [member,track] of r.pointers)stream.send({kind:"pointer",member,presence:track.target},member);
+        r.lastPointer=undefined;schedulePointer();
+      }
     }
   }
   function apply(r:Room,peer:number,message:Message){
     applying=true;
     try{
       if(r.host){
-        const decision=r.host.receive(peer,message as Proposal);
-        if(decision.kind==="reject")r.streams.get(peer)?.send(decision);
-        else broadcast(r,decision);
+        const stream=r.streams.get(peer);
+        if(!stream)return;
+        const before=r.host.document,proposal=message as Proposal;
+        const decision=r.host.receive(peer,proposal,stream.realtime);
+        if(decision.kind==="reject")stream.send(decision);
+        else publish(r,before,decision,proposal.ticket);
       }else if(r.guest){
-        const {conflict,next}=r.guest.receive(message as Decision);
+        const {conflict,next}=r.guest.receive(message as Decision|Ack);
         if(conflict)notify("同一内容已有新修改，未能合并这次操作。已显示主持人确认的版本。");
         if(next)r.streams.get(0)?.send(next);
       }
     }finally{applying=false;}
   }
-  function drain(r:Room){
-    if(room!==r)return;
-    while(r.queue.length){
-      if(hooks.blocked()){
-        clearTimeout(drainTimer);drainTimer=window.setTimeout(()=>drain(r),60);return;
-      }
-      const {peer,message}=r.queue.shift()!;
-      if(!r.streams.has(peer))continue;
-      try{apply(r,peer,message);}catch{drop(r,peer);if(room!==r)return;}
-    }
-    r.buffered=0;
-  }
   async function checkImages(r:Room,assets:ProjectPackage["assets"]){
     for(const {meta,bytes} of assets){
       if(r!==room)return;
       if(!isImageAsset(meta))continue;
-      const image=await decodeBrowserImage(bytes,{mime:meta.mime,width:meta.pixelWidth,height:meta.pixelHeight},{signal});
+      const image=await decodeBrowserImage(bytes,{mime:meta.mime,width:meta.pixelWidth,height:meta.pixelHeight},{signal:r.events.signal});
       releaseBitmap(image.handle);
       if(image.width!==meta.pixelWidth||image.height!==meta.pixelHeight)throw Error("图片尺寸不一致。");
     }
   }
-  async function receive(r:Room,peer:number,message:Message){
+  async function receive(r:Room,peer:number,message:Message,stream:ShareStream){
     if(!r.host&&!r.guest){
       if(message.kind!=="welcome"||!validMember(message.me)||!message.me)return fail(r);
       const snapshot=message.snapshot as Snapshot;
@@ -174,33 +194,35 @@ export function attachSharing(hooks:Hooks){
       applying=true;
       try{
         hooks.adopt(project);r.generation=editor.generation;
-        r.guest=new GuestBoard(hooks,message.me,snapshot.seq);
+        r.guest=new GuestBoard(hooks,message.me,snapshot.seq,stream.realtime);
       }finally{applying=false;}
       clearTimeout(joinTimer);
       display({mode:"guest",me:message.me,message:undefined,info:undefined});
+      if(stream.realtime)stream.send({kind:"ready"});
       dialog.close();canvas.focus({preventScroll:true});notify("已加入共享画板。");
       return;
+    }
+    if(message.kind==="ready"&&r.host&&stream.realtime){
+      // The initial snapshot may have taken seconds. Seed the latest positions,
+      // never the ones that were current when encoding started.
+      await command("ready",{id:r.id,peer});
+      if(room!==r||!r.streams.has(peer))return;
+      for(const [member,track] of r.pointers)if(!r.streams.get(member)?.realtime){
+        void sendPreview(r,member,encodePointer(member,track.target));
+      }
+      r.lastPointer=undefined;schedulePointer();return;
     }
     if(message.kind==="pointer"){
       const member=r.host?peer:message.member;
       if(!validMember(member)||!view.read().people.includes(member)||member===view.read().me)return;
-      const presence=readPresence(message.presence);
-      if(presence)r.pointers.set(member,presence);else r.pointers.delete(member);
-      if(r.host)broadcast(r,{kind:"pointer",member,presence},member);
-      paint();return;
+      pointer(r,member,readPresence(message.presence));return;
     }
     if(!r.host&&message.kind==="members"){members(r,message.people,view.read().me!);return;}
-    if(r.host?message.kind!=="edit":message.kind!=="commit"&&message.kind!=="reject")throw Error();
-    if(message.kind!=="reject"){
-      const edit=message as Proposal;
-      if(edit.delta.assets.some(isImageAsset))await checkImages(r,changeAssets(edit));
-      if(room!==r||!r.streams.has(peer))return;
-    }
-    if(r.queue.length||hooks.blocked()){
-      r.buffered+=JSON.stringify(message).length;
-      if(r.buffered>80*1024*1024||r.queue.length>=256)return drop(r,peer);
-      r.queue.push({peer,message});drain(r);
-    }else apply(r,peer,message);
+    if(r.host?message.kind!=="edit":message.kind!=="commit"&&message.kind!=="reject"&&message.kind!=="ack")throw Error();
+    const edit=message as Proposal;
+    const images=(message.kind==="edit"||message.kind==="commit")&&edit.delta.assets.some(isImageAsset);
+    r.inbox.push({peer,message,size:stream.receivedLength,
+      prepare:images?()=>probeChange(edit,assets=>checkImages(r,assets)):undefined});
   }
   async function applyForward(r:Room){
     const {manual,info,autoMap}=view.read();
@@ -235,19 +257,43 @@ export function attachSharing(hooks:Hooks){
       if(text)notify(text);
     }
   }
+  function joinDeadline(r:Room){
+    clearTimeout(joinTimer);
+    joinTimer=window.setTimeout(()=>{if(room===r&&!r.guest)fail(r);},45_000);
+  }
   async function poll(r:Room){
     try{
       while(room===r){
-        const event=await command<NativeEvent>("receive",{id:r.id});
-        if(room!==r)return;
-        if(event.kind==="mapping"){mapped(event.report);continue;}
-        const {peer}=event;
-        if(event.kind==="connected")connect(r,peer);
-        else if(event.kind==="left")drop(r,peer);
-        else try{
-          const message=r.streams.get(peer)?.receive(event.data);
-          if(message)await receive(r,peer,message);
-        }catch{drop(r,peer);}
+        const events=await command<NativeEvent[]>("receive",{id:r.id});
+        let deadline=performance.now()+6;
+        for(const event of events){
+          if(performance.now()>=deadline){
+            // Do not monopolize the UI thread on a burst of validated edits.
+            await new Promise(resolve=>setTimeout(resolve,0));
+            deadline=performance.now()+6;
+          }
+          if(room!==r)return;
+          if(event.kind==="mapping"){mapped(event.report);continue;}
+          const {peer}=event;
+          if(event.kind==="connected")connect(r,peer,event.realtime);
+          else if(event.kind==="left")drop(r,peer);
+          else try{
+            const stream=r.streams.get(peer);
+            if(!stream)continue;
+            if(event.kind==="preview"){
+              if(!stream.realtime||!r.host&&!r.guest)continue;
+              const samples=decodePointers(event.data);
+              if(r.host&&(samples.length!==1||samples[0].member!==peer))throw Error();
+              for(const {member,presence} of samples){
+                if(view.read().people.includes(member)&&member!==view.read().me)pointer(r,member,presence,true);
+              }
+            }else{
+              const message=stream.receive(event.data);
+              if(!r.host&&!r.guest&&event.data.length>=16*1024)joinDeadline(r);
+              if(message)await receive(r,peer,message,stream);
+            }
+          }catch{drop(r,peer);}
+        }
       }
     }catch{fail(r);}
   }
@@ -259,7 +305,8 @@ export function attachSharing(hooks:Hooks){
     const manual=localOnly||invitation?undefined:draft.manual;
     if(manual&&!manual.address.trim())return display({manual:{...manual,error:"请填写服务器地址和外部端口。"}});
     const id=allocateId("share");
-    const r:Room={id,events:new AbortController(),generation:editor.generation,streams:new Map(),pointers:new Map(),queue:[],buffered:0};
+    const r:Room={id,events:new AbortController(),generation:editor.generation,streams:new Map(),pointers:new Map(),outgoing:new Map(),
+      inbox:new EditInbox<Message>({blocked:hooks.blocked,apply:(peer,message)=>apply(r,peer,message),failed:peer=>drop(r,peer)})};
     room=r;
     watch(r.events.signal);
     const autoMap=!localOnly&&!invitation&&!manual&&!!draft.autoMap;
@@ -273,7 +320,7 @@ export function attachSharing(hooks:Hooks){
         const {manual:applied,...base}=info;
         display({mode:"host",people:[0],me:0,info:base,manual:applied?{address:applied.forward.address,applied}:undefined});
         if(autoMap)void mapPort(r,true);
-      }else joinTimer=window.setTimeout(()=>{if(room===r&&!r.guest)fail(r);},45_000);
+      }else joinDeadline(r);
       void poll(r);
     }catch(error){
       if(room!==r)return;
@@ -284,19 +331,63 @@ export function attachSharing(hooks:Hooks){
     }
   }
 
-  function schedulePointer(){
-    if(pointerTimer||!room?.streams.size)return;
-    pointerTimer=window.setTimeout(()=>{
-      pointerTimer=0;
-      const r=room,member=view.read().me;
-      if(!r||member===undefined)return;
-      const bounds=canvas.getBoundingClientRect();
-      const at=mouse&&screenToWorld({x:mouse.x-bounds.left,y:mouse.y-bounds.top},editor.camera);
-      const presence=at?hooks.preview(at,pressed):null;
-      broadcast(r,{kind:"pointer",member,presence},member);
-    },40);
+  // At most one pending IPC call per source, regardless of fan-out or input Hz.
+  async function sendPreview(r:Room,member:number,data:string){
+    const busy=r.outgoing.has(member);
+    r.outgoing.set(member,data);
+    if(busy)return;
+    try{
+      while(room===r){
+        await command("preview",{id:r.id,member,data});
+        const next=r.outgoing.get(member);
+        if(!next||next===data)break;
+        data=next;
+      }
+    }catch{fail(r);}
+    finally{r.outgoing.delete(member);}
   }
-  const hide=()=>{if(mouse){mouse=undefined;pressed=false;schedulePointer();}};
+  function relay(r:Room,member:number,presence:Presence|null,encoded?:string,nativeRelayed=false){
+    let legacy:string|undefined,fast=false;
+    for(const [peer,stream] of r.streams){
+      if(peer===member)continue;
+      if(stream.realtime)fast=true;
+      else stream.sendJSON(legacy??=JSON.stringify({kind:"pointer",member,presence}),member);
+    }
+    if(fast&&!nativeRelayed)void sendPreview(r,member,encoded??encodePointer(member,presence));
+  }
+  function pointer(r:Room,member:number,presence:Presence|null,nativeRelayed=false){
+    const track=r.pointers.get(member),now=performance.now();
+    if(!presence)r.pointers.delete(member);
+    else if(track)track.update(presence,now,!reducedMotion.matches);
+    else r.pointers.set(member,new PointerTrack(member,presence,now));
+    if(r.host)relay(r,member,presence,undefined,nativeRelayed);
+    paint();
+  }
+  function sample(time:number){
+    pointerFrame=0;
+    const r=room,member=view.read().me;
+    if(!r?.streams.size||member===undefined||!mouse)return;
+    if(time-lastSample<14){schedulePointer();return;}
+    lastSample=time;
+    const bounds=canvas.getBoundingClientRect();
+    const at=screenToWorld({x:mouse.x-bounds.left,y:mouse.y-bounds.top},editor.camera);
+    const presence=hooks.preview(at,pressed),encoded=encodePointer(member,presence);
+    if(encoded===r.lastPointer)return;
+    r.lastPointer=encoded;
+    relay(r,member,presence,encoded);
+  }
+  function schedulePointer(){
+    if(!pointerFrame&&mouse&&room?.streams.size)pointerFrame=requestAnimationFrame(sample);
+  }
+  const hide=()=>{
+    if(!mouse)return;
+    mouse=undefined;pressed=false;
+    cancelAnimationFrame(pointerFrame);pointerFrame=0;
+    const member=view.read().me;
+    if(room&&member!==undefined){
+      room.lastPointer=undefined;relay(room,member,null);
+    }
+  };
   function watch(signal:AbortSignal){
     signal.addEventListener("abort",editor.listen(changed),{once:true});
     for(const type of ["pointerdown","pointermove","pointerup"] as const)canvas.addEventListener(type,event=>{

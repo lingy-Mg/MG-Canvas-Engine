@@ -292,15 +292,21 @@ function withGeometry(doc:BoardDocument,updates:Iterable<BoardObject>):BoardDocu
   geometryKeys.set(next,keys);
   return next;
 }
+function geometryDispatch(state:History,transaction:Transaction):HistoryResult|undefined{
+  const result=validatedGeometry(state.doc,transaction.patches);
+  if(!result)return;
+  const {doc,changeSet}=result;
+  if(doc===state.doc)return {state,changeSet};
+  return {state:asState(doc,state.revision+1,appendCapped(state.past,frame(transaction.label,state.doc,changeSet,true)),[]),changeSet};
+}
+
 /** Narrow transformation of already-validated rows. Geometry fields are revalidated,
  * and all affected bound connectors are checked against the final draft. Identity,
  * assets, ordering, routes, tree internals and structural edits use the full validator. */
-function geometryDispatch(state:History,transaction:Transaction):HistoryResult|undefined{
-  if(transaction.patches.length>128)return;
-  const doc=state.doc;
-  if(!checkedDocuments.has(doc))return;
+export function validatedGeometry(doc:BoardDocument,patches:readonly Patch[]):{doc:ValidatedDocument;changeSet:ChangeSet}|undefined{
+  if(patches.length>128||!isValidatedHistoryDocument(doc))return;
   const seen=new Set<Id>(), updates=new Map<Id,BoardObject>(),anchorIds:Id[]=[];
-  for(const patch of transaction.patches){
+  for(const patch of patches){
     if(patch.op!=="putObject"||!patch.value||typeof patch.value!=="object")return;
     const candidate=patch.value,id=candidate.id,old=objectById(doc,id);
     if(!old||seen.has(id)||!sameExceptGeometry(old,candidate))return;
@@ -324,13 +330,13 @@ function geometryDispatch(state:History,transaction:Transaction):HistoryResult|u
       continue;
     }
     if(old.kind==="connector"||old.kind==="mindmap"||old.kind==="ink"||old.kind==="path"||!isBox(candidate)||!hasIntegerGeometry(candidate))return;
-    if(old.kind==="table"&&candidate.rotation!==0||old.kind==="section"&&!validSectionBox(candidate))return;
+    if((old.kind==="table"||old.kind==="attachment")&&candidate.rotation!==0||old.kind==="section"&&!validSectionBox(candidate))return;
     const at={x:candidate.at.x,y:candidate.at.y},width=candidate.width,height=candidate.height,rotation=candidate.rotation;
     if(width===old.width&&height===old.height&&rotation===old.rotation&&equal(at,old.at))continue;
     updates.set(id,Object.freeze({...old,at:Object.freeze(at),width,height,rotation}));
     if(old.kind==="shape")anchorIds.push(id);
   }
-  if(!updates.size)return {state,changeSet:unchanged};
+  if(!updates.size)return {doc,changeSet:unchanged};
   const next=withGeometry(doc,updates.values());
   const lookup=anchorIds.length?incident(doc):linked.get(doc);
   const connectors=new Set<Id>();
@@ -344,7 +350,7 @@ function geometryDispatch(state:History,transaction:Transaction):HistoryResult|u
   if(lookup)linked.set(next,lookup);
   checkedDocuments.add(next);
   const changeSet=freezeData<ChangeSet>({...unchanged,updated:[...updates.keys()],invalidatedConnectors:[...connectors]});
-  return {state:asState(next,state.revision+1,appendCapped(state.past,frame(transaction.label,doc,changeSet,true)),[]),changeSet};
+  return {doc:next as ValidatedDocument,changeSet};
 }
 function hasChanges(change: ChangeSet): boolean {
   return Boolean(change.added.length || change.updated.length || change.removed.length || change.assetsChanged.length || change.orderChanged || change.themeChanged || change.groupsChanged);
@@ -371,7 +377,7 @@ export function diffDocuments(before: BoardDocument, after: BoardDocument): Chan
   const invalidatedMaps = new Set<Id>();
   const invalidatedConnectors = new Set<Id>();
   const movedAnchors = new Set<Id>();
-  const allIds = new Set([...before.order, ...after.order]);
+  const allIds = before.order===after.order?before.order:new Set([...before.order, ...after.order]);
   for (const id of allIds) {
     const old = objectById(before, id);
     const next = objectById(after, id);

@@ -1,12 +1,14 @@
 //! One transport per workbench. Only authenticated application frames reach the editor.
 mod invite;
 mod ports;
+mod preview;
 mod router;
 #[cfg(test)]
 mod tests;
 mod wire;
 
 pub use invite::Invite;
+use preview::Preview;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
@@ -30,7 +32,23 @@ const CLOSED: &str = "共享已结束。";
 const MAX_CONNECTIONS: usize = 16;
 const HANDSHAKE: Duration = Duration::from_secs(4);
 const IO_TIMEOUT: Duration = Duration::from_secs(35);
-type Peers = Arc<Mutex<HashMap<u32, mpsc::Sender<String>>>>;
+struct Peer {
+    reliable: mpsc::Sender<String>,
+    preview: Option<Arc<Preview>>,
+    ready: bool,
+    last: Option<Arc<str>>,
+}
+type Peers = Arc<Mutex<HashMap<u32, Peer>>>;
+
+fn fanout(peers: &HashMap<u32, Peer>, member: u32, sample: Arc<str>) {
+    for (&id, peer) in peers {
+        if id != member && peer.ready {
+            if let Some(preview) = &peer.preview {
+                preview.push(member, sample.clone());
+            }
+        }
+    }
+}
 
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
@@ -65,6 +83,15 @@ pub enum Action {
         peer: u32,
         data: String,
     },
+    Preview {
+        id: String,
+        member: u32,
+        data: String,
+    },
+    Ready {
+        id: String,
+        peer: u32,
+    },
     Receive {
         id: String,
     },
@@ -80,10 +107,29 @@ pub enum Action {
 #[derive(Serialize, Debug)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 enum Event {
-    Connected { peer: u32 },
-    Data { peer: u32, data: String },
-    Left { peer: u32 },
-    Mapping { report: router::Report },
+    Connected {
+        peer: u32,
+        realtime: bool,
+    },
+    Data {
+        peer: u32,
+        data: String,
+    },
+    Preview {
+        peer: u32,
+        data: String,
+    },
+    #[serde(skip)]
+    Latest {
+        peer: u32,
+        slot: Arc<Mutex<Option<String>>>,
+    },
+    Left {
+        peer: u32,
+    },
+    Mapping {
+        report: router::Report,
+    },
 }
 
 struct Host {
@@ -295,8 +341,31 @@ impl Sharing {
             }
             Action::Receive { id } => {
                 let events = self.current(&id, |s| s.events.clone())?;
-                let event = events.lock().await.recv().await.ok_or(CLOSED)?;
-                return Ok(json!(event));
+                // Wait for the first event only. Drain a bounded burst in FIFO
+                // order without an IPC round trip for every pointer or chunk.
+                let mut rx = events.lock().await;
+                let mut event = rx.recv().await.ok_or(CLOSED)?;
+                let mut batch = Vec::new();
+                let mut bytes = 0;
+                loop {
+                    if let Event::Latest { peer, slot } = event {
+                        let data = slot.lock().unwrap().take().ok_or(CLOSED)?;
+                        event = Event::Preview { peer, data };
+                    }
+                    if let Event::Data { data, .. } | Event::Preview { data, .. } = &event {
+                        bytes += data.len();
+                    }
+                    batch.push(event);
+                    if batch.len() >= 32 || bytes >= 256 * 1024 {
+                        break;
+                    }
+                    match rx.try_recv() {
+                        Ok(next) => event = next,
+                        Err(_) => break,
+                    }
+                }
+                drop(rx);
+                return Ok(json!(batch));
             }
             Action::Disconnect { id, peer } => {
                 self.current(&id, |s| {
@@ -304,16 +373,52 @@ impl Sharing {
                 })?;
             }
             Action::Send { id, peer, data } => {
-                if data.is_empty() || data.len() > wire::MAX_FRAME {
+                if data.is_empty() || data.starts_with('~') || data.len() > wire::MAX_FRAME {
                     return Err("共享数据过长。".into());
                 }
                 let tx = self
-                    .current(&id, |s| s.peers.lock().unwrap().get(&peer).cloned())?
+                    .current(&id, |s| {
+                        s.peers
+                            .lock()
+                            .unwrap()
+                            .get(&peer)
+                            .map(|p| p.reliable.clone())
+                    })?
                     .ok_or(CLOSED)?;
                 timeout(IO_TIMEOUT, tx.send(data))
                     .await
                     .map_err(|_| CLOSED)?
                     .map_err(|_| CLOSED)?;
+            }
+            Action::Preview { id, member, data } => {
+                if data.len() > preview::MAX_SAMPLE || !data.starts_with('[') {
+                    return Err("指针数据无效。".into());
+                }
+                self.current(&id, |s| {
+                    fanout(&s.peers.lock().unwrap(), member, data.into());
+                })?;
+            }
+            Action::Ready { id, peer } => {
+                self.current(&id, |s| {
+                    let mut peers = s.peers.lock().unwrap();
+                    let Some(target) = peers.get_mut(&peer) else {
+                        return;
+                    };
+                    if target.ready {
+                        return;
+                    }
+                    target.ready = true;
+                    let Some(preview) = target.preview.clone() else {
+                        return;
+                    };
+                    for (&member, source) in peers.iter() {
+                        if member != peer {
+                            if let Some(last) = &source.last {
+                                preview.push(member, last.clone());
+                            }
+                        }
+                    }
+                })?;
             }
         }
         Ok(Value::Null)
@@ -388,38 +493,101 @@ async fn try_endpoints(
 }
 
 async fn run_peer(peer: u32, connection: Connection, peers: Peers, events: mpsc::Sender<Event>) {
+    let realtime = connection.realtime();
     let Connection {
         socket,
         mut rx,
         mut tx,
     } = connection;
     let (mut read, mut write) = socket.into_split();
-    let (out, mut outgoing) = mpsc::channel::<String>(8);
-    peers.lock().unwrap().insert(peer, out);
-    if events.send(Event::Connected { peer }).await.is_err() {
+    let (out, mut outgoing) = mpsc::channel::<String>(3);
+    let preview = realtime.then(|| Arc::new(Preview::new(&out)));
+    peers.lock().unwrap().insert(
+        peer,
+        Peer {
+            reliable: out,
+            preview: preview.clone(),
+            // Do not consume a joining member's bandwidth with previews until
+            // they have validated and opened the initial document.
+            ready: peer == 0,
+            last: None,
+        },
+    );
+    if events
+        .send(Event::Connected { peer, realtime })
+        .await
+        .is_err()
+    {
         return;
     }
     let incoming = events.clone();
     let mut tasks = JoinSet::new();
+    let feedback = preview.clone();
+    let recipients = peers.clone();
     tasks.spawn(async move {
-        while let Ok(Ok(data)) = timeout(IO_TIMEOUT, rx.read(&mut read)).await {
-            if !data.is_empty() && incoming.send(Event::Data { peer, data }).await.is_err() {
+        let slot = Arc::new(Mutex::new(None));
+        while let Ok(Ok(mut data)) = timeout(IO_TIMEOUT, rx.read(&mut read)).await {
+            if data.is_empty() {
+                continue;
+            }
+            let event = if data.starts_with('~') {
+                let Some(ref feedback) = feedback else { break };
+                if feedback.receive(&data).is_err() {
+                    break;
+                }
+                if data.len() == 2 {
+                    continue;
+                }
+                data.drain(..2);
+                if peer == 0 {
+                    Event::Preview { peer, data }
+                } else {
+                    // A slow or backgrounded host UI must not stall pointer
+                    // delivery between guests. Never relay document messages.
+                    let Some(sample) = preview::guest_sample(peer, &data) else {
+                        break;
+                    };
+                    let mut peers = recipients.lock().unwrap();
+                    let Some(source) = peers.get_mut(&peer) else {
+                        break;
+                    };
+                    source.last = Some(sample.clone());
+                    fanout(&peers, peer, sample);
+                    drop(peers);
+                    if slot.lock().unwrap().replace(data).is_some() {
+                        continue;
+                    }
+                    Event::Latest {
+                        peer,
+                        slot: slot.clone(),
+                    }
+                }
+            } else {
+                Event::Data { peer, data }
+            };
+            if incoming.send(event).await.is_err() {
                 break;
             }
         }
     });
     tasks.spawn(async move {
         loop {
-            let data = match timeout(Duration::from_secs(10), outgoing.recv()).await {
-                Ok(Some(data)) => data,
+            let reliable = match timeout(Duration::from_secs(10), outgoing.recv()).await {
+                Ok(Some(data)) => (!data.is_empty()).then_some(data),
                 Ok(None) => break,
-                Err(_) => String::new(),
+                Err(_) => Some(String::new()),
             };
-            if !matches!(
-                timeout(IO_TIMEOUT, tx.send(&mut write, data.as_bytes())).await,
-                Ok(Ok(()))
-            ) {
-                break;
+            // At most one preview batch between consecutive reliable chunks.
+            for frame in reliable
+                .into_iter()
+                .chain(std::iter::once_with(|| preview.as_ref().and_then(|p| p.take())).flatten())
+            {
+                if !matches!(
+                    timeout(IO_TIMEOUT, tx.send(&mut write, frame.as_bytes())).await,
+                    Ok(Ok(()))
+                ) {
+                    return;
+                }
             }
         }
     });

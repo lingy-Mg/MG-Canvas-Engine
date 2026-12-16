@@ -34,7 +34,8 @@ def verify_shared_workbench(context, url, invoke, encoded):
           else queued.push(message);
         };
         bus.onmessage = ({data}) => { if (active && data.target === id) event(data.value); };
-        const send = (target,kind,data) => bus.postMessage({target,value:{kind,peer:id,data}});
+        // One upgraded guest and one v1 guest share the same host.
+        const send = (target,kind,data) => bus.postMessage({target,value:{kind,peer:id,data,realtime:id!==2&&target!==2}});
         window.shareTest = async action => {
           const {kind,peer,data} = action;
           calls.push(kind);
@@ -51,7 +52,7 @@ def verify_shared_workbench(context, url, invoke, encoded):
           if (kind === "join") {
             if ("link" in action) throw Error("A member must use its native window invitation");
             active = action.id;
-            event({kind:"connected",peer:0});send(0,"connected");
+            event({kind:"connected",peer:0,realtime:id!==2});send(0,"connected");
             return null;
           }
           if (action.id !== active) throw Error("Wrong window session");
@@ -67,8 +68,16 @@ def verify_shared_workbench(context, url, invoke, encoded):
             return;
           }
           if (kind === "openLocal") {window.openedMember = true;return;}
-          if (kind === "receive") return queued.shift() || new Promise(resolve=>{pending=resolve;});
+          if (kind === "receive") {
+            const first = queued.shift() || await new Promise(resolve=>{pending=resolve;});
+            return [first,...queued.splice(0,31)];
+          }
           if (kind === "send") send(peer,"data",data);
+          if (kind === "preview") {
+            if (id===2) throw Error("unexpected extension");
+            const other = id ? 0 : 1;
+            if (other!==action.member) send(other,"preview","["+data+"]");
+          }
           if (kind === "disconnect") send(peer,"left");
           if (kind === "stop") {active = null;for (const other of id ? [0] : [1,2]) send(other,"left");}
         };
@@ -221,12 +230,24 @@ def verify_shared_workbench(context, url, invoke, encoded):
     second.locator("#canvas").dispatch_event("pointermove", {"clientX": 240, "clientY": 205, "pointerType": "mouse"})
     expect(host.locator("#shared-pointers [data-member]")).to_have_count(2)
     expect(guest.locator("#shared-pointers [data-member='2'] text")).to_contain_text("成员 2")
+    assert "preview" in guest.evaluate("shareActivity().calls")
+    assert "preview" in host.evaluate("shareActivity().calls")
+    assert "preview" not in second.evaluate("shareActivity().calls")
     guest.mouse.down()
     guest.mouse.move(bounds["x"]+x+50, bounds["y"]+y+35, steps=5)
     expect(host.locator("#shared-pointers [data-member='1'] rect[stroke-dasharray]")).to_be_visible()
     guest.mouse.up()
     guest.mouse.move(10, 10)
     expect(host.locator("#shared-pointers [data-member='1']")).to_have_count(0)
+    moved = invoke(guest, "call", name="canvas_read", arguments={"ids": ["flow-submit"], "detail": "full"})
+    at = moved["objects"][0]["object"]["at"]
+    assert at != node["at"]
+    for page in [host, second]:
+        page.wait_for_function("""async at => {
+          const res = await desktopTest(["call",{name:"canvas_read",arguments:{ids:["flow-submit"],detail:"full"}}]);
+          const point = res.objects[0].object.at;
+          return point.x === at.x && point.y === at.y;
+        }""", arg=at, timeout=5000)
     second.locator("#desktop-share").click()
     second.locator("#share-stop").click()
     expect(host.locator("#shared-pointers [data-member='2']")).to_have_count(0)

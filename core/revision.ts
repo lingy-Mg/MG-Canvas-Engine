@@ -1,6 +1,7 @@
 import {assertDocument,contentVersion,freezeData,isId,isRecord,schemaForContent} from "./document.ts";
 import type {BoardAsset,BoardDocument,BoardObject,GroupMembers,Id,ValidatedDocument} from "./document.ts";
 import type {ChangeSet,ReplayChange} from "./history.ts";
+import {validatedGeometry} from "./history.ts";
 
 // The snapshot preceding a local append has no slot for that object.
 export const replayRevision:ReplayChange=(source,before,after,change)=>{
@@ -26,7 +27,7 @@ export function revisionBetween(before:BoardDocument,after:BoardDocument,change:
     put:[...change.updated,...change.added].map(id=>after.objects[id]),remove:change.removed,
     assets:change.assetsChanged.flatMap(id=>after.assets[id]??[]),
     drop:change.assetsChanged.filter(id=>!after.assets[id]),
-    ...(natural.some((id,i)=>id!==after.order[i])?{order:after.order}:{}),
+    ...(natural!==after.order&&natural.some((id,i)=>id!==after.order[i])?{order:after.order}:{}),
     ...(change.groupsChanged?{groups:after.flowGroups?.members??null}:{}),
     ...(change.themeChanged?{theme:after.theme}:{}),
   };
@@ -50,6 +51,11 @@ export function applyRevision(doc:BoardDocument,revision:Revision):ValidatedDocu
   if(![put,remove,assets,drop].every(Array.isArray)||
     order!==undefined&&!Array.isArray(order)||groups!==undefined&&groups!==null&&!isRecord(groups)||
     theme!==undefined&&typeof theme!=="string")invalid();
+  if(put.length&&put.length<=128&&!remove.length&&!assets.length&&!drop.length&&
+    order===undefined&&groups===undefined&&theme===undefined&&put.every(item=>isRecord(item)&&isId(item.id))){
+    const fast=validatedGeometry(doc,put.map(value=>({op:"putObject",value})));
+    if(fast)return fast.doc;
+  }
   const objects:Record<string,BoardObject>=Object.assign(Object.create(null),doc.objects);
   const added:Id[]=[],changed=new Set<Id>();
   for(const id of remove){

@@ -2,10 +2,12 @@ import {test} from "node:test";
 import assert from "node:assert/strict";
 import {EditorSession} from "../session/editor.ts";
 import {AssetVault} from "../features/image-assets.ts";
-import {GuestBoard,HostBoard,openSnapshot} from "../platform/shared-board.ts";
-import {ShareStream,frames} from "../platform/share-stream.ts";
+import {compactChange,GuestBoard,HostBoard,openSnapshot,probeChange} from "../platform/shared-board.ts";
+import type {Ack,Proposal} from "../platform/shared-board.ts";
+import {EditInbox,ShareStream,frames} from "../platform/share-stream.ts";
 import {decodeProject,encodeProject} from "../platform/project.ts";
-import {projectPointer,readPresence,sketch} from "../app/share-presence.ts";
+import {decodePointers,encodePointer,PointerTrack,projectPointer,readPresence,sketch} from "../app/share-presence.ts";
+import {largeBoard} from "./fixtures/large-board.ts";
 import {screenToWorld} from "../core/geometry.ts";
 import {connectFlow,createFlowNode,setFlowNodeLabel} from "../features/flow.ts";
 import {commitCanvasFiles} from "../features/attachments.ts";
@@ -23,15 +25,188 @@ function session(project:ProjectPackage={document:blank,assets:[]}){
   editor.listen(()=>vault.retain(referencedAssetIds(editor)));
   return {editor,vault:()=>vault};
 }
-function room(){
+function room(realtime=false){
   const main=session(),host=new HostBoard(main);
   const a=createFlowNode(main.editor,"process",origin)!,b=createFlowNode(main.editor,"process",{x:234,y:567})!;
   host.local();
   const snapshot=wire(host.snapshot()),remote=session(openSnapshot(snapshot));
-  const guest=new GuestBoard(remote,1,snapshot.seq);
+  const guest=new GuestBoard(remote,1,snapshot.seq,realtime);
   const same=()=>assert.deepEqual(wire(remote.editor.doc),wire(main.editor.doc));
   return {host,guest,main,remote,a,b,same};
 }
+
+function accept(host:HostBoard,edit:Proposal):Ack{
+  const result=host.receive(1,wire(edit),true);
+  assert.equal(result.kind,"commit");
+  return {kind:"ack",seq:result.seq,ticket:edit.ticket!};
+}
+
+test("a bounded WAN pipeline publishes consecutive edits without waiting for each round trip",()=>{
+  const {host,guest,main,remote,a,same}=room(true);
+  const proposals:Proposal[]=[];
+  for(let i=1;i<=9;i++){
+    setFlowNodeLabel(remote.editor,a.id,"第"+i+"次");
+    const edit=guest.local();
+    if(edit)proposals.push(edit);
+  }
+  assert.equal(proposals.length,6);
+  assert.deepEqual(proposals.map(p=>p.after),[undefined,1,2,3,4,5]);
+  const history=remote.editor.history;
+  const replies=proposals.map(p=>accept(host,p));
+  assert.equal(main.editor.doc.objects[a.id].label,"第6次");
+  assert.throws(()=>guest.receive(replies[1]));
+  const last=guest.receive(replies[0]).next!;
+  assert.equal(last.after,6);
+  replies.push(accept(host,last));
+  for(const ack of replies.slice(1))assert.deepEqual(guest.receive(ack),{conflict:false,next:undefined});
+  assert.equal(guest.waiting,false);
+  assert.equal(remote.editor.history,history);
+  assert.equal(main.editor.doc.objects[a.id].label,"第9次");
+  same();
+  remote.editor.undo();guest.receive(accept(host,guest.local()!));same();
+  assert.equal(main.editor.doc.objects[a.id].label,"第8次");
+});
+
+test("other authors can interleave a chain, and a broken dependency cannot overwrite a conflict",()=>{
+  const {host,guest,main,remote,a,b,same}=room(true);
+  setFlowNodeLabel(remote.editor,a.id,"已接受");
+  const first=guest.local()!;
+  setFlowNodeLabel(remote.editor,a.id,"竞争");
+  const second=guest.local()!;
+  setFlowNodeLabel(remote.editor,a.id,"依赖");
+  const third=guest.local()!;
+  setFlowNodeLabel(remote.editor,b.id,"独立");
+  const independent=guest.local()!;
+  const accepted=accept(host,first);
+  setFlowNodeLabel(main.editor,a.id,"主持人抢先");
+  const newer=host.local()!;
+  const rejected=[second,third,independent].map(p=>host.receive(1,wire(p),true));
+  assert.deepEqual(rejected.map(d=>d.kind),["reject","reject","reject"]);
+  guest.receive(accepted);
+  guest.receive(wire(newer));
+  guest.receive(rejected[0]);guest.receive(rejected[1]);
+  const {conflict,next}=guest.receive(rejected[2]);
+  assert.equal(conflict,true);
+  assert.deepEqual(next!.delta.put.map(row=>row.id),[b.id]);
+  assert.equal(next!.after,undefined);
+  guest.receive(accept(host,next!));same();
+  assert.equal(main.editor.doc.objects[a.id].label,"主持人抢先");
+  assert.equal(main.editor.doc.objects[b.id].label,"独立");
+});
+
+test("foreign edits during flight are integrated before the next unsent edit, including appends and undo",()=>{
+  const {host,guest,main,remote,a,b,same}=room(true);
+  const added=createFlowNode(remote.editor,"process",{x:832,y:200})!;
+  const first=guest.local()!;
+  setFlowNodeLabel(remote.editor,added.id,"成员");
+  const second=guest.local()!;
+  const other=createFlowNode(main.editor,"process",{x:900,y:200})!;
+  const foreign=host.local()!;
+  const one=accept(host,first);
+  setFlowNodeLabel(main.editor,b.id,"外部");
+  const newer=host.local()!;
+  const two=accept(host,second);
+  guest.receive(wire(foreign));
+  setFlowNodeLabel(remote.editor,a.id,"后续");
+  assert.equal(guest.local(),undefined);
+  guest.receive(one);guest.receive(wire(newer));
+  const {next,conflict}=guest.receive(two);
+  assert.ok(next&&!conflict);
+  guest.receive(accept(host,next));same();
+  assert.deepEqual(main.editor.doc.order.slice(-2),[other.id,added.id]);
+  remote.editor.undo();guest.receive(accept(host,guest.local()!));same();
+  assert.equal(remote.editor.doc.objects[b.id].label,"外部");
+});
+
+test("unrelated movement is visible while local edits await confirmation and survives local undo",()=>{
+  const {host,guest,main,remote,a,b,same}=room(true);
+  setFlowNodeLabel(remote.editor,a.id,"一");
+  const first=guest.local()!;
+  setFlowNodeLabel(remote.editor,a.id,"二");
+  const second=guest.local()!;
+  const before=host.document,at={x:126,y:753};
+  main.editor.commitEdit({label:"移动",patches:[{op:"putObject",value:{...b,at}}]},main.editor.generation);
+  const moved=host.local()!;
+  assert.equal(moved.kind,"commit");
+  guest.receive(wire(compactChange(before,moved)));
+  assert.deepEqual(remote.editor.doc.objects[b.id].at,at);
+  assert.equal(remote.editor.doc.objects[a.id].label,"二");
+  setFlowNodeLabel(remote.editor,a.id,"三");
+  const third=guest.local()!;
+  assert.equal(third.after,second.ticket);
+  for(const edit of [first,second,third])guest.receive(accept(host,edit));
+  same();
+  for(let i=0;i<3;i++){
+    remote.editor.undo();guest.receive(accept(host,guest.local()!));same();
+    assert.deepEqual(remote.editor.doc.objects[b.id].at,at);
+  }
+});
+
+test("an in-flight append cannot mask another member's newer layer order",()=>{
+  const {host,guest,main,remote,a,b,same}=room(true);
+  const added=createFlowNode(remote.editor,"process",{x:800,y:200})!;
+  const append=guest.local()!;
+  const reorder=(editor:EditorSession,ids:string[])=>editor.commitEdit(
+    {label:"调整顺序",patches:[{op:"setOrder",ids}]},editor.generation);
+  assert.ok(reorder(remote.editor,[added.id,a.id,b.id]));
+  const stale=guest.local()!;
+  assert.ok(reorder(main.editor,[b.id,a.id]));
+  guest.receive(wire(host.local()!));
+  guest.receive(accept(host,append));
+  const declined=host.receive(1,wire(stale),true);
+  assert.equal(declined.kind,"reject");
+  assert.ok(guest.receive(declined).conflict);same();
+  assert.deepEqual(main.editor.doc.order,[b.id,a.id,added.id]);
+});
+
+test("compact absolute moves retain immutable trees, validate coordinates, and support legacy recipients",()=>{
+  const doc=largeBoard(10).document;
+  const main=session({document:doc,assets:[]}),host=new HostBoard(main);
+  const copy=()=>session(openSnapshot(wire(host.snapshot())));
+  const a=copy(),b=copy(),c=copy();
+  const sender=new GuestBoard(a,1,0,true),modern=new GuestBoard(b,2,0,true),legacy=new GuestBoard(c,3,0);
+  const map=a.editor.doc.objects["m-9"],previous=b.editor.doc.objects["m-9"];
+  assert.ok(map.kind==="mindmap"&&previous.kind==="mindmap");
+  a.editor.commitEdit({label:"移动",patches:[{op:"putObject",value:{...map,origin:{x:131,y:977}}}]},a.editor.generation);
+  const edit=sender.local()!;
+  assert.deepEqual(edit.moves,[[map.id,131,977]]);
+  assert.equal(edit.delta.put.length,0);
+  assert.ok(!JSON.stringify(edit).includes("topics"));
+  const before=host.document;
+  for(const moves of [[["missing",1,2]],[[map.id,0.5,0]],[[map.id,1,1],[map.id,2,2]]]){
+    assert.equal(host.receive(1,wire({...edit,moves}) as Proposal,true).kind,"reject");
+    assert.equal(host.document,before);
+  }
+  assert.equal(host.receive(1,edit).kind,"reject");
+  const decision=host.receive(1,wire(edit),true);
+  assert.equal(decision.kind,"commit");
+  modern.receive(wire(compactChange(before,decision)));
+  legacy.receive(wire(decision));
+  sender.receive({kind:"ack",seq:1,ticket:edit.ticket!});
+  assert.equal(b.editor.doc.objects["m-9"].topics,previous.topics);
+  for(const board of [a,b,c])assert.deepEqual(wire(board.editor.doc),wire(main.editor.doc));
+});
+
+test("image probes and compact acknowledgments preserve bytes through save, undo and redo",async()=>{
+  const {host,guest,main,remote,same}=room(true);
+  const {editor}=remote,vault=remote.vault();
+  const bytes=Uint8Array.from(Buffer.from(png,"base64"));
+  await importStandalone({editor,vault,expected:editor.generation,at:origin,
+    read:async()=>bytes,decode:async(_bytes,{width,height})=>({width,height,handle:0}),release:()=>{}});
+  const edit=wire(guest.local()!);
+  await probeChange(edit,async assets=>assert.deepEqual(assets[0].bytes,bytes));
+  const result=host.receive(1,edit,true);
+  assert.equal(result.kind,"commit");
+  const ack={kind:"ack" as const,seq:result.seq,ticket:edit.ticket!};
+  assert.ok(JSON.stringify(ack).length<50);
+  guest.receive(ack);same();
+  editor.undo();guest.receive(accept(host,guest.local()!));same();
+  editor.redo();guest.receive(accept(host,guest.local()!));same();
+  for(const board of [main,remote]){
+    const saved=decodeProject(encodeProject(board.editor.doc,board.vault()));
+    assert.deepEqual(saved.assets[0].bytes,bytes);
+  }
+});
 
 test("an unrelated concurrent edit survives local undo and redo on both sides",()=>{
   const {host,guest,main,remote,a,b,same}=room();
@@ -169,6 +344,11 @@ test("wire framing preserves unicode and bounds pending pointer updates per pers
   const chunks=[...frames(JSON.stringify(payload))];assert.ok(chunks.length>1);
   for(const chunk of chunks)assert.ok(chunk.isWellFormed());
   assert.deepEqual(chunks.map(chunk=>stream.receive(chunk)).at(-1),payload);
+  const smaller=[...frames(JSON.stringify(payload),true)];
+  assert.ok(smaller.length>chunks.length);
+  assert.ok(smaller.every(chunk=>chunk.isWellFormed()));
+  assert.deepEqual(smaller.map(chunk=>stream.receive(chunk)).at(-1),payload);
+  assert.equal(stream.receivedLength,JSON.stringify(payload).length);
   assert.throws(()=>stream.receive("!bad"));
   stream.send(payload);stream.send({kind:"move",x:1},0);stream.send({kind:"move",x:2},0);stream.send({kind:"move",x:3},1);
   await new Promise(resolve=>setImmediate(resolve));
@@ -187,4 +367,95 @@ test("world-space pointers, selection boxes and ink previews follow the receivin
   assert.equal(readPresence(null),null);
   const outline=sketch({at,samples:Array.from({length:900},(_,i)=>[i,0,1])});
   assert.equal(outline.length,192);assert.equal(outline.at(-1)?.x,909);
+});
+
+test("compact preview samples are standalone, bounded and subpixel accurate at maximum zoom",()=>{
+  const at={x:-1000.32,y:7.113},boxes=[{min:origin,max:at}];
+  const stroke=Array.from({length:192},(_,i)=>({x:at.x+i/3,y:at.y-i/9}));
+  const presence={at,action:"draw" as const,boxes,stroke};
+  const json=encodePointer(5,presence);
+  assert.ok(json.length<JSON.stringify(presence).length/3);
+  const [first,second]=decodePointers("["+json+","+encodePointer(2,null)+"]");
+  assert.equal(first.member,5);assert.equal(first.presence?.action,"draw");
+  assert.deepEqual(first.presence?.boxes[0].max,first.presence?.at);
+  assert.deepEqual(second,{member:2,presence:null});
+  for(const [i,point] of first.presence!.stroke.entries()){
+    assert.ok(Math.abs(point.x-stroke[i].x)*16<=.125&&Math.abs(point.y-stroke[i].y)*16<=.125);
+  }
+  for(const bad of [[],[[1,0,1]],[[1,9,0,0,0]],[[1,2,3,4,1]],[[1,1,0,0,0,0]],
+    [[1,1,0,0,0,...Array(386).fill(0)]],[[1,1,64e9,0,0,1,0]],[[1,"0",1,0,0]],Array(18).fill([1])])
+    assert.throws(()=>decodePointers(JSON.stringify(bad)));
+});
+
+test("only sparse positions ease, never overshoot and never lag an action change or camera zoom",()=>{
+  const camera={offset:origin,zoom:1};
+  const p=(x:number)=>({action:"move" as const,at:{x,y:0},stroke:[],boxes:[{min:{x,y:0},max:{x:x+10,y:5}}]});
+  const track=new PointerTrack(1,p(0),0);
+  track.update(p(10),16,true);
+  assert.equal(track.project(camera,16).at.x,10);
+  assert.equal(track.moving,false);
+  track.update(p(50),85,true);
+  const partial=track.project(camera,90);
+  assert.ok(partial.at.x>10&&partial.at.x<50);
+  assert.deepEqual(partial.boxes[0].min,partial.at);
+  const end=track.project(camera,125);
+  assert.equal(end.at.x,50);assert.equal(track.moving,false);
+  assert.equal(track.project(camera,140),end);
+  assert.equal(track.project({...camera,zoom:2},140).at.x,100);
+  track.update({...p(60),action:"select"},145,true);
+  assert.equal(track.project(camera,145).at.x,60);
+  track.update({...p(90),action:"select"},205,false);
+  assert.equal(track.project(camera,205).at.x,90);
+});
+
+test("image probes keep per-peer order without stalling other people, and late probes cannot cross a disconnect",async()=>{
+  const calls:string[]=[],failures:number[]=[];
+  const inbox=new EditInbox<string>({blocked:()=>false,apply:(_,msg)=>calls.push(msg),
+    failed:peer=>{failures.push(peer);inbox.remove(peer);}});
+  const image=Promise.withResolvers<void>();
+  inbox.push({peer:1,message:"image",size:32,prepare:()=>image.promise});
+  inbox.push({peer:1,message:"rename",size:12});
+  inbox.push({peer:2,message:"move",size:14});
+  assert.deepEqual(calls,["move"]);
+  image.resolve();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(calls,["move","image","rename"]);
+  inbox.push({peer:3,message:"late",size:1,prepare:async()=>{}});
+  inbox.remove(3);
+  inbox.push({peer:4,message:"bad",size:12,prepare:async()=>{throw Error();}});
+  inbox.push({peer:4,message:"behind",size:3});
+  inbox.push({peer:5,message:"oversized",size:81*1024*1024});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(failures,[5,4]);
+  assert.deepEqual(calls,["move","image","rename"]);
+  inbox.close();
+});
+
+test("a busy editor defers commits in order and cancels all pending work on close",async()=>{
+  let busy=true;
+  const calls:number[]=[];
+  const inbox=new EditInbox<number>({blocked:()=>busy,apply:(_,message)=>calls.push(message),failed:()=>assert.fail()});
+  for(let i=0;i<15;i++)inbox.push({peer:0,message:i,size:10});
+  assert.deepEqual(calls,[]);
+  busy=false;
+  await new Promise(resolve=>setTimeout(resolve,45));
+  assert.deepEqual(calls,Array.from({length:15},(_,i)=>i));
+  busy=true;
+  inbox.push({peer:0,message:16,size:10});
+  inbox.close();busy=false;
+  await new Promise(resolve=>setTimeout(resolve,25));
+  assert.equal(calls.length,15);
+});
+
+test("the geometry fast path cannot rotate an attachment or publish an invalid size",()=>{
+  const {host,main,a}=room(true);
+  assert.ok(commitCanvasFiles(main.editor,main.vault(),[{name:"会议.txt",bytes:new Uint8Array([1])}],origin,main.editor.generation));
+  const current=host.local()!,doc=main.editor.doc;
+  const attachment=doc.objects[doc.order.at(-1)!];
+  assert.equal(attachment.kind,"attachment");
+  for(const item of [{...attachment,rotation:.5},{...a,width:0},{...a,at:{x:1.3,y:2}}]){
+    const edit={kind:"edit" as const,ticket:1,base:current.seq,delta:{put:[item],remove:[],drop:[],assets:[]},files:{}};
+    assert.equal(host.receive(1,wire(edit),true).kind,"reject");
+    assert.equal(main.editor.doc,doc);
+  }
 });

@@ -3,7 +3,7 @@ import {ViewState} from "./workspace-ui.ts";
 import type {WorkspaceUI} from "./workspace-ui.ts";
 import type {ShareView} from "../desktop-sharing.ts";
 import type {PointerView} from "../share-presence.ts";
-import {useState} from "react";
+import {memo,useState} from "react";
 import {memberColor,memberLabel} from "../share-presence.ts";
 import {Control,useView,useWorkspace} from "./Controls.tsx";
 import {HeaderGlyph} from "./HeaderCanvasActions.tsx";
@@ -237,22 +237,25 @@ function SharePointers({view,positions}:{view:ViewState<ShareView>;positions:Vie
   const pointers=useView(positions),{notice}=useView(view);
   return <>
     {!!pointers.length&&<svg id="shared-pointers" aria-hidden="true" width="100%" height="100%">
-      {pointers.map(({member,at,action,boxes,stroke})=>{
-        const label=memberLabel(member)+actions[action],color=memberColor(member);
-        const width=16+Array.from(label).reduce((w,c)=>w+(c===" "?3:c.charCodeAt(0)<256?7:12),0);
-        return <g key={member} data-member={member}>
-          {boxes.map(({min,max},index)=><rect key={index} x={min.x} y={min.y} width={Math.max(1,max.x-min.x)}
-            height={Math.max(1,max.y-min.y)} rx="3" stroke={color} strokeWidth="1.6" fill={color} fillOpacity=".07" strokeDasharray={action==="move"?"5 3":undefined}/>)}
-          {stroke.length>1&&<polyline points={stroke.map(p=>p.x+","+p.y).join(" ")} stroke={color} strokeWidth="3" fill="none" strokeLinecap="round" strokeLinejoin="round"/>}
-          <g transform={"translate("+at.x+" "+at.y+")"}>
-            {action==="press"&&<circle r="11" fill={color} fillOpacity=".2" stroke={color}/>}
-            <path d="M0 0 6 20 10 11 19 8Z" fill={color} stroke="white" strokeWidth="1.5" strokeLinejoin="round"/>
-            <rect x="11" y="15" width={width} height="22" rx="5" fill={color}/>
-            <text x="18" y="30" fontSize="12" fontWeight="550" fill="white">{label}</text>
-          </g>
-        </g>;
-      })}
+      {pointers.map(pointer=><MemberPointer key={pointer.member} pointer={pointer}/>)}
     </svg>}
     {notice&&<div role="status" className="share-notice">{notice}</div>}
   </>;
 }
+
+const MemberPointer=memo(function MemberPointer({pointer}:{pointer:PointerView}){
+  const {member,at,action,boxes,stroke}=pointer;
+  const label=memberLabel(member)+actions[action],color=memberColor(member);
+  const width=16+Array.from(label).reduce((w,c)=>w+(c===" "?3:c.charCodeAt(0)<256?7:12),0);
+  return <g data-member={member}>
+    {boxes.map(({min,max},index)=><rect key={index} x={min.x} y={min.y} width={Math.max(1,max.x-min.x)}
+      height={Math.max(1,max.y-min.y)} rx="3" stroke={color} strokeWidth="1.6" fill={color} fillOpacity=".07" strokeDasharray={action==="move"?"5 3":undefined}/>)}
+    {stroke.length>1&&<polyline points={stroke.map(p=>p.x+","+p.y).join(" ")} stroke={color} strokeWidth="3" fill="none" strokeLinecap="round" strokeLinejoin="round"/>}
+    <g transform={"translate("+at.x+" "+at.y+")"}>
+      {action==="press"&&<circle r="11" fill={color} fillOpacity=".2" stroke={color}/>}
+      <path d="M0 0 6 20 10 11 19 8Z" fill={color} stroke="white" strokeWidth="1.5" strokeLinejoin="round"/>
+      <rect x="11" y="15" width={width} height="22" rx="5" fill={color}/>
+      <text x="18" y="30" fontSize="12" fontWeight="550" fill="white">{label}</text>
+    </g>
+  </g>;
+});

@@ -30,6 +30,7 @@ tokio = { version = "1", features = ["io-util", "net", "rt", "sync", "time"] }
 [target.'cfg(windows)'.dependencies]
 winreg = "0.56"
 base64 = "0.22"
+miniz_oxide = "0.9"
 percent-encoding = "2"
 quick-xml = "0.42"
 reqwest = { version = "0.13", default-features = false }

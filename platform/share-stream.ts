@@ -6,11 +6,13 @@ const MAX_MESSAGE=MAX_PROJECT_CHARS+1024*1024;
 const invalid=()=>new Error("共享消息过大或不完整。");
 
 /** Keep large assets below IPC frame limits. Do not split a UTF-16 pair. */
-export function* frames(json:string){
+export function* frames(json:string,realtime=false){
   if(json.length>MAX_MESSAGE)throw invalid();
+  // Give previews a chance between shorter reliable chunks on slow links.
+  const chunk=realtime?48*1024:CHUNK;
   let offset=0;
-  while(json.length-offset>CHUNK){
-    let end=offset+CHUNK;
+  while(json.length-offset>chunk){
+    let end=offset+chunk;
     const code=json.charCodeAt(end-1);
     if(code>=0xd800&&code<=0xdbff)end--;
     yield "+"+json.slice(offset,end);
@@ -20,6 +22,8 @@ export function* frames(json:string){
 }
 
 export class ShareStream {
+  readonly realtime:boolean;
+  receivedLength=0;
   private partial="";
   private queue:string[]=[];
   private size=0;
@@ -28,22 +32,27 @@ export class ShareStream {
   private closed=false;
   private write:(data:string)=>Promise<void>;
   private failed:()=>void;
-  constructor(write:(data:string)=>Promise<void>,failed:()=>void){
+  constructor(write:(data:string)=>Promise<void>,failed:()=>void,realtime=false){
     this.write=write;this.failed=failed;
+    this.realtime=realtime;
   }
   receive(data:string):Record<string,unknown>|undefined{
     if(this.closed)return;
     if(data.length<2||data.length>CHUNK+1||this.partial.length+data.length-1>MAX_MESSAGE)throw invalid();
     if(data[0]==="+"){this.partial+=data.slice(1);return;}
     if(data[0]!==".")throw invalid();
-    const value:unknown=JSON.parse(this.partial+data.slice(1));
+    const json=this.partial+data.slice(1);
+    this.receivedLength=json.length;
+    const value:unknown=JSON.parse(json);
     this.partial="";
     if(!isRecord(value)||typeof value.kind!=="string")throw invalid();
     return value;
   }
   send(message:object,pointer?:number){
+    this.sendJSON(JSON.stringify(message),pointer);
+  }
+  sendJSON(json:string,pointer?:number){
     if(this.closed)return;
-    const json=JSON.stringify(message);
     if(pointer!==undefined)this.pointers.set(pointer,json);
     else{
       this.size+=json.length;
@@ -61,12 +70,78 @@ export class ShareStream {
         const member=this.pointers.keys().next().value!;
         const data=next??this.pointers.get(member)!;
         if(next)this.size-=next.length;else this.pointers.delete(member);
-        for(const frame of frames(data)){
+        for(const frame of frames(data,this.realtime)){
           if(this.closed)return;
           await this.write(frame);
         }
       }
     }catch{if(!this.closed){this.close();this.failed();}}
     finally{this.sending=false;}
+  }
+}
+
+type Entry<T>={peer:number;message:T;size:number;prepare?:()=>Promise<void>;checking?:boolean};
+type InboxHooks<T>={blocked:()=>boolean;apply:(peer:number,message:T)=>void;failed:(peer:number)=>void};
+
+/** Preserve order per connection while a different member is decoding images.
+ * A guest only has one source, so host sequence numbers always stay ordered. */
+export class EditInbox<T> {
+  private hooks:InboxHooks<T>;
+  private queue:Entry<T>[]=[];
+  private size=0;
+  private timer?:ReturnType<typeof setTimeout>;
+  private closed=false;
+  constructor(hooks:InboxHooks<T>){this.hooks=hooks;}
+  push(entry:Entry<T>){
+    if(this.closed)return;
+    if(this.size+entry.size>80*1024*1024||this.queue.length>=256){
+      this.hooks.failed(entry.peer);return;
+    }
+    this.queue.push(entry);this.size+=entry.size;
+    this.drain();
+  }
+  remove(peer:number){
+    this.queue=this.queue.filter(item=>{
+      if(item.peer!==peer)return true;
+      this.size-=item.size;return false;
+    });
+  }
+  close(){
+    this.closed=true;clearTimeout(this.timer);
+    this.queue=[];this.size=0;
+  }
+  private schedule(delay:number){
+    this.timer=setTimeout(()=>{this.timer=undefined;this.drain();},delay);
+  }
+  private async prepare(entry:Entry<T>){
+    entry.checking=true;
+    try{
+      await entry.prepare!();
+      entry.prepare=undefined;entry.checking=false;
+    }catch{
+      if(this.queue.includes(entry))this.hooks.failed(entry.peer);
+      return;
+    }
+    this.drain();
+  }
+  private drain(){
+    if(this.closed||this.timer!==undefined)return;
+    const deadline=performance.now()+6;
+    const waiting=new Set<number>();
+    for(let i=0;i<this.queue.length;){
+      const entry=this.queue[i];
+      if(waiting.has(entry.peer)){i++;continue;}
+      if(entry.prepare){
+        waiting.add(entry.peer);
+        if(!entry.checking)void this.prepare(entry);
+        i++;continue;
+      }
+      if(this.hooks.blocked()){this.schedule(16);return;}
+      this.queue.splice(i,1);this.size-=entry.size;
+      try{this.hooks.apply(entry.peer,entry.message);}
+      catch{this.hooks.failed(entry.peer);}
+      if(this.closed)return;
+      if(performance.now()>=deadline&&this.queue.length){this.schedule(0);return;}
+    }
   }
 }

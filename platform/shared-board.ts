@@ -1,5 +1,5 @@
-import {isRecord,readDocument} from "../core/document.ts";
-import type {BoardAsset,BoardDocument,ValidatedDocument} from "../core/document.ts";
+import {isId,isRecord,objectById,readDocument} from "../core/document.ts";
+import type {BoardAsset,BoardDocument,BoardObject,ValidatedDocument} from "../core/document.ts";
 import {diffDocuments} from "../core/history.ts";
 import {applyRevision,replayRevision,revisionBetween,revisionKeys} from "../core/revision.ts";
 import type {Revision} from "../core/revision.ts";
@@ -10,10 +10,12 @@ import {decodeBase64,encodeBase64} from "./project.ts";
 import type {ProjectPackage} from "./project.ts";
 
 type Files=Record<string,string>;
-type Change={delta:Revision;files:Files};
+type Move=[string,number,number];
+type Change={delta:Revision;files:Files;moves?:Move[]};
 export type Snapshot={kind:"snapshot";seq:number;document:BoardDocument;files:Files};
-export type Proposal={kind:"edit";base:number}&Change;
+export type Proposal={kind:"edit";base:number;ticket?:number;after?:number}&Change;
 export type Decision={kind:"commit";seq:number;author:number}&Change|{kind:"reject";seq:number};
+export type Ack={kind:"ack";seq:number;ticket:number};
 export type SharedEditor={editor:EditorSession;vault:()=>AssetVault};
 const invalid=():never=>{throw new Error("共享画板数据无效。");};
 const number=(value:unknown)=>Number.isSafeInteger(value)&&Number(value)>=0;
@@ -48,6 +50,54 @@ export function changeAssets(edit:Change):AssetPayload[]{
   return unpack(edit.files,edit.delta.assets);
 }
 
+// The browser owns the decoded message until integration. Reuse its validated
+// bytes after asynchronous image probing instead of decoding large files twice.
+const probed=new WeakMap<Change,AssetPayload[]>();
+export async function probeChange(edit:Change,check:(assets:AssetPayload[])=>Promise<void>){
+  const assets=changeAssets(edit);
+  await check(assets);
+  probed.set(edit,assets);
+}
+function takeAssets(edit:Change){
+  const assets=probed.get(edit);
+  if(!assets)return changeAssets(edit);
+  probed.delete(edit);
+  return assets;
+}
+
+/** An absolute translation must have exactly the same non-position fields.
+ * In particular, never repeat a large immutable topic tree or ink sample list. */
+export function compactChange<T extends Change>(before:BoardDocument,edit:T):T{
+  const moves:Move[]=[];
+  const put=edit.delta.put.filter(item=>{
+    const old=objectById(before,item.id);
+    if(!old||!("at" in item||item.kind==="mindmap"))return true;
+    const key=item.kind==="mindmap"?"origin":"at";
+    const a=old as unknown as Record<string,unknown>,b=item as unknown as Record<string,unknown>;
+    const keys=Object.keys(b);
+    if(keys.length!==Object.keys(a).length||keys.some(k=>k!==key&&a[k]!==b[k]))return true;
+    const {x,y}=item.kind==="mindmap"?item.origin:item.at;
+    if(!Number.isSafeInteger(x)||!Number.isSafeInteger(y))return true;
+    moves.push([item.id,x,y]);return false;
+  });
+  return moves.length?{...edit,delta:{...edit.delta,put},moves}:edit;
+}
+
+function expand(before:BoardDocument,{delta,moves}:Change):Revision{
+  if(moves===undefined)return delta;
+  if(!Array.isArray(moves)||!moves.length||moves.length>before.order.length||!Array.isArray(delta.put))return invalid();
+  const moved=moves.map((entry):BoardObject=>{
+    if(!Array.isArray(entry)||entry.length!==3)return invalid();
+    const [id,x,y]=entry;
+    if(!isId(id)||!Number.isSafeInteger(x)||!Number.isSafeInteger(y))return invalid();
+    const old=objectById(before,id);
+    if(old?.kind==="mindmap")return {...old,origin:{x,y}};
+    if(!old||!("at" in old))return invalid();
+    return {...old,at:{x,y}};
+  });
+  return {...delta,put:[...moved,...delta.put]};
+}
+
 function integrate({editor,vault}:SharedEditor,doc:ValidatedDocument,assets:Iterable<AssetPayload>){
   editor.integrate(doc,replayRevision,()=>{
     const storage=vault(),before=new Set(storage.assetIds());
@@ -64,11 +114,11 @@ function integrate({editor,vault}:SharedEditor,doc:ValidatedDocument,assets:Iter
   });
 }
 
-function change(before:BoardDocument,after:BoardDocument,vault:AssetVault):Change|undefined{
+function change(before:BoardDocument,after:BoardDocument,vault:AssetVault,validatedFiles?:Files):Change|undefined{
   const diff=diffDocuments(before,after);
   const delta=revisionBetween(before,after,diff);
   if(!revisionKeys(delta).length)return;
-  return {delta,files:pack(vault,delta.assets)};
+  return {delta,files:validatedFiles??pack(vault,delta.assets)};
 }
 
 /** The host serializes commits. A stale base is allowed for unrelated objects,
@@ -77,15 +127,26 @@ export class HostBoard {
   private board:SharedEditor;
   private head:BoardDocument;
   private seq=0;
-  private modified=new Map<string,number>();
+  private modified=new Map<string,{seq:number;author:number}>();
+  private previousOrderAuthorSeq=0;
+  private accepted=new Map<number,{ticket:number;base:number}>();
   constructor(board:SharedEditor){this.board=board;this.head=board.editor.doc;}
+  get document(){return this.head;}
+  leave(member:number){this.accepted.delete(member);}
   snapshot():Snapshot{
     return {kind:"snapshot",seq:this.seq,document:this.head,files:pack(this.board.vault(),Object.values(this.head.assets))};
   }
   private accept(doc:BoardDocument,edit:Change,author:number):Decision{
     const seq=++this.seq;
-    for(const key of revisionKeys(edit.delta))this.modified.set(key,seq);
-    if(edit.delta.remove.length||edit.delta.put.some(item=>!this.head.objects[item.id]))this.modified.set("order",seq);
+    const stamp={seq,author};
+    const previousOrder=this.modified.get("order");
+    for(const key of revisionKeys(edit.delta))this.modified.set(key,stamp);
+    if(edit.delta.order||edit.delta.remove.length||edit.delta.put.some(item=>!this.head.objects[item.id])){
+      // A concurrent append may legally follow another person's reorder. It
+      // cannot grant the appending member permission to undo that reorder.
+      if(previousOrder&&previousOrder.author!==author)this.previousOrderAuthorSeq=previousOrder.seq;
+      this.modified.set("order",stamp);
+    }
     this.head=doc;
     return {kind:"commit",seq,author,...edit};
   }
@@ -96,65 +157,138 @@ export class HostBoard {
     if(edit)return this.accept(doc,edit,0);
     this.head=doc;
   }
-  receive(author:number,proposal:Proposal):Decision{
+  receive(author:number,proposal:Proposal,realtime=false):Decision{
     const reject:Decision={kind:"reject",seq:this.seq};
-    if(!number(proposal.base)||proposal.base>this.seq||proposal.kind!=="edit")return reject;
-    const {delta,base}=proposal;
+    const {base,ticket,after}=proposal,previous=this.accepted.get(author);
+    this.accepted.delete(author);
+    if(!number(base)||base>this.seq||proposal.kind!=="edit")return reject;
+    if(realtime){
+      if(!ticket||!number(ticket)||after!==undefined&&
+        (!previous||previous.ticket!==after||base<previous.base||ticket!==after+1))return reject;
+    }else if(after!==undefined||ticket!==undefined||proposal.moves!==undefined)return reject;
     let next:ValidatedDocument,assets:AssetPayload[];
     try{
-      if(revisionKeys(delta).some(key=>(this.modified.get(key)??0)>base))return reject;
+      const delta=expand(this.head,proposal);
+      // Only a contiguous, accepted chain may depend on its own earlier
+      // writes. A rejection breaks the chain. Other authors still win races.
+      if(revisionKeys(delta).some(key=>{
+        const last=this.modified.get(key);
+        return last&&last.seq>base&&(after===undefined||last.author!==author||
+          key==="order"&&this.previousOrderAuthorSeq>base);
+      }))return reject;
       next=applyRevision(this.head,delta);
-      assets=changeAssets(proposal);
+      assets=takeAssets(proposal);
       integrate(this.board,next,assets);
     }catch{return reject;}
     const doc=this.board.editor.doc;
-    const edit=change(this.head,doc,this.board.vault());
-    return edit?this.accept(doc,edit,author):reject;
+    const edit=change(this.head,doc,this.board.vault(),proposal.files);
+    if(!edit)return reject;
+    if(ticket)this.accepted.set(author,{ticket,base});
+    return this.accept(doc,edit,author);
   }
 }
 
-/** One optimistic edit in flight per member. Later local edits are rebased
- * after the host replies, instead of replacing them with the acknowledged state. */
+/** Old peers serialize proposals. New peers pipeline a short chain of dependent
+ * edits. Publish independent movements immediately. For conflicts and structural
+ * changes, drain the chain before rebasing onto the complete ordered result. */
 export class GuestBoard {
   private board:SharedEditor;
   private member:number;
   private seq:number;
   private confirmed:BoardDocument;
-  private sent?:BoardDocument;
+  private realtime:boolean;
+  private sent:{doc:BoardDocument;proposal:Proposal}[]=[];
+  private ticket=0;
+  private deferred=false;
+  private rejected:BoardDocument[]=[];
   private incoming=new Map<string,AssetPayload>();
-  constructor(board:SharedEditor,member:number,seq:number){
+  constructor(board:SharedEditor,member:number,seq:number,realtime=false){
     this.board=board;this.member=member;this.seq=seq;this.confirmed=board.editor.doc;
+    this.realtime=realtime;
   }
-  get waiting(){return !!this.sent;}
+  get waiting(){return !!this.sent.length;}
   local():Proposal|undefined{
     const doc=this.board.editor.doc;
-    if(this.sent||this.confirmed===doc)return;
-    const edit=change(this.confirmed,doc,this.board.vault());
+    const previous=this.sent.at(-1),before=previous?.doc??this.confirmed;
+    if(before===doc||this.deferred||this.sent.length>=(this.realtime?6:1))return;
+    // Keep at most one unacknowledged file payload in memory.
+    if(this.sent.some(p=>p.proposal.delta.assets.length)&&before.assets!==doc.assets)return;
+    const edit=change(before,doc,this.board.vault());
     if(!edit)return;
-    this.sent=doc;
-    return {kind:"edit",base:this.seq,...edit};
+    const proposal:Proposal={kind:"edit",base:this.seq,...edit};
+    if(this.realtime){
+      proposal.ticket=++this.ticket;
+      if(previous)proposal.after=previous.proposal.ticket;
+    }
+    this.sent.push({doc,proposal});
+    return this.realtime?compactChange(before,proposal):proposal;
   }
-  receive(event:Decision):{conflict:boolean;next?:Proposal}{
-    const sent=this.sent;
-    let conflict=event.kind==="reject";
-    if(event.kind==="commit"){
-      if(event.seq!==this.seq+1||!number(event.author)||event.author===this.member&&!sent)return invalid();
-      const doc=applyRevision(this.confirmed,event.delta);
-      for(const asset of changeAssets(event))this.incoming.set(asset.meta.id,asset);
-      for(const id of event.delta.drop)this.incoming.delete(id);
-      this.confirmed=doc;this.seq=event.seq;
-      if(sent&&event.author!==this.member)return {conflict:false};
-    }else if(!conflict||event.seq!==this.seq||!sent)return invalid();
+  private advance(edit:Change,delta=expand(this.confirmed,edit)){
+    const doc=applyRevision(this.confirmed,delta);
+    for(const asset of takeAssets(edit))this.incoming.set(asset.meta.id,asset);
+    for(const id of edit.delta.drop)this.incoming.delete(id);
+    this.confirmed=doc;this.seq++;
+  }
+  private followMovement(delta:Revision){
+    // No ordering or resource changes commute implicitly. A movement must also
+    // validate against every in-flight snapshot (e.g. bound connectors).
+    if(!this.realtime||this.deferred||!delta.put.length||delta.put.length>128||
+      delta.remove.length||delta.assets.length||delta.drop.length||delta.order||
+      delta.groups!==undefined||delta.theme!==undefined)return false;
+    const moved=new Set(delta.put.map(item=>item.id));
+    const local=this.board.editor.doc,last=this.sent.at(-1)!.doc;
+    if(delta.put.some(item=>local.objects[item.id]!==last.objects[item.id])||
+      this.sent.some(({proposal:{delta}})=>delta.put.some(item=>moved.has(item.id))||delta.remove.some(id=>moved.has(id))))return false;
+    try{
+      const next=this.sent.map(entry=>applyRevision(entry.doc,delta));
+      const visible=last===local?next.at(-1)!:applyRevision(local,delta);
+      integrate(this.board,visible,[]);
+      this.sent.forEach((entry,i)=>{entry.doc=next[i];});
+      return true;
+    }catch{return false;}
+  }
+  receive(event:Decision|Ack):{conflict:boolean;next?:Proposal}{
+    const first=this.sent[0];
+    if(event.kind==="reject"){
+      if(event.seq!==this.seq||!first)return invalid();
+      this.rejected.push(first.doc);
+      this.deferred=true;
+    }else if(event.kind==="ack"){
+      if(!this.realtime||!first||this.rejected.length||first.proposal.ticket!==event.ticket||event.seq!==this.seq+1)return invalid();
+      if(!this.deferred){
+        // No intervening commit: the already validated local snapshot is exact.
+        this.confirmed=first.doc;this.seq++;this.sent.shift();
+        return {conflict:false,next:this.local()};
+      }
+      this.advance(first.proposal);
+    }else if(event.kind==="commit"){
+      if(event.seq!==this.seq+1||!number(event.author)||
+        event.author===this.member&&(!first||this.realtime)||!this.realtime&&event.moves!==undefined)return invalid();
+      const delta=expand(this.confirmed,event);
+      this.advance(event,delta);
+      if(first&&event.author!==this.member){
+        if(event.moves?.length===delta.put.length&&this.followMovement(delta))return {conflict:false};
+        this.deferred=true;
+        return {conflict:false};
+      }
+    }else return invalid();
+    if(first)this.sent.shift();
+    if(this.sent.length)return {conflict:false};
+    let sent=this.rejected[0]??first?.doc;
+    let conflict=!!this.rejected.length;
     let visible=this.confirmed as ValidatedDocument;
-    const local=this.board.editor.doc;
-    if(sent&&sent!==local){
+    // Retry independent follow-up operations separately. A second edit to a
+    // rejected object must not discard a later edit to a different object.
+    for(const local of [...this.rejected.slice(1),this.board.editor.doc]){
+      if(!sent||sent===local)continue;
       const subsequent=revisionBetween(sent,local,diffDocuments(sent,local));
       const other=revisionBetween(sent,visible,diffDocuments(sent,visible));
       const touched=new Set(revisionKeys(other));
       if(revisionKeys(subsequent).some(key=>touched.has(key)))conflict=true;
       else try{visible=applyRevision(visible,subsequent);}catch{conflict=true;}
+      sent=local;
     }
-    this.sent=undefined;
+    this.deferred=false;this.rejected=[];
     integrate(this.board,visible,this.incoming.values());
     if(visible===this.confirmed)this.confirmed=this.board.editor.doc;
     this.incoming.clear();
