@@ -1,3 +1,4 @@
+import type {Shortcuts} from "./shortcuts.ts";
 import {boxBounds,worldToScreen} from "../core/geometry.ts";
 import type {Camera,Point,Rect} from "../core/geometry.ts";
 import type {BoardDocument,BoardObject,Id,Topic} from "../core/document.ts";
@@ -154,6 +155,7 @@ function targets(doc:BoardDocument,groups:Scene,camera:Camera,viewport:ScreenAre
 const sameTarget=(ref:ElementNoteRef,selected?:ElementNoteRef)=>ref.objectId===selected?.objectId&&ref.topicId===selected.topicId;
 
 type NoteBubbleActions={
+  shortcuts:()=>Shortcuts;
   open:(ref:ElementNoteRef,source:HTMLElement)=>void;
   editable:(ref:ElementNoteRef)=>boolean;
   remove:(notes:readonly ElementNoteSnapshot[])=>boolean;
@@ -201,14 +203,15 @@ export class ElementNoteBubbles{
     this.markSelection();
   }
   private noteKeydown(event:KeyboardEvent,key:string,entry:BubbleTarget){
-    if(event.isComposing||event.keyCode===229||event.altKey||event.ctrlKey||event.metaKey)return;
-    if(event.key===" "&&this.actions.editable(entry.ref)){
+    if(event.isComposing||event.keyCode===229)return;
+    const action=this.actions.shortcuts().match(event);
+    if(event.key===" "&&!event.ctrlKey&&!event.altKey&&!event.metaKey&&this.actions.editable(entry.ref)){
       event.preventDefault();
       if(!event.repeat)this.select(key,entry,event.shiftKey);
     }else if(event.key==="Escape"){
       event.preventDefault();
       this.clearSelection();this.actions.focusCanvas();
-    }else if((event.key==="Delete"||event.key==="Backspace")&&this.selected.size){
+    }else if(action==="delete"&&this.selected.size){
       event.preventDefault();
       if(!event.repeat&&this.actions.remove([...this.selected.values()])){
         this.clearSelection();this.actions.focusCanvas();

@@ -69,7 +69,6 @@ test("disk CLI rejects partial, fractional and stale batches; saved edits retain
   const saved=JSON.parse(changed);
   assert.equal(saved.version,1);
   assert.equal(saved.document.id,before.data.id);
-  assert.ok(!("pages" in saved)&&!("activePageId" in saved));
   assert.deepEqual(decodeProject(changed).assets,decodeProject(initial).assets);
   assert.equal(run(apply,3,batch(before.revision,[update("stale")],"late")).code,"STALE");
   assert.equal(readFileSync(file,"utf8"),changed);
@@ -203,20 +202,6 @@ test("disk context pages resolve semantic edits while preserving original images
   const link=doc.order.map(id=>doc.objects[id]).find(item=>item.kind==="connector")!;
   assert.deepEqual([links[0].from,links[0].to],[link.from,link.to]);
   assert.deepEqual(decodeProject(readFileSync(file,"utf8")).assets,p.assets);
-});
-test("disk CLI rejects the withdrawn project format and page navigation commands",t=>{
-  const file=join(temp(t),"withdrawn.mgcanvas");
-  const original=JSON.parse(initial);
-  const withdrawn=JSON.stringify({format:original.format,version:2,activePageId:"review",
-    pages:[{...original,id:"review",title:"校阅"}]});
-  writeFileSync(file,withdrawn);
-  assert.equal(run(["inspect","--file",file],2).code,"INVALID");
-  assert.equal(readFileSync(file,"utf8"),withdrawn);
-  const help=run(["help"]);
-  for(const name of ["pages","page"]){
-    assert.ok(!Object.hasOwn(help.commands,name));
-    assert.equal(run([name,"--file",file],2).code,"USAGE");
-  }
 });
 test("simultaneous conditional saves from independent CLI processes produce one winner",async t=>{
   const file=join(temp(t),"race.mgcanvas");writeFileSync(file,initial);

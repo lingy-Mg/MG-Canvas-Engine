@@ -1,4 +1,6 @@
-import {normalizeWheel,panBy,screenToWorld,ZOOM} from "../core/geometry.ts";
+import {wheelIntent,wheelPreference,webkitPinch} from "./canvas-navigation.ts";
+import {pinchDelta,wheelZoomFactor} from "../session/navigation.ts";
+import {panBy,screenToWorld,ZOOM} from "../core/geometry.ts";
 import type {Point} from "../core/geometry.ts";
 import {MAX_IMAGE_BYTES} from "../features/image-assets.ts";
 import {decodeBase64} from "../platform/project.ts";
@@ -8,19 +10,28 @@ import {decodeBrowserImage} from "./image-cache.ts";
 import type {Bitmap} from "./image-cache.ts";
 import type {ViewerBoard} from "./html-export.ts";
 
+// The offline viewer allows local image blobs only. Keep the tab icon inside that policy.
+declare const __BRAND_PNG__:string;
+const icon=document.createElement("link");
+icon.rel="icon";
+icon.type="image/png";
+icon.href=URL.createObjectURL(new Blob([decodeBase64(__BRAND_PNG__,MAX_IMAGE_BYTES)],{type:icon.type}));
+document.head.append(icon);
+
 const canvas=document.querySelector<HTMLCanvasElement>("#board")!;
-const status=document.getElementById("status")!;
-const controls=document.querySelectorAll<HTMLButtonElement>("footer button");
+const status=document.getElementById("canvas-notice")!;
+const controls=document.querySelectorAll<HTMLButtonElement>("#canvas-navigation button");
 const zoomOut=document.querySelector<HTMLButtonElement>("#zoom-out")!;
 const zoomIn=document.querySelector<HTMLButtonElement>("#zoom-in")!;
-const actualSize=document.querySelector<HTMLButtonElement>("#zoom")!;
+const actualSize=document.querySelector<HTMLButtonElement>("#zoom-reset")!;
+const zoomRead=document.getElementById("zoom-read")!;
 const fitButton=document.querySelector<HTMLButtonElement>("#fit")!;
 const source=document.getElementById("board-data")!;
 
 async function openBoard(){
   const {title,theme,scene,images}=JSON.parse(source.textContent!) as ViewerBoard;
   document.title=title;
-  document.documentElement.dataset.theme=theme;
+  document.documentElement.dataset.workspaceTheme=theme;
   const view=new CanvasView(canvas,{cardPlaceholders:true,overviewDetail:true});
   view.setTheme(theme);
   const bounds=groupBounds(scene),bitmaps=new Map<string,Bitmap>();
@@ -40,7 +51,7 @@ async function openBoard(){
     view.size(width,height,window.devicePixelRatio||1);
     view.draw(scene,camera,[],undefined,id=>bitmaps.get(id));
     const percent=camera.zoom*100;
-    actualSize.textContent=percent<1?"<1%":Math.round(percent)+"%";
+    zoomRead.textContent=percent<1?"<1%":Math.round(percent)+"%";
     zoomOut.disabled=camera.zoom<=minZoom();
     zoomIn.disabled=camera.zoom>=ZOOM.max;
   };
@@ -76,37 +87,66 @@ async function openBoard(){
   new ResizeObserver(resize).observe(canvas);
   window.addEventListener("resize",resize);
 
+  const prefs=wheelPreference("viewer");
+  const mode=document.querySelector<HTMLButtonElement>("#viewer-wheel")!;
+  const showMode=()=>{
+    mode.textContent=prefs.mode==="pan"?"滚动平移":"滚动缩放";
+    mode.setAttribute("aria-pressed",String(prefs.mode==="zoom"));
+  };
+  mode.onclick=()=>{prefs.set(prefs.mode==="pan"?"zoom":"pan");showMode();};
+  showMode();
+  const pointers=new Map<number,{at:Point;type:string}>();
+  const gesturing=webkitPinch(canvas,()=>!!pointers.size,(at,factor)=>magnify(camera.zoom*factor,at));
   canvas.addEventListener("wheel",event=>{
     event.preventDefault();
-    const {y}=normalizeWheel({x:event.deltaX,y:event.deltaY},event.deltaMode,16,height);
-    magnify(camera.zoom*Math.exp(Math.max(-2,Math.min(2,-y*.002))),local(event));
+    if(gesturing()||pointers.size)return;
+    const intent=wheelIntent(event,{x:width,y:height},prefs.mode);
+    if(!intent)return;
+    const {zoom,delta}=intent;
+    if(zoom)magnify(camera.zoom*wheelZoomFactor(delta.y),local(event));
+    else pan({x:-delta.x,y:-delta.y});
   },{passive:false});
-  const pointers=new Map<number,Point>();
-  const midpoint=(a:Point,b:Point)=>({x:(a.x+b.x)/2,y:(a.y+b.y)/2});
-  const distance=(a:Point,b:Point)=>Math.hypot(a.x-b.x,a.y-b.y);
+  canvas.addEventListener("contextmenu",event=>event.preventDefault());
+  const suppressMiddleDefault=(event:MouseEvent)=>{if(event.button===1)event.preventDefault();};
+  canvas.addEventListener("mousedown",suppressMiddleDefault);
+  canvas.addEventListener("auxclick",suppressMiddleDefault);
   canvas.addEventListener("pointerdown",event=>{
-    if(event.button!==0||pointers.size>=2)return;
-    pointers.set(event.pointerId,local(event));
-    canvas.setPointerCapture(event.pointerId);
+    const mousePan=event.pointerType==="mouse"&&(event.button===1||event.button===2);
+    if((event.button!==0&&!mousePan)||pointers.size>=2||pointers.has(event.pointerId))return;
+    if(pointers.size&&(event.pointerType!=="touch"||pointers.values().next().value?.type!=="touch"))return;
+    try{canvas.setPointerCapture(event.pointerId);}catch{return;}
+    pointers.set(event.pointerId,{at:local(event),type:event.pointerType});
     canvas.setAttribute("data-panning","");
   });
-  canvas.addEventListener("pointermove",event=>{
-    const from=pointers.get(event.pointerId);
-    if(!from)return;
-    const to=local(event);
-    pointers.set(event.pointerId,to);
+  const move=(event:PointerEvent)=>{
+    const held=pointers.get(event.pointerId);
+    if(!held)return;
+    const from=held.at,to=local(event);
+    if(from.x===to.x&&from.y===to.y)return;
+    held.at=to;
     if(pointers.size===2){
-      const other=[...pointers].find(([id])=>id!==event.pointerId)![1];
-      const before=midpoint(from,other),after=midpoint(to,other);
-      magnify(camera.zoom*Math.max(1,distance(to,other))/Math.max(1,distance(from,other)),before);
-      pan({x:after.x-before.x,y:after.y-before.y});
+      const other=[...pointers.values()].find(p=>p!==held)!;
+      const {previous,next,scale}=pinchDelta(from,to,other.at);
+      magnify(camera.zoom*scale,previous);
+      pan({x:next.x-previous.x,y:next.y-previous.y});
     }else pan({x:to.x-from.x,y:to.y-from.y});
-  });
-  const end=(event:PointerEvent)=>{
-    pointers.delete(event.pointerId);
-    if(!pointers.size)canvas.removeAttribute("data-panning");
   };
-  for(const event of ["pointerup","pointercancel","lostpointercapture"] as const)canvas.addEventListener(event,end);
+  const reset=()=>{
+    for(const id of pointers.keys())if(canvas.hasPointerCapture(id))canvas.releasePointerCapture(id);
+    pointers.clear();
+    canvas.removeAttribute("data-panning");
+  };
+  canvas.addEventListener("pointermove",move);
+  canvas.addEventListener("pointerup",event=>{
+    move(event);pointers.delete(event.pointerId);
+    if(!pointers.size)canvas.removeAttribute("data-panning");
+  });
+  for(const name of ["pointercancel","lostpointercapture"] as const)canvas.addEventListener(name,event=>{
+    if(pointers.has(event.pointerId))reset();
+  });
+  window.addEventListener("blur",reset);
+  window.addEventListener("pagehide",reset);
+  document.addEventListener("visibilitychange",reset);
   window.addEventListener("keydown",event=>{
     if(event.ctrlKey||event.metaKey||event.altKey)return;
     switch(event.key){
@@ -127,5 +167,6 @@ async function openBoard(){
   draw();
 }
 
+status.hidden=false;
 status.textContent="正在打开画板…";
 void openBoard().catch(()=>{status.textContent="无法读取此画板。";});

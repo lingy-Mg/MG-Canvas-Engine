@@ -4,6 +4,7 @@ import { stripTypeScriptTypes } from "node:module";
 import { dirname, posix } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
+import { buildDesktopEntry } from "./build-desktop-entry.mjs";
 import { previewFile,previewVersion } from "./release.mjs";
 import { textFallback } from "../platform/text-metrics.ts";
 const root=fileURLToPath(new URL("../",import.meta.url));
@@ -20,6 +21,11 @@ async function compile(path){
   if(visiting.has(path))throw new Error("cyclic standalone module dependency: "+path);
   visiting.add(path);
   const js=path.replace(/\.ts$/,".js");
+  if(path==="platform/mathjax.ts"){
+    // Diagnostics import individual ES modules without a package resolver.
+    await build({entryPoints:[path],outfile:"dist/"+js,bundle:true,platform:"browser",format:"esm",target:"es2022",minify:true});
+    visiting.delete(path);built.add(path);return;
+  }
   const code=stripTypeScriptTypes(await readFile(path,"utf8")).replace(/(from\s+["'][^"'\n]+)\.ts(["'])/g,"$1.js$2");
   for(const [,target] of code.matchAll(/from\s+["']([^"'\n]+)["']/g)){
     const resolve=posix.normalize(posix.join(posix.dirname(js),target));
@@ -32,8 +38,8 @@ async function compile(path){
 }
 for(const path of sources)await compile(path);
 const template=await readFile("app/index.html","utf8");
-const brandMark=await readFile("app/brand-mark.svg");
-const iconHref='href="./brand-mark.svg"';
+const brandMark=await readFile("app/brand-icon.png");
+const iconHref='href="./brand-icon.png"';
 const entryScript='<script type="module" src="./main.js"></script>';
 const cssLink='<link rel="stylesheet" href="./style.css">';
 if(template.split(entryScript).length!==2||!template.includes(cssLink)||!template.includes("<!-- mgcanvas-input -->")||
@@ -55,23 +61,34 @@ const browserModuleOptions={
 };
 const boardViewer=await build({
   ...browserModuleOptions,entryPoints:["app/html-viewer.ts"],format:"iife",supported:{"inline-script":true},
+  // The viewer receives precomputed vector paths and never typesets Markdown.
+  plugins:[{name:"precomputed-formulas",setup({onLoad}){
+    onLoad({filter:/[\\/]platform[\\/]mathjax\.ts$/},()=>({contents:"export const typesetFormula=()=>null"}));
+  }}],
+  define:{__BRAND_PNG__:JSON.stringify(brandMark.toString("base64"))},
 });
 const boardViewerScript=boardViewer.outputFiles[0].text;
 if(boardViewer.outputFiles.length!==1||Object.keys(boardViewer.metafile.inputs).some(path=>path.startsWith("tests/"))||
   Object.values(boardViewer.metafile.outputs).some(file=>file.imports.length)||/<\/script/i.test(boardViewerScript)){
   throw new Error("The HTML board viewer must be a self-contained inline script");
 }
+const workspaceCss=await readFile("app/style.css","utf8");
+const workspaceFont=":root{--workspace-font:"+textFallback+"}\n";
+const viewerCss=workspaceFont+[...workspaceCss.matchAll(/\/\* html-viewer:start \*\/([\s\S]*?)\/\* html-viewer:end \*\//g)]
+  .map(([,css])=>css).join("\n");
 const boardViewerTemplate=(await readFile("app/html-viewer.html","utf8")).replace(
   "__BOARD_VIEWER_HASH__",createHash("sha256").update(boardViewerScript).digest("base64"),
-).replace("<!-- mgcanvas-viewer-script -->",()=>boardViewerScript);
+).replace("/* mgcanvas-viewer-css */",()=>viewerCss)
+  .replace("<!-- mgcanvas-viewer-script -->",()=>boardViewerScript);
 const editorOptions={
   ...browserModuleOptions,entryPoints:["app/main.tsx"],jsx:"automatic",supported:{"inline-script":true},
-  define:{"process.env.NODE_ENV":'"production"',__PROJECT_WORKER_SOURCE__:JSON.stringify(projectWorker.outputFiles[0].text),
+  define:{"process.env.NODE_ENV":'"production"',__DESKTOP_SHARING__:"false",__PROJECT_WORKER_SOURCE__:JSON.stringify(projectWorker.outputFiles[0].text),
     __BOARD_HTML_TEMPLATE__:JSON.stringify(boardViewerTemplate)},
 };
 async function buildEditor(outfile,plugins=[],deferredImports=[]){
   const editor=await build({...editorOptions,outfile,plugins});
   const inputs=Object.keys(editor.metafile.inputs);
+  if(inputs.includes("app/desktop-sharing.ts"))throw new Error("The web preview must not include Windows sharing");
   const testInput=[...built,...inputs].find(path=>path.startsWith("tests/"));
   if(testInput)throw new Error("Production entry imports a test file: "+testInput);
   const imports=Object.values(editor.metafile.outputs).flatMap(file=>file.imports);
@@ -86,11 +103,11 @@ const output=await buildEditor("dist/app/main.js");
 if(/<\/script/i.test(output.text))throw new Error("The inline editor bundle contains an HTML script end tag");
 await writeFile(output.path,output.text);
 await writeFile("dist/app/index.html",index);
-await writeFile("dist/app/brand-mark.svg",brandMark);
-const inlineCss=":root{--workspace-font:"+textFallback+"}\n"+await readFile("app/style.css","utf8");
+await writeFile("dist/app/brand-icon.png",brandMark);
+const inlineCss=workspaceFont+workspaceCss;
 await writeFile("dist/app/style.css",inlineCss);
 const html=index
-  .replace(iconHref,()=>`href="data:image/svg+xml;base64,${brandMark.toString("base64")}"`)
+  .replace(iconHref,()=>`href="data:image/png;base64,${brandMark.toString("base64")}"`)
   .replace(cssLink,()=>"<style>\n"+inlineCss+"\n</style>")
   .replace(entryScript,()=>'<script type="module" data-mgcanvas-editor>\n'+output.text+'</script>');
 await writeFile("dist/"+previewFile,html);
@@ -125,7 +142,7 @@ if(process.argv.includes("--desktop")){
       });
     },
   };
-  const nativeEditor=await buildEditor(target+"/app/main.js",[exportPlugin],
+  const nativeEditor=await buildDesktopEntry(target+"/app",editorOptions,exportPlugin,
     Object.values(exportModules).map(({file})=>`./${file}`));
   const exportAssets=await Promise.all(Object.entries(exportModules).map(async ([library,{file,exportName}])=>{
     const module=await build({
@@ -144,10 +161,14 @@ if(process.argv.includes("--desktop")){
     .replace('href="./style.css"','href="./app/style.css"')
     .replace('src="./main.js"','src="./app/main.js"');
   await writeFile(target+"/index.html",entry);
-  await writeFile(target+"/brand-mark.svg",brandMark);
+  await writeFile(target+"/brand-icon.png",brandMark);
+  for(const style of ["face","branch","tag"]){
+    await copyFile("src-tauri/icons/board-"+style+".ico",target+"/board-"+style+".ico");
+  }
   await mkdir(target+"/app",{recursive:true});
   await copyFile("dist/app/style.css",target+"/app/style.css");
-  for(const asset of [nativeEditor,...exportAssets])await writeFile(asset.path,asset.contents);
+  await copyFile("app/share.css",target+"/app/share.css");
+  for(const asset of [...nativeEditor,...exportAssets])await writeFile(asset.path,asset.contents);
   await copyFile("app/png-render.html",target+"/png-render.html");
   const png=await build({
     entryPoints:["app/desktop-png.ts"],outfile:target+"/app/desktop-png.js",write:false,

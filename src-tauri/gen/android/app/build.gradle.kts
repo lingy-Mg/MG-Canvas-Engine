@@ -1,4 +1,3 @@
-import java.util.Properties
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
@@ -7,12 +6,12 @@ plugins {
     id("rust")
 }
 
-val tauriProperties = Properties().apply {
-    val propFile = file("tauri.properties")
-    if (propFile.exists()) {
-        propFile.inputStream().use { load(it) }
-    }
-}
+// Tauri leaves Android at 1.0 without an explicit JSON version. Use the same
+// package version as the desktop bundles, even after a previous local build.
+val cargoManifest = providers.fileContents(layout.projectDirectory.file("../../../Cargo.toml")).asText.get()
+val packageSection = cargoManifest.substringAfter("[package]").substringBefore("[")
+val appVersion = Regex("""(?m)^version\s*=\s*"(\d+\.\d+\.\d+)"""").find(packageSection)
+    ?.groupValues?.get(1) ?: error("Expected a Cargo package version X.Y.Z")
 
 android {
     compileSdk = 37
@@ -22,8 +21,10 @@ android {
         applicationId = "app.mgcanvas.desktop"
         minSdk = 28
         targetSdk = 37
-        versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
-        versionName = tauriProperties.getProperty("tauri.android.versionName", "1.0")
+        val (major, minor, patch) = appVersion.split('.').map { it.toInt() }
+        require(major < 2100 && minor < 1000 && patch < 1000) { "Invalid Android version: $appVersion" }
+        versionCode = major * 1_000_000 + minor * 1_000 + patch
+        versionName = appVersion
     }
     buildTypes {
         getByName("debug") {

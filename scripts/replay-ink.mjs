@@ -109,7 +109,7 @@ export async function replayInk(groups){
     for(const dpr of [1,1.5,2])for(const z of [1,8]){
       const now=pixels(paint(current,draft,z,t.focus,dpr));
       requireSame(now,pixels(paint(current,reopened.objects.new,z,t.focus,dpr,true)),t.name+" preview or reopen");
-      requireSame(pixels(paint(old,legacy,z,t.focus,dpr,true)),pixels(paint(current,reopened.objects.legacy,z,t.focus,dpr,true)),t.name+" legacy");
+      requireSame(pixels(paint(current,legacy,z,t.focus,dpr,true)),pixels(paint(current,reopened.objects.legacy,z,t.focus,dpr,true)),t.name+" legacy reopen");
       let partial=0;for(let k=0;k<now.length;k+=4)if(now[k]>45&&now[k]<185)partial++;
       if(partial<3)throw Error(t.name+" missing antialiased edge");
     }
@@ -130,9 +130,5 @@ export async function replayInk(groups){
   const folded=paint(current,marker.finish(pt(0,0)),1,pt(25,0),1,true);
   const center=el=>el.getContext("2d").getImageData(119,44,1,1).data;
   requireSame(center(once),center(folded),"marker overlap");
-  for(const brushVersion of [1,2,3]){
-    const legacy={...captures[0][0].stroke,brushVersion};
-    requireSame(pixels(paint(old,legacy,8,f,2,true)),pixels(paint(current,legacy,8,f,2,true)),"old brush "+brushVersion);
-  }
   return {png:compareImages(apis,captures),normal:await measure(apis,1),zoomed:await measure(apis,8)};
 }

@@ -9,7 +9,7 @@ from pathlib import Path
 from PIL import Image
 from project_test_utils import project_payload
 from playwright.sync_api import expect, sync_playwright
-from workspace_browser_controls import open_header_disclosure, open_object_menu, open_object_section, set_workspace_theme
+from workspace_browser_controls import open_header_disclosure, open_object_menu, set_workspace_theme
 
 
 def png(image):
@@ -148,12 +148,20 @@ def run(browser, preview, seed_clipboard=None, output=None, routes=((1,"file"),(
                     a,b,c,d,e,f,w,h=p.evaluate("frameBox");area=canvas.bounding_box()
                     cx=area["x"]+(e+a*w/2+c*h/2)/ratio;cy=area["y"]+(f+b*w/2+d*h/2)/ratio
                     p.mouse.move(cx,cy);p.mouse.down();p.mouse.move(cx+28,cy+16,steps=5);p.mouse.up()
-                    open_object_section(p,"变换")
-                    for key,value in (("rotation","32"),("width","165")):
-                        field=p.locator(f'#inspector [name="{key}"]');field.fill(value);field.press("Enter")
+                    frame(p)
+                    # Resize with the lower right grip, then drag the rotation knob 32 degrees about the new center.
+                    a,b,c,d,e,f,w,h=p.evaluate("frameBox")
+                    left,top=area["x"]+e/ratio,area["y"]+f/ratio
+                    def drag(start,end):
+                        p.mouse.move(*start);p.mouse.down();p.mouse.move(*end,steps=5);p.mouse.up();frame(p)
+                    drag((left+a*w/ratio,top+d*h/ratio),(left+a*165/ratio,top+d*165*h/w/ratio))
+                    a,b,c,d,e,f,w,h=p.evaluate("frameBox")
+                    cx=area["x"]+(e+a*w/2)/ratio;cy=area["y"]+(f+d*h/2)/ratio
+                    r=42+d*h/(2*ratio);angle=math.radians(32)
+                    drag((cx,cy-r),(cx+r*math.sin(angle),cy-r*math.cos(angle)))
                     p.keyboard.press("Escape");p.locator("#zoom-in").click();frame(p)
                     moved=board(p)["document"]["objects"][iid]
-                    assert moved["at"]!=obj["at"] and moved["width"]==165 and abs(moved["rotation"]-math.radians(32))<1e-5
+                    assert moved["at"]!=obj["at"] and abs(moved["width"]-165)<=1 and abs(moved["rotation"]-angle)<.02,moved
                 for theme in (("dark","light") if kind=="clear" else (("light",) if kind=="white" else ("dark",))):
                     set_workspace_theme(p, theme)
                     canvas.click(position={"x":12,"y":135});frame(p)

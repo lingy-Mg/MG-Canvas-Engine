@@ -36,7 +36,7 @@ function linkAt(row:CardBlock|undefined,r:MarkdownRange){
 function markedRange(row:CardBlock,r:MarkdownRange){
   let start=Infinity,end=-Infinity;
   for(const run of chars(row,r)){
-    if(run.code)continue;
+    if(run.code||run.math)continue;
     const at=run.at!,offset=Math.max(at,r.start),value=run.text.slice(offset-at,r.end-at);
     const first=value.search(/\S/);if(first<0)continue;
     start=Math.min(start,offset+first);end=offset+value.trimEnd().length;
@@ -45,19 +45,19 @@ function markedRange(row:CardBlock,r:MarkdownRange){
 }
 export function markdownState(source:string,r:MarkdownRange){
   const rows=covered(parsed(source),r),first=rows[0],block=first&&rows.every(b=>style(b)===style(first))?style(first):"mixed";
-  const inline=rows.flatMap(b=>chars(b,r)),selected=inline.filter(run=>!run.code&&/\S/.test(run.text.slice(Math.max(0,r.start-run.at!),r.end-run.at!)));
+  const inline=rows.flatMap(b=>chars(b,r)),selected=inline.filter(run=>!run.code&&!run.math&&/\S/.test(run.text.slice(Math.max(0,r.start-run.at!),r.end-run.at!)));
   const canMark=r.start<r.end&&selected.length>0;
   const on=(key:Emphasis)=>canMark&&selected.every(run=>run[key]);
   const link=linkAt(first,r)?.mark.url;
-  return {block,canBlock:rows.some(b=>b.kind!=="code"),canMark,
-    canLink:rows.length===1&&first.kind!=="code"&&!inline.some(run=>run.code)&&(!inline.some(run=>run.link)||Boolean(link)),link,
+  return {block,canBlock:rows.some(b=>b.kind!=="code"&&b.kind!=="math"),canMark,
+    canLink:rows.length===1&&first.kind!=="code"&&first.kind!=="math"&&!inline.some(run=>run.code||run.math)&&(!inline.some(run=>run.link)||Boolean(link)),link,
     bold:on("bold"),italic:on("italic"),strike:on("strike")};
 }
 export type MarkdownState=ReturnType<typeof markdownState>;
 function blockEdit(source:string,rows:readonly CardBlock[],r:MarkdownRange,block:MarkdownBlock):Edit{
   let at=0,out="",number=0,start=r.start,end=r.end;
   for(const row of rows){
-    if(row.kind==="code"||rows.length>1&&row.kind==="space"){number=0;continue;}
+    if(row.kind==="code"||row.kind==="math"||rows.length>1&&row.kind==="space"){number=0;continue;}
     number++;
     const old=source.slice(row.start,row.bodyStart);
     const indent=old.match(/^[ \t]*/)?.[0]??"";
@@ -75,7 +75,7 @@ function emphasisEdit(source:string,rows:readonly CardBlock[],r:MarkdownRange,ma
   const active=markdownState(source,r)[mark],token=styles[mark],added:InlineMark={kind:mark,open:token,close:token};
   let out="",cursor=0,start:number|undefined,end:number|undefined;
   for(const row of rows){
-    if(row.kind==="code"||!chars(row,r).some(run=>!run.code))continue;
+    if(row.kind==="code"||row.kind==="math"||!chars(row,r).some(run=>!run.code&&!run.math))continue;
     const visible=markedRange(row,r);
     out+=source.slice(cursor,row.bodyStart);cursor=row.bodyEnd;
     let stack:readonly InlineMark[]=[];
@@ -96,7 +96,7 @@ function emphasisEdit(source:string,rows:readonly CardBlock[],r:MarkdownRange,ma
           if(active)marks=original.filter(m=>m.kind!==mark);
           else if(!run[mark]){
             const escape=original.at(-1);
-            marks=escape?.kind==="escape"?[...original.slice(0,-1),added,escape]:[...original,added];
+            marks=escape?.kind==="escape"||escape?.kind==="math"?[...original.slice(0,-1),added,escape]:[...original,added];
           }
         }
         transition(marks);

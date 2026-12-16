@@ -113,10 +113,9 @@ def check_arrange(cli, layer, select_layer, set_label, page, session, out):
     live_doc, live_result = arrange_from_capture(cli,session,session_before)
     assert disk_doc == live_doc and disk_result["results"] == live_result["results"]
     target = session_before["id"]
-    select_layer(page, target, section="变换")
+    select_layer(page, target, section="外观")
     expect(layer(page,target)).to_contain_text("按图定位")
-    expect(page.locator('#inspector [data-shape-properties] input[name="x"]')).to_have_value("-422")
-    expect(page.locator('#inspector [data-shape-properties] input[name="y"]')).to_have_value("-400")
+    assert live_doc["objects"][target]["at"] == {"x":-422,"y":-400}
     page.locator("#undo").click()
     undone = cli("inspect",*session)
     assert undone["data"] == before["data"]

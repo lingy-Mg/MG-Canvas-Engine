@@ -1,12 +1,12 @@
 **简体中文** · [English](README.en.md)
 
-# ![图个明白 · Map It Out](docs/images/map-it-out.svg)
+# ![图个明白 · Map It Out](docs/images/map-it-out.png)
 
-**图个明白**是一款适用于 Windows 和 Android 的无限画布工具。你可以先贴一张便签记下想法，拉出一棵思维导图拆解任务，再把办事顺序连成流程。文字、图片、表格和压感笔迹都可以放在同一张画板上，存成一个能继续编辑的 `.mgcanvas` 文件。
+**图个明白**是一款适用于 Windows、Android 和 macOS 的无限画布工具。你可以先贴一张便签记下想法，拉出一棵思维导图拆解任务，再把办事顺序连成流程。文字、图片、表格和压感笔迹都可以放在同一张画板上，存成一个能继续编辑的 `.mgcanvas` 文件。
 
-[下载 Windows x64 版](https://github.com/lingy-Mg/MG-Canvas-Engine/releases/latest) · [AI 安装与使用](docs/AI-Quickstart.md) · [自行构建 Android 版](docs/Android.md) · [下载示例画板](docs/fixtures/Book-Swap.mgcanvas?raw=true) · [使用许可](LICENSE)
+[下载 Windows、Android 和 macOS 版](https://github.com/lingy-Mg/MG-Canvas-Engine/releases/latest) · [AI 安装与使用](docs/AI-Quickstart.md) · [Android 使用指南](docs/Android.md) · [下载示例画板](docs/fixtures/Book-Swap.mgcanvas?raw=true) · [使用许可](LICENSE)
 
-工作台默认使用炭黑画布，暖橙轮廓标出当前选择。在「视图 → 外观」里可以切换浅色或跟随系统。
+左上角的橙色笑脸可以打开最近画板。工作台默认使用炭黑画布，亮橙色标出当前工具，橙色轮廓标出画布选区。Windows 版点画布右下角的太阳或月亮切换明暗，也可以在右上角「设置 → 画布」开启「外观跟随系统」。
 
 ## 用一张图筹备社区换书日
 
@@ -38,6 +38,8 @@
 
 ## 下载与许可
 
+Android 9 及以上设备可下载通用 APK（ARM64 和 x86_64）。Mac 用户可下载通用 DMG（Apple 芯片和 Intel）。Mac 版采用临时签名，未经 Apple 公证，首次打开时系统可能提示无法验证开发者。
+
 在发行页下载 `Map-It-Out-版本-windows-x64-setup.exe`，用同页的 `.sha256` 文件校验。安装包按当前用户安装，包含桌面工作台和 `mgcanvas.exe`。从 0.2.17 起，安装向导、开始菜单和 Windows「已安装的应用」均显示「图个明白 · Map It Out」。从 MG Canvas 升级会沿用原安装目录。[Windows 发行版本](https://github.com/lingy-Mg/MG-Canvas-Engine/releases)
 
 从 0.2.19 起，安装向导会使用电脑上已有的 WebView2，仅在缺失时联网从微软下载。离线电脑可以先安装微软的 Evergreen 独立安装程序，再运行图个明白安装包。[微软 WebView2 下载](https://developer.microsoft.com/microsoft-edge/webview2/#download-section)
@@ -45,7 +47,7 @@
 <details>
 <summary>查看 Windows 安装向导</summary>
 
-![中文 Windows 安装向导。左侧是带暖橙节点的折页图标，以及「图个明白 · Map It Out」中英字标](docs/images/windows-setup.png)
+![中文 Windows 安装向导。左侧是由三个节点连成的橙色笑脸图标，以及「图个明白 · Map It Out」中英字标](docs/images/windows-setup.png)
 
 </details>
 
@@ -72,6 +74,8 @@ npx skills add lingy-Mg/MG-Canvas-Engine --skill mg-canvas-diagrams -a codex -a 
 ```
 
 ## 本地开发
+
+Windows 版支持[多人实时协作](docs/Collaboration.md)。在「共享 → 发起共享」核对画板，点「共享此窗口」生成邀请，或到「加入共享」粘贴链接。邀请包含真实 IP 和临时密钥，只发给信任的人。默认使用 TCP 45870，多开或占用时依次尝试至 45889。开始网络共享时默认尝试自动映射路由器端口，可提前关闭或选「frp 端口转发 → 手动设置」。不同窗口分别管理共享，停止后原链接失效。只想本机多开时，在「防火墙与端口」将连接范围选为「仅此电脑」，共享后点「在本机添加成员」。
 
 日常使用和人工验收请启动 Windows 桌面程序 `mg-canvas-desktop.exe`。调试网页入口需要 Node.js 24.3 或更高版本。在源码根目录运行以下命令，再打开终端给出的本机地址。
 
@@ -101,6 +105,6 @@ React 入口为 `app/main.tsx`。浏览器、CLI 导出和 Tauri 桌面前端共
 
 ## 使用与架构
 
-- [手写与笔压](docs/Ink.md) · [图文精确属性](docs/Precise-text-image-properties.md)
+- [手写与笔压](docs/Ink.md) · [图片与文字属性](docs/Precise-text-image-properties.md)
 - [项目与渲染架构](docs/Architecture.md) · [直接编写 `.mgcanvas` 工程](docs/Project-Format.md)
-- [项目开发与提交规范](AGENTS.md) · [Windows 发版手册](docs/Releasing.md)
+- [品牌与界面设计规范](docs/Design.md) · [项目开发与提交规范](AGENTS.md) · [Windows 发版手册](docs/Releasing.md)

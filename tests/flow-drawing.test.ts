@@ -4,6 +4,8 @@ import {compileFlowDrawing,FlowDrawingError,parseMermaidFlow} from "../features/
 import type {FlowDrawingInput} from "../features/flow-drawing.ts";
 import {executeBatch} from "../features/board-commands.ts";
 import {AssetVault} from "../features/image-assets.ts";
+import {planNodeChange} from "../features/flow-node-style.ts";
+import {movePatches} from "../session/transform.ts";
 import {EditorSession} from "../session/editor.ts";
 import {buildScene,fitScene} from "../scene/board.ts";
 import {decodeProject,encodeProject} from "../platform/project.ts";
@@ -183,6 +185,40 @@ test("vertical label direction survives saving, reopening, clipboard and undo wi
   editor.undo();assert.equal(editor.doc,changed);
   editor.undo();assert.equal(editor.doc,before);
   editor.redo();assert.equal(editor.doc,changed);
+});
+test("node styling and alignment survive every project encoding, clipboard and one-step undo",async()=>{
+  const {doc}=document({mermaid:"flowchart LR; A[提交] next@--> B[复核]"});
+  const editor=new EditorSession(doc),vault=new AssetVault(),before=editor.doc;
+  const paint={align:"right",verticalAlign:"bottom",textColor:"#314159",keepFill:true} as const;
+  const ids=["A","B"];
+  const patch={...paint,fill:"#feedd0",stroke:"#824027",strokeWidth:2,cornerRadius:12};
+  const changes=planNodeChange(before,ids,patch)!;
+  assert.equal(changes.size,2);
+  assert.equal(planNodeChange(before,[...ids,"next"],patch),undefined);
+  assert.equal(planNodeChange(before,ids,{textColor:"blue"}),undefined);
+  assert(editor.commitEdit({label:"节点样式",patches:movePatches(changes)},editor.generation));
+  const changed=editor.doc;
+  assert.equal(planNodeChange(changed,ids,patch)?.size,0);
+  assert.deepEqual(changed.objects.next,before.objects.next);
+  for(const id of ids){
+    const item=node(changed,id);assert.deepEqual(item.nodeStyle,paint);
+    const label=buildScene(changed).find(g=>g.id===id)?.items.find(p=>p.kind==="nodeLabel");
+    assert(label);assert.equal(label.align,"right");assert.equal(label.verticalAlign,"bottom");assert.equal(label.color,paint.textColor);
+  }
+  const legacy=encodeProject(changed,vault);
+  const {flowNodeStyles,...fallback}=JSON.parse(legacy);
+  assert.deepEqual(flowNodeStyles,{A:paint,B:paint});
+  assert.equal(fallback.document.objects.A.nodeStyle,undefined);
+  assert.equal(node(decodeProject(JSON.stringify(fallback)).document,"A").nodeStyle,undefined);
+  for(const bad of [{A:{align:"side"}},{A:{verticalAlign:"up"}},{B:{keepFill:1}},{A:{textColor:"url(test)"}},{next:paint},{missing:paint}]){
+    assert.throws(()=>decodeProject(JSON.stringify({...fallback,flowNodeStyles:bad})),/流程节点样式/);
+  }
+  for(const encoded of [legacy,encodeProject(changed,vault,{},"editable")]){
+    assert.deepEqual(decodeProject(encoded).document,structuredClone(changed));
+  }
+  assert.deepEqual((await readProjectInput(await encodeProjectArchive(changed,vault))).document,structuredClone(changed));
+  assert.deepEqual(decodeClipboard(encodeClipboard({document:changed,assets:[]}))!.document,structuredClone(changed));
+  editor.undo();assert.equal(editor.doc,before);editor.redo();assert.equal(editor.doc,changed);
 });
 test("node and connector label weights render and survive ZIP, editable JSON and the object clipboard",async()=>{
   const {doc}=document({mermaid:"flowchart LR; A[提交] next@-->|通过| B[处理]"});

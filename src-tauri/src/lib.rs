@@ -2,6 +2,64 @@
 mod android_files;
 #[cfg(windows)]
 pub mod desktop_control;
+#[cfg(windows)]
+pub mod project_tail;
+#[cfg(windows)]
+mod zip_comment;
+
+/// Only web addresses are allowed to reach the OS URL handler, even for direct IPC calls.
+pub fn sticky_link_url(raw: &str) -> Result<tauri::Url, &'static str> {
+    const INVALID: &str = "便签链接必须是有效的 HTTP 或 HTTPS 网址。";
+    let rest = raw
+        .strip_prefix("https://")
+        .or_else(|| raw.strip_prefix("http://"))
+        .ok_or(INVALID)?;
+    if raw.len() > 8192
+        || rest.starts_with(['/', '?', '#'])
+        || raw.contains('\\')
+        || raw.chars().any(|c| c.is_control() || c.is_whitespace())
+    {
+        return Err(INVALID);
+    }
+    let url = tauri::Url::parse(raw).map_err(|_| INVALID)?;
+    if url.host_str().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.as_str().len() > 8192
+    {
+        return Err(INVALID);
+    }
+    Ok(url)
+}
+
+#[test]
+fn sticky_link_only_accepts_web_addresses() {
+    assert_eq!(
+        sticky_link_url("https://example.org/a?b=1#c")
+            .unwrap()
+            .as_str(),
+        "https://example.org/a?b=1#c"
+    );
+    assert!(sticky_link_url("http://localhost:8080/").is_ok());
+    for bad in [
+        "file:///C:/a",
+        "javascript:alert(1)",
+        "data:text/plain,hi",
+        "mailto:a@b.c",
+        "https://",
+        "https:///bad",
+        "http://a@b/",
+        "https://a:bad/",
+        "https://a\\b",
+        "https://a/\0",
+        "https://a/\n",
+        " https://a",
+        "https://a/ b",
+    ] {
+        assert!(sticky_link_url(bad).is_err(), "{bad:?}");
+    }
+    assert!(sticky_link_url(&format!("https://a/{}", "a".repeat(8192))).is_err());
+}
 
 pub fn desktop_context() -> tauri::Context<tauri::Wry> {
     // Compile both binaries' embedded assets once so they cannot race on Tauri's cache files.
@@ -15,7 +73,8 @@ pub fn run_android() {
         .plugin(android_files::plugin())
         .invoke_handler(tauri::generate_handler![
             android_files::android_export,
-            android_files::android_clipboard
+            android_files::android_clipboard,
+            android_files::open_sticky_link
         ])
         .run(desktop_context())
         .expect("工作台启动失败。 / Could not start Map It Out.");

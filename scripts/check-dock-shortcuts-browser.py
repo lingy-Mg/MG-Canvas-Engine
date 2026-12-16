@@ -3,18 +3,8 @@ import argparse
 import json
 from pathlib import Path
 
-from PIL import Image
 from playwright.sync_api import expect, sync_playwright
 from workspace_browser_controls import set_workspace_theme
-
-
-def contrast(a,b):
-    def luminance(rgb):
-        channels=[v/255 for v in rgb[:3]]
-        linear=[v/12.92 if v<=.04045 else ((v+.055)/1.055)**2.4 for v in channels]
-        return sum(v*w for v,w in zip(linear,(.2126,.7152,.0722)))
-    low,high=sorted((luminance(a),luminance(b)))
-    return (high+.05)/(low+.05)
 
 
 def walk_focus(page, strip_id, ids, output=None):
@@ -49,67 +39,6 @@ def walk_focus(page, strip_id, ids, output=None):
             page.screenshot(path=output/f"tab-{id}-390.png",
                 clip={"x":0,"y":rail["y"]-4,"width":390,"height":rail["height"]+8})
     return widths
-
-
-def capture_reference(browser, preview, output, version):
-    # User's reference is a 1002 x 150 crop. Preserve its native pixel size,
-    # including the surrounding canvas so clipped or shifted actions stay visible.
-    width,height=1002,780
-    ctx=browser.new_context(viewport={"width":width,"height":height},device_scale_factor=1,
-                            reduced_motion="reduce",color_scheme="dark")
-    try:
-        p=ctx.new_page()
-        p.on("dialog",lambda d:d.accept())
-        p.goto(preview.as_uri())
-        p.locator("#status[data-workspace=ready]").wait_for()
-        doc={"schemaVersion":1,"id":"dock-reference","theme":"paper","order":[],"objects":{},"assets":{}}
-        p.locator("#project-picker").set_input_files({"name":"dock.mgcanvas","mimeType":"application/json",
-            "buffer":json.dumps(doc).encode()})
-        expect(p.locator("#status")).to_contain_text("项目已打开")
-        p.locator("#fit").click()
-        expect(p.locator("#zoom-read")).to_have_text("100%")
-        assert p.evaluate("[innerWidth,innerHeight,devicePixelRatio,visualViewport.scale]")==[width,height,1,1]
-        dock=p.locator("#main-tools")
-        def shoot(state):
-            p.mouse.move(2,3)
-            path=output/f"{version}-{state}.png"
-            p.screenshot(path=path,clip={"x":0,"y":height-150,"width":width,"height":150})
-            return path
-        set_workspace_theme(p, "dark")
-        p.locator("#canvas").focus()
-        expect(p.locator("#tool-select")).to_have_attribute("aria-pressed","true")
-        shoot("select-dark")
-        set_workspace_theme(p, "light")
-        select=p.locator("#tool-select").bounding_box()
-        hand=p.locator("#tool-hand").bounding_box()
-        with Image.open(shoot("select-light")) as shot:
-            def tile_fill(button):
-                x=int(button["x"]+12)
-                y=int(button["y"]+button["height"]-9)-(height-150)
-                return shot.getpixel((x,y))
-            selection_ratio=contrast(tile_fill(select),tile_fill(hand))
-        set_workspace_theme(p, "dark")
-        p.locator("#tool-ink").click()
-        p.locator("#ink-swatch-223344").click()
-        dot=p.locator("#ink-main-color").bounding_box()
-        btn=p.locator("#tool-ink").bounding_box()
-        with Image.open(shoot("ink-black-dark")) as shot:
-            x,y=int(dot["x"]+dot["width"]/2),int(dot["y"]+dot["height"]/2)-(height-150)
-            fill=shot.getpixel((int(btn["x"]+btn["width"]/2),int(btn["y"]+btn["height"]-5)-(height-150)))
-            center,rim=shot.getpixel((x,y)),shot.getpixel((int(dot["x"])+1,y))
-            ring_ratio=contrast(rim,fill)
-        print(version,"light selected/idle fills",round(selection_ratio,2),"dark ink center",center,
-            "rim",rim,"selected fill",fill,"rim/fill",round(ring_ratio,2),flush=True)
-        if version=="after":
-            assert selection_ratio>=3 and ring_ratio>=3 and center[:3]==(34,51,68)
-        p.locator("#ink-swatch-e34935").click()
-        shoot("ink-dark")
-        set_workspace_theme(p, "light")
-        shoot("ink-light")
-        print(version,"1002 CSS px, DPR 1, page and board at 100%",dock.evaluate(
-            "e=>({width:e.getBoundingClientRect().width,overflow:e.scrollWidth-e.clientWidth})"),flush=True)
-    finally:
-        ctx.close()
 
 
 def check_touch(browser,preview):
@@ -169,7 +98,7 @@ def check(browser, preview, output, narrow=False, apple=False):
 
     try:
         for id,key in (("tool-select","V"),("tool-hand","H"),("tool-connect","C"),("tool-mind","M"),
-                       ("tool-text","T"),("tool-ink","P"),("shape-process","R"),("shape-line","L"),
+                       ("tool-ink","P"),("shape-process","R"),("shape-line","L"),
                        ("mind-child","Tab"),("mind-sibling","Enter"),("mind-edit","F2"),("mind-done","Esc"),
                        ("path-finish","Enter"),("path-cancel","Esc"),("path-insert","I"),
                        ("undo","⌘Z" if apple else "Ctrl+Z"),("redo","⇧⌘Z" if apple else "Ctrl+Y")):
@@ -177,7 +106,8 @@ def check(browser, preview, output, narrow=False, apple=False):
         redo=p.locator("#redo")
         groups=p.locator("#main-tools > .dock-group")
         expect(groups).to_have_count(3)
-        assert [len(group.locator("button").all()) for group in groups.all()]==[2,11,2]
+        assert [len(group.locator("button").all()) for group in groups.all()]==[2,10,2]
+        expect(p.locator("#paper-transparent")).to_have_attribute("aria-keyshortcuts","T")
         expect(redo).to_have_attribute("aria-keyshortcuts","Meta+Shift+Z" if apple else "Control+Y Control+Shift+Z")
         expect(redo).to_have_attribute("title","重做（⇧⌘Z）" if apple else "重做（Ctrl+Y 或 Ctrl+Shift+Z）")
         if narrow:
@@ -188,11 +118,12 @@ def check(browser, preview, output, narrow=False, apple=False):
             p.locator("#toggle-creation").click()
         for id in ("tool-shapes","tool-sticky","tool-table","tool-document","tool-path","tool-image","shape-triangle","shape-decision"):
             assert p.locator("#"+id+" .dock-key").count()==0
-        for key,id in [("h","tool-hand"),("v","tool-select"),("m","tool-mind"),("c","tool-connect"),("t","tool-text")]:
+        for key,id in [("h","tool-hand"),("v","tool-select"),("m","tool-mind"),("c","tool-connect"),("t","tool-sticky")]:
             press(key)
             pressed(id)
+        expect(p.locator("#paper-transparent")).to_be_checked()
         canvas.click(position={"x":width/2-35,"y":180})
-        field=p.locator("textarea.inline-text")
+        field=p.locator("textarea.card-input")
         expect(field).to_be_focused()
         cdp=ctx.new_cdp_session(p)
         field.evaluate("""e=>{window.qaIME=[];for(const name of ['compositionstart','compositionend'])
@@ -203,7 +134,7 @@ def check(browser, preview, output, narrow=False, apple=False):
         field.press("t")
         expect(field).to_have_value("中文pt")
         assert p.evaluate("qaIME")==["compositionstart","compositionend"]
-        p.locator(".inline-actions").get_by_role("button",name="完成").click()
+        field.press("Control+Enter")
         expect(field).to_have_count(0)
         expect(p.locator("#layers .layer")).to_have_count(1)
         mod="Meta" if apple else "Control"
@@ -217,12 +148,12 @@ def check(browser, preview, output, narrow=False, apple=False):
             expect(p.locator("#layers .layer")).to_have_count(1)
         for key,message in (("r","拖出图形大小"),("l","自由直线")):
             press(key)
-            pressed("tool-shapes")
+            pressed("tool-shapes" if key=="r" else "tool-connect")
             expect(p.locator("#flow-help")).to_contain_text(message)
         click_tool("tool-shapes")
         expect(p.locator("#shape-palette")).to_be_visible()
         if narrow:
-            walk_focus(p,"shape-palette",["shape-process","shape-decision","shape-triangle","shape-line"])
+            walk_focus(p,"shape-palette",["shape-process","shape-decision","shape-triangle","shape-line","shape-arrow"])
         for id in ("shape-process","shape-line"):
             item=p.locator("#"+id)
             item.scroll_into_view_if_needed()
@@ -235,6 +166,47 @@ def check(browser, preview, output, narrow=False, apple=False):
             dock=p.locator("#main-tools").bounding_box()
             p.screenshot(path=output/"dock-shapes.png",clip={"x":dock["x"]-6,"y":top["y"]-6,
                 "width":dock["width"]+12,"height":dock["y"]+dock["height"]-top["y"]+12})
+        p.locator("#shape-palette").get_by_role("button",name="箭头",exact=True).click()
+        expect(canvas).to_be_focused()
+        expect(p.locator("#flow-help")).to_contain_text("箭尾")
+        pressed("tool-connect")
+        pressed("connect-snap", False)
+        expect(p.locator("#connect-tools")).to_be_visible()
+        bounds=canvas.bounding_box()
+        p.mouse.move(bounds["x"]+255,bounds["y"]+350)
+        p.mouse.down()
+        p.mouse.move(bounds["x"]+115,bounds["y"]+245,steps=5)
+        expect(p.locator("#layers .layer")).to_have_count(1)
+        p.mouse.up()
+        arrow,=p.evaluate("""async ()=>(await mgCanvasTools.callTool('canvas_read',
+            {kind:'connector', detail:'full'})).structuredContent.objects.map(row=>row.object)""")
+        assert arrow["routing"]=="straight" and arrow["arrow"]=="end"
+        assert arrow["stroke"]==canvas.evaluate("e=>getComputedStyle(e).getPropertyValue('--brand').trim()")
+        assert arrow["from"]["kind"]==arrow["to"]["kind"]=="free"
+        assert all(arrow["from"]["point"][axis]>arrow["to"]["point"][axis] for axis in ("x","y"))
+        press("Escape")
+        pressed("tool-select")
+        press(mod+"+z")
+        expect(p.locator("#layers .layer")).to_have_count(1)
+        press("c")
+        pressed("connect-snap")
+        p.locator("#connect-arrow").select_option("none")
+        expect(p.locator("#connect-arrowhead")).to_be_disabled()
+        for key,value in (("routing","curve"),("arrow","both"),("arrowhead","open"),("linePattern","dashed")):
+            p.locator("#connect-"+key).select_option(value)
+        assert p.locator("#connect-tools").evaluate("e=>e.scrollWidth===e.clientWidth")
+        p.mouse.move(bounds["x"]+115,bounds["y"]+245)
+        p.mouse.down()
+        p.mouse.move(bounds["x"]+255,bounds["y"]+350,steps=6)
+        p.mouse.up()
+        line,=p.evaluate("""async ()=>(await mgCanvasTools.callTool('canvas_read',
+            {kind:'connector', detail:'full'})).structuredContent.objects.map(row=>row.object)""")
+        assert line["from"]["kind"]==line["to"]["kind"]=="free"
+        assert [line[k] for k in ("routing","arrow","arrowhead","linePattern")]==["curve","both","open","dashed"]
+        press("Escape")
+        expect(p.locator("#connect-tools")).to_be_hidden()
+        press(mod+"+z")
+        expect(p.locator("#layers .layer")).to_have_count(1)
         click_tool("tool-path")
         canvas.click(position={"x":130,"y":160})
         canvas.click(position={"x":170,"y":170})
@@ -249,7 +221,7 @@ def check(browser, preview, output, narrow=False, apple=False):
         expect(p.locator("#undo")).to_be_enabled()
         press("p")
         pressed("tool-ink")
-        p.locator("#ink-swatch-e34935").click()
+        pressed("ink-swatch-e34935")
         for theme in ("light","dark"):
             set_workspace_theme(p, theme)
             rects=p.locator("#main-tools").evaluate("""dock=>{
@@ -338,7 +310,6 @@ if __name__=="__main__":
     parser.add_argument("preview",type=Path)
     parser.add_argument("output",type=Path)
     parser.add_argument("--touch-cdp",help="Use a narrow Android test browser at this loopback CDP endpoint")
-    parser.add_argument("--reference",choices=["before","after"],help="Capture native-size screenshots in Chrome")
     args=parser.parse_args()
     args.output.mkdir(parents=True,exist_ok=True)
     with sync_playwright() as pw:
@@ -348,10 +319,7 @@ if __name__=="__main__":
             browser=pw.chromium.launch(channel="chrome",chromium_sandbox=True,headless=True,
                 args=["--force-device-scale-factor=1"])
             try:
-                if args.reference:
-                    capture_reference(browser,args.preview.resolve(),args.output,args.reference)
-                else:
-                    for narrow,apple in ((False,False),(True,False),(False,True)):
-                        check(browser,args.preview.resolve(),args.output,narrow,apple)
+                for narrow,apple in ((False,False),(True,False),(False,True)):
+                    check(browser,args.preview.resolve(),args.output,narrow,apple)
             finally:
                 browser.close()

@@ -424,9 +424,12 @@ def check(page, context, preview, shots):
     assert tables()[0] == initial_table
     canvas.press("F2")
     expect(field).to_be_focused()
-    field.fill("取消本次编辑")
+    field.fill("保留本次编辑")
     format_choice("bold")
     page.keyboard.press("Escape")
+    expect(field).to_be_hidden()
+    assert tables()[0]["cells"][0][0] == {"text": "保留本次编辑", "style": {"fontWeight": 700}}
+    page.locator("#undo").click()
     assert tables()[0] == initial_table
     action("whole")
 
@@ -434,6 +437,10 @@ def check(page, context, preview, shots):
     page.keyboard.press("p")
     expect(field).to_have_value("p")
     page.keyboard.press("Escape")
+    expect(canvas).to_be_focused()
+    canvas.press("F2")
+    expect(field).to_have_value("p")
+    field.press("Escape")
     driver = context.new_cdp_session(page)
     driver.send("Input.dispatchKeyEvent", {"type": "rawKeyDown", "key": "Process", "windowsVirtualKeyCode": 229})
     expect(field).to_be_focused()
@@ -638,6 +645,9 @@ def check(page, context, preview, shots):
     expect(field).to_have_value("刷新前的单元格草稿")
     expect(bar.locator('button[data-format="underline"]')).to_have_attribute("aria-pressed", "true")
     page.keyboard.press("Escape")
+    recovered = tables()[0]["cells"][0][0]
+    assert recovered["text"] == "刷新前的单元格草稿" and recovered["style"]["underline"]
+    page.locator("#undo").click()
     assert export() == saved
 
     page.set_viewport_size({"width": 390, "height": 740})

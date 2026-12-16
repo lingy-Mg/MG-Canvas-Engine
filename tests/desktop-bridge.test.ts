@@ -72,10 +72,16 @@ test("an interrupted import can resume after remount without repeating a complet
   const first=new AbortController(),second=new AbortController();
   const opening=Promise.withResolvers<void>(),done=Promise.withResolvers<void>();
   const completions:unknown[]=[];
-  let attempts=0;
+  let attempts=0,reads=0;
+  let delivered:Blob|undefined;
   const attach=createDesktopBridge(async<T>(command:string,args?:unknown)=>{
     if(command==="desktop_next")return {id:"open",action:"open",args:{fileName:"C:\\board.mgcanvas",encoded:"fixture",fileId:"open-file",
-      recovery:{encoded:"recovered",draft:null,copyOnly:true}}} as T;
+      recovery:{hasData:true,draft:null,copyOnly:true}}} as T;
+    if(command==="desktop_project_data"){
+      assert.deepEqual(args,{fileId:"open-file",revision:undefined,recovery:true});
+      reads++;
+      return new TextEncoder().encode("recovered").buffer as T;
+    }
     completions.push(args);
     if(completions.length===1)throw Error("Acknowledgement interrupted");
     second.abort();
@@ -83,8 +89,11 @@ test("an interrupted import can resume after remount without repeating a complet
     return undefined as T;
   });
   const callbacks={ready:Promise.resolve(),tools:{} as CanvasTools,snapshot:()=>({ok:true})};
-  attach({...callbacks,signal:first.signal,open:async()=>{
+  attach({...callbacks,signal:first.signal,open:async({recovery})=>{
     attempts++;
+    const data=await recovery?.read();
+    assert(data instanceof Blob);
+    delivered=data;
     opening.resolve();
     await new Promise<void>(resolve=>first.signal.addEventListener("abort",()=>resolve(),{once:true}));
     first.signal.throwIfAborted();
@@ -97,10 +106,16 @@ test("an interrupted import can resume after remount without repeating a complet
     assert.equal(fileName,"board.mgcanvas");
     assert.equal(encoded,"fixture");
     assert.equal(fileId,"open-file");
-    assert.deepEqual(recovery,{encoded:"recovered",draft:undefined,copyOnly:true});
+    assert(recovery?.copyOnly);
+    assert.equal(recovery.draft,undefined);
+    const data=await recovery.read();
+    assert.strictEqual(data,delivered);
+    assert(data instanceof Blob);
+    assert.equal(await data.text(),"recovered");
     return {ok:true};
   }});
   await done.promise;
   assert.equal(attempts,2);
+  assert.equal(reads,1);
   assert.deepEqual(completions,[{id:"open",result:{ok:true}},{id:"open",result:{ok:true}}]);
 });

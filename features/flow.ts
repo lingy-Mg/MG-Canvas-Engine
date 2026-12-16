@@ -1,4 +1,4 @@
-import { DEFAULT_CONNECTOR_STROKE,MAX_CONNECTOR_STROKE,isHexPaint,objectById,sameAnchor,zeroLengthConnector } from "../core/document.ts";
+import { DEFAULT_CONNECTOR_STROKE,MAX_CONNECTOR_STROKE,connectorHeads,connectorPatterns,isHexPaint,objectById,sameAnchor,zeroLengthConnector } from "../core/document.ts";
 import {MAX_LABEL_LENGTH} from "./plain-text.ts";
 import {withoutSelectedTopics} from "./mindmap.ts";
 import {boundedTextEdit,normalizeBreaks} from "./text-layout.ts";
@@ -19,6 +19,9 @@ export type {Port} from "./flow-ports.ts";
 
 export type DropNode="process"|"decision";
 export const DEFAULT_FLOW_ROUTE="curve" as const;
+export const connectorOrange="#ff6000";
+export type ConnectorPaint=Pick<Connector,"arrow"|"stroke"|"strokeWidth"|"linePattern"|"arrowhead">;
+export type NewLineStyle=ConnectorPaint & Pick<Connector,"routing">;
 export type Preset=DropNode|"triangle";
 export const flowPresets={
   process:{shape:"rect",width:136,height:62,cornerRadius:9,fill:"#dee9fd",stroke:"#627ba8",label:"流程步骤"},
@@ -58,30 +61,33 @@ function facingPort(shape:ShapeObject,from:Point):Port {
   const ports=shapePorts(shape);
   return ports.reduce((best,port)=>distance(port.point,from)<distance(best.point,from)?port:best);
 }
-export function newConnector(from:Endpoint,to:Endpoint,route:Connector["routing"],id:Id=allocateId("line")):Connector {
-  return {id,kind:"connector",from:gridEndpoint(from),to:gridEndpoint(to),routing:route,...(route==="curve"?{portCurve:true as const}:{}),
-    waypoints:[],label:"",arrow:route==="straight"?"none":"end",stroke:"#617797",unedited:true};
+export function newConnector(from:Endpoint,to:Endpoint,style:Connector["routing"]|NewLineStyle,id:Id=allocateId("line")):Connector {
+  const paint=typeof style==="string"?{routing:style,arrow:style==="straight"?"none" as const:"end" as const,stroke:"#617797"}:style;
+  return {id,kind:"connector",from:gridEndpoint(from),to:gridEndpoint(to),...paint,
+    ...(paint.routing==="curve"?{portCurve:true as const}:{}),waypoints:[],label:"",unedited:true};
 }
-export function connectFlow(editor:EditorSession,from:Endpoint,to:Endpoint,route:Connector["routing"]=DEFAULT_FLOW_ROUTE,autoTarget=false):Connector|undefined{
+export function connectFlow(editor:EditorSession,from:Endpoint,to:Endpoint,style:Connector["routing"]|NewLineStyle=DEFAULT_FLOW_ROUTE,
+  autoTarget=false):Connector|undefined{
   if(sameAnchor(from,to))return;
-  const line={...newConnector(from,to,route),...(autoTarget&&to.kind==="anchor"&&to.topicId===undefined?{autoPorts:"to" as const}:{})};
+  const line={...newConnector(from,to,style),
+    ...(autoTarget&&to.kind==="anchor"&&to.topicId===undefined?{autoPorts:"to" as const}:{})};
   if(!hasFlowSpan(editor.doc,line))return;
   if(editor.commitEdit({label:"创建连接线",patches:[{op:"putObject",value:line}]},editor.generation,[line.id]))return line;
 }
-export function connectToNewNode(editor:EditorSession,from:Endpoint,center:Point,preset:Preset="process"):Connector|undefined{
-  const plan=planConnectedNode(editor.doc,from,center,preset);
+export function connectToNewNode(editor:EditorSession,from:Endpoint,center:Point,preset:Preset="process",style?:NewLineStyle):Connector|undefined{
+  const plan=planConnectedNode(editor.doc,from,center,preset,undefined,undefined,style);
   if(plan)return commitConnectedNode(editor,plan);
 }
-export function planConnectedNode(doc:BoardDocument,from:Endpoint,center:Point,preset:Preset,nodeId?:Id,connectorId?:Id){
+export function planConnectedNode(doc:BoardDocument,from:Endpoint,center:Point,preset:Preset,nodeId?:Id,connectorId?:Id,style?:NewLineStyle){
   const origin=resolveFlowEndpoint(doc,from);
   if(!origin||distance(origin,center)<24)return;
-  return linkToNode(from,origin,shapePreset(preset,center,nodeId),connectorId);
+  return linkToNode(from,origin,shapePreset(preset,center,nodeId),connectorId,style);
 }
-function linkToNode(from:Endpoint,origin:Point,node:ShapeObject,connectorId?:Id){
+function linkToNode(from:Endpoint,origin:Point,node:ShapeObject,connectorId?:Id,style?:NewLineStyle){
   const target=facingPort(node,origin);
-  return {node,line:{...newConnector(from,target.end,DEFAULT_FLOW_ROUTE,connectorId),autoPorts:"to" as const}};
+  return {node,line:{...newConnector(from,target.end,style??DEFAULT_FLOW_ROUTE,connectorId),autoPorts:"to" as const}};
 }
-export function connectDroppedNode(editor:EditorSession,from:Endpoint,point:Point,preset:DropNode):Connector|undefined{
+export function connectDroppedNode(editor:EditorSession,from:Endpoint,point:Point,preset:DropNode,style?:NewLineStyle):Connector|undefined{
   const origin=resolveFlowEndpoint(editor.doc,from),center=gridPoint(point);
   if(!origin||same(origin,center))return;
   let node=shapePreset(preset,center);
@@ -93,7 +99,7 @@ export function connectDroppedNode(editor:EditorSession,from:Endpoint,point:Poin
     const shift=horizontal?{x:Math.sign(dx)*node.width/2,y:0}:{x:0,y:Math.sign(dy)*node.height/2};
     node={...node,at:add(node.at,shift)};
   }
-  return commitConnectedNode(editor,linkToNode(from,origin,node));
+  return commitConnectedNode(editor,linkToNode(from,origin,node,undefined,style));
 }
 export function commitConnectedNode(editor:EditorSession,{node,line}:{node:ShapeObject;line:Connector}):Connector|undefined{
   if(editor.commitEdit({label:"创建节点并连接",patches:[{op:"putObject",value:node},{op:"putObject",value:line}]},editor.generation,[node.id]))return line;
@@ -116,24 +122,28 @@ export function setConnectorEnd(editor:EditorSession,id:Id,field:"from"|"to",end
 export function detachConnectorEnd(editor:EditorSession,id:Id,field:"from"|"to"):boolean{
   return editLine(editor,id,"重绑或分离端点",line=>explicitEnd(line,field,detachEndpoints(editor.doc,line,(_,end)=>end===field)[field]));
 }
-export type ConnectorStyle=Readonly<{label:string;arrow:Connector["arrow"];routing:Connector["routing"];stroke?:string;strokeWidth?:number}>;
+export type ConnectorStyle=Pick<Connector,"label"|"arrow"|"routing"|"linePattern"|"arrowhead"|"strokeWidth"> & Readonly<{stroke?:string}>;
 function hasFlowSpan(doc:BoardDocument,line:Connector):boolean{
   const from=resolveFlowEndpoint(doc,line.from),to=resolveFlowEndpoint(doc,line.to);
   return Boolean(from&&to&&!zeroLengthConnector(from,to,line.routing,line.waypoints));
 }
 /** Style changes preserve stored pins and bindings, and reject routes with zero length. */
 export function planConnectorStyle(doc:BoardDocument,line:Connector,style:ConnectorStyle):Connector|undefined{
-  const {label,routing,arrow,stroke,strokeWidth}=style;
+  const {label,routing,arrow,stroke,strokeWidth,linePattern,arrowhead}=style;
   if(objectById(doc,line.id)!==line||typeof label!=="string"||!["straight","orthogonal","curve"].includes(routing)||
     !["none","start","end","both"].includes(arrow)||(stroke!==undefined&&!isHexPaint(stroke))||
+    (linePattern!==undefined&&!connectorPatterns.includes(linePattern))||(arrowhead!==undefined&&!connectorHeads.includes(arrowhead))||
     (strokeWidth!==undefined&&(!Number.isFinite(strokeWidth)||strokeWidth<.25||strokeWidth>MAX_CONNECTOR_STROKE)))return;
   if(routing!==line.routing&&!hasFlowSpan(doc,{...line,routing}))return;
   const nextLabel=editedLabel(label,line.label,false),nextStroke=stroke??line.stroke;
   const nextWidth=strokeWidth===undefined||(line.strokeWidth===undefined&&strokeWidth===DEFAULT_CONNECTOR_STROKE)?line.strokeWidth:strokeWidth;
-  if(routing===line.routing&&arrow===line.arrow&&nextStroke===line.stroke&&nextWidth===line.strokeWidth&&nextLabel===line.label)return line;
+  const changePattern=linePattern!==undefined&&linePattern!==(line.linePattern??"solid");
+  const changeHead=arrowhead!==undefined&&arrowhead!==(line.arrowhead??"triangle");
+  if(!changePattern&&!changeHead&&routing===line.routing&&arrow===line.arrow&&nextStroke===line.stroke&&nextWidth===line.strokeWidth&&nextLabel===line.label)return line;
   const {portCurve,...base}=line;
   const usePortCurve=routing==="curve"&&(portCurve||line.routing!=="curve");
-  return {...base,routing,...(usePortCurve?{portCurve:true as const}:{}),arrow,stroke:nextStroke,label:nextLabel,...(nextWidth===undefined?{}:{strokeWidth:nextWidth})};
+  return {...base,routing,...(usePortCurve?{portCurve:true as const}:{}),arrow,stroke:nextStroke,label:nextLabel,
+    ...(changePattern?{linePattern}:{}),...(changeHead?{arrowhead}:{}),...(nextWidth===undefined?{}:{strokeWidth:nextWidth})};
 }
 export function styleConnector(editor:EditorSession,id:Id,style:ConnectorStyle):boolean{
   const line=objectById(editor.doc,id);
@@ -224,7 +234,8 @@ export function deleteBoardSelection(editor:EditorSession):boolean{
   for(const id of ids){
     const range=editor.selectedTopics.get(id),item=editor.doc.objects[id];
     if(range&&item.kind==="mindmap"){
-      const rest=withoutSelectedTopics(item,range);
+      const onlyRoot=ids.size===1&&range.size===1&&range.has(item.rootId);
+      const rest=onlyRoot?undefined:withoutSelectedTopics(item,range);
       if(rest){
         if(rest!==item){patches.push({op:"putObject",value:rest});maps.set(id,rest);}
         continue;
@@ -303,6 +314,12 @@ export function anchoredFlowPath(from:Point,to:Point,routing:Connector["routing"
   const surface=(end:Anchor)=>anchorSurface(lookup(end.objectId),end,settings.topicRows?.(end.objectId));
   if(routing==="curve"&&settings.portCurve&&(fromEnd?.kind==="anchor"||toEnd?.kind==="anchor"))
     return portCurvePath(from,to,manual,fromEnd,toEnd,surface);
+  if(routing==="curve"&&settings.portCurve&&!manual.length){
+    // Bend free curves perpendicular to the drag, including short vertical arrows.
+    const scale=Math.min(.2,42/(distance(from,to)||1));
+    const via=add(midpoint(from,to),{x:(from.y-to.y)*scale,y:(to.x-from.x)*scale});
+    return flowPath(from,to,routing,[via]);
+  }
   if(routing!=="orthogonal")return flowPath(from,to,routing,manual);
   const normal=(end:Endpoint|undefined):Point|undefined=>{
     if(end?.kind!=="anchor")return;

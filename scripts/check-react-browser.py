@@ -15,8 +15,11 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 from playwright.sync_api import expect, sync_playwright
-from workspace_browser_controls import open_header_disclosure, open_mind_section, open_object_menu, open_object_section
+from workspace_browser_controls import open_header_disclosure, open_object_menu, open_object_section
 from project_test_utils import project_payload
+from markdown_math_browser import verify_markdown_math
+from shared_workspace_browser import verify_shared_workbench
+from animated_images_browser import verify_desktop_animation
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -114,6 +117,10 @@ def verify_element_notes(context, url):
     tool.click()
     field.fill("草稿")
     field.press("Escape")
+    expect(field).to_be_focused()
+    expect(field).to_have_value("草稿")
+    expect(notes.get_by_role("status")).to_contain_text("尚未保存")
+    close.click()
     expect(notes).to_be_hidden()
     assert objects()["wire"]["note"] == wire_note
 
@@ -269,7 +276,7 @@ def verify_html_export(browser, url):
 
     with browser.new_context(accept_downloads=True) as workbench, TemporaryDirectory() as temp:
         page = workbench.new_page()
-        page.add_init_script("localStorage.setItem('mgcanvas:workspace-theme','dark')")
+        page.add_init_script("localStorage.setItem('mg-canvas:workspace-theme','dark')")
         page.goto(url)
         page.locator("#project-picker").set_input_files({
             "name": "只读示例.mgcanvas", "mimeType": "application/json",
@@ -297,18 +304,30 @@ def verify_html_export(browser, url):
             viewer.on("pageerror", lambda error: errors.append(str(error)))
             viewer.on("request", lambda request: requests.append(request.url))
             viewer.goto(html.as_uri())
-            fit = viewer.get_by_role("button", name="适配画板")
+            navigation = viewer.get_by_role("group", name="画布导航")
+            fit = navigation.get_by_role("button", name="适配画布")
             expect(fit).to_be_enabled()
             assert viewer.title() == "只读示例"
-            expect(viewer.locator("html")).to_have_attribute("data-theme", "dark")
-            expect(viewer.locator("#unexpected, input, textarea, [contenteditable]")).to_have_count(0)
-            assert requests == [html.as_uri()] and not errors, (requests, errors)
-            canvas, scale = viewer.locator("#board"), viewer.locator("#zoom")
+            brand = viewer.locator('link[rel="icon"]').evaluate(
+                "async link => {const img = new Image(); img.src = link.href; await img.decode(); return img.naturalWidth}")
+            assert brand == 128
+            expect(viewer.locator("html")).to_have_attribute("data-workspace-theme", "dark")
+            expect(viewer.locator("footer, #unexpected, input, textarea, [contenteditable]")).to_have_count(0)
+            icon_url = viewer.locator('link[rel="icon"]').get_attribute("href")
+            assert icon_url.startswith("blob:")
+            assert [url for url in requests if url != icon_url] == [html.as_uri()] and not errors, (requests, errors)
+            canvas, scale = viewer.locator("#board"), navigation.locator("#zoom-read")
             frame = lambda: canvas.evaluate("canvas => canvas.toDataURL()")
             full = frame()
             fit_scale = int(scale.inner_text().rstrip("%"))
             assert 0 < fit_scale < 100
             size = canvas.bounding_box()
+            assert size == {"x": 0, "y": 0, **viewer.viewport_size}
+            controls = navigation.bounding_box()
+            assert controls["y"] == 16 and controls["x"] + controls["width"] == size["width"] - 16
+            assert navigation.locator("button").evaluate_all("buttons => buttons.map(button => button.id)") == [
+                "viewer-wheel", "fit", "zoom-out", "zoom-reset", "zoom-in",
+            ]
             doc["order"].remove("hidden")
             # Render directly from the source document at the same fit and device scale.
             reference = page.evaluate("""async ({doc,assets,width,height}) => {
@@ -335,16 +354,42 @@ def verify_html_export(browser, url):
             assert frame() != full
             viewer.get_by_role("button", name="缩小", exact=True).click()
             expect(scale).to_have_text(f"{fit_scale}%")
-            scale.click()
+            navigation.get_by_role("button", name="缩放比例，恢复 100%").click()
             expect(scale).to_have_text("100%")
-            at_original_size = frame()
-            viewer.mouse.move(400, 260)
-            viewer.mouse.down()
-            viewer.mouse.move(485, 310, steps=5)
-            viewer.mouse.up()
-            viewer.wait_for_function("before => document.getElementById('board').toDataURL() !== before", arg=at_original_size)
+            fit.click()
+            expect(scale).to_have_text(f"{fit_scale}%")
+            canvas.evaluate("""board => {
+                board.dataset.suppressed = '';
+                for (const type of ['contextmenu', 'mousedown', 'auxclick']) {
+                    board.addEventListener(type, event => {
+                        if (event.defaultPrevented) board.dataset.suppressed += type + ' ';
+                    });
+                }
+            }""")
+            for button in ("left", "right", "middle"):
+                viewer.mouse.move(400, 260)
+                viewer.mouse.down(button=button)
+                assert canvas.get_attribute("data-panning") == "", button
+                viewer.mouse.move(485, 310, steps=5)
+                viewer.mouse.up(button=button)
+                assert canvas.get_attribute("data-panning") is None, button
+                viewer.wait_for_function("before => document.getElementById('board').toDataURL() !== before", arg=full)
+                fit.click()
+                viewer.wait_for_function("fit => document.getElementById('board').toDataURL() === fit", arg=full)
+            assert set(canvas.get_attribute("data-suppressed").split()) == {"contextmenu", "mousedown", "auxclick"}
+
+            viewer.mouse.move(485, 310)
             viewer.mouse.wheel(0, -150)
-            expect(scale).not_to_have_text("100%")
+            viewer.wait_for_function("before => document.getElementById('board').toDataURL() !== before", arg=full)
+            expect(scale).to_have_text(f"{fit_scale}%")
+            fit.click()
+            canvas.evaluate("""el=>el.dispatchEvent(new WheelEvent("wheel",{deltaMode:2,deltaX:1,deltaY:-1,cancelable:true}))""")
+            viewer.wait_for_function("before => document.getElementById('board').toDataURL() !== before", arg=full)
+            fit.click()
+            viewer.locator("#viewer-wheel").click()
+            viewer.mouse.move(485, 310)
+            viewer.mouse.wheel(0, -150)
+            expect(scale).not_to_have_text(f"{fit_scale}%")
             before_pinch = scale.inner_text()
             touch = offline.new_cdp_session(viewer)
             for kind, radius in (("touchStart", 25), ("touchMove", 60), ("touchEnd", 0)):
@@ -352,13 +397,13 @@ def verify_html_export(browser, url):
                           for i, sign in enumerate((-1, 1))] if radius else []
                 touch.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": points})
             expect(scale).not_to_have_text(before_pinch)
-            fit.click()
+            canvas.press("0")
             expect(scale).to_have_text(f"{fit_scale}%")
             assert frame() == full
             canvas.dblclick(position={"x": 300, "y": 200})
             canvas.press("Delete")
             assert frame() == full and not errors
-    print("Offline HTML export matches the original canvas and supports read-only zoom and pan.")
+    print("Offline HTML export matches the original canvas and supports top-right zoom, touch pinch and all three mouse pan buttons.")
 
 
 def verify_png_export(context, url):
@@ -367,7 +412,7 @@ def verify_png_export(context, url):
     seed = json.loads((FIXTURE.parent / "M5AF-Layer-Search.mgcanvas").read_bytes())
     shape = seed["document"]["objects"]["s-0"]
     shape.update(at={"x": -200, "y": -100}, label="中文细节")
-    remote = shape | {"id": "far", "at": {"x": 5000, "y": 0}, "label": "远处图层"}
+    remote = shape | {"id": "far", "at": {"x": 9748, "y": 6869}, "label": "远处图层"}
     seed["document"].update(objects={"s-0": shape, "far": remote}, order=["s-0", "far"])
     page.locator("#project-picker").set_input_files({
         "name": "高清画板.mgcanvas", "mimeType": "application/json",
@@ -384,12 +429,19 @@ def verify_png_export(context, url):
         expect(scale).to_be_focused()
 
     open_export()
-    expect(dialog.locator("#png-export-size")).to_have_text("5358 × 200 像素")
     scale.select_option("4")
-    expect(dialog.get_by_role("status").last).to_contain_text("超过导出上限")
-    expect(submit).to_be_disabled()
+    expect(dialog.locator("#png-export-size")).to_have_text("40424 × 28276 像素")
+    expect(submit).to_be_enabled()
     page.keyboard.press("Escape")
     expect(dialog).to_be_hidden()
+
+    open_export()
+    expect(scale).to_have_value("1")
+    expect(dialog.locator("#png-export-size")).to_have_text("10106 × 7069 像素")
+    with page.expect_download() as result:
+        submit.click()
+    expect(dialog).to_be_hidden()
+    assert png_size(result.value.path().read_bytes()) == (10106, 7069)
 
     layer = page.locator('#layers [data-id="far"]')
     if not layer.is_visible():
@@ -446,6 +498,26 @@ def verify_canvas_focus(page):
     expect(page.locator("#tool-select")).to_have_attribute("aria-pressed", "true")
 
 
+def verify_shape_default(page):
+    tool = page.locator("#tool-shapes")
+    palette = page.locator("#shape-palette")
+    tool.click()
+    expect(palette).to_be_visible()
+    expect(page.locator("#shape-process")).to_have_attribute("aria-pressed", "true")
+    page.locator("#canvas").click(position={"x": 510, "y": 250})
+    expect(palette).to_be_hidden()
+    placed, = page.evaluate("""async () => (await mgCanvasTools.callTool('canvas_read',
+        {scope: 'selection', detail: 'full'})).structuredContent.objects""")
+    assert placed["object"]["shape"] == "rect"
+    page.locator("#undo").click()
+    tool.click()
+    page.locator("#shape-decision").click()
+    expect(page.locator("#shape-decision")).to_have_attribute("aria-pressed", "true")
+    tool.click()
+    expect(palette).to_be_hidden()
+    expect(page.locator("#tool-select")).to_have_attribute("aria-pressed", "true")
+
+
 def verify_right_pan(page):
     seed = {"format": "mg-canvas.project", "version": 3, "id": "right-pan-qa", "objects": [
         {"id": "node", "kind": "shape", "at": {"x": 0, "y": 0}, "width": 160, "height": 100, "label": "流程"},
@@ -461,8 +533,8 @@ def verify_right_pan(page):
     def read():
         return page.evaluate("async () => (await mgCanvasTools.callTool('canvas_read')).structuredContent")
 
-    canvas.press("t")
-    tool = page.locator("#tool-text")
+    tool = page.locator("#tool-table")
+    tool.click()
     expect(tool).to_have_attribute("aria-pressed", "true")
     before = read()
     camera = before["viewport"]
@@ -494,13 +566,22 @@ def verify_right_pan(page):
     for key in ("selection", "revision", "objects"):
         assert after[key] == before[key]
 
+    # On release, contextmenu can hit the newly opened menu instead of the canvas.
+    def check_native_menu_blocked(item):
+        assert item.evaluate("""el => !el.dispatchEvent(new PointerEvent('contextmenu', {
+            pointerType: 'mouse', button: 2, bubbles: true, cancelable: true
+        }))""")
+
     canvas.press("v")
     page.mouse.click(x + 60, y + 38, button="right")
     layers = menu.get_by_role("menuitem", name="图层顺序", exact=True)
+    check_native_menu_blocked(layers)
     layers.focus()
     page.keyboard.press("ArrowRight")
     submenu = page.locator("#arrange-submenu")
-    expect(submenu.get_by_role("menuitem", name="置于顶层")).to_be_visible()
+    top = submenu.get_by_role("menuitem", name="置于顶层")
+    expect(top).to_be_visible()
+    check_native_menu_blocked(top)
     expect(submenu.get_by_role("menuitem", name="置于底层")).to_have_count(1)
     expect(menu).to_be_visible()
     page.keyboard.press("Escape")
@@ -532,6 +613,135 @@ def verify_right_pan(page):
     page.keyboard.press("Escape")
 
 
+def verify_sticky_links(page, native=False):
+    # Exercise real pointer events without touching the system clipboard or opening a browser.
+    page.evaluate("""() => {
+        const clipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard'), open = window.open;
+        window.linkTest = {copies: [], tabs: [], restore() {
+            window.open = open;
+            if (clipboard) Object.defineProperty(navigator, 'clipboard', clipboard);
+            else delete navigator.clipboard;
+        }};
+        Object.defineProperty(navigator, 'clipboard', {configurable:true, value:{
+            writeText: async text => { linkTest.copies.push(text); }
+        }});
+        window.open = (...args) => linkTest.tabs.push(args);
+    }""")
+    canvas = page.locator("#canvas")
+    field = page.get_by_role("textbox", name="便签内容", exact=True)
+    link = "www.example.org/long-path/abcdefghijklmnopqrstuvwxyz?q=2#part"
+    canvas.press("t")
+    canvas.click(position={"x": 510, "y": 250})
+    expect(field).to_be_focused()
+    field.fill(link + "。")
+    box = field.bounding_box()
+    x, y = box["x"] + 14, box["y"] + 12
+    field.press("Escape")
+    expect(canvas).to_be_focused()
+    page.mouse.move(x, y)
+    expect(canvas).to_have_css("cursor", "pointer")
+    assert link in canvas.get_attribute("title")
+    page.mouse.click(x, y)
+    assert page.evaluate("linkTest.copies") == [link]
+    assert page.evaluate("linkTest.tabs") == []
+    if native:
+        assert not page.evaluate("desktopTestFiles.stickyLinks")
+    page.keyboard.down("Control")
+    page.mouse.click(x, y)
+    page.keyboard.up("Control")
+    assert page.evaluate("linkTest.copies") == [link]
+    href = "https://" + link
+    if native:
+        assert page.evaluate("desktopTestFiles.stickyLinks") == [{"url": href}]
+        assert page.evaluate("linkTest.tabs") == []
+    else:
+        assert page.evaluate("linkTest.tabs") == [[href, "_blank", "noopener,noreferrer"]]
+    canvas.press("F2")
+    expect(field).to_have_value(link + "。")
+    field.click(position={"x": 12, "y": 8}, modifiers=["Control"])
+    field.press("Escape")
+    page.mouse.move(x, y)
+    if native:
+        page.keyboard.down("Control")
+    page.mouse.down()
+    page.mouse.move(x + 64, y + 42, steps=6)
+    page.mouse.up()
+    if native:
+        page.keyboard.up("Control")
+    assert page.evaluate("linkTest.copies") == [link]
+    assert page.evaluate("linkTest.tabs.length") == int(not native)
+    if native:
+        assert page.evaluate("desktopTestFiles.stickyLinks") == [{"url": href}]
+    canvas.press("Control+z")
+    canvas.press("Control+z")
+    page.evaluate("linkTest.restore()")
+
+
+def verify_sticky_escape(page):
+    canvas = page.locator("#canvas")
+    field = page.get_by_role("textbox", name="便签内容", exact=True)
+    def count():
+        return page.evaluate("async () => (await mgCanvasTools.callTool('canvas_read')).structuredContent.board.objectCount")
+
+    before = count()
+    original = "预约会议\n写到一半"
+    revised = original + "，继续补充"
+    expect(page.locator("#tool-text, #phone-text")).to_have_count(0)
+    canvas.press("t")
+    expect(page.locator("#tool-sticky")).to_have_attribute("aria-pressed", "true")
+    expect(page.locator("#paper-transparent")).to_be_checked()
+    canvas.press("Escape")
+    page.locator("#tool-sticky").click()
+    paper = page.locator("#sticky-palette")
+    paper.get_by_role("radio", name="无底色", exact=True).click()
+    expect(canvas).to_be_focused()
+    canvas.hover(position={"x": 510, "y": 250})
+    ghost = page.locator("#placement-preview")
+    expect(ghost).to_have_css("stroke", "none")
+    expect(ghost).to_have_css("background-color", "rgba(0, 0, 0, 0)")
+    canvas.click(position={"x": 510, "y": 250})
+    expect(field).to_be_focused()
+    expect(page.locator(".card-editor")).to_have_css("background-color", "rgba(0, 0, 0, 0)")
+    bar = page.locator("#text-format-bar")
+    bar.get_by_role("button", name="便签纸色 · 天蓝").click()
+    expect(page.locator(".card-editor")).to_have_css("background-color", "rgb(205, 229, 253)")
+    bar.get_by_role("button", name="便签纸色 · 无底色").click()
+    bar.get_by_role("button", name="字色 · 蓝色", exact=True).click()
+    expect(field).to_have_css("color", "rgb(53, 103, 189)")
+    field.fill(original)
+    field.dispatch_event("compositionstart")
+    field.press("Escape")
+    expect(field).to_be_focused()
+    field.evaluate("""el => {
+        el.dispatchEvent(new CompositionEvent('compositionend', {bubbles: true}));
+        el.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}));
+    }""")
+    expect(field).to_be_focused()
+    page.wait_for_timeout(60)
+    field.press("Escape")
+    expect(canvas).to_be_focused()
+    note = page.evaluate("""async () => (await mgCanvasTools.callTool('canvas_read',
+        {scope:'selection',detail:'full'})).structuredContent.objects[0].object""")
+    assert note["content"]["kind"] == "sticky" and note["label"] == original
+    assert note["fill"] == "transparent" and note["strokeWidth"] == 0 and note["content"]["color"] == "#3567bd"
+    canvas.press("F2")
+    expect(field).to_have_value(original)
+    field.fill(revised)
+    field.press("Escape")
+    expect(canvas).to_be_focused()
+    canvas.press("Control+z")
+    canvas.press("F2")
+    expect(field).to_have_value(original)
+    field.press("Escape")
+    canvas.press("Control+y")
+    canvas.press("F2")
+    expect(field).to_have_value(revised)
+    field.press("Escape")
+    canvas.press("Control+z")
+    canvas.press("Control+z")
+    assert count() == before
+
+
 def verify(context, url):
     page = context.new_page()
     errors = []
@@ -552,11 +762,9 @@ def verify(context, url):
     expected = json.loads(FIXTURE.read_bytes())
     actual = page.evaluate("async () => (await mgCanvasTools.callTool('canvas_read')).structuredContent")
     assert actual["board"]["id"] == expected["document"]["id"]
-    expect(page.get_by_role("navigation", name="工程页面")).to_have_count(0)
-    withdrawn = {"format": expected["format"], "version": 2, "activePageId": "review",
-                 "pages": [expected | {"id": "review", "title": "校阅"}]}
+    unsupported = expected | {"version": 999}
     page.locator("#project-picker").set_input_files({
-        "name": "withdrawn.mgcanvas", "mimeType": "application/json", "buffer": json.dumps(withdrawn).encode(),
+        "name": "unsupported.mgcanvas", "mimeType": "application/json", "buffer": json.dumps(unsupported).encode(),
     })
     expect(page.locator("#status")).to_contain_text("不支持此项目格式")
     after = page.evaluate("async () => (await mgCanvasTools.callTool('canvas_read')).structuredContent")
@@ -597,7 +805,7 @@ def verify(context, url):
     archive = downloaded.value.path().read_bytes()
     assert archive.startswith(b"PK\x03\x04")
     saved = project_payload(archive)
-    assert saved["version"] == 1 and "pages" not in saved and "activePageId" not in saved
+    assert saved["version"] == 1
     assert saved["document"] == expected["document"] and saved["assets"] == expected["assets"]
     with page.expect_download() as downloaded:
         open_header_disclosure(page, "file-history")
@@ -691,6 +899,9 @@ def verify(context, url):
     assert len(payloads) == 2
     assert payloads[0] == expected["assets"]["asset-1"]
     assert base64.b64decode(payloads[1]).startswith(b"\x89PNG\r\n\x1a\n")
+    verify_sticky_escape(page)
+    verify_sticky_links(page)
+    verify_shape_default(page)
     assert not errors, errors
     page.close()
 
@@ -796,11 +1007,131 @@ def verify_topic_connect(context, url):
     expect(page.locator("#status")).to_contain_text("项目已打开")
     reopened, = page.evaluate(read, "connector")["objects"]
     assert reopened["from"] == topic_anchor and reopened["to"] == step_anchor
+
+    page.locator("#fit").click()
+    camera = page.evaluate(read)["viewport"]
+    root_x, root_y = local(0, 0)
+    root = {"x": root_x, "y": root_y}
+    for key in ("Delete", "Backspace", None):
+        canvas.click(position=root, button="left" if key else "right")
+        if key:
+            page.keyboard.press(key)
+        else:
+            page.get_by_role("menuitem", name="删除整张脑图", exact=True).click()
+        assert page.evaluate(read, "mindmap")["objects"] == []
+        step, = page.evaluate(read, "shape")["objects"]
+        assert step["id"] == "step"
+        detached, = page.evaluate(read, "connector")["objects"]
+        assert detached["from"]["kind"] == "free" and detached["to"] == step_anchor
+        expect(canvas).to_be_focused()
+        page.keyboard.press("Control+z")
+        restored, = page.evaluate(read, "mindmap")["objects"]
+        assert restored["id"] == "map"
+        assert page.evaluate(read, "connector")["objects"] == [reopened]
     page.close()
 
 
 def native_menu(page, action):
     page.evaluate("action => window.dispatchEvent(new CustomEvent('mgcanvas-menu', {detail: action}))", action)
+
+
+def verify_dock_keys(page, strip, labels):
+    keys = page.locator(f"#{strip} .dock-key:visible")
+    expect(keys).to_have_text(labels)
+    # A visible DOM node can still sit outside a scrolled toolbar or cover its icon or caption.
+    for key in keys.all():
+        assert key.evaluate("""key => {
+            const button = key.closest('button'), box = button.getBoundingClientRect(), k = key.getBoundingClientRect();
+            const hit = document.elementFromPoint(k.x + k.width/2, k.y + k.height/2);
+            const separate = el => {
+                const r = el.getBoundingClientRect();
+                return r.right <= k.left || r.left >= k.right || r.bottom <= k.top || r.top >= k.bottom;
+            };
+            return button.contains(hit) && k.left >= box.left && k.right <= box.right && k.top >= box.top && k.bottom <= box.bottom
+                && [...button.querySelectorAll('svg, span, i')].every(separate)
+                && key.getAttribute('aria-hidden') === 'true'
+                && button.getAttribute('aria-keyshortcuts').split(' ')[0].replace('Escape', 'Esc') === key.textContent;
+        }"""), (strip, key.text_content(), page.viewport_size)
+
+
+def verify_announcement_history(panel):
+    data = json.loads((ROOT / "app/announcements.json").read_bytes())
+    log = panel.get_by_role("region", name="更新日志")
+    entries = log.locator("details")
+    expect(entries).to_have_count(len(data["history"]) + bool(data["pending"]))
+    expect(entries.first.locator("li").first).to_be_visible()
+    expect(entries.first.locator("li")).to_have_text(data["pending"] or data["history"][0]["changes"])
+    entries.first.locator("summary").click()
+    expect(entries.first.locator("ul")).to_be_hidden()
+    expect(entries.nth(1).locator("ul")).to_be_hidden()
+    entries.nth(1).locator("summary").press("Enter")
+    expect(entries.nth(1).locator("ul")).to_be_visible()
+    entries.first.locator("summary").click()
+    expect(entries.first.locator("ul")).to_be_visible()
+    expect(entries.nth(1).locator("ul")).to_be_visible()
+    links = panel.get_by_role("group", name="项目链接")
+    top = links.bounding_box()
+    last = entries.last
+    last.locator("summary").click()
+    expect(last.locator("li")).to_have_text(data["history"][-1]["changes"])
+    last.locator("li").last.scroll_into_view_if_needed()
+    expect(last.locator("li").last).to_be_in_viewport()
+    assert log.locator(".announcement-entries").evaluate(
+        "e => e.scrollTop > 0 && e.clientHeight >= 80 && e.scrollWidth <= e.clientWidth")
+    assert links.bounding_box() == top
+    expect(panel.get_by_role("button", name="使用指南", exact=True)).to_be_in_viewport()
+
+
+def verify_windows_announcement(page):
+    toggle = page.get_by_role("button", name="公告", exact=True)
+    panel = page.get_by_role("region", name="公告", exact=True)
+    expect(toggle).to_have_attribute("aria-expanded", "false")
+    expect(panel).to_be_hidden()
+    toggle.press("Enter")
+    expect(toggle).to_have_attribute("aria-expanded", "true")
+    expect(panel.get_by_role("img", name="软件交流群 QQ 加群二维码")).to_be_visible()
+    expect(panel).to_contain_text("1128143826")
+    page.keyboard.press("Tab")
+    close = panel.get_by_role("button", name="关闭公告")
+    expect(close).to_be_focused()
+    page.keyboard.press("Escape")
+    expect(panel).to_be_hidden()
+    expect(toggle).to_be_focused()
+
+    page.evaluate("""Object.defineProperty(navigator, 'clipboard', {configurable:true, value:{
+        async writeText(value) { desktopTestFiles.copied = value; }
+    }})""")
+    toggle.click()
+    group = panel.get_by_role("button", name="复制群号")
+    group.click()
+    expect(group).to_have_text("已复制")
+    assert page.evaluate("desktopTestFiles.copied") == "1128143826"
+    repo = "https://github.com/lingy-Mg/MG-Canvas-Engine"
+    for key, label, suffix in (("home", "GitHub 项目主页", ""), ("releases", "版本下载", "/releases"),
+                               ("guide", "使用指南", "/blob/main/docs/Editing.md")):
+        link = panel.get_by_role("button", name=label, exact=True)
+        expect(link).to_have_attribute("title", repo + suffix)
+        link.click()
+        assert page.evaluate("desktopTestFiles.link") == {"resource": key}
+        panel.get_by_role("button", name=f"复制{label}链接", exact=True).click()
+        assert page.evaluate("desktopTestFiles.copied") == repo + suffix
+    page.evaluate("() => {navigator.clipboard.writeText = async () => { throw Error('denied') }}")
+    group.click()
+    expect(panel.get_by_role("alert")).to_contain_text("请手动复制 1128143826")
+    page.evaluate("delete navigator.clipboard")
+    page.evaluate("desktopTestFiles.failLink = true")
+    panel.get_by_role("button", name="版本下载", exact=True).click()
+    expect(panel.get_by_role("alert")).to_contain_text(repo + "/releases")
+    page.evaluate("delete desktopTestFiles.failLink")
+    verify_announcement_history(panel)
+    close.click()
+    expect(toggle).to_be_focused()
+    toggle.click()
+    expect(panel.get_by_role("alert")).to_be_empty()
+    expect(panel.locator("details").first.locator("summary")).to_be_in_viewport()
+    expect(panel.locator("details").last.locator("ul")).to_be_hidden()
+    page.locator("#canvas").click(position={"x": 550, "y": 100})
+    expect(panel).to_be_hidden()
 
 
 def verify_native_shell(page):
@@ -816,8 +1147,13 @@ def verify_native_shell(page):
     zoom_out, reset, zoom_in = (zoom.locator(selector) for selector in ("#zoom-out", "#zoom-reset", "#zoom-in"))
     ratio = reset.locator("#zoom-read")
     fit = navigation.locator("#fit")
-    for width in (1280, 800, 480, 400):
+    main_keys = ["V", "H", "C", "M", "P"]
+    for width in (1280, 801, 800, 480, 400, 320):
         page.set_viewport_size({"width": width, "height": 420 if width <= 480 else window["height"]})
+        verify_dock_keys(page, "main-tools", main_keys if width > 800 else ["V", "H"])
+        if width > 800:
+            expect(page.locator("#main-tools .tool:visible")).to_have_count(13)
+            expect(page.locator("#main-tools .dock-history")).to_be_hidden()
         board = canvas.bounding_box()
         nav = navigation.bounding_box()
         assert 0 < nav["y"] - board["y"] <= 16, (width, board, nav)
@@ -837,8 +1173,27 @@ def verify_native_shell(page):
     expect(page.locator("#creation-tools")).to_be_visible()
     creation = page.locator("#creation-tools").bounding_box()
     assert creation["y"] + creation["height"] <= dock["y"], (creation, dock)
-    page.locator("#toggle-creation").click()
+    verify_dock_keys(page, "main-tools", main_keys)
+    page.locator("#tool-shapes").click()
+    expect(canvas).to_be_focused()
+    verify_dock_keys(page, "shape-palette", ["R", "L"])
+    expect(page.locator("#shape-process")).to_have_attribute("aria-pressed", "true")
+    page.keyboard.press("Escape")
+    page.keyboard.press("r")
+    expect(page.locator("#shape-process")).to_have_attribute("aria-pressed", "true")
+    page.keyboard.press("l")
+    expect(page.locator("#flow-help")).to_contain_text("自由直线")
+    page.keyboard.press("Escape")
     page.set_viewport_size(window)
+    page.locator("#tool-hand").click()
+    page.keyboard.press("p")
+    expect(page.locator("#ink-main-color")).to_be_visible()
+    verify_dock_keys(page, "main-tools", main_keys)
+    page.keyboard.press("v")
+    page.locator("#tool-select").press("Enter")
+    page.keyboard.press("Tab")
+    expect(page.locator("#tool-hand")).to_be_focused()
+    expect(page.locator("#dock-hint")).to_have_text("平移（H）")
 
     reset.click()
     expect(ratio).to_have_text("100%")
@@ -864,27 +1219,41 @@ def verify_native_shell(page):
     canvas.press("0")
     expect(ratio).to_have_text("100%")
 
-    view_toggle = page.locator("#diagnostics-toggle")
-    view = page.locator("#view-settings")
-    native_menu(page, "view-options")
-    expect(view).to_be_visible()
-    expect(view_toggle).to_be_focused()
+    expect(page.locator('#diagnostics, #view-settings, [data-workbench-command="view-options"]')).to_have_count(0)
+    theme = page.locator("#desktop-theme-toggle")
+    verify_windows_announcement(page)
+    expect(theme).to_have_accessible_name("切换到浅色模式")
     assert page.evaluate("desktopTestFiles.themes.at(-1)") == "dark"
-    page.locator("#theme-dark").check()
+    theme.click()
+    expect(theme).to_have_accessible_name("切换到深色模式")
+    theme.press("Space")
     expect(page.locator("html")).to_have_attribute("data-workspace-theme", "dark")
-    page.locator("#theme-light").check()
+    theme.click()
     expect(page.locator("html")).to_have_attribute("data-workspace-theme", "light")
+    assert page.evaluate("localStorage.getItem('mg-canvas:workspace-theme')") == "light"
     assert page.evaluate("desktopTestFiles.themes.at(-1)") == "light"
     page.emulate_media(forced_colors="active")
     page.wait_for_function("() => desktopTestFiles.themes.at(-1) === null")
     page.emulate_media(forced_colors="none")
     page.wait_for_function("() => desktopTestFiles.themes.at(-1) === 'light'")
-    page.locator("#theme-system").check()
+    settings_toggle = page.locator("#desktop-settings-open")
+    settings = page.get_by_role("dialog", name="设置")
+    settings_toggle.click()
+    settings.get_by_role("switch", name="外观跟随系统").click()
+    frame_debug = settings.get_by_role("switch", name="帧率调试")
+    cap, meter = settings.locator("#frame-rate"), page.locator("#viewport > #frame-meter")
+    expect(frame_debug).not_to_be_checked()
+    expect(cap).to_be_hidden()
+    expect(meter).to_have_count(0)
+    frame_debug.press("Space")
+    expect(frame_debug).to_be_checked()
+    cap.select_option("60")
+    assert page.evaluate("localStorage.getItem('mg-canvas:workspace-frame-rate')") == "60"
     page.emulate_media(color_scheme="dark")
     page.wait_for_function("() => desktopTestFiles.themes.at(-1) === 'dark'")
     page.emulate_media(color_scheme="light")
     page.wait_for_function("() => desktopTestFiles.themes.at(-1) === 'light'")
-    snap = view.get_by_role("switch", name="拖动吸附")
+    snap = settings.get_by_role("switch", name="拖动吸附")
     expect(snap).not_to_be_checked()
     snap.press("Space")
     expect(snap).to_be_checked()
@@ -892,41 +1261,174 @@ def verify_native_shell(page):
     assert page.evaluate("localStorage.getItem('mg-canvas:workspace-drag-snap')") == "on"
     snap.press("Space")
     expect(snap).not_to_be_checked()
-    view.get_by_role("button", name="关闭视图设置").click()
-    expect(view).to_be_hidden()
-    expect(view_toggle).to_be_focused()
-
-    settings_toggle = page.locator("#desktop-settings-open")
-    settings = page.get_by_role("dialog", name="设置")
-    for size in (window, {"width": 320, "height": 400}):
+    settings.get_by_role("button", name="关闭设置").click()
+    expect(settings).to_be_hidden()
+    expect(settings_toggle).to_be_focused()
+    expect(meter).to_be_visible()
+    expect(meter).to_have_css("pointer-events", "none")
+    assert meter.evaluate("""meter => {
+        const box=meter.getBoundingClientRect();
+        return document.elementFromPoint(box.x+box.width/2, box.y+box.height/2)?.id === 'canvas';
+    }""")
+    settings_toggle.click()
+    frame_debug.click()
+    expect(cap).to_be_hidden()
+    expect(meter).to_have_count(0)
+    settings.get_by_role("button", name="关闭设置").click()
+    tools = page.get_by_role("group", name="快捷操作")
+    for button, (label, key) in zip(tools.get_by_role("button").all(), (
+        ("保存到工程文件", "S"), ("撤销", "Z"), ("重做", "Y"),
+    ), strict=True):
+        expect(button).to_have_accessible_name(label)
+        expect(button).to_have_attribute("title", f"{label}（Ctrl+{key}）")
+        expect(button).to_have_attribute("aria-keyshortcuts", f"Control+{key}")
+    brand = page.locator("#desktop-start")
+    for size in (window, {"width": 761, "height": 420}, {"width": 760, "height": 420},
+                 {"width": 521, "height": 420}, {"width": 520, "height": 420},
+                 {"width": 400, "height": 420}, {"width": 320, "height": 400}):
         page.set_viewport_size(size)
         caption = page.get_by_role("group", name="窗口控制")
+        expect(brand.locator(".brand-mark")).to_be_visible()
+        expect(brand.locator(".brand-wordmark")).to_be_visible(visible=size["width"] > 760)
+        order = [brand, page.get_by_role("navigation", name="主菜单"), *tools.get_by_role("button").all(),
+                 page.locator(".desktop-toolbar-project"), settings_toggle, caption]
+        boxes = [item.bounding_box() for item in order]
+        assert all(boxes), (size, boxes)
+        assert all(left["x"] + left["width"] <= right["x"] for left, right in zip(boxes, boxes[1:])), (size, boxes)
         for label in ("最小化", "最大化", "关闭窗口"):
             box = caption.get_by_role("button", name=label).bounding_box()
-            assert box and box["y"] == 0 and box["x"] + box["width"] <= size["width"], (size, label, box)
-        view_toggle.click()
-        view_box = view.bounding_box()
+            assert box and box["y"] == 0 and box["x"] + box["width"] <= size["width"], (size, label, boxes)
+        toggle_box, dock = theme.bounding_box(), page.locator("#main-tools").bounding_box()
+        announcement = page.locator("#desktop-announcement-toggle")
+        corner = announcement.bounding_box()
+        assert corner["x"] >= 0 and corner["y"] == toggle_box["y"]
+        assert corner["x"] + corner["width"] <= dock["x"] or corner["y"] + corner["height"] <= dock["y"], (size, corner, dock)
+        if size["width"] <= 400:
+            announcement.click()
+            panel = page.locator("#desktop-announcement")
+            expect(panel).to_be_visible()
+            assert panel.evaluate("e => e.scrollWidth <= e.clientWidth")
+            assert panel.bounding_box()["y"] >= 0
+            panel.get_by_role("button", name="QQ 交流群", exact=True).click()
+            expect(panel.get_by_role("img", name="软件交流群 QQ 加群二维码")).to_be_in_viewport()
+            panel.get_by_role("button", name="返回更新日志").click()
+            verify_announcement_history(panel)
+            page.keyboard.press("Escape")
+            expect(panel).to_be_hidden()
+        assert toggle_box["x"] + toggle_box["width"] <= size["width"]
+        assert toggle_box["y"] >= size["height"] - 140
+        assert toggle_box["x"] >= dock["x"] + dock["width"] or toggle_box["y"] + toggle_box["height"] <= dock["y"], (size, toggle_box, dock)
+        if size["width"] <= 400:
+            for mode in ("shapes", "sticky"):
+                page.locator("#toggle-creation").click()
+                page.locator("#tool-" + mode).click()
+                palette = page.locator(".secondary-tools:visible").bounding_box()
+                assert palette["x"] + palette["width"] <= toggle_box["x"], (size, palette, toggle_box)
+                canvas.press("Escape")
         settings_toggle.click()
-        expect(view).to_be_hidden()
         expect(settings).to_be_visible()
         box = settings.bounding_box()
-        for key in ("x", "y", "width"):
-            assert abs(box[key] - view_box[key]) < 1, (size, box, view_box)
+        assert box["y"] + box["height"] <= size["height"]
+        assert settings.evaluate("e => e.scrollWidth <= e.clientWidth")
         assert 0 <= box["x"] and box["x"] + box["width"] <= size["width"], (size, box)
         page.keyboard.press("Escape")
         expect(settings).to_be_hidden()
         expect(settings_toggle).to_be_focused()
     page.set_viewport_size(window)
+    settings_toggle.press("Enter")
+    expect(settings).to_be_visible()
+    settings.get_by_role("button", name="关闭设置").click()
+    expect(settings).to_be_hidden()
+    expect(settings_toggle).to_be_focused()
+
+
+def verify_windows_toolbar_commands(context, url, invoke_on, encoded):
+    page = context.new_page()
+    page.goto(url + "?window=project-toolbar")
+    assert invoke_on(page, "open", fileName=FIXTURE.name, encoded=encoded, fileId="toolbar-file")["ok"]
+
+    def read():
+        return invoke_on(page, "call", name="canvas_read", arguments={"ids": ["flow-submit"]})
+
+    tools = page.get_by_role("group", name="快捷操作")
+    undo = tools.get_by_role("button", name="撤销", exact=True)
+    redo = tools.get_by_role("button", name="重做", exact=True)
+    expect(undo).to_be_disabled()
+    expect(redo).to_be_disabled()
+    initial = read()
+    original = initial["objects"][0]["label"]
+    label = "顶栏编辑"
+    change = invoke_on(page, "call", name="canvas_edit", arguments={
+        "baseRevision": initial["revision"], "operationId": "toolbar-edit", "operations": [
+            {"op": "update", "id": "flow-submit", "fields": {"label": label}},
+        ],
+    })
+    assert change["ok"], change
+    expect(undo).to_be_enabled()
+    expect(redo).to_be_disabled()
+    undo.click()
+    assert read()["objects"][0]["label"] == original
+    expect(undo).to_be_disabled()
+    expect(redo).to_be_enabled()
+    redo.click()
+    assert read()["objects"][0]["label"] == label
+    expect(redo).to_be_disabled()
+    canvas = page.locator("#canvas")
+    canvas.press("Control+z")
+    assert read()["objects"][0]["label"] == original
+    canvas.press("Control+y")
+    assert read()["objects"][0]["label"] == label
+
+    view = invoke_on(page, "call", name="canvas_view", arguments={"action": "locate", "ids": ["flow-submit"]})["viewport"]
+    node = initial["objects"][0]
+    canvas.click(position={
+        "x": view["offset"]["x"] + view["zoom"] * (node["at"]["x"] + node["width"] / 2),
+        "y": view["offset"]["y"] + view["zoom"] * (node["at"]["y"] + node["height"] / 2),
+    })
+    canvas.press("F2")
+    inline = page.locator(".node-editor textarea")
+    expect(inline).to_be_focused()
+    inline.press("End")
+    inline.press("x")
+    expect(inline).to_have_value(label + "x")
+    inline.press("Control+z")
+    expect(inline).to_have_value(label)
+    inline.press("Control+y")
+    expect(inline).to_have_value(label + "x")
+    inline.press("Escape")
+    label += "x"
+    assert read()["objects"][0]["label"] == label
+
+    tools.get_by_role("button", name="保存到工程文件").click()
+    page.wait_for_function("() => desktopTestFiles.saves.length === 1")
+    save = page.evaluate("desktopTestFiles.saves[0]")
+    assert save["fileId"] == "toolbar-file" and save["mode"] == "current", save
+    assert project_payload(save["encoded"])["document"]["objects"]["flow-submit"]["label"] == label
+    page.evaluate("fileName => desktopTestFiles.finish({fileId: 'toolbar-file', fileName})", FIXTURE.name)
+    expect(page.locator("#status")).to_have_text("已保存到工程文件")
+    page.close()
+    print("Windows toolbar verified layouts, settings focus, save, and canvas and text history.")
 
 
 def verify_windows_file_center(page):
     center = page.locator("#desktop-file-center")
+    brand = page.get_by_role("button", name="图个明白，查看最近画板")
+    brand.press("Enter")
+    expect(center.get_by_role("heading", name="最近打开", exact=True)).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(center).to_be_hidden()
+    expect(brand).to_be_focused()
+
     trigger = page.locator("#desktop-file")
     trigger.press("Enter")
-    expect(center.get_by_role("heading", name="开始", exact=True)).to_be_visible()
+    expect(center.get_by_role("heading", name="最近打开", exact=True)).to_be_visible()
+    expect(page.locator(".desktop-brand .brand-mark")).to_have_js_property("naturalWidth", 128)
+    create = center.locator('[data-workbench-command="project-new"]')
+    expect(create).to_have_css("background-color", "rgb(255, 96, 0)")
+    expect(create).to_have_css("color", "rgb(23, 22, 20)")
     expect(center.get_by_text("版本 98.76.54", exact=True)).to_be_visible()
     expect(center.get_by_role("button", name="返回画板")).to_be_focused()
-    expect(center.get_by_role("button", name="开始", exact=True)).to_have_attribute("aria-current", "page")
+    expect(center.get_by_role("button", name="最近打开", exact=True)).to_have_attribute("aria-current", "page")
     expect(page.locator("#viewport")).to_have_attribute("inert", "")
     caption = page.get_by_role("group", name="窗口控制")
     caption.get_by_role("button", name="最小化").click()
@@ -936,12 +1438,15 @@ def verify_windows_file_center(page):
     expect(center).to_be_visible()
     caption.get_by_role("button", name="还原窗口").click()
     expect(caption.get_by_role("button", name="最大化")).to_be_visible()
-    center.get_by_role("button", name="新建", exact=True).click()
-    expect(center.get_by_role("heading", name="新建画板")).to_be_visible()
-    expect(center.locator('[data-workbench-command="project-new"]')).to_be_visible()
-    center.get_by_role("button", name="打开", exact=True).click()
-    expect(center.get_by_role("heading", name="打开工程")).to_be_visible()
-    expect(center.get_by_role("heading", name="最近打开")).to_be_visible()
+    for command in ("project-new", "open-project", "project-open", "mind-import-file"):
+        expect(center.locator(f'[data-workbench-command="{command}"]')).to_be_visible()
+    expect(center.locator(".desktop-projects strong")).to_have_text("最近使用的工程")
+    expect(center.locator(".desktop-projects small")).to_have_text("C:/Boards")
+    original_size = page.viewport_size
+    for width in (1280, 760, 400, 320):
+        page.set_viewport_size({"width": width, "height": 720})
+        assert center.locator("#desktop-file-content").evaluate("node => node.scrollWidth === node.clientWidth")
+    page.set_viewport_size(original_size)
     recent = "C:/Boards/最近使用的工程.mgcanvas"
     center.get_by_role("button", name="最近使用的工程.mgcanvas").click()
     expect(center).to_be_hidden()
@@ -953,24 +1458,297 @@ def verify_windows_file_center(page):
     center.get_by_role("button", name="导出", exact=True).click()
     expect(center.get_by_role("heading", name="导出画板", exact=True)).to_be_visible()
     expect(center.get_by_role("button", name="PowerPoint")).to_be_visible()
+    ai = center.get_by_role("navigation", name="文件操作").get_by_role("button", name="AI 使用指南", exact=True)
+    ai.press("Enter")
+    expect(ai).to_have_attribute("aria-current", "page")
+    expect(center.get_by_role("heading", name="如何使用 AI", exact=True)).to_be_visible()
+    expect(center.get_by_role("heading", name="导出画板", exact=True)).to_have_count(0)
+    expect(center.get_by_role("heading", name="让 AI 操作当前画板")).to_be_visible()
+    page.context.grant_permissions(["clipboard-read", "clipboard-write"])
+    center.get_by_role("button", name="复制 Codex 安装命令").click()
+    expect(center.get_by_text("已复制", exact=True)).to_be_visible()
+    assert page.evaluate("navigator.clipboard.readText()") == (
+        "npx skills add lingy-Mg/MG-Canvas-Engine --skill mg-canvas-diagrams -a codex --copy"
+    )
+    center.get_by_role("button", name="复制 Claude Code 安装命令").click()
+    expect(center.get_by_text("已复制", exact=True)).to_have_count(2)
+    assert page.evaluate("navigator.clipboard.readText()") == (
+        "npx skills add lingy-Mg/MG-Canvas-Engine --skill mg-canvas-diagrams -a claude-code --copy"
+    )
+    size = page.viewport_size
+    page.set_viewport_size({"width": 320, "height": 400})
+    content = center.locator("#desktop-file-content")
+    assert content.evaluate("el => el.scrollWidth === el.clientWidth")
+    expect(center.get_by_role("button", name="复制示例提示词")).to_be_enabled()
+    page.set_viewport_size(size)
     page.keyboard.press("Escape")
     expect(center).to_be_hidden()
     expect(trigger).to_be_focused()
     expect(page.locator("#viewport")).not_to_have_attribute("inert", "")
+    page.locator("#desktop-export").click()
+    expect(center.get_by_role("heading", name="导出画板", exact=True)).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(page.locator("#desktop-export")).to_be_focused()
 
     page.keyboard.press("Control+o")
     assert page.evaluate("desktopTestFiles.openCalls.at(-1).recent ?? null") is None
-    page.locator(".desktop-toolbar-nav").get_by_text("视图", exact=True).click()
-    page.locator('.desktop-toolbar-nav [data-workbench-command="zoom-in"]').click()
-    expect(page.locator("#zoom-read")).to_have_text("125%")
+
+
+def verify_windows_canvas_menus(page, invoke):
+    shots = ROOT / "dist/qa/desktop-menus"
+    shots.mkdir(parents=True, exist_ok=True)
+    nav = page.get_by_role("navigation", name="主菜单")
+    canvas = page.locator("#canvas")
+    edit, arrange = (nav.get_by_text(label, exact=True) for label in ("编辑", "排列"))
+    expect(nav.locator("summary")).to_have_text(["编辑", "排列"])
+
+    def command(key):
+        return nav.locator(f'[data-workbench-command="{key}"]')
+
+    def run(trigger, key):
+        trigger.click()
+        command(key).click()
+        expect(nav.locator("details[open]")).to_have_count(0)
+        expect(canvas).to_be_focused()
+
+    def snapshot():
+        return project_payload(invoke("snapshot")["encoded"])["document"]
+
+    page.evaluate("""() => { Object.defineProperty(navigator, "clipboard", {value:{
+        async write(items) { if(window.rejectCut) throw Error("denied"); window.copied = items; },
+        async read() { return window.copied; }
+    }}); }""")
+    edit.press("ArrowDown")
+    expect(command("paste")).to_be_focused()
+    for key in ("undo", "redo"):
+        expect(command(key)).to_have_count(0)
+    for key in ("copy", "cut", "delete", "duplicate", "select-all"):
+        expect(command(key)).to_be_disabled()
+    page.keyboard.press("ArrowRight")
+    expect(command("front")).to_be_disabled()
+    page.keyboard.press("Escape")
+    expect(arrange).to_be_focused()
+    for width in (320, 480, 520):
+        page.set_viewport_size({"width": width, "height": 380})
+        for trigger in (edit, arrange):
+            trigger.click()
+            popup = nav.locator("details[open] .header-popover")
+            expect(popup.locator("button").first).to_be_visible()
+            box = popup.bounding_box()
+            assert 0 <= box["x"] and box["x"] + box["width"] <= width and box["y"] + box["height"] <= 380
+            assert popup.evaluate("e => e.scrollWidth <= e.clientWidth")
+            page.keyboard.press("Escape")
+            expect(trigger).to_be_focused()
+    page.set_viewport_size({"width": 1280, "height": 800})
+    project = {"format": "mg-canvas.project", "version": 3, "id": "menu-test", "objects": [
+        {"id": key, "kind": "shape", "at": {"x": x, "y": y}, "width": 140, "height": 64, "label": label}
+        for key, x, y, label in (("a", 0, 0, "提交需求"), ("b", 176, 85, "确认方案"), ("c", 448, 30, "安排开发"))
+    ]}
+    result = invoke("open", fileName="需求评审.mgcanvas", encoded=json.dumps(project), fileId="canvas-menus")
+    assert result["ok"], result
+    initial = snapshot()
+    view = invoke("call", name="canvas_read")["viewport"]
+    canvas.click(position={k: view["offset"][k] + n * view["zoom"] for k, n in (("x", 70), ("y", 32))})
+    arrange.click()
+    expect(command("back")).to_be_disabled()
+    expect(command("left")).to_be_disabled()
+    command("front").click()
+    assert snapshot()["order"] == ["b", "c", "a"]
+    canvas.press("Control+z")
+    run(edit, "select-all")
+    page.locator("#toggle-mind-properties").click()
     page.locator("#zoom-reset").click()
+    page.mouse.move(640, 500)
+    page.mouse.down(button="right")
+    page.mouse.move(875, 610, steps=6)
+    page.mouse.up(button="right")
+    arrange.click()
+    for key in ("zoom-in", "zoom-out", "zoom-reset", "fit"):
+        expect(command(key)).to_have_count(0)
+    expect(command("distribute-x")).to_be_enabled()
+    command("middle").hover()
+    page.screenshot(path=shots / "arrange.png")
+    command("middle").click()
+    assert len({obj["at"]["y"] for obj in snapshot()["objects"].values()}) == 1
+    run(arrange, "distribute-x")
+    assert snapshot()["objects"]["b"]["at"]["x"] == 224
+    canvas.press("Control+z")
+    canvas.press("Control+z")
+    assert snapshot() == initial
+    page.locator("#desktop-theme-toggle").click()
+    edit.click()
+    expect(command("copy")).to_have_attribute("aria-keyshortcuts", "Control+C")
+    command("copy").hover()
+    page.screenshot(path=shots / "edit.png")
+    command("copy").click()
+    page.wait_for_function("() => !!window.copied")
+    run(edit, "paste")
+    expect(page.locator("#status")).to_contain_text("已粘贴画布对象")
+    assert len(snapshot()["order"]) == 6
+    page.evaluate("window.rejectCut = true")
+    run(edit, "cut")
+    expect(page.locator("#canvas-notice")).to_contain_text("未删除对象")
+    assert len(snapshot()["order"]) == 6
+    page.evaluate("window.rejectCut = false")
+    run(edit, "cut")
+    expect(page.locator("#status")).to_contain_text("已剪切所选对象")
+    assert snapshot() == initial
+    run(edit, "select-all")
+    run(edit, "duplicate")
+    assert len(snapshot()["order"]) == 6
+    run(edit, "delete")
+    assert snapshot() == initial
+    canvas.press("Control+z")
+    assert len(snapshot()["order"]) == 6
+    canvas.press("Control+z")
+    run(edit, "select-all")
+    run(arrange, "group")
+    assert len(snapshot()["flowGroups"]["members"]) == 1
+    run(arrange, "ungroup")
+    assert not snapshot().get("flowGroups", {}).get("members")
+    run(edit, "select-all")
+    arrange.click()
+    command("wrap-section").click()
+    assert any(item["kind"] == "section" for item in snapshot()["objects"].values())
+    print("Windows menus verified selection, ordering, alignment, clipboard, undo, focus and narrow layouts.")
+
+
+def verify_desktop_onboarding(page, url, invoke_on):
+    shots = ROOT / "dist/qa/onboarding"
+    shots.mkdir(parents=True, exist_ok=True)
+    expect(page.locator(".practice-welcome")).to_be_visible()
+    expect(page.locator(".practice-welcome .brand-mark")).to_have_js_property("naturalWidth", 128)
+    page.screenshot(path=shots / "welcome.png")
+    with page.expect_popup() as popup:
+        page.get_by_role("button", name="开始练习").click()
+    practice = popup.value
+    guide = practice.locator(".practice-guide")
+    expect(guide).to_have_attribute("data-practice-step", "select")
+    expect(guide).to_contain_text("第 1 步，共 3 步")
+    expect(page.locator(".practice-welcome")).to_have_count(0)
+    target = practice.locator("#practice-target")
+    expect(target).to_be_visible()
+    expect(practice.locator(".practice-guide[data-tail]")).to_be_visible()
+    practice.screenshot(path=shots / "select-people.png")
+    box = target.bounding_box()
+    practice.mouse.click(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    expect(guide).to_have_attribute("data-practice-step", "add")
+    expect(guide).to_contain_text("第 2 步，共 3 步")
+    practice.screenshot(path=shots / "add-child.png")
+    practice.locator("#topic-quick-child").click()
+    field = practice.locator("textarea.inline-text")
+    expect(guide).to_have_attribute("data-practice-step", "write")
+    field.dispatch_event("compositionstart")
+    field.fill("补充书券")
+    field.press("Enter")
+    expect(guide).to_have_attribute("data-practice-step", "write")
+    field.dispatch_event("compositionend")
+    practice.wait_for_timeout(70)  # The candidate-confirmation Enter belongs to the IME.
+    field.press("Enter")
+    expect(guide).to_have_attribute("data-practice-step", "save")
+    expect(guide).to_contain_text("第 3 步，共 3 步")
+    expect(practice.locator("#flow-help")).to_be_hidden()
+    expect(guide).to_have_attribute("data-tail", "top")
+    page.evaluate("localStorage.setItem('mg-canvas:workspace-theme', 'light')")
+    expect(practice.locator("html")).to_have_attribute("data-workspace-theme", "light")
+    practice.screenshot(path=shots / "save-practice.png")
+    page.evaluate("localStorage.removeItem('mg-canvas:workspace-theme')")
+    practice.wait_for_function("() => desktopTestFiles.checkpoints.length > 0")
+    assert practice.evaluate("desktopTestFiles.saves.length") == 0
+    save = guide.get_by_role("button", name="保存练习", exact=True)
+    save.click()
+    practice.wait_for_function("() => desktopTestFiles.saves.length === 1")
+    assert practice.evaluate("desktopTestFiles.saves[0].mode") == "choose"
+    practice.evaluate("desktopTestFiles.finish(null)")
+    expect(guide).to_have_attribute("data-practice-step", "save")
+    expect(save).to_be_enabled()
+    practice.keyboard.press("Control+s")
+    practice.wait_for_function("() => desktopTestFiles.saves.length === 2")
+    encoded = practice.evaluate("desktopTestFiles.saves[1].encoded")
+    path = "C:/Boards/换书日练习.mgcanvas"
+    practice.evaluate("path => desktopTestFiles.finish({fileId:'practice-file',fileName:'换书日练习.mgcanvas',filePath:path})", path)
+    expect(guide).to_have_attribute("data-practice-step", "done")
+    expect(guide).to_contain_text(path)
+    with practice.expect_popup() as popup:
+        practice.get_by_role("button", name="新建自己的画板").click()
+    blank = popup.value
+    expect(blank.locator("#canvas")).to_be_visible()
+    expect(blank.locator(".practice-welcome, .practice-guide")).to_have_count(0)
+    expect(guide).to_have_count(0)
+    opened = invoke_on(blank, "open", fileId="reopened", fileName="换书日练习.mgcanvas", encoded=encoded)
+    assert opened["ok"], opened
+    board = project_payload(invoke_on(blank, "snapshot")["encoded"])["document"]
+    topics = board["objects"]["prep"]["topics"]
+    assert any(topics[id]["text"].strip() == "补充书券" for id in topics["people"]["childIds"])
+    blank.locator("#desktop-file").click()
+    with blank.expect_popup() as popup:
+        blank.get_by_role("button", name="入门练习").click()
+    replay = popup.value
+    guide = replay.locator(".practice-guide")
+    expect(guide).to_have_attribute("data-practice-step", "select")
+    replay.set_viewport_size({"width": 400, "height": 500})
+    replay.get_by_role("button", name="定位到人手").click()
+    expect(guide).to_have_attribute("data-practice-step", "add")
+    replay.screenshot(path=shots / "narrow-guide.png")
+    replay.locator("#canvas").press("Tab")
+    expect(guide).to_have_attribute("data-practice-step", "write")
+    replay.locator("textarea.inline-text").press("Escape")
+    expect(guide).to_have_attribute("data-practice-step", "add")
+    replay.locator("#canvas").press("Tab")
+    replay.locator("textarea.inline-text").fill("放弃练习的修改")
+    replay.locator("textarea.inline-text").press("Enter")
+    expect(guide).to_have_attribute("data-practice-step", "save")
+    replay.get_by_role("button", name="退出引导").click()
+    expect(replay.locator(".practice-guide")).to_have_count(0)
+    replay.locator("#desktop-close").click()
+    close_dialog = replay.get_by_role("dialog", name="保存当前画板？")
+    close_dialog.get_by_role("button", name="不保存", exact=True).click()
+    replay.wait_for_function("() => desktopTestFiles.closeRequests === 1")
+    assert replay.evaluate("desktopTestFiles.saves.length") == 0
+    assert project_payload(invoke_on(blank, "snapshot")["encoded"])["document"] == board
+    for window in (replay, blank, practice):
+        window.close()
+    # A file-window launch must leave the first blank launch eligible.
+    page.evaluate("localStorage.removeItem('mg-canvas:book-swap-welcome-v1')")
+    direct = page.context.new_page()
+    direct.goto(url + "?window=project-from-file")
+    invoke_on(direct, "snapshot")
+    expect(direct.locator(".practice-welcome")).to_have_count(0)
+    direct.goto(url + "?window=project-blank-direct")
+    direct.get_by_role("button", name="直接使用空白画板").click()
+    expect(direct.locator("#canvas")).to_be_focused()
+    direct.reload()
+    invoke_on(direct, "snapshot")
+    expect(direct.locator(".practice-welcome")).to_have_count(0)
+    direct.close()
+
+    page.evaluate("localStorage.removeItem('mg-canvas:book-swap-welcome-v1')")
+    opted_out = page.context.new_page()
+    opted_out.goto(url + "?window=project-blank-opt-out")
+    opted_out.get_by_role("button", name="不再显示").press("Enter")
+    expect(opted_out.locator("#canvas")).to_be_focused()
+    expect(opted_out.locator(".practice-welcome")).to_have_count(0)
+    # The explicit preference also suppresses a future welcome with a fresh seen marker.
+    opted_out.evaluate("localStorage.removeItem('mg-canvas:book-swap-welcome-v1')")
+    opted_out.close()
+    later = page.context.new_page()
+    later.goto(url + "?window=project-blank-later")
+    invoke_on(later, "snapshot")
+    expect(later.locator(".practice-welcome")).to_have_count(0)
+    later.locator("#desktop-file").click()
+    with later.expect_popup() as popup:
+        later.get_by_role("button", name="入门练习").click()
+    expect(popup.value.locator(".practice-guide")).to_have_attribute("data-practice-step", "select")
+    popup.value.close()
+    later.close()
 
 
 def verify_desktop_bridge(context, url):
     # Exercise the official Tauri JS wrapper against a queue in this isolated context.
     context.add_init_script("""{
-      const state = {next: null, serial: 0, jobs: [], replies: new Map(),
-        preferences: {openMode: "newWindow", startup: "blank", recentProjects: ["C:/Boards/最近使用的工程.mgcanvas"]}};
+      const state = {next: null, serial: 0, jobs: [], replies: new Map(), recovery: new Map(),
+        preferences: {openMode: "newWindow", startup: "blank", fileIcon:"branch", thumbnails:false,
+          fileDisplayInstalled:true, recentProjects: ["C:/Boards/最近使用的工程.mgcanvas"]}};
       const currentView = () => ({label: new URLSearchParams(location.search).get("window") || "main"});
       const files = window.desktopTestFiles = {
         saves: [], checkpoints: [], bindings: [], draftReads: [], exports: {}, themes: [], openCalls: [], closeRequests: 0,
@@ -1011,8 +1789,19 @@ def verify_desktop_bridge(context, url):
           files.themes.push(args.value);
           return Promise.resolve();
         }
+        if (command === "desktop_share") return window.shareTest?.(args.action) ?? Promise.resolve(null);
+        if (command === "open_sticky_link") {
+          (files.stickyLinks ??= []).push(args);
+          return Promise.resolve();
+        }
+        if (command === "desktop_open_link") {
+          if (files.failLink) return Promise.reject(Error("No browser"));
+          files.link = args;
+          return Promise.resolve();
+        }
         if (command === "desktop_new_project") {
-          window.open("/index.html?window=project-" + crypto.randomUUID(), "_blank");
+          const prefix = args.practice ? "project-practice-" : "project-blank-";
+          window.open("/index.html?window=" + prefix + crypto.randomUUID(), "_blank");
           return Promise.resolve();
         }
         if (command === "desktop_open_project") {
@@ -1025,10 +1814,23 @@ def verify_desktop_bridge(context, url):
         }
         if (command === "desktop_project_settings") {
           if (args.change) state.preferences[args.change.key] = args.change.value;
-          return Promise.resolve({...state.preferences});
+          return Promise.resolve({...state.preferences,
+            blankStart: currentView().label === "main" || currentView().label.startsWith("project-blank-")});
+        }
+        if ((command === "desktop_save_project" || command === "desktop_checkpoint") && args instanceof ArrayBuffer) {
+          const offset = 4 + new DataView(args).getUint32(0, true);
+          const meta = JSON.parse(new TextDecoder().decode(new Uint8Array(args, 4, offset - 4)));
+          const bytes = new Uint8Array(args, offset);
+          if (bytes[0] !== 80 || bytes[1] !== 75 || bytes[2] !== 3 || bytes[3] !== 4) throw Error("Expected raw ZIP project bytes");
+          args = {...meta, encoded: "MG-CANVAS-ZIP/1" + String.fromCharCode(10) + bytes.toBase64()};
         }
         if (command === "desktop_save_project") {
           if (state.save) throw Error("Overlapping desktop saves");
+          if (args.checkpoint) {
+            const saved = state.recovery.get(args.fileId);
+            if (args.encoded || saved?.receipt !== args.checkpoint) throw Error("Expected a current checkpoint receipt without an archive");
+            args = {...args, encoded:saved.encoded};
+          }
           files.saves.push(args);
           return new Promise((resolve, reject) => { state.save = {resolve, reject}; });
         }
@@ -1045,7 +1847,9 @@ def verify_desktop_bridge(context, url):
         }
         if (command === "desktop_checkpoint") {
           files.checkpoints.push(args);
-          return Promise.resolve(null);
+          const receipt = args.fileId && !args.draft ? String(files.checkpoints.length) : null;
+          if (args.fileId) state.recovery.set(args.fileId, {receipt, encoded:args.encoded ?? state.recovery.get(args.fileId)?.encoded});
+          return Promise.resolve({warning:null,checkpoint:receipt});
         }
         if (command === "desktop_bind_project") {
           files.bindings.push(args);
@@ -1056,6 +1860,12 @@ def verify_desktop_bridge(context, url):
           return Promise.resolve([]);
         }
         if (command === "desktop_project_update") return {kind: "current"};
+        if (command === "desktop_project_data") {
+          const incoming = files.projectData?.[args.fileId];
+          if (!incoming) throw Error("Unexpected project data request");
+          delete files.projectData[args.fileId];
+          return new TextEncoder().encode(incoming).buffer;
+        }
         if (command === "desktop_next") {
           if (state.next) throw Error("Overlapping desktop polls");
           return state.jobs.length ? state.jobs.shift() : new Promise(resolve => { state.next = resolve; });
@@ -1093,10 +1903,12 @@ def verify_desktop_bridge(context, url):
     def invoke(action, **args):
         return invoke_on(page, action, **args)
 
+    verify_desktop_onboarding(page, url, invoke_on)
     first_frame = context.new_page()
     first_frame.goto(url + "?window=project-open-first-frame")
     picture = ROOT / "docs/fixtures/M5AE-Image-Cache.mgcanvas"
-    result = invoke_on(first_frame, "open", fileName=picture.name, encoded=picture.read_text(encoding="utf-8"),
+    first_frame.evaluate("text => { desktopTestFiles.projectData = {'first-frame-file': text}; }", picture.read_text(encoding="utf-8"))
+    result = invoke_on(first_frame, "open", fileName=picture.name, hasData=True,
                        fileId="first-frame-file", firstFrame=True)
     assert result["ok"], result
     assert first_frame.evaluate("desktopTestFiles.paintedImages") > 0
@@ -1110,6 +1922,17 @@ def verify_desktop_bridge(context, url):
     verify_native_shell(page)
     assert page.evaluate("desktopTestFiles.draftReads") != []
     verify_windows_file_center(page)
+    verify_windows_toolbar_commands(context, url, invoke_on, encoded)
+    verify_shared_workbench(context, url, invoke_on, encoded)
+    menus = context.new_page()
+    menus.emulate_media(reduced_motion="reduce")
+    menus.on("pageerror", lambda error: errors.append(str(error)))
+    menus.goto(url + "?window=project-menus")
+    invoke_on(menus, "snapshot")
+    verify_sticky_links(menus, native=True)
+    verify_windows_canvas_menus(menus, lambda action, **args: invoke_on(menus, action, **args))
+    verify_desktop_animation(menus, lambda action, **args: invoke_on(menus, action, **args))
+    menus.close()
     opened = invoke("open", fileName=FIXTURE.name, encoded="\ufeff" + encoded, fileId="original-file")
     assert opened["ok"], opened
     expect(page.locator("#status")).to_contain_text("项目已打开")
@@ -1306,6 +2129,20 @@ def verify_desktop_bridge(context, url):
     verify_layer_order(layers, lambda action, **args: invoke_on(layers, action, **args))
     layers.close()
 
+    mixed = context.new_page()
+    mixed.emulate_media(reduced_motion="reduce")
+    mixed.on("pageerror", lambda error: errors.append(str(error)))
+    mixed.goto(url)
+    verify_mixed_tools(mixed, lambda action, **args: invoke_on(mixed, action, **args))
+    mixed.close()
+
+    flow = context.new_page()
+    flow.emulate_media(reduced_motion="reduce")
+    flow.on("pageerror", lambda error: errors.append(str(error)))
+    flow.goto(url)
+    verify_flow_properties(flow, lambda action, **args: invoke_on(flow, action, **args))
+    flow.close()
+
     completion = context.new_page()
     completion.emulate_media(reduced_motion="reduce")
     completion.on("pageerror", lambda error: errors.append(str(error)))
@@ -1352,7 +2189,11 @@ def verify_layer_order(page, invoke):
     expect(page.locator("#layers")).to_have_count(0)
     before = check_order(*initial)
     right_click(-75, 120)
-    expect(trigger).to_be_hidden()
+    expect(trigger).to_have_count(0)
+    expect(page.locator("#mind-panel-title")).to_have_text("便签属性")
+    expect(menu.get_by_text("变换…", exact=True)).to_have_count(0)
+    shadow = page.locator("#text-format-bar").get_by_role("button", name="阴影", exact=True)
+    expect(shadow).to_be_hidden()
     layer_order.click()
     expect(submenu.locator("[data-arrange]:visible")).to_have_count(4)
     expect(submenu.get_by_role("menuitem", name="置于底层")).to_be_disabled()
@@ -1379,9 +2220,56 @@ def verify_layer_order(page, invoke):
     check_order("picture", "memo", "guide")
 
     right_click(22, 20)
-    expect(trigger).to_be_hidden()
+    expect(trigger).to_have_count(0)
+    panel = page.locator("#mind-quick-panel")
+    expect(panel.locator("#mind-panel-title")).to_have_text("独立图片属性")
+    expect(panel.locator("[data-scope]")).to_have_count(0)
+    expect(menu.get_by_text("变换…", exact=True)).to_have_count(0)
     expect(menu.get_by_role("menuitem", name="图层顺序")).to_be_visible()
     page.keyboard.press("Escape")
+    enabled = picture.get("shadow", True)
+    toolbar = page.locator("#text-format-bar")
+    toggle = page.locator("#toggle-mind-properties")
+    expect(toolbar).to_be_hidden()
+    assert panel.locator('[name="imageShadow"]').is_checked() == enabled
+    ratio = panel.locator('[name="imageLock"]')
+    width, height = panel.locator('[name="imageWidth"]'), panel.locator('[name="imageHeight"]')
+    expect(width).to_be_hidden()
+    panel.get_by_role("button", name="原图比例 100%").click()
+    expect(ratio).to_be_checked()
+    canvas.press("Control+z")
+    panel.locator('[data-custom="image"] summary').click()
+    expect(ratio).to_be_checked()
+    width.fill("420")
+    expect(height).to_have_value("310")
+    expect(panel.locator("#mind-panel-topic")).to_have_text("420 × 310")
+    width.press("Control+z")
+    expect(width).to_have_value("210")
+    expect(height).to_have_value("155")
+    ratio.uncheck()
+    toggle.click()
+    expect(toolbar.get_by_role("button", name="锁定比例")).to_have_attribute("aria-pressed", "false")
+    toggle.click()
+    expect(toolbar).to_be_hidden()
+    height.fill("100")
+    expect(width).to_have_value("210")
+    height.press("Control+z")
+    canvas.press("Control+z")
+    expect(ratio).to_be_checked()
+    toggle.click()
+    expect(shadow).to_have_attribute("aria-pressed", str(enabled).lower())
+    shadow.click()
+    expect(shadow).to_have_attribute("aria-pressed", str(not enabled).lower())
+    assert panel.locator('[name="imageShadow"]').is_checked() != enabled
+    assert check_order("picture", "memo", "guide")["document"]["objects"]["picture"].get("shadow", True) != enabled
+    canvas.press("Control+z")
+    expect(shadow).to_have_attribute("aria-pressed", str(enabled).lower())
+    toggle.click()
+    expect(toolbar).to_be_hidden()
+    panel.get_by_role("button", name="旋转 90°").click()
+    rotated = check_order("picture", "memo", "guide")["document"]["objects"]["picture"]
+    assert abs(rotated["rotation"] - picture["rotation"] - 1.5707963268) < 1e-6
+    canvas.press("Control+z")
     canvas.press("Shift+BracketRight")
     check_order("memo", "guide", "picture")
     right_click(92, 120)
@@ -1398,6 +2286,466 @@ def verify_layer_order(page, invoke):
     expect(page.locator("#status")).to_have_text("已保存到工程文件")
     open_project(saved)
     assert check_order("picture", "memo", "guide")["document"] == after["document"]
+
+
+def verify_flow_properties(page, invoke):
+    page.set_viewport_size({"width": 1360, "height": 840})
+    canvas, panel = page.locator("#canvas"), page.locator("#mind-quick-panel")
+    first = dict(kind="shape", id="a", shape="rect", at={"x": 0, "y": 0}, width=136, height=64, rotation=0,
+                 fill="#dee9fd", stroke="#627ba8", cornerRadius=9, label="提交申请")
+    objects = [first, dict(first, id="b", label="复核资料", at={"x": 181, "y": 100}),
+               dict(first, id="c", label="通知结果", at={"x": 492, "y": 250})]
+    for start, end in (("a", "b"), ("b", "c")):
+        objects.append({"kind": "connector", "id": start + end, "routing": "orthogonal", "waypoints": [], "label": "",
+                        "from": {"kind": "anchor", "objectId": start, "portId": "east"},
+                        "to": {"kind": "anchor", "objectId": end, "portId": "west"}, "arrow": "end", "stroke": "#7a91ab"})
+    doc = dict(schemaVersion=1, id="alignment", theme="paper", order=[o["id"] for o in objects], objects={o["id"]: o for o in objects}, assets={})
+    initial = dict(format="mg-canvas.project", version=1, assets={}, document=doc)
+    assert invoke("open", fileName="流程.mgcanvas", encoded=json.dumps(initial), fileId="flow-properties")["ok"]
+
+    def click(i):
+        v = invoke("call", name="canvas_read")["viewport"]
+        canvas.click(modifiers=["Shift"] if i else [],
+                     position={k: v["offset"][k] + (objects[i]["at"][k] + 32) * v["zoom"] for k in ("x", "y")})
+
+    def read():
+        snapshot = project_payload(invoke("snapshot")["encoded"])["document"]["objects"]
+        for line in objects[3:]:
+            assert snapshot[line["id"]] == line
+        return {key: snapshot[key] for key in "abc"}
+
+    def tab(key):
+        panel.locator('[data-scope="' + key + '"]').click()
+
+    click(0)
+    expect(panel.locator('[data-arrange="left"]')).to_be_disabled()
+    expect(panel.locator('[name="radius"]')).to_be_hidden()
+    panel.get_by_role("button", name="薄荷", exact=True).click()
+    assert read()["a"]["nodeStyle"]["keepFill"]
+    panel.locator('[data-custom="node-paint"] summary').click()
+    panel.locator('[name="radius"]').fill("23")
+    panel.locator(".save-paint").click()
+    expect(panel.locator(".node-preset")).to_have_count(7)
+    panel.locator('[data-custom="node-paint"] summary').click()
+    panel.locator('[data-custom="node-geometry"] summary').click()
+    width = panel.locator('[name="node-width"]')
+    width.fill("166")
+    assert read()["a"]["width"] == 166
+    width.press("Control+z")
+    expect(width).to_have_value("136")
+    expect(width).to_be_visible()
+    tab("label")
+    panel.locator('[name="nodeAlign"][value="right"]').check()
+    panel.locator('[name="nodeVerticalAlign"][value="bottom"]').check()
+    expect(panel.locator('[name="flow-label-size"]')).to_be_hidden()
+    panel.locator('[data-custom="node-type"] summary').click()
+    panel.locator('[name="nodeTextColor"]').fill("#6b2b65")
+    panel.locator('[name="nodeTextColor"]').press("Tab")
+    assert read()["a"]["nodeStyle"] == {"align": "right", "verticalAlign": "bottom", "textColor": "#6b2b65", "keepFill": True}
+    canvas.press("F2")
+    expect(page.locator(".node-editor textarea")).to_have_css("text-align", "right")
+    page.keyboard.press("Escape")
+    click(1)
+    expect(panel.locator('[data-arrange="left"]')).to_be_enabled()
+    expect(panel.locator('[data-arrange="distribute-x"]')).to_be_disabled()
+    click(2)
+    expect(panel.locator('[data-arrange="distribute-x"]')).to_be_enabled()
+    panel.locator('[data-custom="spacing"] summary').click()
+    gap = panel.locator('[name="arrangeGap"]')
+    gap.fill("40")
+    panel.get_by_role("button", name="水平应用").click()
+    # Alignment uses projected bounds. The first node's 1.5 stroke extends .75 units past its right edge.
+    spaced = read()
+    assert [spaced[key]["at"]["x"] for key in "abc"] == [0, 177, 353]
+    expect(gap).to_have_value("40")
+    canvas.press("Control+z")
+    panel.get_by_role("button", name="样式 1", exact=True).click()
+    assert all(s["cornerRadius"] == 23 for s in read().values())
+    panel.get_by_role("button", name="删除预设 样式 1").click()
+    expect(panel.locator(".node-preset")).to_have_count(6)
+    assert all(s["cornerRadius"] == 23 for s in read().values())
+    tab("label")
+    expect(panel.locator('[name="nodeAlign"]:checked')).to_have_count(0)
+    panel.locator('[name="nodeAlign"][value="left"]').check()
+    assert all(s["nodeStyle"]["align"] == "left" for s in read().values())
+    canvas.press("Control+z")
+    expect(panel.locator('[name="nodeAlign"]:checked')).to_have_count(0)
+    tab("outline")
+    before = read()
+    for command, axis, target in (("left", "x", 0), ("center", "x", 246), ("right", "x", 492),
+                                  ("top", "y", 0), ("middle", "y", 125), ("bottom", "y", 250),
+                                  ("distribute-x", "x", 246), ("distribute-y", "y", 125)):
+        panel.locator('[data-arrange="' + command + '"]').click()
+        after = read()
+        assert after["b"]["at"][axis] == target, (command, after)
+        if command.startswith("distribute"):
+            assert after["a"] == before["a"] and after["c"] == before["c"]
+        else:
+            assert all(s["at"][axis] == target for s in after.values())
+        canvas.press("Control+z")
+        assert read() == before
+    canvas.press("Control+a")
+    expect(panel.locator('[data-arrange="top"]')).to_be_enabled()
+    expect(panel.locator('[data-scope="common"]')).to_be_visible()
+    tab("label")
+    panel.locator('[name="nodeVerticalAlign"][value="top"]').check()
+    assert all(s["nodeStyle"]["verticalAlign"] == "top" for s in read().values())
+    canvas.press("Control+z")
+    assert read() == before
+    page.set_viewport_size({"width": 360, "height": 645})
+    if not panel.is_visible():
+        page.locator("#toggle-mind-properties").click()
+    assert panel.locator("#mind-panel-fields").evaluate("e => e.scrollWidth <= e.clientWidth")
+    print("Verified node presets, precision edits, multi-selection, text alignment and all eight arrangement actions.")
+
+
+def check_tool_spacing(page):
+    page.evaluate("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+    boxes = page.evaluate("""() => [...document.querySelectorAll(
+        '#canvas-navigation,#mind-workbench:not([data-open]),#text-format-bar,#mind-tools,#ink-tools,#path-tools,' +
+        '#mind-quick-panel,#main-tools,#desktop-theme-toggle,#desktop-announcement-toggle,#toggle-mind-properties,' +
+        '#flow-help,.card-editor'
+    )].filter(e => e.checkVisibility()).map(e => {
+        const {left,top,right,bottom} = e.getBoundingClientRect();
+        return {id:e.id,left,top,right,bottom};
+    })""")
+    for i, a in enumerate(boxes):
+        for b in boxes[:i]:
+            assert max(a["left"]-b["right"], b["left"]-a["right"],
+                       a["top"]-b["bottom"], b["top"]-a["bottom"]) >= 4, (page.viewport_size, a, b)
+
+
+def verify_mixed_tools(page, invoke):
+    page.set_viewport_size({"width": 1280, "height": 800})
+    shape = dict(project_payload(FIXTURE.read_bytes())["document"]["objects"]["flow-submit"], id="step",
+                 shape="rect", at={"x": 15, "y": 345}, width=170, height=76, label="登记")
+    note = dict(shape, id="note", at={"x": 397, "y": 250}, width=228, height=143, label="待办",
+                fill="#F9E7A6", content={"kind": "sticky", "fontSize": 19})
+    card = dict(shape, id="doc", at={"x": 10, "y": 40}, label="## 换书日\n\n- 核对场地和时间",
+                width=340, height=270, fill="#fcfdff", content={"kind": "markdown", "fontSize": 17})
+    grid = dict(kind="table", id="grid", at={"x": 383, "y": 40}, width=312, height=162, rotation=0,
+                cells=[[dict(text=t) for t in row] for row in [["人员", "职责"], ["小张", "登记"], ["小李", "整理"]]])
+    text = dict(kind="text", id="title", at={"x": 204, "y": 362}, width=140, height=40, rotation=0,
+                text="活动计划", fontSize=24, color="#334155", align="left")
+    subtitle = dict(text, id="subtitle", at={"x": 204, "y": 318}, text="换书日", fontSize=18, colorMode="auto")
+    wire = {"kind": "connector", "id": "wire", "routing": "straight", "waypoints": [], "label": "",
+            "from": {"kind": "free", "point": {"x": 400, "y": 435}},
+            "to": {"kind": "free", "point": {"x": 620, "y": 435}}, "arrow": "end", "stroke": "#334155"}
+    objects = {o["id"]: o for o in (shape, note, card, grid, text, subtitle, wire)}
+    doc = dict(schemaVersion=6, id="mixed", theme="paper", order=list(objects), objects=objects, assets={})
+    initial = dict(format="mg-canvas.project", version=1, assets={}, document=doc)
+    opened = invoke("open", fileName="活动计划.mgcanvas", encoded=json.dumps(initial), fileId="mixed-tools")
+    assert opened["ok"], opened
+    canvas, panel, bar = (page.locator(s) for s in ("#canvas", "#mind-quick-panel", "#text-format-bar"))
+
+    def item(key):
+        return project_payload(invoke("snapshot")["encoded"])["document"]["objects"][key]
+
+    def select(x, y, label):
+        view = invoke("call", name="canvas_read")["viewport"]
+        canvas.click(position={k: view["offset"][k] + n * view["zoom"] for k, n in (("x", x), ("y", y))})
+        expect(panel.locator("#mind-panel-title")).to_have_text(label + "属性")
+        expect(page.locator('#layer-order,#mind-layer-order,[data-scope="geometry"]')).to_have_count(0)
+        expect(panel.locator('input:is([name=x],[name=y],[name=width],[name=height],[name=rotation],[name=textRotation],[name=textWidth])')).to_have_count(0)
+        if label in ("便签", "文档", "独立文字"):
+            expect(panel.locator("[data-scope]")).to_have_count(0)
+        assert panel.evaluate("e => e.scrollWidth <= e.clientWidth")
+        assert panel.locator("#mind-panel-fields").evaluate("e => e.scrollWidth <= e.clientWidth")
+
+    toggle = page.locator("#toggle-mind-properties")
+    def actions_only(*labels):
+        expect(panel).to_be_visible()
+        expect(bar.locator(".format-strip button:visible")).to_have_text(list(labels))
+        expect(bar.locator("[data-format-group]")).to_have_count(0)
+
+    # Default responsive mode, including a still-open palette as the inspector returns.
+    select(443, 302, "便签")
+    page.set_viewport_size({"width": 860, "height": 737})
+    expect(panel).to_be_hidden()
+    page.locator("#fit").click()
+    bar.get_by_role("button", name="更多纸色").click()
+    page.set_viewport_size({"width": 954, "height": 737})
+    actions_only("编辑便签")
+    expect(page.locator("#format-options")).to_be_hidden()
+    check_tool_spacing(page)
+    toggle.click()
+    toggle.click()
+    for w, h in [(860, 650), (740, 650), (400, 420), (360, 645)]:
+        page.set_viewport_size({"width": w, "height": h})
+        page.locator("#fit").click()
+        actions_only("编辑便签")
+        check_tool_spacing(page)
+    bar.get_by_role("button", name="编辑便签").click()
+    expect(panel).to_be_hidden()
+    expect(page.locator(".card-input")).to_be_focused()
+    expect(bar.locator('[data-format-group="size"]')).to_be_visible()
+    page.keyboard.press("Escape")
+    actions_only("编辑便签")
+    page.set_viewport_size({"width": 1280, "height": 800})
+    page.locator("#fit").click()
+    select(90, 110, "文档")
+    page.locator("#fit").click()
+    actions_only("编辑文档")
+    expect(bar.locator('[data-format-group="block"]')).to_have_count(0)
+    expect(panel.locator('[name="contentSize"]')).to_be_hidden()
+    panel.locator('[data-custom="content-type"] > summary').click()
+    panel.locator('[name="contentSize"]').fill("20")
+    toggle.click()
+    expect(bar.get_by_role("button", name="20 像素")).to_have_attribute("aria-pressed", "true")
+    toggle.click()
+    actions_only("编辑文档")
+    assert item("doc")["content"]["fontSize"] == 20
+    panel.get_by_role("button", name="增大字号").click()
+    assert item("doc")["content"]["fontSize"] == 21
+    canvas.press("Control+z")
+    expect(panel.locator('[name="contentSize"]')).to_have_value("20")
+    panel.locator('[name="contentUnderline"]').check()
+    assert item("doc")["content"]["underline"]
+    canvas.press("Control+z")
+    bar.get_by_role("button", name="编辑文档").click()
+    expect(bar.locator('[data-format-group="block"]')).to_be_visible()
+    expect(bar.locator('[data-format-group="inline"]')).to_be_visible()
+    expect(bar.locator('[data-format-group="size"],[data-quick-paint],[data-menu="paper"]')).to_have_count(0)
+    expect(page.locator(".markdown-field")).to_contain_text("换书日")
+    page.set_viewport_size({"width": 400, "height": 420})
+    expect(panel).to_be_hidden()
+    page.locator("#fit").click()
+    check_tool_spacing(page)
+    page.set_viewport_size({"width": 1280, "height": 800})
+    expect(panel).to_be_visible()
+    page.locator("#fit").click()
+    page.keyboard.press("End")
+    page.keyboard.insert_text("物资")
+    theme = page.locator("#desktop-theme-toggle")
+    theme.click()
+    expect(page.locator(".markdown-field")).to_be_focused()
+    expect(page.locator(".markdown-field")).to_contain_text("物资")
+    theme.click()
+    page.keyboard.press("Escape")
+    assert "物资" in item("doc")["label"]
+    canvas.press("Control+z")
+    assert item("doc")["label"] == card["label"]
+    bar.get_by_role("button", name="编辑文档").click()
+    page.keyboard.press("End")
+    page.keyboard.insert_text("确认")
+    panel.locator("h3").first.click()
+    expect(page.locator(".markdown-field")).to_be_hidden()
+    assert "确认" in item("doc")["label"]
+    canvas.press("Control+z")
+    assert item("doc")["label"] == card["label"]
+    select(450, 130, "表格")
+    expect(panel.locator("#mind-panel-topic")).to_have_text("第 2 行 · 第 1 列")
+    actions_only("编辑单元格", "选择整表")
+    bar.get_by_role("button", name="编辑单元格").click()
+    expect(bar).to_be_hidden()
+    page.keyboard.press("Control+b")
+    expect(panel.locator('[name="contentBold"]')).to_be_checked()
+    page.keyboard.press("Control+b")
+    page.keyboard.press("Escape")
+    panel.locator('[name="contentBold"]').check()
+    panel.locator('[data-custom="paper"] summary').click()
+    panel.locator('[name="contentBackground"]').fill("#cceee1")
+    cells = item("grid")["cells"]
+    assert cells[1][0]["style"] == {"fontWeight": 700, "background": "#cceee1"}
+    assert all("style" not in c for row in cells for c in row if c["text"] != "小张")
+    bar.get_by_role("button", name="选择整表").click()
+    actions_only("编辑单元格")
+    expect(panel.locator("#mind-panel-topic")).to_have_text("整表 · 3 行 × 2 列")
+    assert panel.locator('[name="contentBold"]').evaluate("e => e.indeterminate")
+    expect(panel.locator('[name="contentBackground"]')).to_have_value("")
+    expect(panel.locator('[name="contentBackground"]')).to_have_attribute("placeholder", "不同值")
+    panel.locator('[name="contentItalic"]').check()
+    assert item("grid")["style"]["italic"] and item("grid")["cells"] == cells
+    canvas.press("Control+z")
+    select(450, 130, "表格")
+    edit = page.locator('[data-desktop-menu="edit"]')
+    page.evaluate("""() => { Object.defineProperty(navigator, "clipboard", {value:{
+        async write(items) { window.cells = items; }, async read() { return window.cells; }
+    }}); }""")
+    edit.locator("summary").click()
+    expect(edit.get_by_role("button", name="清空单元格")).to_be_enabled()
+    edit.get_by_role("button", name="剪切").click()
+    expect(page.locator("#status")).to_contain_text("已剪切单元格")
+    assert item("grid")["cells"][1][0]["text"] == ""
+    edit.locator("summary").click()
+    edit.get_by_role("button", name="粘贴").click()
+    expect(page.locator("#status")).not_to_contain_text("已剪切单元格")
+    pasted = item("grid")["cells"]
+    # Pasting includes the effective defaults as well as the cell's explicit styles.
+    assert pasted[1][0]["text"] == "小张" and cells[1][0]["style"].items() <= pasted[1][0]["style"].items(), pasted
+    assert pasted[0] == cells[0] and pasted[2] == cells[2] and pasted[1][1] == cells[1][1]
+    panel.locator('[data-scope="structure"]').click()
+    panel.get_by_role("button", name="在下方插入行").click()
+    assert len(item("grid")["cells"]) == 4
+    canvas.press("Control+z")
+    assert len(item("grid")["cells"]) == 3
+    select(443, 302, "便签")
+    original_note = item("note")
+    panel.get_by_role("button", name="便签纸色 · 无底色", exact=True).click()
+    assert item("note") == dict(original_note, fill="transparent", strokeWidth=0)
+    toggle.click()
+    expect(bar.locator('[data-paint-value="transparent"]')).to_have_attribute("aria-pressed", "true")
+    toggle.click()
+    panel.locator('[data-custom="content-type"] > summary').click()
+    panel.locator('[data-text-color="#3567bd"]').click()
+    assert item("note")["content"]["color"] == "#3567bd"
+    toggle.click()
+    expect(bar.get_by_role("button", name="字色 · 蓝色", exact=True)).to_have_attribute("aria-pressed", "true")
+    toggle.click()
+    canvas.press("Control+z")
+    canvas.press("Control+z")
+    assert item("note") == original_note
+    actions_only("编辑便签")
+    panel.locator('[data-paint-value="#cde5fd"]').click()
+    toggle.click()
+    expect(bar.locator('[data-paint-value="#cde5fd"]')).to_have_attribute("aria-pressed", "true")
+    expect(bar.locator('[data-format-group="size"] input')).to_have_value("19")
+    bar.get_by_role("button", name="更多纸色").click()
+    expect(page.locator("#format-options")).to_be_visible()
+    canvas.press("Alt+F10")
+    actions_only("编辑便签")
+    expect(page.locator("#format-options")).to_be_hidden()
+    canvas.press("Control+b")
+    expect(panel.locator('[name="contentBold"]')).to_be_checked()
+    canvas.press("Control+z")
+    bar.get_by_role("button", name="编辑便签").click()
+    expect(bar).to_be_hidden()
+    page.keyboard.press("Control+b")
+    expect(panel.locator('[name="contentBold"]')).to_be_checked()
+    expect(page.locator(".card-input")).to_be_focused()
+    page.keyboard.press("Escape")
+    assert item("note")["content"]["fontWeight"] == 700
+    canvas.press("Control+z")
+    actions_only("编辑便签")
+    panel.locator('[name="contentAlign"][value="center"]').check()
+    assert item("note")["fill"] == "#cde5fd" and item("note")["content"]["align"] == "center"
+    panel.locator('[name="contentStrike"]').check()
+    assert item("note")["content"]["strike"]
+    canvas.press("Control+z")
+    select(230, 375, "独立文字")
+    actions_only("编辑文字")
+    panel.locator('[data-custom="text-type"] > summary').click()
+    expect(panel.locator('[name="textSize"]')).to_be_visible()
+    expect(panel.locator('[name="contentSize"]')).to_have_count(0)
+    expect(panel.locator('[name="textHeight"]')).to_be_hidden()
+    panel.locator('[name="textHeightMode"][value="fixed"]').check()
+    panel.locator('[name="textHeight"]').fill("84")
+    assert item("title")["height"] == 84
+    canvas.press("Control+z")
+    canvas.press("Control+z")
+    expect(panel.locator('[name="textHeight"]')).to_be_hidden()
+    view = invoke("call", name="canvas_read")["viewport"]
+    canvas.click(modifiers=["Shift"], position={k: view["offset"][k] + n * view["zoom"] for k, n in (("x", 222), ("y", 328))})
+    expect(panel.locator('[name="fontSize"]')).to_have_attribute("placeholder", "不同值")
+    expect(panel.locator('[name="textColor"]')).to_have_value("")
+    panel.get_by_role("button", name="自动字色", exact=True).click()
+    assert item("title")["colorMode"] == "auto"
+    expect(panel.locator('[name="textColor"]')).not_to_have_value("")
+    canvas.press("Control+z")
+    expect(panel.locator('[name="textColor"]')).to_have_value("")
+    select(230, 375, "独立文字")
+    bar.get_by_role("button", name="编辑文字").click()
+    expect(bar).to_be_hidden()
+    page.keyboard.press("Control+b")
+    expect(panel.locator('[name="textWeight"][value="700"]')).to_be_checked()
+    page.keyboard.press("Escape")
+    select(480, 435, "连接线")
+    actions_only("编辑标签")
+    panel.locator('[data-custom="line"] summary').click()
+    for name, value, key in (("connectorPattern", "dashDot", "linePattern"), ("connectorArrow", "both", "arrow"),
+                             ("connectorHead", "stealth", "arrowhead")):
+        panel.locator(f'[name="{name}"][value="{value}"]').check()
+        assert item("wire")[key] == value
+    panel.locator('[name="connectorArrow"][value="none"]').check()
+    expect(panel.locator('[name="connectorHead"][value="stealth"]')).to_be_disabled()
+    canvas.press("Control+z")
+    assert item("wire")["arrow"] == "both"
+    expect(panel.locator('[name="connectorHead"][value="stealth"]')).to_be_enabled()
+    point = bar.get_by_role("button", name="添加拐点")
+    expect(point).to_be_hidden()
+    panel.locator('[name="connectorRoute"][value="orthogonal"]').check()
+    expect(point).to_be_visible()
+    point.click()
+    assert len(item("wire")["waypoints"]) == 1
+    panel.locator('[data-scope="ends"]').click()
+    expect(panel.get_by_role("button", name="添加拐点")).to_have_count(0)
+    expect(panel.get_by_role("heading", name="手动拐点")).to_be_visible()
+    panel.locator('[data-scope="line"]').click()
+    panel.locator('[name="connectorRoute"][value="straight"]').check()
+    expect(point).to_be_hidden()
+    panel.locator('[data-scope="ends"]').click()
+    expect(panel.get_by_role("heading", name="手动拐点")).to_be_hidden()
+    select(55, 370, "流程节点")
+    actions_only("编辑文字", "连接")
+    expect(panel.locator("[data-scope]")).to_have_text(["外观", "节点文字"])
+    radius = panel.locator('[name="radius"]')
+    expect(radius).to_be_hidden()
+    panel.locator('[data-custom="node-paint"] summary').click()
+    expect(radius).to_be_visible()
+    radius.press("Shift+ArrowUp")
+    assert item("step")["cornerRadius"] == shape["cornerRadius"] + 10
+    radius.press("Control+z")
+    expect(radius).to_have_value(str(shape["cornerRadius"]))
+    assert item("step")["cornerRadius"] == shape["cornerRadius"]
+    panel.locator('[data-scope="outline"]').press("ArrowRight")
+    expect(panel.locator('[data-scope="label"]')).to_be_focused()
+    expect(panel.locator("#flow-label")).to_be_visible()
+    panel.locator("#flow-label").fill("登记新书")
+    expect(panel.locator("#mind-panel-topic")).to_have_text("登记新书")
+    panel.locator("#flow-label").press("Control+z")
+    expect(panel.locator("#mind-panel-topic")).to_have_text("登记")
+    panel.locator('[data-scope="outline"]').click()
+    panel.locator('[data-shape-stroke="#457ada"]').click()
+    assert item("step")["stroke"] == "#457ada"
+    page.locator("#tool-shapes").click()
+    expect(page.locator("#tool-select")).to_have_attribute("aria-pressed", "false")
+    expect(bar).to_be_hidden()
+    expect(panel).to_be_hidden()
+    page.locator("#shape-decision").click()
+    expect(page.locator("#shape-decision")).to_have_attribute("aria-pressed", "true")
+    canvas.press("Escape")
+    expect(panel.locator("#mind-panel-title")).to_have_text("流程节点属性")
+    expect(panel).to_be_visible()
+    for tool in ("sticky", "document", "table", "connect", "ink", "path"):
+        page.locator("#tool-" + tool).click()
+        expect(panel).to_be_hidden()
+        expect(bar).to_be_hidden()
+        expect(page.locator("#main-tools .tool[aria-pressed=true]")).to_have_count(1)
+        expect(page.locator(".secondary-tools:visible")).to_have_count(int(tool in ("sticky", "document", "connect", "ink", "path")))
+    canvas.press("Escape")
+    expect(page.locator("#tool-select")).to_have_attribute("aria-pressed", "true")
+    page.locator("#tool-path").click()
+    verify_dock_keys(page, "path-tools", ["Enter", "Esc"])
+    for x, y in ((190, 145), (290, 222), (375, 160)):
+        canvas.click(position={"x": x, "y": y})
+    page.locator("#path-finish").click()
+    bar.get_by_role("button", name="编辑顶点").click()
+    expect(panel.locator('[data-scope="geometry"]')).to_have_count(0)
+    panel.locator('[data-shape-stroke="#457ada"]').click()
+    expect(panel.locator('[name="pathStroke"]')).to_have_value("#457ada")
+    page.locator("#path-finish").click()
+    expect(panel.locator("[data-scope]")).to_have_count(0)
+    expect(bar.get_by_role("button", name="编辑顶点")).to_be_visible()
+    page.locator("#tool-ink").click()
+    page.mouse.move(300, 335)
+    page.mouse.down()
+    page.mouse.move(390, 365, steps=14)
+    page.mouse.move(501, 320, steps=12)
+    page.mouse.up()
+    page.locator("#tool-select").click()
+    page.mouse.click(342, 349)
+    expect(panel.locator("#mind-panel-title")).to_have_text("手写笔迹属性")
+    expect(panel.locator('[data-action="delete"]')).to_be_hidden()
+    expect(panel.locator('[name="selectedInkColor"]')).to_have_value("#e34935")
+    panel.locator('[data-paint-value="#697d99"]').click()
+    expect(panel.locator('[name="selectedInkColor"]')).to_have_value("#697d99")
+    expect(panel.locator("[data-scope]")).to_have_count(0)
+    expect(bar).to_be_hidden()
+    canvas.press("Shift+F10")
+    menu = page.locator("#arrange-menu")
+    expect(menu.get_by_role("menuitem", name="复制笔迹")).to_be_enabled()
+    expect(menu.get_by_role("menuitem", name="删除所选对象")).to_be_enabled()
+    page.keyboard.press("Escape")
 
 
 def verify_mindmap_completion(page, invoke):
@@ -1445,7 +2793,10 @@ def verify_mindmap_completion(page, invoke):
         canvas.click(position={"x": sx, "y": sy}, button=button)
 
     def command(section, name):
-        open_mind_section(page, section).get_by_role("button", name=name, exact=True).click()
+        panel = page.locator("#mind-quick-panel")
+        expect(panel).to_be_visible()
+        panel.get_by_role("button", name="分支", exact=True).click()
+        panel.get_by_role("region", name=section, exact=True).get_by_role("button", name=name, exact=True).click()
         expect(canvas).to_be_focused()
 
     def context_action(x, y, label):
@@ -1463,6 +2814,78 @@ def verify_mindmap_completion(page, invoke):
     assert project_payload(invoke("snapshot")["encoded"])["document"]["order"] == ["map", "note"]
 
     assert saved_flags() == {}
+    panel = page.locator("#mind-quick-panel")
+    expect(page.locator("#tool-select")).to_have_attribute("aria-pressed", "true")
+    expect(page.locator("#tool-mind")).to_have_attribute("aria-pressed", "false")
+    verify_dock_keys(page, "mind-tools", ["Tab", "Enter", "F2", "Esc"])
+    check_tool_spacing(page)
+    expect(panel.locator("#mind-panel-topic")).to_have_text("随访")
+    expect(panel.locator("[data-scope]")).to_have_text(["主题", "分支", "整图"])
+    arrange = page.locator('[data-desktop-menu="arrange"]')
+    trigger = arrange.locator("summary")
+    align = arrange.get_by_role("group", name="节点文字对齐")
+    center = panel.locator('[name="topicAlign"][value="center"]')
+    expect(center).to_be_checked()
+    expect(panel.locator('[name="topicWidth"]')).to_be_hidden()
+    panel.get_by_role("button", name="宽度 144", exact=True).click()
+    panel.locator('[data-custom="topic"] > summary').click()
+    expect(panel.locator('[name="topicWidth"]')).to_have_value("144")
+    canvas.press("Control+z")
+    expect(panel.locator('[name="topicWidth"]')).to_have_value("")
+    panel.locator('[data-custom="topic"] > summary').click()
+    trigger.click()
+    expect(align.get_by_role("button")).to_have_text(["左对齐", "居中", "右对齐"])
+    expect(align.get_by_role("button", name="居中")).to_have_attribute("aria-pressed", "true")
+    expect(arrange.locator('[data-workbench-command="distribute-x"]')).to_have_count(0)
+    align.get_by_role("button", name="左对齐").click()
+    expect(canvas).to_be_focused()
+    expect(panel.locator('[name="topicAlign"][value="left"]')).to_be_checked()
+    canvas.press("F2")
+    field = page.locator(".node-editor textarea")
+    expect(field).to_have_css("text-align", "left")
+    field.press("Escape")
+    panel.locator('[name="topicAlign"][value="right"]').check()
+    trigger.click()
+    expect(align.get_by_role("button", name="右对齐")).to_have_attribute("aria-pressed", "true")
+    align.get_by_role("button", name="居中").click()
+    expect(center).to_be_checked()
+    assert project_payload(invoke("snapshot")["encoded"])["document"]["objects"]["map"] == mindmap
+    panel.locator('[data-scope="map"]').click()
+    expect(panel.locator('[name="mindLayout"][value="right"]')).to_be_checked()
+    panel.locator('[name="mindLayout"][value="grid"]').check()
+    expect(panel.locator('[name="gridColumns"]')).to_be_visible()
+    expect(page.locator("#mind-grid-columns")).to_be_hidden()
+    panel.locator("#close-mind-properties").click()
+    expect(page.locator("#mind-grid-columns")).to_be_visible()
+    canvas.press("Alt+F10")
+    for w, h in [(820, 720), (740, 620), (400, 420), (1280, 800)]:
+        page.set_viewport_size({"width": w, "height": h})
+        check_tool_spacing(page)
+        assert panel.locator("#mind-panel-fields").evaluate("e => e.clientHeight >= 44 && e.scrollWidth <= e.clientWidth")
+    canvas.press("Control+z")
+    expect(panel.locator('[name="mindLayout"][value="right"]')).to_be_checked()
+    panel.locator('[data-custom="map-geometry"] > summary').click()
+    expect(panel.locator('[name="mindSpacing"]')).to_be_visible()
+    fields = panel.locator("#mind-panel-fields")
+    fields.evaluate("e => e.scrollTop = e.scrollHeight")
+    offset = fields.evaluate("e => e.scrollTop")
+    assert offset > 0
+    panel.locator('[data-scope="appearance"]').click()
+    assert fields.evaluate("e => e.scrollTop") == 0
+    panel.locator('[data-scope="map"]').click()
+    assert fields.evaluate("e => e.scrollTop") == offset
+    fields.evaluate("e => e.scrollTop = 0")
+    switch = page.locator(".mind-view-switch")
+    switch.get_by_role("button", name="大纲", exact=True).click()
+    expect(page.locator('[data-outline-topic="leaf"]')).to_have_attribute("aria-selected", "true")
+    expect(panel.locator('[data-scope="map"]')).to_have_attribute("aria-pressed", "true")
+    switch.get_by_role("button", name="脑图", exact=True).click()
+    expect(panel.locator("#mind-panel-topic")).to_have_text("随访")
+    panel.locator("#close-mind-properties").click()
+    expect(panel).to_be_hidden()
+    canvas.press("Alt+F10")
+    expect(page.locator("#toggle-mind-properties")).to_have_attribute("aria-expanded", "true")
+    expect(panel.locator(":focus")).to_have_count(1)
     command("分支操作", "标记完成")
     assert saved_flags() == {"leaf": True}
     context_action(216, 28.5, "取消完成")
@@ -1533,6 +2956,24 @@ def verify_mindmap_completion(page, invoke):
     assert saved_flags() == {}
     native_menu(page, "undo")
     assert saved_flags() == all_leaves
+
+    # All map layouts are editable without leaving the selected branch.
+    click_topic(216, 28.5)
+    panel.locator('[data-scope="map"]').click()
+    choices = panel.locator('input[name="mindLayout"]')
+    expect(choices).to_have_count(12)
+    layouts = choices.evaluate_all("inputs => inputs.map(input => input.value)")
+    for layout in layouts:
+        choice = panel.locator(f'input[name="mindLayout"][value="{layout}"]')
+        choice.check()
+        expect(choice).to_be_checked()
+        expect(panel.locator("#mind-panel-topic")).to_have_text("随访")
+        state = project_payload(invoke("snapshot")["encoded"])["document"]
+        assert state["objects"]["map"]["layout"] == layout
+        assert saved_flags() == all_leaves
+    assert panel.evaluate("e => e.scrollWidth <= e.clientWidth")
+    canvas.press("Control+z")
+    expect(panel.locator(f'input[name="mindLayout"][value="{layouts[-2]}"]')).to_be_checked()
 
 
 def verify_auto_named_desktop(main, invoke):
@@ -1619,6 +3060,21 @@ def verify_new_desktop_project(main, invoke):
     settings = project.get_by_role("dialog", name="设置")
     expect(settings).to_be_visible()
     expect(settings.locator("#close-to-desktop")).to_be_checked()
+    expect(settings.get_by_role("radio", name="橙色分支")).to_be_checked()
+    thumbnails = settings.get_by_role("switch", name="显示画板缩略图")
+    expect(thumbnails).not_to_be_checked()
+    evidence = ROOT / "dist/qa/file-icons"
+    evidence.mkdir(parents=True, exist_ok=True)
+    settings.locator(".file-display").screenshot(path=evidence / "settings.png")
+    for label in ("品牌笑脸", "MG 文件签", "橙色分支"):
+        icon = settings.get_by_role("radio", name=label)
+        icon.click()
+        expect(icon).to_be_checked()
+    thumbnails.click()
+    expect(thumbnails).to_be_checked()
+    expect(settings.get_by_role("radio", name="橙色分支")).to_be_checked()
+    assert settings.locator(".file-icons img").evaluate_all("imgs => imgs.length === 3 && imgs.every(i => i.naturalWidth > 0)")
+    assert settings.evaluate("el => el.scrollWidth <= el.clientWidth")
     settings.get_by_role("radio", name="自动保存到桌面").press("ArrowDown")
     expect(settings.get_by_role("radio", name="询问保存位置")).to_be_checked()
     settings.get_by_role("button", name="关闭设置").click()
@@ -1630,21 +3086,38 @@ def verify_new_desktop_project(main, invoke):
     expect(status).to_have_text("已自动保存恢复文件")
     assert project.evaluate("desktopTestFiles.checkpoints[0].draftId.startsWith('draft-')")
     project.evaluate("window.dispatchEvent(new Event('mgcanvas-close-request'))")
+    close_dialog = project.get_by_role("dialog", name="保存当前画板？")
+    expect(close_dialog.get_by_role("button", name="取消")).to_be_focused()
+    close_dialog.get_by_role("button", name="取消").click()
+    expect(close_dialog).to_be_hidden()
+    assert project.evaluate("desktopTestFiles.saves.length + desktopTestFiles.closeRequests") == 0
+    project.locator("#desktop-close").click()
+    close_dialog.get_by_role("button", name="保存…", exact=True).click()
     expect(status).to_have_text("保存中…")
     project.wait_for_function("() => desktopTestFiles.saves.length === 1")
     calls = project.evaluate("desktopTestFiles.saves")
     assert calls[0].get("fileId") is None and calls[0]["suggestedName"] == "独立窗口草稿" and calls[0]["mode"] == "choose"
     assert project_payload(calls[0]["encoded"])["document"]["objects"]["flow-submit"]["label"] == "独立窗口草稿"
+    with zipfile.ZipFile(BytesIO(base64.b64decode(calls[0]["encoded"].split("\n")[1]))) as board:
+        assert board.comment.startswith(b"MGCANVAS-PNG/1:")
+        png = base64.b64decode(board.comment.split(b":", 1)[1], validate=True)
+        assert png.startswith(b"\x89PNG") and max(struct.unpack(">II", png[16:24])) == 256
     project.evaluate("desktopTestFiles.finish(null)")
     expect(status).to_contain_text("已取消选择保存位置")
     expect(title).to_have_text("未命名")
     assert project.evaluate("desktopTestFiles.closeRequests") == 0
     project.locator("#desktop-settings-open").click()
     expect(settings.locator("#close-choose-path")).to_be_checked()
+    expect(thumbnails).to_be_checked()
+    thumbnails.click()
+    expect(thumbnails).not_to_be_checked()
     settings.locator("#close-to-desktop").check()
     settings.get_by_role("button", name="关闭设置").click()
     project.wait_for_function("() => desktopTestFiles.saves.length === 2")
     assert project.evaluate("desktopTestFiles.saves.at(-1).mode") == "automatic"
+    encoded = project.evaluate("desktopTestFiles.saves.at(-1).encoded")
+    with zipfile.ZipFile(BytesIO(base64.b64decode(encoded.split("\n")[1]))) as board:
+        assert not board.comment
     project.evaluate("desktopTestFiles.finish({fileId: 'first-save', fileName: '巡检 初稿.mgcanvas'})")
     expect(title).to_have_text("巡检 初稿")
     expect(status).to_have_text("已保存到工程文件")
@@ -1786,8 +3259,10 @@ def verify_desktop(browser):
     assets = ROOT / "dist/desktop"
     origin = "http://127.0.0.1:45199"
     content_types = {
-        "/index.html": "text/html", "/brand-mark.svg": "image/svg+xml", "/app/style.css": "text/css",
+        **{f"/board-{style}.ico": "image/x-icon" for style in ("branch","face","tag")},
+        "/index.html": "text/html", "/brand-icon.png": "image/png", "/app/style.css": "text/css",
         "/app/main.js": "text/javascript", "/app/mindmap-pdf.js": "text/javascript", "/app/mindmap-pptx.js": "text/javascript",
+        "/app/sharing.js": "text/javascript", "/app/share.css": "text/css",
     }
 
     def request(route):
@@ -1834,6 +3309,8 @@ def verify_web(browser):
                 verify_element_notes(context, address)
         finally:
             server.terminate()
+    with browser.new_context(offline=True, accept_downloads=True) as context:
+        verify_markdown_math(context, preview_file().as_uri())
     with browser.new_context(offline=True, accept_downloads=True) as context:
         verify(context, preview_file().as_uri())
     with browser.new_context(offline=True, accept_downloads=True) as context:

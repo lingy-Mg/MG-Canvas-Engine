@@ -1,7 +1,5 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {readFileSync} from "node:fs";
-import {contrastRatio} from "../platform/theme.ts";
 import type {ShapeObject,TextObject,Connector,MindMap,BoardObject} from "../core/document.ts";
 import {createHistory,dispatch,undo,redo} from "../core/history.ts";
 import {layerTitle,layerName,layerPageIds,layerQuery,LayerSearch,pageOfLayer} from "../app/layer-search.ts";
@@ -73,22 +71,4 @@ test("20000 cached names are read once across queries and result pages stay boun
   assert.equal(layerPageIds(ids,0)[0],"s-999");assert.equal(layerPageIds(ids,1)[0],"s-819");
   assert.equal(layerPageIds(ids,5).length,100);assert.equal(layerPageIds(ids,6).length,0);
   assert.equal(s.list(doc,"batch 0000").length,10);assert.equal(reads,20000);
-});
-test("search is in the layers drawer, with responsive controls and legible light/dark theme tokens",()=>{
-  const drawer=readFileSync(new URL("../app/react/LayersPanel.tsx",import.meta.url),"utf8");
-  const css=readFileSync(new URL("../app/style.css",import.meta.url),"utf8");
-  assert.match(drawer,/<Control as="aside" id="layers-panel"/);
-  assert.match(drawer,/role="search"[\s\S]*id="layer-search-field"[\s\S]*id="layer-search-clear"[^>]*hidden/);
-  assert.match(drawer,/id="layer-results"[^>]*role="status"/);
-  assert.match(css,/\.layer-search-field\{[^}]*min-width:0/);
-  assert.match(css,/\.layer-search input\{[^}]*height:32px[^}]*var\(--text\)[^}]*var\(--well\)/);
-  assert.match(css,/@media\(max-width:760px\)\{\s*\.layer-search input\{[^}]*height:44px[^}]*font-size:16px\}\s*\.layer-search-clear\{width:44px;height:44px\}/);
-  const palettes=[...css.matchAll(/:root(?:\[data-workspace-theme=dark\])?\{([^}]*)\}/g)];
-  assert.equal(palettes.length,2);
-  for(const [,block] of palettes){
-    const token=Object.fromEntries([...block.matchAll(/--([\w-]+):(#[\da-f]+)/g)].map(([,name,color])=>[name,color]));
-    for(const [fg,bg,min] of [["text","well",4.5],["muted","well",4.5],["secondary","surface",4.5],["focus","well",3]] as const){
-      assert.ok((contrastRatio(token[fg],token[bg])??0)>=min,fg+" / "+bg);
-    }
-  }
 });

@@ -35,6 +35,7 @@ const tiers=[
 ] as const;
 const columnStep=[0,199,188];
 export const topicTier=(depth:number)=>tiers[Math.min(depth,tiers.length-1)];
+export const topicTextAlign=(topic:Topic)=>topic.appearance?.align??"center";
 export function topicHorizontalPadding(width:number,depth:number,completed:boolean,scale=1):number{
   const {padX,fontSize}=topicTier(depth);
   // Keep room for a full-width character even at the minimum fixed topic width.

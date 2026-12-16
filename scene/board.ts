@@ -3,7 +3,7 @@ import {SceneGrid} from "./spatial-grid.ts";
 import {connectorArrows} from "./connector-arrows.ts";
 import {layoutSceneLabels,registerConnectorLabel} from "./connector-labels.ts";
 import {isCard,isImageAsset} from "../core/document.ts";
-import type {AttachmentObject,CardObject} from "../core/document.ts";
+import type {AttachmentObject,CardObject,Connector} from "../core/document.ts";
 import {attachmentSizeLabel} from "../features/attachments.ts";
 import {graphemePrefix} from "../features/text-layout.ts";
 import {cardLayout} from "../features/card-content.ts";
@@ -24,7 +24,7 @@ import {automaticTextColor} from "../core/text-style.ts";
 import { plainTextWidth,textBoxWithSize,textFrame,wrapPlainText } from "../features/plain-text.ts";
 import { anchoredFlowPath,flowLabelAnchor } from "../features/flow.ts";
 import {endpointPoint} from "../features/flow-ports.ts";
-import { layoutGroups,layoutIndex,layoutMap,topicCornerRadius,topicHorizontalPadding,topicTableSource,topicTier,topicUnderlined,TOPIC_CHECK_SPACE } from "../features/mindmap-layout.ts";
+import { layoutGroups,layoutIndex,layoutMap,topicCornerRadius,topicHorizontalPadding,topicTableSource,topicTextAlign,topicTier,topicUnderlined,TOPIC_CHECK_SPACE } from "../features/mindmap-layout.ts";
 import type {LocalTopic} from "../features/mindmap-layout.ts";
 import {TIMELINE_TICK_FONT} from "../features/mindmap-timeline.ts";
 import type {PaintedTopic} from "./mindmap-motion.ts";
@@ -46,10 +46,10 @@ export type Primitive = Readonly<{topicAlpha?:number}>&(
   | Readonly<{kind:"tableGrid";box:Box;rowEdges:readonly number[];columnEdges:readonly number[];backgrounds:readonly {box:Box;color:string}[]}>
   | Readonly<{ kind:"box"; box:Box; shape:ShapeKind; radius:number; fill:string; darkFill?:string; stroke:string; darkStroke?:string; strokeWidth?:number; darkStrokeWidth?:number; underline?:Underline }>
   | Readonly<{ kind:"text"; at:Point; text:string; color:string; darkColor?:string; size:number; align:"left"|"center"|"right"; weight:number; maxWidth?:number }>
-  | Readonly<{ kind:"path"; points:readonly Point[]; color:string; darkColor?:string; width:number; segments?:readonly PathSegment[]; curved?:boolean; closed?:boolean; fill?:string; arrow?:"none"|"start"|"end"|"both"; arrows?:ConnectorArrows; junction?:UnderlineJunction }>
+  | Readonly<{ kind:"path"; points:readonly Point[]; color:string; darkColor?:string; width:number; segments?:readonly PathSegment[]; curved?:boolean; closed?:boolean; fill?:string; arrow?:Connector["arrow"]; arrowhead?:Connector["arrowhead"]; linePattern?:Connector["linePattern"]; arrows?:ConnectorArrows; junction?:UnderlineJunction }>
   | Readonly<{ kind:"image"; box:Box; assetId:Id;shadow?:false }>
   | Readonly<{ kind:"ink"; points:readonly InkPoint[]; color:string; highlighter?:true; subpixel?:true }>
-  | Readonly<{ kind:"nodeLabel"; box:Box; topicId?:Id; text:string; rows?:readonly string[]; fontSize:number; color:string; darkColor?:string; weight:number; maxLines:number; labelFill?:string; vertical?:true }>
+  | Readonly<{ kind:"nodeLabel"; box:Box; topicId?:Id; text:string; rows?:readonly string[]; align?:TopicAppearance["align"]; verticalAlign?:"top"|"middle"|"bottom"; fontSize:number; color:string; darkColor?:string; weight:number; maxLines:number; labelFill?:string; vertical?:true }>
   | Readonly<TextFace & TextPaint & { kind:"textBlock"; box:Box; lines:readonly string[]; textAlign:"left"|"center"|"right"; fontSize:number;clip?:true;cell?:CellAddress;strike?:boolean;underline?:boolean }>);
 export type ScenePick = Readonly<{ shape:ShapeKind; box:Box; radius?:number } | { points:readonly Point[]; hitPad?:number } | {segments:readonly PathSegment[];hitPad:number;filled:boolean} | { ink:readonly InkPoint[] }>;
 type Pick=ScenePick;
@@ -132,7 +132,7 @@ export function topicPaint(map:MindMap,topic:Topic,placement:LocalTopic|"left"|"
   const dark=topicColors(map.theme,"dark",slot,depth,underline||plain,style);
   const paint=workspace==="dark"?dark:topicColors(map.theme,"light",slot,depth,underline||plain,style);
   const strokeWidth=style?.strokeWidth??(underline?mindBranchWidth(map):plain&&!style?.stroke?0:undefined);
-  return {...paint,darkFill:dark.fill,darkStroke:dark.stroke,darkColor:dark.textColor,strokeWidth,underline};
+  return {...paint,darkFill:dark.fill,darkStroke:dark.stroke,darkColor:dark.textColor,strokeWidth,underline,align:topicTextAlign(topic)};
 }
 export function mergeBounds(a:Bounds|undefined,b:Bounds):Bounds {
   if (!a) return b;
@@ -177,16 +177,16 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
       const b=boxBounds(range), pad=strokeWidth!==undefined&&strokeWidth>DEFAULT_SHAPE_STROKE?strokeWidth/2:0;
       bounds = mergeBounds(bounds,pad?{min:point(b.min.x-pad,b.min.y-pad),max:point(b.max.x+pad,b.max.y+pad)}:b);
     };
-    const line = (points:readonly Point[], color:string, width:number, arrow?:"none"|"start"|"end"|"both", curved=false, pick=true, pad=0,
-      branch?:{darkColor:string;junction?:UnderlineJunction;segments?:readonly PathSegment[]}) => {
-      const arrows=arrow&&connectorArrows(points,width,arrow);
+    const line = (points:readonly Point[], color:string, width:number, arrow?:Connector["arrow"], curved=false, pick=true, pad=0,
+      branch?:{darkColor?:string;junction?:UnderlineJunction;segments?:readonly PathSegment[];arrowhead?:Connector["arrowhead"];linePattern?:Connector["linePattern"]}) => {
+      const arrows=arrow&&connectorArrows(points,width,arrow,branch?.arrowhead);
       items.push({ kind:"path",points,color,width,arrow,curved,...(arrows?{arrows}:{}),...branch });
       if (pick) picks.push({ points:arrows?.shaft??points,...(pad?{hitPad:pad}:{}) });
       const b=branch?.segments?vectorBounds(branch.segments):pathBounds(points);
       bounds = mergeBounds(bounds,pad?{min:point(b.min.x-pad,b.min.y-pad),max:point(b.max.x+pad,b.max.y+pad)}:b);
       if(arrows)for(const head of arrows.heads){
         bounds=mergeBounds(bounds,pathBounds(head));
-        picks.push({segments:head.map((from,i)=>({from,to:head[(i+1)%3]})),hitPad:0,filled:true});
+        picks.push({segments:head.map((from,i)=>({from,to:head[(i+1)%head.length]})),hitPad:0,filled:true});
       }
     };
     if(object.kind==="section"){
@@ -202,9 +202,13 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
         if(asset&&isImageAsset(asset))items.push({kind:"image",box:flowImageBox(object,asset),assetId:asset.id,shadow:false});
         if(object.label)items.push({kind:"nodeLabel",box:flowLabelBox(object),text:object.label,
           fontSize:object.labelFontSize??flowLabelDefaults.shape.size,weight:object.labelFontWeight??flowLabelDefaults.shape.weight,
-          color:diagramInk(object.fill,"light"),
+          color:object.nodeStyle?.textColor??diagramInk(object.fill,"light"),
+          ...(object.nodeStyle?.align&&{align:object.nodeStyle.align}),
+          ...(object.nodeStyle?.verticalAlign&&{verticalAlign:object.nodeStyle.verticalAlign}),
           ...(object.labelDirection==="vertical"?{vertical:true as const}:{}),
-          labelFill:object.fill,...(dark&&dark.fill!=="transparent"?{darkColor:canvasThemes.dark.ink}:{}),maxLines:object.shape==="diamond"?1:3});
+          ...(!object.nodeStyle?.textColor&&{labelFill:object.fill}),
+          ...(dark&&dark.fill!=="transparent"&&!object.nodeStyle?.keepFill&&!object.nodeStyle?.textColor&&{darkColor:canvasThemes.dark.ink}),
+          maxLines:object.shape==="diamond"?1:3});
       }
     } else if (object.kind === "connector") {
       const from=endpointPoint(object.from,lookup,topicRows),to=endpointPoint(object.to,lookup,topicRows);
@@ -217,7 +221,8 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
       const path=anchoredFlowPath(from,to,object.routing,object.waypoints,object.from,object.to,lookup,
         {portCurve:object.portCurve,topicRows});
       const width=object.strokeWidth??DEFAULT_CONNECTOR_STROKE;
-      line(path,object.stroke,width,object.arrow,false,true,width>DEFAULT_CONNECTOR_STROKE?width/2:0);
+      line(path,object.stroke,width,object.arrow,false,true,width>DEFAULT_CONNECTOR_STROKE?width/2:0,
+        {arrowhead:object.arrowhead,linePattern:object.linePattern});
       const size=object.labelFontSize??flowLabelDefaults.connector.size,anchor=object.label&&flowLabelAnchor(path,object.portCurve,size);
       if(anchor)items.push({kind:"text",at:anchor.point,text:object.label,size,align:anchor.align,weight:object.labelFontWeight??flowLabelDefaults.connector.weight,
         color:canvasThemes.light.mutedInk,darkColor:canvasThemes.dark.mutedInk});
@@ -294,14 +299,15 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
         const tone=paint.darkColor!==paint.textColor?{darkColor:paint.darkColor}:{};
         const cell=node.depth===2&&node.matrixAddress!==undefined;
         items.push({kind:"nodeLabel",box:textBox,topicId:node.topic.id,text:cell?node.topic.text:node.topic.text||"未命名",rows:node.lines,fontSize:node.fontSize,
-          weight:topicTier(node.depth).weight,color:paint.textColor,maxLines:node.lines.length,...tone});
+          weight:topicTier(node.depth).weight,color:paint.textColor,maxLines:node.lines.length,align:paint.align,...tone});
         if(node.timelineDateHeight&&node.topic.date){
           const dateBox=makeBox(point(at.x+4*scale,at.y+node.box.height-node.timelineDateHeight-3*scale),node.box.width-8*scale,node.timelineDateHeight);
           items.push({kind:"nodeLabel",box:dateBox,text:node.topic.date,fontSize:TIMELINE_TICK_FONT*scale,weight:560,
             color:paint.textColor,maxLines:1,...tone});
         }
         if(node.checkLabelWidth!==undefined){
-          const x=textBox.at.x+(textBox.width-node.checkLabelWidth*scale)/2,y=textBox.at.y+textBox.height/2;
+          const offset=paint.align==="left"?0:paint.align==="right"?1:.5;
+          const x=textBox.at.x+(textBox.width-node.checkLabelWidth*scale)*offset,y=textBox.at.y+textBox.height/2;
           line([point(x-15*scale,y),point(x-12*scale,y+3*scale),point(x-6*scale,y-3*scale)],
             paint.textColor,1.8*scale,undefined,false,false,.9*scale,{darkColor:paint.darkColor});
         }

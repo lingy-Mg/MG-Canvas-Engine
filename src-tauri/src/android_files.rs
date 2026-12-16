@@ -93,6 +93,22 @@ pub(crate) async fn android_clipboard(
         .map_err(|error| error.to_string())
 }
 
+#[tauri::command]
+pub(crate) async fn open_sticky_link(
+    plugin: State<'_, PluginHandle<Wry>>,
+    url: String,
+) -> Result<(), String> {
+    let target = crate::sticky_link_url(&url)?;
+    plugin
+        .run_mobile_plugin_async::<serde_json::Value>(
+            "openStickyLink",
+            serde_json::json!({ "url": target.as_str() }),
+        )
+        .await
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+}
+
 pub(crate) fn plugin() -> TauriPlugin<Wry> {
     Builder::new("android-files")
         .setup(|app, api| {
@@ -118,6 +134,7 @@ pub(crate) async fn android_export(
             }
             let mime = match mime.split(';').next() {
                 Some("image/png") => "image/png",
+                Some("image/svg+xml") => "image/svg+xml",
                 Some("text/markdown") => "text/markdown",
                 Some("text/html") => "text/html",
                 _ => "application/octet-stream",

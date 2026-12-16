@@ -21,13 +21,15 @@
     "check:storage-smoke": "python scripts/check-react-browser.py --storage",
     "bench:commit": "node --expose-gc scripts/bench-commit.ts",
     "desktop:assets": "node scripts/build.mjs --desktop",
-    "desktop:build": "tauri build --target x86_64-pc-windows-msvc --bundles nsis -- --locked",
+    "desktop:build": "cargo build --manifest-path src-tauri/thumbnail/Cargo.toml --release --target x86_64-pc-windows-msvc --locked && tauri build --config src-tauri/windows/thumbnail.json --target x86_64-pc-windows-msvc --bundles nsis -- --locked",
     "check:desktop": "node scripts/check-desktop.mjs && python scripts/check-react-browser.py --desktop",
     "tauri": "tauri",
     "android:build": "tauri android build --apk --debug",
     "check:android": "python scripts/check-android-browser.py"
   },
   "dependencies": {
+    "@mathjax/mathjax-newcm-font": "4.1.3",
+    "@mathjax/src": "4.1.3",
     "@tauri-apps/api": "2.12.5",
     "@zip.js/zip.js": "2.25.0",
     "marked": "18.3.0",

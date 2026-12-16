@@ -12,6 +12,7 @@ import {MIN_INDEXED_TOPICS,TopicViewport} from "./topic-viewport.ts";
 import { DotGridPainter } from "./dot-grid.ts";
 import {topicPlacement} from "../../scene/topic-placement.ts";
 import {topicBranchProfile,traceBranchTaper} from "../topic-branch.ts";
+import {paintConnector} from "./connector.ts";
 import {paintFlowDraft,paintFlowMarkers} from "./flow-decor.ts";
 import {traceShape} from "./shape-outline.ts";
 import {revealPrimitive} from "./reveal.ts";
@@ -27,10 +28,28 @@ import type { FlowDecor } from "../../features/flow-input.ts";
 import type { DrawGroup, Primitive, Scene } from "../../scene/board.ts";
 import {compactSection} from "../../scene/section-layout.ts";
 import {cardDisplayLayout,cardInk,cardPlaceholderInk} from "../../features/card-content.ts";
+import type {Formula,MathShape} from "../../platform/mathjax.ts";
 import type {CellAddress} from "../../features/table.ts";
 
 const readableText=5;
 const smallImage=24;
+const formulaPaths=new WeakMap<MathShape,Path2D>();
+function drawFormula(c:CanvasRenderingContext2D,f:Formula,x:number,baseline:number,width:number){
+  c.save();c.translate(x,baseline);c.scale(width/f.width,width/f.width);
+  for(const shape of f.shapes){
+    c.save();c.translate(shape.x,shape.y);c.scale(shape.sx,shape.sy);
+    if("d" in shape){
+      let path=formulaPaths.get(shape);
+      if(!path){path=new Path2D(shape.d);formulaPaths.set(shape,path);}
+      if(shape.stroke){c.strokeStyle=c.fillStyle;c.lineWidth=shape.stroke;c.stroke(path);}
+      else c.fill(path);
+    }else{
+      c.font=shape.size+"px serif";c.fillText(shape.text,0,0);
+    }
+    c.restore();
+  }
+  c.restore();
+}
 type BoxPrimitive=Extract<Primitive,{kind:"box"}>;
 type OverviewInk=Readonly<{step:number;points:readonly InkPoint[];minRadius:number;maxRadius:number}>;
 type InkPath={ox:number;oy:number;width?:number;body:Path2D;halo?:Path2D};
@@ -177,7 +196,7 @@ export class CanvasView {
     if (this.canvas.width!==w) this.canvas.width=w;
     if (this.canvas.height!==h) this.canvas.height=h;
   }
-  draw(scene:Scene,camera:Camera,selected:readonly string[]=[],marquee?:Rect,bitmap?:(assetId:string)=>CanvasImageSource|undefined,editing?:{objectId:string;topicId?:string;cell?:CellAddress;card?:boolean},flow?:FlowDecor,mind?:MindDecor,resize?:Box & {kind?:string;outline?:Box},draft?:InkGeometry|readonly InkGeometry[],vector?:PathDecor,guides?:readonly AlignmentGuide[],motion?:ReadonlyMap<string,MotionPaint>,reuse?:{damage?:Rect;content?:(context:CanvasRenderingContext2D)=>Scene}) {
+  draw(scene:Scene,camera:Camera,selected:readonly string[]=[],marquee?:Rect,bitmap?:(assetId:string,owner:string)=>CanvasImageSource|undefined,editing?:{objectId:string;topicId?:string;cell?:CellAddress;card?:boolean},flow?:FlowDecor,mind?:MindDecor,resize?:Box & {kind?:string;outline?:Box},draft?:InkGeometry|readonly InkGeometry[],vector?:PathDecor,guides?:readonly AlignmentGuide[],motion?:ReadonlyMap<string,MotionPaint>,reuse?:{damage?:Rect;content?:(context:CanvasRenderingContext2D)=>Scene}) {
     const c=this.ctx,r=this.ratio,w=this.width,h=this.height,z=camera.zoom,o=camera.offset,palette=canvasThemes[this.theme];
     this.pixelsPerUnit=z*r;this.pixelOriginX=o.x*r;this.pixelOriginY=o.y*r;
     const detailScale=this.overviewDetail?z:Infinity;
@@ -251,7 +270,7 @@ export class CanvasView {
           (item.kind==="nodeLabel"&&item.topicId===editing.topicId)))continue;
         const faded=item.topicAlpha!==undefined&&item.topicAlpha<1;
         if(faded){c.save();c.globalAlpha*=item.topicAlpha!;}
-        this.drawItem(effect&&effect.reveal<1?revealPrimitive(item,effect.reveal):item,bitmap,backdrop);
+        this.drawItem(effect&&effect.reveal<1?revealPrimitive(item,effect.reveal):item,group.id,bitmap,backdrop);
         if(faded)c.restore();
       }
       if(effect)c.restore();
@@ -414,7 +433,7 @@ export class CanvasView {
     if(xEnd!==x2){c.beginPath();traceBranchTaper(c,xEnd,x2,b.y,width,end);c.fill();}
     c.restore();
   }
-  private drawItem(item:Primitive,bitmap?:(id:string)=>CanvasImageSource|undefined,backdrop?:string) {
+  private drawItem(item:Primitive,owner:string,bitmap?:(id:string,owner:string)=>CanvasImageSource|undefined,backdrop?:string) {
     const c=this.ctx,palette=canvasThemes[this.theme];
     if(item.kind==="cardText"){
       const b=item.box,w=b.width,h=b.height;
@@ -436,6 +455,7 @@ export class CanvasView {
       c.textAlign="left";c.textBaseline="alphabetic";
       for(const run of layout.glyphs){
         if(run.size*this.detailScale<readableText)continue;
+        if(run.formula){drawFormula(c,run.formula,run.x,run.baseline,run.width);continue;}
         c.font=run.font;c.fillText(run.text,run.x,run.baseline);
         const thickness=Math.max(1,run.size/16);
         if(run.link||run.underline)c.fillRect(run.x,run.baseline+thickness,run.width,thickness);
@@ -491,7 +511,7 @@ export class CanvasView {
           c.shadowColor=palette.imageShadow;c.shadowBlur=6*this.ratio;c.shadowOffsetY=1.25*this.ratio;
           c.fillStyle=palette.bg;c.fillRect(0,0,w,h);c.restore();
         }
-        const img=bitmap?.(item.assetId);
+        const img=bitmap?.(item.assetId,owner);
         if(img)c.drawImage(img,0,0,w,h);
         else {
           c.fillStyle=palette.placeholder;c.fillRect(0,0,w,h);c.strokeStyle=palette.placeholderBorder;c.lineWidth=1;c.strokeRect(0,0,w,h);
@@ -586,23 +606,23 @@ export class CanvasView {
     } else {
       const color=this.theme==="dark"?item.darkColor??item.color:item.color;
       if(item.junction){this.drawTopicBranch(item,color);return;}
-      const p=item.arrows?.shaft??item.points;
+      const p=item.points;
       if(p.length<2)return;
       c.strokeStyle=color;
-      if(item.arrow!==undefined&&this.theme==="dark")c.strokeStyle=this.ink(c.strokeStyle).connector;
-      c.fillStyle=c.strokeStyle;c.lineWidth=item.width;c.lineCap=item.arrows?"butt":"round";c.lineJoin="round";c.beginPath();c.moveTo(p[0].x,p[0].y);
+      if(item.arrow!==undefined){
+        if(this.theme==="dark")c.strokeStyle=this.ink(c.strokeStyle).connector;
+        return paintConnector(c,p,item.width,item.arrows,item.linePattern);
+      }
+      c.fillStyle=c.strokeStyle;c.lineWidth=item.width;c.lineCap="round";c.lineJoin="round";c.beginPath();c.moveTo(p[0].x,p[0].y);
       if(item.segments)for(const segment of item.segments)traceSegment(c,segment);
       else if(item.curved && p.length===4) c.bezierCurveTo(p[1].x,p[1].y,p[2].x,p[2].y,p[3].x,p[3].y);
       else for(let i=1;i<p.length;i++)c.lineTo(p[i].x,p[i].y);
       if(item.closed){c.closePath();if(item.fill){c.fillStyle=item.fill;c.fill("evenodd");}}
-      if(item.arrow===undefined&&item.darkColor===undefined&&this.theme==="dark"&&this.ink(color).contrast<2.4){
+      if(item.darkColor===undefined&&this.theme==="dark"&&this.ink(color).contrast<2.4){
         c.strokeStyle=palette.halo;c.lineWidth=item.width+2;c.stroke();
         c.strokeStyle=color;c.lineWidth=item.width;
       }
       c.stroke();
-      if(item.arrows)for(const [tip,left,right] of item.arrows.heads){
-        c.beginPath();c.moveTo(tip.x,tip.y);c.lineTo(left.x,left.y);c.lineTo(right.x,right.y);c.closePath();c.fill();
-      }
     }
   }
   private inkOverview(points:readonly InkPoint[]):OverviewInk|undefined{

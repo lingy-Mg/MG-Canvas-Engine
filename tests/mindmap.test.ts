@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { EditorSession } from "../session/editor.ts";
 import { MindMapInput } from "../features/mindmap-input.ts";
+import {mindPlacement,placementBox} from "../features/placement.ts";
 import { deleteTopic,dropPlan,finishTopicDraft,foldTopic,getMap,importTopicOutline,moveTopic,newMindDraft,parentIndex,reorderTopic,setMindStyle,topicDraft,topSide,visibleTopic } from "../features/mindmap.ts";
 import type { TopicDraft,TopicRef } from "../features/mindmap.ts";
 import { topicEditKey } from "../features/plain-text.ts";
@@ -389,6 +390,25 @@ test("tap selects nested topic; top-edge drop reorders and a different map is no
   assert.deepEqual(getMap(e,map.id)!.topics["child-a"].childIds,[second,node]);
   e.select("shape-start");assert(!mind.selected);
 });
+test("hovering a new mind map previews exactly the root at the snapped release point",()=>{
+  const {e,mind,ready}=env(),history=e.history;
+  mind.armCreate(true);
+  for(const point of [p(521.75,194.6),p(128.3,347.25)]){
+    const bounds=placementBox("mind",point,e.camera);
+    assert.equal(ready.length,0);
+    assert(mind.down(1,"mouse",point));
+    assert(mind.up(1,point));
+    const draft=ready.pop()!,map=draft.map;
+    const [root]=topicBoxes(map);
+    const {at,width,height}=root.box;
+    assert.deepEqual(bounds,{at,width,height});
+    assert.equal(mindPlacement().label,root.topic.text);
+    assert.equal(mindPlacement().theme,map.theme);
+    assert.deepEqual(p(at.x+width/2,at.y+height/2),map.origin);
+    assert.strictEqual(e.history,history);
+    mind.armCreate(true);
+  }
+});
 test("create gesture issues a draft; keyboard actions protect composition and support consecutive structural edits",()=>{
   const {e,mind,ready,screen}=env(), blank=screen(p(800,-200));
   mind.armCreate(true);assert(mind.down(1,"touch",blank));mind.up(1,blank);
@@ -404,7 +424,12 @@ test("create gesture issues a draft; keyboard actions protect composition and su
   assert.equal(topicEditKey({...key,key:"Tab"},false,false),"child");
   assert.equal(topicEditKey({...key,key:"Tab",shiftKey:true},false,false),undefined);
   assert.equal(topicEditKey(key,false,false),"commit");
-  assert.equal(topicEditKey({...key,key:"Escape"},false,false),"cancel");
+  const escape={...key,key:"Escape"};
+  assert.equal(topicEditKey(escape,true,false),undefined);
+  assert.equal(topicEditKey(escape,false,true),undefined);
+  assert.equal(topicEditKey({...escape,isComposing:true},false,false),undefined);
+  assert.equal(topicEditKey({...escape,keyCode:229},false,false),undefined);
+  assert.equal(topicEditKey(escape,false,false),"commit");
 });
 
 test("pasted outlines accept mixed list markers and indentation and commit the full hierarchy once",()=>{

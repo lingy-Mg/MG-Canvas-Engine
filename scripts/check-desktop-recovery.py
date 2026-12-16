@@ -81,23 +81,11 @@ def query_end_session(hwnd):
     assert result.value == 1
 
 
-def workbench_menu(page, command):
-    item = f'[data-workbench-command="{command}"]'
-    nav = page.locator(".desktop-toolbar-nav")
-    if command in ("undo", "redo"):
-        nav.get_by_text("编辑", exact=True).click()
-        nav.locator(item).click()
-    elif command in ("zoom-in", "zoom-out", "zoom-reset", "fit", "view-options"):
-        nav.get_by_text("视图", exact=True).click()
-        nav.locator(item).click()
-    else:
-        page.locator("#desktop-file").click()
-        center = page.locator("#desktop-file-center")
-        if command in ("open-project", "project-open", "mind-import-file"):
-            center.locator('[data-file-page="open"]').click()
-        elif command.startswith(("project-export", "mind-export")):
-            center.locator('[data-file-page="export"]').click()
-        center.locator(item).click()
+def file_command(page, command):
+    page.locator("#desktop-file").click()
+    if command.startswith(("mind-export-", "project-export")):
+        page.locator('#desktop-file-center [data-file-page="export"]').click()
+    page.locator(f'#desktop-file-center [data-workbench-command="{command}"]').click()
 
 
 def dismiss_file_dialog(pid, title):
@@ -119,6 +107,39 @@ def dismiss_file_dialog(pid, title):
 
 def read_checkpoint(path):
     data = path.read_bytes()
+    binary = b"MG-CANVAS-RECOVERY/3\n"
+    if data.startswith(binary):
+        start = len(binary) + 4
+        size, = struct.unpack_from("<I", data, len(binary))
+        end = start + size
+        flag = data[start]
+        assert flag in (0, 1)
+        base = data[start+1:start+33].hex().encode() if flag else b"-"
+        draft_size, = struct.unpack_from("<I", data, start + 33)
+        anchor_at = start + 37 + draft_size
+        draft, anchor = data[start+37:anchor_at], data[anchor_at:end]
+        anchor_digest, frames = data[end:end+32], data[end+32:]
+        assert hashlib.sha256(data[:end]).digest() == anchor_digest
+    else:
+        base, draft, anchor, frames = read_legacy_checkpoint(data)
+        anchor_digest = hashlib.sha256(anchor).digest()
+    content = anchor
+    while len(frames) >= 36:
+        size, = struct.unpack_from("<I", frames)
+        checksum, payload = frames[4:36], frames[36:36+size]
+        if len(payload) != size or hashlib.sha256(anchor_digest + payload).digest() != checksum:
+            break
+        prefix, suffix, draft_size = struct.unpack_from("<III", payload)
+        draft, inserted = payload[12:12+draft_size], payload[12+draft_size:]
+        if prefix != 0xffffffff:
+            content = anchor[:prefix] + inserted + anchor[len(anchor)-suffix:]
+        frames = frames[36+size:]
+    if content.startswith(b"MG-CANVAS-ZIP/1\n"):
+        content = content.decode("utf-8")
+    return base, json.loads(draft), project_payload(content)
+
+
+def read_legacy_checkpoint(data):
     if data.startswith(b"MG-CANVAS-RECOVERY/2\n"):
         _, length, remaining = data.split(b"\n", 2)
         size = int(length)
@@ -128,18 +149,7 @@ def read_checkpoint(path):
     magic, digest, payload = data.split(b"\n", 2)
     assert magic == b"MG-CANVAS-RECOVERY/1" and hashlib.sha256(payload).hexdigest().encode() == digest
     base, draft, anchor = payload.split(b"\n", 2)
-    content = anchor
-    anchor_digest = hashlib.sha256(anchor).digest()
-    while len(frames) >= 36:
-        size, = struct.unpack_from("<I", frames)
-        checksum, payload = frames[4:36], frames[36:36+size]
-        if len(payload) != size or hashlib.sha256(anchor_digest + payload).digest() != checksum:
-            break
-        prefix, suffix, draft_size = struct.unpack_from("<III", payload)
-        draft, inserted = payload[12:12+draft_size], payload[12+draft_size:]
-        content = anchor[:prefix] + inserted + anchor[len(anchor)-suffix:]
-        frames = frames[36+size:]
-    return base, json.loads(draft), project_payload(content.decode("utf-8"))
+    return base, draft, anchor, frames
 
 
 def verify(cli, gui, directory, shots):
@@ -237,7 +247,7 @@ def verify(cli, gui, directory, shots):
             expect(maximize).to_have_attribute("aria-label", "最大化")
             page.keyboard.press("Escape")
             expect(page.locator("#desktop-file-center")).to_be_hidden()
-            workbench_menu(page, "zoom-in")
+            page.locator("#canvas-navigation #zoom-in").click()
             expect(page.locator("#zoom-read")).to_have_text("125%")
             zoom = page.locator("#canvas-navigation").get_by_role("group", name="缩放", exact=True)
             zoom.get_by_role("button", name="缩小", exact=True).press("Enter")
@@ -246,11 +256,10 @@ def verify(cli, gui, directory, shots):
             expect(zoom.locator("#zoom-read")).to_have_text("125%")
             zoom.get_by_role("button", name="缩放比例，恢复 100%").press("Enter")
             expect(zoom.locator("#zoom-read")).to_have_text("100%")
-            workbench_menu(page, "view-options")
-            expect(page.locator("#view-settings")).to_be_visible()
-            page.locator("#diagnostics-toggle").press("Escape")
-            expect(page.locator("#view-settings")).to_be_hidden()
-            workbench_menu(page, "open-project")
+            page.locator(".desktop-toolbar-nav").get_by_text("排列", exact=True).click()
+            expect(page.locator('[data-workbench-command="front"]')).to_be_disabled()
+            page.keyboard.press("Escape")
+            file_command(page, "open-project")
             dismiss_file_dialog(running.pid, "打开工程 · Open Map It Out project")
             page.locator("#desktop-settings-open").press("Enter")
             settings = page.locator("#desktop-settings")
@@ -291,7 +300,7 @@ def verify(cli, gui, directory, shots):
             print(json.dumps({"webview2":browser.version,"firstDraftFocus":first_focus,"ctrlA":all_text},ensure_ascii=False))
             page.keyboard.press("Enter")
             assert state(True)["objects"][0]["label"] == draft_value
-            workbench_menu(page, "project-open")
+            file_command(page, "project-open")
             dismiss_file_dialog(running.pid, "导入文件为副本")
             page.locator('#desktop-settings-open').press("Enter")
             settings = page.locator("#desktop-settings")
@@ -301,9 +310,8 @@ def verify(cli, gui, directory, shots):
             settings.get_by_role("button", name="关闭设置").press("Enter")
             if shots:
                 page.screenshot(path=shots / "canvas.png")
-                workbench_menu(page, "view-options")
-                page.locator("#theme-dark").check()
-                page.locator("#diagnostics-toggle").press("Escape")
+                if page.locator("html").get_attribute("data-workspace-theme") != "dark":
+                    page.locator("#desktop-theme-toggle").click()
                 expect(page.locator("html")).to_have_attribute("data-workspace-theme", "dark")
                 page.screenshot(path=shots / "canvas-dark.png")
             close_value = "正常关窗保留的草稿"
@@ -361,7 +369,29 @@ def verify(cli, gui, directory, shots):
             assert read_checkpoint(draft)[2]["document"]["objects"]["flow-submit"]["label"] == label
             expect(blank.locator("dialog[open]")).to_have_count(0)
             expect(blank.locator("#project-title")).to_have_text("未命名")
-        print("Verified immediate session-end replies and saves for bound projects, active text and unnamed workbenches.")
+            print("Verified immediate session-end replies and saves for bound projects, active text and unnamed workbenches.")
+
+            project_bytes = project.read_bytes()
+            blank.locator("#desktop-close").click()
+            close_dialog = blank.get_by_role("dialog", name="保存当前画板？")
+            expect(close_dialog).to_be_visible()
+            blank.keyboard.press("Escape")
+            expect(close_dialog).to_be_hidden()
+            assert draft.exists() and not blank.is_closed()
+            blank.locator("#desktop-close").click()
+            close_dialog.get_by_role("button", name="保存…", exact=True).click()
+            dismiss_file_dialog(running.pid, "选择工程文件的保存位置")
+            expect(blank.locator("#status")).to_contain_text("已取消选择保存位置")
+            assert draft.exists() and not blank.is_closed()
+            before_discard = set(directory.glob("*.mgcanvas"))
+            blank.locator("#desktop-close").click()
+            with blank.expect_event("close"):
+                close_dialog.get_by_role("button", name="不保存", exact=True).click()
+            wait_for(lambda: second_hwnd not in workbench_windows(running.pid))
+            assert not draft.exists(), draft
+            assert not page.is_closed() and project.read_bytes() == project_bytes
+            assert set(directory.glob("*.mgcanvas")) == before_discard
+        print("Verified close cancellation, native picker cancellation and discarding the unnamed draft.")
     finally:
         for process in processes:
             if process.poll() is None:

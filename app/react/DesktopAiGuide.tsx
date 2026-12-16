@@ -1,0 +1,64 @@
+import {useState} from "react";
+import {HeaderGlyph} from "./HeaderCanvasActions.tsx";
+
+const installSkill="npx skills add lingy-Mg/MG-Canvas-Engine --skill mg-canvas-diagrams";
+const skillPage="https://skills.sh/lingy-mg/mg-canvas-engine/mg-canvas-diagrams";
+const quickstart="https://github.com/lingy-Mg/MG-Canvas-Engine/blob/main/docs/AI-Quickstart.md";
+
+function AiSnippet({label,value,copyLabel}:{label:string;value:string;copyLabel:string}){
+  const [feedback,setFeedback]=useState("");
+  async function copy(){
+    try{
+      await navigator.clipboard.writeText(value);
+      setFeedback("已复制");
+    }catch{
+      setFeedback("复制失败，请选中文字手动复制。");
+    }
+  }
+  return <div className="desktop-ai-snippet">
+    <div className="desktop-ai-snippet-heading">
+      <strong>{label}</strong>
+      <button type="button" className="button desktop-ai-copy" aria-label={copyLabel} onClick={()=>void copy()}>
+        <HeaderGlyph name="copy"/>复制
+      </button>
+    </div>
+    <code>{value}</code>
+    <div className="desktop-ai-copy-status" role="status">{feedback}</div>
+  </div>;
+}
+
+export function DesktopAiGuide(){
+  return <div className="desktop-ai-guide">
+    <p className="desktop-ai-intro">在 Codex 或 Claude Code 中使用图个明白技能，读取画板，生成和修改可继续编辑的流程图和思维导图。</p>
+
+    <section className="desktop-file-section" aria-labelledby="desktop-ai-install">
+      <h2 id="desktop-ai-install">安装绘图技能</h2>
+      <p>安装 Node.js 和 Python 3。在 AI 客户端所用的项目目录打开终端，运行对应的命令。</p>
+      <div className="desktop-ai-snippets">
+        <AiSnippet label="Codex" value={installSkill+" -a codex --copy"} copyLabel="复制 Codex 安装命令"/>
+        <AiSnippet label="Claude Code" value={installSkill+" -a claude-code --copy"} copyLabel="复制 Claude Code 安装命令"/>
+      </div>
+    </section>
+
+    <section className="desktop-file-section" aria-labelledby="desktop-ai-try">
+      <h2 id="desktop-ai-try">在 AI 对话中试用</h2>
+      <p>在 Codex 可输入 <code>$mg-canvas-diagrams</code> 选用。Claude Code 可通过技能名调用。</p>
+      <AiSnippet label="示例提示词" copyLabel="复制示例提示词"
+        value="使用 mg-canvas-diagrams 读取技能自带的 examples/mixed-layout.mgcanvas，展开「上线排期」分支。"/>
+      <p>试用后可提供自己的 .mgcanvas、Markdown 大纲或 Mermaid 流程，要求 AI 保存可编辑的 .mgcanvas，也可同时导出 PNG。</p>
+    </section>
+
+    <section className="desktop-file-section" aria-labelledby="desktop-ai-mcp">
+      <h2 id="desktop-ai-mcp">让 AI 操作当前画板</h2>
+      <p>要读写当前窗口中尚未保存的内容，可以配置本机 MCP。在 AI 客户端中把安装目录里的 <code>mgcanvas.exe</code> 设为本地命令，参数填 <code>mcp</code>。在同一 Windows 用户会话打开目标画板，先请 AI 读取画板标题，再让它编辑。完整指南提供两个客户端的配置命令。</p>
+    </section>
+
+    <section className="desktop-file-section" aria-labelledby="desktop-ai-resources">
+      <h2 id="desktop-ai-resources">在线资料</h2>
+      <div className="desktop-ai-snippets">
+        <AiSnippet label="skills.sh 技能页" value={skillPage} copyLabel="复制技能页链接"/>
+        <AiSnippet label="完整安装与使用指南" value={quickstart} copyLabel="复制完整指南链接"/>
+      </div>
+    </section>
+  </div>;
+}

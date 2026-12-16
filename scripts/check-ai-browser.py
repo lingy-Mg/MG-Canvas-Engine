@@ -102,8 +102,8 @@ def check_layout_and_subtree(page, session):
     topics = rows["mind-booking"]["topics"]
     assert topics["topic-display"]["childIds"] == ["topic-booking"] and not topics["topic-display"]["collapsed"]
     assert topics["topic-booking"]["childIds"] == ["topic-detail"]
-    select_layer(page, "flow-review", section="变换")
-    expect(page.locator('#inspector [data-shape-properties] input[name="x"]')).to_have_value("-35")
+    select_layer(page, "flow-review", section="外观")
+    expect(layer(page, "flow-review")).to_have_attribute("aria-pressed","true")
     select_layer(page, "mind-booking")
     expect(page.locator('#topic-tree [data-topic-id="topic-detail"]')).to_have_attribute("aria-level", "4")
     page.locator("#undo").click()
@@ -580,9 +580,8 @@ def run(browser, work, out, png=False, arrange=False):
         page.goto(built_html.as_uri())
         page.locator("#project-picker").set_input_files(proof / "session-edited.mgcanvas")
         expect(page.locator("#status")).to_contain_text("项目已打开")
-        select_layer(page, arrange_report["arrangedCapture"]["id"], section="变换")
-        expect(page.locator('#inspector [data-shape-properties] input[name="x"]')).to_have_value("-422")
-        expect(page.locator('#inspector [data-shape-properties] input[name="y"]')).to_have_value("-400")
+        target = arrange_report["arrangedCapture"]["id"]
+        select_layer(page, target, section="外观")
         show_panel(page, "layers")
         expect(layer(page, "qa-picture")).to_be_visible()
         reopened_arrangement = proof / "offline-reopened.mgcanvas"

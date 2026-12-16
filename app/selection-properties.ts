@@ -1,13 +1,14 @@
-import {propertyWidget} from "./property-view.ts";
 import type {BoardDocument,Id} from "../core/document.ts";
 import {SelectionProperties} from "../features/selection-appearance.ts";
 import type {EditorSession} from "../session/editor.ts";
-import {liveColor} from "./property-color.ts";
+import {standaloneInk} from "../platform/theme.ts";
+import type {WorkspaceTheme} from "../platform/theme.ts";
+import {fillPresets,liveColor,liveSwatches,strokePresets,textPaintControls} from "./property-color.ts";
 import {propertySection} from "./property-choices.ts";
-import {liveProperties,numericInput} from "./property-draft.ts";
+import {liveProperties} from "./property-draft.ts";
 import {topicAppearanceControls} from "./topic-properties.ts";
 
-export function selectionProperties(editor:EditorSession,enabled:()=>boolean,topics?:ReadonlyMap<Id,readonly Id[]>){
+export function selectionProperties(editor:EditorSession,enabled:()=>boolean,topics?:ReadonlyMap<Id,readonly Id[]>,desktop=false,theme:WorkspaceTheme="light"){
   const form=document.createElement("form");form.className="transform";
   const live=liveProperties(editor,form,enabled);
   const models=new WeakMap<BoardDocument,SelectionProperties>();
@@ -16,30 +17,43 @@ export function selectionProperties(editor:EditorSession,enabled:()=>boolean,top
     if(!value){value=new SelectionProperties(editor,d);models.set(d,value);}
     return value;
   }
-  const original=model(editor.doc);
-  if(original.canTranslate){
-    const grid=propertySection(form,"整体位移");
-    for(const axis of ["x","y"] as const){
-      const title="Δ"+axis.toUpperCase(),field=propertyWidget(grid,{kind:"input",name:"delta"+axis.toUpperCase(),
-        label:"整体位移 "+title,caption:title,inputMode:"numeric",placeholder:"0"}).querySelector("input")!;
-      live.input(field,"整体位移",()=>"",d=>{const n=numericInput(field,true);if(Number.isFinite(n))return model(d).plan(new Map(),{[axis]:n});});
-    }
-  }
   if(topics){
     form.classList.add("mind-style");
     const section=propertySection(form,"节点外观");section.className="topic-section-body";
-    topicAppearanceControls(editor,topics,live,section);
+    topicAppearanceControls(editor,topics,live,section,undefined,desktop);
     return live;
   }
+  const original=model(editor.doc);
+  if(!original.fields.length)return live;
   const grid=propertySection(form,"共同外观");
   for(const field of original.fields){
     const read=(d:BoardDocument)=>model(d).fields.find(f=>f.key===field.key)?.value;
     const change=(d:BoardDocument,value:string|number)=>model(d).plan(new Map([[field.key,value]]));
     if(field.numeric){
-      const input=live.number(grid,field.key,field.label,d=>read(d) as number|undefined,change,field.min,field.max);
+      const step=field.key==="lineWidth"?0.25:1;
+      const input=live.number(grid,field.key,field.label,d=>read(d) as number|undefined,change,field.min,field.max,false,desktop?step:undefined);
       live.watch(()=>{input.placeholder=read(editor.doc)===undefined?"不同值":"";});
-    }else liveColor(live,()=>editor.doc,grid,field.key,field.label,d=>read(d) as string|undefined,change,{placeholder:"不同值"});
+    }else if(field.key==="textColor"){
+      function ink(d:BoardDocument){
+        const value=read(d) as string|undefined;
+        if(value!=="auto")return value;
+        // Automatic ink can differ between light and dark text backgrounds.
+        let common:string|undefined;
+        for(const id of editor.selectedIds){
+          const text=d.objects[id];if(text.kind!=="text")return;
+          const current=standaloneInk(text,theme);
+          if(common&&common!==current)return;
+          common=current;
+        }
+        return common;
+      }
+      if(desktop)textPaintControls(live,()=>editor.doc,grid,field.key,ink,d=>read(d)==="auto",(d,color)=>change(d,color??"auto"));
+      else liveColor(live,()=>editor.doc,grid,field.key,field.label,ink,change,{placeholder:"不同值"});
+    }else{
+      const fill=field.key==="fill",color=(d:BoardDocument)=>read(d) as string|undefined;
+      liveColor(live,()=>editor.doc,grid,field.key,field.label,color,change,{placeholder:"不同值",allowTransparent:fill});
+      if(desktop)liveSwatches(live,grid,fill?"fill":"stroke",field.label,fill?fillPresets:strokePresets,()=>color(editor.doc),change);
+    }
   }
-  if(!original.fields.length){const empty=document.createElement("p");empty.textContent="此选区没有共同的外观属性。";grid.append(empty);}
-  return live;
+  return {...live,syncTheme(next:WorkspaceTheme){theme=next;live.sync();}};
 }

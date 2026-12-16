@@ -1,17 +1,21 @@
 import {Control} from "./Controls.tsx";
 import {HeaderGlyph} from "./HeaderCanvasActions.tsx";
 
-export function MindQuickPanel(){
+export function MindQuickPanel({desktop=false}:{desktop?:boolean}){
   return <Control as="aside" id="mind-quick-panel" className="object-properties workspace-overlay" aria-labelledby="mind-panel-title" hidden>
     <header className="mind-panel-head">
+      <span className="property-icon" aria-hidden="true">
+        <svg className="ui-icon" viewBox="0 0 24 24"><Control as="use" id="property-icon" href="#glyph-mind"/></svg>
+      </span>
       <div>
-        <h2 id="mind-panel-title">脑图属性</h2>
+        <Control as="h2" id="mind-panel-title">脑图属性</Control>
         <Control as="p" id="mind-panel-topic"/>
       </div>
-      <Control as="button" id="close-mind-properties" type="button" className="workspace-command" aria-label="收起脑图属性" title="收起脑图属性">
+      <Control as="button" id="close-mind-properties" type="button" className="workspace-command" aria-label={desktop?"收起属性":"收起脑图属性"} title="收起属性">
         <HeaderGlyph name="close"/>
       </Control>
     </header>
-    <div id="mind-panel-fields"/>
+    {desktop&&<div id="desktop-property-scopes" role="group" aria-label="属性范围"/>}
+    <div id="mind-panel-fields" role="group" aria-labelledby="mind-panel-title" tabIndex={-1}/>
   </Control>;
 }

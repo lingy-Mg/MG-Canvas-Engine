@@ -1,12 +1,12 @@
 [简体中文](README.md) · **English**
 
-# ![Map It Out · 图个明白](docs/images/map-it-out.svg)
+# ![Map It Out · 图个明白](docs/images/map-it-out.png)
 
-**Map It Out** is an infinite canvas for Windows and Android. Start with a sticky note, branch an idea into a mind map, then draw a flowchart to show what happens next. Text, images, tables and pressure-sensitive ink share the same board. Save it all in one editable `.mgcanvas` file.
+**Map It Out** is an infinite canvas for Windows, Android and macOS. Start with a sticky note, branch an idea into a mind map, then draw a flowchart to show what happens next. Text, images, tables and pressure-sensitive ink share the same board. Save it all in one editable `.mgcanvas` file.
 
-[Download for Windows x64](https://github.com/lingy-Mg/MG-Canvas-Engine/releases/latest) · [Build for Android phones and tablets](docs/Android.md) · [Download the bilingual sample board](docs/fixtures/Book-Swap.mgcanvas?raw=true) · [Read the license](LICENSE)
+[Download for Windows, Android and macOS](https://github.com/lingy-Mg/MG-Canvas-Engine/releases/latest) · [Android guide](docs/Android.md) · [Download the bilingual sample board](docs/fixtures/Book-Swap.mgcanvas?raw=true) · [Read the license](LICENSE)
 
-The workbench opens with a charcoal canvas and warm orange selection outlines. Choose Light or Follow system in View → Appearance (视图 → 外观) to change the theme.
+Click the orange smile in the upper left to see recent boards. The charcoal workspace uses solid orange for the active tool and an orange outline for selected objects. On Windows, click the sun or moon in the lower-right corner to switch between light and dark. To match your system theme, turn on 外观跟随系统 under Settings → Canvas (设置 → 画布).
 
 ## Plan a community book swap
 
@@ -38,6 +38,8 @@ The in-depth guides are in Chinese. [Canvas controls and shortcuts](docs/Editing
 
 ## Download and license
 
+For Android 9 or later, download the universal APK (ARM64 and x86_64). The universal macOS DMG supports Apple Silicon and Intel. It uses an ad-hoc signature and has not been notarized by Apple. macOS may warn that the developer cannot be verified.
+
 Download `Map-It-Out-VERSION-windows-x64-setup.exe` from the releases page. Use the accompanying `.sha256` file to verify the download. The per-user installer includes the workbench and `mgcanvas.exe`. Starting with 0.2.17, the installer, Start menu and Windows Installed apps list display “图个明白 · Map It Out”. Upgrades from MG Canvas use the existing installation directory. [Windows releases](https://github.com/lingy-Mg/MG-Canvas-Engine/releases)
 
 Starting with 0.2.19, setup uses the WebView2 Runtime already on the PC and downloads it from Microsoft only if missing. On offline PCs, install the Evergreen Standalone Installer before running Map It Out setup. [Get Microsoft WebView2](https://developer.microsoft.com/microsoft-edge/webview2/#download-section)
@@ -45,7 +47,7 @@ Starting with 0.2.19, setup uses the WebView2 Runtime already on the PC and down
 <details>
 <summary>Preview the Windows installer</summary>
 
-![Windows welcome screen in Simplified Chinese. The folded-map icon and bilingual Map It Out wordmark appear on the left.](docs/images/windows-setup.png)
+![Windows welcome screen in Simplified Chinese. The smiling orange node icon and bilingual Map It Out wordmark appear on the left.](docs/images/windows-setup.png)
 
 </details>
 
@@ -103,4 +105,4 @@ Include your app version, operating system, steps to reproduce, and a sample boa
 
 - [Handwriting and pen pressure](docs/Ink.md) · [Text and image properties](docs/Precise-text-image-properties.md)
 - [Project and renderer architecture](docs/Architecture.md) · [Author a `.mgcanvas` file](docs/Project-Format.md)
-- [Development and commit guidelines](AGENTS.md) · [Windows release guide](docs/Releasing.md)
+- [Brand and interface guidelines (Chinese)](docs/Design.md) · [Development and commit guidelines](AGENTS.md) · [Windows release guide](docs/Releasing.md)

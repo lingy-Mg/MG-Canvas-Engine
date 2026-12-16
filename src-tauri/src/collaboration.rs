@@ -1,0 +1,430 @@
+//! One transport per workbench. Only authenticated application frames reach the editor.
+mod invite;
+mod ports;
+mod router;
+#[cfg(test)]
+mod tests;
+mod wire;
+
+pub use invite::Invite;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::{
+    collections::HashMap,
+    io,
+    sync::{
+        atomic::{AtomicU32, Ordering},
+        Arc, Mutex,
+    },
+    time::Duration,
+};
+use tokio::{
+    net::{TcpListener, TcpStream},
+    sync::mpsc,
+    task::{JoinHandle, JoinSet},
+    time::timeout,
+};
+use wire::Connection;
+
+const CLOSED: &str = "共享已结束。";
+const MAX_CONNECTIONS: usize = 16;
+const HANDSHAKE: Duration = Duration::from_secs(4);
+const IO_TIMEOUT: Duration = Duration::from_secs(35);
+type Peers = Arc<Mutex<HashMap<u32, mpsc::Sender<String>>>>;
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum Action {
+    Pending,
+    Cancel,
+    Open {
+        link: String,
+    },
+    OpenLocal {
+        id: String,
+    },
+    Host {
+        id: String,
+        #[serde(default, rename = "localOnly")]
+        local_only: bool,
+        forward: Option<String>,
+    },
+    Mapping {
+        id: String,
+        enabled: bool,
+    },
+    Forward {
+        id: String,
+        address: String,
+    },
+    Join {
+        id: String,
+    },
+    Send {
+        id: String,
+        peer: u32,
+        data: String,
+    },
+    Receive {
+        id: String,
+    },
+    Disconnect {
+        id: String,
+        peer: u32,
+    },
+    Stop {
+        id: String,
+    },
+}
+
+#[derive(Serialize, Debug)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+enum Event {
+    Connected { peer: u32 },
+    Data { peer: u32, data: String },
+    Left { peer: u32 },
+    Mapping { report: router::Report },
+}
+
+struct Host {
+    invite: Invite,
+    port: Arc<ports::Port>,
+    events: mpsc::WeakSender<Event>,
+    mapping: Option<mpsc::Sender<bool>>,
+}
+
+struct Session {
+    id: String,
+    host: Option<Host>,
+    peers: Peers,
+    events: Arc<tokio::sync::Mutex<mpsc::Receiver<Event>>>,
+    task: JoinHandle<()>,
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+#[derive(Default)]
+pub struct Sharing {
+    invitation: Mutex<Option<Invite>>,
+    session: Mutex<Option<Session>>,
+}
+
+enum Mode {
+    Host {
+        local_only: bool,
+        forward: Option<invite::Forward>,
+    },
+    Join(Invite),
+}
+
+fn parse_forward(address: &str) -> Result<invite::Forward, &'static str> {
+    invite::Forward::parse(address)
+        .ok_or("请填写域名或 IP 和 1024–65535 的外部 TCP 端口，例如 frp.example.com:6000。")
+}
+
+fn forwarded(base: &Invite, forward: invite::Forward) -> Value {
+    let mut invite = base.clone();
+    invite.forward = Some(forward);
+    json!({"link":invite.url(),"forward":invite.forward})
+}
+
+impl Sharing {
+    pub fn invite(&self, invitation: Invite) {
+        *self.invitation.lock().unwrap() = Some(invitation);
+    }
+
+    pub fn has_invitation(&self) -> bool {
+        self.invitation.lock().unwrap().is_some()
+    }
+
+    pub fn local_member(&self, id: &str) -> Result<Invite, String> {
+        self.current(id, |session| {
+            session
+                .host
+                .as_ref()
+                .map(|host| Invite::loopback(host.invite.port, host.invite.key))
+        })?
+        .ok_or_else(|| CLOSED.into())
+    }
+
+    pub fn reset(&self) {
+        self.session.lock().unwrap().take();
+    }
+
+    fn start(&self, id: String, mode: Mode) -> Result<Value, String> {
+        let mut current = self.session.lock().unwrap();
+        if current.is_some() || id.is_empty() || id.len() > 64 {
+            return Err("此窗口已在共享中。".into());
+        }
+        let peers = Peers::default();
+        let (events, rx) = mpsc::channel(32);
+        let (task, info, host) = match mode {
+            Mode::Host {
+                local_only,
+                forward,
+            } => {
+                if local_only && forward.is_some() {
+                    return Err("仅网络共享的主持窗口可以填写外部地址。".into());
+                }
+                let (server, dual, reservation) = ports::listener(local_only)?;
+                let port = reservation.number();
+                let key = wire::random().map_err(|_| "无法生成临时密钥。")?;
+                let invite = if local_only {
+                    Invite::loopback(port, key)
+                } else {
+                    Invite::local(port, dual, key)?
+                };
+                let info = json!({"link":(!local_only).then(|| invite.url()),"port":port,
+                                  "ips":invite.ips,"localOnly":local_only,
+                                  "manual":forward.map(|f| forwarded(&invite,f))});
+                let host = Host {
+                    invite,
+                    port: reservation,
+                    events: events.downgrade(),
+                    mapping: None,
+                };
+                (
+                    tokio::spawn(serve(server, key, peers.clone(), events)),
+                    info,
+                    Some(host),
+                )
+            }
+            Mode::Join(invite) => {
+                let outgoing = peers.clone();
+                let task = tokio::spawn(async move {
+                    if let Ok(Ok(connection)) =
+                        timeout(Duration::from_secs(15), connect(invite)).await
+                    {
+                        run_peer(0, connection, outgoing, events).await;
+                    }
+                });
+                (task, Value::Null, None)
+            }
+        };
+        *current = Some(Session {
+            id,
+            host,
+            peers,
+            events: Arc::new(tokio::sync::Mutex::new(rx)),
+            task,
+        });
+        Ok(info)
+    }
+
+    fn current<T>(&self, id: &str, read: impl FnOnce(&mut Session) -> T) -> Result<T, String> {
+        let mut session = self.session.lock().unwrap();
+        session
+            .as_mut()
+            .filter(|s| s.id == id)
+            .map(read)
+            .ok_or_else(|| CLOSED.into())
+    }
+
+    pub async fn handle(&self, action: Action) -> Result<Value, String> {
+        match action {
+            Action::Pending => {
+                if let Some(invite) = self.invitation.lock().unwrap().as_ref() {
+                    return Ok(
+                        json!({"port":invite.port,"ips":invite.ips,"external":invite.external,"forward":invite.forward,
+                                     "localOnly":invite.ips[0].is_loopback()}),
+                    );
+                }
+            }
+            Action::Cancel => {
+                self.invitation.lock().unwrap().take();
+            }
+            Action::Open { .. } | Action::OpenLocal { .. } => return Err(invite::INVALID.into()),
+            Action::Host {
+                id,
+                local_only,
+                forward,
+            } => {
+                // A malformed manual address must not start a listener.
+                let forward = forward.as_deref().map(parse_forward).transpose()?;
+                return self.start(
+                    id,
+                    Mode::Host {
+                        local_only,
+                        forward,
+                    },
+                );
+            }
+            Action::Forward { id, address } => {
+                let forward = parse_forward(&address)?;
+                return self.current(&id, |session| {
+                    let host = session
+                        .host
+                        .as_ref()
+                        .filter(|h| !h.invite.ips[0].is_loopback())
+                        .ok_or_else(|| "仅网络共享的主持窗口可以填写外部地址。".to_owned())?;
+                    Ok(forwarded(&host.invite, forward))
+                })?;
+            }
+            Action::Mapping { id, enabled } => {
+                self.current(&id, |session| {
+                    let host = session
+                        .host
+                        .as_mut()
+                        .filter(|h| !h.invite.ips[0].is_loopback())
+                        .ok_or("仅网络共享的主持窗口可以设置路由器映射。")?;
+                    let tx = host.mapping.get_or_insert_with(|| {
+                        router::spawn(host.invite.clone(), host.port.clone(), host.events.clone())
+                    });
+                    tx.try_send(enabled)
+                        .map_err(|_| "正在更新路由器映射，请稍后重试。")
+                })??;
+            }
+            Action::Join { id } => {
+                let invite = self
+                    .invitation
+                    .lock()
+                    .unwrap()
+                    .take()
+                    .ok_or(invite::INVALID)?;
+                return self.start(id, Mode::Join(invite));
+            }
+            Action::Stop { id } => {
+                let mut session = self.session.lock().unwrap();
+                if session.as_ref().is_some_and(|s| s.id == id) {
+                    session.take();
+                }
+            }
+            Action::Receive { id } => {
+                let events = self.current(&id, |s| s.events.clone())?;
+                let event = events.lock().await.recv().await.ok_or(CLOSED)?;
+                return Ok(json!(event));
+            }
+            Action::Disconnect { id, peer } => {
+                self.current(&id, |s| {
+                    s.peers.lock().unwrap().remove(&peer);
+                })?;
+            }
+            Action::Send { id, peer, data } => {
+                if data.is_empty() || data.len() > wire::MAX_FRAME {
+                    return Err("共享数据过长。".into());
+                }
+                let tx = self
+                    .current(&id, |s| s.peers.lock().unwrap().get(&peer).cloned())?
+                    .ok_or(CLOSED)?;
+                timeout(IO_TIMEOUT, tx.send(data))
+                    .await
+                    .map_err(|_| CLOSED)?
+                    .map_err(|_| CLOSED)?;
+            }
+        }
+        Ok(Value::Null)
+    }
+}
+
+async fn serve(server: TcpListener, key: [u8; 32], peers: Peers, events: mpsc::Sender<Event>) {
+    let mut clients = JoinSet::new();
+    let next_member = Arc::new(AtomicU32::new(1));
+    loop {
+        let Ok((socket, _)) = server.accept().await else {
+            return;
+        };
+        while clients.try_join_next().is_some() {}
+        if clients.len() >= MAX_CONNECTIONS {
+            continue;
+        }
+        let next_member = next_member.clone();
+        let peers = peers.clone();
+        let events = events.clone();
+        clients.spawn(async move {
+            if let Ok(Ok(connection)) =
+                timeout(HANDSHAKE, wire::handshake(socket, &key, true)).await
+            {
+                let id = next_member.fetch_add(1, Ordering::Relaxed);
+                run_peer(id, connection, peers, events).await;
+            }
+        });
+    }
+}
+
+async fn connect(invite: Invite) -> io::Result<Connection> {
+    if let Some(forward) = &invite.forward {
+        // Give an explicitly requested relay priority over local routes. Bound
+        // resolution and the handshake so a stale proxy still permits LAN use.
+        if let Ok(Ok(connection)) = timeout(Duration::from_secs(6), async {
+            try_endpoints(forward.resolve().await, invite.key).await
+        })
+        .await
+        {
+            return Ok(connection);
+        }
+    }
+    try_endpoints(invite.endpoints(), invite.key).await
+}
+
+async fn try_endpoints(
+    addresses: Vec<std::net::SocketAddr>,
+    key: [u8; 32],
+) -> io::Result<Connection> {
+    let mut candidates = addresses.into_iter();
+    let mut attempts = JoinSet::new();
+    loop {
+        while attempts.len() < 6 {
+            let Some(addr) = candidates.next() else {
+                break;
+            };
+            attempts.spawn(timeout(HANDSHAKE, async move {
+                let socket = TcpStream::connect(addr).await?;
+                wire::handshake(socket, &key, false).await
+            }));
+        }
+        match attempts.join_next().await {
+            Some(Ok(Ok(Ok(mut connection)))) => {
+                connection.tx.send(&mut connection.socket, &[]).await?;
+                return Ok(connection);
+            }
+            None => return Err(io::Error::other("No reachable peer")),
+            _ => {}
+        }
+    }
+}
+
+async fn run_peer(peer: u32, connection: Connection, peers: Peers, events: mpsc::Sender<Event>) {
+    let Connection {
+        socket,
+        mut rx,
+        mut tx,
+    } = connection;
+    let (mut read, mut write) = socket.into_split();
+    let (out, mut outgoing) = mpsc::channel::<String>(8);
+    peers.lock().unwrap().insert(peer, out);
+    if events.send(Event::Connected { peer }).await.is_err() {
+        return;
+    }
+    let incoming = events.clone();
+    let mut tasks = JoinSet::new();
+    tasks.spawn(async move {
+        while let Ok(Ok(data)) = timeout(IO_TIMEOUT, rx.read(&mut read)).await {
+            if !data.is_empty() && incoming.send(Event::Data { peer, data }).await.is_err() {
+                break;
+            }
+        }
+    });
+    tasks.spawn(async move {
+        loop {
+            let data = match timeout(Duration::from_secs(10), outgoing.recv()).await {
+                Ok(Some(data)) => data,
+                Ok(None) => break,
+                Err(_) => String::new(),
+            };
+            if !matches!(
+                timeout(IO_TIMEOUT, tx.send(&mut write, data.as_bytes())).await,
+                Ok(Ok(()))
+            ) {
+                break;
+            }
+        }
+    });
+    tasks.join_next().await;
+    tasks.shutdown().await;
+    peers.lock().unwrap().remove(&peer);
+    let _ = events.send(Event::Left { peer }).await;
+}

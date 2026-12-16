@@ -1,20 +1,24 @@
 import type {BoardDocument,InkObject} from "../core/document.ts";
-import {MAX_INK_SCALE,MAX_INK_WIDTH,MIN_INK_SCALE,MIN_INK_WIDTH,transformCompletedInk} from "../features/ink.ts";
+import {MAX_INK_WIDTH,MIN_INK_WIDTH,transformCompletedInk} from "../features/ink.ts";
 import type {EditorSession} from "../session/editor.ts";
-import {liveColor} from "./property-color.ts";
-import {propertySection} from "./property-choices.ts";
+import {liveColor,liveSwatches} from "./property-color.ts";
+import {inkColors} from "./ink-toolbar.ts";
+import {customFields,numberPresets,propertySection} from "./property-choices.ts";
 import {liveProperties} from "./property-draft.ts";
 
-export function inkProperties(editor:EditorSession,item:InkObject,enabled:()=>boolean){
+export function inkProperties(editor:EditorSession,item:InkObject,enabled:()=>boolean,desktop=false){
   const form=document.createElement("form");form.className="transform";
-  const live=liveProperties(editor,form,enabled),grid=propertySection(form,"位置与变换"),appearance=propertySection(form,"笔迹样式");
+  const live=liveProperties(editor,form,enabled),appearance=propertySection(form,"笔迹样式");
   const ink=(d:BoardDocument)=>d.objects[item.id] as InkObject;
-  for(const axis of ["x","y"] as const)live.number(grid,axis,axis.toUpperCase(),d=>ink(d).at[axis],(d,n)=>{
-    const s=ink(d);return transformCompletedInk(s,s,0,1,{...s.at,[axis]:n});
-  },undefined,undefined,true);
-  live.number(grid,"selectedInkTurn","旋转增量 °",()=>0,(d,n)=>transformCompletedInk(ink(d),ink(d),n,1),-360,360);
-  live.number(grid,"selectedInkScale","等比缩放 %",()=>100,(d,n)=>transformCompletedInk(ink(d),ink(d),0,n/100),MIN_INK_SCALE*100,MAX_INK_SCALE*100);
-  live.number(appearance,"selectedInkWidth","基础笔宽",d=>ink(d).baseWidth,(d,n)=>transformCompletedInk(ink(d),{...ink(d),baseWidth:n},0,1),MIN_INK_WIDTH,MAX_INK_WIDTH);
-  liveColor(live,()=>editor.doc,appearance,"selectedInkColor","颜色",d=>ink(d).color,(d,color)=>transformCompletedInk(ink(d),{...ink(d),color},0,1));
+  const width=(d:BoardDocument)=>ink(d).baseWidth;
+  const resize=(d:BoardDocument,baseWidth:number)=>transformCompletedInk(ink(d),{...ink(d),baseWidth},0,1);
+  const paint=(d:BoardDocument,color:string)=>transformCompletedInk(ink(d),{...ink(d),color},0,1);
+  if(desktop){
+    liveSwatches(live,appearance,"fill","笔迹",inkColors,()=>ink(editor.doc).color,paint);
+    numberPresets(appearance,live,editor,"笔宽",[1,2,4,8,16],width,resize);
+  }
+  const detail=desktop?customFields(appearance,"ink","自定义笔迹"):appearance;
+  live.number(detail,"selectedInkWidth","基础笔宽",width,resize,MIN_INK_WIDTH,MAX_INK_WIDTH,false,desktop?1:undefined);
+  liveColor(live,()=>editor.doc,detail,"selectedInkColor","颜色",d=>ink(d).color,paint);
   return live;
 }

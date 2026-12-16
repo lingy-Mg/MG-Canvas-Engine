@@ -4,12 +4,13 @@ import {useRef} from "react";
 import {Control,useView,useWorkspace} from "./Controls.tsx";
 import {HeaderGlyph} from "./HeaderCanvasActions.tsx";
 
-export function MindOutlineWorkbench(){
+export function MindOutlineWorkbench({desktop=false}:{desktop?:boolean}){
+  const shortcuts=useView(useWorkspace().shortcuts);
   const view=useView(useWorkspace().mindOutline),body=view?.body,commands=view?.commands;
   const workbench=useRef<HTMLElement>(null);
   const dock=workbench.current?.parentElement?.querySelector("#mind-panel-toggle-slot");
-  const properties=<Control as="button" id="toggle-mind-properties" type="button" aria-label="脑图属性" aria-controls="mind-quick-panel"
-    className={body?undefined:"mind-dock-opener"} title="脑图属性（Alt+F10）" hidden>
+  const properties=!desktop&&<Control as="button" id="toggle-mind-properties" type="button" aria-label="脑图属性" aria-controls="mind-quick-panel"
+    className={body?undefined:"mind-dock-opener"} title="脑图属性" hidden>
     {body?<HeaderGlyph name="sliders"/>:<>整图属性<HeaderGlyph name="chevron"/></>}
   </Control>;
   return <section id="mind-workbench" ref={workbench} aria-label="脑图视图" hidden={!view} data-open={body?"":undefined}
@@ -26,16 +27,19 @@ export function MindOutlineWorkbench(){
       {body&&<div className="format-strip mind-outline-commands"
         onFocus={e=>{if(e.target.matches(":focus-visible"))e.target.scrollIntoView({block:"nearest",inline:"nearest"});}}>
         <div className="format-group" role="group" aria-label="主题编辑">
-          <button type="button" disabled={body.locked} onClick={()=>commands.edit(body.cursor)} title="编辑主题（F2）"><HeaderGlyph name="edit"/>编辑</button>
+          <button type="button" disabled={body.locked} onClick={()=>commands.edit(body.cursor,"child")}><HeaderGlyph name="child"/>子主题</button>
           <button type="button" disabled={body.locked||body.cursor===body.map.rootId}
             onClick={()=>commands.edit(body.cursor,"sibling")}><HeaderGlyph name="sibling"/>同级主题</button>
-          <button type="button" disabled={body.locked} onClick={()=>commands.edit(body.cursor,"child")}><HeaderGlyph name="child"/>子主题</button>
+          <button type="button" disabled={body.locked} onClick={()=>commands.edit(body.cursor)} title={shortcuts.label("mind-edit")?"编辑主题（"+shortcuts.label("mind-edit")+"）":"编辑主题"}><HeaderGlyph name="edit"/>{desktop?"编辑文字":"编辑"}</button>
+          {desktop&&body.map.topics[body.cursor].childIds.length>0&&<button type="button" disabled={body.locked} onClick={()=>commands.fold(body.cursor)}>
+            <HeaderGlyph name="fold"/>{body.map.topics[body.cursor].collapsed?"展开":"折叠"}
+          </button>}
           <button type="button" disabled={Boolean(body.editing)||body.locked&&!body.map.topics[body.cursor].note} aria-haspopup="dialog"
             onClick={event=>commands.note(body.cursor,event.currentTarget)}><HeaderGlyph name="note"/>{body.map.topics[body.cursor].note?"查看备注":"添加备注"}</button>
         </div>
         <div className="format-group" role="group" aria-label="大纲操作">
-          <button type="button" disabled={!body.canUndo} onClick={()=>commands.history(false)}>撤销</button>
-          <button type="button" disabled={!body.canRedo} onClick={()=>commands.history(true)}>重做</button>
+          {!desktop&&<><button type="button" disabled={!body.canUndo} onClick={()=>commands.history(false)}>撤销</button>
+          <button type="button" disabled={!body.canRedo} onClick={()=>commands.history(true)}>重做</button></>}
           <button type="button" onClick={()=>commands.close(true)}><HeaderGlyph name="fit"/>定位到脑图</button>
           <button type="button" aria-haspopup="menu" onClick={e=>commands.menu(e.currentTarget,body.cursor)}>Markdown<HeaderGlyph name="chevron"/></button>
         </div>
@@ -44,7 +48,7 @@ export function MindOutlineWorkbench(){
     {commands&&body&&<div className="mind-outline-scroll">
       <Control as="output" id="mind-workbench-status" role="status" aria-live="polite" hidden/>
       <div className="mind-outline-document" role="tree" aria-label="脑图大纲主题"
-        aria-description="方向键选择主题，F2 改字，Enter 新增同级，Tab 新增子主题，空格切换完成。">
+        aria-description={shortcuts.count?"按键可在快捷键设置中查看。":"方向键选择主题，F2 改字，Enter 新增同级，Tab 新增子主题，空格切换完成。"}>
         {body.rows.map((row,index)=>{
           const {topic,depth}=row,complete=body.completed.has(topic.id);
           const opened=topic.childIds.length?body.rows[index+1]?.parent===topic.id:undefined;

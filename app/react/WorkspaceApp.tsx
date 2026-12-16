@@ -10,10 +10,14 @@ import {LayersPanel} from "./LayersPanel.tsx";
 import {ToolDock} from "./ToolDock.tsx";
 import {GlyphLibrary} from "./GlyphLibrary.tsx";
 import {ObjectEditingLayer} from "./ObjectEditingLayer.tsx";
+import {ShortcutDialog} from "./ShortcutSettings.tsx";
 import {WorkspaceDialogs} from "./WorkspaceDialogs.tsx";
 import {PngExportDialog} from "./PngExportDialog.tsx";
 import {NativeCanvasControls} from "./NativeCanvasControls.tsx";
+import {FrameMeterDisplay,HeaderGlyph} from "./HeaderCanvasActions.tsx";
 import {DesktopWorkspaceChrome} from "./DesktopWorkspaceChrome.tsx";
+import {DesktopAnnouncement} from "./DesktopAnnouncement.tsx";
+import {DesktopOnboarding} from "./DesktopOnboarding.tsx";
 import {MindOutlineWorkbench} from "./MindOutlineWorkbench.tsx";
 import {MindQuickPanel} from "./MindQuickPanel.tsx";
 import {usesNativeWorkspace,usesWindowsProjectFiles} from "../desktop-bridge.ts";
@@ -23,7 +27,9 @@ import {ElementNotes} from "./ElementNotes.tsx";
 
 function ContextMenu({submenu=false}:{submenu?:boolean}){
   const ui=useWorkspace(),items=useView(submenu?ui.submenu:ui.menu);
-  return <Control as="div" id={submenu?"arrange-submenu":"arrange-menu"} className="arrange-menu" role="menu" aria-label="画布操作" tabIndex={-1} hidden>
+  // A late contextmenu can land on the menu that pointerup just opened under the cursor.
+  return <Control as="div" id={submenu?"arrange-submenu":"arrange-menu"} className="arrange-menu" role="menu" aria-label="画布操作" tabIndex={-1} hidden
+    onContextMenuCapture={event=>event.preventDefault()}>
     {items.map(item=>item.separator?<div key={item.key} role="separator" hidden={item.hidden} aria-label={item.label}>{item.label}</div>:
       item.status?<p key={item.key} id="flow-layout-feedback" className="layout-feedback" role="status" hidden={item.hidden}>{item.label}</p>:
       <button key={item.key} type="button" role={item.checked===undefined?"menuitem":"menuitemcheckbox"} aria-checked={item.checked}
@@ -39,27 +45,34 @@ function ContextMenu({submenu=false}:{submenu?:boolean}){
   </Control>;
 }
 export function WorkspaceApp({source}:{source:WorkspaceSource}){
-  const [ui]=useState(()=>new WorkspaceUI());
-  const bind=useCallback<BindCanvasViewport>(hosts=>startEditor(hosts,ui,source),[ui,source]);
   const native=usesNativeWorkspace(source);
   const desktop=native&&usesWindowsProjectFiles();
   const android=isAndroidApp();
+  const [ui]=useState(()=>new WorkspaceUI(desktop?"desktop":native?"native":android?"android":"web"));
+  const bind=useCallback<BindCanvasViewport>(hosts=>startEditor(hosts,ui,source),[ui,source]);
   return <WorkspaceContext.Provider value={ui}>
     <GlyphLibrary/>
     <div id="workspace" className={desktop?"native-workspace windows-workspace":native?"native-workspace":android?"android-workspace":undefined}>
       {desktop&&<DesktopWorkspaceChrome/>}
+      {desktop&&<DesktopOnboarding/>}
       {!native&&<><WorkspaceHeader android={android}/><LayersPanel/></>}
       <CanvasViewport bind={bind}>
         {native&&<NativeCanvasControls floatingSettings={!desktop}/>}
+        {desktop&&<DesktopAnnouncement/>}
+        {desktop&&<Control as="button" id="desktop-theme-toggle" className="workspace-command" type="button" aria-label="切换明暗模式">
+          <HeaderGlyph name="sun"/><HeaderGlyph name="moon"/>
+        </Control>}
         {android&&<Control as="output" id="canvas-notice" role="status" hidden/>}
+        <FrameMeterDisplay/>
         <span id="selection-count" role="status" aria-atomic="true" hidden></span>
+        {desktop&&<span id="practice-target" aria-hidden="true" hidden/>}
         <div id="topic-quick-add" role="group" aria-label="脑图快捷添加" hidden>
           <Control as="button" id="topic-quick-child" className="topic-quick-add" type="button"
-            aria-label="添加子主题" aria-keyshortcuts="Tab" title="添加子主题（Tab）" hidden>
+            aria-label="添加子主题" title="添加子主题" hidden>
             <svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-plus"/></svg>
           </Control>
           <Control as="button" id="topic-quick-sibling" className="topic-quick-add" type="button"
-            aria-label="在下方添加同级主题" aria-keyshortcuts="Enter" title="在下方添加同级主题（Enter）" hidden>
+            aria-label="在下方添加同级主题" title="在下方添加同级主题" hidden>
             <svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-plus"/></svg>
           </Control>
           <Control as="button" id="topic-quick-sibling-before" className="topic-quick-add" type="button"
@@ -70,16 +83,17 @@ export function WorkspaceApp({source}:{source:WorkspaceSource}){
         <Control as="output" id="flow-help" className="flow-help" aria-live="polite" hidden/>
         <ToolDock phoneMenus={android}/>
         <ObjectEditingLayer/>
-        <MindOutlineWorkbench/>
-        <MindQuickPanel/>
+        <MindOutlineWorkbench desktop={desktop}/>
+        <MindQuickPanel desktop={desktop}/>
       </CanvasViewport>
     </div>
-    <Control as="input" id="image-picker" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp,image/svg+xml,.png,.jpg,.jpeg,.webp,.gif,.bmp,.svg" hidden/>
+    <Control as="input" id="image-picker" type="file" accept="image/png,image/jpeg,image/webp,image/avif,image/gif,image/bmp,image/svg+xml,.png,.jpg,.jpeg,.webp,.avif,.avifs,.gif,.bmp,.svg" hidden/>
     <Control as="input" id="project-picker" type="file" accept={android?undefined:".mgcanvas,.md,.markdown,application/json,text/markdown"} hidden/>
     <Control as="input" id="markdown-picker" type="file" accept=".md,.markdown,text/markdown,text/plain" hidden/>
     <Control as="input" id="mind-file-picker" type="file" accept=".md,.markdown,.opml,.docx" hidden/>
     <ContextMenu/><ContextMenu submenu/>
-    <WorkspaceDialogs native={native}/>
+    <WorkspaceDialogs native={native} desktop={desktop}/>
+    <ShortcutDialog/>
     <ElementNotes/>
     <PngExportDialog/>
     {android&&<PhoneCommandSheet/>}

@@ -4,6 +4,7 @@ ignore-dev-dependencies = true
 accepted = [
     "MIT",
     "Apache-2.0",
+    "ISC",
     "BSD-3-Clause",
     "BSD-2-Clause",
     "MPL-2.0",

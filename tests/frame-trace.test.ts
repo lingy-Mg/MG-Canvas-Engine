@@ -21,6 +21,7 @@ test("long frame records retain phase costs and the preceding frame, without unb
     record(2400,12);
     assert.equal(entries().length,16);
   }finally{
-    for(const entry of entries())performance.clearMeasures(entry.name);
+    trace.dispose();
   }
+  assert.equal(entries().length,0);
 });

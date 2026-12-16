@@ -1,12 +1,35 @@
-import {blockSize,cardBlocks,codeBlockOutset} from "../features/card-content.ts";
+import {blockSize,cardBlocks,codeBlockOutset,formulaFor,formulaRange} from "../features/card-content.ts";
 import type {InlineMark} from "../features/card-content.ts";
+import type {Formula} from "../platform/mathjax.ts";
 import {codeCopyButton,codeCopyInset,codeCopySize} from "./code-copy-button.ts";
 import type {CopyCode} from "./code-copy-button.ts";
 
 type Delimiters={open:string;close:string};
 export type SourceRange={start:number;end:number};
 type Stop={node:Node;at:number;length:number};
-const inlineTag={bold:"strong",italic:"em",strike:"s",code:"code",link:"a",escape:"span"} as const;
+const inlineTag={bold:"strong",italic:"em",strike:"s",code:"code",link:"a",escape:"span",math:"span"} as const;
+
+function preview(f:Formula){
+  const ns="http://www.w3.org/2000/svg",svg=document.createElementNS(ns,"svg");
+  svg.setAttribute("viewBox",[0,f.top,f.width,f.height].join(" "));
+  svg.setAttribute("aria-hidden","true");
+  svg.style.width=f.width/1000+"em";
+  svg.style.verticalAlign=-(f.top+f.height)/1000+"em";
+  for(const shape of f.shapes){
+    const el=document.createElementNS(ns,"d" in shape?"path":"text");
+    el.setAttribute("transform","translate("+shape.x+" "+shape.y+") scale("+shape.sx+" "+shape.sy+")");
+    if("d" in shape){
+      el.setAttribute("d",shape.d);
+      if(shape.stroke){
+        el.setAttribute("stroke","currentColor");el.setAttribute("stroke-width",String(shape.stroke));el.setAttribute("fill","none");
+      }
+    }else{
+      el.setAttribute("font-size",String(shape.size));el.setAttribute("font-family","serif");el.textContent=shape.text;
+    }
+    svg.append(el);
+  }
+  return svg;
+}
 
 /** Source delimiters belong to the displayed DOM nodes. Browser selections, native edits and IME
  * operate on their visible text; the writer restores the original delimiters around those edits. */
@@ -15,6 +38,7 @@ export class MarkdownField{
   private syntax=new WeakMap<Node,Delimiters>();
   private stops:Stop[]=[];
   private offsets=new WeakMap<Node,number>();
+  private formulas:{el:HTMLElement;start:number;end:number}[]=[];
   private codeButtons:{block:HTMLElement;button:HTMLButtonElement}[]=[];
   private copyLayer:HTMLElement;
   private copy:CopyCode;
@@ -22,6 +46,13 @@ export class MarkdownField{
     this.root=root;
     this.copyLayer=copyLayer;
     this.copy=copy;
+    this.root.addEventListener("pointerdown",e=>{
+      if(e.button!==0||!(e.target instanceof Element))return;
+      const el=e.target.closest(".markdown-math"),math=el&&this.formulas.find(m=>m.el===el);
+      if(!math||e.target.closest(".math-source"))return;
+      e.preventDefault();this.root.focus({preventScroll:true});
+      this.setRange(math.start,math.end);
+    });
     this.root.addEventListener("click",e=>{
       const link=e.target instanceof Element&&e.target.closest("a");
       if(link&&!e.ctrlKey&&!e.metaKey)e.preventDefault();
@@ -30,7 +61,7 @@ export class MarkdownField{
   render(source:string,size:number){
     this.root.toggleAttribute("data-empty",!source);
     this.stops=[];this.offsets=new WeakMap();
-    this.codeButtons=[];
+    this.codeButtons=[];this.formulas=[];
     const all=document.createDocumentFragment(),buttons=document.createDocumentFragment();
     for(const block of cardBlocks(source)){
       const el=document.createElement(block.kind==="heading"?"h"+block.level:block.kind==="quote"?"blockquote":block.kind==="code"?"pre":"p");
@@ -53,6 +84,19 @@ export class MarkdownField{
           this.syntax.set(inline,mark);parent.append(inline);parent=inline;stack.push({mark,el:inline});
         }
         const at=run.at??block.bodyStart,text=document.createTextNode(run.text);
+        if(run.math){
+          const display=block.kind==="math",formula=formulaFor(run.text,display);
+          const math=document.createElement("span");parent.append(math);
+          if(formula){
+            math.className="markdown-math";math.title="点击编辑 LaTeX 公式";
+            const {start,end}=formulaRange(run.text);
+            this.formulas.push({el:math,start:at+start,end:at+end});
+            parent=document.createElement("span");parent.className="math-source";
+            math.append(preview(formula),parent);
+          }else{
+            math.className="math-error";math.title="无法排版公式，请检查 LaTeX 语法或长度";parent=math;
+          }
+        }
         parent.append(text);this.offsets.set(text,at);
         this.stops.push({node:run.text?text:parent,at,length:run.text.length});
       }
@@ -81,6 +125,7 @@ export class MarkdownField{
     });
   }
   setRange(start:number,end=start){
+    this.revealMath(start,end);
     const locate=(n:number)=>{
       let previous=this.stops[0];
       if(n<=previous.at)return {node:previous.node,index:0};
@@ -95,13 +140,17 @@ export class MarkdownField{
     r.setStart(a.node,Math.max(0,a.index));r.setEnd(b.node,Math.max(0,b.index));const s=window.getSelection();
     s?.removeAllRanges();s?.addRange(r);
   }
+  private revealMath(start:number,end:number){
+    for(const f of this.formulas)f.el.toggleAttribute("data-editing",start>=f.start&&end<=f.end);
+  }
   selection():SourceRange|undefined{
     const r=this.range();if(!r)return;
     const a=this.offsets.get(r.startContainer),b=this.offsets.get(r.endContainer);
     if(r.startContainer.nodeType===Node.TEXT_NODE&&r.endContainer.nodeType===Node.TEXT_NODE&&a!==undefined&&b!==undefined){
-      return {start:a+r.startOffset,end:b+r.endOffset};
+      const start=a+r.startOffset,end=b+r.endOffset;
+      this.revealMath(start,end);return {start,end};
     }
-    return this.read().selection;
+    const pos=this.read().selection;this.revealMath(pos.start,pos.end);return pos;
   }
   private range(){
     const sel=window.getSelection();if(!sel?.rangeCount)return;
@@ -159,7 +208,7 @@ export class MarkdownField{
   /** Split with balanced inline marks. List/quote structure continues on the new line. */
   lineBreak(source:string,at:number){
     const block=cardBlocks(source).find(b=>at<=b.end)!;
-    if(!block||block.kind==="code")return {text:"\n",start:at+1,from:at,to:at};
+    if(!block||block.kind==="code"||block.kind==="math")return {text:"\n",start:at+1,from:at,to:at};
     let prefix="";
     if(block.kind==="list"||block.kind==="quote"){
       if(!block.runs.some(r=>r.text.length))return {text:"",from:block.start,to:block.end,start:block.start};

@@ -42,7 +42,7 @@ def check(page, preview):
         if(this.canvas.id==="canvas"){
           const r=this.canvas.getBoundingClientRect(),box=[r.left+x,r.top+y,w,h];
           if(this.getLineDash().join(",")==="4,3")window.dashed=box;
-          if(this.lineWidth>2&&["#a34316","#ffac72"].includes(this.strokeStyle))topicOutlines.push(box);
+          if(this.lineWidth>2&&this.strokeStyle===getComputedStyle(document.documentElement).getPropertyValue("--focus").trim())topicOutlines.push(box);
         }
         return stroke.apply(this,arguments);
       };
@@ -226,6 +226,7 @@ def check(page, preview):
     assert page.evaluate("canvasClipboardEvent('copy')")
     page.mouse.click(*root, button="right")
     page.get_by_role("menuitem", name="粘贴为子节点").click()
+    expect(page.locator("#status")).to_contain_text("已粘贴为子节点")
     assert_pasted()
 
     set_workspace_theme(page, "dark")
@@ -233,6 +234,7 @@ def check(page, preview):
     select_branches()
     page.mouse.click(*a, button="right")
     page.get_by_role("menuitem", name="复制所选节点").click()
+    expect(page.locator("#status")).to_contain_text("已复制脑图节点")
     count(2)
     page.mouse.click(*root)
     assert page.evaluate("canvasClipboardEvent('paste')")

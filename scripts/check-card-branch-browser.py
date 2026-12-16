@@ -78,7 +78,8 @@ def check(page, url, shots=None):
       CanvasRenderingContext2D.prototype.fillText=function(text,...args){
         const m=this.getTransform();window.lastLabel[text]=Math.atan2(m.b,m.a);window.labelInks[text]=this.fillStyle;
         if(this.canvas.id==="canvas"&&this.textAlign==="center"&&this.globalAlpha>=.99){
-          const p=new DOMPoint(args[0],args[1]).matrixTransform(m),rect=this.canvas.getBoundingClientRect();
+          const metrics=this.measureText(text),y=args[1]-(metrics.actualBoundingBoxAscent-metrics.actualBoundingBoxDescent)/2;
+          const p=new DOMPoint(args[0],y).matrixTransform(m),rect=this.canvas.getBoundingClientRect();
           window.topicCenters[text]=[rect.x+p.x*rect.width/this.canvas.width,rect.y+p.y*rect.height/this.canvas.height];
         }
         window.paintedText?.push(text);
@@ -145,19 +146,24 @@ def check(page, url, shots=None):
     mid = "mind-room"
     mind = board["objects"][mid]
     root = mind["rootId"]
+    def wait_for_topic(item,topic_id):
+        page.wait_for_function("""([label, p]) => {
+          const drawn=topicCenters[label];return drawn && Math.abs(drawn[0]-p[0])<3 && Math.abs(drawn[1]-p[1])<4;
+        }""", arg=[item["topics"][topic_id]["text"],pos(item,topic_id)])
+
     a = pos(mind, root)
     drag(a, [a[0]-25, a[1]+30])
     moved = get()["objects"][mid]
     assert moved["origin"] != mind["origin"] and moved["topics"] == mind["topics"]
     page.locator("#undo").click()
+    if page.locator("#mind-quick-panel").is_visible():
+        page.locator("#close-mind-properties").click()
+    wait_for_topic(mind,"child-a")
     drag(pos(mind,"child-a"), pos(mind,"child-b",.5,.85))
     sorted_map = get()["objects"][mid]
     assert sorted_map["origin"] == mind["origin"] and sorted_map["topics"][root]["childIds"] == ["child-b","child-a"]
     # A reorder updates the document before the animated topic reaches its new hit location.
-    child = sorted_map["topics"]["child-a"]
-    page.wait_for_function("""([label, p]) => {
-      const drawn=topicCenters[label];return drawn && Math.abs(drawn[0]-p[0])<3 && Math.abs(drawn[1]-p[1])<4;
-    }""", arg=[child["text"], pos(sorted_map, "child-a")])
+    wait_for_topic(sorted_map,"child-a")
     a = pos(sorted_map, root)
     drag(pos(sorted_map,"child-a"), [a[0]-115,a[1]+30])
     switched = get()["objects"][mid]
@@ -212,8 +218,18 @@ def check(page, url, shots=None):
     page.locator(".card-source-switch").click()
     expect(field).to_have_value(source.replace("- 门禁","- 门禁控制"))
     field.evaluate("e=>{const i=e.value.indexOf('门禁控制');e.setSelectionRange(i,i+4)}")
-    page.get_by_role("button",name="插入或编辑链接").click()
-    page.get_by_role("textbox",name="链接地址").fill("https://example.org/room")
+    link = page.get_by_role("button",name="插入或编辑链接")
+    address = page.get_by_role("textbox",name="链接地址")
+    link.click()
+    address.fill("https://example.org/draft")
+    address.press("Escape")
+    expect(address).to_be_focused()
+    expect(address).to_have_value("https://example.org/draft")
+    page.get_by_role("button",name="取消编辑链接").click()
+    expect(field).to_be_focused()
+    assert "example.org/draft" not in field.input_value()
+    link.click()
+    address.fill("https://example.org/room")
     page.get_by_role("button",name="应用链接").click()
     assert "[门禁控制](https://example.org/room)" in field.input_value()
     page.keyboard.press("Control+z")
@@ -328,14 +344,21 @@ def check(page, url, shots=None):
     expect(rich.locator("strong")).to_have_text("重核点")
     page.locator("#tool-select").click()
     assert get()["objects"][imported["id"]]["label"]==imported["label"].replace("**重点**","**重核点**")
-    # An ordinary canvas paste recognizes Markdown and the first click edits its painted body in place.
-    page.mouse.click(365,142)
-    canvas.focus()
+    # Plain clipboard text on the canvas creates a sticky. Paste into a document
+    # and finish with Escape before clicking its formatted text again.
+    def paste_document(x,y,value):
+        page.locator("#tool-document").click()
+        page.mouse.click(x,y)
+        expect(rich).to_be_focused()
+        page.evaluate("s=>navigator.clipboard.writeText(s)",value)
+        rich.press("Control+v")
+        rich.press("Escape")
+        expect(canvas).to_be_focused()
+        frame()
+        return next(o for o in get()["objects"].values() if o.get("label")==value)
+
     pasted="## 剪贴板\n\n1) __项目__\n2) 后续"
-    page.evaluate("s=>navigator.clipboard.writeText(s)",pasted)
-    page.keyboard.press("Control+v")
-    frame()
-    card=next(o for o in get()["objects"].values() if o.get("label")==pasted)
+    card=paste_document(365,142,pasted)
     page.mouse.click(*glyph(card,"项目",1))
     expect(rich).to_be_focused()
     compose("二")
@@ -345,12 +368,7 @@ def check(page, url, shots=None):
     assert final["objects"][card["id"]]["label"]==pasted.replace("项目","项二目")
 
     # A document extending past the viewport must keep its origin and wrap width on the first click.
-    page.mouse.click(1230,237)
-    canvas.focus()
-    page.evaluate("navigator.clipboard.writeText('1) __甲乙丙__')")
-    page.keyboard.press("Control+v")
-    frame()
-    edge=next(o for o in get()["objects"].values() if o.get("label")=="1) __甲乙丙__")
+    edge=paste_document(1230,237,"1) __甲乙丙__")
     point=glyph(edge,"甲乙丙",1)
     page.mouse.click(*point)
     expect(rich).to_be_focused()
@@ -440,6 +458,9 @@ def check(page, url, shots=None):
             page.keyboard.insert_text("改")
             expect(editor.locator("textarea")).to_have_value(item["label"]+"改")
             page.keyboard.press("Escape")
+            assert get()["objects"][item["id"]]==dict(rotated,label=item["label"]+"改")
+            page.locator("#undo").click()
+            assert get()["objects"][item["id"]]==rotated
             page.locator("#undo").click()
             assert get()["objects"][item["id"]]==item
             page.locator("#redo").click()
@@ -451,6 +472,7 @@ def check(page, url, shots=None):
     before=get()
     page.mouse.click(285,174)
     canvas.press("t")
+    expect(palette.get_by_role("radio",name="无底色")).to_be_checked()
     expect(ghost).to_be_visible()
     zoom_and_pan(335,182)
     page.mouse.move(390,212)
@@ -466,22 +488,26 @@ def check(page, url, shots=None):
     page.locator("#tool-sticky").click()
     page.mouse.move(412,221)
     expect(ghost).to_be_visible()
-    page.locator("#tool-text").click()
-    expect(palette).to_be_hidden()
+    palette.get_by_role("radio",name="浅黄").click()
+    expect(ghost).to_have_css("background-color","rgb(249, 231, 166)")
+    palette.get_by_role("radio",name="无底色").click()
+    expect(palette).to_be_visible()
     page.mouse.move(472,278)
-    expect(ghost).to_have_attribute("data-kind","text")
+    expect(ghost).to_have_attribute("data-kind","sticky")
     expect(ghost).to_be_visible()
-    assert not ghost.evaluate("e=>e.hasAttribute('data-hint')")
+    expect(ghost).to_have_css("stroke","none")
+    expect(ghost).to_have_css("background-color","rgba(0, 0, 0, 0)")
     actual=ghost.bounding_box()
     assert get()==before
     page.mouse.click(472,278)
-    plain=page.locator("textarea.inline-text")
+    plain=page.locator("textarea.card-input")
     assert not errors, errors
     expect(plain).to_be_focused()
-    obj=next(o for o in page.evaluate("readSelection()") if o["kind"]=="text")
+    obj=next(o for o in page.evaluate("readSelection()") if o.get("content",{}).get("kind")=="sticky")
+    assert obj["fill"]=="transparent" and obj["strokeWidth"]==0
     assert math.dist(pos(obj,None,0,0),[actual["x"],actual["y"]])<1.1
     assert abs(actual["width"]-obj["width"]*page.evaluate("readCamera().then(c=>c.zoom)"))<.1
-    assert obj["width"]==360 and abs(plain.bounding_box()["width"]-actual["width"])<1
+    assert obj["width"]==360 and abs(page.locator(".card-editor").bounding_box()["width"]-actual["width"])<1
     first_line="这是一段正常宽度的中文文本"
     english="English words with spaces "
     plain.fill(first_line)
@@ -495,16 +521,16 @@ def check(page, url, shots=None):
     screenshot("multiline-text-edit")
     page.mouse.click(260,123)
     written=get()["objects"][obj["id"]]
-    assert written["text"]==value and written["width"]==obj["width"]
+    assert written["label"]==value and written["width"]==obj["width"]
     page.mouse.click(*pos(written))
     frame()
-    right=pos(written,None,1,.5)
+    right=pos(written,None,1,1)
     drag(right,[right[0]-110*page.evaluate("readCamera().then(c=>c.zoom)"),right[1]])
     narrowed=get()["objects"][obj["id"]]
-    assert abs(narrowed["width"]-250)<=2 and narrowed["height"]>written["height"] and narrowed["text"]==value
-    page.mouse.click(*pos(narrowed))
+    assert abs(narrowed["width"]-250)<=2 and narrowed["height"]>written["height"] and narrowed["label"]==value
+    canvas.press("F2")
     expect(plain).to_be_focused()
-    assert abs(plain.bounding_box()["width"]-narrowed["width"]*page.evaluate("readCamera().then(c=>c.zoom)"))<1
+    assert abs(page.locator(".card-editor").bounding_box()["width"]-narrowed["width"]*page.evaluate("readCamera().then(c=>c.zoom)"))<1
     page.keyboard.press("Escape")
     page.locator("#undo").click()
     assert get()["objects"][obj["id"]]==written
@@ -602,7 +628,7 @@ def check(page, url, shots=None):
     page.keyboard.press("Backspace")
     assert field.evaluate("e=>e.matches(':placeholder-shown')")
     toolbar.get_by_role("button",name="更多纸色").click()
-    toolbar.get_by_role("button",name="透明背景",exact=True).click()
+    toolbar.get_by_role("button",name="无底色",exact=True).click()
     page.locator("#tool-select").click()
     empty=save_reopen()
     assert len(empty["order"])==2 and all(o["label"]=="" for o in empty["objects"].values())

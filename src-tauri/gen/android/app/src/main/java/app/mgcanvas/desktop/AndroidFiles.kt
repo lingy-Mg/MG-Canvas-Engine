@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
+import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.result.ActivityResult
 import androidx.annotation.Keep
@@ -28,6 +29,12 @@ class SaveRequest {
 
 @Keep
 @InvokeArg
+class StickyLinkRequest {
+  lateinit var url: String
+}
+
+@Keep
+@InvokeArg
 class ClipboardRequest {
   var text: String? = null
   var html: String? = null
@@ -36,6 +43,23 @@ class ClipboardRequest {
 @Keep
 @TauriPlugin
 class AndroidFiles(private val activity: Activity) : Plugin(activity) {
+  @Command
+  fun openStickyLink(invoke: Invoke) {
+    activity.runOnUiThread {
+      try {
+        val uri = Uri.parse(invoke.parseArgs(StickyLinkRequest::class.java).url)
+        if (!activity.hasWindowFocus() || uri.scheme !in listOf("http", "https") || uri.host.isNullOrBlank()) {
+          invoke.reject("无法打开便签链接。")
+          return@runOnUiThread
+        }
+        activity.startActivity(Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE))
+        invoke.resolve(JSObject())
+      } catch (_: Exception) {
+        invoke.reject("无法打开默认浏览器。")
+      }
+    }
+  }
+
   @Command
   fun clipboard(invoke: Invoke) {
     activity.runOnUiThread {

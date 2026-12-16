@@ -1,4 +1,4 @@
-name: Windows x64
+name: Windows, Android & macOS
 
 "on":
   push:
@@ -64,7 +64,7 @@ jobs:
           node scripts/mgcanvas.mjs png --file docs/fixtures/Book-Swap.mgcanvas --out dist/qa/source-cli.png
           npm run desktop:assets
           npm run check:desktop
-          cargo test --manifest-path src-tauri/Cargo.toml --target x86_64-pc-windows-msvc --release --locked --features custom-protocol
+          cargo test --manifest-path src-tauri/Cargo.toml --workspace --target x86_64-pc-windows-msvc --release --locked --features custom-protocol
       - name: Build and test the Windows installation
         env:
           RELEASE_VERSION: ${{ steps.version.outputs.version }}
@@ -100,9 +100,169 @@ jobs:
           overwrite: true
           if-no-files-found: error
 
+  android:
+    if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    outputs:
+      artifact: ${{ steps.artifact.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24.17.0"
+          package-manager-cache: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Build universal Android APK
+        shell: bash
+        run: |
+          export NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
+          sdkmanager "platforms;android-36" "platforms;android-37" "build-tools;37.0.0" "ndk;28.2.13676358"
+          rustup toolchain install 1.97.1 --profile minimal --target aarch64-linux-android,x86_64-linux-android
+          rustup override set 1.97.1
+          npm ci
+          npm run tauri -- android build --ci --apk --target aarch64 x86_64 -- --locked
+          apk=src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release-unsigned.apk
+          unzip -t "$apk" lib/arm64-v8a/libmg_canvas_desktop.so
+          unzip -t "$apk" lib/x86_64/libmg_canvas_desktop.so
+          cp "$apk" unsigned.apk
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: artifact
+        with:
+          name: android-unsigned
+          path: unsigned.apk
+          compression-level: 0
+          overwrite: true
+          if-no-files-found: error
+
+  # No checkout or project build scripts on the runner holding the signing key.
+  sign-android:
+    needs: [verify, android]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      artifact: ${{ steps.artifact.outputs.artifact-id }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.android.outputs.artifact }}
+          merge-multiple: true
+      - name: Check APK version and alignment
+        shell: bash
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          sdkmanager "build-tools;37.0.0"
+          tools="$ANDROID_HOME/build-tools/37.0.0"
+          "$tools/zipalign" -c -P 16 4 unsigned.apk
+          package=$("$tools/aapt" dump badging unsigned.apk | grep '^package: ')
+          [[ "$package" == "package: name='app.mgcanvas.desktop' "* ]]
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            IFS=. read -r major minor patch <<< "$VERSION"
+            code=$((major * 1000000 + minor * 1000 + patch))
+            [[ -n "$VERSION" && "$package" == *"versionCode='$code' versionName='$VERSION'"* ]]
+          fi
+          echo "$tools" >> "$GITHUB_PATH"
+      - name: Sign and verify APK
+        shell: bash
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+          ANDROID_KEYSTORE_BASE64: ${{ github.ref_type == 'tag' && secrets.ANDROID_KEYSTORE_BASE64 || '' }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ github.ref_type == 'tag' && secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
+          ANDROID_KEY_ALIAS: ${{ github.ref_type == 'tag' && secrets.ANDROID_KEY_ALIAS || '' }}
+          ANDROID_KEY_PASSWORD: ${{ github.ref_type == 'tag' && secrets.ANDROID_KEY_PASSWORD || '' }}
+        run: |
+          umask 077
+          store="$RUNNER_TEMP/android.p12"
+          trap 'rm -f "$store"' EXIT
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            : "${ANDROID_KEYSTORE_BASE64:?Configure Android signing secrets per docs/Releasing.md}"
+            : "${ANDROID_KEYSTORE_PASSWORD:?Missing keystore password}" "${ANDROID_KEY_ALIAS:?Missing key alias}"
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$store"
+          else
+            VERSION=test
+            ANDROID_KEY_ALIAS=test
+            ANDROID_KEYSTORE_PASSWORD=$(openssl rand -hex 16)
+            export ANDROID_KEYSTORE_PASSWORD
+            keytool -genkeypair -keystore "$store" -storepass:env ANDROID_KEYSTORE_PASSWORD \
+              -alias test -keyalg RSA -keysize 2048 -validity 30 -dname "CN=Map It Out CI Test"
+          fi
+          export ANDROID_KEY_PASSWORD="${ANDROID_KEY_PASSWORD:-$ANDROID_KEYSTORE_PASSWORD}"
+          mkdir release
+          name="Map-It-Out-$VERSION-android-universal.apk"
+          apksigner sign --ks "$store" --ks-key-alias "$ANDROID_KEY_ALIAS" \
+            --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD \
+            --v4-signing-enabled false --out "release/$name" unsigned.apk
+          cd release
+          apksigner verify --verbose --print-certs "$name"
+          sha256sum "$name" > "$name.sha256"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: artifact
+        with:
+          name: android-universal
+          path: release/
+          compression-level: 0
+          overwrite: true
+          if-no-files-found: error
+
+  macos:
+    if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
+    runs-on: macos-15
+    timeout-minutes: 60
+    outputs:
+      artifact: ${{ steps.artifact.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24.17.0"
+          package-manager-cache: false
+      - name: Build and verify universal macOS disk image
+        shell: bash
+        run: |
+          rustup toolchain install 1.97.1 --profile minimal --target aarch64-apple-darwin,x86_64-apple-darwin
+          rustup override set 1.97.1
+          npm ci
+          npm run tauri -- build --ci --target universal-apple-darwin --bundles dmg -- --locked
+          images=(src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg)
+          [[ ${#images[@]} == 1 && -s "${images[0]}" ]]
+          mount="$RUNNER_TEMP/verify-dmg"
+          mkdir "$mount"
+          hdiutil attach -readonly -nobrowse -mountpoint "$mount" "${images[0]}"
+          trap 'hdiutil detach "$mount"' EXIT
+          apps=("$mount"/*.app)
+          [[ ${#apps[@]} == 1 ]]
+          codesign --verify --deep --strict "${apps[0]}"
+          plist="${apps[0]}/Contents/Info.plist"
+          executable=$(plutil -extract CFBundleExecutable raw "$plist")
+          lipo "${apps[0]}/Contents/MacOS/$executable" -verify_arch arm64 x86_64
+          version=$(plutil -extract CFBundleShortVersionString raw "$plist")
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$GITHUB_REF_TYPE" != tag || "$GITHUB_REF_NAME" == "v$version" ]]
+          mkdir -p dist/github-release
+          name="Map-It-Out-$version-macos-universal.dmg"
+          cp "${images[0]}" "dist/github-release/$name"
+          cd dist/github-release
+          shasum -a 256 "$name" > "$name.sha256"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: artifact
+        with:
+          name: macos-universal
+          path: dist/github-release/
+          compression-level: 0
+          overwrite: true
+          if-no-files-found: error
+
   publish:
     if: github.ref_type == 'tag' && github.repository == 'lingy-Mg/MG-Canvas-Engine'
-    needs: verify
+    needs: [verify, sign-android, macos]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -113,10 +273,10 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          artifact-ids: ${{ needs.verify.outputs.artifact }}
+          artifact-ids: ${{ needs.verify.outputs.artifact }},${{ needs.sign-android.outputs.artifact }},${{ needs.macos.outputs.artifact }}
           path: release
           merge-multiple: true
-      - name: Publish verified installer and checksum
+      - name: Publish three verified packages and checksums
         working-directory: release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -135,8 +295,16 @@ jobs:
             echo "::error::The tag no longer points to the tested commit."
             exit 1
           fi
-          installer="Map-It-Out-$VERSION-windows-x64-setup.exe"
-          sha256sum --check "$installer.sha256"
+          assets=()
+          for suffix in windows-x64-setup.exe android-universal.apk macos-universal.dmg; do
+            file="Map-It-Out-$VERSION-$suffix"
+            digest=$(sha256sum "$file" | cut -d' ' -f1)
+            [[ -s "$file" && "$digest  $file" == "$(tr -d '\r' < "$file.sha256")" ]] || {
+              echo "::error::Missing package or incorrect checksum for $file"
+              exit 1
+            }
+            assets+=("$file" "$file.sha256")
+          done
           existing=$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" --jq ".[] | select(.tag_name == \"$tag\") | [(.draft | tostring), .html_url] | @tsv")
           if [[ "$existing" == true$'\t'* ]]; then
             echo "::error::A draft already exists for $tag. Review the draft before rerunning."
@@ -145,10 +313,10 @@ jobs:
             echo "${existing#*$'\t'}"
             exit 0
           fi
-          gh release create "$tag" "$installer" "$installer.sha256" \
+          gh release create "$tag" "${assets[@]}" \
             --verify-tag --title "图个明白 · Map It Out $VERSION" --generate-notes \
-            --notes "在下方 Assets 下载安装程序。安装后可从开始菜单打开图个明白，并用同页的 SHA-256 文件校验下载。
+            --notes "Windows x64 安装包、Android 9+ 通用 APK（ARM64 / x86_64）、macOS 通用 DMG（Apple 芯片 / Intel，临时签名，未经 Apple 公证）。项目自有代码和软件仅限非商业使用，第三方组件适用各自许可。
 
-          发行版包含工作台、mgcanvas CLI 和 Python AI 工具。[安装及 AI 流程](https://github.com/$GH_REPO/blob/$tag/docs/AI-Quickstart.md) · [试用画板](https://github.com/$GH_REPO/blob/$tag/docs/fixtures/Book-Swap.mgcanvas?raw=true) · [skills.sh 绘图技能](https://skills.sh/lingy-mg/mg-canvas-engine/mg-canvas-diagrams)
+          Windows 版包含工作台、mgcanvas CLI 和 Python AI 工具。[安装及 AI 流程](https://github.com/$GH_REPO/blob/$tag/docs/AI-Quickstart.md) · [试用画板](https://github.com/$GH_REPO/blob/$tag/docs/fixtures/Book-Swap.mgcanvas?raw=true) · [skills.sh 绘图技能](https://skills.sh/lingy-mg/mg-canvas-engine/mg-canvas-diagrams)
 
-          Windows x64 installer with the workbench, CLI and Python AI tools. The project's own code and software are licensed for non-commercial use. Third-party components retain their respective licenses. [许可全文 / License](https://github.com/$GH_REPO/blob/$tag/LICENSE)"
+          Windows x64 installer, Android 9+ APK (ARM64 / x86_64), macOS DMG (Apple Silicon / Intel, ad-hoc signed, not notarized). The project's own code and software are licensed for non-commercial use. Third-party components retain their respective licenses. [许可全文 / License](https://github.com/$GH_REPO/blob/$tag/LICENSE)"

@@ -5,7 +5,7 @@ import { worldToScreen } from "../core/geometry.ts";
 import { fitsTable } from "../core/table.ts";
 import type { CellStyle, TableObject } from "../core/table.ts";
 import { cellAppearance, cellRange, changeCells, copyCells, editTableAxis, firstCell, formatCells, pasteCells,
-  rangeAppearance, rangeBox, rangeEdges, tableLimits, withinTable, CELL_CLIPBOARD } from "../features/table.ts";
+  rangeFormatting, rangeBox, rangeEdges, tableLimits, withinTable, CELL_CLIPBOARD } from "../features/table.ts";
 import type { CellAddress, CellRange, TableAxis } from "../features/table.ts";
 import { standaloneInk } from "../platform/theme.ts";
 import type { WorkspaceTheme } from "../platform/theme.ts";
@@ -14,7 +14,7 @@ import type { TextOverlay } from "./text-editor.ts";
 import { formatSeries } from "./text-format-bar.ts";
 import type { FormatCapability, FormatChange, FormatGesture, FormatTarget, ScreenArea } from "./text-format-bar.ts";
 
-function styleChange(change:FormatChange):CellStyle{
+export function tableStyleChange(change:FormatChange):CellStyle{
   const {colorMode,...patch}=change;
   return colorMode==="auto"?{...patch,color:"auto"}:patch;
 }
@@ -44,7 +44,7 @@ export class CanvasTables{
   private report:(message:string)=>void;
   private selection?:{id:string;generation:symbol;range:CellRange};
   private edit?:{id:string;at:CellAddress;patch:CellStyle};
-  private formatSnapshot?:{cells:TableObject["cells"];style?:CellStyle;range?:CellRange;appearance:ReturnType<typeof rangeAppearance>};
+  private formatSnapshot?:{cells:TableObject["cells"];style?:CellStyle;range?:CellRange;format:ReturnType<typeof rangeFormatting>};
   private view:ObjectEditingView;
   private root:HTMLElement;
   private highlight:HTMLElement;
@@ -76,12 +76,15 @@ export class CanvasTables{
     const s=this.selection,table=this.table;
     if(s&&table?.id===s.id&&s.generation===this.editor.generation&&withinTable(table,s.range.anchor)&&withinTable(table,s.range.focus))return s.range;
   }
-  appearance(table:TableObject,range=this.range){
+  formatting(table:TableObject,range=this.range){
     const last=this.formatSnapshot;
-    if(last&&last.cells===table.cells&&last.style===table.style&&last.range===range)return last.appearance;
-    const appearance=rangeAppearance(table,range);
-    this.formatSnapshot={cells:table.cells,style:table.style,range,appearance};
-    return appearance;
+    if(last&&last.cells===table.cells&&last.style===table.style&&last.range===range)return last.format;
+    const format=rangeFormatting(table,range);
+    this.formatSnapshot={cells:table.cells,style:table.style,range,format};
+    return format;
+  }
+  appearance(table:TableObject,range=this.range){
+    return this.edit?.id===table.id?this.textFor(table,this.edit.at,this.edit.patch):this.formatting(table,range).appearance;
   }
   get editing(){return this.edit?.at;}
   sync(){
@@ -125,17 +128,20 @@ export class CanvasTables{
     const table=this.table;if(!table)return;
     if(this.menuAxis===axis){this.closeMenu();return;}
     this.closeMenu();this.menuAxis=axis;this.controls[axis].setAttribute("aria-expanded","true");
+    this.view.tableMenu(this.axisCommands(table,axis));
+    this.menu.hidden=false;this.refresh();this.menu.querySelector("button")?.focus({preventScroll:true});
+  }
+  axisCommands(table:TableObject,axis:TableAxis){
     const at=this.range?.focus??firstCell,{rows,cols}=tableLimits(table),row=axis==="row",name=row?"行":"列";
     const index=at[axis],length=row?rows:cols;
     const choose=()=>{
       this.select(row?cellRange({row:index,col:cols-1},{row:index,col:0}):cellRange({row:rows-1,col:index},{row:0,col:index}));
       this.focusCanvas();
     };
-    const insert=(after:boolean)=>({label:(row?(after?"在下方":"在上方"):(after?"在右侧":"在左侧"))+"插入"+name,
+    const insert=(after:boolean)=>({id:after?"after":"before",label:(row?(after?"在下方":"在上方"):(after?"在右侧":"在左侧"))+"插入"+name,
       disabled:!fitsTable(rows+Number(row),cols+Number(!row)),run:()=>this.changeAxis(axis,index+Number(after))});
-    this.view.tableMenu([{label:"选择整"+name,run:choose},insert(false),insert(true),
-      {label:"删除此"+name,disabled:length<=1,run:()=>this.changeAxis(axis,index,true)}]);
-    this.menu.hidden=false;this.refresh();this.menu.querySelector("button")?.focus({preventScroll:true});
+    return [{id:"select",label:"选择整"+name,disabled:false,run:choose},insert(false),insert(true),
+      {id:"delete",label:"删除此"+name,destructive:true,disabled:length<=1,run:()=>this.changeAxis(axis,index,true)}];
   }
   private textFor(table:TableObject,at:CellAddress,patch:CellStyle={}):TextObject & CellStyle{
     const cell=table.cells[at.row][at.col],style=cellAppearance(table,{...cell,style:{...cell.style,...patch}});
@@ -190,21 +196,24 @@ export class CanvasTables{
     const selection=copyCells(table,range);
     try{data.setData("text/plain",selection.plain);}catch{this.report("无法复制所选单元格");return true;}
     try{data.setData(CELL_CLIPBOARD,selection.formatted);}catch{/* Plain TSV also works in spreadsheets. */}
-    if(cut&&!this.editor.isLocked(table.id)){
-      const history=this.editor.history;
-      void (async()=>{
-        try{
-          const clipboard=window.navigator?.clipboard;
-          if(!clipboard?.write||typeof ClipboardItem==="undefined"){this.report("已复制单元格，此环境无法确认剪切");return;}
-          await clipboard.write([clipboardTable(selection)]);
-          if(this.editor.history===history&&this.table===table&&this.range===range&&!this.overlay.active&&
-            !this.editor.busy&&!this.editor.isLocked(table.id)){
-            this.clearCells();this.report("已剪切单元格");
-          }else this.report("画布状态已变化，已保留原单元格");
-        }catch{this.report("剪贴板写入失败，单元格内容已保留");}
-      })();
-    }
+    if(cut&&!this.editor.isLocked(table.id))void this.writeCells(true,selection);
     return true;
+  }
+  async writeCells(cut:boolean,selection?:ReturnType<typeof copyCells>){
+    const table=this.table,range=this.range,history=this.editor.history;
+    if(!table||!range)return;
+    try{
+      const clipboard=window.navigator?.clipboard;
+      if(!clipboard?.write||typeof ClipboardItem==="undefined"){
+        this.report(selection?"已复制单元格，此环境无法确认剪切":"请使用键盘快捷键复制单元格");return;
+      }
+      await clipboard.write([clipboardTable(selection??copyCells(table,range))]);
+      if(!cut){this.report("已复制单元格");return;}
+      if(this.editor.history===history&&this.table===table&&this.range===range&&!this.overlay.active&&
+        !this.editor.busy&&!this.editor.isLocked(table.id)){
+        this.clearCells();this.report("已剪切单元格");
+      }else this.report("画布状态已变化，已保留原单元格");
+    }catch{this.report("剪贴板写入失败，单元格内容已保留");}
   }
   paste(plain:string,data:DataTransfer,canvasObject:boolean):boolean{
     const table=this.table,range=this.range;if(!table||!range)return false;
@@ -256,7 +265,7 @@ export class CanvasTables{
       Object.assign(this.highlight.style,{left:(rect.at.x-table.at.x)*z+"px",top:(rect.at.y-table.at.y)*z+"px",
         width:rect.width*z+"px",height:rect.height*z+"px"});
     }
-    const item=this.edit?this.textFor(table,focus,this.edit.patch):this.appearance(table,range),overlay=this.overlay;
+    const item=this.appearance(table,range),overlay=this.overlay;
     const target:FormatTarget={layout:"table",id:[table.id,range?.anchor.row,range?.anchor.col,range?.focus.row,range?.focus.col].join("/"),
       capabilities:tableCapabilities,values:{color:standaloneInk(item,theme),autoInk:!item.colorMode,background:item.background,
         fontFamily:item.fontFamily??"system",fontSize:item.fontSize,fontWeight:item.fontWeight??400,italic:Boolean(item.italic),
@@ -265,7 +274,7 @@ export class CanvasTables{
       apply:(change,gesture)=>{
         const current=this.table;
         if(!current||current.id!==table.id||this.range!==range||this.editor.busy||this.editor.isLocked(current.id))return;
-        const patch=styleChange(change);
+        const patch=tableStyleChange(change);
         if(this.edit){
           this.edit.patch={...this.edit.patch,...patch};
           const field=this.textFor(current,focus,this.edit.patch);this.decorateField(field);

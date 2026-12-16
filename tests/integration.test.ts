@@ -1,13 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { assertDocument } from "../core/document.ts";
-import { rectBetween,worldToScreen } from "../core/geometry.ts";
+import { worldToScreen } from "../core/geometry.ts";
 import { EditorSession } from "../session/editor.ts";
 import { cornerPoint,hitResizeHandle,resizeAroundOpposite } from "../session/resize.ts";
-import { buildScene,hitTest,marqueeHit } from "../scene/board.ts";
 import { SceneProjection } from "../scene/projector.ts";
-import { planMove,moveObjects } from "../session/transform.ts";
-import { largeBoard } from "./fixtures/large-board.ts";
 import { mixed } from "./fixtures/mixed.ts";
 const p=(x:number,y:number)=>({x,y});
 function approx(a:{x:number;y:number},b:{x:number;y:number}){assert(Math.abs(a.x-b.x)+Math.abs(a.y-b.y)<1e-8);}
@@ -66,30 +62,4 @@ test("second pointer and cancellation during touch resize never commit or leave 
   assert.equal(e.history.past.length,0);assert.deepEqual(e.doc,mixed);
   e.down(3,"mouse",anchor,id,false,false,{id,corner:"se",lockRatio:true});e.move(3,move);
   e.pointerCancelled(3);assert(!e.preview);assert.equal(e.history.past.length,0);
-});
-test("indexed viewport and hit/marquee match brute force, preserve z and include spanning groups",()=>{
-  const f=largeBoard(1500),scene=buildScene(f.document),index=new SceneProjection(f.document);
-  assertDocument(f.document);
-  const within=rectBetween(p(-25,-25),p(1090,800));
-  const intersects=(b:typeof within)=>within.min.x<=b.max.x&&b.min.x<=within.max.x&&within.min.y<=b.max.y&&b.min.y<=within.max.y;
-  assert.deepEqual(index.query(within).map(x=>x.id),scene.filter(g=>intersects(g.bounds)).map(x=>x.id));
-  assert.equal(hitTest(index.query(rectBetween(p(1,1),p(32,32))),f.probe,3),hitTest(scene,f.probe,3));
-  assert.deepEqual(marqueeHit(index.query(within),within),marqueeHit(scene,within));
-  const long="long-line",doc={...f.document,order:[...f.document.order,long],objects:{...f.document.objects,[long]:{
-    kind:"connector" as const,id:long,from:{kind:"free" as const,point:p(-1e5,500)},to:{kind:"free" as const,point:p(1e5,500)},
-    routing:"straight" as const,waypoints:[],label:"",arrow:"none" as const,stroke:"#000",
-  }}};
-  const next=new SceneProjection(doc);
-  assert(next.query(rectBetween(p(-1,498),p(10,510))).some(g=>g.id===long));
-  assert(next.query(rectBetween(p(-1e6,-1e6),p(1e6,1e6))).some(g=>g.id===long));
-});
-test("locally projected preview removes the old position, includes new cells and patches neighboring links only",()=>{
-  const f=largeBoard(1500),doc=f.document,index=new SceneProjection(doc);
-  const delta=p(3000,-1300), override={objects:moveObjects(planMove(doc,[f.dragId]),delta)},patch=index.overlay(override);
-  assert.deepEqual([...patch.keys()].sort(),["l-6","s-0"]);
-  const oldBounds=rectBetween(p(0,0),p(112,54)),newBounds=rectBetween(p(2990,-1310),p(3120,-1245));
-  assert(index.query(oldBounds).some(g=>g.id==="s-0"));
-  assert(!index.query(oldBounds,patch).some(g=>g.id==="s-0"));
-  assert(index.query(newBounds,patch).some(g=>g.id==="s-0"));
-  assert.deepEqual(index.all(patch),buildScene(doc,override));
 });

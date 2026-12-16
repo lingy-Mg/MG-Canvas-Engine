@@ -9,7 +9,7 @@ export const MAX_FILE_BYTES=MAX_TOTAL_ASSET_BYTES;
 export class AssetCapacityError extends Error {
   constructor(){super("加入文件后将超过画板图片与附件合计 48 MiB 的上限。");}
 }
-export type ImageHeader=Readonly<{ mime:ImageAsset["mime"]; width:number; height:number; exif?:true }>;
+export type ImageHeader=Readonly<{ mime:ImageAsset["mime"]; width:number; height:number; exif?:true; animated?:true }>;
 export type AssetPayload<T extends BoardAsset=BoardAsset>=Readonly<{ meta:T; bytes:Uint8Array }>;
 const u8=(bytes:Uint8Array,offset:number)=>bytes[offset] ?? 0;
 const u16be=(b:Uint8Array,i:number)=>u8(b,i)*256+u8(b,i+1);
@@ -51,6 +51,54 @@ function inspectSvg(bytes:Uint8Array):ImageHeader|undefined{
   return {mime:SVG_MIME,width:Math.max(1,Math.round(width)),height:Math.max(1,Math.round(height))};
 }
 
+// Skip color tables and length-prefixed blocks. Compressed data may itself contain image separators.
+function animatedGif(b:Uint8Array){
+  const palette=(packed:number)=>packed&128?3*(2<<(packed&7)):0;
+  let frames=0,i=13+palette(b[10]);
+  while(i<b.length){
+    const marker=b[i++];
+    if(marker===0x21)i++;
+    else if(marker===0x2c){
+      if(++frames>1)return true;
+      i+=10+palette(b[i+8]);
+    }else return false;
+    while(i<b.length&&b[i])i+=1+b[i];
+    i++;
+  }
+  return false;
+}
+
+// Walk only the known ISO BMFF containers, never search inside compressed image data.
+function inspectAvif(b:Uint8Array):ImageHeader{
+  let avif=false,sequence=false,frames=0,width=0,height=0;
+  function boxes(start:number,end:number,path:string){
+    for(let i=start;i<end;){
+      const size=u32be(b,i)||end-i,next=i+size;
+      if(size<8||next>end)throw invalid();
+      const tag=String.fromCharCode(b[i+4],b[i+5],b[i+6],b[i+7]);
+      const key=path+"/"+tag;
+      if(key==="/ftyp"){
+        for(let j=i+8;j+4<=next;j+=4){
+          if(j===i+12)continue;
+          if(hasText(b,j,"avif"))avif=true;
+          if(hasText(b,j,"avis"))sequence=true;
+        }
+      }else if(key==="/meta/iprp/ipco/ispe"&&size>=20){
+        const w=u32be(b,i+12),h=u32be(b,i+16);
+        if(w*h>width*height){width=w;height=h;}
+      }else if(key==="/moov/trak/mdia/minf/stbl/stsz"&&size>=20){
+        frames=Math.max(frames,u32be(b,i+16));
+      }else if("/meta/iprp/ipco/".startsWith(key+"/")||"/moov/trak/mdia/minf/stbl/".startsWith(key+"/")){
+        boxes(i+(tag==="meta"?12:8),next,key);
+      }
+      i=next;
+    }
+  }
+  boxes(0,b.length,"");
+  if(!avif&&!sequence||!width||!height)throw invalid();
+  return {mime:"image/avif",width,height,...(sequence&&frames>1?{animated:true}:{})};
+}
+
 export function inspectImage(bytes:Uint8Array):ImageHeader {
   if(bytes.length>MAX_IMAGE_BYTES)throw invalid("图片过大：单张最多 8 MiB。");
   let info:ImageHeader|undefined;
@@ -87,12 +135,25 @@ export function inspectImage(bytes:Uint8Array):ImageHeader {
     if(!info||bytes.at(-2)!==255||bytes.at(-1)!==217)throw invalid();
   }else if(bytes.length>=20&&hasText(bytes,0,"RIFF")&&hasText(bytes,8,"WEBP")){
     if(u32le(bytes,4)+8!==bytes.length)throw invalid();
-    let extended:ImageHeader|undefined,frame:ImageHeader|undefined;
+    let extended:ImageHeader|undefined,frame:ImageHeader|undefined,animation=false,control=false,frames=0;
     for(let i=12;i+8<=bytes.length;){
       const size=u32le(bytes,i+4), start=i+8,end=start+size+(size%2);
       if(end>bytes.length)throw invalid();
-      if(hasText(bytes,i,"ANIM")||hasText(bytes,i,"ANMF")||(hasText(bytes,i,"VP8X")&&(u8(bytes,start)&2)))throw invalid("暂不支持动态 WebP。");
-      if(hasText(bytes,i,"VP8X")&&size>=10)extended={mime:"image/webp",width:1+u24le(bytes,start+4),height:1+u24le(bytes,start+7)};
+      if(hasText(bytes,i,"VP8X")&&size>=10){
+        if(extended)throw invalid();
+        animation=Boolean(bytes[start]&2);
+        extended={mime:"image/webp",width:1+u24le(bytes,start+4),height:1+u24le(bytes,start+7)};
+      }
+      if(hasText(bytes,i,"ANIM")){
+        if(!animation||control||size!==6)throw invalid();
+        control=true;
+      }
+      if(hasText(bytes,i,"ANMF")){
+        if(!control||!extended||size<24||
+          u24le(bytes,start)*2+1+u24le(bytes,start+6)>extended.width||
+          u24le(bytes,start+3)*2+1+u24le(bytes,start+9)>extended.height)throw invalid();
+        frames++;
+      }
       if(hasText(bytes,i,"VP8L")&&size>=5&&bytes[start]===0x2f){
         const bits=u32le(bytes,start+1);
         frame={mime:"image/webp",width:(bits&0x3fff)+1,height:((bits>>>14)&0x3fff)+1};
@@ -101,18 +162,25 @@ export function inspectImage(bytes:Uint8Array):ImageHeader {
         frame={mime:"image/webp",width:(u8(bytes,start+6)+256*u8(bytes,start+7))&0x3fff,height:(u8(bytes,start+8)+256*u8(bytes,start+9))&0x3fff};
       i=end;
     }
-    if(!frame || (extended && (extended.width!==frame.width||extended.height!==frame.height)))throw invalid();
-    info=extended??frame;
+    if(animation&&extended){
+      if(!frames||frame)throw invalid();
+      info=frames>1?{...extended,animated:true}:extended;
+    }else{
+      if(!frame || (extended && (extended.width!==frame.width||extended.height!==frame.height)))throw invalid();
+      info=extended??frame;
+    }
+  }else if(hasText(bytes,4,"ftyp")){
+    info=inspectAvif(bytes);
   }else if(bytes.length>=14&&(hasText(bytes,0,"GIF87a")||hasText(bytes,0,"GIF89a"))){
     if(bytes.at(-1)!==0x3b)throw invalid();
-    info={mime:"image/gif",width:u16le(bytes,6),height:u16le(bytes,8)};
+    info={mime:"image/gif",width:u16le(bytes,6),height:u16le(bytes,8),...(animatedGif(bytes)?{animated:true}:{})};
   }else if(bytes.length>=26&&hasText(bytes,0,"BM")){
     const offset=u32le(bytes,10),dib=u32le(bytes,14);
     if(dib!==12&&dib<40||offset<14+dib||offset>=bytes.length)throw invalid();
     info={mime:"image/bmp",width:dib===12?u16le(bytes,18):u32le(bytes,18),
       height:dib===12?u16le(bytes,20):Math.abs(u32le(bytes,22)|0)};
   }else info=inspectSvg(bytes);
-  if(!info)throw invalid("支持 PNG、JPEG、WebP、GIF、BMP 和 SVG 图片。");
+  if(!info)throw invalid("支持 PNG、JPEG、WebP、AVIF、GIF、BMP 和 SVG 图片。");
   if(!Number.isSafeInteger(info.width)||!Number.isSafeInteger(info.height)||!info.width||!info.height||info.width*info.height>MAX_IMAGE_PIXELS)
     throw invalid("图片像素过多：单张最多 2400 万像素。");
   return info;
@@ -129,9 +197,11 @@ export function sameAssetMetadata(a:BoardAsset,b:BoardAsset):boolean{
   if(!isImageAsset(a)&&!isImageAsset(b))return a.byteLength===b.byteLength;
   return isImageAsset(a)&&isImageAsset(b)&&a.pixelWidth===b.pixelWidth&&a.pixelHeight===b.pixelHeight;
 }
-export function assertAsset(meta:BoardAsset,bytes:Uint8Array):void {
+export function assertAsset(meta:BoardAsset,bytes:Uint8Array):ImageHeader|undefined {
   if(isImageAsset(meta)){
-    if(!metadataMatches(meta,inspectImage(bytes)))throw invalid("图片数据与项目清单不一致。");
+    const header=inspectImage(bytes);
+    if(!metadataMatches(meta,header))throw invalid("图片数据与项目清单不一致。");
+    return header;
   }else if(bytes.length!==meta.byteLength||bytes.length>MAX_FILE_BYTES)throw new Error("附件数据与项目清单不一致。");
 }
 
@@ -150,10 +220,15 @@ export function releaseObjectAssets(doc:BoardDocument,removed:ReadonlySet<Id>):P
 /** Original immutable bytes are separate from the board, undo snapshots and decoder cache. */
 export class AssetVault {
   private data=new Map<Id,AssetPayload>();
+  private animated=new Set<Id>();
   private bytes=0;
+  private version=0;
   constructor(initial:Iterable<AssetPayload>=[]){
     for(const item of initial)this.add(item);
   }
+  get revision(){return this.version;}
+  get hasAnimations(){return this.animated.size>0;}
+  isAnimated(id:Id){return this.animated.has(id);}
   assetIds():readonly Id[]{return [...this.data.keys()];}
   metadata(id:Id):BoardAsset|undefined{return this.data.get(id)?.meta;}
   get(id:Id):AssetPayload|undefined {
@@ -161,7 +236,7 @@ export class AssetVault {
     return item && {meta:item.meta,bytes:item.bytes.slice()};
   }
   add<T extends BoardAsset>(item:AssetPayload<T>, reuse=false):T {
-    assertAsset(item.meta,item.bytes);
+    const header=assertAsset(item.meta,item.bytes);
     if(reuse){
       for(const old of this.data.values()){
         if(sameAssetMetadata(old.meta,item.meta)&&equalBytes(old.bytes,item.bytes))return old.meta as T;
@@ -170,16 +245,25 @@ export class AssetVault {
     if(this.data.has(item.meta.id))throw invalid("重复的图片资产 ID。");
     if(this.bytes+item.bytes.length>MAX_TOTAL_ASSET_BYTES)throw new AssetCapacityError();
     const meta=Object.freeze({...item.meta});
-    this.data.set(meta.id,{meta,bytes:item.bytes.slice()});this.bytes+=item.bytes.length;return meta;
+    if(header?.animated)this.animated.add(meta.id);
+    this.data.set(meta.id,{meta,bytes:new Uint8Array(item.bytes)});this.bytes+=item.bytes.length;this.version++;return meta;
   }
   capture(doc:BoardDocument):ReadonlyMap<Id,Uint8Array> {
-    const owned=new Map<Id,Uint8Array>();
+    return this.captureSnapshot(doc)();
+  }
+  /** Pin the original assets while a save runs, even if editing releases them from the vault. */
+  captureSnapshot(doc:BoardDocument):()=>ReadonlyMap<Id,Uint8Array>{
+    const selected=new Map<Id,Uint8Array>();
     for(const id of Object.keys(doc.assets)){
       const item=this.data.get(id);
       if(!item)throw invalid("画板中的资源原始数据缺失。");
-      owned.set(id,item.bytes.slice());
+      selected.set(id,item.bytes);
     }
-    return owned;
+    return ()=>{
+      const owned=new Map<Id,Uint8Array>();
+      for(const [id,bytes] of selected)owned.set(id,new Uint8Array(bytes));
+      return owned;
+    };
   }
   capacityMessage(error:AssetCapacityError,active:BoardDocument["assets"]):string {
     let current=0;
@@ -191,7 +275,7 @@ export class AssetVault {
   }
   retain(ids:ReadonlySet<Id>):void {
     for(const [id,item] of this.data){
-      if(!ids.has(id)){this.bytes-=item.bytes.length;this.data.delete(id);}
+      if(!ids.has(id)){this.bytes-=item.bytes.length;this.data.delete(id);this.animated.delete(id);this.version++;}
     }
   }
 }

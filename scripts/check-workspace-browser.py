@@ -45,7 +45,7 @@ def check_strip(page, selector):
     else:
         assert geometry and all(item["icon"] and item["name"] for item in geometry), (selector, geometry)
     assert max(i["center"] for i in geometry) - min(i["center"] for i in geometry) <= 1
-    if strip.evaluate("n=>n.scrollWidth>n.clientWidth"):
+    if strip.evaluate("n=>['auto','scroll'].includes(getComputedStyle(n).overflowX) && n.scrollWidth>n.clientWidth"):
         strip.evaluate("n=>n.scrollLeft=0")
         strip.hover()
         page.mouse.wheel(0, 140)
@@ -92,19 +92,19 @@ def check_layout(page, entry, width, height, output):
         page.keyboard.press("Escape")
         expect(page.locator("#file-history")).not_to_have_attribute("open", "")
         select(page, "flow-source")
-        open_object_section(page, "变换")
+        open_object_section(page, "外观")
         p = initial.bounding_box()
-        assert p["x"] > bounds["x"] and p["x"] + p["width"] < width
+        assert p["x"] > bounds["x"] and p["x"] + p["width"] < width, (width, p, bounds)
         assert initial.evaluate("n=>n.scrollWidth===n.clientWidth")
         assert canvas.bounding_box() == bounds
-        initial.locator('input[name="x"]').focus()
-        assert initial.locator('input[name="x"]').evaluate("n=>n.closest('label').matches(':focus-within')")
+        initial.locator('input[name="strokeWidth"]').focus()
+        assert initial.locator('input[name="strokeWidth"]').evaluate("n=>n.closest('label').matches(':focus-within')")
         page.keyboard.press("Escape");expect(canvas).to_be_focused()
         use_tool(page, "shapes")
         check_strip(page,"#main-tools");check_strip(page,"#shape-palette")
         page.locator("#main-tools").evaluate("n=>n.scrollLeft=0")
         page.locator("#shape-palette").evaluate("n=>n.scrollLeft=0")
-        if width in (375, 1440):
+        if width in (400, 1440):
             shot(page, output, f"workspace-{width}-{theme}")
         page.locator("#tool-select").click()
 
@@ -221,7 +221,8 @@ def check_touch_scrolling(browser, entry):
         page.wait_for_function("document.querySelector('#shape-palette').scrollLeft>0")
         page.locator("#shape-line").tap()
         expect(page.locator("#shape-palette")).to_be_hidden()
-        expect(page.locator("#tool-shapes")).to_have_attribute("aria-pressed", "true")
+        expect(page.locator("#tool-connect")).to_have_attribute("aria-pressed", "true")
+        expect(page.locator("#connect-snap")).to_have_attribute("aria-pressed", "false")
 
 
 def main():
@@ -249,7 +250,8 @@ def main():
           }
         }""")
         entry = args.preview.resolve().as_uri()
-        for width,height in ((1440,900),(820,740),(568,360),(375,740),(320,640)):
+        # Use the Windows workbench's 400 × 420 minimum. The touch case below still uses 320 px.
+        for width,height in ((1440,900),(820,740),(568,420),(400,420)):
             check_layout(page,entry,width,height,args.screenshots)
         check_text(page,entry)
         check_touch_scrolling(browser,entry)

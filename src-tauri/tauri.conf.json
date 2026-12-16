@@ -30,6 +30,9 @@
     "targets": ["nsis"],
     "icon": ["icons/icon.ico", "icons/icon.png"],
     "resources": {
+      "icons/board-face.ico": "board-face.ico",
+      "icons/board-branch.ico": "board-branch.ico",
+      "icons/board-tag.ico": "board-tag.ico",
       "../skills/mg-canvas-diagrams/examples/mgcanvas.py": "ai-tools/mgcanvas.py",
       "../skills/mg-canvas-diagrams/examples/read-board.py": "ai-tools/read-board.py",
       "../skills/mg-canvas-diagrams/examples/project_file.py": "ai-tools/project_file.py",

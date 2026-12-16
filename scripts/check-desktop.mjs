@@ -38,7 +38,7 @@ assert.deepEqual(await json(resolve(host, "capabilities/workbench.json")), {
 });
 assert.deepEqual((await readdir(resolve(host, "permissions"))).sort(), ["android-export.toml", "desktop-bridge.toml"]);
 assert.match(await read(resolve(host, "permissions/desktop-bridge.toml")),
-  /^\[\[permission\]\]\s+identifier = "allow-desktop-bridge"\s+description = "[^"\r\n]+"\s+commands\.allow = \["desktop_next", "desktop_complete", "desktop_show_project_recovery", "desktop_new_project", "desktop_close_project", "desktop_project_settings", "desktop_save_project", "desktop_checkpoint", "desktop_drafts", "desktop_project_update", "desktop_bind_project", "desktop_open_project", "desktop_import_mindmap", "desktop_export_document"\]\s*$/);
+  /^\[\[permission\]\]\s+identifier = "allow-desktop-bridge"\s+description = "[^"\r\n]+"\s+commands\.allow = \["desktop_share", "desktop_open_link", "open_sticky_link", "desktop_next", "desktop_complete", "desktop_show_project_recovery", "desktop_new_project", "desktop_close_project", "desktop_project_settings", "desktop_save_project", "desktop_checkpoint", "desktop_drafts", "desktop_project_update", "desktop_bind_project", "desktop_open_project", "desktop_import_mindmap", "desktop_export_document", "desktop_project_data", "desktop_project_upload"\]\s*$/);
 
 function checkCsp(csp, expected) {
   assert.deepEqual(csp.split(";").map((entry) => entry.trim()).filter(Boolean).sort(),
@@ -73,6 +73,9 @@ assert.equal(bundle.active, true);
 assert.deepEqual(bundle.targets, ["nsis"]);
 assert.equal(bundle.externalBin, undefined);
 assert.deepEqual(bundle.resources, {
+  "icons/board-face.ico": "board-face.ico",
+  "icons/board-branch.ico": "board-branch.ico",
+  "icons/board-tag.ico": "board-tag.ico",
   "../skills/mg-canvas-diagrams/examples/mgcanvas.py": "ai-tools/mgcanvas.py",
   "../skills/mg-canvas-diagrams/examples/read-board.py": "ai-tools/read-board.py",
   "../skills/mg-canvas-diagrams/examples/project_file.py": "ai-tools/project_file.py",
@@ -97,6 +100,9 @@ assert.deepEqual(bundle.windows, {
   webviewInstallMode: { type: "downloadBootstrapper" },
 });
 const hooks = await read(resolve(host, bundle.windows.nsis.installerHooks));
+assert.match(hooks, /WriteRegStr HKCU "Software\\Classes\\mgcanvas" "URL Protocol" ""/);
+assert.match(hooks, /WriteRegStr HKCU "Software\\Classes\\mgcanvas\\shell\\open\\command".*MAINBINARYNAME.*%1/);
+assert.match(hooks, /!macro NSIS_HOOK_PREUNINSTALL[\s\S]*?ReadRegStr.*mgcanvas\\shell\\open\\command[\s\S]*?MAINBINARYNAME[^\n]*%1[\s\S]*?DeleteRegKey HKCU "Software\\Classes\\mgcanvas"/);
 assert.doesNotMatch(hooks, /^\s*!(?:define|insertmacro)\s+MUI_LANGDLL_/m);
 assert.match(hooks, /WriteRegStr SHCTX "\S+\\OpenWithProgids" "\$\{FILECLASS\}" ""/);
 assert.doesNotMatch(hooks, /(?:WriteReg\w+|DeleteReg\w+)[^\r\n]*\bUserChoice\b/);
@@ -118,12 +124,19 @@ const macIcon = await readFile(resolve(host, bundle.icon[1]));
 assert.equal(macIcon.subarray(0, 8).toString("hex"), "89504e470d0a1a0a");
 
 const staged = resolve(host, build.frontendDist);
-assert.deepEqual((await readdir(staged)).sort(), ["app", "brand-mark.svg", "index.html", "png-render.html"]);
-assert.deepEqual(await readFile(resolve(staged, "brand-mark.svg")), await readFile(resolve(root, "app/brand-mark.svg")));
+const fileIcons = ["board-branch.ico","board-face.ico","board-tag.ico"];
+assert.deepEqual((await readdir(staged)).sort(), ["app", ...fileIcons, "brand-icon.png", "index.html", "png-render.html"]);
+for (const name of fileIcons) {
+  const content = await readFile(resolve(staged,name));
+  assert.deepEqual(content,await readFile(resolve(host,"icons",name)));
+  assert.equal(content.readUInt16LE(2),1);
+  assert.deepEqual(Array.from({length:content.readUInt16LE(4)},(_,i)=>content[6+i*16]||256),iconSizes);
+}
+assert.deepEqual(await readFile(resolve(staged, "brand-icon.png")), await readFile(resolve(root, "app/brand-icon.png")));
 assert.deepEqual((await readdir(resolve(staged, "app"))).sort(),
-  ["desktop-png.js", "main.js", "mindmap-pdf.js", "mindmap-pptx.js", "style.css"]);
+  ["desktop-png.js", "main.js", "mindmap-pdf.js", "mindmap-pptx.js", "share.css", "sharing.js", "style.css"]);
 for (const [path, references] of [
-  ["index.html", ["./brand-mark.svg", "./app/style.css", "./app/main.js"]],
+  ["index.html", ["./brand-icon.png", "./app/style.css", "./app/main.js"]],
   ["png-render.html", ["./app/desktop-png.js"]],
 ]) {
   const html = await read(resolve(staged, path));
@@ -135,6 +148,11 @@ for (const [path, references] of [
 assert.deepEqual(await readFile(resolve(staged, "app/style.css")),
   await readFile(resolve(root, "dist/app/style.css")));
 const nativeEditor = await readFile(resolve(staged, "app/main.js"));
+const sharing = await readFile(resolve(staged, "app/sharing.js"));
+assert(nativeEditor.includes('import("./sharing.js")') && sharing.includes('from"./main.js"'));
+assert(!nativeEditor.includes("desktop_share") && sharing.includes("desktop_share"));
+assert.deepEqual(await readFile(resolve(staged, "app/share.css")), await readFile(resolve(root, "app/share.css")));
+assert(!(await read(resolve(staged, "app/style.css"))).includes("#shared-pointers"));
 const webEditor = await readFile(resolve(root, "dist/app/main.js"));
 assert(nativeEditor.length < webEditor.length, "The native entry should defer PDF and PowerPoint export code");
 for (const file of ["mindmap-pdf.js", "mindmap-pptx.js"]) {

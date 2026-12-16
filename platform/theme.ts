@@ -9,12 +9,12 @@ export function resolveTheme(preference:ThemePreference,prefersDark:boolean):Wor
 }
 export const canvasThemes={
   light:{bg:"#f5f5f6",grid:"#d3d3d8",imageShadow:"rgba(31,48,77,.34)",
-    accent:"#a34316",accentMuted:"#8c6d5d",accentFill:"#a3431624",hover:"#913f16",handle:"#ffffff",
+    accent:"#b54200",accentMuted:"#976344",accentFill:"#ff600023",hover:"#943a06",handle:"#ffffff",
     guide:"#a93675",spacing:"#545268",valid:"#16745e",invalid:"#b54551",
     ink:"#1d2b43",mutedInk:"#586a84",halo:"#ffffff",table:"#ffffff",tableGrid:"#aab9cf",
     placeholder:"#e7eef8",placeholderBorder:"#b0c0d6",placeholderInk:"#465872"},
   dark:{bg:"#121214",grid:"#323237",imageShadow:"rgba(190,209,235,.34)",
-    accent:"#ffac72",accentMuted:"#bb8c6c",accentFill:"#ffac722e",hover:"#ffd0a8",handle:"#242427",
+    accent:"#ff914d",accentMuted:"#c78960",accentFill:"#ff600038",hover:"#ffbd90",handle:"#242427",
     guide:"#ed9ac8",spacing:"#bfbcd6",valid:"#74d7ad",invalid:"#f09ca6",
     ink:"#eef3fc",mutedInk:"#a0b0c9",halo:"#a2b5d3",table:"#202a3b",tableGrid:"#586c8a",
     placeholder:"#263348",placeholderBorder:"#627897",placeholderInk:"#c5d4ea"},

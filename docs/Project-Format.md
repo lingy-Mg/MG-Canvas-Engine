@@ -1,6 +1,20 @@
 # `.mgcanvas` 工程格式
 
+Windows 安装版在「设置 → 工程文件图标」中提供独立的「显示画板缩略图」开关，默认关闭。开启后，保存和导出的 ZIP 工程可以在 ZIP 注释中携带 `MGCANVAS-PNG/1:` 和 Base64 编码的 PNG，最长边 256 像素。该注释可省略，不改变工程版本、清单和资源条目。空画板、预览失败或容量不足时仍可正常保存。易读 JSON 不携带预览。
+
+预览会随文件一起传递。开关不会批量改写旧工程。开启后，打开旧工程并保存即可添加预览。需要移除预览时，关闭开关后在当前窗口重新保存，或另存为新文件。Windows 可能保留已缓存的缩略图，实际显示取决于资源管理器的视图和系统设置。
+
 桌面工作台保存以及「文件 → 导出工程文件…」默认生成 `.mgcanvas` ZIP 包。压缩的 `board.json` 保存 `format:"mg-canvas.archive"`、`version:1`、可选名称和一份 `document`。`document` 包含画板结构、文字和资源元数据。图片与附件的原始字节存于 `assets/<资源 ID>.bin`，路径中的资源 ID 按 `encodeURIComponent` 编码。每个资源 ID 对应一个条目，可被多个对象引用。工程打开时校验清单、条目大小与 CRC。
+
+图片和附件条目采用 ZIP 的存储模式。桌面工作台和网页在项目工作线程中编解码，保存时转移资源快照的缓冲区。读取大 ZIP 文件时按条目取数据。可运行 `node --expose-gc scripts/bench-project-archive.ts`，测量小画板、大型清单和两种附件规模的编解码耗时。该基准覆盖文件数据和桌面传输字符串在 Node 中的处理时间。
+
+Windows 工作台的工程保存、自动保存、正常打开和外部修改重读通过二进制 IPC 交换工程内容。手动保存已经绑定的工程时，工作台等待正在写入的检查点，随后由本次原子写入保护恢复。另存时仍会在打开文件选择器前保存恢复检查点。磁盘写入保留修订检查和临时文件同步，恢复文件兼容已有版本。工程打开前校验图片，随后直接用已解码的预览绘制画板。
+
+新版 Windows 恢复文件使用 `MG-CANVAS-RECOVERY/3` 日志，直接保存 ZIP 字节和 UTF-8 草稿。检查点以 SHA-256 校验封装，后续帧可以记录字节变更，或在工程内容相同时只记录草稿。打开时可读取第 1、2、3 版恢复文件。手动保存当前工程时，如果本次编辑已有经校验且不含未提交草稿的检查点，工作台可以直接发布该快照，并重新检查两个磁盘文件的修订。大工程按 4 MiB 分块传入 Windows 原生层，快照收齐后才开始保存。
+
+Windows 磁盘路径可用 `cargo test --release --offline --locked --manifest-path src-tauri/Cargo.toml --bin mg-canvas-desktop bench_native_project_io -- --ignored --nocapture` 单独测量。此基准在临时目录测量 45 MiB ZIP 大小的读盘、恢复检查点、保存变更和复用检查点保存，输出各阶段的中位数。
+
+可在 Windows 上运行 `node --expose-gc scripts/bench-project-tail.ts`，对照整包保存和只重写 ZIP 尾部的实验。样例在临时目录生成，分别带 0、8 和 45 MiB 附件，连续交替修改同一条文字。脚本报告编码耗时、应用层写入量与原生写盘耗时，原型计入旧尾部备份和同步开销。
 
 ## 易读 JSON 工程
 
@@ -50,11 +64,15 @@
 
 普通流程形状可用 `labelDirection:"vertical"` 将 `label` 从上到下排成一列。省略该字段时横排，也可显式写 `"horizontal"`。兼容格式导出在 `flowLabelDirections` 中保存方向，由支持竖排的版本读取。
 
+连线的 `arrow` 可设为 `none`、`start`、`end` 或 `both`。`linePattern` 可选 `solid`（默认实线）、`dashed`（虚线）、`dotted`（点线）或 `dashDot`（点划线）。`arrowhead` 可选 `triangle`（默认实心）、`open`（开放）、`stealth`（燕尾）或 `diamond`（菱形）。ZIP 和易读 JSON 在连线对象上保存线型和箭头形状。兼容 JSON 将两项放在顶层 `connectorStyles` 中，以连线 ID 为键，旧版可按实线和实心箭头显示。
+
 普通流程形状和连线可用 `labelFontSize`（8–72 的整数）设置标签字号，用 `labelFontWeight`（400、500、600、700）设置字重。省略时采用该对象类型的默认样式。兼容 JSON 将这两个字段分别放在按对象 ID 索引的 `flowLabelSizes` 和 `flowLabelWeights` 中。
 
 普通流程形状可以同时设置 `label` 和 `assetId`。添加图片后的节点仍为 `kind:"shape"`，连线使用原来的节点 ID 与端口。读取带节点图片或新增图片格式的工程需要支持相应功能的版本。
 
 普通流程形状、连线和脑图主题可选填 `note`，用于保存多行纯文字备注，最多 4000 个 UTF-16 代码单元。换行写为 `\n`，没有备注时省略字段。ZIP 和易读 JSON 直接保存 `note`。兼容 JSON 的 `flowNotes` 按对象 ID 保存流程节点和连线的备注，`topicNotes` 按脑图 ID、主题 ID 两级保存主题备注。旧版读取兼容 JSON 时可打开图形和标题，备注需要支持该字段的版本。
+
+脑图主题的 `appearance.align` 可选 `left`、`center` 或 `right`。省略时所有层级的节点文字均居中。ZIP 和易读 JSON 直接保存该字段，兼容 JSON 的 `topicAlignments` 按脑图 ID、主题 ID 两级保存手动设置的值。
 
 ## 用 CLI 新建、转换和验证
 

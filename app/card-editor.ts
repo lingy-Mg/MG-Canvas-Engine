@@ -6,8 +6,9 @@ import {MAX_CARD_TEXT} from "../core/card.ts";
 import type {CardObject} from "../core/document.ts";
 import {worldToScreen} from "../core/geometry.ts";
 import type {Camera} from "../core/geometry.ts";
-import {cardInk,cardLayout,cardPadding,cardPlaceholderInk,fittedCard} from "../features/card-content.ts";
+import {cardInk,cardLayout,cardPadding,cardPlaceholderInk,fittedCard,isPlainSticky,withCardPaper} from "../features/card-content.ts";
 import {boundedTextEdit,normalizeBreaks} from "../features/text-layout.ts";
+import {editKey} from "../features/plain-text.ts";
 import {MarkdownField} from "./markdown-field.ts";
 import type {SourceRange} from "./markdown-field.ts";
 import type {CopyCode} from "./code-copy-button.ts";
@@ -19,17 +20,13 @@ import type {FormatCapability,FormatChange,FormatGesture,ScreenArea} from "./tex
 export const cardCapabilities:readonly FormatCapability[]=["background","ink","family","size","bold","italic","strike","underline","align","list","link"];
 export const stickyCapabilities:readonly FormatCapability[]=["size","background","bold","align"];
 export function styledCard(item:CardObject,change:FormatChange):CardObject{
-  if(item.content.kind==="sticky"){
-    const {fontSize,fontWeight,align,background}=change,content={...item.content};
-    if(fontSize!==undefined)content.fontSize=fontSize;
-    if(fontWeight!==undefined)content.fontWeight=fontWeight;
-    if(align!==undefined)content.align=align;
-    return {...item,content,fill:background??item.fill};
-  }
   const {colorMode,background,list:_list,link:_link,...face}=change;
+  const paper=background===undefined?item:withCardPaper(item,background);
+  if(item.content.kind==="sticky"&&!isPlainSticky(paper))delete face.color;
+  if(!colorMode&&!Object.keys(face).length)return paper;
   const content={...item.content,...face};
   if(colorMode==="auto")delete content.color;
-  return {...item,fill:background??item.fill,content};
+  return {...paper,content};
 }
 type Snapshot={item:CardObject;start:number;end:number};
 /** Rich clipboard producers normally supply text/plain. Read HTML-only selections as inert text. */
@@ -71,14 +68,14 @@ export class CardEditor{
   composing=false;private endedAt=-Infinity;
   item:CardObject;
   private changed:()=>void;
-  private finish:(save:boolean,outside:boolean)=>void;
+  private commit:(outside:boolean)=>void;
   private rememberSelection=()=>{
     if(!this.formatted||this.composing||!this.frame.isConnected)return;
     const pos=this.rich.selection();
     if(pos&&(pos.start!==this.last.start||pos.end!==this.last.end)){this.last={item:this.item,...pos};this.changed();}
   };
-  constructor(mount:HTMLElement,item:CardObject,changed:()=>void,finish:(save:boolean,outside:boolean)=>void,copy:CopyCode,at=0){
-    this.item=item;this.last={item,start:at,end:at};this.changed=changed;this.finish=finish;
+  constructor(mount:HTMLElement,item:CardObject,changed:()=>void,commit:(outside:boolean)=>void,copy:CopyCode,at=0){
+    this.item=item;this.last={item,start:at,end:at};this.changed=changed;this.commit=commit;
     const host=objectEditingView(mount);
     this.view=host.card({kind:item.content.kind,changeMode:()=>{
       if(this.composing)return;
@@ -198,14 +195,14 @@ export class CardEditor{
     const cmd=e.ctrlKey||e.metaKey,key=e.key.toLowerCase();
     if(cmd&&key==="s")return;
     e.stopPropagation();
-    if(this.composing||e.isComposing||e.keyCode===229||!cmd&&["enter","escape"].includes(key)&&performance.now()-this.endedAt<45)return;
-    if(key==="escape"||cmd&&key==="enter"){e.preventDefault();this.finish(key==="enter",false);return;}
-    if(cmd&&(key==="z"||key==="y")){e.preventDefault();this.history(key==="y"||e.shiftKey);return;}
-    if(cmd&&(key==="b"||key==="i")){
-      e.preventDefault();
-      if(this.item.content.kind==="markdown")this.markdown({mark:key==="b"?"bold":"italic"});
-      else if(key==="b")this.apply({fontWeight:this.item.content.fontWeight===700?400:700});
+    if(editKey(e,this.composing,!cmd&&performance.now()-this.endedAt<45)==="commit"){
+      e.preventDefault();this.commit(false);return;
     }
+    if(this.composing||e.isComposing||e.keyCode===229)return;
+    if(cmd&&(key==="z"||key==="y")){e.preventDefault();this.history(key==="y"||e.shiftKey);return;}
+    // The workspace dispatches configured format commands in capture phase.
+    // Keep the browser from applying an unbound rich-text shortcut to the DOM.
+    if(cmd&&(key==="b"||key==="i"))e.preventDefault();
   }
   markdown(action:MarkdownAction){
     if(this.composing||this.item.content.kind!=="markdown")return;
@@ -216,7 +213,8 @@ export class CardEditor{
   apply(change:FormatChange,gesture?:FormatGesture){
     if(this.composing)return;
     const pos=this.selection();
-    this.record(styledCard(this.item,change),pos,gesture);this.render(pos.start,pos.end,!gesture);this.changed();
+    const next=styledCard(this.item,change);if(next===this.item)return;
+    this.record(next,pos,gesture);this.render(pos.start,pos.end,!gesture);this.changed();
   }
   dispose(){document.removeEventListener("selectionchange",this.rememberSelection);this.view.close();}
   place(camera:Camera,area:ScreenArea,theme:WorkspaceTheme,backdrop?:string){
@@ -258,7 +256,7 @@ export class CardEditor{
   outside(target:EventTarget|null){
     if(target instanceof Node&&this.frame.contains(target))return false;
     if(this.composing)this.input.blur();
-    this.finish(true,true);return true;
+    this.commit(true);return true;
   }
   result(){return fittedCard(this.item);}
 }

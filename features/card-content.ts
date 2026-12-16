@@ -7,14 +7,18 @@ import {allocateId} from "../core/id.ts";
 import {autoLabelInk,canvasThemes,contrastInk,diagramInk,labelSurface} from "../platform/theme.ts";
 import type {WorkspaceTheme} from "../platform/theme.ts";
 import {standaloneFont,topicMeasureContext} from "../platform/text-metrics.ts";
+import {typesetFormula} from "../platform/mathjax.ts";
+import type {Formula} from "../platform/mathjax.ts";
 import {estimatedTextWidth,normalizeBreaks,textRows} from "./text-layout.ts";
 
-export type InlineMark=Readonly<{kind:"bold"|"italic"|"strike"|"code"|"link"|"escape";open:string;close:string;url?:string}>;
-export type Inline=Readonly<{text:string;at?:number;marks?:readonly InlineMark[];bold?:boolean;italic?:boolean;strike?:boolean;code?:boolean;link?:string}>;
-export type CardBlock=Readonly<{kind:"heading"|"paragraph"|"list"|"quote"|"code"|"space";start:number;end:number;bodyStart:number;bodyEnd:number;runs:readonly Inline[];level?:number;marker?:string}>;
+export type InlineMark=Readonly<{kind:"bold"|"italic"|"strike"|"code"|"link"|"escape"|"math";open:string;close:string;url?:string}>;
+export type Inline=Readonly<{text:string;at?:number;marks?:readonly InlineMark[];bold?:boolean;italic?:boolean;strike?:boolean;code?:boolean;math?:boolean;link?:string}>;
+export type CardBlock=Readonly<{kind:"heading"|"paragraph"|"list"|"quote"|"code"|"math"|"space";start:number;end:number;bodyStart:number;bodyEnd:number;runs:readonly Inline[];level?:number;marker?:string}>;
 type Delimiter={char:string;start:number;end:number;length:number;both:boolean};
 type InlineSpan={start:number;end:number;mark:InlineMark};
-const inlineToken=/\\[!-/:-@[-\x60{-~]|\x60([^\x60\n]+)\x60|\[([^[\]\n]+)\]\(((?:[^()\s]|\([^()\s]*\))+)\)|\*+|_+|~{2,}/g;
+// Consume TeX before Markdown can interpret its underscores, escapes or stars.
+// Dollar pairs cannot touch whitespace inside or start the next currency amount.
+const inlineToken=/(\\\((?:\\[^()]|[^\\\x60\n])+\\\)|(?<!\$)\$(?!\s)(?:\\.|[^\\$\x60\n])+(?<!\s)\$(?![\d$]))|\\[!-/:-@[-\x60{-~]|\x60([^\x60\n]+)\x60|\[([^[\]\n]+)\]\(((?:[^()\s]|\([^()\s]*\))+)\)|\*+|_+|~{2,}/g;
 const punctuation=/[\p{P}\p{S}]/u;
 
 function inlineRuns(text:string,at:number,inherited:readonly InlineMark[]=[]):Inline[]{
@@ -24,9 +28,9 @@ function inlineRuns(text:string,at:number,inherited:readonly InlineMark[]=[]):In
   const bottoms=new Map<string,number>();
   for(const token of text.matchAll(inlineToken)){
     const raw=token[0],index=token.index;
-    if(raw[0]==="\\"||token[1]||token[2]){
-      const mark:InlineMark=raw[0]==="\\"?{kind:"escape",open:"\\",close:""}:
-        token[1]?{kind:"code",open:raw[0],close:raw[0]}:{kind:"link",open:"[",close:"]("+token[3]+")",url:token[3]};
+    if(token[1]||raw[0]==="\\"||token[2]||token[3]){
+      const mark:InlineMark=token[1]?{kind:"math",open:"",close:""}:raw[0]==="\\"?{kind:"escape",open:"\\",close:""}:
+        token[2]?{kind:"code",open:raw[0],close:raw[0]}:{kind:"link",open:"[",close:"]("+token[4]+")",url:token[4]};
       spans.push({start:index,end:index+raw.length,mark});continue;
     }
     const char=raw[0],before=text[index-1]??" ",after=text[index+raw.length]??" ";
@@ -71,6 +75,27 @@ function inlineRuns(text:string,at:number,inherited:readonly InlineMark[]=[]):In
   return runs;
 }
 const fence=/^ {0,3}(`{3,}|~{3,})(.*)$/;
+// Keep the source intact, including indentation and line breaks around display math.
+export function formulaRange(text:string){
+  const raw=text.trim(),n=raw.startsWith("$")&&!raw.startsWith("$$")?1:2;
+  const body=raw.slice(n,-n),start=text.indexOf(raw)+n+body.length-body.trimStart().length;
+  return {start,end:start+body.trim().length};
+}
+export function formulaFor(text:string,display:boolean){
+  const {start,end}=formulaRange(text);
+  return typesetFormula(text.slice(start,end),display);
+}
+function displayEnd(lines:string[],i:number){
+  const open=lines[i].trimStart(),close=open.startsWith("$$")?"$$":open.startsWith("\\[")?"\\]":undefined;
+  if(!close)return;
+  const body=open.slice(2).trimEnd();
+  if(body.endsWith(close)&&body.length>2)return i;
+  if(body)return;
+  for(let j=i+1;j<lines.length;j++){
+    if(lines[j].trim()===close)return j;
+    if(fence.test(lines[j])||/^\s*(?:\$\$|\\\[)/.test(lines[j]))break;
+  }
+}
 /** Offsets address the LF-normalized source, including authored prefixes and fence lines. */
 export function cardBlocks(source:string):CardBlock[]{
   const lines=source.split("\n"),blocks:CardBlock[]=[];
@@ -83,6 +108,12 @@ export function cardBlocks(source:string):CardBlock[]{
       while(i<lines.length){const row=lines[i++];offset+=row.length+1;if(close.test(row))break;body.push(row);}
       const text=body.join("\n"),bodyStart=Math.min(offset-1,start+line.length+1);
       blocks.push({kind:"code",start,end:offset-1,bodyStart,bodyEnd:bodyStart+text.length,runs:[{text,at:bodyStart,code:true}]});continue;
+    }
+    const last=displayEnd(lines,i-1);
+    if(last!==undefined){
+      while(i<=last)offset+=lines[i++].length+1;
+      const end=offset-1,text=source.slice(start,end);
+      blocks.push({kind:"math",start,end,bodyStart:start,bodyEnd:end,runs:[{text,at:start,math:true}]});continue;
     }
     const heading=/^ {0,3}(#{1,6})[ \t]+(.*)$/.exec(line);
     const list=/^([ \t]*)([-*+]|\d+[.)])[ \t]+(.*)$/.exec(line);
@@ -98,11 +129,52 @@ export function cardBlocks(source:string):CardBlock[]{
 }
 export const cardName=(kind:CardKind)=>kind==="sticky"?"便签":"Markdown 文档";
 export const cardPlaceholders={sticky:"写点什么…",markdown:"输入或粘贴 Markdown…"} as const;
+// Stickies keep their literal source, including Markdown syntax and UTF-16 offsets.
+const stickyUrl=/(?<![a-z0-9_@./-])(?:https?:\/\/|www\.)[^\s<>"'`，。；：！？、（）【】《》“”‘’「」…]+/gi;
+function trimUrlEnd(raw:string){
+  const pairs:Record<string,string>={")":"(","]":"[","}":"{"};
+  const balance:Record<string,number>={"(":0,"[":0,"{":0};
+  for(const c of raw){
+    if(c in balance)balance[c]++;
+    else if(pairs[c])balance[pairs[c]]--;
+  }
+  let end=raw.length;
+  while(end){
+    const c=raw[end-1],open=pairs[c];
+    if(open&&balance[open]<0)balance[open]++;
+    else if(!/[.,;:!?]/.test(c))break;
+    end--;
+  }
+  return raw.slice(0,end);
+}
+export function stickyLinkHref(text:string):string|undefined{
+  const www=/^www\./i.test(text);
+  if(!www&&!/^https?:\/\/[^/?#]/i.test(text))return;
+  if(text.length>8192||/[\\\s\x00-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/.test(text))return;
+  let url:URL;
+  try{url=new URL(www?"https://"+text:text);}catch{return;}
+  if(!url.hostname||url.username||url.password||url.href.length>8192)return;
+  if(www&&!/^www\.[^.]+\..+/i.test(url.hostname))return;
+  return url.href;
+}
+function stickyRuns(text:string,start:number):Inline[]{
+  const runs:Inline[]=[];
+  let from=0;
+  for(const match of text.matchAll(stickyUrl)){
+    const link=trimUrlEnd(match[0]);
+    if(!stickyLinkHref(link))continue;
+    if(from<match.index)runs.push({text:text.slice(from,match.index),at:start+from});
+    runs.push({text:link,link,at:start+match.index});
+    from=match.index+link.length;
+  }
+  if(!runs.length||from<text.length)runs.push({text:text.slice(from),at:start+from});
+  return runs;
+}
 function stickyBlocks(source:string):CardBlock[]{
   let start=0;
   return source.split("\n").map(text=>{
     const at=start,end=at+text.length;start=end+1;
-    return {kind:"paragraph",start:at,end,bodyStart:at,bodyEnd:end,runs:[{text,at}]};
+    return {kind:"paragraph",start:at,end,bodyStart:at,bodyEnd:end,runs:stickyRuns(text,at)};
   });
 }
 export function cardTitle(item:CardObject){
@@ -114,7 +186,7 @@ function cardSurface(item:CardObject,theme:WorkspaceTheme,backdrop?:string){
   return item.fill==="transparent"&&backdrop?backdrop:labelSurface(item.fill,theme);
 }
 export function cardInk(item:CardObject,theme:WorkspaceTheme,backdrop?:string){
-  return (item.content.kind==="markdown"&&item.content.color)||diagramInk(cardSurface(item,theme,backdrop),theme);
+  return ((item.content.kind==="markdown"||isPlainSticky(item))&&item.content.color)||diagramInk(cardSurface(item,theme,backdrop),theme);
 }
 export function cardPlaceholderInk(item:CardObject,theme:WorkspaceTheme,backdrop?:string){
   const surface=cardSurface(item,theme,backdrop);
@@ -130,7 +202,7 @@ export function runFont(style:CardStyle,block:CardBlock,run:Inline){
   if(run.code)return (style.italic||run.italic?"italic ":"")+weight+" "+size+'px Consolas, "Cascadia Mono", monospace';
   return standaloneFont(size,{fontFamily:style.fontFamily,fontWeight:weight,italic:style.italic||run.italic});
 }
-export type CardGlyphs=Readonly<{text:string;at:number;marker?:true;x:number;baseline:number;width:number;font:string;size:number;link?:boolean;strike?:boolean;underline?:boolean}>;
+export type CardGlyphs=Readonly<{text:string;at:number;marker?:true;x:number;baseline:number;width:number;font:string;size:number;link?:string;strike?:boolean;underline?:boolean;formula?:Formula}>;
 type Band=Readonly<{x:number;y:number;width:number;height:number}>&(
   Readonly<{kind:"quote"}>|Readonly<{kind:"code";bodyStart:number;bodyEnd:number;rightPadding:number}>
 );
@@ -158,21 +230,33 @@ export function cardLayout(item:Pick<CardObject,"content"|"width"|"label">):Card
     if(block.kind==="space"){y+=line*.58;blocks.push({start:block.start,top,bottom:y});continue;}
     if(block.kind==="heading"&&y>pad)y+=size*.23;
     if(block.kind==="code")y+=size*.5;
-    let x=0,lineStart=glyphs.length;
+    const ascent=(line-size)/2+size*.85;
+    let x=0,lineStart=glyphs.length,above=0,below=0;
     function endLine(){
-      const shift=style.align==="right"?room-x:style.align==="center"?(room-x)/2:0;
-      if(shift>0)for(let j=lineStart;j<glyphs.length;j++)glyphs[j]={...glyphs[j],x:glyphs[j].x+shift};
-      y+=line;x=0;lineStart=glyphs.length;
+      const shift=block.kind==="math"||style.align==="center"?(room-x)/2:style.align==="right"?room-x:0;
+      if(above||shift>0)for(let j=lineStart;j<glyphs.length;j++){
+        const g=glyphs[j];glyphs[j]={...g,x:g.x+(g.marker?0:Math.max(0,shift)),baseline:g.baseline+above};
+      }
+      y+=line+above+below;x=above=below=0;lineStart=glyphs.length;
     }
     if(block.marker)glyphs.push({text:block.marker,at:block.bodyStart,marker:true,x:Math.max(pad,left-size*1.4),baseline:y+size*1.05,width:size,font:runFont(style,block,{text:block.marker}),size});
-    lineStart=glyphs.length;
     for(const run of block.runs){
       const font=runFont(style,block,run);
       let at=run.at??block.bodyStart;
+      const formula=run.math&&formulaFor(run.text,block.kind==="math");
+      if(formula){
+        const scale=Math.min(size/1000,room/formula.width),w=formula.width*scale;
+        if(x>0&&x+w>room)endLine();
+        const gap=size*(block.kind==="math"?.45:.15);
+        above=Math.max(above,-formula.top*scale+gap-ascent);
+        below=Math.max(below,(formula.height+formula.top)*scale+gap-(line-ascent));
+        glyphs.push({text:run.text,at,x:textLeft+x,baseline:y+ascent,width:w,font,size,formula});
+        x+=w;continue;
+      }
       const measure=cardMeasure(ctx,font,size);
       const add=(s:string,w:number)=>{
-        glyphs.push({text:s,at,x:textLeft+x,baseline:y+(line-size)/2+size*.85,width:w,font,size,
-          ...(run.link?{link:true}:{}),...(run.strike||style.strike?{strike:true}:{}),...(style.underline?{underline:true}:{})});x+=w;at+=s.length;
+        glyphs.push({text:s,at,x:textLeft+x,baseline:y+ascent,width:w,font,size,
+          ...(run.link?{link:run.link}:{}),...(run.strike||style.strike?{strike:true}:{}),...(style.underline?{underline:true}:{})});x+=w;at+=s.length;
       };
       for(const token of run.text.match(wordParts)??[]){
         if(token==="\n"){endLine();at++;continue;}
@@ -200,6 +284,13 @@ export function cardLayout(item:Pick<CardObject,"content"|"width"|"label">):Card
 export function cardDisplayLayout(item:CardObject):CardLayout{
   return cardLayout(item.label?item:{...item,label:cardPlaceholders[item.content.kind]});
 }
+/** Only painted link runs are clickable. A wrapped URL retains its full original text. */
+export function stickyLinkAt(item:CardObject,point:Point):string|undefined{
+  if(item.content.kind!=="sticky"||!item.label||point.x<0||point.y<0||point.x>=item.width||point.y>=item.height)return;
+  for(const g of cardLayout(item).glyphs){
+    if(g.link&&point.x>=g.x&&point.x<g.x+g.width&&point.y>=g.baseline-g.size*1.1&&point.y<g.baseline+g.size*.4)return g.link;
+  }
+}
 /** A source position under the painted glyphs, in the card's own coordinates. */
 export function cardOffsetAt(item:CardObject,point:Point,inkOnly=false):number|undefined{
   const layout=cardDisplayLayout(item),row=layout.blocks.find(b=>point.y<b.bottom)??layout.blocks.at(-1);
@@ -207,7 +298,9 @@ export function cardOffsetAt(item:CardObject,point:Point,inkOnly=false):number|u
   for(const glyph of layout.glyphs){
     if(row&&(glyph.baseline<row.top||glyph.baseline>row.bottom))continue;
     const dx=Math.max(0,glyph.x-point.x,point.x-glyph.x-glyph.width);
-    const dy=Math.abs(point.y-(glyph.baseline-glyph.size*.32));
+    const f=glyph.formula,scale=f?glyph.width/f.width:0;
+    const dy=f?Math.max(0,glyph.baseline+f.top*scale-point.y,point.y-glyph.baseline-(f.top+f.height)*scale):
+      Math.abs(point.y-(glyph.baseline-glyph.size*.32));
     if(inkOnly&&(dx>2||dy>glyph.size*.7))continue;
     const distance=Math.max(0,dy-glyph.size*.5)*item.width+dx;
     if(distance<best){nearest=glyph;best=distance;}
@@ -215,6 +308,7 @@ export function cardOffsetAt(item:CardObject,point:Point,inkOnly=false):number|u
   if(!nearest)return inkOnly?undefined:row?.start??0;
   if(!item.label)return 0;
   const g=nearest;
+  if(g.formula)return g.at+formulaRange(g.text).end;
   if(g.marker||point.x<=g.x)return g.at;
   if(point.x>=g.x+g.width)return g.at+g.text.length;
   const ctx=topicMeasureContext();if(ctx)ctx.font=g.font;
@@ -233,14 +327,27 @@ export const initialStickyBox=Object.freeze({width:216,height:188});
 export const initialDocumentBox=Object.freeze({width:470,height:240});
 export const initialCardFontSizes={sticky:19,markdown:16} as const;
 export const defaultStickyFill="#f9e7a6",defaultMarkdownFill="#fcfdff";
+// A new text note starts one line tall. Changing paper later keeps the user's box.
+const plainWidth=360,plainSize=initialCardFontSizes.sticky;
+export const initialPlainStickyBox=Object.freeze({width:plainWidth,height:Math.ceil(2*cardPadding("sticky",plainWidth,plainSize)+plainSize*1.5)});
+export function isPlainSticky(item:CardObject){
+  return item.content.kind==="sticky"&&item.fill==="transparent"&&item.strokeWidth===0;
+}
+export function withCardPaper(item:CardObject,fill:string):CardObject{
+  if(item.content.kind==="sticky"){
+    if(fill==="transparent"&&!isPlainSticky(item))return {...item,fill,strokeWidth:0};
+    if(fill!=="transparent"&&isPlainSticky(item))return {...item,fill,strokeWidth:1};
+  }
+  return item.fill===fill?item:{...item,fill};
+}
 export function fittedCard(item:CardObject):CardObject{
   const height=Math.max(item.height,cardLayout(item).height);return height===item.height?item:{...item,height};
 }
 function cardDraft(kind:CardKind,at:Point,label:string,fill:string):CardObject{
   if(label.length>MAX_CARD_TEXT)throw new Error("内容超过 256 Ki 个字符");
-  const note=kind==="sticky";
-  return {id:allocateId(kind),kind:"shape",shape:"rect",at:gridPoint(at),...(note?initialStickyBox:initialDocumentBox),rotation:0,
-    cornerRadius:note?3:5,fill,stroke:note?"#be9b50":"#b7c5d9",strokeWidth:1,
+  const note=kind==="sticky",plain=note&&fill==="transparent";
+  return {id:allocateId(kind),kind:"shape",shape:"rect",at:gridPoint(at),...(plain?initialPlainStickyBox:note?initialStickyBox:initialDocumentBox),rotation:0,
+    cornerRadius:note?3:5,fill,stroke:note?"#be9b50":"#b7c5d9",strokeWidth:plain?0:1,
     label,content:{kind,fontSize:initialCardFontSizes[kind]}};
 }
 export function newCard(kind:CardKind,at:Point,source="",fill=kind==="sticky"?defaultStickyFill:defaultMarkdownFill):CardObject{

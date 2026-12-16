@@ -12,7 +12,7 @@ import {saveText} from "../features/standalone.ts";
 import {boundedTextEdit,estimatedTextWidth,graphemePrefix,textRows} from "../features/text-layout.ts";
 import {limitTextInput} from "../app/text-editor.ts";
 import {encodeProject,decodeProject} from "../platform/project.ts";
-import {centeredNodeRuns,nodeTextRows} from "../renderers/canvas2d/node-text.ts";
+import {nodeTextRuns,nodeTextRows} from "../renderers/canvas2d/node-text.ts";
 import {buildScene,hitTest} from "../scene/board.ts";
 import {SceneProjection} from "../scene/projector.ts";
 import {EditorSession} from "../session/editor.ts";
@@ -83,7 +83,7 @@ test("flow wrapping preserves real shaped-run advance and ink overhang, optical 
   const large=(s:string)=>metrics(s.includes("👩")?60:split(s).length*8);
   assert.deepEqual(nodeTextRows("👩‍💻",16,2,large),["…"]);assert.deepEqual(nodeTextRows("👩‍💻",2,2,large),[]);
   assert.deepEqual(nodeTextRows("\n甲\n\n乙\n",42,10,metric),["","甲","","乙",""]);
-  const one=centeredNodeRuns(["甲"],16,20,metric)[0],before=centeredNodeRuns(["","甲"],16,20,metric)[0];
+  const one=nodeTextRuns(["甲"],16,20,metric)[0],before=nodeTextRuns(["","甲"],16,20,metric)[0];
   assert.equal(before.baseline-one.baseline,10);
 });
 test("long measured paragraphs use row-local probes and preserve the entire grapheme stream",()=>{

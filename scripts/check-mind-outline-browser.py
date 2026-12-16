@@ -92,6 +92,8 @@ def check(page, preview, shots):
     expect(row("root")).to_be_focused()
     expect(row("dup-a")).to_have_count(0)
     expect(panel).to_be_hidden()
+    # Let content-visibility replace the rows' intrinsic estimates before measuring.
+    page.evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
     tree_box = tree.bounding_box()
     page.locator("#toggle-mind-properties").click()
     expect(panel).to_be_visible()
@@ -115,10 +117,26 @@ def check(page, preview, shots):
     expect(row("booking").locator(".mind-outline-caption")).to_have_text("预约管理已调整")
     assert current()["topics"]["booking"]["text"] == "预约管理已调整"
     row("booking").press("F2")
-    field.fill("取消此次改字")
+    field.fill("保留此次改字")
     field.press("Escape")
+    expect(row("booking")).to_be_focused()
+    expect(row("booking").locator(".mind-outline-caption")).to_have_text("保留此次改字")
+    row("booking").press("Control+z")
     expect(row("booking").locator(".mind-outline-caption")).to_have_text("预约管理已调整")
 
+    before_add = current()
+    row("booking").press("Enter")
+    field.press("Escape")
+    expect(field).to_be_hidden()
+    assert current() == before_add
+    row("booking").press("Enter")
+    field.fill("本次只加一项")
+    field.press("Escape")
+    expect(field).to_be_hidden()
+    added_row = tree.get_by_role("treeitem", name="本次只加一项", exact=True)
+    expect(added_row).to_be_focused()
+    added_row.press("Control+z")
+    assert current() == before_add
     row("booking").press("Enter")
     field.fill("跟进一")
     field.press("Enter")

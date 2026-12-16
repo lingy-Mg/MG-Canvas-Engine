@@ -4,7 +4,7 @@ import {boxBounds,gridPoint,gridSize} from "../core/geometry.ts";
 
 export type ImageTransform=Readonly<{
   x:number;y:number;width?:number;height?:number;imageRotation?:number;
-  lockRatio?:boolean;imageNaturalRatio?:boolean;ratioDriver?:"width"|"height";
+  lockRatio?:boolean;imageNaturalRatio?:boolean;ratioDriver?:"width"|"height";imageScale?:number;
 }>;
 
 /** Derive the other side from the committed geometry or the original bitmap. */
@@ -21,7 +21,10 @@ export function planImageTransform(doc:BoardDocument,item:ImageObject,values:Ima
   const rotation=values.imageRotation??item.rotation,lock=values.lockRatio??(item.lockAspect!==false);
   if(!isImageAsset(asset)||!isBox({at,width,height,rotation}))return;
   const natural=values.imageNaturalRatio===true;
-  if(natural||lock&&(width!==item.width||height!==item.height)){
+  if(values.imageScale!==undefined){
+    // Absolute scale refers to the source pixels. Leave the user's aspect-lock preference intact.
+    width=gridSize(asset.pixelWidth*values.imageScale);height=gridSize(asset.pixelHeight*values.imageScale);
+  }else if(natural||lock&&(width!==item.width||height!==item.height)){
     const driver=values.ratioDriver??(!natural&&width===item.width?"height":"width");
     if(driver==="height")width=imageCompanion(item,asset,driver,height,natural);
     else height=imageCompanion(item,asset,driver,width,natural);

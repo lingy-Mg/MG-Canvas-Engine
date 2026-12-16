@@ -1,4 +1,5 @@
-import type {MarkdownAction,MarkdownState} from "../features/markdown-format.ts";
+import type {Shortcuts} from "./shortcuts.ts";
+import type {MarkdownAction,MarkdownState,MarkdownBlock} from "../features/markdown-format.ts";
 import type {History} from "../core/history.ts";
 import type {TextFamily,TextWeight} from "../core/text-style.ts";
 import {objectEditingView} from "./object-editing-view.ts";
@@ -20,6 +21,10 @@ export function formatSeries(gesture:FormatGesture|undefined,head:History){
 /** The caller owns selection, its supported properties and the editing transaction. */
 type FormatLayout="text"|"sticky"|"markdown"|"table";
 export type FormatTarget=Readonly<{id:string;layout?:FormatLayout;markdown?:MarkdownState;command?:(action:MarkdownAction)=>void;capabilities:readonly FormatCapability[];values:FormatValues;apply:(change:FormatChange,gesture?:FormatGesture)=>void;focus:()=>void;composing?:boolean;backgroundColors?:readonly string[]}>;
+export function toggleFace(target:FormatTarget,key:"bold"|"italic"|"underline"|"strike"):FormatChange{
+  if(key==="bold")return {fontWeight:target.values.fontWeight<600?700:!target.layout||target.layout==="text"?500:400};
+  return {[key]:!target.values[key]};
+}
 export type ScreenArea=Readonly<{left:number;top:number;right:number;bottom:number}>;
 export type AnchoredFormatTarget=Readonly<{target:FormatTarget;anchor:ScreenArea}>;
 /** Adapters return a target only while their own selection or editor is active. */
@@ -35,7 +40,6 @@ export class TextFormatBar{
   readonly root:HTMLElement;
   private view:ObjectEditingView;
   private strip:HTMLElement;
-  private readonly layerOrder:HTMLButtonElement;
   private back:HTMLButtonElement;
   private forward:HTMLButtonElement;
   private popup:HTMLElement;
@@ -55,6 +59,17 @@ export class TextFormatBar{
   private object=false;
   private open?:OpenOptions;
   propertiesEnabled=true;
+  private panelOpen=false;
+  get inspectorOpen(){return this.panelOpen;}
+  set inspectorOpen(open:boolean){
+    if(this.panelOpen===open)return;
+    // A resize or Alt+F10 can remove the trigger while a quick colour or font menu is open.
+    this.close();
+    this.panelOpen=open;
+    this.strip.scrollLeft=0;
+  }
+  /** Desktop commands and context menus address the same live fields in the side panel. */
+  showPropertySection?:(key:string)=>boolean;
   private handles:readonly {x:number;y:number}[]=[];
   private overlapsTopic?:(area:ScreenArea)=>boolean;
   private target?:FormatTarget;
@@ -64,14 +79,15 @@ export class TextFormatBar{
   docked=false;
   sheet=false;
   private history:(redo:boolean)=>boolean;
-  constructor(mount:HTMLElement,fields:HTMLElement,history:(redo:boolean)=>boolean){
+  private shortcuts:()=>Shortcuts;
+  constructor(mount:HTMLElement,fields:HTMLElement,history:(redo:boolean)=>boolean,shortcuts:()=>Shortcuts){
+    this.shortcuts=shortcuts;
     this.mount=mount;
     this.mindDock=mount.querySelector<HTMLElement>("#mind-tools")!;
     this.mindTools=mount.querySelector<HTMLElement>("#mind-format-tools")!;
     this.fields=fields;this.history=history;this.view=objectEditingView(mount);
     this.root=this.view.layer.querySelector<HTMLElement>("#text-format-bar")!;
     const root=this.root,strip=this.strip=root.querySelector<HTMLElement>(".format-strip")!;
-    this.layerOrder=root.querySelector<HTMLButtonElement>("#layer-order")!;
     [this.back,this.forward]=Array.from(root.querySelectorAll<HTMLButtonElement>(".format-scroll"));
     this.extras=root.querySelector<HTMLElement>(".format-extras")!;
     this.popup=root.querySelector<HTMLElement>("#format-options")!;
@@ -92,8 +108,12 @@ export class TextFormatBar{
       if(this.open&&!root.contains(target)&&!fields.contains(target)&&!this.mindTools.contains(target))this.close();
     },{capture:true,signal});
     document.addEventListener("keydown",event=>{
-      if(event.key==="Escape"&&this.open&&!event.isComposing&&!this.target?.composing){
+      if(event.key==="Escape"&&this.open&&!event.isComposing&&event.keyCode!==229&&!this.target?.composing){
         event.preventDefault();event.stopPropagation();
+        if(this.open.key==="link"){
+          const address=this.popup.querySelector<HTMLInputElement>('input[name="url"]');
+          if(address&&address.value!==address.defaultValue){address.focus({preventScroll:true});return;}
+        }
         const {trigger,context}=this.open,returnFocus=root.contains(document.activeElement)||fields.contains(document.activeElement)||
           this.mindTools.contains(document.activeElement);
         this.close();
@@ -141,19 +161,20 @@ export class TextFormatBar{
       first?.focus();return Boolean(first);
     }
     if(this.root.hidden||this.target?.composing)return false;
-    const first=visibleControls(this.strip)[0]??(this.layerOrder.hidden?undefined:this.layerOrder);
+    const first=visibleControls(this.strip)[0];
     first?.focus();return Boolean(first);
   }
   private historyKey(event:KeyboardEvent){
-    if(event.isComposing||this.target?.composing||event.keyCode===229||event.altKey||!(event.ctrlKey||event.metaKey))return false;
-    const key=event.key.toLowerCase();if(key!=="z"&&key!=="y")return false;
-    if(!this.history(key==="y"||event.shiftKey))return false;
+    if(event.isComposing||this.target?.composing||event.keyCode===229)return false;
+    const action=this.shortcuts().match(event);
+    if(action!=="undo"&&action!=="redo"||!this.history(action==="redo"))return false;
     event.preventDefault();event.stopPropagation();return true;
   }
   register(read:FormatReader){this.readers.add(read);return ()=>this.readers.delete(read);}
   bindEditor(editor:EditorSession){bindPropertyEditor(editor,this.view.properties);}
   activeTarget(){for(const read of this.readers){const active=read();if(active)return active;}}
-  get hasTools(){return !this.layerOrder.hidden||Boolean(this.sections.length||this.actions.length);}
+  get hasTools(){return this.actions.some(a=>!a.hidden)||this.toolbarSections.some(s=>s.parts.some(p=>!p.hidden));}
+  private get toolbarSections(){return this.showPropertySection?[]:this.sections;}
   get objectSections(){return this.sections.filter(section=>section.parts.some(part=>!part.hidden));}
   close(){
     if(!this.open)return;
@@ -185,22 +206,41 @@ export class TextFormatBar{
   private markdown=(command:MarkdownAction)=>{
     const t=this.target;if(!t||t.composing)return;this.close();t.command?.(command);t.focus();
   };
+  formatShortcut(action:string){
+    const target=this.target,key=action.slice(7);
+    if(!target||target.composing)return false;
+    if(key==="bold"||key==="italic"||key==="underline"||key==="strike"){
+      if(!target.capabilities.includes(key))return false;
+      if(target.layout==="markdown"&&key!=="underline")this.markdown({mark:key});
+      else this.apply(toggleFace(target,key));
+    }else if(key==="left"||key==="center"||key==="right"){
+      if(!target.capabilities.includes("align"))return false;
+      this.apply({align:key});
+    }else if(key==="larger"||key==="smaller"){
+      if(!target.capabilities.includes("size"))return false;
+      this.apply({fontSize:target.values.fontSize+(key==="larger"?1:-1)});
+    }else if(target.layout==="markdown")this.markdown({block:key as MarkdownBlock});
+    else return false;
+    return true;
+  }
   private renderControls(force=false){
     if(this.view.signal.aborted)return;
     const t=this.target;
-    const signature=JSON.stringify([this.object,this.dockProperties,t?.id,t?.layout,t?.values,t?.capabilities,t?.backgroundColors,t?.markdown,t?.composing,
+    const signature=JSON.stringify([this.object,this.dockProperties,this.panelOpen,t?.id,t?.layout,t?.values,t?.capabilities,t?.backgroundColors,t?.markdown,t?.composing,
       this.open?.key,this.open?.fields,this.sections.map(section=>section.parts.every(part=>part.hidden)),this.actions.map(action=>action.hidden)]);
     if(!force&&this.signature===signature)return;
     this.signature=signature;
-    this.view.toolbar({target:t,sections:this.sections,actions:this.actions,mindDock:this.dockProperties,open:this.open?.key,fieldsOpen:Boolean(this.open?.fields),
-      apply:this.apply,markdown:this.markdown,menu:this.menu,history:this.history});
+    // Keep the live target for shortcuts even when the inspector owns its appearance controls.
+    this.view.toolbar({target:this.panelOpen&&!t?.markdown?undefined:t,inspectorOpen:this.panelOpen,
+      sections:this.toolbarSections,actions:this.actions,mindDock:this.dockProperties,open:this.open?.key,fieldsOpen:Boolean(this.open?.fields),
+      apply:this.apply,markdown:this.markdown,menu:this.menu,cancelMenu:()=>{this.close();this.target?.focus();},history:this.history});
   }
   configure(owner:string,sections:ObjectSection[],actions:HTMLElement[]=[],mindDock=false){
     const newOwner=owner!==this.owner||mindDock!==this.dockProperties;
     const previous=!newOwner&&this.open?.fields?this.open:undefined;
     if(newOwner||this.open?.fields&&!previous?.context)this.close();
     this.owner=owner;this.dockProperties=mindDock;
-    this.sections=sections.sort((a,b)=>Number(a.key==="geometry")-Number(b.key==="geometry"));
+    this.sections=sections;
     this.actions=actions;this.renderControls(true);
     if(newOwner)this.strip.scrollLeft=0;
     if(previous?.context){
@@ -216,6 +256,7 @@ export class TextFormatBar{
     return host.querySelector<HTMLButtonElement>(`button[data-menu="${CSS.escape(key)}"]`);
   }
   openObjectSection(key:string){
+    if(this.showPropertySection)return this.showPropertySection(key);
     if(this.dockProperties?this.mindDock.hidden:this.root.hidden||!this.object)return false;
     const button=this.sectionButton(key);
     if(!button)return false;
@@ -225,6 +266,7 @@ export class TextFormatBar{
   }
   openContextSection(section:ObjectSection,point:Point,focus:()=>void){
     this.close();
+    if(this.showPropertySection){this.showPropertySection(section.key);return;}
     this.open={key:section.key,fields:true,context:{point,focus}};
     this.openFields(section.key,section.label);
     this.placeContext();
@@ -267,8 +309,13 @@ export class TextFormatBar{
     this.present("object","所选对象工具",anchor,viewport);
   }
   show(target:FormatTarget,anchor:ScreenArea,viewport:ScreenArea){
-    if(this.target?.id!==target.id||this.target?.layout!==target.layout){this.close();this.strip.scrollLeft=0;}
+    if(this.target?.id!==target.id||this.target?.layout!==target.layout||Boolean(this.target?.markdown)!==Boolean(target.markdown)){
+      this.close();this.strip.scrollLeft=0;
+    }
     this.object=false;this.target=target;this.handles=[];this.overlapsTopic=undefined;
+    if(this.panelOpen&&!target.markdown){
+      this.present("object","所选对象工具",anchor,viewport);return;
+    }
     const label=target.layout==="markdown"?"Markdown 文档格式":target.layout==="sticky"?"便签格式":target.layout==="table"?"表格文字格式":"文字格式";
     this.present(target.layout??"generic",label,anchor,viewport);
   }
@@ -278,9 +325,9 @@ export class TextFormatBar{
     if(this.strip.getAttribute("aria-label")!==label)this.strip.setAttribute("aria-label",label);
     this.root.hidden=!this.docked&&(anchor.right<viewport.left||anchor.left>viewport.right||anchor.bottom<viewport.top||anchor.top>viewport.bottom);
     if(this.root.hidden){this.placeContext();return;}
-    this.extras.hidden=!this.propertiesEnabled||!this.actions.some(a=>!a.hidden)&&!this.sections.some(s=>s.parts.some(p=>!p.hidden));
+    this.extras.hidden=!this.propertiesEnabled||!this.hasTools;
     if(this.open?.fields&&this.open.trigger&&!this.open.trigger.getClientRects().length)this.close();
-    if(this.object&&this.extras.hidden&&this.layerOrder.hidden){this.root.hidden=true;return;}
+    if(layout==="object"&&this.extras.hidden){this.root.hidden=true;return;}
     this.renderControls();this.place();this.placeContext();
   }
   private placePopup(x:number,y:number,barHeight:number,bar=this.root,strip=this.strip){
@@ -316,16 +363,21 @@ export class TextFormatBar{
   private place(){
     const a=this.anchor,v=this.viewport;if(!a||!v)return;
     const margin=6,gap=12,usable=Math.max(1,v.right-v.left-2*margin);
-    this.root.style.maxWidth=Math.min(usable,1040)+"px";
+    // Desktop tools share a CSS row with navigation. Menus still use the unobstructed canvas.
+    const topBar=Boolean(this.showPropertySection);
+    if(!topBar)this.root.style.maxWidth=Math.min(usable,1040)+"px";
     const sheet=Boolean(this.sheet&&this.open?.fields&&this.open.trigger);
     const docked=this.docked||sheet;
     this.root.toggleAttribute("data-sheet-open",sheet);
     this.root.toggleAttribute("data-docked",docked);
-    const scrollCapacity=this.root.clientWidth-this.sheetClose.offsetWidth-this.layerOrder.offsetWidth;
+    const scrollCapacity=this.root.clientWidth-this.sheetClose.offsetWidth;
     const overflow=this.strip.scrollWidth>scrollCapacity+1;
     if(this.back.hidden===overflow)this.back.hidden=this.forward.hidden=!overflow;
     if(overflow)this.updateScroll();
     const w=this.root.offsetWidth??270,h=this.root.offsetHeight??38;
+    if(topBar){
+      this.placePopup(this.root.offsetLeft,this.root.offsetTop,h);return;
+    }
     if(docked){
       const x=v.left+margin;
       const y=Math.max(v.top+margin,v.bottom-margin-h);

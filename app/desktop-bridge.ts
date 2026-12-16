@@ -8,18 +8,23 @@ import {readProjectNames} from "../platform/project.ts";
 import type {WorkspaceSource} from "./workspace-source.ts";
 import type {MindMapExportFormat} from "./mindmap-export.ts";
 import {isAndroidApp} from "./android-files.ts";
+import type desktopLinks from "./desktop-links.json";
 
-type Job={id:string;action:string;args:unknown};
+type Job={id:string;action:string;args:unknown;data?:Promise<Blob>;recovery?:Promise<Blob>};
 type Invoke=typeof invoke;
-export type DesktopRecovery=Readonly<{encoded:string;draft?:unknown;copyOnly:boolean}>;
+export type DesktopRecovery=Readonly<{read:()=>string|Blob|Promise<Blob>;draft?:unknown;copyOnly:boolean}>;
 export type DesktopDraft=Readonly<{id:string;modified:number}>;
-export type DesktopOpen=Readonly<{fileName:string;encoded?:string;fileId:string;recovery?:DesktopRecovery;restoreLast?:boolean;firstFrame?:boolean}>;
+export type DesktopOpen=Readonly<{fileName:string;encoded?:string;read?:()=>Promise<Blob>;fileId:string;recovery?:DesktopRecovery;restoreLast?:boolean;firstFrame?:boolean;tailSave?:boolean}>;
 export type DesktopSaveMode="current"|"choose"|"desktop"|"automatic";
-export type DesktopSavedProject=Readonly<{fileId:string;fileName:string;filePath:string;renameError?:string}>;
-type DesktopProjectUpdate={kind:"current"}|{kind:"changed";revision:string;encoded?:string}|{kind:"invalid";revision:string};
+export type DesktopSavedProject=Readonly<{fileId:string;fileName:string;filePath:string;renameError?:string;tailSave?:boolean}>;
+type CheckpointSaved=Readonly<{warning:string|null;checkpoint:string|null;needsArchive?:boolean}>;
+type DesktopProjectUpdate={kind:"current"}|{kind:"changed";revision:string;hasData?:boolean}|{kind:"invalid";revision:string};
 type DesktopProjectUpdateRequest={kind:"probe";read:boolean;rejected?:string}|{kind:"accept";revision:string};
-export type DesktopProjectPreferences=Readonly<{openMode:"newWindow"|"reuseWindow";startup:"blank"|"lastProject";recentProjects?:readonly string[]}>;
+export type DesktopProjectPreferences=Readonly<{openMode:"newWindow"|"reuseWindow";startup:"blank"|"lastProject";blankStart:boolean;recentProjects?:readonly string[];
+  fileIcon:"branch"|"face"|"tag";thumbnails:boolean;fileDisplayInstalled:boolean}>;
 export type DesktopPreferenceChange=
+  {key:"fileIcon";value:DesktopProjectPreferences["fileIcon"]}|
+  {key:"thumbnails";value:boolean}|
   {key:"openMode";value:DesktopProjectPreferences["openMode"]}|
   {key:"startup";value:DesktopProjectPreferences["startup"]};
 type Hooks={
@@ -27,14 +32,18 @@ type Hooks={
   ready:Promise<void>;
   tools:CanvasTools;
   open:(project:DesktopOpen)=>Promise<CanvasToolPayload>;
+  invitation?:()=>Promise<void>;
   snapshot:()=>CanvasToolPayload|Promise<CanvasToolPayload>;
 };
 
-async function dispatch(job:Job,hooks:Hooks):Promise<CanvasToolPayload>{
+async function dispatch(job:Job,hooks:Hooks,transport:Invoke):Promise<CanvasToolPayload>{
   const args=job.args;
   try{
     if(!isRecord(args))return {ok:false,code:"INVALID",message:"桌面请求必须提供参数对象。"};
     switch(job.action){
+      case "invitation":
+        await hooks.invitation?.();
+        return {ok:true};
       case "tools":return {ok:true,tools:hooks.tools.listTools()};
       case "call":
         if(typeof args.name!=="string")return {ok:false,code:"INVALID",message:"桌面请求缺少工具名称。"};
@@ -42,10 +51,22 @@ async function dispatch(job:Job,hooks:Hooks):Promise<CanvasToolPayload>{
       case "open":{
         const {fileName}=readProjectNames(args);
         const encoded=typeof args.encoded==="string"?args.encoded:undefined;
+        const fileId=args.fileId;
+        if(!fileName||typeof fileId!=="string")
+          return {ok:false,code:"INVALID",message:"桌面打开请求缺少项目名称或内容。"};
         const entry=args.recovery;
-        const recovery=isRecord(entry)&&typeof entry.encoded==="string"?{encoded:entry.encoded,draft:entry.draft??undefined,copyOnly:entry.copyOnly===true}:undefined;
-        if(!fileName||typeof args.fileId!=="string"||encoded===undefined&&!recovery)return {ok:false,code:"INVALID",message:"桌面打开请求缺少项目名称或内容。"};
-        return await hooks.open({fileName,encoded,fileId:args.fileId,recovery,restoreLast:args.restoreLast===true,firstFrame:args.firstFrame===true});
+        let recovery:DesktopRecovery|undefined;
+        if(isRecord(entry)){
+          const previous=entry.encoded;
+          const read=entry.hasData===true?()=>job.recovery??=readDesktopProjectData(fileId,undefined,transport,true):
+            typeof previous==="string"?()=>previous:undefined;
+          if(read)recovery={read,draft:entry.draft??undefined,copyOnly:entry.copyOnly===true};
+        }
+        if(encoded===undefined&&!recovery&&args.hasData!==true)
+          return {ok:false,code:"INVALID",message:"桌面打开请求缺少项目名称或内容。"};
+        // If the editor remounts before acknowledging the job, reuse the delivered file.
+        const read=args.hasData===true?()=>job.data??=readDesktopProjectData(fileId,undefined,transport):undefined;
+        return await hooks.open({fileName,encoded,read,fileId,recovery,restoreLast:args.restoreLast===true,firstFrame:args.firstFrame===true,tailSave:args.tailSave===true});
       }
       case "snapshot":return hooks.snapshot();
       default:return {ok:false,code:"INVALID",message:"未知的桌面操作。"};
@@ -82,7 +103,7 @@ export function createDesktopBridge(transport:Invoke){
           if(!pending.result){
             if(!receiver?.ready)break;
             const current=receiver.hooks;
-            try{pending.result=await dispatch(pending.job,current);}
+            try{pending.result=await dispatch(pending.job,current,transport);}
             catch(error){
               if(current.signal.aborted&&error===current.signal.reason)continue;
               throw error;
@@ -126,13 +147,16 @@ export const usesNativeWorkspace=(source:WorkspaceSource)=>source.kind==="local"
 export const usesWindowsProjectFiles=()=>/^Win/i.test(navigator.platform)||/Windows NT/i.test(navigator.userAgent);
 export const getDesktopVersion=getVersion;
 export const isNewNativeWindow=()=>getCurrentWindow().label.startsWith("project-");
+export const isPracticeWindow=()=>getCurrentWindow().label.startsWith("project-practice-");
 export const minimizeDesktopWindow=()=>getCurrentWindow().minimize();
 export const desktopMaximized=()=>getCurrentWindow().isMaximized();
 export const toggleDesktopMaximized=()=>getCurrentWindow().toggleMaximize();
 export const setDesktopTheme=(theme:"light"|"dark"|null)=>getCurrentWindow().setTheme(theme);
 export const attachDesktopBridge=createDesktopBridge(invoke);
-export const newDesktopProject=()=>invoke<void>("desktop_new_project");
+export const newDesktopProject=(practice=false)=>invoke<void>("desktop_new_project",{practice});
 export const closeDesktopProject=()=>invoke<void>("desktop_close_project");
+export const openDesktopLink=(resource:keyof typeof desktopLinks)=>invoke<void>("desktop_open_link",{resource});
+export const openNativeStickyLink=(url:string)=>invoke<void>("open_sticky_link",{url});
 export const showDesktopProjectRecovery=()=>invoke<void>("desktop_show_project_recovery");
 export const desktopProjectPreferences=(change?:DesktopPreferenceChange)=>
   invoke<DesktopProjectPreferences>("desktop_project_settings",{change});
@@ -151,13 +175,47 @@ export function saveDesktopExport(bytes:Uint8Array,format:MindMapExportFormat|"m
   return invoke<string|null>("desktop_export_document",bytes,{headers:{"x-mgcanvas-format":format,
     "x-mgcanvas-title":encodeURIComponent(suggestedName)}});
 }
-export const saveDesktopProject=(encoded:string|undefined,fileId:string|undefined,suggestedName:string,mode:DesktopSaveMode)=>
-  invoke<DesktopSavedProject|null>("desktop_save_project",{encoded,fileId,suggestedName,mode});
-export const checkpointDesktop=(encoded:string|undefined,fileId:string|undefined,draftId:string,draft?:unknown)=>
-  invoke<string|null>("desktop_checkpoint",{encoded,fileId,draftId,draft});
+const PROJECT_UPLOAD_CHUNK=4*1024*1024;
+async function writeNativeProject<T>(command:string,args:Record<string,unknown>,archive?:Blob){
+  if(!archive)return invoke<T>(command,args);
+  // Bound each WebView2 request. The native side adopts the completed archive
+  // only when the corresponding save or checkpoint is admitted.
+  if(archive.size>PROJECT_UPLOAD_CHUNK){
+    const uploadId=crypto.randomUUID();
+    for(let offset=0;offset<archive.size;offset+=PROJECT_UPLOAD_CHUNK){
+      const chunk=await archive.slice(offset,offset+PROJECT_UPLOAD_CHUNK).arrayBuffer();
+      await invoke<void>("desktop_project_upload",chunk,{headers:{"x-mgcanvas-upload":uploadId,
+        "x-mgcanvas-offset":String(offset),"x-mgcanvas-size":String(archive.size)}});
+    }
+    return invoke<T>(command,{...args,uploadId});
+  }
+  const meta=new TextEncoder().encode(JSON.stringify(args)),header=new Uint8Array(4);
+  new DataView(header.buffer).setUint32(0,meta.length,true);
+  const frame=await new Blob([header,meta,archive]).arrayBuffer();
+  return invoke<T>(command,frame);
+}
+export function saveDesktopProject(archive:Blob|undefined,fileId:string|undefined,suggestedName:string,mode:DesktopSaveMode,checkpoint?:string,manifest=false){
+  // Native filenames use the first 110 Unicode characters of the suggestion.
+  return writeNativeProject<DesktopSavedProject|null>("desktop_save_project",
+    {fileId,suggestedName:Array.from(suggestedName).slice(0,110).join(""),mode,checkpoint,...manifest&&{manifest}},archive);
+}
+export const checkpointDesktop=(archive:Blob|undefined,fileId:string|undefined,draftId:string,draft?:unknown,manifest=false)=>
+  writeNativeProject<CheckpointSaved>("desktop_checkpoint",{fileId,draftId,draft,...manifest&&{manifest}},archive);
 export const bindDesktopProject=(previousId?:string,fileId?:string,draftId?:string)=>
   invoke<void>("desktop_bind_project",{previousId,fileId,draftId});
 export const desktopProjectUpdate=(fileId:string,request:DesktopProjectUpdateRequest)=>
   invoke<DesktopProjectUpdate|null>("desktop_project_update",{fileId,request});
+export async function readDesktopProjectData(fileId:string,revision?:string,transport:Invoke=invoke,recovery?:boolean):Promise<Blob>{
+  return new Blob([await transport<ArrayBuffer>("desktop_project_data",{fileId,revision,recovery})]);
+}
 export const listDesktopDrafts=()=>invoke<DesktopDraft[]>("desktop_drafts");
-export const readDesktopDraft=(draftId:string)=>invoke<DesktopRecovery>("desktop_drafts",{draftId});
+export async function readDesktopDraft(draftId:string):Promise<DesktopRecovery>{
+  const frame=await invoke<ArrayBuffer>("desktop_drafts",{draftId});
+  if(frame.byteLength<4)throw new Error("无法读取恢复文件。");
+  const size=new DataView(frame).getUint32(0,true);
+  if(4+size>frame.byteLength)throw new Error("无法读取恢复文件。");
+  const meta:unknown=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(new Uint8Array(frame,4,size)));
+  if(!isRecord(meta))throw new Error("无法读取恢复文件。");
+  const blob=new Blob([new Uint8Array(frame,4+size)]);
+  return {read:()=>blob,draft:meta.draft,copyOnly:meta.copyOnly===true};
+}

@@ -69,8 +69,8 @@ class Board:
             };
           }
           proto.stroke=function(){
-            if(this.canvas.id==="pointer-feedback"&&["#087968","#72d4c0"].includes(this.strokeStyle)){
-              window.hoverStrokes++;window.hovers=ops.slice();window.hoverWidth=this.lineWidth;
+            if(this.canvas.id==="pointer-feedback"&&this.lineWidth===2&&this.globalAlpha===1&&ops.length){
+              window.hoverStrokes++;window.hovers=ops.slice();window.hoverWidth=this.lineWidth;window.hoverInk=this.strokeStyle;
             }
             return stroke.apply(this,arguments);
           };
@@ -107,7 +107,7 @@ class Board:
         self.page.mouse.click(*self.at(x,y))
         self.frame()
 
-    def hover(self,x,y,op,jitter=.2):
+    def hover(self,x,y,op):
         page=self.page
         page.mouse.move(2,2)
         self.frame()
@@ -118,7 +118,7 @@ class Board:
         assert page.evaluate("hoverStrokes")>before[0] and op in page.evaluate("hovers"), (x,y,op,page.evaluate("hovers"))
         assert page.evaluate("hoverWidth") == 2
         count=page.evaluate("hoverStrokes")
-        page.mouse.move(px+jitter,py+jitter)
+        page.mouse.move(px+.2,py+.2)
         self.frame()
         assert page.evaluate("[hoverStrokes,paintTimes.length]") == [count,before[1]], (x,y,before,page.evaluate("[hoverStrokes,paintTimes.length]"))
 
@@ -147,13 +147,16 @@ def check_hover(board):
                        (651,25,"roundRect"),(0,140,"bezierCurveTo"),(228,163,"lineTo"),(455,165,"roundRect"),
                        (648,162,"roundRect"),(45,325,"roundRect"),(337,337,"roundRect")]:
             board.hover(x,y,op)
+    ink=page.evaluate("hoverInk")
     board.click(85,35)
     assert board.selection()==["front"], board.selection()
     page.mouse.move(2,2);board.frame()
-    assert page.evaluate("""()=>{
+    assert page.evaluate("""ink=>{
       const c=document.querySelector('#pointer-feedback'),p=c.getContext('2d').getImageData(0,0,c.width,c.height).data;
-      for(let i=0;i<p.length;i+=4)if(p[i]===120&&p[i+1]===214&&p[i+2]===229&&p[i+3]>240)return false;return true;
-    }""")
+      const color=parseInt(ink.slice(1),16);
+      for(let i=0;i<p.length;i+=4)if(p[i]===(color>>16)&&p[i+1]===((color>>8)&255)&&p[i+2]===(color&255)&&p[i+3]>240)return false;
+      return true;
+    }""", ink)
     board.load(fixture("M5X-Flow-Groups.mgcanvas"))
     group=fixture("M5X-Flow-Groups.mgcanvas")["document"]["objects"]["a"]
     x=group["at"]["x"]+group["width"]/2;y=group["at"]["y"]+group["height"]/2
@@ -245,7 +248,6 @@ def benchmark(board,count=512):
         cadence=f"frame interval median {statistics.median(intervals):.1f} ms" if intervals else "single paint"
         print(f"5% / {len(rows)} {name}: {len(costs)} paints, CPU median {statistics.median(costs):.1f} ms, "
               f"max {max(costs):.1f} ms, {cadence}.")
-    board.hover(60,28,"roundRect",jitter=0)
     page.emulate_media(reduced_motion="reduce")
     page.keyboard.press("Delete");page.wait_for_timeout(75)
     n=page.evaluate("paintTimes.length");page.wait_for_timeout(280);assert page.evaluate("paintTimes.length")==n

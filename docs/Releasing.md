@@ -1,18 +1,73 @@
-# Windows 发版
+# Windows、Android 和 macOS 发版
 
-正式仓库是 `lingy-Mg/MG-Canvas-Engine`，默认分支是 `main`。版本由 `src-tauri/Cargo.toml` 的 `[package].version` 决定。GitHub Actions 在 Windows x64 上构建、安装并验收 NSIS 安装包，通过后将安装 EXE 和 SHA-256 文件发布到同名版本标签。
+正式仓库是 `lingy-Mg/MG-Canvas-Engine`，默认分支是 `main`。三个平台共用 `src-tauri/Cargo.toml` 的 `[package].version`。推送 `vX.Y.Z` 标签后，[GitHub Actions 工作流](../.github/workflows/windows.yml) 并行构建以下三个包。全部验收通过后，发布作业再次核对标签指向和三个 SHA-256 校验值，将安装包及各自的 `.sha256` 文件放入同一条 Release。
+
+| 平台 | 下载文件 | 自动检查 |
+| --- | --- | --- |
+| Windows x64 | `Map-It-Out-X.Y.Z-windows-x64-setup.exe` | 安装、桌面 CLI 和 PNG 自检 |
+| Android 9 及以上 | `Map-It-Out-X.Y.Z-android-universal.apk` | ARM64 和 x86_64 原生库、包名、版本、对齐和签名 |
+| macOS | `Map-It-Out-X.Y.Z-macos-universal.dmg` | 只读挂载，检查应用签名、版本和 Apple 芯片、Intel 两种架构 |
+
+macOS 目前采用 [Tauri 临时签名](https://v2.tauri.app/distribute/sign/macos/#ad-hoc-signing)，未经 Apple 公证。首次打开时系统可能提示无法验证开发者。Mac 版使用本机副本和菜单导入、导出，Windows 专用 CLI、工程文件关联和共享功能不在 Mac 版验收范围内。
+
+## Android 签名配置
+
+首次打标签前，在正式仓库的 [Settings → Secrets and variables → Actions](https://github.com/lingy-Mg/MG-Canvas-Engine/settings/secrets/actions) 配置以下仓库密钥。后续版本沿用同一签名，确保可以覆盖升级。已有正式签名时请使用原密钥，并在仓库外安全备份密钥库和密码。
+
+| 名称 | 内容 |
+| --- | --- |
+| `ANDROID_KEYSTORE_BASE64` | 密钥库文件的单行 Base64 |
+| `ANDROID_KEYSTORE_PASSWORD` | 密钥库密码 |
+| `ANDROID_KEY_ALIAS` | 签名密钥别名 |
+| `ANDROID_KEY_PASSWORD` | 私钥密码，与密钥库密码相同时可省略 |
+
+首次创建密钥可在 PowerShell 中执行下列命令。已有密钥时跳过 `keytool`，将路径和别名换成实际值。密码由命令交互读取。
+
+```powershell
+$repo = "lingy-Mg/MG-Canvas-Engine"
+$store = Join-Path $HOME "map-it-out-release.p12"
+keytool -genkeypair -storetype PKCS12 -keystore $store -alias map-it-out -keyalg RSA -keysize 3072 -validity 10000
+[Convert]::ToBase64String([IO.File]::ReadAllBytes($store)) | gh secret set ANDROID_KEYSTORE_BASE64 --repo $repo
+gh secret set ANDROID_KEY_ALIAS --body map-it-out --repo $repo
+gh secret set ANDROID_KEYSTORE_PASSWORD --repo $repo
+```
+
+正式签名在独立作业中使用 [apksigner](https://developer.android.com/tools/apksigner) 完成。密钥缺失或签名失败会中止整次发布。补齐配置后可重跑失败作业。
+
+如需提前试跑，在 Actions 中选择「Windows, Android & macOS → Run workflow」，选择分支。可下载 `android-universal` 和 `macos-universal` 产物。分支试跑使用一次性 Android 测试签名，不能覆盖安装正式版，也不会创建 Release。不要分发中间产物 `android-unsigned`。在标签上手动运行会按正式流程发布。
 
 ## 版本号与本地打包
 
 每次交付打包都先使用一个更高且未交付过的版本号。本地试用包、便携包、单独交付的桌面 EXE 和正式安装包都适用。默认递增补丁号，例如 `0.2.0` 到 `0.2.1`。同一次交付的安装包和便携包共用一个版本号。
 
-1. 更新 `src-tauri/Cargo.toml` 的 `[package].version` 和 `Cargo.lock` 中 `mg-canvas-desktop` 的锁定版本。如果 Tauri 配置显式设置了 `version`，同步更新。
-2. 从更新后的源码执行 `npm run desktop:build`。便携包使用同次构建生成的桌面和 CLI 程序。
-3. 在包名里带上新版本号。检查安装包和桌面 EXE 的 Windows 文件属性，以及 `mgcanvas.exe --version`，确认三者都显示新版本。
+1. 更新 `src-tauri/Cargo.toml` 的 `[package].version` 和 `Cargo.lock` 中 `mg-canvas-desktop` 的锁定版本。各平台 Tauri 配置沿用 Cargo 版本。Android 版本码按 `主版本 × 1000000 + 次版本 × 1000 + 补丁号` 计算，主版本小于 2100，次版本和补丁号均小于 1000。
+2. 按下节归档软件内公告，核对版本号。
+3. 从更新后的源码执行 `npm run desktop:build`。若本地试用窗口占用目标 EXE，核对可执行文件的完整路径后正常关闭该构建目录的开发版窗口。遇到保存提示时先保留编辑内容，不强制结束进程。便携包使用同次构建生成的桌面和 CLI 程序。
+4. 在包名里带上新版本号。检查安装包和桌面 EXE 的 Windows 文件属性，以及 `mgcanvas.exe --version`，确认三者都显示新版本。
 
 从 0.2.17 起，对外交付文件名为 `Map-It-Out-X.Y.Z-windows-x64-setup.exe`，系统显示名为「图个明白 · Map It Out」。在干净的 Windows 测试账户中，给 `scripts/check-installed-desktop.ps1` 同时传入 `-PreviousInstaller` 和 `-Installer` 可验证旧安装目录、唯一卸载记录、文件关联和版本。
 
-图标母版在 `app/brand-mark.svg`。更新图标后，在安装了 Pillow 和 resvg-py 的 Windows 环境运行 `python scripts/generate-brand-assets.py`，重新生成多尺寸 ICO、PNG 和安装向导位图。网页标签、独立 HTML 和工作台直接使用母版。
+「图个明白」的橙色笑脸由两个深色节点和一个白色节点组成，右上角有两道橙色光。透明 PNG 母版为 [app/brand-mark.png](../app/brand-mark.png)，主色为 `#FF6000`、`#171614` 和白色。保留原有留白和透明背景，避免给图标加方形底板。
+
+界面颜色和状态遵循 [品牌与界面设计规范](Design.md)。更新母版后，在已安装 Pillow 的 Windows 环境运行 `python scripts/generate-brand-assets.py`，同步生成工作台和浏览器共用的 `app/brand-icon.png`、Windows 多尺寸 ICO、PNG、安装向导位图、Android 各密度启动图标与中英文首页横幅。运行 `python scripts/generate-brand-assets.py --check` 核对资源。重新构建后，复查明暗两种主题、Android 圆形遮罩、README 中的工作台和大纲截图，以及新版本安装向导的实际截图。
+
+`npm run desktop:build` 先编译独立的 x64 缩略图 DLL，再通过 `windows/thumbnail.json` 与三款工程图标一起打包。安装后检查橙色分支默认值、图标切换、打开和关闭缩略图后保存同一画板的效果，以及覆盖升级后两项偏好是否保留。资源管理器需允许显示缩略图。只运行便携版或测试实例时，文件关联设置不可用。
+
+架构说明中的两张离线编辑器来自 `docs/fixtures/MG-Canvas-Project-Architecture.mgcanvas` 和 `docs/fixtures/MG-Canvas-Rendering-Engine.mgcanvas`。运行 `npm run build` 后，分别使用 `node scripts/mgcanvas.mjs preview --file <工程路径> --out <新文件路径>` 生成 HTML，在断网条件下核对画板和标识，再更新同名的文档附件。保留 `preview/` 里的冻结版本。
+
+## 归档软件内公告
+
+开发时由修改代码的 AI 按 [项目指令](../AGENTS.md#ai-维护软件内公告) 撰写中文说明，用 `node scripts/announcements.mjs add "更新说明"` 追加到 [公告数据](../app/announcements.json) 的 `pending`。程序随包读取这些文字，离线可用，不会在用户电脑上调用 AI。首次收录的历史根据仓库提交和本地打包记录整理，未能核实的版本跳过。
+
+每次 Windows 交付都核对上次打包后的改动。补齐、合并待发布说明后，执行以下命令，将标题和版本号换成本次实际内容。
+
+```sh
+node scripts/announcements.mjs archive "版本标题"
+node --test tests/publish.test.ts
+node scripts/publish.mjs --check-version X.Y.Z
+```
+
+归档读取 Cargo 版本，把累计的说明放到 `history` 首位并清空 `pending`。旧公告保留原文，同一版本的其他产物复用这次归档。将公告数据随版本号提交。正式发布和标签检查都会核对最新公告版本，并拒绝遗留的待发布条目。
 
 ## 准备版本并发布
 
@@ -35,7 +90,7 @@
 
 ## Windows 验收
 
-普通分支推送和 PR 执行只读构建与验收。正式标签推送和在该标签上的手动重跑使用相同检查。Windows 验收会执行 `npm run verify`、桌面资源检查、Rust release 单元测试和 `npm run desktop:build`，再对实际生成的安装程序运行 `scripts/check-installed-desktop.ps1`。安装和桌面 CLI、PNG 验收通过后，独立的发布作业核对原始标签和安装包校验值。安装版验收还用随安装器分发的 AI 工具创建 Markdown 脑图与 Mermaid 流程，读取分支、编辑及查询备注、检查文件、导出 PNG，并通过已安装的 MCP 读取工作台。安装日志、生成的示例画板和 PNG 可从对应 Actions 运行下载。发版后从公开 Release 下载安装器和 SHA-256 文件，核对版本号、摘要、README 下载链接与[新用户指南](AI-Quickstart.md)。[GitHub Actions 事件与手动运行](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_dispatch)
+普通分支推送和 PR 仅执行 Windows 只读构建与验收。正式标签推送和在该标签上的手动重跑使用相同检查。Windows 验收会执行 `npm run verify`、桌面资源检查、Rust release 单元测试和 `npm run desktop:build`，再对实际生成的安装程序运行 `scripts/check-installed-desktop.ps1`。安装和桌面 CLI、PNG 验收通过后，独立的发布作业核对原始标签和安装包校验值。安装版验收还用随安装器分发的 AI 工具创建 Markdown 脑图与 Mermaid 流程，读取分支、编辑及查询备注、检查文件、导出 PNG，并通过已安装的 MCP 读取工作台。安装日志、生成的示例画板和 PNG 可从对应 Actions 运行下载。发版后从公开 Release 下载安装器和 SHA-256 文件，核对版本号、摘要、README 下载链接与[新用户指南](AI-Quickstart.md)。[GitHub Actions 事件与手动运行](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_dispatch)
 
 ## 更新 Rust 依赖许可清单
 

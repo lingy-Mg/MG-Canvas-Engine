@@ -10,7 +10,7 @@ use std::{
     path::PathBuf,
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
-        Arc, Mutex,
+        Arc, Mutex, OnceLock,
     },
 };
 use tokio::sync::{watch, Notify};
@@ -18,17 +18,33 @@ use tokio::sync::{watch, Notify};
 #[derive(Default)]
 pub struct ProjectFiles {
     pub current: Option<ProjectFile>,
-    pub pending: Option<ProjectFile>,
+    pub pending: Option<PendingProject>,
+    pub external: Option<(String, Vec<u8>)>,
+}
+
+pub struct PendingProject {
+    pub file: ProjectFile,
+    pub bytes: Option<Vec<u8>>,
+    pub recovery: Option<Vec<u8>>,
+}
+
+pub struct ProjectUpload {
+    pub id: String,
+    pub size: usize,
+    pub bytes: Vec<u8>,
 }
 
 #[derive(Default)]
 pub struct ProjectWindow {
+    pub sharing: OnceLock<Box<super::collaboration::Sharing>>,
     pub queue: Queue,
     pub files: tokio::sync::Mutex<ProjectFiles>,
     pub opening: tokio::sync::Mutex<()>,
+    pub upload: Mutex<Option<ProjectUpload>>,
     pub close_ready: AtomicBool,
     pub reset_binding: AtomicBool,
     pub minimized: AtomicBool,
+    pub blank_start: AtomicBool,
 }
 
 pub enum OpenOrigin {
@@ -321,6 +337,9 @@ impl Windows {
         self.workbenches.retain(|window| {
             if window.label != label {
                 return true;
+            }
+            if let Some(sharing) = window.state.sharing.get() {
+                sharing.reset();
             }
             window.state.queue.close();
             false

@@ -1,6 +1,5 @@
 import {Children,cloneElement,createContext,createElement,isValidElement,useContext,useSyncExternalStore} from "react";
 import type {ElementType,ReactElement,ReactNode,SyntheticEvent,HTMLAttributes} from "react";
-import {appleShortcuts,dockShortcut} from "../dock-shortcuts.ts";
 import type {WorkspaceUI,ViewState} from "./workspace-ui.ts";
 
 export const WorkspaceContext=createContext<WorkspaceUI|null>(null);
@@ -10,11 +9,20 @@ export function useWorkspace(){
   return ui;
 }
 export function useView<T>(view:ViewState<T>){return useSyncExternalStore(view.subscribe,view.read,view.read);}
-const apple=typeof navigator!=="undefined"&&appleShortcuts(navigator);
+const aliases:Record<string,string>={"paper-transparent":"tool-text","topic-quick-child":"mind-child","topic-quick-sibling":"mind-sibling",
+  "topic-quick-sibling-before":"mind-before","desktop-theme-toggle":"theme-toggle","desktop-settings-open":"settings","desktop-close":"window-close","theme-follow-system":"theme-system"};
+const noBinding=()=>undefined;
+const noSubscription=()=>()=>{};
+export function useShortcut(id:string,enabled=true){
+  const keys=useWorkspace().shortcuts;
+  const get=()=>keys.read().binding(aliases[id]??id);
+  return useSyncExternalStore(enabled?keys.subscribe:noSubscription,enabled?get:noBinding,noBinding);
+}
 type Props=HTMLAttributes<HTMLElement>&{as?:ElementType;id:string;children?:ReactNode;[name:string]:unknown};
 /** Session commands run from React events. Each control subscribes only to its own presentation. */
 export function Control({as:Tag="div",id,children,className,...initial}:Props){
   const ui=useWorkspace(),{caption,selected,shortcut,...state}=useView(ui.control(id));
+  const binding=useShortcut(id,Tag==="button"&&shortcut!==false);
   const dispatch=(event:string)=>(e:SyntheticEvent)=>ui.dispatch(id,event,e.nativeEvent);
   const props:Record<string,unknown>={...initial,...state,id,className,
     onClick:dispatch("click"),onKeyDown:dispatch("keydown"),onInput:dispatch("input"),
@@ -32,15 +40,13 @@ export function Control({as:Tag="div",id,children,className,...initial}:Props){
   if(caption!==undefined){
     content=isTool?Children.map(children,child=>isValidElement<{children?:ReactNode}>(child)&&child.type==="span"?cloneElement(child,{},caption):child):caption;
   }
-  const binding=isTool&&shortcut!==false?dockShortcut(id,apple):undefined;
-  if(binding){
+  if(Tag==="button"&&binding&&shortcut!==false){
     const span=Children.toArray(children).find(child=>isValidElement(child)&&child.type==="span") as ReactElement<{children?:ReactNode}>|undefined;
-    if(state.title===undefined){
-      const label=initial.title??caption??span?.props.children;
-      if(typeof label==="string")props.title=binding.title(label);
-    }
+    const label=props.title??caption??props["aria-label"]??span?.props.children??children;
+    if(typeof label==="string")props.title=label+"（"+binding.label+"）";
     props["aria-keyshortcuts"]=binding.keys;
-    content=<>{content}<kbd className="dock-key" aria-hidden="true">{binding.keycap}</kbd></>;
+    if(isTool&&(binding.keycap.length<=5||!ui.shortcuts.read().changed(id)))
+      content=<>{content}<kbd className="dock-key" aria-hidden="true">{binding.keycap}</kbd></>;
   }
   return createElement(Tag,props,content);
 }

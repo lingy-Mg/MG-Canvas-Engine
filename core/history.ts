@@ -18,7 +18,8 @@ export type ChangeSet = Readonly<{
   invalidatedMaps: readonly Id[]; invalidatedConnectors: readonly Id[];
   assetsChanged: readonly Id[]; groupsChanged?:boolean; orderChanged: boolean; themeChanged: boolean;
 }>;
-type Frame = Readonly<{label:string;forward:ChangeSet;assets:BoardDocument["assets"]}&(
+export type ReplayChange=(source:BoardDocument,before:BoardDocument,after:BoardDocument,change:ChangeSet)=>ValidatedDocument;
+type Frame = Readonly<{label:string;forward:ChangeSet;assets:BoardDocument["assets"];tail?:{base:BoardDocument;replay:ReplayChange}}&(
   {kind:"snapshot";doc:BoardDocument}|
   {kind:"geometry";source:WeakRef<BoardDocument>;objects:readonly BoardObject[]}
 )>;
@@ -197,12 +198,50 @@ export function dispatch(state: History, transaction: Transaction): HistoryResul
     changeSet,
   };
 }
+/** Only the top undo/redo target needs to be ready. Keep the original base of
+ * the remaining stack so multiple incoming changes cost one rebase per side. */
+function rebaseTop(stack:readonly Frame[],before:BoardDocument,after:BoardDocument,replay:ReplayChange,
+    change=diffDocuments(before,after)):Frame[]{
+  const entry=stack.at(-1);
+  if(!entry)return [];
+  const local=entry.forward;
+  const touched=new Set([...change.added,...change.updated,...change.removed]);
+  const resources=new Set(change.assetsChanged);
+  if(local.themeChanged&&change.themeChanged||local.groupsChanged&&change.groupsChanged||
+    local.assetsChanged.some(id=>resources.has(id))||
+    [local.added,local.updated,local.removed].some(ids=>ids.some(id=>touched.has(id))))return [];
+  const source=restoreFrame(before,entry);
+  let target:ValidatedDocument;
+  try{target=replay(source,before,after,change);}
+  catch{
+    // E.g. undoing an insertion would orphan another editor's connector.
+    return [];
+  }
+  checkedDocuments.add(target);
+  const top=frame(entry.label,target,local,entry.kind==="geometry");
+  return stack.length===1?[top]:[...stack.slice(0,-1),Object.freeze({...top,tail:entry.tail??Object.freeze({base:source,replay})})];
+}
+function remainingFrames(stack:readonly Frame[],target:Frame,doc:BoardDocument):Frame[]{
+  const rest=stack.slice(0,-1);
+  return target.tail?rebaseTop(rest,target.tail.base,doc,target.tail.replay):rest;
+}
+
+/** Remote edits never add local undo steps. */
+export function integrateDocument(state:History,doc:ValidatedDocument,replay:ReplayChange):HistoryResult {
+  if(doc.id!==state.doc.id)throw new Error("画板已切换。");
+  const changeSet=diffDocuments(state.doc,doc);
+  if(!hasChanges(changeSet))return {state,changeSet:unchanged};
+  checkedDocuments.add(doc);
+  return {state:asState(doc,state.revision+1,rebaseTop(state.past,state.doc,doc,replay,changeSet),
+    rebaseTop(state.future,state.doc,doc,replay,changeSet)),changeSet};
+}
+
 export function undo(state: History): HistoryResult {
   const target = state.past.at(-1);
   if (!target) return { state, changeSet: unchanged };
   const doc=restoreFrame(state.doc,target);
   return {
-    state: asState(doc, state.revision + 1, state.past.slice(0, -1), [...state.future, frame(target.label, state.doc, target.forward,target.kind==="geometry")]),
+    state: asState(doc, state.revision + 1, remainingFrames(state.past,target,doc), [...state.future, frame(target.label, state.doc, target.forward,target.kind==="geometry")]),
     changeSet: Object.freeze({...target.forward,added:target.forward.removed,removed:target.forward.added}),
   };
 }
@@ -211,7 +250,7 @@ export function redo(state: History): HistoryResult {
   if (!target) return { state, changeSet: unchanged };
   const doc=restoreFrame(state.doc,target);
   return {
-    state: asState(doc, state.revision + 1, appendCapped(state.past, frame(target.label, state.doc, target.forward,target.kind==="geometry")), state.future.slice(0, -1)),
+    state: asState(doc, state.revision + 1, appendCapped(state.past, frame(target.label, state.doc, target.forward,target.kind==="geometry")), remainingFrames(state.future,target,doc)),
     changeSet: target.forward,
   };
 }

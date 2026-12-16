@@ -46,6 +46,11 @@ DESKTOP_MOCK = r"""(() => {
   window.__TAURI_INTERNALS__ = {
     metadata: {currentWebview:{label:"main"}, currentWindow:{label:"main"}},
     async invoke(command, args, options) {
+      if ((command==="desktop_save_project" || command==="desktop_checkpoint") && args instanceof ArrayBuffer) {
+        const offset=4+new DataView(args).getUint32(0,true);
+        const meta=JSON.parse(new TextDecoder().decode(new Uint8Array(args,4,offset-4)));
+        args={...meta,encoded:"MG-CANVAS-ZIP/1"+String.fromCharCode(10)+new Uint8Array(args,offset).toBase64()};
+      }
       switch (command) {
         case "desktop_next": return new Promise(() => {});
         case "desktop_project_settings": return {openMode:"newWindow", startup:"blank"};
@@ -190,7 +195,9 @@ def redo_draft(board):
     field.press("Control+y")
     expect(field).to_have_value("还在输入的新草稿")
     assert board.read()["revision"] == previous["revision"] and board.read()["canRedo"]
+    field.press("Control+z")
     field.press("Escape")
+    assert board.read()["revision"] == previous["revision"]
     expect(redo).to_be_enabled()
     redo.click()
     assert board.objects()["a"]["label"] == "第一次修改"
@@ -266,6 +273,77 @@ def connector_drop(board):
     assert len(board.objects()) == 2
     return {"blockedToolbar":2,"blockedFloatingPanel":1,"unchangedRebinding":True,
             "dragCancelledByEscape":True,"validBindings":1,"freeEnds":1}
+
+
+def matrix_escape(board):
+    p = board.p
+    board.open(project(mind("matrix")))
+    initial = board.objects()["map"]
+    x, y = p.evaluate("() => [paintedLabels['分支二'][0], paintedLabels['第 1 行'][1]]")
+    p.mouse.click(x,y)
+    field = p.locator(".node-editor textarea")
+    expect(field).to_have_value("")
+    field.fill("待复核")
+    field.press("Escape")
+    expect(board.canvas).to_be_focused()
+    edited = board.objects()["map"]
+    cell, = edited["topics"]["second"]["childIds"]
+    assert edited["topics"][cell]["text"] == "待复核"
+    board.label("第 1 行")
+    heading = p.locator(".table-cell-editor textarea")
+    heading.fill("验收节点")
+    heading.press("Escape")
+    expect(board.canvas).to_be_focused()
+    renamed = board.objects()["map"]
+    assert renamed["topics"]["root"]["structureData"]["rows"][0]["title"] == "验收节点"
+    board.key("Control+z")
+    assert board.objects()["map"] == edited
+    board.key("Control+z")
+    assert board.objects()["map"] == initial
+    return {"cell":True,"rowHeading":True,"independentUndoSteps":2}
+
+
+def touch_navigation(board):
+    page = board.p
+    board.open(project(mind()))
+    session = page.context.new_cdp_session(page)
+
+    def contact(kind, *points):
+        session.send("Input.dispatchTouchEvent", {"type":kind,"touchPoints":[
+            {"x":x,"y":y,"id":n+1} for n,(x,y) in enumerate(points)]})
+
+    initial = board.read()
+    for title in ("回归根主题", "分支一"):
+        x, y = page.evaluate("label=>paintedLabels[label]", title)
+        before = board.read()["viewport"]["offset"]
+        contact("touchStart", (x,y))
+        contact("touchMove", (x+32,y+25))
+        contact("touchEnd")
+        board.frame()
+        after = board.read()
+        assert after["revision"] == initial["revision"] and not after["selection"]["ids"], after["selection"]
+        assert math.dist(list(after["viewport"]["offset"].values()), [before["x"]+32,before["y"]+25]) < 1
+    x, y = page.evaluate("()=>paintedLabels['分支一']")
+    page.touchscreen.tap(x,y)
+    assert board.read()["selection"]["focusedTopic"]["topicId"] == "first"
+
+    # Three simultaneous contacts must not freeze the two already steering the camera.
+    z = board.read()["viewport"]["zoom"]
+    contact("touchStart", (400,400), (500,400))
+    contact("touchStart", (400,400), (500,400), (550,475))
+    contact("touchMove", (375,400), (525,400), (565,485))
+    assert abs(board.read()["viewport"]["zoom"] - z*1.5) < .001
+    contact("touchCancel")
+    view = board.read()["viewport"]
+    page.mouse.move(450,400)
+    page.mouse.wheel(21,17)
+    page.wait_for_function("""async old => (await mgCanvasTools.callTool("canvas_read", {}))
+        .structuredContent.viewport.offset.x < old""",arg=view["offset"]["x"])
+    after = board.read()
+    assert after["revision"] == initial["revision"]
+    assert after["selection"]["focusedTopic"]["topicId"] == "first"
+    session.detach()
+    return {"unselectedPan":True,"threeContacts":True,"dpr":page.evaluate("devicePixelRatio")}
 
 
 def topic_repeat(board):
@@ -438,8 +516,10 @@ def hand_mode(board):
     board.key("Tab")
     expect(field).to_be_focused()
     field.fill("恢复编辑")
-    field.press("Enter")
-    assert len(board.objects()["map"]["topics"]) == 5
+    field.press("Escape")
+    expect(board.canvas).to_be_focused()
+    topics = board.objects()["map"]["topics"]
+    assert len(topics) == 5 and any(topic["text"]=="恢复编辑" for topic in topics.values())
     return {"temporaryPanPixels":[65,42],"temporaryTopicKept":True,"handEditingBlocked":True,"childAfterExit":1}
 
 
@@ -447,25 +527,25 @@ def number_wheel(board):
     p = board.p
     board.open(project(shape("a","起始节点",0,0),mind()))
     p.mouse.click(*board.node("a"))
-    fields = open_object_section(p,"变换")
-    field = fields.get_by_role("spinbutton",name="X",exact=True)
+    fields = open_object_section(p,"外观")
+    field = fields.get_by_role("spinbutton",name="圆角",exact=True)
     expect(field).to_be_visible()
     field.click()
-    expect(field).to_have_value("0")
+    expect(field).to_have_value("8")
     before = board.read()
     p.mouse.move(*center(field))
     p.mouse.wheel(0,-100)
     board.frame()
-    expect(field).to_have_value("0")
+    expect(field).to_have_value("8")
     expect(field).to_be_focused()
-    assert p.evaluate("() => inputEvents.some(e => e.type==='wheel' && e.target==='x' && e.trusted && e.prevented)")
+    assert p.evaluate("() => inputEvents.some(e => e.type==='wheel' && e.target==='radius' && e.trusted && e.prevented)")
     assert board.read()["revision"] == before["revision"] and board.read()["viewport"] == before["viewport"]
 
     field.press("ArrowUp")
-    expect(field).to_have_value("1")
-    assert board.objects()["a"]["at"]["x"] == 1
+    expect(field).to_have_value("9")
+    assert board.objects()["a"]["cornerRadius"] == 9
     board.key("Control+z")
-    assert board.objects()["a"]["at"]["x"] == 0
+    assert board.objects()["a"]["cornerRadius"] == 8
 
     p.set_viewport_size(dict(width=1440,height=520))
     p.locator("#fit").click()
@@ -495,7 +575,7 @@ def number_wheel(board):
     p.mouse.wheel(0,100)
     board.frame()
     assert board.read()["viewport"]["offset"] != before["viewport"]["offset"]
-    return {"valueAfterWheel":0,"valueAfterArrow":1,"panelTravel":scroll-start_scroll,"canvasStillPans":True}
+    return {"valueAfterWheel":8,"valueAfterArrow":9,"panelTravel":scroll-start_scroll,"canvasStillPans":True}
 
 
 def dock_wheel(board):
@@ -563,6 +643,10 @@ def timeline_close(board):
         p.evaluate("() => window.dispatchEvent(new Event('mgcanvas-close-request'))")
         expect(dialog).to_be_visible()
 
+    def save_after_discarding_input():
+        dialog.get_by_role("button",name="放弃输入并关闭").click()
+        p.get_by_role("dialog",name="保存当前画板？").get_by_role("button",name="保存…",exact=True).click()
+
     add.click()
     date.fill("2026-06-12")
     title.fill("已确认日期")
@@ -589,17 +673,18 @@ def timeline_close(board):
     title.fill("未确认日期")
     p.evaluate("() => { testFiles.cancelSave = true; }")
     request_close()
-    dialog.get_by_role("button",name="放弃输入并关闭").click()
+    save_after_discarding_input()
     expect(board.status).to_contain_text("取消选择保存位置")
     assert p.evaluate("() => testFiles.closeCount") == 0
     expect(date).to_have_value("2026-06-18")
     expect(title).to_have_value("未确认日期")
     request_close()
-    dialog.get_by_role("button",name="放弃输入并关闭").click()
+    save_after_discarding_input()
     p.wait_for_function("() => testFiles.closeCount===1")
     saved = project_payload(p.evaluate("testFiles.saves.at(-1).encoded"))
-    assert saved["topicDates"]["map"][confirmed["id"]] == confirmed["date"]
-    assert all(t["text"]!="未确认日期" for t in saved["document"]["objects"]["map"]["topics"].values())
+    saved_topics = saved["document"]["objects"]["map"]["topics"]
+    assert saved_topics[confirmed["id"]]["date"] == confirmed["date"]
+    assert all(t["text"]!="未确认日期" for t in saved_topics.values())
     # Reopen the bytes produced by the mocked save in a fresh native workbench.
     reopened = desktop_page(p.context)
     reopened.open(saved)
@@ -903,6 +988,9 @@ def select_all_fields(board):
     expect(modal.get_by_role("button",name="取消",exact=True)).to_be_focused()
     select_all_blocked(p,"模态框按钮")
     p.keyboard.press("Escape")
+    expect(outline).to_have_value("第一行输入\n  第二行输入")
+    expect(modal.get_by_role("status")).to_contain_text("尚未导入")
+    modal.get_by_role("button",name="取消",exact=True).click()
     expect(modal).to_be_hidden()
     expect(board.canvas).to_be_focused()
     return {"scopes":read}
@@ -910,10 +998,12 @@ def select_all_fields(board):
 
 def select_all_number(board):
     p = board.p
-    board.open(select_all_focus_project())
+    data = select_all_focus_project()
+    data["document"]["objects"]["a"]["cornerRadius"] = 123
+    board.open(data)
     p.mouse.click(*board.node("a"))
-    fields = open_object_section(p,"变换")
-    field = fields.get_by_role("spinbutton",name="X",exact=True)
+    fields = open_object_section(p,"外观")
+    field = fields.get_by_role("spinbutton",name="圆角",exact=True)
     field.click()
     expect(field).to_have_value("123")
     p.keyboard.press("End")
@@ -922,9 +1012,9 @@ def select_all_number(board):
     p.keyboard.type("17")
     expect(field).to_have_value("17")
     p.keyboard.press("Enter")
-    assert board.objects()["a"]["at"]["x"] == 17
+    assert board.objects()["a"]["cornerRadius"] == 17
     board.key("Control+z")
-    assert board.objects()["a"]["at"]["x"] == 123
+    assert board.objects()["a"]["cornerRadius"] == 123
     return {"numberReplaced":17,"undoRestored":123}
 
 
@@ -980,9 +1070,195 @@ def select_all_timeline(board):
     p.keyboard.press("Tab")
     select_all_blocked(p,"时间轴模态框按钮")
     p.keyboard.press("Escape")
+    expect(date).to_have_value("2029-04-23")
+    expect(title).to_have_value("时间点标题文本")
+    expect(dialog.get_by_role("status")).to_contain_text("尚未确认")
+    dialog.get_by_role("button",name="取消",exact=True).click()
     expect(dialog).to_be_hidden()
     assert len(board.objects()["map"]["topics"])==4
     return {"date":date_count,"title":title_count,"cancelled":True}
+
+
+def custom_shortcuts(board):
+    p, canvas = board.p, board.canvas
+    desktop = p.locator(".windows-workspace").count() > 0
+    dialog = p.locator("#shortcut-settings")
+    errors = []
+    p.on("pageerror", lambda error: errors.append(str(error)))
+    def open_keys():
+        expect(dialog).to_have_count(0)
+        if desktop:
+            p.locator("#desktop-settings-open").click()
+        elif p.locator("#diagnostics").get_attribute("open") is None:
+            p.locator("#diagnostics-toggle").click()
+        p.locator(".shortcut-entry:visible").click()
+        expect(dialog).to_be_visible()
+        expect(dialog.get_by_role("searchbox")).to_be_focused()
+
+    def close_keys():
+        dialog.get_by_label("关闭快捷键设置").click()
+        expect(dialog).to_have_count(0)
+        if desktop or p.locator("#diagnostics").get_attribute("open") is not None:
+            p.keyboard.press("Escape")
+        canvas.focus()
+
+    def row(id_):
+        return dialog.locator(f'[data-action="{id_}"]')
+
+    def record(id_, key):
+        button = row(id_).locator(".shortcut-key")
+        button.click()
+        expect(button).to_have_attribute("aria-pressed","true")
+        p.keyboard.press(key)
+        expect(button).to_have_attribute("aria-pressed","false")
+
+    board.frame()
+    open_keys()
+    count = dialog.locator(".shortcut-row").count()
+    assert count > 170
+    search = dialog.get_by_role("searchbox")
+    search.fill("便签")
+    expect(row("tool-sticky")).to_be_visible()
+    expect(row("tool-select")).to_have_count(0)
+    search.fill("")
+    record("tool-text", "Escape")
+    expect(row("tool-text").locator("kbd")).to_have_text("T")
+    record("tool-sticky", "t")
+    expect(dialog.get_by_role("alert")).to_contain_text("文字")
+    dialog.get_by_role("button",name="取消",exact=True).click()
+    expect(row("tool-text").locator("kbd")).to_have_text("T")
+    record("tool-sticky", "t")
+    dialog.get_by_role("button",name="确认",exact=True).click()
+    expect(row("tool-text").locator(".shortcut-key")).to_have_text("未设置")
+    record("tool-text", "Control+Shift+k")
+    record("mind-child", "F8")
+    record("undo", "F7")
+    record("copy", "F6")
+    record("save", "F9")
+    record("pan", "Alt+q")
+    record("tool-table", "b")
+    record("zoom-in", "Control+Alt+z")
+    record("map-layout-tree", "F4")
+    record("format-bold", "Control+Shift+b")
+    record("path-insert", "F3")
+    if desktop:
+        assert p.evaluate("testFiles.saves.length")==0
+        expect(p.locator('[data-workbench-command="save"]:visible')).to_have_attribute("aria-keyshortcuts","F9")
+    dialog.get_by_label("功能分类").select_option("changed")
+    expect(dialog.locator(".shortcut-row")).to_have_count(12)
+    shots = ROOT/"dist/qa/shortcuts"
+    shots.mkdir(parents=True,exist_ok=True)
+    dialog.screenshot(path=shots/("desktop.png" if desktop else "web.png"))
+    if not desktop:
+        p.set_viewport_size(dict(width=390,height=660))
+        assert dialog.evaluate("el=>el.scrollWidth<=el.clientWidth && el.querySelector('.shortcut-list').scrollWidth<=el.querySelector('.shortcut-list').clientWidth")
+        p.screenshot(path=shots/"narrow.png")
+        p.set_viewport_size(dict(width=1440,height=900))
+    close_keys()
+    expect(p.locator("#paper-transparent")).to_have_attribute("aria-keyshortcuts","Control+Shift+K")
+    board.key("t")
+    expect(p.locator("#tool-sticky")).to_have_attribute("aria-pressed","true")
+    board.key("Control+Shift+k")
+    expect(p.locator("#paper-transparent")).to_be_checked()
+    board.key("v")
+    p.keyboard.down("Alt")
+    p.keyboard.down("q")
+    expect(canvas).to_have_css("cursor","grab")
+    p.keyboard.up("Alt")
+    p.keyboard.up("q")
+    expect(canvas).not_to_have_css("cursor","grab")
+    p.reload()
+    expect(p.locator("#tool-sticky")).to_have_attribute("aria-keyshortcuts","T")
+    canvas.focus()
+    board.frame()
+    # Exercise the real listeners, excluding event allocation. Inactive keys must
+    # cause no storage I/O or paint, even with the custom map loaded.
+    sample = canvas.evaluate("""async canvas=>{
+      const e=new KeyboardEvent('keydown',{key:'F13',code:'F13',bubbles:true,cancelable:true});
+      const proto=Storage.prototype, get=proto.getItem, set=proto.setItem;
+      let reads=0,writes=0;
+      proto.getItem=function(...a){reads++;return get.apply(this,a)};
+      proto.setItem=function(...a){writes++;return set.apply(this,a)};
+      const paints=window.mainPaints;
+      try{
+        const start=performance.now();
+        for(let i=0;i<5000;i++)canvas.dispatchEvent(e);
+        const ms=performance.now()-start;
+        await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+        return {reads,writes,paints:window.mainPaints-paints,usPerDispatch:ms/5};
+      }finally{proto.getItem=get;proto.setItem=set}
+    }""")
+    assert sample["reads"]==sample["writes"]==sample["paints"]==0, sample
+    board.key("b")
+    expect(p.locator("#tool-table")).to_have_attribute("aria-pressed","true")
+    board.key("v")
+    board.open(project(mind()))
+    board.label("回归根主题")
+    # Keep the test completely off the system clipboard and count both routes.
+    p.evaluate("""() => {
+      window.shortcutCopies = {native:0, custom:0};
+      window.countCopy = () => shortcutCopies.native++;
+      document.addEventListener("copy",countCopy,true);
+      Object.defineProperty(navigator,"clipboard",{configurable:true,value:{
+        write:async items=>{if(items.length)shortcutCopies.custom++}
+      }});
+    }""")
+    board.key("Control+c")
+    board.key("F6")
+    assert p.evaluate("shortcutCopies")=={"native":0,"custom":1}
+    p.evaluate("() => {delete navigator.clipboard; document.removeEventListener('copy',countCopy,true)}")
+    board.key("F4")
+    assert board.objects()["map"]["layout"]=="tree"
+    board.key("F7")
+    assert board.objects()["map"]["layout"]=="right"
+    board.key("F8")
+    field = p.get_by_role("textbox",name="脑图主题内容",exact=True)
+    expect(field).to_be_focused()
+    field.fill("新主题")
+    field.press("b")
+    field.press("t")
+    expect(field).to_have_value("新主题bt")
+    field.press("Enter")
+    assert len(board.objects()["map"]["topics"])==5
+    board.key("Control+z")
+    assert len(board.objects()["map"]["topics"])==5
+    board.key("F7")
+    assert len(board.objects()["map"]["topics"])==4
+    board.key("Escape")
+    if desktop:
+        board.key("F9")
+        # Poll from the test so CSP never needs to evaluate a string predicate.
+        for _ in range(60):
+            if p.evaluate("testFiles.saves.length"):
+                break
+            board.frame()
+        assert p.evaluate("testFiles.saves.length")==1
+    else:
+        zoom = board.read()["viewport"]["zoom"]
+        board.key("Control+Alt+z")
+        assert board.read()["viewport"]["zoom"] > zoom
+    board.key("t")
+    canvas.click(position={"x":300,"y":300})
+    note = p.locator(".card-input")
+    expect(note).to_be_focused()
+    note.fill("快捷键测试")
+    board.frame()
+    note.press("Control+Shift+b")
+    expect(note).to_have_css("font-weight","700")
+    p.locator("#tool-select").click()
+    assert any(obj.get("content",{}).get("fontWeight")==700 for obj in board.objects().values())
+    open_keys()
+    row("undo").get_by_text("清除",exact=True).click()
+    expect(row("undo").locator(".shortcut-key")).to_have_text("未设置")
+    row("undo").get_by_text("恢复",exact=True).click()
+    expect(row("undo").locator("kbd")).to_have_text("Ctrl+Z")
+    dialog.get_by_role("button",name="恢复全部默认").click()
+    dialog.get_by_role("button",name="确认",exact=True).click()
+    close_keys()
+    expect(p.locator("#paper-transparent")).to_have_attribute("aria-keyshortcuts","T")
+    expect(p.locator("#tool-sticky")).not_to_have_attribute("aria-keyshortcuts","T")
+    assert not errors, errors
+    return {"commands":count, "persisted":True, "conflict":True, "reset":True,"miss":sample}
 
 
 def desktop_page(context):
@@ -1011,15 +1287,17 @@ def desktop_context(browser, assets):
 
 
 CASES = {
+    "shortcuts":custom_shortcuts,"desktop-shortcuts":custom_shortcuts,
     "redo-draft":redo_draft, "connector-drop":connector_drop, "timeline-close":timeline_close,
-    "topic-repeat":topic_repeat, "ime-zoom":ime_zoom, "hand-mode":hand_mode,
+    "touch-navigation":touch_navigation,
+    "topic-repeat":topic_repeat, "matrix-escape":matrix_escape, "ime-zoom":ime_zoom, "hand-mode":hand_mode,
     "number-wheel":number_wheel, "dock-wheel":dock_wheel,
     "wheel-limits":wheel_limits, "mind-export-notice":mind_export_notice,
     "select-all-focus":select_all_focus, "select-all-fields":select_all_fields,
     "select-all-number":select_all_number, "select-all-ime":select_all_ime,
     "select-all-timeline":select_all_timeline,
 }
-DESKTOP_CASES = {"timeline-close","mind-export-notice","select-all-timeline"}
+DESKTOP_CASES = {"timeline-close","mind-export-notice","select-all-timeline","desktop-shortcuts"}
 
 
 if __name__ == "__main__":
@@ -1037,7 +1315,9 @@ if __name__ == "__main__":
                     result = CASES[name](desktop_page(context))
                 environment = "Tauri CSP and simulated desktop bridge"
             else:
-                with browser.new_context(viewport=dict(width=1440,height=900),reduced_motion="reduce") as context:
+                touch = name=="touch-navigation"
+                with browser.new_context(viewport=dict(width=1440,height=900),reduced_motion="reduce",
+                                         has_touch=touch,device_scale_factor=2 if touch else 1) as context:
                     context.add_init_script(RENDER_PROBE)
                     page = context.new_page()
                     page.on("dialog",lambda d:d.accept())

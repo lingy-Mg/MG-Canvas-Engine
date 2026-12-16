@@ -11,6 +11,11 @@ export class FrameTrace{
   private count=0;
 
   pause(){this.previous=undefined;}
+  dispose(){
+    for(const name of this.entries)performance.clearMeasures(name);
+    this.entries.length=0;
+    this.pause();
+  }
 
   record(timestamp:number,requested:number|undefined,times:FrameTimes,info:FrameInfo){
     const at=Number.isFinite(timestamp)?timestamp:times.start;

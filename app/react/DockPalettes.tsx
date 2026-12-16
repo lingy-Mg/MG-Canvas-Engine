@@ -1,7 +1,7 @@
 import {useLayoutEffect,useRef,useState} from "react";
 import type {ReactNode} from "react";
 import {inkColors} from "../ink-toolbar.ts";
-import {paperSwatches} from "../text-placement.ts";
+import {paperControlId,paperSwatches} from "../text-placement.ts";
 import {Control} from "./Controls.tsx";
 
 export function InkSwatches(){
@@ -10,8 +10,8 @@ export function InkSwatches(){
   </Control>);
 }
 export function PaperSwatches(){
-  return paperSwatches.map(([name,hex])=><Control as="button" key={hex} id={"paper-"+hex.slice(1)} className="sticky-swatch" role="radio" data-color={hex} type="button" title={name} aria-label={name}>
-    <span style={{backgroundColor:hex}}/>
+  return paperSwatches.map(([name,hex])=><Control as="button" key={hex} id={paperControlId(hex)} className="sticky-swatch" role="radio" data-color={hex} type="button" title={name} aria-label={name}>
+    <span style={{backgroundColor:hex}}/>{hex==="transparent"&&name}
   </Control>);
 }
 export function DockRail({children}:{children:ReactNode}){
@@ -26,7 +26,7 @@ export function DockRail({children}:{children:ReactNode}){
       if(node.hidden)return;
       const left=Math.max(8,Math.min(window.innerWidth-node.offsetWidth-8,face.left+(face.width-node.offsetWidth)/2));
       const secondary=strip.parentElement?.querySelector(".secondary-tools:not([hidden])")?.getBoundingClientRect();
-      const top=secondary&&left+node.offsetWidth>secondary.left&&left<secondary.right?secondary.top:bar.top;
+      const top=secondary&&secondary.bottom>=bar.top-12&&left+node.offsetWidth>secondary.left&&left<secondary.right?secondary.top:bar.top;
       node.style.left=left+"px";node.style.top=Math.max(4,top-node.offsetHeight-4)+"px";
     }
     button.setAttribute("aria-describedby","dock-hint");place();

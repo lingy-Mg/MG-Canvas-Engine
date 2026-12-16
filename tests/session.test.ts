@@ -90,7 +90,7 @@ test("touch taps select, then a selected object can move; unselected swipes only
   e.move(3,p(29,30));e.up(3,p(29,30));
   assert.equal(e.history.past.length,1);
 });
-test("second finger cancels one-finger preview, anchors pinch, and blocks remaining finger",()=>{
+test("second finger cancels one-finger preview, anchors pinch, and lets the remaining finger pan only",()=>{
   const e=new EditorSession(mixed,camera);
   e.select("shape-start");
   e.down(1,"touch",p(10,10),"shape-start",false);
@@ -103,9 +103,40 @@ test("second finger cancels one-finger preview, anchors pinch, and blocks remain
   const cameraAfter=e.camera;
   e.up(2,p(100,40));
   e.move(1,p(500,500));e.up(1,p(500,500));
-  assert.strictEqual(cameraAfter,e.camera);assert.equal(e.history.past.length,0);assert(!e.busy);
+  assert.deepEqual(e.camera.offset,p(cameraAfter.offset.x+480,cameraAfter.offset.y+480));
+  assert.equal(e.selection,"shape-start");assert.equal(e.history.past.length,0);assert(!e.busy);
   e.down(4,"touch",p(10,10),undefined,false);e.move(4,p(35,15));e.up(4,p(35,15));
   assert.notDeepEqual(e.camera,cameraAfter);
+});
+test("pinch uses the release position, ignores extra contacts, and accepts another pinch without lifting",()=>{
+  for(const first of [1,2]){
+    const e=new EditorSession(mixed,camera);
+    e.down(1,"touch",p(0,0),undefined,false);e.down(2,"touch",p(100,0),undefined,false);
+    e.down(3,"touch",p(5,15),undefined,false);e.move(3,p(200,500));
+    e.move(2,p(120,0));assert.equal(e.camera.zoom,1.2);
+    e.up(3,p(0,0));e.up(first,p(first===1?-30:150,0));
+    assert.equal(e.camera.zoom,1.5);
+    const left=first===1?2:1,x=first===1?120:0;
+    const before=e.camera;
+    e.move(left,p(x+1,2));
+    assert.deepEqual(e.camera.offset,p(before.offset.x+1,before.offset.y+2));
+    e.down(4,"touch",p(x+101,2),undefined,false);
+    e.move(4,p(x+201,2));assert.equal(e.camera.zoom,3);
+    e.pointerCancelled(left);
+    const stop=e.camera;
+    e.move(4,p(500,500));e.up(4,p(500,500));
+    assert.strictEqual(e.camera,stop);assert(!e.busy);assert.equal(e.history.revision,0);
+  }
+});
+test("additive touch selection toggles and extends a marquee without modifying objects",()=>{
+  const e=new EditorSession(mixed,camera),a=p(5,5),b=p(80,50);
+  const tap=()=>{e.down(1,"touch",a,"shape-start",false,false,"multi");e.up(1,a);};
+  tap();assert.equal(e.selection,"shape-start");
+  e.down(1,"touch",a,undefined,false,false,"multi");e.up(1,b,()=>["map-b"]);
+  assert.deepEqual(e.selectedIds,["shape-start","map-b"]);
+  tap();assert.deepEqual(e.selectedIds,["map-b"]);
+  e.down(1,"touch",a,"map-b",false,false,"multi");e.move(1,b);e.up(1,b);
+  assert.deepEqual(e.selectedIds,["map-b"]);assert.equal(e.history.revision,0);
 });
 test("wheel panning and zoom change only session state; held gesture ignores wheel",()=>{
   const e=new EditorSession(mixed,camera);

@@ -10,7 +10,6 @@ from workspace_browser_controls import open_header_disclosure, open_mind_section
 
 FIXTURES = Path(__file__).resolve().parents[1] / "docs/fixtures"
 BRANCHES = ["预约管理", "门禁控制", "黄色分支", "绿色分支", "蓝色分支", "紫色分支"]
-FILLS = ["#c74450", "#bd782e", "#9e8531", "#24846d", "#3e71bd", "#7759ae"]
 
 
 def export_board(page, preserve_focus=False):
@@ -63,7 +62,7 @@ def contrast(fg, bg):
     return (b+.05)/(a+.05)
 
 
-def compare_theme(page, output, baseline):
+def compare_theme(page, output):
     board = export_board(page)
     objects = board["document"]["objects"]
     # Use the original two heading records to exercise old files without color provenance.
@@ -91,46 +90,35 @@ def compare_theme(page, output, baseline):
         page.locator("#fit").click()
         page.wait_for_function("Object.keys(window.paints).some(text => text.includes('功能脑图'))")
         paints,strokes=page.evaluate("[window.paints,window.outlines]")
-        if baseline:
-            bg="#1b1d23" if theme=="dark" else "#f3f5f9"
-        else:
-            bg="#121214" if theme=="dark" else "#f5f5f6"
+        bg="#121214" if theme=="dark" else "#f5f5f6"
         head=next(key for key in paints if "功能脑图" in key)
-        if baseline and theme=="dark":
-            assert head in strokes and "123123" in strokes
-            assert contrast(paints["123123"]["ink"],bg)<2
-        else:
-            assert head not in strokes and "123123" not in strokes
-            for text in (head,"123123","进入审批"):
-                assert contrast(paints[text]["ink"],bg)>=4.5,(text,theme,paints[text])
-            # Count actual opaque text-colored pixels inside the draw call's transformed ink bounds.
-            for text in (head,"123123"):
-                assert paints[text]["pixels"]>=4,(text,theme,paints[text])
+        assert head not in strokes and "123123" not in strokes
+        for text in (head,"123123","进入审批"):
+            assert contrast(paints[text]["ink"],bg)>=4.5,(text,theme,paints[text])
+        # Count actual opaque text-colored pixels inside the draw call's transformed ink bounds.
+        for text in (head,"123123"):
+            assert paints[text]["pixels"]>=4,(text,theme,paints[text])
         assert paints["Custom ink"]["ink"]=="#a64276"
         flow_paint=paints["提交预约"]
-        flow_fill=bg if theme=="dark" and not baseline else objects["flow-source"]["fill"]
+        flow_fill=bg if theme=="dark" else objects["flow-source"]["fill"]
         assert contrast(flow_paint["ink"],flow_fill)>=4.5
-        if baseline:
-            for label,fill in zip(BRANCHES,FILLS):
-                assert contrast(paints[label]["ink"],fill)>=4.5,(label,fill,paints[label])
+        ink="#eef3fc" if theme=="dark" else "#1d2b43"
+        assert flow_paint["ink"]==ink and flow_paint["surface"]==flow_fill,(theme,flow_paint)
+        for label in BRANCHES:
+            paint=paints[label]
+            assert paint["ink"]==ink and contrast(ink,paint["surface"])>=4.5,(label,theme,paint)
+        surfaces={paints[label]["surface"] for label in BRANCHES}
+        background_colors=page.locator("#canvas").evaluate("""canvas=>{
+            const pixels=canvas.getContext('2d').getImageData(0,0,24,24).data;
+            const colors=new Set();
+            for(let i=0;i<pixels.length;i+=4)colors.add(pixels.slice(i,i+3).join(','));
+            return colors.size;
+        }""")
+        assert background_colors>1,(theme,background_colors)
+        if theme=="dark":
+            assert surfaces=={bg},(theme,surfaces)
         else:
-            ink="#eef3fc" if theme=="dark" else "#1d2b43"
-            assert flow_paint["ink"]==ink and flow_paint["surface"]==flow_fill,(theme,flow_paint)
-            for label in BRANCHES:
-                paint=paints[label]
-                assert paint["ink"]==ink and contrast(ink,paint["surface"])>=4.5,(label,theme,paint)
-            surfaces={paints[label]["surface"] for label in BRANCHES}
-            background_colors=page.locator("#canvas").evaluate("""canvas=>{
-                const pixels=canvas.getContext('2d').getImageData(0,0,24,24).data;
-                const colors=new Set();
-                for(let i=0;i<pixels.length;i+=4)colors.add(pixels.slice(i,i+3).join(','));
-                return colors.size;
-            }""")
-            assert background_colors>1,(theme,background_colors)
-            if theme=="dark":
-                assert surfaces=={bg},(theme,surfaces)
-            else:
-                assert len(surfaces)==len(BRANCHES),(theme,surfaces)
+            assert len(surfaces)==len(BRANCHES),(theme,surfaces)
         if output: page.screenshot(path=output/("board-"+theme+".png"))
     return board
 
@@ -167,13 +155,12 @@ def text_panel(page,board,output):
     expect(form.get_by_role("button",name="应用文字属性")).to_have_count(0)
     for theme in ("light","dark"):
         set_workspace_theme(page, theme)
-        group(page,"变换")
-        expect(field("textHeight")).to_be_disabled()
+        full_text(page)
+        expect(field("textHeight")).to_have_count(0)
         expect(field("textBackground")).to_be_disabled()
         radio("textHeightMode","fit").focus()
         page.keyboard.press("ArrowRight")
         expect(radio("textHeightMode","fixed")).to_be_checked()
-        expect(field("textHeight")).to_be_enabled()
         assert radio("textHeightMode","fixed").evaluate("n=>getComputedStyle(n.nextElementSibling).outlineStyle==='solid'")
         if output:
             page.locator("#inspector").screenshot(path=output/("panel-"+theme+".png"))
@@ -246,6 +233,14 @@ def toolbar(page,original,output):
     assert edit.evaluate("n=>[n.selectionStart,n.selectionEnd]")==[2,7]
     edit.press("Escape")
     expect(edit).to_have_count(0)
+    committed=export_board(page)["document"]["objects"]["digits"]
+    assert committed["text"]==text and committed["fontSize"]==32
+    page.locator("#undo").click()
+    assert export_board(page)["document"]["objects"]["digits"]==original
+    select(page,"digits")
+    open_object_actions(page).get_by_role("menuitem",name="编辑文字",exact=True).click()
+    edit.fill("主动取消这次修改")
+    page.locator(".inline-actions").get_by_role("button",name="取消").click()
     assert export_board(page)["document"]["objects"]["digits"]==original
     select(page,"digits")
     open_object_actions(page).get_by_role("menuitem",name="编辑文字",exact=True).click()
@@ -302,11 +297,11 @@ def other_panels(page):
     load(page,project,"qa-picture")
     for theme in ("light","dark"):
         set_workspace_theme(page, theme)
-        for key,name in [("qa-label","textSize"),("flow-submit","width"),("flow-review","strokeWidth"),("flow-first","connectorRoute"),
+        for key,name in [("qa-label","textSize"),("flow-submit","radius"),("flow-review","strokeWidth"),("flow-first","connectorRoute"),
                          ("open-path","pathWidth"),("closed-path","pathFilled"),("sample-ink","selectedInkWidth"),("qa-picture","imageAspectLock")]:
             select(page,key)
             if name=="textSize":full_text(page)
-            elif name!="imageAspectLock":group(page,{"width":"变换","strokeWidth":"外观","connectorRoute":"连线样式","selectedInkWidth":"笔迹样式"}.get(name,"路径样式"))
+            elif name!="imageAspectLock":group(page,{"radius":"外观","strokeWidth":"外观","connectorRoute":"连线样式","selectedInkWidth":"笔迹样式"}.get(name,"路径样式"))
             if name=="imageAspectLock":
                 shell=open_object_menu(page)
                 shell.get_by_role("menuitem",name="图片选项").click()
@@ -321,8 +316,9 @@ def other_panels(page):
                 page.keyboard.press("Escape")
                 page.keyboard.press("Escape")
         page.locator("#canvas").focus()
-        page.keyboard.press("Control+a");group(page,"整体位移")
-        expect(page.locator('#inspector [name="deltaX"]')).to_be_visible()
+        page.keyboard.press("Control+a")
+        expect(page.locator('#inspector [name="deltaX"]')).to_have_count(0)
+        expect(page.locator("#text-format-bar")).to_be_hidden()
 
 
 def shape_palette(page,project,output):
@@ -449,10 +445,10 @@ def live_field_recovery(page):
     load(page,project,"flow-submit")
     select(page,"flow-submit")
     name="flow-submit"
-    field=page.locator('#inspector [name="width"]')
-    size=lambda:export_board(page,preserve_focus=True)["document"]["objects"][name]["width"]
-    initial=project["document"]["objects"][name]["width"]
-    group(page,"变换");field.fill("")
+    field=page.locator('#inspector [name="radius"]')
+    size=lambda:export_board(page,preserve_focus=True)["document"]["objects"][name]["cornerRadius"]
+    initial=project["document"]["objects"][name]["cornerRadius"]
+    group(page,"外观");field.fill("")
     assert size()==initial
     expect(field).to_be_visible();expect(field).to_be_focused()
     for digit,expected in (("2",2),("6",26),("4",264)):
@@ -508,9 +504,9 @@ def live_field_recovery(page):
 def new_text_theme(page):
     page.emulate_media(color_scheme="light")
     set_workspace_theme(page, "system")
-    page.locator("#tool-text").click()
+    page.locator("#canvas").press("t")
     page.locator("#canvas").click(position={"x":82,"y":165})
-    edit=page.locator("textarea.inline-text")
+    edit=page.locator("textarea.card-input")
     edit.fill("新文字 New 09")
     for mode,ink in (("dark","rgb(238, 243, 252)"),("light","rgb(29, 43, 67)")):
         page.emulate_media(color_scheme=mode)
@@ -519,18 +515,17 @@ def new_text_theme(page):
         expect(edit).to_have_css("-webkit-text-stroke-width","0px")
     edit.press("Control+Enter")
     ticks(page)
-    assert page.evaluate("window.paints['新文字 New 09'].ink")=="#1d2b43"
+    assert page.evaluate("window.paints['新文字'].ink")=="#1d2b43"
     page.emulate_media(color_scheme="dark")
     expect(page.locator("html")).to_have_attribute("data-workspace-theme","dark")
     ticks(page)
-    assert page.evaluate("window.paints['新文字 New 09'].ink")=="#eef3fc"
+    assert page.evaluate("window.paints['新文字'].ink")=="#eef3fc"
 
 
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("preview",type=Path)
     parser.add_argument("--channel",default="msedge")
-    parser.add_argument("--baseline",action="store_true")
     parser.add_argument("--screenshots",type=Path)
     args=parser.parse_args()
     if args.screenshots: args.screenshots.mkdir(parents=True,exist_ok=True)
@@ -577,17 +572,16 @@ def main():
         }""".replace("__SURFACE_LABELS__",json.dumps([*BRANCHES,"提交预约"])))
         page.goto(args.preview.resolve().as_uri())
         expect(page.locator("#layers .layer").first).to_be_attached()
-        board=compare_theme(page,args.screenshots,args.baseline)
-        if not args.baseline:
-            flow_outline_editing(page)
-            original=text_panel(page,board,args.screenshots)
-            toolbar(page,original,args.screenshots)
-            other_panels(page)
-            shape_palette(page,board,args.screenshots)
-            new_text_theme(page)
-            live_field_recovery(page)
+        board=compare_theme(page,args.screenshots)
+        flow_outline_editing(page)
+        original=text_panel(page,board,args.screenshots)
+        toolbar(page,original,args.screenshots)
+        other_panels(page)
+        shape_palette(page,board,args.screenshots)
+        new_text_theme(page)
+        live_field_recovery(page)
         assert not errors,errors
-        print(args.channel,browser.version,"verified", "original fills and outlines" if args.baseline else "theme pixels, property panels, type metrics, caret, composition events, toolbar tracking, transparent shapes, bound endpoints, per-field undo, IME commit and autosave reload")
+        print(args.channel,browser.version,"verified theme pixels, property panels, type metrics, caret, composition events, toolbar tracking, transparent shapes, bound endpoints, per-field undo, IME commit and autosave reload")
 
 
 if __name__=="__main__":main()

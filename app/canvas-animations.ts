@@ -1,0 +1,140 @@
+import {objectAssetId,type BoardDocument,type Id} from "../core/document.ts";
+import {boxBounds,localToWorld,worldToScreen,type Box,type Camera,type Point,type Rect} from "../core/geometry.ts";
+import type {Scene} from "../scene/board.ts";
+import {MAX_TOTAL_ASSET_BYTES,type AssetVault} from "../features/image-assets.ts";
+import {AnimatedImage} from "./animated-image.ts";
+import {MAX_CACHE_PIXELS,type ImageCache} from "./image-cache.ts";
+import {propertySection} from "./property-choices.ts";
+
+type Entry={
+  asset:Id;player:AnimatedImage;bounds?:Rect;button?:HTMLButtonElement;
+  bytes:number;
+};
+// Tiny repeated stickers can otherwise create thousands of independent native decoders.
+const MAX_ACTIVE_DECODERS=32;
+
+/** Playback is local to a board object, even when copies share the same original file. */
+export class CanvasAnimations {
+  private entries=new Map<Id,Entry>();
+  private panel?:{entry:Entry;toggle:HTMLButtonElement;restart:HTMLButtonElement};
+  private layer=document.createElement("div");
+  private redraw:(bounds?:Rect)=>void;
+  constructor(viewport:HTMLElement,redraw:(bounds?:Rect)=>void){
+    this.layer.className="canvas-animations";
+    viewport.append(this.layer);
+    this.redraw=redraw;
+  }
+  frame(id:Id,asset:Id){
+    const entry=this.entries.get(id);
+    return entry?.asset===asset?entry.player.present():undefined;
+  }
+  private entry(id:Id,asset:Id){
+    const current=this.entries.get(id);
+    if(current?.asset===asset)return current;
+    current?.player.release();current?.button?.remove();
+    const player=new AnimatedImage(()=>{
+      if(entry.bounds)this.redraw(entry.bounds);
+    },()=>{this.sync(entry);this.redraw();});
+    const entry:Entry={asset,player,bytes:0};
+    this.entries.set(id,entry);
+    return entry;
+  }
+  private sync(entry:Entry){
+    const {player,button}=entry;
+    const title=player.failed?"当前环境无法播放动图":player.playing?"暂停动图":"播放动图";
+    if(button){
+      button.title=title;
+      button.setAttribute("aria-label",title);
+      button.dataset.playing=String(player.playing);
+    }
+    if(this.panel?.entry===entry){
+      this.panel.toggle.textContent=title;
+      this.panel.toggle.disabled=this.panel.restart.disabled=player.failed;
+    }
+  }
+  private toggle(entry:Entry,restart=false){
+    if(entry.player.playing&&!restart)entry.player.pause();
+    else entry.player.play(restart);
+    this.sync(entry);this.redraw();
+  }
+  releasePanel(){this.panel=undefined;}
+  properties(form:HTMLElement,id:Id,asset:Id|undefined,vault:AssetVault){
+    if(!asset||!vault.isAnimated(asset)||typeof ImageDecoder==="undefined")return;
+    const entry=this.entry(id,asset),fields=propertySection(form,"动图播放");
+    form.prepend(fields.parentElement!);
+    const toggle=document.createElement("button"),restart=document.createElement("button");
+    toggle.type=restart.type="button";toggle.className=restart.className="button";
+    toggle.onclick=()=>this.toggle(entry);
+    restart.textContent="从头播放";restart.onclick=()=>this.toggle(entry,true);
+    fields.append(toggle,restart);this.panel={entry,toggle,restart};
+    this.sync(entry);
+  }
+  private placeControl(entry:Entry,id:Id,box:Box,camera:Camera,width:number,height:number,hit?:(point:Point)=>Id|undefined){
+    const shortSide=Math.min(box.width,box.height)*camera.zoom;
+    if(hit&&shortSide>=46&&!entry.player.failed){
+      const size=Math.min(30,Math.max(12,Math.round(shortSide/5))),radius=size/2;
+      // Leave room for the 24px hit target and keep the control in the rotated image's corner.
+      const inset=Math.max(12,radius+Math.round(size*8/30))/camera.zoom;
+      const point=localToWorld({x:inset,y:box.height-inset},box),screen=worldToScreen(point,camera);
+      if(screen.x>=radius&&screen.x<width-radius&&screen.y>=radius&&screen.y<height-radius&&hit(point)===id){
+        if(!entry.button){
+          const button=entry.button=document.createElement("button");
+          button.className="animation-toggle";button.type="button";
+          button.onpointerdown=e=>{if(e.button===0)e.preventDefault();};
+          button.onclick=()=>this.toggle(entry);
+          this.sync(entry);this.layer.append(button);
+        }
+        entry.button.style.setProperty("--animation-size",size+"px");
+        entry.button.style.transform=`translate(${screen.x-radius}px,${screen.y-radius}px)`;
+        return;
+      }
+    }
+    entry.button?.remove();entry.button=undefined;
+  }
+  place(scene:Scene,camera:Camera,width:number,height:number,vault:AssetVault,cache:ImageCache,
+    foreground:boolean,hit?:(point:Point)=>Id|undefined){
+    if(typeof ImageDecoder==="undefined")return;
+    for(const entry of this.entries.values())entry.bounds=undefined;
+    let pixels=0,bytes=0,active=0;
+    for(const group of scene){
+      if(group.topicCount)continue;
+      const item=group.items.find(item=>item.kind==="image");
+      if(!item||!vault.isAnimated(item.assetId))continue;
+      const bounds=boxBounds(item.box),min=worldToScreen(bounds.min,camera),max=worldToScreen(bounds.max,camera);
+      if(max.x<=0||max.y<=0||min.x>=width||min.y>=height)continue;
+      const poster=cache.get(item.assetId);
+      if(!poster)continue;
+      const entry=this.entry(group.id,item.assetId),{player}=entry;
+      entry.bounds=bounds;
+      this.placeControl(entry,group.id,item.box,camera,width,height,hit);
+      if(!foreground||player.failed)continue;
+      const area=poster.width*poster.height;
+      if(pixels+area>MAX_CACHE_PIXELS){player.release();continue;}
+      pixels+=area;
+      if(!player.playing&&player.hasFrame)continue;
+      // Charge repeated copies too, since each decoder owns its compressed input.
+      if(active>=MAX_ACTIVE_DECODERS||bytes+entry.bytes>MAX_TOTAL_ASSET_BYTES){player.suspend();continue;}
+      if(!player.active){
+        const data=vault.get(item.assetId);
+        if(!data)continue;
+        entry.bytes=data.bytes.byteLength;
+        if(bytes+entry.bytes>MAX_TOTAL_ASSET_BYTES)continue;
+        void player.start(data.bytes,data.meta.mime,poster.width,poster.height);
+      }
+      active++;bytes+=entry.bytes;
+    }
+    for(const entry of this.entries.values()){
+      if(!entry.bounds){
+        entry.player.release();entry.button?.remove();entry.button=undefined;
+      }else if(!foreground)entry.player.suspend();
+    }
+  }
+  suspend(){for(const entry of this.entries.values())entry.player.suspend();}
+  retain(doc?:BoardDocument){
+    for(const [id,entry] of this.entries){
+      if(doc&&objectAssetId(doc.objects[id])===entry.asset)continue;
+      entry.player.release();entry.button?.remove();this.entries.delete(id);
+    }
+  }
+  dispose(){this.retain();this.layer.remove();}
+}

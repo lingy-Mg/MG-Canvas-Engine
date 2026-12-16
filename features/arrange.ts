@@ -80,17 +80,19 @@ function alignDelta(items:readonly Measure[],command:AlignCommand):Delta{
     item.id,at(axis,target-(edge==="middle"?(bounds.min[axis]+bounds.max[axis])/2:bounds[edge][axis])),
   ]));
 }
-function distributeDelta(items:readonly Measure[],axis:Axis):Delta{
+function distributeDelta(items:readonly Measure[],axis:Axis,fixedGap?:number):Delta{
   const sorted=[...items].sort((a,b)=>a.bounds.min[axis]-b.bounds.min[axis]||a.rank-b.rank);
   const first=sorted[0].bounds,last=sorted.at(-1)!.bounds;
   const lengths=sorted.map(({bounds})=>bounds.max[axis]-bounds.min[axis]);
-  const gap=(last.max[axis]-first.min[axis]-lengths.reduce((a,b)=>a+b,0))/(sorted.length-1);
+  const gap=fixedGap??(last.max[axis]-first.min[axis]-lengths.reduce((a,b)=>a+b,0))/(sorted.length-1);
   // A signed gap can preserve a modest overlap. If equal gaps would
   // actually reverse the spatial order, leave the arrangement untouched.
   if(lengths.slice(0,-1).some(length=>length+gap< -epsilon))return new Map();
   let cursor=first.max[axis]+gap;
   const deltas=new Map<Id,Point>();
-  for(let i=1;i<sorted.length-1;i++){
+  // Equal distribution pins both ends. A user-specified gap pins just the first object.
+  const end=fixedGap===undefined?sorted.length-1:sorted.length;
+  for(let i=1;i<end;i++){
     const {item,bounds}=sorted[i];
     deltas.set(item.id,at(axis,cursor-bounds.min[axis]));
     cursor+=lengths[i]+gap;
@@ -124,7 +126,8 @@ type ArrangePlan=Inactive|OrderPlan|{kind:"move";objects:ReadonlyMap<Id,BoardObj
 function arrangeUnit(editor:ArrangeSelection,id:Id):Id{
   const group=flowGroupOf(editor.doc,id);return group&&group!==editor.editingGroup?group:id;
 }
-function candidates(editor:ArrangeSelection,command:ArrangeCommand):Inactive|OrderPlan|{kind:"geometry";command:AlignCommand|DistributeCommand;movers:BoardObject[]}{
+function candidates(editor:ArrangeSelection,command:ArrangeCommand,gap?:number):Inactive|OrderPlan|{kind:"geometry";command:AlignCommand|DistributeCommand;movers:BoardObject[]}{
+  if(gap!==undefined&&(!distribute(command)||!Number.isSafeInteger(gap)||gap<0))return {kind:"refused",message:"Invalid gap"};
   if(editor.busy||!editor.selectedIds.length||editor.selectionLocked)
     return {kind:"refused",message:"The selection is empty, locked or busy"};
   if(layer(command)){
@@ -134,15 +137,15 @@ function candidates(editor:ArrangeSelection,command:ArrangeCommand):Inactive|Ord
   }
   const movers=selectedMovers(editor.doc,editor.selectedIds);
   const count=editor.doc.flowGroups?new Set(movers.map(item=>arrangeUnit(editor,item.id))).size:movers.length;
-  if(count<(distribute(command)?3:2))return {kind:"refused",message:"Alignment needs two movable units; distribution needs three"};
+  if(count<(distribute(command)&&gap===undefined?3:2))return {kind:"refused",message:"Too few movable units"};
   return {kind:"geometry",command,movers};
 }
 export function canArrange(editor:EditorSession,command:ArrangeCommand):boolean{
   const {kind}=candidates(editor,command);
   return kind==="order"||kind==="geometry";
 }
-export function planArrange(editor:ArrangeSelection,action:ArrangeCommand):ArrangePlan{
-  const chosen=candidates(editor,action);
+export function planArrange(editor:ArrangeSelection,action:ArrangeCommand,gap?:number):ArrangePlan{
+  const chosen=candidates(editor,action,gap);
   if(chosen.kind!=="geometry")return chosen;
   const {command,movers}=chosen,doc=editor.doc;
   const items=measures(doc,movers),units=new Map<Id,Measure>();
@@ -151,8 +154,8 @@ export function planArrange(editor:ArrangeSelection,action:ArrangeCommand):Arran
     units.set(id,previous?{...previous,bounds:mergeBounds(previous.bounds,entry.bounds)}:entry);
   }
   const boxes=[...units.values()];
-  if(boxes.length<(distribute(command)?3:2))return {kind:"refused",message:"Too few measurable units"};
-  const offsets=distribute(command)?distributeDelta(boxes,command==="distribute-x"?"x":"y"):alignDelta(boxes,command);
+  if(boxes.length<(distribute(command)&&gap===undefined?3:2))return {kind:"refused",message:"Too few measurable units"};
+  const offsets=distribute(command)?distributeDelta(boxes,command==="distribute-x"?"x":"y",gap):alignDelta(boxes,command);
   const deltas=new Map<Id,Point>();
   for(const {item} of items){
     const representative=units.get(arrangeUnit(editor,item.id))!.item.id,delta=offsets.get(representative);
@@ -161,8 +164,8 @@ export function planArrange(editor:ArrangeSelection,action:ArrangeCommand):Arran
   const objects=movedObjects(doc,items,deltas,editor.hiddenIds);
   return objects.size?{kind:"move",objects}:{kind:"unchanged"};
 }
-export function arrangeSelection(editor:EditorSession,command:ArrangeCommand):boolean{
-  const plan=planArrange(editor,command);
+export function arrangeSelection(editor:EditorSession,command:ArrangeCommand,gap?:number):boolean{
+  const plan=planArrange(editor,command,gap);
   if(plan.kind==="order")return editor.commitEdit({label:label[command],patches:[{op:"setOrder",ids:plan.order}]},editor.generation);
   return plan.kind==="move"&&editor.commitEdit({label:label[command],patches:movePatches(plan.objects)},editor.generation);
 }

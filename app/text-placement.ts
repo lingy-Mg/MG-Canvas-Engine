@@ -1,26 +1,55 @@
 import type {WorkspaceUI} from "./react/workspace-ui.ts";
-import {DEFAULT_SHAPE_STROKE} from "../core/document.ts";
-import {worldToScreen} from "../core/geometry.ts";
+import {flowLabelDefaults} from "../core/document.ts";
+import {DEFAULT_SECTION_TITLE} from "../core/section.ts";
+import {gridPoint,screenToWorld,worldToScreen} from "../core/geometry.ts";
 import type {Camera,Point} from "../core/geometry.ts";
-import {cardPadding,cardPlaceholders,defaultMarkdownFill,defaultStickyFill,initialCardFontSizes} from "../features/card-content.ts";
+import {cardPadding,cardPlaceholders,defaultMarkdownFill,defaultStickyFill,initialCardFontSizes,initialPlainStickyBox,initialStickyBox} from "../features/card-content.ts";
 import {flowPresets,isFlowPreset} from "../features/flow.ts";
-import type {Preset} from "../features/flow.ts";
-import {placementBox} from "../features/placement.ts";
+import type {InkBrush} from "../features/ink.ts";
+import {mindPlacement,placementBox} from "../features/placement.ts";
 import type {PlacementTool} from "../features/placement.ts";
 import {SECTION_HEADER_HEIGHT} from "../features/sections.ts";
+import {mindPalette} from "../scene/mindmap-palette.ts";
 import {canvasThemes,type WorkspaceTheme} from "../platform/theme.ts";
 import {darkFlowPaint} from "../scene/flow-palette.ts";
 export {placementBox} from "../features/placement.ts";
 export type {PlacementTool} from "../features/placement.ts";
-export const paperSwatches=[
+export const paperColors=[
   ["纸白","#ffffff"],["雾灰","#e4e5ee"],["珊瑚红","#f5b9ad"],["杏橙","#ffceaa"],["浅黄",defaultStickyFill],
   ["草绿","#bfe5b9"],["薄荷","#c2ebd9"],["天蓝","#cde5fd"],["淡紫","#ded5fa"],["粉红","#fac9d8"],
 ] as const;
-export const quickPaperColors=paperSwatches.filter(([name])=>["浅黄","薄荷","天蓝","粉红"].includes(name));
-export const stickyColors=[...paperSwatches.map(([,color])=>color),"#14785a","#34445c"];
-export class TextPlacement{
+export const paperSwatches=[["无底色","transparent"],...paperColors] as const;
+export const paperControlId=(color:string)=>"paper-"+color.replace(/^#/,"");
+export const quickPaperColors=paperSwatches.filter(([name])=>["无底色","浅黄","薄荷","天蓝","粉红"].includes(name));
+export const stickyColors=[...paperColors.map(([,color])=>color),"#14785a","#34445c"];
+export const placementLevels=[
+  {value:"soft",label:"浅淡",opacity:.44},
+  {value:"standard",label:"标准",opacity:.68},
+  {value:"strong",label:"清晰",opacity:.86},
+  {value:"off",label:"关闭",opacity:0},
+] as const;
+const standardLevel=placementLevels[1];
+const levelKey="mg-canvas:workspace-placement-preview";
+type PreviewTool=PlacementTool|"connector"|"path"|"ink";
+
+function frameContent(tool:PlacementTool){
+  if(tool==="mind")return mindPlacement();
+  if(isFlowPreset(tool)){
+    const {label,cornerRadius}=flowPresets[tool],{size,weight}=flowLabelDefaults.shape;
+    return {label,radius:cornerRadius,fontSize:size,weight};
+  }
+  if(tool==="sticky"||tool==="markdown")
+    return {label:cardPlaceholders[tool],radius:tool==="sticky"?3:5,fontSize:initialCardFontSizes[tool],weight:400};
+  if(tool==="section")return {label:DEFAULT_SECTION_TITLE,radius:9,fontSize:17,weight:700};
+  return {label:"",radius:0,fontSize:initialCardFontSizes.sticky,weight:400};
+}
+
+export class PlacementPreview{
   color:string=defaultStickyFill;
-  private tool?:PlacementTool;
+  private tool?:PreviewTool;
+  private brush?:InkBrush;
+  private enabled=true;
+  private dimensions?:{width:number;height:number;zoom:number};
   private theme:WorkspaceTheme="light";
   private hover?:Point;
   private frame:HTMLElement;
@@ -28,62 +57,117 @@ export class TextPlacement{
   private ui:WorkspaceUI;
   constructor(frame:HTMLElement,ui:WorkspaceUI,returnFocus:()=>void){
     this.frame=frame;this.ui=ui;this.rounded=frame.querySelector("rect");
-    frame.style.setProperty("--document-paper",defaultMarkdownFill);
-    frame.style.setProperty("--paper-ink",canvasThemes.light.ink);
+    const controls=["placement-level","phone-placement-level"];
+    const setLevel=(value:string|null)=>{
+      const level=placementLevels.find(entry=>entry.value===value)??standardLevel;
+      this.enabled=level.opacity>0;
+      frame.style.opacity=String(level.opacity||standardLevel.opacity); // Keep drag sizing visible when hover is off.
+      if(!level.opacity)frame.hidden=true;
+      for(const id of controls)ui.patch(id,{value:level.value});
+    };
+    let stored:string|null=null;
+    try{stored=window.localStorage.getItem(levelKey);}catch{/* Storage can be unavailable. */}
+    setLevel(stored);
+    for(const id of controls)ui.on(id,"change",event=>{
+      const value=(event.target as HTMLSelectElement).value;
+      setLevel(value);
+      try{window.localStorage.setItem(levelKey,value);}catch{/* Keep the setting for this session. */}
+    });
     for(const [i,[,color]] of paperSwatches.entries()){
-      const id="paper-"+color.slice(1);
+      const id=paperControlId(color);
       ui.on(id,"click",()=>{this.choose(color);returnFocus();});
       ui.on(id,"keydown",event=>{
         if(!["ArrowLeft","ArrowRight","Home","End"].includes(event.key))return;
         event.preventDefault();
         const n=paperSwatches.length,next=event.key==="Home"?0:event.key==="End"?n-1:(i+(event.key==="ArrowLeft"?-1:1)+n)%n;
         const hex=paperSwatches[next][1];this.choose(hex);
-        frame.parentElement?.querySelector<HTMLElement>("#paper-"+hex.slice(1))?.focus({preventScroll:true});
+        frame.parentElement?.querySelector<HTMLElement>("#"+paperControlId(hex))?.focus({preventScroll:true});
       });
     }
     this.choose(this.color);
   }
-  private choose(color:string){
+  choose(color:string){
     this.color=color;
-    for(const [,hex] of paperSwatches)this.ui.patch("paper-"+hex.slice(1),{"aria-checked":hex===color,tabIndex:hex===color?0:-1});
-    if(this.tool==="sticky")this.frame.style.backgroundColor=color;
+    for(const [,hex] of paperSwatches)this.ui.patch(paperControlId(hex),{"aria-checked":hex===color,tabIndex:hex===color?0:-1});
+    if(this.tool==="sticky"){
+      this.colors();
+      if(this.dimensions){
+        const box=color==="transparent"?initialPlainStickyBox:initialStickyBox;
+        this.size("sticky",box.width,box.height,this.dimensions.zoom);
+      }
+    }
   }
-  private paintShape(tool:Preset){
-    const preset=flowPresets[tool];
-    const {fill,stroke}=this.theme==="dark"?darkFlowPaint(preset):preset;
-    this.frame.style.fill=fill;this.frame.style.stroke=stroke;
+  private colors(){
+    const {tool,theme}=this,style=this.frame.style;
+    const palette=canvasThemes[theme];
+    const paint=tool==="mind"?mindPalette(mindPlacement().theme,theme).root:
+      isFlowPreset(tool)?(theme==="dark"?darkFlowPaint(flowPresets[tool]):flowPresets[tool]):undefined;
+    style.fill=paint?.fill??"";
+    style.stroke=paint?.stroke??"";
+    this.frame.toggleAttribute("data-plain",tool==="sticky"&&this.color==="transparent");
+    style.color=tool==="sticky"&&this.color!=="transparent"||tool==="markdown"?canvasThemes.light.ink:palette.ink;
+    style.backgroundColor=tool==="sticky"?this.color:tool==="markdown"?defaultMarkdownFill:
+      tool==="table"?palette.table:tool==="ink"?this.brush?.color??"":"";
   }
   setTheme(theme:WorkspaceTheme){
     if(this.theme===theme)return;
     this.theme=theme;
-    if(isFlowPreset(this.tool))this.paintShape(this.tool);
+    this.colors();
   }
-  arm(tool?:PlacementTool){
-    if(tool===this.tool)return;
-    this.tool=tool;this.ui.patch("sticky-palette",{hidden:tool!=="sticky"});
-    if(tool==="sticky"||tool==="markdown")this.frame.dataset.hint=cardPlaceholders[tool];
-    else{delete this.frame.dataset.hint;this.frame.style.padding="";this.frame.style.fontSize="";}
-    if(tool){this.frame.dataset.kind=tool;this.frame.style.backgroundColor=tool==="sticky"?this.color:"";}
-    else this.frame.hidden=true;
-    if(isFlowPreset(tool))this.paintShape(tool);
+  get active(){return Boolean(this.tool);}
+  arm(tool?:PreviewTool,brush?:InkBrush){
+    if(tool===this.tool&&brush?.color===this.brush?.color&&brush?.baseWidth===this.brush?.baseWidth)return;
+    this.tool=tool;this.brush=brush;this.dimensions=undefined;
+    this.ui.patch("sticky-palette",{hidden:tool!=="sticky"});
+    const frame=this.frame;
+    frame.hidden=true;
+    if(!tool)return;
+    frame.dataset.kind=tool;
+    delete frame.dataset.hint;
+    this.colors();
   }
   track(point?:Point){this.hover=point;if(!point)this.frame.hidden=true;}
+
+  // Only the translation changes on ordinary mouse moves. Keep strokes and dashes in CSS pixels.
+  private size(tool:PlacementTool,width:number,height:number,zoom:number){
+    const last=this.dimensions;
+    if(last&&last.width===width&&last.height===height&&last.zoom===zoom)return;
+    this.dimensions={width,height,zoom};
+    const style=this.frame.style,px=(n:number)=>n*zoom+"px";
+    style.width=px(width);style.height=px(height);
+    const content=frameContent(tool);
+    if(content.label)this.frame.dataset.hint=content.label;
+    const radius=Math.min(width/2,height/2,content.radius);
+    style.borderRadius=px(radius);
+    this.rounded?.setAttribute("rx",String(100*radius/width));
+    this.rounded?.setAttribute("ry",String(100*radius/height));
+    const font=content.fontSize;
+    style.fontSize=px(font);
+    style.fontWeight=String(content.weight);
+    if(tool==="sticky"||tool==="markdown")style.setProperty("--paper-padding",px(cardPadding(tool,width,font)));
+    if(tool==="section")style.setProperty("--section-preview-header",px(SECTION_HEADER_HEIGHT));
+    this.frame.toggleAttribute("data-compact",font*zoom<7||isFlowPreset(tool)&&(width<flowPresets[tool].width*.8||height<font*2));
+  }
   paint(camera:Camera,suspended=false,gesture?:{current:Point;start:Point;dragged:boolean}){
     const point=gesture?.current??this.hover,tool=this.tool;
-    this.frame.hidden=!point||!tool||suspended;
-    if(!tool||!point||suspended)return;
-    const box=placementBox(tool,point,camera,gesture?.dragged?gesture.start:undefined),screen=worldToScreen(box.at,camera);
-    const style=this.frame.style;style.left=screen.x+"px";style.top=screen.y+"px";
-    style.width=box.width*camera.zoom+"px";style.height=box.height*camera.zoom+"px";
-    if(tool==="section")style.setProperty("--section-preview-header",SECTION_HEADER_HEIGHT*camera.zoom+"px");
-    if(isFlowPreset(tool)){
-      style.strokeWidth=Math.max(1,DEFAULT_SHAPE_STROKE*camera.zoom)+"px";
-      if(tool==="process"){
-        const radius=Math.min(flowPresets.process.cornerRadius,box.width/2,box.height/2);
-        this.rounded?.setAttribute("rx",String(100*radius/box.width));this.rounded?.setAttribute("ry",String(100*radius/box.height));
-      }
-    }else if(tool==="sticky"||tool==="markdown"){
-      const size=initialCardFontSizes[tool];style.fontSize=size*camera.zoom+"px";style.padding=cardPadding(tool,box.width,size)*camera.zoom+"px";
+    if(!tool||!point||suspended||!this.enabled&&!gesture?.dragged){
+      if(!this.frame.hidden)this.frame.hidden=true;
+      return;
     }
+    const style=this.frame.style;
+    let x:number,y:number;
+    if(tool==="path"||tool==="connector"||tool==="ink"){
+      const center=tool==="ink"?point:worldToScreen(gridPoint(screenToWorld(point,camera)),camera);
+      const size=this.brush?this.brush.baseWidth*camera.zoom:tool==="path"?8:12;
+      style.width=style.height=size+"px";
+      style.borderRadius=tool==="path"?"1px":"50%";
+      x=center.x-size/2;y=center.y-size/2;
+    }else{
+      const box=placementBox(tool==="sticky"&&this.color==="transparent"?"text":tool,point,camera,gesture?.dragged?gesture.start:undefined);
+      this.size(tool,box.width,box.height,camera.zoom);
+      ({x,y}=worldToScreen(box.at,camera));
+    }
+    style.transform="translate("+x+"px,"+y+"px)";
+    if(this.frame.hidden)this.frame.hidden=false;
   }
 }

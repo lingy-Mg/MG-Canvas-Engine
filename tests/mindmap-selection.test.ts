@@ -153,7 +153,7 @@ test("each map's five style settings reflow and paint, keep node overrides, undo
 test("single-node clipboard keeps its own appearance, preserves descendants on cut and pastes only that node into a map",()=>{
   const {e,mind,vault,current}=setup(),map=current(),source={mapId:map.id,topicId:"child-a"};
   const draft=topicDraft(e,source,"child")!;assert(finishTopicDraft(e,draft,"应保留的子节点"));
-  const style={width:130,textColor:"#102030"};assert(setTopicAppearance(e,source,style));
+  const style={width:130,textColor:"#102030",align:"right"} as const;assert(setTopicAppearance(e,source,style));
   assert(mind.focus(map.id,source.topicId));const selected=()=>mind.selected;
   const fragment=decodeClipboard(encodeClipboard(captureTopicClipboard(e.doc,source,vault)!))!;
   assert(fragment.topic);assert.deepEqual(Object.keys((fragment.document.objects[map.id] as MindMap).topics),[source.topicId]);
@@ -187,6 +187,26 @@ test("partial selection copies and removes only the intersecting topics and inva
   e.undo();assert.strictEqual(current(),before);
   marquee(boxBounds(topicBox(current(),"child-a")!.box));assert(prepareClipboardCut(e,vault)!.remove());
   assert(current().topics[next.topicId]);assert(!current().topics["child-a"]);
+});
+
+test("deleting a root selected on its own removes the map in one undoable edit",()=>{
+  const {e,current,marquee}=setup(),map=current();
+  const root=boxBounds(topicBox(map,map.rootId)!.box);
+  marquee(root);
+  assert.deepEqual([...e.selectedTopics.get(map.id)!],[map.rootId]);
+  assert(e.setLayerLocks([map.id],true));
+  assert(!deleteBoardSelection(e));
+  assert(e.setLayerLocks([map.id],false));
+  assert(deleteBoardSelection(e));
+  assert(!e.doc.objects[map.id]);
+  assert.deepEqual(e.doc.order,["shape-start","map-b"]);
+  e.undo();assert.strictEqual(current(),map);
+
+  marquee(root);
+  e.select("shape-start",true);
+  assert(deleteBoardSelection(e));
+  assert.strictEqual(current(),map);
+  assert(!e.doc.objects["shape-start"]);
 });
 
 test("marquee clipboard appends multiple trees as children, preserving selected descendants and undoing together",()=>{

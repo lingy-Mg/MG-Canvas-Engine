@@ -1,4 +1,5 @@
 import {transformCompletedInk} from "../features/ink.ts";
+import {pinchDelta,wheelZoomFactor} from "./navigation.ts";
 import {LayerVisibility} from "./layer-visibility.ts";
 import {preservesLayerLocks,preservesLockedOrder} from "./layer-locks.ts";
 import {allocateId} from "../core/id.ts";
@@ -10,7 +11,7 @@ import type {ShapeTransform} from "./shape-properties.ts";
 import { objectById } from "../core/document.ts";
 import {isCard} from "../core/document.ts";
 import {cardLayout,minimumCardWidth} from "../features/card-content.ts";
-import { completeInsertion,createHistory,createValidatedHistory, dispatch, groupEdits, redo, undo } from "../core/history.ts";
+import { completeInsertion,createHistory,createValidatedHistory, dispatch, groupEdits, integrateDocument, redo, undo } from "../core/history.ts";
 import { gridPoint, localToWorld, moveZoomAnchor, panBy, rectBetween, screenToWorld, worldToScreen, zoomAt } from "../core/geometry.ts";
 import {pathFrame,pathHandleBox,transformPath} from "../core/path-transform.ts";
 import type {PathFrame} from "../core/path-transform.ts";
@@ -29,7 +30,7 @@ import type { MovePlan, MovePreview, ObjectCopies } from "./transform.ts";
 import type { BoardDocument,Id,TextObject,VectorPath } from "../core/document.ts";
 import type { ValidatedDocument } from "../core/document.ts";
 import type { Box,Camera, Point, Rect } from "../core/geometry.ts";
-import type { ChangeSet, History, HistoryResult, Transaction } from "../core/history.ts";
+import type { ChangeSet, History, HistoryResult, ReplayChange, Transaction } from "../core/history.ts";
 
 export type Tool = "select" | "hand";
 export type DragSetup={plan:MovePlan;alignment?:DragAlignment;copies?:ObjectCopies};
@@ -47,7 +48,7 @@ type Gesture =
   | { kind: "pending"; id: number; start: Point; target?: Id; action: "drag" | "pan" | "marquee" | "tap" | "resize";
       shift:boolean; tapSelect:boolean; moved:boolean; copy?:boolean; bypass?:boolean; centersOnly?:boolean;
       dragIds?:readonly Id[]; drag?:DragSetup; delta?:Point; resize?:ResizeOptions&{item:Resizable} }
-  | { kind: "pinch"; ids: [number, number]; midpoint: Point; distance: number }
+  | { kind: "pinch"; ids: [number, number] }
   | { kind: "rotate"; id:number; item:Resizable; pivot:Point; start:Point; rawAngle:number; moved:boolean }
   | { kind:"pathTransform"; id:number; item:VectorPath; frame:PathFrame; box:Box; pivot:Point; start:Point;
       axis?:Point; moved:boolean; rawAngle:number; angle:number; scale:number }
@@ -56,7 +57,6 @@ type Gesture =
   | { kind: "blocked" };
 const sub = (a: Point, b: Point): Point => ({ x: a.x-b.x, y: a.y-b.y });
 const dist = (a: Point, b: Point): number => Math.hypot(a.x-b.x,a.y-b.y);
-const centre = (a: Point, b: Point): Point => ({ x:(a.x+b.x)/2, y:(a.y+b.y)/2 });
 
 export class EditorSession {
   private state:History;
@@ -283,7 +283,7 @@ export class EditorSession {
   wheel(screen: Point, delta: Point, zoom: boolean): void {
     if (this.busy) return;
     if (zoom) {
-      if (delta.y) this.zoomAt(screen, Math.exp(Math.max(-1, Math.min(1, -delta.y * 0.003))));
+      if (delta.y) this.zoomAt(screen, wheelZoomFactor(delta.y));
     }
     else this.pan({ x:-delta.x, y:-delta.y });
   }
@@ -292,6 +292,16 @@ export class EditorSession {
   }
   openValidated(doc:ValidatedDocument,saved:boolean):void{
     this.switchBoard(createValidatedHistory(doc),saved);
+  }
+  integrate(doc:ValidatedDocument,replay:ReplayChange,stageAssets:()=>void):void{
+    if(this.busy||this.preview)throw new Error("请先完成当前操作。");
+    const result=integrateDocument(this.state,doc,replay);
+    if(result.state===this.state)return;
+    stageAssets();
+    this.state=result.state;
+    for(const id of result.changeSet.removed)if(this.locked.delete(id))this.locksRevision++;
+    this.keep(this.picked);
+    this.emit(result.changeSet);
   }
   private switchBoard(state:History,saved:boolean):void{
     this.resetPointers();
@@ -418,21 +428,25 @@ export class EditorSession {
     if(r)this.emit(r);
     return Boolean(r);
   }
-  down(id: number, type: string, screen: Point, hit: Id | undefined, hand: boolean, shift=false, intent?:BoxHandle|"copy",paintedPath?:Box): void {
-    if (this.pointers.has(id)) return;
+  down(id: number, type: string, screen: Point, hit: Id | undefined, hand: boolean, shift=false, intent?:BoxHandle|"copy"|"multi",paintedPath?:Box): void {
+    if (this.pointers.has(id)||type==="touch"&&this.gesture?.kind==="pinch") return;
     this.pointers.set(id, { point:screen, type });
     if (this.pointers.size > 1) {
       this.clearPreview();
       const touch = [...this.pointers].filter(([,p]) => p.type === "touch");
       if (this.gesture?.kind !== "blocked" && this.pointers.size === 2 && touch.length === 2) {
-        const [[a,p],[b,q]] = touch;
-        this.gesture = { kind:"pinch", ids:[a,b], midpoint:centre(p.point,q.point), distance:dist(p.point,q.point) };
+        this.gesture = {kind:"pinch",ids:[touch[0][0],touch[1][0]]};
       } else this.gesture = { kind:"blocked" };
       this.emit();
       return;
     }
     const useHand = hand || this.tool === "hand";
-    const copy=intent==="copy",options=copy?undefined:intent;
+    if(intent==="multi"&&!useHand){
+      const target=hit&&!this.isHidden(hit)&&objectById(this.doc,hit)?hit:undefined;
+      this.gesture={kind:"pending",id,start:screen,target,action:target?"tap":"marquee",shift:true,tapSelect:false,moved:false};
+      return;
+    }
+    const copy=intent==="copy",options=copy||intent==="multi"?undefined:intent;
     const box=options&&!useHand&&!this.isLocked(options.id)&&this.picked.length===1&&this.selection===options.id?objectById(this.doc,options.id):undefined;
     if(options&&"divider" in options){
       if(!useHand&&hit===options.id&&this.selectedIds.length<=1&&!this.isLocked(hit)&&!this.isHidden(hit)){
@@ -502,15 +516,10 @@ export class EditorSession {
     const g = this.gesture;
     if (!g || g.kind === "blocked") return;
     if (g.kind === "pinch") {
-      const a = this.pointers.get(g.ids[0])?.point;
-      const b = this.pointers.get(g.ids[1])?.point;
-      if (!a || !b) return;
-      const midpoint = centre(a,b), distance = dist(a,b);
-      const scale = g.distance > 2 && distance > 2 ? distance / g.distance : 1;
-      const camera = moveZoomAnchor(this.camera, g.midpoint, midpoint, scale);
-      g.midpoint = midpoint;
-      g.distance = distance;
-      this.setCamera(camera);
+      const other=this.pointers.get(g.ids[0]===id?g.ids[1]:g.ids[0]);
+      if(!other||samePoint)return;
+      const {previous,next,scale}=pinchDelta(old.point,screen,other.point);
+      this.setCamera(moveZoomAnchor(this.camera,previous,next,scale));
     } else if(g.kind==="tableBand"&&g.id===id){
       const coord=g.divider.axis==="row"?"y":"x",travel=screen[coord]-g.start[coord];
       if(!g.moved&&Math.abs(travel)<(old.type==="touch"?8:3))return;
@@ -638,8 +647,14 @@ export class EditorSession {
     const g = this.gesture;
     // pointerup supplies a final position even if no final pointermove was delivered.
     const editable=g?.kind==="pending"||g?.kind==="rotate"||g?.kind==="pathTransform"||g?.kind==="textWidth"||g?.kind==="tableBand";
-    if(editable)this.move(id,screen,snap,bypass);
+    if(editable||g?.kind==="pinch")this.move(id,screen,snap,bypass);
     this.pointers.delete(id);
+    if(g?.kind==="pinch"){
+      const remaining=g.ids[0]===id?g.ids[1]:g.ids[0],held=this.pointers.get(remaining);
+      // A normal lift continues navigation. Never re-arm the previous edit or a tap.
+      this.gesture=held?{kind:"pending",id:remaining,start:held.point,action:"pan",shift:false,tapSelect:false,moved:true}:undefined;
+      this.emit();return;
+    }
     let change: ChangeSet | undefined;
     if (editable && g.id === id) {
       if(this.preview&&g.kind==="pending"&&g.drag?.copies){
@@ -659,7 +674,7 @@ export class EditorSession {
         this.onMarqueeCommit?.();
       } else if (g.kind==="pending"&&(g.action!=="pan" || (g.tapSelect&&!g.moved))) {
         if(g.moved&&g.dragIds)this.keep(g.dragIds);
-        else this.pick(g.target,g.shift);
+        else if(!g.moved||g.action!=="tap")this.pick(g.target,g.shift);
       }
     }
     this.clearPreview();

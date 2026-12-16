@@ -14,14 +14,15 @@ import subprocess
 import tempfile
 from time import perf_counter
 import uuid
+from zipfile import ZIP_DEFLATED, ZipFile
 
 from project_test_utils import project_payload
 from playwright.sync_api import expect, sync_playwright
 
 
 helpers = run_path(str(Path(__file__).with_name("check-desktop-recovery.py")))
-ROOT, workbench_menu, dismiss_file_dialog, wait_for = (
-    helpers[name] for name in ("ROOT", "workbench_menu", "dismiss_file_dialog", "wait_for")
+ROOT, file_command, workbench_windows, dismiss_file_dialog, wait_for = (
+    helpers[name] for name in ("ROOT", "file_command", "workbench_windows", "dismiss_file_dialog", "wait_for")
 )
 
 
@@ -48,24 +49,8 @@ def minimize_active(pid):
 
 def visible_workbenches(pid):
     user32 = ctypes.WinDLL("user32")
-    callback = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
-    user32.EnumWindows.argtypes = [callback, wintypes.LPARAM]
-    user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
-    user32.GetMenu.argtypes = [wintypes.HWND]
-    user32.GetMenu.restype = wintypes.HMENU
     user32.IsWindowVisible.argtypes = [wintypes.HWND]
-    windows = []
-
-    @callback
-    def owned(hwnd, _):
-        owner = wintypes.DWORD()
-        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
-        if owner.value == pid and user32.IsWindowVisible(hwnd) and user32.GetMenu(hwnd):
-            windows.append(hwnd)
-        return True
-
-    assert user32.EnumWindows(owned, 0)
-    return set(windows)
+    return {hwnd for hwnd in workbench_windows(pid) if user32.IsWindowVisible(hwnd)}
 
 
 def close_last_window(process, page):
@@ -148,7 +133,7 @@ def verify_external_sync(page, project):
     print("Verified external reload, modal deferral, invalid files, and local save conflict protection.")
 
 
-def verify(cli, gui, work):
+def verify(cli, gui, work, persistence_only=False):
     fixture = ROOT / "docs/fixtures/Meeting-Room-Mobile-QA.mgcanvas"
 
     def project(folder, title, key):
@@ -251,6 +236,85 @@ def verify(cli, gui, work):
 
     try:
         with sync_playwright() as pw:
+            if persistence_only:
+                running, _, main = start(pw, first)
+                title(main, "工程甲")
+                verify_external_sync(main, first)
+                assert first.read_bytes().startswith(b"PK\x03\x04")
+                close(main)
+                assert running.wait(timeout=15) == 0
+
+                # Exercise the actual native binary transfers at the large-project size.
+                entry = "assets/qa-large-file.bin"
+                original_bytes = b"\xa5" * (45 * 1024 * 1024)
+                replacement = first.with_suffix(".tmp")
+                with ZipFile(first) as archive, ZipFile(replacement, "w") as zipped:
+                    manifest = json.loads(archive.read("board.json"))
+                    doc = manifest["document"]
+                    doc["assets"]["qa-large-file"] = {"id": "qa-large-file", "mime": "application/octet-stream", "byteLength": len(original_bytes)}
+                    doc["objects"]["qa-large-attachment"] = {"id": "qa-large-attachment", "kind": "attachment",
+                        "assetId": "qa-large-file", "name": "qa-large-file.bin", "at": {"x": 0, "y": 0},
+                        "width": 220, "height": 56, "rotation": 0}
+                    doc["order"].append("qa-large-attachment")
+                    for name in archive.namelist():
+                        if name != "board.json":
+                            zipped.writestr(name, archive.read(name))
+                    zipped.writestr(entry, original_bytes)
+                    zipped.writestr("board.json", json.dumps(manifest, ensure_ascii=False), ZIP_DEFLATED)
+                replacement.replace(first)
+
+                running, _, main = start(pw, first)
+                title(main, "工程甲")
+                sidecar = first.with_suffix(".mgcanvas-recovery")
+                file_id = first.stat().st_ino
+
+                def edit_and_checkpoint(label):
+                    state = command("read")
+                    assert state["board"]["id"] == "windows-a"
+                    edit = command("call", "canvas_edit", "--stdin", data={"baseRevision": state["revision"],
+                        "operationId": f"checkpoint-{uuid.uuid4()}", "operations": [
+                            {"op": "update", "id": "flow-submit", "fields": {"label": label}}]})
+                    assert edit["ok"], edit
+                    expect(main.locator("#status")).to_contain_text("已自动保存", timeout=20000)
+                    with sidecar.open("rb") as checkpoint:
+                        assert checkpoint.read(21) == b"MG-CANVAS-RECOVERY/3\n"
+
+                saved = "复用二进制检查点保存"
+                edit_and_checkpoint(saved)
+                main.locator("#canvas").press("Control+s")
+                wait_for(lambda: not sidecar.exists())
+                assert first.stat().st_ino == file_id, "Expected an in-place ZIP tail save"
+                with ZipFile(first) as zipped:
+                    actual = json.loads(zipped.read("board.json"))
+                    assert actual["document"]["objects"]["flow-submit"]["label"] == saved
+                    assert zipped.read(entry) == original_bytes
+
+                edit_and_checkpoint("二进制检查点")
+                checkpoint_size = sidecar.stat().st_size
+                changed = "二进制检查点追加"
+                edit_and_checkpoint(changed)
+                assert 0 < sidecar.stat().st_size - checkpoint_size < 32 * 1024
+                running.kill()
+                running.wait(timeout=15)
+
+                running, _, main = start(pw, first)
+                dialog = main.locator("#desktop-project-recovery")
+                dialog.get_by_role("button", name="恢复编辑").click()
+                title(main, "工程甲")
+                restored = main.evaluate("""async () => (await mgCanvasTools.callTool('canvas_read',
+                    {ids:['flow-submit']})).structuredContent.objects[0].label""")
+                assert restored == changed
+
+                state = command("read")
+                removed = command("call", "canvas_edit", "--stdin", data={"baseRevision": state["revision"],
+                    "operationId": f"remove-{uuid.uuid4()}", "operations": [{"op": "remove", "id": "qa-large-attachment"}]})
+                assert removed["ok"], removed
+                main.locator("#canvas").press("Control+s")
+                wait_for(lambda: first.stat().st_ino != file_id and not sidecar.exists())
+                with ZipFile(first) as zipped:
+                    assert entry not in zipped.namelist()
+                print("Verified an in-place 45 MiB ZIP save, incremental autosave recovery and full save after asset removal.")
+                return
             running, context, main = start(pw)
             title(main, "未命名")
             initial = settings(main)
@@ -258,7 +322,7 @@ def verify(cli, gui, work):
             expect(initial.locator("#desktop-startup")).to_have_value("blank")
             initial.get_by_role("button", name="关闭设置").click()
 
-            workbench_menu(initial, "open-project")
+            file_command(main, "open-project")
             dismiss_file_dialog(running.pid, "打开工程 · Open Map It Out project")
             with context.expect_page() as opened:
                 assert launch(first).wait(timeout=20) == 0
@@ -287,9 +351,12 @@ def verify(cli, gui, work):
                 "operationId": "window-switch", "operations": [
                     {"op": "update", "id": "flow-submit", "fields": {"label": changed}}]})
             assert edit["ok"], edit
-            b.locator("#tool-text").click()
+            debug_settings = settings(b)
+            debug_settings.get_by_role("switch", name="帧率调试").click()
+            debug_settings.get_by_role("button", name="关闭设置").click()
+            b.locator("#canvas").press("t")
             b.locator("#canvas").click(position={"x": 180, "y": 220})
-            draft = b.locator("textarea.inline-text")
+            draft = b.locator("textarea.card-input")
             draft.fill("继续编辑的草稿")
             before = command("read")
             restored = minimize_active(running.pid)
@@ -320,7 +387,7 @@ def verify(cli, gui, work):
                 dialog.get_by_role("button", name="关闭设置").click()
 
             assert command("open", second)["ok"]
-            b.locator("#tool-text").click()
+            b.locator("#canvas").press("t")
             b.locator("#canvas").click(position={"x": 240, "y": 250})
             draft.fill("切换前正在编辑")
             sidecar = write_recovery(third, "丙的恢复内容")
@@ -339,7 +406,7 @@ def verify(cli, gui, work):
             title(b, "工程丙")
             saved = project_payload(second.read_bytes())["document"]["objects"]
             assert saved["flow-submit"]["label"] == changed, saved["flow-submit"]
-            assert any(item.get("text") == "切换前正在编辑" for item in saved.values())
+            assert any(item.get("label") == "切换前正在编辑" and item.get("fill") == "transparent" for item in saved.values())
             assert command("open", broken)["code"] == "INVALID"
             title(b, "工程丙")
             assert len(context.pages) == 3
@@ -438,6 +505,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cli", required=True, type=Path)
     parser.add_argument("--gui", required=True, type=Path)
+    parser.add_argument("--persistence-only", action="store_true")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="mgcanvas-windows-test-", ignore_cleanup_errors=True) as directory:
-        verify(args.cli.resolve(strict=True), args.gui.resolve(strict=True), Path(directory))
+        verify(args.cli.resolve(strict=True), args.gui.resolve(strict=True), Path(directory), args.persistence_only)

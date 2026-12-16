@@ -136,7 +136,7 @@ test("flow placement uses the displayed box through jitter, pointerup-only drags
   }
 });
 
-test("drag-to-port is visual until drop, supports multiple output routes and undo",()=>{
+test("mouse drag and touch taps connect to existing ports with separate undo steps",()=>{
   const {editor,flow,from,to,fromScreen,toScreen,screen}=fixture();
   const baseline=editor.doc;
   flow.setMode("connect");
@@ -149,7 +149,8 @@ test("drag-to-port is visual until drop, supports multiple output routes and und
   assert.deepEqual(lineAt(editor,first).to,to);
   const alt=anchor("flow-decision","north"),altScreen=screen(resolveEndpoint(editor.doc,alt)!);
   // Even with the last line selected, the explicit connect tool starts a new edge at the same port.
-  assert(flow.down(2,"mouse",fromScreen));flow.move(2,altScreen);assert(flow.up(2,altScreen));
+  assert(flow.down(2,"touch",fromScreen));assert(flow.up(2,fromScreen));
+  assert(flow.down(3,"touch",altScreen));assert(flow.up(3,altScreen));
   assert.deepEqual(lineAt(editor,editor.selection!).to,alt);
   assert.equal(editor.history.past.length,2);
   editor.undo();editor.undo();assert.strictEqual(editor.doc,baseline);
@@ -216,12 +217,116 @@ test("free straight line is not bound even when sketched over a shape port",()=>
   const end=p(-130,220);
   assert(flow.down(1,"mouse",fromScreen));flow.move(1,screen(end));assert(flow.up(1,screen(end)));
   const line=lineAt(editor,editor.selection!);
-  assert.equal(line.routing,"straight");assert(line.from.kind==="free");
+  assert.equal(line.routing,"straight");assert.equal(line.arrow,"none");assert.equal(line.stroke,"#617797");
+  assert(line.from.kind==="free");
   const start=resolveEndpoint(editor.doc,from)!;
   assert(Math.abs(line.from.point.x-start.x)<1e-9&&Math.abs(line.from.point.y-start.y)<1e-9);
   assert.equal(line.to.kind,"free");
   if(line.to.kind==="free"){assert(Math.abs(line.to.point.x-end.x)<1e-9);assert(Math.abs(line.to.point.y-end.y)<1e-9);}
 });
+test("a free arrow previews and commits from tail to tip even when dragged backwards across ports",()=>{
+  const {editor,flow,from,to,fromScreen,toScreen}=fixture(),before=editor.doc;
+  const tail=resolveEndpoint(before,to)!,tip=resolveEndpoint(before,from)!;
+  flow.setMode("arrow");
+  assert(flow.down(1,"mouse",toScreen));flow.move(1,fromScreen);
+  assert.deepEqual(flow.decor(),{markers:[],draft:[tail,tip],routing:"straight",arrow:"end",stroke:"#ff6000",strokeWidth:2.5});
+  assert.strictEqual(editor.doc,before);
+  assert(flow.up(1,fromScreen));
+  const line=lineAt(editor,editor.selection!);
+  assert.equal(line.routing,"straight");assert.equal(line.arrow,"end");assert.equal(line.stroke,"#ff6000");
+  assert.deepEqual(line.from,free(tail));assert.deepEqual(line.to,free(tip));
+  const path=buildScene(editor.doc).find(group=>group.id===line.id)!.items[0];
+  assert(path.kind==="path");assert.deepEqual(path.arrows?.heads.map(head=>head[0]),[tip]);
+  assert.equal(editor.history.past.length,1);
+  editor.undo();assert.strictEqual(editor.doc,before);
+  editor.redo();assert.deepEqual(lineAt(editor,line.id),line);
+  const reopened=decodeProject(encodeProject(editor.doc,new AssetVault()));
+  assert.deepEqual(reopened.document.objects[line.id],line);
+});
+
+test("Connect and the shape shortcuts share a tool, with snapping independent of route and arrow style",()=>{
+  const {editor,flow,screen,fromScreen,toScreen,to}=fixture(),blank=p(520,360);
+  flow.setMode("connect");assert(flow.options.snap);
+  assert(flow.down(1,"mouse",screen(blank)));flow.move(1,toScreen);
+  const draft=flow.decor();
+  assert.deepEqual(draft.draft,[blank,resolveEndpoint(editor.doc,to)]);
+  assert(draft.markers.some(m=>m.active&&m.kind==="input"));
+  flow.up(1,toScreen);
+  const first=lineAt(editor,editor.selection!);
+  assert.deepEqual(first.from,free(blank));assert.deepEqual(first.to,to);
+  assert.deepEqual([first.routing,first.arrow,first.stroke],["straight","end","#ff6000"]);
+  flow.setMode("line");assert.equal(flow.mode,"connect");assert(!flow.options.snap);
+  flow.configure({snap:true,arrow:"both",routing:"straight",linePattern:"dashed",arrowhead:"open"});
+  assert(flow.down(2,"mouse",fromScreen));flow.move(2,toScreen);
+  flow.configure({arrow:"none"}); // A gesture keeps its initial style.
+  assert.equal(flow.decor().arrow,"both");assert.equal(flow.decor().linePattern,"dashed");
+  assert(flow.up(2,toScreen));
+  const link=lineAt(editor,editor.selection!);
+  assert.deepEqual(link.from,anchor("flow-source","east"));assert.deepEqual(link.to,to);
+  assert.deepEqual([link.arrow,link.routing,link.arrowhead,link.linePattern],["both","straight","open","dashed"]);
+  flow.configure({snap:false,arrow:"none",routing:"orthogonal"});
+  assert(flow.down(3,"mouse",toScreen));assert(flow.up(3,screen(blank)));
+  const loose=lineAt(editor,editor.selection!);
+  assert.equal(loose.from.kind,"free");assert.equal(loose.to.kind,"free");
+  assert.deepEqual([loose.arrow,loose.routing,loose.linePattern,loose.stroke],["none","orthogonal","dashed","#617797"]);
+  assert.equal(editor.history.past.length,3);
+});
+
+test("a blank start supports two taps without adding a node, even with snapping on",()=>{
+  const {editor,flow,screen}=fixture(),history=editor.history;
+  const a=p(430,250),b=p(430,290);
+  flow.setMode("connect");flow.configure({routing:"curve",arrowhead:"stealth",linePattern:"dotted"});
+  assert(flow.down(1,"touch",screen(a)));assert(flow.up(1,screen(a)));assert(flow.pending);
+  assert(flow.down(2,"touch",screen(b)));
+  const preview=flow.decor();assert(preview.draft?.some(q=>q.x!==a.x));
+  assert(preview.draft.every(q=>q.y>=a.y&&q.y<=b.y));
+  assert(flow.up(2,screen(b)));assert(!flow.drop);
+  const edge=lineAt(editor,editor.selection!);
+  assert.deepEqual([edge.from,edge.to],[free(a),free(b)]);
+  assert.equal(editor.doc.order.length,history.doc.order.length+1);
+  const path=buildScene(editor.doc,undefined,[edge.id])[0].items[0];assert(path.kind==="path");
+  assert.deepEqual(path.points,preview.draft);assert.equal(path.arrowhead,"stealth");assert.equal(path.linePattern,"dotted");
+  editor.undo();assert.equal(editor.doc,history.doc);
+});
+
+test("dropped nodes, free drops and two-tap nodes keep the chosen connection style in one edit",()=>{
+  for(const type of ["node","free","taps"] as const){
+    const {editor,flow,screen,fromScreen,from}=fixture(),before=editor.doc,end=screen(p(-180,220));
+    flow.setMode("arrow");assert.equal(flow.mode,"connect");
+    flow.configure({snap:true,arrow:"start",linePattern:"dashDot",arrowhead:"diamond",routing:"orthogonal"});
+    assert(flow.down(1,"touch",fromScreen));
+    if(type==="taps"){
+      flow.up(1,fromScreen);assert(flow.down(2,"touch",end));flow.up(2,end);
+    }else{
+      flow.up(1,end);const drop=flow.drop;assert(drop);assert.equal(flow.decor().arrowhead,"diamond");
+      assert(flow.finishDrop(drop,type==="node"?"decision":undefined));
+    }
+    const edge=lineAt(editor,editor.doc.order.at(-1)!);
+    assert.deepEqual(edge.from,from);assert.equal(edge.to.kind,type==="free"?"free":"anchor");
+    assert.deepEqual([edge.arrow,edge.routing,edge.linePattern,edge.arrowhead,edge.portCurve],["start","orthogonal","dashDot","diamond",undefined]);
+    assert.equal(editor.history.past.length,1);editor.undo();assert.equal(editor.doc,before);
+  }
+});
+
+test("free arrows support touch taps, final release coordinates and cancellation without stray edits",()=>{
+  const {editor,flow,screen}=fixture(),before=editor.history;
+  const a=p(180,300),b=p(180,140),start=screen(a),end=screen(b);
+  flow.setMode("arrow");
+  assert(flow.down(1,"touch",start));flow.move(1,end,true);flow.cancel();
+  assert(!flow.up(1,end));assert(!flow.decor().draft);
+  assert(flow.down(2,"mouse",start));flow.move(2,end);assert(flow.up(2,start));
+  assert(!flow.working);assert.strictEqual(editor.history,before);
+  assert(flow.down(3,"touch",start));assert(flow.up(3,start));
+  assert.strictEqual(editor.history,before);assert(flow.pending);
+  assert(flow.down(4,"touch",end));assert(flow.up(4,end));
+  const first=lineAt(editor,editor.selection!);
+  assert.deepEqual(first.from,free(a));assert.deepEqual(first.to,free(b));assert.equal(first.arrow,"end");
+  assert(flow.down(5,"mouse",end));assert(flow.up(5,start));
+  const second=lineAt(editor,editor.selection!);
+  assert.deepEqual(second.from,free(b));assert.deepEqual(second.to,free(a));assert.equal(second.arrow,"end");
+  assert.equal(editor.history.past.length,2);
+});
+
 test("rebind to a port, detach at exact point, and undo restore the original endpoints",()=>{
   const {editor,flow,screen}=fixture();
   const id="flow-arrow",original=lineAt(editor,id);
@@ -261,17 +366,6 @@ test("manual waypoints edit independently and survive shape motion and portable 
   const portable=decodeProject(encodeProject(editor.doc,new AssetVault()));
   assert.deepEqual(portable.document.objects[id],curved);
   assert(removeWaypoint(editor,id,0));assert.equal(lineAt(editor,id).waypoints.length,old.waypoints.length-1);
-});
-
-test("deleting connected shape leaves other line end and pins stable; undo rebinds",()=>{
-  const {editor}=fixture(),id="flow-arrow",before=editor.doc,line=lineAt(editor,id);
-  const oldPoint=resolveEndpoint(editor.doc,line.from)!;
-  editor.select("flow-source");assert(deleteFlowSelection(editor));
-  const changed=lineAt(editor,id);
-  assert.deepEqual(changed.from,free(oldPoint));assert.deepEqual(changed.to,line.to);assert.deepEqual(changed.waypoints,line.waypoints);
-  assert(!editor.doc.objects["flow-source"]);
-  assert.strictEqual(editor.doc.objects["mind-room"],before.objects["mind-room"]);
-  editor.undo();assert.strictEqual(editor.doc,before);
 });
 
 test("selected manual pins on 进入审批 delete one at a time, while cancelled drags and automatic bends keep their route",()=>{

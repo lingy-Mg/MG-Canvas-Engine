@@ -1,0 +1,258 @@
+import {createPortal,flushSync} from "react-dom";
+import {ViewState} from "./workspace-ui.ts";
+import type {WorkspaceUI} from "./workspace-ui.ts";
+import type {ShareView} from "../desktop-sharing.ts";
+import type {PointerView} from "../share-presence.ts";
+import {useState} from "react";
+import {memberColor,memberLabel} from "../share-presence.ts";
+import {Control,useView,useWorkspace} from "./Controls.tsx";
+import {HeaderGlyph} from "./HeaderCanvasActions.tsx";
+
+export function invitationLink({manual,mapping,info}:ShareView){
+  if(mapping?.state==="starting"||mapping?.state==="stopping")return;
+  if(manual)return manual.applied?.link;
+  return mapping?.state==="active"?mapping.link:info?.link;
+}
+
+export const idleShare=():ShareView=>({mode:"idle",people:[],autoMap:true});
+
+const icons={
+  people:"M3 20v-1a5 5 0 0 1 5-5h3a5 5 0 0 1 5 5v1 M13 7.5a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0 M16 4.5a3.5 3.5 0 0 1 0 6.5 M18 14.5a4.5 4.5 0 0 1 3 4.3V20",
+  link:"M10 14l4-4 M8.5 10l-3.3 3.3a4 4 0 1 0 5.5 5.5l3.3-3.3 M10 8.5l3.3-3.3a4 4 0 1 1 5.5 5.5L15.5 14",
+  send:"M12 15V3m-5 5 5-5 5 5 M5 12H3v6a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-6h-2",
+  router:"M3 13h18v7H3z M6.5 16.5h.2 M10 16.5h.2 M12 10h.01 M8.5 7.2a5.5 5.5 0 0 1 7 0 M5.5 4.5a10 10 0 0 1 13 0",
+  forward:"M3 7h17m-4-4 4 4-4 4 M21 17H4m4 4-4-4 4-4",
+  shield:"M12 2.5 20 6v6c0 4-3 7-8 9.5C7 19 4 16 4 12V6z M9 12l2 2 4-4",
+  info:"M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M12 11v5 M12 7.5v.3",
+  arrow:"M9 6l6 6-6 6",
+  copy:"M9 9h11v12H9z M5 15H3V3h11v2",
+  add:"M3 20a6 6 0 0 1 12 0 M12.5 7.5a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0 M19 8v6m-3-3h6",
+  check:"m4 12 5 5L20 6",
+  enter:"M4 12h12m-5-5 5 5-5 5 M15 4h6v16h-6"
+};
+function Icon({name}:{name:keyof typeof icons}){
+  return <svg className={"share-icon share-icon-"+name} viewBox="0 0 24 24" aria-hidden="true"
+    fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={icons[name]}/></svg>;
+}
+
+function Privacy({active=false}:{active?:boolean}){
+  return <div className="share-privacy"><Icon name="info"/><div>
+    邀请含<strong>真实 IP</strong> 和临时密钥，{active?"仅限可信成员。停止共享即失效。":
+      "可能包含内网、IPv6 和公网地址。持有链接的人可编辑整张画板，含附件和隐藏图层。"}
+  </div></div>;
+}
+
+function NetworkSettings({state}:{state:ShareView}){
+  const ui=useWorkspace();
+  const {autoMap,manual,mode,info,mapping}=state,host=mode==="host";
+  const local=host?info?.localOnly:state.localOnly;
+  const stopping=mapping?.state==="stopping";
+  return <section className="share-network" aria-label="连接设置">
+    {local?<div className="share-local-note"><Icon name="shield"/>仅此电脑可以加入，不生成对外邀请。</div>:<>
+      <div className="share-option">
+        <label htmlFor="share-map"><Icon name="router"/>自动映射路由器端口
+          <Control as="input" type="checkbox" role="switch" id="share-map" checked={!!autoMap}
+            disabled={stopping} aria-describedby="share-map-help"/>
+        </label>
+        <div id="share-map-help">{manual?"使用已有转发，开启自动映射将退出手动设置。":autoMap?
+          "共享期间申请临时公网端口。映射失败时仍可在局域网协作。":"使用本机地址直连，不向路由器申请端口。"}</div>
+      </div>
+      <div className="share-manual">
+        <Control as="button" type="button" id="share-manual" disabled={stopping}
+          aria-expanded={!!manual} aria-controls="share-manual-fields">
+          <Icon name="forward"/>frp 端口转发<span>{manual?"取消手动设置":"手动设置"}</span><Icon name="arrow"/>
+        </Control>
+        {manual&&<div id="share-manual-fields">
+          <label htmlFor="share-address">外网地址和端口</label>
+          <form className="share-link-row" onSubmit={e=>{
+            e.preventDefault();
+            if(!stopping&&!manual.pending&&!manual.applied)ui.dispatch(host?"share-forward-apply":"share-host","click",e.nativeEvent);
+          }}>
+            <Control as="input" id="share-address" value={manual.address} type="text" autoComplete="off"
+              spellCheck={false} maxLength={265} placeholder="frp.example.com:6000" autoFocus
+              aria-invalid={!!manual.error} aria-describedby="share-forward-help share-forward-target"/>
+            {host&&<button className="button" type="submit" id="share-forward-apply"
+              disabled={stopping||!manual.address.trim()||manual.pending||!!manual.applied}>{manual.applied?"已应用":"应用地址"}</button>}
+          </form>
+          {manual.error&&<div className="share-message" role="alert">{manual.error}</div>}
+          <div id="share-forward-help">填写 frps 域名、IPv4 或 [IPv6] 和 <code>remotePort</code>，请勿填控制端口 <code>serverPort</code>。</div>
+          <div id="share-forward-target">{host&&info?
+            <>请核对 <strong>localPort = {info.port}</strong>{info.port!==45870?"，本窗口未使用默认端口":""}。</>:
+            "外部端口支持 1024–65535，开始共享后请核对本机端口。"}</div>
+        </div>}
+      </div>
+    </>}
+    <details className="share-firewall">
+      <summary><Icon name="shield"/>防火墙与端口<span>{local?"仅此电脑":"TCP "+(info?.port??"45870–45889")}</span><Icon name="arrow"/></summary>
+      <div className="share-rules">
+        {!host&&<label htmlFor="share-scope">连接范围
+          <Control as="select" id="share-scope" value={local?"local":"network"}>
+            <option value="network">允许网络连接</option><option value="local">仅此电脑</option>
+          </Control>
+        </label>}
+        {local?<p>只监听 127.0.0.1，无需放行防火墙。共享后可在本机添加成员。</p>:<>
+          <p><strong>本机端口</strong>　优先用 TCP 45870，多开或占用时依次尝试至 45889。</p>
+          <p><strong>入站规则</strong>　在 Windows 防火墙中选 mg-canvas-desktop.exe，仅对可信网络和来源放行当前端口，多开可用 45870–45889。软件不会修改防火墙。</p>
+          <p><strong>自动映射</strong>　通过 PCP、NAT-PMP 或 UPnP 申请端口。外部端口可能不同。关闭映射不会撤销已发邀请，撤销请停止共享。</p>
+        </>}
+      </div>
+    </details>
+  </section>;
+}
+
+function ConnectionStatus({state}:{state:ShareView}){
+  const {mapping,manual,info}=state;
+  return <div className="share-map-status" role="status" data-state={mapping?.state}>
+    {mapping?.state==="starting"&&"正在申请临时公网端口…"}
+    {mapping?.state==="stopping"&&"正在撤销路由器映射…"}
+    {mapping?.state==="failed"&&mapping.message}
+    {mapping?.state==="off"&&mapping.warning}
+    {mapping?.state==="active"&&<>
+      <strong>{mapping.protocol} 已映射</strong> <code>{mapping.external.ip}:{mapping.external.port} → 本机 {info?.port}</code>
+    </>}
+    {manual?.applied&&<>优先连接 <code>{manual.applied.forward.address}</code> → 本机 {info?.port}。未检测转发是否可达，请复制新邀请。</>}
+  </div>;
+}
+
+function StartShare({state,join,setJoin}:{state:ShareView;join:boolean;setJoin:(next:boolean)=>void}){
+  const ui=useWorkspace();
+  const [link,setLink]=useState("");
+  return <>
+    <div className="share-tabs" role="group" aria-label="共享方式">
+      <button type="button" aria-pressed={!join} onClick={()=>setJoin(false)}><Icon name="add"/>发起共享</button>
+      <button type="button" aria-pressed={join} id="share-join-tab" onClick={()=>setJoin(true)}><Icon name="link"/>加入共享</button>
+    </div>
+    {join?<form className="share-join" onSubmit={e=>{
+      e.preventDefault();
+      if(link.trim())ui.dispatch("share-open","click",e.nativeEvent);
+    }}>
+      <label htmlFor="share-input">邀请链接</label>
+      <input id="share-input" value={link} type="text" spellCheck={false} autoComplete="off" autoFocus
+        placeholder="粘贴 mgcanvas:// 邀请链接" onChange={e=>setLink(e.currentTarget.value)}/>
+      <p>在新窗口核对地址并确认加入，当前画板会保留。</p>
+      <button type="submit" className="button primary share-main" disabled={!link.trim()}><Icon name="enter"/>在新窗口打开</button>
+    </form>:<>
+      <NetworkSettings state={state}/>
+      {!state.localOnly&&<Privacy/>}
+      <Control as="button" type="button" id="share-host" className="button primary share-main"
+        disabled={!state.localOnly&&!!state.manual&&!state.manual.address.trim()}><Icon name="send"/>共享此窗口</Control>
+    </>}
+  </>;
+}
+
+function HostSettings({state}:{state:ShareView}){
+  const {info,manual,mapping}=state;
+  const [expanded,setExpanded]=useState(!!manual);
+  if(!info||info.localOnly)return null;
+  const link=invitationLink(state),copied=!!link&&state.copiedLink===link;
+  return <>
+    <div className="share-link-row">
+      <input id="share-link" type="text" readOnly value={link??""} aria-label="邀请链接"
+        placeholder={manual?"请先应用外网地址":"正在更新邀请…"} onFocus={e=>e.currentTarget.select()}/>
+      <Control as="button" type="button" id="share-copy" aria-live="polite" disabled={!link} className="button primary">
+        <Icon name={copied?"check":"copy"}/>{copied?"已复制":"复制链接"}
+      </Control>
+    </div>
+    <ConnectionStatus state={state}/>
+    <Privacy active/>
+    <details className="share-settings" open={expanded} onToggle={event=>setExpanded(event.currentTarget.open)}>
+      <summary><Icon name="router"/>连接设置<span>{manual?"frp":mapping?.state==="active"?"自动映射":"TCP"} · {info.port}</span><Icon name="arrow"/></summary>
+      <NetworkSettings state={state}/>
+    </details>
+  </>;
+}
+
+function ShareDialog({view}:{view:ViewState<ShareView>}){
+  const ui=useWorkspace(),state=useView(view),title=useView(ui.control("project-title")).caption;
+  const {mode,people,me,info,message}=state;
+  const [join,setJoin]=useState(false);
+  const invitation=mode==="invitation",joining=mode==="joining",host=mode==="host",guest=mode==="guest";
+  const close=()=>document.querySelector<HTMLDialogElement>("#desktop-share-panel")?.close();
+  const switchPage=(next:boolean)=>{
+    setJoin(next);
+    if(view.read().message)view.set({...view.read(),message:undefined});
+  };
+  const heading=invitation||joining?"加入共享画板":host?(info?.localOnly?"仅本机共享":"正在共享此窗口"):guest?"正在协作":"共享画板";
+  return <dialog id="desktop-share-panel" className="workspace-dialog" aria-labelledby="share-heading"
+    onClose={()=>{if(mode==="idle")switchPage(false);}}>
+    <div className="workspace-dialog-heading">
+      <div className="share-avatar"><Icon name="people"/></div>
+      <div className="share-title"><h2 id="share-heading">{heading}</h2>
+        {!invitation&&!joining&&<div dir="auto" title={title}>{title||"当前画板"}</div>}
+      </div>
+      <button type="button" className="workspace-command" title="关闭" aria-label="关闭共享面板" onClick={close}><HeaderGlyph name="close"/></button>
+    </div>
+    {mode==="idle"&&<StartShare state={state} join={join} setJoin={switchPage}/>}
+    {mode==="starting"&&<p role="status">正在创建邀请…</p>}
+    {host&&<HostSettings state={state}/>}
+    {invitation&&<p>{info?.localOnly?"将以独立成员身份加入本机窗口，编辑和指针会实时同步。":"直连时主持人可看到你的连接 IP 和画板操作。请核对地址，只加入可信的邀请。"}</p>}
+    {joining&&<p role="status">正在连接主持人并读取画板…</p>}
+    {invitation&&info?.external&&<div className="share-external">外网 TCP <code>{info.external.ip}:{info.external.port}</code></div>}
+    {invitation&&info?.forward&&<div className="share-external">
+      优先连接 <code>{info.forward.address}</code>。中转服务器可看到你的连接 IP。若转发失败，将尝试下列地址。
+    </div>}
+    {info&&<details className="share-addresses" open={invitation}>
+      <summary><Icon name="link"/>端口 {info.port} · {info.ips.length} 个网络地址<Icon name="arrow"/></summary>
+      {info.ips.map(ip=><code key={ip}>{ip}</code>)}
+    </details>}
+    {(host||guest)&&<section className="share-members">
+      <div><strong>在线成员 · {people.length}</strong>
+        {host&&<Control id="share-add-local" as="button" type="button"><Icon name="add"/>在本机添加成员</Control>}
+      </div>
+      <ul className="share-people" aria-label="在线成员">{people.map(id=>
+        <li key={id}><i style={{background:memberColor(id)}}/>{memberLabel(id)}{id===me&&"（我）"}</li>)}</ul>
+      {guest&&<p>离开后仍可编辑并保存本地副本。</p>}
+    </section>}
+    {message&&<div role="status" className="share-message">{message}</div>}
+    {mode!=="idle"&&mode!=="starting"&&<div className="workspace-dialog-actions">
+      <Control as="button" type="button" id="share-stop" className="button">{invitation||joining?"取消":host?"停止共享":"离开共享"}</Control>
+      {invitation?<Control as="button" type="button" id="share-join" className="button primary">确认加入</Control>:
+        !joining&&<button type="button" className="button" onClick={close}>返回画板</button>}
+    </div>}
+  </dialog>;
+}
+
+const actions={select:"",move:" · 拖动",draw:" · 绘制",write:" · 编辑",press:""};
+
+export function mountSharing(ui:WorkspaceUI,viewport:HTMLElement){
+  const view=new ViewState<ShareView>(idleShare());
+  const pointers=new ViewState<readonly PointerView[]>([]);
+  const panel=<>
+    <link rel="stylesheet" href="./app/share.css"/>
+    {createPortal(<ShareDialog view={view}/>,viewport.parentElement!)}
+    {createPortal(<SharePointers view={view} positions={pointers}/>,viewport)}
+  </>;
+  const refresh=()=>{
+    const {mode,people}=view.read();
+    const active=mode==="host"||mode==="guest";
+    const caption=active?people.length+" 人在线":mode==="joining"?"连接中":"共享";
+    ui.shareButton.set({caption,active,panel});
+  };
+  flushSync(refresh);
+  const unsubscribe=view.subscribe(refresh);
+  return {view,pointers,dispose(){unsubscribe();ui.shareButton.set({caption:"共享"});}};
+}
+
+function SharePointers({view,positions}:{view:ViewState<ShareView>;positions:ViewState<readonly PointerView[]>}){
+  const pointers=useView(positions),{notice}=useView(view);
+  return <>
+    {!!pointers.length&&<svg id="shared-pointers" aria-hidden="true" width="100%" height="100%">
+      {pointers.map(({member,at,action,boxes,stroke})=>{
+        const label=memberLabel(member)+actions[action],color=memberColor(member);
+        const width=16+Array.from(label).reduce((w,c)=>w+(c===" "?3:c.charCodeAt(0)<256?7:12),0);
+        return <g key={member} data-member={member}>
+          {boxes.map(({min,max},index)=><rect key={index} x={min.x} y={min.y} width={Math.max(1,max.x-min.x)}
+            height={Math.max(1,max.y-min.y)} rx="3" stroke={color} strokeWidth="1.6" fill={color} fillOpacity=".07" strokeDasharray={action==="move"?"5 3":undefined}/>)}
+          {stroke.length>1&&<polyline points={stroke.map(p=>p.x+","+p.y).join(" ")} stroke={color} strokeWidth="3" fill="none" strokeLinecap="round" strokeLinejoin="round"/>}
+          <g transform={"translate("+at.x+" "+at.y+")"}>
+            {action==="press"&&<circle r="11" fill={color} fillOpacity=".2" stroke={color}/>}
+            <path d="M0 0 6 20 10 11 19 8Z" fill={color} stroke="white" strokeWidth="1.5" strokeLinejoin="round"/>
+            <rect x="11" y="15" width={width} height="22" rx="5" fill={color}/>
+            <text x="18" y="30" fontSize="12" fontWeight="550" fill="white">{label}</text>
+          </g>
+        </g>;
+      })}
+    </svg>}
+    {notice&&<div role="status" className="share-notice">{notice}</div>}
+  </>;
+}

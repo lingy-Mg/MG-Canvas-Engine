@@ -104,25 +104,19 @@ def run(page,preview,shots):
         choose(p,id);expect(bar).to_have_attribute("data-layout",kind);expect(bar).to_be_visible()
         check_rail(p)
         widths[kind]=bar.bounding_box()["width"]
-        for label in ("图层顺序", "变换", "更多", "文档操作", "转换为便签", "转换为独立文字"):
+        for label in ("图层顺序", "变换", "更多", "文档操作", "转换为便签", "设为无底色"):
             expect(bar.get_by_role("button", name=label, exact=True)).to_be_hidden()
         menu=open_object_menu(p)
-        command={"text":"转换为便签","sticky":"转换为独立文字","markdown":"转换为脑图"}[kind]
+        command={"text":"转换为便签","sticky":"设为无底色","markdown":"转换为脑图"}[kind]
         expect(menu.get_by_role("menuitem",name=command,exact=True)).to_be_enabled()
         if shots:p.screenshot(path=shots/f"context-menu-{kind}.png")
         menu.get_by_role("menuitem",name="图层顺序",exact=True).press("ArrowRight")
         expect(p.locator("#arrange-submenu").get_by_role("menuitem",name="置于顶层")).to_be_visible()
         p.keyboard.press("Escape")
-        menu.get_by_role("menuitem",name="变换…",exact=True).click()
-        fields=p.locator("#inspector")
-        x=fields.locator('[name="textX"]' if kind=="text" else '[name="x"]')
-        expect(x).to_be_focused()
-        old_x=x.input_value();x.fill(str(int(old_x)+10));x.press("Enter")
-        expect(x).to_be_visible()
-        assert export(p)["document"]["objects"][id]["at"]["x"]==int(old_x)+10
+        expect(menu.get_by_text("变换…",exact=True)).to_have_count(0)
+        expect(p.locator('#inspector [name="textX"],#inspector [name="x"]')).to_have_count(0)
         p.keyboard.press("Escape")
         expect(p.locator("#canvas")).to_be_focused()
-        p.locator("#undo").click()
         assert widths[kind]<=min(1040,p.viewport_size["width"]-12) and strip.bounding_box()["height"]<52,(kind,widths,strip.bounding_box())
         size=strip.get_by_role("spinbutton",name="自定义字号");expect(size).to_have_count(1)
         if kind=="sticky":
@@ -142,9 +136,10 @@ def run(page,preview,shots):
             assert style()["fontSize"]==n
         size.fill("19");size.press("Enter");expect(size).to_have_attribute("data-current",str(19 not in presets).lower())
         assert style()["fontSize"]==19
-        for paint in strip.locator("[data-quick-paint]").all():
-            key=paint.get_attribute("data-quick-paint");swatches=paint.locator("button[data-paint-value]")
-            assert 2<=swatches.count()<=4
+        for key in strip.locator("[data-quick-paint]").evaluate_all("els => els.map(el => el.dataset.quickPaint)"):
+            paint=strip.locator(f'[data-quick-paint="{key}"]')
+            swatches=paint.locator("button[data-paint-value]")
+            assert 2<=swatches.count()<=(5 if kind=="sticky" else 4)
             for direct in swatches.all():
                 value=direct.get_attribute("data-paint-value");direct.click()
                 expect(direct).to_have_attribute("aria-pressed","true")
@@ -247,11 +242,11 @@ def check_table_switch(p,memo,shots):
         p.locator("#canvas").press("Alt+F10")
         expect(strip.get_by_role("button",name="选择字体",exact=True)).to_be_focused()
         p.keyboard.press("End")
-        transform=strip.get_by_role("button",name="变换",exact=True)
-        expect(transform).to_be_focused()
-        p.keyboard.press("Enter");expect(p.locator('#inspector [name="x"]')).to_be_focused()
-        p.keyboard.press("Escape");expect(transform).to_be_focused()
-        assert transform.evaluate("b=>{const t=b.getBoundingClientRect(),s=b.closest('.format-strip').getBoundingClientRect();return t.left>=s.left-1&&t.right<=s.right+1}")
+        end=strip.get_by_role("button",name="更多字色",exact=True)
+        expect(end).to_be_focused()
+        p.keyboard.press("Enter");expect(bar.locator("#format-options")).to_be_visible()
+        p.keyboard.press("Escape");expect(end).to_be_focused()
+        assert end.evaluate("b=>{const t=b.getBoundingClientRect(),s=b.closest('.format-strip').getBoundingClientRect();return t.left>=s.left-1&&t.right<=s.right+1}")
         if shots:p.screenshot(path=shots/f"M5BA-Toolbar-table-{theme}-narrow.png")
         expect(strip.locator('[data-quick-paint="background"]')).to_have_count(0)
         strip.get_by_role("button",name="更多字色").click()
@@ -273,15 +268,14 @@ def migrated(p,shots):
         open_object_section(p,name)
         expect(options).to_be_visible()
     for id,section,field,path,value in [
-        ("flow-submit","变换","radius",["cornerRadius"],15),
+        ("flow-submit","外观","radius",["cornerRadius"],15),
         ("flow-review","外观","strokeWidth",["strokeWidth"],7),
         ("flow-first","连线样式","connectorWidth",["strokeWidth"],9),
         ("open-path","路径样式","pathWidth",["strokeWidth"],8),
         ("sample-ink","笔迹样式","selectedInkWidth",["baseWidth"],13),
-        ("qa-label","变换","textRotation",["rotation"],45),
-        ("qa-picture","变换","x",["at","x"],137)]:
+        ("qa-label","完整文字属性","textSize",["fontSize"],31)]:
         choose(p,id)
-        if id.startswith("flow-") or id=="qa-picture":expect(bar).to_be_hidden()
+        if id.startswith("flow-"):expect(bar).to_be_hidden()
         else:check_rail(p)
         if shots:p.screenshot(path=shots/f"toolbar-{id}-dark.png")
         open_group(section)
@@ -290,13 +284,14 @@ def migrated(p,shots):
         f.fill(str(value+1));f.fill(str(value));f.press("Tab");after=state(id)
         v=after
         for k in path:v=v[k]
-        assert abs(v-(value*3.141592653589793/180 if field=="textRotation" else value))<1e-6,(field,v)
+        assert abs(v-value)<1e-6,(field,v)
         p.locator("#undo").click();assert state(id)==before,(field,"undo")
         p.locator("#redo").click();assert state(id)==after,(field,"redo")
     choose(p,"qa-picture");menu=open_object_menu(p);submenu=p.locator("#arrange-submenu")
     shadow=submenu.get_by_role("menuitemcheckbox",name="图片阴影");lock=submenu.get_by_role("menuitemcheckbox",name="锁定比例")
     picture_options=menu.get_by_role("menuitem",name="图片选项",exact=True)
-    expect(menu.get_by_role("menuitem")).to_have_count(4)
+    expect(menu.get_by_text("变换…",exact=True)).to_have_count(0)
+    expect(bar).to_be_hidden()
     if shots:p.screenshot(path=shots/"image-context-menu.png")
     picture_options.click()
     expect(menu).to_be_visible()
@@ -313,8 +308,7 @@ def migrated(p,shots):
     assert projected["assets"]==board["assets"]
     p.locator("#undo").click();open_object_menu(p);picture_options.click();expect(shadow).to_be_checked()
     p.locator("#redo").click();open_object_menu(p);picture_options.click();expect(shadow).not_to_be_checked()
-    expect(lock).to_be_checked();lock.click();open_group("变换")
-    options.locator('[name="height"]').fill("23");p.keyboard.press("Escape")
+    expect(lock).to_be_checked();lock.click();assert state("qa-picture")["lockAspect"] is False
     open_object_menu(p);picture_options.click()
     submenu.get_by_role("menuitem",name="恢复原始比例").click()
     img=state("qa-picture");asset=board["document"]["assets"][img["assetId"]]
@@ -326,7 +320,7 @@ def migrated(p,shots):
         choose(p,id);open_group(group);expect(options).to_contain_text(marker)
     choose(p,"mind-booking")
     expect(open_mind_section(p,"整图布局")).to_contain_text("整图大小")
-    expect(p.locator("#mind-tools").get_by_role("button",name="图层顺序")).to_be_visible()
+    expect(p.locator("#mind-tools").get_by_role("button",name="图层顺序")).to_have_count(0)
     choose(p,"open-path");react_control(bar.get_by_role("button",name="编辑顶点",exact=True))
     choose(p,"qa-label");open_group("完整文字属性");react_control(options.locator(".font-picker summary"))
     choose(p,"flow-submit");open_group("节点文字")
@@ -350,7 +344,8 @@ def migrated(p,shots):
     before=state("flow-first")
     end=options.locator(".endpoint-rows").last
     rebind=end.get_by_role("button",name="重绑");detach=end.get_by_role("button",name="解绑")
-    for control in [rebind,detach,options.get_by_role("button",name="添加拐点"),options.get_by_role("button",name="删除连线")]:
+    expect(options.get_by_role("button",name="添加拐点")).to_be_hidden()
+    for control in [rebind,detach,options.get_by_role("button",name="删除连线")]:
         react_control(control)
     target=state("flow-display");rebind.click()
     xy=p.evaluate("""async point=>{
@@ -369,10 +364,13 @@ def migrated(p,shots):
     # Multi-select via the layer list and check that group-level tools replace the single-object palette.
     choose(p,"flow-submit");p.locator("#toggle-layers").click()
     p.locator('#layers [data-id="flow-review"]').click(modifiers=["Shift"])
-    p.locator("#close-layers").click();ticks(p);open_group("整体位移")
-    before=state("flow-submit")["at"]["x"];options.locator('[name="deltaX"]').fill("12")
-    assert state("flow-submit")["at"]["x"]==before+12
-    p.locator("#undo").click();assert state("flow-submit")["at"]["x"]==before
+    p.locator("#close-layers").click();ticks(p);open_group("共同外观")
+    expect(options.locator('[name="deltaX"]')).to_have_count(0)
+    ids=["flow-submit","flow-review"]
+    before=[state(k) for k in ids]
+    options.locator('[name="lineWidth"]').fill("12")
+    assert all(state(k)["strokeWidth"]==12 for k in ids)
+    p.locator("#undo").click();assert [state(k) for k in ids]==before
     align=open_object_menu(p).get_by_role("menuitem",name="对齐与分布")
     align.click();expect(submenu.get_by_role("menuitem",name="水平居中")).to_be_enabled()
     expect(submenu.get_by_role("menuitem",name="水平等距分布")).to_be_disabled()
@@ -382,14 +380,14 @@ def migrated(p,shots):
     assert export(p)["document"]["flowGroups"]["members"]
     open_object_menu(p).get_by_role("menuitem",name="更多操作").click()
     submenu.get_by_role("menuitem",name="取消分组").click()
-    for id,group in [("qa-picture","变换"),("flow-submit","变换"),("flow-first","端点与折点"),("open-path","路径样式"),("sample-ink","笔迹样式")]:
+    for id,group in [("flow-submit","外观"),("flow-first","端点与折点"),("open-path","路径样式"),("sample-ink","笔迹样式")]:
         p.set_viewport_size({"width":320,"height":640});p.locator("#fit").click();choose(p,id)
         open_group(group)
         for el in [options]+([bar] if bar.is_visible() else []):
             box=el.bounding_box();assert box["x"]>=-1 and box["x"]+box["width"]<=321 and box["y"]>=0 and box["y"]+box["height"]<=641,(id,box)
         p.keyboard.press("Escape")
     assert not errors,errors
-    print("Verified image controls and asset bytes, shape/line/path/ink/text live geometry, grouped undo/redo, multi-select/group and narrow properties.",flush=True)
+    print("Verified image controls and asset bytes, shape/line/path/ink/text appearance, grouped undo/redo, multi-select/group and narrow properties.",flush=True)
 
 
 def remounted(browser):

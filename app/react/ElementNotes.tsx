@@ -4,7 +4,7 @@ import {elementNoteKey} from "../../features/element-notes.ts";
 import {graphemePrefix} from "../../features/text-layout.ts";
 import {layerQuery} from "../layer-search.ts";
 import type {ElementNoteView} from "../element-note-view.ts";
-import {useView,useWorkspace} from "./Controls.tsx";
+import {Control,useView,useWorkspace} from "./Controls.tsx";
 import {HeaderGlyph} from "./HeaderCanvasActions.tsx";
 
 const pageSize=60;
@@ -80,6 +80,7 @@ function NoteEditor({view}:{view:Extract<ElementNoteView,{mode:"edit"}>}){
     <textarea id="element-note-text" aria-label="备注内容" placeholder="写下需要补充的信息…" dir="auto" rows={6}
       readOnly={Boolean(entry.readOnly)} maxLength={MAX_ELEMENT_NOTE} value={text}
       onChange={event=>{setText(event.currentTarget.value);setError(false);}}/>
+    <Control id="element-note-status" role="status"/>
     {error&&<p className="element-note-error" role="alert">目标或备注已变更。请重新打开该元素的备注后再保存。</p>}
     <div className="workspace-dialog-actions element-note-actions">
       <button className="button element-note-back" type="button" disabled={dirty} onClick={view.back}>全部备注</button>

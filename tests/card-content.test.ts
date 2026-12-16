@@ -3,17 +3,78 @@ import assert from "node:assert/strict";
 import {assertDocument,isCard,resolveEndpoint} from "../core/document.ts";
 import {formatMarkdown,markdownState} from "../features/markdown-format.ts";
 import {validCardStyle} from "../core/card.ts";
-import {cardBlocks,cardInk,cardLayout,cardOffsetAt,newCard,newFittedSticky} from "../features/card-content.ts";
+import {cardBlocks,cardInk,cardLayout,cardOffsetAt,stickyLinkAt,stickyLinkHref,defaultStickyFill,formulaFor,newCard,newFittedSticky,withCardPaper} from "../features/card-content.ts";
 import {captureClipboard,decodeClipboard,encodeClipboard,pasteClipboard} from "../features/clipboard.ts";
 import {free,newConnector,shapePorts} from "../features/flow.ts";
 import {AssetVault} from "../features/image-assets.ts";
 import {MAX_TEXT_LENGTH} from "../features/plain-text.ts";
 import {createText} from "../features/standalone.ts";
-import {convertTextAndSticky} from "../features/text-conversion.ts";
+import {convertTextAndSticky,textConversionTarget} from "../features/text-conversion.ts";
 import {decodeProject,encodeProject} from "../platform/project.ts";
 import {buildScene} from "../scene/board.ts";
 import {EditorSession} from "../session/editor.ts";
 import {demo} from "../app/demo.ts";
+
+test("TeX in Markdown uses source offsets, skips code, escaped delimiters and currency, and keeps formatting outside math",()=>{
+  const inline="$a_1*b_2*+c$",other="\\(x_1+x_2\\)",matrix="$$\n\\begin{bmatrix}a&b\\\\c&d\\end{bmatrix}\n$$";
+  const source=["**面积 "+inline+"** 和 "+other,"$5 到 $10，\\$x\\$，\x60$x$\x60","~~~tex","$a$","~~~",
+    matrix,"\\[x^2\\]","\\[\n\\sqrt{2}\n\\]","$$a+b$$","未闭合 $x","$$","正文"].join("\n");
+  const rows=cardBlocks(source),math=rows.flatMap(b=>b.runs).filter(r=>r.math);
+  assert.deepEqual(math.map(r=>r.text),[inline,other,matrix,"\\[x^2\\]","\\[\n\\sqrt{2}\n\\]","$$a+b$$"]);
+  assert.equal(math[0].bold,true);assert(!math[0].italic);
+  assert.equal(rows.filter(b=>b.kind==="math").length,4);
+  assert.equal(rows.map(b=>source.slice(b.start,b.end)).join("\n"),source);
+  for(const run of math){
+    const start=run.at!,end=start+run.text.length;
+    assert.equal(source.slice(start,end),run.text);
+    assert.equal(formatMarkdown(source,{start,end},{mark:"bold"}),undefined);
+    assert(!markdownState(source,{start:start+2,end:start+2}).canLink);
+  }
+  assert(!formatMarkdown(source,{start:math[2].at!,end:math[2].at!+4},{block:"h2"}));
+  assert.equal(formatMarkdown("甲 $x_i$ 乙",{start:0,end:9},{mark:"bold"})?.source,"**甲 $x_i$ 乙**");
+  assert(!cardLayout(newCard("sticky",{x:0,y:0},source)).glyphs.some(g=>g.formula));
+});
+
+test("offline inline and display SVG geometry is complete, reusable, fitted and hit-testable",()=>{
+  const eq="$S=\\pi r^2$",block="$$\n\\frac{-b\\pm\\sqrt{b^2-4ac}}{2a}\n$$";
+  const label=["圆 "+eq+"。","甲 $\\dfrac{1}{2}$ 乙",block,"\\[\\begin{bmatrix}a&b\\\\c&d\\end{bmatrix}\\]",
+    "$$\\int_0^\\infty e^{-x^2}\\,dx=\\frac{\\sqrt{\\pi}}{2}$$","$\\mathbb{R}$","$\\text{面积}$"].join("\n");
+  const item=newCard("markdown",{x:12,y:68},label),layout=cardLayout(item),math=layout.glyphs.filter(g=>g.formula);
+  assert.equal(math.length,7);
+  assert(math[0].formula!.shapes.length>=5); // both sides of the equals sign
+  assert.strictEqual(math[0].formula,formulaFor(eq,false));
+  assert.notStrictEqual(math[0].formula,formulaFor("$$S=\\pi r^2$$",true));
+  assert(math.at(-1)!.formula!.shapes.some(s=>"text" in s&&s.text==="面积"));
+  assert.equal(layout.glyphs.find(g=>g.text==="甲")!.baseline,math[1].baseline);
+  assert.equal(layout.glyphs.find(g=>g.text==="乙")!.baseline,math[1].baseline);
+  assert.equal(math[2].x+math[2].width/2,item.width/2);
+  for(const [i,g] of math.entries()){
+    const {top,height,width}=g.formula!,scale=g.width/width,y=g.baseline+top*scale;
+    assert(y>=layout.blocks[i].top&&y+height*scale<=layout.blocks[i].bottom);
+    const offset=cardOffsetAt(item,{x:g.x+g.width/2,y:y+1},true)!;
+    assert(offset>g.at&&offset<g.at+g.text.length);
+    assert.equal(label.slice(g.at,g.at+g.text.length),g.text);
+  }
+  const narrow=cardLayout({...item,width:160,label:"$$"+"x+".repeat(60)+"1$$"});
+  assert.equal(narrow.glyphs.length,1);assert(narrow.glyphs[0].width<160);
+  assert.deepEqual(JSON.parse(JSON.stringify(layout)),layout);
+});
+
+test("unsupported and invalid TeX stays editable and cannot break later expressions or a saved project",()=>{
+  assert(formulaFor("$\\DeclareMathOperator{\\sample}{abc}\\sample$",false));
+  assert.equal(formulaFor("$\\sample$",false),null);
+  assert.equal(formulaFor("$"+"a".repeat(4097)+"$",false),null);
+  const label="$\\missing{1}$\n$$\\frac{x}{$$\n$\\href{https://example.org}{x}$\n$\\sqrt{4}$";
+  const item=newCard("markdown",{x:0,y:0},label),layout=cardLayout(item);
+  assert.deepEqual(layout.glyphs.filter(g=>g.formula).map(g=>g.text),["$\\sqrt{4}$"]);
+  assert.equal(layout.glyphs.map(g=>g.text).join(""),label.replaceAll("\n",""));
+  const editor=new EditorSession(demo),vault=new AssetVault();
+  assert(editor.commitEdit({label:"公式",patches:[{op:"putObject",value:item}]},editor.generation));
+  const raw=encodeProject(editor.doc,vault);
+  assert(!raw.includes('"shapes":'));
+  const reopened=decodeProject(raw).document.objects[item.id];assert(isCard(reopened));
+  assert.equal(reopened.label,label);assert.deepEqual(cardLayout(reopened),layout);
+});
 
 const source=["# 会议简报","","中文与 **粗体**、[链接](https://example.com)","- 项目一","2. 第二项","> 引用","```js","const n = 123;","```"].join("\n");
 test("Markdown offsets, rich runs, visible blocks and measured wraps preserve authored source",()=>{
@@ -45,6 +106,47 @@ test("both card types round-trip, structurally copy, move and undo with live rec
   const pasted=editor.doc;editor.undo();assert.strictEqual(editor.doc,before);editor.redo();assert.strictEqual(editor.doc,pasted);
 });
 
+test("sticky links preserve literal text and offsets, including wrapped, aligned and paperless notes",()=>{
+  const first="https://例子.测试/文档_(版本)?q=1&b=2#标题",second="www.example.com/path";
+  const label="📎查看（"+first+"），还有 "+second+"。\n(http://localhost:8080/a).";
+  for(const fill of ["transparent",defaultStickyFill]){
+    const draft=newCard("sticky",{x:0,y:0},label,fill);
+    const note={...draft,width:128,height:2000,content:{...draft.content,align:"right" as const}};
+    const {glyphs}=cardLayout(note);
+    assert.equal(glyphs.map(g=>g.text).join(""),label.replaceAll("\n",""));
+    assert.deepEqual([...new Set(glyphs.map(g=>g.link).filter(Boolean))],[first,second,"http://localhost:8080/a"]);
+    assert(new Set(glyphs.filter(g=>g.link===first).map(g=>g.baseline)).size>1);
+    for(const g of glyphs){
+      assert.equal(label.slice(g.at,g.at+g.text.length),g.text);
+      const point={x:g.x+g.width/2,y:g.baseline-g.size*.3};
+      assert.equal(stickyLinkAt(note,point),g.link);
+      if(g.link)assert.equal(stickyLinkAt({...note,label:""},point),undefined);
+    }
+    assert.equal(stickyLinkAt(note,{x:0,y:glyphs[1].baseline}),undefined);
+    assert.equal(stickyLinkAt(note,{x:glyphs[1].x,y:0}),undefined);
+  }
+  assert.equal(stickyLinkHref(first),new URL(first).href);
+  assert.equal(stickyLinkHref(second),"https://www.example.com/path");
+  assert.equal(stickyLinkHref("HTTP://EXAMPLE.ORG"),"http://example.org/");
+});
+
+test("only web URLs in sticky text are actionable, with no HTML or Markdown evaluation",()=>{
+  const invalid=["javascript:alert(1)","file:///C:/a.txt","data:text/html,abc","mailto:x@test.org","ftp://www.example.org",
+    "https://","https:///path","https://user:pass@example.org/","https://a:bad/","https://a\\b","https://a/\u202eabc",
+    "https://a/\0","www.","www.invalid","https://a/"+"a".repeat(8192)];
+  for(const text of invalid){
+    assert.equal(stickyLinkHref(text),undefined);
+    assert(!cardLayout(newCard("sticky",{x:0,y:0},text)).glyphs.some(g=>g.link));
+  }
+  const label='<a href="https://example.org/a">原文</a> [标题](https://example.org/b)';
+  const {glyphs}=cardLayout(newCard("sticky",{x:0,y:0},label));
+  assert.equal(glyphs.map(g=>g.text).join(""),label);
+  assert.equal(glyphs.filter(g=>g.link).map(g=>g.text).join(""),"https://example.org/ahttps://example.org/b");
+  const doc=newCard("markdown",{x:0,y:0},"[标题](https://example.org)");
+  const glyph=cardLayout(doc).glyphs[0];
+  assert.equal(stickyLinkAt(doc,{x:glyph.x+1,y:glyph.baseline}),undefined);
+});
+
 test("sticky text preserves literal Markdown and empty rows, with ink chosen from the painted background",()=>{
   const label="# 标题\n\n**数字123**\n- 中文",note=newCard("sticky",{x:0,y:0},label);
   const layout=cardLayout(note);
@@ -72,7 +174,7 @@ test("a text-fitted sticky sizes to the widest row and soft-wraps only above its
   assert.equal(wide.height,wrapped.height);
 });
 
-test("independent text and sticky conversion keep the same layer, source and typography through history and project reopen",()=>{
+test("legacy text can become a sticky and switch paper without replacing the layer or reflowing",()=>{
   const editor=new EditorSession(demo,{offset:{x:0,y:0},zoom:1}),vault=new AssetVault();
   const text={...createText({x:37,y:64}),text:"第一行\n\n  **原样** \n",rotation:.3,background:"#d3e5c6",
     fontSize:22,fontFamily:"simsun" as const,fontWeight:700 as const,italic:true,align:"right" as const};
@@ -88,16 +190,18 @@ test("independent text and sticky conversion keep the same layer, source and typ
   editor.undo();assert.strictEqual(editor.doc,original);editor.redo();assert.strictEqual(editor.doc,converted);
 
   assert(convertTextAndSticky(editor,note.id,"text"));
-  const restored=editor.doc,standalone=restored.objects[text.id];
-  assert(standalone.kind==="text");
-  for(const key of ["text","rotation","background","fontSize","fontFamily","fontWeight","italic","align"] as const)assert.equal(standalone[key],text[key]);
-  assert.deepEqual(standalone.at,text.at);
+  const restored=editor.doc,plain=restored.objects[text.id];
+  assert.deepEqual(plain,{...note,fill:"transparent",strokeWidth:0});
+  assert.equal(textConversionTarget(plain),"paper");
+  assert(!convertTextAndSticky(editor,note.id,"text"));assert.strictEqual(editor.doc,restored);
   assert.deepEqual(restored.order,original.order);assert.deepEqual(editor.selectedIds,[text.id]);
   assert.deepEqual(decodeProject(encodeProject(restored,vault)).document,JSON.parse(JSON.stringify(restored)));
   editor.undo();assert.strictEqual(editor.doc,converted);editor.redo();assert.strictEqual(editor.doc,restored);
+  assert(convertTextAndSticky(editor,note.id,"paper"));
+  assert.deepEqual(editor.doc.objects[text.id],{...note,fill:defaultStickyFill});
 });
 
-test("sticky conversion leaves protected layers, group membership, bindings and oversized source intact",()=>{
+test("switching paper respects protected layers and preserves group membership, bindings and long source",()=>{
   const editor=new EditorSession(demo,{offset:{x:0,y:0},zoom:1}),note=newFittedSticky({x:30,y:50},"便签");
   const commit=(patches:Parameters<EditorSession["commitEdit"]>[0]["patches"])=>editor.commitEdit({label:"准备",patches},editor.generation);
   assert(commit([{op:"putObject",value:note}]));
@@ -108,19 +212,39 @@ test("sticky conversion leaves protected layers, group membership, bindings and 
   assert.strictEqual(editor.history,ready);
   const line=newConnector(shapePorts(note)[0].end,free({x:500,y:900}),"straight");
   assert(commit([{op:"putObject",value:line}]));
-  const connected=editor.history;
-  assert.throws(()=>convertTextAndSticky(editor,note.id,"text"),/解除便签的连线/);
-  assert.strictEqual(editor.history,connected);
   const member=demo.order.find(id=>demo.objects[id].kind==="shape")!;
   assert(commit([{op:"setFlowGroups",members:{"sticky-group":[note.id,member]}}]));
-  const grouped=editor.history;
-  assert.throws(()=>convertTextAndSticky(editor,note.id,"text"),/取消便签所在的流程分组/);
-  assert.strictEqual(editor.history,grouped);
+  const grouped=editor.doc;
+  assert(convertTextAndSticky(editor,note.id,"text"));
+  assert.deepEqual(editor.doc.objects[note.id],{...note,fill:"transparent",strokeWidth:0});
+  assert.deepEqual(editor.doc.flowGroups,grouped.flowGroups);
+  assert.deepEqual(editor.doc.objects[line.id],line);
+  assert.deepEqual(resolveEndpoint(editor.doc,line.from),resolveEndpoint(grouped,line.from));
+  editor.undo();assert.strictEqual(editor.doc,grouped);
   const long={...note,id:"long-sticky",label:"a".repeat(MAX_TEXT_LENGTH+1)};
   assert(commit([{op:"putObject",value:long}]));
-  const oversized=editor.history;
-  assert.throws(()=>convertTextAndSticky(editor,long.id,"text"),/独立文字最多/);
-  assert.strictEqual(editor.history,oversized);
+  assert(convertTextAndSticky(editor,long.id,"text"));
+  assert.deepEqual(editor.doc.objects[long.id],{...long,fill:"transparent",strokeWidth:0});
+});
+
+test("paperless notes keep their custom text color and copy as borderless editable stickies",()=>{
+  const editor=new EditorSession(demo),vault=new AssetVault();
+  const note=newCard("sticky",{x:90,y:112},"中文\n**原样**","transparent");
+  const plain={...note,content:{...note.content,color:"#3567bd",italic:true}};
+  assert.equal(plain.strokeWidth,0);assert.equal(plain.width,360);
+  assert.equal(cardInk(plain,"dark"),plain.content.color);
+  assert.strictEqual(withCardPaper(plain,"transparent"),plain);
+  const paper=withCardPaper(plain,"#c2ebd9");
+  assert.equal(paper.strokeWidth,1);assert.notEqual(cardInk(paper,"dark"),plain.content.color);
+  assert.deepEqual(withCardPaper(paper,"transparent"),plain);
+  const md=newCard("markdown",note.at);
+  assert.deepEqual(withCardPaper(md,"transparent"),{...md,fill:"transparent"});
+  assert(editor.commitEdit({label:"无底色便签",patches:[{op:"putObject",value:plain}]},editor.generation,[plain.id]));
+  const fragment=captureClipboard(editor.doc,[plain.id],vault)!;
+  assert(pasteClipboard(editor,vault,decodeClipboard(encodeClipboard(fragment)),{anchor:{x:700,y:100}}));
+  const copy=editor.doc.objects[editor.selectedIds[0]];
+  assert(isCard(copy));assert.notEqual(copy.id,plain.id);
+  assert.deepEqual(copy,{...plain,id:copy.id,at:copy.at});
 });
 
 test("painted graphemes map back into original nested Markdown and list syntax",()=>{

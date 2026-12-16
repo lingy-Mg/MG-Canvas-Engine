@@ -239,7 +239,7 @@ def test_find_content(chromium, root, channel, entry, evidence_dir=None):
         p.wait_for_timeout(400)
         assert p.evaluate("recoveryWrites.length") == before and latest(p, "true")["head"] == draft
         field.press("Escape")
-        latest(p, "!s.head.draft")
+        latest(p, "!s.head.draft && s.doc.objects['flow-source'].label==='仍在编辑'")
         if p.locator("#layers-panel").is_visible():
             p.locator("#close-layers").click()
         leave_board()
@@ -497,7 +497,7 @@ def test_browser(chromium, root, channel, entry):
     p.reload()
     expect(field).to_have_value("刷新前的最后几个字")
     p.locator("textarea.inline-text").press("Escape")
-    state = latest(p, "!s.head.draft && " + label_is("first committed"))
+    state = latest(p, "!s.head.draft && " + label_is("刷新前的最后几个字"))
     # A fresh process restores the document and frames it using the actual startup viewport.
     navigate(p)
     expect(p.locator("#status")).to_have_attribute("data-workspace", "saved")
@@ -508,23 +508,24 @@ def test_browser(chromium, root, channel, entry):
     canvas = p.locator("#canvas")
     bounds = canvas.bounding_box()
     x, y = 775, 465
-    p.locator("#tool-text").click()
+    canvas.press("t")
     canvas.click(position={"x": x, "y": y})
-    p.locator("textarea.inline-text").fill("new uncommitted note")
-    # Reloading this new text must preserve its creation point and leave it outside the document.
+    p.locator("textarea.card-input").fill("new uncommitted note")
+    # The empty sticky is durable while uncommitted text stays in the recovery draft.
     d = latest(p, "s.head.draft?.value === 'new uncommitted note'")
     target = d["head"]["draft"]["target"]
     for axis, pixel in (("x", x), ("y", y)):
         assert abs(target["at"][axis] - (pixel - startup_view["offset"][axis]) / startup_view["zoom"]) <= .501, (target, startup_view, bounds)
     placed = d["doc"]["objects"][target["id"]]
-    assert placed["at"] == target["at"] and placed["text"] == ""
-    p.locator("textarea.inline-text").fill("last text before close")
+    assert placed["at"] == target["at"] and placed["label"] == ""
+    assert placed["fill"] == "transparent" and placed["strokeWidth"] == 0
+    p.locator("textarea.card-input").fill("last text before close")
     p.close(run_before_unload=True)
     ctx.close()
     ctx, p = boot(chromium, profile, channel, entry)
-    expect(p.locator("textarea.inline-text")).to_have_value("last text before close")
-    p.locator("textarea.inline-text").press("Control+Enter")
-    latest(p, "Object.values(s.doc.objects).some(o=>o.text==='last text before close') && !s.head.draft")
+    expect(p.locator("textarea.card-input")).to_have_value("last text before close")
+    p.locator("textarea.card-input").press("Control+Enter")
+    latest(p, "Object.values(s.doc.objects).some(o=>o.label==='last text before close' && o.strokeWidth===0 && o.fill==='transparent') && !s.head.draft")
     # Long pointer gestures may preview many samples. Only the released change goes into the project.
     p.locator("#tool-ink").click()
     origin = p.locator("#canvas").bounding_box()
@@ -646,6 +647,8 @@ def test_fallback(chromium, root, channel, entry):
     p.reload()
     expect(p.locator("textarea.inline-text")).to_have_value("fallback draft")
     p.locator("textarea.inline-text").press("Escape")
+    latest(p, "!s.head.draft && " + label_is("fallback draft"))
+    p.locator("#undo").click()
     latest(p, "!s.head.draft && " + label_is("fallback next"))
     p.evaluate("window.failWorkspace=true")
     edit_label(p, "fallback staged quota")
@@ -868,8 +871,8 @@ def test_text_targets(chromium, root, channel, entry):
     note_id = json.dumps(draft["head"]["draft"]["target"]["id"])
     p.reload()
     expect(note).to_have_value("便签草稿")
-    note.press("Control+Enter")
-    latest(p, "s.doc.objects[" + note_id + "]?.content.fontWeight===700 && s.doc.objects[" + note_id + "].label==='便签草稿'")
+    note.press("Escape")
+    latest(p, "!s.head.draft && s.doc.objects[" + note_id + "]?.content.fontWeight===700 && s.doc.objects[" + note_id + "].label==='便签草稿'")
     writes = p.evaluate("recoveryWrites.slice()")
     p.locator("#tool-document").click()
     canvas.hover(position={"x":520,"y":245})

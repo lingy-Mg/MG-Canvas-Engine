@@ -327,12 +327,17 @@ def check(page, preview, shots, quick_add_only=False):
     focused("booking")
     page.keyboard.press("F2")
     expect(editing).to_be_focused()
+    expect(editing).to_have_css("text-align", "center")
     editing.evaluate("field => field.setSelectionRange(2, 2)")
     editing.press("ArrowLeft")
     assert editing.evaluate("field => field.selectionStart") == 1
     focused("booking")
     editing.press("Escape")
     assert selection()["revision"] == revision
+    topic("顶部主题")
+    page.keyboard.press("F2")
+    expect(editing).to_have_css("text-align", "center")
+    editing.press("Escape")
 
     load(data)
     topic("会议室预约")
@@ -380,6 +385,15 @@ def check(page, preview, shots, quick_add_only=False):
     assert current() == before
     topic("分时预约")
     branch_toolbar()
+    expect(show(look, page.locator('[name="topicAlign"][value="center"]'))).to_be_checked()
+    choice(look, "topicAlign", "right")
+    assert current()["topics"]["dup-a"]["appearance"]["align"] == "right"
+    close_options()
+    page.keyboard.press("F2")
+    expect(editing).to_have_css("text-align", "right")
+    editing.press("Escape")
+    choice(look, "topicAlign", "center")
+    assert current()["topics"]["dup-a"]["appearance"] == {"fill":"#f6cd75"}
     number(look, "topicStrokeWidth", 2.5)
     expect(page.locator('[name="topicStrokeWidth"]')).to_have_attribute("aria-label", "下划线粗细")
     expect(page.locator('[name="topicFill"]')).to_have_value("#f6cd75")
@@ -451,6 +465,12 @@ def check(page, preview, shots, quick_add_only=False):
     batch_map = current()
     assert [batch_map["topics"][key]["appearance"]["textColor"] for key in ["booking", "archive"]] == ["#ffeecc"] * 2
     assert "appearance" not in batch_map["topics"]["closed-other"]
+    choice(look, "topicAlign", "left")
+    aligned = current()["topics"]
+    for key in ("booking", "archive"):
+        assert aligned[key]["appearance"] == {"textColor":"#ffeecc", "align":"left"}
+    page.locator("#undo").click()
+    assert current() == batch_map
     page.locator("#undo").click()
     assert all("appearance" not in current()["topics"][key] for key in ["booking", "archive"])
     close_options()

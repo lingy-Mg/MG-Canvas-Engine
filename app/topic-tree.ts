@@ -1,9 +1,12 @@
+import {scope} from "./shortcut-commands.ts";
+import type {Shortcuts} from "./shortcuts.ts";
 import type {Id,MindMap} from "../core/document.ts";
 import type {TopicRef} from "../features/mindmap.ts";
 import {TopicOutline,TOPIC_PAGE_SIZE} from "./topic-outline.ts";
 import type {OutlineRow} from "./topic-outline.ts";
 
 type Actions={
+  shortcuts:()=>Shortcuts;
   choose:(ref:TopicRef)=>boolean;edit:(ref:TopicRef,action:"rename"|"child"|"sibling")=>void;
   history:(redo:boolean)=>void;reorder:(ref:TopicRef,delta:-1|1)=>void;
   search:()=>void;clear:()=>void;canvas:()=>void;
@@ -107,20 +110,22 @@ export class TopicTree{
   }
   private key(event:KeyboardEvent,id:Id){
     if(event.isComposing||event.keyCode===229||event.getModifierState?.("AltGraph"))return;
-    const key=event.key,row=this.outline!.byId.get(id)!,ref={mapId:this.map!.id,topicId:id};
-    if(event.ctrlKey||event.metaKey){
-      const k=key.toLowerCase();
-      if(!event.altKey&&(k==="z"||k==="y"&&event.ctrlKey&&!event.metaKey&&!event.shiftKey)){
-        event.preventDefault();if(!event.repeat)this.actions.history(k==="y"||event.shiftKey);
+    const row=this.outline!.byId.get(id)!,ref={mapId:this.map!.id,topicId:id};
+    const action=this.actions.shortcuts().match(event,scope.outline);
+    if(action==="undo"||action==="redo"){
+      event.preventDefault();if(!event.repeat)this.actions.history(action==="redo");
+      return;
+    }
+    if(action==="mind-up"||action==="mind-down"){
+      if(!this.locked&&id===this.active){
+        event.preventDefault();if(!event.repeat)this.actions.reorder(ref,action==="mind-up"?-1:1);
       }
       return;
     }
-    if(event.altKey||event.shiftKey){
-      if(event.altKey&&!event.shiftKey&&!this.locked&&id===this.active&&(key==="ArrowUp"||key==="ArrowDown")){
-        event.preventDefault();if(!event.repeat)this.actions.reorder(ref,key==="ArrowUp"?-1:1);
-      }
-      return;
-    }
+    const key=action?.startsWith("topic-")?"Arrow"+action.slice(6):
+      action==="outline-first"?"Home":action==="outline-last"?"End":action==="outline-close"?"Escape":
+      action==="mind-edit"?"F2":action==="mind-child"?"Tab":action==="mind-sibling"?"Enter":
+      event.key===" "&&!event.altKey&&!event.metaKey&&!event.ctrlKey?" ":"";
     const index=this.rows.indexOf(row);
     let dest:number|undefined;
     if(key==="ArrowDown")dest=index+1;

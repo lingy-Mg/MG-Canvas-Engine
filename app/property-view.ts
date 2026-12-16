@@ -2,10 +2,11 @@ import type {EditorSession} from "../session/editor.ts";
 import type {TextFamily} from "../core/text-style.ts";
 
 export type PropertyWidget=
-  | {kind:"number";name:string;caption:string;value?:number;min?:number;max?:number}
+  | {kind:"number";name:string;caption:string;value?:number;min?:number;max?:number;increment?:number}
+  | {kind:"faces"}
   | {kind:"radio";name:string;caption:string;values:readonly (readonly [string,string])[];initial:string;change:(el:HTMLInputElement)=>void}
   | {kind:"color";name:string;caption:string;placeholder?:string;allowTransparent?:boolean}
-  | {kind:"paint-presets";paint:"fill"|"stroke";caption:string;colors:readonly (readonly [string,string])[]}
+  | {kind:"paint-presets";paint:"fill"|"stroke"|"text";caption:string;prefix:string;colors:readonly (readonly [string,string])[]}
   | {kind:"font";initial:TextFamily}
   | {kind:"switch";name:string;caption:string}
   | {kind:"input";name:string;label:string;caption?:string;placeholder?:string;className?:string;inputMode?:"numeric";type?:"range"|"date";min?:number|string;max?:number|string}
@@ -13,7 +14,7 @@ export type PropertyWidget=
   | {kind:"textarea";name:string;caption:string;maxLength?:number}
   | {kind:"stepper";name:string;caption:string;min:number;max:number}
   | {kind:"mind-choice";setting:"layout"|"skin"|"theme";name:string;caption:string;values:Record<string,string>}
-  | {kind:"action";label:string;disabled?:boolean;className?:string;title?:string;run?:()=>void};
+  | {kind:"action";label:string;glyph?:string;disabled?:boolean;className?:string;title?:string;run?:()=>void};
 
 export type PropertyOutlet={widget:(form:HTMLElement,parent:HTMLElement,spec:PropertyWidget)=>HTMLElement;release:(form:HTMLElement)=>void};
 const editors=new WeakMap<EditorSession,PropertyOutlet>(),forms=new WeakMap<HTMLElement,PropertyOutlet>();

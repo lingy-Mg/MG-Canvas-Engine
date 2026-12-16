@@ -19,10 +19,11 @@ import zipfile
 import comtypes.client
 from PIL import Image
 from playwright.sync_api import expect, sync_playwright
+from project_test_utils import project_payload
 
 
 helpers = run_path(str(Path(__file__).with_name("check-desktop-recovery.py")))
-workbench_menu, dismiss_file_dialog, wait_for = (helpers[name] for name in ("workbench_menu", "dismiss_file_dialog", "wait_for"))
+file_command, dismiss_file_dialog, wait_for = (helpers[name] for name in ("file_command", "dismiss_file_dialog", "wait_for"))
 ROOT_TITLE = "项目发布 & 验收"
 WORD = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/"
@@ -91,49 +92,34 @@ def choose_file(pid, title, path, suggested=None):
     uia = comtypes.client.GetModule("UIAutomationCore.dll")
     automation = comtypes.client.CreateObject(uia.CUIAutomation, interface=uia.IUIAutomation)
     root = automation.ElementFromHandle(hwnd)
-    if suggested is not None:
-        expected_names = (suggested, Path(suggested).stem)
-        fields = automation.CreatePropertyCondition(uia.UIA_ControlTypePropertyId, uia.UIA_EditControlTypeId)
+    # Windows may reopen the last folder used by a previous test. Enter the
+    # absolute fixture path in the dialog's filename field for both operations.
+    expected_names = (suggested, Path(suggested).stem) if suggested is not None else None
+    fields = automation.CreatePropertyCondition(uia.UIA_ControlTypePropertyId, uia.UIA_EditControlTypeId)
 
-        def filename_fields():
-            edits = root.FindAll(uia.TreeScope_Descendants, fields)
-            for i in range(edits.Length):
-                field = edits.GetElement(i)
-                pattern = field.GetCurrentPattern(uia.UIA_ValuePatternId)
-                if pattern:
-                    yield field, pattern.QueryInterface(uia.IUIAutomationValuePattern)
+    def filename_fields():
+        edits = root.FindAll(uia.TreeScope_Descendants, fields)
+        for i in range(edits.Length):
+            field = edits.GetElement(i)
+            pattern = field.GetCurrentPattern(uia.UIA_ValuePatternId)
+            if pattern:
+                yield field, pattern.QueryInterface(uia.IUIAutomationValuePattern)
 
-        def proposed_name():
-            return next(((field, value) for field, value in filename_fields() if value.CurrentValue in expected_names), None)
+    def filename_field():
+        for field, value in filename_fields():
+            if expected_names is not None:
+                if value.CurrentValue in expected_names:
+                    return field, value
+            elif field.CurrentAutomationId == "1148":
+                return field, value
 
-        try:
-            field, value = wait_for(proposed_name, timeout=6)
-        except AssertionError as error:
-            raise AssertionError(title, expected_names, [value.CurrentValue for _, value in filename_fields()]) from error
-        field.SetFocus()
-        value.SetValue(str(path))
-        assert user32.PostMessageW(hwnd, 0x0111, 1, user32.GetDlgItem(hwnd, 1) or 0)  # WM_COMMAND / IDOK
-    else:
-        # Select the Explorer item so the dialog tracks it as the actual file choice.
-        names = automation.CreateOrCondition(
-            automation.CreatePropertyCondition(uia.UIA_NamePropertyId, path.name),
-            automation.CreatePropertyCondition(uia.UIA_NamePropertyId, path.stem),
-        )
-
-        def fixture_item():
-            rows = root.FindAll(uia.TreeScope_Descendants, names)
-            for i in range(rows.Length):
-                row = rows.GetElement(i)
-                if row.GetCurrentPattern(uia.UIA_SelectionItemPatternId):
-                    return row
-
-        item = wait_for(fixture_item)
-        default = item.GetCurrentPattern(uia.UIA_InvokePatternId)
-        if default:
-            default.QueryInterface(uia.IUIAutomationInvokePattern).Invoke()
-        else:
-            item.GetCurrentPattern(uia.UIA_LegacyIAccessiblePatternId).QueryInterface(
-                uia.IUIAutomationLegacyIAccessiblePattern).DoDefaultAction()
+    try:
+        field, value = wait_for(filename_field, timeout=6)
+    except AssertionError as error:
+        raise AssertionError(title, expected_names, [field.CurrentAutomationId for field, _ in filename_fields()]) from error
+    field.SetFocus()
+    value.SetValue(str(path))
+    assert user32.PostMessageW(hwnd, 0x0111, 1, user32.GetDlgItem(hwnd, 1) or 0)  # WM_COMMAND / IDOK
     wait_for(lambda: not find())
 
 
@@ -222,9 +208,9 @@ def verify(cli, gui, work, attachments_only=False):
             if attachments_only:
                 return
 
-            workbench_menu(page, "mind-export-pdf")
+            file_command(page, "mind-export-pdf")
             expect(page.locator("#canvas-notice")).to_contain_text("没有可导出的脑图")
-            workbench_menu(page, "mind-import-file")
+            file_command(page, "mind-import-file")
             dismiss_file_dialog(process.pid, "导入脑图文件")
             assert maps(0)["revision"] == blank["revision"]
 
@@ -233,7 +219,7 @@ def verify(cli, gui, work, attachments_only=False):
                 (opml, ("部门计划 & 协作", [("周会", [("反馈", [])]), ("迭代", [])])),
                 (word, (ROOT_TITLE, [("发布流程", [("审批确认", [("系统 <检查>", [("打印核对", [])])]), ("保存归档", []), ("附加说明", [])])])),
             ], 1):
-                workbench_menu(page, "mind-import-file")
+                file_command(page, "mind-import-file")
                 choose_file(process.pid, "导入脑图文件", path)
                 try:
                     state = maps(count)
@@ -244,33 +230,33 @@ def verify(cli, gui, work, attachments_only=False):
                 item = next(entry["object"] for entry in state["objects"] if entry["id"] == selected[0])
                 assert tree(item) == expected, (path.name, tree(item))
                 if count == 1:
-                    workbench_menu(page, "undo")
+                    page.locator('.desktop-toolbar-tools [data-workbench-command="undo"]').click()
                     maps(0)
-                    workbench_menu(page, "redo")
+                    page.locator('.desktop-toolbar-tools [data-workbench-command="redo"]').click()
                     assert maps(1)["objects"][0]["object"] == item
 
-            workbench_menu(page, "mind-import-file")
+            file_command(page, "mind-import-file")
             choose_file(process.pid, "导入脑图文件", broken)
             expect(page.locator("#canvas-notice")).to_contain_text("导入脑图失败")
             current = maps(3)
             assert current["revision"] == state["revision"] and current["selection"]["ids"] == [item["id"]]
 
-            workbench_menu(page, "mind-export-svg")
+            file_command(page, "mind-export-svg")
             dismiss_file_dialog(process.pid, "导出脑图为 SVG")
             page.wait_for_function("!document.getElementById('mind-import-file').disabled")
             revision = maps(3)["revision"]
             for label, extension in (("PDF", "pdf"), ("SVG", "svg"), ("PowerPoint", "pptx")):
-                workbench_menu(page, "mind-export-" + extension)
+                file_command(page, "mind-export-" + extension)
                 file = work / f"{ROOT_TITLE}.{extension}"
                 choose_file(process.pid, f"导出脑图为 {label}", file, f"{ROOT_TITLE}.{extension}")
                 wait_for(lambda: file.exists() and file.stat().st_size > 0)
                 page.wait_for_function("!document.getElementById('mind-import-file').disabled")
                 assert maps(3)["revision"] == revision
 
-            workbench_menu(page, "project-export-markdown")
+            file_command(page, "project-export-markdown")
             dismiss_file_dialog(process.pid, "导出画布为 Markdown")
             page.wait_for_function("!document.getElementById('mind-import-file').disabled")
-            workbench_menu(page, "project-export-markdown")
+            file_command(page, "project-export-markdown")
             exported = project.with_suffix(".md")
             choose_file(process.pid, "导出画布为 Markdown", exported, project.stem + ".md")
             wait_for(lambda: exported.exists() and exported.stat().st_size > 0)
@@ -280,14 +266,14 @@ def verify(cli, gui, work, attachments_only=False):
             assert maps(3)["revision"] == revision
 
             original = project.read_bytes()
-            workbench_menu(page, "project-export")
+            file_command(page, "project-export")
             dismiss_file_dialog(process.pid, "导出工程文件")
             page.wait_for_function("() => !document.getElementById('mind-import-file').disabled")
             assert maps(3)["revision"] == revision
             for command, action, suffix in (("project-export", "导出工程文件", "副本"),
                                             ("project-export-editable", "导出易读工程", "易读")):
                 file = work / f"{project.stem} - {suffix}.mgcanvas"
-                workbench_menu(page, command)
+                file_command(page, command)
                 choose_file(process.pid, action, file, file.name)
                 expect(page.locator("#canvas-notice")).to_have_text("已导出工程 · " + file.name)
                 verified = subprocess.run([cli, "verify", "--file", file], env=env, cwd=work,
@@ -302,9 +288,9 @@ def verify(cli, gui, work, attachments_only=False):
             expect(field).to_have_value(ROOT_TITLE)
             field.fill(ROOT_TITLE + "（修改后）")
             field.press("Enter")
-            workbench_menu(page, "save")
-            wait_for(lambda: "修改后" in project.read_text(encoding="utf-8"))
-            workbench_menu(page, "window-close")
+            file_command(page, "save")
+            wait_for(lambda: "修改后" in json.dumps(project_payload(project.read_bytes()), ensure_ascii=False))
+            file_command(page, "window-close")
             assert process.wait(timeout=20) == 0
             assert not errors, errors
 

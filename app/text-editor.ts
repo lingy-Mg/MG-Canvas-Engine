@@ -5,14 +5,14 @@ import type { WorkspaceTheme } from "../platform/theme.ts";
 import { nodeFont, standaloneFont } from "../platform/text-metrics.ts";
 import { boxBounds,worldToScreen } from "../core/geometry.ts";
 import type { Box,Camera } from "../core/geometry.ts";
-import type { TextObject } from "../core/document.ts";
+import type { FlowNodeStyle,TextObject } from "../core/document.ts";
 import type {CardObject} from "../core/document.ts";
 import {CardEditor} from "./card-editor.ts";
 import type {CopyCode} from "./code-copy-button.ts";
 import type {DraftTarget,TextDraft} from "../platform/workspace-store.ts";
 import {overflowEdit} from "../features/text-layout.ts";
 import { editKey, topicEditKey,textBoxWithSize,textHeight,MAX_LABEL_LENGTH,MAX_TOPIC_LENGTH,MAX_TEXT_LENGTH } from "../features/plain-text.ts";
-type NodeStyle=Readonly<{fill:string;weight:number}&({kind:"label";multiline:boolean;darkFill?:string;vertical?:boolean;backdrop?:()=>string|undefined}|{kind:"topic";autoWidth:boolean;darkFill:string;darkColor:string;layout:(value:string)=>Box;present?:()=>Box|undefined})>
+type NodeStyle=Readonly<{fill:string;weight:number}&({kind:"label";multiline:boolean;darkFill?:string;vertical?:boolean;nodeStyle?:FlowNodeStyle;backdrop?:()=>string|undefined}|{kind:"topic";autoWidth:boolean;darkFill:string;darkColor:string;layout:(value:string)=>Box;present?:()=>Box|undefined})>
   | Readonly<{kind:"cell";next?:(step:number)=>void;maxLength?:number}>;
 type Follow="child"|"sibling";
 type Finish=(text?:string,follow?:Follow,outside?:boolean)=>void;
@@ -89,7 +89,7 @@ export class TextOverlay {
       this.reflow?.();
       const next=this.card?.item;
       if(next&&next!==this.lastCardItem){this.lastCardItem=next;this.editDraft();}
-    },end,this.copyCode,offset);
+    },outside=>end(this.edited,outside),this.copyCode,offset);
     if(creating)this.editDraft();
   }
   restyle(item:TextObject,target?:DraftTarget){
@@ -102,7 +102,9 @@ export class TextOverlay {
     draft?:Pick<TextDraft,"value"|"start"|"end">){
     this.close();
     const mode=node?.kind??"text";
-    const continueOnEnter=inline&&(target?.kind==="child"||target?.kind==="sibling");
+    const addition=target?.kind==="child"||target?.kind==="sibling";
+    const newTopic=addition||target?.kind==="map";
+    let untouchedTopic=newTopic;
     const view=inline??objectEditingView(this.mount).text({mode,text:draft?.value??item.text,autoWidth:node?.kind==="topic"&&node.autoWidth,
       finish:save=>{if(this.session?.input===input){if(save)this.submit();else this.close();}}});
     const {frame,input}=view,actions=view.actions??undefined;
@@ -111,6 +113,7 @@ export class TextOverlay {
       mode==="topic"?MAX_TOPIC_LENGTH:mode==="label"?MAX_LABEL_LENGTH:MAX_TEXT_LENGTH;
     const limit=limitTextInput(input,Math.max(item.text.length,budget));
     if(node&&!inline){frame.dataset.value=input.value;frame.style.color=item.color;}
+    if((node?.kind==="topic"||node?.kind==="label")&&!inline)frame.style.textAlign=item.align;
     this.composing=false;this.endedAt=-Infinity;
     this.session={item,box:item,layoutValue:input.value,node,frame,actions,input,unmount:view.close,finish,target,inline:Boolean(inline)};
     if(node)input.addEventListener("beforeinput",event=>{
@@ -118,47 +121,48 @@ export class TextOverlay {
       if((event.inputType==="insertLineBreak"||event.inputType==="insertParagraph")&&
         (this.composing||event.isComposing||performance.now()-this.endedAt<45))event.preventDefault();
     });
-    input.addEventListener("input",()=>this.refreshInput(input));
+    input.addEventListener("input",()=>{
+      if(!this.composing)untouchedTopic=false;
+      this.refreshInput(input);
+    });
     input.addEventListener("compositionstart",()=>{
       if(this.session?.input===input){
         this.beforeComposition={value:input.value,start:input.selectionStart??input.value.length,end:input.selectionEnd??input.value.length};
         this.composing=true;
       }
     });
-    input.addEventListener("compositionend",()=>{
+    input.addEventListener("compositionend",event=>{
       if(this.session?.input!==input)return;
       this.composing=false;this.endedAt=performance.now();
+      if(event.data)untouchedTopic=false;
       this.refreshInput(input,false);
       if(input.value!==this.beforeComposition.value)this.editDraft();
     });
-    input.addEventListener("keydown",event=>{
-      if(this.session?.input!==input)return;
+    frame.addEventListener("keydown",event=>{
+      event.stopPropagation();
+      if(this.session?.input!==input||event.target!==input&&event.key!=="Escape")return;
       const after=performance.now()-this.endedAt<45;
-      if(node?.kind==="cell"){
-        event.stopPropagation();
+      if(node?.kind==="cell"&&event.key!=="Escape"){
         if(this.composing||after||event.isComposing||event.keyCode===229)return;
-        if(event.key==="Escape"){event.preventDefault();this.close();}
-        else if(event.key==="Tab"&&!event.ctrlKey&&!event.metaKey){
+        if(event.key==="Tab"&&!event.ctrlKey&&!event.metaKey){
           event.preventDefault();this.submit();node.next?.(event.shiftKey?-1:1);
         }else if(event.key==="Enter"&&!event.shiftKey&&!event.ctrlKey&&!event.metaKey){event.preventDefault();this.submit();}
         return;
       }
       const action=mode==="topic"?topicEditKey(event,this.composing,after):node?.kind==="label"&&event.key==="Enter"&&(!node.multiline||!event.shiftKey)?
         (this.composing||after||event.isComposing||event.keyCode===229?undefined:"commit"):editKey(event,this.composing,after);
-      event.stopPropagation();
       if(!action)return;
       event.preventDefault();
       if(mode==="topic"&&event.repeat&&(action==="child"||action==="commit"))return;
       if(action==="newline"){input.setRangeText("\n",input.selectionStart,input.selectionEnd,"end");limit();this.refreshInput(input);return;}
-      if(action==="commit")this.submit(continueOnEnter?"sibling":undefined);
-      else if(action==="child"||action==="sibling")this.submit(action);
-      else this.close();
-    });
-    frame.addEventListener("keydown",event=>{
-      event.stopPropagation();
-      if(this.session?.input===input&&event.target!==input&&event.key==="Escape"&&!this.composing){
-        event.preventDefault();this.close();
+      // Escape finishes the current edit without creating an untouched placeholder
+      // or another sibling in the outline. Restored drafts can differ from item.text.
+      if(event.key==="Escape"){
+        const emptyTopic=newTopic&&(!input.value.trim()||untouchedTopic&&input.value===item.text);
+        if(!this.edited||emptyTopic){this.close();return;}
       }
+      const continueOnEnter=inline&&addition&&event.key==="Enter";
+      this.submit(action==="child"?"child":continueOnEnter?"sibling":undefined);
     });
     if(draft){
       this.edited=true;
@@ -166,7 +170,7 @@ export class TextOverlay {
     }
     input.focus({preventScroll:true});
     if(!draft)input.setSelectionRange(replaceAll?0:input.value.length,input.value.length);
-    if(target?.kind==="map"||target?.kind==="child"||target?.kind==="sibling"||target?.kind==="text"&&target.at)this.editDraft();
+    if(newTopic||target?.kind==="text"&&target.at)this.editDraft();
   }
   private refreshInput(input:HTMLTextAreaElement,record=true){
     const current=this.session;
@@ -198,7 +202,7 @@ export class TextOverlay {
     if(this.session===current)this.close(this.composing?this.beforeComposition.value:current.input.value,undefined,true);
     return true;
   }
-  place(camera:Camera,visible:Readonly<{left:number;top:number;right:number;bottom:number}>,theme:WorkspaceTheme="light",backdrop?:string){
+  place(camera:Camera,visible:Readonly<{left:number;top:number;right:number;bottom:number}>,theme:WorkspaceTheme="light",backdrop?:string,touch=false){
     if(this.card){this.card.place(camera,visible,theme,backdrop);return;}
     const current=this.session;
     if(!current||current.inline)return;
@@ -210,7 +214,7 @@ export class TextOverlay {
     const boxW=box.width*camera.zoom,boxH=box.height*camera.zoom;
     const scaledFont=current.item.fontSize*camera.zoom;
     const freshText=current.target?.kind==="text"&&current.target.at!==undefined;
-    const font=current.node?.kind==="label"||freshText?scaledFont:Math.max(narrow?16:12,scaledFont);
+    const font=touch?Math.max(16,scaledFont):current.node?.kind==="label"||freshText?scaledFont:Math.max(narrow?16:12,scaledFont);
     const style=current.frame.style;
     if(current.node?.kind==="cell"){
       const item=current.item,cellW=Math.min(width,Math.max(32,boxW)),cellH=Math.min(height,Math.max(font*1.4+4,boxH));
@@ -228,25 +232,33 @@ export class TextOverlay {
       const lineHeight=current.node.kind==="topic"?1.35:1.28;
       const topic=current.node.kind==="topic";
       const vertical=current.node.kind==="label"&&current.node.vertical;
-      const fieldWidth=topic?Math.min(Math.max(1,width-16),Math.max(48,current.box.width*font/current.item.fontSize)):
+      const constrained=topic||touch;
+      const fieldWidth=constrained?Math.min(Math.max(1,width-16),Math.max(48,current.box.width*font/current.item.fontSize)):
         vertical?Math.min(Math.max(1,width-16),Math.max(boxW,font*10)):Math.max(1,boxW);
-      const maxHeight=topic?Math.max(1,height-16):Math.max(boxH,font*lineHeight+4);
+      const maxHeight=constrained?Math.max(1,height-16):Math.max(boxH,font*lineHeight+4);
       style.width=fieldWidth+"px";style.maxHeight=maxHeight+"px";
       style.font=nodeFont(font,current.node.weight);style.lineHeight=String(lineHeight);
-      const fieldHeight=topic?Math.min(maxHeight,current.frame.offsetHeight||Math.max(boxH,font*lineHeight+4)):maxHeight;
-      const x=topic||vertical?Math.max(left+8,Math.min(origin.x+(boxW-fieldWidth)/2,right-8-fieldWidth)):origin.x;
-      const y=topic?Math.max(top+8+fieldHeight/2,Math.min(origin.y+boxH/2,bottom-8-fieldHeight/2)):origin.y+boxH/2;
+      const fieldHeight=constrained?Math.min(maxHeight,current.frame.offsetHeight||Math.max(boxH,font*lineHeight+4)):maxHeight;
+      const x=constrained||vertical?Math.max(left+8,Math.min(origin.x+(boxW-fieldWidth)/2,right-8-fieldWidth)):origin.x;
+      const edge=current.node.kind==="label"?current.node.nodeStyle?.verticalAlign:undefined;
+      const offset=touch?(boxH-fieldHeight)/2*(edge==="top"?-1:edge==="bottom"?1:0):0;
+      const centerY=origin.y+boxH/2+offset;
+      const y=constrained?Math.max(top+8+fieldHeight/2,Math.min(centerY,bottom-8-fieldHeight/2)):centerY;
       style.left=x+"px";style.top=y+"px";
-      if(!topic)style.transform="translateY(-50%) rotate("+current.box.rotation+"rad)";
+      if(current.node.kind==="label"){
+        const shift=touch?"":edge==="top"?" translateY(calc(50% - "+boxH/2+"px))":
+          edge==="bottom"?" translateY(calc("+boxH/2+"px - 50%))":"";
+        style.transform="translateY(-50%) rotate("+current.box.rotation+"rad)"+shift;
+      }
       // A small or off-screen node needs a legible surface at the clamped position.
-      const fits=fieldWidth<=boxW+.5&&font*lineHeight<=boxH&&Math.abs(y-origin.y-boxH/2)<1&&Math.abs(x-origin.x)<1;
+      const fits=fieldWidth<=boxW+.5&&font*lineHeight<=boxH&&Math.abs(y-centerY)<1&&Math.abs(x-origin.x)<1;
       const fill=theme==="dark"?current.node.darkFill??current.node.fill:current.node.fill;
       const surface=(current.node.kind==="label"&&current.node.backdrop?.())||labelSurface(fill,theme);
       style.backgroundColor=fits?"transparent":surface;
-      style.color=current.node.kind==="label"?diagramInk(surface,theme):theme==="dark"?current.node.darkColor:current.item.color;
+      style.color=current.node.kind==="label"?current.node.nodeStyle?.textColor??diagramInk(surface,theme):theme==="dark"?current.node.darkColor:current.item.color;
       return;
     }
-    const boxWidth=freshText?boxW:Math.min(Math.max(1,width-18),Math.max(font*1.2,boxW));
+    const boxWidth=freshText&&!touch?boxW:Math.min(Math.max(1,width-18),Math.max(font*1.2,boxW));
     const item=current.item;
     const fitted=item.heightMode==="fixed"?item.height:textHeight(current.input.value,item.width,item.fontSize,item);
     const desiredHeight=Math.max(font*1.4,fitted*camera.zoom);

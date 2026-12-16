@@ -386,7 +386,6 @@ def verify(browser, assets, shots):
         click_blank_cell()
         cell = page.locator(".node-editor textarea")
         expect(cell).to_have_value("")
-        cell.fill("临时记录")
         cell.press("Escape")
         expect(cell).to_be_hidden()
         assert snapshot() == before_matrix
@@ -394,7 +393,7 @@ def verify(browser, assets, shots):
         click_blank_cell()
         expect(cell).to_be_focused()
         cell.fill("复验通过")
-        cell.press("Enter")
+        cell.press("Escape")
         expect(cell).to_be_hidden()
         select("项目计划")
         edited_matrix = snapshot()
@@ -413,7 +412,7 @@ def verify(browser, assets, shots):
         heading = page.locator(".table-cell-editor textarea")
         expect(heading).to_have_value("第 2 行")
         heading.fill("现场校验")
-        heading.press("Enter")
+        heading.press("Escape")
         expect(heading).to_be_hidden()
         retitled = snapshot()
         assert retitled["topicStructureData"]["map"]["root"]["rows"][1] == {"id": row_id, "title": "现场校验"}

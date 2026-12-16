@@ -1,12 +1,13 @@
 import {useLayoutEffect,useRef,useState} from "react";
 import {Control,useView,useWorkspace} from "./Controls.tsx";
+import {ConnectorTools} from "./ConnectorTools.tsx";
 import {DockRail,InkSwatches,PaperSwatches} from "./DockPalettes.tsx";
 import {defaultPenColor} from "../ink-toolbar.ts";
 import {gridColumnChoices} from "../mind-structure-options.ts";
 import {HeaderGlyph} from "./HeaderCanvasActions.tsx";
 
 const phoneQuickTools=[
-  ["shapes","图形"],["sticky","便签"],["text","文字"],["connect","连接"],["mind","脑图"],
+  ["shapes","图形"],["sticky","便签"],["connect","连接"],["mind","脑图"],
 ] as const;
 
 function PhoneQuickTool({tool,label}:{tool:typeof phoneQuickTools[number][0];label:string}){
@@ -26,7 +27,7 @@ function PhoneQuickTools(){
     const group=host.current,dock=group?.closest("#main-tools");
     const workspace=dock?.closest(".android-workspace"),add=dock?.querySelector<HTMLButtonElement>("#toggle-creation");
     if(!group||!dock||!workspace||!add)return;
-    const reserved=[...dock.querySelectorAll("#tool-select,#tool-hand"),add];
+    const reserved=[...dock.querySelectorAll("#tool-select,#tool-hand,#tool-multi"),add];
     const measure=()=>{
       if(!workspace.hasAttribute("data-phone")){setCount(0);return;}
       const style=getComputedStyle(dock);
@@ -110,7 +111,7 @@ export function ToolDock({phoneMenus=false}:{phoneMenus?:boolean}){
     <Control as="div" id="mind-tools" className="tool-strip secondary-tools" role="group" aria-label="脑图主题操作" hidden>
       <div className="mind-dock-group" role="group" aria-label="编辑主题">
         <Control as="button" id="mind-child" className="tool" type="button" title="添加子主题"><HeaderGlyph name="child"/><span>子主题</span></Control>
-        <Control as="button" id="mind-sibling" className="tool" type="button" title="添加同级主题"><HeaderGlyph name="sibling"/><span>同级</span></Control>
+        <Control as="button" id="mind-sibling" className="tool" type="button" title="添加同级主题"><HeaderGlyph name="sibling"/><span>同级主题</span></Control>
         <Control as="button" id="mind-edit" className="tool" type="button" title="编辑主题文字"><HeaderGlyph name="edit"/><span>编辑文字</span></Control>
         <Control as="button" id="mind-fold" className="tool" type="button"><HeaderGlyph name="fold"/><span>折叠</span></Control>
         <Control as="label" id="mind-grid-column-control" className="dock-control" hidden>
@@ -123,8 +124,6 @@ export function ToolDock({phoneMenus=false}:{phoneMenus?:boolean}){
       <div className="mind-dock-group" role="group" aria-label="脑图属性">
         <div id="mind-panel-toggle-slot"/>
         <Control id="mind-format-tools" hidden/>
-        <Control as="button" id="mind-layer-order" className="tool" type="button" aria-haspopup="menu"
-          aria-controls="arrange-menu" aria-expanded="false" hidden><HeaderGlyph name="layers"/><span>图层顺序</span></Control>
       </div>
       <div className="mind-dock-group" role="group" aria-label="导入与退出">
         <Control as="button" id="mind-outline" className="tool" type="button" title="粘贴导入脑图"><HeaderGlyph name="import"/><span>粘贴导入</span></Control>
@@ -132,11 +131,13 @@ export function ToolDock({phoneMenus=false}:{phoneMenus?:boolean}){
         <Control as="button" id="mind-done" className="tool" type="button" title="退出脑图编辑"><HeaderGlyph name="check"/><span>退出编辑</span></Control>
       </div>
     </Control>
+    <ConnectorTools/>
     <Control as="div" id="shape-palette" className="tool-strip secondary-tools" role="group" aria-label="形状工具" hidden>
       <Control as="button" id="shape-process" className="tool" type="button"><svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-rect"/></svg><span>矩形 · 流程</span></Control>
       <Control as="button" id="shape-decision" className="tool" type="button"><svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-diamond"/></svg><span>菱形 · 判断</span></Control>
       <Control as="button" id="shape-triangle" className="tool" type="button"><svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-triangle"/></svg><span>三角形</span></Control>
       <Control as="button" id="shape-line" className="tool" type="button"><svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-line"/></svg><span>自由直线</span></Control>
+      <Control as="button" id="shape-arrow" className="tool" type="button"><svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-arrow"/></svg><span>箭头</span></Control>
     </Control>
     <Control as="div" id="ink-tools" className="tool-strip secondary-tools ink-tools" role="group" aria-label="手写工具设置" hidden>
       <Control as="button" id="ink-pen" className="tool ink-tool" type="button" title="普通笔" aria-label="普通笔" aria-pressed="true"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-ink-pen"/></svg></Control>
@@ -174,6 +175,9 @@ export function ToolDock({phoneMenus=false}:{phoneMenus?:boolean}){
           <span>平移</span>
         </Control>
       </div>
+      <Control as="button" id="tool-multi" className="tool" type="button" aria-pressed="false" title="多选">
+        <HeaderGlyph name="select"/><span>多选</span>
+      </Control>
       {phoneMenus&&<PhoneQuickTools/>}
       <Control as="button" id="toggle-creation" className="tool" type="button" aria-expanded="false"
         aria-controls="creation-tools" title="创作工具">
@@ -186,7 +190,7 @@ export function ToolDock({phoneMenus=false}:{phoneMenus?:boolean}){
           <HeaderGlyph name="shapes"/>
           <span>图形</span>
         </Control>
-        <Control as="button" id="tool-connect" className="tool" type="button" title="连接" aria-pressed="false">
+        <Control as="button" id="tool-connect" className="tool" type="button" aria-controls="connect-tools" title="连接与箭头" aria-pressed="false">
           <HeaderGlyph name="connect"/>
           <span>连接</span>
         </Control>
@@ -195,15 +199,11 @@ export function ToolDock({phoneMenus=false}:{phoneMenus?:boolean}){
           <span>脑图</span>
         </Control>
         <div className="tool-sep" aria-hidden="true"></div>
-        <Control as="button" id="tool-text" className="tool" type="button" title="添加独立文字" aria-pressed="false">
-          <HeaderGlyph name="text"/>
-          <span>文字</span>
-        </Control>
         <Control as="button" id="tool-document" className="tool" type="button" title="放置 Markdown 文档" aria-pressed="false">
           <HeaderGlyph name="document"/>
           <span>文档</span>
         </Control>
-        <Control as="button" id="tool-sticky" className="tool" type="button" title="放置便签" aria-pressed="false">
+        <Control as="button" id="tool-sticky" className="tool" type="button" title="放置便签，选「无底色」写文字" aria-controls="sticky-palette" aria-pressed="false">
           <HeaderGlyph name="sticky"/>
           <span>便签</span>
         </Control>

@@ -67,7 +67,7 @@ async function decodeBitmap(bytes:Uint8Array,header:ImageHeader,{signal,exportRa
     signal?.throwIfAborted();
     if(vector)return {width:header.width,height:header.height,handle:image};
     const {naturalWidth:width,naturalHeight:height}=image;
-    return {width,height,handle:reduceBitmap(image,width,height,header.mime==="image/gif")};
+    return {width,height,handle:reduceBitmap(image,width,height,header.mime==="image/gif"||header.mime==="image/webp"||header.mime==="image/avif")};
   }catch(error){releaseBitmap(image);throw error;}
   finally{URL.revokeObjectURL(url);}
 }
@@ -99,14 +99,15 @@ export class ImageCache {
     return false;
   }
   /** A newly imported, already decoded image shares the resident budget with pending previews. */
-  add(id:Id,bitmap:Bitmap):void{
+  add(id:Id,bitmap:Bitmap,notify=true):void{
     const existing=this.images.get(id),size=area(bitmap);
     if(existing){if(existing!==bitmap)releaseBitmap(bitmap);return;}
     this.failed.delete(id);
     if(!Number.isSafeInteger(size)||size<=0||size>MAX_BITMAP_PIXELS||!this.makeRoom(size+(this.loading?.pixels??0))){
       releaseBitmap(bitmap);return;
     }
-    this.images.set(id,bitmap);this.pixels+=size;this.invalidate();
+    this.images.set(id,bitmap);this.pixels+=size;
+    if(notify)this.invalidate();
   }
   retain(ids:ReadonlySet<Id>):void{
     for(const [id,image] of this.images)if(!ids.has(id))this.drop(id,image);

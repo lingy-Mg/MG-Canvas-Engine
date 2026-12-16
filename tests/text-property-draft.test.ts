@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
+import {validateDocument} from "../core/document.ts";
 import type {TextObject} from "../core/document.ts";
 import {EditorSession} from "../session/editor.ts";
 import {planTextStyle,setTextStyle} from "../features/standalone.ts";
@@ -38,6 +39,8 @@ test("fixed text clips overflow across type size and rotation, then recovers eve
   const fit=planTextStyle(next,{...values(next),heightMode:"fit",height:NaN})!;
   assert.equal(fit.height,236);assert(!("heightMode" in fit));assert.equal(fit.text,next.text);
   assert.equal(fit.at.x,fixed.at.x);assert.equal(fit.rotation,next.rotation);
+  const malformed={...doc,objects:{...doc.objects,[fixed.id]:{...fixed,heightMode:"hidden"}}};
+  assert(validateDocument(malformed).length>0);
 });
 
 test("text no-op and unrelated styling preserve a legacy frame, full rotation and CSS color token",()=>{

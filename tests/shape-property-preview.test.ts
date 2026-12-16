@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
 import {readFileSync} from "node:fs";
-import {DEFAULT_SHAPE_STROKE,resolveEndpoint} from "../core/document.ts";
+import {DEFAULT_SHAPE_STROKE,resolveEndpoint,validateDocument} from "../core/document.ts";
 import type {BoardDocument,Connector,ShapeObject} from "../core/document.ts";
 import {captureClipboard,encodeClipboard} from "../features/clipboard.ts";
 import {AssetVault} from "../features/image-assets.ts";
@@ -29,6 +29,8 @@ test("rectangle preview and commit share geometry, paint, port attachment and ma
   for(let i=0;i<40;i++)assert(planShapeTransform(e.doc,s,{...v,width:120+i})?.size);
   assert.equal(e.history,history);assert.equal(bytes(e.doc),source);assert.equal(clip(e.doc),wire);
   assert(e.transformSelection(v));assert.equal(e.history.past.length,1);assert.deepEqual(scene,buildScene(e.doc));
+  const edited=shape(e.doc);
+  assert.equal(hitTest([overlay.get(s.id)!],{x:edited.at.x+edited.width/2,y:edited.at.y+edited.height/2},0),s.id);
   for(const id of ["arrival","route"]){
     const line=e.doc.objects[id];assert(line.kind==="connector");assert.deepEqual(line,base.objects[id]);
     const route=overlay.get(id)!.items.find(p=>p.kind==="path");assert(route?.kind==="path");
@@ -52,10 +54,12 @@ test("absent stroke width, original short / named paints and sub-degree angles s
 test("invalid dimensions, partial colors, non-finite input and a negative radius invalidate the entire candidate",()=>{
   const e=new EditorSession(base,camera);e.select("review");const s=shape(e.doc),v=values(s),style=v.shapeStyle!,before=e.history;
   for(const change of [{width:0},{height:-1},{height:NaN},{x:Infinity},{shapeStyle:{...style,rotation:NaN}},
-    {shapeStyle:{...style,radius:-1}},{shapeStyle:{...style,strokeWidth:257}},{shapeStyle:{...style,strokeWidth:NaN}},
+    {shapeStyle:{...style,radius:-1}},{shapeStyle:{...style,strokeWidth:-1}},{shapeStyle:{...style,strokeWidth:257}},{shapeStyle:{...style,strokeWidth:NaN}},
     {shapeStyle:{...style,stroke:"#ab"}},{shapeStyle:{...style,fill:"#123456ff"}},{x:Number.MAX_VALUE,width:Number.MAX_VALUE}]){
     assert.equal(planShapeTransform(e.doc,s,{...v,...change}),undefined);assert(!e.transformSelection({...v,...change}));assert.equal(e.history,before);
   }
+  const invalid={...e.doc,objects:{...e.doc.objects,[s.id]:{...s,strokeWidth:257}}};
+  assert(validateDocument(invalid).some(issue=>issue.path.endsWith(".strokeWidth")));
 });
 
 test("zero rotation, rectangular radius and border are real edits; diamond and triangle never accept a radius",()=>{

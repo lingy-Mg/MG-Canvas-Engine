@@ -13,6 +13,16 @@ type Insertion=Readonly<{index:number;t:number;point:Point}>;
 type Press={id:number;type:string;camera:Camera;start:Point;current:Point;index?:number;control?:"out"|"in";site?:Insertion;dragged?:boolean};
 const distance=(a:Point,b:Point)=>Math.hypot(a.x-b.x,a.y-b.y);
 function worldVertices(item:VectorPath){return item.vertices.map(p=>({x:item.at.x+p.x,y:item.at.y+p.y}));}
+function samePathGeometry(a:VectorPath,b:VectorPath){
+  const same=(x:Point,y:Point)=>x.x===y.x&&x.y===y.y;
+  if(a.closed!==b.closed||!same(a.at,b.at)||a.vertices.length!==b.vertices.length||
+    !a.vertices.every((p,i)=>same(p,b.vertices[i])))return false;
+  const handles=Object.entries(a.curves??{});
+  return handles.length===Object.keys(b.curves??{}).length&&handles.every(([key,curve])=>{
+    const other=b.curves?.[key];
+    return other&&same(curve.in,other.in)&&same(curve.out,other.out);
+  });
+}
 
 export class PathInput {
   readonly editor:EditorSession;
@@ -102,7 +112,19 @@ export class PathInput {
     this.segments=[];this.marker=undefined;this.inserting=false;this.canInsert=false;
     this.source=undefined;this.generation=undefined;this.item=undefined;this.candidate=undefined;this.preview=undefined;
   }
-  sync(){
+  cancelPointer(){
+    this.pointer=undefined;this.candidate=undefined;this.preview=undefined;this.leave();
+  }
+  sync(inkEdit=false,propertyEdit=false){
+    // An unrelated ink edit can advance the document while a path stays open.
+    if(inkEdit&&this.mode&&(!this.item||this.editor.doc.objects[this.item.id]===this.item))this.source=this.editor.doc;
+    // A live stroke/fill edit keeps the active segment and handles. Geometry edits still invalidate the session.
+    if(propertyEdit&&this.mode==="anchors"&&this.item&&!this.pointer&&!this.inserting){
+      const next=this.editor.doc.objects[this.item.id];
+      if(next?.kind==="path"&&next!==this.item&&samePathGeometry(this.item,next)){
+        this.source=this.editor.doc;this.item=next;
+      }
+    }
     if(this.inserting&&!this.pointer)this.marker=undefined;
     if(this.mode&&(this.source!==this.editor.doc||this.generation!==this.editor.generation||
       this.pointer&&this.pointer.camera!==this.editor.camera||

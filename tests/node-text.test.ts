@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { demo } from "../app/demo.ts";
 import { buildScene,flowLabelBox,hitTest } from "../scene/board.ts";
 import {localToWorld} from "../core/geometry.ts";
-import { centeredNodeRuns,nodeTextRows,NodeLabelPainter } from "../renderers/canvas2d/node-text.ts";
+import { nodeTextRuns,nodeTextRows,NodeLabelPainter } from "../renderers/canvas2d/node-text.ts";
+import { renderMindMapSvg } from "../renderers/mindmap-svg.ts";
 import { layoutMap } from "../features/mindmap-layout.ts";
 
 const fake=(text:string)=>{
@@ -14,13 +15,61 @@ const fake=(text:string)=>{
 };
 
 test("Chinese & mixed Latin ink is centered, not its em box",()=>{
-  const runs=centeredNodeRuns(["审批","Desk 2g"],13,17,fake);
+  const runs=nodeTextRuns(["审批","Desk 2g"],13,17,fake);
   const top=Math.min(...runs.map(r=>r.baseline-fake(r.text).actualBoundingBoxAscent));
   const bottom=Math.max(...runs.map(r=>r.baseline+fake(r.text).actualBoundingBoxDescent));
   assert.equal(top,-bottom);
   for(const {x,text} of runs)assert.equal(x-fake(text).actualBoundingBoxLeft,-(x+fake(text).actualBoundingBoxRight));
-  const [single]=centeredNodeRuns(["需要审批?"],13,17,fake);
+  const [single]=nodeTextRuns(["需要审批?"],13,17,fake);
   assert.equal(single.baseline,5.5); // A fixed middle baseline would retain the 11-unit ascent/descent asymmetry.
+});
+
+test("node alignment places two lines by their actual ink and invalidates the painter cache",()=>{
+  const calls:{x:number;y:number;text:string}[]=[];
+  const context={measureText:fake,fillText:(text:string,x:number,y:number)=>calls.push({text,x,y})};
+  const painter=new NodeLabelPainter(),box={at:{x:0,y:0},width:120,height:80,rotation:0};
+  for(const verticalAlign of ["top","middle","bottom","top"] as const){
+    for(const align of ["left","center","right"] as const){
+      calls.length=0;
+      painter.draw(context as unknown as CanvasRenderingContext2D,{kind:"nodeLabel",box,text:"审批\nDesk",align,verticalAlign,
+        color:"#111111",fontSize:13,weight:700,maxLines:3});
+      assert.equal(calls.length,2);
+      const top=calls[0].y-fake(calls[0].text).actualBoundingBoxAscent;
+      const bottom=calls[1].y+fake(calls[1].text).actualBoundingBoxDescent;
+      assert.equal(verticalAlign==="top"?top:verticalAlign==="bottom"?bottom-80:(top+bottom)/2-40,0);
+      for(const {x,text} of calls){
+        const left=x-fake(text).actualBoundingBoxLeft,right=x+fake(text).actualBoundingBoxRight;
+        assert.equal(align==="left"?left:align==="right"?right-120:(left+right)/2-60,0);
+      }
+    }
+  }
+});
+
+test("canvas and SVG align different length rows to the same ink edge and keep their baselines",t=>{
+  const calls:{text:string;x:number;y:number}[]=[];
+  const context={measureText:fake,fillText:(text:string,x:number,y:number)=>calls.push({text,x,y})};
+  const original=Object.getOwnPropertyDescriptor(globalThis,"document");
+  Object.defineProperty(globalThis,"document",{configurable:true,value:{createElement:()=>({getContext:()=>context})}});
+  t.after(()=>{if(original)Object.defineProperty(globalThis,"document",original);else Reflect.deleteProperty(globalThis,"document");});
+  const box={at:{x:20,y:10},width:140,height:60,rotation:0},rows=["管理员密码","A2"];
+  const painter=new NodeLabelPainter();
+  let baselines:number[]|undefined;
+  for(const align of ["left","center","right","left"] as const){
+    const label={kind:"nodeLabel",box,rows,align,color:"#123456",text:rows.join("\n"),fontSize:13,weight:600,maxLines:2} as const;
+    calls.length=0;
+    painter.draw(context as unknown as CanvasRenderingContext2D,label);
+    assert.deepEqual(calls.map(c=>c.text),rows);
+    baselines??=calls.map(c=>c.y);
+    assert.deepEqual(calls.map(c=>c.y),baselines);
+    const svg=renderMindMapSvg({id:"map",items:[label],picks:[],bounds:{min:box.at,max:{x:160,y:70}}},"地图",0,0,200,100);
+    for(const {text,x,y} of calls){
+      const m=fake(text),left=x-m.actualBoundingBoxLeft,right=x+m.actualBoundingBoxRight;
+      if(align==="left")assert.equal(left,20);
+      else if(align==="right")assert.equal(right,160);
+      else assert.equal((left+right)/2,90);
+      assert(svg.includes(`<tspan x="${x}" y="${Number(y.toFixed(4))}">${text}</tspan>`));
+    }
+  }
 });
 
 test("node wrapping has strict measured width, line cap, ellipsis, and intact graphemes",()=>{

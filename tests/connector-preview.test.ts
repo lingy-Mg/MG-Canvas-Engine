@@ -5,11 +5,13 @@ import {DEFAULT_CONNECTOR_STROKE,resolveEndpoint} from "../core/document.ts";
 import type {BoardDocument,Connector} from "../core/document.ts";
 import {bindPropertyColor} from "../app/property-color.ts";
 import {EditorSession} from "../session/editor.ts";
+import {buildScene,hitTest} from "../scene/board.ts";
 import {SceneProjection} from "../scene/projector.ts";
 import {FlowInput} from "../features/flow-input.ts";
 import {flowHandles,planConnectorStyle,styleConnector} from "../features/flow.ts";
 import {AssetVault} from "../features/image-assets.ts";
-import {captureClipboard,encodeClipboard} from "../features/clipboard.ts";
+import {encodeProjectArchive,readProjectInput} from "../platform/project-archive.ts";
+import {captureClipboard,decodeClipboard,encodeClipboard,pasteClipboard} from "../features/clipboard.ts";
 import {decodeProject,encodeProject} from "../platform/project.ts";
 
 const board=decodeProject(readFileSync(new URL("../docs/fixtures/M5AA-Connector-Colors.mgcanvas",import.meta.url),"utf8")).document;
@@ -21,6 +23,8 @@ const withLine=(line:Connector):BoardDocument=>({...board,objects:{...board.obje
 
 test("connector width alone preserves named stroke, bindings and pins; absent and explicit default widths remain distinct",()=>{
   const {strokeWidth,...old}=initial,doc=withLine(old);
+  const group=buildScene(doc,undefined,[old.id])[0],path=group.items.find(item=>item.kind==="path");
+  assert.equal(path?.width,DEFAULT_CONNECTOR_STROKE);
   assert.equal(planConnectorStyle(doc,old,{...appearance(old),strokeWidth:DEFAULT_CONNECTOR_STROKE}),old);
   for(const width of [.25,3,64]){
     const next=planConnectorStyle(doc,old,{...appearance(old),strokeWidth:width});assert(next);
@@ -33,11 +37,39 @@ test("connector width alone preserves named stroke, bindings and pins; absent an
 test("invalid color, width or enum rejects other valid fields without history or projected changes",()=>{
   const editor=new EditorSession(board,camera),line=asLine(editor.doc),valid={...appearance(line),label:"待发送",stroke:"#000000"};
   for(const delta of [{strokeWidth:0},{strokeWidth:.249},{strokeWidth:64.01},{strokeWidth:NaN},{strokeWidth:Infinity},
+    {linePattern:"bad" as Connector["linePattern"]},{arrowhead:"bad" as Connector["arrowhead"]},
     {stroke:"#abc"},{stroke:""},{stroke:"navy"},{routing:"bogus" as Connector["routing"]},{arrow:"bogus" as Connector["arrow"]}]){
     assert.equal(planConnectorStyle(editor.doc,line,{...valid,...delta}),undefined);
     assert.equal(styleConnector(editor,line.id,{...valid,...delta}),false);
   }
   assert.equal(editor.history.past.length,0);assert.equal(asLine(editor.doc),line);
+});
+
+test("new line styles survive clipboard, ZIP and JSON with old defaults and bindings intact",async()=>{
+  const editor=new EditorSession(board,camera),old=asLine(editor.doc);
+  assert.equal(planConnectorStyle(editor.doc,old,{...appearance(old),arrowhead:"triangle",linePattern:"solid"}),old);
+  const style={...appearance(old),arrowhead:"open",linePattern:"dashDot"} as const;
+  assert(styleConnector(editor,old.id,style));assert(!styleConnector(editor,old.id,style));
+  const line=asLine(editor.doc);
+  assert.deepEqual(line,{...old,arrowhead:"open",linePattern:"dashDot"});
+  const legacy=encodeProject(editor.doc,vault,{},"legacy");
+  const packed=JSON.parse(legacy);assert(!("linePattern" in packed.document.objects[old.id]));
+  assert.deepEqual(packed.connectorStyles[old.id],{linePattern:"dashDot",arrowhead:"open"});
+  for(const source of [legacy,encodeProject(editor.doc,vault,{},"editable"),await encodeProjectArchive(editor.doc,vault)]){
+    assert.deepEqual(asLine((await readProjectInput(source)).document),line);
+  }
+  const copy=decodeClipboard(encodeClipboard(captureClipboard(editor.doc,["review","decision",old.id],vault)!))!;
+  const pasted=new EditorSession(board,camera);assert(pasteClipboard(pasted,vault,copy));
+  const wire=pasted.selectedIds.map(id=>pasted.doc.objects[id]).find(item=>item.kind==="connector");
+  assert(wire?.kind==="connector");assert.equal(wire.linePattern,"dashDot");assert.equal(wire.arrowhead,"open");
+  editor.undo();assert.deepEqual(asLine(editor.doc),old);editor.redo();assert.deepEqual(asLine(editor.doc),line);
+  for(const bad of [{route:{linePattern:"bad"}},{missing:{arrowhead:"open"}},{route:{arrowhead:1}},{route:{id:"bad"}}])
+    assert.throws(()=>decodeProject(JSON.stringify({...packed,connectorStyles:bad})));
+  const {connectorStyles,...plain}=packed;
+  for(const bad of [{linePattern:0},{arrowhead:"bad"}]){
+    const objects={...plain.document.objects,route:{...plain.document.objects.route,...bad}};
+    assert.throws(()=>decodeProject(JSON.stringify({...plain,document:{...plain.document,objects}})));
+  }
 });
 
 test("twelve arrow and route combinations share projected endpoints and paint, while straight hides but retains manual points",()=>{
@@ -65,9 +97,14 @@ test("twelve arrow and route combinations share projected endpoints and paint, w
 
 test("combined connector property edits commit once, restore exact source with undo, and reopen with manual bends on switching back",()=>{
   const editor=new EditorSession(board,camera),line=asLine(editor.doc),before=encodeProject(editor.doc,vault);
-  const style={label:"审批",stroke:"#000000",strokeWidth:6,arrow:"both",routing:"straight"} as const;
+  const style={label:"审批",stroke:"#000000",strokeWidth:25,arrow:"both",routing:"straight"} as const;
   const candidate=planConnectorStyle(editor.doc,line,style);assert(candidate);assert(styleConnector(editor,line.id,style));
   assert.equal(editor.history.past.length,1);assert.deepEqual(asLine(editor.doc),candidate);
+  const group=buildScene(editor.doc,undefined,[line.id])[0],path=group.items.find(item=>item.kind==="path");
+  assert(path&&path.points.length===2);
+  const [a,b]=path.points,distance=Math.hypot(b.x-a.x,b.y-a.y);
+  const withinStroke={x:(a.x+b.x)/2+8*(a.y-b.y)/distance,y:(a.y+b.y)/2+8*(b.x-a.x)/distance};
+  assert.equal(hitTest([group],withinStroke,0),line.id);
   for(const id of board.order.filter(id=>id!==line.id))assert.deepEqual(editor.doc.objects[id],board.objects[id]);
   const after=encodeProject(editor.doc,vault),reopen=new EditorSession(decodeProject(after).document,camera);
   assert.deepEqual(asLine(reopen.doc),candidate);assert(styleConnector(reopen,line.id,{...style,routing:"orthogonal"}));

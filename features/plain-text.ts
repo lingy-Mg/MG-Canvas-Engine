@@ -39,17 +39,16 @@ export function textFrame(item:TextObject,lines?:readonly string[]):Box{
   const height=lines?Math.ceil(lines.length*item.fontSize*1.4):textHeight(item.text,item.width,item.fontSize,item);
   const frame=textBoxWithSize(item,item.width,height);fittedFrames.set(item,frame);return frame;
 }
-export function editKey(action:{ key:string;ctrlKey:boolean;metaKey:boolean;isComposing:boolean;keyCode?:number }, composing:boolean, justEnded:boolean):"commit"|"cancel"|undefined {
+export function editKey(action:{ key:string;ctrlKey:boolean;metaKey:boolean;isComposing:boolean;keyCode?:number }, composing:boolean, justEnded:boolean):"commit"|undefined {
   if(composing||justEnded||action.isComposing||action.keyCode===229)return;
-  if(action.key==="Escape")return "cancel";
-  if(action.key==="Enter"&&(action.ctrlKey||action.metaKey))return "commit";
+  if(action.key==="Escape"||action.key==="Enter"&&(action.ctrlKey||action.metaKey))return "commit";
 }
 
 /** The same native composition guard, with Xmind-style structural keys only for topic drafts. */
 export function topicEditKey(action:{key:string;ctrlKey:boolean;metaKey:boolean;shiftKey:boolean;isComposing:boolean;keyCode?:number},
-  composing:boolean,justEnded:boolean):"child"|"commit"|"newline"|"cancel"|undefined{
+  composing:boolean,justEnded:boolean):"child"|"commit"|"newline"|undefined{
   if(composing||justEnded||action.isComposing||action.keyCode===229)return;
-  if(action.key==="Escape")return "cancel";
+  if(action.key==="Escape")return "commit";
   if(action.key==="Enter"){
     if(action.ctrlKey||action.metaKey)return "newline";
     // Shift+Enter uses the textarea's native line break and undo.

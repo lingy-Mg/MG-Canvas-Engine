@@ -5,7 +5,8 @@ import type {TopicOutlineRow} from "../features/mindmap.ts";
 import {MindMapOutline} from "../features/mindmap-outline.ts";
 import {mindMapMarkdown} from "../features/mindmap-markdown.ts";
 import {encodeBoardMarkdown} from "./board-markdown.ts";
-import {MAX_PROJECT_CHARS} from "./project.ts";
+import {MAX_IMAGE_BYTES,inspectImage} from "../features/image-assets.ts";
+import {decodeBase64,MAX_PROJECT_CHARS} from "./project.ts";
 
 export type ClipboardContents=Readonly<{text:string;html?:string}>;
 export type CanvasClipboardData=Readonly<{payload?:string;rows?:readonly TopicOutlineRow[]}>;
@@ -90,6 +91,46 @@ export async function readClipboardContents(clipboard:Clipboard):Promise<Clipboa
     if(text!==undefined||html!==undefined)return {text:text??"",html};
   }
   return {text:""};
+}
+
+// Some apps supply a flattened PNG next to the original embedded image. Never fetch a clipboard URL.
+export function clipboardAnimation(html:string|undefined):File|undefined{
+  if(!html||html.length>2*MAX_IMAGE_BYTES||!/data:image\/(gif|webp|avif);base64,/i.test(html))return;
+  const template=document.createElement("template");template.innerHTML=html;
+  const images=template.content.querySelectorAll("img");
+  if(images.length!==1||template.content.textContent?.trim())return;
+  const source=images[0].getAttribute("src")??"";
+  const prefix=/^data:image\/(gif|webp|avif);base64,/i.exec(source);
+  if(!prefix)return;
+  try{
+    const bytes=decodeBase64(source.slice(prefix[0].length).replace(/\s/g,""),MAX_IMAGE_BYTES);
+    const header=inspectImage(bytes);
+    if(header.animated)return new File([bytes],"image."+header.mime.slice(6),{type:header.mime});
+  }catch{/* Keep the normal clipboard fallback when the inline preview is invalid. */}
+}
+
+/** A menu click has no ClipboardEvent. Feed the same formats to canvas and cell paste. */
+export async function readClipboardTransfer(clipboard:Clipboard):Promise<DataTransfer>{
+  const data=new DataTransfer();
+  if(typeof clipboard.read!=="function"){
+    data.setData("text/plain",await clipboard.readText());return data;
+  }
+  for(const item of await clipboard.read()){
+    for(const type of ["text/plain","text/html","text/markdown"]){
+      if(item.types.includes(type))data.setData(type,await (await item.getType(type)).text());
+    }
+    // A native selection already contains its assets. Avoid decoding its PNG preview on paste.
+    if(data.getData("text/html").includes(nativeAttribute+'="MG-CANVAS-CLIPBOARD/'))return data;
+    for(const type of ["image/gif","image/webp","image/avif","web image/gif","web image/webp","web image/avif","image/png"]){
+      if(!item.types.includes(type))continue;
+      const mime=type.replace(/^web /,"");
+      const blob=await item.getType(type);
+      data.items.add(new File([blob],"image."+mime.slice(6),{type:mime}));
+      break;
+    }
+    if(data.types.length)break;
+  }
+  return data;
 }
 
 export function writeClipboardContents(clipboard:Clipboard,{text,html}:ClipboardContents){

@@ -79,9 +79,6 @@ def verify(cli, gui, directory, check_png):
         version = command("--version")
         assert version["version"] == cargo["package"]["version"]
         assert version["buildId"] == "sha256." + hashlib.sha256(cli.read_bytes()).hexdigest()
-        for disabled in [("pages",), ("page", "1")]:
-            removed = command(*disabled, status=2)
-            assert removed["code"] == "INVALID" and "Unknown command" in removed["message"], removed
         assert command("tools", status=4)["code"] == "NO_WINDOW"
         assert command("call", "canvas_read", "--stdin", status=2, payload=[])["code"] == "INVALID"
 

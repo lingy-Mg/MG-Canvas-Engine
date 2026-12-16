@@ -1,8 +1,12 @@
-import {initialMeter} from "../frame-meter.ts";
-import type {CSSProperties} from "react";
+import {loadShortcuts} from "../shortcuts.ts";
+import type {ShortcutPlatform} from "../shortcut-commands.ts";
+import type {FrameMeterView} from "../frame-meter.ts";
+import type {CSSProperties,ReactNode} from "react";
 import type {TopicTreeView} from "../topic-tree.ts";
 import type {MindOutlineView} from "../mind-outline-editor.ts";
 import type {ElementNoteView} from "../element-note-view.ts";
+import type {PracticeStep} from "../book-swap-practice.ts";
+import type {DesktopMenu} from "../desktop-menus.ts";
 
 export type ControlState = {
   caption?:string; selected?:boolean; hidden?:boolean; disabled?:boolean; inert?:boolean;
@@ -27,10 +31,14 @@ export type LayerEntry={id:string;key:number;kind:string;glyph:string;label:stri
 export type MenuEntry={key:string;label?:string;shortcut?:string;disabled?:boolean;hidden?:boolean;description?:string;
   dropNode?:string;arrange?:string;group?:string;flowLayout?:string;separator?:boolean;status?:boolean;checked?:boolean;
   children?:MenuEntry[];run?:()=>void};
-export type DesktopFilePage="start"|"new"|"open"|"recover"|"export";
+export type DesktopFilePage="start"|"recover"|"export"|"ai";
 type AndroidMenuPage="menu"|"settings"|"tablet-settings";
 export class WorkspaceUI {
-  readonly frameMeter=new ViewState(initialMeter);
+  readonly shortcuts:ViewState<ReturnType<typeof loadShortcuts>>;
+  readonly shortcutDialog=new ViewState(false);
+  constructor(platform:ShortcutPlatform="web"){this.shortcuts=new ViewState(loadShortcuts(platform));}
+  readonly shareButton=new ViewState<{caption:string;active?:boolean;panel?:ReactNode}>({caption:"共享"});
+  readonly frameMeter=new ViewState<FrameMeterView|undefined>(undefined);
   readonly layers=new ViewState<readonly LayerEntry[]>([]);
   readonly searchVersion=new ViewState(0);
   readonly topics=new ViewState<TopicTreeView|undefined>(undefined);
@@ -38,6 +46,8 @@ export class WorkspaceUI {
   readonly elementNotes=new ViewState<ElementNoteView|undefined>(undefined);
   readonly desktopDrafts=new ViewState<readonly {id:string;modified:number;restore:()=>void}[]|undefined>(undefined);
   readonly desktopFilePage=new ViewState<DesktopFilePage>("start");
+  readonly desktopMenu=new ViewState<DesktopMenu|undefined>(undefined);
+  readonly onboarding=new ViewState<"welcome"|PracticeStep|undefined>(undefined);
   readonly androidMenuPage=new ViewState<AndroidMenuPage>("menu");
   readonly desktopRecent=new ViewState<readonly string[]|undefined>(undefined);
   readonly menu=new ViewState<readonly MenuEntry[]>([]);
@@ -57,6 +67,7 @@ export class WorkspaceUI {
     let events=this.actions.get(id);if(!events){events=new Map();this.actions.set(id,events);}
     events.set(event,action as (e:Event)=>void);
   }
+  hasAction(id:string,event:string){return this.actions.get(id)?.has(event)??false;}
   dispatch(id:string,event:string,native:Event){this.actions.get(id)?.get(event)?.(native);}
   reset(){this.actions.clear();}
 }

@@ -11,6 +11,7 @@ import { AssetVault } from "../features/image-assets.ts";
 import { captureClipboard } from "../features/clipboard.ts";
 import { decodeProject, encodeProject } from "../platform/project.ts";
 import { SceneProjection } from "../scene/projector.ts";
+import {newCard} from "../features/card-content.ts";
 
 const camera={offset:{x:0,y:0},zoom:1};
 const edits=(...pairs:[AppearanceKey,string|number][])=>new Map(pairs);
@@ -85,7 +86,7 @@ test("equal colors preserve legacy spelling and optional keys; invalid mixed inp
 
 test("text color preserves content, formatting and layout, and a draft cannot survive selection, undo or reopening",()=>{
   const editor=new EditorSession(demo,camera),ids=["flow-heading","mind-heading"];
-  let form=pick(editor,...ids);assert.deepEqual(keys(form),["textColor"]);
+  let form=pick(editor,...ids);assert.deepEqual(keys(form),["textColor","fontSize"]);
   const color=edits(["textColor","#123abc"]),old=editor.doc;
   editor.pan({x:12,y:4});assert(form.preview(color)?.size===2);
   editor.select("flow-source");pick(editor,...ids);assert(!form.apply(color));
@@ -100,4 +101,46 @@ test("text color preserves content, formatting and layout, and a draft cannot su
   form=new SelectionAppearance(editor);editor.open(applied,true);pick(editor,...ids);
   assert(!form.apply(edits(["textColor","#070707"])));assert.equal(editor.history.past.length,0);
   assert.equal(encodeProject(editor.doc,new AssetVault()),encodeProject(applied,new AssetVault()));
+});
+
+test("automatic and explicit ink remain distinct for a selection even with identical stored colors",()=>{
+  const e=new EditorSession(demo,camera),heading=demo.objects["flow-heading"];
+  assert(heading.kind==="text");
+  const fixed={...heading,id:"fixed-ink",colorMode:"custom" as const};
+  assert(e.commitEdit({label:"fixture",patches:[{op:"putObject",value:fixed}]},e.generation));
+  const form=pick(e,heading.id,fixed.id),before=e.doc;
+  assert.equal(form.fields.find(f=>f.key==="textColor")?.value,undefined);
+  assert(form.apply(edits(["textColor","auto"])));
+  assert.equal(e.doc.objects[heading.id],before.objects[heading.id]);
+  assert.equal(new SelectionAppearance(e).fields.find(f=>f.key==="textColor")?.value,"auto");
+  e.undo();assert.equal(e.doc,before);
+});
+
+test("clearing a mixed selection's fill removes only sticky borders and undoes in one step",()=>{
+  const e=new EditorSession(demo,camera),note=newCard("sticky",{x:0,y:0},"便签");
+  const doc=newCard("markdown",{x:500,y:0},"# 文档");
+  assert(e.commitEdit({label:"fixture",patches:[{op:"putObject",value:note},{op:"putObject",value:doc}]},e.generation));
+  const form=pick(e,note.id,doc.id),before=e.doc;
+  assert(form.apply(edits(["fill","transparent"])));
+  assert.deepEqual(e.doc.objects[note.id],{...note,fill:"transparent",strokeWidth:0});
+  assert.deepEqual(e.doc.objects[doc.id],{...doc,fill:"transparent"});
+  assert(!pick(e,note.id,doc.id).apply(edits(["fill","transparent"])));
+  e.undo();assert.strictEqual(e.doc,before);
+});
+
+test("shared font size reflows the selected text and cards in a single undoable edit",()=>{
+  const e=new EditorSession(demo,camera),note=newCard("sticky",{x:0,y:0},"长内容".repeat(32));
+  const doc=newCard("markdown",{x:100,y:0},"# 标题");
+  assert(e.commitEdit({label:"fixture",patches:[{op:"putObject",value:note},{op:"putObject",value:doc}]},e.generation));
+  const form=pick(e,"flow-heading",note.id,doc.id),before=e.doc;
+  assert.deepEqual(keys(form),["fontSize"]);
+  assert.equal(form.fields[0].value,undefined);
+  assert(!form.apply(edits(["fontSize",161])));
+  assert(form.apply(edits(["fontSize",36])));
+  for(const id of e.selectedIds){
+    const value=e.doc.objects[id];
+    assert.equal(value.kind==="text"?value.fontSize:value.kind==="shape"&&value.content?.fontSize,36);
+  }
+  const after=e.doc.objects[note.id];assert(after.kind==="shape"&&after.height>note.height);
+  e.undo();assert.equal(e.doc,before);
 });

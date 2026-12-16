@@ -7,7 +7,7 @@ import {defaultMarkdownFill,defaultStickyFill} from "../../features/card-content
 import type {MarkdownBlock} from "../../features/markdown-format.ts";
 import {fontChoices} from "../../platform/text-metrics.ts";
 import {quickPaperColors} from "../text-placement.ts";
-import type {FormatGesture} from "../text-format-bar.ts";
+import {toggleFace,type FormatGesture} from "../text-format-bar.ts";
 import type {ToolbarModel} from "../object-editing-view.ts";
 
 type ModelProps={model:ToolbarModel};
@@ -72,7 +72,7 @@ function Faces({model,keys}:ModelProps&{keys:readonly (keyof typeof faceNames)[]
   return <Group name="face" label="字形">{keys.map(key=>{
     const on=key==="bold"?t.values.fontWeight>=600:Boolean(t.values[key]);
     return <Choice key={key} label={faceNames[key]} pressed={on} data-format={key}
-      onClick={()=>model.apply(key==="bold"?{fontWeight:on?(!t.layout||t.layout==="text"?500:400):700}:{[key]:!on})}>{faceText[key]}</Choice>;
+      onClick={()=>model.apply(toggleFace(t,key))}>{faceText[key]}</Choice>;
   })}</Group>;
 }
 function Align({model}:ModelProps){
@@ -84,7 +84,7 @@ function paint(model:ToolbarModel,ink:boolean,value:string,gesture?:FormatGestur
 }
 function PaintOptions({model,ink}:ModelProps&{ink:boolean}){
   const {values,backgroundColors}=model.target!,color=ink?values.color:values.background??"transparent";
-  const selected=ink&&values.autoInk?"auto":color.toLowerCase(),mode=ink?"auto":"transparent",label=ink?"自动字色":"透明背景";
+  const selected=ink&&values.autoInk?"auto":color.toLowerCase(),mode=ink?"auto":"transparent",label=ink?"自动字色":model.target!.layout==="sticky"?"无底色":"透明背景";
   const gesture=useRef<FormatGesture>({});
   return <><Choice label={label} pressed={selected===mode} onClick={()=>paint(model,ink,mode)}>{label}</Choice>
     {(ink?colors:backgroundColors??colors).map(value=><Choice label={value} key={value} className="format-swatch" style={swatch(value)}
@@ -127,7 +127,8 @@ function LinkForm({model}:ModelProps){
     if(/^(https?:\/\/|mailto:)[^\s()]+$/i.test(value)){if(md)model.markdown({link:value});else model.apply({link:value});field.value="";}
     else{field.setCustomValidity("请输入网页或邮件地址");field.reportValidity();}}}>
     <input type="url" name="url" required aria-label="链接地址" placeholder="https://" defaultValue={md?.link??""} onInput={e=>e.currentTarget.setCustomValidity("")}/>
-    <Choice type="submit" label={md?"应用链接":"插入链接"}>插入</Choice></form>;
+    <Choice type="submit" label={md?"应用链接":"插入链接"}>插入</Choice>
+    {model.open==="link"&&<Choice label="取消编辑链接" onClick={model.cancelMenu}>取消</Choice>}</form>;
 }
 function MarkdownControls({model}:ModelProps){
   const md=model.target!.markdown!,label=md.block==="mixed"?"混合段落":md.block==="code"?"代码块":blocks[md.block];
@@ -139,13 +140,13 @@ function MarkdownControls({model}:ModelProps){
     <Group name="list" label="段落列表">{(["bullet","number"] as const).map(k=><Choice key={k} label={blocks[k]} data-list={k} pressed={md.block===k}
       disabled={!md.canBlock} onClick={()=>model.markdown({block:md.block===k?"paragraph":k})}>{k==="bullet"?"•":"1."}</Choice>)}</Group>
     <Group name="link" label="链接"><Menu model={model} name="link" label="插入或编辑链接" disabled={!md.canLink}>链接</Menu></Group>
-    <Sizes model={model}/><QuickPaint model={model} ink/><QuickPaint model={model} ink={false}/>
-    <Group name="paper" label="整篇外观"><Menu model={model} name="paper" label="整篇文档外观">外观</Menu></Group></>;
+    {!model.inspectorOpen&&<><Sizes model={model}/><QuickPaint model={model} ink/><QuickPaint model={model} ink={false}/>
+      <Group name="paper" label="整篇外观"><Menu model={model} name="paper" label="整篇文档外观">外观</Menu></Group></>}</>;
 }
 export function FormatControls({model}:ModelProps){
   const t=model.target;if(!t)return null;
   const {layout,capabilities:caps}=t;
-  if(layout==="markdown")return <MarkdownControls model={model}/>;
+  if(layout==="markdown"&&t.markdown)return <MarkdownControls model={model}/>;
   if(!layout)return <>{caps.includes("size")&&<Sizes model={model}/>}<Faces model={model} keys={faces.filter(f=>caps.includes(f))}/>
     {caps.includes("align")&&<Align model={model}/>}
     {(["background","ink"] as const).filter(k=>caps.includes(k)).map(k=><Group name={k} label={k==="ink"?"字色":"背景"} key={k} caption={k==="ink"?"字色":"背景"}><PaintOptions model={model} ink={k==="ink"}/></Group>)}
@@ -153,9 +154,9 @@ export function FormatControls({model}:ModelProps){
     {caps.includes("list")&&<Group name="list" label="列表" caption="列表">{([["bullet","项目符号"],["number","编号列表"],["plain","普通段落"]] as const).map(([list,label])=>
       <Choice key={list} label={label} onClick={()=>model.apply({list})}>{label}</Choice>)}</Group>}{caps.includes("link")&&<Group name="link" label="链接"><LinkForm model={model}/></Group>}</>;
   const font=fontChoices[t.values.fontFamily],sticky=layout==="sticky",table=layout==="table";
-  return <>{!sticky&&<Group name="family" label="字体"><Menu model={model} name="family" label="选择字体" style={{fontFamily:font.stack}}>{font.label}</Menu></Group>}
-    <Faces model={model} keys={sticky?["bold"]:table?faces:["bold","italic"]}/><Align model={model}/><Sizes model={model}/>
-    {!sticky&&<QuickPaint model={model} ink>{table&&<Menu model={model} name="ink" label="更多字色">⋯</Menu>}</QuickPaint>}
+  return <>{caps.includes("family")&&<Group name="family" label="字体"><Menu model={model} name="family" label="选择字体" style={{fontFamily:font.stack}}>{font.label}</Menu></Group>}
+    <Faces model={model} keys={faces.filter(key=>caps.includes(key))}/><Align model={model}/><Sizes model={model}/>
+    {caps.includes("ink")&&<QuickPaint model={model} ink>{(table||sticky)&&<Menu model={model} name="ink" label="更多字色">⋯</Menu>}</QuickPaint>}
     {!table&&<QuickPaint model={model} ink={false}>{sticky?<Menu model={model} name="background" label="更多纸色">⋯</Menu>:
       <Menu model={model} name="colors" label="更多颜色">⋯</Menu>}</QuickPaint>}</>;
 }

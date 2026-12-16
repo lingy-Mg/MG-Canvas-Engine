@@ -18,10 +18,10 @@ use std::{
 use windows_sys::Win32::{
     Foundation::{CloseHandle, ERROR_INVALID_PARAMETER, FILETIME, HANDLE, MAX_PATH},
     Storage::FileSystem::{
-        FileDispositionInfo, GetFileType, SetFileInformationByHandle, DELETE,
+        FileDispositionInfo, GetFileType, MoveFileExW, SetFileInformationByHandle, DELETE,
         FILE_ATTRIBUTE_REPARSE_POINT, FILE_DISPOSITION_INFO, FILE_FLAG_DELETE_ON_CLOSE,
-        FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ, FILE_TYPE_DISK, SECURITY_IDENTIFICATION,
-        SECURITY_SQOS_PRESENT,
+        FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ, FILE_TYPE_DISK, MOVEFILE_WRITE_THROUGH,
+        SECURITY_IDENTIFICATION, SECURITY_SQOS_PRESENT,
     },
     System::Threading::{
         GetCurrentProcess, GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
@@ -46,6 +46,7 @@ pub const ARGUMENT_LIMIT: usize = 1024 * 1024;
 pub enum Request {
     Focus,
     NewWindow,
+    Join { link: String },
     Tools,
     Call { name: String, arguments: Value },
     Open { path: std::path::PathBuf },
@@ -94,6 +95,7 @@ pub fn read_project_bytes(path: &Path) -> Result<Vec<u8>, Failure> {
     {
         return Err(Failure::new("INVALID", "Expected a .mgcanvas project file"));
     }
+    crate::project_tail::require_idle(path)?;
     let file = open_input(path)?;
     let metadata = file.metadata().map_err(Failure::io)?;
     if !metadata.is_file() {
@@ -105,7 +107,7 @@ pub fn read_project_bytes(path: &Path) -> Result<Vec<u8>, Failure> {
             "Project exceeds the 72 MiB file limit",
         ));
     }
-    let mut bytes = Vec::new();
+    let mut bytes = Vec::with_capacity(metadata.len() as usize);
     file.take(PROJECT_LIMIT as u64 + 1)
         .read_to_end(&mut bytes)
         .map_err(Failure::io)?;
@@ -120,11 +122,16 @@ pub fn read_project_bytes(path: &Path) -> Result<Vec<u8>, Failure> {
 
 pub fn project_wire(bytes: Vec<u8>) -> Result<String, Failure> {
     if bytes.starts_with(b"PK\x03\x04") {
-        let mut encoded = String::from(ZIP_WIRE);
-        STANDARD.encode_string(bytes, &mut encoded);
-        return Ok(encoded);
+        return Ok(zip_project_wire(&bytes));
     }
     String::from_utf8(bytes).map_err(|_| Failure::new("INVALID", "工程文件不是有效的 UTF-8。"))
+}
+
+pub fn zip_project_wire(bytes: &[u8]) -> String {
+    let mut encoded = String::with_capacity(ZIP_WIRE.len() + bytes.len().div_ceil(3) * 4);
+    encoded.push_str(ZIP_WIRE);
+    STANDARD.encode_string(bytes, &mut encoded);
+    encoded
 }
 
 pub fn project_disk_bytes(encoded: &str) -> Result<Cow<'_, [u8]>, Failure> {
@@ -347,9 +354,33 @@ impl StagedOutput {
         }
         .map_err(|error| error.error)
     }
+
+    pub fn publish_new_durably(self) -> io::Result<()> {
+        let from: Vec<u16> = self
+            .file
+            .path()
+            .as_os_str()
+            .encode_wide()
+            .chain(Some(0))
+            .collect();
+        let to: Vec<u16> = self
+            .destination
+            .as_os_str()
+            .encode_wide()
+            .chain(Some(0))
+            .collect();
+        if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), MOVEFILE_WRITE_THROUGH) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
 }
 
 pub fn stage_output(path: &Path, data: &[u8]) -> Result<StagedOutput, Failure> {
+    stage_output_parts(path, &[data])
+}
+
+pub fn stage_output_parts(path: &Path, parts: &[&[u8]]) -> Result<StagedOutput, Failure> {
     let path = std::path::absolute(path).map_err(Failure::io)?;
     let parent = path
         .parent()
@@ -380,7 +411,9 @@ pub fn stage_output(path: &Path, data: &[u8]) -> Result<StagedOutput, Failure> {
         tempfile::NamedTempFile::new_in(&parent)
     }
     .map_err(Failure::io)?;
-    temp.write_all(data).map_err(Failure::io)?;
+    for part in parts {
+        temp.write_all(part).map_err(Failure::io)?;
+    }
     temp.as_file().sync_all().map_err(Failure::io)?;
     Ok(StagedOutput {
         file: temp,

@@ -1,4 +1,7 @@
+import {ShortcutEntry} from "./ShortcutSettings.tsx";
 import {Control,useView,useWorkspace} from "./Controls.tsx";
+import {frameRates} from "../frame-pace.ts";
+import {placementLevels} from "../text-placement.ts";
 
 export function HeaderGlyph({name}:{name:string}){
   return <svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href={"#glyph-"+name}/></svg>;
@@ -8,7 +11,7 @@ export function HeaderCanvasActions(){
   return <div className="header-canvas-actions" role="group" aria-label="画布">
     <div id="view-zoom" className="header-zoom" role="group" aria-label="缩放">
       <Control as="button" id="zoom-out" className="workspace-command" aria-label="缩小" title="缩小" type="button"><HeaderGlyph name="minus"/></Control>
-      <Control as="button" id="fit" className="workspace-command header-fit" type="button" aria-label="回到内容" aria-describedby="zoom-read" aria-keyshortcuts="0" title="回到内容（快捷键 0）">
+      <Control as="button" id="fit" className="workspace-command header-fit" type="button" aria-label="回到内容" aria-describedby="zoom-read" title="回到内容">
         <HeaderGlyph name="fit"/><Control as="span" id="zoom-read">100%</Control>
       </Control>
       <Control as="button" id="zoom-in" className="workspace-command" aria-label="放大" title="放大" type="button"><HeaderGlyph name="plus"/></Control>
@@ -18,6 +21,9 @@ export function HeaderCanvasActions(){
     </Control>
     <Control as="button" id="toggle-layers" className="workspace-command" type="button" aria-label="图层" title="图层" aria-controls="layers-panel" aria-expanded="false">
       <HeaderGlyph name="layers"/><span className="header-command-label">图层</span>
+    </Control>
+    <Control as="button" id="compact-multi" className="workspace-command" type="button" aria-label="多选" title="多选">
+      <HeaderGlyph name="select"/>
     </Control>
     <WorkspaceViewMenu/>
   </div>;
@@ -41,29 +47,61 @@ export function WorkspaceViewMenu({floating=false}:{floating?:boolean}){
             <label><Control as="input" id="theme-system" type="radio" name="appearance" value="system"/><span><HeaderGlyph name="display"/>跟随系统</span></label>
           </Control>
         </div>
-        <div className="view-performance">
-          <label className="frame-rate"><span className="overlay-label">最大帧率</span>
-            <span className="frame-rate-control">
-              <Control as="select" id="frame-rate" defaultValue="unlimited">
-                <option value="30">30 FPS</option><option value="60">60 FPS</option><option value="120">120 FPS</option>
-                <option value="140">140 FPS</option><option value="170">170 FPS</option><option value="unlimited">无限制</option>
-              </Control>
-              <HeaderGlyph name="chevron"/>
-            </span>
-          </label>
-          <FrameMeterDisplay/>
-        </div>
-        {floating&&<div className="view-interaction">
-          <Control as="button" id="drag-snap" className="view-snap" type="button" role="switch" aria-checked="false" title="拖动时按 Shift 吸附中心线，按 Alt / Option 暂停吸附">
-            <HeaderGlyph name="snap"/><span>拖动吸附</span><span className="view-switch" aria-hidden="true"/>
-          </Control>
-        </div>}
+        <CanvasPreferences snap={floating}/>
+        <ShortcutEntry/>
       </div>
     </details>;
 }
 
-function FrameMeterDisplay(){
+export function PlacementLevel({phone=false}:{phone?:boolean}){
+  return <Control as="select" id={phone?"phone-placement-level":"placement-level"} defaultValue="standard" aria-label="放置预览">
+    {placementLevels.map(({value,label})=><option key={value} value={value}>{label}</option>)}
+  </Control>;
+}
+
+export function WheelBehavior({phone=false}:{phone?:boolean}){
+  return <Control as="select" id={phone?"phone-wheel-mode":"wheel-mode"} defaultValue="pan" aria-label="滚动行为">
+    <option value="pan">平移画布</option><option value="zoom">缩放画布</option>
+  </Control>;
+}
+
+export function CanvasPreferences({snap,desktop=false}:{snap:boolean;desktop?:boolean}){
+  return <>
+        {desktop&&<Control as="button" id="theme-follow-system" className="view-snap" type="button" role="switch" aria-checked="false">
+          <HeaderGlyph name="display"/><span>外观跟随系统</span><span className="view-switch" aria-hidden="true"/>
+        </Control>}
+        <div className="view-performance">
+          <Control as="button" id="frame-debug" className="view-snap" type="button" role="switch" aria-checked={false}>
+            <HeaderGlyph name="display"/><span>帧率调试</span><span className="view-switch" aria-hidden="true"/>
+          </Control>
+          <Control as="label" id="frame-rate-setting" className="frame-rate" hidden><span className="overlay-label">最大帧率</span>
+            <span className="frame-rate-control">
+              <Control as="select" id="frame-rate" defaultValue="unlimited">
+                {frameRates.map(rate=><option key={rate} value={rate}>{rate==="unlimited"?"无限制":rate+" FPS"}</option>)}
+              </Control>
+              <HeaderGlyph name="chevron"/>
+            </span>
+          </Control>
+        </div>
+        <div className="view-interaction">
+          <label className="frame-rate" title="触摸板双指滚动和鼠标滚轮。捏合或按 Ctrl / ⌘ 滚动始终缩放">
+            <span className="overlay-label">滚动行为</span>
+            <span className="frame-rate-control"><WheelBehavior/><HeaderGlyph name="chevron"/></span>
+          </label>
+          {snap&&<Control as="button" id="drag-snap" className="view-snap" type="button" role="switch" aria-checked="false" title="拖动时按 Shift 吸附中心线，按 Alt / Option 暂停吸附">
+            <HeaderGlyph name="snap"/><span>拖动吸附</span><span className="view-switch" aria-hidden="true"/>
+          </Control>}
+          <label className="frame-rate" title="选择工具后，预览随鼠标移动的落点与大小">
+            <span className="overlay-label">放置预览</span>
+            <span className="frame-rate-control"><PlacementLevel/><HeaderGlyph name="chevron"/></span>
+          </label>
+        </div>
+  </>;
+}
+
+export function FrameMeterDisplay(){
   const view=useView(useWorkspace().frameMeter);
+  if(!view)return null;
   return <div id="frame-meter" role="group" aria-label="画布性能，最近六秒。限帧时虚线表示估算的正常慢帧间隔。">
     <div className="frame-meter-heading"><span>近 6 秒最低帧率</span><span id="frame-meter-state">{view.state}</span></div>
     <div className="frame-meter-reading">

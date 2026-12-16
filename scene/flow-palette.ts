@@ -2,7 +2,7 @@ import {DEFAULT_SHAPE_STROKE,type ShapeObject} from "../core/document.ts";
 import {flowPresets} from "../features/flow.ts";
 import {canvasThemes,labelSurface,mixHexColor,paintWithContrast} from "../platform/theme.ts";
 
-type FlowPaint=Pick<ShapeObject,"shape"|"fill"|"stroke"|"strokeWidth">;
+type FlowPaint=Pick<ShapeObject,"shape"|"fill"|"stroke"|"strokeWidth"|"nodeStyle">;
 const paintKey=({shape,fill,stroke}:FlowPaint)=>`${shape} ${fill.toLowerCase()} ${stroke.toLowerCase()}`;
 const process="#7e9acb",decision="#b29261",triangle="#73a799";
 const outlineByShape={rect:process,diamond:decision,triangle};
@@ -22,6 +22,7 @@ const outlineStrokes=new Map([
 ]);
 
 export function darkFlowPaint(paint:FlowPaint):{fill:string;stroke:string;strokeWidth?:number}{
+  if(paint.nodeStyle?.keepFill)return {fill:paint.fill,stroke:paint.stroke};
   if(paint.fill.trim().toLowerCase()==="transparent")return {fill:"transparent",stroke:paint.stroke};
   const {bg}=canvasThemes.dark;
   if(paint.strokeWidth!==0){

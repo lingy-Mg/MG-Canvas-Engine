@@ -7,3 +7,8 @@ commands.allow = ["android_export"]
 identifier = "allow-android-clipboard"
 description = "Allow the foreground Android workbench to read and write text to the system clipboard."
 commands.allow = ["android_clipboard"]
+
+[[permission]]
+identifier = "allow-android-sticky-link"
+description = "Allow the foreground Android workbench to open HTTP(S) sticky links."
+commands.allow = ["open_sticky_link"]

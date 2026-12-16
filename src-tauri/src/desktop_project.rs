@@ -1,15 +1,19 @@
 use super::{
     desktop_documents::{DocumentExportFormat, OUTLINE_EXTENSIONS},
     desktop_recovery::{
-        decode_recovery, digest, hex, recovery_bytes, Journal, Recovery, Revision, RECOVERY_LIMIT,
+        decode_recovery, digest, hex, Journal, JournalFrame, Recovery, Revision, RECOVERY_LIMIT,
     },
 };
+#[cfg(test)]
+use mg_canvas_desktop::desktop_control::project_disk_bytes;
 use mg_canvas_desktop::desktop_control::{
-    delete_open_file, lock_project, open_input, project_disk_bytes, project_wire, stage_output,
+    delete_open_file, lock_project, open_input, project_wire, stage_output, stage_output_parts,
     Failure, StagedOutput, PROJECT_LIMIT,
 };
+use mg_canvas_desktop::project_tail::{self, Layout};
 use serde::Serialize;
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::{
     ffi::OsString,
     fs,
@@ -20,6 +24,7 @@ use std::{
         io::AsRawHandle,
     },
     path::{Path, PathBuf},
+    sync::Arc,
     time::UNIX_EPOCH,
 };
 use tauri::Window;
@@ -67,20 +72,29 @@ pub struct ProjectFile {
     recovery: Option<FileVersion>,
     unreadable_recovery: bool,
     journal: Option<Journal>,
+    journal_uses_tail: bool,
+    tail: Option<TailBase>,
 }
 
-#[derive(Serialize)]
-#[serde(tag = "kind", rename_all = "camelCase")]
+#[derive(Clone)]
+struct TailBase {
+    layout: Arc<Layout>,
+    prefix: Option<Sha256>,
+}
+
 pub enum ProjectUpdate {
     Current,
     Changed {
         revision: String,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        encoded: Option<String>,
+        data: Option<Vec<u8>>,
     },
     Invalid {
         revision: String,
     },
+}
+
+fn valid_project_bytes(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"PK\x03\x04") || std::str::from_utf8(bytes).is_ok()
 }
 
 pub fn project_path(path: PathBuf) -> PathBuf {
@@ -232,11 +246,24 @@ impl FileVersion {
         if self.stamp.is_some() && self.stamp == FileStamp::read(file) {
             return Ok(true);
         }
-        Ok(read_snapshot(file, limit)?.1.hash == self.hash)
+        Ok(hash_snapshot(file, limit)?.hash == self.hash)
     }
 }
 
 impl ProjectFile {
+    fn tail_base(version: FileVersion, bytes: &[u8]) -> Option<TailBase> {
+        version.stamp?;
+        let layout = Layout::inspect(bytes)?;
+        (layout.offset != 0).then(|| TailBase {
+            layout: Arc::new(layout),
+            prefix: None,
+        })
+    }
+
+    pub fn can_save_tail(&self) -> bool {
+        self.tail.is_some()
+    }
+
     pub fn new(id: String, path: PathBuf) -> Self {
         Self {
             id,
@@ -247,32 +274,44 @@ impl ProjectFile {
             recovery: None,
             unreadable_recovery: false,
             journal: None,
+            journal_uses_tail: false,
+            tail: None,
         }
     }
-    pub fn open(
+    #[cfg(test)]
+    fn open(
         id: String,
         path: PathBuf,
     ) -> Result<(Self, Option<String>, Option<Recovery>), Failure> {
+        let (file, bytes, recovery) = Self::open_bytes(id, path)?;
+        Ok((file, bytes.map(project_wire).transpose()?, recovery))
+    }
+
+    pub fn open_bytes(
+        id: String,
+        path: PathBuf,
+    ) -> Result<(Self, Option<Vec<u8>>, Option<Recovery>), Failure> {
         if !path
             .extension()
             .is_some_and(|ext| ext.eq_ignore_ascii_case("mgcanvas"))
         {
             return Err(Failure::new("INVALID", "请选择 .mgcanvas 工程文件。"));
         }
+        let repaired = project_tail::repair(&path);
         let stored_recovery = read_file(&path.with_extension(RECOVERY_EXT), RECOVERY_LIMIT);
         let unreadable_recovery = stored_recovery.is_err();
         let stored_recovery = stored_recovery.ok().flatten();
         let mut recovery = stored_recovery
             .as_ref()
             .and_then(|(bytes, _)| decode_recovery(bytes));
-        let original = read_file(&path, PROJECT_LIMIT);
-        let (revision, encoded) = match original {
+        let original = repaired.and_then(|()| read_file(&path, PROJECT_LIMIT));
+        let (revision, contents) = match original {
             Ok(Some((bytes, version))) => {
-                let encoded = project_wire(bytes);
-                if recovery.is_none() && encoded.is_err() {
-                    return Err(encoded.unwrap_err());
+                let valid = valid_project_bytes(&bytes);
+                if recovery.is_none() && !valid {
+                    return Err(Failure::new("INVALID", "工程文件不是有效的 UTF-8。"));
                 }
-                (Some(version), encoded.ok())
+                (Some(version), valid.then_some(bytes))
             }
             Ok(None) if recovery.is_some() => (None, None),
             Err(_) if recovery.is_some() => (None, None),
@@ -282,13 +321,14 @@ impl ProjectFile {
         if let Some((base, candidate)) = &mut recovery {
             candidate.copy_only = *base != revision.map(|version| version.hash);
             if candidate.draft.is_none()
-                && project_disk_bytes(&candidate.encoded).is_ok_and(|bytes| {
-                    revision.is_some_and(|version| version.hash == digest(&bytes))
-                })
+                && revision.is_some_and(|version| version.hash == digest(&candidate.contents))
             {
                 recovery = None;
             }
         }
+        let tail = revision
+            .zip(contents.as_deref())
+            .and_then(|(version, bytes)| Self::tail_base(version, bytes));
         let file = Self {
             id,
             path,
@@ -298,8 +338,10 @@ impl ProjectFile {
             recovery: stored_recovery.map(|(_, version)| version),
             unreadable_recovery,
             journal: None,
+            journal_uses_tail: false,
+            tail,
         };
-        Ok((file, encoded, recovery.map(|(_, value)| value)))
+        Ok((file, contents, recovery.map(|(_, value)| value)))
     }
 
     pub fn selected(id: String, path: PathBuf) -> Result<Self, Failure> {
@@ -313,6 +355,8 @@ impl ProjectFile {
             recovery: None,
             unreadable_recovery: false,
             journal: None,
+            journal_uses_tail: false,
+            tail: None,
         })
     }
 
@@ -321,6 +365,7 @@ impl ProjectFile {
         read: bool,
         rejected: Option<&str>,
     ) -> Result<ProjectUpdate, Failure> {
+        project_tail::require_idle(&self.path)?;
         let Some(mut file) = open_regular(&self.path, PROJECT_LIMIT)? else {
             return Err(Failure::new("IO", "找不到当前工程文件。"));
         };
@@ -337,11 +382,16 @@ impl ProjectFile {
             if !read || Some(revision.as_str()) == rejected {
                 return Ok(ProjectUpdate::Changed {
                     revision,
-                    encoded: None,
+                    data: None,
                 });
             }
         }
-        let (bytes, version) = read_snapshot(&mut file, PROJECT_LIMIT)?;
+        let (bytes, version) = if read {
+            let (bytes, version) = read_snapshot(&mut file, PROJECT_LIMIT)?;
+            (Some(bytes), version)
+        } else {
+            (None, hash_snapshot(&mut file, PROJECT_LIMIT)?)
+        };
         if self.revision.is_some_and(|base| base.hash == version.hash) {
             self.revision = Some(version);
             self.observed = None;
@@ -349,15 +399,14 @@ impl ProjectFile {
         }
         self.observed = Some(version);
         let revision = hex(version.hash);
-        let encoded = if read && Some(revision.as_str()) != rejected {
-            match project_wire(bytes) {
-                Ok(encoded) => Some(encoded),
-                Err(_) => return Ok(ProjectUpdate::Invalid { revision }),
-            }
-        } else {
-            None
-        };
-        Ok(ProjectUpdate::Changed { revision, encoded })
+        let data = bytes.filter(|_| Some(revision.as_str()) != rejected);
+        if data
+            .as_deref()
+            .is_some_and(|bytes| !valid_project_bytes(bytes))
+        {
+            return Ok(ProjectUpdate::Invalid { revision });
+        }
+        Ok(ProjectUpdate::Changed { revision, data })
     }
 
     pub fn accept_external(
@@ -380,6 +429,8 @@ impl ProjectFile {
         self.revision = Some(candidate);
         self.observed = None;
         self.journal = None;
+        self.journal_uses_tail = false;
+        self.tail = None;
         Ok(true)
     }
 
@@ -395,112 +446,319 @@ impl ProjectFile {
         Ok(())
     }
 
-    pub fn checkpoint(&mut self, encoded: &str, draft: Option<&Value>) -> Result<(), Failure> {
-        self.checkpoint_with(Some(encoded), draft)
+    #[cfg(test)]
+    fn checkpoint(&mut self, encoded: &str, draft: Option<&Value>) -> Result<(), Failure> {
+        self.checkpoint_archive(
+            Some(Arc::new(project_disk_bytes(encoded)?.into_owned())),
+            draft,
+        )
     }
 
-    pub fn checkpoint_cached(&mut self, draft: Option<&Value>) -> Result<(), Failure> {
-        self.checkpoint_with(None, draft)
+    #[cfg(test)]
+    fn checkpoint_cached(&mut self, draft: Option<&Value>) -> Result<(), Failure> {
+        self.checkpoint_archive(None, draft)
     }
 
-    fn checkpoint_with(
+    pub fn checkpoint_archive(
         &mut self,
-        encoded: Option<&str>,
+        archive: Option<Arc<Vec<u8>>>,
         draft: Option<&Value>,
     ) -> Result<(), Failure> {
         let _lock = lock_project(&self.path)?;
         let _original = verified_file(&self.path, self.revision, PROJECT_LIMIT)?;
-        self.write_checkpoint(encoded, draft)
+        self.write_checkpoint(archive, draft)
     }
 
     fn write_checkpoint(
         &mut self,
-        encoded: Option<&str>,
+        archive: Option<Arc<Vec<u8>>>,
         draft: Option<&Value>,
     ) -> Result<(), Failure> {
+        let full_archive = archive.is_some();
+        self.check_recovery_readable()?;
+        if let Some(journal) = &self.journal {
+            if let Some(frame) = journal.frame(archive.as_deref().map(Vec::as_slice), draft)? {
+                self.append_checkpoint(frame)?;
+                self.journal_uses_tail &= !full_archive;
+                return Ok(());
+            }
+        }
+        let archive = match archive {
+            Some(archive) => archive,
+            None => self
+                .journal
+                .as_ref()
+                .ok_or_else(|| Failure::new("CONFLICT", "恢复快照已更新，请重新发送工程。"))?
+                .snapshot(),
+        };
+        self.start_checkpoint(archive, draft)?;
+        self.journal_uses_tail &= !full_archive;
+        Ok(())
+    }
+
+    fn check_recovery_readable(&self) -> Result<(), Failure> {
         let recovery = self.path.with_extension(RECOVERY_EXT);
         if self.unreadable_recovery && recovery.try_exists().map_err(Failure::io)? {
             return Err(Failure::new("CONFLICT", "工程旁的恢复文件无法读取。"));
         }
-        if let Some(journal) = &mut self.journal {
-            if let Some(frame) = journal.frame(encoded, draft)? {
-                let mut file = managed_file(&recovery, true)?;
-                let current = self.recovery.expect("journal has a file version");
-                if !current.agrees(&mut file, RECOVERY_LIMIT)? {
-                    return Err(project_changed());
-                }
-                let end = file.seek(SeekFrom::End(0)).map_err(Failure::io)?;
-                if end != journal.len() {
-                    return Err(project_changed());
-                }
-                if let Err(error) = file.write_all(&frame.bytes).and_then(|_| file.sync_all()) {
-                    if file.set_len(end).and_then(|_| file.sync_all()).is_ok() {
-                        self.recovery = Some(FileVersion::new(&file, current.hash));
-                    }
-                    return Err(Failure::io(error));
-                }
-                self.recovery = Some(FileVersion::new(&file, journal.commit(frame)));
-                return Ok(());
-            }
+        Ok(())
+    }
+
+    fn append_checkpoint(&mut self, frame: JournalFrame) -> Result<(), Failure> {
+        let journal = self
+            .journal
+            .as_mut()
+            .expect("checkpoint frame has a journal");
+        let recovery = self.path.with_extension(RECOVERY_EXT);
+        let mut file = managed_file(&recovery, true)?;
+        let current = self.recovery.expect("journal has a file version");
+        if !current.agrees(&mut file, RECOVERY_LIMIT)? {
+            return Err(project_changed());
         }
-        let restored;
-        let encoded = match encoded {
-            Some(encoded) => encoded,
-            None => {
-                restored = self
-                    .journal
-                    .as_ref()
-                    .ok_or_else(|| Failure::new("CONFLICT", "恢复快照已更新，请重新发送工程。"))?
-                    .encoded();
-                &restored
+        let end = file.seek(SeekFrom::End(0)).map_err(Failure::io)?;
+        if end != journal.len() {
+            return Err(project_changed());
+        }
+        if let Err(error) = file.write_all(&frame.bytes).and_then(|_| file.sync_all()) {
+            if file.set_len(end).and_then(|_| file.sync_all()).is_ok() {
+                self.recovery = Some(FileVersion::new(&file, current.hash));
             }
-        };
-        let (bytes, journal) =
-            Journal::start(self.revision.map(|version| version.hash), encoded, draft)?;
-        self.recovery = Some(replace(&recovery, &bytes, self.recovery, RECOVERY_LIMIT)?);
+            return Err(Failure::io(error));
+        }
+        self.recovery = Some(FileVersion::new(&file, journal.commit(frame)));
+        Ok(())
+    }
+
+    fn start_checkpoint(
+        &mut self,
+        archive: Arc<Vec<u8>>,
+        draft: Option<&Value>,
+    ) -> Result<(), Failure> {
+        let recovery = self.path.with_extension(RECOVERY_EXT);
+        let (version, journal) = replace_checkpoint(
+            &recovery,
+            self.recovery,
+            self.revision.map(|version| version.hash),
+            archive,
+            draft,
+        )?;
+        self.recovery = Some(version);
         self.journal = Some(journal);
         self.unreadable_recovery = false;
         Ok(())
     }
 
+    pub fn checkpoint_manifest(
+        &mut self,
+        manifest: &[u8],
+        draft: Option<&Value>,
+    ) -> Result<bool, Failure> {
+        let Some(base) = &self.tail else {
+            return Ok(false);
+        };
+        let Some(tail) = base.layout.replace_manifest(manifest) else {
+            return Ok(false);
+        };
+        let offset = base.layout.offset;
+        let _lock = lock_project(&self.path)?;
+        let mut original =
+            verified_file(&self.path, self.revision, PROJECT_LIMIT)?.ok_or_else(project_changed)?;
+        self.check_recovery_readable()?;
+        if let Some(journal) = self.journal.as_ref().filter(|_| self.journal_uses_tail) {
+            if let Some(frame) = journal.frame_for_tail(offset, &tail, draft)? {
+                self.append_checkpoint(frame)?;
+                return Ok(true);
+            }
+        }
+        // The recovery copy remains self-contained if the original is moved or replaced.
+        original.rewind().map_err(Failure::io)?;
+        let mut archive = Vec::with_capacity(offset + tail.len());
+        (&mut original)
+            .take(offset as u64)
+            .read_to_end(&mut archive)
+            .map_err(Failure::io)?;
+        if archive.len() != offset {
+            return Err(project_changed());
+        }
+        if let Some(base) = &mut self.tail {
+            if base.prefix.is_none() {
+                let mut prefix = Sha256::new();
+                prefix.update(&archive);
+                base.prefix = Some(prefix);
+            }
+        }
+        archive.extend_from_slice(&tail);
+        self.start_checkpoint(Arc::new(archive), draft)?;
+        self.journal_uses_tail = true;
+        Ok(true)
+    }
+
+    #[cfg(test)]
     pub fn save(&mut self, encoded: &str) -> Result<(), Failure> {
-        let bytes = project_disk_bytes(encoded)?;
+        self.save_archive(Arc::new(project_disk_bytes(encoded)?.into_owned()))
+    }
+
+    pub fn checkpoint_revision(&self) -> Option<String> {
+        let journal = self.journal.as_ref()?;
+        (!journal.has_draft()).then(|| hex(journal.revision()))
+    }
+
+    pub fn save_checkpoint(&mut self, receipt: &str) -> Result<(), Failure> {
+        let _lock = lock_project(&self.path)?;
+        let journal = self
+            .journal
+            .as_ref()
+            .filter(|journal| !journal.has_draft() && hex(journal.revision()) == receipt)
+            .ok_or_else(|| Failure::new("CONFLICT", "恢复快照已更新，请重新保存工程。"))?;
+        if let Some(base) = self.tail.as_ref().filter(|_| self.journal_uses_tail) {
+            let tail = journal.archive_tail(base.layout.offset);
+            if self.save_tail_locked(&tail)? {
+                return Ok(());
+            }
+        }
+        let original = verified_file(&self.path, self.revision, PROJECT_LIMIT)?;
+        let journal = self.journal.as_ref().expect("verified checkpoint receipt");
+        let path = self.path.with_extension(RECOVERY_EXT);
+        let mut recovery = managed_file(&path, false)?;
+        let version = self.recovery.expect("journal has a file version");
+        if !version.agrees(&mut recovery, RECOVERY_LIMIT)? {
+            return Err(project_changed());
+        }
+        let parts = journal.parts();
+        let mut hash = Sha256::new();
+        for part in &parts {
+            hash.update(part);
+        }
+        drop(original);
+        let version = replace(
+            &self.path,
+            &parts,
+            self.revision,
+            PROJECT_LIMIT,
+            hash.finalize().into(),
+        )?;
+        // Keep the verified handle open through publication so another writer
+        // cannot replace the recovery file while it protects this save.
+        drop(recovery);
+        if !self.journal_uses_tail {
+            self.tail = Self::tail_base(version, &journal.snapshot());
+        }
+        self.finish_publication(version);
+        Ok(())
+    }
+
+    pub fn save_manifest(&mut self, manifest: &[u8]) -> Result<bool, Failure> {
+        let Some(tail) = self
+            .tail
+            .as_ref()
+            .and_then(|base| base.layout.replace_manifest(manifest))
+        else {
+            return Ok(false);
+        };
+        let _lock = lock_project(&self.path)?;
+        self.save_tail_locked(&tail)
+    }
+
+    fn save_tail_locked(&mut self, tail: &[u8]) -> Result<bool, Failure> {
+        project_tail::require_idle(&self.path)?;
+        let mut original = match project_tail::open_exclusive(&self.path) {
+            Ok(file) => file,
+            Err(_) => return Ok(false),
+        };
+        let mut info = BY_HANDLE_FILE_INFORMATION::default();
+        if unsafe { GetFileInformationByHandle(original.as_raw_handle(), &mut info) } == 0
+            || info.nNumberOfLinks != 1
+            || !supports_fast_version(&original)
+        {
+            return Ok(false);
+        }
+        let version = self.revision.ok_or_else(project_changed)?;
+        if !version.agrees(&mut original, PROJECT_LIMIT)? {
+            return Err(project_changed());
+        }
+        self.check_recovery_readable()?;
+        let recovery_path = self.path.with_extension(RECOVERY_EXT);
+        let recovery = if let Some(version) = self.recovery {
+            let mut file = managed_file(&recovery_path, false)?;
+            if !version.agrees(&mut file, RECOVERY_LIMIT)? {
+                return Err(project_changed());
+            }
+            Some(file)
+        } else {
+            verified_file(&recovery_path, None, RECOVERY_LIMIT)?
+        };
+        let base = self.tail.as_mut().expect("tail save has a base");
+        let offset = base.layout.offset;
+        if base.prefix.is_none() {
+            base.prefix =
+                Some(project_tail::prefix_hash(&mut original, offset).map_err(Failure::io)?);
+        }
+        let hash = project_tail::publish(
+            &self.path,
+            &mut original,
+            offset,
+            base.prefix.as_ref().unwrap(),
+            tail,
+        )?;
+        let version = FileVersion::new(&original, hash);
+        drop(recovery);
+        self.finish_publication(version);
+        Ok(true)
+    }
+
+    pub fn save_archive(&mut self, bytes: Arc<Vec<u8>>) -> Result<(), Failure> {
         let _lock = lock_project(&self.path)?;
         let original = verified_file(&self.path, self.revision, PROJECT_LIMIT)?;
+        let hash = digest(&bytes);
         if self.recovery.is_none()
             && !self.unreadable_recovery
-            && self
-                .revision
-                .is_some_and(|version| version.hash == digest(&bytes))
+            && self.revision.is_some_and(|version| version.hash == hash)
         {
+            self.tail = self
+                .revision
+                .and_then(|version| Self::tail_base(version, &bytes));
             return Ok(());
         }
         // Leave a durable checkpoint if publication fails after staging.
-        self.write_checkpoint(Some(encoded), None)?;
+        self.write_checkpoint(Some(bytes.clone()), None)?;
         // Windows' replacement primitive requires the old destination handle to be closed.
         drop(original);
-        self.revision = Some(replace(&self.path, &bytes, self.revision, PROJECT_LIMIT)?);
+        let version = replace(&self.path, &[&bytes], self.revision, PROJECT_LIMIT, hash)?;
+        self.finish_publication(version);
+        self.tail = Self::tail_base(version, &bytes);
+        Ok(())
+    }
+
+    fn finish_publication(&mut self, version: FileVersion) {
+        self.revision = Some(version);
         self.observed = None;
         self.journal = None;
+        self.journal_uses_tail = false;
         let path = self.path.with_extension(RECOVERY_EXT);
         if let Some(version) = self.recovery {
             if remove_if_current(&path, version).is_ok() {
                 self.recovery = None;
             }
         }
-        Ok(())
     }
 
     /// Publish to an unbound destination selected for this save.
+    #[cfg(test)]
     pub fn save_as(&mut self, encoded: &str) -> Result<(), Failure> {
         let bytes = project_disk_bytes(encoded)?;
+        self.save_archive_as(&bytes)
+    }
+
+    pub fn save_archive_as(&mut self, bytes: &[u8]) -> Result<(), Failure> {
         let _lock = lock_project(&self.path)?;
-        let temp = stage_output(&self.path, &bytes)?;
+        let temp = stage_output(&self.path, bytes)?;
         verify_path(&self.path, self.revision, PROJECT_LIMIT)?;
         // A recovery created at the destination during staging still belongs to its project.
         require_no_recovery(&self.path)?;
         let file = publish_replacement(temp, self.revision.is_some())?;
-        self.revision = Some(FileVersion::new(&file, digest(&bytes)));
+        let version = FileVersion::new(&file, digest(bytes));
+        self.revision = Some(version);
+        self.tail = Self::tail_base(version, bytes);
         self.observed = None;
         Ok(())
     }
@@ -515,6 +773,7 @@ impl ProjectFile {
             Some(lock_project(&location)?)
         };
         let _original = verified_file(&self.path, self.revision, PROJECT_LIMIT)?;
+        project_tail::require_idle(&location)?;
         if self
             .path
             .with_extension(RECOVERY_EXT)
@@ -571,10 +830,14 @@ fn regular_metadata(metadata: &fs::Metadata) -> bool {
     metadata.is_file() && metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0
 }
 
-fn read_snapshot(file: &mut fs::File, limit: usize) -> Result<(Vec<u8>, FileVersion), Failure> {
+fn read_contents(
+    file: &mut fs::File,
+    limit: usize,
+) -> Result<(Vec<u8>, Option<FileStamp>), Failure> {
     let before = FileStamp::read(file);
     file.rewind().map_err(Failure::io)?;
-    let mut bytes = Vec::new();
+    let capacity = before.map_or(0, |stamp| stamp.size.min(limit as u64) as usize);
+    let mut bytes = Vec::with_capacity(capacity);
     file.take(limit as u64 + 1)
         .read_to_end(&mut bytes)
         .map_err(Failure::io)?;
@@ -585,11 +848,42 @@ fn read_snapshot(file: &mut fs::File, limit: usize) -> Result<(Vec<u8>, FileVers
     if stamp != before {
         return Err(project_changed());
     }
+    Ok((bytes, stamp))
+}
+
+fn read_snapshot(file: &mut fs::File, limit: usize) -> Result<(Vec<u8>, FileVersion), Failure> {
+    let (bytes, stamp) = read_contents(file, limit)?;
     let version = FileVersion {
         stamp: stamp.filter(|_| supports_fast_version(file)),
         hash: digest(&bytes),
     };
     Ok((bytes, version))
+}
+
+fn hash_snapshot(file: &mut fs::File, limit: usize) -> Result<FileVersion, Failure> {
+    let before = FileStamp::read(file);
+    file.rewind().map_err(Failure::io)?;
+    let mut hash = Sha256::new();
+    let mut chunk = [0; 64 * 1024];
+    let mut stream = file.take(limit as u64 + 1);
+    loop {
+        let count = stream.read(&mut chunk).map_err(Failure::io)?;
+        if count == 0 {
+            break;
+        }
+        hash.update(&chunk[..count]);
+    }
+    if stream.limit() == 0 {
+        return Err(Failure::new("TOO_LARGE", "工程或恢复文件过大。"));
+    }
+    let stamp = FileStamp::read(file);
+    if stamp != before {
+        return Err(project_changed());
+    }
+    Ok(FileVersion {
+        stamp: stamp.filter(|_| supports_fast_version(file)),
+        hash: hash.finalize().into(),
+    })
 }
 
 fn read_file(path: &Path, limit: usize) -> Result<Option<(Vec<u8>, FileVersion)>, Failure> {
@@ -599,13 +893,17 @@ fn read_file(path: &Path, limit: usize) -> Result<Option<(Vec<u8>, FileVersion)>
 }
 
 pub fn read_import(path: &Path) -> Result<String, Failure> {
-    let (bytes, _) = read_file(path, PROJECT_LIMIT)?
+    project_tail::require_idle(path)?;
+    let mut file = open_regular(path, PROJECT_LIMIT)?
         .ok_or_else(|| Failure::new("IO", "找不到要导入的文件。"))?;
+    let (bytes, _) = read_contents(&mut file, PROJECT_LIMIT)?;
     project_wire(bytes)
 }
 
 fn disk_version(path: &Path, limit: usize) -> Result<Option<FileVersion>, Failure> {
-    Ok(read_file(path, limit)?.map(|(_, version)| version))
+    open_regular(path, limit)?
+        .map(|mut file| hash_snapshot(&mut file, limit))
+        .transpose()
 }
 
 fn verify_path(path: &Path, expected: Option<FileVersion>, limit: usize) -> Result<(), Failure> {
@@ -617,6 +915,9 @@ fn verified_file(
     expected: Option<FileVersion>,
     limit: usize,
 ) -> Result<Option<fs::File>, Failure> {
+    if limit == PROJECT_LIMIT {
+        project_tail::require_idle(path)?;
+    }
     match (open_regular(path, limit)?, expected) {
         (None, None) => Ok(None),
         (Some(mut file), Some(version)) => {
@@ -657,6 +958,7 @@ fn remove_if_current(path: &Path, version: FileVersion) -> Result<(), Failure> {
 }
 
 fn require_no_recovery(path: &Path) -> Result<(), Failure> {
+    project_tail::require_idle(path)?;
     match fs::symlink_metadata(path.with_extension(RECOVERY_EXT)) {
         Ok(_) => Err(Failure::new(
             "CONFLICT",
@@ -669,14 +971,33 @@ fn require_no_recovery(path: &Path) -> Result<(), Failure> {
 
 fn replace(
     path: &Path,
-    bytes: &[u8],
+    parts: &[&[u8]],
     expected: Option<FileVersion>,
     limit: usize,
+    hash: Revision,
 ) -> Result<FileVersion, Failure> {
-    let temp = stage_output(path, bytes)?;
+    let temp = stage_output_parts(path, parts)?;
     verify_path(path, expected, limit)?;
     let file = publish_replacement(temp, expected.is_some())?;
-    Ok(FileVersion::new(&file, digest(bytes)))
+    Ok(FileVersion::new(&file, hash))
+}
+
+fn replace_checkpoint(
+    path: &Path,
+    expected: Option<FileVersion>,
+    base: Option<Revision>,
+    contents: Arc<Vec<u8>>,
+    draft: Option<&Value>,
+) -> Result<(FileVersion, Journal), Failure> {
+    let (header, checksum, journal) = Journal::start(base, contents.clone(), draft)?;
+    let version = replace(
+        path,
+        &[&header, &contents, &checksum],
+        expected,
+        RECOVERY_LIMIT,
+        journal.revision(),
+    )?;
+    Ok((version, journal))
 }
 
 fn publish_replacement(temp: StagedOutput, replace_existing: bool) -> Result<fs::File, Failure> {
@@ -776,16 +1097,15 @@ pub fn read_draft(path: &Path) -> Result<Recovery, Failure> {
         .ok_or_else(|| Failure::new("INVALID", "恢复文件不完整或校验失败。"))
 }
 
-pub fn save_draft(path: &Path, encoded: &str, draft: Option<&Value>) -> Result<(), Failure> {
+pub fn save_draft(
+    path: &Path,
+    archive: Arc<Vec<u8>>,
+    draft: Option<&Value>,
+) -> Result<(), Failure> {
     fs::create_dir_all(path.parent().unwrap()).map_err(Failure::io)?;
     let _lock = lock_project(path)?;
     let expected = disk_version(path, RECOVERY_LIMIT)?;
-    replace(
-        path,
-        &recovery_bytes(None, encoded, draft)?,
-        expected,
-        RECOVERY_LIMIT,
-    )?;
+    replace_checkpoint(path, expected, None, archive, draft)?;
     Ok(())
 }
 
@@ -949,12 +1269,170 @@ fn show_dialog(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::desktop_recovery::legacy_recovery_bytes;
     use mg_canvas_desktop::desktop_control::read_project;
     use std::{
         process::{Child, Command},
         thread,
         time::{Duration, Instant},
     };
+
+    #[test]
+    #[ignore = "manual Windows project I/O benchmark"]
+    fn bench_native_project_io() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("bench.mgcanvas");
+        let mut bytes = vec![0xa5; 45 * 1024 * 1024];
+        bytes[..4].copy_from_slice(b"PK\x03\x04");
+        let initial = Arc::new(bytes.clone());
+        let mut file = ProjectFile::new("bench".into(), path.clone());
+        file.save_archive_as(&initial).unwrap();
+        let mut opens = Vec::new();
+        let mut saves = Vec::new();
+        let mut checkpoints = Vec::new();
+        let mut reuse = Vec::new();
+        for i in 0..9 {
+            let end = bytes.len() - 1;
+            bytes[end] = i;
+            let start = Instant::now();
+            let (mut reopened, ..) = ProjectFile::open_bytes("bench".into(), path.clone()).unwrap();
+            let open = start.elapsed();
+            let start = Instant::now();
+            reopened
+                .checkpoint_archive(Some(initial.clone()), None)
+                .unwrap();
+            let checkpoint = start.elapsed();
+            let start = Instant::now();
+            reopened.save_archive(Arc::new(bytes.clone())).unwrap();
+            let save = start.elapsed();
+            reopened
+                .checkpoint_archive(Some(initial.clone()), None)
+                .unwrap();
+            let receipt = reopened.checkpoint_revision().unwrap();
+            let start = Instant::now();
+            reopened.save_checkpoint(&receipt).unwrap();
+            if i >= 2 {
+                opens.push(open);
+                checkpoints.push(checkpoint);
+                saves.push(save);
+                reuse.push(start.elapsed());
+            }
+        }
+        fn median_ms(mut samples: Vec<Duration>) -> f64 {
+            samples.sort_unstable();
+            samples[samples.len() / 2].as_secs_f64() * 1000.0
+        }
+        println!(
+            "45 MiB, 7 samples: open {:.1} ms, first checkpoint {:.1} ms, save after checkpoint {:.1} ms, save reusing checkpoint {:.1} ms",
+            median_ms(opens),
+            median_ms(checkpoints),
+            median_ms(saves),
+            median_ms(reuse)
+        );
+    }
+
+    #[test]
+    #[ignore = "run through scripts/bench-project-tail.ts with generated fixtures"]
+    fn bench_tail_publication() {
+        #[derive(serde::Deserialize)]
+        struct Case {
+            mib: usize,
+            original: String,
+            replacement: String,
+            manifests: [String; 2],
+            offset: usize,
+        }
+        fn stats(mut times: Vec<f64>) -> Value {
+            times.sort_by(f64::total_cmp);
+            let n = times.len();
+            serde_json::json!({
+                "medianMs": (times[(n - 1) / 2] + times[n / 2]) / 2.0,
+                "p95Ms": times[(n as f64 * 0.95).ceil() as usize - 1],
+            })
+        }
+        let inputs = PathBuf::from(std::env::var_os("MGCANVAS_TAIL_QA").unwrap());
+        let samples: usize = std::env::var("MGCANVAS_TAIL_SAMPLES")
+            .unwrap()
+            .parse()
+            .unwrap();
+        let cases: Vec<Case> =
+            serde_json::from_slice(&fs::read(inputs.join("cases.json")).unwrap()).unwrap();
+        let disk = tempfile::tempdir().unwrap();
+        let mut results = Vec::new();
+        for case in cases {
+            let before = Arc::new(fs::read(inputs.join(case.original)).unwrap());
+            let after = Arc::new(fs::read(inputs.join(case.replacement)).unwrap());
+            assert_eq!(before[..case.offset], after[..case.offset]);
+            let full_path = disk.path().join(format!("full-{}.mgcanvas", case.mib));
+            let tail_path = disk.path().join(format!("tail-{}.mgcanvas", case.mib));
+            let mut full = ProjectFile::new("benchmark".into(), full_path.clone());
+            full.save_archive_as(&before).unwrap();
+            let mut tail = ProjectFile::new("benchmark".into(), tail_path.clone());
+            tail.save_archive_as(&before).unwrap();
+            let manifests = case
+                .manifests
+                .map(|name| fs::read(inputs.join(name)).unwrap());
+            let started = Instant::now();
+            let first_tail_ms = if case.mib > 0 {
+                assert!(tail.save_manifest(&manifests[1]).unwrap());
+                let time = started.elapsed().as_secs_f64() * 1000.0;
+                assert!(tail.save_manifest(&manifests[0]).unwrap());
+                Some(time)
+            } else {
+                assert!(!tail.save_manifest(&manifests[1]).unwrap());
+                None
+            };
+            let (header, checksum, _) =
+                Journal::start(Some(full.revision.unwrap().hash), after.clone(), None).unwrap();
+            let full_writes = after.len() * 2 + header.len() + checksum.len();
+            let mut full_times = Vec::new();
+            let mut tail_times = Vec::new();
+            let mut expected = &before;
+            for i in 0..samples + 2 {
+                expected = if i % 2 == 0 { &after } else { &before };
+                for is_full in [i % 2 == 0, i % 2 != 0] {
+                    let started = Instant::now();
+                    if is_full {
+                        full.save_archive(expected.clone()).unwrap();
+                    } else if case.mib > 0 {
+                        assert!(tail
+                            .save_manifest(&manifests[usize::from(i % 2 == 0)])
+                            .unwrap());
+                    } else {
+                        continue;
+                    }
+                    if i >= 2 {
+                        let times = if is_full {
+                            &mut full_times
+                        } else {
+                            &mut tail_times
+                        };
+                        times.push(started.elapsed().as_secs_f64() * 1000.0);
+                    }
+                }
+            }
+            assert_eq!(fs::read(&full_path).unwrap(), **expected);
+            if case.mib > 0 {
+                assert_eq!(fs::read(&tail_path).unwrap(), **expected);
+                assert_eq!(full.revision.unwrap().hash, tail.revision.unwrap().hash);
+                let edited = usize::from(Arc::ptr_eq(expected, &before));
+                assert!(tail
+                    .checkpoint_manifest(&manifests[1 - edited], None)
+                    .unwrap());
+                assert!(tail.checkpoint_manifest(&manifests[edited], None).unwrap());
+                let (_, _, recovery) =
+                    ProjectFile::open_bytes("reopen".into(), tail_path.clone()).unwrap();
+                let recovered = recovery.expect("edited archive remains recoverable");
+                assert!(!recovered.copy_only);
+                assert_eq!(recovered.contents, **[&before, &after][edited]);
+            }
+            results.push(serde_json::json!({
+                "mib":case.mib,"firstTailMs":first_tail_ms,"fullWriteBytes":full_writes,
+                "full":stats(full_times),"tail":(!tail_times.is_empty()).then(|| stats(tail_times)),
+            }));
+        }
+        println!("TAIL_BENCHMARK {}", Value::Array(results));
+    }
 
     struct RecoveryProcess(Child);
     impl Drop for RecoveryProcess {
@@ -1051,7 +1529,7 @@ mod tests {
             ProjectFile::open("restore".into(), path.clone()).unwrap();
         let recovery = recovery.unwrap();
         assert!(!recovery.copy_only);
-        assert_eq!(recovery.encoded, original);
+        assert_eq!(recovery.contents, original.as_bytes());
         assert_eq!(recovery.draft.unwrap()["value"], "草稿 5");
         let changed = original.replacen("原始", "授权保存", 1);
         reopened.save(&changed).unwrap();
@@ -1077,7 +1555,7 @@ mod tests {
         let prior = file.recovery.unwrap();
         let recovery = path.with_extension(RECOVERY_EXT);
         fs::remove_file(&recovery).unwrap();
-        let other = recovery_bytes(Some(digest(b"original")), "other draft", None).unwrap();
+        let other = legacy_recovery_bytes(Some(digest(b"original")), "other draft", None).unwrap();
         fs::write(&recovery, &other).unwrap();
         assert_eq!(
             remove_if_current(&recovery, prior).unwrap_err().code,
@@ -1126,6 +1604,41 @@ mod tests {
     }
 
     #[test]
+    fn publish_reuses_the_latest_verified_checkpoint_and_rejects_a_stale_receipt() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("复用.mgcanvas");
+        let mut file = ProjectFile::new("one".into(), path.clone());
+        let original = Arc::new(b"PK\x03\x04before".to_vec());
+        let edited = Arc::new(b"PK\x03\x04after\xff".to_vec());
+        file.save_archive_as(&original).unwrap();
+        file.checkpoint_archive(Some(original.clone()), None)
+            .unwrap();
+        let stale = file.checkpoint_revision().unwrap();
+        file.checkpoint_archive(Some(edited.clone()), Some(&Value::Bool(true)))
+            .unwrap();
+        assert!(file.checkpoint_revision().is_none());
+        assert_eq!(file.save_checkpoint(&stale).unwrap_err().code, "CONFLICT");
+        file.checkpoint_cached(None).unwrap();
+        let latest = file.checkpoint_revision().unwrap();
+        assert_eq!(fs::read(&path).unwrap(), *original);
+        file.save_checkpoint(&latest).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), *edited);
+        assert!(!path.with_extension(RECOVERY_EXT).exists());
+        assert_eq!(file.save_checkpoint(&latest).unwrap_err().code, "CONFLICT");
+
+        file.checkpoint_archive(Some(original), None).unwrap();
+        let replaced = file.checkpoint_revision().unwrap();
+        let sidecar = path.with_extension(RECOVERY_EXT);
+        fs::write(&sidecar, b"external recovery file").unwrap();
+        assert_eq!(
+            file.save_checkpoint(&replaced).unwrap_err().code,
+            "CONFLICT"
+        );
+        assert_eq!(fs::read(&path).unwrap(), *edited);
+        assert_eq!(fs::read(&sidecar).unwrap(), b"external recovery file");
+    }
+
+    #[test]
     fn archive_project_saves_raw_bytes_and_reopens_through_the_same_transport() {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("archive.mgcanvas");
@@ -1143,15 +1656,12 @@ mod tests {
         fs::write(&path, &second).unwrap();
         let ProjectUpdate::Changed {
             revision,
-            encoded: Some(remote),
+            data: Some(remote),
         } = reopened.probe_external(true, None).unwrap()
         else {
             panic!("expected the external ZIP revision");
         };
-        assert_eq!(
-            project_disk_bytes(&remote).unwrap().as_ref(),
-            second.as_slice()
-        );
+        assert_eq!(remote, second);
         assert_eq!(reopened.save(&encoded).unwrap_err().code, "CONFLICT");
         assert!(reopened.accept_external(&revision, |_| Ok(())).unwrap());
         assert_eq!(fs::read(&path).unwrap(), second);
@@ -1168,14 +1678,14 @@ mod tests {
         fs::write(&path, "changed").unwrap();
         let ProjectUpdate::Changed {
             revision,
-            encoded: None,
+            data: None,
         } = file.probe_external(false, None).unwrap()
         else {
             panic!("the revision can be checked without transferring the file");
         };
         assert!(matches!(
             file.probe_external(true, Some(&revision)).unwrap(),
-            ProjectUpdate::Changed { encoded: None, .. }
+            ProjectUpdate::Changed { data: None, .. }
         ));
         assert_eq!(file.save("local").err().unwrap().code, "CONFLICT");
         assert_eq!(read_project(&path).unwrap(), "changed");
@@ -1194,12 +1704,12 @@ mod tests {
 
         let ProjectUpdate::Changed {
             revision,
-            encoded: Some(encoded),
+            data: Some(data),
         } = file.probe_external(true, None).unwrap()
         else {
             panic!("the replaced path should provide the latest snapshot");
         };
-        assert_eq!(encoded, "atomic edit");
+        assert_eq!(data, b"atomic edit");
         assert!(file.accept_external(&revision, |_| Ok(())).unwrap());
         assert!(matches!(
             file.probe_external(true, None).unwrap(),
@@ -1208,7 +1718,7 @@ mod tests {
         let (_, _, recovery) = ProjectFile::open("inspect".into(), path.clone()).unwrap();
         let recovery = recovery.unwrap();
         assert!(recovery.copy_only);
-        assert_eq!(recovery.encoded, "recovery");
+        assert_eq!(recovery.contents, b"recovery");
         file.save("saved after sync").unwrap();
         assert_eq!(read_project(&path).unwrap(), "saved after sync");
     }
@@ -1273,8 +1783,8 @@ mod tests {
         assert_eq!(original.as_deref(), Some(source_edit));
         let recovery = recovery.unwrap();
         assert!(!recovery.copy_only);
-        assert_eq!(recovery.encoded, "continued at target");
-        reopened.save(&recovery.encoded).unwrap();
+        assert_eq!(recovery.contents, b"continued at target");
+        reopened.save_archive(Arc::new(recovery.contents)).unwrap();
         assert!(!target_sidecar.exists());
         let (_, _, recovery) = ProjectFile::open("source".into(), source_path).unwrap();
         assert_eq!(recovery.unwrap().draft, Some(draft));
@@ -1307,7 +1817,7 @@ mod tests {
         let (_, _, recovery) = ProjectFile::open("reopen".into(), path).unwrap();
         let recovery = recovery.unwrap();
         assert!(!recovery.copy_only);
-        assert_eq!(recovery.encoded, "target recovery");
+        assert_eq!(recovery.contents, b"target recovery");
     }
 
     #[test]
@@ -1387,7 +1897,7 @@ mod tests {
         let recovered = recovered.unwrap();
         assert!(!recovered.copy_only);
         assert_eq!(original.as_deref(), Some("original"));
-        assert_eq!(recovered.encoded, "checkpoint");
+        assert_eq!(recovered.contents, b"checkpoint");
         assert_eq!(recovered.draft, Some(draft));
         reopened.save("checkpoint").unwrap();
         assert!(!sidecar.exists());
@@ -1445,8 +1955,8 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let draft = draft_path(root.path(), "draft-test").unwrap();
         assert!(draft_path(root.path(), "draft-../../other").is_err());
-        save_draft(&draft, "untitled", None).unwrap();
-        assert_eq!(read_draft(&draft).unwrap().encoded, "untitled");
+        save_draft(&draft, Arc::new(b"untitled".to_vec()), None).unwrap();
+        assert_eq!(read_draft(&draft).unwrap().contents, b"untitled");
         assert_eq!(list_drafts(root.path()).unwrap()[0].id, "draft-test");
         fs::write(root.path().join("未命名.mgcanvas"), "existing").unwrap();
         fs::write(root.path().join("未命名 (2).mgcanvas-recovery"), "pending").unwrap();

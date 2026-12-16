@@ -1,6 +1,7 @@
+import {ShortcutEntry} from "./ShortcutSettings.tsx";
 import {BrandMark} from "./BrandMark.tsx";
 import {Control,useView,useWorkspace} from "./Controls.tsx";
-import {HeaderGlyph} from "./HeaderCanvasActions.tsx";
+import {HeaderGlyph,PlacementLevel,WheelBehavior} from "./HeaderCanvasActions.tsx";
 import {frameRates} from "../frame-pace.ts";
 
 const recoveryCopies=["other","legacy","fourth","fifth","sixth","seventh","eighth","ninth"];
@@ -49,6 +50,7 @@ function PhoneEdit(){
       <PhoneAction command="undo" label="撤销" icon="undo"/>
       <PhoneAction command="redo" label="重做" icon="redo"/>
     </div>
+    <PhoneAction command="tool-multi" label="多选" icon="select"/>
     <PhoneAction command="phone-object-actions" label="所选对象的操作" icon="sliders"/>
     <PhoneAction command="tool-element-notes" label="备注" icon="note"/>
   </section>;
@@ -114,6 +116,7 @@ function PhoneSettings(){
     <section aria-labelledby="phone-canvas-settings-title">
       <div className="phone-section-heading"><h2 id="phone-canvas-settings-title">画布</h2></div>
       <div className="phone-action-list phone-settings-list">
+        <ShortcutEntry/>
         <label className="phone-preference">
           <HeaderGlyph name="hand"/><span>显示选择和平移工具</span>
           <Control as="input" id="show-android-navigation" className="phone-switch" type="checkbox" checked={false}/>
@@ -123,11 +126,20 @@ function PhoneSettings(){
           <HeaderGlyph name="snap"/><span>拖动吸附</span><span className="phone-switch" aria-hidden="true"/>
         </button>
         <label className="phone-preference phone-frame-rate">
+          <HeaderGlyph name="hand"/><span>滚动行为</span><WheelBehavior phone/>
+        </label>
+        <label className="phone-preference phone-frame-rate">
+          <HeaderGlyph name="rect"/><span>放置预览</span><PlacementLevel phone/>
+        </label>
+        <Control as="button" id="phone-frame-debug" type="button" className="phone-preference" role="switch" aria-checked={false}>
+          <HeaderGlyph name="display"/><span>帧率调试</span><span className="phone-switch" aria-hidden="true"/>
+        </Control>
+        <Control as="label" id="phone-frame-rate-setting" className="phone-preference phone-frame-rate" hidden>
           <HeaderGlyph name="display"/><span>最大帧率</span>
           <Control as="select" id="phone-frame-rate" defaultValue="unlimited">
             {frameRates.map(rate=><option key={rate} value={rate}>{rate==="unlimited"?"无限制":rate+" FPS"}</option>)}
           </Control>
-        </label>
+        </Control>
       </div>
     </section>
   </div>;
