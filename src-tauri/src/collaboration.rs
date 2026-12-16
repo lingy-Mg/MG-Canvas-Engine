@@ -1,5 +1,7 @@
 //! One transport per workbench. Only authenticated application frames reach the editor.
 mod invite;
+mod ports;
+mod router;
 #[cfg(test)]
 mod tests;
 mod wire;
@@ -7,11 +9,9 @@ mod wire;
 pub use invite::Invite;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use socket2::{Domain, Socket, Type};
 use std::{
     collections::HashMap,
     io,
-    net::SocketAddr,
     sync::{
         atomic::{AtomicU32, Ordering},
         Arc, Mutex,
@@ -48,6 +48,10 @@ pub enum Action {
         #[serde(default, rename = "localOnly")]
         local_only: bool,
     },
+    Mapping {
+        id: String,
+        enabled: bool,
+    },
     Join {
         id: String,
     },
@@ -74,11 +78,19 @@ enum Event {
     Connected { peer: u32 },
     Data { peer: u32, data: String },
     Left { peer: u32 },
+    Mapping { report: router::Report },
+}
+
+struct Host {
+    invite: Invite,
+    port: Arc<ports::Port>,
+    events: mpsc::WeakSender<Event>,
+    mapping: Option<mpsc::Sender<bool>>,
 }
 
 struct Session {
     id: String,
-    host: Option<Invite>,
+    host: Option<Host>,
     peers: Peers,
     events: Arc<tokio::sync::Mutex<mpsc::Receiver<Event>>>,
     task: JoinHandle<()>,
@@ -115,7 +127,7 @@ impl Sharing {
             session
                 .host
                 .as_ref()
-                .map(|host| Invite::loopback(host.port, host.key))
+                .map(|host| Invite::loopback(host.invite.port, host.invite.key))
         })?
         .ok_or_else(|| CLOSED.into())
     }
@@ -133,11 +145,8 @@ impl Sharing {
         let (events, rx) = mpsc::channel(32);
         let (task, info, host) = match mode {
             Mode::Host { local_only } => {
-                let (server, dual) = listener(local_only).map_err(|_| "无法开启共享端口。")?;
-                let port = server
-                    .local_addr()
-                    .map_err(|_| "无法获取共享端口。")?
-                    .port();
+                let (server, dual, reservation) = ports::listener(local_only)?;
+                let port = reservation.number();
                 let key = wire::random().map_err(|_| "无法生成临时密钥。")?;
                 let invite = if local_only {
                     Invite::loopback(port, key)
@@ -146,10 +155,16 @@ impl Sharing {
                 };
                 let info = json!({"link":(!local_only).then(|| invite.url()),"port":port,
                                   "ips":invite.ips,"localOnly":local_only});
+                let host = Host {
+                    invite,
+                    port: reservation,
+                    events: events.downgrade(),
+                    mapping: None,
+                };
                 (
                     tokio::spawn(serve(server, key, peers.clone(), events)),
                     info,
-                    Some(invite),
+                    Some(host),
                 )
             }
             Mode::Join(invite) => {
@@ -174,10 +189,10 @@ impl Sharing {
         Ok(info)
     }
 
-    fn current<T>(&self, id: &str, read: impl FnOnce(&Session) -> T) -> Result<T, String> {
-        let session = self.session.lock().unwrap();
+    fn current<T>(&self, id: &str, read: impl FnOnce(&mut Session) -> T) -> Result<T, String> {
+        let mut session = self.session.lock().unwrap();
         session
-            .as_ref()
+            .as_mut()
             .filter(|s| s.id == id)
             .map(read)
             .ok_or_else(|| CLOSED.into())
@@ -187,8 +202,10 @@ impl Sharing {
         match action {
             Action::Pending => {
                 if let Some(invite) = self.invitation.lock().unwrap().as_ref() {
-                    return Ok(json!({"port":invite.port,"ips":invite.ips,
-                                     "localOnly":invite.ips[0].is_loopback()}));
+                    return Ok(
+                        json!({"port":invite.port,"ips":invite.ips,"external":invite.external,
+                                     "localOnly":invite.ips[0].is_loopback()}),
+                    );
                 }
             }
             Action::Cancel => {
@@ -196,6 +213,20 @@ impl Sharing {
             }
             Action::Open { .. } | Action::OpenLocal { .. } => return Err(invite::INVALID.into()),
             Action::Host { id, local_only } => return self.start(id, Mode::Host { local_only }),
+            Action::Mapping { id, enabled } => {
+                self.current(&id, |session| {
+                    let host = session
+                        .host
+                        .as_mut()
+                        .filter(|h| !h.invite.ips[0].is_loopback())
+                        .ok_or("仅网络共享的主持窗口可以设置路由器映射。")?;
+                    let tx = host.mapping.get_or_insert_with(|| {
+                        router::spawn(host.invite.clone(), host.port.clone(), host.events.clone())
+                    });
+                    tx.try_send(enabled)
+                        .map_err(|_| "正在更新路由器映射，请稍后重试。")
+                })??;
+            }
             Action::Join { id } => {
                 let invite = self
                     .invitation
@@ -236,28 +267,6 @@ impl Sharing {
         }
         Ok(Value::Null)
     }
-}
-
-fn listener(local_only: bool) -> io::Result<(TcpListener, bool)> {
-    if local_only {
-        let socket = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))?;
-        socket.set_nonblocking(true)?;
-        return Ok((TcpListener::from_std(socket)?, false));
-    }
-    let ipv6 = || -> io::Result<TcpListener> {
-        let socket = Socket::new(Domain::IPV6, Type::STREAM, None)?;
-        socket.set_only_v6(false)?;
-        socket.bind(&SocketAddr::from(([0u16; 8], 0)).into())?;
-        socket.listen(32)?;
-        socket.set_nonblocking(true)?;
-        TcpListener::from_std(socket.into())
-    };
-    if let Ok(server) = ipv6() {
-        return Ok((server, true));
-    }
-    let socket = std::net::TcpListener::bind(("0.0.0.0", 0))?;
-    socket.set_nonblocking(true)?;
-    Ok((TcpListener::from_std(socket)?, false))
 }
 
 async fn serve(server: TcpListener, key: [u8; 32], peers: Peers, events: mpsc::Sender<Event>) {

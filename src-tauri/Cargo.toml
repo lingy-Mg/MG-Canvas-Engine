@@ -1,6 +1,6 @@
 [package]
 name = "mg-canvas-desktop"
-version = "0.2.46"
+version = "0.2.47"
 edition = "2021"
 description = "图个明白桌面工作台 · Map It Out desktop workbench"
 default-run = "mg-canvas-desktop"
@@ -30,6 +30,8 @@ tokio = { version = "1", features = ["io-util", "net", "rt", "sync", "time"] }
 winreg = "0.56"
 base64 = "0.22"
 percent-encoding = "2"
+quick-xml = "0.42"
+reqwest = { version = "0.13", default-features = false }
 ring = "0.17"
 socket2 = "0.6"
 windows = { version = "0.62", features = [

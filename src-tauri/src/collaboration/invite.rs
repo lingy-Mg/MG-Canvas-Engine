@@ -1,7 +1,8 @@
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+use serde::Serialize;
 use std::{
     io,
-    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV6},
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6},
 };
 use windows_sys::Win32::{
     Foundation::ERROR_BUFFER_OVERFLOW,
@@ -13,9 +14,36 @@ pub const INVALID: &str = "共享链接无效，请复制完整的 mgcanvas:// �
 const PREFIX: &str = "mgcanvas://join/v1?";
 const MAX_ADDRESSES: usize = 128;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct External {
+    pub ip: Ipv4Addr,
+    pub port: u16,
+}
+
+impl External {
+    pub fn valid(self) -> bool {
+        // Never advertise private, CGNAT, documentation or special-use addresses as public.
+        self.port >= 1024
+            && !self.ip.is_private()
+            && !self.ip.is_loopback()
+            && !self.ip.is_link_local()
+            && !self.ip.is_documentation()
+            && !matches!(
+                self.ip.octets(),
+                [0 | 224..=255, ..]
+                    | [100, 64..=127, ..]
+                    | [192, 0, 0, _]
+                    | [192, 88, 99, _]
+                    | [198, 18..=19, ..]
+            )
+    }
+}
+
+#[derive(Clone)]
 pub struct Invite {
     pub ips: Vec<IpAddr>,
     pub port: u16,
+    pub external: Option<External>,
     pub key: [u8; 32],
 }
 
@@ -36,6 +64,7 @@ impl Invite {
         Self {
             ips: vec![IpAddr::V4(Ipv4Addr::LOCALHOST)],
             port,
+            external: None,
             key,
         }
     }
@@ -55,13 +84,21 @@ impl Invite {
         if ips.len() > MAX_ADDRESSES {
             return Err("网络地址过多，无法生成完整邀请。".into());
         }
-        Ok(Self { ips, port, key })
+        Ok(Self {
+            ips,
+            port,
+            key,
+            external: None,
+        })
     }
 
     pub fn url(&self) -> String {
         let mut url = format!("{PREFIX}port={}", self.port);
         for ip in &self.ips {
             url.push_str(&format!("&ip={ip}"));
+        }
+        if let Some(External { ip, port }) = self.external {
+            url.push_str(&format!("&wan={ip}:{port}"));
         }
         format!("{url}&token={}", URL_SAFE_NO_PAD.encode(self.key))
     }
@@ -76,6 +113,7 @@ impl Invite {
         let url = tauri::Url::parse(link).map_err(|_| INVALID)?;
         let mut ips = Vec::new();
         let mut port = None;
+        let mut external = None;
         let mut key = None;
         for (name, value) in url.query_pairs() {
             match name.as_ref() {
@@ -92,6 +130,17 @@ impl Invite {
                         return Err(INVALID);
                     }
                     ips.push(ip);
+                }
+                "wan" if external.is_none() => {
+                    let addr = value.parse::<SocketAddrV4>().map_err(|_| INVALID)?;
+                    let wan = External {
+                        ip: *addr.ip(),
+                        port: addr.port(),
+                    };
+                    if !wan.valid() {
+                        return Err(INVALID);
+                    }
+                    external = Some(wan);
                 }
                 "token" if key.is_none() => {
                     key = Some(
@@ -110,6 +159,7 @@ impl Invite {
         }
         Ok(Self {
             ips,
+            external,
             port: port.ok_or(INVALID)?,
             key: key.ok_or(INVALID)?,
         })
@@ -117,6 +167,10 @@ impl Invite {
 
     pub fn endpoints(&self) -> Vec<SocketAddr> {
         let mut targets = Vec::new();
+        // Include the router's actual endpoint in the first parallel batch.
+        if let Some(wan) = self.external {
+            targets.push(SocketAddr::from((wan.ip, wan.port)));
+        }
         let mut scoped = Vec::new();
         for &ip in &self.ips {
             if let IpAddr::V6(v6) = ip {
@@ -125,7 +179,10 @@ impl Invite {
                     continue;
                 }
             }
-            targets.push(SocketAddr::new(ip, self.port));
+            let target = SocketAddr::new(ip, self.port);
+            if targets.first() != Some(&target) {
+                targets.push(target);
+            }
         }
         // Interface indices belong to the joining machine, not the sender.
         if !scoped.is_empty() {

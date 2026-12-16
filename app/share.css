@@ -1,5 +1,18 @@
-#desktop-share-panel{width:min(438px,calc(100vw - 32px))}
+#desktop-share-panel{width:min(474px,calc(100vw - 32px));line-height:1.55}
 #desktop-share-panel .workspace-dialog-heading button{padding-inline:6px}
+.share-network{padding:13px 15px;margin-bottom:16px;border:1px solid var(--line);border-radius:12px;background:var(--well);color:var(--secondary);font-size:13px}
+.share-map-row{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:14px;font-weight:650;color:var(--head);cursor:pointer;margin-bottom:5px}
+#share-map{appearance:none;width:34px;height:20px;flex:none;margin:0;border:1px solid var(--line);border-radius:12px;cursor:pointer;
+  background:radial-gradient(circle at 9px center,var(--secondary) 6px,transparent 6.5px) var(--surface)}
+#share-map:checked{border-color:var(--brand);background:radial-gradient(circle at 23px center,var(--on-brand) 6px,transparent 6.5px) var(--brand)}
+#share-map:disabled{cursor:wait;opacity:.65}
+.share-map-status:not(:empty),.share-external{margin-top:9px;color:var(--accent-ink);overflow-wrap:anywhere}
+.share-map-status code{display:block;margin-block:3px;color:var(--head);font-variant-numeric:tabular-nums}
+.share-firewall{border-top:1px solid var(--line);padding-top:9px;margin-top:10px}
+.share-firewall summary,.share-addresses summary{color:var(--text);cursor:pointer}
+#desktop-share-panel .share-firewall p{margin:8px 0 0}
+@media(forced-colors:active){#share-map{appearance:auto}}
+@media(max-width:440px){#desktop-share-panel{padding:16px}.share-network{padding:12px}#desktop-share-panel .share-link-row:has(#share-host){flex-wrap:wrap}}
 .share-link-row{display:flex;align-items:center;gap:8px}
 .share-link-row + #share-add-local{margin-top:12px}
 .share-link-row input{flex:1;min-width:0;height:34px;border:1px solid var(--line);border-radius:var(--radius-control);padding:0 10px;background:var(--well)}

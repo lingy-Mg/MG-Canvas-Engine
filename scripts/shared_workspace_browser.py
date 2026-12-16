@@ -23,8 +23,10 @@ def verify_shared_workbench(context, url, invoke, encoded):
         });
         const id = Number(label.split("-").at(-1));
         const bus = new BroadcastChannel("shared-workbench-test");
-        const info = {link: "mgcanvas://join/v1?port=51000&ip=10.0.0.1&token=test", port: 51000,
+        const info = {link: "mgcanvas://join/v1?port=45870&ip=10.0.0.1&token=test", port: 45870,
                       ips: ["10.0.0.1", "fd00::1"]};
+        const external = {ip:"198.51.100.20",port:53008};
+        const mapped = {...info,external,link:info.link+"&wan="+external.ip+":"+external.port};
         let active, pending;
         const queued = [];
         const event = message => {
@@ -36,15 +38,15 @@ def verify_shared_workbench(context, url, invoke, encoded):
         window.shareTest = async action => {
           const {kind,peer,data} = action;
           calls.push(kind);
-          if (kind === "pending") return id ? {ips:info.ips,port:info.port,localOnly:false} : null;
+          if (kind === "pending") return id ? {ips:info.ips,port:info.port,localOnly:false,external} : null;
           if (kind === "open") {
-            if (action.link !== info.link) throw Error();
+            if (action.link !== mapped.link) throw Error();
             window.openedInvitation = action.link;
             return;
           }
           if (kind === "host") {
             active = action.id;
-            return action.localOnly ? {ips:["127.0.0.1"],port:51001,localOnly:true} : info;
+            return action.localOnly ? {ips:["127.0.0.1"],port:45871,localOnly:true} : info;
           }
           if (kind === "join") {
             if ("link" in action) throw Error("A member must use its native window invitation");
@@ -53,6 +55,13 @@ def verify_shared_workbench(context, url, invoke, encoded):
             return null;
           }
           if (action.id !== active) throw Error("Wrong window session");
+          if (kind === "mapping") {
+            const report = !action.enabled ? {state:"off"} : window.failMapping
+              ? {state:"failed",message:"没有可用的公网 IPv4"}
+              : {state:"active",protocol:"UPnP",external,link:mapped.link};
+            event({kind:"mapping",report});
+            return;
+          }
           if (kind === "openLocal") {window.openedMember = true;return;}
           if (kind === "receive") return queued.shift() || new Promise(resolve=>{pending=resolve;});
           if (kind === "send") send(peer,"data",data);
@@ -101,10 +110,32 @@ def verify_shared_workbench(context, url, invoke, encoded):
     host.wait_for_function("shareActivity().resources.length === 2")
     opened = host.evaluate("shareActivity()")
     assert opened["listeners"] == idle["listeners"] and not opened["calls"], opened
+    toggle = host.locator("#share-map")
+    expect(toggle).not_to_be_checked()
+    expect(host.locator("#desktop-share-panel")).to_contain_text("真实 IP")
+    host.locator(".share-firewall summary").click()
+    expect(host.locator(".share-firewall")).to_contain_text("45870–45889")
+    toggle.check()
+    assert not host.evaluate("shareActivity().calls")
     host.locator("#share-host").click()
     host.wait_for_function("n => shareActivity().listeners > n", arg=idle["listeners"])
+    expect(host.locator(".share-map-status")).to_contain_text("198.51.100.20:53008")
+    expect(host.locator(".share-map-status")).to_contain_text("本机 45870")
+    assert "&wan=" in host.locator("#share-link").input_value()
+    toggle.uncheck()
+    expect(host.locator(".share-map-status")).to_be_empty()
+    local_link = host.locator("#share-link").input_value()
+    assert "&wan=" not in local_link and "port=45870" in local_link
+    host.evaluate("window.failMapping=true")
+    toggle.click()
+    expect(host.locator(".share-map-status")).to_contain_text("没有可用的公网")
+    expect(toggle).not_to_be_checked()
+    expect(host.locator("#share-link")).to_have_value(local_link)
+    host.evaluate("window.failMapping=false")
+    toggle.check()
+    expect(host.locator(".share-map-status")).to_contain_text("UPnP")
     link = host.locator("#share-link").input_value()
-    assert link.startswith("mgcanvas://join/")
+    assert link.startswith("mgcanvas://join/") and "&wan=198.51.100.20:53008" in link
     host.keyboard.press("Escape")
     expect(host.locator("#desktop-share")).to_contain_text("1 人在线")
 
@@ -116,6 +147,9 @@ def verify_shared_workbench(context, url, invoke, encoded):
     assert launcher.evaluate("window.openedInvitation") == link
     guest = new(1)
     expect(guest.locator("#share-join")).to_be_visible()
+    expect(guest.locator(".share-external")).to_contain_text("198.51.100.20:53008")
+    expect(guest.locator("#share-map")).to_have_count(0)
+    print("Verified port guidance, real IP disclosure, opt-in mapping, external port, failure and LAN fallback.")
     expect(host.locator("#desktop-share")).to_contain_text("1 人在线")
     launcher.close()
     guest.locator("#share-join").click()

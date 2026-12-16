@@ -10,6 +10,7 @@ fn invitations_cover_both_families_and_reject_unexpected_targets() {
             "fe80::c".parse().unwrap(),
         ],
         port: 53533,
+        external: None,
         key: [22; 32],
     };
     let url = invite.url();
@@ -40,6 +41,44 @@ fn invitations_cover_both_families_and_reject_unexpected_targets() {
     }
 }
 
+#[test]
+fn external_port_is_independent_of_lan_and_in_first_batch() {
+    let mut invite = Invite {
+        ips: vec!["10.0.0.2".parse().unwrap(), "fd00::1".parse().unwrap()],
+        port: 45870,
+        key: [7; 32],
+        external: None,
+    };
+    let original = invite.url();
+    assert!(!original.contains("wan="));
+    assert!(Invite::parse(&original).unwrap().external.is_none());
+    invite.external = Some(invite::External {
+        ip: "1.2.3.4".parse().unwrap(),
+        port: 54812,
+    });
+    let link = invite.url();
+    let parsed = Invite::parse(&link).unwrap();
+    assert_eq!(parsed.key, invite.key);
+    assert_eq!(parsed.external, invite.external);
+    assert_eq!(
+        parsed.endpoints(),
+        ["1.2.3.4:54812", "10.0.0.2:45870", "[fd00::1]:45870"]
+            .map(|s| s.parse::<std::net::SocketAddr>().unwrap())
+    );
+    for bad in [
+        "1.2.3.4:0",
+        "1.2.3.4:22",
+        "1.2.3.4:65536",
+        "localhost:54812",
+        "127.0.0.1:54812",
+        "192.168.1.2:54812",
+        "100.64.0.2:54812",
+        "1.2.3.4:54812&wan=1.2.3.5:54813",
+    ] {
+        assert!(Invite::parse(&link.replace("1.2.3.4:54812", bad)).is_err());
+    }
+}
+
 async fn receive(room: &Sharing, id: &str) -> Value {
     timeout(
         Duration::from_secs(3),
@@ -54,6 +93,7 @@ fn local(port: u16, key: [u8; 32], v6: bool) -> Invite {
     Invite {
         ips: vec![if v6 { "::1" } else { "127.0.0.1" }.parse().unwrap()],
         port,
+        external: None,
         key,
     }
 }
@@ -156,7 +196,7 @@ fn independent_rooms_authenticate_sync_and_close_in_isolation() {
 #[test]
 fn local_members_require_a_live_host_and_a_single_use_window_invitation() {
     pipe::runtime().unwrap().block_on(async {
-        let (socket, _) = listener(true).unwrap();
+        let (socket, _, _port) = ports::listener(true).unwrap();
         assert!(socket.local_addr().unwrap().ip().is_loopback());
         let (host, guest) = (Sharing::default(), Sharing::default());
         let info = host
@@ -167,6 +207,13 @@ fn local_members_require_a_live_host_and_a_single_use_window_invitation() {
             .await
             .unwrap();
         assert!(info["link"].is_null());
+        assert!(host
+            .handle(Action::Mapping {
+                id: "test".into(),
+                enabled: true
+            })
+            .await
+            .is_err());
         assert_eq!(info["ips"], json!(["127.0.0.1"]));
         assert!(host.local_member("another").is_err());
         let invite = host.local_member("test").unwrap();
