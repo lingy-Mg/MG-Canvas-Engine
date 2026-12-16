@@ -162,8 +162,23 @@ def markdown_text(path):
     return sys.stdin.read() if path == "-" else Path(path).read_text(encoding="utf-8-sig")
 
 
+def capabilities(engine, native):
+    return invoke([*engine, "disk-tools" if native else "capabilities"])
+
+
 def operation_catalog(engine, native):
-    return invoke([*engine, "disk-tools" if native else "capabilities"])["operations"]
+    return capabilities(engine, native)["operations"]
+
+
+def apply_operations(engine, native, path, revision, operations):
+    if not isinstance(operations, list) or not operations:
+        raise ValueError("--ops expects a non-empty JSON array")
+    batch, image_import = image_batch(engine, native,
+        {"baseRevision":revision, "operationId":str(uuid.uuid4()), "operations":operations})
+    report = invoke([*engine, "apply", "--file", path, "--batch", "-"], batch)
+    if image_import:
+        report["imageImport"] = image_import
+    return report
 
 
 def image_batch(engine, native, batch):
@@ -249,11 +264,12 @@ def main():
     tools.add_argument("--op", help="Show fields for one operation")
     read = sub.add_parser("read", add_help=False, help="Board directory, Markdown branch, element notes, or assets")
     read.add_argument("options", nargs=argparse.REMAINDER)
-    new = sub.add_parser("new", help="Create a native project, optionally containing a Markdown mind map")
+    new = sub.add_parser("new", help="Create a native project from Markdown, Mermaid or a batch of operations")
     new.add_argument("file", type=Path)
     content = new.add_mutually_exclusive_group()
     content.add_argument("--markdown", help="UTF-8 Markdown path or - for stdin")
     content.add_argument("--mermaid", help="UTF-8 Mermaid flowchart path or - for stdin")
+    content.add_argument("--ops", help="Initial JSON operations array, UTF-8 file or - for stdin")
     new.add_argument("--map-id", default="mindmap")
     new.add_argument("--layout", default="balanced")
     inspect = sub.add_parser("inspect", help="Read a revision and editable IDs for a board or branch")
@@ -262,6 +278,7 @@ def main():
     lookup.add_argument("--map")
     lookup.add_argument("--id", help="Read a complete native object")
     lookup.add_argument("--query", help="Search topics, labels, cells and endpoints")
+    inspect.add_argument("--kind", help="Filter context rows by kind, e.g. topic, shape or cell. May combine with --query.")
     inspect.add_argument("--branch")
     inspect.add_argument("--offset", type=int, default=0)
     inspect.add_argument("--limit", type=int, default=80)
@@ -313,45 +330,55 @@ def main():
     else:
         engine, native = file_engine(cli, args.repo)
         if args.command == "tools":
-            catalog = operation_catalog(engine, native)
+            info = capabilities(engine, native)
+            catalog = info["operations"]
             image_import = "path" if "addImageFile" in catalog else "base64" if "addImage" in catalog else None
             if image_import == "base64":
                 catalog = {**catalog, "addImageFile": FILE_IMAGE_FIELDS}
             if args.op and args.op not in catalog:
                 parser.error("Unknown operation: " + args.op)
             report = {"operations": {args.op:catalog[args.op]} if args.op else list(catalog),
-                      "imageImport": image_import, "pngRegion": region_mode(cli)}
+                      "backend":str(engine[-1]), "imageImport": image_import, "pngRegion": region_mode(cli)}
+            if args.op and args.op in info.get("operationDetails", {}):
+                report["details"] = info["operationDetails"][args.op]
         elif args.command == "new":
             if args.file.suffix.lower() != ".mgcanvas":
                 parser.error("Expected a .mgcanvas project path")
             with new_output(args.file) as staged:
                 report = invoke([*engine, "new", "--out", staged])
-                if args.markdown or args.mermaid:
+                if args.markdown or args.mermaid or args.ops:
                     if args.markdown:
-                        op = {"op":"mindmap", "id":args.map_id, "x":0, "y":0, "markdown":markdown_text(args.markdown), "layout":args.layout}
+                        ops = [{"op":"mindmap", "id":args.map_id, "x":0, "y":0, "markdown":markdown_text(args.markdown), "layout":args.layout}]
+                    elif args.mermaid:
+                        ops = [{"op":"flowchart", "mermaid":markdown_text(args.mermaid)}]
                     else:
-                        op = {"op":"flowchart", "mermaid":markdown_text(args.mermaid)}
-                    report = invoke([*engine, "apply", "--file", staged, "--batch", "-"],
-                                    {"baseRevision":report["revision"], "operationId":str(uuid.uuid4()), "operations":[op]})
+                        ops = json.loads(markdown_text(args.ops))
+                    report = apply_operations(engine, native, staged, report["revision"], ops)
             report["path"] = str(args.file.resolve())
         elif args.command == "inspect":
             if args.branch and args.map is None:
                 parser.error("--branch requires --map")
+            if args.kind and (args.id or args.map):
+                parser.error("--kind may be combined with --query, not --id or --map")
+            context = {key:getattr(args, key) for key in ("kind","query") if getattr(args, key) is not None}
             options = {key:getattr(args, key) for key in ("map","branch","offset","limit") if getattr(args, key) is not None}
             if native:
                 payload = {"detail":"outline","includeIds":True,**options}
                 if args.id:
                     payload = {"detail":"full","ids":[args.id]}
-                elif args.query is not None:
-                    payload = {"detail":"context","query":args.query,"limit":args.limit,"offset":args.offset}
+                elif context:
+                    payload = {"detail":"context",**context,"limit":args.limit,"offset":args.offset}
                 if args.rev:
                     payload["baseRevision"] = args.rev
                 report = invoke([*engine, "read", "--file", args.file, "--stdin"], payload)
             elif args.id:
                 report = invoke([*engine,"inspect","--file",args.file,"--id",args.id])
                 report["objects"] = [{"id":args.id,"object":report.pop("data")}]
-            elif args.query is not None:
-                report = invoke([*engine,"context","--file",args.file,"--query",args.query,"--limit",args.limit,"--offset",args.offset])
+            elif context:
+                command = [*engine,"context","--file",args.file,"--limit",args.limit,"--offset",args.offset]
+                for key, value in context.items():
+                    command.extend(["--" + key, value])
+                report = invoke(command)
             else:
                 command = [*engine, "outline", "--file", args.file, "--ids", "true"]
                 for key, value in options.items():
@@ -361,14 +388,7 @@ def main():
                 print(json.dumps({"ok":False,"code":"STALE","message":"Read the first page again."}), file=sys.stderr)
                 return 3
         elif args.command == "apply":
-            ops = json.loads(markdown_text(args.ops))
-            if not isinstance(ops, list):
-                parser.error("--ops expects a JSON array")
-            batch, image_import = image_batch(engine, native,
-                {"baseRevision":args.rev, "operationId":str(uuid.uuid4()), "operations":ops})
-            report = invoke([*engine, "apply", "--file", args.file, "--batch", "-"], batch)
-            if image_import:
-                report["imageImport"] = image_import
+            report = apply_operations(engine, native, args.file, args.rev, json.loads(markdown_text(args.ops)))
         else:
             desktop_cli = None if args.cli or args.repo else next(desktop_cli_candidates(), None)
             report = verify_file(engine, args.file, desktop_cli)

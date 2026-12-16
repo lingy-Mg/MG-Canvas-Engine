@@ -7,6 +7,8 @@ import { planFlowLayout } from "./flow-layout.ts";
 import { arrangeCommands, isArrangeCommand, planArrange } from "./arrange.ts";
 import { newMindDraft, planTopicAddition, planTopicDeletion, planTopicMove, topSide, withBranchSide, withMindLayout, withTopicInput, withTopicRows } from "./mindmap.ts";
 import {markdownOutline} from "./mindmap-markdown.ts";
+import {withTopicCompletion} from "./mindmap-completion.ts";
+import {minimumCardWidth,newCard} from "./card-content.ts";
 import {planCanvasFlow} from "./canvas-flow-plan.ts";
 import {CommandError} from "./command-error.ts";
 export {CommandError} from "./command-error.ts";
@@ -57,10 +59,11 @@ function keys(input: Record<string, unknown>, allowed: string[]) {
 const structureFields = {
   addTopic:["id","topicId","relation","newId","text"], deleteTopic:["id","topicId"],
   setMapLayout:["id","layout"], setBranchSide:["id","topicId","side"],
+  setTopicCompletion:["id","topicId","completed"],
   addDownstream:["id","nodeId","connectorId","group"],
 };
 type StructureOperation = keyof typeof structureFields;
-type OperationResult = {index:number;op:StructureOperation|"arrange"|"mindmap"|"flowchart"} & Record<string,unknown>;
+type OperationResult = {index:number;op:StructureOperation|"arrange"|"mindmap"|"flowchart"|"card"} & Record<string,unknown>;
 function newId(value:unknown,prefix:string,exists:(id:string)=>boolean):string {
   if(value!==undefined){
     if(!isId(value))reject("INVALID","Invalid new " + prefix + " ID");
@@ -101,6 +104,12 @@ function planStructure(editor:EditorSession,doc:BoardDocument,name:StructureOper
   }
   const topicId=string(op.topicId,"topicId");
   if(!Object.hasOwn(item.topics,topicId))reject("NOT_FOUND","Unknown topic in this map: " + topicId);
+  if(name==="setTopicCompletion"){
+    if(typeof op.completed!=="boolean")reject("INVALID","Expected completed to be true or false");
+    const next=withTopicCompletion(item,item.topics[topicId],op.completed);
+    if(next!==item)put(next);
+    return {id,topicId,completed:op.completed,changed:next!==item};
+  }
   if(name==="addTopic"){
     if(op.relation!=="child"&&op.relation!=="sibling")reject("INVALID","Expected relation child or sibling");
     if(op.text!==undefined&&typeof op.text!=="string")reject("INVALID","Expected topic text");
@@ -133,8 +142,17 @@ export const arrangeSchema={
   type:"object",additionalProperties:false,required:["op","command","ids"],
   properties:{op:{const:"arrange"},...arrangeArguments},
 };
+export const contentOperationDetails={
+  card:{required:["id","kind","x","y","text"],optional:["width","fill"],kind:["sticky","markdown"],
+    limits:"Top-left integer world coordinates. Width >= 84 for sticky or 160 for markdown. Height fits content. Use #RRGGBB or transparent (sticky only).",
+    example:{op:"card",id:"reference",kind:"sticky",x:0,y:0,fill:"transparent",text:"https://example.org"}},
+  setTopicCompletion:{required:["id","topicId","completed"],
+    limits:"Set a leaf, an entire branch including folded descendants, or the whole map at its root. Read effective completed via context.",
+    example:{op:"setTopicCompletion",id:"map",topicId:"task",completed:true}},
+};
 export const operationFields = {
   ...structureFields,
+  card:[...contentOperationDetails.card.required,...contentOperationDetails.card.optional],
   mindmap:["id","x","y","markdown","rootId","layout"],
   flowchart:["origin","mermaid","graph"],
   arrange:Object.keys(arrangeArguments),
@@ -211,6 +229,21 @@ function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boole
     const op = record(raw), name = string(op.op, "op") as keyof typeof operationFields;
     if (!Object.hasOwn(operationFields, name)) reject("INVALID", "Unknown operation: " + name);
     keys(op, ["op", ...operationFields[name]]);
+    if(name==="card"){
+      const {kind,x,y,width,fill,text}=op;
+      if(kind!=="sticky"&&kind!=="markdown")reject("INVALID","Expected card kind sticky or markdown");
+      if(typeof text!=="string"||!Number.isSafeInteger(x)||!Number.isSafeInteger(y))reject("INVALID","Expected card text and integer x and y");
+      if(width!==undefined&&(typeof width!=="number"||!Number.isSafeInteger(width)||width<minimumCardWidth(kind)))
+        reject("INVALID","Minimum card width is "+minimumCardWidth(kind));
+      if(fill!==undefined&&(typeof fill!=="string"||!(/^#[0-9a-f]{6}$/i.test(fill)||kind==="sticky"&&fill==="transparent")))
+        reject("INVALID","Expected #RRGGBB or transparent for a sticky");
+      const id=newId(string(op.id,"card ID"),"card",key=>objects.has(key)||Object.hasOwn(doc.assets,key)||
+        images.some(image=>image.meta.id===key)||Object.hasOwn(doc.flowGroups?.members??{},key));
+      const card={...newCard(kind,{x:x as number,y:y as number},text,fill,width),id};
+      put(card);
+      results.push({index,op:name,id,width:card.width,height:card.height});
+      return;
+    }
     if(name==="flowchart"){
       const plan=planCanvasFlow(stagedDocument(),op);
       for(const generated of plan.operations)planOperation(generated,index);

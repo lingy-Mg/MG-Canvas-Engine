@@ -55,11 +55,30 @@ def walk_topics(root, children, max_depth=None):
             pending.extend((child, depth + 1) for child in reversed(children.get(key, [])))
 
 
-def tree_lines(root, topics, children, max_depth, show_ids):
+def task_states(package, map_id, root, topics, children):
+    # Legacy JSON stores dates and completion outside the topic objects.
+    flags = package.get("topicCompletions", {}).get(map_id, {})
+    dates = package.get("topicDates", {}).get(map_id, {})
+    states = {}
+    # Resolve the whole branch before applying output depth or pagination.
+    for key, _ in reversed(list(walk_topics(root, children))):
+        child_ids = children.get(key, [])
+        done = (all(states[child][0] for child in child_ids) if child_ids
+                else topics[key].get("completed", flags.get(key)) is True)
+        states[key] = (done, topics[key].get("date", dates.get(key)))
+    return states
+
+
+def tree_lines(root, topics, children, max_depth, show_ids, tasks=None):
     for key, depth in walk_topics(root, children, max_depth):
         prefix = "# " if depth == 0 else "  " * (depth - 1) + "- "
         continuation = "\n" + "  " * max(1, depth)
         lines = topics[key]["text"].replace("\r\n", "\n").replace("\r", "\n").split("\n")
+        if tasks is not None:
+            done, date = tasks[key]
+            prefix += "[x] " if done else "[ ] "
+            if date:
+                prefix += date + " · "
         yield prefix + continuation.join(lines) + (f" [{key}]" if show_ids else "") + ("\n" if depth == 0 else "")
 
 
@@ -148,13 +167,14 @@ def main():
     parser.add_argument("--branch", help="Topic ID or exact title in the selected map")
     parser.add_argument("--depth", help="Depth relative to the selected root, or all")
     parser.add_argument("--ids", action="store_true", help="Include IDs in the outline")
+    parser.add_argument("--tasks", action="store_true", help="Show effective completion and dates in a --map outline")
     parser.add_argument("--offset", type=int, default=0)
     parser.add_argument("--limit", type=int, default=80)
     args = parser.parse_args()
     if (args.asset is None) != (args.out is None):
         parser.error("--asset and --out must be used together")
-    if (args.branch is not None or args.depth is not None) and args.map is None:
-        parser.error("--branch and --depth require --map")
+    if (args.branch is not None or args.depth is not None or args.tasks) and args.map is None:
+        parser.error("--branch, --depth and --tasks require --map")
     if (args.query is not None or args.full) and not args.notes:
         parser.error("--query and --full require --notes")
     if args.offset < 0 or args.limit < 1:
@@ -191,7 +211,8 @@ def main():
                         parser.error("--depth must be nonnegative or all")
                     if args.branch is not None:
                         root = select(((k, t["text"]) for k, t in topics.items()), args.branch, "topic")
-                    rows = tree_lines(root, topics, children, max_depth, args.ids)
+                    tasks = task_states(package, key, root, topics, children) if args.tasks else None
+                    rows = tree_lines(root, topics, children, max_depth, args.ids, tasks)
             page = islice(rows, args.offset, None)
             for row in islice(page, args.limit):
                 print(row)

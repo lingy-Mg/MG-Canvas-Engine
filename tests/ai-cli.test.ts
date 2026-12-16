@@ -184,7 +184,7 @@ test("disk context pages resolve semantic edits while preserving original images
   const context=["context","--file",file];
   const hit=run([...context,"--query","门口屏幕","--limit","1"]);
   assert.equal(hit.format,"mgcanvas-context/1");assert.equal(hit.nextOffset,1);
-  assert.deepEqual(hit.entries,[{kind:"topic",id:"mind-booking",topicId:"topic-display",parentId:"topic-root",depth:1,position:1,collapsed:false,childCount:0,text:"门口屏幕"}]);
+  assert.deepEqual(hit.entries,[{kind:"topic",id:"mind-booking",topicId:"topic-display",parentId:"topic-root",depth:1,position:1,collapsed:false,completed:false,childCount:0,text:"门口屏幕"}]);
   const next=[...context,"--query","门口屏幕","--limit","1","--offset",String(hit.nextOffset),"--rev",hit.revision];
   assert.deepEqual(run(next).entries,[{kind:"cell",id:table.id,row:1,col:0,text:"门口屏幕"}]);
   assert.equal(run([...context,"--limit","101"],2).code,"INVALID");

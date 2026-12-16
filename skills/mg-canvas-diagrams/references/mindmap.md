@@ -35,6 +35,10 @@
 
 ## 大纲、完成状态与交付
 
+- 用 `inspect <文件> --kind topic --query <标题或主题ID>` 找到 `id` 和 `topicId`。去掉 `--query` 可分页查看全部主题。实时用 `canvas_read` 的 `detail:"context",kind:"topic"`，可用 `ids` 限定脑图。读取结果的 `completed` 包含折叠后代，日期保存在 `date`，有备注时带 `hasNote:true`。旧后端没有返回状态时，读取整图计算，不能把缺失当成未完成。
+- 对[检查画板](../examples/review-ops.json)执行 `{"op":"setTopicCompletion","id":"review","topicId":"qa","completed":false}` 可重开「功能验收」整个分支。设为 `true` 表示完成。只改一项时用叶主题 ID，根 ID 会影响整张图。优先用显式状态，重复调用不会反转。工作台默认快捷键 Ctrl+Enter 是切换操作。
+- 旧磁盘后端若只支持 `topic.fields.completed`，先读取子树，再在同一批次逐个设置目标叶子。不要只给父主题写 `completed`。重读并检查未选中的兄弟分支保持原状。
+
 - 工作台「导入脑图文件」支持 Markdown、OPML 和 Word `.docx`，「粘贴导入」支持缩进大纲。源内容已在 XMind 中时，可复制主题后在图个明白的空白画布粘贴成独立脑图，或选中目标主题粘贴到其下。粘贴保留主题文字、父子层级及同级顺序，可一步撤销。手头只有文件时，可用来源软件导出的 OPML 或 Markdown 走导入入口。无头 `new --markdown` 接收 UTF-8 Markdown。[实时窗口检查](desktop.md#找到并确认目标)
 - 「大纲」和画布共用同一棵树，适合重排、批改与勾选完成。可以把脑图或所选分支复制为 Markdown，也可与 Markdown 文档卡互转。要补充主题正文之外的作业说明，用[元素备注](project.md#元素备注)。保留布局、日期、备注、样式和端点时交付 `.mgcanvas`。
 - 叶主题可保存 `completed:true`，分支对勾按后代完成状态计算，折叠的后代也计入。文档 JSON 要用真正的换行字符交给编码器，或在手写 JSON 字符串中用 `\n`。

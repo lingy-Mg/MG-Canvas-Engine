@@ -1,5 +1,6 @@
 import {MAX_CELL_TEXT} from "../core/table.ts";
-import {MIND_LAYOUTS} from "../core/document.ts";
+import {MIND_LAYOUTS,MAX_ELEMENT_NOTE} from "../core/document.ts";
+import {MAX_CARD_TEXT} from "../core/card.ts";
 import {drawingShapes,flowDirections} from "../features/flow-drawing-model.ts";
 import {MAX_LABEL_LENGTH,MAX_TOPIC_LENGTH} from "../features/plain-text.ts";
 
@@ -39,17 +40,25 @@ const endpoint:ToolSchema={oneOf:[
 const updateFields:ToolSchema={type:"object",properties:{at:point,origin:point,width:size,height:size,labelFontSize,labelDirection,from:endpoint,to:endpoint},
   description:"Changed native fields only, e.g. {label}, {at:{x,y}} or {text}. To rewire a connector, set from or to to {kind:'anchor',objectId,portId}. For a mind-map port, use the map as objectId, add topicId, and choose east or west. Use canvas_read detail full to inspect other fields."};
 const editOperation:ToolSchema={oneOf:[
+  op("card",{id:stableId,x:integer,y:integer,kind:choice("sticky","markdown"),text:{...text(MAX_CARD_TEXT),
+    description:"Literal sticky text (including URLs) or Markdown with optional LaTeX. Height fits content."},
+    width:{...size,minimum:84,description:"World width. Minimum 84 for sticky, 160 for markdown."},
+    fill:{type:"string",pattern:"^(#[0-9a-fA-F]{6}|transparent)$",description:"Use transparent for a borderless sticky."}},
+    ["id","kind","x","y","text"]),
   op("mindmap",{id:stableId,rootId:stableId,x:integer,y:integer,markdown:text(100000),layout:choice(...MIND_LAYOUTS)},["id","x","y","markdown"]),
   op("addTopic",{id:stableId,topicId:stableId,newId:stableId,relation:choice("child","sibling"),text:text(MAX_TOPIC_LENGTH)},["id","topicId","relation"]),
   op("deleteTopic",{id:stableId,topicId:stableId},["id","topicId"]),
   op("moveTopic",{id:stableId,topicId:stableId,targetId:stableId,place:choice("child","before","after"),side:choice("left","right")},["id","topicId","targetId","place"]),
   op("setMapLayout",{id:stableId,layout:choice(...MIND_LAYOUTS)},["id","layout"]),
   op("setBranchSide",{id:stableId,topicId:stableId,side:choice("left","right")},["id","topicId","side"]),
+  op("setTopicCompletion",{id:stableId,topicId:stableId,completed:{type:"boolean",
+    description:"Complete (true) or reopen (false) the entire branch including folded descendants. Root affects the whole map."}},["id","topicId","completed"]),
   op("node",{...nodeFields,x:integer,y:integer},["id","x","y"]),
   op("edge",edgeFields,["id","from","to"]),
   op("update",{id:stableId,group:stableId,fields:updateFields},["id","fields"]),
   op("remove",{id:stableId,group:stableId},["id"]),
-  op("topic",{id:stableId,topicId:stableId,fields:schemaObject({text:text(MAX_TOPIC_LENGTH),collapsed:{type:"boolean"}})},["id","topicId","fields"]),
+  op("topic",{id:stableId,topicId:stableId,fields:schemaObject({text:text(MAX_TOPIC_LENGTH),collapsed:{type:"boolean"},
+    note:{...text(MAX_ELEMENT_NOTE),minLength:1},date:{type:"string",pattern:"^[0-9]{4}-[0-9]{2}-[0-9]{2}$"}})},["id","topicId","fields"]),
   op("cell",{id:stableId,row:index,col:index,text:text(MAX_CELL_TEXT)},["id","row","col","text"]),
 ]};
 const graph=schemaObject({
@@ -66,10 +75,10 @@ export const canvasReadSchema=schemaObject({scope:choice("board","selection","vi
 });
 export const diskReadSchema=schemaObject({...canvasReadSchema.properties,scope:choice("board"),detail:choice("outline","context","full")});
 export const canvasToolDefinitions=[
-  {name:"canvas_read",description:"Use detail:outline for a board directory or Markdown tree. Set map and optional branch by exact title or ID, depth relative to that root, includeIds for editing. Default map depth is one, branch depth is unlimited. Page using nextOffset and baseRevision. Use detail:context to search topics, endpoints or cells; full returns up to ten native objects.",
+  {name:"canvas_read",description:"Use detail:outline for a board directory or Markdown tree. Set map and optional branch by exact title or ID, depth relative to that root, includeIds for editing. Default map depth is one, branch depth is unlimited. Page using nextOffset and baseRevision. Use detail:context to search topics (effective completed, date, hasNote), endpoints or cells; full returns up to ten native objects.",
     inputSchema:canvasReadSchema,
     annotations:{readOnlyHint:true}},
-  {name:"canvas_edit",description:"Atomically edit the board by stable ID. Create a mindmap from Markdown, add, rename, move or delete topics, set layout or branch side. Create nodes and bound edges, update or remove objects, edit table cells. Use the group ID for member edits. One successful batch is one undo step.",
+  {name:"canvas_edit",description:"Atomically edit by stable ID. Create sticky or Markdown cards, nodes, bound edges and mind maps. Add, rename, move, annotate, date, complete or delete topics, set layout or branch side. Update or remove objects, edit table cells. Use the group ID for member edits. One successful batch is one undo step.",
     inputSchema:schemaObject({...write,label:text(160),operations:{type:"array",minItems:1,maxItems:1000,items:editOperation}},["baseRevision","operationId","operations"])},
   {name:"canvas_draw_flow",description:"Add a laid-out flowchart in one undo step. Supply exactly one of graph (unused document IDs and optional groups) or mermaid (local IDs; one level of subgraph). Returns editable node/edge ID maps and groups with actual id, titleId and nodeIds.",
     inputSchema:schemaObject({...write,graph,mermaid:text(100000),origin:point},["baseRevision","operationId"])},

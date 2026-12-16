@@ -1,0 +1,10 @@
+[
+  {"op":"mindmap","id":"review","rootId":"root","layout":"right","x":120,"y":160,"markdown":"# 发布检查"},
+  {"op":"addTopic","id":"review","topicId":"root","relation":"child","newId":"qa","text":"功能验收"},
+  {"op":"addTopic","id":"review","topicId":"qa","relation":"child","newId":"reopen","text":"重开工程"},
+  {"op":"topic","id":"review","topicId":"reopen","fields":{"date":"2026-12-16","note":"确认图片和连线保留。"}},
+  {"op":"setTopicCompletion","id":"review","topicId":"qa","completed":true},
+  {"op":"addTopic","id":"review","topicId":"root","relation":"child","newId":"docs","text":"更新手册"},
+  {"op":"card","id":"link","kind":"sticky","x":640,"y":32,"width":400,"fill":"transparent","text":"项目主页\nhttps://github.com/lingy-Mg/MG-Canvas-Engine"},
+  {"op":"card","id":"metric","kind":"markdown","x":640,"y":200,"width":400,"text":"## 验收指标\n\n通过率 $p=\\frac{n}{N}$\n\n- $n$ 为通过项数\n- $N$ 为检查项总数"}
+]

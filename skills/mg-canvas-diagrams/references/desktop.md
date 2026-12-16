@@ -67,7 +67,9 @@ Invoke-MgTool canvas_edit @{
 }
 ```
 
-`topic` 支持 `text` 和 `collapsed`。普通表格单元格用 `{"op":"cell","id":"table-id","row":1,"col":0,"text":"确认"}`，保留原样式。`canvas_view` 的 `fit` 可传 `ids` 适配目标，`locate` 传 `ids` 后保持倍率并居中，`measureIds` 只测重点对象的 CSS 字号。
+新版 `topic.fields` 接受 `text`、`collapsed`、`date`（YYYY-MM-DD）和 `note`（非空，最多 4000 个 UTF-16 代码单元）。用 `setTopicCompletion` 完成或重开一支。普通表格单元格用 `{"op":"cell","id":"table-id","row":1,"col":0,"text":"确认"}`，保留原样式。`canvas_view` 的 `fit` 可传 `ids` 适配目标，`locate` 传 `ids` 后保持倍率并居中，`measureIds` 只测重点对象的 CSS 字号。
+
+实时工具公布 `card` 时，可将[示例中的卡片操作](../examples/review-ops.json)放进 `canvas_edit.operations`。同批的 `edge` 可以直接引用新卡片的 ID。先确认空位和 ID 未占用。工作台的「复制为 SVG」「导出选区」是界面操作，CLI 的 `png --region` 会画出矩形范围内的其他可见内容，不能代替只导出选中对象。
 
 ## 并发与重试
 

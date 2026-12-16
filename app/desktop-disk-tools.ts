@@ -1,6 +1,6 @@
 import {DOCUMENT_SCHEMA_VERSIONS,isId,isRecord} from "../core/document.ts";
 import type {BoardDocument} from "../core/document.ts";
-import {CommandError,executeBatch,operationFields,readBoard,reject} from "../features/board-commands.ts";
+import {CommandError,contentOperationDetails,executeBatch,operationFields,readBoard,reject} from "../features/board-commands.ts";
 import {readBoardOutline} from "../features/board-outline.ts";
 import {readBoardContext} from "../features/board-context.ts";
 import type {ContextQuery} from "../features/board-context.ts";
@@ -54,7 +54,7 @@ export async function runDiskTool(command:string,options:Record<string,unknown>,
   const args=options.arguments??{};
   if(!isRecord(args))reject("INVALID","Expected an argument object");
   if(command==="tools")return {report:{operations:{...operationFields,addImageFile:fileImageFields},read:diskReadSchema,
-    project:projectCapabilities,png:{region:true}}};
+    operationDetails:contentOperationDetails,project:projectCapabilities,png:{region:true}}};
   if(command==="new"){
     const id=args.id??"board-"+crypto.randomUUID();
     if(!isId(id))reject("INVALID","Invalid board ID");

@@ -2,6 +2,7 @@ import {isImageAsset,objectById} from "../core/document.ts";
 import type {BoardDocument,BoardObject,Id} from "../core/document.ts";
 import {flowGroupOf} from "../core/flow-groups.ts";
 import {walkTopics} from "../core/topic-tree.ts";
+import {completedTopicIds} from "./mindmap-completion.ts";
 import {reject} from "./board-commands.ts";
 import {graphemePrefix} from "./text-layout.ts";
 import {DEFAULT_SECTION_TITLE} from "../core/section.ts";
@@ -39,8 +40,10 @@ function* contextEntries(doc:BoardDocument,ids:readonly Id[],kind:ContextKind|un
     const item=doc.objects[id];
     if(!kind||kind===item.kind)yield objectEntry(doc,item);
     if(item.kind==="mindmap"&&(!kind||kind==="topic")){
+      const completed=completedTopicIds(item);
       for(const {topic,parentId,depth,position} of walkTopics(item)){
         yield {kind:"topic",id,topicId:topic.id,parentId,depth,position,collapsed:topic.collapsed,
+          completed:completed.has(topic.id),...(topic.date?{date:topic.date}:{}),...(topic.note?{hasNote:true}:{}),
           childCount:topic.childIds.length,text:topic.text};
       }
     }

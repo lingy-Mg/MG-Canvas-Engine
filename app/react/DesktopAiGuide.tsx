@@ -3,7 +3,7 @@ import {HeaderGlyph} from "./HeaderCanvasActions.tsx";
 
 const installSkill="npx skills add lingy-Mg/MG-Canvas-Engine --skill mg-canvas-diagrams";
 const skillPage="https://skills.sh/lingy-mg/mg-canvas-engine/mg-canvas-diagrams";
-const quickstart="https://github.com/lingy-Mg/MG-Canvas-Engine/blob/main/docs/AI-Quickstart.md";
+const quickstart="https://github.com/lingy-Mg/MG-Canvas-Engine/blob/main/docs/AI-CLI.md";
 
 function AiSnippet({label,value,copyLabel}:{label:string;value:string;copyLabel:string}){
   const [feedback,setFeedback]=useState("");
@@ -44,8 +44,10 @@ export function DesktopAiGuide(){
       <h2 id="desktop-ai-try">在 AI 对话中试用</h2>
       <p>在 Codex 可输入 <code>$mg-canvas-diagrams</code> 选用。Claude Code 可通过技能名调用。</p>
       <AiSnippet label="示例提示词" copyLabel="复制示例提示词"
-        value="使用 mg-canvas-diagrams 读取技能自带的 examples/mixed-layout.mgcanvas，展开「上线排期」分支。"/>
-      <p>试用后可提供自己的 .mgcanvas、Markdown 大纲或 Mermaid 流程，要求 AI 保存可编辑的 .mgcanvas，也可同时导出 PNG。</p>
+        value="使用 mg-canvas-diagrams 读取技能自带的 examples/mixed-layout.mgcanvas，用 --tasks 展开「上线排期」分支，列出日期、已完成和待办事项。"/>
+      <AiSnippet label="创建并检查画板" copyLabel="复制建图提示词"
+        value="使用 mg-canvas-diagrams，先查 tools。用技能里的 examples/review-ops.json 新建一份发布检查画板，保留可编辑脑图、网址便签和公式。用 inspect 核对已完成和未完成的分支，再用 verify 检查文件。"/>
+      <p>Windows 安装目录的 ai-tools 文件夹也附带 Python 工具和示例。用 tools 查看本机支持的操作。已有画板先读取修订和对象 ID，再做局部修改。</p>
     </section>
 
     <section className="desktop-file-section" aria-labelledby="desktop-ai-mcp">
@@ -57,7 +59,7 @@ export function DesktopAiGuide(){
       <h2 id="desktop-ai-resources">在线资料</h2>
       <div className="desktop-ai-snippets">
         <AiSnippet label="skills.sh 技能页" value={skillPage} copyLabel="复制技能页链接"/>
-        <AiSnippet label="完整安装与使用指南" value={quickstart} copyLabel="复制完整指南链接"/>
+        <AiSnippet label="CLI 与 MCP 使用指南" value={quickstart} copyLabel="复制完整指南链接"/>
       </div>
     </section>
   </div>;

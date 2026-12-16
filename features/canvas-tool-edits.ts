@@ -10,8 +10,8 @@ import type {AssetVault} from "./image-assets.ts";
 type NodeOp={op:"node";id:string;x:number;y:number;width?:number;height?:number;shape?:ShapeKind;label?:string;labelFontSize?:number;labelDirection?:FlowLabelDirection;fill?:string;stroke?:string};
 type EdgeOp={op:"edge";id:string;from:string;to:string;fromPort?:PortId;toPort?:PortId;label?:string;labelFontSize?:number;routing?:Connector["routing"];arrow?:Connector["arrow"];stroke?:string};
 export type CanvasEdit=NodeOp|EdgeOp|{op:"update";id:string;group?:string;fields:Record<string,unknown>}|{op:"remove";id:string;group?:string}|
-  {op:"mindmap"|"addTopic"|"deleteTopic"|"moveTopic"|"setMapLayout"|"setBranchSide";id:string;[field:string]:unknown}|
-  {op:"topic";id:string;topicId:string;fields:{text?:string;collapsed?:boolean}}|{op:"cell";id:string;row:number;col:number;text:string};
+  {op:"card"|"mindmap"|"addTopic"|"deleteTopic"|"moveTopic"|"setMapLayout"|"setBranchSide"|"setTopicCompletion";id:string;[field:string]:unknown}|
+  {op:"topic";id:string;topicId:string;fields:{text?:string;collapsed?:boolean;note?:string;date?:string}}|{op:"cell";id:string;row:number;col:number;text:string};
 function fail(index:number,id:string,message:string,code="INVALID"):never{
   const error=new CommandError(code,message+" ("+id+")");error.operationIndex=index;error.path="arguments.operations["+index+"]";throw error;
 }
@@ -27,7 +27,7 @@ function edge(op:EdgeOp):Connector{
   return {...line,label:op.label??line.label,arrow:op.arrow??"end",stroke:op.stroke??line.stroke,...(op.labelFontSize===undefined?{}:{labelFontSize:op.labelFontSize})};
 }
 export function applyCanvasEdits(editor:EditorSession,vault:AssetVault,operations:readonly CanvasEdit[],label="AI 画布编辑"){
-  const doc:BoardDocument=editor.doc,planned=new Set(operations.filter(op=>op.op==="node").map(op=>op.id));
+  const doc:BoardDocument=editor.doc,planned=new Set(operations.filter(op=>op.op==="node"||op.op==="card").map(op=>op.id));
   const native=operations.map((op,index)=>{
     if(!isId(op.id))fail(index,op.id,"Invalid object ID");
     if(op.op==="node"||op.op==="edge"){

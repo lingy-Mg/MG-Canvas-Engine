@@ -38,6 +38,36 @@ const edge=(id:string,from:string,to:string)=>({op:"edge",id,from,to});
 const update=(id:string,fields:Record<string,unknown>)=>({op:"update",id,fields});
 const batch=(baseRevision:string,operationId:string,operations:unknown[])=>({baseRevision,operationId,operations});
 
+test("canvas_edit creates link and formula cards and completes folded branches with one undo",async()=>{
+  const b=board(),operations=JSON.parse(readFileSync(new URL("../skills/mg-canvas-diagrams/examples/review-ops.json",import.meta.url),"utf8"));
+  const done={op:"setTopicCompletion",id:"review",topicId:"qa",completed:true};
+  operations.splice(4,0,{op:"topic",id:"review",topicId:"qa",fields:{collapsed:true}});
+  const result=await b.call("canvas_edit",batch(b.revision(),"review",[...operations,edge("link-metric","link","metric")]));
+  const {link,metric}=b.editor.doc.objects;
+  assert.ok(link.kind==="shape"&&metric.kind==="shape");
+  assert.equal(link.content?.kind,"sticky");assert.equal(link.fill,"transparent");assert.equal(link.strokeWidth,0);
+  assert.equal(metric.content?.kind,"markdown");assert.match(metric.label,/\\frac/);
+  const read=async()=> (await b.call("canvas_read",{detail:"context",kind:"topic",ids:["review"]})).entries as Record<string,unknown>[];
+  const entries=await read();
+  assert.deepEqual(entries.map(row=>[row.topicId,row.completed]),[["root",false],["qa",true],["reopen",true],["docs",false]]);
+  assert.equal(entries[1].collapsed,true);assert.equal(entries[2].date,"2026-12-16");assert.equal(entries[2].hasNote,true);
+  const revision=b.revision();
+  assert.equal((await b.call("canvas_edit",batch(revision,"repeat",[done]))).changed,false);
+  assert.equal(b.revision(),revision);
+  for(const [index,invalid] of [{...done,completed:"false"},{...operations.at(-1),id:"bad",width:110},
+    {...operations.at(-1),id:"bad",fill:"transparent"},{op:"topic",id:"review",topicId:"qa",fields:{date:"2026-02-30"}}].entries()){
+    await b.call("canvas_edit",batch(revision,"invalid-"+index,[{...done,completed:false},invalid]),"INVALID");
+    assert.equal(b.revision(),revision);
+  }
+  await b.call("canvas_edit",batch(revision,"reopen",[{...done,completed:false}]));
+  assert.ok((await read()).every(row=>!row.completed));
+  await b.call("canvas_history",{operationId:"undo-open",baseRevision:b.revision(),action:"undo"});
+  assert.deepEqual(await read(),entries);
+  await b.call("canvas_history",{operationId:"undo-all",baseRevision:b.revision(),action:"undo"});
+  assert.deepEqual(b.editor.doc.order,[]);
+  assert.ok(result.changed);
+});
+
 test("desktop tools create a Markdown mind map, page folded branches and edit them in one undo step",async()=>{
   const b=board(),create=batch(b.revision(),"from-md",[{op:"mindmap",id:"map",rootId:"root",x:0,y:0,markdown:"# 需求\n\n- 审批\n  - 待办\n- 权限"}]);
   const first=await b.call("canvas_edit",create);
@@ -174,7 +204,7 @@ test("context locates folded topics, card text and table cells, then edits exact
   const topicArgs={detail:"context",kind:"topic",ids:[map.id],limit:1};
   const first=await b.call("canvas_read",topicArgs);
   assert.equal(first.format,"mgcanvas-context/1");assert.equal(first.nextOffset,1);
-  assert.deepEqual(first.entries,[{kind:"topic",id:map.id,topicId:map.rootId,parentId:null,depth:0,position:0,collapsed:true,childCount:2,text:"会议室预约"}]);
+  assert.deepEqual(first.entries,[{kind:"topic",id:map.id,topicId:map.rootId,parentId:null,depth:0,position:0,collapsed:true,completed:false,childCount:2,text:"会议室预约"}]);
   const second=await b.call("canvas_read",{...topicArgs,baseRevision:revision,offset:first.nextOffset});
   assert.equal(second.nextOffset,2);
   const found=await b.call("canvas_read",{detail:"context",kind:"topic",query:"门口屏幕"});

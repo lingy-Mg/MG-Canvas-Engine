@@ -27,6 +27,11 @@
 - `dist/` 全部是可清理的输出。`npm run clean` 清空该目录、测试报告目录和脚本的 Python 缓存，`npm run clean -- --native` 还清理 `src-tauri/target/` 和 `src-tauri/gen/schemas/`。`npm run build` 重新生成开发版。需要长期保存的画板请导出到构建目录之外。
 - 每次为用户打包 Windows 版本前都要提升版本号，涵盖本地试用、便携包、单独交付的桌面 EXE 和正式安装包。默认递增补丁号。同一次交付的所有产物使用同一个新版本号，交付前核对文件名与程序内嵌版本。步骤见 [Windows 发版手册](docs/Releasing.md#版本号与本地打包)。
 
+## AI 绘图技能与 CLI
+
+- 改动画板对象、编辑方式或导出能力时，核对 [内置绘图技能](skills/mg-canvas-diagrams/SKILL.md) 和 [CLI 手册](docs/AI-CLI.md) 中对应的操作。区分仅限界面的操作、磁盘批次和实时 MCP。新命令同步更新操作目录、输入校验和示例，复用工作台的领域规则。
+- 在仓库根目录用 `python -X utf8 skills/mg-canvas-diagrams/examples/mgcanvas.py --repo . tools` 检查本次源码，避免误测已安装的旧 CLI。修改示例后用临时工程跑通建图、回读和校验，相关回归在 `tests/diagram-skill.test.ts`、`tests/ai-cli.test.ts` 和 `tests/canvas-tools.test.ts`。
+
 ## AI 维护软件内公告
 
 - 每次完成用户能感知的新增、改进或修复，负责修改的 AI 主动根据实际差异和验证结果，用简体中文写一条给使用者看的更新说明。写清能做什么、入口或修复的现象，必要时注明平台。纯内部重构、测试、文档和打包操作无需凑条目。

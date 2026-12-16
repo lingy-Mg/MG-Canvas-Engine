@@ -17,6 +17,31 @@ python -X utf8 $tool verify 后端.mgcanvas
 python -X utf8 $tool png 后端.mgcanvas --out 后端.png
 ```
 
+### 用一批操作生成混合画板
+
+先运行 `tools`。回执的 `backend` 标明实际执行的程序或脚本。若列出了 `card` 和 `setTopicCompletion`，可在 Windows 安装目录运行下面的示例。源码开发时把 `$tool` 改成 `.\skills\mg-canvas-diagrams\examples\mgcanvas.py`，示例 JSON 在同一目录，在子命令前加 `--repo .` 选用当前源码。
+
+```powershell
+$tool = '.\ai-tools\mgcanvas.py'
+python -X utf8 $tool tools --op card
+python -X utf8 $tool new review.mgcanvas --ops .\ai-tools\review-ops.json
+if ($LASTEXITCODE -ne 0) { throw '创建失败，请检查所用后端和输出路径' }
+python -X utf8 $tool inspect review.mgcanvas --kind topic --query '功能验收'
+python -X utf8 $tool read review.mgcanvas --map review --tasks --ids
+python -X utf8 $tool inspect review.mgcanvas --id metric
+python -X utf8 $tool verify review.mgcanvas
+```
+
+`new --ops` 仅在整批成功后生成新文件。已有工程仍用 `apply --rev`。两者的 `--ops` 都接收 JSON 操作数组，传 `-` 从标准输入读取。原生 CLI 和实时 MCP 把数组放入批次的 `operations`。查看[完整示例](../skills/mg-canvas-diagrams/examples/review-ops.json)和[操作说明](../skills/mg-canvas-diagrams/references/project.md#混合画板)。
+
+| 目标 | 操作和核对方法 |
+| --- | --- |
+| 添加网址便签、无底色文字或公式文档 | `card` 指定 `id, kind, x, y, text`。便签用 `sticky`，需要无底色再加 `fill:"transparent"`。文档用 `markdown`。两者均存为原生矩形，正文在 `label`，回执给出实际宽高。 |
+| 设置主题日期与备注 | `topic.fields.date` 用 YYYY-MM-DD，`note` 是非空纯文本。按 ID 取整图可读到备注全文。 |
+| 完成或重开分支 | `setTopicCompletion` 指定脑图 `id`、主题 `topicId` 和布尔值 `completed`，范围含折叠后代。根主题会影响整张脑图。用 `inspect --kind topic` 或 `canvas_read` 的 `detail:"context",kind:"topic"` 查看汇总后的完成状态、日期及备注标记。 |
+
+### 修改已有画板
+
 修改时用 `inspect` 返回的 `revision` 和 ID 执行 `apply <工程> --rev <修订> --ops <操作数组.json>`。原生等效入口有 `mgcanvas.exe disk-tools`、`new --out`、`read --file`、`apply --file ... --batch ...` 和 `verify --file`，可在工作台关闭时运行。完整批次包含 `baseRevision`、`operationId` 和 `operations`。磁盘读取默认返回整板目录，`--args-file` 或 `--stdin` 可传 `{"detail":"outline","map":"后端程序","branch":"管理员密码","includeIds":true}`。定向查找用 `context`，已知 ID 时用 `{"detail":"full","ids":["对象ID"]}`。磁盘和实时窗口分别使用自身的修订。磁盘的 `apply` 在原子替换文件前再次核对修订，已有文件保持原始编码。
 
 制图技能随附的 `examples/mgcanvas.py` 支持 `read <工程> --notes --query <关键词>` 搜索流程节点、连线和脑图主题的备注。默认输出摘要，加 `--full` 可读取多行正文。读取只需 Python 标准库，ZIP 工程按清单读取。需要编辑备注时，用支持该字段的磁盘后端按 ID 提交，并重新读取核对。[备注操作示例](../skills/mg-canvas-diagrams/references/project.md#元素备注)
@@ -197,7 +222,7 @@ WebMCP 和本地 MCP 共用页面工具目录、当前工程和撤销历史。�
 | 工具 | 用法 |
 | --- | --- |
 | `canvas_read` | 用 `ids` 精确读取，用 `query` 搜索 ID 或标签，用 `scope:"selection"` 或 `"viewport"` 限定范围。返回选择、视口、修订和一页对象，按 `nextOffset` 翻页。摘要默认 20 个，原生对象详情每页最多 10 个。 |
-| `canvas_edit` | `operations` 按顺序描述 `node`、`edge`、`update`、`remove`。节点使用左上角整数世界坐标。边用 `from`、`to` 指定节点 ID，可显式指定端口。更新只提交改动字段。分组成员使用读取结果中的 `group`。 |
+| `canvas_edit` | `operations` 按顺序处理节点、连线、卡片、表格和脑图。节点和卡片使用左上角整数世界坐标。边用 `from`、`to` 指定节点 ID，可显式指定端口。更新只提交改动字段。分组成员使用读取结果中的 `group`。 |
 | `canvas_draw_flow` | 传入 `mermaid` 源码，或含 `nodes`、`edges` 和可选 `direction`、`groups` 的 `graph`。可用 `origin:{x,y}` 指定位置。省略时结合当前视口和已有空位选择摆放位置，并返回实际 `origin`。Mermaid 名字在每张图内有效，通过 `nodeIdMap`、`edgeIdMap` 取得文档 ID。单层 `subgraph` 成为原生流程组，返回的 `groups` 含实际组 ID、标题 ID 和成员节点 ID。 |
 | `canvas_history` | 用 `action:"undo"` 或 `"redo"` 操作页面的共享历史。一个批次或一张新图对应一次撤销。 |
 | `canvas_view` | `action:"fit"` 适配全图或指定 `ids`；`action:"locate"` 保持倍率并居中指定对象。用 `measureIds` 可以适配整张图并只测量关键标签。 |
@@ -438,7 +463,7 @@ node scripts/mgcanvas.mjs set-layer --session $session --id flow-submit --rev $l
 | 分类 | 页面上可完成的工作 | CLI 的实际覆盖 |
 | --- | --- | --- |
 | 直接 CLI | 创建、读写、预览、保存和导出工程；编辑图层、图片、文字、自由形状、采样笔迹、矢量路径、流程节点和连接线 | `new/inspect/apply/save/export/preview/png/pack/verify`；`create/update/remove/addImage/order/groups/theme` 接受模型字段。端点、线型、拐点、顶点、笔压和曲柄均可读写。会话有 `undo/redo` |
-| 直接 CLI | 脑图主题增删、移动、重排、折叠、改文字与外观，整图方向与分支换侧；流程图添加并绑定下游节点、自动整理 | `addTopic/deleteTopic/moveTopic/topic/setMapLayout/setBranchSide`、`addDownstream/layoutFlow`。节点、连接和主题产生于同一文档事务 |
+| 直接 CLI | 增删、移动、折叠或完成脑图主题，调整文字、外观、整图方向与分支侧别，添加下游流程节点和整理流程 | `addTopic/deleteTopic/moveTopic/topic/setTopicCompletion/setMapLayout/setBranchSide`、`addDownstream/layoutFlow`。节点、连接和主题产生于同一文档事务 |
 | 直接 CLI | 六向对齐、横纵等距分布、置顶置底和升降一层 | `arrange` 按 ID 复用页面几何和选层规则。可在一个批次中排列多组对象 |
 | 组合 CLI | 复制粘贴后的文档结果、跨画板复制、连同图片复制对象或分支、移动多选、删除节点时保留相连线 | 用 `inspect` 或 `export` 读取对象、树及原资源，分配新 ID 并重映射引用，按需组合创建、图片导入、分组、重绑或脱离端点和整数几何更新 |
 | 直接 CLI | 查看选择和阻塞原因，显式锁定、解锁、隐藏或显示指定层；按文档或对象输出静态图 | `edit-state/set-layer` 和 `png`。状态只含已提交数据或会话元信息，PNG 提供世界到像素的映射 |

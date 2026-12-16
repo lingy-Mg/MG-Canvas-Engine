@@ -52,6 +52,50 @@ function run(script: string, ...args: string[]) {
   return runPython(join(examples, script), ...args);
 }
 
+test("the skill creates an editable review board and queries effective branch status via the source CLI", t => {
+  const folder = mkdtempSync(join(tmpdir(), "mg-skill-review-"));
+  t.after(() => rmSync(folder, {recursive: true, force: true}));
+  const file = join(folder, "review.mgcanvas"), ops = join(examples,"review-ops.json");
+  const invoke = (...args:string[]) => {
+    const result=run("mgcanvas.py","--repo",join(examples,"../../.."),...args);
+    assert.equal(result.status,0,result.stderr);
+    return JSON.parse(result.stdout);
+  };
+  assert.equal(invoke("tools","--op","card").details.example.kind,"sticky");
+  const created=invoke("new",file,"--ops",ops);
+  const outline=run("mgcanvas.py","read",file,"--map","review","--tasks","--depth","1");
+  assert.equal(outline.status,0,outline.stderr);
+  assert.match(outline.stdout,/\[x\] 功能验收/);
+  assert.match(outline.stdout,/\[ \] 更新手册/);
+  assert.doesNotMatch(outline.stdout,/重开工程/);
+  const status=invoke("inspect",file,"--kind","topic","--query","验收","--rev",created.revision);
+  assert.deepEqual(status.entries.map(({topicId,completed})=>[topicId,completed]),[["qa",true]]);
+  assert.equal(invoke("inspect",file,"--id","link").objects[0].object.strokeWidth,0);
+  const edit=join(folder,"edit.json");
+  writeFileSync(edit,JSON.stringify([{op:"setTopicCompletion",id:"review",topicId:"qa",completed:false}]));
+  const reopened=invoke("apply",file,"--rev",status.revision,"--ops",edit);
+  assert.equal(invoke("verify",file).revision,reopened.revision);
+  assert.ok(invoke("inspect",file,"--kind","topic").entries.every(row=>!row.completed));
+  const invalid=join(folder,"invalid.mgcanvas");
+  assert.notEqual(run("mgcanvas.py","--repo",join(examples,"../../.."),"new",invalid,"--ops",edit).status,0);
+  assert.ok(!existsSync(invalid));
+});
+
+test("desktop disk tools expose the same card and completion operations and reopen the skill example",async()=>{
+  const operations=JSON.parse(readFileSync(join(examples,"review-ops.json"),"utf8"));
+  const {report}=await runDiskTool("tools",{},new Uint8Array());
+  for(const op of ["card","setTopicCompletion"])assert.ok(Object.hasOwn(report.operations,op)&&Object.hasOwn(report.operationDetails,op));
+  const fresh=await runDiskTool("new",{},new Uint8Array());
+  const {output}=await runDiskTool("apply",{arguments:{baseRevision:"test",operationId:"review",operations}},await fresh.output!.bytes());
+  const bytes=await output!.bytes();
+  const {document}=await readProjectInput(bytes);
+  const {link,metric}=document.objects;
+  assert.ok(link.kind==="shape"&&link.content?.kind==="sticky"&&link.fill==="transparent"&&link.strokeWidth===0);
+  assert.ok(metric.kind==="shape"&&metric.content?.kind==="markdown"&&metric.label.includes("\\frac"));
+  const state=await runDiskTool("read",{arguments:{detail:"context",kind:"topic",query:"验收"}},bytes);
+  assert.equal((state.report.entries as {completed:boolean}[])[0].completed,true);
+});
+
 test("the portable skill prefers its own CLI unless only the desktop CLI supports native regions", t => {
   const folder = mkdtempSync(join(tmpdir(), "mg-skill-cli-"));
   t.after(() => rmSync(folder, {recursive: true, force: true}));
@@ -233,6 +277,10 @@ test("skill reads the directory, a single branch and referenced media across arc
     assert.equal(read("--map", "门禁上线计划"), "# 门禁上线计划\n\n- 上线排期\n- 验收分工\n");
     assert.equal(read("--map", "release-map", "--branch", "上线排期"), "# 上线排期\n\n- 本地部署\n- 试点联调\n- 正式上线\n");
     const selection = ["--map", "release-map", "--branch", "schedule", "--ids"];
+    const tasks = read(...selection, "--tasks", "--limit", "2");
+    assert.match(tasks, /^# \[ \] 上线排期 \[schedule\]/);
+    assert.match(tasks, /- \[x\] 2026-12-01 · 本地部署 \[prep\]/);
+    assert.match(read(...selection, "--tasks", "--offset", "2"), /^- \[ \] 2026-12-04 · 试点联调 \[pilot\]/);
     assert.match(read(...selection, "--limit", "2"), /\[prep\]\n\n… 续读 --offset 2/);
     assert.equal(read(...selection, "--offset", "2"), "- 试点联调 [pilot]\n- 正式上线 [launch]\n");
     const inventory = read("--assets");

@@ -350,8 +350,9 @@ function cardDraft(kind:CardKind,at:Point,label:string,fill:string):CardObject{
     cornerRadius:note?3:5,fill,stroke:note?"#be9b50":"#b7c5d9",strokeWidth:plain?0:1,
     label,content:{kind,fontSize:initialCardFontSizes[kind]}};
 }
-export function newCard(kind:CardKind,at:Point,source="",fill=kind==="sticky"?defaultStickyFill:defaultMarkdownFill):CardObject{
-  return fittedCard(cardDraft(kind,at,normalizeBreaks(source.replace(/^\uFEFF/,"")),fill));
+export function newCard(kind:CardKind,at:Point,source="",fill=kind==="sticky"?defaultStickyFill:defaultMarkdownFill,width?:number):CardObject{
+  const draft=cardDraft(kind,at,normalizeBreaks(source.replace(/^\uFEFF/,"")),fill);
+  return fittedCard(width===undefined?draft:{...draft,width});
 }
 const maxFittedStickyWidth=640;
 const pastedStickyMinimum={width:160,height:96};

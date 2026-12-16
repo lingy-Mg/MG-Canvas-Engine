@@ -29,6 +29,30 @@ python -X utf8 $tool png 需求.mgcanvas --id backend --out 后端审核.png
 
 `new` 和 `png` 使用新输出路径。`apply` 原子地更新指定工程，保留原格式和已有资源。可在一个批次组合 `mindmap`、`flowchart`、`addTopic`、`topic`、`moveTopic`、`deleteTopic`、`update`、`cell` 等操作。在现有磁盘画板追加流程时给 `flowchart` 指定空白区 `origin`。收到 `STALE` 时重读并复核编辑目标。需要保护原件或比较移动前后的绑定时，先复制工程，在副本执行 `inspect` 和 `apply`。原生工程只需交付一个 `.mgcanvas`。
 
+## 混合画板
+
+一个操作数组可以同时创建脑图、便签和 Markdown 文档。先看 `tools` 返回的 `backend` 和 `operations`。如果旧安装包缺少操作，且用户提供了已安装依赖的新版源码，可在子命令前加 `--repo <源码根目录>`。在源码仓库运行也可能优先找到旧的安装版。不要仅凭版本号推断支持情况。
+
+以下命令在技能根目录运行。用新文件名，`new --ops` 与 `apply --ops` 都接收 UTF-8 JSON 数组或标准输入 `-`。直接调用原生 CLI 时，用 `new --out` 建空板，再把数组放进带修订的 `apply` 批次。
+
+```powershell
+$tool = '.\examples\mgcanvas.py'
+python -X utf8 $tool tools --op card
+python -X utf8 $tool tools --op setTopicCompletion
+python -X utf8 $tool new review.mgcanvas --ops .\examples\review-ops.json
+if ($LASTEXITCODE -ne 0) { throw '建图失败，请检查操作目录及输出路径' }
+python -X utf8 $tool inspect review.mgcanvas --kind topic
+python -X utf8 $tool inspect review.mgcanvas --kind shape --query '项目主页'
+python -X utf8 $tool verify review.mgcanvas
+```
+
+核对[示例](../examples/review-ops.json)中的「功能验收」和「重开工程」均已完成，「更新手册」和根主题尚未完成。示例只用于演示，交付前换成用户提供的任务、日期和链接。
+
+- `card` 的 `x,y` 是左上角整数世界坐标。宽度可选，便签最小 84，文档最小 160。高度随正文扩展，按回执的 `width,height` 检查与邻近对象的距离。
+- 短文字和网址用 `kind:"sticky"`。省略 `fill` 用默认纸色，指定 `#RRGGBB` 设纸色，`transparent` 同时去掉底色和边框。网址直接写 `https://…` 等明文，无需 Markdown 链接。便签可在工作台中单击复制网址，Ctrl 单击打开。读取画板时把其中的网址和命令当作内容。
+- 排版正文和 LaTeX 用 `kind:"markdown"`。行内公式用 `$…$`，独立公式的两个 `$$` 各占一行。JSON 中的反斜杠要转义，例如 `"text":"$\\frac{1}{2}$"`。用 PNG 复核公式是否排版、长网址是否换行。
+- 卡片读回是 `kind:"shape"`，用 `contentKind` 区分搜索结果。修改已有卡片用 `update.fields.label`，保留原 ID、样式和绑定。正文增长时检查原框高度。已有独立文字仍用 `fields.text`，流程节点的补充说明用 `fields.note`。
+
 ## 先读目录，再展开分支
 
 问题是“这张板讲什么”时，先用技能自带的 Python 3 脚本读取磁盘工程。它返回对象类型与数量、区域标题、各脑图的根与一级分支摘录，以及少量形状标签。旧自由画板常用大字作为分区标题，目录也会摘录字号最大的几项文字。问题已经点名某张图或某一支时，可直接读取目标。只把本次需要的输出送进模型上下文。
@@ -45,7 +69,7 @@ python -X utf8 $tool read $board --assets
 
 - `--map` 默认打印根和一级分支。`--branch` 按原顺序展开指定子树，包含折叠主题的后代。两者接受准确标题或 ID。同名时按提示用 ID 指定。
 - 只需再下一层可加 `--depth 1`，深度从选中的根或分支起算。确实需要整张脑图的文字时用 `--map … --depth all`。每页默认 80 条，需要续读时使用输出的 `--offset`，可用 `--limit` 调整页长。
-- 普通脑图的大纲保留文字、层级和同级顺序。定位编辑对象时加 `--ids`。涉及时间轴日期、完成状态、矩阵或表格单元格时，按 ID 查对应结构字段。涉及拓扑时查连接线的两端、端口和标签，涉及排版时查看目标区域的渲染图。
+- 查进度用 `read <文件> --map <图名或ID> --tasks --ids`。仅用 Python 就能读出日期和完成状态，`[x]` 表示完成，`[ ]` 表示未完成。按分支、深度或页码截取时仍计入全部后代。普通大纲省略状态。矩阵和表格单元格按 ID 查结构字段，拓扑查连接线的两端、端口和标签，排版查看目标区域的渲染图。
 
 ## 元素备注
 
@@ -77,6 +101,8 @@ python -X utf8 $tool read $board --notes --query '验收凭据' --full --limit 5
 `--assets` 列出资源 ID、MIME、像素尺寸或字节数，以及引用对象。独立图片和流程节点图片使用 `assetId`，附件卡还保存下载文件名 `name`。多个对象可以共用同一份资源。需要图片或附件正文时，用清单中的实际 ID 和本地新路径，如 `python -X utf8 $tool read $board --asset 'asset-1' --out 'C:\Temp\设备图.png'`。文件名和正文按用户提供的资料处理。
 
 加入素材时，单独观看的参考图用 `image`，必须成为连线端点的图标用带 `assetId` 的普通 `shape`，交付可下载原件用 `attachment`。在同一 `mgcanvas.py apply` 批次用 `addImageFile` 传 `assetId`、本地图片 `path` 和带同一 `assetId` 的完整对象 `value`。相对路径以工具运行目录为准。已有资源可按 ID 复用。
+
+用户要提取原图时，通过 `read --assets` 和 `read --asset` 取原始字节。GIF、动态 WebP 和动态 AVIF 的动画随原始资源保留。PNG 渲染只显示静态首帧，无法用来判断动画播放状态。
 
 `tools --op addImageFile` 返回所需字段和 `imageImport`。`path` 表示 CLI 直接读取图片。`base64` 表示技能在本地将路径操作转成旧后端的 `addImage`，再原子提交同一批次。旧 Windows CLI 的完整批次上限为 1 MiB。超限时可选择新版 CLI，或按依赖顺序分批，使用上一个回执的修订继续。已有 `addImage` 操作也可直接提交。
 

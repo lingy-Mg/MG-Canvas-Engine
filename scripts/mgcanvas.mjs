@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { MIND_LAYOUTS } from "../core/document.ts";
 import { AssetVault } from "../features/image-assets.ts";
-import { arrangeSchema, executeBatch, CommandError, operationFields, readBoard, reject } from "../features/board-commands.ts";
+import { arrangeSchema, contentOperationDetails, executeBatch, CommandError, operationFields, readBoard, reject } from "../features/board-commands.ts";
 import { CONTEXT_FORMAT, readBoardContext } from "../features/board-context.ts";
 import {readBoardOutline} from "../features/board-outline.ts";
 import { canvasReadSchema } from "../platform/canvas-tools.ts";
@@ -31,6 +31,7 @@ const help={protocol:"mgcanvas-cli/1",usage:"node scripts/mgcanvas.mjs COMMAND -
   commands:flags,operations:operationFields,objectKinds:["shape","connector","mindmap","text","image","attachment","ink","path","table","section"],
   outline:"Board directory by default. --map ID|TITLE reads one level; --branch ID|TITLE reads a subtree. --depth N|all, --ids true, --limit N, --offset N, --rev REV. Markdown is in the markdown field.",
   operationDetails:{
+    ...contentOperationDetails,
     arrange:{inputSchema:arrangeSchema,
       align:"left/center/right/top/middle/bottom: align the selection bounds along one axis. Requires two movable units.",
       distribute:"distribute-x/distribute-y: at least three units. Keep the spatial extremes fixed; equalize edge gaps with the page's integer rounding.",

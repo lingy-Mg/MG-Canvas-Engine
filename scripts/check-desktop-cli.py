@@ -85,6 +85,15 @@ def verify(cli, gui, directory, check_png):
         capabilities = command("disk-tools")
         assert "elementNotes" in capabilities["project"]["features"]
         assert capabilities["operations"]["addImageFile"] == ["assetId", "path", "value"]
+        for name in ("card", "setTopicCompletion"):
+            assert capabilities["operationDetails"][name]["example"]["op"] == name
+        sample = ROOT / "skills/mg-canvas-diagrams/examples/review-ops.json"
+        review = directory / "发布检查.mgcanvas"
+        seed = command("new", "--out", review)
+        command("apply", "--file", review, "--batch", "-", payload={
+            "baseRevision": seed["revision"], "operationId": "review", "operations": json.loads(sample.read_bytes())})
+        tasks = command("read", "--file", review, "--stdin", payload={"detail":"context", "kind":"topic"})
+        assert {row["topicId"] for row in tasks["entries"] if row["completed"]} == {"reopen", "qa"}
         assert capabilities["png"]["region"] is True
         field_board = directory / "备注诊断.mgcanvas"
         manifest = {"format": "mg-canvas.project", "version": 3, "id": "diagnostics", "objects": [
