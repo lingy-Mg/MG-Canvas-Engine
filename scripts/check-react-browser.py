@@ -2907,7 +2907,8 @@ def verify_mindmap_completion(page, invoke):
     for kind, modules in (("svg", []), ("pdf", ["/app/mindmap-pdf.js"]),
                           ("pptx", ["/app/mindmap-pdf.js", "/app/mindmap-pptx.js"])):
         native_menu(page, "mind-export-" + kind)
-        expect(page.locator("#status")).to_contain_text("已导出脑图 · 完成计划." + kind)
+        # Autosave can replace the status line while the export notice is still visible.
+        expect(page.locator("#canvas-notice")).to_have_text("已导出脑图 · 完成计划." + kind)
         assert loaded_export_modules() == modules
         exports[kind] = bytes(page.evaluate("kind => desktopTestFiles.exports[kind]", kind))
     svg = ET.fromstring(exports["svg"])
