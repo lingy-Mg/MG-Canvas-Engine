@@ -2796,7 +2796,9 @@ def verify_mindmap_completion(page, invoke):
 
     def context_action(x, y, label):
         click_topic(x, y, button="right")
-        page.get_by_role("menuitem", name=label, exact=True).click()
+        item = page.get_by_role("menuitem", name=label, exact=True)
+        expect(item.locator("kbd")).to_have_text("Ctrl+Enter")
+        item.click()
         expect(canvas).to_be_focused()
 
     click_topic(216, 28.5, button="right")
@@ -2816,6 +2818,10 @@ def verify_mindmap_completion(page, invoke):
     check_tool_spacing(page)
     expect(panel.locator("#mind-panel-topic")).to_have_text("随访")
     expect(panel.locator("[data-scope]")).to_have_text(["主题", "分支", "整图"])
+    canvas.press("Control+Enter")
+    assert saved_flags() == {"leaf": True}
+    canvas.press("Control+NumpadEnter")
+    assert saved_flags() == {}
     arrange = page.locator('[data-desktop-menu="arrange"]')
     trigger = arrange.locator("summary")
     align = arrange.get_by_role("group", name="节点文字对齐")

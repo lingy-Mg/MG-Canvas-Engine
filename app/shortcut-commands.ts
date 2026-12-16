@@ -84,7 +84,7 @@ export function shortcutCommands(platform:ShortcutPlatform){
     ["mind-child","添加子主题","Tab"],["mind-sibling","添加同级主题","Enter"],["mind-edit","编辑主题文字","F2"],
     ["mind-fold","折叠或展开主题"],["mind-up","上移主题","Alt+ArrowUp"],["mind-down","下移主题","Alt+ArrowDown"],
     ["mind-done","退出脑图编辑","Escape",mind],["mind-before","在上方添加同级主题",undefined,mind],
-    ["mind-complete","切换主题完成状态",undefined,mind],["mind-whole","选择整张脑图",undefined,mind],
+    ["mind-complete","切换主题完成状态","Ctrl+Enter",mind],["mind-whole","选择整张脑图",undefined,mind],
     ["mind-outline","粘贴导入脑图",undefined,board],["outline-toggle","切换脑图与大纲视图",undefined,board|outline],
     ["outline-close","退出大纲","Escape",outline],["outline-locate","定位到脑图",undefined,outline],
     ["outline-complete","大纲中切换完成状态","Space",outline],

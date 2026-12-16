@@ -2770,7 +2770,7 @@ function openTopicMenu(ref:TopicRef,client:Point):boolean{
   items.push({key:"copy-markdown",label:"复制为 Markdown",run:runOnTopic(()=>void copyAsMarkdown(ref.mapId,ref.topicId))});
   if(ref.topicId===map.rootId)items.push({key:"to-markdown",label:"转换为 Markdown 文档",
     run:runOnTopic(()=>convertMarkdownObject(ref.mapId,"markdown"))});
-  items.push({key:"completion-separator",separator:true},{key:"completion",label:completion.label,
+  items.push({key:"completion-separator",separator:true},{key:"completion",label:completion.label,shortcut:shortcutLabel("mind-complete"),
     run:runOnTopic(()=>changeTopicCompletion(ref,completion.complete))});
   items.push({key:"layer-separator",separator:true,label:copyRange?"所选脑图的图层顺序":"整张脑图的图层顺序"},...arrangeItems(layerArrangeGroup));
   showArrange(canvas,items,"脑图节点操作",client);

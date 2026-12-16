@@ -31,6 +31,17 @@ test("each command has a stable ID, unambiguous defaults and can be rebound in e
     }
   }
 });
+test("Ctrl+Enter on either keyboard toggles completion only in the mind map",()=>{
+  const shortcuts=new Shortcuts("desktop");
+  for(const code of ["Enter","NumpadEnter"]){
+    const event=key("Enter",{code,ctrlKey:true});
+    assert.equal(shortcuts.match(event,scope.mind),"mind-complete");
+    assert.equal(shortcuts.match({...event,isComposing:true},scope.mind),undefined);
+    assert.equal(shortcuts.match(event,scope.canvas),undefined);
+    assert.equal(shortcuts.match(event,scope.outline),undefined);
+    assert.equal(shortcuts.match(key("Enter",{code}),scope.mind),"mind-sibling");
+  }
+});
 test("changing shared keys respects the current editor and retains unrelated aliases",()=>{
   const defaults=new Shortcuts("desktop");
   assert.equal(defaults.lookup("Tab",scope.mind),"mind-child");
