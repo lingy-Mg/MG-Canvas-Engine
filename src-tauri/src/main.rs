@@ -3,6 +3,8 @@
 #[cfg(windows)]
 mod collaboration;
 #[cfg(windows)]
+mod desktop_clipboard;
+#[cfg(windows)]
 mod desktop_documents;
 #[cfg(windows)]
 mod desktop_project;
@@ -97,6 +99,23 @@ mod workbench {
             "此命令仅供本地工作台使用。 / This command requires the local Map It Out workbench."
                 .into(),
         )
+    }
+
+    #[tauri::command]
+    async fn desktop_copy_image(webview: Webview, request: InvokeRequest<'_>) -> Result<(), String> {
+        authorize(&webview)?;
+        let InvokeBody::Raw(bytes) = request.body() else {
+            return Err("缺少图片原始数据。".into());
+        };
+        let mime = request
+            .headers()
+            .get("x-mgcanvas-format")
+            .and_then(|header| header.to_str().ok())
+            .ok_or("缺少图片格式。")?;
+        let owner = webview.window().hwnd().map_err(|e| e.to_string())?;
+        webview
+            .state::<super::desktop_clipboard::ImageClipboard>()
+            .write(owner.0, mime, bytes)
     }
 
     fn publish_minimized(webview: &Webview, minimized: bool) {
@@ -1606,6 +1625,7 @@ mod workbench {
         main.focus = false;
         let app = tauri::Builder::default()
             .manage(workbenches)
+            .manage(super::desktop_clipboard::ImageClipboard::default())
             .on_page_load(|webview, payload| {
                 if matches!(payload.event(), tauri::webview::PageLoadEvent::Started) {
                     if let Some(state) = webview.state::<Workbenches>().get(webview.label()) {
@@ -1691,7 +1711,8 @@ mod workbench {
                 desktop_bind_project,
                 desktop_open_project,
                 desktop_import_mindmap,
-                desktop_export_document
+                desktop_export_document,
+                desktop_copy_image
             ])
             .setup(move |app| {
                 let settings = ProjectSettings::for_app(app.path().app_local_data_dir().ok());

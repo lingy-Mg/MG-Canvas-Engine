@@ -8,6 +8,7 @@ import {clipboardPngFrame,scenePng,selectionSvg} from "./selection-image.ts";
 
 type CopySource={
   doc:BoardDocument;key:string;title:string;
+  original?:boolean;
   capture:()=>ClipboardFragment|undefined;
   scene:()=>Scene;
 };
@@ -20,6 +21,20 @@ function prepareCopy(source:CopySource,fragment:ClipboardFragment,signal:AbortSi
     signal.throwIfAborted();
     return canvasClipboardContents(fragment);
   });
+  const data:Record<string,Promise<Blob>>={
+    "text/plain":contents.then(({text})=>new Blob([text],{type:"text/plain"})),
+    "text/html":contents.then(({html})=>new Blob([html!],{type:"text/html"})),
+  };
+  if(source.original){
+    const {meta,bytes}=fragment.assets[0],mime=meta.mime;
+    const blob=Promise.resolve(new Blob([bytes],{type:mime}));
+    // A custom web format keeps the encoded bytes even when the browser
+    // sanitizes its matching standard image representation.
+    const images:Record<string,Promise<Blob>>={};
+    if(mime==="image/png"||ClipboardItem.supports?.(mime))images[mime]=blob;
+    if(ClipboardItem.supports?.("web "+mime))images["web "+mime]=blob;
+    return {...images,...data};
+  }
   const previews=contents.then(async()=>{
     await yieldTask();
     await document.fonts.ready;
@@ -35,11 +50,7 @@ function prepareCopy(source:CopySource,fragment:ClipboardFragment,signal:AbortSi
     if(svg)images["image/svg+xml"]=new Blob([selectionSvg(scene,source.title,frame,read)],{type:"image/svg+xml"});
     return images;
   });
-  const data:Record<string,Promise<Blob>>={
-    "text/plain":contents.then(({text})=>new Blob([text],{type:"text/plain"})),
-    "text/html":contents.then(({html})=>new Blob([html!],{type:"text/html"})),
-    "image/png":previews.then(images=>images["image/png"]),
-  };
+  data["image/png"]=previews.then(images=>images["image/png"]);
   if(svg)data["image/svg+xml"]=previews.then(images=>images["image/svg+xml"]);
   return data;
 }
@@ -61,6 +72,19 @@ export class SelectionClipboard{
     this.cancel();
     clearTimeout(this.expiry);
     this.previous=undefined;
+  }
+
+  async writeOriginal(fragment:ClipboardFragment,write:(bytes:Uint8Array,mime:string)=>Promise<void>){
+    this.dispose();
+    const task=this.active=new AbortController();
+    this.pending=fragment;
+    try{
+      const {meta,bytes}=fragment.assets[0];
+      await write(bytes,meta.mime);
+      return !task.signal.aborted;
+    }finally{
+      if(this.active===task)this.cancel();
+    }
   }
 
   async write(clipboard:Clipboard,source:CopySource){
@@ -92,7 +116,7 @@ export class SelectionClipboard{
         clearTimeout(this.expiry);
         this.expiry=setTimeout(()=>{this.previous=undefined;},10000);
       }
-      return "full";
+      return source.original&&Object.keys(data).length===2?"native":"full";
     }finally{
       if(this.active===task)this.cancel();
     }

@@ -118,6 +118,12 @@ def verify_desktop_animation(page, invoke):
     data = fixtures()
     meter(page)
     page.evaluate("""data => {
+      const bridge=window.__TAURI_INTERNALS__,invoke=bridge.invoke;
+      bridge.invoke=(cmd,args,options)=>{
+        if(cmd!=="desktop_copy_image")return invoke(cmd,args,options);
+        window.originalImage=[options.headers["x-mgcanvas-format"],btoa(String.fromCharCode(...new Uint8Array(args)))];
+        return Promise.resolve();
+      };
       window.copied=[{types:['image/png','image/gif'], async getType(type){
         const bytes=Uint8Array.from(atob(type==='image/gif'?data.animatedGif:data.png), c=>c.charCodeAt(0));
         return new Blob([bytes],{type});
@@ -130,6 +136,9 @@ def verify_desktop_animation(page, invoke):
     panel = page.locator("#mind-quick-panel")
     toggle = page.locator(".animation-toggle")
     expect(toggle).to_have_accessible_name("暂停动图")
+    page.locator("#canvas").press("Control+c")
+    page.wait_for_function("!!window.originalImage")
+    assert page.evaluate("originalImage") == ["image/gif", data["animatedGif"]]
     panel.get_by_role("button", name="暂停动图").click()
     expect(toggle).to_have_accessible_name("播放动图")
     frozen(page)

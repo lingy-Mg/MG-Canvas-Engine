@@ -140,7 +140,7 @@ import {createBookSwapPractice,practiceParent,welcomeHiddenKey,welcomeSeen,welco
 import {placePracticeGuide} from "./practice-guide-placement.ts";
 import { attachBridge, watchInspector } from "./cli-bridge.ts";
 import {attachDesktopBridge,bindDesktopProject,checkpointDesktop,closeDesktopProject,desktopProjectPreferences,desktopProjectUpdate,isNewNativeWindow,listDesktopDrafts,newDesktopProject,openDesktopFile,openDesktopMindMap,readDesktopDraft,readDesktopProjectData,saveDesktopExport,saveDesktopProject,setDesktopTheme,showDesktopProjectRecovery,usesNativeWorkspace,usesWindowsProjectFiles} from "./desktop-bridge.ts";
-import {desktopMaximized,isPracticeWindow,minimizeDesktopWindow,openNativeStickyLink,toggleDesktopMaximized} from "./desktop-bridge.ts";
+import {copyDesktopImage,desktopMaximized,isPracticeWindow,minimizeDesktopWindow,openNativeStickyLink,toggleDesktopMaximized} from "./desktop-bridge.ts";
 import type {DesktopFilePage} from "./react/workspace-ui.ts";
 import type {DesktopOpen,DesktopPreferenceChange,DesktopRecovery,DesktopSavedProject,DesktopSaveMode} from "./desktop-bridge.ts";
 import {androidClipboard,isAndroidApp,saveAndroidFile} from "./android-files.ts";
@@ -2887,6 +2887,7 @@ function objectMenu(id:Id,pinIndex?:number):MenuEntry[]{
   if(!context)items.push(...arrangeItems(layerArrangeGroup,hidden),{key:"layer-separator",separator:true,hidden});
   if(context&&!editor.selectionLocked)items.push(...contextPropertyItems(id,extra));
   if(!hidden){
+    if(editor.selectedIds.length===1&&editor.doc.objects[id]?.kind==="image")items.push(copySelectionItem("复制原图"));
     if(editor.selectedElementCount>1)items.unshift(...selectionImageMenu(),{key:"image-separator",separator:true});
     else items.push(...selectionImageMenu());
   }
@@ -5136,6 +5137,13 @@ listen(document,"cut",()=>selectionClipboard.cancel(),true);
 async function copyCanvasSelection(event?:ClipboardEvent){
   const {generation,doc,selectedIds,selectedTopics,hiddenIds}=editor;
   try{
+    const original=selectedIds.length===1&&doc.objects[selectedIds[0]]?.kind==="image";
+    if(original&&desktop){
+      const fragment=canvasClipboard();
+      if(fragment&&await selectionClipboard.writeOriginal(fragment,copyDesktopImage)&&generation===editor.generation)
+        clipboardStatus("已复制原图",!event);
+      return;
+    }
     const clipboard=navigator.clipboard;
     if(android||typeof clipboard?.write!=="function"||typeof ClipboardItem!=="function"){
       const fragment=canvasClipboard();
@@ -5150,11 +5158,11 @@ async function copyCanvasSelection(event?:ClipboardEvent){
     const ranges=topic?new Map([[topic.mapId,new Set([topic.topicId])]]):
       new Map(Array.from(selectedTopics,([id,topics])=>[id,new Set(topics)] as const));
     const key=JSON.stringify([title,vault.revision,editor.visibilityRevision,selectedIds,Array.from(ranges,([id,ids])=>[id,[...ids]])]);
-    const result=await selectionClipboard.write(clipboard,{doc,key,title,capture:canvasClipboard,
+    const result=await selectionClipboard.write(clipboard,{doc,key,title,original,capture:canvasClipboard,
       scene:()=>selectionScene(doc,selectedIds,hiddenIds,ranges,doc===editor.doc&&hiddenIds===editor.hiddenIds?projector:undefined)});
     if(!result||generation!==editor.generation)return;
     const nodes=topic||ranges.size&&selectedIds.every(id=>ranges.has(id));
-    const message=nodes?"已复制脑图节点":"已复制所选对象";
+    const message=original?"已复制原图":nodes?"已复制脑图节点":"已复制所选对象";
     clipboardStatus(result==="native"?"已复制对象和文字，图片不可用":message,!event||result==="native");
   }catch(error){if(editor.generation===generation)clipboardFailure("复制失败",error,true);}
 }

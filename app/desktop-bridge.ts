@@ -169,6 +169,9 @@ export async function openDesktopMindMap():Promise<File|undefined>{
   const name=new TextDecoder("utf-8",{fatal:true}).decode(bytes.subarray(0,line));
   return new File([bytes.subarray(line+1)],name);
 }
+export function copyDesktopImage(bytes:Uint8Array,mime:string){
+  return invoke<void>("desktop_copy_image",bytes,{headers:{"x-mgcanvas-format":mime}});
+}
 export function saveDesktopExport(bytes:Uint8Array,format:MindMapExportFormat|"md"|"png"|"html"|"mgcanvas"|"mgcanvas-editable"|"attachment",title:string){
   const name=title.toWellFormed();
   const suggestedName=format==="attachment"?name:Array.from(name).slice(0,120).join("");

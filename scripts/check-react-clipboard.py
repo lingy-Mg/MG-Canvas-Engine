@@ -9,7 +9,7 @@ import subprocess
 from playwright.sync_api import expect, sync_playwright
 from workspace_browser_controls import open_header_disclosure
 from project_test_utils import project_payload
-from animated_images_browser import verify_animated_clipboard
+from animated_images_browser import fixtures, verify_animated_clipboard
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -21,6 +21,7 @@ HOOK = r"""(() => {
     const blobs = await Promise.all(item.types.map(type=>item.getType(type)));
     if (window.qaRejectImages && item.types.includes('image/png')) throw Error('images not supported');
     const data = Object.fromEntries(item.types.map((type,i)=>[type,blobs[i]]));
+    window.qaBlobs = data;
     if (data['image/png']) window.qaPng = data['image/png'];
     if (data['image/svg+xml']) window.qaSvg = await data['image/svg+xml'].text();
     if (data['text/plain']) window.qaClipboardText = await data['text/plain'].text();
@@ -450,6 +451,19 @@ def verify(page):
     assert copied["kind"] == "image"
     assert (copied["width"], copied["height"]) == (source["objects"]["qa-picture"]["width"], source["objects"]["qa-picture"]["height"])
     image_contents = page.evaluate("qaCopy()")
+    def original_bytes(mime):
+        return page.evaluate("""async mime=>{
+            const data=qaBlobs[mime]??qaBlobs["web "+mime];
+            return btoa(String.fromCharCode(...new Uint8Array(await data.arrayBuffer())));
+        }""", mime)
+
+    # The object is 112 × 70 on the canvas, the asset is 8 × 5.
+    assert original_bytes("image/png") == encoded
+    assert "image/svg+xml" not in image_contents["types"]
+    canvas.press("Shift+F10")
+    page.get_by_role("menuitem",name="复制原图").click()
+    page.evaluate("qaWrite")
+    assert original_bytes("image/png") == encoded
     assert "图片" in image_contents["text"] and "MG-CANVAS-CLIPBOARD" not in image_contents["text"]
     undo()
     assert paste(image_contents["text"], html=image_contents["html"], image="PHN2Zy8+", mime="image/svg+xml")
@@ -462,6 +476,14 @@ def verify(page):
         page.locator("#project-export").click()
     assert project_payload(downloaded.value.path().read_bytes())["assets"][pasted["assetId"]] == encoded
     undo()
+    originals = fixtures()
+    for mime, name in [("image/jpeg","jpeg"), ("image/gif","animatedGif"), ("image/webp","animatedWebp")]:
+        assert paste("", image=originals[name], mime=mime)
+        expect(status).to_contain_text("图片已嵌入")
+        result = page.evaluate("qaCopy()")
+        assert "image/png" not in result["types"] and "image/svg+xml" not in result["types"]
+        assert original_bytes(mime) == originals[name]
+        undo()
     bounds = canvas.bounding_box()
     page.mouse.move(bounds["x"] + 358, bounds["y"] + 224)
     assert paste("不要建立第二对象", image=encoded, mime="image/png")
