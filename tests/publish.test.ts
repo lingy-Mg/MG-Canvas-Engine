@@ -21,6 +21,8 @@ test("release job requires three matching packages and checksums before creating
   {skip: !existsSync(bash)}, t => {
     const workflow = readFileSync(new URL("../.github/workflows/windows.yml", import.meta.url), "utf8").replaceAll("\r\n", "\n");
     const publish = workflow.split("\n  publish:\n")[1];
+    assert.doesNotMatch(workflow, /^\s*sdkmanager\s/m, "Ubuntu runners do not put sdkmanager on PATH");
+    assert.match(workflow, /ANDROID_NDK_HOME/);
     assert.match(publish, /needs: \[verify, sign-android, macos\]/);
     const script = publish.split("        run: |\n")[1].replace(/^          /gm, "");
     const cwd = mkdtempSync(join(tmpdir(), "mg-release-"));
