@@ -498,6 +498,26 @@ def verify_canvas_focus(page):
     expect(page.locator("#tool-select")).to_have_attribute("aria-pressed", "true")
 
 
+def verify_shape_default(page):
+    tool = page.locator("#tool-shapes")
+    palette = page.locator("#shape-palette")
+    tool.click()
+    expect(palette).to_be_visible()
+    expect(page.locator("#shape-process")).to_have_attribute("aria-pressed", "true")
+    page.locator("#canvas").click(position={"x": 510, "y": 250})
+    expect(palette).to_be_hidden()
+    placed, = page.evaluate("""async () => (await mgCanvasTools.callTool('canvas_read',
+        {scope: 'selection', detail: 'full'})).structuredContent.objects""")
+    assert placed["object"]["shape"] == "rect"
+    page.locator("#undo").click()
+    tool.click()
+    page.locator("#shape-decision").click()
+    expect(page.locator("#shape-decision")).to_have_attribute("aria-pressed", "true")
+    tool.click()
+    expect(palette).to_be_hidden()
+    expect(page.locator("#tool-select")).to_have_attribute("aria-pressed", "true")
+
+
 def verify_right_pan(page):
     seed = {"format": "mg-canvas.project", "version": 3, "id": "right-pan-qa", "objects": [
         {"id": "node", "kind": "shape", "at": {"x": 0, "y": 0}, "width": 160, "height": 100, "label": "流程"},
@@ -783,6 +803,7 @@ def verify(context, url):
     assert payloads[0] == expected["assets"]["asset-1"]
     assert base64.b64decode(payloads[1]).startswith(b"\x89PNG\r\n\x1a\n")
     verify_sticky_escape(page)
+    verify_shape_default(page)
     assert not errors, errors
     page.close()
 
@@ -1027,6 +1048,8 @@ def verify_native_shell(page):
     page.locator("#tool-shapes").click()
     expect(canvas).to_be_focused()
     verify_dock_keys(page, "shape-palette", ["R", "L"])
+    expect(page.locator("#shape-process")).to_have_attribute("aria-pressed", "true")
+    page.keyboard.press("Escape")
     page.keyboard.press("r")
     expect(page.locator("#shape-process")).to_have_attribute("aria-pressed", "true")
     page.keyboard.press("l")

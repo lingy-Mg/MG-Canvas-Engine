@@ -285,7 +285,6 @@ const inkTools=inkToolbar(ui,focusCanvas=>{updateChrome();if(focusCanvas)canvas.
 const erasedInk=new Map<Id,BoardObject>();
 let mindDraft:TopicDraft|undefined;
 let committingTopic:MindMap|undefined;
-let paletteOpen=false;
 let width=0,height=0,ratio=1;
 let fitPending=true;
 type WorkspacePanel="layers";
@@ -1193,7 +1192,7 @@ function updateChrome() {
   desktopProperties?.syncVisibility();
   const drawing=paths.mode==="draw",editingAnchors=paths.mode==="anchors";
   // Keep the selection for Escape, but do not offer commands against the old object while placing a new one.
-  const pause=desktop&&!textOverlay.active&&(paletteOpen||drawing||inkArmed||textArmed||mind.armed||Boolean(flow.mode)||editor.tool==="hand");
+  const pause=desktop&&!textOverlay.active&&(drawing||inkArmed||textArmed||mind.armed||Boolean(flow.mode)||editor.tool==="hand");
   if(selectionToolsPaused!==pause){
     selectionToolsPaused=pause;
     viewport.toggleAttribute("data-placing",pause);
@@ -1218,7 +1217,7 @@ function updateChrome() {
   const multiLabel=multiSelect?"完成多选":"多选";
   ui.patch("tool-multi",{selected:multiSelect,caption:multiSelect?"完成":"多选",title:multiLabel,"aria-label":multiLabel});
   ui.patch("compact-multi",{selected:multiSelect,title:multiLabel,"aria-label":multiLabel});
-  setPressed("tool-select",!multiSelect&&editor.tool==="select"&&!drawing&&!inkArmed&&!textArmed&&!flow.mode&&!mind.armed&&(desktop?!paletteOpen:!mind.active));
+  setPressed("tool-select",!multiSelect&&editor.tool==="select"&&!drawing&&!inkArmed&&!textArmed&&!flow.mode&&!mind.armed&&(desktop||!mind.active));
   const hand=editor.tool==="hand"&&!textArmed;
   setPressed("tool-hand",hand);
   setPressed("tool-connect",flow.mode==="connect");
@@ -1228,8 +1227,10 @@ function updateChrome() {
     ui.patch("connect-snap",{selected:opts.snap,disabled});
     for(const [key] of connectionMenus)ui.patch("connect-"+key,{value:opts[key],disabled:disabled||key==="arrowhead"&&opts.arrow==="none"});
   }
-  const choosingShape=paletteOpen||desktop&&Boolean(flow.mode&&flow.mode!=="connect");
-  setPressed("tool-shapes",Boolean(flow.mode&&flow.mode!=="connect")||desktop&&paletteOpen);
+  const choosingShape=Boolean(flow.shapeTool);
+  ui.patch("tool-shapes",{selected:choosingShape,"aria-expanded":choosingShape});
+  ui.patch("shape-palette",{hidden:!choosingShape});
+  for(const kind of shapeModes)setPressed("shape-"+kind,flow.mode===kind);
   setPressed("tool-mind",mind.armed||!desktop&&mind.active);
   const focused=mind.selected, map=focused&&getMap(editor,focused.mapId), topic=map&&focused?map.topics[focused.topicId]:undefined;
   const scope=map&&topic?topicStructureView(map,topic.id):undefined;
@@ -1248,9 +1249,6 @@ function updateChrome() {
   ui.patch("mind-grid-column-control",{hidden:!grid});
   ui.patch("mind-grid-columns",{value:String(scope?.structureOptions?.gridColumns??""),disabled:textOverlay.active});
   ui.patch("mind-fold",{hidden:!topic?.childIds.length,caption:topic?.collapsed?"展开":"折叠"});
-  ui.patch("tool-shapes",{"aria-expanded":choosingShape});
-  ui.patch("shape-palette",{hidden:!choosingShape});
-  if(desktop)for(const kind of shapeModes)setPressed("shape-"+kind,flow.mode===kind);
   const box=selectionBox();
   const selectedPin=flow.selectedWaypoint;
   const selectedObject=editor.selectedIds.length===1&&editor.selection?editor.doc.objects[editor.selection]:undefined;
@@ -1303,7 +1301,7 @@ function updateChrome() {
   // Passive selection hints belong in the property header. Keep live drawing and drag feedback on canvas.
   const passive=desktop&&!!selectedObject&&!hand&&!space&&!inkArmed&&!textArmed&&!mind.armed&&!paths.mode&&
     !flow.working&&!flow.mode&&!editor.busy&&!textOverlay.active&&!downstream.hint&&!selectedPin&&!editor.editingGroup;
-  ui.patch("flow-help",{hidden:!guidance||passive||desktop&&paletteOpen,caption:guidance});
+  ui.patch("flow-help",{hidden:!guidance||passive,caption:guidance});
   if(desktop)ui.patch("mind-panel-title",{title:passive?guidance:undefined});
   setPressed("tool-text",textArmed&&!tableArmed&&!cardArmed&&!sectionArmed);
   setPressed("tool-document",cardArmed==="markdown");
@@ -3574,7 +3572,7 @@ listen(document,"keydown",event=>{
     if(textArmed)armText(false);
     else if(mind.pointer){mind.cancelPointer();refreshMind();}
     else if(mind.armed||mind.active)exitMind();
-    else if(flow.mode||flow.working||paletteOpen)setFlowMode();
+    else if(flow.mode||flow.working)setFlowMode();
     else if(editor.busy)editor.cancel();else editor.select();
     dismissCanvasPanel();return;
   }
@@ -3650,10 +3648,8 @@ for(const [key,,values] of connectionMenus)ui.on("connect-"+key,"change",event=>
   updateChrome();invalidate();
 });
 ui.on("tool-shapes","click",()=>{
-  const next=!paletteOpen&&(!desktop||!flow.mode||flow.mode==="connect");
-  setInkMode(false);exitMind();armText(false);setFlowMode();paletteOpen=next;
-  if(desktop)editor.setTool("select");
-  updateChrome();invalidate();
+  setFlowMode(flow.shapeTool?undefined:"process");
+  canvas.focus({preventScroll:true});
 });
 for(const mode of shapeModes)ui.on("shape-"+mode,"click",()=>{
   setFlowMode(mode);canvas.focus({preventScroll:true});
@@ -3661,7 +3657,7 @@ for(const mode of shapeModes)ui.on("shape-"+mode,"click",()=>{
 function setFlowMode(mode?:FlowMode){
   paths.cancel();
   if(mode){setInkMode(false);exitMind();armText(false);}
-  paletteOpen=false;flow.setMode(mode);
+  flow.setMode(mode);
   if(mode){editor.cancel();editor.setTool("select");}
   updateChrome();invalidate();
 }
@@ -3674,7 +3670,7 @@ ui.on("tool-section","click",()=>{armText(!sectionArmed,"section");canvas.focus(
 function armText(active:boolean,kind:"text"|"table"|"section"|CardKind="text"){
   if(active){paths.cancel();setInkMode(false);}
   if(active&&textOverlay.active)textOverlay.close();
-  if(active){editor.cancel();flow.cancel(true);mind.reset();paletteOpen=false;}
+  if(active){editor.cancel();flow.cancel(true);mind.reset();}
   tableArmed=active&&kind==="table";sectionArmed=active&&kind==="section";
   cardArmed=active&&(kind==="sticky"||kind==="markdown")?kind:undefined;
   textArmed=active;textPointer=undefined;
