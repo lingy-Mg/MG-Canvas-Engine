@@ -161,7 +161,9 @@ import {bindPropertyForm,propertyWidget} from "./property-view.ts";
 import {createViewportFrameRequest,observeViewportSize} from "./viewport-lifecycle.ts";
 import {chooseRecovery as chooseDialog} from "./recovery-dialog.ts";
 import {BoardDownloads} from "./board-downloads.ts";
-import {BOARD_PNG_SCALES,boardPngFrame,paintBoardPng} from "./png-render.ts";
+import {BOARD_PNG_SCALES,boardPngFrame} from "./png-render.ts";
+import {selectionScene} from "../scene/selection.ts";
+import {copySelectionImage,scenePng,selectionSvg} from "./selection-image.ts";
 import {renderBoardHtml} from "./html-export.ts";
 import type {WorkspaceUI,LayerEntry,MenuEntry} from "./react/workspace-ui.ts";
 
@@ -2711,13 +2713,14 @@ function openTopicMenu(ref:TopicRef,client:Point):boolean{
   const map=getMap(editor,ref.mapId),topic=map?.topics[ref.topicId];
   if(!map||!topic||editor.isLocked(map.id)||editor.isHidden(map.id))return false;
   const ids=editor.selectedIds,ranges=editor.selectedTopics;
-  const copyRange=editor.selectedElementCount>1&&ranges.get(ref.mapId)?.has(ref.topicId)&&ids.every(id=>ranges.has(id));
-  dismissArrange();if(!copyRange)enterMind(ref);
+  const keepSelection=ids.includes(ref.mapId)&&!mind.selected&&(ranges.get(ref.mapId)?.has(ref.topicId)??true);
+  const copyRange=keepSelection&&editor.selectedElementCount>1&&ids.every(id=>ranges.has(id));
+  dismissArrange();if(!keepSelection)enterMind(ref);
   const generation=editor.generation,completion=topicCompletionAction(map,topic);
   const runOnTopic=(run:()=>void)=>()=>{
     dismissArrange(true);
     if(generation!==editor.generation)return;
-    if(copyRange)enterMind(ref);
+    if(keepSelection)enterMind(ref);
     run();
   };
   const items:MenuEntry[]=([["cut","剪切节点"],["copy","复制节点"],["paste","粘贴为子节点"]] as const).map(([action,label])=>({
@@ -2731,7 +2734,7 @@ function openTopicMenu(ref:TopicRef,client:Point):boolean{
       dismissArrange(true);
       if(generation===editor.generation&&ids===editor.selectedIds&&ranges===editor.selectedTopics)void topicClipboardAction("copy",ref,true);
     }});
-  items.push(noteMenuItem({objectId:ref.mapId,topicId:ref.topicId},topic.note));
+  items.push(...selectionImageMenu(),noteMenuItem({objectId:ref.mapId,topicId:ref.topicId},topic.note));
   items.push({key:"copy-markdown",label:"复制为 Markdown",run:runOnTopic(()=>void copyAsMarkdown(ref.mapId,ref.topicId))});
   if(ref.topicId===map.rootId)items.push({key:"to-markdown",label:"转换为 Markdown 文档",
     run:runOnTopic(()=>convertMarkdownObject(ref.mapId,"markdown"))});
@@ -2820,6 +2823,22 @@ function contextPropertyItems(id:Id,extra:MenuEntry[]):MenuEntry[]{
   }});
   return items;
 }
+function selectionImageMenu():MenuEntry[]{
+  const {generation,selectedIds,selectedTopics,doc}=editor;
+  const run=(action:"copy"|"export",format:"png"|"svg")=>()=>{
+    dismissArrange(true);
+    if(generation!==editor.generation||doc!==editor.doc||selectedIds!==editor.selectedIds||selectedTopics!==editor.selectedTopics)return;
+    void selectionImage(action,format);
+  };
+  return [
+    {key:"copy-selection-png",label:"复制为 PNG",run:run("copy","png")},
+    {key:"copy-selection-svg",label:"复制为 SVG",run:run("copy","svg")},
+    {key:"export-selection",label:"导出选区",children:[
+      {key:"export-selection-png",label:"导出为 PNG…",run:run("export","png")},
+      {key:"export-selection-svg",label:"导出为 SVG…",run:run("export","svg")},
+    ]},
+  ];
+}
 function objectMenu(id:Id,pinIndex?:number):MenuEntry[]{
   activateSelectionTool();
   const hidden=editor.isHidden(id);
@@ -2835,6 +2854,10 @@ function objectMenu(id:Id,pinIndex?:number):MenuEntry[]{
     run:end(()=>{if(!lockControlsBusy()&&editor.generation===generation&&editor.selectedIds===selectedIds)deleteBoardSelection(editor);})};
   if(!context)items.push(...arrangeItems(layerArrangeGroup,hidden),{key:"layer-separator",separator:true,hidden});
   if(context&&!editor.selectionLocked)items.push(...contextPropertyItems(id,extra));
+  if(!hidden){
+    if(editor.selectedElementCount>1)items.unshift(...selectionImageMenu(),{key:"image-separator",separator:true});
+    else items.push(...selectionImageMenu());
+  }
   const item=objectById(editor.doc,id);
   const pen=!hidden&&item?.kind==="ink"&&selectedIds.length===1;
   if(pen)items.push({key:"duplicate-ink",label:"复制笔迹",disabled:editor.selectionLocked,
@@ -5699,7 +5722,60 @@ ui.on("project-export-markdown","click",()=>void exportBoardMarkdownFile());
 ui.on("project-export-html","click",()=>void exportBoardHtmlFile());
 
 const pngScale=required<HTMLSelectElement>("png-export-scale");
-let pngPlan:{doc:BoardDocument;scene:ReturnType<typeof buildScene>;bounds:ReturnType<typeof groupBounds>;hidden:ReadonlySet<Id>}|undefined;
+let pngPlan:{doc:BoardDocument;scene:ReturnType<typeof buildScene>;bounds:ReturnType<typeof groupBounds>;hidden:ReadonlySet<Id>;selectionKey?:string}|undefined;
+function openPngDialog(scene:ReturnType<typeof buildScene>,selectionKey?:string){
+  pngPlan={doc:editor.doc,scene,bounds:groupBounds(scene),hidden:editor.hiddenIds,selectionKey};
+  pngScale.value="1";
+  present(()=>{
+    ui.patch("png-export-title",{caption:selectionKey?"导出选区为 PNG":"导出画板为 PNG"});
+    showPngSize();
+  });
+  pngDialog.showModal();
+  pngScale.focus();
+}
+async function selectionImage(action:"copy"|"export",format:"png"|"svg"){
+  if(!canUseMindMapFile()||importsBusy()||root.querySelector("dialog[open]"))return;
+  const {doc,generation,selectedIds,selectedTopics,hiddenIds}=editor,topic=singleTopicSelection();
+  const ranges=topic?new Map([[topic.mapId,new Set([topic.topicId])]]):selectedTopics;
+  const title=currentBoardTitle()+"-选区";
+  const current=()=>!lifetime.signal.aborted&&generation===editor.generation;
+  const prepare=async()=>{
+    await document.fonts.ready;
+    if(!current()||doc!==editor.doc||hiddenIds!==editor.hiddenIds)throw new Error("画板已更新，请重新选择。");
+    const scene=selectionScene(doc,selectedIds,hiddenIds,ranges);
+    if(!scene.length)throw new Error("请先选中可见对象。");
+    return scene;
+  };
+  const render=async()=>{
+    const scene=await prepare(),frame=boardPngFrame(groupBounds(scene),1);
+    if(format==="png")return scenePng(scene,frame,id=>vault.get(id),false);
+    return new Blob([selectionSvg(scene,title,frame,id=>vault.get(id))],{type:"image/svg+xml"});
+  };
+  try{
+    if(action==="copy"){
+      const message=await copySelectionImage(format,render,writePlainClipboard);
+      if(current())clipboardStatus(message,true);
+      return;
+    }
+    const key=JSON.stringify([selectedIds,Array.from(ranges,([id,range])=>[id,[...range]]),[...hiddenIds]]);
+    if(format==="png"){
+      const scene=await prepare();
+      if(canUseMindMapFile()&&!root.querySelector("dialog[open]"))openPngDialog(scene,key);
+      return;
+    }
+    choosingDesktopFile=true;updateStatus();
+    try{
+      const svg=await render();
+      const bytes=desktop?new Uint8Array(await svg.arrayBuffer()):undefined;
+      if(!current())return;
+      const name=bytes?await saveDesktopExport(bytes,"svg",title):
+        await boardDownloads.download(doc,"svg-selection:"+key,svg.type,exportFileStem(title)+".svg",()=>svg);
+      if(name&&current())clipboardStatus("已导出 SVG · "+name,true);
+    }finally{choosingDesktopFile=false;updateStatus();}
+  }catch(error){
+    if(current())clipboardFailure((action==="copy"?"复制":"导出")+"选区失败",error,true);
+  }
+}
 function selectedPngFrame(){
   const scale=BOARD_PNG_SCALES.find(scale=>String(scale)===pngScale.value);
   return scale&&pngPlan?boardPngFrame(pngPlan.bounds,scale):undefined;
@@ -5718,11 +5794,7 @@ ui.on("project-export-png","click",async ()=>{
   if(lifetime.signal.aborted||generation!==editor.generation||!canUseMindMapFile()||importsBusy()||root.querySelector("dialog[open]"))return;
   const {doc,hiddenIds:hidden}=editor;
   const scene=buildScene(hidden.size?{...doc,order:doc.order.filter(id=>!hidden.has(id))}:doc);
-  pngPlan={doc,scene,bounds:groupBounds(scene),hidden};
-  pngScale.value="1";
-  present(showPngSize);
-  pngDialog.showModal();
-  pngScale.focus();
+  openPngDialog(scene);
 });
 ui.on("png-export-scale","change",showPngSize);
 ui.on("png-export-cancel","click",()=>pngDialog.close());
@@ -5737,9 +5809,9 @@ listen(required("png-export-form"),"submit",async event=>{
     pngExportStatus("画板内容已更新，请关闭窗口后重新导出。");
     return;
   }
-  const generation=editor.generation,title=currentBoardTitle();
+  const generation=editor.generation,title=currentBoardTitle()+(plan.selectionKey?"-选区":"");
   const isCurrent=()=>!lifetime.signal.aborted&&generation===editor.generation;
-  const key=JSON.stringify(["png",frame.scale,...hidden]);
+  const key=plan.selectionKey?"png-selection:"+frame.scale+":"+plan.selectionKey:JSON.stringify(["png",frame.scale,...hidden]);
   const file=(exportFileStem(title)||"画板")+".png";
   choosingDesktopFile=true;
   ui.patch("png-export-scale",{disabled:true});
@@ -5751,9 +5823,7 @@ listen(required("png-export-form"),"submit",async event=>{
     const repeat=desktop?undefined:boardDownloads.repeat(doc,key,file);
     if(repeat)name=await repeat;
     else{
-      const output=document.createElement("canvas");
-      const {png}=await paintBoardPng(output,scene,id=>vault.get(id),frame,frame.scale)
-        .finally(()=>{output.width=output.height=1;});
+      const png=await scenePng(scene,frame,id=>vault.get(id),!plan.selectionKey);
       if(desktop){
         const bytes=new Uint8Array(await png.arrayBuffer());
         if(!isCurrent())return;

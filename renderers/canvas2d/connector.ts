@@ -3,7 +3,7 @@ import type {Point} from "../../core/geometry.ts";
 import type {ConnectorArrows} from "../../scene/connector-arrows.ts";
 
 // Fit complete repeats between two painted ends so an arrowhead never sits in a gap.
-function dashLengths(points:readonly Point[],width:number,pattern:Connector["linePattern"]){
+export function dashLengths(points:readonly Point[],width:number,pattern:Connector["linePattern"]){
   if(!pattern||pattern==="solid")return;
   let length=0;
   for(let i=1;i<points.length;i++)length+=Math.hypot(points[i].x-points[i-1].x,points[i].y-points[i-1].y);

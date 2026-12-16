@@ -1,9 +1,12 @@
 import {DEFAULT_SHAPE_STROKE} from "../core/document.ts";
-import type {Point} from "../core/geometry.ts";
-import {textFallback,nodeFont,topicMeasureContext} from "../platform/text-metrics.ts";
-import {canvasThemes} from "../platform/theme.ts";
-import type {DrawGroup,Primitive} from "../scene/board.ts";
-import {nodeTextRuns} from "./canvas2d/node-text.ts";
+import type {Box,Point} from "../core/geometry.ts";
+import {textFallback,standaloneFont,topicMeasureContext} from "../platform/text-metrics.ts";
+import {canvasThemes,standaloneInk} from "../platform/theme.ts";
+import {cardInk} from "../features/card-content.ts";
+import {inkSegmentHull} from "../features/ink.ts";
+import type {DrawGroup,Primitive,Scene} from "../scene/board.ts";
+import {NodeLabelPainter} from "./canvas2d/node-text.ts";
+import {dashLengths} from "./canvas2d/connector.ts";
 import {topicBranchProfile,traceBranchTaper} from "./topic-branch.ts";
 
 const entities:Record<string,string>={"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"};
@@ -11,13 +14,23 @@ export const svgText=(text:string)=>text.toWellFormed().replace(/[\u0000-\u0008\
   .replace(/[&<>"]/g,ch=>entities[ch]);
 const coordinate=(n:number)=>Number(n.toFixed(4));
 const point=({x,y}:Point)=>`${coordinate(x)} ${coordinate(y)}`;
+// Legacy boards allow arbitrary strings for canvas colors. SVG paint also
+// accepts external references, which must never be carried into the file.
+const paint=(value:string)=>/^(?:#[a-f\d]{3,8}|[a-z]+|(?:rgba?|hsla?|hwb)\([\d\s.,%+\-/a-z]+\))$/i.test(value.trim())?value.trim():"none";
 
-function topicPath(item:Extract<Primitive,{kind:"path"}>){
-  const color=svgText(item.color),width=coordinate(item.width);
-  const style=`fill="none" stroke="${color}" stroke-width="${width}"`;
+function svgPath(item:Extract<Primitive,{kind:"path"}>){
+  const color=paint(item.color),width=coordinate(item.width);
+  const fill=item.closed&&item.fill?svgText(item.fill):"none";
+  const style=`fill="${fill}" stroke="${color}" stroke-width="${width}"`;
+  if(item.arrow!==undefined){
+    const shaft=item.arrows?.shaft??item.points,dash=dashLengths(shaft,item.width,item.linePattern);
+    const pattern=dash?` stroke-dasharray="${dash.map(coordinate).join(" ")}"`:"";
+    return `<polyline points="${shaft.map(point).join(" ")}" ${style}${pattern} stroke-linecap="${item.arrows&&!dash?"butt":"round"}" stroke-linejoin="round"/>`+
+      (item.arrows?.heads??[]).map(head=>`<polygon points="${head.map(point).join(" ")}" fill="${color}"/>`).join("");
+  }
   if(item.segments?.length){
     const commands=item.segments.map(({to,controls})=>controls?`C ${point(controls.c1)} ${point(controls.c2)} ${point(to)}`:`L ${point(to)}`);
-    return `<path d="M ${point(item.segments[0].from)} ${commands.join(" ")}" ${style} stroke-linecap="round" stroke-linejoin="round"/>`;
+    return `<path d="M ${point(item.segments[0].from)} ${commands.join(" ")}${item.closed?" Z":""}" ${style} fill-rule="evenodd" stroke-linecap="round" stroke-linejoin="round"/>`;
   }
   if(!item.curved)return `<polyline points="${item.points.map(point).join(" ")}" ${style} stroke-linecap="round" stroke-linejoin="round"/>`;
   const [a,b,c,d]=item.points;
@@ -37,12 +50,22 @@ function topicPath(item:Extract<Primitive,{kind:"path"}>){
   return path?curve+`<path fill="${color}" d="${path.trimEnd()}"/>`:curve;
 }
 
-function topicBox(item:Extract<Primitive,{kind:"box"}>){
+function rotate(box:Box,content:string){
+  if(!box.rotation)return content;
+  const center={x:box.at.x+box.width/2,y:box.at.y+box.height/2};
+  return `<g transform="rotate(${coordinate(box.rotation*180/Math.PI)} ${point(center)})">${content}</g>`;
+}
+function svgBox(item:Extract<Primitive,{kind:"box"}>){
   const {at,width,height}=item.box,{underline}=item;
-  const weight=item.strokeWidth??DEFAULT_SHAPE_STROKE,stroke=svgText(item.stroke);
+  const weight=item.strokeWidth??DEFAULT_SHAPE_STROKE,stroke=paint(item.stroke);
   const radius=Math.min(item.radius,width/2,height/2);
+  if(item.shape!=="rect"){
+    const {x,y}=at,vertices=[{x:x+width/2,y},...(item.shape==="diamond"?
+      [{x:x+width,y:y+height/2},{x:x+width/2,y:y+height},{x,y:y+height/2}]:[{x:x+width,y:y+height},{x,y:y+height}])];
+    return rotate(item.box,`<polygon points="${vertices.map(point).join(" ")}" fill="${paint(item.fill)}" stroke="${stroke}" stroke-width="${weight}" stroke-linejoin="round"/>`);
+  }
   const frame=`<rect x="${coordinate(at.x)}" y="${coordinate(at.y)}" width="${coordinate(width)}" height="${coordinate(height)}" `+
-    `rx="${coordinate(radius)}" fill="${item.fill==="transparent"?"none":svgText(item.fill)}"`;
+    `rx="${coordinate(radius)}" fill="${item.fill==="transparent"?"none":paint(item.fill)}"`;
   if(underline){
     const fill=item.fill==="transparent"?"":frame+"/>";
     if(weight===0)return fill;
@@ -51,29 +74,112 @@ function topicBox(item:Extract<Primitive,{kind:"box"}>){
     return fill+`<path d="M ${x1} ${y} H ${x2}" stroke="${stroke}" stroke-width="${coordinate(weight)}"/>`+
       (underline==="joined"?"":`<path d="M ${side} ${y-r} A ${r} ${r} 0 0 ${sweep} ${side} ${y+r} Z" fill="${stroke}"/>`);
   }
-  return frame+` stroke="${stroke}" stroke-width="${coordinate(weight)}"/>`;
+  return rotate(item.box,frame+` stroke="${stroke}" stroke-width="${coordinate(weight)}"/>`);
 }
 
-export function renderMindMapSvg(group:DrawGroup,title:string,x:number,y:number,width:number,height:number):string{
+const anchor={left:"start",center:"middle",right:"end"};
+const rect=(x:number,y:number,w:number,h:number,attrs="")=>
+  `<rect x="${x}" y="${y}" width="${w}" height="${h}" ${attrs}/>`;
+
+function svgInk({points,color,highlighter}:Extract<Primitive,{kind:"ink"}>){
+  const contours:string[]=[];
+  for(const [i,p] of points.entries()){
+    const r=p.radius,arc=`A ${r} ${r} 0 1 1`;
+    contours.push(`M ${p.x+r} ${p.y} ${arc} ${p.x-r} ${p.y} ${arc} ${p.x+r} ${p.y} Z`);
+    const hull=points[i+1]&&inkSegmentHull(p,points[i+1]);
+    if(hull)contours.push(`M ${hull.map(point).join(" ")} Z`);
+  }
+  return `<path d="${contours.join(" ")}" fill="${svgText(color)}" opacity="${highlighter?.4:1}"/>`;
+}
+
+function svgCard({box,layout}:Extract<Primitive,{kind:"cardText"}>){
+  const parts:string[]=[];
+  for(const b of layout.bands)parts.push(rect(b.x,b.y,b.width,b.height,b.kind==="code"?'rx="8" opacity=".08"':'opacity=".42"'));
+  for(const {formula,font,text,x,baseline:y,width,size,link,underline,strike} of layout.glyphs){
+    if(formula){
+      parts.push(`<g transform="translate(${x} ${y}) scale(${width/formula.width})">`);
+      for(const shape of formula.shapes){
+        const transform=`transform="translate(${shape.x} ${shape.y}) scale(${shape.sx} ${shape.sy})"`;
+        if("d" in shape)parts.push(`<path ${transform} d="${svgText(shape.d)}"${shape.stroke?` fill="none" stroke="currentColor" stroke-width="${shape.stroke}"`:""}/>`);
+        else parts.push(`<text ${transform} font-size="${shape.size}" font-family="serif">${svgText(shape.text)}</text>`);
+      }
+      parts.push("</g>");
+      continue;
+    }
+    parts.push(`<text x="${x}" y="${y}" style="font:${svgText(font)}">${svgText(text)}</text>`);
+    const thickness=Math.max(1,size/16);
+    if(link||underline)parts.push(rect(x,y+thickness,width,thickness));
+    if(strike)parts.push(rect(x,y-size*.32,width,thickness));
+  }
+  return `<g color="${svgText(cardInk(box,"light"))}" fill="currentColor" text-anchor="start">${parts.join("")}</g>`;
+}
+
+function svgTextBlock(item:Extract<Primitive,{kind:"textBlock"}>,context:CanvasRenderingContext2D){
+  const {box:{width,height},textAlign,fontSize,lines,background,clip}=item;
+  const font=standaloneFont(fontSize,item),x=textAlign==="right"?width:textAlign==="center"?width/2:0;
+  context.font=font;
+  const metrics=context.measureText("国Mg"),step=fontSize*1.4;
+  const baseline=(step+(metrics.fontBoundingBoxAscent??fontSize*.8)-(metrics.fontBoundingBoxDescent??fontSize*.2))/2;
+  const decoration=[item.strike&&"line-through",item.underline&&"underline"].filter(Boolean).join(" ")||"none";
+  const runs:string[]=[];
+  for(let i=0;i<lines.length&&(!clip||i*step<height);i++){
+    const row=lines[i],text=row.endsWith(" ")&&context.measureText(row).width>width?row.trimEnd():row;
+    const fit=width>=fontSize&&context.measureText(text).width>width?` textLength="${width}" lengthAdjust="spacingAndGlyphs"`:"";
+    runs.push(`<tspan x="${x}" y="${i*step+baseline}"${fit}>${svgText(text)}</tspan>`);
+  }
+  return (background?rect(0,0,width,height,`fill="${svgText(background)}"`):"")+
+    `<text text-anchor="${anchor[textAlign]}" fill="${paint(standaloneInk(item,"light"))}" style="font:${svgText(font)}" text-decoration="${decoration}">${runs.join("")}</text>`;
+}
+
+function svgGrid(item:Extract<Primitive,{kind:"tableGrid"}>){
+  const {at:{x,y},width,height}=item.box;
+  const fills=item.backgrounds.map(({box,color})=>rect(box.at.x,box.at.y,box.width,box.height,`fill="${svgText(color)}"`));
+  const rows=item.rowEdges.slice(1,-1).map(edge=>`M ${x} ${y+edge} h ${width}`);
+  const columns=item.columnEdges.slice(1,-1).map(edge=>`M ${x+edge} ${y} v ${height}`);
+  return rect(x,y,width,height,`fill="${canvasThemes.light.table}"`)+fills.join("")+
+    `<path fill="none" stroke="${canvasThemes.light.tableGrid}" d="M ${x} ${y} h ${width} v ${height} h ${-width} Z ${rows.join(" ")} ${columns.join(" ")}"/>`;
+}
+
+export function renderSceneSvg(scene:Scene,title:string,x:number,y:number,width:number,height:number,imageUrl?:(id:string)=>string):string{
   const context=topicMeasureContext();
-  if(!context)throw new Error("无法测量脑图文字。");
-  const markup:string[]=[];
-  for(const item of group.items){
-    if(item.kind==="box")markup.push(topicBox(item));
-    else if(item.kind==="path")markup.push(topicPath(item));
+  if(!context)throw new Error("无法测量文字。");
+  const markup:string[]=[],defs:string[]=[],labels=new NodeLabelPainter(),images=new Map<string,string>();
+  for(const group of scene)for(const item of group.items){
+    if(item.kind==="box")markup.push(svgBox(item));
+    else if(item.kind==="path")markup.push(svgPath(item));
     else if(item.kind==="nodeLabel"){
       const {box,fontSize,weight}=item,cx=box.at.x+box.width/2,cy=box.at.y+box.height/2;
-      context.font=nodeFont(fontSize,weight);
-      const runs=nodeTextRuns(item.rows??[item.text],fontSize,fontSize*1.35,text=>context.measureText(text),item);
+      const runs=labels.runs(context,item);
       const lines=runs.map(run=>`<tspan x="${coordinate(cx+run.x)}" y="${coordinate(cy+run.baseline)}">${svgText(run.text)}</tspan>`);
-      markup.push(`<text fill="${svgText(item.color)}" font-size="${coordinate(fontSize)}" font-weight="${weight}">${lines.join("")}</text>`);
+      markup.push(rotate(box,`<text fill="${svgText(item.color)}" font-size="${coordinate(fontSize)}" font-weight="${weight}">${lines.join("")}</text>`));
     }else if(item.kind==="text"){
-      markup.push(`<text x="${coordinate(item.at.x)}" y="${coordinate(item.at.y)}" dominant-baseline="central" `+
+      markup.push(`<text x="${coordinate(item.at.x)}" y="${coordinate(item.at.y)}" text-anchor="${anchor[item.align]}" dominant-baseline="central" `+
         `fill="${svgText(item.color)}" font-size="${coordinate(item.size)}" font-weight="${item.weight}">${svgText(item.text)}</text>`);
+    }else if(item.kind==="ink")markup.push(svgInk(item));
+    else if(item.kind==="tableGrid")markup.push(svgGrid(item));
+    else if(item.kind==="image"){
+      const {box,assetId}=item;
+      let id=images.get(assetId);
+      if(!id){
+        if(!imageUrl)throw new Error("缺少图片数据。");
+        id="image-"+images.size;images.set(assetId,id);
+        defs.push(`<image id="${id}" width="1" height="1" preserveAspectRatio="none" href="${svgText(imageUrl(assetId))}"/>`);
+      }
+      markup.push(rotate(box,`<use href="#${id}" transform="translate(${point(box.at)}) scale(${box.width} ${box.height})"/>`));
+    }else{
+      const {box}=item,id="clip-"+defs.length,clip=item.kind==="cardText"||item.clip;
+      if(clip)defs.push(`<clipPath id="${id}">${rect(0,0,box.width,box.height)}</clipPath>`);
+      const content=item.kind==="cardText"?svgCard(item):svgTextBlock(item,context);
+      markup.push(rotate(box,`<g transform="translate(${point(box.at)})"${clip?` clip-path="url(#${id})"`:""}>${content}</g>`));
     }
   }
   return `<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" `+
     `viewBox="${coordinate(x)} ${coordinate(y)} ${width} ${height}">\n<title>${svgText(title)}</title>\n`+
+    (defs.length?`<defs>${defs.join("")}</defs>\n`:"")+
     `<rect x="${coordinate(x)}" y="${coordinate(y)}" width="${width}" height="${height}" fill="${canvasThemes.light.bg}"/>\n`+
     `<g font-family="${svgText(textFallback)}" text-anchor="middle" xml:space="preserve">${markup.join("")}</g>\n</svg>\n`;
+}
+
+export function renderMindMapSvg(group:DrawGroup,title:string,x:number,y:number,width:number,height:number){
+  return renderSceneSvg([group],title,x,y,width,height);
 }

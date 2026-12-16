@@ -37,11 +37,11 @@ export function nodeTextRuns(rows:readonly string[],fontSize:number,lineHeight:n
 }
 export class NodeLabelPainter{
   private cache=new Map<string,readonly Run[]>();
-  draw(c:CanvasRenderingContext2D,item:NodeLabel,color=item.color){
+  runs(c:CanvasRenderingContext2D,item:NodeLabel):readonly Run[]{
     const {box:b,fontSize,weight,text,maxLines,vertical}=item;
-    if(b.width<=0||b.height<fontSize*.8)return;
+    if(b.width<=0||b.height<fontSize*.8)return [];
     const font=nodeFont(fontSize,weight);
-    c.font=font;c.textBaseline="alphabetic";c.textAlign="center";c.fillStyle=color;
+    c.font=font;c.textBaseline="alphabetic";c.textAlign="center";
     const key=JSON.stringify([font,item.rows??text,b.width,b.height,maxLines,vertical,item.align,item.verticalAlign]);
     let runs=this.cache.get(key);
     if(!runs){
@@ -62,6 +62,11 @@ export class NodeLabelPainter{
       if(this.cache.size>=1024)this.cache.delete(this.cache.keys().next().value!);
       this.cache.set(key,runs);
     }
+    return runs;
+  }
+  draw(c:CanvasRenderingContext2D,item:NodeLabel,color=item.color){
+    const runs=this.runs(c,item),b=item.box;
+    c.fillStyle=color;
     const cx=b.at.x+b.width/2,cy=b.at.y+b.height/2;
     if(b.rotation){
       c.save();c.translate(cx,cy);c.rotate(b.rotation);

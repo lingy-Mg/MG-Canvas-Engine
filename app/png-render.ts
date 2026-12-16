@@ -75,8 +75,8 @@ export async function renderBoardPng(canvas:HTMLCanvasElement,doc:BoardDocument,
 }
 
 export async function paintBoardPng(canvas:HTMLCanvasElement,scene:Scene,
-  asset:(id:Id)=>AssetPayload|undefined,{width,height,scale,offset,bounds}:PngFrame,ratio=1){
-  const view=new CanvasView(canvas);
+  asset:(id:Id)=>AssetPayload|undefined,{width,height,scale,offset,bounds}:PngFrame,ratio=1,backgroundGrid=true){
+  const view=new CanvasView(canvas,{backgroundGrid});
   const needed=new Set<string>();
   for(const group of scene)for(const item of group.items)if(item.kind==="image")needed.add(item.assetId);
   const images=[...needed].map(id=>{

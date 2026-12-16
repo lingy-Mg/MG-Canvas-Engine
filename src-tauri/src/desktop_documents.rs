@@ -73,7 +73,7 @@ impl DocumentExportFormat {
                 w!("*.pdf"),
             ),
             Self::Svg => (
-                w!("导出脑图为 SVG"),
+                w!("导出为 SVG"),
                 w!("svg"),
                 w!("SVG 图形 (*.svg)"),
                 w!("*.svg"),
@@ -91,7 +91,7 @@ impl DocumentExportFormat {
                 w!("*.md"),
             ),
             Self::Png => (
-                w!("导出画板为 PNG"),
+                w!("导出为 PNG"),
                 w!("png"),
                 w!("PNG 图像 (*.png)"),
                 w!("*.png"),

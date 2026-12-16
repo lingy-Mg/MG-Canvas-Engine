@@ -1,0 +1,45 @@
+import {isImageAsset} from "../core/document.ts";
+import type {Id} from "../core/document.ts";
+import type {AssetPayload} from "../features/image-assets.ts";
+import {encodeBase64} from "../platform/project.ts";
+import {renderSceneSvg} from "../renderers/mindmap-svg.ts";
+import type {Scene} from "../scene/board.ts";
+import {boardPngFrame,paintBoardPng} from "./png-render.ts";
+
+type AssetReader=(id:Id)=>AssetPayload|undefined;
+type Frame=ReturnType<typeof boardPngFrame>;
+export function selectionSvg(scene:Scene,title:string,{width,height,offset}:Frame,asset:AssetReader){
+  return renderSceneSvg(scene,title,-offset.x,-offset.y,width,height,id=>{
+    const source=asset(id);
+    if(!source||!isImageAsset(source.meta))throw new Error("找不到所选图片的原始数据。");
+    return `data:${source.meta.mime};base64,${encodeBase64(source.bytes)}`;
+  });
+}
+
+export async function scenePng(scene:Scene,frame:Frame,asset:AssetReader,backgroundGrid:boolean){
+  const output=document.createElement("canvas");
+  try{
+    const {png}=await paintBoardPng(output,scene,asset,frame,frame.scale,backgroundGrid);
+    return png;
+  }finally{output.width=output.height=1;}
+}
+
+export async function copySelectionImage(format:"png"|"svg",render:()=>Promise<Blob>,
+  writeText:(source:string)=>void|Promise<void>){
+  const clipboard=navigator.clipboard;
+  const writable=typeof clipboard?.write==="function"&&typeof ClipboardItem==="function";
+  if(format==="png"){
+    if(!writable)throw new Error("当前环境无法复制 PNG，请用「导出选区」保存图片。");
+    // Start the write in the click handler, before fonts and image decoding complete.
+    await clipboard.write([new ClipboardItem({"image/png":render()})]);
+    return "已将选区复制为 PNG";
+  }
+  const svg=render();
+  if(writable&&ClipboardItem.supports?.("image/svg+xml")){
+    const text=svg.then(blob=>new Blob([blob],{type:"text/plain"}));
+    await clipboard.write([new ClipboardItem({"image/svg+xml":svg,"text/plain":text})]);
+    return "已将选区复制为 SVG";
+  }
+  await writeText(await (await svg).text());
+  return "已复制选区的 SVG 源码";
+}

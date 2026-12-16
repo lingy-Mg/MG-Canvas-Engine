@@ -4,7 +4,7 @@ import {Control} from "./Controls.tsx";
 export function PngExportDialog(){
   return <dialog id="png-export-dialog" className="workspace-dialog" aria-labelledby="png-export-title">
     <form id="png-export-form">
-      <div className="workspace-dialog-heading"><h2 id="png-export-title">导出画板为 PNG</h2></div>
+      <div className="workspace-dialog-heading"><Control as="h2" id="png-export-title">导出画板为 PNG</Control></div>
       <div className="transform-fields appearance-fields">
         <label><span>导出倍率</span>
           <Control as="select" id="png-export-scale" className="style-select" defaultValue={1} aria-describedby="png-export-size">

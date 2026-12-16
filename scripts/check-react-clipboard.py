@@ -19,7 +19,15 @@ HOOK = r"""(() => {
     async writeText(text) {window.qaClipboardText = text;},
     async write([item]) {
       if (window.qaRejectWrite) throw new Error('clipboard write rejected');
+      if (item.types.includes('image/png')) {
+        window.qaPng = await item.getType('image/png');
+        return;
+      }
       window.qaClipboardText = await (await item.getType('text/plain')).text();
+      if (item.types.includes('image/svg+xml')) {
+        window.qaSvg = await (await item.getType('image/svg+xml')).text();
+        return;
+      }
       window.qaClipboardHtml = await (await item.getType('text/html')).text();
     }
   }});
@@ -76,6 +84,94 @@ HOOK = r"""(() => {
 })();"""
 
 
+def verify_selection_images(page):
+    seed = {"format": "mg-canvas.project", "version": 3, "id": "selection-images", "objects": [
+        {"id": label, "kind": "shape", "at": {"x": x, "y": 0}, "width": 110, "height": 60, "label": label}
+        for x, label in [(0, "start"), (180, "excluded"), (360, "finish")]
+    ]}
+    page.locator("#project-picker").set_input_files({
+        "name": "选区.mgcanvas", "mimeType": "application/json", "buffer": json.dumps(seed).encode(),
+    })
+    status, canvas = page.locator("#status"), page.locator("#canvas")
+    expect(status).to_contain_text("项目已打开")
+
+    def read():
+        return page.evaluate("async () => (await mgCanvasTools.callTool('canvas_read')).structuredContent")
+
+    def click(x, y=30, **kwargs):
+        v = read()["viewport"]
+        canvas.click(position={k: v["offset"][k] + n*v["zoom"] for k, n in (("x", x), ("y", y))}, **kwargs)
+
+    def command(name):
+        click(55, button="right")
+        if name.startswith("导出"):
+            page.get_by_role("menuitem", name="导出选区", exact=True).click()
+        page.get_by_role("menuitem", name=name, exact=True).click()
+
+    click(55)
+    click(415, modifiers=["Shift"])
+    before = read()
+    command("复制为 PNG")
+    expect(status).to_contain_text("已将选区复制为 PNG")
+    expect(canvas).to_be_focused()
+    assert page.evaluate("""async () => {
+        const png = await createImageBitmap(qaPng);
+        const ctx = new OffscreenCanvas(png.width,png.height).getContext('2d');
+        ctx.drawImage(png,0,0);
+        const pixel = (x,y) => ctx.getImageData(x,y,1,1).data.join();
+        return [png.width,png.height,pixel(259,54)===pixel(2,2),pixel(40,40)!==pixel(2,2)];
+    }""") == [518, 108, True, True]
+    command("复制为 SVG")
+    expect(status).to_contain_text("已将选区复制为 SVG")
+    svg = page.evaluate("qaSvg")
+    assert svg == page.evaluate("qaClipboardText")
+    assert "start</tspan>" in svg and "finish</tspan>" in svg and "excluded" not in svg
+    assert page.evaluate("""() => {
+      const doc = new DOMParser().parseFromString(qaSvg,'image/svg+xml');
+      return [doc.rootElement?.getAttribute('width'),doc.querySelectorAll('text').length];
+    }""") == ["518", 2]
+    with page.expect_download() as result:
+        command("导出为 SVG…")
+    assert result.value.path().read_text(encoding="utf-8") == svg
+    command("导出为 PNG…")
+    expect(page.locator("#png-export-title")).to_have_text("导出选区为 PNG")
+    page.locator("#png-export-scale").select_option("2")
+    expect(page.locator("#png-export-size")).to_have_text("1036 × 216 像素")
+    with page.expect_download() as result:
+        page.locator("#png-export-submit").click()
+    data = result.value.path().read_bytes()
+    assert [int.from_bytes(data[i:i+4], "big") for i in (16, 20)] == [1036, 216]
+    after = read()
+    for key in ("selection", "revision", "viewport"):
+        assert after[key] == before[key]
+    page.evaluate("window.qaRejectWrite = true")
+    command("复制为 PNG")
+    expect(status).to_contain_text("复制选区失败")
+    page.evaluate("window.qaRejectWrite = false")
+    # Right-clicking a selected topic must keep the other object in a mixed selection.
+    page.locator("#project-picker").set_input_files(FIXTURE)
+    expect(status).to_contain_text("项目已打开")
+    click(140, 148)
+    click(60, -80, modifiers=["Shift"])
+    mixed = read()["selection"]
+    click(60, -80, button="right")
+    page.get_by_role("menuitem", name="复制为 SVG", exact=True).click()
+    page.wait_for_function("qaSvg.includes('会议室预约')")
+    assert read()["selection"] == mixed
+    svg = page.evaluate("qaSvg")
+    assert "预约管理" not in svg and "门口屏幕" not in svg and "data:image/" in svg
+    assert page.evaluate("""async () => {
+      const img = new Image();
+      img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(qaSvg);
+      await img.decode();
+      const ctx = new OffscreenCanvas(img.width,img.height).getContext('2d');
+      ctx.drawImage(img,0,0);
+      const pixel = (x,y) => ctx.getImageData(x,y,1,1).data.join();
+      return pixel(img.width-80,img.height-60) !== pixel(0,0);
+    }""")
+    print("Selection PNG/SVG clipboard and downloads verified.")
+
+
 def verify(page):
     versioned = subprocess.check_output(["node", "--input-type=module", "-e",
         "import {previewFile} from './scripts/release.mjs'; console.log(previewFile)"], cwd=ROOT, text=True).strip()
@@ -85,6 +181,7 @@ def verify(page):
     page.on("dialog", lambda dialog: dialog.accept())
     page.goto((ROOT / "dist" / versioned).as_uri())
     page.wait_for_function("typeof window.mgCanvasTools?.callTool === 'function'")
+    verify_selection_images(page)
     page.locator("#project-picker").set_input_files(FIXTURE)
     status = page.locator("#status")
     expect(status).to_contain_text("项目已打开")
