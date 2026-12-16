@@ -15,7 +15,7 @@ import {FILE_ASSET_MIME,IMAGE_MIMES,flowLabelDefaults,isCard,isImageAsset,isReco
 import type {CardObject} from "../core/document.ts";
 import {MAX_CARD_TEXT} from "../core/card.ts";
 import type {CardKind} from "../core/card.ts";
-import {cardName,cardInk,cardOffsetAt,fittedCard,isPlainSticky,newCard,newPastedSticky,withCardPaper} from "../features/card-content.ts";
+import {cardName,cardInk,cardOffsetAt,stickyLinkAt,stickyLinkHref,fittedCard,isPlainSticky,newCard,newPastedSticky,withCardPaper} from "../features/card-content.ts";
 import {convertTextAndSticky,textConversionLabels,textConversionTarget} from "../features/text-conversion.ts";
 import {cardCapabilities,stickyCapabilities,styledCard} from "./card-editor.ts";
 import {CanvasCodeCopies} from "./canvas-code-copies.ts";
@@ -140,7 +140,7 @@ import {createBookSwapPractice,practiceParent,welcomeHiddenKey,welcomeSeen,welco
 import {placePracticeGuide} from "./practice-guide-placement.ts";
 import { attachBridge, watchInspector } from "./cli-bridge.ts";
 import {attachDesktopBridge,bindDesktopProject,checkpointDesktop,closeDesktopProject,desktopProjectPreferences,desktopProjectUpdate,isNewNativeWindow,listDesktopDrafts,newDesktopProject,openDesktopFile,openDesktopMindMap,readDesktopDraft,readDesktopProjectData,saveDesktopExport,saveDesktopProject,setDesktopTheme,showDesktopProjectRecovery,usesNativeWorkspace,usesWindowsProjectFiles} from "./desktop-bridge.ts";
-import {desktopMaximized,isPracticeWindow,minimizeDesktopWindow,toggleDesktopMaximized} from "./desktop-bridge.ts";
+import {desktopMaximized,isPracticeWindow,minimizeDesktopWindow,openNativeStickyLink,toggleDesktopMaximized} from "./desktop-bridge.ts";
 import type {DesktopFilePage} from "./react/workspace-ui.ts";
 import type {DesktopOpen,DesktopPreferenceChange,DesktopRecovery,DesktopSavedProject,DesktopSaveMode} from "./desktop-bridge.ts";
 import {androidClipboard,isAndroidApp,saveAndroidFile} from "./android-files.ts";
@@ -308,7 +308,7 @@ let tableArmed=false;
 let sectionArmed=false;
 let cardArmed:CardKind|undefined;
 let textPointer:{ id:number; type:string; start:Point; current:Point; moved?:boolean }|undefined;
-let nodeTap:{id:number;start:Point;finish:()=>void}|undefined;
+let nodeTap:{id:number;start:Point;finish:(release:PointerEvent)=>void}|undefined;
 let vault=new AssetVault();
 const textOverlay=new TextOverlay(viewport,copyCode,placeOverlay);
 const canvasCodeCopies=new CanvasCodeCopies(viewport,source=>canvasCodeCopiesActive()?copyCode(source):Promise.resolve(false));
@@ -2040,6 +2040,10 @@ function pickArea(screen:Point,touch:boolean){
 function targetAt(screen:Point,touch=false){
   return pickArea(screen,touch).hit?.group.id;
 }
+function noteLinkAt(screen:Point,id=targetAt(screen)){
+  const item=id?(editor.preview?.objects.get(id)??motion.objects.get(id)??editor.doc.objects[id]):undefined;
+  if(isCard(item))return stickyLinkAt(item,worldToLocal(screenToWorld(screen,editor.camera),item));
+}
 function overAttachmentDownload(item:Extract<BoardObject,{kind:"attachment"}>,screen:Point){
   const {x,y}=screenToWorld(screen,editor.camera),{at,width,height}=attachmentDownloadBox(item);
   return x>=at.x&&x<=at.x+width&&y>=at.y&&y<=at.y+height;
@@ -2242,7 +2246,7 @@ listen(canvas,"pointerdown",event=>{
   touchMenuPress=undefined;
   if(rightPress&&!penCanvasPress)return;
   flushPointerPreview();
-  hoverPoint=undefined;requestPointerFeedback();
+  hoverPoint=undefined;canvas.removeAttribute("title");requestPointerFeedback();
   if(event.pointerType==="mouse"){
     rightContextPointer=event.button===2?event.pointerId:undefined;
     if(event.button===2){
@@ -2364,7 +2368,16 @@ function startCanvasPointer(event:PointerEvent,finishedText:boolean){
         if(tables.table?.id===item.id)tables.tap(at,extendTable,!finishedText);
       }};
     }
-    if(mindPress&&!event.shiftKey&&!event.ctrlKey&&!event.altKey&&!event.metaKey&&isCard(item)&&(item.content.kind==="markdown"||!item.label)&&!editor.isLocked(item.id)&&
+    const link=mindPress&&!mind.armed&&!flow.mode&&!finishedText&&!event.shiftKey&&!event.altKey&&hit&&noteLinkAt(p,hit);
+    if(link&&item){
+      const open=event.ctrlKey||event.metaKey;
+      nodeTap={id:event.pointerId,start:p,finish:release=>{
+        if(!event.isTrusted||!release.isTrusted||release.shiftKey||release.altKey||open!==(release.ctrlKey||release.metaKey))return;
+        const end=local(release);
+        if(editor.doc.objects[item.id]===item&&targetAt(end,touch)===item.id&&noteLinkAt(end,item.id)===link)
+          void activateStickyLink(link,open);
+      }};
+    }else if(mindPress&&!event.shiftKey&&!event.ctrlKey&&!event.altKey&&!event.metaKey&&isCard(item)&&(item.content.kind==="markdown"||!item.label)&&!editor.isLocked(item.id)&&
       cardOffsetAt(item,worldToLocal(screenToWorld(p,editor.camera),item),true)!==undefined){
       nodeTap={id:event.pointerId,start:p,finish:()=>startCard(item,p)};
     }else if(renameOnTap&&item&&item.id===editor.selection&&editor.selectedIds.length===1&&!editor.isLocked(item.id)){
@@ -2435,16 +2448,19 @@ function moveOnCanvas(event:PointerEvent,p:Point,bounds:DOMRect){
       if(!passiveFlow())invalidate();
     }
     if(!flow.pointer){
-      const canEdit=hoverPoint&&!flow.mode&&!flow.working&&!handle&&
-        !event.shiftKey&&!event.altKey&&!event.ctrlKey&&!event.metaKey;
-      canvas.style.cursor=handle?handleCursor(handle):flow.mode?"crosshair":
+      const canPoint=hoverPoint&&!flow.mode&&!flow.working&&!handle&&!event.shiftKey&&!event.altKey;
+      const canEdit=canPoint&&!event.ctrlKey&&!event.metaKey;
+      const link=canPoint&&noteLinkAt(p);
+      const hint=link?"单击复制链接 · Ctrl + 单击打开链接\n"+link:"";
+      if(canvas.title!==hint)canvas.title=hint;
+      canvas.style.cursor=handle?handleCursor(handle):flow.mode?"crosshair":link?"pointer":
         canEdit&&attachmentDownloadAt(p)?"pointer":canEdit&&matrixAt(p)?"text":"default";
     }
   }
   requestPointerFeedback();
 }
 listen(canvas,"pointerleave",()=>{
-  hoverPoint=undefined;paths.leave();flow.clearHover();
+  hoverPoint=undefined;canvas.removeAttribute("title");paths.leave();flow.clearHover();
   if(paths.mode||!passiveFlow())invalidate();else requestPointerFeedback();
 });
 listen(canvas,"pointerup",event=>{
@@ -2513,7 +2529,7 @@ listen(canvas,"pointerup",event=>{
   if(mind.pointer?.id===event.pointerId&&(p.x<0||p.y<0||p.x>=width||p.y>=height)){
     mind.cancelPointer();refreshMind();return;
   }
-  if(mind.up(event.pointerId,p)){if(mind.active&&flow.mode==="connect")setFlowMode();refreshMind();finishTap?.();return;}
+  if(mind.up(event.pointerId,p)){if(mind.active&&flow.mode==="connect")setFlowMode();refreshMind();finishTap?.(event);return;}
   const linkAction=flow.pointer?.id===event.pointerId?flow.pointer.action.kind:undefined;
   if((linkAction==="new"||linkAction==="rebind")&&document.elementFromPoint(event.clientX,event.clientY)!==canvas){
     // Pointer capture routes the release here even when a control covers the canvas.
@@ -2525,7 +2541,7 @@ listen(canvas,"pointerup",event=>{
     updateChrome();invalidate();return;
   }
   editor.up(event.pointerId,p,hitCanvasMarquee,event.shiftKey,bypassAlignment(event));
-  finishTap?.();
+  finishTap?.(event);
 });
 const cancelPointer=(event:PointerEvent)=>{
   if(touchMenuPress?.id===event.pointerId)touchMenuPress=undefined;
@@ -2567,6 +2583,7 @@ listen(canvas,"dblclick",event=>{
     return;
   }
   const item=editor.doc.objects[targetAt(point)??""];
+  if(item&&(event.ctrlKey||event.metaKey)&&noteLinkAt(point,item.id)){event.preventDefault();return;}
   if(item&&editor.enterGroup(item.id)){event.preventDefault();return;}
   if(item?.kind==="table"){
     const at=cellAt(item,screenToWorld(point,editor.camera));
@@ -5005,6 +5022,21 @@ async function copyMarkdown(read:()=>string|undefined,message="已复制为 Mark
     await writePlainClipboard(source);
     if(current())clipboardStatus(message,announce);
   }catch(error){if(current())clipboardFailure("无法复制 Markdown",error,announce);}
+}
+async function activateStickyLink(link:string,open:boolean){
+  const generation=editor.generation;
+  const current=()=>!lifetime.signal.aborted&&generation===editor.generation;
+  try{
+    if(open){
+      const href=stickyLinkHref(link);
+      if(!href)return;
+      if(desktop||android)await openNativeStickyLink(href);
+      else window.open(href,"_blank","noopener,noreferrer");
+    }else{
+      await writePlainClipboard(link);
+      if(current())clipboardStatus("已复制链接",true);
+    }
+  }catch(error){if(current())clipboardFailure(open?"打开链接失败":"复制链接失败",error,true);}
 }
 async function copyCode(source:string){
   const generation=editor.generation;

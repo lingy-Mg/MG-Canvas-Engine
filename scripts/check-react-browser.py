@@ -613,6 +613,70 @@ def verify_right_pan(page):
     page.keyboard.press("Escape")
 
 
+def verify_sticky_links(page, native=False):
+    # Exercise real pointer events without touching the system clipboard or opening a browser.
+    page.evaluate("""() => {
+        const clipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard'), open = window.open;
+        window.linkTest = {copies: [], tabs: [], restore() {
+            window.open = open;
+            if (clipboard) Object.defineProperty(navigator, 'clipboard', clipboard);
+            else delete navigator.clipboard;
+        }};
+        Object.defineProperty(navigator, 'clipboard', {configurable:true, value:{
+            writeText: async text => { linkTest.copies.push(text); }
+        }});
+        window.open = (...args) => linkTest.tabs.push(args);
+    }""")
+    canvas = page.locator("#canvas")
+    field = page.get_by_role("textbox", name="便签内容", exact=True)
+    link = "www.example.org/long-path/abcdefghijklmnopqrstuvwxyz?q=2#part"
+    canvas.press("t")
+    canvas.click(position={"x": 510, "y": 250})
+    expect(field).to_be_focused()
+    field.fill(link + "。")
+    box = field.bounding_box()
+    x, y = box["x"] + 14, box["y"] + 12
+    field.press("Escape")
+    expect(canvas).to_be_focused()
+    page.mouse.move(x, y)
+    expect(canvas).to_have_css("cursor", "pointer")
+    assert link in canvas.get_attribute("title")
+    page.mouse.click(x, y)
+    assert page.evaluate("linkTest.copies") == [link]
+    assert page.evaluate("linkTest.tabs") == []
+    if native:
+        assert not page.evaluate("desktopTestFiles.stickyLinks")
+    page.keyboard.down("Control")
+    page.mouse.click(x, y)
+    page.keyboard.up("Control")
+    assert page.evaluate("linkTest.copies") == [link]
+    href = "https://" + link
+    if native:
+        assert page.evaluate("desktopTestFiles.stickyLinks") == [{"url": href}]
+        assert page.evaluate("linkTest.tabs") == []
+    else:
+        assert page.evaluate("linkTest.tabs") == [[href, "_blank", "noopener,noreferrer"]]
+    canvas.press("F2")
+    expect(field).to_have_value(link + "。")
+    field.click(position={"x": 12, "y": 8}, modifiers=["Control"])
+    field.press("Escape")
+    page.mouse.move(x, y)
+    if native:
+        page.keyboard.down("Control")
+    page.mouse.down()
+    page.mouse.move(x + 64, y + 42, steps=6)
+    page.mouse.up()
+    if native:
+        page.keyboard.up("Control")
+    assert page.evaluate("linkTest.copies") == [link]
+    assert page.evaluate("linkTest.tabs.length") == int(not native)
+    if native:
+        assert page.evaluate("desktopTestFiles.stickyLinks") == [{"url": href}]
+    canvas.press("Control+z")
+    canvas.press("Control+z")
+    page.evaluate("linkTest.restore()")
+
+
 def verify_sticky_escape(page):
     canvas = page.locator("#canvas")
     field = page.get_by_role("textbox", name="便签内容", exact=True)
@@ -836,6 +900,7 @@ def verify(context, url):
     assert payloads[0] == expected["assets"]["asset-1"]
     assert base64.b64decode(payloads[1]).startswith(b"\x89PNG\r\n\x1a\n")
     verify_sticky_escape(page)
+    verify_sticky_links(page)
     verify_shape_default(page)
     assert not errors, errors
     page.close()
@@ -1725,6 +1790,10 @@ def verify_desktop_bridge(context, url):
           return Promise.resolve();
         }
         if (command === "desktop_share") return window.shareTest?.(args.action) ?? Promise.resolve(null);
+        if (command === "open_sticky_link") {
+          (files.stickyLinks ??= []).push(args);
+          return Promise.resolve();
+        }
         if (command === "desktop_open_link") {
           if (files.failLink) return Promise.reject(Error("No browser"));
           files.link = args;
@@ -1859,6 +1928,8 @@ def verify_desktop_bridge(context, url):
     menus.emulate_media(reduced_motion="reduce")
     menus.on("pageerror", lambda error: errors.append(str(error)))
     menus.goto(url + "?window=project-menus")
+    invoke_on(menus, "snapshot")
+    verify_sticky_links(menus, native=True)
     verify_windows_canvas_menus(menus, lambda action, **args: invoke_on(menus, action, **args))
     verify_desktop_animation(menus, lambda action, **args: invoke_on(menus, action, **args))
     menus.close()

@@ -129,11 +129,52 @@ export function cardBlocks(source:string):CardBlock[]{
 }
 export const cardName=(kind:CardKind)=>kind==="sticky"?"便签":"Markdown 文档";
 export const cardPlaceholders={sticky:"写点什么…",markdown:"输入或粘贴 Markdown…"} as const;
+// Stickies keep their literal source, including Markdown syntax and UTF-16 offsets.
+const stickyUrl=/(?<![a-z0-9_@./-])(?:https?:\/\/|www\.)[^\s<>"'`，。；：！？、（）【】《》“”‘’「」…]+/gi;
+function trimUrlEnd(raw:string){
+  const pairs:Record<string,string>={")":"(","]":"[","}":"{"};
+  const balance:Record<string,number>={"(":0,"[":0,"{":0};
+  for(const c of raw){
+    if(c in balance)balance[c]++;
+    else if(pairs[c])balance[pairs[c]]--;
+  }
+  let end=raw.length;
+  while(end){
+    const c=raw[end-1],open=pairs[c];
+    if(open&&balance[open]<0)balance[open]++;
+    else if(!/[.,;:!?]/.test(c))break;
+    end--;
+  }
+  return raw.slice(0,end);
+}
+export function stickyLinkHref(text:string):string|undefined{
+  const www=/^www\./i.test(text);
+  if(!www&&!/^https?:\/\/[^/?#]/i.test(text))return;
+  if(text.length>8192||/[\\\s\x00-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/.test(text))return;
+  let url:URL;
+  try{url=new URL(www?"https://"+text:text);}catch{return;}
+  if(!url.hostname||url.username||url.password||url.href.length>8192)return;
+  if(www&&!/^www\.[^.]+\..+/i.test(url.hostname))return;
+  return url.href;
+}
+function stickyRuns(text:string,start:number):Inline[]{
+  const runs:Inline[]=[];
+  let from=0;
+  for(const match of text.matchAll(stickyUrl)){
+    const link=trimUrlEnd(match[0]);
+    if(!stickyLinkHref(link))continue;
+    if(from<match.index)runs.push({text:text.slice(from,match.index),at:start+from});
+    runs.push({text:link,link,at:start+match.index});
+    from=match.index+link.length;
+  }
+  if(!runs.length||from<text.length)runs.push({text:text.slice(from),at:start+from});
+  return runs;
+}
 function stickyBlocks(source:string):CardBlock[]{
   let start=0;
   return source.split("\n").map(text=>{
     const at=start,end=at+text.length;start=end+1;
-    return {kind:"paragraph",start:at,end,bodyStart:at,bodyEnd:end,runs:[{text,at}]};
+    return {kind:"paragraph",start:at,end,bodyStart:at,bodyEnd:end,runs:stickyRuns(text,at)};
   });
 }
 export function cardTitle(item:CardObject){
@@ -161,7 +202,7 @@ export function runFont(style:CardStyle,block:CardBlock,run:Inline){
   if(run.code)return (style.italic||run.italic?"italic ":"")+weight+" "+size+'px Consolas, "Cascadia Mono", monospace';
   return standaloneFont(size,{fontFamily:style.fontFamily,fontWeight:weight,italic:style.italic||run.italic});
 }
-export type CardGlyphs=Readonly<{text:string;at:number;marker?:true;x:number;baseline:number;width:number;font:string;size:number;link?:boolean;strike?:boolean;underline?:boolean;formula?:Formula}>;
+export type CardGlyphs=Readonly<{text:string;at:number;marker?:true;x:number;baseline:number;width:number;font:string;size:number;link?:string;strike?:boolean;underline?:boolean;formula?:Formula}>;
 type Band=Readonly<{x:number;y:number;width:number;height:number}>&(
   Readonly<{kind:"quote"}>|Readonly<{kind:"code";bodyStart:number;bodyEnd:number;rightPadding:number}>
 );
@@ -215,7 +256,7 @@ export function cardLayout(item:Pick<CardObject,"content"|"width"|"label">):Card
       const measure=cardMeasure(ctx,font,size);
       const add=(s:string,w:number)=>{
         glyphs.push({text:s,at,x:textLeft+x,baseline:y+ascent,width:w,font,size,
-          ...(run.link?{link:true}:{}),...(run.strike||style.strike?{strike:true}:{}),...(style.underline?{underline:true}:{})});x+=w;at+=s.length;
+          ...(run.link?{link:run.link}:{}),...(run.strike||style.strike?{strike:true}:{}),...(style.underline?{underline:true}:{})});x+=w;at+=s.length;
       };
       for(const token of run.text.match(wordParts)??[]){
         if(token==="\n"){endLine();at++;continue;}
@@ -242,6 +283,13 @@ export function cardLayout(item:Pick<CardObject,"content"|"width"|"label">):Card
 /** Editor hints use normal card wrapping and alignment without changing the object's content or size. */
 export function cardDisplayLayout(item:CardObject):CardLayout{
   return cardLayout(item.label?item:{...item,label:cardPlaceholders[item.content.kind]});
+}
+/** Only painted link runs are clickable. A wrapped URL retains its full original text. */
+export function stickyLinkAt(item:CardObject,point:Point):string|undefined{
+  if(item.content.kind!=="sticky"||!item.label||point.x<0||point.y<0||point.x>=item.width||point.y>=item.height)return;
+  for(const g of cardLayout(item).glyphs){
+    if(g.link&&point.x>=g.x&&point.x<g.x+g.width&&point.y>=g.baseline-g.size*1.1&&point.y<g.baseline+g.size*.4)return g.link;
+  }
 }
 /** A source position under the painted glyphs, in the card's own coordinates. */
 export function cardOffsetAt(item:CardObject,point:Point,inkOnly=false):number|undefined{

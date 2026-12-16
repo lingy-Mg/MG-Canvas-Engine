@@ -156,6 +156,7 @@ export const attachDesktopBridge=createDesktopBridge(invoke);
 export const newDesktopProject=(practice=false)=>invoke<void>("desktop_new_project",{practice});
 export const closeDesktopProject=()=>invoke<void>("desktop_close_project");
 export const openDesktopLink=(resource:keyof typeof desktopLinks)=>invoke<void>("desktop_open_link",{resource});
+export const openNativeStickyLink=(url:string)=>invoke<void>("open_sticky_link",{url});
 export const showDesktopProjectRecovery=()=>invoke<void>("desktop_show_project_recovery");
 export const desktopProjectPreferences=(change?:DesktopPreferenceChange)=>
   invoke<DesktopProjectPreferences>("desktop_project_settings",{change});

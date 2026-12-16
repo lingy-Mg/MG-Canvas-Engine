@@ -156,7 +156,7 @@ mod workbench {
         create_project_window(&app, practice.unwrap_or(false), None)
     }
 
-    // Only the bundled destinations can be opened. The webview supplies a key, never a URL.
+    // Announcements only open bundled destinations by key.
     fn desktop_link(resource: &str) -> Option<&'static str> {
         let links: std::collections::BTreeMap<&str, &str> =
             serde_json::from_str(include_str!("../../app/desktop-links.json")).ok()?;
@@ -165,11 +165,22 @@ mod workbench {
 
     #[tauri::command]
     fn desktop_open_link(webview: Webview, resource: String) -> Result<(), String> {
+        authorize(&webview)?;
+        let url = desktop_link(&resource).ok_or("未知的公告链接。")?;
+        open_in_browser(url)
+    }
+
+    #[tauri::command]
+    fn open_sticky_link(webview: Webview, url: String) -> Result<(), String> {
+        authorize(&webview)?;
+        let target = mg_canvas_desktop::sticky_link_url(&url)?;
+        open_in_browser(target.as_str())
+    }
+
+    fn open_in_browser(url: &str) -> Result<(), String> {
         use std::ptr::{null, null_mut};
         use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
 
-        authorize(&webview)?;
-        let url = desktop_link(&resource).ok_or("未知的公告链接。")?;
         let target: Vec<u16> = url.encode_utf16().chain([0]).collect();
         let result = unsafe {
             ShellExecuteW(
@@ -1664,6 +1675,7 @@ mod workbench {
             .invoke_handler(tauri::generate_handler![
                 desktop_share,
                 desktop_open_link,
+                open_sticky_link,
                 desktop_next,
                 desktop_complete,
                 desktop_show_project_recovery,

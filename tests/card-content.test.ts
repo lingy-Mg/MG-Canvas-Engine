@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {assertDocument,isCard,resolveEndpoint} from "../core/document.ts";
 import {formatMarkdown,markdownState} from "../features/markdown-format.ts";
 import {validCardStyle} from "../core/card.ts";
-import {cardBlocks,cardInk,cardLayout,cardOffsetAt,defaultStickyFill,formulaFor,newCard,newFittedSticky,withCardPaper} from "../features/card-content.ts";
+import {cardBlocks,cardInk,cardLayout,cardOffsetAt,stickyLinkAt,stickyLinkHref,defaultStickyFill,formulaFor,newCard,newFittedSticky,withCardPaper} from "../features/card-content.ts";
 import {captureClipboard,decodeClipboard,encodeClipboard,pasteClipboard} from "../features/clipboard.ts";
 import {free,newConnector,shapePorts} from "../features/flow.ts";
 import {AssetVault} from "../features/image-assets.ts";
@@ -104,6 +104,47 @@ test("both card types round-trip, structurally copy, move and undo with live rec
   assert(pasteClipboard(editor,vault,decodeClipboard(encodeClipboard(fragment)),{anchor:{x:700,y:100}}));
   for(const id of editor.selectedIds){const item=editor.doc.objects[id];assert(isCard(item));assert([source,note.label].includes(item.label));assert(![doc.id,note.id].includes(id));}
   const pasted=editor.doc;editor.undo();assert.strictEqual(editor.doc,before);editor.redo();assert.strictEqual(editor.doc,pasted);
+});
+
+test("sticky links preserve literal text and offsets, including wrapped, aligned and paperless notes",()=>{
+  const first="https://例子.测试/文档_(版本)?q=1&b=2#标题",second="www.example.com/path";
+  const label="📎查看（"+first+"），还有 "+second+"。\n(http://localhost:8080/a).";
+  for(const fill of ["transparent",defaultStickyFill]){
+    const draft=newCard("sticky",{x:0,y:0},label,fill);
+    const note={...draft,width:128,height:2000,content:{...draft.content,align:"right" as const}};
+    const {glyphs}=cardLayout(note);
+    assert.equal(glyphs.map(g=>g.text).join(""),label.replaceAll("\n",""));
+    assert.deepEqual([...new Set(glyphs.map(g=>g.link).filter(Boolean))],[first,second,"http://localhost:8080/a"]);
+    assert(new Set(glyphs.filter(g=>g.link===first).map(g=>g.baseline)).size>1);
+    for(const g of glyphs){
+      assert.equal(label.slice(g.at,g.at+g.text.length),g.text);
+      const point={x:g.x+g.width/2,y:g.baseline-g.size*.3};
+      assert.equal(stickyLinkAt(note,point),g.link);
+      if(g.link)assert.equal(stickyLinkAt({...note,label:""},point),undefined);
+    }
+    assert.equal(stickyLinkAt(note,{x:0,y:glyphs[1].baseline}),undefined);
+    assert.equal(stickyLinkAt(note,{x:glyphs[1].x,y:0}),undefined);
+  }
+  assert.equal(stickyLinkHref(first),new URL(first).href);
+  assert.equal(stickyLinkHref(second),"https://www.example.com/path");
+  assert.equal(stickyLinkHref("HTTP://EXAMPLE.ORG"),"http://example.org/");
+});
+
+test("only web URLs in sticky text are actionable, with no HTML or Markdown evaluation",()=>{
+  const invalid=["javascript:alert(1)","file:///C:/a.txt","data:text/html,abc","mailto:x@test.org","ftp://www.example.org",
+    "https://","https:///path","https://user:pass@example.org/","https://a:bad/","https://a\\b","https://a/\u202eabc",
+    "https://a/\0","www.","www.invalid","https://a/"+"a".repeat(8192)];
+  for(const text of invalid){
+    assert.equal(stickyLinkHref(text),undefined);
+    assert(!cardLayout(newCard("sticky",{x:0,y:0},text)).glyphs.some(g=>g.link));
+  }
+  const label='<a href="https://example.org/a">原文</a> [标题](https://example.org/b)';
+  const {glyphs}=cardLayout(newCard("sticky",{x:0,y:0},label));
+  assert.equal(glyphs.map(g=>g.text).join(""),label);
+  assert.equal(glyphs.filter(g=>g.link).map(g=>g.text).join(""),"https://example.org/ahttps://example.org/b");
+  const doc=newCard("markdown",{x:0,y:0},"[标题](https://example.org)");
+  const glyph=cardLayout(doc).glyphs[0];
+  assert.equal(stickyLinkAt(doc,{x:glyph.x+1,y:glyph.baseline}),undefined);
 });
 
 test("sticky text preserves literal Markdown and empty rows, with ink chosen from the painted background",()=>{
