@@ -25,7 +25,7 @@ export function legend(chord:string,apple=false){
 }
 type Overrides=Record<string,string[]>;
 const same=(a:string[],b:string[])=>a.length===b.length&&a.every((value,i)=>value===b[i]);
-export type Binding={keys:string;keycap:string;label:string};
+export type Binding={id:string;keys:string;keycap:string;label:string};
 function parseOverrides(raw:string|null){
   try{
     const obj=raw&&raw.length<65536&&JSON.parse(raw);
@@ -67,7 +67,7 @@ export class Shortcuts{
       for(const context of contexts)if(context&mask)for(const key of keys)this.index.get(context)!.set(key,id);
       const shown=apple&&id==="redo"&&!custom?keys.filter(k=>k!=="Ctrl+Y"):keys;
       if(shown.length)this.bindings.set(id,{
-        keys:shown.map(k=>k.replace("Ctrl+",apple?"Meta+":"Control+")).join(" "),
+        id,keys:shown.map(k=>k.replace("Ctrl+",apple?"Meta+":"Control+")).join(" "),
         keycap:legend(shown[0],apple),label:shown.map(k=>legend(k,apple)).join(" 或 "),
       });
     }

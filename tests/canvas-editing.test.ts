@@ -135,6 +135,21 @@ test("committed subpixel ink keeps its exact centerline and small pressure chang
     else assert.equal(overview.arcs.get(ink.color),samples.length);
   }
 });
+test("dragged colored and plain stickies use the same box in either direction and at any zoom",()=>{
+  const camera={zoom:2,offset:{x:31,y:-17}},start={x:51,y:23},end={x:651,y:263};
+  const box={at:{x:10,y:20},width:300,height:120};
+  for(const tool of ["sticky","text"] as const){
+    assert.deepEqual(placementBox(tool,end,camera,start),box);
+    assert.deepEqual(placementBox(tool,start,camera,end),box);
+    assert.deepEqual(placementBox(tool,{x:49,y:43},camera,start),{at:{x:-74,y:20},width:84,height:63});
+    assert.deepEqual(placementBox(tool,{x:5,y:10},{zoom:.5,offset:{x:0,y:0}},{x:155,y:70}),box);
+  }
+  assert.deepEqual(placementBox("sticky",start,camera),{at:box.at,width:216,height:188});
+  assert.deepEqual(placementBox("text",start,camera),{at:box.at,width:360,height:63});
+  for(const tool of ["table","markdown"] as const)
+    assert.deepEqual(placementBox(tool,end,camera,start),placementBox(tool,end,camera));
+});
+
 test("empty cards show editable hints on the canvas only, with their real authoring dimensions and contrast",()=>{
   for(const tool of ["markdown","sticky","text"] as const){
     const kind=tool==="text"?"sticky":tool;

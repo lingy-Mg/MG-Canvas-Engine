@@ -19,6 +19,13 @@ test("each command has a stable ID, unambiguous defaults and can be rebound in e
     assert.equal(ids.has("desktop-save-as"),platform==="desktop");
     for(const {id,mask,defaults} of shortcuts.commands){
       assert.ok(defaults.every(recordable),id);
+      const binding=shortcuts.binding(id);
+      assert.equal(!!binding,defaults.length>0,id);
+      if(binding){
+        assert.equal(binding.id,id);
+        assert.equal(binding.keys,defaults.map(k=>k.replace("Ctrl+","Control+")).join(" "),id);
+        assert.equal(binding.keycap,defaults[0].replace("Escape","Esc"),id);
+      }
       const custom=shortcuts.withKeys(id,["Ctrl+Shift+F8"]);
       for(const context of Object.values(scope)){
         if(!(mask&context))continue;
@@ -31,6 +38,19 @@ test("each command has a stable ID, unambiguous defaults and can be rebound in e
     }
   }
 });
+test("T belongs to the sticky tool while paperless notes remain independently assignable",()=>{
+  for(const platform of ["desktop","web","native","android"] as const){
+    const keys=new Shortcuts(platform);
+    assert.equal(keys.lookup("T"),"tool-sticky");
+    assert.equal(keys.label("tool-sticky"),"T");
+    assert.equal(keys.label("tool-text"),undefined);
+    const custom=keys.withKeys("tool-text",["T"]);
+    assert.equal(custom.lookup("T"),"tool-text");
+    assert.equal(custom.binding("tool-sticky"),undefined);
+    assert.equal(custom.reset().lookup("T"),"tool-sticky");
+  }
+});
+
 test("Ctrl+Enter on either keyboard toggles completion only in the mind map",()=>{
   const shortcuts=new Shortcuts("desktop");
   for(const code of ["Enter","NumpadEnter"]){

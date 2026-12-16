@@ -115,6 +115,7 @@ export class PlacementPreview{
     this.colors();
   }
   get active(){return Boolean(this.tool);}
+  get stickyTool(){return this.color==="transparent"?"text":"sticky";}
   arm(tool?:PreviewTool,brush?:InkBrush){
     if(tool===this.tool&&brush?.color===this.brush?.color&&brush?.baseWidth===this.brush?.baseWidth)return;
     this.tool=tool;this.brush=brush;this.dimensions=undefined;
@@ -163,7 +164,7 @@ export class PlacementPreview{
       style.borderRadius=tool==="path"?"1px":"50%";
       x=center.x-size/2;y=center.y-size/2;
     }else{
-      const box=placementBox(tool==="sticky"&&this.color==="transparent"?"text":tool,point,camera,gesture?.dragged?gesture.start:undefined);
+      const box=placementBox(tool==="sticky"?this.stickyTool:tool,point,camera,gesture?.dragged?gesture.start:undefined);
       this.size(tool,box.width,box.height,camera.zoom);
       ({x,y}=worldToScreen(box.at,camera));
     }

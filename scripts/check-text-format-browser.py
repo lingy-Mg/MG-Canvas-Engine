@@ -505,6 +505,7 @@ def new_text_theme(page):
     page.emulate_media(color_scheme="light")
     set_workspace_theme(page, "system")
     page.locator("#canvas").press("t")
+    page.locator("#paper-transparent").click()
     page.locator("#canvas").click(position={"x":82,"y":165})
     edit=page.locator("textarea.card-input")
     edit.fill("新文字 New 09")

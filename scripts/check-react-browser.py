@@ -677,6 +677,65 @@ def verify_sticky_links(page, native=False):
     page.evaluate("linkTest.restore()")
 
 
+def verify_sticky_placement(page):
+    canvas, ghost = page.locator("#canvas"), page.locator("#placement-preview")
+    field = page.get_by_role("textbox", name="便签内容", exact=True)
+    def read():
+        return page.evaluate("""async () => (await mgCanvasTools.callTool('canvas_read',
+            {scope:'selection',detail:'full'})).structuredContent""")
+
+    initial = read()["board"]["objectCount"]
+    origin = canvas.bounding_box()
+    a, b = (origin["x"] + 325, origin["y"] + 158), (origin["x"] + 648, origin["y"] + 332)
+    for reverse in (False, True):
+        if reverse:
+            page.locator("#tool-sticky").click()
+            page.locator("#paper-transparent").click()
+        else:
+            canvas.press("t")
+            expect(page.locator("#paper-f9e7a6")).to_be_checked()
+        start, end = (b, a) if reverse else (a, b)
+        page.mouse.move(*start)
+        page.mouse.down()
+        page.mouse.move(*end, steps=5)
+        expect(ghost).to_be_visible()
+        preview = ghost.bounding_box()
+        assert read()["board"]["objectCount"] == initial
+        page.mouse.up()
+        expect(field).to_be_focused()
+        field.fill("指定大小")
+        field.press("Escape")
+        result = read()
+        item, view = result["objects"][0]["object"], result["viewport"]
+        assert item["label"] == "指定大小" and item["fill"] == ("transparent" if reverse else "#f9e7a6")
+        for axis, size, i in (("x","width",0), ("y","height",1)):
+            assert abs(preview[axis] - a[i]) <= view["zoom"] + 1
+            assert abs(preview[size] - (b[i] - a[i])) <= view["zoom"] + 1
+            assert abs(preview[axis] - origin[axis] - view["offset"][axis] - item["at"][axis]*view["zoom"]) < 1
+            assert abs(preview[size] - item[size]*view["zoom"]) < 1
+        canvas.press("Control+z")
+        assert read()["board"]["objectCount"] == initial
+
+    canvas.press("t")
+    expect(page.locator("#paper-f9e7a6")).to_be_checked()
+    page.mouse.move(*a)
+    page.mouse.down()
+    page.mouse.move(*b, steps=3)
+    page.keyboard.press("Escape")
+    page.mouse.up()
+    expect(ghost).to_be_hidden()
+    assert read()["board"]["objectCount"] == initial
+    page.locator("#tool-sticky").click()
+    page.mouse.click(*a)
+    expect(field).to_be_focused()
+    item = read()["objects"][0]["object"]
+    assert (item["fill"], item["width"], item["height"]) == ("#f9e7a6", 216, 188)
+    field.fill("默认大小")
+    field.press("Escape")
+    canvas.press("Control+z")
+    assert read()["board"]["objectCount"] == initial
+
+
 def verify_sticky_escape(page):
     canvas = page.locator("#canvas")
     field = page.get_by_role("textbox", name="便签内容", exact=True)
@@ -689,10 +748,14 @@ def verify_sticky_escape(page):
     expect(page.locator("#tool-text, #phone-text")).to_have_count(0)
     canvas.press("t")
     expect(page.locator("#tool-sticky")).to_have_attribute("aria-pressed", "true")
-    expect(page.locator("#paper-transparent")).to_be_checked()
+    expect(page.locator("#tool-sticky .dock-key")).to_have_text("T")
+    paper = page.locator("#sticky-palette")
+    yellow = paper.get_by_role("radio", name="浅黄", exact=True)
+    expect(yellow).to_be_checked()
+    paper.get_by_role("radio", name="天蓝", exact=True).click()
     canvas.press("Escape")
     page.locator("#tool-sticky").click()
-    paper = page.locator("#sticky-palette")
+    expect(yellow).to_be_checked()
     paper.get_by_role("radio", name="无底色", exact=True).click()
     expect(canvas).to_be_focused()
     canvas.hover(position={"x": 510, "y": 250})
@@ -703,6 +766,10 @@ def verify_sticky_escape(page):
     expect(field).to_be_focused()
     expect(page.locator(".card-editor")).to_have_css("background-color", "rgba(0, 0, 0, 0)")
     bar = page.locator("#text-format-bar")
+    for label, key in (("粗体", "B"), ("斜体", "I")):
+        button = bar.get_by_role("button", name=label, exact=True)
+        expect(button).to_have_attribute("title", f"{label}（Ctrl+{key}）")
+        expect(button).to_have_attribute("aria-keyshortcuts", f"Control+{key}")
     bar.get_by_role("button", name="便签纸色 · 天蓝").click()
     expect(page.locator(".card-editor")).to_have_css("background-color", "rgb(205, 229, 253)")
     bar.get_by_role("button", name="便签纸色 · 无底色").click()
@@ -900,6 +967,7 @@ def verify(context, url):
     assert payloads[0] == expected["assets"]["asset-1"]
     assert base64.b64decode(payloads[1]).startswith(b"\x89PNG\r\n\x1a\n")
     verify_sticky_escape(page)
+    verify_sticky_placement(page)
     verify_sticky_links(page)
     verify_shape_default(page)
     assert not errors, errors
@@ -1147,7 +1215,7 @@ def verify_native_shell(page):
     zoom_out, reset, zoom_in = (zoom.locator(selector) for selector in ("#zoom-out", "#zoom-reset", "#zoom-in"))
     ratio = reset.locator("#zoom-read")
     fit = navigation.locator("#fit")
-    main_keys = ["V", "H", "C", "M", "P"]
+    main_keys = ["V", "H", "R", "C", "M", "T", "P"]
     for width in (1280, 801, 800, 480, 400, 320):
         page.set_viewport_size({"width": width, "height": 420 if width <= 480 else window["height"]})
         verify_dock_keys(page, "main-tools", main_keys if width > 800 else ["V", "H"])

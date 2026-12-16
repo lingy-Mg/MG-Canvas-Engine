@@ -98,7 +98,7 @@ def check(browser, preview, output, narrow=False, apple=False):
 
     try:
         for id,key in (("tool-select","V"),("tool-hand","H"),("tool-connect","C"),("tool-mind","M"),
-                       ("tool-ink","P"),("shape-process","R"),("shape-line","L"),
+                       ("tool-shapes","R"),("tool-sticky","T"),("tool-ink","P"),("shape-process","R"),("shape-line","L"),
                        ("mind-child","Tab"),("mind-sibling","Enter"),("mind-edit","F2"),("mind-done","Esc"),
                        ("path-finish","Enter"),("path-cancel","Esc"),("path-insert","I"),
                        ("undo","⌘Z" if apple else "Ctrl+Z"),("redo","⇧⌘Z" if apple else "Ctrl+Y")):
@@ -107,7 +107,7 @@ def check(browser, preview, output, narrow=False, apple=False):
         groups=p.locator("#main-tools > .dock-group")
         expect(groups).to_have_count(3)
         assert [len(group.locator("button").all()) for group in groups.all()]==[2,10,2]
-        expect(p.locator("#paper-transparent")).to_have_attribute("aria-keyshortcuts","T")
+        expect(p.locator("#tool-sticky")).to_have_attribute("aria-keyshortcuts","T")
         expect(redo).to_have_attribute("aria-keyshortcuts","Meta+Shift+Z" if apple else "Control+Y Control+Shift+Z")
         expect(redo).to_have_attribute("title","重做（⇧⌘Z）" if apple else "重做（Ctrl+Y 或 Ctrl+Shift+Z）")
         if narrow:
@@ -116,13 +116,14 @@ def check(browser, preview, output, narrow=False, apple=False):
             expect(p.locator("#"+id)).to_have_accessible_name(name)
         if narrow:
             p.locator("#toggle-creation").click()
-        for id in ("tool-shapes","tool-sticky","tool-table","tool-document","tool-path","tool-image","shape-triangle","shape-decision"):
+        for id in ("tool-table","tool-document","tool-path","tool-image","shape-triangle","shape-decision"):
             assert p.locator("#"+id+" .dock-key").count()==0
         for key,id in [("h","tool-hand"),("v","tool-select"),("m","tool-mind"),("c","tool-connect"),("t","tool-sticky")]:
             press(key)
             pressed(id)
-        expect(p.locator("#paper-transparent")).to_be_checked()
-        canvas.click(position={"x":width/2-35,"y":180})
+        expect(p.locator("#paper-f9e7a6")).to_be_checked()
+        # Leave the later connector endpoints clear of the full-height yellow note.
+        canvas.click(position={"x":width/2-35,"y":32})
         field=p.locator("textarea.card-input")
         expect(field).to_be_focused()
         cdp=ctx.new_cdp_session(p)

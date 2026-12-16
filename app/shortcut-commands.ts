@@ -23,7 +23,7 @@ export function shortcutCommands(platform:ShortcutPlatform){
     ["tool-select","选择","V"],["tool-hand","平移","H"],["tool-multi","多选"],["tool-shapes","图形工具"],
     ["shape-process","矩形 · 流程","R"],["shape-decision","菱形 · 判断"],["shape-triangle","三角形"],
     ["shape-line","自由直线","L"],["shape-arrow","箭头"],["tool-connect","连接","C"],["tool-mind","脑图","M"],
-    ["tool-document","Markdown 文档"],["tool-sticky","便签"],["tool-text","无底色便签（文字）","T"],["tool-table","表格"],
+    ["tool-document","Markdown 文档"],["tool-sticky","便签","T"],["tool-text","无底色便签（文字）"],["tool-table","表格"],
     ["tool-section","区域框"],["tool-path","路径"],["tool-ink","手写","P"],["tool-image","导入图片"],
     ["tool-element-notes","元素或画板备注",undefined,board|outline],
   ],tools);

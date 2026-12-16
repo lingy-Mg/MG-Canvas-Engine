@@ -15,7 +15,8 @@ const noBinding=()=>undefined;
 const noSubscription=()=>()=>{};
 export function useShortcut(id:string,enabled=true){
   const keys=useWorkspace().shortcuts;
-  const get=()=>keys.read().binding(aliases[id]??id);
+  // The shapes button starts a rectangle unless the user assigned the tool its own key.
+  const get=()=>keys.read().binding(aliases[id]??id)??(id==="tool-shapes"?keys.read().binding("shape-process"):undefined);
   return useSyncExternalStore(enabled?keys.subscribe:noSubscription,enabled?get:noBinding,noBinding);
 }
 type Props=HTMLAttributes<HTMLElement>&{as?:ElementType;id:string;children?:ReactNode;[name:string]:unknown};
@@ -45,7 +46,7 @@ export function Control({as:Tag="div",id,children,className,...initial}:Props){
     const label=props.title??caption??props["aria-label"]??span?.props.children??children;
     if(typeof label==="string")props.title=label+"（"+binding.label+"）";
     props["aria-keyshortcuts"]=binding.keys;
-    if(isTool&&(binding.keycap.length<=5||!ui.shortcuts.read().changed(id)))
+    if(isTool&&(binding.keycap.length<=5||!ui.shortcuts.read().changed(binding.id)))
       content=<>{content}<kbd className="dock-key" aria-hidden="true">{binding.keycap}</kbd></>;
   }
   return createElement(Tag,props,content);

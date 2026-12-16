@@ -203,7 +203,7 @@ export function ToolDock({phoneMenus=false}:{phoneMenus?:boolean}){
           <HeaderGlyph name="document"/>
           <span>文档</span>
         </Control>
-        <Control as="button" id="tool-sticky" className="tool" type="button" title="放置便签，选「无底色」写文字" aria-controls="sticky-palette" aria-pressed="false">
+        <Control as="button" id="tool-sticky" className="tool" type="button" title="单击放置浅黄便签，拖动指定大小，选「无底色」写文字" aria-controls="sticky-palette" aria-pressed="false">
           <HeaderGlyph name="sticky"/>
           <span>便签</span>
         </Control>

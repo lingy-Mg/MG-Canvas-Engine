@@ -509,6 +509,7 @@ def test_browser(chromium, root, channel, entry):
     bounds = canvas.bounding_box()
     x, y = 775, 465
     canvas.press("t")
+    p.locator("#paper-transparent").click()
     canvas.click(position={"x": x, "y": y})
     p.locator("textarea.card-input").fill("new uncommitted note")
     # The empty sticky is durable while uncommitted text stays in the recovery draft.

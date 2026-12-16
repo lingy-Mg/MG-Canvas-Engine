@@ -472,7 +472,7 @@ def check(page, url, shots=None):
     before=get()
     page.mouse.click(285,174)
     canvas.press("t")
-    expect(palette.get_by_role("radio",name="无底色")).to_be_checked()
+    expect(palette.get_by_role("radio",name="浅黄")).to_be_checked()
     expect(ghost).to_be_visible()
     zoom_and_pan(335,182)
     page.mouse.move(390,212)
@@ -678,7 +678,7 @@ def check(page, url, shots=None):
     finally:
         png.close()
     assert not errors, errors
-    print("Verified document and sticky placement, multiline T text and manual width, empty hints in both themes, actual empty project/clipboard/PNG output, rich Markdown, IME, structural dragging, directional Tab, rotation and project reopen.")
+    print("Verified document and sticky placement, multiline plain text and manual width, empty hints in both themes, actual empty project/clipboard/PNG output, rich Markdown, IME, structural dragging, directional Tab, rotation and project reopen.")
 
 
 if __name__ == "__main__":

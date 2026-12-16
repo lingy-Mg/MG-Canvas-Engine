@@ -9,6 +9,7 @@ import {fontChoices} from "../../platform/text-metrics.ts";
 import {quickPaperColors} from "../text-placement.ts";
 import {toggleFace,type FormatGesture} from "../text-format-bar.ts";
 import type {ToolbarModel} from "../object-editing-view.ts";
+import {useShortcut} from "./Controls.tsx";
 
 type ModelProps={model:ToolbarModel};
 const quickSizes={sticky:[16,20,24],text:[16,24,32],markdown:[14,16,20],table:[14,18,24]};
@@ -26,8 +27,10 @@ function Group({name,label,caption,children,...props}:HTMLAttributes<HTMLDivElem
     {caption&&<span className="format-caption" title={props["aria-description"]}>{caption}</span>}{children}
   </div>;
 }
-function Choice({label,pressed,children,...props}:ButtonHTMLAttributes<HTMLButtonElement>&{label:string;pressed?:boolean}){
-  return <button type="button" title={label} aria-label={label} aria-pressed={pressed} {...props}>{children}</button>;
+function Choice({label,pressed,command,children,...props}:ButtonHTMLAttributes<HTMLButtonElement>&{label:string;pressed?:boolean;command?:string}){
+  const binding=useShortcut("format-"+command,!!command);
+  return <button type="button" title={binding?label+"（"+binding.label+"）":label} aria-keyshortcuts={binding?.keys}
+    aria-label={label} aria-pressed={pressed} {...props}>{children}</button>;
 }
 function Menu({model,name,label,fields=false,...props}:ModelProps&ButtonHTMLAttributes<HTMLButtonElement>&{name:string;label:string;fields?:boolean}){
   return <Choice label={label} className="format-opener" data-menu={name} aria-controls={fields?"inspector":"format-options"}
@@ -71,13 +74,13 @@ function Faces({model,keys}:ModelProps&{keys:readonly (keyof typeof faceNames)[]
   const t=model.target!;
   return <Group name="face" label="字形">{keys.map(key=>{
     const on=key==="bold"?t.values.fontWeight>=600:Boolean(t.values[key]);
-    return <Choice key={key} label={faceNames[key]} pressed={on} data-format={key}
+    return <Choice key={key} command={t.markdown&&key!=="underline"?undefined:key} label={faceNames[key]} pressed={on} data-format={key}
       onClick={()=>model.apply(toggleFace(t,key))}>{faceText[key]}</Choice>;
   })}</Group>;
 }
 function Align({model}:ModelProps){
   return <Group name="align" label="对齐">{([["left","居左"],["center","居中"],["right","居右"]] as const).map(([value,label])=>
-    <Choice key={value} label={label} pressed={model.target!.values.align===value} data-align={value} onClick={()=>model.apply({align:value})}/>)}</Group>;
+    <Choice key={value} command={value} label={label} pressed={model.target!.values.align===value} data-align={value} onClick={()=>model.apply({align:value})}/>)}</Group>;
 }
 function paint(model:ToolbarModel,ink:boolean,value:string,gesture?:FormatGesture){
   model.apply(ink?(value==="auto"?{colorMode:"auto"}:{colorMode:"custom",color:value}):{background:value},gesture);
@@ -133,11 +136,11 @@ function LinkForm({model}:ModelProps){
 function MarkdownControls({model}:ModelProps){
   const md=model.target!.markdown!,label=md.block==="mixed"?"混合段落":md.block==="code"?"代码块":blocks[md.block];
   return <><Group name="block" label="段落"><Menu model={model} name="block" label="段落样式" disabled={!md.canBlock}>{label}</Menu>
-    {(["h1","h2"] as const).map(k=><Choice key={k} label={"当前段落设为"+blocks[k]} disabled={!md.canBlock} pressed={md.block===k}
+    {(["h1","h2"] as const).map(k=><Choice key={k} command={k} label={"当前段落设为"+blocks[k]} disabled={!md.canBlock} pressed={md.block===k}
       onClick={()=>model.markdown({block:md.block===k?"paragraph":k})}>{k.toUpperCase()}</Choice>)}</Group>
-    <Group name="inline" label="所选文字">{(["bold","italic","strike"] as const).map(mark=><Choice key={mark} label={"所选文字"+faceNames[mark]}
+    <Group name="inline" label="所选文字">{(["bold","italic","strike"] as const).map(mark=><Choice key={mark} command={mark} label={"所选文字"+faceNames[mark]}
       data-format={mark} disabled={!md.canMark} pressed={md[mark]} onClick={()=>model.markdown({mark})}>{faceText[mark]}</Choice>)}</Group>
-    <Group name="list" label="段落列表">{(["bullet","number"] as const).map(k=><Choice key={k} label={blocks[k]} data-list={k} pressed={md.block===k}
+    <Group name="list" label="段落列表">{(["bullet","number"] as const).map(k=><Choice key={k} command={k} label={blocks[k]} data-list={k} pressed={md.block===k}
       disabled={!md.canBlock} onClick={()=>model.markdown({block:md.block===k?"paragraph":k})}>{k==="bullet"?"•":"1."}</Choice>)}</Group>
     <Group name="link" label="链接"><Menu model={model} name="link" label="插入或编辑链接" disabled={!md.canLink}>链接</Menu></Group>
     {!model.inspectorOpen&&<><Sizes model={model}/><QuickPaint model={model} ink/><QuickPaint model={model} ink={false}/>
@@ -165,7 +168,7 @@ export function FormatOptions({model}:ModelProps){
     case "size":return <ExactSize model={model}/>;
     case "family":return <Fonts model={model}/>;
     case "ink":case "background":return <PaintOptions model={model} ink={model.open==="ink"}/>;
-    case "block":return <>{Object.entries(blocks).map(([key,label])=><Choice key={key} label={label} pressed={model.target!.markdown!.block===key}
+    case "block":return <>{Object.entries(blocks).map(([key,label])=><Choice key={key} command={key} label={label} pressed={model.target!.markdown!.block===key}
       onClick={()=>model.markdown({block:key as MarkdownBlock})}>{label}</Choice>)}</>;
     case "link":return <LinkForm model={model}/>;
     case "paper":case "colors":{

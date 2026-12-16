@@ -15,7 +15,7 @@ import {FILE_ASSET_MIME,IMAGE_MIMES,flowLabelDefaults,isCard,isImageAsset,isReco
 import type {CardObject} from "../core/document.ts";
 import {MAX_CARD_TEXT} from "../core/card.ts";
 import type {CardKind} from "../core/card.ts";
-import {cardName,cardInk,cardOffsetAt,stickyLinkAt,stickyLinkHref,fittedCard,isPlainSticky,newCard,newPastedSticky,withCardPaper} from "../features/card-content.ts";
+import {cardName,cardInk,cardOffsetAt,stickyLinkAt,stickyLinkHref,defaultStickyFill,fittedCard,isPlainSticky,newCard,newPastedSticky,withCardPaper} from "../features/card-content.ts";
 import {convertTextAndSticky,textConversionLabels,textConversionTarget} from "../features/text-conversion.ts";
 import {cardCapabilities,stickyCapabilities,styledCard} from "./card-editor.ts";
 import {CanvasCodeCopies} from "./canvas-code-copies.ts";
@@ -1303,6 +1303,7 @@ function updateChrome() {
     selectedObject?.kind==="connector"&&selectedObject.routing==="orthogonal"&&!editor.selectionLocked?
       (selectedObject.waypoints.length?"方形是手动拐点 · 右键可删除 · 其余折弯由走线自动生成":"自动折线 · 双击线段添加手动拐点"):
     sectionArmed?"拖出区域大小，或点一下放置"+keyHint("cancel","取消"):
+    cardArmed==="sticky"?"单击放置便签，或拖出便签大小"+keyHint("cancel","取消"):
     cardArmed?"点画布放置"+cardName(cardArmed):
     tableArmed?"点画布放置表格":
     box?.kind==="table"?(tables.range?"直接输入编辑 · Shift 点选范围 · 拖格线调行高列宽":"拖格线调行高列宽 · 拖表体移动 · 拖四角缩放"):
@@ -2498,10 +2499,12 @@ listen(canvas,"pointerup",event=>{
     const pending=textPointer;
     if(pending?.id!==event.pointerId)return;
     textPointer=undefined;
-    if(sectionArmed){
+    if(sectionArmed||cardArmed==="sticky"){
       if(!reopening&&event.button===0&&document.elementFromPoint(event.clientX,event.clientY)===canvas){
         const dragged=pending.moved||placementDragged(pending.start,p);
-        placeSection(placementBox("section",p,editor.camera,dragged?pending.start:undefined));
+        const box=placementBox(sectionArmed?"section":placement.stickyTool,p,editor.camera,dragged?pending.start:undefined);
+        if(sectionArmed)placeSection(box);
+        else placeCard("sticky",box.at,placement.color,box);
       }else paintPlacement();
       return;
     }
@@ -2513,7 +2516,7 @@ listen(canvas,"pointerup",event=>{
         editor.commitEdit({label:"插入表格",patches:[{op:"putObject",value:table}]},editor.generation,[table.id]);
         canvas.focus({preventScroll:true});return;
       }
-      if(cardArmed)placeCard(cardArmed,screenToWorld(p,editor.camera),cardArmed==="sticky"?placement.color:undefined);
+      if(cardArmed)placeCard(cardArmed,screenToWorld(p,editor.camera));
     }else if(overCanvas)paintPlacement();
     return;
   }
@@ -3749,9 +3752,12 @@ function setFlowMode(mode?:FlowMode){
   if(mode){editor.cancel();editor.setTool("select");}
   updateChrome();invalidate();
 }
-for(const [id,kind] of [["tool-document","markdown"],["tool-sticky","sticky"]] as const){
-  ui.on(id,"click",()=>{armText(cardArmed!==kind,kind);canvas.focus({preventScroll:true});});
-}
+ui.on("tool-document","click",()=>{armText(cardArmed!=="markdown","markdown");canvas.focus({preventScroll:true});});
+ui.on("tool-sticky","click",()=>{
+  const active=cardArmed!=="sticky"||placement.color!==defaultStickyFill;
+  if(active)placement.choose(defaultStickyFill);
+  armText(active,"sticky");canvas.focus({preventScroll:true});
+});
 ui.on("tool-table","click",()=>{armText(!tableArmed,"table");canvas.focus({preventScroll:true});});
 ui.on("tool-section","click",()=>{armText(!sectionArmed,"section");canvas.focus({preventScroll:true});});
 function armText(active:boolean,kind?:"table"|"section"|CardKind){
@@ -3763,9 +3769,10 @@ function armText(active:boolean,kind?:"table"|"section"|CardKind){
   textArmed=active;textPointer=undefined;
   updateChrome();invalidate();
 }
-function placeCard(kind:CardKind,at:Point,fill?:string){
+function placeCard(kind:CardKind,at:Point,fill?:string,size?:Pick<CardObject,"width"|"height">){
   if(reopening)return;
-  const draft=newCard(kind,at,"",fill);
+  const card=newCard(kind,at,"",fill);
+  const draft=size?{...card,width:size.width,height:size.height}:card;
   if(editor.commitEdit({label:"放置"+cardName(kind),patches:[{op:"putObject",value:draft}]},editor.generation,[draft.id])){
     const placed=editor.doc.objects[draft.id];
     if(isCard(placed))startCard(placed,undefined,editor.history);
@@ -5270,9 +5277,9 @@ async function topicClipboardAction(action:"cut"|"copy"|"paste",ref:TopicRef){
 let pastePointer:{point:Point;generation:symbol}|undefined;
 function paintPlacement(portFeedback=false){
   if(!placement.active)return;
-  const pointer=sectionArmed?textPointer:undefined;
+  const pointer=sectionArmed||cardArmed==="sticky"?textPointer:undefined;
   const suspended=portFeedback||space||editor.busy||reopening||ink.drawing||!!rightPress||textOverlay.active||
-    !!paths.pointer||!!mind.pointer?.moving||(!sectionArmed&&!!textPointer?.moved);
+    !!paths.pointer||!!mind.pointer?.moving||(!pointer&&!!textPointer?.moved);
   placement.paint(editor.camera,suspended,pointer?{...pointer,dragged:Boolean(pointer.moved)}:flow.shapePointer);
 }
 function rememberPastePointer(event:PointerEvent|WheelEvent,point:Point){

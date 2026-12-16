@@ -421,6 +421,27 @@ def check_gestures(page, phone):
     objects = canvas_tool(page, detail="full")["objects"]
     assert len(objects)==2 and objects[-1]["object"]["kind"]=="connector", objects
 
+    # A single finger sizes a note. A second contact still switches to navigation above.
+    tool("sticky")
+    expect(page.locator("#paper-f9e7a6")).to_be_checked()
+    zoom = camera()[0]
+    touch("touchStart", (110, 80))
+    touch("touchMove", (-110, -80))
+    preview = page.locator("#placement-preview")
+    expect(preview).to_be_visible()
+    size = preview.bounding_box()
+    touch("touchEnd")
+    field = page.locator("textarea.card-input")
+    expect(field).to_be_focused()
+    field.fill("拖动创建")
+    field.press("Escape")
+    note = canvas_tool(page, scope="selection", detail="full")["objects"][0]["object"]
+    assert note["fill"] == "#f9e7a6"
+    for axis, span in (("width", 220), ("height", 160)):
+        assert abs(size[axis] - span) <= zoom + 1
+        assert abs(size[axis] - note[axis]*zoom) < 1
+    page.keyboard.press("Control+z")
+
     # Reduce the available height while an input is focused, as a keyboard would.
     tool("sticky")
     page.locator("#paper-transparent").tap()
