@@ -381,8 +381,13 @@ fn preview_fanout_skips_the_author_and_preserves_document_chunks() {
             guest
         };
         let a = join("A");
-        assert_eq!(receive(&a, "A").await["realtime"], true);
-        assert_eq!(receive(&host, "H").await["peer"], 1);
+        let connected = receive(&a, "A").await;
+        assert_eq!(connected["realtime"], true);
+        assert_eq!(connected["ip"], "127.0.0.1");
+        let connected = receive(&host, "H").await;
+        assert_eq!(connected["peer"], 1);
+        assert_eq!(connected["ip"], "127.0.0.1");
+        assert_eq!(connected["localIp"], "127.0.0.1");
         let b = join("B");
         assert_eq!(receive(&b, "B").await["realtime"], true);
         assert_eq!(receive(&host, "H").await["peer"], 2);
@@ -391,6 +396,17 @@ fn preview_fanout_skips_the_author_and_preserves_document_chunks() {
             member: 1,
             data: "[1,0,3,4,0]".into(),
         };
+        let view = |id: &str, peer| Action::View {
+            id: id.into(),
+            member: 1,
+            recipients: vec![peer],
+            data: "[1,300,-40,1.25,1280,900]".into(),
+        };
+        a.handle(view("A", 0)).await.unwrap();
+        assert_eq!(
+            receive(&host, "H").await,
+            json!({"kind":"view","peer":1,"data":"[[1,300,-40,1.25,1280,900]]"})
+        );
         a.handle(preview("A")).await.unwrap();
         let event = receive(&host, "H").await;
         assert_eq!(
@@ -415,6 +431,11 @@ fn preview_fanout_skips_the_author_and_preserves_document_chunks() {
                 .await
                 .unwrap();
                 assert_eq!(receive(&b, "B").await["kind"], "preview");
+                host.handle(view("H", 2)).await.unwrap();
+                assert_eq!(
+                    receive(&b, "B").await,
+                    json!({"kind":"view","peer":0,"data":"[[1,300,-40,1.25,1280,900]]"})
+                );
                 // B sees A before the host even polls IPC.
                 a.handle(preview("A")).await.unwrap();
                 assert_eq!(receive(&b, "B").await["data"], "[[1,0,3,4,0]]");

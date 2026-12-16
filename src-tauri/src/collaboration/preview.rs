@@ -8,7 +8,9 @@ use std::{
 use tokio::sync::mpsc;
 
 pub const MAX_SAMPLE: usize = 8192;
+pub const MAX_VIEW: usize = 160;
 const MEMBERS: usize = MAX_CONNECTIONS + 1;
+pub const MAX_VIEWS: usize = MEMBERS * (MAX_VIEW + 1) + 1;
 const MAX_BATCH: usize = MEMBERS * (MAX_SAMPLE + 1) + 1;
 // At 60 Hz this covers 100 ms RTT. Beyond this, skip intermediate positions
 // instead of allowing stale samples to fill the TCP send buffer.
@@ -64,6 +66,8 @@ pub fn guest_sample(member: u32, batch: &str) -> Option<Arc<str>> {
 #[derive(Default)]
 struct State {
     latest: BTreeMap<u32, Arc<str>>,
+    views: BTreeMap<u32, Arc<str>>,
+    prefer_views: bool,
     outstanding: VecDeque<usize>,
     received: usize,
     awake: bool,
@@ -93,11 +97,24 @@ impl Preview {
     }
 
     pub fn push(&self, member: u32, sample: Arc<str>) {
+        self.replace(member, sample, false);
+    }
+
+    pub fn push_view(&self, member: u32, sample: Arc<str>) {
+        self.replace(member, sample, true);
+    }
+
+    fn replace(&self, member: u32, sample: Arc<str>, view: bool) {
         let mut state = self.state.lock().unwrap();
-        if state.latest.len() == MEMBERS && !state.latest.contains_key(&member) {
+        let pending = if view {
+            &mut state.views
+        } else {
+            &mut state.latest
+        };
+        if pending.len() == MEMBERS && !pending.contains_key(&member) {
             return;
         }
-        state.latest.insert(member, sample);
+        pending.insert(member, sample);
         if state.can_send() {
             self.notify(&mut state);
         }
@@ -123,7 +140,7 @@ impl Preview {
         if has_data {
             state.received += 1;
         }
-        if has_data || (!state.latest.is_empty() && state.can_send()) {
+        if has_data || state.pending() {
             self.notify(&mut state);
         }
         Ok(())
@@ -132,29 +149,46 @@ impl Preview {
     pub fn take(&self) -> Option<String> {
         let mut state = self.state.lock().unwrap();
         state.awake = false;
-        let send = !state.latest.is_empty() && state.can_send();
+        let send = state.pending();
         if !send && state.received == 0 {
             return None;
         }
         let mut data = format!("~{}", state.received);
         state.received = 0;
         if send {
+            // Camera batches use the same per-socket credits, with independent
+            // replaceable slots. Alternate when both kinds are backlogged.
+            let views = !state.views.is_empty() && (state.prefer_views || state.latest.is_empty());
+            state.prefer_views = !views;
+            let samples = if views {
+                data.push('V');
+                &mut state.views
+            } else {
+                &mut state.latest
+            };
             data.push('[');
-            for (i, sample) in state.latest.values().enumerate() {
+            for (i, sample) in samples.values().enumerate() {
                 if i != 0 {
                     data.push(',');
                 }
                 data.push_str(sample);
             }
             data.push(']');
-            state.latest.clear();
+            samples.clear();
             state.outstanding.push_back(data.len());
+            if state.pending() {
+                self.notify(&mut state);
+            }
         }
         Some(data)
     }
 }
 
 impl State {
+    fn pending(&self) -> bool {
+        (!self.latest.is_empty() || !self.views.is_empty()) && self.can_send()
+    }
+
     fn can_send(&self) -> bool {
         self.outstanding.len() < WINDOW && self.outstanding.iter().sum::<usize>() < BYTE_WINDOW
     }
@@ -163,6 +197,25 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn camera_and_pointer_have_distinct_slots_and_share_backpressure() {
+        let (tx, _rx) = mpsc::channel(1);
+        let preview = Preview::new(&tx);
+        for _ in 0..WINDOW {
+            preview.push(1, "[1]".into());
+            assert!(preview.take().is_some());
+        }
+        for x in 1..=100 {
+            preview.push_view(1, format!("[1,{x},0,1,800,600]").into());
+            preview.push(1, format!("[1,0,{x},4,0]").into());
+        }
+        assert_eq!(preview.take(), None);
+        preview.receive("~2").unwrap();
+        assert_eq!(preview.take().unwrap(), "~0V[[1,100,0,1,800,600]]");
+        assert_eq!(preview.take().unwrap(), "~0[[1,0,100,4,0]]");
+        assert_eq!(preview.take(), None);
+    }
 
     #[test]
     fn only_well_formed_samples_from_their_actual_source_can_be_relayed() {

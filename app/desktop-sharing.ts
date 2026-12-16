@@ -12,8 +12,10 @@ import type {ProjectPackage} from "../platform/project.ts";
 import type {WorkspaceUI} from "./react/workspace-ui.ts";
 import {idleShare,invitationLink,mountSharing} from "./react/DesktopSharing.tsx";
 export {sketch} from "./share-presence.ts";
-import {decodePointers,encodePointer,PointerTrack,readPresence} from "./share-presence.ts";
+import {decodePointers,encodePointer,memberLabel,PointerTrack,readPresence} from "./share-presence.ts";
 import type {Presence} from "./share-presence.ts";
+import {linkViews,readMembers,readViews,validMember,watchViews} from "./share-views.ts";
+import type {Member,ViewAction} from "./share-views.ts";
 
 type External={ip:string;port:number};
 type Forward={address:string;port:number};
@@ -23,11 +25,11 @@ type Report={state:"active";external:External;protocol:string;link:string}
   |{state:"failed";message:string}|{state:"off";warning?:string};
 export type ShareView={
   mode:"idle"|"starting"|"invitation"|"joining"|"host"|"guest";
-  people:number[];me?:number;info?:Invitation;message?:string;notice?:string;copiedLink?:string;
+  people:Member[];me?:number;info?:Invitation;message?:string;notice?:string;copiedLink?:string;
   autoMap?:boolean;localOnly?:boolean;mapping?:Report|{state:"starting"|"stopping"};
   manual?:{address:string;pending?:boolean;error?:string;applied?:Applied};
 };
-type NativeEvent={kind:"connected";peer:number;realtime:boolean}|{kind:"left";peer:number}|{kind:"data"|"preview";peer:number;data:string}
+type NativeEvent={kind:"connected";peer:number;realtime:boolean;ip?:string;localIp?:string}|{kind:"left";peer:number}|{kind:"data"|"preview"|"view";peer:number;data:string}
   |{kind:"mapping";report:Report};
 type Hooks=SharedEditor&{
   ui:WorkspaceUI;canvas:HTMLCanvasElement;viewport:HTMLElement;signal:AbortSignal;
@@ -39,23 +41,25 @@ type Room={
   events:AbortController;
   id:string;generation:symbol;host?:HostBoard;guest?:GuestBoard;
   streams:Map<number,ShareStream>;pointers:Map<number,PointerTrack>;
+  views:ReturnType<typeof watchViews>;offered?:boolean;ip?:string;localIp?:string;stopping?:number;
   inbox:EditInbox<Message>;outgoing:Map<number,string>;lastPointer?:string;
 };
 const command=<T=void>(kind:string,args:object={})=>invoke<T>("desktop_share",{action:{kind,...args}});
-const validMember=(v:unknown):v is number=>typeof v==="number"&&Number.isSafeInteger(v)&&v>=0&&v<=0xffffffff;
 const disconnected="连接已断开，当前窗口保留本地副本。";
 const unavailable="无法加入。请检查邀请是否有效、网络是否互通，以及防火墙是否允许连接。";
 
 export function attachSharing(hooks:Hooks){
   const {ui,editor,signal,canvas}=hooks;
-  const {view,pointers,dispose}=mountSharing(ui,hooks.viewport);
+  const {view,pointers,screens,dispose}=mountSharing(ui,hooks.viewport,control,()=>show());
   const dialog=document.getElementById("desktop-share-panel") as HTMLDialogElement;
   let room:Room|undefined,applying=false,pendingGeneration=editor.generation;
   let noticeTimer=0,joinTimer=0,pointerFrame=0,paintFrame=0,copyTimer=0,lastSample=0;
+  let followNotice=false;
   const reducedMotion=window.matchMedia("(prefers-reduced-motion: reduce)");
   let mouse:Point|undefined,pressed=false;
   const display=(changes:Partial<ShareView>)=>view.set({...view.read(),...changes});
-  const notify=(notice:string)=>{
+  const notify=(notice:string,tracking=false)=>{
+    followNotice=tracking;
     clearTimeout(noticeTimer);display({notice});
     noticeTimer=window.setTimeout(()=>display({notice:undefined}),5500);
   };
@@ -80,13 +84,13 @@ export function attachSharing(hooks:Hooks){
   function stop(reason?:string){
     const old=room;
     if(view.read().mode==="invitation")void command("cancel").catch(()=>{});
-    room=undefined;clearTimeout(joinTimer);clearTimeout(copyTimer);
+    room=undefined;clearTimeout(joinTimer);clearTimeout(copyTimer);clearTimeout(noticeTimer);followNotice=false;
     cancelAnimationFrame(pointerFrame);cancelAnimationFrame(paintFrame);pointerFrame=paintFrame=lastSample=0;
     old?.inbox.close();old?.outgoing.clear();
     old?.events.abort();mouse=undefined;pressed=false;
     for(const stream of old?.streams.values()??[])stream.close();
     if(old)void command("stop",{id:old.id}).catch(()=>{});
-    pointers.set([]);view.set({...idleShare(),message:reason});
+    pointers.set([]);screens.set(new Map());view.set({...idleShare(),message:reason});
     if(reason&&!signal.aborted)notify(reason);
   }
   function fail(r:Room){
@@ -121,18 +125,37 @@ export function attachSharing(hooks:Hooks){
       else stream.sendJSON(compact??=JSON.stringify(compactChange(before,message)));
     }
   }
-  function roster(r:Room){
-    const people=[0,...r.streams.keys()];
-    display({people});
-    const json=JSON.stringify({kind:"members",people});
-    for(const stream of r.streams.values())stream.sendJSON(json);
-  }
-  function members(r:Room,value:unknown,me:number){
-    if(!Array.isArray(value)||value.length>17||!value.every(validMember)||
-      !value.includes(me)||value[0]!==0||new Set(value).size!==value.length)throw Error();
-    display({people:value});
-    for(const id of r.pointers.keys())if(!value.includes(id))r.pointers.delete(id);
+  function updatePeople(r:Room,people:Member[]){
+    const {me,people:previous}=view.read();
+    const leader=people.find(p=>p.id===me)?.following;
+    if(followNotice&&leader===undefined){
+      followNotice=false;clearTimeout(noticeTimer);display({people,notice:undefined});
+    }else display({people});
+    r.views.update(me!,people);
+    if(leader!==undefined&&previous.find(p=>p.id===me)?.following!==leader)
+      notify("正在跟随"+memberLabel(leader)+"，平移、缩放或按 Esc 退出。",true);
+    for(const id of r.pointers.keys())if(!people.some(p=>p.id===id))r.pointers.delete(id);
     paint();
+  }
+  function roster(r:Room,people:Member[]){
+    updatePeople(r,people);
+    const base={kind:"members",people:people.map(p=>p.id)};
+    const legacy=JSON.stringify(base);
+    const details=people.map(p=>p.views?p:{id:p.id,views:false});
+    const views=Array.from(r.views.screens,([id,sample])=>[id,...sample]);
+    const current=JSON.stringify({...base,details,views});
+    for(const {id,views} of people)r.streams.get(id)?.sendJSON(views?current:legacy);
+  }
+  function control(action:ViewAction,target:number){
+    const r=room,{people,me}=view.read();
+    if(!r||me===undefined)return;
+    const next=linkViews(people,me,action,target);
+    if(next===people)return;
+    if(r.host)roster(r,next);
+    else{
+      if(action==="stop"){r.stopping=target;updatePeople(r,next);}
+      r.streams.get(0)?.send({kind:"link",action,target});
+    }
   }
   function drop(r:Room,peer:number){
     if(room!==r)return;
@@ -140,21 +163,21 @@ export function attachSharing(hooks:Hooks){
     r.streams.get(peer)?.close();
     if(r.streams.delete(peer)){
       r.host.leave(peer);r.inbox.remove(peer);r.outgoing.delete(peer);
-      r.pointers.delete(peer);paint();roster(r);
+      roster(r,view.read().people.filter(p=>p.id!==peer).map(p=>p.following===peer?{...p,following:undefined}:p));
       void command("disconnect",{id:r.id,peer}).catch(()=>{});
     }
   }
-  function connect(r:Room,peer:number,realtime:boolean){
+  function connect(r:Room,{peer,realtime,ip,localIp}:Extract<NativeEvent,{kind:"connected"}>){
     const stream=new ShareStream(data=>command("send",{id:r.id,peer,data}),()=>drop(r,peer),realtime);
     r.streams.set(peer,stream);
     if(r.host){
-      stream.send({kind:"welcome",me:peer,people:[0,...r.streams.keys()],snapshot:r.host.snapshot()});
-      roster(r);
+      stream.send({kind:"welcome",me:peer,people:[0,...r.streams.keys()],views:realtime?1:undefined,snapshot:r.host.snapshot()});
+      roster(r,[...view.read().people,{id:peer,ip,views:false}]);
       if(!realtime){
         for(const [member,track] of r.pointers)stream.send({kind:"pointer",member,presence:track.target},member);
         r.lastPointer=undefined;schedulePointer();
       }
-    }
+    }else{r.ip=ip;r.localIp=localIp;}
   }
   function apply(r:Room,peer:number,message:Message){
     applying=true;
@@ -190,15 +213,17 @@ export function attachSharing(hooks:Hooks){
       await checkImages(r,project.assets);
       if(room!==r)return;
       if(!hooks.blank()||hooks.blocked())return stop("当前窗口已有修改，未替换画板。请重新打开邀请。");
-      members(r,message.people,message.me);
+      const people=readMembers(message.people,undefined,message.me,r.ip,r.localIp);
+      r.offered=stream.realtime&&message.views===1;
       applying=true;
       try{
         hooks.adopt(project);r.generation=editor.generation;
         r.guest=new GuestBoard(hooks,message.me,snapshot.seq,stream.realtime);
       }finally{applying=false;}
       clearTimeout(joinTimer);
-      display({mode:"guest",me:message.me,message:undefined,info:undefined});
-      if(stream.realtime)stream.send({kind:"ready"});
+      display({mode:"guest",me:message.me,message:undefined,info:undefined,people});
+      r.views.update(message.me,people);
+      if(stream.realtime)stream.send({kind:"ready",views:r.offered?1:undefined});
       dialog.close();canvas.focus({preventScroll:true});notify("已加入共享画板。");
       return;
     }
@@ -207,6 +232,7 @@ export function attachSharing(hooks:Hooks){
       // never the ones that were current when encoding started.
       await command("ready",{id:r.id,peer});
       if(room!==r||!r.streams.has(peer))return;
+      if(message.views===1)roster(r,view.read().people.map(p=>p.id===peer?{...p,views:true}:p));
       for(const [member,track] of r.pointers)if(!r.streams.get(member)?.realtime){
         void sendPreview(r,member,encodePointer(member,track.target));
       }
@@ -214,10 +240,27 @@ export function attachSharing(hooks:Hooks){
     }
     if(message.kind==="pointer"){
       const member=r.host?peer:message.member;
-      if(!validMember(member)||!view.read().people.includes(member)||member===view.read().me)return;
+      if(!validMember(member)||!view.read().people.some(p=>p.id===member)||member===view.read().me)return;
       pointer(r,member,readPresence(message.presence));return;
     }
-    if(!r.host&&message.kind==="members"){members(r,message.people,view.read().me!);return;}
+    if(!r.host&&message.kind==="members"){
+      const me=view.read().me!;
+      const people=readMembers(message.people,r.offered?message.details:undefined,me,r.ip,r.localIp);
+      const self=people.find(p=>p.id===me)!;
+      if(r.stopping!==undefined&&self.following===r.stopping)self.following=undefined;
+      else r.stopping=undefined;
+      updatePeople(r,people);
+      // Seed newly visible members. Do not rewind a preview that overtook the roster.
+      if(r.offered)for(const [member,sample] of readViews(message.views,0))
+        if(!r.views.screens.has(member))r.views.accept(member,sample);
+      return;
+    }
+    if(r.host&&message.kind==="link"){
+      const people=view.read().people;
+      const next=linkViews(people,peer,message.action,message.target);
+      if(next!==people)roster(r,next);
+      return;
+    }
     if(r.host?message.kind!=="edit":message.kind!=="commit"&&message.kind!=="reject"&&message.kind!=="ack")throw Error();
     const edit=message as Proposal;
     const images=(message.kind==="edit"||message.kind==="commit")&&edit.delta.assets.some(isImageAsset);
@@ -275,17 +318,20 @@ export function attachSharing(hooks:Hooks){
           if(room!==r)return;
           if(event.kind==="mapping"){mapped(event.report);continue;}
           const {peer}=event;
-          if(event.kind==="connected")connect(r,peer,event.realtime);
+          if(event.kind==="connected")connect(r,event);
           else if(event.kind==="left")drop(r,peer);
           else try{
             const stream=r.streams.get(peer);
             if(!stream)continue;
-            if(event.kind==="preview"){
+            if(event.kind==="view"){
+              if(!stream.realtime||!(r.host?view.read().people.some(p=>p.id===peer&&p.views):r.offered))continue;
+              for(const [id,sample] of readViews(JSON.parse(event.data),peer))r.views.accept(id,sample);
+            }else if(event.kind==="preview"){
               if(!stream.realtime||!r.host&&!r.guest)continue;
               const samples=decodePointers(event.data);
               if(r.host&&(samples.length!==1||samples[0].member!==peer))throw Error();
               for(const {member,presence} of samples){
-                if(view.read().people.includes(member)&&member!==view.read().me)pointer(r,member,presence,true);
+                if(view.read().people.some(p=>p.id===member)&&member!==view.read().me)pointer(r,member,presence,true);
               }
             }else{
               const message=stream.receive(event.data);
@@ -305,7 +351,11 @@ export function attachSharing(hooks:Hooks){
     const manual=localOnly||invitation?undefined:draft.manual;
     if(manual&&!manual.address.trim())return display({manual:{...manual,error:"请填写服务器地址和外部端口。"}});
     const id=allocateId("share");
-    const r:Room={id,events:new AbortController(),generation:editor.generation,streams:new Map(),pointers:new Map(),outgoing:new Map(),
+    const events=new AbortController();
+    const r:Room={id,events,generation:editor.generation,streams:new Map(),pointers:new Map(),outgoing:new Map(),
+      views:watchViews({editor,canvas,signal:events.signal,blocked:hooks.blocked,leave:id=>control("stop",id),
+        render:value=>screens.set(value),send:(member,recipients,sample)=>
+          command("view",{id,member,recipients,data:JSON.stringify([member,...sample])}).catch(()=>fail(r))}),
       inbox:new EditInbox<Message>({blocked:hooks.blocked,apply:(peer,message)=>apply(r,peer,message),failed:peer=>drop(r,peer)})};
     room=r;
     watch(r.events.signal);
@@ -318,7 +368,9 @@ export function attachSharing(hooks:Hooks){
       if(info){
         r.host=new HostBoard(hooks);
         const {manual:applied,...base}=info;
-        display({mode:"host",people:[0],me:0,info:base,manual:applied?{address:applied.forward.address,applied}:undefined});
+        const people=[{id:0,ip:base.ips[0],views:true}];
+        display({mode:"host",people,me:0,info:base,manual:applied?{address:applied.forward.address,applied}:undefined});
+        r.views.update(0,people);
         if(autoMap)void mapPort(r,true);
       }else joinDeadline(r);
       void poll(r);
@@ -390,6 +442,13 @@ export function attachSharing(hooks:Hooks){
   };
   function watch(signal:AbortSignal){
     signal.addEventListener("abort",editor.listen(changed),{once:true});
+    window.addEventListener("keydown",event=>{
+      if(event.key!=="Escape"||event.defaultPrevented||event.isComposing||event.keyCode===229||
+        event.target!==canvas&&event.target!==document.body||hooks.blocked()||dialog.open)return;
+      const {people,me}=view.read(),leader=people.find(p=>p.id===me)?.following;
+      if(leader===undefined)return;
+      event.preventDefault();control("stop",leader);
+    },{capture:true,signal});
     for(const type of ["pointerdown","pointermove","pointerup"] as const)canvas.addEventListener(type,event=>{
       if(event.type==="pointerup"&&event.pointerType==="touch"){hide();return;}
       mouse={x:event.clientX,y:event.clientY};pressed=!!event.buttons;schedulePointer();
@@ -425,7 +484,11 @@ export function attachSharing(hooks:Hooks){
     try{
       await command("openLocal",{id:r.id});
       if(room===r)dialog.close();
-    }catch{if(room===r)display({message:"无法打开成员窗口，请重试。"});}
+    }catch{
+      if(room!==r)return;
+      const message="无法打开成员窗口，请重试。";
+      if(dialog.open)display({message});else notify(message);
+    }
   });
   ui.on("share-join","click",()=>{if(view.read().mode==="invitation")void start(view.read().info);});
   ui.on("share-stop","click",()=>{
@@ -450,6 +513,7 @@ export function attachSharing(hooks:Hooks){
       copyTimer=window.setTimeout(()=>display({copiedLink:undefined}),2000);
     }catch{
       if(invitationLink(view.read())!==link)return;
+      show();
       dialog.querySelector<HTMLInputElement>("#share-link")?.select();
       display({copiedLink:undefined,message:"请按 Ctrl+C 复制选中的链接。"});
     }

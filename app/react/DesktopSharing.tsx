@@ -3,7 +3,9 @@ import {ViewState} from "./workspace-ui.ts";
 import type {WorkspaceUI} from "./workspace-ui.ts";
 import type {ShareView} from "../desktop-sharing.ts";
 import type {PointerView} from "../share-presence.ts";
-import {memo,useState} from "react";
+import {memo,useEffect,useRef,useState} from "react";
+import {viewLink} from "../share-views.ts";
+import type {Member,Screens,Sight,ViewAction} from "../share-views.ts";
 import {memberColor,memberLabel} from "../share-presence.ts";
 import {Control,useView,useWorkspace} from "./Controls.tsx";
 import {HeaderGlyph} from "./HeaderCanvasActions.tsx";
@@ -28,6 +30,9 @@ const icons={
   copy:"M9 9h11v12H9z M5 15H3V3h11v2",
   add:"M3 20a6 6 0 0 1 12 0 M12.5 7.5a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0 M19 8v6m-3-3h6",
   check:"m4 12 5 5L20 6",
+  follow:"M4 4l6 16 2-8 8-2z M15 4h5v5",
+  present:"M3 4h18v12H3z M12 16v5m-4 0h8 M10 8l5 2-5 2z",
+  range:"M8 4H3v5m13-5h5v5M3 15v5h5m8 0h5v-5",
   enter:"M4 12h12m-5-5 5 5-5 5 M15 4h6v16h-6"
 };
 function Icon({name}:{name:keyof typeof icons}){
@@ -39,6 +44,7 @@ function Privacy({active=false}:{active?:boolean}){
   return <div className="share-privacy"><Icon name="info"/><div>
     邀请含<strong>真实 IP</strong> 和临时密钥，{active?"仅限可信成员。停止共享即失效。":
       "可能包含内网、IPv6 和公网地址。持有链接的人可编辑整张画板，含附件和隐藏图层。"}
+    成员可见彼此的连接 IP 和视野，可让你跟随其画面，随时可退出。
   </div></div>;
 }
 
@@ -185,7 +191,8 @@ function ShareDialog({view}:{view:ViewState<ShareView>}){
     {mode==="idle"&&<StartShare state={state} join={join} setJoin={switchPage}/>}
     {mode==="starting"&&<p role="status">正在创建邀请…</p>}
     {host&&<HostSettings state={state}/>}
-    {invitation&&<p>{info?.localOnly?"将以独立成员身份加入本机窗口，编辑和指针会实时同步。":"直连时主持人可看到你的连接 IP 和画板操作。请核对地址，只加入可信的邀请。"}</p>}
+    {invitation&&<p>{info?.localOnly?"将以独立成员身份加入本机窗口。":"请核对地址，只加入可信的邀请。"}
+      其他成员可看到你的连接 IP、画板操作和视野，也可让你跟随其画面。平移、缩放或按 Esc 即可退出跟随。</p>}
     {joining&&<p role="status">正在连接主持人并读取画板…</p>}
     {invitation&&info?.external&&<div className="share-external">外网 TCP <code>{info.external.ip}:{info.external.port}</code></div>}
     {invitation&&info?.forward&&<div className="share-external">
@@ -199,7 +206,7 @@ function ShareDialog({view}:{view:ViewState<ShareView>}){
       <div><strong>在线成员 · {people.length}</strong>
         {host&&<Control id="share-add-local" as="button" type="button"><Icon name="add"/>在本机添加成员</Control>}
       </div>
-      <ul className="share-people" aria-label="在线成员">{people.map(id=>
+      <ul className="share-people" aria-label="在线成员">{people.map(({id})=>
         <li key={id}><i style={{background:memberColor(id)}}/>{memberLabel(id)}{id===me&&"（我）"}</li>)}</ul>
       {guest&&<p>离开后仍可编辑并保存本地副本。</p>}
     </section>}
@@ -214,13 +221,16 @@ function ShareDialog({view}:{view:ViewState<ShareView>}){
 
 const actions={select:"",move:" · 拖动",draw:" · 绘制",write:" · 编辑",press:""};
 
-export function mountSharing(ui:WorkspaceUI,viewport:HTMLElement){
+type ControlView=(action:ViewAction,target:number)=>void;
+export function mountSharing(ui:WorkspaceUI,viewport:HTMLElement,control:ControlView,settings:()=>void){
   const view=new ViewState<ShareView>(idleShare());
   const pointers=new ViewState<readonly PointerView[]>([]);
+  const screens=new ViewState<Screens>(new Map());
   const panel=<>
     <link rel="stylesheet" href="./app/share.css"/>
     {createPortal(<ShareDialog view={view}/>,viewport.parentElement!)}
     {createPortal(<SharePointers view={view} positions={pointers}/>,viewport)}
+    {createPortal(<SharedRoster view={view} screens={screens} viewport={viewport} control={control} settings={settings}/>,viewport)}
   </>;
   const refresh=()=>{
     const {mode,people}=view.read();
@@ -230,7 +240,123 @@ export function mountSharing(ui:WorkspaceUI,viewport:HTMLElement){
   };
   flushSync(refresh);
   const unsubscribe=view.subscribe(refresh);
-  return {view,pointers,dispose(){unsubscribe();ui.shareButton.set({caption:"共享"});}};
+  return {view,pointers,screens,dispose(){unsubscribe();ui.shareButton.set({caption:"共享"});}};
+}
+
+type RosterProps={screens:ViewState<Screens>;viewport:HTMLElement;control:ControlView;settings:()=>void};
+function SharedRoster({view,...props}:RosterProps&{view:ViewState<ShareView>}){
+  const state=useView(view);
+  return state.me===undefined?null:<Roster {...props} state={state} me={state.me}/>;
+}
+
+function Avatar({id}:{id:number}){
+  return <span className="share-person" aria-hidden="true" style={{background:memberColor(id)}}>{id||"主"}</span>;
+}
+function Roster({state,me,...props}:RosterProps&{state:ShareView;me:number}){
+  const {people}=state,following=people.find(p=>p.id===me)?.following;
+  const viewers=people.filter(p=>p.following===me).length;
+  const root=useRef<HTMLElement>(null);
+  const [hover,setHover]=useState(false),[pinned,setPinned]=useState(false);
+  const open=hover||pinned;
+  const dismiss=()=>{setHover(false);setPinned(false);};
+  useEffect(()=>{
+    if(!open)return;
+    const outside=(e:Event)=>{if(!root.current?.contains(e.target as Node))dismiss();};
+    document.addEventListener("pointerdown",outside,true);
+    document.addEventListener("focusin",outside,true);
+    return ()=>{
+      document.removeEventListener("pointerdown",outside,true);
+      document.removeEventListener("focusin",outside,true);
+    };
+  },[open]);
+  return <aside id="shared-roster" aria-label="在线协作" ref={root}
+    onPointerLeave={()=>setHover(false)}
+    onKeyDown={e=>{
+      if(e.key!=="Escape"||e.nativeEvent.isComposing)return;
+      e.preventDefault();e.stopPropagation();dismiss();
+      if(following!==undefined)props.control("stop",following);
+      props.viewport.querySelector<HTMLCanvasElement>("#canvas")?.focus({preventScroll:true});
+    }}>
+    <button type="button" id="share-roster-toggle" aria-expanded={open} aria-pressed={pinned}
+      aria-label={"在线成员 "+people.length+" 人，点击"+(pinned?"收起":"固定")+"列表"} aria-controls={open?"share-roster-list":undefined}
+      onPointerEnter={e=>{if(e.pointerType!=="touch"&&!e.buttons)setHover(true);}}
+      onClick={()=>{if(pinned)dismiss();else setPinned(true);}}>
+      <span className="share-total"><Icon name="people"/>{people.length}</span>
+      {people.slice(0,4).map(({id})=><Avatar key={id} id={id}/>)}
+      {people.length>4&&<span className="share-more">+{people.length-4}</span>}
+    </button>
+    {!open&&following!==undefined&&<button type="button" className="share-tracking" title="退出跟随（Esc）" aria-label={"退出跟随"+memberLabel(following)}
+      onClick={()=>props.control("stop",following)}><Icon name="follow"/>跟随 {memberLabel(following)} ×</button>}
+    {!open&&viewers>0&&<span className="share-tracking"><Icon name="present"/>{viewers} 人跟随我</span>}
+    {open&&<RosterList {...props} me={me} state={state}/>}
+  </aside>;
+}
+
+const percent=(zoom:number)=>zoom<.0001?"<0.01%":Number((zoom*100).toFixed(zoom<.1?2:1))+"%";
+function Range({sample}:{sample:Sight}){
+  const [x,y,z,w,h]=sample;
+  const range=(a:number,size:number)=>Math.round(a-size/z/2)+" 至 "+Math.round(a+size/z/2);
+  return <div className="share-range" title={"画布坐标 X "+range(x,w)+"，Y "+range(y,h)}>
+    <Icon name="range"/>范围 {Math.round(w/z)} × {Math.round(h/z)}<span>缩放 {percent(z)}</span>
+  </div>;
+}
+function ViewOutline({member,current,target}:{member:number;current:Sight;target:Sight}){
+  const [cx,cy,zoom,w,h]=current,[x,y,z,width,height]=target;
+  const left=w/2+(x-cx-width/z/2)*zoom,top=h/2+(y-cy-height/z/2)*zoom;
+  return <svg id="shared-view-bounds" aria-hidden="true" width="100%" height="100%">
+    <rect x={left} y={top} width={width*zoom/z} height={height*zoom/z} stroke={memberColor(member)}
+      strokeWidth="2" strokeDasharray="6 4" fill={memberColor(member)} fillOpacity=".045"/>
+  </svg>;
+}
+
+function RosterList({state,me,screens,viewport,control,settings}:RosterProps&{state:ShareView;me:number}){
+  const ui=useWorkspace(),samples=useView(screens),{people,mode}=state;
+  const [picked,pick]=useState<number>();
+  const own=people.find(p=>p.id===me)!,current=samples.get(me),target=picked===undefined?undefined:samples.get(picked);
+  const invite=invitationLink(state),copied=!!invite&&invite===state.copiedLink;
+  function row({id,ip,views,following}:Member){
+    const self=id===me,sample=samples.get(id),watching=own.following===id,presenting=following===me;
+    const follow=watching?"stop":"follow",present=presenting?"release":"present";
+    const label=memberLabel(id),enabled=views&&own.views;
+    const canFollow=viewLink(people,me,follow,id);
+    const canPresent=viewLink(people,me,present,id);
+    return <li key={id} data-person={id} data-active={watching||presenting||undefined}
+      onPointerEnter={()=>pick(id)} onPointerLeave={()=>pick(undefined)}
+      onFocus={()=>pick(id)} onBlur={()=>pick(undefined)}>
+      <Avatar id={id}/>
+      <div className="share-person-title"><strong>{label}</strong>{self&&<span>我</span>}
+        {!self&&enabled&&<div>
+          <button type="button" aria-pressed={watching} onClick={()=>control(follow,id)}
+            disabled={!canFollow} title={!canFollow?"请先结束主持或等对方退出跟随":watching?"保留当前位置，退出跟随":"我的画布跟随"+label}>
+            <Icon name="follow"/>{watching?"退出跟随":"跟随"}</button>
+          <button type="button" aria-pressed={presenting} onClick={()=>control(present,id)}
+            disabled={!canPresent} title={!canPresent?"请先退出跟随或等对方结束主持":presenting?"让对方独立浏览":"让"+label+"跟随我的画布"}>
+            <Icon name="present"/>{presenting?"结束主持":"主持"}</button>
+        </div>}
+      </div>
+      <div className="share-ip" title={self&&id===0?"本机共享地址":"连接 IP，经过转发时可能是代理地址"}>IP <bdi>{ip||"未提供"}</bdi>
+        {following!==undefined&&<span>{presenting?"跟随我":"跟随 "+memberLabel(following)}</span>}
+      </div>
+      {sample?<Range sample={sample}/>:<div className="share-range">{enabled?"等待视野同步…":"此连接不支持视野同步"}</div>}
+    </li>;
+  }
+  return <>
+    {picked!==undefined&&picked!==me&&target&&current&&
+      createPortal(<ViewOutline member={picked} current={current} target={target}/>,viewport)}
+    <div id="share-roster-list">
+      <div className="share-roster-title"><strong>在线成员</strong><span>{people.length}</span>
+        <button type="button" onClick={settings}>共享设置<Icon name="arrow"/></button>
+      </div>
+      <ul aria-label="在线成员与视野">{people.map(row)}</ul>
+      {mode==="host"&&<div className="share-invite-actions">
+        <button type="button" onClick={e=>ui.dispatch("share-add-local","click",e.nativeEvent)}>
+          <Icon name="add"/>本机加入</button>
+        {!state.info?.localOnly&&<button type="button" disabled={!invite} title="复制邀请链接，让其他设备加入"
+          onClick={e=>ui.dispatch("share-copy","click",e.nativeEvent)}>
+          <Icon name={copied?"check":"link"}/>{copied?"已复制":"复制邀请"}</button>}
+      </div>}
+    </div>
+  </>;
 }
 
 function SharePointers({view,positions}:{view:ViewState<ShareView>;positions:ViewState<readonly PointerView[]>}){

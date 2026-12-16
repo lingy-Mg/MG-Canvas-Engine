@@ -34,8 +34,9 @@ def verify_shared_workbench(context, url, invoke, encoded):
           else queued.push(message);
         };
         bus.onmessage = ({data}) => { if (active && data.target === id) event(data.value); };
-        // One upgraded guest and one v1 guest share the same host.
-        const send = (target,kind,data) => bus.postMessage({target,value:{kind,peer:id,data,realtime:id!==2&&target!==2}});
+        // Guest 2 uses the v1 protocol. Guests 1 and 3 support live views.
+        const send = (target,kind,data) => bus.postMessage({target,value:{kind,peer:id,data,
+          ip:id===3?"fd00::4":"10.0.0."+(id+1),realtime:id!==2&&target!==2}});
         window.shareTest = async action => {
           const {kind,peer,data} = action;
           calls.push(kind);
@@ -52,7 +53,7 @@ def verify_shared_workbench(context, url, invoke, encoded):
           if (kind === "join") {
             if ("link" in action) throw Error("A member must use its native window invitation");
             active = action.id;
-            event({kind:"connected",peer:0,realtime:id!==2});send(0,"connected");
+            event({kind:"connected",peer:0,ip:"10.0.0.1",realtime:id!==2});send(0,"connected");
             return null;
           }
           if (action.id !== active) throw Error("Wrong window session");
@@ -72,14 +73,30 @@ def verify_shared_workbench(context, url, invoke, encoded):
             const first = queued.shift() || await new Promise(resolve=>{pending=resolve;});
             return [first,...queued.splice(0,31)];
           }
-          if (kind === "send") send(peer,"data",data);
+          if (kind === "send") {
+            if (peer===2 && data.includes('"details":')) throw Error("private roster sent to a v1 peer");
+            if (peer===1 && window.holdRoster && data.startsWith('.{"kind":"members"'))
+              await new Promise(resolve=>{window.resumeRoster=resolve;});
+            send(peer,"data",data);
+          }
+          if (kind === "view") {
+            if (id===2 || action.recipients.includes(2)) throw Error("unexpected view extension");
+            if (window.holdViews && action.member===id) {
+              if (window.resumeView) throw Error("more than one camera update in flight");
+              await new Promise(resolve => {window.resumeView=resolve;});
+            }
+            for (const target of action.recipients) send(target,"view","["+data+"]");
+            if (window.holdRoster && action.member===3 && action.recipients.includes(1)) {
+              window.holdRoster=false;window.resumeRoster();
+            }
+          }
           if (kind === "preview") {
             if (id===2) throw Error("unexpected extension");
             const other = id ? 0 : 1;
             if (other!==action.member) send(other,"preview","["+data+"]");
           }
           if (kind === "disconnect") send(peer,"left");
-          if (kind === "stop") {active = null;for (const other of id ? [0] : [1,2]) send(other,"left");}
+          if (kind === "stop") {active = null;for (const other of id ? [0] : [1,2,3]) send(other,"left");}
         };
       }
     }""")
@@ -109,6 +126,26 @@ def verify_shared_workbench(context, url, invoke, encoded):
           return res.ok && res.objects[0].label === label;
         }""", arg=value, timeout=5000)
 
+    def wheel(page, zoom=False):
+        page.locator("#canvas").dispatch_event("wheel", {
+            "clientX": 317, "clientY": 214, "deltaX": 0 if zoom else 120, "deltaY": -90, "ctrlKey": zoom})
+
+    def aligned(viewer, leader):
+        camera = read(leader)["viewport"]
+        viewer.wait_for_function("""async from => {
+          const {viewport:to} = await desktopTest(["call",{name:"canvas_read",arguments:{ids:["flow-submit"]}}]);
+          return to && to.zoom===from.zoom && ["x","y"].every(k=>{
+            const size=k==="x"?"width":"height";
+            return Math.abs(to[size]/2-to.offset[k]-from[size]/2+from.offset[k])<.001;
+          });
+        }""", arg=camera, timeout=5000)
+
+    def person(page, member):
+        return page.locator(f"#share-roster-list li[data-person='{member}']")
+
+    def action(page, member, name):
+        return person(page, member).get_by_role("button", name=name, exact=True)
+
     host = new(0)
     result = invoke(host, "open", fileName="协作.mgcanvas", encoded=encoded, fileId="host")
     assert result["ok"], result
@@ -116,6 +153,7 @@ def verify_shared_workbench(context, url, invoke, encoded):
     host.mouse.move(240, 290)
     assert invoke(host, "snapshot")["ok"]
     expect(host.locator("#desktop-share-panel")).to_have_count(0)
+    expect(host.locator("#shared-roster")).to_have_count(0)
     idle = host.evaluate("shareActivity()")
     assert not idle["calls"] and not idle["resources"], idle
     host.locator("#desktop-share").click()
@@ -211,6 +249,15 @@ def verify_shared_workbench(context, url, invoke, encoded):
     second.locator("#share-join").click()
     for page in [host, guest, second]:
         expect(page.locator("#desktop-share")).to_contain_text("3 人在线")
+    dock = host.locator("#share-roster-toggle")
+    dock.hover()
+    expect(person(host, 0)).to_contain_text("10.0.0.1")
+    expect(person(host, 1)).to_contain_text("10.0.0.2")
+    expect(person(host, 1)).to_contain_text("缩放")
+    expect(person(host, 2)).to_contain_text("此连接不支持视野同步")
+    expect(person(host, 2).locator("button")).to_have_count(0)
+    host.mouse.move(10, 10)
+    expect(host.locator("#share-roster-list")).to_have_count(0)
     change(guest, "成员输入")
     synced(host, "成员输入")
     synced(second, "成员输入")
@@ -253,9 +300,115 @@ def verify_shared_workbench(context, url, invoke, encoded):
     expect(host.locator("#shared-pointers [data-member='2']")).to_have_count(0)
     expect(host.locator("#desktop-share")).to_contain_text("2 人在线")
     expect(guest.locator("#desktop-share")).to_contain_text("2 人在线")
+    third = new(3)
+    third.set_viewport_size({"width": 934, "height": 666})
+    # The new member's first preview overtakes the reliable roster.
+    host.evaluate("window.holdRoster=true")
+    third.locator("#share-join").click()
+    expect(guest.locator("#desktop-share")).to_contain_text("3 人在线")
+    guest.locator("#share-roster-toggle").hover()
+    expect(person(guest, 3)).to_contain_text("范围")
+    guest.mouse.move(10, 10)
+    dock.click()
+    host.mouse.move(100, 300)
+    expect(person(host, 3)).to_contain_text("fd00::4")
+    expect(person(host, 3)).to_contain_text("范围")
+    person(host, 3).hover()
+    expect(host.locator("#shared-view-bounds")).to_have_css("pointer-events", "none")
+    host.screenshot(path="dist/qa/sharing/roster.png")
+    host.locator(".share-invite-actions button").last.click()
+    expect(host.locator(".share-invite-actions")).to_contain_text("已复制")
+    revision = read(host)["revision"]
+    # A presenter must not move an editor out from under an unfinished draft.
+    target = invoke(third, "call", name="canvas_view", arguments={"action": "locate", "ids": ["flow-submit"]})["viewport"]
+    third.locator("#canvas").click(position={
+        "x": target["offset"]["x"] + target["zoom"] * (at["x"] + node["width"] / 2),
+        "y": target["offset"]["y"] + target["zoom"] * (at["y"] + node["height"] / 2),
+    })
+    inspector = third.locator("#mind-quick-panel")
+    if not inspector.is_visible():
+        third.locator("#toggle-mind-properties").click()
+    expect(inspector).to_be_visible()
+    rail = third.locator("#shared-roster").bounding_box()
+    assert rail["x"] + rail["width"] <= inspector.bounding_box()["x"]
+    third.locator("#canvas").press("F2")
+    text = third.locator(".node-editor textarea")
+    expect(text).to_be_focused()
+    draft_view = read(third)["viewport"]
+    action(host, 3, "主持").click()
+    expect(action(host, 3, "结束主持")).to_be_visible()
+    expect(third.locator(".share-tracking")).to_contain_text("跟随 主持人")
+    wheel(host)
+    wheel(host, True)
+    expect(text).to_be_focused()
+    assert read(third)["viewport"]["offset"] == draft_view["offset"]
+    text.press("Escape")
+    aligned(third, host)
+    # Keep one camera IPC in flight through a burst. The final sample must
+    # arrive even if the presenter stops moving before the stall clears.
+    host.evaluate("window.holdViews=true")
+    wheel(host)
+    host.wait_for_function("!!window.resumeView")
+    for _ in range(6):
+        wheel(host)
+    host.evaluate("window.holdViews=false;window.resumeView()")
+    aligned(third, host)
+    third.set_viewport_size({"width": 880, "height": 620})
+    wheel(host)
+    aligned(third, host)
+    wheel(third)
+    expect(action(host, 3, "主持")).to_be_visible()
+    expect(third.locator(".share-notice")).to_have_count(0)
+    third.locator("#canvas").press("Escape")
+    third.set_viewport_size({"width": 400, "height": 420})
+    theme = third.locator("#desktop-theme-toggle")
+    if third.locator("html").get_attribute("data-workspace-theme") != "dark":
+        theme.click()
+    third.locator("#share-roster-toggle").click()
+    expect(person(third, 1)).to_contain_text("10.0.0.2")
+    expect(third.locator("html")).to_have_attribute("data-workspace-theme", "dark")
+    assert third.locator("#share-roster-list").evaluate("""e => {
+      const r=e.getBoundingClientRect();
+      return r.left>=0 && r.top>=0 && r.right<=innerWidth && r.bottom<=innerHeight &&
+        e.querySelector("ul").scrollWidth<=e.querySelector("ul").clientWidth;
+    }""")
+    third.screenshot(path="dist/qa/sharing/roster-small-dark.png")
+    third.keyboard.press("Escape")
+    theme.click()
+    third.set_viewport_size({"width": 880, "height": 620})
+    action(host, 1, "跟随").click()
+    wheel(guest, True)
+    aligned(host, guest)
+    action(host, 1, "退出跟随").click()
+    guest.locator("#share-roster-toggle").click()
+    expect(person(guest, 3)).to_contain_text("fd00::4")
+    action(guest, 3, "主持").click()
+    expect(action(guest, 3, "结束主持")).to_be_visible()
+    wheel(guest)
+    aligned(third, guest)
+    third.locator(".share-tracking").click()
+    expect(action(guest, 3, "主持")).to_be_visible()
+    action(guest, 3, "主持").click()
+    expect(action(guest, 3, "结束主持")).to_be_visible()
+    third.locator("#canvas").focus()
+    third.keyboard.press("Escape")
+    expect(action(guest, 3, "主持")).to_be_visible()
+    action(guest, 3, "跟随").click()
+    wheel(third, True)
+    aligned(guest, third)
+    expect(action(guest, 3, "退出跟随")).to_be_visible()
+    assert read(host)["revision"] == revision
+    third.locator("#desktop-share").click()
+    third.locator("#share-stop").click()
+    expect(person(guest, 3)).to_have_count(0)
+    expect(guest.locator("#shared-roster [aria-pressed=true]:not(#share-roster-toggle)")).to_have_count(0)
+    third.close()
+    print("Verified online roster, connection IPs, shared bounds, follower zoom, resize, takeover and disconnect.")
     host.locator("#desktop-share").click()
     host.locator("#share-stop").click()
     expect(guest.locator("#desktop-share")).to_have_text("共享")
+    for page in [host, guest]:
+        expect(page.locator("#shared-roster")).to_have_count(0)
     synced(guest, "主持人修改")
     assert host.evaluate("shareActivity().listeners") == idle["listeners"]
     before = host.evaluate("shareActivity().calls.length")
@@ -277,6 +430,11 @@ def verify_shared_workbench(context, url, invoke, encoded):
     assert "mapping" not in host.evaluate("n=>shareActivity().calls.slice(n)", before)
     host.locator("#share-add-local").click()
     expect(host.locator("#desktop-share-panel")).not_to_be_visible()
+    assert host.evaluate("window.openedMember")
+    host.evaluate("window.openedMember=false")
+    dock.click()
+    expect(host.locator(".share-invite-actions button")).to_have_count(1)
+    host.get_by_role("button", name="本机加入").click()
     assert host.evaluate("window.openedMember")
     for page in [host,guest,second]:
         page.close()

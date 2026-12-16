@@ -4,7 +4,7 @@ import {build} from "esbuild";
 // The optional module reuses these exact editor instances. In particular a
 // second React or a second history/validation cache would break the session.
 const shared={
-  "react":"memo,useState",
+  "react":"memo,useState,useEffect,useRef",
   "react-dom":"createPortal,flushSync",
   "react/jsx-runtime":"jsx,jsxs,Fragment",
   "@tauri-apps/api/core":"invoke",
@@ -15,7 +15,7 @@ const shared={
   "./core/id.ts":"allocateId",
   "./core/history.ts":"diffDocuments,validatedGeometry",
   "./core/document.ts":"assertDocument,contentVersion,freezeData,isId,isImageAsset,isRecord,objectById,readDocument,schemaForContent",
-  "./core/geometry.ts":"screenToWorld,worldToScreen",
+  "./core/geometry.ts":"screenToWorld,worldToScreen,ZOOM",
   "./features/image-assets.ts":"assertAsset,assetByteLimit,MAX_TOTAL_ASSET_BYTES,sameAssetMetadata",
   "./platform/project.ts":"decodeBase64,encodeBase64,MAX_PROJECT_CHARS",
 };

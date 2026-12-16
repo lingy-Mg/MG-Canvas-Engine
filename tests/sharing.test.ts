@@ -7,6 +7,7 @@ import type {Ack,Proposal} from "../platform/shared-board.ts";
 import {EditInbox,ShareStream,frames} from "../platform/share-stream.ts";
 import {decodeProject,encodeProject} from "../platform/project.ts";
 import {decodePointers,encodePointer,PointerTrack,projectPointer,readPresence,sketch} from "../app/share-presence.ts";
+import {centered,linkViews,readMembers,readViews,sight,validSight} from "../app/share-views.ts";
 import {largeBoard} from "./fixtures/large-board.ts";
 import {screenToWorld} from "../core/geometry.ts";
 import {connectFlow,createFlowNode,setFlowNodeLabel} from "../features/flow.ts";
@@ -353,6 +354,63 @@ test("wire framing preserves unicode and bounds pending pointer updates per pers
   stream.send(payload);stream.send({kind:"move",x:1},0);stream.send({kind:"move",x:2},0);stream.send({kind:"move",x:3},1);
   await new Promise(resolve=>setImmediate(resolve));
   assert.deepEqual(calls.slice(-2).map(data=>stream.receive(data)?.x),[2,3]);
+});
+
+test("following preserves the world center and zoom across different canvas sizes without editing",()=>{
+  const {editor}=session(),before=editor.history;
+  const shared=sight({zoom:1.25,offset:{x:-40.25,y:99.5}},1101,738);
+  assert.deepEqual(shared,[472.6,215.6,1.25,1101,738]);
+  editor.setCamera(centered(shared,850,545));
+  assert.deepEqual(sight(editor.camera,850,545),[472.6,215.6,1.25,850,545]);
+  assert.equal(editor.history,before);
+  assert.ok(validSight([0,0,.001,100,100]));
+  for(const invalid of [[0,0,0,1,2],[Infinity,3,1,12,1],[0,0,17,1,2],[1,1,1,0,2],[3,4,1,5.5,3],{},null])
+    assert.equal(validSight(invalid),false);
+});
+
+test("view batches bind guests to the connection and bound size, identifiers and coordinates",()=>{
+  const a=[1,0,2,1.25,800,600],b=[2,4,5,1,750,700];
+  assert.deepEqual(readViews([a],1),[[1,a.slice(1)]]);
+  assert.deepEqual(readViews([a],2),[]);
+  assert.deepEqual(readViews([a,b],1),[]);
+  assert.deepEqual(readViews([a,b],0),[[1,a.slice(1)],[2,b.slice(1)]]);
+  assert.deepEqual(readViews(Array(18).fill(a),0),[]);
+  assert.deepEqual(readViews([[1,0,2,0,800,600],[1,1e14,2,1,2,3],[-1,1,2,1,2,3]],0),[]);
+});
+
+test("the roster preserves native addresses, degrades for old peers and discards invalid links",()=>{
+  const ids=[0,1,2,3];
+  const people=readMembers(ids,[
+    {id:0,ip:"10.0.0.1",views:true},{id:1,ip:"2001:db8::1",views:true,following:2},
+    {id:2,ip:"hidden",views:true,following:1},{id:3,views:false}
+  ],1,"127.0.0.1");
+  assert.deepEqual(people.map(p=>p.ip),["127.0.0.1","2001:db8::1",undefined,undefined]);
+  assert.ok(people.every(p=>p.following===undefined));
+  const old=readMembers(ids,undefined,1,"10.0.0.1","10.0.0.2");
+  assert.ok(old.every(p=>!p.views));
+  assert.equal(old[1].ip,"10.0.0.2");
+  assert.throws(()=>readMembers([0,1,1],[],1));
+  assert.throws(()=>readMembers([0,1],[],2));
+});
+
+test("present, follow, reverse and release affect only the selected members without cycles",()=>{
+  const start=[0,1,2,3,4].map(id=>({id,views:id!==4}));
+  const one=linkViews(start,1,"follow",0);
+  assert.equal(one[1].following,0);
+  const two=linkViews(one,0,"present",2);
+  assert.deepEqual(two.map(p=>p.following),[undefined,0,0,undefined,undefined]);
+  assert.equal(linkViews(two,3,"release",1),two);
+  assert.equal(linkViews(two,1,"follow",1),two);
+  assert.equal(linkViews(two,1,"present",0),two);
+  assert.equal(linkViews(two,3,"follow",1),two);
+  assert.equal(linkViews(two,0,"present",4),two);
+  assert.equal(linkViews(two,1,"bogus",3),two);
+  const single=linkViews(two,0,"release",2);
+  const reversed=linkViews(single,1,"present",0);
+  assert.equal(reversed[0].following,1);
+  assert.equal(reversed[1].following,undefined);
+  const free=linkViews(reversed,0,"stop",1);
+  assert.ok(free.every(p=>p.following===undefined));
 });
 
 test("world-space pointers, selection boxes and ink previews follow the receiving camera",()=>{

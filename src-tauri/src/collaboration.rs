@@ -88,6 +88,12 @@ pub enum Action {
         member: u32,
         data: String,
     },
+    View {
+        id: String,
+        member: u32,
+        recipients: Vec<u32>,
+        data: String,
+    },
     Ready {
         id: String,
         peer: u32,
@@ -110,6 +116,9 @@ enum Event {
     Connected {
         peer: u32,
         realtime: bool,
+        ip: Option<String>,
+        #[serde(rename = "localIp")]
+        local_ip: Option<String>,
     },
     Data {
         peer: u32,
@@ -119,10 +128,13 @@ enum Event {
         peer: u32,
         data: String,
     },
+    View {
+        peer: u32,
+        data: String,
+    },
     #[serde(skip)]
     Latest {
-        peer: u32,
-        slot: Arc<Mutex<Option<String>>>,
+        slot: Arc<Mutex<Option<Event>>>,
     },
     Left {
         peer: u32,
@@ -348,11 +360,13 @@ impl Sharing {
                 let mut batch = Vec::new();
                 let mut bytes = 0;
                 loop {
-                    if let Event::Latest { peer, slot } = event {
-                        let data = slot.lock().unwrap().take().ok_or(CLOSED)?;
-                        event = Event::Preview { peer, data };
+                    if let Event::Latest { slot } = event {
+                        event = slot.lock().unwrap().take().ok_or(CLOSED)?;
                     }
-                    if let Event::Data { data, .. } | Event::Preview { data, .. } = &event {
+                    if let Event::Data { data, .. }
+                    | Event::Preview { data, .. }
+                    | Event::View { data, .. } = &event
+                    {
                         bytes += data.len();
                     }
                     batch.push(event);
@@ -396,6 +410,30 @@ impl Sharing {
                 }
                 self.current(&id, |s| {
                     fanout(&s.peers.lock().unwrap(), member, data.into());
+                })?;
+            }
+            Action::View {
+                id,
+                member,
+                recipients,
+                data,
+            } => {
+                if recipients.len() > MAX_CONNECTIONS
+                    || data.len() > preview::MAX_VIEW
+                    || !data.starts_with('[')
+                {
+                    return Err("视野数据无效。".into());
+                }
+                let sample: Arc<str> = data.into();
+                self.current(&id, |s| {
+                    let peers = s.peers.lock().unwrap();
+                    for id in recipients {
+                        if let Some(peer) = peers.get(&id).filter(|p| p.ready) {
+                            if let Some(preview) = &peer.preview {
+                                preview.push_view(member, sample.clone());
+                            }
+                        }
+                    }
                 })?;
             }
             Action::Ready { id, peer } => {
@@ -499,6 +537,11 @@ async fn run_peer(peer: u32, connection: Connection, peers: Peers, events: mpsc:
         mut rx,
         mut tx,
     } = connection;
+    let address = |addr: io::Result<std::net::SocketAddr>| {
+        addr.ok().map(|a| a.ip().to_canonical().to_string())
+    };
+    let ip = address(socket.peer_addr());
+    let local_ip = address(socket.local_addr());
     let (mut read, mut write) = socket.into_split();
     let (out, mut outgoing) = mpsc::channel::<String>(3);
     let preview = realtime.then(|| Arc::new(Preview::new(&out)));
@@ -514,7 +557,12 @@ async fn run_peer(peer: u32, connection: Connection, peers: Peers, events: mpsc:
         },
     );
     if events
-        .send(Event::Connected { peer, realtime })
+        .send(Event::Connected {
+            peer,
+            realtime,
+            ip,
+            local_ip,
+        })
         .await
         .is_err()
     {
@@ -525,7 +573,8 @@ async fn run_peer(peer: u32, connection: Connection, peers: Peers, events: mpsc:
     let feedback = preview.clone();
     let recipients = peers.clone();
     tasks.spawn(async move {
-        let slot = Arc::new(Mutex::new(None));
+        let pointer = Arc::new(Mutex::new(None));
+        let view = Arc::new(Mutex::new(None));
         while let Ok(Ok(mut data)) = timeout(IO_TIMEOUT, rx.read(&mut read)).await {
             if data.is_empty() {
                 continue;
@@ -539,7 +588,20 @@ async fn run_peer(peer: u32, connection: Connection, peers: Peers, events: mpsc:
                     continue;
                 }
                 data.drain(..2);
-                if peer == 0 {
+                if data.starts_with('V') {
+                    // Unlike pointers, only the host UI knows which recipients
+                    // negotiated views and who is following this connection.
+                    data.remove(0);
+                    let limit = if peer == 0 {
+                        preview::MAX_VIEWS
+                    } else {
+                        preview::MAX_VIEW + 2
+                    };
+                    if data.len() > limit {
+                        break;
+                    }
+                    Event::View { peer, data }
+                } else if peer == 0 {
                     Event::Preview { peer, data }
                 } else {
                     // A slow or backgrounded host UI must not stall pointer
@@ -554,16 +616,26 @@ async fn run_peer(peer: u32, connection: Connection, peers: Peers, events: mpsc:
                     source.last = Some(sample.clone());
                     fanout(&peers, peer, sample);
                     drop(peers);
-                    if slot.lock().unwrap().replace(data).is_some() {
-                        continue;
-                    }
-                    Event::Latest {
-                        peer,
-                        slot: slot.clone(),
-                    }
+                    Event::Preview { peer, data }
                 }
             } else {
                 Event::Data { peer, data }
+            };
+            // A guest sends exactly one source. While the host UI is busy,
+            // retain only its latest pointer and camera independently.
+            let event = match event {
+                Event::Preview { .. } | Event::View { .. } if peer != 0 => {
+                    let slot = if matches!(event, Event::View { .. }) {
+                        &view
+                    } else {
+                        &pointer
+                    };
+                    if slot.lock().unwrap().replace(event).is_some() {
+                        continue;
+                    }
+                    Event::Latest { slot: slot.clone() }
+                }
+                other => other,
             };
             if incoming.send(event).await.is_err() {
                 break;
