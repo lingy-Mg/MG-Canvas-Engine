@@ -155,6 +155,40 @@ fn local(port: u16, key: [u8; 32], v6: bool) -> Invite {
 }
 
 #[test]
+fn manual_address_is_validated_before_hosting_and_only_used_for_the_forwarded_link() {
+    pipe::runtime().unwrap().block_on(async {
+        let host = Sharing::default();
+        let request = |address: &str, local_only| Action::Host {
+            id: "manual".into(),
+            local_only,
+            forward: Some(address.into()),
+        };
+        assert!(host
+            .handle(request("https://invalid", false))
+            .await
+            .is_err());
+        assert!(host
+            .handle(request("frp.example.com:6000", true))
+            .await
+            .is_err());
+        assert!(host.session.lock().unwrap().is_none());
+        let info = host
+            .handle(request("tcp://FRP.example.com:6000", false))
+            .await
+            .unwrap();
+        assert_eq!(info["manual"]["forward"]["address"], "frp.example.com:6000");
+        let link = info["link"].as_str().unwrap();
+        assert!(!link.contains("via="));
+        let mut via = Invite::parse(info["manual"]["link"].as_str().unwrap()).unwrap();
+        assert_eq!(via.forward.take().unwrap().address, "frp.example.com:6000");
+        assert_eq!(via.url(), link);
+        let session = host.session.lock().unwrap();
+        let active = session.as_ref().unwrap().host.as_ref().unwrap();
+        assert!(active.mapping.is_none());
+    });
+}
+
+#[test]
 fn pending_links_belong_to_one_window_and_join_through_the_advertised_addresses() {
     pipe::runtime().unwrap().block_on(async {
         let (host, guest) = (Sharing::default(), Sharing::default());
@@ -162,6 +196,7 @@ fn pending_links_belong_to_one_window_and_join_through_the_advertised_addresses(
             .handle(Action::Host {
                 id: "window-1".into(),
                 local_only: false,
+                forward: None,
             })
             .await
             .unwrap();
@@ -197,10 +232,22 @@ fn independent_rooms_authenticate_sync_and_close_in_isolation() {
     pipe::runtime().unwrap().block_on(async {
         let (a, b) = (Sharing::default(), Sharing::default());
         let first = a
-            .start("A".into(), Mode::Host { local_only: false })
+            .start(
+                "A".into(),
+                Mode::Host {
+                    local_only: false,
+                    forward: None,
+                },
+            )
             .unwrap();
         let second = b
-            .start("B".into(), Mode::Host { local_only: false })
+            .start(
+                "B".into(),
+                Mode::Host {
+                    local_only: false,
+                    forward: None,
+                },
+            )
             .unwrap();
         let one = Invite::parse(first["link"].as_str().unwrap()).unwrap();
         let two = Invite::parse(second["link"].as_str().unwrap()).unwrap();
@@ -208,7 +255,13 @@ fn independent_rooms_authenticate_sync_and_close_in_isolation() {
         assert_ne!(one.key, two.key);
         assert!(connect(local(one.port, two.key, false)).await.is_err());
         assert!(a
-            .start("extra".into(), Mode::Host { local_only: true })
+            .start(
+                "extra".into(),
+                Mode::Host {
+                    local_only: true,
+                    forward: None
+                }
+            )
             .is_err());
         let (c, d) = (Sharing::default(), Sharing::default());
         c.start("C".into(), Mode::Join(local(one.port, one.key, false)))
@@ -259,6 +312,7 @@ fn local_members_require_a_live_host_and_a_single_use_window_invitation() {
             .handle(Action::Host {
                 id: "test".into(),
                 local_only: true,
+                forward: None,
             })
             .await
             .unwrap();

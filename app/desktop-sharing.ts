@@ -9,21 +9,22 @@ import {ShareStream} from "../platform/share-stream.ts";
 import {decodeBrowserImage,releaseBitmap} from "./image-cache.ts";
 import type {ProjectPackage} from "../platform/project.ts";
 import type {WorkspaceUI} from "./react/workspace-ui.ts";
-import {invitationLink,mountSharing} from "./react/DesktopSharing.tsx";
+import {idleShare,invitationLink,mountSharing} from "./react/DesktopSharing.tsx";
 export {sketch} from "./share-presence.ts";
 import {projectPointer,readPresence} from "./share-presence.ts";
 import type {Presence} from "./share-presence.ts";
 
 type External={ip:string;port:number};
 type Forward={address:string;port:number};
+type Applied={link:string;forward:Forward};
 type Invitation={link?:string|null;port:number;ips:string[];localOnly:boolean;external?:External;forward?:Forward};
 type Report={state:"active";external:External;protocol:string;link:string}
   |{state:"failed";message:string}|{state:"off";warning?:string};
 export type ShareView={
   mode:"idle"|"starting"|"invitation"|"joining"|"host"|"guest";
-  people:number[];me?:number;info?:Invitation;message?:string;notice?:string;
-  autoMap?:boolean;mapping?:Report|{state:"starting"|"stopping"};
-  manual?:{address:string;pending?:boolean;error?:string;applied?:{link:string;forward:Forward}};
+  people:number[];me?:number;info?:Invitation;message?:string;notice?:string;copiedLink?:string;
+  autoMap?:boolean;localOnly?:boolean;mapping?:Report|{state:"starting"|"stopping"};
+  manual?:{address:string;pending?:boolean;error?:string;applied?:Applied};
 };
 type NativeEvent={kind:"connected"|"left";peer:number}|{kind:"data";peer:number;data:string}
   |{kind:"mapping";report:Report};
@@ -49,7 +50,7 @@ export function attachSharing(hooks:Hooks){
   const {view,pointers,dispose}=mountSharing(ui,hooks.viewport);
   const dialog=document.getElementById("desktop-share-panel") as HTMLDialogElement;
   let room:Room|undefined,applying=false,pendingGeneration=editor.generation;
-  let noticeTimer=0,drainTimer=0,joinTimer=0,pointerTimer=0;
+  let noticeTimer=0,drainTimer=0,joinTimer=0,pointerTimer=0,copyTimer=0;
   let mouse:Point|undefined,pressed=false;
   const display=(changes:Partial<ShareView>)=>view.set({...view.read(),...changes});
   const notify=(notice:string)=>{
@@ -64,11 +65,11 @@ export function attachSharing(hooks:Hooks){
   function stop(reason?:string){
     const old=room;
     if(view.read().mode==="invitation")void command("cancel").catch(()=>{});
-    room=undefined;clearTimeout(drainTimer);clearTimeout(joinTimer);clearTimeout(pointerTimer);pointerTimer=0;
+    room=undefined;clearTimeout(drainTimer);clearTimeout(joinTimer);clearTimeout(pointerTimer);clearTimeout(copyTimer);pointerTimer=0;
     old?.events.abort();mouse=undefined;pressed=false;
     for(const stream of old?.streams.values()??[])stream.close();
     if(old)void command("stop",{id:old.id}).catch(()=>{});
-    pointers.set([]);view.set({mode:"idle",people:[],message:reason});
+    pointers.set([]);view.set({...idleShare(),message:reason});
     if(reason&&!signal.aborted)notify(reason);
   }
   function fail(r:Room){
@@ -207,20 +208,20 @@ export function attachSharing(hooks:Hooks){
     const pending={address:manual.address.trim(),pending:true};
     display({manual:pending,message:undefined});
     try{
-      const applied=await command<{link:string;forward:Forward}>("forward",{id:r.id,address:pending.address});
+      const applied=await command<Applied>("forward",{id:r.id,address:pending.address});
       if(room===r&&view.read().manual===pending)display({manual:{address:applied.forward.address,applied}});
     }catch(error){
       if(room===r&&view.read().manual===pending)display({manual:{address:pending.address,
         error:typeof error==="string"?error:"无法更新外网邀请，请检查地址和端口。"}});
     }
   }
-  async function mapPort(r:Room,enabled:boolean){
-    if(!r.host||view.read().info?.localOnly||view.read().manual)return;
-    const previous=view.read().mapping;
-    display({autoMap:enabled,mapping:{state:enabled?"starting":"stopping"},message:undefined});
+  async function mapPort(r:Room,enabled:boolean,manual?:ShareView["manual"]){
+    const previous=view.read();
+    if(!r.host||previous.info?.localOnly||previous.mapping?.state==="stopping")return;
+    display({autoMap:enabled,manual,mapping:{state:enabled?"starting":"stopping"},message:undefined});
     try{await command("mapping",{id:r.id,enabled});}
     catch{
-      if(room===r)display({autoMap:!enabled,mapping:previous,message:"更改映射失败，请重试。"});
+      if(room===r)display({autoMap:!enabled,manual:previous.manual,mapping:previous.mapping,message:"更改映射失败，请重试。"});
     }
   }
   function mapped(report:Report){
@@ -250,28 +251,37 @@ export function attachSharing(hooks:Hooks){
       }
     }catch{fail(r);}
   }
-  async function start(invitation?:Invitation,localOnly=false){
+  async function start(invitation?:Invitation){
     if(room||signal.aborted)return;
     if(hooks.blocked())return display({message:"请先完成当前编辑或文件操作。"});
     if(invitation&&(!hooks.blank()||editor.generation!==pendingGeneration))return stop("画板已更改，请重新打开邀请。");
+    const draft=view.read(),localOnly=!invitation&&!!draft.localOnly;
+    const manual=localOnly||invitation?undefined:draft.manual;
+    if(manual&&!manual.address.trim())return display({manual:{...manual,error:"请填写服务器地址和外部端口。"}});
     const id=allocateId("share");
     const r:Room={id,events:new AbortController(),generation:editor.generation,streams:new Map(),pointers:new Map(),queue:[],buffered:0};
     room=r;
     watch(r.events.signal);
-    const autoMap=!localOnly&&!invitation&&!!view.read().autoMap;
-    const manual=localOnly||invitation?undefined:view.read().manual;
+    const autoMap=!localOnly&&!invitation&&!manual&&!!draft.autoMap;
     display({mode:invitation?"joining":"starting",message:undefined,autoMap,manual});
     try{
-      const info=invitation?await command("join",{id}):await command<Invitation>("host",{id,localOnly});
+      const info=invitation?await command("join",{id}):
+        await command<Invitation&{manual?:Applied}>("host",{id,localOnly,forward:manual?.address.trim()});
       if(room!==r){await command("stop",{id});return;}
       if(info){
         r.host=new HostBoard(hooks);
-        display({mode:"host",people:[0],me:0,info});
-        if(manual?.address.trim())void applyForward(r);
-        else if(autoMap)void mapPort(r,true);
+        const {manual:applied,...base}=info;
+        display({mode:"host",people:[0],me:0,info:base,manual:applied?{address:applied.forward.address,applied}:undefined});
+        if(autoMap)void mapPort(r,true);
       }else joinTimer=window.setTimeout(()=>{if(room===r&&!r.guest)fail(r);},45_000);
       void poll(r);
-    }catch(error){if(room===r)stop(typeof error==="string"?error:"无法启动共享。");}
+    }catch(error){
+      if(room!==r)return;
+      const message=typeof error==="string"?error:"无法启动共享。";
+      stop(message);
+      // A retry must not silently turn an explicitly disabled mapping back on.
+      if(!invitation)view.set({...draft,message});
+    }
   }
 
   function schedulePointer(){
@@ -296,24 +306,28 @@ export function attachSharing(hooks:Hooks){
     for(const type of ["pointerleave","pointercancel"])canvas.addEventListener(type,hide,{signal});
     window.addEventListener("blur",hide,{signal});
   }
-  ui.on("share-host","click",()=>void start());
+  ui.on("share-host","click",()=>{if(view.read().mode==="idle")void start();});
+  ui.on("share-scope","change",event=>{
+    if(view.read().mode==="idle")display({localOnly:(event.target as HTMLSelectElement).value==="local",message:undefined});
+  });
   ui.on("share-map","change",()=>{
     const state=view.read();
-    if(state.manual)return;
-    if(state.mode==="idle")display({autoMap:!state.autoMap});
+    if(state.localOnly)return;
+    if(state.mode==="idle")display({autoMap:!state.autoMap,manual:undefined,message:undefined});
     else if(room&&state.mode==="host"&&state.mapping?.state!=="stopping")void mapPort(room,!state.autoMap);
   });
-  ui.on("share-manual","change",()=>{
+  ui.on("share-manual","click",()=>{
     const state=view.read();
-    if(state.autoMap||state.mapping?.state==="stopping"||state.info?.localOnly)return;
-    display({manual:state.manual?undefined:{address:""},message:undefined,
+    if(state.mapping?.state==="stopping"||state.localOnly||state.info?.localOnly)return;
+    const manual=state.manual?undefined:{address:""};
+    if(room&&state.mode==="host"&&state.autoMap)return void mapPort(room,false,manual);
+    display({manual,autoMap:false,message:undefined,
       mapping:state.mapping?.state==="failed"?undefined:state.mapping});
   });
   ui.on("share-address","change",event=>{
     if(view.read().manual)display({manual:{address:(event.target as HTMLInputElement).value},message:undefined});
   });
   ui.on("share-forward-apply","click",()=>{if(room)void applyForward(room);});
-  ui.on("share-local","click",()=>void start(undefined,true));
   ui.on("share-add-local","click",async()=>{
     const r=room;
     if(!r?.host)return;
@@ -329,19 +343,24 @@ export function attachSharing(hooks:Hooks){
     if(pending)notify("离开时仍有修改未确认同步，请保留本地副本。");
   });
   ui.on("share-open","click",()=>{
-    const input=dialog.querySelector<HTMLInputElement>("#share-input")!;
-    void command("open",{link:input.value.trim()}).then(()=>dialog.close(),
-      ()=>display({message:"无法打开邀请，请检查链接是否完整。"}));
+    const input=dialog.querySelector<HTMLInputElement>("#share-input");
+    if(!input?.value.trim())return;
+    void command("open",{link:input.value.trim()}).then(()=>{if(input.isConnected)dialog.close();},
+      ()=>{if(input.isConnected)display({message:"无法打开邀请，请检查链接是否完整。"});});
   });
   ui.on("share-copy","click",async()=>{
     const link=invitationLink(view.read());
     if(!link)return;
     try{
       await navigator.clipboard.writeText(link);
-      if(invitationLink(view.read())===link)display({message:"邀请链接已复制。"});
+      if(invitationLink(view.read())!==link)return;
+      display({copiedLink:link,message:undefined});
+      clearTimeout(copyTimer);
+      copyTimer=window.setTimeout(()=>display({copiedLink:undefined}),2000);
     }catch{
+      if(invitationLink(view.read())!==link)return;
       dialog.querySelector<HTMLInputElement>("#share-link")?.select();
-      display({message:"请按 Ctrl+C 复制选中的链接。"});
+      display({copiedLink:undefined,message:"请按 Ctrl+C 复制选中的链接。"});
     }
   });
   signal.addEventListener("abort",()=>{clearTimeout(noticeTimer);stop();dispose();},{once:true});

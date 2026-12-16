@@ -47,6 +47,7 @@ pub enum Action {
         id: String,
         #[serde(default, rename = "localOnly")]
         local_only: bool,
+        forward: Option<String>,
     },
     Mapping {
         id: String,
@@ -113,8 +114,22 @@ pub struct Sharing {
 }
 
 enum Mode {
-    Host { local_only: bool },
+    Host {
+        local_only: bool,
+        forward: Option<invite::Forward>,
+    },
     Join(Invite),
+}
+
+fn parse_forward(address: &str) -> Result<invite::Forward, &'static str> {
+    invite::Forward::parse(address)
+        .ok_or("请填写域名或 IP 和 1024–65535 的外部 TCP 端口，例如 frp.example.com:6000。")
+}
+
+fn forwarded(base: &Invite, forward: invite::Forward) -> Value {
+    let mut invite = base.clone();
+    invite.forward = Some(forward);
+    json!({"link":invite.url(),"forward":invite.forward})
 }
 
 impl Sharing {
@@ -148,7 +163,13 @@ impl Sharing {
         let peers = Peers::default();
         let (events, rx) = mpsc::channel(32);
         let (task, info, host) = match mode {
-            Mode::Host { local_only } => {
+            Mode::Host {
+                local_only,
+                forward,
+            } => {
+                if local_only && forward.is_some() {
+                    return Err("仅网络共享的主持窗口可以填写外部地址。".into());
+                }
                 let (server, dual, reservation) = ports::listener(local_only)?;
                 let port = reservation.number();
                 let key = wire::random().map_err(|_| "无法生成临时密钥。")?;
@@ -158,7 +179,8 @@ impl Sharing {
                     Invite::local(port, dual, key)?
                 };
                 let info = json!({"link":(!local_only).then(|| invite.url()),"port":port,
-                                  "ips":invite.ips,"localOnly":local_only});
+                                  "ips":invite.ips,"localOnly":local_only,
+                                  "manual":forward.map(|f| forwarded(&invite,f))});
                 let host = Host {
                     invite,
                     port: reservation,
@@ -216,20 +238,30 @@ impl Sharing {
                 self.invitation.lock().unwrap().take();
             }
             Action::Open { .. } | Action::OpenLocal { .. } => return Err(invite::INVALID.into()),
-            Action::Host { id, local_only } => return self.start(id, Mode::Host { local_only }),
+            Action::Host {
+                id,
+                local_only,
+                forward,
+            } => {
+                // A malformed manual address must not start a listener.
+                let forward = forward.as_deref().map(parse_forward).transpose()?;
+                return self.start(
+                    id,
+                    Mode::Host {
+                        local_only,
+                        forward,
+                    },
+                );
+            }
             Action::Forward { id, address } => {
-                let forward = invite::Forward::parse(&address).ok_or(
-                    "请填写域名或 IP 和 1024–65535 的外部 TCP 端口，例如 frp.example.com:6000。",
-                )?;
+                let forward = parse_forward(&address)?;
                 return self.current(&id, |session| {
                     let host = session
                         .host
                         .as_ref()
                         .filter(|h| !h.invite.ips[0].is_loopback())
                         .ok_or_else(|| "仅网络共享的主持窗口可以填写外部地址。".to_owned())?;
-                    let mut invite = host.invite.clone();
-                    invite.forward = Some(forward);
-                    Ok(json!({"link":invite.url(),"forward":invite.forward}))
+                    Ok(forwarded(&host.invite, forward))
                 })?;
             }
             Action::Mapping { id, enabled } => {

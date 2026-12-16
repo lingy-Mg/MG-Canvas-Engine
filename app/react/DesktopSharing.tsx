@@ -9,124 +9,200 @@ import {Control,useView,useWorkspace} from "./Controls.tsx";
 import {HeaderGlyph} from "./HeaderCanvasActions.tsx";
 
 export function invitationLink({manual,mapping,info}:ShareView){
-  if(manual)return manual.applied?.link;
   if(mapping?.state==="starting"||mapping?.state==="stopping")return;
+  if(manual)return manual.applied?.link;
   return mapping?.state==="active"?mapping.link:info?.link;
 }
 
-function ShareDialog({view}:{view:ViewState<ShareView>}){
-  const ui=useWorkspace(),state=useView(view);
-  const {mode,people,me,info,message,mapping,autoMap,manual}=state;
-  const [link,setLink]=useState("");
-  const invitation=mode==="invitation",joining=mode==="joining",host=mode==="host";
-  const inviteLink=invitationLink(state);
-  const external=mapping?.state==="active"?mapping.external:info?.external;
-  const network=<section className="share-network" aria-label="网络设置">
-    <label className="share-map-row" htmlFor="share-map">
-      自动映射路由器端口
-      <Control as="input" type="checkbox" role="switch" id="share-map" checked={!!autoMap}
-        disabled={!!manual||mapping?.state==="stopping"} aria-describedby="share-map-help"/>
-    </label>
-    <div id="share-map-help">{manual?"使用已有 TCP 转发，不再申请路由器映射。":autoMap
-      ?"共享时仅为此窗口申请临时 TCP 映射。成功后邀请会包含公网 IP 和外部端口。仅本机测试不映射。"
-      :"需要跨网络加入时开启。只在共享期间尝试，默认关闭。"}</div>
-    <div role="status" className="share-map-status">
-      {mapping?.state==="starting"&&"正在向路由器申请临时端口…"}
-      {mapping?.state==="stopping"&&"正在撤销路由器映射…"}
-      {mapping?.state==="failed"&&mapping.message}
-      {mapping?.state==="off"&&mapping.warning}
-      {mapping?.state==="active"&&<>
-        <strong>{mapping.protocol} 已映射</strong>
-        <code>外网 {mapping.external.ip}:{mapping.external.port} → 本机 {info?.port}</code>
-        请复制最新邀请。外网能否连接还取决于防火墙和上级网络。
-      </>}
-    </div>
-    <div className="share-manual">
-      <label className="share-map-row" htmlFor="share-manual">
-        手动指定外网地址（frp）
-        <Control as="input" type="checkbox" role="switch" id="share-manual" checked={!!manual}
-          disabled={!!autoMap||mapping?.state==="stopping"} aria-describedby="share-forward-help"/>
-      </label>
-      <div id="share-forward-help">{manual?
-        <>填写 frps 服务器的 IP 或域名和 <code>remotePort</code>，请勿填写控制端口 <code>serverPort</code>。</>:
-        autoMap?"如已配置 frp，请先关闭自动映射。":"已有 frp 或手动转发规则？用服务器地址和外部端口生成邀请。"}</div>
-      {manual&&<>
-        <form className="share-link-row" onSubmit={e=>{
-          e.preventDefault();ui.dispatch(host?"share-forward-apply":"share-host","click",e.nativeEvent);
-        }}>
-          <Control as="input" id="share-address" value={manual.address} type="text" autoComplete="off"
-            spellCheck={false} maxLength={265} aria-label="外网地址和端口" placeholder="frp.example.com:6000"
-            aria-invalid={!!manual.error} aria-describedby="share-forward-help share-forward-target"/>
-          {host&&<button className="button" type="submit" id="share-forward-apply"
-            disabled={!manual.address.trim()||manual.pending||!!manual.applied}>{manual.applied?"已应用":"应用地址"}</button>}
-        </form>
-        <div id="share-forward-target">{host&&info?
-          <>本窗口 <strong>localPort = {info.port}</strong>，请核对 frpc 的转发目标{info.port!==45870?"，本窗口未使用默认端口":""}。</>:
-          "共享后请核对本机端口。支持域名、IPv4 或 [IPv6]:端口，端口范围 1024–65535。"}</div>
-        {manual.error&&<div className="share-map-status" role="alert">{manual.error}</div>}
-        {manual.applied&&<div className="share-map-status" role="status">
-          <strong>优先连接 {manual.applied.forward.address}</strong>。请复制新邀请。未检测转发是否可达，邀请仍含本机真实 IP。
+export const idleShare=():ShareView=>({mode:"idle",people:[],autoMap:true});
+
+const icons={
+  people:"M3 20v-1a5 5 0 0 1 5-5h3a5 5 0 0 1 5 5v1 M13 7.5a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0 M16 4.5a3.5 3.5 0 0 1 0 6.5 M18 14.5a4.5 4.5 0 0 1 3 4.3V20",
+  link:"M10 14l4-4 M8.5 10l-3.3 3.3a4 4 0 1 0 5.5 5.5l3.3-3.3 M10 8.5l3.3-3.3a4 4 0 1 1 5.5 5.5L15.5 14",
+  send:"M12 15V3m-5 5 5-5 5 5 M5 12H3v6a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-6h-2",
+  router:"M3 13h18v7H3z M6.5 16.5h.2 M10 16.5h.2 M12 10h.01 M8.5 7.2a5.5 5.5 0 0 1 7 0 M5.5 4.5a10 10 0 0 1 13 0",
+  forward:"M3 7h17m-4-4 4 4-4 4 M21 17H4m4 4-4-4 4-4",
+  shield:"M12 2.5 20 6v6c0 4-3 7-8 9.5C7 19 4 16 4 12V6z M9 12l2 2 4-4",
+  info:"M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M12 11v5 M12 7.5v.3",
+  arrow:"M9 6l6 6-6 6",
+  copy:"M9 9h11v12H9z M5 15H3V3h11v2",
+  add:"M3 20a6 6 0 0 1 12 0 M12.5 7.5a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0 M19 8v6m-3-3h6",
+  check:"m4 12 5 5L20 6",
+  enter:"M4 12h12m-5-5 5 5-5 5 M15 4h6v16h-6"
+};
+function Icon({name}:{name:keyof typeof icons}){
+  return <svg className={"share-icon share-icon-"+name} viewBox="0 0 24 24" aria-hidden="true"
+    fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={icons[name]}/></svg>;
+}
+
+function Privacy({active=false}:{active?:boolean}){
+  return <div className="share-privacy"><Icon name="info"/><div>
+    邀请含<strong>真实 IP</strong> 和临时密钥，{active?"仅限可信成员。停止共享即失效。":
+      "可能包含内网、IPv6 和公网地址。持有链接的人可编辑整张画板，含附件和隐藏图层。"}
+  </div></div>;
+}
+
+function NetworkSettings({state}:{state:ShareView}){
+  const ui=useWorkspace();
+  const {autoMap,manual,mode,info,mapping}=state,host=mode==="host";
+  const local=host?info?.localOnly:state.localOnly;
+  const stopping=mapping?.state==="stopping";
+  return <section className="share-network" aria-label="连接设置">
+    {local?<div className="share-local-note"><Icon name="shield"/>仅此电脑可以加入，不生成对外邀请。</div>:<>
+      <div className="share-option">
+        <label htmlFor="share-map"><Icon name="router"/>自动映射路由器端口
+          <Control as="input" type="checkbox" role="switch" id="share-map" checked={!!autoMap}
+            disabled={stopping} aria-describedby="share-map-help"/>
+        </label>
+        <div id="share-map-help">{manual?"使用已有转发，开启自动映射将退出手动设置。":autoMap?
+          "共享期间申请临时公网端口。映射失败时仍可在局域网协作。":"使用本机地址直连，不向路由器申请端口。"}</div>
+      </div>
+      <div className="share-manual">
+        <Control as="button" type="button" id="share-manual" disabled={stopping}
+          aria-expanded={!!manual} aria-controls="share-manual-fields">
+          <Icon name="forward"/>frp 端口转发<span>{manual?"取消手动设置":"手动设置"}</span><Icon name="arrow"/>
+        </Control>
+        {manual&&<div id="share-manual-fields">
+          <label htmlFor="share-address">外网地址和端口</label>
+          <form className="share-link-row" onSubmit={e=>{
+            e.preventDefault();
+            if(!stopping&&!manual.pending&&!manual.applied)ui.dispatch(host?"share-forward-apply":"share-host","click",e.nativeEvent);
+          }}>
+            <Control as="input" id="share-address" value={manual.address} type="text" autoComplete="off"
+              spellCheck={false} maxLength={265} placeholder="frp.example.com:6000" autoFocus
+              aria-invalid={!!manual.error} aria-describedby="share-forward-help share-forward-target"/>
+            {host&&<button className="button" type="submit" id="share-forward-apply"
+              disabled={stopping||!manual.address.trim()||manual.pending||!!manual.applied}>{manual.applied?"已应用":"应用地址"}</button>}
+          </form>
+          {manual.error&&<div className="share-message" role="alert">{manual.error}</div>}
+          <div id="share-forward-help">填写 frps 域名、IPv4 或 [IPv6] 和 <code>remotePort</code>，请勿填控制端口 <code>serverPort</code>。</div>
+          <div id="share-forward-target">{host&&info?
+            <>请核对 <strong>localPort = {info.port}</strong>{info.port!==45870?"，本窗口未使用默认端口":""}。</>:
+            "外部端口支持 1024–65535，开始共享后请核对本机端口。"}</div>
         </div>}
-      </>}
-    </div>
+      </div>
+    </>}
     <details className="share-firewall">
-      <summary>防火墙与端口 · TCP {info?.port??"45870–45889"}</summary>
-      <p>默认监听 TCP 45870。多开或端口被占用时，依次尝试 45871–45889。每个共享窗口占用一个端口。</p>
-      <p>在 Windows 防火墙中为 mg-canvas-desktop.exe 添加入站规则，选择可信网络和允许的来源。只开当前端口即可，多开可用 45870–45889。仅本机测试无需放行。</p>
-      <p>自动映射使用 PCP、NAT-PMP 或 UPnP，外部端口可能不同。软件不会修改防火墙。关闭映射后已有连接仍可继续，撤销邀请请停止共享。</p>
+      <summary><Icon name="shield"/>防火墙与端口<span>{local?"仅此电脑":"TCP "+(info?.port??"45870–45889")}</span><Icon name="arrow"/></summary>
+      <div className="share-rules">
+        {!host&&<label htmlFor="share-scope">连接范围
+          <Control as="select" id="share-scope" value={local?"local":"network"}>
+            <option value="network">允许网络连接</option><option value="local">仅此电脑</option>
+          </Control>
+        </label>}
+        {local?<p>只监听 127.0.0.1，无需放行防火墙。共享后可在本机添加成员。</p>:<>
+          <p><strong>本机端口</strong>　优先用 TCP 45870，多开或占用时依次尝试至 45889。</p>
+          <p><strong>入站规则</strong>　在 Windows 防火墙中选 mg-canvas-desktop.exe，仅对可信网络和来源放行当前端口，多开可用 45870–45889。软件不会修改防火墙。</p>
+          <p><strong>自动映射</strong>　通过 PCP、NAT-PMP 或 UPnP 申请端口。外部端口可能不同。关闭映射不会撤销已发邀请，撤销请停止共享。</p>
+        </>}
+      </div>
     </details>
   </section>;
+}
+
+function ConnectionStatus({state}:{state:ShareView}){
+  const {mapping,manual,info}=state;
+  return <div className="share-map-status" role="status" data-state={mapping?.state}>
+    {mapping?.state==="starting"&&"正在申请临时公网端口…"}
+    {mapping?.state==="stopping"&&"正在撤销路由器映射…"}
+    {mapping?.state==="failed"&&mapping.message}
+    {mapping?.state==="off"&&mapping.warning}
+    {mapping?.state==="active"&&<>
+      <strong>{mapping.protocol} 已映射</strong> <code>{mapping.external.ip}:{mapping.external.port} → 本机 {info?.port}</code>
+    </>}
+    {manual?.applied&&<>优先连接 <code>{manual.applied.forward.address}</code> → 本机 {info?.port}。未检测转发是否可达，请复制新邀请。</>}
+  </div>;
+}
+
+function StartShare({state,join,setJoin}:{state:ShareView;join:boolean;setJoin:(next:boolean)=>void}){
+  const ui=useWorkspace();
+  const [link,setLink]=useState("");
+  return <>
+    <div className="share-tabs" role="group" aria-label="共享方式">
+      <button type="button" aria-pressed={!join} onClick={()=>setJoin(false)}><Icon name="add"/>发起共享</button>
+      <button type="button" aria-pressed={join} id="share-join-tab" onClick={()=>setJoin(true)}><Icon name="link"/>加入共享</button>
+    </div>
+    {join?<form className="share-join" onSubmit={e=>{
+      e.preventDefault();
+      if(link.trim())ui.dispatch("share-open","click",e.nativeEvent);
+    }}>
+      <label htmlFor="share-input">邀请链接</label>
+      <input id="share-input" value={link} type="text" spellCheck={false} autoComplete="off" autoFocus
+        placeholder="粘贴 mgcanvas:// 邀请链接" onChange={e=>setLink(e.currentTarget.value)}/>
+      <p>在新窗口核对地址并确认加入，当前画板会保留。</p>
+      <button type="submit" className="button primary share-main" disabled={!link.trim()}><Icon name="enter"/>在新窗口打开</button>
+    </form>:<>
+      <NetworkSettings state={state}/>
+      {!state.localOnly&&<Privacy/>}
+      <Control as="button" type="button" id="share-host" className="button primary share-main"
+        disabled={!state.localOnly&&!!state.manual&&!state.manual.address.trim()}><Icon name="send"/>共享此窗口</Control>
+    </>}
+  </>;
+}
+
+function HostSettings({state}:{state:ShareView}){
+  const {info,manual,mapping}=state;
+  const [expanded,setExpanded]=useState(!!manual);
+  if(!info||info.localOnly)return null;
+  const link=invitationLink(state),copied=!!link&&state.copiedLink===link;
+  return <>
+    <div className="share-link-row">
+      <input id="share-link" type="text" readOnly value={link??""} aria-label="邀请链接"
+        placeholder={manual?"请先应用外网地址":"正在更新邀请…"} onFocus={e=>e.currentTarget.select()}/>
+      <Control as="button" type="button" id="share-copy" aria-live="polite" disabled={!link} className="button primary">
+        <Icon name={copied?"check":"copy"}/>{copied?"已复制":"复制链接"}
+      </Control>
+    </div>
+    <ConnectionStatus state={state}/>
+    <Privacy active/>
+    <details className="share-settings" open={expanded} onToggle={event=>setExpanded(event.currentTarget.open)}>
+      <summary><Icon name="router"/>连接设置<span>{manual?"frp":mapping?.state==="active"?"自动映射":"TCP"} · {info.port}</span><Icon name="arrow"/></summary>
+      <NetworkSettings state={state}/>
+    </details>
+  </>;
+}
+
+function ShareDialog({view}:{view:ViewState<ShareView>}){
+  const ui=useWorkspace(),state=useView(view),title=useView(ui.control("project-title")).caption;
+  const {mode,people,me,info,message}=state;
+  const [join,setJoin]=useState(false);
+  const invitation=mode==="invitation",joining=mode==="joining",host=mode==="host",guest=mode==="guest";
   const close=()=>document.querySelector<HTMLDialogElement>("#desktop-share-panel")?.close();
-  return <dialog id="desktop-share-panel" className="workspace-dialog" aria-labelledby="share-heading">
+  const switchPage=(next:boolean)=>{
+    setJoin(next);
+    if(view.read().message)view.set({...view.read(),message:undefined});
+  };
+  const heading=invitation||joining?"加入共享画板":host?(info?.localOnly?"仅本机共享":"正在共享此窗口"):guest?"正在协作":"共享画板";
+  return <dialog id="desktop-share-panel" className="workspace-dialog" aria-labelledby="share-heading"
+    onClose={()=>{if(mode==="idle")switchPage(false);}}>
     <div className="workspace-dialog-heading">
-      <h2 id="share-heading">{invitation||joining?"加入共享画板":host?(info?.localOnly?"仅本机共享":"正在共享此窗口"):mode==="guest"?"正在协作":"共享画板"}</h2>
+      <div className="share-avatar"><Icon name="people"/></div>
+      <div className="share-title"><h2 id="share-heading">{heading}</h2>
+        {!invitation&&!joining&&<div dir="auto" title={title}>{title||"当前画板"}</div>}
+      </div>
       <button type="button" className="workspace-command" title="关闭" aria-label="关闭共享面板" onClick={close}><HeaderGlyph name="close"/></button>
     </div>
-    {mode==="idle"&&<>
-      <p>邀请会分享本机的<strong>真实 IP 地址</strong>（含内网、IPv6，可能含公网或 VPN 地址）、端口和临时密钥。持有者可查看和编辑整张画板，包括附件和隐藏图层。</p>
-      {network}
-      <div className="share-link-row">
-        <Control as="button" type="button" id="share-host" className="button primary">共享此窗口</Control>
-        <Control as="button" type="button" id="share-local" className="button">仅本机测试</Control>
-      </div>
-      <form className="share-join" onSubmit={e=>{
-        e.preventDefault();
-        if(link.trim()){ui.dispatch("share-open","click",e.nativeEvent);setLink("");}
-      }}>
-        <label htmlFor="share-input">已有邀请链接</label>
-        <div className="share-link-row">
-          <input id="share-input" value={link} type="text" spellCheck={false} autoComplete="off" placeholder="粘贴 mgcanvas:// 邀请链接"
-            onChange={e=>setLink(e.currentTarget.value)}/>
-          <button type="submit" className="button" disabled={!link.trim()}>在新窗口打开</button>
-        </div>
-      </form>
-    </>}
-    {mode==="starting"&&<p>正在创建邀请…</p>}
+    {mode==="idle"&&<StartShare state={state} join={join} setJoin={switchPage}/>}
+    {mode==="starting"&&<p role="status">正在创建邀请…</p>}
+    {host&&<HostSettings state={state}/>}
     {invitation&&<p>{info?.localOnly?"将以独立成员身份加入本机窗口，编辑和指针会实时同步。":"直连时主持人可看到你的连接 IP 和画板操作。请核对地址，只加入可信的邀请。"}</p>}
-    {joining&&<p>正在连接主持人并读取画板…</p>}
-    {host&&info&&<>
-      <p>{info.localOnly?"仅允许本机窗口加入。每添加一个成员，都会打开一个独立窗口。":"邀请包含真实 IP 地址和临时密钥，只发给信任的人。停止共享或切换画板后，链接失效。"}</p>
-      {!info.localOnly&&network}
-      {info.link&&<div className="share-link-row">
-        <input id="share-link" type="text" readOnly value={inviteLink??""} placeholder={manual?"请先应用外网地址":"正在更新邀请…"} aria-label="邀请链接" onFocus={e=>e.currentTarget.select()}/>
-        <Control as="button" type="button" id="share-copy" disabled={!inviteLink} className="button primary">复制链接</Control>
-      </div>}
-      <Control as="button" type="button" id="share-add-local" className={info.localOnly?"button primary":"button"}>在本机添加成员</Control>
-    </>}
-    {invitation&&external&&<div className="share-external">外网 TCP <code>{external.ip}:{external.port}</code></div>}
+    {joining&&<p role="status">正在连接主持人并读取画板…</p>}
+    {invitation&&info?.external&&<div className="share-external">外网 TCP <code>{info.external.ip}:{info.external.port}</code></div>}
     {invitation&&info?.forward&&<div className="share-external">
-      优先连接手动映射的 TCP 地址 <code>{info.forward.address}</code>。中转服务器可看到你的连接 IP。若转发失败，将尝试下列地址。
+      优先连接 <code>{info.forward.address}</code>。中转服务器可看到你的连接 IP。若转发失败，将尝试下列地址。
     </div>}
     {info&&<details className="share-addresses" open={invitation}>
-      <summary>端口 {info.port} · {info.ips.length} 个网络地址</summary>
+      <summary><Icon name="link"/>端口 {info.port} · {info.ips.length} 个网络地址<Icon name="arrow"/></summary>
       {info.ips.map(ip=><code key={ip}>{ip}</code>)}
     </details>}
-    {(host||mode==="guest")&&<>
+    {(host||guest)&&<section className="share-members">
+      <div><strong>在线成员 · {people.length}</strong>
+        {host&&<Control id="share-add-local" as="button" type="button"><Icon name="add"/>在本机添加成员</Control>}
+      </div>
       <ul className="share-people" aria-label="在线成员">{people.map(id=>
-        <li key={id}><svg width="10" height="10" aria-hidden="true"><circle cx="5" cy="5" r="5" fill={memberColor(id)}/></svg>
-          {memberLabel(id)}{id===me&&"（我）"}</li>)}</ul>
-      {!host&&<p>离开后仍可编辑并保存本地副本。</p>}
-    </>}
+        <li key={id}><i style={{background:memberColor(id)}}/>{memberLabel(id)}{id===me&&"（我）"}</li>)}</ul>
+      {guest&&<p>离开后仍可编辑并保存本地副本。</p>}
+    </section>}
     {message&&<div role="status" className="share-message">{message}</div>}
     {mode!=="idle"&&mode!=="starting"&&<div className="workspace-dialog-actions">
       <Control as="button" type="button" id="share-stop" className="button">{invitation||joining?"取消":host?"停止共享":"离开共享"}</Control>
@@ -139,7 +215,7 @@ function ShareDialog({view}:{view:ViewState<ShareView>}){
 const actions={select:"",move:" · 拖动",draw:" · 绘制",write:" · 编辑",press:""};
 
 export function mountSharing(ui:WorkspaceUI,viewport:HTMLElement){
-  const view=new ViewState<ShareView>({mode:"idle",people:[]});
+  const view=new ViewState<ShareView>(idleShare());
   const pointers=new ViewState<readonly PointerView[]>([]);
   const panel=<>
     <link rel="stylesheet" href="./app/share.css"/>
