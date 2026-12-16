@@ -32,7 +32,7 @@ npm run android:build -- --target aarch64 x86_64 -- --locked
 
 构建输出会打印 APK 的位置，通常位于 `src-tauri/gen/android/app/build/outputs/apk/universal/debug/`。生成的调试 APK 可用 `adb install -r <APK 路径>` 安装到已连接的 ARM64 设备或 x86_64 模拟器。需要 32 位设备时可加 `armv7` 构建目标，并先安装 `armv7-linux-androideabi` Rust 目标。
 
-Android 应用版本由 `src-tauri/tauri.android.conf.json` 中的 `version` 指定。
+Android 应用版本由 Gradle 从 `src-tauri/Cargo.toml` 的 `[package].version` 读取。正式标签构建会生成包含 ARM64 和 x86_64 的签名 APK。签名配置、分支试跑与下载文件名见[发版手册](Releasing.md#android-签名配置)。
 
 ## 验证
 

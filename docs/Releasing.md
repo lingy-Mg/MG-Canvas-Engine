@@ -1,12 +1,46 @@
-# Windows 发版
+# Windows、Android 和 macOS 发版
 
-正式仓库是 `lingy-Mg/MG-Canvas-Engine`，默认分支是 `main`。版本由 `src-tauri/Cargo.toml` 的 `[package].version` 决定。GitHub Actions 在 Windows x64 上构建、安装并验收 NSIS 安装包，通过后将安装 EXE 和 SHA-256 文件发布到同名版本标签。
+正式仓库是 `lingy-Mg/MG-Canvas-Engine`，默认分支是 `main`。三个平台共用 `src-tauri/Cargo.toml` 的 `[package].version`。推送 `vX.Y.Z` 标签后，[GitHub Actions 工作流](../.github/workflows/windows.yml) 并行构建以下三个包。全部验收通过后，发布作业再次核对标签指向和三个 SHA-256 校验值，将安装包及各自的 `.sha256` 文件放入同一条 Release。
+
+| 平台 | 下载文件 | 自动检查 |
+| --- | --- | --- |
+| Windows x64 | `Map-It-Out-X.Y.Z-windows-x64-setup.exe` | 安装、桌面 CLI 和 PNG 自检 |
+| Android 9 及以上 | `Map-It-Out-X.Y.Z-android-universal.apk` | ARM64 和 x86_64 原生库、包名、版本、对齐和签名 |
+| macOS | `Map-It-Out-X.Y.Z-macos-universal.dmg` | 只读挂载，检查应用签名、版本和 Apple 芯片、Intel 两种架构 |
+
+macOS 目前采用 [Tauri 临时签名](https://v2.tauri.app/distribute/sign/macos/#ad-hoc-signing)，未经 Apple 公证。首次打开时系统可能提示无法验证开发者。Mac 版使用本机副本和菜单导入、导出，Windows 专用 CLI、工程文件关联和共享功能不在 Mac 版验收范围内。
+
+## Android 签名配置
+
+首次打标签前，在正式仓库的 [Settings → Secrets and variables → Actions](https://github.com/lingy-Mg/MG-Canvas-Engine/settings/secrets/actions) 配置以下仓库密钥。后续版本沿用同一签名，确保可以覆盖升级。已有正式签名时请使用原密钥，并在仓库外安全备份密钥库和密码。
+
+| 名称 | 内容 |
+| --- | --- |
+| `ANDROID_KEYSTORE_BASE64` | 密钥库文件的单行 Base64 |
+| `ANDROID_KEYSTORE_PASSWORD` | 密钥库密码 |
+| `ANDROID_KEY_ALIAS` | 签名密钥别名 |
+| `ANDROID_KEY_PASSWORD` | 私钥密码，与密钥库密码相同时可省略 |
+
+首次创建密钥可在 PowerShell 中执行下列命令。已有密钥时跳过 `keytool`，将路径和别名换成实际值。密码由命令交互读取。
+
+```powershell
+$repo = "lingy-Mg/MG-Canvas-Engine"
+$store = Join-Path $HOME "map-it-out-release.p12"
+keytool -genkeypair -storetype PKCS12 -keystore $store -alias map-it-out -keyalg RSA -keysize 3072 -validity 10000
+[Convert]::ToBase64String([IO.File]::ReadAllBytes($store)) | gh secret set ANDROID_KEYSTORE_BASE64 --repo $repo
+gh secret set ANDROID_KEY_ALIAS --body map-it-out --repo $repo
+gh secret set ANDROID_KEYSTORE_PASSWORD --repo $repo
+```
+
+正式签名在独立作业中使用 [apksigner](https://developer.android.com/tools/apksigner) 完成。密钥缺失或签名失败会中止整次发布。补齐配置后可重跑失败作业。
+
+如需提前试跑，在 Actions 中选择「Windows, Android & macOS → Run workflow」，选择分支。可下载 `android-universal` 和 `macos-universal` 产物。分支试跑使用一次性 Android 测试签名，不能覆盖安装正式版，也不会创建 Release。不要分发中间产物 `android-unsigned`。在标签上手动运行会按正式流程发布。
 
 ## 版本号与本地打包
 
 每次交付打包都先使用一个更高且未交付过的版本号。本地试用包、便携包、单独交付的桌面 EXE 和正式安装包都适用。默认递增补丁号，例如 `0.2.0` 到 `0.2.1`。同一次交付的安装包和便携包共用一个版本号。
 
-1. 更新 `src-tauri/Cargo.toml` 的 `[package].version` 和 `Cargo.lock` 中 `mg-canvas-desktop` 的锁定版本。如果 Tauri 配置显式设置了 `version`，同步更新。
+1. 更新 `src-tauri/Cargo.toml` 的 `[package].version` 和 `Cargo.lock` 中 `mg-canvas-desktop` 的锁定版本。各平台 Tauri 配置沿用 Cargo 版本。Android 版本码按 `主版本 × 1000000 + 次版本 × 1000 + 补丁号` 计算，主版本小于 2100，次版本和补丁号均小于 1000。
 2. 按下节归档软件内公告，核对版本号。
 3. 从更新后的源码执行 `npm run desktop:build`。若本地试用窗口占用目标 EXE，核对可执行文件的完整路径后正常关闭该构建目录的开发版窗口。遇到保存提示时先保留编辑内容，不强制结束进程。便携包使用同次构建生成的桌面和 CLI 程序。
 4. 在包名里带上新版本号。检查安装包和桌面 EXE 的 Windows 文件属性，以及 `mgcanvas.exe --version`，确认三者都显示新版本。
@@ -56,7 +90,7 @@ node scripts/publish.mjs --check-version X.Y.Z
 
 ## Windows 验收
 
-普通分支推送和 PR 执行只读构建与验收。正式标签推送和在该标签上的手动重跑使用相同检查。Windows 验收会执行 `npm run verify`、桌面资源检查、Rust release 单元测试和 `npm run desktop:build`，再对实际生成的安装程序运行 `scripts/check-installed-desktop.ps1`。安装和桌面 CLI、PNG 验收通过后，独立的发布作业核对原始标签和安装包校验值。安装日志可从对应 Actions 运行下载。[GitHub Actions 事件与手动运行](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_dispatch)
+普通分支推送和 PR 仅执行 Windows 只读构建与验收。正式标签推送和在该标签上的手动重跑也会执行这些检查。Windows 验收会执行 `npm run verify`、桌面资源检查、Rust release 单元测试和 `npm run desktop:build`，再对实际生成的安装程序运行 `scripts/check-installed-desktop.ps1`。安装日志可从对应 Actions 运行下载。[GitHub Actions 事件与手动运行](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_dispatch)
 
 ## 更新 Rust 依赖许可清单
 

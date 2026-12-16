@@ -24,20 +24,29 @@ export function parseRemoteRefs(output) {
   }));
 }
 
-function checkVersion() {
+export function validatePackageVersion(version) {
   if (!/^((0|[1-9][0-9]{0,4})\.){2}(0|[1-9][0-9]{0,4})$/.test(version ?? "")
       || version.split(".").some((part) => Number(part) > 65535)) {
     throw new Error("版本必须为 Windows 安装器支持的 X.Y.Z，每段为 0–65535。");
   }
+  const [major, minor, patch] = version.split(".").map(Number);
+  if (major >= 2100 || minor >= 1000 || patch >= 1000 || version === "0.0.0") {
+    throw new Error("Android 版本码要求主版本小于 2100，次版本和补丁号小于 1000，版本高于 0.0.0。");
+  }
+}
+
+function checkVersion() {
+  validatePackageVersion(version);
   const cargo = read("../src-tauri/Cargo.toml").match(/^\[package\]\s*([^\[]*)/m)?.[1];
   const crate = cargo?.match(/^name\s*=\s*"([^"]+)"/m)?.[1];
   const cargoVersion = cargo?.match(/^version\s*=\s*"([^"]+)"/m)?.[1];
   const locked = read("../src-tauri/Cargo.lock").split(/\[\[package\]\]/)
     .find((entry) => entry.match(/^name = "([^"]+)"/m)?.[1] === crate);
   const lockedVersion = locked?.match(/^version = "([^"]+)"/m)?.[1];
-  const tauriVersion = JSON.parse(read("../src-tauri/tauri.conf.json")).version ?? cargoVersion;
-  if (!crate || [cargoVersion, lockedVersion, tauriVersion].some((value) => value !== version)) {
-    throw new Error(`版本须与 Cargo.toml、Cargo.lock 和 Tauri 有效版本一致（期望 ${version}，实际 ${cargoVersion} / ${lockedVersion} / ${tauriVersion}）。`);
+  const configs = ["tauri.conf.json", "tauri.android.conf.json", "tauri.macos.conf.json"];
+  const versions = configs.map(file => JSON.parse(read(`../src-tauri/${file}`)).version ?? cargoVersion);
+  if (!crate || [cargoVersion, lockedVersion, ...versions].some((value) => value !== version)) {
+    throw new Error(`版本须与 Cargo.toml、Cargo.lock 和各平台 Tauri 配置一致（期望 ${version}，实际 ${[cargoVersion, lockedVersion, ...versions].join(" / ")}）。`);
   }
   validateAnnouncements(JSON.parse(read("../app/announcements.json")), version);
 }
@@ -76,7 +85,7 @@ function publish() {
   if (!target) {
     if (!refs.has(branch)) throw new Error("请先完成公开 main 分支的首次推送。");
     git("push", "--atomic", "--no-follow-tags", "origin", `HEAD:${branch}`, `HEAD:${ref}`);
-    console.log(`已推送 ${tag}，标签推送将触发 Windows 工作流。`);
+    console.log(`已推送 ${tag}，标签推送将触发 Windows、Android 和 macOS 打包。`);
   } else {
     const runs = JSON.parse(gh("run", "list", "--workflow", workflow, "--commit", commit,
       "--limit", "50", "--json", "headBranch,event,status,url"));
