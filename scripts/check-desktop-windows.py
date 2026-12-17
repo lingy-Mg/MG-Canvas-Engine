@@ -177,8 +177,10 @@ def verify(cli, gui, work, persistence_only=False):
             .invoke('desktop_project_settings', {}).then(settings => settings[key] === value)
         """, arg=[key, value])
 
+    webview_data = work / "webview"
+
     def launch(*args, debug_port=None):
-        launch_env = env | {"WEBVIEW2_USER_DATA_FOLDER": str(work / "webview")}
+        launch_env = env | {"WEBVIEW2_USER_DATA_FOLDER": str(webview_data)}
         if debug_port:
             launch_env["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = f"--remote-debugging-port={debug_port}"
         process = subprocess.Popen([gui, *args], cwd=work, env=launch_env)
@@ -279,15 +281,16 @@ def verify(cli, gui, work, persistence_only=False):
                     with sidecar.open("rb") as checkpoint:
                         assert checkpoint.read(21) == b"MG-CANVAS-RECOVERY/3\n"
 
-                saved = "复用二进制检查点保存"
-                edit_and_checkpoint(saved)
-                main.locator("#canvas").press("Control+s")
-                wait_for(lambda: not sidecar.exists())
-                assert first.stat().st_ino == file_id, "Expected an in-place ZIP tail save"
-                with ZipFile(first) as zipped:
-                    actual = json.loads(zipped.read("board.json"))
-                    assert actual["document"]["objects"]["flow-submit"]["label"] == saved
-                    assert zipped.read(entry) == original_bytes
+                for saved, manual in [("复用二进制检查点保存", True), ("空闲后写回大附件工程", False)]:
+                    edit_and_checkpoint(saved)
+                    if manual:
+                        main.locator("#canvas").press("Control+s")
+                    wait_for(lambda: not sidecar.exists())
+                    assert first.stat().st_ino == file_id, "Expected an in-place ZIP tail save"
+                    with ZipFile(first) as zipped:
+                        actual = json.loads(zipped.read("board.json"))
+                        assert actual["document"]["objects"]["flow-submit"]["label"] == saved
+                        assert zipped.read(entry) == original_bytes
 
                 edit_and_checkpoint("二进制检查点")
                 checkpoint_size = sidecar.stat().st_size
@@ -297,6 +300,8 @@ def verify(cli, gui, work, persistence_only=False):
                 running.kill()
                 running.wait(timeout=15)
 
+                # WebView2 can retain the old profile and its debug port briefly after the host is killed.
+                webview_data = work / "webview-after-crash"
                 running, _, main = start(pw, first)
                 dialog = main.locator("#desktop-project-recovery")
                 dialog.get_by_role("button", name="恢复编辑").click()

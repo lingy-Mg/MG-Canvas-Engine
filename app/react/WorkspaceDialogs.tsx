@@ -2,6 +2,7 @@ import {ShortcutEntry} from "./ShortcutSettings.tsx";
 import {Control,useView,useWorkspace} from "./Controls.tsx";
 import {BrandMark} from "./BrandMark.tsx";
 import {CanvasPreferences,HeaderGlyph} from "./HeaderCanvasActions.tsx";
+import {DESKTOP_IDLE_SAVE_MS} from "../desktop-autosave.ts";
 
 export function WorkspaceDialogs({native,desktop}:{native:boolean;desktop:boolean}){
   const drafts=useView(useWorkspace().desktopDrafts);
@@ -65,7 +66,7 @@ export function WorkspaceDialogs({native,desktop}:{native:boolean;desktop:boolea
       </section>}
       <Control as="section" id="desktop-save-settings" className="settings-section" aria-labelledby="desktop-save-title">
         <h3 id="desktop-save-title" className="overlay-label">自动保存</h3>
-        <p className="settings-description">编辑中的草稿会写入恢复文件。</p>
+        <p className="settings-description">已有保存位置的画板，停止编辑 {DESKTOP_IDLE_SAVE_MS/1000} 秒后自动写回原文件。未确认的文字保留在恢复文件中。</p>
         <fieldset className="save-options">
           <legend className="overlay-label">未命名画板保存位置</legend>
           <div className="save-option-list">

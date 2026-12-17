@@ -1098,6 +1098,27 @@ def verify_editable_desktop_save(context, url, invoke_on):
     assert data["document"]["objects"]["request"]["label"] == "保存新版工程"
     page.evaluate("fileName => desktopTestFiles.finish({fileId: 'editable-file', fileName})", fixture.name)
     expect(page.locator("#status")).to_have_text("已保存到工程文件")
+
+    # Keep the first idle write in flight while a live edit arrives. Only the second can mark the board saved.
+    for index, label in enumerate(["空闲写回", "写回期间的新编辑"], start=1):
+        result = invoke_on(page, "call", name="canvas_edit", arguments={
+            "baseRevision": result["revision"], "operationId": f"idle-edit-{index}",
+            "operations": [{"op": "update", "id": "request", "fields": {"label": label}}],
+        })
+        assert result["ok"], result
+        if index == 2:
+            page.evaluate("fileName => desktopTestFiles.finish({fileId: 'editable-file', fileName})", fixture.name)
+        expect(page.locator("#status")).to_have_text("已自动保存恢复文件")
+        page.wait_for_function("n => desktopTestFiles.saves.length === n", arg=index + 1)
+        idle = page.evaluate("desktopTestFiles.saves.at(-1)")
+        assert idle["fileId"] == "editable-file" and idle["mode"] == "current" and idle["checkpoint"]
+        assert project_payload(idle["encoded"])["document"]["objects"]["request"]["label"] == label
+    page.evaluate("fileName => desktopTestFiles.finish({fileId: 'editable-file', fileName})", fixture.name)
+    expect(page.locator("#status")).to_have_text("已保存到工程文件")
+    assert invoke_on(page, "snapshot")["revision"] == result["revision"]
+    page.evaluate("window.dispatchEvent(new Event('mgcanvas-close-request'))")
+    page.wait_for_function("() => desktopTestFiles.closeRequests === 1")
+    assert page.evaluate("desktopTestFiles.saves.length") == 3
     page.close()
 
 

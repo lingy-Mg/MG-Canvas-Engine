@@ -300,6 +300,12 @@ def verify(cli, gui, directory, shots):
             print(json.dumps({"webview2":browser.version,"firstDraftFocus":first_focus,"ctrlA":all_text},ensure_ascii=False))
             page.keyboard.press("Enter")
             assert state(True)["objects"][0]["label"] == draft_value
+            # The restored draft is now committed. Leave this window open without pressing Save.
+            wait_for(lambda: sidecar.exists() and read_checkpoint(sidecar)[1] is None)
+            wait_for(lambda: not sidecar.exists())
+            published = project_payload(project.read_bytes())
+            assert published["document"]["objects"]["flow-submit"]["label"] == draft_value
+            assert published["assets"] == json.loads(original)["assets"]
             file_command(page, "project-open")
             dismiss_file_dialog(running.pid, "导入文件为副本")
             page.locator('#desktop-settings-open').press("Enter")

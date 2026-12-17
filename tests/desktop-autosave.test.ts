@@ -1,6 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {DesktopAutosave,desktopFileStem,desktopNamingNode,untitledClose} from "../app/desktop-autosave.ts";
+import {DESKTOP_IDLE_SAVE_MS,DesktopAutosave,desktopFileStem,desktopNamingNode,untitledClose} from "../app/desktop-autosave.ts";
 import type {BoardDocument} from "../core/document.ts";
 import {shapePreset} from "../features/flow.ts";
 
@@ -50,4 +50,76 @@ test("a failed checkpoint remains pending and a durable fallback can be reported
   assert.equal(saves.fallback,"saved as a separate draft");saves.reset();assert.equal(saves.fallback,undefined);
   assert.equal(untitledClose(undefined),"desktop");assert.equal(untitledClose("choose"),"choose");
   saves.dispose();
+});
+
+test("the recovery deadline stays fixed while each edit postpones writing the project",async t=>{
+  t.mock.timers.enable({apis:["setTimeout","Date"]});
+  const calls:string[]=[];
+  const saves=new DesktopAutosave(async()=>{calls.push("checkpoint");return null;},()=>false,()=>{},
+    async()=>{calls.push("publish");});
+  saves.changed();t.mock.timers.tick(200);saves.changed();
+  t.mock.timers.tick(100);await saves.waitForWrite();
+  assert.deepEqual(calls,["checkpoint"]);
+  t.mock.timers.tick(DESKTOP_IDLE_SAVE_MS-400);
+  saves.changed();t.mock.timers.tick(300);await saves.waitForWrite();
+  assert(await saves.flush()); // Hiding the window must not cancel the idle save.
+  t.mock.timers.tick(DESKTOP_IDLE_SAVE_MS-301);
+  assert.deepEqual(calls,["checkpoint","checkpoint"]);
+  t.mock.timers.tick(1);await saves.waitForWrite();
+  t.mock.timers.tick(60000);
+  assert.deepEqual(calls,["checkpoint","checkpoint","publish"]);
+  saves.dispose();
+});
+
+test("a slow checkpoint and idle publication serialize with a flush of newer edits",async t=>{
+  t.mock.timers.enable({apis:["setTimeout","Date"]});
+  const first=Promise.withResolvers<null>(),publishing=Promise.withResolvers<void>();
+  const calls:string[]=[];
+  let revision=1;
+  const saves=new DesktopAutosave(async()=>{
+    calls.push("checkpoint "+revision);return first.promise;
+  },()=>false,()=>{},()=>{calls.push("publish "+revision);return publishing.promise;});
+  saves.changed();t.mock.timers.tick(300);await Promise.resolve();
+  t.mock.timers.tick(DESKTOP_IDLE_SAVE_MS);
+  assert.deepEqual(calls,["checkpoint 1"]);
+  first.resolve(null);await saves.waitForWrite();t.mock.timers.tick(1);
+  assert(saves.writing&&!saves.pending);
+  revision++;saves.changed();
+  const flushing=saves.flush();
+  assert.deepEqual(calls,["checkpoint 1","publish 1"]);
+  publishing.resolve();assert(await flushing);
+  assert.deepEqual(calls,["checkpoint 1","publish 1","checkpoint 2"]);
+  t.mock.timers.tick(DESKTOP_IDLE_SAVE_MS);await saves.waitForWrite();
+  assert.deepEqual(calls,["checkpoint 1","publish 1","checkpoint 2","publish 2"]);
+  saves.dispose();
+});
+
+test("a held or busy editor defers publication and a failed write retries the durable checkpoint",async t=>{
+  t.mock.timers.enable({apis:["setTimeout","Date"]});
+  let held=false,busy=true,checkpoints=0,writes=0;
+  const saves=new DesktopAutosave(async()=>{checkpoints++;return null;},()=>held,()=>{},()=>{
+    if(busy)return "busy";
+    return ++writes===1?Promise.reject(new Error("disk busy")):Promise.resolve();
+  });
+  saves.changed();assert(await saves.flush());
+  held=true;t.mock.timers.tick(DESKTOP_IDLE_SAVE_MS);
+  assert.equal(writes,0);
+  held=false;saves.schedule();t.mock.timers.tick(1);
+  assert.equal(writes,0);assert(!saves.writing);
+  busy=false;t.mock.timers.tick(5000);assert(await saves.flush());
+  assert.equal(writes,1);assert(!saves.pending);assert.match(saves.fallback!,/disk busy/);
+  t.mock.timers.tick(5000);await saves.waitForWrite();
+  assert.equal(writes,2);assert.equal(checkpoints,1);assert.equal(saves.fallback,undefined);
+  saves.dispose();
+});
+
+test("fallback drafts, manual save, switching and disposal leave no idle write behind",async t=>{
+  t.mock.timers.enable({apis:["setTimeout","Date"]});
+  let fallback:string|null="separate draft",writes=0;
+  const saves=new DesktopAutosave(async()=>fallback,()=>false,()=>{},async()=>{writes++;});
+  saves.changed();assert(await saves.flush());t.mock.timers.tick(60000);
+  fallback=null;
+  saves.changed();assert(await saves.flush());saves.reset();t.mock.timers.tick(60000);
+  saves.changed();assert(await saves.flush());saves.dispose();t.mock.timers.tick(60000);
+  assert.equal(writes,0);
 });

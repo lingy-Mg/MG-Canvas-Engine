@@ -331,7 +331,7 @@ let desktopDiskState:"changed"|"invalid"|"unavailable"|undefined,rejectedDesktop
 let desktopNamingId:Id|undefined,desktopConfirmedNode:Id|undefined;
 let desktopLabelDraft:HTMLInputElement|HTMLTextAreaElement|undefined;
 const desktopAutosave=desktop?new DesktopAutosave(writeDesktopCheckpoint,
-  ()=>Boolean(saving||reopening||closingDesktop),updateStatus):undefined;
+  ()=>Boolean(saving||reopening||closingDesktop),updateStatus,publishDesktopCheckpoint):undefined;
 function desktopEdited(){if(desktopAutosave){desktopChanged=true;desktopAutosave.changed();}}
 const hasUnsavedDesktopContent=()=>editor.dirty||Boolean(textOverlay.recoverable);
 const stickyPalette=required("sticky-palette");
@@ -4578,8 +4578,32 @@ function acceptDesktopSave(result:DesktopSavedProject,generation:symbol,revision
   }
   projectNames={...projectNames,fileName:result.fileName};
   desktopSaveError=undefined;
-  if(revision===editor.history.revision&&!textOverlay.recoverable){desktopChanged=false;savedHint=undefined;}
+  if(revision===editor.history.revision&&!textOverlay.recoverable){
+    desktopChanged=false;savedHint=undefined;
+    if(practice){
+      practice.savedDocument=editor.doc;
+      ui.patch("practice-saved-path",{caption:result.filePath||result.fileName});
+    }
+  }
   updateProjectHeading();editor.markSaved(generation,revision);
+  if(practice?.visible)updateChrome();
+}
+function publishDesktopCheckpoint(){
+  const fileId=desktopFileId;
+  if(!fileId||!desktopChanged||lifetime.signal.aborted)return;
+  const receipt=currentCheckpoint(fileId,editor.doc,vault,projectNames)?.receipt;
+  if(!receipt)return;
+  if(desktopDiskState||choosingDesktopFile||desktopLabelDraft?.matches(":focus")||
+    canvasBlockers().some(reason=>reason!=="PATH_TOOL"&&reason!=="INSPECTOR_FOCUS"))return "busy";
+  const generation=editor.generation,revision=editor.history.revision,preview=thumbnails;
+  const resources=savedResources(editor.doc,vault);
+  // Publish only this draft-free checkpoint. Native code verifies both disk versions before replacing the file.
+  return saveDesktopProject(undefined,fileId,"","current",receipt).then(result=>{
+    if(lifetime.signal.aborted||generation!==editor.generation||desktopFileId!==fileId)return;
+    if(!result)throw new Error("未能写入当前工程。");
+    acceptDesktopSave(result,generation,revision,"current","",resources);
+    if(preview===thumbnails)refreshThumbnail=false;
+  });
 }
 async function writeDesktopCheckpoint():Promise<string|null>{
   const preview=thumbnails;
@@ -4609,6 +4633,7 @@ async function writeDesktopCheckpoint():Promise<string|null>{
   };
   const nodeName=desktopNodeName();
   const needsName=Boolean(nodeName&&(!fileId&&revision>0||desktopAutoNamed&&nodeName!==desktopAutomaticName));
+  if(!desktopChanged&&!needsName)return null;
   if((chooseFirstPath&&!fileId)||!needsName||!nodeName||draft||desktopLabelDraft?.matches(":focus")||saving||closeMode!=="desktop")return checkpoint();
   try{
     const pinned=canSaveManifest(fileId,resources)?assets.captureSnapshot(doc):undefined;
@@ -4667,13 +4692,8 @@ function saveToProjectFile(mode?:Exclude<DesktopSaveMode,"rename">|{rename:strin
       }
       if(lifetime.signal.aborted||generation!==editor.generation)return false;
       if(!result){savedHint="已取消选择保存位置";return false;}
-      if(practice){
-        practice.savedDocument=doc;
-        ui.patch("practice-saved-path",{caption:result.filePath||result.fileName});
-      }
       acceptDesktopSave(result,generation,revision,target,suggestedName,unchanged?undefined:resources);
       if(preview===thumbnails)refreshThumbnail=false;
-      if(practice?.visible)updateChrome();
       if(!desktopChanged)desktopAutosave?.reset();
       return true;
     }catch(error){
@@ -5510,6 +5530,7 @@ function syncDesktopProjectSettings(change?:DesktopPreferenceChange){
         thumbnails=enabled;
         checkpointed=undefined;
         refreshThumbnail=Boolean(desktopFileId);
+        if(desktopFileId&&desktopChanged)desktopAutosave?.changed();
       }
       ui.patch("file-thumbnails",{"aria-checked":thumbnails,disabled:!installed});
       ui.patch("file-display-hint",{caption:installed?

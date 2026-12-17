@@ -31,7 +31,7 @@ if (!$mg -or !(Test-Path -LiteralPath $mg -PathType Leaf)) { throw 'Locate the i
 
 桌面 MCP 复用同一套 `canvas_read`、`canvas_edit`、`canvas_draw_flow`、`canvas_history`、`canvas_view`。先确认实际工具 Schema。支持结构编辑的版本可在 `canvas_edit` 新建脑图、增删移动主题、设置整图布局和主分支侧别，也可改节点、连线及普通表格单元格。磁盘 `disk-tools` 另有 `create`、`addImage`、`arrange`、`layoutFlow`、`addDownstream` 等操作，磁盘修订来自磁盘读取。需要操作 `canvas_edit` 未公布的字段时，按请求使用工作台界面或在已确认的磁盘副本上处理。[磁盘工作流](project.md)
 
-同一工程正在窗口里编辑时优先走实时工具，修改会进入工作台的撤销历史，落盘可用 Ctrl+S，交付独立快照可用 `export`。后台 `apply` 成功即保存，空闲且无未保存修改的工作台会重新载入原文件。有未保存修改时，工作台保留当前画板并在保存原路径时检查磁盘冲突。打开文件或切换窗口后重新核对目标，用当前入口的修订继续。
+同一工程正在窗口里编辑时优先走实时工具，修改会进入工作台的撤销历史。Windows 工作台已有保存路径的画板会在停止编辑 5 秒后自动写回。立即保存可用 Ctrl+S，交付独立快照可用 `export`。后台 `apply` 成功即保存，空闲且无未保存修改的工作台会重新载入原文件。有未保存修改时，工作台保留当前画板并在保存原路径时检查磁盘冲突。打开文件或切换窗口后重新核对目标，用当前入口的修订继续。
 
 PowerShell 传递含中文的参数可先写临时 UTF-8 文件，BOM 也受支持。下面的辅助函数可直接用于命令示例。它把 CLI 输出作为普通 JSON 读取。
 

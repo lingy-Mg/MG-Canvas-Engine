@@ -4,6 +4,7 @@ import {flowPresets} from "../features/flow.ts";
 
 const CHECKPOINT_DELAY=300;
 const RETRY_DELAY=5000;
+export const DESKTOP_IDLE_SAVE_MS=5000;
 export const DESKTOP_CLOSE_SETTING="mg-canvas:untitled-close";
 export type UntitledClose="desktop"|"choose";
 export const untitledClose=(value:unknown):UntitledClose=>value==="choose"?"choose":"desktop";
@@ -27,10 +28,14 @@ export function desktopNamingNode(doc:BoardDocument,current?:Id,confirmed?:Id){
   }
 }
 
-/** Keep one write in flight and give the first edit in a burst a fixed deadline. */
+/** Return undefined for drafts without a publishable checkpoint, or "busy" to try again later. */
+type PublishCheckpoint=()=>Promise<void>|"busy"|undefined;
+
+/** Checkpoint from the first edit in a burst, publish only after the last. Both share one writer. */
 export class DesktopAutosave {
   private revision=0;
   private durable=0;
+  private idleAt=0;
   private timer?:ReturnType<typeof setTimeout>;
   private running?:Promise<boolean>;
   private epoch=0;
@@ -38,45 +43,79 @@ export class DesktopAutosave {
   private readonly write:()=>Promise<string|null>;
   private readonly held:()=>boolean;
   private readonly report:()=>void;
+  private readonly publish?:PublishCheckpoint;
   error?:string;
   fallback?:string;
   get pending(){return this.durable!==this.revision;}
   get writing(){return this.running!==undefined;}
-  constructor(write:()=>Promise<string|null>,held:()=>boolean,report:()=>void){
-    this.write=write;this.held=held;this.report=report;
+  constructor(write:()=>Promise<string|null>,held:()=>boolean,report:()=>void,publish?:PublishCheckpoint){
+    this.write=write;this.held=held;this.report=report;this.publish=publish;
   }
-  changed(){this.revision++;this.schedule();}
+  changed(){
+    if(!this.pending)this.stopTimer();
+    this.revision++;
+    if(this.publish)this.idleAt=Date.now()+DESKTOP_IDLE_SAVE_MS;
+    this.schedule();
+  }
   schedule(){
-    if(this.timer!==undefined||this.running||this.stopped||!this.pending||this.held())return;
+    if(this.timer!==undefined||this.running||this.stopped||this.held()||!this.pending&&!this.idleAt)return;
+    const delay=this.pending?(this.error?RETRY_DELAY:CHECKPOINT_DELAY):Math.max(0,this.idleAt-Date.now());
     this.timer=setTimeout(()=>{
       this.timer=undefined;
-      if(!this.held()&&!this.stopped)void this.checkpoint();
-    },this.error?RETRY_DELAY:CHECKPOINT_DELAY);
+      if(this.held()||this.stopped)return;
+      if(this.pending)void this.checkpoint();
+      else this.publishWhenIdle();
+    },delay);
   }
   private stopTimer(){clearTimeout(this.timer);this.timer=undefined;}
+  private track(write:Promise<boolean>){
+    this.running=write.finally(()=>{this.running=undefined;this.schedule();this.report();});
+    this.report();return this.running;
+  }
   private checkpoint(){
     if(this.running)return this.running;
     const epoch=this.epoch,revision=this.revision;
-    this.running=Promise.resolve().then(this.write).then(fallback=>{
-      if(epoch===this.epoch){this.durable=revision;this.error=undefined;this.fallback=fallback??undefined;}
+    return this.track(Promise.resolve().then(this.write).then(fallback=>{
+      if(epoch===this.epoch){
+        this.durable=revision;this.error=undefined;this.fallback=fallback??undefined;
+        if(fallback&&revision===this.revision)this.idleAt=0;
+      }
       return true;
     },error=>{
       if(epoch===this.epoch)this.error=error instanceof Error?error.message:String(error);
       return false;
-    }).finally(()=>{this.running=undefined;this.schedule();this.report();});
-    this.report();return this.running;
+    }));
+  }
+  private publishWhenIdle(){
+    this.idleAt=0;
+    const epoch=this.epoch,revision=this.revision;
+    const task=this.publish?.();
+    if(!task)return;
+    if(task==="busy"){
+      this.idleAt=Date.now()+RETRY_DELAY;this.schedule();return;
+    }
+    this.track(task.then(()=>{
+      if(epoch===this.epoch)this.fallback=undefined;
+      return true;
+    },error=>{
+      if(epoch===this.epoch&&revision===this.revision){
+        this.fallback="写回工程失败 · "+(error instanceof Error?error.message:String(error));
+        this.idleAt=Date.now()+RETRY_DELAY;
+      }
+      // A flush only requires the recovery checkpoint, which is already durable.
+      return true;
+    }));
   }
   waitForWrite(){return this.running;}
   async flush():Promise<boolean>{
-    this.stopTimer();
     while(!this.stopped&&(this.running||this.pending)){
-      if(!await this.checkpoint())return false;
       this.stopTimer();
+      if(!await this.checkpoint())return false;
     }
     return !this.stopped;
   }
   reset(){
-    this.stopTimer();this.epoch++;this.durable=++this.revision;this.error=undefined;this.fallback=undefined;
+    this.stopTimer();this.idleAt=0;this.epoch++;this.durable=++this.revision;this.error=undefined;this.fallback=undefined;
   }
   dispose(){this.stopped=true;this.reset();}
 }
