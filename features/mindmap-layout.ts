@@ -29,18 +29,25 @@ export const DEFAULT_TOPIC_GAP=17;
 export const TOPIC_CHECK_SPACE=16;
 // Outer width before map scaling.
 export const MAX_AUTO_TOPIC_WIDTH=300;
+// Many CJK fonts resolve both 600 and 700 to bold. Keep supporting text in
+// the regular range and stop shrinking after the fourth branch level.
 const tiers=[
-  {fontSize:18,weight:800,minWidth:126,minHeight:48,padX:12,padY:8,gap:1},
-  {fontSize:15,weight:700,minWidth:84,minHeight:40,padX:10,padY:7,gap:1},
-  {fontSize:13,weight:600,minWidth:74,minHeight:34,padX:8,padY:6,gap:.8},
-  {fontSize:12,weight:500,minWidth:60,minHeight:27,padX:6,padY:5,gap:.65},
+  {fontSize:24,weight:800,minWidth:132,minHeight:60,padX:22,padY:13,gap:1},
+  {fontSize:18,weight:700,minWidth:84,minHeight:46,padX:15,padY:10,gap:1},
+  {fontSize:14,weight:450,minWidth:64,minHeight:32,padX:6,padY:6,gap:.8},
+  {fontSize:13,weight:400,minWidth:60,minHeight:28,padX:5,padY:5,gap:.65},
+  {fontSize:12,weight:400,minWidth:52,minHeight:25,padX:4,padY:4,gap:.65},
 ] as const;
 export const topicTier=(depth:number)=>tiers[Math.min(depth,tiers.length-1)];
 export const topicTextAlign=(topic:Topic)=>topic.appearance?.align??"center";
-export function topicHorizontalPadding(width:number,depth:number,completed:boolean,scale=1):number{
+export function topicHorizontalPadding(fixedWidth:number|undefined,depth:number,completed:boolean):number{
   const {padX,fontSize}=topicTier(depth);
-  // Keep room for a full-width character even at the minimum fixed topic width.
-  return completed?Math.min(padX*scale,Math.max(0,(width-(TOPIC_CHECK_SPACE+fontSize)*scale)/2)):padX*scale;
+  // Keep the parent-facing text edge stationary as an automatic topic grows.
+  if(fixedWidth===undefined)return padX;
+  // Budget up to about 15% of a fixed frame for both margins, reserving
+  // a full-width glyph even when the completion mark is present.
+  const spare=fixedWidth-fontSize-(completed?TOPIC_CHECK_SPACE:0);
+  return Math.max(0,Math.min(padX,Math.round(fixedWidth*.075),spare/2));
 }
 const point=(x:number,y:number):Point=>({x,y});
 const box=(at:Point,width:number,height:number):Box=>({at,width,height,rotation:0});
@@ -68,13 +75,23 @@ function size(topic:Topic,depth:number,completed:boolean,context?:CanvasRenderin
   const measure=context?(s:string)=>inkWidth(context.measureText(s)):undefined;
   const fixed=topic.appearance?.width;
   const check=completed?TOPIC_CHECK_SPACE:0;
-  const longest=(rows:readonly string[])=>Math.max(...rows.map(row=>measure?measure(row):estimatedTextWidth(row,fontSize)));
-  const paragraphs=fixed===undefined?display.split("\n"):undefined;
-  const natural=paragraphs?longest(paragraphs):0;
+  const lineWidth=measure??((s:string)=>estimatedTextWidth(s,fontSize));
+  const longest=(rows:readonly string[])=>Math.max(...rows.map(lineWidth));
+  const paragraphs=display.split("\n");
+  const natural=fixed===undefined?longest(paragraphs):0;
   const width=fixed??Math.min(MAX_AUTO_TOPIC_WIDTH,Math.max(minWidth,Math.ceil(natural)+2*padX+2+check));
-  const available=width-2*topicHorizontalPadding(width,depth,completed)-check;
-  const lines=paragraphs&&natural<=available?paragraphs:
-    textRows(display,available,fontSize,{measure,wordWrap:fixed===undefined});
+  const available=width-2*topicHorizontalPadding(fixed,depth,completed)-check;
+  const lines=fixed===undefined&&natural<=available?paragraphs:paragraphs.flatMap(paragraph=>{
+    const wrap=(limit:number)=>textRows(paragraph,limit,fontSize,{measure,wordWrap:fixed===undefined});
+    const rows=wrap(available);
+    // Balance a short Chinese caption with a stranded ending. Never cross a
+    // hard break or add height, and keep long passages at their full measure.
+    if(rows.length<2||rows.length>4||available<4*fontSize||!/\p{Script=Han}/u.test(paragraph))return rows;
+    const last=lineWidth(rows.at(-1)!);
+    if(last>=available*.4)return rows;
+    const balanced=wrap(Math.min(available,lineWidth(paragraph)/rows.length+fontSize));
+    return balanced.length===rows.length&&lineWidth(balanced.at(-1)!)>last?balanced:rows;
+  });
   const height=Math.max(minHeight,Math.ceil(lines.length*fontSize*1.35)+2*padY);
   const checkLabelWidth=completed?Math.min(available,lines===paragraphs?natural:longest(lines)):undefined;
   return cached.tiers[key]={width,height,lines,fontSize,checkLabelWidth};
@@ -123,7 +140,10 @@ function directionalLayout(map:MindMap,layout:DirectionalMindLayout,measure:(top
     // A nested layout arrives as a single measured box with a branch center.
     return !topic.collapsed&&(topic.childIds.length>0||dimensions.get(id)!.branchCenterY!==undefined);
   };
-  const stackGap=(above:Id,below:Id,depth:number)=>levelGap(depth)*(hasSubtree(above)&&hasSubtree(below)?2:.55);
+  const stackGap=(above:Id,below:Id,depth:number)=>{
+    const separate=hasSubtree(above)&&hasSubtree(below);
+    return levelGap(depth)*(separate?2:depth===1?1.5:.55);
+  };
   function stackHeight(ids:readonly Id[],depth:number){
     let span=0;
     for(let i=0;i<ids.length;i++){

@@ -243,7 +243,8 @@ def check(page, preview, shots, quick_add_only=False):
     topic("预约管理")
     original = quick_child.bounding_box()
     page.mouse.move(original["x"] + original["width"] / 2, original["y"] + original["height"] / 2)
-    page.mouse.wheel(0, 60)
+    # Keep the upper branch in view after zooming the taller topic tree.
+    page.mouse.wheel(0, 20)
     frame()
     panned = quick_child.bounding_box()
     assert panned["y"] < original["y"]
@@ -455,6 +456,9 @@ def check(page, preview, shots, quick_add_only=False):
     set_workspace_theme(page, "dark")
     frame()
     assert page.evaluate("[topicInks['预约管理'],topicInks['归档'],topicInks['其他']]") == ["#eef3fc"] * 3
+    desk, calendar, archive = page.evaluate("[topicInks['现场'],topicInks['DeskFLOW'],topicInks['Cafe\u0301']]")
+    assert desk and archive and desk == calendar and desk != archive
+    assert "#eef3fc" not in (desk, archive)
     topic("预约管理")
     page.keyboard.down("Shift")
     topic("归档")

@@ -6,6 +6,7 @@ import {DEFAULT_SHAPE_STROKE,resolveEndpoint} from "../core/document.ts";
 import {PORT_IDS} from "../core/geometry.ts";
 import type {Point} from "../core/geometry.ts";
 import {buildScene,fitScene,hitTest,marqueeHit} from "../scene/board.ts";
+import {mindPalette} from "../scene/mindmap-palette.ts";
 import {connectorArrows} from "../scene/connector-arrows.ts";
 import {canvasStroke,canvasThemes,contrastRatio} from "../platform/theme.ts";
 import type {Scene} from "../scene/board.ts";
@@ -199,7 +200,11 @@ test("third-level topics keep their underline, explicit fill and hit area in bot
   for(let i=1;i<rows.length;i++){
     assert(rows[i].fontSize<rows[i-1].fontSize);assert(topicTier(i).weight<topicTier(i-1).weight);
     assert(rows[i].box.height<rows[i-1].box.height);
+    assert(topicTier(i).padX<topicTier(i-1).padX&&topicTier(i).padY<topicTier(i-1).padY);
   }
+  assert(rows[1].fontSize>=rows[2].fontSize*1.25);
+  assert(topicTier(1).weight>=600&&topicTier(2).weight<=500);
+  assert(topicTier(4).fontSize<topicTier(3).fontSize&&topicTier(40).fontSize>=12);
   assert(topicTier(3).gap<topicTier(2).gap&&topicTier(2).gap<topicTier(1).gap);
   const leaf=rows[3].box,cap=scene[0].items.find(p=>p.kind==="box"&&p.underline);assert(cap?.kind==="box");
   assert.deepEqual(cap.box,leaf);
@@ -210,7 +215,7 @@ test("third-level topics keep their underline, explicit fill and hit area in bot
     const drawn=recorded(scene,undefined,theme);
     assert(!drawn.fills.has("transparent")&&drawn.fills.has("#010203"));
     assert.equal(drawn.textColors.get("预约管理"),canvasThemes[theme].ink);
-    assert.equal(drawn.textColors.get("第二级"),canvasThemes[theme].ink);
+    assert.equal(drawn.textColors.get("第二级"),mindPalette(map.theme,theme).branches[0].detailInk);
     assert.equal(drawn.textColors.get("第三级"),canvasThemes.dark.ink);
     assert(drawn.strokes.some(s=>s.color===(theme==="dark"?link.darkColor:link.color)));
     const cam=fitScene(scene,800,550);

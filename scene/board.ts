@@ -108,9 +108,9 @@ export function flowLabelBox(shape:ShapeObject):Box{
   const height=Math.max(0,shape.height*(triangle?.48:diamond?.34:1)-(diamond?8:10));
   return {at:point(center.x-width/2,center.y-height/2),width,height,rotation:shape.rotation};
 }
-export function topicLabelBox({box,depth,checkLabelWidth,timelineDateHeight=0}:LocalTopic,scale=1):Box{
+export function topicLabelBox({topic,box,depth,checkLabelWidth,timelineDateHeight=0}:LocalTopic,scale=1):Box{
   const completed=checkLabelWidth!==undefined,check=completed?TOPIC_CHECK_SPACE*scale:0;
-  const x=topicHorizontalPadding(box.width,depth,completed,scale),y=topicTier(depth).padY*scale;
+  const x=topicHorizontalPadding(topic.appearance?.width,depth,completed)*scale,y=topicTier(depth).padY*scale;
   return makeBox(point(box.at.x+x+check,box.at.y+y),box.width-2*x-check,box.height-2*y-timelineDateHeight);
 }
 function topicColors(theme:string|undefined,workspace:WorkspaceTheme,slot:number,depth:number,noFrame:boolean,style?:TopicAppearance){
@@ -122,7 +122,8 @@ function topicColors(theme:string|undefined,workspace:WorkspaceTheme,slot:number
     const surface=fill==="transparent"?bg:fill,readable=paintWithContrast(surface,style.textColor);
     if(readable!==surface)fill=readable;
   }
-  const textColor=style?.textColor??(style?.fill?diagramInk(fill,workspace):ink);
+  const inheritedInk=depth>=2?branch.detailInk:ink;
+  const textColor=style?.textColor??(style?.fill||depth===0?diagramInk(fill,workspace):inheritedInk);
   return {fill,stroke:style?.stroke??frame?.stroke??branch.line,textColor,branch:branch.line};
 }
 export function topicPaint(map:MindMap,topic:Topic,placement:LocalTopic|"left"|"right",workspace:WorkspaceTheme="light"){
@@ -130,7 +131,8 @@ export function topicPaint(map:MindMap,topic:Topic,placement:LocalTopic|"left"|"
   const depth=row?.depth??(topic.id===map.rootId?0:1),style=topic.appearance;
   const index=Math.max(0,row?.branch??0),slot=row?.scopeRoot&&row.scopeRoot!==map.rootId?index:map.branchColors?.[index]??index;
   const layout=row?.scopeLayout??map.layout,underline=topicUnderlined(layout,depth);
-  const plain=layout==="bracket"&&depth>=2||layout==="matrix"&&depth===2;
+  const plain=layout==="bracket"&&depth>=2||layout==="matrix"&&depth===2||
+    (layout==="tree"||layout==="logic")&&depth>=3;
   const dark=topicColors(map.theme,"dark",slot,depth,underline||plain,style);
   const paint=workspace==="dark"?dark:topicColors(map.theme,"light",slot,depth,underline||plain,style);
   const strokeWidth=style?.strokeWidth??(underline?mindBranchWidth(map):plain&&!style?.stroke?0:undefined);

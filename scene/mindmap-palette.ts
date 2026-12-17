@@ -1,40 +1,41 @@
 import {canvasThemes,mixHexColor,type WorkspaceTheme} from "../platform/theme.ts";
 
-function lightPalette(fill:string,stroke:string,lines:readonly string[]){
-  const surface=canvasThemes.light.bg;
-  return {root:{fill,stroke},branches:lines.map(line=>{
-    const primary=mixHexColor(surface,line,.26);
-    const secondary=mixHexColor(surface,line,.105);
-    return {line,primary:{fill:primary,stroke:mixHexColor(primary,line,.72)},
-      secondary:{fill:secondary,stroke:mixHexColor(secondary,line,.5)}};
-  })};
-}
-
-function darkPalette(stroke:string,lines:readonly string[]){
+// Pair each light-canvas line with its brighter accent. The accent also
+// carries the branch on dark canvases, keeping both themes in the same hue.
+function palette(root:string,darkStroke:string,branches:readonly [line:string,accent:string][]){
   const surface=canvasThemes.dark.bg;
-  return {root:{fill:mixHexColor(surface,stroke,.07),stroke},branches:lines.map(line=>({
-    line,primary:{fill:surface,stroke:mixHexColor(surface,line,.71)},
-    secondary:{fill:surface,stroke:mixHexColor(surface,line,.56)},
-  }))};
+  return {
+    light:{root:{fill:root,stroke:root},branches:branches.map(([line,accent])=>{
+      const secondary=mixHexColor("#ffffff",accent,.22);
+      return {line,detailInk:mixHexColor(line,"#000000",.36),
+        primary:{fill:accent,stroke:accent},
+        secondary:{fill:secondary,stroke:secondary}};
+    })},
+    dark:{root:{fill:mixHexColor(surface,darkStroke,.24),stroke:darkStroke},branches:branches.map(([,line])=>({
+      line,detailInk:mixHexColor(line,"#ffffff",.48),
+      primary:{fill:mixHexColor(surface,line,.19),stroke:mixHexColor(surface,line,.76)},
+      secondary:{fill:mixHexColor(surface,line,.06),stroke:mixHexColor(surface,line,.58)},
+    }))},
+  };
 }
 
 const mindColors={
-  spectrum:{
-    light:lightPalette("#c9bce9","#6b57a3",["#b84a5d","#aa612b","#8c7428","#287a65","#426fb3","#7255a8"]),
-    dark:darkPalette("#c0acea",["#f092a0","#eda16c","#d9c570","#73c9ae","#8fb0f4","#bf9ff2"]),
-  },
-  indigo:{
-    light:lightPalette("#aec5f2","#526faf",["#4b70b3","#7256a6","#267b71","#a85173","#8a622d","#526e8f"]),
-    dark:darkPalette("#91afe8",["#8bacf0","#b99ae9","#67c9ba","#eb93b5","#e0b56f","#9cb5db"]),
-  },
-  mint:{
-    light:lightPalette("#a8d9ce","#34796f",["#2c806d","#3f789f","#8a732f","#56759f","#885a96","#4b7955"]),
-    dark:darkPalette("#7cd1be",["#78cbb4","#8cc3e4","#dbc36f","#a0b9ea","#d4a8da","#94c999"]),
-  },
-  warm:{
-    light:lightPalette("#e9c6aa","#986442",["#a05c3c","#8c6728","#a05272","#746b58","#81599b","#3f776e"]),
-    dark:darkPalette("#ecb58f",["#efae89","#dbb36b","#e695b4","#beb29a","#c9a4e8","#84c7bb"]),
-  },
+  spectrum:palette("#5244a6","#c0acea",[
+    ["#df4646","#ff6d6d"],["#ce661f","#ffa169"],["#a77713","#f4ca65"],
+    ["#15957d","#81dfcf"],["#1289bd","#6ccefa"],["#a153cd","#d88ae9"],
+  ]),
+  indigo:palette("#3657a0","#91afe8",[
+    ["#4b70b3","#8bacf0"],["#7256a6","#b99ae9"],["#267b71","#67c9ba"],
+    ["#a85173","#eb93b5"],["#8a622d","#e0b56f"],["#526e8f","#9cb5db"],
+  ]),
+  mint:palette("#14695e","#7cd1be",[
+    ["#2c806d","#78cbb4"],["#3f789f","#8cc3e4"],["#8a732f","#dbc36f"],
+    ["#56759f","#a0b9ea"],["#885a96","#d4a8da"],["#4b7955","#94c999"],
+  ]),
+  warm:palette("#994726","#ecb58f",[
+    ["#a05c3c","#efae89"],["#8c6728","#dbb36b"],["#a05272","#e695b4"],
+    ["#746b58","#beb29a"],["#81599b","#c9a4e8"],["#3f776e","#84c7bb"],
+  ]),
 };
 
 export function mindPalette(theme?:string,workspace:WorkspaceTheme="light"){

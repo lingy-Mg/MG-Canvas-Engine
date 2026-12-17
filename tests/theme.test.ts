@@ -53,7 +53,7 @@ test("canvas feedback and automatic diagram text have accessible contrast",()=>{
   }
 });
 
-test("all mind palettes project their six branch slots and one automatic ink per workspace",()=>{
+test("all mind palettes carry six readable branch inks from tinted subtopics to unfilled details",()=>{
   for(const theme of MIND_THEMES){
     const map={...sampleMap(),theme},rows=layoutMap(map),items=buildScene(board(map))[0].items;
     const lines=items.filter(item=>item.kind==="path"),boxes=items.filter(item=>item.kind==="box");
@@ -61,18 +61,20 @@ test("all mind palettes project their six branch slots and one automatic ink per
     assert.equal(lines.length,rows.length-1);
     for(const workspace of workspaces){
       const {ink,bg}=canvasThemes[workspace],colors=mindPalette(theme,workspace);
+      assert.equal(new Set(colors.branches.map(branch=>branch.detailInk)).size,6);
       let lineIndex=0;
       for(const [i,row] of rows.entries()){
         const paint=topicPaint(map,row.topic,row,workspace),box=boxes[i],label=labels[i];
-        assert.equal(paint.textColor,ink);
-        assert.equal(workspace==="dark"?label.darkColor:label.color,ink);
+        const expectedInk=row.depth===0?canvasThemes.dark.ink:row.depth===1?ink:colors.branches[map.branchColors![row.branch]].detailInk;
+        assert.equal(paint.textColor,expectedInk);
+        assert.equal(workspace==="dark"?label.darkColor??label.color:label.color,expectedInk);
         assert.equal(workspace==="dark"?box.darkFill??box.fill:box.fill,paint.fill);
         assert.equal(workspace==="dark"?box.darkStroke??box.stroke:box.stroke,paint.stroke);
-        assert(contrastRatio(ink,paint.fill==="transparent"?bg:paint.fill)!>=4.5);
+        assert(contrastRatio(paint.textColor,paint.fill==="transparent"?bg:paint.fill)!>=4.5);
         if(row.depth===0){
           assert.equal(paint.fill,colors.root.fill);
           if(workspace==="dark"){
-            assert(contrastRatio(paint.fill,bg)!<=1.2);
+            assert(contrastRatio(paint.fill,bg)!>1.2);
             assert(contrastRatio(paint.stroke,paint.fill)!>=3);
           }
           continue;
@@ -83,16 +85,48 @@ test("all mind palettes project their six branch slots and one automatic ink per
         if(row.depth===3){
           assert.equal(paint.fill,"transparent");assert(paint.underline&&box.underline&&path.junction);
           assert.equal(paint.stroke,branch.line);
-        }else if(workspace==="light"){
-          assert.notEqual(branch.primary.fill,branch.secondary.fill);
-          assert.equal(paint.fill,(row.depth===1?branch.primary:branch.secondary).fill);
         }else{
-          assert.equal(paint.fill,bg);
-          assert.equal(paint.stroke,(row.depth===1?branch.primary:branch.secondary).stroke);
-          assert(contrastRatio(paint.stroke,bg)!>=3);
-          assert(contrastRatio(branch.primary.stroke,bg)!>contrastRatio(branch.secondary.stroke,bg)!);
+          const frame=row.depth===1?branch.primary:branch.secondary;
+          assert.equal(paint.fill,frame.fill);assert.equal(paint.stroke,frame.stroke);
+          assert(contrastRatio(branch.primary.fill,bg)!>contrastRatio(branch.secondary.fill,bg)!);
+          if(workspace==="dark"){
+            assert(contrastRatio(paint.stroke,bg)!>=3);
+            assert(contrastRatio(branch.primary.stroke,bg)!>contrastRatio(branch.secondary.stroke,bg)!);
+          }
         }
       }
+    }
+  }
+});
+
+test("red and blue branches keep the same dominant channel in the fill and detail text",()=>{
+  const rgb=(hex:string)=>hex.slice(1).match(/../g)!.map(channel=>parseInt(channel,16));
+  for(const workspace of workspaces){
+    const branches=mindPalette("spectrum",workspace).branches;
+    for(const [slot,dominant] of [[0,0],[4,2]]){
+      const {primary,secondary,detailInk}=branches[slot];
+      for(const color of [primary.fill,secondary.fill,detailInk]){
+        const channels=rgb(color);
+        assert.equal(channels.indexOf(Math.max(...channels)),dominant);
+      }
+    }
+  }
+});
+
+test("tree and logic layouts drop the frame after the second level and respect explicit styles",()=>{
+  for(const layout of ["tree","logic"] as const){
+    const map={...sampleMap(),layout};
+    for(const workspace of workspaces){
+      const child=map.topics["branch-0-child"],leaf=map.topics["branch-0-leaf"];
+      const tinted=topicPaint(map,child,"right",workspace),plain=topicPaint(map,leaf,"right",workspace);
+      assert.notEqual(tinted.fill,"transparent");
+      assert.equal(plain.fill,"transparent");
+      assert.equal(plain.strokeWidth,0);
+      assert.equal(plain.underline,false);
+      assert.equal(plain.textColor,tinted.textColor);
+      const appearance={fill:"#1d2b43",stroke:"#51cdaa",strokeWidth:2,textColor:"#ffffff"};
+      const {fill,stroke,strokeWidth,textColor}=topicPaint(map,{...leaf,appearance},"right",workspace);
+      assert.deepEqual({fill,stroke,strokeWidth,textColor},appearance);
     }
   }
 });

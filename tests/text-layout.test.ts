@@ -96,12 +96,30 @@ test("long measured paragraphs use row-local probes and preserve the entire grap
 });
 test("fixed topic widths keep all explicit and wrapped rows, and oversized imported text elides only whole clusters",()=>{
   const lines=(s:string,width=78)=>layoutMap(withTopic("root",s,width))[0].lines;
+  assert.deepEqual(lines("会议室预约",144),["会议室预约"]);
+  assert.deepEqual(lines("会议室预约",120),["会议室","预约"]);
   assert.deepEqual(lines("甲\n\n乙\n丙\n丁\n👩‍💻\n完整"),["甲","","乙","丙","丁","👩‍💻","完整"]);
   assert.deepEqual(lines("甲\n乙\n丙\n丁\n戊\n👩‍💻🇨🇳中\n末",52),["甲","乙","丙","丁","戊","👩‍💻","🇨🇳","中","末"]);
   assert.deepEqual(lines("A"+"\u0301".repeat(800)),["…"]);
   assert.deepEqual(lines("x"+"\u0301".repeat(798)+"e\u0301"),["x"+"\u0301".repeat(798)+"…"]);
   const value="行\n".repeat(5)+"Cafe\u0301\n其余";const edited=withTopic("root",value);assert.deepEqual(layoutMap(edited)[0].lines,value.split("\n"));
   assert.equal(edited.topics.root.text,value);
+});
+test("short Chinese topic paragraphs balance isolated endings without adding rows or moving hard breaks",()=>{
+  const first="预约系统与企业微信的接口联调",second="预约跨多个时段时，用户须对所覆盖的全部时段具备预约权限。";
+  const text=first+"\n\n"+second;
+  const topics={root:{id:"root",text:"根",childIds:["a"],collapsed:false},
+    a:{id:"a",text:"预约",childIds:["b"],collapsed:false},
+    b:{id:"b",text,appearance:{width:196},childIds:[],collapsed:false}};
+  for(const scale of [.75,1,1.5]){
+    const row=topicBox({...map,rootId:"root",layout:"right",topics,scale},"b")!;
+    assert.equal(row.box.width,196*scale);
+    assert.equal(row.lines.length,6);
+    assert.equal(row.lines.slice(0,2).join(""),first);
+    assert.equal(row.lines[2],"");
+    assert.equal(row.lines.slice(3).join(""),second);
+    assert(row.lines.every(line=>!line||line.length>=5&&!/^[，。]/.test(line)));
+  }
 });
 test("scene projection and topic hit layout share the same row plan and keep the complete stored label",()=>{
   const scene=buildScene(board).find(s=>s.id==="map")!,layout=layoutMap(map);

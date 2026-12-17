@@ -11,7 +11,7 @@ import {deleteBoardSelection} from "../features/flow.ts";
 import {captureClipboard,captureTopicClipboard,decodeClipboard,encodeClipboard,pasteClipboard,pasteTopicClipboard,prepareClipboardCut} from "../features/clipboard.ts";
 import {AssetVault} from "../features/image-assets.ts";
 import {decodeProject,encodeProject} from "../platform/project.ts";
-import {canvasThemes,type WorkspaceTheme} from "../platform/theme.ts";
+import type {WorkspaceTheme} from "../platform/theme.ts";
 import {buildScene,hitTest,marqueeHit,topicPaint} from "../scene/board.ts";
 import {mindPalette} from "../scene/mindmap-palette.ts";
 import {mixed} from "./fixtures/mixed.ts";
@@ -109,7 +109,7 @@ test("primary insertion on either side retains palette slots; a marquee drag on 
   }
   const near=(id:string,fraction:number)=>{const b=topicBox(current(),id)!.box;return point(b.at.x+b.width/2,b.at.y+b.height*fraction);};
   const order=(side:string)=>current().topics[root].childIds.filter(id=>topicBox(current(),id)!.side===side);
-  drag(c,near("child-a",.2));assert.deepEqual(order("right"),[c,"child-a","child-b",d]);
+  drag(c,near("child-a",.1));assert.deepEqual(order("right"),[c,"child-a","child-b",d]);
   drag("child-b",point(initial.origin.x-120,initial.origin.y));
   drag(d,near("child-b",.9));assert.deepEqual(order("left"),["child-b",d]);
   drag("child-a",near(d,.1));assert.deepEqual(order("left"),["child-b","child-a",d]);
@@ -131,7 +131,7 @@ test("each map's five style settings reflow and paint, keep node overrides, undo
   assert(setMindStyle(e,map.id,"left","warm",{spacing:48,scale:1.3,skin:"capsule"}));
   const styled=current(),root=topicBox(styled,styled.rootId)!,a=topicBox(styled,"child-a")!,b=topicBox(styled,"child-b")!;
   assert.equal(root.box.width,size.width*1.3);assert.equal(a.side,"left");assert(a.box.at.x<root.box.at.x);
-  assert(Math.abs(b.box.at.y-a.box.at.y-a.box.height-48*1.3*.55)<.001);
+  assert(Math.abs(b.box.at.y-a.box.at.y-a.box.height-48*1.3*1.5)<.001);
   const boxes=buildScene(e.doc,undefined,[map.id])[0].items.filter(p=>p.kind==="box");
   assert(boxes.every(p=>p.kind==="box"&&p.radius===p.box.height/2));
   assert.equal(paint(styled,"child-a").fill,mindPalette("warm").branches[0].primary.fill);
@@ -140,7 +140,8 @@ test("each map's five style settings reflow and paint, keep node overrides, undo
   assert.notEqual(paint(styled,first.topicId).fill,paint(styled,deep.topicId).fill);
   for(const mode of ["light","dark"] as const){
     const p=paint(styled,deep.topicId,mode);
-    assert(p.underline);assert.equal(p.fill,"transparent");assert.equal(p.textColor,canvasThemes[mode].ink);
+    assert(p.underline);assert.equal(p.fill,"transparent");
+    assert.equal(p.textColor,mindPalette("warm",mode).branches[0].detailInk);
   }
   assert.strictEqual(e.doc.objects["map-b"],other);e.undo();assert.strictEqual(current(),before);e.redo();
   const bytes=encodeProject(e.doc,vault),archive=JSON.parse(bytes).document.objects[map.id];
