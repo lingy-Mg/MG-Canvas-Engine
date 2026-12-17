@@ -193,6 +193,7 @@ export function cardPlaceholderInk(item:CardObject,theme:WorkspaceTheme,backdrop
   return autoLabelInk(canvasThemes[contrastInk(surface)==="#fff"?"dark":"light"].mutedInk,surface);
 }
 export const cardPadding=(kind:CardKind,width:number,size:number)=>Math.min(width*.14,kind==="markdown"?Math.max(20,size*1.75):Math.max(12,size*.9));
+export const cardLineHeight=1.5;
 export const codeBlockOutset=(padding:number)=>Math.min(18,padding*.8);
 export function blockSize(block:CardBlock,base:number){
   return base*(block.kind==="heading"?[1,2,1.55,1.28,1.13,1.05,1][block.level??1]:block.kind==="code"?.91:1);
@@ -212,15 +213,22 @@ function cardMeasure(ctx:CanvasRenderingContext2D|undefined,font:string,size:num
   ctx.font=font;
   return (text:string)=>ctx.measureText(text).width;
 }
+/** Match the textarea's half-leading using the selected face, including fallback fonts. */
+function stickyBaseline(ctx:CanvasRenderingContext2D|undefined,style:CardStyle){
+  if(!ctx||style.kind!=="sticky")return;
+  ctx.font=standaloneFont(style.fontSize,{...style,fontWeight:style.fontWeight??400});
+  const {fontBoundingBoxAscent:up,fontBoundingBoxDescent:down}=ctx.measureText("国Mg");
+  if(Number.isFinite(up+down))return Math.floor((style.fontSize*cardLineHeight+up-down)/2);
+}
 const cache=new WeakMap<CardStyle,{label:string;width:number;context?:CanvasRenderingContext2D;layout:CardLayout}>();
 export function cardLayout(item:Pick<CardObject,"content"|"width"|"label">):CardLayout{
   const {width,content:style,label}=item,ctx=topicMeasureContext(),cached=cache.get(style);
   if(cached?.label===label&&cached.width===width&&cached.context===ctx)return cached.layout;
   const pad=cardPadding(style.kind,width,style.fontSize),glyphs:CardGlyphs[]=[],bands:Band[]=[],blocks:{start:number;top:number;bottom:number}[]=[];
-  const codeOutset=codeBlockOutset(pad);
+  const codeOutset=codeBlockOutset(pad),baseline=stickyBaseline(ctx,style);
   let y=pad;
   for(const block of style.kind==="sticky"?stickyBlocks(label):cardBlocks(label)){
-    const size=blockSize(block,style.fontSize),line=size*(block.kind==="heading"?1.28:1.5);
+    const size=blockSize(block,style.fontSize),line=size*(block.kind==="heading"?1.28:cardLineHeight);
     const indent=block.kind==="list"?size*(1.5+(block.level??0)):block.kind==="quote"||block.kind==="code"?size*.8:0;
     const left=pad+Math.min(indent,Math.max(0,width-2*pad-size)),room=Math.max(1,width-pad-left-(block.kind==="code"?size*.6:0));
     // Reuse the card padding for the control so existing cards keep their wrap width and height.
@@ -229,7 +237,7 @@ export function cardLayout(item:Pick<CardObject,"content"|"width"|"label">):Card
     if(block.kind==="space"){y+=line*.58;blocks.push({start:block.start,top,bottom:y});continue;}
     if(block.kind==="heading"&&y>pad)y+=size*.23;
     if(block.kind==="code")y+=size*.5;
-    const ascent=(line-size)/2+size*.85;
+    const ascent=baseline??(line-size)/2+size*.85;
     let x=0,lineStart=glyphs.length,above=0,below=0;
     function endLine(){
       const shift=block.kind==="math"||style.align==="center"?(room-x)/2:style.align==="right"?room-x:0;
@@ -288,6 +296,16 @@ export function cardLayout(item:Pick<CardObject,"content"|"width"|"label">):Card
 export function cardDisplayLayout(item:CardObject):CardLayout{
   return cardLayout(item.label?item:{...item,label:cardPlaceholders[item.content.kind]});
 }
+/** Top of the caret's visual row inside a sticky's text area, excluding paper padding. */
+export function stickyRowTop(item:CardObject,offset:number){
+  const {blocks,glyphs}=cardLayout(item);
+  const block=blocks.findLast(b=>b.start<=offset);
+  if(!block)return 0;
+  const run=glyphs.findLast(g=>g.at<=offset);
+  const line=item.content.fontSize*cardLineHeight;
+  const wrapped=run&&run.at>=block.start?Math.floor((run.baseline-block.top)/line):0;
+  return block.top-blocks[0].top+wrapped*line;
+}
 /** Only painted link runs are clickable. A wrapped URL retains its full original text. */
 export function stickyLinkAt(item:CardObject,point:Point):string|undefined{
   if(item.content.kind!=="sticky"||!item.label||point.x<0||point.y<0||point.x>=item.width||point.y>=item.height)return;
@@ -298,6 +316,7 @@ export function stickyLinkAt(item:CardObject,point:Point):string|undefined{
 /** A source position under the painted glyphs, in the card's own coordinates. */
 export function cardOffsetAt(item:CardObject,point:Point,inkOnly=false):number|undefined{
   const layout=cardDisplayLayout(item),row=layout.blocks.find(b=>point.y<b.bottom)??layout.blocks.at(-1);
+  if(!inkOnly&&item.content.kind==="sticky"&&row&&point.y>=row.bottom)return item.label.length;
   let nearest:CardGlyphs|undefined,best=Infinity;
   for(const glyph of layout.glyphs){
     if(row&&(glyph.baseline<row.top||glyph.baseline>row.bottom))continue;
@@ -333,7 +352,7 @@ export const initialCardFontSizes={sticky:19,markdown:16} as const;
 export const defaultStickyFill="#f9e7a6",defaultMarkdownFill="#fcfdff";
 // A new text note starts one line tall. Changing paper later keeps the user's box.
 const plainWidth=360,plainSize=initialCardFontSizes.sticky;
-export const initialPlainStickyBox=Object.freeze({width:plainWidth,height:Math.ceil(2*cardPadding("sticky",plainWidth,plainSize)+plainSize*1.5)});
+export const initialPlainStickyBox=Object.freeze({width:plainWidth,height:Math.ceil(2*cardPadding("sticky",plainWidth,plainSize)+plainSize*cardLineHeight)});
 export function isPlainSticky(item:CardObject){
   return item.content.kind==="sticky"&&item.fill==="transparent"&&item.strokeWidth===0;
 }

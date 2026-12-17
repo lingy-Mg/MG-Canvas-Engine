@@ -677,6 +677,35 @@ def verify_sticky_links(page, native=False):
     page.evaluate("linkTest.restore()")
 
 
+def verify_sticky_edges(page):
+    canvas, frame = page.locator("#canvas"), page.locator('.card-editor[data-kind="sticky"]')
+    field = page.get_by_role("textbox", name="便签内容", exact=True)
+    text = "确认会议室时间，通知参会人\n发送日程"
+    canvas.press("t")
+    canvas.click(position={"x": 108, "y": canvas.bounding_box()["height"] - 35})
+    expect(field).to_be_focused()
+    field.fill(text)
+    assert frame.evaluate("e => e.offsetWidth === 216 && e.offsetHeight === 188")
+    assert field.evaluate("e => e.scrollHeight <= e.clientHeight + 1 && e.scrollTop === 0")
+    paper = frame.bounding_box()
+    assert paper["y"] + paper["height"] <= page.locator("#main-tools").bounding_box()["y"]
+    field.press("Escape")
+    # The second click can land on a resize grip. Another double click in the padding
+    # must still route keyboard input to the note, even after selecting all text.
+    for u, v in ((.5, 1), (1, 1)):
+        page.mouse.dblclick(paper["x"] + paper["width"] * u - 1, paper["y"] + paper["height"] * v - 1)
+        expect(field).to_be_focused()
+        field.press("Control+a")
+        frame.dblclick(position={"x": 3, "y": paper["height"] - 4})
+        expect(field).to_be_focused()
+        page.keyboard.insert_text("完成")
+        expect(field).to_have_value(text + "完成")
+        field.press("Control+z")
+        expect(field).to_have_value(text)
+        field.press("Escape")
+    canvas.press("Control+z")
+
+
 def verify_sticky_placement(page):
     canvas, ghost = page.locator("#canvas"), page.locator("#placement-preview")
     field = page.get_by_role("textbox", name="便签内容", exact=True)
@@ -1074,6 +1103,7 @@ def verify(context, url):
     verify_sticky_placement(page)
     verify_sticky_links(page)
     verify_shape_default(page)
+    verify_sticky_edges(page)
     assert not errors, errors
     page.close()
 
@@ -2230,6 +2260,7 @@ def verify_desktop_bridge(context, url):
     menus.goto(url + "?window=project-menus")
     invoke_on(menus, "snapshot")
     verify_sticky_links(menus, native=True)
+    verify_sticky_edges(menus)
     verify_windows_canvas_menus(menus, lambda action, **args: invoke_on(menus, action, **args))
     verify_desktop_animation(menus, lambda action, **args: invoke_on(menus, action, **args))
     menus.close()

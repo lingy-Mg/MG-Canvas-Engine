@@ -27,6 +27,62 @@ def check_rich_size(page,rich,frame):
     expect(size).to_have_value(initial_size)
 
 
+def check_sticky_layout(page,frame):
+    canvas=page.locator("#canvas")
+    field=page.get_by_role("textbox",name="便签内容",exact=True)
+    page.emulate_media(reduced_motion="reduce")
+    canvas.press("t")
+    page.mouse.click(515,255)
+    expect(field).to_be_focused()
+    field.fill("城南图书馆 下周举办换书活动")
+    size=page.locator("#text-format-bar").get_by_role("spinbutton",name="自定义字号")
+    size.fill("37")
+    size.press("Enter")
+    frame()
+    clip=field.bounding_box()
+    paper=page.locator(".card-editor").bounding_box()
+
+    # Compare the ink bounds row by row, ignoring the caret and paper outline.
+    def rows():
+        image=Image.open(io.BytesIO(page.screenshot(clip=clip,caret="hide"))).convert("RGB")
+        bounds=[]
+        for y in range(image.height):
+            ink=[x for x in range(image.width) if max(image.getpixel((x,y))[:2])<150]
+            if not ink:
+                continue
+            if not bounds or y>bounds[-1][3]+2:
+                bounds.append([ink[0],y,ink[-1],y])
+            row=bounds[-1]
+            row[0],row[2],row[3]=min(row[0],ink[0]),max(row[2],ink[-1]),y
+        return bounds
+
+    editing=rows()
+    field.press("Escape")
+    frame()
+    painted=rows()
+    assert len(editing)==len(painted)>=2 and all(abs(a-b)<=1 for r,s in zip(editing,painted)
+                                                 for a,b in zip(r,s)),(editing,painted)
+    # Only the bottom of the selected paper is visible. Its first click reveals
+    # the editor, moving the size buttons directly under the second click.
+    top=canvas.bounding_box()["y"]
+    dy=top+70-(paper["y"]+paper["height"])
+    page.mouse.move(1100,720)
+    page.mouse.down(button="middle")
+    page.mouse.move(1100,720+dy,steps=4)
+    page.mouse.up(button="middle")
+    frame()
+    page.mouse.dblclick(paper["x"]+paper["width"]/2-16,top+39)
+    expect(field).to_be_focused()
+    expect(field).to_have_css("font-size","37px")
+    field.fill("换书活动\n"*40+"最后一行")
+    field.press("Control+End")
+    page.set_viewport_size({"width":920,"height":480})
+    frame()
+    expect(field).to_be_focused()
+    assert field.evaluate("e=>e.scrollTop>0 && e.scrollTop+e.clientHeight>=e.scrollHeight-2")
+    field.press("Escape")
+
+
 def check(page, url, shots=None):
     page.set_default_timeout(6000)
     page.on("dialog", lambda dialog: dialog.accept())
@@ -689,6 +745,7 @@ def check(page, url, shots=None):
         }""",[document,exported["offset"]])
     finally:
         png.close()
+    check_sticky_layout(page,frame)
     assert not errors, errors
     print("Verified document and sticky placement, multiline plain text and manual width, empty hints in both themes, actual empty project/clipboard/PNG output, rich Markdown, IME, structural dragging, directional Tab, rotation and project reopen.")
 

@@ -4,9 +4,9 @@ import {formatMarkdown} from "../features/markdown-format.ts";
 import type {MarkdownAction} from "../features/markdown-format.ts";
 import {MAX_CARD_TEXT} from "../core/card.ts";
 import type {CardObject} from "../core/document.ts";
-import {worldToScreen} from "../core/geometry.ts";
+import {boxBounds,worldToScreen} from "../core/geometry.ts";
 import type {Camera} from "../core/geometry.ts";
-import {cardInk,cardLayout,cardPadding,cardPlaceholderInk,fittedCard,isPlainSticky,withCardPaper} from "../features/card-content.ts";
+import {cardInk,cardLineHeight,cardOffsetAt,cardPadding,cardPlaceholderInk,fittedCard,isPlainSticky,stickyRowTop,withCardPaper} from "../features/card-content.ts";
 import {boundedTextEdit,normalizeBreaks} from "../features/text-layout.ts";
 import {editKey} from "../features/plain-text.ts";
 import {MarkdownField} from "./markdown-field.ts";
@@ -19,6 +19,18 @@ import type {FormatCapability,FormatChange,FormatGesture,ScreenArea} from "./tex
 
 export const cardCapabilities:readonly FormatCapability[]=["background","ink","family","size","bold","italic","strike","underline","align","list","link"];
 export const stickyCapabilities:readonly FormatCapability[]=["size","background","bold","align"];
+/** Move the view just enough to show the paper. For an oversized note keep the part already in view. */
+export function stickyEditPan(item:CardObject,camera:Camera,area:ScreenArea){
+  if(area.right<=area.left||area.bottom<=area.top)return;
+  const bounds=boxBounds(fittedCard(item)),a=worldToScreen(bounds.min,camera),b=worldToScreen(bounds.max,camera);
+  const shift=(start:number,end:number,low:number,high:number)=>{
+    const margin=Math.max(0,Math.min(6,(high-low-(end-start))/2));
+    const near=low+margin-start,far=high-margin-end;
+    return Math.max(Math.min(near,far),Math.min(0,Math.max(near,far)));
+  };
+  const x=shift(a.x,b.x,area.left,area.right),y=shift(a.y,b.y,area.top,area.bottom);
+  if(Math.abs(x)>.01||Math.abs(y)>.01)return {x,y};
+}
 export function styledCard(item:CardObject,change:FormatChange):CardObject{
   const {colorMode,background,list:_list,link:_link,...face}=change;
   const paper=background===undefined?item:withCardPaper(item,background);
@@ -61,6 +73,7 @@ export class CardEditor{
   private sourceMode=false;
   private revealField=true;
   private clippedTop=0;
+  private stickySize?:{width:number;height:number};
   private codePlacement?:{width:number;style:CardObject["content"]};
   private past:Snapshot[]=[];private future:Snapshot[]=[];
   private last:Snapshot;
@@ -83,6 +96,18 @@ export class CardEditor{
     }});
     const {frame,plain}=this.view;
     this.frame=frame;this.plain=plain;this.sheet=this.view.sheet;this.rich=new MarkdownField(this.view.rich,this.view.codeCopies,copy);
+    if(item.content.kind==="sticky"){
+      plain.style.lineHeight=String(cardLineHeight);
+      this.sheet.addEventListener("pointerdown",event=>{
+        if(event.target!==this.sheet||event.button!==0)return;
+        // The padding belongs to the paper. Don't let a second click select the page and blur the textarea.
+        event.preventDefault();
+        if(this.composing)return;
+        const paper={...this.item,width:this.stickySize?.width??this.item.width};
+        const offset=cardOffsetAt(paper,{x:event.offsetX,y:event.offsetY+plain.scrollTop})??0;
+        plain.focus({preventScroll:true});plain.setSelectionRange(offset,offset);
+      });
+    }
     for(const field of [plain,this.rich.root]){
       field.addEventListener("compositionstart",()=>{this.last={item:this.item,...this.selection()};this.composing=true;frame.dataset.composing="true";});
       field.addEventListener("compositionend",()=>{this.composing=false;delete frame.dataset.composing;this.endedAt=performance.now();this.sync();});
@@ -156,7 +181,7 @@ export class CardEditor{
     this.rich.replaceVisible(value);this.sync();
   }
   private fitInput(){
-    if(this.formatted)return;
+    if(!this.sourceMode)return;
     const el=this.plain;el.style.height="auto";el.style.height=Math.max(el.scrollHeight||0,this.item.content.fontSize)+"px";
   }
   focus(){
@@ -218,16 +243,18 @@ export class CardEditor{
   }
   dispose(){document.removeEventListener("selectionchange",this.rememberSelection);this.view.close();}
   place(camera:Camera,area:ScreenArea,theme:WorkspaceTheme,backdrop?:string){
-    const item=this.item,{frame,sheet}=this,p=worldToScreen(item.at,camera),z=camera.zoom;
-    const h=Math.max(item.height,cardLayout(item).height);
-    // A visible card keeps the canvas scale, wrap width and origin. Only its scrollport is clipped.
-    const readable=Math.min(1,14/item.content.fontSize);
-    const anchored=!this.sourceMode&&p.x+item.width*z>area.left&&p.x<area.right&&p.y+h*z>area.top&&p.y<area.bottom;
+    const item=fittedCard(this.item),{frame,sheet}=this,p=worldToScreen(item.at,camera),z=camera.zoom;
+    const sticky=item.content.kind==="sticky",readable=Math.min(1,14/item.content.fontSize);
+    // Only a paper wider than the whole viewport needs the compact editor. Keep its wrap width if legible.
+    const anchored=sticky?item.width*z<=area.right-area.left:
+      !this.sourceMode&&p.x+item.width*z>area.left&&p.x<area.right&&p.y+item.height*z>area.top&&p.y<area.bottom;
     const scale=anchored?z:Math.max(readable,Math.min(z,(area.right-area.left-12)/item.width));
     const w=anchored?item.width:Math.max(1,Math.min(item.width,(area.right-area.left-12)/scale));
+    const paper=sticky&&w<item.width?fittedCard({...item,width:w}):item;
+    const h=paper.height;
     const clip=anchored&&!item.rotation?Math.max(0,(area.top-p.y)/scale):0;
     const visibleH=anchored?(item.rotation?h:Math.max(1,Math.min(h-clip,(area.bottom-Math.max(p.y,area.top))/scale))):
-      Math.max(72,Math.min(h,(area.bottom-area.top-24)/scale));
+      Math.max(sticky?1:72,Math.min(h,(area.bottom-area.top-24)/scale));
     const x=anchored?p.x:Math.max(area.left+4,Math.min(p.x,area.right-w*scale-4));
     const y=anchored?p.y+clip*scale:Math.max(area.top+4,Math.min(p.y,area.bottom-visibleH*scale-4));
     frame.style.left=x+"px";frame.style.top=y+"px";frame.style.width=w+"px";frame.style.height=visibleH+"px";
@@ -242,6 +269,20 @@ export class CardEditor{
     sheet.style.padding=padding+"px";this.fitInput();
     if(this.formatted&&(this.codePlacement?.width!==w||this.codePlacement.style!==item.content)){
       this.rich.placeCodeButtons(padding);this.codePlacement={width:w,style:item.content};
+    }
+    if(sticky){
+      const el=this.plain;
+      // Native caret scrolling handles typing. On entry and viewport changes the field may already be focused.
+      const resized=this.stickySize?.width!==w||this.stickySize.height!==visibleH;
+      if(!this.composing&&(this.revealField||resized)&&visibleH<h){
+        const top=stickyRowTop(paper,el.selectionDirection==="backward"?el.selectionStart:el.selectionEnd);
+        const bottom=top+item.content.fontSize*cardLineHeight;
+        if(this.revealField)el.scrollTop=clip;
+        if(top<el.scrollTop)el.scrollTop=Math.floor(top);
+        else if(bottom>el.scrollTop+el.clientHeight)el.scrollTop=Math.ceil(bottom-el.clientHeight);
+      }
+      this.stickySize={width:w,height:visibleH};this.revealField=false;
+      return;
     }
     if(clip!==this.clippedTop){sheet.scrollTop+=clip-this.clippedTop;this.clippedTop=clip;}
     if(this.revealField){

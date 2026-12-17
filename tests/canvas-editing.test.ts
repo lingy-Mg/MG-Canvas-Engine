@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {demo} from "../app/demo.ts";
 import type {Connector,BoardDocument,ShapeObject} from "../core/document.ts";
 import {DEFAULT_SHAPE_STROKE,resolveEndpoint} from "../core/document.ts";
-import {PORT_IDS} from "../core/geometry.ts";
+import {boxBounds,panBy,PORT_IDS,worldToScreen} from "../core/geometry.ts";
 import type {Point} from "../core/geometry.ts";
 import {buildScene,fitScene,hitTest,marqueeHit} from "../scene/board.ts";
 import {mindPalette} from "../scene/mindmap-palette.ts";
@@ -13,7 +13,8 @@ import type {Scene} from "../scene/board.ts";
 import {CanvasView} from "../renderers/canvas2d/canvas.ts";
 import {paintConnector} from "../renderers/canvas2d/connector.ts";
 import {revealPrimitive} from "../renderers/canvas2d/reveal.ts";
-import {cardDisplayLayout,cardLayout,cardOffsetAt,cardPlaceholders,newCard} from "../features/card-content.ts";
+import {cardDisplayLayout,cardLayout,cardOffsetAt,cardPlaceholders,newCard,stickyRowTop} from "../features/card-content.ts";
+import {stickyEditPan} from "../app/card-editor.ts";
 import {shapePreset} from "../features/flow.ts";
 import {createSection} from "../features/sections.ts";
 import {placementBox} from "../app/text-placement.ts";
@@ -149,6 +150,37 @@ test("dragged colored and plain stickies use the same box in either direction an
   assert.deepEqual(placementBox("text",start,camera),{at:box.at,width:360,height:63});
   for(const tool of ["table","markdown"] as const)
     assert.deepEqual(placementBox(tool,end,camera,start),placementBox(tool,end,camera));
+});
+
+test("sticky editing reveals the full rotated paper at each edge without changing the zoom or chasing oversized notes",()=>{
+  const area={left:8,top:67,right:530,bottom:400},camera={zoom:.74,offset:{x:12.5,y:20.75}};
+  const note=newCard("sticky",{x:150,y:180},"边缘便签");
+  assert.equal(stickyEditPan(note,camera,area),undefined);
+  for(const rotation of [0,.5])for(const at of [{x:-195,y:160},{x:672,y:160},{x:220,y:-70},{x:220,y:490}]){
+    const item={...note,at,rotation},delta=stickyEditPan(item,camera,area);
+    assert(delta);
+    const view=panBy(camera,delta),box=boxBounds(item);
+    const a=worldToScreen(box.min,view),b=worldToScreen(box.max,view);
+    assert(a.x>=area.left&&a.y>=area.top&&b.x<=area.right&&b.y<=area.bottom);
+    assert.equal(stickyEditPan(item,view,area),undefined);
+  }
+  const tall={...note,label:"继续写\n".repeat(60)};
+  const delta=stickyEditPan(tall,camera,area)!;
+  assert.equal(delta.x,0);
+  assert.equal(worldToScreen(tall.at,panBy(camera,delta)).y,area.top);
+  assert.equal(stickyEditPan(tall,panBy(camera,delta),area),undefined);
+});
+
+test("sticky padding places the caret on the closest row or after the text, including soft wraps and empty rows",()=>{
+  const note=newCard("sticky",{x:0,y:0},"一二三四五六\n\n末行",undefined,100);
+  const line=note.content.fontSize*1.5;
+  assert.deepEqual([0,3,7,8,10].map(i=>Math.round(stickyRowTop(note,i)/line)),[0,1,2,3,3]);
+  const {glyphs}=cardLayout(note),y=glyphs[1].baseline-4;
+  assert.equal(cardOffsetAt(note,{x:1,y}),3);
+  assert.equal(cardOffsetAt(note,{x:99,y}),6);
+  const bottom={x:1,y:note.height-2};
+  assert.equal(cardOffsetAt(note,bottom),note.label.length);
+  assert.equal(cardOffsetAt(note,bottom,true),undefined);
 });
 
 test("empty cards show editable hints on the canvas only, with their real authoring dimensions and contrast",()=>{

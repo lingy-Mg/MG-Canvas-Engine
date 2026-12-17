@@ -489,7 +489,15 @@ export class CanvasView {
       if(!b.label&&!this.cardPlaceholders)return;
       if(b.content.fontSize*2*this.detailScale<readableText)return;
       const layout=b.label?item.layout:cardDisplayLayout(b),ink=b.label?cardInk(b,this.theme,backdrop):cardPlaceholderInk(b,this.theme,backdrop);
-      c.save();c.translate(b.at.x+w/2,b.at.y+h/2);c.rotate(b.rotation);c.translate(-w/2,-h/2);
+      c.save();
+      // The native editor snaps its origin in screen CSS pixels and each line before the zoom transform.
+      const sticky=this.overviewDetail&&b.content.kind==="sticky";
+      if(sticky){
+        const zoom=this.pixelsPerUnit/this.ratio;
+        const x=b.at.x*zoom+this.pixelOriginX/this.ratio,y=b.at.y*zoom+this.pixelOriginY/this.ratio;
+        c.translate((Math.round(x)-x)/zoom,(Math.round(y)-y)/zoom);
+      }
+      c.translate(b.at.x+w/2,b.at.y+h/2);c.rotate(b.rotation);c.translate(-w/2,-h/2);
       c.beginPath();c.rect(0,0,w,h);c.clip();c.fillStyle=ink;
       for(const band of layout.bands){
         c.save();
@@ -505,10 +513,11 @@ export class CanvasView {
       for(const run of layout.glyphs){
         if(run.size*this.detailScale<readableText)continue;
         if(run.formula){drawFormula(c,run.formula,run.x,run.baseline,run.width);continue;}
-        c.font=run.font;c.fillText(run.text,run.x,run.baseline);
+        const baseline=sticky?Math.round(run.baseline):run.baseline;
+        c.font=run.font;c.fillText(run.text,run.x,baseline);
         const thickness=Math.max(1,run.size/16);
-        if(run.link||run.underline)c.fillRect(run.x,run.baseline+thickness,run.width,thickness);
-        if(run.strike)c.fillRect(run.x,run.baseline-run.size*.32,run.width,thickness);
+        if(run.link||run.underline)c.fillRect(run.x,baseline+thickness,run.width,thickness);
+        if(run.strike)c.fillRect(run.x,baseline-run.size*.32,run.width,thickness);
       }
       c.restore();
     }else if(item.kind==="nodeLabel"){

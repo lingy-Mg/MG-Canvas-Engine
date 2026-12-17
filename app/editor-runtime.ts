@@ -17,7 +17,7 @@ import {MAX_CARD_TEXT} from "../core/card.ts";
 import type {CardKind} from "../core/card.ts";
 import {cardName,cardInk,cardOffsetAt,stickyLinkAt,stickyLinkHref,defaultStickyFill,fittedCard,isPlainSticky,newCard,newPastedSticky,withCardPaper} from "../features/card-content.ts";
 import {convertTextAndSticky,textConversionLabels,textConversionTarget} from "../features/text-conversion.ts";
-import {cardCapabilities,stickyCapabilities,styledCard} from "./card-editor.ts";
+import {cardCapabilities,stickyCapabilities,stickyEditPan,styledCard} from "./card-editor.ts";
 import {CanvasCodeCopies} from "./canvas-code-copies.ts";
 import {placementBox,stickyColors,PlacementPreview} from "./text-placement.ts";
 import {bindCreationPreferences} from "./creation-preferences.ts";
@@ -1938,20 +1938,24 @@ function placeFormattingOverlay(previewingConnection=false){
     ?height:el.getBoundingClientRect().top-rect.top));
   const barSpace={...available,bottom:Math.min(available.bottom,dockTop-6)};
   const touch=touchLayout.matches;
-  // Keep the Markdown source switch clear of both floating toolbars on tall documents.
-  const markdown=textOverlay.card?.item.content.kind==="markdown";
-  let editArea=(touch||markdown)&&barSpace.bottom>available.top+100?barSpace:available;
+  // Keep the editor clear of the dock and leave room for the floating formatting bar.
+  const card=textOverlay.card?.item;
+  let editArea=(touch||card)&&barSpace.bottom>available.top+100?barSpace:available;
   if(desktop&&textOverlay.active&&(textOverlay.card||textFormatDraft||tables.editing)){
     // The toolbar can wrap onto a second row. Measure the actual controls, including the editing hint.
     const top=Math.max(available.top,...[formatBar.root,required("canvas-navigation"),required("flow-help")]
       .map(el=>el.hidden?0:el.getBoundingClientRect().bottom-rect.top+6));
     const bottom=Math.min(barSpace.bottom,required("desktop-theme-toggle").getBoundingClientRect().top-rect.top-6);
     if(bottom>top+48)editArea={...barSpace,top,bottom};
-  }else if(markdown&&editArea.bottom-editArea.top>180){
+  }else if(card&&editArea.bottom-editArea.top>180){
     const space=(formatBar.root.offsetHeight||38)+18;
     editArea=panel&&compactPanels?.matches?{...editArea,bottom:editArea.bottom-space}:{...editArea,top:editArea.top+space};
   }
-  textOverlay.place(editor.camera,editArea,activeTheme,textOverlay.card?view.labelBackdrop(textOverlay.card.item.id):undefined,touch);
+  if(card?.content.kind==="sticky"){
+    const delta=stickyEditPan(card,editor.camera,editArea);
+    if(delta)editor.pan(delta);
+  }
+  textOverlay.place(editor.camera,editArea,activeTheme,card?view.labelBackdrop(card.id):undefined,touch);
   formatBar.docked=Boolean(panel&&compactPanels?.matches);
   formatBar.sheet=compactProperties.matches;
   formatBar.occupied=[...topControls,openHeaderPopover(),outlineEditor.root].flatMap(control=>{
@@ -2683,7 +2687,19 @@ listen(canvas,"pointerup",event=>{
     updateChrome();invalidate();return;
   }
   editor.up(event.pointerId,p,hitCanvasMarquee,event.shiftKey,bypassAlignment(event));
-  finishTap?.(event);
+  if(!finishTap)return;
+  const beforeTap=editor.camera;
+  finishTap(event);
+  const card=textOverlay.card;
+  if(event.pointerType==="mouse"&&card?.item.content.kind==="sticky"&&editor.camera!==beforeTap){
+    // Revealing a selected note can move the toolbar under the second click of a double-click.
+    listen(window,"pointerdown",next=>{
+      if(textOverlay.card!==card||next.pointerType!=="mouse"||next.button!==0||next.timeStamp-event.timeStamp>500||
+        Math.hypot(next.clientX-event.clientX,next.clientY-event.clientY)>4||card.frame.contains(next.target as Node))return;
+      next.preventDefault();next.stopPropagation();
+      card.frame.setPointerCapture(next.pointerId);
+    },{capture:true,once:true});
+  }
 });
 const cancelPointer=(event:PointerEvent)=>{
   if(filesOnCanvas.drag?.id===event.pointerId){filesOnCanvas.drag=undefined;return;}
@@ -2709,7 +2725,13 @@ listen(canvas,"dblclick",event=>{
   if(textOverlay.active||textArmed||mind.armed||(flow.mode&&flow.mode!=="connect")||flow.working||editor.tool==="hand")return;
   const b=canvas.getBoundingClientRect();
   const point={x:event.clientX-b.left,y:event.clientY-b.top};
-  if(boxHandleAt(point)){event.preventDefault();return;}
+  const handle=boxHandleAt(point);
+  if(handle){
+    event.preventDefault();
+    const item=editor.doc.objects[handle.id];
+    if("corner" in handle&&!handle.groupBox&&isCard(item)&&item.content.kind==="sticky")startCard(item,point);
+    return;
+  }
   const topic=mind.at(point);
   if(topic){
     event.preventDefault();enterMind(topic);
@@ -4047,7 +4069,7 @@ function startCard(item:CardObject,screen?:Point,placed?:History,deferPlacement=
   let existing=objectById(editor.doc,item.id);
   editor.select(existing?item.id:undefined);
   const offset=screen?cardOffsetAt(item,worldToLocal(screenToWorld(screen,editor.camera),item))??0:0;
-  if(existing&&desktop&&!mindPanel.hidden&&!compactMindPanel.matches&&worldToScreen(boxBounds(item).max,editor.camera).x>unobstructedWidth())
+  if(item.content.kind==="markdown"&&existing&&desktop&&!mindPanel.hidden&&!compactMindPanel.matches&&worldToScreen(boxBounds(item).max,editor.camera).x>unobstructedWidth())
     revealFlowNode(item);
   textOverlay.showCard(item,(next,outside)=>{
     if(next&&editor.generation===generation&&objectById(editor.doc,item.id)===existing){
