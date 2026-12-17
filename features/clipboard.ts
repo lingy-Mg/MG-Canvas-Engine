@@ -1,5 +1,5 @@
 import { assertDocument, contentVersion, freezeData, objectAssetId, organization } from "../core/document.ts";
-import {groupUnit} from "../core/flow-groups.ts";
+import {groupUnit,selectionGroupOf} from "../core/flow-groups.ts";
 import {getMap,planTopicPaste,selectedTopicTrees,withoutSelectedTopics} from "./mindmap.ts";
 import type {TopicRef} from "./mindmap.ts";
 import {detachEndpoints,missingTopic} from "./flow-ports.ts";
@@ -214,7 +214,16 @@ export function prepareDragCopies(editor:EditorSession,ids:readonly Id[],vault:A
     if(!vault.metadata(id))throw new Error("找不到要复制的图片原始数据。");
     assets.set(id,id);
   }
-  return cloneFragment(editor.doc,source,assets,{x:0,y:0});
+  const copies=cloneFragment(editor.doc,source,assets,{x:0,y:0});
+  if(!copies||!source.flowGroups)return copies;
+  // Preview IDs do not exist in the live document yet. Keep the same visual
+  // units as the fragment, including automatically included connectors.
+  const outlineGroups=new Map<Id,Id>();
+  source.order.forEach((id,i)=>{
+    const owner=selectionGroupOf(source,id);
+    if(owner)outlineGroups.set(copies.ids[i],owner);
+  });
+  return {...copies,outlineGroups};
 }
 
 function paste(editor:EditorSession,vault:AssetVault,fragment:ClipboardFragment,position:PastePosition,label:string):boolean{

@@ -375,11 +375,9 @@ def migrated(p,shots):
     align.click();expect(submenu.get_by_role("menuitem",name="水平居中")).to_be_enabled()
     expect(submenu.get_by_role("menuitem",name="水平等距分布")).to_be_disabled()
     p.keyboard.press("ArrowLeft");expect(align).to_be_focused()
-    menu.get_by_role("menuitem",name="更多操作").click()
-    submenu.get_by_role("menuitem",name="创建分组").click()
+    menu.get_by_role("menuitem",name="创建分组").click()
     assert export(p)["document"]["flowGroups"]["members"]
-    open_object_menu(p).get_by_role("menuitem",name="更多操作").click()
-    submenu.get_by_role("menuitem",name="取消分组").click()
+    open_object_menu(p).get_by_role("menuitem",name="取消分组").click()
     for id,group in [("flow-submit","外观"),("flow-first","端点与折点"),("open-path","路径样式"),("sample-ink","笔迹样式")]:
         p.set_viewport_size({"width":320,"height":640});p.locator("#fit").click();choose(p,id)
         open_group(group)

@@ -1,4 +1,4 @@
-import {gridSize} from "../core/geometry.ts";
+import {gridPoint,gridSize,localToWorld,worldToLocal} from "../core/geometry.ts";
 import type {Point} from "../core/geometry.ts";
 import type {TableObject} from "../core/table.ts";
 
@@ -39,7 +39,7 @@ export function bandAt(edges:readonly number[],value:number):number{
   return lo;
 }
 export function hitTableDivider(table:TableObject,point:Point,tolerance:number):TableDivider|undefined{
-  const x=point.x-table.at.x,y=point.y-table.at.y,{rowEdges,columnEdges}=tableGrid(table);
+  const {x,y}=worldToLocal(point,table),{rowEdges,columnEdges}=tableGrid(table);
   let nearest:TableDivider|undefined,distance=Infinity;
   function scan(axis:TableAxis,edges:readonly number[],value:number){
     for(let i=1;i<edges.length;i++){
@@ -63,7 +63,10 @@ export function resizeTableBand(table:TableObject,{axis,index}:TableDivider,delt
   const change=Math.max(Math.ceil(min-old),Math.round(delta));
   if(!change)return table;
   sizes[index]=old+change;
-  return {...table,...dimension(axis,sizes)};
+  const next={...table,...dimension(axis,sizes)};
+  if(!table.rotation)return next;
+  const center=localToWorld({x:next.width/2,y:next.height/2},table);
+  return {...next,at:gridPoint({x:center.x-next.width/2,y:center.y-next.height/2})};
 }
 /** Insert neighbours of the same size, or remove just the specified bands. */
 export function spliceBandSizes(table:TableObject,axis:TableAxis,index:number,removed:number,added:number){

@@ -1,3 +1,4 @@
+import {topicPlacement} from "../scene/topic-placement.ts";
 import {DEFAULT_SHAPE_STROKE} from "../core/document.ts";
 import type {Box,Point} from "../core/geometry.ts";
 import {textFallback,standaloneFont,topicMeasureContext} from "../platform/text-metrics.ts";
@@ -144,7 +145,10 @@ export function renderSceneSvg(scene:Scene,title:string,x:number,y:number,width:
   const context=topicMeasureContext();
   if(!context)throw new Error("无法测量文字。");
   const markup:string[]=[],defs:string[]=[],labels=new NodeLabelPainter(),images=new Map<string,string>();
-  for(const group of scene)for(const item of group.items){
+  for(const group of scene){
+    const placement=topicPlacement(group),matrix=placement?.origin.transform?.matrix;
+    if(matrix)markup.push(`<g transform="matrix(${matrix.join(" ")})">`);
+    for(const item of matrix?placement!.local.items:group.items){
     if(item.kind==="box")markup.push(svgBox(item));
     else if(item.kind==="path")markup.push(svgPath(item));
     else if(item.kind==="nodeLabel"){
@@ -172,6 +176,8 @@ export function renderSceneSvg(scene:Scene,title:string,x:number,y:number,width:
       const content=item.kind==="cardText"?svgCard(item):svgTextBlock(item,context);
       markup.push(rotate(box,`<g transform="translate(${point(box.at)})"${clip?` clip-path="url(#${id})"`:""}>${content}</g>`));
     }
+    }
+    if(matrix)markup.push("</g>");
   }
   return `<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" `+
     `viewBox="${coordinate(x)} ${coordinate(y)} ${width} ${height}">\n<title>${svgText(title)}</title>\n`+

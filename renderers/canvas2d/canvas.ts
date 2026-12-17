@@ -199,7 +199,7 @@ export class CanvasView {
     if (this.canvas.width!==w) this.canvas.width=w;
     if (this.canvas.height!==h) this.canvas.height=h;
   }
-  draw(scene:Scene,camera:Camera,selected:readonly string[]=[],marquee?:Rect,bitmap?:(assetId:string,owner:string)=>CanvasImageSource|undefined,editing?:{objectId:string;topicId?:string;cell?:CellAddress;card?:boolean},flow?:FlowDecor,mind?:MindDecor,resize?:Box & {kind?:string;outline?:Box},draft?:InkGeometry|readonly InkGeometry[],vector?:PathDecor,guides?:readonly AlignmentGuide[],motion?:ReadonlyMap<string,MotionPaint>,reuse?:{damage?:Rect;content?:(context:CanvasRenderingContext2D)=>Scene}) {
+  draw(scene:Scene,camera:Camera,selected:readonly string[]=[],marquee?:Rect,bitmap?:(assetId:string,owner:string)=>CanvasImageSource|undefined,editing?:{objectId:string;topicId?:string;cell?:CellAddress;card?:boolean},flow?:FlowDecor,mind?:MindDecor,resize?:Box & {kind?:string;outline?:Box},draft?:InkGeometry|readonly InkGeometry[],vector?:PathDecor,guides?:readonly AlignmentGuide[],motion?:ReadonlyMap<string,MotionPaint>,reuse?:{damage?:Rect;outlineGroup?:(id:string)=>string|undefined;content?:(context:CanvasRenderingContext2D)=>Scene}) {
     const c=this.ctx,r=this.ratio,w=this.width,h=this.height,z=camera.zoom,o=camera.offset,palette=canvasThemes[this.theme];
     this.pixelsPerUnit=z*r;this.pixelOriginX=o.x*r;this.pixelOriginY=o.y*r;
     const detailScale=this.overviewDetail?z:Infinity;
@@ -236,7 +236,17 @@ export class CanvasView {
       if(left>w+30||top>h+30||right< -30||bottom< -30)continue;
       let items:readonly Primitive[],place:ReturnType<typeof topicPlacement>;
       const compact=compactSection(group,detailScale);
-      if(compact){
+      const placement=topicPlacement(group),transform=placement?.origin.transform;
+      if(transform&&placement){
+        c.save();c.transform(...transform.matrix);
+        this.detailScale*=transform.scale;
+        const local=placement.local;
+        if((local.topicCount??0)>=MIN_INDEXED_TOPICS&&(left<0||top<0||right>w||bottom>h)){
+          const pad=4/r;
+          topicWindow??={min:{x:(-o.x-pad)/z,y:(-o.y-pad)/z},max:{x:(w-o.x+pad)/z,y:(h-o.y+pad)/z}};
+          items=this.topics.items(local,transform.bounds(topicWindow,true));
+        }else items=local.items;
+      }else if(compact){
         items=compact.frame;
         if(!this.deferSectionTitles)compactGroups.push(group);
       }else if((group.topicCount??0)>=MIN_INDEXED_TOPICS&&(left<0||top<0||right>w||bottom>h)){
@@ -278,9 +288,10 @@ export class CanvasView {
       }
       if(group.filePreview&&this.fileFrame){
         const frame=this.fileFrame(group.id);
-        if(frame)drawFileFrame(c,group.filePreview,frame,this.theme==="dark");
+        if(frame)drawFileFrame(c,placement?.local.filePreview??group.filePreview,frame,this.theme==="dark");
       }
       if(effect)c.restore();
+      if(transform)c.restore();
       if(trackPainted){
         paintedLeft=Math.min(left,paintedLeft);paintedTop=Math.min(top,paintedTop);
         paintedRight=Math.max(right,paintedRight);paintedBottom=Math.max(bottom,paintedBottom);
@@ -317,14 +328,28 @@ export class CanvasView {
     const multiple=selected.length+(mind?.range?.length??0)>1;
     if(selected.length||marquee||multiple){
       c.setTransform(r,0,0,r,0,0);c.setLineDash([]);c.lineWidth=1.25;
-      const ids=new Set(selected);
+      const ids=resize?undefined:new Set(selected);
       let bounds:Rect|undefined;
-      if(ids.size&&!resize)for(const group of scene){
-        if(!ids.has(group.id))continue;
-        if(multiple&&!marquee)bounds=mergeBounds(bounds,group.bounds);
-        const a=worldToScreen(group.bounds.min,camera),b=worldToScreen(group.bounds.max,camera);
+      const units=reuse?.outlineGroup&&ids?.size?new Map<string,Rect>():undefined;
+      const outline=(rect:Rect)=>{
+        const a=worldToScreen(rect.min,camera),b=worldToScreen(rect.max,camera);
         c.strokeStyle=multiple?palette.accentMuted:palette.accent;
         c.strokeRect(a.x-4,a.y-4,b.x-a.x+8,b.y-a.y+8);
+      };
+      let grouped=0;
+      if(ids?.size)for(const group of scene){
+        if(!ids.has(group.id))continue;
+        if(multiple&&!marquee)bounds=mergeBounds(bounds,group.bounds);
+        const owner=reuse?.outlineGroup?.(group.id);
+        if(owner&&units){
+          grouped++;
+          units.set(owner,mergeBounds(units.get(owner),group.bounds));
+        }else outline(group.bounds);
+      }
+      // One frame for a group, even while dragging or locked. In a mixed
+      // selection give each group one outline alongside ungrouped objects.
+      if(units&&(marquee||units.size>1||grouped!==selected.length||mind?.range?.length)){
+        for(const rect of units.values())outline(rect);
       }
       if(multiple&&!marquee){
         for(const topic of mind?.range??[])bounds=mergeBounds(bounds,boxBounds(topic));
@@ -344,7 +369,10 @@ export class CanvasView {
     if(mind?.selected||mind?.drop||mind?.range?.length){
       c.setTransform(r,0,0,r,0,0);c.setLineDash([]);c.lineWidth=1.6;
       const outline=(box:MindDecor["selected"],color:string)=>{if(!box)return;const a=worldToScreen(box.at,camera);
-        c.strokeStyle=color;c.strokeRect(a.x-3,a.y-3,box.width*z+6,box.height*z+6);};
+        c.strokeStyle=color;
+        if(!box.rotation){c.strokeRect(a.x-3,a.y-3,box.width*z+6,box.height*z+6);return;}
+        c.save();c.translate(a.x+box.width*z/2,a.y+box.height*z/2);c.rotate(box.rotation);
+        c.strokeRect(-box.width*z/2-3,-box.height*z/2-3,box.width*z+6,box.height*z+6);c.restore();};
       outline(mind.selected,palette.accent);
       if(mind.range?.length){
         c.lineWidth=4.5;
@@ -372,6 +400,10 @@ export class CanvasView {
       }
     }
     if(resize){
+      if(resize.kind==="group"){
+        const bounds=boxBounds(resize);
+        selectionFrame={min:worldToScreen(bounds.min,camera),max:worldToScreen(bounds.max,camera)};
+      }
       c.setTransform(r,0,0,r,0,0);c.setLineDash([]);c.lineWidth=1.45;c.strokeStyle=palette.accent;
       // Fitted legacy text may paint beyond its stored wrap box. Its width grips still edit the stored width.
       const corners=["nw","ne","se","sw"] as const;

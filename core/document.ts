@@ -52,7 +52,7 @@ export const FILE_ASSET_MIME="application/octet-stream";
 export type FileAsset=Readonly<{id:Id;mime:typeof FILE_ASSET_MIME;byteLength:number}>;
 export type BoardAsset=ImageAsset|FileAsset;
 export const isImageAsset=(asset:BoardAsset|undefined):asset is ImageAsset=>Boolean(asset&&asset.mime!==FILE_ASSET_MIME);
-export type AttachmentObject=Box&Readonly<{kind:"attachment";id:Id;assetId:Id;name:string;rotation:0}>;
+export type AttachmentObject=Box&Readonly<{kind:"attachment";id:Id;assetId:Id;name:string}>;
 export const MAX_ATTACHMENT_NAME=255;
 export const validAttachmentName=(name:unknown):name is string=>typeof name==="string"&&name.length<=MAX_ATTACHMENT_NAME&&
   Boolean(name.trim())&&name!=="."&&name!==".."&&!/[\\/\u0000-\u001f\u007f]/.test(name);
@@ -91,7 +91,7 @@ export function isMindBranchStructure(value:unknown):value is MindBranchStructur
     (!("options" in value)||isMindStructureOptions(value.options));
 }
 export type MindMap = Readonly<{
-  kind: "mindmap"; id: Id; origin: Point; rootId: Id; layout: MindLayout;
+  kind: "mindmap"; id: Id; origin: Point; boardTransform?:import("./similarity.ts").Similarity; rootId: Id; layout: MindLayout;
   fishboneDirection?: "left" | "right";
   structureOptions?:MindStructureOptions;
   topics: Readonly<Record<Id, Topic>>; theme?: string; spacing?:number; scale?:number; skin?:MindSkin;branchColors?:readonly number[];
@@ -223,6 +223,9 @@ function validCurveMap(value:unknown,vertices:readonly Point[],closed:boolean,at
     return Number.isInteger(index)&&index>=0&&index<count&&String(index)===key&&isRecord(pair)&&
       allowedKeys(pair,["out","in"])&&validHandle(vertices[index],pair.out)&&validHandle(vertices[(index+1)%vertices.length],pair.in);
   });
+}
+export function validBoardTransform(value:unknown):value is import("./similarity.ts").Similarity{
+  return isRecord(value)&&allowedKeys(value,["rotation","scale"])&&Number.isFinite(value.rotation)&&inRange(value.scale,.01,100);
 }
 export function validPathGeometry(path:VectorPath):boolean{
   return isPoint(path.at)&&validVertices(path.vertices,path.closed,path.at)&&
@@ -372,7 +375,7 @@ function validateStructure(input: unknown): readonly ValidationIssue[] {
     } else if (obj.kind === "table") {
       reportUnknownFields(obj,["kind","id","at","width","height","rotation","cells","style","rowWeights","columnWeights"],path,add);
       hasTable=true;
-      if(input.schemaVersion<6||!isBox(obj)||obj.rotation!==0||
+      if(input.schemaVersion<6||!isBox(obj)||
         !validTableCells(obj.cells)||("rowWeights" in obj&&!validTableWeights(obj.rowWeights,obj.cells.length))||
         ("columnWeights" in obj&&!validTableWeights(obj.columnWeights,obj.cells[0].length))||
         ("style" in obj&&!validCellStyle(obj.style)))add(path,"表格尺寸、单元格、样式或工程版本无效");
@@ -388,7 +391,7 @@ function validateStructure(input: unknown): readonly ValidationIssue[] {
       if (!isBox(obj) || ("lockAspect" in obj && obj.lockAspect!==false) || ("shadow" in obj && obj.shadow!==false) || !imageRef(obj.assetId)) add(path, "invalid image geometry or missing asset");
     } else if(obj.kind==="attachment"){
       reportUnknownFields(obj,["id","kind","at","width","height","rotation","assetId","name"],path,add);
-      if(!isBox(obj)||obj.rotation!==0||!validAttachmentName(obj.name)||!isId(obj.assetId)||!has(assets,obj.assetId)||
+      if(!isBox(obj)||!validAttachmentName(obj.name)||!isId(obj.assetId)||!has(assets,obj.assetId)||
         !isRecord(assets[obj.assetId])||assets[obj.assetId].mime!==FILE_ASSET_MIME)add(path,"invalid attachment or missing file asset");
     } else if(obj.kind==="path"){
       reportUnknownFields(obj,["id","kind","at","vertices","closed","stroke","strokeWidth","fill","curves"],path,add);
@@ -403,7 +406,8 @@ function validateStructure(input: unknown): readonly ValidationIssue[] {
     } else if (obj.kind === "connector") {
       connectors.push([id, obj]);
     } else if (obj.kind === "mindmap") {
-      reportUnknownFields(obj,["id", "kind", "origin", "rootId", "layout", "topics", "theme","spacing","scale","skin","branchColors","fishboneDirection","structureOptions"],path,add);
+      reportUnknownFields(obj,["id", "kind", "origin", "boardTransform", "rootId", "layout", "topics", "theme","spacing","scale","skin","branchColors","fishboneDirection","structureOptions"],path,add);
+      if("boardTransform" in obj&&!validBoardTransform(obj.boardTransform))add(path+".boardTransform","脑图画布变换无效");
       if (!isPoint(obj.origin) || !isMindLayout(obj.layout) || (obj.theme !== undefined && typeof obj.theme !== "string") ||
         obj.fishboneDirection!==undefined&&!inList(obj.fishboneDirection,["left","right"])||
         obj.structureOptions!==undefined&&!isMindStructureOptions(obj.structureOptions)||

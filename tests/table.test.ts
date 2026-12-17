@@ -174,7 +174,7 @@ test("table drags, opposite-corner resize, cancellation, locking and validation 
   e.down(3,"mouse",se,t.id,false,false,handle);e.move(3,to);e.up(3,to);
   assert.equal(asTable(e,t.id).width,352);e.undo();assert.equal(asTable(e,t.id),moved);e.redo();
   e.setLayerLocks([t.id],true);assert.equal(put(e,formatCells(t,undefined,{fontSize:28})),false);e.setLayerLocks([t.id],false);
-  const current=asTable(e,t.id);assert.equal(put(e,{...current,rotation:1}),false);assert.equal(asTable(e,t.id),current);
+  const current=asTable(e,t.id);assert.equal(put(e,{...current,rotation:Infinity}),false);assert.equal(asTable(e,t.id),current);
   for(const cells of [[],[[]],[[{text:"好"}],[]],[[{text:"",style:{bogus:1}}]],[[{text:"",style:{fontSize:Infinity}}]]]){
     assert.throws(()=>assertDocument({...native(t),objects:{[t.id]:{...t,cells}}}));
   }

@@ -51,6 +51,8 @@ Windows 磁盘路径可用 `cargo test --release --offline --locked --manifest-p
 
 每条记录都要包含 `id` 和 `kind`。`at` 是对象左上角的整数世界坐标，`origin` 是脑图原点。对象支持旋转时，`rotation` 用弧度表示，省略时为 `0`。
 
+整组缩放和旋转直接写入成员的几何与样式，解散分组后仍保留。表格和文件对象的 `rotation` 也可为非零值，围绕对象中心旋转。脑图可额外保存 `boardTransform`，其中 `scale` 为 0.01 至 100 的等比缩放系数，`rotation` 为弧度。先按脑图自己的布局与字号比例排版，再相对 `origin` 旋转、缩放。省略该字段时按原尺寸和方向显示。
+
 | `kind` | 常用字段 |
 | --- | --- |
 | `shape` | 写 `at` 和 `label`。默认矩形，也可写 `shape:"diamond"` 或 `"triangle"`。按形状补充默认宽高、圆角与颜色，可直接覆写 `width`、`height`、`cornerRadius`、`fill`、`stroke` 等字段。Markdown 和便签将正文写入 `label`，并写 `content:{"kind":"markdown"}` 或 `content:{"kind":"sticky"}`。默认字号分别为 16 和 19。 |

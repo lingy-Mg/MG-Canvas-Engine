@@ -1,6 +1,7 @@
 """Verify group navigation, lock controls and persisted edits on the built canvas."""
 import argparse
 import json
+import math
 from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
@@ -15,6 +16,21 @@ def check(page, preview, output):
     page.set_default_timeout(6000)
     page.add_init_script("""{
       const proto=CanvasRenderingContext2D.prototype, transform=proto.setTransform;
+      const stroke=proto.strokeRect,arc=proto.arc;
+      window.corners=[];
+      window.memberRects=0;
+      proto.strokeRect=function(x,y,w,h){
+        if(this.canvas.id==="canvas"&&["#976344","#c78960"].includes(this.strokeStyle))window.memberRects++;
+        if(this.canvas.id==="canvas"&&w===9&&h===9){
+          window.corners.push([x+4.5,y+4.5]);
+          window.corners=window.corners.slice(-4);
+        }
+        return stroke.apply(this,arguments);
+      };
+      proto.arc=function(x,y,r){
+        if(this.canvas.id==="canvas"&&r===5.5)window.knob=[x,y];
+        return arc.apply(this,arguments);
+      };
       proto.setTransform=function(a,b,c,d,e,f){
         if(this.canvas.id==="canvas"&&(e||f))window.camera=[a,d,e,f];
         return transform.apply(this,arguments);
@@ -33,6 +49,12 @@ def check(page, preview, output):
           const r=el.getBoundingClientRect(),[a,d,e,f]=camera;
           return [r.left+(a*x+e)*r.width/el.width,r.top+(d*y+f)*r.height/el.height];
         }""", [x, y])
+
+    def handles():
+        return canvas.evaluate("""el=>{
+          const bounds=el.getBoundingClientRect();
+          return [...window.corners,window.knob].map(([x,y])=>[x+bounds.left,y+bounds.top]);
+        }""")
 
     def load(data):
         page.locator("#project-picker").set_input_files(
@@ -77,7 +99,8 @@ def check(page, preview, output):
     page.mouse.click(*at(-230, 60))
     page.keyboard.up("Shift")
     expect(count).to_have_text("已选 2 个元素")
-    action("group").click()
+    page.mouse.click(*at(-230, -50), button="right")
+    menu.get_by_role("menuitem", name="创建分组").click()
     expect(canvas).to_be_focused()
     expect(action("ungroup")).to_be_visible()
     page.keyboard.down("Shift")
@@ -89,6 +112,45 @@ def check(page, preview, output):
     expect(count).to_have_text("已选 3 个元素")
     expect(action("enter")).to_be_visible()
     picture("nested")
+    original = project_payload(export())["document"]
+    nw, _, se, _, knob = handles()
+    end = [v + (other - v) * .75 for v, other in zip(nw, se)]
+    drag(se, end)
+    scaled = project_payload(export())["document"]
+    assert scaled["objects"]["plan"]["width"] == 195, scaled["objects"]["plan"]
+    assert scaled["objects"]["research"]["at"] == original["objects"]["research"]["at"]
+    assert abs(scaled["objects"]["tree"]["boardTransform"]["scale"] - .75) < .005
+    nw, _, se, _, knob = handles()
+    center = [(a+b)/2 for a, b in zip(nw, se)]
+    radius = center[1] - knob[1]
+    turn = [center[0]+radius*.52, center[1]-radius*.85]
+    page.keyboard.down("Shift")
+    drag(knob, turn)
+    page.keyboard.up("Shift")
+    picture("rotated")
+    packet = export()
+    rotated = project_payload(packet)["document"]
+    for key in ["plan", "research"]:
+        assert abs(rotated["objects"][key]["rotation"]-math.pi/6) < 1e-8, rotated["objects"][key]
+    assert abs(rotated["objects"]["tree"]["boardTransform"]["rotation"]-math.pi/6) < 1e-8
+    # The next operation uses the new local axes. Escape restores all members.
+    nw, _, se, _, knob = handles()
+    page.mouse.move(*se)
+    page.mouse.down()
+    page.mouse.move(se[0]-50, se[1]-50, steps=6)
+    page.keyboard.press("Escape")
+    page.mouse.up()
+    assert project_payload(export())["document"] == rotated
+    canvas.press("Control+z")
+    assert project_payload(export())["document"] == scaled
+    canvas.press("Control+z")
+    assert project_payload(export())["document"] == original
+    canvas.press("Control+y")
+    canvas.press("Control+y")
+    assert project_payload(export())["document"] == rotated
+    canvas.press("Control+z")
+    canvas.press("Control+z")
+    ticks()
     # A table member never grabs an outer group gesture as a divider or cell edit.
     page.mouse.dblclick(*at(-230, 60))
     expect(count).to_have_text("已选 2 个元素")
@@ -100,6 +162,11 @@ def check(page, preview, output):
     expect(count).to_have_text("已选 2 个元素")
     canvas.press("Escape")
     expect(count).to_have_text("已选 3 个元素")
+    page.mouse.click(*at(140, 0), button="right")
+    menu.get_by_role("menuitem", name="锁定所选对象").click()
+    expect(action("unlock")).to_be_visible()
+    canvas.press("Control+Shift+l")
+    expect(action("lock")).to_be_visible()
     canvas.press("Control+Shift+l")
     expect(action("unlock")).to_be_visible()
     picture("locked")
@@ -144,8 +211,44 @@ def check(page, preview, output):
     assert 0 <= box["x"] and box["x"] + box["width"] <= 390
     action("unlock").tap()
     expect(action("lock")).to_be_visible()
+    page.set_viewport_size({"width": 1250, "height": 820})
+    load(packet)
+    tree = rotated["objects"]["tree"]["origin"]
+    page.mouse.click(*at(tree["x"], tree["y"]))
+    expect(action("ungroup")).to_be_visible()
+    page.mouse.click(*at(tree["x"], tree["y"]), button="right")
+    menu.get_by_role("menuitem", name="取消分组").click()
+    assert len(project_payload(export())["document"]["flowGroups"]["members"]) == 1
+    # A drawing made of 56 independent strokes must have just one frame
+    # when grouped, including the fallback selection used on drag and lock.
+    strokes = [dict(id=f"pen{i}", kind="ink", color="#e04b32", baseWidth=6, brushVersion=1,
+                    at=dict(x=(i % 14) * 40, y=(i // 14) * 72),
+                    samples=[[0, 0, .6], [18, 22, .9], [6, 44, .4]]) for i in range(56)]
+    load(json.dumps({"id": "stroke-group", "format": "mg-canvas.project", "version": 3,
+                     "objects": strokes}, ensure_ascii=False).encode())
+    page.mouse.click(*at(18, 22))
+    page.evaluate("window.memberRects=0")
+    canvas.press("Control+a")
+    expect(count).to_have_text("已选 56 个元素")
+    ticks()
+    assert page.evaluate("window.memberRects") >= 56
+    canvas.press("Control+g")
+    expect(action("ungroup")).to_be_visible()
+    ticks()
+    page.evaluate("window.memberRects=0")
+    drag(at(18, 22), at(36, 31))
+    picture("strokes")
+    canvas.press("Control+Shift+l")
+    expect(action("unlock")).to_be_visible()
+    picture("strokes-locked")
+    assert page.evaluate("window.memberRects") == 0
+    canvas.press("Control+Shift+l")
+    canvas.press("Control+Shift+g")
+    expect(action("group")).to_be_visible()
+    ticks()
+    assert page.evaluate("window.memberRects") >= 56
     assert not errors, errors
-    print("Verified nested grouping, table and map hits, drag, lock, delete, undo/redo, file reopen and narrow touch.")
+    print("Verified anchored scaling, snapped rotation, cancellation, direct context commands, nested grouping, table and map hits, drag, lock, delete, undo/redo, file reopen narrow touch and a single frame on 56 grouped strokes.")
 
 
 if __name__ == "__main__":

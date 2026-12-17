@@ -1,7 +1,10 @@
 import {incident,incidentConnectorIds,reuseConnections} from "./connection-index.ts";
 export {incidentConnectorIds} from "./connection-index.ts";
 import {pruneGroups,reuseGroupIndex} from "./flow-groups.ts";
-import { assertDocument, DocumentValidationError,isRecord,contentVersion, freezeData, has, isBox,isPoint,objectById,readDocument,resolveEndpoint,organization,validateOrganization,baseSchema,validPathGeometry,validSectionBox,zeroLengthConnector } from "./document.ts";
+import { assertDocument, DocumentValidationError,isRecord,contentVersion, freezeData, has, isBox,isPoint,objectById,readDocument,resolveEndpoint,organization,validateOrganization,baseSchema,validBoardTransform,validPathGeometry,validSectionBox,zeroLengthConnector } from "./document.ts";
+import {MAX_CONNECTOR_STROKE,MAX_PATH_STROKE,MAX_SHAPE_STROKE,validFlowLabelSize} from "./document.ts";
+import {validCardStyle} from "./card.ts";
+import {validCellStyle,validTableCells} from "./table.ts";
 import { hasIntegerGeometry } from "./document-grid.ts";
 import { onGrid } from "./geometry.ts";
 import { validInkGeometry } from "../features/ink.ts";
@@ -282,16 +285,48 @@ export function redo(state: History): HistoryResult {
     changeSet: target.forward,
   };
 }
-const boxKeys=new Set(["at","width","height","rotation"]),originKeys=new Set(["origin"]),
+const boxKeys=new Set(["at","width","height","rotation"]),originKeys=new Set(["origin","boardTransform"]),
   inkKeys=new Set(["at","color","baseWidth","samples"]),pathKeys=new Set(["at"]),
   routeKeys=new Set(["from","to","waypoints"]);
-function sameExceptGeometry(before:BoardObject,next:BoardObject):boolean{
+// Scaling a group also scales paint and type. Only these fields may differ
+// in addition to geometry. Structural edits still go through the full draft.
+const shapeSizes=new Set(["cornerRadius","strokeWidth","labelFontSize","content"]),
+  lineSizes=new Set(["strokeWidth","labelFontSize"]),textSizes=new Set(["fontSize"]),
+  pathSizes=new Set(["vertices","curves","strokeWidth"]),tableSizes=new Set(["style","cells"]);
+const strokeInRange=(value:number|undefined,min:number,max:number)=>typeof value==="number"&&value>=min&&value<=max;
+function scaledFields(before:BoardObject,next:BoardObject){
+  if(next.kind==="shape"&&before.kind==="shape"){
+    if(!Number.isFinite(next.cornerRadius)||next.cornerRadius<0||
+      ("strokeWidth" in next&&!strokeInRange(next.strokeWidth,0,MAX_SHAPE_STROKE))||
+      ("labelFontSize" in next&&(before.content||!validFlowLabelSize(next.labelFontSize))))return;
+    if(before.content?!validCardStyle(next.content)||before.content.kind!==next.content.kind:"content" in next)return;
+    return shapeSizes;
+  }
+  if(next.kind==="connector"&&(!("labelFontSize" in next)||validFlowLabelSize(next.labelFontSize))&&
+    (!("strokeWidth" in next)||strokeInRange(next.strokeWidth,.25,MAX_CONNECTOR_STROKE)))return lineSizes;
+  if(next.kind==="text"&&Number.isFinite(next.fontSize)&&next.fontSize>0)return textSizes;
+  if(next.kind==="path"&&before.kind==="path"&&Array.isArray(next.vertices)&&next.vertices.length===before.vertices.length&&
+    ("curves" in next)===("curves" in before)&&(!("curves" in next)||!!next.curves)&&
+    strokeInRange(next.strokeWidth,.25,MAX_PATH_STROKE))return pathSizes;
+  if(next.kind==="table"&&before.kind==="table"&&(!("style" in next)||validCellStyle(next.style))&&
+    (before.cells===next.cells||validTableCells(next.cells)&&next.cells.length===before.cells.length&&
+      next.cells[0].length===before.cells[0].length))return tableSizes;
+}
+function sameExceptGeometry(before:BoardObject,next:BoardObject,extra?:ReadonlySet<string>):boolean{
   if(next.kind!==before.kind)return false;
   const proto=Object.getPrototypeOf(next);
   if(proto!==Object.prototype&&proto!==null)return false;
   const a=before as unknown as Record<string,unknown>,b=next as unknown as Record<string,unknown>;
   const keys=Reflect.ownKeys(b), allowed=next.kind==="mindmap"?originKeys:next.kind==="ink"?inkKeys:
     next.kind==="path"?pathKeys:next.kind==="connector"?routeKeys:boxKeys;
+  if(extra){
+    return keys.every(key=>typeof key==="string"&&(extra.has(key)||has(a,key)&&(allowed.has(key)||a[key]===b[key])))&&
+      Object.keys(a).every(key=>extra.has(key)||has(b,key));
+  }
+  if(next.kind==="mindmap"){
+    return keys.every(key=>typeof key==="string"&&(key==="boardTransform"||has(a,key)&&(allowed.has(key)||a[key]===b[key])))&&
+      Object.keys(a).every(key=>key==="boardTransform"||has(b,key));
+  }
   return keys.length===Reflect.ownKeys(a).length&&keys.every(key=>
     typeof key==="string"&&has(a,key)&&(allowed.has(key)||a[key]===b[key]));
 }
@@ -326,32 +361,51 @@ export function validatedGeometry(doc:BoardDocument,patches:readonly Patch[]):{d
   for(const patch of patches){
     if(patch.op!=="putObject"||!patch.value||typeof patch.value!=="object")return;
     const candidate=patch.value,id=candidate.id,old=objectById(doc,id);
-    if(!old||seen.has(id)||!sameExceptGeometry(old,candidate))return;
+    if(!old||seen.has(id))return;
+    const scaled=!sameExceptGeometry(old,candidate);
+    if(scaled){
+      const fields=doc.flowGroups&&scaledFields(old,candidate);
+      if(!fields||!sameExceptGeometry(old,candidate,fields))return;
+    }
     seen.add(id);
     if(old.kind==="mindmap"&&candidate.kind==="mindmap"){
       if(!isPoint(candidate.origin)||!onGrid(candidate.origin))return;
       const origin={x:candidate.origin.x,y:candidate.origin.y};
-      if(equal(origin,old.origin))continue;
-      updates.set(id,Object.freeze({...old,origin:Object.freeze(origin)}));
+      if("boardTransform" in candidate&&!validBoardTransform(candidate.boardTransform))return;
+      if(equal(origin,old.origin)&&equal(candidate.boardTransform,old.boardTransform))continue;
+      const {boardTransform,...rest}=old;
+      updates.set(id,Object.freeze({...rest,origin:Object.freeze(origin),
+        ...(candidate.boardTransform?{boardTransform:Object.freeze({...candidate.boardTransform})}:{})}));
       continue;
     }
     if(old.kind==="path"&&candidate.kind==="path"){
-      if(!validPathGeometry(candidate)||!onGrid(candidate.at))return;
-      if(!equal(candidate.at,old.at))updates.set(id,Object.freeze({...old,at:Object.freeze({...candidate.at})}));
+      if(!validPathGeometry(candidate)||!hasIntegerGeometry(candidate))return;
+      if(scaled){
+        if(!equal(candidate,old))updates.set(id,freezeData(structuredClone(candidate)));
+      }else if(!equal(candidate.at,old.at))updates.set(id,Object.freeze({...old,at:Object.freeze({...candidate.at})}));
       continue;
     }
     if(old.kind==="connector"&&candidate.kind==="connector"){
-      // Only positions may vary. Let the full dispatcher handle rebinding,
-      // topology changes and automatic/unedited connector bookkeeping.
-      if(old.unedited||!Array.isArray(candidate.waypoints)||candidate.waypoints.length!==old.waypoints.length)return;
+      // Keep topology and targets identical. Ink and path anchors carry a
+      // local offset that turns with the stroke even on a crossing connector.
+      if(!Array.isArray(candidate.waypoints)||candidate.waypoints.length!==old.waypoints.length)return;
       for(const side of ["from","to"] as const){
-        const end=candidate[side];
-        if(end===old[side])continue;
-        if(old[side].kind!=="free"||!isRecord(end)||end.kind!=="free"||Object.keys(end).length!==2||
+        const prior=old[side],end=candidate[side];
+        if(end===prior)continue;
+        if(!isRecord(end))return;
+        if(prior.kind==="anchor"&&prior.relative&&doc.flowGroups){
+          const target=doc.objects[prior.objectId];
+          if(end.kind!=="anchor"||end.objectId!==prior.objectId||Object.keys(end).length!==3||!isPoint(end.relative)||
+            target.kind!=="ink"&&target.kind!=="path")return;
+        }else if(prior.kind!=="free"||end.kind!=="free"||Object.keys(end).length!==2||
            !isPoint(end.point)||!onGrid(end.point))return;
       }
       for(const point of candidate.waypoints)if(!isPoint(point)||!onGrid(point))return;
-      if(!equal(old,candidate))updates.set(id,freezeData(structuredClone(candidate)));
+      if(!equal(old,candidate)){
+        const {unedited,...edited}=candidate;
+        const value=unedited&&!patch.automaticDetach&&!patch.automaticRoute?edited:candidate;
+        updates.set(id,freezeData(structuredClone(value)));
+      }
       continue;
     }
     if(old.kind==="ink"&&candidate.kind==="ink"){
@@ -365,8 +419,12 @@ export function validatedGeometry(doc:BoardDocument,patches:readonly Patch[]):{d
       continue;
     }
     if(old.kind==="connector"||old.kind==="mindmap"||old.kind==="ink"||old.kind==="path"||!isBox(candidate)||!hasIntegerGeometry(candidate))return;
-    if((old.kind==="table"||old.kind==="attachment")&&candidate.rotation!==0||old.kind==="section"&&!validSectionBox(candidate))return;
+    if(old.kind==="section"&&!validSectionBox(candidate))return;
     const at={x:candidate.at.x,y:candidate.at.y},width=candidate.width,height=candidate.height,rotation=candidate.rotation;
+    if(scaled){
+      if(!equal(old,candidate))updates.set(id,freezeData(structuredClone(candidate)));
+      continue;
+    }
     if(width===old.width&&height===old.height&&rotation===old.rotation&&equal(at,old.at))continue;
     updates.set(id,Object.freeze({...old,at:Object.freeze(at),width,height,rotation}));
   }
@@ -383,6 +441,7 @@ export function validatedGeometry(doc:BoardDocument,patches:readonly Patch[]):{d
     const item=next.objects[id];
     if(item?.kind!=="connector")return;
     const from=resolveEndpoint(next,item.from),to=resolveEndpoint(next,item.to);
+    if(from&&!isPoint(from)||to&&!isPoint(to))return;
     if(from&&to&&zeroLengthConnector(from,to,item.routing,item.waypoints))return; // authoritative full diagnostics
   }
   reuseConnections(doc,next);
@@ -433,7 +492,7 @@ export function diffDocuments(before: BoardDocument, after: BoardDocument): Chan
       if (old?.kind !== "mindmap" || next?.kind !== "mindmap" || old.layout !== next.layout ||
           old.rootId !== next.rootId || old.theme !== next.theme || old.scale!==next.scale || old.spacing!==next.spacing ||
           old.skin!==next.skin || !equal(old.branchColors,next.branchColors) || !equal(old.topics, next.topics)) invalidatedMaps.add(id);
-      if(invalidatedMaps.has(id)||old?.kind==="mindmap"&&next?.kind==="mindmap"&&!equal(old.origin,next.origin))movedAnchors.add(id);
+      if(invalidatedMaps.has(id)||old?.kind==="mindmap"&&next?.kind==="mindmap"&&(!equal(old.origin,next.origin)||!equal(old.boardTransform,next.boardTransform)))movedAnchors.add(id);
     }
   }
   if (movedAnchors.size||invalidatedConnectors.size) {

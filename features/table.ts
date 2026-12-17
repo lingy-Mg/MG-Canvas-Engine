@@ -1,4 +1,5 @@
-import { gridPoint } from "../core/geometry.ts";
+import {orientChild} from "../core/similarity.ts";
+import { gridPoint,worldToLocal } from "../core/geometry.ts";
 import type { Box, Point } from "../core/geometry.ts";
 import { allocateId } from "../core/id.ts";
 import { fitsTable, MAX_CELL_TEXT, validCellStyle, validTableCells } from "../core/table.ts";
@@ -33,12 +34,15 @@ export function rangeEdges(table:TableObject,range?:CellRange){
   return {top:Math.min(a.row,b.row),bottom:Math.max(a.row,b.row),left:Math.min(a.col,b.col),right:Math.max(a.col,b.col)};
 }
 export function rangeBox(table:TableObject,range?:CellRange):Box{
+  return orientChild(table,unrotatedRange(table,range));
+}
+export function unrotatedRange(table:TableObject,range?:CellRange):Box{
   const {top,bottom,left,right}=rangeEdges(table,range),{rowEdges,columnEdges}=tableGrid(table);
   return {at:{x:table.at.x+columnEdges[left],y:table.at.y+rowEdges[top]},width:columnEdges[right+1]-columnEdges[left],
     height:rowEdges[bottom+1]-rowEdges[top],rotation:0};
 }
 export function cellAt(table:TableObject,point:Point):CellAddress|undefined{
-  const x=point.x-table.at.x,y=point.y-table.at.y;
+  const {x,y}=worldToLocal(point,table);
   if(x<0||x>table.width||y<0||y>table.height)return;
   const {rowEdges,columnEdges}=tableGrid(table);
   return {row:bandAt(rowEdges,y),col:bandAt(columnEdges,x)};

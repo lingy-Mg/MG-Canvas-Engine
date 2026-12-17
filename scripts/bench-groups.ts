@@ -2,6 +2,8 @@ import {performance} from "node:perf_hooks";
 import {largeBoard} from "../tests/fixtures/large-board.ts";
 import {SceneProjection} from "../scene/projector.ts";
 import {EditorSession} from "../session/editor.ts";
+import {cornerPoint,rotationHandle} from "../session/resize.ts";
+import {center,similarity} from "../core/similarity.ts";
 import {groupUnit} from "../core/flow-groups.ts";
 
 // Run with node scripts/bench-groups.ts [board size] [members]. No DOM, raster or file IO.
@@ -37,6 +39,24 @@ for(let i=-5;i<samples;i++){
   measure("lock",()=>editor.setBoardLocks(editor.selectedIds,true),i);
   measure("unlock",()=>editor.unlockAll(),i);
   if(groupUnit(editor.doc,group)!==unit)throw new Error("Invalidated group index");
+  for(const mode of ["scale","rotate"] as const){
+    const frame=editor.groupFrame(group,()=>scene.selectedBounds(unit))!;
+    const resize=mode==="scale",start=resize?cornerPoint(frame,"se"):rotationHandle(frame,camera).knob;
+    const pivot=resize?cornerPoint(frame,"nw"):center(frame);
+    editor.down(2,"mouse",start,group,false,false,resize?
+      {id:group,groupBox:frame,corner:"se",lockRatio:true}:{id:group,groupBox:frame,rotate:true});
+    let end=start;
+    for(let j=1;j<=5;j++){
+      end=similarity(pivot,resize?0:j*.05,resize?1-.05*j:1,pivot).point(start);
+      measure(mode+"Preview",()=>{
+        editor.move(2,end);
+        return !!scene.overlay(editor.preview,viewport).size;
+      },i);
+    }
+    measure(mode+"Commit",()=>editor.up(2,end),i);
+    if(!editor.history.past.at(-1)?.forward.updated.length)throw new Error(mode+" was not committed");
+    editor.undo();
+  }
   editor.down(1,"mouse",{x:0,y:0},picked[0],false);
   editor.move(1,{x:10,y:10},false,true);
   for(let j=1;j<=5;j++)measure("preview",()=>{

@@ -1,3 +1,4 @@
+import {center,orientChild} from "../core/similarity.ts";
 import {localPoint,localRect,placeTopics,topicPlacement} from "./topic-placement.ts";
 import {SceneGrid} from "./spatial-grid.ts";
 import {connectorArrows} from "./connector-arrows.ts";
@@ -70,7 +71,7 @@ const makeBox = (at:Point,width:number,height:number):Box => ({ at,width,height,
 export function attachmentDownloadBox(item:AttachmentObject):Box{
   const height=filePreview(item)?FILE_HEADER:item.height;
   const size=Math.min(34,height*.68,item.width*.24),margin=Math.min(10,item.width*.06);
-  return makeBox(point(item.at.x+item.width-size-margin,item.at.y+(height-size)/2),size,size);
+  return orientChild(item,makeBox(point(item.at.x+item.width-size-margin,item.at.y+(height-size)/2),size,size));
 }
 
 function withinShape(shape:ShapeObject,x:number,y:number,width:number,height:number):Box{
@@ -111,7 +112,7 @@ export function flowLabelBox(shape:ShapeObject):Box{
 export function topicLabelBox({topic,box,depth,checkLabelWidth,timelineDateHeight=0}:LocalTopic,scale=1):Box{
   const completed=checkLabelWidth!==undefined,check=completed?TOPIC_CHECK_SPACE*scale:0;
   const x=topicHorizontalPadding(topic.appearance?.width,depth,completed)*scale,y=topicTier(depth).padY*scale;
-  return makeBox(point(box.at.x+x+check,box.at.y+y),box.width-2*x-check,box.height-2*y-timelineDateHeight);
+  return orientChild(box,makeBox(point(box.at.x+x+check,box.at.y+y),box.width-2*x-check,box.height-2*y-timelineDateHeight));
 }
 function topicColors(theme:string|undefined,workspace:WorkspaceTheme,slot:number,depth:number,noFrame:boolean,style?:TopicAppearance){
   const palette=mindPalette(theme,workspace),branch=palette.branches[slot%palette.branches.length];
@@ -169,8 +170,12 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
   const groups: DrawGroup[] = [];
   const ordered=ids ?? (preview?.extra?.length ? [...doc.order,...preview.extra] : doc.order);
   for (const id of ordered) {
-    const object = preview?.objects.get(id) ?? doc.objects[id];
-    if(!object)continue;
+    const source=lookup(id);
+    if(!source)continue;
+    // Lay out cells and file controls once in their own axes. Preserve the
+    // local geometry for rendering, and expose projected bounds for queries.
+    const oriented=(source.kind==="table"||source.kind==="attachment")&&source.rotation!==0;
+    const object=oriented?{...source,rotation:0}:source;
     const items: Primitive[] = [], picks: Pick[] = [];
     let bounds: Bounds|undefined;
     const box = (range:Box, shape:ShapeKind, radius:number, fill:string, stroke:string, strokeWidth?:number,underline?:Underline,
@@ -231,7 +236,7 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
         color:canvasThemes.light.mutedInk,darkColor:canvasThemes.dark.mutedInk});
     } else if (object.kind === "mindmap") {
       const local:readonly PaintedTopic[]=preview?.topicLayouts?.get(id)??layoutMap(object),cached=topicGeometry.get(local);
-      if(cached?.id===id&&cached.theme===object.theme&&cached.skin===object.skin&&cached.colors===object.branchColors){groups.push(placeTopics(cached.group,object.origin));continue;}
+      if(cached?.id===id&&cached.theme===object.theme&&cached.skin===object.skin&&cached.colors===object.branchColors){groups.push(placeTopics(cached.group,object.origin,object.boardTransform));continue;}
       const light=mindPalette(object.theme),dark=mindPalette(object.theme,"dark");
       const matrixScopes:{rootId:Id;layout:MatrixLayout;offset:Point}[]=[];
       for(const scope of layoutGroups(object,local)){
@@ -323,7 +328,7 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
       if(bounds){
         const group={id,items,picks,bounds,topicCount,topicIds};
         if(matrixScopes.length)registerMatrixPicks(group,matrixScopes);
-        topicGeometry.set(local,{id,theme:object.theme,skin:object.skin,colors:object.branchColors,group});groups.push(placeTopics(group,object.origin));
+        topicGeometry.set(local,{id,theme:object.theme,skin:object.skin,colors:object.branchColors,group});groups.push(placeTopics(group,object.origin,object.boardTransform));
       }
       continue;
     } else if (object.kind === "table") {
@@ -373,7 +378,11 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
       const asset=doc.assets[object.assetId];
       if(!isImageAsset(asset))items.push({kind:"text",at:point(left,y+header*.69),text:attachmentSizeLabel(asset.byteLength),
         color:"#52677f",darkColor:"#b0c6e1",size:Math.min(11,header*.23),weight:500,align:"left"});
-      if(preview&&bounds){groups.push({id,items,picks,bounds,filePreview:preview.box});continue;}
+      if(preview&&bounds){
+        const group={id,items,picks,bounds,filePreview:preview.box};
+        groups.push(oriented?placeTopics(group,center(source),{rotation:source.rotation,scale:1},center(source)):group);
+        continue;
+      }
     } else {
       const range = object;
       items.push({kind:"image",box:range,assetId:object.assetId,...(object.shadow===false?{shadow:false as const}:{})});
@@ -384,7 +393,7 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
       const group={id,items,picks,bounds};
       if(object.kind==="connector"&&items[0]?.kind==="path"&&items[1]?.kind==="text")
         registerConnectorLabel(group,items[0],items[1]);
-      groups.push(group);
+      groups.push(oriented?placeTopics(group,center(source),{rotation:source.rotation,scale:1},center(source)):group);
     }
   }
   return groups;
@@ -423,7 +432,9 @@ export function hitDetail(scene:Scene, world:Point,tolerance:number,zoom=1):Scen
       const index=near?near[n-1-j]:picks.length-1-j,target=picks[index];
       if ("box" in target ? hitShape(point,target.box,target.shape) : "ink" in target ? hitInk(target.ink,point,tolerance) :
         "segments" in target ? closestSegment(target.segments,point,tolerance+target.hitPad)!==undefined||target.filled&&insideVector(target.segments,point) : target.points.some((b,index) => index > 0 && nearSegment(point,target.points[index-1],b)<=tolerance+(target.hitPad??0)))
-        return {group,target,topicId:source.topicIds?.[index],origin:pose?.origin};
+        return pose?.origin.transform&&"box" in target?
+          {group,target:{...target,box:pose.origin.transform.box(target.box)},topicId:source.topicIds?.[index]}:
+          {group,target,topicId:source.topicIds?.[index],origin:pose?.origin};
     }
   }
 }

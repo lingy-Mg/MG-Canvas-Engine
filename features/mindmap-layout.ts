@@ -1,3 +1,4 @@
+import {similarity} from "../core/similarity.ts";
 import {MAX_TOPIC_LENGTH} from "./plain-text.ts";
 import {estimatedTextWidth,graphemePrefix,normalizeBreaks,textRows} from "./text-layout.ts";
 import {inkWidth,nodeFont,topicMeasureContext} from "../platform/text-metrics.ts";
@@ -60,7 +61,13 @@ export function topicUnderlined(layout:MindMap["layout"],depth:number):boolean{
 export function topicCornerRadius(map:MindMap,row:LocalTopic):number{
   return map.skin==="square"?2:map.skin==="capsule"?row.box.height/2:(row.depth===0?12:8)*(map.scale??1);
 }
+export function mapLocalPoint(map:MindMap,p:Point):Point{
+  const t=map.boardTransform;
+  return t?similarity(map.origin,t.rotation,t.scale).local(p):{x:p.x-map.origin.x,y:p.y-map.origin.y};
+}
 export function topicWorldBox(map:MindMap,box:Box):Box{
+  const t=map.boardTransform;
+  if(t)return similarity(map.origin,t.rotation,t.scale).box(box);
   return {...box,at:point(box.at.x+map.origin.x,box.at.y+map.origin.y)};
 }
 function size(topic:Topic,depth:number,completed:boolean,context?:CanvasRenderingContext2D):TopicSize{
@@ -228,14 +235,19 @@ export function layoutIndex(rows:readonly LocalTopic[]):ReadonlyMap<Id,LocalTopi
 }
 export function topicBox(map:MindMap,id:Id,rows=layoutMap(map)):LocalTopic|undefined{
   const row=layoutIndex(rows).get(id);
-  if(row)return {...row,box:topicWorldBox(map,row.box)};
+  if(row){
+    const k=map.boardTransform?.scale??1;
+    return {...row,box:topicWorldBox(map,row.box),...(k===1?{}:{fontSize:row.fontSize*k,
+      ...(row.timelineDateHeight?{timelineDateHeight:row.timelineDateHeight*k}:{})})};
+  }
 }
 export function topicTableSource(rows:readonly LocalTopic[],row:LocalTopic):LocalTopic|undefined{
   const root=row.scopeRoot?layoutIndex(rows).get(row.scopeRoot):rows[0];
   if(root?.treeTableLayout)return root;
 }
 export function topicAt(map:MindMap,point:Point,margin=0,locals=layoutMap(map)):{topicId:Id;box:Box;columnId?:Id}|undefined{
-  const x=point.x-map.origin.x,y=point.y-map.origin.y;
+  const {x,y}=mapLocalPoint(map,point);
+  margin/=map.boardTransform?.scale??1;
   for(let i=locals.length-1;i>=0;i--){
     const row=locals[i],{topic,box}=row;
     if(y>=box.at.y-margin&&y<=box.at.y+box.height+margin){

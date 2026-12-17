@@ -546,15 +546,18 @@ test("a busy editor defers commits in order and cancels all pending work on clos
   assert.equal(calls.length,15);
 });
 
-test("the geometry fast path cannot rotate an attachment or publish an invalid size",()=>{
+test("the geometry fast path rejects malformed attachment angles and invalid dimensions",()=>{
   const {host,main,a}=room(true);
   assert.ok(commitCanvasFiles(main.editor,main.vault(),[{name:"会议.txt",bytes:new Uint8Array([1])}],origin,main.editor.generation));
   const current=host.local()!,doc=main.editor.doc;
   const attachment=doc.objects[doc.order.at(-1)!];
   assert.equal(attachment.kind,"attachment");
-  for(const item of [{...attachment,rotation:.5},{...a,width:0},{...a,at:{x:1.3,y:2}}]){
+  for(const item of [{...attachment,rotation:NaN},{...a,width:0},{...a,at:{x:1.3,y:2}}]){
     const edit={kind:"edit" as const,ticket:1,base:current.seq,delta:{put:[item],remove:[],drop:[],assets:[]},files:{}};
     assert.equal(host.receive(1,wire(edit),true).kind,"reject");
     assert.equal(main.editor.doc,doc);
   }
+  const rotated={...attachment,rotation:Math.PI/4};
+  accept(host,{kind:"edit",ticket:2,base:current.seq,delta:{put:[rotated],remove:[],drop:[],assets:[]},files:{}});
+  assert.deepEqual(main.editor.doc.objects[attachment.id],rotated);
 });

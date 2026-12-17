@@ -12,7 +12,7 @@ export type ResizeSide="n"|"e"|"s"|"w";
 export type ResizeHandle="nw"|"ne"|"sw"|"se"|ResizeSide;
 export type Resizable=Extract<BoardObject,{kind:"shape"|"image"|"table"|"section"|"attachment"}>;
 export type ResizeOptions=Readonly<{id:Id;corner:ResizeHandle;lockRatio:boolean}>;
-export type BoxHandle=ResizeOptions|Readonly<{id:Id;rotate:true}>|Readonly<{id:Id;textEdge:TextEdge}>|Readonly<{id:Id;divider:TableDivider}>;
+export type BoxHandle=(ResizeOptions&{groupBox?:Box})|Readonly<{id:Id;rotate:true;groupBox?:Box}>|Readonly<{id:Id;textEdge:TextEdge}>|Readonly<{id:Id;divider:TableDivider}>;
 export const RESIZE_CORNERS:readonly ResizeHandle[]=["nw","ne","sw","se"];
 export const resizable=(item:BoardObject|undefined):item is Resizable=>item?.kind==="shape"||item?.kind==="image"||item?.kind==="table"||item?.kind==="section"||
   item?.kind==="attachment"&&!!previewFormat(item.name);
@@ -30,6 +30,7 @@ export function cornerPoint(box:Box,corner:ResizeHandle,other=false):Point{
 type GripBox=Box&{kind?:string;content?:unknown;contour?:Pick<Box,"width"|"height">};
 export function sideGrips(box:GripBox,camera:Camera){
   const grips=[];
+  if(box.kind==="group")return grips;
   for(const side of ["n","e","s","w"] as const){
     const {x,y}=signs(side),horizontal=x!==0;
     if(horizontal&&box.kind==="text")continue;

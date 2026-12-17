@@ -50,6 +50,9 @@ test("a locked flow group can be copied atomically with fresh group and endpoint
   const {editor:e}=setup({...doc,objects:{...doc.objects,internal:{...internal,waypoints:[]}}});
   e.select("a");const originals=e.doc,sourceIds=originals.order.filter(id=>e.selectedIds.includes(id));
   assert(e.setLayerLocks(e.selectedIds,true));copyDown(e,"a");
+  e.move(1,point(150,-20),false,true);assert(e.preview);
+  const outlines=new Set(e.preview.ids.map(id=>e.outlineGroup(id)));
+  assert.equal(outlines.size,1);assert(!outlines.has(undefined));
   e.up(1,point(305,-40),undefined,false,true);
   const ids=e.doc.order.slice(originals.order.length),map=new Map(sourceIds.map((old,i)=>[old,ids[i]]));
   assert.equal(ids.length,sourceIds.length);assert.deepEqual(new Set(e.selectedIds),new Set(ids));

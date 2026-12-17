@@ -1,7 +1,7 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {assertDocument,MAX_GROUP_DEPTH} from "../core/document.ts";
+import {assertDocument,MAX_GROUP_DEPTH,resolveEndpoint} from "../core/document.ts";
 import type {BoardDocument,Id} from "../core/document.ts";
 import {flowGroupOf,groupUnit,selectionGroupOf} from "../core/flow-groups.ts";
 import {dispatch,validatedGeometry} from "../core/history.ts";
@@ -9,7 +9,12 @@ import {captureClipboard,decodeClipboard,duplicateClipboardSelection,encodeClipb
 import {applyRevision,revisionBetween} from "../core/revision.ts";
 import {readBoardContext} from "../features/board-context.ts";
 import {canArrange} from "../features/arrange.ts";
-import {createTable} from "../features/table.ts";
+import {localToWorld,gridPoint,worldToScreen} from "../core/geometry.ts";
+import {center,similarity} from "../core/similarity.ts";
+import {cornerPoint,rotationHandle} from "../session/resize.ts";
+import {hitDetail} from "../scene/board.ts";
+import {topicBox} from "../features/mindmap-layout.ts";
+import {cellAt,createTable} from "../features/table.ts";
 import {deleteBoardSelection} from "../features/flow.ts";
 import {AssetVault} from "../features/image-assets.ts";
 import {createSection} from "../features/sections.ts";
@@ -174,6 +179,130 @@ test("group member conversion preserves the enclosing group and member identity"
   assert.equal(convertMarkdownToMindMap(e,map)?.mapId,map);assert.equal(flowGroupOf(e.doc,map),g);
 });
 
+function handles(e:EditorSession){
+  const id=e.transformableGroup;assert(id);
+  const frame=e.groupFrame(id,()=>new SceneProjection(e.doc).selectedBounds(e.selectedIds));
+  assert(frame);return {id,frame};
+}
+function gesture(e:EditorSession,mode:"scale"|"rotate",value:number,type="mouse"){
+  const {id,frame}=handles(e),scale=mode==="scale";
+  const pivot=scale?cornerPoint(frame,"nw"):center(frame);
+  const start=scale?worldToScreen(cornerPoint(frame,"se"),e.camera):rotationHandle(frame,e.camera).knob;
+  const axis=worldToScreen(pivot,e.camera);
+  const end=similarity(axis,scale?0:value,scale?value:1,axis).point(start);
+  e.down(1,type,start,id,false,false,scale?{id,groupBox:frame,corner:"se",lockRatio:true}:{id,groupBox:frame,rotate:true});
+  assert(e.groupTransform);
+  return {start,end,pivot};
+}
+function near(actual:number,expected:number){assert(Math.abs(actual-expected)<1e-7,actual+" ≠ "+expected);}
+
+test("group scaling fixes the opposite corner, scales styles and pins once, and rotation survives moves, locks and redo",()=>{
+  const e=new EditorSession(mixed,{offset:p(55,-18),zoom:1.75});
+  const child=group(e,a,note),top=group(e,b,a,line);
+  const before=e.doc,n=e.history.past.length;
+  const {pivot,start,end}=gesture(e,"scale",1.5);
+  e.move(1,start);assert(!e.preview);
+  e.move(1,end);const preview=e.preview;assert(preview);assert.equal(e.doc,before);
+  e.move(1,start);assert(!e.preview);
+  e.move(1,end);assert.deepEqual(e.preview,preview);
+  e.up(1,end);
+  assert.equal(e.history.past.length,n+1);assert.equal(e.history.past.at(-1)?.kind,"geometry");
+  assert.equal(e.selectedGroup,top);assert.equal(flowGroupOf(e.doc,a),child);
+  const fixed=cornerPoint(handles(e).frame,"nw");near(fixed.x,pivot.x);near(fixed.y,pivot.y);
+  const shape=e.doc.objects[a],text=e.doc.objects[note],link=e.doc.objects[edge],free=e.doc.objects[line];
+  assert(shape.kind==="shape"&&text.kind==="text"&&link.kind==="connector"&&free.kind==="connector"&&free.from.kind==="free");
+  assert.equal(shape.width,180);assert.equal(shape.cornerRadius,12);assert.equal(text.fontSize,24);
+  const m=similarity(pivot,0,1.5,pivot);
+  assert.deepEqual(link.waypoints,mixed.objects[edge].waypoints.map(q=>gridPoint(m.point(q))));
+  assert.deepEqual(free.from.point,gridPoint(m.point(mixed.objects[line].from.point)));
+  const scaled=e.doc,turn=gesture(e,"rotate",.48);
+  e.move(1,turn.end,false);near(e.groupTransform!.angle,.48);
+  e.move(1,turn.end,true);near(e.groupTransform!.angle,Math.PI/6);
+  e.up(1,turn.end,undefined,true);assertDocument(e.doc);
+  const rotated=e.doc,box=handles(e).frame;near(box.rotation,Math.PI/6);
+  const node=rotated.objects[a];assert(node.kind==="shape");near(node.rotation,Math.PI/6);
+  e.undo();assert.deepEqual(e.doc,scaled);near(handles(e).frame.rotation,0);
+  e.redo();assert.deepEqual(e.doc,rotated);near(handles(e).frame.rotation,Math.PI/6);
+  assert(e.setBoardLocks([note],true));assert(!e.transformableGroup);
+  assert(e.unlockAll());near(handles(e).frame.rotation,Math.PI/6);
+  assert(e.moveSelection(p(7,9)));const moved=handles(e).frame;
+  near(moved.at.x,box.at.x+7);near(moved.at.y,box.at.y+9);near(moved.rotation,box.rotation);
+  e.setLayerVisibility([note],false);assert(!e.transformableGroup);
+});
+
+test("a rotated mixed group reopens with editable cell and topic hits, bezier handles and ink pressure",async()=>{
+  const e=session(fixture.document),v=new AssetVault(fixture.assets),base=createTable(p(2300,100));
+  const table={...base,cells:[[{text:"甲",style:{fontSize:24}},{text:"乙"}],base.cells[1]]};
+  assert(e.commitEdit({label:"table",patches:[{op:"putObject",value:table}]},e.generation));
+  const tree="mind-booking",ink="sample-ink",path="closed-path";
+  const id=group(e,"qa-picture",ink,path,tree,table.id);
+  const before=e.doc,scale=gesture(e,"scale",.75);e.up(1,scale.end);
+  const turn=gesture(e,"rotate",Math.PI/2);e.up(1,turn.end);
+  assertDocument(e.doc);assert.equal(e.history.past.at(-1)?.kind,"geometry");
+  const after=e.doc,curve=after.objects[path],stroke=after.objects[ink],prior=before.objects[ink];
+  assert(curve.kind==="path"&&stroke.kind==="ink"&&prior.kind==="ink");
+  assert.notDeepEqual(curve.vertices,(before.objects[path] as typeof curve).vertices);
+  assert.notDeepEqual(curve.curves,(before.objects[path] as typeof curve).curves);
+  assert.deepEqual(stroke.samples.map(s=>s[2]),prior.samples.map(s=>s[2]));
+  near(stroke.baseWidth,prior.baseWidth*.75);
+  for(const saved of [decodeProject(encodeProject(after,v,{},"editable")),await readProjectInput(await encodeProjectArchive(after,v))]){
+    assert.deepEqual(saved.document,structuredClone(after));
+    const reopened=session(saved.document);reopened.select(table.id);assert.equal(reopened.selectedGroup,id);
+    assert(reopened.ungroupSelection());
+    const grid=reopened.doc.objects[table.id],mind=reopened.doc.objects[tree];
+    assert(grid.kind==="table"&&mind.kind==="mindmap");
+    near(grid.rotation,Math.PI/2);assert.equal(grid.cells[0][0].style?.fontSize,18);
+    const hit=localToWorld(p(grid.width*.75,grid.height*.25),grid);
+    assert.deepEqual(cellAt(grid,hit),{row:0,col:1});
+    const scene=new SceneProjection(reopened.doc).all();
+    assert.equal(hitDetail(scene,hit,0)?.group.id,table.id);
+    near(mind.boardTransform!.scale,.75);near(mind.boardTransform!.rotation,Math.PI/2);
+    const row=topicBox(mind,mind.rootId)!;near(row.box.rotation,Math.PI/2);
+    assert.equal(hitDetail(scene,center(row.box),0)?.topicId,mind.rootId);
+  }
+});
+
+test("group gestures discard cancelled previews and a second touch takes over without writing history",()=>{
+  const e=session();group(e,a,b);const old=e.history;
+  const turn=gesture(e,"rotate",1);e.move(1,turn.end);assert(e.preview);e.pointerCancelled(1);
+  assert(!e.preview);assert.equal(e.history,old);near(handles(e).frame.rotation,0);
+  const touch=gesture(e,"scale",.5,"touch");e.move(1,touch.end);assert(e.preview);
+  e.down(2,"touch",p(0,80),undefined,false);assert(!e.preview);assert(!e.groupTransform);
+  e.up(2,p(0,80));e.up(1,touch.end);assert.equal(e.history,old);
+});
+
+test("rotating a path keeps a crossing connector attached, respects its lock and leaves its far end and pins in place",()=>{
+  const e=session(fixture.document),path="open-path";
+  const wire={...mixed.objects[edge],id:"cross",from:{kind:"anchor" as const,objectId:path,relative:p(25,17)},
+    to:{kind:"free" as const,point:p(800,90)},waypoints:[p(700,40)]};
+  assert(e.commitEdit({label:"wire",patches:[{op:"putObject",value:wire}]},e.generation));
+  group(e,path,"qa-label");
+  assert(!e.selectedIds.includes(wire.id));
+  const at=resolveEndpoint(e.doc,wire.from)!;
+  const {id,frame}=handles(e),start=rotationHandle(frame,e.camera).knob;
+  assert(e.setBoardLocks([wire.id],true));const old=e.doc;
+  e.down(1,"mouse",start,id,false,false,{id,groupBox:frame,rotate:true});
+  e.up(1,p(50,130));assert.equal(e.doc,old);
+  assert(e.unlockAll());const turn=gesture(e,"rotate",.7);e.up(1,turn.end);
+  assert.equal(e.history.past.at(-1)?.kind,"geometry");
+  const next=e.doc.objects[wire.id];assert(next.kind==="connector");
+  const actual=resolveEndpoint(e.doc,next.from)!,expected=similarity(turn.pivot,.7,1,turn.pivot).point(at);
+  near(actual.x,expected.x);near(actual.y,expected.y);
+  assert.deepEqual(next.to,wire.to);assert.deepEqual(next.waypoints,wire.waypoints);assertDocument(e.doc);
+});
+
+test("incremental group validation rejects corrupt paint, fonts, dimensions and mind map transforms atomically",()=>{
+  const e=session();group(e,a,note,map,b);
+  const old=e.history,s=mixed.objects[a],tree=mixed.objects[map];
+  for(const value of [{...s,strokeWidth:NaN},{...s,labelFontSize:-1},{...s,cornerRadius:Infinity},
+    {...s,strokeWidth:1,width:0},{...mixed.objects[note],fontSize:0},{...mixed.objects[edge],strokeWidth:1000},
+    ...[{scale:0,rotation:0},{scale:101,rotation:0},{scale:1,rotation:NaN},{scale:1,rotation:0,extra:true}].map(boardTransform=>({...tree,boardTransform}))]){
+    const patches=[{op:"putObject" as const,value}];
+    assert(!validatedGeometry(e.doc,patches));assert.throws(()=>dispatch(old,{label:"invalid",patches}));
+    assert.equal(e.history,old);
+  }
+});
+
 test("geometry reuse permits moving free ends and pins, never invalid coordinates or a new binding",()=>{
   const e=session();group(e,a,b,line);const old=e.doc;
   assert(e.moveSelection(p(10,12)));assert.equal(e.history.past.at(-1)?.kind,"geometry");
@@ -200,7 +329,12 @@ test("a large moving group resolves connector labels exactly as a fresh projecti
     e.move(1,p(685,13),false,true);assert(e.preview);
     const overlay=scene.overlay(e.preview);assert(overlay.size>=ids.length);
     const objects={...start.objects,...Object.fromEntries(e.preview.objects)};
-    assert.deepEqual(scene.all(overlay),new SceneProjection({...start,objects}).all());
+    const fresh=new SceneProjection({...start,objects});
+    assert.deepEqual(scene.all(overlay),fresh.all());
+    for(const view of [{min:p(650,15),max:p(900,110)},{min:p(-50,0),max:p(500,410)}]){
+      const windowed=scene.overlay(e.preview,view);
+      assert.deepEqual(scene.query(view,windowed),fresh.query(view));
+    }
     if(cancel)e.pointerCancelled(1);
     else{
       e.up(1,p(685,13),undefined,false,true);

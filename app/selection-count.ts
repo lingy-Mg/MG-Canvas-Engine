@@ -2,7 +2,7 @@ import type {Rect} from "../core/geometry.ts";
 import type {ScreenArea} from "./text-format-bar.ts";
 
 /** Use the painted frame in CSS pixels, including its screen-space padding. */
-export function placeSelectionCount(label:HTMLElement,frame:Rect,count:number,viewport:ScreenArea,origin:DOMRect,controls:readonly (HTMLElement|null)[],actions?:HTMLElement){
+export function placeSelectionCount(label:HTMLElement,frame:Rect,count:number,viewport:ScreenArea,origin:DOMRect,controls:readonly (HTMLElement|null)[],actions?:HTMLElement,knob?:{x:number;y:number}){
   if(count<2&&!actions||frame.max.x<viewport.left||frame.min.x>viewport.right||frame.max.y<viewport.top||frame.min.y>viewport.bottom){
     label.hidden=true;if(actions)actions.hidden=true;return;
   }
@@ -13,8 +13,8 @@ export function placeSelectionCount(label:HTMLElement,frame:Rect,count:number,vi
   const clamp=(value:number,min:number,max:number)=>Math.max(min,Math.min(value,max));
   const fitX=(x:number)=>clamp(x,viewport.left+gap,viewport.right-w-gap);
   const fitY=(y:number)=>clamp(y,viewport.top+gap,viewport.bottom-h-gap);
-  const left=fitX(frame.min.x),above=fitY(frame.min.y-h-gap);
-  const obstacles:ScreenArea[]=[];
+  const left=fitX(frame.min.x),above=fitY(frame.min.y-h-(knob?10:gap));
+  const obstacles:ScreenArea[]=knob?[{left:knob.x-18,top:knob.y-18,right:knob.x+18,bottom:knob.y+18}]:[];
   for(const el of controls){
     if(!el||el.hidden)continue;
     const box=el.getBoundingClientRect();
@@ -46,7 +46,7 @@ export function placeSelectionCount(label:HTMLElement,frame:Rect,count:number,vi
   // Interactive controls must never cover a member or a handle. Move to
   // another side or yield to the context menu on a crowded viewport.
   const align=clamp(frame.min.x,viewport.left+gap,viewport.right-aw-gap);
-  const top=frame.min.y-ah-7,bottom=frame.max.y+7;
+  const gapToFrame=knob?14:7,top=frame.min.y-ah-gapToFrame,bottom=frame.max.y+gapToFrame;
   const side=clamp(frame.min.y,viewport.top+gap,viewport.bottom-ah-gap);
   const points=[[count>=2?x+w+6:align,top],[align,bottom],[frame.max.x+7,side],[frame.min.x-aw-7,side],
     [align,top-(count>=2?h+gap:0)]];

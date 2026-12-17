@@ -438,6 +438,8 @@ node scripts/mgcanvas.mjs png --file $board --id flow-submit --scale 2 --out "$o
 
 ## 分组与工程锁定
 
+拖角柄等比缩放、拖圆柄旋转整组属于画布界面手势。保存后各成员已包含变换结果。回写时保留脑图的 `boardTransform` 和表格、文件对象的 `rotation`。磁盘批次和实时 MCP 没有整组缩放或旋转命令。
+
 磁盘和授权页面的 `apply` 都接受以下操作。先用 `inspect` 读取修订、现有组和对象。下例每行是一个独立批次的 `operations` 数组，每次成功后使用新的修订。示例假设画板已有 `a`、`b` 和 `picture`。
 
 ```jsonl

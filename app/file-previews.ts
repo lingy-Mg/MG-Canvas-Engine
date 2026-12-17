@@ -1,3 +1,4 @@
+import {worldToLocal} from "../core/geometry.ts";
 import type {BoardDocument,Id} from "../core/document.ts";
 import type {Box,Point} from "../core/geometry.ts";
 import {clampScroll,pageLayout,previewFormat,type PreviewFormat} from "../features/file-preview.ts";
@@ -11,7 +12,7 @@ type Entry={
   source?:PreviewSource;pages:Map<number,PageBitmap|null>;width:number;busy?:boolean;error?:string;
 };
 type Hit={entry:Entry;layout:ReturnType<typeof pageLayout>;track:boolean;y:number};
-type Drag={id:number;type:string;current:Point;entry:Entry;start:number;factor:number;position:number};
+type Drag={id:number;type:string;current:Point;entry:Entry;start:Point;factor:number;position:number};
 const MAX_READERS=12,MAX_JOBS=2;
 
 const failure=(format:PreviewFormat)=>format==="ai"?"无法预览，请用 AI 另存为 PDF 兼容文件":
@@ -121,7 +122,7 @@ export class FilePreviews{
   hit(group:DrawGroup|undefined,point:Point):Hit|undefined{
     const box=group?.filePreview,entry=group&&this.active.get(group.id);
     if(!box||!entry?.source||entry.source.count<=1)return;
-    const x=point.x-box.at.x,y=point.y-box.at.y;
+    const {x,y}=worldToLocal(point,box);
     if(x<0||x>box.width||y<0||y>box.height)return;
     const layout=pageLayout(box,entry.source,entry.position);
     return {entry,layout,track:x>=layout.available,y};
@@ -135,13 +136,15 @@ export class FilePreviews{
     const {entry,layout,track,y}=hit;
     const travel=entry.box.height-layout.thumb;
     if(track&&(y<layout.thumbY||y>layout.thumbY+layout.thumb))this.scroll(entry,(y-layout.thumb/2)/travel);
-    this.drag={id,type,current:point,entry,start:point.y,position:entry.position,factor:(track?1/travel:-1/layout.range)/zoom};
+    this.drag={id,type,current:point,entry,start:point,position:entry.position,factor:(track?1/travel:-1/layout.range)/zoom};
   }
   move(id:number,point:Point){
     const drag=this.drag;
     if(!drag||drag.id!==id)return false;
     drag.current=point;
-    this.scroll(drag.entry,drag.position+(point.y-drag.start)*drag.factor);
+    const angle=drag.entry.box.rotation;
+    const dy=(point.y-drag.start.y)*Math.cos(angle)-(point.x-drag.start.x)*Math.sin(angle);
+    this.scroll(drag.entry,drag.position+dy*drag.factor);
     return true;
   }
 }

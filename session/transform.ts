@@ -8,7 +8,7 @@ import {incidentConnectorIds} from "../core/history.ts";
 type MovingPins=Readonly<{from:boolean;to:boolean;waypoints:ReadonlySet<number>}>;
 export type MovePlan = Readonly<{ movers: readonly BoardObject[]; connectors: readonly Connector[];partialRoutes?:ReadonlyMap<Id,MovingPins> }>;
 export type MovePreview = Readonly<{ ids: readonly Id[]; objects: ReadonlyMap<Id, BoardObject> }>;
-export type ObjectCopies = MovePreview & {groupPatch?:Extract<Patch,{op:"setFlowGroups"}>};
+export type ObjectCopies = MovePreview & {outlineGroups?:ReadonlyMap<Id,Id>;groupPatch?:Extract<Patch,{op:"setFlowGroups"}>};
 const shifted=(p:Point,d:Point):Point=>({x:p.x+d.x,y:p.y+d.y});
 
 export function objectOrigin(object:BoardObject):Point|undefined {

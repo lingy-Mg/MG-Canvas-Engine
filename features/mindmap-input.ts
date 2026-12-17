@@ -5,7 +5,7 @@ import type { Id,MindMap } from "../core/document.ts";
 import type { EditorSession } from "../session/editor.ts";
 import { getMap,newMindDraft,parentIndex,planPrimaryDrop,planTopicMoves,revealTopicPath,selectedBranchRoots,visibleTopic } from "./mindmap.ts";
 import type { TopicDraft,TopicDrop,TopicRef } from "./mindmap.ts";
-import { DEFAULT_TOPIC_GAP,layoutIndex,layoutMap,topicAt,topicBox,topicStructureView } from "./mindmap-layout.ts";
+import { DEFAULT_TOPIC_GAP,layoutIndex,layoutMap,mapLocalPoint,topicAt,topicBox,topicStructureView } from "./mindmap-layout.ts";
 import type {LocalTopic} from "./mindmap-layout.ts";
 
 type Pointer={id:number;type:string;start:Point;current:Point;generation:symbol;ref?:TopicRef;map?:MindMap;branches?:readonly Id[];moving:boolean;additive?:boolean};
@@ -74,7 +74,8 @@ function rowDropAxis(map:MindMap,row:LocalTopic|undefined):DropAxis{
 }
 
 function topicDropAt(map:MindMap,rows:readonly LocalTopic[],id:Id,branches:readonly Id[],world:Point,zoom:number,primary:boolean):TopicDrop|undefined{
-  const index=layoutIndex(rows),x=world.x-map.origin.x,y=world.y-map.origin.y;
+  const index=layoutIndex(rows),{x,y}=mapLocalPoint(map,world);
+  zoom*=map.boardTransform?.scale??1;
   const source=index.get(id);
   if(!source)return;
   const hit=topicAt(map,world,0,rows);
@@ -82,7 +83,7 @@ function topicDropAt(map:MindMap,rows:readonly LocalTopic[],id:Id,branches:reado
   const side=Math.abs(x)<6/zoom?source.side:x<0?"left":"right";
   if(hit&&!(primary&&hit.topicId===map.rootId)){
     const target=index.get(hit.topicId),axis=rowDropAxis(map,target);
-    const size=axis==="x"?hit.box.width:hit.box.height,offset=world[axis]-hit.box.at[axis],band=Math.min(size*.25,12/zoom);
+    const local=target?.box??hit.box,size=axis==="x"?local.width:local.height,offset=(axis==="x"?x:y)-local.at[axis],band=Math.min(size*.25,12/zoom);
     let place:TopicDrop["place"]="child";
     if(hit.topicId!==map.rootId){
       if(offset<=band)place="before";

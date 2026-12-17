@@ -118,6 +118,8 @@ PDF、PSD、AI、DOCX、XLSX、PPTX、CSV、TSV 和 TXT 的文件框使用 `atta
 
 分组可以嵌套，如 `"groups":{"steps":["a","b"],"page":["steps","photo"]}`。每组至少含两个对象或子组，每个成员只有一个直接父组。区域框、绑定线不写入成员表。修改组内对象要带直接父组的 `group`。磁盘 `groups` 批次操作会替换全部分组，先回读并保留原有组。确认 `tools` 支持后，按明确要求用单独的 `[{"op":"setLocked","ids":["photo"],"locked":true}]` 批次锁定对象，解锁改为 `false`。操作只作用于列出的对象 ID。新建易读工程也可写 `"lockedIds":["photo"]`。实时 MCP 的 `canvas_edit` 不提供工程锁定操作。
 
+整组缩放与旋转由画布手柄完成，结果保存在各个成员上。回写已有文件时保留表格和文件对象的 `rotation`、脑图的 `boardTransform`，不要重复变换成员或内部拐点。
+
 最小可编辑流程可直接将下面的内容保存为 `.mgcanvas`。连接线的字符串简写从普通形状的东端口接到另一形状的西端口。改用其他端口或接入脑图主题时，写完整的锚点对象。
 
 ```json

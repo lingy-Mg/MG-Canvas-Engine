@@ -44,9 +44,11 @@ export function hitMatrix(scene:Scene,world:Point,front?:SceneHit):MatrixTarget|
       const rowSlot=rowSlots[row-1];
       if(column===0){
         const {title,fontSize}=layout.labels[row-1];
-        const at={x:columns[0]+offset.x+(pose?.origin.x??0),y:rows[row]+offset.y+(pose?.origin.y??0)};
-        const box={at,width:columns[1]-columns[0],height:rows[row+1]-rows[row],rotation:0};
-        return {kind:"row",mapId,rootId,rowSlot,box,fontSize,title};
+        const transform=pose?.origin.transform;
+        const at={x:columns[0]+offset.x,y:rows[row]+offset.y};
+        const local={at,width:columns[1]-columns[0],height:rows[row+1]-rows[row],rotation:0};
+        const box=transform?transform.box(local):{...local,at:{x:at.x+(pose?.origin.x??0),y:at.y+(pose?.origin.y??0)}};
+        return {kind:"row",mapId,rootId,rowSlot,box,fontSize:fontSize*(transform?.scale??1),title};
       }
       if(editableColumns.has(columnId))return {kind:"cell",mapId,rootId,columnId,rowSlot};
       return;

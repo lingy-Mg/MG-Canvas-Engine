@@ -133,20 +133,26 @@ export class SceneProjection {
     for(const g of patch.values())if(!this.hidden.has(g.id)&&overlaps(area,labelIndexBounds(g)))groups.push(g);
     return groups;
   }
-  private refreshLabels(changed:readonly DrawGroup[],patch?:Map<Id,DrawGroup>):void{
+  private refreshLabels(changed:readonly DrawGroup[],patch?:Map<Id,DrawGroup>,viewport?:Rect):void{
     if(!this.visibleLabels&&!changed.some(hasConnectorLabel))return;
     // Query moved objects near each label instead of scanning the entire drag
     // for every member. Small previews can use the direct scan.
     const overlay=patch&&patch.size>=32?new SceneGrid():undefined;
     const seeds=new Set<DrawGroup>();
+    // During a large interactive transform the frame already supplies the
+    // selection bounds. Seed visible captions once. The collision walk still
+    // follows every overlapping offscreen peer in stable document order.
+    if(viewport&&patch){
+      for(const g of this.labelNeighbors(viewport,patch,undefined,true))seeds.add(g);
+    }
     // Every moved caption is already affected. Only stationary captions
     // need discovery at both the original and the new positions.
     if(patch)for(const group of patch.values()){
       if(this.hidden.has(group.id))continue;
       overlay?.add(group.id,labelIndexBounds(group));
-      if(hasConnectorLabel(group))seeds.add(group);
+      if(hasConnectorLabel(group)&&(!viewport||overlaps(viewport,labelIndexBounds(group))))seeds.add(group);
     }
-    for(const group of changed){
+    if(!viewport)for(const group of changed){
       for(const g of this.labelNeighbors(labelIndexBounds(group),patch,undefined,true))seeds.add(g);
     }
     const near=(area:Rect)=>this.labelNeighbors(area,patch,overlay);
@@ -224,14 +230,17 @@ export class SceneProjection {
     return {mode:"incremental",projected:updated.length};
   }
 
-  overlay(override?:SceneOverride):ReadonlyMap<Id,DrawGroup>{
+  /** A viewport limits caption placement for transient frames only. Callers
+   * that need all bounds (export, hit regions, committed geometry) omit it. */
+  overlay(override?:SceneOverride,viewport?:Rect):ReadonlyMap<Id,DrawGroup>{
     if(!override||!override.objects.size&&!override.topicLayouts?.size)return EMPTY;
     const dirty=new Set(override.objects.keys());
     for(const id of override.topicLayouts?.keys()??[])dirty.add(id);
     for(const id of dirty)for(const link of this.adjacency.get(id)??[])dirty.add(link);
-    const ids=[...dirty].filter(id=>!this.hidden.has(id)),before=ids.flatMap(id=>this.group(id)??[]);
+    const ids=[...dirty].filter(id=>!this.hidden.has(id));
     const updated=projectGeometry(this.doc,override,ids),patch=new Map(updated.map(g=>[g.id,g]));
-    this.refreshLabels([...before,...updated],patch);
+    if(viewport&&ids.length>=64)this.refreshLabels(updated,patch,viewport);
+    else this.refreshLabels([...ids.flatMap(id=>this.group(id)??[]),...updated],patch);
     return patch;
   }
   group(id:Id,patch:ReadonlyMap<Id,DrawGroup>=EMPTY){

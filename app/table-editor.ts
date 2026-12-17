@@ -1,11 +1,11 @@
 import {objectEditingView} from "./object-editing-view.ts";
 import type {ObjectEditingView,TableAction} from "./object-editing-view.ts";
 import type { TextObject } from "../core/document.ts";
-import { worldToScreen } from "../core/geometry.ts";
+import { boxBounds,worldToLocal,worldToScreen } from "../core/geometry.ts";
 import { fitsTable } from "../core/table.ts";
 import type { CellStyle, TableObject } from "../core/table.ts";
 import { cellAppearance, cellRange, changeCells, copyCells, editTableAxis, firstCell, formatCells, pasteCells,
-  rangeFormatting, rangeBox, rangeEdges, tableLimits, withinTable, CELL_CLIPBOARD } from "../features/table.ts";
+  rangeFormatting, rangeBox, unrotatedRange, rangeEdges, tableLimits, withinTable, CELL_CLIPBOARD } from "../features/table.ts";
 import type { CellAddress, CellRange, TableAxis } from "../features/table.ts";
 import { standaloneInk } from "../platform/theme.ts";
 import type { WorkspaceTheme } from "../platform/theme.ts";
@@ -240,7 +240,8 @@ export class CanvasTables{
     const camera=this.editor.camera,z=camera.zoom,at=worldToScreen(table.at,camera);
     const w=table.width*z,h=table.height*z,{rows,cols}=tableLimits(table),range=this.range;
     const focus=range?.focus??firstCell;
-    if(at.x+w<area.left||at.y+h<area.top||at.x>area.right||at.y>area.bottom){this.hide();return;}
+    const bounds=boxBounds(table),min=worldToScreen(bounds.min,camera),max=worldToScreen(bounds.max,camera);
+    if(max.x<area.left||max.y<area.top||min.x>area.right||min.y>area.bottom){this.hide();return;}
     this.root.hidden=false;
     let scope="整表";
     if(range){
@@ -254,7 +255,8 @@ export class CanvasTables{
       this.controls.whole.setAttribute("aria-pressed",String(!range));
     }
     Object.assign(this.root.style,{left:at.x+"px",top:at.y+"px",width:w+"px",height:h+"px"});
-    const cell=rangeBox(table,cellRange(focus)),point=worldToScreen(cell.at,camera);
+    this.root.style.transform=table.rotation?"rotate("+table.rotation+"rad)":"";
+    const cell=unrotatedRange(table,cellRange(focus)),point=worldToScreen(cell.at,camera);
     const colX=point.x-at.x+cell.width*z/2,rowY=point.y-at.y+cell.height*z/2;
     this.controls.col.style.left=colX+"px";this.controls.row.style.top=rowY+"px";
     this.controls.addRow.disabled=!fitsTable(rows+1,cols);this.controls.addCol.disabled=!fitsTable(rows,cols+1);
@@ -262,11 +264,13 @@ export class CanvasTables{
       const left=this.menuAxis==="row"?at.x-24:at.x+colX,top=this.menuAxis==="row"?at.y+rowY:at.y;
       const x=Math.max(area.left+4,Math.min(left,area.right-this.menu.offsetWidth-4));
       const y=Math.max(area.top+4,Math.min(top,area.bottom-this.menu.offsetHeight-4));
-      Object.assign(this.menu.style,{left:x-at.x+"px",top:y-at.y+"px"});
+      const offset=worldToLocal({x,y},{at,width:w,height:h,rotation:table.rotation});
+      Object.assign(this.menu.style,{left:offset.x+"px",top:offset.y+"px",transformOrigin:"0 0",
+        transform:table.rotation?"rotate("+(-table.rotation)+"rad)":""});
     }
     this.highlight.hidden=!range||Boolean(this.edit);
     if(range){
-      const rect=rangeBox(table,range);
+      const rect=unrotatedRange(table,range);
       Object.assign(this.highlight.style,{left:(rect.at.x-table.at.x)*z+"px",top:(rect.at.y-table.at.y)*z+"px",
         width:rect.width*z+"px",height:rect.height*z+"px"});
     }

@@ -1,3 +1,4 @@
+import {GroupTransform} from "./group-transform.ts";
 import {transformCompletedInk} from "../features/ink.ts";
 import type {CreationStyles} from "../features/creation-styles.ts";
 import {pinchDelta,wheelZoomFactor} from "./navigation.ts";
@@ -42,7 +43,7 @@ function elementCount(ids:readonly Id[],topics:ReadonlyMap<Id,ReadonlySet<Id>>){
   return count;
 }
 type Active = Readonly<{ point: Point; type: string }>;
-type Gesture =
+type Gesture = GroupTransform
   | { kind: "pending"; id: number; start: Point; target?: Id; action: "drag" | "pan" | "marquee" | "tap" | "resize";
       shift:boolean; tapSelect:boolean; moved:boolean; copy?:boolean; bypass?:boolean; centersOnly?:boolean;
       dragIds?:readonly Id[]; drag?:DragSetup; delta?:Point; resize?:ResizeOptions&{item:Resizable|TextObject|VectorPath} }
@@ -190,12 +191,16 @@ export class EditorSession {
   get draggingObjects():boolean{return this.gesture?.kind==="pending"&&this.gesture.action==="drag";}
   previewsOnFrame(id:number):boolean{
     const g=this.gesture;
-    return g?.kind==="pending"&&g.id===id&&g.moved&&(g.action==="drag"||g.action==="marquee");
+    return !!g&&g.kind!=="blocked"&&g.kind!=="pinch"&&g.id===id&&g.moved&&(g.kind==="groupTransform"||g.kind==="pending"&&(g.action==="drag"||g.action==="marquee"));
   }
   repeatsPointerPreview(id:number,screen:Point,snap:boolean,bypass:boolean):boolean{
     const g=this.gesture,point=this.pointers.get(id)?.point;
     return g?.kind==="pending"&&g.id===id&&g.moved&&point?.x===screen.x&&point.y===screen.y&&
       (g.action==="marquee"||g.action==="drag"&&g.bypass===bypass&&g.centersOnly===snap);
+  }
+  outlineGroup(id:Id){
+    const copies=this.gesture?.kind==="pending"&&this.gesture.drag?.copies;
+    return copies?copies.outlineGroups?.get(id):this.groupAt(id);
   }
   get draggingCopies():boolean{return this.gesture?.kind==="pending"&&this.gesture.action==="drag"&&this.gesture.copy===true;}
   get dragTranslation():{plan:MovePlan;delta:Point}|undefined{
@@ -206,10 +211,39 @@ export class EditorSession {
   get alignmentBypassed(){return this.gesture?.kind==="pending"&&this.gesture.bypass===true;}
   get alignmentCentersOnly(){return this.gesture?.kind==="pending"&&this.gesture.centersOnly===true;}
   get rotating(): boolean { return this.gesture?.kind==="rotate"; }
+  private frames=new WeakMap<BoardDocument,Map<Id,Box>>();
+  // History can rebuild a geometry document on redo, so remember its handles
+  // by transition too. Frames never hold documents or enter the save format.
+  private frameHistory=new WeakMap<ChangeSet,{before?:Map<Id,Box>;after?:Map<Id,Box>}>();
+  get groupTransform(){return this.gesture?.kind==="groupTransform"?this.gesture:undefined;}
+  get transformableGroup():Id|undefined{
+    const id=this.selectedGroup;
+    if(id&&!this.selectionLocked&&!this.topicRanges.size&&groupUnit(this.doc,id).length===this.picked.length)return id;
+  }
+  groupFrame(group:Id,measure:()=>Rect|undefined):Box|undefined{
+    const active=this.groupTransform;
+    if(active?.group===group)return active.box;
+    const cached=this.frames.get(this.doc)?.get(group);
+    if(cached)return cached;
+    const bounds=measure();if(!bounds)return;
+    const {min,max}=bounds,width=Math.max(1,max.x-min.x),height=Math.max(1,max.y-min.y);
+    const frame={at:{x:(min.x+max.x-width)/2,y:(min.y+max.y-height)/2},width,height,rotation:0};
+    this.rememberFrame(group,frame);return frame;
+  }
+  private rememberFrame(group:Id,box:Box){
+    let frames=this.frames.get(this.doc);
+    if(!frames)this.frames.set(this.doc,frames=new Map());
+    frames.set(group,box);
+    const last=this.history.past.at(-1)?.forward;
+    if(last){
+      const pair=this.frameHistory.get(last);
+      if(pair)pair.after=frames;
+    }
+  }
   get pathTransforming():boolean {return this.gesture?.kind==="pathTransform";}
   get resizingText():boolean {return this.gesture?.kind==="textWidth";}
   get resizingTableAxis(){return this.gesture?.kind==="tableBand"?this.gesture.divider.axis:undefined;}
-  get transforming():boolean {return this.rotating||this.pathTransforming||this.resizingText||Boolean(this.resizingTableAxis);}
+  get transforming():boolean {return !!this.groupTransform||this.rotating||this.pathTransforming||this.resizingText||Boolean(this.resizingTableAxis);}
   get pathGestureHint():string|undefined{
     const g=this.gesture;
     if(g?.kind!=="pathTransform")return;
@@ -417,14 +451,18 @@ export class EditorSession {
   undo(): void {
     this.cancel();
     if(!this.canUndo)return;
+    const frames=this.frameHistory.get(this.history.past.at(-1)!.forward)?.before;
     const r=undo(this.history);
+    if(frames)this.frames.set(r.state.doc,frames);
     if(r.state===this.history)return;
     this.state=r.state;this.keep(this.picked);this.emit(r.changeSet);
   }
   redo(): void {
     this.cancel();
     if(!this.canRedo)return;
+    const frames=this.frameHistory.get(this.history.future.at(-1)!.forward)?.after;
     const r=redo(this.history);
+    if(frames)this.frames.set(r.state.doc,frames);
     if(r.state===this.history)return;
     this.state=r.state;this.keep(this.picked);this.emit(r.changeSet);
   }
@@ -447,8 +485,20 @@ export class EditorSession {
     }
   }
   permitsEdit(transaction:Transaction):boolean{return !this.busy&&(!this.locked.size&&!this.hiddenIds.size||Boolean(this.proposal(transaction)));}
-  private apply(transaction:Transaction):ChangeSet|undefined{
+  private apply(transaction:Transaction,translation?:Point):ChangeSet|undefined{
     const result=this.proposal(transaction,true);if(!result)return;
+    const before=this.frames.get(this.doc),next=result.state.doc;
+    let after:Map<Id,Box>|undefined;
+    if(before&&next.objects===this.doc.objects&&!result.changeSet.groupsChanged)after=before;
+    else if(before&&translation){
+      const group=this.transformableGroup,frame=group&&before.get(group);
+      if(group&&frame){
+        const delta=gridPoint(translation);
+        after=new Map([[group,{...frame,at:{x:frame.at.x+delta.x,y:frame.at.y+delta.y}}]]);
+      }
+    }
+    if(after)this.frames.set(next,after);
+    if(before||this.groupTransform)this.frameHistory.set(result.changeSet,{before,after});
     this.state=result.state;return result.changeSet;
   }
   commitEdit(transaction:Transaction, generation: symbol, selected?: readonly Id[],placement?:History,series?:{start:History;head:History}):boolean {
@@ -481,7 +531,7 @@ export class EditorSession {
   }
   moveSelection(delta:Point):boolean {
     if(this.busy||!this.picked.length||this.selectionLocked)return false;
-    const r=this.apply({label:"微移对象",patches:movePatches(moveObjects(planBoardMove(this.doc,this.picked,this.hiddenIds),delta))});
+    const r=this.apply({label:"微移对象",patches:movePatches(moveObjects(planBoardMove(this.doc,this.picked,this.hiddenIds),delta))},delta);
     if(r)this.emit(r);
     return Boolean(r);
   }
@@ -545,6 +595,17 @@ export class EditorSession {
       return;
     }
     const copy=intent==="copy",options=copy||intent==="multi"?undefined:intent;
+    if(options&&"groupBox" in options&&options.groupBox&&!useHand){
+      const group=this.transformableGroup;
+      if(!group||hit!==group||options.id!==group||"corner" in options&&isResizeSide(options.corner)){
+        this.gesture={kind:"blocked"};return;
+      }
+      const gesture=new GroupTransform(id,group,this.doc,this.picked,options.groupBox,this.camera,screen,"corner" in options?options.corner:undefined);
+      if(this.anyLocked(gesture.related)||gesture.related.some(key=>this.isHidden(key))){
+        this.gesture={kind:"blocked"};this.onLockedEdit?.();return;
+      }
+      this.gesture=gesture;this.emit();return;
+    }
     const box=options&&!useHand&&!this.isLocked(options.id)&&this.picked.length===1&&this.selection===options.id?objectById(this.doc,options.id):undefined;
     if(options&&"divider" in options){
       if(!useHand&&hit===options.id&&!this.groupAt(hit)&&this.selectedIds.length<=1&&!this.isLocked(hit)&&!this.isHidden(hit)){
@@ -595,7 +656,7 @@ export class EditorSession {
   }
   setRotationSnap(snap:boolean):void {
     const g=this.gesture;
-    if(g?.kind==="rotate"||g?.kind==="pathTransform"&&!g.axis){
+    if(g?.kind==="rotate"||g?.kind==="pathTransform"&&!g.axis||g?.kind==="groupTransform"&&!g.scaling){
       const pointer=this.pointers.get(g.id);
       if(pointer)this.move(g.id,pointer.point,snap);
     }
@@ -624,8 +685,13 @@ export class EditorSession {
       if(!other||samePoint)return;
       const {previous,next,scale}=pinchDelta(old.point,screen,other.point);
       this.setCamera(moveZoomAnchor(this.camera,previous,next,scale));
+    }else if(g.kind==="groupTransform"&&g.id===id){
+      if(!g.moved&&dist(g.start,screen)<(old.type==="touch"?8:3))return;
+      g.moved=true;
+      if(g.update(screen,snap)){this.preview=g.preview;this.emit();}
     } else if(g.kind==="tableBand"&&g.id===id){
-      const coord=g.divider.axis==="row"?"y":"x",travel=screen[coord]-g.start[coord];
+      const dx=screen.x-g.start.x,dy=screen.y-g.start.y,c=Math.cos(g.item.rotation),s=Math.sin(g.item.rotation);
+      const travel=g.divider.axis==="row"?dy*c-dx*s:dx*c+dy*s;
       if(!g.moved&&Math.abs(travel)<(old.type==="touch"?8:3))return;
       g.moved=true;
       const next=resizeTableBand(g.item,g.divider,travel/this.camera.zoom);
@@ -760,7 +826,7 @@ export class EditorSession {
     if (!this.pointers.has(id)) return;
     const g = this.gesture;
     // pointerup supplies a final position even if no final pointermove was delivered.
-    const editable=g?.kind==="pending"||g?.kind==="rotate"||g?.kind==="pathTransform"||g?.kind==="textWidth"||g?.kind==="tableBand";
+    const editable=g?.kind==="groupTransform"||g?.kind==="pending"||g?.kind==="rotate"||g?.kind==="pathTransform"||g?.kind==="textWidth"||g?.kind==="tableBand";
     if(editable||g?.kind==="pinch")this.move(id,screen,snap,bypass);
     this.pointers.delete(id);
     if(g?.kind==="pinch"){
@@ -778,9 +844,10 @@ export class EditorSession {
         if(change)this.keep(copies.ids);
       } else if (this.preview) {
         this.keep(this.preview.ids);
-        const label=g.kind==="tableBand"?(g.divider.axis==="row"?"调整表格行高":"调整表格列宽"):
+        const label=g.kind==="groupTransform"?(g.scaling?"等比缩放分组":"旋转分组"):g.kind==="tableBand"?(g.divider.axis==="row"?"调整表格行高":"调整表格列宽"):
           g.kind==="textWidth"?"调整文字行宽":g.kind==="pathTransform"?(g.axis?"等比缩放路径":"旋转路径"):g.kind==="rotate"?"旋转对象":g.action==="resize"?"调整对象尺寸":"移动对象";
-        change=this.apply({label,patches:movePatches(this.preview.objects)});
+        change=this.apply({label,patches:movePatches(this.preview.objects)},g.kind==="pending"?g.delta:undefined);
+        if(change&&g.kind==="groupTransform")this.rememberFrame(g.group,g.box);
       } else if (g.kind==="pending"&&g.action==="marquee" && this.marquee) {
         const result=this.marqueeSelection(hitMarquee??emptyMarquee)!;
         this.topicRanges=new Map([...result.topics].map(([id,topics])=>[id,new Set(topics)]));

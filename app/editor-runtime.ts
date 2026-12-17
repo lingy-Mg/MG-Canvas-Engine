@@ -484,6 +484,7 @@ let imageOptions:ReturnType<typeof imageProperties>["options"]|undefined;
 let sceneDoc = editor.doc;
 let openingProjection:SceneProjection|undefined;
 let scenePreview = editor.preview;
+let previewWindow:{camera:Camera;width:number;height:number}|undefined;
 let lastSceneDraft:TopicDraft|undefined;
 let lastRevealed:MindMap|undefined;
 let layersDoc:typeof editor.doc|undefined;
@@ -1317,6 +1318,9 @@ function updateChrome() {
     editingAnchors?"点线选段 · 方点移动顶点，圆点调整曲线"+keyHint("path-insert","插入顶点"):
     editor.draggingObjects&&editor.preview?dragSnapHint():
     editor.resizingText&&box?.kind==="text"?`行宽 ${Number(box.width.toFixed(2))} · 松手应用 · Esc 取消`:
+    editor.groupTransform?(editor.groupTransform.scaling?
+      "等比缩放分组 "+Math.round(editor.groupTransform.scale*100)+"% · Esc 取消":
+      "旋转分组 "+Math.round(editor.groupTransform.angle*180/Math.PI)+"° · Shift 每 15° 吸附 · Esc 取消"):
     editor.pathTransforming?(editor.pathGestureHint??""):
     editor.rotating&&box?`旋转 ${Math.round(box.rotation*180/Math.PI)}° · Shift 每 15° 吸附 · Esc 取消`:
     ink.panning?"中键平移中 · 松开继续书写":
@@ -1342,7 +1346,7 @@ function updateChrome() {
     editor.selectionLocked?(editor.lockedSelectionCount===editor.selectedIds.length?"选区已锁定"+keyHint("lock","解锁"):"选区含 "+editor.lockedSelectionCount+" 个锁定对象 · 可右键解锁"):
     editor.selectedTopics.size&&editor.canGroup?"分组时会包含整张脑图"+keyHint("group","创建分组"):
     editor.editingGroup?"组内编辑"+keyHint("cancel","返回上一级"):
-    editor.doc.flowGroups&&editor.selectedGroup?"拖动整组 · 双击成员进入组内"+keyHint("enter","编辑组成员"):
+    editor.doc.flowGroups&&editor.selectedGroup?"拖角点等比缩放 · 拖圆柄旋转 · 双击进入组内"+keyHint("enter","编辑组成员"):
     selectedObject?.kind==="connector"&&selectedObject.routing==="orthogonal"&&!editor.selectionLocked?
       (selectedObject.waypoints.length?"方形是手动拐点 · 右键可删除 · 其余折弯由走线自动生成":"自动折线 · 双击线段添加手动拐点"):
     sectionArmed?"拖出区域大小，或点一下放置"+keyHint("cancel","取消"):
@@ -1463,6 +1467,8 @@ function updateScene(){
   projector.setHidden(editor.hiddenIds);
   const preview=paths.preview??editor.preview;
   const revealed=mind.revealed;
+  const windowed=editor.groupTransform&&preview&&preview.ids.length>=64&&!motion.active;
+  if(windowed&&(previewWindow?.camera!==editor.camera||previewWindow.width!==width||previewWindow.height!==height))scenePatchDirty=true;
   if(changed||scenePatchDirty||scenePreview!==preview||lastSceneDraft!==mindDraft||lastRevealed!==revealed){
     const objects=motion.objects.size?new Map([...motion.objects,...(preview?.objects??[])]):preview?.objects;
     const moving=revealed&&objects?.get(revealed.id);
@@ -1470,7 +1476,9 @@ function updateScene(){
     const override=shown?{objects:new Map(objects).set(shown.id,shown),extra:mindDraft&&!mindDraft.before?[shown.id]:[]}:
       objects&&motion.objects.size?{...preview,objects}:preview;
     const previousPatch=scenePatch;
-    scenePatch=projector.overlay(motion.topics.active?{objects:override?.objects??new Map(),extra:override?.extra,topicLayouts:motion.topics.layouts}:override);
+    previewWindow=windowed?{camera:editor.camera,width,height}:undefined;
+    const region=windowed?rectBetween(screenToWorld({x:-32,y:-32},editor.camera),screenToWorld({x:width+32,y:height+32},editor.camera)):undefined;
+    scenePatch=projector.overlay(motion.topics.active?{objects:override?.objects??new Map(),extra:override?.extra,topicLayouts:motion.topics.layouts}:override,region);
     if(editor.marquee&&(changed||previousPatch!==scenePatch))editor.invalidateMarqueeHits();
     scenePreview=preview;lastSceneDraft=mindDraft;lastRevealed=revealed;scenePatchDirty=false;
   }
@@ -1521,7 +1529,13 @@ function visibleScene(selected:readonly string[],patch?:ReadonlyMap<Id,DrawGroup
 function selectionBox(){
   // Idle Connect permits box handles; a pending line owns its gesture.
   const ids=editor.draggingObjects&&editor.preview?editor.preview.ids:editor.selectedIds;
-  if(multiSelect||!wholePathMode()||ids.length!==1||editor.isLocked(ids[0]))return;
+  if(multiSelect||!wholePathMode())return;
+  const group=editor.transformableGroup;
+  if(group&&!flow.mode&&!editor.draggingObjects){
+    const frame=editor.groupFrame(group,()=>projector.selectedBounds(ids));
+    if(frame)return {...frame,id:group,kind:"group" as const};
+  }
+  if(ids.length!==1||editor.isLocked(ids[0])||editor.selectedGroup)return;
   const id=ids[0];
   const item=editor.preview?.objects.get(id)??motion.objects.get(id)??objectById(editor.doc,id);
   if(resizable(item))return item;
@@ -1535,6 +1549,11 @@ function boxHandleAt(screen:Point,touch=false,shift=false,allowDivider=true):Box
   if(flow.working)return;
   const item=selectionBox();
   if(flow.mode==="connect"&&(item?.kind!=="shape"||isCard(item)))return;
+  if(item?.kind==="group"){
+    if(hitRotationHandle(item,editor.camera,screen,touch))return {id:item.id,rotate:true,groupBox:item};
+    const corner=hitResizeHandle(item,editor.camera,screen,touch);
+    return corner?{id:item.id,corner,lockRatio:true,groupBox:item}:undefined;
+  }
   if(item?.kind==="text"){
     const textEdge=hitTextWidthGrip(item,editor.camera,screen,touch,{width,height});
     if(textEdge)return {id:item.id,textEdge};
@@ -1565,7 +1584,7 @@ function handleCursor(handle:BoxHandle):string{
   const box=selectionBox();
   if("textEdge" in handle)return textWidthCursor(box?.rotation??0);
   if(isResizeSide(handle.corner))return textWidthCursor((box?.rotation??0)+("ns".includes(handle.corner)?Math.PI/2:0));
-  if(box?.kind!=="path")return handle.corner==="nw"||handle.corner==="se"?"nwse-resize":"nesw-resize";
+  if(box?.kind!=="path"&&box?.kind!=="group")return handle.corner==="nw"||handle.corner==="se"?"nwse-resize":"nesw-resize";
   const corner=cornerPoint(box,handle.corner);
   const angle=Math.atan2(corner.y-box.at.y-box.height/2,corner.x-box.at.x-box.width/2);
   return ["ew-resize","nwse-resize","ns-resize","nesw-resize"][(Math.round(angle/(Math.PI/4))+4)%4];
@@ -1578,7 +1597,13 @@ function pointerOutline():HoverOutline|undefined{
   const id=editor.groupAt(hit.group.id),visibility=editor.visibilityRevision;
   if(id&&id!==editor.editingGroup){
     const members=groupUnit(editor.doc,id);
-    return {owner:members,visibility,parts:()=>members.flatMap(member=>projector.group(member,scenePatch)??[])};
+    if(editor.selectedGroup===id||editor.selectedIds.includes(hit.group.id))return;
+    return {owner:members,visibility,parts:()=>{
+      const bounds=projector.selectedBounds(members,scenePatch);
+      if(!bounds)return [];
+      const {min,max}=bounds;
+      return [{bounds,picks:[{shape:"rect",box:{at:min,width:max.x-min.x,height:max.y-min.y,rotation:0}}]}];
+    }};
   }
   return {owner:hit.group,topic:hit.topicId,visibility,parts:()=>[hitOutline(hit,editor.camera.zoom)]};
 }
@@ -1720,15 +1745,17 @@ function displayFrame(timestamp:number,firstFrame=false){
         max:{x:Math.min(width,Math.ceil(b.x)+2),y:Math.min(height,Math.ceil(b.y)+2)}};
     }
     if(!content&&cameraSettle!==undefined&&!partialAnimation){clearTimeout(cameraSettle);cameraSettle=undefined;}
+    const include=resize?.kind==="group"?[]:selected;
     const visible=damage?projector.query({
       min:screenToWorld({x:damage.min.x-32,y:damage.min.y-32},camera),
       max:screenToWorld({x:damage.max.x+32,y:damage.max.y+32},camera)
-    },scenePatch,selected):content?selected.flatMap(id=>projector.group(id,scenePatch)??[]):visibleScene(selected,downstream.patch);
+    },scenePatch,include):content?include.flatMap(id=>projector.group(id,scenePatch)??[]):visibleScene(include,downstream.patch);
     const displayed=motion.active?motion.drawList(visible,id=>projector.paintOrder(id)):visible;
     if(!content&&!damage)filesOnCanvas.sync(visible,editor.doc,vault,camera.zoom*ratio);
     const traceQuery=debug?performance.now():0;
     const frame=view.draw(displayed,camera,downstream.scope??outlined,editor.marquee,sampleBitmap,editing,passive?undefined:flowDecor,
-      mindDecor,resize,ink.preview,paths.decor(),editor.alignmentGuides,motion.active?motion.paint:undefined,{content,damage});
+      mindDecor,resize,ink.preview,paths.decor(),editor.alignmentGuides,motion.active?motion.paint:undefined,{content,damage,
+        outlineGroup:!resize&&!downstream.scope&&editor.doc.flowGroups?id=>editor.outlineGroup(id):undefined});
     const traceCanvas=debug?performance.now():0;
     if(partialAnimation){
       pointerFeedback.draw(pointerOutline(),passive?flowDecor:undefined,editor.camera,activeTheme,width,height,ratio);
@@ -1768,7 +1795,8 @@ function displayFrame(timestamp:number,firstFrame=false){
       const count=marquee?.count??(editor.preview?outlined.length+(mindDecor?.range?.length??0):editor.selectedElementCount);
       const rect=viewport.getBoundingClientRect();
       placeSelectionCount(selectionBadge,actionFrame,count,overlayViewport(rect),rect,[...selectionObstacles,openHeaderPopover()],
-        showSelectionActions&&!marquee&&!editor.preview?selectionActions:undefined);
+        showSelectionActions&&!marquee&&!editor.preview?selectionActions:undefined,
+        resize?.kind==="group"?rotationHandle(resize,camera).knob:undefined);
     }else selectionBadge.hidden=selectionActions.hidden=true;
     placeCanvasNotes(content||damage?undefined:displayed);
     if(menuDrop)placeArrange();
@@ -2120,8 +2148,8 @@ function noteLinkAt(screen:Point,id=targetAt(screen)){
   if(isCard(item)&&!editor.groupAt(item.id))return stickyLinkAt(item,worldToLocal(screenToWorld(screen,editor.camera),item));
 }
 function overAttachmentDownload(item:Extract<BoardObject,{kind:"attachment"}>,screen:Point){
-  const {x,y}=screenToWorld(screen,editor.camera),{at,width,height}=attachmentDownloadBox(item);
-  return x>=at.x&&x<=at.x+width&&y>=at.y&&y<=at.y+height;
+  const box=attachmentDownloadBox(item),{x,y}=worldToLocal(screenToWorld(screen,editor.camera),box);
+  return x>=0&&x<=box.width&&y>=0&&y<=box.height;
 }
 function attachmentDownloadAt(screen:Point){
   const id=targetAt(screen),item=id&&editor.doc.objects[id];
@@ -2129,6 +2157,7 @@ function attachmentDownloadAt(screen:Point){
 }
 function fileScrollAt(screen:Point){
   const {hit,point}=pickArea(screen,false);
+  if(hit&&editor.groupAt(hit.group.id))return;
   return filesOnCanvas.hit(hit?.group,point);
 }
 function matrixAt(screen:Point,touch=false){
@@ -2846,6 +2875,7 @@ function openTopicMenu(ref:TopicRef,client:Point):boolean{
   if(!map||!topic||editor.isLocked(map.id)||editor.isHidden(map.id))return false;
   const ids=editor.selectedIds,ranges=editor.selectedTopics;
   const keepSelection=ids.includes(ref.mapId)&&!mind.selected&&(ranges.get(ref.mapId)?.has(ref.topicId)??true);
+  if(keepSelection&&editor.canGroup){openArrange(ref.mapId,client,canvas);return true;}
   const copyRange=keepSelection&&editor.selectedElementCount>1&&ids.every(id=>ranges.has(id));
   dismissArrange();if(!keepSelection)enterMind(ref);
   const generation=editor.generation,completion=topicCompletionAction(map,topic);
@@ -3036,7 +3066,7 @@ function objectMenu(id:Id,pinIndex?:number):MenuEntry[]{
   for(const action of Object.keys(groupLabels) as GroupAction[]){
     const enabled=available.includes(action);
     if(context&&!enabled)continue;
-    extra.push({key:"group-"+action,group:action,label:groupLabel(action),shortcut:groupKey(action),hidden:!enabled,disabled:!enabled,
+    items.push({key:"group-"+action,group:action,label:groupLabel(action),shortcut:groupKey(action),hidden:!enabled,disabled:!enabled,
       run:end(()=>{if(generation===editor.generation&&selectedIds===editor.selectedIds)invokeGroup(action,action==="enter"?id:undefined);})});
   }
   if(layers)extra.push({key:"visibility",label:hidden?restoreCaption(id):"隐藏此层",disabled:lockControlsBusy(),run:end(()=>changeVisibility([id],editor.isHidden(id)))});
@@ -3249,6 +3279,14 @@ listen(canvas,"contextmenu",event=>{
 });
 function insideSelectionFrame(point:Point){
   // Use the painted CSS-pixel frame, including its padding and partial topic ranges.
+  const group=editor.transformableGroup;
+  if(group){
+    const box=editor.groupFrame(group,()=>projector.selectedBounds(editor.selectedIds));
+    if(box){
+      const local=worldToLocal(screenToWorld(point,editor.camera),box);
+      return local.x>=0&&local.y>=0&&local.x<=box.width&&local.y<=box.height;
+    }
+  }
   const paint=priorPaint,frame=paint?.selectionFrame;
   return frame&&paint.doc===editor.doc&&paint.camera===editor.camera&&paint.visibility===editor.visibilityRevision&&
     paint.selection===editor.selectedIds&&paint.topics===editor.selectedTopics&&
@@ -3258,11 +3296,11 @@ function openCanvasContextMenu(point:Point,client:Point,touch=false){
   const topic=editor.tool==="select"&&!space&&!inkArmed&&!textArmed&&!paths.mode&&!mind.armed&&!flow.working&&(!flow.mode||flow.mode==="connect")?
     mind.at(point,touch):undefined;
   if(topic&&openTopicMenu(topic,client))return;
-  const pin=editor.tool==="select"&&!space&&!inkArmed&&!textArmed&&!paths.mode&&!mind.active&&!mind.armed&&!flow.working?
+  const pin=!editor.selectedGroup&&editor.tool==="select"&&!space&&!inkArmed&&!textArmed&&!paths.mode&&!mind.active&&!mind.armed&&!flow.working?
     flow.waypointAt(point,touch):undefined;
   const id=pin?.id??targetAt(point,touch);
   if(id===undefined&&insideSelectionFrame(point)){
-    if(!editor.selectedTopics.size){openArrange(editor.selection,client,canvas);return;}
+    if(!editor.selectedTopics.size||editor.canGroup){openArrange(editor.selection,client,canvas);return;}
     // A gap has no individual topic to edit, delete or use as a paste target.
     dismissArrange();
     if(lockControlsBusy())return;
@@ -3593,7 +3631,7 @@ listen(document,"keydown",event=>{
     if(canRead&&action==="save"){event.preventDefault();if(!event.repeat)void save();return;}
     if(event.key==="Shift")editor.setRotationSnap(true);
     else if(cancel){
-      const ids=canRead?[...editor.pointers.keys()]:[];
+      const ids=canRead||editor.groupTransform?[...editor.pointers.keys()]:[];
       editor.cancel();for(const id of ids)releasePathPointer(id);
     }
     if(action)event.preventDefault();
@@ -4571,7 +4609,7 @@ function startTopic(draft:TopicDraft,fromTree=false){
   const returnPanel=!inline&&fromTree&&panel==="layers";if(returnPanel)dismissCanvasPanel();
   const topic=frame.topic;
   const paint=topicPaint(draft.map,topic,frame);
-  const labelBox=topicLabelBox(frame,draft.map.scale);
+  const labelBox=topicLabelBox(frame,(draft.map.scale??1)*(draft.map.boardTransform?.scale??1));
   const item:TextObject={...labelBox,kind:"text",id:topic.id,
     text:topic.text,fontSize:frame.fontSize,color:paint.textColor,align:paint.align};
   function layout(value:string):Box{
@@ -4580,7 +4618,7 @@ function startTopic(draft:TopicDraft,fromTree=false){
     mindDraft={...draft,map};
     const row=topicBox(mind.displayMap(map,draft.topicId),draft.topicId);
     if(row)keepTopicVisible(row.box);
-    invalidate();return row?topicLabelBox(row,map.scale):labelBox;
+    invalidate();return row?topicLabelBox(row,(map.scale??1)*(map.boardTransform?.scale??1)):labelBox;
   }
   const addition=draft.addition;
   const target:DraftTarget=draft.matrixCell?{...draft.matrixCell,kind:"matrix-cell",id:draft.topicId}:
@@ -4611,7 +4649,7 @@ function startTopic(draft:TopicDraft,fromTree=false){
   },{kind:"topic",fill:paint.fill,darkFill:paint.darkFill,darkColor:paint.darkColor,weight:topicTier(frame.depth).weight,layout,
     present:()=>{
       const rows=motion.topics.liveRows(draft.map.id),row=rows&&topicBox(draft.map,draft.topicId,rows);
-      return row?topicLabelBox(row,draft.map.scale):undefined;
+      return row?topicLabelBox(row,(draft.map.scale??1)*(draft.map.boardTransform?.scale??1)):undefined;
     }},draft.newTopic,target,inline?outlineEditor.mount(draft):undefined);
   updateChrome();placeOverlay();invalidate();
 }
