@@ -9,6 +9,7 @@ import type {Member,Screens,Sight,ViewAction} from "../share-views.ts";
 import {memberColor,memberLabel} from "../share-presence.ts";
 import {Control,useView,useWorkspace} from "./Controls.tsx";
 import {HeaderGlyph} from "./HeaderCanvasActions.tsx";
+import {ShareName} from "./ShareName.tsx";
 
 export function invitationLink({manual,mapping,info}:ShareView){
   if(mapping?.state==="starting"||mapping?.state==="stopping")return;
@@ -135,7 +136,7 @@ function StartShare({state,join,setJoin}:{state:ShareView;join:boolean;setJoin:(
       <label htmlFor="share-input">邀请链接</label>
       <input id="share-input" value={link} type="text" spellCheck={false} autoComplete="off" autoFocus
         placeholder="粘贴 mgcanvas:// 邀请链接" onChange={e=>setLink(e.currentTarget.value)}/>
-      <p>在新窗口核对地址并确认加入，当前画板会保留。</p>
+      <p>在新窗口核对地址、填写名称并确认加入，当前画板会保留。</p>
       <button type="submit" className="button primary share-main" disabled={!link.trim()}><Icon name="enter"/>在新窗口打开</button>
     </form>:<>
       <NetworkSettings state={state}/>
@@ -172,19 +173,23 @@ function ShareDialog({view}:{view:ViewState<ShareView>}){
   const ui=useWorkspace(),state=useView(view),title=useView(ui.control("project-title")).caption;
   const {mode,people,me,info,message}=state;
   const [join,setJoin]=useState(false);
-  const invitation=mode==="invitation",joining=mode==="joining",host=mode==="host",guest=mode==="guest";
+  const invitation=mode==="invitation",joining=mode==="joining",review=mode==="review",host=mode==="host",guest=mode==="guest";
   const close=()=>document.querySelector<HTMLDialogElement>("#desktop-share-panel")?.close();
   const switchPage=(next:boolean)=>{
     setJoin(next);
     if(view.read().message)view.set({...view.read(),message:undefined});
   };
-  const heading=invitation||joining?"加入共享画板":host?(info?.localOnly?"仅本机共享":"正在共享此窗口"):guest?"正在协作":"共享画板";
+  const heading=review?"确认共享版本":invitation||joining?"加入共享画板":host?(info?.localOnly?"仅本机共享":"正在共享此窗口"):guest?"正在协作":"共享画板";
+  const cancel=<Control as="button" type="button" id="share-stop" className="button">{host?"停止共享":guest?"离开共享":"取消"}</Control>;
   return <dialog id="desktop-share-panel" className="workspace-dialog" aria-labelledby="share-heading"
-    onClose={()=>{if(mode==="idle")switchPage(false);}}>
+    onClose={e=>{
+      if(review)ui.dispatch("share-stop","click",e.nativeEvent);
+      if(mode==="idle")switchPage(false);
+    }}>
     <div className="workspace-dialog-heading">
       <div className="share-avatar"><Icon name="people"/></div>
       <div className="share-title"><h2 id="share-heading">{heading}</h2>
-        {!invitation&&!joining&&<div dir="auto" title={title}>{title||"当前画板"}</div>}
+        {!invitation&&!joining&&!review&&<div dir="auto" title={title}>{title||"当前画板"}</div>}
       </div>
       <button type="button" className="workspace-command" title="关闭" aria-label="关闭共享面板" onClick={close}><HeaderGlyph name="close"/></button>
     </div>
@@ -192,13 +197,14 @@ function ShareDialog({view}:{view:ViewState<ShareView>}){
     {mode==="starting"&&<p role="status">正在创建邀请…</p>}
     {host&&<HostSettings state={state}/>}
     {invitation&&<p>{info?.localOnly?"将以独立成员身份加入本机窗口。":"请核对地址，只加入可信的邀请。"}
-      其他成员可看到你的连接 IP、画板操作和视野，也可让你跟随其画面。平移、缩放或按 Esc 即可退出跟随。</p>}
+      其他成员可看到你的名称、连接 IP、画板操作和视野，也可让你跟随其画面。平移、缩放或按 Esc 即可退出跟随。</p>}
     {joining&&<p role="status">正在连接主持人并读取画板…</p>}
+    {(review||guest)&&state.versionWarning&&<div className="share-version" role="alert"><Icon name="info"/>{state.versionWarning}</div>}
     {invitation&&info?.external&&<div className="share-external">外网 TCP <code>{info.external.ip}:{info.external.port}</code></div>}
     {invitation&&info?.forward&&<div className="share-external">
       优先连接 <code>{info.forward.address}</code>。中转服务器可看到你的连接 IP。若转发失败，将尝试下列地址。
     </div>}
-    {info&&<details className="share-addresses" open={invitation}>
+    {info&&!review&&<details className="share-addresses" open={invitation}>
       <summary><Icon name="link"/>端口 {info.port} · {info.ips.length} 个网络地址<Icon name="arrow"/></summary>
       {info.ips.map(ip=><code key={ip}>{ip}</code>)}
     </details>}
@@ -207,13 +213,19 @@ function ShareDialog({view}:{view:ViewState<ShareView>}){
         {host&&<Control id="share-add-local" as="button" type="button"><Icon name="add"/>在本机添加成员</Control>}
       </div>
       <ul className="share-people" aria-label="在线成员">{people.map(({id})=>
-        <li key={id}><i style={{background:memberColor(id)}}/>{memberLabel(id)}{id===me&&"（我）"}</li>)}</ul>
+        <li key={id}><i style={{background:memberColor(id)}}/><bdi>{memberLabel(id,people)}{id===me&&"（我）"}</bdi></li>)}</ul>
+      {host&&people.map(p=>p.versionWarning&&<div key={p.id} className="share-version"><Icon name="info"/>{p.versionWarning}</div>)}
       {guest&&<p>离开后仍可编辑并保存本地副本。</p>}
     </section>}
     {message&&<div role="status" className="share-message">{message}</div>}
-    {mode!=="idle"&&mode!=="starting"&&<div className="workspace-dialog-actions">
-      <Control as="button" type="button" id="share-stop" className="button">{invitation||joining?"取消":host?"停止共享":"离开共享"}</Control>
-      {invitation?<Control as="button" type="button" id="share-join" className="button primary">确认加入</Control>:
+    {invitation&&<form onSubmit={e=>{e.preventDefault();ui.dispatch("share-join","click",e.nativeEvent);}}>
+      <ShareName>{name=><div className="workspace-dialog-actions">
+        {cancel}<button type="submit" id="share-join" disabled={!name} className="button primary">确认加入</button>
+      </div>}</ShareName>
+    </form>}
+    {(review||joining||host||guest)&&<div className="workspace-dialog-actions">
+      {cancel}
+      {review?<Control as="button" type="button" id="share-continue" className="button primary">继续加入</Control>:
         !joining&&<button type="button" className="button" onClick={close}>返回画板</button>}
     </div>}
   </dialog>;
@@ -235,7 +247,7 @@ export function mountSharing(ui:WorkspaceUI,viewport:HTMLElement,control:Control
   const refresh=()=>{
     const {mode,people}=view.read();
     const active=mode==="host"||mode==="guest";
-    const caption=active?people.length+" 人在线":mode==="joining"?"连接中":"共享";
+    const caption=active?people.length+" 人在线":mode==="joining"||mode==="review"?"连接中":"共享";
     ui.shareButton.set({caption,active,panel});
   };
   flushSync(refresh);
@@ -285,8 +297,8 @@ function Roster({state,me,...props}:RosterProps&{state:ShareView;me:number}){
       {people.slice(0,4).map(({id})=><Avatar key={id} id={id}/>)}
       {people.length>4&&<span className="share-more">+{people.length-4}</span>}
     </button>
-    {!open&&following!==undefined&&<button type="button" className="share-tracking" title="退出跟随（Esc）" aria-label={"退出跟随"+memberLabel(following)}
-      onClick={()=>props.control("stop",following)}><Icon name="follow"/>跟随 {memberLabel(following)} ×</button>}
+    {!open&&following!==undefined&&<button type="button" className="share-tracking" title="退出跟随（Esc）" aria-label={"退出跟随"+memberLabel(following,people)}
+      onClick={()=>props.control("stop",following)}><Icon name="follow"/>跟随 <bdi>{memberLabel(following,people)}</bdi> ×</button>}
     {!open&&viewers>0&&<span className="share-tracking"><Icon name="present"/>{viewers} 人跟随我</span>}
     {open&&<RosterList {...props} me={me} state={state}/>}
   </aside>;
@@ -317,14 +329,14 @@ function RosterList({state,me,screens,viewport,control,settings}:RosterProps&{st
   function row({id,ip,views,following}:Member){
     const self=id===me,sample=samples.get(id),watching=own.following===id,presenting=following===me;
     const follow=watching?"stop":"follow",present=presenting?"release":"present";
-    const label=memberLabel(id),enabled=views&&own.views;
+    const label=memberLabel(id,people),enabled=views&&own.views;
     const canFollow=viewLink(people,me,follow,id);
     const canPresent=viewLink(people,me,present,id);
     return <li key={id} data-person={id} data-active={watching||presenting||undefined}
       onPointerEnter={()=>pick(id)} onPointerLeave={()=>pick(undefined)}
       onFocus={()=>pick(id)} onBlur={()=>pick(undefined)}>
       <Avatar id={id}/>
-      <div className="share-person-title"><strong>{label}</strong>{self&&<span>我</span>}
+      <div className="share-person-title"><strong dir="auto" title={label}>{label}</strong>{self&&<span>我</span>}
         {!self&&enabled&&<div>
           <button type="button" aria-pressed={watching} onClick={()=>control(follow,id)}
             disabled={!canFollow} title={!canFollow?"请先结束主持或等对方退出跟随":watching?"保留当前位置，退出跟随":"我的画布跟随"+label}>
@@ -335,7 +347,7 @@ function RosterList({state,me,screens,viewport,control,settings}:RosterProps&{st
         </div>}
       </div>
       <div className="share-ip" title={self&&id===0?"本机共享地址":"连接 IP，经过转发时可能是代理地址"}>IP <bdi>{ip||"未提供"}</bdi>
-        {following!==undefined&&<span>{presenting?"跟随我":"跟随 "+memberLabel(following)}</span>}
+        {following!==undefined&&<span>{presenting?"跟随我":"跟随 "+memberLabel(following,people)}</span>}
       </div>
       {sample?<Range sample={sample}/>:<div className="share-range">{enabled?"等待视野同步…":"此连接不支持视野同步"}</div>}
     </li>;
@@ -360,18 +372,18 @@ function RosterList({state,me,screens,viewport,control,settings}:RosterProps&{st
 }
 
 function SharePointers({view,positions}:{view:ViewState<ShareView>;positions:ViewState<readonly PointerView[]>}){
-  const pointers=useView(positions),{notice}=useView(view);
+  const pointers=useView(positions),{notice,people}=useView(view);
   return <>
     {!!pointers.length&&<svg id="shared-pointers" aria-hidden="true" width="100%" height="100%">
-      {pointers.map(pointer=><MemberPointer key={pointer.member} pointer={pointer}/>)}
+      {pointers.map(pointer=><MemberPointer key={pointer.member} pointer={pointer} name={memberLabel(pointer.member,people)}/>)}
     </svg>}
     {notice&&<div role="status" className="share-notice">{notice}</div>}
   </>;
 }
 
-const MemberPointer=memo(function MemberPointer({pointer}:{pointer:PointerView}){
+const MemberPointer=memo(function MemberPointer({pointer,name}:{pointer:PointerView;name:string}){
   const {member,at,action,boxes,stroke}=pointer;
-  const label=memberLabel(member)+actions[action],color=memberColor(member);
+  const label=name+actions[action],color=memberColor(member);
   const width=16+Array.from(label).reduce((w,c)=>w+(c===" "?3:c.charCodeAt(0)<256?7:12),0);
   return <g data-member={member}>
     {boxes.map(({min,max},index)=><rect key={index} x={min.x} y={min.y} width={Math.max(1,max.x-min.x)}

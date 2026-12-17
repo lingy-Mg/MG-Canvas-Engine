@@ -3,6 +3,7 @@ import json
 import uuid
 
 from playwright.sync_api import expect
+from project_test_utils import project_payload
 
 
 def verify_shared_workbench(context, url, invoke, encoded):
@@ -32,6 +33,9 @@ def verify_shared_workbench(context, url, invoke, encoded):
         const event = message => {
           if (pending) {const next = pending;pending = undefined;next(message);}
           else queued.push(message);
+        };
+        window.legacyPointers = () => {
+          for(let i=0;i<300;i++) event({kind:"data",peer:0,data:'.{"kind":"pointer","member":0,"presence":null}'});
         };
         bus.onmessage = ({data}) => { if (active && data.target === id) event(data.value); };
         // Guest 2 uses the v1 protocol. Guests 1 and 3 support live views.
@@ -75,6 +79,12 @@ def verify_shared_workbench(context, url, invoke, encoded):
           }
           if (kind === "send") {
             if (peer===2 && data.includes('"details":')) throw Error("private roster sent to a v1 peer");
+            if (peer===2 && data.startsWith('.{"kind":"welcome"')) {
+              const message = JSON.parse(data.slice(1));
+              delete message.version;
+              send(peer,"data","."+JSON.stringify(message));
+              return;
+            }
             if (peer===1 && window.holdRoster && data.startsWith('.{"kind":"members"'))
               await new Promise(resolve=>{window.resumeRoster=resolve;});
             send(peer,"data",data);
@@ -96,16 +106,21 @@ def verify_shared_workbench(context, url, invoke, encoded):
             if (other!==action.member) send(other,"preview","["+data+"]");
           }
           if (kind === "disconnect") send(peer,"left");
-          if (kind === "stop") {active = null;for (const other of id ? [0] : [1,2,3]) send(other,"left");}
+          if (kind === "stop") {active = null;for (const other of id ? [0] : [1,2,3,4]) send(other,"left");}
         };
       }
     }""")
     errors = []
     context.on("weberror", lambda error: errors.append(str(error.error)))
 
-    def new(member):
+    def new(member, version=None):
         page = context.new_page()
         page.goto(url + "?window=project-share-" + str(member))
+        if version:
+            page.evaluate("""version => {
+              const api=window.__TAURI_INTERNALS__, invoke=api.invoke;
+              api.invoke=(cmd,...args)=>cmd==="plugin:app|version" ? Promise.resolve(version) : invoke(cmd,...args);
+            }""", version)
         if member:
             assert invoke(page, "invitation")["ok"]
         return page
@@ -239,20 +254,70 @@ def verify_shared_workbench(context, url, invoke, encoded):
     expect(guest.locator("#share-map")).to_have_count(0)
     print("Verified separate create/join views, default mapping only on host start, IP notice, external port and LAN fallback.")
     expect(host.locator("#desktop-share")).to_contain_text("1 人在线")
+    name = guest.locator("#share-name")
+    expect(name).to_be_focused()
+    expect(guest.locator("#share-join")).to_be_disabled()
+    for invalid in ("   ", "\u200b", "字" * 25):
+        name.fill(invalid)
+        expect(guest.locator("#share-join")).to_be_disabled()
+        expect(guest.get_by_role("button", name="设为默认名称")).to_be_disabled()
+    assert "join" not in guest.evaluate("shareActivity().calls")
+    name.fill("  小林  ")
+    guest.evaluate("""() => {
+      const set = Storage.prototype.setItem;
+      Storage.prototype.setItem = function(key, value) {
+        if(key==="mg-canvas:share-name:v1") { Storage.prototype.setItem=set;throw new Error("quota"); }
+        return set.call(this,key,value);
+      };
+    }""")
+    guest.get_by_role("button", name="设为默认名称").click()
+    expect(guest.locator("#share-name-hint")).to_contain_text("无法保存")
+    expect(guest.locator("#share-join")).to_be_enabled()
+    guest.get_by_role("button", name="设为默认名称").click()
+    expect(name).to_have_value("小林")
+    launcher.locator("#desktop-settings-open").click()
+    settings = launcher.get_by_role("region", name="共享", exact=True)
+    expect(settings.locator("#share-default-name")).to_have_value("小林")
+    name.fill("林同学")
+    settings.locator("#share-default-name").fill("小竹")
+    settings.get_by_role("button", name="保存", exact=True).click()
+    expect(name).to_have_value("林同学")
+    guest.locator("#desktop-share-panel").screenshot(path="dist/qa/sharing/join.png")
     launcher.close()
-    guest.locator("#share-join").click()
+    name.press("Enter")
     expect(guest.locator("#desktop-share")).to_contain_text("2 人在线")
+    expect(guest.locator(".share-version")).to_have_count(0)
     assert read(guest)["objects"][0]["label"] == read(host)["objects"][0]["label"]
     assert guest.evaluate("desktopTestFiles.bindings") == []
+    assert "林同学" not in json.dumps(project_payload(invoke(host, "snapshot")["encoded"]), ensure_ascii=False)
+
+    cancelled = new(4, "98.76.53")
+    expect(cancelled.locator("#share-name")).to_have_value("小竹")
+    cancelled.locator("#share-join").click()
+    expect(cancelled.locator(".share-version")).to_contain_text("版本不同")
+    cancelled.keyboard.press("Escape")
+    expect(cancelled.locator("#desktop-share")).to_have_text("共享")
+    expect(host.locator("#desktop-share")).to_contain_text("2 人在线")
+    assert not project_payload(invoke(cancelled, "snapshot")["encoded"])["document"]["order"]
+    assert "send" not in cancelled.evaluate("shareActivity().calls")
+    cancelled.close()
 
     second = new(2)
+    expect(second.locator("#share-name")).to_have_value("小竹")
     second.locator("#share-join").click()
+    expect(second.locator(".share-version")).to_contain_text("无法核对版本")
+    second.evaluate("legacyPointers()")
+    change(host, "等待确认时的修改")
+    synced(guest, "等待确认时的修改")
+    second.locator("#share-continue").click()
+    synced(second, "等待确认时的修改")
     for page in [host, guest, second]:
         expect(page.locator("#desktop-share")).to_contain_text("3 人在线")
     dock = host.locator("#share-roster-toggle")
     dock.hover()
     expect(person(host, 0)).to_contain_text("10.0.0.1")
     expect(person(host, 1)).to_contain_text("10.0.0.2")
+    expect(person(host, 1)).to_contain_text("林同学 #1")
     expect(person(host, 1)).to_contain_text("缩放")
     expect(person(host, 2)).to_contain_text("此连接不支持视野同步")
     expect(person(host, 2).locator("button")).to_have_count(0)
@@ -272,7 +337,7 @@ def verify_shared_workbench(context, url, invoke, encoded):
     bounds = guest.locator("#canvas").bounding_box()
     guest.mouse.move(bounds["x"]+x, bounds["y"]+y)
     for page in [host, second]:
-        expect(page.locator("#shared-pointers [data-member='1'] text")).to_contain_text("成员 1")
+        expect(page.locator("#shared-pointers [data-member='1'] text")).to_contain_text("林同学 #1" if page == host else "成员 1")
         expect(page.locator("#shared-pointers")).to_have_css("pointer-events", "none")
     second.locator("#canvas").dispatch_event("pointermove", {"clientX": 240, "clientY": 205, "pointerType": "mouse"})
     expect(host.locator("#shared-pointers [data-member]")).to_have_count(2)
@@ -300,14 +365,24 @@ def verify_shared_workbench(context, url, invoke, encoded):
     expect(host.locator("#shared-pointers [data-member='2']")).to_have_count(0)
     expect(host.locator("#desktop-share")).to_contain_text("2 人在线")
     expect(guest.locator("#desktop-share")).to_contain_text("2 人在线")
-    third = new(3)
+    third = new(3, "98.76.53")
     third.set_viewport_size({"width": 934, "height": 666})
+    expect(third.locator("#share-name")).to_have_value("小竹")
     # The new member's first preview overtakes the reliable roster.
     host.evaluate("window.holdRoster=true")
     third.locator("#share-join").click()
+    warning = third.locator(".share-version")
+    for text in ["版本不同", "本机 98.76.53", "主持人 98.76.54", "无法同步"]:
+        expect(warning).to_contain_text(text)
+    assert not project_payload(invoke(third, "snapshot")["encoded"])["document"]["order"]
+    third.locator("#desktop-share-panel").screenshot(path="dist/qa/sharing/version.png")
+    third.locator("#share-continue").click()
     expect(guest.locator("#desktop-share")).to_contain_text("3 人在线")
     guest.locator("#share-roster-toggle").hover()
     expect(person(guest, 3)).to_contain_text("范围")
+    expect(person(guest, 3)).to_contain_text("小竹 #3")
+    expect(host.locator(".share-version")).to_contain_text("成员 3 98.76.53")
+    print("Verified required names, a cross-window default, temporary names, version review, cancellation and old hosts.")
     guest.mouse.move(10, 10)
     dock.click()
     host.mouse.move(100, 300)
@@ -377,6 +452,7 @@ def verify_shared_workbench(context, url, invoke, encoded):
     theme.click()
     third.set_viewport_size({"width": 880, "height": 620})
     action(host, 1, "跟随").click()
+    expect(host.locator(".share-notice")).to_contain_text("林同学 #1")
     wheel(guest, True)
     aligned(host, guest)
     action(host, 1, "退出跟随").click()
@@ -404,9 +480,23 @@ def verify_shared_workbench(context, url, invoke, encoded):
     expect(guest.locator("#shared-roster [aria-pressed=true]:not(#share-roster-toggle)")).to_have_count(0)
     third.close()
     print("Verified online roster, connection IPs, shared bounds, follower zoom, resize, takeover and disconnect.")
+    waiting = new(4, "98.76.52")
+    waiting.set_viewport_size({"width": 350, "height": 420})
+    waiting.locator("#share-name").fill("临时成员" * 6)
+    assert waiting.locator("#desktop-share-panel").evaluate("panel=>panel.scrollWidth<=panel.clientWidth")
+    waiting.locator("#share-join").click()
+    expect(waiting.locator("#share-continue")).to_be_visible()
     host.locator("#desktop-share").click()
     host.locator("#share-stop").click()
+    expect(waiting.locator("#share-continue")).to_have_count(0)
+    expect(waiting.locator(".share-message")).to_contain_text("无法加入")
+    assert not project_payload(invoke(waiting, "snapshot")["encoded"])["document"]["order"]
+    waiting.close()
     expect(guest.locator("#desktop-share")).to_have_text("共享")
+    guest.locator("#desktop-settings-open").click()
+    guest.get_by_role("region", name="共享", exact=True).get_by_role("button", name="清除").click()
+    expect(guest.locator("#share-default-name")).to_have_value("")
+    guest.keyboard.press("Escape")
     for page in [host, guest]:
         expect(page.locator("#shared-roster")).to_have_count(0)
     synced(guest, "主持人修改")

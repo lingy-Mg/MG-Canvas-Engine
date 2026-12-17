@@ -1,13 +1,22 @@
 import type {Camera} from "../core/geometry.ts";
 import {ZOOM} from "../core/geometry.ts";
 import type {EditorSession} from "../session/editor.ts";
+import {shareName} from "./share-name.ts";
 
-export type Member={id:number;ip?:string;views:boolean;following?:number};
+export type Member={id:number;ip?:string;views:boolean;following?:number;name?:string;versionWarning?:string};
 export type ViewAction="follow"|"present"|"stop"|"release";
 // World center, scale and the sender's canvas size in CSS pixels.
 export type Sight=[x:number,y:number,zoom:number,width:number,height:number];
 export type Screens=ReadonlyMap<number,Sight>;
 export const validMember=(v:unknown):v is number=>typeof v==="number"&&Number.isSafeInteger(v)&&v>=0&&v<=0xffffffff;
+
+export const shareVersion=(value:unknown)=>typeof value==="string"&&/^\d{1,5}\.\d{1,5}\.\d{1,5}$/.test(value)?value:undefined;
+export function versionWarning(local:string|undefined,remote:unknown,peer="主持人"){
+  const other=shareVersion(remote);
+  if(local&&local===other)return;
+  const issue=local&&other?"版本不同":"无法核对版本";
+  return issue+"（本机 "+(local??"未知")+"，"+peer+" "+(other??"未知")+"）。部分内容可能显示异常或无法同步，建议双方使用相同版本。";
+}
 
 export function sight(camera:Camera,width:number,height:number):Sight{
   const {offset,zoom}=camera;
@@ -41,7 +50,7 @@ export function readMembers(ids:unknown,details:unknown,me:number,ip?:string,loc
     const item=Array.isArray(details)?details[i]:undefined;
     const known=item?.id===id&&item.views===true;
     const address=known&&typeof item.ip==="string"&&/^[a-fA-F0-9.:]{2,45}$/.test(item.ip)?item.ip:undefined;
-    return {id,views:known,ip:id===0?ip??address:address??(id===me?localIp:undefined),
+    return {id,views:known,name:known&&id!==0?shareName(item.name):undefined,ip:id===0?ip??address:address??(id===me?localIp:undefined),
       following:known&&validMember(item.following)?item.following:undefined};
   });
   // Reject chains and cycles even if the other end supplies inconsistent links.

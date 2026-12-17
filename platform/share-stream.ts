@@ -83,6 +83,8 @@ export class ShareStream {
 type Entry<T>={peer:number;message:T;size:number;prepare?:()=>Promise<void>;checking?:boolean};
 type InboxHooks<T>={blocked:()=>boolean;apply:(peer:number,message:T)=>void;failed:(peer:number)=>void};
 
+export const withinInboxLimit=(messages:number,chars:number)=>messages<=256&&chars<=80*1024*1024;
+
 /** Preserve order per connection while a different member is decoding images.
  * A guest only has one source, so host sequence numbers always stay ordered. */
 export class EditInbox<T> {
@@ -94,7 +96,7 @@ export class EditInbox<T> {
   constructor(hooks:InboxHooks<T>){this.hooks=hooks;}
   push(entry:Entry<T>){
     if(this.closed)return;
-    if(this.size+entry.size>80*1024*1024||this.queue.length>=256){
+    if(!withinInboxLimit(this.queue.length+1,this.size+entry.size)){
       this.hooks.failed(entry.peer);return;
     }
     this.queue.push(entry);this.size+=entry.size;

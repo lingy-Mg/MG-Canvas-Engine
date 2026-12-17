@@ -6,8 +6,9 @@ import {compactChange,GuestBoard,HostBoard,openSnapshot,probeChange} from "../pl
 import type {Ack,Proposal} from "../platform/shared-board.ts";
 import {EditInbox,ShareStream,frames} from "../platform/share-stream.ts";
 import {decodeProject,encodeProject} from "../platform/project.ts";
-import {decodePointers,encodePointer,PointerTrack,projectPointer,readPresence,sketch} from "../app/share-presence.ts";
-import {centered,linkViews,readMembers,readViews,sight,validSight} from "../app/share-views.ts";
+import {decodePointers,encodePointer,memberLabel,PointerTrack,projectPointer,readPresence,sketch} from "../app/share-presence.ts";
+import {centered,linkViews,readMembers,readViews,shareVersion,sight,validSight,versionWarning} from "../app/share-views.ts";
+import {shareName,shareNameLimit} from "../app/share-name.ts";
 import {largeBoard} from "./fixtures/large-board.ts";
 import {screenToWorld} from "../core/geometry.ts";
 import {connectFlow,createFlowNode,setFlowNodeLabel} from "../features/flow.ts";
@@ -376,6 +377,31 @@ test("view batches bind guests to the connection and bound size, identifiers and
   assert.deepEqual(readViews([a,b],0),[[1,a.slice(1)],[2,b.slice(1)]]);
   assert.deepEqual(readViews(Array(18).fill(a),0),[]);
   assert.deepEqual(readViews([[1,0,2,0,800,600],[1,1e14,2,1,2,3],[-1,1,2,1,2,3]],0),[]);
+});
+
+test("sharing compares application versions, distinguishing old peers from a known mismatch",()=>{
+  assert.equal(versionWarning("0.2.55","0.2.55"),undefined);
+  assert.match(versionWarning("0.2.55","0.2.54")!,/版本不同.*本机 0\.2\.55.*主持人 0\.2\.54.*无法同步/);
+  assert.match(versionWarning("0.2.55","0.3.0","成员 2")!,/成员 2 0\.3\.0/);
+  assert.match(versionWarning(undefined,undefined)!,/无法核对版本/);
+  for(const value of [true,null,{},3,"v1","0.2.55\n","1.2.3"+".0".repeat(1000),"<img>"]){
+    assert.equal(shareVersion(value),undefined);
+    assert.match(versionWarning("0.2.55",value)!,/主持人 未知/);
+  }
+});
+
+test("participant names are bounded, validated and associated only with the correct roster entry",()=>{
+  assert.equal(shareName("  小明 🌱  "),"小明 🌱");
+  assert.equal(shareName("🌱".repeat(shareNameLimit)),"🌱".repeat(shareNameLimit));
+  for(const value of [null,{},0,""," \t ","\u200b\ufeff","\u0301","a\nb","a\u202eb","\ud800","人".repeat(shareNameLimit+1)])
+    assert.equal(shareName(value),undefined);
+  const people=readMembers([0,1,2,3,4,5],[
+    {id:0,views:true,name:"冒名"},{id:1,views:true,name:" 小明 "},{id:2,views:true,name:"小明"},
+    {id:3,views:false,name:"旧版"},{id:1,views:true,name:"错位"},{id:5,views:true,name:"\u200b"},
+  ],1);
+  assert.deepEqual(people.map(p=>p.name),[undefined,"小明","小明",undefined,undefined,undefined]);
+  assert.deepEqual(people.map(p=>memberLabel(p.id,people)),["主持人","小明 #1","小明 #2","成员 3","成员 4","成员 5"]);
+  assert.equal(linkViews(people,1,"follow",2)[1].name,"小明");
 });
 
 test("the roster preserves native addresses, degrades for old peers and discards invalid links",()=>{

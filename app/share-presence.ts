@@ -2,11 +2,16 @@ import {isRecord} from "../core/document.ts";
 import {worldToScreen} from "../core/geometry.ts";
 import type {Camera,Point,Rect} from "../core/geometry.ts";
 import type {InkGeometry} from "../features/ink.ts";
+import type {Member} from "./share-views.ts";
 
 export type Presence={at:Point;action:"select"|"move"|"draw"|"write"|"press";boxes:Rect[];stroke:Point[]};
 export type PointerView=Presence&{member:number};
 const actions=["select","move","draw","write","press"] as const;
-export const memberLabel=(member:number)=>member===0?"主持人":"成员 "+member;
+export function memberLabel(member:number,people:readonly Member[]){
+  if(member===0)return "主持人";
+  const name=people.find(p=>p.id===member)?.name;
+  return name?name+" #"+member:"成员 "+member;
+}
 const colors=["#127365","#3457c5","#a32d6c","#7b43bb","#b64c12","#06719c","#537524","#b5303c",
   "#126480","#8d553b","#384094","#8c2f9e","#175c45","#c22c54","#476695","#90651a","#6952ae"];
 export const memberColor=(member:number)=>colors[member%colors.length];

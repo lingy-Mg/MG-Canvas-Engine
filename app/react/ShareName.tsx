@@ -1,0 +1,64 @@
+import {useEffect,useState,useSyncExternalStore} from "react";
+import type {ReactNode} from "react";
+import {shareName,shareNameLimit} from "../share-name.ts";
+
+const key="mg-canvas:share-name:v1";
+function readDefault(){
+  try{return shareName(localStorage.getItem(key))??"";}catch{return "";}
+}
+function subscribe(refresh:()=>void){
+  const storage=(event:StorageEvent)=>{if(event.key===key||event.key===null)refresh();};
+  window.addEventListener("storage",storage);
+  window.addEventListener(key,refresh);
+  return ()=>{window.removeEventListener("storage",storage);window.removeEventListener(key,refresh);};
+}
+
+/** Untouched invitations follow the device default. Never replace a draft in another window. */
+export function ShareName({children}:{children?:(name:string|undefined)=>ReactNode}){
+  const saved=useSyncExternalStore(subscribe,readDefault);
+  const [draft,edit]=useState<string>(),[error,report]=useState("");
+  const joining=!!children,id=joining?"share-name":"share-default-name";
+  const value=draft??saved,name=shareName(value),invalid=!!value&&!name;
+  const current=!!name&&name===saved;
+  useEffect(()=>{
+    if(joining)return;
+    const settings=document.getElementById("desktop-settings");
+    const reset=()=>{edit(undefined);report("");};
+    settings?.addEventListener("close",reset);
+    return ()=>settings?.removeEventListener("close",reset);
+  },[joining]);
+  function save(next:string){
+    try{
+      if(next)localStorage.setItem(key,next);
+      else localStorage.removeItem(key);
+      window.dispatchEvent(new Event(key));
+      edit(undefined);report("");
+    }catch{report("无法保存默认名称，请检查本机存储。");}
+  }
+  return <>
+    <div className="share-name-field">
+      <label htmlFor={id}>{joining?"你的名称":"默认名称"}</label>
+      <div>
+        <input id={id} value={value} autoFocus={joining} required={joining} dir="auto"
+          autoComplete="off" spellCheck={false} maxLength={shareNameLimit*2}
+          placeholder={joining?"输入其他成员看到的名称":"加入共享时自动填入"}
+          aria-invalid={invalid} aria-describedby={id+"-hint"}
+          onChange={e=>{edit(e.currentTarget.value);report("");}}
+          onKeyDown={e=>{
+            if(e.key!=="Enter"||e.nativeEvent.isComposing||e.keyCode===229)return;
+            if(!joining){e.preventDefault();if(name)save(name);}
+          }}/>
+        {saved&&!joining&&(current||!value)?<button className="button" type="button" onClick={()=>save("")}>清除</button>:
+          <button className="button" type="button" disabled={!name||current} onClick={()=>name&&save(name)}>
+            {joining?current?"已设为默认":"设为默认名称":"保存"}
+          </button>}
+      </div>
+      <small id={id+"-hint"} role="status" data-error={!!error||invalid||undefined}>
+        {error||(invalid?"请输入 1 至 "+shareNameLimit+" 个可见字符。":joining?
+          current?"已填入默认名称，可临时修改。":"设为默认后，在本机加入任意画板时自动填入。":
+          "用于本机所有画板，不影响已加入的共享。")}
+      </small>
+    </div>
+    {children?.(name)}
+  </>;
+}

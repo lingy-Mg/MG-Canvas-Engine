@@ -62,13 +62,21 @@ def stop(page):
     count([page], 0)
 
 
-def add_member(host):
+def add_member(host, first=False):
     panel(host)
     with host.context.expect_page(timeout=15000) as opened:
         host.locator("#share-add-local").click()
     guest = opened.value
     expect(guest.locator("#share-join")).to_be_visible(timeout=12000)
     expect(guest.locator(".share-addresses code")).to_have_text("127.0.0.1")
+    name = guest.locator("#share-name")
+    if first:
+        expect(guest.locator("#share-join")).to_be_disabled()
+        name.fill("小林")
+        guest.get_by_role("button", name="设为默认名称").click()
+    else:
+        expect(name).to_have_value("小林")
+        name.fill("小竹")
     guest.locator("#share-join").click()
     return guest
 
@@ -153,7 +161,7 @@ def node_center(page):
 def drag_preview(host, first, second, output):
     x, y, original = node_center(first)
     first.mouse.move(x, y)
-    expect(host.locator("#shared-pointers [data-member='1'] text")).to_contain_text("成员 1")
+    expect(host.locator("#shared-pointers [data-member='1'] text")).to_contain_text("小林 #1")
     second.locator("#canvas").dispatch_event("pointermove", {"clientX": 780, "clientY": 250, "pointerType": "mouse"})
     expect(host.locator("#shared-pointers [data-member]")).to_have_count(2)
     expect(first.locator("#shared-pointers [data-member='2']")).to_be_visible()
@@ -234,11 +242,14 @@ def verify(pw, gui, work, output, processes):
     local_port = int(host.locator(".share-addresses summary").inner_text().split()[1])
     assert 45870 <= local_port <= 45889
     host.screenshot(path=output / "local-panel.png")
-    first = add_member(host)
+    first = add_member(host, first=True)
     count([host, first], 2)
     second = add_member(host)
     room = [host, first, second]
     count(room, 3)
+    expect(host.locator(".share-people")).to_contain_text("小竹 #2")
+    expect(first.locator(".share-people")).to_contain_text("小竹 #2")
+    expect(first.locator(".share-version")).to_have_count(0)
     synced(room, "提交预约")
     print("Two independent member windows joined the loopback-only room.")
     x, y, _ = node_center(first)
@@ -305,6 +316,7 @@ def verify(pw, gui, work, output, processes):
     lan.keyboard.press("Escape")
     hot = shell_open(lan, forwarded_link if forwarded else link, env)
     expect(hot.locator("#share-join")).to_be_visible(timeout=12000)
+    expect(hot.locator("#share-name")).to_have_value("小林")
     if forwarded:
         expect(hot.locator(".share-external")).to_contain_text(via)
         assert not forwarded.is_set()
@@ -318,6 +330,8 @@ def verify(pw, gui, work, output, processes):
     cold, _ = launch(pw, gui, work, processes, "cold", link)
     cold.context.on("weberror", lambda e: errors.append(str(e.error)))
     expect(cold.locator("#share-join")).to_be_visible()
+    expect(cold.locator("#share-name")).to_have_value("")
+    cold.locator("#share-name").fill("小夏")
     cold.locator("#share-join").click()
     other = [lan, hot, cold]
     count(other, 3)
@@ -347,6 +361,7 @@ def verify(pw, gui, work, output, processes):
     assert parse_qs(urlsplit(lan.locator("#share-link").input_value()).query)["token"] != query["token"]
     lan.keyboard.press("Escape")
     stale = shell_open(lan, link, env)
+    expect(stale.locator("#share-name")).to_have_value("小林")
     stale.locator("#share-join").click()
     expect(stale.locator(".share-message")).to_contain_text("无法加入", timeout=22000)
     count([lan], 1)

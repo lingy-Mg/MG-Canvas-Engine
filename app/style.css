@@ -686,6 +686,14 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
 .settings-project :is(#project-title,#status){display:block}
 .settings-section+.settings-section{margin-block-start:12px;padding-block-start:12px;border-block-start:1px solid var(--line)}
 .settings-section .settings-description{margin:3px 0 11px;color:var(--muted);font-size:12px}
+.share-name-field{display:grid;gap:6px;margin-top:8px}
+.share-name-field label{color:var(--head);font-size:13px;font-weight:600}
+.share-name-field>div{display:flex;gap:8px}
+.share-name-field input{flex:1;min-width:0;min-height:36px;border:1px solid var(--line);border-radius:var(--radius-control);
+  padding:0 10px;background:var(--well);font-size:13px;color:var(--head)}
+.share-name-field input[aria-invalid=true]{border-color:var(--danger)}
+.share-name-field small{font-size:12px;color:var(--muted);line-height:1.5}
+.share-name-field small[data-error]{color:var(--danger)}
 .project-preferences:not([hidden]){display:grid;gap:8px}
 .project-preferences select{min-width:148px}
 .save-options{min-inline-size:0;margin:0;padding:0;border:0}
