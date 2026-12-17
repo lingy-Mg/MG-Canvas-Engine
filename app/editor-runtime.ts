@@ -1710,8 +1710,11 @@ function displayFrame(timestamp:number,firstFrame=false){
         content=underlay;usedRaster=stationaryRaster;
       }
     }
-    if(!content&&large&&stable&&cameraChanged&&canDamage&&!scenePatch.size&&resize?.kind!=="text"&&!editor.preview){
-      content=cameraRaster.paint(camera,width,height,ratio,activeTheme,region=>projector.query(region),sampleBitmap,paintedImages);
+    if(!content&&(large||filesOnCanvas.hasFrames)&&stable&&cameraChanged&&canDamage&&!scenePatch.size&&resize?.kind!=="text"&&!editor.preview){
+      // One high-resolution document can cost more to repaint than many simple shapes.
+      // Bound the temporary moving surface on high-DPI displays. The settled frame uses full resolution.
+      const movingRatio=filesOnCanvas.hasFrames?Math.min(ratio,Math.sqrt(4_800_000/(width*height))):ratio;
+      content=cameraRaster.paint(camera,width,height,movingRatio,activeTheme,region=>projector.query(region),sampleBitmap,paintedImages);
       if(content){
         clearTimeout(cameraSettle);
         cameraSettle=setTimeout(()=>{
@@ -6582,7 +6585,7 @@ if(!bridgePage){
         if(__DESKTOP_SHARING__)panel??=import("./desktop-sharing.ts").then(({attachSharing,sketch})=>{
           if(lifetime.signal.aborted)return;
           return attachSharing({
-            ui,editor,canvas,viewport:hosts.viewport,signal:lifetime.signal,vault:()=>vault,
+            ui,editor,canvas,files:filesOnCanvas,viewport:hosts.viewport,signal:lifetime.signal,vault:()=>vault,
             blocked:()=>choosingDesktopFile||canvasBlockers().some(reason=>reason!=="PATH_TOOL"),
             blank:()=>!desktopFileId&&!desktopChanged&&!editor.history.revision&&!editor.doc.order.length,
             adopt(project){adopt(project,true,{title:"共享画板"});chooseFirstPath=true;},

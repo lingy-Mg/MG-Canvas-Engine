@@ -56,6 +56,93 @@ def verify_roster_placement(page):
     print("Verified the roster stays at the edge below attachment properties and moves only when space runs out.")
 
 
+def verify_shared_files(new, invoke):
+    """Use the real PDF renderer, zoom and scroll handlers with isolated desktop peers."""
+    import base64
+    import runpy
+    import time
+    from pathlib import Path
+
+    pdf = runpy.run_path(str(Path(__file__).with_name("check-file-previews.py")))["samples"]()[0]
+    board = {"format": "mg-canvas.project", "version": 3, "id": "share-file-qa",
+             "objects": [{"kind": "attachment", "id": "file", "assetId": "original", "name": "共享预览.pdf",
+                          "at": {"x": 0, "y": 0}, "width": 404, "height": 514}],
+             "assets": [{"id": "original", "mime": "application/octet-stream", "byteLength": len(pdf),
+                         "base64": base64.b64encode(pdf).decode()}]}
+    host = new(0)
+    assert invoke(host, "open", fileName="共享预览.mgcanvas", encoded=json.dumps(board), fileId="pdf-host")["ok"]
+
+    def read(page):
+        return invoke(page, "call", name="canvas_read", arguments={"ids": ["file"]})
+
+    def at(page, x, y):
+        view = read(page)["viewport"]
+        return [view["offset"][k]+v*view["zoom"] for k, v in zip(("x", "y"), (x, y))]
+
+    def visible(page, index):
+        x, y = at(page, 192, 236)
+        expected = [(31, 92, 207), (23, 145, 89), (214, 66, 31)][index]
+        deadline = time.monotonic() + 8
+        while time.monotonic() < deadline:
+            color = page.locator("#canvas").evaluate("""(c,[x,y])=>{
+              const r=c.width/c.clientWidth;
+              return Array.from(c.getContext("2d").getImageData(x*r,y*r,1,1).data).slice(0,3);
+            }""", [x, y])
+            if all(abs(a-b) <= 5 for a, b in zip(color, expected)):
+                return
+            page.wait_for_timeout(40)
+        raise AssertionError((page.url, color, expected))
+
+    def wheel(page, delta):
+        x, y = at(page, 175, 220)
+        page.locator("#canvas").evaluate("""(c,[x,y,deltaY])=>{
+          const b=c.getBoundingClientRect();
+          c.dispatchEvent(new WheelEvent("wheel",{clientX:b.x+x,clientY:b.y+y,deltaY,bubbles:true,cancelable:true}));
+        }""", [x, y, delta])
+
+    def join(member):
+        page = new(member)
+        page.set_viewport_size({"width": 1200+member*80, "height": 740+member*60})
+        page.locator("#share-name").fill("成员" + str(member))
+        page.locator("#share-join").click()
+        expect(page.locator("#desktop-share-panel")).not_to_be_visible()
+        return page
+
+    visible(host, 0)
+    wheel(host, 2500)
+    visible(host, 2)
+    host.locator("#desktop-share").click()
+    host.locator(".share-firewall summary").click()
+    host.locator("#share-scope").select_option("local")
+    host.locator("#share-host").click()
+    expect(host.locator("#share-heading")).to_have_text("仅本机共享")
+    host.keyboard.press("Escape")
+    first = join(1)
+    visible(first, 2)
+    before = [read(p) for p in (host, first)]
+    host.locator("button.desktop-file-name").click()
+    name = host.locator("#desktop-filename")
+    expect(name).to_be_focused()
+    wheel(first, -2500)
+    visible(host, 0)
+    expect(name).to_be_focused()
+    name.press("Escape")
+    visible(first, 0)
+    wheel(host, 2500)
+    visible(first, 2)
+    late = join(3)
+    visible(late, 2)
+    wheel(late, -2500)
+    for page in (host, first, late):
+        visible(page, 0)
+    for page, state in zip((host, first), before):
+        after = read(page)
+        assert after["viewport"] == state["viewport"] and after["revision"] == state["revision"]
+    for page in (host, first, late):
+        page.close()
+    print("Verified shared file scroll in both directions, initial and late join, independent cameras and history.")
+
+
 def verify_shared_workbench(context, url, invoke, encoded):
     context.add_init_script("""{
       const label = new URLSearchParams(location.search).get("window") || "";
@@ -579,5 +666,6 @@ def verify_shared_workbench(context, url, invoke, encoded):
     assert host.evaluate("window.openedMember")
     for page in [host,guest,second]:
         page.close()
+    verify_shared_files(new, invoke)
     assert not errors, errors
     print("Verified desktop invites, three editors, two-way changes, live pointer and drag previews, leave and stop.")

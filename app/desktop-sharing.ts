@@ -18,6 +18,8 @@ import type {Presence} from "./share-presence.ts";
 import {shareName} from "./share-name.ts";
 import {linkViews,readMembers,readViews,shareVersion,validMember,versionWarning,watchViews} from "./share-views.ts";
 import type {Member,ViewAction} from "./share-views.ts";
+import type {FilePreviews} from "./file-previews.ts";
+import {ShareFileScroll} from "./share-file-scroll.ts";
 
 type External={ip:string;port:number};
 type Forward={address:string;port:number};
@@ -35,12 +37,14 @@ export type ShareView={
 type NativeEvent={kind:"connected";peer:number;realtime:boolean;ip?:string;localIp?:string}|{kind:"left";peer:number}|{kind:"data"|"preview"|"view";peer:number;data:string}
   |{kind:"mapping";report:Report};
 type Hooks=SharedEditor&{
+  files:FilePreviews;
   ui:WorkspaceUI;canvas:HTMLCanvasElement;viewport:HTMLElement;signal:AbortSignal;
   blocked:()=>boolean;blank:()=>boolean;adopt:(project:ProjectPackage)=>void;
   preview:(at:Point,pressed:boolean)=>Presence;
 };
 type Message=Record<string,unknown>;
 type Room={
+  files:ShareFileScroll;
   events:AbortController;
   id:string;generation:symbol;host?:HostBoard;guest?:GuestBoard;
   version?:string;name?:string;
@@ -170,6 +174,7 @@ export function attachSharing(hooks:Hooks){
     if(!r.host){fail(r);return;}
     r.streams.get(peer)?.close();
     if(r.streams.delete(peer)){
+      r.files.leave(peer);
       r.host.leave(peer);r.inbox.remove(peer);r.outgoing.delete(peer);
       roster(r,view.read().people.filter(p=>p.id!==peer).map(p=>p.following===peer?{...p,following:undefined}:p));
       void command("disconnect",{id:r.id,peer}).catch(()=>{});
@@ -180,7 +185,8 @@ export function attachSharing(hooks:Hooks){
     r.streams.set(peer,stream);
     if(r.host){
       stream.send({kind:"welcome",me:peer,people:[0,...r.streams.keys()],version:r.version,
-        views:realtime?1:undefined,names:realtime?1:undefined,snapshot:r.host.snapshot()});
+        views:realtime?1:undefined,names:realtime?1:undefined,fileScroll:realtime?1:undefined,
+        filePositions:realtime?hooks.files.snapshot(r.host.document):undefined,snapshot:r.host.snapshot()});
       const warning=realtime?undefined:versionWarning(r.version,undefined,"成员 "+peer);
       roster(r,[...view.read().people,{id:peer,ip,views:false,versionWarning:warning}]);
       if(warning&&!dialog.open)notify(warning);
@@ -191,6 +197,10 @@ export function attachSharing(hooks:Hooks){
     }else{r.ip=ip;r.localIp=localIp;}
   }
   function apply(r:Room,peer:number,message:Message){
+    if(message.kind==="fileScroll"){
+      r.files.receive(peer,editor.doc,message);
+      return;
+    }
     applying=true;
     try{
       if(r.host){
@@ -242,7 +252,11 @@ export function attachSharing(hooks:Hooks){
       clearTimeout(joinTimer);
       display({mode:"guest",me:message.me,message:undefined,info:undefined,people});
       r.views.update(message.me,people);
-      if(stream.realtime)stream.send({kind:"ready",views:r.offered?1:undefined,version:r.version,
+      if(stream.realtime&&message.fileScroll===1){
+        r.files.enable(peer,stream,editor.doc);
+        r.files.receive(peer,editor.doc,{initial:message.filePositions});
+      }
+      if(stream.realtime)stream.send({kind:"ready",views:r.offered?1:undefined,version:r.version,fileScroll:r.files.enabled(peer)?1:undefined,
         name:r.offered&&message.names===1?r.name:undefined});
       dialog.close();canvas.focus({preventScroll:true});notify("已加入共享画板。");
       return;
@@ -252,6 +266,7 @@ export function attachSharing(hooks:Hooks){
       // never the ones that were current when encoding started.
       await command("ready",{id:r.id,peer});
       if(room!==r||!r.streams.has(peer))return;
+      if(message.fileScroll===1)r.files.enable(peer,stream,r.host.document);
       const warning=versionWarning(r.version,message.version,"成员 "+peer);
       const views=message.views===1,name=views?shareName(message.name):undefined;
       roster(r,view.read().people.map(p=>p.id===peer?{...p,views,name,versionWarning:warning}:p));
@@ -260,6 +275,13 @@ export function attachSharing(hooks:Hooks){
         void sendPreview(r,member,encodePointer(member,track.target));
       }
       r.lastPointer=undefined;schedulePointer();return;
+    }
+    if(message.kind==="fileScroll"){
+      if(r.files.enabled(peer)){
+        const value=message.value as {id?:unknown}|undefined;
+        r.inbox.push({peer,message,size,latest:typeof value?.id==="string"?value.id:undefined});
+      }
+      return;
     }
     if(message.kind==="pointer"){
       const member=r.host?peer:message.member;
@@ -402,10 +424,14 @@ export function attachSharing(hooks:Hooks){
     const id=allocateId("share");
     const events=new AbortController();
     const r:Room={id,events,name,generation:editor.generation,streams:new Map(),pointers:new Map(),outgoing:new Map(),
+      files:new ShareFileScroll(hooks.files,events.signal),
       views:watchViews({editor,canvas,signal:events.signal,blocked:hooks.blocked,leave:id=>control("stop",id),
         render:value=>screens.set(value),send:(member,recipients,sample)=>
           command("view",{id,member,recipients,data:JSON.stringify([member,...sample])}).catch(()=>fail(r))}),
-      inbox:new EditInbox<Message>({blocked:hooks.blocked,apply:(peer,message)=>apply(r,peer,message),failed:peer=>drop(r,peer)})};
+      // Reading positions can change during local text input. Keep them behind prior edits
+      // from the same stream so a newly added attachment exists before applying its scroll.
+      inbox:new EditInbox<Message>({blocked:message=>message.kind!=="fileScroll"&&hooks.blocked(),
+        apply:(peer,message)=>apply(r,peer,message),failed:peer=>drop(r,peer)})};
     room=r;
     watch(r.events.signal);
     const autoMap=!localOnly&&!invitation&&!manual&&!!draft.autoMap;

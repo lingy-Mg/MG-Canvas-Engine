@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import {test} from "node:test";
 import {demo} from "../app/demo.ts";
 import {FilePreviews} from "../app/file-previews.ts";
+import {ShareFileScroll} from "../app/share-file-scroll.ts";
+import {EditInbox,ShareStream} from "../platform/share-stream.ts";
 import {commitCanvasFiles} from "../features/attachments.ts";
 import {fileFrame,filePreview,pageLayout,previewFormat,PREVIEW_MIN} from "../features/file-preview.ts";
 import {AssetVault} from "../features/image-assets.ts";
@@ -102,4 +104,104 @@ test("leaving a board cancels unfinished previews without stale redraws or chang
   assert.equal(previews.frame(scene[0].id),undefined);assert.equal(calls,0);
   assert.equal(editor.history.revision,revision);
   assert.deepEqual(vault.get(vault.assetIds()[0])?.bytes,bytes);
+});
+
+function previewBoard(){
+  const editor=new EditorSession(demo,camera),vault=new AssetVault();
+  assert(commitCanvasFiles(editor,vault,["合同.txt","报表.txt"].map(name=>({name,bytes:encode(name+"\n"+"行\n".repeat(95))})),
+    {x:0,y:0},editor.generation));
+  const doc=editor.doc,scene=buildScene(doc,undefined,editor.selectedIds);
+  const point=(i:number,position:number)=>{
+    const item=doc.objects[scene[i].id];
+    assert(item.kind==="attachment");
+    return {id:item.id,assetId:item.assetId,position};
+  };
+  return {editor,vault,doc,scene,point};
+}
+
+test("offscreen file positions survive reader eviction, reuse brief pans and respect original asset identity",async t=>{
+  t.mock.timers.enable({apis:["setTimeout"]});
+  const {editor,vault,doc,scene,point}=previewBoard(),revision=editor.history.revision;
+  const files=new FilePreviews(()=>{});
+  assert(files.receive(doc,point(0,.4)));
+  assert(files.receive(doc,point(1,.75)));
+  for(const bad of [point(0,NaN),point(0,1.1),point(0,-.2),{...point(0,.2),assetId:point(1,0).assetId}])
+    assert.equal(files.receive(doc,bad),false);
+  files.sync(scene,doc,vault,1);
+  await new Promise(resolve=>setImmediate(resolve));
+  const first=files.frame(scene[0].id)!;
+  assert.equal(first.position,.4);
+  assert.equal(files.frame(scene[1].id)?.position,.75);
+  files.sync([],doc,vault,1);
+  t.mock.timers.tick(400);
+  files.sync(scene,doc,vault,1);
+  assert.equal(files.frame(scene[0].id),first);
+  files.sync([],doc,vault,1);
+  t.mock.timers.tick(2000);
+  assert(first.controller.signal.aborted);
+  assert.equal(files.hasFrames,false);
+  assert(files.receive(doc,point(0,.9)));
+  files.sync(scene,doc,vault,1);
+  assert.equal(files.frame(scene[0].id)?.position,.9);
+  assert.equal(editor.history.revision,revision);
+  files.clear();
+  assert.deepEqual(files.snapshot(doc),[]);
+});
+
+test("room scrolls reconcile changes during join, coalesce gestures, ignore stale echoes and never loop",t=>{
+  t.mock.timers.enable({apis:["setTimeout"]});
+  const {doc,point}=previewBoard();
+  const host=new FilePreviews(()=>{}),guest=new FilePreviews(()=>{});
+  const signal=new AbortController();
+  const a=new ShareFileScroll(host,signal.signal),b=new ShareFileScroll(guest,signal.signal);
+  const fromHost:Record<string,unknown>[]=[],fromGuest:Record<string,unknown>[]=[];
+  host.receive(doc,point(0,.8));
+  b.enable(0,{send:m=>fromGuest.push({...m})},doc);
+  b.receive(0,doc,{initial:host.snapshot(doc)});
+  assert.deepEqual(guest.snapshot(doc),[point(0,.8)]);
+  host.receive(doc,point(0,0));
+  a.enable(1,{send:m=>fromHost.push({...m})},doc);
+  b.receive(0,doc,fromHost.shift()!);
+  assert.deepEqual(guest.snapshot(doc),[]);
+  for(let i=1;i<=40;i++)guest.onScroll!(point(0,i/50));
+  t.mock.timers.tick(34);
+  assert.equal(fromGuest.length,1);
+  a.receive(1,doc,fromGuest.shift()!);
+  assert.deepEqual(host.snapshot(doc),[point(0,.8)]);
+  guest.receive(doc,point(0,.9));guest.onScroll!(point(0,.9));
+  t.mock.timers.tick(34);
+  b.receive(0,doc,fromHost.shift()!);
+  assert.deepEqual(guest.snapshot(doc),[point(0,.9)]);
+  a.receive(1,doc,fromGuest.shift()!);
+  b.receive(0,doc,fromHost.shift()!);
+  a.receive(2,doc,{value:point(0,.3),ticket:1});
+  a.receive(1,doc,{value:point(0,2),ticket:4});
+  assert.deepEqual(host.snapshot(doc),guest.snapshot(doc));
+  t.mock.timers.tick(100);
+  assert.equal(fromGuest.length+fromHost.length,0);
+  host.onScroll!(point(0,.5));signal.abort();t.mock.timers.tick(100);
+  assert.equal(fromHost.length,0);assert.equal(guest.onScroll,undefined);
+});
+
+test("slow peers keep one pending scroll per file without dropping edits or member pointers",async t=>{
+  t.mock.timers.enable({apis:["setTimeout"]});
+  const output:string[]=[],applied:number[]=[];
+  let resume!:()=>void;
+  const hold=new Promise<void>(resolve=>{resume=resolve;});
+  const stream=new ShareStream(async frame=>{output.push(frame);await hold;},()=>assert.fail());
+  stream.send({kind:"edit"});
+  stream.send({kind:"pointer"},1);
+  let blocked=true;
+  const inbox=new EditInbox<number>({apply:(_,v)=>applied.push(v),blocked:()=>blocked,failed:()=>assert.fail()});
+  for(let i=0;i<400;i++){
+    const key=String(i%2);
+    stream.send({i},key);
+    inbox.push({peer:1,size:41,message:i,latest:key});
+    if(i===100)inbox.push({peer:1,size:12,message:-1});
+  }
+  blocked=false;t.mock.timers.tick(17);
+  assert.deepEqual(applied,[-1,398,399]);
+  resume();await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(output.map(x=>JSON.parse(x.slice(1))),[{kind:"edit"},{kind:"pointer"},{i:398},{i:399}]);
+  inbox.close();stream.close();
 });

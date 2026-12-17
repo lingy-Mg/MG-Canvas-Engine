@@ -27,7 +27,9 @@ export class ShareStream {
   private partial="";
   private queue:string[]=[];
   private size=0;
-  private pointers=new Map<number,string>();
+  // Pointer samples use member numbers. File previews use object IDs. Neither
+  // should build up a backlog while a reliable asset transfer is in progress.
+  private latest=new Map<number|string,string>();
   private sending=false;
   private closed=false;
   private write:(data:string)=>Promise<void>;
@@ -48,12 +50,12 @@ export class ShareStream {
     if(!isRecord(value)||typeof value.kind!=="string")throw invalid();
     return value;
   }
-  send(message:object,pointer?:number){
-    this.sendJSON(JSON.stringify(message),pointer);
+  send(message:object,key?:number|string){
+    this.sendJSON(JSON.stringify(message),key);
   }
-  sendJSON(json:string,pointer?:number){
+  sendJSON(json:string,key?:number|string){
     if(this.closed)return;
-    if(pointer!==undefined)this.pointers.set(pointer,json);
+    if(key!==undefined)this.latest.set(key,json);
     else{
       this.size+=json.length;
       if(this.size>MAX_MESSAGE*2||this.queue.length>=256){this.close();this.failed();return;}
@@ -61,15 +63,15 @@ export class ShareStream {
     }
     if(!this.sending)void this.flush();
   }
-  close(){this.closed=true;this.partial="";this.queue=[];this.pointers.clear();}
+  close(){this.closed=true;this.partial="";this.queue=[];this.latest.clear();}
   private async flush(){
     this.sending=true;
     try{
-      while(!this.closed&&(this.queue.length||this.pointers.size)){
+      while(!this.closed&&(this.queue.length||this.latest.size)){
         const next=this.queue.shift();
-        const member=this.pointers.keys().next().value!;
-        const data=next??this.pointers.get(member)!;
-        if(next)this.size-=next.length;else this.pointers.delete(member);
+        const key=this.latest.keys().next().value!;
+        const data=next??this.latest.get(key)!;
+        if(next)this.size-=next.length;else this.latest.delete(key);
         for(const frame of frames(data,this.realtime)){
           if(this.closed)return;
           await this.write(frame);
@@ -80,8 +82,8 @@ export class ShareStream {
   }
 }
 
-type Entry<T>={peer:number;message:T;size:number;prepare?:()=>Promise<void>;checking?:boolean};
-type InboxHooks<T>={blocked:()=>boolean;apply:(peer:number,message:T)=>void;failed:(peer:number)=>void};
+type Entry<T>={peer:number;message:T;size:number;latest?:string;prepare?:()=>Promise<void>;checking?:boolean};
+type InboxHooks<T>={blocked:(message:T)=>boolean;apply:(peer:number,message:T)=>void;failed:(peer:number)=>void};
 
 export const withinInboxLimit=(messages:number,chars:number)=>messages<=256&&chars<=80*1024*1024;
 
@@ -96,6 +98,10 @@ export class EditInbox<T> {
   constructor(hooks:InboxHooks<T>){this.hooks=hooks;}
   push(entry:Entry<T>){
     if(this.closed)return;
+    if(entry.latest!==undefined){
+      const i=this.queue.findIndex(old=>old.peer===entry.peer&&old.latest===entry.latest);
+      if(i>=0)this.size-=this.queue.splice(i,1)[0].size;
+    }
     if(!withinInboxLimit(this.queue.length+1,this.size+entry.size)){
       this.hooks.failed(entry.peer);return;
     }
@@ -138,7 +144,7 @@ export class EditInbox<T> {
         if(!entry.checking)void this.prepare(entry);
         i++;continue;
       }
-      if(this.hooks.blocked()){this.schedule(16);return;}
+      if(this.hooks.blocked(entry.message)){this.schedule(16);return;}
       this.queue.splice(i,1);this.size-=entry.size;
       try{this.hooks.apply(entry.peer,entry.message);}
       catch{this.hooks.failed(entry.peer);}

@@ -7,13 +7,14 @@ import type {PageBitmap,PreviewSource} from "../platform/preview-source.ts";
 import {openOfficePreview} from "../platform/office-preview.ts";
 import type {DrawGroup,Scene} from "../scene/board.ts";
 
+export type FilePosition=Readonly<{id:Id;assetId:Id;position:number}>;
 type Entry={
-  assetId:Id;format:PreviewFormat;box:Box;position:number;controller:AbortController;
+  id:Id;idle?:ReturnType<typeof setTimeout>;assetId:Id;format:PreviewFormat;box:Box;position:number;controller:AbortController;
   source?:PreviewSource;pages:Map<number,PageBitmap|null>;width:number;busy?:boolean;error?:string;
 };
 type Hit={entry:Entry;layout:ReturnType<typeof pageLayout>;track:boolean;y:number};
 type Drag={id:number;type:string;current:Point;entry:Entry;start:Point;factor:number;position:number};
-const MAX_READERS=12,MAX_JOBS=2;
+const MAX_READERS=12,MAX_JOBS=2,OFFSCREEN_MS=1800;
 
 const failure=(format:PreviewFormat)=>format==="ai"?"无法预览，请用 AI 另存为 PDF 兼容文件":
   format==="psd"?"无法读取 PSD 合成图，可下载原件":"无法预览此文件，可下载原件";
@@ -29,10 +30,12 @@ async function readFile(entry:Entry,vault:AssetVault){
   return openOfficePreview(format,file.bytes,signal);
 }
 
-/** Only the editor owns readers and local scroll positions. No changes to history or saved assets. */
+/** Scroll positions are independent of decoding, document history and saved assets. */
 export class FilePreviews{
   private active=new Map<Id,Entry>();
-  private positions=new Map<Id,number>();
+  private positions=new Map<Id,FilePosition>();
+  onScroll?:(value:FilePosition)=>void;
+  get hasFrames(){return this.active.size>0;}
   private vault?:AssetVault;
   private running=0;
   private refresh:()=>void;
@@ -40,12 +43,42 @@ export class FilePreviews{
   constructor(refresh:()=>void){this.refresh=refresh;}
 
   frame=(id:Id)=>this.active.get(id);
+  snapshot(doc:BoardDocument){
+    return Array.from(this.positions.values()).filter(({id,assetId})=>{
+      const item=doc.objects[id];
+      return item?.kind==="attachment"&&item.assetId===assetId;
+    });
+  }
+  /** Apply a room update even before a reader opens. Never re-publish a remote scroll. */
+  receive(doc:BoardDocument,value:FilePosition){
+    if(!value||typeof value.id!=="string"||typeof value.assetId!=="string")return false;
+    const {id,assetId,position}=value,item=doc.objects[id];
+    if(item?.kind!=="attachment"||item.assetId!==assetId||!previewFormat(item.name)||
+      !Number.isFinite(position)||position<0||position>1)return false;
+    this.remember({id,assetId,position});
+    const entry=this.active.get(id);
+    if(entry?.assetId===assetId&&entry.position!==position){
+      entry.position=position;
+      if(entry.idle===undefined)this.refresh();
+    }
+    return true;
+  }
+  private remember(value:FilePosition){
+    if(value.position)this.positions.set(value.id,value);else this.positions.delete(value.id);
+  }
+  private release(entry:Entry){
+    clearTimeout(entry.idle);
+    entry.controller.abort();
+    if(this.drag?.entry===entry)this.drag=undefined;
+    this.active.delete(entry.id);
+  }
   clear(){
-    for(const entry of this.active.values())entry.controller.abort();
+    for(const entry of this.active.values())this.release(entry);
     this.drag=undefined;this.active.clear();this.positions.clear();this.vault=undefined;
   }
   sync(scene:Scene,doc:BoardDocument,vault:AssetVault,scale:number){
-    if(this.vault!==vault){this.clear();this.vault=vault;}
+    if(this.vault&&this.vault!==vault)this.clear();
+    this.vault=vault;
     if(!this.active.size&&!scene.some(group=>group.filePreview))return;
     const keep=new Set<Id>();
     // Prioritize the topmost files, including the one just dropped.
@@ -60,10 +93,13 @@ export class FilePreviews{
       const width=Math.min(1536,Math.ceil(box.width*scale*1.5/384)*384);
       let entry=this.active.get(id);
       if(!entry||entry.assetId!==file.assetId||entry.format!==format){
-        entry?.controller.abort();
-        entry={assetId:file.assetId,format,box,position:this.positions.get(id)??0,controller:new AbortController(),pages:new Map(),width};
+        if(entry)this.release(entry);
+        const prior=this.positions.get(id);
+        const position=prior?.assetId===file.assetId?prior.position:0;
+        entry={id,assetId:file.assetId,format,box,position,controller:new AbortController(),pages:new Map(),width};
         this.active.set(id,entry);
       }
+      if(entry.idle!==undefined){clearTimeout(entry.idle);entry.idle=undefined;}
       entry.box=box;
       if(width>entry.width&&format!=="psd"&&!entry.busy){
         entry.width=width;entry.pages.clear();
@@ -72,8 +108,12 @@ export class FilePreviews{
     for(const [id,entry] of this.active){
       if(keep.has(id))continue;
       if(this.drag?.entry===entry)this.drag=undefined;
-      if(entry.position)this.positions.set(id,entry.position);else this.positions.delete(id);
-      entry.controller.abort();this.active.delete(id);
+      // A brief trip across a viewport edge should not recreate a PDF worker.
+      // Idle readers share the same hard cap as visible readers.
+      const item=doc.objects[id];
+      if(this.active.size>MAX_READERS||item?.kind!=="attachment"||item.assetId!==entry.assetId||entry.error){
+        this.release(entry);
+      }else if(entry.idle===undefined)entry.idle=setTimeout(()=>this.release(entry),OFFSCREEN_MS);
     }
     this.fill();
   }
@@ -83,7 +123,7 @@ export class FilePreviews{
     if(!vault)return;
     for(const [id,entry] of this.active){
       if(this.running>=MAX_JOBS)return;
-      if(entry.busy||entry.error)continue;
+      if(entry.busy||entry.error||entry.idle!==undefined)continue;
       let index:number|undefined;
       if(entry.source){
         const {first,last}=pageLayout(entry.box,entry.source,entry.position);
@@ -94,7 +134,7 @@ export class FilePreviews{
       entry.busy=true;this.running++;
       void this.load(entry,vault,index).finally(()=>{
         entry.busy=false;this.running--;
-        if(this.active.get(id)===entry)this.refresh();
+        if(this.active.get(id)===entry&&entry.idle===undefined)this.refresh();
         this.fill();
       });
     }
@@ -127,9 +167,14 @@ export class FilePreviews{
     const layout=pageLayout(box,entry.source,entry.position);
     return {entry,layout,track:x>=layout.available,y};
   }
-  private scroll(entry:Entry,value:number){
-    const position=clampScroll(value);
-    if(position!==entry.position){entry.position=position;this.refresh();}
+  private scroll(entry:Entry,ratio:number){
+    const position=clampScroll(ratio);
+    if(!Number.isFinite(position)||position===entry.position)return;
+    entry.position=position;
+    const value={id:entry.id,assetId:entry.assetId,position};
+    this.remember(value);
+    this.refresh();
+    this.onScroll?.(value);
   }
   wheel(hit:Hit,delta:number){this.scroll(hit.entry,hit.entry.position+delta/hit.layout.range);}
   begin(hit:Hit,id:number,type:string,point:Point,zoom:number){

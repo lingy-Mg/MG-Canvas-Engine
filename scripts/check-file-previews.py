@@ -71,6 +71,12 @@ def check(page, desktop):
     page.on("pageerror", lambda err: errors.append(str(err)))
     page.on("dialog", lambda dialog: dialog.accept())
     page.add_init_script("""window.drawn = new Set();
+      window.panCopies = 0;
+      const draw = CanvasRenderingContext2D.prototype.drawImage;
+      CanvasRenderingContext2D.prototype.drawImage = function (source, ...rest) {
+        if (this.canvas.id === "canvas" && source instanceof OffscreenCanvas) panCopies++;
+        return draw.call(this, source, ...rest);
+      };
       const fill = CanvasRenderingContext2D.prototype.fillText;
       CanvasRenderingContext2D.prototype.fillText = function(text,...rest) {
         drawn.add(String(text)); return fill.call(this,text,...rest);
@@ -146,6 +152,25 @@ def check(page, desktop):
     page.mouse.wheel(0, 3000)
     color(214, 66, 31)
     assert state()["viewport"] == before["viewport"] and state()["revision"] == before["revision"]
+    # A single attachment should use the moving bitmap too. Pan it offscreen and back.
+    workers = []
+    page.on("worker", lambda worker: workers.append(worker))
+    page.wait_for_timeout(200)
+    copies = canvas.evaluate("""async c=>{
+        const box=c.getBoundingClientRect();
+        window.panCopies=0;
+        for(let i=0;i<40;i++){
+          c.dispatchEvent(new WheelEvent("wheel",{clientX:box.x+40,clientY:box.y+60,
+            deltaX:i<20?45:-45,bubbles:true,cancelable:true}));
+          await new Promise(requestAnimationFrame);
+          if(i===19)await new Promise(resolve=>setTimeout(resolve,200));
+        }
+        return window.panCopies;
+    }""")
+    page.wait_for_timeout(200)
+    color(214, 66, 31)
+    assert copies >= 20 and not workers, (copies, len(workers))
+    assert state()["viewport"] == before["viewport"]
     canvas.hover(position=at(391, 406))
     page.mouse.down()
     canvas.hover(position=at(391, 75))
