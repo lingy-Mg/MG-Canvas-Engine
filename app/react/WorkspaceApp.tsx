@@ -65,6 +65,12 @@ export function WorkspaceApp({source}:{source:WorkspaceSource}){
         {android&&<Control as="output" id="canvas-notice" role="status" hidden/>}
         <FrameMeterDisplay/>
         <span id="selection-count" role="status" aria-atomic="true" hidden></span>
+        <div id="selection-actions" role="group" aria-label="分组与锁定" hidden>
+          {["leave","group","ungroup","enter","lock","unlock"].map(key=>
+            <Control as="button" id={"selection-"+key} key={key} type="button" hidden>
+              <HeaderGlyph name={key}/>
+            </Control>)}
+        </div>
         {desktop&&<span id="practice-target" aria-hidden="true" hidden/>}
         <div id="topic-quick-add" role="group" aria-label="脑图快捷添加" hidden>
           <Control as="button" id="topic-quick-child" className="topic-quick-add" type="button"

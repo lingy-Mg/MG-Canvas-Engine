@@ -31,12 +31,14 @@ export function preservesLayerLocks(before:BoardDocument,after:BoardDocument,cha
     const assets=new Set(change.assetsChanged),checkedGroups=new Set<Id>();
     for(const id of locks){
       if(change.groupsChanged){
-        const group=flowGroupOf(before,id);
-        if(group!==flowGroupOf(after,id))return false;
-        if(group&&!checkedGroups.has(group)){
+        let child=id;
+        while(true){
+          const group=flowGroupOf(before,child);
+          if(group!==flowGroupOf(after,child))return false;
+          if(!group||checkedGroups.has(group))break;
           const old=before.flowGroups!.members[group],next=after.flowGroups!.members[group];
           if(old.length!==next.length||old.some((node,i)=>node!==next[i]))return false;
-          checkedGroups.add(group);
+          checkedGroups.add(group);child=group;
         }
       }
       const asset=objectAssetId(before.objects[id]);if(asset&&assets.has(asset))return false;

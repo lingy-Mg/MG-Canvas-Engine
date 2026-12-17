@@ -5,6 +5,7 @@ import type {SaveSnapshot} from "./store.ts";
 
 const legacyKey="mg-canvas-engine:m1:board";
 const keys={
+  objects:legacyKey+":protected-objects-v8",
   section:legacyKey+":protected-section-v7",
   table:legacyKey+":protected-table-v6",
   group:legacyKey+":protected-group-v5",
@@ -16,8 +17,8 @@ const keys={
   fallback:legacyKey,
 };
 const legacySlots=["indexed","fallback"] as const;
-const versionedSlots=[[7,"section"],[6,"table"],[5,"group"],[4,"curve"],[3,"path"],[2,"ink"]] as const;
-const protectedSlots=["section","table","group","curve","path","ink","protected"] as const;
+const versionedSlots=[[8,"objects"],[7,"section"],[6,"table"],[5,"group"],[4,"curve"],[3,"path"],[2,"ink"]] as const;
+const protectedSlots=["objects","section","table","group","curve","path","ink","protected"] as const;
 const copyOrder=[...protectedSlots,...legacySlots];
 export type CopySlot=keyof typeof keys;
 export type ProtectedSlot=typeof protectedSlots[number];

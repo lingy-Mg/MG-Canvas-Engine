@@ -17,7 +17,7 @@ export const geometryArrangeGroups=[
 
 const topicAlignments=topicAlignmentChoices.map(([align,label])=>({align,label,command:`topic-align-${align}` as const}));
 type TopicAlignCommand=typeof topicAlignments[number]["command"];
-export type DesktopMenuCommand=ArrangeCommand|TopicAlignCommand|"cut"|"copy"|"paste"|"duplicate"|"delete"|"select-all"|"copy-board-markdown"|"group"|"ungroup"|"wrap-section";
+export type DesktopMenuCommand=ArrangeCommand|TopicAlignCommand|"cut"|"copy"|"paste"|"duplicate"|"delete"|"select-all"|"copy-board-markdown"|"group"|"ungroup"|"enter"|"leave"|"lock"|"unlock"|"unlock-all"|"wrap-section";
 type Item={command:DesktopMenuCommand;label:string;disabled:boolean;pressed?:boolean};
 type Section={title?:string;hint?:string;layout?:"layers"|"align";items:Item[]};
 export type DesktopMenuKind="edit"|"arrange";
@@ -65,7 +65,16 @@ export function desktopMenuSections(kind:DesktopMenuKind,editor:EditorSession,co
   const actions=(commands:readonly ArrangeMenuCommand[],enabled:boolean)=>commands.map(([command,label])=>({
     command,label,disabled:!enabled||!canArrange(editor,command),
   }));
-  const grouped=groups.includes("ungroup")||!!editor.editingGroup||!!editor.selectedGroup;
+  const grouping:Item[]=[];
+  const labels={group:"创建分组",ungroup:"取消分组",enter:"编辑组成员",leave:"退出组内编辑"};
+  for(const command of ["group","ungroup","enter","leave"] as const)if(groups.includes(command))
+    grouping.push({command,label:labels[command],disabled:!geometry});
+  if(!grouping.length)grouping.push({command:"group",label:labels.group,disabled:true});
+  const locks:Item[]=[];
+  const all=selected&&editor.lockedSelectionCount===editor.selectedIds.length;
+  locks.push({command:"lock",label:all?"解锁所选对象":"锁定所选对象",disabled:!objects||!!editor.selectedTopics.size});
+  if(locked&&!all)locks.push({command:"unlock",label:"解锁所选对象",disabled:!objects});
+  if(editor.lockCount)locks.push({command:"unlock-all",label:"解锁全部对象",disabled:placing});
   const [front,forward,backward,back]=actions(layerArrangeGroup,objects);
   const targets=objects?topicTargets(editor,topic):undefined;
   const layers:Section={title:targets?"整张脑图的图层顺序":"图层顺序",hint:!selected?"请先选择对象":undefined,
@@ -75,7 +84,7 @@ export function desktopMenuSections(kind:DesktopMenuKind,editor:EditorSession,co
     const current=commonTopicAlignment(editor.doc,targets);
     return [layers,{title:"节点文字对齐",hint:locked?"选区已锁定":current?undefined:"多种对齐方式",layout:"align",
       items:topicAlignments.map(({command,label,align})=>({command,label,pressed:current===align,disabled:locked||editor.busy}))},
-      {items:[wrap]}];
+      {items:[{...locks[0],label:"锁定整张脑图",disabled:!objects||editor.selectedIds.length!==1},wrap]}];
   }
   const [align,distribute]=geometryArrangeGroups.map(commands=>actions(commands,geometry));
   const hint=locked?"选区已锁定":cells?"请先选中整张表格":!geometry||align[0].disabled?"按住 Shift 多选":
@@ -84,10 +93,6 @@ export function desktopMenuSections(kind:DesktopMenuKind,editor:EditorSession,co
     layers,
     {title:"对齐与分布",hint,layout:"align",items:align},
     {items:distribute},
-    {items:[
-      grouped?{command:"ungroup",label:"取消分组",disabled:!geometry||!groups.includes("ungroup")}:
-        {command:"group",label:"创建流程组",disabled:!geometry||!groups.includes("group")},
-      wrap,
-    ]},
+    {items:[...grouping,...locks,wrap]},
   ];
 }

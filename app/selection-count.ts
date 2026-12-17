@@ -2,13 +2,13 @@ import type {Rect} from "../core/geometry.ts";
 import type {ScreenArea} from "./text-format-bar.ts";
 
 /** Use the painted frame in CSS pixels, including its screen-space padding. */
-export function placeSelectionCount(label:HTMLElement,frame:Rect,count:number,viewport:ScreenArea,origin:DOMRect,controls:readonly (HTMLElement|null)[]){
-  if(count<2||frame.max.x<viewport.left||frame.min.x>viewport.right||frame.max.y<viewport.top||frame.min.y>viewport.bottom){
-    label.hidden=true;return;
+export function placeSelectionCount(label:HTMLElement,frame:Rect,count:number,viewport:ScreenArea,origin:DOMRect,controls:readonly (HTMLElement|null)[],actions?:HTMLElement){
+  if(count<2&&!actions||frame.max.x<viewport.left||frame.min.x>viewport.right||frame.max.y<viewport.top||frame.min.y>viewport.bottom){
+    label.hidden=true;if(actions)actions.hidden=true;return;
   }
   const text=`已选 ${count} 个元素`;
   if(label.textContent!==text)label.textContent=text;
-  label.hidden=false;
+  label.hidden=count<2;
   const w=label.offsetWidth,h=label.offsetHeight,gap=3;
   const clamp=(value:number,min:number,max:number)=>Math.max(min,Math.min(value,max));
   const fitX=(x:number)=>clamp(x,viewport.left+gap,viewport.right-w-gap);
@@ -38,4 +38,22 @@ export function placeSelectionCount(label:HTMLElement,frame:Rect,count:number,vi
     }
   }
   label.style.left=Math.round(x)+"px";label.style.top=Math.round(y)+"px";
+  if(!actions)return;
+  actions.hidden=false;
+  const aw=actions.offsetWidth,ah=actions.offsetHeight;
+  if(!aw||aw+gap*2>viewport.right-viewport.left){actions.hidden=true;return;}
+  if(count>=2)obstacles.push({left:x,top:y,right:x+w,bottom:y+h});
+  // Interactive controls must never cover a member or a handle. Move to
+  // another side or yield to the context menu on a crowded viewport.
+  const align=clamp(frame.min.x,viewport.left+gap,viewport.right-aw-gap);
+  const top=frame.min.y-ah-7,bottom=frame.max.y+7;
+  const side=clamp(frame.min.y,viewport.top+gap,viewport.bottom-ah-gap);
+  const points=[[count>=2?x+w+6:align,top],[align,bottom],[frame.max.x+7,side],[frame.min.x-aw-7,side],
+    [align,top-(count>=2?h+gap:0)]];
+  for(const [ax,ay] of points){
+    if(ax<viewport.left||ay<viewport.top||ax+aw>viewport.right||ay+ah>viewport.bottom)continue;
+    if(obstacles.some(o=>ax+aw+gap>o.left&&ax<o.right+gap&&ay+ah+gap>o.top&&ay<o.bottom+gap))continue;
+    actions.style.left=Math.round(ax)+"px";actions.style.top=Math.round(ay)+"px";return;
+  }
+  actions.hidden=true;
 }

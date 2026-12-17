@@ -8,7 +8,7 @@ export function LayersPanel(){
     <div className="panel-title"><strong><svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-layers"/></svg>图层</strong><div className="layer-lock-actions">
       <Control as="button" id="layer-hide" type="button" title="隐藏所选图层，仅限本次打开" aria-label="隐藏所选图层" disabled>隐藏</Control>
       <Control as="button" id="layer-show-all" type="button" title="显示当前画板的全部图层" aria-label="显示全部图层" hidden>全显</Control>
-      <Control as="button" id="layer-lock" type="button" title="锁定所选图层，仅限本次打开" aria-label="锁定所选图层" disabled>锁定</Control>
+      <Control as="button" id="layer-lock" type="button" title="锁定所选图层，仅限本次打开" aria-label="临时锁定所选图层" disabled>临时锁定</Control>
       <Control as="button" id="layer-unlock" type="button" title="解锁所选图层" aria-label="解锁所选图层" hidden>解锁</Control>
       <Control as="button" id="close-layers" className="icon-button" type="button" title="收起图层面板" aria-label="收起图层面板"><svg className="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#glyph-close"/></svg></Control>
     </div></div>

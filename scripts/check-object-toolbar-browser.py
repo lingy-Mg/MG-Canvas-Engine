@@ -376,7 +376,7 @@ def migrated(p,shots):
     expect(submenu.get_by_role("menuitem",name="水平等距分布")).to_be_disabled()
     p.keyboard.press("ArrowLeft");expect(align).to_be_focused()
     menu.get_by_role("menuitem",name="更多操作").click()
-    submenu.get_by_role("menuitem",name="创建流程组").click()
+    submenu.get_by_role("menuitem",name="创建分组").click()
     assert export(p)["document"]["flowGroups"]["members"]
     open_object_menu(p).get_by_role("menuitem",name="更多操作").click()
     submenu.get_by_role("menuitem",name="取消分组").click()

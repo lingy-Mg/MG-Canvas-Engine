@@ -1,5 +1,6 @@
 import {isId,isRecord,objectById,readDocument} from "../core/document.ts";
 import type {BoardAsset,BoardDocument,BoardObject,ValidatedDocument} from "../core/document.ts";
+import {preservesLayerLocks} from "../session/layer-locks.ts";
 import {diffDocuments} from "../core/history.ts";
 import {applyRevision,replayRevision,revisionBetween,revisionKeys} from "../core/revision.ts";
 import type {Revision} from "../core/revision.ts";
@@ -177,6 +178,7 @@ export class HostBoard {
           key==="order"&&this.previousOrderAuthorSeq>base);
       }))return reject;
       next=applyRevision(this.head,delta);
+      if(this.head.layerLocks&&!preservesLayerLocks(this.head,next,diffDocuments(this.head,next),new Set(this.head.layerLocks.ids)))return reject;
       assets=takeAssets(proposal);
       integrate(this.board,next,assets);
     }catch{return reject;}
@@ -234,7 +236,7 @@ export class GuestBoard {
     // validate against every in-flight snapshot (e.g. bound connectors).
     if(!this.realtime||this.deferred||!delta.put.length||delta.put.length>128||
       delta.remove.length||delta.assets.length||delta.drop.length||delta.order||
-      delta.groups!==undefined||delta.theme!==undefined)return false;
+      delta.groups!==undefined||delta.locks!==undefined||delta.theme!==undefined)return false;
     const moved=new Set(delta.put.map(item=>item.id));
     const local=this.board.editor.doc,last=this.sent.at(-1)!.doc;
     if(delta.put.some(item=>local.objects[item.id]!==last.objects[item.id])||

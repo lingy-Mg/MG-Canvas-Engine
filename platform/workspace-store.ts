@@ -1,4 +1,4 @@
-import {isId,isPoint,isRecord,readDocument} from "../core/document.ts";
+import {DOCUMENT_SCHEMA_VERSIONS,isId,isPoint,isRecord,readDocument} from "../core/document.ts";
 import type {BoardDocument} from "../core/document.ts";
 import {validCellStyle} from "../core/table.ts";
 import type {CellStyle} from "../core/table.ts";
@@ -50,7 +50,7 @@ function validTarget(t:unknown):t is DraftTarget {
 export function checkedHead(value:unknown):WorkspaceHead {
   if(!isRecord(value)||value.version!==1||!isId(value.token)||!isRecord(value.camera)||!isPoint(value.camera.offset)||
     typeof value.camera.zoom!=="number"||!(value.camera.zoom>0&&value.camera.zoom<=ZOOM.max)||
-    value.lineage!==undefined&&(typeof value.lineage!=="number"||![1,2,3,4,5,6,7].includes(value.lineage)))throw new Error("自动保存的现场信息无效。");
+    value.lineage!==undefined&&(typeof value.lineage!=="number"||!DOCUMENT_SCHEMA_VERSIONS.some(version=>version===value.lineage)))throw new Error("自动保存的现场信息无效。");
   const draft=value.draft;
   if(draft!==undefined&&(!isRecord(draft)||!validTarget(draft.target)||typeof draft.value!=="string"||
     !Number.isSafeInteger(draft.start)||!Number.isSafeInteger(draft.end)||Number(draft.start)<0||

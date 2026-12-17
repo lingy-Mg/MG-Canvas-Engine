@@ -110,22 +110,46 @@ export class SceneProjection {
     if(hasConnectorLabel(group))this.visibleLabels--;
     this.grid.remove(group.id,labelIndexBounds(group));
   }
-  private labelNeighbors(area:Rect,patch:ReadonlyMap<Id,DrawGroup>=EMPTY):DrawGroup[]{
+  private labelNeighbors(area:Rect,patch:ReadonlyMap<Id,DrawGroup>=EMPTY,overlay?:SceneGrid,labelsOnly=false):DrawGroup[]{
     const candidates=new Set<Id>();
     const indexed=this.grid.collect(area,this.identity.size,candidates);
     const groups:DrawGroup[]=[];
     for(const id of indexed?candidates:this.identity.keys()){
       if(patch.has(id)||this.hidden.has(id))continue;
       const g=this.identity.get(id)!;
-      if(overlaps(area,labelIndexBounds(g)))groups.push(g);
+      if((!labelsOnly||hasConnectorLabel(g))&&overlaps(area,labelIndexBounds(g)))groups.push(g);
+    }
+    if(labelsOnly)return groups;
+    if(overlay){
+      candidates.clear();
+      if(overlay.collect(area,patch.size,candidates)){
+        for(const id of candidates){
+          const g=patch.get(id)!;
+          if(overlaps(area,labelIndexBounds(g)))groups.push(g);
+        }
+        return groups;
+      }
     }
     for(const g of patch.values())if(!this.hidden.has(g.id)&&overlaps(area,labelIndexBounds(g)))groups.push(g);
     return groups;
   }
   private refreshLabels(changed:readonly DrawGroup[],patch?:Map<Id,DrawGroup>):void{
     if(!this.visibleLabels&&!changed.some(hasConnectorLabel))return;
-    const near=(area:Rect)=>this.labelNeighbors(area,patch),seeds=new Set<DrawGroup>();
-    for(const group of changed)for(const g of near(labelIndexBounds(group)))if(hasConnectorLabel(g))seeds.add(g);
+    // Query moved objects near each label instead of scanning the entire drag
+    // for every member. Small previews can use the direct scan.
+    const overlay=patch&&patch.size>=32?new SceneGrid():undefined;
+    const seeds=new Set<DrawGroup>();
+    // Every moved caption is already affected. Only stationary captions
+    // need discovery at both the original and the new positions.
+    if(patch)for(const group of patch.values()){
+      if(this.hidden.has(group.id))continue;
+      overlay?.add(group.id,labelIndexBounds(group));
+      if(hasConnectorLabel(group))seeds.add(group);
+    }
+    for(const group of changed){
+      for(const g of this.labelNeighbors(labelIndexBounds(group),patch,undefined,true))seeds.add(g);
+    }
+    const near=(area:Rect)=>this.labelNeighbors(area,patch,overlay);
     for(const g of placeConnectorLabels(seeds,near,true)){
       if(!patch)this.identity.set(g.id,g);
       else if(patch.has(g.id)||g!==this.identity.get(g.id))patch.set(g.id,g);
@@ -176,6 +200,9 @@ export class SceneProjection {
     if(change.removed.length>512&&doc.order.length<this.doc.order.length*.78){
       this.previous=this.snapshot();
       return this.reset(doc);
+    }
+    if(doc.objects===this.doc.objects&&doc.order===this.doc.order&&doc.assets===this.doc.assets&&!change.themeChanged){
+      this.doc=doc;return {mode:"none",projected:0};
     }
     if(doc.schemaVersion!==this.doc.schemaVersion||change.themeChanged)return this.reset(doc);
     const direct=new Set([...change.added,...change.updated,...change.removed]);

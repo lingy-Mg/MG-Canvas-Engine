@@ -56,7 +56,7 @@ export function createLiveCommands({editor,vault,epoch,busy,focusedTopic,save,na
     if(locked)reasons.push("LOCKED");
     if(directlyHidden)reasons.push("HIDDEN");
     if(hiddenBy.length)reasons.push("HIDDEN_ENDPOINT");
-    return {id,locked,hidden:editor.isHidden(id),directlyHidden,hiddenBy,reasons};
+    return {id,locked,...(locked&&editor.savedLock(id)?{savedLock:true}:{}),hidden:editor.isHidden(id),directlyHidden,hiddenBy,reasons};
   }
   function layerId(id:unknown):string{
     if(typeof id!=="string"||!id)reject("INVALID","An explicit layer ID is required");
@@ -80,6 +80,7 @@ export function createLiveCommands({editor,vault,epoch,busy,focusedTopic,save,na
     if(blockers().length)reject("BUSY","Finish the active page edit first; read edit-state for reasons");
     const ids=args.visible===undefined?[id]:editor.doc.order;
     const before=ids.map(layer);
+    if(args.locked===false&&editor.savedLock(id))reject("CONFLICT","Use apply with setLocked to unlock a saved object");
     const changed=typeof args.locked==="boolean"?editor.setLayerLocks([id],args.locked):editor.setLayerVisibility([id],args.visible as boolean);
     const affectedIds=changed?before.filter(old=>{
       const next=layer(old.id);

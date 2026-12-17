@@ -1,5 +1,5 @@
 import type {BoardDocument,BoardObject,Connector,Id} from "../core/document.ts";
-import {flowGroupOf} from "../core/flow-groups.ts";
+import {selectionGroupOf,groupUnit} from "../core/flow-groups.ts";
 import {boxBounds,type Rect} from "../core/geometry.ts";
 import {sectionContains} from "../features/sections.ts";
 import {planMove,type MovePlan} from "../session/transform.ts";
@@ -24,18 +24,24 @@ export function planBoardMove(doc:BoardDocument,selected:readonly Id[],hidden?:R
     for(const group of index?.query(area)??(scene??=projectGeometry(doc))){
       const item=index?.display?.get(group.id)??doc.objects[group.id];
       if(!item||hidden?.has(item.id))continue;
-      if(item.kind==="connector"){if(index)lines.add(item);}
+      if(item.kind==="connector"){
+        if(index)lines.add(item);
+        if(item.from.kind==="free"&&item.to.kind==="free"&&sectionContains(area,group.bounds))contained.add(item.id);
+      }
       else if(sectionContains(area,group.bounds))contained.add(item.id);
     }
   }
   // A flow group straddling the border keeps its nodes together.
   const checkedGroups=new Set<Id>();
   for(const id of contained){
-    const owner=flowGroupOf(doc,id);
+    const owner=selectionGroupOf(doc,id);
     if(!owner){ids.add(id);continue;}
     if(checkedGroups.has(owner))continue;
     checkedGroups.add(owner);
-    const nodes=doc.flowGroups!.members[owner];
+    const nodes=groupUnit(doc,owner).filter(key=>{
+      const item=doc.objects[key];
+      return item.kind!=="connector"||item.from.kind==="free"&&item.to.kind==="free";
+    });
     if(nodes.every(node=>contained.has(node)||ids.has(node)))for(const node of nodes)ids.add(node);
   }
   if(index)for(const id of ids){

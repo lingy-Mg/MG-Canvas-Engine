@@ -1,0 +1,163 @@
+"""Verify group navigation, lock controls and persisted edits on the built canvas."""
+import argparse
+import json
+from pathlib import Path
+
+from playwright.sync_api import expect, sync_playwright
+from project_test_utils import project_payload
+from workspace_browser_controls import open_header_disclosure, set_workspace_theme
+
+
+def check(page, preview, output):
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.on("dialog", lambda dialog: dialog.accept())
+    page.set_default_timeout(6000)
+    page.add_init_script("""{
+      const proto=CanvasRenderingContext2D.prototype, transform=proto.setTransform;
+      proto.setTransform=function(a,b,c,d,e,f){
+        if(this.canvas.id==="canvas"&&(e||f))window.camera=[a,d,e,f];
+        return transform.apply(this,arguments);
+      };
+    }""")
+    page.goto(preview.resolve().as_uri())
+    canvas = page.locator("#canvas")
+    count = page.locator("#selection-count")
+    menu = page.locator("#arrange-menu")
+
+    def ticks():
+        page.evaluate("new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))")
+
+    def at(x, y):
+        return canvas.evaluate("""(el,[x,y])=>{
+          const r=el.getBoundingClientRect(),[a,d,e,f]=camera;
+          return [r.left+(a*x+e)*r.width/el.width,r.top+(d*y+f)*r.height/el.height];
+        }""", [x, y])
+
+    def load(data):
+        page.locator("#project-picker").set_input_files(
+            dict(name="分组与锁定.mgcanvas", mimeType="application/octet-stream", buffer=data))
+        expect(page.locator("#status")).to_contain_text("项目已打开")
+        page.locator("#fit").click()
+        ticks()
+
+    def export():
+        with page.expect_download() as pending:
+            open_header_disclosure(page, "file-history")
+            page.locator("#project-export").click()
+        return Path(pending.value.path()).read_bytes()
+
+    def action(name):
+        return page.locator("#selection-" + name)
+
+    def picture(name):
+        ticks()
+        if output:
+            output.mkdir(parents=True, exist_ok=True)
+            page.screenshot(path=output / (name + ".png"))
+
+    def drag(start, end):
+        page.mouse.move(*start)
+        page.mouse.down()
+        page.mouse.move(*end, steps=7)
+        page.mouse.up()
+        ticks()
+
+    objects = [
+        dict(id="research", kind="shape", at=dict(x=-280, y=-75), label="用户调研"),
+        dict(id="plan", kind="table", at=dict(x=-280, y=25), width=260, height=92,
+             cells=[["负责人", "交付时间"], ["小林", "周五"]]),
+        dict(id="tree", kind="mindmap", origin=dict(x=140, y=0),
+             topics=[dict(id="r", text="发布计划"), dict(id="c", text="内测", parentId="r")]),
+    ]
+    load(json.dumps({"id": "group-actions", "format": "mg-canvas.project", "version": 3,
+                     "objects": objects}, ensure_ascii=False).encode())
+    page.mouse.click(*at(-230, -50))
+    page.keyboard.down("Shift")
+    page.mouse.click(*at(-230, 60))
+    page.keyboard.up("Shift")
+    expect(count).to_have_text("已选 2 个元素")
+    action("group").click()
+    expect(canvas).to_be_focused()
+    expect(action("ungroup")).to_be_visible()
+    page.keyboard.down("Shift")
+    page.mouse.click(*at(140, 0))
+    page.keyboard.up("Shift")
+    expect(action("group")).to_have_attribute("aria-label", "包含整张脑图并分组")
+    expect(action("group")).to_be_visible()
+    canvas.press("Control+g")
+    expect(count).to_have_text("已选 3 个元素")
+    expect(action("enter")).to_be_visible()
+    picture("nested")
+    # A table member never grabs an outer group gesture as a divider or cell edit.
+    page.mouse.dblclick(*at(-230, 60))
+    expect(count).to_have_text("已选 2 个元素")
+    expect(action("leave")).to_be_visible()
+    canvas.press("Enter")
+    expect(count).to_be_hidden()
+    expect(action("leave")).to_be_visible()
+    canvas.press("Escape")
+    expect(count).to_have_text("已选 2 个元素")
+    canvas.press("Escape")
+    expect(count).to_have_text("已选 3 个元素")
+    canvas.press("Control+Shift+l")
+    expect(action("unlock")).to_be_visible()
+    picture("locked")
+    before = export()
+    doc = project_payload(before)["document"]
+    assert len(doc["flowGroups"]["members"]) == 2
+    assert set(doc["layerLocks"]["ids"]) == {"research", "plan", "tree"}
+    drag(at(140, 0), at(184, 39))
+    canvas.press("Delete")
+    assert project_payload(export())["document"] == doc
+    canvas.press("Control+z")
+    expect(action("lock")).to_be_visible()
+    canvas.press("Control+y")
+    expect(action("unlock")).to_be_visible()
+    load(before)
+    page.mouse.click(*at(140, 0))
+    expect(action("unlock")).to_be_visible()
+    canvas.press("Shift+F10")
+    menu.get_by_role("menuitem", name="解锁所选对象").click()
+    expect(canvas).to_be_focused()
+    drag(at(140, 0), at(195, 30))
+    moved = project_payload(export())["document"]
+    assert "layerLocks" not in moved
+    offsets = []
+    for key, value in doc["objects"].items():
+        field = "origin" if key == "tree" else "at"
+        offsets.append(tuple(moved["objects"][key][field][axis] - value[field][axis] for axis in "xy"))
+    assert len(set(offsets)) == 1 and offsets[0] != (0, 0)
+    canvas.press("Control+Shift+g")
+    assert len(project_payload(export())["document"]["flowGroups"]["members"]) == 1
+    canvas.press("Control+z")
+    page.set_viewport_size({"width": 390, "height": 780})
+    set_workspace_theme(page, "light")
+    page.locator("#fit").click()
+    ticks()
+    page.touchscreen.tap(*at(*[v + d for v, d in zip((140, 0), offsets[0])]))
+    expect(action("lock")).to_be_visible()
+    action("lock").tap()
+    expect(action("unlock")).to_be_visible()
+    picture("narrow")
+    box = page.locator("#selection-actions").bounding_box()
+    assert 0 <= box["x"] and box["x"] + box["width"] <= 390
+    action("unlock").tap()
+    expect(action("lock")).to_be_visible()
+    assert not errors, errors
+    print("Verified nested grouping, table and map hits, drag, lock, delete, undo/redo, file reopen and narrow touch.")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("preview", type=Path)
+    parser.add_argument("--screenshots", type=Path)
+    args = parser.parse_args()
+    with sync_playwright() as pw, pw.chromium.launch(channel="chrome", headless=True, chromium_sandbox=True) as browser:
+        page = browser.new_page(viewport={"width": 1250, "height": 820}, reduced_motion="reduce", has_touch=True)
+        try:
+            check(page, args.preview, args.screenshots)
+        except Exception:
+            if args.screenshots:
+                page.screenshot(path=args.screenshots / "failure.png")
+            raise

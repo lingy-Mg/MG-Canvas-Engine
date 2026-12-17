@@ -1,5 +1,6 @@
 import type { BoardDocument, BoardObject, Connector, Endpoint, Id, MindMap } from "../core/document.ts";
 import type { Point, Rect } from "../core/geometry.ts";
+import {flowGroupOf} from "../core/flow-groups.ts";
 import { gridPoint } from "../core/geometry.ts";
 import type { Patch } from "../core/history.ts";
 import {incidentConnectorIds} from "../core/history.ts";
@@ -45,6 +46,8 @@ export function planMove(document:BoardDocument,selected:Iterable<Id>,related?:I
   const candidates=related?[...related]:Object.values(document.objects);
   for(const object of candidates){
     if(object.kind!=="connector"||hidden?.has(object.id)||movingAnchors.has(object.id))continue;
+    // A free line in a group that straddles a section must stay with its siblings.
+    if(areas.length&&!selectedIds.has(object.id)&&object.from.kind==="free"&&object.to.kind==="free"&&flowGroupOf(document,object.id))continue;
     const from=object.from.kind==="anchor"?movingAnchors.has(object.from.objectId):inside(object.from.point);
     const to=object.to.kind==="anchor"?movingAnchors.has(object.to.objectId):inside(object.to.point);
     const wholeSelection=selectedIds.has(object.id)&&(object.from.kind==="free"||from)&&(object.to.kind==="free"||to);

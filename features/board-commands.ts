@@ -1,7 +1,7 @@
 import { DocumentValidationError, isId, isRecord, MIND_LAYOUTS, objectAssetId, objectById } from "../core/document.ts";
 import type { BoardDocument, BoardObject, Topic } from "../core/document.ts";
 import { walkTopics } from "../core/topic-tree.ts";
-import { expandGroupSelection, flowGroupOf } from "../core/flow-groups.ts";
+import { expandGroupSelection, flowGroupOf, insideGroup } from "../core/flow-groups.ts";
 import { SceneProjection } from "../scene/projector.ts";
 import { planFlowLayout } from "./flow-layout.ts";
 import { arrangeCommands, isArrangeCommand, planArrange } from "./arrange.ts";
@@ -143,6 +143,10 @@ export const arrangeSchema={
   properties:{op:{const:"arrange"},...arrangeArguments},
 };
 export const contentOperationDetails={
+  setLocked:{required:["ids","locked"],limits:"One operation per batch. Explicit object IDs only. Saved in the project, independent of temporary session locks.",
+    example:{op:"setLocked",ids:["reference"],locked:true}},
+  groups:{required:["members"],limits:"Replace all groups. Each row contains at least two objects or subgroups. A member has at most one parent. Bound lines are implicit. Sections stay separate.",
+    example:{op:"groups",members:{pair:["reference","picture"]}}},
   card:{required:["id","kind","x","y","text"],optional:["width","fill"],kind:["sticky","markdown"],
     limits:"Top-left integer world coordinates. Width >= 84 for sticky or 160 for markdown. Height fits content. Use #RRGGBB or transparent (sticky only).",
     example:{op:"card",id:"reference",kind:"sticky",x:0,y:0,fill:"transparent",text:"https://example.org"}},
@@ -157,7 +161,7 @@ export const operationFields = {
   flowchart:["origin","mermaid","graph"],
   arrange:Object.keys(arrangeArguments),
   create: ["value"], update: ["id", "fields", "group"], remove: ["id", "group"],
-  topic: ["id", "topicId", "fields"], cell: ["id", "row", "col", "text"], order: ["ids"], groups: ["members"], theme: ["theme"],
+  topic: ["id", "topicId", "fields","group"], cell: ["id", "row", "col", "text","group"], order: ["ids"], groups: ["members"], setLocked:["ids","locked"], theme: ["theme"],
   addImage: ["assetId", "base64", "value"],
   layoutFlow: ["ids", "group"], moveTopic: ["id", "topicId", "targetId", "place", "side"],
 };
@@ -168,7 +172,7 @@ function selectedObjectIds(doc:BoardDocument,op:Record<string,unknown>) {
   const group = op.group === undefined ? undefined : string(op.group,"group");
   for (const id of ids) {
     if (!objectById(doc,id)) reject("NOT_FOUND","Unknown selected object: " + id);
-    if (group && flowGroupOf(doc,id) !== group) reject("CONFLICT","Selected object is outside the specified flow group: " + id);
+    if (group && !insideGroup(doc,id,group)) reject("CONFLICT","Selected object is outside the specified flow group: " + id);
   }
   return {ids,group};
 }
@@ -229,6 +233,12 @@ function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boole
     const op = record(raw), name = string(op.op, "op") as keyof typeof operationFields;
     if (!Object.hasOwn(operationFields, name)) reject("INVALID", "Unknown operation: " + name);
     keys(op, ["op", ...operationFields[name]]);
+    if(name==="setLocked"){
+      if(input.length!==1||typeof op.locked!=="boolean")reject("INVALID","Use a single setLocked operation with a boolean locked");
+      const {ids}=selectedObjectIds(doc,op),next=new Set(doc.layerLocks?.ids);
+      for(const id of ids)if(op.locked)next.add(id);else next.delete(id);
+      patches.push({op:"setLocks",ids:[...next]});return;
+    }
     if(name==="card"){
       const {kind,x,y,width,fill,text}=op;
       if(kind!=="sticky"&&kind!=="markdown")reject("INVALID","Expected card kind sticky or markdown");
@@ -315,6 +325,7 @@ function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boole
     if (name === "theme") { patches.push({op:"setTheme", theme:string(op.theme,"theme")}); return; }
     const id = string(op.id, "object ID"), current = objects.get(id);
     if (!current) reject("NOT_FOUND", "Unknown object: " + id);
+    if(editor.isLocked(id)||editor.isHidden(id))reject("CONFLICT","The target is locked or hidden: "+id);
     const group = flowGroupOf(doc, id);
     if (group !== op.group) reject("CONFLICT", "Member edits require the current group ID: " + (group ?? "(none)"));
     if (name === "remove") {

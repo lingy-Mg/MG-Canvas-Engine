@@ -1,4 +1,4 @@
-import { assertDocument, contentVersion, freezeData, objectAssetId, schemaForContent } from "../core/document.ts";
+import { assertDocument, contentVersion, freezeData, objectAssetId, organization } from "../core/document.ts";
 import {groupUnit} from "../core/flow-groups.ts";
 import {getMap,planTopicPaste,selectedTopicTrees,withoutSelectedTopics} from "./mindmap.ts";
 import type {TopicRef} from "./mindmap.ts";
@@ -46,11 +46,19 @@ function checkedAssets(fragment:ClipboardFragment):Map<Id,AssetPayload>{
 /** Both in-board duplication and the portable clipboard use this selection in paint order. */
 function selectionDocument(doc:BoardDocument,selected:readonly Id[],hidden?:ReadonlySet<Id>,ranges?:ReadonlyMap<Id,ReadonlySet<Id>>):BoardDocument|undefined{
   const ids=new Set(hidden?.size?selected.filter(id=>!hidden.has(id)):selected),members:Record<Id,readonly Id[]>=Object.create(null);
-  for(const [group,nodes] of Object.entries(doc.flowGroups?.members??{})){
-    if(nodes.every(id=>ids.has(id))&&(!hidden?.size||groupUnit(doc,group).every(id=>!hidden.has(id)))){
-      members[group]=nodes;
-      for(const child of groupUnit(doc,group))ids.add(child);
-    }
+  if(doc.flowGroups){
+    const rows=doc.flowGroups.members,complete=new Map<Id,boolean>();
+    const include=(group:Id):boolean=>{
+      if(complete.has(group))return complete.get(group)!;
+      const all=rows[group].every(id=>Object.hasOwn(rows,id)?include(id):ids.has(id)&&!ranges?.has(id))&&
+        (!hidden?.size||groupUnit(doc,group).every(id=>!hidden.has(id)));
+      if(all){
+        members[group]=rows[group];
+        for(const child of groupUnit(doc,group))ids.add(child);
+      }
+      complete.set(group,all);return all;
+    };
+    for(const group of Object.keys(rows))include(group);
   }
   const order:Id[]=[];
   const objects:Record<Id,BoardObject>=Object.create(null);
@@ -91,9 +99,9 @@ function selectionDocument(doc:BoardDocument,selected:readonly Id[],hidden?:Read
     const next=detachEndpoints(doc,item,end=>!owner(end)),from=remap(next.from),to=remap(next.to);
     objects[id]=from===next.from&&to===next.to?next:{...next,from,to};
   }
-  const baseVersion=contentVersion(Object.values(objects)),grouped=Object.keys(members).length>0;
+  const baseVersion=contentVersion(Object.values(objects));
   return {
-    schemaVersion:schemaForContent(baseVersion,grouped),...(grouped?{flowGroups:{baseVersion,members}}:{}),id:"clipboard-fragment",theme:doc.theme,order,objects,assets,
+    ...organization(baseVersion,objects,members),id:"clipboard-fragment",theme:doc.theme,order,objects,assets,
   };
 }
 export function captureClipboard(doc:BoardDocument,selected:readonly Id[],vault:AssetVault,hidden?:ReadonlySet<Id>,ranges?:ReadonlyMap<Id,ReadonlySet<Id>>):ClipboardFragment|undefined{
@@ -189,10 +197,12 @@ function cloneFragment(before:BoardDocument,source:BoardDocument,assetIds:Readon
   const copies={objects,ids:[...ids.values()]};
   if(!source.flowGroups)return copies;
   const members={...before.flowGroups?.members};
-  for(const nodes of Object.values(source.flowGroups.members)){
+  const groupIds=new Map<Id,Id>();
+  for(const old of Object.keys(source.flowGroups.members)){
     const group=allocateId("group");if(occupied.has(group))return;
-    occupied.add(group);members[group]=nodes.map(id=>ids.get(id)!);
+    occupied.add(group);groupIds.set(old,group);
   }
+  for(const [old,group] of groupIds)members[group]=source.flowGroups.members[old].map(id=>groupIds.get(id)??ids.get(id)!);
   return {...copies,groupPatch:{op:"setFlowGroups",members}};
 }
 

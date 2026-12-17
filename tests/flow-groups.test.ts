@@ -37,11 +37,15 @@ test("forming and dissolving one explicit node group retain stacking, object ide
   e.undo();assert.equal(e.doc.flowGroups!.members[g].length,2);e.undo();assert.equal(bytes(e.doc),start);
   e.redo();e.redo();assert.equal(bytes(e.doc),start);
 });
-test("only shapes may be explicit members, including when nodes share a board with images, pressure, paths or a mind map",()=>{
+test("mixed groups accept images, pressure, paths and whole mind maps while crossing wires stay outside",()=>{
   const e=editor(mixed.document);
-  for(const id of ["qa-picture","sample-ink","mind-booking","qa-label","open-path","flow-first"]){
-    select(e,"flow-display",id);assert(!e.canGroup);assert(!e.groupSelection());
+  for(const id of ["qa-picture","sample-ink","mind-booking","qa-label","open-path"]){
+    select(e,"flow-display",id);assert(e.canGroup);assert(e.groupSelection());
+    assert.equal(e.doc.schemaVersion,8);assert.equal(e.selectedGroup,flowGroupOf(e.doc,id));
+    assert.deepEqual(decodeProject(bytes(e.doc)).document,e.doc);
+    assert(e.ungroupSelection());assert.equal(e.doc.schemaVersion,4);
   }
+  select(e,"flow-display","flow-first");assert(!e.canGroup);assert(!e.groupSelection());
   select(e,"flow-submit","flow-review");assert(e.groupSelection());assert.equal(e.doc.flowGroups!.baseVersion,4);
   const before=e.doc;e.select("flow-submit");assert(e.moveSelection(p(18,5)));
   for(const id of ["sample-ink","mind-booking","qa-picture","closed-path","qa-label","flow-display"])assert.deepEqual(e.doc.objects[id],before.objects[id]);
@@ -163,7 +167,7 @@ test("an explicit downstream node remains independent; rebinding a line changes 
   e.undo();assert(!flowGroupOf(e.doc,"cross"));assert.equal(bytes(e.doc),base);
 });
 test("two-group copy includes a crossing link only on explicit selection and remaps both anchors across the copied groups",()=>{
-  const e=editor(),vault=new AssetVault();select(e,"a","outside");assert(!e.canGroup);assert(!e.ungroupSelection());
+  const e=editor(),vault=new AssetVault();select(e,"a","outside");assert(e.canGroup);assert(e.canUngroup);
   const missing=captureClipboard(e.doc,e.selectedIds,vault)!;assert(!missing.document.objects.cross);
   e.select("cross",true);const full=captureClipboard(e.doc,e.selectedIds,vault)!;assert.equal(Object.keys(full.document.flowGroups!.members).length,2);
   assert.deepEqual(line(full.document,"cross"),line(grouped,"cross"));const original=bytes(e.doc);

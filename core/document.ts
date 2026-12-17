@@ -105,12 +105,13 @@ export type BoardObject = ShapeObject | TextObject | ImageObject | AttachmentObj
 export function objectAssetId(item:BoardObject|undefined):Id|undefined{
   return item?.kind==="shape"||item?.kind==="image"||item?.kind==="attachment"?item.assetId:undefined;
 }
-export const DOCUMENT_SCHEMA_VERSIONS=[1,2,3,4,5,6,7] as const;
-export type ObjectVersion=Exclude<typeof DOCUMENT_SCHEMA_VERSIONS[number],5>;
+export const DOCUMENT_SCHEMA_VERSIONS=[1,2,3,4,5,6,7,8] as const;
+export type ObjectVersion=Exclude<typeof DOCUMENT_SCHEMA_VERSIONS[number],5|8>;
 export type GroupMembers=Readonly<Record<Id,readonly Id[]>>;
 export type FlowGroups=Readonly<{baseVersion:ObjectVersion;members:GroupMembers}>;
 export type BoardDocument = Readonly<{
-  schemaVersion:ObjectVersion|5; flowGroups?:FlowGroups; id: Id; theme: string; objects: Readonly<Record<Id, BoardObject>>;
+  schemaVersion:ObjectVersion|5|8; flowGroups?:FlowGroups;
+  layerLocks?:Readonly<{baseVersion:ObjectVersion;ids:readonly Id[]}>; id: Id; theme: string; objects: Readonly<Record<Id, BoardObject>>;
   assets: Readonly<Record<Id, BoardAsset>>; order: readonly Id[];
 }>;
 
@@ -126,6 +127,18 @@ export function contentVersion(objects:Iterable<BoardObject>):ObjectVersion{
   return version;
 }
 export const schemaForContent=(base:ObjectVersion,grouped:boolean)=>grouped&&base<6?5:base;
+export const MAX_GROUP_DEPTH=32;
+export const baseSchema=(doc:BoardDocument)=>doc.flowGroups?.baseVersion??doc.layerLocks?.baseVersion??doc.schemaVersion as ObjectVersion;
+
+/** Keep shape-only projects readable by v5–v7. Organization never changes object geometry. */
+export function organization(base:ObjectVersion,objects:BoardDocument["objects"],members?:GroupMembers,locks?:readonly Id[]){
+  const grouped=members&&Object.keys(members).length>0;
+  const extended=Boolean(locks?.length)||grouped&&Object.values(members).some(row=>
+    !Array.isArray(row)||row.some(id=>!isId(id)||objects[id]?.kind!=="shape"));
+  return {schemaVersion:extended?8 as const:schemaForContent(base,Boolean(grouped)),
+    ...(grouped?{flowGroups:{baseVersion:base,members}}:{}),
+    ...(locks?.length?{layerLocks:{baseVersion:base,ids:locks}}:{})};
+}
 type RecordValue = Record<string, unknown>;
 export type ValidationIssue = Readonly<{ path: string; message: string }>;
 export class DocumentValidationError extends Error {
@@ -259,13 +272,63 @@ function validateShape(row:RecordValue,path:string,add:AddIssue,imageRef:(id:unk
   }
 }
 
+/** Used both at file boundaries and by metadata-only history operations on validated boards. */
+export function validateOrganization(input:RecordValue,base:ObjectVersion,add:AddIssue){
+  const {schemaVersion,objects,assets,flowGroups:groups,layerLocks:locks}=input;
+  if(!isRecord(objects)||!isRecord(assets))return;
+  const validBase=(version:unknown)=>version===base||base===1&&version===2;
+  let extended=false;
+  if("layerLocks" in input){
+    extended=true;
+    if(!isRecord(locks)||!allowedKeys(locks,["baseVersion","ids"])||!validBase(locks.baseVersion)||
+       !Array.isArray(locks.ids)||!locks.ids.length||isRecord(groups)&&locks.baseVersion!==groups.baseVersion)
+      add("layerLocks","锁定列表或原工程版本无效");
+    else{
+      const seen=new Set<Id>();
+      for(const id of locks.ids){
+        if(!isId(id)||!has(objects,id)||seen.has(id))add("layerLocks.ids","锁定对象必须存在且不重复");
+        else seen.add(id);
+      }
+    }
+  }
+  if(schemaVersion===5||"flowGroups" in input){
+    if(!isRecord(groups)||!allowedKeys(groups,["baseVersion","members"])||!isRecord(groups.members)||!Object.keys(groups.members).length){
+      add("flowGroups","分组工程需要有效的成员表");
+    }else{
+      if(!validBase(groups.baseVersion))add("flowGroups.baseVersion","原工程版本与内容不一致");
+      const parent=new Map<Id,Id>(),rows=groups.members;
+      for(const [gid,members] of Object.entries(rows)){
+        const field="flowGroups.members."+gid;
+        if(!isId(gid)||has(objects,gid)||has(assets,gid)||!Array.isArray(members)||members.length<2){add(field,"每组至少需要两个独立成员，组 ID 不能与对象或资源重复");continue;}
+        for(const id of members){
+          if(!isId(id)||parent.has(id)){add(field,"分组成员必须唯一");continue;}
+          const item=lookup(objects,id);
+          if(!has(rows,id)&&(!isRecord(item)||item.kind==="section"||item.kind==="connector"&&
+            (!isRecord(item.from)||item.from.kind!=="free"||!isRecord(item.to)||item.to.kind!=="free"))){
+            add(field,"成员应为已有对象或子组，区域框和绑定线不能作为显式成员");continue;
+          }
+          if(!isRecord(item)||item.kind!=="shape")extended=true;
+          parent.set(id,gid);
+        }
+      }
+      // Each child has a single parent. Bound the walk even for cyclic or hostile input.
+      for(const gid of Object.keys(rows)){
+        let depth=1;
+        for(let p=parent.get(gid);p;p=parent.get(p)){
+          if(++depth>MAX_GROUP_DEPTH){add("flowGroups.members."+gid,"不能循环嵌套或超过 "+MAX_GROUP_DEPTH+" 层");break;}
+        }
+      }
+    }
+  }
+  if(extended!==(schemaVersion===8))add("schemaVersion","混合分组、嵌套分组和工程锁定使用版本 8");
+}
 function validateStructure(input: unknown): readonly ValidationIssue[] {
   const errors: ValidationIssue[] = [];
   const add = (path: string, message: string) => { errors.push({ path, message }); };
   if (!isRecord(input)) return [{ path: "$", message: "expected document object" }];
   if (!inList(input.schemaVersion,DOCUMENT_SCHEMA_VERSIONS)) return [{ path: "schemaVersion", message: "unsupported format version" }];
   if (!isId(input.id)) add("id", "invalid id");
-  if (!allowedKeys(input, ["schemaVersion", "id", "theme", "objects", "assets", "order",...(input.schemaVersion>=5?["flowGroups"]:[])])) add("$", "unexpected document fields");
+  if (!allowedKeys(input, ["schemaVersion", "id", "theme", "objects", "assets", "order",...(input.schemaVersion>=5?["flowGroups"]:[]),...(input.schemaVersion===8?["layerLocks"]:[])])) add("$", "unexpected document fields");
   if (typeof input.theme !== "string") add("theme", "expected theme token");
   if (!isRecord(input.objects) || !isRecord(input.assets) || !Array.isArray(input.order)) {
     add("$", "expected objects, assets and order collections");
@@ -316,7 +379,7 @@ function validateStructure(input: unknown): readonly ValidationIssue[] {
     } else if (obj.kind === "section") {
       reportUnknownFields(obj,["kind","id","at","width","height","rotation","title","description","color"],path,add);
       hasSection=true;
-      if(input.schemaVersion!==7||!validSectionBox(obj)||
+      if(input.schemaVersion<7||!validSectionBox(obj)||
         typeof obj.title!=="string"||obj.title.length>SECTION_TITLE_LIMIT||/[\r\n]/.test(obj.title)||
         typeof obj.description!=="string"||obj.description.length>SECTION_DESCRIPTION_LIMIT||!inList(obj.color,SECTION_COLORS))
         add(path,"区域框尺寸、标题、说明、颜色或工程版本无效");
@@ -353,24 +416,7 @@ function validateStructure(input: unknown): readonly ValidationIssue[] {
   }
   if(input.schemaVersion===6&&!hasTable)add("schemaVersion","版本 6 需要包含表格");
   if(input.schemaVersion===7&&!hasSection)add("schemaVersion","版本 7 需要包含区域框");
-  if(input.schemaVersion===5||input.schemaVersion>=6&&"flowGroups" in input){
-    const groups=input.flowGroups;
-    if(!isRecord(groups)||!allowedKeys(groups,["baseVersion","members"])||!isRecord(groups.members)||!Object.keys(groups.members).length){
-      add("flowGroups","分组工程需要有效的成员表");
-    }else{
-      const base=hasSection?7:hasTable?6:hasCurves?4:pathVertices?3:inkSamples?2:1;
-      if(groups.baseVersion!==base&&!(base===1&&groups.baseVersion===2))add("flowGroups.baseVersion","原工程版本与内容不一致");
-      const claimed=new Set<Id>();
-      for(const [gid,members] of Object.entries(groups.members)){
-        const field="flowGroups.members."+gid;
-        if(!isId(gid)||has(objects,gid)||has(assets,gid)||!Array.isArray(members)||members.length<2){add(field,"流程组至少需要两个独立节点");continue;}
-        for(const id of members){
-          if(!isId(id)||!validShapes.has(id)||claimed.has(id))add(field,"分组成员必须是唯一且存在的流程节点");
-          else claimed.add(id);
-        }
-      }
-    }
-  }
+  if(input.schemaVersion>=5)validateOrganization(input,hasSection?7:hasTable?6:hasCurves?4:pathVertices?3:inkSamples?2:1,add);
   if(input.schemaVersion===4&&!hasCurves)add("schemaVersion","版本 4 必须含有三次贝塞尔段");
   if(input.schemaVersion===3&&pathVertices===0)add("schemaVersion","version 3 requires a vector path");
   if(pathVertices>MAX_BOARD_PATH_VERTICES)add("objects","path vertex budget exceeded");

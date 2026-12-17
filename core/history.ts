@@ -1,4 +1,7 @@
-import { assertDocument, DocumentValidationError,isRecord,contentVersion, freezeData, has, isBox,isPoint,objectById,readDocument,resolveEndpoint,schemaForContent,validSectionBox,zeroLengthConnector } from "./document.ts";
+import {incident,incidentConnectorIds,reuseConnections} from "./connection-index.ts";
+export {incidentConnectorIds} from "./connection-index.ts";
+import {pruneGroups,reuseGroupIndex} from "./flow-groups.ts";
+import { assertDocument, DocumentValidationError,isRecord,contentVersion, freezeData, has, isBox,isPoint,objectById,readDocument,resolveEndpoint,organization,validateOrganization,baseSchema,validPathGeometry,validSectionBox,zeroLengthConnector } from "./document.ts";
 import { hasIntegerGeometry } from "./document-grid.ts";
 import { onGrid } from "./geometry.ts";
 import { validInkGeometry } from "../features/ink.ts";
@@ -7,6 +10,7 @@ import type { BoardAsset,BoardDocument,BoardObject,GroupMembers,Id,ValidatedDocu
 export type Patch =
   | Readonly<{ op: "putObject"; value: BoardObject; automaticDetach?: true; automaticRoute?: true }>
   | Readonly<{ op: "removeObject"; id: Id }>
+  | Readonly<{ op:"setLocks"; ids:readonly Id[] }>
   | Readonly<{ op:"setFlowGroups"; members:GroupMembers }>
   | Readonly<{ op: "setOrder"; ids: readonly Id[] }>
   | Readonly<{ op: "putAsset"; value: BoardAsset }>
@@ -16,7 +20,7 @@ export type Transaction = Readonly<{ label: string; patches: readonly Patch[] }>
 export type ChangeSet = Readonly<{
   added: readonly Id[]; updated: readonly Id[]; removed: readonly Id[];
   invalidatedMaps: readonly Id[]; invalidatedConnectors: readonly Id[];
-  assetsChanged: readonly Id[]; groupsChanged?:boolean; orderChanged: boolean; themeChanged: boolean;
+  assetsChanged: readonly Id[]; groupsChanged?:boolean; locksChanged?:boolean; orderChanged: boolean; themeChanged: boolean;
 }>;
 export type ReplayChange=(source:BoardDocument,before:BoardDocument,after:BoardDocument,change:ChangeSet)=>ValidatedDocument;
 type Frame = Readonly<{label:string;forward:ChangeSet;assets:BoardDocument["assets"];tail?:{base:BoardDocument;replay:ReplayChange}}&(
@@ -64,8 +68,8 @@ function frameDocument(entry:Frame):BoardDocument|undefined {
 function restoreFrame(doc:BoardDocument, entry:Frame):BoardDocument {
   if(entry.kind==="snapshot")return entry.doc;
   const prior=entry.source.deref();if(prior)return prior;
-  const restored=withGeometry(doc,entry.objects),links=linked.get(doc);
-  if(links)linked.set(restored,links);
+  const restored=withGeometry(doc,entry.objects);
+  reuseConnections(doc,restored);
   checkedDocuments.add(restored);
   return restored;
 }
@@ -88,8 +92,39 @@ export function groupEdits(start:History,edited:History,label:string):History {
   return asState(edited.doc,edited.revision,appendCapped(start.past,frame(label,start.doc,changes)),[]);
 }
 
+/** Local and remote metadata edits validate membership and lock IDs against the
+ * same immutable object table. Neither needs a second pass over the geometry. */
+export function validatedOrganization(doc:BoardDocument,patch:Extract<Patch,{op:"setFlowGroups"|"setLocks"}>):ValidatedDocument|undefined{
+  if(!isValidatedHistoryDocument(doc))return;
+  const base=baseSchema(doc);
+  if(patch.op==="setFlowGroups"?!isRecord(patch.members):!Array.isArray(patch.ids))
+    throw new DocumentValidationError([{path:patch.op,message:"分组或锁定数据无效"}]);
+  const members=patch.op==="setFlowGroups"?structuredClone(patch.members):doc.flowGroups?.members;
+  const ids=patch.op==="setLocks"?[...patch.ids]:doc.layerLocks?.ids;
+  const {flowGroups,layerLocks,...other}=doc;
+  const next={...other,...organization(base,doc.objects,members,ids)};
+  const issues:{path:string;message:string}[]=[];
+  validateOrganization(next,base,(path,message)=>issues.push({path,message}));
+  if(issues.length)throw new DocumentValidationError(issues);
+  if(flowGroups?.members===members&&flowGroups)next.flowGroups=flowGroups;
+  else if(next.flowGroups)freezeData(next.flowGroups);
+  if(layerLocks?.ids===ids&&layerLocks)next.layerLocks=layerLocks;
+  else if(next.layerLocks)freezeData(next.layerLocks);
+  Object.freeze(next);checkedDocuments.add(next);
+  reuseGroupIndex(doc,next);reuseConnections(doc,next);
+  return next as ValidatedDocument;
+}
+
 export function dispatch(state: History, transaction: Transaction): HistoryResult {
   if (!transaction.patches.length) return { state, changeSet: unchanged };
+  const only=transaction.patches.length===1&&transaction.patches[0];
+  const organized=only&&(only.op==="setFlowGroups"||only.op==="setLocks")&&validatedOrganization(state.doc,only);
+  if(organized){
+    const changeSet=diffDocuments(state.doc,organized);
+    if(!hasChanges(changeSet))return {state,changeSet:unchanged};
+    const past=appendCapped(state.past,frame(transaction.label,state.doc,changeSet));
+    return {state:asState(organized,state.revision+1,past,[]),changeSet};
+  }
   const fast=geometryDispatch(state,transaction);
   if(fast)return fast;
   const { doc } = state;
@@ -140,6 +175,8 @@ export function dispatch(state: History, transaction: Transaction): HistoryResul
       case "removeAsset":
         delete assetsForWrite()[patch.id];
         break;
+      case "setLocks":
+        throw new DocumentValidationError([{path:"layerLocks",message:"请单独提交锁定或解锁操作"}]);
       case "setFlowGroups":
         if(!isRecord(patch.members))throw new DocumentValidationError([{path:"flowGroups.members",message:"分组成员表无效"}]);
         members=structuredClone(patch.members);explicitGroups=true;break;
@@ -161,29 +198,20 @@ export function dispatch(state: History, transaction: Transaction): HistoryResul
     for (const id of appendedToOrder) nextOrder.push(id);
     order = nextOrder;
   }
-  let schemaVersion=doc.schemaVersion;
-  let flowGroups=doc.flowGroups;
-  if(objects||members!==doc.flowGroups?.members){
-    const finalObjects=objects??doc.objects;
-    if(removed&&members&&!explicitGroups){
-      const retained:Record<Id,readonly Id[]>=Object.create(null);
-      for(const [group,ids] of Object.entries(members)){
-        const keep=ids.filter(id=>has(finalObjects,id)&&finalObjects[id].kind==="shape");
-        if(keep.length>=2)retained[group]=keep.length===ids.length?ids:keep;
-      }
-      members=retained;
-    }
-    const required=contentVersion(Object.values(finalObjects));
-    const previous=doc.flowGroups?.baseVersion??doc.schemaVersion;
-    const base=required===1&&previous===2?2:required;
-    flowGroups=members&&Object.keys(members).length?freezeData({baseVersion:base,members}):undefined;
-    schemaVersion=schemaForContent(base,Boolean(flowGroups));
+  const finalObjects=objects??doc.objects;
+  if(removed&&members&&!explicitGroups)members=pruneGroups(members,finalObjects);
+  const previous=baseSchema(doc);
+  const required=objects?contentVersion(Object.values(finalObjects)):previous;
+  const base=required===1&&previous===2?2:required;
+  const {flowGroups,layerLocks,...ordinary}=doc;
+  const metadata=organization(base,finalObjects,members,layerLocks?.ids);
+  if(metadata.flowGroups){
+    if(members===flowGroups?.members&&base===previous)metadata.flowGroups=flowGroups!;
+    else freezeData(metadata.flowGroups);
   }
-  const {flowGroups:oldGroups,...ordinary}=doc;
+  if(metadata.layerLocks)metadata.layerLocks=base===previous?layerLocks!:Object.freeze(metadata.layerLocks);
   const next = {
-    ...ordinary,
-    ...(flowGroups?{flowGroups}:{}),
-    schemaVersion,
+    ...ordinary,...metadata,
     objects: objects ? Object.freeze(objects) : doc.objects,
     assets: assets ? Object.freeze(assets) : doc.assets,
     order: Object.freeze(order),
@@ -207,7 +235,7 @@ function rebaseTop(stack:readonly Frame[],before:BoardDocument,after:BoardDocume
   const local=entry.forward;
   const touched=new Set([...change.added,...change.updated,...change.removed]);
   const resources=new Set(change.assetsChanged);
-  if(local.themeChanged&&change.themeChanged||local.groupsChanged&&change.groupsChanged||
+  if(local.themeChanged&&change.themeChanged||local.groupsChanged&&change.groupsChanged||local.locksChanged&&change.locksChanged||
     local.assetsChanged.some(id=>resources.has(id))||
     [local.added,local.updated,local.removed].some(ids=>ids.some(id=>touched.has(id))))return [];
   const source=restoreFrame(before,entry);
@@ -254,30 +282,16 @@ export function redo(state: History): HistoryResult {
     changeSet: target.forward,
   };
 }
-const linked=new WeakMap<BoardDocument,ReadonlyMap<Id,readonly Id[]>>();
-function incident(doc:BoardDocument):ReadonlyMap<Id,readonly Id[]>{
-  const before=linked.get(doc);if(before)return before;
-  const next=new Map<Id,Id[]>();
-  for(const id of doc.order){
-    const object=doc.objects[id];
-    if(object.kind!=="connector")continue;
-    for(const end of [object.from,object.to]){
-      if(end.kind!=="anchor")continue;
-      let ids=next.get(end.objectId);if(!ids){ids=[];next.set(end.objectId,ids);}
-      if(ids.at(-1)!==object.id)ids.push(object.id);
-    }
-  }
-  linked.set(doc,next);return next;
-}
-export function incidentConnectorIds(doc:BoardDocument,objectId:Id):readonly Id[]{return incident(doc).get(objectId)??[];}
 const boxKeys=new Set(["at","width","height","rotation"]),originKeys=new Set(["origin"]),
-  inkKeys=new Set(["at","color","baseWidth","samples"]);
+  inkKeys=new Set(["at","color","baseWidth","samples"]),pathKeys=new Set(["at"]),
+  routeKeys=new Set(["from","to","waypoints"]);
 function sameExceptGeometry(before:BoardObject,next:BoardObject):boolean{
-  if(next.kind!==before.kind||next.kind==="connector")return false;
+  if(next.kind!==before.kind)return false;
   const proto=Object.getPrototypeOf(next);
   if(proto!==Object.prototype&&proto!==null)return false;
   const a=before as unknown as Record<string,unknown>,b=next as unknown as Record<string,unknown>;
-  const keys=Reflect.ownKeys(b), allowed=next.kind==="mindmap"?originKeys:next.kind==="ink"?inkKeys:boxKeys;
+  const keys=Reflect.ownKeys(b), allowed=next.kind==="mindmap"?originKeys:next.kind==="ink"?inkKeys:
+    next.kind==="path"?pathKeys:next.kind==="connector"?routeKeys:boxKeys;
   return keys.length===Reflect.ownKeys(a).length&&keys.every(key=>
     typeof key==="string"&&has(a,key)&&(allowed.has(key)||a[key]===b[key]));
 }
@@ -290,6 +304,7 @@ function withGeometry(doc:BoardDocument,updates:Iterable<BoardObject>):BoardDocu
   for(const id of keys)objects[id]=doc.objects[id];
   for(const item of updates)objects[item.id]=item;
   const next=Object.freeze({...doc,objects:Object.freeze(objects)});
+  reuseGroupIndex(doc,next);
   geometryKeys.set(doc,keys);
   geometryKeys.set(next,keys);
   return next;
@@ -304,9 +319,9 @@ function geometryDispatch(state:History,transaction:Transaction):HistoryResult|u
 
 /** Narrow transformation of already-validated rows. Geometry fields are revalidated,
  * and all affected bound connectors are checked against the final draft. Identity,
- * assets, ordering, routes, tree internals and structural edits use the full validator. */
+ * assets, ordering, bindings, tree internals and structural edits use the full validator. */
 export function validatedGeometry(doc:BoardDocument,patches:readonly Patch[]):{doc:ValidatedDocument;changeSet:ChangeSet}|undefined{
-  if(patches.length>128||!isValidatedHistoryDocument(doc))return;
+  if(!isValidatedHistoryDocument(doc)||patches.length>128&&!doc.flowGroups)return;
   const seen=new Set<Id>(), updates=new Map<Id,BoardObject>();
   for(const patch of patches){
     if(patch.op!=="putObject"||!patch.value||typeof patch.value!=="object")return;
@@ -318,6 +333,25 @@ export function validatedGeometry(doc:BoardDocument,patches:readonly Patch[]):{d
       const origin={x:candidate.origin.x,y:candidate.origin.y};
       if(equal(origin,old.origin))continue;
       updates.set(id,Object.freeze({...old,origin:Object.freeze(origin)}));
+      continue;
+    }
+    if(old.kind==="path"&&candidate.kind==="path"){
+      if(!validPathGeometry(candidate)||!onGrid(candidate.at))return;
+      if(!equal(candidate.at,old.at))updates.set(id,Object.freeze({...old,at:Object.freeze({...candidate.at})}));
+      continue;
+    }
+    if(old.kind==="connector"&&candidate.kind==="connector"){
+      // Only positions may vary. Let the full dispatcher handle rebinding,
+      // topology changes and automatic/unedited connector bookkeeping.
+      if(old.unedited||!Array.isArray(candidate.waypoints)||candidate.waypoints.length!==old.waypoints.length)return;
+      for(const side of ["from","to"] as const){
+        const end=candidate[side];
+        if(end===old[side])continue;
+        if(old[side].kind!=="free"||!isRecord(end)||end.kind!=="free"||Object.keys(end).length!==2||
+           !isPoint(end.point)||!onGrid(end.point))return;
+      }
+      for(const point of candidate.waypoints)if(!isPoint(point)||!onGrid(point))return;
+      if(!equal(old,candidate))updates.set(id,freezeData(structuredClone(candidate)));
       continue;
     }
     if(old.kind==="ink"&&candidate.kind==="ink"){
@@ -340,7 +374,10 @@ export function validatedGeometry(doc:BoardDocument,patches:readonly Patch[]):{d
   const next=withGeometry(doc,updates.values());
   const lookup=incident(doc);
   const connectors=new Set<Id>();
-  for(const id of updates.keys())for(const other of lookup.get(id)??[])connectors.add(other);
+  for(const [id,item] of updates){
+    if(item.kind==="connector")connectors.add(id);
+    for(const other of lookup.get(id)??[])connectors.add(other);
+  }
   for(const id of connectors){
     for(const other of lookup.get(id)??[])connectors.add(other);
     const item=next.objects[id];
@@ -348,13 +385,13 @@ export function validatedGeometry(doc:BoardDocument,patches:readonly Patch[]):{d
     const from=resolveEndpoint(next,item.from),to=resolveEndpoint(next,item.to);
     if(from&&to&&zeroLengthConnector(from,to,item.routing,item.waypoints))return; // authoritative full diagnostics
   }
-  linked.set(next,lookup);
+  reuseConnections(doc,next);
   checkedDocuments.add(next);
   const changeSet=freezeData<ChangeSet>({...unchanged,updated:[...updates.keys()],invalidatedConnectors:[...connectors]});
   return {doc:next as ValidatedDocument,changeSet};
 }
 function hasChanges(change: ChangeSet): boolean {
-  return Boolean(change.added.length || change.updated.length || change.removed.length || change.assetsChanged.length || change.orderChanged || change.themeChanged || change.groupsChanged);
+  return Boolean(change.added.length || change.updated.length || change.removed.length || change.assetsChanged.length || change.orderChanged || change.themeChanged || change.groupsChanged || change.locksChanged);
 }
 /** JSON values only. Key order is not semantic, child-array order is semantic. */
 function equal(a: unknown, b: unknown): boolean {
@@ -382,7 +419,7 @@ export function diffDocuments(before: BoardDocument, after: BoardDocument): Chan
   const invalidatedMaps = new Set<Id>();
   const invalidatedConnectors = new Set<Id>();
   const movedAnchors = new Set<Id>();
-  const allIds = before.order===after.order?before.order:new Set([...before.order, ...after.order]);
+  const allIds = before.objects===after.objects?[]:before.order===after.order?before.order:new Set([...before.order, ...after.order]);
   for (const id of allIds) {
     const old = objectById(before, id);
     const next = objectById(after, id);
@@ -405,11 +442,12 @@ export function diffDocuments(before: BoardDocument, after: BoardDocument): Chan
       for(const id of invalidatedConnectors)for(const line of incidentConnectorIds(doc,id))invalidatedConnectors.add(line);
     }
   }
-  const assetsChanged = [...new Set([...Object.keys(before.assets), ...Object.keys(after.assets)])].filter(id =>
+  const assetsChanged = before.assets===after.assets?[]:[...new Set([...Object.keys(before.assets), ...Object.keys(after.assets)])].filter(id =>
     !equal(has(before.assets, id) ? before.assets[id] : undefined, has(after.assets, id) ? after.assets[id] : undefined));
   return freezeData({
     added, updated, removed, invalidatedMaps: [...invalidatedMaps], invalidatedConnectors: [...invalidatedConnectors],
-    ...(!equal(before.flowGroups,after.flowGroups)?{groupsChanged:true}:{}),
+    ...(!equal(before.flowGroups?.members,after.flowGroups?.members)?{groupsChanged:true}:{}),
+    ...(!equal(before.layerLocks?.ids,after.layerLocks?.ids)?{locksChanged:true}:{}),
     assetsChanged, orderChanged: !equal(before.order, after.order), themeChanged: before.theme !== after.theme,
   });
 }

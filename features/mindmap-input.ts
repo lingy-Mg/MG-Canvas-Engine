@@ -158,7 +158,7 @@ export class MindMapInput {
   reset(){this.cancelPointer();this.selected=undefined;this.source=undefined;this.branchNavigation=undefined;this.exact=false;this.armed=false;}
   focus(mapId:Id,topicId?:Id,fromTree=false):boolean{
     const map=getMap(this.editor,mapId);
-    if(!map||this.editor.isHidden(mapId)||this.editor.isLocked(mapId))return false;
+    if(!map||this.editor.groupAt(mapId)||this.editor.isHidden(mapId)||this.editor.isLocked(mapId))return false;
     const id=topicId??map.rootId;
     if(fromTree&&!Object.hasOwn(map.topics,id))return false;
     this.branchNavigation=undefined;
@@ -228,7 +228,7 @@ export class MindMapInput {
   }
   at(screen:Point,touch=false):(TopicRef&{columnId?:Id})|undefined{
     const match=this.hit(screen,touch),map=match&&getMap(this.editor,match);
-    if(!map||this.editor.isHidden(map.id)||this.editor.isLocked(map.id))return;
+    if(!map||this.editor.groupAt(map.id)||this.editor.isHidden(map.id)||this.editor.isLocked(map.id))return;
     const hit=topicAt(this.paintedMap(map),screenToWorld(screen,this.editor.camera),0,this.displayedRows?.(map.id));
     if(hit)return {mapId:map.id,topicId:hit.topicId,...(hit.columnId?{columnId:hit.columnId}:{})};
   }

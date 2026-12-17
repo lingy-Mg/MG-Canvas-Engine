@@ -262,6 +262,22 @@ test("object creation, styles, free connectors, ink, order and groups use the do
   editor.undo();editor.undo();assert.deepEqual(editor.doc,p.document);
 });
 
+test("saved locks and nested groups validate explicit IDs and guard disk batches atomically",()=>{
+  const p=decodeProject(initial),editor=new EditorSession(p.document,{offset:{x:0,y:0},zoom:1}),v=new AssetVault(p.assets);
+  const groups={op:"groups",members:{nodes:["flow-submit","flow-review"],pair:["nodes","qa-label"]}};
+  const lock={op:"setLocked",ids:["qa-label","flow-submit"],locked:true};
+  assert(commitBatch(editor,v,[groups]));assert(commitBatch(editor,v,[lock]));
+  const history=editor.history;
+  assert(!commitBatch(editor,v,[lock]));
+  for(const bad of [{...lock,ids:[]},{...lock,ids:["missing"]},{...lock,ids:["qa-label","qa-label"]},{...lock,locked:"true"}])
+    assert.throws(()=>commitBatch(editor,v,[bad]));
+  assert.throws(()=>commitBatch(editor,v,[lock,{op:"theme",theme:"blue"}]));
+  assert.throws(()=>commitBatch(editor,v,[{op:"theme",theme:"blue"},{op:"update",id:"qa-label",group:"pair",fields:{fontSize:17}}]),{code:"CONFLICT"});
+  assert.equal(editor.history,history);
+  assert(commitBatch(editor,v,[{...lock,locked:false}]));
+  assert(commitBatch(editor,v,[{op:"update",id:"qa-label",group:"pair",fields:{fontSize:17}}]));
+});
+
 const layoutGroup = {op:"layoutFlow",ids:["a","b"]};
 const moveBranch = {op:"moveTopic",id:"mind-booking",topicId:"topic-booking",targetId:"topic-display",place:"child"};
 function treeFixture() {

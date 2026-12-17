@@ -72,6 +72,10 @@ export function readBoardContext(doc:BoardDocument,{ids,kind,query,offset=0,limi
       entries.push({...entry,text:graphemePrefix(source.slice(start),TEXT_LIMIT),textTruncated:true});
     }else entries.push(entry);
   }
+  if(doc.layerLocks){
+    const locked=new Set(doc.layerLocks.ids);
+    for(const entry of entries)if(locked.has(entry.id))entry.savedLock=true;
+  }
   return {format:CONTEXT_FORMAT,board:{id:doc.id,title:title&&graphemePrefix(title,TEXT_LIMIT),schemaVersion:doc.schemaVersion,objectCount:doc.order.length},
     offset,nextOffset,entries};
 }

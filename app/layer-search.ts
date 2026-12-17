@@ -42,7 +42,7 @@ export class LayerSearch {
       change.updated.some(id=>before.objects[id].kind!==doc.objects[id].kind)||
       change.updated.some(id=>this.matches(before.objects[id],query)!==this.matches(doc.objects[id],query))){
       const order=query?doc.order.filter(id=>this.matches(doc.objects[id],query)):doc.order;
-      this.ids=doc.schemaVersion===7?
+      this.ids=doc.schemaVersion>=7?
         [...order.filter(id=>doc.objects[id].kind==="section"),...order.filter(id=>doc.objects[id].kind!=="section")]:order;
     }
     this.previous=doc;this.query=query;return this.ids;

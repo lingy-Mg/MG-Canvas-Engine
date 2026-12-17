@@ -112,7 +112,9 @@ python -X utf8 $tool read $board --notes --query '验收凭据' --full --limit 5
 
 ## 用易读 JSON 编写草稿
 
-易读工程使用 UTF-8 JSON。整个文件写 `format:"mg-canvas.project"`、`version:3`、`id` 和 `objects`，`title`、`theme`、`assets`、`groups` 按需填写。`objects` 按画板从底到顶排列。每个对象有稳定的 `id` 和 `kind`，`at` 是对象左上角，`origin` 是脑图原点，两者用整数世界坐标。新文件先放在独立路径，避免覆盖用户正在编辑的工程。
+易读工程使用 UTF-8 JSON。整个文件写 `format:"mg-canvas.project"`、`version:3`、`id` 和 `objects`，`title`、`theme`、`assets`、`groups`、`lockedIds` 按需填写。`objects` 按画板从底到顶排列。每个对象有稳定的 `id` 和 `kind`，`at` 是对象左上角，`origin` 是脑图原点，两者用整数世界坐标。新文件先放在独立路径，避免覆盖用户正在编辑的工程。
+
+分组可以嵌套，如 `"groups":{"steps":["a","b"],"page":["steps","photo"]}`。每组至少含两个对象或子组，每个成员只有一个直接父组。区域框、绑定线不写入成员表。修改组内对象要带直接父组的 `group`。磁盘 `groups` 批次操作会替换全部分组，先回读并保留原有组。确认 `tools` 支持后，按明确要求用单独的 `[{"op":"setLocked","ids":["photo"],"locked":true}]` 批次锁定对象，解锁改为 `false`。操作只作用于列出的对象 ID。新建易读工程也可写 `"lockedIds":["photo"]`。实时 MCP 的 `canvas_edit` 不提供工程锁定操作。
 
 最小可编辑流程可直接将下面的内容保存为 `.mgcanvas`。连接线的字符串简写从普通形状的东端口接到另一形状的西端口。改用其他端口或接入脑图主题时，写完整的锚点对象。
 

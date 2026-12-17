@@ -64,11 +64,12 @@ export function shortcutCommands(platform:ShortcutPlatform){
   ]);
   if(layers)add("图层",[
     ["toggle-layers","图层面板"],["layer-hide","隐藏选中图层"],["layer-show-all","显示全部图层"],
-    ["layer-lock","锁定图层"],["layer-unlock","解锁图层"],["layer-locate","定位到选区"],
+    ["layer-lock","临时锁定图层"],["layer-unlock","解锁图层"],["layer-locate","定位到选区"],
     ["layer-newer","上一页图层"],["layer-older","下一页图层"],
   ]);
   add("排列",[
-    ...layerArrangeGroup,...geometryArrangeGroups.flat(),["group","创建流程组","Ctrl+G"],
+    ...layerArrangeGroup,...geometryArrangeGroups.flat(),["group","创建分组","Ctrl+G"],
+    ["lock","锁定或解锁所选对象","Ctrl+Shift+L"],["unlock-all","解锁全部对象"],
     ["ungroup","取消分组","Ctrl+Shift+G"],["enter","编辑组成员","Enter",multiple],
     ["layout","按连接关系整理所选流程"],["layout-downstream","预览排列后续节点",undefined,shape],
   ]);

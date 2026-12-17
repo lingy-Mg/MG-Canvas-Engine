@@ -4,7 +4,7 @@ import {pinchDelta,wheelZoomFactor} from "./navigation.ts";
 import {LayerVisibility} from "./layer-visibility.ts";
 import {preservesLayerLocks,preservesLockedOrder} from "./layer-locks.ts";
 import {allocateId} from "../core/id.ts";
-import {expandGroupSelection,flowGroupOf,groupUnit,groupableNodes} from "../core/flow-groups.ts";
+import {expandGroupSelection,flowGroupOf,groupUnit,groupableNodes,insideGroup,selectionGroupOf} from "../core/flow-groups.ts";
 import {planShapeTransform} from "./shape-properties.ts";
 import {planImageTransform} from "./image-properties.ts";
 import type {ImageTransform} from "./image-properties.ts";
@@ -60,7 +60,26 @@ export class EditorSession {
   /** Local defaults are consulted only by interactive creation tools. */
   creationStyles:CreationStyles={};
   private state:History;
-  private locked=new Set<Id>();
+  private temporaryLocks=new Set<Id>();
+  private lockCache?:{saved:readonly Id[];revision:number;ids:ReadonlySet<Id>};
+  private get locked():ReadonlySet<Id>{
+    const saved=this.doc.layerLocks?.ids;
+    if(!saved)return this.temporaryLocks;
+    if(!this.temporaryLocks.size)return this.savedIds(saved);
+    if(this.lockCache?.saved!==saved||this.lockCache.revision!==this.locksRevision)
+      this.lockCache={saved,revision:this.locksRevision,ids:new Set([...saved,...this.temporaryLocks])};
+    return this.lockCache.ids;
+  }
+  get lockCount(){return this.locked.size;}
+  private savedCache?:{ids:readonly Id[];set:Set<Id>};
+  private savedIds(ids:readonly Id[]){
+    if(this.savedCache?.ids!==ids)this.savedCache={ids,set:new Set(ids)};
+    return this.savedCache.set;
+  }
+  savedLock(id:Id){
+    const ids=this.doc.layerLocks?.ids;
+    return !!ids&&this.savedIds(ids).has(id);
+  }
   private visibility=new LayerVisibility();
   get visibilityRevision():number{return this.visibility.revision;}
   get hiddenIds():ReadonlySet<Id>{return this.hiddenIdsFor(this.doc);}
@@ -107,10 +126,27 @@ export class EditorSession {
   get selectionLocked():boolean{return this.lockedSelectionCount>0;}
   setLayerLocks(ids:readonly Id[],on:boolean):boolean{
     if(this.busy||!ids.length||ids.some(id=>!objectById(this.doc,id)))return false;
-    if(ids.every(id=>this.locked.has(id)===on))return false;
-    for(const id of ids){if(on)this.locked.add(id);else this.locked.delete(id);}
+    if(ids.every(id=>this.temporaryLocks.has(id)===on))return false;
+    for(const id of ids){if(on)this.temporaryLocks.add(id);else this.temporaryLocks.delete(id);}
     this.locksRevision++;this.historyAccess=undefined;this.emit();return true;
   }
+  /** Saved locks are a single undoable document edit. A deliberate unlock also
+   * clears local locks on the same objects, without persisting session state. */
+  setBoardLocks(ids:readonly Id[],on:boolean):boolean{
+    if(this.busy||!ids.length||ids.some(id=>!objectById(this.doc,id)))return false;
+    const next=new Set(this.doc.layerLocks?.ids);
+    let changed=false;
+    for(const id of ids)if(next.has(id)!==on){
+      if(on)next.add(id);else next.delete(id);
+      changed=true;
+    }
+    if(!changed)return !on&&this.setLayerLocks(ids,false);
+    const result=this.apply({label:on?"锁定对象":"解锁对象",patches:[{op:"setLocks",ids:[...next]}]});
+    if(!result)return false;
+    if(!on)for(const id of ids)this.temporaryLocks.delete(id);
+    this.emit(result);return true;
+  }
+  unlockAll():boolean{return this.lockCount>0&&this.setBoardLocks([...this.locked],false);}
   permitsOrder(order:readonly Id[],doc:BoardDocument=this.doc):boolean{
     return preservesLockedOrder(doc.order,order,this.locked)&&preservesLockedOrder(doc.order,order,this.hiddenIdsFor(doc));
   }
@@ -189,57 +225,119 @@ export class EditorSession {
   listen(callback: (change?: ChangeSet) => void): () => void {
     this.listeners.add(callback); return () => this.listeners.delete(callback);
   }
-  private emit(change?: ChangeSet): void { for (const listener of this.listeners) listener(change); }
-  get editingGroup():Id|undefined{return this.groupScope;}
-  get selectedGroup():Id|undefined{
-    const group=flowGroupOf(this.doc,this.selection);
-    if(!group||this.groupScope===group||this.visibleSelection(groupUnit(this.doc,group),group).length!==this.picked.length)return;
-    return this.picked.every(id=>flowGroupOf(this.doc,id)===group)?group:undefined;
+  private emit(change?: ChangeSet): void {
+    if(change?.locksChanged){this.locksRevision++;this.historyAccess=undefined;}
+    for(const listener of this.listeners)listener(change);
   }
-  get canGroup():boolean{return !this.busy&&!this.groupScope&&!this.selectionLocked&&Boolean(groupableNodes(this.doc,this.picked));}
+  get editingGroup():Id|undefined{return this.groupScope;}
+  groupAt(id?:Id){return selectionGroupOf(this.doc,id,this.groupScope);}
+  private groupCache?:{doc:BoardDocument;ids:readonly Id[];scope?:Id;visibility:number;single?:Id;groups:Id[];nodes?:Id[]};
+  private groupSelectionInfo(){
+    const cache=this.groupCache,ids=this.picked,doc=this.doc,scope=this.groupScope,visibility=this.visibilityRevision;
+    if(cache?.doc===doc&&cache.ids===ids&&cache.scope===scope&&cache.visibility===visibility)return cache;
+    const selected=new Set<Id>();
+    let groupsOnly=!!doc.flowGroups&&ids.length>0;
+    if(groupsOnly)for(const id of ids){
+      const g=this.groupAt(id);if(!g){groupsOnly=false;break;}
+      selected.add(g);
+    }
+    const groups=groupsOnly?[...selected]:[];
+    const single=groups.length===1?groups[0]:undefined;
+    const nodes=single?undefined:groupableNodes(doc,ids,scope);
+    return this.groupCache={doc,ids,scope,visibility,single,groups,nodes};
+  }
+  get selectedGroup():Id|undefined{return this.groupSelectionInfo().single;}
+  private protectedGroup(group:Id){
+    const unit=groupUnit(this.doc,group);
+    return this.anyLocked(unit)||this.hiddenIds.size>0&&unit.some(id=>this.isHidden(id));
+  }
+  get canGroup():boolean{
+    if(this.busy||this.selectionLocked||!this.groupSelectionInfo().nodes||
+      this.groupScope&&this.protectedGroup(this.groupScope))return false;
+    // A root can stand for its tree only for this explicit command. Copying,
+    // styling and deleting must continue to use the exact topic selection.
+    for(const [id,topics] of this.topicRanges){
+      const map=this.doc.objects[id];
+      if(map?.kind!=="mindmap"||topics.size!==1||!topics.has(map.rootId))return false;
+    }
+    return true;
+  }
   groupSelection():boolean{
-    if(this.busy||this.groupScope)return false;
-    const nodes=groupableNodes(this.doc,this.picked);if(!nodes)return false;
-    const id=allocateId("group"),members={...this.doc.flowGroups?.members};
+    if(!this.canGroup)return false;
+    const nodes=this.groupSelectionInfo().nodes!,id=allocateId("group"),members={...this.doc.flowGroups?.members};
     if(Object.hasOwn(members,id)||objectById(this.doc,id)||Object.hasOwn(this.doc.assets,id))return false;
+    if(this.groupScope){
+      const grouped=new Set(nodes),row:Id[]=[];
+      let inserted=false;
+      for(const child of members[this.groupScope]){
+        if(!grouped.has(child))row.push(child);
+        else if(!inserted){row.push(id);inserted=true;}
+      }
+      members[this.groupScope]=row;
+    }
     members[id]=nodes;
-    return this.commitEdit({label:"创建流程组",patches:[{op:"setFlowGroups",members}]},this.generation,nodes);
+    return this.commitEdit({label:"创建分组",patches:[{op:"setFlowGroups",members}]},this.generation,this.picked);
+  }
+  private groupsToDissolve(){
+    const {groups}=this.groupSelectionInfo();
+    return groups.length?groups:this.groupScope?[this.groupScope]:[];
+  }
+  get canUngroup(){
+    if(this.busy||!this.doc.flowGroups||this.topicRanges.size)return false;
+    const groups=this.groupsToDissolve();
+    return groups.length>0&&groups.every(id=>!this.protectedGroup(id))&&
+      (!this.groupScope||!this.protectedGroup(this.groupScope));
   }
   ungroupSelection():boolean{
-    const group=this.selectedGroup??this.groupScope;if(this.busy||!group||!this.doc.flowGroups)return false;
-    const ids=groupUnit(this.doc,group),members={...this.doc.flowGroups.members};delete members[group];
-    return this.commitEdit({label:"取消流程分组",patches:[{op:"setFlowGroups",members}]},this.generation,ids);
+    if(!this.canUngroup)return false;
+    const groups=this.groupsToDissolve(),members={...this.doc.flowGroups!.members};
+    const ids=groups.flatMap(group=>groupUnit(this.doc,group));
+    const parent=flowGroupOf(this.doc,groups[0]),dissolved=new Set(groups);
+    if(parent)members[parent]=members[parent].flatMap(id=>dissolved.has(id)?members[id]:[id]);
+    for(const group of groups)delete members[group];
+    const previous=this.groupScope;
+    this.groupScope=parent;
+    if(this.commitEdit({label:"取消分组",patches:[{op:"setFlowGroups",members}]},this.generation,ids))return true;
+    this.groupScope=previous;return false;
   }
   enterGroup(member?:Id):boolean{
-    const group=member?flowGroupOf(this.doc,member):this.selectedGroup;
-    if(this.busy||!group||this.groupScope===group)return false;
-    const target=member??this.doc.flowGroups!.members[group].find(id=>!this.isHidden(id));
+    const group=member?this.groupAt(member):this.selectedGroup;
+    if(this.busy||!group)return false;
+    const target=member??groupUnit(this.doc,group).find(id=>!this.isHidden(id)&&this.doc.objects[id].kind!=="connector")
+      ??groupUnit(this.doc,group).find(id=>!this.isHidden(id));
     if(!target||this.isHidden(target))return false;
     this.groupScope=group;this.keep([target]);this.emit();return true;
   }
   leaveGroup():boolean{
     if(this.busy||!this.groupScope)return false;
-    const ids=groupUnit(this.doc,this.groupScope);this.groupScope=undefined;this.keep(ids);this.emit();return true;
+    const ids=groupUnit(this.doc,this.groupScope);
+    this.groupScope=flowGroupOf(this.doc,this.groupScope);this.keep(ids);this.emit();return true;
   }
   private scopeFor(ids:readonly Id[]):Id|undefined{
-    return this.groupScope&&ids.length&&ids.every(id=>flowGroupOf(this.doc,id)===this.groupScope)?this.groupScope:undefined;
+    if(!ids.length)return;
+    for(let g=this.groupScope;g;g=flowGroupOf(this.doc,g))if(ids.every(id=>insideGroup(this.doc,id,g!)))return g;
   }
   private normalizedIds(ids:readonly Id[],scope?:Id){
-    return [...new Set(this.visibleSelection(ids,scope))].filter(id=>Boolean(objectById(this.doc,id)));
+    if(ids.length===1&&!this.hiddenIds.size&&objectById(this.doc,ids[0])){
+      const group=selectionGroupOf(this.doc,ids[0],scope);
+      return group?groupUnit(this.doc,group):[ids[0]];
+    }
+    const visible=this.visibleSelection(ids,scope);
+    return (this.doc.flowGroups?visible:[...new Set(visible)]).filter(id=>Boolean(objectById(this.doc,id)));
   }
   private keep(ids:readonly Id[]):boolean {
     const previousScope=this.groupScope;
     this.groupScope=this.scopeFor(ids);
-    const unique=this.normalizedIds(ids,this.groupScope);
+    let unique=this.normalizedIds(ids,this.groupScope);
     for(const [id,topics] of this.topicRanges){
       const map=this.doc.objects[id];
-      if(!unique.includes(id)||map?.kind!=="mindmap")this.topicRanges.delete(id);
+      if(this.groupAt(id)||!unique.includes(id)||map?.kind!=="mindmap")this.topicRanges.delete(id);
       else{
         for(const topic of topics)if(!Object.hasOwn(map.topics,topic))topics.delete(topic);
-        if(!topics.size){this.topicRanges.delete(id);unique.splice(unique.indexOf(id),1);}
+        if(!topics.size){this.topicRanges.delete(id);unique=unique.filter(item=>item!==id);}
       }
     }
-    if(unique.length===this.picked.length && unique.every((id,i)=>id===this.picked[i]))return previousScope!==this.groupScope;
+    if(unique===this.picked||unique.length===this.picked.length && unique.every((id,i)=>id===this.picked[i]))return previousScope!==this.groupScope;
     this.picked=Object.freeze(unique);return true;
   }
   private pick(id?:Id,shift=false):boolean {
@@ -255,7 +353,7 @@ export class EditorSession {
   select(id?: Id, shift=false): void { if(this.pick(id,shift)){if(this.transforming||this.draggingObjects)this.cancel();else this.emit();} }
   toggleTopic(mapId:Id,topicId:Id,focused?:{mapId:Id;topicId:Id}):void {
     const map=objectById(this.doc,mapId);
-    if(this.busy||map?.kind!=="mindmap"||this.isHidden(mapId)||!Object.hasOwn(map.topics,topicId))return;
+    if(this.busy||this.groupAt(mapId)||map?.kind!=="mindmap"||this.isHidden(mapId)||!Object.hasOwn(map.topics,topicId))return;
     const ranges=new Map(this.topicRanges);
     if(focused&&this.picked.includes(focused.mapId))ranges.set(focused.mapId,new Set([focused.topicId]));
     const topics=new Set(ranges.get(mapId));
@@ -299,13 +397,13 @@ export class EditorSession {
     if(result.state===this.state)return;
     stageAssets();
     this.state=result.state;
-    for(const id of result.changeSet.removed)if(this.locked.delete(id))this.locksRevision++;
+    for(const id of result.changeSet.removed)if(this.temporaryLocks.delete(id))this.locksRevision++;
     this.keep(this.picked);
     this.emit(result.changeSet);
   }
   private switchBoard(state:History,saved:boolean):void{
     this.resetPointers();
-    this.state=state;this.groupScope=undefined;this.visibility.clear();this.locked.clear();this.locksRevision++;this.historyAccess=undefined;
+    this.state=state;this.groupScope=undefined;this.visibility.clear();this.temporaryLocks.clear();this.lockCache=undefined;this.groupCache=undefined;this.locksRevision++;this.historyAccess=undefined;
     this.savedRevision = saved ? 0 : -1;
     this.sessionId = Symbol("board session");
     this.keep([]);
@@ -449,7 +547,7 @@ export class EditorSession {
     const copy=intent==="copy",options=copy||intent==="multi"?undefined:intent;
     const box=options&&!useHand&&!this.isLocked(options.id)&&this.picked.length===1&&this.selection===options.id?objectById(this.doc,options.id):undefined;
     if(options&&"divider" in options){
-      if(!useHand&&hit===options.id&&this.selectedIds.length<=1&&!this.isLocked(hit)&&!this.isHidden(hit)){
+      if(!useHand&&hit===options.id&&!this.groupAt(hit)&&this.selectedIds.length<=1&&!this.isLocked(hit)&&!this.isHidden(hit)){
         const item=objectById(this.doc,hit);
         if(item?.kind==="table"){
           this.keep([hit]);this.gesture={kind:"tableBand",id,item,divider:options.divider,start:screen,moved:false};
@@ -490,7 +588,9 @@ export class EditorSession {
     let action: "pan"|"drag"|"tap"|"marquee" = useHand || (isTouch && (!target || !selected)) ? "pan" : target ? "drag" : isTouch ? "tap" : "marquee";
     const rawIds=target&&action==="drag"?(selected?this.picked:shift?[...this.picked,target]:[target]):undefined;
     const dragIds=rawIds?this.visibleSelection(rawIds,this.scopeFor(rawIds)):undefined;
-    if(dragIds&&!copy&&this.anyLocked(dragIds))action=isTouch?"pan":"tap";
+    if(dragIds&&!copy&&this.anyLocked(dragIds)){
+      action=isTouch?"pan":target&&!selected&&this.savedLock(target)?"marquee":"tap";
+    }
     this.gesture = { kind:"pending", id, start:screen, target, action, shift, tapSelect:isTouch && !useHand, moved:false,dragIds,copy };
   }
   setRotationSnap(snap:boolean):void {
@@ -623,7 +723,19 @@ export class EditorSession {
     const cached=this.marqueeCache;
     if(cached?.area===area&&cached.camera===this.camera&&cached.picked===this.picked&&cached.ranges===this.topicRanges&&cached.hit===hit)return cached.result;
     const found=new Map<Id,Set<Id>>();
-    const matches=hit(rectBetween(screenToWorld(area.min,this.camera),screenToWorld(area.max,this.camera)),found);
+    let matches=hit(rectBetween(screenToWorld(area.min,this.camera),screenToWorld(area.max,this.camera)),found);
+    // A background locked in the file should not trap a marquee. Direct clicks,
+    // Shift-click and Select All still allow unlocking and copying it.
+    const scope=this.scopeFor(g.shift?[...this.picked,...matches]:matches);
+    if(this.doc.layerLocks){
+      const blocked=new Map<Id,boolean>();
+      matches=matches.filter(id=>{
+        const group=selectionGroupOf(this.doc,id,scope);
+        if(group&&!blocked.has(group))blocked.set(group,groupUnit(this.doc,group).some(key=>this.savedLock(key)));
+        if(!(group?blocked.get(group):this.savedLock(id)))return true;
+        found.delete(id);return false;
+      });
+    }
     const requested=g.shift?[...this.picked,...matches]:matches;
     const ids=this.normalizedIds(requested,this.scopeFor(requested));
     const topics=g.shift?new Map(this.topicRanges):found;
@@ -634,6 +746,10 @@ export class EditorSession {
         if(previous)topics.set(map,new Set([...previous,...range]));
         else if(!selected.has(map))topics.set(map,range);
       }
+    }
+    if(this.doc.flowGroups&&topics.size){
+      const finalScope=this.scopeFor(requested);
+      for(const id of topics.keys())if(selectionGroupOf(this.doc,id,finalScope))topics.delete(id);
     }
     const result={ids,topics,count:elementCount(ids,topics)};
     this.marqueeCache={area,camera:this.camera,picked:this.picked,ranges:this.topicRanges,hit,result};

@@ -78,6 +78,11 @@ export function GlyphLibrary(){
   <symbol id="glyph-bottom" viewBox="0 0 24 24"><path d="M3 20h18M5 4h5v12H5zM14 8h5v8h-5z"/></symbol>
   <symbol id="glyph-distribute-x" viewBox="0 0 24 24"><path d="M3 4v16m18-16v16M10 5h4v14h-4zM6 12h1m10 0h1"/></symbol>
   <symbol id="glyph-distribute-y" viewBox="0 0 24 24"><path d="M4 3h16M4 21h16M5 10h14v4H5zM12 6v1m0 10v1"/></symbol>
+  <symbol id="glyph-lock" viewBox="0 0 24 24"><rect x="4.5" y="10" width="15" height="11" rx="2.5"/><path d="M8 10V7a4 4 0 1 1 8 0v3m-4 5v2"/></symbol>
+  <symbol id="glyph-unlock" viewBox="0 0 24 24"><rect x="4.5" y="10" width="15" height="11" rx="2.5"/><path d="M8 10V7a4 4 0 0 1 8-1m-4 9v2"/></symbol>
+  <symbol id="glyph-unlock-all" viewBox="0 0 24 24"><use href="#glyph-unlock"/></symbol>
+  <symbol id="glyph-enter" viewBox="0 0 24 24"><path d="M11 4h8a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-8M3 12h12m-5-5 5 5-5 5"/></symbol>
+  <symbol id="glyph-leave" viewBox="0 0 24 24"><path d="M11 4h8a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-8M3 12h12M8 7l-5 5 5 5"/></symbol>
   <symbol id="glyph-group" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2" strokeDasharray="3 3"/><path d="M7 7h6v6H7zm4 6v4h6v-6h-4"/></symbol>
   <symbol id="glyph-ungroup" viewBox="0 0 24 24"><path d="M3 3h7v7H3zm11 11h7v7h-7zM15 4h5v5m-5 0 5-5M9 20H4v-5m0 5 5-5"/></symbol>
   <symbol id="glyph-wrap-section" viewBox="0 0 24 24"><use href="#glyph-section"/></symbol>

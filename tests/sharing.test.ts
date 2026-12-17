@@ -43,6 +43,21 @@ function accept(host:HostBoard,edit:Proposal):Ack{
   return {kind:"ack",seq:result.seq,ticket:edit.ticket!};
 }
 
+test("saved locks sync to guests, stop a stale translation, and unlock by undo without leaking temporary locks",()=>{
+  const {main,remote,host,guest,a,b,same}=room(true);
+  remote.editor.select(a.id);assert(remote.editor.moveSelection({x:17,y:0}));
+  const stale=guest.local()!;
+  main.editor.setLayerLocks([b.id],true);assert(main.editor.setBoardLocks([a.id],true));
+  const saved=host.local()!;assert.equal(saved.kind,"commit");
+  guest.receive(wire(saved));
+  const reject=host.receive(1,wire(stale),true);
+  assert.equal(reject.kind,"reject");guest.receive(reject);same();
+  assert(remote.editor.isLocked(a.id));assert(!remote.editor.isLocked(b.id));
+  assert(!remote.editor.moveSelection({x:-8,y:0}));
+  main.editor.undo();guest.receive(wire(host.local()!));same();assert(!remote.editor.isLocked(a.id));
+  assert(remote.editor.moveSelection({x:10,y:2}));
+});
+
 test("a bounded WAN pipeline publishes consecutive edits without waiting for each round trip",()=>{
   const {host,guest,main,remote,a,same}=room(true);
   const proposals:Proposal[]=[];

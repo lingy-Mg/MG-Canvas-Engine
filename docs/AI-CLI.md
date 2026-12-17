@@ -368,7 +368,7 @@ node scripts/mgcanvas.mjs verify --file (Join-Path $work 'board.zip')
 | `distribute-x`、`distribute-y` | 至少三个可移动单元。固定轴上的首尾对象，将中间对象按边到边的间隔分布，再按整数坐标取整。可以保留重叠。若等距会颠倒原空间次序，则保持原状 |
 | `front`、`back`、`forward`、`backward` | 一个或多个对象。前两项置顶、置底，后两项将每段连续选层相对邻层上移、下移一步。所选对象内部顺序保留。跨越锁定或隐藏图层会被拒绝 |
 
-`ids` 是非空且无重复的画板对象 ID 数组。普通选择某个组成员时，同组可见成员及组内连线按页面规则一起选入，整个组作为一个几何单元。可选字段 `group` 指定组内编辑范围，所有输入 ID 都须属于同一指定组。直接给出隐藏层 ID、选中锁定层、或需移动锁定连线的手动拐点时，整批返回 `CONFLICT`。锁定和隐藏属于打开中的页面。独立文件没有这两项临时状态。
+`ids` 是非空且无重复的画板对象 ID 数组。普通选择某个组成员时，同组可见成员及组内连线按页面规则一起选入，整个组作为一个几何单元。可选字段 `group` 指定组内编辑范围，所有输入 ID 都须属于同一指定组。直接给出隐藏层 ID、选中锁定层、或需移动锁定连线的手动拐点时，整批返回 `CONFLICT`。工程中保存的锁定同时约束磁盘和会话编辑。图层临时锁定和隐藏只影响打开的页面。
 
 只有两端都自由的连线可作为独立几何单元。绑定端点随节点投影。两端节点同向等量移动时，可见连线的手动拐点同移一次。图层顺序操作也可以显式选连线。旋转形状、路径、笔迹和组沿用引擎的可见几何边界。独立 Node 进程沿用引擎的文字估宽。长主题文字的实际字形会影响脑图边界，需要按页面字形对齐时可在会话内排列并用 PNG 复核。
 
@@ -434,9 +434,23 @@ node scripts/mgcanvas.mjs png --file $board --id flow-submit --scale 2 --out "$o
 3. 在会话内用 `edit-state` 检查草稿和目标保护状态。给批次新的 `operationId`，用捕获时的 `revision` 作为 `baseRevision`。成功后重新拍图并保存或导出。返回 `STALE` 时，基于新快照重新识别和判断。响应丢失时先查原操作 ID 的 `receipt`。
 4. 实时协作前，由用户启动回环桥接、打开授权页面。遇到未提交草稿，由页面用户提交或取消。已有磁盘工程的识图、编辑、复核、导出和打包均可独立运行。
 
+## 分组与工程锁定
+
+磁盘和授权页面的 `apply` 都接受以下操作。先用 `inspect` 读取修订、现有组和对象。下例每行是一个独立批次的 `operations` 数组，每次成功后使用新的修订。示例假设画板已有 `a`、`b` 和 `picture`。
+
+```jsonl
+[{"op":"groups","members":{"steps":["a","b"],"overview":["steps","picture"]}}]
+[{"op":"setLocked","ids":["picture"],"locked":true}]
+[{"op":"setLocked","ids":["picture"],"locked":false}]
+```
+
+`groups` 替换完整成员表，保留需要继续使用的其他组。每组至少含两个对象或子组。每个成员只能有一个直接父组。区域框与有绑定端点的线不能列作成员，组内连线由端点推导。修改成员时传直接父组的 `group`，表格单元格和脑图主题操作也遵守此规则。
+
+`setLocked` 须独占一个批次，`ids` 是非空、无重复的对象 ID 数组。只作用于列出的对象，锁定整组需展开子组并列出组内连线。保存的锁定见 `document.layerLocks.ids`，易读工程对应 `lockedIds`。受保护的对象及其主题、单元格在 `context` 中会标注 `savedLock:true`。实时工具 `canvas_edit` 未提供此操作。
+
 ## 查询编辑阻塞与显式控制图层
 
-对打开的授权页面运行 `edit-state --session` 可读取所选对象 ID、选中的主题范围、聚焦主题、组内范围、`busy`、`activeDraft` 及 `blockingReasons`。可选的 `--id` 将 `layers` 限定为一个对象。每一层分别报告 `locked`、`directlyHidden`、实际 `hidden`、导致连线隐藏的端点 `hiddenBy` 和原因码。状态响应只含标识和状态；正在输入的文字与表单数值始终留在页面。
+对打开的授权页面运行 `edit-state --session` 可读取所选对象 ID、选中的主题范围、聚焦主题、组内范围、`busy`、`activeDraft` 及 `blockingReasons`。可选的 `--id` 将 `layers` 限定为一个对象。每一层分别报告 `locked`、工程锁定标记（仅已保存锁定时含 `savedLock:true`）、`directlyHidden`、实际 `hidden`、导致连线隐藏的端点 `hiddenBy` 和原因码。状态响应只含标识和状态；正在输入的文字与表单数值始终留在页面。
 
 ```powershell
 $state = node scripts/mgcanvas.mjs edit-state --session $session --id flow-submit | ConvertFrom-Json
@@ -454,11 +468,11 @@ $locked = node scripts/mgcanvas.mjs set-layer --session $session --id flow-submi
 node scripts/mgcanvas.mjs set-layer --session $session --id flow-submit --rev $locked.stateRevision --locked false
 ```
 
-`--visible false|true` 使用页面的隐藏/显示规则。隐藏节点会同时隐藏其绑定连线；显示受隐藏端点影响的连线也会显示相应端点。响应的 `affectedIds` 列出实际变化的层，锁定状态独立保留。单层状态修改仅属于此次打开的页面，不写入工程、改变文档修订或增加撤销步骤。
+`--visible false|true` 使用页面的隐藏/显示规则。隐藏节点会同时隐藏其绑定连线；显示受隐藏端点影响的连线也会显示相应端点。响应的 `affectedIds` 列出实际变化的层，锁定状态独立保留。`set-layer` 仅改变本次打开期间的临时状态，不写入工程，也不增加文档修订或撤销步骤。对工程锁定执行 `--locked false` 会返回 `CONFLICT`，须用 `setLocked` 显式解锁。
 
 ## 操作覆盖
 
-`inspect` 默认返回完整文档，包括模型版本、图层顺序、全部对象、资源元数据及流程组。`--kind connector` 可查看端点绑定和世界坐标拐点。`--map` 返回有序主题行，包含父 ID、深度及折叠主题的后代。导出工程包含原始图片字节。`capabilities` 列出每个操作接受的字段。
+`inspect` 默认返回完整文档，包括模型版本、图层顺序、全部对象、资源元数据、分组和已保存的锁定。`--kind connector` 可查看端点绑定和世界坐标拐点。`--map` 返回有序主题行，包含父 ID、深度及折叠主题的后代。导出工程包含原始图片字节。`capabilities` 列出每个操作接受的字段。
 
 磁盘批次和实时 `canvas_edit` 都可用 `update` 修改连线的 `fields.from` 或 `fields.to`。例如 `{"kind":"anchor","objectId":"photo","relative":{"x":0.3,"y":0}}` 绑定到图片上边缘宽度的 30% 处。沿另一条连线绑定用 `along`。路径和笔迹用相对 `at` 的偏移量，详见[工程端点格式](Project-Format.md)。鼠标和触屏的边缘吸附由界面处理，脚本直接指定落点。
 

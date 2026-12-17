@@ -1,4 +1,4 @@
-import {assertDocument,contentVersion,freezeData,isId,isRecord,schemaForContent} from "../core/document.ts";
+import {assertDocument,contentVersion,freezeData,isId,isRecord,baseSchema,organization} from "../core/document.ts";
 import {DEFAULT_SECTION_TITLE} from "../core/section.ts";
 import type {BoardDocument,BoardObject,Endpoint,Id} from "../core/document.ts";
 import {fitsTable} from "../core/table.ts";
@@ -76,11 +76,11 @@ function packObject(item:BoardObject):Row{
 
 export function packEditableBoard(doc:BoardDocument,bytes:Readonly<Record<Id,string>>){
   const assets=Object.values(doc.assets).map(meta=>({...meta,base64:bytes[meta.id]}));
-  const base=doc.flowGroups?.baseVersion??doc.schemaVersion;
+  const base=baseSchema(doc);
   return {id:doc.id,...(doc.theme!=="paper"?{theme:doc.theme}:{}),
     ...(base===2&&contentVersion(Object.values(doc.objects))===1?{baseVersion:2}:{}),
     objects:doc.order.map(id=>packObject(doc.objects[id])),
-    ...(doc.flowGroups?{groups:doc.flowGroups.members}:{}),...(assets.length?{assets}:{})};
+    ...(doc.flowGroups?{groups:doc.flowGroups.members}:{}),...(doc.layerLocks?{lockedIds:doc.layerLocks.ids}:{}),...(assets.length?{assets}:{})};
 }
 
 function writeList<T>(rows:readonly T[],indent:string,write:(row:T)=>string=JSON.stringify):string{
@@ -167,7 +167,7 @@ function expandObject(item:Row,path:string):BoardObject{
 }
 
 export function readEditableBoard(data:Row){
-  for(const key of Object.keys(data))if(!["format","version","title","fileName","id","theme","baseVersion","objects","groups","assets"].includes(key))
+  for(const key of Object.keys(data))if(!["format","version","title","fileName","id","theme","baseVersion","objects","groups","lockedIds","assets"].includes(key))
     invalid(key,"易读工程中没有这个字段。");
   const objects:Record<Id,BoardObject>={},order:Id[]=[];
   for(const [index,raw] of readRows(data.objects,"objects").entries()){
@@ -185,9 +185,9 @@ export function readEditableBoard(data:Row){
   if(data.baseVersion!==undefined&&(data.baseVersion!==2||derived!==1))invalid("baseVersion","与工程内容不一致。");
   const baseVersion=data.baseVersion===2?2:derived;
   if(data.groups!==undefined&&!isRecord(data.groups))invalid("groups","应为分组 ID 到成员 ID 列表的对象。");
-  const flowGroups=isRecord(data.groups)&&Object.keys(data.groups).length?{baseVersion,members:data.groups}:undefined;
+  if(data.lockedIds!==undefined&&(!Array.isArray(data.lockedIds)||!data.lockedIds.length))invalid("lockedIds","应为非空对象 ID 列表。");
   const document={id:data.id,theme:data.theme===undefined?"paper":data.theme,objects,order,assets,
-    schemaVersion:schemaForContent(baseVersion,Boolean(flowGroups)),...(flowGroups?{flowGroups}:{})};
+    ...organization(baseVersion,objects,data.groups as Record<Id,Id[]>|undefined,data.lockedIds as Id[]|undefined)};
   assertDocument(document);
   return {document:freezeData(document),payload};
 }

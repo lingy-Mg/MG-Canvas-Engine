@@ -4,7 +4,7 @@ import {Control,useView,useWorkspace} from "./Controls.tsx";
 import {CreationSettings,HeaderGlyph,PlacementLevel,WheelBehavior} from "./HeaderCanvasActions.tsx";
 import {frameRates} from "../frame-pace.ts";
 
-const recoveryCopies=["other","legacy","fourth","fifth","sixth","seventh","eighth","ninth"];
+const recoveryCopies=["other","legacy","fourth","fifth","sixth","seventh","eighth","ninth","tenth"];
 
 function PhoneAction({command,label,icon,hint,accessibleLabel}:{
   command:string;label:string;icon:string;hint?:string;accessibleLabel?:string;

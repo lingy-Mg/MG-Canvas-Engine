@@ -1,4 +1,4 @@
-import {flowGroupOf} from "../core/flow-groups.ts";
+import {selectionGroupOf} from "../core/flow-groups.ts";
 import { objectById } from "../core/document.ts";
 import type { BoardDocument, BoardObject, Id } from "../core/document.ts";
 import type { Point, Rect } from "../core/geometry.ts";
@@ -43,7 +43,7 @@ export function arrangeLayerOrder(order:readonly Id[],selected:readonly Id[],com
   return next;
 }
 function arrangeBoardLayers(doc:BoardDocument,selected:readonly Id[],command:LayerCommand){
-  if(doc.schemaVersion!==7)return arrangeLayerOrder(doc.order,selected,command);
+  if(doc.schemaVersion<7)return arrangeLayerOrder(doc.order,selected,command);
   const section=(id:Id)=>doc.objects[id].kind==="section";
   const background=arrangeLayerOrder(doc.order.filter(section),selected,command);
   const foreground=arrangeLayerOrder(doc.order.filter(id=>!section(id)),selected,command);
@@ -124,7 +124,7 @@ type Inactive={kind:"refused";message:string}|{kind:"unchanged"};
 type OrderPlan={kind:"order";order:readonly Id[]};
 type ArrangePlan=Inactive|OrderPlan|{kind:"move";objects:ReadonlyMap<Id,BoardObject>};
 function arrangeUnit(editor:ArrangeSelection,id:Id):Id{
-  const group=flowGroupOf(editor.doc,id);return group&&group!==editor.editingGroup?group:id;
+  return selectionGroupOf(editor.doc,id,editor.editingGroup)??id;
 }
 function candidates(editor:ArrangeSelection,command:ArrangeCommand,gap?:number):Inactive|OrderPlan|{kind:"geometry";command:AlignCommand|DistributeCommand;movers:BoardObject[]}{
   if(gap!==undefined&&(!distribute(command)||!Number.isSafeInteger(gap)||gap<0))return {kind:"refused",message:"Invalid gap"};

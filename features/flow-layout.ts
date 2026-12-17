@@ -2,7 +2,7 @@ import {DEFAULT_SHAPE_STROKE} from "../core/document.ts";
 import type {Connector,PortAnchor,Id,ShapeObject} from "../core/document.ts";
 import {boxBounds} from "../core/geometry.ts";
 import type {Point,Rect} from "../core/geometry.ts";
-import {flowGroupOf,groupUnit} from "../core/flow-groups.ts";
+import {selectionGroupOf,groupUnit} from "../core/flow-groups.ts";
 import {incidentConnectorIds} from "../core/history.ts";
 import type {EditorSession} from "../session/editor.ts";
 import type {SceneProjection} from "../scene/projector.ts";
@@ -42,7 +42,7 @@ function selectedNodes(editor:FlowSelection):ShapeObject[]|string{
       if(item.from.kind!=="anchor"||item.to.kind!=="anchor"||!picked.has(item.from.objectId)||!picked.has(item.to.objectId))
         return "请移出单独、跨选区或含自由端的连线。";
     }else if(item.kind!=="shape")return "请仅选择流程节点，可包含这些节点之间的连线。";
-    const group=flowGroupOf(doc,id);
+    const group=selectionGroupOf(doc,id,editor.editingGroup);
     if(group&&group!==editor.editingGroup)groups.add(group);
   }
   for(const group of groups){

@@ -2,7 +2,7 @@ import {Control} from "./Controls.tsx";
 import {BrandMark} from "./BrandMark.tsx";
 import {HeaderCanvasActions,HeaderGlyph} from "./HeaderCanvasActions.tsx";
 
-const localCopies=["other","legacy","fourth","fifth","sixth","seventh","eighth","ninth"] as const;
+const localCopies=["other","legacy","fourth","fifth","sixth","seventh","eighth","ninth","tenth"] as const;
 
 export function WorkspaceHeader({android=false}:{android?:boolean}){
   return <header className="header">

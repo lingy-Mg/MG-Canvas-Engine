@@ -1,7 +1,7 @@
-import {assertDocument,contentVersion,freezeData,isId,isRecord,schemaForContent} from "./document.ts";
+import {assertDocument,contentVersion,freezeData,isId,isRecord,baseSchema,organization} from "./document.ts";
 import type {BoardAsset,BoardDocument,BoardObject,GroupMembers,Id,ValidatedDocument} from "./document.ts";
 import type {ChangeSet,ReplayChange} from "./history.ts";
-import {validatedGeometry} from "./history.ts";
+import {validatedGeometry,validatedOrganization} from "./history.ts";
 
 // The snapshot preceding a local append has no slot for that object.
 export const replayRevision:ReplayChange=(source,before,after,change)=>{
@@ -17,7 +17,7 @@ export const replayRevision:ReplayChange=(source,before,after,change)=>{
 export type Revision=Readonly<{
   put:readonly BoardObject[];remove:readonly Id[];
   assets:readonly BoardAsset[];drop:readonly Id[];
-  order?:readonly Id[];groups?:GroupMembers|null;theme?:string;
+  order?:readonly Id[];groups?:GroupMembers|null;locks?:readonly Id[]|null;theme?:string;
 }>;
 
 export function revisionBetween(before:BoardDocument,after:BoardDocument,change:ChangeSet):Revision{
@@ -29,6 +29,7 @@ export function revisionBetween(before:BoardDocument,after:BoardDocument,change:
     drop:change.assetsChanged.filter(id=>!after.assets[id]),
     ...(natural!==after.order&&natural.some((id,i)=>id!==after.order[i])?{order:after.order}:{}),
     ...(change.groupsChanged?{groups:after.flowGroups?.members??null}:{}),
+    ...(change.locksChanged?{locks:after.layerLocks?.ids??null}:{}),
     ...(change.themeChanged?{theme:after.theme}:{}),
   };
 }
@@ -37,6 +38,7 @@ export function revisionKeys(revision:Revision):string[]{
   return [
     ...revision.put.map(item=>"object/"+item.id),...revision.remove.map(id=>"object/"+id),
     ...revision.assets.map(item=>"asset/"+item.id),...revision.drop.map(id=>"asset/"+id),
+    ...(revision.locks!==undefined?["locks"]:[]),
     ...(revision.groups!==undefined?["groups"]:[]),...(revision.theme!==undefined?["theme"]:[]),
     ...(revision.order?["order"]:[]),
   ];
@@ -47,12 +49,19 @@ function invalid():never{throw new Error("画板变更无效。");}
 /** Consume an owned, decoded revision. Validate the whole candidate before publishing it. */
 export function applyRevision(doc:BoardDocument,revision:Revision):ValidatedDocument{
   if(!isRecord(revision))invalid();
-  const {put,remove,assets,drop,theme,order,groups}=revision;
+  const {put,remove,assets,drop,theme,order,groups,locks}=revision;
   if(![put,remove,assets,drop].every(Array.isArray)||
-    order!==undefined&&!Array.isArray(order)||groups!==undefined&&groups!==null&&!isRecord(groups)||
+    order!==undefined&&!Array.isArray(order)||groups!==undefined&&groups!==null&&(!isRecord(groups)||!Object.keys(groups).length)||
+    locks!==undefined&&locks!==null&&(!Array.isArray(locks)||!locks.length)||
     theme!==undefined&&typeof theme!=="string")invalid();
-  if(put.length&&put.length<=128&&!remove.length&&!assets.length&&!drop.length&&
-    order===undefined&&groups===undefined&&theme===undefined&&put.every(item=>isRecord(item)&&isId(item.id))){
+  if(!put.length&&!remove.length&&!assets.length&&!drop.length&&order===undefined&&theme===undefined){
+    const patch=groups!==undefined&&locks===undefined?{op:"setFlowGroups" as const,members:groups??{}}:
+      locks!==undefined&&groups===undefined?{op:"setLocks" as const,ids:locks??[]}:undefined;
+    const next=patch&&validatedOrganization(doc,patch);
+    if(next)return next;
+  }
+  if(put.length&&(put.length<=128||doc.flowGroups)&&!remove.length&&!assets.length&&!drop.length&&
+    order===undefined&&groups===undefined&&locks===undefined&&theme===undefined&&put.every(item=>isRecord(item)&&isId(item.id))){
     const fast=validatedGeometry(doc,put.map(value=>({op:"putObject",value})));
     if(fast)return fast.doc;
   }
@@ -78,17 +87,17 @@ export function applyRevision(doc:BoardDocument,revision:Revision):ValidatedDocu
   }
   const members=groups===undefined?doc.flowGroups?.members:groups;
   const needed=contentVersion(Object.values(objects));
-  const base=needed===1&&(doc.flowGroups?.baseVersion??doc.schemaVersion)===2?2:needed;
+  const base=needed===1&&baseSchema(doc)===2?2:needed;
   const next:BoardDocument={
     id:doc.id,theme:theme??doc.theme,objects,assets:assets.length||drop.length?resources:doc.assets,
-    schemaVersion:schemaForContent(base,!!members),
-    ...(members?{flowGroups:{baseVersion:base,members}}:{}),
+    ...organization(base,objects,members??undefined,locks===undefined?doc.layerLocks?.ids:locks??undefined),
     order:order??(remove.length||added.length?[...doc.order.filter(id=>objects[id]),...added]:doc.order),
   };
   assertDocument(next);
   for(const item of put)freezeData(item);
   for(const asset of assets)freezeData(asset);
   if(next.flowGroups)freezeData(next.flowGroups);
+  if(next.layerLocks)freezeData(next.layerLocks);
   Object.freeze(next.objects);Object.freeze(next.order);Object.freeze(next.assets);
   return Object.freeze(next) as ValidatedDocument;
 }
