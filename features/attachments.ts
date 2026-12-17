@@ -8,9 +8,9 @@ import type {EditorSession} from "../session/editor.ts";
 import type {AssetVault} from "./image-assets.ts";
 import {newStandaloneImage} from "./standalone.ts";
 import type {ImagePlacementSize} from "./standalone.ts";
+import {fileFrame} from "./file-preview.ts";
 
 export type ImportedFile=Readonly<{name:string;bytes:Uint8Array;image?:Omit<ImageAsset,"id">}>;
-const attachmentSize={width:272,height:54,rotation:0} as const;
 
 function basename(name:string):string{
   const base=(name.split(/[\\/]/).pop()??"").replace(/[\u0000-\u001f\u007f]/g,"_").trim();
@@ -29,8 +29,9 @@ export function commitCanvasFiles(editor:EditorSession,vault:AssetVault,files:re
       const id=allocateId("asset");
       const meta:BoardAsset=image?{...image,id}:{id,mime:FILE_ASSET_MIME,byteLength:bytes.length};
       const asset=vault.add({meta,bytes},true),position=gridPoint({x:at.x,y});
+      const filename=basename(name);
       const value=isImageAsset(asset)?newStandaloneImage(asset,position,imageSize):{
-        ...attachmentSize,kind:"attachment",id:allocateId("attachment"),at:position,assetId:asset.id,name:basename(name),
+        ...fileFrame(filename,bytes.length),kind:"attachment",id:allocateId("attachment"),at:position,assetId:asset.id,name:filename,
       } satisfies AttachmentObject;
       if(!assets.has(asset.id)){assets.add(asset.id);patches.push({op:"putAsset",value:asset});}
       ids.push(value.id);patches.push({op:"putObject",value});y+=value.height+12;

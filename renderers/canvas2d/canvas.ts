@@ -10,6 +10,7 @@ import {plainTextWidth} from "../../features/plain-text.ts";
 import { NodeLabelPainter } from "./node-text.ts";
 import {MIN_INDEXED_TOPICS,TopicViewport} from "./topic-viewport.ts";
 import { DotGridPainter } from "./dot-grid.ts";
+import {drawFileFrame,type FileFrameLookup} from "./file-frame.ts";
 import {topicPlacement} from "../../scene/topic-placement.ts";
 import {topicBranchProfile,traceBranchTaper} from "../topic-branch.ts";
 import {paintConnector} from "./connector.ts";
@@ -169,7 +170,9 @@ export class CanvasView {
   private width=1;
   private height=1;
   private readonly transparentBackground:boolean;
-  constructor(canvas:HTMLCanvasElement|OffscreenCanvas,options:{cardPlaceholders?:boolean;overviewDetail?:boolean;deferSectionTitles?:boolean;backgroundGrid?:boolean;transparentBackground?:boolean}={}) {
+  private readonly fileFrame?:FileFrameLookup;
+  constructor(canvas:HTMLCanvasElement|OffscreenCanvas,options:{cardPlaceholders?:boolean;overviewDetail?:boolean;deferSectionTitles?:boolean;backgroundGrid?:boolean;transparentBackground?:boolean;fileFrame?:FileFrameLookup}={}) {
+    this.fileFrame=options.fileFrame;
     const ctx=canvas.getContext("2d") as CanvasRenderingContext2D|null;
     if (!ctx) throw new Error("Canvas 2D unavailable");
     this.canvas=canvas;this.ctx=ctx;this.topics=new TopicViewport(ctx);this.cardPlaceholders=Boolean(options.cardPlaceholders);
@@ -272,6 +275,10 @@ export class CanvasView {
         if(faded){c.save();c.globalAlpha*=item.topicAlpha!;}
         this.drawItem(effect&&effect.reveal<1?revealPrimitive(item,effect.reveal):item,group.id,bitmap,backdrop);
         if(faded)c.restore();
+      }
+      if(group.filePreview&&this.fileFrame){
+        const frame=this.fileFrame(group.id);
+        if(frame)drawFileFrame(c,group.filePreview,frame,this.theme==="dark");
       }
       if(effect)c.restore();
       if(trackPainted){
@@ -377,7 +384,7 @@ export class CanvasView {
       else{
         c.fillStyle=palette.handle;
         for(const corner of corners){const p=worldToScreen(cornerPoint(resize,corner),camera);c.fillRect(p.x-4.5,p.y-4.5,9,9);c.strokeRect(p.x-4.5,p.y-4.5,9,9);}
-        if(resize.kind!=="table"&&resize.kind!=="section"){
+        if(resize.kind!=="table"&&resize.kind!=="section"&&resize.kind!=="attachment"){
           const {base,knob}=rotationHandle(resize,camera);
           c.beginPath();c.moveTo(base.x,base.y);c.lineTo(knob.x,knob.y);c.stroke();
           c.beginPath();c.arc(knob.x,knob.y,5.5,0,2*Math.PI);c.fill();c.stroke();

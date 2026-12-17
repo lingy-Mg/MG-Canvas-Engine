@@ -4,6 +4,7 @@ import type {WorkspaceTheme} from "../../platform/theme.ts";
 import type {Scene} from "../../scene/board.ts";
 import {compactSection} from "../../scene/section-layout.ts";
 import {CanvasView} from "./canvas.ts";
+import type {FileFrameLookup} from "./file-frame.ts";
 
 type Surface={canvas:OffscreenCanvas;view:CanvasView};
 type Capture=Surface&{camera:Camera;width:number;height:number;ratio:number;theme:WorkspaceTheme;assets:Set<string>;sections:Scene};
@@ -16,7 +17,8 @@ export class CameraRaster{
   work:"none"|"reuse"|"extend"|"rebuild"="none";
   queriedGroups=0;
   private readonly mode:"camera"|"stationary"|"translation";
-  constructor(mode:CameraRaster["mode"]="camera"){this.mode=mode;}
+  private readonly fileFrame?:FileFrameLookup;
+  constructor(mode:CameraRaster["mode"]="camera",fileFrame?:FileFrameLookup){this.mode=mode;this.fileFrame=fileFrame;}
 
   clear(){
     for(const surface of [this.current,this.spare]){
@@ -48,7 +50,7 @@ export class CameraRaster{
     const previous=content,canvas=this.spare?.canvas??new OffscreenCanvas(1,1);
     const translation=this.mode==="translation";
     const view=this.spare?.view??new CanvasView(canvas,{overviewDetail:true,cardPlaceholders:true,deferSectionTitles:true,
-      backgroundGrid:!translation,transparentBackground:translation});
+      backgroundGrid:!translation,transparentBackground:translation,fileFrame:this.fileFrame});
     const baseX=camera.offset.x+marginX,baseY=camera.offset.y+marginY;
     const shiftPixelsX=previous?Math.round((baseX-previous.camera.offset.x)*ratio):0;
     const shiftPixelsY=previous?Math.round((baseY-previous.camera.offset.y)*ratio):0;

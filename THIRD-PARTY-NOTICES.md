@@ -8,7 +8,9 @@
 | [Tauri JavaScript API](https://github.com/tauri-apps/tauri/tree/dev/packages/api) | MIT 或 Apache-2.0 | 桌面前端，随本产品按 MIT 分发 |
 | [Marked](https://github.com/markedjs/marked) | MIT，附 Markdown 的 BSD-3-Clause 声明 | 本地前端的 Markdown 脑图导入 |
 | [MathJax](https://github.com/mathjax/MathJax-src) 和 [MathJax New Computer Modern](https://github.com/mathjax/MathJax-fonts) | Apache-2.0 | Markdown 公式的离线排版与 SVG 字形 |
-| [zip.js](https://github.com/gildas-lormeau/zip.js) | BSD-3-Clause | 本地前端的 Word 大纲读取 |
+| [zip.js](https://github.com/gildas-lormeau/zip.js) | BSD-3-Clause | 本地前端的 Word 大纲读取和 Office 文件预览 |
+| [PDF.js](https://github.com/mozilla/pdf.js) 和 Adobe CMap | Apache-2.0 和 BSD-3-Clause | 本地 PDF 与 PDF 兼容 AI 文件预览 |
+| [ag-psd](https://github.com/Agamnentzar/ag-psd)、[base64-js](https://github.com/beatgammit/base64-js) 和 pako | MIT、zlib | 本地 PSD 合成图预览 |
 | [pdf-lib](https://github.com/Hopding/pdf-lib)、`@pdf-lib/standard-fonts`、`@pdf-lib/upng`、[pako](https://github.com/nodeca/pako)、[tslib](https://github.com/microsoft/tslib) | MIT、zlib 和 0BSD | 本地前端的 PDF 编码 |
 | [PptxGenJS](https://github.com/gitbrent/PptxGenJS) 与 [JSZip](https://github.com/Stuk/jszip) | MIT，JSZip 随本产品按 MIT 分发 | 本地前端的 PowerPoint 编码 |
 | [Tauri 与其他 Rust crates](https://crates.io/crates/tauri) | 按 crate 分别授权 | 每个 Windows 发行版本附 `THIRD-PARTY-RUST.txt`，其中列有锁定版本、源码和许可文本 |
@@ -36,7 +38,7 @@ MIT License
 
 Copyright (c) 2019 - 2022 Tauri Programme within The Commons Conservancy
 
-## Markdown、PDF 和 PowerPoint 的 MIT 组件
+## Markdown、PDF、PSD 和 PowerPoint 的 MIT 组件
 
 - Marked — Copyright (c) 2018+, MarkedJS. Copyright (c) 2011-2018, Christopher Jeffrey.
 - pdf-lib — Copyright (c) 2019 Andrew Dillon.
@@ -45,6 +47,8 @@ Copyright (c) 2019 - 2022 Tauri Programme within The Commons Conservancy
 - pako — Copyright (C) 2014-2017 by Vitaly Puzrin and Andrei Tuputcyn.
 - PptxGenJS — Copyright (c) 2015-2022 Brent Ely.
 - JSZip — Copyright (c) 2009-2016 Stuart Knightley, David Duponchel, Franz Buchinger, António Afonso.
+- ag-psd — Copyright (c) 2016 Agamnentzar.
+- base64-js — Copyright (c) 2014 Jameson Little.
 
 ## MIT 条款
 
@@ -71,6 +75,8 @@ Copyright (c) 2019 - 2022 Tauri Programme within The Commons Conservancy
 ## BSD-3-Clause
 
 zip.js — Copyright (c) 2023, Gildas Lormeau.
+
+Adobe CMap — Copyright 1990-2009 Adobe Systems Incorporated. All rights reserved. 第 3 项中的权利人名称为 Adobe Systems Incorporated。
 
 Markdown — Copyright © 2004, John Gruber. All rights reserved.
 
@@ -106,9 +112,11 @@ Copyright (c) Microsoft Corporation.
 >
 > THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
-## MathJax 和 MathJax New Computer Modern
+## MathJax、MathJax New Computer Modern 和 PDF.js
 
 Copyright (c) 2017-2026 The MathJax Consortium
+
+PDF.js — Copyright 2024 Mozilla Foundation
 
 ```text
 

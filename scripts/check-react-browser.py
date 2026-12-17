@@ -3649,6 +3649,7 @@ def verify_desktop(browser):
         **{f"/board-{style}.ico": "image/x-icon" for style in ("branch","face","tag")},
         "/index.html": "text/html", "/brand-icon.png": "image/png", "/app/style.css": "text/css",
         "/app/main.js": "text/javascript", "/app/mindmap-pdf.js": "text/javascript", "/app/mindmap-pptx.js": "text/javascript",
+        "/app/design-preview.js": "text/javascript",
         "/app/sharing.js": "text/javascript", "/app/share.css": "text/css",
     }
 

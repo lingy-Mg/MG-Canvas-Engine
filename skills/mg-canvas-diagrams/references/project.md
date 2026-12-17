@@ -104,6 +104,8 @@ python -X utf8 $tool read $board --notes --query '验收凭据' --full --limit 5
 
 用户要提取原图时，通过 `read --assets` 和 `read --asset` 取原始字节。GIF、动态 WebP 和动态 AVIF 的动画随原始资源保留。PNG 渲染只显示静态首帧，无法用来判断动画播放状态。
 
+PDF、PSD、AI、DOCX、XLSX、PPTX、CSV、TSV 和 TXT 的文件框使用 `attachment`，保留原扩展名。需要在工作台内预览时，建议显式设置 `width:404,height:514`，表格可用 `width:520,height:410`。旧工程默认的紧凑尺寸只显示文件名和大小。框内翻页仅限工作台，静态导出不含预览正文。不要把附件传给 `addImageFile`。
+
 `tools --op addImageFile` 返回所需字段和 `imageImport`。`path` 表示 CLI 直接读取图片。`base64` 表示技能在本地将路径操作转成旧后端的 `addImage`，再原子提交同一批次。旧 Windows CLI 的完整批次上限为 1 MiB。超限时可选择新版 CLI，或按依赖顺序分批，使用上一个回执的修订继续。已有 `addImage` 操作也可直接提交。
 
 易读工程可直接定义 `assets`，图片资源带尺寸与 MIME，附件用 `mime:"application/octet-stream"` 和 `byteLength`，两类资源都带 `base64`。大段说明可用 `shape` 的 `content.kind:"markdown"`，短便签用 `"sticky"`，二维数据用普通 `table`。用 `cell` 改表中文字时行列从零开始，原样式随格保留。

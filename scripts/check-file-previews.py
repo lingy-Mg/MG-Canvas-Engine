@@ -1,0 +1,227 @@
+"""Exercise real in-canvas file previews in offline Chrome or under the desktop CSP."""
+import argparse
+import base64
+import io
+import json
+from pathlib import Path
+import struct
+import subprocess
+import time
+import zipfile
+
+from playwright.sync_api import expect, sync_playwright
+from workspace_browser_controls import open_header_disclosure
+
+ROOT = Path(__file__).resolve().parents[1]
+REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+NS = "http://schemas.openxmlformats.org/"
+OUTPUT = ROOT / "dist/qa/file-previews"
+
+
+def archive(parts):
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for name, value in parts.items():
+            z.writestr(name, value)
+    return buf.getvalue()
+
+
+def relations(kind, targets):
+    return f'<Relationships xmlns="{NS}package/2006/relationships">' + "".join(
+        f'<Relationship Id="rId{i}" Type="{REL}/{kind}" Target="{target}"/>'
+        for i, target in enumerate(targets, 1)) + "</Relationships>"
+
+
+def samples():
+    pdf = subprocess.check_output(["node", "--input-type=module", "-e", """
+      import {PDFDocument,rgb} from "pdf-lib";
+      const doc=await PDFDocument.create();
+      for(const [name,r,g,b] of [["01  /  Design",.12,.36,.81],["02  /  Review",.09,.57,.35],["03  /  Delivery",.84,.26,.12]]){
+        const p=doc.addPage([400,480]);
+        p.drawRectangle({x:0,y:0,width:400,height:480,color:rgb(r,g,b)});
+        p.drawText(name,{x:30,y:410,size:32,color:rgb(1,1,1)});
+      }
+      process.stdout.write(await doc.save());
+    """], cwd=ROOT)
+    psd = struct.pack(">4sH6xHIIHHIIIH", b"8BPS", 1, 3, 100, 150, 8, 3, 0, 0, 0, 0)
+    psd += b"".join(bytes([c]) * 15000 for c in (18, 160, 90))
+    word = archive({"word/document.xml": f'<w:document xmlns:w="{NS}wordprocessingml/2006/main"><w:body>'
+                    '<w:p><w:r><w:t>一、会议记录</w:t><w:br w:type="page"/><w:t>二、交付计划</w:t></w:r></w:p>'
+                    '</w:body></w:document>'})
+    excel = archive({
+        "xl/workbook.xml": f'<workbook xmlns="{NS}spreadsheetml/2006/main" xmlns:r="{REL}"><sheets>'
+                           '<sheet name="任务清单" r:id="rId1"/></sheets></workbook>',
+        "xl/_rels/workbook.xml.rels": relations("worksheet", ["worksheets/a.xml"]),
+        "xl/sharedStrings.xml": "<sst><si><t>项目经理</t></si></sst>",
+        "xl/worksheets/a.xml": '<worksheet><sheetData><row r="3"><c r="B3" t="s"><v>0</v></c>'
+                               '<c r="C3"><f>1+2</f><v>3</v></c></row></sheetData></worksheet>',
+    })
+    deck = archive({
+        "ppt/presentation.xml": f'<presentation xmlns:r="{REL}"><sldIdLst><sldId r:id="rId2"/>'
+                                '<sldId r:id="rId1"/></sldIdLst></presentation>',
+        "ppt/_rels/presentation.xml.rels": relations("slide", ["slides/slide1.xml", "slides/slide2.xml"]),
+        "ppt/slides/slide1.xml": "<sld><p><t>第二张</t></p></sld>",
+        "ppt/slides/slide2.xml": "<sld><p><t>项目说明会</t></p></sld>",
+    })
+    return pdf, psd, word, excel, deck
+
+
+def check(page, desktop):
+    errors = []
+    page.on("pageerror", lambda err: errors.append(str(err)))
+    page.on("dialog", lambda dialog: dialog.accept())
+    page.add_init_script("""window.drawn = new Set();
+      const fill = CanvasRenderingContext2D.prototype.fillText;
+      CanvasRenderingContext2D.prototype.fillText = function(text,...rest) {
+        drawn.add(String(text)); return fill.call(this,text,...rest);
+      };""")
+    if desktop:
+        csp = json.loads((ROOT / "src-tauri/tauri.conf.json").read_bytes())["app"]["security"]["csp"]
+        origin = "http://127.0.0.1:45199/"
+
+        def serve(route):
+            path = route.request.url.removeprefix(origin)
+            if path not in ("index.html", "brand-icon.png", "app/style.css", "app/main.js", "app/design-preview.js"):
+                return route.abort()
+            route.fulfill(path=ROOT / "dist/desktop" / path, headers={"Content-Security-Policy": csp})
+        page.route("**/*", serve)
+        page.goto(origin + "index.html")
+    else:
+        name = subprocess.check_output(["node", "--input-type=module", "-e",
+            "import {previewFile} from './scripts/release.mjs'; console.log(previewFile)"], cwd=ROOT, text=True).strip()
+        page.goto((ROOT / "dist" / name).as_uri())
+    # Playwright's wait_for_function uses eval, which the production desktop CSP blocks.
+    def wait(expression, arg=None):
+        deadline = time.monotonic() + 10
+        while not page.evaluate(expression, arg):
+            if time.monotonic() > deadline:
+                raise AssertionError((expression, arg, errors))
+            page.wait_for_timeout(50)
+
+    wait("() => typeof window.mgCanvasTools?.callTool === 'function'")
+    status, canvas = page.locator("#status"), page.locator("#canvas")
+
+    def load(data):
+        page.locator("#project-picker").set_input_files({"name": "文件预览.mgcanvas", "buffer": data,
+                                                        "mimeType": "application/octet-stream"})
+        expect(status).to_contain_text("项目已打开")
+
+    load(json.dumps({"format": "mg-canvas.project", "version": 3, "id": "file-qa", "objects": []}).encode())
+    pdf, psd, word, excel, deck = samples()
+
+    def state():
+        return page.evaluate("async()=> (await mgCanvasTools.callTool('canvas_read',{detail:'full'})).structuredContent")
+
+    def drop(name, data):
+        canvas.evaluate("""(c,[name,b64])=>{
+          drawn.clear();
+          const dt = new DataTransfer(), b = c.getBoundingClientRect();
+          dt.items.add(new File([Uint8Array.from(atob(b64),c=>c.charCodeAt(0))],name));
+          c.dispatchEvent(new DragEvent('drop',{clientX:b.x+225,clientY:b.y+90,dataTransfer:dt,bubbles:true,cancelable:true}));
+        }""", [name, base64.b64encode(data).decode()])
+        expect(status).to_contain_text("已添加附件")
+        obj = state()["objects"][0]["object"]
+        assert obj["name"] == name and obj["kind"] == "attachment"
+
+    def at(x, y):
+        s = state()
+        item, view = s["objects"][0]["object"], s["viewport"]
+        return {k: (item["at"][k]+d)*view["zoom"]+view["offset"][k] for d, k in [(x, "x"), (y, "y")]}
+
+    def color(red, green, blue):
+        wait("""([p,expected])=>{
+          const c=document.querySelector('#canvas'),r=c.width/c.clientWidth;
+          const pixel=c.getContext('2d').getImageData(p.x*r,p.y*r,1,1).data;
+          return expected.every((v,i)=>Math.abs(pixel[i]-v)<6);
+        }""", [at(196, 235), [red, green, blue]])
+
+    def undo():
+        page.locator("#undo").click()
+        assert not state()["objects"]
+
+    drop("三页方案.PDF", pdf)
+    color(31, 92, 207)
+    before = state()
+    canvas.hover(position=at(150, 230))
+    page.mouse.wheel(0, 3000)
+    color(214, 66, 31)
+    assert state()["viewport"] == before["viewport"] and state()["revision"] == before["revision"]
+    canvas.hover(position=at(391, 406))
+    page.mouse.down()
+    canvas.hover(position=at(391, 75))
+    page.mouse.up()
+    color(31, 92, 207)
+    assert state()["revision"] == before["revision"]
+    # Emulated touch scrolling uses the same screen-to-world conversion and doesn't move the file.
+    session = page.context.new_cdp_session(page)
+    bounds = canvas.bounding_box()
+    for kind, y in [("touchStart", 445), ("touchMove", 60), ("touchEnd", None)]:
+        points = [] if y is None else [{key: v+bounds[key] for key, v in at(160, y).items()}]
+        session.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": points})
+    session.detach()
+    color(23, 145, 89)
+    assert state()["viewport"] == before["viewport"] and state()["revision"] == before["revision"]
+    canvas.hover(position=at(150, 210))
+    page.mouse.wheel(0, -3000)
+    color(31, 92, 207)
+    with page.expect_download() as download:
+        canvas.click(position=at(377, 27))
+    assert download.value.path().read_bytes() == pdf
+    undo()
+    page.locator("#redo").click()
+    color(31, 92, 207)
+    with page.expect_download() as download:
+        open_header_disclosure(page, "file-history")
+        page.locator("#project-export").click()
+    load(download.value.path().read_bytes())
+    color(31, 92, 207)
+    canvas.click(position=at(100, 30))
+    canvas.hover(position=at(404, 257))
+    page.mouse.down()
+    canvas.hover(position=at(464, 257))
+    page.mouse.up()
+    assert state()["objects"][0]["object"]["width"] > 450
+    color(31, 92, 207)
+    canvas.press("Delete")
+    assert not state()["objects"]
+    for name, data, rgb in [("画板.ai", pdf, (31, 92, 207)), ("合成图.psd", psd, (18, 160, 90))]:
+        drop(name, data)
+        color(*rgb)
+        undo()
+    for name, data, label in [("会议.docx", word, "一、会议记录"), ("汇报.pptx", deck, "项目说明会"),
+                              ("项目.xlsx", excel, "项目经理"), ("工时.csv", "姓名,工时\n小明,8".encode(), "小明"),
+                              ("大纲.txt", "年底总结".encode(), "年底总结"),
+                              ("损坏.pdf", b"%PDF-1.7\ntruncated", "无法预览此文件，可下载原件"),
+                              ("旧款.ai", b"%!PS-Adobe-3.0", "无法预览，请用 AI 另存为 PDF 兼容文件")]:
+        drop(name, data)
+        wait("label=>drawn.has(label)", label)
+        if name.endswith(".docx"):
+            canvas.hover(position=at(150, 230))
+            page.mouse.wheel(0, 2500)
+            wait("()=>drawn.has('二、交付计划')")
+        if name.endswith(".pdf"):
+            with page.expect_download() as download:
+                canvas.click(position=at(377, 27))
+            assert download.value.path().read_bytes() == data
+        undo()
+    assert not errors, errors
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--desktop", action="store_true")
+    args = parser.parse_args()
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(channel="chrome", headless=True)
+        try:
+            tab = browser.new_page(viewport={"width": 1500, "height": 950}, accept_downloads=True,
+                                   reduced_motion="reduce", has_touch=True)
+            check(tab, args.desktop)
+        except Exception:
+            OUTPUT.mkdir(parents=True, exist_ok=True)
+            tab.screenshot(path=OUTPUT / "failure.png")
+            print(tab.evaluate("[...drawn].slice(-25)"))
+            raise
+        finally:
+            browser.close()
+    print("File previews, local scrolling, undo, download, reopening and unsupported files verified.")

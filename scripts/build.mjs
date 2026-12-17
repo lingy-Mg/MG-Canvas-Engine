@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile, copyFile, rm } from "node:fs/promises";
+import { mkdir, readFile, writeFile, copyFile, readdir, rm } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { stripTypeScriptTypes } from "node:module";
 import { dirname, posix } from "node:path";
@@ -80,13 +80,24 @@ const boardViewerTemplate=(await readFile("app/html-viewer.html","utf8")).replac
   "__BOARD_VIEWER_HASH__",createHash("sha256").update(boardViewerScript).digest("base64"),
 ).replace("/* mgcanvas-viewer-css */",()=>viewerCss)
   .replace("<!-- mgcanvas-viewer-script -->",()=>boardViewerScript);
+// Classic blob workers also run when a single-file preview is opened under file://.
+const [psdWorker,pdfWorker]=await Promise.all(["platform/psd-worker.ts","pdfjs-dist/build/pdf.worker.mjs"]
+  .map(entry=>build({...browserModuleOptions,format:"iife",entryPoints:[entry],define:{"import.meta.url":"self.location.href"}})));
+const cmapFolder="node_modules/pdfjs-dist/cmaps/";
+const maps=await Promise.all((await readdir(cmapFolder)).filter(name=>name.endsWith(".bcmap")).sort()
+  .map(async name=>[name,(await readFile(cmapFolder+name)).toString("base64")]));
+const designData={
+  __PDF_CMAPS__:JSON.stringify(Object.fromEntries(maps)),
+  __PDF_WORKER_SOURCE__:JSON.stringify(pdfWorker.outputFiles[0].text),
+  __PSD_WORKER_SOURCE__:JSON.stringify(psdWorker.outputFiles[0].text),
+};
 const editorOptions={
   ...browserModuleOptions,entryPoints:["app/main.tsx"],jsx:"automatic",supported:{"inline-script":true},
   define:{"process.env.NODE_ENV":'"production"',__DESKTOP_SHARING__:"false",__PROJECT_WORKER_SOURCE__:JSON.stringify(projectWorker.outputFiles[0].text),
     __BOARD_HTML_TEMPLATE__:JSON.stringify(boardViewerTemplate)},
 };
 async function buildEditor(outfile,plugins=[],deferredImports=[]){
-  const editor=await build({...editorOptions,outfile,plugins});
+  const editor=await build({...editorOptions,outfile,plugins,define:{...editorOptions.define,...designData}});
   const inputs=Object.keys(editor.metafile.inputs);
   if(inputs.includes("app/desktop-sharing.ts"))throw new Error("The web preview must not include Windows sharing");
   const testInput=[...built,...inputs].find(path=>path.startsWith("tests/"));
@@ -131,14 +142,15 @@ if(process.argv.includes("--desktop")){
   const target="dist/desktop";
   // Keep the single-file web preview self-contained and defer the native export libraries.
   const exportModules={
+    "../platform/design-preview.ts":{file:"design-preview.js",exportName:"openDesignPreview"},
     "pdf-lib":{file:"mindmap-pdf.js",exportName:"PDFDocument"},
     "pptxgenjs":{file:"mindmap-pptx.js",exportName:"default"},
   };
   const exportPlugin={
     name:"mindmap-export-modules",
     setup({onResolve}){
-      onResolve({filter:/^(pdf-lib|pptxgenjs)$/},({kind,path})=>{
-        if(kind==="dynamic-import")return {path:`./${exportModules[path].file}`,external:true};
+      onResolve({filter:/.*/},({kind,path})=>{
+        if(kind==="dynamic-import"&&Object.hasOwn(exportModules,path))return {path:`./${exportModules[path].file}`,external:true};
       });
     },
   };
@@ -146,8 +158,8 @@ if(process.argv.includes("--desktop")){
     Object.values(exportModules).map(({file})=>`./${file}`));
   const exportAssets=await Promise.all(Object.entries(exportModules).map(async ([library,{file,exportName}])=>{
     const module=await build({
-      ...browserModuleOptions,outfile:`${target}/app/${file}`,
-      stdin:{contents:`export {${exportName}} from ${JSON.stringify(library)};`,resolveDir:root},
+      ...browserModuleOptions,outfile:`${target}/app/${file}`,define:library==="../platform/design-preview.ts"?designData:undefined,
+      stdin:{contents:`export {${exportName}} from ${JSON.stringify(library)};`,resolveDir:root+"app"},
     });
     if(module.outputFiles.length!==1||Object.keys(module.metafile.inputs).some(path=>path.startsWith("tests/"))||
       Object.values(module.metafile.outputs).some(output=>output.imports.length)){

@@ -4,6 +4,7 @@ import {connectorArrows} from "./connector-arrows.ts";
 import {layoutSceneLabels,registerConnectorLabel} from "./connector-labels.ts";
 import {isCard,isImageAsset} from "../core/document.ts";
 import type {AttachmentObject,CardObject,Connector} from "../core/document.ts";
+import {FILE_HEADER,filePreview} from "../features/file-preview.ts";
 import {attachmentSizeLabel} from "../features/attachments.ts";
 import {graphemePrefix} from "../features/text-layout.ts";
 import {cardLayout} from "../features/card-content.ts";
@@ -55,7 +56,7 @@ export type ScenePick = Readonly<{ shape:ShapeKind; box:Box; radius?:number } | 
 type Pick=ScenePick;
 const outlineRadii=new WeakMap<Box,number>();
 export function outlineRadius(box:Box){return outlineRadii.get(box)??0;}
-export type DrawGroup = Readonly<{ id:Id; items:readonly Primitive[]; picks:readonly Pick[]; bounds:Bounds; section?:SectionOverview; topicCount?:number; topicIds?:readonly Id[] }>;
+export type DrawGroup = Readonly<{ id:Id; items:readonly Primitive[]; picks:readonly Pick[]; bounds:Bounds; filePreview?:Box; section?:SectionOverview; topicCount?:number; topicIds?:readonly Id[] }>;
 export type Scene = readonly DrawGroup[];
 export function sectionsBehind(scene:Scene):Scene{
   if(!scene.some(group=>group.section))return scene;
@@ -67,8 +68,9 @@ const monochromeLayouts=new Set<MindMap["layout"]>(["tree","org","bracket","fish
 const makeBox = (at:Point,width:number,height:number):Box => ({ at,width,height,rotation:0 });
 
 export function attachmentDownloadBox(item:AttachmentObject):Box{
-  const size=Math.min(34,item.height*.68,item.width*.24),margin=Math.min(10,item.width*.06);
-  return makeBox(point(item.at.x+item.width-size-margin,item.at.y+(item.height-size)/2),size,size);
+  const height=filePreview(item)?FILE_HEADER:item.height;
+  const size=Math.min(34,height*.68,item.width*.24),margin=Math.min(10,item.width*.06);
+  return makeBox(point(item.at.x+item.width-size-margin,item.at.y+(height-size)/2),size,size);
 }
 
 function withinShape(shape:ShapeObject,x:number,y:number,width:number,height:number):Box{
@@ -350,17 +352,26 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
       picks.push({ink:points});bounds=inkBounds(points);
     } else if(object.kind==="attachment"){
       const download=attachmentDownloadBox(object),{x,y}=object.at;
-      const ink="#203653",darkInk="#e7efff",left=x+Math.min(14,object.width*.08);
+      const preview=filePreview(object),header=preview?FILE_HEADER:object.height;
+      const ink="#203653",darkInk="#e7efff",left=x+(preview?66:Math.min(14,object.width*.08));
       box(object,"rect",9,"#f1f6ff","#91a8c8",undefined,undefined,{fill:"#243247",stroke:"#56729a"});
+      if(preview){
+        items.push({kind:"box",box:makeBox(point(x+12,y+11),44,32),shape:"rect",radius:6,fill:preview.color,stroke:"transparent"},
+          {kind:"text",at:point(x+34,y+27),text:preview.label,color:"#ffffff",size:11,weight:700,align:"center"},
+          {kind:"box",box:preview.box,shape:"rect",radius:5,fill:"#e2eaf5",darkFill:"#192536",stroke:"transparent"},
+          {kind:"text",at:point(x+object.width/2,preview.box.at.y+preview.box.height/2),text:preview.label+" 附件",
+            color:"#52677f",darkColor:"#b0c6e1",size:16,weight:500,align:"center"});
+      }
       items.push({kind:"box",box:download,shape:"rect",radius:7,fill:"#dbe9fc",stroke:"transparent",darkFill:"#405976"});
-      items.push({kind:"text",at:point(download.at.x+download.width/2,y+object.height/2),text:"↓",color:ink,darkColor:darkInk,
+      items.push({kind:"text",at:point(download.at.x+download.width/2,y+header/2),text:"↓",color:ink,darkColor:darkInk,
         size:Math.min(19,download.height*.62),weight:700,align:"center"});
       const limit=Math.max(1,Math.floor((download.at.x-left-8)/7)),short=graphemePrefix(object.name,limit);
-      items.push({kind:"text",at:point(left,y+object.height*.34),text:short===object.name?short:short+"…",color:ink,darkColor:darkInk,
-        size:Math.min(14,object.height*.29),weight:700,align:"left",maxWidth:Math.max(1,download.at.x-left-8)});
+      items.push({kind:"text",at:point(left,y+header*.34),text:short===object.name?short:short+"…",color:ink,darkColor:darkInk,
+        size:Math.min(14,header*.29),weight:700,align:"left",maxWidth:Math.max(1,download.at.x-left-8)});
       const asset=doc.assets[object.assetId];
-      if(!isImageAsset(asset))items.push({kind:"text",at:point(left,y+object.height*.69),text:attachmentSizeLabel(asset.byteLength),
-        color:"#52677f",darkColor:"#b0c6e1",size:Math.min(11,object.height*.23),weight:500,align:"left"});
+      if(!isImageAsset(asset))items.push({kind:"text",at:point(left,y+header*.69),text:attachmentSizeLabel(asset.byteLength),
+        color:"#52677f",darkColor:"#b0c6e1",size:Math.min(11,header*.23),weight:500,align:"left"});
+      if(preview&&bounds){groups.push({id,items,picks,bounds,filePreview:preview.box});continue;}
     } else {
       const range = object;
       items.push({kind:"image",box:range,assetId:object.assetId,...(object.shadow===false?{shadow:false as const}:{})});

@@ -66,6 +66,8 @@ Windows 安装包从 0.2.0 起包含控制台程序 `mgcanvas.exe`。从安装�
 
 批次 JSON 只传路径和对象数据，图片字节由 CLI 本地读取。每张图片最多 8 MiB，工程资源总额最多 48 MiB，批次参数仍受 1 MiB 限制。CLI 按图片内容识别格式并内嵌原始字节。所有操作校验完成后才保存。图片缺失、内容无效或修订冲突时，工程保留原有数据。
 
+PDF、PSD、AI 和办公文件使用 `attachment` 保留原件。`addImageFile` 只导入画布支持的图片。工作台按附件名和尺寸生成[文件框预览](Editing.md#文件框预览)，滚动位置不写入工程，也不属于磁盘批次或实时 MCP 命令。CLI 静态 PNG 显示附件标识，读取原件可用 `mgcanvas.py read 画板.mgcanvas --asset 资源ID --out 新路径`。
+
 ### 实时工作台
 
 ```powershell

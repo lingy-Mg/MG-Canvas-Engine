@@ -104,6 +104,8 @@ import type {OpenProjectPackage} from "./project-transfer.ts";
 import {encodeBoardMarkdown} from "../platform/board-markdown.ts";
 import { AssetCapacityError,AssetVault,inspectImage,MAX_FILE_BYTES,MAX_IMAGE_BYTES } from "../features/image-assets.ts";
 import {attachmentSizeLabel,commitCanvasFiles} from "../features/attachments.ts";
+import {previewFormat} from "../features/file-preview.ts";
+import {FilePreviews} from "./file-previews.ts";
 import type {ImportedFile} from "../features/attachments.ts";
 import {graphemePrefix,isTextKey,normalizeBreaks} from "../features/text-layout.ts";
 import {TopicTree} from "./topic-tree.ts";
@@ -260,7 +262,9 @@ for(const id of ["desktop-open","desktop-save-as","desktop-legacy-open","desktop
 ui.patch("desktop-settings-open",{hidden:!nativeWorkspace});
 if(desktop)ui.patch("project-open",{caption:"导入为副本…",title:"导入为未命名画板", "aria-label":"导入为副本"});
 let liveCommands: Awaited<ReturnType<typeof attachBridge>>|undefined;
-const view = new CanvasView(canvas,{cardPlaceholders:true,overviewDetail:true});
+function assetPaintChanged(){cameraRaster.clear();clearInteractionRaster();priorPaint=undefined;invalidate();}
+const filesOnCanvas=new FilePreviews(assetPaintChanged);
+const view = new CanvasView(canvas,{cardPlaceholders:true,overviewDetail:true,fileFrame:filesOnCanvas.frame});
 const pointerFeedback=new PointerFeedback(hosts.feedback);
 const motion=new SceneMotion(),motionPreference=window.matchMedia?.("(prefers-reduced-motion: no-preference)");
 listen(motionPreference,"change",()=>{if(!motionPreference.matches){motion.clear();scenePatchDirty=true;invalidate();}});
@@ -384,8 +388,8 @@ formatBar.register(()=>{
       editor.commitEdit({label:"设置"+cardName(style.kind)+"格式",patches:[{op:"putObject",value:next}]},generation,undefined,undefined,formatSeries(gesture,editor.history));
     },focus:()=>{if(textOverlay.card)textOverlay.card.focus();else canvas.focus({preventScroll:true});}}};
 });
-const cameraRaster=new CameraRaster();
-const stationaryRaster=new CameraRaster("stationary"),dragRaster=new CameraRaster("translation");
+const cameraRaster=new CameraRaster("camera",filesOnCanvas.frame);
+const stationaryRaster=new CameraRaster("stationary",filesOnCanvas.frame),dragRaster=new CameraRaster("translation",filesOnCanvas.frame);
 const marqueeRasterKey=Symbol("marquee");
 let interactionRasterKey:MovePlan|typeof marqueeRasterKey|undefined;
 let translationCandidates:{doc:BoardDocument;plan:MovePlan;ids?:ReadonlySet<Id>}|undefined;
@@ -442,7 +446,7 @@ if(android){
   ui.on("phone-frame-debug","click",toggleFrameDebug);
   ui.on("phone-frame-rate","change",changeDebugRate);
 }
-const createImageCache=()=>new ImageCache(()=>{cameraRaster.clear();clearInteractionRaster();priorPaint=undefined;invalidate();});
+const createImageCache=()=>new ImageCache(assetPaintChanged);
 let imageCache=createImageCache();
 let animationDamage:Rect|undefined,windowFocused=document.hasFocus();
 const animations=new CanvasAnimations(viewport,bounds=>{
@@ -1535,7 +1539,7 @@ function boxHandleAt(screen:Point,touch=false,shift=false,allowDivider=true):Box
     const textEdge=hitTextWidthGrip(item,editor.camera,screen,touch,{width,height});
     if(textEdge)return {id:item.id,textEdge};
   }else if(item){
-    if(item.kind!=="table"&&item.kind!=="section"&&hitRotationHandle(item,editor.camera,screen,touch))return {id:item.id,rotate:true};
+    if(item.kind!=="table"&&item.kind!=="section"&&item.kind!=="attachment"&&hitRotationHandle(item,editor.camera,screen,touch))return {id:item.id,rotate:true};
     const corner=hitResizeHandle(item,editor.camera,screen,touch);
     if(corner)return {id:item.id,corner,lockRatio:shift||(item.kind==="image"&&item.lockAspect!==false)};
   }
@@ -1721,6 +1725,7 @@ function displayFrame(timestamp:number,firstFrame=false){
       max:screenToWorld({x:damage.max.x+32,y:damage.max.y+32},camera)
     },scenePatch,selected):content?selected.flatMap(id=>projector.group(id,scenePatch)??[]):visibleScene(selected,downstream.patch);
     const displayed=motion.active?motion.drawList(visible,id=>projector.paintOrder(id)):visible;
+    if(!content&&!damage)filesOnCanvas.sync(visible,editor.doc,vault,camera.zoom*ratio);
     const traceQuery=debug?performance.now():0;
     const frame=view.draw(displayed,camera,downstream.scope??outlined,editor.marquee,sampleBitmap,editing,passive?undefined:flowDecor,
       mindDecor,resize,ink.preview,paths.decor(),editor.alignmentGuides,motion.active?motion.paint:undefined,{content,damage});
@@ -2122,6 +2127,10 @@ function attachmentDownloadAt(screen:Point){
   const id=targetAt(screen),item=id&&editor.doc.objects[id];
   if(item&&item.kind==="attachment"&&!editor.groupAt(item.id)&&overAttachmentDownload(item,screen))return item;
 }
+function fileScrollAt(screen:Point){
+  const {hit,point}=pickArea(screen,false);
+  return filesOnCanvas.hit(hit?.group,point);
+}
 function matrixAt(screen:Point,touch=false){
   const {near,point,hit}=pickArea(screen,touch),target=hitMatrix(near,point,hit);
   if(target&&!editor.groupAt(target.mapId)&&!editor.isLocked(target.mapId)&&!editor.isHidden(target.mapId))return target;
@@ -2348,13 +2357,13 @@ function startCanvasPointer(event:PointerEvent,finishedText:boolean){
   event.preventDefault();
   if(android||event.pointerType!=="touch")canvas.focus({preventScroll:true});
   const p=local(event),touch=event.pointerType==="touch";
-  const first=paths.pointer??textPointer??flow.pointer??mind.pointer;
+  const first=paths.pointer??textPointer??flow.pointer??mind.pointer??filesOnCanvas.drag;
   // A tool may own the first contact. Transfer both at their current positions,
   // before any hit testing or tool-specific action for the second contact.
   if(touch&&(editor.busy||first?.type==="touch")){
     nodeTap=undefined;
     if(first&&first.id!==event.pointerId){
-      paths.cancelPointer();flow.cancelPointer();mind.cancelPointer();textPointer=undefined;
+      paths.cancelPointer();flow.cancelPointer();mind.cancelPointer();textPointer=undefined;filesOnCanvas.drag=undefined;
       editor.down(first.id,"touch",first.current,undefined,true);
     }
     editor.down(event.pointerId,"touch",p,undefined,true);
@@ -2393,6 +2402,11 @@ function startCanvasPointer(event:PointerEvent,finishedText:boolean){
   const root=topic&&getMap(editor,topic.mapId)?.rootId===topic.topicId?topic:undefined;
   const renameOnTap=mindPress&&!finishedText&&!event.shiftKey&&!event.altKey&&!event.ctrlKey&&!event.metaKey;
   const attachment=renameOnTap&&!handle&&!mind.armed&&!flow.mode?attachmentDownloadAt(p):undefined;
+  const scroll=renameOnTap&&!handle&&!mind.armed&&!flow.mode?fileScrollAt(p):undefined;
+  if(scroll&&(scroll.track||touch)){
+    filesOnCanvas.begin(scroll,event.pointerId,event.pointerType,p,editor.camera.zoom);
+    captureCanvas(event);return;
+  }
   const sameTopic=topic&&mind.selected?.mapId===topic.mapId&&mind.selected.topicId===topic.topicId;
   const matrixTarget=renameOnTap&&!mind.armed&&!flow.mode&&!handle?matrixAt(p,touch):undefined;
   const matrixSource=matrixTarget&&getMap(editor,matrixTarget.mapId);
@@ -2485,6 +2499,7 @@ listen(canvas,"pointermove",event=>{
   rememberPastePointer(event,point);
 });
 function moveOnCanvas(event:PointerEvent,p:Point,bounds:DOMRect){
+  if(filesOnCanvas.move(event.pointerId,p))return;
   if(rightPress){
     if(rightPress.id===event.pointerId){
       if(event.buttons&2)moveRightPan(rightPress,p);
@@ -2526,7 +2541,7 @@ function moveOnCanvas(event:PointerEvent,p:Point,bounds:DOMRect){
       const link=canPoint&&noteLinkAt(p);
       const hint=link?"单击复制链接 · Ctrl + 单击打开链接\n"+link:"";
       if(canvas.title!==hint)canvas.title=hint;
-      canvas.style.cursor=handle?handleCursor(handle):flow.mode?"crosshair":link?"pointer":
+      canvas.style.cursor=handle?handleCursor(handle):flow.mode?"crosshair":link||canEdit&&fileScrollAt(p)?.track?"pointer":
         canEdit&&attachmentDownloadAt(p)?"pointer":canEdit&&matrixAt(p)?"text":"default";
     }
   }
@@ -2537,6 +2552,7 @@ listen(canvas,"pointerleave",()=>{
   if(paths.mode||!passiveFlow())invalidate();else requestPointerFeedback();
 });
 listen(canvas,"pointerup",event=>{
+  if(filesOnCanvas.move(event.pointerId,local(event))){filesOnCanvas.drag=undefined;return;}
   if(pendingPreview?.id===event.pointerId)pendingPreview=undefined;
   const p=local(event);
   const press=touchMenuPress?.id===event.pointerId?touchMenuPress:undefined;
@@ -2620,6 +2636,7 @@ listen(canvas,"pointerup",event=>{
   finishTap?.(event);
 });
 const cancelPointer=(event:PointerEvent)=>{
+  if(filesOnCanvas.drag?.id===event.pointerId){filesOnCanvas.drag=undefined;return;}
   if(touchMenuPress?.id===event.pointerId)touchMenuPress=undefined;
   if(pendingPreview?.id===event.pointerId)pendingPreview=undefined;
   if(event.type==="pointercancel"){hoverPoint=undefined;placement.track();requestPointerFeedback();}
@@ -3270,13 +3287,20 @@ for(const field of wheelFields){
     for(const id of wheelFields)ui.patch(id,{value:wheelPrefs.mode});
   });
 }
-const navigatingLocked=()=>Boolean(rightPress||paths.pointer||ink.drawing||flow.pointer||mind.pointer||textPointer||editor.busy);
+const navigatingLocked=()=>Boolean(filesOnCanvas.drag||rightPress||paths.pointer||ink.drawing||flow.pointer||mind.pointer||textPointer||editor.busy);
 const webkitZoom=webkitPinch(canvas,navigatingLocked,(point,factor)=>editor.zoomAt(point,factor),lifetime.signal);
 listen(viewport,"wheel",event=>{
   if(event.target!==canvas&&!(event.target instanceof Element&&event.target.closest(".canvas-code-copies .code-copy,.topic-quick-add,.element-note-bubble")))return;
   event.preventDefault();
   if(navigatingLocked()||webkitZoom())return;
   const point=local(event);
+  if(!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&!space&&!textOverlay.active&&editor.tool==="select"&&event.target===canvas){
+    const scroll=fileScrollAt(point);
+    if(scroll){
+      const intent=wheelIntent(event,{x:width,y:scroll.entry.box.height*editor.camera.zoom},"pan");
+      if(intent?.delta.y){filesOnCanvas.wheel(scroll,intent.delta.y/editor.camera.zoom);rememberPastePointer(event,point);return;}
+    }
+  }
   const intent=wheelIntent(event,{x:width,y:height},wheelPrefs.mode);
   if(intent){
     if(!intent.zoom&&!textOverlay.inComposition)textOverlay.finishOutside(canvas);
@@ -3292,9 +3316,10 @@ listen(window,"beforeunload",event=>{
   if((editor.dirty&&editor.history.revision>0)||textOverlay.active||recovery?.pending){event.preventDefault();event.returnValue="";}
 });
 function hasContact(){
-  return Boolean(editor.busy||ink.drawing||rightPress||paths.pointer||flow.pointer||textPointer||mind.pointer||outlineEditor.dragging);
+  return Boolean(filesOnCanvas.drag||editor.busy||ink.drawing||rightPress||paths.pointer||flow.pointer||textPointer||mind.pointer||outlineEditor.dragging);
 }
 function interruptCanvas(forget:boolean){
+  filesOnCanvas.drag=undefined;
   endRightPan();outlineEditor.cancelDrag();
   touchMenuPress=undefined;nodeTap=undefined;textPointer=undefined;pendingPreview=undefined;
   paths.cancelPointer();flow.cancelPointer();mind.cancelPointer();
@@ -4982,6 +5007,7 @@ function adopt(project:ProjectPackage,saved:boolean,names:ProjectNames=project,d
   dismissArrange();
   applyInkActions(ink.interrupt(true));setInkMode(false);
   textOverlay.close();armText(false);setFlowMode();exitMind();animations.retain();animationDamage=undefined;imageCache.reset();
+  filesOnCanvas.clear();
   importedVersion=saved?undefined:project.document.schemaVersion;
   projectEncoding=project.encoding??"legacy";
   if(!refreshAssets){
@@ -5006,7 +5032,7 @@ const projectPicker=required<HTMLInputElement>("project-picker");
 const markdownPicker=required<HTMLInputElement>("markdown-picker");
 const mindFilePicker=required<HTMLInputElement>("mind-file-picker");
 const markdownFile=(file:File)=>/\.(md|markdown)$/i.test(file.name)||file.type==="text/markdown";
-const pictureFile=(file:File)=>IMAGE_MIMES.some(mime=>mime===file.type)||/\.(png|jpe?g|webp|avifs?|gif|bmp|svg)$/i.test(file.name);
+const pictureFile=(file:File)=>!previewFormat(file.name)&&(IMAGE_MIMES.some(mime=>mime===file.type)||/\.(png|jpe?g|webp|avifs?|gif|bmp|svg)$/i.test(file.name));
 ui.on("import-markdown","click",()=>markdownPicker.click());
 function markdownOrigin(){return screenToWorld({x:Math.max(20,unobstructedWidth()/2-235*editor.camera.zoom),y:Math.max(20,height/2-130*editor.camera.zoom)},editor.camera);}
 ui.on("markdown-picker","change",()=>{
@@ -6580,7 +6606,7 @@ return ()=>{
   for(const dispose of cleanups.reverse())dispose();
   mounted=false;
   clearTimeout(cameraSettle);setFrameDebug(false);
-  imageCache.reset();cameraRaster.clear();motion.clear();
+  filesOnCanvas.clear();imageCache.reset();cameraRaster.clear();motion.clear();
   releaseProperties();
   ui.mindOutline.set(undefined);
   ui.reset();
