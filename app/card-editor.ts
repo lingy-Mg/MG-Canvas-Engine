@@ -19,8 +19,8 @@ import type {FormatCapability,FormatChange,FormatGesture,ScreenArea} from "./tex
 
 export const cardCapabilities:readonly FormatCapability[]=["background","ink","family","size","bold","italic","strike","underline","align","list","link"];
 export const stickyCapabilities:readonly FormatCapability[]=["size","background","bold","align"];
-/** Move the view just enough to show the paper. For an oversized note keep the part already in view. */
-export function stickyEditPan(item:CardObject,camera:Camera,area:ScreenArea){
+/** Move the view just enough to show the paper. For oversized cards keep the part already in view. */
+export function cardEditPan(item:CardObject,camera:Camera,area:ScreenArea){
   if(area.right<=area.left||area.bottom<=area.top)return;
   const bounds=boxBounds(fittedCard(item)),a=worldToScreen(bounds.min,camera),b=worldToScreen(bounds.max,camera);
   const shift=(start:number,end:number,low:number,high:number)=>{
@@ -41,6 +41,20 @@ export function styledCard(item:CardObject,change:FormatChange):CardObject{
   return {...paper,content};
 }
 type Snapshot={item:CardObject;start:number;end:number};
+// A source selection is a UTF-16 offset, not a line of the formatted document.
+// Use the browser's own wrapping on mode switches, including tabs and soft wraps.
+function sourceCaretTop(field:HTMLTextAreaElement,at:number,padding:number){
+  const mirror=document.createElement("div"),marker=document.createElement("span");
+  mirror.style.cssText="position:absolute;visibility:hidden;white-space:pre-wrap;overflow-wrap:anywhere;inset:0 auto auto 0";
+  mirror.style.width=Math.max(1,field.clientWidth-2*padding)+"px";
+  marker.style.cssText="display:inline-block;vertical-align:top";
+  const end=field.value.indexOf("\n",at);
+  mirror.append(field.value.slice(0,at),marker,field.value.slice(at,end<0?undefined:end));
+  field.parentElement!.append(mirror);
+  const top=marker.offsetTop;
+  mirror.remove();
+  return padding+top;
+}
 /** Rich clipboard producers normally supply text/plain. Read HTML-only selections as inert text. */
 function clipboardText(data:DataTransfer){
   const plain=data.getData("text/plain");
@@ -73,8 +87,7 @@ export class CardEditor{
   private sourceMode=false;
   private revealField=true;
   private clippedTop=0;
-  private stickySize?:{width:number;height:number};
-  private codePlacement?:{width:number;style:CardObject["content"]};
+  private fieldSize?:{width:number;height:number};
   private past:Snapshot[]=[];private future:Snapshot[]=[];
   private last:Snapshot;
   private gesture?:FormatGesture;
@@ -96,19 +109,30 @@ export class CardEditor{
     }});
     const {frame,plain}=this.view;
     this.frame=frame;this.plain=plain;this.sheet=this.view.sheet;this.rich=new MarkdownField(this.view.rich,this.view.codeCopies,copy);
-    if(item.content.kind==="sticky"){
-      plain.style.lineHeight=String(cardLineHeight);
-      this.sheet.addEventListener("pointerdown",event=>{
-        if(event.target!==this.sheet||event.button!==0)return;
-        // The padding belongs to the paper. Don't let a second click select the page and blur the textarea.
-        event.preventDefault();
-        if(this.composing)return;
-        const paper={...this.item,width:this.stickySize?.width??this.item.width};
-        const offset=cardOffsetAt(paper,{x:event.offsetX,y:event.offsetY+plain.scrollTop})??0;
-        plain.focus({preventScroll:true});plain.setSelectionRange(offset,offset);
-      });
-    }
+    plain.style.lineHeight=String(cardLineHeight);
+    frame.addEventListener("pointerdown",event=>{
+      if(event.button!==0||event.target!==frame&&(event.target!==this.sheet||event.offsetX>=this.sheet.clientWidth))return;
+      // Padding belongs to the paper. Keep the real selection inside the editable field.
+      event.preventDefault();
+      if(this.composing)return;
+      const paper={...this.item,width:this.fieldSize?.width??this.item.width};
+      const scroll=this.formatted?this.sheet.scrollTop:plain.scrollTop;
+      const offset=this.sourceMode?plain.value.length:cardOffsetAt(paper,{x:event.offsetX,y:event.offsetY+scroll})??0;
+      this.input.focus({preventScroll:true});
+      if(this.formatted)this.rich.setRange(offset);
+      else plain.setSelectionRange(offset,offset);
+      this.revealField=true;this.changed();
+    });
     for(const field of [plain,this.rich.root]){
+      field.addEventListener("beforeinput",event=>{
+        const e=event as InputEvent;
+        if(this.composing||e.isComposing)return;
+        if(e.inputType==="historyUndo"||e.inputType==="historyRedo"){
+          e.preventDefault();this.history(e.inputType==="historyRedo");return;
+        }
+        // A collapsed caret move need not fire "select" before the next edit.
+        this.last={item:this.item,...this.selection()};
+      });
       field.addEventListener("compositionstart",()=>{this.last={item:this.item,...this.selection()};this.composing=true;frame.dataset.composing="true";});
       field.addEventListener("compositionend",()=>{this.composing=false;delete frame.dataset.composing;this.endedAt=performance.now();this.sync();});
       field.addEventListener("input",event=>{if(!this.composing&&!(event as InputEvent).isComposing)this.sync();});
@@ -120,6 +144,7 @@ export class CardEditor{
     plain.addEventListener("paste",e=>{
       if(this.item.content.kind!=="sticky"||this.composing||!e.clipboardData)return;
       e.preventDefault();const value=clipboardText(e.clipboardData);if(!value)return;
+      this.last={item:this.item,...this.selection()};
       plain.setRangeText(value,plain.selectionStart,plain.selectionEnd,"end");this.sync();
     });
     this.rich.root.addEventListener("paste",e=>{
@@ -138,12 +163,19 @@ export class CardEditor{
       if(e.inputType.startsWith("delete")&&this.rich.selectsDocument()){
         e.preventDefault();this.edit(0,this.item.label.length,"",0);return;
       }
-      if(e.inputType==="historyUndo"||e.inputType==="historyRedo"){e.preventDefault();this.history(e.inputType==="historyRedo");}
       if(e.inputType==="insertParagraph"||e.inputType==="insertLineBreak"){
-        e.preventDefault();let pos=this.selection();
-        if(pos.start!==pos.end){this.replaceRich("");pos=this.selection();}
-        const next=this.rich.lineBreak(this.item.label,pos.start);
-        this.edit(next.from,next.to,next.text,next.start);
+        e.preventDefault();
+        if(this.rich.selectsDocument()){this.edit(0,this.item.label.length,"\n",1);return;}
+        const pos=this.selection();
+        if(pos.start===pos.end){
+          const next=this.rich.lineBreak(this.item.label,pos.start);
+          this.edit(next.from,next.to,next.text,next.start);
+        }else{
+          // Removing a selection and splitting the remaining paragraph is a single undo step.
+          this.rich.replaceVisible("");
+          const {source,selection}=this.rich.read(),next=this.rich.lineBreak(source,selection.start);
+          this.edit(0,this.item.label.length,source.slice(0,next.from)+next.text+source.slice(next.to),next.start);
+        }
       }
     });
     document.addEventListener("selectionchange",this.rememberSelection,{signal:host.signal});
@@ -167,7 +199,7 @@ export class CardEditor{
     if(text===this.item.label&&text===data.source)return;
     const start=Math.min(data.selection.start,text.length),end=Math.min(data.selection.end,text.length);
     this.record({...this.item,label:text},{start,end});
-    if(this.formatted||text!==data.source)this.render(start,end);else this.fitInput();
+    if(this.formatted||text!==data.source)this.render(start,end);
     this.changed();
   }
   private edit(from:number,to:number,insert:string,start:number,end=start){
@@ -177,12 +209,9 @@ export class CardEditor{
   }
   private replaceRich(value:string){
     const pos=this.selection(),text=this.item.label;
-    if(!text||pos.start===0&&pos.end===text.length){this.edit(0,text.length,value,value.length);return;}
+    this.last={item:this.item,...pos};
+    if(!text||this.rich.selectsDocument()||pos.start===0&&pos.end===text.length){this.edit(0,text.length,value,value.length);return;}
     this.rich.replaceVisible(value);this.sync();
-  }
-  private fitInput(){
-    if(!this.sourceMode)return;
-    const el=this.plain;el.style.height="auto";el.style.height=Math.max(el.scrollHeight||0,this.item.content.fontSize)+"px";
   }
   focus(){
     if(document.activeElement===this.input)return;
@@ -195,12 +224,11 @@ export class CardEditor{
     const {item,plain}=this,field=this.input;
     this.view.mode(this.sourceMode);
     if(this.formatted){
-      this.codePlacement=undefined;
       this.rich.render(item.label,item.content.fontSize);
       if(takeFocus){field.focus({preventScroll:true});this.rich.setRange(start,end);}
     }else{
       plain.value=item.label;plain.style.fontSize=item.content.fontSize+"px";if(takeFocus)field.focus({preventScroll:true});
-      plain.setSelectionRange(start,end);this.fitInput();
+      plain.setSelectionRange(start,end);
     }
     this.last={item,start,end};
   }
@@ -244,55 +272,68 @@ export class CardEditor{
   dispose(){document.removeEventListener("selectionchange",this.rememberSelection);this.view.close();}
   place(camera:Camera,area:ScreenArea,theme:WorkspaceTheme,backdrop?:string){
     const item=fittedCard(this.item),{frame,sheet}=this,p=worldToScreen(item.at,camera),z=camera.zoom;
-    const sticky=item.content.kind==="sticky",readable=Math.min(1,14/item.content.fontSize);
+    const readable=Math.min(1,14/item.content.fontSize);
     // Only a paper wider than the whole viewport needs the compact editor. Keep its wrap width if legible.
-    const anchored=sticky?item.width*z<=area.right-area.left:
-      !this.sourceMode&&p.x+item.width*z>area.left&&p.x<area.right&&p.y+item.height*z>area.top&&p.y<area.bottom;
+    const rotated=item.rotation?boxBounds(item):undefined;
+    const fits=rotated?(rotated.max.x-rotated.min.x)*z<=area.right-area.left&&(rotated.max.y-rotated.min.y)*z<=area.bottom-area.top:
+      item.width*z<=area.right-area.left;
+    const anchored=fits&&(!this.sourceMode||z>=readable);
     const scale=anchored?z:Math.max(readable,Math.min(z,(area.right-area.left-12)/item.width));
     const w=anchored?item.width:Math.max(1,Math.min(item.width,(area.right-area.left-12)/scale));
-    const paper=sticky&&w<item.width?fittedCard({...item,width:w}):item;
+    const paper=w<item.width?fittedCard({...item,width:w}):item;
     const h=paper.height;
     const clip=anchored&&!item.rotation?Math.max(0,(area.top-p.y)/scale):0;
     const visibleH=anchored?(item.rotation?h:Math.max(1,Math.min(h-clip,(area.bottom-Math.max(p.y,area.top))/scale))):
-      Math.max(sticky?1:72,Math.min(h,(area.bottom-area.top-24)/scale));
+      Math.max(1,Math.min(h,(area.bottom-area.top-24)/scale));
     const x=anchored?p.x:Math.max(area.left+4,Math.min(p.x,area.right-w*scale-4));
     const y=anchored?p.y+clip*scale:Math.max(area.top+4,Math.min(p.y,area.bottom-visibleH*scale-4));
     frame.style.left=x+"px";frame.style.top=y+"px";frame.style.width=w+"px";frame.style.height=visibleH+"px";
     frame.style.transform="scale("+scale+")";
-    if(item.rotation&&visibleH===h&&Math.abs(x-p.x)<1&&Math.abs(y-p.y)<1)frame.style.transform+=" translate("+w/2+"px,"+h/2+"px) rotate("+item.rotation+"rad) translate("+(-w/2)+"px,"+(-h/2)+"px)";
+    if(item.rotation&&anchored)frame.style.transform+=" translate("+w/2+"px,"+h/2+"px) rotate("+item.rotation+"rad) translate("+(-w/2)+"px,"+(-h/2)+"px)";
     frame.style.color=cardInk(item,theme,backdrop);frame.style.backgroundColor=item.fill==="transparent"&&anchored?"transparent":labelSurface(item.fill,theme);
     frame.style.setProperty("--card-placeholder-ink",cardPlaceholderInk(item,theme,backdrop));
     frame.style.fontFamily=fontChoices[item.content.fontFamily??"system"].stack;frame.style.fontStyle=item.content.italic?"italic":"normal";
     frame.style.fontWeight=String(item.content.fontWeight??400);frame.style.fontSize=item.content.fontSize+"px";
     frame.style.textAlign=item.content.align??"left";sheet.style.textDecoration=[item.content.strike?"line-through":"",item.content.underline?"underline":""].filter(Boolean).join(" ");
     const padding=cardPadding(item.content.kind,w,item.content.fontSize);
-    sheet.style.padding=padding+"px";this.fitInput();
-    if(this.formatted&&(this.codePlacement?.width!==w||this.codePlacement.style!==item.content)){
-      this.rich.placeCodeButtons(padding);this.codePlacement={width:w,style:item.content};
-    }
-    if(sticky){
+    // Reserve the switch's part of the paper margin outside the scrollport.
+    // It must not cover the last visible line while scrolling or using Ctrl+End.
+    const footer=item.content.kind==="markdown"?Math.min(padding,26):0;
+    frame.style.paddingBottom=footer+"px";
+    const inset=padding+"px "+padding+"px "+(padding-footer)+"px";
+    sheet.style.padding=this.sourceMode?"0":inset;
+    if(this.sourceMode)this.plain.style.padding=inset;
+    const resized=this.fieldSize?.width!==w||this.fieldSize.height!==visibleH;
+    this.fieldSize={width:w,height:visibleH};
+    const reveal=!this.composing&&(this.revealField||resized||this.formatted&&clip!==this.clippedTop);
+    this.revealField=false;
+    if(!this.formatted){
       const el=this.plain;
-      // Native caret scrolling handles typing. On entry and viewport changes the field may already be focused.
-      const resized=this.stickySize?.width!==w||this.stickySize.height!==visibleH;
-      if(!this.composing&&(this.revealField||resized)&&visibleH<h){
-        const top=stickyRowTop(paper,el.selectionDirection==="backward"?el.selectionStart:el.selectionEnd);
-        const bottom=top+item.content.fontSize*cardLineHeight;
-        if(this.revealField)el.scrollTop=clip;
-        if(top<el.scrollTop)el.scrollTop=Math.floor(top);
+      if(reveal&&el.scrollHeight>el.clientHeight){
+        const at=el.selectionDirection==="backward"?el.selectionStart:el.selectionEnd;
+        const top=this.sourceMode?sourceCaretTop(el,at,padding):stickyRowTop(paper,at);
+        const bottom=top+item.content.fontSize*cardLineHeight+(this.sourceMode?padding-footer:0);
+        const start=top-(this.sourceMode?padding:0);
+        if(resized&&!this.sourceMode)el.scrollTop=clip;
+        if(start<el.scrollTop)el.scrollTop=Math.floor(start);
         else if(bottom>el.scrollTop+el.clientHeight)el.scrollTop=Math.ceil(bottom-el.clientHeight);
       }
-      this.stickySize={width:w,height:visibleH};this.revealField=false;
       return;
     }
+    this.rich.placeBlocks(padding,w-2*padding,item.content);
     if(clip!==this.clippedTop){sheet.scrollTop+=clip-this.clippedTop;this.clippedTop=clip;}
-    if(this.revealField){
-      const selection=this.formatted?window.getSelection():undefined;
-      const range=selection?.rangeCount?selection.getRangeAt(0).cloneRange():undefined;range?.collapse(false);
-      const caret=range?.getBoundingClientRect(),field=caret?.height?caret:this.input.getBoundingClientRect(),paper=sheet.getBoundingClientRect();
-      if(field.top<paper.top)sheet.scrollTop+=(field.top-paper.top)/scale;
-      else if(field.height<=paper.height&&field.bottom>paper.bottom)sheet.scrollTop+=(field.bottom-paper.bottom)/scale;
-      this.revealField=false;
-    }
+    if(!reveal)return;
+    const selection=window.getSelection(),node=selection?.focusNode;
+    if(!selection||!node||!this.input.contains(node))return;
+    const range=document.createRange();range.setStart(node,selection.focusOffset);range.collapse(true);
+    // A collapsed range in a blank paragraph has no rect. Reveal that paragraph,
+    // not the entire document, which would jump back to its first line.
+    const caret=range.getBoundingClientRect(),block=node instanceof Element?node:node.parentElement;
+    const field=caret.height?caret:block?.closest(".card-block")?.getBoundingClientRect();
+    if(!field)return;
+    const paperRect=sheet.getBoundingClientRect();
+    if(field.top<paperRect.top)sheet.scrollTop+=Math.floor((field.top-paperRect.top)/scale);
+    else if(field.bottom>paperRect.bottom)sheet.scrollTop+=Math.ceil((field.bottom-paperRect.bottom)/scale);
   }
   outside(target:EventTarget|null){
     if(target instanceof Node&&this.frame.contains(target))return false;

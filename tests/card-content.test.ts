@@ -42,6 +42,34 @@ test("wrapped styled runs use the remaining line width and preserve explicit lin
   assert.equal(layout.glyphs.at(-1)?.at,card.label.indexOf("下一段"));
 });
 
+test("list numbers clear the text and align to its baseline even at three digits",()=>{
+  const {glyphs}=cardLayout(newCard("markdown",{x:0,y:0},"1. 甲\n10. 乙\n123. 丙\n  123. 丁"));
+  for(const [i,g] of glyphs.entries())if(g.marker){
+    const text=glyphs[i+1];
+    assert.equal(g.baseline,text.baseline);
+    assert(g.x+g.width<text.x);
+    assert.equal(cardBlocks(g.text+" 内容")[0].marker,g.text);
+  }
+  assert(glyphs.at(-1)!.x>glyphs.at(-3)!.x);
+});
+
+test("tabs advance to aligned stops and keep their literal offsets in code and stickies",()=>{
+  for(const kind of ["markdown","sticky"] as const){
+    const body="\tA\n1\tB\n12\tC";
+    const label=kind==="markdown"?"~~~\n"+body+"\n~~~":body;
+    const item=newCard(kind,{x:0,y:0},label,undefined,450),{glyphs}=cardLayout(item);
+    const letters=glyphs.filter(g=>/[A-C]/.test(g.text));
+    assert.equal(letters.length,3);
+    for(const g of letters)assert(Math.abs(g.x-letters[0].x)<.01);
+    for(const g of glyphs.filter(g=>g.text==="\t")){
+      assert.equal(label[g.at],"\t");
+      const y=g.baseline-g.size*.32;
+      assert.equal(cardOffsetAt(item,{x:g.x+g.width*.25,y}),g.at);
+      assert.equal(cardOffsetAt(item,{x:g.x+g.width*.75,y}),g.at+1);
+    }
+  }
+});
+
 test("TeX in Markdown uses source offsets, skips code, escaped delimiters and currency, and keeps formatting outside math",()=>{
   const inline="$a_1*b_2*+c$",other="\\(x_1+x_2\\)",matrix="$$\n\\begin{bmatrix}a&b\\\\c&d\\end{bmatrix}\n$$";
   const source=["**面积 "+inline+"** 和 "+other,"$5 到 $10，\\$x\\$，\x60$x$\x60","~~~tex","$a$","~~~",

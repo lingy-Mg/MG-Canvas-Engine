@@ -27,6 +27,89 @@ def check_rich_size(page,rich,frame):
     expect(size).to_have_value(initial_size)
 
 
+def ink_rows(page,clip):
+    # Compare the ink bounds row by row, ignoring the caret and paper outline.
+    image=Image.open(io.BytesIO(page.screenshot(clip=clip,caret="hide"))).convert("RGB")
+    bounds=[]
+    for y in range(image.height):
+        ink=[x for x in range(image.width) if max(image.getpixel((x,y))[:2])<150]
+        if not ink:
+            continue
+        if not bounds or y>bounds[-1][3]+2:
+            bounds.append([ink[0],y,ink[-1],y])
+        row=bounds[-1]
+        row[0],row[2],row[3]=min(row[0],ink[0]),max(row[2],ink[-1]),y
+    return bounds
+
+
+def check_document_layout(page,frame):
+    canvas=page.locator("#canvas")
+    rich=page.locator(".markdown-field")
+    switch=page.locator(".card-source-switch")
+    field=page.get_by_role("textbox",name="Markdown 源文",exact=True)
+    source="## 开放时间\n###### 现场安排\n123. 报到\n$$a^2+b^2=c^2$$\n~~~\n\treturn 42\n~~~\n结束"
+    page.locator("#tool-document").click()
+    page.mouse.click(485,235)
+    expect(rich).to_be_focused()
+    switch.click()
+    field.fill(source)
+    switch.click()
+    # A displayed formula grows when its source opens. Its following copy control
+    # must move along with the code block and return when the source closes.
+    for target in (rich.locator("svg"),rich.locator("h2")):
+        target.click()
+        frame()
+        copy=page.locator(".markdown-code-copies .code-copy").bounding_box()
+        code=rich.locator("pre").bounding_box()
+        assert code["y"]<=copy["y"] and copy["y"]+copy["height"]<=code["y"]+code["height"]
+    page.mouse.move(1150,620)
+    frame()
+    clip=rich.bounding_box()
+    # Exclude the code copy control to the right of the text.
+    clip["width"]*=.86
+    editing=ink_rows(page,clip)
+    rich.press("Escape")
+    frame()
+    painted=ink_rows(page,clip)
+    assert len(editing)==len(painted)>=6 and all(abs(a-b)<=2 for r,s in zip(editing,painted)
+                                                 for a,b in zip(r,s)),(editing,painted)
+
+    canvas.press("F2")
+    expect(rich).to_be_focused()
+    rich.press("Control+a")
+    page.evaluate("()=>navigator.clipboard.writeText('新的段落')")
+    rich.press("Control+v")
+    expect(rich).to_have_text("新的段落")
+    rich.press("Control+z")
+    switch.click()
+    expect(field).to_have_value(source)
+    field.fill("第一行\n第二行\n第三行")
+    switch.click()
+    rich.evaluate("e=>getSelection().setBaseAndExtent(e.firstChild.firstChild,1,e.lastChild.firstChild,1)")
+    rich.press("Control+v")
+    switch.click()
+    expect(field).to_have_value("第新的段落三行")
+    field.fill("第一行\n"+"记录\n"*65+"末行")
+    field.press("Control+End")
+    switch.click()
+    for _ in range(3):
+        rich.press("Enter")
+    frame()
+    assert rich.evaluate("""e=>e.lastChild.getBoundingClientRect().bottom<=e.closest('.card-sheet').getBoundingClientRect().bottom+1""")
+    page.keyboard.insert_text("补充")
+    switch.click()
+    frame()
+    assert field.evaluate("e=>e.selectionEnd===e.value.length && e.scrollTop>0 && e.scrollHeight-e.scrollTop<=e.clientHeight+2")
+    field.press("ArrowLeft")
+    page.keyboard.insert_text("新")
+    field.press("Control+z")
+    assert field.evaluate("e=>e.value.endsWith('补充') && e.selectionStart===e.value.length-1")
+    field.press("Escape")
+    # Remove the test document so its hover outline cannot cross the sticky text sample.
+    canvas.press("Delete")
+    frame()
+
+
 def check_sticky_layout(page,frame):
     canvas=page.locator("#canvas")
     field=page.get_by_role("textbox",name="便签内容",exact=True)
@@ -38,28 +121,15 @@ def check_sticky_layout(page,frame):
     size=page.locator("#text-format-bar").get_by_role("spinbutton",name="自定义字号")
     size.fill("37")
     size.press("Enter")
+    page.mouse.move(1150,620)
     frame()
     clip=field.bounding_box()
     paper=page.locator(".card-editor").bounding_box()
 
-    # Compare the ink bounds row by row, ignoring the caret and paper outline.
-    def rows():
-        image=Image.open(io.BytesIO(page.screenshot(clip=clip,caret="hide"))).convert("RGB")
-        bounds=[]
-        for y in range(image.height):
-            ink=[x for x in range(image.width) if max(image.getpixel((x,y))[:2])<150]
-            if not ink:
-                continue
-            if not bounds or y>bounds[-1][3]+2:
-                bounds.append([ink[0],y,ink[-1],y])
-            row=bounds[-1]
-            row[0],row[2],row[3]=min(row[0],ink[0]),max(row[2],ink[-1]),y
-        return bounds
-
-    editing=rows()
+    editing=ink_rows(page,clip)
     field.press("Escape")
     frame()
-    painted=rows()
+    painted=ink_rows(page,clip)
     assert len(editing)==len(painted)>=2 and all(abs(a-b)<=1 for r,s in zip(editing,painted)
                                                  for a,b in zip(r,s)),(editing,painted)
     # Only the bottom of the selected paper is visible. Its first click reveals
@@ -741,6 +811,7 @@ def check(page, url, shots=None):
         }""",[document,exported["offset"]])
     finally:
         png.close()
+    check_document_layout(page,frame)
     check_sticky_layout(page,frame)
     assert not errors, errors
     print("Verified document and sticky placement, multiline plain text and manual width, empty hints in both themes, actual empty project/clipboard/PNG output, rich Markdown, IME, structural dragging, directional Tab, rotation and project reopen.")

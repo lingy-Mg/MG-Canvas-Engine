@@ -17,7 +17,7 @@ import {MAX_CARD_TEXT} from "../core/card.ts";
 import type {CardKind} from "../core/card.ts";
 import {cardName,cardInk,cardOffsetAt,stickyLinkAt,stickyLinkHref,defaultStickyFill,fittedCard,isPlainSticky,newCard,newPastedSticky,withCardPaper} from "../features/card-content.ts";
 import {convertTextAndSticky,textConversionLabels,textConversionTarget} from "../features/text-conversion.ts";
-import {cardCapabilities,stickyCapabilities,stickyEditPan,styledCard} from "./card-editor.ts";
+import {cardCapabilities,stickyCapabilities,cardEditPan,styledCard} from "./card-editor.ts";
 import {CanvasCodeCopies} from "./canvas-code-copies.ts";
 import {placementBox,stickyColors,PlacementPreview} from "./text-placement.ts";
 import {bindCreationPreferences} from "./creation-preferences.ts";
@@ -1947,12 +1947,17 @@ function placeFormattingOverlay(previewingConnection=false){
       .map(el=>el.hidden?0:el.getBoundingClientRect().bottom-rect.top+6));
     const bottom=Math.min(barSpace.bottom,required("desktop-theme-toggle").getBoundingClientRect().top-rect.top-6);
     if(bottom>top+48)editArea={...barSpace,top,bottom};
-  }else if(card&&editArea.bottom-editArea.top>180){
-    const space=(formatBar.root.offsetHeight||38)+18;
-    editArea=panel&&compactPanels?.matches?{...editArea,bottom:editArea.bottom-space}:{...editArea,top:editArea.top+space};
+  }else if(card){
+    // Floating phone menus and zoom occupy the first row. If the format bar
+    // cannot fit below them it moves over the last line and the source switch.
+    const space=(formatBar.root.offsetHeight||(touch?54:38))+18;
+    const top=Math.max(editArea.top,...Array.from(topControls,el=>el.getBoundingClientRect().bottom-rect.top));
+    if(editArea.bottom-top>=space+48){
+      editArea=panel&&compactPanels?.matches?{...editArea,top,bottom:editArea.bottom-space}:{...editArea,top:top+space};
+    }
   }
-  if(card?.content.kind==="sticky"){
-    const delta=stickyEditPan(card,editor.camera,editArea);
+  if(card){
+    const delta=cardEditPan(card,editor.camera,editArea);
     if(delta)editor.pan(delta);
   }
   textOverlay.place(editor.camera,editArea,activeTheme,card?view.labelBackdrop(card.id):undefined,touch);
@@ -2691,11 +2696,12 @@ listen(canvas,"pointerup",event=>{
   const beforeTap=editor.camera;
   finishTap(event);
   const card=textOverlay.card;
-  if(event.pointerType==="mouse"&&card?.item.content.kind==="sticky"&&editor.camera!==beforeTap){
-    // Revealing a selected note can move the toolbar under the second click of a double-click.
+  if(event.pointerType==="mouse"&&card&&(editor.camera!==beforeTap||card.item.content.kind==="markdown")){
+    // Revealing the paper can put a toolbar or the source switch under the second click.
     listen(window,"pointerdown",next=>{
       if(textOverlay.card!==card||next.pointerType!=="mouse"||next.button!==0||next.timeStamp-event.timeStamp>500||
-        Math.hypot(next.clientX-event.clientX,next.clientY-event.clientY)>4||card.frame.contains(next.target as Node))return;
+        Math.hypot(next.clientX-event.clientX,next.clientY-event.clientY)>4||!(next.target instanceof Element))return;
+      if(card.frame.contains(next.target)&&!next.target.closest("button"))return;
       next.preventDefault();next.stopPropagation();
       card.frame.setPointerCapture(next.pointerId);
     },{capture:true,once:true});
@@ -2729,7 +2735,7 @@ listen(canvas,"dblclick",event=>{
   if(handle){
     event.preventDefault();
     const item=editor.doc.objects[handle.id];
-    if("corner" in handle&&!handle.groupBox&&isCard(item)&&item.content.kind==="sticky")startCard(item,point);
+    if("corner" in handle&&!handle.groupBox&&isCard(item))startCard(item,point);
     return;
   }
   const topic=mind.at(point);
@@ -4069,8 +4075,6 @@ function startCard(item:CardObject,screen?:Point,placed?:History,deferPlacement=
   let existing=objectById(editor.doc,item.id);
   editor.select(existing?item.id:undefined);
   const offset=screen?cardOffsetAt(item,worldToLocal(screenToWorld(screen,editor.camera),item))??0:0;
-  if(item.content.kind==="markdown"&&existing&&desktop&&!mindPanel.hidden&&!compactMindPanel.matches&&worldToScreen(boxBounds(item).max,editor.camera).x>unobstructedWidth())
-    revealFlowNode(item);
   textOverlay.showCard(item,(next,outside)=>{
     if(next&&editor.generation===generation&&objectById(editor.doc,item.id)===existing){
       editor.commitEdit({label:(existing?"编辑":"插入")+cardName(item.content.kind),patches:[{op:"putObject",value:next}]},generation,[item.id],placed);

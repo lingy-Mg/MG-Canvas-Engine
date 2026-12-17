@@ -1,5 +1,6 @@
-import {blockSize,cardBlocks,codeBlockOutset,formulaFor,formulaRange} from "../features/card-content.ts";
-import type {InlineMark} from "../features/card-content.ts";
+import {blockSize,cardBlocks,codeBlockOutset,formulaFor,formulaGap,formulaRange,listSpacing} from "../features/card-content.ts";
+import type {CardBlock,InlineMark} from "../features/card-content.ts";
+import type {CardStyle} from "../core/card.ts";
 import type {Formula} from "../platform/mathjax.ts";
 import {codeCopyButton,codeCopyInset,codeCopySize} from "./code-copy-button.ts";
 import type {CopyCode} from "./code-copy-button.ts";
@@ -9,12 +10,14 @@ export type SourceRange={start:number;end:number};
 type Stop={node:Node;at:number;length:number};
 const inlineTag={bold:"strong",italic:"em",strike:"s",code:"code",link:"a",escape:"span",math:"span"} as const;
 
-function preview(f:Formula){
+function preview(f:Formula,display:boolean){
   const ns="http://www.w3.org/2000/svg",svg=document.createElementNS(ns,"svg");
   svg.setAttribute("viewBox",[0,f.top,f.width,f.height].join(" "));
   svg.setAttribute("aria-hidden","true");
   svg.style.width=f.width/1000+"em";
-  svg.style.verticalAlign=-(f.top+f.height)/1000+"em";
+  const gap=formulaGap(display);
+  svg.style.marginBlock=gap+"em";
+  svg.style.verticalAlign=(-(f.top+f.height)/1000-gap)+"em";
   for(const shape of f.shapes){
     const el=document.createElementNS(ns,"d" in shape?"path":"text");
     el.setAttribute("transform","translate("+shape.x+" "+shape.y+") scale("+shape.sx+" "+shape.sy+")");
@@ -40,6 +43,8 @@ export class MarkdownField{
   private offsets=new WeakMap<Node,number>();
   private formulas:{el:HTMLElement;start:number;end:number}[]=[];
   private codeButtons:{block:HTMLElement;button:HTMLButtonElement}[]=[];
+  private lists:{block:CardBlock;el:HTMLElement}[]=[];
+  private placement?:{width:number;style:CardStyle};
   private copyLayer:HTMLElement;
   private copy:CopyCode;
   constructor(root:HTMLDivElement,copyLayer:HTMLElement,copy:CopyCode){
@@ -61,12 +66,12 @@ export class MarkdownField{
   render(source:string,size:number){
     this.root.toggleAttribute("data-empty",!source);
     this.stops=[];this.offsets=new WeakMap();
-    this.codeButtons=[];this.formulas=[];
+    this.codeButtons=[];this.formulas=[];this.lists=[];this.placement=undefined;
     const all=document.createDocumentFragment(),buttons=document.createDocumentFragment();
     for(const block of cardBlocks(source)){
       const el=document.createElement(block.kind==="heading"?"h"+block.level:block.kind==="quote"?"blockquote":block.kind==="code"?"pre":"p");
       el.className="card-block";el.dataset.block=block.kind;el.style.fontSize=blockSize(block,size)+"px";
-      if(block.marker){el.dataset.marker=block.marker;el.style.paddingInlineStart=(1.5+(block.level??0))+"em";}
+      if(block.marker){el.dataset.marker=block.marker;this.lists.push({block,el});}
       this.syntax.set(el,{open:source.slice(block.start,block.bodyStart),close:source.slice(block.bodyEnd,block.end)});
       this.offsets.set(el,block.bodyStart);
       const stack:{mark:InlineMark;el:HTMLElement}[]=[];
@@ -92,7 +97,7 @@ export class MarkdownField{
             const {start,end}=formulaRange(run.text);
             this.formulas.push({el:math,start:at+start,end:at+end});
             parent=document.createElement("span");parent.className="math-source";
-            math.append(preview(formula),parent);
+            math.append(preview(formula,display),parent);
           }else{
             math.className="math-error";math.title="无法排版公式，请检查 LaTeX 语法或长度";parent=math;
           }
@@ -110,9 +115,18 @@ export class MarkdownField{
     this.root.replaceChildren(all);
     this.copyLayer.replaceChildren(buttons);
   }
-  placeCodeButtons(gutter:number){
+  placeBlocks(gutter:number,width:number,style:CardStyle){
+    if(this.placement?.width===width&&this.placement.style===style)return;
+    this.placement={width,style};
     const outset=codeBlockOutset(gutter);
-    this.root.parentElement?.style.setProperty("--code-block-outset",outset+"px");
+    const content=this.root.parentElement!;
+    // A native scrollbar can take space from the paper gutter but not from the text.
+    content.style.width=width+"px";
+    content.style.setProperty("--code-block-outset",outset+"px");
+    for(const {block,el} of this.lists){
+      const {indent,x}=listSpacing(block,style,width);
+      el.style.paddingInlineStart=indent+"px";el.style.setProperty("--marker-x",x+"px");
+    }
     const positions=this.codeButtons.map(({block})=>({
       top:block.offsetTop+2+codeCopyInset,size:codeCopySize(block.offsetHeight-4,parseFloat(getComputedStyle(block).paddingRight))
     }));
@@ -141,7 +155,13 @@ export class MarkdownField{
     s?.removeAllRanges();s?.addRange(r);
   }
   private revealMath(start:number,end:number){
-    for(const f of this.formulas)f.el.toggleAttribute("data-editing",start>=f.start&&end<=f.end);
+    for(const f of this.formulas){
+      const active=start>=f.start&&end<=f.end;
+      if(active===f.el.hasAttribute("data-editing"))continue;
+      f.el.toggleAttribute("data-editing",active);
+      // Showing the TeX source can move code blocks farther down the page.
+      this.placement=undefined;
+    }
   }
   selection():SourceRange|undefined{
     const r=this.range();if(!r)return;
@@ -202,7 +222,16 @@ export class MarkdownField{
   }
   replaceVisible(value:string){
     const r=this.range();if(!r)return;
-    r.deleteContents();const text=document.createTextNode(value);r.insertNode(text);r.setStartAfter(text);r.collapse(true);
+    const blockOf=(n:Node)=>(n instanceof Element?n:n.parentElement)?.closest(".card-block");
+    const first=blockOf(r.startContainer),last=blockOf(r.endContainer);
+    r.deleteContents();
+    // A DOM range spanning paragraphs leaves two shells around a new root text
+    // node. Join the surviving ends so a paste doesn't add two line breaks.
+    if(first&&last&&first!==last&&first.isConnected&&last.isConnected){
+      r.setStart(first,first.childNodes.length);r.collapse(true);
+      first.append(...Array.from(last.childNodes));last.remove();
+    }
+    const text=document.createTextNode(value);r.insertNode(text);r.setStartAfter(text);r.collapse(true);
     const s=window.getSelection();s?.removeAllRanges();s?.addRange(r);
   }
   /** Split with balanced inline marks. List/quote structure continues on the new line. */

@@ -507,6 +507,29 @@ def check_gestures(page, phone):
     assert field.evaluate("el=>parseFloat(getComputedStyle(el).fontSize)") >= 16
     page.set_viewport_size(original)
     page.keyboard.press("Escape")
+
+    # Floating phone controls must leave the source switch tappable at the bottom
+    # of a long document, even when a tablet changes to the compact toolbar.
+    tool("document")
+    page.touchscreen.tap(original["width"] - 125, original["height"] - 245)
+    rich = page.locator(".markdown-field")
+    switch = page.locator(".card-source-switch")
+    expect(rich).to_be_focused()
+    switch.tap()
+    text = "## 会议记录\n" + "下次安排\n" * 45 + "最后一行"
+    field.fill(text)
+    field.press("Control+End")
+    switch.tap()
+    page.set_viewport_size({"width": original["width"], "height": 430})
+    expect(rich).to_be_focused()
+    expect(switch).to_be_in_viewport(ratio=.99)
+    page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
+    expect(rich.locator(".card-block").last).to_be_in_viewport(ratio=.9)
+    switch.tap()
+    expect(field).to_have_value(text)
+    assert field.evaluate("el=>el.selectionEnd===el.value.length && el.scrollTop+el.clientHeight>=el.scrollHeight-3")
+    page.set_viewport_size(original)
+    page.keyboard.press("Escape")
     cdp.detach()
 
 

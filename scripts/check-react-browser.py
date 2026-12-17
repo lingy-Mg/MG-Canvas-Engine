@@ -677,7 +677,7 @@ def verify_sticky_links(page, native=False):
     page.evaluate("linkTest.restore()")
 
 
-def verify_sticky_edges(page):
+def verify_card_edges(page):
     canvas, frame = page.locator("#canvas"), page.locator('.card-editor[data-kind="sticky"]')
     field = page.get_by_role("textbox", name="便签内容", exact=True)
     text = "确认会议室时间，通知参会人\n发送日程"
@@ -702,7 +702,35 @@ def verify_sticky_edges(page):
         expect(field).to_have_value(text + "完成")
         field.press("Control+z")
         expect(field).to_have_value(text)
+        field.press("Control+Home")
+        field.press("ArrowRight")
+        page.keyboard.insert_text("新")
+        field.press("Control+z")
+        assert field.evaluate("e=>e.selectionStart===1 && e.selectionEnd===1")
         field.press("Escape")
+    canvas.press("Control+z")
+
+    page.locator("#tool-document").click()
+    view = canvas.bounding_box()
+    canvas.click(position={"x": view["width"] - 135, "y": view["height"] - 104})
+    rich = page.locator(".markdown-field")
+    doc = page.locator('.card-editor[data-kind="markdown"]')
+    expect(rich).to_be_focused()
+    page.keyboard.insert_text("会议记录")
+    assert doc.evaluate("e=>e.offsetWidth===470 && e.offsetHeight===240")
+    paper = doc.bounding_box()
+    assert paper["x"] + paper["width"] <= view["x"] + view["width"]
+    assert paper["y"] + paper["height"] <= page.locator("#main-tools").bounding_box()["y"]
+    rich.press("Escape")
+    page.mouse.dblclick(paper["x"]+paper["width"]-1, paper["y"]+paper["height"]-1)
+    expect(rich).to_be_focused()
+    doc.dblclick(position={"x": 4, "y": paper["height"] - 5})
+    expect(rich).to_be_focused()
+    page.keyboard.insert_text("完成")
+    expect(rich).to_have_text("会议记录完成")
+    rich.press("Control+z")
+    expect(rich).to_have_text("会议记录")
+    rich.press("Escape")
     canvas.press("Control+z")
 
 
@@ -1103,7 +1131,7 @@ def verify(context, url):
     verify_sticky_placement(page)
     verify_sticky_links(page)
     verify_shape_default(page)
-    verify_sticky_edges(page)
+    verify_card_edges(page)
     assert not errors, errors
     page.close()
 
@@ -2260,7 +2288,7 @@ def verify_desktop_bridge(context, url):
     menus.goto(url + "?window=project-menus")
     invoke_on(menus, "snapshot")
     verify_sticky_links(menus, native=True)
-    verify_sticky_edges(menus)
+    verify_card_edges(menus)
     verify_windows_canvas_menus(menus, lambda action, **args: invoke_on(menus, action, **args))
     verify_desktop_animation(menus, lambda action, **args: invoke_on(menus, action, **args))
     menus.close()

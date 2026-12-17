@@ -194,6 +194,7 @@ export function cardPlaceholderInk(item:CardObject,theme:WorkspaceTheme,backdrop
 }
 export const cardPadding=(kind:CardKind,width:number,size:number)=>Math.min(width*.14,kind==="markdown"?Math.max(20,size*1.75):Math.max(12,size*.9));
 export const cardLineHeight=1.5;
+export const formulaGap=(display:boolean)=>display?.45:.15;
 export const codeBlockOutset=(padding:number)=>Math.min(18,padding*.8);
 export function blockSize(block:CardBlock,base:number){
   return base*(block.kind==="heading"?[1,2,1.55,1.28,1.13,1.05,1][block.level??1]:block.kind==="code"?.91:1);
@@ -209,27 +210,48 @@ type Band=Readonly<{x:number;y:number;width:number;height:number}>&(
 );
 export type CardLayout=Readonly<{glyphs:readonly CardGlyphs[];bands:readonly Band[];height:number;blocks:readonly {start:number;top:number;bottom:number}[]}>;
 function cardMeasure(ctx:CanvasRenderingContext2D|undefined,font:string,size:number){
-  if(!ctx)return (text:string)=>estimatedTextWidth(text,size);
-  ctx.font=font;
-  return (text:string)=>ctx.measureText(text).width;
+  if(ctx)ctx.font=font;
+  const measure=ctx?(s:string)=>ctx.measureText(s).width:(s:string)=>estimatedTextWidth(s,size);
+  return (text:string,x=0)=>{
+    if(!text.includes("\t"))return measure(text);
+    // Canvas treats a tab as one space. Match the editor's eight-space tab stops
+    // without expanding the original source or changing its selection offsets.
+    const step=measure(" ")*8||size*4;
+    let end=x;
+    for(const [i,part] of text.split("\t").entries()){
+      if(i)end+=step-end%step;
+      end+=measure(part);
+    }
+    return end-x;
+  };
 }
-/** Match the textarea's half-leading using the selected face, including fallback fonts. */
-function stickyBaseline(ctx:CanvasRenderingContext2D|undefined,style:CardStyle){
-  if(!ctx||style.kind!=="sticky")return;
-  ctx.font=standaloneFont(style.fontSize,{...style,fontWeight:style.fontWeight??400});
-  const {fontBoundingBoxAscent:up,fontBoundingBoxDescent:down}=ctx.measureText("国Mg");
-  if(Number.isFinite(up+down))return Math.floor((style.fontSize*cardLineHeight+up-down)/2);
+export function listSpacing(block:CardBlock,style:CardStyle,available:number){
+  const size=style.fontSize,marker=block.marker??"",font=runFont(style,block,{text:marker});
+  const width=cardMeasure(topicMeasureContext(),font,size)(marker);
+  const gap=Math.max(size*1.4,width+size*.35);
+  const indent=Math.min(gap+size*(.1+(block.level??0)),Math.max(0,available-size));
+  return {indent,x:Math.max(0,indent-gap),width,font};
+}
+/** Match each browser line box, including the heading weight and monospace code face. */
+function blockAscent(ctx:CanvasRenderingContext2D|undefined,style:CardStyle,block:CardBlock,size:number,line:number){
+  if(ctx){
+    ctx.font=runFont(style,block,{text:"",code:block.kind==="code"});
+    const {fontBoundingBoxAscent:up,fontBoundingBoxDescent:down}=ctx.measureText("国Mg");
+    if(Number.isFinite(up+down))return Math.floor((line+up-down)/2);
+  }
+  return (line-size)/2+size*.85;
 }
 const cache=new WeakMap<CardStyle,{label:string;width:number;context?:CanvasRenderingContext2D;layout:CardLayout}>();
 export function cardLayout(item:Pick<CardObject,"content"|"width"|"label">):CardLayout{
   const {width,content:style,label}=item,ctx=topicMeasureContext(),cached=cache.get(style);
   if(cached?.label===label&&cached.width===width&&cached.context===ctx)return cached.layout;
   const pad=cardPadding(style.kind,width,style.fontSize),glyphs:CardGlyphs[]=[],bands:Band[]=[],blocks:{start:number;top:number;bottom:number}[]=[];
-  const codeOutset=codeBlockOutset(pad),baseline=stickyBaseline(ctx,style);
+  const codeOutset=codeBlockOutset(pad),ascents=new Map<number,number>();
   let y=pad;
   for(const block of style.kind==="sticky"?stickyBlocks(label):cardBlocks(label)){
     const size=blockSize(block,style.fontSize),line=size*(block.kind==="heading"?1.28:cardLineHeight);
-    const indent=block.kind==="list"?size*(1.5+(block.level??0)):block.kind==="quote"||block.kind==="code"?size*.8:0;
+    const marker=block.marker?listSpacing(block,style,width-2*pad):undefined;
+    const indent=marker?.indent??(block.kind==="quote"||block.kind==="code"?size*.8:0);
     const left=pad+Math.min(indent,Math.max(0,width-2*pad-size)),room=Math.max(1,width-pad-left-(block.kind==="code"?size*.6:0));
     // Reuse the card padding for the control so existing cards keep their wrap width and height.
     const textLeft=block.kind==="code"?left-codeOutset/2:left;
@@ -237,7 +259,9 @@ export function cardLayout(item:Pick<CardObject,"content"|"width"|"label">):Card
     if(block.kind==="space"){y+=line*.58;blocks.push({start:block.start,top,bottom:y});continue;}
     if(block.kind==="heading"&&y>pad)y+=size*.23;
     if(block.kind==="code")y+=size*.5;
-    const ascent=baseline??(line-size)/2+size*.85;
+    // A level-six heading and the body share a font size but use different line boxes.
+    const ascent=ascents.get(line)??blockAscent(ctx,style,block,size,line);
+    ascents.set(line,ascent);
     let x=0,lineStart=glyphs.length,above=0,below=0;
     function endLine(){
       const shift=block.kind==="math"||style.align==="center"?(room-x)/2:style.align==="right"?room-x:0;
@@ -246,7 +270,7 @@ export function cardLayout(item:Pick<CardObject,"content"|"width"|"label">):Card
       }
       y+=line+above+below;x=above=below=0;lineStart=glyphs.length;
     }
-    if(block.marker)glyphs.push({text:block.marker,at:block.bodyStart,marker:true,x:Math.max(pad,left-size*1.4),baseline:y+size*1.05,width:size,font:runFont(style,block,{text:block.marker}),size});
+    if(marker&&block.marker)glyphs.push({text:block.marker,at:block.bodyStart,marker:true,x:pad+marker.x,baseline:y+ascent,width:marker.width,font:marker.font,size});
     for(const run of block.runs){
       const font=runFont(style,block,run);
       let at=run.at??block.bodyStart;
@@ -254,7 +278,7 @@ export function cardLayout(item:Pick<CardObject,"content"|"width"|"label">):Card
       if(formula){
         const scale=Math.min(size/1000,room/formula.width),w=formula.width*scale;
         if(x>0&&x+w>room)endLine();
-        const gap=size*(block.kind==="math"?.45:.15);
+        const gap=size*formulaGap(block.kind==="math");
         above=Math.max(above,-formula.top*scale+gap-ascent);
         below=Math.max(below,(formula.height+formula.top)*scale+gap-(line-ascent));
         glyphs.push({text:run.text,at,x:textLeft+x,baseline:y+ascent,width:w,font,size,formula});
@@ -266,14 +290,14 @@ export function cardLayout(item:Pick<CardObject,"content"|"width"|"label">):Card
           ...(run.link?{link:run.link}:{}),...(run.strike||style.strike?{strike:true}:{}),...(style.underline?{underline:true}:{})});x+=w;at+=s.length;
       };
       const paintRow=(row:string)=>{
-        for(const word of row.match(/\s+|\S+/gu)??[])add(word,measure(word));
+        for(const word of row.match(/\t|[^\S\t]+|\S+/gu)??[])add(word,measure(word,x));
       };
       // Keep CJK, punctuation and Latin letters together while choosing breaks.
       // Explicit newlines consume a source offset, visual wraps do not.
       for(const [i,paragraph] of run.text.split("\n").entries()){
         if(i){endLine();at++;}
         if(!paragraph)continue;
-        const w=measure(paragraph);
+        const w=measure(paragraph,x);
         if(x+w<=room){paintRow(paragraph);continue;}
         const rows=textRows(paragraph,room,size,{measure,wordWrap:true,firstLineWidth:room-x});
         for(const [j,row] of rows.entries()){if(j)endLine();paintRow(row);}
@@ -316,7 +340,7 @@ export function stickyLinkAt(item:CardObject,point:Point):string|undefined{
 /** A source position under the painted glyphs, in the card's own coordinates. */
 export function cardOffsetAt(item:CardObject,point:Point,inkOnly=false):number|undefined{
   const layout=cardDisplayLayout(item),row=layout.blocks.find(b=>point.y<b.bottom)??layout.blocks.at(-1);
-  if(!inkOnly&&item.content.kind==="sticky"&&row&&point.y>=row.bottom)return item.label.length;
+  if(!inkOnly&&row&&point.y>=row.bottom)return item.label.length;
   let nearest:CardGlyphs|undefined,best=Infinity;
   for(const glyph of layout.glyphs){
     if(row&&(glyph.baseline<row.top||glyph.baseline>row.bottom))continue;
@@ -334,6 +358,7 @@ export function cardOffsetAt(item:CardObject,point:Point,inkOnly=false):number|u
   if(g.formula)return g.at+formulaRange(g.text).end;
   if(g.marker||point.x<=g.x)return g.at;
   if(point.x>=g.x+g.width)return g.at+g.text.length;
+  if(g.text==="\t")return g.at+Number(point.x>=g.x+g.width/2);
   const ctx=topicMeasureContext();if(ctx)ctx.font=g.font;
   const measure=(n:number)=>ctx?ctx.measureText(g.text.slice(0,n)).width:estimatedTextWidth(g.text.slice(0,n),g.size);
   let last=0,left=0;

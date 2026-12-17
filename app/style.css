@@ -1927,33 +1927,35 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
 }
 .card-editor{position:absolute;z-index:1;transform-origin:top left;box-sizing:border-box;border-radius:5px;box-shadow:0 0 0 1.5px var(--focus);overflow:visible}
 .card-editor[data-kind="sticky"]{border-radius:3px}
-.card-sheet{box-sizing:border-box;width:100%;height:100%;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;line-height:1.5}
-.card-editor .card-input{display:block;box-sizing:border-box;width:100%;min-height:1.5em;margin:0;padding:0;border:0;outline:0;resize:none;overflow:hidden;background:transparent;color:inherit;font:inherit;line-height:1.5;text-align:inherit;text-decoration:inherit;white-space:pre-wrap;overflow-wrap:anywhere;box-shadow:none}
-.card-editor[data-kind="sticky"] .card-sheet{overflow:hidden;cursor:text;user-select:none}
-.card-editor[data-kind="sticky"] .card-input{height:100%;min-height:0;overflow-y:auto;scrollbar-width:none;user-select:text}
+.card-sheet{box-sizing:border-box;width:100%;height:100%;overflow:hidden auto;overscroll-behavior:contain;scrollbar-width:thin;line-height:1.5;cursor:text;user-select:none}
+.card-editor .card-input{display:block;box-sizing:border-box;width:100%;height:100%;min-height:0;margin:0;padding:0;border:0;outline:0;resize:none;overflow:hidden auto;scrollbar-width:thin;overscroll-behavior:contain;user-select:text;background:transparent;color:inherit;font:inherit;line-height:1.5;text-align:inherit;text-decoration:inherit;white-space:pre-wrap;overflow-wrap:anywhere;box-shadow:none}
+.card-editor[data-kind="sticky"] .card-sheet{overflow:hidden}
+.card-editor[data-kind="sticky"] .card-input{scrollbar-width:none}
 .card-input::placeholder{color:var(--card-placeholder-ink);opacity:1}
 .card-sheet .card-block{position:relative;margin:0;min-height:1.5em;color:inherit;font-family:inherit;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere;cursor:text}
 .card-sheet [data-block="heading"]{min-height:1.28em;line-height:1.28;font-weight:700}
 .card-sheet [data-block="heading"]:not(:first-child){margin-top:.23em}
 .card-sheet [data-block="space"]{min-height:.87em}
-.card-sheet [data-block="quote"]{padding-inline-start:.65em;border-inline-start:.15em solid color-mix(in srgb,currentColor 42%,transparent)}
+.card-sheet [data-block="quote"]{padding-inline-start:.8em}
+.card-sheet [data-block="quote"]::before{content:"";position:absolute;inset:0 auto 0 0;width:max(2px,.15em);background:color-mix(in srgb,currentColor 42%,transparent);pointer-events:none}
 .card-sheet [data-block="code"]{
   isolation:isolate;margin-inline:calc(-1 * var(--code-block-outset,0px));padding-block:.5em;
-  padding-inline:calc(.8em + .5 * var(--code-block-outset,0px)) calc(.8em + 1.5 * var(--code-block-outset,0px));
+  padding-inline:calc(.8em + .5 * var(--code-block-outset,0px)) calc(.6em + 1.5 * var(--code-block-outset,0px));
   font-family:Consolas,"Cascadia Mono",monospace
 }
 .card-sheet [data-block="code"]::before{
   content:"";position:absolute;inset:2px 0;z-index:-1;border-radius:var(--radius-control);
   background:color-mix(in srgb,currentColor 8%,transparent);pointer-events:none
 }
-.card-block[data-marker]::before{position:absolute;content:attr(data-marker);margin-inline-start:-1.4em}
-.card-block code{font-family:Consolas,"Cascadia Mono",monospace}
+.card-block[data-marker]::before{position:absolute;content:attr(data-marker);left:var(--marker-x);top:0;white-space:pre}
+.card-block strong{font-weight:700}
+.card-block code{font-family:Consolas,"Cascadia Mono",monospace;line-height:1}
 .card-block a{color:inherit;text-decoration:underline;text-underline-offset:.15em}
-.markdown-field{position:relative;min-height:1.5em;outline:0;caret-color:currentColor;white-space:pre-wrap;overflow-wrap:anywhere;cursor:text}
+.markdown-field{position:relative;min-height:1.5em;outline:0;caret-color:currentColor;white-space:pre-wrap;overflow-wrap:anywhere;cursor:text;user-select:text}
 .card-editor:not([data-composing]) .markdown-field[data-empty]::before{content:attr(aria-placeholder);position:absolute;inset:0;color:var(--card-placeholder-ink);pointer-events:none;user-select:none}
 .markdown-field:focus-visible{outline:0}
 .markdown-field .card-block[data-block=space]{line-height:.87}
-.markdown-field [data-block=math]{text-align:center;padding-block:.35em}
+.markdown-field [data-block=math]{text-align:center}
 .markdown-math svg{display:inline-block;max-width:100%;height:auto;overflow:visible;fill:currentColor;cursor:text;user-select:none}
 .markdown-math:not([data-editing]) .math-source{display:inline-block;width:0;height:0;line-height:0;font-size:0;white-space:pre}
 .markdown-math[data-editing] .math-source{margin-inline-start:.4em;background:color-mix(in srgb,currentColor 9%,transparent);font-family:Consolas,monospace}

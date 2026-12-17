@@ -14,7 +14,7 @@ import {CanvasView} from "../renderers/canvas2d/canvas.ts";
 import {paintConnector} from "../renderers/canvas2d/connector.ts";
 import {revealPrimitive} from "../renderers/canvas2d/reveal.ts";
 import {cardDisplayLayout,cardLayout,cardOffsetAt,cardPlaceholders,newCard,stickyRowTop} from "../features/card-content.ts";
-import {stickyEditPan} from "../app/card-editor.ts";
+import {cardEditPan} from "../app/card-editor.ts";
 import {shapePreset} from "../features/flow.ts";
 import {createSection} from "../features/sections.ts";
 import {placementBox} from "../app/text-placement.ts";
@@ -152,23 +152,24 @@ test("dragged colored and plain stickies use the same box in either direction an
     assert.deepEqual(placementBox(tool,end,camera,start),placementBox(tool,end,camera));
 });
 
-test("sticky editing reveals the full rotated paper at each edge without changing the zoom or chasing oversized notes",()=>{
+for(const kind of ["sticky","markdown"] as const)test(kind+" editing reveals the rotated paper at each edge without chasing oversized cards",()=>{
   const area={left:8,top:67,right:530,bottom:400},camera={zoom:.74,offset:{x:12.5,y:20.75}};
-  const note=newCard("sticky",{x:150,y:180},"边缘便签");
-  assert.equal(stickyEditPan(note,camera,area),undefined);
+  const note=newCard(kind,{x:150,y:180},"边缘");
+  assert.equal(cardEditPan(note,camera,area),undefined);
   for(const rotation of [0,.5])for(const at of [{x:-195,y:160},{x:672,y:160},{x:220,y:-70},{x:220,y:490}]){
-    const item={...note,at,rotation},delta=stickyEditPan(item,camera,area);
+    const item={...note,at,rotation},delta=cardEditPan(item,camera,area);
     assert(delta);
     const view=panBy(camera,delta),box=boxBounds(item);
     const a=worldToScreen(box.min,view),b=worldToScreen(box.max,view);
     assert(a.x>=area.left&&a.y>=area.top&&b.x<=area.right&&b.y<=area.bottom);
-    assert.equal(stickyEditPan(item,view,area),undefined);
+    assert.equal(cardEditPan(item,view,area),undefined);
   }
   const tall={...note,label:"继续写\n".repeat(60)};
-  const delta=stickyEditPan(tall,camera,area)!;
+  const delta=cardEditPan(tall,camera,area)!;
   assert.equal(delta.x,0);
   assert.equal(worldToScreen(tall.at,panBy(camera,delta)).y,area.top);
-  assert.equal(stickyEditPan(tall,panBy(camera,delta),area),undefined);
+  assert.equal(cardEditPan(tall,panBy(camera,delta),area),undefined);
+  assert.equal(cardOffsetAt(note,{x:1,y:note.height-1}),note.label.length);
 });
 
 test("sticky padding places the caret on the closest row or after the text, including soft wraps and empty rows",()=>{
