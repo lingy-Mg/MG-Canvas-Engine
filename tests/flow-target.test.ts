@@ -2,13 +2,13 @@ import {test} from "node:test";
 import assert from "node:assert/strict";
 import {contentVersion,resolveEndpoint,validateDocument} from "../core/document.ts";
 import type {BoardDocument,BoardObject,Endpoint,MindMap,ShapeObject} from "../core/document.ts";
-import {gridPoint,localToWorld,screenToWorld,worldToScreen} from "../core/geometry.ts";
+import {gridPoint,localToWorld,PORT_IDS,screenToWorld,worldToScreen} from "../core/geometry.ts";
 import type {Point,PortId} from "../core/geometry.ts";
 import {newCard} from "../features/card-content.ts";
 import {FlowInput} from "../features/flow-input.ts";
 import {directionalTarget,endpointTarget} from "../features/flow-target.ts";
 import {addWaypoint,connectFlow,deleteBoardSelection,free,newConnector,shapePorts,shapePreset} from "../features/flow.ts";
-import {resolveFlowEndpoint} from "../features/flow-ports.ts";
+import {pickPort,resolveFlowEndpoint} from "../features/flow-ports.ts";
 import {captureClipboard,decodeClipboard,encodeClipboard,pasteClipboard,prepareClipboardCut} from "../features/clipboard.ts";
 import {createTable} from "../features/table.ts";
 import {createSection} from "../features/sections.ts";
@@ -47,16 +47,39 @@ const relative=(objectId:string,x:number,y:number)=>({kind:"anchor",objectId,rel
 const along=(objectId:string,fraction:number)=>({kind:"anchor",objectId,along:fraction} as const);
 const close=(a:Point,b:Point)=>assert(Math.hypot(a.x-b.x,a.y-b.y)<1e-7,JSON.stringify({a,b}));
 
+test("hovering, selecting and pressing card edge centers never exposes or activates a port",()=>{
+  for(const kind of ["sticky","markdown"] as const)for(const type of ["mouse","touch"]){
+    const card={...newCard(kind,p(30,50),"记录"),width:200,height:140};
+    const {editor,flow,pos,point,line}=setup([card]);
+    for(const portId of PORT_IDS){
+      const world=point(anchor(card.id,portId)),screen=pos(world);
+      assert.equal(pickPort(editor.doc,world,17),undefined);
+      flow.move(1,screen,type==="touch");
+      assert.deepEqual(flow.decor().markers,[]);
+      assert(!flow.down(1,type,screen));
+      editor.select(card.id);
+      assert.deepEqual(flow.decor().markers,[]);
+      assert(!flow.down(1,type,screen));
+      editor.select();
+    }
+    const start=pos(point(anchor(card.id,"east")));
+    flow.setMode("connect");flow.move(2,start);
+    assert.deepEqual(flow.decor().markers,[]);
+    assert(flow.down(2,type,start));assert(flow.up(2,pos(p(380,120))));
+    assert.deepEqual(line().from,relative(card.id,1,.5));
+  }
+});
+
 test("arrows bind both arbitrary card interiors and off-center borders through drag preview, undo, paste and reopen",async()=>{
   const note={...newCard("sticky",p(0,0),"便签"),width:160,height:120};
   const doc={...newCard("markdown",p(300,0),"# 说明"),width:240,height:160};
   const {editor,flow,pos,point,line}=setup([note,doc],2);
   flow.setMode("arrow");
   const a=pos(p(60,80)),b=pos(p(298,36));
-  flow.move(1,a);assert(flow.decor().markers.some(m=>m.active&&m.kind==="output"));
+  flow.move(1,a);assert.deepEqual(flow.decor().markers,[]);
   assert(flow.down(1,"mouse",a));flow.move(1,b);
   assert.deepEqual(flow.decor().draft,[p(60,80),p(300,36)]);
-  assert.deepEqual(active(flow),[p(300,36)]);
+  assert.deepEqual(flow.decor().markers,[]);
   assert(flow.up(1,b));assert(!flow.drop);
   const edge=line(),connected=editor.doc;
   assert.deepEqual(edge.from,relative(note.id,60/160,80/120));
@@ -177,12 +200,12 @@ function checkShallowCurve(path:readonly Point[]|undefined,from:Point,to:Point){
   for(let i=1;i<path.length;i++)assert(path[i].x>path[i-1].x&&Math.abs(path[i].y-path[i-1].y)<(path[i].x-path[i-1].x)/12);
 }
 
-test("the south handle previews the nearby sticky, skips the left sibling, and commits the exact rendered route",()=>{
+test("the south port suggests only nodes, while a drag can still snap anywhere on a nearer card",()=>{
   const source=box("a",459,68,266,168),left=box("left",82,68,268,168);
   const sticky={...newCard("sticky",p(349,431),"待确认"),width:180,height:180};
   const farther=box("farther",526,506,132,90);
   const {editor,flow,pos,point,line}=setup([left,source,sticky,farther]);
-  const origin=anchor(source.id,"south"),end=anchor(sticky.id,"north"),start=pos(point(origin)),baseline=editor.doc;
+  const origin=anchor(source.id,"south"),end=anchor(farther.id,"north"),start=pos(point(origin)),baseline=editor.doc;
   editor.select(source.id);flow.move(1,start);
   const preview=flow.decor();assert.deepEqual(active(flow),[point(end)]);
   assert.equal(preview.arrow,"end");assert.deepEqual(preview.draft?.[0],point(origin));
@@ -191,14 +214,19 @@ test("the south handle previews the nearby sticky, skips the left sibling, and c
   assert(flow.up(1,start));const edge=line();assert.deepEqual(edge.from,origin);assert.deepEqual(edge.to,end);
   const painted=buildScene(editor.doc).find(g=>g.id===edge.id)!.items.find(item=>item.kind==="path");
   assert.deepEqual(painted?.points,preview.draft);
-  assert.equal(editor.history.past.length,1);editor.undo();assert.strictEqual(editor.doc,baseline);editor.redo();
-  editor.select(sticky.id);assert(editor.moveSelection(p(34,-18)));assert.deepEqual(point(edge.to),p(473,413));
-  assert.equal(line(edge.id),edge);
+  assert.equal(editor.history.past.length,1);editor.undo();assert.strictEqual(editor.doc,baseline);
+  editor.select(source.id);
+  const finish=pos(p(484,428));
+  assert(flow.down(2,"mouse",start));flow.move(2,finish);
+  assert.deepEqual(flow.decor().draft?.at(-1),p(484,431));
+  assert.deepEqual(active(flow),[]);assert(flow.up(2,finish));
+  const snapped=line();assert.deepEqual(snapped.to,relative(sticky.id,.75,0));
+  editor.select(sticky.id);assert(editor.moveSelection(p(34,-18)));assert.deepEqual(point(snapped.to),p(518,413));
+  assert.equal(line(snapped.id),snapped);
   const saved=decodeProject(encodeProject(editor.doc,new AssetVault())).document;
   assert.equal((saved.objects[sticky.id] as ShapeObject).content?.kind,"sticky");
-  assert.deepEqual(resolveEndpoint(saved,edge.to),p(473,413));
-  flow.move(1,pos(point(end)));assert(flow.down(1,"mouse",pos(point(end))),"the sticky is also a source");
-  flow.cancel();assert.equal(editor.history.past.length,2);
+  assert.deepEqual(resolveEndpoint(saved,snapped.to),p(518,413));
+  assert.equal(editor.history.past.length,2);
 });
 
 test("dragging between two close outlines changes the receiving side, and release uses the final sample",()=>{

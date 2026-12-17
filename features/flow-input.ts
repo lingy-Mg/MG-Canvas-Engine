@@ -5,7 +5,7 @@ import type { Box, Point, Rect } from "../core/geometry.ts";
 import {flowGroupOf} from "../core/flow-groups.ts";
 import type { EditorSession } from "../session/editor.ts";
 import { DEFAULT_FLOW_ROUTE,addWaypoint, anchoredFlowPath, connectDroppedNode, connectFlow, connectToNewNode, createFlowNode, flowHandles, free, connectorOrange, isFlowPreset, pickFlowHandle, planConnectedNode, removeWaypoint, setConnectorEnd, setWaypoint } from "./flow.ts";
-import {pickPort,portSearchArea,portSurfaces,resolveFlowEndpoint,shapePorts,surfacePorts} from "./flow-ports.ts";
+import {hasShapePorts,pickPort,portSearchArea,portSurfaces,resolveFlowEndpoint,shapePorts,surfacePorts} from "./flow-ports.ts";
 import type {Port,TopicRows} from "./flow-ports.ts";
 import {placementBox,placementDragged} from "./placement.ts";
 import {directionalTarget,endpointTarget} from "./flow-target.ts";
@@ -149,19 +149,15 @@ export class FlowInput {
     if(allow?.size===0)return undefined;
     const point=screenToWorld(screen,this.editor.camera);
     const body=press&&!this.mode?objectById(this.editor.doc,this.hit(screen,touch)??""):undefined;
-    const radius=body?.kind==="shape"?(touch?6:5):(touch?PORT_TOUCH_RADIUS:PORT_MOUSE_RADIUS);
+    const radius=hasShapePorts(body)?(touch?6:5):(touch?PORT_TOUCH_RADIUS:PORT_MOUSE_RADIUS);
     const r=radius/this.editor.camera.zoom;
-    const ids=this.nearby(point,r);
-    return pickPort(this.editor.doc,point,r,allow,this.mode==="connect"?ids.filter(id=>{
-      const item=this.editor.doc.objects[id];
-      return item?.kind==="mindmap"||item?.kind==="shape"&&!item.content;
-    }):ids,this.mode==="connect",this.topicRows);
+    return pickPort(this.editor.doc,point,r,allow,this.nearby(point,r),this.mode==="connect",this.topicRows);
   }
   private objectStart(screen:Point,touch:boolean){
     if(this.mode!=="connect"||this.freeDrawing)return;
     const {camera,doc}=this.editor,point=screenToWorld(screen,camera);
     const front=objectById(doc,this.hit(screen,touch)??"");
-    if(front?.kind==="mindmap"||front?.kind==="shape"&&!front.content)return;
+    if(front?.kind==="mindmap"||hasShapePorts(front))return;
     const radius=(touch?TARGET_TOUCH_RADIUS:TARGET_MOUSE_RADIUS)/camera.zoom;
     const edgeRadius=(touch?PORT_TOUCH_RADIUS:PORT_MOUSE_RADIUS)/camera.zoom;
     return objectTarget(doc,this.nearby(point,radius),point,radius,edgeRadius,this.topicRows);
@@ -270,7 +266,7 @@ export class FlowInput {
     }
     if(this.mode)return;
     const idAt=this.hit(screen,touch), shape=idAt?objectById(this.editor.doc,idAt):undefined;
-    if(shape?.kind==="shape")this.hovered=shape.id;
+    if(hasShapePorts(shape))this.hovered=shape.id;
     else if(!this.hovered||!this.port(screen,touch,new Set([this.hovered])))this.hovered=undefined;
   }
   up(id:number,screen:Point):boolean {
@@ -342,10 +338,7 @@ export class FlowInput {
     for(const id of ids){
       if(this.editor.isHidden(id))continue;
       const item=objectById(doc,id);
-      if(item?.kind!=="shape"&&item?.kind!=="mindmap")continue;
-      if(item.kind==="shape"&&item.content&&!allowed&&
-        !(source?.kind==="anchor"&&source.portId&&source.objectId===id)&&
-        !(target?.end.kind==="anchor"&&target.end.portId&&target.end.objectId===id))continue;
+      if(!hasShapePorts(item)&&item?.kind!=="mindmap")continue;
       for(const surface of portSurfaces(item,bounds,this.topicRows?.(id))){
         if(allowed&&surface.topicId!==undefined&&
           (target?.end.kind!=="anchor"||target.end.objectId!==id||target.end.topicId!==surface.topicId))continue;
@@ -368,15 +361,7 @@ export class FlowInput {
         markers.push({point,kind:"waypoint",active:true,selected:true});
       }else markers.push({point:handle.point,kind:handle.kind,active});
     }
-    if(source?.kind==="anchor"&&!source.portId){
-      const point=resolveFlowEndpoint(doc,source,this.topicRows);
-      if(point)markers.push({point,kind:"origin"});
-    }
-    if(target?.node||target?.end.kind==="anchor"&&!target.end.portId)markers.push({point:target.point,kind:"input",active:true});
-    if(screen&&!action&&!hover){
-      const start=this.objectStart(screen,touch);
-      if(start)markers.push({point:start.point,kind:"output",active:true});
-    }
+    if(target?.node)markers.push({point:target.point,kind:"input",active:true});
     if(action?.kind==="new")return {markers,draft,...action.style,...(hover?{suggestion:true}:{})};
     const line=action&&(action.kind==="rebind"||action.kind==="waypoint")?objectById(doc,action.id):undefined;
     if(line?.kind==="connector"){

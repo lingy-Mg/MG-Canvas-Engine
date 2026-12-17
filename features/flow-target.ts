@@ -39,9 +39,7 @@ export function endpointTarget(doc:BoardDocument,ids:readonly Id[],point:Point,r
   const usable=(port:Port)=>allowCoincident||port.point.x!==origin?.x||port.point.y!==origin?.y;
   for(let i=ids.length-1;i>=0;i--){
     const id=ids[i];
-    const item=doc.objects[id];
-    if(item?.kind==="shape"&&item.content)continue;
-    for(const surface of portSurfaces(item,area,topicRows?.(id))){
+    for(const surface of portSurfaces(doc.objects[id],area,topicRows?.(id))){
       const {box,topicId}=surface;
       const local=worldToLocal(point,box),signed=outlineDistance(surface,local),gap=Math.max(0,signed);
       if(gap>radius||gap>bestGap)continue;

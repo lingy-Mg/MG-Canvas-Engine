@@ -52,7 +52,7 @@ class Board:
             }
             return fillText.call(this,text,x,y,...rest);
           };
-          window.paintTimes=[];window.hoverStrokes=0;window.hovers=[];let ops=[];
+          window.paintTimes=[];window.hoverStrokes=0;window.hovers=[];window.hoverCircles=0;let ops=[];
           proto.setTransform=function(a,b,c,d,e,f){
             if(this.canvas.id==="canvas"&&(e||f))window.viewMatrix=[a,d,e,f];
             return trans.apply(this,arguments);
@@ -64,7 +64,10 @@ class Board:
           };
           for(const name of ["beginPath","moveTo","lineTo","bezierCurveTo","roundRect","arc"]){
             const original=proto[name];proto[name]=function(...args){
-              if(this.canvas.id==="pointer-feedback"){if(name==="beginPath")ops=[];else ops.push(name);}
+              if(this.canvas.id==="pointer-feedback"){
+                if(name==="beginPath")ops=[];else ops.push(name);
+                if(name==="arc")window.hoverCircles++;
+              }
               return original.apply(this,args);
             };
           }
@@ -107,16 +110,19 @@ class Board:
         self.page.mouse.click(*self.at(x,y))
         self.frame()
 
-    def hover(self,x,y,op):
+    def hover(self,x,y,op,ports=None):
         page=self.page
         page.mouse.move(2,2)
         self.frame()
-        before=page.evaluate("[hoverStrokes,paintTimes.length]")
+        before=page.evaluate("[hoverStrokes,paintTimes.length,hoverCircles]")
         px,py=self.at(x,y)
         page.mouse.move(px,py)
         self.frame()
         assert page.evaluate("hoverStrokes")>before[0] and op in page.evaluate("hovers"), (x,y,op,page.evaluate("hovers"))
         assert page.evaluate("hoverWidth") == 2
+        if ports is not None:
+            circles=page.evaluate("hoverCircles")-before[2]
+            assert circles==ports, (x,y,circles,ports)
         count=page.evaluate("hoverStrokes")
         page.mouse.move(px+.2,py+.2)
         self.frame()
@@ -143,9 +149,12 @@ def check_hover(board):
     board.load(data)
     for theme in ["light","dark"]:
         set_workspace_theme(page, theme)
-        for x,y,op in [(7,25,"roundRect"),(85,35,"lineTo"),(250,30,"roundRect"),(165,28,"lineTo"),(450,11,"roundRect"),
-                       (651,25,"roundRect"),(0,140,"bezierCurveTo"),(228,163,"lineTo"),(455,165,"roundRect"),
-                       (648,162,"roundRect"),(45,325,"roundRect"),(337,337,"roundRect")]:
+        board.hover(250,30,"roundRect",ports=4)
+        board.hover(455,165,"roundRect",ports=0)
+        board.hover(648,162,"roundRect",ports=0)
+        for x,y,op in [(7,25,"roundRect"),(85,35,"lineTo"),(165,28,"lineTo"),(450,11,"roundRect"),
+                       (651,25,"roundRect"),(0,140,"bezierCurveTo"),(228,163,"lineTo"),
+                       (45,325,"roundRect"),(337,337,"roundRect")]:
             board.hover(x,y,op)
     ink=page.evaluate("hoverInk")
     board.click(85,35)

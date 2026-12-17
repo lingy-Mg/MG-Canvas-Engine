@@ -812,13 +812,13 @@ def verify_creation_settings(context, url):
     field.press("Escape")
     note = selected()
     assert note["fill"] == "#cde5fd" and note["label"] == "新便签" and note["id"] != source["id"]
-    # Midpoints stay available as connection ports. The small adjacent grips resize.
+    # Sticky notes have no ports. Each edge midpoint resizes on one axis.
     view, bounds = read()["viewport"], canvas.bounding_box()
     z = view["zoom"]
     x, y = [bounds[k]+view["offset"][k]+note["at"][k]*z for k in ("x", "y")]
     for side, dx, dy in (("e", 42, 18), ("s", 22, 36)):
-        sx = x + note["width"]*z*(1 if side=="e" else .5) + (0 if side=="e" else 18)
-        sy = y + note["height"]*z*(.5 if side=="e" else 1) + (18 if side=="e" else 0)
+        sx = x + note["width"]*z*(1 if side=="e" else .5)
+        sy = y + note["height"]*z*(.5 if side=="e" else 1)
         page.mouse.move(sx, sy)
         expect(canvas).to_have_css("cursor", "ew-resize" if side=="e" else "ns-resize")
         page.mouse.down()

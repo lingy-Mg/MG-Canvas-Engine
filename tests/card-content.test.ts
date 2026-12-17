@@ -1,6 +1,7 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {assertDocument,isCard,resolveEndpoint} from "../core/document.ts";
+import {PORT_IDS,portWorld} from "../core/geometry.ts";
 import {formatMarkdown,markdownState} from "../features/markdown-format.ts";
 import {validCardStyle} from "../core/card.ts";
 import {cardBlocks,cardInk,cardLayout,cardOffsetAt,stickyLinkAt,stickyLinkHref,defaultStickyFill,formulaFor,newCard,newFittedSticky,withCardPaper} from "../features/card-content.ts";
@@ -115,15 +116,16 @@ test("Markdown offsets, rich runs, visible blocks and measured wraps preserve au
   assert(!validCardStyle({...item.content,fontSize:-1}));assert(!validCardStyle({...item.content,color:"red"}));
 });
 
-test("both card types round-trip, structurally copy, move and undo with live rectangle ports",()=>{
+test("cards round-trip and copy without offering new ports, while legacy ports still resolve",()=>{
   const editor=new EditorSession(demo),vault=new AssetVault();
   const doc=newCard("markdown",{x:10,y:15},source),note=newCard("sticky",{x:90,y:130},"便签第一行\n明天继续");
   assert(editor.commitEdit({label:"放置",patches:[{op:"putObject",value:doc},{op:"putObject",value:note}]},editor.generation,[doc.id,note.id]));
   const before=editor.doc,wire=encodeProject(before,vault);assertDocument(JSON.parse(wire).document);
   assert.deepEqual(decodeProject(wire).document,JSON.parse(JSON.stringify(before)));assert.deepEqual(decodeProject(encodeProject(demo,vault)).document,demo);
   for(const item of [doc,note]){
-    assert.equal(shapePorts(item).length,4);
-    for(const p of shapePorts(item))assert.deepEqual(resolveEndpoint(before,p.end),p.point);
+    assert.deepEqual(shapePorts(item),[]);
+    for(const portId of PORT_IDS)assert.deepEqual(resolveEndpoint(before,{kind:"anchor",objectId:item.id,portId}),
+      portWorld(item,item.shape,portId));
     const group=buildScene(before,undefined,[item.id])[0];assert(group.items.some(p=>p.kind==="cardText"));assert(!group.items.some(p=>p.kind==="nodeLabel"));
   }
   const fragment=captureClipboard(before,[doc.id,note.id],vault)!;
@@ -236,7 +238,7 @@ test("switching paper respects protected layers and preserves group membership, 
   assert(editor.setLayerLocks([note.id],false));assert(editor.setLayerVisibility([note.id],false));
   assert(!convertTextAndSticky(editor,note.id,"text"));assert(editor.setLayerVisibility([note.id],true));
   assert.strictEqual(editor.history,ready);
-  const line=newConnector(shapePorts(note)[0].end,free({x:500,y:900}),"straight");
+  const line=newConnector({kind:"anchor",objectId:note.id,portId:"north"},free({x:500,y:900}),"straight");
   assert(commit([{op:"putObject",value:line}]));
   const member=demo.order.find(id=>demo.objects[id].kind==="shape")!;
   assert(commit([{op:"setFlowGroups",members:{"sticky-group":[note.id,member]}}]));

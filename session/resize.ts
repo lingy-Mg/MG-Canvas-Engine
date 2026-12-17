@@ -23,9 +23,9 @@ export function cornerPoint(box:Box,corner:ResizeHandle,other=false):Point{
   const sign=signs(corner),step=other? -1:1;
   return localToWorld({x:(1+sign.x*step)*box.width/2,y:(1+sign.y*step)*box.height/2},box);
 }
-/** The middle of a shape edge is a connection port. Leave it and the table
- * dividers accessible, even when zoomed out. All offsets are in CSS pixels. */
-type GripBox=Box&{kind?:string;contour?:Pick<Box,"width"|"height">};
+/** Reserve edge centers for flow ports and table dividers. Cards use normal
+ * centered grips. All offsets are in CSS pixels. */
+type GripBox=Box&{kind?:string;content?:unknown;contour?:Pick<Box,"width"|"height">};
 export function sideGrips(box:GripBox,camera:Camera){
   const grips=[];
   for(const side of ["n","e","s","w"] as const){
@@ -35,7 +35,7 @@ export function sideGrips(box:GripBox,camera:Camera){
     const span=(horizontal?box.height:box.width)*camera.zoom;
     const normal=(horizontal?box.width:box.height)*camera.zoom;
     const base=worldToScreen(cornerPoint(box,side),camera);
-    const reserved=box.kind==="shape"||box.kind==="table";
+    const reserved=box.kind==="shape"&&!box.content||box.kind==="table";
     const offset=reserved&&span>=68?18:0;
     const extension=Math.max(0,16-normal/2,reserved&&!offset?19:span<34?15:0);
     const dx=x*extension+(horizontal?0:offset),dy=y*extension+(horizontal?offset:0);

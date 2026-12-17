@@ -33,6 +33,18 @@ test("edge grips resize one local axis at a time and leave shape connection port
   }
 });
 
+test("card grips occupy the edge centers without reserving room for connection ports",()=>{
+  const camera={offset:p(20,36),zoom:1.5};
+  for(const kind of ["sticky","markdown"] as const){
+    const box={...newCard(kind,p(25,50),"内容"),width:186,height:120,rotation:.4};
+    for(const {side,center} of sideGrips(box,camera)){
+      const middle=worldToScreen(cornerPoint(box,side),camera);
+      approx(center,middle);
+      for(const touch of [false,true])assert.equal(hitResizeSide(box,camera,middle,touch),side);
+    }
+  }
+});
+
 test("side drags preview a single edit and keep existing text, shape and image semantics",()=>{
   const e=new EditorSession(mixed,{offset:p(0,0),zoom:2});
   for(const id of ["picture","shape-start","note"] as const){

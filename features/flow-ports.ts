@@ -35,11 +35,15 @@ export function surfacePorts(surface:PortSurface):Port[]{
     point:portPoint(surface,portId),
   }));
 }
-export function shapePorts(shape:ShapeObject):Port[]{return surfacePorts(shapeSurface(shape));}
+/** Cards share the shape model, but only flow nodes offer fixed connection ports. */
+export function hasShapePorts(item:BoardObject|undefined):item is ShapeObject & {content?:never}{
+  return item?.kind==="shape"&&item.content===undefined;
+}
+export function shapePorts(shape:ShapeObject):Port[]{return hasShapePorts(shape)?surfacePorts(shapeSurface(shape)):[];}
 
 /** Topic rows are stored in map-local coordinates and visited in reverse paint order. */
 export function* portSurfaces(item:BoardObject|undefined,area?:Rect,rows?:readonly LocalTopic[]):Iterable<PortSurface>{
-  if(item?.kind==="shape"){yield shapeSurface(item);return;}
+  if(hasShapePorts(item)){yield shapeSurface(item);return;}
   if(item?.kind!=="mindmap")return;
   const local=rows??layoutMap(item),{x,y}=item.origin;
   for(let i=local.length-1;i>=0;i--){
@@ -69,7 +73,7 @@ export function pickPort(doc:BoardDocument,point:Point,tolerance:number,allow?:R
   return nearest;
 }
 
-/** A folded endpoint follows the closest visible ancestor until its own topic expands. */
+/** Existing card port bindings still resolve. A folded topic follows its closest visible ancestor. */
 export function anchorSurface(item:BoardObject|undefined,end:PortAnchor,rows?:readonly LocalTopic[]):PortSurface|undefined{
   if(item?.kind==="shape"&&end.topicId===undefined)return shapeSurface(item);
   if(item?.kind!=="mindmap"||end.topicId===undefined||!Object.hasOwn(item.topics,end.topicId))return;
