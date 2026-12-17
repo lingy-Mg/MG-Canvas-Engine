@@ -6,6 +6,56 @@ from playwright.sync_api import expect
 from project_test_utils import project_payload
 
 
+def verify_roster_placement(page):
+    page.set_viewport_size({"width": 1728, "height": 1036})
+    page.locator("#zoom-reset").click()
+    page.locator("#canvas").evaluate("""canvas => {
+      const files=new DataTransfer();
+      files.items.add(new File(["项目,进度\\n会场布置,完成\\n物料确认,进行中"],"筹备纪要.csv"));
+      canvas.dispatchEvent(new DragEvent("drop",{clientX:550,clientY:190,dataTransfer:files,bubbles:true,cancelable:true}));
+    }""")
+    expect(page.locator("#mind-panel-title")).to_have_text("附件属性")
+    panel = page.locator("#mind-quick-panel")
+    expect(panel).to_be_visible()
+    at_edge = """() => {
+      const rail=document.querySelector("#shared-roster").getBoundingClientRect();
+      const panel=document.querySelector("#mind-quick-panel").getBoundingClientRect();
+      const view=document.querySelector("#viewport").getBoundingClientRect();
+      return panel.bottom < rail.top && Math.abs(rail.right-panel.right)<1 &&
+        Math.abs(rail.top+rail.height/2-view.top-view.height/2)<1;
+    }"""
+    page.wait_for_function(at_edge, timeout=3000)
+    page.screenshot(path="dist/qa/sharing/roster-attachment.png")
+    # The button fits under the panel, but a centered list would cover the download action.
+    page.set_viewport_size({"width": 1100, "height": 680})
+    page.wait_for_function(at_edge, timeout=3000)
+    page.locator("#share-roster-toggle").hover()
+    expect(page.locator("#share-roster-list")).to_be_visible()
+    assert page.evaluate(at_edge)
+    assert page.locator("#share-roster-list").evaluate("""list => {
+      const box=list.getBoundingClientRect();
+      return box.top > document.querySelector("#mind-quick-panel").getBoundingClientRect().bottom &&
+        box.bottom <= innerHeight && list.querySelector("ul").clientHeight>0;
+    }""")
+    page.screenshot(path="dist/qa/sharing/roster-attachment-list.png")
+    page.mouse.move(10, 10)
+    page.set_viewport_size({"width": 1100, "height": 560})
+    page.wait_for_function("""() => document.querySelector("#shared-roster").getBoundingClientRect().right <
+        document.querySelector("#mind-quick-panel").getBoundingClientRect().left""", timeout=3000)
+    page.locator("#close-mind-properties").click()
+    page.wait_for_function("""() => innerWidth-document.querySelector("#shared-roster").getBoundingClientRect().right<=16""",
+                           timeout=3000)
+    # Narrow windows use the opposite edge only while the two controls overlap.
+    page.set_viewport_size({"width": 680, "height": 560})
+    page.locator("#toggle-mind-properties").click()
+    expect(panel).to_be_visible()
+    page.wait_for_function("""() => document.querySelector("#shared-roster").getBoundingClientRect().left<16""",
+                           timeout=3000)
+    page.set_viewport_size({"width": 680, "height": 940})
+    page.wait_for_function(at_edge, timeout=3000)
+    print("Verified the roster stays at the edge below attachment properties and moves only when space runs out.")
+
+
 def verify_shared_workbench(context, url, invoke, encoded):
     context.add_init_script("""{
       const label = new URLSearchParams(location.search).get("window") || "";
@@ -474,6 +524,7 @@ def verify_shared_workbench(context, url, invoke, encoded):
     aligned(guest, third)
     expect(action(guest, 3, "退出跟随")).to_be_visible()
     assert read(host)["revision"] == revision
+    verify_roster_placement(third)
     third.locator("#desktop-share").click()
     third.locator("#share-stop").click()
     expect(person(guest, 3)).to_have_count(0)

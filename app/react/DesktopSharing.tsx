@@ -272,6 +272,24 @@ function Roster({state,me,...props}:RosterProps&{state:ShareView;me:number}){
   const open=hover||pinned;
   const dismiss=()=>{setHover(false);setPinned(false);};
   useEffect(()=>{
+    const rail=root.current,panel=props.viewport.querySelector("#mind-quick-panel");
+    if(!rail||!panel)return;
+    const place=()=>{
+      // Only compare vertical bounds so moving the rail sideways cannot undo the decision.
+      const r=rail.getBoundingClientRect(),p=panel.getBoundingClientRect(),gap=12;
+      const clearAbove=r.top-p.bottom-gap;
+      const avoid=p.height>0&&clearAbove<0&&p.top<r.bottom+gap;
+      rail.toggleAttribute("data-avoid-panel",avoid);
+      rail.style.setProperty("--share-inset",avoid?props.viewport.getBoundingClientRect().right-p.left+gap+"px":"");
+      // Opening the list must not move the button out from under the pointer.
+      rail.style.setProperty("--share-room-above",p.height>0&&clearAbove>=0?clearAbove+r.height/2+"px":"");
+    };
+    const observer=new ResizeObserver(place);
+    for(const element of [props.viewport,panel,rail])observer.observe(element);
+    place();
+    return ()=>observer.disconnect();
+  },[props.viewport]);
+  useEffect(()=>{
     if(!open)return;
     const outside=(e:Event)=>{if(!root.current?.contains(e.target as Node))dismiss();};
     document.addEventListener("pointerdown",outside,true);
