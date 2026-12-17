@@ -2,6 +2,7 @@ import { screenToWorld } from "../core/geometry.ts";
 import type { Camera,Point } from "../core/geometry.ts";
 import { InkAccumulator,MAX_INK_SAMPLES } from "./ink.ts";
 import type { InkBrush,InkDevice,InkGeometry } from "./ink.ts";
+import type { InkPressureCurve } from "./ink-pressure.ts";
 
 export type InkPointer = Readonly<{
   id:number; device:InkDevice;
@@ -25,7 +26,7 @@ export type InkAction =
   | Readonly<{kind:"nav-reset"}>
   | Readonly<{kind:"nav";phase:"down"|"move"|"up"|"cancel";pointer:InkPointer}>;
 
-type InkOptions={brush:InkBrush;camera:Camera;fingerInk:boolean;eraserDiameterCss?:number};
+type InkOptions={brush:InkBrush;camera:Camera;fingerInk:boolean;eraserDiameterCss?:number;pressureCurve?:InkPressureCurve};
 type MotionSource="raw"|"move";
 type MotionTick={time:number;seen:InkMotion[];raw:number;move:number};
 type Owner={pointer:InkPointer;camera:Camera}&(
@@ -65,14 +66,20 @@ function freshMotion(owner:{pointer:InkPointer;tick?:MotionTick},sample:InkMotio
 export class InkInput {
   private owner?:Owner;
   private pan?:{id:number;at:Point;writer?:InkPointer};
-  private parts:InkGeometry[]=[];
+  // Panning can split a continuous contact before the first distinct pressure
+  // reading. Keep the ambiguous samples until the entire contact is settled.
+  private parts:InkAccumulator[]=[];
   private readonly navigation=new Map<number,InkPointer>();
   private readonly ignored=new Map<number,InkDevice>();
   private readonly maxSamples:number;
   constructor(maxSamples=MAX_INK_SAMPLES){this.maxSamples=maxSamples;}
   get draft():InkGeometry|undefined {return this.owner?.path?.draft;}
   get preview():InkGeometry|readonly InkGeometry[]|undefined {
-    const tip=this.draft;return this.parts.length&&tip?[...this.parts,tip]:tip;
+    const tip=this.draft;return this.parts.length&&tip?[...this.parts.map(piece=>piece.draft),tip]:tip;
+  }
+  private confirmParts(){
+    if(this.parts.length&&!this.parts[0].hasReportedPressure&&this.owner?.path?.hasReportedPressure)
+      for(const piece of this.parts)piece.confirmPressure();
   }
   get panning():boolean {return Boolean(this.pan);}
   get erasing():boolean {return this.owner?.radius!==undefined;}
@@ -83,8 +90,8 @@ export class InkInput {
   }
   beginPan(mouse:InkPointer):readonly InkAction[] {
     if(this.pan||this.ignored.has(mouse.id)||mouse.device!=="mouse"||!sanePoint(mouse.at))return [];
-    const writer=this.owner?.pointer,stroke=this.owner?.path?.draft;
-    this.pan={id:mouse.id,at:mouse.at,writer:writer&&stroke?{...writer,pressure:stroke.samples.at(-1)?.[2]}:writer};
+    const writer=this.owner?.pointer,path=this.owner?.path;
+    this.pan={id:mouse.id,at:mouse.at,writer:writer&&path?{...writer,pressure:path.contactPressure}:writer};
     return this.navigation.size?[this.resetNavigation(true),{kind:"pan-start"}]:[{kind:"pan-start"}];
   }
   panTo(mouse:InkPointer):readonly InkAction[] {
@@ -113,16 +120,18 @@ export class InkInput {
       owner.camera={zoom:options.camera.zoom,offset:copyPoint(options.camera.offset)};
       owner.pointer=resume;owner.tick=undefined;
       if(owner.path.append(resumedAt,resume.pressure)==="overflow")actions.push(this.abandon("sample-limit",true));
+      this.confirmParts();
       return actions;
     }
-    const piece=owner.path?.finish(pausedAt);
-    const remaining=this.maxSamples-(piece?.samples.length??0)-this.parts.reduce((n,s)=>n+s.samples.length,0);
-    if(owner.path&&(!piece||remaining<1))return [...actions,this.abandon("sample-limit",true)];
+    const remaining=owner.path?.remainingCapacity??this.maxSamples;
+    if(owner.path&&remaining<1)return [...actions,this.abandon("sample-limit",true)];
     const next=this.prepare(resume,{...options,brush:owner.path?.draft??options.brush,
+      pressureCurve:owner.path?.pressureCurve,
       eraserDiameterCss:owner.radius===undefined?undefined:owner.radius*2*owner.camera.zoom},owner.path?.hasReportedPressure,remaining);
     if(!next)return [...actions,...this.up(owner.pointer.id)];
-    if(piece)this.parts.push(piece);
+    if(owner.path)this.parts.push(owner.path);
     this.owner=next;
+    this.confirmParts();
     if(next.radius!==undefined)actions.push({kind:"erase-sweep",points:[screenToWorld(resume.at,next.camera)],radius:next.radius});
     return actions;
   }
@@ -202,6 +211,7 @@ export class InkInput {
         if(progress==="added")changed=true;
       }
       if(latest)active.pointer={...active.pointer,at:copyPoint(latest.at),...(active.tick?{timeStamp:active.tick.time}:{})};
+      this.confirmParts();
       return changed?[{kind:"stroke-update"}]:[];
     }
     const before=this.navigation.get(id),last=samples.at(-1);
@@ -222,7 +232,7 @@ export class InkInput {
         return [...final,{kind:"erase-commit"}];
       }
       const stroke=active.path.finish(screenToWorld(end,active.camera),timeStamp);
-      const preceding=this.parts;this.parts=[];
+      const preceding=this.parts.map(piece=>piece.finish()!);this.parts=[];
       this.owner=undefined;
       return stroke?[{kind:"stroke-commit",stroke,...(preceding.length?{preceding}:{})}]:[{kind:"stroke-cancel",reason:"sample-limit"}];
     }
@@ -255,7 +265,7 @@ export class InkInput {
     if(forgetContacts)this.ignored.clear();
     return actions;
   }
-  private prepare(pointer:InkPointer,{camera,brush,eraserDiameterCss}:InkOptions,reportedPressure=false,capacity=this.maxSamples):Owner|undefined {
+  private prepare(pointer:InkPointer,{camera,brush,eraserDiameterCss,pressureCurve}:InkOptions,reportedPressure=false,capacity=this.maxSamples):Owner|undefined {
     if(!sanePoint(camera.offset)||!Number.isFinite(camera.zoom)||camera.zoom<=0)return;
     const stable={offset:copyPoint(camera.offset),zoom:camera.zoom};
     const at=screenToWorld(pointer.at,stable);
@@ -266,7 +276,7 @@ export class InkInput {
       return;
     }
     try{
-      const path=new InkAccumulator(pointer.device,at,brush,pointer.pressure,capacity,{zoom:stable.zoom,timeStamp:pointer.timeStamp,reportedPressure});
+      const path=new InkAccumulator(pointer.device,at,brush,pointer.pressure,capacity,{zoom:stable.zoom,timeStamp:pointer.timeStamp,reportedPressure,pressureCurve});
       return {pointer:copyPointer(pointer),camera:stable,path};
     }catch(error){
       if(!(error instanceof RangeError))throw error;

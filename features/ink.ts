@@ -2,6 +2,7 @@ import type { Point, Rect } from "../core/geometry.ts";
 import { gridPoint, roundWorld } from "../core/geometry.ts";
 import {noteNib} from "./note-nib.ts";
 import {InkCenterline} from "./ink-centerline.ts";
+import {linearPressure,mapInkPressure,type InkPressureCurve} from "./ink-pressure.ts";
 
 export const INK_BRUSH_VERSION = 1;
 export const HIGHLIGHTER_BRUSH_VERSION = 2;
@@ -117,17 +118,20 @@ export class InkAccumulator {
   private readonly device:InkDevice;
   private readonly capacity:number;
   private readonly centerline:InkCenterline;
+  readonly pressureCurve:InkPressureCurve;
+  private lastReading=FIXED_INK_PRESSURE;
   // Until a distinctive contact reading arrives, 0.5 could be either the
   // browser default or real pressure. Retain the prefix for that one decision.
   private pendingReadings?:number[];
   private pendingCoincidentChange=false;
   private overflowed=false;
   constructor(device:InkDevice,at:Point,brush:InkBrush,pressure?:number,capacity=MAX_INK_SAMPLES,
-    capture:{zoom?:number;timeStamp?:number;reportedPressure?:boolean}={}){
+    capture:{zoom?:number;timeStamp?:number;reportedPressure?:boolean;pressureCurve?:InkPressureCurve}={}){
     const zoom=capture.zoom??1;
     if(!finitePoint(at)||!validInkBrush(brush)||!Number.isSafeInteger(capacity)||capacity<1||capacity>MAX_INK_SAMPLES||!Number.isFinite(zoom)||zoom<=0)
       throw new RangeError("invalid ink brush, origin, capacity or zoom");
     this.device=device;this.capacity=capacity;
+    this.pressureCurve=capture.pressureCurve??linearPressure;
     if(device!=="mouse"&&!capture.reportedPressure)this.pendingReadings=[];
     this.origin=Object.freeze(gridPoint(at));
     this.centerline=new InkCenterline(zoom,{
@@ -144,10 +148,17 @@ export class InkAccumulator {
     return {...this.brush,at:this.origin,samples:this.points,subpixel:true};
   }
   get hasReportedPressure():boolean {return this.device!=="mouse"&&!this.pendingReadings;}
-  private useReportedPressure(readings:readonly number[]):void {
+  get remainingCapacity():number {return this.capacity-this.points.length;}
+  /** Keep the device reading separate from the mapped value stored in samples. */
+  get contactPressure():number {return this.lastReading;}
+  /** A later piece of the same contact can also establish pressure support. */
+  confirmPressure():void {
+    const readings=this.pendingReadings;
+    if(!readings)return;
     for(let i=0;i<readings.length;i++){
       const [x,y,p]=this.points[i];
-      if(p!==readings[i])this.points[i]=Object.freeze([x,y,readings[i]]);
+      const mapped=mapInkPressure(this.pressureCurve,readings[i]);
+      if(p!==mapped)this.points[i]=Object.freeze([x,y,mapped]);
     }
     this.pendingReadings=undefined;
   }
@@ -156,15 +167,19 @@ export class InkAccumulator {
     if(!finitePoint(at))return "ignored";
     const {x,y}=at;
     const observed=typeof pressure==="number"&&pressure>=0&&pressure<=1?pressure:undefined;
-    if(this.pendingReadings && observed!==undefined && observed>0 && observed!==FIXED_INK_PRESSURE)
-      this.useReportedPressure(this.pendingReadings);
+    const pending=this.pendingReadings;
+    if(pending && observed!==undefined && observed>0 && observed!==FIXED_INK_PRESSURE)
+      this.confirmPressure();
     const last=this.points.at(-1);
-    const reported=normalizeInkPressure(this.device,observed,this.pendingReadings?.at(-1)??last?.[2]);
-    const p=this.pendingReadings?FIXED_INK_PRESSURE:reported;
+    const reported=normalizeInkPressure(this.device,observed,this.lastReading);
+    this.lastReading=reported;
+    const p=this.hasReportedPressure?mapInkPressure(this.pressureCurve,reported):FIXED_INK_PRESSURE;
     const dx=x-this.origin.x,dy=y-this.origin.y;
     if(last&&sameSample(last,dx,dy,p)){
       if(!this.pendingReadings||this.pendingReadings.at(-1)===reported){
-        return "ignored";
+        // The very first real reading can land on the same output plateau
+        // as the pending prefix. That prefix still needs to be repainted.
+        return pending&&!this.pendingReadings?"added":"ignored";
       }
       // A stationary 0 -> 0.5 transition may turn out to be genuine pressure.
       this.pendingCoincidentChange=true;
@@ -173,12 +188,14 @@ export class InkAccumulator {
     if(this.points.length>=this.capacity){this.overflowed=true;return "overflow";}
     this.pendingReadings?.push(reported);
     this.points.push(next);
-    this.centerline.append(this.points,this.pendingReadings,!this.hasReportedPressure);
+    const constantWidth=this.pressureCurve[0]===this.pressureCurve[4];
+    this.centerline.append(this.points,this.pendingReadings,!this.hasReportedPressure||constantWidth);
     return "added";
   }
-  /** Release pressure (defined as zero) is not a contact pressure sample. */
-  finish(at:Point,_timeStamp?:number):InkGeometry|undefined {
-    if(this.append(at)==="overflow")return;
+  /** A paused piece already ends on its last sample. A release may add a
+   * position, but its zero pressure is never a contact reading. */
+  finish(at?:Point,_timeStamp?:number):InkGeometry|undefined {
+    if(this.overflowed||at&&this.append(at)==="overflow")return;
     const samples=this.pendingReadings&&this.pendingCoincidentChange
       ?this.points.filter(([x,y,p],i)=>i===0||!sameSample(this.points[i-1],x,y,p))
       :this.points.slice();

@@ -4,6 +4,7 @@ import {Control,useView,useWorkspace} from "./Controls.tsx";
 import {BrandMark} from "./BrandMark.tsx";
 import {CanvasPreferences,HeaderGlyph} from "./HeaderCanvasActions.tsx";
 import {DESKTOP_IDLE_SAVE_MS} from "../desktop-autosave.ts";
+import {PressureEntry} from "./PressureSettings.tsx";
 
 export function WorkspaceDialogs({native,desktop}:{native:boolean;desktop:boolean}){
   const drafts=useView(useWorkspace().desktopDrafts);
@@ -20,6 +21,10 @@ export function WorkspaceDialogs({native,desktop}:{native:boolean;desktop:boolea
           <Control as="span" id="status" role="status" aria-live="polite"/>
         </div>
       </div>}
+      {native&&!desktop&&<section className="settings-section" aria-label="画布">
+        <h3 className="overlay-label">画布</h3>
+        <PressureEntry/>
+      </section>}
       {desktop&&<section className="settings-section canvas-preferences" aria-label="画布">
         <h3 className="overlay-label">画布</h3>
         <CanvasPreferences snap desktop/>

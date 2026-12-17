@@ -55,7 +55,7 @@ type BoxPrimitive=Extract<Primitive,{kind:"box"}>;
 type OverviewInk=Readonly<{step:number;points:readonly InkPoint[];minRadius:number;maxRadius:number}>;
 type InkPath={ox:number;oy:number;width?:number;body:Path2D;halo?:Path2D};
 
-function traceInk(path:CanvasPath,points:readonly InkPoint[],ox:number,oy:number,width:number|undefined,pad=0){
+export function traceInk(path:CanvasPath,points:readonly InkPoint[],ox:number,oy:number,width:number|undefined,pad=0){
   if(width!==undefined){
     path.moveTo(points[0].x-ox,points[0].y-oy);
     for(let i=1;i<points.length;i++)path.lineTo(points[i].x-ox,points[i].y-oy);

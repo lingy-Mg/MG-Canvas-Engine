@@ -6,6 +6,8 @@ import {
 } from "../features/ink.ts";
 import type { InkDevice } from "../features/ink.ts";
 import { InkInput } from "../features/ink-input.ts";
+import {linearPressure,mapInkPressure,movePressurePoint,validPressureCurve,type InkPressureCurve} from "../features/ink-pressure.ts";
+import {defaultPressure,parsePressureSettings,selectedCurve} from "../app/ink-pressure.ts";
 import type { InkAction,InkPointer } from "../features/ink-input.ts";
 const pt=(x:number,y=0)=>({x,y});
 const opts={brush:{color:"#223344",baseWidth:10},camera:{offset:pt(0),zoom:1},fingerInk:false};
@@ -32,6 +34,107 @@ test("pen and touch use normalized pressure and mice always use the chosen base 
   assert.equal(inkRadius(10,.5),5);
   assert(inkRadius(10,.05)>0);
   assert(inkRadius(10,.05)<inkRadius(10,.9));
+});
+
+test("ink pressure curves interpolate all five anchors without overshoot and preserve a linear default",()=>{
+  const curves=(["linear","soft","firm","contrast","fixed"] as const).map(mode=>selectedCurve({...defaultPressure,mode}));
+  const custom=movePressurePoint(linearPressure,1,.817);
+  assert.deepEqual(custom,[0,.82,.82,.82,1]);
+  assert.deepEqual(movePressurePoint(custom,3,.3),[0,.3,.3,.3,1]);
+  for(const curve of [...curves,custom,movePressurePoint(custom,4,.61),movePressurePoint(custom,0,.6)]){
+    assert(validPressureCurve(curve));
+    curve.forEach((p,i)=>assert.equal(mapInkPressure(curve,i/4),p));
+    let previous=0;
+    for(let i=0;i<=1000;i++){
+      const p=i/1000,value=mapInkPressure(curve,p);
+      assert(value>=previous&&value<=1);
+      previous=value;
+      if(curve===curves[0])assert.equal(value,p);
+      if(curve===curves[4])assert.equal(value,.5);
+    }
+  }
+  assert(curves[1][2]>.5&&curves[2][2]<.5);
+  assert(curves[3][1]<.25&&curves[3][3]>.75);
+  const saved={mode:"soft",custom} as const;
+  assert.deepEqual(parsePressureSettings(JSON.stringify(saved)),saved);
+  assert.deepEqual(selectedCurve({...saved,mode:"custom"}),custom);
+  for(const raw of [null,"{","null",...[
+    {mode:"constructor",custom},{mode:"invalid",custom},{mode:"soft"},
+    ...[[0,.5,1],[0,.2,null,.8,1],[0,.2,.1,.7,1],[-.1,.2,.3,.7,1],[0,.2,.3,.7,1.1]].map(custom=>({mode:"custom",custom})),
+  ].map(value=>JSON.stringify(value))])assert.deepEqual(parsePressureSettings(raw),defaultPressure);
+});
+
+test("map confirmed pen and touch pressure once, including the pending prefix, stationary marks and lift",()=>{
+  const pressureCurve:InkPressureCurve=[.1,.4,.7,.85,.95];
+  for(const device of ["pen","touch"] as const)for(const brushVersion of [1,2] as const){
+    const tool=new InkInput(),options={...finger,pressureCurve,brush:{...opts.brush,brushVersion}};
+    tool.down(pointer(1,device,0,0,0),options);
+    tool.move(1,[{at:pt(0),pressure:.5}]);
+    assert.deepEqual(tool.draft!.samples.map(s=>s[2]),[.5,.5]);
+    const samples=[.25,.5,.75,NaN,2,1,0].map((pressure,i)=>({at:pt(i+1),pressure,timeStamp:100+i}));
+    tool.move(1,samples,"raw");
+    assert.deepEqual(tool.move(1,samples),[]);
+    const preview=structuredClone(tool.draft!);
+    assert.deepEqual(preview.samples.map(s=>s[2]),[.1,.7,.4,.7,.85,.85,.85,.95,.1]);
+    const result=settled(tool.up(1,pt(8)));
+    assert.deepEqual(result.samples.slice(0,-1),preview.samples);
+    assert.equal(result.samples.at(-1)![2],.1);
+    assert.equal(result.brushVersion,brushVersion);
+    assert(validInkGeometry(result));
+    assert(!("pressureCurve" in result));
+  }
+  for(const device of ["pen","touch","mouse"] as const){
+    const input=new InkInput();
+    input.down(pointer(1,device,0,0,.5),{...finger,pressureCurve});
+    input.move(1,[0,undefined,NaN,.5,device==="mouse"?.8:0].map((pressure,x)=>({at:pt(x+1),pressure})));
+    assert(settled(input.up(1)).samples.every(s=>s[2]===.5));
+  }
+});
+
+test("a flat pressure span still repaints a stationary prefix and the fixed preset ignores pen force",()=>{
+  const input=new InkInput();
+  input.down(pointer(1,"pen",0),{...opts,pressureCurve:[0,.8,.8,.8,1]});
+  assert.deepEqual(kinds(input.move(1,[{at:pt(0),pressure:.25}])),["stroke-update"]);
+  assert.deepEqual(settled(input.up(1)).samples,[[0,0,.8]]);
+  input.down(pointer(2,"pen",0,0,.1),{...opts,pressureCurve:selectedCurve({...defaultPressure,mode:"fixed"})});
+  input.move(2,Array.from({length:100},(_,i)=>({at:pt(i+1),pressure:i%2 ? .3 : 1})));
+  const fixed=settled(input.up(2));
+  assert(fixed.samples.length<100,"fixed width still compacts a straight line");
+  assert(inkPoints(fixed).every(p=>p.radius===opts.brush.baseWidth/2));
+});
+
+test("middle pan resumes with raw device pressure and retains the curve chosen at pen down",()=>{
+  const pressureCurve:InkPressureCurve=[0,.4,.7,.9,1],mouse=pointer(3,"mouse",20,0,.5,false);
+  for(const offset of [0,10]){
+    const input=new InkInput();
+    input.down(pointer(2,"pen",0,0,.25),{...opts,pressureCurve});
+    input.move(2,[{at:pt(10),pressure:.75}]);
+    input.beginPan(mouse);
+    input.endPan(mouse,{...opts,camera:{...opts.camera,offset:pt(offset)},pressureCurve:linearPressure});
+    input.move(2,[{at:pt(20),pressure:.5}]);
+    const [commit]=input.up(2,pt(24));assert(commit.kind==="stroke-commit");
+    assert.deepEqual(commit.stroke.samples.map(s=>s[2]),offset?[.9,.7,.7]:[.4,.9,.7,.7]);
+    if(offset)assert.deepEqual(commit.preceding![0].samples.map(s=>s[2]),[.4,.9]);
+  }
+});
+
+test("pressure first detected after a pan corrects the earlier pieces in both preview and commit",()=>{
+  const pressureCurve:InkPressureCurve=[.1,.4,.7,.9,1],mouse=pointer(3,"mouse",20,0,.5,false);
+  for(const when of ["resume","move","never"]){
+    const input=new InkInput(),expected=when==="never"?[.5]:[.1,.7];
+    input.down(pointer(2,"pen",0,0,0),{...opts,pressureCurve});
+    input.move(2,[{at:pt(0),pressure:.5}]);
+    input.beginPan(mouse);
+    if(when==="resume")input.move(2,[{at:pt(10),pressure:.25}]);
+    input.endPan(mouse,{...opts,camera:{...opts.camera,offset:pt(20)}});
+    if(when==="move")input.move(2,[{at:pt(10),pressure:.25}]);
+    const preview=input.preview;
+    assert(preview&&!("samples" in preview));
+    assert.deepEqual(preview[0].samples.map(s=>s[2]),when==="never"?[.5,.5]:expected);
+    const [commit]=input.up(2);assert(commit.kind==="stroke-commit");
+    assert.deepEqual(commit.preceding![0].samples.map(s=>s[2]),expected);
+    assert.equal(commit.stroke.samples.at(-1)![2],when==="never" ? .5 : .4);
+  }
 });
 
 test("ordered batches preserve pressure-only moves, ignore duplicate points, and never use zero release pressure",()=>{

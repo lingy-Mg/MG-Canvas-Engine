@@ -512,14 +512,80 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
   box-shadow:0 18px 60px var(--shadow-lg)
 }
 .workspace-dialog::backdrop{background:rgb(23 22 20 / .42)}
-.shortcut-entry{
+:is(.shortcut-entry,.pressure-entry){
   width:100%;min-height:36px;display:flex;align-items:center;gap:8px;padding:4px 0;
   font-weight:500;border:0;border-radius:6px;background:transparent
 }
-.shortcut-entry .ui-icon,.shortcut-entry span{color:var(--muted)}
-.shortcut-entry span{margin-inline-start:auto;font-size:12px}
-.shortcut-entry span::after{content:"›";font-size:17px;margin-inline-start:7px}
-.shortcut-entry:hover{background:var(--hover)}
+:is(.shortcut-entry,.pressure-entry) :is(.ui-icon,span){color:var(--muted)}
+:is(.shortcut-entry,.pressure-entry) span{margin-inline-start:auto;font-size:12px}
+:is(.shortcut-entry,.pressure-entry) span::after{content:"›";font-size:17px;margin-inline-start:7px}
+:is(.shortcut-entry,.pressure-entry):hover{background:var(--hover)}
+.phone-settings-list .pressure-entry{min-height:58px;padding:6px 13px;font-size:14px}
+#pressure-settings{
+  width:min(512px,calc(100vw - 24px));padding:16px 20px;user-select:none;
+  color:var(--text);font-variant-numeric:tabular-nums
+}
+#pressure-settings .overlay-heading{margin-bottom:14px}
+#pressure-settings h2{font-size:17px}
+.pressure-modes{display:grid;grid-template-columns:repeat(6,1fr);gap:4px}
+.pressure-modes button,.pressure-pad button{
+  background:transparent;border:1px solid transparent;border-radius:8px;min-height:34px;color:var(--secondary);
+  padding:4px;font-size:13px
+}
+.pressure-modes button{background:var(--well)}
+.pressure-modes button:hover,.pressure-pad button:not(:disabled):hover{background:var(--hover)}
+.pressure-modes button[aria-pressed=true]{
+  color:var(--accent-ink);border-color:var(--accent-line);background:var(--soft);font-weight:650
+}
+#pressure-settings .pressure-description{font-size:12px;color:var(--muted);margin:8px 0 14px}
+.pressure-chart{background:var(--well);border-radius:12px;padding:12px}
+.pressure-row{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;color:var(--muted)}
+.pressure-row strong{color:var(--head);font-size:13px;font-weight:600}
+.pressure-chart strong{color:var(--accent-ink)}
+.pressure-plot{position:relative;height:clamp(120px,22dvh,180px);margin:24px 16px 31px 44px;font-size:11px;color:var(--muted)}
+.pressure-plot svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible;fill:none;pointer-events:none}
+.pressure-plot :is(path,polyline){vector-effect:non-scaling-stroke;stroke:var(--line)}
+.pressure-plot path+path{stroke:var(--muted);opacity:.6}
+.pressure-plot polyline{stroke:var(--focus);stroke-width:2.5;stroke-linejoin:round}
+.pressure-x,.pressure-y{position:absolute;pointer-events:none}
+.pressure-x{top:calc(100% + 14px);transform:translateX(-50%)}
+.pressure-y{right:calc(100% + 14px);transform:translateY(50%)}
+.pressure-plot button{
+  position:absolute;width:44px;height:44px;transform:translate(-50%,50%);display:grid;place-items:center;
+  border:0;background:transparent;padding:0;cursor:ns-resize;border-radius:50%;touch-action:none
+}
+.pressure-plot button::before{
+  content:"";width:10px;height:10px;background:var(--surface);border:2px solid var(--focus);border-radius:50%
+}
+.pressure-plot button[data-active=true]::before{
+  background:var(--focus);box-shadow:0 0 0 5px color-mix(in srgb,var(--focus) 16%,transparent)
+}
+.pressure-live{
+  position:absolute;transform:translate(-50%,50%);border-radius:50%;width:16px;height:16px;pointer-events:none;
+  border:2px solid var(--surface);background:var(--focus);box-shadow:0 0 0 5px color-mix(in srgb,var(--focus) 24%,transparent)
+}
+.pressure-pad{margin-top:10px}
+.pressure-pad button{color:var(--accent-ink);padding-inline:9px;margin-inline-end:-5px}
+.pressure-pad canvas{
+  display:block;width:100%;height:clamp(88px,15dvh,128px);color:var(--head);background:var(--well);
+  border-radius:12px;touch-action:none;cursor:crosshair
+}
+.pressure-footer{margin-top:14px}
+.pressure-footer .button{flex:none}
+@media(max-width:450px){
+  #pressure-settings{padding:12px}
+  .pressure-modes{grid-template-columns:repeat(3,1fr)}
+  .pressure-chart{padding:10px}
+  .pressure-chart .pressure-row{flex-wrap:wrap;gap:4px}
+}
+@media(pointer:coarse){
+  .pressure-entry,.pressure-modes button,.pressure-pad button,.pressure-footer .button{min-height:44px}
+}
+@media(forced-colors:active){
+  .pressure-plot :is(path,polyline){stroke:CanvasText}
+  .pressure-plot button::before{border-color:ButtonText}
+  .pressure-modes button[aria-pressed=true]{outline:2px solid Highlight;outline-offset:-2px}
+}
 #shortcut-settings[open]{
   width:min(640px,calc(100vw - 24px));height:min(696px,calc(100dvh - 32px));max-height:calc(100dvh - 24px);
   display:flex;flex-direction:column;overflow:hidden;padding:18px 20px 12px

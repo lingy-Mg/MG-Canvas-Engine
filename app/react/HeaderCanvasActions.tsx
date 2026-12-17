@@ -1,4 +1,5 @@
 import {ShortcutEntry} from "./ShortcutSettings.tsx";
+import {PressureEntry} from "./PressureSettings.tsx";
 import {Control,useView,useWorkspace} from "./Controls.tsx";
 import {frameRates} from "../frame-pace.ts";
 import {placementLevels} from "../text-placement.ts";
@@ -97,6 +98,7 @@ export function CanvasPreferences({snap,desktop=false}:{snap:boolean;desktop?:bo
             <span className="frame-rate-control"><PlacementLevel/><HeaderGlyph name="chevron"/></span>
           </label>
           <CreationSettings/>
+          <PressureEntry/>
         </div>
   </>;
 }

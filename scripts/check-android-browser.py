@@ -144,6 +144,39 @@ def check_pen(page):
     pinch(page)
     page.locator("#phone-undo" if page.locator("#phone-undo").is_visible() else "#undo").click()
     assert canvas_tool(page, detail="full")["objects"] == before["objects"]
+
+    phone = page.locator("#phone-menu-open").is_visible()
+    if phone:
+        page.locator("#phone-menu-open").tap()
+        page.locator("#phone-menu-settings").tap()
+    else:
+        page.locator("#file-history summary").tap()
+        page.locator("#tablet-settings-open").tap()
+    entry = page.locator("#phone-menu .pressure-entry")
+    entry.tap()
+    panel = page.get_by_role("dialog", name="手写压感曲线")
+    panel.get_by_role("button", name="重压").tap()
+    middle = panel.get_by_role("slider").nth(2)
+    expect(middle).to_have_attribute("aria-valuenow", "27")
+    assert panel.evaluate("el=>el.scrollWidth<=el.clientWidth")
+    box = middle.bounding_box()
+    height = panel.locator(".pressure-plot").bounding_box()["height"]
+    for end in ("touchCancel", "touchEnd"):
+        for kind, offset in (("touchStart", 0), ("touchMove", -.2), (end, None)):
+            points = [] if offset is None else [{"x": box["x"]+box["width"]/2,
+                "y": box["y"]+box["height"]/2+offset*height, "id": 8}]
+            session.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": points})
+        expect(middle).to_have_attribute("aria-valuenow", "27" if end == "touchCancel" else "47")
+    assert page.evaluate("window.__MGCANVAS_ANDROID_BACK__()")
+    expect(panel).to_be_hidden()
+    expect(entry).to_contain_text("自定义")
+    for _ in range(2 if phone else 1):
+        assert page.evaluate("window.__MGCANVAS_ANDROID_BACK__()")
+    pen("mousePressed", 0, .25)
+    pen("mouseMoved", 25, .5)
+    pen("mouseReleased", 40, 0)
+    samples = canvas_tool(page, detail="full")["objects"][-1]["object"]["samples"]
+    assert samples[0][2] == .1 and samples[-1][2] == .47, samples
     session.detach()
 
 

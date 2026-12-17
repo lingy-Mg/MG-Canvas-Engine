@@ -13,6 +13,9 @@ from workspace_browser_controls import open_header_disclosure
 ROOT = Path(__file__).resolve().parents[1]
 HOOK = """(() => {
   const qa=window.inkQA={writes:0, errors:[], track:false};
+  document.addEventListener('pointerdown',event=>{
+    if(event.isTrusted&&event.pointerType==='mouse')qa.mouseId=event.pointerId;
+  },true);
   const put=IDBObjectStore.prototype.put;
   IDBObjectStore.prototype.put=function(...args){
     if(this.transaction.db.name==='mg-canvas-workspaces'){
@@ -84,6 +87,12 @@ def units(file):
     return [item for item in graph if item["path"] in needed]
 
 
+def dispatch_pen(session, kind, x, y, force):
+    session.send("Input.dispatchMouseEvent", {"type": kind, "x": x, "y": y, "force": force,
+                 "pointerType": "pen", "button": "none" if kind == "mouseMoved" else "left",
+                 "buttons": 0 if kind == "mouseReleased" else 1, "clickCount": 1})
+
+
 def pen_direct(page):
     canvas = page.locator("#canvas")
     session = page.context.new_cdp_session(page)
@@ -97,10 +106,8 @@ def pen_direct(page):
         assert data["ok"], data
         return data
 
-    def pen(kind, x, y, force, click_count=1):
-        session.send("Input.dispatchMouseEvent", {"type": kind, "x": x, "y": y, "force": force,
-                     "pointerType": "pen", "button": "none" if kind == "mouseMoved" else "left",
-                     "buttons": 0 if kind == "mouseReleased" else 1, "clickCount": click_count})
+    def pen(kind, x, y, force):
+        dispatch_pen(session, kind, x, y, force)
 
     page.locator("#tool-ink").click()
     page.locator("#ink-color").fill("#116677")
@@ -150,17 +157,91 @@ def pen_direct(page):
     assert page.locator("#tool-path").get_attribute("aria-pressed") == "true"
     page.keyboard.press("v")
 
-    # Hardware eraser uses the Pointer Events eraser flag independently of the dock.
+    # Chromium needs an active pen for capture. CDP only exposes the tip, so
+    # inject the eraser button flags for this contact on its way to the app.
     canvas.evaluate("""canvas => {
-      for (const [type,buttons] of [['pointerdown',32],['pointerup',0]]) {
-        canvas.dispatchEvent(new PointerEvent(type,{pointerType:'pen',pointerId:97,
-          button:5,buttons,clientX:310,clientY:310,bubbles:true,cancelable:true}));
-      }
+      canvas.addEventListener('pointerdown', e=>Object.defineProperties(e,
+        {button:{value:5},buttons:{value:32}}),{capture:true,once:true});
     }""")
+    pen("mousePressed", 310, 310, .2)
+    pen("mouseReleased", 310, 310, 0)
     assert len(read()["objects"]) == len(before["objects"]) - 1
     page.keyboard.press("Control+z")
     assert read()["objects"] == before["objects"]
+    pressure_controls(page, read, pen)
     session.detach()
+
+
+def pressure_controls(page, read, pen):
+    def settings(target):
+        open_header_disclosure(target, "diagnostics")
+        target.locator("#view-settings .pressure-entry").click()
+        panel = target.get_by_role("dialog", name="手写压感曲线")
+        expect(panel).to_be_visible()
+        return panel
+
+    before = read()
+    panel = settings(page)
+    expect(panel.get_by_role("button", name="默认", exact=True)).to_have_attribute("aria-pressed", "true")
+    panel.get_by_role("button", name="轻压").click()
+    pad = panel.locator("canvas").bounding_box()
+    x, y = pad["x"] + 40, pad["y"] + 42
+    pen("mousePressed", x, y, .25)
+    pen("mouseMoved", x + 30, y + 6, .75)
+    expect(panel.locator(".pressure-live")).to_be_visible()
+    pen("mouseReleased", x + 48, y + 9, 0)
+    report = panel.locator(".pressure-pad span")
+    expect(report).to_have_text("笔压 75% → 90%")
+    panel.get_by_role("button", name="重压").click()
+    expect(report).to_have_text("笔压 75% → 55%")
+    panel.get_by_role("button", name="清空").click()
+    expect(panel.get_by_role("button", name="清空")).to_be_disabled()
+    panel.get_by_role("button", name="轻压").click()
+    middle = panel.get_by_role("slider").nth(2)
+    box = middle.bounding_box()
+    x, y = box["x"] + box["width"]/2, box["y"] + box["height"]/2
+    height = panel.locator(".pressure-plot").bounding_box()["height"]
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x, y + height * .1)
+    expect(middle).to_have_attribute("aria-valuenow", "63")
+    page.keyboard.press("Escape")
+    page.mouse.up()
+    expect(middle).to_have_attribute("aria-valuenow", "73")
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x, y + height * .1)
+    page.mouse.up()
+    middle.press("ArrowUp")
+    expect(middle).to_have_attribute("aria-valuenow", "64")
+    expect(panel.get_by_role("button", name="自定义")).to_have_attribute("aria-pressed", "true")
+    page.keyboard.press("Escape")
+    expect(page.locator("#diagnostics-toggle")).to_be_focused()
+    assert read()["revision"] == before["revision"]
+    pen("mousePressed", 400, 400, .25)
+    pen("mouseMoved", 425, 405, .5)
+    pen("mouseReleased", 450, 405, 0)
+    after = read()
+    assert [s[2] for s in after["objects"][-1]["object"]["samples"]] == [.45, .64, .64]
+
+    # Another window inherits both the active mode and the editable curve.
+    other = page.context.new_page()
+    other.goto(page.url)
+    second = settings(other)
+    expect(second.get_by_role("slider").nth(2)).to_have_attribute("aria-valuenow", "64")
+    second.get_by_role("button", name="等宽").click()
+    expect(page.locator("#view-settings .pressure-entry span")).to_have_text("等宽")
+    pen("mousePressed", 500, 400, .25)
+    pen("mouseMoved", 525, 405, .75)
+    pen("mouseReleased", 550, 405, 0)
+    current = read()
+    assert current["objects"][:-1] == after["objects"]
+    assert all(s[2] == .5 for s in current["objects"][-1]["object"]["samples"])
+    second.get_by_role("button", name="自定义").click()
+    expect(second.get_by_role("slider").nth(2)).to_have_attribute("aria-valuenow", "64")
+    second.get_by_role("button", name="恢复默认").click()
+    expect(page.locator("#view-settings .pressure-entry span")).to_have_text("默认")
+    other.close()
 
 
 def mouse_pan(page):
@@ -240,22 +321,23 @@ def mouse_pan(page):
     page.locator("#ink-pen").click()
     frame()
     zoom=page.evaluate("inkQA.zoom")
-    def pen(kind,x,y,pressure):
-        page.locator("#canvas").evaluate("""(canvas,[kind,x,y,p])=>canvas.dispatchEvent(new PointerEvent(kind,{
-          pointerId:81,pointerType:'pen',isPrimary:true,clientX:x,clientY:y,pressure:p,button:kind==='pointermove'?-1:0,
-          buttons:kind==='pointerup'?0:1,bubbles:true,cancelable:true}))""",[kind,x,y,pressure])
-
+    page.locator("#canvas").evaluate("""canvas=>canvas.addEventListener('pointerdown',
+      e=>inkQA.penId=e.pointerId,{once:true})""")
     writes=page.evaluate("inkQA.writes")
-    pen("pointerdown",300,295,.2)
-    pen("pointermove",365,295,.8)
+    dispatch_pen(session,"mousePressed",300,295,.2)
+    dispatch_pen(session,"mouseMoved",365,295,.8)
     mouse("mousePressed",420,370,"middle",4)
     mouse("mouseMoved",480,400,"middle",4)
-    pen("pointermove",710,305,.3)
+    # CDP shares mouse button state across devices. Send just the concurrent
+    # pen move to the captured ID so the middle mouse button stays held.
+    page.locator("#canvas").evaluate("""canvas=>canvas.dispatchEvent(new PointerEvent('pointermove',{
+      pointerId:inkQA.penId,pointerType:'pen',isPrimary:true,button:-1,buttons:1,
+      clientX:710,clientY:305,pressure:.3,bubbles:true,cancelable:true}))""")
     page.wait_for_timeout(650)
     assert page.evaluate("inkQA.writes")==writes
     mouse("mouseReleased",480,400,"middle",0)
-    pen("pointermove",744,307,.9)
-    pen("pointerup",744,307,0)
+    dispatch_pen(session,"mouseMoved",744,307,.9)
+    dispatch_pen(session,"mouseReleased",744,307,0)
     split=project_payload(export())["document"]
     assert len(split["order"])==len(edited["order"])+2
     a,b=(split["objects"][k] for k in split["order"][-2:])

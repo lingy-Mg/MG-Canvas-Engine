@@ -185,7 +185,7 @@ export async function editorZoom(){
     for(const t of traces){
       const events=motions(t,zoom),count=t===traces[2]?2:160;
       const pointer=(type,{at})=>new PointerEvent(type,{clientX:rect.left+at.x,clientY:rect.top+at.y,
-        pointerType:"mouse",pointerId:7,button:type==="pointermove"?-1:0,buttons:type==="pointerup"?0:1,
+        pointerType:"mouse",pointerId:qa.mouseId,button:type==="pointermove"?-1:0,buttons:type==="pointerup"?0:1,
         pressure:type==="pointerup"?0:.5,isPrimary:true,bubbles:true,cancelable:true});
       el.dispatchEvent(pointer("pointerdown",events[0]));
       for(let i=1;i<events.length;i+=count){

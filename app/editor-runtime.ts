@@ -30,6 +30,7 @@ import type {VectorPath} from "../core/document.ts";
 import { InkInput } from "../features/ink-input.ts";
 import { eraserHitsInk } from "../features/ink.ts";
 import { inkToolbar } from "./ink-toolbar.ts";
+import {parsePressureSettings,pressureStorageKey,selectedCurve} from "./ink-pressure.ts";
 import {Shortcuts,shortcutStorageKey} from "./shortcuts.ts";
 import {scope as keyScope,type ShortcutScope} from "./shortcut-commands.ts";
 import type { InkAction,InkPointer } from "../features/ink-input.ts";
@@ -292,6 +293,9 @@ let menuDrop:ConnectionDrop|undefined;
 const mind = new MindMapInput(editor,targetAt,startTopic,topicAppearanceMap,id=>motion.topics.liveRows(id));
 editor.onMarqueeCommit=()=>mind.reset();
 const ink=new InkInput();
+listen(window,"storage",event=>{
+  if(event.key===pressureStorageKey||event.key===null)ui.inkPressure.set(parsePressureSettings(event.newValue));
+});
 const paths=new PathInput(editor);
 let inkArmed=false,fingerInk=false,inkGeneration:symbol|undefined;
 const inkTools=inkToolbar(ui,focusCanvas=>{updateChrome();if(focusCanvas)canvas.focus({preventScroll:true});});
@@ -1324,7 +1328,8 @@ function updateChrome() {
     editor.pathTransforming?(editor.pathGestureHint??""):
     editor.rotating&&box?`旋转 ${Math.round(box.rotation*180/Math.PI)}° · Shift 每 15° 吸附 · Esc 取消`:
     ink.panning?"中键平移中 · 松开继续书写":
-    inkArmed?(ink.erasing||inkTools.eraser?"划过笔迹即可擦除整笔"+keyHint("cancel","取消"):"压感随轻重，普通输入使用所选线宽")+" · 中键平移 · "+(fingerInk?"单指书写，双指缩放":"手指平移/缩放"):
+    inkArmed?(ink.erasing||inkTools.eraser?"划过笔迹即可擦除整笔"+keyHint("cancel","取消"):
+      ui.inkPressure.read().mode==="fixed"?"等宽书写，可在设置中调整压感":"压感随轻重，普通输入使用所选线宽")+" · 中键平移 · "+(fingerInk?"单指书写，双指缩放":"手指平移/缩放"):
     mind.armed?"点画布放置脑图，或粘贴导入缩进文本":
     scope?.layout==="matrix"?"点空单元格输入 · 点行标题改名"+keyHint("mind-edit","修改主题"):
     mind.active&&topic?.id===map?.rootId?"点 + 添加分支 · 直接输入改名 · 拖动根节点移动整图":
@@ -1398,6 +1403,7 @@ let holdingExitImages=false;
 let paintedLayout:ReadonlyMap<Id,BoardObject>|undefined;
 let previousTopics:typeof editor.selectedTopics|undefined;
 let previousSelection:readonly string[]|undefined,previousLocks=-1,previousVisibility=-1;
+cleanups.push(ui.inkPressure.subscribe(()=>{if(inkArmed)updateChrome();}));
 cleanups.push(ui.shortcuts.subscribe(()=>{
   // Refresh mounted property hints without rebuilding a live property draft.
   for(const button of propertyHost.querySelectorAll<HTMLElement>("[data-arrange]")){
@@ -2332,7 +2338,7 @@ function inkDown(event:PointerEvent):boolean{
     editor.resetPointers();
   }
   const pointer:InkPointer={id,device,at:local(event),primaryTip:event.button===0||hardwareEraser,pressure:event.pressure,timeStamp:event.timeStamp};
-  applyInkActions(ink.down(pointer,{camera:editor.camera,fingerInk,
+  applyInkActions(ink.down(pointer,{camera:editor.camera,fingerInk,pressureCurve:selectedCurve(ui.inkPressure.read()),
     brush:inkTools.brush(),eraserDiameterCss:eraser?inkTools.eraserDiameter:undefined}));
   if(ink.owns(id)){
     if(device!=="touch")canvas.focus({preventScroll:true});

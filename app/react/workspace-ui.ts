@@ -1,4 +1,5 @@
 import {loadShortcuts} from "../shortcuts.ts";
+import {loadPressureSettings} from "../ink-pressure.ts";
 import type {ShortcutPlatform} from "../shortcut-commands.ts";
 import type {FrameMeterView} from "../frame-meter.ts";
 import type {CSSProperties,ReactNode} from "react";
@@ -36,6 +37,8 @@ type AndroidMenuPage="menu"|"settings"|"tablet-settings";
 export class WorkspaceUI {
   readonly shortcuts:ViewState<ReturnType<typeof loadShortcuts>>;
   readonly shortcutDialog=new ViewState(false);
+  readonly inkPressure=new ViewState(loadPressureSettings());
+  readonly pressureDialog=new ViewState(false);
   constructor(platform:ShortcutPlatform="web"){this.shortcuts=new ViewState(loadShortcuts(platform));}
   readonly shareButton=new ViewState<{caption:string;active?:boolean;panel?:ReactNode}>({caption:"共享"});
   readonly frameMeter=new ViewState<FrameMeterView|undefined>(undefined);
