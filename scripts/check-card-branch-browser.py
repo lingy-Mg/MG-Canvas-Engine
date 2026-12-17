@@ -722,23 +722,19 @@ def check(page, url, shots=None):
     # Exported paper keeps its fill and excludes the empty in-editor hint.
     png=page.context.new_page()
     try:
-        worker_url=page.url.rsplit("/",1)[0]+"/empty-card-export.html"
-        png.route(worker_url,lambda route:route.fulfill(content_type="text/html",body=
-            '<canvas id="png-canvas"></canvas><a id="png-download"></a><output id="status"></output>'
-            '<script type="application/json" id="mgcanvas-project"></script><script type="application/json" id="png-options"></script>'))
-        png.goto(worker_url)
-        png.evaluate("""async ([wire,id])=>{
-          document.querySelector('#mgcanvas-project').textContent=wire;
-          document.querySelector('#png-options').textContent=JSON.stringify({id,scale:1});
-          await import('./png-download.js');
-        }""",[page.evaluate("projectWire"),document["id"]])
+        template=(Path(__file__).resolve().parents[1]/"dist/ai-render.html").read_text(encoding="utf-8")
+        wire=page.evaluate("projectWire").replace("<","\\u003c")
+        options=json.dumps({"id":document["id"],"scale":1}).replace("<","\\u003c")
+        inputs=(f'<script type="application/json" id="mgcanvas-project">{wire}</script>'
+                f'<script type="application/json" id="png-options">{options}</script>')
+        png.set_content(template.replace("<!-- mgcanvas-input -->",inputs,1))
         png.wait_for_function("document.querySelector('#status').textContent.length>0")
         exported=json.loads(png.locator("#status").inner_text())
         assert exported["ok"],exported
         assert png.evaluate("""async([item,offset])=>{
-          const png=await (await fetch(document.querySelector('#png-download').href)).blob();
-          const bitmap=await createImageBitmap(png),canvas=document.createElement('canvas');canvas.width=bitmap.width;canvas.height=bitmap.height;
-          const ctx=canvas.getContext('2d');ctx.drawImage(bitmap,0,0);bitmap.close();
+          const image=new Image();image.src=document.querySelector('#png-download').href;await image.decode();
+          const canvas=document.createElement('canvas');canvas.width=image.naturalWidth;canvas.height=image.naturalHeight;
+          const ctx=canvas.getContext('2d');ctx.drawImage(image,0,0);
           const data=ctx.getImageData(Math.round(offset.x+item.at.x+12),Math.round(offset.y+item.at.y+12),item.width-24,item.height-24).data;
           const rgb=parseInt(item.fill.slice(1),16),paper=[rgb>>16,(rgb>>8)&255,rgb&255,255];
           return data.every((value,index)=>value===paper[index%4]);
