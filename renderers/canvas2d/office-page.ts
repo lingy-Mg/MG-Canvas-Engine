@@ -8,7 +8,8 @@ function columnLabel(index:number){
   return title;
 }
 
-export async function drawOfficePage(page:OfficePage,width:number,aspect:number){
+export async function drawOfficePage(page:OfficePage,width:number,aspect:number,signal:AbortSignal){
+  signal.throwIfAborted();
   const w={paper:600,slide:800,grid:720}[page.kind],h=w/aspect;
   const scale=previewScale(w,h,width),canvas=document.createElement("canvas");
   canvas.width=Math.ceil(w*scale);canvas.height=Math.ceil(h*scale);
@@ -29,6 +30,7 @@ export async function drawOfficePage(page:OfficePage,width:number,aspect:number)
     const {picture,lines}=page;
     if(picture){
       const bitmap=await createImageBitmap(picture);
+      if(signal.aborted){bitmap.close();canvas.width=canvas.height=0;signal.throwIfAborted();}
       const x=lines.length?400:0,k=Math.min((w-x)/bitmap.width,h/bitmap.height);
       const bw=bitmap.width*k,bh=bitmap.height*k;
       c.drawImage(bitmap,x+(w-x-bw)/2,(h-bh)/2,bw,bh);bitmap.close();

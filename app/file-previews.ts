@@ -1,6 +1,6 @@
 import {worldToLocal} from "../core/geometry.ts";
 import type {BoardDocument,Id} from "../core/document.ts";
-import type {Box,Point} from "../core/geometry.ts";
+import type {Box,Point,Rect} from "../core/geometry.ts";
 import {clampScroll,pageLayout,previewFormat,type PreviewFormat} from "../features/file-preview.ts";
 import type {AssetVault} from "../features/image-assets.ts";
 import type {PageBitmap,PreviewSource} from "../platform/preview-source.ts";
@@ -9,24 +9,46 @@ import type {DrawGroup,Scene} from "../scene/board.ts";
 
 export type FilePosition=Readonly<{id:Id;assetId:Id;position:number}>;
 type Entry={
-  id:Id;idle?:ReturnType<typeof setTimeout>;assetId:Id;format:PreviewFormat;box:Box;position:number;controller:AbortController;
+  id:Id;assetId:Id;format:PreviewFormat;box:Box;position:number;controller:AbortController;
   source?:PreviewSource;pages:Map<number,PageBitmap|null>;width:number;busy?:boolean;error?:string;
 };
 type Hit={entry:Entry;layout:ReturnType<typeof pageLayout>;track:boolean;y:number};
 type Drag={id:number;type:string;current:Point;entry:Entry;start:Point;factor:number;position:number};
-const MAX_READERS=12,MAX_JOBS=2,OFFSCREEN_MS=1800;
+const MAX_READERS=12,MAX_JOBS=2;
+
+// Scene queries also include selected objects and a margin around the viewport.
+// Test the preview itself on both sets of axes, including rotated groups.
+function inView(box:Box,{min,max}:Rect,scale:number){
+  if(box.width*scale<48||max.x<=min.x||max.y<=min.y)return false;
+  if(!box.rotation)return box.at.x<max.x&&box.at.x+box.width>min.x&&box.at.y<max.y&&box.at.y+box.height>min.y;
+  const a=box.width/2,b=box.height/2,w=(max.x-min.x)/2,h=(max.y-min.y)/2;
+  const x=box.at.x+a-min.x-w,y=box.at.y+b-min.y-h;
+  const c=Math.cos(box.rotation),s=Math.sin(box.rotation),u=Math.abs(c),v=Math.abs(s);
+  return Math.abs(x)<w+a*u+b*v&&Math.abs(y)<h+a*v+b*u&&
+    Math.abs(x*c+y*s)<a+w*u+h*v&&Math.abs(y*c-x*s)<b+w*v+h*u;
+}
+
+// The PSD reader owns its ImageBitmap and closes it on abort. Page canvases
+// belong to this cache and can release their backing stores immediately.
+function discard(page:PageBitmap|null){
+  if(page&&!("close" in page))page.width=page.height=0;
+}
+function discardPages(entry:Entry){
+  for(const page of entry.pages.values())discard(page);
+  entry.pages.clear();
+}
 
 const failure=(format:PreviewFormat)=>format==="ai"?"无法预览，请用 AI 另存为 PDF 兼容文件":
   format==="psd"?"无法读取 PSD 合成图，可下载原件":"无法预览此文件，可下载原件";
 
 async function readFile(entry:Entry,vault:AssetVault){
   const {format,controller:{signal}}=entry;
+  const design=format==="ai"||format==="pdf"||format==="psd";
+  const reader=design?await import("../platform/design-preview.ts"):undefined;
+  signal.throwIfAborted();
   const file=vault.get(entry.assetId);
   if(!file)throw new Error();
-  if(format==="ai"||format==="pdf"||format==="psd"){
-    const {openDesignPreview}=await import("../platform/design-preview.ts");
-    return openDesignPreview(format,file.bytes,signal);
-  }
+  if(design)return reader!.openDesignPreview(format,file.bytes,signal);
   return openOfficePreview(format,file.bytes,signal);
 }
 
@@ -59,7 +81,7 @@ export class FilePreviews{
     const entry=this.active.get(id);
     if(entry?.assetId===assetId&&entry.position!==position){
       entry.position=position;
-      if(entry.idle===undefined)this.refresh();
+      this.refresh();
     }
     return true;
   }
@@ -67,24 +89,37 @@ export class FilePreviews{
     if(value.position)this.positions.set(value.id,value);else this.positions.delete(value.id);
   }
   private release(entry:Entry){
-    clearTimeout(entry.idle);
-    entry.controller.abort();
-    if(this.drag?.entry===entry)this.drag=undefined;
     this.active.delete(entry.id);
+    entry.controller.abort();
+    entry.source=undefined;
+    discardPages(entry);
+    if(this.drag?.entry===entry)this.drag=undefined;
+  }
+  suspend(){
+    for(const entry of this.active.values())this.release(entry);
   }
   clear(){
-    for(const entry of this.active.values())this.release(entry);
-    this.drag=undefined;this.active.clear();this.positions.clear();this.vault=undefined;
+    this.suspend();this.positions.clear();this.vault=undefined;
   }
-  sync(scene:Scene,doc:BoardDocument,vault:AssetVault,scale:number){
+  hasVisible(scene:Scene,view:Rect,scale:number){
+    return scene.some(({filePreview})=>filePreview&&inView(filePreview,view,scale));
+  }
+  /** Cached and partial paints only need to inspect the open readers, never the full scene. */
+  cull(view:Rect,scale:number,lookup:(id:Id)=>DrawGroup|undefined){
+    for(const entry of this.active.values()){
+      const box=lookup(entry.id)?.filePreview;
+      if(!box||!inView(box,view,scale))this.release(entry);
+    }
+  }
+  sync(scene:Scene,doc:BoardDocument,vault:AssetVault,scale:number,view:Rect){
     if(this.vault&&this.vault!==vault)this.clear();
     this.vault=vault;
-    if(!this.active.size&&!scene.some(group=>group.filePreview))return;
+    if(!this.active.size&&!this.hasVisible(scene,view,scale))return;
     const keep=new Set<Id>();
     // Prioritize the topmost files, including the one just dropped.
     for(let i=scene.length-1;i>=0&&keep.size<MAX_READERS;i--){
       const {id,filePreview:box}=scene[i];
-      if(!box||box.width*scale<48)continue;
+      if(!box||!inView(box,view,scale))continue;
       const file=doc.objects[id];
       if(file?.kind!=="attachment")continue;
       const format=previewFormat(file.name);
@@ -99,22 +134,12 @@ export class FilePreviews{
         entry={id,assetId:file.assetId,format,box,position,controller:new AbortController(),pages:new Map(),width};
         this.active.set(id,entry);
       }
-      if(entry.idle!==undefined){clearTimeout(entry.idle);entry.idle=undefined;}
       entry.box=box;
       if(width>entry.width&&format!=="psd"&&!entry.busy){
-        entry.width=width;entry.pages.clear();
+        entry.width=width;discardPages(entry);
       }
     }
-    for(const [id,entry] of this.active){
-      if(keep.has(id))continue;
-      if(this.drag?.entry===entry)this.drag=undefined;
-      // A brief trip across a viewport edge should not recreate a PDF worker.
-      // Idle readers share the same hard cap as visible readers.
-      const item=doc.objects[id];
-      if(this.active.size>MAX_READERS||item?.kind!=="attachment"||item.assetId!==entry.assetId||entry.error){
-        this.release(entry);
-      }else if(entry.idle===undefined)entry.idle=setTimeout(()=>this.release(entry),OFFSCREEN_MS);
-    }
+    for(const [id,entry] of this.active)if(!keep.has(id))this.release(entry);
     this.fill();
   }
 
@@ -123,18 +148,20 @@ export class FilePreviews{
     if(!vault)return;
     for(const [id,entry] of this.active){
       if(this.running>=MAX_JOBS)return;
-      if(entry.busy||entry.error||entry.idle!==undefined)continue;
+      if(entry.busy||entry.error)continue;
       let index:number|undefined;
       if(entry.source){
         const {first,last}=pageLayout(entry.box,entry.source,entry.position);
-        for(const key of entry.pages.keys())if(key<first||key>last)entry.pages.delete(key);
+        for(const [key,page] of entry.pages)if(key<first||key>last){
+          discard(page);entry.pages.delete(key);
+        }
         for(let i=first;i<=last;i++)if(!entry.pages.has(i)){index=i;break;}
         if(index===undefined)continue;
       }
       entry.busy=true;this.running++;
       void this.load(entry,vault,index).finally(()=>{
         entry.busy=false;this.running--;
-        if(this.active.get(id)===entry&&entry.idle===undefined)this.refresh();
+        if(this.active.get(id)===entry)this.refresh();
         this.fill();
       });
     }
@@ -150,8 +177,15 @@ export class FilePreviews{
     });
     const timeout=setTimeout(()=>controller.abort(),20000);
     try{
-      if(index===undefined)entry.source=await Promise.race([readFile(entry,vault),stopped]);
-      else entry.pages.set(index,await Promise.race([entry.source!.render(index,entry.width),stopped]));
+      if(index===undefined){
+        const source=await Promise.race([readFile(entry,vault),stopped]);
+        if(!signal.aborted)entry.source=source;
+      }else{
+        const render=entry.source!.render(index,entry.width).then(page=>{
+          if(signal.aborted)discard(page);else entry.pages.set(index,page);
+        });
+        await Promise.race([render,stopped]);
+      }
     }catch{
       if(index===undefined||controller.signal.aborted){
         entry.error=failure(entry.format);entry.source=undefined;controller.abort();

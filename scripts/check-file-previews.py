@@ -75,6 +75,7 @@ def check(page, desktop):
       const draw = CanvasRenderingContext2D.prototype.drawImage;
       CanvasRenderingContext2D.prototype.drawImage = function (source, ...rest) {
         if (this.canvas.id === "canvas" && source instanceof OffscreenCanvas) panCopies++;
+        if (this.canvas.id === "canvas" && source instanceof HTMLCanvasElement) window.lastPage = source;
         return draw.call(this, source, ...rest);
       };
       const fill = CanvasRenderingContext2D.prototype.fillText;
@@ -152,24 +153,35 @@ def check(page, desktop):
     page.mouse.wheel(0, 3000)
     color(214, 66, 31)
     assert state()["viewport"] == before["viewport"] and state()["revision"] == before["revision"]
-    # A single attachment should use the moving bitmap too. Pan it offscreen and back.
+    # The selected attachment leaves the viewport during a cached pan. Its page
+    # must be released before the pan stops, even if the selection stays active.
     workers = []
     page.on("worker", lambda worker: workers.append(worker))
     page.wait_for_timeout(200)
-    copies = canvas.evaluate("""async c=>{
+    assert len(page.workers) == 1
+    pan = """async (c,steps)=>{
         const box=c.getBoundingClientRect();
         window.panCopies=0;
-        for(let i=0;i<40;i++){
-          c.dispatchEvent(new WheelEvent("wheel",{clientX:box.x+40,clientY:box.y+60,
-            deltaX:i<20?45:-45,bubbles:true,cancelable:true}));
-          await new Promise(requestAnimationFrame);
-          if(i===19)await new Promise(resolve=>setTimeout(resolve,200));
+        for(const count of steps){
+          for(let i=0;i<Math.abs(count);i++){
+            c.dispatchEvent(new WheelEvent("wheel",{clientX:box.x+40,clientY:box.y+60,
+              deltaX:Math.sign(count)*45,bubbles:true,cancelable:true}));
+            await new Promise(requestAnimationFrame);
+          }
         }
-        return window.panCopies;
-    }""")
-    page.wait_for_timeout(200)
+        return [panCopies,lastPage.width,lastPage.height];
+    }"""
+    copies, w, h = canvas.evaluate(pan, [32])
+    assert copies >= 20 and w == h == 0, (copies, w, h)
+    page.wait_for_timeout(250)
+    assert not page.workers and not workers
+    # Passing through the file again should not reopen it until motion stops.
+    canvas.evaluate(pan, [-32, 32])
+    page.wait_for_timeout(250)
+    assert not page.workers and not workers
+    canvas.evaluate(pan, [-32])
     color(214, 66, 31)
-    assert copies >= 20 and not workers, (copies, len(workers))
+    assert len(workers) == len(page.workers) == 1
     assert state()["viewport"] == before["viewport"]
     canvas.hover(position=at(391, 406))
     page.mouse.down()
@@ -249,4 +261,4 @@ if __name__ == "__main__":
             raise
         finally:
             browser.close()
-    print("File previews, local scrolling, undo, download, reopening and unsupported files verified.")
+    print("File previews, scrolling, offscreen disposal, worker restart, undo, download and reopening verified.")

@@ -164,7 +164,8 @@ export async function officePages(format:OfficeFormat,bytes:Uint8Array,signal:Ab
 
 export async function openOfficePreview(format:OfficeFormat,bytes:Uint8Array,signal:AbortSignal):Promise<PreviewSource>{
   const pages=await officePages(format,bytes,signal);
+  signal.throwIfAborted();
   if(!pages.length)throw new Error();
   const aspect={paper:600/840,slide:800/450,grid:720/488}[pages[0].kind];
-  return {count:pages.length,aspect,render:(index,width)=>drawOfficePage(pages[index],width,aspect)};
+  return {count:pages.length,aspect,render:(index,width)=>drawOfficePage(pages[index],width,aspect,signal)};
 }

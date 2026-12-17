@@ -44,13 +44,16 @@ export async function openDesignPreview(format:"ai"|"pdf"|"psd",bytes:Uint8Array
   const task=getDocument({data:bytes,worker,verbosity:0,enableXfa:false,useWorkerFetch:false,useWasm:false,
     disableWorkerRendering:true,BinaryDataFactory:LocalPdfData,maxImageSize:24_000_000,canvasMaxAreaInBytes:32*1024*1024});
   signal.addEventListener("abort",()=>{
-    const kill=()=>{worker.destroy();port.terminate();};
-    const timer=setTimeout(kill,1000);
-    void task.destroy().catch(()=>{}).finally(()=>{clearTimeout(timer);if(!worker.destroyed)kill();});
+    // PDF.js normally acknowledges destruction and releases document fonts.
+    // Bound shutdown even when a busy or unresponsive worker cannot reply.
+    const kill=()=>{if(!worker.destroyed)worker.destroy();port.terminate();};
+    const timer=setTimeout(kill,50);
+    void task.destroy().catch(()=>{}).finally(()=>{clearTimeout(timer);kill();});
   },{once:true});
   const pdf=await Promise.race([task.promise,new Promise<never>((_,reject)=>{
     port.onerror=reject;
   })]);
+  signal.throwIfAborted();
   const first=await pdf.getPage(1),size=first.getViewport({scale:1});
   previewScale(size.width,size.height,1);
   return {count:pdf.numPages,aspect:size.width/size.height,async render(index,width){
@@ -60,7 +63,7 @@ export async function openDesignPreview(format:"ai"|"pdf"|"psd",bytes:Uint8Array
     const canvas=document.createElement("canvas");
     canvas.width=Math.max(1,Math.ceil(viewport.width));canvas.height=Math.max(1,Math.ceil(viewport.height));
     const job=page.render({canvas,viewport});
-    const cancel=()=>job.cancel();
+    const cancel=()=>{job.cancel();canvas.width=canvas.height=0;};
     signal.addEventListener("abort",cancel,{once:true});
     try{await job.promise;return canvas;}
     finally{signal.removeEventListener("abort",cancel);page.cleanup();}

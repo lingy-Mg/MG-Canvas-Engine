@@ -16,6 +16,7 @@ import {resizable,resizeObject,rotatable} from "../session/resize.ts";
 
 const encode=(text:string)=>new TextEncoder().encode(text);
 const camera={offset:{x:0,y:0},zoom:1};
+const viewport={min:{x:0,y:0},max:{x:1200,y:900}};
 
 test("file frames keep original bytes and stack as one undoable import, including unknown files",async()=>{
   const editor=new EditorSession(demo,camera),vault=new AssetVault();
@@ -97,7 +98,7 @@ test("leaving a board cancels unfinished previews without stale redraws or chang
   const revision=editor.history.revision,scene=buildScene(editor.doc,undefined,editor.selectedIds);
   let calls=0;
   const previews=new FilePreviews(()=>calls++);
-  previews.sync(scene,editor.doc,vault,1);
+  previews.sync(scene,editor.doc,vault,1,viewport);
   assert(previews.frame(scene[0].id));
   previews.clear();
   await new Promise(resolve=>setImmediate(resolve));
@@ -119,33 +120,69 @@ function previewBoard(){
   return {editor,vault,doc,scene,point};
 }
 
-test("offscreen file positions survive reader eviction, reuse brief pans and respect original asset identity",async t=>{
-  t.mock.timers.enable({apis:["setTimeout"]});
+test("leaving the viewport immediately releases readers and canvases but retains shared positions",async()=>{
   const {editor,vault,doc,scene,point}=previewBoard(),revision=editor.history.revision;
-  const files=new FilePreviews(()=>{});
+  let updates=0;
+  const files=new FilePreviews(()=>updates++);
   assert(files.receive(doc,point(0,.4)));
   assert(files.receive(doc,point(1,.75)));
   for(const bad of [point(0,NaN),point(0,1.1),point(0,-.2),{...point(0,.2),assetId:point(1,0).assetId}])
     assert.equal(files.receive(doc,bad),false);
-  files.sync(scene,doc,vault,1);
+  files.sync(scene,doc,vault,1,viewport);
   await new Promise(resolve=>setImmediate(resolve));
   const first=files.frame(scene[0].id)!;
   assert.equal(first.position,.4);
   assert.equal(files.frame(scene[1].id)?.position,.75);
-  files.sync([],doc,vault,1);
-  t.mock.timers.tick(400);
-  files.sync(scene,doc,vault,1);
-  assert.equal(files.frame(scene[0].id),first);
-  files.sync([],doc,vault,1);
-  t.mock.timers.tick(2000);
+  const canvas={width:384,height:512} as HTMLCanvasElement;
+  first.pages.set(0,canvas);
+  // A cached pan has no fresh scene query. A selected file can still be in its margin.
+  const edge={min:{x:first.box.at.x+first.box.width,y:0},max:{x:1000,y:900}};
+  files.cull(edge,1,id=>scene.find(group=>group.id===id));
   assert(first.controller.signal.aborted);
+  assert.equal(first.source,undefined);
+  assert.equal(first.pages.size,0);
+  assert.deepEqual([canvas.width,canvas.height],[0,0]);
   assert.equal(files.hasFrames,false);
+  const before=updates;
   assert(files.receive(doc,point(0,.9)));
-  files.sync(scene,doc,vault,1);
+  files.sync(scene,doc,vault,1,edge);
+  assert.equal(files.hasFrames,false);
+  assert.equal(updates,before);
+  files.sync(scene,doc,vault,1,viewport);
+  assert.notEqual(files.frame(scene[0].id),first);
   assert.equal(files.frame(scene[0].id)?.position,.9);
+  files.suspend();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(updates,before);
+  assert.equal(files.hasFrames,false);
+  assert.deepEqual(files.snapshot(doc),[point(0,.9),point(1,.75)]);
   assert.equal(editor.history.revision,revision);
   files.clear();
   assert.deepEqual(files.snapshot(doc),[]);
+});
+
+test("only visible preview pixels open a reader, even with selection, rotation or small zoom",()=>{
+  const {doc,scene,vault}=previewBoard();
+  const files=new FilePreviews(()=>{});
+  const group=scene[0],box=group.filePreview!;
+  let reads=0;
+  const get=vault.get.bind(vault);
+  vault.get=id=>{reads++;return get(id);};
+  // Only the title can be seen. The preview itself begins at the lower edge.
+  files.sync([group],doc,vault,1,{min:{x:0,y:0},max:{x:600,y:box.at.y}});
+  files.sync(scene,doc,vault,.05,viewport);
+  const rotated={...group,filePreview:{at:{x:0,y:0},width:400,height:400,rotation:Math.PI/4}};
+  const corner={min:{x:0,y:0},max:{x:30,y:30}};
+  assert(!files.hasVisible([rotated],corner,1));
+  files.sync([rotated],doc,vault,1,corner);
+  assert.equal(reads,0);
+  files.sync([rotated],doc,vault,1,viewport);
+  assert.equal(reads,1);
+  files.cull(viewport,.05,()=>rotated);
+  assert(!files.hasFrames);
+  files.sync(scene,doc,vault,1,viewport);
+  files.sync([],doc,vault,1,viewport);
+  assert(!files.hasFrames);
 });
 
 test("room scrolls reconcile changes during join, coalesce gestures, ignore stale echoes and never loop",t=>{

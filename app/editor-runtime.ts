@@ -467,6 +467,7 @@ let priorPaint:{camera:Camera;doc:BoardDocument;patch:ReadonlyMap<Id,DrawGroup>;
   topics:typeof editor.selectedTopics;selectionFrame?:Rect;
   width:number;height:number;ratio:number;theme:WorkspaceTheme;assets:Set<Id>;drag?:Rect;canDamage:boolean}|undefined;
 let cameraSettle:ReturnType<typeof setTimeout>|undefined;
+let movingFiles=false;
 let sharpenNext=false;
 const snapStorageKey="mg-canvas:workspace-drag-snap";
 let space=false,snapMoves=false;
@@ -1683,6 +1684,13 @@ function displayFrame(timestamp:number,firstFrame=false){
     const stable=old?.doc===editor.doc&&old.visibility===editor.visibilityRevision&&old.width===width&&old.height===height&&
       old.ratio===ratio&&old.theme===activeTheme;
     const cameraChanged=old?.camera!==camera;
+    const moving=stable&&cameraChanged;
+    const fileView={min:screenToWorld({x:0,y:0},camera),max:screenToWorld({x:width,y:height},camera)};
+    if(filesOnCanvas.hasFrames){
+      if(moving)movingFiles=true;
+      // Even a cached pan or a partial object drag can take a file out of view.
+      if(moving||scenePatch.size)filesOnCanvas.cull(fileView,camera.zoom*ratio,id=>projector.group(id,scenePatch));
+    }
     const simpleContent=!motion.active&&!editing&&!paths.mode&&!ink.drawing&&!erasedInk.size&&!mind.pointer&&
       (passive||!flowDecor)&&!downstream.patch;
     const canDamage=simpleContent&&!editor.marquee&&!editor.alignmentGuides?.length&&!mindDecor?.range?.length&&!mindDecor?.drop;
@@ -1716,17 +1724,11 @@ function displayFrame(timestamp:number,firstFrame=false){
         content=underlay;usedRaster=stationaryRaster;
       }
     }
-    if(!content&&(large||filesOnCanvas.hasFrames)&&stable&&cameraChanged&&canDamage&&!scenePatch.size&&resize?.kind!=="text"&&!editor.preview){
+    if(!content&&(large||movingFiles)&&moving&&canDamage&&!scenePatch.size&&resize?.kind!=="text"&&!editor.preview){
       // One high-resolution document can cost more to repaint than many simple shapes.
       // Bound the temporary moving surface on high-DPI displays. The settled frame uses full resolution.
-      const movingRatio=filesOnCanvas.hasFrames?Math.min(ratio,Math.sqrt(4_800_000/(width*height))):ratio;
+      const movingRatio=movingFiles?Math.min(ratio,Math.sqrt(4_800_000/(width*height))):ratio;
       content=cameraRaster.paint(camera,width,height,movingRatio,activeTheme,region=>projector.query(region),sampleBitmap,paintedImages);
-      if(content){
-        clearTimeout(cameraSettle);
-        cameraSettle=setTimeout(()=>{
-          cameraSettle=undefined;sharpenNext=true;repaintMain=true;requestDisplay();
-        },120);
-      }
     }
     const traceCache=debug?performance.now():0;
     if(!content&&large&&canDamage&&stable&&!cameraChanged&&old.canDamage&&old.selection===editor.selectedIds&&editor.draggingObjects&&editor.preview){
@@ -1753,14 +1755,24 @@ function displayFrame(timestamp:number,firstFrame=false){
       damage={min:{x:Math.max(0,Math.floor(a.x)-2),y:Math.max(0,Math.floor(a.y)-2)},
         max:{x:Math.min(width,Math.ceil(b.x)+2),y:Math.min(height,Math.ceil(b.y)+2)}};
     }
-    if(!content&&cameraSettle!==undefined&&!partialAnimation){clearTimeout(cameraSettle);cameraSettle=undefined;}
     const include=resize?.kind==="group"?[]:selected;
     const visible=damage?projector.query({
       min:screenToWorld({x:damage.min.x-32,y:damage.min.y-32},camera),
       max:screenToWorld({x:damage.max.x+32,y:damage.max.y+32},camera)
     },scenePatch,include):content?include.flatMap(id=>projector.group(id,scenePatch)??[]):visibleScene(include,downstream.patch);
     const displayed=motion.active?motion.drawList(visible,id=>projector.paintOrder(id)):visible;
-    if(!content&&!damage)filesOnCanvas.sync(visible,editor.doc,vault,camera.zoom*ratio);
+    // Defer opening readers until motion stops, including a pan from a blank area.
+    if(moving&&!content&&!movingFiles)movingFiles=filesOnCanvas.hasVisible(visible,fileView,camera.zoom*ratio);
+    if(moving&&(content||movingFiles)){
+      clearTimeout(cameraSettle);
+      cameraSettle=setTimeout(()=>{
+        cameraSettle=undefined;sharpenNext=true;repaintMain=true;requestDisplay();
+      },120);
+    }else if(!partialAnimation){
+      if(cameraSettle!==undefined){clearTimeout(cameraSettle);cameraSettle=undefined;}
+      if(movingFiles){cameraRaster.clear();movingFiles=false;}
+    }
+    if(!moving&&!content&&!damage&&!viewportPaused)filesOnCanvas.sync(visible,editor.doc,vault,camera.zoom*ratio,fileView);
     const traceQuery=debug?performance.now():0;
     const frame=view.draw(displayed,camera,downstream.scope??outlined,editor.marquee,sampleBitmap,editing,passive?undefined:flowDecor,
       mindDecor,resize,ink.preview,paths.decor(),editor.alignmentGuides,motion.active?motion.paint:undefined,{content,damage,
@@ -3399,7 +3411,8 @@ function updateViewportVisibility(){
   frameDebug?.meter.setPaused(paused);
   if(!paused){invalidate();return;}
   endRightPan();
-  clearTimeout(cameraSettle);cameraSettle=undefined;
+  clearTimeout(cameraSettle);cameraSettle=undefined;movingFiles=false;
+  filesOnCanvas.suspend();cameraRaster.clear();clearInteractionRaster();
   pendingPreview=undefined;motion.clear();scenePatchDirty=true;
   outlineEditor.cancelDrag();
   frameDebug?.trace.pause();
