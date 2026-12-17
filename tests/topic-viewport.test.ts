@@ -24,7 +24,7 @@ test("partial paint walks a cached hierarchy; growing a right chain leaves submi
     const g=buildScene(mindViewportBoard(n))[0],{query,measures}=setup(),first=query(g,screen),measured=measures();
     assert.equal(first.work.mode,"indexed");assert(first.work.built);assert(measured>=n);
     const {items,work}=query(g,screen);assert(!work.built);assert.equal(measures(),measured);
-    assert(work.branches<=78&&work.spans<=34);assert.deepEqual(items.filter(i=>i.kind==="nodeLabel").map(i=>i.topicId),["t0","t1","t2","t3"]);
+    assert(work.branches<=78&&work.spans<=34);assert.deepEqual(items.filter(i=>i.kind==="nodeLabel").map(i=>i.topicId),["t0","t1","t2","t3","t4"]);
     assert.deepEqual(items.map(i=>g.items.indexOf(i)),items.map(i=>g.items.indexOf(i)).sort((a,b)=>a-b));assert.deepEqual(items,first.items);
     const target=g.picks[Math.floor(n/2)];assert("box" in target);
     const viewport=area(target.box.at.x+target.box.width/2-320,-150,640,480),mid=query(g,viewport);

@@ -6,14 +6,14 @@ import {localToWorld} from "../core/geometry.ts";
 import {captureClipboard,decodeClipboard,encodeClipboard} from "../features/clipboard.ts";
 import {AssetVault} from "../features/image-assets.ts";
 import {finishTopicDraft,topicDraft,withTopicInput} from "../features/mindmap.ts";
-import {layoutMap,topicAt,topicBox} from "../features/mindmap-layout.ts";
+import {layoutMap,MAX_AUTO_TOPIC_WIDTH,topicAt,topicBox} from "../features/mindmap-layout.ts";
 import {plainText,textHeight,wrapPlainText} from "../features/plain-text.ts";
 import {saveText} from "../features/standalone.ts";
 import {boundedTextEdit,estimatedTextWidth,graphemePrefix,textRows} from "../features/text-layout.ts";
 import {limitTextInput} from "../app/text-editor.ts";
 import {encodeProject,decodeProject} from "../platform/project.ts";
 import {nodeTextRuns,nodeTextRows} from "../renderers/canvas2d/node-text.ts";
-import {buildScene,hitTest} from "../scene/board.ts";
+import {buildScene,hitTest,topicLabelBox} from "../scene/board.ts";
 import {SceneProjection} from "../scene/projector.ts";
 import {EditorSession} from "../session/editor.ts";
 import {textWidthGrip} from "../session/text-width.ts";
@@ -113,7 +113,7 @@ test("scene projection and topic hit layout share the same row plan and keep the
   }
   assert.strictEqual(layoutMap(map),layout);
 });
-test("automatic topic widths grow through draft, commit and reopen with clearance for adjacent columns on either side",()=>{
+test("automatic topic widths stop growing and soft-wrap through draft, commit, reopen and undo on either side",()=>{
   const number="123123123123123123123123",chinese="预约审核部门".repeat(9),mixed="预约A1234567890复核".repeat(5);
   for(const layout of ["left","right"] as const)for(const scale of [.5,1,2]){
     const topics={root:{id:"root",text:"根",childIds:["a"],collapsed:false},
@@ -122,7 +122,15 @@ test("automatic topic widths grow through draft, commit and reopen with clearanc
     const e=editor(doc),committed=e.doc,draft=topicDraft(e,{mapId:initial.id,topicId:"a"})!,old=topicBox(initial,"a")!;
     const value=number+"\n\n"+chinese+"\n",preview=withTopicInput(draft.map,"a",value,false);
     const a=topicBox(preview,"a")!,b=topicBox(preview,"b")!,root=topicBox(preview,"root")!;
-    assert.deepEqual(a.lines,[number,"",chinese,""]);assert.deepEqual(b.lines,[mixed]);
+    assert.deepEqual(a.lines.slice(0,2),[number,""]);assert.equal(a.lines.at(-1),"");
+    assert(a.lines.length>4);assert.equal(a.lines.slice(2,-1).join(""),chinese);
+    assert(b.lines.length>1);assert.equal(b.lines.join(""),mixed);
+    for(const row of [a,b]){
+      assert.equal(row.box.width,MAX_AUTO_TOPIC_WIDTH*scale);
+      const label=topicLabelBox(row,scale);
+      assert(row.lines.every(line=>estimatedTextWidth(line,row.fontSize)<=label.width));
+      assert(label.height>=row.lines.length*row.fontSize*1.35);
+    }
     assert(a.box.width>old.box.width&&a.box.height>old.box.height);
     const ordered=layout==="left"?[b,a,root]:[root,a,b];
     for(let i=1;i<ordered.length;i++)assert(ordered[i].box.at.x>ordered[i-1].box.at.x+ordered[i-1].box.width);
@@ -130,7 +138,30 @@ test("automatic topic widths grow through draft, commit and reopen with clearanc
     assert(finishTopicDraft(e,draft,value));assert.equal(e.history.past.length,1);
     const reopened=decodeProject(bytes(e.doc)).document.objects.map as MindMap;
     assert.deepEqual(topicBox(reopened,"a"),a);assert.deepEqual(topicBox(reopened,"b"),b);
+    assert.equal(reopened.topics.a.text,value);assert.equal(reopened.topics.b.text,mixed);
     assert.equal(reopened.topics.a.appearance?.width,undefined);e.undo();assert.deepEqual(topicBox(e.doc.objects.map as MindMap,"a"),old);
+    e.redo();assert.deepEqual(topicBox(e.doc.objects.map as MindMap,"a"),a);
+  }
+});
+test("auto width wraps continuous digits and intact graphemes, keeping the check and the last row inside the topic",()=>{
+  const value="1".repeat(140)+"👩🏽‍💻e\u0301".repeat(24)+"，完成";
+  const make=(text:string,completed=false):MindMap=>({...map,rootId:"root",layout:"balanced",topics:{
+    root:{id:"root",text,collapsed:false,childIds:[],completed},
+  }});
+  const short=topicBox(make("短标题"),"root")!,medium=topicBox(make("一二三四五六七八九十"),"root")!;
+  assert(short.box.width<medium.box.width&&medium.box.width<MAX_AUTO_TOPIC_WIDTH);
+  for(const completed of [false,true]){
+    const view=make(value,completed),row=topicBox(view,"root")!,label=topicLabelBox(row);
+    assert.equal(row.box.width,MAX_AUTO_TOPIC_WIDTH);assert(row.lines.length>3);
+    assert.deepEqual(row.lines.flatMap(split),split(value));
+    assert(row.lines.every(line=>!line.startsWith("，")&&estimatedTextWidth(line,row.fontSize)<=label.width+1e-6));
+    if(completed)assert.equal(row.checkLabelWidth,Math.max(...row.lines.map(line=>estimatedTextWidth(line,row.fontSize))));
+    const last={x:label.at.x+label.width/2,y:label.at.y+label.height-1};
+    assert.equal(topicAt(view,last)?.topicId,"root");
+    const scene=buildScene({...board,order:[view.id],objects:{[view.id]:view}});
+    assert.equal(hitTest(scene,last,0),view.id);
+    const painted=scene[0].items.find(item=>item.kind==="nodeLabel");
+    assert(painted?.kind==="nodeLabel");assert.strictEqual(painted.rows,row.lines);assert.equal(painted.text,value);
   }
 });
 test("theme title edits preserve edge spaces, hard breaks and blank lines; returning to an oversized imported value writes no history",()=>{

@@ -4476,6 +4476,7 @@ function startTopic(draft:TopicDraft,fromTree=false){
     if(mindDraft&&motion.topics.liveRows(map.id))motion.topics.transition(mindDraft.map,mind.displayMap(map,draft.topicId),performance.now());
     mindDraft={...draft,map};
     const row=topicBox(mind.displayMap(map,draft.topicId),draft.topicId);
+    if(row)keepTopicVisible(row.box);
     invalidate();return row?topicLabelBox(row,map.scale):labelBox;
   }
   const addition=draft.addition;
@@ -4504,7 +4505,7 @@ function startTopic(draft:TopicDraft,fromTree=false){
       if(inline&&outlineEditor.active)outlineEditor.focus();
       else if(fromTree&&draft.generation===editor.generation&&topicTree)topicTree.restoreFocus();else canvas.focus({preventScroll:true});
     }
-  },{kind:"topic",fill:paint.fill,darkFill:paint.darkFill,darkColor:paint.darkColor,weight:topicTier(frame.depth).weight,autoWidth:topic.appearance?.width===undefined,layout,
+  },{kind:"topic",fill:paint.fill,darkFill:paint.darkFill,darkColor:paint.darkColor,weight:topicTier(frame.depth).weight,layout,
     present:()=>{
       const rows=motion.topics.liveRows(draft.map.id),row=rows&&topicBox(draft.map,draft.topicId,rows);
       return row?topicLabelBox(row,draft.map.scale):undefined;
@@ -4515,8 +4516,12 @@ function keepTopicVisible(box:Box){
   const position=worldToScreen(box.at,editor.camera);
   const zoom=editor.camera.zoom, padding=24, bottom=height-151;
   const right=unobstructedWidth()-padding;
-  const x=position.x<padding?padding-position.x:position.x+box.width*zoom>right?right-position.x-box.width*zoom:0;
-  const y=position.y<padding?padding-position.y:position.y+box.height*zoom>bottom?bottom-position.y-box.height*zoom:0;
+  // A growing topic can exceed the viewport. Let its editor scroll without alternating between edges.
+  const shift=(start:number,size:number,limit:number)=>{
+    const far=limit-size*zoom;
+    return Math.max(Math.min(padding,far),Math.min(start,Math.max(padding,far)))-start;
+  };
+  const x=shift(position.x,box.width,right),y=shift(position.y,box.height,bottom);
   if(x||y)editor.pan({x,y});
 }
 function changeTopicCompletion(ref:TopicRef,complete:boolean){

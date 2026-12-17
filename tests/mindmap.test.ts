@@ -10,7 +10,7 @@ import { layoutGroups,layoutMap,topicBox,topicBoxes } from "../features/mindmap-
 import { buildScene,hitTest } from "../scene/board.ts";
 import { mindPalette } from "../scene/mindmap-palette.ts";
 import { mindBranches } from "../scene/mindmap-branches.ts";
-import { appendFlattenedSegment } from "../core/path-geometry.ts";
+import { segmentPoint } from "../core/path-geometry.ts";
 import { worldToScreen,screenToWorld } from "../core/geometry.ts";
 import { AssetVault } from "../features/image-assets.ts";
 import { decodeProject,encodeProject } from "../platform/project.ts";
@@ -36,7 +36,7 @@ function center(map:MindMap,id:string,offset=0){
   return p(box.at.x+box.width/2,box.at.y+box.height/2+offset);
 }
 
-test("directional sibling branches keep their vertical order when topic widths vary sharply",()=>{
+test("directional siblings share their parent-facing edge and keep vertical order when widths vary sharply",()=>{
   const wide="电气设备安装、运行和调试前的操作步骤及验收记录".repeat(2);
   const topic=(id:string,childIds:string[]=[],text=id):Topic=>({id,text,childIds,collapsed:false});
   const data:Record<string,Topic>={
@@ -55,36 +55,57 @@ test("directional sibling branches keep their vertical order when topic widths v
     for(const ids of [data.root.childIds,data.a.childIds]){
       const paths=ids.map(id=>{
         const branch=branches.find(line=>line.target===id)!;
-        const [from,c1,c2,to]=branch.points,entry=branch.points.at(-1)!;
+        const [from,c1,c2,to]=branch.points;
         const row=rows.find(row=>row.topic.id===id)!;
-        assert.deepEqual(entry,{x:row.box.at.x+(inward<0?row.box.width:0),y:row.box.at.y+row.box.height/2});
-        const path=[from];
-        for(const segment of branch.segments??[{from,to,controls:{c1,c2}}])appendFlattenedSegment(path,segment);
-        return path;
+        assert.deepEqual(to,{x:row.box.at.x+(inward<0?row.box.width:0),y:row.box.at.y+row.box.height/2});
+        assert(inward*(to.x-from.x)>0);
+        return {from,to,controls:{c1,c2}};
       });
-      const start=paths[0][0].x,limit=Math.min(...paths.map(path=>inward*(path.at(-1)!.x-start)));
-      for(let distance=1;distance<limit;distance++){
-        const x=start+inward*distance;
-        const ys=paths.map(path=>{
-          const i=path.findIndex(point=>inward*(point.x-x)>=0),a=path[i-1],b=path[i];
-          return a.y+(b.y-a.y)*(x-a.x)/(b.x-a.x);
-        });
-        assert(ys.every((y,i)=>i===0||y>=ys[i-1]),`${layout}, ${ids[0]}, x=${x}: ${ys}`);
+      // Aligned siblings have the same horizontal Bézier component at every step.
+      for(let step=1;step<=100;step++){
+        const points=paths.map(path=>segmentPoint(path,step/100));
+        assert(points.every(pt=>Math.abs(pt.x-points[0].x)<1e-6));
+        assert(points.every((pt,i)=>i===0||pt.y>points[i-1].y));
       }
     }
     const scene=buildScene({...mixed,order:[map.id],objects:{[map.id]:map}})[0];
-    assert(scene.items.some(item=>item.kind==="path"&&item.segments?.length===2));
+    const curves=scene.items.filter(item=>item.kind==="path"&&item.curved);
+    assert.equal(curves.length,rows.length-1);
+    assert(curves.every(item=>item.kind==="path"&&item.points.length===4&&!item.segments));
   }
 
   const embedded:MindMap={...mixed.objects["map-a"],rootId:"root",layout:"right",topics:{...data,
     d:{...data.d,childIds:["extra"],branchStructure:{layout:"org"}},extra:topic("extra")}};
   const [outer]=layoutGroups(embedded,layoutMap(embedded));
   const [incoming,aroundFrame]=[...mindBranches(outer.view,outer.rows,outer.attachments)].filter(line=>line.target==="d");
-  assert.equal(incoming.segments?.length,2);
+  assert.equal(incoming.points.length,4);
+  assert.equal(incoming.points.at(-1)!.x,outer.attachments!.get("d")!.frame.at.x);
   assert.equal(aroundFrame.segments,undefined);
   assert.deepEqual(aroundFrame.points[0],incoming.points.at(-1));
   const frameRoot=outer.attachments!.get("d")!.root;
   assert.deepEqual(aroundFrame.points.at(-1),{x:frameRoot.at.x+frameRoot.width/2,y:frameRoot.at.y});
+});
+
+test("a wide topic only pushes out its own descendants, including on the left of a balanced map",()=>{
+  const topic=(id:string,childIds:string[]=[],side?:Topic["side"]):Topic=>({id,text:id,childIds,collapsed:false,side});
+  for(const side of ["left","right"] as const)for(const layout of [side,"balanced"] as const){
+    const base:MindMap={...mixed.objects["map-a"],layout,scale:1.1,rootId:"root",topics:{
+      root:topic("root",["a","b","c"]),a:topic("a",["aa","ab"],side),b:topic("b",["ba"],side),
+      c:topic("c",[],side==="left"?"right":"left"),aa:topic("aa",["aaa"]),ab:topic("ab"),aaa:topic("aaa"),ba:topic("ba"),
+    }};
+    const changed={...base,topics:{...base.topics,a:{...base.topics.a,appearance:{width:168}},
+      aa:{...base.topics.aa,text:"1".repeat(150)}}};
+    const edge=(map:MindMap,id:string)=>{
+      const {box,side}=topicBox(map,id)!;
+      return box.at.x+(side==="left"?box.width:0);
+    };
+    const shift=(id:string)=>Math.abs(edge(changed,id)-edge(base,id));
+    for(const id of ["a","b","ba","c"])assert(shift(id)<1e-6);
+    const growth=topicBox(changed,"a")!.box.width-topicBox(base,"a")!.box.width;
+    for(const id of ["aa","ab"])assert(Math.abs(shift(id)-growth)<1e-6);
+    assert(shift("aaa")>shift("aa"));
+    for(const line of mindBranches(changed,layoutMap(changed)))assert.equal(line.segments,undefined);
+  }
 });
 
 test("new independent map is staged without history; initial text and creation undo together",()=>{

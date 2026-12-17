@@ -81,7 +81,7 @@ function mindBranch(map:MindMap,parent:LocalTopic,node:LocalTopic,previous?:Loca
   }
   const x=entryX===undefined?b.x:Math.max(Math.min(a.x,b.x),Math.min(Math.max(a.x,b.x),entryX));
   const center=(a.x+x)/2,c1=point(center,a.y),c2=point(center,b.y);
-  if(x!==b.x){
+  if(Math.abs(x-b.x)>1e-6){
     const entry=point(x,b.y);
     return {points:[a,entry,b],segments:[{from:a,to:entry,controls:{c1,c2}},{from:entry,to:b}],width,curved:true};
   }

@@ -4,7 +4,7 @@ import type {PropertyOutlet} from "./property-view.ts";
 
 export type TableAction="whole"|"row"|"col"|"addRow"|"addCol";
 export type TableMenuChoice={label:string;disabled?:boolean;run:()=>void};
-export type TextFieldSpec={mode:"text"|"topic"|"label"|"cell";text:string;autoWidth?:boolean;finish:(save:boolean)=>void};
+export type TextFieldSpec={mode:"text"|"topic"|"label"|"cell";text:string;finish:(save:boolean)=>void};
 export type MountedTextField={frame:HTMLElement;input:HTMLTextAreaElement;actions:HTMLElement|null;close:()=>void};
 export type CardFieldSpec={kind:"sticky"|"markdown";changeMode:()=>void};
 export type ToolbarModel={

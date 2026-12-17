@@ -1407,7 +1407,6 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
    textarea owns the caret, selection and scrolling once the node is full. */
 .node-editor::before,.node-editor .inline-text{padding:2px 0;white-space:pre-wrap;overflow-wrap:anywhere}
 .node-editor::before{content:attr(data-value) "\200b";display:block;visibility:hidden}
-.node-editor[data-auto-width]::before,.node-editor[data-auto-width] .inline-text{white-space:pre;overflow-wrap:normal}
 .node-editor .inline-text{position:absolute;inset:0;height:100%;text-align:inherit;background:transparent;scrollbar-width:none}
 .node-editor .inline-text::placeholder{color:currentColor;opacity:.65}
 .node-editor .inline-text::selection{background:Highlight;color:HighlightText}

@@ -1183,6 +1183,51 @@ def verify_object_snap(context, url):
     page.close()
 
 
+def verify_topic_wrapping(context, url):
+    page = context.new_page()
+    page.set_viewport_size({"width": 1000, "height": 800})
+    page.goto(url)
+    topics = [{"id": "root", "text": "计划"}]
+    topics.extend({"id": side, "parentId": "root", "text": side, "side": side} for side in ("left", "right"))
+    project = {"format": "mg-canvas.project", "version": 3, "id": "topic-wrap", "objects": [
+        {"id": "map", "kind": "mindmap", "layout": "balanced", "origin": {"x": 0, "y": 0}, "topics": topics}]}
+    page.locator("#project-picker").set_input_files({
+        "name": "topic-wrap.mgcanvas", "mimeType": "application/json", "buffer": json.dumps(project).encode()})
+    expect(page.locator("#status")).to_contain_text("项目已打开")
+    canvas = page.locator("#canvas")
+    field = page.get_by_role("textbox", name="脑图主题内容", exact=True)
+    read = """async () => (await mgCanvasTools.callTool('canvas_read',
+        {detail:'full', ids:['map']})).structuredContent"""
+    title = "发布前确认各部门的审核记录和反馈意见。" * 3 + "\n" + "1" * 120
+
+    def inward_edge(side):
+        camera = page.evaluate(read)["viewport"]
+        box = field.bounding_box()
+        edge = box["x"] + (box["width"] if side == "left" else 0)
+        return (edge - canvas.bounding_box()["x"] - camera["offset"]["x"]) / camera["zoom"]
+
+    for side in ("left", "right"):
+        page.locator("#fit").click()
+        canvas.click(position=page.evaluate(read)["viewport"]["offset"])
+        canvas.press("Arrow" + side.capitalize())
+        canvas.press("F2")
+        expect(field).to_have_value(side)
+        before = inward_edge(side)
+        field.fill(title)
+        assert field.evaluate("""async e => {
+          await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+          const line = parseFloat(getComputedStyle(e).lineHeight);
+          return e.scrollWidth <= e.clientWidth + 1 && e.clientHeight >= line * 5;
+        }""")
+        assert abs(inward_edge(side) - before) < 1
+        field.press("Enter")
+        topic = page.evaluate(read)["objects"][0]["object"]["topics"][side]
+        assert topic["text"] == title and "width" not in topic.get("appearance", {})
+        canvas.press("Control+z")
+        assert page.evaluate(read)["objects"][0]["object"]["topics"][side]["text"] == side
+    page.close()
+
+
 def verify_topic_connect(context, url):
     page = context.new_page()
     page.goto(url)
@@ -1217,8 +1262,8 @@ def verify_topic_connect(context, url):
         page.mouse.move(target[0] + bounds["x"], target[1] + bounds["y"])
         page.mouse.up()
 
-    # The fixed widths put the third-level topic's outer underline tip at (605.65, 13.5).
-    leaf = local(605.65, 13.5)
+    # Fixed topic widths plus the three parent-to-child gaps give the outer underline tip.
+    leaf = local(63 + 111 + 84 + 45.6 + 74 + 41.05 + 110, 13.5)
     marker = """(point) => {
         const canvas = document.querySelector('#canvas'), r = canvas.width / canvas.clientWidth;
         const [x, y] = point;
@@ -3648,6 +3693,7 @@ def verify_web(browser):
             with browser.new_context(accept_downloads=True) as context:
                 verify_project_worker(context, address)
             with browser.new_context(accept_downloads=True, reduced_motion="reduce") as context:
+                verify_topic_wrapping(context, address)
                 verify_topic_connect(context, address)
             with browser.new_context(reduced_motion="reduce") as context:
                 verify_object_snap(context, address)

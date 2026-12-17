@@ -156,7 +156,7 @@ node scripts/mgcanvas.mjs serve --file "$demo\board.mgcanvas" --session "$demo\s
 
 在第二个窗口运行以下命令。批次同时修改流程节点和脑图根主题。页面会立即显示两处修改，按一次撤销即可还原两处。
 
-脑图主题的 `text` 可以包含多行。直接编写 JSON 时用 `"text":"预约评审\n确认时间"`。在代码中构造参数时，先写入真实换行，再交给 JSON 编码器。
+脑图主题的 `text` 可以包含多行。直接编写 JSON 时用 `"text":"预约评审\n确认时间"`。在代码中构造参数时，先写入真实换行，再交给 JSON 编码器。未设置 `appearance.width` 时，主题宽度最多为 300 个画布单位（整图缩放前）。自动换行只影响排版，读取 `text` 时保留原有换行。
 
 ```powershell
 $demo = Join-Path $env:TEMP 'mgcanvas-first-session'

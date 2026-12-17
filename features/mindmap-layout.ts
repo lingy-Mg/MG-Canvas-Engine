@@ -27,13 +27,14 @@ const MAX_LAYOUT_VARIANTS=4;
 const measurements=new WeakMap<Topic,{context?:CanvasRenderingContext2D;tiers:TopicSize[]}>();
 export const DEFAULT_TOPIC_GAP=17;
 export const TOPIC_CHECK_SPACE=16;
+// Outer width before map scaling.
+export const MAX_AUTO_TOPIC_WIDTH=300;
 const tiers=[
   {fontSize:18,weight:800,minWidth:126,minHeight:48,padX:12,padY:8,gap:1},
   {fontSize:15,weight:700,minWidth:84,minHeight:40,padX:10,padY:7,gap:1},
   {fontSize:13,weight:600,minWidth:74,minHeight:34,padX:8,padY:6,gap:.8},
   {fontSize:12,weight:500,minWidth:60,minHeight:27,padX:6,padY:5,gap:.65},
 ] as const;
-const columnStep=[0,199,188];
 export const topicTier=(depth:number)=>tiers[Math.min(depth,tiers.length-1)];
 export const topicTextAlign=(topic:Topic)=>topic.appearance?.align??"center";
 export function topicHorizontalPadding(width:number,depth:number,completed:boolean,scale=1):number{
@@ -65,14 +66,18 @@ function size(topic:Topic,depth:number,completed:boolean,context?:CanvasRenderin
   const display=text.length<original.length?text+"…":text;
   if(context)context.font=nodeFont(fontSize,weight);
   const measure=context?(s:string)=>inkWidth(context.measureText(s)):undefined;
-  let width=topic.appearance?.width;
+  const fixed=topic.appearance?.width;
   const check=completed?TOPIC_CHECK_SPACE:0;
-  const lines=width===undefined?display.split("\n"):
-    textRows(display,width-2*topicHorizontalPadding(width,depth,completed)-check,fontSize,{measure});
-  const longest=width===undefined||completed?Math.max(...lines.map(row=>measure?measure(row):estimatedTextWidth(row,fontSize))):0;
-  width??=Math.max(minWidth,Math.ceil(longest)+2*padX+2+check);
+  const longest=(rows:readonly string[])=>Math.max(...rows.map(row=>measure?measure(row):estimatedTextWidth(row,fontSize)));
+  const paragraphs=fixed===undefined?display.split("\n"):undefined;
+  const natural=paragraphs?longest(paragraphs):0;
+  const width=fixed??Math.min(MAX_AUTO_TOPIC_WIDTH,Math.max(minWidth,Math.ceil(natural)+2*padX+2+check));
+  const available=width-2*topicHorizontalPadding(width,depth,completed)-check;
+  const lines=paragraphs&&natural<=available?paragraphs:
+    textRows(display,available,fontSize,{measure,wordWrap:fixed===undefined});
   const height=Math.max(minHeight,Math.ceil(lines.length*fontSize*1.35)+2*padY);
-  return cached.tiers[key]={width,height,lines,fontSize,...(completed?{checkLabelWidth:longest}:{})};
+  const checkLabelWidth=completed?Math.min(available,lines===paragraphs?natural:longest(lines)):undefined;
+  return cached.tiers[key]={width,height,lines,fontSize,checkLabelWidth};
 }
 export function layoutMap(map:MindMap):readonly LocalTopic[]{
   const scale=map.scale??1,spacing=map.spacing??DEFAULT_TOPIC_GAP;
@@ -128,21 +133,13 @@ function directionalLayout(map:MindMap,layout:DirectionalMindLayout,measure:(top
     return span;
   }
   type Side="left"|"right";
-  const widths:Record<Side,number[]>={left:[],right:[]};
-  const pending:Array<[Topic,number,Side,boolean]>=[[root,0,"right",false]];
+  const pending:Array<[Topic,number,boolean]>=[[root,0,false]];
   while(pending.length){
-    const [topic,depth,side,exit]=pending.pop()!,kids=topic.collapsed?[]:topic.childIds;
+    const [topic,depth,exit]=pending.pop()!,kids=topic.collapsed?[]:topic.childIds;
     if(!exit){
-      const d=measure(topic,depth);
-      dimensions.set(topic.id,d);
-      if(depth<columnStep.length)widths[side][depth]=Math.max(widths[side][depth]??0,d.width);
-      if(!depth)widths.left[0]=d.width;
-      pending.push([topic,depth,side,true]);
-      kids.forEach((id,i)=>{
-        const child=map.topics[id];
-        const childSide=depth?side:layout==="balanced"?(child.side??(i%2?"left":"right")):layout;
-        pending.push([child,depth+1,childSide,false]);
-      });
+      dimensions.set(topic.id,measure(topic,depth));
+      pending.push([topic,depth,true]);
+      for(const id of kids)pending.push([map.topics[id],depth+1,false]);
     }else if(depth){
       height.set(topic.id,Math.max(stackHeight(kids,depth+1),dimensions.get(topic.id)!.height));
     }
@@ -151,11 +148,6 @@ function directionalLayout(map:MindMap,layout:DirectionalMindLayout,measure:(top
   const output:LocalTopic[]=[{topic:root,box:box(point(-rootSize.width/2,-rootSize.height/2),rootSize.width,rootSize.height),
     depth:0,branch:-1,side:"right",lines:rootSize.lines,fontSize:rootSize.fontSize,checkLabelWidth:rootSize.checkLabelWidth}];
   if(!root.collapsed){
-    const columns:Record<Side,number[]>={left:[0],right:[0]};
-    for(const side of ["left","right"] as const)for(let depth=1;depth<widths[side].length;depth++){
-      const clearance=(widths[side][depth-1]+widths[side][depth])/2+32*scale;
-      columns[side][depth]=columns[side][depth-1]+Math.max(columnStep[depth]*scale,clearance)+levelGap(depth);
-    }
     const sides:{left:Id[];right:Id[]}={left:[],right:[]};
     const branchIndex=new Map<Id,number>();
     root.childIds.forEach((id,i)=>{
@@ -176,11 +168,13 @@ function directionalLayout(map:MindMap,layout:DirectionalMindLayout,measure:(top
     for(let i=0;i<rows.length;i++){
       const r=rows[i],topic=map.topics[r.id],d=dimensions.get(r.id)!;
       const sign=r.side==="left"?-1:1;
-      // Underlined descendants share an inward edge relative to their own parent, even when labels have different widths.
-      const x=r.depth<columnStep.length?sign*columns[r.side][r.depth]:r.parentEdge+sign*(30*scale+levelGap(r.depth)+d.width/2);
-      output.push({topic,box:box(point(x-d.width/2,r.y-d.height/2),d.width,d.height),depth:r.depth,branch:r.branch,side:r.side,parent:r.parent,
+      // Keep the root's wider fan. Siblings share the edge facing their own parent and grow outwards.
+      const gap=(r.depth===1?94:r.depth===2?32:30)*scale+levelGap(r.depth);
+      const entry=r.parentEdge+sign*gap;
+      const x=r.side==="left"?entry-d.width:entry;
+      output.push({topic,box:box(point(x,r.y-d.height/2),d.width,d.height),depth:r.depth,branch:r.branch,side:r.side,parent:r.parent,
         lines:d.lines,fontSize:d.fontSize,checkLabelWidth:d.checkLabelWidth});
-      if(!topic.collapsed)enqueue(topic.childIds,r.depth+1,r.y,r.side,topic.id,x+sign*d.width/2,r.branch);
+      if(!topic.collapsed)enqueue(topic.childIds,r.depth+1,r.y,r.side,topic.id,entry+sign*d.width,r.branch);
     }
   }
   return output;

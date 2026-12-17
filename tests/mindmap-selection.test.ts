@@ -273,7 +273,7 @@ test("five underlined children stay close to their own parent with level tangent
       near(edge.width,1.8*scale);if(parent==="u")near(edge.junction.start!,edge.width);
     }
     for(let i=1;i<ids.length;i++){const prev=get(ids[i-1]);near(get(ids[i]).at.y-prev.at.y-prev.height,spacing*.65*scale*.55);}
-    const center=(id:string)=>get(id).at.x+get(id).width/2;
-    near(Math.abs(center("a")-center("r")),(199+spacing)*scale);near(Math.abs(center("b")-center("a")),(188+spacing*.8)*scale);
+    near(Math.abs(inner("a")-outer("r")),(94+spacing)*scale);
+    near(Math.abs(inner("b")-outer("a")),(32+spacing*.8)*scale);
   }
 });

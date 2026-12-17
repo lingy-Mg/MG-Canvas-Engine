@@ -74,9 +74,8 @@ const fieldLabels={text:"独立文字内容",cell:"表格单元格内容",topic:
 const fieldHints={text:"输入文字…",cell:"",topic:"输入主题…",label:"输入节点名称…"};
 function InlineTextEditor({spec}:{spec:TextFieldSpec}){
   const {mode}=spec;
-  return <div className={mode==="text"?"text-overlay":mode==="cell"?"table-cell-editor":"node-editor"} data-inline-editor=""
-    data-auto-width={spec.autoWidth?"true":undefined}>
-    <textarea className="inline-text" aria-label={fieldLabels[mode]} placeholder={fieldHints[mode]} wrap={spec.autoWidth?"off":"soft"}
+  return <div className={mode==="text"?"text-overlay":mode==="cell"?"table-cell-editor":"node-editor"} data-inline-editor="">
+    <textarea className="inline-text" aria-label={fieldLabels[mode]} placeholder={fieldHints[mode]} wrap="soft"
       enterKeyHint={mode==="text"?undefined:"done"} defaultValue={spec.text}/>
     {mode==="text"&&<div className="inline-actions">
       <button type="button" className="button" onClick={()=>spec.finish(false)}>取消</button>
