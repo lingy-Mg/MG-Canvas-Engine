@@ -71,6 +71,20 @@ test("a startup ZIP presents the manifest first, then checks the same original b
   assert.deepEqual(events,["preview","originals-0","originals-"+PROJECT_TRANSFER_CHUNK]);
   const expected=await readProjectInput(archive);
   assert.deepEqual(opened,expected);
+  // The native check covers only the stored originals, never the compressed manifest.
+  let deliveries=0;
+  const trusted=await readStartupArchive(tail,cut,async()=>{
+    deliveries++;
+    return archive.slice(0,cut).arrayBuffer();
+  },()=>{},undefined,true);
+  assert.equal(deliveries,1);
+  await assert.rejects(readStartupArchive(tail,cut,async()=>new ArrayBuffer(cut-1),()=>{},undefined,true));
+  assert.deepEqual(trusted,expected);
+  const manifestCRC=await tail.bytes();
+  const directory=Buffer.from(manifestCRC).lastIndexOf("PK\x01\x02");
+  assert(directory>0);
+  manifestCRC[directory+16]^=1;
+  await assert.rejects(readStartupArchive(new Blob([manifestCRC]),cut,async offset=>part(archive,offset),()=>{},undefined,true));
   const taken=AssetVault.takeProjectAssets(opened.assets);
   assert.deepEqual(taken.capture(opened.document),vault.capture(editor.doc));
   assert.equal(opened.assets.at(-1)!.bytes.byteLength,0);

@@ -20,13 +20,33 @@ export function yieldToEditor():Promise<void>{
 }
 
 /** The worker is embedded so the same path serves the desktop, HTTP and an offline HTML file. */
+function createProjectWorker(){
+  if(typeof Worker==="undefined"||typeof __PROJECT_WORKER_SOURCE__==="undefined")return;
+  let url:string|undefined;
+  try{
+    url=URL.createObjectURL(new Blob([__PROJECT_WORKER_SOURCE__],{type:"text/javascript"}));
+    return new Worker(url);
+  }catch{return;}
+  finally{if(url)URL.revokeObjectURL(url);}
+}
+
+let prepared:Worker|undefined;
+export function preloadProjectWorker(){
+  if(prepared)return;
+  const worker=prepared=createProjectWorker();
+  if(!worker)return;
+  // A failed file read or cancelled open may never claim this idle worker.
+  const discard=()=>{if(prepared===worker){prepared=undefined;worker.terminate();}};
+  worker.onerror=discard;
+  setTimeout(discard,5000);
+}
+
 async function exchange<T>(signal:AbortSignal,read:(reply:ProjectReply,resume:(work:Promise<ProjectWork>)=>void)=>T|undefined,
     send:(worker:Worker,active:()=>boolean)=>void|Promise<void>):Promise<T|undefined>{
   signal.throwIfAborted();
-  if(typeof Worker==="undefined"||typeof __PROJECT_WORKER_SOURCE__==="undefined")return;
-  const url=URL.createObjectURL(new Blob([__PROJECT_WORKER_SOURCE__],{type:"text/javascript"}));
-  let worker:Worker;
-  try{worker=new Worker(url);}catch{URL.revokeObjectURL(url);return;}
+  const worker=prepared??createProjectWorker();
+  prepared=undefined;
+  if(!worker)return;
   let active=true;
   let onAbort:()=>void=()=>{};
   try{
@@ -40,7 +60,11 @@ async function exchange<T>(signal:AbortSignal,read:(reply:ProjectReply,resume:(w
         try{
           if(reply.kind==="invalid")throw new Error(reply.message);
           const result=read(reply,work=>{
-            void work.then(message=>{if(active)worker.postMessage(message);}).catch(reject);
+            void work.then(message=>{
+              if(!active)return;
+              const transfer=message.kind==="prefix"&&message.data instanceof ArrayBuffer?[message.data]:[];
+              worker.postMessage(message,transfer);
+            }).catch(reject);
           });
           if(result!==undefined){active=false;resolve(result);}
         }catch(error){active=false;reject(error);}
@@ -51,11 +75,10 @@ async function exchange<T>(signal:AbortSignal,read:(reply:ProjectReply,resume:(w
     active=false;
     signal.removeEventListener("abort",onAbort);
     worker.terminate();
-    URL.revokeObjectURL(url);
   }
 }
 
-type StartupArchive={prefixSize:number;readPrefix:(offset:number)=>Promise<Blob>;preview:(doc:ValidatedDocument)=>void};
+type StartupArchive={prefixSize:number;readPrefix:(offset:number)=>Promise<Blob|ArrayBuffer>;preview:(doc:ValidatedDocument)=>void;originalsChecked?:boolean};
 export async function readProjectForOpen(encoded:ProjectInput,signal:AbortSignal,startup?:StartupArchive):Promise<OpenProjectPackage>{
   // A small compressed file can expand to a large manifest.
   if(typeof encoded!=="string"||encoded.length>=WORKER_MIN_CHARS||isProjectArchiveWire(encoded)){
@@ -64,7 +87,7 @@ export async function readProjectForOpen(encoded:ProjectInput,signal:AbortSignal
     const result=await exchange<OpenProjectPackage>(signal,(reply,resume)=>{
       if(reply.kind==="prefix"&&startup){
         const {offset}=reply;
-        resume(startup.readPrefix(offset).then(blob=>({kind:"prefix",offset,blob})));
+        resume(startup.readPrefix(offset).then(data=>({kind:"prefix",offset,data})));
       }else if(reply.kind==="objects"){
         for(const [id,item] of reply.entries)objects[id]=freezeData(item);
       }else if(reply.kind==="manifest"){
@@ -75,9 +98,9 @@ export async function readProjectForOpen(encoded:ProjectInput,signal:AbortSignal
       }else if(reply.kind==="read-end"&&doc){
         return {...reply.names,encoding:reply.encoding,document:doc,assets:reply.assets};
       }
-    },worker=>worker.postMessage({kind:"read",encoded,prefixSize:startup?.prefixSize} satisfies ProjectWork));
+    },worker=>worker.postMessage({kind:"read",encoded,prefixSize:startup?.prefixSize,originalsChecked:startup?.originalsChecked} satisfies ProjectWork));
     if(result)return result;
-    if(startup&&encoded instanceof Blob)return readStartupArchive(encoded,startup.prefixSize,startup.readPrefix,startup.preview,signal);
+    if(startup&&encoded instanceof Blob)return readStartupArchive(encoded,startup.prefixSize,startup.readPrefix,startup.preview,signal,startup.originalsChecked);
   }
   return readValidatedProjectInput(encoded,signal);
 }

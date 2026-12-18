@@ -80,6 +80,7 @@ pub struct ProjectFile {
 struct TailBase {
     layout: Arc<Layout>,
     prefix: Option<Sha256>,
+    checked_originals: bool,
 }
 
 pub enum ProjectUpdate {
@@ -252,11 +253,21 @@ impl FileVersion {
 
 impl ProjectFile {
     fn tail_base(version: FileVersion, bytes: &[u8]) -> Option<TailBase> {
+        Self::inspect_tail(version, bytes, false)
+    }
+
+    fn inspect_tail(version: FileVersion, bytes: &[u8], opening: bool) -> Option<TailBase> {
         version.stamp?;
-        let layout = Layout::inspect(bytes)?;
+        let checked_originals = opening && bytes.len() >= 1024 * 1024;
+        let layout = if checked_originals {
+            Layout::inspect_for_open(bytes)?
+        } else {
+            Layout::inspect(bytes)?
+        };
         (layout.offset != 0).then(|| TailBase {
             layout: Arc::new(layout),
             prefix: None,
+            checked_originals,
         })
     }
 
@@ -268,8 +279,9 @@ impl ProjectFile {
     // Keep small projects on the single-response path. Include enough of the prefix
     // for ZIP readers to scan past a maximum-length thumbnail comment.
     pub fn startup_prefix(&self) -> Option<usize> {
-        let offset = self.tail.as_ref()?.layout.offset;
-        (offset >= 1024 * 1024).then(|| offset - 65536)
+        let tail = self.tail.as_ref()?;
+        let offset = tail.layout.offset;
+        (tail.checked_originals && offset >= 1024 * 1024).then(|| offset - 65536)
     }
 
     pub fn new(id: String, path: PathBuf) -> Self {
@@ -336,7 +348,7 @@ impl ProjectFile {
         }
         let tail = revision
             .zip(contents.as_deref())
-            .and_then(|(version, bytes)| Self::tail_base(version, bytes));
+            .and_then(|(version, bytes)| Self::inspect_tail(version, bytes, recovery.is_none()));
         let file = Self {
             id,
             path,

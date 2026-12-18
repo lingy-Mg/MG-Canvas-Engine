@@ -1750,6 +1750,7 @@ name = "mg-canvas-desktop"
 version = "0.2.57"
 dependencies = [
  "base64 0.22.1",
+ "crc32fast",
  "miniz_oxide 0.9.1",
  "objc2",
  "objc2-app-kit",
@@ -1766,6 +1767,7 @@ dependencies = [
  "tauri-build",
  "tempfile",
  "tokio",
+ "webview2-com",
  "windows",
  "windows-sys 0.61.2",
  "winreg",

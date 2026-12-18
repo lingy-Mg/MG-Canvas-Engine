@@ -396,6 +396,7 @@ def verify(cli, gui, work, persistence_only=False):
 
             assert command("open", second)["ok"]
             b.locator("#canvas").press("t")
+            b.locator("#paper-transparent").click()
             b.locator("#canvas").click(position={"x": 240, "y": 250})
             draft.fill("切换前正在编辑")
             sidecar = write_recovery(third, "丙的恢复内容")

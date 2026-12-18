@@ -10,8 +10,8 @@ type ObjectBatch=readonly (readonly [Id,BoardObject])[];
 export type ProjectFileEncoding=ProjectEncoding|"archive";
 type WriteSnapshot={assets:ReadonlyMap<Id,Uint8Array>;names:ProjectNames;encoding:ProjectFileEncoding|"manifest"};
 export type ProjectWork=
-  | {kind:"read";encoded:ProjectInput;prefixSize?:number}
-  | {kind:"prefix";offset:number;blob:Blob}
+  | {kind:"read";encoded:ProjectInput;prefixSize?:number;originalsChecked?:boolean}
+  | {kind:"prefix";offset:number;data:Blob|ArrayBuffer}
   | ({kind:"write";doc:ValidatedDocument}&WriteSnapshot)
   | ({kind:"write-start";header:DocumentHeader}&WriteSnapshot)
   | {kind:"objects";entries:ObjectBatch}
@@ -30,11 +30,11 @@ const port=self as unknown as {
   postMessage:(reply:ProjectReply,transfer?:Transferable[])=>void;
 };
 let writing:Extract<ProjectWork,{kind:"write-start"}>|undefined;
-const prefixReads=new Map<number,(blob:Blob)=>void>();
+const prefixReads=new Map<number,(data:Blob|ArrayBuffer)=>void>();
 const objects:Record<Id,BoardObject>=Object.create(null);
 
 function requestPrefix(offset:number){
-  return new Promise<Blob>(resolve=>{
+  return new Promise<Blob|ArrayBuffer>(resolve=>{
     prefixReads.set(offset,resolve);
     port.postMessage({kind:"prefix",offset});
   });
@@ -63,14 +63,14 @@ port.onmessage=async ({data})=>{
         const {encoded,prefixSize}=data;
         const split=prefixSize!==undefined&&encoded instanceof Blob;
         const {document:doc,assets,encoding,title,fileName}=split?
-          await readStartupArchive(encoded,prefixSize,requestPrefix,sendManifest):await readValidatedProjectInput(encoded);
+          await readStartupArchive(encoded,prefixSize,requestPrefix,sendManifest,undefined,data.originalsChecked):await readValidatedProjectInput(encoded);
         if(!split)sendManifest(doc);
         port.postMessage({kind:"read-end",assets:[...assets],names:{title,fileName},encoding},
           assets.map(item=>item.bytes.buffer));
         break;
       }
       case "prefix":
-        prefixReads.get(data.offset)?.(data.blob);prefixReads.delete(data.offset);break;
+        prefixReads.get(data.offset)?.(data.data);prefixReads.delete(data.offset);break;
       case "write":
         await writeProject(data.doc,data);break;
       case "write-start":

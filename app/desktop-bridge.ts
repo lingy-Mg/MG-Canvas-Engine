@@ -6,17 +6,19 @@ import {CommandError} from "../features/board-commands.ts";
 import type {CanvasToolPayload,CanvasTools} from "../platform/canvas-tools.ts";
 import {readProjectNames} from "../platform/project.ts";
 import {PROJECT_TRANSFER_CHUNK} from "../platform/project-archive.ts";
+import {receiveProjectBuffer} from "./project-buffer.ts";
+import {preloadProjectWorker} from "./project-transfer.ts";
 import type {WorkspaceSource} from "./workspace-source.ts";
 import type {MindMapExportFormat} from "./mindmap-export.ts";
 import {isAndroidApp} from "./android-files.ts";
 import type desktopLinks from "./desktop-links.json";
 
-type Job={id:string;action:string;args:unknown;data?:Promise<Blob>;prefix?:Map<number,Promise<Blob>>;recovery?:Promise<Blob>};
+type Job={id:string;action:string;args:unknown;data?:Promise<Blob>;shared?:Promise<ArrayBuffer|undefined>;prefix?:Map<number,Promise<Blob>>;recovery?:Promise<Blob>};
 type Invoke=typeof invoke;
 export type DesktopRecovery=Readonly<{read:()=>string|Blob|Promise<Blob>;draft?:unknown;copyOnly:boolean}>;
 export type DesktopDraft=Readonly<{id:string;modified:number}>;
 export type DesktopOpen=Readonly<{fileName:string;encoded?:string;read?:()=>Promise<Blob>;fileId:string;recovery?:DesktopRecovery;restoreLast?:boolean;firstFrame?:boolean;tailSave?:boolean;
-  startup?:{prefixSize:number;readPrefix:(offset:number)=>Promise<Blob>}}>;
+  startup?:{prefixSize:number;readPrefix:(offset:number)=>Promise<Blob|ArrayBuffer>;originalsChecked?:boolean}}>;
 export type DesktopSaveMode="current"|"choose"|"desktop"|"automatic"|"rename";
 export type DesktopSavedProject=Readonly<{fileId:string;fileName:string;filePath:string;renameError?:string;tailSave?:boolean}>;
 type CheckpointSaved=Readonly<{warning:string|null;checkpoint:string|null;needsArchive?:boolean}>;
@@ -39,7 +41,7 @@ type Hooks={
 };
 
 function startupArchive(job:Job,fileId:string,prefixSize:number,transport:Invoke){
-  // Hold immutable Blobs for a possible remount. Only one read ahead overlaps the worker's CRC pass.
+  // Hold immutable Blobs for a possible remount. Read one chunk ahead while the worker consumes the current one.
   const parts=job.prefix??=new Map<number,Promise<Blob>>();
   function part(offset:number){
     let data=parts.get(offset);
@@ -50,10 +52,20 @@ function startupArchive(job:Job,fileId:string,prefixSize:number,transport:Invoke
     return data;
   }
   return {prefixSize,async readPrefix(offset:number){
+    const shared=await (job.shared??=receiveProjectBuffer(prefixSize,startupShared=>
+      transport<ArrayBuffer>("desktop_project_data",{fileId,startupShared})));
+    // A whole mapping moves to the worker once. A remount after transfer
+    // can still recover from the immutable native snapshot in chunks.
+    if(shared?.byteLength)return shared;
     const data=await part(offset),next=offset+PROJECT_TRANSFER_CHUNK;
     if(next<prefixSize)void part(next).catch(()=>{}); // A failed read is reported when requested.
     return data;
   }};
+}
+
+function prefixSize(args:Record<string,unknown>){
+  const size=args.startupPrefix;
+  return args.firstFrame===true&&!args.recovery&&args.hasData===true&&typeof size==="number"&&Number.isSafeInteger(size)&&size>0?size:0;
 }
 
 async function dispatch(job:Job,hooks:Hooks,transport:Invoke):Promise<CanvasToolPayload>{
@@ -84,9 +96,8 @@ async function dispatch(job:Job,hooks:Hooks,transport:Invoke):Promise<CanvasTool
         }
         if(encoded===undefined&&!recovery&&args.hasData!==true)
           return {ok:false,code:"INVALID",message:"桌面打开请求缺少项目名称或内容。"};
-        const size=args.startupPrefix,firstFrame=args.firstFrame===true;
-        const startup=firstFrame&&!recovery&&args.hasData===true&&typeof size==="number"&&Number.isSafeInteger(size)&&size>0?
-          startupArchive(job,fileId,size,transport):undefined;
+        const size=prefixSize(args),firstFrame=args.firstFrame===true;
+        const startup=size?{...startupArchive(job,fileId,size,transport),originalsChecked:args.originalsChecked===true}:undefined;
         const read=args.hasData===true?()=>job.data??=readDesktopProjectData(fileId,undefined,transport,undefined,Boolean(startup)):undefined;
         return await hooks.open({fileName,encoded,read,fileId,recovery,restoreLast:args.restoreLast===true,firstFrame,tailSave:args.tailSave===true,startup});
       }
@@ -105,6 +116,26 @@ export function createDesktopBridge(transport:Invoke){
   let receiver:{hooks:Hooks;ready:boolean}|undefined;
   let polling=false;
   let pending:{job:Job;result?:CanvasToolPayload}|undefined;
+  let first:Promise<Job|null>|undefined;
+  // The window owns the first poll. Prepare immutable inputs while React mounts,
+  // but keep dispatch, binding and acknowledgement behind the editor-ready gate.
+  function prime(){
+    if(first||polling||receiver)return;
+    const host=globalThis as {__MGCANVAS_FIRST_JOB__?:Promise<Job|null|undefined>};
+    const early=host.__MGCANVAS_FIRST_JOB__;
+    delete host.__MGCANVAS_FIRST_JOB__;
+    const poll=()=>transport<Job|null>("desktop_next",{prefetch:true});
+    first=(early?early.then(job=>job===undefined?poll():job):poll()).then(job=>{
+      const args=job?.args;
+      if(job?.action==="open"&&isRecord(args)&&args.firstFrame===true&&args.hasData===true&&
+          !args.recovery&&typeof args.fileId==="string"){
+        job.data=readDesktopProjectData(args.fileId,undefined,transport,undefined,Boolean(prefixSize(args)));
+        void job.data.catch(()=>{}); // dispatch reports the original read error.
+        preloadProjectWorker();
+      }
+      return job;
+    },()=>null);
+  }
   const runnable=()=>receiver?.ready||Boolean(receiver&&pending?.result);
   async function poll(){
     if(polling||!runnable())return;
@@ -114,10 +145,13 @@ export function createDesktopBridge(transport:Invoke){
         const hooks=receiver!.hooks;
         try{
           if(!pending){
-            const job=await transport<Job|null>("desktop_next");
+            const primed=first;
+            const request=primed??transport<Job|null>("desktop_next");
+            first=undefined;
+            const job=await request;
             if(job)pending={job};
             else{
-              await pause(125,hooks.signal);
+              if(!primed)await pause(125,hooks.signal);
               continue;
             }
           }
@@ -139,7 +173,7 @@ export function createDesktopBridge(transport:Invoke){
       }
     }finally{polling=false;}
   }
-  return (hooks:Hooks)=>{
+  const attach=(hooks:Hooks)=>{
     if(hooks.signal.aborted)return;
     const mounted={hooks,ready:false};
     receiver=mounted;
@@ -150,6 +184,7 @@ export function createDesktopBridge(transport:Invoke){
       void poll();
     },()=>{if(receiver===mounted)receiver=undefined;});
   };
+  return Object.assign(attach,{prime});
 }
 
 function pause(ms:number,signal:AbortSignal):Promise<void>{

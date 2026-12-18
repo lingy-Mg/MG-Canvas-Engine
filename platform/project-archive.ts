@@ -73,14 +73,14 @@ export function encodeProjectArchive(doc:BoardDocument,vault:AssetVault,names?:P
   return writeProjectArchive(doc,vault.capture(doc),names);
 }
 
-async function entryBytes(entry:FileEntry,limit:number,signal?:AbortSignal){
+async function entryBytes(entry:FileEntry,limit:number,signal?:AbortSignal,originalChecked=false){
   if(!Number.isSafeInteger(entry.uncompressedSize)||entry.uncompressedSize<0||entry.uncompressedSize>limit)throw invalid();
   const bytes=new Uint8Array(entry.uncompressedSize);
   let offset=0;
   await entry.getData(new WritableStream<Uint8Array>({write(chunk){
     if(offset+chunk.length>bytes.length)throw invalid();
     bytes.set(chunk,offset);offset+=chunk.length;
-  }}),{checkSignature:true,signal});
+  }}),{checkSignature:!originalChecked||entry.compressionMethod!==0,signal});
   if(offset!==bytes.length)throw invalid();
   return bytes;
 }
@@ -90,16 +90,26 @@ async function entryBytes(entry:FileEntry,limit:number,signal?:AbortSignal){
 class StartupReader extends Reader<Uint8Array>{
   private tail:Uint8Array;
   private prefixSize:number;
-  private load:(offset:number)=>Promise<Blob>;
+  private load:(offset:number)=>Promise<Blob|ArrayBuffer>;
+  private whole?:Uint8Array;
   private chunk?:{offset:number;bytes:Promise<Uint8Array>};
-  constructor(tail:Uint8Array,prefixSize:number,load:(offset:number)=>Promise<Blob>){
+  constructor(tail:Uint8Array,prefixSize:number,load:(offset:number)=>Promise<Blob|ArrayBuffer>){
     super(tail);
     this.tail=tail;this.prefixSize=prefixSize;this.size=prefixSize+tail.length;this.load=load;
   }
   private async readChunk(offset:number){
-    const blob=await this.load(offset);
-    if(blob.size!==Math.min(PROJECT_TRANSFER_CHUNK,this.prefixSize-offset))throw invalid();
-    return new Uint8Array(await blob.arrayBuffer());
+    // WebView2 can transfer the entire prefix in one message. Chunked hosts
+    // yield only the requested Blob and retain the bounded read-ahead path.
+    if(!this.whole){
+      const data=await this.load(offset);
+      if(data instanceof Blob){
+        if(data.size!==Math.min(PROJECT_TRANSFER_CHUNK,this.prefixSize-offset))throw invalid();
+        return new Uint8Array(await data.arrayBuffer());
+      }
+      if(data.byteLength!==this.prefixSize)throw invalid();
+      this.whole=new Uint8Array(data);
+    }
+    return this.whole.subarray(offset,offset+PROJECT_TRANSFER_CHUNK);
   }
   override async readUint8Array(offset:number,length:number){
     const end=Math.min(offset+length,this.size),cut=this.prefixSize;
@@ -120,15 +130,15 @@ class StartupReader extends Reader<Uint8Array>{
 }
 
 /** Preview only. Never publish a project or save from it until the returned promise succeeds. */
-export async function readStartupArchive(tail:Blob,prefixSize:number,load:(offset:number)=>Promise<Blob>,
-    preview:(doc:ValidatedDocument)=>void,signal?:AbortSignal):Promise<ValidatedProjectPackage>{
+export async function readStartupArchive(tail:Blob,prefixSize:number,load:(offset:number)=>Promise<Blob|ArrayBuffer>,
+    preview:(doc:ValidatedDocument)=>void,signal?:AbortSignal,originalsChecked=false):Promise<ValidatedProjectPackage>{
   if(!Number.isSafeInteger(prefixSize)||prefixSize<=0||prefixSize+tail.size>MAX_PROJECT_ARCHIVE_BYTES)throw invalid();
   signal?.throwIfAborted();
   const reader=new StartupReader(new Uint8Array(await tail.arrayBuffer()),prefixSize,load);
-  return readArchive(reader,true,signal,preview);
+  return readArchive(reader,true,signal,preview,originalsChecked);
 }
 
-async function readArchive(input:Blob|Uint8Array|StartupReader,loadResources:boolean,signal?:AbortSignal,preview?:(doc:ValidatedDocument)=>void){
+async function readArchive(input:Blob|Uint8Array|StartupReader,loadResources:boolean,signal?:AbortSignal,preview?:(doc:ValidatedDocument)=>void,originalsChecked=false){
   signal?.throwIfAborted();
   if((input instanceof Uint8Array?input.byteLength:input.size)>MAX_PROJECT_ARCHIVE_BYTES)throw tooLarge();
   // One bounded read avoids a Blob read for every local header in projects with many small assets.
@@ -167,7 +177,8 @@ async function readArchive(input:Blob|Uint8Array|StartupReader,loadResources:boo
     preview?.(document);
     const assets:AssetPayload[]=[];
     if(loadResources)for(const {meta,part} of entries){
-      const bytes=await entryBytes(part,assetByteLimit(meta),signal);
+      // Only the native bridge can attest to CRCs on this exact stored ZIP snapshot.
+      const bytes=await entryBytes(part,assetByteLimit(meta),signal,originalsChecked);
       assertAsset(meta,bytes);
       assets.push({meta,bytes});
     }

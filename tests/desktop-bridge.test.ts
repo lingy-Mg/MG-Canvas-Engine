@@ -3,6 +3,7 @@ import {getEventListeners} from "node:events";
 import {setImmediate} from "node:timers/promises";
 import {test} from "node:test";
 import {createDesktopBridge} from "../app/desktop-bridge.ts";
+import {receiveProjectBuffer,type ProjectBufferDelivery} from "../app/project-buffer.ts";
 import {chooseRecovery} from "../app/recovery-dialog.ts";
 import type {CanvasTools} from "../platform/canvas-tools.ts";
 import {PROJECT_TRANSFER_CHUNK} from "../platform/project-archive.ts";
@@ -69,6 +70,77 @@ test("desktop delivery waits for a ready mount and acknowledges a pulled job onc
   assert.equal(dispatches,1);
 });
 
+test("a blank startup falls through to the normal poll only after the editor is ready",async()=>{
+  const ready=Promise.withResolvers<void>(),controller=new AbortController();
+  const calls:unknown[]=[];
+  const attach=createDesktopBridge(async<T>(command:string,args?:unknown)=>{
+    assert.equal(command,"desktop_next");
+    calls.push(args);
+    if(!args)controller.abort();
+    return null as T;
+  });
+  attach.prime();
+  attach({signal:controller.signal,ready:ready.promise,tools:{} as CanvasTools,
+    open:async()=>({ok:true}),snapshot:()=>({ok:true})});
+  await setImmediate();
+  assert.deepEqual(calls,[{prefetch:true}]);
+  ready.resolve();
+  await setImmediate();
+  assert.deepEqual(calls,[{prefetch:true},undefined]);
+});
+
+test("early polling overlaps mount, delivers once after ready and reuses the initial file",async()=>{
+  const controller=new AbortController(),ready=Promise.withResolvers<void>(),done=Promise.withResolvers<unknown>();
+  const calls:string[]=[];
+  const attach=createDesktopBridge(async<T>(command:string,args?:unknown)=>{
+    calls.push(command);
+    if(command==="desktop_next")return {id:"early",action:"open",args:{fileName:"board.mgcanvas",
+      fileId:"a",firstFrame:true,hasData:true,startupPrefix:5000000}} as T;
+    if(command==="desktop_project_data"){
+      assert.equal((args as {startupTail:boolean}).startupTail,true);
+      return new TextEncoder().encode("manifest").buffer as T;
+    }
+    controller.abort();done.resolve(args);return undefined as T;
+  });
+  attach.prime();attach.prime();
+  await setImmediate();
+  assert.deepEqual(calls,["desktop_next","desktop_project_data"]);
+  attach({signal:controller.signal,ready:ready.promise,tools:{} as CanvasTools,snapshot:()=>({ok:true}),
+    open:async source=>{
+      calls.push("install");
+      assert.equal(await (await source.read!()).text(),"manifest");
+      return {ok:true};
+    }});
+  await setImmediate();assert.equal(calls.length,2);
+  ready.resolve();
+  assert.deepEqual(await done.promise,{id:"early",result:{ok:true}});
+  assert.deepEqual(calls,["desktop_next","desktop_project_data","install","desktop_complete"]);
+});
+
+test("WebView2 delivery checks token and size, releases the mapping and allows a chunked retry",async()=>{
+  type Listener=(event:ProjectBufferDelivery)=>void;
+  let listener:Listener|undefined,released=0;
+  const host={
+    addEventListener(_type:string,fn:Listener){listener=fn;},
+    removeEventListener(_type:string,fn:Listener){assert.equal(fn,listener);listener=undefined;},
+    releaseBuffer(bytes:ArrayBuffer){bytes.transfer();released++;}
+  };
+  const deliver=async(token:string)=>{
+    const bytes=new Uint8Array([1,2,3]).buffer;
+    listener!({additionalData:{mgProject:"unrelated"},getBuffer(){throw Error("wrong job");}});
+    listener!({additionalData:{mgProject:token},getBuffer:()=>bytes});
+    return new Uint8Array([1]).buffer;
+  };
+  const data=await receiveProjectBuffer(3,deliver,host);
+  assert.deepEqual(new Uint8Array(data!),new Uint8Array([1,2,3]));
+  assert.equal(await receiveProjectBuffer(4,deliver,host),undefined);
+  assert.equal(released,2);
+  assert.equal(await receiveProjectBuffer(3,async()=>new Uint8Array([0]).buffer,host),undefined);
+  assert.equal(await receiveProjectBuffer(3,async()=>{throw Error("unsupported");},host),undefined);
+  assert.equal(await receiveProjectBuffer(51*1024*1024,deliver,host),undefined);
+  assert.equal(released,2);assert.equal(listener,undefined);
+});
+
 test("a split startup reads the ZIP tail first and stays one resource chunk ahead of demand",async()=>{
   const controller=new AbortController(),done=Promise.withResolvers<unknown>(),parts:string[]=[];
   const chunk=PROJECT_TRANSFER_CHUNK,size=2*chunk+6;
@@ -90,11 +162,12 @@ test("a split startup reads the ZIP tail first and stays one resource chunk ahea
       assert.equal(await (await request.read!()).text(),"tail");
       assert.deepEqual(parts,["tail"]);
       const prefix=await request.startup!.readPrefix(0);
+      assert(prefix instanceof Blob);
       assert.equal(await prefix.text(),"0");
       assert.strictEqual(await request.startup!.readPrefix(0),prefix);
       assert.deepEqual(parts,["tail","0",String(chunk)]);
-      assert.equal(await (await request.startup!.readPrefix(chunk)).text(),String(chunk));
-      assert.equal(await (await request.startup!.readPrefix(2*chunk)).text(),String(2*chunk));
+      assert.equal(await (await request.startup!.readPrefix(chunk) as Blob).text(),String(chunk));
+      assert.equal(await (await request.startup!.readPrefix(2*chunk) as Blob).text(),String(2*chunk));
       return {ok:true};
     }});
   assert.deepEqual(await done.promise,{id:"open",result:{ok:true}});

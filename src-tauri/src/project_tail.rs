@@ -59,6 +59,16 @@ pub struct Layout {
 
 impl Layout {
     pub fn inspect(bytes: &[u8]) -> Option<Self> {
+        Self::parse(bytes, false)
+    }
+
+    /// Verify the stored originals while walking the native ZIP layout. Other
+    /// ZIP layouts must still go through the full archive reader in the worker.
+    pub fn inspect_for_open(bytes: &[u8]) -> Option<Self> {
+        Self::parse(bytes, true)
+    }
+
+    fn parse(bytes: &[u8], verify: bool) -> Option<Self> {
         if bytes.len() > PROJECT_LIMIT {
             return None;
         }
@@ -119,9 +129,16 @@ impl Layout {
             {
                 return None;
             }
-            let end_data = local
-                .checked_add(30 + name_len + u16_at(header, 28)? as usize)?
-                .checked_add(u32_at(entry, 20)?)?;
+            let data = local.checked_add(30 + name_len + u16_at(header, 28)? as usize)?;
+            let size = u32_at(entry, 20)?;
+            let end_data = data.checked_add(size)?;
+            if verify
+                && !manifest
+                && (size != u32_at(entry, 24)?
+                    || crc32fast::hash(bytes.get(data..end_data)?) != u32_at(entry, 16)? as u32)
+            {
+                return None;
+            }
             let next_local = if flags & 8 == 0 {
                 end_data
             } else if u32_at(bytes, end_data)? == 0x08074b50 {
@@ -381,8 +398,7 @@ pub fn repair(path: &Path) -> Result<(), Failure> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn replacing_manifest_replaces_or_removes_its_preview() {
+    fn manifest_zip() -> Vec<u8> {
         // Small single-entry ZIP with a deflated empty board.json.
         let mut zip = vec![0; 42 + 56 + 22];
         zip[..4].copy_from_slice(b"PK\x03\x04");
@@ -403,6 +419,49 @@ mod tests {
         end[10] = 1;
         end[12] = 56;
         end[16] = 42;
+        zip
+    }
+
+    #[test]
+    fn only_verified_stored_originals_may_skip_the_second_crc_pass() {
+        let board = manifest_zip();
+        // A stored three-byte asset precedes the compressed manifest.
+        let mut local = [0u8; 45];
+        local[..4].copy_from_slice(b"PK\x03\x04");
+        let crc = crc32fast::hash(b"abc").to_le_bytes();
+        local[14..18].copy_from_slice(&crc);
+        local[18] = 3;
+        local[22] = 3;
+        local[26] = 12;
+        local[30..42].copy_from_slice(b"assets/a.bin");
+        local[42..].copy_from_slice(b"abc");
+        let mut entry = [0u8; 58];
+        entry[..4].copy_from_slice(b"PK\x01\x02");
+        entry[16..20].copy_from_slice(&crc);
+        entry[20] = 3;
+        entry[24] = 3;
+        entry[28] = 12;
+        entry[46..].copy_from_slice(b"assets/a.bin");
+        let mut zip = [&local[..], &board[..42], &entry, &board[42..]].concat();
+        let central = local.len() + 42;
+        zip[central + entry.len() + 42] = local.len() as u8;
+        let end = zip.len() - 22;
+        zip[end + 8] = 2;
+        zip[end + 10] = 2;
+        zip[end + 12] = 114;
+        zip[end + 16] = central as u8;
+        assert_eq!(Layout::inspect_for_open(&zip).unwrap().offset, local.len());
+        zip[43] ^= 1;
+        assert!(Layout::inspect(&zip).is_some());
+        assert!(Layout::inspect_for_open(&zip).is_none());
+        zip[43] ^= 1;
+        zip[central + 24] = 2;
+        assert!(Layout::inspect_for_open(&zip).is_none());
+    }
+
+    #[test]
+    fn replacing_manifest_replaces_or_removes_its_preview() {
+        let zip = manifest_zip();
         let mut preview = zip.clone();
         let comment = b"MGCANVAS-PNG/1:YWJj";
         preview[118..].copy_from_slice(&(comment.len() as u16).to_le_bytes());

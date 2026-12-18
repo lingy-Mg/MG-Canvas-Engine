@@ -3,6 +3,10 @@
 #[cfg(windows)]
 mod collaboration;
 #[cfg(windows)]
+mod desktop_buffer;
+#[cfg(windows)]
+mod desktop_entry;
+#[cfg(windows)]
 mod desktop_clipboard;
 #[cfg(windows)]
 mod desktop_documents;
@@ -132,8 +136,16 @@ mod workbench {
     }
 
     #[tauri::command]
-    async fn desktop_next(webview: Webview) -> Result<Option<Job>, String> {
+    async fn desktop_next(webview: Webview, prefetch: Option<bool>) -> Result<Option<Job>, String> {
         let state = authorize(&webview)?;
+        // Before the editor installs its close handler, only a hidden window
+        // with a pending project can start receiving work.
+        if prefetch == Some(true)
+            && (webview.window().is_visible().unwrap_or(true)
+                || state.files.lock().await.pending.is_none())
+        {
+            return Ok(None);
+        }
         if state.reset_binding.swap(false, Ordering::AcqRel) {
             let mut files = state.files.lock().await;
             webview
@@ -1053,8 +1065,13 @@ mod workbench {
         recovery: Option<bool>,
         startup_tail: Option<bool>,
         startup_offset: Option<usize>,
+        startup_shared: Option<String>,
     ) -> Result<Response, String> {
         let state = authorize(&webview)?;
+        if let Some(token) = startup_shared {
+            let posted = super::desktop_buffer::post_prefix(&webview, state, file_id, token).await;
+            return Ok(Response::new(vec![u8::from(posted)]));
+        }
         let mut files = state.files.lock().await;
         let contents = match revision {
             Some(revision) => {
@@ -1300,17 +1317,61 @@ mod workbench {
                 }
                 result
             }
-            Ok(OpenRoute::Load(opening)) => run_open(app, opening).await,
+            Ok(OpenRoute::Load(opening)) => run_open(app, opening, None).await,
             Err(failure) => failure.result(),
         }
     }
 
-    async fn run_open(app: &AppHandle, opening: Arc<OpeningProject>) -> Value {
+    type Snapshot = (
+        ProjectFile,
+        Option<Vec<u8>>,
+        Option<super::desktop_recovery::Recovery>,
+    );
+    type ProjectRead = tokio::task::JoinHandle<Result<Snapshot, Failure>>;
+
+    enum Startup {
+        Blank,
+        Project(Arc<OpeningProject>, ProjectRead),
+        Failed {
+            restore_last: bool,
+            failure: Failure,
+        },
+    }
+
+    async fn prepare_startup(app: &AppHandle, initial: Option<(PathBuf, bool)>) -> Startup {
+        let Some((path, restore_last)) = initial else {
+            return Startup::Blank;
+        };
+        match prepare_open(app, path, OpenOrigin::Startup { restore_last }).await {
+            Ok(OpenRoute::Load(opening)) => {
+                let read = begin_read(app, &opening);
+                Startup::Project(opening, read)
+            }
+            Err(failure) => Startup::Failed {
+                restore_last,
+                failure,
+            },
+            // No other request can have reached the new process yet.
+            Ok(_) => Startup::Blank,
+        }
+    }
+
+    fn begin_read(app: &AppHandle, opening: &OpeningProject) -> ProjectRead {
+        let id = app.state::<Workbenches>().id();
+        let path = opening.location.path.clone();
+        tokio::task::spawn_blocking(move || ProjectFile::open_bytes(id, path))
+    }
+
+    async fn run_open(
+        app: &AppHandle,
+        opening: Arc<OpeningProject>,
+        preloaded: Option<ProjectRead>,
+    ) -> Value {
         let worker = opening.clone();
         let app = app.clone();
         // The reservation owns the load, even if the requesting window or pipe disconnects.
         tokio::spawn(async move {
-            let result = load_open(&app, &worker).await;
+            let result = load_open(&app, &worker, preloaded).await;
             let failed_window = worker.new_window && result["ok"] != true;
             app.state::<Workbenches>().finish_open(&worker, result);
             if failed_window {
@@ -1322,7 +1383,11 @@ mod workbench {
         opening.result().await
     }
 
-    async fn load_open(app: &AppHandle, opening: &OpeningProject) -> Value {
+    async fn load_open(
+        app: &AppHandle,
+        opening: &OpeningProject,
+        preloaded: Option<ProjectRead>,
+    ) -> Value {
         let workbenches = app.state::<Workbenches>();
         if opening.new_window {
             workbenches.register(opening.label.clone());
@@ -1331,18 +1396,18 @@ mod workbench {
             return closed_workbench().result();
         };
         let _opening = state.opening.lock().await;
-        let path = opening.location.path.clone();
-        let Some(file_name) = path
+        let Some(file_name) = opening
+            .location
+            .path
             .file_name()
             .and_then(|name| name.to_str())
             .map(str::to_owned)
         else {
             return Failure::new("INVALID", "Expected a Unicode project filename").result();
         };
-        let id = workbenches.id();
         let read = timeout(
             pipe::TRANSFER_TIMEOUT,
-            tokio::task::spawn_blocking(move || ProjectFile::open_bytes(id, path)),
+            preloaded.unwrap_or_else(|| begin_read(app, opening)),
         )
         .await;
         let (file, bytes, recovery) = match read {
@@ -1398,7 +1463,7 @@ mod workbench {
                 "open",
                 json!({"fileName":file_name,"hasData":has_data,"fileId":id,"tailSave":tail_save,
                     "recovery":recovery,"restoreLast":opening.restore_last,"firstFrame":first_frame,
-                    "startupPrefix":startup_prefix}),
+                    "startupPrefix":startup_prefix,"originalsChecked":startup_prefix.is_some()}),
                 pipe::OPEN_TIMEOUT,
             )
             .await;
@@ -1626,27 +1691,47 @@ mod workbench {
         }
         let (start_server, startup) =
             std::sync::mpsc::sync_channel::<(AppHandle, Option<(PathBuf, bool)>)>(1);
+        let (window_created, wait_for_window) = tokio::sync::oneshot::channel();
+        let page_loaded = Arc::new(tokio::sync::Notify::new());
+        let blank_page = page_loaded.clone();
         let (stop_server, shutdown) = tokio::sync::oneshot::channel();
         let worker = std::thread::spawn(move || {
             if let Ok((app, initial)) = startup.recv() {
                 let settings = app.state::<Workbenches>().project_settings();
                 runtime.block_on(async move {
-                    if let Some((path, restore_last)) = initial {
-                        // Claim the startup project before serving forwarded opens of the same file.
-                        match prepare_open(&app, path, OpenOrigin::Startup { restore_last }).await {
-                            Ok(OpenRoute::Load(opening)) => {
-                                let initial_app = app.clone();
+                    // Reserve and read the initial file while the UI thread creates WebView2.
+                    // Forwarded requests and any failure UI still wait for the main window.
+                    let pending = prepare_startup(&app, initial).await;
+                    if wait_for_window.await.is_err() {
+                        return;
+                    }
+                    match pending {
+                        Startup::Project(opening, read) => {
+                            let initial_app = app.clone();
+                            tokio::spawn(async move {
+                                let restore_last = opening.restore_last;
+                                let result = run_open(&initial_app, opening, Some(read)).await;
+                                if result["ok"] != true {
+                                    finish_failed_startup(&initial_app, restore_last, result);
+                                }
+                            });
+                        }
+                        Startup::Failed {
+                            restore_last,
+                            failure,
+                        } => finish_failed_startup(&app, restore_last, failure.result()),
+                        Startup::Blank => {
+                            if let Some(main) = app.get_webview_window("main") {
+                                // Showing an empty native surface stalls navigation on Windows.
+                                // Keep the pipe responsive and allow a failed page to be closed.
                                 tokio::spawn(async move {
-                                    let result = run_open(&initial_app, opening).await;
-                                    if result["ok"] != true {
-                                        finish_failed_startup(&initial_app, restore_last, result);
+                                    let _ =
+                                        timeout(Duration::from_secs(1), blank_page.notified()).await;
+                                    if let Err(error) = reveal(&main) {
+                                        error_dialog(&error.to_string());
                                     }
                                 });
                             }
-                            Err(failure) => {
-                                finish_failed_startup(&app, restore_last, failure.result())
-                            }
-                            _ => {}
                         }
                     }
                     let settings_worker = tokio::spawn(save_recent_projects(app.clone()));
@@ -1663,15 +1748,28 @@ mod workbench {
             runtime.shutdown_background();
         });
 
-        let mut context = mg_canvas_desktop::desktop_context();
+        let mut context = super::desktop_entry::preload(mg_canvas_desktop::desktop_context());
         let main = &mut context.config_mut().app.windows[0];
         main.decorations = false;
         main.visible = false;
         main.focus = false;
         let app = tauri::Builder::default()
+            // Tauri installs its invoke API after the initialization script.
+            // Interactive precedes module evaluation and gives us time to poll.
+            .append_invoke_initialization_script(
+                r#"document.addEventListener('readystatechange', () => {
+                    if (document.readyState === 'interactive' && window === window.top &&
+                        location.hostname === 'tauri.localhost' &&
+                        (location.pathname === '/' || location.pathname === '/index.html') &&
+                        typeof window.__TAURI_INTERNALS__?.invoke === 'function') {
+                        window.__MGCANVAS_FIRST_JOB__ = window.__TAURI_INTERNALS__.invoke('desktop_next', {prefetch:true})
+                          .catch(() => undefined);
+                    }
+                }, {once:true});"#,
+            )
             .manage(workbenches)
             .manage(super::desktop_clipboard::ImageClipboard::default())
-            .on_page_load(|webview, payload| {
+            .on_page_load(move |webview, payload| {
                 if matches!(payload.event(), tauri::webview::PageLoadEvent::Started) {
                     if let Some(state) = webview.state::<Workbenches>().get(webview.label()) {
                         state.queue.reset_page();
@@ -1685,6 +1783,9 @@ mod workbench {
                         }
                     }
                 } else if let Some(state) = webview.state::<Workbenches>().get(webview.label()) {
+                    if webview.label() == "main" {
+                        page_loaded.notify_one();
+                    }
                     publish_minimized(&webview, state.minimized.load(Ordering::Relaxed));
                     // The existing workbench channel wakes only the invited page.
                     // No credentials are sent with the notification.
@@ -1760,27 +1861,31 @@ mod workbench {
                 desktop_copy_image
             ])
             .setup(move |app| {
-                let settings = ProjectSettings::for_app(app.path().app_local_data_dir().ok());
-                let workbenches = app.state::<Workbenches>();
-                workbenches.init_settings(settings);
                 let main = app.get_webview_window("main").expect("main workbench");
                 watch_session_end(&main);
-                let blank = matches!(request, Request::NewWindow);
-                let initial = match request {
-                    Request::Open { path } => Some((path, false)),
-                    Request::Join { .. } => None,
-                    _ => workbenches.startup_project().map(|path| (path, true)),
-                };
-                if initial.is_none() {
-                    if let Some(state) = workbenches.get("main") {
-                        state.blank_start.store(blank, Ordering::Release);
-                    }
-                    reveal(&main)?;
-                }
-                start_server.send((app.handle().clone(), initial))?;
+                let _ = window_created.send(());
                 Ok(())
             })
             .build(context);
+        // Tauri creates configured windows when entering the event loop.
+        if let Ok(app) = &app {
+            let settings = ProjectSettings::for_app(app.path().app_local_data_dir().ok());
+            let workbenches = app.state::<Workbenches>();
+            workbenches.init_settings(settings);
+            let blank = matches!(request, Request::NewWindow);
+            let initial = match request {
+                Request::Open { path } => Some((path, false)),
+                Request::Join { .. } => None,
+                _ => workbenches.startup_project().map(|path| (path, true)),
+            };
+            if let Some(state) = workbenches.get("main") {
+                state
+                    .blank_start
+                    .store(blank && initial.is_none(), Ordering::Release);
+            }
+            start_server.send((app.handle().clone(), initial))?;
+        }
+        drop(start_server);
         // Return from the event loop so the primary instance can finish writing recent settings.
         let result = app.map(|app| app.run_return(|_, _| {}));
         let _ = stop_server.send(());
