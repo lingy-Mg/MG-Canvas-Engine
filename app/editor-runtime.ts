@@ -1729,6 +1729,14 @@ function displayFrame(timestamp:number,firstFrame=false){
     }finally{flushingPreview=false;}
     if(refreshCameraChrome){refreshCameraChrome=false;updateChrome();}
     const frameRequest=debug?.meter.started();
+    const large=editor.doc.order.length>=120;
+    // Large scenes already use the camera raster. For direct smooth zoom, bound
+    // the backing store on very dense screens, including frames with only grid dots.
+    const nativeRatio=window.devicePixelRatio||1,area=width*height;
+    const dpr=zoomMotion.active&&!large&&nativeRatio>1&&area*nativeRatio*nativeRatio>10_000_000?
+      Math.max(1,Math.sqrt(6_000_000/area)):nativeRatio;
+    // Cancelling the flight can leave only a pointer update queued.
+    if(dpr!==ratio)repaintMain=true;
     const frameDamage=repaintMain?undefined:animationDamage;
     animationDamage=undefined;
     if(!repaintMain&&!frameDamage){
@@ -1743,7 +1751,6 @@ function displayFrame(timestamp:number,firstFrame=false){
     const sharpen=sharpenNext;
     sharpenNext=false;
     if(motion.active&&motion.tick(Number.isFinite(timestamp)?timestamp:performance.now()))scenePatchDirty=true;
-    const dpr=window.devicePixelRatio||1;
     if(width&&height&&dpr!==ratio){ratio=dpr;view.size(width,height,dpr);}
     const translation=editor.dragTranslation;
     if(!translation)translationCandidates=undefined;
@@ -1798,7 +1805,6 @@ function displayFrame(timestamp:number,firstFrame=false){
     if(!stable||old.patch!==scenePatch)cameraRaster.clear();
     const traceScene=debug?performance.now():0;
     let content:ReturnType<CameraRaster["paint"]>,damage:Rect|undefined,drag:Rect|undefined;
-    const large=editor.doc.order.length>=120;
     const snapshot=stable&&!vault.hasAnimations&&!filesOnCanvas.hasFrames?old.snapshot:undefined;
     // Returning to the exact overview after a zoom burst also avoids a second
     // full-pressure ink pass. Allow only roundoff in the camera's CSS offsets.
@@ -1877,7 +1883,8 @@ function displayFrame(timestamp:number,firstFrame=false){
     const displayed=motion.active?motion.drawList(visible,id=>projector.paintOrder(id)):visible;
     // Defer opening readers until motion stops, including a pan from a blank area.
     if(moving&&!content&&!movingFiles)movingFiles=filesOnCanvas.hasVisible(visible,fileView,camera.zoom*ratio);
-    if(moving&&(content||movingFiles)){
+    const zooming=moving&&zoomMotion.active&&!content&&simpleContent&&!scenePatch.size;
+    if(moving&&(content||movingFiles||zooming)){
       clearTimeout(cameraSettle);
       cameraSettle=setTimeout(()=>{
         cameraSettle=undefined;sharpenNext=true;repaintMain=true;requestDisplay();
@@ -1921,7 +1928,7 @@ function displayFrame(timestamp:number,firstFrame=false){
     }
     const traceQuery=debug?performance.now():0;
     const frame=view.draw(displayed,camera,downstream.scope??outlined,editor.marquee,sampleBitmap,editing,passive?undefined:flowDecor,
-      mindDecor,resize,ink.preview,paths.decor(),editor.alignmentGuides,motion.active?motion.paint:undefined,{content,objects,damage,selectionCamera,
+      mindDecor,resize,ink.preview,paths.decor(),editor.alignmentGuides,motion.active?motion.paint:undefined,{content,objects,zooming,damage,selectionCamera,
         outlineGroup:!resize&&!downstream.scope&&editor.doc.flowGroups?id=>editor.outlineGroup(id):undefined});
     const traceCanvas=debug?performance.now():0;
     if(partialAnimation){

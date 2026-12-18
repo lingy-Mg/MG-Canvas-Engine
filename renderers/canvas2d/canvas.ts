@@ -165,6 +165,7 @@ export class CanvasView {
   private canvas:HTMLCanvasElement|OffscreenCanvas;
   private ctx:CanvasRenderingContext2D;
   private labels=new NodeLabelPainter();
+  private zooming=false;
   private readonly cardPlaceholders:boolean;
   private readonly overviewDetail:boolean;
   private readonly dragOutlines=new WeakMap<Scene,{zoom:number;path:Path2D;bounds:Rect;origin:Point}>();
@@ -245,9 +246,11 @@ export class CanvasView {
     if (this.canvas.width!==w) this.canvas.width=w;
     if (this.canvas.height!==h) this.canvas.height=h;
   }
-  draw(scene:Scene,camera:Camera,selected:readonly string[]=[],marquee?:Rect,bitmap?:BitmapLookup,editing?:{objectId:string;topicId?:string;cell?:CellAddress;card?:boolean},flow?:FlowDecor,mind?:MindDecor,resize?:Box & {kind?:string;outline?:Box},draft?:InkGeometry|readonly InkGeometry[],vector?:PathDecor,guides?:readonly AlignmentGuide[],motion?:ReadonlyMap<string,MotionPaint>,reuse?:{damage?:Rect;append?:boolean;objects?:OffscreenCanvas;selectionCamera?:Camera;outlineGroup?:(id:string)=>string|undefined;content?:(context:CanvasRenderingContext2D)=>Scene}) {
+  draw(scene:Scene,camera:Camera,selected:readonly string[]=[],marquee?:Rect,bitmap?:BitmapLookup,editing?:{objectId:string;topicId?:string;cell?:CellAddress;card?:boolean},flow?:FlowDecor,mind?:MindDecor,resize?:Box & {kind?:string;outline?:Box},draft?:InkGeometry|readonly InkGeometry[],vector?:PathDecor,guides?:readonly AlignmentGuide[],motion?:ReadonlyMap<string,MotionPaint>,reuse?:{damage?:Rect;append?:boolean;objects?:OffscreenCanvas;zooming?:boolean;selectionCamera?:Camera;outlineGroup?:(id:string)=>string|undefined;content?:(context:CanvasRenderingContext2D)=>Scene}) {
     const c=this.ctx,r=this.ratio,w=this.width,h=this.height,z=camera.zoom,o=camera.offset,palette=canvasThemes[this.theme];
     this.pixelsPerUnit=z*r;this.pixelOriginX=o.x*r;this.pixelOriginY=o.y*r;
+    this.zooming=Boolean(reuse?.zooming);
+    if(this.zooming)this.labels.beginZoomFrame();
     const detailScale=this.overviewDetail?z:Infinity;
     // Quantize the tolerance so pan and nearby wheel positions reuse the same samples.
     const inkScale=this.motionPreview?z:this.pixelsPerUnit;
@@ -316,7 +319,10 @@ export class CanvasView {
       const effect=motion?.get(group.id);
       if(effect){c.save();c.globalAlpha=effect.alpha;}
       for(const source of items){
-        if(place&&source.kind==="nodeLabel"&&source.fontSize*this.detailScale<readableText)continue;
+        if(place&&source.kind==="nodeLabel"&&source.fontSize*this.detailScale<readableText){
+          if(this.zooming)this.drawItem(source,group.id,bitmap);
+          continue;
+        }
         const item=place?.worldItem(source)??source;
         if(item.kind==="box"&&!item.underline&&!group.topicCount&&
           (editingCard||(this.theme==="dark"?item.darkFill??item.fill:item.fill)==="transparent")){
@@ -579,10 +585,12 @@ export class CanvasView {
       }
       c.restore();
     }else if(item.kind==="nodeLabel"){
-      if(item.fontSize*this.detailScale<readableText)return;
+      const hidden=item.fontSize*this.detailScale<readableText;
+      if(hidden&&!this.zooming)return;
       const darkInk=this.theme==="dark"?item.darkColor:undefined;
       const ink=darkInk??(item.labelFill!==undefined?diagramInk(backdrop??labelSurface(item.labelFill,this.theme),this.theme):item.color);
-      this.labels.draw(c,item,ink);
+      if(hidden)this.labels.warm(c,item,ink);
+      else this.labels.draw(c,item,ink,this.zooming&&item.fontSize*this.detailScale*this.ratio<=42);
     } else if (item.kind==="text") {
       if(item.size*this.detailScale<readableText)return;
       const ink=this.theme==="dark"?item.darkColor??item.color:item.color;

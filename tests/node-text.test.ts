@@ -80,6 +80,52 @@ test("node wrapping has strict measured width, line cap, ellipsis, and intact gr
   assert.deepEqual(nodeTextRows("审批",1,1,fake),[]);
 });
 
+test("smooth zoom warms text once, keeps its ink centered and restores native glyphs when stopped",t=>{
+  const prior=Object.getOwnPropertyDescriptor(globalThis,"OffscreenCanvas");
+  const native:string[]=[],images:{canvas:Surface;cx:number;cy:number}[]=[],ink:string[]=[];
+  class Surface{
+    width:number;height:number;
+    constructor(w:number,h:number){this.width=w;this.height=h;}
+    getContext(){
+      return {fillStyle:"",setTransform(){},fillText(){ink.push(this.fillStyle);}};
+    }
+  }
+  Object.defineProperty(globalThis,"OffscreenCanvas",{configurable:true,value:Surface});
+  t.after(()=>{
+    if(prior)Object.defineProperty(globalThis,"OffscreenCanvas",prior);
+    else Reflect.deleteProperty(globalThis,"OffscreenCanvas");
+  });
+  let now=0;
+  t.mock.method(performance,"now",()=>now);
+  const context={measureText:fake,fillText:(text:string)=>native.push(text),save(){},translate(){},rotate(){},restore(){},
+    drawImage:(canvas:Surface,x:number,y:number,w:number,h:number)=>images.push({canvas,cx:x+w/2,cy:y+h/2})} as unknown as CanvasRenderingContext2D;
+  const painter=new NodeLabelPainter(),box={at:{x:2,y:5},width:90,height:60,rotation:0};
+  const item={kind:"nodeLabel",box,text:"缩放",rows:["缩放"],fontSize:14,weight:500,color:"#222222",maxLines:2} as const;
+  painter.beginZoomFrame();
+  painter.warm(context,item,item.color);
+  assert.deepEqual(ink,[item.color]);assert.equal(images.length,0);
+  now=20;
+  painter.draw(context,item,item.color,true);
+  painter.draw(context,{...item,box:{...box,at:{x:12,y:6}}},item.color,true);
+  assert.equal(images[0].canvas,images[1].canvas);
+  assert.deepEqual(images.map(p=>[p.cx,p.cy]),[[47,35],[57,36]]);
+  assert.deepEqual(native,[]);
+  // Cold labels outside the frame budget, rotation and the settled draw must
+  // all be readable. Changing the ink must never replay the old theme.
+  painter.draw(context,{...item,text:"新",rows:["新"]},item.color,true);
+  painter.draw(context,{...item,box:{...box,rotation:.5}},item.color,true);
+  painter.draw(context,item);
+  painter.beginZoomFrame();
+  painter.draw(context,item,"#ffffff",true);
+  assert.deepEqual(ink,[item.color,"#ffffff"]);
+  painter.draw(context,item,"#abcdef",true);
+  const long="很长".repeat(100);
+  painter.draw(context,{...item,text:long,rows:[long]},item.color,true);
+  assert.deepEqual(native,["新","缩放","缩放","缩放",long]);
+  assert.equal(images.length,3);
+  assert.equal(images[0].canvas.width,0);
+});
+
 test("vertical flow labels paint a centered column of intact graphemes beyond the horizontal line cap",()=>{
   const base=demo.objects["flow-source"];assert(base.kind==="shape");
   const source={...base,width:54,height:180,label:"运维\r\n👩‍💻保障体系",labelDirection:"vertical" as const};
