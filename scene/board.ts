@@ -203,11 +203,16 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
       groups.push(projectSection(object));continue;
     }
     if (object.kind === "shape") {
-      const card=isCard(object),dark=card?undefined:darkFlowPaint(object);
-      box(object,object.shape,object.cornerRadius,object.fill,object.stroke,object.strokeWidth,undefined,dark);
-      if(card){
-        items.push({kind:"cardText",box:object,layout:cardLayout(object)});
+      if(isCard(object)){
+        const layout=cardLayout(object);
+        // Local formula settings can change the required height. Expand only
+        // the projected paper, without editing the shared document.
+        const paper=layout.hasMath&&layout.height>object.height?{...object,height:layout.height}:object;
+        box(paper,paper.shape,paper.cornerRadius,paper.fill,paper.stroke,paper.strokeWidth);
+        items.push({kind:"cardText",box:paper,layout});
       }else{
+        const dark=darkFlowPaint(object);
+        box(object,object.shape,object.cornerRadius,object.fill,object.stroke,object.strokeWidth,undefined,dark);
         const asset=object.assetId&&doc.assets[object.assetId];
         if(asset&&isImageAsset(asset))items.push({kind:"image",box:flowImageBox(object,asset),assetId:asset.id,shadow:false});
         if(object.label)items.push({kind:"nodeLabel",box:flowLabelBox(object),text:object.label,

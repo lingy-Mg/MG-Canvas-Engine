@@ -7,7 +7,8 @@
 | [React、React DOM、Scheduler](https://github.com/facebook/react/blob/main/LICENSE) | MIT | 现代浏览器版、Windows 桌面前端及 `docs/fixtures/` 中两个独立 HTML 示例 |
 | [Tauri JavaScript API](https://github.com/tauri-apps/tauri/tree/dev/packages/api) | MIT 或 Apache-2.0 | 桌面前端，随本产品按 MIT 分发 |
 | [Marked](https://github.com/markedjs/marked) | MIT，附 Markdown 的 BSD-3-Clause 声明 | 本地前端的 Markdown 脑图导入 |
-| [MathJax](https://github.com/mathjax/MathJax-src) 和 [MathJax New Computer Modern](https://github.com/mathjax/MathJax-fonts) | Apache-2.0 | Markdown 公式的离线排版与 SVG 字形 |
+| [MathJax](https://github.com/mathjax/MathJax-src) 和 [MathJax 字体](https://github.com/mathjax/MathJax-fonts) | Apache-2.0 | Markdown 公式的离线排版、New Computer Modern 和 mhchem、bbm、bboldx、dsfont 的 SVG 字形 |
+| [mhchemParser](https://github.com/mhchem/mhchemParser) | Apache-2.0 | 化学公式和物理单位解析 |
 | [zip.js](https://github.com/gildas-lormeau/zip.js) | BSD-3-Clause | 本地前端的 Word 大纲读取和 Office 文件预览 |
 | [PDF.js](https://github.com/mozilla/pdf.js) 和 Adobe CMap | Apache-2.0 和 BSD-3-Clause | 本地 PDF 与 PDF 兼容 AI 文件预览 |
 | [ag-psd](https://github.com/Agamnentzar/ag-psd)、[base64-js](https://github.com/beatgammit/base64-js) 和 pako | MIT、zlib | 本地 PSD 合成图预览 |
@@ -112,9 +113,11 @@ Copyright (c) Microsoft Corporation.
 >
 > THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
-## MathJax、MathJax New Computer Modern 和 PDF.js
+## MathJax、MathJax 字体、mhchemParser 和 PDF.js
 
 Copyright (c) 2017-2026 The MathJax Consortium
+
+mhchemParser — Copyright (c) 2015-2023 Martin Hensel
 
 PDF.js — Copyright 2024 Mozilla Foundation
 

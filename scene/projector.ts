@@ -1,4 +1,5 @@
 import type { BoardDocument,BoardObject,Connector,Id } from "../core/document.ts";
+import {formulaRevision} from "../platform/formulas.ts";
 import type { Rect } from "../core/geometry.ts";
 import {gridPoint} from "../core/geometry.ts";
 import type { ChangeSet } from "../core/history.ts";
@@ -36,6 +37,7 @@ export class SceneProjection {
   private visibleLabels=0;
   private rank=new Map<Id,number>();
   private previous?:ReturnType<SceneProjection["snapshot"]>;
+  private markdownRevision=formulaRevision;
   constructor(doc:BoardDocument, empty=false){this.doc=doc;if(!empty)this.reset(doc);}
   private snapshot(){
     const {doc,identity,ordered,adjacency,hidden,grid,visibleLabels,rank}=this;
@@ -50,6 +52,8 @@ export class SceneProjection {
     if(prepared.doc!==doc)throw new Error("Prepared projection is for a different document");
     this.previous=undefined;
     this.restore(prepared.snapshot());
+    this.markdownRevision=prepared.markdownRevision;
+    this.refreshMarkdown();
   }
   private reset(doc:BoardDocument):ProjectionUpdate{
     this.doc=doc;this.identity=new Map();this.adjacency=new Map();this.grid=new SceneGrid();
@@ -222,9 +226,23 @@ export class SceneProjection {
     this.doc=doc;
     if(change.orderChanged)this.resetRank();
     if(dirty.size||change.orderChanged)this.ordered=undefined;
-    const before=[...dirty].flatMap(id=>this.group(id)??[]);
+    return this.reproject([...dirty]);
+  }
+  /** Invalidate only formula cards, including a projection prepared while
+   * the optional typesetter was still loading. */
+  refreshMarkdown(){
+    if(this.markdownRevision===formulaRevision)return;
+    this.markdownRevision=formulaRevision;
+    this.previous=undefined;
+    const ids=this.doc.order.filter(id=>this.identity.get(id)?.items.some(item=>item.kind==="cardText"&&item.layout.hasMath));
+    if(!ids.length)return;
+    this.ordered=undefined;
+    this.reproject(ids);
+  }
+  private reproject(dirty:readonly Id[]):ProjectionUpdate{
+    const before=dirty.flatMap(id=>this.group(id)??[]);
     for(const id of dirty)this.unregisterGroup(id);
-    const updated=projectGeometry(doc,undefined,[...dirty]);
+    const updated=projectGeometry(this.doc,undefined,dirty);
     for(const group of updated)this.registerGroup(group);
     this.refreshLabels([...before,...updated]);
     return {mode:"incremental",projected:updated.length};

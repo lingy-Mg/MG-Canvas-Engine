@@ -15,6 +15,7 @@ import {decodeProject,encodeProject} from "../platform/project.ts";
 import {buildScene} from "../scene/board.ts";
 import {EditorSession} from "../session/editor.ts";
 import {demo} from "../app/demo.ts";
+import "../platform/cli-formulas.ts";
 
 test("card wrapping fits mixed Chinese and shortcut keys as a line, keeping source offsets",()=>{
   for(const kind of ["sticky","markdown"] as const)for(const shortcut of ["（T）","(V)"]){

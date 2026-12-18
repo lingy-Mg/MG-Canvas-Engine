@@ -1,5 +1,6 @@
 import {relative,resolve,sep} from "node:path";
 import {build} from "esbuild";
+import {checkEditorInputs,deferLatex,latexEntry} from "./build-latex.mjs";
 
 // The optional module reuses these exact editor instances. In particular a
 // second React or a second history/validation cache would break the session.
@@ -30,7 +31,7 @@ export async function buildDesktopEntry(outdir,options,exportPlugin,deferred){
   const api=Object.entries(shared).map(([path,names])=>'export {'+names+'} from '+JSON.stringify(path)).join(";\n");
   const main=await build({...common,outfile:outdir+"/main.js",
     stdin:{contents:'import "./'+entryPoints[0]+'";\n'+api,resolveDir:process.cwd()},
-    plugins:[exportPlugin,{name:"defer-sharing",setup({onResolve}){
+    plugins:[deferLatex,exportPlugin,{name:"defer-sharing",setup({onResolve}){
       onResolve({filter:/^\.\/desktop-sharing\.ts$/},({kind})=>{
         if(kind==="dynamic-import")return {path:"./sharing.js",external:true};
       });
@@ -45,13 +46,14 @@ export async function buildDesktopEntry(outdir,options,exportPlugin,deferred){
       onLoad({filter:/.*/,namespace:"editor-api"},({path})=>({contents:'export {'+shared[path]+'} from "./main.js"'}));
     }}]});
   const inputs=Object.keys(main.metafile.inputs);
+  checkEditorInputs(inputs);
   const lazy=Object.keys(sharing.metafile.inputs).filter(file=>!file.startsWith("editor-api:"));
   if([...inputs,...lazy].some(file=>file.startsWith("tests/"))||
      lazy.some(file=>inputs.includes(file))||!lazy.includes("core/revision.ts")||
      !["react","react-dom"].every(name=>inputs.some(path=>path.startsWith("node_modules/"+name+"/")))){
     throw new Error("Expected separate desktop and collaboration modules with one copy of editor dependencies");
   }
-  const external=["./sharing.js",...deferred];
+  const external=["./sharing.js",latexEntry,...deferred];
   const imports=Object.values(main.metafile.outputs).flatMap(entry=>entry.imports);
   if(imports.length!==external.length||!external.every(name=>imports.some(i=>i.kind==="dynamic-import"&&i.external&&i.path===name)))
     throw new Error("Desktop entry must only import optional features on demand");

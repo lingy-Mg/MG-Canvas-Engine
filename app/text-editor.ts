@@ -81,7 +81,10 @@ export class TextOverlay {
     const end=(save:boolean,outside:boolean)=>{
       const card=this.card;if(!card)return;
       this.card=undefined;this.lastCardItem=undefined;this.endCard=undefined;card.dispose();
-      this.clearDraft();finish(save?card.result():undefined,outside);
+      // Merely opening a document with different local LaTeX settings must
+      // not write the projected height back to the project.
+      const unchanged=card.item===item&&item.content.kind==="markdown";
+      this.clearDraft();finish(save?(unchanged?item:card.result()):undefined,outside);
     };
     this.endCard=end;
     this.lastCardItem=item;

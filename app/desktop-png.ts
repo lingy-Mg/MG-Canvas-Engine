@@ -1,4 +1,5 @@
 import { renderSelfTest } from "./desktop-self-test.ts";
+import "../platform/cli-formulas.ts";
 import { renderPng, renderPngFailure } from "./png-render.ts";
 import {runDiskTool} from "./desktop-disk-tools.ts";
 import {CommandError} from "../features/board-commands.ts";

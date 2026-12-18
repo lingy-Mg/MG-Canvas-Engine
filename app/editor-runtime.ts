@@ -31,6 +31,7 @@ import { InkInput } from "../features/ink-input.ts";
 import { eraserHitsInk } from "../features/ink.ts";
 import { inkToolbar } from "./ink-toolbar.ts";
 import {parsePressureSettings,pressureStorageKey,selectedCurve} from "./ink-pressure.ts";
+import {bindLatex,latexStorageKey,parseLatexSettings} from "./latex.ts";
 import {Shortcuts,shortcutStorageKey} from "./shortcuts.ts";
 import {scope as keyScope,type ShortcutScope} from "./shortcut-commands.ts";
 import type { InkAction,InkPointer } from "../features/ink-input.ts";
@@ -295,6 +296,7 @@ editor.onMarqueeCommit=()=>mind.reset();
 const ink=new InkInput();
 listen(window,"storage",event=>{
   if(event.key===pressureStorageKey||event.key===null)ui.inkPressure.set(parsePressureSettings(event.newValue));
+  if(event.key===latexStorageKey||event.key===null)ui.latex.set(parseLatexSettings(event.newValue));
 });
 const paths=new PathInput(editor);
 let inkArmed=false,fingerInk=false,inkGeneration:symbol|undefined;
@@ -1405,6 +1407,12 @@ let paintedLayout:ReadonlyMap<Id,BoardObject>|undefined;
 let previousTopics:typeof editor.selectedTopics|undefined;
 let previousSelection:readonly string[]|undefined,previousLocks=-1,previousVisibility=-1;
 cleanups.push(ui.inkPressure.subscribe(()=>{if(inkArmed)updateChrome();}));
+cleanups.push(bindLatex(ui,()=>{
+  projector.refreshMarkdown();
+  lastPick=undefined;scenePatchDirty=true;
+  textOverlay.card?.refreshFormulas();
+  assetPaintChanged();
+}));
 cleanups.push(ui.shortcuts.subscribe(()=>{
   // Refresh mounted property hints without rebuilding a live property draft.
   for(const button of propertyHost.querySelectorAll<HTMLElement>("[data-arrange]")){
@@ -3265,7 +3273,7 @@ listen(root,"wheel",event=>{
 // File commands also work while editing. Keep unmodified keys and native text
 // shortcuts in the focused field, and never run commands behind a modal.
 listen(document,"keydown",event=>{
-  if(event.target===canvas||event.defaultPrevented||ui.shortcutDialog.read()||notesDialog.open||pngDialog.open||
+  if(event.target===canvas||event.defaultPrevented||ui.shortcutDialog.read()||ui.latexDialog.read()||notesDialog.open||pngDialog.open||
     textOverlay.inComposition||event.isComposing||event.keyCode===229)return;
   if(!event.ctrlKey&&!event.metaKey&&!event.altKey&&!/^F\d+$/.test(event.key)&&
     !(outlineEditor.active&&event.target instanceof HTMLElement&&event.target.dataset.outlineTopic))return;
@@ -3602,7 +3610,7 @@ function selectionShortcut(action:string,event:KeyboardEvent){
 const nativeClipboardKeys:Record<string,string>={c:"copy",x:"cut",v:"paste"};
 let panCode="";
 listen(document,"keydown",event=>{
-  if(ui.shortcutDialog.read()||pngDialog.open||desktopFileCenter?.open||notesDialog.open)return;
+  if(ui.shortcutDialog.read()||ui.latexDialog.read()||pngDialog.open||desktopFileCenter?.open||notesDialog.open)return;
   if(event.defaultPrevented||textOverlay.active||!arrangeMenu.hidden)return;
   const onCanvas=event.target===canvas;
   if(onCanvas&&(event.key==="Process"||event.key==="Dead"||event.keyCode===229&&(event.key==="Unidentified"||isTextKey(event.key)))){

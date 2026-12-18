@@ -7,8 +7,7 @@ import {allocateId} from "../core/id.ts";
 import {autoLabelInk,canvasThemes,contrastInk,diagramInk,labelSurface} from "../platform/theme.ts";
 import type {WorkspaceTheme} from "../platform/theme.ts";
 import {standaloneFont,topicMeasureContext} from "../platform/text-metrics.ts";
-import {typesetFormula} from "../platform/mathjax.ts";
-import type {Formula} from "../platform/mathjax.ts";
+import {formulaRevision,formulasActive,typesetFormula,type Formula} from "../platform/formulas.ts";
 import {estimatedTextWidth,normalizeBreaks,textRows} from "./text-layout.ts";
 
 export type InlineMark=Readonly<{kind:"bold"|"italic"|"strike"|"code"|"link"|"escape"|"math";open:string;close:string;url?:string}>;
@@ -82,6 +81,7 @@ export function formulaRange(text:string){
   return {start,end:start+body.trim().length};
 }
 export function formulaFor(text:string,display:boolean){
+  if(!formulasActive())return null;
   const {start,end}=formulaRange(text);
   return typesetFormula(text.slice(start,end),display);
 }
@@ -208,7 +208,7 @@ export type CardGlyphs=Readonly<{text:string;at:number;marker?:true;x:number;bas
 type Band=Readonly<{x:number;y:number;width:number;height:number}>&(
   Readonly<{kind:"quote"}>|Readonly<{kind:"code";bodyStart:number;bodyEnd:number;rightPadding:number}>
 );
-export type CardLayout=Readonly<{glyphs:readonly CardGlyphs[];bands:readonly Band[];height:number;blocks:readonly {start:number;top:number;bottom:number}[]}>;
+export type CardLayout=Readonly<{glyphs:readonly CardGlyphs[];bands:readonly Band[];height:number;hasMath?:true;blocks:readonly {start:number;top:number;bottom:number}[]}>;
 function cardMeasure(ctx:CanvasRenderingContext2D|undefined,font:string,size:number){
   if(ctx)ctx.font=font;
   const measure=ctx?(s:string)=>ctx.measureText(s).width:(s:string)=>estimatedTextWidth(s,size);
@@ -241,13 +241,14 @@ function blockAscent(ctx:CanvasRenderingContext2D|undefined,style:CardStyle,bloc
   }
   return (line-size)/2+size*.85;
 }
-const cache=new WeakMap<CardStyle,{label:string;width:number;context?:CanvasRenderingContext2D;layout:CardLayout}>();
+const cache=new WeakMap<CardStyle,{label:string;width:number;context?:CanvasRenderingContext2D;layout:CardLayout;revision:number}>();
 export function cardLayout(item:Pick<CardObject,"content"|"width"|"label">):CardLayout{
   const {width,content:style,label}=item,ctx=topicMeasureContext(),cached=cache.get(style);
-  if(cached?.label===label&&cached.width===width&&cached.context===ctx)return cached.layout;
+  const revision=style.kind==="markdown"?formulaRevision:0;
+  if(cached?.label===label&&cached.width===width&&cached.context===ctx&&(!cached.layout.hasMath||cached.revision===revision))return cached.layout;
   const pad=cardPadding(style.kind,width,style.fontSize),glyphs:CardGlyphs[]=[],bands:Band[]=[],blocks:{start:number;top:number;bottom:number}[]=[];
   const codeOutset=codeBlockOutset(pad),ascents=new Map<number,number>();
-  let y=pad;
+  let y=pad,hasMath=false;
   for(const block of style.kind==="sticky"?stickyBlocks(label):cardBlocks(label)){
     const size=blockSize(block,style.fontSize),line=size*(block.kind==="heading"?1.28:cardLineHeight);
     const marker=block.marker?listSpacing(block,style,width-2*pad):undefined;
@@ -274,6 +275,7 @@ export function cardLayout(item:Pick<CardObject,"content"|"width"|"label">):Card
     for(const run of block.runs){
       const font=runFont(style,block,run);
       let at=run.at??block.bodyStart;
+      if(run.math)hasMath=true;
       const formula=run.math&&formulaFor(run.text,block.kind==="math");
       if(formula){
         const scale=Math.min(size/1000,room/formula.width),w=formula.width*scale;
@@ -313,8 +315,8 @@ export function cardLayout(item:Pick<CardObject,"content"|"width"|"label">):Card
     if(block.kind==="quote")bands.push({kind:"quote",x:pad,y:top,width:Math.max(2,size*.15),height:y-top});
     blocks.push({start:block.start,top,bottom:y});
   }
-  const layout={glyphs,bands,blocks,height:Math.ceil(y+pad)};
-  cache.set(style,{label,width,context:ctx,layout});return layout;
+  const layout:CardLayout={glyphs,bands,blocks,height:Math.ceil(y+pad),...(hasMath?{hasMath:true}:{})};
+  cache.set(style,{label,width,context:ctx,layout,revision});return layout;
 }
 /** Editor hints use normal card wrapping and alignment without changing the object's content or size. */
 export function cardDisplayLayout(item:CardObject):CardLayout{

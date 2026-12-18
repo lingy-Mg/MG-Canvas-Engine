@@ -169,6 +169,7 @@ async function main() {
     const batch=await batchData(required(opts,"batch"));
     if(!disk){print(await call("apply",batch));return;}
     if(batch.baseRevision!==revision)reject("STALE","Disk revision has changed");
+    if(batch.operations.some(op=>op?.op==="card"&&op.kind==="markdown"))await import("../platform/cli-formulas.ts");
     const editor=new EditorSession(project.document,{offset:{x:0,y:0},zoom:1}),vault=new AssetVault(project.assets);
     const {changed,results}=executeBatch(editor,vault,batch.operations,batch.label);
     const encoded=changed?(disk.archive?await archiveBytes(editor.doc,vault,project):encodeProject(editor.doc,vault,project,project.encoding)):disk.bytes;

@@ -1,5 +1,6 @@
 import {loadShortcuts} from "../shortcuts.ts";
 import {loadPressureSettings} from "../ink-pressure.ts";
+import {loadLatexSettings} from "../latex.ts";
 import type {ShortcutPlatform} from "../shortcut-commands.ts";
 import type {FrameMeterView} from "../frame-meter.ts";
 import type {CSSProperties,ReactNode} from "react";
@@ -39,6 +40,9 @@ export class WorkspaceUI {
   readonly shortcutDialog=new ViewState(false);
   readonly inkPressure=new ViewState(loadPressureSettings());
   readonly pressureDialog=new ViewState(false);
+  readonly latex=new ViewState(loadLatexSettings());
+  readonly latexDialog=new ViewState(false);
+  readonly latexStatus=new ViewState<"off"|"loading"|"ready"|"failed">("off");
   constructor(platform:ShortcutPlatform="web"){this.shortcuts=new ViewState(loadShortcuts(platform));}
   readonly shareButton=new ViewState<{caption:string;active?:boolean;panel?:ReactNode}>({caption:"共享"});
   readonly frameMeter=new ViewState<FrameMeterView|undefined>(undefined);

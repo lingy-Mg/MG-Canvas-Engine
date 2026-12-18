@@ -12,6 +12,7 @@ import {GlyphLibrary} from "./GlyphLibrary.tsx";
 import {ObjectEditingLayer} from "./ObjectEditingLayer.tsx";
 import {ShortcutDialog} from "./ShortcutSettings.tsx";
 import {PressureDialog} from "./PressureSettings.tsx";
+import {LatexDialog} from "./LatexSettings.tsx";
 import {WorkspaceDialogs} from "./WorkspaceDialogs.tsx";
 import {PngExportDialog} from "./PngExportDialog.tsx";
 import {NativeCanvasControls} from "./NativeCanvasControls.tsx";
@@ -105,5 +106,6 @@ export function WorkspaceApp({source}:{source:WorkspaceSource}){
     <PngExportDialog/>
     {android&&<PhoneCommandSheet/>}
     <PressureDialog/>
+    <LatexDialog/>
   </WorkspaceContext.Provider>;
 }

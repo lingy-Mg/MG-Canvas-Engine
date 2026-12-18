@@ -512,15 +512,28 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
   box-shadow:0 18px 60px var(--shadow-lg)
 }
 .workspace-dialog::backdrop{background:rgb(23 22 20 / .42)}
-:is(.shortcut-entry,.pressure-entry){
+:is(.shortcut-entry,.pressure-entry,.latex-entry){
   width:100%;min-height:36px;display:flex;align-items:center;gap:8px;padding:4px 0;
   font-weight:500;border:0;border-radius:6px;background:transparent
 }
-:is(.shortcut-entry,.pressure-entry) :is(.ui-icon,span){color:var(--muted)}
-:is(.shortcut-entry,.pressure-entry) span{margin-inline-start:auto;font-size:12px}
-:is(.shortcut-entry,.pressure-entry) span::after{content:"›";font-size:17px;margin-inline-start:7px}
-:is(.shortcut-entry,.pressure-entry):hover{background:var(--hover)}
-.phone-settings-list .pressure-entry{min-height:58px;padding:6px 13px;font-size:14px}
+:is(.shortcut-entry,.pressure-entry,.latex-entry) :is(.ui-icon,span){color:var(--muted)}
+:is(.shortcut-entry,.pressure-entry,.latex-entry) span{margin-inline-start:auto;font-size:12px}
+:is(.shortcut-entry,.pressure-entry,.latex-entry) span::after{content:"›";font-size:17px;margin-inline-start:7px}
+:is(.shortcut-entry,.pressure-entry,.latex-entry):hover{background:var(--hover)}
+.phone-settings-list :is(.pressure-entry,.latex-entry){min-height:58px;padding:6px 13px;font-size:14px}
+#latex-settings{width:min(540px,calc(100vw - 24px));padding:16px 20px}
+#latex-settings[open]{display:flex;flex-direction:column}
+#latex-settings .overlay-heading{margin-bottom:10px}
+#latex-settings h2{font-size:17px}
+#latex-enabled{font-size:14px;min-height:40px}
+#latex-settings p{font-size:12px;line-height:1.6;margin:3px 5px;color:var(--muted)}
+.latex-packages{overflow:auto;overscroll-behavior:contain;margin-top:12px;border-top:1px solid var(--line)}
+.latex-packages h3{margin:14px 5px 5px}
+.latex-packages section>div{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(195px,100%),1fr));gap:2px 8px}
+.latex-packages label{display:flex;align-items:center;gap:9px;cursor:pointer;padding:7px 5px;border-radius:7px;color:var(--muted);font-size:12px}
+.latex-packages label:hover{background:var(--hover)}
+.latex-packages strong{display:block;font-size:14px;color:var(--text);font-weight:600}
+.latex-packages input{flex:none;margin:0;width:16px;height:16px;accent-color:var(--brand);cursor:pointer}
 #pressure-settings{
   width:min(512px,calc(100vw - 24px));padding:16px 20px;user-select:none;
   color:var(--text);font-variant-numeric:tabular-nums
@@ -1956,7 +1969,7 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
 .markdown-field:focus-visible{outline:0}
 .markdown-field .card-block[data-block=space]{line-height:.87}
 .markdown-field [data-block=math]{text-align:center}
-.markdown-math svg{display:inline-block;max-width:100%;height:auto;overflow:visible;fill:currentColor;cursor:text;user-select:none}
+.markdown-math>svg{display:inline-block;max-width:100%;height:auto;overflow:visible;fill:currentColor;cursor:text;user-select:none}
 .markdown-math:not([data-editing]) .math-source{display:inline-block;width:0;height:0;line-height:0;font-size:0;white-space:pre}
 .markdown-math[data-editing] .math-source{margin-inline-start:.4em;background:color-mix(in srgb,currentColor 9%,transparent);font-family:Consolas,monospace}
 [data-block=math] .markdown-math[data-editing] .math-source{display:block;margin:.3em 0 0;text-align:left}

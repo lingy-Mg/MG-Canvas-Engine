@@ -11,6 +11,89 @@ from workspace_browser_controls import open_header_disclosure
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def open_latex(page):
+    open_header_disclosure(page, "diagnostics")
+    page.locator("#view-settings .latex-entry").click()
+    dialog = page.locator("#latex-settings")
+    expect(dialog).to_be_visible()
+    return dialog
+
+
+def verify_latex_switches(context, url):
+    page = context.new_page()
+    page.set_default_timeout(7000)
+    errors, modules = [], []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.on("request", lambda request: modules.append(request.url.split("/")[-1]) if "/app/latex/" in request.url else None)
+    page.goto(url)
+    source = r"""$$\ce{CH3COOH + H2O <=> CH3COO- + H3O+}$$
+$$\frac{\cancel{x}y}{\cancel{x}z}$$
+$$\vectorarrow{v}=\dv{\vb{r}}{t}$$
+$$\begin{aligned}a&=1\\b&=2\end{aligned}$$"""
+    page.locator("#markdown-picker").set_input_files({"name": "optional.md", "mimeType": "text/markdown", "buffer": source.encode()})
+    expect(page.locator("#status")).to_contain_text("已导入")
+    rich = page.locator(".markdown-field")
+
+    def check_editor(count, failed):
+        page.locator("#canvas").press("F2")
+        expect(rich).to_be_visible()
+        expect(rich.locator(".markdown-math > svg")).to_have_count(count)
+        expect(rich.locator(".math-error")).to_have_count(failed)
+        if count == 4:
+            expect(rich.locator(".markdown-math").first.locator("svg text")).to_have_count(0)
+            expect(rich.locator('svg path[stroke-width]')).to_have_count(2)
+        page.locator(".card-source-switch").click()
+        expect(page.locator(".card-input")).to_have_value(source)
+        page.keyboard.press("Control+Enter")
+        expect(rich).to_be_hidden()
+
+    check_editor(0, 0)
+    dialog = open_latex(page)
+    switch = dialog.get_by_role("switch")
+    status = dialog.get_by_role("status")
+    expect(switch).not_to_be_checked()
+    assert not modules, modules
+    switch.click()
+    expect(status).to_contain_text("1 个扩展包")
+    expect(dialog.get_by_role("checkbox", name="ams", exact=True)).to_be_checked()
+    assert "latex.js" in modules and any(name.startswith("AmsConfiguration-") for name in modules), modules
+    assert not any(name.startswith(("MhchemConfiguration-", "CancelConfiguration-", "PhysicsConfiguration-")) for name in modules)
+    page.keyboard.press("Escape")
+    check_editor(1, 3)
+    open_latex(page)
+    for name in ["mhchem", "cancel", "physics"]:
+        dialog.get_by_role("checkbox", name=name, exact=True).check()
+    expect(status).to_contain_text("4 个扩展包")
+    assert not any(name.startswith(("ColorConfiguration-", "UnitsConfiguration-")) for name in modules)
+    page.keyboard.press("Escape")
+    check_editor(4, 0)
+    open_latex(page)
+    dialog.get_by_role("checkbox", name="cancel", exact=True).uncheck()
+    expect(status).to_contain_text("3 个扩展包")
+    page.keyboard.press("Escape")
+    check_editor(3, 1)
+    open_latex(page)
+    switch.click()
+    page.keyboard.press("Escape")
+    check_editor(0, 0)
+    modules.clear()
+    page.reload()
+    open_latex(page)
+    expect(switch).not_to_be_checked()
+    assert not modules, modules
+    switch.click()
+    expect(status).to_contain_text("3 个扩展包")
+    assert not any(name.startswith("CancelConfiguration-") for name in modules)
+    page.reload()
+    open_latex(page)
+    expect(switch).to_be_checked()
+    expect(status).to_contain_text("3 个扩展包")
+    expect(dialog.get_by_role("checkbox", name="physics", exact=True)).to_be_checked()
+    expect(dialog.get_by_role("checkbox", name="cancel", exact=True)).not_to_be_checked()
+    assert not errors, errors
+    page.close()
+
+
 def verify_markdown_math(context, url, shots=None):
     page = context.new_page()
     errors = []
@@ -18,6 +101,10 @@ def verify_markdown_math(context, url, shots=None):
     page.on("dialog", lambda dialog: dialog.accept())
     page.goto(url)
     page.set_default_timeout(7000)
+    dialog = open_latex(page)
+    dialog.get_by_role("switch").click()
+    expect(dialog.get_by_role("status")).to_contain_text("1 个扩展包")
+    page.keyboard.press("Escape")
     sample = ROOT / "docs/fixtures/Markdown-Math.md"
     source = sample.read_text(encoding="utf-8")
     page.locator("#markdown-picker").set_input_files(sample)

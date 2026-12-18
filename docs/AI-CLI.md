@@ -40,6 +40,8 @@ python -X utf8 $tool verify review.mgcanvas
 | 设置主题日期与备注 | `topic.fields.date` 用 YYYY-MM-DD，`note` 是非空纯文本。按 ID 取整图可读到备注全文。 |
 | 完成或重开分支 | `setTopicCompletion` 指定脑图 `id`、主题 `topicId` 和布尔值 `completed`，范围含折叠后代。根主题会影响整张脑图。用 `inspect --kind topic` 或 `canvas_read` 的 `detail:"context",kind:"topic"` 查看汇总后的完成状态、日期及备注标记。 |
 
+工作台默认显示 LaTeX 源文，在「设置 → 画布 → LaTeX 公式」开启排版并勾选扩展包。实时 MCP 沿用当前窗口的设置。磁盘批次和独立 CLI 的 PNG 渲染沿用基础命令和 `ams`，不会读取工作台偏好。需要其他扩展的排版效果时，在开启相应扩展的工作台导出。
+
 ### 修改已有画板
 
 修改时用 `inspect` 返回的 `revision` 和 ID 执行 `apply <工程> --rev <修订> --ops <操作数组.json>`。原生等效入口有 `mgcanvas.exe disk-tools`、`new --out`、`read --file`、`apply --file ... --batch ...` 和 `verify --file`，可在工作台关闭时运行。完整批次包含 `baseRevision`、`operationId` 和 `operations`。磁盘读取默认返回整板目录，`--args-file` 或 `--stdin` 可传 `{"detail":"outline","map":"后端程序","branch":"管理员密码","includeIds":true}`。定向查找用 `context`，已知 ID 时用 `{"detail":"full","ids":["对象ID"]}`。磁盘和实时窗口分别使用自身的修订。磁盘的 `apply` 在原子替换文件前再次核对修订，已有文件保持原始编码。

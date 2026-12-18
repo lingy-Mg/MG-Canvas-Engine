@@ -3,8 +3,9 @@ import {liteAdaptor} from "@mathjax/src/js/adaptors/liteAdaptor.js";
 import type {LiteElement} from "@mathjax/src/js/adaptors/lite/Element.js";
 import {RegisterHTMLHandler} from "@mathjax/src/js/handlers/html.js";
 import {TeX} from "@mathjax/src/js/input/tex.js";
-import "@mathjax/src/js/input/tex/ams/AmsConfiguration.js";
+import type {MathShape,Typesetter} from "./formulas.ts";
 import {SVG} from "@mathjax/src/js/output/svg.js";
+import type {SvgCharOptions,SvgDelimiterData,SvgFontExtensionData} from "@mathjax/src/js/output/svg/FontData.js";
 import {DefaultFont} from "@mathjax/src/js/output/svg/DefaultFont.js";
 import type {DynamicFileList} from "@mathjax/src/js/output/common/FontData.js";
 import "@mathjax/mathjax-newcm-font/js/svg/dynamic/calligraphic.js";
@@ -20,67 +21,77 @@ class OfflineFont extends DefaultFont{
     for(const file of Object.values(files))file.setup(this);
   }
 }
-function createTypesetter(){
-  const adaptor=liteAdaptor();
-  RegisterHTMLHandler(adaptor);
+const adaptor=liteAdaptor();
+RegisterHTMLHandler(adaptor);
+export type FormulaFont=SvgFontExtensionData<SvgCharOptions,SvgDelimiterData>;
+
+export function createTypesetter(extensions:readonly string[],fonts:readonly FormulaFont[]=[]):Typesetter{
   const output=new SVG({fontCache:"none",fontData:OfflineFont,linebreaks:{inline:false}});
-  return (tex:string,display:boolean)=>{
-    // A fresh TeX context keeps operator declarations local to one expression.
-    const input=new TeX({packages:["base","ams"],maxMacros:500,maxBuffer:8192,
+  for(const font of fonts)output.addExtension(font);
+  return (tex,display)=>{
+    // A fresh TeX context keeps operator and macro declarations local to one expression.
+    const input=new TeX({packages:["base",...extensions],maxMacros:500,maxBuffer:8192,
       formatError:(_:unknown,error:Error)=>{throw new Error(error.message);}});
     const doc=mathjax.document("",{InputJax:input,OutputJax:output});
     const container=doc.convert(tex,{display}) as LiteElement;
-    const images=adaptor.tags(container,"svg");
+    const images=container.children.filter((child):child is LiteElement=>child.kind==="svg");
     if(images.length!==1)throw Error();
     const svg=images[0];
     const [,top,width,height]=svg.attributes.viewBox.split(" ").map(Number);
     if(![top,width,height].every(Number.isFinite)||width<=0||height<=0||Math.max(width,height,Math.abs(top))>1e6)throw Error();
     const shapes:MathShape[]=[];
-    // Keep only geometry. No markup, identifiers, links or styles from the
-    // typesetter are inserted into the editor or the read-only HTML document.
-    function collect(node:LiteElement,x=0,y=0,sx=1,sy=1){
+    // Retain plain geometry and solid colors only. Never copy author-supplied
+    // markup, CSS, links or paint-server references into the editor or exports.
+    function collect(node:LiteElement,x=0,y=0,sx=1,sy=1,color?:string,clip?:MathShape["clip"]){
       const a=node.attributes;
+      let rotation:MathShape["rotation"];
       for(const [,op,values] of (a.transform??"").matchAll(/(\w+)\(([^)]*)\)/g)){
-        const [u,v]=values.trim().split(/[ ,]+/).map(Number);
+        const [u,v,w]=values.trim().split(/[ ,]+/).map(Number);
         if(op==="translate"){x+=u*sx;y+=(v??0)*sy;}
         else if(op==="scale"){sx*=u;sy*=v??u;}
+        else if(op==="rotate"&&node.kind==="path"&&[u,v,w].every(Number.isFinite))rotation=[u,v,w];
         else throw Error();
       }
+      // MathJax stretches arrow shafts and long equals signs inside a cropped SVG.
+      if(node.kind==="svg"&&node!==svg){
+        const [left,top,w,h]=a.viewBox.split(" ").map(Number);
+        const dx=Number(a.x),dy=Number(a.y);
+        if(clip||w!==Number(a.width)||h!==Number(a.height)||w<=0||h<=0)throw Error();
+        clip=[x+sx*(dx+(sx<0?w:0)),y+sy*(dy+(sy<0?h:0)),Math.abs(w*sx),Math.abs(h*sy)];
+        x+=sx*(dx-left);y+=sy*(dy-top);
+      }
       if(![x,y,sx,sy].every(Number.isFinite))throw Error();
+      const ink=a.fill==="none"||node.kind==="line"?a.stroke:a.fill;
+      if(ink&&ink!=="currentColor"&&ink!=="none"){
+        if(!/^(?:#[0-9a-f]{3}|#[0-9a-f]{6}|[a-z]{1,24})$/i.test(ink))throw Error();
+        color=ink;
+      }
       if(node.kind==="g"||node.kind==="svg"){
-        for(const child of node.children)if("attributes" in child)collect(child,x,y,sx,sy);
-      }else if(node.kind==="path"){
-        if(a.d)shapes.push({x,y,sx,sy,d:a.d});
-      }else if(node.kind==="rect"){
-        const d="M"+(a.x??0)+" "+(a.y??0)+"h"+a.width+"v"+a.height+"h-"+a.width+"Z";
-        shapes.push({x,y,sx,sy,d,...(a.fill==="none"?{stroke:Number(a["stroke-width"])}:{})});
-      }else if(node.kind==="text"){
-        shapes.push({x,y,sx,sy,text:adaptor.textContent(node),size:parseFloat(a["font-size"])});
-      }else throw Error();
+        for(const child of node.children)if("attributes" in child)collect(child,x,y,sx,sy,color,clip);
+        return;
+      }
+      const position={x,y,sx,sy,...(color?{color}:{}),...(clip?{clip}:{}),...(rotation?{rotation}:{})};
+      if(node.kind==="text"){
+        shapes.push({...position,text:adaptor.textContent(node),size:parseFloat(a["font-size"])});
+        return;
+      }
+      let d:string;
+      switch(node.kind){
+        case "path":d=a.d;break;
+        case "rect":d="M"+(a.x??0)+" "+(a.y??0)+"h"+a.width+"v"+a.height+"h-"+a.width+"Z";break;
+        case "line":d="M"+a.x1+" "+a.y1+"L"+a.x2+" "+a.y2;break;
+        case "polygon":d="M"+a.points+"Z";break;
+        case "ellipse":{
+          const arc="a"+a.rx+" "+a.ry+" 0 1 0 ";
+          d="M"+(Number(a.cx)-Number(a.rx))+" "+a.cy+arc+(2*Number(a.rx))+" 0"+arc+(-2*Number(a.rx))+" 0Z";break;
+        }
+        default:throw Error();
+      }
+      const stroke=node.kind==="line"||a.fill==="none"?Number(a["stroke-width"]??70):0;
+      if(d)shapes.push({...position,d,...(stroke?{stroke}:{})});
     }
     collect(svg);
     if(!shapes.length)throw Error();
     return {width,height,top,shapes};
   };
-}
-
-// Normalized SVG coordinates, 1000 units per em, y=0 at the text baseline.
-export type MathShape=Readonly<{x:number;y:number;sx:number;sy:number}&({d:string;stroke?:number}|{text:string;size:number})>;
-export type Formula=Readonly<{width:number;height:number;top:number;shapes:readonly MathShape[]}>;
-let typeset:ReturnType<typeof createTypesetter>|undefined;
-const cache=new Map<string,Formula|null>();
-let shapeCount=0;
-export function typesetFormula(tex:string,display:boolean):Formula|null{
-  if(!tex||tex.length>4096)return null;
-  const key=(display?"D":"I")+tex;
-  const hit=cache.get(key);
-  if(hit!==undefined){cache.delete(key);cache.set(key,hit);return hit;}
-  let result:Formula|null=null;
-  try{result=(typeset??=createTypesetter())(tex,display);}catch{/* Preserve malformed or unsupported TeX as source. */}
-  cache.set(key,result);shapeCount+=result?.shapes.length??0;
-  while(cache.size>256||shapeCount>8192){
-    const oldest=cache.keys().next().value!;
-    shapeCount-=cache.get(oldest)?.shapes.length??0;cache.delete(oldest);
-  }
-  return result;
 }

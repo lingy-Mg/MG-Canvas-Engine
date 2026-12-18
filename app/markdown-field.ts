@@ -1,7 +1,7 @@
 import {blockSize,cardBlocks,codeBlockOutset,formulaFor,formulaGap,formulaRange,listSpacing} from "../features/card-content.ts";
 import type {CardBlock,InlineMark} from "../features/card-content.ts";
 import type {CardStyle} from "../core/card.ts";
-import type {Formula} from "../platform/mathjax.ts";
+import {formulasActive,type Formula} from "../platform/formulas.ts";
 import {codeCopyButton,codeCopyInset,codeCopySize} from "./code-copy-button.ts";
 import type {CopyCode} from "./code-copy-button.ts";
 
@@ -20,16 +20,23 @@ function preview(f:Formula,display:boolean){
   svg.style.verticalAlign=(-(f.top+f.height)/1000-gap)+"em";
   for(const shape of f.shapes){
     const el=document.createElementNS(ns,"d" in shape?"path":"text");
-    el.setAttribute("transform","translate("+shape.x+" "+shape.y+") scale("+shape.sx+" "+shape.sy+")");
+    const rotate=shape.rotation?" rotate("+shape.rotation.join(" ")+")":"";
+    el.setAttribute("transform","translate("+shape.x+" "+shape.y+") scale("+shape.sx+" "+shape.sy+")"+rotate);
+    if(shape.color)el.setAttribute("fill",shape.color);
     if("d" in shape){
       el.setAttribute("d",shape.d);
       if(shape.stroke){
-        el.setAttribute("stroke","currentColor");el.setAttribute("stroke-width",String(shape.stroke));el.setAttribute("fill","none");
+        el.setAttribute("stroke",shape.color??"currentColor");el.setAttribute("stroke-width",String(shape.stroke));el.setAttribute("fill","none");
       }
     }else{
       el.setAttribute("font-size",String(shape.size));el.setAttribute("font-family","serif");el.textContent=shape.text;
     }
-    svg.append(el);
+    if(shape.clip){
+      const viewport=document.createElementNS(ns,"svg");
+      for(const [i,key] of ["x","y","width","height"].entries())viewport.setAttribute(key,String(shape.clip[i]));
+      viewport.setAttribute("viewBox",shape.clip.join(" "));viewport.setAttribute("overflow","hidden");
+      viewport.append(el);svg.append(viewport);
+    }else svg.append(el);
   }
   return svg;
 }
@@ -89,7 +96,7 @@ export class MarkdownField{
           this.syntax.set(inline,mark);parent.append(inline);parent=inline;stack.push({mark,el:inline});
         }
         const at=run.at??block.bodyStart,text=document.createTextNode(run.text);
-        if(run.math){
+        if(run.math&&formulasActive()){
           const display=block.kind==="math",formula=formulaFor(run.text,display);
           const math=document.createElement("span");parent.append(math);
           if(formula){
@@ -99,7 +106,7 @@ export class MarkdownField{
             parent=document.createElement("span");parent.className="math-source";
             math.append(preview(formula,display),parent);
           }else{
-            math.className="math-error";math.title="无法排版公式，请检查 LaTeX 语法或长度";parent=math;
+            math.className="math-error";math.title="无法排版公式，请检查 LaTeX 扩展包、语法或长度";parent=math;
           }
         }
         parent.append(text);this.offsets.set(text,at);

@@ -134,7 +134,9 @@ for (const name of fileIcons) {
   assert.deepEqual(Array.from({length:content.readUInt16LE(4)},(_,i)=>content[6+i*16]||256),iconSizes);
 }
 assert.deepEqual(await readFile(resolve(staged, "brand-icon.png")), await readFile(resolve(root, "app/brand-icon.png")));
-assert.deepEqual((await readdir(resolve(staged, "app"))).sort(),
+const appAssets=await readdir(resolve(staged, "app"));
+assert(appAssets.includes("latex"));
+assert.deepEqual(appAssets.filter(name=>name!=="latex").sort(),
   ["design-preview.js", "desktop-png.js", "main.js", "mindmap-pdf.js", "mindmap-pptx.js", "share.css", "sharing.js", "style.css"]);
 for (const [path, references] of [
   ["index.html", ["./brand-icon.png", "./app/style.css", "./app/main.js"]],
@@ -149,6 +151,10 @@ for (const [path, references] of [
 assert.deepEqual(await readFile(resolve(staged, "app/style.css")),
   await readFile(resolve(root, "dist/app/style.css")));
 const nativeEditor = await readFile(resolve(staged, "app/main.js"));
+assert(nativeEditor.includes('import("./latex/latex.js")'));
+const formulas=await readdir(resolve(staged,"app/latex"));
+assert(formulas.includes("latex.js")&&formulas.every(name=>/^[\w-]+\.js$/.test(name)));
+assert(formulas.some(name=>name.startsWith("MhchemConfiguration-")));
 const sharing = await readFile(resolve(staged, "app/sharing.js"));
 assert(nativeEditor.includes('import("./sharing.js")') && sharing.includes('from"./main.js"'));
 assert(!nativeEditor.includes("desktop_share") && sharing.includes("desktop_share"));

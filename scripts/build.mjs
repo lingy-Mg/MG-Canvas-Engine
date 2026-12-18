@@ -5,6 +5,7 @@ import { dirname, posix } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { buildDesktopEntry } from "./build-desktop-entry.mjs";
+import {buildLatex,checkEditorInputs,deferLatex,latexEntry} from "./build-latex.mjs";
 import { previewFile,previewVersion } from "./release.mjs";
 import { textFallback } from "../platform/text-metrics.ts";
 const root=fileURLToPath(new URL("../",import.meta.url));
@@ -21,11 +22,6 @@ async function compile(path){
   if(visiting.has(path))throw new Error("cyclic standalone module dependency: "+path);
   visiting.add(path);
   const js=path.replace(/\.ts$/,".js");
-  if(path==="platform/mathjax.ts"){
-    // Diagnostics import individual ES modules without a package resolver.
-    await build({entryPoints:[path],outfile:"dist/"+js,bundle:true,platform:"browser",format:"esm",target:"es2022",minify:true});
-    visiting.delete(path);built.add(path);return;
-  }
   const code=stripTypeScriptTypes(await readFile(path,"utf8")).replace(/(from\s+["'][^"'\n]+)\.ts(["'])/g,"$1.js$2");
   for(const [,target] of code.matchAll(/from\s+["']([^"'\n]+)["']/g)){
     const resolve=posix.normalize(posix.join(posix.dirname(js),target));
@@ -61,10 +57,6 @@ const browserModuleOptions={
 };
 const boardViewer=await build({
   ...browserModuleOptions,entryPoints:["app/html-viewer.ts"],format:"iife",supported:{"inline-script":true},
-  // The viewer receives precomputed vector paths and never typesets Markdown.
-  plugins:[{name:"precomputed-formulas",setup({onLoad}){
-    onLoad({filter:/[\\/]platform[\\/]mathjax\.ts$/},()=>({contents:"export const typesetFormula=()=>null"}));
-  }}],
   define:{__BRAND_PNG__:JSON.stringify(brandMark.toString("base64"))},
 });
 const boardViewerScript=boardViewer.outputFiles[0].text;
@@ -99,6 +91,7 @@ const editorOptions={
 async function buildEditor(outfile,plugins=[],deferredImports=[]){
   const editor=await build({...editorOptions,outfile,plugins,define:{...editorOptions.define,...designData}});
   const inputs=Object.keys(editor.metafile.inputs);
+  checkEditorInputs(inputs);
   if(inputs.includes("app/desktop-sharing.ts"))throw new Error("The web preview must not include Windows sharing");
   const testInput=[...built,...inputs].find(path=>path.startsWith("tests/"));
   if(testInput)throw new Error("Production entry imports a test file: "+testInput);
@@ -110,7 +103,9 @@ async function buildEditor(outfile,plugins=[],deferredImports=[]){
   }
   return editor.outputFiles[0];
 }
-const output=await buildEditor("dist/app/main.js");
+const latex=await buildLatex(browserModuleOptions);
+await latex.write("dist/app/latex");
+const output=await buildEditor("dist/app/main.js",[deferLatex],[latexEntry]);
 if(/<\/script/i.test(output.text))throw new Error("The inline editor bundle contains an HTML script end tag");
 await writeFile(output.path,output.text);
 await writeFile("dist/app/index.html",index);
@@ -120,7 +115,7 @@ await writeFile("dist/app/style.css",inlineCss);
 const html=index
   .replace(iconHref,()=>`href="data:image/png;base64,${brandMark.toString("base64")}"`)
   .replace(cssLink,()=>"<style>\n"+inlineCss+"\n</style>")
-  .replace(entryScript,()=>'<script type="module" data-mgcanvas-editor>\n'+output.text+'</script>');
+  .replace(entryScript,()=>latex.importMap+'\n<script type="module" data-mgcanvas-editor>\n'+output.text+'</script>');
 await writeFile("dist/"+previewFile,html);
 const pngDownload=await build({entryPoints:["app/png-download.ts"],bundle:true,write:false,platform:"browser",format:"esm",
   target:"es2022",minify:true,metafile:true,supported:{"inline-script":true},legalComments:"eof",charset:"utf8"});
@@ -178,6 +173,7 @@ if(process.argv.includes("--desktop")){
     await copyFile("src-tauri/icons/board-"+style+".ico",target+"/board-"+style+".ico");
   }
   await mkdir(target+"/app",{recursive:true});
+  await latex.write(target+"/app/latex");
   await copyFile("dist/app/style.css",target+"/app/style.css");
   await copyFile("app/share.css",target+"/app/share.css");
   for(const asset of [...nativeEditor,...exportAssets])await writeFile(asset.path,asset.contents);

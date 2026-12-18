@@ -1,5 +1,6 @@
 import {ShortcutEntry} from "./ShortcutSettings.tsx";
 import {PressureEntry} from "./PressureSettings.tsx";
+import {LatexEntry} from "./LatexSettings.tsx";
 import {BrandMark} from "./BrandMark.tsx";
 import {Control,useView,useWorkspace} from "./Controls.tsx";
 import {CreationSettings,HeaderGlyph,PlacementLevel,WheelBehavior} from "./HeaderCanvasActions.tsx";
@@ -119,6 +120,7 @@ function PhoneSettings(){
       <div className="phone-action-list phone-settings-list">
         <ShortcutEntry/>
         <PressureEntry/>
+        <LatexEntry/>
         <label className="phone-preference">
           <HeaderGlyph name="hand"/><span>显示选择和平移工具</span>
           <Control as="input" id="show-android-navigation" className="phone-switch" type="checkbox" checked={false}/>

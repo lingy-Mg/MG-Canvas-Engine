@@ -100,9 +100,16 @@ function svgCard({box,layout}:Extract<Primitive,{kind:"cardText"}>){
     if(formula){
       parts.push(`<g transform="translate(${x} ${y}) scale(${width/formula.width})">`);
       for(const shape of formula.shapes){
-        const transform=`transform="translate(${shape.x} ${shape.y}) scale(${shape.sx} ${shape.sy})"`;
-        if("d" in shape)parts.push(`<path ${transform} d="${svgText(shape.d)}"${shape.stroke?` fill="none" stroke="currentColor" stroke-width="${shape.stroke}"`:""}/>`);
-        else parts.push(`<text ${transform} font-size="${shape.size}" font-family="serif">${svgText(shape.text)}</text>`);
+        if(shape.clip){
+          const [left,top,w,h]=shape.clip;
+          parts.push(`<svg x="${left}" y="${top}" width="${w}" height="${h}" viewBox="${shape.clip.join(" ")}" overflow="hidden">`);
+        }
+        const rotate=shape.rotation?" rotate("+shape.rotation.join(" ")+")":"";
+        const transform=`transform="translate(${shape.x} ${shape.y}) scale(${shape.sx} ${shape.sy})${rotate}"`;
+        const ink=svgText(shape.color??"currentColor");
+        if("d" in shape)parts.push(`<path ${transform} d="${svgText(shape.d)}" ${shape.stroke?`fill="none" stroke="${ink}" stroke-width="${shape.stroke}"`:`fill="${ink}"`}/>`);
+        else parts.push(`<text ${transform} fill="${ink}" font-size="${shape.size}" font-family="serif">${svgText(shape.text)}</text>`);
+        if(shape.clip)parts.push("</svg>");
       }
       parts.push("</g>");
       continue;

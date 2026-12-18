@@ -29,7 +29,7 @@ import type { FlowDecor } from "../../features/flow-input.ts";
 import type { DrawGroup, Primitive, Scene } from "../../scene/board.ts";
 import {compactSection} from "../../scene/section-layout.ts";
 import {cardDisplayLayout,cardInk,cardPlaceholderInk} from "../../features/card-content.ts";
-import type {Formula,MathShape} from "../../platform/mathjax.ts";
+import type {Formula,MathShape} from "../../platform/formulas.ts";
 import type {CellAddress} from "../../features/table.ts";
 
 const readableText=5;
@@ -38,7 +38,14 @@ const formulaPaths=new WeakMap<MathShape,Path2D>();
 function drawFormula(c:CanvasRenderingContext2D,f:Formula,x:number,baseline:number,width:number){
   c.save();c.translate(x,baseline);c.scale(width/f.width,width/f.width);
   for(const shape of f.shapes){
-    c.save();c.translate(shape.x,shape.y);c.scale(shape.sx,shape.sy);
+    c.save();
+    if(shape.clip){c.beginPath();c.rect(...shape.clip);c.clip();}
+    c.translate(shape.x,shape.y);c.scale(shape.sx,shape.sy);
+    if(shape.rotation){
+      const [degrees,x,y]=shape.rotation;
+      c.translate(x,y);c.rotate(degrees*Math.PI/180);c.translate(-x,-y);
+    }
+    if(shape.color)c.fillStyle=shape.color;
     if("d" in shape){
       let path=formulaPaths.get(shape);
       if(!path){path=new Path2D(shape.d);formulaPaths.set(shape,path);}

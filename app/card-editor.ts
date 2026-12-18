@@ -85,6 +85,7 @@ export class CardEditor{
   private sheet:HTMLElement;
   private view:ReturnType<ObjectEditingView["card"]>;
   private sourceMode=false;
+  private pendingFormulaRefresh=false;
   private revealField=true;
   private clippedTop=0;
   private fieldSize?:{width:number;height:number};
@@ -134,7 +135,10 @@ export class CardEditor{
         this.last={item:this.item,...this.selection()};
       });
       field.addEventListener("compositionstart",()=>{this.last={item:this.item,...this.selection()};this.composing=true;frame.dataset.composing="true";});
-      field.addEventListener("compositionend",()=>{this.composing=false;delete frame.dataset.composing;this.endedAt=performance.now();this.sync();});
+      field.addEventListener("compositionend",()=>{
+        this.composing=false;delete frame.dataset.composing;this.endedAt=performance.now();this.sync();
+        if(this.pendingFormulaRefresh)this.refreshFormulas();
+      });
       field.addEventListener("input",event=>{if(!this.composing&&!(event as InputEvent).isComposing)this.sync();});
     }
     plain.addEventListener("select",()=>{
@@ -219,7 +223,15 @@ export class CardEditor{
     this.input.focus({preventScroll:true});
     if(this.formatted)this.rich.setRange(start,end);else this.plain.setSelectionRange(start,end);
   }
+  refreshFormulas(){
+    if(!this.formatted)return;
+    if(this.composing){this.pendingFormulaRefresh=true;return;}
+    const {start,end}=this.selection();
+    this.render(start,end,document.activeElement===this.input);
+    this.changed();
+  }
   private render(start:number,end=start,takeFocus=true){
+    this.pendingFormulaRefresh=false;
     this.revealField=true;
     const {item,plain}=this,field=this.input;
     this.view.mode(this.sourceMode);

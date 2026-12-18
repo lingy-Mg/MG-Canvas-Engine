@@ -1,4 +1,5 @@
 import { renderPng, renderPngFailure } from "./png-render.ts";
+import "../platform/cli-formulas.ts";
 
 async function render() {
   const result=document.getElementById("status")!;

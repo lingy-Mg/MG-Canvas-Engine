@@ -17,7 +17,7 @@ import zipfile
 from playwright.sync_api import expect, sync_playwright
 from workspace_browser_controls import open_header_disclosure, open_object_menu, open_object_section
 from project_test_utils import project_payload
-from markdown_math_browser import verify_markdown_math
+from markdown_math_browser import verify_latex_switches, verify_markdown_math
 from shared_workspace_browser import verify_shared_workbench
 from animated_images_browser import verify_desktop_animation
 
@@ -1593,6 +1593,10 @@ def verify_native_shell(page):
     expect(canvas_settings.locator("#canvas-double-click")).to_have_value("text")
     expect(canvas_settings.get_by_role("switch", name="保留空白文本框")).not_to_be_checked()
     expect(canvas_settings.locator(".creation-styles summary")).to_be_visible()
+    canvas_settings.locator(".latex-entry").click()
+    expect(page.locator("#latex-enabled")).not_to_be_checked()
+    page.keyboard.press("Escape")
+    expect(settings).to_be_visible()
     settings.get_by_role("switch", name="外观跟随系统").click()
     frame_debug = settings.get_by_role("switch", name="帧率调试")
     cap, meter = settings.locator("#frame-rate"), page.locator("#viewport > #frame-meter")
@@ -3705,6 +3709,7 @@ def verify_desktop(browser):
     assets = ROOT / "dist/desktop"
     origin = "http://127.0.0.1:45199"
     content_types = {
+        **{f"/app/latex/{module.name}": "text/javascript" for module in (assets / "app/latex").glob("*.js")},
         **{f"/board-{style}.ico": "image/x-icon" for style in ("branch","face","tag")},
         "/index.html": "text/html", "/brand-icon.png": "image/png", "/app/style.css": "text/css",
         "/app/main.js": "text/javascript", "/app/mindmap-pdf.js": "text/javascript", "/app/mindmap-pptx.js": "text/javascript",
@@ -3723,6 +3728,9 @@ def verify_desktop(browser):
     with browser.new_context(accept_downloads=True) as context:
         context.route("**/*", request)
         verify(context, f"{origin}/index.html")
+    with browser.new_context(accept_downloads=True) as context:
+        context.route("**/*", request)
+        verify_latex_switches(context, f"{origin}/index.html")
     with browser.new_context(accept_downloads=True) as context:
         context.route("**/*", request)
         verify_project_worker(context, f"{origin}/index.html")
@@ -3745,6 +3753,8 @@ def verify_web(browser):
                 verify_creation_settings(context, address)
             with browser.new_context(accept_downloads=True) as context:
                 verify(context, address)
+            with browser.new_context(accept_downloads=True) as context:
+                verify_latex_switches(context, address)
             with browser.new_context(accept_downloads=True) as context:
                 verify_png_export(context, address)
             verify_html_export(browser, address)
