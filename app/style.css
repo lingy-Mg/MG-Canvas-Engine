@@ -726,11 +726,11 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
 .workspace-overlay .overlay-close{width:28px;min-width:28px;height:28px;margin-inline-end:-3px;border-radius:7px}
 .overlay-close .ui-icon{width:15px;height:15px}
 /* The native dialog, browser popover and phone sheet share one settings layout. */
-.canvas-settings,.header-view-settings,.phone-menu-content:has(.settings-layout){
+.canvas-settings,.header-view-settings,.phone-sheet[data-settings] .phone-menu-content{
   container:settings / inline-size;min-width:0;padding:0;overflow:hidden
 }
 .canvas-settings{
-  width:min(852px,calc(100vw - 32px));height:min(628px,calc(100dvh - 40px));max-width:none;max-height:none;
+  width:min(852px,calc(100vw - 32px));height:min(704px,calc(100dvh - 40px));max-width:none;max-height:none;
   box-shadow:0 12px 64px rgb(0 0 0 / .24),0 2px 6px var(--shadow-sm)
 }
 .canvas-settings::backdrop{background:rgb(12 12 14 / .42)}
@@ -739,7 +739,7 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
   height:min(614px,calc(100dvh - 76px))
 }
 .phone-sheet[data-page=settings]{height:min(720px,calc(100dvh - 28px))}
-.phone-menu-content:has(.settings-layout){width:min(100%,580px);margin-inline:auto}
+.phone-sheet[data-settings] .phone-menu-content{width:min(100%,580px);margin-inline:auto}
 .settings-layout{
   --rail:212px;--gutter:32px;--field-height:36px;--row-inset:14px;
   display:grid;grid-template-columns:var(--rail) minmax(0,1fr);grid-template-rows:72px auto minmax(0,1fr) auto auto;
@@ -780,7 +780,7 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
 .settings-nav button[aria-current]{background:var(--soft);color:var(--accent-ink);font-weight:650}
 .settings-nav button[aria-current] .ui-icon{color:var(--focus);stroke-width:2}
 .settings-project{
-  grid-area:4/1/6;display:flex;gap:10px;align-items:center;padding:16px 4px 20px;margin-inline:16px;
+  grid-area:4/1;display:flex;gap:10px;align-items:center;padding:16px 4px 20px;margin-inline:16px;
   border-top:1px solid var(--line);color:var(--muted)
 }
 .settings-project>div{min-width:0;flex:1}
@@ -805,6 +805,10 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
   color:var(--head);font-weight:500;font-size:14px;border:none;border-radius:11px;background:transparent;text-align:start;outline-offset:-2px
 }
 .settings-layout .settings-row{justify-content:space-between}
+@container settings (min-width:681px){
+  .settings-layout .settings-row{padding-block:9px}
+  .settings-page{gap:18px}
+}
 .settings-layout [data-setting=performance] .settings-row+.settings-row{border-radius:0;border-top:1px solid var(--line)}
 .settings-layout .settings-row:is(button,summary,label){cursor:pointer}
 .settings-layout .settings-row:disabled{cursor:default}
@@ -839,13 +843,13 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
 .creation-styles button span+span{font-size:13px;color:var(--accent-ink)}
 .creation-styles button.settings-row{min-height:var(--field-height);font-size:13px;border-radius:7px}
 .settings-themes,.file-icons{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
-.settings-themes>:is(label,button),.settings-options label{
+.settings-themes>label,.settings-options label{
   position:relative;border-radius:10px;color:var(--secondary);font-size:13px;font-weight:500;cursor:pointer;
   background:var(--surface);border:1px solid var(--line);padding:0;min-width:0
 }
 .settings-themes input,.settings-options input{position:absolute;inset:0;margin:0;width:100%;height:100%;opacity:0;cursor:inherit;z-index:1}
-.settings-themes>:is(label,button):hover,.settings-options label:has(:enabled):hover{border-color:var(--muted)}
-.settings-themes>:is(:has(:checked),[aria-pressed=true]),.settings-options label:has(:checked){
+.settings-themes>label:hover,.settings-options label:has(:enabled):hover{border-color:var(--muted)}
+.settings-themes>label:has(:checked),.settings-options label:has(:checked){
   border-color:var(--brand);box-shadow:0 0 0 1px var(--brand);color:var(--accent-ink);font-weight:650;background:var(--soft)
 }
 .settings-themes label:has(:focus-visible),.settings-options label:has(:focus-visible){outline:2px solid var(--focus);outline-offset:3px}
@@ -863,7 +867,7 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
   position:absolute;right:6px;top:6px;display:none;width:17px;height:17px;border-radius:50%;background:var(--brand);color:var(--on-brand)
 }
 .theme-check .ui-icon,.file-icons label>.ui-icon{width:17px;height:17px;padding:2px;stroke-width:2.5}
-.settings-themes :is(input:checked+span,[aria-pressed=true]) .theme-check,.file-icons label:has(:checked)>.ui-icon{display:flex}
+.settings-themes input:checked+span .theme-check,.file-icons label:has(:checked)>.ui-icon{display:flex}
 .settings-options{min-inline-size:0;margin:0;padding:var(--row-inset);border:none}
 .settings-options legend{float:left;width:100%;padding:0;margin:0 0 10px;font-size:14px;font-weight:500}
 .settings-options>div{clear:both}
@@ -918,15 +922,15 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
   .settings-project #status{margin:0}
   #desktop-settings-status{grid-area:4/1/5/-1}
   .settings-themes,.file-icons{gap:8px}
-  .settings-layout[data-surface=phone]{
+  .settings-layout[data-surface=android]{
     --field-height:44px;
     padding-inline:env(safe-area-inset-left) env(safe-area-inset-right);background:var(--canvas)
   }
-  .settings-layout[data-surface=phone] .settings-search{margin:0 var(--gutter) 10px 12px;background:var(--surface)}
-  .settings-layout[data-surface=phone] .settings-title{padding-bottom:10px}
-  .settings-layout[data-surface=phone] .settings-fields{background:var(--surface)}
-  .settings-layout[data-surface=phone] .settings-search input{font-size:16px}
-  .settings-layout[data-surface=phone] .settings-nav button{font-size:14px}
+  .settings-layout[data-surface=android] .settings-search{margin:0 var(--gutter) 10px 12px;background:var(--surface)}
+  .settings-layout[data-surface=android] .settings-title{padding-bottom:10px}
+  .settings-layout[data-surface=android] .settings-fields{background:var(--surface)}
+  .settings-layout[data-surface=android] .settings-search input{font-size:16px}
+  .settings-layout[data-surface=android] .settings-nav button{font-size:14px}
 }
 @container settings (max-width:544px){
   .settings-layout[data-surface=windows] .settings-nav .ui-icon{display:none}
@@ -967,7 +971,7 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
 }
 @media(prefers-reduced-motion:reduce){.settings-layout .view-switch::after{transition:none}}
 @media(forced-colors:active){
-  .settings-nav button[aria-current],.settings-themes>:is(:has(:checked),[aria-pressed=true]),.settings-options label:has(:checked){
+  .settings-nav button[aria-current],.settings-themes>label:has(:checked),.settings-options label:has(:checked){
     outline:2px solid Highlight;outline-offset:-2px
   }
   .settings-layout .view-switch{border-color:ButtonText}
@@ -1926,6 +1930,17 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
 .phone-back .ui-icon{width:17px;height:17px;transform:rotate(90deg)}
 .phone-settings-entry .ui-icon{width:17px;height:17px}
 .phone-menu-content{flex:1 1 auto;min-height:0;overflow:auto;overscroll-behavior:contain;scroll-padding-block:8px}
+@media(max-height:460px){
+  .phone-sheet[data-settings] .phone-menu-header{
+    position:absolute;z-index:1;inset-inline-start:max(0px,calc((100% - 580px)/2))
+  }
+  .phone-sheet[data-settings] .phone-menu-toolbar{min-height:52px;padding-inline:calc(12px + env(safe-area-inset-left)) 0}
+  .settings-layout[data-surface=android]{padding-block-start:env(safe-area-inset-top)}
+  .settings-layout[data-surface=android] .settings-title{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+  .settings-layout[data-surface=android] .settings-search{grid-column:1/-1;margin:4px var(--gutter) 6px 104px}
+  .settings-layout[data-surface=android] .settings-nav{padding-bottom:6px}
+  .settings-layout[data-surface=android] .settings-content{padding-top:10px}
+}
 .phone-menu-overview{
   display:grid;gap:22px;padding-block:10px max(24px,calc(14px + env(safe-area-inset-bottom)))
 }
@@ -2014,15 +2029,6 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
 .phone-menu-history>summary>.ui-icon:last-child{margin-inline-start:auto;width:16px;height:16px}
 .phone-menu-history[open]>summary>.ui-icon:last-child{transform:rotate(180deg)}
 .phone-menu-history .phone-action-list{margin-block-start:2px}
-.phone-switch{
-  flex:none;position:relative;appearance:none;width:37px;height:22px;margin:0;margin-inline-start:auto;cursor:pointer;
-  border:1px solid var(--line);border-radius:16px;background:var(--well)
-}
-.phone-switch::after{
-  content:"";position:absolute;inset:3px auto 3px 3px;width:14px;border-radius:50%;background:var(--muted)
-}
-.phone-switch:checked{border-color:transparent;background:var(--brand)}
-.phone-switch:checked::after{transform:translateX(15px);background:var(--on-brand)}
 .phone-sheet .phone-action-list button:focus-visible{outline-offset:-3px}
 @media(hover:hover){
   .phone-back:hover,.phone-settings-entry:hover,.phone-edit-tools button:not(:disabled):hover,

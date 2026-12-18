@@ -148,7 +148,7 @@ export class CanvasView {
   private readonly cardPlaceholders:boolean;
   private readonly overviewDetail:boolean;
   private readonly deferSectionTitles:boolean;
-  private readonly backgroundGrid:boolean;
+  private backgroundGrid:boolean;
   private detailScale=Infinity;
   private inkStep=0;
   private overviewInk=new WeakMap<readonly InkPoint[],readonly OverviewInk[]>();
@@ -188,6 +188,7 @@ export class CanvasView {
     this.deferSectionTitles=Boolean(options.deferSectionTitles);
     this.transparentBackground=Boolean(options.transparentBackground);
   }
+  setBackgroundGrid(visible:boolean){this.backgroundGrid=visible;}
   setTheme(theme:WorkspaceTheme){
     if(this.theme!==theme){this.theme=theme;this.inks.clear();}
   }

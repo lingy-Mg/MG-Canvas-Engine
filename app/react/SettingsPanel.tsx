@@ -1,11 +1,11 @@
-import {useLayoutEffect,useMemo,useRef,useState,type KeyboardEvent} from "react";
-import {matchesSetting,settingsFor,type SettingsPage,type SettingsSurface} from "../settings-catalog.ts";
+import {memo,useEffect,useLayoutEffect,useMemo,useRef,useState,type KeyboardEvent} from "react";
+import {settingsFor,visibleSettings,type SettingsPage,type SettingsSurface} from "../settings-catalog.ts";
 import {BrandMark} from "./BrandMark.tsx";
 import {Control,useView,useWorkspace} from "./Controls.tsx";
 import {HeaderGlyph} from "./GlyphLibrary.tsx";
 import {SettingsField} from "./SettingsFields.tsx";
 
-function SettingsProject(){
+const SettingsProject=memo(function SettingsProject(){
   const ui=useWorkspace(),title=useView(ui.control("project-title")),status=useView(ui.control("status"));
   return <div className="settings-project" title={[title.caption,status.caption].join("\n")}>
     <HeaderGlyph name="document"/>
@@ -14,23 +14,28 @@ function SettingsProject(){
       <Control as="span" id="status" role="status" aria-live="polite"/>
     </div>
   </div>;
-}
+});
 
 export function SettingsPanel({surface}:{surface:SettingsSurface}){
   const native=surface==="windows"||surface==="native",web=surface==="web";
   const ui=useWorkspace(),active=useView(ui.settingsPage);
-  const pages=useMemo(()=>settingsFor(surface),[surface]);
+  const pages=settingsFor(surface);
+  const ready=active!==undefined||surface==="android";
+  const loaded=useRef(new Set<string>());
   const search=useRef<HTMLInputElement>(null),body=useRef<HTMLDivElement>(null);
   const [value,setValue]=useState(""),query=value.trim();
   const titleId=web?"view-settings-title":native?"desktop-settings-title":"phone-settings-title";
   const selected=pages.find(page=>page.id===active)??pages[0];
-  const visible=new Set<string>();
-  for(const page of pages){
-    if(!query&&page!==selected)continue;
-    for(const group of page.groups)for(const item of group.items){
-      if(!query||matchesSetting(query,page.title,group.title,item))visible.add(item.id);
+  const visible=useMemo(()=>visibleSettings(pages,ready?selected.id:undefined,query),[pages,selected,ready,query]);
+
+  useEffect(()=>{
+    if(!ui.refreshSettings)return;
+    for(const key of ["project","drafts"] as const){
+      if(loaded.current.has(key))continue;
+      const needed=key==="drafts"?visible.items.has(key):visible.pages.has(key);
+      if(needed){loaded.current.add(key);ui.refreshSettings(key);}
     }
-  }
+  },[ui,visible]);
 
   function show(page:SettingsPage){
     setValue("");
@@ -44,17 +49,31 @@ export function SettingsPanel({surface}:{surface:SettingsSurface}){
     body.current!.scrollTop=0;
   },[active,query]);
   useLayoutEffect(()=>{
-    const host=search.current!.closest(web?"details":"dialog")!;
-    const reset=()=>{
-      if(host.hasAttribute("open"))return;
+    const host=search.current!.closest<HTMLElement>(web?"details":"dialog")!;
+    const focusSearch=(event:globalThis.KeyboardEvent)=>{
+      if(!host.hasAttribute("open")||event.isComposing||event.keyCode===229||event.defaultPrevented)return;
+      if((event.ctrlKey||event.metaKey)&&!event.altKey&&event.key.toLowerCase()==="f"){
+        event.preventDefault();search.current?.select();
+      }
+    };
+    const sync=()=>{
+      if(host.hasAttribute("open")){
+        if(web&&!ui.settingsPage.read())ui.settingsPage.set("canvas");
+        return;
+      }
+      loaded.current.clear();
       setValue("");
       ui.settingsPage.set("canvas");
       body.current!.scrollTop=0;
       body.current!.querySelectorAll("details[open]").forEach(el=>el.removeAttribute("open"));
     };
     const event=web?"toggle":"close";
-    host.addEventListener(event,reset);
-    return ()=>host.removeEventListener(event,reset);
+    host.addEventListener(event,sync);
+    host.addEventListener("keydown",focusSearch,true);
+    return ()=>{
+      host.removeEventListener(event,sync);
+      host.removeEventListener("keydown",focusSearch,true);
+    };
   },[web,ui]);
   useLayoutEffect(()=>{
     if(!value||web)return;
@@ -66,9 +85,7 @@ export function SettingsPanel({surface}:{surface:SettingsSurface}){
 
   function keyDown(event:KeyboardEvent){
     if(event.nativeEvent.isComposing||event.keyCode===229||event.defaultPrevented)return;
-    if((event.ctrlKey||event.metaKey)&&!event.altKey&&event.key.toLowerCase()==="f"){
-      event.preventDefault();search.current?.select();
-    }else if(event.key==="Escape"&&value){
+    if(event.key==="Escape"&&value){
       event.preventDefault();clear();
     }else if(event.target===search.current&&(event.key==="ArrowDown"||event.key==="Enter")){
       event.preventDefault();
@@ -111,25 +128,22 @@ export function SettingsPanel({surface}:{surface:SettingsSurface}){
     </nav>
     {native&&<SettingsProject/>}
     <div className="settings-heading" role="status">
-      {query?<>搜索结果 <span>{visible.size} 项</span></>:selected.title}
+      {query?<>搜索结果 <span>{visible.items.size} 项</span></>:selected.title}
     </div>
     <div className="settings-content" ref={body}>
-      {!visible.size&&<div className="settings-empty">
+      {ready&&!visible.items.size&&<div className="settings-empty">
         <HeaderGlyph name="search"/><strong>没有找到匹配的设置</strong>
         <button type="button" className="button" onClick={clear}>返回「{selected.title}」</button>
       </div>}
-      {/* Keep control identities stable across searches, including unsaved name input and native radio groups. */}
-      {pages.map(page=><section key={page.id} aria-label={page.title} className="settings-page"
-        hidden={!page.groups.some(group=>group.items.some(item=>visible.has(item.id)))}>
-        {page.groups.map(group=><div className="settings-group" key={group.title} hidden={!group.items.some(item=>visible.has(item.id))}>
+      {ready&&pages.map(page=><section key={page.id} aria-label={page.title} className="settings-page"
+        hidden={!visible.pages.has(page.id)}>
+        {page.groups.map(group=><div className="settings-group" key={group.title} hidden={!visible.groups.has(group)}>
           <h3>{query&&<span>{page.title}<HeaderGlyph name="chevron"/></span>}{group.title}</h3>
           <div className="settings-fields">
-            {group.items.map(item=><div className="settings-field" data-setting={item.id} hidden={!visible.has(item.id)} key={item.id}>
-              <SettingsField item={item} surface={surface}/>
-            </div>)}
+            {group.items.map(item=><SettingsField key={item.id} visible={visible.items.has(item.id)} item={item} surface={surface}/>)}
           </div>
         </div>)}
-        {page.id==="creation"&&<Control id={surface==="phone"?"phone-creation-status":"creation-status"} className="settings-message" role="status" hidden/>}
+        {page.id==="creation"&&<Control id="creation-status" className="settings-message" role="status" hidden/>}
         {page.id==="project"&&<Control id="file-display-error" className="settings-message" role="status" hidden/>}
       </section>)}
     </div>

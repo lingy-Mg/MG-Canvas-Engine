@@ -96,7 +96,7 @@ function PhoneOverview(){
 
 export function PhoneCommandSheet(){
   const page=useView(useWorkspace().androidMenuPage);
-  return <dialog id="phone-menu" className="phone-sheet" aria-label="菜单">
+  return <dialog id="phone-menu" className="phone-sheet" aria-label="菜单" data-settings={page!=="menu"||undefined}>
     <header className="phone-menu-header">
       <div className="phone-menu-toolbar">
         <Control as="button" id="phone-menu-close" className="phone-back" type="button" autoFocus>
@@ -108,7 +108,7 @@ export function PhoneCommandSheet(){
       </div>
     </header>
     <div className="phone-menu-content" id="phone-menu-content">
-      {page==="menu"?<PhoneOverview/>:<SettingsPanel surface="phone"/>}
+      {page==="menu"?<PhoneOverview/>:<SettingsPanel surface="android"/>}
     </div>
   </dialog>;
 }

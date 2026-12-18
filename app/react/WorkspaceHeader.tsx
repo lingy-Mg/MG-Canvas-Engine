@@ -41,6 +41,6 @@ export function WorkspaceHeader({android=false}:{android?:boolean}){
         <HeaderGlyph name="save"/><span className="header-command-label">{android?"保存副本":"保存"}</span>
       </Control>
     </div>
-    <HeaderCanvasActions/>
+    <HeaderCanvasActions android={android}/>
   </header>;
 }

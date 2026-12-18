@@ -811,8 +811,7 @@ def verify_creation_settings(context, url):
     def close_settings():
         page.locator("#view-settings-close").click()
     expect(canvas).to_be_visible()
-    expect(choice).to_have_value("text")
-    expect(keep).to_have_attribute("aria-checked", "false")
+    expect(page.locator("#view-settings [data-setting]")).to_have_count(0)
     original = read()
     canvas.dblclick(position=point)
     expect(field).to_be_focused()
@@ -836,6 +835,8 @@ def verify_creation_settings(context, url):
     canvas.press("Control+z")
     settings.click()
     page.locator("#view-settings").get_by_role("button", name="创作与输入").click()
+    expect(choice).to_have_value("text")
+    expect(keep).to_have_attribute("aria-checked", "false")
     choice.select_option("sticky")
     keep.click()
     close_settings()
@@ -863,8 +864,11 @@ def verify_creation_settings(context, url):
     page.goto(url)
     canvas = page.locator("#canvas")
     field = page.locator("textarea.card-input")
+    page.locator("#diagnostics-toggle").click()
+    page.locator("#view-settings").get_by_role("button", name="创作与输入").click()
     expect(page.locator("#canvas-double-click")).to_have_value("sticky")
     expect(page.locator("#keep-empty-text")).to_have_attribute("aria-checked", "true")
+    close_settings()
     canvas.dblclick(position=point)
     expect(field).to_have_value("")
     field.fill("新便签")
@@ -1591,13 +1595,17 @@ def verify_native_shell(page):
     page.wait_for_function("() => desktopTestFiles.themes.at(-1) === 'light'")
     settings_toggle = page.locator("#desktop-settings-open")
     settings = page.get_by_role("dialog", name="设置")
+    expect(page.locator("#desktop-settings [data-setting]")).to_have_count(0)
+    reads = page.evaluate("[desktopTestFiles.settingsReads, desktopTestFiles.draftReads.length]")
     settings_toggle.click()
     nav = settings.get_by_role("navigation", name="设置分类")
     expect(nav.get_by_role("button")).to_have_count(5)
     canvas_tab = nav.get_by_role("button", name="画布", exact=True)
     expect(canvas_tab).to_have_attribute("aria-current", "page")
     expect(settings.locator("#theme-light")).to_be_checked()
-    expect(settings.locator("#canvas-double-click")).to_be_hidden()
+    expect(settings.locator("#canvas-double-click, #share-default-name, .file-icons")).to_have_count(0)
+    expect(settings.get_by_role("switch", name="显示画布点阵")).to_be_checked()
+    expect(settings.get_by_role("switch", name="减少编辑动效")).not_to_be_checked()
     canvas_tab.press("ArrowDown")
     expect(nav.get_by_role("button", name="创作与输入")).to_be_focused()
     canvas_settings = settings.get_by_role("region", name="创作与输入")
@@ -1627,6 +1635,7 @@ def verify_native_shell(page):
     expect(name).to_have_value("小林")
     name.fill("")
     search.fill("笔压")
+    assert page.evaluate("[desktopTestFiles.settingsReads, desktopTestFiles.draftReads.length]") == reads
     search.dispatch_event("keydown", {"key": "Escape", "isComposing": True})
     expect(search).to_have_value("笔压")
     search.press("Enter")
@@ -1639,6 +1648,13 @@ def verify_native_shell(page):
     page.keyboard.press("Escape")
     expect(search).to_have_value("")
     expect(search).to_be_focused()
+    search.fill("恢复草稿")
+    expect(settings.locator(".settings-no-drafts")).to_have_text("暂无可恢复的草稿")
+    search.fill("缩略图")
+    expect(settings.get_by_role("switch", name="显示画板缩略图")).to_be_visible()
+    search.fill("草稿")
+    expect(settings.locator(".settings-no-drafts")).to_be_visible()
+    assert page.evaluate("[desktopTestFiles.settingsReads, desktopTestFiles.draftReads.length]") == [n + 1 for n in reads]
     canvas_tab.click()
     settings.get_by_role("radio", name="跟随系统").check()
     frame_debug = settings.get_by_role("switch", name="帧率调试")
@@ -2162,7 +2178,7 @@ def verify_desktop_bridge(context, url):
           fileDisplayInstalled:true, recentProjects: ["C:/Boards/最近使用的工程.mgcanvas"]}};
       const currentView = () => ({label: new URLSearchParams(location.search).get("window") || "main"});
       const files = window.desktopTestFiles = {
-        saves: [], checkpoints: [], bindings: [], draftReads: [], exports: {}, themes: [], openCalls: [], closeRequests: 0,
+        saves: [], checkpoints: [], bindings: [], draftReads: [], settingsReads: 0, exports: {}, themes: [], openCalls: [], closeRequests: 0,
         maximized: false, minimizeRequests: 0,
         finish(result, error) {
           const save = state.save;
@@ -2235,6 +2251,7 @@ def verify_desktop_bridge(context, url):
           return Promise.resolve();
         }
         if (command === "desktop_project_settings") {
+          files.settingsReads++;
           if (args.change) state.preferences[args.change.key] = args.change.value;
           return Promise.resolve({...state.preferences,
             blankStart: currentView().label === "main" || currentView().label.startsWith("project-blank-")});
@@ -3540,9 +3557,10 @@ def verify_new_desktop_project(main, invoke):
     project.locator("#desktop-settings-open").click()
     settings = project.get_by_role("dialog", name="设置")
     expect(settings).to_be_visible()
-    expect(settings.locator("#close-to-desktop")).to_be_checked()
     project_tab = settings.get_by_role("button", name="工程与启动")
     save_tab = settings.get_by_role("button", name="保存与恢复")
+    save_tab.click()
+    expect(settings.locator("#close-to-desktop")).to_be_checked()
     project_tab.click()
     expect(settings.get_by_role("radio", name="橙色分支")).to_be_checked()
     thumbnails = settings.get_by_role("switch", name="显示画板缩略图")
@@ -3592,6 +3610,7 @@ def verify_new_desktop_project(main, invoke):
     expect(title).to_have_text("未命名")
     assert project.evaluate("desktopTestFiles.closeRequests") == 0
     project.locator("#desktop-settings-open").click()
+    save_tab.click()
     expect(settings.locator("#close-choose-path")).to_be_checked()
     project_tab.click()
     expect(thumbnails).to_be_checked()

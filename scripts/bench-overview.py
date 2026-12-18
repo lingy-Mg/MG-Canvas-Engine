@@ -109,10 +109,12 @@ MINIMUM = re.compile(r"(\d+\.\d) FPS · (\d+\.\d) ms")
 
 def enable_frame_debug(page):
     switch = page.locator("#frame-debug")
-    if switch.count() and switch.get_attribute("aria-checked") == "false":
-        summary = open_header_disclosure(page, "diagnostics")
+    if not switch.count() and not page.locator("#view-settings .settings-layout").count():
+        return
+    summary = open_header_disclosure(page, "diagnostics")
+    if switch.get_attribute("aria-checked") == "false":
         switch.click()
-        summary.press("Escape")
+    summary.press("Escape")
 
 
 def check_stall(page, screenshot, check_trace=False):

@@ -1,17 +1,15 @@
-import {useLayoutEffect,useRef,type ReactNode} from "react";
+import {memo,useLayoutEffect,useRef,useState,type ReactNode} from "react";
 import {styleKeys,styleNames} from "../../features/creation-styles.ts";
 import {DESKTOP_IDLE_SAVE_MS} from "../desktop-autosave.ts";
 import {frameRates} from "../frame-pace.ts";
 import {placementLevels} from "../text-placement.ts";
-import type {Setting,SettingsSurface} from "../settings-catalog.ts";
+import {themes,type Setting,type SettingsSurface} from "../settings-catalog.ts";
 import {Control,useView,useWorkspace} from "./Controls.tsx";
 import {HeaderGlyph} from "./GlyphLibrary.tsx";
 import {ShortcutEntry} from "./ShortcutSettings.tsx";
 import {PressureEntry} from "./PressureSettings.tsx";
 import {LatexEntry} from "./LatexSettings.tsx";
 import {ShareName} from "./ShareName.tsx";
-
-const themes=[["light","浅色","sun"],["dark","深色","moon"],["system","跟随系统","display"]] as const;
 
 function ThemePreview({mode}:{mode:string}){
   return <span className="theme-preview" data-mode={mode} aria-hidden="true">
@@ -31,16 +29,12 @@ function ThemePreview({mode}:{mode:string}){
   </span>;
 }
 
-function Appearance({phone}:{phone:boolean}){
-  return <div className="settings-themes" id={phone?undefined:"workspace-theme"} role={phone?"group":"radiogroup"} aria-label="外观">
-    {themes.map(([mode,label,icon])=>{
-      const preview=<><ThemePreview mode={mode}/><span className="theme-label"><HeaderGlyph name={icon}/>{label}</span></>;
-      return phone?<Control as="button" key={mode} id={"phone-theme-"+mode} type="button">{preview}</Control>:
-        <label key={mode}>
-          <Control as="input" id={"theme-"+mode} type="radio" name="appearance" value={mode} defaultChecked={mode==="dark"}/>
-          {preview}
-        </label>;
-    })}
+function Appearance(){
+  return <div className="settings-themes" id="workspace-theme" role="radiogroup" aria-label="外观">
+    {themes.map(([mode,label,icon])=><label key={mode}>
+      <Control as="input" id={"theme-"+mode} type="radio" name="appearance" value={mode} defaultChecked={mode==="dark"}/>
+      <ThemePreview mode={mode}/><span className="theme-label"><HeaderGlyph name={icon}/>{label}</span>
+    </label>)}
   </div>;
 }
 
@@ -62,36 +56,28 @@ function Toggle({id,label,hint}:{id:string;label:string;hint?:string}){
   </Control>;
 }
 
-function PhoneSnap({label}:{label:string}){
-  const ui=useWorkspace(),snap=useView(ui.control("drag-snap"));
-  return <button type="button" className="settings-row view-snap" data-command="drag-snap" role="switch"
-    aria-checked={snap["aria-pressed"]} onClick={event=>ui.dispatch("drag-snap","click",event.nativeEvent)}>
-    <span>{label}</span><span className="view-switch" aria-hidden="true"/>
-  </button>;
-}
-
-function Performance({prefix,label,hint}:{prefix:string;label:string;hint:string}){
-  const ui=useWorkspace(),enabled=useView(ui.control(prefix+"frame-debug"))["aria-checked"];
+function Performance({label,hint}:{label:string;hint:string}){
+  const ui=useWorkspace(),enabled=useView(ui.control("frame-debug"))["aria-checked"];
   const row=useRef<HTMLDivElement>(null);
   useLayoutEffect(()=>{
     if(enabled&&row.current?.matches(":focus-within"))row.current.scrollIntoView({block:"nearest"});
   },[enabled]);
   return <div ref={row}>
-    <Toggle id={prefix+"frame-debug"} label={label} hint={hint}/>
-    {enabled&&<Choice id={prefix+"frame-rate"} label="最大帧率">
+    <Toggle id="frame-debug" label={label} hint={hint}/>
+    {enabled&&<Choice id="frame-rate" label="最大帧率">
       {frameRates.map(rate=><option key={rate} value={rate}>{rate==="unlimited"?"无限制":rate+" FPS"}</option>)}
     </Choice>}
   </div>;
 }
 
-function DefaultStyles({prefix,label}:{prefix:string;label:string}){
+function DefaultStyles({label}:{label:string}){
   return <details className="creation-styles" onToggle={event=>{
     if(event.currentTarget.open)event.currentTarget.querySelector("button")?.scrollIntoView({block:"nearest"});
   }}>
     <summary className="settings-row">{label}<HeaderGlyph name="chevron"/></summary>
     <p>先选中一个元素，再保存它的样式。所有画板中新建的同类元素都会沿用，已有元素保持原样。</p>
-    <Control as="button" id={prefix+"save-creation-style"} type="button" className="button" disabled>使用所选元素的样式</Control>
-    {styleKeys.map(key=><Control as="button" key={key} id={prefix+"reset-style-"+key} type="button" className="settings-row"
+    <Control as="button" id="save-creation-style" type="button" className="button" disabled>使用所选元素的样式</Control>
+    {styleKeys.map(key=><Control as="button" key={key} id={"reset-style-"+key} type="button" className="settings-row"
       aria-label={"恢复"+styleNames[key]+"的内置样式"} hidden>
       <span>{styleNames[key]}</span><span>恢复内置样式</span>
     </Control>)}
@@ -142,26 +128,40 @@ function Drafts(){
   </li>)}</ul>;
 }
 
-export function SettingsField({item,surface}:{item:Setting;surface:SettingsSurface}){
-  const phone=surface==="phone",prefix=phone?"phone-":"",label=item.label;
+type FieldProps={item:Setting;surface:SettingsSurface};
+
+// Mount on first use. Keep expanded controls and unfinished text when a filter hides them.
+export const SettingsField=memo(function SettingsField({visible,...props}:FieldProps&{visible:boolean}){
+  const [visited,markVisited]=useState(visible);
+  if(!visited){
+    if(!visible)return null;
+    markVisited(true);
+  }
+  return <div className="settings-field" data-setting={props.item.id} hidden={!visible}>
+    <FieldControl {...props}/>
+  </div>;
+});
+
+const FieldControl=memo(function FieldControl({item,surface}:FieldProps){
+  const label=item.label;
   switch(item.id){
-    case "theme":return <Appearance phone={phone}/>;
-    case "navigation":return <label className="settings-row">
-      <span>{label}</span><Control as="input" id="show-android-navigation" className="phone-switch" type="checkbox" checked={false}/>
-    </label>;
-    case "wheel":return <Choice id={prefix+"wheel-mode"} label={label} hint={surface==="native"?item.hint.replace("Ctrl","⌘"):item.hint}>
+    case "theme":return <Appearance/>;
+    case "navigation":return <Toggle id="show-android-navigation" label={label}/>;
+    case "wheel":return <Choice id="wheel-mode" label={label} hint={surface==="native"?item.hint.replace("Ctrl","⌘"):item.hint}>
       <option value="pan">平移画布</option><option value="zoom">缩放画布</option>
     </Choice>;
-    case "snap":return phone?<PhoneSnap label={label}/>:<Toggle id="drag-snap" label={label} hint={surface==="native"?item.hint.replace("Alt","Option"):item.hint}/>;
-    case "placement":return <Choice id={prefix+"placement-level"} label={label} hint={item.hint}>
+    case "snap":return <Toggle id="settings-drag-snap" label={label} hint={surface==="android"?undefined:surface==="native"?item.hint.replace("Alt","Option"):item.hint}/>;
+    case "placement":return <Choice id="placement-level" label={label} hint={item.hint}>
       {placementLevels.map(({value,label})=><option key={value} value={value}>{label}</option>)}
     </Choice>;
-    case "performance":return <Performance prefix={prefix} label={label} hint={item.hint}/>;
-    case "doubleClick":return <Choice id={prefix+"canvas-double-click"} label={label} hint={item.hint}>
+    case "grid":return <Toggle id="canvas-grid" label={label} hint={item.hint}/>;
+    case "motion":return <Toggle id="reduce-motion" label={label} hint={item.hint}/>;
+    case "performance":return <Performance label={label} hint={item.hint}/>;
+    case "doubleClick":return <Choice id="canvas-double-click" label={label} hint={item.hint}>
       <option value="text">创建文本</option><option value="sticky">创建便签</option>
     </Choice>;
-    case "keepEmpty":return <Toggle id={prefix+"keep-empty-text"} label={label} hint={item.hint}/>;
-    case "styles":return <DefaultStyles prefix={prefix} label={label}/>;
+    case "keepEmpty":return <Toggle id="keep-empty-text" label={label} hint={item.hint}/>;
+    case "styles":return <DefaultStyles label={label}/>;
     case "shortcuts":return <ShortcutEntry/>;
     case "pressure":return <PressureEntry/>;
     case "latex":return <LatexEntry/>;
@@ -180,4 +180,4 @@ export function SettingsField({item,surface}:{item:Setting;surface:SettingsSurfa
     case "drafts":return <Drafts/>;
     case "name":return <ShareName/>;
   }
-}
+});

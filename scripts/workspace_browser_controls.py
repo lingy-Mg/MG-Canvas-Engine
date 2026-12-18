@@ -14,10 +14,9 @@ def open_header_disclosure(page, name):
 def set_workspace_theme(page, theme):
     quick = page.locator("#desktop-theme-toggle")
     if quick.count():
-        if not page.locator(f"#theme-{theme}").is_checked():
-            page.locator("#desktop-settings-open").click()
-            page.locator(f"#theme-{theme}").check()
-            page.keyboard.press("Escape")
+        page.locator("#desktop-settings-open").click()
+        page.locator(f"#theme-{theme}").check()
+        page.keyboard.press("Escape")
         return
     summary = open_header_disclosure(page, "diagnostics")
     page.locator(f"#theme-{theme}").check()

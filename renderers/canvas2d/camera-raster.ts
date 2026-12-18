@@ -14,11 +14,18 @@ type Paint=(context:CanvasRenderingContext2D)=>Scene;
 export class CameraRaster{
   private current?:Capture;
   private spare?:Surface;
+  private backgroundGrid=true;
   work:"none"|"reuse"|"extend"|"rebuild"="none";
   queriedGroups=0;
   private readonly mode:"camera"|"stationary"|"translation";
   private readonly fileFrame?:FileFrameLookup;
   constructor(mode:CameraRaster["mode"]="camera",fileFrame?:FileFrameLookup){this.mode=mode;this.fileFrame=fileFrame;}
+
+  setBackgroundGrid(visible:boolean){
+    if(this.backgroundGrid===visible)return;
+    this.backgroundGrid=visible;
+    this.clear();
+  }
 
   clear(){
     for(const surface of [this.current,this.spare]){
@@ -50,7 +57,7 @@ export class CameraRaster{
     const previous=content,canvas=this.spare?.canvas??new OffscreenCanvas(1,1);
     const translation=this.mode==="translation";
     const view=this.spare?.view??new CanvasView(canvas,{overviewDetail:true,cardPlaceholders:true,deferSectionTitles:true,
-      backgroundGrid:!translation,transparentBackground:translation,fileFrame:this.fileFrame});
+      backgroundGrid:!translation&&this.backgroundGrid,transparentBackground:translation,fileFrame:this.fileFrame});
     const baseX=camera.offset.x+marginX,baseY=camera.offset.y+marginY;
     const shiftPixelsX=previous?Math.round((baseX-previous.camera.offset.x)*ratio):0;
     const shiftPixelsY=previous?Math.round((baseY-previous.camera.offset.y)*ratio):0;

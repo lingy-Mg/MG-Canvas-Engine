@@ -1,4 +1,6 @@
-export type SettingsSurface="windows"|"native"|"web"|"phone";
+export type SettingsSurface="windows"|"native"|"web"|"android";
+
+export const themes=[["light","浅色","sun"],["dark","深色","moon"],["system","跟随系统","display"]] as const;
 
 const catalog=[
   {id:"canvas",title:"画布",icon:"display",groups:[
@@ -6,12 +8,14 @@ const catalog=[
       {id:"theme",label:"主题",terms:"浅色 深色 跟随系统 外观跟随系统 明暗 亮色 暗色 夜间 颜色 配色 light dark system theme"},
     ]},
     {title:"画布操作",items:[
-      {id:"navigation",label:"显示选择和平移工具",terms:"底栏 导航 手指",only:["phone"]},
+      {id:"navigation",label:"显示选择和平移工具",terms:"底栏 导航 手指",only:["android"]},
       {id:"wheel",label:"滚动行为",terms:"鼠标 滚轮 触摸板 触控板 平移画布 缩放画布 捏合 zoom",hint:"捏合或按住 Ctrl 滚动始终缩放画布。"},
-      {id:"snap",label:"拖动吸附",terms:"拖拽 对齐 等距 辅助线 边缘 中心线 shift alt option",hint:"按住 Shift 只吸附中心线，按住 Alt 暂停吸附。",only:["windows","native","phone"]},
+      {id:"snap",label:"拖动吸附",terms:"拖拽 对齐 等距 辅助线 边缘 中心线 shift alt option",hint:"按住 Shift 只吸附中心线，按住 Alt 暂停吸附。"},
       {id:"placement",label:"放置预览",terms:"浅淡 标准 清晰 关闭 透明度",hint:"调整新元素跟随指针移动时的预览效果。"},
     ]},
-    {title:"性能",items:[
+    {title:"显示与性能",items:[
+      {id:"grid",label:"显示画布点阵",terms:"背景 网格 格点 点格 纯色 网点 grid",hint:"仅影响编辑时的背景，导出效果保持不变。"},
+      {id:"motion",label:"减少编辑动效",terms:"动画 过渡 重排 减少动态效果 motion",hint:"跳过元素和脑图的过渡动画。关闭时跟随系统。"},
       {id:"performance",label:"帧率调试",terms:"最大帧率 限帧 刷新率 FPS 30 60 120 140 170 无限制",hint:"显示近 6 秒最低帧率，开启后可设置最大帧率。"},
     ]},
   ]},
@@ -27,7 +31,7 @@ const catalog=[
       {id:"latex",label:"LaTeX 公式",terms:"Markdown 数学 化学式 排版 扩展包 MathJax"},
     ]},
   ]},
-  {id:"project",title:"工程与启动",icon:"file",groups:[
+  {id:"project",title:"工程与启动",icon:"file",windowsOnly:true,groups:[
     {title:"打开工程",items:[
       {id:"startup",label:"启动时",terms:"新建空白画板 打开上次使用的工程 最近"},
       {id:"openMode",label:"打开不同工程时",terms:"新窗口 复用当前窗口 多窗口"},
@@ -37,7 +41,7 @@ const catalog=[
       {id:"thumbnails",label:"显示画板缩略图",terms:"文件预览 大图标"},
     ]},
   ]},
-  {id:"save",title:"保存与恢复",icon:"save",groups:[
+  {id:"save",title:"保存与恢复",icon:"save",windowsOnly:true,groups:[
     {title:"自动保存",items:[
       {id:"saveMode",label:"未命名画板保存位置",terms:"自动保存到桌面 询问保存位置 路径 关闭 文件名 首节点"},
     ]},
@@ -45,7 +49,7 @@ const catalog=[
       {id:"drafts",label:"恢复草稿",terms:"恢复文件 异常退出 找回"},
     ]},
   ]},
-  {id:"share",title:"共享",icon:"people",groups:[
+  {id:"share",title:"共享",icon:"people",windowsOnly:true,groups:[
     {title:"加入共享",items:[
       {id:"name",label:"默认名称",terms:"多人 协作 昵称 共享名称 用户名 名字"},
     ]},
@@ -55,15 +59,45 @@ const catalog=[
 export type SettingsPage=typeof catalog[number]["id"];
 export type Setting=typeof catalog[number]["groups"][number]["items"][number];
 
-/** Filter unavailable actions before matching so they never appear as search results. */
-export function settingsFor(surface:SettingsSurface){
-  return catalog.filter(page=>surface==="windows"||page.id==="canvas"||page.id==="creation")
-    .map(page=>({...page,groups:page.groups.map(group=>({...group,items:group.items.filter(item=>
-      !("only" in item)||item.only.some(mode=>mode===surface))}))}));
+const normalize=(text:string)=>text.normalize("NFKC").toLowerCase();
+
+function buildCatalog(surface:SettingsSurface){
+  const pages=catalog.filter(page=>!("windowsOnly" in page)||surface==="windows");
+  return pages.map(page=>{
+    const groups=page.groups.map(group=>{
+      const available=group.items.filter(item=>!("only" in item)||item.only.some(mode=>mode===surface));
+      const items=available.map(item=>{
+        const hint="hint" in item?item.hint:"";
+        const index=normalize([page.title,group.title,item.label,item.terms,hint].join(" ")).replace(/\s/g,"");
+        return {...item,index};
+      });
+      return {...group,items};
+    });
+    return {...page,groups};
+  });
 }
 
-const normalize=(text:string)=>text.normalize("NFKC").toLowerCase();
-export function matchesSetting(query:string,page:string,group:string,item:Setting){
-  const index=normalize([page,group,item.label,item.terms,"hint" in item?item.hint:""].join(" ")).replace(/\s/g,"");
-  return normalize(query).trim().split(/\s+/).every(word=>index.includes(word));
+type Catalog=ReturnType<typeof buildCatalog>;
+const indexes=new Map<SettingsSurface,Catalog>();
+
+/** Android can reopen the sheet frequently. Reuse the same searchable items and stable props. */
+export function settingsFor(surface:SettingsSurface){
+  let pages=indexes.get(surface);
+  if(!pages){pages=buildCatalog(surface);indexes.set(surface,pages);}
+  return pages;
+}
+
+export function visibleSettings(catalog:Catalog,active:SettingsPage|undefined,query:string){
+  const words=normalize(query).trim().split(/\s+/).filter(Boolean);
+  const pages=new Set<SettingsPage>(),groups=new Set<Catalog[number]["groups"][number]>(),items=new Set<Setting["id"]>();
+  for(const page of catalog){
+    if(!words.length&&page.id!==active)continue;
+    for(const group of page.groups)for(const item of group.items){
+      if(words.length&&!words.every(word=>item.index.includes(word)))continue;
+      items.add(item.id);
+      groups.add(group);
+      pages.add(page.id);
+    }
+  }
+  return {pages,groups,items};
 }

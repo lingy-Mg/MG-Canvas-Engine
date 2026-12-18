@@ -38,7 +38,8 @@ export type DesktopFilePage="start"|"recover"|"export"|"ai";
 type AndroidMenuPage="menu"|"settings"|"tablet-settings";
 export class WorkspaceUI {
   readonly shortcuts:ViewState<ReturnType<typeof loadShortcuts>>;
-  readonly settingsPage=new ViewState<SettingsPage>("canvas");
+  readonly settingsPage=new ViewState<SettingsPage|undefined>(undefined);
+  refreshSettings?:(resource:"project"|"drafts")=>void;
   readonly shortcutDialog=new ViewState(false);
   readonly inkPressure=new ViewState(loadPressureSettings());
   readonly pressureDialog=new ViewState(false);
@@ -78,5 +79,5 @@ export class WorkspaceUI {
   }
   hasAction(id:string,event:string){return this.actions.get(id)?.has(event)??false;}
   dispatch(id:string,event:string,native:Event){this.actions.get(id)?.get(event)?.(native);}
-  reset(){this.actions.clear();}
+  reset(){this.actions.clear();this.refreshSettings=undefined;}
 }

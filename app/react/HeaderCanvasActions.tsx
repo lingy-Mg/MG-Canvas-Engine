@@ -3,7 +3,7 @@ import {HeaderGlyph} from "./GlyphLibrary.tsx";
 import {SettingsPanel} from "./SettingsPanel.tsx";
 export {HeaderGlyph} from "./GlyphLibrary.tsx";
 
-export function HeaderCanvasActions(){
+export function HeaderCanvasActions({android}:{android:boolean}){
   return <div className="header-canvas-actions" role="group" aria-label="画布">
     <div id="view-zoom" className="header-zoom" role="group" aria-label="缩放">
       <Control as="button" id="zoom-out" className="workspace-command" aria-label="缩小" title="缩小" type="button"><HeaderGlyph name="minus"/></Control>
@@ -21,7 +21,10 @@ export function HeaderCanvasActions(){
     <Control as="button" id="compact-multi" className="workspace-command" type="button" aria-label="多选" title="多选">
       <HeaderGlyph name="select"/>
     </Control>
-    <WorkspaceViewMenu/>
+    {android?<Control as="button" id="diagnostics-toggle" className="workspace-command" type="button"
+      title="设置" aria-label="设置" aria-haspopup="dialog" aria-controls="phone-menu">
+      <HeaderGlyph name="settings"/><span className="header-command-label">设置</span>
+    </Control>:<WorkspaceViewMenu/>}
   </div>;
 }
 

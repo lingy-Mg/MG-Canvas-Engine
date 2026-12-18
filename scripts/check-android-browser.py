@@ -397,22 +397,48 @@ def check_gestures(page, phone):
     def settings():
         for sel in (("#phone-menu-open", "#phone-menu-settings") if phone else ("#file-history summary", "#tablet-settings-open")):
             page.locator(sel).tap()
-        return page.locator("#phone-wheel-mode")
+        expect(page.locator(".settings-layout")).to_have_count(1)
+        return page.locator("#phone-menu #wheel-mode")
 
+    expect(page.locator(".settings-layout")).to_have_count(0)
     settings().select_option("zoom")
-    expect(page.locator("#wheel-mode")).to_have_value("zoom")
+    grid = page.get_by_role("switch", name="显示画布点阵")
+    motion = page.get_by_role("switch", name="减少编辑动效")
+    expect(grid).to_be_checked()
+    expect(motion).not_to_be_checked()
+    grid.tap()
+    motion.tap()
     creation_tab = page.locator("#phone-menu").get_by_role("button", name="创作与输入")
     creation_tab.tap()
-    page.locator("#phone-canvas-double-click").select_option("sticky")
-    page.locator("#phone-keep-empty-text").tap()
-    expect(page.locator("#canvas-double-click")).to_have_value("sticky")
+    page.locator("#canvas-double-click").select_option("sticky")
+    page.locator("#keep-empty-text").tap()
     reload()
     expect(settings()).to_have_value("zoom")
+    expect(grid).not_to_be_checked()
+    expect(motion).to_be_checked()
+    # The tablet can switch to the phone layout when the keyboard resizes its WebView.
+    page.keyboard.press("Control+f")
+    search = page.get_by_role("searchbox", name="搜索设置")
+    expect(search).to_be_focused()
+    search.fill("背景")
+    original = page.viewport_size
+    page.set_viewport_size({"width": original["width"], "height": 290})
+    expect(search).to_be_focused()
+    expect(search).to_have_value("背景")
+    expect(grid).to_be_in_viewport(ratio=.98)
+    expect(motion).to_be_hidden()
+    grid.tap()
+    page.set_viewport_size(original)
+    expect(search).to_have_value("背景")
+    back()
+    expect(search).to_have_value("")
+    expect(grid).to_be_checked()
+    motion.tap()
     creation_tab.tap()
-    expect(page.locator("#phone-canvas-double-click")).to_have_value("sticky")
-    expect(page.locator("#phone-keep-empty-text")).to_have_attribute("aria-checked", "true")
-    page.locator("#phone-canvas-double-click").select_option("text")
-    page.locator("#phone-keep-empty-text").tap()
+    expect(page.locator("#canvas-double-click")).to_have_value("sticky")
+    expect(page.locator("#keep-empty-text")).to_have_attribute("aria-checked", "true")
+    page.locator("#canvas-double-click").select_option("text")
+    page.locator("#keep-empty-text").tap()
     back()
     if phone:
         back()
@@ -604,7 +630,7 @@ def check(browser, width, height, pen_only=False, gestures=False):
                 panel.locator("#phone-menu-settings").click()
             else:
                 # Exercise touch to enable navigation, then the external mouse to turn it back off.
-                for control in ("#file-history summary", "#tablet-settings-open"):
+                for control in (("#diagnostics-toggle",) if use_touch else ("#file-history summary", "#tablet-settings-open")):
                     if use_touch:
                         page.locator(control).tap()
                     else:
@@ -614,7 +640,9 @@ def check(browser, width, height, pen_only=False, gestures=False):
 
         def toggle_navigation(visible):
             panel = settings_panel(use_touch=visible)
-            option = panel.get_by_role("checkbox", name="显示选择和平移工具")
+            expect(page.locator(".settings-layout")).to_have_count(1)
+            assert panel.locator(".settings-content").evaluate("el => el.scrollWidth <= el.clientWidth")
+            option = panel.get_by_role("switch", name="显示选择和平移工具")
             assert option.is_checked() is not visible
             if visible:
                 panel.get_by_text("显示选择和平移工具", exact=True).tap()
@@ -736,18 +764,18 @@ def check(browser, width, height, pen_only=False, gestures=False):
             expect(search).to_have_value("快捷键")
             search.fill("笔压")
             expect(settings.locator(".pressure-entry")).to_be_visible()
-            expect(settings.locator("#phone-frame-debug")).to_be_hidden()
+            expect(settings.locator("#frame-debug")).to_be_hidden()
             assert page.evaluate("() => window.__MGCANVAS_ANDROID_BACK__()")
             expect(search).to_have_value("")
-            settings.get_by_role("button", name="浅色", exact=True).tap()
+            settings.get_by_role("radio", name="浅色", exact=True).tap()
             expect(page.locator("html")).to_have_attribute("data-workspace-theme", "light")
             page.wait_for_function("() => window.systemBarTheme === 'light'")
             debug = settings.get_by_role("switch", name="帧率调试")
             expect(debug).not_to_be_checked()
-            expect(settings.locator("#phone-frame-rate")).to_be_hidden()
+            expect(settings.locator("#frame-rate")).to_be_hidden()
             debug.tap()
             settings.get_by_role("combobox", name="最大帧率").select_option("60")
-            settings.get_by_role("button", name="深色", exact=True).tap()
+            settings.get_by_role("radio", name="深色", exact=True).tap()
             expect(page.locator("html")).to_have_attribute("data-workspace-theme", "dark")
             page.wait_for_function("() => window.systemBarTheme === 'dark'")
             settings.get_by_role("button", name="返回菜单").tap()

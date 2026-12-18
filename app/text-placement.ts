@@ -70,18 +70,17 @@ export class PlacementPreview{
   private ui:WorkspaceUI;
   constructor(frame:HTMLElement,ui:WorkspaceUI,returnFocus:()=>void){
     this.frame=frame;this.ui=ui;this.rounded=frame.querySelector("rect");
-    const controls=["placement-level","phone-placement-level"];
     const setLevel=(value:string|null)=>{
       const level=placementLevels.find(entry=>entry.value===value)??standardLevel;
       this.enabled=level.opacity>0;
       frame.style.opacity=String(level.opacity||standardLevel.opacity); // Keep drag sizing visible when hover is off.
       if(!level.opacity)frame.hidden=true;
-      for(const id of controls)ui.patch(id,{value:level.value});
+      ui.patch("placement-level",{value:level.value});
     };
     let stored:string|null=null;
     try{stored=window.localStorage.getItem(levelKey);}catch{/* Storage can be unavailable. */}
     setLevel(stored);
-    for(const id of controls)ui.on(id,"change",event=>{
+    ui.on("placement-level","change",event=>{
       const value=(event.target as HTMLSelectElement).value;
       setLevel(value);
       try{window.localStorage.setItem(levelKey,value);}catch{/* Keep the setting for this session. */}

@@ -1,20 +1,24 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {matchesSetting,settingsFor,type SettingsSurface} from "../app/settings-catalog.ts";
+import {visibleSettings,settingsFor,type SettingsSurface} from "../app/settings-catalog.ts";
+import {bindCanvasSwitch} from "../app/canvas-preferences.ts";
+import {WorkspaceUI} from "../app/react/workspace-ui.ts";
 
-function results(surface:SettingsSurface,query=""){
-  return settingsFor(surface).flatMap(page=>page.groups.flatMap(group=>group.items
-    .filter(item=>matchesSetting(query,page.title,group.title,item)).map(item=>item.id)));
+function results(surface:SettingsSurface,query=""):string[]{
+  const catalog=settingsFor(surface);
+  if(query)return [...visibleSettings(catalog,"canvas",query).items];
+  return catalog.flatMap(page=>page.groups.flatMap(group=>group.items.map(item=>item.id)));
 }
 
 test("settings expose only the controls available on the current surface",()=>{
-  for(const surface of ["windows","native","phone","web"] as const){
+  for(const surface of ["windows","native","android","web"] as const){
     const ids=results(surface);
     assert.equal(new Set(ids).size,ids.length);
-    assert.equal(ids.includes("snap"),surface!=="web");
-    assert.equal(ids.includes("navigation"),surface==="phone");
-    for(const id of ["theme","wheel","placement","performance","pressure","shortcuts","latex","styles","doubleClick","keepEmpty"])
+    assert.equal(ids.includes("navigation"),surface==="android");
+    for(const id of ["theme","wheel","snap","placement","grid","motion","performance","pressure","shortcuts","latex","styles","doubleClick","keepEmpty"])
       assert.ok(ids.includes(id),surface+" "+id);
+    assert.deepEqual(results(surface,"点阵"),["grid"]);
+    assert.deepEqual(results(surface,"过渡 动画"),["motion"]);
     for(const id of ["startup","openMode","icons","thumbnails","saveMode","drafts","name"])
       assert.equal(ids.includes(id),surface==="windows",surface+" "+id);
     if(surface!=="windows")assert.deepEqual(results(surface,"工程"),[]);
@@ -24,9 +28,54 @@ test("settings expose only the controls available on the current surface",()=>{
 test("search matches labels, aliases, option names and combined terms across categories",()=>{
   for(const [query,expected] of [
     ["默认",["styles","name"]],[" 共享  默认 ",["name"]],["触控板",["wheel"]],["笔压",["pressure"]],
-    [" LaTeX  公式 ",["latex"]],["Ｆｐｓ",["performance"]],["跟随系统",["theme"]],["桌面 保存",["saveMode"]],
+    [" LaTeX  公式 ",["latex"]],["Ｆｐｓ",["performance"]],["跟随系统",["theme","motion"]],["桌面 保存",["saveMode"]],
     ["橙色分支",["icons"]],["没有这个选项",[]],
   ] as const)assert.deepEqual(results("windows",query),expected,query);
-  assert.deepEqual(results("phone","平移工具"),["navigation"]);
-  assert.deepEqual(results("web","   "),results("web"));
+  assert.deepEqual(results("android","平移工具"),["navigation"]);
+  assert.deepEqual(results("web","   "),[...visibleSettings(settingsFor("web"),"canvas","").items]);
+});
+
+test("settings reuse the index and only reveal the requested groups",()=>{
+  const pages=settingsFor("windows");
+  assert.equal(settingsFor("windows"),pages);
+  assert.equal(visibleSettings(pages,undefined,"").items.size,0);
+  const saving=visibleSettings(pages,"save","");
+  assert.deepEqual([...saving.items],["saveMode","drafts"]);
+  assert.deepEqual([...saving.groups].map(group=>group.title),["自动保存","恢复未命名画板"]);
+  assert.deepEqual([...visibleSettings(pages,"canvas","默认").pages],["creation","share"]);
+});
+
+test("canvas switches restore legacy values, sync without echo and tolerate unavailable storage",()=>{
+  const saved=new Map([["mgcanvas.android.showNavigation","true"],["mg-canvas:workspace-drag-snap","on"],
+    ["mg-canvas:workspace-grid","invalid"]]);
+  const writes:string[]=[];
+  const localStorage={
+    getItem:(key:string)=>saved.get(key)??null,
+    setItem(key:string,value:string){writes.push(key+"="+value);if(key.endsWith("grid"))throw Error("blocked");},
+  };
+  const host=Object.assign(new EventTarget(),{localStorage});
+  const lifetime=new AbortController(),ui=new WorkspaceUI();
+  const storage=(key:string|null,newValue:string|null)=>host.dispatchEvent(Object.assign(new Event("storage"),{key,newValue,storageArea:localStorage}));
+  const grids:boolean[]=[];
+  Object.defineProperty(globalThis,"window",{configurable:true,value:host});
+  try{
+    bindCanvasSwitch(ui,lifetime.signal,"canvas-grid",on=>grids.push(on));
+    for(const id of ["settings-drag-snap","show-android-navigation"] as const){
+      bindCanvasSwitch(ui,lifetime.signal,id,()=>{});
+      assert.equal(ui.control(id).read()["aria-checked"],true);
+      ui.dispatch(id,"click",new Event("click"));
+    }
+    ui.dispatch("canvas-grid","click",new Event("click"));
+    assert.equal(ui.control("canvas-grid").read()["aria-checked"],false);
+    storage("mg-canvas:workspace-grid","off");
+    storage(null,null);
+    assert.equal(ui.control("canvas-grid").read()["aria-checked"],true);
+    lifetime.abort();
+    storage("mg-canvas:workspace-grid","off");
+    assert.deepEqual(grids,[true,false,true]);
+    assert.deepEqual(writes,["mg-canvas:workspace-drag-snap=off","mgcanvas.android.showNavigation=false","mg-canvas:workspace-grid=off"]);
+  }finally{
+    lifetime.abort();
+    Reflect.deleteProperty(globalThis,"window");
+  }
 });

@@ -21,6 +21,8 @@ import {cardCapabilities,stickyCapabilities,cardEditPan,styledCard} from "./card
 import {CanvasCodeCopies} from "./canvas-code-copies.ts";
 import {placementBox,stickyColors,PlacementPreview} from "./text-placement.ts";
 import {bindCreationPreferences} from "./creation-preferences.ts";
+import {bindCanvasSwitch} from "./canvas-preferences.ts";
+import {themes} from "./settings-catalog.ts";
 import {placementDragged} from "../features/placement.ts";
 import type {History} from "../core/history.ts";
 import {worldToLocal} from "../core/geometry.ts";
@@ -269,7 +271,13 @@ const filesOnCanvas=new FilePreviews(assetPaintChanged);
 const view = new CanvasView(canvas,{cardPlaceholders:true,overviewDetail:true,fileFrame:filesOnCanvas.frame});
 const pointerFeedback=new PointerFeedback(hosts.feedback);
 const motion=new SceneMotion(),motionPreference=window.matchMedia?.("(prefers-reduced-motion: no-preference)");
-listen(motionPreference,"change",()=>{if(!motionPreference.matches){motion.clear();scenePatchDirty=true;invalidate();}});
+let reduceMotion=false;
+const motionAllowed=()=>!reduceMotion&&motionPreference?.matches;
+function syncMotion(){
+  if(!motionAllowed()&&motion.active){motion.clear();scenePatchDirty=true;invalidate();}
+}
+listen(motionPreference,"change",syncMotion);
+bindCanvasSwitch(ui,lifetime.signal,"reduce-motion",enabled=>{reduceMotion=enabled;syncMotion();});
 const editor = new EditorSession(startingBoard,{ offset:{ x:0,y:0 },zoom:1 },prepareObjectDrag);
 let projectNames:ProjectNames=practice?{title:"换书日练习"}:{};
 let projectEncoding:ProjectEncoding="legacy";
@@ -419,7 +427,6 @@ let debugRate:FrameRate="unlimited";
 function setDebugRate(rate:FrameRate){
   if(!frameDebug)return;
   ui.patch("frame-rate",{value:rate});
-  if(android)ui.patch("phone-frame-rate",{value:rate});
   frameDebug.pace.set(rate);frameDebug.meter.setCap(rate);
 }
 function setFrameDebug(enabled:boolean){
@@ -433,7 +440,6 @@ function setFrameDebug(enabled:boolean){
     ui.frameMeter.set(undefined);
   }else return;
   ui.patch("frame-debug",{"aria-checked":enabled});
-  if(android)ui.patch("phone-frame-debug",{"aria-checked":enabled});
 }
 function changeDebugRate(event:Event){
   if(!frameDebug)return;
@@ -441,13 +447,8 @@ function changeDebugRate(event:Event){
   setDebugRate(debugRate);
   try{window.localStorage.setItem(rateKey,debugRate);}catch{/* This session keeps the chosen limit. */}
 }
-const toggleFrameDebug=()=>setFrameDebug(!frameDebug);
-ui.on("frame-debug","click",toggleFrameDebug);
+ui.on("frame-debug","click",()=>setFrameDebug(!frameDebug));
 ui.on("frame-rate","change",changeDebugRate);
-if(android){
-  ui.on("phone-frame-debug","click",toggleFrameDebug);
-  ui.on("phone-frame-rate","change",changeDebugRate);
-}
 const createImageCache=()=>new ImageCache(assetPaintChanged,()=>{
   showCanvasNotice("图片无法显示，工程仍保留原始文件。");updateStatus();
 });
@@ -469,7 +470,13 @@ let priorPaint:{camera:Camera;doc:BoardDocument;patch:ReadonlyMap<Id,DrawGroup>;
 let cameraSettle:ReturnType<typeof setTimeout>|undefined;
 let movingFiles=false;
 let sharpenNext=false;
-const snapStorageKey="mg-canvas:workspace-drag-snap";
+bindCanvasSwitch(ui,lifetime.signal,"canvas-grid",enabled=>{
+  view.setBackgroundGrid(enabled);
+  cameraRaster.setBackgroundGrid(enabled);
+  stationaryRaster.setBackgroundGrid(enabled);
+  priorPaint=undefined;
+  if(mounted)invalidate();
+});
 let space=false,snapMoves=false;
 type RightPress={id:number;start:Point;lastPanPoint?:Point};
 let rightPress:RightPress|undefined;
@@ -477,7 +484,6 @@ let rightContextPointer:number|undefined;
 let penCanvasPress=false;
 let multiSelect=false;
 let touchMenuPress:{id:number;point:Point;time:number}|undefined;
-try{snapMoves=window.localStorage?.getItem(snapStorageKey)==="on";}catch{/* Keep the first-use default in this session. */}
 const projector = new SceneProjection(editor.doc);
 const downstream=new DownstreamAction(editor,projector,()=>{updateChrome();invalidate();});
 let scenePatchDirty=false;
@@ -1427,7 +1433,7 @@ cleanups.push(ui.shortcuts.subscribe(()=>{
 cleanups.push(editor.listen(change=>{
   if(previousDoc!==editor.doc){
     const animate=change&&change.added.length+change.updated.length+change.removed.length<=512&&
-      !outlineEditor.active&&previousDoc.id===editor.doc.id&&motionPreference?.matches&&!viewportPaused&&width&&height;
+      !outlineEditor.active&&previousDoc.id===editor.doc.id&&motionAllowed()&&!viewportPaused&&width&&height;
     const old=animate?motion.capture(change,id=>projector.group(id,scenePatch),id=>projector.paintOrder(id)):undefined;
     if(sceneDoc!==editor.doc){
       if(openingProjection){
@@ -2118,9 +2124,6 @@ function size(){
 const themeMedia=window.matchMedia?.("(prefers-color-scheme: dark)");
 const systemBars=android?(window as Window&{mgCanvasSystemBars?:{postMessage:(theme:WorkspaceTheme)=>void}}).mgCanvasSystemBars:undefined;
 const forcedColors=desktop?window.matchMedia("(forced-colors: active)"):undefined;
-const themeChoices=(["light","dark","system"] as const).map(preference=>({
-  preference,input:required<HTMLInputElement>("theme-"+preference),
-}));
 let themePreference=parseTheme(undefined);
 let activeTheme:WorkspaceTheme="light";
 try{themePreference=parseTheme(window.localStorage.getItem(THEME_STORAGE_KEY));}catch{/* preference is optional */}
@@ -2136,10 +2139,7 @@ function updateTheme(){
   if(changed)inspectorDraft?.syncTheme?.(resolved);
   placement.setTheme(resolved);
   view.setTheme(resolved);
-  for(const {input,preference} of themeChoices){
-    ui.patch(input.id,{checked:preference===themePreference});
-    if(android)ui.patch("phone-"+input.id,{"aria-pressed":preference===themePreference});
-  }
+  for(const [mode] of themes)ui.patch("theme-"+mode,{checked:mode===themePreference});
   if(desktop){
     const label=resolved==="dark"?"切换到浅色模式":"切换到深色模式";
     ui.patch("desktop-theme-toggle",{title:label,"aria-label":label});
@@ -2153,17 +2153,16 @@ function chooseTheme(preference:typeof themePreference){
   updateTheme();
   try{window.localStorage.setItem(THEME_STORAGE_KEY,themePreference);}catch{/* still valid for this session */}
 }
-for(const {input,preference} of themeChoices){
-  ui.on(input.id,"change",()=>{if(input.checked)chooseTheme(preference);});
-  if(android)ui.on("phone-"+input.id,"click",()=>chooseTheme(preference));
-}
+for(const [mode] of themes)ui.on("theme-"+mode,"change",event=>{
+  if((event.target as HTMLInputElement).checked)chooseTheme(mode);
+});
 if(desktop){
   ui.on("desktop-theme-toggle","click",()=>chooseTheme(activeTheme==="dark"?"light":"dark"));
 }
 listen(themeMedia,"change",()=>{if(themePreference==="system")updateTheme();});
 listen(forcedColors,"change",syncDesktopTheme);
-if(desktop)listen(window,"storage",event=>{
-  if(event.key!==THEME_STORAGE_KEY||event.storageArea!==window.localStorage)return;
+listen(window,"storage",event=>{
+  if((event.key!==THEME_STORAGE_KEY&&event.key!==null)||event.storageArea!==window.localStorage)return;
   themePreference=parseTheme(event.newValue);
   updateTheme();
 });
@@ -3391,14 +3390,11 @@ ui.on("layers","contextmenu",event=>{
   event.preventDefault();openArrange(row.dataset.id,{x:event.clientX,y:event.clientY},row);
 });
 const wheelPrefs=wheelPreference("editor");
-const wheelFields=android?["wheel-mode","phone-wheel-mode"]:["wheel-mode"];
-for(const field of wheelFields){
-  ui.patch(field,{value:wheelPrefs.mode});
-  ui.on(field,"change",event=>{
-    wheelPrefs.set((event.target as HTMLSelectElement).value);
-    for(const id of wheelFields)ui.patch(id,{value:wheelPrefs.mode});
-  });
-}
+ui.patch("wheel-mode",{value:wheelPrefs.mode});
+ui.on("wheel-mode","change",event=>{
+  wheelPrefs.set((event.target as HTMLSelectElement).value);
+  ui.patch("wheel-mode",{value:wheelPrefs.mode});
+});
 const navigatingLocked=()=>Boolean(filesOnCanvas.drag||rightPress||paths.pointer||ink.drawing||flow.pointer||mind.pointer||textPointer||editor.busy);
 const webkitZoom=webkitPinch(canvas,navigatingLocked,(point,factor)=>editor.zoomAt(point,factor),lifetime.signal);
 listen(viewport,"wheel",event=>{
@@ -4146,15 +4142,17 @@ function changeHistory(redo:boolean){
 ui.on("undo","click",()=>changeHistory(false));
 ui.on("redo","click",()=>changeHistory(true));
 ui.on("fit","click",fit);
-const snapState=nativeWorkspace?"aria-checked":"aria-pressed";
-ui.patch("drag-snap",{[snapState]:snapMoves});
-ui.on("drag-snap","click",event=>{
-  flushPointerPreview();
-  snapMoves=!snapMoves;ui.patch("drag-snap",{[snapState]:snapMoves});
-  try{window.localStorage?.setItem(snapStorageKey,snapMoves?"on":"off");}catch{/* Session selection still applies. */}
-  editor.setMoveBypass(bypassAlignment(event));
-  if(!nativeWorkspace)canvas.focus({preventScroll:true});
+const toggleSnap=bindCanvasSwitch(ui,lifetime.signal,"settings-drag-snap",(enabled,event)=>{
+  if(mounted)flushPointerPreview();
+  snapMoves=enabled;
+  ui.patch("drag-snap",{"aria-pressed":enabled});
+  if(!mounted)return;
+  editor.setMoveBypass(event?bypassAlignment(event):!snapMoves);
   updateChrome();
+});
+ui.on("drag-snap","click",event=>{
+  toggleSnap(event);
+  if(!nativeWorkspace)canvas.focus({preventScroll:true});
 });
 function zoomBy(factor:number){if(!editor.busy&&!ink.drawing)editor.zoomAt({x:width/2,y:height/2},factor);}
 ui.on("zoom-in","click",()=>zoomBy(1.25));
@@ -4676,7 +4674,7 @@ function startTopic(draft:TopicDraft,fromTree=false){
   const inline=Boolean(draft.before&&outlineEditor.shows(draft.before));
   if(inline||!desktop&&compactMindPanel.matches)closeMindPanel(false);
   if(!inline)keepTopicVisible(frame.box);
-  if(!inline&&draft.before&&draft.newTopic&&motionPreference?.matches&&!viewportPaused)
+  if(!inline&&draft.before&&draft.newTopic&&motionAllowed()&&!viewportPaused)
     motion.topics.transition(mind.displayMap(draft.before),mind.displayMap(draft.map,draft.topicId),performance.now());
   mindDraft=draft;
   const returnPanel=!inline&&fromTree&&panel==="layers";if(returnPanel)dismissCanvasPanel();
@@ -4702,7 +4700,7 @@ function startTopic(draft:TopicDraft,fromTree=false){
   textOverlay.show(item,(text,follow,outside)=>{
     const shown=mindDraft?.map;
     mindDraft=undefined;
-    if(!inline&&text===undefined&&shown&&draft.before&&motionPreference?.matches&&!viewportPaused)
+    if(!inline&&text===undefined&&shown&&draft.before&&motionAllowed()&&!viewportPaused)
       motion.topics.transition(shown,draft.before,performance.now());
     if(!outside&&returnPanel&&draft.generation===editor.generation)setPanel("layers");
     if(text!==undefined){
@@ -5783,6 +5781,10 @@ if(desktop){
   });
   ui.on("file-thumbnails","click",()=>syncDesktopProjectSettings({key:"thumbnails",value:!thumbnails}));
   listen(window,"mgcanvas-project-settings-changed",()=>syncDesktopProjectSettings());
+  ui.refreshSettings=resource=>{
+    if(resource==="project")syncDesktopProjectSettings();
+    else void refreshDesktopDrafts();
+  };
   syncDesktopProjectSettings();
 }
 async function refreshDesktopDrafts(){
@@ -5796,24 +5798,21 @@ async function refreshDesktopDrafts(){
     if(desktopSettings.open)ui.patch("desktop-settings-status",{hidden:false,caption:"无法读取恢复文件 · "+String(error)});
   }
 }
-function openDesktopSettings(){
+function openDesktopSettings(page:"canvas"|"save"="canvas"){
   if(!nativeWorkspace||desktopSettings.open||closingDesktop||reopening)return;
   textOverlay.finishOutside(null);if(textOverlay.active)return;
   if(desktop)readDesktopCloseMode();
   ui.patch("desktop-settings-status",{hidden:true});
+  present(()=>ui.settingsPage.set(page));
   desktopSettings.showModal();
-  if(desktop){syncDesktopProjectSettings();void refreshDesktopDrafts();}
 }
 listen(desktopSettings,"click",event=>{
   if(!nativeWorkspace||event.target!==desktopSettings)return;
   const bounds=desktopSettings.getBoundingClientRect();
   if(event.clientX<bounds.left||event.clientX>=bounds.right||event.clientY<bounds.top||event.clientY>=bounds.bottom)desktopSettings.close();
 });
-ui.on("desktop-settings-open","click",openDesktopSettings);
-ui.on("desktop-drafts-open","click",()=>{
-  openDesktopSettings();
-  if(desktop&&desktopSettings.open)ui.settingsPage.set("save");
-});
+ui.on("desktop-settings-open","click",()=>openDesktopSettings());
+ui.on("desktop-drafts-open","click",()=>openDesktopSettings("save"));
 ui.on("desktop-legacy-open","click",()=>void openLegacyDesktop());
 ui.on("desktop-save-as","click",()=>void saveToProjectFile("choose"));
 ui.on("desktop-rename","keydown",()=>canvas.focus({preventScroll:true}));
@@ -6395,24 +6394,15 @@ if(phoneView){
   const sheet=required<HTMLDialogElement>("phone-menu");
   const menuContent=required("phone-menu-content");
   let overviewScroll=0;
-  const navigationKey="mgcanvas.android.showNavigation";
-  let showNavigation=false;
-  try{showNavigation=window.localStorage.getItem(navigationKey)==="true";}catch{/* preference is optional */}
-  const setNavigationTools=(visible:boolean)=>{
+  bindCanvasSwitch(ui,lifetime.signal,"show-android-navigation",visible=>{
     workspace.toggleAttribute("data-navigation-tools",visible);
-    ui.patch("show-android-navigation",{checked:visible});
     if(!visible&&editor.tool==="hand")activateSelectionTool();
     invalidate();
-  };
-  setNavigationTools(showNavigation);
-  ui.on("show-android-navigation","change",event=>{
-    const visible=(event.target as HTMLInputElement).checked;
-    setNavigationTools(visible);
-    try{window.localStorage.setItem(navigationKey,String(visible));}catch{/* applies for this session */}
   });
   const syncPhone=()=>{
     workspace.toggleAttribute("data-phone",phoneView.matches);
-    if(sheet.open)sheet.close();
+    // A tablet keyboard can cross the phone height breakpoint during a search.
+    if(sheet.open&&ui.androidMenuPage.read()==="menu")sheet.close();
     if(creationOpen())setCreationTools(false);
     invalidate();
   };
@@ -6438,6 +6428,7 @@ if(phoneView){
   bindMenuTap(required("file-history").querySelector("summary")!,"summary");
   ui.on("phone-menu-open","click",()=>showPhoneMenu("menu"));
   ui.on("tablet-settings-open","click",()=>showPhoneMenu("settings"));
+  ui.on("diagnostics-toggle","click",()=>showPhoneMenu("settings"));
   ui.on("phone-menu-settings","click",()=>{
     overviewScroll=menuContent.scrollTop;
     present(()=>ui.androidMenuPage.set("settings"));

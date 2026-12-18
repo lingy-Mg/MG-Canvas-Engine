@@ -79,11 +79,37 @@ def check(page, preview):
         page.locator("#diagnostics-toggle").click()
         level.select_option(value)
         page.keyboard.press("Escape")
-    expect(level).to_have_value("standard")
+    def check_level(value):
+        page.locator("#diagnostics-toggle").click()
+        expect(level).to_have_value(value)
+        page.keyboard.press("Escape")
+    check_level("standard")
     set_level("off")
     page.reload()
-    expect(level).to_have_value("off")
+    check_level("off")
     open_board(project({}))
+    def toggle(control):
+        page.locator("#diagnostics-toggle").click()
+        page.locator(control).click()
+        page.keyboard.press("Escape")
+        frame()
+    # Sample an empty board. No pattern should leak back from a cached background during camera changes.
+    def has_dots():
+        return canvas.evaluate("""c=>{
+          const data=c.getContext('2d').getImageData(0,0,192,192).data;
+          const pixels=new Uint32Array(data.buffer);
+          return pixels.some(pixel=>pixel!==pixels[0]);
+        }""")
+    assert has_dots()
+    toggle("#canvas-grid")
+    assert not has_dots()
+    page.locator("#zoom-in").click()
+    frame()
+    assert not has_dots()
+    page.locator("#fit").click()
+    toggle("#canvas-grid")
+    assert has_dots()
+    expect(undo).to_be_disabled()
     page.locator("#tool-mind").click()
     page.mouse.move(530,390)
     expect(ghost).to_be_hidden()
@@ -130,7 +156,7 @@ def check(page, preview):
     page.mouse.move(485,341)
     b=ghost.bounding_box()
     assert abs(b["x"]-start["x"]-63)<1 and abs(b["y"]-start["y"]-40)<1,(start,b)
-    assert abs(b["width"]-126*cam["k"])<.06 and abs(b["height"]-48*cam["k"])<.06,b
+    assert abs(b["width"]-142*cam["k"])<.06 and abs(b["height"]-60*cam["k"])<.06,b
     assert abs(b["x"]+b["width"]/2-485)<1 and abs(b["y"]+b["height"]/2-341)<1,b
     page.keyboard.down("Space")
     expect(ghost).to_be_hidden()
@@ -250,6 +276,16 @@ def check(page, preview):
         ys={round(f["points"][sibling][1]-f["points"]["根主题"][1],1) for f in frames if sibling in f["points"] and "根主题" in f["points"]}
         assert len(ys)>1,(sibling,ys)
 
+    toggle("#reduce-motion")
+    start("右主题")
+    page.wait_for_function("()=>framesSeen.filter(f=>f.x!==null).length>=4")
+    still=page.evaluate("framesSeen.filter(f=>f.x!==null)")
+    assert not any(0<a<1 for f in still for a in f["curves"])
+    assert len({round(f["x"],1) for f in still})==1
+    page.keyboard.press("Escape")
+    expect(field).not_to_be_attached()
+    assert export()["document"]["objects"]["tree"]["topics"]==topics
+    toggle("#reduce-motion")
     start("右主题")
     cdp=page.context.new_cdp_session(page)
     cdp.send("Input.imeSetComposition",{"text":"预","selectionStart":1,"selectionEnd":1})
