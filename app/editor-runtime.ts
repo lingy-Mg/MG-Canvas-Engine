@@ -157,6 +157,7 @@ import {isMacApp,readNativeClipboard,saveMacFile,writeNativeClipboard,writeNativ
 import {abortOnEither} from "../platform/abort-signal.ts";
 import type {MindMapExportFormat} from "./mindmap-export.ts";
 import {DESKTOP_CLOSE_SETTING,DesktopAutosave,desktopFileStem,desktopNamingNode,untitledClose} from "./desktop-autosave.ts";
+import {watchDesktopProject} from "./desktop-project-watch.ts";
 import {createCanvasTools} from "./canvas-tool-host.ts";
 import type {CanvasToolPayload} from "../platform/canvas-tools.ts";
 import {fitCanvas} from "./canvas-fit.ts";
@@ -358,6 +359,12 @@ let desktopNamingId:Id|undefined,desktopConfirmedNode:Id|undefined;
 let desktopLabelDraft:HTMLInputElement|HTMLTextAreaElement|undefined;
 const desktopAutosave=desktop?new DesktopAutosave(writeDesktopCheckpoint,
   ()=>Boolean(saving||reopening||closingDesktop),updateStatus,publishDesktopCheckpoint):undefined;
+const watchProject=desktop?watchDesktopProject(lifetime.signal,refreshDesktopProject,
+  fileId=>desktopProjectUpdate(fileId,{kind:"wait"})):undefined;
+function setDesktopFileId(fileId:string|undefined){
+  desktopFileId=fileId;
+  watchProject?.(fileId);
+}
 function desktopEdited(){if(desktopAutosave){desktopChanged=true;desktopAutosave.changed();}}
 const hasUnsavedDesktopContent=()=>editor.dirty||Boolean(textOverlay.recoverable);
 const stickyPalette=required("sticky-palette");
@@ -4939,7 +4946,7 @@ const desktopNodeName=()=>desktopNamingNode(editor.doc,desktopNamingId,desktopCo
 function acceptDesktopSave(result:DesktopSavedProject,generation:symbol,revision:number,mode:DesktopSaveMode,suggestedName:string,resources?:SavedResources){
   if(result.tailSave&&resources)desktopTailBase={fileId:result.fileId,resources};
   else if(!result.tailSave||desktopTailBase?.fileId!==result.fileId)desktopTailBase=undefined;
-  desktopFileId=result.fileId;
+  setDesktopFileId(result.fileId);
   desktopDiskState=undefined;rejectedDesktopRevision=undefined;
   checkpointed=undefined;
   if(mode!=="current"){
@@ -5277,7 +5284,7 @@ function adopt(project:ProjectPackage,saved:boolean,names:ProjectNames=project,d
   importedVersion=saved?undefined:project.document.schemaVersion;
   projectEncoding=project.encoding??"legacy";
   if(!refreshAssets){
-    desktopFileId=fileId;
+    setDesktopFileId(fileId);
     desktopAutoNamed=false;desktopAutomaticName=undefined;desktopRenameHint=undefined;
   }
   desktopDiskState=undefined;rejectedDesktopRevision=undefined;
@@ -6751,6 +6758,7 @@ function projectOpenBlockers(){
     (reason!=="MIND_TOPIC_DRAFT"||!textOverlay.active||outlineDialog.open));
 }
 async function refreshDesktopProject(fileId:string){
+  if(reopening||saving||closingDesktop||choosingDesktopFile)return;
   const generation=editor.generation,revision=editor.history.revision;
   const bound=()=>!lifetime.signal.aborted&&desktopFileId===fileId&&editor.generation===generation;
   const available=()=>bound()&&!reopening&&!saving&&!closingDesktop&&!choosingDesktopFile;
@@ -6764,7 +6772,7 @@ async function refreshDesktopProject(fileId:string){
   try{update=await desktopProjectUpdate(fileId,{kind:"probe",read:canApply(),rejected:rejectedDesktopRevision});}
   catch{if(available())report("unavailable");return;}
   if(!available()||!update)return;
-  if(update.kind==="current"){rejectedDesktopRevision=undefined;report(undefined);return;}
+  if(update.kind==="current"){rejectedDesktopRevision=undefined;report(undefined);return update.watch;}
   if(update.kind==="invalid"||update.revision===rejectedDesktopRevision){
     rejectedDesktopRevision=update.revision;report("invalid");return;
   }
@@ -6865,13 +6873,6 @@ if(!bridgePage){
       const encoded=await desktopProjectWire(editor.doc,vault,names,lifetime.signal);
       return {ok:true,encoded,revision,...(names.fileName?{fileName:names.fileName}:{})};
     }});
-    let checkingDisk=false;
-    const timer=window.setInterval(()=>{
-      if(checkingDisk||!desktopFileId||reopening||saving||closingDesktop||choosingDesktopFile)return;
-      checkingDisk=true;
-      void refreshDesktopProject(desktopFileId).finally(()=>{checkingDisk=false;});
-    },750);
-    cleanups.push(()=>window.clearInterval(timer));
   }
 }
 if(bridgePage){

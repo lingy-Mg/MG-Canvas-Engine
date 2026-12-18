@@ -87,27 +87,24 @@ impl Queue {
 
     pub async fn next(&self) -> Option<Job> {
         let generation = self.work.lock().unwrap().generation;
-        timeout(Duration::from_secs(15), async {
-            loop {
-                let changed = self.changed.notified();
-                {
-                    let mut work = self.work.lock().unwrap();
-                    if work.closed || work.generation != generation {
-                        return None;
-                    }
-                    if work.executing.is_none() {
-                        if let Some((job, send)) = work.queued.pop_front() {
-                            work.executing = Some((job.id.clone(), send));
-                            return Some(job);
-                        }
+        // Only submitted jobs have deadlines. An idle page can wait until
+        // submission, completion, reload or close without renewing its IPC.
+        loop {
+            let changed = self.changed.notified();
+            {
+                let mut work = self.work.lock().unwrap();
+                if work.closed || work.generation != generation {
+                    return None;
+                }
+                if work.executing.is_none() {
+                    if let Some((job, send)) = work.queued.pop_front() {
+                        work.executing = Some((job.id.clone(), send));
+                        return Some(job);
                     }
                 }
-                changed.await;
             }
-        })
-        .await
-        .ok()
-        .flatten()
+            changed.await;
+        }
     }
 
     pub fn complete(&self, id: &str, result: Value) -> Result<(), &'static str> {
@@ -176,6 +173,23 @@ fn closed_result() -> Value {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn idle_receiver_needs_no_timer_and_stops_on_reload_or_close() {
+        // Poll outside a Tokio runtime so creating an idle timer would fail.
+        use std::future::Future;
+        use std::task::{Context, Poll, Waker};
+        let queue = Queue::default();
+        let mut cx = Context::from_waker(Waker::noop());
+        let mut old = Box::pin(queue.next());
+        assert!(old.as_mut().poll(&mut cx).is_pending());
+        queue.reset_page();
+        assert!(matches!(old.as_mut().poll(&mut cx), Poll::Ready(None)));
+        let mut current = Box::pin(queue.next());
+        assert!(current.as_mut().poll(&mut cx).is_pending());
+        queue.close();
+        assert!(matches!(current.as_mut().poll(&mut cx), Poll::Ready(None)));
+    }
 
     #[test]
     fn expired_queued_work_is_not_executed() {

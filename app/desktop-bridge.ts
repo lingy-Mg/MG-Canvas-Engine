@@ -22,8 +22,8 @@ export type DesktopOpen=Readonly<{fileName:string;encoded?:string;read?:()=>Prom
 export type DesktopSaveMode="current"|"choose"|"desktop"|"automatic"|"rename";
 export type DesktopSavedProject=Readonly<{fileId:string;fileName:string;filePath:string;renameError?:string;tailSave?:boolean}>;
 type CheckpointSaved=Readonly<{warning:string|null;checkpoint:string|null;needsArchive?:boolean}>;
-type DesktopProjectUpdate={kind:"current"}|{kind:"changed";revision:string;hasData?:boolean}|{kind:"invalid";revision:string};
-type DesktopProjectUpdateRequest={kind:"probe";read:boolean;rejected?:string}|{kind:"accept";revision:string};
+type DesktopProjectUpdate={kind:"current";watch?:boolean}|{kind:"changed";revision:string;hasData?:boolean}|{kind:"invalid";revision:string};
+type DesktopProjectUpdateRequest={kind:"wait"}|{kind:"probe";read:boolean;rejected?:string}|{kind:"accept";revision:string};
 export type DesktopProjectPreferences=Readonly<{openMode:"newWindow"|"reuseWindow";startup:"blank"|"lastProject";prewarm:boolean;blankStart:boolean;recentProjects?:readonly string[];
   fileIcon:"branch"|"face"|"tag";thumbnails:boolean;fileDisplayInstalled:boolean}>;
 export type DesktopPreferenceChange=

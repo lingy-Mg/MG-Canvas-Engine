@@ -954,6 +954,33 @@ mod workbench {
         request: ProjectUpdateRequest,
     ) -> Result<Option<Value>, String> {
         let state = authorize(&webview)?;
+        if matches!(request, ProjectUpdateRequest::Wait) {
+            // Keep unchanged local files out of WebView2. Release the binding
+            // between checks and let the editor decide whether to read a change.
+            let windows = webview.state::<Workbenches>();
+            loop {
+                tokio::time::sleep(Duration::from_millis(750)).await;
+                if state.reset_binding.load(Ordering::Acquire)
+                    || !windows
+                        .get(webview.label())
+                        .is_some_and(|w| Arc::ptr_eq(&state, &w))
+                {
+                    return Ok(None);
+                }
+                let Ok(files) = state.files.try_lock() else {
+                    return Ok(None);
+                };
+                let Some(file) = files.current.as_ref().filter(|f| f.id == file_id).cloned() else {
+                    return Ok(None);
+                };
+                if !tokio::task::spawn_blocking(move || file.stamp_unchanged())
+                    .await
+                    .map_err(|error| error.to_string())?
+                {
+                    return Ok(None);
+                }
+            }
+        }
         let Ok(mut files) = state.files.try_lock() else {
             return Ok(None);
         };
@@ -967,6 +994,7 @@ mod workbench {
         };
         let (file, result) = tokio::task::spawn_blocking(move || {
             let result = match request {
+                ProjectUpdateRequest::Wait => unreachable!(),
                 ProjectUpdateRequest::Probe { read, rejected } => {
                     file.probe_external(read, rejected.as_deref()).map(Some)
                 }
@@ -982,11 +1010,12 @@ mod workbench {
         })
         .await
         .map_err(|error| error.to_string())?;
+        let watch = file.can_watch_stamp();
         files.current = Some(file);
         files.external = None;
         let update = result.map_err(|failure| failure.message)?;
         Ok(update.map(|update| match update {
-            ProjectUpdate::Current => json!({"kind":"current"}),
+            ProjectUpdate::Current => json!({"kind":"current","watch":watch}),
             ProjectUpdate::Invalid { revision } => json!({"kind":"invalid","revision":revision}),
             ProjectUpdate::Changed { revision, data } => {
                 let has_data = data.is_some();
@@ -999,6 +1028,7 @@ mod workbench {
     #[derive(Deserialize)]
     #[serde(tag = "kind", rename_all = "camelCase")]
     enum ProjectUpdateRequest {
+        Wait,
         Probe {
             read: bool,
             rejected: Option<String>,

@@ -380,15 +380,32 @@ impl ProjectFile {
         })
     }
 
+    pub fn can_watch_stamp(&self) -> bool {
+        self.revision.and_then(|version| version.stamp).is_some()
+    }
+
+    // Only a trusted local stamp can suppress a trip to the editor. A missing
+    // file, interrupted tail save or uncertain metadata needs a normal probe.
+    pub fn stamp_unchanged(&self) -> bool {
+        let Some(expected) = self.revision.and_then(|version| version.stamp) else {
+            return false;
+        };
+        self.open_for_probe()
+            .is_ok_and(|file| FileStamp::read(&file) == Some(expected))
+    }
+
+    fn open_for_probe(&self) -> Result<fs::File, Failure> {
+        project_tail::require_idle(&self.path)?;
+        open_regular(&self.path, PROJECT_LIMIT)?
+            .ok_or_else(|| Failure::new("IO", "找不到当前工程文件。"))
+    }
+
     pub fn probe_external(
         &mut self,
         read: bool,
         rejected: Option<&str>,
     ) -> Result<ProjectUpdate, Failure> {
-        project_tail::require_idle(&self.path)?;
-        let Some(mut file) = open_regular(&self.path, PROJECT_LIMIT)? else {
-            return Err(Failure::new("IO", "找不到当前工程文件。"));
-        };
+        let mut file = self.open_for_probe()?;
         let stamp = FileStamp::read(&file);
         if stamp.is_some() && self.revision.is_some_and(|version| version.stamp == stamp) {
             self.observed = None;
@@ -1685,6 +1702,32 @@ mod tests {
         assert_eq!(reopened.save(&encoded).unwrap_err().code, "CONFLICT");
         assert!(reopened.accept_external(&revision, |_| Ok(())).unwrap());
         assert_eq!(fs::read(&path).unwrap(), second);
+    }
+
+    #[test]
+    fn idle_stamp_check_falls_back_on_uncertainty_and_detects_same_size_replacement() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("watch.mgcanvas");
+        fs::write(&path, "original").unwrap();
+        let (mut file, _, _) = ProjectFile::open("watch".into(), path.clone()).unwrap();
+        assert_eq!(file.stamp_unchanged(), file.can_watch_stamp());
+        let marker = project_tail::marker(&path);
+        fs::write(&marker, b"pending").unwrap();
+        assert!(!file.stamp_unchanged());
+        fs::remove_file(marker).unwrap();
+        let other = root.path().join("other");
+        fs::write(&other, "replaced").unwrap();
+        fs::rename(&other, &path).unwrap();
+        assert!(!file.stamp_unchanged());
+        assert!(matches!(
+            file.probe_external(true, None).unwrap(),
+            ProjectUpdate::Changed { data: Some(_), .. }
+        ));
+        fs::remove_file(&path).unwrap();
+        assert!(!file.stamp_unchanged());
+        file.revision.as_mut().unwrap().stamp = None;
+        assert!(!file.can_watch_stamp());
+        assert!(!file.stamp_unchanged());
     }
 
     #[test]
