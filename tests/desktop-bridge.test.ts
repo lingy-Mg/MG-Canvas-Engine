@@ -5,6 +5,7 @@ import {test} from "node:test";
 import {createDesktopBridge} from "../app/desktop-bridge.ts";
 import {chooseRecovery} from "../app/recovery-dialog.ts";
 import type {CanvasTools} from "../platform/canvas-tools.ts";
+import {PROJECT_TRANSFER_CHUNK} from "../platform/project-archive.ts";
 
 test("recovery choices release both listeners after closing or losing the workbench",async()=>{
   class Dialog extends EventTarget{
@@ -66,6 +67,38 @@ test("desktop delivery waits for a ready mount and acknowledges a pulled job onc
   assert.deepEqual(await done.promise,{id:"in-flight",result:{ok:true,revision:"second"}});
   assert.equal(polls,1);
   assert.equal(dispatches,1);
+});
+
+test("a split startup reads the ZIP tail first and stays one resource chunk ahead of demand",async()=>{
+  const controller=new AbortController(),done=Promise.withResolvers<unknown>(),parts:string[]=[];
+  const chunk=PROJECT_TRANSFER_CHUNK,size=2*chunk+6;
+  const attach=createDesktopBridge(async<T>(command:string,args?:unknown)=>{
+    if(command==="desktop_next")return {id:"open",action:"open",args:{fileName:"board.mgcanvas",fileId:"board",
+      firstFrame:true,hasData:true,startupPrefix:size}} as T;
+    if(command==="desktop_project_data"){
+      const {startupTail,startupOffset}=args as {startupTail?:boolean;startupOffset?:number};
+      const part=startupTail?"tail":String(startupOffset);
+      parts.push(part);
+      return new TextEncoder().encode(part).buffer as T;
+    }
+    controller.abort();done.resolve(args);return undefined as T;
+  });
+  attach({signal:controller.signal,tools:{} as CanvasTools,ready:Promise.resolve(),snapshot:()=>({ok:true}),
+    open:async request=>{
+      assert.deepEqual(parts,[]);
+      assert.equal(request.startup?.prefixSize,size);
+      assert.equal(await (await request.read!()).text(),"tail");
+      assert.deepEqual(parts,["tail"]);
+      const prefix=await request.startup!.readPrefix(0);
+      assert.equal(await prefix.text(),"0");
+      assert.strictEqual(await request.startup!.readPrefix(0),prefix);
+      assert.deepEqual(parts,["tail","0",String(chunk)]);
+      assert.equal(await (await request.startup!.readPrefix(chunk)).text(),String(chunk));
+      assert.equal(await (await request.startup!.readPrefix(2*chunk)).text(),String(2*chunk));
+      return {ok:true};
+    }});
+  assert.deepEqual(await done.promise,{id:"open",result:{ok:true}});
+  assert.deepEqual(parts,["tail","0",String(chunk),String(2*chunk)]);
 });
 
 test("an interrupted import can resume after remount without repeating a completed job",async()=>{

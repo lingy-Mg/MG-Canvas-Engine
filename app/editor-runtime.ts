@@ -42,7 +42,7 @@ import { objectById } from "../core/document.ts";
 import type { ChangeSet } from "../core/history.ts";
 import type { BoardDocument,BoardObject,Connector,Id,ImageObject,MindMap,ShapeObject,TextObject } from "../core/document.ts";
 import {wheelPreference,wheelIntent,webkitPinch} from "./canvas-navigation.ts";
-import { boxBounds,clientToScreen,normalizeWheel,portWorld,PORT_IDS,rectBetween,screenToWorld,worldToScreen } from "../core/geometry.ts";
+import { boxBounds,boxIntersectsRect,clientToScreen,normalizeWheel,portWorld,PORT_IDS,rectBetween,screenToWorld,worldToScreen } from "../core/geometry.ts";
 import type { Box,Camera,Point,Rect } from "../core/geometry.ts";
 import {flowGroupOf,groupUnit,selectionGroupOf} from "../core/flow-groups.ts";
 import { EditorSession } from "../session/editor.ts";
@@ -144,7 +144,7 @@ import { demo,demoTitle } from "./demo.ts";
 import {createBookSwapPractice,practiceParent,welcomeHiddenKey,welcomeSeen,welcomeSeenKey} from "./book-swap-practice.ts";
 import {placePracticeGuide} from "./practice-guide-placement.ts";
 import { attachBridge, watchInspector } from "./cli-bridge.ts";
-import {attachDesktopBridge,bindDesktopProject,checkpointDesktop,closeDesktopProject,desktopProjectPreferences,desktopProjectUpdate,isNewNativeWindow,listDesktopDrafts,newDesktopProject,openDesktopFile,openDesktopMindMap,readDesktopDraft,readDesktopProjectData,saveDesktopExport,saveDesktopProject,setDesktopTheme,showDesktopProjectRecovery,usesNativeWorkspace,usesWindowsProjectFiles} from "./desktop-bridge.ts";
+import {attachDesktopBridge,bindDesktopProject,checkpointDesktop,closeDesktopProject,desktopProjectPreferences,desktopProjectUpdate,isNewNativeWindow,listDesktopDrafts,newDesktopProject,openDesktopFile,openDesktopMindMap,readDesktopDraft,readDesktopProjectData,saveDesktopExport,saveDesktopProject,setDesktopTheme,showDesktopOpeningProject,usesNativeWorkspace,usesWindowsProjectFiles} from "./desktop-bridge.ts";
 import {copyDesktopImage,desktopMaximized,isPracticeWindow,minimizeDesktopWindow,openNativeStickyLink,toggleDesktopMaximized} from "./desktop-bridge.ts";
 import type {DesktopFilePage} from "./react/workspace-ui.ts";
 import type {DesktopOpen,DesktopPreferenceChange,DesktopRecovery,DesktopSavedProject,DesktopSaveMode} from "./desktop-bridge.ts";
@@ -452,7 +452,9 @@ if(android){
   ui.on("phone-frame-debug","click",toggleFrameDebug);
   ui.on("phone-frame-rate","change",changeDebugRate);
 }
-const createImageCache=()=>new ImageCache(assetPaintChanged);
+const createImageCache=()=>new ImageCache(assetPaintChanged,()=>{
+  showCanvasNotice("图片无法显示，工程仍保留原始文件。");updateStatus();
+});
 let imageCache=createImageCache();
 let animationDamage:Rect|undefined,windowFocused=document.hasFocus();
 const animations=new CanvasAnimations(viewport,bounds=>{
@@ -490,6 +492,7 @@ let inspectorDraft:{form:HTMLElement;reset():boolean;dispose():void;syncMode?():
 let imageOptions:ReturnType<typeof imageProperties>["options"]|undefined;
 let sceneDoc = editor.doc;
 let openingProjection:SceneProjection|undefined;
+let startupPreview:SceneProjection|undefined;
 let scenePreview = editor.preview;
 let previewWindow:{camera:Camera;width:number;height:number}|undefined;
 let lastSceneDraft:TopicDraft|undefined;
@@ -1645,6 +1648,12 @@ function flushPointerPreview(){
   if(move&&editor.previewsOnFrame(move.id))editor.move(move.id,move.point,move.snap,move.bypass);
 }
 function displayFrame(timestamp:number,firstFrame=false){
+    if(startupPreview){
+      // Read-only while the worker verifies the originals. Keep the live document intact.
+      const groups=startupPreview.all();
+      view.draw(groups,fitCanvas(groups,canvasViewport()));
+      return;
+    }
     const debug=frameDebug;
     // A hidden workbench has no animation frames until Windows shows it.
     if(!firstFrame){
@@ -1702,8 +1711,9 @@ function displayFrame(timestamp:number,firstFrame=false){
     const simpleContent=!motion.active&&!editing&&!paths.mode&&!ink.drawing&&!erasedInk.size&&!mind.pointer&&
       (passive||!flowDecor)&&!downstream.patch;
     const canDamage=simpleContent&&!editor.marquee&&!editor.alignmentGuides?.length&&!mindDecor?.range?.length&&!mindDecor?.drop;
-    const sampleBitmap=(image:Id,owner:Id)=>{
-      paintedImages.add(image);
+    const sampleBitmap=(image:Id,owner:Id,box?:Box)=>{
+      // Selection, shadows and the scene query margin can extend past the actual viewport.
+      if(box&&boxIntersectsRect(box,fileView))paintedImages.add(image);
       return animations.frame(owner,image)??imageCache.get(image);
     };
     if(!stable||old.patch!==scenePatch)cameraRaster.clear();
@@ -1780,7 +1790,7 @@ function displayFrame(timestamp:number,firstFrame=false){
       if(cameraSettle!==undefined){clearTimeout(cameraSettle);cameraSettle=undefined;}
       if(movingFiles){cameraRaster.clear();movingFiles=false;}
     }
-    if(!moving&&!content&&!damage&&!viewportPaused)filesOnCanvas.sync(visible,editor.doc,vault,camera.zoom*ratio,fileView);
+    if(!firstFrame&&!moving&&!content&&!damage&&!viewportPaused)filesOnCanvas.sync(visible,editor.doc,vault,camera.zoom*ratio,fileView);
     const traceQuery=debug?performance.now():0;
     const frame=view.draw(displayed,camera,downstream.scope??outlined,editor.marquee,sampleBitmap,editing,passive?undefined:flowDecor,
       mindDecor,resize,ink.preview,paths.decor(),editor.alignmentGuides,motion.active?motion.paint:undefined,{content,damage,
@@ -1794,8 +1804,12 @@ function displayFrame(timestamp:number,firstFrame=false){
     priorPaint={camera,doc:editor.doc,patch:scenePatch,visibility:editor.visibilityRevision,selection:editor.selectedIds,
       topics:editor.selectedTopics,selectionFrame:editor.marquee||editor.preview||downstream.scope?undefined:frame,
       width,height,ratio,theme:activeTheme,assets:paintedImages,drag,canDamage:canDamage&&!content};
-    imageCache.updateVisible(paintedImages,vault);
-    if(vault.hasAnimations){
+    // A hidden WebView may not run rAF. Visibility changes also request a fresh paint.
+    if(firstFrame){
+      if(paintedImages.size||visible.some(group=>group.filePreview))invalidate();
+    }else if(!content&&!damage)imageCache.updateVisible(paintedImages,vault);
+    else if(content&&moving)imageCache.cancelPending();
+    if(!firstFrame&&vault.hasAnimations){
       animations.place(content||damage?visibleScene([]):visible,camera,width,height,vault,imageCache,
         windowFocused&&!viewportPaused&&!outlineEditor.active&&!viewport.inert,
         canvasCodeCopiesActive()?point=>hitDetail(projector.query({min:point,max:point},scenePatch),point,0,camera.zoom)?.group.id:undefined);
@@ -3448,7 +3462,7 @@ function updateViewportVisibility(){
   if(!paused){invalidate();return;}
   endRightPan();
   clearTimeout(cameraSettle);cameraSettle=undefined;movingFiles=false;
-  filesOnCanvas.suspend();cameraRaster.clear();clearInteractionRaster();
+  imageCache.cancelPending();filesOnCanvas.suspend();cameraRaster.clear();clearInteractionRaster();
   pendingPreview=undefined;motion.clear();scenePatchDirty=true;
   outlineEditor.cancelDrag();
   frameDebug?.trace.pause();
@@ -5091,7 +5105,7 @@ function canReplace(message:string):boolean {
 function adopt(project:ProjectPackage,saved:boolean,names:ProjectNames=project,draft?:TextDraft,fileId?:string,draftId?:string,
     install?:(saved:boolean)=>void,refreshAssets?:AssetVault){
   if(lifetime.signal.aborted)return;
-  const staged=refreshAssets??new AssetVault(project.assets);
+  const staged=refreshAssets??(install?AssetVault.takeProjectAssets(project.assets):new AssetVault(project.assets));
   selectionClipboard.dispose();
   if(hasContact())interruptCanvas(true);
   chooseFirstPath=false;practice=undefined;centerPracticeOnOpen=false;ui.onboarding.set(undefined);
@@ -5953,12 +5967,13 @@ function recoveryChoice(fileName:string,original:boolean,copyOnly:boolean,firstF
     ui.patch("restore-project",{caption:copyOnly?"恢复为副本":"恢复编辑"});
   });
   const choice=chooseDialog(dialog,lifetime.signal);
-  if(firstFrame&&dialog.open)void showDesktopProjectRecovery().catch(()=>dialog.close("cancel"));
+  if(firstFrame&&dialog.open)void showDesktopOpeningProject().catch(()=>dialog.close("cancel"));
   return choice;
 }
-type DesktopImport={fileId?:string;draftId?:string;recovery?:DesktopRecovery;restoreLast?:boolean;firstFrame?:boolean;tailSave?:boolean};
-async function prepareProjectView(project:OpenProjectPackage,check:()=>void,previews:ImageCache){
-  for(const {meta,bytes} of project.assets){
+type DesktopImport={fileId?:string;draftId?:string;recovery?:DesktopRecovery;restoreLast?:boolean;firstFrame?:boolean;tailSave?:boolean;startup?:DesktopOpen["startup"]};
+async function prepareProjectView(project:OpenProjectPackage,check:()=>void,previews?:ImageCache){
+  // Replacement imports and external refreshes still check actual decoder output before switching.
+  if(previews)for(const {meta,bytes} of project.assets){
     check();
     if(!isImageAsset(meta))continue;
     const decoded=await decodeBrowserImage(bytes,{mime:meta.mime,width:meta.pixelWidth,height:meta.pixelHeight},{signal:lifetime.signal});
@@ -5991,12 +6006,31 @@ async function importProject(fileName:string,read:()=>ProjectInput|undefined|Pro
   }
   const superseded=Symbol("project open superseded");
   let previews:ImageCache|undefined;
+  let preparing:Promise<SceneProjection|undefined>|undefined,previewDoc:BoardDocument|undefined;
+  function check(){if(!stillCurrent())throw superseded;}
+  function preview(doc:BoardDocument){
+    check();
+    previewDoc=doc;
+    const prepare=doc.order.length<1024?Promise.resolve(new SceneProjection(doc)):
+      SceneProjection.prepare(doc,async()=>{await yieldToEditor();check();if(previewDoc!==doc)throw superseded;});
+    preparing=prepare.then(projection=>{
+      if(previewDoc!==doc||!stillCurrent())return;
+      size();
+      if(width&&height){
+        startupPreview=projection;
+        displayFrame(performance.now(),true);
+        void showDesktopOpeningProject().catch(()=>{}); // Normal completion also reveals the window.
+      }
+      return projection;
+    }).catch(()=>undefined);
+  }
   function changed():CanvasToolPayload{
     savedHint="已有新修改，未切换画板";
     return {ok:false,code:"BUSY",message:savedHint};
   }
   try{
-    const decode=(value:ProjectInput)=>readProjectForOpen(value,lifetime.signal);
+    const startup=native?.startup&&{...native.startup,preview};
+    const decode=(value:ProjectInput)=>readProjectForOpen(value,lifetime.signal,startup);
     let bytes:ProjectInput|undefined;
     let project:OpenProjectPackage|undefined,draft:TextDraft|undefined,fileId=native?.fileId,useRecovery=false,decodeError:unknown;
     try{
@@ -6024,8 +6058,9 @@ async function importProject(fileName:string,read:()=>ProjectInput|undefined|Pro
     }
     if(!project)throw decodeError??new Error("无法读取工程或恢复文件。");
     const opened=project,doc=opened.document;
-    previews=createImageCache();
-    const projection=await prepareProjectView(project,()=>{if(!stillCurrent())throw superseded;},previews);
+    if(!native?.firstFrame)previews=createImageCache();
+    const prepared=previewDoc===doc?await preparing:undefined;
+    const projection=prepared??await prepareProjectView(project,check,previews);
     if(!stillCurrent())return changed();
     if(desktop){
       if(native?.fileId&&textOverlay.active){
@@ -6037,6 +6072,7 @@ async function importProject(fileName:string,read:()=>ProjectInput|undefined|Pro
       if(!stillCurrent())return changed();
       await bindDesktopProject(desktopFileId,fileId,native?.draftId);
     }
+    startupPreview=undefined;
     if(desktop)workspace.inert=false;
     reopening=false;
     const install=()=>adopt(opened,Boolean(fileId)&&!useRecovery,{title:opened.title,fileName},draft,fileId,native?.draftId,saved=>{
@@ -6063,6 +6099,8 @@ async function importProject(fileName:string,read:()=>ProjectInput|undefined|Pro
     return {ok:false,code:"INVALID",message};
   }
   finally{
+    previewDoc=undefined;
+    if(startupPreview){startupPreview=undefined;invalidate();}
     previews?.reset();
     if(desktop)workspace.inert=false;
     reopening=false;
@@ -6581,7 +6619,7 @@ async function refreshDesktopProject(fileId:string){
     project=await readProjectForOpen(data,lifetime.signal);
     projection=await prepareProjectView(project,()=>{if(!canApply())throw superseded;},previews);
     if(!canApply())throw superseded;
-    assets=new AssetVault(project.assets);
+    assets=AssetVault.takeProjectAssets(project.assets);
   }catch(error){
     previews.reset();
     if(error!==superseded&&canApply()){rejectedDesktopRevision=update.revision;report("invalid");}

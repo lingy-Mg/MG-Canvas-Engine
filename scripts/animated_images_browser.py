@@ -1,7 +1,11 @@
 """Exercise real decoders without touching the system clipboard."""
 from pathlib import Path
+import base64
+import io
 import json
 import subprocess
+import time
+import zipfile
 
 from playwright.sync_api import expect
 from project_test_utils import project_payload
@@ -112,6 +116,79 @@ def verify_animated_clipboard(page, paste, state):
         page.wait_for_function("() => !document.querySelector('.animation-toggle')")
         assert state()["board"]["objectCount"] == 0
     frozen(page)
+
+
+def wait_media(page, expression):
+    # The desktop CSP disallows eval. Hidden windows also have no animation frames to poll.
+    deadline = time.monotonic() + 6
+    while not page.evaluate(expression):
+        if time.monotonic() > deadline:
+            raise AssertionError(expression)
+        page.wait_for_timeout(25)
+
+
+def verify_startup_media(context, url, invoke):
+    """A shown ZIP preview must not publish incomplete bytes, open a reader or start playback."""
+    gif = base64.b64decode(fixtures()["animatedGif"])
+    note = b"startup-file-preview"
+    data = {"photo": gif, "text": note, "file": bytes(1100000)}
+    assets = {key: {"id": key, "mime": "application/octet-stream", "byteLength": len(raw)}
+              for key, raw in data.items()}
+    assets["photo"] = {"id": "photo", "mime": "image/gif", "pixelWidth": 80, "pixelHeight": 64}
+    items = [
+        dict(kind="image", id="gif", assetId="photo", at=dict(x=0, y=0), width=200, height=160, rotation=0),
+        dict(kind="attachment", id="note", assetId="text", name="note.txt",
+             at=dict(x=250, y=0), width=404, height=440, rotation=0),
+        dict(kind="attachment", id="original", assetId="file", name="large.bin",
+             at=dict(x=0, y=200), width=220, height=56, rotation=0),
+    ]
+    doc = dict(schemaVersion=1, id="startup", theme="paper", assets=assets,
+               objects={item["id"]: item for item in items}, order=[item["id"] for item in items])
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        for key, raw in data.items():
+            archive.writestr("assets/" + key + ".bin", raw)
+        cut = buffer.tell() - 65536
+        archive.writestr("board.json", json.dumps(dict(format="mg-canvas.archive", version=1, document=doc)),
+                         compress_type=zipfile.ZIP_DEFLATED)
+    page = context.new_page()
+    page.goto(url + "?window=project-open-first-frame")
+    meter(page)
+    page.evaluate("""([encoded,cut])=>{
+      const bytes=Uint8Array.from(atob(encoded),c=>c.charCodeAt(0));
+      const files=desktopTestFiles, bridge=window.__TAURI_INTERNALS__, previous=bridge.invoke;
+      const text=CanvasRenderingContext2D.prototype.fillText;
+      files.drawn=[];
+      CanvasRenderingContext2D.prototype.fillText=function(value,...args){
+        files.drawn.push(String(value));return text.call(this,value,...args);
+      };
+      bridge.invoke=(command,args,options)=>{
+        if(command==='desktop_project_data'){
+          if(args.startupTail)return Promise.resolve(bytes.slice(cut).buffer);
+          return new Promise(resolve=>{files.release=()=>resolve(bytes.slice(0,cut).buffer);});
+        }
+        if(command==='desktop_show_project_recovery'){
+          files.preview=files.drawn.length;return Promise.resolve();
+        }
+        return previous(command,args,options);
+      };
+      files.opening=desktopTest(["open",{fileId:"zip",fileName:"startup.mgcanvas",
+        firstFrame:true,hasData:true,startupPrefix:cut,tailSave:true}]);
+    }""", [base64.b64encode(buffer.getvalue()).decode(), cut])
+    wait_media(page, "!!desktopTestFiles.release && !!desktopTestFiles.preview")
+    assert page.evaluate("workspace.inert && desktopTestFiles.bindings.length === 0")
+    assert page.evaluate("desktopTestFiles.release();desktopTestFiles.opening")["ok"]
+    assert page.evaluate("!workspace.inert && desktopTestFiles.decodes === 0 && imageFrames.length === 0")
+    assert page.locator(".animation-toggle").count() == 0
+    # Save before the first visible paint, including the source bytes that need no preview.
+    saved = project_payload(invoke(page, "snapshot")["encoded"])
+    assert saved["document"] == doc
+    assert {key: base64.b64decode(value) for key, value in saved["assets"].items()} == data
+    page.evaluate("desktopTestFiles.show()")
+    expect(page.locator(".animation-toggle")).to_have_accessible_name("暂停动图")
+    wait_media(page, "imageFrames.length >= 2 && desktopTestFiles.drawn.includes('startup-file-preview')")
+    assert page.evaluate("desktopTestFiles.decodes") == 1
+    page.close()
 
 
 def verify_desktop_animation(page, invoke):

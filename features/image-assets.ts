@@ -226,6 +226,12 @@ export class AssetVault {
   constructor(initial:Iterable<AssetPayload>=[]){
     for(const item of initial)this.add(item);
   }
+  /** Consume an editor-private codec result. Never detach imported files or shared history buffers. */
+  static takeProjectAssets(items:readonly AssetPayload[]){
+    const vault=new AssetVault();
+    for(const item of items)vault.store(item,false,true);
+    return vault;
+  }
   get revision(){return this.version;}
   get hasAnimations(){return this.animated.size>0;}
   isAnimated(id:Id){return this.animated.has(id);}
@@ -236,6 +242,9 @@ export class AssetVault {
     return item && {meta:item.meta,bytes:item.bytes.slice()};
   }
   add<T extends BoardAsset>(item:AssetPayload<T>, reuse=false):T {
+    return this.store(item,reuse,false);
+  }
+  private store<T extends BoardAsset>(item:AssetPayload<T>,reuse:boolean,consume:boolean):T {
     const header=assertAsset(item.meta,item.bytes);
     if(reuse){
       for(const old of this.data.values()){
@@ -246,7 +255,10 @@ export class AssetVault {
     if(this.bytes+item.bytes.length>MAX_TOTAL_ASSET_BYTES)throw new AssetCapacityError();
     const meta=Object.freeze({...item.meta});
     if(header?.animated)this.animated.add(meta.id);
-    this.data.set(meta.id,{meta,bytes:new Uint8Array(item.bytes)});this.bytes+=item.bytes.length;this.version++;return meta;
+    const {buffer,byteLength}=item.bytes;
+    const bytes=consume&&buffer instanceof ArrayBuffer&&byteLength===buffer.byteLength&&typeof buffer.transfer==="function"?
+      new Uint8Array(buffer.transfer()):new Uint8Array(item.bytes);
+    this.data.set(meta.id,{meta,bytes});this.bytes+=byteLength;this.version++;return meta;
   }
   capture(doc:BoardDocument):ReadonlyMap<Id,Uint8Array> {
     return this.captureSnapshot(doc)();

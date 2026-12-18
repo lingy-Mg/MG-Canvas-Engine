@@ -85,6 +85,16 @@ export function worldToLocal(world: Point, box: Box): Point {
   const s = Math.sin(box.rotation);
   return { x: box.width / 2 + x * c + y * s, y: box.height / 2 - x * s + y * c };
 }
+/** Strict overlap on the axes of both rectangles, including rotated boxes. */
+export function boxIntersectsRect(box:Box,{min,max}:Rect):boolean {
+  if(max.x<=min.x||max.y<=min.y)return false;
+  if(!box.rotation)return box.at.x<max.x&&box.at.x+box.width>min.x&&box.at.y<max.y&&box.at.y+box.height>min.y;
+  const a=box.width/2,b=box.height/2,w=(max.x-min.x)/2,h=(max.y-min.y)/2;
+  const x=box.at.x+a-min.x-w,y=box.at.y+b-min.y-h;
+  const c=Math.cos(box.rotation),s=Math.sin(box.rotation),u=Math.abs(c),v=Math.abs(s);
+  return Math.abs(x)<w+a*u+b*v&&Math.abs(y)<h+a*v+b*u&&
+    Math.abs(x*c+y*s)<a+w*u+h*v&&Math.abs(y*c-x*s)<b+w*v+h*u;
+}
 export function boxBounds(box: Box): Readonly<{ min: Point; max: Point }> {
   const corners = [
     localToWorld({ x: 0, y: 0 }, box),

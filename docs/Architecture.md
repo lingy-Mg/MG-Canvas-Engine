@@ -24,7 +24,7 @@
 
 一次提交经 `editor.listen` 更新场景、图片引用、控件和绘制失效。文档变更与可恢复草稿变更同时进入保存调度。手动保存和现场恢复各有自己的存储键与并发检查。手动保存按工程格式及来源版本选择副本槽位，保留 v1–v6 工程与旧存储键的读取路径。现场恢复按入口路径记录文档、相机、图片和文字草稿，使用 IndexedDB，或在具备 Web Locks 时降级到本地存储，并用退出日志保护待写入现场。[运行时订阅](../app/editor-runtime.ts) · [手动副本](../platform/local-board-copies.ts) · [保存调度](../platform/workspace-recovery.ts) · [存储后端](../platform/workspace-store.ts)
 
-每个工程文件保存一张无限画布。ZIP 容器把压缩的 `BoardDocument` 清单和每份原始图片、附件分开存放。文档结构由 `schemaVersion` 单独标记。工程读取入口同时识别 ZIP、易读 JSON 和旧 JSON。资源字节由 `AssetVault` 持有，并按当前文档及撤销、重做引用保留。工作台导入时还会验证浏览器实际解码的图片尺寸。位图缓存随可见区域加载资源，原始字节用于工程导出和附件下载。[ZIP 工程](../platform/project-archive.ts) · [资源管理](../features/image-assets.ts) · [位图缓存](../app/image-cache.ts)
+每个工程文件保存一张无限画布。ZIP 容器把压缩的 `BoardDocument` 清单和每份原始图片、附件分开存放。文档结构由 `schemaVersion` 单独标记。工程读取入口同时识别 ZIP、易读 JSON 和旧 JSON。资源字节由 `AssetVault` 持有，并按当前文档及撤销、重做引用保留。Windows 新窗口可在[分段读取工程](Project-Format.md)时先绘制只读布局，校验通过后复用同一份场景投影。位图解码、附件预览和动图播放在首帧后按实际视口启动。原始字节用于工程导出和附件下载。[ZIP 工程](../platform/project-archive.ts) · [资源管理](../features/image-assets.ts) · [位图缓存](../app/image-cache.ts)
 
 Windows 在本地 NTFS 上保存符合布局要求的 ZIP 工程时，若资源未变，只传输 `board.json` 并改写 ZIP 尾部。写入前同步 `.mgcanvas-tail`，重新打开工程时用它检查或回滚中断的写入。自动恢复仍从一份独立的完整快照开始，后续清单更新可追加到同一个恢复文件。资源有变化、另存为或文件不满足增量条件时，使用整包保存。[原生保存](../src-tauri/src/desktop_project.rs) · [ZIP 尾部事务](../src-tauri/src/project_tail.rs)
 

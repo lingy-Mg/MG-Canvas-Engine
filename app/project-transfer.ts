@@ -4,7 +4,7 @@ import {isValidatedHistoryDocument} from "../core/history.ts";
 import type {AssetVault} from "../features/image-assets.ts";
 import {encodeProject,encodeValidatedProject} from "../platform/project.ts";
 import type {ProjectNames} from "../platform/project.ts";
-import {isProjectArchiveWire,projectArchiveWire,readValidatedProjectInput,writeProjectArchive,writeProjectManifest} from "../platform/project-archive.ts";
+import {isProjectArchiveWire,projectArchiveWire,readStartupArchive,readValidatedProjectInput,writeProjectArchive,writeProjectManifest} from "../platform/project-archive.ts";
 import type {ProjectInput,ValidatedProjectPackage} from "../platform/project-archive.ts";
 import type {ProjectFileEncoding,ProjectReply,ProjectWork} from "../platform/project-worker.ts";
 
@@ -20,7 +20,7 @@ export function yieldToEditor():Promise<void>{
 }
 
 /** The worker is embedded so the same path serves the desktop, HTTP and an offline HTML file. */
-async function exchange<T>(signal:AbortSignal,read:(reply:ProjectReply)=>T|undefined,
+async function exchange<T>(signal:AbortSignal,read:(reply:ProjectReply,resume:(work:Promise<ProjectWork>)=>void)=>T|undefined,
     send:(worker:Worker,active:()=>boolean)=>void|Promise<void>):Promise<T|undefined>{
   signal.throwIfAborted();
   if(typeof Worker==="undefined"||typeof __PROJECT_WORKER_SOURCE__==="undefined")return;
@@ -39,7 +39,9 @@ async function exchange<T>(signal:AbortSignal,read:(reply:ProjectReply)=>T|undef
         const reply=event.data;
         try{
           if(reply.kind==="invalid")throw new Error(reply.message);
-          const result=read(reply);
+          const result=read(reply,work=>{
+            void work.then(message=>{if(active)worker.postMessage(message);}).catch(reject);
+          });
           if(result!==undefined){active=false;resolve(result);}
         }catch(error){active=false;reject(error);}
       };
@@ -53,23 +55,29 @@ async function exchange<T>(signal:AbortSignal,read:(reply:ProjectReply)=>T|undef
   }
 }
 
-export async function readProjectForOpen(encoded:ProjectInput,signal:AbortSignal):Promise<OpenProjectPackage>{
+type StartupArchive={prefixSize:number;readPrefix:(offset:number)=>Promise<Blob>;preview:(doc:ValidatedDocument)=>void};
+export async function readProjectForOpen(encoded:ProjectInput,signal:AbortSignal,startup?:StartupArchive):Promise<OpenProjectPackage>{
   // A small compressed file can expand to a large manifest.
   if(typeof encoded!=="string"||encoded.length>=WORKER_MIN_CHARS||isProjectArchiveWire(encoded)){
-    let header:Extract<ProjectReply,{kind:"read-start"}>|undefined;
+    let doc:ValidatedDocument|undefined;
     const objects:Record<Id,BoardObject>=Object.create(null);
-    const result=await exchange<OpenProjectPackage>(signal,reply=>{
-      if(reply.kind==="read-start")header=reply;
-      else if(reply.kind==="objects"){
+    const result=await exchange<OpenProjectPackage>(signal,(reply,resume)=>{
+      if(reply.kind==="prefix"&&startup){
+        const {offset}=reply;
+        resume(startup.readPrefix(offset).then(blob=>({kind:"prefix",offset,blob})));
+      }else if(reply.kind==="objects"){
         for(const [id,item] of reply.entries)objects[id]=freezeData(item);
-      }else if(reply.kind==="read-end"&&header){
+      }else if(reply.kind==="manifest"){
         // Only the private codec worker can supply these converted, validated objects.
         // Structured clone drops frozen state, so freeze each batch before publishing.
-        const doc=Object.freeze({...freezeData(header.header),objects:Object.freeze(objects)}) as ValidatedDocument;
-        return {...header.names,encoding:header.encoding,document:doc,assets:header.assets};
+        doc=Object.freeze({...freezeData(reply.header),objects:Object.freeze(objects)}) as ValidatedDocument;
+        startup?.preview(doc);
+      }else if(reply.kind==="read-end"&&doc){
+        return {...reply.names,encoding:reply.encoding,document:doc,assets:reply.assets};
       }
-    },worker=>worker.postMessage({kind:"read",encoded} satisfies ProjectWork));
+    },worker=>worker.postMessage({kind:"read",encoded,prefixSize:startup?.prefixSize} satisfies ProjectWork));
     if(result)return result;
+    if(startup&&encoded instanceof Blob)return readStartupArchive(encoded,startup.prefixSize,startup.readPrefix,startup.preview,signal);
   }
   return readValidatedProjectInput(encoded,signal);
 }

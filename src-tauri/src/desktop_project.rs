@@ -264,6 +264,14 @@ impl ProjectFile {
         self.tail.is_some()
     }
 
+    // The ZIP layout was checked against the same immutable snapshot as the revision.
+    // Keep small projects on the single-response path. Include enough of the prefix
+    // for ZIP readers to scan past a maximum-length thumbnail comment.
+    pub fn startup_prefix(&self) -> Option<usize> {
+        let offset = self.tail.as_ref()?.layout.offset;
+        (offset >= 1024 * 1024).then(|| offset - 65536)
+    }
+
     pub fn new(id: String, path: PathBuf) -> Self {
         Self {
             id,

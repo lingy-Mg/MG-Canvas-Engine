@@ -5,16 +5,18 @@ import {isRecord} from "../core/document.ts";
 import {CommandError} from "../features/board-commands.ts";
 import type {CanvasToolPayload,CanvasTools} from "../platform/canvas-tools.ts";
 import {readProjectNames} from "../platform/project.ts";
+import {PROJECT_TRANSFER_CHUNK} from "../platform/project-archive.ts";
 import type {WorkspaceSource} from "./workspace-source.ts";
 import type {MindMapExportFormat} from "./mindmap-export.ts";
 import {isAndroidApp} from "./android-files.ts";
 import type desktopLinks from "./desktop-links.json";
 
-type Job={id:string;action:string;args:unknown;data?:Promise<Blob>;recovery?:Promise<Blob>};
+type Job={id:string;action:string;args:unknown;data?:Promise<Blob>;prefix?:Map<number,Promise<Blob>>;recovery?:Promise<Blob>};
 type Invoke=typeof invoke;
 export type DesktopRecovery=Readonly<{read:()=>string|Blob|Promise<Blob>;draft?:unknown;copyOnly:boolean}>;
 export type DesktopDraft=Readonly<{id:string;modified:number}>;
-export type DesktopOpen=Readonly<{fileName:string;encoded?:string;read?:()=>Promise<Blob>;fileId:string;recovery?:DesktopRecovery;restoreLast?:boolean;firstFrame?:boolean;tailSave?:boolean}>;
+export type DesktopOpen=Readonly<{fileName:string;encoded?:string;read?:()=>Promise<Blob>;fileId:string;recovery?:DesktopRecovery;restoreLast?:boolean;firstFrame?:boolean;tailSave?:boolean;
+  startup?:{prefixSize:number;readPrefix:(offset:number)=>Promise<Blob>}}>;
 export type DesktopSaveMode="current"|"choose"|"desktop"|"automatic"|"rename";
 export type DesktopSavedProject=Readonly<{fileId:string;fileName:string;filePath:string;renameError?:string;tailSave?:boolean}>;
 type CheckpointSaved=Readonly<{warning:string|null;checkpoint:string|null;needsArchive?:boolean}>;
@@ -35,6 +37,24 @@ type Hooks={
   invitation?:()=>Promise<void>;
   snapshot:()=>CanvasToolPayload|Promise<CanvasToolPayload>;
 };
+
+function startupArchive(job:Job,fileId:string,prefixSize:number,transport:Invoke){
+  // Hold immutable Blobs for a possible remount. Only one read ahead overlaps the worker's CRC pass.
+  const parts=job.prefix??=new Map<number,Promise<Blob>>();
+  function part(offset:number){
+    let data=parts.get(offset);
+    if(!data){
+      data=transport<ArrayBuffer>("desktop_project_data",{fileId,startupOffset:offset}).then(bytes=>new Blob([bytes]));
+      parts.set(offset,data);
+    }
+    return data;
+  }
+  return {prefixSize,async readPrefix(offset:number){
+    const data=await part(offset),next=offset+PROJECT_TRANSFER_CHUNK;
+    if(next<prefixSize)void part(next).catch(()=>{}); // A failed read is reported when requested.
+    return data;
+  }};
+}
 
 async function dispatch(job:Job,hooks:Hooks,transport:Invoke):Promise<CanvasToolPayload>{
   const args=job.args;
@@ -64,9 +84,11 @@ async function dispatch(job:Job,hooks:Hooks,transport:Invoke):Promise<CanvasTool
         }
         if(encoded===undefined&&!recovery&&args.hasData!==true)
           return {ok:false,code:"INVALID",message:"桌面打开请求缺少项目名称或内容。"};
-        // If the editor remounts before acknowledging the job, reuse the delivered file.
-        const read=args.hasData===true?()=>job.data??=readDesktopProjectData(fileId,undefined,transport):undefined;
-        return await hooks.open({fileName,encoded,read,fileId,recovery,restoreLast:args.restoreLast===true,firstFrame:args.firstFrame===true,tailSave:args.tailSave===true});
+        const size=args.startupPrefix,firstFrame=args.firstFrame===true;
+        const startup=firstFrame&&!recovery&&args.hasData===true&&typeof size==="number"&&Number.isSafeInteger(size)&&size>0?
+          startupArchive(job,fileId,size,transport):undefined;
+        const read=args.hasData===true?()=>job.data??=readDesktopProjectData(fileId,undefined,transport,undefined,Boolean(startup)):undefined;
+        return await hooks.open({fileName,encoded,read,fileId,recovery,restoreLast:args.restoreLast===true,firstFrame,tailSave:args.tailSave===true,startup});
       }
       case "snapshot":return hooks.snapshot();
       default:return {ok:false,code:"INVALID",message:"未知的桌面操作。"};
@@ -157,7 +179,8 @@ export const newDesktopProject=(practice=false)=>invoke<void>("desktop_new_proje
 export const closeDesktopProject=()=>invoke<void>("desktop_close_project");
 export const openDesktopLink=(resource:keyof typeof desktopLinks)=>invoke<void>("desktop_open_link",{resource});
 export const openNativeStickyLink=(url:string)=>invoke<void>("open_sticky_link",{url});
-export const showDesktopProjectRecovery=()=>invoke<void>("desktop_show_project_recovery");
+// The existing recovery command can reveal only a window with a pending open.
+export const showDesktopOpeningProject=()=>invoke<void>("desktop_show_project_recovery");
 export const desktopProjectPreferences=(change?:DesktopPreferenceChange)=>
   invoke<DesktopProjectPreferences>("desktop_project_settings",{change});
 export const openDesktopFile=(copy=false,recent?:string)=>invoke<CanvasToolPayload>("desktop_open_project",{copy,recent});
@@ -178,15 +201,14 @@ export function saveDesktopExport(bytes:Uint8Array,format:MindMapExportFormat|"m
   return invoke<string|null>("desktop_export_document",bytes,{headers:{"x-mgcanvas-format":format,
     "x-mgcanvas-title":encodeURIComponent(suggestedName)}});
 }
-const PROJECT_UPLOAD_CHUNK=4*1024*1024;
 async function writeNativeProject<T>(command:string,args:Record<string,unknown>,archive?:Blob){
   if(!archive)return invoke<T>(command,args);
   // Bound each WebView2 request. The native side adopts the completed archive
   // only when the corresponding save or checkpoint is admitted.
-  if(archive.size>PROJECT_UPLOAD_CHUNK){
+  if(archive.size>PROJECT_TRANSFER_CHUNK){
     const uploadId=crypto.randomUUID();
-    for(let offset=0;offset<archive.size;offset+=PROJECT_UPLOAD_CHUNK){
-      const chunk=await archive.slice(offset,offset+PROJECT_UPLOAD_CHUNK).arrayBuffer();
+    for(let offset=0;offset<archive.size;offset+=PROJECT_TRANSFER_CHUNK){
+      const chunk=await archive.slice(offset,offset+PROJECT_TRANSFER_CHUNK).arrayBuffer();
       await invoke<void>("desktop_project_upload",chunk,{headers:{"x-mgcanvas-upload":uploadId,
         "x-mgcanvas-offset":String(offset),"x-mgcanvas-size":String(archive.size)}});
     }
@@ -208,8 +230,8 @@ export const bindDesktopProject=(previousId?:string,fileId?:string,draftId?:stri
   invoke<void>("desktop_bind_project",{previousId,fileId,draftId});
 export const desktopProjectUpdate=(fileId:string,request:DesktopProjectUpdateRequest)=>
   invoke<DesktopProjectUpdate|null>("desktop_project_update",{fileId,request});
-export async function readDesktopProjectData(fileId:string,revision?:string,transport:Invoke=invoke,recovery?:boolean):Promise<Blob>{
-  return new Blob([await transport<ArrayBuffer>("desktop_project_data",{fileId,revision,recovery})]);
+export async function readDesktopProjectData(fileId:string,revision?:string,transport:Invoke=invoke,recovery?:boolean,startupTail=false):Promise<Blob>{
+  return new Blob([await transport<ArrayBuffer>("desktop_project_data",{fileId,revision,recovery,...startupTail&&{startupTail}})]);
 }
 export const listDesktopDrafts=()=>invoke<DesktopDraft[]>("desktop_drafts");
 export async function readDesktopDraft(draftId:string):Promise<DesktopRecovery>{

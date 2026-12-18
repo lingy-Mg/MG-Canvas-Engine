@@ -28,7 +28,7 @@ function reduceBitmap(source:Bitmap,width:number,height:number,freeze=false):Bit
 }
 // File validation, direct import and viewport demand use one native decoder at a time.
 let decoderReady:Promise<void>=Promise.resolve();
-type DecodeOptions={signal?:AbortSignal;exportRaster?:boolean};
+type DecodeOptions={signal?:AbortSignal;exportRaster?:boolean;scaler?:PreviewScaler};
 export function decodeBrowserImage(bytes:Uint8Array,header:ImageHeader,options:DecodeOptions={}):Promise<Decoded<Bitmap>>{
   const result=decoderReady.then(()=>{
     options.signal?.throwIfAborted();
@@ -45,13 +45,56 @@ function pngPreviewSize(bytes:Uint8Array,header:ImageHeader):ImageBitmapOptions|
   const [resizeWidth,resizeHeight]=renderShape(png.width,png.height);
   return {resizeWidth,resizeHeight,resizeQuality:"high"};
 }
-async function decodeBitmap(bytes:Uint8Array,header:ImageHeader,{signal,exportRaster}:DecodeOptions):Promise<Decoded<Bitmap>>{
+// In Chromium, createImageBitmap can run its high-quality resize on the calling thread.
+// Keep one worker for a run of visible large PNGs. The decoder queue serializes requests.
+const scaleSource=`onmessage=async({data})=>{
+  if(typeof createImageBitmap!=="function"){postMessage(undefined);return;}
+  try{
+    const bitmap=await createImageBitmap(data.source,data.resize);
+    postMessage(bitmap,[bitmap]);
+  }catch{postMessage(null);}
+};`;
+class PreviewScaler {
+  private worker?:Worker;
+  private unavailable=false;
+  close(){this.worker?.terminate();this.worker=undefined;}
+  async scale(source:Blob,resize:ImageBitmapOptions,signal?:AbortSignal){
+    if(this.unavailable||typeof Worker==="undefined")return;
+    let cancel:(()=>void)|undefined;
+    try{
+      if(!this.worker){
+        const url=URL.createObjectURL(new Blob([scaleSource],{type:"text/javascript"}));
+        try{this.worker=new Worker(url);}finally{URL.revokeObjectURL(url);}
+      }
+      const worker=this.worker;
+      const result=await new Promise<ImageBitmap|null|undefined>((resolve,reject)=>{
+        cancel=()=>reject(signal?.reason);
+        signal?.addEventListener("abort",cancel,{once:true});
+        worker.onerror=event=>{event.preventDefault();resolve(undefined);};
+        worker.onmessageerror=()=>resolve(undefined);
+        worker.onmessage=event=>resolve(event.data);
+        worker.postMessage({source,resize});
+      });
+      if(result!==undefined)return result;
+    }catch{
+      this.close();
+      signal?.throwIfAborted();
+    }finally{
+      if(cancel)signal?.removeEventListener("abort",cancel);
+    }
+    this.unavailable=true;this.close();
+  }
+}
+async function decodeBitmap(bytes:Uint8Array,header:ImageHeader,{signal,exportRaster,scaler}:DecodeOptions):Promise<Decoded<Bitmap>>{
   const blobBytes=bytes.buffer instanceof ArrayBuffer?bytes as Uint8Array<ArrayBuffer>:Uint8Array.from(bytes);
   const source=new Blob([blobBytes],{type:header.mime});
   const vector=header.mime==="image/svg+xml";
   if(!vector&&typeof createImageBitmap==="function"){
     const resize=exportRaster?undefined:pngPreviewSize(bytes,header);
-    const image=await (resize?createImageBitmap(source,resize):createImageBitmap(source));
+    const scaled=resize&&scaler?await scaler.scale(source,resize,signal):undefined;
+    if(scaled===null)throw new Error("图片解码失败。");
+    if(!scaled)signal?.throwIfAborted();
+    const image=scaled??await (resize?createImageBitmap(source,resize):createImageBitmap(source));
     if(signal?.aborted){releaseBitmap(image);signal.throwIfAborted();}
     const {width,height}=image;
     if(resize&&width===resize.resizeWidth&&height===resize.resizeHeight){
@@ -75,13 +118,15 @@ type PendingDecode={id:Id;pixels:number;controller:AbortController};
 const area=(bitmap:Bitmap)=>bitmap.width*bitmap.height;
 
 export class ImageCache {
+  private scaler=new PreviewScaler();
   private images=new Map<Id,Bitmap>();
   private pixels=0;
   private visible:ReadonlySet<Id>=new Set();
   private loading?:PendingDecode;
   private failed=new Set<Id>();
   private invalidate:()=>void;
-  constructor(invalidate:()=>void){this.invalidate=invalidate;}
+  private onFailure?:()=>void;
+  constructor(invalidate:()=>void,onFailure?:()=>void){this.invalidate=invalidate;this.onFailure=onFailure;}
   get(id:Id):Bitmap|undefined{return this.images.get(id);}
   private drop(id:Id,image:Bitmap):void{
     this.images.delete(id);this.pixels-=area(image);releaseBitmap(image);
@@ -115,8 +160,9 @@ export class ImageCache {
     if(this.loading&&!ids.has(this.loading.id))this.loading.controller.abort();
   }
   reset():void{
-    this.retain(new Set());this.visible=new Set();
+    this.retain(new Set());this.visible=new Set();this.scaler.close();
   }
+  cancelPending():void{this.loading?.controller.abort();this.scaler.close();}
   /** IDs come from bitmap lookups performed by this paint, including cache hits. */
   updateVisible(ids:ReadonlySet<Id>,vault:AssetVault):void{
     this.visible=ids;
@@ -126,7 +172,7 @@ export class ImageCache {
     }
     let available=MAX_CACHE_PIXELS;
     for(const id of ids){const image=this.images.get(id);if(image)available-=area(image);}
-    if(available<=0)return;
+    if(available<=0){this.scaler.close();return;}
     for(const id of ids){
       if(this.images.has(id)||this.failed.has(id))continue;
       const meta=vault.metadata(id);if(!isImageAsset(meta))continue;
@@ -137,11 +183,12 @@ export class ImageCache {
       void this.decode(job,payload.bytes,{mime:meta.mime,width:meta.pixelWidth,height:meta.pixelHeight});
       return;
     }
+    this.scaler.close();
   }
   private async decode(job:PendingDecode,bytes:Uint8Array,header:ImageHeader):Promise<void>{
     const {signal}=job.controller;
     try{
-      const result=await decodeBrowserImage(bytes,header,{signal});
+      const result=await decodeBrowserImage(bytes,header,{signal,scaler:this.scaler});
       if(signal.aborted||this.images.has(job.id))releaseBitmap(result.handle);
       else if(result.width!==header.width||result.height!==header.height||area(result.handle)!==job.pixels){
         releaseBitmap(result.handle);this.failed.add(job.id);
@@ -149,6 +196,10 @@ export class ImageCache {
         this.images.set(job.id,result.handle);this.pixels+=job.pixels;
       }
     }catch{if(!signal.aborted&&!this.images.has(job.id))this.failed.add(job.id);}
-    finally{this.loading=undefined;this.invalidate();}
+    finally{
+      this.loading=undefined;
+      this.invalidate();
+      if(this.failed.has(job.id))this.onFailure?.();
+    }
   }
 }

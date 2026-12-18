@@ -422,7 +422,29 @@ mod workbench {
         }
     }
 
-    const PROJECT_UPLOAD_CHUNK: usize = 4 * 1024 * 1024;
+    const PROJECT_TRANSFER_CHUNK: usize = 4 * 1024 * 1024;
+
+    fn startup_chunk(bytes: &[u8], offset: usize) -> Option<Vec<u8>> {
+        if !offset.is_multiple_of(PROJECT_TRANSFER_CHUNK) || offset >= bytes.len() {
+            return None;
+        }
+        Some(bytes[offset..bytes.len().min(offset + PROJECT_TRANSFER_CHUNK)].to_vec())
+    }
+
+    #[test]
+    fn startup_reads_aligned_chunks_of_one_pending_snapshot() {
+        let mut bytes = vec![12; PROJECT_TRANSFER_CHUNK];
+        bytes.extend_from_slice(b"end");
+        let first = startup_chunk(&bytes, 0).unwrap();
+        assert_eq!(first.len(), PROJECT_TRANSFER_CHUNK);
+        assert_eq!(
+            startup_chunk(&bytes, PROJECT_TRANSFER_CHUNK).unwrap(),
+            b"end"
+        );
+        assert!(startup_chunk(&bytes, 1).is_none());
+        assert!(startup_chunk(&bytes, PROJECT_TRANSFER_CHUNK * 2).is_none());
+        assert!(startup_chunk(&bytes, usize::MAX).is_none());
+    }
 
     fn append_project_upload(
         slot: &mut Option<ProjectUpload>,
@@ -435,9 +457,9 @@ mod workbench {
             || !id
                 .bytes()
                 .all(|byte| byte.is_ascii_hexdigit() || byte == b'-')
-            || !(PROJECT_UPLOAD_CHUNK + 1..=PROJECT_LIMIT).contains(&size)
+            || !(PROJECT_TRANSFER_CHUNK + 1..=PROJECT_LIMIT).contains(&size)
             || bytes.is_empty()
-            || bytes.len() > PROJECT_UPLOAD_CHUNK
+            || bytes.len() > PROJECT_TRANSFER_CHUNK
             || offset > size
             || bytes.len() > size - offset
         {
@@ -527,8 +549,8 @@ mod workbench {
     fn a_large_project_upload_can_be_consumed_only_once_and_after_all_bytes_arrive() {
         let state = ProjectWindow::default();
         let id = "01234567-89ab-cdef-0123-456789abcdef";
-        let size = PROJECT_UPLOAD_CHUNK + 9;
-        let mut prefix = vec![0x80; PROJECT_UPLOAD_CHUNK];
+        let size = PROJECT_TRANSFER_CHUNK + 9;
+        let mut prefix = vec![0x80; PROJECT_TRANSFER_CHUNK];
         prefix[..4].copy_from_slice(b"PK\x03\x04");
         {
             let mut slot = state.upload.lock().unwrap();
@@ -540,7 +562,7 @@ mod workbench {
             &mut state.upload.lock().unwrap(),
             id,
             size,
-            PROJECT_UPLOAD_CHUNK,
+            PROJECT_TRANSFER_CHUNK,
             b"last part",
         )
         .unwrap();
@@ -548,7 +570,7 @@ mod workbench {
             .unwrap()
             .unwrap();
         assert_eq!(result.len(), size);
-        assert_eq!(&result[PROJECT_UPLOAD_CHUNK..], b"last part");
+        assert_eq!(&result[PROJECT_TRANSFER_CHUNK..], b"last part");
         assert!(project_write_bytes(&state, None, Some(id)).is_err());
     }
 
@@ -1029,6 +1051,8 @@ mod workbench {
         file_id: String,
         revision: Option<String>,
         recovery: Option<bool>,
+        startup_tail: Option<bool>,
+        startup_offset: Option<usize>,
     ) -> Result<Response, String> {
         let state = authorize(&webview)?;
         let mut files = state.files.lock().await;
@@ -1055,6 +1079,16 @@ mod workbench {
                 .and_then(|pending| {
                     if recovery == Some(true) {
                         pending.recovery.take()
+                    } else if startup_tail == Some(true) {
+                        let offset = pending.file.startup_prefix()?;
+                        let bytes = pending.bytes.as_mut()?;
+                        (offset < bytes.len()).then(|| bytes.split_off(offset))
+                    } else if let Some(offset) = startup_offset {
+                        let bytes = pending.bytes.as_ref()?;
+                        if bytes.len() != pending.file.startup_prefix()? {
+                            return None;
+                        }
+                        startup_chunk(bytes, offset)
                     } else {
                         pending.bytes.take()
                     }
@@ -1341,6 +1375,11 @@ mod workbench {
         let id = file.id.clone();
         let tail_save = file.can_save_tail();
         let has_data = bytes.is_some();
+        let startup_prefix = if first_frame && recovery.is_none() {
+            file.startup_prefix()
+        } else {
+            None
+        };
         let (recovery_bytes, recovery) = match recovery {
             Some(recovery) => (
                 Some(recovery.contents),
@@ -1357,7 +1396,9 @@ mod workbench {
             .queue
             .submit(
                 "open",
-                json!({"fileName":file_name,"hasData":has_data,"fileId":id,"tailSave":tail_save,"recovery":recovery,"restoreLast":opening.restore_last,"firstFrame":first_frame}),
+                json!({"fileName":file_name,"hasData":has_data,"fileId":id,"tailSave":tail_save,
+                    "recovery":recovery,"restoreLast":opening.restore_last,"firstFrame":first_frame,
+                    "startupPrefix":startup_prefix}),
                 pipe::OPEN_TIMEOUT,
             )
             .await;

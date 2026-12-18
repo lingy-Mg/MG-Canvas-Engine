@@ -1,4 +1,4 @@
-import {BlobReader,Uint8ArrayReader,ZipReader,ZipWriter} from "@zip.js/zip.js/lib/zip-core-custom.js";
+import {BlobReader,Reader,Uint8ArrayReader,ZipReader,ZipWriter} from "@zip.js/zip.js/lib/zip-core-custom.js";
 import type {FileEntry} from "@zip.js/zip.js";
 import {assertDocument,isRecord,readDocument} from "../core/document.ts";
 import type {BoardDocument,Id,ValidatedDocument} from "../core/document.ts";
@@ -12,6 +12,7 @@ const MANIFEST="board.json";
 const ZIP_WIRE="MG-CANVAS-ZIP/1\n";
 const MAX_ARCHIVE_ENTRIES=16_384;
 const MAX_BUFFERED_ARCHIVE_BYTES=16*1024*1024;
+export const PROJECT_TRANSFER_CHUNK=4*1024*1024;
 export const MAX_PROJECT_ARCHIVE_BYTES=MAX_PROJECT_CHARS;
 export type ProjectInput=string|Blob|Uint8Array;
 export type ValidatedProjectPackage=ProjectPackage&{document:ValidatedDocument};
@@ -84,16 +85,59 @@ async function entryBytes(entry:FileEntry,limit:number,signal?:AbortSignal){
   return bytes;
 }
 
-async function readArchive(input:Blob|Uint8Array,loadResources:boolean,signal?:AbortSignal){
+// A native ZIP ends with board.json, the directory and the optional thumbnail.
+// Keep original offsets so the same ZIP reader verifies every entry exactly once.
+class StartupReader extends Reader<Uint8Array>{
+  private tail:Uint8Array;
+  private prefixSize:number;
+  private load:(offset:number)=>Promise<Blob>;
+  private chunk?:{offset:number;bytes:Promise<Uint8Array>};
+  constructor(tail:Uint8Array,prefixSize:number,load:(offset:number)=>Promise<Blob>){
+    super(tail);
+    this.tail=tail;this.prefixSize=prefixSize;this.size=prefixSize+tail.length;this.load=load;
+  }
+  private async readChunk(offset:number){
+    const blob=await this.load(offset);
+    if(blob.size!==Math.min(PROJECT_TRANSFER_CHUNK,this.prefixSize-offset))throw invalid();
+    return new Uint8Array(await blob.arrayBuffer());
+  }
+  override async readUint8Array(offset:number,length:number){
+    const end=Math.min(offset+length,this.size),cut=this.prefixSize;
+    if(offset>=cut)return this.tail.subarray(offset-cut,end-cut);
+    let result:Uint8Array|undefined;
+    // zip.js may request a local header or a stream block straddling either boundary.
+    for(let start=offset;start<end&&start<cut;){
+      const base=start-start%PROJECT_TRANSFER_CHUNK;
+      if(this.chunk?.offset!==base)this.chunk={offset:base,bytes:this.readChunk(base)};
+      const bytes=await this.chunk.bytes,part=bytes.subarray(start-base,end-base);
+      if(start===offset&&part.length===end-offset)return part;
+      result??=new Uint8Array(end-offset);
+      result.set(part,start-offset);start+=part.length;
+    }
+    if(end>cut)result!.set(this.tail.subarray(0,end-cut),cut-offset);
+    return result??new Uint8Array();
+  }
+}
+
+/** Preview only. Never publish a project or save from it until the returned promise succeeds. */
+export async function readStartupArchive(tail:Blob,prefixSize:number,load:(offset:number)=>Promise<Blob>,
+    preview:(doc:ValidatedDocument)=>void,signal?:AbortSignal):Promise<ValidatedProjectPackage>{
+  if(!Number.isSafeInteger(prefixSize)||prefixSize<=0||prefixSize+tail.size>MAX_PROJECT_ARCHIVE_BYTES)throw invalid();
   signal?.throwIfAborted();
-  if((input instanceof Blob?input.size:input.byteLength)>MAX_PROJECT_ARCHIVE_BYTES)throw tooLarge();
+  const reader=new StartupReader(new Uint8Array(await tail.arrayBuffer()),prefixSize,load);
+  return readArchive(reader,true,signal,preview);
+}
+
+async function readArchive(input:Blob|Uint8Array|StartupReader,loadResources:boolean,signal?:AbortSignal,preview?:(doc:ValidatedDocument)=>void){
+  signal?.throwIfAborted();
+  if((input instanceof Uint8Array?input.byteLength:input.size)>MAX_PROJECT_ARCHIVE_BYTES)throw tooLarge();
   // One bounded read avoids a Blob read for every local header in projects with many small assets.
   // Keep large archives and structure-only reads on the range-based reader.
   if(input instanceof Blob&&loadResources&&input.size<=MAX_BUFFERED_ARCHIVE_BYTES){
     input=new Uint8Array(await input.arrayBuffer());
     signal?.throwIfAborted();
   }
-  const reader=input instanceof Blob?new BlobReader(input):new ProjectBytesReader(input);
+  const reader=input instanceof Blob?new BlobReader(input):input instanceof Uint8Array?new ProjectBytesReader(input):input;
   const zip=new ZipReader(reader,{useWebWorkers:false});
   try{
     const parts=new Map<string,FileEntry>();
@@ -110,14 +154,21 @@ async function readArchive(input:Blob|Uint8Array,loadResources:boolean,signal?:A
     const document=readDocument(data.document);
     const metas=Object.values(document.assets);
     if(parts.size!==metas.length+1)throw invalid();
-    const assets:AssetPayload[]=[];
     let total=0;
-    for(const meta of metas){
+    const entries=metas.map(meta=>{
       const part=parts.get(entryName(meta.id));
       if(!part)throw invalid();
-      if(!loadResources)continue;
-      const bytes=await entryBytes(part,Math.min(assetByteLimit(meta),MAX_TOTAL_ASSET_BYTES-total),signal);
-      assertAsset(meta,bytes);total+=bytes.length;
+      if(loadResources){
+        const size=part.uncompressedSize;
+        if(!Number.isSafeInteger(size)||size<0||size>assetByteLimit(meta)||(total+=size)>MAX_TOTAL_ASSET_BYTES)throw invalid();
+      }
+      return {meta,part};
+    });
+    preview?.(document);
+    const assets:AssetPayload[]=[];
+    if(loadResources)for(const {meta,part} of entries){
+      const bytes=await entryBytes(part,assetByteLimit(meta),signal);
+      assertAsset(meta,bytes);
       assets.push({meta,bytes});
     }
     return {document,assets,...readProjectNames(data)};

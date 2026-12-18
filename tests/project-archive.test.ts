@@ -9,7 +9,7 @@ import {captureClipboard,decodeClipboard,encodeClipboard,pasteClipboard} from ".
 import {deleteBoardSelection} from "../features/flow.ts";
 import {AssetVault} from "../features/image-assets.ts";
 import {decodeBase64,encodeProject} from "../platform/project.ts";
-import {encodeProjectArchive,projectArchiveWire,readProjectInput,readProjectStructure} from "../platform/project-archive.ts";
+import {encodeProjectArchive,projectArchiveWire,PROJECT_TRANSFER_CHUNK,readProjectInput,readProjectStructure,readStartupArchive} from "../platform/project-archive.ts";
 import {EditorSession} from "../session/editor.ts";
 import {png} from "./fixtures/images.ts";
 
@@ -50,6 +50,41 @@ test("ZIP keeps the manifest separate from original files, and older JSON remain
     assert.equal(project.title,names.title);assert.equal(project.assets.length,3);
     assert.deepEqual(project.assets.map(asset=>asset.bytes),files.map(item=>item.bytes));
   }
+});
+
+test("a startup ZIP presents the manifest first, then checks the same original bytes before publishing",async()=>{
+  const {editor,vault}=fixture();
+  const payload=new Uint8Array(PROJECT_TRANSFER_CHUNK+200000).fill(123);
+  payload.fill(90,PROJECT_TRANSFER_CHUNK);
+  assert(commitCanvasFiles(editor,vault,[{name:"large.bin",bytes:payload}],{x:50,y:50},editor.generation));
+  const archive=await attachBoardThumbnail(await encodeProjectArchive(editor.doc,vault),png);
+  const cut=payload.length-65536,tail=archive.slice(cut);
+  const events:string[]=[];
+  const part=(source:Blob,offset:number)=>source.slice(offset,Math.min(offset+PROJECT_TRANSFER_CHUNK,cut));
+  const opened=await readStartupArchive(tail,cut,async offset=>{
+    events.push("originals-"+offset);
+    return part(archive,offset);
+  },doc=>{
+    events.push("preview");
+    assert.deepEqual(doc,JSON.parse(JSON.stringify(editor.doc)));
+  });
+  assert.deepEqual(events,["preview","originals-0","originals-"+PROJECT_TRANSFER_CHUNK]);
+  const expected=await readProjectInput(archive);
+  assert.deepEqual(opened,expected);
+  const taken=AssetVault.takeProjectAssets(opened.assets);
+  assert.deepEqual(taken.capture(opened.document),vault.capture(editor.doc));
+  assert.equal(opened.assets.at(-1)!.bytes.byteLength,0);
+  const reopened=await readProjectInput(await encodeProjectArchive(opened.document,taken));
+  assert.deepEqual(reopened,expected);
+
+  const corrupt=await archive.slice(0,cut).bytes();
+  corrupt[cut-1]^=1;
+  const damaged=new Blob([corrupt]);
+  await assert.rejects(readStartupArchive(tail,cut,async offset=>part(damaged,offset),()=>{}));
+  await assert.rejects(readStartupArchive(tail,cut,async offset=>part(archive.slice(0,cut-1),offset),()=>{}));
+  const controller=new AbortController();
+  await assert.rejects(readStartupArchive(tail,cut,async offset=>part(archive,offset),()=>controller.abort(),controller.signal),
+    {name:"AbortError"});
 });
 
 test("a Windows preview leaves ZIP documents and attachments readable without adding entries",async()=>{

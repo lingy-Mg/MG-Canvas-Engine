@@ -19,7 +19,7 @@ from workspace_browser_controls import open_header_disclosure, open_object_menu,
 from project_test_utils import project_payload
 from markdown_math_browser import verify_latex_switches, verify_markdown_math
 from shared_workspace_browser import verify_shared_workbench
-from animated_images_browser import verify_desktop_animation
+from animated_images_browser import verify_desktop_animation, verify_startup_media, wait_media
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -2124,8 +2124,19 @@ def verify_desktop_bridge(context, url):
       };
       if (currentView().label === "project-open-first-frame") {
         // A hidden WebView2 can suppress animation frames while the project is opening.
-        Object.defineProperty(document, "hidden", {value: true});
-        window.requestAnimationFrame = () => 0;
+        Object.defineProperty(document, "hidden", {value: true, configurable:true});
+        const raf=window.requestAnimationFrame, pending=[];
+        window.requestAnimationFrame = callback => pending.push(callback);
+        files.show = () => {
+          window.requestAnimationFrame=raf;
+          delete document.hidden;
+          pending.splice(0).forEach(callback=>requestAnimationFrame(callback));
+          document.dispatchEvent(new Event("visibilitychange"));
+          window.dispatchEvent(new Event("focus"));
+        };
+        const decode=window.createImageBitmap;
+        files.decodes=0;
+        window.createImageBitmap=(...args)=>{files.decodes++;return decode(...args);};
         const drawImage = CanvasRenderingContext2D.prototype.drawImage;
         files.paintedImages = 0;
         CanvasRenderingContext2D.prototype.drawImage = function (...args) {
@@ -2273,8 +2284,16 @@ def verify_desktop_bridge(context, url):
     result = invoke_on(first_frame, "open", fileName=picture.name, hasData=True,
                        fileId="first-frame-file", firstFrame=True)
     assert result["ok"], result
-    assert first_frame.evaluate("desktopTestFiles.paintedImages") > 0
+    assert first_frame.evaluate("desktopTestFiles.decodes === 0 && desktopTestFiles.paintedImages === 0")
+    # The camera can change before the first visible rAF. Only the new viewport needs pixels.
+    assert invoke_on(first_frame, "call", name="canvas_view", arguments={"action": "fit", "ids": ["isolated"]})["ok"]
+    first_frame.evaluate("desktopTestFiles.show()")
+    wait_media(first_frame, "desktopTestFiles.paintedImages > 0")
+    assert first_frame.evaluate("desktopTestFiles.decodes") == 1
+    assert invoke_on(first_frame, "call", name="canvas_view", arguments={"action": "fit", "ids": ["remote"]})["ok"]
+    wait_media(first_frame, "desktopTestFiles.decodes === 2")
     first_frame.close()
+    verify_startup_media(context, url, invoke_on)
 
     encoded = FIXTURE.read_text(encoding="utf-8")
     expected = json.loads(encoded)

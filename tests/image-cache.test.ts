@@ -4,11 +4,41 @@ import assert from "node:assert/strict";
 import {setImmediate as tick} from "node:timers/promises";
 import {ImageCache,decodeBrowserImage,releaseBitmap} from "../app/image-cache.ts";
 import {AnimatedImage} from "../app/animated-image.ts";
+import {CanvasAnimations} from "../app/canvas-animations.ts";
 import {PictureImports} from "../app/picture-imports.ts";
 import type {Bitmap} from "../app/image-cache.ts";
-import {inspectImage} from "../features/image-assets.ts";
+import {AssetVault,inspectImage} from "../features/image-assets.ts";
+import {buildScene} from "../scene/board.ts";
 import {cacheFixture,cacheId,cachePNG} from "./fixtures/cache-images.ts";
-import {png} from "./fixtures/images.ts";
+import {animatedGif,png} from "./fixtures/images.ts";
+
+test("copies of one GIF share a poster, start in bounded batches and stop when panned away",t=>{
+  const oldDecoder=globalThis.ImageDecoder,oldDocument=globalThis.document;
+  let started=0,closed=0,requests=0;
+  class Decoder{
+    tracks={ready:new Promise<void>(()=>{})};
+    constructor(){started++;}
+    close(){closed++;}
+  }
+  globalThis.ImageDecoder=Decoder as unknown as typeof ImageDecoder;
+  globalThis.document={createElement:()=>({remove(){}})} as unknown as Document;
+  t.after(()=>{globalThis.ImageDecoder=oldDecoder;globalThis.document=oldDocument;});
+  const vault=new AssetVault(),cache=new ImageCache(()=>{});
+  const gif=vault.add({meta:{id:"gif",mime:"image/gif",pixelWidth:80,pixelHeight:64},bytes:Uint8Array.fromBase64(animatedGif)});
+  const items=Array.from({length:6},(_,index)=>({kind:"image" as const,id:"copy"+index,assetId:gif.id,
+    at:{x:index*100,y:0},width:80,height:64,rotation:0}));
+  const scene=buildScene({id:"gifs",schemaVersion:1,theme:"paper",assets:{gif},
+    objects:Object.fromEntries(items.map(item=>[item.id,item])),order:items.map(item=>item.id)});
+  const animations=new CanvasAnimations({append(){}} as unknown as HTMLElement,()=>requests++);
+  const paint=(x=0)=>animations.place(scene,{offset:{x,y:0},zoom:1},500,200,vault,cache,true);
+  paint();assert.equal(started,0);
+  cache.add("gif",handle(80,64).bitmap);
+  paint();assert.equal(started,2);
+  paint();assert.equal(started,4);
+  paint();assert.equal(started,5);assert.equal(requests,2);
+  paint(501);assert.equal(closed,5);
+  animations.dispose();cache.reset();
+});
 
 test("an animation waits for paint, cancels pending frames and releases stale decoder results",async t=>{
   t.mock.timers.enable({apis:["setTimeout"]});
@@ -197,4 +227,39 @@ test("a large PNG preview uses a sized bitmap, and raster export and EXIF use na
   assert.equal(inspectImage(oriented).exif,true);
   const prior=await decodeBrowserImage(oriented,header);
   assert.equal(calls[2].options,undefined);releaseBitmap(prior.handle);
+});
+
+test("viewport PNG scaling cancels stale workers, reuses a live worker and falls back when unavailable",async t=>{
+  const {cache,vault,paint,requests}=setup(t);
+  const previous=globalThis.Worker,workers:Scaler[]=[];
+  class Scaler{
+    closed=false;
+    requests:ImageBitmapOptions[]=[];
+    onmessage?:(event:{data:Bitmap|undefined})=>void;
+    constructor(){workers.push(this);}
+    postMessage({resize}:{resize:ImageBitmapOptions}){this.requests.push(resize);}
+    terminate(){this.closed=true;}
+  }
+  globalThis.Worker=Scaler as unknown as typeof Worker;
+  t.after(()=>{cache.reset();globalThis.Worker=previous;});
+  for(const id of ["a","b"]){
+    const bytes=Buffer.from(cachePNG(1));
+    bytes.writeUInt32BE(2000,16);bytes.writeUInt32BE(2000,20);
+    vault.add({meta:{id,mime:"image/png",pixelWidth:2000,pixelHeight:2000},bytes});
+  }
+  paint(["a"]);await tick();
+  assert.deepEqual(workers[0].requests,[{resizeWidth:1224,resizeHeight:1224,resizeQuality:"high"}]);
+  paint([]);await tick();assert(workers[0].closed);assert(!cache.get("a"));
+  paint(["b"]);await tick();
+  const image=handle(1224,1224);
+  workers[1].onmessage!({data:image.bitmap});await tick();
+  assert.equal(cache.get("b"),image.bitmap);
+  paint(["a","b"]);await tick();
+  assert.equal(workers[1].requests.length,2);
+  workers[1].onmessage!({data:undefined});await tick();
+  assert(workers[1].closed);assert.equal(requests.length,1);
+  const fallback=handle(1224,1224);
+  requests[0].resolve(fallback.bitmap);await tick();
+  assert.equal(cache.get("a"),fallback.bitmap);
+  cache.reset();assert.equal(image.closes(),1);assert.equal(fallback.closes(),1);
 });

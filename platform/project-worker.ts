@@ -2,7 +2,7 @@ import type {BoardDocument,BoardObject,Id,ValidatedDocument} from "../core/docum
 import type {AssetPayload} from "../features/image-assets.ts";
 import {encodeValidatedProject} from "./project.ts";
 import type {ProjectEncoding,ProjectNames,ProjectPackage} from "./project.ts";
-import {readValidatedProjectInput,writeProjectArchive,writeProjectManifest} from "./project-archive.ts";
+import {readStartupArchive,readValidatedProjectInput,writeProjectArchive,writeProjectManifest} from "./project-archive.ts";
 import type {ProjectInput} from "./project-archive.ts";
 
 type DocumentHeader=Omit<BoardDocument,"objects">;
@@ -10,15 +10,17 @@ type ObjectBatch=readonly (readonly [Id,BoardObject])[];
 export type ProjectFileEncoding=ProjectEncoding|"archive";
 type WriteSnapshot={assets:ReadonlyMap<Id,Uint8Array>;names:ProjectNames;encoding:ProjectFileEncoding|"manifest"};
 export type ProjectWork=
-  | {kind:"read";encoded:ProjectInput}
+  | {kind:"read";encoded:ProjectInput;prefixSize?:number}
+  | {kind:"prefix";offset:number;blob:Blob}
   | ({kind:"write";doc:ValidatedDocument}&WriteSnapshot)
   | ({kind:"write-start";header:DocumentHeader}&WriteSnapshot)
   | {kind:"objects";entries:ObjectBatch}
   | {kind:"write-end"};
 export type ProjectReply=
-  | {kind:"read-start";header:DocumentHeader;assets:AssetPayload[];names:ProjectNames;encoding?:ProjectPackage["encoding"]}
+  | {kind:"manifest";header:DocumentHeader}
+  | {kind:"prefix";offset:number}
   | {kind:"objects";entries:ObjectBatch}
-  | {kind:"read-end"}
+  | {kind:"read-end";assets:AssetPayload[];names:ProjectNames;encoding?:ProjectPackage["encoding"]}
   | {kind:"written";blob:Blob}
   | {kind:"invalid";message:string};
 
@@ -28,7 +30,23 @@ const port=self as unknown as {
   postMessage:(reply:ProjectReply,transfer?:Transferable[])=>void;
 };
 let writing:Extract<ProjectWork,{kind:"write-start"}>|undefined;
+const prefixReads=new Map<number,(blob:Blob)=>void>();
 const objects:Record<Id,BoardObject>=Object.create(null);
+
+function requestPrefix(offset:number){
+  return new Promise<Blob>(resolve=>{
+    prefixReads.set(offset,resolve);
+    port.postMessage({kind:"prefix",offset});
+  });
+}
+function sendManifest({objects,...header}:ValidatedDocument){
+  const ids=Object.keys(objects);
+  for(let start=0;start<ids.length;start+=PROJECT_OBJECT_BATCH){
+    const entries=ids.slice(start,start+PROJECT_OBJECT_BATCH).map(id=>[id,objects[id]] as const);
+    port.postMessage({kind:"objects",entries});
+  }
+  port.postMessage({kind:"manifest",header});
+}
 
 /** Only the editor's private transport supplies validated history snapshots. */
 async function writeProject(doc:ValidatedDocument,{assets,names,encoding}:WriteSnapshot){
@@ -42,18 +60,17 @@ port.onmessage=async ({data})=>{
   try{
     switch(data.kind){
       case "read":{
-        const {document:doc,assets,encoding,title,fileName}=await readValidatedProjectInput(data.encoded);
-        const {objects,...header}=doc;
-        port.postMessage({kind:"read-start",header,assets:[...assets],names:{title,fileName},encoding},
+        const {encoded,prefixSize}=data;
+        const split=prefixSize!==undefined&&encoded instanceof Blob;
+        const {document:doc,assets,encoding,title,fileName}=split?
+          await readStartupArchive(encoded,prefixSize,requestPrefix,sendManifest):await readValidatedProjectInput(encoded);
+        if(!split)sendManifest(doc);
+        port.postMessage({kind:"read-end",assets:[...assets],names:{title,fileName},encoding},
           assets.map(item=>item.bytes.buffer));
-        const ids=Object.keys(objects);
-        for(let start=0;start<ids.length;start+=PROJECT_OBJECT_BATCH){
-          const entries=ids.slice(start,start+PROJECT_OBJECT_BATCH).map(id=>[id,objects[id]] as const);
-          port.postMessage({kind:"objects",entries});
-        }
-        port.postMessage({kind:"read-end"});
         break;
       }
+      case "prefix":
+        prefixReads.get(data.offset)?.(data.blob);prefixReads.delete(data.offset);break;
       case "write":
         await writeProject(data.doc,data);break;
       case "write-start":

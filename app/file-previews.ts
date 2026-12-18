@@ -1,4 +1,4 @@
-import {worldToLocal} from "../core/geometry.ts";
+import {boxIntersectsRect,worldToLocal} from "../core/geometry.ts";
 import type {BoardDocument,Id} from "../core/document.ts";
 import type {Box,Point,Rect} from "../core/geometry.ts";
 import {clampScroll,pageLayout,previewFormat,type PreviewFormat} from "../features/file-preview.ts";
@@ -18,14 +18,8 @@ const MAX_READERS=12,MAX_JOBS=2;
 
 // Scene queries also include selected objects and a margin around the viewport.
 // Test the preview itself on both sets of axes, including rotated groups.
-function inView(box:Box,{min,max}:Rect,scale:number){
-  if(box.width*scale<48||max.x<=min.x||max.y<=min.y)return false;
-  if(!box.rotation)return box.at.x<max.x&&box.at.x+box.width>min.x&&box.at.y<max.y&&box.at.y+box.height>min.y;
-  const a=box.width/2,b=box.height/2,w=(max.x-min.x)/2,h=(max.y-min.y)/2;
-  const x=box.at.x+a-min.x-w,y=box.at.y+b-min.y-h;
-  const c=Math.cos(box.rotation),s=Math.sin(box.rotation),u=Math.abs(c),v=Math.abs(s);
-  return Math.abs(x)<w+a*u+b*v&&Math.abs(y)<h+a*v+b*u&&
-    Math.abs(x*c+y*s)<a+w*u+h*v&&Math.abs(y*c-x*s)<b+w*v+h*u;
+function inView(box:Box,view:Rect,scale:number){
+  return box.width*scale>=48&&boxIntersectsRect(box,view);
 }
 
 // The PSD reader owns its ImageBitmap and closes it on abort. Page canvases

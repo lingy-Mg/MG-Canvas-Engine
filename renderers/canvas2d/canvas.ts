@@ -59,6 +59,7 @@ function drawFormula(c:CanvasRenderingContext2D,f:Formula,x:number,baseline:numb
   c.restore();
 }
 type BoxPrimitive=Extract<Primitive,{kind:"box"}>;
+type BitmapLookup=(assetId:string,owner:string,box:Box)=>CanvasImageSource|undefined;
 type OverviewInk=Readonly<{step:number;points:readonly InkPoint[];minRadius:number;maxRadius:number}>;
 type InkPath={ox:number;oy:number;width?:number;body:Path2D;halo?:Path2D};
 
@@ -206,7 +207,7 @@ export class CanvasView {
     if (this.canvas.width!==w) this.canvas.width=w;
     if (this.canvas.height!==h) this.canvas.height=h;
   }
-  draw(scene:Scene,camera:Camera,selected:readonly string[]=[],marquee?:Rect,bitmap?:(assetId:string,owner:string)=>CanvasImageSource|undefined,editing?:{objectId:string;topicId?:string;cell?:CellAddress;card?:boolean},flow?:FlowDecor,mind?:MindDecor,resize?:Box & {kind?:string;outline?:Box},draft?:InkGeometry|readonly InkGeometry[],vector?:PathDecor,guides?:readonly AlignmentGuide[],motion?:ReadonlyMap<string,MotionPaint>,reuse?:{damage?:Rect;outlineGroup?:(id:string)=>string|undefined;content?:(context:CanvasRenderingContext2D)=>Scene}) {
+  draw(scene:Scene,camera:Camera,selected:readonly string[]=[],marquee?:Rect,bitmap?:BitmapLookup,editing?:{objectId:string;topicId?:string;cell?:CellAddress;card?:boolean},flow?:FlowDecor,mind?:MindDecor,resize?:Box & {kind?:string;outline?:Box},draft?:InkGeometry|readonly InkGeometry[],vector?:PathDecor,guides?:readonly AlignmentGuide[],motion?:ReadonlyMap<string,MotionPaint>,reuse?:{damage?:Rect;outlineGroup?:(id:string)=>string|undefined;content?:(context:CanvasRenderingContext2D)=>Scene}) {
     const c=this.ctx,r=this.ratio,w=this.width,h=this.height,z=camera.zoom,o=camera.offset,palette=canvasThemes[this.theme];
     this.pixelsPerUnit=z*r;this.pixelOriginX=o.x*r;this.pixelOriginY=o.y*r;
     const detailScale=this.overviewDetail?z:Infinity;
@@ -489,7 +490,7 @@ export class CanvasView {
     if(xEnd!==x2){c.beginPath();traceBranchTaper(c,xEnd,x2,b.y,width,end);c.fill();}
     c.restore();
   }
-  private drawItem(item:Primitive,owner:string,bitmap?:(id:string,owner:string)=>CanvasImageSource|undefined,backdrop?:string) {
+  private drawItem(item:Primitive,owner:string,bitmap?:BitmapLookup,backdrop?:string) {
     const c=this.ctx,palette=canvasThemes[this.theme];
     if(item.kind==="cardText"){
       const b=item.box,w=b.width,h=b.height;
@@ -575,7 +576,7 @@ export class CanvasView {
           c.shadowColor=palette.imageShadow;c.shadowBlur=6*this.ratio;c.shadowOffsetY=1.25*this.ratio;
           c.fillStyle=palette.bg;c.fillRect(0,0,w,h);c.restore();
         }
-        const img=bitmap?.(item.assetId,owner);
+        const img=bitmap?.(item.assetId,owner,b);
         if(img)c.drawImage(img,0,0,w,h);
         else {
           c.fillStyle=palette.placeholder;c.fillRect(0,0,w,h);c.strokeStyle=palette.placeholderBorder;c.lineWidth=1;c.strokeRect(0,0,w,h);

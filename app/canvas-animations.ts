@@ -1,5 +1,5 @@
 import {objectAssetId,type BoardDocument,type Id} from "../core/document.ts";
-import {boxBounds,localToWorld,worldToScreen,type Box,type Camera,type Point,type Rect} from "../core/geometry.ts";
+import {boxBounds,boxIntersectsRect,localToWorld,screenToWorld,worldToScreen,type Box,type Camera,type Point,type Rect} from "../core/geometry.ts";
 import type {Scene} from "../scene/board.ts";
 import {MAX_TOTAL_ASSET_BYTES,type AssetVault} from "../features/image-assets.ts";
 import {AnimatedImage} from "./animated-image.ts";
@@ -12,6 +12,7 @@ type Entry={
 };
 // Tiny repeated stickers can otherwise create thousands of independent native decoders.
 const MAX_ACTIVE_DECODERS=32;
+const MAX_STARTS_PER_FRAME=2;
 
 /** Playback is local to a board object, even when copies share the same original file. */
 export class CanvasAnimations {
@@ -95,17 +96,17 @@ export class CanvasAnimations {
     foreground:boolean,hit?:(point:Point)=>Id|undefined){
     if(typeof ImageDecoder==="undefined")return;
     for(const entry of this.entries.values())entry.bounds=undefined;
-    let pixels=0,bytes=0,active=0;
+    const view={min:screenToWorld({x:0,y:0},camera),max:screenToWorld({x:width,y:height},camera)};
+    let pixels=0,bytes=0,active=0,starts=0,waiting=false;
     for(const group of scene){
       if(group.topicCount)continue;
       const item=group.items.find(item=>item.kind==="image");
       if(!item||!vault.isAnimated(item.assetId))continue;
-      const bounds=boxBounds(item.box),min=worldToScreen(bounds.min,camera),max=worldToScreen(bounds.max,camera);
-      if(max.x<=0||max.y<=0||min.x>=width||min.y>=height)continue;
+      if(!boxIntersectsRect(item.box,view))continue;
       const poster=cache.get(item.assetId);
       if(!poster)continue;
       const entry=this.entry(group.id,item.assetId),{player}=entry;
-      entry.bounds=bounds;
+      entry.bounds=boxBounds(item.box);
       this.placeControl(entry,group.id,item.box,camera,width,height,hit);
       if(!foreground||player.failed)continue;
       const area=poster.width*poster.height;
@@ -115,10 +116,13 @@ export class CanvasAnimations {
       // Charge repeated copies too, since each decoder owns its compressed input.
       if(active>=MAX_ACTIVE_DECODERS||bytes+entry.bytes>MAX_TOTAL_ASSET_BYTES){player.suspend();continue;}
       if(!player.active){
+        // Copies may share one poster but each native decoder takes its own compressed bytes.
+        if(starts>=MAX_STARTS_PER_FRAME){waiting=true;continue;}
         const data=vault.get(item.assetId);
         if(!data)continue;
         entry.bytes=data.bytes.byteLength;
         if(bytes+entry.bytes>MAX_TOTAL_ASSET_BYTES)continue;
+        starts++;
         void player.start(data.bytes,data.meta.mime,poster.width,poster.height);
       }
       active++;bytes+=entry.bytes;
@@ -128,6 +132,7 @@ export class CanvasAnimations {
         entry.player.release();entry.button?.remove();entry.button=undefined;
       }else if(!foreground)entry.player.suspend();
     }
+    if(waiting)this.redraw();
   }
   suspend(){for(const entry of this.entries.values())entry.player.suspend();}
   retain(doc?:BoardDocument){
