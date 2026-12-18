@@ -42,15 +42,16 @@ use windows::{
     },
 };
 use windows_sys::Win32::{
-    Foundation::GENERIC_READ,
+    Foundation::{FILETIME, GENERIC_READ},
     Storage::FileSystem::{
-        FileBasicInfo, FileIdInfo, FileRemoteProtocolInfo, GetFileInformationByHandle,
-        GetFileInformationByHandleEx, GetFileType, GetVolumeInformationByHandleW, MoveFileExW,
-        BY_HANDLE_FILE_INFORMATION, DELETE, FILE_ATTRIBUTE_REPARSE_POINT, FILE_BASIC_INFO,
-        FILE_FLAG_OPEN_REPARSE_POINT, FILE_ID_INFO, FILE_REMOTE_PROTOCOL_INFO, FILE_SHARE_DELETE,
-        FILE_SHARE_READ, FILE_TYPE_DISK, MOVEFILE_WRITE_THROUGH, SECURITY_IDENTIFICATION,
-        SECURITY_SQOS_PRESENT,
+        FileBasicInfo, FileIdInfo, FileRemoteProtocolInfo, FileStandardInfo,
+        GetFileInformationByHandle, GetFileInformationByHandleEx, GetFileType,
+        GetVolumeInformationByHandleW, MoveFileExW, BY_HANDLE_FILE_INFORMATION, DELETE,
+        FILE_ATTRIBUTE_REPARSE_POINT, FILE_BASIC_INFO, FILE_FLAG_OPEN_REPARSE_POINT, FILE_ID_INFO,
+        FILE_REMOTE_PROTOCOL_INFO, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_STANDARD_INFO,
+        FILE_TYPE_DISK, MOVEFILE_WRITE_THROUGH, SECURITY_IDENTIFICATION, SECURITY_SQOS_PRESENT,
     },
+    System::SystemInformation::GetSystemTimeAsFileTime,
 };
 
 const RECOVERY_EXT: &str = "mgcanvas-recovery";
@@ -185,6 +186,7 @@ fn file_identity(file: &fs::File) -> Option<FileIdentity> {
 struct FileStamp {
     identity: FileIdentity,
     size: u64,
+    links: u32,
     changed: i64,
     written: i64,
 }
@@ -195,9 +197,14 @@ impl FileStamp {
         if !file_info(file, FileBasicInfo, &mut info) || info.ChangeTime <= 0 {
             return None;
         }
+        let mut standard = FILE_STANDARD_INFO::default();
+        if !file_info(file, FileStandardInfo, &mut standard) {
+            return None;
+        }
         Some(Self {
             identity: file_identity(file)?,
-            size: file.metadata().ok()?.len(),
+            size: standard.EndOfFile.try_into().ok()?,
+            links: standard.NumberOfLinks,
             changed: info.ChangeTime,
             written: info.LastWriteTime,
         })
@@ -228,23 +235,37 @@ fn supports_fast_version(file: &fs::File) -> bool {
 #[derive(Clone, Copy)]
 struct FileVersion {
     stamp: Option<FileStamp>,
+    same_tick: bool,
     hash: Revision,
 }
 
 impl FileVersion {
     fn new(file: &fs::File, hash: Revision) -> Self {
+        Self::snapshot(file, FileStamp::read(file), hash)
+    }
+
+    fn snapshot(file: &fs::File, stamp: Option<FileStamp>, hash: Revision) -> Self {
+        let stamp = stamp.filter(|_| supports_fast_version(file));
+        // Two same-size writes in the current NTFS clock tick can share both
+        // timestamps. Remember that ambiguity even if the next probe is later.
+        let same_tick = stamp.is_some_and(|stamp| {
+            let mut now = FILETIME::default();
+            unsafe { GetSystemTimeAsFileTime(&mut now) };
+            stamp.changed >= (i64::from(now.dwHighDateTime) << 32 | i64::from(now.dwLowDateTime))
+        });
         Self {
-            stamp: if supports_fast_version(file) {
-                FileStamp::read(file)
-            } else {
-                None
-            },
+            stamp,
+            same_tick,
             hash,
         }
     }
 
+    fn matches_stamp(&self, stamp: Option<FileStamp>) -> bool {
+        !self.same_tick && stamp.is_some() && self.stamp == stamp
+    }
+
     fn agrees(&self, file: &mut fs::File, limit: usize) -> Result<bool, Failure> {
-        if self.stamp.is_some() && self.stamp == FileStamp::read(file) {
+        if self.matches_stamp(FileStamp::read(file)) {
             return Ok(true);
         }
         Ok(hash_snapshot(file, limit)?.hash == self.hash)
@@ -381,17 +402,24 @@ impl ProjectFile {
     }
 
     pub fn can_watch_stamp(&self) -> bool {
-        self.revision.and_then(|version| version.stamp).is_some()
+        // A write via a hard link in another directory may not notify ours.
+        self.revision
+            .and_then(|version| version.stamp)
+            .is_some_and(|stamp| stamp.links == 1)
     }
 
     // Only a trusted local stamp can suppress a trip to the editor. A missing
     // file, interrupted tail save or uncertain metadata needs a normal probe.
     pub fn stamp_unchanged(&self) -> bool {
-        let Some(expected) = self.revision.and_then(|version| version.stamp) else {
+        let Some(expected) = self.revision.filter(|version| version.stamp.is_some()) else {
             return false;
         };
-        self.open_for_probe()
-            .is_ok_and(|file| FileStamp::read(&file) == Some(expected))
+        self.open_for_probe().is_ok_and(|mut file| {
+            FileStamp::read(&file) == expected.stamp
+                && (!expected.same_tick
+                    || hash_snapshot(&mut file, PROJECT_LIMIT)
+                        .is_ok_and(|actual| actual.hash == expected.hash))
+        })
     }
 
     fn open_for_probe(&self) -> Result<fs::File, Failure> {
@@ -407,14 +435,14 @@ impl ProjectFile {
     ) -> Result<ProjectUpdate, Failure> {
         let mut file = self.open_for_probe()?;
         let stamp = FileStamp::read(&file);
-        if stamp.is_some() && self.revision.is_some_and(|version| version.stamp == stamp) {
+        if self
+            .revision
+            .is_some_and(|version| version.matches_stamp(stamp))
+        {
             self.observed = None;
             return Ok(ProjectUpdate::Current);
         }
-        if let Some(version) = self
-            .observed
-            .filter(|version| stamp.is_some() && version.stamp == stamp)
-        {
+        if let Some(version) = self.observed.filter(|version| version.matches_stamp(stamp)) {
             let revision = hex(version.hash);
             if !read || Some(revision.as_str()) == rejected {
                 return Ok(ProjectUpdate::Changed {
@@ -890,10 +918,7 @@ fn read_contents(
 
 fn read_snapshot(file: &mut fs::File, limit: usize) -> Result<(Vec<u8>, FileVersion), Failure> {
     let (bytes, stamp) = read_contents(file, limit)?;
-    let version = FileVersion {
-        stamp: stamp.filter(|_| supports_fast_version(file)),
-        hash: digest(&bytes),
-    };
+    let version = FileVersion::snapshot(file, stamp, digest(&bytes));
     Ok((bytes, version))
 }
 
@@ -917,10 +942,7 @@ fn hash_snapshot(file: &mut fs::File, limit: usize) -> Result<FileVersion, Failu
     if stamp != before {
         return Err(project_changed());
     }
-    Ok(FileVersion {
-        stamp: stamp.filter(|_| supports_fast_version(file)),
-        hash: hash.finalize().into(),
-    })
+    Ok(FileVersion::snapshot(file, stamp, hash.finalize().into()))
 }
 
 fn read_file(path: &Path, limit: usize) -> Result<Option<(Vec<u8>, FileVersion)>, Failure> {

@@ -1,13 +1,9 @@
-// A bound project has either a retry timer or one outstanding native request.
-// On a local volume with reliable file stamps, Rust waits through unchanged
-// checks. Always re-evaluate editor state before reading any changed contents.
+// A successful probe arms one native directory notification. Use a timed
+// retry only for unsupported volumes, a busy editor or a failed check.
 export function watchDesktopProject(signal:AbortSignal,
     probe:(fileId:string)=>Promise<boolean|undefined>,wait:(fileId:string)=>Promise<unknown>){
   let timer:ReturnType<typeof setTimeout>|undefined;
   let current:{id:string}|undefined;
-  function schedule(){
-    if(current&&!signal.aborted)timer=setTimeout(check,750);
-  }
   async function check(){
     timer=undefined;
     const file=current;
@@ -21,7 +17,7 @@ export function watchDesktopProject(signal:AbortSignal,
         try{await wait(file.id);}catch{return;}
       }
     }finally{
-      if(active())schedule();
+      if(active())timer=setTimeout(check,750);
     }
   }
   signal.addEventListener("abort",()=>clearTimeout(timer),{once:true});
@@ -29,6 +25,7 @@ export function watchDesktopProject(signal:AbortSignal,
     if(current?.id===fileId)return;
     current=fileId?{id:fileId}:undefined;
     clearTimeout(timer);
-    schedule();
+    // Let the current open/save finish binding before the initial probe.
+    if(current&&!signal.aborted)timer=setTimeout(check,0);
   };
 }

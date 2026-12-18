@@ -16,10 +16,10 @@ test("untitled boards have no disk timer and a native wait wakes just one fresh 
   t.mock.timers.tick(60000);
   assert.equal(timer.mock.callCount(),0);
   bind("one");
-  t.mock.timers.tick(500);
-  bind("one");
-  t.mock.timers.tick(250);
+  t.mock.timers.tick(0);
   await setImmediate();
+  assert.deepEqual(calls,["probe one","wait one"]);
+  bind("one");
   t.mock.timers.tick(60000);
   assert.deepEqual(calls,["probe one","wait one"]);
   assert.equal(timer.mock.callCount(),1);
@@ -27,7 +27,9 @@ test("untitled boards have no disk timer and a native wait wakes just one fresh 
   await setImmediate();
   assert.deepEqual(calls,["probe one","wait one","probe one"]);
   // A blocked editor or a filesystem without trusted stamps keeps retrying.
-  t.mock.timers.tick(750);
+  t.mock.timers.tick(749);
+  assert.equal(calls.length,3);
+  t.mock.timers.tick(1);
   await setImmediate();
   assert.equal(calls.length,4);
   bind(undefined);

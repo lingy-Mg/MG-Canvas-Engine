@@ -115,6 +115,22 @@ def verify_external_sync(page, project):
 
     original = project.read_bytes()
     notice = page.locator("#canvas-notice")
+    # ReadDirectoryChangesW must cover in-place writes as well as replacements.
+    def overwrite():
+        try:
+            project.write_bytes(encode("原地写入"))
+            return True
+        except PermissionError:
+            return False
+
+    wait_for(overwrite)
+    wait_for(lambda: read()["objects"][0]["label"] == "原地写入")
+    before_delete = read()
+    project.unlink()
+    expect(notice).to_contain_text("暂时无法读取磁盘工程")
+    assert read()["revision"] == before_delete["revision"]
+    replace(encode("删除后重建"))
+    wait_for(lambda: read()["objects"][0]["label"] == "删除后重建")
     initial = read()
     replace(b'{"document":')
     expect(notice).to_contain_text("外部工程内容无效")
@@ -126,6 +142,8 @@ def verify_external_sync(page, project):
     expect(notice).to_contain_text("当前操作结束后同步")
     assert read()["revision"] == initial["revision"]
     page.get_by_role("button", name="关闭设置").click()
+    # The notice from the previous reload can still be visible after closing.
+    wait_for(lambda: read()["revision"] != initial["revision"])
     expect(notice).to_contain_text("已同步外部修改")
     active = read()
     assert active["objects"][0]["label"] == "外部更新已载入"

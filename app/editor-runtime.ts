@@ -6807,6 +6807,7 @@ async function refreshDesktopProject(fileId:string){
       editor.openValidated(project.document,true);
     },assets);
     savedHint="已同步外部修改";showCanvasNotice(savedHint);
+    return accepted.kind==="current"&&accepted.watch;
   }finally{
     if(imageCache!==previews)previews.reset();
     workspace.inert=false;reopening=false;

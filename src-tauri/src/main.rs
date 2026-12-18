@@ -13,6 +13,8 @@ mod desktop_documents;
 #[cfg(windows)]
 mod desktop_project;
 #[cfg(windows)]
+mod desktop_project_watch;
+#[cfg(windows)]
 mod desktop_queue;
 #[cfg(windows)]
 mod desktop_recovery;
@@ -954,33 +956,6 @@ mod workbench {
         request: ProjectUpdateRequest,
     ) -> Result<Option<Value>, String> {
         let state = authorize(&webview)?;
-        if matches!(request, ProjectUpdateRequest::Wait) {
-            // Keep unchanged local files out of WebView2. Release the binding
-            // between checks and let the editor decide whether to read a change.
-            let windows = webview.state::<Workbenches>();
-            loop {
-                tokio::time::sleep(Duration::from_millis(750)).await;
-                if state.reset_binding.load(Ordering::Acquire)
-                    || !windows
-                        .get(webview.label())
-                        .is_some_and(|w| Arc::ptr_eq(&state, &w))
-                {
-                    return Ok(None);
-                }
-                let Ok(files) = state.files.try_lock() else {
-                    return Ok(None);
-                };
-                let Some(file) = files.current.as_ref().filter(|f| f.id == file_id).cloned() else {
-                    return Ok(None);
-                };
-                if !tokio::task::spawn_blocking(move || file.stamp_unchanged())
-                    .await
-                    .map_err(|error| error.to_string())?
-                {
-                    return Ok(None);
-                }
-            }
-        }
         let Ok(mut files) = state.files.try_lock() else {
             return Ok(None);
         };
@@ -992,6 +967,16 @@ mod workbench {
         else {
             return Ok(None);
         };
+        if matches!(request, ProjectUpdateRequest::Wait) {
+            // Register under the binding lock, but never hold it while waiting.
+            let watch = webview.state::<Workbenches>().watch_project(&state)?;
+            drop(files);
+            tokio::task::spawn_blocking(move || watch.wait(file))
+                .await
+                .map_err(|error| error.to_string())?
+                .map_err(|error| error.to_string())?;
+            return Ok(None);
+        }
         let (file, result) = tokio::task::spawn_blocking(move || {
             let result = match request {
                 ProjectUpdateRequest::Wait => unreachable!(),

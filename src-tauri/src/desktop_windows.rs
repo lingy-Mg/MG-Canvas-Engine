@@ -1,5 +1,6 @@
 use super::{
     desktop_project::{ProjectFile, ProjectLocation},
+    desktop_project_watch::{CancelWatch, ProjectWatch},
     desktop_queue::Queue,
     desktop_settings::{OpenMode, PreferenceChange, ProjectPreferences, ProjectSettings},
 };
@@ -80,6 +81,7 @@ struct Workbench {
     label: String,
     state: Arc<ProjectWindow>,
     project: Option<ProjectLocation>,
+    watch: Option<CancelWatch>,
 }
 
 #[derive(Default)]
@@ -116,6 +118,7 @@ impl Workbenches {
             label,
             state: Arc::default(),
             project: None,
+            watch: None,
         };
         self.windows
             .lock()
@@ -132,6 +135,18 @@ impl Workbenches {
             .iter()
             .find(|window| window.label == label)
             .map(|window| window.state.clone())
+    }
+
+    pub fn watch_project(&self, state: &Arc<ProjectWindow>) -> Result<ProjectWatch, String> {
+        let mut windows = self.windows.lock().unwrap();
+        let window = windows
+            .workbenches
+            .iter_mut()
+            .find(|w| Arc::ptr_eq(&w.state, state) && w.project.is_some())
+            .ok_or_else(|| closed_workbench().message)?;
+        let (watch, cancel) = ProjectWatch::new().map_err(|e| e.to_string())?;
+        window.watch = Some(cancel);
+        Ok(watch)
     }
 
     pub fn can_prewarm(&self) -> bool {
@@ -318,6 +333,9 @@ impl Workbenches {
             .iter_mut()
             .find(|window| window.label == label)
             .ok_or_else(closed_workbench)?;
+        // Saving can rename the same file ID. Dropping the registration also
+        // interrupts the old directory wait on reload, unbind and window removal.
+        window.watch = None;
         window.project = location.clone();
         if let Some(project) = location.filter(|_| active) {
             if windows.settings.remember(&project.path) {
