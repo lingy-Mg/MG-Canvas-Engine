@@ -42,21 +42,50 @@ for(const [index,fill] of ["#d40ad4","#a60eb8"].entries()){
 console.log(encodeProject(board,new AssetVault([asset])));
 """
 
+MIXED_FIXTURE = r"""
+import {cachePNG,cacheWidth,cacheHeight} from "./tests/fixtures/cache-images.ts";
+import {AssetVault} from "./features/image-assets.ts";
+import {encodeProject} from "./platform/project.ts";
+const board={id:"motion-bench",theme:"paper",schemaVersion:2,objects:{},order:[],assets:{}};
+const vault=new AssetVault();
+for(let i=0;i<8;i++){
+  const id="asset-"+i;
+  board.assets[id]=vault.add({meta:{id,mime:"image/png",pixelWidth:cacheWidth,pixelHeight:cacheHeight},bytes:cachePNG(i)});
+}
+const bytes=new TextEncoder().encode("A,B,C\n1,2,3\n4,5,6");
+board.assets.file=vault.add({meta:{id:"file",mime:"application/octet-stream",byteLength:bytes.length},bytes});
+const samples=Array.from({length:96},(_,i)=>[i*2,Math.round(22*Math.sin(i/9)),.5+.25*Math.sin(i/7)]);
+function put(o){board.objects[o.id]=o;board.order.push(o.id);}
+for(let i=0;i<2048;i++){
+  const x=(i%64)*260,y=Math.floor(i/64)*310;
+  put({id:"image-"+i,kind:"image",assetId:"asset-"+i%8,at:{x,y},width:240,height:146,rotation:0});
+  put({id:"file-"+i,kind:"attachment",assetId:"file",name:"sheet-"+i+".csv",at:{x,y:y+152},width:240,height:145,rotation:0});
+  put({id:"ink-"+i,kind:"ink",at:{x:x+18,y:y+70},baseWidth:6,color:"#263655",brushVersion:1,samples,
+    ...(process.argv.includes("pen")?{subpixel:true}:{})});
+}
+for(const [index,fill] of ["#d40ad4","#a60eb8"].entries()){
+  put({id:"drag-probe-"+index,kind:"shape",shape:"rect",at:{x:-1850+830*index,y:4200},width:710,height:550,
+    rotation:0,cornerRadius:4,fill,stroke:fill,label:""});
+}
+console.log(encodeProject(board,vault));
+"""
+
 GESTURE = """async ({kind,count,stall,stallAt}) => {
     const canvas=document.querySelector("#canvas"), box=canvas.getBoundingClientRect();
     const intervals=[], frame=()=>new Promise(requestAnimationFrame);
     const probe=window.probes?.["#d40ad4"];
     let prior=await frame();
     for(let i=0;i<count;i++){
-      const phase=i%24<12?1:-1, zoom=kind==="zoom";
+      const sweep=kind.endsWith("-sweep"),zoom=kind.startsWith("zoom");
+      const phase=sweep?(i%48<24?1:-1):(i%24<12?1:-1);
       if(kind.startsWith("drag")){
         const [x,y]=probe;
         canvas.dispatchEvent(new PointerEvent("pointermove",{bubbles:true,pointerType:"mouse",pointerId:1,buttons:1,
           clientX:box.left+x+8+Math.sin(i/7)*60,clientY:box.top+y+Math.cos(i/7)*38}));
       }else canvas.dispatchEvent(new WheelEvent("wheel",{
         bubbles:true,cancelable:true,ctrlKey:zoom,
-        clientX:box.left+box.width/2,clientY:box.top+box.height/2,
-        deltaX:zoom?0:phase*3,deltaY:zoom?(i%2===0?-24:24):phase*2
+        clientX:box.left+box.width*(sweep ? .31 : .5),clientY:box.top+box.height/2,
+        deltaX:zoom?0:phase*(sweep?50:3),deltaY:zoom?(sweep?-phase*32:i%2===0?-24:24):phase*(sweep?14:2)
       }));
       if(stall && i===stallAt){
         const resume=performance.now()+stall;
@@ -68,6 +97,8 @@ GESTURE = """async ({kind,count,stall,stallAt}) => {
 }"""
 
 TRACE = """() => {
+    // Fixed probe colors in both light and dark system configurations.
+    localStorage.setItem("mg-canvas:workspace-theme","light");
     window.paints=[];window.probes={};let timestamp;
     const raf=window.requestAnimationFrame;
     window.requestAnimationFrame=callback=>raf.call(window,at=>{
@@ -78,7 +109,7 @@ TRACE = """() => {
     const mark=(kind)=>{if(window.paints.at(-1)?.at!==timestamp)window.paints.push({at:timestamp,kind});};
     const fillRect=proto.fillRect, drawImage=proto.drawImage, fill=proto.fill;
     proto.fillRect=function(x,y,w,h){
-      if(window.paints.at(-1)?.at!==timestamp&&this.canvas.id==="canvas"&&this.getTransform().a===1&&this.getTransform().e===0&&this.getTransform().f===0)
+      if(window.paints.at(-1)?.at!==timestamp&&this.canvas.id==="canvas"&&this.getTransform().a===devicePixelRatio&&this.getTransform().e===0&&this.getTransform().f===0)
         mark(x===0&&y===0&&w===this.canvas.clientWidth&&h===this.canvas.clientHeight?"full":"damage");
       return fillRect.apply(this,arguments);
     };
@@ -88,17 +119,19 @@ TRACE = """() => {
     };
     proto.fill=function(){
       if(this.canvas.id==="canvas"&&(this.fillStyle==="#d40ad4"||this.fillStyle==="#a60eb8")){
-        const p=this.getTransform().transformPoint({x:355,y:275});window.probes[this.fillStyle]=[p.x,p.y];
+        const p=this.getTransform().transformPoint({x:355,y:275});window.probes[this.fillStyle]=[p.x/devicePixelRatio,p.y/devicePixelRatio];
       }
       return fill.apply(this,arguments);
     };
     if(off){
       const clear=off.fillRect;
       off.fillRect=function(x,y,w,h){
-        if(this.getTransform().a===1&&this.getTransform().e===0&&this.getTransform().f===0&&
-          x===0&&y===0&&w===this.canvas.width&&h===this.canvas.height)window.cacheBuilds++;
-        else if(this.getTransform().a===1&&this.getTransform().e===0&&this.getTransform().f===0&&
-          (w===this.canvas.width||h===this.canvas.height))window.cacheStrips++;
+        const t=this.getTransform();
+        if(t.e===0&&t.f===0&&t.a===t.d){
+          const fullX=Math.abs(w*t.a-this.canvas.width)<1.01,fullY=Math.abs(h*t.d-this.canvas.height)<1.01;
+          if(x===0&&y===0&&fullX&&fullY)window.cacheBuilds++;
+          else if(fullX||fullY)window.cacheStrips++;
+        }
         return clear.apply(this,arguments);
       };
     }
@@ -256,6 +289,99 @@ def check_camera(page):
     print(json.dumps({"fast_pan_uncovered_strips": strips,"zoom_cache_rebuilds": rebuilds}), flush=True)
 
 
+def check_layer(page):
+    # Leave the upper probe stationary. Move all 6145 lower objects beneath it.
+    canvas = page.locator("#canvas")
+    page.wait_for_timeout(250)
+    box = canvas.bounding_box()
+    probes = page.evaluate("window.probes")
+    first, second = [(box["x"]+x, box["y"]+y) for x, y in
+                     [probes["#d40ad4"], probes["#a60eb8"]]]
+    page.mouse.click(*first)
+    page.keyboard.press("Control+a")
+    page.keyboard.down("Shift")
+    page.mouse.click(*second)
+    page.keyboard.up("Shift")
+    page.mouse.move(*first)
+    page.mouse.down()
+    page.evaluate("window.paints=[]")
+    page.mouse.move(*second, steps=6)
+    page.evaluate("() => new Promise(requestAnimationFrame)")
+    assert page.evaluate("window.paints.some(p=>p.kind==='bitmap')")
+    colors = canvas.evaluate("""(c,points)=>points.map(([x,y])=>Array.from(c.getContext('2d')
+        .getImageData(x*devicePixelRatio,y*devicePixelRatio,1,1).data.slice(0,3)))""",
+        [probes["#d40ad4"], probes["#a60eb8"]])
+    assert colors[0] != [212, 10, 212] and colors[1] == [166, 14, 184], colors
+    page.keyboard.press("Escape")
+    page.mouse.up()
+    page.mouse.click(20, 300)
+    expect(page.locator("#undo")).to_be_disabled()
+    print(json.dumps({"drag_below_foreground": colors}), flush=True)
+
+
+def check_smooth(page):
+    page.locator("#diagnostics-toggle").click()
+    switch = page.locator("#smooth-zoom")
+    expect(switch).not_to_be_checked()
+    switch.click()
+    expect(switch).to_be_checked()
+    page.locator("#view-settings-close").click()
+    assert page.evaluate("localStorage.getItem('mg-canvas:workspace-smooth-zoom')") == "on"
+    # Fixed total input over a continuous burst. Zoom must stop and retain the exact target.
+    bursts = page.evaluate("""async () => {
+        const canvas=document.querySelector('#canvas'),box=canvas.getBoundingClientRect();
+        const tick=()=>new Promise(requestAnimationFrame),bursts=[];
+        const read=()=>parseFloat(document.querySelector('#zoom-read').textContent);
+        for(const deltaY of [-32,32]){
+            window.paints=[];window.cacheBuilds=0;
+            const values=[read()];
+            for(let i=0;i<12;i++){
+                canvas.dispatchEvent(new WheelEvent("wheel",{bubbles:true,cancelable:true,ctrlKey:true,deltaY,
+                  clientX:box.x+box.width*.38,clientY:box.y+box.height*.47}));
+                await tick();values.push(read());
+            }
+            await new Promise(resolve=>setTimeout(resolve,400));
+            const frames=window.paints.filter(p=>p.kind==='bitmap');
+            const gaps=frames.slice(1).map((p,i)=>p.at-frames[i].at);
+            bursts.push({values:[...values,read()],builds:window.cacheBuilds,frames:frames.length,
+                         max_ms:Math.round(Math.max(0,...gaps)*10)/10});
+        }
+        return bursts;
+    }""")
+    for burst, start, end in zip(bursts, [5, 16], [16, 5]):
+        values = burst["values"]
+        assert values[0] == start and values[-1] == end and len(set(values)) > 2, burst
+        assert values == sorted(values, reverse=start > end), burst
+    print(json.dumps({"smooth_zoom": bursts}), flush=True)
+    # New input and loss of focus must take immediate control of the current view.
+    read = page.locator("#zoom-read")
+    for interrupt in ["blur", "pan"]:
+        before = page.evaluate("""reason => {
+            document.querySelector('#zoom-in').click();
+            if(reason==='blur') window.dispatchEvent(new Event("blur"));
+            else document.querySelector('#canvas').dispatchEvent(new WheelEvent("wheel",
+                {bubbles:true,cancelable:true,deltaY:5}));
+            return document.querySelector('#zoom-read').textContent;
+        }""", interrupt)
+        page.wait_for_timeout(250)
+        expect(read).to_have_text(before)
+    page.emulate_media(reduced_motion="reduce")
+    page.evaluate("""async () => {
+        const tick=()=>new Promise(requestAnimationFrame);
+        await tick();await tick();
+        window.paints=[];
+        for(let i=0;i<4;i++) document.querySelector('#zoom-in').click();
+        await tick();await tick();
+    }""")
+    expect(read).to_have_text("12%")
+    page.wait_for_timeout(250)
+    assert page.evaluate("window.paints.filter(p=>p.kind==='bitmap').length") <= 1
+    expect(page.locator("#undo")).to_be_disabled()
+    page.reload()
+    page.locator("#diagnostics-toggle").click()
+    expect(switch).to_be_checked()
+
+
 def observe_refresh(page):
     timing = page.evaluate("""async () => {
         const next=()=>new Promise(requestAnimationFrame),intervals=[];
@@ -279,6 +405,8 @@ def measure(page, label, action, count):
         first, second = [[origin["x"] + p[0], origin["y"] + p[1]] for p in
                          [probes["#d40ad4"], probes["#a60eb8"]]]
         page.mouse.click(*first)
+        if action == "drag-all":
+            page.keyboard.press("Control+a")
         if action == "drag-multi":
             page.keyboard.down("Shift")
             page.mouse.click(*second)
@@ -286,14 +414,22 @@ def measure(page, label, action, count):
         page.wait_for_timeout(180)
         page.mouse.move(*first)
         page.mouse.down()
-    else:
+    elif not action.endswith("-sweep"):
         page.evaluate(GESTURE, {"kind": action, "count": 16})
     page.evaluate("() => { window.paints=[];window.cacheBuilds=0; }")
     page.evaluate(GESTURE, {"kind": action, "count": count})
     paints, builds = page.evaluate("() => [window.paints,window.cacheBuilds]")
     if drag:
-        assert page.evaluate("window.probes")["#d40ad4"] != probes["#d40ad4"], action
-    if drag:
+        if action == "drag-all":
+            # Raster dragging need not paint a vector probe. Read a pixel outside the timed section.
+            moved = page.locator("#canvas").evaluate("""(canvas,[x,y,n])=>{
+                const dx=8+Math.sin((n-1)/7)*60,dy=Math.cos((n-1)/7)*38,dpr=devicePixelRatio;
+                const [r,g,b]=canvas.getContext("2d").getImageData((x+dx)*dpr,(y+dy)*dpr,1,1).data;
+                return r>175&&g<60&&b>175;
+            }""", [*probes["#d40ad4"], count])
+            assert moved, action
+        else:
+            assert page.evaluate("window.probes")["#d40ad4"] != probes["#d40ad4"], action
         page.keyboard.press("Escape")
         page.mouse.up()
         page.mouse.click(20, 300)
@@ -326,19 +462,29 @@ def main():
     parser.add_argument("--check-trace", action="store_true")
     parser.add_argument("--screenshot", type=Path)
     parser.add_argument("--drag", action="store_true")
+    parser.add_argument("--mixed", action="store_true", help="2048 each of handwriting, images and CSV attachments")
+    parser.add_argument("--pen", action="store_true", help="Use the current subpixel pen format for mixed-board ink")
+    parser.add_argument("--dpr", type=float, default=1, help="Emulated device pixel ratio")
+    parser.add_argument("--check-smooth", action="store_true")
+    parser.add_argument("--check-layer", action="store_true", help="Check a large mixed selection underneath a stationary shape")
+    parser.add_argument("--sweep", action="store_true", help="Also pan across the viewport and zoom 10x and back in 48-frame cycles")
     parser.add_argument("--check-cap", action="store_true")
     parser.add_argument("--check-camera", action="store_true")
     parser.add_argument("--headed", action="store_true", help="Use a visible Chrome window on the primary display.")
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
-    board = subprocess.check_output(["node", "--input-type=module", "-e", FIXTURE], cwd=root)
+    if (args.pen or args.check_layer) and not args.mixed:
+        parser.error("--pen and --check-layer require --mixed")
+    board = subprocess.check_output(["node", "--input-type=module", "-e", MIXED_FIXTURE if args.mixed else FIXTURE,
+                                     *(["pen"] if args.pen else [])], cwd=root)
     document = json.loads(board)["document"]
-    print(json.dumps({"objects": len(document["order"]), "viewport": [1280, 800], "dpr": 1}), flush=True)
+    print(json.dumps({"objects": len(document["order"]), "viewport": [1280, 800], "dpr": args.dpr,
+                      "subpixel_pen": args.pen}), flush=True)
     launch_args = ["--window-position=60,70", "--window-size=1450,990"] if args.headed else []
     with sync_playwright() as pw, pw.chromium.launch(channel="chrome", headless=not args.headed, args=launch_args) as browser:
         for run in range(args.runs):
             for preview in args.previews[::1 if run % 2 == 0 else -1]:
-                with browser.new_context(viewport={"width": 1280, "height": 800}, device_scale_factor=1) as context:
+                with browser.new_context(viewport={"width": 1280, "height": 800}, device_scale_factor=args.dpr, reduced_motion="no-preference") as context:
                     page = context.new_page()
                     page.add_init_script("(" + TRACE + ")()")
                     page.goto(preview.resolve().as_uri())
@@ -371,7 +517,14 @@ def main():
                     if profiler:
                         profiler.send("Profiler.enable")
                         profiler.send("Profiler.start")
-                    for kind in ("pan", "zoom", "drag-single", "drag-multi") if args.drag else ("pan", "zoom"):
+                    gestures = ["pan", "zoom"]
+                    if args.sweep:
+                        gestures.extend(["pan-sweep", "zoom-sweep"])
+                    if args.drag:
+                        gestures.extend(["drag-single", "drag-multi"])
+                        if args.mixed:
+                            gestures.append("drag-all")
+                    for kind in gestures:
                         print(json.dumps({"run": run + 1, "meter_hidden": args.hide_meter,
                                           **measure(page, preview.name, kind, args.frames)}), flush=True)
                     if profiler:
@@ -390,8 +543,12 @@ def main():
                         check_stall(page, args.screenshot, args.check_trace)
                     if args.check_camera:
                         check_camera(page)
+                    if args.check_layer:
+                        check_layer(page)
                     if args.check_cap:
                         check_cap(page)
+                    if args.check_smooth:
+                        check_smooth(page)
 
 
 if __name__ == "__main__":

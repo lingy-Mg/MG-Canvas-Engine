@@ -7,7 +7,7 @@ import { alignmentBounds,mergeBounds,projectGeometry,sectionsBehind } from "./bo
 import {connectorLabelPlacements,hasConnectorLabel,labelIndexBounds,placeConnectorLabels} from "./connector-labels.ts";
 import {DragAlignment} from "../session/drag-alignment.ts";
 import {planBoardMove} from "./section-move.ts";
-import type {ObjectCopies} from "../session/transform.ts";
+import type {MovePlan,ObjectCopies} from "../session/transform.ts";
 import type { DrawGroup,Scene } from "./board.ts";
 import type {PaintedTopic} from "./mindmap-motion.ts";
 import {SceneGrid} from "./spatial-grid.ts";
@@ -313,6 +313,32 @@ export class SceneProjection {
     const doc=this.doc;
     return new DragAlignment(source,viewport,zoom,(near,strips)=>this.doc===doc?this.alignmentTargets(near,strips,excluded,audit):[]);
   }
+  /** Split a contiguous run of freely moving objects from its static surroundings.
+   * Backdrop-dependent drawing and connector routing still use the live projection. */
+  translationLayer(plan:MovePlan){
+    const {movers,connectors}=plan,{doc}=this;
+    if(!movers.length||connectors.length||this.visibleLabels)return;
+    const independent=(item:BoardObject)=>item.kind==="ink"||item.kind==="image"||item.kind==="attachment"||
+      item.kind==="shape"&&!item.content&&item.fill!=="transparent";
+    const ids=new Set<Id>(),foreground=new Set<Id>(),groups:DrawGroup[]=[];
+    let first=doc.order.length,last=-1;
+    for(const item of movers){
+      if(item!==doc.objects[item.id]||this.hidden.has(item.id)||this.adjacency.has(item.id)||!independent(item))return;
+      const rank=this.rank.get(item.id),group=this.identity.get(item.id);
+      if(rank===undefined||!group)return;
+      first=Math.min(first,rank);last=Math.max(last,rank);
+      ids.add(item.id);groups.push(group);
+    }
+    for(let i=first;i<doc.order.length;i++){
+      const id=doc.order[i],item=doc.objects[id];
+      // Sections always paint below regular objects regardless of document rank.
+      if(ids.has(id)||this.hidden.has(id)||item.kind==="section")continue;
+      if(i<last||!independent(item))return;
+      foreground.add(id);
+    }
+    return {ids,groups,foreground};
+  }
+
   prepareCopyDrag(copies:ObjectCopies,viewport:Rect,zoom:number){
     const items=[...copies.objects.values()];
     const plan={movers:items.filter(item=>item.kind!=="connector"),connectors:items.filter(item=>item.kind==="connector")};

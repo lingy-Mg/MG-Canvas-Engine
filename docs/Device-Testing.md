@@ -76,3 +76,11 @@ pwsh -File scripts/check-installed-desktop.ps1 -Installer "安装包路径.exe" 
 ## 视口性能复验
 
 运行 `npm run build` 后，执行 `node scripts/bench-viewport.mjs` 测量视口查询耗时、对象访问次数和绘制顺序。执行 `python scripts/bench-overview.py dist/Canvas-M5BE-Preview.html --runs 1` 测量 Chrome 在 5% 缩放下的平移和缩放。加 `--check-camera` 可核对平移和缩放后的缓存与画面。
+
+用下面的命令在 1280 × 800、3 倍像素比下复验大画板。样例含 2048 笔手写、2048 个图片实例（复用 8 张 PNG）、2048 个 CSV 附件和两个定位图形。加 `--pen` 使用当前手写笔的亚像素格式。
+
+```powershell
+python -B scripts/bench-overview.py dist/Canvas-M5BE-Preview.html --mixed --pen --dpr 3 --runs 1 --frames 96 --drag --sweep --hide-meter --check-camera --check-layer --check-smooth
+```
+
+短距离平移和缩放会先预热。`--sweep` 还会跨视口平移并往返缩放约 10 倍。对比时把旧版 HTML 作为第一个参数放在新版路径前，去掉三个 `--check-*` 参数，使用 `--runs 2` 交替执行。查看帧间隔的第 95 百分位、最长间隔和超过 25 毫秒的次数。浏览器记录的是画布更新节奏，桌面端还需用实体触控板和手写笔验收。

@@ -10,6 +10,7 @@ const catalog=[
     {title:"画布操作",items:[
       {id:"navigation",label:"显示选择和平移工具",terms:"底栏 导航 手指",only:["android"]},
       {id:"wheel",label:"滚动行为",terms:"鼠标 滚轮 触摸板 触控板 平移画布 缩放画布 捏合 zoom",hint:"捏合或按住 Ctrl 滚动始终缩放画布。"},
+      {id:"smoothZoom",label:"平滑缩放",terms:"缩放 平滑 滚轮 捏合 缓动 zoom",hint:"滚轮、触摸板和缩放按钮逐渐改变倍率。减少动效时暂停。"},
       {id:"snap",label:"拖动吸附",terms:"拖拽 对齐 等距 辅助线 边缘 中心线 shift alt option",hint:"按住 Shift 只吸附中心线，按住 Alt 暂停吸附。"},
       {id:"placement",label:"放置预览",terms:"浅淡 标准 清晰 关闭 透明度",hint:"调整新元素跟随指针移动时的预览效果。"},
     ]},

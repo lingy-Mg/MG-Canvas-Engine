@@ -18,6 +18,7 @@ test("settings expose only the controls available on the current surface",()=>{
     for(const id of ["theme","wheel","snap","placement","grid","motion","performance","pressure","shortcuts","latex","styles","doubleClick","keepEmpty"])
       assert.ok(ids.includes(id),surface+" "+id);
     assert.deepEqual(results(surface,"点阵"),["grid"]);
+    assert.deepEqual(results(surface,"平滑缩放"),["smoothZoom"]);
     assert.deepEqual(results(surface,"过渡 动画"),["motion"]);
     for(const id of ["startup","openMode","icons","thumbnails","saveMode","drafts","name"])
       assert.equal(ids.includes(id),surface==="windows",surface+" "+id);
@@ -59,6 +60,13 @@ test("canvas switches restore legacy values, sync without echo and tolerate unav
   const grids:boolean[]=[];
   Object.defineProperty(globalThis,"window",{configurable:true,value:host});
   try{
+    const zoom:boolean[]=[];
+    bindCanvasSwitch(ui,lifetime.signal,"smooth-zoom",on=>zoom.push(on));
+    assert.equal(ui.control("smooth-zoom").read()["aria-checked"],false);
+    ui.dispatch("smooth-zoom","click",new Event("click"));
+    assert.equal(ui.control("smooth-zoom").read()["aria-checked"],true);
+    storage("mg-canvas:workspace-smooth-zoom","off");
+    assert.deepEqual(zoom,[false,true,false]);
     bindCanvasSwitch(ui,lifetime.signal,"canvas-grid",on=>grids.push(on));
     for(const id of ["settings-drag-snap","show-android-navigation"] as const){
       bindCanvasSwitch(ui,lifetime.signal,id,()=>{});
@@ -73,7 +81,7 @@ test("canvas switches restore legacy values, sync without echo and tolerate unav
     lifetime.abort();
     storage("mg-canvas:workspace-grid","off");
     assert.deepEqual(grids,[true,false,true]);
-    assert.deepEqual(writes,["mg-canvas:workspace-drag-snap=off","mgcanvas.android.showNavigation=false","mg-canvas:workspace-grid=off"]);
+    assert.deepEqual(writes,["mg-canvas:workspace-smooth-zoom=on","mg-canvas:workspace-drag-snap=off","mgcanvas.android.showNavigation=false","mg-canvas:workspace-grid=off"]);
   }finally{
     lifetime.abort();
     Reflect.deleteProperty(globalThis,"window");

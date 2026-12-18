@@ -205,7 +205,7 @@ export class EditorSession {
   get draggingCopies():boolean{return this.gesture?.kind==="pending"&&this.gesture.action==="drag"&&this.gesture.copy===true;}
   get dragTranslation():{plan:MovePlan;delta:Point}|undefined{
     const g=this.gesture;
-    if(g?.kind==="pending"&&g.drag&&!g.copy&&g.delta&&this.preview?.objects.size)return {plan:g.drag.plan,delta:g.delta};
+    if(g?.kind==="pending"&&g.drag&&!g.copy&&g.delta&&(g.delta.x||g.delta.y)&&this.preview)return {plan:g.drag.plan,delta:g.delta};
   }
   get alignmentGuides(){return this.gesture?.kind==="pending"?this.gesture.drag?.alignment?.guides:undefined;}
   get alignmentBypassed(){return this.gesture?.kind==="pending"&&this.gesture.bypass===true;}
@@ -769,6 +769,13 @@ export class EditorSession {
       const delta=gridPoint(alignment?.resolve(raw,bypass,snap)??raw);
       if(!modified&&g.delta?.x===delta.x&&g.delta.y===delta.y&&priorGuides===alignment?.guides)return;
       g.delta=delta;
+      // A cached drag only needs the displacement. Materialize the immutable
+      // snapshot on demand for geometry consumers or once at commit.
+      if(!copies&&!this.locked.size&&!plan.connectors.length&&plan.movers.length>=120){
+        let moved:ReturnType<typeof moveObjects>|undefined;
+        this.preview={ids:g.dragIds,get objects(){return moved??=moveObjects(plan,delta);}};
+        this.emit();return;
+      }
       const objects=moveObjects(plan,delta);
       if(copies){
         // Fully bound connectors without bends follow their copied endpoints and

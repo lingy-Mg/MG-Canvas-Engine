@@ -2,6 +2,7 @@ import type {WorkspaceUI} from "./react/workspace-ui.ts";
 
 // Keep the existing snap and Android navigation encodings for installed workspaces.
 const switches={
+  "smooth-zoom":{key:"mg-canvas:workspace-smooth-zoom",initial:false,on:"on",off:"off"},
   "canvas-grid":{key:"mg-canvas:workspace-grid",initial:true,on:"on",off:"off"},
   "reduce-motion":{key:"mg-canvas:workspace-reduce-motion",initial:false,on:"on",off:"off"},
   "settings-drag-snap":{key:"mg-canvas:workspace-drag-snap",initial:false,on:"on",off:"off"},

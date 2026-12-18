@@ -61,6 +61,8 @@ function drawFormula(c:CanvasRenderingContext2D,f:Formula,x:number,baseline:numb
 type BoxPrimitive=Extract<Primitive,{kind:"box"}>;
 type BitmapLookup=(assetId:string,owner:string,box:Box)=>CanvasImageSource|undefined;
 type OverviewInk=Readonly<{step:number;points:readonly InkPoint[];minRadius:number;maxRadius:number}>;
+// Immutable world samples at a given tolerance are identical across backing surfaces.
+const overviewInk=new WeakMap<readonly InkPoint[],readonly OverviewInk[]>();
 type InkPath={ox:number;oy:number;width?:number;body:Path2D;halo?:Path2D};
 
 export function traceInk(path:CanvasPath,points:readonly InkPoint[],ox:number,oy:number,width:number|undefined,pad=0){
@@ -147,11 +149,28 @@ export class CanvasView {
   private labels=new NodeLabelPainter();
   private readonly cardPlaceholders:boolean;
   private readonly overviewDetail:boolean;
+  private readonly dragOutlines=new WeakMap<Scene,{zoom:number;path:Path2D;bounds:Rect;origin:Point}>();
+  private dragOutline(scene:Scene,zoom:number){
+    const old=this.dragOutlines.get(scene);
+    if(old?.zoom===zoom)return old;
+    // The array of committed groups is immutable for a rigid drag. Build one
+    // path in CSS units and move it with the content on subsequent frames.
+    const path=new Path2D(),origin=scene[0].bounds.min;
+    let bounds=scene[0].bounds;
+    for(const group of scene){
+      const {min,max}=group.bounds;
+      path.rect((min.x-origin.x)*zoom-4,(min.y-origin.y)*zoom-4,(max.x-min.x)*zoom+8,(max.y-min.y)*zoom+8);
+      bounds=mergeBounds(bounds,group.bounds);
+    }
+    const value={zoom,path,bounds,origin};
+    this.dragOutlines.set(scene,value);
+    return value;
+  }
   private readonly deferSectionTitles:boolean;
   private backgroundGrid:boolean;
   private detailScale=Infinity;
   private inkStep=0;
-  private overviewInk=new WeakMap<readonly InkPoint[],readonly OverviewInk[]>();
+  private readonly motionPreview:boolean;
   private inkPaths=new WeakMap<readonly InkPoint[],InkPath>();
   private readonly cacheOverviewPaths=typeof Path2D!=="undefined"&&typeof Path2D.prototype.roundRect==="function";
   private overviewBoxPaths=new Map<string,Path2D>();
@@ -179,7 +198,8 @@ export class CanvasView {
   private height=1;
   private readonly transparentBackground:boolean;
   private readonly fileFrame?:FileFrameLookup;
-  constructor(canvas:HTMLCanvasElement|OffscreenCanvas,options:{cardPlaceholders?:boolean;overviewDetail?:boolean;deferSectionTitles?:boolean;backgroundGrid?:boolean;transparentBackground?:boolean;fileFrame?:FileFrameLookup}={}) {
+  constructor(canvas:HTMLCanvasElement|OffscreenCanvas,options:{cardPlaceholders?:boolean;overviewDetail?:boolean;motionPreview?:boolean;deferSectionTitles?:boolean;backgroundGrid?:boolean;transparentBackground?:boolean;fileFrame?:FileFrameLookup}={}) {
+    this.motionPreview=Boolean(options.motionPreview);
     this.fileFrame=options.fileFrame;
     const ctx=canvas.getContext("2d") as CanvasRenderingContext2D|null;
     if (!ctx) throw new Error("Canvas 2D unavailable");
@@ -208,12 +228,13 @@ export class CanvasView {
     if (this.canvas.width!==w) this.canvas.width=w;
     if (this.canvas.height!==h) this.canvas.height=h;
   }
-  draw(scene:Scene,camera:Camera,selected:readonly string[]=[],marquee?:Rect,bitmap?:BitmapLookup,editing?:{objectId:string;topicId?:string;cell?:CellAddress;card?:boolean},flow?:FlowDecor,mind?:MindDecor,resize?:Box & {kind?:string;outline?:Box},draft?:InkGeometry|readonly InkGeometry[],vector?:PathDecor,guides?:readonly AlignmentGuide[],motion?:ReadonlyMap<string,MotionPaint>,reuse?:{damage?:Rect;outlineGroup?:(id:string)=>string|undefined;content?:(context:CanvasRenderingContext2D)=>Scene}) {
+  draw(scene:Scene,camera:Camera,selected:readonly string[]=[],marquee?:Rect,bitmap?:BitmapLookup,editing?:{objectId:string;topicId?:string;cell?:CellAddress;card?:boolean},flow?:FlowDecor,mind?:MindDecor,resize?:Box & {kind?:string;outline?:Box},draft?:InkGeometry|readonly InkGeometry[],vector?:PathDecor,guides?:readonly AlignmentGuide[],motion?:ReadonlyMap<string,MotionPaint>,reuse?:{damage?:Rect;selectionCamera?:Camera;outlineGroup?:(id:string)=>string|undefined;content?:(context:CanvasRenderingContext2D)=>Scene}) {
     const c=this.ctx,r=this.ratio,w=this.width,h=this.height,z=camera.zoom,o=camera.offset,palette=canvasThemes[this.theme];
     this.pixelsPerUnit=z*r;this.pixelOriginX=o.x*r;this.pixelOriginY=o.y*r;
     const detailScale=this.overviewDetail?z:Infinity;
     // Quantize the tolerance so pan and nearby wheel positions reuse the same samples.
-    this.inkStep=this.overviewDetail&&this.pixelsPerUnit<1?2**Math.floor(Math.log2(.8/this.pixelsPerUnit)):0;
+    const inkScale=this.motionPreview?z:this.pixelsPerUnit;
+    this.inkStep=this.overviewDetail&&inkScale<1?2**Math.floor(Math.log2(.8/inkScale)):0;
     c.setTransform(r,0,0,r,0,0);
     const damage=reuse?.damage;
     if(damage){
@@ -337,11 +358,19 @@ export class CanvasView {
     const multiple=selected.length+(mind?.range?.length??0)>1;
     if(selected.length||marquee||multiple){
       c.setTransform(r,0,0,r,0,0);c.setLineDash([]);c.lineWidth=1.25;
-      const ids=resize?undefined:new Set(selected);
-      let bounds:Rect|undefined;
+      const selectionCamera=reuse?.selectionCamera??camera;
+      const batch=reuse?.selectionCamera&&!resize&&!marquee&&!reuse.outlineGroup&&selected.length>1&&
+        selected.length===scene.length&&typeof Path2D!=="undefined"?this.dragOutline(scene,z):undefined;
+      const ids=resize||batch?undefined:new Set(selected);
+      let bounds=batch?.bounds;
+      if(batch){
+        const origin=worldToScreen(batch.origin,selectionCamera);
+        c.save();c.translate(origin.x,origin.y);
+        c.strokeStyle=palette.accentMuted;c.stroke(batch.path);c.restore();
+      }
       const units=reuse?.outlineGroup&&ids?.size?new Map<string,Rect>():undefined;
       const outline=(rect:Rect)=>{
-        const a=worldToScreen(rect.min,camera),b=worldToScreen(rect.max,camera);
+        const a=worldToScreen(rect.min,selectionCamera),b=worldToScreen(rect.max,selectionCamera);
         c.strokeStyle=multiple?palette.accentMuted:palette.accent;
         c.strokeRect(a.x-4,a.y-4,b.x-a.x+8,b.y-a.y+8);
       };
@@ -364,7 +393,7 @@ export class CanvasView {
         for(const topic of mind?.range??[])bounds=mergeBounds(bounds,boxBounds(topic));
       }
       if(bounds){
-        const a=worldToScreen(bounds.min,camera),b=worldToScreen(bounds.max,camera);
+        const a=worldToScreen(bounds.min,selectionCamera),b=worldToScreen(bounds.max,selectionCamera);
         selectionFrame={min:{x:a.x-7,y:a.y-7},max:{x:b.x+7,y:b.y+7}};
         c.strokeStyle=palette.accent;c.setLineDash([4,3]);
         c.strokeRect(selectionFrame.min.x,selectionFrame.min.y,b.x-a.x+14,b.y-a.y+14);c.setLineDash([]);
@@ -556,13 +585,13 @@ export class CanvasView {
       }
       c.stroke();c.restore();
     } else if(item.kind==="ink"){
-      // Reproduce current handwriting with the same positions and radii as the
-      // live preview. At overview scales cache its exact immutable vector path.
-      const overview=item.subpixel?undefined:this.inkOverview(item.points);
-      // The midpoint radius differs by at most .3 backing pixels at this zoom.
-      const width=overview&&(overview.maxRadius-overview.minRadius)*this.pixelsPerUnit<=.6?
+      // Only temporary interaction layers simplify pen input in CSS pixels.
+      // The live stroke and final paint retain every subpixel and pressure sample.
+      const overview=item.subpixel&&!this.motionPreview?undefined:this.inkOverview(item.points);
+      const scale=this.motionPreview?this.detailScale:this.pixelsPerUnit;
+      const width=overview&&(overview.maxRadius-overview.minRadius)*scale<=.6?
         overview.minRadius+overview.maxRadius:undefined;
-      this.drawInk(overview?.points??item.points,item.color,item.highlighter,item.subpixel,width,true);
+      this.drawInk(overview?.points??item.points,item.color,item.highlighter,item.subpixel,width,!this.motionPreview);
     } else if(item.kind==="image"||item.kind==="textBlock"){
       const b=item.box,w=b.width,h=b.height;
       const detail=item.kind==="textBlock"&&item.fontSize*this.detailScale>=readableText;
@@ -694,7 +723,7 @@ export class CanvasView {
   private inkOverview(points:readonly InkPoint[]):OverviewInk|undefined{
     const step=this.inkStep;
     if(!step||points.length<3)return;
-    const cached=this.overviewInk.get(points);
+    const cached=overviewInk.get(points);
     const match=cached?.find(entry=>entry.step===step);if(match)return match;
     let last=points[0];
     let min=last.radius,max=min;
@@ -707,7 +736,7 @@ export class CanvasView {
       }
     }
     const result={step,points:reduced,minRadius:min,maxRadius:max};
-    this.overviewInk.set(points,cached?[result,cached[0]]:[result]);
+    overviewInk.set(points,cached?[result,cached[0]]:[result]);
     return result;
   }
   private drawInk(points:readonly InkPoint[],color:string,highlighter=false,subpixel=false,centerlineWidth?:number,committed=false){
