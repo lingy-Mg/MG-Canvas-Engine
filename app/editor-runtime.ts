@@ -82,7 +82,7 @@ import { cornerPoint,hitResizeHandle,hitResizeSide,hitRotationHandle,isResizeSid
 import type { BoxHandle } from "../session/resize.ts";
 import {hitTextWidthGrip,textWidthCursor} from "../session/text-width.ts";
 import { CanvasView } from "../renderers/canvas2d/canvas.ts";
-import { CameraRaster } from "../renderers/canvas2d/camera-raster.ts";
+import { CameraRaster,sharpObjects } from "../renderers/canvas2d/camera-raster.ts";
 import { FrameMeter } from "./frame-meter.ts";
 import { FrameTrace } from "./frame-trace.ts";
 import { FramePace,frameRate } from "./frame-pace.ts";
@@ -416,8 +416,45 @@ const foregroundRaster=new CameraRaster("foreground",filesOnCanvas.frame);
 const marqueeRasterKey=Symbol("marquee");
 let interactionRasterKey:MovePlan|typeof marqueeRasterKey|undefined;
 let translationCandidates:{doc:BoardDocument;plan:MovePlan;visibility:number;layer:ReturnType<SceneProjection["translationLayer"]>}|undefined;
+type DragPreparation={ids:readonly Id[];doc:BoardDocument;camera:Camera;visibility:number;frame?:number;
+  setup?:DragSetup;layer?:ReturnType<SceneProjection["translationLayer"]>};
+let preparedDrag:DragPreparation|undefined;
 function clearInteractionRaster(){
+  if(preparedDrag?.frame!==undefined)cancelAnimationFrame(preparedDrag.frame);
+  preparedDrag=undefined;
   stationaryRaster.clear();dragRaster.clear();foregroundRaster.clear();interactionRasterKey=undefined;
+}
+// Prepare only immutable selections. The real drag takes ownership of the
+// same layer and finishes any remaining batches if input arrives early.
+function prepareSelectedLayer(ids:readonly Id[]){
+  if(preparedDrag||ids.length<120||typeof OffscreenCanvas==="undefined")return;
+  const {doc,camera,visibilityRevision:visibility}=editor;
+  const job:DragPreparation={ids,doc,camera,visibility};
+  preparedDrag=job;
+  function next(){
+    job.frame=undefined;
+    if(preparedDrag!==job||lifetime.signal.aborted)return;
+    if(editor.selectedIds!==ids||editor.doc!==doc||editor.camera!==camera||editor.visibilityRevision!==visibility||
+      editor.busy&&!editor.draggingObjects||motion.active||scenePatch.size||viewportPaused||repaintMain){clearInteractionRaster();return;}
+    const until=performance.now()+3;
+    if(!job.setup){
+      // Don't run section membership or connector routing speculatively.
+      if(ids.some(id=>!["image","ink","attachment","shape"].includes(doc.objects[id]?.kind)))return;
+      const region={min:screenToWorld({x:0,y:0},camera),max:screenToWorld({x:width,y:height},camera)};
+      const setup=projector.prepareDrag(ids,region,camera.zoom);
+      const layer=projector.translationLayer(setup.plan);
+      if(!layer||layer.ids.size!==ids.length)return;
+      job.setup=setup;job.layer=layer;
+      cameraRaster.clear();
+      if(priorPaint?.snapshot&&ids.length===doc.order.length)return;
+    }
+    const layer=job.layer!;
+    if(!dragRaster.paint(camera,width,height,ratio,activeTheme,region=>
+      projector.query(region).filter(group=>layer.ids.has(group.id)),id=>imageCache.get(id),false,undefined,until)){
+      job.frame=requestAnimationFrame(next);
+    }
+  }
+  job.frame=requestAnimationFrame(next);
 }
 function movingLayer(plan:MovePlan){
   if(plan.movers.length<120)return;
@@ -472,6 +509,7 @@ let pendingPreview:{id:number;point:Point;snap:boolean;bypass:boolean}|undefined
 let flushingPreview=false;
 let priorPaint:{camera:Camera;doc:BoardDocument;patch:ReadonlyMap<Id,DrawGroup>;visibility:number;selection:readonly Id[];
   topics:typeof editor.selectedTopics;selectionFrame?:Rect;
+  snapshot?:{pixels:OffscreenCanvas;camera:Camera;assets:Set<Id>};
   width:number;height:number;ratio:number;theme:WorkspaceTheme;assets:Set<Id>;drag?:Rect;canDamage:boolean;clean:boolean}|undefined;
 let cameraSettle:ReturnType<typeof setTimeout>|undefined;
 let movingFiles=false;
@@ -1517,6 +1555,16 @@ function prepareObjectDrag(ids:readonly Id[],camera:Camera,copy:boolean):DragSet
       return copies?projector.prepareCopyDrag(copies,region,camera.zoom):undefined;
     }catch(error){clipboardFailure("无法复制所选对象",error);return;}
   }
+  const ready=preparedDrag;
+  if(ready?.setup&&ready.doc===editor.doc&&ready.camera===camera&&ready.visibility===editor.visibilityRevision&&
+    !motion.active&&!scenePatch.size&&ids.length===ready.ids.length&&ids.every((id,i)=>id===ready.ids[i])){
+    if(ready.frame!==undefined)cancelAnimationFrame(ready.frame);
+    preparedDrag=undefined;
+    const plan=ready.setup.plan;
+    interactionRasterKey=plan;
+    translationCandidates={plan,doc:ready.doc,visibility:ready.visibility,layer:ready.layer};
+    return ready.setup;
+  }
   return projector.prepareDrag(ids,region,camera.zoom,undefined,motion.objects,scenePatch);
 }
 function dragAlt(event:MouseEvent|KeyboardEvent){
@@ -1751,9 +1799,15 @@ function displayFrame(timestamp:number,firstFrame=false){
     const traceScene=debug?performance.now():0;
     let content:ReturnType<CameraRaster["paint"]>,damage:Rect|undefined,drag:Rect|undefined;
     const large=editor.doc.order.length>=120;
+    const snapshot=stable&&!vault.hasAnimations&&!filesOnCanvas.hasFrames?old.snapshot:undefined;
+    // Returning to the exact overview after a zoom burst also avoids a second
+    // full-pressure ink pass. Allow only roundoff in the camera's CSS offsets.
+    const whole=snapshot&&simpleContent&&!scenePatch.size&&snapshot.camera.zoom===camera.zoom&&
+      Math.abs(snapshot.camera.offset.x-camera.offset.x)<1e-7&&Math.abs(snapshot.camera.offset.y-camera.offset.y)<1e-7?snapshot:undefined;
     let selectionCamera:Camera|undefined;
     const interactionKey=large&&simpleContent&&!scenePatch.size&&marquee?marqueeRasterKey:movingIds?translation!.plan:undefined;
-    if(!stable||cameraChanged||interactionKey!==interactionRasterKey)clearInteractionRaster();
+    if(!stable||cameraChanged||interactionKey!==interactionRasterKey||
+      preparedDrag&&(preparedDrag.ids!==editor.selectedIds||scenePatch.size||!simpleContent))clearInteractionRaster();
     interactionRasterKey=interactionKey;
     let usedRaster=cameraRaster,extraRasterGroups=0;
     if(interactionKey){
@@ -1766,7 +1820,11 @@ function displayFrame(timestamp:number,firstFrame=false){
       if(layer&&translation&&underlay){
         const offset=worldToScreen(translation.delta,camera);
         selectionCamera={offset,zoom:camera.zoom};
-        const paint=dragRaster.paint(selectionCamera,width,height,ratio,activeTheme,region=>
+        const pixels=whole&&layer.ids.size===editor.doc.order.length?whole.pixels:undefined;
+        const paint:typeof content=pixels?context=>{
+          context.drawImage(pixels,offset.x-camera.offset.x,offset.y-camera.offset.y,pixels.width/ratio,pixels.height/ratio);
+          return [];
+        }:dragRaster.paint(selectionCamera,width,height,ratio,activeTheme,region=>
           projector.query(region).filter(group=>layer.ids.has(group.id)),cachedBitmap);
         const above=layer.foreground.size?foregroundRaster.paint(camera,width,height,ratio,activeTheme,region=>
           projector.query(region).filter(group=>layer.foreground.has(group.id)),cachedBitmap):undefined;
@@ -1823,15 +1881,47 @@ function displayFrame(timestamp:number,firstFrame=false){
       clearTimeout(cameraSettle);
       cameraSettle=setTimeout(()=>{
         cameraSettle=undefined;sharpenNext=true;repaintMain=true;requestDisplay();
-      },120);
+      },large&&!movingFiles&&!whole?60:120);
     }else if(!partialAnimation){
       if(cameraSettle!==undefined){clearTimeout(cameraSettle);cameraSettle=undefined;}
       if(movingFiles){cameraRaster.clear();movingFiles=false;}
     }
     if(!firstFrame&&!moving&&!content&&!damage&&!viewportPaused)filesOnCanvas.sync(visible,editor.doc,vault,camera.zoom*ratio,fileView);
+    // At overview scale the entire board may fit on screen. Keep its exact
+    // pixels separate from the grid so even an immediate Select All + drag
+    // needs no geometry replay. Never shift a clipped or animated snapshot.
+    let objects=!content&&!damage&&!editor.preview?whole?.pixels:undefined;
+    if(objects&&whole)for(const id of whole.assets)paintedImages.add(id);
+    if(!objects&&large&&!firstFrame&&!content&&!damage&&!moving&&canDamage&&
+      !editor.preview&&!scenePatch.size&&!vault.hasAnimations&&!filesOnCanvas.hasFrames&&
+      typeof OffscreenCanvas!=="undefined"&&canvas.width*canvas.height<=10_000_000&&
+      displayed.length===editor.doc.order.length&&displayed.every(({id,bounds:{min,max}})=>{
+        const item=editor.doc.objects[id];
+        return (item.kind==="image"||item.kind==="attachment"||item.kind==="ink"||
+          item.kind==="shape"&&!item.content&&item.fill!=="transparent")&&
+          min.x*camera.zoom+camera.offset.x>=16&&min.y*camera.zoom+camera.offset.y>=16&&
+          max.x*camera.zoom+camera.offset.x<=width-16&&max.y*camera.zoom+camera.offset.y<=height-16;
+      })){
+      const job=sharpObjects(displayed,camera,width,height,ratio,activeTheme,sampleBitmap);
+      if(!job.step(sharpen&&old?performance.now()+5:Infinity)&&old){
+        // Keep the last complete preview on screen until every pen sample
+        // has been redrawn. New input supersedes this pass immediately.
+        const finish=()=>{
+          if(lifetime.signal.aborted||viewportPaused||priorPaint!==old||repaintMain||editor.camera!==camera){
+            job.canvas.width=0;return;
+          }
+          if(!job.step(performance.now()+5)){requestAnimationFrame(finish);return;}
+          old.snapshot={pixels:job.canvas,camera,assets:paintedImages};
+          sharpenNext=true;repaintMain=true;requestDisplay();
+        };
+        requestAnimationFrame(finish);
+        return;
+      }
+      objects=job.canvas;
+    }
     const traceQuery=debug?performance.now():0;
     const frame=view.draw(displayed,camera,downstream.scope??outlined,editor.marquee,sampleBitmap,editing,passive?undefined:flowDecor,
-      mindDecor,resize,ink.preview,paths.decor(),editor.alignmentGuides,motion.active?motion.paint:undefined,{content,damage,selectionCamera,
+      mindDecor,resize,ink.preview,paths.decor(),editor.alignmentGuides,motion.active?motion.paint:undefined,{content,objects,damage,selectionCamera,
         outlineGroup:!resize&&!downstream.scope&&editor.doc.flowGroups?id=>editor.outlineGroup(id):undefined});
     const traceCanvas=debug?performance.now():0;
     if(partialAnimation){
@@ -1841,6 +1931,7 @@ function displayFrame(timestamp:number,firstFrame=false){
     }
     priorPaint={camera,doc:editor.doc,patch:scenePatch,visibility:editor.visibilityRevision,selection:editor.selectedIds,
       topics:editor.selectedTopics,selectionFrame:editor.marquee||editor.preview||downstream.scope?undefined:frame,
+      snapshot:objects?{pixels:objects,camera,assets:paintedImages}:moving||editor.preview?snapshot:whole,
       width,height,ratio,theme:activeTheme,assets:paintedImages,drag,canDamage:canDamage&&!content,
       clean:large&&canDamage&&!content&&!damage&&!scenePatch.size&&!editor.preview&&!resize&&!selected.length&&
         !mindDecor?.selected&&!ink.preview&&!vault.hasAnimations&&!filesOnCanvas.hasFrames&&!visible.some(group=>group.section)};
@@ -1891,6 +1982,8 @@ function displayFrame(timestamp:number,firstFrame=false){
         paint:content?"bitmap":damage?"damage":"full",cache:content?usedRaster.work:"none",zoom:camera.zoom,
         canvasGroups:displayed.length,cacheGroups:content?usedRaster.queriedGroups+extraRasterGroups:0,selected:selected.length});
     debug?.meter.rendered(timestamp,frameRequest,debug.pace.expectedGap());
+    if(!content&&!damage&&simpleContent&&!scenePatch.size&&selected===editor.selectedIds&&
+      !editor.busy&&!moving&&!vault.hasAnimations&&!ranges.size&&!editor.selectionLocked)prepareSelectedLayer(selected);
     if(motion.active)invalidate();
 }
 function canvasSafeInsets(rect:DOMRect):CanvasInsets|undefined{
@@ -6788,7 +6881,7 @@ return ()=>{
   for(const dispose of cleanups.reverse())dispose();
   mounted=false;
   clearTimeout(cameraSettle);setFrameDebug(false);
-  filesOnCanvas.clear();imageCache.reset();cameraRaster.clear();motion.clear();
+  filesOnCanvas.clear();imageCache.reset();cameraRaster.clear();clearInteractionRaster();motion.clear();
   releaseProperties();
   ui.mindOutline.set(undefined);
   ui.reset();

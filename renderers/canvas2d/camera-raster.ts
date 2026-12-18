@@ -9,6 +9,36 @@ import type {FileFrameLookup} from "./file-frame.ts";
 type Capture={canvas:OffscreenCanvas;view:CanvasView;camera:Camera;width:number;height:number;ratio:number;theme:WorkspaceTheme;sections:Scene;viewportOnly?:boolean};
 type CleanFrame={canvas:HTMLCanvasElement;camera:Camera;ratio:number};
 type Paint=(context:CanvasRenderingContext2D)=>Scene;
+type Bitmap=(assetId:string,owner:string)=>CanvasImageSource|undefined;
+type Build={capture:Capture;scene:Scene;next:number};
+
+// A batch may start a fresh CanvasView pass only if it doesn't depend on the
+// backdrop bounds tracked by earlier groups. Section titles are painted last.
+function independentBatches(scene:Scene,theme:WorkspaceTheme){
+  return scene.every(group=>!group.section&&!group.topicCount&&group.items.every(item=>
+    item.kind!=="box"||(theme==="dark"?item.darkFill??item.fill:item.fill)!=="transparent"));
+}
+
+function advance(build:Build,bitmap:Bitmap,deadline:number){
+  const {scene,capture:{camera,view}}=build;
+  do{
+    const start=build.next;
+    build.next=Math.min(start+64,scene.length);
+    view.draw(scene.slice(start,build.next),camera,[],undefined,bitmap,undefined,undefined,undefined,
+      undefined,undefined,undefined,undefined,undefined,{append:start>0});
+  }while(build.next<scene.length&&performance.now()<deadline);
+  return build.next===scene.length;
+}
+
+/** Full-resolution object pixels, without grid or selection decorations. The
+ * caller can interrupt a settled pass between frames without publishing it. */
+export function sharpObjects(scene:Scene,camera:Camera,width:number,height:number,ratio:number,theme:WorkspaceTheme,bitmap:Bitmap){
+  const canvas=new OffscreenCanvas(1,1);
+  const view=new CanvasView(canvas,{overviewDetail:true,cardPlaceholders:true,backgroundGrid:false,transparentBackground:true});
+  view.size(width,height,ratio);view.setTheme(theme);
+  const build:Build={capture:{canvas,view,camera,width,height,ratio,theme,sections:[]},scene,next:0};
+  return {canvas,step:(deadline:number)=>advance(build,bitmap,deadline)};
+}
 
 function crop(source:Camera,camera:Camera,w:number,h:number,width:number,height:number,maxScale:number){
   const scale=camera.zoom/source.zoom;
@@ -28,6 +58,7 @@ export function rasterRatio(width:number,height:number,ratio:number,limit=6_000_
 /** Reproject a bounded, overscanned content bitmap while live overlays use current geometry. */
 export class CameraRaster{
   private captures:Capture[]=[];
+  private pending?:Build;
   private backgroundGrid=true;
   work:"none"|"reuse"|"extend"|"rebuild"="none";
   queriedGroups=0;
@@ -42,12 +73,13 @@ export class CameraRaster{
   }
 
   clear(){
+    if(this.pending){this.captures.push(this.pending.capture);this.pending=undefined;}
     for(const {canvas} of this.captures){canvas.width=0;canvas.height=0;}
     this.captures.length=0;
   }
 
   paint(camera:Camera,w:number,h:number,ratio:number,theme:WorkspaceTheme,query:(region:Rect)=>Scene,
-    bitmap:(assetId:string,owner:string)=>CanvasImageSource|undefined,animatingZoom=false,clean?:CleanFrame):Paint|undefined{
+    bitmap:Bitmap,animatingZoom=false,clean?:CleanFrame,prepareUntil?:number):Paint|undefined{
     this.work="none";
     this.queriedGroups=0;
     if(typeof OffscreenCanvas==="undefined"||w<1||h<1)return;
@@ -58,13 +90,14 @@ export class CameraRaster{
     ratio=rasterRatio(width,height,ratio,this.mode==="camera"?4_000_000:6_000_000);
     const pixels=Math.ceil(width*ratio)*Math.ceil(height*ratio);
     const capacity=this.mode==="camera"?Math.max(3,Math.min(5,Math.floor(12_000_000/pixels))):2;
-    const current=this.captures[0];
+    const current=this.captures[0]??this.pending?.capture;
     if(current&&(current.width!==width||current.height!==height||current.ratio!==ratio||current.theme!==theme)){
       this.clear();
     }
     // On a reversal an earlier surface may already cover the requested area.
     // Denser captures allow a wider reuse interval during motion.
-    const maxScale=animatingZoom?3.25:Math.max(1.6,Math.min(2.25,ratio*1.5));
+    const maxScale=animatingZoom||this.mode==="camera"&&this.captures.length===capacity?
+      3.25:Math.max(1.6,Math.min(2.25,ratio*1.5));
     for(const content of this.captures){
       const region=crop(content.camera,camera,w,h,content.viewportOnly?w:width,content.viewportOnly?h:height,maxScale);
       if(!region)continue;
@@ -78,7 +111,38 @@ export class CameraRaster{
       return this.transfer(content,x,y,w,h,scale);
     }
     const previous=this.captures[0];
-    const spare=this.captures.length===capacity?this.captures.pop():undefined;
+    // While the previous image still covers every pixel, refine the next zoom
+    // level in paint order over several frames. Never publish a partial surface.
+    let fallback:Paint|undefined;
+    if(this.mode==="camera")for(const content of this.captures){
+      if(content.sections.length||camera.zoom<=content.camera.zoom)continue;
+      const region=crop(content.camera,camera,w,h,content.viewportOnly?w:width,content.viewportOnly?h:height,this.pending?9:5);
+      if(!region)continue;
+      fallback=this.transfer(content,region.x,region.y,w,h,region.scale);
+      // On the way back down the next broader level will become sharp again
+      // in a few ticks. Don't evict that level just to fill the gap.
+      if(camera.zoom<previous.camera.zoom){this.work="reuse";return fallback;}
+      if(content!==previous){
+        this.captures.splice(this.captures.indexOf(content),1);
+        this.captures.unshift(content);
+      }
+      break;
+    }
+    const deadline=prepareUntil??(fallback?performance.now()+4:Infinity);
+    const pending=this.pending;
+    this.pending=undefined;
+    if(pending&&(fallback||this.mode==="translation")){
+      const {capture}=pending,region=crop(capture.camera,camera,w,h,width,height,6);
+      if(region){
+        if(advance(pending,bitmap,deadline)){
+          this.captures.unshift(capture);this.work="rebuild";
+          return this.transfer(capture,region.x,region.y,w,h,region.scale);
+        }
+        this.pending=pending;this.work="reuse";
+        return fallback;
+      }
+    }
+    const spare=pending?.capture??(this.captures.length===capacity?this.captures.pop():undefined);
     const canvas=spare?.canvas??new OffscreenCanvas(1,1);
     const transparent=this.mode==="translation"||this.mode==="foreground";
     const view=spare?.view??new CanvasView(canvas,{overviewDetail:true,motionPreview:true,cardPlaceholders:true,deferSectionTitles:true,
@@ -141,7 +205,14 @@ export class CameraRaster{
         scene=this.groups(query,pose,full);
         sections=scene.filter(group=>group.section);
       }
-      view.draw(scene,pose,[],undefined,bitmap);
+      if((fallback||prepareUntil!==undefined)&&scene.length>=120&&independentBatches(scene,theme)){
+        const capture={canvas,view,camera:pose,width,height,ratio,theme,sections};
+        const job={capture,scene,next:0};
+        if(!advance(job,bitmap,deadline)){
+          this.pending=job;
+          return fallback;
+        }
+      }else view.draw(scene,pose,[],undefined,bitmap);
     }
     const capture={canvas,view,camera:pose,width,height,ratio,theme,sections};
     this.captures.unshift(capture);

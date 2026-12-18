@@ -63,7 +63,25 @@ type BitmapLookup=(assetId:string,owner:string,box:Box)=>CanvasImageSource|undef
 type OverviewInk=Readonly<{step:number;points:readonly InkPoint[];minRadius:number;maxRadius:number}>;
 // Immutable world samples at a given tolerance are identical across backing surfaces.
 const overviewInk=new WeakMap<readonly InkPoint[],readonly OverviewInk[]>();
+// Tiny instances of a photo shouldn't submit a megapixel source on every
+// preview layer. Bound the extra area to 4% of the immutable resident images.
+const smallPhotos=new WeakMap<ImageBitmap,OffscreenCanvas>();
+function previewPhoto(source:CanvasImageSource,w:number,h:number){
+  if(typeof ImageBitmap==="undefined"||!(source instanceof ImageBitmap)||typeof OffscreenCanvas==="undefined"||
+    source.width*source.height<250_000||w*5>source.width||h*5>source.height)return source;
+  const old=smallPhotos.get(source);
+  if(old)return old;
+  const canvas=new OffscreenCanvas(Math.floor(source.width/5),Math.floor(source.height/5));
+  const ctx=canvas.getContext("2d");
+  if(!ctx)return source;
+  ctx.drawImage(source,0,0,canvas.width,canvas.height);
+  smallPhotos.set(source,canvas);
+  return canvas;
+}
 type InkPath={ox:number;oy:number;width?:number;body:Path2D;halo?:Path2D};
+// The sharp viewport and a transparent object layer trace the same immutable
+// samples. Each path also checks the viewport-local origin before reuse.
+const inkPaths=new WeakMap<readonly InkPoint[],InkPath>();
 
 export function traceInk(path:CanvasPath,points:readonly InkPoint[],ox:number,oy:number,width:number|undefined,pad=0){
   if(width!==undefined){
@@ -171,7 +189,6 @@ export class CanvasView {
   private detailScale=Infinity;
   private inkStep=0;
   private readonly motionPreview:boolean;
-  private inkPaths=new WeakMap<readonly InkPoint[],InkPath>();
   private readonly cacheOverviewPaths=typeof Path2D!=="undefined"&&typeof Path2D.prototype.roundRect==="function";
   private overviewBoxPaths=new Map<string,Path2D>();
   private overviewBoxPath({shape,box,radius}:BoxPrimitive):Path2D|undefined{
@@ -228,7 +245,7 @@ export class CanvasView {
     if (this.canvas.width!==w) this.canvas.width=w;
     if (this.canvas.height!==h) this.canvas.height=h;
   }
-  draw(scene:Scene,camera:Camera,selected:readonly string[]=[],marquee?:Rect,bitmap?:BitmapLookup,editing?:{objectId:string;topicId?:string;cell?:CellAddress;card?:boolean},flow?:FlowDecor,mind?:MindDecor,resize?:Box & {kind?:string;outline?:Box},draft?:InkGeometry|readonly InkGeometry[],vector?:PathDecor,guides?:readonly AlignmentGuide[],motion?:ReadonlyMap<string,MotionPaint>,reuse?:{damage?:Rect;selectionCamera?:Camera;outlineGroup?:(id:string)=>string|undefined;content?:(context:CanvasRenderingContext2D)=>Scene}) {
+  draw(scene:Scene,camera:Camera,selected:readonly string[]=[],marquee?:Rect,bitmap?:BitmapLookup,editing?:{objectId:string;topicId?:string;cell?:CellAddress;card?:boolean},flow?:FlowDecor,mind?:MindDecor,resize?:Box & {kind?:string;outline?:Box},draft?:InkGeometry|readonly InkGeometry[],vector?:PathDecor,guides?:readonly AlignmentGuide[],motion?:ReadonlyMap<string,MotionPaint>,reuse?:{damage?:Rect;append?:boolean;objects?:OffscreenCanvas;selectionCamera?:Camera;outlineGroup?:(id:string)=>string|undefined;content?:(context:CanvasRenderingContext2D)=>Scene}) {
     const c=this.ctx,r=this.ratio,w=this.width,h=this.height,z=camera.zoom,o=camera.offset,palette=canvasThemes[this.theme];
     this.pixelsPerUnit=z*r;this.pixelOriginX=o.x*r;this.pixelOriginY=o.y*r;
     const detailScale=this.overviewDetail?z:Infinity;
@@ -241,12 +258,16 @@ export class CanvasView {
       c.save();c.beginPath();c.rect(damage.min.x,damage.min.y,damage.max.x-damage.min.x,damage.max.y-damage.min.y);c.clip();
     }
     const cachedSections=reuse?.content?.(c);
-    if(!reuse?.content){
+    if(!reuse?.content&&!reuse?.append){
       const area=damage??{min:{x:0,y:0},max:{x:w,y:h}};
       const width=area.max.x-area.min.x,height=area.max.y-area.min.y;
       if(this.transparentBackground)c.clearRect(area.min.x,area.min.y,width,height);
       else{c.fillStyle=palette.bg;c.fillRect(area.min.x,area.min.y,width,height);}
       if(this.backgroundGrid){c.fillStyle=palette.grid;this.grid.draw(c,w,h,r,z,o);}
+      if(reuse?.objects){
+        c.setTransform(1,0,0,1,0,0);
+        c.drawImage(reuse.objects,0,0);
+      }
     }
     c.setTransform(z*r,0,0,z*r,o.x*r,o.y*r);
     let textOutline:Box|undefined,topicWindow:Rect|undefined;
@@ -254,7 +275,7 @@ export class CanvasView {
     let paintedLeft=Infinity,paintedTop=Infinity,paintedRight=-Infinity,paintedBottom=-Infinity;
     this.editingSurface=undefined;
     const compactGroups:DrawGroup[]=[];
-    for (const group of reuse?.content?[]:scene) {
+    for (const group of reuse?.content||reuse?.objects?[]:scene) {
       const resizingText=resize?.kind==="text"&&selected.length===1&&group.id===selected[0];
       // A selected text box keeps its real glyph layout during width previews.
       this.detailScale=resizingText?Infinity:detailScale;
@@ -359,7 +380,7 @@ export class CanvasView {
     if(selected.length||marquee||multiple){
       c.setTransform(r,0,0,r,0,0);c.setLineDash([]);c.lineWidth=1.25;
       const selectionCamera=reuse?.selectionCamera??camera;
-      const batch=reuse?.selectionCamera&&!resize&&!marquee&&!reuse.outlineGroup&&selected.length>1&&
+      const batch=(reuse?.selectionCamera||reuse?.objects)&&!resize&&!marquee&&!reuse.outlineGroup&&selected.length>1&&
         selected.length===scene.length&&typeof Path2D!=="undefined"?this.dragOutline(scene,z):undefined;
       const ids=resize||batch?undefined:new Set(selected);
       let bounds=batch?.bounds;
@@ -589,11 +610,18 @@ export class CanvasView {
       // The live stroke and final paint retain every subpixel and pressure sample.
       const overview=item.subpixel&&!this.motionPreview?undefined:this.inkOverview(item.points);
       const scale=this.motionPreview?this.detailScale:this.pixelsPerUnit;
-      const width=overview&&(overview.maxRadius-overview.minRadius)*scale<=.6?
+      const width=overview&&(overview.maxRadius-overview.minRadius)*scale<=(this.motionPreview ? .8 : .6)?
         overview.minRadius+overview.maxRadius:undefined;
       this.drawInk(overview?.points??item.points,item.color,item.highlighter,item.subpixel,width,!this.motionPreview);
     } else if(item.kind==="image"||item.kind==="textBlock"){
       const b=item.box,w=b.width,h=b.height;
+      // Small moving photos don't need per-image shadow masks or a local transform.
+      // Keep their actual bitmap and original stacking order, including alpha.
+      const img=item.kind==="image"?bitmap?.(item.assetId,owner,b):undefined;
+      if(img&&item.kind==="image"&&this.motionPreview&&!b.rotation&&
+        (item.shadow===false||Math.min(w,h)*this.detailScale<72)){
+        c.drawImage(previewPhoto(img,w*this.pixelsPerUnit,h*this.pixelsPerUnit),b.at.x,b.at.y,w,h);return;
+      }
       const detail=item.kind==="textBlock"&&item.fontSize*this.detailScale>=readableText;
       if(item.kind==="textBlock"&&!detail&&item.cell&&!item.background)return;
       c.save();c.translate(b.at.x+w/2,b.at.y+h/2);c.rotate(b.rotation);c.translate(-w/2,-h/2);
@@ -606,7 +634,6 @@ export class CanvasView {
           c.shadowColor=palette.imageShadow;c.shadowBlur=6*this.ratio;c.shadowOffsetY=1.25*this.ratio;
           c.fillStyle=palette.bg;c.fillRect(0,0,w,h);c.restore();
         }
-        const img=bitmap?.(item.assetId,owner,b);
         if(img)c.drawImage(img,0,0,w,h);
         else {
           c.fillStyle=palette.placeholder;c.fillRect(0,0,w,h);c.strokeStyle=palette.placeholderBorder;c.lineWidth=1;c.strokeRect(0,0,w,h);
@@ -664,6 +691,15 @@ export class CanvasView {
       const outline=strokeWidth??DEFAULT_SHAPE_STROKE;
       const fill=this.theme==="dark"?item.darkFill??item.fill:item.fill;
       const stroke=this.theme==="dark"?item.darkStroke??item.stroke:item.stroke;
+      // Most overview attachment controls have subpixel corners. Avoid a path,
+      // save/restore and a transparent outline for each of their rectangles.
+      if(this.motionPreview&&s==="rect"&&!b.rotation&&!item.underline&&!backdrop&&item.radius*this.detailScale<=1.25){
+        if(fill!=="transparent"){c.fillStyle=fill;c.fillRect(b.at.x,b.at.y,w,h);}
+        if(outline>0&&stroke!=="transparent"){
+          c.lineWidth=outline;c.strokeStyle=stroke;c.strokeRect(b.at.x,b.at.y,w,h);
+        }
+        return;
+      }
       if(item.underline){
         if(fill!=="transparent"){
           c.save();c.translate(b.at.x,b.at.y);c.fillStyle=fill;
@@ -751,14 +787,14 @@ export class CanvasView {
       c.save();c.setTransform(scale,0,0,scale,ox*scale+this.pixelOriginX,oy*scale+this.pixelOriginY);
     }
     const retain=committed&&subpixel&&this.inkStep>0&&typeof Path2D!=="undefined";
-    let cached=retain?this.inkPaths.get(points):undefined;
+    let cached=retain?inkPaths.get(points):undefined;
     if(cached&&(cached.ox!==ox||cached.oy!==oy))cached=undefined;
     let width=cached?.width;
     if(!cached&&(centerlineWidth!==undefined||subpixel&&points.length>1&&points.every(p=>p.radius===first.radius))&&
       points.some(p=>p.x!==first.x||p.y!==first.y))width=centerlineWidth??first.radius*2;
     if(retain&&!cached){
       const body=new Path2D();traceInk(body,points,ox,oy,width);
-      cached={ox,oy,width,body};this.inkPaths.set(points,cached);
+      cached={ox,oy,width,body};inkPaths.set(points,cached);
     }
     if(width!==undefined){c.lineJoin="round";c.lineCap="round";c.setLineDash([]);}
     const paint=(drawColor:string,pad=0)=>{

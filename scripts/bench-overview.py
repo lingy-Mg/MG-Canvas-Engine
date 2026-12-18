@@ -75,9 +75,11 @@ GESTURE = """async ({kind,count,stall,stallAt}) => {
     const intervals=[], frame=()=>new Promise(requestAnimationFrame);
     const probe=window.probes?.["#d40ad4"];
     let prior=await frame();
+    window.gestureStart=performance.now();
     for(let i=0;i<count;i++){
       const sweep=kind.endsWith("-sweep"),zoom=kind.startsWith("zoom");
-      const phase=sweep?(i%48<24?1:-1):(i%24<12?1:-1);
+      const fast=kind==="zoom-fast-sweep";
+      const phase=sweep&&!fast?(i%48<24?1:-1):(i%24<12?1:-1);
       if(kind.startsWith("drag")){
         const [x,y]=probe;
         canvas.dispatchEvent(new PointerEvent("pointermove",{bubbles:true,pointerType:"mouse",pointerId:1,buttons:1,
@@ -85,7 +87,7 @@ GESTURE = """async ({kind,count,stall,stallAt}) => {
       }else canvas.dispatchEvent(new WheelEvent("wheel",{
         bubbles:true,cancelable:true,ctrlKey:zoom,
         clientX:box.left+box.width*(sweep ? .31 : .5),clientY:box.top+box.height/2,
-        deltaX:zoom?0:phase*(sweep?50:3),deltaY:zoom?(sweep?-phase*32:i%2===0?-24:24):phase*(sweep?14:2)
+        deltaX:zoom?0:phase*(sweep?50:3),deltaY:zoom?(sweep?-phase*(fast?76:32):i%2===0?-24:24):phase*(sweep?14:2)
       }));
       if(stall && i===stallAt){
         const resume=performance.now()+stall;
@@ -99,14 +101,21 @@ GESTURE = """async ({kind,count,stall,stallAt}) => {
 TRACE = """() => {
     // Fixed probe colors in both light and dark system configurations.
     localStorage.setItem("mg-canvas:workspace-theme","light");
-    window.paints=[];window.probes={};let timestamp;
+    window.paints=[];window.probes={};window.tasks=[];let timestamp;
     const raf=window.requestAnimationFrame;
     window.requestAnimationFrame=callback=>raf.call(window,at=>{
       timestamp=at;
+      const before=performance.now(),builds=window.cacheBuilds;
       callback(at);
+      const end=performance.now();
+      if(end-before>.2)window.tasks.push({end,cost:end-before});
+      const paint=window.paints.at(-1);
+      if(paint?.at===at&&paint.end===undefined){
+        paint.end=end;paint.cost=end-before;paint.rebuilt=window.cacheBuilds>builds;
+      }
     });
     const proto=CanvasRenderingContext2D.prototype, off=globalThis.OffscreenCanvasRenderingContext2D?.prototype;
-    const mark=(kind)=>{if(window.paints.at(-1)?.at!==timestamp)window.paints.push({at:timestamp,kind});};
+    const mark=(kind)=>{if(window.paints.at(-1)?.at!==timestamp)window.paints.push({at:timestamp,kind,submit:performance.now()});};
     const fillRect=proto.fillRect, drawImage=proto.drawImage, fill=proto.fill;
     proto.fillRect=function(x,y,w,h){
       if(window.paints.at(-1)?.at!==timestamp&&this.canvas.id==="canvas"&&this.getTransform().a===devicePixelRatio&&this.getTransform().e===0&&this.getTransform().f===0)
@@ -115,6 +124,8 @@ TRACE = """() => {
     };
     proto.drawImage=function(image){
       if(this.canvas.id==="canvas"&&image instanceof OffscreenCanvas)mark("bitmap");
+      if(this.canvas.id==="canvas"&&arguments.length===3&&image?.probePoints)
+        Object.assign(window.probes,image.probePoints);
       return drawImage.apply(this,arguments);
     };
     proto.fill=function(){
@@ -124,6 +135,14 @@ TRACE = """() => {
       return fill.apply(this,arguments);
     };
     if(off){
+      const paint=off.fill;
+      off.fill=function(){
+        if(this.fillStyle==="#d40ad4"||this.fillStyle==="#a60eb8"){
+          const p=this.getTransform().transformPoint({x:355,y:275});
+          (this.canvas.probePoints??={})[this.fillStyle]=[p.x/devicePixelRatio,p.y/devicePixelRatio];
+        }
+        return paint.apply(this,arguments);
+      };
       const clear=off.fillRect;
       off.fillRect=function(x,y,w,h){
         const t=this.getTransform();
@@ -317,6 +336,28 @@ def check_layer(page):
     page.mouse.click(20, 300)
     expect(page.locator("#undo")).to_be_disabled()
     print(json.dumps({"drag_below_foreground": colors}), flush=True)
+    # Commit an immediate whole-board move and verify a single undo restores
+    # the original pixels. The old cached position must not survive the edit.
+    page.wait_for_timeout(250)
+    before = canvas.evaluate("c=>c.toDataURL()")
+    page.mouse.click(*first)
+    page.keyboard.press("Control+a")
+    page.mouse.move(*first)
+    page.mouse.down()
+    page.mouse.move(first[0]+48, first[1]+65, steps=3)
+    page.mouse.up()
+    expect(page.locator("#undo")).to_be_enabled()
+    page.mouse.click(20, 300)
+    page.wait_for_timeout(250)
+    colors = canvas.evaluate("""(c,[x,y])=>[[x,y],[x+48,y+65]].map(([a,b])=>Array.from(c.getContext('2d')
+        .getImageData(a*devicePixelRatio,b*devicePixelRatio,1,1).data.slice(0,3)))""", probes["#d40ad4"])
+    assert colors[0] != [212, 10, 212] and colors[1] == [212, 10, 212], colors
+    page.keyboard.press("Control+z")
+    expect(page.locator("#undo")).to_be_disabled()
+    page.mouse.click(20, 300)
+    page.wait_for_timeout(250)
+    assert before == canvas.evaluate("c=>c.toDataURL()"), "whole-board undo changed exact pixels"
+    print(json.dumps({"whole_board_move_undo": colors}), flush=True)
 
 
 def check_smooth(page):
@@ -395,8 +436,9 @@ def observe_refresh(page):
                       "idle_raf_mean_hz": round(1000*len(periods)/sum(periods), 1)}), flush=True)
 
 
-def measure(page, label, action, count):
+def measure(page, label, action, count, quick_drag=False):
     drag = action.startswith("drag")
+    selection = {}
     if drag:
         page.wait_for_timeout(200)
         page.wait_for_function("() => probes['#d40ad4'] && probes['#a60eb8']")
@@ -406,19 +448,42 @@ def measure(page, label, action, count):
                          [probes["#d40ad4"], probes["#a60eb8"]]]
         page.mouse.click(*first)
         if action == "drag-all":
+            page.evaluate("""() => window.addEventListener("keydown", function onSelect(e) {
+                if (e.code !== "KeyA") return;
+                window.removeEventListener("keydown", onSelect, true);
+                window.selectedAt = performance.now();
+            }, true)""")
             page.keyboard.press("Control+a")
         if action == "drag-multi":
             page.keyboard.down("Shift")
             page.mouse.click(*second)
             page.keyboard.up("Shift")
-        page.wait_for_timeout(180)
+        if not quick_drag or action != "drag-all":
+            page.wait_for_timeout(180)
         page.mouse.move(*first)
         page.mouse.down()
     elif not action.endswith("-sweep"):
         page.evaluate(GESTURE, {"kind": action, "count": 16})
-    page.evaluate("() => { window.paints=[];window.cacheBuilds=0; }")
+    page.evaluate("() => { window.beforeGesture=window.paints;window.paints=[];window.tasks=[];window.cacheBuilds=0; }")
     page.evaluate(GESTURE, {"kind": action, "count": count})
-    paints, builds = page.evaluate("() => [window.paints,window.cacheBuilds]")
+    paints, builds, start = page.evaluate("() => [window.paints,window.cacheBuilds,window.gestureStart]")
+    if action == "drag-all":
+        selection = page.evaluate("""() => {
+            const p=[...window.beforeGesture,...window.paints].find(p=>p.submit>=window.selectedAt);
+            return {select_to_draw_ms:p ? +(p.end-window.selectedAt).toFixed(1) : null,
+                    select_draw_ms:p ? +p.cost.toFixed(1) : null};
+        }""")
+    paints = [p for p in paints if p.get("end", 0) >= start]
+    if action.startswith("zoom-"):
+        # Time the settled repaint separately, outside the input burst.
+        page.wait_for_function("end=>window.paints.some(p=>p.end>end && p.kind==='full')",
+                               arg=paints[-1]["end"], timeout=3000)
+        selection.update(page.evaluate("""last => {
+            const p=window.paints.find(p=>p.end>last && p.kind==='full');
+            const costs=window.tasks.filter(t=>t.end>last && t.end<=p.end).map(t=>t.cost);
+            return {settle_draw_ms:+p.cost.toFixed(1),settle_peak_ms:+Math.max(...costs,p.cost).toFixed(1),
+                    settle_elapsed_ms:+(p.end-last).toFixed(1)};
+        }""", paints[-1]["end"]))
     if drag:
         if action == "drag-all":
             # Raster dragging need not paint a vector probe. Read a pixel outside the timed section.
@@ -436,8 +501,19 @@ def measure(page, label, action, count):
     assert len(paints) >= count // 2, (action, len(paints)) if not drag else (action, paints)
     intervals = [b["at"] - a["at"] for a, b in zip(paints, paints[1:])]
     ordered = sorted(intervals)
+    peak = max(range(len(paints)), key=lambda i: paints[i]["cost"])
     return {
         "build": label, "gesture": action, "samples": len(ordered),
+        **selection,
+        "input_to_draw_ms": round(paints[0]["end"] - start, 1),
+        "first_draw_ms": round(paints[0]["cost"], 1),
+        "peak_draw_ms": round(paints[peak]["cost"], 1), "peak_draw_frame": peak+1,
+        "draws_over_8ms": [{"frame": i+1, "ms": round(p["cost"], 1),
+                            "after_submit_ms": round(p["end"] - p["submit"], 1)}
+                           for i, p in enumerate(paints) if p["cost"] > 8][:12],
+        "worst_gap_after_frame": intervals.index(max(ordered))+1,
+        "rebuild_ms": [round(p["cost"], 1) for p in paints if p["rebuilt"]],
+        "over_16_7ms": sum(ms > 16.7 for ms in ordered),
         "fps": round(len(ordered) * 1000 / sum(ordered), 1),
         "p95_ms": round(ordered[(95 * len(ordered) + 99) // 100 - 1], 1),
         "p99_ms": round(ordered[(99 * len(ordered) + 99) // 100 - 1], 1),
@@ -462,12 +538,14 @@ def main():
     parser.add_argument("--check-trace", action="store_true")
     parser.add_argument("--screenshot", type=Path)
     parser.add_argument("--drag", action="store_true")
+    parser.add_argument("--quick-drag", action="store_true", help="Start dragging immediately after Select All, without the 180 ms pause")
     parser.add_argument("--mixed", action="store_true", help="2048 each of handwriting, images and CSV attachments")
     parser.add_argument("--pen", action="store_true", help="Use the current subpixel pen format for mixed-board ink")
     parser.add_argument("--dpr", type=float, default=1, help="Emulated device pixel ratio")
     parser.add_argument("--check-smooth", action="store_true")
     parser.add_argument("--check-layer", action="store_true", help="Check a large mixed selection underneath a stationary shape")
     parser.add_argument("--sweep", action="store_true", help="Also pan across the viewport and zoom 10x and back in 48-frame cycles")
+    parser.add_argument("--fast-sweep", action="store_true", help="Zoom about 15x and back in 24-frame cycles")
     parser.add_argument("--check-cap", action="store_true")
     parser.add_argument("--check-camera", action="store_true")
     parser.add_argument("--headed", action="store_true", help="Use a visible Chrome window on the primary display.")
@@ -479,7 +557,7 @@ def main():
                                      *(["pen"] if args.pen else [])], cwd=root)
     document = json.loads(board)["document"]
     print(json.dumps({"objects": len(document["order"]), "viewport": [1280, 800], "dpr": args.dpr,
-                      "subpixel_pen": args.pen}), flush=True)
+                      "subpixel_pen": args.pen, "quick_drag": args.quick_drag}), flush=True)
     launch_args = ["--window-position=60,70", "--window-size=1450,990"] if args.headed else []
     with sync_playwright() as pw, pw.chromium.launch(channel="chrome", headless=not args.headed, args=launch_args) as browser:
         for run in range(args.runs):
@@ -520,13 +598,15 @@ def main():
                     gestures = ["pan", "zoom"]
                     if args.sweep:
                         gestures.extend(["pan-sweep", "zoom-sweep"])
+                    if args.fast_sweep:
+                        gestures.append("zoom-fast-sweep")
                     if args.drag:
                         gestures.extend(["drag-single", "drag-multi"])
                         if args.mixed:
                             gestures.append("drag-all")
                     for kind in gestures:
                         print(json.dumps({"run": run + 1, "meter_hidden": args.hide_meter,
-                                          **measure(page, preview.name, kind, args.frames)}), flush=True)
+                                          **measure(page, preview.name, kind, args.frames, args.quick_drag)}), flush=True)
                     if profiler:
                         profile = profiler.send("Profiler.stop")["profile"]
                         frames = sorted(profile["nodes"], key=lambda n: n.get("hitCount", 0), reverse=True)

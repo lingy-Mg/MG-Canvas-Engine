@@ -108,6 +108,60 @@ test("zoom reuses clean pixels and previous levels, but never pans into an uncap
     else Reflect.deleteProperty(globalThis,"OffscreenCanvas");
   }
 });
+test("sliced captures never expose partial geometry and release unfinished layers on invalidation",t=>{
+  const prior=Object.getOwnPropertyDescriptor(globalThis,"OffscreenCanvas");
+  const surfaces:Surface[]=[],copies:unknown[]=[];
+  class Surface{
+    width=1;height=1;clears=0;
+    constructor(){surfaces.push(this);}
+    getContext(){
+      return new Proxy({clearRect:()=>this.clears++},{get:(object,key)=>Reflect.get(object,key)??(()=>{})});
+    }
+  }
+  Object.defineProperty(globalThis,"OffscreenCanvas",{configurable:true,value:Surface});
+  t.after(()=>{
+    if(prior)Object.defineProperty(globalThis,"OffscreenCanvas",prior);
+    else Reflect.deleteProperty(globalThis,"OffscreenCanvas");
+  });
+  const context={drawImage:(source:unknown)=>copies.push(source)} as unknown as CanvasRenderingContext2D;
+  const scene=Array.from({length:180},(_,i)=>({id:String(i),items:[],picks:[],bounds:{min:point,max:point}}));
+  let queries=0;
+  const query=()=>{queries++;return scene;};
+  const drag=new CameraRaster("translation");
+  const prepare=()=>drag.paint(origin,800,600,1,"light",query,()=>undefined,false,undefined,-Infinity);
+  assert.equal(prepare(),undefined);
+  assert.equal(prepare(),undefined);
+  const completed=prepare();
+  assert(completed);completed(context);
+  assert.equal(queries,1);
+  assert.equal(copies[0],surfaces[0]);
+  assert.equal(surfaces[0].clears,1);
+  drag.clear();
+  assert.equal(prepare(),undefined);
+  drag.clear();
+  assert(surfaces.every(surface=>!surface.width&&!surface.height));
+
+  let clock=0;
+  t.mock.method(performance,"now",()=>clock+=10);
+  const zoom=new CameraRaster();
+  zoom.setBackgroundGrid(false);
+  const draw=(factor:number)=>{
+    const paint=zoom.paint(zoomAt(origin,point,factor),800,600,1,"light",query,()=>undefined);
+    assert(paint);paint(context);
+    return copies.at(-1);
+  };
+  const original=draw(1);
+  assert.equal(draw(2),original);
+  assert.equal(draw(1),original);
+  assert.equal(draw(2.1),original);
+  const finished=draw(2.2);
+  assert.notEqual(finished,original);
+  assert.equal(draw(2),finished);
+  assert.equal(draw(1),original);
+  assert.equal(queries,4);
+  zoom.clear();
+  assert(surfaces.every(surface=>!surface.width&&!surface.height));
+});
 function board(items:BoardObject[]):BoardDocument{
   return {id:"motion",theme:"paper",schemaVersion:2,objects:Object.fromEntries(items.map(o=>[o.id,o])),
     order:items.map(o=>o.id),assets:{img:{id:"img",mime:"image/png",pixelWidth:2,pixelHeight:2},
