@@ -36,6 +36,12 @@ export function ShareName({children}:{children?:(name:string|undefined)=>ReactNo
     }catch{report("无法保存默认名称，请检查本机存储。");}
   }
   return <>
+    {!joining&&<div className="settings-name-preview" aria-hidden="true">
+      <div>
+        <svg viewBox="-2 -2 24 24"><path d="M0 0 6 20 10 11 19 8Z" fill="var(--pointer-color)" stroke="white" strokeWidth="1.5" strokeLinejoin="round"/></svg>
+        <bdi>{name??"你的名称"}</bdi>
+      </div>
+    </div>}
     <div className="share-name-field">
       <label htmlFor={id}>{joining?"你的名称":"默认名称"}</label>
       <div>
@@ -56,7 +62,7 @@ export function ShareName({children}:{children?:(name:string|undefined)=>ReactNo
       <small id={id+"-hint"} role="status" data-error={!!error||invalid||undefined}>
         {error||(invalid?"请输入 1 至 "+shareNameLimit+" 个可见字符。":joining?
           current?"已填入默认名称，可临时修改。":"设为默认后，在本机加入任意画板时自动填入。":
-          "用于本机所有画板，不影响已加入的共享。")}
+          current?"已保存。下次加入共享时会自动填入，当前共享中的名称保持不变。":"保存在本机，加入共享时自动填入。可以在加入前临时修改。")}
       </small>
     </div>
     {children?.(name)}

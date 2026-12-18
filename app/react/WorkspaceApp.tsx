@@ -101,10 +101,10 @@ export function WorkspaceApp({source}:{source:WorkspaceSource}){
     <Control as="input" id="mind-file-picker" type="file" accept=".md,.markdown,.opml,.docx" hidden/>
     <ContextMenu/><ContextMenu submenu/>
     <WorkspaceDialogs native={native} desktop={desktop}/>
-    <ShortcutDialog/>
     <ElementNotes/>
     <PngExportDialog/>
     {android&&<PhoneCommandSheet/>}
+    <ShortcutDialog/>
     <PressureDialog/>
     <LatexDialog/>
   </WorkspaceContext.Provider>;

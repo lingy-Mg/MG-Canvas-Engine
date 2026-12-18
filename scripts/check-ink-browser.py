@@ -175,6 +175,7 @@ def pen_direct(page):
 def pressure_controls(page, read, pen):
     def settings(target):
         open_header_disclosure(target, "diagnostics")
+        target.locator('#view-settings [data-settings-page="creation"]').click()
         target.locator("#view-settings .pressure-entry").click()
         panel = target.get_by_role("dialog", name="手写压感曲线")
         expect(panel).to_be_visible()

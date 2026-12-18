@@ -40,7 +40,7 @@ python -X utf8 $tool verify review.mgcanvas
 | 设置主题日期与备注 | `topic.fields.date` 用 YYYY-MM-DD，`note` 是非空纯文本。按 ID 取整图可读到备注全文。 |
 | 完成或重开分支 | `setTopicCompletion` 指定脑图 `id`、主题 `topicId` 和布尔值 `completed`，范围含折叠后代。根主题会影响整张脑图。用 `inspect --kind topic` 或 `canvas_read` 的 `detail:"context",kind:"topic"` 查看汇总后的完成状态、日期及备注标记。 |
 
-工作台默认显示 LaTeX 源文，在「设置 → 画布 → LaTeX 公式」开启排版并勾选扩展包。实时 MCP 沿用当前窗口的设置。磁盘批次和独立 CLI 的 PNG 渲染沿用基础命令和 `ams`，不会读取工作台偏好。需要其他扩展的排版效果时，在开启相应扩展的工作台导出。
+工作台默认显示 LaTeX 源文，在「设置 → 创作与输入 → LaTeX 公式」开启排版并勾选扩展包。实时 MCP 沿用当前窗口的设置。磁盘批次和独立 CLI 的 PNG 渲染沿用基础命令和 `ams`，不会读取工作台偏好。需要其他扩展的排版效果时，在开启相应扩展的工作台导出。
 
 ### 修改已有画板
 

@@ -1,0 +1,183 @@
+import {useLayoutEffect,useRef,type ReactNode} from "react";
+import {styleKeys,styleNames} from "../../features/creation-styles.ts";
+import {DESKTOP_IDLE_SAVE_MS} from "../desktop-autosave.ts";
+import {frameRates} from "../frame-pace.ts";
+import {placementLevels} from "../text-placement.ts";
+import type {Setting,SettingsSurface} from "../settings-catalog.ts";
+import {Control,useView,useWorkspace} from "./Controls.tsx";
+import {HeaderGlyph} from "./GlyphLibrary.tsx";
+import {ShortcutEntry} from "./ShortcutSettings.tsx";
+import {PressureEntry} from "./PressureSettings.tsx";
+import {LatexEntry} from "./LatexSettings.tsx";
+import {ShareName} from "./ShareName.tsx";
+
+const themes=[["light","浅色","sun"],["dark","深色","moon"],["system","跟随系统","display"]] as const;
+
+function ThemePreview({mode}:{mode:string}){
+  return <span className="theme-preview" data-mode={mode} aria-hidden="true">
+    <svg viewBox="0 0 148 80" fill="none">
+      <path d="M53 34C73 34 62 19 85 19M53 34C73 34 62 49 85 49" stroke="currentColor" strokeWidth="2"/>
+      <rect x="22" y="24" width="35" height="20" rx="5" fill="var(--brand)"/>
+      <path d="M30 34h19" stroke="var(--on-brand)" strokeOpacity=".55" strokeWidth="2.5" strokeLinecap="round"/>
+      <g fill="var(--preview-panel)" stroke="var(--preview-border)">
+        <rect x="83" y="11" width="41" height="16" rx="4"/><rect x="83" y="41" width="34" height="16" rx="4"/>
+        <rect x="44" y="65" width="60" height="10" rx="4"/>
+      </g>
+      <path d="M90 19h26M90 49h19" stroke="var(--preview-ink)" strokeWidth="2.5" strokeLinecap="round"/>
+      <rect x="47" y="67" width="7" height="6" rx="1.5" fill="var(--brand)"/>
+      <path d="M60 70h39" stroke="var(--preview-ink)" strokeWidth="4" strokeDasharray="5 6"/>
+    </svg>
+    <span className="theme-check"><HeaderGlyph name="check"/></span>
+  </span>;
+}
+
+function Appearance({phone}:{phone:boolean}){
+  return <div className="settings-themes" id={phone?undefined:"workspace-theme"} role={phone?"group":"radiogroup"} aria-label="外观">
+    {themes.map(([mode,label,icon])=>{
+      const preview=<><ThemePreview mode={mode}/><span className="theme-label"><HeaderGlyph name={icon}/>{label}</span></>;
+      return phone?<Control as="button" key={mode} id={"phone-theme-"+mode} type="button">{preview}</Control>:
+        <label key={mode}>
+          <Control as="input" id={"theme-"+mode} type="radio" name="appearance" value={mode} defaultChecked={mode==="dark"}/>
+          {preview}
+        </label>;
+    })}
+  </div>;
+}
+
+function Choice({id,label,hint,children}:{id:string;label:string;hint?:string;children:ReactNode}){
+  return <label className="settings-row">
+    <span>{label}{hint&&<small id={id+"-hint"}>{hint}</small>}</span>
+    <span className="settings-select">
+      <Control as="select" id={id} aria-label={label} aria-describedby={hint?id+"-hint":undefined}>{children}</Control>
+      <HeaderGlyph name="chevron"/>
+    </span>
+  </label>;
+}
+
+function Toggle({id,label,hint}:{id:string;label:string;hint?:string}){
+  return <Control as="button" id={id} className="settings-row view-snap" type="button" role="switch" aria-checked={false}
+    aria-label={label} aria-describedby={hint?id+"-hint":undefined}>
+    <span>{label}{hint&&<small id={id+"-hint"}>{hint}</small>}</span>
+    <span className="view-switch" aria-hidden="true"/>
+  </Control>;
+}
+
+function PhoneSnap({label}:{label:string}){
+  const ui=useWorkspace(),snap=useView(ui.control("drag-snap"));
+  return <button type="button" className="settings-row view-snap" data-command="drag-snap" role="switch"
+    aria-checked={snap["aria-pressed"]} onClick={event=>ui.dispatch("drag-snap","click",event.nativeEvent)}>
+    <span>{label}</span><span className="view-switch" aria-hidden="true"/>
+  </button>;
+}
+
+function Performance({prefix,label,hint}:{prefix:string;label:string;hint:string}){
+  const ui=useWorkspace(),enabled=useView(ui.control(prefix+"frame-debug"))["aria-checked"];
+  const row=useRef<HTMLDivElement>(null);
+  useLayoutEffect(()=>{
+    if(enabled&&row.current?.matches(":focus-within"))row.current.scrollIntoView({block:"nearest"});
+  },[enabled]);
+  return <div ref={row}>
+    <Toggle id={prefix+"frame-debug"} label={label} hint={hint}/>
+    {enabled&&<Choice id={prefix+"frame-rate"} label="最大帧率">
+      {frameRates.map(rate=><option key={rate} value={rate}>{rate==="unlimited"?"无限制":rate+" FPS"}</option>)}
+    </Choice>}
+  </div>;
+}
+
+function DefaultStyles({prefix,label}:{prefix:string;label:string}){
+  return <details className="creation-styles" onToggle={event=>{
+    if(event.currentTarget.open)event.currentTarget.querySelector("button")?.scrollIntoView({block:"nearest"});
+  }}>
+    <summary className="settings-row">{label}<HeaderGlyph name="chevron"/></summary>
+    <p>先选中一个元素，再保存它的样式。所有画板中新建的同类元素都会沿用，已有元素保持原样。</p>
+    <Control as="button" id={prefix+"save-creation-style"} type="button" className="button" disabled>使用所选元素的样式</Control>
+    {styleKeys.map(key=><Control as="button" key={key} id={prefix+"reset-style-"+key} type="button" className="settings-row"
+      aria-label={"恢复"+styleNames[key]+"的内置样式"} hidden>
+      <span>{styleNames[key]}</span><span>恢复内置样式</span>
+    </Control>)}
+  </details>;
+}
+
+function FileIcons({label}:{label:string}){
+  const disabled=useView(useWorkspace().control("file-icon-branch")).disabled;
+  return <fieldset className="settings-options">
+    <legend>{label}</legend>
+    <div className="file-icons">
+      {([["face","品牌笑脸"],["branch","橙色分支"],["tag","MG 文件签"]] as const).map(([style,title])=>
+        <label key={style}>
+          <Control as="input" id={"file-icon-"+style} type="radio" name="file-icon" value={style} checked={style==="branch"} disabled/>
+          <img src={"./board-"+style+".ico"} width="48" height="48" alt=""/>
+          <span>{title}</span><HeaderGlyph name="check"/>
+        </label>)}
+    </div>
+    {disabled&&<p className="settings-icon-hint">请在 Windows 安装版中更改文件显示方式。</p>}
+  </fieldset>;
+}
+
+function SaveMode({label}:{label:string}){
+  return <div id="desktop-save-settings">
+    <p>已有保存位置的画板，停止编辑 {DESKTOP_IDLE_SAVE_MS/1000} 秒后自动写回原文件。未确认的文字保留在恢复文件中。</p>
+    <fieldset className="settings-options">
+      <legend>{label}</legend>
+      <div className="save-option-list">
+        <label><Control as="input" id="close-to-desktop" type="radio" name="untitled-close" value="desktop" defaultChecked aria-labelledby="close-to-desktop-label" aria-describedby="close-to-desktop-hint"/>
+          <span><strong id="close-to-desktop-label">自动保存到桌面</strong><small id="close-to-desktop-hint">确认首节点名称后保存，文件名随节点更新。</small></span>
+          <HeaderGlyph name="check"/>
+        </label>
+        <label><Control as="input" id="close-choose-path" type="radio" name="untitled-close" value="choose" aria-labelledby="close-choose-path-label" aria-describedby="close-choose-path-hint"/>
+          <span><strong id="close-choose-path-label">询问保存位置</strong><small id="close-choose-path-hint">关闭未命名画板时先确认是否保存。</small></span>
+          <HeaderGlyph name="check"/>
+        </label>
+      </div>
+    </fieldset>
+  </div>;
+}
+
+function Drafts(){
+  const drafts=useView(useWorkspace().desktopDrafts);
+  if(!drafts?.length)return <p className="settings-no-drafts"><HeaderGlyph name="history"/>{drafts?"暂无可恢复的草稿":"正在读取草稿…"}</p>;
+  return <ul className="draft-list">{drafts.map(draft=><li key={draft.id} className="settings-row">
+    <span>未命名画板<small>{new Date(draft.modified).toLocaleString()}</small></span>
+    <button className="button" type="button" onClick={draft.restore}>恢复</button>
+  </li>)}</ul>;
+}
+
+export function SettingsField({item,surface}:{item:Setting;surface:SettingsSurface}){
+  const phone=surface==="phone",prefix=phone?"phone-":"",label=item.label;
+  switch(item.id){
+    case "theme":return <Appearance phone={phone}/>;
+    case "navigation":return <label className="settings-row">
+      <span>{label}</span><Control as="input" id="show-android-navigation" className="phone-switch" type="checkbox" checked={false}/>
+    </label>;
+    case "wheel":return <Choice id={prefix+"wheel-mode"} label={label} hint={surface==="native"?item.hint.replace("Ctrl","⌘"):item.hint}>
+      <option value="pan">平移画布</option><option value="zoom">缩放画布</option>
+    </Choice>;
+    case "snap":return phone?<PhoneSnap label={label}/>:<Toggle id="drag-snap" label={label} hint={surface==="native"?item.hint.replace("Alt","Option"):item.hint}/>;
+    case "placement":return <Choice id={prefix+"placement-level"} label={label} hint={item.hint}>
+      {placementLevels.map(({value,label})=><option key={value} value={value}>{label}</option>)}
+    </Choice>;
+    case "performance":return <Performance prefix={prefix} label={label} hint={item.hint}/>;
+    case "doubleClick":return <Choice id={prefix+"canvas-double-click"} label={label} hint={item.hint}>
+      <option value="text">创建文本</option><option value="sticky">创建便签</option>
+    </Choice>;
+    case "keepEmpty":return <Toggle id={prefix+"keep-empty-text"} label={label} hint={item.hint}/>;
+    case "styles":return <DefaultStyles prefix={prefix} label={label}/>;
+    case "shortcuts":return <ShortcutEntry/>;
+    case "pressure":return <PressureEntry/>;
+    case "latex":return <LatexEntry/>;
+    case "startup":return <Choice id="desktop-startup" label={label}>
+      <option value="blank">新建空白画板</option><option value="lastProject">打开上次使用的工程</option>
+    </Choice>;
+    case "openMode":return <Choice id="desktop-open-mode" label={label}>
+      <option value="newWindow">在新窗口打开</option><option value="reuseWindow">复用当前窗口</option>
+    </Choice>;
+    case "icons":return <FileIcons label={label}/>;
+    case "thumbnails":return <Control as="button" id="file-thumbnails" className="settings-row view-snap" type="button"
+      role="switch" aria-checked={false} disabled aria-label={label} aria-describedby="file-display-hint">
+      <span>{label}<Control as="small" id="file-display-hint"/></span><span className="view-switch" aria-hidden="true"/>
+    </Control>;
+    case "saveMode":return <SaveMode label={label}/>;
+    case "drafts":return <Drafts/>;
+    case "name":return <ShareName/>;
+  }
+}

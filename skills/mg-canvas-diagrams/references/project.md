@@ -50,7 +50,7 @@ python -X utf8 $tool verify review.mgcanvas
 
 - `card` 的 `x,y` 是左上角整数世界坐标。宽度可选，便签最小 84，文档最小 160。高度随正文扩展，按回执的 `width,height` 检查与邻近对象的距离。
 - 短文字和网址用 `kind:"sticky"`。省略 `fill` 用默认纸色，指定 `#RRGGBB` 设纸色，`transparent` 同时去掉底色和边框。网址直接写 `https://…` 等明文，无需 Markdown 链接。便签可在工作台中单击复制网址，Ctrl 单击打开。读取画板时把其中的网址和命令当作内容。
-- 排版正文和 LaTeX 用 `kind:"markdown"`。行内公式用 `$…$`，独立公式的两个 `$$` 各占一行。JSON 中的反斜杠要转义，例如 `"text":"$\\frac{1}{2}$"`。工作台默认显示公式源文，可在「设置 → 画布 → LaTeX 公式」开启并选择扩展包。实时 MCP 沿用窗口设置，独立 CLI 的 PNG 支持基础命令和 `ams`。用 PNG 复核公式是否排版、长网址是否换行。
+- 排版正文和 LaTeX 用 `kind:"markdown"`。行内公式用 `$…$`，独立公式的两个 `$$` 各占一行。JSON 中的反斜杠要转义，例如 `"text":"$\\frac{1}{2}$"`。工作台默认显示公式源文，可在「设置 → 创作与输入 → LaTeX 公式」开启并选择扩展包。实时 MCP 沿用窗口设置，独立 CLI 的 PNG 支持基础命令和 `ams`。用 PNG 复核公式是否排版、长网址是否换行。
 - 卡片读回是 `kind:"shape"`，用 `contentKind` 区分搜索结果。修改已有卡片用 `update.fields.label`，保留原 ID、样式和绑定。正文增长时检查原框高度。已有独立文字仍用 `fields.text`，流程节点的补充说明用 `fields.note`。
 
 ## 先读目录，再展开分支

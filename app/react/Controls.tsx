@@ -11,7 +11,7 @@ export function useWorkspace(){
 export function useView<T>(view:ViewState<T>){return useSyncExternalStore(view.subscribe,view.read,view.read);}
 const aliases:Record<string,string>={"selection-group":"group","selection-ungroup":"ungroup","selection-enter":"enter",
   "selection-leave":"cancel","selection-lock":"lock","selection-unlock":"lock","paper-transparent":"tool-text","topic-quick-child":"mind-child","topic-quick-sibling":"mind-sibling",
-  "topic-quick-sibling-before":"mind-before","desktop-theme-toggle":"theme-toggle","desktop-settings-open":"settings","desktop-close":"window-close","theme-follow-system":"theme-system"};
+  "topic-quick-sibling-before":"mind-before","desktop-theme-toggle":"theme-toggle","desktop-settings-open":"settings","desktop-close":"window-close"};
 const noBinding=()=>undefined;
 const noSubscription=()=>()=>{};
 export function useShortcut(id:string,enabled=true){

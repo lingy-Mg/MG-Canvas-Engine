@@ -630,6 +630,7 @@ def timeline_close(board):
         raise AssertionError("timeline-close requires the timeline date dialog in the tested build")
     p.locator("#desktop-settings-open").click()
     settings = p.get_by_role("dialog",name="设置")
+    settings.get_by_role("button", name="保存与恢复").click()
     settings.get_by_role("radio",name="询问保存位置").check()
     settings.get_by_role("button",name="关闭设置").click()
     board.label("回归根主题")
@@ -1091,6 +1092,7 @@ def custom_shortcuts(board):
             p.locator("#desktop-settings-open").click()
         elif p.locator("#diagnostics").get_attribute("open") is None:
             p.locator("#diagnostics-toggle").click()
+        p.get_by_role("button", name="创作与输入", exact=True).click()
         p.locator(".shortcut-entry:visible").click()
         expect(dialog).to_be_visible()
         expect(dialog.get_by_role("searchbox")).to_be_focused()

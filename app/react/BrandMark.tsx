@@ -1,4 +1,4 @@
-import {HeaderGlyph} from "./HeaderCanvasActions.tsx";
+import {HeaderGlyph} from "./GlyphLibrary.tsx";
 
 // The offline build embeds the mark in the icon link. The desktop build serves it locally.
 const icon=document.querySelector<HTMLLinkElement>('link[rel="icon"]')?.href;

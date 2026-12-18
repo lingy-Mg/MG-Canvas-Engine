@@ -323,6 +323,7 @@ def verify(cli, gui, work, persistence_only=False):
             running, context, main = start(pw)
             title(main, "未命名")
             initial = settings(main)
+            initial.get_by_role("button", name="工程与启动").click()
             expect(initial.locator("#desktop-open-mode")).to_have_value("newWindow")
             expect(initial.locator("#desktop-startup")).to_have_value("blank")
             initial.get_by_role("button", name="关闭设置").click()
@@ -384,6 +385,8 @@ def verify(cli, gui, work, persistence_only=False):
             title(a, "工程甲")
 
             a_settings, b_settings = settings(a), settings(b)
+            for dialog in (a_settings, b_settings):
+                dialog.get_by_role("button", name="工程与启动").click()
             b_settings.locator("#desktop-open-mode").select_option("reuseWindow")
             expect(a_settings.locator("#desktop-open-mode")).to_have_value("reuseWindow")
             b_settings.locator("#desktop-startup").select_option("lastProject")
@@ -475,6 +478,7 @@ def verify(cli, gui, work, persistence_only=False):
             running, _, main = start(pw, first)
             title(main, "工程甲")
             dialog = settings(main)
+            dialog.get_by_role("button", name="工程与启动").click()
             expect(dialog.locator("#desktop-open-mode")).to_have_value("reuseWindow")
             dialog.locator("#desktop-startup").select_option("blank")
             wait_for_preference(main, "startup", "blank")
@@ -485,6 +489,7 @@ def verify(cli, gui, work, persistence_only=False):
             running, _, main = start(pw)
             title(main, "未命名")
             dialog = settings(main)
+            dialog.get_by_role("button", name="工程与启动").click()
             dialog.locator("#desktop-startup").select_option("lastProject")
             wait_for_preference(main, "startup", "lastProject")
             dialog.get_by_role("button", name="关闭设置").click()

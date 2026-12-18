@@ -260,7 +260,7 @@ let centerPracticeOnOpen=Boolean(practice);
 const startingBoard=practice?.document??(desktop||newNativeWindow||android?emptyBoard():demo);
 ui.patch("project-new",{hidden:!desktop&&!android});
 ui.patch("file-recovery",{hidden:desktop});
-for(const id of ["desktop-open","desktop-save-as","desktop-legacy-open","desktop-save-settings","desktop-project-settings"])ui.patch(id,{hidden:!desktop});
+for(const id of ["desktop-open","desktop-save-as","desktop-legacy-open"])ui.patch(id,{hidden:!desktop});
 ui.patch("desktop-settings-open",{hidden:!nativeWorkspace});
 if(desktop)ui.patch("project-open",{caption:"导入为副本…",title:"导入为未命名画板", "aria-label":"导入为副本"});
 let liveCommands: Awaited<ReturnType<typeof attachBridge>>|undefined;
@@ -433,11 +433,7 @@ function setFrameDebug(enabled:boolean){
     ui.frameMeter.set(undefined);
   }else return;
   ui.patch("frame-debug",{"aria-checked":enabled});
-  ui.patch("frame-rate-setting",{hidden:!enabled});
-  if(android){
-    ui.patch("phone-frame-debug",{"aria-checked":enabled});
-    ui.patch("phone-frame-rate-setting",{hidden:!enabled});
-  }
+  if(android)ui.patch("phone-frame-debug",{"aria-checked":enabled});
 }
 function changeDebugRate(event:Event){
   if(!frameDebug)return;
@@ -2122,7 +2118,7 @@ function size(){
 const themeMedia=window.matchMedia?.("(prefers-color-scheme: dark)");
 const systemBars=android?(window as Window&{mgCanvasSystemBars?:{postMessage:(theme:WorkspaceTheme)=>void}}).mgCanvasSystemBars:undefined;
 const forcedColors=desktop?window.matchMedia("(forced-colors: active)"):undefined;
-const themeChoices=desktop?[]:(["light","dark","system"] as const).map(preference=>({
+const themeChoices=(["light","dark","system"] as const).map(preference=>({
   preference,input:required<HTMLInputElement>("theme-"+preference),
 }));
 let themePreference=parseTheme(undefined);
@@ -2140,11 +2136,13 @@ function updateTheme(){
   if(changed)inspectorDraft?.syncTheme?.(resolved);
   placement.setTheme(resolved);
   view.setTheme(resolved);
-  for(const {input,preference} of themeChoices)ui.patch(input.id,{checked:preference===themePreference});
+  for(const {input,preference} of themeChoices){
+    ui.patch(input.id,{checked:preference===themePreference});
+    if(android)ui.patch("phone-"+input.id,{"aria-pressed":preference===themePreference});
+  }
   if(desktop){
     const label=resolved==="dark"?"切换到浅色模式":"切换到深色模式";
     ui.patch("desktop-theme-toggle",{title:label,"aria-label":label});
-    ui.patch("theme-follow-system",{"aria-checked":themePreference==="system"});
   }
   syncDesktopTheme();
   systemBars?.postMessage(resolved);
@@ -2155,12 +2153,12 @@ function chooseTheme(preference:typeof themePreference){
   updateTheme();
   try{window.localStorage.setItem(THEME_STORAGE_KEY,themePreference);}catch{/* still valid for this session */}
 }
-for(const {input,preference} of themeChoices)ui.on(input.id,"change",()=>{
-  if(input.checked)chooseTheme(preference);
-});
+for(const {input,preference} of themeChoices){
+  ui.on(input.id,"change",()=>{if(input.checked)chooseTheme(preference);});
+  if(android)ui.on("phone-"+input.id,"click",()=>chooseTheme(preference));
+}
 if(desktop){
   ui.on("desktop-theme-toggle","click",()=>chooseTheme(activeTheme==="dark"?"light":"dark"));
-  ui.on("theme-follow-system","click",()=>chooseTheme(themePreference==="system"?activeTheme:"system"));
 }
 listen(themeMedia,"change",()=>{if(themePreference==="system")updateTheme();});
 listen(forcedColors,"change",syncDesktopTheme);
@@ -3317,27 +3315,32 @@ listen(document,"keydown",event=>{
 listen(window,"blur",()=>{touchMenuPress=undefined;hoverPoint=undefined;flow.clearHover();requestPointerFeedback();dismissArrange();});
 listen(window,"resize",placeArrange);
 listen(arrangeMenu,"scroll",placeArrangeSubmenu);
-// A tap just after the phone dialog closes can deliver touchend without a click.
-// Handle only submenu openers, leaving commands and scroll gestures to the browser.
-let submenuTap:{button:HTMLButtonElement;start:Touch}|undefined;
-listen(arrangeMenu,"touchstart",event=>{
-  const button=event.target instanceof Element?event.target.closest<HTMLButtonElement>('button[aria-haspopup="menu"]:enabled'):null;
-  submenuTap=button&&event.touches.length===1?{button,start:event.touches[0]}:undefined;
-},{passive:true});
-function sameMenuContact(start:Touch,point:Touch){
-  return start.identifier===point.identifier&&Math.hypot(start.clientX-point.clientX,start.clientY-point.clientY)<8;
+// After a pinch or a sheet transition Android may send touchend without a click.
+// Only synthesize activation for a stationary tap on the same menu opener.
+function bindMenuTap(host:HTMLElement,selector:string){
+  let tap:{button:HTMLElement;start:Touch}|undefined;
+  function sameContact(start:Touch,point:Touch){
+    return start.identifier===point.identifier&&Math.hypot(start.clientX-point.clientX,start.clientY-point.clientY)<8;
+  }
+  listen(host,"touchstart",event=>{
+    const button=event.target instanceof Element?event.target.closest<HTMLElement>(selector):null;
+    tap=button&&event.touches.length===1?{button,start:event.touches[0]}:undefined;
+  },{passive:true});
+  listen(host,"touchmove",event=>{
+    if(tap&&(event.touches.length!==1||!sameContact(tap.start,event.touches[0])))tap=undefined;
+  },{passive:true});
+  listen(host,"touchcancel",()=>{tap=undefined;});
+  listen(host,"touchend",event=>{
+    const current=tap;tap=undefined;
+    if(!current||!event.cancelable||event.defaultPrevented||event.touches.length||event.changedTouches.length!==1)return;
+    const point=event.changedTouches[0];
+    if(!sameContact(current.start,point)||!current.button.contains(document.elementFromPoint(point.clientX,point.clientY)))return;
+    event.preventDefault();
+    if(current.button===host)host.focus({preventScroll:true});
+    current.button.click();
+  },{passive:false});
 }
-listen(arrangeMenu,"touchmove",event=>{
-  if(submenuTap&&(event.touches.length!==1||!sameMenuContact(submenuTap.start,event.touches[0])))submenuTap=undefined;
-},{passive:true});
-listen(arrangeMenu,"touchcancel",()=>{submenuTap=undefined;});
-listen(arrangeMenu,"touchend",event=>{
-  const tap=submenuTap;submenuTap=undefined;
-  if(!tap||!event.cancelable||event.defaultPrevented||event.touches.length||event.changedTouches.length!==1)return;
-  const point=event.changedTouches[0];
-  if(!sameMenuContact(tap.start,point)||!tap.button.contains(document.elementFromPoint(point.clientX,point.clientY)))return;
-  event.preventDefault();tap.button.click();
-},{passive:false});
+bindMenuTap(arrangeMenu,'button[aria-haspopup="menu"]:enabled');
 listen(window.visualViewport,"resize",placeArrange);
 listen(window.visualViewport,"scroll",placeArrange);
 listen(canvas,"contextmenu",event=>{
@@ -5796,7 +5799,6 @@ async function refreshDesktopDrafts(){
 function openDesktopSettings(){
   if(!nativeWorkspace||desktopSettings.open||closingDesktop||reopening)return;
   textOverlay.finishOutside(null);if(textOverlay.active)return;
-  if(!desktop)required<HTMLDetailsElement>("diagnostics").open=false;
   if(desktop)readDesktopCloseMode();
   ui.patch("desktop-settings-status",{hidden:true});
   desktopSettings.showModal();
@@ -5808,7 +5810,10 @@ listen(desktopSettings,"click",event=>{
   if(event.clientX<bounds.left||event.clientX>=bounds.right||event.clientY<bounds.top||event.clientY>=bounds.bottom)desktopSettings.close();
 });
 ui.on("desktop-settings-open","click",openDesktopSettings);
-ui.on("desktop-drafts-open","click",openDesktopSettings);
+ui.on("desktop-drafts-open","click",()=>{
+  openDesktopSettings();
+  if(desktop&&desktopSettings.open)ui.settingsPage.set("save");
+});
 ui.on("desktop-legacy-open","click",()=>void openLegacyDesktop());
 ui.on("desktop-save-as","click",()=>void saveToProjectFile("choose"));
 ui.on("desktop-rename","keydown",()=>canvas.focus({preventScroll:true}));
@@ -6429,6 +6434,8 @@ if(phoneView){
     menuContent.scrollTop=0;
     required("phone-menu-close").focus({preventScroll:true});
   }
+  bindMenuTap(required("phone-menu-open"),"#phone-menu-open");
+  bindMenuTap(required("file-history").querySelector("summary")!,"summary");
   ui.on("phone-menu-open","click",()=>showPhoneMenu("menu"));
   ui.on("tablet-settings-open","click",()=>showPhoneMenu("settings"));
   ui.on("phone-menu-settings","click",()=>{
@@ -6439,13 +6446,13 @@ if(phoneView){
   });
   const returnFromSettings=()=>{
     if(ui.androidMenuPage.read()!=="settings")return false;
-    present(()=>ui.androidMenuPage.set("menu"));
+    present(()=>{ui.androidMenuPage.set("menu");ui.settingsPage.set("canvas");});
     menuContent.scrollTop=overviewScroll;
     required("phone-menu-settings").focus({preventScroll:true});
     return true;
   };
   ui.on("phone-menu-close","click",()=>{if(!returnFromSettings())sheet.close();});
-  listen(sheet,"cancel",event=>{if(returnFromSettings())event.preventDefault();});
+  listen(sheet,"cancel",event=>{if(!event.defaultPrevented&&returnFromSettings())event.preventDefault();});
   ui.on("phone-object-actions","click",()=>{
     const anchor={x:0,y:window.innerHeight};
     if(mind.selected&&openTopicMenu(mind.selected,anchor))return;
@@ -6512,12 +6519,7 @@ if(nativeWorkspace){
     if(ui.control(id).read().disabled)return;
     desktopFileCenter?.close();
     if(action==="window-close"){if(desktop)void requestDesktopClose();return;}
-    if(action==="view-options"){
-      if(desktop){openDesktopSettings();return;}
-      const view=required<HTMLDetailsElement>("diagnostics");
-      view.open=true;required("diagnostics-toggle").focus({preventScroll:true});
-      return;
-    }
+    if(action==="view-options"){openDesktopSettings();return;}
     if(action==="undo"||action==="redo"){
       if(textOverlay.active||ignoreShortcut(document.activeElement))return;
       if(outlineEditor.active){outlineEditor.history(action==="redo");return;}

@@ -1,4 +1,5 @@
 import {loadShortcuts} from "../shortcuts.ts";
+import type {SettingsPage} from "../settings-catalog.ts";
 import {loadPressureSettings} from "../ink-pressure.ts";
 import {loadLatexSettings} from "../latex.ts";
 import type {ShortcutPlatform} from "../shortcut-commands.ts";
@@ -37,6 +38,7 @@ export type DesktopFilePage="start"|"recover"|"export"|"ai";
 type AndroidMenuPage="menu"|"settings"|"tablet-settings";
 export class WorkspaceUI {
   readonly shortcuts:ViewState<ReturnType<typeof loadShortcuts>>;
+  readonly settingsPage=new ViewState<SettingsPage>("canvas");
   readonly shortcutDialog=new ViewState(false);
   readonly inkPressure=new ViewState(loadPressureSettings());
   readonly pressureDialog=new ViewState(false);

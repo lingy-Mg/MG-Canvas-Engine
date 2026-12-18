@@ -264,6 +264,7 @@ def verify(cli, gui, directory, shots):
             page.locator("#desktop-settings-open").press("Enter")
             settings = page.locator("#desktop-settings")
             mode = settings.locator("#desktop-open-mode")
+            settings.get_by_role("button", name="工程与启动").click()
             expect(mode).to_have_value("newWindow")
             mode.select_option("reuseWindow")
             page.wait_for_function("""async () => {
@@ -358,6 +359,7 @@ def verify(cli, gui, directory, shots):
             blank = created.value
             blank.locator("#desktop-settings-open").press("Enter")
             settings = blank.locator("#desktop-settings")
+            settings.get_by_role("button", name="保存与恢复").click()
             settings.locator("#close-choose-path").check()
             settings.get_by_role("button", name="关闭设置").press("Enter")
             label = "关机时保留未命名画板"

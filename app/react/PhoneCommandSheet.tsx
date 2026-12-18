@@ -1,10 +1,7 @@
-import {ShortcutEntry} from "./ShortcutSettings.tsx";
-import {PressureEntry} from "./PressureSettings.tsx";
-import {LatexEntry} from "./LatexSettings.tsx";
 import {BrandMark} from "./BrandMark.tsx";
 import {Control,useView,useWorkspace} from "./Controls.tsx";
-import {CreationSettings,HeaderGlyph,PlacementLevel,WheelBehavior} from "./HeaderCanvasActions.tsx";
-import {frameRates} from "../frame-pace.ts";
+import {HeaderGlyph} from "./GlyphLibrary.tsx";
+import {SettingsPanel} from "./SettingsPanel.tsx";
 
 const recoveryCopies=["other","legacy","fourth","fifth","sixth","seventh","eighth","ninth","tenth"];
 
@@ -97,59 +94,6 @@ function PhoneOverview(){
   </div>;
 }
 
-function PhoneTheme({mode,label,icon}:{mode:string;label:string;icon:string}){
-  const setting="theme-"+mode,{checked}=useView(useWorkspace().control(setting));
-  return <button type="button" aria-pressed={checked??mode==="dark"}
-    onClick={()=>document.getElementById(setting)?.click()}><HeaderGlyph name={icon}/>{label}</button>;
-}
-
-function PhoneSettings(){
-  const ui=useWorkspace(),snap=useView(ui.control("drag-snap"));
-  return <div className="phone-menu-preferences">
-    <h1>设置</h1>
-    <section aria-labelledby="phone-theme-title">
-      <div className="phone-section-heading"><h2 id="phone-theme-title">外观</h2></div>
-      <div className="phone-theme-options" role="group" aria-labelledby="phone-theme-title">
-        <PhoneTheme mode="light" label="浅色" icon="sun"/>
-        <PhoneTheme mode="dark" label="深色" icon="moon"/>
-        <PhoneTheme mode="system" label="跟随系统" icon="display"/>
-      </div>
-    </section>
-    <section aria-labelledby="phone-canvas-settings-title">
-      <div className="phone-section-heading"><h2 id="phone-canvas-settings-title">画布</h2></div>
-      <div className="phone-action-list phone-settings-list">
-        <ShortcutEntry/>
-        <PressureEntry/>
-        <LatexEntry/>
-        <label className="phone-preference">
-          <HeaderGlyph name="hand"/><span>显示选择和平移工具</span>
-          <Control as="input" id="show-android-navigation" className="phone-switch" type="checkbox" checked={false}/>
-        </label>
-        <button type="button" className="phone-preference" data-command="drag-snap" aria-pressed={snap["aria-pressed"]}
-          onClick={event=>ui.dispatch("drag-snap","click",event.nativeEvent)}>
-          <HeaderGlyph name="snap"/><span>拖动吸附</span><span className="phone-switch" aria-hidden="true"/>
-        </button>
-        <label className="phone-preference phone-frame-rate">
-          <HeaderGlyph name="hand"/><span>滚动行为</span><WheelBehavior phone/>
-        </label>
-        <label className="phone-preference phone-frame-rate">
-          <HeaderGlyph name="rect"/><span>放置预览</span><PlacementLevel phone/>
-        </label>
-        <CreationSettings phone/>
-        <Control as="button" id="phone-frame-debug" type="button" className="phone-preference" role="switch" aria-checked={false}>
-          <HeaderGlyph name="display"/><span>帧率调试</span><span className="phone-switch" aria-hidden="true"/>
-        </Control>
-        <Control as="label" id="phone-frame-rate-setting" className="phone-preference phone-frame-rate" hidden>
-          <HeaderGlyph name="display"/><span>最大帧率</span>
-          <Control as="select" id="phone-frame-rate" defaultValue="unlimited">
-            {frameRates.map(rate=><option key={rate} value={rate}>{rate==="unlimited"?"无限制":rate+" FPS"}</option>)}
-          </Control>
-        </Control>
-      </div>
-    </section>
-  </div>;
-}
-
 export function PhoneCommandSheet(){
   const page=useView(useWorkspace().androidMenuPage);
   return <dialog id="phone-menu" className="phone-sheet" aria-label="菜单">
@@ -164,7 +108,7 @@ export function PhoneCommandSheet(){
       </div>
     </header>
     <div className="phone-menu-content" id="phone-menu-content">
-      {page==="menu"?<PhoneOverview/>:<PhoneSettings/>}
+      {page==="menu"?<PhoneOverview/>:<SettingsPanel surface="phone"/>}
     </div>
   </dialog>;
 }

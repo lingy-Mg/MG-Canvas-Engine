@@ -6,7 +6,7 @@
 
 [Download for Windows x64](https://github.com/lingy-Mg/MG-Canvas-Engine/releases) · [Build for Android phones and tablets](docs/Android.md) · [Download the bilingual sample board](docs/fixtures/Book-Swap.mgcanvas?raw=true) · [Read the license](LICENSE)
 
-Click the orange smile in the upper left to see recent boards. The charcoal workspace uses solid orange for the active tool and an orange outline for selected objects. On Windows, click the sun or moon in the lower-right corner to switch between light and dark. To match your system theme, turn on 外观跟随系统 under Settings → Canvas (设置 → 画布).
+Click the orange smile in the upper left to see recent boards. The charcoal workspace uses solid orange for the active tool and an orange outline for selected objects. On Windows, click the sun or moon in the lower-right corner to switch between light and dark. To match your system theme, choose 跟随系统 under Settings → Canvas → Appearance (设置 → 画布 → 外观).
 
 ## Plan a community book swap
 

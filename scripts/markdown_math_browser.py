@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def open_latex(page):
     open_header_disclosure(page, "diagnostics")
+    page.locator('#view-settings [data-settings-page="creation"]').click()
     page.locator("#view-settings .latex-entry").click()
     dialog = page.locator("#latex-settings")
     expect(dialog).to_be_visible()
