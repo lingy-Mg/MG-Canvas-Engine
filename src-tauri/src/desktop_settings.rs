@@ -32,6 +32,7 @@ pub struct ProjectPreferences {
     pub display: FileDisplay,
     pub open_mode: OpenMode,
     pub startup: Startup,
+    pub prewarm: bool,
 }
 
 #[derive(Deserialize)]
@@ -41,6 +42,7 @@ pub enum PreferenceChange {
     Thumbnails(bool),
     OpenMode(OpenMode),
     Startup(Startup),
+    Prewarm(bool),
 }
 
 #[derive(Clone, Default, Deserialize, PartialEq, Eq, Serialize)]
@@ -158,6 +160,7 @@ impl ProjectSettings {
         match change {
             PreferenceChange::OpenMode(value) => candidate.preferences.open_mode = value,
             PreferenceChange::Startup(value) => candidate.preferences.startup = value,
+            PreferenceChange::Prewarm(value) => candidate.preferences.prewarm = value,
             PreferenceChange::FileIcon(value) => candidate.preferences.display.icon = value,
             PreferenceChange::Thumbnails(value) => candidate.preferences.display.thumbnails = value,
         }
@@ -225,6 +228,8 @@ mod tests {
         let settings = ProjectSettings::load(file.clone());
         assert!(settings.preferences().open_mode == OpenMode::NewWindow);
         assert!(settings.preferences().startup == Startup::Blank);
+        assert!(!settings.preferences().prewarm);
+        settings.change(PreferenceChange::Prewarm(true)).unwrap();
         settings.remember(&project);
         assert_eq!(settings.startup_project(), None);
         settings
@@ -237,6 +242,9 @@ mod tests {
 
         let reopened = ProjectSettings::load(file.clone());
         assert!(reopened.preferences().open_mode == OpenMode::ReuseWindow);
+        assert!(reopened.preferences().prewarm);
+        reopened.change(PreferenceChange::Prewarm(false)).unwrap();
+        assert!(!ProjectSettings::load(file.clone()).preferences().prewarm);
         assert_eq!(reopened.startup_project(), Some(project.clone()));
         reopened
             .change(PreferenceChange::OpenMode(OpenMode::NewWindow))

@@ -47,6 +47,29 @@ def minimize_active(pid):
     return lambda: not user32.IsIconic(hwnd) and foreground_window(pid) == hwnd
 
 
+def tray_windows(pid):
+    # tray-icon creates one hidden message window. Win32 requires the same
+    # thread to destroy it. A removed notification alone does not prove cleanup.
+    user32 = ctypes.WinDLL("user32")
+    user32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    handles = set()
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def collect(hwnd, _):
+        owner = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
+        if owner.value == pid:
+            name = ctypes.create_unicode_buffer(64)
+            user32.GetClassNameW(hwnd, name, len(name))
+            if name.value == "tray_icon_app":
+                handles.add(hwnd)
+        return True
+
+    assert user32.EnumWindows(collect, 0)
+    return handles
+
+
 def visible_workbenches(pid):
     user32 = ctypes.WinDLL("user32")
     user32.IsWindowVisible.argtypes = [wintypes.HWND]
@@ -326,6 +349,7 @@ def verify(cli, gui, work, persistence_only=False):
             initial.get_by_role("button", name="工程与启动").click()
             expect(initial.locator("#desktop-open-mode")).to_have_value("newWindow")
             expect(initial.locator("#desktop-startup")).to_have_value("blank")
+            expect(initial.locator("#desktop-prewarm")).to_have_attribute("aria-checked", "false")
             initial.get_by_role("button", name="关闭设置").click()
 
             file_command(main, "open-project")
@@ -502,9 +526,60 @@ def verify(cli, gui, work, persistence_only=False):
             title(main, "未命名")
             assert command("read")["board"]["id"].startswith("board-")
             assert len(context.pages) == 1
+
+            # Only the last accepted close can leave a new, unbound standby window.
+            dialog = settings(main)
+            dialog.get_by_role("button", name="工程与启动").click()
+            dialog.locator("#desktop-prewarm").click()
+            wait_for_preference(main, "prewarm", True)
+            dialog.get_by_role("button", name="关闭设置").click()
+            with context.expect_page() as opened:
+                assert launch().wait(timeout=15) == 0
+            extra = opened.value
+            title(extra, "未命名")
+            close(extra)
+            assert len(context.pages) == 1
+            wait_for(lambda: len(workbench_windows(running.pid)) == 1)
+            assert visible_workbenches(running.pid) == workbench_windows(running.pid)
+
+            def park(page):
+                with context.expect_page() as prepared:
+                    close(page)
+                standby = prepared.value
+                title(standby, "未命名")
+                wait_for(lambda: not visible_workbenches(running.pid))
+                handles = workbench_windows(running.pid)
+                assert len(handles) == 1
+                assert len(tray_windows(running.pid)) == 1
+                assert command("read")["code"] == "NO_WINDOW"
+                return standby, handles
+
+            target = project("standby", "预热测试", "warm-project")
+            for args in [(target,), ()]:
+                main, handles = park(main)
+                assert launch(*args).wait(timeout=15) == 0
+                title(main, "预热测试")
+                wait_for(lambda: not tray_windows(running.pid))
+                wait_for(lambda: visible_workbenches(running.pid) == handles)
+                assert command("read")["board"]["id"] == "warm-project"
+
+            dialog = settings(main)
+            dialog.get_by_role("button", name="工程与启动").click()
+            dialog.locator("#desktop-startup").select_option("blank")
+            wait_for_preference(main, "startup", "blank")
+            dialog.get_by_role("button", name="关闭设置").click()
+            main, handles = park(main)
+            assert launch().wait(timeout=15) == 0
+            wait_for(lambda: visible_workbenches(running.pid) == handles)
+            assert command("read")["board"]["id"].startswith("board-")
+            dialog = settings(main)
+            dialog.get_by_role("button", name="工程与启动").click()
+            dialog.locator("#desktop-prewarm").click()
+            expect(dialog.locator("#desktop-prewarm")).to_have_attribute("aria-checked", "false")
             close(main)
             assert running.wait(timeout=15) == 0
-        print("Verified Windows project routing, draft preservation and both startup choices.")
+            assert not json.loads(settings_file.read_bytes())["prewarm"]
+        print("Verified Windows project routing, draft preservation, startup and optional prewarming.")
     finally:
         for process in reversed(processes):
             if process.poll() is None:

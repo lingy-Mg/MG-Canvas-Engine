@@ -35,6 +35,7 @@ const catalog=[
   {id:"project",title:"工程与启动",icon:"file",windowsOnly:true,groups:[
     {title:"打开工程",items:[
       {id:"startup",label:"启动时",terms:"新建空白画板 打开上次使用的工程 最近"},
+      {id:"prewarm",label:"后台预热",terms:"快速启动 常驻 托盘 关闭窗口 空画板 内存"},
       {id:"openMode",label:"打开不同工程时",terms:"新窗口 复用当前窗口 多窗口"},
     ]},
     {title:"资源管理器",items:[

@@ -1655,6 +1655,14 @@ def verify_native_shell(page):
     search.fill("草稿")
     expect(settings.locator(".settings-no-drafts")).to_be_visible()
     assert page.evaluate("[desktopTestFiles.settingsReads, desktopTestFiles.draftReads.length]") == [n + 1 for n in reads]
+    search.fill("后台预热")
+    warm = settings.get_by_role("switch", name="后台预热")
+    expect(warm).to_have_attribute("aria-checked", "false")
+    expect(warm).to_be_enabled()
+    warm.click()
+    expect(warm).to_have_attribute("aria-checked", "true")
+    warm.click()
+    expect(warm).to_have_attribute("aria-checked", "false")
     canvas_tab.click()
     settings.get_by_role("radio", name="跟随系统").check()
     frame_debug = settings.get_by_role("switch", name="帧率调试")
@@ -2179,7 +2187,7 @@ def verify_desktop_bridge(context, url):
     # Exercise the official Tauri JS wrapper against a queue in this isolated context.
     context.add_init_script("""{
       const state = {next: null, serial: 0, jobs: [], replies: new Map(), recovery: new Map(),
-        preferences: {openMode: "newWindow", startup: "blank", fileIcon:"branch", thumbnails:false,
+        preferences: {openMode: "newWindow", startup: "blank", prewarm: false, fileIcon:"branch", thumbnails:false,
           fileDisplayInstalled:true, recentProjects: ["C:/Boards/最近使用的工程.mgcanvas"]}};
       const currentView = () => ({label: new URLSearchParams(location.search).get("window") || "main"});
       const files = window.desktopTestFiles = {

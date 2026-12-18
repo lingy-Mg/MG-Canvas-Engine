@@ -134,6 +134,11 @@ impl Workbenches {
             .map(|window| window.state.clone())
     }
 
+    pub fn can_prewarm(&self) -> bool {
+        let windows = self.windows.lock().unwrap();
+        windows.workbenches.is_empty() && windows.openings.is_empty()
+    }
+
     pub fn active_label(&self) -> Option<String> {
         self.windows
             .lock()

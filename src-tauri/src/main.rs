@@ -31,6 +31,8 @@ mod macos;
 
 #[cfg(windows)]
 mod workbench {
+    mod standby;
+
     use super::collaboration::{Action, Invite};
     use super::desktop_documents::{read_mindmap_file, save_document_export, DocumentExportFormat};
     use super::desktop_project::{
@@ -156,6 +158,9 @@ mod workbench {
             release_draft(&webview, false);
         }
         state.close_ready.store(true, Ordering::Relaxed);
+        if webview.label() == "main" && prefetch != Some(true) {
+            webview.state::<standby::Standby>().ready();
+        }
         Ok(state.queue.next().await)
     }
 
@@ -339,6 +344,7 @@ mod workbench {
         Ok(json!({
             "openMode": preferences.open_mode,
             "startup": preferences.startup,
+            "prewarm": preferences.prewarm,
             "fileIcon": preferences.display.icon,
             "thumbnails": preferences.display.thumbnails,
             "fileDisplayInstalled": preferences.display.installed,
@@ -1477,6 +1483,9 @@ mod workbench {
     }
 
     async fn dispatch(app: &AppHandle, request: Request) -> Value {
+        if let Some(result) = standby::intercept(app, &request).await {
+            return result;
+        }
         let request = match request {
             Request::NewWindow | Request::Join { .. } => {
                 let invitation = match request {
@@ -1790,6 +1799,7 @@ mod workbench {
                 }, {once:true});"#,
             )
             .manage(workbenches)
+            .manage(standby::Standby::default())
             .manage(super::desktop_clipboard::ImageClipboard::default())
             .on_page_load(move |webview, payload| {
                 if matches!(payload.event(), tauri::webview::PageLoadEvent::Started) {
@@ -1897,7 +1907,7 @@ mod workbench {
         }
         drop(start_worker);
         // Return from the event loop so the primary instance can finish writing recent settings.
-        let result = app.map(|app| app.run_return(|_, _| {}));
+        let result = app.map(|app| app.run_return(standby::on_event));
         let _ = stop_server.send(());
         let _ = worker.join();
         result.map_err(Into::into)

@@ -5899,6 +5899,7 @@ function syncDesktopProjectSettings(change?:DesktopPreferenceChange,initial?:Ret
       if(lifetime.signal.aborted)return;
       ui.patch("desktop-open-mode",{value:preferences.openMode});
       ui.patch("desktop-startup",{value:preferences.startup});
+      ui.patch("desktop-prewarm",{"aria-checked":preferences.prewarm===true,disabled:false});
       const installed=preferences.fileDisplayInstalled;
       for(const icon of ["face","branch","tag"])ui.patch("file-icon-"+icon,{
         checked:preferences.fileIcon===icon,disabled:!installed});
@@ -5915,6 +5916,7 @@ function syncDesktopProjectSettings(change?:DesktopPreferenceChange,initial?:Ret
       if(change)ui.patch("file-display-error",{hidden:true});
       ui.desktopRecent.set(preferences.recentProjects??[]);
     }catch(error){
+      if(change?.key==="prewarm")ui.patch("desktop-prewarm",{disabled:false});
       if(change?.key==="fileIcon"||change?.key==="thumbnails"){
         ui.patch("file-display-error",{hidden:false,caption:"无法更改文件显示方式 · "+String(error)});
         syncDesktopProjectSettings();
@@ -5937,6 +5939,11 @@ if(desktop){
   });
   for(const value of ["face","branch","tag"] as const)ui.on("file-icon-"+value,"change",event=>{
     if((event.target as HTMLInputElement).checked)syncDesktopProjectSettings({key:"fileIcon",value});
+  });
+  ui.on("desktop-prewarm","click",()=>{
+    const enabled=ui.control("desktop-prewarm").read()["aria-checked"]===true;
+    ui.patch("desktop-prewarm",{disabled:true});
+    syncDesktopProjectSettings({key:"prewarm",value:!enabled});
   });
   ui.on("file-thumbnails","click",()=>syncDesktopProjectSettings({key:"thumbnails",value:!thumbnails}));
   listen(window,"mgcanvas-project-settings-changed",()=>syncDesktopProjectSettings());
@@ -6028,6 +6035,7 @@ async function requestDesktopClose(){
     flow.cancel();mind.cancelPointer();editor.resetPointers();
     if(paths.mode==="draw"&&!paths.pointer&&paths.points.length>=2)endPath(false);else paths.cancel();
     desktopSettings.close();workspace.inert=true;
+    await projectSettingsTask;
     if(desktopSaveTask)await desktopSaveTask;
     await desktopAutosave!.waitForWrite();
     if(desktopChanged&&(desktopFileId||desktopImported||editor.history.revision>0)){
