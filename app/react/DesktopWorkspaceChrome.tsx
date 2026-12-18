@@ -117,7 +117,14 @@ function ExportProjects(){
 }
 
 function DesktopFileCenter(){
-  const ui=useWorkspace(),page=useView(ui.desktopFilePage),title=useView(ui.control("project-title")).caption;
+  const page=useView(useWorkspace().desktopFilePage);
+  return <dialog id="desktop-file-center" className="desktop-file-center" aria-labelledby="desktop-file-title">
+    {page&&<FileCenterContent page={page}/>}
+  </dialog>;
+}
+
+function FileCenterContent({page}:{page:DesktopFilePage}){
+  const ui=useWorkspace(),title=useView(ui.control("project-title")).caption;
   const [version,setVersion]=useState<string>();
   const link=(id:DesktopFilePage)=><button type="button" className="desktop-menu-item"
     aria-current={page===id?"page":undefined} data-file-page={id}
@@ -127,7 +134,7 @@ function DesktopFileCenter(){
   useEffect(()=>{
     void getDesktopVersion().then(setVersion,()=>setVersion("未知"));
   },[]);
-  return <dialog id="desktop-file-center" className="desktop-file-center" aria-labelledby="desktop-file-title">
+  return (
     <div className="desktop-file-layout">
       <nav className="desktop-file-sidebar" aria-label="文件操作">
         <form method="dialog">
@@ -170,7 +177,7 @@ function DesktopFileCenter(){
         </div>
       </div>
     </div>
-  </dialog>;
+  );
 }
 
 function DesktopWindowControls(){

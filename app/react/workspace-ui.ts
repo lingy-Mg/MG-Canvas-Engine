@@ -55,7 +55,7 @@ export class WorkspaceUI {
   readonly mindOutline=new ViewState<MindOutlineView|undefined>(undefined);
   readonly elementNotes=new ViewState<ElementNoteView|undefined>(undefined);
   readonly desktopDrafts=new ViewState<readonly {id:string;modified:number;restore:()=>void}[]|undefined>(undefined);
-  readonly desktopFilePage=new ViewState<DesktopFilePage>("start");
+  readonly desktopFilePage=new ViewState<DesktopFilePage|undefined>(undefined);
   readonly desktopMenu=new ViewState<DesktopMenu|undefined>(undefined);
   readonly onboarding=new ViewState<"welcome"|PracticeStep|undefined>(undefined);
   readonly androidMenuPage=new ViewState<AndroidMenuPage>("menu");

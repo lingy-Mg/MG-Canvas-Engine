@@ -1850,6 +1850,7 @@ def verify_windows_file_center(page):
     expect(create).to_have_css("background-color", "rgb(255, 96, 0)")
     expect(create).to_have_css("color", "rgb(23, 22, 20)")
     expect(center.get_by_text("版本 98.76.54", exact=True)).to_be_visible()
+    assert page.evaluate("desktopTestFiles.versionReads") == 1
     expect(center.get_by_role("button", name="返回画板")).to_be_focused()
     expect(center.get_by_role("button", name="最近打开", exact=True)).to_have_attribute("aria-current", "page")
     expect(page.locator("#viewport")).to_have_attribute("inert", "")
@@ -2044,6 +2045,10 @@ def verify_desktop_onboarding(page, url, invoke_on):
     shots = ROOT / "dist/qa/onboarding"
     shots.mkdir(parents=True, exist_ok=True)
     expect(page.locator(".practice-welcome")).to_be_visible()
+    # Onboarding shares the initial preferences read. The menu mounts on first use.
+    expect(page.locator("#desktop-file-center")).to_have_count(1)
+    expect(page.locator("#desktop-file-return")).to_have_count(0)
+    assert page.evaluate("[desktopTestFiles.settingsReads, desktopTestFiles.versionReads]") == [1, 0]
     expect(page.locator(".practice-welcome .brand-mark")).to_have_js_property("naturalWidth", 128)
     page.screenshot(path=shots / "welcome.png")
     with page.expect_popup() as popup:
@@ -2178,7 +2183,7 @@ def verify_desktop_bridge(context, url):
           fileDisplayInstalled:true, recentProjects: ["C:/Boards/最近使用的工程.mgcanvas"]}};
       const currentView = () => ({label: new URLSearchParams(location.search).get("window") || "main"});
       const files = window.desktopTestFiles = {
-        saves: [], checkpoints: [], bindings: [], draftReads: [], settingsReads: 0, exports: {}, themes: [], openCalls: [], closeRequests: 0,
+        saves: [], checkpoints: [], bindings: [], draftReads: [], settingsReads: 0, versionReads: 0, exports: {}, themes: [], openCalls: [], closeRequests: 0,
         maximized: false, minimizeRequests: 0,
         finish(result, error) {
           const save = state.save;
@@ -2213,7 +2218,10 @@ def verify_desktop_bridge(context, url):
       window.__TAURI_INTERNALS__ = {
         metadata: {get currentWebview() { return currentView(); }, get currentWindow() { return currentView(); }},
         invoke: (command, args, options) => {
-        if (command === "plugin:app|version") return Promise.resolve("98.76.54");
+        if (command === "plugin:app|version") {
+          files.versionReads++;
+          return Promise.resolve("98.76.54");
+        }
         if (command === "plugin:window|is_maximized") return Promise.resolve(files.maximized);
         if (command === "plugin:window|minimize") {
           files.minimizeRequests++;

@@ -1650,6 +1650,24 @@ mod workbench {
         }
     }
 
+    fn initialize_settings(app: &AppHandle, request: Request) -> Option<(PathBuf, bool)> {
+        let settings = ProjectSettings::for_app(app.path().app_local_data_dir().ok());
+        let workbenches = app.state::<Workbenches>();
+        workbenches.init_settings(settings);
+        let blank = matches!(request, Request::NewWindow);
+        let initial = match request {
+            Request::Open { path } => Some((path, false)),
+            Request::Join { .. } => None,
+            _ => workbenches.startup_project().map(|path| (path, true)),
+        };
+        if let Some(state) = workbenches.get("main") {
+            state
+                .blank_start
+                .store(blank && initial.is_none(), Ordering::Release);
+        }
+        initial
+    }
+
     pub fn run() -> Result<i32, Box<dyn std::error::Error>> {
         let request = initial_request()?;
         let runtime = pipe::runtime()?;
@@ -1689,14 +1707,18 @@ mod workbench {
                 .get_or_init(Default::default)
                 .invite(Invite::parse(link)?);
         }
-        let (start_server, startup) =
-            std::sync::mpsc::sync_channel::<(AppHandle, Option<(PathBuf, bool)>)>(1);
+        let (start_worker, startup) = std::sync::mpsc::sync_channel::<AppHandle>(1);
+        let (settings_ready, wait_for_settings) = std::sync::mpsc::sync_channel(1);
         let (window_created, wait_for_window) = tokio::sync::oneshot::channel();
         let page_loaded = Arc::new(tokio::sync::Notify::new());
         let blank_page = page_loaded.clone();
         let (stop_server, shutdown) = tokio::sync::oneshot::channel();
         let worker = std::thread::spawn(move || {
-            if let Ok((app, initial)) = startup.recv() {
+            if let Ok(app) = startup.recv() {
+                // Disk and Explorer preferences can overlap WebView2 creation. Signal
+                // before any operation that could itself need the window or UI thread.
+                let initial = initialize_settings(&app, request);
+                let _ = settings_ready.send(());
                 let settings = app.state::<Workbenches>().project_settings();
                 runtime.block_on(async move {
                     // Reserve and read the initial file while the UI thread creates WebView2.
@@ -1863,29 +1885,17 @@ mod workbench {
             .setup(move |app| {
                 let main = app.get_webview_window("main").expect("main workbench");
                 watch_session_end(&main);
+                // Publish the startup selection before handling page requests.
+                wait_for_settings.recv()?;
                 let _ = window_created.send(());
                 Ok(())
             })
             .build(context);
         // Tauri creates configured windows when entering the event loop.
         if let Ok(app) = &app {
-            let settings = ProjectSettings::for_app(app.path().app_local_data_dir().ok());
-            let workbenches = app.state::<Workbenches>();
-            workbenches.init_settings(settings);
-            let blank = matches!(request, Request::NewWindow);
-            let initial = match request {
-                Request::Open { path } => Some((path, false)),
-                Request::Join { .. } => None,
-                _ => workbenches.startup_project().map(|path| (path, true)),
-            };
-            if let Some(state) = workbenches.get("main") {
-                state
-                    .blank_start
-                    .store(blank && initial.is_none(), Ordering::Release);
-            }
-            start_server.send((app.handle().clone(), initial))?;
+            start_worker.send(app.handle().clone())?;
         }
-        drop(start_server);
+        drop(start_worker);
         // Return from the event loop so the primary instance can finish writing recent settings.
         let result = app.map(|app| app.run_return(|_, _| {}));
         let _ = stop_server.send(());

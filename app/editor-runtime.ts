@@ -5816,14 +5816,16 @@ async function createProjectWindow(withPractice=false){
 function dismissWelcome(){
   if(ui.onboarding.read()==="welcome")ui.onboarding.set(undefined);
 }
-if(desktop){
+// First-run onboarding and the settings controls use the same native snapshot.
+const startupPreferences=desktop?desktopProjectPreferences():undefined;
+if(startupPreferences){
   let startedWorking=false;
   const startWorking=()=>{startedWorking=true;dismissWelcome();};
   listen(viewport,"pointerdown",startWorking,{capture:true});
   listen(viewport,"keydown",event=>{if(event.key!=="Tab")startWorking();},{capture:true});
   if(!practice&&!welcomeSeen()){
     const generation=editor.generation,blankDocument=editor.doc;
-    void desktopProjectPreferences().then(({blankStart})=>{
+    void startupPreferences.then(({blankStart})=>{
       if(!blankStart||startedWorking||lifetime.signal.aborted||editor.generation!==generation||
         editor.doc!==blankDocument||reopening||desktopFileId||welcomeSeen())return;
       try{
@@ -5889,11 +5891,11 @@ for(const [id,value] of [["close-to-desktop","desktop"],["close-choose-path","ch
 });
 listen(window,"storage",event=>{if(desktop&&event.key===DESKTOP_CLOSE_SETTING){readDesktopCloseMode();scheduleDesktopNaming();}});
 let projectSettingsTask=Promise.resolve();
-function syncDesktopProjectSettings(change?:DesktopPreferenceChange){
+function syncDesktopProjectSettings(change?:DesktopPreferenceChange,initial?:ReturnType<typeof desktopProjectPreferences>){
   projectSettingsTask=projectSettingsTask.then(async()=>{
     if(lifetime.signal.aborted)return;
     try{
-      const preferences=await desktopProjectPreferences(change);
+      const preferences=await (initial??desktopProjectPreferences(change));
       if(lifetime.signal.aborted)return;
       ui.patch("desktop-open-mode",{value:preferences.openMode});
       ui.patch("desktop-startup",{value:preferences.startup});
@@ -5942,7 +5944,7 @@ if(desktop){
     if(resource==="project")syncDesktopProjectSettings();
     else void refreshDesktopDrafts();
   };
-  syncDesktopProjectSettings();
+  syncDesktopProjectSettings(undefined,startupPreferences);
 }
 async function refreshDesktopDrafts(){
   try{
