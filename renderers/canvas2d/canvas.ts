@@ -1,5 +1,5 @@
 import { canvasStroke,canvasThemes,contrastInk,contrastRatio,diagramInk,labelSurface,standaloneInk } from "../../platform/theme.ts";
-import type { WorkspaceTheme } from "../../platform/theme.ts";
+import type { CanvasBackground,WorkspaceTheme } from "../../platform/theme.ts";
 import { DEFAULT_SHAPE_STROKE } from "../../core/document.ts";
 import { HIGHLIGHTER_BRUSH_VERSION,inkPoints,inkSegmentHull } from "../../features/ink.ts";
 import type { InkGeometry,InkPoint } from "../../features/ink.ts";
@@ -9,7 +9,7 @@ import {nodeFont,standaloneFont} from "../../platform/text-metrics.ts";
 import {plainTextWidth} from "../../features/plain-text.ts";
 import { NodeLabelPainter } from "./node-text.ts";
 import {MIN_INDEXED_TOPICS,TopicViewport} from "./topic-viewport.ts";
-import { DotGridPainter } from "./dot-grid.ts";
+import { BackgroundPainter } from "./background.ts";
 import {drawFileFrame,type FileFrameLookup} from "./file-frame.ts";
 import {topicPlacement} from "../../scene/topic-placement.ts";
 import {topicBranchProfile,traceBranchTaper} from "../topic-branch.ts";
@@ -186,7 +186,7 @@ export class CanvasView {
     return value;
   }
   private readonly deferSectionTitles:boolean;
-  private backgroundGrid:boolean;
+  private background:CanvasBackground;
   private detailScale=Infinity;
   private inkStep=0;
   private readonly motionPreview:boolean;
@@ -205,7 +205,7 @@ export class CanvasView {
   private editingSurface?:{id:string;color:string};
   labelBackdrop(id:string){return this.editingSurface?.id===id?this.editingSurface.color:undefined;}
   private topics:TopicViewport;
-  private grid=new DotGridPainter();
+  private backdrop=new BackgroundPainter();
   private theme:WorkspaceTheme="light";
   private inks=new Map<string,ReturnType<typeof canvasStroke>>();
   private ratio=1;
@@ -216,17 +216,17 @@ export class CanvasView {
   private height=1;
   private readonly transparentBackground:boolean;
   private readonly fileFrame?:FileFrameLookup;
-  constructor(canvas:HTMLCanvasElement|OffscreenCanvas,options:{cardPlaceholders?:boolean;overviewDetail?:boolean;motionPreview?:boolean;deferSectionTitles?:boolean;backgroundGrid?:boolean;transparentBackground?:boolean;fileFrame?:FileFrameLookup}={}) {
+  constructor(canvas:HTMLCanvasElement|OffscreenCanvas,options:{cardPlaceholders?:boolean;overviewDetail?:boolean;motionPreview?:boolean;deferSectionTitles?:boolean;background?:CanvasBackground;transparentBackground?:boolean;fileFrame?:FileFrameLookup}={}) {
     this.motionPreview=Boolean(options.motionPreview);
     this.fileFrame=options.fileFrame;
     const ctx=canvas.getContext("2d") as CanvasRenderingContext2D|null;
     if (!ctx) throw new Error("Canvas 2D unavailable");
     this.canvas=canvas;this.ctx=ctx;this.topics=new TopicViewport(ctx);this.cardPlaceholders=Boolean(options.cardPlaceholders);
-    this.overviewDetail=Boolean(options.overviewDetail);this.backgroundGrid=options.backgroundGrid!==false;
+    this.overviewDetail=Boolean(options.overviewDetail);this.background=options.background??"dots";
     this.deferSectionTitles=Boolean(options.deferSectionTitles);
     this.transparentBackground=Boolean(options.transparentBackground);
   }
-  setBackgroundGrid(visible:boolean){this.backgroundGrid=visible;}
+  setBackground(pattern:CanvasBackground){this.background=pattern;}
   setTheme(theme:WorkspaceTheme){
     if(this.theme!==theme){this.theme=theme;this.inks.clear();}
   }
@@ -266,7 +266,7 @@ export class CanvasView {
       const width=area.max.x-area.min.x,height=area.max.y-area.min.y;
       if(this.transparentBackground)c.clearRect(area.min.x,area.min.y,width,height);
       else{c.fillStyle=palette.bg;c.fillRect(area.min.x,area.min.y,width,height);}
-      if(this.backgroundGrid){c.fillStyle=palette.grid;this.grid.draw(c,w,h,r,z,o);}
+      if(!this.transparentBackground)this.backdrop.draw(c,w,h,r,z,o,this.background,palette.grid);
       if(reuse?.objects){
         c.setTransform(1,0,0,1,0,0);
         c.drawImage(reuse.objects,0,0);

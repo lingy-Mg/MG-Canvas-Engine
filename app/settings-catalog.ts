@@ -1,11 +1,20 @@
+import type {CanvasBackground} from "../platform/theme.ts";
+
 export type SettingsSurface="windows"|"native"|"web"|"android";
 
 export const themes=[["light","浅色","sun"],["dark","深色","moon"],["system","跟随系统","display"]] as const;
+export const backgrounds=[
+  ["none","空白"],["dots","点阵"],["grid","方格"],["lines","横线"],["cross","十字"],["isometric","等距网格"],
+] as const satisfies readonly (readonly [CanvasBackground,string])[];
 
 const catalog=[
   {id:"canvas",title:"画布",icon:"display",groups:[
     {title:"外观",items:[
       {id:"theme",label:"主题",terms:"浅色 深色 跟随系统 外观跟随系统 明暗 亮色 暗色 夜间 颜色 配色 light dark system theme"},
+    ]},
+    {title:"画布背景",items:[
+      {id:"background",label:"画布背景",terms:backgrounds.flat().join(" ")+" 无效果 空背景 空白背景 无背景 无图案 纯色 显示画布点阵 点格 格点 网点 方格纸 横格 线条 十字架 三角 等轴测 背景图案",
+        hint:"仅影响编辑视图，不影响吸附和导出。"},
     ]},
     {title:"画布操作",items:[
       {id:"navigation",label:"显示选择和平移工具",terms:"底栏 导航 手指",only:["android"]},
@@ -15,7 +24,6 @@ const catalog=[
       {id:"placement",label:"放置预览",terms:"浅淡 标准 清晰 关闭 透明度",hint:"调整新元素跟随指针移动时的预览效果。"},
     ]},
     {title:"显示与性能",items:[
-      {id:"grid",label:"显示画布点阵",terms:"背景 网格 格点 点格 纯色 网点 grid",hint:"仅影响编辑时的背景，导出效果保持不变。"},
       {id:"motion",label:"减少编辑动效",terms:"动画 过渡 重排 减少动态效果 motion",hint:"跳过元素和脑图的过渡动画。关闭时跟随系统。"},
       {id:"performance",label:"帧率调试",terms:"最大帧率 限帧 刷新率 FPS 30 60 120 140 170 无限制",hint:"显示近 6 秒最低帧率，开启后可设置最大帧率。"},
     ]},

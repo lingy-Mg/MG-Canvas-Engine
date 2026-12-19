@@ -22,7 +22,7 @@ import {cardCapabilities,stickyCapabilities,cardEditPan,styledCard} from "./card
 import {CanvasCodeCopies} from "./canvas-code-copies.ts";
 import {placementBox,stickyColors,PlacementPreview} from "./text-placement.ts";
 import {bindCreationPreferences} from "./creation-preferences.ts";
-import {bindCanvasSwitch} from "./canvas-preferences.ts";
+import {bindCanvasBackground,bindCanvasSwitch} from "./canvas-preferences.ts";
 import {themes} from "./settings-catalog.ts";
 import {placementDragged} from "../features/placement.ts";
 import type {History} from "../core/history.ts";
@@ -531,10 +531,10 @@ let priorPaint:{camera:Camera;doc:BoardDocument;patch:ReadonlyMap<Id,DrawGroup>;
 let cameraSettle:ReturnType<typeof setTimeout>|undefined;
 let movingFiles=false;
 let sharpenNext=false;
-bindCanvasSwitch(ui,lifetime.signal,"canvas-grid",enabled=>{
-  view.setBackgroundGrid(enabled);
-  cameraRaster.setBackgroundGrid(enabled);
-  stationaryRaster.setBackgroundGrid(enabled);
+bindCanvasBackground(ui,lifetime.signal,pattern=>{
+  view.setBackground(pattern);
+  cameraRaster.setBackground(pattern);
+  stationaryRaster.setBackground(pattern);
   priorPaint=undefined;
   if(mounted)invalidate();
 });

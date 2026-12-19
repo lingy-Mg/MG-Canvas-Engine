@@ -1,0 +1,109 @@
+import type {Point} from "../../core/geometry.ts";
+import type {CanvasBackground} from "../../platform/theme.ts";
+
+const SIDE=8;
+const RADIUS=.85;
+
+const phase=(value:number,period:number)=>((value%period)+period)%period;
+
+function mark(path:CanvasPath,x:number,y:number,cross:boolean){
+  if(cross){
+    path.rect(x-3,y-.5,6,1);
+    path.rect(x-.5,y-3,1,6);
+  }else{
+    path.moveTo(x+RADIUS,y);path.arc(x,y,RADIUS,0,2*Math.PI);
+  }
+}
+
+function appendMarks(path:CanvasPath,cols:number,rows:number,step:number,cross:boolean){
+  for(let i=0;i<cols;i++)for(let j=0;j<rows;j++)mark(path,i*step,j*step,cross);
+}
+
+// Draw each family of parallel lines in one path. Reduce the offset before
+// applying the slope so the diagonals stay aligned even far from the origin.
+function lines(ctx:CanvasRenderingContext2D,w:number,h:number,step:number,offset:Point,
+  pattern:"lines"|"grid"|"isometric",color:string){
+  ctx.save();
+  ctx.strokeStyle=color;
+  ctx.globalAlpha=pattern==="lines"?0.85:pattern==="grid"?0.66:0.55;
+  ctx.lineWidth=1;
+  ctx.beginPath();
+  if(pattern!=="lines")for(let x=phase(offset.x,step);x<w;x+=step){
+    ctx.moveTo(x,0);ctx.lineTo(x,h);
+  }
+  if(pattern==="isometric"){
+    const period=2*step/Math.sqrt(3),left=phase(offset.x,2*step),top=phase(offset.y,period);
+    for(const slope of [1/Math.sqrt(3),-1/Math.sqrt(3)]){
+      const rise=slope*w,min=Math.min(0,-rise),max=h+Math.max(0,-rise);
+      for(let y=min+phase(top-slope*left-min,period);y<max;y+=period){
+        ctx.moveTo(0,y);ctx.lineTo(w,y+rise);
+      }
+    }
+  }else for(let y=phase(offset.y,step);y<h;y+=step){
+    ctx.moveTo(0,y);ctx.lineTo(w,y);
+  }
+  ctx.stroke();
+  ctx.restore();
+}
+
+type Tile={cols:number;rows:number;path:Path2D};
+
+/** CSS-space geometry only. The four slots represent full, right, bottom and corner
+ * tiles. Color, device ratio and fractional pan are applied when painting. */
+export class BackgroundPainter {
+  private step=0;
+  private cross=false;
+  private tiles:(Tile|undefined)[]=[];
+  private readonly Path=typeof Path2D==="function"?Path2D:undefined;
+
+  private tile(cols:number,rows:number,step:number){
+    if(!this.Path)return;
+    const slot=(cols<SIDE?1:0)+(rows<SIDE?2:0),cached=this.tiles[slot];
+    if(cached?.cols===cols&&cached.rows===rows)return cached.path;
+    const path=new this.Path();appendMarks(path,cols,rows,step,this.cross);
+    this.tiles[slot]={cols,rows,path};
+    return path;
+  }
+
+  /** The caller sets the CSS-to-device transform and resets it before drawing objects. */
+  draw(ctx:CanvasRenderingContext2D,width:number,height:number,ratio:number,zoom:number,offset:Point,
+    pattern:CanvasBackground,color:string){
+    if(pattern==="none")return;
+    let step=22*zoom;
+    if(!Number.isFinite(step)||step<=0)return;
+    while(step<14)step*=2;
+    if(pattern!=="dots"&&pattern!=="cross")return lines(ctx,width,height,step,offset,pattern,color);
+    const cross=pattern==="cross",pad=cross?3:0;
+    if(step!==this.step||cross!==this.cross){this.step=step;this.cross=cross;this.tiles=[];}
+    ctx.fillStyle=color;
+    const left=phase(offset.x+pad,step)-pad,top=phase(offset.y+pad,step)-pad;
+    width+=pad;height+=pad;
+    if(left>=width||top>=height)return;
+
+    // Small grids (including high zoom) already fit in one inexpensive path.
+    if(Math.ceil(width/step)*Math.ceil(height/step)<=SIDE*SIDE){
+      ctx.beginPath();
+      for(let x=left;x<width;x+=step)for(let y=top;y<height;y+=step){
+        mark(ctx,x,y,cross);
+      }
+      ctx.fill();
+      return;
+    }
+
+    // Advance the actual visible centers, including at the last partially visible tile.
+    for(let x=left;x<width;){
+      const tileX=x;let cols=0;
+      while(cols<SIDE&&x<width){cols++;x+=step;}
+      for(let y=top;y<height;){
+        const tileY=y;let rows=0;
+        while(rows<SIDE&&y<height){rows++;y+=step;}
+        const path=this.tile(cols,rows,step);
+        ctx.setTransform(ratio,0,0,ratio,tileX*ratio,tileY*ratio);
+        if(path)ctx.fill(path);
+        else{
+          ctx.beginPath();appendMarks(ctx,cols,rows,step,cross);ctx.fill();
+        }
+      }
+    }
+  }
+}

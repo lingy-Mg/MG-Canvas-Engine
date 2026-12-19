@@ -56,7 +56,7 @@ export async function renderMindMapExport(doc:BoardDocument,id:Id,format:MindMap
   const scale=Math.min(3,4096/Math.max(width,height),Math.sqrt(8_000_000/(width*height)));
   const canvas=document.createElement("canvas");
   try{
-    const view=new CanvasView(canvas,{backgroundGrid:false});
+    const view=new CanvasView(canvas,{background:"none"});
     view.size(Math.ceil(width*scale),Math.ceil(height*scale),1);
     view.draw([group],{zoom:scale,offset:{x:-x*scale,y:-y*scale}});
     const bytes=format==="pdf"?await pdfMindMap(canvas,title,width,height):await powerPointMindMap(canvas,title);

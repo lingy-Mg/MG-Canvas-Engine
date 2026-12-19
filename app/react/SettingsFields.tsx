@@ -1,9 +1,10 @@
-import {memo,useLayoutEffect,useRef,useState,type ReactNode} from "react";
+import {memo,useId,useLayoutEffect,useRef,useState,type ReactNode} from "react";
 import {styleKeys,styleNames} from "../../features/creation-styles.ts";
 import {DESKTOP_IDLE_SAVE_MS} from "../desktop-autosave.ts";
 import {frameRates} from "../frame-pace.ts";
 import {placementLevels} from "../text-placement.ts";
-import {themes,type Setting,type SettingsSurface} from "../settings-catalog.ts";
+import {backgrounds,themes,type Setting,type SettingsSurface} from "../settings-catalog.ts";
+import type {CanvasBackground} from "../../platform/theme.ts";
 import {Control,useView,useWorkspace} from "./Controls.tsx";
 import {HeaderGlyph} from "./GlyphLibrary.tsx";
 import {ShortcutEntry} from "./ShortcutSettings.tsx";
@@ -11,8 +12,9 @@ import {PressureEntry} from "./PressureSettings.tsx";
 import {LatexEntry} from "./LatexSettings.tsx";
 import {ShareName} from "./ShareName.tsx";
 
-function ThemePreview({mode}:{mode:string}){
+function ThemePreview({mode,background}:{mode:string;background:CanvasBackground}){
   return <span className="theme-preview" data-mode={mode} aria-hidden="true">
+    <BackgroundPattern mode={background}/>
     <svg viewBox="0 0 148 80" fill="none">
       <path d="M53 34C73 34 62 19 85 19M53 34C73 34 62 49 85 49" stroke="currentColor" strokeWidth="2"/>
       <rect x="22" y="24" width="35" height="20" rx="5" fill="var(--brand)"/>
@@ -30,12 +32,50 @@ function ThemePreview({mode}:{mode:string}){
 }
 
 function Appearance(){
+  const background=useView(useWorkspace().canvasBackground);
   return <div className="settings-themes" id="workspace-theme" role="radiogroup" aria-label="外观">
     {themes.map(([mode,label,icon])=><label key={mode}>
       <Control as="input" id={"theme-"+mode} type="radio" name="appearance" value={mode} defaultChecked={mode==="dark"}/>
-      <ThemePreview mode={mode}/><span className="theme-label"><HeaderGlyph name={icon}/>{label}</span>
+      <ThemePreview mode={mode} background={background}/><span className="theme-label"><HeaderGlyph name={icon}/>{label}</span>
     </label>)}
   </div>;
+}
+
+const sampleLines={
+  grid:"M0 6.5H12M6.5 0V12",
+  lines:"M0 6.5H12",
+  cross:"M3.5 6.5H9.5M6.5 3.5V9.5",
+  isometric:"M.5 0V12M10.9 0V12M0 0L20.785 12M0 12L20.785 0",
+};
+const BackgroundPattern=memo(function BackgroundPattern({mode}:{mode:CanvasBackground}){
+  const tile=useId();
+  if(mode==="none")return null;
+  return <svg className="background-pattern" width="100%" height="100%">
+    <defs>
+      <pattern id={tile} width={mode==="isometric"?20.785:12} height="12" patternUnits="userSpaceOnUse">
+        {mode==="dots"?<circle cx="6" cy="6" r="1.15" fill="currentColor"/>:
+          <path stroke="currentColor" fill="none" d={sampleLines[mode]}/>}
+      </pattern>
+    </defs>
+    <rect width="100%" height="100%" fill={"url(#"+tile+")"}/>
+  </svg>;
+});
+
+function BackgroundChoices({label,hint}:{label:string;hint:string}){
+  const background=useView(useWorkspace().canvasBackground);
+  return <>
+    <div className="settings-themes settings-backgrounds" role="radiogroup" aria-label={label} aria-describedby="background-hint">
+      {backgrounds.map(([mode,title])=><label key={mode}>
+        <Control as="input" id={"background-"+mode} type="radio" name="canvas-background" value={mode} checked={background===mode}/>
+        <span className="background-preview" aria-hidden="true">
+          <BackgroundPattern mode={mode}/>
+          <span className="theme-check"><HeaderGlyph name="check"/></span>
+        </span>
+        <span className="theme-label">{title}</span>
+      </label>)}
+    </div>
+    <small id="background-hint">{hint}</small>
+  </>;
 }
 
 function Choice({id,label,hint,children}:{id:string;label:string;hint?:string;children:ReactNode}){
@@ -146,6 +186,7 @@ const FieldControl=memo(function FieldControl({item,surface}:FieldProps){
   const label=item.label;
   switch(item.id){
     case "theme":return <Appearance/>;
+    case "background":return <BackgroundChoices label={label} hint={item.hint}/>;
     case "navigation":return <Toggle id="show-android-navigation" label={label}/>;
     case "wheel":return <Choice id="wheel-mode" label={label} hint={surface==="native"?item.hint.replace("Ctrl","⌘"):item.hint}>
       <option value="pan">平移画布</option><option value="zoom">缩放画布</option>
@@ -155,7 +196,6 @@ const FieldControl=memo(function FieldControl({item,surface}:FieldProps){
     case "placement":return <Choice id="placement-level" label={label} hint={item.hint}>
       {placementLevels.map(({value,label})=><option key={value} value={value}>{label}</option>)}
     </Choice>;
-    case "grid":return <Toggle id="canvas-grid" label={label} hint={item.hint}/>;
     case "motion":return <Toggle id="reduce-motion" label={label} hint={item.hint}/>;
     case "performance":return <Performance label={label} hint={item.hint}/>;
     case "doubleClick":return <Choice id="canvas-double-click" label={label} hint={item.hint}>

@@ -2,6 +2,7 @@ import {automaticTextColor} from "../core/text-style.ts";
 import type {TextPaint} from "../core/text-style.ts";
 export type ThemePreference="system"|"light"|"dark";
 export type WorkspaceTheme=Exclude<ThemePreference,"system">;
+export type CanvasBackground="none"|"dots"|"grid"|"lines"|"cross"|"isometric";
 export const THEME_STORAGE_KEY="mg-canvas:workspace-theme";
 export function parseTheme(value:unknown):ThemePreference{return value==="light"||value==="system"?value:"dark";}
 export function resolveTheme(preference:ThemePreference,prefersDark:boolean):WorkspaceTheme{

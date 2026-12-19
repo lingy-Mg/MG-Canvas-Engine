@@ -21,7 +21,7 @@ function render(doc:BoardDocument,hidden:ReadonlySet<Id>,bitmap:(id:Id)=>CanvasI
   const w=Math.max(1,bounds.max.x-bounds.min.x),h=Math.max(1,bounds.max.y-bounds.min.y);
   const zoom=240/Math.max(w,h);
   const canvas=document.createElement("canvas");
-  const view=new CanvasView(canvas,{backgroundGrid:false});
+  const view=new CanvasView(canvas,{background:"none"});
   view.size(Math.min(256,Math.ceil(w*zoom)+16),Math.min(256,Math.ceil(h*zoom)+16),1);
   view.draw(scene,{zoom,offset:{x:8-bounds.min.x*zoom,y:8-bounds.min.y*zoom}},[],undefined,bitmap);
   for(const side of [256,160,96]){

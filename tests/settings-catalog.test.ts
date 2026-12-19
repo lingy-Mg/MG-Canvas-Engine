@@ -1,7 +1,7 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {visibleSettings,settingsFor,type SettingsSurface} from "../app/settings-catalog.ts";
-import {bindCanvasSwitch} from "../app/canvas-preferences.ts";
+import {bindCanvasBackground,bindCanvasSwitch} from "../app/canvas-preferences.ts";
 import {WorkspaceUI} from "../app/react/workspace-ui.ts";
 
 function results(surface:SettingsSurface,query=""):string[]{
@@ -15,9 +15,10 @@ test("settings expose only the controls available on the current surface",()=>{
     const ids=results(surface);
     assert.equal(new Set(ids).size,ids.length);
     assert.equal(ids.includes("navigation"),surface==="android");
-    for(const id of ["theme","wheel","snap","placement","grid","motion","performance","pressure","shortcuts","latex","styles","doubleClick","keepEmpty"])
+    for(const id of ["theme","wheel","snap","placement","background","motion","performance","pressure","shortcuts","latex","styles","doubleClick","keepEmpty"])
       assert.ok(ids.includes(id),surface+" "+id);
-    assert.deepEqual(results(surface,"点阵"),["grid"]);
+    for(const term of ["点阵","显示画布点阵","无效果","空背景","空白背景","纯色","方格","横线","十字","等距网格"])
+      assert.deepEqual(results(surface,term),["background"],term);
     assert.deepEqual(results(surface,"平滑缩放"),["smoothZoom"]);
     assert.deepEqual(results(surface,"过渡 动画"),["motion"]);
     for(const id of ["startup","prewarm","startAtLogin","openMode","watchExternalChanges","icons","thumbnails","saveMode","drafts","name"])
@@ -48,7 +49,7 @@ test("settings reuse the index and only reveal the requested groups",()=>{
   assert.deepEqual([...visibleSettings(pages,"canvas","默认").pages],["creation","share"]);
 });
 
-test("canvas switches restore legacy values, sync without echo and tolerate unavailable storage",()=>{
+test("canvas preferences restore legacy values, sync without echo and tolerate unavailable storage",()=>{
   const saved=new Map([["mgcanvas.android.showNavigation","true"],["mg-canvas:workspace-drag-snap","on"],
     ["mg-canvas:workspace-grid","invalid"]]);
   const writes:string[]=[];
@@ -59,7 +60,7 @@ test("canvas switches restore legacy values, sync without echo and tolerate unav
   const host=Object.assign(new EventTarget(),{localStorage});
   const lifetime=new AbortController(),ui=new WorkspaceUI();
   const storage=(key:string|null,newValue:string|null)=>host.dispatchEvent(Object.assign(new Event("storage"),{key,newValue,storageArea:localStorage}));
-  const grids:boolean[]=[];
+  const patterns:string[]=[];
   Object.defineProperty(globalThis,"window",{configurable:true,value:host});
   try{
     const zoom:boolean[]=[];
@@ -69,21 +70,27 @@ test("canvas switches restore legacy values, sync without echo and tolerate unav
     assert.equal(ui.control("smooth-zoom").read()["aria-checked"],true);
     storage("mg-canvas:workspace-smooth-zoom","off");
     assert.deepEqual(zoom,[false,true,false]);
-    bindCanvasSwitch(ui,lifetime.signal,"canvas-grid",on=>grids.push(on));
+    bindCanvasBackground(ui,lifetime.signal,pattern=>patterns.push(pattern));
     for(const id of ["settings-drag-snap","show-android-navigation"] as const){
       bindCanvasSwitch(ui,lifetime.signal,id,()=>{});
       assert.equal(ui.control(id).read()["aria-checked"],true);
       ui.dispatch(id,"click",new Event("click"));
     }
-    ui.dispatch("canvas-grid","click",new Event("click"));
-    assert.equal(ui.control("canvas-grid").read()["aria-checked"],false);
+    ui.dispatch("background-none","change",new Event("change"));
+    assert.equal(ui.canvasBackground.read(),"none");
     storage("mg-canvas:workspace-grid","off");
+    storage("mg-canvas:workspace-grid","on");
+    ui.dispatch("background-isometric","change",new Event("change"));
+    storage("mg-canvas:workspace-grid","lines");
+    storage("mg-canvas:workspace-grid","off");
+    assert.equal(ui.canvasBackground.read(),"none");
     storage(null,null);
-    assert.equal(ui.control("canvas-grid").read()["aria-checked"],true);
+    assert.equal(ui.canvasBackground.read(),"dots");
     lifetime.abort();
     storage("mg-canvas:workspace-grid","off");
-    assert.deepEqual(grids,[true,false,true]);
-    assert.deepEqual(writes,["mg-canvas:workspace-smooth-zoom=on","mg-canvas:workspace-drag-snap=off","mgcanvas.android.showNavigation=false","mg-canvas:workspace-grid=off"]);
+    assert.deepEqual(patterns,["dots","none","dots","isometric","lines","none","dots"]);
+    assert.deepEqual(writes,["mg-canvas:workspace-smooth-zoom=on","mg-canvas:workspace-drag-snap=off",
+      "mgcanvas.android.showNavigation=false","mg-canvas:workspace-grid=off","mg-canvas:workspace-grid=isometric"]);
   }finally{
     lifetime.abort();
     Reflect.deleteProperty(globalThis,"window");

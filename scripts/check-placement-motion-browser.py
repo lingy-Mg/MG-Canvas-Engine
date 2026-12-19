@@ -94,21 +94,30 @@ def check(page, preview):
         page.keyboard.press("Escape")
         frame()
     # Sample an empty board. No pattern should leak back from a cached background during camera changes.
-    def has_dots():
+    def background_pixels():
         return canvas.evaluate("""c=>{
           const data=c.getContext('2d').getImageData(0,0,192,192).data;
           const pixels=new Uint32Array(data.buffer);
-          return pixels.some(pixel=>pixel!==pixels[0]);
+          // Repeated readback can switch rasterizers. Compare the pattern's footprint, not antialias colors.
+          const bits=pixels.map(pixel=>pixel===pixels[0]?0:1);
+          return bits.some(Boolean)?bits.reduce((value,bit)=>(Math.imul(value,31)+bit)>>>0,0):null;
         }""")
-    assert has_dots()
-    toggle("#canvas-grid")
-    assert not has_dots()
+    dots=background_pixels()
+    assert dots is not None
+    seen={dots}
+    for mode in ("grid","lines","cross","isometric"):
+        toggle("#background-"+mode)
+        pixels=background_pixels()
+        assert pixels is not None and pixels not in seen, mode
+        seen.add(pixels)
+    toggle("#background-none")
+    assert background_pixels() is None
     page.locator("#zoom-in").click()
     frame()
-    assert not has_dots()
+    assert background_pixels() is None
     page.locator("#fit").click()
-    toggle("#canvas-grid")
-    assert has_dots()
+    toggle("#background-dots")
+    assert background_pixels() == dots
     expect(undo).to_be_disabled()
     page.locator("#tool-mind").click()
     page.mouse.move(530,390)

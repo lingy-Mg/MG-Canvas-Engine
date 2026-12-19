@@ -1,6 +1,6 @@
 import {screenToWorld,ZOOM} from "../../core/geometry.ts";
 import type {Camera,Rect} from "../../core/geometry.ts";
-import type {WorkspaceTheme} from "../../platform/theme.ts";
+import type {CanvasBackground,WorkspaceTheme} from "../../platform/theme.ts";
 import type {Scene} from "../../scene/board.ts";
 import {compactSection} from "../../scene/section-layout.ts";
 import {CanvasView} from "./canvas.ts";
@@ -34,7 +34,7 @@ function advance(build:Build,bitmap:Bitmap,deadline:number){
  * caller can interrupt a settled pass between frames without publishing it. */
 export function sharpObjects(scene:Scene,camera:Camera,width:number,height:number,ratio:number,theme:WorkspaceTheme,bitmap:Bitmap){
   const canvas=new OffscreenCanvas(1,1);
-  const view=new CanvasView(canvas,{overviewDetail:true,cardPlaceholders:true,backgroundGrid:false,transparentBackground:true});
+  const view=new CanvasView(canvas,{overviewDetail:true,cardPlaceholders:true,transparentBackground:true});
   view.size(width,height,ratio);view.setTheme(theme);
   const build:Build={capture:{canvas,view,camera,width,height,ratio,theme,sections:[]},scene,next:0};
   return {canvas,step:(deadline:number)=>advance(build,bitmap,deadline)};
@@ -59,16 +59,16 @@ export function rasterRatio(width:number,height:number,ratio:number,limit=6_000_
 export class CameraRaster{
   private captures:Capture[]=[];
   private pending?:Build;
-  private backgroundGrid=true;
+  private background:CanvasBackground="dots";
   work:"none"|"reuse"|"extend"|"rebuild"="none";
   queriedGroups=0;
   private readonly mode:"camera"|"stationary"|"translation"|"foreground";
   private readonly fileFrame?:FileFrameLookup;
   constructor(mode:CameraRaster["mode"]="camera",fileFrame?:FileFrameLookup){this.mode=mode;this.fileFrame=fileFrame;}
 
-  setBackgroundGrid(visible:boolean){
-    if(this.backgroundGrid===visible)return;
-    this.backgroundGrid=visible;
+  setBackground(pattern:CanvasBackground){
+    if(this.background===pattern)return;
+    this.background=pattern;
     this.clear();
   }
 
@@ -146,7 +146,7 @@ export class CameraRaster{
     const canvas=spare?.canvas??new OffscreenCanvas(1,1);
     const transparent=this.mode==="translation"||this.mode==="foreground";
     const view=spare?.view??new CanvasView(canvas,{overviewDetail:true,motionPreview:true,cardPlaceholders:true,deferSectionTitles:true,
-      backgroundGrid:!transparent&&this.backgroundGrid,transparentBackground:transparent,fileFrame:this.fileFrame});
+      background:this.background,transparentBackground:transparent,fileFrame:this.fileFrame});
     // An inward zoom can start from the last sharp, undecorated viewport.
     // Snapshot it once, then crop the original on every tick to avoid cumulative blur.
     const initial=clean&&crop(clean.camera,camera,w,h,w,h,maxScale);

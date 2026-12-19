@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
-import {DotGridPainter} from "../renderers/canvas2d/dot-grid.ts";
+import {BackgroundPainter} from "../renderers/canvas2d/background.ts";
 
 type Dot={x:number;y:number;r:number};
 class RecordingPath {
   dots:Dot[]=[];
+  bars:number[][]=[];
+  rect(...args:number[]){this.bars.push(args);}
   moveTo(){}
   arc(x:number,y:number,r:number){this.dots.push({x,y,r});}
 }
@@ -27,13 +29,13 @@ class Drawing extends RecordingPath {
 function painter(cached:boolean){
   const old=Object.getOwnPropertyDescriptor(globalThis,"Path2D");
   Object.defineProperty(globalThis,"Path2D",{configurable:true,value:cached?RecordingPath:undefined});
-  try{return new DotGridPainter();}finally{
+  try{return new BackgroundPainter();}finally{
     if(old)Object.defineProperty(globalThis,"Path2D",old);else Reflect.deleteProperty(globalThis,"Path2D");
   }
 }
-function paint(grid:DotGridPainter,w:number,h:number,z:number,dpr:number,x=0,y=0){
+function paint(grid:BackgroundPainter,w:number,h:number,z:number,dpr:number,x=0,y=0,pattern:"dots"|"cross"="dots"){
   const c=new Drawing();c.setTransform(dpr,0,0,dpr,0,0);
-  grid.draw(c as unknown as CanvasRenderingContext2D,w,h,dpr,z,{x,y});
+  grid.draw(c as unknown as CanvasRenderingContext2D,w,h,dpr,z,{x,y},pattern,"#aaa");
   return c;
 }
 function expected(w:number,h:number,z:number,r:number,dx:number,dy:number){
@@ -100,4 +102,40 @@ test("sparse high-zoom and sub-dot surfaces do not allocate a retained tile or p
   assert.equal(sparse.paths.length,0);assert.equal(sparse.moves,24);
   assert.deepEqual(paint(grid,.5,.5,1,1,1,1).centers,[]);
   for(const z of [0,Infinity,NaN])assert.deepEqual(paint(grid,100,100,z,1).centers,[]);
+});
+
+test("switching between crosses and dots replaces only the mark tiles and blank skips painting",()=>{
+  const grid=painter(true),dots=paint(grid,600,440,1,1);
+  const crosses=paint(grid,600,440,1,1,4,4,"cross");
+  assert.equal(crosses.centers.length,0);
+  assert.equal(crosses.paths[0].bars.length,128);
+  assert.deepEqual(crosses.paths[0].bars.slice(0,2),[[-3,-.5,6,1],[-.5,-3,1,6]]);
+  assert.equal(paint(grid,600,440,1,2,5,6,"cross").paths[0],crosses.paths[0]);
+  assert.deepEqual(paint(grid,600,440,1,1).centers,dots.centers);
+  grid.draw({} as CanvasRenderingContext2D,600,440,2,1,{x:0,y:0},"none","#aaa");
+});
+
+test("ruled, square and isometric lines follow the camera through one batched stroke",()=>{
+  const grid=painter(false);
+  for(const pattern of ["lines","grid","isometric"] as const){
+    const segments:number[][]=[];
+    let strokes=0,start:number[]=[];
+    const ctx={save(){},restore(){},beginPath(){},moveTo(...a:number[]){start=a;},
+      lineTo(...b:number[]){segments.push([...start,...b]);},stroke(){strokes++;}};
+    grid.draw(ctx as unknown as CanvasRenderingContext2D,100,80,2,1,{x:17.5,y:9.25},pattern,"#aaa");
+    assert.equal(strokes,1);
+    const vertical=segments.filter(([x,,x2])=>x===x2);
+    assert.deepEqual(vertical.map(([x])=>x),pattern==="lines"?[]:[17.5,39.5,61.5,83.5]);
+    const other=segments.filter(([x,,x2])=>x!==x2);
+    if(pattern!=="isometric"){
+      assert.deepEqual(other, [9.25,31.25,53.25,75.25].map(y=>[0,y,100,y]));
+    }else{
+      for(const sign of [-1,1]){
+        const slope=sign/Math.sqrt(3);
+        const family=other.filter(([,y,,y2])=>Math.abs((y2-y)/100-slope)<1e-10);
+        assert.ok(family.some(([,y])=>Math.abs(y+17.5*slope-9.25)<1e-10));
+        assert.ok(Math.abs(family[1][1]-family[0][1]-44/Math.sqrt(3))<1e-10);
+      }
+    }
+  }
 });

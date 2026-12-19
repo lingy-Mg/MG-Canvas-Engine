@@ -76,7 +76,7 @@ test("zoom reuses clean pixels and previous levels, but never pans into an uncap
   Object.defineProperty(globalThis,"OffscreenCanvas",{configurable:true,value:Surface});
   try{
     const raster=new CameraRaster(),canvas={} as HTMLCanvasElement;
-    raster.setBackgroundGrid(false);
+    raster.setBackground("none");
     let queries=0;
     const render=(camera:Camera,seed=false,ratio=3)=>{
       const paint=raster.paint(camera,1280,800,ratio,"light",()=>{queries++;return [];},()=>undefined,false,
@@ -97,7 +97,7 @@ test("zoom reuses clean pixels and previous levels, but never pans into an uncap
     for(const zoom of [8,16,2,.25,.05])render(zoomAt(origin,center,zoom));
     assert.equal(surfaces.length,3);
     assert(surfaces.reduce((sum,s)=>sum+s.width*s.height,0)<12_030_000);
-    raster.clear();
+    raster.setBackground("grid");
     assert(surfaces.every(s=>!s.width&&!s.height));
     const levels=[.05,.085,.145,.247,.42];
     for(const zoom of levels)assert.equal(render(zoomAt(origin,center,zoom),false,1),"rebuild");
@@ -144,7 +144,7 @@ test("sliced captures never expose partial geometry and release unfinished layer
   let clock=0;
   t.mock.method(performance,"now",()=>clock+=10);
   const zoom=new CameraRaster();
-  zoom.setBackgroundGrid(false);
+  zoom.setBackground("none");
   const draw=(factor:number)=>{
     const paint=zoom.paint(zoomAt(origin,point,factor),800,600,1,"light",query,()=>undefined);
     assert(paint);paint(context);
