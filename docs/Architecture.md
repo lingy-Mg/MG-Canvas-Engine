@@ -48,7 +48,7 @@ CLI 与 stdio MCP 可读取磁盘工程，或通过回环桥接操作授权浏�
 | --- | --- |
 | Web | `npm run build` 生成 `dist/app` 的 HTML、CSS 和本地 React bundle。`npm run preview` 提供 HTTP 入口，存储由该来源提供。 |
 | 离线 HTML | 构建将同一 bundle 和 CSS 内嵌。CLI 可向 HTML 加入工程。文件来源的存储可用性由浏览器决定，工程导入和导出用于跨来源迁移。 |
-| Tauri | `npm run desktop:assets` 为 Windows 和 Android 暂存本地入口、CSS 和主模块。脑图 PDF 和 PowerPoint 导出库随应用打包，在首次导出对应格式时加载。Windows 通过 WebView2 运行，每个工作台窗口持有自己的会话和文件关联。原生保存由 Rust 打开 Windows 文件对话框、检查磁盘修订并写入同一工程格式。启动窗口的现场恢复沿用 Web API。 |
+| Tauri | `npm run desktop:assets` 为 Windows 和 Android 暂存本地入口、CSS 和主模块。整板 HTML、脑图 PDF 和 PowerPoint 的导出代码在首次导出对应格式时加载。Windows 通过 WebView2 运行，每个工作台窗口持有自己的会话和文件关联。在新窗口打开工程时，并行读取文件并创建隐藏的 WebView2，准备好画板首帧后再显示窗口。原生保存由 Rust 打开 Windows 文件对话框、检查磁盘修订并写入同一工程格式。启动窗口的现场恢复沿用 Web API。 |
 
 [构建脚本](../scripts/build.mjs) · [预览服务器](../scripts/serve.mjs) · [Tauri 启动器](../src-tauri/src/main.rs) · [Tauri 配置](../src-tauri/tauri.conf.json)
 

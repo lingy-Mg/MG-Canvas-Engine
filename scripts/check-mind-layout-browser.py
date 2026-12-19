@@ -307,6 +307,74 @@ def verify(browser, assets, shots):
         assert snapshot()["mindStructureOptions"] == {"map": {"timelineFlow": "vertical"}}
         vertical_svg = ET.fromstring(export("svg"))
         assert vertical_svg.attrib["viewBox"] != timeline_svg.attrib["viewBox"]
+
+        load(dated)
+        # The date printed inside a topic opens its date editor even when the topic is focused.
+        select("项目评审")
+        select("2026-06-01")
+        date_editor = page.get_by_role("dialog", name="编辑日期")
+        date = date_editor.get_by_label("日期", exact=True)
+        expect(date).to_be_focused()
+        expect(date).to_have_value("2026-06-01")
+        date.fill("2026-02-29")
+        date.press("Enter")
+        expect(date_editor.get_by_role("status")).to_contain_text("有效日期")
+        date.press("Escape")
+        expect(date_editor).to_be_hidden()
+        assert snapshot() == dated
+
+        select("2026-06-08")
+        new_point = page.get_by_role("dialog", name="新增时间点")
+        expect(new_point.get_by_label("日期", exact=True)).to_have_value("2026-06-08")
+        new_point.get_by_role("button", name="取消").click()
+        expect(new_point).to_be_hidden()
+
+        # Click an unlabeled day between ticks and then enter a date outside the displayed range.
+        menu("fit")
+        page.evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
+        page.wait_for_function("layoutPoints['2026-06-08'] && layoutPoints['2026-06-15']")
+        x, y = page.evaluate("""() => [layoutPoints['2026-06-08'][0] * 4/7 + layoutPoints['2026-06-15'][0] * 3/7,
+                                   layoutPoints['项目计划'][1]]""")
+        page.mouse.move(x, y)
+        expect(canvas).to_have_css("cursor", "pointer")
+        page.mouse.click(x, y)
+        expect(new_point.get_by_label("日期", exact=True)).to_have_value("2026-06-11")
+        new_point.get_by_label("日期", exact=True).fill("2028-02-29")
+        new_point.get_by_label("主题", exact=True).fill("后续验收")
+        if shots:
+            page.screenshot(path=shots / "timeline-add-date.png")
+        new_point.get_by_role("button", name="确定").click()
+        expect(new_point).to_be_hidden()
+        added = snapshot()
+        added_topics = added["document"]["objects"]["map"]["topics"]
+        added_id = added_topics["root"]["childIds"][-1]
+        assert added_topics[added_id]["text"] == "后续验收"
+        assert added["topicDates"]["map"][added_id] == "2028-02-29"
+        menu("undo")
+        assert snapshot() == dated
+        menu("redo")
+        assert snapshot() == added
+
+        load(added)
+        select("项目计划")
+        fields = open_mind_section(page, "整图布局")
+        fields.locator('[name="timelineFlow"][value="vertical"]').check()
+        menu("fit")
+        # Editing a card date also works after switching the axis to vertical.
+        select("后续验收")
+        select("2028-02-29")
+        expect(date).to_have_value("2028-02-29")
+        date.fill("2026-06-16")
+        date.press("Enter")
+        expect(date_editor).to_be_hidden()
+        assert snapshot()["topicDates"]["map"][added_id] == "2026-06-16"
+        select("2026-06-16")
+        date_editor.get_by_role("button", name="清除日期").click()
+        assert added_id not in snapshot()["topicDates"]["map"]
+        page.get_by_role("button", name="新增时间点", exact=True).press("Enter")
+        expect(new_point.get_by_label("日期", exact=True)).to_have_value("")
+        new_point.get_by_role("button", name="取消").click()
+
         load(project_fixture())
         choose_layout("grid")
         columns = mind_tools.get_by_role("combobox", name="网格列数")
@@ -328,6 +396,7 @@ def verify(browser, assets, shots):
         menu("undo")
         assert snapshot()["document"]["objects"]["map"]["topics"]["root"]["childIds"] == ["steps", "review", "archive"]
 
+        select("项目计划")
         fields = open_mind_section(page, "整图布局")
         columns.select_option("1")
         fields.locator('[name="gridAlignment"][value="left"]').check()
@@ -395,7 +464,6 @@ def verify(browser, assets, shots):
         cell.fill("复验通过")
         cell.press("Escape")
         expect(cell).to_be_hidden()
-        select("项目计划")
         edited_matrix = snapshot()
         topics = edited_matrix["document"]["objects"]["map"]["topics"]
         cell_id = topics["review"]["childIds"][-1]
@@ -442,6 +510,7 @@ def verify(browser, assets, shots):
         assert "2026-11-10" in export("svg").decode()
         load(mixed)
         select("实施步骤")
+        branch = open_mind_section(page, "分支操作")
         expect(branch.get_by_label("子分支结构")).to_have_value("timeline")
         expect(branch.locator('[name="branch-timelineFlow"][value="vertical"]')).to_be_checked()
         if shots:
@@ -504,13 +573,12 @@ def verify(browser, assets, shots):
         expect(pane).to_be_visible()
         assert not errors, errors
         print(f"Verified the chooser, undo/redo, topic navigation, shared outline, reopen and SVG/PDF/PPTX export for {len(LAYOUTS)} layouts.")
-        print("Verified calendar dates and ticks, grid settings, editable matrix and tree-table data, and independently configured nested layouts.")
+        print("Verified calendar dates and on-canvas editing, grid settings, editable matrix and tree-table data, and independently configured nested layouts.")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--assets", type=Path, default=ROOT / "dist/desktop")
-        branch = open_mind_section(page, "分支操作")
     parser.add_argument("--shots", type=Path)
     args = parser.parse_args()
     with sync_playwright() as pw, pw.chromium.launch(channel="chrome", headless=True) as chrome:

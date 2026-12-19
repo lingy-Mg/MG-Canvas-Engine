@@ -25,7 +25,6 @@ from animated_images_browser import verify_desktop_animation, verify_startup_med
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / "docs/fixtures/Meeting-Room-Mobile-QA.mgcanvas"
 
-
 def png_size(data):
     assert data.startswith(b"\x89PNG\r\n\x1a\n") and data[12:16] == b"IHDR"
     return struct.unpack_from(">II", data, 16)
@@ -3833,7 +3832,8 @@ def verify_desktop(browser):
         **{f"/app/latex/{module.name}": "text/javascript" for module in (assets / "app/latex").glob("*.js")},
         **{f"/board-{style}.ico": "image/x-icon" for style in ("branch","face","tag")},
         "/index.html": "text/html", "/brand-icon.png": "image/png", "/app/style.css": "text/css",
-        "/app/main.js": "text/javascript", "/app/mindmap-pdf.js": "text/javascript", "/app/mindmap-pptx.js": "text/javascript",
+        "/app/main.js": "text/javascript", "/app/board-html.js": "text/javascript",
+        "/app/mindmap-pdf.js": "text/javascript", "/app/mindmap-pptx.js": "text/javascript",
         "/app/design-preview.js": "text/javascript",
         "/app/sharing.js": "text/javascript", "/app/share.css": "text/css",
     }

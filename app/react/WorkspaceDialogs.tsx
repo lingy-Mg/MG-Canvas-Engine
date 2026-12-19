@@ -63,5 +63,21 @@ export function WorkspaceDialogs({native,desktop}:{native:boolean;desktop:boolea
         </div>
       </form>
     </dialog>
+    <dialog id="mind-timeline-dialog" className="workspace-dialog timeline-dialog" aria-labelledby="mind-timeline-title">
+      <form id="mind-timeline-form">
+        <div className="workspace-dialog-heading"><Control as="h2" id="mind-timeline-title"/></div>
+        <Control as="p" id="mind-timeline-current" dir="auto" hidden/>
+        <div className="transform-fields appearance-fields">
+          <label><span>日期</span><input id="mind-timeline-date" type="text" placeholder="YYYY-MM-DD" autoComplete="off" spellCheck={false} required aria-describedby="mind-timeline-status"/></label>
+          <Control as="label" id="mind-timeline-name" hidden><span>主题</span><input id="mind-timeline-text" type="text" placeholder="新主题" autoComplete="off"/></Control>
+        </div>
+        <Control id="mind-timeline-status" className="timeline-error" role="status"/>
+        <div className="workspace-dialog-actions">
+          <Control as="button" id="mind-timeline-clear" className="button" type="button" hidden>清除日期</Control>
+          <Control as="button" id="mind-timeline-cancel" className="button" type="button">取消</Control>
+          <button className="button primary" type="submit">确定</button>
+        </div>
+      </form>
+    </dialog>
   </>;
 }

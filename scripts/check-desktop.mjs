@@ -137,7 +137,7 @@ assert.deepEqual(await readFile(resolve(staged, "brand-icon.png")), await readFi
 const appAssets=await readdir(resolve(staged, "app"));
 assert(appAssets.includes("latex"));
 assert.deepEqual(appAssets.filter(name=>name!=="latex").sort(),
-  ["design-preview.js", "desktop-png.js", "main.js", "mindmap-pdf.js", "mindmap-pptx.js", "share.css", "sharing.js", "style.css"]);
+  ["board-html.js", "design-preview.js", "desktop-png.js", "main.js", "mindmap-pdf.js", "mindmap-pptx.js", "share.css", "sharing.js", "style.css"]);
 for (const [path, references] of [
   ["index.html", ["./brand-icon.png", "./app/style.css", "./app/main.js"]],
   ["png-render.html", ["./app/desktop-png.js"]],
@@ -161,8 +161,8 @@ assert(!nativeEditor.includes("desktop_share") && sharing.includes("desktop_shar
 assert.deepEqual(await readFile(resolve(staged, "app/share.css")), await readFile(resolve(root, "app/share.css")));
 assert(!(await read(resolve(staged, "app/style.css"))).includes("#shared-pointers"));
 const webEditor = await readFile(resolve(root, "dist/app/main.js"));
-assert(nativeEditor.length < webEditor.length, "The native entry should defer PDF and PowerPoint export code");
-for (const file of ["design-preview.js", "mindmap-pdf.js", "mindmap-pptx.js"]) {
+assert(nativeEditor.length < webEditor.length, "The native entry should defer export code");
+for (const file of ["board-html.js", "design-preview.js", "mindmap-pdf.js", "mindmap-pptx.js"]) {
   assert(nativeEditor.includes(`import("./${file}")`), `Missing deferred import of ${file}`);
 }
 console.log(`Native entry ${nativeEditor.length} bytes (single-file entry ${webEditor.length} bytes).`);

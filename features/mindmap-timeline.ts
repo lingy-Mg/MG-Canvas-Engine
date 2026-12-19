@@ -4,12 +4,19 @@ import type {MindStructureOptions} from "../core/mind-structure.ts";
 import type {MeasuredTopic} from "./mindmap-structures.ts";
 
 export type TimelineAxis=Readonly<{
-  end:number;ticks:readonly {x:number;label:string}[];undated?:{start:number;end:number};
+  start:number;end:number;firstDay:number;lastDay:number;
+  ticks:readonly {x:number;label:string}[];undated?:{start:number;end:number};
 }>;
 export const TIMELINE_DATE_HEIGHT=17;
 export const TIMELINE_TICK_FONT=10;
 export const branchLane=(branch:number)=>branch%2===0?-1:1;
 export const timelineSide=(flow:MindStructureOptions["timelineFlow"],branch:number)=>flow==="horizontal"?-1:branchLane(branch);
+
+export function timelineDateAt(axis:TimelineAxis,coordinate:number):string{
+  const fraction=Math.max(0,Math.min(1,(coordinate-axis.start)/(axis.end-axis.start)));
+  const day=axis.firstDay+Math.round(fraction*(axis.lastDay-axis.firstDay));
+  return calendarDate(day).toISOString().slice(0,10);
+}
 
 const cadences=[
   ["day",1,1],["day",2,2],["week",1,7],["week",2,14],
@@ -43,7 +50,7 @@ function calendarRuler(first:number,last:number,start:number,width:number,scale:
     const end=cadence[0]==="year"?4:cadence[0]==="month"?7:10;
     ticks.push({x:xAt(day),label:calendarDate(day).toISOString().slice(0,end)});
   }
-  return {xAt,ticks,end:start+width};
+  return {xAt,ticks,start,end:start+width,firstDay:from,lastDay:to};
 }
 
 function timelineDates(rows:readonly MeasuredTopic[]){
@@ -93,7 +100,8 @@ export function placeTimeline(rows:MeasuredTopic[],scale:number,spacing:number,f
     }
     shape(row,left);left+=row.size.width+cardGap;
   }
-  root.timelineAxis={end:axis.end,ticks:axis.ticks,...(undatedStart===undefined?{}:{undated:{start:undatedStart,end:left}})};
+  const {xAt:_xAt,...ruler}=axis;
+  root.timelineAxis={...ruler,...(undatedStart===undefined?{}:{undated:{start:undatedStart,end:left}})};
   rows.length=1;
   for(const {row} of entries)rows.push(row);
 }

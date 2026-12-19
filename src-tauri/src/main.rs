@@ -1447,17 +1447,8 @@ mod workbench {
         let read = timeout(
             pipe::TRANSFER_TIMEOUT,
             preloaded.unwrap_or_else(|| begin_read(app, opening)),
-        )
-        .await;
-        let (file, bytes, recovery) = match read {
-            Ok(Ok(Ok(candidate))) => candidate,
-            Ok(Ok(Err(failure))) => return failure.result(),
-            Ok(Err(error)) => return Failure::new("IO", error.to_string()).result(),
-            Err(_) => return Failure::new("IO", "Timed out reading the project file").result(),
-        };
-        if opening.restore_last && bytes.is_none() {
-            return Failure::new("INVALID", "无法读取上次使用的工程。").result();
-        }
+        );
+        // The hidden workbench can start while the file and its recovery are read.
         let window = if opening.new_window {
             match build_project_window(app, &opening.label, false) {
                 Ok(window) => window,
@@ -1469,6 +1460,15 @@ mod workbench {
             };
             window
         };
+        let (file, bytes, recovery) = match read.await {
+            Ok(Ok(Ok(candidate))) => candidate,
+            Ok(Ok(Err(failure))) => return failure.result(),
+            Ok(Err(error)) => return Failure::new("IO", error.to_string()).result(),
+            Err(_) => return Failure::new("IO", "Timed out reading the project file").result(),
+        };
+        if opening.restore_last && bytes.is_none() {
+            return Failure::new("INVALID", "无法读取上次使用的工程。").result();
+        }
         let first_frame = match window.is_visible() {
             Ok(visible) => !visible,
             Err(error) => return Failure::new("IO", error.to_string()).result(),

@@ -8,7 +8,7 @@ import {resolveFlowEndpoint} from "../features/flow-ports.ts";
 import {AssetVault} from "../features/image-assets.ts";
 import {MindMapInput} from "../features/mindmap-input.ts";
 import {layoutGroups,layoutIndex,layoutMap,topicAt,topicBox} from "../features/mindmap-layout.ts";
-import {addMatrixColumn,commitMindTableChange,finishTopicDraft,foldTopic,getMap,planTopicMove,setMindStyle,topicDraft,topSide,
+import {addMatrixColumn,commitMindTableChange,finishTimelineDraft,finishTopicDraft,foldTopic,getMap,planTopicMove,setMindStyle,topicDraft,topSide,
   withBranchLayout,withBranchOption,withFishboneDirection,withMindLayout,withMindStructureOption,withTopicDate,withTopicInput,withTopicSide} from "../features/mindmap.ts";
 import {matrixCellDraft} from "../features/mindmap.ts";
 import {changeMatrixRow,changeTreeTableColumn,materializeMatrixRows,renameMatrixRowAt,withTreeTableValue} from "../features/mindmap-table-data.ts";
@@ -17,6 +17,7 @@ import {buildScene,hitDetail,hitTest} from "../scene/board.ts";
 import type {DrawGroup} from "../scene/board.ts";
 import {SceneProjection} from "../scene/projector.ts";
 import {hitMatrix} from "../scene/matrix-picks.ts";
+import {hitTimeline} from "../scene/timeline-picks.ts";
 import {EditorSession} from "../session/editor.ts";
 import {mindViewportBoard} from "./fixtures/mind-viewport.ts";
 import {mixed} from "./fixtures/mixed.ts";
@@ -610,6 +611,68 @@ test("timeline connectors use the gap between complete lanes when neighboring to
   assert.equal(first,parent.at.y);
   assert.equal(turn,across);
   assert(across<parent.at.y&&across>tall.at.y+tall.height);
+});
+
+test("timeline picks map ruler positions and topic dates in horizontal, vertical and embedded scopes",()=>{
+  const pick=(scene:readonly DrawGroup[],point:Point,preferred?:Id)=>hitTimeline(scene,point,2,hitDetail(scene,point,2),preferred?ref(preferred):undefined);
+  for(const embedded of [false,true])for(const vertical of [false,true]){
+    const rootId=embedded?"a":"root",first=embedded?"a1":"a",last=embedded?"a2":"b",flow=vertical?"vertical":"horizontal";
+    let map=embedded?withBranchOption(withBranchLayout(source,rootId,"timeline")!,rootId,"timelineFlow",flow)!:
+      withMindStructureOption({...source,layout:"timeline"},"timelineFlow",flow)!;
+    map=withTopicDate(withTopicDate(map,first,"2026-06-01")!,last,"2026-06-20")!;
+    const rows=layoutMap(map),index=layoutIndex(rows),root=index.get(rootId)!,along=vertical?"y":"x";
+    const shift=map.origin[along]+(root.scopeOffset?.[along]??0),base=center(topicBox(map,rootId)!.box);
+    const firstMark=index.get(first)!.timelineMark!,lastMark=index.get(last)!.timelineMark!;
+    const scene=buildScene({...board,objects:{map},order:[map.id]});
+    const mark={...base,[along]:shift+firstMark},empty={...base,[along]:shift+firstMark+5*(lastMark-firstMark)/19};
+    assert.deepEqual(pick(scene,mark),{kind:"edit",...ref(first)});
+    assert.deepEqual(pick(scene,empty),{kind:"add",...ref(rootId),date:"2026-06-06"});
+    assert.equal(hitTest(scene,empty,2),undefined);
+    const date=scene[0].items.findLast(item=>item.kind==="nodeLabel"&&item.text==="2026-06-20");
+    assert(date?.kind==="nodeLabel");
+    assert.deepEqual(pick(scene,center(date.box)),{kind:"edit",...ref(last)});
+    const covering={...shape,at:{x:empty.x-20,y:empty.y-20},width:40,height:40,rotation:0};
+    const covered=buildScene({...board,objects:{map,[shape.id]:covering},order:[map.id,shape.id]});
+    assert.equal(pick(covered,empty),undefined);
+  }
+
+  const map:MindMap={...source,layout:"timeline",branchColors:undefined,topics:{root:topic("root")}};
+  const blank=buildScene({...board,objects:{map},order:[map.id]});
+  const [start,end]=incoming(blank[0])[0].points;
+  assert.deepEqual(pick(blank,{x:(start.x+end.x)/2,y:start.y}),{kind:"add",...ref("root"),date:undefined});
+
+  const sameDay=withTopicDate(withTopicDate({...source,layout:"timeline"},"a","2026-06-01")!,"b","2026-06-01")!;
+  const shared=buildScene({...board,objects:{map:sameDay},order:[sameDay.id]});
+  const position={x:sameDay.origin.x+layoutIndex(layoutMap(sameDay)).get("a")!.timelineMark!,y:sameDay.origin.y};
+  assert.deepEqual(pick(shared,position,"a"),{kind:"edit",...ref("a")});
+  assert.deepEqual(pick(shared,position,"b"),{kind:"edit",...ref("b")});
+});
+
+test("timeline drafts save a topic and any valid date in one edit and reject stale or invalid drafts",()=>{
+  const map:MindMap={...source,layout:"timeline"},{editor}=setup({...board,objects:{...board.objects,map}}),before=editor.doc;
+  const draft=topicDraft(editor,ref("root"),"child","inspection")!;
+  assert(!finishTimelineDraft(editor,draft,undefined,"竣工"));
+  assert(!finishTimelineDraft(editor,draft,"1900-02-29","竣工"));
+  assert.strictEqual(editor.doc,before);
+  assert(finishTimelineDraft(editor,draft,"0001-01-01","竣工"));
+  const created=getMap(editor,map.id)!;
+  assert.equal(created.topics.inspection.date,"0001-01-01");
+  assert.equal(created.topics.inspection.text,"竣工");
+  assert.equal(created.topics.root.childIds.at(-1),"inspection");
+  assert.strictEqual(editor.doc.objects.wire,before.objects.wire);
+  assert(!finishTimelineDraft(editor,draft,"9999-12-31","旧草稿"));
+  const edit=topicDraft(editor,ref("inspection"))!;
+  assert(finishTimelineDraft(editor,edit,"0001-01-01","忽略"));
+  assert.equal(editor.history.past.length,1);
+  editor.undo();assert.strictEqual(editor.doc,before);
+  editor.redo();assert.strictEqual(getMap(editor,map.id),created);
+  assert(finishTimelineDraft(editor,topicDraft(editor,ref("inspection"))!,"9999-12-31",""));
+  for(const encoding of ["legacy","editable"] as const){
+    const reopened=decodeProject(encodeProject(editor.doc,new AssetVault(),undefined,encoding));
+    assert.equal((reopened.document.objects[map.id] as MindMap).topics.inspection.date,"9999-12-31");
+  }
+  assert(finishTimelineDraft(editor,topicDraft(editor,ref("inspection"))!,undefined,""));
+  assert.equal(getMap(editor,map.id)?.topics.inspection.date,undefined);
 });
 
 test("dated vertical and single-sided timelines keep chronological navigation and calendar labels",()=>{

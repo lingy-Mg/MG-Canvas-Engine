@@ -36,6 +36,8 @@ import {mindBranches,mindBranchWidth} from "./mindmap-branches.ts";
 import type {UnderlineJunction} from "./mindmap-branches.ts";
 import {registerMatrixPicks} from "./matrix-picks.ts";
 import type {MatrixLayout} from "../features/mindmap-matrix.ts";
+import {registerTimelinePicks} from "./timeline-picks.ts";
+import type {TimelineTrack} from "./timeline-picks.ts";
 import {compactSection,projectSection,type SectionOverview} from "./section-layout.ts";
 export { layoutMap } from "../features/mindmap-layout.ts";
 import type { Box, Camera, Point, Rect, ShapeKind } from "../core/geometry.ts";
@@ -244,12 +246,20 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
       if(cached?.id===id&&cached.theme===object.theme&&cached.skin===object.skin&&cached.colors===object.branchColors){groups.push(placeTopics(cached.group,object.origin,object.boardTransform));continue;}
       const light=mindPalette(object.theme),dark=mindPalette(object.theme,"dark");
       const matrixScopes:{rootId:Id;layout:MatrixLayout;offset:Point}[]=[];
+      const tracks:TimelineTrack[]=[],dateBoxes=new Map<Id,Box>();
       for(const scope of layoutGroups(object,local)){
         const {view,rows,offset,attachments}=scope;
         const shift=({x,y}:Point)=>point(x+offset.x,y+offset.y);
         const shiftBox=(box:Box):Box=>offset.x||offset.y?{...box,at:shift(box.at)}:box;
         const style=view.rootId===object.rootId?object:{...view,theme:object.theme,skin:object.skin};
-        for(const {map,branch,alpha,points,segments,width,curved,junction,rule} of mindBranches(style,rows,attachments)){
+        const root=rows[0],axis=root?.timelineAxis,scale=object.scale??1,vertical=style.structureOptions?.timelineFlow==="vertical";
+        if(root?.matrixLayout)matrixScopes.push({rootId:root.topic.id,layout:root.matrixLayout,offset});
+        const along=vertical?"y":"x",cross=vertical?"x":"y";
+        const track:TimelineTrack|undefined=root&&style.layout==="timeline"?{
+          rootId:root.topic.id,along,offset:offset[along],scale,axis,
+          cross:root.box.at[cross]+(vertical?root.box.width:root.box.height)/2+offset[cross],rails:[],marks:[],ticks:[],
+        }:undefined;
+        for(const {map,branch,alpha,points,segments,width,curved,junction,rule,timelineRail,timelinePoint} of mindBranches(style,rows,attachments)){
           const colors=map.theme===object.theme?light:mindPalette(map.theme);
           const darkColors=map.theme===object.theme?dark:mindPalette(map.theme,"dark");
           const slot=map.branchColors?.[branch]??branch;
@@ -264,9 +274,9 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
             junction?Math.max(width,junction.end)/2:curved&&!segments?0:width/2,
             {darkColor,...(junction?{junction}:{}),...(curves?{segments:curves}:{})});
           if(alpha!==undefined&&alpha<1)items[items.length-1]={...items[items.length-1],topicAlpha:alpha};
+          if(timelineRail)track?.rails.push({start:placed[0][along],end:placed[1][along]});
+          if(timelinePoint)track?.marks.push({at:placed[0][along],topicId:timelinePoint});
         }
-        const root=rows[0];
-        if(root?.matrixLayout)matrixScopes.push({rootId:root.topic.id,layout:root.matrixLayout,offset});
         for(const {box,lines,fontSize} of root?.matrixLayout?.labels??[]){
           items.push({kind:"nodeLabel",box:shiftBox(box),rows:lines,text:lines.join("\n"),fontSize,weight:topicTier(2).weight,
             color:canvasThemes.light.mutedInk,darkColor:canvasThemes.dark.mutedInk,maxLines:lines.length});
@@ -275,19 +285,19 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
           items.push({kind:"nodeLabel",box:shiftBox(box),rows:lines,text:lines.join("\n"),fontSize,weight:header?700:500,
             color:canvasThemes.light.mutedInk,darkColor:canvasThemes.dark.mutedInk,maxLines:lines.length});
         }
-        const axis=root?.timelineAxis;
-        if(axis){
-          const scale=object.scale??1,vertical=style.structureOptions?.timelineFlow==="vertical";
-          const edge=(vertical?root.box.at.x+root.box.width/2:root.box.at.y+root.box.height/2)+7*scale;
+        if(axis&&track){
+          const edge=track.cross-offset[cross]+7*scale;
           function tickLabel(coordinate:number,text:string){
             const box=makeBox(shift(vertical?point(edge,coordinate-7.5*scale):point(coordinate-39*scale,edge)),78*scale,15*scale);
             items.push({kind:"nodeLabel",box,text,fontSize:TIMELINE_TICK_FONT*scale,weight:560,maxLines:1,
               color:canvasThemes.light.mutedInk,darkColor:canvasThemes.dark.mutedInk});
             bounds=mergeBounds(bounds,boxBounds(box));
+            track!.ticks.push({at:coordinate+offset[along],box});
           }
           for(const tick of axis.ticks)tickLabel(tick.x,tick.label);
           if(axis.undated)tickLabel(axis.undated.start+(vertical?14:36)*scale,"未排期");
         }
+        if(track)tracks.push(track);
       }
       const topicIds:Id[]=[];
       let topicCount=0;
@@ -317,6 +327,7 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
           const dateBox=makeBox(point(at.x+4*scale,at.y+node.box.height-node.timelineDateHeight-3*scale),node.box.width-8*scale,node.timelineDateHeight);
           items.push({kind:"nodeLabel",box:dateBox,text:node.topic.date,fontSize:TIMELINE_TICK_FONT*scale,weight:560,
             color:paint.textColor,maxLines:1,...tone});
+          if(!node.retiring)dateBoxes.set(node.topic.id,dateBox);
         }
         if(node.checkLabelWidth!==undefined){
           const offset=paint.align==="left"?0:paint.align==="right"?1:.5;
@@ -333,6 +344,7 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
       if(bounds){
         const group={id,items,picks,bounds,topicCount,topicIds};
         if(matrixScopes.length)registerMatrixPicks(group,matrixScopes);
+        if(tracks.length)registerTimelinePicks(group,tracks,dateBoxes);
         topicGeometry.set(local,{id,theme:object.theme,skin:object.skin,colors:object.branchColors,group});groups.push(placeTopics(group,object.origin,object.boardTransform));
       }
       continue;

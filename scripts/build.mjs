@@ -140,9 +140,10 @@ if(process.argv.includes("--desktop")){
     "../platform/design-preview.ts":{file:"design-preview.js",exportName:"openDesignPreview"},
     "pdf-lib":{file:"mindmap-pdf.js",exportName:"PDFDocument"},
     "pptxgenjs":{file:"mindmap-pptx.js",exportName:"default"},
+    "./html-export.ts":{file:"board-html.js",exportName:"renderBoardHtml"},
   };
   const exportPlugin={
-    name:"mindmap-export-modules",
+    name:"desktop-export-modules",
     setup({onResolve}){
       onResolve({filter:/.*/},({kind,path})=>{
         if(kind==="dynamic-import"&&Object.hasOwn(exportModules,path))return {path:`./${exportModules[path].file}`,external:true};
@@ -153,7 +154,7 @@ if(process.argv.includes("--desktop")){
     Object.values(exportModules).map(({file})=>`./${file}`));
   const exportAssets=await Promise.all(Object.entries(exportModules).map(async ([library,{file,exportName}])=>{
     const module=await build({
-      ...browserModuleOptions,outfile:`${target}/app/${file}`,define:library==="../platform/design-preview.ts"?designData:undefined,
+      ...browserModuleOptions,outfile:`${target}/app/${file}`,define:library==="../platform/design-preview.ts"?designData:editorOptions.define,
       stdin:{contents:`export {${exportName}} from ${JSON.stringify(library)};`,resolveDir:root+"app"},
     });
     if(module.outputFiles.length!==1||Object.keys(module.metafile.inputs).some(path=>path.startsWith("tests/"))||

@@ -15,7 +15,7 @@ import type {BranchAttachment} from "../features/mindmap-mixed.ts";
 export type UnderlineJunction=Readonly<{start?:number;end:number}>;
 type BranchTopic=LocalTopic&{alpha?:number;retiring?:MindMap};
 type BranchLine=Readonly<{points:readonly Point[];segments?:readonly PathSegment[];curved:boolean;width:number;junction?:UnderlineJunction}>;
-type PaintedBranch=BranchLine&Readonly<{map:MindMap;branch:number;alpha?:number;rule?:true;target?:Id}>;
+type PaintedBranch=BranchLine&Readonly<{map:MindMap;branch:number;alpha?:number;rule?:true;target?:Id;timelineRail?:true;timelinePoint?:Id}>;
 export const mindBranchWidth=(map:MindMap)=>1.8*(map.scale??1);
 const point=(x:number,y:number):Point=>({x,y});
 const centerX=(b:Box)=>b.at.x+b.width/2;
@@ -178,10 +178,11 @@ function* treeTableRules(map:MindMap,rows:readonly BranchTopic[],table:ReturnTyp
 }
 
 function layoutAxis(map:MindMap,rows:readonly BranchTopic[]):PaintedBranch|undefined{
-  if(rows.length<=1||(map.layout!=="fishbone"&&map.layout!=="timeline"))return;
-  const root=rows[0].box,fishbone=map.layout==="fishbone",scale=map.scale??1;
+  const fishbone=map.layout==="fishbone";
+  if(fishbone?rows.length<=1:map.layout!=="timeline"||!rows.length)return;
+  const root=rows[0].box,scale=map.scale??1;
   const left=fishbone&&map.fishboneDirection!=="right",start=topicSidePort(root,left);
-  let end=start.x,alpha=0;
+  let end=rows.length===1?start.x+84*scale:start.x,alpha=rows.length===1?1:0;
   for(const row of rows){
     if(!row.depth)continue;
     alpha=Math.max(alpha,row.alpha??1);
@@ -190,14 +191,15 @@ function layoutAxis(map:MindMap,rows:readonly BranchTopic[]):PaintedBranch|undef
     }else end=Math.max(end,centerX(row.box));
   }
   const tail=point(end+(fishbone?(left?-34:34):28)*scale,start.y);
-  return {map,branch:-1,width:2.4*scale,curved:false,alpha,points:fishbone?[tail,start]:[start,tail]};
+  return {map,branch:-1,width:2.4*scale,curved:false,alpha,points:fishbone?[tail,start]:[start,tail],
+    ...(fishbone?{}:{timelineRail:true})};
 }
 
 function* calendarLines(map:MindMap,root:BranchTopic,axis:TimelineAxis):Iterable<PaintedBranch>{
   const scale=map.scale??1,y=centerY(root.box);
   const line={map,branch:-1,width:2.4*scale,curved:false};
-  yield {...line,points:[topicSidePort(root.box,false),point(axis.end+18*scale,y)]};
-  if(axis.undated)yield {...line,rule:true,points:[point(axis.undated.start,y),point(axis.undated.end,y)]};
+  yield {...line,timelineRail:true,points:[topicSidePort(root.box,false),point(axis.end+18*scale,y)]};
+  if(axis.undated)yield {...line,timelineRail:true,rule:true,points:[point(axis.undated.start,y),point(axis.undated.end,y)]};
   for(const {x} of axis.ticks)yield {...line,width:scale,points:[point(x,y),point(x,y+5*scale)]};
 }
 
@@ -207,7 +209,7 @@ function* calendarMilestone(map:MindMap,node:BranchTopic,y:number):Iterable<Pain
   const line={map,branch:node.branch,width:mindBranchWidth(map),curved:false};
   const labelBand=flow==="vertical"?91:25;
   if(node.depth)yield {...line,target:node.topic.id,points:[point(x,y+(side>0?labelBand:0)*scale),point(b.x,y+side*(side>0?labelBand+9:34)*scale),b]};
-  if(dated)yield {...line,width:4*scale,points:[point(x,y-2*scale),point(x,y+2*scale)]};
+  if(dated||node.depth===1)yield {...line,width:4*scale,timelinePoint:node.topic.id,points:[point(x,y-2*scale),point(x,y+2*scale)]};
 }
 
 function* matrixRules(map:MindMap,{columns,rows}:MatrixLayout):Iterable<PaintedBranch>{
@@ -309,7 +311,7 @@ function* canonicalBranches(map:MindMap,rows:readonly BranchTopic[],attachments?
       yield {map:style,branch:node.branch,alpha:node.alpha,target:node.topic.id,...mindBranch(style,parent,node,previous,entryX)};
       if(style.layout==="timeline"&&node.depth===1){
         const x=centerX(node.box),y=centerY(parent.box),scale=style.scale??1;
-        yield {map:style,branch:node.branch,alpha:node.alpha,width:4*scale,curved:false,
+        yield {map:style,branch:node.branch,alpha:node.alpha,width:4*scale,curved:false,timelinePoint:node.retiring?undefined:node.topic.id,
           points:[point(x,y-2*scale),point(x,y+2*scale)]};
       }
     }

@@ -333,6 +333,15 @@ export function withTopicDate(map:MindMap,id:Id,date:string|undefined):MindMap|u
   if(date===previous)return map;
   return {...map,topics:{...map.topics,[id]:date===undefined?topic:{...topic,date}}};
 }
+export function finishTimelineDraft(editor:EditorSession,draft:TopicDraft,date:string|undefined,title:string):boolean{
+  const {before,map,topicId,newTopic,generation}=draft;
+  if(!before||editor.busy||editor.generation!==generation||getMap(editor,map.id)!==before||
+    editor.isLocked(map.id)||editor.isHidden(map.id)||newTopic&&date===undefined)return false;
+  const dated=withTopicDate(map,topicId,date);
+  if(!dated)return false;
+  const next=newTopic?withTopicInput(dated,topicId,title,true):dated;
+  return next===before||editMap(editor,next,newTopic?"新增时间点":date?"修改主题日期":"清除主题日期");
+}
 function editMap(editor:EditorSession,map:MindMap,label:string):boolean{
   return editor.commitEdit({label,patches:[{op:"putObject",value:map}]},editor.generation,[map.id]);
 }

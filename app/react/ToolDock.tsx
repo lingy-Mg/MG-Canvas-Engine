@@ -120,6 +120,7 @@ export function ToolDock({phoneMenus=false}:{phoneMenus?:boolean}){
             {gridColumnChoices.map(([value,label])=><option key={value} value={value}>{label}</option>)}
           </Control>
         </Control>
+        <Control as="button" id="mind-add-time" className="tool" type="button" hidden><HeaderGlyph name="plus"/><span>新增时间点</span></Control>
       </div>
       <div className="mind-dock-group" role="group" aria-label="脑图属性">
         <div id="mind-panel-toggle-slot"/>
