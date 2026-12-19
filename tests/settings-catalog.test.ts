@@ -20,7 +20,7 @@ test("settings expose only the controls available on the current surface",()=>{
     assert.deepEqual(results(surface,"点阵"),["grid"]);
     assert.deepEqual(results(surface,"平滑缩放"),["smoothZoom"]);
     assert.deepEqual(results(surface,"过渡 动画"),["motion"]);
-    for(const id of ["startup","prewarm","openMode","watchExternalChanges","icons","thumbnails","saveMode","drafts","name"])
+    for(const id of ["startup","prewarm","startAtLogin","openMode","watchExternalChanges","icons","thumbnails","saveMode","drafts","name"])
       assert.equal(ids.includes(id),surface==="windows",surface+" "+id);
     if(surface!=="windows")assert.deepEqual(results(surface,"工程"),[]);
   }
@@ -32,6 +32,7 @@ test("search matches labels, aliases, option names and combined terms across cat
     [" LaTeX  公式 ",["latex"]],["Ｆｐｓ",["performance"]],["跟随系统",["theme","motion"]],["桌面 保存",["saveMode"]],
     ["后台 预热",["prewarm"]],["快速启动",["prewarm"]],["橙色分支",["icons"]],["没有这个选项",[]],
     ["监听 外部",["watchExternalChanges"]],["文件变化",["watchExternalChanges"]],
+    ["开机自启",["prewarm","startAtLogin"]],["托盘",["prewarm","startAtLogin"]],["登录 Windows",["startAtLogin"]],
   ] as const)assert.deepEqual(results("windows",query),expected,query);
   assert.deepEqual(results("android","平移工具"),["navigation"]);
   assert.deepEqual(results("web","   "),[...visibleSettings(settingsFor("web"),"canvas","").items]);

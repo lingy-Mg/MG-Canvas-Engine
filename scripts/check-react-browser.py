@@ -1658,11 +1658,21 @@ def verify_native_shell(page):
     search.fill("后台预热")
     warm = settings.get_by_role("switch", name="后台预热")
     expect(warm).to_have_attribute("aria-checked", "false")
+    search.fill("开机自启")
+    login = settings.get_by_role("switch", name="开机自动预热")
+    expect(login).to_be_disabled()
     expect(warm).to_be_enabled()
     warm.click()
     expect(warm).to_have_attribute("aria-checked", "true")
+    expect(settings.locator("#desktop-prewarm-hint")).to_contain_text("托盘图标已启用")
+    expect(login).to_have_attribute("aria-checked", "false")
+    login.click()
+    expect(login).to_have_attribute("aria-checked", "true")
+    expect(settings.locator("#desktop-login-hint")).to_contain_text("已登记")
     warm.click()
     expect(warm).to_have_attribute("aria-checked", "false")
+    expect(login).to_be_disabled()
+    expect(login).to_have_attribute("aria-checked", "false")
     canvas_tab.click()
     settings.get_by_role("radio", name="跟随系统").check()
     frame_debug = settings.get_by_role("switch", name="帧率调试")
@@ -2269,7 +2279,8 @@ def verify_desktop_bridge(context, url):
         if (command === "desktop_project_settings") {
           files.settingsReads++;
           if (args.change) state.preferences[args.change.key] = args.change.value;
-          return Promise.resolve({...state.preferences,
+          if (!state.preferences.prewarm) state.preferences.startAtLogin = false;
+          return Promise.resolve({...state.preferences, trayActive:state.preferences.prewarm,
             blankStart: currentView().label === "main" || currentView().label.startsWith("project-blank-")});
         }
         if ((command === "desktop_save_project" || command === "desktop_checkpoint") && args instanceof ArrayBuffer) {

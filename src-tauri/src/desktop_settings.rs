@@ -1,4 +1,7 @@
-use crate::file_display::{FileDisplay, FileIcon};
+use crate::{
+    desktop_login::Login,
+    file_display::{FileDisplay, FileIcon},
+};
 use mg_canvas_desktop::desktop_control::stage_output;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -56,6 +59,7 @@ pub enum PreferenceChange {
     OpenMode(OpenMode),
     Startup(Startup),
     Prewarm(bool),
+    StartAtLogin(bool),
     WatchExternalChanges(bool),
 }
 
@@ -105,6 +109,7 @@ struct SettingsState {
 #[derive(Default)]
 pub struct ProjectSettings {
     file: Option<PathBuf>,
+    login: Option<Login>,
     state: Mutex<SettingsState>,
     writes: Mutex<()>,
 }
@@ -126,6 +131,7 @@ impl ProjectSettings {
     pub fn for_app(directory: Option<PathBuf>) -> Self {
         let mut settings =
             Self::load(instance_storage(directory).map(|dir| dir.join("project-settings.json")));
+        settings.login = Login::current().ok();
         let state = settings.state.get_mut().unwrap();
         state.stored.preferences.display = FileDisplay::current();
         state.durable.preferences.display = state.stored.preferences.display;
@@ -143,6 +149,7 @@ impl ProjectSettings {
         }
         Self {
             file,
+            login: None,
             state: Mutex::new(SettingsState {
                 durable: stored.clone(),
                 stored,
@@ -153,6 +160,19 @@ impl ProjectSettings {
 
     pub fn preferences(&self) -> ProjectPreferences {
         self.state.lock().unwrap().stored.preferences
+    }
+
+    fn login(&self) -> Result<&Login, String> {
+        self.login
+            .as_ref()
+            .ok_or_else(|| "无法确定当前程序的启动路径。".into())
+    }
+
+    pub fn start_at_login(&self) -> Result<bool, String> {
+        if !self.preferences().prewarm {
+            return Ok(false);
+        }
+        self.login()?.registered()
     }
 
     pub fn startup_project(&self) -> Option<PathBuf> {
@@ -175,6 +195,12 @@ impl ProjectSettings {
             PreferenceChange::OpenMode(value) => candidate.preferences.open_mode = value,
             PreferenceChange::Startup(value) => candidate.preferences.startup = value,
             PreferenceChange::Prewarm(value) => candidate.preferences.prewarm = value,
+            PreferenceChange::StartAtLogin(value) => {
+                if value && !before.prewarm {
+                    return Err("请先开启后台预热。".into());
+                }
+                return self.login()?.set(value);
+            }
             PreferenceChange::WatchExternalChanges(value) => {
                 candidate.preferences.watch_external_changes = value
             }
@@ -191,7 +217,22 @@ impl ProjectSettings {
             state.durable.preferences.display = candidate.preferences.display;
             return Ok(true);
         }
-        self.write(&candidate)?;
+        // Serialize both switches with settings writes. If saving fails, leave
+        // the user's previous login choice intact.
+        let removed = before.prewarm
+            && !candidate.preferences.prewarm
+            && self
+                .login
+                .as_ref()
+                .map(|login| login.set(false))
+                .transpose()?
+                .unwrap_or(false);
+        if let Err(error) = self.write(&candidate) {
+            if removed {
+                self.login()?.set(true)?;
+            }
+            return Err(error);
+        }
         let mut state = self.state.lock().unwrap();
         state.stored.preferences = candidate.preferences;
         state.durable = candidate;
@@ -268,6 +309,10 @@ mod tests {
         assert!(settings.preferences().open_mode == OpenMode::NewWindow);
         assert!(settings.preferences().startup == Startup::Blank);
         assert!(!settings.preferences().prewarm);
+        assert!(!settings.start_at_login().unwrap());
+        assert!(settings
+            .change(PreferenceChange::StartAtLogin(true))
+            .is_err());
         settings.change(PreferenceChange::Prewarm(true)).unwrap();
         settings.remember(&project);
         assert_eq!(settings.startup_project(), None);

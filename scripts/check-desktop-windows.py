@@ -14,6 +14,7 @@ import subprocess
 import tempfile
 from time import perf_counter
 import uuid
+import winreg
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from project_test_utils import project_payload
@@ -47,7 +48,7 @@ def minimize_active(pid):
     return lambda: not user32.IsIconic(hwnd) and foreground_window(pid) == hwnd
 
 
-def tray_windows(pid):
+def tray_windows(pid, class_name="tray_icon_app"):
     # tray-icon creates one hidden message window. Win32 requires the same
     # thread to destroy it. A removed notification alone does not prove cleanup.
     user32 = ctypes.WinDLL("user32")
@@ -62,12 +63,56 @@ def tray_windows(pid):
         if owner.value == pid:
             name = ctypes.create_unicode_buffer(64)
             user32.GetClassNameW(hwnd, name, len(name))
-            if name.value == "tray_icon_app":
+            if name.value == class_name:
                 handles.add(hwnd)
         return True
 
     assert user32.EnumWindows(collect, 0)
     return handles
+
+
+def tray_action(pid, action, state=None):
+    """Exercise the native tray callback and actual Win32 popup of this test PID."""
+    user = ctypes.WinDLL("user32")
+    signature = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    user.PostMessageW.argtypes = user.SendMessageW.argtypes = signature
+    user.SendMessageW.restype = wintypes.LPARAM
+    user.GetMenuItemCount.argtypes = [wintypes.HMENU]
+    user.GetMenuItemID.argtypes = [wintypes.HMENU, ctypes.c_int]
+    user.GetMenuStringW.argtypes = [wintypes.HMENU, wintypes.UINT, wintypes.LPWSTR, ctypes.c_int, wintypes.UINT]
+    user.IsWindow.argtypes = [wintypes.HWND]
+    tray, = wait_for(lambda: tray_windows(pid))
+    # tray-icon 0.25 uses 6002 as its shell callback message.
+    if action == "left":
+        assert user.PostMessageW(tray, 6002, 0, 0x0202)  # WM_LBUTTONUP
+        return
+    # Losing foreground to another application dismisses the OS popup.
+    # Retry just the right click, never the selected command.
+    def populated_popup():
+        for hwnd in tray_windows(pid, "#32768"):
+            menu = user.SendMessageW(hwnd, 0x01E1, 0, 0)  # MN_GETHMENU
+            if menu and user.GetMenuItemCount(menu) > 0:
+                return hwnd, menu
+
+    for attempt in range(3):
+        assert user.PostMessageW(tray, 6002, 0, 0x0205)  # WM_RBUTTONUP
+        try:
+            popup, menu = wait_for(populated_popup, timeout=2)
+            break
+        except AssertionError:
+            if attempt == 2:
+                raise
+    labels = []
+    for index in range(user.GetMenuItemCount(menu)):
+        label = ctypes.create_unicode_buffer(128)
+        user.GetMenuStringW(menu, index, label, len(label), 0x400)
+        labels.append(label.value)
+    assert state in labels[0], labels
+    assert labels[1:] == ["打开图个明白", "", "关闭后台预热和开机预热", "退出图个明白"], labels
+    command = user.GetMenuItemID(menu, labels.index(action))
+    assert user.PostMessageW(tray, 0x001F, 0, 0)  # WM_CANCELMODE
+    wait_for(lambda: not user.IsWindow(popup))
+    assert user.PostMessageW(tray, 0x0111, command, 0)  # WM_COMMAND
 
 
 def visible_workbenches(pid):
@@ -229,6 +274,14 @@ def verify(cli, gui, work, persistence_only=False):
                         "TMP": str(work), "TEMP": str(work)}
     instance = hashlib.sha256(env["MGCANVAS_INSTANCE"].encode()).hexdigest()
     settings_file = work / "mgcanvas-instances" / instance / "project-settings.json"
+    login_key = rf"Software\app.mgcanvas.desktop\Tests\{instance}"
+
+    def login_entry():
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, login_key) as key:
+                return winreg.QueryValueEx(key, "MapItOut")[0]
+        except FileNotFoundError:
+            return None
 
     def saved_project():
         return Path(json.loads(settings_file.read_bytes())["lastProject"])
@@ -388,6 +441,8 @@ def verify(cli, gui, work, persistence_only=False):
             expect(initial.locator("#desktop-open-mode")).to_have_value("newWindow")
             expect(initial.locator("#desktop-startup")).to_have_value("blank")
             expect(initial.locator("#desktop-prewarm")).to_have_attribute("aria-checked", "false")
+            expect(initial.locator("#desktop-start-login")).to_be_disabled()
+            assert not tray_windows(running.pid)
             initial.get_by_role("button", name="关闭设置").click()
 
             file_command(main, "open-project")
@@ -570,11 +625,37 @@ def verify(cli, gui, work, persistence_only=False):
             dialog.get_by_role("button", name="工程与启动").click()
             dialog.locator("#desktop-prewarm").click()
             wait_for_preference(main, "prewarm", True)
+            expect(dialog.locator("#desktop-prewarm-hint")).to_contain_text("托盘图标已启用")
+            tray = tray_windows(running.pid)
+            assert len(tray) == 1
+            expect(dialog.locator("#desktop-start-login")).to_be_enabled()
+            assert not login_entry()
+            dialog.locator("#desktop-start-login").click()
+            wait_for_preference(main, "startAtLogin", True)
+            assert login_entry() == f'"{gui}" --prewarm'
+            with settings_file.open("rb"):
+                # A failed settings write must leave both tray and login intact.
+                dialog.locator("#desktop-prewarm").click()
+                expect(dialog.locator("#desktop-settings-status")).to_contain_text("无法保存设置")
+                assert login_entry() and tray_windows(running.pid) == tray
+            assert launch("--prewarm").wait(timeout=12) == 0
+            assert len(context.pages) == 1
             dialog.get_by_role("button", name="关闭设置").click()
             with context.expect_page() as opened:
                 assert launch().wait(timeout=15) == 0
             extra = opened.value
             title(extra, "未命名")
+            wait_for_preference(extra, "startAtLogin", True)
+            other = settings(extra)
+            other.get_by_role("button", name="工程与启动").click()
+            other.locator("#desktop-start-login").click()
+            expect(other.locator("#desktop-start-login")).to_have_attribute("aria-checked", "false")
+            assert not login_entry()
+            expect(main.locator("#desktop-start-login")).to_have_attribute("aria-checked", "false")
+            other.locator("#desktop-start-login").click()
+            expect(main.locator("#desktop-start-login")).to_have_attribute("aria-checked", "true")
+            other.get_by_role("button", name="关闭设置").click()
+            assert tray_windows(running.pid) == tray
             close(extra)
             assert len(context.pages) == 1
             wait_for(lambda: len(workbench_windows(running.pid)) == 1)
@@ -588,7 +669,7 @@ def verify(cli, gui, work, persistence_only=False):
                 wait_for(lambda: not visible_workbenches(running.pid))
                 handles = workbench_windows(running.pid)
                 assert len(handles) == 1
-                assert len(tray_windows(running.pid)) == 1
+                assert tray_windows(running.pid) == tray
                 assert command("read")["code"] == "NO_WINDOW"
                 return standby, handles
 
@@ -597,9 +678,31 @@ def verify(cli, gui, work, persistence_only=False):
                 main, handles = park(main)
                 assert launch(*args).wait(timeout=15) == 0
                 title(main, "预热测试")
-                wait_for(lambda: not tray_windows(running.pid))
+                assert tray_windows(running.pid) == tray
                 wait_for(lambda: visible_workbenches(running.pid) == handles)
                 assert command("read")["board"]["id"] == "warm-project"
+
+            # Tray exit leaves preferences intact. Login stays hidden and
+            # unbound even when "open last project" is configured.
+            main, handles = park(main)
+            tray_action(running.pid, "退出图个明白", "后台就绪")
+            assert running.wait(timeout=12) == 0 and login_entry()
+            running, context, main = start(pw, "--prewarm")
+            title(main, "未命名")
+            assert not visible_workbenches(running.pid)
+            assert command("read")["code"] == "NO_WINDOW"
+            assert launch("--prewarm").wait(timeout=12) == 0
+            assert not visible_workbenches(running.pid) and len(context.pages) == 1
+            print("Verified login stays hidden, duplicate login is inert and preferences sync across windows.")
+            tray_action(running.pid, "left")
+            wait_for(lambda: visible_workbenches(running.pid))
+            title(main, "预热测试")
+            assert command("read")["board"]["id"] == "warm-project"
+            tray = tray_windows(running.pid)
+            restored = minimize_active(running.pid)
+            tray_action(running.pid, "打开图个明白", "工作台使用中")
+            wait_for(restored)
+            assert len(context.pages) == 1
 
             dialog = settings(main)
             dialog.get_by_role("button", name="工程与启动").click()
@@ -610,10 +713,61 @@ def verify(cli, gui, work, persistence_only=False):
             assert launch().wait(timeout=15) == 0
             wait_for(lambda: visible_workbenches(running.pid) == handles)
             assert command("read")["board"]["id"].startswith("board-")
+            # The active untitled editor must be able to veto a multi-window quit.
+            with context.expect_page() as opened:
+                assert launch().wait(timeout=15) == 0
+            extra = opened.value
+            dialog = settings(extra)
+            dialog.get_by_role("button", name="保存与恢复").click()
+            dialog.locator("#close-choose-path").check()
+            dialog.get_by_role("button", name="关闭设置").click()
+            state = command("read")
+            assert command("call", "canvas_edit", "--stdin", data={"baseRevision": state["revision"],
+                "operationId": "before-tray-quit", "operations": [
+                    {"op": "node", "id": "pending", "label": "退出时保留", "x": 0, "y": 0}]})["ok"]
+            prompt = extra.locator("#desktop-close-unsaved")
+            tray_action(running.pid, "退出图个明白", "工作台使用中")
+            prompt.get_by_role("button", name="取消").click()
+            wait_for(lambda: "board" in command("read"))
+            assert len(visible_workbenches(running.pid)) == 2
+            kept = command("call", "canvas_read", "--stdin", data={"ids": ["pending"]})
+            assert kept["objects"][0]["label"] == "退出时保留", kept
+            tray_action(running.pid, "退出图个明白", "工作台使用中")
+            prompt.get_by_role("button", name="不保存", exact=True).click()
+            assert running.wait(timeout=15) == 0 and login_entry()
+            print("Verified tray quit cancellation keeps unsaved edits, and retry closes both windows.")
+
+            running, context, main = start(pw)
+            tray = tray_windows(running.pid)
+            assert len(tray) == 1
+            main, handles = park(main)
+            tray_action(running.pid, "关闭后台预热和开机预热", "后台就绪")
+            assert running.wait(timeout=12) == 0 and not login_entry()
+            assert launch("--prewarm").wait(timeout=12) == 0
+            running, _, main = start(pw)
             dialog = settings(main)
             dialog.get_by_role("button", name="工程与启动").click()
+            expect(dialog.locator("#desktop-start-login")).to_be_disabled()
+            # A different executable's startup command must survive both
+            # a refused registration and disabling residency from the tray.
+            with winreg.CreateKey(winreg.HKEY_CURRENT_USER, login_key) as key:
+                foreign = '"C:\\Other folder\\Other.exe" --prewarm'
+                winreg.SetValueEx(key, "MapItOut", 0, winreg.REG_SZ, foreign)
+                dialog.locator("#desktop-prewarm").click()
+                dialog.locator("#desktop-start-login").click()
+                expect(dialog.locator("#desktop-settings-status")).to_contain_text("其他位置")
+                tray_action(running.pid, "关闭后台预热和开机预热", "工作台使用中")
+                expect(dialog.locator("#desktop-prewarm")).to_have_attribute("aria-checked", "false")
+                assert visible_workbenches(running.pid) and not tray_windows(running.pid)
+                assert login_entry() == foreign
+                winreg.DeleteValue(key, "MapItOut")
+            dialog.locator("#desktop-prewarm").click()
+            dialog.locator("#desktop-start-login").click()
+            wait_for_preference(main, "startAtLogin", True)
             dialog.locator("#desktop-prewarm").click()
             expect(dialog.locator("#desktop-prewarm")).to_have_attribute("aria-checked", "false")
+            wait_for(lambda: not tray_windows(running.pid))
+            assert not login_entry()
             close(main)
             assert running.wait(timeout=15) == 0
             assert not json.loads(settings_file.read_bytes())["prewarm"]
@@ -623,6 +777,10 @@ def verify(cli, gui, work, persistence_only=False):
             if process.poll() is None:
                 process.kill()
                 process.wait(timeout=15)
+        try:
+            winreg.DeleteKey(winreg.HKEY_CURRENT_USER, login_key)
+        except FileNotFoundError:
+            pass
 
 
 if __name__ == "__main__":

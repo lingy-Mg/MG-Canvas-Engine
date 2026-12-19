@@ -174,7 +174,12 @@ const FieldControl=memo(function FieldControl({item,surface}:FieldProps){
     </Choice>;
     case "prewarm":return <Control as="button" id="desktop-prewarm" className="settings-row view-snap" type="button"
       role="switch" aria-checked={false} disabled aria-label={label} aria-describedby="desktop-prewarm-hint">
-      <span>{label}<small id="desktop-prewarm-hint">关闭最后一个窗口后，在后台保留空画板，加快下次打开。会占用内存，可从系统托盘退出。</small></span>
+      <span>{label}<Control as="small" id="desktop-prewarm-hint" role="status"/></span>
+      <span className="view-switch" aria-hidden="true"/>
+    </Control>;
+    case "startAtLogin":return <Control as="button" id="desktop-start-login" className="settings-row view-snap" type="button"
+      role="switch" aria-checked={false} disabled aria-label={label} aria-describedby="desktop-login-hint">
+      <span>{label}<Control as="small" id="desktop-login-hint" role="status"/></span>
       <span className="view-switch" aria-hidden="true"/>
     </Control>;
     case "watchExternalChanges":return <Control as="button" id="desktop-watch-external" className="settings-row view-snap" type="button"

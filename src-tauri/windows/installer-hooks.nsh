@@ -63,6 +63,17 @@ InstallDirRegKey HKCU "${LEGACY_UNINSTALL}" "InstallLocation"
   ${EndIf}
 !macroend
 
+!macro NSIS_HOOK_POSTUNINSTALL
+  ; Keep the login choice across in-place updates. Only remove our own path.
+  ${If} $UpdateMode <> 1
+    ReadRegStr $R0 HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "MapItOut"
+    ${If} $R0 == '$\"$INSTDIR\${MAINBINARYNAME}.exe$\" --prewarm'
+      DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "MapItOut"
+    ${EndIf}
+    ClearErrors
+  ${EndIf}
+!macroend
+
 !macro NSIS_HOOK_PREUNINSTALL
   ReadRegStr $R0 HKCU "${BOARD_COM}\InprocServer32" ""
   ${If} $R0 == "$INSTDIR\mgcanvas_thumbnail.dll"

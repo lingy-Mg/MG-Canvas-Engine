@@ -25,10 +25,11 @@ type CheckpointSaved=Readonly<{warning:string|null;checkpoint:string|null;needsA
 type DesktopProjectUpdate={kind:"current";watch?:boolean}|{kind:"changed";revision:string;hasData?:boolean}|{kind:"invalid";revision:string};
 type DesktopProjectUpdateRequest={kind:"wait"}|{kind:"probe";read:boolean;rejected?:string}|{kind:"accept";revision:string};
 export type DesktopProjectPreferences=Readonly<{openMode:"newWindow"|"reuseWindow";startup:"blank"|"lastProject";prewarm:boolean;watchExternalChanges:boolean;blankStart:boolean;recentProjects?:readonly string[];
+  trayActive:boolean;startAtLogin:boolean|null;loginError?:string|null;
   fileIcon:"branch"|"face"|"tag";thumbnails:boolean;fileDisplayInstalled:boolean}>;
 export type DesktopPreferenceChange=
   {key:"fileIcon";value:DesktopProjectPreferences["fileIcon"]}|
-  {key:"thumbnails"|"prewarm"|"watchExternalChanges";value:boolean}|
+  {key:"thumbnails"|"prewarm"|"startAtLogin"|"watchExternalChanges";value:boolean}|
   {key:"openMode";value:DesktopProjectPreferences["openMode"]}|
   {key:"startup";value:DesktopProjectPreferences["startup"]};
 type Hooks={
@@ -212,6 +213,7 @@ export const setDesktopTheme=(theme:"light"|"dark"|null)=>getCurrentWindow().set
 export const attachDesktopBridge=createDesktopBridge(invoke);
 export const newDesktopProject=(practice=false)=>invoke<void>("desktop_new_project",{practice});
 export const closeDesktopProject=()=>invoke<void>("desktop_close_project");
+export const cancelDesktopQuit=()=>invoke<void>("desktop_cancel_quit");
 export const openDesktopLink=(resource:keyof typeof desktopLinks)=>invoke<void>("desktop_open_link",{resource});
 export const openNativeStickyLink=(url:string)=>invoke<void>("open_sticky_link",{url});
 // The existing recovery command can reveal only a window with a pending open.

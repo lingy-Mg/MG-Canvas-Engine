@@ -7,6 +7,8 @@ mod desktop_buffer;
 #[cfg(windows)]
 mod desktop_entry;
 #[cfg(windows)]
+mod desktop_login;
+#[cfg(windows)]
 mod desktop_clipboard;
 #[cfg(windows)]
 mod desktop_documents;
@@ -34,6 +36,7 @@ mod macos;
 #[cfg(windows)]
 mod workbench {
     mod standby;
+    mod tray;
 
     use super::collaboration::{Action, Invite};
     use super::desktop_documents::{read_mindmap_file, save_document_export, DocumentExportFormat};
@@ -161,7 +164,7 @@ mod workbench {
         }
         state.close_ready.store(true, Ordering::Relaxed);
         if webview.label() == "main" && prefetch != Some(true) {
-            webview.state::<standby::Standby>().ready();
+            standby::ready(webview.app_handle());
         }
         Ok(state.queue.next().await)
     }
@@ -323,30 +326,33 @@ mod workbench {
         Ok(())
     }
 
+    fn notify_project_settings(app: &AppHandle, except: Option<&str>) {
+        for (label, window) in app.webview_windows() {
+            if Some(label.as_str()) != except && window.url().is_ok_and(|url| workbench_page(&url)) {
+                let _ = window.eval(
+                    "window.dispatchEvent(new Event('mgcanvas-project-settings-changed'))",
+                );
+            }
+        }
+    }
+
     #[tauri::command]
     async fn desktop_project_settings(
         webview: Webview,
         change: Option<PreferenceChange>,
     ) -> Result<Value, String> {
         let state = authorize(&webview)?;
-        let owner = webview.clone();
-        let (preferences, changed) =
-            tokio::task::spawn_blocking(move || owner.state::<Workbenches>().preferences(change))
-                .await
-                .map_err(|error| error.to_string())??;
+        let (preferences, changed, login) = standby::preferences(webview.app_handle(), change).await?;
         if changed {
-            for (label, window) in webview.app_handle().webview_windows() {
-                if label != webview.label() && window.url().is_ok_and(|url| workbench_page(&url)) {
-                    let _ = window.eval(
-                        "window.dispatchEvent(new Event('mgcanvas-project-settings-changed'))",
-                    );
-                }
-            }
+            notify_project_settings(webview.app_handle(), Some(webview.label()));
         }
         Ok(json!({
             "openMode": preferences.open_mode,
             "startup": preferences.startup,
             "prewarm": preferences.prewarm,
+            "trayActive": webview.state::<standby::Standby>().installed(),
+            "startAtLogin": login.as_ref().ok(),
+            "loginError": login.err(),
             "watchExternalChanges": preferences.watch_external_changes,
             "fileIcon": preferences.display.icon,
             "thumbnails": preferences.display.thumbnails,
@@ -355,6 +361,13 @@ mod workbench {
                 state.blank_start.load(Ordering::Acquire),
             "recentProjects": webview.state::<Workbenches>().project_settings().recent_projects(),
         }))
+    }
+
+    #[tauri::command]
+    async fn desktop_cancel_quit(webview: Webview) -> Result<(), String> {
+        authorize(&webview)?;
+        standby::closed(webview.app_handle(), webview.label(), true);
+        Ok(())
     }
 
     #[tauri::command]
@@ -1679,10 +1692,18 @@ mod workbench {
         }
     }
 
-    fn initialize_settings(app: &AppHandle, request: Request) -> Option<(PathBuf, bool)> {
+    fn initialize_settings(
+        app: &AppHandle,
+        request: Request,
+        background: bool,
+    ) -> Option<(PathBuf, bool)> {
         let settings = ProjectSettings::for_app(app.path().app_local_data_dir().ok());
         let workbenches = app.state::<Workbenches>();
         workbenches.init_settings(settings);
+        // Login must not read the last file, claim a draft or consume onboarding.
+        if background {
+            return None;
+        }
         let blank = matches!(request, Request::NewWindow);
         let initial = match request {
             Request::Open { path } => Some((path, false)),
@@ -1698,7 +1719,14 @@ mod workbench {
     }
 
     pub fn run() -> Result<i32, Box<dyn std::error::Error>> {
-        let request = initial_request()?;
+        let background = std::env::args_os()
+            .skip(1)
+            .eq([std::ffi::OsString::from(super::desktop_login::ARG)]);
+        let request = if background {
+            Request::NewWindow
+        } else {
+            initial_request()?
+        };
         let runtime = pipe::runtime()?;
         let endpoint = pipe::Endpoint::current()?;
         let mut claim_retried = false;
@@ -1710,6 +1738,11 @@ mod workbench {
             match server {
                 Ok(server) => break server,
                 Err(error) if error.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32) => {
+                    // A delayed or duplicate login launch must never activate
+                    // an existing workbench or open a second window.
+                    if background {
+                        return Ok(0);
+                    }
                     match runtime.block_on(endpoint.exchange(&request)) {
                         Ok(result) => {
                             show_failure(&result);
@@ -1746,9 +1779,13 @@ mod workbench {
             if let Ok(app) = startup.recv() {
                 // Disk and Explorer preferences can overlap WebView2 creation. Signal
                 // before any operation that could itself need the window or UI thread.
-                let initial = initialize_settings(&app, request);
-                let _ = settings_ready.send(());
+                let initial = initialize_settings(&app, request, background);
                 let settings = app.state::<Workbenches>().project_settings();
+                let allowed = !background || settings.start_at_login().unwrap_or(false);
+                let _ = settings_ready.send(allowed);
+                if !allowed {
+                    return;
+                }
                 runtime.block_on(async move {
                     // Reserve and read the initial file while the UI thread creates WebView2.
                     // Forwarded requests and any failure UI still wait for the main window.
@@ -1771,6 +1808,7 @@ mod workbench {
                             restore_last,
                             failure,
                         } => finish_failed_startup(&app, restore_last, failure.result()),
+                        Startup::Blank if background => {}
                         Startup::Blank => {
                             if let Some(main) = app.get_webview_window("main") {
                                 // Showing an empty native surface stalls navigation on Windows.
@@ -1819,10 +1857,12 @@ mod workbench {
                 }, {once:true});"#,
             )
             .manage(workbenches)
-            .manage(standby::Standby::default())
+            .manage(standby::Standby::new(background))
             .manage(super::desktop_clipboard::ImageClipboard::default())
             .on_page_load(move |webview, payload| {
                 if matches!(payload.event(), tauri::webview::PageLoadEvent::Started) {
+                    // A reloaded page no longer owns the outstanding close prompt.
+                    standby::closed(webview.app_handle(), webview.label(), true);
                     if let Some(state) = webview.state::<Workbenches>().get(webview.label()) {
                         state.queue.reset_page();
                         if let Some(sharing) = state.sharing.get() {
@@ -1870,7 +1910,10 @@ mod workbench {
                 }
                 match event {
                     WindowEvent::Focused(true) => workbenches.focus(label),
-                    WindowEvent::Destroyed => workbenches.remove(label),
+                    WindowEvent::Destroyed => {
+                        workbenches.remove(label);
+                        standby::closed(window.app_handle(), label, false);
+                    }
                     WindowEvent::CloseRequested { api, .. } => {
                         let ready = workbenches
                             .get(label)
@@ -1899,6 +1942,7 @@ mod workbench {
                 desktop_show_project_recovery,
                 desktop_new_project,
                 desktop_close_project,
+                desktop_cancel_quit,
                 desktop_project_settings,
                 desktop_save_project,
                 desktop_checkpoint,
@@ -1916,7 +1960,11 @@ mod workbench {
                 let main = app.get_webview_window("main").expect("main workbench");
                 watch_session_end(&main);
                 // Publish the startup selection before handling page requests.
-                wait_for_settings.recv()?;
+                if !wait_for_settings.recv()? {
+                    app.handle().exit(0);
+                    return Ok(());
+                }
+                standby::startup(app.handle(), background);
                 let _ = window_created.send(());
                 Ok(())
             })

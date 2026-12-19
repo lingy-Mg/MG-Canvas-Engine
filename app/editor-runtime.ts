@@ -148,7 +148,7 @@ import { demo,demoTitle } from "./demo.ts";
 import {createBookSwapPractice,practiceParent,welcomeHiddenKey,welcomeSeen,welcomeSeenKey} from "./book-swap-practice.ts";
 import {placePracticeGuide} from "./practice-guide-placement.ts";
 import { attachBridge, watchInspector } from "./cli-bridge.ts";
-import {attachDesktopBridge,bindDesktopProject,checkpointDesktop,closeDesktopProject,desktopProjectPreferences,desktopProjectUpdate,isNewNativeWindow,listDesktopDrafts,newDesktopProject,openDesktopFile,openDesktopMindMap,readDesktopDraft,readDesktopProjectData,saveDesktopExport,saveDesktopProject,setDesktopTheme,showDesktopOpeningProject,usesNativeWorkspace,usesWindowsProjectFiles} from "./desktop-bridge.ts";
+import {attachDesktopBridge,bindDesktopProject,cancelDesktopQuit,checkpointDesktop,closeDesktopProject,desktopProjectPreferences,desktopProjectUpdate,isNewNativeWindow,listDesktopDrafts,newDesktopProject,openDesktopFile,openDesktopMindMap,readDesktopDraft,readDesktopProjectData,saveDesktopExport,saveDesktopProject,setDesktopTheme,showDesktopOpeningProject,usesNativeWorkspace,usesWindowsProjectFiles} from "./desktop-bridge.ts";
 import {copyDesktopImage,desktopMaximized,isPracticeWindow,minimizeDesktopWindow,openNativeStickyLink,toggleDesktopMaximized} from "./desktop-bridge.ts";
 import type {DesktopFilePage} from "./react/workspace-ui.ts";
 import type {DesktopOpen,DesktopPreferenceChange,DesktopRecovery,DesktopSavedProject,DesktopSaveMode} from "./desktop-bridge.ts";
@@ -185,7 +185,7 @@ declare const __DESKTOP_SHARING__:boolean;
 export function startEditor(hosts:{viewport:HTMLElement;canvas:HTMLCanvasElement;feedback:HTMLCanvasElement},ui:WorkspaceUI,source:WorkspaceSource){
 const root=hosts.viewport.closest<HTMLElement>("#workspace")!.parentElement!;
 const lifetime=new AbortController();
-type NativeEvents=HTMLElementEventMap&WindowEventMap&DocumentEventMap&{pointerrawupdate:PointerEvent;"mgcanvas-close-request":Event;"mgcanvas-session-ending":Event;"mgcanvas-menu":CustomEvent<string>;"mgcanvas-project-settings-changed":Event};
+type NativeEvents=HTMLElementEventMap&WindowEventMap&DocumentEventMap&{pointerrawupdate:PointerEvent;"mgcanvas-close-request":Event;"mgcanvas-quit-request":Event;"mgcanvas-session-ending":Event;"mgcanvas-menu":CustomEvent<string>;"mgcanvas-project-settings-changed":Event};
 function listen<K extends keyof NativeEvents>(target:EventTarget|undefined|null,type:K,callback:(event:NativeEvents[K])=>void,options:boolean|AddEventListenerOptions={}){
   if(!target)return;
   const opts=typeof options==="boolean"?{capture:options}:options;
@@ -5913,7 +5913,17 @@ function syncDesktopProjectSettings(change?:DesktopPreferenceChange,initial?:Ret
       if(lifetime.signal.aborted)return;
       ui.patch("desktop-open-mode",{value:preferences.openMode});
       ui.patch("desktop-startup",{value:preferences.startup});
-      ui.patch("desktop-prewarm",{"aria-checked":preferences.prewarm===true,disabled:false});
+      const resident=preferences.prewarm===true,registered=preferences.startAtLogin===true;
+      ui.patch("desktop-prewarm",{"aria-checked":resident,disabled:false});
+      ui.patch("desktop-prewarm-hint",{caption:!resident?
+        "关闭最后一个窗口后准备空画板，加快下次打开。会占用内存。":
+        preferences.trayActive?"托盘图标已启用。关窗后继续预热，右击可退出。找不到时请展开隐藏图标。":
+        "托盘图标未就绪。若持续无法显示，请关闭后重新开启预热。"});
+      ui.patch("desktop-start-login",{"aria-checked":registered,disabled:!resident||!!preferences.loginError});
+      ui.patch("desktop-login-hint",{caption:preferences.loginError||(!resident?
+        "需先开启后台预热。关闭后台预热时会一并取消开机预热。":registered?
+        "已登记登录启动项。若未生效，请在 Windows「设置 → 应用 → 启动」中检查。":
+        "登录 Windows 后只在托盘准备空画板，不弹出窗口或打开工程。")});
       watchExternalChanges=preferences.watchExternalChanges!==false;
       ui.patch("desktop-watch-external",{"aria-checked":watchExternalChanges,disabled:false});
       syncProjectWatch();
@@ -5937,7 +5947,11 @@ function syncDesktopProjectSettings(change?:DesktopPreferenceChange,initial?:Ret
       if(change)ui.patch("file-display-error",{hidden:true});
       ui.desktopRecent.set(preferences.recentProjects??[]);
     }catch(error){
-      if(change?.key==="prewarm")ui.patch("desktop-prewarm",{disabled:false});
+      if(change?.key==="prewarm"||change?.key==="startAtLogin"){
+        ui.patch("desktop-prewarm",{disabled:false});
+        ui.patch("desktop-start-login",{disabled:ui.control("desktop-prewarm").read()["aria-checked"]!==true});
+        syncDesktopProjectSettings();
+      }
       if(change?.key==="watchExternalChanges")ui.patch("desktop-watch-external",{disabled:false});
       if(change?.key==="fileIcon"||change?.key==="thumbnails"){
         ui.patch("file-display-error",{hidden:false,caption:"无法更改文件显示方式 · "+String(error)});
@@ -5962,9 +5976,14 @@ if(desktop){
   for(const value of ["face","branch","tag"] as const)ui.on("file-icon-"+value,"change",event=>{
     if((event.target as HTMLInputElement).checked)syncDesktopProjectSettings({key:"fileIcon",value});
   });
-  for(const [id,key] of [["desktop-prewarm","prewarm"],["desktop-watch-external","watchExternalChanges"]] as const)ui.on(id,"click",()=>{
+  for(const [id,key] of [["desktop-prewarm","prewarm"],["desktop-start-login","startAtLogin"],["desktop-watch-external","watchExternalChanges"]] as const)ui.on(id,"click",()=>{
     const enabled=ui.control(id).read()["aria-checked"]===true;
     ui.patch(id,{disabled:true});
+    if(key==="prewarm"||key==="startAtLogin"){
+      ui.patch("desktop-start-login",{disabled:true});
+      ui.patch("desktop-prewarm",{disabled:true});
+      ui.patch("desktop-settings-status",{hidden:true});
+    }
     syncDesktopProjectSettings({key,value:!enabled});
   });
   ui.on("file-thumbnails","click",()=>syncDesktopProjectSettings({key:"thumbnails",value:!thumbnails}));
@@ -6029,15 +6048,20 @@ async function chooseDesktopProject(copy=false,recent?:string){
 ui.on("desktop-open","click",()=>void chooseDesktopProject());
 if(desktop){
   listen(window,"mgcanvas-close-request",()=>void requestDesktopClose());
+  listen(window,"mgcanvas-quit-request",async()=>{
+    // A tray quit advances to the next window only after this one closes.
+    if(!await requestDesktopClose(true)&&!lifetime.signal.aborted)await cancelDesktopQuit();
+  });
   listen(window,"mgcanvas-session-ending",async()=>{
     if(!desktopChanged||reopening||closingDesktop||desktopSaveTask)return;
     if(desktopFileId&&!choosingDesktopFile&&await saveToProjectFile("current","shutdown"))return;
     if(!reopening&&!closingDesktop&&!desktopSaveTask)await desktopAutosave!.flush();
   });
 }
-async function requestDesktopClose(){
+async function requestDesktopClose(fromTray=false){
   if(closingDesktop)return;
   if(reopening||importing||choosingDesktopFile){
+    if(fromTray)return;
     pictureImports.cancel();pictureBackpressure=false;
     desktopClosePending=true;return;
   }
@@ -6068,7 +6092,7 @@ async function requestDesktopClose(){
         if(choice==="discard"){
           await closeDesktopProject();
           desktopAutosave!.reset();
-          return;
+          return true;
         }
         if(choice!=="save")return;
       }
@@ -6079,6 +6103,7 @@ async function requestDesktopClose(){
       }
     }else if(!await desktopAutosave!.flush())return;
     await closeDesktopProject();
+    return true;
   }catch(error){savedHint="无法关闭窗口 · "+String(error);}
   finally{closingDesktop=false;workspace.inert=false;desktopAutosave?.schedule();updateStatus();}
 }
