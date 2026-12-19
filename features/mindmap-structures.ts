@@ -196,7 +196,7 @@ export function structuredLayout(map:MindMap,layout:StructuredMindLayout,measure
     case "tree-table":placeRows(rows,0,(18+spacing/2)*scale);break;
     case "grid":placeGrid(rows,scale,spacing,map.structureOptions);break;
     case "fishbone":placeFishbone(rows,scale,spacing);break;
-    case "timeline":placeTimeline(rows,scale,spacing,map.structureOptions?.timelineFlow);break;
+    case "timeline":placeTimeline(rows,scale,spacing,map.structureOptions);break;
     case "matrix":matrixLayout=placeMatrix(rows,source,scale,spacing);break;
   }
   const fishbone=layout==="fishbone",mirror=fishbone&&map.fishboneDirection==="right";

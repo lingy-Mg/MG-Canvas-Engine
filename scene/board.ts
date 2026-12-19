@@ -28,7 +28,8 @@ import { flowLabelAnchor } from "../features/flow.ts";
 import {connectorRoutes} from "../features/flow-ports.ts";
 import { layoutGroups,layoutIndex,layoutMap,topicCornerRadius,topicHorizontalPadding,topicTableSource,topicTextAlign,topicTier,topicUnderlined,TOPIC_CHECK_SPACE } from "../features/mindmap-layout.ts";
 import type {LocalTopic} from "../features/mindmap-layout.ts";
-import {TIMELINE_TICK_FONT} from "../features/mindmap-timeline.ts";
+import {TIMELINE_TICK_FONT,timelineCaption} from "../features/mindmap-timeline.ts";
+import {timelineDecoration} from "./timeline-decoration.ts";
 import type {PaintedTopic} from "./mindmap-motion.ts";
 import {darkFlowPaint} from "./flow-palette.ts";
 import {mindPalette} from "./mindmap-palette.ts";
@@ -48,7 +49,7 @@ type Underline="joined"|"left"|"right";
 export type Primitive = Readonly<{topicAlpha?:number}>&(
   | Readonly<{kind:"cardText";box:CardObject;layout:CardLayout}>
   | Readonly<{kind:"tableGrid";box:Box;rowEdges:readonly number[];columnEdges:readonly number[];backgrounds:readonly {box:Box;color:string}[]}>
-  | Readonly<{ kind:"box"; box:Box; shape:ShapeKind; radius:number; fill:string; darkFill?:string; stroke:string; darkStroke?:string; strokeWidth?:number; darkStrokeWidth?:number; underline?:Underline }>
+  | Readonly<{ kind:"box"; box:Box; shape:ShapeKind; radius:number; fill:string; darkFill?:string; stroke:string; darkStroke?:string; strokeWidth?:number; darkStrokeWidth?:number; underline?:Underline; decoration?:true }>
   | Readonly<{ kind:"text"; at:Point; text:string; color:string; darkColor?:string; size:number; align:"left"|"center"|"right"; weight:number; maxWidth?:number }>
   | Readonly<{ kind:"path"; points:readonly Point[]; color:string; darkColor?:string; width:number; segments?:readonly PathSegment[]; curved?:boolean; closed?:boolean; fill?:string; arrow?:Connector["arrow"]; arrowhead?:Connector["arrowhead"]; linePattern?:Connector["linePattern"]; arrows?:ConnectorArrows; junction?:UnderlineJunction }>
   | Readonly<{ kind:"image"; box:Box; assetId:Id;shadow?:false }>
@@ -257,7 +258,7 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
         const along=vertical?"y":"x",cross=vertical?"x":"y";
         const track:TimelineTrack|undefined=root&&style.layout==="timeline"?{
           rootId:root.topic.id,along,offset:offset[along],scale,axis,
-          cross:root.box.at[cross]+(vertical?root.box.width:root.box.height)/2+offset[cross],rails:[],marks:[],ticks:[],
+          cross:root.box.at[cross]+(vertical?root.box.width:root.box.height)/2+offset[cross],rails:[],marks:[],ticks:[],bars:[],
         }:undefined;
         for(const {map,branch,alpha,points,segments,width,curved,junction,rule,timelineRail,timelinePoint} of mindBranches(style,rows,attachments)){
           const colors=map.theme===object.theme?light:mindPalette(map.theme);
@@ -286,10 +287,10 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
             color:canvasThemes.light.mutedInk,darkColor:canvasThemes.dark.mutedInk,maxLines:lines.length});
         }
         if(axis&&track){
-          const edge=track.cross-offset[cross]+7*scale;
+          const edge=track.cross-offset[cross]+12*scale;
           function tickLabel(coordinate:number,text:string){
             const box=makeBox(shift(vertical?point(edge,coordinate-7.5*scale):point(coordinate-39*scale,edge)),78*scale,15*scale);
-            items.push({kind:"nodeLabel",box,text,fontSize:TIMELINE_TICK_FONT*scale,weight:560,maxLines:1,
+            items.push({kind:"nodeLabel",box,text,rows:[text],fontSize:TIMELINE_TICK_FONT*scale,weight:560,maxLines:1,
               color:canvasThemes.light.mutedInk,darkColor:canvasThemes.dark.mutedInk});
             bounds=mergeBounds(bounds,boxBounds(box));
             track!.ticks.push({at:coordinate+offset[along],box});
@@ -297,7 +298,12 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
           for(const tick of axis.ticks)tickLabel(tick.x,tick.label);
           if(axis.undated)tickLabel(axis.undated.start+(vertical?14:36)*scale,"未排期");
         }
-        if(track)tracks.push(track);
+        if(track){
+          timelineDecoration(style,rows,track,item=>{
+            items.push(item);bounds=mergeBounds(bounds,boxBounds(item.box));
+          });
+          tracks.push(track);
+        }
       }
       const topicIds:Id[]=[];
       let topicCount=0;
@@ -325,7 +331,8 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
           weight:topicTier(node.depth).weight,color:paint.textColor,maxLines:node.lines.length,align:paint.align,...tone});
         if(node.timelineDateHeight&&node.topic.date){
           const dateBox=makeBox(point(at.x+4*scale,at.y+node.box.height-node.timelineDateHeight-3*scale),node.box.width-8*scale,node.timelineDateHeight);
-          items.push({kind:"nodeLabel",box:dateBox,text:node.topic.date,fontSize:TIMELINE_TICK_FONT*scale,weight:560,
+          const text=timelineCaption(node.topic);
+          items.push({kind:"nodeLabel",box:dateBox,text,rows:[text],fontSize:TIMELINE_TICK_FONT*scale,weight:600,
             color:paint.textColor,maxLines:1,...tone});
           if(!node.retiring)dateBoxes.set(node.topic.id,dateBox);
         }

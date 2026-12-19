@@ -35,6 +35,17 @@ export function structureOptionControls(editor:EditorSession,live:LiveProperties
   setting("bracket","bracketDirection","括号方向",["向右归组","向左归组"]);
   setting("org","orgDirection","层级方向",["自上而下","自下而上"]);
   setting("timeline","timelineFlow","轴向",["横向交替","横向单侧","纵向"]);
+  setting("timeline","timelineScale","时间间隔",["按实际天数","日期等距"]);
+  const tickField=document.createElement("div");tickField.className="transform-fields appearance-fields";parent.append(tickField);
+  const ticks=propertyWidget(tickField,{kind:"select",name:prefix+"timelineTicks",caption:"日历刻度",
+    values:[["auto","自动"],["day","按日"],["week","按周"],["month","按月"],["quarter","按季度"],["year","按年"]]}).querySelector("select")!;
+  ticks.addEventListener("change",()=>live.write(ticks,"修改日历刻度",d=>write(d,"timelineTicks",
+    ticks.value==="auto"?undefined:ticks.value as MindStructureOptions["timelineTicks"]),false));
+  live.watch(()=>{
+    const current=read(editor.doc);
+    tickField.hidden=current?.layout!=="timeline"||current.structureOptions?.timelineScale==="equal";
+    ticks.value=current?.structureOptions?.timelineTicks??"auto";
+  });
   setting("grid","gridAlignment","网格对齐",["居中","左对齐","右对齐"]);
   setting("matrix","matrixBorders","矩阵边框",["全部边框","表头与外框"]);
   const gridSection=document.createElement("div");gridSection.className="transform-fields appearance-fields";parent.append(gridSection);

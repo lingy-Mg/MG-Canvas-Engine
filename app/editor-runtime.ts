@@ -3,7 +3,7 @@ import type {ClipboardFragment} from "../features/clipboard.ts";
 import {canvasClipboardContents,clipboardAnimation,readCanvasClipboard,readClipboardContents,readClipboardTransfer,setClipboardContents,writeClipboardContents} from "../platform/canvas-clipboard.ts";
 import type {CanvasClipboardData,ClipboardContents} from "../platform/canvas-clipboard.ts";
 import { allocateId } from "../core/id.ts";
-import {calendarDay} from "../core/calendar-date.ts";
+import {scheduleRows} from "../features/mindmap-schedule.ts";
 import {MAX_MIND_DIMENSION_TITLE,validDimensionTitle} from "../core/mind-structure.ts";
 import {cellAt,createTable} from "../features/table.ts";
 import {createSection,sectionAround,sectionContains,sectionContent} from "../features/sections.ts";
@@ -120,7 +120,7 @@ import {graphemePrefix,isTextKey,normalizeBreaks} from "../features/text-layout.
 import {TopicTree} from "./topic-tree.ts";
 import {MindOutlineEditor} from "./mind-outline-editor.ts";
 import {kindNames as names,layerTitle as title,layerQuery,LayerSearch,LAYER_PAGE_SIZE,layerPageIds,pageOfLayer} from "./layer-search.ts";
-import { MAX_LABEL_LENGTH,MAX_TEXT_LENGTH,MAX_TOPIC_LENGTH } from "../features/plain-text.ts";
+import { MAX_LABEL_LENGTH,MAX_TEXT_LENGTH } from "../features/plain-text.ts";
 import { clearFlowImage,createText,duplicateStandalone,importFlowImage,importStandalone,planTextStyle,referencedAssetIds,saveText,setTextStyle } from "../features/standalone.ts";
 import type {ImagePlacementSize} from "../features/standalone.ts";
 import { decodeBrowserImage, ImageCache, releaseBitmap } from "./image-cache.ts";
@@ -135,7 +135,7 @@ import type { ConnectionDrop, FlowMode } from "../features/flow-input.ts";
 import type { DropNode } from "../features/flow.ts";
 import { addWaypoint, createFlowNode, deleteBoardSelection, deleteFlowSelection, detachConnectorEnd, removedEndpointPatches, removeWaypoint, setFlowNodeLabel, withFlowNodeLabel } from "../features/flow.ts";
 import { MindMapInput } from "../features/mindmap-input.ts";
-import { deleteTopic,finishTimelineDraft,finishTopicDraft,foldTopic,getMap,importTopicOutline,importTopicRows,newMindDraft,parentIndex,reorderTopic,setTopicCompletion,topicDraft,withTopicInput } from "../features/mindmap.ts";
+import { deleteTopic,finishSchedule,finishTimelineDraft,finishTopicDraft,foldTopic,getMap,importTopicOutline,importTopicRows,newMindDraft,parentIndex,reorderTopic,setTopicCompletion,topicDraft,withTopicInput } from "../features/mindmap.ts";
 import type { TopicDraft,TopicRelation,TopicRef } from "../features/mindmap.ts";
 import {commitMindTableChange,matrixCellDraft,withBranchOption,withMindStructureOption,withBranchLayout,withMindStyle} from "../features/mindmap.ts";
 import {renameMatrixRowAt} from "../features/mindmap-table-data.ts";
@@ -146,7 +146,7 @@ import {deleteElementNotes,elementNoteTarget,saveElementNote} from "../features/
 import type {ElementNoteRef} from "../features/element-notes.ts";
 import {boardNoteEntries,noteEntry} from "./element-note-view.ts";
 import {ElementNoteBubbles,noteOverlapsMindBranches} from "./element-note-bubbles.ts";
-import { topicBox,topicStructureView,topicTier } from "../features/mindmap-layout.ts";
+import { layoutGroups,layoutMap,topicBox,topicStructureView,topicTier } from "../features/mindmap-layout.ts";
 import { demo,demoTitle } from "./demo.ts";
 import {createBookSwapPractice,practiceParent,welcomeHiddenKey,welcomeSeen,welcomeSeenKey} from "./book-swap-practice.ts";
 import {placePracticeGuide} from "./practice-guide-placement.ts";
@@ -1379,6 +1379,7 @@ function updateChrome() {
   ui.patch("mind-grid-column-control",{hidden:!grid,"data-in-panel":grid&&(scope.rootId===map?.rootId||scope.rootId===topic?.id)?"":undefined});
   ui.patch("mind-grid-columns",{value:String(scope?.structureOptions?.gridColumns??""),disabled:textOverlay.active});
   ui.patch("mind-add-time",{hidden:!timeline});
+  ui.patch("mind-schedule",{hidden:!timeline});
   ui.patch("mind-fold",{hidden:!topic?.childIds.length,caption:topic?.collapsed?"展开":"折叠"});
   const box=selectionBox();
   const selectedPin=flow.selectedWaypoint;
@@ -1402,7 +1403,7 @@ function updateChrome() {
       ui.inkPressure.read().mode==="fixed"?"等宽书写，可在设置中调整压感":"压感随轻重，普通输入使用所选线宽")+" · 中键平移 · "+(fingerInk?"单指书写，双指缩放":"手指平移/缩放"):
     mind.armed?"点画布放置脑图，或粘贴导入缩进文本":
     scope?.layout==="matrix"?"点空单元格输入 · 点行标题改名"+keyHint("mind-edit","修改主题"):
-    timeline?"点轴线空位新增时间点 · 点时间点或主题日期修改":
+    timeline?"点轴线新增时间点 · 点日期或工期条修改 · 在排期管理中批量调整":
     mind.active&&topic?.id===map?.rootId?"点 + 添加分支 · 直接输入改名 · 拖动根节点移动整图":
     grid?"拖到另一行的同级卡片重排 · 左右缘插入":
     mind.active?"点 + 添加子主题或同级主题 · 直接输入改名 · 拖到节点中部改挂，上下缘排序":
@@ -4653,6 +4654,12 @@ ui.on("mind-add-time","click",()=>{
   const scope=topicStructureView(map,ref.topicId);
   if(scope.layout==="timeline")openTimelineEditor({kind:"add",mapId:map.id,topicId:scope.rootId});
 });
+ui.on("mind-schedule","click",()=>{
+  const ref=mind.selected,map=ref&&getMap(editor,ref.mapId);
+  if(!ref||!map)return;
+  const scope=topicStructureView(map,ref.topicId);
+  if(scope.layout==="timeline")openTimelineEditor({kind:"schedule",mapId:map.id,topicId:scope.rootId});
+});
 ui.on("mind-edit","click",()=>requestTopic());
 const mindGridColumns=required<HTMLSelectElement>("mind-grid-columns");
 ui.on("mind-grid-columns","change",()=>{
@@ -4710,7 +4717,8 @@ function protectDialogDraft(dialog:HTMLDialogElement|null,status:string,hint:str
 }
 protectDialogDraft(notesDialog,"element-note-status","备注尚未保存。请点「保存备注」，或点右上角关闭并放弃修改。",()=>Boolean(elementNoteDirty()));
 protectDialogDraft(outlineDialog,"mind-outline-status","大纲尚未导入。请点「导入」或「取消」。",()=>outlineText.value!=="");
-protectDialogDraft(root.querySelector("#mind-timeline-dialog"),"mind-timeline-status","输入尚未确认。请点「确定」或「取消」。");
+protectDialogDraft(timelineDialog,"mind-timeline-status","输入尚未确认。请点「确定」或「取消」。",
+  ()=>!!timelineDialog.querySelector('[data-dirty="true"]'));
 let outlineTarget:{ref?:TopicRef;generation:symbol}|undefined;
 function openMindOutline(ref?:TopicRef){
   if(lockControlsBusy()||textOverlay.active||outlineDialog.open||ref&&(editor.isLocked(ref.mapId)||editor.isHidden(ref.mapId)))return;
@@ -4731,53 +4739,51 @@ listen(required("mind-outline-form"),"submit",event=>{
     enterMind(imported);
   }catch(error){ui.patch("mind-outline-status",{caption:error instanceof Error?error.message:String(error)});}
 });
-const timelineDate=required<HTMLInputElement>("mind-timeline-date"),timelineText=required<HTMLInputElement>("mind-timeline-text");
-let timelineDraft:TopicDraft|undefined;
-limitTextInput(timelineText,MAX_TOPIC_LENGTH);
-function openTimelineEditor(target:TimelineTarget){
-  if(lockControlsBusy()||textOverlay.active||timelineDialog.open||editor.isLocked(target.mapId)||editor.isHidden(target.mapId))return;
-  const add=target.kind==="add",draft=topicDraft(editor,target,add?"child":undefined);
+function openTimelineEditor(target:TimelineTarget|TopicRef&{kind:"schedule"}){
+  if(lockControlsBusy()||textOverlay.active||timelineDialog.open||editor.groupAt(target.mapId)||editor.isLocked(target.mapId)||editor.isHidden(target.mapId))return;
+  const draft=topicDraft(editor,target,target.kind==="add"?"child":undefined);
   if(!draft)return;
-  enterMind(target);formatBar.close();timelineDraft=draft;
-  const topic=draft.map.topics[draft.topicId];
-  timelineDate.value=target.kind==="add"?target.date??"":topic.date??"";
-  timelineDate.removeAttribute("aria-invalid");timelineText.value="";
+  const {map,topicId}=draft,topic=map.topics[topicId],focused=mind.selected;
+  if(target.kind!=="schedule")enterMind(target);
+  formatBar.close();
+  const current=()=>timelineDialog.open&&!lockControlsBusy()&&!editor.groupAt(map.id);
+  const close=()=>timelineDialog.close();
   present(()=>{
-    ui.patch("mind-timeline-title",{caption:add?"新增时间点":"编辑日期"});
-    ui.patch("mind-timeline-current",{hidden:add,caption:topic.text||"未命名主题"});
-    ui.patch("mind-timeline-name",{hidden:!add});
-    ui.patch("mind-timeline-clear",{hidden:add||!topic.date});
     ui.patch("mind-timeline-status",{caption:""});
+    if(target.kind==="schedule"){
+      ui.timeline.set({kind:"schedule",title:topic.text,rows:scheduleRows(map,topicId),close,
+        locate:id=>{
+          if(!current()||getMap(editor,map.id)!==draft.before)return false;
+          close();return chooseTreeTopic({mapId:map.id,topicId:id});
+        },
+        save:(changes,additions)=>{
+          if(!current()||!finishSchedule(editor,draft,changes,additions))return false;
+          close();
+          if(additions.length)fit();
+          else if(focused)chooseTreeTopic(focused);
+          return true;
+        }});
+    }else{
+      const scope=topic.date&&layoutGroups(map,layoutMap(map)).find(group=>group.view.layout==="timeline"&&
+        group.rows.some(row=>row.topic.id===topicId&&row.timelineMark!==undefined));
+      const peers=scope?scope.rows.filter(row=>row.topic.date===topic.date).map(row=>row.topic):[];
+      ui.timeline.set({kind:target.kind,topicId,peers,title:topic.text,date:target.kind==="add"?target.date:topic.date,endDate:topic.endDate,close,
+        save:(selected,date,endDate,text)=>{
+          if(!current()||getMap(editor,map.id)!==draft.before)return false;
+          const entry=selected===topicId?draft:peers.some(item=>item.id===selected)&&topicDraft(editor,{mapId:map.id,topicId:selected});
+          if(!entry||!finishTimelineDraft(editor,entry,date,text,endDate))return false;
+          close();enterMind({mapId:map.id,topicId:selected});
+          const updated=getMap(editor,map.id),row=updated&&topicBox(mind.displayMap(updated),selected);
+          if(row)keepTopicVisible(row.box);
+          return true;
+        }});
+    }
   });
-  timelineDialog.showModal();timelineDate.focus();timelineDate.select();
+  timelineDialog.showModal();
+  const field=timelineDialog.querySelector<HTMLInputElement>("#mind-timeline-date, #schedule-search");
+  field?.focus();field?.select();
 }
-function saveTimelineDate(date:string|undefined){
-  const draft=timelineDraft;
-  if(!draft||!timelineDialog.open||lockControlsBusy())return;
-  if(!finishTimelineDraft(editor,draft,date,timelineText.value)){
-    ui.patch("mind-timeline-status",{caption:"主题当前无法编辑，请关闭后重试。"});return;
-  }
-  timelineDialog.close();
-  const ref={mapId:draft.map.id,topicId:draft.topicId};
-  enterMind(ref);
-  const map=getMap(editor,ref.mapId),row=map&&topicBox(mind.displayMap(map),ref.topicId);
-  if(row)keepTopicVisible(row.box);
-}
-listen(required("mind-timeline-form"),"submit",event=>{
-  event.preventDefault();
-  const date=timelineDate.value.trim();
-  if(calendarDay(date)===undefined){
-    timelineDate.setAttribute("aria-invalid","true");timelineDate.focus();
-    ui.patch("mind-timeline-status",{caption:"请输入有效日期，格式为 YYYY-MM-DD。"});return;
-  }
-  saveTimelineDate(date);
-});
-listen(timelineDate,"input",()=>{
-  timelineDate.removeAttribute("aria-invalid");ui.patch("mind-timeline-status",{caption:""});
-});
-listen(timelineDialog,"close",()=>{if(!timelineDialog.open)timelineDraft=undefined;});
-ui.on("mind-timeline-clear","click",()=>saveTimelineDate(undefined));
-ui.on("mind-timeline-cancel","click",()=>timelineDialog.close());
+listen(timelineDialog,"close",()=>{if(!timelineDialog.open){ui.timeline.set(undefined);canvas.focus({preventScroll:true});}});
 function chooseTreeTopic(ref:TopicRef,locate=true):boolean{
   if(lockControlsBusy()||editor.selectedIds.length!==1||editor.selection!==ref.mapId||
     editor.isLocked(ref.mapId)||editor.isHidden(ref.mapId)||!Object.hasOwn(getMap(editor,ref.mapId)?.topics??{},ref.topicId))return false;

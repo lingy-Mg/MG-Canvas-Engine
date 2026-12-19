@@ -8,7 +8,7 @@ import type {LocalTopic} from "../features/mindmap-layout.ts";
 import {matrixIndent} from "../features/mindmap-matrix.ts";
 import type {MatrixLayout} from "../features/mindmap-matrix.ts";
 import {fishboneIndent,fishboneRun,gridLevelGap,logicLevelGap,structureAxes,structureBox,structurePoint,treeIndent,treeTableStep} from "../features/mindmap-structures.ts";
-import {branchLane,timelineSide} from "../features/mindmap-timeline.ts";
+import {branchLane,TIMELINE_LANE,timelineSide} from "../features/mindmap-timeline.ts";
 import type {TimelineAxis} from "../features/mindmap-timeline.ts";
 import type {BranchAttachment} from "../features/mindmap-mixed.ts";
 
@@ -201,14 +201,39 @@ function* calendarLines(map:MindMap,root:BranchTopic,axis:TimelineAxis):Iterable
   yield {...line,timelineRail:true,points:[topicSidePort(root.box,false),point(axis.end+18*scale,y)]};
   if(axis.undated)yield {...line,timelineRail:true,rule:true,points:[point(axis.undated.start,y),point(axis.undated.end,y)]};
   for(const {x} of axis.ticks)yield {...line,width:scale,points:[point(x,y),point(x,y+5*scale)]};
+  for(const {start,lane} of axis.ranges){
+    yield {...line,width:scale,points:[point(start,y),point(start,y-(18+lane*TIMELINE_LANE)*scale)]};
+  }
 }
 
-function* calendarMilestone(map:MindMap,node:BranchTopic,y:number):Iterable<PaintedBranch>{
+function crossesDateLabel(axis:TimelineAxis,x:number,vertical:boolean,scale:number){
+  const radius=(vertical?10:41)*scale;
+  if(axis.undated&&Math.abs(axis.undated.start+(vertical?14:36)*scale-x)<radius)return true;
+  let lo=0,hi=axis.ticks.length;
+  while(lo<hi){
+    const i=(lo+hi)>>1;
+    if(axis.ticks[i].x<x-radius)lo=i+1;else hi=i;
+  }
+  return lo<axis.ticks.length&&axis.ticks[lo].x<=x+radius;
+}
+
+function* calendarMilestone(map:MindMap,node:BranchTopic,y:number,axis:TimelineAxis):Iterable<PaintedBranch>{
   const scale=map.scale??1,flow=map.structureOptions?.timelineFlow,side=timelineSide(flow,node.branch),b=point(centerX(node.box),edgeY(node.box,side<0));
   const x=node.timelineMark??b.x,dated=node.timelineMark!==undefined;
   const line={map,branch:node.branch,width:mindBranchWidth(map),curved:false};
-  const labelBand=flow==="vertical"?91:25;
-  if(node.depth)yield {...line,target:node.topic.id,points:[point(x,y+(side>0?labelBand:0)*scale),point(b.x,y+side*(side>0?labelBand+9:34)*scale),b]};
+  const vertical=flow==="vertical",labelBand=vertical?95:31;
+  // A deeper card already has a tree connector. A second stem would cut across its ancestors.
+  if(node.depth===1){
+    const start=side>0&&crossesDateLabel(axis,x,vertical,scale)?labelBand*scale:0;
+    const elbow=side>0?labelBand*scale:-axis.rangeHeight-10*scale;
+    const turn=elbow+side*(side>0&&vertical?14:24)*scale;
+    const points=[point(x,y+start)];
+    if(x!==b.x){
+      if(start!==elbow)points.push(point(x,y+elbow));
+      points.push(point(b.x,y+turn));
+    }
+    yield {...line,target:node.topic.id,points:[...points,b]};
+  }
   if(dated||node.depth===1)yield {...line,width:4*scale,timelinePoint:node.topic.id,points:[point(x,y-2*scale),point(x,y+2*scale)]};
 }
 
@@ -271,7 +296,7 @@ function* canonicalBranches(map:MindMap,rows:readonly BranchTopic[],attachments?
   const root=rows[0],calendar=root?.timelineAxis;
   if(calendar){
     yield* calendarLines(map,root,calendar);
-    if(root.timelineMark!==undefined)yield* calendarMilestone(map,root,centerY(root.box));
+    if(root.timelineMark!==undefined)yield* calendarMilestone(map,root,centerY(root.box),calendar);
   }else{
     const axis=layoutAxis(map,rows);
     if(axis)yield axis;
@@ -305,7 +330,7 @@ function* canonicalBranches(map:MindMap,rows:readonly BranchTopic[],attachments?
         points:[point(x,fromY),point(x,y),point(x+table.step,y)]};
     }else if(calendar){
       if(node.depth>1)yield {map:style,branch:node.branch,target:node.topic.id,...mindBranch(style,parent,node,previous)};
-      if(node.depth===1||node.timelineMark!==undefined)yield* calendarMilestone(style,node,centerY(root.box));
+      if(node.depth===1||node.timelineMark!==undefined)yield* calendarMilestone(style,node,centerY(root.box),calendar);
     }else{
       const entryX=node.depth<3&&!node.retiring?entries?.get(parentId)?.[node.side]:undefined;
       yield {map:style,branch:node.branch,alpha:node.alpha,target:node.topic.id,...mindBranch(style,parent,node,previous,entryX)};

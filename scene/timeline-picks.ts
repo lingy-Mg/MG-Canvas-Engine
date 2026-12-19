@@ -9,7 +9,8 @@ import {localPoint,topicPlacement} from "./topic-placement.ts";
 export type TimelineTarget=TopicRef&({kind:"edit"}|{kind:"add";date?:string});
 export type TimelineTrack={
   rootId:Id;along:"x"|"y";cross:number;offset:number;scale:number;axis?:TimelineAxis;
-  rails:{start:number;end:number}[];marks:{at:number;topicId:Id}[];ticks:{at:number;box:Box}[];
+  rails:{start:number;end:number}[];marks:{at:number;topicId:Id;radius?:number}[];ticks:{at:number;box:Box}[];
+  bars:{box:Box;topicId:Id}[];
 };
 const picks=new WeakMap<DrawGroup,{tracks:readonly TimelineTrack[];dates:ReadonlyMap<Id,Box>}>();
 
@@ -23,17 +24,20 @@ function inside({x,y}:Point,{at,width,height}:Box){
 
 function hitTrack(track:TimelineTrack,point:Point,tolerance:number,mapId:Id,preferred?:Id):TimelineTarget|undefined{
   const {along,cross,scale,axis,offset}=track,position=point[along];
+  for(const bar of track.bars)if(inside(point,bar.box))return {kind:"edit",mapId,topicId:bar.topicId};
+  const across=Math.abs(point[along==="x"?"y":"x"]-cross);
+  // A printed tick is an exact target even when a nearby marker's screen tolerance reaches it.
   let tick:number|undefined;
   for(const {at,box} of track.ticks){
     if(inside(point,box)&&(tick===undefined||Math.abs(position-at)<Math.abs(position-tick)))tick=at;
   }
-  const across=Math.abs(point[along==="x"?"y":"x"]-cross);
-  if(tick===undefined&&across>tolerance+2*scale)return;
   const at=tick??position;
-  let topicId:Id|undefined,best=tick===undefined?tolerance+2*scale:0;
+  let topicId:Id|undefined,best=Infinity;
   for(const mark of track.marks){
     const distance=Math.abs(mark.at-at);
-    if(distance<best||distance===best&&(!topicId||mark.topicId===preferred)){
+    const limit=tick===undefined?Math.max(tolerance+2*scale,mark.radius??0):0;
+    if(distance>limit||tick===undefined&&across>limit)continue;
+    if(distance<best||distance===best&&mark.topicId===preferred){
       topicId=mark.topicId;best=distance;
     }
   }

@@ -1,7 +1,8 @@
 import {MAX_TOPIC_LENGTH} from "./plain-text.ts";
 import {boundedTextEdit,normalizeBreaks} from "./text-layout.ts";
 import { isDirectionalMindLayout,isMindLayout,isTextAlign,isTopicAppearance,objectById } from "../core/document.ts";
-import {calendarDay} from "../core/calendar-date.ts";
+import {scheduleRows,withSchedule} from "./mindmap-schedule.ts";
+import type {ScheduledAddition,TopicDates} from "./mindmap-schedule.ts";
 import {validStructureOption} from "../core/mind-structure.ts";
 import type {MindStructureOptions} from "../core/mind-structure.ts";
 import { allocateId } from "../core/id.ts";
@@ -9,7 +10,7 @@ import type { BoardDocument,Id,MindMap,Topic,TopicAppearance } from "../core/doc
 import type { Point } from "../core/geometry.ts";
 import { gridPoint, roundWorld } from "../core/geometry.ts";
 import type { EditorSession } from "../session/editor.ts";
-import {inheritTopicParents,parentIndex,topicBox,topicTextAlign} from "./mindmap-layout.ts";
+import {inheritTopicParents,parentIndex,topicBox,topicStructureView,topicTextAlign} from "./mindmap-layout.ts";
 import {removedTopicEndpointPatches} from "./flow-ports.ts";
 export {parentIndex} from "./mindmap-layout.ts";
 import {topicCompletionLabel,withTopicCompletion} from "./mindmap-completion.ts";
@@ -327,20 +328,33 @@ export function withTopicInput(map:MindMap,id:Id,input:string,newTopic:boolean):
   const text=newTopic&&!entered?topic.text:entered;
   return text===topic.text?map:{...map,topics:{...map.topics,[id]:{...topic,text}}};
 }
-export function withTopicDate(map:MindMap,id:Id,date:string|undefined):MindMap|undefined{
-  if(!Object.hasOwn(map.topics,id)||date!==undefined&&calendarDay(date)===undefined)return;
-  const {date:previous,...topic}=map.topics[id];
-  if(date===previous)return map;
-  return {...map,topics:{...map.topics,[id]:date===undefined?topic:{...topic,date}}};
+export function withTopicDate(map:MindMap,id:Id,date:string|undefined,endDate?:string):MindMap|undefined{
+  return withSchedule(map,new Map([[id,{date,endDate}]]));
 }
-export function finishTimelineDraft(editor:EditorSession,draft:TopicDraft,date:string|undefined,title:string):boolean{
+export function finishTimelineDraft(editor:EditorSession,draft:TopicDraft,date:string|undefined,title:string,endDate?:string):boolean{
   const {before,map,topicId,newTopic,generation}=draft;
   if(!before||editor.busy||editor.generation!==generation||getMap(editor,map.id)!==before||
     editor.isLocked(map.id)||editor.isHidden(map.id)||newTopic&&date===undefined)return false;
-  const dated=withTopicDate(map,topicId,date);
+  const dated=withTopicDate(map,topicId,date,endDate);
   if(!dated)return false;
   const next=newTopic?withTopicInput(dated,topicId,title,true):dated;
   return next===before||editMap(editor,next,newTopic?"新增时间点":date?"修改主题日期":"清除主题日期");
+}
+export function finishSchedule(editor:EditorSession,draft:TopicDraft,changes:ReadonlyMap<Id,TopicDates>,additions:readonly ScheduledAddition[]):boolean{
+  const {before,map,topicId:rootId,generation}=draft;
+  if(before!==map||editor.busy||editor.generation!==generation||getMap(editor,map.id)!==map||
+    editor.isLocked(map.id)||editor.isHidden(map.id)||!Object.hasOwn(map.topics,rootId))return false;
+  const scope=topicStructureView(map,rootId);
+  if(scope.layout!=="timeline"||scope.rootId!==rootId)return false;
+  const allowed=new Set(scheduleRows(map,rootId).map(({topic})=>topic.id));
+  for(const id of changes.keys())if(!allowed.has(id))return false;
+  if(additions.some(row=>!row.date||!row.text.trim()||row.text.length>MAX_TOPIC_LENGTH))return false;
+  const expanded=additions.length?withTopicRows(map,additions.map(({text})=>({text})),rootId):map;
+  if(!expanded)return false;
+  const dates=new Map(changes),children=expanded.topics[rootId].childIds,first=map.topics[rootId].childIds.length;
+  additions.forEach((row,i)=>dates.set(children[first+i],row));
+  const next=withSchedule(expanded,dates);
+  return !!next&&(next===map||editMap(editor,next,"调整时间轴排期"));
 }
 function editMap(editor:EditorSession,map:MindMap,label:string):boolean{
   return editor.commitEdit({label,patches:[{op:"putObject",value:map}]},editor.generation,[map.id]);

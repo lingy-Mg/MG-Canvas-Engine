@@ -95,6 +95,7 @@ export class TopicViewport{
       }else if(item.kind==="box"&&item.box.rotation===0){
         const {at,width,height}=item.box,pad=(item.strokeWidth??DEFAULT_SHAPE_STROKE)/2;
         bounds=rect(at.x-pad,at.y-pad,at.x+width+pad,at.y+height+pad);
+        if(item.decoration){spans.push({...bounds,first,end:i});continue;}
         const label=items[i++];if(label?.kind!=="nodeLabel")return null;
         const text=this.labelBounds(label);if(!text)return null;include(bounds,text);
         const check=items[i];if(check?.kind==="path"&&!check.curved&&check.points.length===3){include(bounds,pathExtent(check));i++;}

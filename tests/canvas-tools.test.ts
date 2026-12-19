@@ -155,17 +155,24 @@ test("live grouped topic and cell edits expose the parent, clear dates and notes
     {op:"create",value:table},{op:"groupObjects",groupId:"tasks",members:["map","tab"]}]);
   const add={op:"addTopic",id:"map",topicId:"root",newId:"launch",relation:"child",text:"发布"};
   await edit("no-parent",[add],"CONFLICT");
-  const topic={op:"topic",id:"map",topicId:"launch",group:"tasks",fields:{date:"2026-12-22",note:"试点",appearance:{align:"left"}}};
+  const topic={op:"topic",id:"map",topicId:"launch",group:"tasks",fields:{date:"2026-12-22",endDate:"2026-12-26",note:"试点",appearance:{align:"left"}}};
   await edit("date",[{...add,group:"tasks"},topic,{op:"cell",id:"tab",group:"tasks",row:0,col:0,text:"通过"}]);
   for(const kind of ["topic","cell"]){
     const rows=(await b.call("canvas_read",{detail:"context",kind})).entries as Record<string,unknown>[];
     assert.ok(rows.length&&rows.every(row=>row.group==="tasks"));
+    if(kind==="topic")assert.ok(rows.some(row=>row.date==="2026-12-22"&&row.endDate==="2026-12-26"));
   }
   const before=b.editor.doc;
   await edit("bad-date",[{...topic,fields:{date:false}}],"INVALID");
+  await edit("backwards",[{...topic,fields:{endDate:"2026-12-21"}}],"INVALID");
+  await edit("missing-start",[{...topic,fields:{date:null,endDate:"2026-12-27"}}],"INVALID");
+  await edit("milestone",[{...topic,fields:{endDate:null}}]);
+  const point=b.editor.doc.objects.map;
+  assert.ok(point.kind==="mindmap"&&point.topics.launch.date==="2026-12-22"&&!("endDate" in point.topics.launch));
+  b.editor.undo();
   await edit("clear",[{...topic,fields:{date:null,note:null}}]);
   const map=b.editor.doc.objects.map;
-  assert.ok(map.kind==="mindmap"&&!("date" in map.topics.launch)&&!("note" in map.topics.launch));
+  assert.ok(map.kind==="mindmap"&&!("date" in map.topics.launch)&&!("endDate" in map.topics.launch)&&!("note" in map.topics.launch));
   assert.equal(map.topics.launch.appearance?.align,"left");
   b.editor.undo();assert.deepEqual(b.editor.doc,before);
 });

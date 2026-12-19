@@ -90,7 +90,8 @@ const editOperation:ToolSchema={oneOf:[
   op("remove",{id:stableId,group},["id"]),
   op("topic",{id:stableId,topicId:stableId,group,fields:schemaObject({text:text(MAX_TOPIC_LENGTH),collapsed:{type:"boolean"},
     appearance:{type:"object"},branchStructure:{type:"object"},structureData:{type:"object"},note,
-    date:{type:["string","null"],pattern:"^[0-9]{4}-[0-9]{2}-[0-9]{2}$",description:"Calendar date or null to clear."}})},["id","topicId","fields"]),
+    date:{type:["string","null"],pattern:"^[0-9]{4}-[0-9]{2}-[0-9]{2}$",description:"Start date or null to clear both dates."},
+    endDate:{type:["string","null"],pattern:"^[0-9]{4}-[0-9]{2}-[0-9]{2}$",description:"Inclusive end date on or after date. Null restores a milestone."}})},["id","topicId","fields"]),
   op("cell",{id:stableId,group,row:index,col:index,text:text(MAX_CELL_TEXT)},["id","row","col","text"]),
 ]};
 const graph=schemaObject({

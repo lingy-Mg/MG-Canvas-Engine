@@ -1,0 +1,34 @@
+{
+  "format": "mg-canvas.project",
+  "version": 3,
+  "id": "launch-calendar",
+  "title": "春季展览 · 开幕排期",
+  "objects": [
+    {
+      "kind": "mindmap",
+      "id": "launch",
+      "layout": "timeline",
+      "origin": {"x": 0, "y": 0},
+      "theme": "indigo",
+      "structureOptions": {"timelineTicks": "week"},
+      "topics": [
+        {"id": "root", "text": "春季展览"},
+        {"id": "brief", "parentId": "root", "text": "策展会", "date": "2027-03-01", "completed": true},
+        {"id": "venue", "parentId": "root", "text": "场地勘察", "date": "2027-03-03", "endDate": "2027-03-06"},
+        {"id": "survey", "parentId": "venue", "text": "测量展墙", "completed": true},
+        {"id": "route", "parentId": "venue", "text": "确认参观动线", "completed": true},
+        {"id": "poster", "parentId": "root", "text": "主视觉设计", "date": "2027-03-05", "endDate": "2027-03-15"},
+        {"id": "layout", "parentId": "poster", "text": "海报定稿", "completed": true},
+        {"id": "print", "parentId": "poster", "text": "手册打样"},
+        {"id": "invite", "parentId": "root", "text": "开放预约", "date": "2027-03-15"},
+        {"id": "install", "parentId": "root", "text": "进场布展", "date": "2027-03-19", "endDate": "2027-03-25"},
+        {"id": "light", "parentId": "install", "text": "灯光调试"},
+        {"id": "guide", "parentId": "install", "text": "导览标识"},
+        {"id": "training", "parentId": "root", "text": "讲解员培训", "date": "2027-03-22", "endDate": "2027-03-25"},
+        {"id": "preview", "parentId": "root", "text": "媒体预展", "date": "2027-03-26"},
+        {"id": "opening", "parentId": "root", "text": "正式开幕", "date": "2027-03-28"},
+        {"id": "review", "parentId": "root", "text": "观众回访"}
+      ]
+    }
+  ]
+}

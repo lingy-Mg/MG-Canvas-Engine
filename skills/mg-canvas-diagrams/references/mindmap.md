@@ -25,14 +25,14 @@
 | `tree-table` 树型表格 | 分层任务清单和多属性记录。根主题 `structureData.columns` 写 `[{id,title}]`，行主题 `structureData.cells` 按列 ID 写文字。 | 检查列标题、行层级和文本对应 |
 | `grid` 网格 | 大量并列小类或条目。检查网格顺序和列宽留白。 | `gridColumns` 为 1–12，省略为自动；`gridAlignment` 为 `left`、`center` 或 `right` |
 | `fishbone` 鱼骨图 | 一个结果及多类原因。主轴两侧的枝条表达原因类别。 | `fishboneDirection` 为 `left` 或 `right` |
-| `timeline` 时间轴 | 里程碑和排期。在主题 `date` 写 `YYYY-MM-DD`，带日期的主题按日历刻度展示。同日保留原顺序，未排期事项检查跟随关系。 | `timelineFlow` 为 `off-axis`（横向交替）、`horizontal`（横向单侧）或 `vertical` |
+| `timeline` 时间轴 | 里程碑用 `date`，跨天任务再加 `endDate`。同日保留原顺序，未排期事项检查跟随关系。 | `timelineFlow` 为 `off-axis`（横向交替）、`horizontal`（横向单侧）或 `vertical`。`timelineScale` 选 `calendar`（真实间隔）或 `equal`（日期等距）。日历刻度 `timelineTicks` 选 `auto/day/week/month/quarter/year` |
 | `matrix` 矩阵图 | 用相同维度横向比较多个对象。一级主题作列；根的 `structureData.rows` 写 `[{id,title}]`，单元格主题 `structureData.rowId` 与行 ID 对应。 | `matrixBorders` 为 `all` 或 `headers` |
 
 同一图的子树需要不同结构时，在分支起点主题写 `branchStructure:{"layout":"timeline","options":{"timelineFlow":"vertical"}}`。未覆写的子树继承上层，原来的主题 ID、父子层级和顺序继续有效。确认每个分支的结构都有实际用途，再核对混排后相邻子树、同侧顺序、轴与日期、数据行列及跨对象连线。[混排工程样例](../examples/mixed-layout.mgcanvas)
 
 用磁盘 `topic.fields` 可改 `date`、`completed`、`appearance`、`branchStructure` 和 `structureData`。嵌套字段会整体替换，先用 `inspect --id` 读取原值，再合并相关列或样式。时间轴按日历日期排布，未标日期的子项跟随最近的已排期父主题，其他未排期事项在轴末端，大纲顺序沿用原主题树。矩阵单元格与树型表格行列使用 `structureData`，普通画布表格的 `cell` 操作适用于独立的 `table` 对象。界面上可从「整图属性」调整布局与配色，从「分支操作」选「子分支结构」或改日期、外观和完成状态。
 
-后台新增里程碑可在同一批次先用 `addTopic` 指定 `newId`，再用 `topic` 对该 ID 设置 `date:"YYYY-MM-DD"`。工作台有「新增时间点」时可在时间轴工具条打开日期表单，也可点轴线空位采用预填日期。点已有时间点或主题日期可修改或清除。新版磁盘与实时工具都能清除日期，如 `{"op":"topic","id":"plan","topicId":"launch","fields":{"date":null}}`。清除后核对主题仍在原分支，`date` 已省略。编辑已编组的脑图时，增删、移动、换布局、完成状态和主题改动均带直接父组 `group`。
+后台新增里程碑可在同一批次先用 `addTopic` 指定 `newId`，再用 `topic` 对该 ID 设置 `date:"YYYY-MM-DD"`。时间段可用 `{"op":"topic","id":"plan","topicId":"launch","fields":{"date":"2027-03-02","endDate":"2027-03-08"}}`，含首尾共 7 天。先查目标工具是否支持 `endDate`。磁盘和实时工具都可用 `endDate:null` 恢复为里程碑，`date:null` 清除起止日期。编辑编组脑图时带直接父组 `group`。用 `read --tasks` 回读日期。工作台的「排期管理」支持批量平移和粘贴新增，脚本需要对各主题逐项计算日期，并放在同一批次中。
 
 普通主题文本默认居中。整组主题按展开方向对齐，长标题达到宽度上限会换行增高。要改文字对齐，在工作台「排列 → 节点文字对齐」选择，或先读取当前主题 `appearance` 并合并 `align:"left"`、`"center"` 或 `"right"`。布局后复核一级分支留白、日期标签和跨图线位置。
 

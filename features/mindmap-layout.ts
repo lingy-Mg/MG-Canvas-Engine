@@ -8,7 +8,7 @@ import type { Box,Point } from "../core/geometry.ts";
 import {completedTopicIds} from "./mindmap-completion.ts";
 import {structuredLayout} from "./mindmap-structures.ts";
 import type {MatrixAddress,MatrixLayout} from "./mindmap-matrix.ts";
-import {TIMELINE_DATE_HEIGHT} from "./mindmap-timeline.ts";
+import {TIMELINE_DATE_HEIGHT,TIMELINE_TICK_FONT,timelineCaption} from "./mindmap-timeline.ts";
 import type {TimelineAxis} from "./mindmap-timeline.ts";
 import type {TreeTableLayout} from "./mindmap-tree-table.ts";
 import {branchStructureView,mixedLayout,mixedLayoutGroups} from "./mindmap-mixed.ts";
@@ -120,8 +120,12 @@ export function layoutMap(map:MindMap):readonly LocalTopic[]{
     const base=size(topic,depth,completed.has(topic.id),context),dated=layout==="timeline"&&topic.date!==undefined;
     const display=layout==="matrix"&&depth===2&&topic.text===""?{...base,lines:[""]}:base;
     const scaled=scale===1?display:{...display,width:base.width*scale,height:base.height*scale,fontSize:base.fontSize*scale};
-    return dated?{...scaled,width:Math.max(scaled.width,78*scale),height:scaled.height+TIMELINE_DATE_HEIGHT*scale,
-      timelineDateHeight:TIMELINE_DATE_HEIGHT*scale}:scaled;
+    if(!dated)return scaled;
+    const caption=timelineCaption(topic);
+    if(context)context.font=nodeFont(TIMELINE_TICK_FONT,600);
+    const dateWidth=context?inkWidth(context.measureText(caption)):estimatedTextWidth(caption,TIMELINE_TICK_FONT);
+    return {...scaled,width:Math.max(scaled.width,(Math.ceil(dateWidth)+30)*scale),height:scaled.height+TIMELINE_DATE_HEIGHT*scale,
+      timelineDateHeight:TIMELINE_DATE_HEIGHT*scale};
   }
   function place(view:MindMap,proxySize?:(topic:Topic)=>TopicSize|undefined){
     const measureTopic:MeasureTopic=(topic,depth)=>proxySize?.(topic)??measure(topic,depth,view.layout);

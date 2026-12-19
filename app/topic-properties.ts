@@ -98,19 +98,27 @@ function topicDateControl(editor:EditorSession,live:LiveProperties,body:HTMLElem
   row.append(field);body.append(row);
   const input=propertyWidget(field,{kind:"input",type:"date",name:"topicDate",caption:"主题日期",label:"主题日期",
     min:MIN_CALENDAR_DATE,max:MAX_CALENDAR_DATE}).querySelector("input")!;
+  const end=propertyWidget(field,{kind:"input",type:"date",name:"topicEndDate",caption:"结束日期",label:"结束日期",
+    min:MIN_CALENDAR_DATE,max:MAX_CALENDAR_DATE}).querySelector("input")!;
   const get=(doc:BoardDocument)=>doc.objects[mapId] as MindMap;
-  function write(control:HTMLElement,value:string|undefined){
-    if(live.write(control,value?"设置主题日期":"清除主题日期",d=>withTopicDate(get(d),topicId,value),false))reveal({mapId,topicId});
+  function write(control:HTMLElement,value:string|undefined,finish?:string){
+    if(live.write(control,value?"设置主题日期":"清除主题日期",d=>withTopicDate(get(d),topicId,value,finish),false))reveal({mapId,topicId});
   }
   const clear=propertyWidget(row,{kind:"action",label:"清除日期",className:"topic-field-reset",
     run:()=>write(input,undefined)}) as HTMLButtonElement;
   live.watch(()=>{
-    const map=get(editor.doc),date=map.topics[topicId].date;
+    const map=get(editor.doc),{date,endDate}=map.topics[topicId];
     if(input.value!==(date??""))input.value=date??"";
+    if(end.value!==(endDate??""))end.value=endDate??"";
+    input.max=endDate??MAX_CALENDAR_DATE;
+    end.disabled=!date;end.min=date??MIN_CALENDAR_DATE;
     clear.disabled=date===undefined;
     row.hidden=topicStructureView(map,topicId).layout!=="timeline"&&map.layout!=="timeline"&&date===undefined;
   });
-  input.addEventListener("change",()=>{if(input.validity.valid)write(input,input.value||undefined);});
+  for(const control of [input,end])control.addEventListener("change",()=>{
+    if(control.validity.valid)write(control,input.value||undefined,input.value&&end.value?end.value:undefined);
+    else control.reportValidity();
+  });
 }
 
 function branchStructureControls(editor:EditorSession,live:LiveProperties,body:HTMLElement,{mapId,topicId}:TopicRef){

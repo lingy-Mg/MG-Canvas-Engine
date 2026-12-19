@@ -153,7 +153,7 @@ export const contentOperationDetails={
     example:{op:"transformGroup",groupId:"media",scale:1.25,degrees:15,dx:40,dy:0}},
   addImage:{required:["assetId","base64","value"],limits:"Raw Base64, no data URL. Use a complete image or regular shape with the same assetId. GIF, animated WebP and AVIF retain original bytes. Max 8 MiB and 24 MP per image, 48 MiB total assets."},
   addAttachment:{required:["assetId","base64","value"],limits:"Raw Base64. value requires id, kind:attachment, matching assetId, at and name including extension. Omit width, height and rotation for workbench defaults. Max 48 MiB total assets."},
-  topic:{required:["id","topicId","fields"],optional:["group"],limits:"Supply the immediate group of a grouped map. Use date YYYY-MM-DD or null to clear. Use note:null to remove a note. Nested fields replace the entire previous field."},
+  topic:{required:["id","topicId","fields"],optional:["group"],limits:"Supply the immediate group of a grouped map. Use date YYYY-MM-DD and optional endDate >= date. Use endDate:null for a milestone or date:null to clear both. Use note:null to remove a note. Nested fields replace the entire previous field."},
   setGroupLocked:{required:["groupId","locked"],limits:"Submit alone. Set saved locks on every current descendant object including implicit internal connectors. Unlock only with explicit authorization.",
     example:{op:"setGroupLocked",groupId:"media",locked:true}},
   setLocked:{required:["ids","locked"],limits:"One operation per batch. Explicit object IDs only. Saved in the project, independent of temporary session locks.",
@@ -435,7 +435,11 @@ function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boole
       const topicId = string(op.topicId, "topicId");
       if (current.kind !== "mindmap" || !Object.hasOwn(current.topics, topicId)) reject("NOT_FOUND", "Unknown map/topic");
       const topic = {...current.topics[topicId], ...fields} as Record<string,unknown>;
-      if(fields.date===null)delete topic.date;
+      if(fields.date===null){
+        delete topic.date;
+        if(fields.endDate===undefined)delete topic.endDate;
+      }
+      if(fields.endDate===null)delete topic.endDate;
       if(fields.note===null)delete topic.note;
       put({...current, topics:{...current.topics, [topicId]:topic as Topic}});
     } else {

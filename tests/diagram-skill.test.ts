@@ -150,6 +150,7 @@ async function boardFiles() {
   find("notify-link").note = "确认门禁上线后再归档。";
   const schedule = find("release-map").topics;
   schedule.find((topic: {id: string}) => topic.id === "schedule").collapsed = true;
+  schedule.find((topic: {id: string}) => topic.id === "pilot").endDate = "2026-12-06";
   schedule.find((topic: {id: string}) => topic.id === "pilot").note = `${"试点期间每天核对设备运行情况。".repeat(8)}\n\n验收凭据：签字后的联调记录。`;
   seed.objects.push(
     {id: "photo", kind: "image", at: {x: 200, y: 10}, width: 80, height: 50, assetId: "asset:photo"},
@@ -438,7 +439,7 @@ test("skill reads the directory, a single branch and referenced media across arc
     const tasks = read(...selection, "--tasks", "--limit", "2");
     assert.match(tasks, /^# \[ \] 上线排期 \[schedule\]/);
     assert.match(tasks, /- \[x\] 2026-12-01 · 本地部署 \[prep\]/);
-    assert.match(read(...selection, "--tasks", "--offset", "2"), /^- \[ \] 2026-12-04 · 试点联调 \[pilot\]/);
+    assert.match(read(...selection, "--tasks", "--offset", "2"), /^- \[ \] 2026-12-04 至 2026-12-06 · 试点联调 \[pilot\]/);
     assert.match(read(...selection, "--limit", "2"), /\[prep\]\n\n… 续读 --offset 2/);
     assert.equal(read(...selection, "--offset", "2"), "- 试点联调 [pilot]\n- 正式上线 [launch]\n");
     const inventory = read("--assets");

@@ -6,6 +6,8 @@ export const STRUCTURE_CHOICES={
   bracketDirection:["right","left"],
   orgDirection:["down","up"],
   timelineFlow:["off-axis","horizontal","vertical"],
+  timelineScale:["calendar","equal"],
+  timelineTicks:["auto","day","week","month","quarter","year"],
   fishboneDirection:["left","right"],
   gridAlignment:["center","left","right"],
   matrixBorders:["all","headers"],

@@ -10,3 +10,16 @@ export function calendarDay(value:unknown):number|undefined{
 
 export const calendarDate=(day:number)=>new Date(day*dayLength);
 export const dayFromCalendarDate=(date:Date)=>date.getTime()/dayLength;
+
+export function validDateRange(date:unknown,endDate:unknown):boolean{
+  if(date===undefined)return endDate===undefined;
+  const start=calendarDay(date);
+  return start!==undefined&&(endDate===undefined||(calendarDay(endDate)??-Infinity)>=start);
+}
+
+export function offsetCalendarDate(date:string,days:number):string|undefined{
+  const start=calendarDay(date);
+  if(start===undefined||!Number.isInteger(days))return;
+  const day=start+days;
+  if(day>=calendarDay(MIN_CALENDAR_DATE)!&&day<=calendarDay(MAX_CALENDAR_DATE)!)return calendarDate(day).toISOString().slice(0,10);
+}

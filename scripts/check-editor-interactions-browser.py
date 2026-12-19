@@ -53,10 +53,11 @@ DESKTOP_MOCK = r"""(() => {
       }
       switch (command) {
         case "desktop_next": return new Promise(() => {});
+        case "desktop_project_update": return args.request.kind==="wait"?new Promise(() => {}):null;
         case "desktop_project_settings": return {openMode:"newWindow", startup:"blank"};
         case "desktop_drafts": return [];
         case "desktop_bind_project": return null;
-        case "desktop_checkpoint": testFiles.checkpoints.push(args); return null;
+        case "desktop_checkpoint": testFiles.checkpoints.push(args); return {warning:null,checkpoint:null};
         case "desktop_close_project": testFiles.closeCount++; return null;
         case "desktop_save_project": {
           testFiles.saves.push(args);
@@ -621,6 +622,120 @@ def dock_wheel(board):
     p.wait_for_function("() => document.querySelector('#ink-tools').scrollLeft>0")
     assert board.read()["viewport"] == initial["viewport"] and board.read()["revision"] == initial["revision"]
     return {"popupVerticalRange":scroll_range,"popupOuterMovement":0,"railHorizontalTravel":horizontal}
+
+
+def timeline_schedule(board):
+    p = board.p
+    errors = []
+    p.on("pageerror",lambda error: errors.append(str(error)))
+    board.open(json.loads((ROOT/"docs/fixtures/Timeline-Launch.mgcanvas").read_bytes()))
+    board.label("春季展览")
+    schedule = p.get_by_role("dialog",name="排期管理")
+    p.locator("#mind-schedule").click()
+    expect(schedule.get_by_role("searchbox")).to_be_focused()
+    schedule.get_by_label("筛选排期").select_option(label="时间段")
+    expect(schedule.locator(".schedule-title")).to_have_count(4)
+    schedule.get_by_label("全选筛选结果").check()
+    schedule.get_by_label("平移天数").fill("-1")
+    schedule.get_by_text("应用到所选").click()
+    expect(schedule.get_by_label("场地勘察 开始日期")).to_have_value("2027-03-02")
+    expect(schedule.get_by_label("场地勘察 结束日期")).to_have_value("2027-03-05")
+    p.set_viewport_size(dict(width=390,height=780))
+    board.frame()
+    assert schedule.evaluate("e=>e.scrollWidth<=e.clientWidth && [...e.querySelectorAll('.schedule-row')].every(x=>x.scrollWidth<=x.clientWidth)")
+    schedule.get_by_text("粘贴新增").click()
+    paste = schedule.get_by_label("批量新增排期")
+    paste.fill("2027-03-29 问卷整理\n2027-04-04\t2027-03-30\t汇总反馈")
+    schedule.get_by_text("确定",exact=True).click()
+    expect(schedule.get_by_role("status")).to_contain_text("第 2 行")
+    paste.fill("2027-03-29 问卷整理\n2027-03-30\t2027-04-04\t汇总反馈")
+    paste.press("Escape")
+    expect(schedule.get_by_role("status")).to_contain_text("尚未确认")
+    p.set_viewport_size(dict(width=1440,height=900))
+    schedule.get_by_text("确定",exact=True).click()
+    expect(schedule).to_be_hidden()
+    current = board.objects()["launch"]
+    assert current["topics"]["venue"]["endDate"]=="2027-03-05"
+    assert current["topics"][current["topics"]["root"]["childIds"][-1]]["endDate"]=="2027-04-04"
+    board.key("Control+z")
+    original = board.objects()["launch"]
+    assert original["topics"]["venue"]["endDate"]=="2027-03-06" and len(original["topics"])==16
+    board.key("Control+y")
+    assert board.objects()["launch"]==current
+    board.label("春季展览")
+    p.locator("#mind-add-time").click()
+    dialog = p.get_by_role("dialog",name="新增时间点")
+    dialog.get_by_label("日期",exact=True).fill("2028-02-28")
+    dialog.get_by_text("时间段",exact=True).click()
+    dialog.get_by_role("button",name="3 天",exact=True).click()
+    expect(dialog.get_by_label("结束日期",exact=True)).to_have_value("2028-03-01")
+    dialog.get_by_label("主题",exact=True).fill("来年回访")
+    dialog.get_by_text("确定",exact=True).click()
+    expect(dialog).to_be_hidden()
+    p.evaluate("window.dispatchEvent(new CustomEvent('mgcanvas-menu',{detail:'mind-export-svg'}))")
+    p.wait_for_function("() => testFiles.exports.length===1")
+    svg = bytes(p.evaluate("testFiles.exports[0].bytes")).decode()
+    assert "来年回访" in svg and "2028-02-28 – 03-01" in svg and "3 天" in svg
+    for fmt, signature in [("pdf", b"%PDF"), ("pptx", b"PK\x03\x04")]:
+        p.evaluate("fmt=>window.dispatchEvent(new CustomEvent('mgcanvas-menu',{detail:'mind-export-'+fmt}))",fmt)
+        p.wait_for_function("fmt=>testFiles.exports.some(e=>e.format===fmt)",arg=fmt)
+        assert bytes(p.evaluate("fmt=>testFiles.exports.find(e=>e.format===fmt).bytes.slice(0,4)",fmt))==signature
+    if not p.locator("#mind-quick-panel").is_visible():
+        p.locator("#toggle-mind-properties").click()
+    p.locator("#desktop-property-scopes [data-scope=map]").click()
+    p.locator('[name="timelineTicks"]').select_option("quarter")
+    p.locator('[name="timelineScale"][value="equal"]').check()
+    expect(p.locator('[name="timelineTicks"]')).to_be_hidden()
+    p.locator('[name="timelineFlow"][value="vertical"]').check()
+    # At overview zoom small type is culled. Make space for a full-height calendar.
+    p.set_viewport_size(dict(width=1440,height=1600))
+    p.evaluate("window.paintedLabels={}")
+    p.locator("#fit").click()
+    board.frame()
+    board.label("2028-02-28 – 03-01  ·  3 天")
+    edit = p.get_by_role("dialog",name="编辑日期")
+    edit.get_by_label("结束日期",exact=True).fill("2028-01-01")
+    edit.get_by_text("确定",exact=True).click()
+    expect(edit.get_by_role("status")).to_contain_text("不能早于")
+    edit.get_by_text("里程碑",exact=True).click()
+    edit.get_by_text("确定",exact=True).click()
+    topics = board.objects()["launch"]["topics"]
+    assert "endDate" not in topics[topics["root"]["childIds"][-1]]
+    assert not errors, errors
+    return {"batchShift":4,"pasted":2,"undo":True,"exports":["svg","pdf","pptx"],"vertical":True}
+
+
+def timeline_dates(board):
+    p = board.p
+    dates = {"first":"2026-06-01","second":"2026-06-01","leaf":"2026-06-20"}
+    board.open(project(mind("timeline"),topicDates={"map":dates},topicEndDates={"map":{"second":"2026-06-05"}}))
+    board.label("2026-06-01")
+    edit = p.get_by_role("dialog",name="编辑日期")
+    choice = edit.get_by_role("combobox")
+    choice.select_option("second")
+    end = edit.get_by_label("结束日期",exact=True)
+    expect(end).to_have_value("2026-06-05")
+    end.fill("2026-06-08")
+    expect(choice).to_be_disabled()
+    edit.get_by_text("确定",exact=True).click()
+    topics = board.objects()["map"]["topics"]
+    assert topics["second"]["endDate"]=="2026-06-08" and "endDate" not in topics["first"]
+    board.key("Control+z")
+    assert board.objects()["map"]["topics"]["second"]["endDate"]=="2026-06-05"
+    p.locator("#fit").click()
+    board.frame()
+    board.label("2026-06-15")
+    add = p.get_by_role("dialog",name="新增时间点")
+    expect(add.get_by_label("日期",exact=True)).to_have_value("2026-06-15")
+    add.get_by_text("取消",exact=True).click()
+    board.label("分支二")
+    if not p.locator("#mind-quick-panel").is_visible():
+        p.locator("#toggle-mind-properties").click()
+    p.locator("#desktop-property-scopes [data-scope=structure]").click()
+    p.locator('[name="topicEndDate"]').fill("2026-06-11")
+    board.frame()
+    assert board.objects()["map"]["topics"]["second"]["endDate"]=="2026-06-11"
+    return {"sameDate":True,"tick":True,"properties":True}
 
 
 def timeline_close(board):
@@ -1279,7 +1394,9 @@ def desktop_page(context):
 
 
 def desktop_context(browser, assets):
-    files = {"/index.html":"text/html","/app/main.js":"text/javascript","/app/style.css":"text/css"}
+    files = {"/index.html":"text/html","/app/main.js":"text/javascript","/app/style.css":"text/css","/brand-icon.png":"image/png"}
+    for kind in ("pdf","pptx"):
+        files[f"/app/mindmap-{kind}.js"]="text/javascript"
     csp = json.loads((ROOT/"src-tauri/tauri.conf.json").read_bytes())["app"]["security"]["csp"]
     context = browser.new_context(viewport=dict(width=1440,height=900), reduced_motion="reduce")
 
@@ -1305,9 +1422,9 @@ CASES = {
     "wheel-limits":wheel_limits, "mind-export-notice":mind_export_notice,
     "select-all-focus":select_all_focus, "select-all-fields":select_all_fields,
     "select-all-number":select_all_number, "select-all-ime":select_all_ime,
-    "select-all-timeline":select_all_timeline,
+    "select-all-timeline":select_all_timeline,"timeline-schedule":timeline_schedule,"timeline-dates":timeline_dates,
 }
-DESKTOP_CASES = {"timeline-close","mind-export-notice","select-all-timeline","desktop-shortcuts"}
+DESKTOP_CASES = {"timeline-close","mind-export-notice","select-all-timeline","timeline-schedule","timeline-dates","desktop-shortcuts"}
 
 
 if __name__ == "__main__":

@@ -10,7 +10,9 @@ import {MindMapInput} from "../features/mindmap-input.ts";
 import {layoutGroups,layoutIndex,layoutMap,topicAt,topicBox} from "../features/mindmap-layout.ts";
 import {addMatrixColumn,commitMindTableChange,finishTimelineDraft,finishTopicDraft,foldTopic,getMap,planTopicMove,setMindStyle,topicDraft,topSide,
   withBranchLayout,withBranchOption,withFishboneDirection,withMindLayout,withMindStructureOption,withTopicDate,withTopicInput,withTopicSide} from "../features/mindmap.ts";
-import {matrixCellDraft} from "../features/mindmap.ts";
+import {finishSchedule,matrixCellDraft} from "../features/mindmap.ts";
+import {durationDays,parseSchedule,reschedule,scheduleOverview,scheduleRows,scheduleStatus,withSchedule} from "../features/mindmap-schedule.ts";
+import {timelineCaption,timelineDateAt} from "../features/mindmap-timeline.ts";
 import {changeMatrixRow,changeTreeTableColumn,materializeMatrixRows,renameMatrixRowAt,withTreeTableValue} from "../features/mindmap-table-data.ts";
 import {decodeProject,encodeProject} from "../platform/project.ts";
 import {buildScene,hitDetail,hitTest} from "../scene/board.ts";
@@ -628,6 +630,11 @@ test("timeline picks map ruler positions and topic dates in horizontal, vertical
     assert.deepEqual(pick(scene,mark),{kind:"edit",...ref(first)});
     assert.deepEqual(pick(scene,empty),{kind:"add",...ref(rootId),date:"2026-06-06"});
     assert.equal(hitTest(scene,empty,2),undefined);
+    const tick=scene[0].items.find(item=>item.kind==="nodeLabel"&&item.text==="2026-06-22");
+    assert(tick?.kind==="nodeLabel");
+    const tickCenter=center(tick.box);
+    assert.deepEqual(hitTimeline(scene,tickCenter,Math.abs(lastMark-firstMark)/8,hitDetail(scene,tickCenter,0)),
+      {kind:"add",...ref(rootId),date:"2026-06-22"});
     const date=scene[0].items.findLast(item=>item.kind==="nodeLabel"&&item.text==="2026-06-20");
     assert(date?.kind==="nodeLabel");
     assert.deepEqual(pick(scene,center(date.box)),{kind:"edit",...ref(last)});
@@ -688,6 +695,126 @@ test("dated vertical and single-sided timelines keep chronological navigation an
   const [axis]=incoming(group);
   assert(axis.points[0].x===axis.points[1].x&&axis.points[0].y<axis.points[1].y);
   assert(group.items.some(item=>item.kind==="nodeLabel"&&item.text==="未排期"));
+});
+
+test("timeline ranges are inclusive, typed, independently clearable and validated on both save paths",()=>{
+  const initial:MindMap={...source,layout:"timeline"};
+  const {editor}=setup({...board,objects:{...board.objects,map:initial}});
+  const draft=topicDraft(editor,ref("root"),"child","phase")!;
+  assert(!finishTimelineDraft(editor,draft,"2028-03-01","搭建","2028-02-29"));
+  assert(!finishTimelineDraft(editor,draft,"2028-02-28","搭建","2028-02-30"));
+  assert.equal(editor.history.past.length,0);
+  assert(finishTimelineDraft(editor,draft,"2028-02-28","搭建","2028-03-01"));
+  const after=getMap(editor,"map")!,phase=after.topics.phase;
+  assert.equal(durationDays(phase),3);
+  assert.equal(durationDays({date:"2028-02-29",endDate:"2028-02-29"}),1);
+  assert.equal(editor.history.past.length,1);
+  for(const encoding of ["legacy","editable"] as const){
+    const file=encodeProject(editor.doc,new AssetVault(),undefined,encoding);
+    assert.deepEqual(decodeProject(file).document.objects.map,after);
+    assert.throws(()=>decodeProject(file.replace("2028-03-01","2028-02-27")));
+    if(encoding==="legacy"){
+      const data=JSON.parse(file);
+      assert.equal(data.topicEndDates.map.phase,phase.endDate);
+      assert(!("endDate" in data.document.objects.map.topics.phase));
+      delete data.topicDates;
+      assert.throws(()=>decodeProject(JSON.stringify(data)),/结束日期无效/);
+    }
+  }
+  assert.strictEqual(withTopicDate(after,"phase",phase.date,phase.endDate),after);
+  assert(!withTopicDate(after,"phase",undefined,phase.endDate));
+  const point=withTopicDate(after,"phase",phase.date)!;
+  assert.equal(point.topics.phase.endDate,undefined);
+  const cleared=withTopicDate(after,"phase",undefined)!;
+  assert(!("date" in cleared.topics.phase||"endDate" in cleared.topics.phase));
+  editor.undo();assert(!getMap(editor,"map")!.topics.phase);
+  editor.redo();assert.strictEqual(getMap(editor,"map"),after);
+});
+
+test("different timeline directions pack simultaneous cards and route overlapping task bars to separate clickable tracks",()=>{
+  for(const timelineFlow of ["off-axis","vertical","horizontal"] as const){
+    const map=withSchedule({...source,layout:"timeline",structureOptions:{timelineFlow}},new Map([
+      ["root",{date:"2026-12-29",endDate:"2027-02-08"}],["a",{date:"2027-01-04",endDate:"2027-01-14"}],
+      ["b",{date:"2027-01-04",endDate:"2027-01-09"}],["c",{date:"2027-01-24",endDate:"2027-01-29"}],
+      ["a1",{date:"2027-01-04",endDate:"2027-01-04"}],["a2",{date:"2027-01-04"}],
+      ["hidden",{date:"2000-01-01",endDate:"9999-12-31"}],
+    ]))!;
+    const rows=layoutMap(map),axis=rows[0].timelineAxis!,index=layoutIndex(rows),along=timelineFlow==="vertical"?"y":"x";
+    assert.equal(axis.ranges.length,5);
+    assert.equal(new Set(axis.ranges.map(bar=>bar.lane)).size,4);
+    const scene=buildScene({...board,objects:{map},order:["map"]});
+    assert.equal(scene[0].picks.length,rows.length);
+    assert(scene[0].items.some(i=>i.kind==="nodeLabel"&&i.text===timelineCaption(map.topics.root)&&i.text.includes("2027-02-08")));
+    const bars=scene[0].items.filter(i=>i.kind==="box"&&i.decoration&&i.strokeWidth===0);
+    for(const [i,range] of axis.ranges.entries()){
+      const bar=bars[i];assert(bar.kind==="box");
+      assert.equal(range.start,index.get(range.topicId)!.timelineMark);
+      const p=center(bar.box);
+      assert(Math.abs(p[along]-map.origin[along]-(range.start+range.end)/2)<1e-6);
+      assert.deepEqual(hitTimeline(scene,p,2,hitDetail(scene,p)),{kind:"edit",...ref(range.topicId)});
+      assert.equal(hitTest(scene,p,1),undefined);
+      for(const other of axis.ranges.slice(i+1))if(range.lane===other.lane)assert(range.end<other.start);
+    }
+    for(const [i,{box:a}] of rows.entries())for(const {box:b} of rows.slice(i+1))
+      assert(a.at.x+a.width<=b.at.x||b.at.x+b.width<=a.at.x||a.at.y+a.height<=b.at.y||b.at.y+b.height<=a.at.y);
+  }
+});
+
+test("calendar cadence stays bounded across millennia, equal spacing maps each segment back to real days",()=>{
+  const map=withSchedule({...source,layout:"timeline"},new Map([
+    ["a",{date:"0001-01-01",endDate:"0001-01-11"}],["b",{date:"0001-01-12"}],["c",{date:"9999-12-31"}],
+  ]))!;
+  for(const timelineTicks of ["auto","day","week","month","quarter","year"] as const){
+    const axis=layoutMap({...map,structureOptions:{timelineTicks}})[0].timelineAxis!;
+    assert(axis.ticks.length>0&&axis.ticks.length<20);
+    assert.equal(timelineDateAt(axis,axis.start),"0001-01-01");
+    assert.equal(timelineDateAt(axis,axis.end),"9999-12-31");
+    for(const [i,t] of axis.ticks.entries())if(i)assert(t.x-axis.ticks[i-1].x>=86*map.scale!);
+  }
+  const equal=withMindStructureOption(map,"timelineScale","equal")!,rows=layoutMap(equal),axis=rows[0].timelineAxis!;
+  const [a,b,c,d]=axis.ticks;
+  assert.deepEqual(axis.ticks.map(t=>t.label),["0001-01-01","0001-01-11","0001-01-12","9999-12-31"]);
+  assert(Math.abs(b.x-a.x-(d.x-c.x))<1e-8);
+  assert.equal(timelineDateAt(axis,(a.x+b.x)/2),"0001-01-06");
+  for(const t of axis.ticks)assert.equal(timelineDateAt(axis,t.x),t.label);
+  assert.strictEqual(equal.topics,map.topics);
+  assert(!withMindStructureOption(map,"timelineTicks","decade"));
+});
+
+test("scheduling respects nested layouts and folds, shifts across leap day, imports a spreadsheet and undoes as one edit",()=>{
+  const map=withBranchLayout(withTopicDate({...source,layout:"timeline"},"a","2028-02-28","2028-03-01")!,"c","grid")!;
+  const rows=scheduleRows(map,"root"),ids=new Set(["a","b","hidden"]);
+  assert.deepEqual(rows.map(row=>row.topic.id),["a","a1","detail","a2","b","hidden","c"]);
+  const draft=reschedule(rows,new Map(),ids,{kind:"shift",days:1})!;
+  const stats=scheduleOverview(rows,draft,"2028-03-03");
+  assert.equal(stats.count,1);assert.equal(stats.overdue,1);assert.equal(stats.inherited.size,3);
+  assert.equal(stats.inherited.get("detail"),"2028-02-29");
+  assert.deepEqual([...draft],[["a",{date:"2028-02-29",endDate:"2028-03-02"}]]);
+  const plan=reschedule(rows,draft,ids,{kind:"sequence",start:"2028-02-28",days:1})!;
+  assert.equal(plan.get("b")?.date,"2028-02-29");
+  assert.equal(plan.get("hidden")?.date,"2028-03-01");
+  assert.equal(plan.get("a")?.endDate,"2028-03-01");
+  assert(!reschedule(rows,draft,ids,{kind:"sequence",start:"9999-12-31",days:1}));
+  assert(!reschedule(rows,draft,ids,{kind:"shift",days:-10000000}));
+  assert.deepEqual(reschedule(rows,plan,ids,{kind:"clear"})?.get("a"),{});
+  assert.equal(scheduleStatus(map.topics.a,false,"2028-03-01"),"进行中");
+  assert.equal(scheduleStatus(map.topics.a,false,"2028-03-02"),"已逾期");
+  assert.equal(scheduleStatus(map.topics.a,true,"2028-03-02"),"已完成");
+  const {editor}=setup({...board,objects:{...board.objects,map}}),before=editor.doc,base=topicDraft(editor,ref("root"))!;
+  assert(finishSchedule(editor,base,new Map(),[]));assert.equal(editor.history.past.length,0);
+  const additions=parseSchedule("2028-03-08 发布 1.0\n2028-03-02\t2028-03-05\t系统 验收\r\n2028-03-09\t\t复盘");
+  assert.equal(additions.length,3);
+  assert.throws(()=>parseSchedule("2028-03-01 评审\n2028-03-06 2028-03-01 回访"),/第 2 行/);
+  assert(!finishSchedule(editor,base,new Map([["c1",{}]]),additions));
+  assert(!finishSchedule(editor,base,plan,[{text:"无效",date:"2027-02-29"}]));
+  assert.strictEqual(editor.doc,before);
+  assert(finishSchedule(editor,base,plan,additions));
+  const after=getMap(editor,"map")!,added=after.topics.root.childIds.slice(-3).map(id=>after.topics[id]);
+  assert.equal(added[1].text,"系统 验收");assert.equal(added[1].endDate,"2028-03-05");
+  assert.equal(after.topics.hidden.date,"2028-03-01");assert(after.topics.b.collapsed);
+  assert.strictEqual(editor.doc.objects.wire,before.objects.wire);
+  assert(!finishSchedule(editor,base,plan,additions));
+  editor.undo();assert.strictEqual(editor.doc,before);editor.redo();assert.strictEqual(getMap(editor,"map"),after);
 });
 
 const matrixMap:MindMap={...source,layout:"matrix",topics:{...source.topics,

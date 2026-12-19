@@ -103,4 +103,6 @@ node scripts/mgcanvas.mjs export --file readable.mgcanvas --format legacy --out 
 
 脑图的 `structureOptions` 保存方向、网格及边框设置。树型表格的根主题可在 `structureData.columns` 保存带 `id` 和 `title` 的数据列，行主题在 `structureData.cells` 按列 ID 保存文字。矩阵根主题在 `structureData.rows` 保存行定义，单元格主题在 `structureData.rowId` 引用其行。
 
-需要指定分支自身的结构时，可在子主题写 `branchStructure`，例如 `{"layout":"timeline","options":{"timelineFlow":"vertical"}}`。未指定的后代沿用上一级布局。
+时间轴主题用 `date` 表示里程碑或任务起点，选填 `endDate` 表示结束日期，两者均为 `YYYY-MM-DD`。结束日期必须有起点且不得早于起点，工期包含首尾两天。可编辑格式直接写在主题上，兼容 JSON 分别存放在 `topicDates` 和 `topicEndDates`，按脑图 ID 和主题 ID 索引。只有 `date` 的旧工程仍按里程碑打开。旧版软件可能忽略结束日期或不识别新结构选项。[可编辑示例](fixtures/Timeline-Launch.mgcanvas)
+
+需要指定分支自身的结构时，可在子主题写 `branchStructure`，例如 `{"layout":"timeline","options":{"timelineFlow":"vertical"}}`。未指定的后代沿用上一级布局。整图的 `structureOptions` 与分支的 `options` 均可设置 `timelineScale`（默认 `calendar`，可选 `equal`）和 `timelineTicks`（默认 `auto`，可选 `day`、`week`、`month`、`quarter`、`year`）。日期等距时使用起止日期作为刻度。
