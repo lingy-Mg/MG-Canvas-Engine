@@ -18,7 +18,7 @@ export function drawFileFrame(c:CanvasRenderingContext2D,box:Box,frame:FileFrame
   c.textBaseline="middle";c.font='500 11px "Microsoft YaHei", sans-serif';
   if(layout?.track&&frame.source){
     c.textAlign="right";c.fillStyle=dark?"#b0c6e1":"#52677f";
-    const page=Math.max(layout.first,Math.min(layout.last,Math.floor((height/2-layout.top)/layout.pitch)));
+    const page=layout.current;
     c.fillText((page+1)+" / "+frame.source.count,width-50,-17,width-176);
   }
   c.beginPath();c.roundRect(0,0,width,height,5);c.clip();

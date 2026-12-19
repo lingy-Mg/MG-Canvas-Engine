@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DIAGRAM = ROOT / "docs/fixtures/MG-Canvas-Edit-Lifecycle.mgcanvas"
 ORIGINAL_LAYOUT = ROOT / "tests/fixtures/edit-lifecycle-horizontal-fields.json"
 SAMPLE = ["session-drag", "change-note", "change-set"]
-TOOL_NAMES = {"canvas_read", "canvas_edit", "canvas_draw_flow", "canvas_history", "canvas_view"}
+TOOL_NAMES = {"canvas_read", "canvas_edit", "canvas_draw_flow", "canvas_history", "canvas_view", "canvas_snapshot", "canvas_audit", "canvas_media", "canvas_plan"}
 
 
 class StaticFiles(SimpleHTTPRequestHandler):
@@ -174,16 +174,16 @@ def verify_resize_fit(page):
 
 def discover_native(page):
     for _ in range(100):
-        tools = page.evaluate("""async () => {
+        tools = page.evaluate("""async count => {
           const tools = await document.modelContext.getTools();
-          if (tools.length !== 5) return null;
+          if (tools.length !== count) return null;
           window.qaTools = tools;
           return tools.map(({name,description,inputSchema}) => ({name,description,inputSchema}));
-        }""")
+        }""", len(TOOL_NAMES))
         if tools is not None:
             return tools
         page.wait_for_timeout(40)
-    raise AssertionError("Chrome did not finish registering the five page tools")
+    raise AssertionError("Chrome did not finish registering the page tools")
 
 
 def verify(chromium, url, native, replay_dir, group_board, evidence_dir):
@@ -194,7 +194,7 @@ def verify(chromium, url, native, replay_dir, group_board, evidence_dir):
         page.add_init_script(PAINT)
         page.on("dialog", lambda dialog: dialog.accept())
         page.goto(url)
-        page.wait_for_function("window.mgCanvasTools?.listTools().length === 5")
+        page.wait_for_function("count => window.mgCanvasTools?.listTools().length === count", arg=len(TOOL_NAMES))
         page.locator("#project-picker").set_input_files(DIAGRAM)
         page.wait_for_function("document.querySelector('#layers [data-id=session-drag]') !== null")
         if native:
@@ -223,6 +223,16 @@ def verify(chromium, url, native, replay_dir, group_board, evidence_dir):
         start = call("canvas_read", {"limit": 1})
         assert start["board"]["objectCount"] == 30 and "screenText" not in start
         assert start["board"]["title"] == page.locator("#project-title").text_content() == "MG Canvas 编辑流程"
+        snapshot = call("canvas_snapshot", {"baseRevision": start["revision"], "region": {"x": 4, "y": 4, "width": 180, "height": 100}, "maxEdge": 160})
+        assert snapshot["width"] == 160 and snapshot["base64"].startswith("iVBORw0KGgo")
+        assert snapshot["boardId"] == start["board"]["id"]
+        review = call("canvas_audit", {"includeGroups": True, "includeMedia": True})
+        assert "groups" in review and "entries" in review["media"]
+        assert call("canvas_media", {})["entries"] == review["media"]["entries"]
+        trial = call("canvas_plan", {"baseRevision": start["revision"], "operations": [
+            {"op": "node", "id": "plan-node", "x": 1400, "y": 1600}]})
+        assert trial["dryRun"] and trial["changed"] and trial["revision"] == start["revision"]
+        assert call("canvas_read", {"query":"plan-node"})["total"] == 0
         # Replay the historical horizontal layout against the same objects. The single native project stays read-only.
         fields = json.loads(ORIGINAL_LAYOUT.read_text(encoding="utf-8"))
         edit = call("canvas_edit", {"baseRevision": start["revision"], "operationId": "old-layout",
@@ -285,7 +295,7 @@ def verify(chromium, url, native, replay_dir, group_board, evidence_dir):
         assert call("canvas_read", {"ids": ["session-drag"], "detail": "full"})["objects"] == before["objects"]
         page.wait_for_function("document.querySelector('#status').dataset.workspace === 'saved'")
         page.reload()
-        page.wait_for_function("window.mgCanvasTools?.listTools().length === 5")
+        page.wait_for_function("count => window.mgCanvasTools?.listTools().length === count", arg=len(TOOL_NAMES))
         if native:
             discover_native(page)
         restored = call("canvas_read", {"ids": [first["nodeIdMap"]["B"], second["nodeIdMap"]["B"]]})

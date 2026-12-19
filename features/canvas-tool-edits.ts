@@ -11,7 +11,7 @@ type NodeOp={op:"node";id:string;x:number;y:number;width?:number;height?:number;
 type EdgeOp={op:"edge";id:string;from:string;to:string;fromPort?:PortId;toPort?:PortId;label?:string;labelFontSize?:number;routing?:Connector["routing"];arrow?:Connector["arrow"];stroke?:string};
 export type CanvasEdit=NodeOp|EdgeOp|{op:"update";id:string;group?:string;fields:Record<string,unknown>}|{op:"remove";id:string;group?:string}|
   {op:"create"|"addImage"|"addAttachment";value:{id:string;kind:string};[field:string]:unknown}|
-  {op:"groups"|"groupObjects"|"ungroup"|"transformGroup"|"setLocked"|"arrange"|"layoutFlow"|"order"|"theme";[field:string]:unknown}|
+  {op:"groups"|"groupObjects"|"ungroup"|"transformGroup"|"setGroupLocked"|"setLocked"|"arrange"|"layoutFlow"|"order"|"theme";[field:string]:unknown}|
   {op:"card"|"mindmap"|"addTopic"|"deleteTopic"|"moveTopic"|"setMapLayout"|"setBranchSide"|"setTopicCompletion"|"addDownstream";id:string;[field:string]:unknown}|
   {op:"topic";id:string;group?:string;topicId:string;fields:Record<string,unknown>}|{op:"cell";id:string;group?:string;row:number;col:number;text:string};
 function fail(index:number,id:string,message:string,code="INVALID"):never{

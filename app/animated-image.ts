@@ -17,6 +17,10 @@ export class AnimatedImage {
   constructor(changed:()=>void,finished:()=>void){
     this.changed=changed;this.finished=finished;
   }
+  get status(){
+    const state=this.failed?"failed":this.ended?"ended":this.stopped?"paused":!this.active?"suspended":this.canvas?"playing":"loading";
+    return {state,frameIndex:this.canvas?this.index:null,frameCount:this.decoder?.tracks.selectedTrack?.frameCount};
+  }
   get hasFrame(){return Boolean(this.canvas);}
   // Don't advance while a frame is waiting on the viewport (e.g. throttled rendering).
   present(){

@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / "docs/fixtures/Meeting-Room-Mobile-QA.mgcanvas"
 IDS = ["flow-submit", "flow-review"]
 EXPECTED_TOOLS = {
-    "canvas_read", "canvas_edit", "canvas_draw_flow", "canvas_history", "canvas_view",
+    "canvas_read", "canvas_edit", "canvas_draw_flow", "canvas_history", "canvas_view", "canvas_snapshot", "canvas_audit", "canvas_media", "canvas_plan",
 }
 
 
@@ -61,6 +61,9 @@ async def verify(session, page):
 
     read = {"ids": IDS, "detail": "full"}
     before = await call("canvas_read", read)
+    snapshot = await session.call_tool("canvas_snapshot", {"baseRevision": before["revision"], "maxEdge": 320})
+    assert not snapshot.isError and snapshot.content[1].type == "image" and snapshot.content[1].data.startswith("iVBORw0KGgo")
+    assert "base64" not in snapshot.structuredContent and snapshot.structuredContent["revision"] == before["revision"]
     await page.get_by_role("button", name="回到内容", exact=True).click()
     located = await page.evaluate("async () => (await mgCanvasTools.callTool('canvas_read',{scope:'viewport',limit:1})).structuredContent")
     assert located["viewport"] == before["viewport"] and located["total"] == before["board"]["objectCount"]

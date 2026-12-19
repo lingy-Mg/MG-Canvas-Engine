@@ -63,6 +63,7 @@ test("every advertised disk example runs against its prerequisite objects and su
     return bytes;
   }
   const media=await apply(["create","addImageFile","addAttachmentFile","order","groupObjects","update","transformGroup"]);
+  await apply(["setGroupLocked"],media);
   await apply(["ungroup"],media);
   await apply(["remove"],media);
   const cards=await apply(["card",{...details.card.example,id:"picture",x:320},"groups","addImage","addAttachment","theme"]);
@@ -174,6 +175,25 @@ function runPython(...args: string[]) {
   if (result.error) throw result.error;
   return result;
 }
+
+test("live review refuses new collisions, different cells and partial audits even when totals drop",()=>{
+  const check=runPython("-c",`
+import runpy,sys
+safe=runpy.run_path(sys.argv[1])["safe_improvement"]
+def report(*issues):
+    return dict(issues=issues,total=len(issues),truncated=False,incomplete=False)
+collision=dict(code="OVERLAP",ids=["a","b"])
+overflow=dict(code="TEXT_OVERFLOW",ids=["t"],cell=dict(row=1,col=0))
+before=report(collision,overflow)
+assert safe(before,report(dict(code="OVERLAP",ids=["b","a"])))
+assert not safe(before,report(dict(code="OVERLAP",ids=["a","c"])))
+assert not safe(before,report(dict(overflow,cell=dict(row=2,col=0))))
+assert not safe(before,before)
+assert not safe(before,dict(report(),truncated=True))
+assert not safe(dict(before,incomplete=True),report())
+`,join(examples,"review-live.py"));
+  assert.equal(check.status,0,check.stderr);
+});
 
 function run(script: string, ...args: string[]) {
   return runPython(join(examples, script), ...args);

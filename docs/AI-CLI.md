@@ -70,7 +70,7 @@ Windows 安装包从 0.2.0 起包含控制台程序 `mgcanvas.exe`。从安装�
 
 批次 JSON 只传路径和对象数据，图片字节由 CLI 本地读取。每张图片最多 8 MiB，工程资源总额最多 48 MiB，批次参数仍受 1 MiB 限制。CLI 按图片内容识别格式并内嵌原始字节。所有操作校验完成后才保存。图片缺失、内容无效或修订冲突时，工程保留原有数据。
 
-PDF、PSD、AI 和办公文件使用 `attachment` 保留原件。`addImageFile` 只导入画布支持的图片。工作台按附件名和尺寸生成[文件框预览](Editing.md#文件框预览)，滚动位置不写入工程，也不属于磁盘批次或实时 MCP 命令。CLI 静态 PNG 显示附件标识，读取原件可用 `mgcanvas.py read 画板.mgcanvas --asset 资源ID --out 新路径`。
+PDF、PSD、AI 和办公文件使用 `attachment` 保留原件。`addImageFile` 只导入画布支持的图片。工作台按附件名和尺寸生成[文件框预览](Editing.md#文件框预览)，滚动位置不写入工程。在工作台滚动后，可通过实时 `canvas_media` 查当前页，`canvas_snapshot` 看实际画面。CLI 静态 PNG 显示附件标识，读取原件可用 `mgcanvas.py read 画板.mgcanvas --asset 资源ID --out 新路径`。
 
 ### 动图和文件框
 
@@ -244,6 +244,12 @@ WebMCP 和本地 MCP 共用页面工具目录、当前工程和撤销历史。�
 | `canvas_draw_flow` | 传入 `mermaid` 源码，或含 `nodes`、`edges` 和可选 `direction`、`groups` 的 `graph`。可用 `origin:{x,y}` 指定位置。省略时结合当前视口和已有空位选择摆放位置，并返回实际 `origin`。Mermaid 名字在每张图内有效，通过 `nodeIdMap`、`edgeIdMap` 取得文档 ID。单层 `subgraph` 成为原生流程组，返回的 `groups` 含实际组 ID、标题 ID 和成员节点 ID。 |
 | `canvas_history` | 用 `action:"undo"` 或 `"redo"` 操作页面的共享历史。一个批次或一张新图对应一次撤销。 |
 | `canvas_view` | `action:"fit"` 适配全图或指定 `ids`；`action:"locate"` 保持倍率并居中指定对象。用 `measureIds` 可以适配整张图并只测量关键标签。 |
+| `canvas_snapshot` | 用 `maxEdge` 或 CSS 像素 `region` 采集可见画布，包括当前动图帧和已绘出的附件页面。 |
+| `canvas_media` | 按对象 `ids` 查播放状态和页码。无操作副作用。 |
+| `canvas_audit` | 按 `zoom`、`minGap` 和 `minFontPx` 复查可见对象。可附 `includeGroups`、`includeMedia`。 |
+| `canvas_plan` | 带 `baseRevision`，传 `operations` 预演或传 `repairIds` 取建议。确认结果后另行提交。 |
+
+[查看图片响应、参数范围和完整复查步骤](Desktop-MCP.md#看当前画面并检查排版) · [Python 实测脚本](../skills/mg-canvas-diagrams/examples/review-live.py)
 
 一次查询即可同时获得对象和文字尺寸。例如 `canvas_read({query:"撤销",limit:8})` 的 `objects` 与 `screenText` 通过同一组 ID 对应。`minFontPx` 和 `maxFontPx` 是对象文字按当前倍率换算的 CSS 字号，多种字号时报告两端。显式 ID、文字搜索、选区和视口读取只计量当前结果页。`viewport.width/height` 表示画布，`windowWidth/windowHeight` 表示浏览器窗口，`usableWidth` 是扣除侧栏后的适配宽度，`zoom` 给出最终倍率。`occlusions` 列出当前工具栏相对画布左上角占用的 CSS 像素矩形。工具的 `fit` 和键盘 `0` 都会避开这些浮栏。可以用 `canvas_edit` 调整节点的整数位置、宽高或节点与连线的 `labelFontSize`，再用 `canvas_view({action:"fit",measureIds:[...]})` 复核整图效果。只需看一个区域时，将区域内的对象 ID 传给 `fit` 的 `ids`。
 
@@ -474,7 +480,7 @@ node scripts/mgcanvas.mjs png --file $board --id flow-submit --scale 2 --out "$o
 
 `groups` 替换完整成员表，保留需要继续使用的其他组。每组至少含两个对象或子组。每个成员只能有一个直接父组。区域框与有绑定端点的线不能列作成员，组内连线由端点推导。修改成员时传直接父组的 `group`，表格单元格和脑图主题操作也遵守此规则。
 
-`setLocked` 须独占一个批次，`ids` 是非空、无重复的对象 ID 数组。只作用于列出的对象，锁定整组需展开子组并列出组内连线。保存的锁定见 `document.layerLocks.ids`，易读工程对应 `lockedIds`。受保护的对象及其主题、单元格在 `context` 中会标注 `savedLock:true`。使用新版实时 `canvas_edit` 也会进入共享撤销历史。
+`setGroupLocked` 和 `setLocked` 都须独占一个批次。整组传 `{"op":"setGroupLocked","groupId":"materials","locked":true}`，递归覆盖当前子组和内部绑定线。明确解锁时设 `locked:false`。只改指定对象用 `setLocked`，`ids` 是非空、无重复的对象 ID 数组。旧版锁定整组需展开子组并列出组内连线。保存的锁定见 `document.layerLocks.ids`，易读工程对应 `lockedIds`。受保护的对象及其主题、单元格在 `context` 中会标注 `savedLock:true`。使用新版实时 `canvas_edit` 也会进入共享撤销历史。
 
 ## 查询编辑阻塞与显式控制图层
 
@@ -506,12 +512,12 @@ node scripts/mgcanvas.mjs set-layer --session $session --id flow-submit --rev $l
 
 | 分类 | 页面上可完成的工作 | CLI 的实际覆盖 |
 | --- | --- | --- |
-| 直接 CLI | 创建、读写、预览、保存和导出工程；编辑图层、图片、文字、自由形状、采样笔迹、矢量路径、流程节点和连接线 | `new/inspect/apply/save/export/preview/png/pack/verify`；`create/update/remove/addImage/addAttachment/order/groupObjects/ungroup/transformGroup/groups/setLocked/theme` 接受模型字段。端点、线型、拐点、顶点、笔压和曲柄均可读写。会话有 `undo/redo` |
+| 直接 CLI | 创建、读写、预览、保存和导出工程；编辑图层、图片、文字、自由形状、采样笔迹、矢量路径、流程节点和连接线 | `new/inspect/apply/save/export/preview/png/pack/verify`；`create/update/remove/addImage/addAttachment/order/groupObjects/ungroup/transformGroup/groups/setLocked/setGroupLocked/theme` 接受模型字段。端点、线型、拐点、顶点、笔压和曲柄均可读写。会话有 `undo/redo` |
 | 直接 CLI | 增删、移动、折叠或完成脑图主题，调整文字、外观、整图方向与分支侧别，添加下游流程节点和整理流程 | `addTopic/deleteTopic/moveTopic/topic/setTopicCompletion/setMapLayout/setBranchSide`、`addDownstream/layoutFlow`。节点、连接和主题产生于同一文档事务 |
 | 直接 CLI | 六向对齐、横纵等距分布、置顶置底和升降一层 | `arrange` 按 ID 复用页面几何和选层规则。可在一个批次中排列多组对象 |
 | 组合 CLI | 复制粘贴后的文档结果、跨画板复制、连同图片复制对象或分支、移动多选、删除节点时保留相连线 | 用 `inspect` 或 `export` 读取对象、树及原资源，分配新 ID 并重映射引用，按需组合创建、图片导入、分组、重绑或脱离端点和整数几何更新 |
 | 直接 CLI | 查看选择和阻塞原因，显式锁定、解锁、隐藏或显示指定层；按文档或对象输出静态图 | `edit-state/set-layer` 和 `png`。状态只含已提交数据或会话元信息，PNG 提供世界到像素的映射 |
-| 页面工具 | 读取当前选区、按 ID 定位或者适配视口并取得 CSS 字号 | `canvas_read`、`canvas_view` 通过 WebMCP 或本机 MCP 会话调用 |
+| 页面工具 | 读取当前选区、按 ID 定位或者适配视口并取得 CSS 字号 | `canvas_read`、`canvas_view` 配合 `canvas_snapshot`、`canvas_media`、`canvas_audit`、`canvas_plan` 进行页面验收和预演 |
 | 仅 UI | 设置当前选区，提交或取消页面正在输入的草稿，交互吸附、局部存储副本恢复 | 活动草稿由页面用户处理 |
 | 明确不适用 | 实体笔压采集、系统输入法合成、系统剪贴板授权、文件选择器及指针轨迹；跨独立进程恢复磁盘编辑的撤销栈 | 这些依赖设备、浏览器或内存会话。对已有采样、文本、剪贴结果的文档编辑可用以上直接或组合命令完成。页面的原生分支拖放限于同一张脑图；跨图转移可用两棵树的原子更新表达 |
 

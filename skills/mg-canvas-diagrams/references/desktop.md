@@ -29,7 +29,9 @@ if (!$mg -or !(Test-Path -LiteralPath $mg -PathType Leaf)) { throw 'Locate the i
 | 桌面项目与图片 | `open PATH`、`export --out PATH`、`png (--active 或 --file PATH) --out PATH [--id ID] [--scale auto 或数值]`。CLI 在标准输出返回一行 JSON，通过 `ok` 与退出码检查。 |
 | 桌面 MCP stdio | 客户端配置 `mcpServers.mgcanvas.command` 为安装的 CLI 绝对路径，`args` 为 `["mcp"]`。客户端完成 MCP 初始化并用 `tools/list`、`tools/call`，后者的参数为 `{"name":"canvas_read","arguments":{"limit":1}}`。读工具结果 `structuredContent`，需要时可解析 `content` 的 JSON 文本。工具失败可见 `isError` 或 JSON-RPC `error`（桥接失败含 `error.data.code`）。 |
 
-桌面 MCP 复用同一套 `canvas_read`、`canvas_edit`、`canvas_draw_flow`、`canvas_history`、`canvas_view`。先确认实际工具 Schema。支持结构编辑的版本可在 `canvas_edit` 新建脑图、增删移动主题、设置整图布局和主分支侧别，也可改节点、连线及普通表格单元格。新版 `canvas_edit` 可用 `create`、`arrange`、`layoutFlow`、`addDownstream` 以及分组、变换和锁定操作。小型资源用 `addImage`、`addAttachment` 的原始 Base64。路径导入只用于本地磁盘工具。详见[资源与分组](media-groups.md)。需要操作 `canvas_edit` 未公布的字段时，按请求使用工作台界面或在已确认的磁盘副本上处理。[磁盘工作流](project.md)
+实时检查用 `canvas_snapshot`、`canvas_media`、`canvas_audit` 和 `canvas_plan`。[设计和复查](review.md)说明如何取当前帧、检测和预演。
+
+桌面 MCP 也提供 `canvas_read`、`canvas_edit`、`canvas_draw_flow`、`canvas_history`、`canvas_view`。先确认实际工具 Schema。支持结构编辑的版本可在 `canvas_edit` 新建脑图、增删移动主题、设置整图布局和主分支侧别，也可改节点、连线及普通表格单元格。新版 `canvas_edit` 可用 `create`、`arrange`、`layoutFlow`、`addDownstream` 以及分组、变换和锁定操作。小型资源用 `addImage`、`addAttachment` 的原始 Base64。路径导入只用于本地磁盘工具。详见[资源与分组](media-groups.md)。需要操作 `canvas_edit` 未公布的字段时，按请求使用工作台界面或在已确认的磁盘副本上处理。[磁盘工作流](project.md)
 
 同一工程正在窗口里编辑时优先走实时工具，修改会进入工作台的撤销历史。Windows 工作台已有保存路径的画板会在停止编辑 5 秒后自动写回。立即保存可用 Ctrl+S，交付独立快照可用 `export`。后台 `apply` 成功即保存，在「设置 → 工程与启动」开启「监听外部文件变化」时，空闲且无未保存修改的工作台会重新载入原文件。关闭时需要另行核对或重开。托盘预热并不保证有可操作的窗口。有未保存修改时，工作台保留当前画板并在保存原路径时检查磁盘冲突。打开文件或切换窗口后重新核对目标，用当前入口的修订继续。
 

@@ -13,7 +13,9 @@ import type {AssetVault} from "../features/image-assets.ts";
 import type {DrawGroup} from "../scene/board.ts";
 import {fitCanvas} from "./canvas-fit.ts";
 import type {CanvasViewport} from "./canvas-fit.ts";
-import type {SceneProjection} from "../scene/projector.ts";
+import {auditCanvas,proposeRepairs,type ReviewOptions} from "../features/canvas-audit.ts";
+import {captureCanvas,mediaSummary,type CanvasDisplay} from "./canvas-observation.ts";
+import {SceneProjection} from "../scene/projector.ts";
 import type {EditorSession} from "../session/editor.ts";
 import {canvasToolDefinitions} from "../platform/canvas-tools.ts";
 import type {CanvasToolPayload,CanvasToolResult,CanvasTools} from "../platform/canvas-tools.ts";
@@ -24,7 +26,7 @@ import {FlowDrawingError} from "../features/flow-drawing.ts";
 
 type Args=Record<string,unknown>;
 type Live=ReturnType<typeof createLiveCommands>;
-type Hooks={editor:EditorSession;live:()=>Live;vault:()=>AssetVault;scene:SceneProjection;boardTitle?:()=>string;
+type Hooks={display?:CanvasDisplay;editor:EditorSession;live:()=>Live;vault:()=>AssetVault;scene:SceneProjection;boardTitle?:()=>string;
   size:(action?:"view"|"placement")=>CanvasViewport;focusedTopic?:()=>{mapId:string;topicId:string}|undefined};
 function title(item:BoardObject):string{
   switch(item.kind){
@@ -126,6 +128,35 @@ function view(h:Hooks,args:Args,live:Live){
   }
   return {revision:live.status().revision,viewport:viewport(h,area),screenText:screenText(measured,h.editor.camera.zoom)};
 }
+function audit(h:Hooks,args:Args){
+  const review=auditCanvas(h.editor,h.scene,args as ReviewOptions);
+  return {...review,...(args.includeMedia?{media:mediaSummary(h.editor,h.vault(),h.display,args.ids as string[]|undefined)}:{}),
+    ...(args.includeGroups?{groups:readBoardContext(h.editor.doc,{kind:"group",limit:40})}:{})};
+}
+function plan(h:Hooks,args:Args){
+  const supplied=args.operations as CanvasEdit[]|undefined,repairIds=args.repairIds as string[]|undefined;
+  if(Boolean(supplied)===Boolean(repairIds))reject("INVALID","Supply exactly one of operations or repairIds");
+  if(repairIds&&args.ids)reject("INVALID","Use repairIds alone to select repair targets");
+  const options={...args as ReviewOptions,...(repairIds?{ids:repairIds}:{})};
+  const before=auditCanvas(h.editor,h.scene,options);
+  const suggested=repairIds?proposeRepairs(h.editor,h.scene,repairIds,before):undefined;
+  const operations=suggested?.operations??supplied!;
+  if(!operations.length)return {dryRun:true,changed:false,before,after:before,...suggested};
+  const fork=h.editor.forkForPlan();
+  const preview=applyCanvasEdits(fork,h.vault().forkForPlan(),operations,"AI 预演");
+  const scene=new SceneProjection(fork.doc);
+  scene.setHidden(fork.hiddenIds);
+  const after=auditCanvas(fork,scene,{...options,ids:options.ids?.filter(id=>objectById(fork.doc,id))});
+  return {dryRun:true,...preview,...suggested,before,after};
+}
+function recovery(code:string){
+  switch(code){
+    case "STALE":return "Read the current revision and target IDs. Re-plan on the new revision.";
+    case "CONFLICT":return "Check locks, visibility, direct parent group and incident connectors. Do not auto-unlock.";
+    case "BUSY":return "Wait for the workbench to finish editing or painting. Preserve drafts.";
+    case "NOT_FOUND":return "Confirm the active board and read its current IDs.";
+  }
+}
 function result(payload:CanvasToolPayload):CanvasToolResult{
   // JSON results must not hand mutable references to the page's live receipt, document or camera to callers.
   const text=JSON.stringify(payload);
@@ -145,7 +176,26 @@ export function createCanvasTools(h:Hooks):CanvasTools{
         if(!isRecord(args))reject("INVALID","Expected an object");
         let data:Record<string,unknown>;
         if(name==="canvas_read")data=read(h,args,live);
-        else if(name==="canvas_view")data=view(h,args,live);
+        else if(name==="canvas_view"||name==="canvas_snapshot"||name==="canvas_media"||name==="canvas_audit"||name==="canvas_plan"){
+          const {revision}=live.status(),boardId=h.editor.doc.id;
+          const check=()=>{
+            if(signal?.aborted)reject("CANCELLED","The tool call was cancelled");
+            if(h.live()!==live||live!.status().revision!==revision||args.baseRevision!==undefined&&args.baseRevision!==revision)
+              reject("STALE","The board or revision changed. Read again.");
+            if((name==="canvas_plan"||name==="canvas_snapshot")&&live!.blockers().length)reject("BUSY","Finish the active edit first");
+          };
+          check();
+          if(name==="canvas_view")data=view(h,args,live);
+          else if(name==="canvas_snapshot"){
+            if(!h.display)reject("UNSUPPORTED","No live canvas surface");
+            const image=await captureCanvas(h.display.canvas,args,check);
+            data={...image,viewport:viewport(h)};
+          }else if(name==="canvas_media")data=mediaSummary(h.editor,h.vault(),h.display,args.ids as string[]|undefined,
+            args.offset as number|undefined,args.limit as number|undefined);
+          else if(name==="canvas_audit")data=audit(h,args);
+          else data=plan(h,args);
+          data={...data,revision,boardId};
+        }
         else data=await live.mutate(name,args,()=>{
           if(name==="canvas_history")return live!.stepHistory(args.action as "undo"|"redo");
           if(name==="canvas_draw_flow"){
@@ -158,7 +208,7 @@ export function createCanvasTools(h:Hooks):CanvasTools{
       }catch(error){
         const command=error instanceof CommandError?error:undefined,drawing=error instanceof FlowDrawingError?error:undefined;
         return result({ok:false,code:command?.code??"INVALID",message:error instanceof Error?error.message:String(error),
-          revision:live?.status().revision,operationIndex:command?.operationIndex,path:command?.path??drawing?.path,line:drawing?.line,column:drawing?.column});
+          revision:live?.status().revision,recovery:recovery(command?.code??""),operationIndex:command?.operationIndex,path:command?.path??drawing?.path,line:drawing?.line,column:drawing?.column});
       }
     },
   };

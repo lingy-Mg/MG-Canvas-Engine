@@ -10,6 +10,7 @@
 | 新建和改动 | `new --ops` 或 `apply --rev … --ops …` 接收数组 | `canvas_edit` 传 `baseRevision`、`operationId`、`operations` 数组。一次成功修改可撤销一次 |
 | 排流程 | `flowchart` 传 `mermaid` 或 `graph`，非空画板指定 `origin` | `canvas_draw_flow`，省略原点时自动选空位。手工建图可用 `node`、`edge` |
 | 导入资源 | `addImageFile`、`addAttachmentFile` 读取本地路径 | 只接收 `addImage`、`addAttachment` 的原始 Base64。桌面参数总计最多 1 MiB。大文件用磁盘副本或工作台拖放 |
+| 预演与验收 | 静态图检查布局，`verify` 校验工程 | `canvas_audit` 检查排版，`canvas_plan` 预演并比较问题，`canvas_media` 返回播放或分页状态，`canvas_snapshot` 获取实际画布像素。详见[设计和复查](review.md) |
 | 看结果 | `verify` 校验，`png` 拍全板、对象或区域 | `canvas_view` 用 `fit` 适配、`locate` 居中，`measureIds` 测字号。`canvas_history` 仅按明确意图撤销或重做，使用共享历史 |
 
 新 ID 用 1–128 位 ASCII 字母、数字、点、下划线、冒号或短横，首位字母或数字。用不同的 ID 标识对象、资源和组。主题 ID 在一张脑图内唯一。位置和尺寸用整数世界单位，普通对象 `at` 为左上角，脑图 `origin` 为根中心。对象 `rotation` 用弧度，`transformGroup.degrees` 用度。新图先留出分区、标题和连线通道。
@@ -23,7 +24,7 @@
 | 流程与连线 | `addDownstream` 自动找空位创建下一节点和线。`layoutFlow` 重排相连节点并保留手动折点。实时 `edge` 接两个形状 ID。连接脑图主题、普通对象或自由点用原生 `connector`。参见[端点和样式](flow.md#端点和样式) |
 | 脑图与时间轴 | `mindmap` 从 Markdown 建树。`addTopic` 创建子项或同级，`moveTopic` 在同一棵树移动，`deleteTopic` 删除非根分支。`topic` 改文字、折叠、外观、日期、备注或子树结构。`setMapLayout` 改整图，`setBranchSide` 改一级分支左右侧。`setTopicCompletion` 影响整支，含折叠后代。[结构、日期与进度](mindmap.md) |
 | 文件和图片 | `image` 保留原图，普通 `shape.assetId` 把图放到节点里，`attachment` 提供原件下载。`inspect --kind attachment` 核对 `previewFrame`，`verify` 查 `animatedAssetIds`。[原件和文件框](media-groups.md) |
-| 局部编组与保护 | `groupObjects` 组合同级对象或子组，`ungroup` 只解散一层，`transformGroup` 移动、等比缩放或旋转。`groups` 会覆盖全部组。`setLocked` 必须单独成批，传对象 ID。用 `context` 的 `kind:"group"` 查 `members`、`objectIds` 和 `lockedIds` |
+| 局部编组与保护 | `groupObjects` 组合同级对象或子组，`ungroup` 只解散一层，`transformGroup` 移动、等比缩放或旋转。`groups` 会覆盖全部组。`setLocked` 传对象 ID。新版 `setGroupLocked` 传 `groupId` 直接处理整组。两者均须单独成批。用 `context` 的 `kind:"group"` 查 `members`、`objectIds` 和 `lockedIds` |
 | 对齐、间距、层级 | `arrange` 的 `command` 可取 `left/center/right/top/middle/bottom`。`distribute-x/distribute-y` 默认固定首尾、至少三个单位。给 `gap:32` 则固定第一个，两个起即可。`front/back/forward/backward` 置顶、置底、上移、下移。`order` 替换整板自底向上的对象 ID 列表。`theme` 只改工程主题标识 |
 | 原生表格 | `cell` 的 `row,col` 从零开始，只改文字。样式、增删行列用 `update` 合并完整 `cells`，同步 `rowWeights,columnWeights`。每轴最多 256，合计最多 10000 格。脑图矩阵改主题，Excel 附件仅预览 |
 | 备注 | 流程节点或连线用 `update.fields.note`，脑图用 `topic.fields.note`。非空、最多 4000 个 UTF-16 代码单元。新版用 `null` 清除，`read --notes --query … --full` 核验。普通标签与备注分开搜索 |

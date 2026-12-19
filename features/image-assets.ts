@@ -236,6 +236,14 @@ export class AssetVault {
     for(const item of items)vault.store(item,false,true);
     return vault;
   }
+  /** A planned transaction can share immutable payloads, never the live resource index. */
+  forkForPlan(){
+    const fork=new AssetVault();
+    fork.data=new Map(this.data);
+    fork.animated=new Set(this.animated);
+    fork.bytes=this.bytes;
+    return fork;
+  }
   get revision(){return this.version;}
   get hasAnimations(){return this.animated.size>0;}
   isAnimated(id:Id){return this.animated.has(id);}

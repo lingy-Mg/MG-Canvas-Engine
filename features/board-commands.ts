@@ -154,6 +154,8 @@ export const contentOperationDetails={
   addImage:{required:["assetId","base64","value"],limits:"Raw Base64, no data URL. Use a complete image or regular shape with the same assetId. GIF, animated WebP and AVIF retain original bytes. Max 8 MiB and 24 MP per image, 48 MiB total assets."},
   addAttachment:{required:["assetId","base64","value"],limits:"Raw Base64. value requires id, kind:attachment, matching assetId, at and name including extension. Omit width, height and rotation for workbench defaults. Max 48 MiB total assets."},
   topic:{required:["id","topicId","fields"],optional:["group"],limits:"Supply the immediate group of a grouped map. Use date YYYY-MM-DD or null to clear. Use note:null to remove a note. Nested fields replace the entire previous field."},
+  setGroupLocked:{required:["groupId","locked"],limits:"Submit alone. Set saved locks on every current descendant object including implicit internal connectors. Unlock only with explicit authorization.",
+    example:{op:"setGroupLocked",groupId:"media",locked:true}},
   setLocked:{required:["ids","locked"],limits:"One operation per batch. Explicit object IDs only. Saved in the project, independent of temporary session locks.",
     example:{op:"setLocked",ids:["reference"],locked:true}},
   groups:{required:["members"],limits:"Replace all groups. Each row contains at least two objects or subgroups. A member has at most one parent. Bound lines are implicit. Sections stay separate.",
@@ -173,7 +175,7 @@ export const operationFields = {
   arrange:Object.keys(arrangeArguments),
   groupObjects:["groupId","members"],ungroup:["groupId"],transformGroup:["groupId","scale","degrees","dx","dy"],
   create: ["value"], update: ["id", "fields", "group"], remove: ["id", "group"],
-  topic: ["id", "topicId", "fields","group"], cell: ["id", "row", "col", "text","group"], order: ["ids"], groups: ["members"], setLocked:["ids","locked"], theme: ["theme"],
+  topic: ["id", "topicId", "fields","group"], cell: ["id", "row", "col", "text","group"], order: ["ids"], groups: ["members"], setLocked:["ids","locked"],setGroupLocked:["groupId","locked"], theme: ["theme"],
   addImage: ["assetId", "base64", "value"], addAttachment:["assetId","base64","value"],
   layoutFlow: ["ids", "group"], moveTopic: ["id", "topicId", "targetId", "place", "side","group"],
 };
@@ -297,9 +299,11 @@ function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boole
       for(const item of changed.values())put(item);
       results.push({index,op:name,groupId,changedIds:[...changed.keys()]});return;
     }
-    if(name==="setLocked"){
-      if(input.length!==1||typeof op.locked!=="boolean")reject("INVALID","Use a single setLocked operation with a boolean locked");
-      const {ids}=selectedObjectIds(doc,op),next=new Set(doc.layerLocks?.ids);
+    if(name==="setLocked"||name==="setGroupLocked"){
+      if(input.length!==1||typeof op.locked!=="boolean")reject("INVALID","Submit "+name+" alone with a boolean locked");
+      const group=name==="setGroupLocked"?string(op.groupId,"group ID"):undefined;
+      if(group!==undefined&&!Object.hasOwn(doc.flowGroups?.members??{},group))reject("NOT_FOUND","Unknown group: "+group);
+      const ids=group===undefined?selectedObjectIds(doc,op).ids:groupUnit(doc,group),next=new Set(doc.layerLocks?.ids);
       for(const id of ids)if(op.locked)next.add(id);else next.delete(id);
       patches.push({op:"setLocks",ids:[...next]});return;
     }

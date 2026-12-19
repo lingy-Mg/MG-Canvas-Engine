@@ -39,6 +39,86 @@ const edge=(id:string,from:string,to:string)=>({op:"edge",id,from,to});
 const update=(id:string,fields:Record<string,unknown>)=>({op:"update",id,fields});
 const batch=(baseRevision:string,operationId:string,operations:unknown[])=>({baseRevision,operationId,operations});
 
+test("audit focuses neighboring content, ignores background plates and proposes a verified repair without a write",async()=>{
+  const b=board();
+  const items=[node("a"),node("b",70),node("bg",-50),update("bg",{width:600,height:300,label:""})];
+  await b.call("canvas_edit",batch(b.revision(),"seed",items));
+  const baseRevision=b.revision(),history=b.editor.history,camera=b.editor.camera;
+  const check=await b.call("canvas_audit",{ids:["b"],minGap:16,includeMedia:true,includeGroups:true});
+  assert.deepEqual(check.counts,{OVERLAP:1});
+  const preview=await b.call("canvas_plan",{baseRevision,repairIds:["b"],minGap:16});
+  assert.equal(preview.dryRun,true);
+  assert.deepEqual((preview.after as {counts:object}).counts,{});
+  assert.equal(b.editor.history,history);assert.equal(b.editor.camera,camera);assert.equal(b.revision(),baseRevision);
+  assert.ok(Array.isArray(preview.operations)&&preview.operations.length===1&&preview.operations[0].id==="b");
+  await b.call("canvas_edit",batch(baseRevision,"resolve",preview.operations));
+  assert.equal((await b.call("canvas_audit",{minGap:16})).total,0);
+  await b.call("canvas_plan",{baseRevision,repairIds:["b"]},"STALE");
+  await b.call("canvas_view",{baseRevision,action:"fit"},"STALE");
+  await b.call("canvas_snapshot",{baseRevision},"STALE");
+  b.editor.undo();assert.equal(b.editor.doc,history.doc);
+});
+
+test("plan validates the native batch with session protections, cannot consume receipts or leak staged assets",async()=>{
+  const b=board();
+  await b.call("canvas_edit",batch(b.revision(),"seed",[node("a"),node("b",140)]));
+  b.editor.setLayerVisibility(["b"],false);
+  b.editor.setLayerLocks(["a"],true);
+  const baseRevision=b.revision(),history=b.editor.history;
+  for(const id of ["a","b"])await b.call("canvas_plan",{baseRevision,operations:[update(id,{label:"禁止"})]},"CONFLICT");
+  await b.call("canvas_plan",{baseRevision},"INVALID");
+  await b.call("canvas_plan",{baseRevision,repairIds:["a"],operations:[node("c")]},"INVALID");
+  const blocked=await b.call("canvas_plan",{baseRevision,repairIds:["a","b"]});
+  assert.deepEqual(blocked.operations,[]);
+  assert.equal((blocked.skipped as unknown[]).length,2);
+  const image={op:"addImage",assetId:"gif",base64:animatedGif,value:{kind:"image",id:"photo",assetId:"gif",at:{x:480,y:0},width:160,height:120,rotation:0}};
+  const preview=await b.call("canvas_plan",{baseRevision,operations:[image]});
+  assert.deepEqual(preview.addedIds,["photo"]);
+  assert.deepEqual(b.vault.assetIds(),[]);
+  assert.equal(b.editor.history,history);
+  b.reasons.push("TEXT_EDITOR");
+  await b.call("canvas_plan",{baseRevision,operations:[image]},"BUSY");
+  b.reasons.length=0;
+  await b.call("canvas_edit",batch(baseRevision,"commit",[image]));
+  const media=await b.call("canvas_media",{ids:["photo"]});
+  assert.deepEqual(media.entries,[{kind:"image",id:"photo",assetId:"gif",hidden:false,animated:true,state:"unknown"}]);
+  await b.call("canvas_snapshot",{},"UNSUPPORTED");
+});
+
+test("audit reports clipped text, small type, preview eligibility and insufficient spacing, then checks a bounded fix",async()=>{
+  const b=board();
+  const file={op:"addAttachment",assetId:"doc",base64:"SGVsbG8=",value:{kind:"attachment",name:"sample.pdf",id:"pdf",assetId:"doc",at:{x:550,y:0},width:272,height:54}};
+  const text={op:"create",value:{id:"fixed",kind:"text",at:{x:20,y:200},width:200,height:14,rotation:0,
+    text:"第一行\n第二行",heightMode:"fixed",fontSize:18,align:"left",color:"#15396A"}};
+  await b.call("canvas_edit",batch(b.revision(),"content",[file,text,{...node("p"),width:100},{...node("q",106),width:100}]));
+  const audit=await b.call("canvas_audit",{zoom:.5,limit:2});
+  assert.equal(audit.truncated,true);
+  const counts=audit.counts as Record<string,number>;
+  assert.equal(counts.COMPACT_PREVIEW,1);assert.equal(counts.TEXT_OVERFLOW,1);assert.equal(counts.TIGHT_GAP,1);assert.ok(counts.SMALL_TEXT>0);
+  const media=await b.call("canvas_media",{});
+  assert.equal((media.entries as {state:string}[])[0].state,"compact");
+  const preview=await b.call("canvas_plan",{baseRevision:b.revision(),repairIds:["pdf","fixed"],minFontPx:0});
+  assert.equal((preview.after as {total:number}).total,0);
+  assert.equal((preview.operations as object[]).length,2);
+  await b.call("canvas_audit",{ids:["absent"]},"NOT_FOUND");
+});
+
+test("setGroupLocked expands descendants and implicit connectors and remains one history step",async()=>{
+  const b=board(),edit=(id:string,ops:object[],error?:string)=>b.call("canvas_edit",batch(b.revision(),id,ops),error);
+  await edit("seed",[node("a"),node("b",220),node("c",430),edge("wire","a","b"),
+    {op:"groupObjects",groupId:"pair",members:["a","b"]},{op:"groupObjects",groupId:"all",members:["pair","c"]}]);
+  const lock={op:"setGroupLocked",groupId:"all",locked:true};
+  await edit("mixed",[lock,node("d")],"INVALID");
+  await edit("missing",[{...lock,groupId:"gone"}],"NOT_FOUND");
+  await edit("lock",[lock]);
+  assert.deepEqual(new Set(b.editor.doc.layerLocks?.ids),new Set(["a","b","c","wire"]));
+  await edit("conflict",[{op:"transformGroup",groupId:"pair",dx:5}],"CONFLICT");
+  await edit("unlock",[{...lock,locked:false}]);
+  assert.equal(b.editor.lockCount,0);
+  b.editor.undo();assert.equal(b.editor.lockCount,4);
+  b.editor.undo();assert.equal(b.editor.lockCount,0);
+});
+
 test("live group reads distinguish direct members and implicit wires, preserve siblings and enforce project locks",async()=>{
   const b=board();
   const edit=(id:string,ops:unknown[],error?:string)=>b.call("canvas_edit",batch(b.revision(),id,ops),error);
@@ -257,7 +337,7 @@ test("live editable export can convert projects while saves retain the open file
 
 test("page catalog, bounded read, visible scope and query text measurements share the native projection",async()=>{
   const b=board(),catalog=b.tools.listTools();
-  assert.deepEqual(catalog.map(tool=>tool.name),["canvas_read","canvas_edit","canvas_draw_flow","canvas_history","canvas_view"]);
+  assert.deepEqual(catalog.map(tool=>tool.name),["canvas_read","canvas_edit","canvas_draw_flow","canvas_history","canvas_view","canvas_snapshot","canvas_media","canvas_audit","canvas_plan"]);
   catalog[0].description="changed";assert.notEqual(b.tools.listTools()[0].description,"changed");
   await b.call("canvas_pages",{},"NOT_FOUND");
   await b.call("canvas_switch_page",{index:1},"NOT_FOUND");

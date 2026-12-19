@@ -15,7 +15,7 @@ from mcp.client.stdio import stdio_client
 
 
 FIXTURE = Path(__file__).resolve().parents[1] / "docs/fixtures/Meeting-Room-Mobile-QA.mgcanvas"
-TOOL_NAMES = {"canvas_read", "canvas_edit", "canvas_draw_flow", "canvas_history", "canvas_view"}
+TOOL_NAMES = {"canvas_read", "canvas_edit", "canvas_draw_flow", "canvas_history", "canvas_view", "canvas_snapshot", "canvas_audit", "canvas_media", "canvas_plan"}
 
 
 async def verify(cli, gui, directory):
@@ -73,12 +73,20 @@ async def verify(cli, gui, directory):
                         await asyncio.sleep(0.15)
                 before = await read()
                 assert before["objects"][0]["label"] == original
+                image = await session.call_tool("canvas_snapshot", {"baseRevision": before["revision"], "maxEdge": 320})
+                assert not image.isError and image.content[1].type == "image" and image.content[1].data.startswith("iVBORw0KGgo")
+                assert "base64" not in image.structuredContent and image.structuredContent["revision"] == before["revision"]
+                review = await call("canvas_audit", {"includeMedia": True, "includeGroups": True})
+                assert review["revision"] == before["revision"] and "issues" in review
+                assert (await call("canvas_media", {}))["entries"] == review["media"]["entries"]
                 label = "通过 MCP 审批 📎"
                 edit = {
                     "baseRevision": before["revision"],
                     "operationId": str(uuid.uuid4()),
                     "operations": [{"op": "update", "id": "flow-submit", "fields": {"label": label}}],
                 }
+                preview = await call("canvas_plan", {"baseRevision": before["revision"], "operations": edit["operations"]})
+                assert preview["dryRun"] and preview["changed"] and (await read())["revision"] == before["revision"]
                 edited = await call("canvas_edit", edit)
                 assert edited["revision"] != before["revision"]
                 after = await read()

@@ -53,7 +53,7 @@
 
 ## 安装 AI 绘图技能
 
-使用 Codex 或 Claude Code 时，可以让助手制作可编辑的流程图、脑图和混合画板。新版技能还可整理分组、锁定对象、保留 GIF 原件和添加带预览的附件。[按任务查操作](skills/mg-canvas-diagrams/references/operations.md) · [动图、附件与分组示例](skills/mg-canvas-diagrams/references/media-groups.md)
+使用 Codex 或 Claude Code 时，可以让助手制作可编辑的流程图、脑图和混合画板。新版技能还可整理分组、锁定对象、保留 GIF 原件和添加带预览的附件。连接工作台后，AI 能查看当前画布和媒体状态，检查排版并预演修正。[实时验收示例](skills/mg-canvas-diagrams/references/review.md) · [按任务查操作](skills/mg-canvas-diagrams/references/operations.md) · [动图、附件与分组示例](skills/mg-canvas-diagrams/references/media-groups.md)
 
 在目标项目目录运行下面的命令，按需保留对应的 `-a` 参数。加 `-g` 可安装到个人目录。
 

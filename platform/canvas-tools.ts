@@ -63,6 +63,7 @@ const editOperation:ToolSchema={oneOf:[
   op("ungroup",{groupId:{...stableId,description:"Dissolve this group only, preserving subgroups."}},["groupId"]),
   op("transformGroup",{groupId:stableId,scale:{type:"number",minimum:0.01,maximum:100,description:"Relative uniform scale around the current group bounds center."},
     degrees:{type:"number",description:"Relative clockwise rotation."},dx:integer,dy:integer},["groupId"]),
+  op("setGroupLocked",{groupId:stableId,locked:{type:"boolean",description:"Submit alone. Set saved locks on all descendants and internal connectors. Unlock only on explicit request."}},["groupId","locked"]),
   op("setLocked",{ids:{...objectIds,description:"Explicit object IDs. Use group.objectIds to include nested members and internal connectors."},
     locked:{type:"boolean",description:"Save or remove project locks. Must be the only operation in the batch."}},["ids","locked"]),
   op("arrange",{ids:objectIds,command:choice(...arrangeCommands),group:stableId,gap:{...index,description:"Fixed gap for distribute-x or distribute-y, anchors the first unit."}},["ids","command"]),
@@ -105,18 +106,35 @@ export const canvasReadSchema=schemaObject({scope:choice("board","selection","vi
   baseRevision:{...write.baseRevision,description:"Optional exact document revision from the previous page. A changed document returns STALE."},
 });
 export const diskReadSchema=schemaObject({...canvasReadSchema.properties,scope:choice("board"),detail:choice("outline","context","full")});
+const revision={baseRevision:write.baseRevision};
+const reviewFields={
+  ids, minGap:{type:"integer",minimum:0,maximum:512,description:"Minimum world gap. Default 12. Use 0 for overlap only."},
+  minFontPx:{type:"number",minimum:0,maximum:160,description:"Minimum CSS text size at target zoom. Default 12. Use 0 to disable."},
+  zoom:{type:"number",minimum:0.01,maximum:100,description:"Readability zoom, defaults to current viewport zoom."},
+  limit:{type:"integer",minimum:1,maximum:100,description:"Maximum issues to return. Default 40."},
+};
+const operations={type:"array",minItems:1,maxItems:1000,items:editOperation} satisfies ToolSchema;
 export const canvasToolDefinitions=[
   {name:"canvas_read",description:"Use detail:outline for a board directory or Markdown tree. Set map and optional branch by exact title or ID, depth relative to that root, includeIds for editing. Default map depth is one, branch depth is unlimited. Page using nextOffset and baseRevision. Use detail:context to search topics (effective completed, date, hasNote), endpoints or cells; full returns up to ten native objects.",
     inputSchema:canvasReadSchema,
     annotations:{readOnlyHint:true}},
-  {name:"canvas_edit",description:"Atomically edit by stable ID. Create cards, nodes, edges, maps and native objects. Import small images and attachments by Base64. Edit topics, dates, notes, cells and layouts. Arrange, group or lock objects. Supply the immediate group for member edits. Submit setLocked alone. One successful batch is one undo step.",
-    inputSchema:schemaObject({...write,label:text(160),operations:{type:"array",minItems:1,maxItems:1000,items:editOperation}},["baseRevision","operationId","operations"])},
+  {name:"canvas_edit",description:"Atomically edit by stable ID. Create cards, nodes, edges, maps and native objects. Import small images and attachments by Base64. Edit topics, dates, notes, cells and layouts. Arrange, group or lock objects. Supply the immediate group for member edits. Submit setLocked or setGroupLocked alone. One successful batch is one undo step.",
+    inputSchema:schemaObject({...write,label:text(160),operations},["baseRevision","operationId","operations"])},
   {name:"canvas_draw_flow",description:"Add a laid-out flowchart in one undo step. Supply exactly one of graph (unused document IDs and optional groups) or mermaid (local IDs; one level of subgraph). Returns editable node/edge ID maps and groups with actual id, titleId and nodeIds.",
     inputSchema:schemaObject({...write,graph,mermaid:text(100000),origin:point},["baseRevision","operationId"])},
   {name:"canvas_history",description:"Undo or redo one accessible edit in the open board's shared history. Retry with the original request ID and revision.",
     inputSchema:schemaObject({...write,action:choice("undo","redo")},["baseRevision","operationId","action"])},
   {name:"canvas_view",description:"Fit the board or selected ids clear of the visible toolbars. Locate centers ids at the current zoom. Returns actual CSS viewport, toolbar rectangles, final zoom and screen font sizes for ids or measureIds. Only moves the camera.",
-    inputSchema:schemaObject({action:choice("fit","locate"),ids,measureIds:ids},["action"])},
+    inputSchema:schemaObject({...revision,action:choice("fit","locate"),ids,measureIds:ids},["action"])},
+  {name:"canvas_snapshot",description:"Capture the painted viewport after a frame, including currently displayed animation and file pages. Canvas pixels only. No desktop, menus or DOM controls. Fit or locate first. MCP returns an image block.",
+    inputSchema:schemaObject({...revision,maxEdge:{type:"integer",minimum:128,maximum:2048},
+      region:{...schemaObject({x:index,y:index,width:size,height:size},["x","y","width","height"]),description:"Optional rectangle inside the current canvas in CSS pixels."}}),annotations:{readOnlyHint:true}},
+  {name:"canvas_media",description:"Read live animation frame, playback state, file decoder status and current page. Does not activate readers or change playback. Page with nextOffset and baseRevision.",
+    inputSchema:schemaObject({...revision,ids,offset:index,limit:{type:"integer",minimum:1,maximum:100}}),annotations:{readOnlyHint:true}},
+  {name:"canvas_audit",description:"Check visible board objects for overlap, close spacing, text overflow, small type and compact preview frames. IDs focus the review but include collisions with neighbors. Heuristics, not visual proof. Optionally include media and group summaries.",
+    inputSchema:schemaObject({...revision,...reviewFields,includeMedia:{type:"boolean"},includeGroups:{type:"boolean"}}),annotations:{readOnlyHint:true}},
+  {name:"canvas_plan",description:"Dry-run canvas_edit on an isolated copy with current locks. Supply operations OR repairIds for conservative layout suggestions. Compare before/after and review unresolved issues. Never commits. Submit approved operations separately via canvas_edit with the original revision and a new operationId.",
+    inputSchema:schemaObject({...revision,...reviewFields,operations,repairIds:{...ids,description:"Explicit movable IDs. Suggest translations or larger frames only. No automatic unlock or deletion."}},["baseRevision"]),annotations:{readOnlyHint:true}},
 ] satisfies {name:string;description:string;inputSchema:ToolSchema;annotations?:{readOnlyHint:boolean}}[];
 
 export type CanvasToolPayload=Record<string,unknown>&{ok:boolean};

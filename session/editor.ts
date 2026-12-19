@@ -181,6 +181,13 @@ export class EditorSession {
   constructor(doc: BoardDocument, camera: Camera,prepareDrag?:PrepareDrag) {
     this.state=createHistory(doc);this.camera=camera;this.prepareDrag=prepareDrag;
   }
+  /** Isolated edit preview with the same direct visibility and temporary protections. */
+  forkForPlan(){
+    const fork=new EditorSession(this.doc,this.camera);
+    fork.temporaryLocks=new Set(this.temporaryLocks);
+    fork.visibility.set(this.doc,[...this.hiddenIds].filter(id=>this.isDirectlyHidden(id)),false);
+    return fork;
+  }
   get doc(): BoardDocument { return this.history.doc; }
   get selection(): Id | undefined { return this.picked.at(-1); }
   get selectedIds(): readonly Id[] { return this.picked; }

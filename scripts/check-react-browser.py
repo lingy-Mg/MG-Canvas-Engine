@@ -2428,7 +2428,8 @@ def verify_desktop_bridge(context, url):
     page.evaluate("fileName => desktopTestFiles.finish({fileId: 'original-file', fileName})", FIXTURE.name)
     expect(page.locator("#status")).to_have_text("已保存到工程文件")
     assert {tool["name"] for tool in invoke("tools")["tools"]} == {
-        "canvas_read", "canvas_edit", "canvas_draw_flow", "canvas_history", "canvas_view"}
+        "canvas_read", "canvas_edit", "canvas_draw_flow", "canvas_history", "canvas_view",
+        "canvas_snapshot", "canvas_audit", "canvas_media", "canvas_plan"}
 
     def snapshot():
         reply = invoke("snapshot")

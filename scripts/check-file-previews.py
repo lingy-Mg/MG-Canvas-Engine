@@ -151,10 +151,15 @@ def check(page, desktop):
 
     drop("三页方案.PDF", pdf)
     color(31, 92, 207)
+    def media():
+        return page.evaluate("async()=> (await mgCanvasTools.callTool('canvas_media', {})).structuredContent.entries")
+    first = media()[0]
+    assert first["state"] == "ready" and first["page"] == 1 and first["pageCount"] == 3, first
     before = state()
     canvas.hover(position=at(150, 230))
     page.mouse.wheel(0, 3000)
     color(214, 66, 31)
+    assert media()[0]["page"] == 3
     assert state()["viewport"] == before["viewport"] and state()["revision"] == before["revision"]
     # The selected attachment leaves the viewport during a cached pan. Its page
     # must be released before the pan stops, even if the selection stays active.
@@ -258,7 +263,14 @@ def check(page, desktop):
         wait("async()=> (await mgCanvasTools.callTool('canvas_read',{})).structuredContent.board.objectCount===3")
         page.evaluate("async()=>mgCanvasTools.callTool('canvas_view',{action:'fit'})")
         wait("()=>imageFrames.includes(1) && drawn.has('动图验收')")
-        expect(page.locator(".animation-toggle")).to_be_visible()
+        toggle = page.locator(".animation-toggle")
+        expect(toggle).to_be_visible()
+        entries = {item["id"]: item for item in media()}
+        assert entries["demo"]["state"] == "playing" and entries["demo"]["frameCount"] > 1
+        assert entries["notes"]["state"] == "ready"
+        toggle.click()
+        assert next(e for e in media() if e["id"] == "demo")["state"] == "paused"
+        toggle.click()
     assert not errors, errors
 
 

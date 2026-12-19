@@ -48,21 +48,23 @@ python -X utf8 $tool --repo . verify $board
 
 PNG 只验布局与首帧。静态 PNG、SVG 和只读 HTML 的附件位置显示文件标识。用户要求看到正文时，可另取已授权的原件页面作为静态配图，同时交付原附件。只有核对过工作台实际播放或正文翻页才报告交互验收通过。
 
+用 `canvas_media` 实测播放、当前帧和页码，`canvas_snapshot` 复查实际显示内容。[媒体验收](review.md#实测媒体)
+
 ## 分组与保护
 
 1. `read 文件 --layers` 只用 Python 看显式成员和图层顺序。改动前用 `inspect 文件 --kind group` 或实时 `canvas_read {"detail":"context","kind":"group"}`。按 `nextOffset` 分页时固定修订。`members` 只含直接成员，`group` 是上一级，`objectIds` 是递归展开的画板对象，包含自动归组的内部绑定线。`lockedIds` 为其中已有工程锁的对象。
 2. `{"op":"groupObjects","groupId":"pair","members":["a","b"]}` 在同一层新建一组，至少两个对象或子组，最多嵌套 32 层。整张脑图和整张表格可编组。单个主题、单元格、区域框和有绑定端点的线不列作成员。两端自由的线可加入。绑定线归入两端共有的最内层组。`{"op":"ungroup","groupId":"pair"}` 只解散该组，保留子组。旧操作 `groups` 替换整板成员表，只有读全原表后才可合并使用。
 3. 编辑组内单个成员用对象 ID 和直接父组 `group`。改组后先重读。`{"op":"transformGroup","groupId":"materials","scale":1.2,"degrees":15,"dx":40,"dy":0}` 围绕当前世界坐标包围框中心等比放大，顺时针旋转，再平移。字段可省略，增量不能重复执行。内部拐点、字号和样式由引擎处理。重读时保留 `boardTransform`、`rotation` 和手动拐点，避免二次变换。
-4. `setLocked` 只接受对象 ID，单独提交，`locked:true` 锁定，`false` 解锁。按明确要求改变锁定，临时锁与隐藏由会话管理。切勿为方便编辑解锁整板。解散、变换或修改受保护对象失败时应保留现场。
+4. 新版用 `setGroupLocked` 传 `groupId` 锁定当前全部后代和内部连线。旧版先展开组，将 `objectIds` 传到 `setLocked.ids`。`setLocked` 只接受对象 ID，两种命令都单独提交，`locked:true` 锁定，`false` 解锁。按明确要求改变锁定，临时锁与隐藏由会话管理。切勿为方便编辑解锁整板。解散、变换或修改受保护对象失败时应保留现场。
 
-下面继续上例，**仅在要求锁定整组时执行**。按准确 ID 匹配，使用刚查到的 `objectIds` 和修订。
+下面继续上例，**仅在要求锁定整组时执行**。按准确 ID 匹配，使用刚查到的组 ID 和修订。
 
 ```powershell
 $page = python -X utf8 $tool --repo . inspect $board --kind group --query materials | ConvertFrom-Json
 if ($LASTEXITCODE -or $null -ne $page.nextOffset) { throw '先核对完整查询结果' }
 $hit = @($page.entries | Where-Object { $_.id -ceq 'materials' })
 if ($hit.Count -ne 1) { throw '未唯一匹配分组' }
-$ops = @(@{op='setLocked'; ids=@($hit[0].objectIds); locked=$true})
+$ops = @(@{op='setGroupLocked'; groupId=$hit[0].id; locked=$true})
 ConvertTo-Json -InputObject $ops -Depth 10 -Compress | python -X utf8 $tool --repo . apply $board --rev $page.revision --ops -
 if ($LASTEXITCODE) { throw '锁定失败，重新读取修订与分组' }
 python -X utf8 $tool --repo . inspect $board --kind group

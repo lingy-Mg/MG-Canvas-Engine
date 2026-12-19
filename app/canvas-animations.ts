@@ -25,6 +25,11 @@ export class CanvasAnimations {
     viewport.append(this.layer);
     this.redraw=redraw;
   }
+  status(id:Id,asset:Id){
+    if(typeof ImageDecoder==="undefined")return {state:"unsupported"};
+    const entry=this.entries.get(id);
+    return entry?.asset===asset?entry.player.status:{state:"inactive"};
+  }
   frame(id:Id,asset:Id){
     const entry=this.entries.get(id);
     return entry?.asset===asset?entry.player.present():undefined;

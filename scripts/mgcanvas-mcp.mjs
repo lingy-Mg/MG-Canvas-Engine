@@ -22,6 +22,11 @@ function serve(call){
         const value=await call(job.method,job.params);
         const valid=object(value)&&(job.method==="tools/list"?Array.isArray(value.tools):Array.isArray(value.content));
         if(job.cancelled||closed)return;
+        if(valid&&job.method==="tools/call"&&job.params.name==="canvas_snapshot"&&value.structuredContent?.ok){
+          const {base64,...metadata}=value.structuredContent;
+          value.structuredContent=metadata;
+          value.content=[{type:"text",text:JSON.stringify(metadata)},{type:"image",mimeType:"image/png",data:base64}];
+        }
         if(valid)result(job.id,value);
         else error(job.id,-32603,"The page returned an invalid MCP result");
       }catch(failure){

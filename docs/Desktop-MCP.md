@@ -13,7 +13,7 @@
 }
 ```
 
-客户端启动 `mgcanvas.exe mcp`，由它通过本机 IPC 连接当前 Windows 用户已打开的工作台。切换工程后，工具会访问切换后的画板。客户端只需允许运行此本地命令，即可通过 stdio 使用画布工具。服务的工具目录限于工作台提供的五个工具。
+客户端启动 `mgcanvas.exe mcp`，由它通过本机 IPC 连接当前 Windows 用户已打开的工作台。切换工程后，工具会访问切换后的画板。客户端只需允许运行此本地命令，即可通过 stdio 使用画布工具。服务的工具目录限于工作台提供的九个工具，旧版本请以实际的 `tools/list` 为准。
 
 | 工具 | 用法 |
 | --- | --- |
@@ -22,6 +22,10 @@
 | `canvas_draw_flow` | 用 Mermaid 或结构化图定义创建可编辑的流程图。 |
 | `canvas_history` | 在当前工作台的历史中执行撤销或重做。 |
 | `canvas_view` | 定位对象或适配视口，返回当前显示位置与字号。 |
+| `canvas_snapshot` | 获取当前工作台画布的 PNG，可指定局部。 |
+| `canvas_media` | 读取动画播放、当前帧、附件解码和可见页。 |
+| `canvas_audit` | 检查遮挡、间距、文字溢出、字号及附件框，可附分组和媒体摘要。 |
+| `canvas_plan` | 在隔离副本上预演编辑，或为指定 ID 提出排版修正。 |
 
 可先让客户端执行 `canvas_read` 查找目标对象，再用返回的 `revision` 作为 `baseRevision`，给本次编辑分配唯一的 `operationId`。在工作台按撤销，或者用最新修订调用 `canvas_history`，都操作同一份历史。请求超时且结果未知时，先重新读取当前画板。需要重试同一次编辑时，原样发送它的参数，包括原有的 `baseRevision` 和 `operationId`。
 
@@ -29,9 +33,33 @@
 
 [画布工具参数与示例](AI-CLI.md#页面画布工具)
 
+## 看当前画面并检查排版
+
+先确认画板 ID 和修订。下面是独立的 `tools/call` 参数示例，需替换修订和对象 ID。要查看全图可先调用 `canvas_view` 适配，适配会改变窗口视口。
+
+```json
+{"name":"canvas_snapshot","arguments":{"baseRevision":"当前修订","maxEdge":1600}}
+```
+
+`canvas_snapshot` 等待工作台绘制后取画布像素。`maxEdge` 默认 1280，可设 128–2048，不放大。可传 `region:{"x":0,"y":0,"width":480,"height":320}`，使用相对画布左上角的 CSS 像素，须在视口内。MCP 客户端从 `content` 的 `image` 块读取 PNG，尺寸和区域在 `structuredContent`，页面直调和 CLI 的结果包含 `base64`。不采集桌面、其他程序、菜单和 DOM 浮层。窗口不可见、忙碌或未完成绘制时，先恢复工作台。`png --active` 则重新渲染已提交工程，适合静态导出。
+
+`canvas_media` 可传 `ids`、`baseRevision`、`offset` 和 `limit`，按 `nextOffset` 续页。`entries` 里的 `frameIndex` 从 0 开始，`page` 从 1 开始。需要实际播放证据时分时采样，读到 `loading`、`inactive` 时先检查视口和解码进度。工具不会操作播放按钮或滚动附件。
+
+```json
+{"name":"canvas_audit","arguments":{"baseRevision":"当前修订","zoom":1,"minGap":12,"minFontPx":12,"includeGroups":true,"includeMedia":true,"limit":100}}
+```
+
+`ids` 限定检查对象，仍检查与邻居的冲突。默认按当前视口倍率算字号，最小间距为 12 世界单位，最小字号为 12 CSS 像素。`limit` 默认 40，最大 100。`truncated` 表示未列全，`incomplete` 表示达到扫描预算。此时需分区检查。包围框相交可能来自有意叠放，文字测量也有误差，需看图确认。
+
+```json
+{"name":"canvas_plan","arguments":{"baseRevision":"当前修订","repairIds":["plan"],"zoom":1,"minGap":12}}
+```
+
+`canvas_plan` 必填 `baseRevision`，二选一传 `repairIds` 或 `operations`。前者不可与 `ids` 混用，返回 `operations` 和 `skipped`。后者沿用 `canvas_edit` 的操作格式。两者均返回 `before` 和 `after`，保留原件、历史和修订。建议只处理独立对象的位置或尺寸。用候选操作再对整板预演，检查有无新冲突。在授权范围内用原修订和新 `operationId` 将同一批操作交给 `canvas_edit`，再用新修订复查。详见[可运行的自动复查示例](../skills/mg-canvas-diagrams/references/review.md#可运行的复查示例)。
+
 ## 分组、锁定和资源
 
-在当前窗口的 `tools/list` 中核对操作。新版 `canvas_read` 用 `{"detail":"context","kind":"group"}` 查看直接成员 `members`、含内部绑定线的 `objectIds` 和已有工程锁 `lockedIds`。局部编组、解散、变换用 `groupObjects`、`ungroup`、`transformGroup`。锁定整组时，读取目标的 `objectIds` 填到 `setLocked.ids`，单独提交。已锁定的成员不可随整组移动。[分组批次示例](AI-CLI.md#分组与工程锁定)
+在当前窗口的 `tools/list` 中核对操作。新版 `canvas_read` 用 `{"detail":"context","kind":"group"}` 查看直接成员 `members`、含内部绑定线的 `objectIds` 和已有工程锁 `lockedIds`。局部编组、解散、变换用 `groupObjects`、`ungroup`、`transformGroup`。锁定整组时单独提交 `{"op":"setGroupLocked","groupId":"materials","locked":true}`。旧版读取目标的 `objectIds` 填到 `setLocked.ids`。已锁定的成员不可随整组移动。[分组批次示例](AI-CLI.md#分组与工程锁定)
 
 小型资源可通过 `canvas_edit` 的 `addImage`、`addAttachment` 提交原始 Base64。调用前核对桌面参数上限。实时工具不读本机路径。查询 `kind:"image"` 看 `animated`，查询 `kind:"attachment"` 看 `previewFormat` 和 `previewFrame`。文件正文需要工作台实际解码。[动图和文件框](AI-CLI.md#动图和文件框)
 

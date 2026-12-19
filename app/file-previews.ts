@@ -59,6 +59,16 @@ export class FilePreviews{
   constructor(refresh:()=>void){this.refresh=refresh;}
 
   frame=(id:Id)=>this.active.get(id);
+  status(id:Id,asset:Id,name:string){
+    const entry=this.active.get(id);
+    if(!entry||entry.assetId!==asset||entry.format!==previewFormat(name))return {state:"inactive"};
+    if(entry.error)return {state:"failed",error:entry.error};
+    if(!entry.source)return {state:"loading"};
+    const {current,first,last}=pageLayout(entry.box,entry.source,entry.position);
+    const bitmap=entry.pages.get(current);
+    return {state:bitmap===null?"failed":bitmap?"ready":"loading",page:current+1,pageCount:entry.source.count,
+      firstPage:first+1,lastPage:last+1,position:entry.position};
+  }
   snapshot(doc:BoardDocument){
     return Array.from(this.positions.values()).filter(({id,assetId})=>{
       const item=doc.objects[id];

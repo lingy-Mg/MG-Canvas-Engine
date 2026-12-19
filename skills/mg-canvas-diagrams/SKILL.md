@@ -1,6 +1,6 @@
 ---
 name: mg-canvas-diagrams
-description: 用图个明白（Map It Out）创建、读取、修改和验收 .mgcanvas 工程或当前 Windows 画板。适用于 AI 制图、截图标注、流程与拓扑、思维导图、时间轴、矩阵、便签与公式、表格、GIF 动图、PDF 和办公附件预览、分组锁定、排列与导出。
+description: 用图个明白（Map It Out）创建、读取、修改和验收 .mgcanvas 工程或当前 Windows 画板。适用于 AI 制图、截图标注、流程与拓扑、思维导图、时间轴、矩阵、便签与公式、表格、GIF 动图、PDF 和办公附件预览、分组锁定、排列与导出、实时 MCP 截图、排版检查和预演修正。
 license: LicenseRef-MG-Canvas-NonCommercial-1.0
 ---
 
@@ -16,9 +16,10 @@ license: LicenseRef-MG-Canvas-NonCommercial-1.0
 
 | 用户意图 | 先做什么 | 按需展开 |
 | --- | --- | --- |
+| 设计综合画板、验收或修正遮挡 | 先定阅读顺序和间距。用 `canvas_snapshot` 看当前画面，`canvas_media` 查播放和分页，`canvas_audit` 找问题，`canvas_plan` 预演 | [设计和复查](references/review.md) · [自动复查脚本](examples/review-live.py) |
 | 看全板、查资料、找目标 | `read 文件` 看目录，`--notes` 查备注，`--assets` 查资源，`--layers` 看显式分组与保存锁。修改前用 `inspect` 取 ID 和修订 | [工程读写](references/project.md) |
 | 放 GIF、PDF、设计稿或办公文件 | 动图原件用 `addImageFile`，文件框用 `addAttachmentFile`。需要可编辑数据用 `table`。不要用截图代替原件 | [素材导入和验收](references/media-groups.md) · [示例](examples/media-ops.json) |
-| 整理、编组、缩放、锁定 | 先查 `inspect 文件 --kind group`。局部编组用 `groupObjects`，整组变换用 `transformGroup`，锁定须单独提交 `setLocked` | [分组与保护](references/media-groups.md#分组与保护) |
+| 整理、编组、缩放、锁定 | 先查 `inspect 文件 --kind group`。局部编组用 `groupObjects`，整组变换用 `transformGroup`，整组用 `setGroupLocked`，单个用 `setLocked`，锁定须单独提交 | [分组与保护](references/media-groups.md#分组与保护) |
 | 便签、网址、公式或混合画板 | `new 文件 --ops 操作数组.json`。`card` 用 `sticky` 或 `markdown`，无底色便签加 `fill:"transparent"`。要生成主题树才用 `mindmap` | [混合画板](references/project.md#混合画板) · [示例](examples/review-ops.json) |
 | 树、排期、任务进度、矩阵 | `new 文件 --markdown 提纲.md` 建原生脑图。`read 文件 --map 图名 --tasks --ids` 查日期与完成状态。用 `setTopicCompletion` 完成或重开整支 | [脑图与混排](references/mindmap.md) |
 | 流程、架构、网络或自由连线 | `new 文件 --mermaid 流程.mmd` 自动排流程，精确定位用原生节点和绑定线。区域框划分空间，分组控制整体操作 | [流程与拓扑](references/flow.md) |
@@ -28,5 +29,6 @@ license: LicenseRef-MG-Canvas-NonCommercial-1.0
 
 1. 已有工程按 `inspect 文件 --kind 类型 --query 关键词` 定位，`inspect 文件 --id 对象ID` 取完整字段。按 `nextOffset` 续页并带 `--rev`。保留非目标对象、样式、手动折点和资源。不要为绕过冲突自行解锁。
 2. 把同一修改放进一个 JSON 数组。磁盘用 `apply 文件 --rev 当前修订 --ops 操作数组.json`，实时用 `canvas_edit`。`STALE` 时重读，`BUSY` 时保留草稿。只重试原会话、同一请求 ID 和相同参数。
-3. 重读目标和关联对象。磁盘用 `verify 文件` 校验，必要时用 `--cli <目标程序> verify 文件` 做目标兼容检查。可用渲染器时看全图和关键局部，检查遮挡、可读性、走线、分支和日期。动图播放、框内翻页要在工作台另验。明确说明已查项目和未验证项。
-4. 可继续编辑或包含附件时交付 `.mgcanvas`。按需附 PNG、只读 HTML、Markdown 或脑图 SVG、PDF、PowerPoint。[交付形式](references/desktop.md#交付与复查工作台快照)
+3. 实时排版先在原修订预演。复查全板后再提交，确认没有引入新的碰撞。提交后重拍全图和局部，核对媒体与分组。检测未完成、视图未就绪或工具缺失时说明限制。[检查步骤](references/review.md)
+4. 重读目标和关联对象。磁盘用 `verify 文件` 校验，必要时用 `--cli <目标程序> verify 文件` 做目标兼容检查。可用渲染器时看全图和关键局部，检查遮挡、可读性、走线、分支和日期。动图播放、框内翻页要在工作台另验。明确说明已查项目和未验证项。
+5. 可继续编辑或包含附件时交付 `.mgcanvas`。按需附 PNG、只读 HTML、Markdown 或脑图 SVG、PDF、PowerPoint。[交付形式](references/desktop.md#交付与复查工作台快照)

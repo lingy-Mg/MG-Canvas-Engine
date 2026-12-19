@@ -126,6 +126,23 @@ fn handle(
                 name: name.to_owned(),
                 arguments: arguments.clone(),
             }) {
+                Ok(mut reply) if name == "canvas_snapshot" && reply["ok"] == true => {
+                    let image = reply["base64"].take();
+                    if let Some(meta) = reply.as_object_mut() {
+                        meta.remove("base64");
+                    }
+                    if !image.is_string() {
+                        return Some(rpc_error(id, -32603, "Missing canvas PNG"));
+                    }
+                    rpc_result(
+                        id,
+                        json!({
+                            "content":[{"type":"text","text":reply.to_string()},
+                                {"type":"image","mimeType":"image/png","data":image}],
+                            "structuredContent":reply, "isError":false
+                        }),
+                    )
+                }
                 Ok(reply) if reply["ok"].is_boolean() => rpc_result(
                     id,
                     json!({

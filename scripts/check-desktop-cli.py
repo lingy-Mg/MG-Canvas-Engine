@@ -167,6 +167,7 @@ def verify(cli, gui, directory, check_png):
         tools = command("tools")["tools"]
         assert {tool["name"] for tool in tools} == {
             "canvas_read", "canvas_edit", "canvas_history", "canvas_view", "canvas_draw_flow",
+            "canvas_audit", "canvas_snapshot", "canvas_media", "canvas_plan",
         }
         assert launch(meeting).wait(timeout=45) == 0
         assert command("read")["board"]["id"] == "meeting-room-mobile-qa"

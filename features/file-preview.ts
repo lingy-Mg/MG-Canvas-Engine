@@ -49,5 +49,6 @@ export function pageLayout(box:Box,{count,aspect}:PageInfo,position:number){
   const top=Math.max(0,(height-total)/2)-offset;
   const first=Math.floor(offset/pitch),last=Math.min(count-1,Math.floor((height+offset)/pitch));
   const thumb=Math.max(28,height*height/Math.max(total,height));
-  return {available,pageHeight,pitch,range,top,first,last,track,thumb,thumbY:(height-thumb)*clampScroll(position)};
+  const current=Math.max(first,Math.min(last,Math.floor((height/2-top)/pitch)));
+  return {available,pageHeight,pitch,range,top,first,last,current,track,thumb,thumbY:(height-thumb)*clampScroll(position)};
 }
