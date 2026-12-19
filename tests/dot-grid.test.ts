@@ -5,9 +5,10 @@ import {BackgroundPainter} from "../renderers/canvas2d/background.ts";
 type Dot={x:number;y:number;r:number};
 class RecordingPath {
   dots:Dot[]=[];
-  bars:number[][]=[];
-  rect(...args:number[]){this.bars.push(args);}
-  moveTo(){}
+  lines:number[][]=[];
+  cursor:number[]=[];
+  moveTo(x:number,y:number){this.cursor=[x,y];}
+  lineTo(x:number,y:number){this.lines.push([...this.cursor,x,y]);}
   arc(x:number,y:number,r:number){this.dots.push({x,y,r});}
 }
 class Drawing extends RecordingPath {
@@ -16,9 +17,17 @@ class Drawing extends RecordingPath {
   moves=0;
   centers:Dot[]=[];
   matrix=[1,1,0,0];
+  lineWidth=0;
+  strokeWidths:number[]=[];
+  save(){}
+  restore(){}
   setTransform(a:number,_b:number,_c:number,d:number,e:number,f:number){this.matrix=[a,d,e,f];}
-  beginPath(){this.dots=[];}
-  moveTo(){this.moves++;}
+  beginPath(){this.dots=[];this.lines=[];}
+  moveTo(x:number,y:number){this.moves++;super.moveTo(x,y);}
+  stroke(path?:RecordingPath){
+    this.strokeWidths.push(this.matrix[0]*this.lineWidth);
+    if(path)this.paths.push(path);
+  }
   fill(path?:RecordingPath){
     this.batchSizes.push((path??this).dots.length);
     if(path)this.paths.push(path);
@@ -108,11 +117,34 @@ test("switching between crosses and dots replaces only the mark tiles and blank 
   const grid=painter(true),dots=paint(grid,600,440,1,1);
   const crosses=paint(grid,600,440,1,1,4,4,"cross");
   assert.equal(crosses.centers.length,0);
-  assert.equal(crosses.paths[0].bars.length,128);
-  assert.deepEqual(crosses.paths[0].bars.slice(0,2),[[-3,-.5,6,1],[-.5,-3,1,6]]);
-  assert.equal(paint(grid,600,440,1,2,5,6,"cross").paths[0],crosses.paths[0]);
+  assert.equal(crosses.paths[0].lines.length,128);
+  assert.deepEqual(crosses.paths[0].lines.slice(0,2),[[-3,0,3,0],[0,-3,0,3]]);
+  const retina=paint(grid,600,440,1,2,5,6,"cross");
+  assert.equal(retina.paths[0],crosses.paths[0]);
+  assert.deepEqual(new Set(retina.strokeWidths),new Set([1]));
   assert.deepEqual(paint(grid,600,440,1,1).centers,dots.centers);
   grid.draw({} as CanvasRenderingContext2D,600,440,2,1,{x:0,y:0},"none","#aaa");
+});
+
+test("crosses use hairline strokes without Path2D and on sparse boards",()=>{
+  for(const [grid,w] of [[painter(false),600],[painter(true),80]] as const){
+    const output=paint(grid,w,w,1,3,5,6,"cross");
+    assert.equal(output.paths.length,0);
+    assert.equal(output.batchSizes.length,0);
+    assert.deepEqual(new Set(output.strokeWidths),new Set([1]));
+    assert.ok(output.lines.length>0&&output.lines.length<=128);
+  }
+});
+
+test("dense high-DPI line backgrounds stay at one device pixel and bound the isometric density",()=>{
+  for(const pattern of ["lines","grid","isometric"] as const)for(const dpr of [1,1.25,1.5,2,3]){
+    const output=new Drawing();
+    output.setTransform(dpr,0,0,dpr,0,0);
+    painter(false).draw(output as unknown as CanvasRenderingContext2D,1920,1080,dpr,.64,{x:0,y:0},pattern,"#aaa");
+    assert.deepEqual(output.strokeWidths,[1]);
+    const verticals=output.lines.filter(([x,,x2])=>x===x2);
+    assert.equal(verticals.length,pattern==="lines"?0:Math.ceil(1920/(22*.64*(pattern==="isometric"?2:1))));
+  }
 });
 
 test("ruled, square and isometric lines follow the camera through one batched stroke",()=>{

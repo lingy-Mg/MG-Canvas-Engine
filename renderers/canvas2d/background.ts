@@ -3,13 +3,14 @@ import type {CanvasBackground} from "../../platform/theme.ts";
 
 const SIDE=8;
 const RADIUS=.85;
+const opacity={lines:.85,grid:.66,isometric:.55,cross:1};
 
 const phase=(value:number,period:number)=>((value%period)+period)%period;
 
 function mark(path:CanvasPath,x:number,y:number,cross:boolean){
   if(cross){
-    path.rect(x-3,y-.5,6,1);
-    path.rect(x-.5,y-3,1,6);
+    path.moveTo(x-3,y);path.lineTo(x+3,y);
+    path.moveTo(x,y-3);path.lineTo(x,y+3);
   }else{
     path.moveTo(x+RADIUS,y);path.arc(x,y,RADIUS,0,2*Math.PI);
   }
@@ -22,11 +23,7 @@ function appendMarks(path:CanvasPath,cols:number,rows:number,step:number,cross:b
 // Draw each family of parallel lines in one path. Reduce the offset before
 // applying the slope so the diagonals stay aligned even far from the origin.
 function lines(ctx:CanvasRenderingContext2D,w:number,h:number,step:number,offset:Point,
-  pattern:"lines"|"grid"|"isometric",color:string){
-  ctx.save();
-  ctx.strokeStyle=color;
-  ctx.globalAlpha=pattern==="lines"?0.85:pattern==="grid"?0.66:0.55;
-  ctx.lineWidth=1;
+  pattern:"lines"|"grid"|"isometric"){
   ctx.beginPath();
   if(pattern!=="lines")for(let x=phase(offset.x,step);x<w;x+=step){
     ctx.moveTo(x,0);ctx.lineTo(x,h);
@@ -43,7 +40,6 @@ function lines(ctx:CanvasRenderingContext2D,w:number,h:number,step:number,offset
     ctx.moveTo(0,y);ctx.lineTo(w,y);
   }
   ctx.stroke();
-  ctx.restore();
 }
 
 type Tile={cols:number;rows:number;path:Path2D};
@@ -71,11 +67,29 @@ export class BackgroundPainter {
     if(pattern==="none")return;
     let step=22*zoom;
     if(!Number.isFinite(step)||step<=0)return;
-    while(step<14)step*=2;
-    if(pattern!=="dots"&&pattern!=="cross")return lines(ctx,width,height,step,offset,pattern,color);
-    const cross=pattern==="cross",pad=cross?3:0;
+    // The three crossing directions need more space than a square grid at low zoom.
+    const minStep=pattern==="isometric"?20:14;
+    while(step<minStep)step*=2;
+    if(pattern==="dots"){
+      ctx.fillStyle=color;
+      this.marks(ctx,width,height,ratio,step,offset,false);
+      return;
+    }
+    // A wide, intersecting stroke can dominate a software-rendered high-DPI frame.
+    // Keep one device pixel and compensate for the thinner line with opacity.
+    const density=Math.max(1,ratio);
+    ctx.save();
+    ctx.lineWidth=1/density;
+    ctx.strokeStyle=color;
+    ctx.globalAlpha=Math.min(1,density*opacity[pattern]);
+    if(pattern==="cross")this.marks(ctx,width,height,ratio,step,offset,true);
+    else lines(ctx,width,height,step,offset,pattern);
+    ctx.restore();
+  }
+
+  private marks(ctx:CanvasRenderingContext2D,width:number,height:number,ratio:number,step:number,offset:Point,cross:boolean){
+    const pad=cross?3:0;
     if(step!==this.step||cross!==this.cross){this.step=step;this.cross=cross;this.tiles=[];}
-    ctx.fillStyle=color;
     const left=phase(offset.x+pad,step)-pad,top=phase(offset.y+pad,step)-pad;
     width+=pad;height+=pad;
     if(left>=width||top>=height)return;
@@ -86,7 +100,7 @@ export class BackgroundPainter {
       for(let x=left;x<width;x+=step)for(let y=top;y<height;y+=step){
         mark(ctx,x,y,cross);
       }
-      ctx.fill();
+      if(cross)ctx.stroke();else ctx.fill();
       return;
     }
 
@@ -99,9 +113,11 @@ export class BackgroundPainter {
         while(rows<SIDE&&y<height){rows++;y+=step;}
         const path=this.tile(cols,rows,step);
         ctx.setTransform(ratio,0,0,ratio,tileX*ratio,tileY*ratio);
-        if(path)ctx.fill(path);
-        else{
-          ctx.beginPath();appendMarks(ctx,cols,rows,step,cross);ctx.fill();
+        if(path){
+          if(cross)ctx.stroke(path);else ctx.fill(path);
+        }else{
+          ctx.beginPath();appendMarks(ctx,cols,rows,step,cross);
+          if(cross)ctx.stroke();else ctx.fill();
         }
       }
     }
