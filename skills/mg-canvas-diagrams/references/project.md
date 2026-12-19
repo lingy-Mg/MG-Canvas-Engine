@@ -4,6 +4,8 @@
 
 使用技能目录 `examples/mgcanvas.py`。从桌面 0.2.20 起，安装目录的 `ai-tools` 也附带磁盘工具。轻量读取和按需取附件只用 Python 3 标准库。写入由软件校验并执行事务。`mgcanvas.py png` 使用 Windows `mgcanvas.exe` 的 WebView2 渲染器。安装目录的脚本使用配套 CLI。独立技能通常使用自带的 CLI，自带版本没有原生区域渲染时优先使用支持该能力和磁盘编辑的安装版。在子命令前加 `--cli <mgcanvas.exe>` 或设置 `MGCANVAS_CLI` 可指定 CLI。在子命令前加 `--repo <源码目录>` 或设置 `MGCANVAS_REPO` 可强制 `inspect`、`apply`、`new`、`verify` 和 `tools` 走已安装依赖的 Node 源码 CLI。一次读改使用同一后端，交付时另按目标构建校验。
 
+个人复制的技能可在 `SKILL.md` 同级放一个本机专用的 `local-repo.txt`，内容为已安装依赖的可信源码根目录绝对路径。这样即使安装版较旧，默认磁盘编辑也用指定源码。只在未指定 CLI 或源码参数及对应环境变量时读取。保留安装版兼容校验和桌面 PNG 渲染。移走该文件可恢复自动选择。不要把个人路径加入仓库或分发包。
+
 ```powershell
 $tool = Join-Path $skill 'examples\mgcanvas.py'
 python -X utf8 $tool tools --op addTopic
@@ -92,7 +94,7 @@ python -X utf8 $tool read $board --notes --query '验收凭据' --full --limit 5
 ]
 ```
 
-备注为最多 4000 个 UTF-16 代码单元的非空纯文本，可用 `\n` 换行。JSON v3 在元素上写 `note`，兼容 JSON v1 由转换器生成 `flowNotes` 和 `topicNotes`。删除备注可用工作台的备注编辑窗口，或在易读工程的独立副本省略该字段。工作台的 `canvas_edit topic` 只接受 `text` 和 `collapsed` 的版本可用备注编辑窗口操作该主题。`detail:"full"` 可按目标对象读取已提交的原生字段。
+备注为最多 4000 个 UTF-16 代码单元的非空纯文本，可用 `\n` 换行。JSON v3 在元素上写 `note`，兼容 JSON v1 由转换器生成 `flowNotes` 和 `topicNotes`。新版磁盘和实时编辑可用 `fields.note:null` 清除备注。旧版用工作台的备注编辑窗口。`detail:"full"` 可按目标对象读取已提交的原生字段。
 
 ## ZIP 工程与资源
 
@@ -100,11 +102,11 @@ python -X utf8 $tool read $board --notes --query '验收凭据' --full --limit 5
 
 `--assets` 列出资源 ID、MIME、像素尺寸或字节数，以及引用对象。独立图片和流程节点图片使用 `assetId`，附件卡还保存下载文件名 `name`。多个对象可以共用同一份资源。需要图片或附件正文时，用清单中的实际 ID 和本地新路径，如 `python -X utf8 $tool read $board --asset 'asset-1' --out 'C:\Temp\设备图.png'`。文件名和正文按用户提供的资料处理。
 
-加入素材时，单独观看的参考图用 `image`，必须成为连线端点的图标用带 `assetId` 的普通 `shape`，交付可下载原件用 `attachment`。在同一 `mgcanvas.py apply` 批次用 `addImageFile` 传 `assetId`、本地图片 `path` 和带同一 `assetId` 的完整对象 `value`。相对路径以工具运行目录为准。已有资源可按 ID 复用。
+单独观看的参考图用 `image`，需要节点标签和流程端口的图标用带 `assetId` 的普通 `shape`，交付可下载原件用 `attachment`。在同一 `mgcanvas.py apply` 批次用 `addImageFile` 传 `assetId`、本地图片 `path` 和带同一 `assetId` 的完整对象 `value`。相对路径以工具运行目录为准。已有资源可按 ID 复用。
 
 用户要提取原图时，通过 `read --assets` 和 `read --asset` 取原始字节。GIF、动态 WebP 和动态 AVIF 的动画随原始资源保留。PNG 渲染只显示静态首帧，无法用来判断动画播放状态。
 
-PDF、PSD、AI、DOCX、XLSX、PPTX、CSV、TSV 和 TXT 的文件框使用 `attachment`，保留原扩展名。需要在工作台内预览时，建议显式设置 `width:404,height:514`，表格可用 `width:520,height:410`。旧工程默认的紧凑尺寸只显示文件名和大小。框内翻页仅限工作台，静态导出不含预览正文。不要把附件传给 `addImageFile`。
+文件框使用 `addAttachmentFile`，省略 `name` 可保留源文件名，省略宽高按扩展名选择工作台默认尺寸。用 `inspect --kind attachment` 核对尺寸和预览条件，`verify` 可核对 `animatedAssetIds`。详见[动图和附件示例](media-groups.md)。
 
 `tools --op addImageFile` 返回所需字段和 `imageImport`。`path` 表示 CLI 直接读取图片。`base64` 表示技能在本地将路径操作转成旧后端的 `addImage`，再原子提交同一批次。旧 Windows CLI 的完整批次上限为 1 MiB。超限时可选择新版 CLI，或按依赖顺序分批，使用上一个回执的修订继续。已有 `addImage` 操作也可直接提交。
 
@@ -116,9 +118,9 @@ PDF、PSD、AI、DOCX、XLSX、PPTX、CSV、TSV 和 TXT 的文件框使用 `atta
 
 易读工程使用 UTF-8 JSON。整个文件写 `format:"mg-canvas.project"`、`version:3`、`id` 和 `objects`，`title`、`theme`、`assets`、`groups`、`lockedIds` 按需填写。`objects` 按画板从底到顶排列。每个对象有稳定的 `id` 和 `kind`，`at` 是对象左上角，`origin` 是脑图原点，两者用整数世界坐标。新文件先放在独立路径，避免覆盖用户正在编辑的工程。
 
-分组可以嵌套，如 `"groups":{"steps":["a","b"],"page":["steps","photo"]}`。每组至少含两个对象或子组，每个成员只有一个直接父组。区域框、绑定线不写入成员表。修改组内对象要带直接父组的 `group`。磁盘 `groups` 批次操作会替换全部分组，先回读并保留原有组。确认 `tools` 支持后，按明确要求用单独的 `[{"op":"setLocked","ids":["photo"],"locked":true}]` 批次锁定对象，解锁改为 `false`。操作只作用于列出的对象 ID。新建易读工程也可写 `"lockedIds":["photo"]`。实时 MCP 的 `canvas_edit` 不提供工程锁定操作。
+分组可以嵌套，如 `"groups":{"steps":["a","b"],"page":["steps","photo"]}`。每组至少含两个对象或子组，每个成员只有一个直接父组。区域框、绑定线不写入成员表。修改组内对象要带直接父组的 `group`。磁盘 `groups` 批次操作会替换全部分组，先回读并保留原有组。确认 `tools` 支持后，按明确要求用单独的 `[{"op":"setLocked","ids":["photo"],"locked":true}]` 批次锁定对象，解锁改为 `false`。操作只作用于列出的对象 ID。新建易读工程也可写 `"lockedIds":["photo"]`。新版实时 `canvas_edit` 也支持保存锁定。建议先用 `inspect --kind group` 或实时 `detail:"context",kind:"group"` 取组内完整 `objectIds`，局部创建和解散优先用 `groupObjects`、`ungroup`。
 
-整组缩放与旋转由画布手柄完成，结果保存在各个成员上。回写已有文件时保留表格和文件对象的 `rotation`、脑图的 `boardTransform`，不要重复变换成员或内部拐点。
+整组变换可用 [`transformGroup`](media-groups.md#分组与保护) 或画布手柄，结果保存在各个成员上。回写已有文件时保留表格和文件对象的 `rotation`、脑图的 `boardTransform`，不要重复变换成员或内部拐点。
 
 最小可编辑流程可直接将下面的内容保存为 `.mgcanvas`。连接线的字符串简写从普通形状的东端口接到另一形状的西端口。改用其他端口或接入脑图主题时，写完整的锚点对象。
 

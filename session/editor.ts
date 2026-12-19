@@ -5,7 +5,7 @@ import {pinchDelta,wheelZoomFactor} from "./navigation.ts";
 import {LayerVisibility} from "./layer-visibility.ts";
 import {preservesLayerLocks,preservesLockedOrder} from "./layer-locks.ts";
 import {allocateId} from "../core/id.ts";
-import {expandGroupSelection,flowGroupOf,groupUnit,groupableNodes,insideGroup,selectionGroupOf} from "../core/flow-groups.ts";
+import {dissolvedMembers,expandGroupSelection,flowGroupOf,groupedMembers,groupUnit,groupableNodes,insideGroup,selectionGroupOf} from "../core/flow-groups.ts";
 import {planShapeTransform} from "./shape-properties.ts";
 import {planImageTransform} from "./image-properties.ts";
 import type {ImageTransform} from "./image-properties.ts";
@@ -298,18 +298,9 @@ export class EditorSession {
   }
   groupSelection():boolean{
     if(!this.canGroup)return false;
-    const nodes=this.groupSelectionInfo().nodes!,id=allocateId("group"),members={...this.doc.flowGroups?.members};
-    if(Object.hasOwn(members,id)||objectById(this.doc,id)||Object.hasOwn(this.doc.assets,id))return false;
-    if(this.groupScope){
-      const grouped=new Set(nodes),row:Id[]=[];
-      let inserted=false;
-      for(const child of members[this.groupScope]){
-        if(!grouped.has(child))row.push(child);
-        else if(!inserted){row.push(id);inserted=true;}
-      }
-      members[this.groupScope]=row;
-    }
-    members[id]=nodes;
+    const nodes=this.groupSelectionInfo().nodes!,id=allocateId("group");
+    if(Object.hasOwn(this.doc.flowGroups?.members??{},id)||objectById(this.doc,id)||Object.hasOwn(this.doc.assets,id))return false;
+    const members=groupedMembers(this.doc,id,nodes,this.groupScope);
     return this.commitEdit({label:"创建分组",patches:[{op:"setFlowGroups",members}]},this.generation,this.picked);
   }
   private groupsToDissolve(){
@@ -324,11 +315,9 @@ export class EditorSession {
   }
   ungroupSelection():boolean{
     if(!this.canUngroup)return false;
-    const groups=this.groupsToDissolve(),members={...this.doc.flowGroups!.members};
+    const groups=this.groupsToDissolve(),members=dissolvedMembers(this.doc,groups);
     const ids=groups.flatMap(group=>groupUnit(this.doc,group));
-    const parent=flowGroupOf(this.doc,groups[0]),dissolved=new Set(groups);
-    if(parent)members[parent]=members[parent].flatMap(id=>dissolved.has(id)?members[id]:[id]);
-    for(const group of groups)delete members[group];
+    const parent=flowGroupOf(this.doc,groups[0]);
     const previous=this.groupScope;
     this.groupScope=parent;
     if(this.commitEdit({label:"取消分组",patches:[{op:"setFlowGroups",members}]},this.generation,ids))return true;

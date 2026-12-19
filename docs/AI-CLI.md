@@ -2,6 +2,8 @@
 
 在 Windows 工作台中，点顶部「文件」，再点左侧「AI」，可查看技能安装、试用提示词和本机 MCP 说明，并复制命令或指南链接。
 
+优先用[任务与操作速查](../skills/mg-canvas-diagrams/references/operations.md)选择对象和入口。当前源码的 `mgcanvas.py tools` 返回磁盘后端路径、支持的操作、可读类型 `inspectKinds`、图片与附件导入方式。`tools --op 操作名` 给出必填、可选字段和 `details.example` 示例。旧后端可能缺少这些能力。个人安装的技能可[指定本机源码](../skills/mg-canvas-diagrams/references/project.md#默认工作流)作为磁盘后端。Windows 实时工具以 `mgcanvas.exe tools` 或 MCP 的 `tools/list` 为准。
+
 ## Python 与原生 CLI
 
 0.2.20 安装目录提供 `ai-tools/mgcanvas.py`。轻量读取在本机用 Python 标准库完成。需要建图、校验或更新工程时调用同目录安装的原生 CLI，PNG 一律由软件渲染器生成。下面的命令在安装目录执行。
@@ -37,7 +39,7 @@ python -X utf8 $tool verify review.mgcanvas
 | 目标 | 操作和核对方法 |
 | --- | --- |
 | 添加网址便签、无底色文字或公式文档 | `card` 指定 `id, kind, x, y, text`。便签用 `sticky`，需要无底色再加 `fill:"transparent"`。文档用 `markdown`。两者均存为原生矩形，正文在 `label`，回执给出实际宽高。 |
-| 设置主题日期与备注 | `topic.fields.date` 用 YYYY-MM-DD，`note` 是非空纯文本。按 ID 取整图可读到备注全文。 |
+| 设置主题日期与备注 | `topic.fields.date` 用 YYYY-MM-DD，`note` 是非空纯文本。新版可用 `date:null` 或 `note:null` 分别清除。按 ID 取整图可读到备注全文。 |
 | 完成或重开分支 | `setTopicCompletion` 指定脑图 `id`、主题 `topicId` 和布尔值 `completed`，范围含折叠后代。根主题会影响整张脑图。用 `inspect --kind topic` 或 `canvas_read` 的 `detail:"context",kind:"topic"` 查看汇总后的完成状态、日期及备注标记。 |
 
 工作台默认显示 LaTeX 源文，在「设置 → 创作与输入 → LaTeX 公式」开启排版并勾选扩展包。实时 MCP 沿用当前窗口的设置。磁盘批次和独立 CLI 的 PNG 渲染沿用基础命令和 `ams`，不会读取工作台偏好。需要其他扩展的排版效果时，在开启相应扩展的工作台导出。
@@ -69,6 +71,18 @@ Windows 安装包从 0.2.0 起包含控制台程序 `mgcanvas.exe`。从安装�
 批次 JSON 只传路径和对象数据，图片字节由 CLI 本地读取。每张图片最多 8 MiB，工程资源总额最多 48 MiB，批次参数仍受 1 MiB 限制。CLI 按图片内容识别格式并内嵌原始字节。所有操作校验完成后才保存。图片缺失、内容无效或修订冲突时，工程保留原有数据。
 
 PDF、PSD、AI 和办公文件使用 `attachment` 保留原件。`addImageFile` 只导入画布支持的图片。工作台按附件名和尺寸生成[文件框预览](Editing.md#文件框预览)，滚动位置不写入工程，也不属于磁盘批次或实时 MCP 命令。CLI 静态 PNG 显示附件标识，读取原件可用 `mgcanvas.py read 画板.mgcanvas --asset 资源ID --out 新路径`。
+
+### 动图和文件框
+
+`addImageFile` 直接读 GIF、动态 WebP 或动态 AVIF 的原始文件。`verify` 的 `animatedAssetIds` 根据资源内容返回多帧资源 ID，单帧 GIF 不在列表中。实时 `canvas_read` 的 `detail:"context"` 可通过带图对象的 `animated` 查询。播放、暂停、从头播放属于工作台会话，PNG 仅显示首帧。
+
+磁盘 `addAttachmentFile` 直接读文件，`value` 写对象 ID、`kind:"attachment"`、同一个 `assetId` 和位置。缺省 `name` 使用路径的文件名。默认按原扩展名与内容是否为空选尺寸，自定义时可显式给出 `width,height,rotation`。图片与附件共享 48 MiB 限额。实时 `canvas_edit` 和授权网页不接收本地路径，可用 `addImage` 或 `addAttachment`，用不带前缀的 `base64` 替换 `path`，附件须给出 `value.name`。Windows 参数上限 1 MiB 包含编码后的数据和其余参数。
+
+```json
+[{"op":"addAttachmentFile","path":"素材/交付说明.pdf","assetId":"pdf-original","value":{"kind":"attachment","id":"instructions","assetId":"pdf-original","at":{"x":420,"y":80}}}]
+```
+
+`inspect 文件 --kind attachment` 返回文件名、尺寸和预览条件。`previewFormat` 根据扩展名选择阅读器，`previewFrame:true` 表示支持该格式且文件框达到 228 × 174。实际正文还需工作台解码。旧紧凑框可用 `update` 加大尺寸。[素材与分组示例](../skills/mg-canvas-diagrams/examples/media-ops.json)使用运行目录下的 `demo.gif` 和 `清单.csv`，可把路径换成实际原件。[建图、回读、锁定和验收](../skills/mg-canvas-diagrams/references/media-groups.md)
 
 ### 实时工作台
 
@@ -129,7 +143,7 @@ $drawing = & $mg call canvas_draw_flow --args-file $argsPath | ConvertFrom-Json
 
 ### 外部保存与实时协作
 
-Windows 工作台会检查当前窗口打开的 `.mgcanvas` 原文件。外部编辑器保存后，空闲且没有未保存修改的画板会在约一秒内开始载入。工作台会先校验工程和内嵌图片，保留同一画板的缩放、视角和仍存在的所选对象，并从这次载入开始记录撤销历史。文件暂时缺失、正在写入或校验失败时，窗口会保留当前画板并继续检查。脚本可先在同目录写完整工程，再用原子替换更新原文件。
+Windows 的「设置 → 工程与启动 → 监听外部文件变化」默认开启。工作台收到原工程变化通知后，空闲且没有未保存修改的画板会重新载入。关闭监听会停止所有窗口的后台检查，保存时仍会检查冲突。工作台会先校验工程和内嵌图片，保留同一画板的缩放、视角和仍存在的所选对象，并从这次载入开始记录撤销历史。文件暂时缺失、正在写入或校验失败时，窗口会保留当前画板并继续检查。脚本可先在同目录写完整工程，再用原子替换更新原文件。
 
 当前窗口有未保存修改时，两份内容会分别保留。此时保存原路径会检测到磁盘版本变化，使用「文件 → 另存为」可把窗口里的修改保存到新文件。需要人和 AI 在同一窗口持续编辑时，优先使用上文的 CLI 或 MCP 工具。AI 读取当前修订后提交批次，修改会立即显示在画布上，并进入同一份撤销历史。Windows 工作台中已有保存路径的画板会在停止编辑 5 秒后自动写回，也可以按 Ctrl+S 立即保存。
 
@@ -369,7 +383,7 @@ node scripts/mgcanvas.mjs verify --file (Join-Path $work 'board.zip')
 | --- | --- |
 | `left`、`center`、`right` | 至少两个可移动单元。左边、水平中心或右边对齐到选区边界或中心 |
 | `top`、`middle`、`bottom` | 至少两个可移动单元。顶边、垂直中心或底边对齐，另一轴坐标保持原值 |
-| `distribute-x`、`distribute-y` | 至少三个可移动单元。固定轴上的首尾对象，将中间对象按边到边的间隔分布，再按整数坐标取整。可以保留重叠。若等距会颠倒原空间次序，则保持原状 |
+| `distribute-x`、`distribute-y` | 指定非负整数 `gap` 时至少两个单元，固定第一个，按世界单位留出指定间距。省略 `gap` 时至少三个可移动单元。固定轴上的首尾对象，将中间对象按边到边的间隔分布，再按整数坐标取整。可以保留重叠。若等距会颠倒原空间次序，则保持原状 |
 | `front`、`back`、`forward`、`backward` | 一个或多个对象。前两项置顶、置底，后两项将每段连续选层相对邻层上移、下移一步。所选对象内部顺序保留。跨越锁定或隐藏图层会被拒绝 |
 
 `ids` 是非空且无重复的画板对象 ID 数组。普通选择某个组成员时，同组可见成员及组内连线按页面规则一起选入，整个组作为一个几何单元。可选字段 `group` 指定组内编辑范围，所有输入 ID 都须属于同一指定组。直接给出隐藏层 ID、选中锁定层、或需移动锁定连线的手动拐点时，整批返回 `CONFLICT`。工程中保存的锁定同时约束磁盘和会话编辑。图层临时锁定和隐藏只影响打开的页面。
@@ -440,9 +454,17 @@ node scripts/mgcanvas.mjs png --file $board --id flow-submit --scale 2 --out "$o
 
 ## 分组与工程锁定
 
-拖角柄等比缩放、拖圆柄旋转整组属于画布界面手势。保存后各成员已包含变换结果。回写时保留脑图的 `boardTransform` 和表格、文件对象的 `rotation`。磁盘批次和实时 MCP 没有整组缩放或旋转命令。
+`mgcanvas.py read 文件 --layers` 用 Python 查看显式分组与自底向上的图层。操作前用 `inspect 文件 --kind group` 或 `canvas_read {"detail":"context","kind":"group"}` 取修订。`members` 包含直接对象和子组，`objectIds` 递归展开对象和组内绑定线，`lockedIds` 列出已保存锁定的成员。查询单个组可传组 ID 给实时 `ids`。继续分页要保持修订。
 
-磁盘和授权页面的 `apply` 都接受以下操作。先用 `inspect` 读取修订、现有组和对象。下例每行是一个独立批次的 `operations` 数组，每次成功后使用新的修订。示例假设画板已有 `a`、`b` 和 `picture`。
+优先按需组合以下局部操作。`groupObjects` 组合至少两个同级对象或子组，保留其他组。`transformGroup` 按当前包围框中心等比缩放、顺时针旋转指定度数，再按整数世界单位平移。`ungroup` 解散指定一层，保留子组。变换已写进成员，重开后保留脑图 `boardTransform`、表格及文件框 `rotation`、绑定和手动拐点。以下每行可独立用作 `operations`。
+
+```jsonl
+[{"op":"groupObjects","groupId":"steps","members":["a","b"]}]
+[{"op":"transformGroup","groupId":"steps","scale":1.25,"degrees":15,"dx":40,"dy":0}]
+[{"op":"ungroup","groupId":"steps"}]
+```
+
+磁盘和授权页面的 `apply` 以及新版实时 `canvas_edit` 支持这些分组与锁定操作。需要替换完整分组表时才使用 `groups`。下例每行是一个独立批次的 `operations` 数组，每次成功后使用新的修订。示例假设画板已有 `a`、`b` 和 `picture`。
 
 ```jsonl
 [{"op":"groups","members":{"steps":["a","b"],"overview":["steps","picture"]}}]
@@ -452,7 +474,7 @@ node scripts/mgcanvas.mjs png --file $board --id flow-submit --scale 2 --out "$o
 
 `groups` 替换完整成员表，保留需要继续使用的其他组。每组至少含两个对象或子组。每个成员只能有一个直接父组。区域框与有绑定端点的线不能列作成员，组内连线由端点推导。修改成员时传直接父组的 `group`，表格单元格和脑图主题操作也遵守此规则。
 
-`setLocked` 须独占一个批次，`ids` 是非空、无重复的对象 ID 数组。只作用于列出的对象，锁定整组需展开子组并列出组内连线。保存的锁定见 `document.layerLocks.ids`，易读工程对应 `lockedIds`。受保护的对象及其主题、单元格在 `context` 中会标注 `savedLock:true`。实时工具 `canvas_edit` 未提供此操作。
+`setLocked` 须独占一个批次，`ids` 是非空、无重复的对象 ID 数组。只作用于列出的对象，锁定整组需展开子组并列出组内连线。保存的锁定见 `document.layerLocks.ids`，易读工程对应 `lockedIds`。受保护的对象及其主题、单元格在 `context` 中会标注 `savedLock:true`。使用新版实时 `canvas_edit` 也会进入共享撤销历史。
 
 ## 查询编辑阻塞与显式控制图层
 
@@ -478,13 +500,13 @@ node scripts/mgcanvas.mjs set-layer --session $session --id flow-submit --rev $l
 
 ## 操作覆盖
 
-`inspect` 默认返回完整文档，包括模型版本、图层顺序、全部对象、资源元数据、分组和已保存的锁定。`--kind connector` 可查看端点绑定和世界坐标拐点。`--map` 返回有序主题行，包含父 ID、深度及折叠主题的后代。导出工程包含原始图片字节。`capabilities` 列出每个操作接受的字段。
+直接调用 `node scripts/mgcanvas.mjs inspect --file 文件` 默认返回完整文档，包括模型版本、图层顺序、全部对象、资源元数据、分组和已保存的锁定。`--kind connector` 可查看端点绑定和世界坐标拐点。`--map` 返回有序主题行，包含父 ID、深度及折叠主题的后代。导出工程包含原始图片字节。`capabilities` 列出每个操作接受的字段。
 
 磁盘批次和实时 `canvas_edit` 都可用 `update` 修改连线的 `fields.from` 或 `fields.to`。例如 `{"kind":"anchor","objectId":"photo","relative":{"x":0.3,"y":0}}` 绑定到图片上边缘宽度的 30% 处。沿另一条连线绑定用 `along`。路径和笔迹用相对 `at` 的偏移量，详见[工程端点格式](Project-Format.md)。鼠标和触屏的边缘吸附由界面处理，脚本直接指定落点。
 
 | 分类 | 页面上可完成的工作 | CLI 的实际覆盖 |
 | --- | --- | --- |
-| 直接 CLI | 创建、读写、预览、保存和导出工程；编辑图层、图片、文字、自由形状、采样笔迹、矢量路径、流程节点和连接线 | `new/inspect/apply/save/export/preview/png/pack/verify`；`create/update/remove/addImage/order/groups/theme` 接受模型字段。端点、线型、拐点、顶点、笔压和曲柄均可读写。会话有 `undo/redo` |
+| 直接 CLI | 创建、读写、预览、保存和导出工程；编辑图层、图片、文字、自由形状、采样笔迹、矢量路径、流程节点和连接线 | `new/inspect/apply/save/export/preview/png/pack/verify`；`create/update/remove/addImage/addAttachment/order/groupObjects/ungroup/transformGroup/groups/setLocked/theme` 接受模型字段。端点、线型、拐点、顶点、笔压和曲柄均可读写。会话有 `undo/redo` |
 | 直接 CLI | 增删、移动、折叠或完成脑图主题，调整文字、外观、整图方向与分支侧别，添加下游流程节点和整理流程 | `addTopic/deleteTopic/moveTopic/topic/setTopicCompletion/setMapLayout/setBranchSide`、`addDownstream/layoutFlow`。节点、连接和主题产生于同一文档事务 |
 | 直接 CLI | 六向对齐、横纵等距分布、置顶置底和升降一层 | `arrange` 按 ID 复用页面几何和选层规则。可在一个批次中排列多组对象 |
 | 组合 CLI | 复制粘贴后的文档结果、跨画板复制、连同图片复制对象或分支、移动多选、删除节点时保留相连线 | 用 `inspect` 或 `export` 读取对象、树及原资源，分配新 ID 并重映射引用，按需组合创建、图片导入、分组、重绑或脱离端点和整数几何更新 |

@@ -448,18 +448,17 @@ mod cli {
         format!("disk.sha256.{:x}", Sha256::digest(bytes))
     }
 
-    fn read_local_image(path: &Path, remaining: usize) -> Result<Vec<u8>> {
+    fn read_local_asset(path: &Path, limit: usize) -> Result<Vec<u8>> {
         // The same decoded-asset limits are enforced by the engine during the transaction.
-        let limit = remaining.min(8 * 1024 * 1024);
         let file = open_input(path)?;
         let metadata = file.metadata().map_err(Failure::io)?;
         if !metadata.is_file() {
-            return Err(invalid("Expected a regular image file"));
+            return Err(invalid("Expected a regular asset file"));
         }
         let too_large = || {
             Failure::new(
                 "TOO_LARGE",
-                "Image files exceed 8 MiB per image or 48 MiB per batch",
+                "Assets exceed 8 MiB per image or 48 MiB per batch",
             )
         };
         if metadata.len() > limit as u64 {
@@ -475,10 +474,10 @@ mod cli {
         Ok(bytes)
     }
 
-    fn local_image_inputs(
+    fn local_asset_inputs(
         arguments: &Value,
     ) -> std::result::Result<BTreeMap<usize, Vec<u8>>, (usize, Failure)> {
-        let mut images = BTreeMap::new();
+        let mut assets = BTreeMap::new();
         let mut remaining = 48 * 1024 * 1024;
         if let Some(operations) = arguments["operations"]
             .as_array()
@@ -487,21 +486,26 @@ mod cli {
             for (index, op) in operations
                 .iter()
                 .enumerate()
-                .filter(|(_, op)| op["op"] == "addImageFile")
+                .filter(|(_, op)| op["op"] == "addImageFile" || op["op"] == "addAttachmentFile")
             {
                 let bytes = (|| {
                     let path = op["path"]
                         .as_str()
                         .filter(|path| !path.is_empty())
-                        .ok_or_else(|| invalid("Expected a local image path"))?;
-                    read_local_image(&absolute(path)?, remaining)
+                        .ok_or_else(|| invalid("Expected a local asset path"))?;
+                    let limit = if op["op"] == "addImageFile" {
+                        remaining.min(8 * 1024 * 1024)
+                    } else {
+                        remaining
+                    };
+                    read_local_asset(&absolute(path)?, limit)
                 })()
                 .map_err(|error| (index, error))?;
                 remaining -= bytes.len();
-                images.insert(index, bytes);
+                assets.insert(index, bytes);
             }
         }
-        Ok(images)
+        Ok(assets)
     }
 
     fn disk_tool(tool: &str, path: PathBuf, arguments: Value) -> Result<Value> {
@@ -528,9 +532,9 @@ mod cli {
                 "Read the current disk revision before editing or paging",
             ));
         }
-        let images = if tool == "apply" {
-            match local_image_inputs(&arguments) {
-                Ok(images) => images,
+        let assets = if tool == "apply" {
+            match local_asset_inputs(&arguments) {
+                Ok(assets) => assets,
                 Err((index, error)) => {
                     let mut report = error.result();
                     report["operationIndex"] = json!(index);
@@ -544,7 +548,7 @@ mod cli {
         let (bytes, mut report) = desktop_png::disk_tool(
             input,
             json!({"diskCommand":tool,"arguments":arguments}),
-            images,
+            assets,
         )
         .map_err(render_failure)?;
         if report["ok"] != true {
@@ -666,6 +670,27 @@ mod cli {
         use super::*;
 
         #[test]
+        fn disk_assets_preserve_operation_indices_and_limit_only_images_to_eight_mib() {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("附件.bin");
+            let file = std::fs::File::create(&path).unwrap();
+            file.set_len(8 * 1024 * 1024 + 1).unwrap();
+            drop(file);
+            let mut batch = json!({"operations":[
+                {"op":"create"},
+                {"op":"addAttachmentFile","path":path},
+                {"op":"addImage","base64":"AA=="}
+            ]});
+            let assets = local_asset_inputs(&batch).unwrap_or_else(|_| panic!("valid attachment"));
+            assert_eq!(assets.len(), 1);
+            assert_eq!(assets[&1].len(), 8 * 1024 * 1024 + 1);
+            batch["operations"][1]["op"] = json!("addImageFile");
+            let (index, error) = local_asset_inputs(&batch).unwrap_err();
+            assert_eq!(index, 1);
+            assert_eq!(error.result()["code"], "TOO_LARGE");
+        }
+
+        #[test]
         fn png_validates_input_and_scale() {
             let parse_png = |args: &str| parse(args.split_whitespace().map(OsString::from));
             let Command::Png { options, input, .. } =
@@ -681,9 +706,16 @@ mod cli {
             assert!(
                 parse_png("png --file board.mgcanvas --out result.png --scale 2 --id 节点").is_ok()
             );
-            let Command::Png { options, .. } = parse_png("png --active --out result.png --region -32,18,160,120")
-                .unwrap_or_else(|error| panic!("{error}")) else { panic!("Expected PNG command") };
-            assert_eq!(options["region"], json!({"x":-32.0,"y":18.0,"width":160.0,"height":120.0}));
+            let Command::Png { options, .. } =
+                parse_png("png --active --out result.png --region -32,18,160,120")
+                    .unwrap_or_else(|error| panic!("{error}"))
+            else {
+                panic!("Expected PNG command")
+            };
+            assert_eq!(
+                options["region"],
+                json!({"x":-32.0,"y":18.0,"width":160.0,"height":120.0})
+            );
             for args in [
                 "png --active --out result.png --region 0,0,0,80",
                 "png --active --out result.png --region Inf,0,50,80",

@@ -10,8 +10,10 @@ import type {AssetVault} from "./image-assets.ts";
 type NodeOp={op:"node";id:string;x:number;y:number;width?:number;height?:number;shape?:ShapeKind;label?:string;labelFontSize?:number;labelDirection?:FlowLabelDirection;fill?:string;stroke?:string};
 type EdgeOp={op:"edge";id:string;from:string;to:string;fromPort?:PortId;toPort?:PortId;label?:string;labelFontSize?:number;routing?:Connector["routing"];arrow?:Connector["arrow"];stroke?:string};
 export type CanvasEdit=NodeOp|EdgeOp|{op:"update";id:string;group?:string;fields:Record<string,unknown>}|{op:"remove";id:string;group?:string}|
-  {op:"card"|"mindmap"|"addTopic"|"deleteTopic"|"moveTopic"|"setMapLayout"|"setBranchSide"|"setTopicCompletion";id:string;[field:string]:unknown}|
-  {op:"topic";id:string;topicId:string;fields:{text?:string;collapsed?:boolean;note?:string;date?:string}}|{op:"cell";id:string;row:number;col:number;text:string};
+  {op:"create"|"addImage"|"addAttachment";value:{id:string;kind:string};[field:string]:unknown}|
+  {op:"groups"|"groupObjects"|"ungroup"|"transformGroup"|"setLocked"|"arrange"|"layoutFlow"|"order"|"theme";[field:string]:unknown}|
+  {op:"card"|"mindmap"|"addTopic"|"deleteTopic"|"moveTopic"|"setMapLayout"|"setBranchSide"|"setTopicCompletion"|"addDownstream";id:string;[field:string]:unknown}|
+  {op:"topic";id:string;group?:string;topicId:string;fields:Record<string,unknown>}|{op:"cell";id:string;group?:string;row:number;col:number;text:string};
 function fail(index:number,id:string,message:string,code="INVALID"):never{
   const error=new CommandError(code,message+" ("+id+")");error.operationIndex=index;error.path="arguments.operations["+index+"]";throw error;
 }
@@ -27,8 +29,13 @@ function edge(op:EdgeOp):Connector{
   return {...line,label:op.label??line.label,arrow:op.arrow??"end",stroke:op.stroke??line.stroke,...(op.labelFontSize===undefined?{}:{labelFontSize:op.labelFontSize})};
 }
 export function applyCanvasEdits(editor:EditorSession,vault:AssetVault,operations:readonly CanvasEdit[],label="AI 画布编辑"){
-  const doc:BoardDocument=editor.doc,planned=new Set(operations.filter(op=>op.op==="node"||op.op==="card").map(op=>op.id));
+  const doc:BoardDocument=editor.doc,planned=new Set<string>();
+  for(const op of operations){
+    if(op.op==="node"||op.op==="card")planned.add(op.id);
+    if((op.op==="create"||op.op==="addImage")&&op.value.kind==="shape")planned.add(op.value.id);
+  }
   const native=operations.map((op,index)=>{
+    if(!("id" in op))return op;
     if(!isId(op.id))fail(index,op.id,"Invalid object ID");
     if(op.op==="node"||op.op==="edge"){
       if(Object.hasOwn(doc.assets,op.id)||Object.hasOwn(doc.flowGroups?.members??{},op.id))fail(index,op.id,"ID is already in use","CONFLICT");
@@ -38,7 +45,7 @@ export function applyCanvasEdits(editor:EditorSession,vault:AssetVault,operation
       return {op:"create",value:op.op==="node"?node(op):edge(op)};
     }
     if(editor.isLocked(op.id)||editor.isHidden(op.id))fail(index,op.id,"Layer is locked or hidden","CONFLICT");
-    if(op.op==="remove"&&objectById(doc,op.id)?.kind==="shape"){
+    if(op.op==="remove"){
       const group=flowGroupOf(doc,op.id);
       if(group&&groupUnit(doc,group).some(id=>editor.isLocked(id)||editor.isHidden(id)))
         fail(index,op.id,"Removing this member would change a protected group","CONFLICT");

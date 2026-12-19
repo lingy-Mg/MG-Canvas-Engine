@@ -8,6 +8,7 @@ import {exposeCanvasTools} from "../app/canvas-webmcp.ts";
 import type {BoardDocument} from "../core/document.ts";
 import {zoomAt} from "../core/geometry.ts";
 import {AssetVault} from "../features/image-assets.ts";
+import {animatedGif} from "./fixtures/images.ts";
 import {canvasToolDefinitions} from "../platform/canvas-tools.ts";
 import {createLiveCommands} from "../platform/live-commands.ts";
 import type {BlockReason} from "../platform/live-commands.ts";
@@ -37,6 +38,74 @@ const node=(id:string,x=0,y=0)=>({op:"node",id,x,y,label:id});
 const edge=(id:string,from:string,to:string)=>({op:"edge",id,from,to});
 const update=(id:string,fields:Record<string,unknown>)=>({op:"update",id,fields});
 const batch=(baseRevision:string,operationId:string,operations:unknown[])=>({baseRevision,operationId,operations});
+
+test("live group reads distinguish direct members and implicit wires, preserve siblings and enforce project locks",async()=>{
+  const b=board();
+  const edit=(id:string,ops:unknown[],error?:string)=>b.call("canvas_edit",batch(b.revision(),id,ops),error);
+  const group=async(id:string)=>{
+    const result=await b.call("canvas_read",{detail:"context",kind:"group",ids:[id]});
+    assert.ok(Array.isArray(result.entries)&&result.entries.length===1);
+    return result.entries[0];
+  };
+  await edit("setup",[node("a"),node("b",250),edge("wire","a","b"),node("c",550),node("d",820),
+    {op:"groups",members:{pair:["a","b"],other:["c","d"]}},
+    {op:"groupObjects",groupId:"page",members:["pair","other"]}]);
+  assert.deepEqual(await group("pair"),{kind:"group",id:"pair",group:"page",members:["a","b"],objectIds:["a","b","wire"],lockedIds:[]});
+  assert.deepEqual((await group("page")).objectIds,["a","b","wire","c","d"]);
+  const lock={op:"setLocked",ids:(await group("pair")).objectIds,locked:true};
+  await edit("lock",[lock]);
+  assert.deepEqual((await group("page")).lockedIds,lock.ids);
+  const history=b.editor.history;
+  await edit("invalid-locked",[{op:"transformGroup",groupId:"page",degrees:15}],"CONFLICT");
+  await edit("locked-dissolve",[{op:"ungroup",groupId:"page"}],"CONFLICT");
+  await edit("combined",[lock,node("unused")],"INVALID");
+  await edit("bad-group",[{op:"groups",members:{group:["a","a"]}}],"INVALID");
+  assert.equal(b.editor.history,history);
+  await edit("unlock",[{...lock,locked:false}]);
+  await edit("dissolve",[{op:"ungroup",groupId:"page"}]);
+  assert.deepEqual(b.editor.doc.flowGroups?.members,{pair:["a","b"],other:["c","d"]});
+  await b.call("canvas_history",{baseRevision:b.revision(),operationId:"undo-dissolve",action:"undo"});
+  assert.deepEqual((await group("page")).members,["pair","other"]);
+});
+
+test("live grouped topic and cell edits expose the parent, clear dates and notes and retain undo",async()=>{
+  const b=board(),edit=(id:string,ops:unknown[],error?:string)=>b.call("canvas_edit",batch(b.revision(),id,ops),error);
+  const table={kind:"table",id:"tab",at:{x:0,y:400},width:240,height:72,rotation:0,cells:[[{text:"状态"}]]};
+  await edit("seed",[{op:"mindmap",id:"map",rootId:"root",layout:"timeline",x:0,y:0,markdown:"# 上线"},
+    {op:"create",value:table},{op:"groupObjects",groupId:"tasks",members:["map","tab"]}]);
+  const add={op:"addTopic",id:"map",topicId:"root",newId:"launch",relation:"child",text:"发布"};
+  await edit("no-parent",[add],"CONFLICT");
+  const topic={op:"topic",id:"map",topicId:"launch",group:"tasks",fields:{date:"2026-12-22",note:"试点",appearance:{align:"left"}}};
+  await edit("date",[{...add,group:"tasks"},topic,{op:"cell",id:"tab",group:"tasks",row:0,col:0,text:"通过"}]);
+  for(const kind of ["topic","cell"]){
+    const rows=(await b.call("canvas_read",{detail:"context",kind})).entries as Record<string,unknown>[];
+    assert.ok(rows.length&&rows.every(row=>row.group==="tasks"));
+  }
+  const before=b.editor.doc;
+  await edit("bad-date",[{...topic,fields:{date:false}}],"INVALID");
+  await edit("clear",[{...topic,fields:{date:null,note:null}}]);
+  const map=b.editor.doc.objects.map;
+  assert.ok(map.kind==="mindmap"&&!("date" in map.topics.launch)&&!("note" in map.topics.launch));
+  assert.equal(map.topics.launch.appearance?.align,"left");
+  b.editor.undo();assert.deepEqual(b.editor.doc,before);
+});
+
+test("live media use original bytes only, keep file frames and survive redo",async()=>{
+  const b=board(),edit=(id:string,ops:unknown[],error?:string)=>b.call("canvas_edit",batch(b.revision(),id,ops),error);
+  const picture={op:"addImage",assetId:"gif",base64:animatedGif,value:{id:"photo",kind:"image",assetId:"gif",at:{x:0,y:0},width:80,height:64,rotation:0}};
+  const file={op:"addAttachment",assetId:"file",base64:"SGVsbG8K",value:{id:"readme",kind:"attachment",assetId:"file",name:"说明.txt",at:{x:140,y:0}}};
+  await edit("path",[{...file,op:"addAttachmentFile",path:"secret.txt"}],"INVALID");
+  await edit("rollback",[picture,{...file,base64:"!"}],"INVALID");
+  assert.deepEqual(b.vault.assetIds(),[]);
+  await edit("assets",[picture,file]);
+  const {entries}=await b.call("canvas_read",{detail:"context"});
+  assert.ok(Array.isArray(entries)&&entries.length===2);
+  assert.equal(entries[0].animated,true);
+  assert.equal(entries[1].previewFormat,"txt");assert.equal(entries[1].previewFrame,true);
+  b.editor.undo();assert.equal(b.editor.doc.order.length,0);b.editor.redo();
+  assert.equal(Buffer.from(b.vault.get("gif")!.bytes).toString("base64"),animatedGif);
+  assert.equal(Buffer.from(b.vault.get("file")!.bytes).toString(),"Hello\n");
+});
 
 test("canvas_edit can pin a connector to an object or another line and rejects invalid positions atomically",async()=>{
   const b=board();

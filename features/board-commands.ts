@@ -1,7 +1,10 @@
-import { DocumentValidationError, isId, isRecord, MIND_LAYOUTS, objectAssetId, objectById } from "../core/document.ts";
-import type { BoardDocument, BoardObject, Topic } from "../core/document.ts";
+import { DocumentValidationError, FILE_ASSET_MIME, isId, isRecord, MIND_LAYOUTS, objectAssetId, objectById, validAttachmentName } from "../core/document.ts";
+import type { BoardDocument, BoardObject, GroupMembers, Topic } from "../core/document.ts";
 import { walkTopics } from "../core/topic-tree.ts";
-import { expandGroupSelection, flowGroupOf, insideGroup } from "../core/flow-groups.ts";
+import { dissolvedMembers, expandGroupSelection, flowGroupOf, groupedMembers, groupUnit, insideGroup } from "../core/flow-groups.ts";
+import {similarity} from "../core/similarity.ts";
+import {GroupGeometry} from "../session/group-transform.ts";
+import {moveObjects,planMove} from "../session/transform.ts";
 import { SceneProjection } from "../scene/projector.ts";
 import { planFlowLayout } from "./flow-layout.ts";
 import { arrangeCommands, isArrangeCommand, planArrange } from "./arrange.ts";
@@ -19,7 +22,8 @@ import { allocateId } from "../core/id.ts";
 import { dispatch } from "../core/history.ts";
 import type { Patch } from "../core/history.ts";
 import type { EditorSession } from "../session/editor.ts";
-import { AssetVault, inspectImage, MAX_IMAGE_BYTES } from "./image-assets.ts";
+import { AssetVault, inspectImage, MAX_IMAGE_BYTES, MAX_TOTAL_ASSET_BYTES } from "./image-assets.ts";
+import {fileFrame} from "./file-preview.ts";
 import type { AssetPayload } from "./image-assets.ts";
 import { referencedAssetIds } from "./standalone.ts";
 import { removedEndpointPatches } from "./flow.ts";
@@ -57,13 +61,13 @@ function keys(input: Record<string, unknown>, allowed: string[]) {
   for (const key of Object.keys(input)) if (!allowed.includes(key)) reject("INVALID", "Unexpected field: " + key);
 }
 const structureFields = {
-  addTopic:["id","topicId","relation","newId","text"], deleteTopic:["id","topicId"],
-  setMapLayout:["id","layout"], setBranchSide:["id","topicId","side"],
-  setTopicCompletion:["id","topicId","completed"],
+  addTopic:["id","topicId","relation","newId","text","group"], deleteTopic:["id","topicId","group"],
+  setMapLayout:["id","layout","group"], setBranchSide:["id","topicId","side","group"],
+  setTopicCompletion:["id","topicId","completed","group"],
   addDownstream:["id","nodeId","connectorId","group"],
 };
 type StructureOperation = keyof typeof structureFields;
-type OperationResult = {index:number;op:StructureOperation|"arrange"|"mindmap"|"flowchart"|"card"} & Record<string,unknown>;
+type OperationResult = {index:number;op:StructureOperation|"arrange"|"mindmap"|"flowchart"|"card"|"transformGroup"} & Record<string,unknown>;
 function newId(value:unknown,prefix:string,exists:(id:string)=>boolean):string {
   if(value!==undefined){
     if(!isId(value))reject("INVALID","Invalid new " + prefix + " ID");
@@ -82,8 +86,6 @@ function planStructure(editor:EditorSession,doc:BoardDocument,name:StructureOper
   if(editor.isLocked(id)||hidden.has(id))reject("CONFLICT","The target is locked or hidden: " + id);
   if(name==="addDownstream"){
     if(item.kind!=="shape")reject("INVALID","Downstream source must be a shape");
-    const group=op.group===undefined?undefined:string(op.group,"group ID");
-    if(flowGroupOf(doc,id)!==group)reject("CONFLICT","Specify the source node's current group ID");
     const occupiedId=(candidate:string)=>Object.hasOwn(doc.objects,candidate)||Object.hasOwn(doc.assets,candidate)
       ||Object.hasOwn(doc.flowGroups?.members??{},candidate);
     const nodeId=newId(op.nodeId,"node",occupiedId);
@@ -137,12 +139,21 @@ const arrangeArguments={
   command:{type:"string",enum:arrangeCommands},
   ids:{type:"array",minItems:1,uniqueItems:true,items:{type:"string",minLength:1}},
   group:{type:"string",minLength:1},
+  gap:{type:"integer",minimum:0},
 };
 export const arrangeSchema={
   type:"object",additionalProperties:false,required:["op","command","ids"],
   properties:{op:{const:"arrange"},...arrangeArguments},
 };
 export const contentOperationDetails={
+  groupObjects:{required:["groupId","members"],limits:"Create a new group from at least two sibling object or subgroup IDs. Other groups are preserved. Omit sections and bound lines.",
+    example:{op:"groupObjects",groupId:"media",members:["demo","notes"]}},
+  ungroup:{required:["groupId"],limits:"Dissolve only the named group, preserving child groups and their geometry.",example:{op:"ungroup",groupId:"media"}},
+  transformGroup:{required:["groupId"],optional:["scale","degrees","dx","dy"],limits:"Apply a relative uniform scale and clockwise degrees around the current bounds center, then translate by integer world units. Refuses protected members.",
+    example:{op:"transformGroup",groupId:"media",scale:1.25,degrees:15,dx:40,dy:0}},
+  addImage:{required:["assetId","base64","value"],limits:"Raw Base64, no data URL. Use a complete image or regular shape with the same assetId. GIF, animated WebP and AVIF retain original bytes. Max 8 MiB and 24 MP per image, 48 MiB total assets."},
+  addAttachment:{required:["assetId","base64","value"],limits:"Raw Base64. value requires id, kind:attachment, matching assetId, at and name including extension. Omit width, height and rotation for workbench defaults. Max 48 MiB total assets."},
+  topic:{required:["id","topicId","fields"],optional:["group"],limits:"Supply the immediate group of a grouped map. Use date YYYY-MM-DD or null to clear. Use note:null to remove a note. Nested fields replace the entire previous field."},
   setLocked:{required:["ids","locked"],limits:"One operation per batch. Explicit object IDs only. Saved in the project, independent of temporary session locks.",
     example:{op:"setLocked",ids:["reference"],locked:true}},
   groups:{required:["members"],limits:"Replace all groups. Each row contains at least two objects or subgroups. A member has at most one parent. Bound lines are implicit. Sections stay separate.",
@@ -150,7 +161,7 @@ export const contentOperationDetails={
   card:{required:["id","kind","x","y","text"],optional:["width","fill"],kind:["sticky","markdown"],
     limits:"Top-left integer world coordinates. Width >= 84 for sticky or 160 for markdown. Height fits content. Use #RRGGBB or transparent (sticky only).",
     example:{op:"card",id:"reference",kind:"sticky",x:0,y:0,fill:"transparent",text:"https://example.org"}},
-  setTopicCompletion:{required:["id","topicId","completed"],
+  setTopicCompletion:{required:["id","topicId","completed"],optional:["group"],
     limits:"Set a leaf, an entire branch including folded descendants, or the whole map at its root. Read effective completed via context.",
     example:{op:"setTopicCompletion",id:"map",topicId:"task",completed:true}},
 };
@@ -160,10 +171,11 @@ export const operationFields = {
   mindmap:["id","x","y","markdown","rootId","layout"],
   flowchart:["origin","mermaid","graph"],
   arrange:Object.keys(arrangeArguments),
+  groupObjects:["groupId","members"],ungroup:["groupId"],transformGroup:["groupId","scale","degrees","dx","dy"],
   create: ["value"], update: ["id", "fields", "group"], remove: ["id", "group"],
   topic: ["id", "topicId", "fields","group"], cell: ["id", "row", "col", "text","group"], order: ["ids"], groups: ["members"], setLocked:["ids","locked"], theme: ["theme"],
-  addImage: ["assetId", "base64", "value"],
-  layoutFlow: ["ids", "group"], moveTopic: ["id", "topicId", "targetId", "place", "side"],
+  addImage: ["assetId", "base64", "value"], addAttachment:["assetId","base64","value"],
+  layoutFlow: ["ids", "group"], moveTopic: ["id", "topicId", "targetId", "place", "side","group"],
 };
 function selectedObjectIds(doc:BoardDocument,op:Record<string,unknown>) {
   if (!Array.isArray(op.ids) || !op.ids.length) reject("INVALID",op.op+" requires object IDs");
@@ -179,12 +191,14 @@ function selectedObjectIds(doc:BoardDocument,op:Record<string,unknown>) {
 function planIdArrangement(editor:EditorSession,doc:BoardDocument,op:Record<string,unknown>) {
   const command=op.command;
   if(!isArrangeCommand(command))reject("INVALID","Unknown arrange command; see capabilities");
+  if(op.gap!==undefined&&(!command.startsWith("distribute-")||typeof op.gap!=="number"||!Number.isSafeInteger(op.gap)||op.gap<0))
+    reject("INVALID","Expected a nonnegative integer gap with distribute-x or distribute-y");
   const {ids,group}=selectedObjectIds(doc,op);
   const hiddenIds=editor.hiddenIdsFor(doc);
   for(const id of ids)if(hiddenIds.has(id))reject("CONFLICT","Cannot select a hidden layer: "+id);
   const selectedIds=editor.visibleSelection(ids,group,doc);
   const plan=planArrange({doc,selectedIds,editingGroup:group,hiddenIds,busy:editor.busy,
-    selectionLocked:editor.anyLocked(selectedIds),permitsOrder:order=>editor.permitsOrder(order,doc)},command);
+    selectionLocked:editor.anyLocked(selectedIds),permitsOrder:order=>editor.permitsOrder(order,doc)},command,op.gap as number|undefined);
   if(plan.kind==="refused")reject("CONFLICT",plan.message);
   let changedIds:string[]=[];
   if(plan.kind==="move"){
@@ -208,19 +222,25 @@ function planSelectedFlow(editor:EditorSession, doc:BoardDocument, op:Record<str
   if (plan.state === "refused") reject("CONFLICT",plan.message);
   return plan.state === "planned" ? plan.nodes : [];
 }
-function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boolean,imageFiles?:ReadonlyMap<number,Uint8Array>) {
+function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boolean,assetFiles?:ReadonlyMap<number,Uint8Array>) {
   const doc = editor.doc;
   if (!Array.isArray(input) || !input.length || input.length > 1000) reject("INVALID", "A batch requires 1–1000 operations");
   const objects = new Map(Object.entries(doc.objects));
-  const patches: Patch[] = [], images: AssetPayload[] = [];
+  const patches: Patch[] = [], assets: AssetPayload[] = [];
+  let remainingBytes=MAX_TOTAL_ASSET_BYTES;
   const released = new Set<string>();
   const results:OperationResult[]=[];
   // Derived operations read a validated, private snapshot of all prior operations in this batch.
-  let staged = editor.history, stagedCount = 0;
+  let staged = editor.history, stagedCount = 0, pendingGroups=false;
+  function setGroups(members:GroupMembers){
+    patches.push({op:"setFlowGroups",members});
+    pendingGroups=true;
+  }
   function stagedDocument() {
     if (stagedCount < patches.length) {
       staged = dispatch(staged,{label:"CLI",patches:patches.slice(stagedCount)}).state;
       stagedCount = patches.length;
+      pendingGroups=false;
     }
     return staged.doc;
   }
@@ -233,6 +253,50 @@ function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boole
     const op = record(raw), name = string(op.op, "op") as keyof typeof operationFields;
     if (!Object.hasOwn(operationFields, name)) reject("INVALID", "Unknown operation: " + name);
     keys(op, ["op", ...operationFields[name]]);
+    if(["update","remove","topic","cell","moveTopic"].includes(name)||Object.hasOwn(structureFields,name)){
+      const group=flowGroupOf(pendingGroups?stagedDocument():staged.doc,string(op.id,"object ID"));
+      if(group!==op.group)reject("CONFLICT","Member edits require the current group ID: "+(group??"(none)"));
+    }
+    if(name==="groupObjects"||name==="ungroup"||name==="transformGroup"){
+      const current=stagedDocument(),rows=current.flowGroups?.members??{},groupId=string(op.groupId,"group ID");
+      if(name==="groupObjects"){
+        newId(groupId,"group",key=>Object.hasOwn(rows,key)||!!objectById(current,key)||Object.hasOwn(current.assets,key));
+        if(!Array.isArray(op.members)||op.members.length<2||new Set(op.members).size!==op.members.length)
+          reject("INVALID","Expected at least two distinct sibling IDs");
+        const members=op.members.map(key=>string(key,"member ID")),parent=flowGroupOf(current,members[0]);
+        for(const key of members){
+          const item=objectById(current,key);
+          if(!item&&!Object.hasOwn(rows,key))reject("NOT_FOUND","Unknown object or subgroup: "+key);
+          if(item?.kind==="section"||item?.kind==="connector"&&(item.from.kind!=="free"||item.to.kind!=="free"))
+            reject("INVALID","Sections and bound lines cannot be explicit members");
+          if(flowGroupOf(current,key)!==parent)reject("CONFLICT","Group members must have the same direct parent");
+        }
+        setGroups(groupedMembers(current,groupId,members,parent));return;
+      }
+      if(!Object.hasOwn(rows,groupId))reject("NOT_FOUND","Unknown group: "+groupId);
+      if(name==="ungroup"){
+        setGroups(dissolvedMembers(current,[groupId]));return;
+      }
+      const {scale=1,degrees=0,dx=0,dy=0}=op,ids=groupUnit(current,groupId),hidden=editor.hiddenIdsFor(current);
+      const geometry=new GroupGeometry(current,ids);
+      if(typeof scale!=="number"||!Number.isFinite(scale)||scale<geometry.min||scale>geometry.max||
+        typeof degrees!=="number"||!Number.isFinite(degrees)||!Number.isSafeInteger(dx)||!Number.isSafeInteger(dy))
+        reject("INVALID","Invalid group scale, degrees or translation");
+      const rotation=degrees%360*Math.PI/180;
+      const affected=rotation||scale!==1?[...ids,...geometry.related]:ids;
+      if(editor.anyLocked(affected)||affected.some(id=>hidden.has(id)))reject("CONFLICT","Group or related line is locked or hidden");
+      const delta={x:dx as number,y:dy as number};
+      let changed;
+      if(rotation||scale!==1){
+        const box=new SceneProjection(current).selectedBounds(ids);
+        if(!box)reject("CONFLICT","Group has no measurable bounds");
+        const pivot={x:(box.min.x+box.max.x)/2,y:(box.min.y+box.max.y)/2};
+        changed=geometry.apply(similarity({x:pivot.x+delta.x,y:pivot.y+delta.y},rotation,scale,pivot));
+        if(!changed)reject("CONFLICT","Group geometry cannot be transformed");
+      }else changed=moveObjects(planMove(current,ids),delta);
+      for(const item of changed.values())put(item);
+      results.push({index,op:name,groupId,changedIds:[...changed.keys()]});return;
+    }
     if(name==="setLocked"){
       if(input.length!==1||typeof op.locked!=="boolean")reject("INVALID","Use a single setLocked operation with a boolean locked");
       const {ids}=selectedObjectIds(doc,op),next=new Set(doc.layerLocks?.ids);
@@ -248,7 +312,7 @@ function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boole
       if(fill!==undefined&&(typeof fill!=="string"||!(/^#[0-9a-f]{6}$/i.test(fill)||kind==="sticky"&&fill==="transparent")))
         reject("INVALID","Expected #RRGGBB or transparent for a sticky");
       const id=newId(string(op.id,"card ID"),"card",key=>objects.has(key)||Object.hasOwn(doc.assets,key)||
-        images.some(image=>image.meta.id===key)||Object.hasOwn(doc.flowGroups?.members??{},key));
+        assets.some(asset=>asset.meta.id===key)||Object.hasOwn(doc.flowGroups?.members??{},key));
       const card={...newCard(kind,{x:x as number,y:y as number},text,fill,width),id};
       put(card);
       results.push({index,op:name,id,width:card.width,height:card.height});
@@ -302,18 +366,30 @@ function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boole
       if (next !== map) put(next);
       return;
     }
-    if (name === "create" || name === "addImage") {
-      const value = record(op.value), id = string(value.id, "object ID");
+    if (name === "create" || name === "addImage" || name === "addAttachment") {
+      let value = record(op.value);
+      const id = string(value.id, "object ID");
       if (objects.has(id)) reject("INVALID", "Object already exists: " + id);
-      if (name === "addImage") {
-        const assetId = string(op.assetId, "assetId"), local = imageFiles?.get(index);
-        const data=local===undefined?string(op.base64,"base64"):"";
-        if ((value.kind !== "image" && value.kind !== "shape") || value.assetId !== assetId || data.length > Math.ceil(MAX_IMAGE_BYTES/3)*4)
-          reject("INVALID", "Image reference or byte length is invalid");
-        const bytes = local??Uint8Array.from(atob(data), c => c.charCodeAt(0));
-        const {width, height, mime} = inspectImage(bytes);
-        const meta = {id:assetId, pixelWidth:width, pixelHeight:height, mime};
-        images.push({meta, bytes}); patches.push({op:"putAsset", value:meta});
+      if (name !== "create") {
+        const assetId = string(op.assetId, "assetId"), local = assetFiles?.get(index);
+        const image=name==="addImage",limit=image?Math.min(remainingBytes,MAX_IMAGE_BYTES):remainingBytes;
+        if (value.assetId!==assetId||(image?value.kind!=="image"&&value.kind!=="shape":value.kind!=="attachment"||!validAttachmentName(value.name)))
+          reject("INVALID","Expected a matching assetId and "+(image?"image or shape":"attachment with a valid filename"));
+        if(Object.hasOwn(doc.assets,assetId)||assets.some(item=>item.meta.id===assetId))reject("CONFLICT","Asset already exists: "+assetId);
+        const data=local!==undefined?"":op.base64;
+        if(typeof data!=="string"||data.length>Math.ceil(limit/3)*4)reject("INVALID","Invalid or oversized Base64 asset");
+        const bytes=local??(typeof Uint8Array.fromBase64==="function"?Uint8Array.fromBase64(data):Uint8Array.from(atob(data),c=>c.charCodeAt(0)));
+        if(bytes.length>limit)reject("TOO_LARGE","Asset exceeds the image or batch limit");
+        remainingBytes-=bytes.length;
+        let meta:AssetPayload["meta"];
+        if(image){
+          const {width,height,mime}=inspectImage(bytes);
+          meta={id:assetId,pixelWidth:width,pixelHeight:height,mime};
+        }else{
+          meta={id:assetId,mime:FILE_ASSET_MIME,byteLength:bytes.length};
+          value={...fileFrame(value.name as string,bytes.length),...value};
+        }
+        assets.push({meta,bytes});patches.push({op:"putAsset",value:meta});
       }
       put(value as BoardObject); return;
     }
@@ -321,13 +397,11 @@ function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boole
       if (!Array.isArray(op.ids)) reject("INVALID", "Expected order.ids");
       patches.push({op:"setOrder", ids:op.ids}); return;
     }
-    if (name === "groups") { patches.push({op:"setFlowGroups", members:record(op.members) as Record<string,string[]>}); return; }
+    if (name === "groups") { setGroups(record(op.members) as GroupMembers);return; }
     if (name === "theme") { patches.push({op:"setTheme", theme:string(op.theme,"theme")}); return; }
     const id = string(op.id, "object ID"), current = objects.get(id);
     if (!current) reject("NOT_FOUND", "Unknown object: " + id);
     if(editor.isLocked(id)||editor.isHidden(id))reject("CONFLICT","The target is locked or hidden: "+id);
-    const group = flowGroupOf(doc, id);
-    if (group !== op.group) reject("CONFLICT", "Member edits require the current group ID: " + (group ?? "(none)"));
     if (name === "remove") {
       if(detachEdgesOnRemove){
         for(const patch of removedEndpointPatches(stagedDocument(),new Set([id]))){
@@ -356,9 +430,15 @@ function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boole
     if (name === "topic") {
       const topicId = string(op.topicId, "topicId");
       if (current.kind !== "mindmap" || !Object.hasOwn(current.topics, topicId)) reject("NOT_FOUND", "Unknown map/topic");
-      const topic: Topic = {...current.topics[topicId], ...fields};
-      put({...current, topics:{...current.topics, [topicId]:topic}});
-    } else put({...current, ...fields} as BoardObject);
+      const topic = {...current.topics[topicId], ...fields} as Record<string,unknown>;
+      if(fields.date===null)delete topic.date;
+      if(fields.note===null)delete topic.note;
+      put({...current, topics:{...current.topics, [topicId]:topic as Topic}});
+    } else {
+      const next={...current,...fields};
+      if(fields.note===null&&(next.kind==="shape"||next.kind==="connector"))delete next.note;
+      put(next as BoardObject);
+    }
   }
   for(const [index,raw] of input.entries()){
     try{planOperation(raw,index);}catch(error){
@@ -370,7 +450,7 @@ function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boole
     for (const item of objects.values()){const asset=objectAssetId(item);if(asset)released.delete(asset);}
     for (const id of released) patches.push({op:"removeAsset",id});
   }
-  return {patches, images, results};
+  return {patches, assets, results};
 }
 
 export function readBoard(doc: BoardDocument, query: Record<string, unknown> = {}) {
@@ -388,14 +468,14 @@ export function readBoard(doc: BoardDocument, query: Record<string, unknown> = {
   return {id:map.id, rootId:map.rootId, topics:rows};
 }
 export function executeBatch(editor: EditorSession, vault: AssetVault, operations: unknown, label = "CLI 批量编辑",
-  options:{detachEdgesOnRemove?:boolean;imageFiles?:ReadonlyMap<number,Uint8Array>}={}) {
-  const {patches, images, results} = prepare(editor, operations,Boolean(options.detachEdgesOnRemove),options.imageFiles);
+  options:{detachEdgesOnRemove?:boolean;assetFiles?:ReadonlyMap<number,Uint8Array>}={}) {
+  const {patches, assets, results} = prepare(editor, operations,Boolean(options.detachEdgesOnRemove),options.assetFiles);
   const tx = {label, patches};
   let retainAssets=false;
   try{
     const result=editor.commitBatchEdit(tx,editor.generation,()=>{
       retainAssets=true;
-      for(const item of images)vault.add(item);
+      for(const item of assets)vault.add(item);
     });
     if(result==="conflict")reject("CONFLICT","The editor is busy or the edit touches protected layers");
     return {changed:result==="committed",results};

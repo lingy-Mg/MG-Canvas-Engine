@@ -133,6 +133,17 @@ def file_engine(cli, repo):
     raise ValueError("File editing requires a desktop CLI with 'apply --file', or --repo pointing to the software source with Node dependencies installed.")
 
 
+def preferred_source():
+    # An optional, machine-local choice for a copied skill. Never take this path from a board or cwd.
+    config = HERE.parent / "local-repo.txt"
+    if not config.is_file() or (HERE.parent / "mgcanvas.exe").is_file():
+        return None
+    root = Path(config.read_text(encoding="utf-8-sig").strip())
+    if not root.is_absolute() or not (root / "scripts" / "mgcanvas.mjs").is_file():
+        raise ValueError(f"Update {config} with an absolute source directory, or use --cli or --repo.")
+    return str(root)
+
+
 def verify_file(engine, path, desktop_cli):
     args = ["verify", "--file", path]
     validator = str(engine[-1])
@@ -278,7 +289,7 @@ def main():
     lookup.add_argument("--map")
     lookup.add_argument("--id", help="Read a complete native object")
     lookup.add_argument("--query", help="Search topics, labels, cells and endpoints")
-    inspect.add_argument("--kind", help="Filter context rows by kind, e.g. topic, shape or cell. May combine with --query.")
+    inspect.add_argument("--kind", help="Filter context rows, e.g. group, image, attachment, topic, shape or cell. May combine with --query.")
     inspect.add_argument("--branch")
     inspect.add_argument("--offset", type=int, default=0)
     inspect.add_argument("--limit", type=int, default=80)
@@ -328,7 +339,8 @@ def main():
                     print("新版 ZIP 工程请使用 0.2.20 或更新的桌面渲染器，可用 --cli 指定其路径。", file=sys.stderr)
             raise
     else:
-        engine, native = file_engine(cli, args.repo)
+        repo = args.repo or (None if args.cli else preferred_source())
+        engine, native = file_engine(cli, repo)
         if args.command == "tools":
             info = capabilities(engine, native)
             catalog = info["operations"]
@@ -338,7 +350,10 @@ def main():
             if args.op and args.op not in catalog:
                 parser.error("Unknown operation: " + args.op)
             report = {"operations": {args.op:catalog[args.op]} if args.op else list(catalog),
-                      "backend":str(engine[-1]), "imageImport": image_import, "pngRegion": region_mode(cli)}
+                      "backend":str(engine[-1]), "imageImport": image_import, "pngRegion": region_mode(cli),
+                      "attachmentImport":"path" if "addAttachmentFile" in catalog else "base64" if "addAttachment" in catalog else None}
+            if not args.op:
+                report["inspectKinds"] = info.get("read", {}).get("properties", {}).get("kind", {}).get("enum")
             if args.op and args.op in info.get("operationDetails", {}):
                 report["details"] = info["operationDetails"][args.op]
         elif args.command == "new":
@@ -356,6 +371,8 @@ def main():
                     report = apply_operations(engine, native, staged, report["revision"], ops)
             report["path"] = str(args.file.resolve())
         elif args.command == "inspect":
+            if args.offset < 0 or not 1 <= args.limit <= 100:
+                parser.error("--offset must be nonnegative and --limit must be 1–100")
             if args.branch and args.map is None:
                 parser.error("--branch requires --map")
             if args.kind and (args.id or args.map):

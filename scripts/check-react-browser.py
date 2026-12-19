@@ -1923,6 +1923,8 @@ def verify_windows_file_center(page):
     expect(center.get_by_role("button", name="复制示例提示词")).to_be_enabled()
     center.get_by_role("button", name="复制建图提示词").click()
     assert "examples/review-ops.json" in page.evaluate("navigator.clipboard.readText()")
+    center.get_by_role("button", name="复制素材提示词").click()
+    assert "GIF 和 PDF" in page.evaluate("navigator.clipboard.readText()")
     center.get_by_role("button", name="复制完整指南链接").click()
     assert page.evaluate("navigator.clipboard.readText()").endswith("/docs/AI-CLI.md")
     page.set_viewport_size(size)

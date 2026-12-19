@@ -114,6 +114,29 @@ export function groupableNodes(doc:BoardDocument,ids:readonly Id[],scope?:Id):Id
   return [...nodes];
 }
 
+/** Preserve sibling order and unrelated groups when editing one level. */
+export function groupedMembers(doc:BoardDocument,id:Id,nodes:readonly Id[],parent?:Id):GroupMembers{
+  const members={...doc.flowGroups?.members};
+  if(parent){
+    const grouped=new Set(nodes),row:Id[]=[];
+    let inserted=false;
+    for(const child of members[parent]){
+      if(!grouped.has(child))row.push(child);
+      else if(!inserted){row.push(id);inserted=true;}
+    }
+    members[parent]=row;
+  }
+  members[id]=nodes;
+  return members;
+}
+export function dissolvedMembers(doc:BoardDocument,groups:readonly Id[]):GroupMembers{
+  const members={...doc.flowGroups!.members};
+  const parent=flowGroupOf(doc,groups[0]),dissolved=new Set(groups);
+  if(parent)members[parent]=members[parent].flatMap(id=>dissolved.has(id)?members[id]:[id]);
+  for(const group of groups)delete members[group];
+  return members;
+}
+
 /** Delete empty groups and promote the sole surviving child in its original slot.
  * The input is the already validated, bounded tree, never untrusted patch data. */
 export function pruneGroups(rows:GroupMembers,objects:BoardDocument["objects"]):GroupMembers{

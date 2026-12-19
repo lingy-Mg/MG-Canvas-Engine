@@ -1,6 +1,7 @@
 import {isImageAsset,objectById} from "../core/document.ts";
 import type {BoardDocument,BoardObject,Id} from "../core/document.ts";
-import {flowGroupOf} from "../core/flow-groups.ts";
+import {flowGroupOf,groupUnit} from "../core/flow-groups.ts";
+import {filePreview,previewFormat} from "./file-preview.ts";
 import {walkTopics} from "../core/topic-tree.ts";
 import {completedTopicIds} from "./mindmap-completion.ts";
 import {reject} from "./board-commands.ts";
@@ -9,7 +10,7 @@ import {DEFAULT_SECTION_TITLE} from "../core/section.ts";
 
 export const CONTEXT_FORMAT="mgcanvas-context/1";
 const TEXT_LIMIT=512;
-export type ContextKind=BoardObject["kind"]|"topic"|"cell";
+export type ContextKind=BoardObject["kind"]|"topic"|"cell"|"group";
 export type ContextQuery={ids?:readonly Id[];kind?:ContextKind;query?:string;offset?:number;limit?:number};
 type Entry={kind:ContextKind;id:Id;topicId?:Id;text?:string}&Record<string,unknown>;
 
@@ -29,13 +30,23 @@ function objectEntry(doc:BoardDocument,item:BoardObject):Entry{
     }
     case "attachment":{
       const asset=doc.assets[item.assetId];
-      return {...base,text:item.name,assetId:item.assetId,...(!isImageAsset(asset)?{byteLength:asset.byteLength}:{})};
+      return {...base,text:item.name,assetId:item.assetId,width:item.width,height:item.height,
+        previewFormat:previewFormat(item.name)??null,previewFrame:Boolean(filePreview(item)),
+        ...(!isImageAsset(asset)?{byteLength:asset.byteLength}:{})};
     }
     default:return base;
   }
 }
 
 function* contextEntries(doc:BoardDocument,ids:readonly Id[],kind:ContextKind|undefined):Generator<Entry>{
+  if(kind==="group"){
+    const locked=new Set(doc.layerLocks?.ids);
+    for(const id of ids){
+      const group=flowGroupOf(doc,id),objectIds=groupUnit(doc,id);
+      yield {kind,id,...(group?{group}:{}),members:doc.flowGroups!.members[id],objectIds,lockedIds:objectIds.filter(key=>locked.has(key))};
+    }
+    return;
+  }
   for(const id of ids){
     const item=doc.objects[id];
     if(!kind||kind===item.kind)yield objectEntry(doc,item);
@@ -56,7 +67,11 @@ function* contextEntries(doc:BoardDocument,ids:readonly Id[],kind:ContextKind|un
 }
 
 export function readBoardContext(doc:BoardDocument,{ids,kind,query,offset=0,limit=20}:ContextQuery,title?:string){
-  for(const id of ids??[])if(!objectById(doc,id))reject("NOT_FOUND","Unknown object ID: "+id);
+  if(kind==="group"){
+    const groups=doc.flowGroups?.members??{};
+    for(const id of ids??[])if(!Object.hasOwn(groups,id))reject("NOT_FOUND","Unknown group ID: "+id);
+    ids??=Object.keys(groups);
+  }else for(const id of ids??[])if(!objectById(doc,id))reject("NOT_FOUND","Unknown object ID: "+id);
   const needle=query?.trim().normalize("NFC");
   const pattern=needle&&new RegExp(needle.replace(/[.*+?^${}()|[\]\\]/g,"\\$&"),"iu");
   const entries:Entry[]=[];
@@ -75,6 +90,11 @@ export function readBoardContext(doc:BoardDocument,{ids,kind,query,offset=0,limi
   if(doc.layerLocks){
     const locked=new Set(doc.layerLocks.ids);
     for(const entry of entries)if(locked.has(entry.id))entry.savedLock=true;
+  }
+  if(doc.flowGroups)for(const entry of entries){
+    if(entry.kind!=="topic"&&entry.kind!=="cell")continue;
+    const group=flowGroupOf(doc,entry.id);
+    if(group)entry.group=group;
   }
   return {format:CONTEXT_FORMAT,board:{id:doc.id,title:title&&graphemePrefix(title,TEXT_LIMIT),schemaVersion:doc.schemaVersion,objectCount:doc.order.length},
     offset,nextOffset,entries};

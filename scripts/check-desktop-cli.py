@@ -85,6 +85,8 @@ def verify(cli, gui, directory, check_png):
         capabilities = command("disk-tools")
         assert "elementNotes" in capabilities["project"]["features"]
         assert capabilities["operations"]["addImageFile"] == ["assetId", "path", "value"]
+        assert capabilities["operations"]["addAttachmentFile"] == ["assetId", "path", "value"]
+        assert "group" in capabilities["read"]["properties"]["kind"]["enum"]
         for name in ("card", "setTopicCompletion"):
             assert capabilities["operationDetails"][name]["example"]["op"] == name
         sample = ROOT / "skills/mg-canvas-diagrams/examples/review-ops.json"
@@ -94,6 +96,15 @@ def verify(cli, gui, directory, check_png):
             "baseRevision": seed["revision"], "operationId": "review", "operations": json.loads(sample.read_bytes())})
         tasks = command("read", "--file", review, "--stdin", payload={"detail":"context", "kind":"topic"})
         assert {row["topicId"] for row in tasks["entries"] if row["completed"]} == {"reopen", "qa"}
+        original = directory / "验收清单.csv"
+        original.write_bytes("项目,状态\n验收,通过".encode())
+        command("apply", "--file", review, "--batch", "-", payload={
+            "baseRevision": tasks["revision"], "operationId": "media", "operations": [
+                {"op": "addAttachmentFile", "path": original.name, "assetId": "report",
+                 "value": {"kind": "attachment", "id": "file", "assetId": "report", "at": {"x": 1100, "y": 0}}},
+                {"op": "groupObjects", "groupId": "pair", "members": ["file", "link"]}]})
+        row, = command("read", "--file", review, "--stdin", payload={"detail":"context", "kind":"attachment"})["entries"]
+        assert row["text"] == original.name and row["group"] == "pair" and row["previewFrame"] and row["previewFormat"] == "csv"
         assert capabilities["png"]["region"] is True
         field_board = directory / "备注诊断.mgcanvas"
         manifest = {"format": "mg-canvas.project", "version": 3, "id": "diagnostics", "objects": [

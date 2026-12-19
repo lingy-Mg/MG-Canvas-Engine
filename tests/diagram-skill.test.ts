@@ -6,14 +6,141 @@ import {join} from "node:path";
 import {test} from "node:test";
 import {fileURLToPath} from "node:url";
 import {AssetVault} from "../features/image-assets.ts";
+import {shapePreset} from "../features/flow.ts";
 import {readProjectInput, encodeProjectArchive} from "../platform/project-archive.ts";
 import {decodeProject, encodeProject} from "../platform/project.ts";
-import {png} from "./fixtures/images.ts";
+import {animatedGif,animatedWebp,animatedAvif,png} from "./fixtures/images.ts";
+import {canvasToolDefinitions} from "../platform/canvas-tools.ts";
+import {validateToolInput} from "../platform/canvas-tool-input.ts";
 import {runDiskTool} from "../app/desktop-disk-tools.ts";
 import {DocumentValidationError} from "../core/document.ts";
 
 const examples = fileURLToPath(new URL("../skills/mg-canvas-diagrams/examples/", import.meta.url));
 const attachment = Buffer.from([3, 17, 255, 0]);
+
+test("disk operation catalogs, examples, live schemas and the skill index stay in sync",async()=>{
+  const {report}=await runDiskTool("tools",{},new Uint8Array());
+  const node=JSON.parse(spawnSync(process.execPath,["scripts/mgcanvas.mjs","capabilities"],{encoding:"utf8",windowsHide:true}).stdout);
+  assert.deepEqual(report.operations,node.operations);
+  const schema=canvasToolDefinitions.find(t=>t.name==="canvas_edit")!.inputSchema;
+  const live=schema.properties!.operations.items!.oneOf!.map(s=>s.properties!.op.const!);
+  const index=readFileSync(join(examples,"../references/operations.md"),"utf8");
+  for(const op of Object.keys(node.operations)){
+    const details=node.operationDetails[op];
+    assert.deepEqual(details,(report.operationDetails as Record<string,unknown>)[op]);
+    assert.equal(details.example.op,op);
+    assert.deepEqual([...details.required,...details.optional??[]].sort(),[...node.operations[op]].sort(),op);
+    for(const field of details.required)assert.ok(Object.hasOwn(details.example,field),op+"."+field);
+    for(const field of Object.keys(details.example))assert.ok(field==="op"||node.operations[op].includes(field),op+"."+field);
+    assert.ok(index.includes("`"+op+"`"),op);
+    if(!["addImageFile","addAttachmentFile","flowchart"].includes(op)){
+      assert.ok(live.includes(op),op);
+      validateToolInput(schema,{baseRevision:"revision",operationId:"sample",operations:[details.example]});
+    }
+  }
+  for(const op of [...live,...canvasToolDefinitions.map(t=>t.name)])assert.ok(index.includes("`"+op+"`"),op);
+  const [example,drawing]=[...index.matchAll(/```json\r?\n([\s\S]+?)```/g)].map(match=>JSON.parse(match[1]));
+  const initial=await runDiskTool("new",{},new Uint8Array());
+  const sample=await runDiskTool("apply",{arguments:{operationId:"example",baseRevision:"rev",operations:example}},await initial.output!.bytes());
+  const {document}=await readProjectInput(sample.output!);
+  assert.ok(document.objects.list.kind==="table"&&document.objects.list.cells[1][1].text==="齐全");
+  const shapes=await runDiskTool("apply",{arguments:{operationId:"drawing",baseRevision:"rev",operations:drawing}},await initial.output!.bytes());
+  assert.deepEqual((await readProjectInput(shapes.output!)).document.order,["start","target","delivery","check"]);
+});
+
+test("every advertised disk example runs against its prerequisite objects and survives reopening",async()=>{
+  const {report}=await runDiskTool("tools",{},new Uint8Array());
+  const details=report.operationDetails as Record<string,{example:Record<string,unknown>}>;
+  const exercised=new Set<string>();
+  const operation=(name:string)=>{exercised.add(name);return details[name].example;};
+  const empty=await (await runDiskTool("new",{},new Uint8Array())).output!.bytes();
+  async function apply(steps:(string|Record<string,unknown>)[],input=empty){
+    const operations=steps.map(step=>typeof step==="string"?operation(step):step);
+    const {output}=await runDiskTool("apply",{arguments:{operationId:"example",baseRevision:"rev",operations}},input,
+      async i=>operations[i].op==="addImageFile"?Buffer.from(animatedGif,"base64"):attachment);
+    const bytes=await output!.bytes();
+    assert.equal((await runDiskTool("verify",{},bytes)).report.verified,true);
+    return bytes;
+  }
+  const media=await apply(["create","addImageFile","addAttachmentFile","order","groupObjects","update","transformGroup"]);
+  await apply(["ungroup"],media);
+  await apply(["remove"],media);
+  const cards=await apply(["card",{...details.card.example,id:"picture",x:320},"groups","addImage","addAttachment","theme"]);
+  await apply(["setLocked"],cards);
+  const map=await apply(["mindmap","addTopic",{...details.addTopic.example,newId:"prep",text:"准备"},
+    "moveTopic","topic","setBranchSide","setTopicCompletion","setMapLayout"]);
+  await apply(["deleteTopic"],map);
+  await apply(["flowchart"]);
+  await apply([{op:"create",value:shapePreset("process",{x:0,y:0},"start")},"addDownstream","arrange","layoutFlow"]);
+  await apply([{op:"create",value:{id:"table",kind:"table",at:{x:0,y:0},width:300,height:60,rotation:0,
+    cells:[[{text:"任务"},{text:"状态"}]]}},"cell"]);
+  assert.deepEqual([...exercised].sort(),Object.keys(details).sort());
+});
+
+test("skill creates a grouped GIF and CSV, locks the expanded group, checks frames and extracts unchanged originals",t=>{
+  const folder=mkdtempSync(join(tmpdir(),"mg-media-"));
+  t.after(()=>rmSync(folder,{recursive:true,force:true}));
+  const board=join(folder,"交付.mgcanvas"),batch=join(folder,"ops.json"),gif=Buffer.from(animatedGif,"base64"),csv=Buffer.from("项目,状态\n复查,完成");
+  const sample=JSON.parse(readFileSync(join(examples,"media-ops.json"),"utf8"));
+  for(const op of sample)if(op.path)op.path=join(folder,op.path);
+  writeFileSync(join(folder,"demo.gif"),gif);
+  writeFileSync(join(folder,"清单.csv"),csv);
+  writeFileSync(batch,JSON.stringify(sample));
+  const tool=(...args:string[])=>run("mgcanvas.py","--repo",join(examples,"../../.."),...args);
+  const invoke=(...args:string[])=>{
+    const result=tool(...args);
+    assert.equal(result.status,0,result.stderr);
+    return JSON.parse(result.stdout);
+  };
+  assert.equal(invoke("tools","--op","addAttachmentFile").attachmentImport,"path");
+  const created=invoke("new",board,"--ops",batch);
+  const group=invoke("inspect",board,"--kind","group","--query","materials","--rev",created.revision).entries[0];
+  assert.deepEqual(group.members,["illustration","notes"]);
+  assert.deepEqual(group.objectIds,["caption","demo","notes"]);
+  const row=invoke("inspect",board,"--kind","attachment").entries[0];
+  assert.deepEqual([row.text,row.group,row.width,row.height,row.previewFormat,row.previewFrame],["清单.csv","materials",520,410,"csv",true]);
+  writeFileSync(batch,JSON.stringify([{op:"setLocked",ids:group.objectIds,locked:true}]));
+  const locked=invoke("apply",board,"--rev",created.revision,"--ops",batch);
+  const layers=tool("read",board,"--layers");
+  assert.equal(layers.status,0,layers.stderr);
+  assert.match(layers.stdout,/group \[materials\] · illustration, notes/);
+  assert.match(layers.stdout,/image \[demo\] · savedLock/);
+  const verify=invoke("verify",board);
+  assert.equal(verify.revision,locked.revision);
+  assert.deepEqual(verify.animatedAssetIds,["animation"]);
+  const before=readFileSync(board);
+  writeFileSync(batch,JSON.stringify([{op:"ungroup",groupId:"materials"}]));
+  assert.equal(tool("apply",board,"--rev",locked.revision,"--ops",batch).status,3);
+  assert.deepEqual(readFileSync(board),before);
+  for(const [asset,data] of [["original",csv],["animation",gif]] as const){
+    const path=join(folder,asset);
+    assert.equal(tool("read",board,"--asset",asset,"--out",path).status,0);
+    assert.deepEqual(readFileSync(path),data);
+  }
+});
+
+test("Windows disk imports preserve media, distinguish still GIFs and report preview eligibility without promising decoding",async()=>{
+  const bytes=await (await runDiskTool("new",{},new Uint8Array())).output!.bytes();
+  const files=[animatedGif,animatedWebp,animatedAvif,"R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=="].map(data=>Buffer.from(data,"base64"));
+  const operations:Record<string,unknown>[]=files.map((_,i)=>({op:"addImageFile",path:"photo"+i,assetId:"pic"+i,
+    value:{id:"obj"+i,kind:"image",assetId:"pic"+i,at:{x:i*200,y:0},width:160,height:128,rotation:0}}));
+  for(const [i,path] of ["文件.PDF","text.txt","other.zip"].entries()){
+    operations.push({op:"addAttachmentFile",path,assetId:"file"+i,value:{id:"doc"+i,kind:"attachment",assetId:"file"+i,at:{x:0,y:300},...(i===1?{height:54}:{})}});
+    files.push(attachment);
+  }
+  const apply=()=>runDiskTool("apply",{arguments:{baseRevision:"rev",operationId:"media",operations}},bytes,async i=>files[i]);
+  const output=await (await apply()).output!.bytes();
+  const verified=(await runDiskTool("verify",{},output)).report;
+  assert.deepEqual(verified.animatedAssetIds,["pic0","pic1","pic2"]);
+  const attachments=(await runDiskTool("read",{arguments:{detail:"context",kind:"attachment"}},output)).report.entries as Record<string,unknown>[];
+  assert.deepEqual(attachments.map(a=>[a.previewFormat,a.previewFrame]),[["pdf",true],["txt",false],[null,false]]);
+  for(const [index,asset] of (await readProjectInput(output)).assets.entries())assert.deepEqual(Buffer.from(asset.bytes),files[index]);
+  const last=operations.at(-1)!;
+  for(const value of [{...last.value as object,name:"../bad.pdf"},{...last.value as object,assetId:"wrong"},{...last.value as object,kind:"image"}]){
+    operations[operations.length-1]={...last,value};
+    await assert.rejects(apply(),{code:"INVALID",operationIndex:6});
+  }
+});
 
 async function boardFiles() {
   const seed = JSON.parse(readFileSync(join(examples, "mixed-layout.mgcanvas"), "utf8"));
@@ -119,6 +246,17 @@ with patch.object(mgcanvas, "HERE", root / "examples"), \\
         assert Path(mgcanvas.installed_cli()) == bundled
     with patch.object(mgcanvas, "png_usage", side_effect=lambda path: "mgcanvas png --region X,Y,W,H" if Path(path) == desktop else ""):
         assert Path(mgcanvas.installed_cli()) == desktop
+    assert mgcanvas.preferred_source() is None
+    config = root / "local-repo.txt"
+    config.write_text(".", encoding="utf-8")
+    try:
+        mgcanvas.preferred_source()
+        raise AssertionError("unexpected cwd-based source")
+    except ValueError:
+        pass
+    repo = Path(sys.argv[1]).resolve().parents[2]
+    config.write_text(str(repo), encoding="utf-8-sig")
+    assert Path(mgcanvas.preferred_source()) == repo
 `;
   const result = runPython("-c", check, examples, folder);
   assert.equal(result.status, 0, result.stderr);

@@ -29,9 +29,9 @@ if (!$mg -or !(Test-Path -LiteralPath $mg -PathType Leaf)) { throw 'Locate the i
 | 桌面项目与图片 | `open PATH`、`export --out PATH`、`png (--active 或 --file PATH) --out PATH [--id ID] [--scale auto 或数值]`。CLI 在标准输出返回一行 JSON，通过 `ok` 与退出码检查。 |
 | 桌面 MCP stdio | 客户端配置 `mcpServers.mgcanvas.command` 为安装的 CLI 绝对路径，`args` 为 `["mcp"]`。客户端完成 MCP 初始化并用 `tools/list`、`tools/call`，后者的参数为 `{"name":"canvas_read","arguments":{"limit":1}}`。读工具结果 `structuredContent`，需要时可解析 `content` 的 JSON 文本。工具失败可见 `isError` 或 JSON-RPC `error`（桥接失败含 `error.data.code`）。 |
 
-桌面 MCP 复用同一套 `canvas_read`、`canvas_edit`、`canvas_draw_flow`、`canvas_history`、`canvas_view`。先确认实际工具 Schema。支持结构编辑的版本可在 `canvas_edit` 新建脑图、增删移动主题、设置整图布局和主分支侧别，也可改节点、连线及普通表格单元格。磁盘 `disk-tools` 另有 `create`、`addImage`、`arrange`、`layoutFlow`、`addDownstream` 等操作，磁盘修订来自磁盘读取。需要操作 `canvas_edit` 未公布的字段时，按请求使用工作台界面或在已确认的磁盘副本上处理。[磁盘工作流](project.md)
+桌面 MCP 复用同一套 `canvas_read`、`canvas_edit`、`canvas_draw_flow`、`canvas_history`、`canvas_view`。先确认实际工具 Schema。支持结构编辑的版本可在 `canvas_edit` 新建脑图、增删移动主题、设置整图布局和主分支侧别，也可改节点、连线及普通表格单元格。新版 `canvas_edit` 可用 `create`、`arrange`、`layoutFlow`、`addDownstream` 以及分组、变换和锁定操作。小型资源用 `addImage`、`addAttachment` 的原始 Base64。路径导入只用于本地磁盘工具。详见[资源与分组](media-groups.md)。需要操作 `canvas_edit` 未公布的字段时，按请求使用工作台界面或在已确认的磁盘副本上处理。[磁盘工作流](project.md)
 
-同一工程正在窗口里编辑时优先走实时工具，修改会进入工作台的撤销历史。Windows 工作台已有保存路径的画板会在停止编辑 5 秒后自动写回。立即保存可用 Ctrl+S，交付独立快照可用 `export`。后台 `apply` 成功即保存，空闲且无未保存修改的工作台会重新载入原文件。有未保存修改时，工作台保留当前画板并在保存原路径时检查磁盘冲突。打开文件或切换窗口后重新核对目标，用当前入口的修订继续。
+同一工程正在窗口里编辑时优先走实时工具，修改会进入工作台的撤销历史。Windows 工作台已有保存路径的画板会在停止编辑 5 秒后自动写回。立即保存可用 Ctrl+S，交付独立快照可用 `export`。后台 `apply` 成功即保存，在「设置 → 工程与启动」开启「监听外部文件变化」时，空闲且无未保存修改的工作台会重新载入原文件。关闭时需要另行核对或重开。托盘预热并不保证有可操作的窗口。有未保存修改时，工作台保留当前画板并在保存原路径时检查磁盘冲突。打开文件或切换窗口后重新核对目标，用当前入口的修订继续。
 
 PowerShell 传递含中文的参数可先写临时 UTF-8 文件，BOM 也受支持。下面的辅助函数可直接用于命令示例。它把 CLI 输出作为普通 JSON 读取。
 
@@ -60,14 +60,16 @@ $page = Invoke-MgTool canvas_read @{ detail='context'; kind='topic'; query='门�
 $hits = @($page.entries | Where-Object { $_.text -eq '门口屏幕' })
 if ($hits.Count -ne 1 -or $null -ne $page.nextOffset) { throw 'Refine the query to a unique topic.' }
 $hit = $hits[0]
+$edit = @{ op='topic'; id=$hit.id; topicId=$hit.topicId; fields=@{ text='门厅看板' } }
+if ($hit.group) { $edit.group = $hit.group }
 Invoke-MgTool canvas_edit @{
   baseRevision = $page.revision
   operationId = [guid]::NewGuid().ToString()
-  operations = @(@{ op='topic'; id=$hit.id; topicId=$hit.topicId; fields=@{ text='门厅看板' } })
+  operations = @($edit)
 }
 ```
 
-新版 `topic.fields` 接受 `text`、`collapsed`、`date`（YYYY-MM-DD）和 `note`（非空，最多 4000 个 UTF-16 代码单元）。用 `setTopicCompletion` 完成或重开一支。普通表格单元格用 `{"op":"cell","id":"table-id","row":1,"col":0,"text":"确认"}`，保留原样式。`canvas_view` 的 `fit` 可传 `ids` 适配目标，`locate` 传 `ids` 后保持倍率并居中，`measureIds` 只测重点对象的 CSS 字号。
+新版 `topic.fields` 接受 `text`、`collapsed`、`date`（YYYY-MM-DD）和 `note`（非空，最多 4000 个 UTF-16 代码单元）。当 Schema 允许 `null` 时可清除日期或备注，`appearance`、`branchStructure`、`structureData` 按整个字段合并后写回。用 `setTopicCompletion` 完成或重开一支。普通表格单元格用 `{"op":"cell","id":"table-id","row":1,"col":0,"text":"确认"}`，保留原样式。`canvas_view` 的 `fit` 可传 `ids` 适配目标，`locate` 传 `ids` 后保持倍率并居中，`measureIds` 只测重点对象的 CSS 字号。
 
 实时工具公布 `card` 时，可将[示例中的卡片操作](../examples/review-ops.json)放进 `canvas_edit.operations`。同批的 `edge` 可以直接引用新卡片的 ID。先确认空位和 ID 未占用。工作台的「复制为 SVG」「导出选区」是界面操作，CLI 的 `png --region` 会画出矩形范围内的其他可见内容，不能代替只导出选中对象。
 
@@ -110,6 +112,7 @@ $export, $activePng, $filePng
 | 用途 | 交付方式 |
 | --- | --- |
 | 继续修改或交接素材 | `.mgcanvas` 保留对象、图层、备注、日期、样式、绑定端点和内嵌资源。先 `verify`，再按任务重读关键字段。 |
+| 离线阅读 | 工作台「文件 → 导出」可生成能平移缩放的只读 HTML。动图只保留静态画面，附件显示标识。原件仍需工程。 |
 | 看全图与局部 | Windows「文件 → 导出 → 导出画板为 PNG」可选 100%–400%，或用 CLI 后台导出。大图可用多份局部图补充总览。Windows 工作台的整板导出使用可见图层。 |
 | 让人或 AI 阅读内容 | 空白处右键「复制整张画布为 Markdown」，或 Windows「文件 → 导出 → 导出为 Markdown」。包含折叠主题、流程组、表格和隐藏图层内容。文件导出会嵌入图片和绘制预览。只需一支时，优先从大纲复制所选分支或用磁盘 `read --map … --branch …`。 |
 | 在报告或演示中放一张脑图 | 在 Windows 选定目标脑图，进「文件 → 导出 → 导出脑图」。SVG 保留矢量图形和文字，PDF 与 PowerPoint 分别把图放在单页和单张幻灯片，遵循当前折叠状态。 |

@@ -92,39 +92,14 @@ function transform(item:BoardObject,m:Matrix):BoardObject|undefined{
   return {...item,...box};
 }
 
-/** Freeze the selection and the opposite corner at pointer-down. Every preview
- * starts from the originals, even after a snap modifier change or a reversal. */
-export class GroupTransform{
-  readonly kind="groupTransform";
-  readonly id:number;
-  readonly group:Id;
-  readonly start:Point;
-  readonly frame:Box;
-  readonly scaling:boolean;
-  readonly ids:readonly Id[];
+/** The canvas gesture and revision-checked edits use the same scale limits and anchor math. */
+export class GroupGeometry{
   private readonly items:BoardObject[];
   readonly related:Id[];
   private readonly doc:BoardDocument;
-  private readonly pivot:Point;
-  private readonly screenPivot:Point;
-  private readonly axis?:Point;
-  private min=.01;
-  private max=100;
-  private raw:number;
-  moved=false;
-  angle=0;
-  scale=1;
-  box:Box;
-  preview?:MovePreview;
-  constructor(id:number,group:Id,doc:BoardDocument,ids:readonly Id[],frame:Box,camera:Camera,start:Point,corner?:ResizeHandle){
-    this.id=id;this.group=group;this.ids=ids;this.frame=this.box=frame;this.start=start;this.raw=frame.rotation;
-    this.scaling=!!corner;
-    this.pivot=corner?cornerPoint(frame,corner,true):center(frame);
-    this.screenPivot=worldToScreen(this.pivot,camera);
-    if(corner){
-      const grab=worldToScreen(cornerPoint(frame,corner),camera);
-      this.axis={x:grab.x-this.screenPivot.x,y:grab.y-this.screenPivot.y};
-    }
+  min=.01;
+  max=100;
+  constructor(doc:BoardDocument,ids:readonly Id[]){
     this.doc=doc;
     this.items=ids.map(key=>doc.objects[key]);
     // Ink/path anchors store local offsets, unlike proportional box anchors.
@@ -148,23 +123,12 @@ export class GroupTransform{
     this.related=[...affected];
     this.min=Math.min(1,this.min);this.max=Math.max(1,this.max);
   }
-  update(screen:Point,snap:boolean):boolean{
-    let rotation=0,scale=1;
-    if(this.axis){
-      const {x,y}=this.axis,d=x*x+y*y;
-      if(!d)return false;
-      const delta=((screen.x-this.start.x)*x+(screen.y-this.start.y)*y)/d;
-      scale=clamp(1+delta,this.min,this.max);
-    }else{
-      this.raw=dragRotation(this.frame.rotation,this.screenPivot,this.start,screen,this.raw)??this.raw;
-      rotation=constrainRotation(this.raw,this.frame.rotation,snap)-this.frame.rotation;
-    }
-    if(!Number.isFinite(rotation+scale)||rotation===this.angle&&scale===this.scale)return false;
-    const matrix=similarity(this.pivot,rotation,scale,this.pivot);
+  apply(matrix:Matrix){
+    const {rotation,scale}=matrix;
     const objects=new Map<Id,BoardObject>();
     if(rotation||scale!==1)for(const item of this.items){
       const next=transform(item,matrix);
-      if(!next)return false;
+      if(!next)return;
       if(next!==item)objects.set(item.id,next);
     }
     if(objects.size&&this.related.length){
@@ -180,6 +144,58 @@ export class GroupTransform{
         objects.set(id,{...line,from:anchor(line.from),to:anchor(line.to)});
       }
     }
+    return objects;
+  }
+}
+
+/** Freeze the selection and the opposite corner at pointer-down. Every preview
+ * starts from the originals, even after a snap modifier change or a reversal. */
+export class GroupTransform{
+  readonly kind="groupTransform";
+  readonly id:number;
+  readonly group:Id;
+  readonly start:Point;
+  readonly frame:Box;
+  readonly scaling:boolean;
+  readonly ids:readonly Id[];
+  private readonly geometry:GroupGeometry;
+  readonly related:Id[];
+  private readonly pivot:Point;
+  private readonly screenPivot:Point;
+  private readonly axis?:Point;
+  private raw:number;
+  moved=false;
+  angle=0;
+  scale=1;
+  box:Box;
+  preview?:MovePreview;
+  constructor(id:number,group:Id,doc:BoardDocument,ids:readonly Id[],frame:Box,camera:Camera,start:Point,corner?:ResizeHandle){
+    this.id=id;this.group=group;this.ids=ids;this.frame=this.box=frame;this.start=start;this.raw=frame.rotation;
+    this.scaling=!!corner;
+    this.pivot=corner?cornerPoint(frame,corner,true):center(frame);
+    this.screenPivot=worldToScreen(this.pivot,camera);
+    if(corner){
+      const grab=worldToScreen(cornerPoint(frame,corner),camera);
+      this.axis={x:grab.x-this.screenPivot.x,y:grab.y-this.screenPivot.y};
+    }
+    this.geometry=new GroupGeometry(doc,ids);
+    this.related=this.geometry.related;
+  }
+  update(screen:Point,snap:boolean):boolean{
+    let rotation=0,scale=1;
+    if(this.axis){
+      const {x,y}=this.axis,d=x*x+y*y;
+      if(!d)return false;
+      const delta=((screen.x-this.start.x)*x+(screen.y-this.start.y)*y)/d;
+      scale=clamp(1+delta,this.geometry.min,this.geometry.max);
+    }else{
+      this.raw=dragRotation(this.frame.rotation,this.screenPivot,this.start,screen,this.raw)??this.raw;
+      rotation=constrainRotation(this.raw,this.frame.rotation,snap)-this.frame.rotation;
+    }
+    if(!Number.isFinite(rotation+scale)||rotation===this.angle&&scale===this.scale)return false;
+    const matrix=similarity(this.pivot,rotation,scale,this.pivot);
+    const objects=this.geometry.apply(matrix);
+    if(!objects)return false;
     this.preview=objects.size?{ids:this.ids,objects}:undefined;
     this.box=this.preview?matrix.box(this.frame):this.frame;
     this.angle=rotation;this.scale=scale;

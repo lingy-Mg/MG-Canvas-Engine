@@ -29,7 +29,7 @@ function AiSnippet({label,value,copyLabel}:{label:string;value:string;copyLabel:
 
 export function DesktopAiGuide(){
   return <div className="desktop-ai-guide">
-    <p className="desktop-ai-intro">在 Codex 或 Claude Code 中使用图个明白技能，读取画板，生成和修改可继续编辑的流程图和思维导图。</p>
+    <p className="desktop-ai-intro">在 Codex 或 Claude Code 中使用图个明白技能，编辑流程图和脑图，整理分组、动图与附件。</p>
 
     <section className="desktop-file-section" aria-labelledby="desktop-ai-install">
       <h2 id="desktop-ai-install">安装绘图技能</h2>
@@ -47,6 +47,8 @@ export function DesktopAiGuide(){
         value="使用 mg-canvas-diagrams 读取技能自带的 examples/mixed-layout.mgcanvas，用 --tasks 展开「上线排期」分支，列出日期、已完成和待办事项。"/>
       <AiSnippet label="创建并检查画板" copyLabel="复制建图提示词"
         value="使用 mg-canvas-diagrams，先查 tools。用技能里的 examples/review-ops.json 新建一份发布检查画板，保留可编辑脑图、网址便签和公式。用 inspect 核对已完成和未完成的分支，再用 verify 检查文件。"/>
+      <AiSnippet label="整理动图和附件" copyLabel="复制素材提示词"
+        value="使用 mg-canvas-diagrams，先查 tools。把我提供的 GIF 和 PDF 放到一张新画板，保留动画原件，给 PDF 留出正文预览空间。把两者编为一组并锁定。回读分组、锁定和文件框尺寸，校验原件，并说明哪些效果需要打开工作台确认。"/>
       <p>Windows 安装目录的 ai-tools 文件夹也附带 Python 工具和示例。用 tools 查看本机支持的操作。已有画板先读取修订和对象 ID，再做局部修改。</p>
     </section>
 

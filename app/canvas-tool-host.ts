@@ -71,9 +71,15 @@ function read(h:Hooks,args:Args,live:Live){
     pool=args.ids as string[];
   }else if(args.scope==="selection")pool=selected;
   else if(args.scope==="viewport")pool=scene.query((view=viewport(h)).bounds).map(g=>g.id);
-  if(args.detail==="context")return {...status,blockingReasons:live.blockers(),
-    ...readBoardContext(doc,{...args as ContextQuery,ids:pool},h.boardTitle?.())};
-  if(args.kind==="topic"||args.kind==="cell")reject("INVALID","Use detail:context to read topics or cells");
+  if(args.detail==="context"){
+    if(args.kind==="group"&&args.scope&&args.scope!=="board")reject("INVALID","Use board scope to read groups");
+    const page=readBoardContext(doc,{...args as ContextQuery,ids:pool},h.boardTitle?.());
+    for(const entry of page.entries){
+      if((entry.kind==="image"||entry.kind==="shape")&&typeof entry.assetId==="string")entry.animated=h.vault().isAnimated(entry.assetId);
+    }
+    return {...status,blockingReasons:live.blockers(),...page};
+  }
+  if(args.kind==="topic"||args.kind==="cell"||args.kind==="group")reject("INVALID","Use detail:context to read topics, cells or groups");
   pool??=doc.order;
   if(args.ids!==undefined)for(const id of pool)if(!objectById(doc,id))reject("NOT_FOUND","Unknown object ID: "+id);
   view??=viewport(h);

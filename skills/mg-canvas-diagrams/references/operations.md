@@ -1,0 +1,64 @@
+# 从任务找到画板操作
+
+先查所用构建。磁盘用 `mgcanvas.py tools --op 操作名` 查看 `details.required`、`optional`、`example` 和限制。旧构建可能只列字段。实时用 `tools/list` 查看 Schema。下表列出当前源码的能力。操作不存在时，改用明确支持它的后端、独立副本或工作台入口。不要在原件上试写。
+
+## 选择入口
+
+| 任务 | 磁盘文件 | 打开的 Windows 窗口 |
+| --- | --- | --- |
+| 查目录、分支、原生对象 | `read` 只读、`inspect` 带修订 | `canvas_read` 的 `outline`、`context`、`full`。默认摘要还给出选区、视口、锁定和隐藏状态 |
+| 新建和改动 | `new --ops` 或 `apply --rev … --ops …` 接收数组 | `canvas_edit` 传 `baseRevision`、`operationId`、`operations` 数组。一次成功修改可撤销一次 |
+| 排流程 | `flowchart` 传 `mermaid` 或 `graph`，非空画板指定 `origin` | `canvas_draw_flow`，省略原点时自动选空位。手工建图可用 `node`、`edge` |
+| 导入资源 | `addImageFile`、`addAttachmentFile` 读取本地路径 | 只接收 `addImage`、`addAttachment` 的原始 Base64。桌面参数总计最多 1 MiB。大文件用磁盘副本或工作台拖放 |
+| 看结果 | `verify` 校验，`png` 拍全板、对象或区域 | `canvas_view` 用 `fit` 适配、`locate` 居中，`measureIds` 测字号。`canvas_history` 仅按明确意图撤销或重做，使用共享历史 |
+
+新 ID 用 1–128 位 ASCII 字母、数字、点、下划线、冒号或短横，首位字母或数字。用不同的 ID 标识对象、资源和组。主题 ID 在一张脑图内唯一。位置和尺寸用整数世界单位，普通对象 `at` 为左上角，脑图 `origin` 为根中心。对象 `rotation` 用弧度，`transformGroup.degrees` 用度。新图先留出分区、标题和连线通道。
+
+## 共用操作
+
+| 目标 | 操作与常见误区 |
+| --- | --- |
+| 单个对象 | `create` 的 `value` 用完整原生字段。`update` 的 `fields` 只传改动项，嵌套字段整体替换。`remove` 删除前查关联线，磁盘同批解除或改绑端点，实时工具会自动处理脱离。改组内对象、主题、单元格时传直接父组 `group`。先完成成员编辑再改组，或改组后重读 |
+| 标题、便签、网址、Markdown、公式 | `card` 按内容计算高度。`sticky` 放明文网址，可单击复制、Ctrl 单击打开。`markdown` 用 `$…$` 或独立两行 `$$` 包围公式。改正文用 `fields.label`。独立 `text` 对象用 `fields.text`。查看[示例与公式设置](project.md#混合画板) |
+| 流程与连线 | `addDownstream` 自动找空位创建下一节点和线。`layoutFlow` 重排相连节点并保留手动折点。实时 `edge` 接两个形状 ID。连接脑图主题、普通对象或自由点用原生 `connector`。参见[端点和样式](flow.md#端点和样式) |
+| 脑图与时间轴 | `mindmap` 从 Markdown 建树。`addTopic` 创建子项或同级，`moveTopic` 在同一棵树移动，`deleteTopic` 删除非根分支。`topic` 改文字、折叠、外观、日期、备注或子树结构。`setMapLayout` 改整图，`setBranchSide` 改一级分支左右侧。`setTopicCompletion` 影响整支，含折叠后代。[结构、日期与进度](mindmap.md) |
+| 文件和图片 | `image` 保留原图，普通 `shape.assetId` 把图放到节点里，`attachment` 提供原件下载。`inspect --kind attachment` 核对 `previewFrame`，`verify` 查 `animatedAssetIds`。[原件和文件框](media-groups.md) |
+| 局部编组与保护 | `groupObjects` 组合同级对象或子组，`ungroup` 只解散一层，`transformGroup` 移动、等比缩放或旋转。`groups` 会覆盖全部组。`setLocked` 必须单独成批，传对象 ID。用 `context` 的 `kind:"group"` 查 `members`、`objectIds` 和 `lockedIds` |
+| 对齐、间距、层级 | `arrange` 的 `command` 可取 `left/center/right/top/middle/bottom`。`distribute-x/distribute-y` 默认固定首尾、至少三个单位。给 `gap:32` 则固定第一个，两个起即可。`front/back/forward/backward` 置顶、置底、上移、下移。`order` 替换整板自底向上的对象 ID 列表。`theme` 只改工程主题标识 |
+| 原生表格 | `cell` 的 `row,col` 从零开始，只改文字。样式、增删行列用 `update` 合并完整 `cells`，同步 `rowWeights,columnWeights`。每轴最多 256，合计最多 10000 格。脑图矩阵改主题，Excel 附件仅预览 |
+| 备注 | 流程节点或连线用 `update.fields.note`，脑图用 `topic.fields.note`。非空、最多 4000 个 UTF-16 代码单元。新版用 `null` 清除，`read --notes --query … --full` 核验。普通标签与备注分开搜索 |
+
+## 原生对象起步示例
+
+以下数组可直接用于空板的 `new --ops`，也可用在支持 `create` 的实时批次。易读工程 v3 的字符串单元格、端点简写与默认尺寸仅适用于[整份工程](project.md#用易读-json-编写草稿)。追加到已有画板时先改 ID 和坐标。
+
+```json
+[
+  {"op":"create","value":{"kind":"section","id":"zone","title":"交付清单","description":"","color":"blue","at":{"x":0,"y":0},"width":520,"height":280,"rotation":0}},
+  {"op":"create","value":{"kind":"text","id":"heading","text":"交付前核验","at":{"x":32,"y":64},"width":340,"height":36,"rotation":0,"fontSize":22,"align":"left","color":"#243854"}},
+  {"op":"create","value":{"kind":"table","id":"list","at":{"x":32,"y":128},"width":440,"height":100,"rotation":0,"columnWeights":[2,1],"cells":[[{"text":"项目"},{"text":"状态"}],[{"text":"原件"},{"text":"待检查"}]]}},
+  {"op":"cell","id":"list","row":1,"col":1,"text":"齐全"},
+  {"op":"groupObjects","groupId":"content","members":["heading","list"]}
+]
+```
+
+另一组可独立运行的示例用原生节点、路径、绑定线和笔迹标出交接位置。磁盘也能以这种方式精确布置节点。纸面位置确定后再连线。形状端口用 `portId`，框内位置用 `relative` 的 0–1 比例，路径和笔迹用相对 `at` 的世界坐标偏移。连接另一条线用 `along` 表示沿线比例，避免循环引用。要保留手动折点须一并保留 `waypoints`。
+
+```json
+[
+  {"op":"create","value":{"id":"start","kind":"shape","shape":"rect","at":{"x":0,"y":0},"width":160,"height":64,"rotation":0,"cornerRadius":10,"fill":"#E7F1FF","stroke":"#2563EB","label":"交接材料"}},
+  {"op":"create","value":{"id":"target","kind":"path","at":{"x":320,"y":0},"vertices":[{"x":0,"y":0},{"x":64,"y":0},{"x":64,"y":64},{"x":0,"y":64}],"closed":true,"stroke":"#15803D","strokeWidth":2}},
+  {"op":"create","value":{"id":"delivery","kind":"connector","from":{"kind":"anchor","objectId":"start","portId":"east"},"to":{"kind":"anchor","objectId":"target","relative":{"x":0,"y":32}},"routing":"straight","waypoints":[],"label":"核验","arrow":"end","stroke":"#334155"}},
+  {"op":"create","value":{"id":"check","kind":"ink","at":{"x":334,"y":32},"brushVersion":1,"baseWidth":5,"color":"#15803D","samples":[[0,0,0.5],[12,12,0.8],[36,-14,0.6]]}}
+]
+```
+
+矢量路径 `path` 用相对 `at` 的 `vertices`、`closed`、`stroke`、`strokeWidth`，闭合路径可填色，曲线保留 `curves` 的手柄向量。笔迹 `ink` 的 `samples` 每点为 `[dx,dy,压力]`，偏移均相对于 `at`。压力取 0–1，无压感使用 0.5。`brushVersion` 用 1 表示普通笔、2 表示荧光笔。保留旧版值 3 的模拟笔迹，以及已有的亚像素坐标、笔型和宽度。用 `inspect --id` 取真实对象再改，简单平移只改 `at`。物理笔压和输入法合成由设备提供。
+
+## 工作台功能和交付
+
+- **编辑与导航**。选择模式双击空白可写文字或便签。双击卡片边框编辑。侧柄改单轴，四角缩放。鼠标、触屏、触控板与手写笔的手势由界面处理。快捷键可自定义，以菜单实际显示为准。大画板平移或缩放后等精绘、附件和动图加载完成再验收。
+- **本机设置**。用设置搜索“全局默认样式”“手写压感曲线”“快捷键”“平滑缩放”“点阵”“减少编辑动效”“拖动吸附”。压感预设、自定义曲线与试写影响新笔迹。窗口明暗、文档公式开关及扩展、默认样式、文件图标和缩略图选项均走界面。后台生成时把必须保留的样式显式写到对象。
+- **Windows 文件与启动**。顶栏可改文件名。已有路径的工程停止编辑 5 秒后自动写回。设置的「工程与启动」可关闭默认开启的外部文件监听。外部写入后核对目标窗口和修订，有未保存内容时保留副本。后台预热、开机自动预热和托盘只管理进程，实时工具仍需可用的画板窗口。
+- **协作**。工作台「共享」可发起或加入，可选仅本机、局域网、路由器端口映射或手动 frp。核对成员名称和版本。邀请含地址和临时密钥，只交给指定成员。成员栏可跟随或指定主持，平移、缩放或 Esc 可退出跟随。共享翻页位置属于会话。磁盘编辑无法管理成员或发起共享。
+- **交付**。选区右键复制或导出 PNG、SVG，单图 Ctrl+C 可复制原图。CLI 区域 PNG 会包含区域里其他对象。整板可在工作台导出 PNG、离线只读 HTML 或 Markdown。Markdown 可能包含隐藏层和折叠分支。Windows 可将指定脑图导出 SVG、单页 PDF 或单张 PowerPoint。保留动态原件、附件下载、备注和可编辑性时一起交付工程。详见[交付核对](desktop.md#交付与复查工作台快照)。

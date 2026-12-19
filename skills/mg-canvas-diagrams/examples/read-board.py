@@ -123,6 +123,17 @@ def asset_lines(document, objects):
         yield f'- {key} · {meta["mime"]} · {size} · ' + (", ".join(sample) or "无对象引用")
 
 
+def layer_lines(document, objects):
+    # Direct membership only. Bound lines and whole-group edits are resolved by the engine.
+    groups = document.get("groups", document.get("flowGroups", {}).get("members", {}))
+    locked = set(document.get("lockedIds", document.get("layerLocks", {}).get("ids", [])))
+    for key, members in groups.items():
+        yield f"- group [{key}] · " + ", ".join(members)
+    for item in objects:
+        key = item["id"]
+        yield f'- {item["kind"]} [{key}]' + (" · savedLock" if key in locked else "")
+
+
 def element_notes(package, objects):
     flow_notes = package.get("flowNotes", {})
     topic_notes = package.get("topicNotes", {})
@@ -159,6 +170,7 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--map", help="Map object ID or exact root title")
     mode.add_argument("--assets", action="store_true", help="List media metadata and references")
+    mode.add_argument("--layers", action="store_true", help="Direct group membership then layers bottom to top with saved locks")
     mode.add_argument("--asset", help="Export one resource by ID, using --out")
     mode.add_argument("--notes", action="store_true", help="List notes on flow objects and mind map topics")
     parser.add_argument("--out", type=Path, help="New output file for the selected resource")
@@ -194,6 +206,8 @@ def main():
                     print("没有图片或附件。")
                     return
                 rows = asset_lines(document, objects)
+            elif args.layers:
+                rows = layer_lines(document, objects)
             elif args.notes:
                 rows = note_lines(package, objects, args.query or "", args.full)
             else:

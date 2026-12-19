@@ -6,10 +6,13 @@ import json
 from pathlib import Path
 import struct
 import subprocess
+import sys
+from tempfile import TemporaryDirectory
 import time
 import zipfile
 
 from playwright.sync_api import expect, sync_playwright
+from animated_images_browser import fixtures, meter
 from workspace_browser_controls import open_header_disclosure
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -241,6 +244,21 @@ def check(page, desktop):
                 canvas.click(position=at(377, 27))
             assert download.value.path().read_bytes() == data
         undo()
+    # Reopen the actual skill output. File metadata and a static PNG cannot prove decoding.
+    examples = ROOT / "skills/mg-canvas-diagrams/examples"
+    with TemporaryDirectory() as folder:
+        work = Path(folder)
+        (work / "demo.gif").write_bytes(base64.b64decode(fixtures()["animatedGif"]))
+        (work / "清单.csv").write_text("材料,状态\n动图验收,已就绪", encoding="utf-8")
+        board = work / "materials.mgcanvas"
+        subprocess.run([sys.executable, "-B", "-X", "utf8", str(examples / "mgcanvas.py"), "--repo", str(ROOT),
+                        "new", str(board), "--ops", str(examples / "media-ops.json")], cwd=work, check=True, capture_output=True)
+        meter(page)
+        load(board.read_bytes())
+        wait("async()=> (await mgCanvasTools.callTool('canvas_read',{})).structuredContent.board.objectCount===3")
+        page.evaluate("async()=>mgCanvasTools.callTool('canvas_view',{action:'fit'})")
+        wait("()=>imageFrames.includes(1) && drawn.has('动图验收')")
+        expect(page.locator(".animation-toggle")).to_be_visible()
     assert not errors, errors
 
 

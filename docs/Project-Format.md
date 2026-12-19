@@ -70,7 +70,7 @@ Windows 磁盘路径可用 `cargo test --release --offline --locked --manifest-p
 | `table` | 写 `at` 和等宽的二维 `cells`。普通单元格直接写字符串，单独设置样式时用 `{"text":"待办","style":{"fontWeight":700}}`。默认宽高 `288 × 96`。 |
 | `section` | 写 `at`、`width`、`height`。宽高最小为 `96 × 80`，各自最大为 `1000000`。`title` 为单行标题，最多 120 个 UTF-16 代码单元，默认「未命名区域」。`description` 默认为空，最多 400 个 UTF-16 代码单元。`color` 可写 `slate`、`blue`、`teal`、`amber` 或 `violet`，默认 `blue`。 |
 | `image` | 写 `at`、`assetId`、`width` 和 `height`。图片的 `shadow:false` 等属性直接写在对象上。 |
-| `attachment` | 写 `at`、`assetId` 和 `name`。`name` 是下载时使用的文件名。默认宽高为 `272 × 54`。 |
+| `attachment` | 写 `at`、`assetId` 和 `name`。`name` 是下载时使用的文件名。直接编写易读 JSON 时默认宽高为 `272 × 54`。支持预览的文件框至少需要 `228 × 174`，正文由工作台解码。磁盘批次 `addAttachmentFile` 可按扩展名自动选择[预览尺寸](../skills/mg-canvas-diagrams/references/media-groups.md#动图与文件框验收)。 |
 | `path`、`ink` | 沿用原生路径顶点、曲柄和笔压采样字段。可以先导出已有对象作为精确编写模板。 |
 
 `section` 推导出内部文档 v7，可与现有表格和流程组共存。区域框始终画在普通对象下方。其范围由自身坐标和尺寸决定，框内各对象仍是独立记录。

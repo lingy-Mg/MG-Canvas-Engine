@@ -12,6 +12,11 @@ function invalid(path:string,message:string):never{
 
 /** Check the schema keywords used in the shared catalog for callers without browser-side validation. */
 export function validateToolInput(schema:ToolSchema,value:unknown,path="arguments"):void{
+  if(Array.isArray(schema.type)){
+    if(value===null&&schema.type.includes("null"))return;
+    if(!schema.type.includes(typeof value))invalid(path,"must be "+schema.type.join(" or "));
+    return validateToolInput({...schema,type:typeof value},value,path);
+  }
   if(schema.const!==undefined&&value!==schema.const)invalid(path,"must be "+schema.const);
   if(schema.enum&&!schema.enum.some(item=>item===value))invalid(path,"must be one of "+schema.enum.join(", "));
   if(schema.oneOf){
@@ -27,6 +32,7 @@ export function validateToolInput(schema:ToolSchema,value:unknown,path="argument
     for(const key of Object.keys(value)){
       const field=schema.properties&&Object.hasOwn(schema.properties,key)?schema.properties[key]:undefined;
       if(field)validateToolInput(field,value[key],path+"."+key);
+      else if(typeof schema.additionalProperties==="object")validateToolInput(schema.additionalProperties,value[key],path+"."+key);
       else if(schema.additionalProperties===false)invalid(path+"."+key,"is not an accepted field");
     }
   }else if(schema.type==="array"){

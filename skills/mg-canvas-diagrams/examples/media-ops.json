@@ -1,0 +1,7 @@
+[
+  {"op":"card","id":"caption","kind":"sticky","x":0,"y":0,"width":320,"fill":"transparent","text":"操作演示与验收清单"},
+  {"op":"addImageFile","assetId":"animation","path":"demo.gif","value":{"id":"demo","kind":"image","assetId":"animation","at":{"x":0,"y":96},"width":320,"height":256,"rotation":0}},
+  {"op":"addAttachmentFile","assetId":"original","path":"清单.csv","value":{"id":"notes","kind":"attachment","assetId":"original","at":{"x":368,"y":0}}},
+  {"op":"groupObjects","groupId":"illustration","members":["caption","demo"]},
+  {"op":"groupObjects","groupId":"materials","members":["illustration","notes"]}
+]

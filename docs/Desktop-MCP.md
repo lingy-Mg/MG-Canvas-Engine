@@ -18,7 +18,7 @@
 | 工具 | 用法 |
 | --- | --- |
 | `canvas_read` | 读取画板、选区和视口。用 `detail:"context"` 读取可搜索的结构化内容，返回当前 `revision`。 |
-| `canvas_edit` | 在一次事务中编辑对象、连线、脑图主题或表格单元格。批次对应一次撤销。 |
+| `canvas_edit` | 编辑对象、连线、脑图主题或表格单元格，整理分组与层级，锁定、解锁或导入小型资源。批次对应一次撤销。 |
 | `canvas_draw_flow` | 用 Mermaid 或结构化图定义创建可编辑的流程图。 |
 | `canvas_history` | 在当前工作台的历史中执行撤销或重做。 |
 | `canvas_view` | 定位对象或适配视口，返回当前显示位置与字号。 |
@@ -28,6 +28,12 @@
 收到 `NO_WINDOW` 时，打开工作台后重试。遇到 `BUSY` 时，在界面完成当前输入或文件操作。遇到 `STALE` 时，先读取最新对象和修订，再决定下一次编辑。工具调用返回结构化结果及同内容的 JSON 文本，客户端可据此显示或处理错误。
 
 [画布工具参数与示例](AI-CLI.md#页面画布工具)
+
+## 分组、锁定和资源
+
+在当前窗口的 `tools/list` 中核对操作。新版 `canvas_read` 用 `{"detail":"context","kind":"group"}` 查看直接成员 `members`、含内部绑定线的 `objectIds` 和已有工程锁 `lockedIds`。局部编组、解散、变换用 `groupObjects`、`ungroup`、`transformGroup`。锁定整组时，读取目标的 `objectIds` 填到 `setLocked.ids`，单独提交。已锁定的成员不可随整组移动。[分组批次示例](AI-CLI.md#分组与工程锁定)
+
+小型资源可通过 `canvas_edit` 的 `addImage`、`addAttachment` 提交原始 Base64。调用前核对桌面参数上限。实时工具不读本机路径。查询 `kind:"image"` 看 `animated`，查询 `kind:"attachment"` 看 `previewFormat` 和 `previewFrame`。文件正文需要工作台实际解码。[动图和文件框](AI-CLI.md#动图和文件框)
 
 ## 查找和编辑画板内容
 
@@ -50,7 +56,7 @@
 ]
 ```
 
-主题操作也可设置 `fields.collapsed`。单元格操作保留原有样式。桌面 CLI 的 `read --args-file` 支持同样的查询参数。在源码仓库可以直接从磁盘或已授权的浏览器会话读取相同的结构化结果，并将上述操作交给 `apply`。
+组内对象、主题、单元格及脑图结构修改都要带查询返回的直接父组 `group`。主题可设置 `fields.date`、`fields.note`、`fields.appearance` 或 `fields.collapsed`。新版可传 `date:null`、`note:null` 清除相应字段。单元格操作保留原有样式。桌面 CLI 的 `read --args-file` 支持同样的查询参数。在源码仓库可以直接从磁盘或已授权的浏览器会话读取相同的结构化结果，并将上述操作交给 `apply`。
 
 ```powershell
 node scripts/mgcanvas.mjs context --file docs/fixtures/Meeting-Room-Mobile-QA.mgcanvas --kind topic --query 门口屏幕

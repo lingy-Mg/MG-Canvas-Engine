@@ -10,6 +10,9 @@ __pycache__/
 /test-results/
 /playwright-report/
 
+# Optional source override for a local AI skill copy.
+/skills/mg-canvas-diagrams/local-repo.txt
+
 # Desktop file metadata.
 Thumbs.db
 .DS_Store

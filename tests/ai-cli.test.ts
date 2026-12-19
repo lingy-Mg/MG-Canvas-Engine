@@ -279,6 +279,41 @@ test("saved locks and nested groups validate explicit IDs and guard disk batches
 });
 
 const layoutGroup = {op:"layoutFlow",ids:["a","b"]};
+test("fixed gaps, subgroup edits and relative transforms use the canvas geometry and never partially edit a protected group",()=>{
+  const project=decodeProject(initial),e=new EditorSession(project.document,{zoom:1,offset:{x:0,y:0}}),vault=new AssetVault(project.assets);
+  const run=(...ops:object[])=>executeBatch(e,vault,ops);
+  const ids=["flow-submit","flow-review"],arrange={op:"arrange",command:"distribute-x",ids,gap:42};
+  run(arrange);
+  const [a,b]=ids.map(id=>e.doc.objects[id]);
+  assert.ok(a.kind==="shape"&&b.kind==="shape");
+  assert.equal(b.at.x-a.at.x-a.width,42);
+  for(const gap of [-1,.5,"4"])assert.throws(()=>run({...arrange,gap}),{code:"INVALID"});
+  const form={op:"groupObjects",groupId:"pair",members:ids};
+  run(form,{op:"groupObjects",groupId:"page",members:["pair","qa-label"]});
+  const before=e.doc,transform={op:"transformGroup",groupId:"pair",scale:2,degrees:90,dx:40,dy:-15};
+  run(transform);
+  const turned=e.doc.objects[a.id];
+  assert.ok(turned.kind==="shape");
+  assert.equal(turned.rotation,Math.PI/2);assert.equal(turned.width,2*a.width);
+  assert.deepEqual(e.doc.objects["qa-label"],before.objects["qa-label"]);
+  assert.deepEqual(decodeProject(encodeProject(e.doc,vault)).document,JSON.parse(JSON.stringify(e.doc)));
+  e.undo();assert.deepEqual(e.doc,before);
+  run({op:"transformGroup",groupId:"pair",dx:20});
+  const moved=e.doc.objects[a.id];
+  assert.ok(moved.kind==="shape");
+  assert.equal(moved.at.x,a.at.x+20);
+  e.setLayerVisibility([b.id],false);
+  const previous=e.history;
+  assert.throws(()=>run({op:"theme",theme:"new"},transform),{code:"CONFLICT"});
+  assert.throws(()=>run({...transform,scale:-2}),{code:"INVALID"});
+  assert.throws(()=>run({...form,groupId:"bad",members:[a.id,"qa-label"]}),{code:"CONFLICT"});
+  assert.equal(e.history,previous);
+  e.setLayerVisibility([b.id],true);
+  run({op:"ungroup",groupId:"pair"},{...update("已进入父组"),group:"page"},form,{...update("已重组"),group:"pair"});
+  const regrouped=e.doc.objects[a.id];
+  assert.ok(regrouped.kind==="shape");
+  assert.equal(regrouped.label,"已重组");
+});
 const moveBranch = {op:"moveTopic",id:"mind-booking",topicId:"topic-booking",targetId:"topic-display",place:"child"};
 function treeFixture() {
   const wire=JSON.parse(fixture("M5AG-Layer-Locks"));
@@ -362,7 +397,7 @@ const arrange=(command:string,ids:string[],group?:string)=>({op:"arrange",comman
 const camera={offset:{x:0,y:0},zoom:1};
 test("all twelve native disk arrangements match the page command and retain image bytes on reopen",t=>{
   const caps=run(["capabilities"]),schema=caps.operationDetails.arrange.inputSchema;
-  assert.deepEqual(caps.operations.arrange,["command","ids","group"]);
+  assert.deepEqual(caps.operations.arrange,["command","ids","group","gap"]);
   assert.deepEqual(schema.required,["op","command","ids"]);assert.equal(schema.additionalProperties,false);
   assert.deepEqual(new Set(schema.properties.command.enum),new Set(["left","center","right","top","middle","bottom","distribute-x","distribute-y","front","back","forward","backward"]));
   const source=fixture("M5AG-Layer-Locks"),project=decodeProject(source),file=join(temp(t),"arrange.mgcanvas");

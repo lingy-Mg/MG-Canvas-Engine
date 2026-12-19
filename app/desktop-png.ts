@@ -22,9 +22,9 @@ async function render() {
       if(response&&!response.ok)throw new Error("Unable to read the project");
       const input=response?new Uint8Array(await response.arrayBuffer()):new Uint8Array();
       const {report,output}=await runDiskTool(options.diskCommand,options,input,async index=>{
-        const image=await fetch("/image/"+index,{cache:"no-store"});
-        if(!image.ok)throw new CommandError("IO","Unable to read local image bytes for operation "+index);
-        return new Uint8Array(await image.arrayBuffer());
+        const asset=await fetch("/image/"+index,{cache:"no-store"});
+        if(!asset.ok)throw new CommandError("IO","Unable to read local asset bytes for operation "+index);
+        return new Uint8Array(await asset.arrayBuffer());
       });
       const metadata=new Blob([JSON.stringify({ok:true,...report})]);
       if(metadata.size>=8*1024*1024)throw new CommandError("TOO_LARGE","Request a narrower set of IDs or a smaller outline page");

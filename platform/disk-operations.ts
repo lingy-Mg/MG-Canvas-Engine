@@ -1,0 +1,101 @@
+import {arrangeSchema,contentOperationDetails,operationFields} from "../features/board-commands.ts";
+import {isRecord,MIND_LAYOUTS} from "../core/document.ts";
+import {CommandError} from "../features/command-error.ts";
+import {MAX_IMAGE_BYTES,MAX_TOTAL_ASSET_BYTES} from "../features/image-assets.ts";
+
+const fields=["assetId","path","value"];
+export const diskOperations={...operationFields,addImageFile:fields,addAttachmentFile:fields};
+const details={
+  ...contentOperationDetails,
+  mindmap:{required:["x","y","markdown"],optional:["id","rootId","layout"],layout:MIND_LAYOUTS,limits:"Integer world coordinates for the root. Supply id and rootId when adding topics in the same batch."},
+  flowchart:{required:[],optional:["mermaid","graph","origin"],limits:"Exactly one of mermaid or graph. Specify origin on a nonempty board. Use the returned nodeIdMap and edgeIdMap."},
+  create:{required:["value"],limits:"Complete native object with unused ID. Reuse an existing asset by its assetId. Use inspect --id to see full fields."},
+  update:{required:["id","fields"],optional:["group"],limits:"Supply only changed native fields. Nested fields replace the whole old field. Use note:null to remove a note. Grouped objects need the immediate group ID."},
+  remove:{required:["id"],optional:["group"],limits:"Supply the direct parent group ID for members. On disk, explicitly remove or rebind incident connectors in the same batch."},
+  cell:{required:["id","row","col","text"],optional:["group"],limits:"Zero-based row and column of a native table. Keeps the cell style. Supply the direct group ID for a grouped table."},
+  order:{required:["ids"],limits:"All board object IDs exactly once, bottom to top. Prefer arrange for local changes."},
+  theme:{required:["theme"],limits:"Project theme token. Workbench light and dark mode are local preferences."},
+  arrange:{required:["command","ids"],optional:["group","gap"],inputSchema:arrangeSchema,
+      align:"left/center/right/top/middle/bottom: align the selection bounds along one axis. Requires two movable units.",
+      distribute:"distribute-x/distribute-y: without gap, keep both extremes fixed for at least three units. Set gap >= 0 for a fixed integer gap between at least two units, keeping the first fixed.",
+      layers:"front/back/forward/backward: preserve selected layers' internal order; locked and hidden layers form barriers. A legal no-op adds no undo step.",
+      selection:"Explicit distinct board object IDs. A normal group pick expands its visible members; optional group scopes all IDs to members of that group. Does not change the page selection. Direct hidden IDs and locked selections are refused.",
+      connectors:"Only two free ends count as a geometric unit. Bound endpoints follow shapes; visible manual pins move only when both bound ends move by the same delta. A locked pin change refuses the batch.",
+      result:"selectedIds is the resolved selection; changedIds lists translated objects (including changed connector pins) or selected objects whose stack index changed."},
+    layoutFlow:{required:["ids"],optional:["group"],ids:"Distinct object IDs. After group expansion, select at least two shape nodes with a visible bound connection. Internal connectors are optional.",
+      group:"An ordinary selection includes whole flow groups. An explicit group ID scopes all input IDs to that group.",
+      limits:"Uses UI direction, collision, visibility and lock rules. Only node positions change. Manual waypoints, endpoint bindings and layer order survive."},
+    moveTopic:{required:["id","topicId","targetId","place"],optional:["side","group"],id:"The mind map containing both topics.",
+      topicId:"Root topic of the branch to move, including its descendants.",targetId:"Destination topic in the same map.",
+      place:{child:"Append to target children and expand target",before:"Insert before target sibling",after:"Insert after target sibling"},
+      side:"Optional left or right for a root-level branch. Balanced layout uses this to choose its side.",
+      limits:"Moves the entire subtree within one map. Root moves, sibling placement at the root, self and descendant drops are invalid."},
+    addTopic:{required:["id","topicId","relation"],optional:["newId","text","group"],relation:["child","sibling"],
+      limits:"Parent or preceding sibling is topicId in map id. A root has no sibling. Expands the parent, uses the UI text limit/default and root branch side rules.",
+      result:"topicId (created), parentId, zero-based position, actual text and displayed side"},
+    deleteTopic:{required:["id","topicId"],optional:["group"],limits:"Explicit non-root branch only, including all collapsed descendants. Protected targets are refused.",
+      result:"parentId and removedIds in tree order"},
+    setMapLayout:{required:["id","layout"],optional:["group"],layout:MIND_LAYOUTS,result:"layout and changed; stored branch side preferences are retained"},
+    setBranchSide:{required:["id","topicId","side"],optional:["group"],side:["left","right"],limits:"Direct child of the root only. Changing sides in a directional layout enables balanced layout. In a structured layout, it stores the preference for balanced layout. Same side is a no-op.",result:"layout, side and changed"},
+    addDownstream:{required:["id"],optional:["nodeId","connectorId","group"],limits:"One visible, unlocked source shape. Supply its current group ID for a member. Uses Tab placement around visible non-connectors, process preset and facing port. New node is ungrouped; no free slot rejects the batch.",
+      result:"nodeId, connectorId, node at and bound from/to endpoints"},
+
+  addImageFile:{required:fields,limits:"Disk only. Path relative to the CLI working directory or absolute. Keep the original GIF, WebP or AVIF. Max 8 MiB and 24 MP per image, 48 MiB total assets.",
+    example:{op:"addImageFile",path:"demo.gif",assetId:"animation",value:{id:"demo",kind:"image",assetId:"animation",at:{x:0,y:0},width:320,height:180,rotation:0}}},
+  addAttachmentFile:{required:fields,limits:"Disk only. Max 48 MiB total assets. Omit name to keep the input filename. Omit width, height and rotation for workbench defaults. Preview depends on extension, frame size and decodable content.",
+    example:{op:"addAttachmentFile",path:"notes.pdf",assetId:"original",value:{id:"notes",kind:"attachment",assetId:"original",at:{x:360,y:0}}}},
+};
+
+const examples={
+  mindmap:{id:"map",rootId:"root",layout:"timeline",x:0,y:0,markdown:"# 交付排期"},
+  flowchart:{origin:{x:800,y:0},mermaid:"flowchart LR\nA[准备] --> B[验收]"},
+  addTopic:{id:"map",topicId:"root",relation:"child",newId:"task",text:"验收"},
+  topic:{id:"map",topicId:"task",fields:{date:"2026-12-20",note:"核对原件"}},
+  moveTopic:{id:"map",topicId:"task",targetId:"prep",place:"after"},
+  deleteTopic:{id:"map",topicId:"task"},
+  setMapLayout:{id:"map",layout:"timeline"},
+  setBranchSide:{id:"map",topicId:"task",side:"right"},
+  addDownstream:{id:"start",nodeId:"next",connectorId:"link"},
+  layoutFlow:{ids:["start","next"]},
+  arrange:{command:"distribute-x",ids:["start","next"],gap:48},
+  create:{value:{id:"area",kind:"section",at:{x:0,y:0},width:760,height:480,rotation:0,title:"交付",description:"",color:"blue"}},
+  update:{id:"notes",group:"media",fields:{width:520,height:410}},
+  remove:{id:"notes",group:"media"},
+  cell:{id:"table",row:0,col:1,text:"已确认"},
+  order:{ids:["area","demo","notes"]},
+  theme:{theme:"paper"},
+  addImage:{assetId:"pixel",base64:"R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==",value:{id:"marker",kind:"image",assetId:"pixel",at:{x:0,y:0},width:16,height:16,rotation:0}},
+  addAttachment:{assetId:"text-file",base64:"SGVsbG8K",value:{id:"notes",kind:"attachment",assetId:"text-file",name:"notes.txt",at:{x:360,y:0}}},
+};
+export const diskOperationDetails=Object.fromEntries(Object.entries(details).map(([op,detail])=>
+  [op,"example" in detail?detail:{...detail,example:{op,...examples[op as keyof typeof examples]}}]));
+
+/** Only the local disk CLI can turn a path into bytes. The engine receives indexed payloads. */
+export async function readAssetOperations(input:unknown,readFile?:(index:number,path:string,limit:number)=>Promise<Uint8Array>){
+  const assetFiles=new Map<number,Uint8Array>();
+  if(!Array.isArray(input)||input.length>1000)return {operations:input,assetFiles};
+  const operations:unknown[]=[];
+  let remaining=MAX_TOTAL_ASSET_BYTES;
+  for(const [index,item] of input.entries()){
+    if(!isRecord(item)||item.op!=="addImageFile"&&item.op!=="addAttachmentFile"){operations.push(item);continue;}
+    const image=item.op==="addImageFile";
+    try{
+      if(!readFile||typeof item.path!=="string"||!item.path||!isRecord(item.value)||typeof item.assetId!=="string"||
+        Object.keys(item).some(key=>key!=="op"&&!fields.includes(key)))
+        throw new CommandError("INVALID","Expected "+item.op+" with assetId, path and value");
+      const limit=image?Math.min(remaining,MAX_IMAGE_BYTES):remaining;
+      const bytes=await readFile(index,item.path,limit);
+      if(bytes.length>limit)throw new CommandError("TOO_LARGE","Asset exceeds the image or batch limit");
+      remaining-=bytes.length;
+      assetFiles.set(index,bytes);
+      const value=image?item.value:{name:item.path.split(/[\\/]/).pop(),...item.value};
+      operations.push({op:image?"addImage":"addAttachment",assetId:item.assetId,value});
+    }catch(cause){
+      const error=cause instanceof CommandError?cause:new CommandError("IO",String(cause));
+      error.operationIndex=index;
+      error.path="arguments.operations["+index+"]"+(error.code==="INVALID"?"":".path");
+      throw error;
+    }
+  }
+  return {operations,assetFiles};
+}

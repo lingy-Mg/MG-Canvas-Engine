@@ -186,6 +186,10 @@ export function inspectImage(bytes:Uint8Array):ImageHeader {
   return info;
 }
 
+export function animatedAssetIds(assets:readonly AssetPayload[]):Id[]{
+  return assets.filter(({meta,bytes})=>["image/gif","image/webp","image/avif"].includes(meta.mime)&&inspectImage(bytes).animated).map(item=>item.meta.id);
+}
+
 export function metadataMatches(meta:ImageAsset,header:ImageHeader):boolean {
   return meta.mime===header.mime &&
     (meta.pixelWidth===header.width&&meta.pixelHeight===header.height ||
