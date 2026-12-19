@@ -9,6 +9,7 @@ import {PictureImports} from "../app/picture-imports.ts";
 import type {Bitmap} from "../app/image-cache.ts";
 import {AssetVault,inspectImage} from "../features/image-assets.ts";
 import {buildScene} from "../scene/board.ts";
+import {decodeBase64} from "../platform/project.ts";
 import {cacheFixture,cacheId,cachePNG} from "./fixtures/cache-images.ts";
 import {animatedGif,png} from "./fixtures/images.ts";
 
@@ -24,7 +25,7 @@ test("copies of one GIF share a poster, start in bounded batches and stop when p
   globalThis.document={createElement:()=>({remove(){}})} as unknown as Document;
   t.after(()=>{globalThis.ImageDecoder=oldDecoder;globalThis.document=oldDocument;});
   const vault=new AssetVault(),cache=new ImageCache(()=>{});
-  const gif=vault.add({meta:{id:"gif",mime:"image/gif",pixelWidth:80,pixelHeight:64},bytes:Uint8Array.fromBase64(animatedGif)});
+  const gif=vault.add({meta:{id:"gif",mime:"image/gif",pixelWidth:80,pixelHeight:64},bytes:decodeBase64(animatedGif,4096)});
   const items=Array.from({length:6},(_,index)=>({kind:"image" as const,id:"copy"+index,assetId:gif.id,
     at:{x:index*100,y:0},width:80,height:64,rotation:0}));
   const scene=buildScene({id:"gifs",schemaVersion:1,theme:"paper",assets:{gif},
