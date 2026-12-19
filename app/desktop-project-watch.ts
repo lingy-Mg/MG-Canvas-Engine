@@ -1,7 +1,7 @@
 // A successful probe arms one native directory notification. Use a timed
 // retry only for unsupported volumes, a busy editor or a failed check.
 export function watchDesktopProject(signal:AbortSignal,
-    probe:(fileId:string)=>Promise<boolean|undefined>,wait:(fileId:string)=>Promise<unknown>){
+    probe:(fileId:string,active:()=>boolean)=>Promise<boolean|undefined>,wait:(fileId:string)=>Promise<unknown>){
   let timer:ReturnType<typeof setTimeout>|undefined;
   let current:{id:string}|undefined;
   async function check(){
@@ -11,7 +11,7 @@ export function watchDesktopProject(signal:AbortSignal,
     const active=()=>!signal.aborted&&current===file;
     try{
       while(active()){
-        const watch=await probe(file.id);
+        const watch=await probe(file.id,active);
         if(!watch||!active())return;
         // A failed wait falls back to the ordinary probe and its error reporting.
         try{await wait(file.id);}catch{return;}

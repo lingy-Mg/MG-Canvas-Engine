@@ -25,7 +25,7 @@ pub enum Startup {
     LastProject,
 }
 
-#[derive(Clone, Copy, Default, Deserialize, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct ProjectPreferences {
     #[serde(skip)]
@@ -33,6 +33,19 @@ pub struct ProjectPreferences {
     pub open_mode: OpenMode,
     pub startup: Startup,
     pub prewarm: bool,
+    pub watch_external_changes: bool,
+}
+
+impl Default for ProjectPreferences {
+    fn default() -> Self {
+        Self {
+            display: FileDisplay::default(),
+            open_mode: OpenMode::default(),
+            startup: Startup::default(),
+            prewarm: false,
+            watch_external_changes: true,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -43,6 +56,7 @@ pub enum PreferenceChange {
     OpenMode(OpenMode),
     Startup(Startup),
     Prewarm(bool),
+    WatchExternalChanges(bool),
 }
 
 #[derive(Clone, Default, Deserialize, PartialEq, Eq, Serialize)]
@@ -161,6 +175,9 @@ impl ProjectSettings {
             PreferenceChange::OpenMode(value) => candidate.preferences.open_mode = value,
             PreferenceChange::Startup(value) => candidate.preferences.startup = value,
             PreferenceChange::Prewarm(value) => candidate.preferences.prewarm = value,
+            PreferenceChange::WatchExternalChanges(value) => {
+                candidate.preferences.watch_external_changes = value
+            }
             PreferenceChange::FileIcon(value) => candidate.preferences.display.icon = value,
             PreferenceChange::Thumbnails(value) => candidate.preferences.display.thumbnails = value,
         }
@@ -219,6 +236,28 @@ impl ProjectSettings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn external_watch_defaults_on_for_new_and_upgraded_profiles_and_remembers_opt_out() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("project-settings.json");
+        let load = || ProjectSettings::load(Some(path.clone()));
+        assert!(load().preferences().watch_external_changes);
+        fs::write(&path, r#"{"openMode":"reuseWindow","prewarm":true}"#).unwrap();
+        let settings = load();
+        assert!(settings.preferences().watch_external_changes);
+        settings
+            .change(PreferenceChange::WatchExternalChanges(false))
+            .unwrap();
+        let reopened = load();
+        assert!(!reopened.preferences().watch_external_changes);
+        assert!(reopened.preferences().prewarm);
+        assert!(reopened.preferences().open_mode == OpenMode::ReuseWindow);
+        reopened
+            .change(PreferenceChange::WatchExternalChanges(true))
+            .unwrap();
+        assert!(load().preferences().watch_external_changes);
+    }
 
     #[test]
     fn preferences_persist_independently_of_each_other_and_the_last_path() {

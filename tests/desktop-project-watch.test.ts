@@ -37,6 +37,32 @@ test("untitled boards have no disk timer and a native wait wakes just one fresh 
   assert.equal(calls.length,4);
 });
 
+test("disabling cancels retries and invalidates pending work even when the same file is re-enabled",async t=>{
+  t.mock.timers.enable({apis:["setTimeout"]});
+  const controller=new AbortController(),first=Promise.withResolvers<void>();
+  let probes=0,waits=0;
+  const bind=watchDesktopProject(controller.signal,async (_,active)=>{
+    if(++probes===1){
+      await first.promise;
+      assert.equal(active(),false);
+      return true;
+    }
+    return false;
+  },async ()=>{waits++;});
+  bind("same");
+  t.mock.timers.tick(0);
+  bind(undefined);
+  bind("same");
+  t.mock.timers.tick(0);
+  first.resolve();
+  await setImmediate();
+  assert.equal(probes,2);
+  assert.equal(waits,0);
+  bind(undefined);
+  t.mock.timers.tick(60000);
+  assert.equal(probes,2);
+});
+
 test("switch, wait failure and unmount do not revive a stale project or overlap checks",async t=>{
   t.mock.timers.enable({apis:["setTimeout"]});
   const controller=new AbortController(),first=Promise.withResolvers<void>(),last=Promise.withResolvers<void>();

@@ -347,6 +347,7 @@ mod workbench {
             "openMode": preferences.open_mode,
             "startup": preferences.startup,
             "prewarm": preferences.prewarm,
+            "watchExternalChanges": preferences.watch_external_changes,
             "fileIcon": preferences.display.icon,
             "thumbnails": preferences.display.thumbnails,
             "fileDisplayInstalled": preferences.display.installed,
@@ -956,6 +957,10 @@ mod workbench {
         request: ProjectUpdateRequest,
     ) -> Result<Option<Value>, String> {
         let state = authorize(&webview)?;
+        let windows = webview.state::<Workbenches>();
+        if !windows.project_settings().preferences().watch_external_changes {
+            return Ok(None);
+        }
         let Ok(mut files) = state.files.try_lock() else {
             return Ok(None);
         };
@@ -969,7 +974,7 @@ mod workbench {
         };
         if matches!(request, ProjectUpdateRequest::Wait) {
             // Register under the binding lock, but never hold it while waiting.
-            let watch = webview.state::<Workbenches>().watch_project(&state)?;
+            let watch = windows.watch_project(&state)?;
             drop(files);
             tokio::task::spawn_blocking(move || watch.wait(file))
                 .await

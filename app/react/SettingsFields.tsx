@@ -177,6 +177,11 @@ const FieldControl=memo(function FieldControl({item,surface}:FieldProps){
       <span>{label}<small id="desktop-prewarm-hint">关闭最后一个窗口后，在后台保留空画板，加快下次打开。会占用内存，可从系统托盘退出。</small></span>
       <span className="view-switch" aria-hidden="true"/>
     </Control>;
+    case "watchExternalChanges":return <Control as="button" id="desktop-watch-external" className="settings-row view-snap" type="button"
+      role="switch" aria-checked={true} disabled aria-label={label} aria-describedby="desktop-watch-external-hint">
+      <span>{label}<small id="desktop-watch-external-hint">画板没有待保存的编辑时，自动载入其他程序的修改。关闭后，保存时仍会检查冲突。</small></span>
+      <span className="view-switch" aria-hidden="true"/>
+    </Control>;
     case "icons":return <FileIcons label={label}/>;
     case "thumbnails":return <Control as="button" id="file-thumbnails" className="settings-row view-snap" type="button"
       role="switch" aria-checked={false} disabled aria-label={label} aria-describedby="file-display-hint">

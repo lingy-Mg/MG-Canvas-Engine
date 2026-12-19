@@ -139,6 +139,11 @@ impl Workbenches {
 
     pub fn watch_project(&self, state: &Arc<ProjectWindow>) -> Result<ProjectWatch, String> {
         let mut windows = self.windows.lock().unwrap();
+        // Serialize registration with cancellation, including late IPC from a
+        // window that has not received the new preference yet.
+        if !windows.settings.preferences().watch_external_changes {
+            return Err("已关闭外部文件变化监听。".into());
+        }
         let window = windows
             .workbenches
             .iter_mut()
@@ -198,11 +203,19 @@ impl Workbenches {
         update: Option<PreferenceChange>,
     ) -> Result<(ProjectPreferences, bool), String> {
         let settings = self.project_settings();
+        let disabling_watch = matches!(update, Some(PreferenceChange::WatchExternalChanges(false)));
         let changed = match update {
             Some(change) => settings.change(change)?,
             None => false,
         };
-        Ok((settings.preferences(), changed))
+        let preferences = settings.preferences();
+        if disabling_watch && changed && !preferences.watch_external_changes {
+            let mut windows = self.windows.lock().unwrap();
+            for window in &mut windows.workbenches {
+                window.watch = None;
+            }
+        }
+        Ok((preferences, changed))
     }
 
     pub fn project_settings(&self) -> Arc<ProjectSettings> {

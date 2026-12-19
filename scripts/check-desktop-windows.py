@@ -92,6 +92,16 @@ def close_last_window(process, page):
 
 
 def verify_external_sync(page, project):
+    def toggle_watch(enabled):
+        page.locator("#desktop-settings-open").click()
+        dialog = page.locator("#desktop-settings")
+        dialog.get_by_role("button", name="工程与启动").click()
+        switch = dialog.get_by_role("switch", name="监听外部文件变化")
+        expect(switch).to_have_attribute("aria-checked", str(not enabled).lower())
+        switch.click()
+        expect(switch).to_have_attribute("aria-checked", str(enabled).lower())
+        dialog.get_by_role("button", name="关闭设置").click()
+
     def read():
         return page.evaluate("""async () => (await mgCanvasTools.callTool('canvas_read',
             {ids: ['flow-submit']})).structuredContent""")
@@ -115,6 +125,14 @@ def verify_external_sync(page, project):
 
     original = project.read_bytes()
     notice = page.locator("#canvas-notice")
+    before = read()
+    toggle_watch(False)
+    replace(encode("监听关闭期间写入"))
+    page.wait_for_timeout(1700)
+    assert read()["revision"] == before["revision"]
+    toggle_watch(True)
+    wait_for(lambda: read()["objects"][0]["label"] == "监听关闭期间写入")
+
     # ReadDirectoryChangesW must cover in-place writes as well as replacements.
     def overwrite():
         try:
@@ -163,6 +181,7 @@ def verify_external_sync(page, project):
     replace(outside)
     expect(notice).to_contain_text("另存为")
     assert read()["objects"][0]["label"] == "窗口内待保存"
+    toggle_watch(False)
     page.locator("#canvas").press("Control+s")
     expect(page.locator("#status")).to_have_text(re.compile("保存失败"))
     assert project.read_bytes() == outside
@@ -171,6 +190,7 @@ def verify_external_sync(page, project):
     replace(synced)
     page.locator("#canvas").press("Control+s")
     wait_for(lambda: project_payload(project.read_bytes())["document"]["objects"]["flow-submit"]["label"] == "窗口内待保存")
+    toggle_watch(True)
     print("Verified external reload, modal deferral, invalid files, and local save conflict protection.")
 
 

@@ -292,6 +292,39 @@ mod tests {
     }
 
     #[test]
+    fn switching_off_cancels_all_windows_and_blocks_late_registrations() {
+        use crate::desktop_settings::{PreferenceChange, ProjectSettings};
+        let root = tempfile::tempdir().unwrap();
+        let windows = Workbenches::default();
+        windows.init_settings(ProjectSettings::load(Some(
+            root.path().join("settings.json"),
+        )));
+        let waits = ["one", "two"].map(|label| {
+            let path = root.path().join(format!("{label}.mgcanvas"));
+            fs::write(&path, "board").unwrap();
+            windows.register(label.into());
+            windows
+                .bind(label, Some(ProjectLocation::resolve(path.clone()).unwrap()))
+                .unwrap();
+            let state = windows.get(label).unwrap();
+            let rx = start(windows.watch_project(&state).unwrap(), project(&path));
+            pending(&rx);
+            (state, rx)
+        });
+        windows
+            .preferences(Some(PreferenceChange::WatchExternalChanges(false)))
+            .unwrap();
+        for (state, rx) in waits {
+            finished(rx);
+            assert!(windows.watch_project(&state).is_err());
+        }
+        windows
+            .preferences(Some(PreferenceChange::WatchExternalChanges(true)))
+            .unwrap();
+        assert!(windows.watch_project(&windows.get("one").unwrap()).is_ok());
+    }
+
+    #[test]
     fn files_with_multiple_hard_links_need_the_fallback() {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("board.mgcanvas");

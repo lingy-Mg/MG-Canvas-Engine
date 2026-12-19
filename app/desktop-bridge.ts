@@ -24,11 +24,11 @@ export type DesktopSavedProject=Readonly<{fileId:string;fileName:string;filePath
 type CheckpointSaved=Readonly<{warning:string|null;checkpoint:string|null;needsArchive?:boolean}>;
 type DesktopProjectUpdate={kind:"current";watch?:boolean}|{kind:"changed";revision:string;hasData?:boolean}|{kind:"invalid";revision:string};
 type DesktopProjectUpdateRequest={kind:"wait"}|{kind:"probe";read:boolean;rejected?:string}|{kind:"accept";revision:string};
-export type DesktopProjectPreferences=Readonly<{openMode:"newWindow"|"reuseWindow";startup:"blank"|"lastProject";prewarm:boolean;blankStart:boolean;recentProjects?:readonly string[];
+export type DesktopProjectPreferences=Readonly<{openMode:"newWindow"|"reuseWindow";startup:"blank"|"lastProject";prewarm:boolean;watchExternalChanges:boolean;blankStart:boolean;recentProjects?:readonly string[];
   fileIcon:"branch"|"face"|"tag";thumbnails:boolean;fileDisplayInstalled:boolean}>;
 export type DesktopPreferenceChange=
   {key:"fileIcon";value:DesktopProjectPreferences["fileIcon"]}|
-  {key:"thumbnails"|"prewarm";value:boolean}|
+  {key:"thumbnails"|"prewarm"|"watchExternalChanges";value:boolean}|
   {key:"openMode";value:DesktopProjectPreferences["openMode"]}|
   {key:"startup";value:DesktopProjectPreferences["startup"]};
 type Hooks={

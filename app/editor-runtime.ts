@@ -359,11 +359,18 @@ let desktopNamingId:Id|undefined,desktopConfirmedNode:Id|undefined;
 let desktopLabelDraft:HTMLInputElement|HTMLTextAreaElement|undefined;
 const desktopAutosave=desktop?new DesktopAutosave(writeDesktopCheckpoint,
   ()=>Boolean(saving||reopening||closingDesktop),updateStatus,publishDesktopCheckpoint):undefined;
-const watchProject=desktop?watchDesktopProject(lifetime.signal,refreshDesktopProject,
-  fileId=>desktopProjectUpdate(fileId,{kind:"wait"})):undefined;
+// Do not create a watcher until both the saved preference and a file are known.
+let watchProject:ReturnType<typeof watchDesktopProject>|undefined;
+let watchExternalChanges=false;
+function syncProjectWatch(){
+  if(!watchExternalChanges||!desktopFileId){watchProject?.(undefined);return;}
+  watchProject??=watchDesktopProject(lifetime.signal,refreshDesktopProject,
+    fileId=>desktopProjectUpdate(fileId,{kind:"wait"}));
+  watchProject(desktopFileId);
+}
 function setDesktopFileId(fileId:string|undefined){
   desktopFileId=fileId;
-  watchProject?.(fileId);
+  syncProjectWatch();
 }
 function desktopEdited(){if(desktopAutosave){desktopChanged=true;desktopAutosave.changed();}}
 const hasUnsavedDesktopContent=()=>editor.dirty||Boolean(textOverlay.recoverable);
@@ -5907,6 +5914,13 @@ function syncDesktopProjectSettings(change?:DesktopPreferenceChange,initial?:Ret
       ui.patch("desktop-open-mode",{value:preferences.openMode});
       ui.patch("desktop-startup",{value:preferences.startup});
       ui.patch("desktop-prewarm",{"aria-checked":preferences.prewarm===true,disabled:false});
+      watchExternalChanges=preferences.watchExternalChanges!==false;
+      ui.patch("desktop-watch-external",{"aria-checked":watchExternalChanges,disabled:false});
+      syncProjectWatch();
+      if(!watchExternalChanges&&desktopDiskState){
+        desktopDiskState=undefined;rejectedDesktopRevision=undefined;
+        updateStatus();
+      }
       const installed=preferences.fileDisplayInstalled;
       for(const icon of ["face","branch","tag"])ui.patch("file-icon-"+icon,{
         checked:preferences.fileIcon===icon,disabled:!installed});
@@ -5924,6 +5938,7 @@ function syncDesktopProjectSettings(change?:DesktopPreferenceChange,initial?:Ret
       ui.desktopRecent.set(preferences.recentProjects??[]);
     }catch(error){
       if(change?.key==="prewarm")ui.patch("desktop-prewarm",{disabled:false});
+      if(change?.key==="watchExternalChanges")ui.patch("desktop-watch-external",{disabled:false});
       if(change?.key==="fileIcon"||change?.key==="thumbnails"){
         ui.patch("file-display-error",{hidden:false,caption:"无法更改文件显示方式 · "+String(error)});
         syncDesktopProjectSettings();
@@ -5947,10 +5962,10 @@ if(desktop){
   for(const value of ["face","branch","tag"] as const)ui.on("file-icon-"+value,"change",event=>{
     if((event.target as HTMLInputElement).checked)syncDesktopProjectSettings({key:"fileIcon",value});
   });
-  ui.on("desktop-prewarm","click",()=>{
-    const enabled=ui.control("desktop-prewarm").read()["aria-checked"]===true;
-    ui.patch("desktop-prewarm",{disabled:true});
-    syncDesktopProjectSettings({key:"prewarm",value:!enabled});
+  for(const [id,key] of [["desktop-prewarm","prewarm"],["desktop-watch-external","watchExternalChanges"]] as const)ui.on(id,"click",()=>{
+    const enabled=ui.control(id).read()["aria-checked"]===true;
+    ui.patch(id,{disabled:true});
+    syncDesktopProjectSettings({key,value:!enabled});
   });
   ui.on("file-thumbnails","click",()=>syncDesktopProjectSettings({key:"thumbnails",value:!thumbnails}));
   listen(window,"mgcanvas-project-settings-changed",()=>syncDesktopProjectSettings());
@@ -6757,11 +6772,11 @@ function projectOpenBlockers(){
   return canvasBlockers().filter(reason=>reason!=="TEXT_EDITOR"&&
     (reason!=="MIND_TOPIC_DRAFT"||!textOverlay.active||outlineDialog.open));
 }
-async function refreshDesktopProject(fileId:string){
+async function refreshDesktopProject(fileId:string,active:()=>boolean){
   if(reopening||saving||closingDesktop||choosingDesktopFile)return;
   const generation=editor.generation,revision=editor.history.revision;
   const bound=()=>!lifetime.signal.aborted&&desktopFileId===fileId&&editor.generation===generation;
-  const available=()=>bound()&&!reopening&&!saving&&!closingDesktop&&!choosingDesktopFile;
+  const available=()=>active()&&bound()&&!reopening&&!saving&&!closingDesktop&&!choosingDesktopFile;
   const canApply=()=>available()&&revision===editor.history.revision&&!hasUnsavedDesktopContent()&&
     !desktopAutosave?.writing&&arrangeMenu.hidden&&!canvasBlockers().length&&!root.querySelector("dialog[open]");
   function report(state:typeof desktopDiskState){
@@ -6800,7 +6815,7 @@ async function refreshDesktopProject(fileId:string){
   try{
     const accepted=await desktopProjectUpdate(fileId,{kind:"accept",revision:update.revision}).catch(()=>undefined);
     if(!bound())return;
-    if(!accepted){report(accepted===null?"changed":"unavailable");return;}
+    if(!accepted){if(active())report(accepted===null?"changed":"unavailable");return;}
     adopt(project,true,{title:project.title,fileName:projectNames.fileName},undefined,fileId,undefined,()=>{
       imageCache=previews;
       openingProjection=projection;
