@@ -18,7 +18,7 @@ export function targets(doc:BoardDocument,hidden:ReadonlySet<string>){
       const title=item.kind==="text"?item.text:item.kind==="section"?item.title:"label" in item?item.label:"路径";
       const type=item.interaction?kinds[item.interaction.kind]:item.kind==="text"?"文字":item.kind==="section"?"区域":"元素";
       list.push({ref:{id},name:type+" · "+(title||id).slice(0,65)});
-    }
+    }else list.push({ref:{id},name:"定位 · "+item.kind+" · "+id});
   }
   return list;
 }

@@ -166,7 +166,7 @@ export function compileScript(source:string,inputs:Inputs):Program{
       need(",");const literal=take();
       if(!literal.startsWith('"'))error("字段名应为固定字符串");
       field=JSON.parse(literal);
-      if(!fields.includes(field)||field==="count"||name==="style.set"&&!(["color","stroke","fill"] as Field[]).includes(field))error("不支持的写入字段");
+      if(!fields.includes(field)||field==="count"||name==="style.set"&&!(["color","stroke","fill","strike","strokeWidth"] as Field[]).includes(field))error("不支持的写入字段");
     }
     if(!Object.hasOwn(inputs[alias],field))error("目标不支持字段 "+field);
     if(outputs.length>=64)error("超过 64 项写入");

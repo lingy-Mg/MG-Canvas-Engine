@@ -33,6 +33,14 @@ export class SceneProjection {
   private ordered:Scene|undefined;
   private adjacency=new Map<Id,Set<Id>>();
   private controls?:Map<Id,Set<Id>>;
+  private readers(item?:BoardObject){
+    const c=item?.interaction;
+    if(!c)return [];
+    const ids=c.target?[c.target.id]:[];
+    if(c.aliases&&(c.kind==="display"||c.kind==="gantt"||c.settings?.accent))
+      for(const r of Object.values(c.aliases))ids.push(r.id);
+    return ids;
+  }
   private indexControl(id:Id,target?:Id){
     if(!target||!this.controls)return;
     let readers=this.controls.get(target);
@@ -89,7 +97,7 @@ export class SceneProjection {
       ids.forEach((id,index)=>{
         this.rank.set(id,offset+index);
         const object=doc.objects[id];
-        if(this.controls)this.indexControl(id,object.interaction?.target?.id);
+        if(this.controls&&object.interaction)for(const key of this.readers(object))this.indexControl(id,key);
         if(object.kind==="connector")this.registerEdge(object);
       });
       if(offset+ids.length<doc.order.length)yield;
@@ -229,14 +237,14 @@ export class SceneProjection {
     const dirty=new Set([...direct,...change.invalidatedMaps,...change.invalidatedConnectors]);
     if(this.controls)for(const id of direct){
       const before=this.doc.objects[id],after=doc.objects[id];
-      const old=before?.interaction?.target?.id,next=after?.interaction?.target?.id;
-      if(old!==next){
-        if(old){const set=this.controls.get(old);set?.delete(id);if(!set?.size)this.controls.delete(old);}
-        this.indexControl(id,next);
+      if(before?.interaction!==after?.interaction){
+        for(const old of this.readers(before)){const set=this.controls.get(old);set?.delete(id);if(!set?.size)this.controls.delete(old);}
+        for(const key of this.readers(after))this.indexControl(id,key);
       }
       if(before?.kind==="mindmap"&&after?.kind==="mindmap"&&before.topics===after.topics)continue;
       for(const reader of this.controls.get(id)??[]){
-        const topic=doc.objects[reader]?.interaction?.target?.topicId;
+        const binding=doc.objects[reader]?.interaction;
+        const topic=binding?.kind!=="gantt"&&!(binding?.aliases&&(binding.kind==="display"||binding.settings?.accent))&&binding?.target?.topicId;
         if(topic&&before?.kind==="mindmap"&&after?.kind==="mindmap"&&before.topics[topic]&&
             before.topics[topic]===after.topics[topic]&&!before.topics[topic].childIds.length)continue;
         dirty.add(reader);

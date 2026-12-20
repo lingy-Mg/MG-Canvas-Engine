@@ -1,13 +1,14 @@
 import {fields} from "../core/interactions.ts";
 import type {Interaction,Reference} from "../core/interactions.ts";
-import {controlField,controlSource,readField,statusNames,commandKind} from "../features/interaction-values.ts";
+import {controlField,enabled,readField,commandKind} from "../features/interaction-values.ts";
+import {editInputs} from "./interaction-input.ts";
 import {transactionFor,controlWrites,lookup,watchRules} from "../features/interaction-edits.ts";
 import type {Activity,Write} from "../features/interaction-edits.ts";
 import {manage} from "./interaction-manager.ts";
 import {configure} from "./interaction-config.ts";
 import {openGantt} from "./interaction-gantt.ts";
 import {authorizeScripts,evaluateScript} from "./interaction-runner.ts";
-import {btn,choose,dialog,el,input,kinds,labelled,names,row} from "./interaction-ui.ts";
+import {btn,dialog,el,input,kinds,labelled,names,row} from "./interaction-ui.ts";
 import type {Apply,Host,Request} from "./interaction-ui.ts";
 
 declare const __INTERACTION_STYLES__:string;
@@ -25,43 +26,6 @@ export function openWorkbench(host:Host,request:Request){
   workbench.open(request);
 }
 
-function promptValue(host:Host,id:string,c:Interaction,submit:(v:string)=>void){
-  const e=host.editor,doc=e.doc,item=doc.objects[id],field=controlField(c);
-  const d=dialog(host,item.kind==="shape"&&item.label||kinds[c.kind],"mi-small");
-  const v=readField(lookup(doc),controlSource(id,c),field)??"";
-  let read:()=>string;
-  const options=Object.fromEntries((c.options??[]).map(key=>[key,field==="status"?statusNames[key as keyof typeof statusNames]??key:key]));
-  if(c.kind==="select"){
-    const select=choose(options,v);d.body.append(labelled(names[field],select));read=()=>select.value;
-  }else if(c.kind==="radio"||c.kind==="multi"){
-    const choices=Object.entries(options).map(([value,text])=>{
-      const check=input(value,c.kind==="radio"?"radio":"checkbox");check.name="choice";
-      check.checked=c.kind==="radio"?v===value:v.split("、").includes(value);
-      const line=el("label");line.append(row(check,el("span",text)));d.body.append(line);return check;
-    });
-    read=()=>choices.filter(control=>control.checked).map(control=>control.value).join("、");
-  }else{
-    const edit=c.kind==="textarea"?el("textarea"):input("",c.kind);
-    if(edit instanceof HTMLInputElement&&(c.kind==="number"||c.kind==="range")){
-      edit.min=String(c.min??0);edit.max=String(c.max??100);edit.step=String(c.step??1);
-    }
-    edit.value=v;
-    const line=labelled(names[field],edit);d.body.append(line);
-    if(c.kind==="range"){
-      const out=el("span",edit.value);line.append(out);edit.oninput=()=>out.textContent=edit.value;
-    }
-    edit.focus();read=()=>edit.value;
-  }
-  const accept=()=>{
-    try{
-      if(e.doc!==doc)throw new Error("画板已更新，请重新输入");
-      submit(read());d.close();
-    }catch(error){d.error(error);}
-  };
-  d.body.onkeydown=event=>{if(event.key==="Enter"&&!event.isComposing&&c.kind!=="textarea"){event.preventDefault();accept();}};
-  d.foot.append(btn("取消",d.close),btn("确定",accept,"primary"));
-}
-
 function mount(host:Host){
   const {editor:e,canvas,signal}=host;
   const report=(message:string)=>host.notify(message,true);
@@ -69,7 +33,7 @@ function mount(host:Host){
   let active:AbortController|undefined,request:Request,reason="";
   const traces=new Map<string,Activity>();
   const stop=()=>{
-    traces.clear();
+    traces.clear();host.mask();
     active?.abort();active=undefined;e.prepareInteraction=undefined;
   };
   signal.addEventListener("abort",stop,{once:true});
@@ -81,13 +45,29 @@ function mount(host:Host){
     if(!e.commitEdit(tx,e.generation))throw new Error(reason||"画板未更新，请检查输入、锁定或隐藏状态");
     return true;
   };
-  const run=async(id:string)=>{
+  const run=async(id:string,preview=false)=>{
     const doc=e.doc,c=doc.objects[id]?.interaction;
     try{
       if(!c||!available(id)||c.disabled)throw new Error("控件未启用、已锁定或隐藏");
       if(["progress","display"].includes(c.kind))return;
       const get=lookup(doc);
-      if(commandKind(c)==="script"){
+      if(!enabled(get,id,c)||c.settings?.readOnly)throw new Error("控件只读或条件不满足");
+      const cmd=commandKind(c);
+      if(cmd==="locate"||cmd==="gantt"||c.kind==="gantt"||cmd==="child"){
+        if(preview){report("仅预演 · "+(cmd==="locate"?"定位":"child"===cmd?"新增子任务":"打开甘特图"));return;}
+        if(c.target?.lost)throw new Error("目标已失效");
+        if(cmd==="locate"&&c.target)host.locate(c.target);
+        else if(cmd==="child"&&c.target?.topicId){
+          const ref=c.target,d=dialog(host,"新增子任务","mi-small"),name=input(""),date=input("","date"),end=input("","date");
+          d.body.append(el("p","父项 · "+readField(get,ref,"text")),labelled("任务名",name),row(labelled("开始日",date),labelled("结束日",end)));
+          d.foot.append(btn("取消",d.close),btn("确认创建",()=>{
+            if(!name.value.trim()||doc!==e.doc||!available(ref.id)||!host.child(ref,name.value,date.value,end.value))return d.error("请检查名称、日期、父项及画板状态");
+            d.close();
+          },"primary"));name.focus();
+        }else gantt(c);
+        return;
+      }
+      if(cmd==="script"){
         const d=dialog(host,"脚本预演");
         const locks=e.lockRevision,visibility=e.visibilityRevision,revision=e.history.revision;
         const code=el("details");code.append(el("summary","查看脚本"),el("pre",c.script));
@@ -107,7 +87,7 @@ function mount(host:Host){
             d.body.append(el("div",name+" · "+names[field]+"　"+(readField(get,target,field)??"").slice(0,120)+" → "+value.slice(0,160),"mi-block"));
           }
           d.body.append(el("p","含已启用的自动联动，共更新 "+planned.patches.length+" 个对象。"));
-          d.foot.append(btn("确认应用",()=>{
+          if(!preview)d.foot.append(btn("确认应用",()=>{
             try{
               if(doc!==e.doc||!available(id)||locks!==e.lockRevision||visibility!==e.visibilityRevision||revision!==e.history.revision)
                 throw new Error("画板或权限已变化，请重新预演");
@@ -117,17 +97,34 @@ function mount(host:Host){
         }catch(err){d.error(err);}
         return;
       }
-      const send=(input?:string)=>{
+      const send=(writes:Write[])=>{
         if(!available(id)||doc!==e.doc)throw new Error("画板已变化，请重试");
-        if(!apply(controlWrites(get,id,input),"操作"+kinds[c.kind]))report("当前值没有变化");
+        const commit=()=>{
+          if(!available(id)||doc!==e.doc)throw new Error("画板已变化，请重试");
+          if(!apply(writes,"操作"+kinds[c.kind]))report("当前值没有变化");
+        };
+        if(!preview&&!c.settings?.confirm&&c.kind!=="form"){commit();return;}
+        const tx=transactionFor(get,writes),events:Activity[]=[];
+        const plan=preview?watchRules(doc)?.(doc,tx,available,v=>events.push(v))??tx:e.prepareInteraction?e.prepareInteraction(tx):tx;
+        if(!plan||!e.permitsEdit(plan))throw new Error(reason||"包含锁定或隐藏目标");
+        const d=dialog(host,preview?"联动预演":"确认修改");
+        d.body.append(el("p",c.settings?.confirm||"预计修改 "+plan.patches.length+" 个对象"));
+        for(const w of writes)d.body.append(el("div",(w.target.topicId??w.target.id)+" · "+names[w.field]+"　"+
+          (readField(get,w.target,w.field)??"").slice(0,120)+" → "+w.value.slice(0,160),"mi-block"));
+        for(const info of events)d.body.append(el("p","命中 "+info.id+" · "+info.count+" 项联动写入"));
+        if(preview)d.body.append(el("p","仅模拟普通动作。未授权的自动脚本不运行。"));
+        d.foot.append(btn("取消",d.close));
+        if(!preview)d.foot.append(btn("确认应用",()=>{
+          try{commit();d.close();}catch(error){d.error(error);}
+        },"primary"));
       };
-      if(["checkbox","switch","task","hotspot","button"].includes(c.kind))send();
-      else promptValue(host,id,c,send);
+      if(["checkbox","switch","task","hotspot","button"].includes(c.kind))send(controlWrites(get,id));
+      else editInputs(host,id,c,send);
     }catch(error){report((error as Error).message);}
   };
-  const gantt=()=>openGantt(host,apply,()=>{
+  const gantt=(control?:Interaction)=>openGantt(host,apply,()=>{
     stop();configure({host,request:{point:request.point},enable,gantt,run,list,newTask:true});
-  },request.id?{id:request.id,topicId:request.topicId}:undefined);
+  },control?.target??(request.id?{id:request.id,topicId:request.topicId}:undefined),control);
   const list=()=>manage(host,traces,(id,seed)=>{
     stop();configure({host,request:{point:request.point,id},enable,gantt,run,newTask:false,seed,list});
   },id=>void run(id));
@@ -187,7 +184,20 @@ function mount(host:Host){
     if(auto)startRules();
     bar.append(el("strong","交互中"),btn("控件列表",list),btn("甘特图",gantt),rules,btn("退出交互",stop,"primary"));
     document.body.append(bar);
-    const unsub=e.listen(()=>{if(e.generation!==generation||e.doc.schemaVersion!==9)stop();});
+    const gated=e.doc.order.filter(id=>e.doc.objects[id].interaction?.settings?.hide);
+    let lastDoc:typeof e.doc|undefined,visibility=-1;
+    const refresh=()=>{
+      if(e.generation!==generation||e.doc.schemaVersion!==9)return stop();
+      if(!gated.length||lastDoc===e.doc&&visibility===e.visibilityRevision)return;
+      lastDoc=e.doc;visibility=e.visibilityRevision;
+      const get=lookup(e.doc),hidden=new Set(e.hiddenIds);
+      for(const id of gated){
+        const c=get(id)?.interaction;
+        if(c?.settings?.hide&&!enabled(get,id,c))hidden.add(id);
+      }
+      host.mask(hidden);
+    };
+    const unsub=e.listen(refresh);refresh();
     const previous=canvas.style.cursor;canvas.style.cursor="pointer";
     let press:{ref:Reference;pointer:number;time:number;x:number;y:number;doc:typeof e.doc;cancelled:boolean}|undefined;
     function cancel(){
@@ -195,13 +205,32 @@ function mount(host:Host){
       press=undefined;
     }
     scope.signal.addEventListener("abort",()=>{unsub();cancel();bar.remove();canvas.style.cursor=previous;},{once:true});
+    let focused="";
     window.addEventListener("keydown",event=>{
+      if(event.isComposing||event.keyCode===229||document.querySelector("dialog[open]")||event.target instanceof HTMLInputElement||event.target instanceof HTMLTextAreaElement)return;
+      if(event.key==="Tab"&&(event.target===canvas||event.target===document.body)){
+        const keys=e.doc.order.filter(id=>{
+          const c=e.doc.objects[id].interaction;
+          return c&&!c.disabled&&!c.settings?.readOnly&&available(id)&&enabled(lookup(e.doc),id,c);
+        }).sort((a,b)=>(e.doc.objects[a].interaction!.settings?.order??Infinity)-(e.doc.objects[b].interaction!.settings?.order??Infinity));
+        if(!keys.length)return;
+        const index=keys.indexOf(focused);
+        if(index>=0&&(event.shiftKey?index===0:index===keys.length-1)){focused="";rules.focus();event.preventDefault();return;}
+        focused=keys[index<0?(event.shiftKey?keys.length-1:0):index+(event.shiftKey?-1:1)];
+        event.stopImmediatePropagation();event.preventDefault();
+        host.locate({id:focused});canvas.focus({preventScroll:true});
+        report(readField(lookup(e.doc),{id:focused},"text")||focused);return;
+      }
+      if(focused&&event.target===canvas&&(event.key==="Enter"||event.key===" ")){
+        event.stopImmediatePropagation();event.preventDefault();if(!event.repeat)void run(focused);return;
+      }
       if(event.key==="Escape"&&!event.isComposing&&!document.querySelector("dialog[open]")){
         event.stopImmediatePropagation();event.preventDefault();stop();
       }
     },opts);
     window.addEventListener("blur",cancel,opts);
     window.addEventListener("pointerdown",event=>{
+      focused="";
       if(press&&press.pointer!==event.pointerId)press.cancelled=true;
     },opts);
     canvas.addEventListener("pointerdown",event=>{

@@ -7,8 +7,8 @@ import type {Program,Inputs,Scalar,Intent} from "./interaction-script.ts";
 import type {Write} from "./interaction-edits.ts";
 
 export const bindingsOf=(c:Interaction):Record<string,Reference>=>({...c.aliases,...(c.target?{target:c.target}:{})});
-export const scalar=(field:string,value:string):Scalar=>field==="completed"?value==="true":
-  field==="progress"||field==="duration"?value?Number(value):null:value;
+export const scalar=(field:string,value:string):Scalar=>["completed","strike","disabled"].includes(field)?value==="true":
+  field==="progress"||field==="duration"||field==="strokeWidth"?value?Number(value):null:value;
 export function scriptInputs(get:Lookup,bindings:Record<string,Reference>):Inputs{
   const inputs:Inputs=Object.create(null);
   let size=0;

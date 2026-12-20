@@ -1,9 +1,9 @@
 import type {BoardDocument,BoardObject,Id,Topic} from "../core/document.ts";
-import type {Field,Interaction,Reference,TaskRecord} from "../core/interactions.ts";
+import type {Field,Interaction,Reference,TaskRecord,Effect} from "../core/interactions.ts";
 import type {Transaction} from "../core/history.ts";
 import {offsetCalendarDate,validDateRange} from "../core/calendar-date.ts";
 import {fields,validWork} from "../core/interactions.ts";
-import {commandKind,controlField,controlSource,readField,statusNames} from "./interaction-values.ts";
+import {enabled,commandKind,controlField,controlSource,readField,statusNames} from "./interaction-values.ts";
 import type {Lookup} from "./interaction-values.ts";
 import {address} from "../core/binding-keys.ts";
 import {withTopicCompletion} from "./mindmap-completion.ts";
@@ -65,12 +65,16 @@ function updateTask(task:TaskRecord,v:Values):TaskRecord{
 }
 
 function applyValues(item:BoardObject,r:Reference,v:Values,topics?:Record<Id,Topic>):BoardObject{
-  const {text,note,fill,stroke,color,value,...task}=v;
+  const {text,note,fill,stroke,color,value,description,disabled,strike,strokeWidth,...task}=v;
+  if([disabled,strike].some(x=>x!==undefined&&x!=="true"&&x!=="false"))fail("布尔值应为 true 或 false");
+  if(strokeWidth!==undefined&&(!strokeWidth.trim()||!Number.isFinite(Number(strokeWidth))||Number(strokeWidth)<0))fail("请填写有效线宽");
+  const width=strokeWidth===undefined?{}:{strokeWidth:Number(strokeWidth)};
+  const struck=strike===undefined?{}:{strike:strike==="true"};
   for(const paint of [fill,stroke,color])if(paint!==undefined&&!/^#[a-fA-F0-9]{6}$/.test(paint))fail("请用 #RRGGBB 颜色");
   if(r.row!==undefined&&item.kind==="table"){
     const pos=address(item,r)??fail("单元格已删除");
     const cells=item.cells.slice(),row=cells[pos.row].slice(),cell=row[pos.col];
-    row[pos.col]={...cell,...(text!==undefined?{text}:{}),...(color||fill?{style:{...cell.style,...(color&&{color}),...(fill&&{background:fill})}}:{})};
+    row[pos.col]={...cell,...(text!==undefined?{text}:{}),...(color||fill||strike!==undefined?{style:{...cell.style,...struck,...(color&&{color}),...(fill&&{background:fill})}}:{})};
     cells[pos.row]=row;
     return {...item,cells};
   }
@@ -90,27 +94,32 @@ function applyValues(item:BoardObject,r:Reference,v:Values,topics?:Record<Id,Top
     if(Object.keys(work).length)row.work=work;else delete row.work;
     if(text!==undefined)row.text=text;
     if(note!==undefined){if(note)row.note=note;else delete row.note;}
-    if(color||stroke||fill)row.appearance={...topic.appearance,...(color&&{textColor:color}),...(stroke&&{stroke}),...(fill&&{fill})};
+    if(color||stroke||fill||strokeWidth!==undefined)row.appearance={...topic.appearance,...width,...(color&&{textColor:color}),...(stroke&&{stroke}),...(fill&&{fill})};
     const table=next===item&&topics?topics:{...next.topics};
     table[topic.id]=row;
     return {...next,topics:table};
   }
+  if(disabled!==undefined&&item.interaction){
+    const {disabled:_,...config}=item.interaction;
+    item={...item,interaction:disabled==="true"?{...config,disabled:true}:config};
+  }
   if(value!==undefined&&item.interaction)item={...item,interaction:{...item.interaction,value}};
   if(Object.keys(task).length&&item.interaction?.task)item={...item,interaction:{...item.interaction,task:updateTask(item.interaction.task,task)}};
   if(item.kind==="shape"||item.kind==="connector"){
-    const out={...item};
+    const out={...item,...width};
     if(text!==undefined)out.label=text;
     if(note!==undefined){if(note)out.note=note;else delete out.note;}
     if(stroke)out.stroke=stroke;
     if(out.kind==="shape"){
       if(fill)out.fill=fill;
-      if(color)out.nodeStyle={...out.nodeStyle,textColor:color};
+      if(out.content)out.content={...out.content,...struck,...(color?{color}:{})};
+      else if(color)out.nodeStyle={...out.nodeStyle,textColor:color};
     }
     return out;
   }
   if(item.kind==="text")return {...item,...(text!==undefined?{text}:{}),...(color&&{color,colorMode:"custom"}),...(fill&&{background:fill})};
-  if(item.kind==="section"&&text!==undefined)return {...item,title:text};
-  if(item.kind==="path")return {...item,...(fill&&{fill}),...(stroke&&{stroke})};
+  if(item.kind==="section")return {...item,description:description??item.description,title:text??item.title};
+  if(item.kind==="path")return {...item,...width,...(fill&&{fill}),...(stroke&&{stroke})};
   return item;
 }
 
@@ -162,16 +171,70 @@ export function transactionFor(get:Lookup,writes:readonly Write[],label="控件�
   return {label,patches:Array.from(applyWrites(get,writes).values(),value=>({op:"putObject" as const,value}))};
 }
 
-export function controlWrites(get:Lookup,id:Id,input?:string):Write[]{
+export function effectWrite(effect:Effect,old:string,next:string):Write|undefined{
+  const test=effect.equals??"";
+  const numeric=!!test.trim()&&!!next.trim()&&Number.isFinite(Number(test))&&Number.isFinite(Number(next));
+  const a=numeric?Number(next):next,b=numeric?Number(test):test;
+  const match=()=>{
+    switch(effect.op){
+      case "empty":return !next;
+      case "ne":return next!==test;
+      case "contains":return next.includes(test);
+      case "gt":return a>b;
+      case "lt":return a<b;
+      case "ge":return a>=b;
+      case "le":return a<=b;
+      case "entered":return old!==test&&next===test;
+      case "left":return old===test&&next!==test;
+      default:return effect.equals===undefined||next===test;
+    }
+  };
+  const value=match()?effect.from==="next"?next:effect.from==="old"?old:effect.value:effect.otherwise;
+  if(value!==undefined)return {target:effect.target,field:effect.field,value};
+}
+export function choices(get:Lookup,c:Interaction){
+  const ref=c.aliases?.gate;
+  const active=ref&&(readField(get,ref,"value")??readField(get,ref,"status")??readField(get,ref,"text"));
+  return (c.options??[]).filter((_,i)=>!c.settings?.match?.[i]||c.settings.match[i]===active);
+}
+export function controlWrites(get:Lookup,id:Id,input?:string,end?:string):Write[]{
+  const writes=primaryWrites(get,id,input,end),c=get(id)!.interaction!;
+  if(c.effects?.some(a=>a.click)){
+    const old=readField(get,controlSource(id,c),controlField(c))??"";
+    for(const a of c.effects)if(a.click){
+      const w=effectWrite(a,old,writes[0]?.value??old);
+      if(w)writes.push(w);
+    }
+  }
+  return writes;
+}
+function primaryWrites(get:Lookup,id:Id,input?:string,end?:string):Write[]{
   const c=get(id)?.interaction;
-  if(!c||c.disabled||c.kind==="display"||c.kind==="progress")throw new Error("控件未启用或只读");
+  if(!c||c.disabled||c.settings?.readOnly||!enabled(get,id,c)||c.kind==="display"||c.kind==="progress")throw new Error("控件未启用或只读");
   const target=controlSource(id,c),command=commandKind(c);
   if(command==="script")throw new Error("请在脚本工作线程中预演");
   if(command==="complete"||command==="reopen")return [{target,field:"completed",value:String(command==="complete")}];
   const field=controlField(c),before=readField(get,target,field);
   if(before===undefined)throw new Error("找不到目标字段");
   let value=input??c.value??"";
+  if(c.kind==="dates"){
+    if(!validDateRange(value||undefined,end||undefined)||!value&&c.settings?.required)fail("请选择有效的起止日");
+    return [{target,field:"date",value},{target,field:"endDate",value:end??""}];
+  }
   switch(command){
+    case "replace":{
+      if(!c.settings?.replace)fail("请先设置待替换文字");
+      const find=c.settings!.replace!;
+      if(value.length>find.length&&before.length+(before.split(find).length-1)*(value.length-find.length)>12000)fail("替换后文字过长");
+      value=before.replaceAll(find,()=>value);break;
+    }
+    case "milestone":return [{target,field:"endDate",value:""}];
+    case "cycle":{
+      const options=get(target.id)?.interaction?.options;
+      if(!options?.length)throw new Error("目标没有可切换选项");
+      value=options[(options.indexOf(before)+1)%options.length];break;
+    }
+    case "reset":value=get(target.id)?.interaction?.settings?.defaultValue??"";break;
     case "toggle":value=String(before!=="true");break;
     case "append":value=before+value;break;
     case "add":{
@@ -181,12 +244,17 @@ export function controlWrites(get:Lookup,id:Id,input?:string):Write[]{
     case "shift":return shiftDates(get,target,integer(value,-3652059,3652059));
     case "clear":value="";break;
   }
-  if(c.kind==="number"||c.kind==="range"){
+  if(c.settings?.required&&(!value.trim()||(["checkbox","switch"].includes(c.kind)&&value!=="true")))fail("请填写必填项");
+  if(c.settings?.limit&&Array.from(value).length>c.settings.limit)fail("超过最大字数 "+c.settings.limit);
+  if(c.kind==="range"||c.kind==="number"&&value!==""){
     const n=Number(value);
     if(!value.trim()||!Number.isFinite(n)||n<(c.min??-Infinity)||n>(c.max??Infinity)||
       c.step&&Math.abs((n-(c.min??0))/c.step-Math.round((n-(c.min??0))/c.step))>1e-7)fail("数值超出范围或步长不匹配");
   }
-  if((c.kind==="select"||c.kind==="radio")&&c.options?.length&&!c.options.includes(value))fail("不在选项中");
+  if(["select","radio","multi"].includes(c.kind)&&c.options?.length&&value){
+    const list=choices(get,c);
+    if((c.kind==="multi"?value.split("、"):[value]).some(v=>!list.includes(v)))fail("不在选项中");
+  }
   return [{target,field,value}];
 }
 
@@ -229,13 +297,15 @@ export function watchRules(doc:BoardDocument,programs?:ReadonlyMap<Id,Activation
   for(const id of doc.order){
     const c=doc.objects[id].interaction;
     const program=programs?.get(id);
-    if(!c||c.disabled||!c.effects?.length&&!program)continue;
+    if(!c||c.disabled)continue;
+    const effects=c.effects?.filter(a=>!a.click);
+    if(!effects?.length&&!program)continue;
     if(program&&(program.config!==c||c.trigger!=="change"))fail("脚本配置已更新，请重新启用");
     const ref=controlSource(id,c),field=controlField(c);
     if(readField(lookup(doc),ref,field)===undefined)fail("规则来源失效 · "+id);
     let rows=index.get(ref.id);
     if(!rows)index.set(ref.id,rows=[]);
-    rows.push({id,ref,field,config:c,signature:signature(c),effects:c.effects??[],program});
+    rows.push({id,ref,field,config:c,signature:signature(c),effects:effects??[],program});
   }
   if(!index.size)return;
   checkRuleGraph(index);
@@ -270,8 +340,8 @@ export function watchRules(doc:BoardDocument,programs?:ReadonlyMap<Id,Activation
         if(rule.program&&(cost+=rule.program.cost)>8192)fail("单次自动脚本执行预算不足");
         const actions=rule.program?.evaluate(get,available,field,old,next)??[];
         for(const effect of rule.effects){
-          const value=effect.equals===undefined||effect.equals===next?effect.value:effect.otherwise;
-          if(value!==undefined)actions.push({target:effect.target,field:effect.field,value});
+          const w=effectWrite(effect,old,next);
+          if(w)actions.push(w);
         }
         let count=0;
         for(const {target,field,value} of actions){

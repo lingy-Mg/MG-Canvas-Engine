@@ -191,6 +191,56 @@ def check(browser, url, inline=False):
         page.close()
 
 
+def forms(browser, url):
+    page = browser.new_page(viewport={"width": 1350, "height": 860})
+    page.set_default_timeout(4500)
+    page.on("dialog", lambda d: d.accept())
+    page.goto(url)
+    seed = {"format": "mg-canvas.project", "version": 3, "id": "form", "objects": []}
+    configs = {"note": {}, "task": {"kind": "task", "task": {}},
+               "title": {"kind": "text", "target": {"id": "note"}, "field": "text"},
+               "days": {"kind": "dates", "target": {"id": "task"}, "field": "date"},
+               "send": {"kind": "form"}}
+    for i, (key, config) in enumerate(configs.items()):
+        item = {"id": key, "kind": "shape", "at": {"x": 240, "y": 100+95*i}, "label": key}
+        if config:
+            item["interaction"] = {"version": 1, **config, "settings": {"group": "验收", "required": True}}
+        seed["objects"].append(item)
+    page.locator("#project-picker").set_input_files({
+        "name": "form.mgcanvas", "mimeType": "application/json", "buffer": json.dumps(seed).encode()})
+    expect(page.locator("#status")).to_contain_text("项目已打开")
+    bounds, d = page.locator("#canvas").bounding_box(), page.locator(".mi-panel[open]").last
+    page.mouse.click(bounds["x"]+55, bounds["y"]+166, button="right")
+    page.locator("#arrange-menu").get_by_role("menuitem", name="控件与联动…").click()
+    d.get_by_role("button", name="进入交互").click()
+
+    def read():
+        data = page.evaluate("""async () => (await mgCanvasTools.callTool('canvas_read',
+            {detail:'full',ids:['note','task','send']})).structuredContent""")
+        return {r["object"]["id"]: r["object"] for r in data["objects"]}, data["viewport"]
+
+    items, v = read()
+    obj = items["send"]
+    page.mouse.click(bounds["x"]+v["offset"]["x"]+(obj["at"]["x"]+obj["width"]/2)*v["zoom"],
+                     bounds["y"]+v["offset"]["y"]+(obj["at"]["y"]+obj["height"]/2)*v["zoom"])
+    d.get_by_label("title *").fill("")
+    d.get_by_role("button", name="提交表单").click()
+    expect(d.locator("output")).to_contain_text("必填")
+    d.get_by_label("title *").fill("已交付")
+    d.get_by_label("开始日").fill("2028-02-28")
+    d.get_by_label("结束日").fill("2028-02-29")
+    d.get_by_role("button", name="提交表单").click()
+    assert read()[0]["note"]["label"] == "note"
+    d.get_by_role("button", name="确认应用").click()
+    items, _ = read()
+    assert items["note"]["label"] == "已交付" and items["task"]["interaction"]["task"]["endDate"] == "2028-02-29"
+    page.keyboard.press("Control+z")
+    items, _ = read()
+    assert items["note"]["label"] == "note" and not items["task"]["interaction"]["task"].get("date")
+    page.close()
+    print("OK form validation, calendar, preview and single undo")
+
+
 def demo(browser, url):
     page = browser.new_page(viewport={"width": 1420, "height": 900})
     page.set_default_timeout(4500)
@@ -253,6 +303,7 @@ def demo(browser, url):
 if __name__ == "__main__":
     with sync_playwright() as pw, pw.chromium.launch(channel="chrome") as browser, serve() as url:
         check(browser, url)
+        forms(browser, url)
         demo(browser, url)
         check(browser, max((ROOT / "dist").glob("Canvas-*-Preview.html"), key=lambda f: f.stat().st_mtime).as_uri(), True)
         if (ROOT / "dist/desktop/app/interactions.js").is_file():

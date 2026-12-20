@@ -43,7 +43,7 @@ export function instantiate(definition:Template,instance?:Interaction):Interacti
 }
 export function problems(c:Interaction,get:Lookup){
   const errors:string[]=[];
-  if(c.target&&(c.target.lost||!get(c.target.id)||commandKind(c)!=="script"&&readField(get,c.target,controlField(c))===undefined))
+  if(c.target&&(c.target.lost||!get(c.target.id)||commandKind(c)!=="script"&&commandKind(c)!=="locate"&&readField(get,c.target,controlField(c))===undefined))
     errors.push("绑定目标");
   for(const [name,r] of Object.entries(c.aliases??{}))if(r.lost||!get(r.id))errors.push(name);
   for(const [i,e] of (c.effects??[]).entries())if(readField(get,e.target,e.field)===undefined)errors.push("动作 "+(i+1));

@@ -18,7 +18,7 @@ import type {Field,Interaction,Reference} from "../core/interactions.ts";
 import {captureClipboard,decodeClipboard,encodeClipboard,pasteClipboard} from "../features/clipboard.ts";
 import {AssetVault} from "../features/image-assets.ts";
 import {setTopicCompletion} from "../features/mindmap.ts";
-import {applyWrites,controlWrites,lookup,shiftDates,transactionFor,watchRules} from "../features/interaction-edits.ts";
+import {applyWrites,effectWrite,choices,controlWrites,lookup,shiftDates,transactionFor,watchRules} from "../features/interaction-edits.ts";
 import {readField} from "../features/interaction-values.ts";
 import {decodeProject,encodeProject} from "../platform/project.ts";
 import {buildScene} from "../scene/board.ts";
@@ -63,6 +63,35 @@ test("change scripts need local consent, run with old and new values, and share 
   assert.equal(validateDocument({...board,objects:{...objects,box:{...objects.box,interaction:{...config,parameters:{bad:Infinity}}}}}).length,1);
 });
 
+test("ordered click actions, conditional transitions, typed fields and date ranges commit as one draft",()=>{
+  const controls:Record<string,Interaction>={
+    text:{version:1,kind:"text",target:note,field:"text",settings:{required:true,limit:3},effects:[
+      {click:true,from:"next",field:"owner",target,value:""}]},
+    dates:{version:1,kind:"dates",target,field:"date"},
+    gate:{version:1,kind:"variable",value:"sales"},
+    region:{version:1,kind:"multi",options:["n","s"],settings:{labels:["北","南"],match:["sales","tech"]},aliases:{gate:{id:"gate"}}},
+    display:{version:1,kind:"display",target,field:"text",settings:{format:"{target.owner} {memo.text}"},aliases:{memo:note}},
+    form:{version:1,kind:"form",settings:{group:"F"}}};
+  const extra=Object.fromEntries(Object.entries(controls).map(([id,interaction])=>[id,{...objects.box,id,interaction}]));
+  const e=editor({...board,objects:{...objects,...extra},order:[...board.order,...Object.keys(extra)]}),get=lookup(e.doc);
+  assert.throws(()=>controlWrites(get,"text",""),/必填/);
+  assert.throws(()=>controlWrites(get,"text","超出三字"),/最大字数/);
+  assert.throws(()=>controlWrites(get,"dates","2026-02-29","2026-02-28"),/起止/);
+  assert.deepEqual(choices(get,controls.region),["n"]);
+  assert.throws(()=>controlWrites(get,"region","n、s"),/选项/);
+  const scene=new SceneProjection(e.doc);e.listen(change=>{if(change)scene.update(e.doc,change);});
+  const edits=[...controlWrites(get,"text","王宇"),...controlWrites(get,"dates","2028-02-28","2028-02-29")];
+  assert(e.commitEdit(transactionFor(get,edits),e.generation));
+  assert.equal(read(e,"text",note),"王宇");assert.equal(read(e,"owner"),"王宇");assert.equal(read(e,"duration"),"2");
+  assert.match(JSON.stringify(scene.group("display")),/王宇 王宇/);
+  assert(send(e,write("text","变更",note)));
+  assert.match(JSON.stringify(scene.group("display")),/王宇 变更/);
+  e.undo();e.undo();assert.equal(read(e,"text",note),"独立文字");
+  const effect={field:"text" as const,target:note,value:"触发",otherwise:"未触发",equals:"10"};
+  assert.equal(effectWrite({...effect,op:"gt"},"5","9")?.value,"未触发");
+  assert.equal(effectWrite({...effect,op:"left",from:"old"},"10","20")?.value,"10");
+  assert.equal(effectWrite({...effect,op:"entered"},"9","10")?.value,"触发");
+});
 test("linked cells survive sort, move, paste, insert, save, undo, copying and deleting then recreating a row",()=>{
   const grid={...createTable({x:100,y:100}),id:"grid",cells:[[{text:"z"},{text:"first"}],[{text:"a"},{text:"second"}]]};
   const ref={id:"grid",row:0,col:1};

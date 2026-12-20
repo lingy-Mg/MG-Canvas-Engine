@@ -3,18 +3,19 @@ import type {EditorSession} from "../session/editor.ts";
 import type {Reference,ControlKind,Field} from "../core/interactions.ts";
 import type {Write} from "../features/interaction-edits.ts";
 export type Host={editor:EditorSession;canvas:HTMLCanvasElement;signal:AbortSignal;
+  child:(ref:Reference,name:string,date:string,end:string)=>boolean;mask:(hidden?:ReadonlySet<string>)=>void;
   locate:(ref:Reference)=>void;hit:(event:PointerEvent)=>Reference|undefined;notify:(message:string,announce?:boolean)=>void};
 export type Request={point:Point;id?:string;topicId?:string;gantt?:boolean};
 export type Apply=(writes:Write[],label?:string)=>boolean;
 export const kinds:Record<ControlKind,string>={
   button:"按钮",checkbox:"复选框",switch:"开关",select:"下拉框",radio:"单选组",multi:"多选组",
   text:"单行输入",textarea:"多行输入",number:"数字框",range:"滑块",date:"日期",progress:"进度条",
-  display:"动态文本",task:"独立任务",hotspot:"点击现有元素"
+  display:"动态文本",form:"表单",variable:"共享变量",dates:"日期范围",gantt:"甘特窗口",task:"独立任务",hotspot:"点击现有元素"
 };
 export const names:Record<Field,string>={
   completed:"完成状态",status:"工作状态",progress:"进度 %",date:"开始日",endDate:"结束日",duration:"工期（天）",
   count:"完成数 / 总数",owner:"负责人",priority:"优先级",tags:"标签",text:"标题或正文",note:"备注",
-  fill:"填充色",stroke:"线条色",color:"文字色",value:"控件值"
+  description:"区域说明",strokeWidth:"线宽",strike:"删除线",disabled:"停用控件",fill:"填充色",stroke:"线条色",color:"文字色",value:"控件值"
 };
 export function el<K extends keyof HTMLElementTagNameMap>(tag:K,text="",className=""){
   const node=document.createElement(tag);
@@ -44,7 +45,12 @@ export function row(...nodes:HTMLElement[]){
 }
 export function dialog(host:Host,title:string,kind=""){
   const panel=el("dialog","","mi-panel "+kind),body=el("div","","mi-body"),foot=el("footer"),message=el("output");
-  const close=()=>{if(panel.open)panel.close();panel.remove();};
+  const close=()=>{
+    if(panel.open)panel.close();
+    panel.remove();
+    if(!host.signal.aborted&&!document.querySelector("dialog[open]")&&generation===host.editor.generation)
+      host.canvas.focus({preventScroll:true});
+  };
   const header=el("header");
   const x=btn("×",close,"mi-close");x.setAttribute("aria-label","关闭");
   header.append(el("h2",title),x);

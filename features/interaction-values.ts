@@ -55,18 +55,23 @@ export function readField(get:Lookup,ref:Reference,field:Field):string|undefined
   if(ref.row!==undefined){
     if(item.kind!=="table")return;
     const pos=address(item,ref),cell=pos&&item.cells[pos.row][pos.col];
-    if(cell)return field==="text"?cell.text:field==="fill"?cell.style?.background??"":field==="color"?cell.style?.color??"":undefined;
+    if(cell)return field==="text"?cell.text:field==="strike"?String(!!cell.style?.strike):field==="fill"?cell.style?.background??"":field==="color"?cell.style?.color??"":undefined;
     return;
   }
   const topic=ref.topicId&&item.kind==="mindmap"?item.topics[ref.topicId]:undefined;
   if(ref.topicId&&!topic)return;
+  if(field==="disabled")return !topic&&item.interaction?String(!!item.interaction.disabled):undefined;
+  if(field==="description")return item.kind==="section"?item.description:undefined;
+  if(field==="strike")return item.kind==="shape"&&item.content?String(!!item.content.strike):undefined;
+  if(field==="strokeWidth")return topic?String(topic.appearance?.strokeWidth??""):
+    item.kind==="path"||item.kind==="shape"&&!item.content||item.kind==="connector"?String(item.strokeWidth??""):undefined;
   if(field==="text")return topic?.text??(item.kind==="text"?item.text:item.kind==="section"?item.title:
     item.kind==="shape"||item.kind==="connector"?item.label:undefined);
   if(field==="note")return topic?topic.note??"":(item.kind==="shape"&&!item.content||item.kind==="connector")?item.note??"":undefined;
   if(field==="value")return item.interaction&&!topic&&!item.interaction.target?item.interaction.value??"":undefined;
   if(field==="color"||field==="fill"||field==="stroke"){
     if(topic)return topic.appearance?.[field==="color"?"textColor":field]??"";
-    if(field==="color")return item.kind==="text"?item.color:item.kind==="shape"&&!item.content?item.nodeStyle?.textColor??"":undefined;
+    if(field==="color")return item.kind==="text"?item.color:item.kind==="shape"?(item.content?item.content.color:item.nodeStyle?.textColor)??"":undefined;
     if(item.kind==="shape"&&!item.content||item.kind==="path")return item[field]??"";
     if(item.kind==="connector"&&field==="stroke")return item.stroke;
     if(item.kind==="text"&&field==="fill")return item.background??"";
@@ -91,13 +96,33 @@ export function controlLabel(id:Id,label:string,c:Interaction,get:Lookup){
   const ref=controlSource(id,c),field=controlField(c);
   const value=readField(get,ref,field);
   const prefix=c.disabled?"⏸ ":c.target&&(value===undefined||c.target.lost)?"⚠ ":"";
-  if(c.kind==="button")return prefix+label;
+  if(c.kind==="button"||c.kind==="form"||c.kind==="gantt")return prefix+label;
+  if(c.kind==="dates")return prefix+label+" "+(value||"未排期")+(value?" — "+(readField(get,ref,"endDate")||"里程碑"):"");
+  if(c.kind==="display"&&c.settings?.format){
+    let budget=2048;
+    return prefix+c.settings.format.replace(/\{(\w+)\.(\w+)\}/g,(_,key,f)=>{
+      if(budget<=0)return "";
+      const r=key==="target"?ref:c.aliases?.[key];
+      const raw=r&&readField(get,r,f as Field);
+      const shown=(raw===undefined?"⚠":f==="status"?statusNames[raw as keyof typeof statusNames]:raw).slice(0,budget);
+      budget-=shown.length;return shown;
+    });
+  }
   if(value===undefined)return prefix+(label||"目标已失效");
   if(c.kind==="checkbox"||c.kind==="switch"||c.kind==="task"){
     const count=field==="completed"&&value!=="true"&&readField(get,ref,"count");
     return prefix+(value==="true"?"☑ ":count&&!count.startsWith("0/")?"◩ ":"☐ ")+label;
   }
-  const visible=field==="status"?statusNames[value as keyof typeof statusNames]:
-    field==="progress"?value+"%":field==="completed"?value==="true"?"已完成":"未完成":value;
-  return prefix+(label?label+"  ":"")+(visible||"—")+(["select","radio","multi"].includes(c.kind)?" ▾":"");
+  const shown=c.settings?.labels&&c.options?value.split("、").map(v=>c.settings!.labels![c.options!.indexOf(v)]||v).join("、"):undefined;
+  const visible=shown??(field==="status"?statusNames[value as keyof typeof statusNames]:
+    field==="progress"?value+"%":field==="completed"?value==="true"?"已完成":"未完成":value);
+  return prefix+(label?label+"  ":"")+(visible||"—")+(c.settings?.unit??"")+(["select","radio","multi"].includes(c.kind)?" ▾":"");
+}
+
+export function enabled(get:Lookup,id:Id,c:Interaction){
+  const when=c.settings?.when;
+  if(!when)return true;
+  const gate=c.aliases?.gate;
+  return (gate?readField(get,gate,"value")??readField(get,gate,"status")??readField(get,gate,"text"):
+    readField(get,controlSource(id,c),controlField(c)))===when;
 }

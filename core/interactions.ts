@@ -3,18 +3,22 @@ import {validDateRange} from "./calendar-date.ts";
 import type {Id} from "./document.ts";
 
 /** Only inert, versioned data crosses the file/clipboard/peer boundary. */
-export const controls=["button","checkbox","switch","select","radio","multi","text","textarea","number","range","date","progress","display","hotspot","task"] as const;
-export const fields=["completed","status","progress","date","endDate","duration","owner","priority","tags","text","note","fill","stroke","color","value","count"] as const;
-export const commands=["complete","reopen","toggle","set","append","add","shift","clear","script"] as const;
+export const controls=["button","checkbox","switch","select","radio","multi","text","textarea","number","range","date","progress","display","hotspot","task","form","variable","dates","gantt"] as const;
+export const fields=["completed","status","progress","date","endDate","duration","owner","priority","tags","text","note","fill","stroke","color","value","count","description","strokeWidth","strike","disabled"] as const;
+export const commands=["complete","reopen","toggle","set","append","add","shift","clear","script","locate","gantt","milestone","cycle","reset","replace","child"] as const;
 export type Field=typeof fields[number];
 export type ControlKind=typeof controls[number];
 export type Reference=Readonly<{id:Id;topicId?:Id;row?:number;col?:number;lost?:true}>;
 export type Work=Readonly<{stage?:"todo"|"active"|"blocked";progress?:number;owner?:string;priority?:string;tags?:string;
   after?:Reference;gap?:number}>;
 export type TaskRecord=Work&Readonly<{completed?:boolean;date?:string;endDate?:string}>;
-export type Effect=Readonly<{target:Reference;field:Field;value:string;otherwise?:string;equals?:string}>;
+const comparisons=["eq","ne","contains","empty","gt","lt","ge","le","entered","left"] as const;
+export type Preferences=Readonly<{group?:string;unit?:string;help?:string;confirm?:string;required?:true;readOnly?:true;
+  limit?:number;order?:number;labels?:readonly string[];defaultValue?:string;format?:string;when?:string;hide?:true;
+  match?:readonly string[];replace?:string;accent?:string;scale?:string}>;
+export type Effect=Readonly<{target:Reference;field:Field;value:string;otherwise?:string;equals?:string;op?:typeof comparisons[number];from?:"next"|"old";click?:true}>;
 export type Interaction=Readonly<{
-  version:1;kind:ControlKind;target?:Reference;field?:Field;command?:typeof commands[number];value?:string;
+  version:1;kind:ControlKind;settings?:Preferences;target?:Reference;field?:Field;command?:typeof commands[number];value?:string;
   options?:readonly string[];min?:number;max?:number;step?:number;disabled?:true;sourceTopic?:Id;
   aliases?:Readonly<Record<string,Reference>>;script?:string;trigger?:"change";
   parameters?:Readonly<Record<string,string|boolean|number>>;template?:Readonly<{id:string;name:string;version:number}>;effects?:readonly Effect[];task?:TaskRecord;
@@ -38,14 +42,25 @@ export function validWork(w:unknown,standalone=false):w is Work{
     (!standalone||(!("completed" in w)||typeof w.completed==="boolean")&&validDateRange(w.date,w.endDate));
 }
 function effect(e:unknown){
-  return row(e,["target","field","value","equals","otherwise"])&&reference(e.target)&&listed(fields,e.field)&&string(e.value)&&
+  return row(e,["target","field","value","equals","otherwise","op","from","click"])&&
+    (!("op" in e)||listed(comparisons,e.op))&&(!("from" in e)||listed(["next","old"],e.from))&&(!("click" in e)||e.click===true)&&reference(e.target)&&listed(fields,e.field)&&string(e.value)&&
     (!("equals" in e)||string(e.equals))&&(!("otherwise" in e)||string(e.otherwise));
 }
 export function validInteraction(x:unknown):x is Interaction{
-  if(!row(x,["version","kind","target","field","command","value","options","min","max","step","disabled","aliases","script","effects","task","sourceTopic","trigger","parameters","template"])||
+  if(!row(x,["version","kind","target","field","command","value","options","min","max","step","disabled","aliases","script","effects","task","sourceTopic","trigger","parameters","template","settings"])||
      x.version!==1||!listed(controls,x.kind)||"target" in x&&!reference(x.target)||"field" in x&&!listed(fields,x.field)||
      "command" in x&&!listed(commands,x.command)||"value" in x&&!string(x.value)||"disabled" in x&&x.disabled!==true||
      "sourceTopic" in x&&!isId(x.sourceTopic)||"script" in x&&(!string(x.script,16384)||new TextEncoder().encode(x.script as string).length>16384))return false;
+  if("settings" in x){
+    const p=x.settings;
+    if(!p||typeof p!=="object"||Array.isArray(p)||Object.entries(p).some(([key,v])=>{
+      if(["group","unit","help","confirm","defaultValue","format","when","replace","accent","scale"].includes(key))return !string(v,2048);
+      if(["required","readOnly","hide"].includes(key))return v!==true;
+      if(["limit","order"].includes(key))return !Number.isSafeInteger(v)||v<1||v>12000;
+      if(["labels","match"].includes(key))return !Array.isArray(v)||v.length>256||!v.every(s=>string(s,160));
+      return true;
+    }))return false;
+  }
   if("trigger" in x&&(x.trigger!=="change"||!x.script||x.command==="script"||!x.target))return false;
   if("template" in x){
     const t=x.template;

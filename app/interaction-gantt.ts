@@ -1,5 +1,5 @@
 import {calendarDay,offsetCalendarDate} from "../core/calendar-date.ts";
-import type {Reference,Field} from "../core/interactions.ts";
+import type {Reference,Field,Interaction} from "../core/interactions.ts";
 import type {BoardDocument} from "../core/document.ts";
 import {applyWrites,lookup,shiftDates} from "../features/interaction-edits.ts";
 import {scheduleEntry,previewDependencies,setPredecessor} from "../features/task-dependencies.ts";
@@ -98,7 +98,7 @@ function reviewSchedule(host:Host,apply:Apply){
   }catch(err){d.error(err);}
 }
 
-export function openGantt(host:Host,apply:Apply,create:()=>void,focus?:Reference){
+export function openGantt(host:Host,apply:Apply,create:()=>void,focus?:Reference,control?:Interaction){
   const e=host.editor,d=dialog(host,"任务甘特图","mi-wide");
   const search=input("","search","搜索任务"),filter=choose({all:"全部状态",...statusNames,unscheduled:"未排期"});
   const sort=choose({tree:"脑图顺序",date:"开始日排序"}),count=el("span","","mi-side"),grid=el("div","","mi-gantt");

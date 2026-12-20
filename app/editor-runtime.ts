@@ -528,6 +528,7 @@ const requestDisplay=createViewportFrameRequest(displayFrame,lifetime.signal);
 let repaintMain=false,hoverPoint:Point|undefined,hoveringConnection=false;
 let pendingPreview:{id:number;point:Point;snap:boolean;bypass:boolean}|undefined;
 let flushingPreview=false;
+let interactionMask:ReadonlySet<Id>|undefined;
 let priorPaint:{camera:Camera;doc:BoardDocument;patch:ReadonlyMap<Id,DrawGroup>;visibility:number;selection:readonly Id[];
   topics:typeof editor.selectedTopics;selectionFrame?:Rect;
   snapshot?:{pixels:OffscreenCanvas;camera:Camera;assets:Set<Id>};
@@ -1597,7 +1598,7 @@ cleanups.push(editor.listen(change=>{
     for(const id of departing)if(!activeAssets.has(id)){holdingExitImages=true;activeAssets.add(id);}
     imageCache.retain(activeAssets);animations.retain(editor.doc);
   }
-  projector.setHidden(editor.hiddenIds);
+  projector.setHidden(interactionMask??editor.hiddenIds);
   const changedSelection=previousSelection!==editor.selectedIds||previousTopics!==editor.selectedTopics||previousLocks!==editor.lockRevision||previousVisibility!==editor.visibilityRevision;
   // Keep the camera synchronous for hit tests, but refresh toolbars once per displayed frame.
   refreshCameraChrome=chromeCamera!==editor.camera&&!change&&!changedSelection&&previousDoc===editor.doc;
@@ -1616,7 +1617,7 @@ cleanups.push(editor.listen(change=>{
 function updateScene(){
   const changed=sceneDoc!==editor.doc;
   if(changed){projector.update(editor.doc);sceneDoc=editor.doc;}
-  projector.setHidden(editor.hiddenIds);
+  projector.setHidden(interactionMask??editor.hiddenIds);
   const preview=paths.preview??editor.preview;
   const revealed=mind.revealed;
   const windowed=editor.groupTransform&&preview&&preview.ids.length>=64&&!motion.active;
@@ -3256,6 +3257,14 @@ function openInteractions(point:Point,id?:Id,topicId?:Id,gantt=false){
     if(lifetime.signal.aborted||generation!==editor.generation||lockControlsBusy())return;
     activateSelectionTool();
     openWorkbench({editor,canvas,signal:lifetime.signal,notify:clipboardStatus,locate:ref=>locateInteraction(ref.id,ref.topicId),
+      mask:hidden=>{
+        if(interactionMask===hidden)return;
+        interactionMask=hidden;priorPaint=undefined;lastPick=undefined;projector.setHidden(hidden??editor.hiddenIds);invalidate();
+      },
+      child:(ref,name,date,end)=>{
+        const draft=ref.topicId&&topicDraft(editor,{mapId:ref.id,topicId:ref.topicId},"child");
+        return !!draft&&(date?finishTimelineDraft(editor,draft,date,name,end||undefined):!end&&finishTopicDraft(editor,draft,name));
+      },
       hit:event=>{const hit=pickArea(local(event),event.pointerType==="touch").hit;
         if(hit)return {id:hit.group.id,topicId:hit.topicId};}},
       {point,id,topicId,gantt});
