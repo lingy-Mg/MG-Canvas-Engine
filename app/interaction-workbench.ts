@@ -3,6 +3,7 @@ import type {Interaction,Reference} from "../core/interactions.ts";
 import {controlField,controlSource,readField,statusNames,commandKind} from "../features/interaction-values.ts";
 import {transactionFor,controlWrites,lookup,watchRules} from "../features/interaction-edits.ts";
 import type {Activity,Write} from "../features/interaction-edits.ts";
+import {manage} from "./interaction-manager.ts";
 import {configure} from "./interaction-config.ts";
 import {openGantt} from "./interaction-gantt.ts";
 import {authorizeScripts,evaluateScript} from "./interaction-runner.ts";
@@ -125,28 +126,11 @@ function mount(host:Host){
     }catch(error){report((error as Error).message);}
   };
   const gantt=()=>openGantt(host,apply,()=>{
-    stop();configure({host,request:{point:request.point},enable,gantt,run,newTask:true});
+    stop();configure({host,request:{point:request.point},enable,gantt,run,list,newTask:true});
   },request.id?{id:request.id,topicId:request.topicId}:undefined);
-  const list=()=>{
-    const d=dialog(host,"画板控件");
-    const filter=input("","search","搜索控件"),items=el("div","","mi-block");
-    d.body.append(filter,items);
-    const refresh=()=>{
-      items.replaceChildren();
-      for(const id of e.doc.order){
-        const item=e.doc.objects[id],c=item.interaction;
-        if(!c||e.isHidden(id))continue;
-        const title=kinds[c.kind]+" · "+((item.kind==="shape"?item.label:readField(lookup(e.doc),{id},"text"))||id);
-        if(!title.includes(filter.value))continue;
-        const use=btn(title,()=>{d.close();void run(id);},"mi-side");
-        use.disabled=!!c.disabled||e.isLocked(id)||["progress","display"].includes(c.kind);
-        items.append(row(use,btn("配置",()=>{d.close();open({point:request.point,id});})));
-        if(items.childElementCount===100){items.append(el("p","仅显示前 100 项，可继续筛选。"));break;}
-      }
-      if(!items.childElementCount)items.append(el("p","没有可用控件"));
-    };
-    filter.oninput=refresh;refresh();
-  };
+  const list=()=>manage(host,traces,(id,seed)=>{
+    stop();configure({host,request:{point:request.point,id},enable,gantt,run,newTask:false,seed,list});
+  },id=>void run(id));
 
   function enable(auto:boolean){
     stop();
@@ -256,7 +240,7 @@ function mount(host:Host){
   function open(next:Request){
     request=next;
     if(request.gantt)gantt();
-    else {stop();configure({host,request,enable,gantt,run});}
+    else {stop();configure({host,request,enable,gantt,run,list});}
   }
   return {open};
 }

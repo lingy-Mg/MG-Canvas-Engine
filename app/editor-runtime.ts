@@ -3255,7 +3255,7 @@ function openInteractions(point:Point,id?:Id,topicId?:Id,gantt=false){
   void import("./interaction-workbench.ts").then(({openWorkbench})=>{
     if(lifetime.signal.aborted||generation!==editor.generation||lockControlsBusy())return;
     activateSelectionTool();
-    openWorkbench({editor,canvas,signal:lifetime.signal,notify:clipboardStatus,
+    openWorkbench({editor,canvas,signal:lifetime.signal,notify:clipboardStatus,locate:ref=>locateInteraction(ref.id,ref.topicId),
       hit:event=>{const hit=pickArea(local(event),event.pointerType==="touch").hit;
         if(hit)return {id:hit.group.id,topicId:hit.topicId};}},
       {point,id,topicId,gantt});
@@ -5055,7 +5055,10 @@ function locateNotedElement(ref:ElementNoteRef,generation:symbol){
   if(generation!==editor.generation||!noteEntry(editor,ref)?.canLocate)return;
   notesReturnFocus=canvas;notesDialog.close();
   outlineEditor.close();dismissCanvasPanel();activateSelectionTool();
-  const {objectId,topicId}=ref;
+  locateInteraction(ref.objectId,ref.topicId);
+}
+function locateInteraction(objectId:Id,topicId?:Id){
+  if(editor.isHidden(objectId)||!editor.doc.objects[objectId])return;
   let bounds:Rect|undefined;
   if(topicId!==undefined&&mind.focus(objectId,topicId,true)){
     const map=getMap(editor,objectId)!;

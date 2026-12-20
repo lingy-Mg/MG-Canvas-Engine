@@ -1,0 +1,64 @@
+import type {Interaction,Reference} from "../core/interactions.ts";
+import {mapReferences,validInteraction} from "../core/interactions.ts";
+import {allocateId} from "../core/id.ts";
+import {readField,controlField,commandKind} from "./interaction-values.ts";
+import type {Lookup} from "./interaction-values.ts";
+
+export type Template=Interaction&{template:NonNullable<Interaction["template"]>};
+type Slots=Record<string,Reference>;
+function slots(c:Interaction){
+  const out:Slots=Object.create(null);
+  if(c.target)out.primary=c.target;
+  for(const [name,r] of Object.entries(c.aliases??{}))out["alias."+name]=r;
+  c.effects?.forEach((action,i)=>out["action."+i]=action.target);
+  return out;
+}
+export function createVersion(versions:readonly Template[],source:Interaction,name:string,append=false):Template{
+  const id=append&&source.template?source.template.id:allocateId("template");
+  const version=versions.reduce((n,c)=>c.template.id===id?Math.max(n,c.template.version):n,0)+1;
+  const template={id,version,name:name.trim()};
+  const {task,sourceTopic,disabled,...base}=source;
+  const values=Object.keys(slots(source));
+  let i=0;
+  const clean=mapReferences({...base,...(task?{task:{}}:{})},()=>({id:values[i++],lost:true}));
+  const out={...clean,template};
+  if(!validInteraction(out))throw new Error("模板名应为 1 至 100 个字符");
+  return out;
+}
+export function isTemplate(value:unknown):value is Template{
+  if(!validInteraction(value)||!value.template||value.sourceTopic||value.disabled||Object.keys(value.task??{}).length)return false;
+  return Object.entries(slots(value)).every(([id,r])=>r.lost&&r.id===id&&!r.topicId&&r.row===undefined);
+}
+export function instantiate(definition:Template,instance?:Interaction):Interaction{
+  if(!isTemplate(definition))throw new Error("无效的联动模板");
+  const refs=slots(instance??definition),parameters={...definition.parameters};
+  for(const [key,value] of Object.entries(instance?.parameters??{}))if(typeof parameters[key]===typeof value)parameters[key]=value;
+  const active=mapReferences(definition,r=>refs[r.id]??r);
+  return {...active,...(instance?.disabled?{disabled:true}:{}),
+    ...(instance?.sourceTopic&&definition.kind==="hotspot"?{sourceTopic:instance.sourceTopic}:{}),
+    ...(definition.task&&instance?.task?{task:instance.task}:{}),
+    ...(definition.parameters?{parameters}:{}),
+    ...(instance&&instance.kind===definition.kind&&!instance.target&&instance.value!==undefined&&
+      !["button","hotspot","display"].includes(instance.kind)?{value:instance.value}:{})};
+}
+export function problems(c:Interaction,get:Lookup){
+  const errors:string[]=[];
+  if(c.target&&(c.target.lost||!get(c.target.id)||commandKind(c)!=="script"&&readField(get,c.target,controlField(c))===undefined))
+    errors.push("绑定目标");
+  for(const [name,r] of Object.entries(c.aliases??{}))if(r.lost||!get(r.id))errors.push(name);
+  for(const [i,e] of (c.effects??[]).entries())if(readField(get,e.target,e.field)===undefined)errors.push("动作 "+(i+1));
+  if(c.task?.after&&readField(get,c.task.after,"completed")===undefined)errors.push("前置任务");
+  if(c.options?.length&&["radio","select"].includes(c.kind)&&c.value&&!c.options.includes(c.value))errors.push("已选值");
+  return errors;
+}
+export function upgrade(definition:Template,instance:Interaction,get:Lookup){
+  if(definition.template.id!==instance.template?.id||definition.kind!==instance.kind)throw new Error("不同模板或控件类型，请单独配置");
+  const next=instantiate(definition,instance);
+  const missing=problems(next,get);
+  if(missing.length)throw new Error("请单独配置 · "+missing.join("、"));
+  return next;
+}
+export function detach(c:Interaction){
+  const {template,...plain}=c;
+  return plain;
+}

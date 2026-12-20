@@ -1,0 +1,44 @@
+import {test} from "node:test";
+import assert from "node:assert/strict";
+import {library} from "../platform/interaction-library.ts";
+import {createVersion,upgrade,detach,instantiate,isTemplate} from "../features/interaction-templates.ts";
+import {mixed} from "./fixtures/mixed.ts";
+import type {Interaction} from "../core/interactions.ts";
+const source:Interaction={kind:"checkbox",version:1,disabled:true,target:{id:"project-secret",topicId:"task-secret"},
+  field:"completed",aliases:{memo:{id:"private-note"}},parameters:{label:"OK",n:1},trigger:"change",
+  script:'content.set(memo,param.label)',effects:[{field:"text",target:{id:"cells-secret",row:5,col:1},value:"ok"}]};
+test("published versions have independent slots without board identities, state, or task schedules",()=>{
+  const first=createVersion([],source," 交付 ");
+  assert(isTemplate(first));assert(!first.disabled);
+  assert.doesNotMatch(JSON.stringify(first),/secret|private-note/);
+  assert.equal(first.template.name,"交付");
+  assert(instantiate(first).target?.lost);
+  const work=createVersion([],{version:1,kind:"task",task:{owner:"张",completed:true,after:{id:"x"}}},"任务");
+  assert.deepEqual(work.task,{});
+  assert(!isTemplate({...work,task:{completed:true}}));
+  assert(!isTemplate({...first,target:{id:"oops"}}));
+});
+test("upgrade preview and rollback preserve local targets, overrides and disabled state without mutating older pins",()=>{
+  const v1=createVersion([],source,"交付");
+  const own=instantiate(v1,{...source,target:{id:"map-a",topicId:"child-a"},aliases:{memo:{id:"note"}},
+    effects:[{field:"text",target:{id:"note"},value:"x"}],parameters:{label:"华北",n:12}});
+  const v2=createVersion([v1],{...own,parameters:{label:"华南",n:"数",color:"#FFF"},script:'content.set(memo,"new")'},"验收",true);
+  const next=upgrade(v2,own,id=>mixed.objects[id]);
+  assert.deepEqual(next.parameters,{label:"华北",n:"数",color:"#FFF"});
+  assert(next.disabled);assert.deepEqual(next.aliases,own.aliases);assert.deepEqual(next.effects,own.effects);
+  assert.equal(own.template!.version,1);assert.equal(next.template!.version,2);
+  assert.equal(upgrade(v1,next,id=>mixed.objects[id]).script,source.script);
+  assert(!detach(next).template);assert.equal(detach(next).script,next.script);
+  const missing=createVersion([v1,v2],{...next,aliases:{extra:{id:"unknown"}}},"第三版",true);
+  assert.throws(()=>upgrade(missing,own,id=>mixed.objects[id]),/extra/);
+});
+test("local catalogs are read on demand, stale writers fail and corrupt data isn't overwritten",()=>{
+  let data:string|null=null;
+  const store={getItem:()=>data,setItem:(_:string,s:string)=>{data=s;}};
+  const a=library(store),b=library(store);
+  a.save([createVersion([],source,"交付")]);
+  assert.equal(library(store).versions.length,1);
+  assert.throws(()=>b.save([]),/其他窗口/);
+  data="[{}]";assert.throws(()=>library(store),/无效/);
+  assert.equal(data,"[{}]");
+});

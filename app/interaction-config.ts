@@ -1,82 +1,24 @@
-import {bindCell,address} from "../core/binding-keys.ts";
+import {targets,picker} from "./interaction-targets.ts";
 import {allocateId} from "../core/id.ts";
 import {fields,validInteraction} from "../core/interactions.ts";
 import type {Interaction,Reference,ControlKind,Effect,Field} from "../core/interactions.ts";
-import type {BoardDocument,BoardObject} from "../core/document.ts";
+import type {BoardObject} from "../core/document.ts";
 import {readField,controlField,commandKind,statusNames} from "../features/interaction-values.ts";
 import {lookup,transactionFor} from "../features/interaction-edits.ts";
 import {btn,choose,dialog,el,input,kinds,labelled,names,row} from "./interaction-ui.ts";
 import type {Host,Request} from "./interaction-ui.ts";
+import {templates} from "./interaction-library.ts";
 import {evaluateScript} from "./interaction-runner.ts";
 
 const commands={complete:"完成任务",reopen:"重开任务",toggle:"切换完成 / 开关",set:"设置",append:"追加文字",
   add:"数值增加",shift:"平移天数",clear:"清空",script:"运行脚本…"};
-type Target={ref:Reference;name:string;table?:import("../core/table.ts").TableObject};
-function targets(doc:BoardDocument,hidden:ReadonlySet<string>){
-  const list:Target[]=[];
-  for(const id of doc.order){
-    if(hidden.has(id))continue;
-    const item=doc.objects[id];
-    if(item.kind==="mindmap"){
-      const mapName=item.topics[item.rootId].text.slice(0,25);
-      for(const t of Object.values(item.topics))
-        list.push({ref:{id,topicId:t.id},name:"任务 · "+mapName+" / "+t.text.slice(0,48)});
-    }else if(item.kind==="table"){
-      list.push({table:item,ref:bindCell(item,0,0),name:"表格 · "+(item.cells[0][0].text||id)});
-    }else if(["text","shape","connector","section","path"].includes(item.kind)){
-      const title=item.kind==="text"?item.text:item.kind==="section"?item.title:"label" in item?item.label:"路径";
-      const type=item.interaction?kinds[item.interaction.kind]:item.kind==="text"?"文字":item.kind==="section"?"区域":"元素";
-      list.push({ref:{id},name:type+" · "+(title||id).slice(0,65)});
-    }
-  }
-  return list;
-}
-function picker(list:Target[],initial:Reference|undefined,label:string,empty:string){
-  const search=input("","search","输入名称或 ID 查找目标"),select=el("select"),cell=row();
-  const r=input(String((initial?.row??0)+1),"number"),c=input(String((initial?.col??0)+1),"number");
-  r.min=c.min="1";r.max=c.max="256";cell.append(labelled("行",r),labelled("列",c));
-  let current=initial;
-  if(initial?.row!==undefined){
-    const table=list.find(t=>t.ref.id===initial.id)?.table,pos=table&&address(table,initial);
-    if(pos){r.value=String(pos.row+1);c.value=String(pos.col+1);}
-    else current={...initial,lost:true};
-  }
-  const field=labelled(label,select);
-  const box=el("div","","mi-block");box.append(search,field,cell);
-  function render(){
-    const q=search.value.trim().toLowerCase();
-    const options=[new Option(empty,"")];
-    let selected="";
-    if(current){
-      const index=list.findIndex(t=>!current?.lost&&t.ref.id===current?.id&&t.ref.topicId===current?.topicId&&(t.ref.row===undefined)===(current?.row===undefined));
-      selected=String(index);
-      options.push(new Option(index<0?"⚠ 已失效 · "+current.id:list[index].name+" · "+(current.topicId??current.id),selected));
-    }
-    for(let i=0;options.length<102&&i<list.length;i++){
-      const t=list[i];
-      if(String(i)===selected||q&&!(t.name+" "+t.ref.id+" "+(t.ref.topicId??"")).toLowerCase().includes(q))continue;
-      options.push(new Option(t.name+" · "+(t.ref.topicId??t.ref.id),String(i)));
-    }
-    select.replaceChildren(...options);select.value=selected;cell.hidden=current?.row===undefined;
-  }
-  search.oninput=render;
-  select.onchange=()=>{
-    current=select.value===""?undefined:list[Number(select.value)]?.ref;
-    r.value=c.value="1";cell.hidden=current?.row===undefined;
-  };
-  render();
-  return {box,select,read:():Reference|undefined=>{
-    if(current?.row===undefined||current.lost)return current;
-    const table=list.find(t=>t.ref.id===current!.id)?.table;
-    if(table)return bindCell(table,Number(r.value)-1,Number(c.value)-1);
-  }};
-}
 const toggle=(node:HTMLElement,visible:boolean)=>{node.hidden=!visible;};
-type Options={host:Host;request:Request;enable:(auto:boolean)=>void;gantt:()=>void;run:(id:string)=>void;newTask?:boolean};
-export function configure({host,request,enable,gantt,run,newTask}:Options){
+type Options={host:Host;request:Request;enable:(auto:boolean)=>void;gantt:()=>void;run:(id:string)=>void;newTask?:boolean;seed?:Interaction;list:()=>void};
+export function configure(optionsIn:Options){
+  const {host,request,enable,gantt,run,newTask,seed,list:manage}=optionsIn;
   const e=host.editor,doc=e.doc,generation=e.generation;
   const item=request.id&&!request.topicId&&!newTask?doc.objects[request.id]:undefined;
-  const existing=item?.interaction,topic=request.id&&request.topicId?{id:request.id,topicId:request.topicId}:undefined;
+  const existing=seed??item?.interaction,topic=request.id&&request.topicId?{id:request.id,topicId:request.topicId}:undefined;
   const d=dialog(host,item?"编辑控件与联动":"控件与联动"),list=targets(doc,e.hiddenIds);
   const create=!item,onlyHotspot=item&&(item.kind!=="shape"||!!item.content);
   const preset=existing?.kind??(newTask?"task":topic?"checkbox":item?"hotspot":"button");
@@ -184,10 +126,16 @@ export function configure({host,request,enable,gantt,run,newTask}:Options){
   consent.title="响应画板上已保存的字段变化规则，关闭交互模式即暂停";
   d.body.append(consent);
   if(total)consent.append(el("small","已有 "+total+" 个控件包含自动动作"));
-  const saved=existing?btn("试用已保存控件",()=>{d.close();run(item!.id);}):undefined;
+  const library=btn("模板库",()=>templates(host,item?.interaction?[item.id]:[],value=>{
+    if((onlyHotspot&&value.kind!=="hotspot")||!item&&value.kind==="hotspot")return d.error("请在兼容的元素上套用此模板");
+    d.close();configure({...optionsIn,seed:value});
+  },d.close));
+  d.body.append(row(btn("管理联动",()=>{d.close();manage();}),library,
+    el("small",existing?.template?existing.template.name+" · v"+existing.template.version:"")));
+  const saved=item?.interaction?btn("试用已保存控件",()=>{d.close();run(item!.id);}):undefined;
   if(saved)d.body.append(row(saved,btn("解除联动",()=>{
     if(doc!==e.doc||!item)return d.error("画板已更新");
-    if(existing?.task&&!window.confirm("解除后将移除独立任务数据，保留图形。"))return;
+    if(item.interaction?.task&&!window.confirm("解除后将移除独立任务数据，保留图形。"))return;
     const {interaction:_,...next}=item;
     if(e.commitEdit({label:"解除联动",patches:[{op:"putObject",value:next}]},generation))d.close();
     else d.error("未能解除，请检查锁定状态");
@@ -205,12 +153,13 @@ export function configure({host,request,enable,gantt,run,newTask}:Options){
       if(onChange&&!ref)throw new Error("请选择要监听的目标和字段");
       const parameters=isScript||onChange?JSON.parse(params.value.trim()||"{}"):{};
       if(!parameters||typeof parameters!=="object"||Array.isArray(parameters))throw new Error("参数应为 JSON 对象");
+      if(ref?.lost)throw new Error("请重新指定失效的绑定目标");
       if(!ref&&button&&!isScript)throw new Error("请先选择操作目标");
       if(!isScript&&ref&&readField(lookup(doc),ref,f)===undefined)throw new Error("该目标不支持所选字段，请检查绑定");
       if(check&&ref&&f!=="completed"&&f!=="value")throw new Error("复选框和开关需要绑定完成状态或开关值");
       if(f==="count"&&kind!=="display")throw new Error("完成数只能用于动态文本");
       if(kind==="task"&&!label.value.trim())throw new Error("请填写任务名");
-      if(existing?.task&&kind!=="task"&&!window.confirm("切换类型会移除这项独立任务的排期与进度，继续吗？"))return;
+      if(item?.interaction?.task&&kind!=="task"&&!window.confirm("切换类型会移除这项独立任务的排期与进度，继续吗？"))return;
       const actions=isScript?[]:Array.from(rows,read=>read());
       const config:Interaction={kind,version:1,field:f,command:cmd,...(ref?{target:ref}:{}),
         ...(kind==="task"?{task:existing?.task??{}}:{}),
