@@ -212,7 +212,8 @@ export function readValidatedProjectInput(input:ProjectInput,signal?:AbortSignal
   return readInput(input,text=>{
     const project=decodeProject(text);
     // Compatibility fields are applied after the original legacy document has been read.
-    assertDocument(project.document);
+    // Editable files have already passed final validation without a compatibility overlay.
+    if(project.encoding!=="editable")assertDocument(project.document);
     return project as ValidatedProjectPackage;
   },signal);
 }

@@ -31,7 +31,11 @@ type Objects=Readonly<Record<Id,BoardObject>>;
 /** Run on a validated v9 import or on a structural transaction, never on a frame. */
 export function stabilize(objects:Objects,before?:Objects,onLost?:(owner:Id)=>void):Objects{
   let draft:Record<Id,BoardObject>|undefined;
-  const put=(item:BoardObject)=>{(draft??=Object.assign(Object.create(null),objects))[item.id]=item;};
+  // Keep the decoded object dictionary stable across the first normalization and later saves.
+  const put=(item:BoardObject)=>{
+    draft??=Object.getPrototypeOf(objects)===null?Object.assign(Object.create(null),objects):{...objects};
+    draft![item.id]=item;
+  };
   let parents:Map<Id,Map<Id,Id>>|undefined;
   function remap(r:Reference):Reference{
     if(r.lost)return r;
@@ -47,7 +51,7 @@ export function stabilize(objects:Objects,before?:Objects,onLost?:(owner:Id)=>vo
           (parents??=new Map()).set(item.id,index);
         }
         let cursor=r.topicId,remaining=index.size;
-        while(cursor&&cursor!==r.treeRoot&&remaining-->0)cursor=index.get(cursor);
+        while(cursor&&cursor!==r.treeRoot&&remaining-- > 0)cursor=index.get(cursor);
         if(cursor!==r.treeRoot)return {...r,lost:true};
       }
     }

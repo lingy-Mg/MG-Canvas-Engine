@@ -1,3 +1,4 @@
+import {stabilize} from "../core/binding-keys.ts";
 import {assertDocument,contentVersion,freezeData,isId,isRecord,baseSchema,organization} from "../core/document.ts";
 import {DEFAULT_SECTION_TITLE} from "../core/section.ts";
 import type {BoardDocument,BoardObject,Endpoint,Id} from "../core/document.ts";
@@ -189,5 +190,6 @@ export function readEditableBoard(data:Row){
   const document={id:data.id,theme:data.theme===undefined?"paper":data.theme,objects,order,assets,
     ...organization(baseVersion,objects,data.groups as Record<Id,Id[]>|undefined,data.lockedIds as Id[]|undefined)};
   assertDocument(document);
-  return {document:freezeData(document),payload};
+  const linked=document.schemaVersion===9?stabilize(document.objects):document.objects;
+  return {document:freezeData(linked===document.objects?document:{...document,objects:linked}),payload};
 }

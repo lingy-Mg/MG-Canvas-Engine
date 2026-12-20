@@ -12,10 +12,10 @@ import {scriptInputs} from "../app/interaction-runner.ts";
 import {mergeTask,detachTask} from "../features/task-merge.ts";
 import {taskWindow} from "../features/task-view.ts";
 import {previewDependencies,setPredecessor,scheduleEntry} from "../features/task-dependencies.ts";
-import {encodeProjectArchive,readProjectInput} from "../platform/project-archive.ts";
+import {encodeProjectArchive,readProjectInput,readValidatedProjectInput} from "../platform/project-archive.ts";
 import {applyRevision,revisionBetween} from "../core/revision.ts";
 import {diffDocuments} from "../core/history.ts";
-import type {BoardDocument,BoardObject,MindMap} from "../core/document.ts";
+import type {BoardDocument,BoardObject,MindMap,Topic} from "../core/document.ts";
 import {validateDocument} from "../core/document.ts";
 import type {Field,Interaction,Reference} from "../core/interactions.ts";
 import {captureClipboard,decodeClipboard,encodeClipboard,pasteClipboard} from "../features/clipboard.ts";
@@ -24,7 +24,7 @@ import {setTopicCompletion} from "../features/mindmap.ts";
 import {applyWrites,effectWrite,choices,controlWrites,lookup,shiftDates,transactionFor,watchRules} from "../features/interaction-edits.ts";
 import {readField} from "../features/interaction-values.ts";
 import {decodeProject,encodeProject} from "../platform/project.ts";
-import {buildScene} from "../scene/board.ts";
+import {buildScene,hitTest} from "../scene/board.ts";
 import {SceneProjection} from "../scene/projector.ts";
 import {EditorSession} from "../session/editor.ts";
 import {mixed} from "./fixtures/mixed.ts";
@@ -105,7 +105,7 @@ test("an interactive destructive edit can be declined before a broken binding re
   assert(e.commitEdit(tx,e.generation));assert(e.doc.objects.box.interaction?.effects?.[0].target.lost);
   e.undo();assert.equal(e.doc,start.doc);
 });
-test("tree-table bindings follow stable columns and remap the owning root and row on copy",()=>{
+test("tree-table bindings follow stable columns and remap the owning root and row on copy",async()=>{
   const original=board.objects[target.id] as MindMap;
   const map=changeTreeTableColumn(changeTreeTableColumn(original,parent.topicId,"add"),parent.topicId,"add");
   const columnId=map.topics[parent.topicId].structureData!.columns![0].id;
@@ -122,6 +122,18 @@ test("tree-table bindings follow stable columns and remap the owning root and ro
   assert(move("right"));assert.equal(read(e,"text",ref),"跟进");
   assert.throws(()=>send(e,write("text","x".repeat(401),ref)),/400/);
   const vault=new AssetVault(),copy=captureClipboard(e.doc,[target.id,"box"],vault)!;
+  for(const encoded of [encodeProject(e.doc,vault),encodeProject(e.doc,vault,{encoding:"editable"}),await encodeProjectArchive(e.doc,vault)]){
+    const {document}=await readProjectInput(encoded),linked=document.objects.box.interaction!.target!;
+    assert.deepEqual(linked,ref);assert.equal(readField(lookup(document),linked,"text"),"跟进");
+  }
+  const edited=JSON.parse(encodeProject(e.doc,vault,{encoding:"editable"}));
+  const row=edited.objects.find((item:BoardObject)=>item.id==="box");
+  row.interaction.target.columnId="removed";
+  const {document}=await readValidatedProjectInput(JSON.stringify(edited));
+  assert.equal(document.objects.box.interaction?.target?.lost,true);
+  assert(Object.isFrozen(document.objects.box.interaction?.target));
+  row.interaction.target.columnId=42;
+  await assert.rejects(()=>readValidatedProjectInput(JSON.stringify(edited)));
   assert(pasteClipboard(e,vault,copy));
   const clone=e.selectedIds.map(id=>e.doc.objects[id]).find(item=>item.interaction)!.interaction!.target!;
   assert.notEqual(clone.treeRoot,ref.treeRoot);assert.equal(read(e,"text",clone),"跟进");
@@ -337,6 +349,50 @@ test("unrelated leaf bindings preserve draw groups, local variables and narrow t
   const before=e.doc;
   assert.equal(e.commitEdit({label:"非法",patches:[{op:"putObject",value:{...before.objects.box,interaction:{...interaction,options:["a","a"]}}}]},e.generation),false);
   assert.equal(e.doc,before);
+});
+
+test("seeded mixed task edits, folded trees, links, undo and reload match a fresh projection",()=>{
+  let seed=703;
+  const pick=(n:number)=>{seed=(Math.imul(1664525,seed)+1013904223)>>>0;return seed%n;};
+  const base=mixed.objects["map-a"],topics:Record<string,Topic>={...base.topics},keys=Object.keys(topics);
+  for(let i=0;i<36;i++){
+    const id="task-"+i,ancestor=keys[pick(keys.length)],row=topics[ancestor];
+    topics[ancestor]={...row,childIds:[...row.childIds,id],collapsed:ancestor!==parent.topicId&&pick(4)===0};
+    topics[id]={id,text:"准备 "+i,childIds:[],collapsed:false};
+    keys.push(id);
+  }
+  const members:Record<string,BoardObject>={...objects,[target.id]:{...base,topics},
+    chart:{...mixed.objects["shape-start"],id:"chart",at:{x:-460,y:60},width:320,height:155,
+      interaction:{kind:"gantt",version:1,target:parent,field:"date"}},
+    display:{...mixed.objects["shape-start"],id:"display",at:{x:-180,y:320},
+      interaction:{kind:"display",version:1,target:parent,field:"count"}},
+    line:{...mixed.objects["free-line"],id:"line",from:{kind:"anchor",objectId:target.id,topicId:target.topicId,portId:"east"}}};
+  const e=editor({...board,objects:members,order:Object.keys(members)}),vault=new AssetVault();
+  const scene=new SceneProjection(e.doc),watch=watchRules(e.doc)!;
+  e.prepareInteraction=tx=>watch(e.doc,tx);
+  e.listen(change=>{if(change)scene.update(e.doc,change);});
+  const check=(doc:BoardDocument)=>{
+    const map=doc.objects[target.id] as MindMap;
+    const leaves=Object.values(map.topics).filter(t=>!t.childIds.length);
+    assert.equal(read(e,"count",parent),leaves.filter(t=>t.completed).length+"/"+leaves.length);
+    const fresh=buildScene(doc),actual=scene.all();
+    assert.deepEqual(actual,fresh);
+    const point={x:pick(1300)-420,y:pick(650)-320};
+    assert.equal(hitTest(actual,point,3),hitTest(fresh,point,3));
+  };
+  for(let i=0;i<64;i++){
+    const topicId=keys[pick(keys.length)],ref={id:target.id,topicId};
+    const leaf=!topics[topicId].childIds.length;
+    if(i%5===0)send(e,...controlWrites(lookup(e.doc),"box"));
+    else if(i%4===0)send(e,write("date","2028-02-"+String(1+pick(28)).padStart(2,"0"),ref));
+    else if(leaf&&i%3===0)send(e,write("progress",String(pick(101)),ref));
+    else send(e,write("completed",String(read(e,"completed",ref)!=="true"),ref));
+    if(i%7===0){const after=e.doc;e.undo();check(structuredClone(e.doc));e.redo();assert.deepEqual(e.doc,after);}
+    if(i%8===0){
+      const saved=decodeProject(encodeProject(e.doc,vault,{encoding:i%16?"legacy":"editable"})).document;
+      assert.deepEqual(structuredClone(saved),structuredClone(e.doc));check(saved);
+    }else check(structuredClone(e.doc));
+  }
 });
 
 test("embedded task ranges are bounded, reproject with referenced leaves and follow a reversible merge",()=>{

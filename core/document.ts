@@ -373,7 +373,8 @@ function validateStructure(input: unknown): readonly ValidationIssue[] {
   let inkSamples=0,pathVertices=0,hasCurves=false,hasTable=false,hasSection=false;
   const linked=input.schemaVersion===9;
   let interactions=0,scriptBytes=0,work=false;
-  for (const [id, raw] of Object.entries(objects)) {
+  for (const id of Object.keys(objects)) {
+    const raw=objects[id];
     const path = "objects." + id;
     if (!ordered.has(id)) add(path, "object absent from order");
     if (!isId(id) || !isRecord(raw) || raw.id !== id) { add(path, "invalid or mismatched object id"); continue; }
@@ -609,7 +610,8 @@ export function validateDocument(input: unknown): readonly ValidationIssue[] {
   if (issues.length) return issues;
   const doc = input as BoardDocument;
   const errors: ValidationIssue[] = [];
-  for (const item of Object.values(doc.objects)) {
+  for (const id of doc.order) {
+    const item=doc.objects[id];
     if (!hasIntegerGeometry(item)) errors.push({ path: "objects." + item.id, message: "坐标和宽高必须为整数" });
   }
   return errors;
@@ -627,7 +629,8 @@ export function readDocument(input: unknown): ValidatedDocument {
   if (errors.length) throw new DocumentValidationError(errors);
   const doc = input as BoardDocument;
   let objects: Record<Id, BoardObject> | undefined;
-  for (const item of Object.values(doc.objects)) {
+  for (const id of doc.order) {
+    const item=doc.objects[id];
     if (hasIntegerGeometry(item)) continue;
     objects ??= { ...doc.objects };
     objects[item.id] = migrateObjectGeometry(item);
@@ -638,7 +641,8 @@ export function readDocument(input: unknown): ValidatedDocument {
   }
   if (!objects) return freezeData(doc) as ValidatedDocument;
   const next = { ...doc, objects };
-  for (const item of Object.values(objects)) {
+  for (const id of doc.order) {
+    const item=objects[id];
     if (item.kind !== "connector") continue;
     const from = resolveEndpoint(next, item.from), to = resolveEndpoint(next, item.to);
     if (from && to && zeroLengthConnector(from, to, item.routing, item.waypoints)) {
