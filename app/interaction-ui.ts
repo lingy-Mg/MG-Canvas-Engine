@@ -1,0 +1,62 @@
+import type {Point} from "../core/geometry.ts";
+import type {EditorSession} from "../session/editor.ts";
+import type {Reference,ControlKind,Field} from "../core/interactions.ts";
+import type {Write} from "../features/interaction-edits.ts";
+export type Host={editor:EditorSession;canvas:HTMLCanvasElement;signal:AbortSignal;
+  hit:(event:PointerEvent)=>Reference|undefined;notify:(message:string,announce?:boolean)=>void};
+export type Request={point:Point;id?:string;topicId?:string;gantt?:boolean};
+export type Apply=(writes:Write[],label?:string)=>boolean;
+export const kinds:Record<ControlKind,string>={
+  button:"按钮",checkbox:"复选框",switch:"开关",select:"下拉框",radio:"单选组",multi:"多选组",
+  text:"单行输入",textarea:"多行输入",number:"数字框",range:"滑块",date:"日期",progress:"进度条",
+  display:"动态文本",task:"独立任务",hotspot:"点击现有元素"
+};
+export const names:Record<Field,string>={
+  completed:"完成状态",status:"工作状态",progress:"进度 %",date:"开始日",endDate:"结束日",duration:"工期（天）",
+  count:"完成数 / 总数",owner:"负责人",priority:"优先级",tags:"标签",text:"标题或正文",note:"备注",
+  fill:"填充色",stroke:"线条色",color:"文字色",value:"控件值"
+};
+export function el<K extends keyof HTMLElementTagNameMap>(tag:K,text="",className=""){
+  const node=document.createElement(tag);
+  if(text)node.textContent=text;
+  if(className)node.className=className;
+  return node;
+}
+export function btn(label:string,run:()=>void,className=""){
+  const node=el("button",label,className);node.type="button";node.onclick=run;return node;
+}
+export function input(value="",type="text",placeholder=""){
+  const node=el("input");node.type=type;node.value=value;node.placeholder=placeholder;
+  node.autocomplete="off";return node;
+}
+export function choose(items:Record<string,string>,selected?:string){
+  const node=el("select");
+  for(const [value,label] of Object.entries(items))node.add(new Option(label,value));
+  if(selected!==undefined&&Object.hasOwn(items,selected))node.value=selected;
+  return node;
+}
+export function labelled(label:string,...nodes:HTMLElement[]){
+  for(const node of nodes)if(node.matches("input,select,textarea"))node.setAttribute("aria-label",label);
+  const box=el("label");box.append(el("span",label),...nodes);return box;
+}
+export function row(...nodes:HTMLElement[]){
+  const line=el("div","","mi-row");line.append(...nodes);return line;
+}
+export function dialog(host:Host,title:string,kind=""){
+  const panel=el("dialog","","mi-panel "+kind),body=el("div","","mi-body"),foot=el("footer"),message=el("output");
+  const close=()=>{if(panel.open)panel.close();panel.remove();};
+  const header=el("header");
+  const x=btn("×",close,"mi-close");x.setAttribute("aria-label","关闭");
+  header.append(el("h2",title),x);
+  message.setAttribute("role","status");panel.setAttribute("aria-label",title);
+  panel.append(header,body,message,foot);
+  const generation=host.editor.generation;
+  const unlisten=host.editor.listen(()=>{if(generation!==host.editor.generation)close();});
+  const lifetime=new AbortController();
+  host.signal.addEventListener("abort",close,{once:true});
+  panel.onclose=()=>{unlisten();lifetime.abort();host.signal.removeEventListener("abort",close);panel.remove();};
+  panel.onkeydown=e=>{if(e.key!=="Escape")e.stopPropagation();};
+  document.body.append(panel);panel.showModal();
+  const error=(e:unknown)=>{message.textContent=e instanceof Error?e.message:String(e);};
+  return {panel,body,foot,close,error,signal:lifetime.signal,message,header};
+}

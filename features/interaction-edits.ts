@@ -188,7 +188,7 @@ export function controlWrites(get:Lookup,id:Id,input?:string):Write[]{
   return [{target,field,value}];
 }
 
-type Rule={id:Id;ref:Reference;field:Field;signature:string;effects:NonNullable<Interaction["effects"]>};
+type Rule={id:Id;ref:Reference;field:Field;config:Interaction;signature:string;effects:NonNullable<Interaction["effects"]>};
 function signature(c:Interaction){
   return JSON.stringify([c.disabled,c.kind,c.field,c.target,c.effects]);
 }
@@ -202,7 +202,7 @@ export function watchRules(doc:BoardDocument){
     if(readField(lookup(doc),ref,field)===undefined)fail("规则来源失效 · "+id);
     let rows=index.get(ref.id);
     if(!rows)index.set(ref.id,rows=[]);
-    rows.push({id,ref,field,signature:signature(c),effects:c.effects});
+    rows.push({id,ref,field,config:c,signature:signature(c),effects:c.effects});
   }
   if(!index.size)return;
   return (before:BoardDocument,transaction:Transaction,available:(id:Id)=>boolean=()=>true):Transaction=>{
@@ -220,11 +220,16 @@ export function watchRules(doc:BoardDocument){
       if(depth>16)fail("联动层数超过 16");
       const writes:Write[]=[];
       for(const id of dirty)for(const rule of index.get(id)??[]){
+        if(executed.has(rule.id))continue;
+        const prior=base(id),after=get(id),topic=rule.ref.topicId;
+        if(!after||!prior||prior===after)continue;
+        if(topic&&prior.kind==="mindmap"&&after.kind==="mindmap"&&
+          (prior.topics===after.topics||prior.topics[topic]===after.topics[topic]&&!prior.topics[topic]?.childIds.length))continue;
         if(++work>2048)fail("本次规则检查超过上限");
         const c=get(rule.id)?.interaction;
-        if(!c||signature(c)!==rule.signature||!get(id))continue;
+        if(!c||c!==rule.config&&signature(c)!==rule.signature)continue;
         const {ref,field}=rule,old=readField(base,ref,field),next=readField(get,ref,field);
-        if(old===undefined||next===undefined||old===next||executed.has(rule.id))continue;
+        if(old===undefined||next===undefined||old===next)continue;
         executed.add(rule.id);
         if(!available(rule.id)||!available(id))fail("规则来源已锁定或隐藏");
         for(const effect of rule.effects){

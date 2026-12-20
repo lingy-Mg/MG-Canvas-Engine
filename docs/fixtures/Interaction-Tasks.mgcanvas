@@ -1,0 +1,30 @@
+{
+  "format": "mg-canvas.project",
+  "version": 3,
+  "id": "acceptance-demo",
+  "title": "任务联动 · 门禁交付",
+  "objects": [
+    {"id":"heading","kind":"text","at":{"x":0,"y":0},"width":910,"height":52,"text":"门禁交付  /  现场验收","fontSize":32,"fontWeight":700,"colorMode":"auto"},
+    {"id":"guide","kind":"text","at":{"x":0,"y":54},"width":930,"height":36,"text":"右键空白处 → 控件与联动 → 勾选「本次启用画板自动联动」→ 进入交互","fontSize":16,"colorMode":"auto"},
+    {"id":"project","kind":"mindmap","origin":{"x":100,"y":234},"layout":"right","topics":[
+      {"id":"root","text":"门禁交付"},
+      {"id":"cable","parentId":"root","text":"布线检查","date":"2026-12-14","endDate":"2026-12-15","completed":true},
+      {"id":"device","parentId":"root","text":"设备联调","date":"2026-12-16","endDate":"2026-12-18","completed":true},
+      {"id":"acceptance","parentId":"root","text":"现场验收","date":"2026-12-19","endDate":"2026-12-21","work":{"stage":"active","progress":60,"owner":"现场组"}}
+    ]},
+    {"id":"result","kind":"shape","at":{"x":0,"y":383},"width":188,"height":55,"fill":"#FFF0D5","stroke":"#D1A967","label":"等待验收"},
+    {"id":"report","kind":"table","at":{"x":210,"y":382},"width":296,"height":56,"cells":[["验收记录","尚未签收"]]},
+    {"id":"count","kind":"shape","at":{"x":535,"y":106},"width":170,"height":54,"label":"已完成","interaction":{"version":1,"kind":"display","target":{"id":"project","topicId":"root"},"field":"count"}},
+    {"id":"total","kind":"shape","at":{"x":720,"y":106},"width":185,"height":54,"label":"总体进度","interaction":{"version":1,"kind":"progress","target":{"id":"project","topicId":"root"},"field":"progress"}},
+    {"id":"accept","kind":"shape","at":{"x":535,"y":177},"width":170,"height":54,"label":"现场验收","interaction":{"version":1,"kind":"checkbox","command":"toggle","target":{"id":"project","topicId":"acceptance"},"field":"completed","effects":[
+      {"target":{"id":"result"},"field":"text","equals":"true","value":"可以交付","otherwise":"等待验收"},
+      {"target":{"id":"result"},"field":"fill","equals":"true","value":"#D8EFE9","otherwise":"#FFF0D5"}
+    ]}},
+    {"id":"status","kind":"shape","at":{"x":720,"y":177},"width":185,"height":54,"label":"状态","interaction":{"version":1,"kind":"select","options":["todo","active","blocked","done"],"target":{"id":"project","topicId":"acceptance"},"field":"status"}},
+    {"id":"slider","kind":"shape","at":{"x":535,"y":247},"width":170,"height":54,"label":"调进度","interaction":{"version":1,"kind":"range","target":{"id":"project","topicId":"acceptance"},"min":0,"max":100,"step":5,"field":"progress"}},
+    {"id":"deadline","kind":"shape","at":{"x":720,"y":247},"width":185,"height":54,"label":"截止","interaction":{"version":1,"kind":"date","target":{"id":"project","topicId":"acceptance"},"field":"endDate"}},
+    {"id":"finish","kind":"shape","at":{"x":535,"y":317},"width":170,"height":54,"label":"标记完成","fill":"#DBF3EF","stroke":"#5EAB9F","interaction":{"version":1,"kind":"button","command":"complete","target":{"id":"project","topicId":"acceptance"},"field":"completed"}},
+    {"id":"again","kind":"shape","at":{"x":720,"y":317},"width":185,"height":54,"label":"重开验收","interaction":{"version":1,"kind":"button","command":"reopen","target":{"id":"project","topicId":"acceptance"},"field":"completed"}},
+    {"id":"handover","kind":"shape","at":{"x":535,"y":387},"width":370,"height":54,"label":"签收并填写验收记录  →  预演脚本","fill":"#FFE2CE","stroke":"#DB874B","interaction":{"version":1,"kind":"button","command":"script","target":{"id":"project","topicId":"acceptance"},"field":"completed","aliases":{"cell":{"id":"report","row":0,"col":1}},"script":"require(target.status != \"blocked\", \"请先解除阻塞\")\ntask.complete(target)\ncell.set(cell, \"已签收\")"}}
+  ]
+}

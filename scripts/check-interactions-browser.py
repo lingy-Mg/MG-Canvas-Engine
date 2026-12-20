@@ -1,0 +1,198 @@
+"""End-to-end controls, cold-start isolation and bidirectional updates in Chrome."""
+import json
+from contextlib import contextmanager
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from threading import Thread
+from playwright.sync_api import expect, sync_playwright
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+@contextmanager
+def serve():
+    class Quiet(SimpleHTTPRequestHandler):
+        def end_headers(self):
+            if self.path.startswith("/desktop/"):
+                self.send_header("Content-Security-Policy", csp)
+            super().end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    csp = json.loads((ROOT / "src-tauri/tauri.conf.json").read_bytes())["app"]["security"]["csp"]
+    with ThreadingHTTPServer(("127.0.0.1", 0), partial(Quiet, directory=str(ROOT / "dist"))) as server:
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield f"http://127.0.0.1:{server.server_port}/app/index.html"
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+def check(browser, url, inline=False):
+    page = browser.new_page(viewport={"width": 1400, "height": 900})
+    page.set_default_timeout(4200)
+    errors, requests, workers = [], [], []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.on("request", lambda req: requests.append(req.url) if req.url.endswith("interactions.js") else None)
+    page.on("worker", lambda worker: workers.append(worker.url))
+    page.on("dialog", lambda dialog: dialog.accept())
+    page.goto(url)
+    seed = {"format": "mg-canvas.project", "version": 3, "id": "tasks", "objects": [
+        {"id": "map", "kind": "mindmap", "origin": {"x": 100, "y": 200}, "layout": "right", "topics": [
+            {"id": "project", "text": "交付"}, {"id": "test", "text": "现场验收", "parentId": "project"}]},
+        {"id": "note", "kind": "shape", "at": {"x": 100, "y": 410}, "label": "待验收"},
+    ]}
+    page.locator("#project-picker").set_input_files({
+        "name": "tasks.mgcanvas", "mimeType": "application/json", "buffer": json.dumps(seed).encode(),
+    })
+    expect(page.locator("#status")).to_contain_text("项目已打开")
+    menu, d = page.locator("#arrange-menu"), page.locator(".mi-panel[open]").last
+    canvas = page.locator("#canvas")
+    bounds = canvas.bounding_box()
+    assert not requests
+    cold_workers = len(workers)
+
+    def button(name):
+        return page.get_by_role("button", name=name, exact=True).last
+
+    def read():
+        return page.evaluate("""async () => (await mgCanvasTools.callTool('canvas_read',
+            {detail:'full',ids:['map','note']})).structuredContent""")
+
+    def objects():
+        return {r["object"]["id"]: r["object"] for r in read()["objects"]}
+
+    def task():
+        return objects()["map"]["topics"]["test"]
+
+    x, y = round(bounds["x"]+bounds["width"]*.24), round(bounds["y"]+bounds["height"]*.36)
+    def config():
+        page.mouse.click(x, y, button="right")
+        menu.get_by_role("menuitem", name="控件与联动…").click()
+        expect(d).to_be_visible()
+
+    def bind():
+        picker = d.locator('select[aria-label="绑定目标"]')
+        index = picker.locator("option").all_text_contents()
+        picker.select_option(index=next(i for i, text in enumerate(index) if "现场验收" in text))
+
+    def shot(name):
+        if not inline:
+            out = ROOT / "dist/qa/interactions"
+            out.mkdir(exist_ok=True, parents=True)
+            page.screenshot(path=out / (name + ".png"))
+
+    try:
+        config()
+        d.get_by_label("控件类型").select_option("checkbox")
+        bind()
+        shot("configuration")
+        button("保存并交互").click()
+        expect(page.locator(".mi-bar")).to_be_visible()
+        assert len(requests) == (0 if inline else 1)
+        page.mouse.move(x, y)
+        page.mouse.down()
+        page.mouse.move(x+30, y)
+        page.mouse.up()
+        assert not task().get("completed")
+        page.mouse.click(x, y)
+        assert task()["completed"]
+        button("甘特图").click()
+        expect(d.get_by_label("现场验收 · 完成")).to_be_checked()
+        d.get_by_label("现场验收 · 进度").fill("60")
+        d.get_by_label("现场验收 · 进度").press("Enter")
+        d.get_by_label("现场验收 · 进度").blur()
+        assert task()["work"]["progress"] == 60 and not task().get("completed")
+        d.get_by_label("现场验收 · 开始日").fill("2028-02-28")
+        d.get_by_label("现场验收 · 结束日").fill("2028-03-01")
+        assert task()["endDate"] == "2028-03-01"
+        shot("gantt")
+        d.get_by_role("button", name="关闭", exact=True).last.click()
+        button("退出交互").click()
+        assert len(workers) == cold_workers, "ordinary controls started a worker"
+        config()
+        d.get_by_label("控件类型").select_option("button")
+        d.get_by_label("点击时").select_option("script")
+        d.get_by_label("轻量脚本").fill('task.complete(target)')
+        button("保存并交互").click()
+        expect(page.locator(".mi-bar")).to_be_visible()
+        page.mouse.click(x, y)
+        expect(button("确认应用")).to_be_visible()
+        assert not task().get("completed")
+        shot("script")
+        button("确认应用").click()
+        assert task()["completed"]
+        assert len(workers) >= cold_workers+2
+        assert not errors, errors
+        print("OK", "standalone" if inline else "desktop CSP" if "/desktop/" in url else "HTTP",
+              "lazy requests", len(requests), "script workers", len(workers)-cold_workers)
+    except Exception:
+        print("errors", errors, "status", page.locator("#status").inner_text())
+        print("active panels", page.locator(".mi-panel[open]").all_inner_texts(), "menu", menu.inner_text()[:250])
+        shot("failure")
+        raise
+    finally:
+        page.close()
+
+
+def demo(browser, url):
+    page = browser.new_page(viewport={"width": 1420, "height": 900})
+    page.set_default_timeout(4500)
+    page.on("dialog", lambda dialog: dialog.accept())
+    page.goto(url)
+    page.locator("#project-picker").set_input_files(ROOT / "docs/fixtures/Interaction-Tasks.mgcanvas")
+    expect(page.locator("#status")).to_contain_text("项目已打开")
+    bounds = page.locator("#canvas").bounding_box()
+    panel = page.locator(".mi-panel[open]").last
+
+    def read():
+        return page.evaluate("""async () => (await mgCanvasTools.callTool('canvas_read',
+            {detail:'full',ids:['project','report','result','accept','status','handover']})).structuredContent""")
+
+    def objects():
+        return {r["object"]["id"]: r["object"] for r in read()["objects"]}
+
+    def click(name):
+        item, camera = objects()[name], read()["viewport"]
+        page.mouse.click(bounds["x"]+camera["offset"]["x"]+(item["at"]["x"]+item["width"]/2)*camera["zoom"],
+                         bounds["y"]+camera["offset"]["y"]+(item["at"]["y"]+item["height"]/2)*camera["zoom"])
+
+    page.mouse.click(bounds["x"]+55, bounds["y"]+176, button="right")
+    page.locator("#arrange-menu").get_by_role("menuitem", name="控件与联动…").click()
+    panel.get_by_role("checkbox").last.check()
+    panel.get_by_role("button", name="进入交互", exact=True).click()
+    expect(page.locator(".mi-bar")).to_be_visible()
+    page.screenshot(path=ROOT / "dist/qa/interactions/demo.png")
+    click("accept")
+    assert objects()["result"]["label"] == "可以交付"
+    click("status")
+    panel.locator("select").select_option("blocked")
+    panel.get_by_role("button", name="确定").click()
+    assert objects()["result"]["label"] == "等待验收"
+    click("handover")
+    expect(panel.locator("output")).to_contain_text("解除阻塞")
+    panel.get_by_role("button", name="取消").click()
+    click("status")
+    panel.locator("select").select_option("active")
+    panel.get_by_role("button", name="确定").click()
+    click("handover")
+    panel.get_by_role("button", name="确认应用").click()
+    assert objects()["report"]["cells"][0][1]["text"] == "已签收"
+    page.keyboard.press("Control+z")
+    assert objects()["report"]["cells"][0][1]["text"] == "尚未签收"
+    assert objects()["result"]["label"] == "等待验收"
+    page.close()
+    print("OK example with dropdown, conditional writes, script guard, table and atomic undo")
+
+
+if __name__ == "__main__":
+    with sync_playwright() as pw, pw.chromium.launch(channel="chrome") as browser, serve() as url:
+        check(browser, url)
+        demo(browser, url)
+        check(browser, max((ROOT / "dist").glob("Canvas-*-Preview.html"), key=lambda f: f.stat().st_mtime).as_uri(), True)
+        if (ROOT / "dist/desktop/app/interactions.js").is_file():
+            check(browser, url.replace("/app/", "/desktop/"))

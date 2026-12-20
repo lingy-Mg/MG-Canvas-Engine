@@ -143,20 +143,9 @@ export function dispatch(state: History, transaction: Transaction): HistoryResul
   const fast=geometryDispatch(state,transaction);
   if(fast)return fast;
   const { doc } = state;
-  if(only&&only.op==="putObject"&&only.value?.kind==="mindmap"&&isValidatedHistoryDocument(doc)){
-    const id=only.value.id,prior=objectById(doc,id);
-    const map=prior?.kind==="mindmap"&&taskEdit(prior,only.value,doc.schemaVersion===9);
-    if(map){
-      if(map===prior)return {state,changeSet:unchanged};
-      const next=withGeometry(doc,[map]);
-      const links=new Set(incidentConnectorIds(doc,id));
-      for(const link of links)for(const other of incidentConnectorIds(doc,link))links.add(other);
-      reuseConnections(doc,next);
-      checkedDocuments.add(next);
-      const changeSet=freezeData<ChangeSet>({...unchanged,updated:[id],invalidatedMaps:[id],invalidatedConnectors:[...links]});
-      const past=appendCapped(state.past,frame(transaction.label,doc,changeSet));
-      return {state:asState(next,state.revision+1,past,[]),changeSet};
-    }
+  if(doc.schemaVersion===9||only&&only.op==="putObject"&&only.value?.kind==="mindmap"){
+    const result=taskDispatch(state,transaction);
+    if(result)return result;
   }
   let objects: Record<Id, BoardObject> | undefined;
   let assets: Record<Id, BoardAsset> | undefined;
@@ -262,6 +251,42 @@ export function dispatch(state: History, transaction: Transaction): HistoryResul
     state: asState(Object.freeze(next), state.revision + 1, appendCapped(state.past, frame(transaction.label, doc, changeSet)), []),
     changeSet,
   };
+}
+/** An isolated label or task update cannot change document membership, schema,
+ * aggregate script quota, assets, ports or bounds. Validate changed labels against
+ * the same document validator, without traversing unrelated trees and tables. */
+function taskDispatch(state:History,transaction:Transaction):HistoryResult|undefined{
+  const {doc}=state;
+  if(!isValidatedHistoryDocument(doc)||transaction.patches.length>256)return;
+  const edits:BoardObject[]=[],maps:Id[]=[],seen=new Set<Id>();
+  for(const patch of transaction.patches){
+    if(patch.op!=="putObject"||!patch.value)return;
+    const input=patch.value,id=input.id,prior=objectById(doc,id);
+    if(!prior||seen.has(id))return;
+    seen.add(id);
+    if(input.kind==="mindmap"&&prior.kind==="mindmap"){
+      const map=taskEdit(prior,input,doc.schemaVersion===9);
+      if(!map)return;
+      if(map!==prior){edits.push(map);maps.push(id);}
+      continue;
+    }
+    if(doc.schemaVersion!==9||input.kind!=="shape"&&input.kind!=="text"||prior.kind!==input.kind||
+        input.kind==="shape"&&(input.assetId||prior.kind==="shape"&&prior.assetId))return;
+    const copy=structuredClone(input);
+    if(!equal(copy.at,prior.at)||copy.rotation!==prior.rotation||copy.width!==prior.width||copy.height!==prior.height||
+      copy.kind==="shape"&&prior.kind==="shape"&&(copy.shape!==prior.shape||copy.cornerRadius!==prior.cornerRadius)||
+      Boolean(copy.interaction)!==Boolean(prior.interaction)||copy.interaction?.script!==prior.interaction?.script)return;
+    assertDocument({id:doc.id,theme:doc.theme,assets:{},objects:{[id]:copy},order:[id],schemaVersion:copy.interaction?9:1});
+    if(!equal(copy,prior))edits.push(freezeData(copy));
+  }
+  if(!edits.length)return {state,changeSet:unchanged};
+  const next=withGeometry(doc,edits),links=new Set<Id>();
+  for(const item of edits)for(const link of incidentConnectorIds(doc,item.id))links.add(link);
+  for(const link of links)for(const other of incidentConnectorIds(doc,link))links.add(other);
+  reuseConnections(doc,next);checkedDocuments.add(next);
+  const changeSet=freezeData<ChangeSet>({...unchanged,updated:edits.map(item=>item.id),invalidatedMaps:maps,invalidatedConnectors:[...links]});
+  const past=appendCapped(state.past,frame(transaction.label,doc,changeSet));
+  return {state:asState(next,state.revision+1,past,[]),changeSet};
 }
 /** Only the top undo/redo target needs to be ready. Keep the original base of
  * the remaining stack so multiple incoming changes cost one rebase per side. */

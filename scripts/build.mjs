@@ -105,7 +105,25 @@ async function buildEditor(outfile,plugins=[],deferredImports=[]){
 }
 const latex=await buildLatex(browserModuleOptions);
 await latex.write("dist/app/latex");
-const output=await buildEditor("dist/app/main.js",[deferLatex],[latexEntry]);
+const interactionEntry="./interactions.js";
+const deferInteractions={name:"defer-interactions",setup({onResolve}){
+  onResolve({filter:/^\.\/interaction-workbench\.ts$/},({kind})=>{
+    if(kind==="dynamic-import")return {path:interactionEntry,external:true};
+  });
+}};
+const interpreter=await build({...browserModuleOptions,entryPoints:["app/interaction-worker.ts"],format:"iife"});
+const workbench=await build({...browserModuleOptions,entryPoints:["app/interaction-workbench.ts"],
+  define:{__INTERACTION_WORKER__:JSON.stringify(interpreter.outputFiles[0].text),
+    __INTERACTION_STYLES__:JSON.stringify(await readFile("app/interactions.css","utf8"))}});
+for(const part of [interpreter,workbench]){
+  if(part.outputFiles.length!==1||Object.values(part.metafile.outputs).some(output=>output.imports.length)||
+     Object.keys(part.metafile.inputs).some(file=>file.startsWith("tests/")||file==="session/editor.ts"))
+    throw new Error("Interaction modules must be self-contained and use the mounted editor");
+}
+const interactions=workbench.outputFiles[0].contents;
+await writeFile("dist/app/interactions.js",interactions);
+const inlineModules=latex.importMap.replace('{"imports":{','{"imports":{"./interactions.js":"data:text/javascript;base64,'+Buffer.from(interactions).toString("base64")+'",');
+const output=await buildEditor("dist/app/main.js",[deferLatex,deferInteractions],[latexEntry,interactionEntry]);
 if(/<\/script/i.test(output.text))throw new Error("The inline editor bundle contains an HTML script end tag");
 await writeFile(output.path,output.text);
 await writeFile("dist/app/index.html",index);
@@ -115,7 +133,7 @@ await writeFile("dist/app/style.css",inlineCss);
 const html=index
   .replace(iconHref,()=>`href="data:image/png;base64,${brandMark.toString("base64")}"`)
   .replace(cssLink,()=>"<style>\n"+inlineCss+"\n</style>")
-  .replace(entryScript,()=>latex.importMap+'\n<script type="module" data-mgcanvas-editor>\n'+output.text+'</script>');
+  .replace(entryScript,()=>inlineModules+'\n<script type="module" data-mgcanvas-editor>\n'+output.text+'</script>');
 await writeFile("dist/"+previewFile,html);
 const pngDownload=await build({entryPoints:["app/png-download.ts"],bundle:true,write:false,platform:"browser",format:"esm",
   target:"es2022",minify:true,metafile:true,supported:{"inline-script":true},legalComments:"eof",charset:"utf8"});
@@ -146,12 +164,13 @@ if(process.argv.includes("--desktop")){
     name:"desktop-export-modules",
     setup({onResolve}){
       onResolve({filter:/.*/},({kind,path})=>{
+        if(kind==="dynamic-import"&&path==="./interaction-workbench.ts")return {path:interactionEntry,external:true};
         if(kind==="dynamic-import"&&Object.hasOwn(exportModules,path))return {path:`./${exportModules[path].file}`,external:true};
       });
     },
   };
   const nativeEditor=await buildDesktopEntry(target+"/app",editorOptions,exportPlugin,
-    Object.values(exportModules).map(({file})=>`./${file}`));
+    [interactionEntry,...Object.values(exportModules).map(({file})=>`./${file}`)]);
   const exportAssets=await Promise.all(Object.entries(exportModules).map(async ([library,{file,exportName}])=>{
     const module=await build({
       ...browserModuleOptions,outfile:`${target}/app/${file}`,define:library==="../platform/design-preview.ts"?designData:editorOptions.define,
@@ -175,6 +194,7 @@ if(process.argv.includes("--desktop")){
   }
   await mkdir(target+"/app",{recursive:true});
   await latex.write(target+"/app/latex");
+  await writeFile(target+"/app/interactions.js",interactions);
   await copyFile("dist/app/style.css",target+"/app/style.css");
   await copyFile("app/share.css",target+"/app/share.css");
   for(const asset of [...nativeEditor,...exportAssets])await writeFile(asset.path,asset.contents);

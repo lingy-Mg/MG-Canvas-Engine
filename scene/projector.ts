@@ -235,7 +235,12 @@ export class SceneProjection {
         this.indexControl(id,next);
       }
       if(before?.kind==="mindmap"&&after?.kind==="mindmap"&&before.topics===after.topics)continue;
-      for(const reader of this.controls.get(id)??[])dirty.add(reader);
+      for(const reader of this.controls.get(id)??[]){
+        const topic=doc.objects[reader]?.interaction?.target?.topicId;
+        if(topic&&before?.kind==="mindmap"&&after?.kind==="mindmap"&&before.topics[topic]&&
+            before.topics[topic]===after.topics[topic]&&!before.topics[topic].childIds.length)continue;
+        dirty.add(reader);
+      }
     }
     if(dirty.size>Math.max(512,doc.order.length*.22))return this.reset(doc);
     for(const id of direct){

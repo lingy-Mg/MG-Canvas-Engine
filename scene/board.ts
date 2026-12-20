@@ -4,6 +4,7 @@ import {SceneGrid} from "./spatial-grid.ts";
 import {connectorArrows} from "./connector-arrows.ts";
 import {layoutSceneLabels,registerConnectorLabel} from "./connector-labels.ts";
 import {isCard,isImageAsset} from "../core/document.ts";
+import {controlField,controlLabel,controlSource,readField} from "../features/interaction-values.ts";
 import type {AttachmentObject,CardObject,Connector} from "../core/document.ts";
 import {FILE_HEADER,filePreview} from "../features/file-preview.ts";
 import {attachmentSizeLabel} from "../features/attachments.ts";
@@ -167,7 +168,6 @@ export function buildScene(doc:BoardDocument,preview?:Preview,ids?:readonly Id[]
   }
   return sectionsBehind(layoutSceneLabels(projectGeometry(doc,preview,ids)));
 }
-import {controlLabel} from "../features/interaction-values.ts";
 export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly Id[]):Scene {
   const lookup = (id:Id) => preview?.objects.get(id) ?? doc.objects[id];
   const topicRows=preview?.topicLayouts&&((id:Id)=>preview.topicLayouts?.get(id));
@@ -227,6 +227,14 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
         const asset=object.assetId&&doc.assets[object.assetId];
         if(asset&&isImageAsset(asset))items.push({kind:"image",box:flowImageBox(object,asset),assetId:asset.id,shadow:false});
         const caption=action?controlLabel(id,object.label,action,lookup):object.label;
+        if(action?.kind==="progress"&&object.shape==="rect"&&object.width>=44&&object.height>=26){
+          const value=Number(readField(lookup,controlSource(id,action),controlField(action)));
+          if(Number.isFinite(value)){
+            const at=(x:number)=>localToWorld(point(x,object.height-7),object);
+            line([at(12),at(object.width-12)],"#C1CDDC",3,undefined,false,false);
+            if(value>0)line([at(12),at(12+(object.width-24)*Math.min(100,value)/100)],"#238566",3,undefined,false,false);
+          }
+        }
         if(caption)items.push({kind:"nodeLabel",box:flowLabelBox(object),text:caption,
           fontSize:object.labelFontSize??flowLabelDefaults.shape.size,weight:object.labelFontWeight??flowLabelDefaults.shape.weight,
           color:object.nodeStyle?.textColor??diagramInk(object.fill,"light"),

@@ -677,7 +677,7 @@ editor.onHiddenEdit=()=>{savedHint="本次操作会修改隐藏图层，先显�
 editor.onLockedEdit=()=>{savedHint="本次操作涉及锁定对象，请先选中并解锁。";updateStatus();};
 let storageRead:"checking"|"ready"|"failed"="checking";
 let unopenedLocalBoard=false;
-const copyLabels={objects:"分组与锁定副本",section:"区域框副本",table:"表格副本",group:"流程组副本",curve:"曲线副本",path:"路径副本",ink:"手写副本",protected:"当前副本",indexed:"旧主副本",fallback:"旧备用"};
+const copyLabels={interactions:"联动副本",objects:"分组与锁定副本",section:"区域框副本",table:"表格副本",group:"流程组副本",curve:"曲线副本",path:"路径副本",ink:"手写副本",protected:"当前副本",indexed:"旧主副本",fallback:"旧备用"};
 let activeCopy:CopySlot|undefined, defaultCopy:CopySlot|undefined;
 let importedVersion:BoardDocument["schemaVersion"]|undefined;
 let hasStorage=false, requireChoice=false, unreadableCopy=false;
@@ -1291,6 +1291,8 @@ function updateStatus() {
     requireChoice&&!activeCopy?(unreadableCopy?"有本地副本无法核对，请选择打开":"发现不同的本地副本，请选择打开"):
     auto?auto:
     unopenedLocalBoard?"已有本地画板，覆盖前会询问":
+    (editor.doc.schemaVersion===9||importedVersion===9)&&!localCopies?.hasIndexed()?"浏览器不能保存联动副本，请导出项目":
+    activeCopy&&target==="interactions"&&activeCopy!==target?(localCopies!.vacant("interactions")?"首次保存会另建联动副本，保留原件":"联动副本已有数据或无法核对，请重开或导出"):
     (editor.doc.schemaVersion===8||importedVersion===8)&&!localCopies?.hasIndexed()?"浏览器不能保存分组与锁定副本，请导出项目":
     activeCopy&&target==="objects"&&activeCopy!==target?(localCopies!.vacant("objects")?"首次保存会另建分组与锁定副本，保留原件":"分组与锁定副本已有数据或无法核对，请重开或导出"):
     (editor.doc.schemaVersion===7||importedVersion===7)&&!localCopies?.hasIndexed()?"浏览器不能保存区域框副本，请导出项目":
@@ -3248,6 +3250,17 @@ function copySelectionItem(label:string):MenuEntry{
       void copyCanvasSelection();
   }};
 }
+function openInteractions(point:Point,id?:Id,topicId?:Id,gantt=false){
+  const generation=editor.generation;
+  void import("./interaction-workbench.ts").then(({openWorkbench})=>{
+    if(lifetime.signal.aborted||generation!==editor.generation||lockControlsBusy())return;
+    activateSelectionTool();
+    openWorkbench({editor,canvas,signal:lifetime.signal,notify:clipboardStatus,
+      hit:event=>{const hit=pickArea(local(event),event.pointerType==="touch").hit;
+        if(hit)return {id:hit.group.id,topicId:hit.topicId};}},
+      {point,id,topicId,gantt});
+  }).catch(error=>clipboardStatus("未能打开控件与联动 · "+error.message,true));
+}
 function openTopicMenu(ref:TopicRef,client:Point):boolean{
   if(lockControlsBusy()||textOverlay.active)return false;
   const map=getMap(editor,ref.mapId),topic=map?.topics[ref.topicId];
@@ -3279,6 +3292,9 @@ function openTopicMenu(ref:TopicRef,client:Point):boolean{
   items.push({key:"completion-separator",separator:true},{key:"completion",label:completion.label,shortcut:shortcutLabel("mind-complete"),
     run:runOnTopic(()=>changeTopicCompletion(ref,completion.complete))});
   items.push({key:"layer-separator",separator:true,label:copyRange?"所选脑图的图层顺序":"整张脑图的图层顺序"},...arrangeItems(layerArrangeGroup));
+  const rect=canvas.getBoundingClientRect(),point=screenToWorld(clientToScreen(client,{x:rect.left,y:rect.top}),editor.camera);
+  items.push({key:"interactions",label:"绑定任务控件…",run:runOnTopic(()=>openInteractions(point,ref.mapId,ref.topicId))},
+    {key:"gantt",label:"任务甘特图…",run:runOnTopic(()=>openInteractions(point,ref.mapId,ref.topicId,true))});
   showArrange(canvas,items,"脑图节点操作",client);
   return true;
 }
@@ -3301,6 +3317,8 @@ function openArrange(id:Id|undefined,client:Point,source:HTMLElement,pinIndex?:n
       item("picture-node","添加图片流程节点…",()=>{activateSelectionTool();openPicturePicker({kind:"new-node",at:point});}),
       item("text","添加文字",()=>{activateSelectionTool();placeCard("sticky",point,"transparent");}),
       item("section","添加区域框",()=>{const size=placementBox("section",worldToScreen(point,editor.camera),editor.camera);placeSection(size);}),
+      item("interactions","控件与联动…",()=>openInteractions(point)),
+      item("gantt","任务甘特图…",()=>openInteractions(point,undefined,undefined,true)),
       item("all","全选可见对象",selectBoardObjects,!editor.doc.order.some(key=>!editor.isHidden(key))),
       item("copy-board-markdown","复制整张画布为 Markdown",copyBoardMarkdown,!editor.doc.order.length),
       item("board-notes","画板备注…",()=>openElementNotes()),
@@ -3400,6 +3418,10 @@ function objectMenu(id:Id,pinIndex?:number):MenuEntry[]{
   }
   const item=objectById(editor.doc,id);
   const pen=!hidden&&item?.kind==="ink"&&selectedIds.length===1;
+  if(item&&!hidden&&selectedIds.length===1)items.push({key:"interactions",label:"控件与联动…",run:end(()=>{
+    const rect=canvas.getBoundingClientRect();
+    openInteractions(screenToWorld({x:rect.width/2,y:rect.height/2},editor.camera),id);
+  })});
   if(pen)items.push({key:"duplicate-ink",label:"复制笔迹",disabled:editor.selectionLocked,
     run:end(()=>{if(!lockControlsBusy()&&editor.generation===generation&&editor.selectedIds===selectedIds)duplicateStandalone(editor);})});
   if(!context&&!hidden&&(android||pen))items.push(removeSelection);

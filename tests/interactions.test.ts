@@ -1,5 +1,11 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
+import {readFileSync} from "node:fs";
+import {runScript} from "../features/interaction-script.ts";
+import {scriptInputs} from "../app/interaction-runner.ts";
+import {encodeProjectArchive,readProjectInput} from "../platform/project-archive.ts";
+import {applyRevision,revisionBetween} from "../core/revision.ts";
+import {diffDocuments} from "../core/history.ts";
 import type {BoardDocument,BoardObject,MindMap} from "../core/document.ts";
 import {validateDocument} from "../core/document.ts";
 import type {Field,Interaction,Reference} from "../core/interactions.ts";
@@ -116,4 +122,46 @@ test("work-only maps upgrade once, validate metadata and keep the normal schema 
   assert.ok(validateDocument({...e.doc,schemaVersion:1}).length);
   assert.ok(validateDocument({...board,objects:{...objects,box:{...objects.box,interaction:{...interaction,script:"x".repeat(16385)}}}}).length);
   e.undo();e.undo();assert.equal(e.doc.schemaVersion,1);
+});
+
+test("the shipped demo completes a task, updates its badge and table in one revision and round-trips ZIP",async()=>{
+  const doc=decodeProject(readFileSync(new URL("../docs/fixtures/Interaction-Tasks.mgcanvas",import.meta.url),"utf8")).document;
+  const e=editor(doc),base=e.doc,c=doc.objects.handover.interaction!;
+  const bindings:Record<string,Reference>={target:c.target!,...c.aliases};
+  const intents=runScript(c.script!,scriptInputs(lookup(doc),bindings));
+  const hook=watchRules(doc)!;
+  e.prepareInteraction=tx=>hook(e.doc,tx);
+  assert(send(e,...intents.map(({alias,field,value})=>write(field,value,bindings[alias]))));
+  assert.equal(e.history.past.length,1);
+  assert.equal(read(e,"text",bindings.cell),"已签收");
+  assert.equal(read(e,"text",{id:"result"}),"可以交付");
+  assert.equal(read(e,"fill",{id:"result"}),"#D8EFE9");
+  assert.equal(read(e,"progress",bindings.target),"100");
+  assert(!JSON.stringify(buildScene(e.doc)).includes("task.complete"));
+  const next=applyRevision(base,revisionBetween(base,e.doc,diffDocuments(base,e.doc)));
+  assert.deepEqual(next.objects,e.doc.objects);
+  const blob=await encodeProjectArchive(e.doc,new AssetVault()),copy=await readProjectInput(blob);
+  assert.deepEqual(copy.document.objects.handover.interaction,c);
+  e.undo();assert.equal(e.doc,base);
+  assert.equal(read(e,"text",bindings.cell),"尚未签收");
+  assert.equal(read(e,"progress",bindings.target),"60");
+  assert(send(e,...controlWrites(lookup(e.doc),"status","blocked")));
+  assert.throws(()=>runScript(c.script!,scriptInputs(lookup(e.doc),bindings)),/解除阻塞/);
+});
+
+test("unrelated leaf bindings preserve draw groups, local variables and narrow transactions reject invalid input",()=>{
+  const e=editor();
+  const other={...objects.box,id:"other",interaction:{...interaction,target:{...target,topicId:"child-b"}}};
+  const variable={...objects.box,id:"flag",interaction:{version:1 as const,kind:"switch" as const}};
+  assert(e.commitEdit({label:"添加",patches:[{op:"putObject",value:other},{op:"putObject",value:variable}]},e.generation));
+  const scene=new SceneProjection(e.doc),group=scene.group(other.id);
+  e.listen(change=>{if(change)scene.update(e.doc,change);});
+  const hook=watchRules(e.doc)!;e.prepareInteraction=tx=>hook(e.doc,tx);
+  assert(send(e,...controlWrites(lookup(e.doc),"box")));
+  assert.equal(scene.group(other.id),group);
+  assert(send(e,...controlWrites(lookup(e.doc),"flag")));
+  assert.equal(read(e,"value",{id:"flag"}),"true");
+  const before=e.doc;
+  assert.equal(e.commitEdit({label:"非法",patches:[{op:"putObject",value:{...before.objects.box,interaction:{...interaction,options:["a","a"]}}}]},e.generation),false);
+  assert.equal(e.doc,before);
 });

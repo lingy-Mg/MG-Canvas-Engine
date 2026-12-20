@@ -6,7 +6,7 @@ export type Lookup=(id:Id)=>BoardObject|undefined;
 export const statusNames={todo:"待办",active:"进行中",blocked:"阻塞",done:"已完成"};
 export const controlField=(c:Interaction):Field=>c.field??(c.kind==="task"?"completed":c.target?"text":"value");
 export const controlSource=(id:Id,c:Interaction):Reference=>c.target??{id};
-export const commandKind=(c:Interaction)=>c.command??(c.kind==="button"||c.kind==="hotspot"||c.kind==="task"?"toggle":"set");
+export const commandKind=(c:Interaction)=>c.command??(["button","hotspot","task","checkbox","switch"].includes(c.kind)?"toggle":"set");
 
 type Summary={done:number;total:number;percent:number;blocked:number};
 const summaries=new WeakMap<MindMap["topics"],Map<Id,Summary>>();
@@ -66,7 +66,7 @@ export function readField(get:Lookup,ref:Reference,field:Field):string|undefined
   if(!task)return;
   const work=topic?topic.work:item.interaction?.task;
   if(field==="date"||field==="endDate")return task[field]??"";
-  if(field==="duration")return task.date?String(calendarDay(task.endDate??task.date)!-calendarDay(task.date)!+1):"";
+  if(field==="duration")return task.date&&task.endDate?String(calendarDay(task.endDate)!-calendarDay(task.date)!+1):"";
   if(field==="owner"||field==="priority"||field==="tags")return work?.[field]??"";
   const sum=topic&&item.kind==="mindmap"?taskSummary(item,topic.id):leaf(task);
   const done=sum.done===sum.total;
