@@ -14,8 +14,24 @@ def check(page, preview, shots):
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.on("dialog", lambda dialog: dialog.accept())
     page.add_init_script("""Object.defineProperty(navigator, 'clipboard', {value: {
-      async writeText(text) {window.outlineClipboard = text;}
-    }});""")
+      async writeText(text) {window.outlineClipboard = text;},
+      async write(items) {
+        if(window.refuseWrite)throw new Error("禁止写入");
+        if(window.delayWrite)await new Promise(resolve=>window.finishWrite=resolve);
+        window.outlineItems=items;
+        window.outlineClipboard=await (await items[0].getType("text/plain")).text();
+        window.outlineHtml=await (await items[0].getType("text/html")).text();
+      },
+      async read(){return window.outlineItems??[];}
+    }});
+    // Use the trusted paste event, substituting test formats before the editor reads it.
+    window.addEventListener("paste",e=>{
+      if(!e.target.matches("[data-outline-topic]"))return;
+      const data=new DataTransfer();
+      data.setData("text/plain",window.outlineClipboard??"");
+      data.setData("text/html",window.outlineHtml??"");
+      Object.defineProperty(e,"clipboardData",{value:data});
+    },true);""")
     page.goto(preview.resolve().as_uri())
     fixture = Path(__file__).resolve().parents[1] / "docs/fixtures/M5AI-Topic-Tree.mgcanvas"
     map_id = "booking-map"
@@ -92,7 +108,8 @@ def check(page, preview, shots):
             page.mouse.up()
 
     sample = json.loads(fixture.read_text(encoding="utf8"))
-    sample["document"]["objects"][map_id]["topics"]["calendar"]["note"] = "请联系现场负责人"
+    sample["document"]["objects"][map_id]["topics"]["calendar"].update(
+        note="请联系现场负责人", date="2026-12-01", endDate="2026-12-04")
     load(sample)
     select_map()
     page.locator("#layer-search").fill("复核")
@@ -140,6 +157,12 @@ def check(page, preview, shots):
     search.press("Enter")
     expect(row("dup-same")).to_be_focused()
     expect(row("closed-other")).to_have_attribute("aria-expanded", "false")
+    # Extending beyond an auto-revealed ancestor must not collapse the start of the range.
+    page.keyboard.press("Shift+ArrowDown")
+    expect(row("dup-same")).to_have_attribute("aria-selected", "true")
+    expect(row("calendar")).to_have_attribute("aria-selected", "true")
+    page.keyboard.press("Shift+ArrowUp")
+    expect(row("dup-same")).to_be_focused()
     button("聚焦分支").click()
     expect(row("desk")).to_have_attribute("aria-level", "1")
     expect(row("dup-same")).to_be_focused()
@@ -186,6 +209,9 @@ def check(page, preview, shots):
     row("booking").press("Control+z")
     expect(tree.get_by_text("临时任务", exact=True)).to_have_count(0)
     open_mind_section(page, "分支操作").get_by_role("button", name="删除此分支", exact=True).click()
+    confirmation = workbench.get_by_role("dialog", name="删除此分支？")
+    expect(confirmation).to_contain_text("共 5 个主题")
+    confirmation.get_by_role("button", name="删除 5 个主题").click()
     expect(row("booking")).to_have_count(0)
     expect(row("archive")).to_be_focused()
     page.keyboard.press("Control+z")
@@ -225,6 +251,10 @@ def check(page, preview, shots):
         row("desk").press("ArrowRight")
     row("dup-a").press("F2")
     expect(field).to_be_hidden()
+    row("dup-a").click()
+    for key in ("Delete", "Alt+ArrowRight", "Control+x", "Space"):
+        page.keyboard.press(key)
+    expect(row("dup-a")).to_be_visible()
     button("脑图").click()
     if not page.locator("#layer-unlock").is_visible():
         page.locator("#toggle-layers").click()
@@ -238,6 +268,11 @@ def check(page, preview, shots):
     expect(row("root")).to_be_focused()
     expect(row("dup-a")).to_have_count(0)
     expect(panel).to_be_hidden()
+    check_branches(page, workbench, tree, row, button, current, drag, screenshot)
+    button("脑图").click()
+    load(sample)
+    select_map()
+    enter()
     # Measure the list after the first frame.
     page.evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
     tree_box = tree.bounding_box()
@@ -414,6 +449,16 @@ def check(page, preview, shots):
           return !box.width || box.width>=44 && box.height>=44 && box.left>=0 && box.right<=innerWidth;
         })"""), width
     screenshot("outline-touch")
+    row("archive").locator(".mind-outline-more").click()
+    page.get_by_role("menuitem", name="多选主题").click()
+    row("booking").click()
+    expect(tree.locator('[aria-selected="true"]')).to_have_count(2)
+    for width in (320, 390):
+        page.set_viewport_size({"width": width, "height": 760})
+        assert workbench.locator(".mind-outline-selection").evaluate("el=>el.scrollWidth<=el.clientWidth+1")
+    screenshot("outline-touch-selected")
+    button("结束多选").click()
+    row(follow1).scroll_into_view_if_needed()
     drag(follow1, follow2, .5, "child", touch=touch)
     expect(row(follow1)).to_have_attribute("aria-level", "3")
     row("cafe").press("F2")
@@ -441,7 +486,211 @@ def check(page, preview, shots):
     button("脑图").click()
     expect(canvas).to_be_focused()
     assert not errors, errors
-    print("Verified outline search, temporary folds, scope, levels, locked reading, focus, IME, edits, dragging, history, reopen, compact controls and Markdown.")
+    print("Verified outline search, folds, scope, levels, locked reading, focus, IME, batch actions, clipboard, dragging, progress, filtering, undo, reopen, touch controls and Markdown.")
+
+
+def check_branches(page, workbench, tree, row, button, current, drag, screenshot):
+    before = current()
+    selected = tree.locator('[aria-selected="true"]')
+    modal = workbench.locator(".outline-delete")
+    menu = page.locator("#arrange-menu")
+    progress = row("archive").locator(".mind-outline-progress")
+
+    def undo():
+        button("撤销").click()
+        assert current() == before
+
+    row("root").click()
+    for k in ("Delete", "Backspace", "Control+x", "Alt+ArrowRight", "Alt+ArrowLeft"):
+        page.keyboard.press(k)
+    row("calendar").click(modifiers=["Control"])
+    expect(selected).to_have_count(2)
+    expect(button("删除")).to_be_disabled()
+    page.keyboard.press("Delete")
+    page.keyboard.press("Control+x")
+    expect(modal).to_have_count(0)
+    expect(row("calendar").locator(".mind-outline-date")).to_have_text("2026-12-01 – 2026-12-04")
+    row("booking").click()
+    page.keyboard.press("Alt+ArrowLeft")
+    page.keyboard.press("Alt+ArrowRight")
+    expect(button("撤销")).to_be_disabled()
+    row("archive").click()
+    page.keyboard.press("Alt+ArrowRight")
+    expect(row("archive")).to_have_attribute("aria-level", "3")
+    expect(row("archive")).to_be_focused()
+    page.keyboard.press("Alt+ArrowLeft")
+    expect(row("archive")).to_have_attribute("aria-level", "2")
+    page.keyboard.press("Control+z")
+    expect(row("archive")).to_have_attribute("aria-level", "3")
+    undo()
+    row("archive").click(button="right")
+    menu.get_by_role("menuitem", name="调整层级与顺序").click()
+    page.get_by_role("menuitem", name="降级为子主题").click()
+    expect(row("archive")).to_have_attribute("aria-level", "3")
+    undo()
+    row("calendar").click()
+    page.keyboard.press("Delete")
+    expect(row("calendar")).to_have_count(0)
+    expect(row("archive")).to_be_focused()
+    undo()
+
+    row("desk").click()
+    page.keyboard.press("Delete")
+    expect(modal).to_contain_text("共 3 个主题")
+    page.keyboard.press("Escape")
+    expect(modal).to_have_count(0)
+    expect(row("desk")).to_be_focused()
+    expect(button("撤销")).to_be_disabled()
+    page.evaluate("window.refuseWrite=true")
+    page.keyboard.press("Control+x")
+    expect(workbench.get_by_role("status")).to_contain_text("剪切失败")
+    expect(row("desk")).to_be_visible()
+    page.evaluate("window.refuseWrite=false;window.delayWrite=true")
+    page.keyboard.press("Control+x")
+    page.wait_for_function("()=>!!window.finishWrite")
+    row("archive").click()
+    page.evaluate("window.delayWrite=false;window.finishWrite()")
+    expect(workbench.get_by_role("status")).to_contain_text("选区已变化")
+    expect(button("撤销")).to_be_disabled()
+    row("desk").click()
+    page.keyboard.press("Control+x")
+    expect(row("desk")).to_have_count(0)
+    expect(row("calendar")).to_be_focused()
+    row("archive").click()
+    page.keyboard.press("Control+v")
+    pasted = current()["topics"]
+    copied = pasted["archive"]["childIds"][-1]
+    assert copied != "desk" and pasted[copied]["text"] == "现场" and pasted[copied]["collapsed"]
+    assert len(pasted[copied]["childIds"]) == 2
+    button("撤销").click()
+    undo()
+
+    page.evaluate("""() => window.outlineItems=[new ClipboardItem({"text/plain":new Blob(["计划\\n  审核\\n    发布"],{type:"text/plain"})})]""")
+    row("booking").click(button="right")
+    menu.get_by_role("menuitem", name="粘贴为子主题").click()
+    paste = page.locator("#mind-outline-dialog")
+    expect(paste).to_be_visible()
+    assert "    • 发布" in paste.locator("#mind-outline-preview").text_content()
+    paste.get_by_role("button", name="粘为下级大纲").click()
+    expect(tree.get_by_role("treeitem", name="发布", exact=True)).to_have_attribute("aria-level", "5")
+    undo()
+
+    # Reverse click order must not change the order of pasted branches.
+    row("dup-b").click()
+    row("calendar").click(modifiers=["Control"])
+    page.keyboard.press("Control+c")
+    expect(workbench.get_by_role("status")).to_contain_text("已复制 2 个主题")
+    row("closed-other").click()
+    page.keyboard.press("Control+v")
+    pasted = current()["topics"]
+    copies = [pasted[id] for id in pasted["closed-other"]["childIds"][-2:]]
+    assert [topic["text"] for topic in copies] == [before["topics"][id]["text"] for id in ("calendar", "dup-b")]
+    for field in ("note", "date", "endDate"):
+        assert copies[0][field] == before["topics"]["calendar"][field]
+    undo()
+    row("dup-b").get_by_role("checkbox").check()
+    expect(progress).to_have_text("1/2")
+    expect(row("archive").get_by_role("checkbox")).to_have_js_property("indeterminate", True)
+    row("archive").locator(".mind-outline-caret").click()
+    expect(progress).to_have_text("1/2")
+    screenshot("progress")
+    row("archive").get_by_role("checkbox").check()
+    expect(progress).to_have_text("2/2")
+    button("撤销").click()
+    expect(progress).to_have_text("1/2")
+    button("撤销").click()
+    button("只看未完成").click()
+    expect(row("dup-b")).to_have_count(0)
+    expect(row("archive")).to_be_visible()
+    expect(row("cafe")).to_be_visible()
+    expect(tree.locator(".mind-outline-grip")).to_have_count(0)
+    row("archive").click()
+    page.keyboard.press("Alt+ArrowRight")
+    expect(row("archive")).to_have_attribute("aria-level", "2")
+    editor = open_mind_section(page, "分支操作")
+    for name in ("上移", "下移"):
+        expect(editor.get_by_role("button", name=name, exact=True)).to_be_disabled()
+    page.locator("#close-mind-properties").click()
+    row("archive").focus()
+    page.keyboard.press("ArrowRight")
+    expect(row("cafe")).to_be_focused()
+    screenshot("unfinished")
+    row("root").click()
+    page.keyboard.press("Space")
+    expect(tree.get_by_role("treeitem")).to_have_count(1)
+    expect(row("root")).to_be_focused()
+    expect(workbench.locator(".mind-outline-filter-info")).to_contain_text("已全部完成")
+    page.keyboard.press("Control+z")
+    expect(row("cafe")).to_be_visible()
+    expect(row("dup-b")).to_have_count(0)
+    row("archive").locator(".mind-outline-caret").click()
+    expect(row("cafe")).to_have_count(0)
+    button("显示全部").click()
+    expect(row("dup-b")).to_be_visible()
+    expect(row("cafe")).to_be_visible()
+    undo()
+
+    row("archive").click()
+    row("cafe").click(modifiers=["Shift"])
+    expect(selected).to_have_count(3)
+    assert not page.evaluate("getSelection().toString()")
+    screenshot("selected")
+    editor = open_mind_section(page, "分支操作")
+    expect(editor.get_by_role("button", name="删除此分支", exact=True)).to_be_disabled()
+    page.locator("#close-mind-properties").click()
+    row("cafe").focus()
+    page.keyboard.press("Control+c")
+    expect(workbench.get_by_role("status")).to_contain_text("已复制 3 个主题")
+    page.keyboard.press("Delete")
+    expect(modal).to_contain_text("共 3 个主题")
+    modal.get_by_role("button", name="删除 3 个主题").click()
+    expect(row("archive")).to_have_count(0)
+    undo()
+    row("dup-b").click()
+    page.keyboard.press("Shift+ArrowDown")
+    expect(selected).to_have_count(2)
+    button("全部完成").click()
+    expect(progress).to_have_text("2/2")
+    undo()
+    row("dup-b").click()
+    row("cafe").click(modifiers=["Control"])
+    expect(selected).to_have_count(2)
+    page.keyboard.press("Alt+ArrowLeft")
+    expect(row("dup-b")).to_have_attribute("aria-level", "2")
+    expect(row("cafe")).to_have_attribute("aria-level", "2")
+    undo()
+    row("desk").click()
+    row("dup-b").click(modifiers=["Control"])
+    drag("dup-b", "closed-other", .5, "child")
+    moved = current()["topics"]
+    assert moved["closed-other"]["childIds"][-2:] == ["desk", "dup-b"]
+    undo()
+    row("archive").locator(".mind-outline-more").click()
+    menu.get_by_role("menuitem", name="多选主题").click()
+    row("booking").click()
+    expect(selected).to_have_count(2)
+    page.keyboard.press("Escape")
+    expect(selected).to_have_count(1)
+
+    for interrupt in ("Escape", "blur", "pointercancel"):
+        handle = row("calendar").locator(".mind-outline-grip").bounding_box()
+        dest = row("desk").bounding_box()
+        page.mouse.move(handle["x"] + 8, handle["y"] + 8)
+        page.mouse.down()
+        page.mouse.move(dest["x"] + 150, dest["y"] + dest["height"]/2, steps=8)
+        expect(row("desk")).to_have_attribute("data-drop-label", "移入「现场」")
+        expect(row("dup-a")).to_be_visible()
+        if interrupt == "Escape":
+            screenshot("hover")
+            page.keyboard.press("Escape")
+        elif interrupt == "blur":
+            page.evaluate("window.dispatchEvent(new Event('blur'))")
+        else:
+            workbench.dispatch_event("pointercancel", {"pointerId": 1})
+        page.mouse.up()
+        expect(row("dup-a")).to_have_count(0)
+        expect(button("撤销")).to_be_disabled()
+    assert current() == before
 
 
 if __name__ == "__main__":

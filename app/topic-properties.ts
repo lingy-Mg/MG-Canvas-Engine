@@ -85,6 +85,7 @@ function mapStyleControls(editor:EditorSession,map:MindMap,live:LiveProperties,s
 type TopicActions=Readonly<{
   desktopScopes?:boolean;
   hasTopicActions?:boolean;
+  outlineMode?:"multiple"|"fixed";
   focus:(ref:TopicRef)=>void;rename:(ref:TopicRef)=>void;remove:(ref:TopicRef)=>void;pasteOutline:(ref:TopicRef)=>void;
   add:(ref:TopicRef,relation:TopicRelation)=>void;
   copyMarkdown:(ref:TopicRef)=>void;toMarkdown:(id:Id)=>void;
@@ -199,9 +200,9 @@ export function mindProperties(editor:EditorSession,map:MindMap,ref:TopicRef|und
   }
   if(!root){
     const parent=map.topics[parentIndex(map).get(topic.id)??""],index=parent?.childIds.indexOf(topic.id)??-1;
-    command("上移",()=>reorderTopic(editor,target,-1),index<=0);
-    command("下移",()=>reorderTopic(editor,target,1),!parent||index<0||index>=parent.childIds.length-1);
-    command("删除此分支",()=>actions.remove(target)).dataset.topicAction="delete";
+    command("上移",()=>reorderTopic(editor,target,-1),!!actions.outlineMode||index<=0);
+    command("下移",()=>reorderTopic(editor,target,1),!!actions.outlineMode||!parent||index<0||index>=parent.childIds.length-1);
+    command("删除此分支",()=>actions.remove(target),actions.outlineMode==="multiple").dataset.topicAction="delete";
   }
   return {...live,sections,syncTheme(theme:WorkspaceTheme){workspace=theme;live.sync();}};
 }

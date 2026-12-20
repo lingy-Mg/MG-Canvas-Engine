@@ -1,6 +1,7 @@
 import {memo,useLayoutEffect,useRef,useState} from "react";
 import type {CSSProperties} from "react";
 import {topicCompletionLabel} from "../../features/mindmap-completion.ts";
+import type {TopicProgress} from "../../features/mindmap-completion.ts";
 import {graphemePrefix} from "../../features/text-layout.ts";
 import {layerQuery} from "../layer-search.ts";
 import type {OutlineBody,MindOutlineEditor} from "../mind-outline-editor.ts";
@@ -11,6 +12,7 @@ type Props={body:OutlineBody;commands:MindOutlineEditor};
 type RowProps={
   commands:MindOutlineEditor;row:OutlineRow;depth:number;open?:boolean;locked:boolean;selected:boolean;
   editing:boolean;current:boolean;complete:boolean;checkLabel?:string;query:string;
+  progress?:TopicProgress;filtered:boolean;canDrag:boolean;
 };
 
 function Highlight({text,query,excerpt=false}:{text:string;query:string;excerpt?:boolean}){
@@ -27,18 +29,22 @@ function Highlight({text,query,excerpt=false}:{text:string;query:string;excerpt?
   return <>{before}<mark>{value.slice(i,i+query.length)}</mark>{after}</>;
 }
 
-const TopicRow=memo(function TopicRow({commands,row,depth,open,locked,selected,current,editing,complete,checkLabel,query}:RowProps){
+const TopicRow=memo(function TopicRow({commands,row,depth,open,locked,selected,current,editing,complete,checkLabel,query,progress,filtered,canDrag}:RowProps){
   const {topic,caption}=row,id=topic.id;
+  const mixed=!!progress&&progress.done>0&&!complete;
+  const date=topic.date&&(topic.endDate?topic.date+" – "+topic.endDate:topic.date);
+  const progressText=checkLabel&&progress?"已完成 "+progress.done+" / "+progress.total+" 项任务，含折叠和隐藏项":undefined;
   const interactive=(target:EventTarget|null)=>target instanceof Element&&Boolean(target.closest("button,label,input,textarea"));
   const note=query&&topic.note&&layerQuery(topic.note).includes(query)?topic.note:undefined;
   return <div role="treeitem" className="mind-outline-row" data-outline-topic={id}
     data-root={depth===0?"":undefined} data-main={depth===1?"":undefined} data-editing={editing?"":undefined}
     data-done={checkLabel&&complete?"":undefined}
     aria-label={caption+(topic.note?" · 有备注":"")} aria-level={depth+1} aria-setsize={depth?row.siblings:1} aria-posinset={depth?row.position:1}
+    aria-description={date&&progressText?date+"，"+progressText:date||progressText}
     aria-selected={selected} aria-expanded={open} tabIndex={current&&!editing?0:-1}
     style={{"--outline-indent":Math.min(12,Math.max(0,depth-1))} as CSSProperties}
-    onClick={e=>{if(!interactive(e.target))commands.select(id);}}
-    onDoubleClick={e=>{if(!interactive(e.target))commands.edit(id);}}
+    onClick={e=>{if(!interactive(e.target))commands.pick(id,e.shiftKey,e.ctrlKey||e.metaKey);}}
+    onDoubleClick={e=>{if(!e.ctrlKey&&!e.shiftKey&&!e.metaKey&&!interactive(e.target))commands.edit(id);}}
     onContextMenu={e=>{
       if(e.target instanceof HTMLTextAreaElement)return;
       e.preventDefault();commands.menu(e.currentTarget,id,"row",{x:e.clientX,y:e.clientY});
@@ -48,8 +54,9 @@ const TopicRow=memo(function TopicRow({commands,row,depth,open,locked,selected,c
     {open===undefined?<span className="mind-outline-spacer"/>:
       <button type="button" className="mind-outline-caret" tabIndex={-1}
         aria-label={(open?"折叠":"展开")+" "+caption} onClick={()=>commands.fold(id)}><HeaderGlyph name="chevron"/></button>}
-    {checkLabel&&<label className="mind-outline-check">
+    {checkLabel&&<label className="mind-outline-check" title={checkLabel+(progress?"（含折叠和隐藏的任务）":"")}>
       <input type="checkbox" tabIndex={-1} checked={complete} disabled={locked||editing}
+        ref={el=>{if(el)el.indeterminate=mixed;}} aria-checked={mixed?"mixed":complete}
         aria-label={checkLabel+" · "+caption} onChange={()=>commands.complete(id)}/>
     </label>}
     {editing?<div className="mind-outline-field">
@@ -57,16 +64,19 @@ const TopicRow=memo(function TopicRow({commands,row,depth,open,locked,selected,c
       <button type="button" aria-label="完成编辑" title="完成编辑" onClick={()=>commands.finish()}><HeaderGlyph name="check"/></button>
     </div>:<div className="mind-outline-text">
       <span className="mind-outline-caption" dir="auto"><Highlight text={topic.text||"未命名主题"} query={query}/></span>
+      {date&&<span className="mind-outline-date" title={"排期 · "+date}>{date}</span>}
       {note&&<span className="mind-outline-excerpt" dir="auto"><Highlight text={note} query={query} excerpt/></span>}
     </div>}
-    {!editing&&open===false&&<span className="mind-outline-hidden" title="收起的主题数">{row.end-row.start-1}</span>}
+    {!editing&&checkLabel&&progress&&<span className="mind-outline-progress" data-partial={mixed?"":undefined}
+      title={progressText}>{progress.done}/{progress.total}</span>}
+    {!editing&&!filtered&&open===false&&<span className="mind-outline-hidden" title="收起的主题数">+{row.end-row.start-1}</span>}
     {!editing&&topic.note&&<button type="button" className="mind-outline-note" tabIndex={-1} aria-label={"查看备注 · "+caption}
       title="查看备注" onClick={e=>commands.note(id,e.currentTarget)}><HeaderGlyph name="note"/></button>}
     {!editing&&<button type="button" className="mind-outline-more" tabIndex={-1} aria-haspopup="menu"
       aria-label={"主题操作 · "+caption} title="主题操作" onClick={e=>commands.menu(e.currentTarget,id)}><HeaderGlyph name="more"/></button>}
-    {depth>0&&!locked&&!editing&&<button type="button" tabIndex={-1} className="mind-outline-grip"
+    {depth>0&&canDrag&&!locked&&!editing&&<button type="button" tabIndex={-1} className="mind-outline-grip"
       aria-label={"拖动 "+caption} title="拖到条目上下沿排序，拖到中间设为子主题"
-      onPointerDown={e=>commands.startDrag(e.nativeEvent,id,e.currentTarget)}>⠿</button>}
+      onPointerDown={e=>commands.startDrag(e.nativeEvent,id)}>⠿</button>}
   </div>;
 });
 
@@ -94,9 +104,11 @@ function Block({body,commands,start,virtual}:{start:number;virtual:boolean}&Prop
   return <div ref={host} data-outline-block={start} role="presentation" style={mounted?undefined:{height:height.current||"calc("+count+" * var(--outline-row-height))"}}>
     {mounted&&body.rows.slice(start,start+count).map((row,offset)=>{
       const {topic}=row,id=topic.id,current=body.cursor===id,editing=body.editing===id,complete=body.completed.has(id);
-      const open=topic.childIds.length?body.rows[start+offset+1]?.parent===id:undefined;
+      const filtered=body.unfinished&&!body.search;
+      const open=topic.childIds.length&&!(filtered&&complete)?body.rows[start+offset+1]?.parent===id:undefined;
       return <TopicRow key={id} commands={commands} row={row} depth={row.depth-body.rows[0].depth} open={open}
         locked={body.locked} current={current} editing={editing} complete={complete} query={query}
+        progress={body.progress.get(id)} filtered={filtered} canDrag={!body.unfinished&&!body.search}
         selected={editing||(body.selected?.has(id)??current)}
         checkLabel={body.checks?topicCompletionLabel(body.map,topic,!complete):undefined}/>;
     })}

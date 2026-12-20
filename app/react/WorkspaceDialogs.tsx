@@ -57,10 +57,11 @@ export function WorkspaceDialogs({native,desktop}:{native:boolean;desktop:boolea
         </div>
         <p id="mind-outline-hint">每行一个主题，缩进分层，行首可加「-」。主题内用 <code>\n</code> 换行。</p>
         <textarea id="mind-outline-text" aria-label="脑图大纲" spellCheck={false} placeholder={"产品发布\n  - 准备\n    - 检查清单\n  - 宣传"} aria-describedby="mind-outline-hint mind-outline-status"/>
+        <pre id="mind-outline-preview" aria-label="粘贴层级预览" hidden/>
         <Control id="mind-outline-status" className="dialog-error" role="status"/>
         <div className="workspace-dialog-actions">
           <button className="button" formMethod="dialog" value="cancel">取消</button>
-          <button className="button primary" type="submit" value="import">导入</button>
+          <button id="mind-outline-submit" className="button primary" type="submit" value="import">导入</button>
         </div>
       </form>
     </dialog>

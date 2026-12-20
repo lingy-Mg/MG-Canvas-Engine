@@ -257,6 +257,9 @@ export function planTopicPaste(map:MindMap,targetId:Id,trees:readonly MindMap[])
 export function importTopicOutline(editor:EditorSession,text:string,origin:Point,target?:TopicRef):TopicRef|undefined{
   if(editor.busy||target&&(editor.isLocked(target.mapId)||editor.isHidden(target.mapId)))return;
   if(target&&!Object.hasOwn(getMap(editor,target.mapId)?.topics??{},target.topicId))return;
+  return importTopicRows(editor,parseTopicOutline(text),origin,{target,label:"粘贴导入脑图"});
+}
+export function parseTopicOutline(text:string):readonly TopicOutlineRow[]{
   const rows:{text:string;depth:number;parent?:number}[]=[],stack:number[]=[];
   for(const [index,line] of normalizeBreaks(text).split("\n").entries()){
     const indent=/^(?:[ \t\u00a0\u3000]|&#x20;)+/i.exec(line)?.[0]??"";
@@ -271,7 +274,7 @@ export function importTopicOutline(editor:EditorSession,text:string,origin:Point
     rows.push({text:label,depth,parent:stack.at(-1)});stack.push(rows.length-1);
   }
   if(!rows.length)throw new Error("请粘贴至少一行主题文字。");
-  return importTopicRows(editor,rows,origin,{target,label:"粘贴导入脑图"});
+  return rows;
 }
 
 export type TopicOutlineRow=Readonly<{text:string;parent?:number}>;
@@ -520,7 +523,7 @@ export function selectedBranchRoots(map:MindMap,selected:ReadonlySet<Id>):Id[]{
   }
   return roots;
 }
-export function planTopicMoves(map:MindMap,ids:readonly Id[],drop:TopicDrop):MindMap|undefined{
+export function planTopicMoves(map:MindMap,ids:readonly Id[],drop:TopicDrop,preserveSides=false):MindMap|undefined{
   const moved=new Set(ids);
   if(!ids.length||moved.size!==ids.length||moved.has(drop.target)||!Object.hasOwn(map.topics,drop.target))return;
   const index=parentIndex(map),oldParents=new Set<Id>();
@@ -542,6 +545,7 @@ export function planTopicMoves(map:MindMap,ids:readonly Id[],drop:TopicDrop):Min
   const sameOrder=nextKids.length===parent.childIds.length&&nextKids.every((child,i)=>child===parent.childIds[i]);
   function sideOf(topic:Topic):Topic["side"]{
     if(nextParentId!==map.rootId)return;
+    if(preserveSides)return sameOrder?topic.side:topic.side??topSide(map,topic.id);
     if(drop.side)return drop.side;
     const staysAtRoot=index.get(topic.id)===nextParentId;
     if(staysAtRoot&&!isDirectionalMindLayout(map.layout))return sameOrder?topic.side:topSide(map,topic.id);

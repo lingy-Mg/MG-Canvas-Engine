@@ -1,20 +1,32 @@
 import type {Id,MindMap,Topic} from "../core/document.ts";
 
-const completedByTopics=new WeakMap<MindMap["topics"],ReadonlySet<Id>>();
+export type TopicProgress=Readonly<{done:number;total:number}>;
+const completedByTopics=new WeakMap<MindMap["topics"],{completed:ReadonlySet<Id>;progress:ReadonlyMap<Id,TopicProgress>}>();
 
 /** Branches derive their state from the full tree, including folded descendants. */
-export function completedTopicIds(map:MindMap):ReadonlySet<Id>{
+function completion(map:MindMap){
   const cached=completedByTopics.get(map.topics);
   if(cached)return cached;
-  const order=[map.rootId],completed=new Set<Id>();
+  const order=[map.rootId],completed=new Set<Id>(),progress=new Map<Id,TopicProgress>();
   for(let i=0;i<order.length;i++)for(const child of map.topics[order[i]].childIds)order.push(child);
   for(let i=order.length-1;i>=0;i--){
     const topic=map.topics[order[i]];
-    if(topic.childIds.length?topic.childIds.every(id=>completed.has(id)):topic.completed===true)completed.add(topic.id);
+    let total=0,done=0;
+    for(const child of topic.childIds){
+      const count=progress.get(child);
+      total+=count?.total??1;
+      done+=count?.done??(completed.has(child)?1:0);
+    }
+    if(total)progress.set(topic.id,{done,total});
+    if(total?done===total:topic.completed===true)completed.add(topic.id);
   }
-  completedByTopics.set(map.topics,completed);
-  return completed;
+  const result={completed,progress};
+  completedByTopics.set(map.topics,result);
+  return result;
 }
+export const completedTopicIds=(map:MindMap):ReadonlySet<Id>=>completion(map).completed;
+/** Leaves are already represented by completedTopicIds. Only branches need counts. */
+export const topicProgress=(map:MindMap):ReadonlyMap<Id,TopicProgress>=>completion(map).progress;
 
 export function topicCompletionLabel(map:MindMap,topic:Topic,complete:boolean):string{
   if(topic.id===map.rootId)return complete?"完成整张脑图":"重开整张脑图";
@@ -29,7 +41,11 @@ export function topicCompletionAction(map:MindMap,topic:Topic){
 
 /** Completing changes leaves only. Reopening also clears marks on former leaves. */
 export function withTopicCompletion(map:MindMap,topic:Topic,complete:boolean):MindMap{
-  const pending=[topic.id];
+  return withBranchesCompleted(map,[topic.id],complete);
+}
+export function withBranchesCompleted(map:MindMap,roots:readonly Id[],complete:boolean):MindMap{
+  const pending=[...roots];
+  if(roots.some(id=>!Object.hasOwn(map.topics,id)))return map;
   let topics:Record<Id,Topic>|undefined;
   while(pending.length){
     const current=map.topics[pending.pop()!];

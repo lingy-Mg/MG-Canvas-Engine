@@ -1104,6 +1104,12 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
 }
 #mind-outline-text::placeholder{color:var(--muted);opacity:1}
 #mind-outline-text:focus-visible{outline:1px solid var(--focus);outline-offset:-1px}
+#mind-outline-preview{
+  max-height:22dvh;overflow:auto;margin:8px 0 0;padding:8px 12px;white-space:pre-wrap;overflow-wrap:anywhere;
+  color:var(--text);background:var(--well);font:13px/1.65 ui-monospace,"Cascadia Mono",Consolas,var(--workspace-font,monospace),monospace;border-radius:8px
+}
+.outline-delete p{line-height:1.65;overflow-wrap:anywhere}
+.outline-delete .button:last-child,#arrange-menu [data-menu-key=outline-delete]:enabled{color:var(--danger)}
 .outline-dialog .dialog-error:not(:empty){margin-block-start:7px;color:var(--warning);font-size:12px}
 .outline-dialog .workspace-dialog-actions{margin-block-start:12px}
 .outline-dialog .button{min-inline-size:64px;padding-inline:12px}
@@ -2340,6 +2346,14 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
 }
 .mind-outline-nav button:enabled:hover,.mind-outline-search button:enabled:hover,.mind-outline-row button:enabled:hover{background:var(--hover);color:var(--head)}
 .mind-outline-nav [aria-pressed=true]{background:var(--soft);color:var(--accent-ink)}
+.mind-outline-selection strong{color:var(--accent-ink);white-space:nowrap;margin-right:auto}
+.mind-outline-selection>span{color:var(--muted)}
+.mind-outline-selection button:nth-last-of-type(2):enabled{color:var(--danger)}
+.mind-outline-filter-info{
+  display:flex;align-items:center;justify-content:space-between;gap:8px;width:var(--outline-content);margin:4px auto 0;
+  padding-inline:8px;border-radius:6px;background:var(--well);font-size:12px;color:var(--secondary)
+}
+.mind-outline-filter-info button{min-height:var(--outline-hit);flex:none;color:var(--accent-ink);background:none;border:none}
 .mind-outline-readonly,.mind-outline-levels{display:inline-flex;align-items:center;gap:5px;flex:none}
 .mind-outline-readonly{color:var(--muted)}
 .mind-outline-levels{position:relative}
@@ -2372,7 +2386,7 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
 }
 .mind-outline-row{
   display:flex;align-items:center;min-height:var(--outline-row-height);gap:2px;padding:2px 6px;border-radius:6px;
-  color:var(--text);line-height:1.5
+  color:var(--text);line-height:1.5;user-select:none
 }
 .mind-outline-row[data-root]{min-height:calc(var(--outline-row-height) + 10px);border-bottom:1px solid var(--line)}
 .mind-outline-row[data-main]:not([aria-selected=true]){box-shadow:inset 0 1px color-mix(in srgb,var(--line) 65%,transparent)}
@@ -2405,19 +2419,35 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
 @media(hover:hover){
   .mind-outline-row:not(:hover,:focus-within,[aria-selected=true]) :is(.mind-outline-grip,.mind-outline-more){opacity:.42}
 }
-.mind-outline-row[data-outline-dragging]{opacity:.65}
+.mind-outline-progress{
+  flex:none;font-size:12px;line-height:1.6;padding-inline:6px;font-variant-numeric:tabular-nums;
+  background:var(--well);color:var(--secondary);border-radius:6px
+}
+.mind-outline-progress[data-partial]{color:var(--accent-ink);background:var(--soft);font-weight:600}
+.mind-outline-date{font-size:12px;line-height:1.5;color:var(--secondary);font-variant-numeric:tabular-nums}
+#mind-workbench[data-outline-dragging] .mind-outline-row[aria-selected=true]{opacity:.65}
+.mind-outline-row[data-outline-drop]{position:relative}
+.mind-outline-row[data-outline-drop]:after{
+  content:attr(data-drop-label);position:absolute;inline-size:max-content;max-width:60%;inset-inline-end:6px;
+  z-index:1;pointer-events:none;padding:4px 9px;font-size:12px;border-radius:6px;overflow:hidden;text-overflow:ellipsis;
+  white-space:nowrap;background:var(--surface);border:1px solid var(--focus);color:var(--accent-ink);box-shadow:0 1px 4px var(--shadow-xs)
+}
+.mind-outline-row[data-outline-drop=before]:after{top:2px}
+.mind-outline-row[data-outline-drop=after]:after{bottom:2px}
 .mind-outline-row[data-outline-drop=before]{box-shadow:inset 0 2px var(--focus)}
 .mind-outline-row[data-outline-drop=after]{box-shadow:inset 0 -2px var(--focus)}
 .mind-outline-row[data-outline-drop=child]{outline:2px solid var(--focus);outline-offset:-2px}
 .mind-outline-field{display:flex;flex:1;align-items:flex-start;gap:4px;min-width:0}
 .mind-outline-field textarea{
-  flex:1;min-width:0;min-height:32px;max-height:min(35vh,220px);field-sizing:content;resize:none;
+  flex:1;min-width:0;min-height:32px;max-height:min(35vh,220px);field-sizing:content;resize:none;user-select:text;
   padding:4px 6px;border:1px solid var(--focus);border-radius:5px;background:var(--surface);color:var(--text);font-size:14px;overflow-wrap:anywhere
 }
 @container mind-outline (max-width:650px){
   .mind-outline-document{padding:3px}
   .mind-outline-nav,.mind-outline-search{gap:2px;margin-top:5px}
   .mind-outline-nav{flex-wrap:wrap}
+  .mind-outline-selection>span{display:none}
+  .mind-outline-progress{padding-inline:3px}
   .mind-outline-path{flex-basis:100%}
   .mind-outline-levels{margin-left:auto}
   .mind-outline-hidden{display:none}
@@ -2428,16 +2458,19 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
   .mind-outline-search>svg{display:none}
 }
 @container mind-outline (max-width:425px){
+  .mind-outline-filter span,.mind-outline-tasks span{display:none}
   .mind-outline-nav:has(.mind-outline-readonly) .mind-outline-focus span,.mind-outline-nav:has(.mind-outline-readonly) .mind-outline-tasks span,
   .mind-outline-nav:has(.mind-outline-focus) .mind-outline-focus:not(:first-of-type) span{display:none}
 }
 @container mind-outline (max-width:349px){
   .mind-outline-focus span,.mind-outline-tasks span{display:none}
+  .mind-outline-selection button{padding-inline:4px}
 }
 @media(pointer:coarse){
   #mind-workbench[data-open]{--outline-hit:44px;--outline-row-height:50px}
   #mind-workbench[data-open] .mind-workbench-bar button,.mind-outline-search input{min-width:44px;min-height:44px}
   .mind-outline-row input{width:18px;height:18px}
+  .outline-dialog .button,.mind-outline-filter-info button{min-height:44px}
   .mind-outline-path button{min-width:44px}
 }
 @media(pointer:coarse) and (max-width:480px){

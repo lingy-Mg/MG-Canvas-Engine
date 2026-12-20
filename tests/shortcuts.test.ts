@@ -66,6 +66,13 @@ test("changing shared keys respects the current editor and retains unrelated ali
   const defaults=new Shortcuts("desktop");
   assert.equal(defaults.lookup("Tab",scope.mind),"mind-child");
   assert.equal(defaults.lookup("Ctrl+F",scope.outline),"outline-find");
+  assert.equal(defaults.lookup("Alt+ArrowRight",scope.outline),"outline-indent");
+  assert.equal(defaults.lookup("Alt+ArrowLeft",scope.outline),"outline-outdent");
+  assert.equal(defaults.lookup("Alt+ArrowLeft",scope.canvas),undefined);
+  assert.equal(defaults.lookup("Shift+ArrowDown",scope.outline),"outline-extend-down");
+  for(const [key,id] of [["Ctrl+C","copy"],["Ctrl+X","cut"],["Ctrl+V","paste"],["Delete","delete"]]){
+    assert.equal(defaults.lookup(key,scope.outline),id);
+  }
   assert.equal(defaults.lookup("Ctrl+F",scope.mind),undefined);
   assert.equal(defaults.withKeys("outline-find",["F3"]).lookup("F3",scope.outline),"outline-find");
   assert.equal(defaults.lookup("Tab",scope.shape),"downstream");

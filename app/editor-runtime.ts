@@ -120,7 +120,7 @@ import {FilePreviews} from "./file-previews.ts";
 import type {ImportedFile} from "../features/attachments.ts";
 import {graphemePrefix,isTextKey,normalizeBreaks} from "../features/text-layout.ts";
 import {TopicTree} from "./topic-tree.ts";
-import {MindOutlineEditor} from "./mind-outline-editor.ts";
+import {MindOutlineEditor,type OutlineBody} from "./mind-outline-editor.ts";
 import {kindNames as names,layerTitle as title,layerQuery,LayerSearch,LAYER_PAGE_SIZE,layerPageIds,pageOfLayer} from "./layer-search.ts";
 import { MAX_LABEL_LENGTH,MAX_TEXT_LENGTH } from "../features/plain-text.ts";
 import { clearFlowImage,createText,duplicateStandalone,importFlowImage,importStandalone,planTextStyle,referencedAssetIds,saveText,setTextStyle } from "../features/standalone.ts";
@@ -137,7 +137,7 @@ import type { ConnectionDrop, FlowMode } from "../features/flow-input.ts";
 import type { DropNode } from "../features/flow.ts";
 import { addWaypoint, createFlowNode, deleteBoardSelection, deleteFlowSelection, detachConnectorEnd, removedEndpointPatches, removeWaypoint, setFlowNodeLabel, withFlowNodeLabel } from "../features/flow.ts";
 import { MindMapInput } from "../features/mindmap-input.ts";
-import { deleteTopic,finishSchedule,finishTimelineDraft,finishTopicDraft,foldTopic,getMap,importTopicOutline,importTopicRows,newMindDraft,parentIndex,reorderTopic,setTopicCompletion,topicDraft,withTopicInput } from "../features/mindmap.ts";
+import { deleteTopic,finishSchedule,finishTimelineDraft,finishTopicDraft,foldTopic,getMap,importTopicOutline,importTopicRows,newMindDraft,parentIndex,parseTopicOutline,reorderTopic,setTopicCompletion,topicDraft,withTopicInput } from "../features/mindmap.ts";
 import type { TopicDraft,TopicRelation,TopicRef } from "../features/mindmap.ts";
 import {commitMindTableChange,matrixCellDraft,withBranchOption,withMindStructureOption,withBranchLayout,withMindStyle} from "../features/mindmap.ts";
 import {renameMatrixRowAt} from "../features/mindmap-table-data.ts";
@@ -585,10 +585,20 @@ const topicTree=treeHost&&new TopicTree(treeHost,model=>present(()=>ui.topics.se
   clear:()=>{clearLayerInput();applyLayerSearch("");},
   canvas:()=>{dismissCanvasPanel();canvas.focus({preventScroll:true});},
 });
+function outlinePanelMode(body?:OutlineBody){
+  if(!body)return;
+  if((body.selected?.size??0)>1)return "multiple";
+  if(body.search||body.unfinished||body.branch===body.cursor)return "fixed";
+}
 const outlineEditor=new MindOutlineEditor(editor,required("mind-workbench"),model=>{
-  const wasOutline=Boolean(ui.mindOutline.read()?.body);
+  const previous=ui.mindOutline.read()?.body;
   present(()=>ui.mindOutline.set(model));
-  if(wasOutline===Boolean(model?.body))return;
+  if(Boolean(previous)===Boolean(model?.body)){
+    if(outlinePanelMode(previous)!==outlinePanelMode(model?.body)){
+      outlinePropertiesPending=true;syncMindPanel();
+    }
+    return;
+  }
   if(model?.body){
     animations.suspend();
     // The outline can display topic properties even if the canvas was showing
@@ -623,7 +633,39 @@ const outlineEditor=new MindOutlineEditor(editor,required("mind-workbench"),mode
   edit:(ref,relation)=>{if(focusOutlineTopic(ref))requestTopic(relation);},
   finish:()=>{if(textOverlay.finishOutside(null))outlineEditor.focus();},
   shortcuts,history:changeHistory,menu:openOutlineMenu,
+  nativeClipboard:!!nativeWrite,
   note:(ref,source)=>openElementNotes({objectId:ref.mapId,topicId:ref.topicId},source),
+  notice:message=>clipboardStatus(message),
+  write:async(map,ids,cut)=>{
+    const fragment=captureClipboard(editor.doc,[map.id],vault,editor.hiddenIds,new Map([[map.id,ids]]));
+    if(!fragment?.topic)throw new Error("无法复制当前分支。");
+    selectionClipboard.cancel();
+    const contents=canvasClipboardContents(fragment);
+    if(cut&&!nativeWrite){
+      if(!navigator.clipboard?.write||typeof ClipboardItem!=="function")throw new Error("当前环境无法确认剪贴板写入。");
+      await writeClipboardContents(navigator.clipboard,contents);
+    }else await writeCanvasClipboard(contents);
+  },
+  read:async()=>{
+    if(!nativeWrite){
+      if(!navigator.clipboard)throw new Error("请使用系统粘贴快捷键。");
+      return readClipboardContents(navigator.clipboard);
+    }
+    const transfer=await readNativeClipboard();
+    return {text:transfer.getData("text/plain"),html:transfer.getData("text/html")};
+  },
+  paste:(ref,contents)=>{
+    const {payload,rows}=readCanvasClipboard(contents);
+    if(payload){
+      const fragment=decodeClipboard(payload);
+      if(!fragment?.topic){clipboardStatus("请选择脑图分支或文字大纲粘贴。");return;}
+      pasteAsChild(fragment,ref);
+    }else if(rows){
+      const imported=importTopicRows(editor,rows,{x:0,y:0},{target:ref,label:"粘贴 XMind 脑图"});
+      if(imported)outlineEditor.select(imported.topicId);
+    }else if(contents.text.trim())openMindOutline(ref,contents.text);
+    else clipboardStatus("剪贴板中没有可粘贴的主题。");
+  },
 });
 let layerReturn:{page:number;anchor?:Id;scroll:number;selection?:Id}|undefined;
 let layerPage=0,renderedLayerPage=-1,layerSession=editor.generation;
@@ -1051,6 +1093,7 @@ function updateSelectionControls(change?:ChangeSet) {
       const properties=mindProperties(editor,item,selected,row,activeTheme,
         ()=>focusedMapTopic(item)?.topicId===selected?.topicId&&!lockControlsBusy()&&!mindDraft,
         {desktopScopes:desktop,hasTopicActions:desktop&&!!selected&&(mind.selected?.mapId===item.id||outlineEditor.active),
+          outlineMode:outlinePanelMode(ui.mindOutline.read()?.body),
           focus:enterMind,rename:ref=>{enterMind(ref);requestTopic();},remove:deleteFocusedTopic,pasteOutline:openMindOutline,complete:changeTopicCompletion,
           add:(ref,relation)=>{enterMind(ref);requestTopic(relation);},
           reveal:ref=>{
@@ -3155,11 +3198,11 @@ function openOutlineMenu(source:HTMLElement,ref:TopicRef,kind:"row"|"more"|"mark
   };
   dismissArrange();
   const topic=map.topics[ref.topicId],locked=editor.isLocked(map.id);
-  const items:MenuEntry[]=[];
+  const items:MenuEntry[]=[],body=ui.mindOutline.read()!.body!;
+  const batch=(body.selected?.size??0)>1,protectedRoot=topic.id===map.rootId||body.selected?.has(map.rootId);
   if(kind!=="markdown"){
-    const body=ui.mindOutline.read()!.body!;
     const expanded=body.rows[body.position+1]?.parent===topic.id;
-    items.push(
+    if(!batch)items.push(
       {key:"outline-edit",label:"编辑文字",disabled:locked,shortcut:shortcutLabel("mind-edit"),run:run(()=>outlineEditor.edit(topic.id))},
       {key:"outline-child",label:"新增子主题",disabled:locked,shortcut:shortcutLabel("mind-child"),run:run(()=>outlineEditor.edit(topic.id,"child"))},
       {key:"outline-sibling",label:"新增同级主题",disabled:locked||topic.id===map.rootId,shortcut:shortcutLabel("mind-sibling"),run:run(()=>outlineEditor.edit(topic.id,"sibling"))},
@@ -3169,12 +3212,23 @@ function openOutlineMenu(source:HTMLElement,ref:TopicRef,kind:"row"|"more"|"mark
         run:run(()=>outlineEditor.focusBranch(topic.id))},
       {key:"outline-locate",label:"定位到脑图",run:run(()=>outlineEditor.close(true))},
     );
+    items.push(
+      {key:"outline-multi",label:body.multi||batch?"结束多选":"多选主题",run:run(()=>outlineEditor.toggleMulti())},
+      {key:"outline-order",label:"调整层级与顺序",disabled:locked||protectedRoot||body.unfinished,children:([
+        ["up","上移","mind-up"],["down","下移","mind-down"],["indent","降级为子主题","outline-indent"],["outdent","提升一级","outline-outdent"]
+      ] as const).map(([order,label,shortcut])=>({key:"outline-"+order,label,shortcut:shortcutLabel(shortcut),
+        disabled:!outlineEditor.destination(order),run:run(()=>outlineEditor.order(order))}))},
+      {key:"outline-copy",label:batch?"复制所选分支":"复制分支",shortcut:shortcutLabel("copy"),run:run(()=>void outlineEditor.clipboard("copy"))},
+      {key:"outline-cut",label:batch?"剪切所选分支":"剪切分支",disabled:locked||protectedRoot,shortcut:shortcutLabel("cut"),run:run(()=>void outlineEditor.clipboard("cut"))},
+      {key:"outline-paste",label:"粘贴为子主题",disabled:locked||batch,shortcut:shortcutLabel("paste"),run:run(()=>void outlineEditor.clipboard("paste"))},
+      {key:"outline-delete",label:batch?"删除所选分支":"删除分支",disabled:locked||protectedRoot,shortcut:shortcutLabel("delete"),run:run(()=>outlineEditor.remove())},
+    );
     if(kind==="more"&&!desktop)items.push(
       {key:"outline-undo",label:"撤销",disabled:!body.canUndo,run:run(()=>outlineEditor.history(false))},
       {key:"outline-redo",label:"重做",disabled:!body.canRedo,run:run(()=>outlineEditor.history(true))});
-    items.push({key:"outline-markdown-separator",separator:true,label:"Markdown"});
+    if(!batch)items.push({key:"outline-markdown-separator",separator:true,label:"Markdown"});
   }
-  showArrange(source,[...items,
+  showArrange(source,batch?items:[...items,
     {key:"outline-copy-map",label:"复制整张脑图为 Markdown",run:run(()=>void copyAsMarkdown(map.id))},
     {key:"outline-copy-branch",label:"复制此分支为 Markdown",hidden:ref.topicId===map.rootId,run:run(()=>void copyAsMarkdown(map.id,ref.topicId))},
     {key:"outline-convert",label:"转换为 Markdown 文档",disabled:editor.isLocked(map.id),run:run(()=>convertMarkdownObject(map.id,"markdown"))},
@@ -3568,7 +3622,7 @@ listen(document,"keydown",event=>{
   if(desktop)ui.dispatch("workbench-command-"+(command==="desktop-open"?"open-project":command),"click",event);
   else void save();
 },true);
-listen(window,"blur",()=>{touchMenuPress=undefined;hoverPoint=undefined;flow.clearHover();requestPointerFeedback();dismissArrange();});
+listen(window,"blur",()=>{outlineEditor.cancelDrag();touchMenuPress=undefined;hoverPoint=undefined;flow.clearHover();requestPointerFeedback();dismissArrange();});
 listen(window,"resize",placeArrange);
 listen(arrangeMenu,"scroll",placeArrangeSubmenu);
 // After a pinch or a sheet transition Android may send touchend without a click.
@@ -4805,15 +4859,36 @@ protectDialogDraft(notesDialog,"element-note-status","备注尚未保存。请�
 protectDialogDraft(outlineDialog,"mind-outline-status","大纲尚未导入。请点「导入」或「取消」。",()=>outlineText.value!=="");
 protectDialogDraft(timelineDialog,"mind-timeline-status","输入尚未确认。请点「确定」或「取消」。",
   ()=>!!timelineDialog.querySelector('[data-dirty="true"]'));
-let outlineTarget:{ref?:TopicRef;generation:symbol}|undefined;
-function openMindOutline(ref?:TopicRef){
+let outlineTarget:{ref?:TopicRef;generation:symbol;map?:MindMap}|undefined;
+const outlinePreview=required("mind-outline-preview");
+function previewOutlinePaste(){
+  outlinePreview.hidden=true;
+  if(!outlineTarget?.ref||!outlineText.value.trim())return;
+  try{
+    const rows=parseTopicOutline(outlineText.value),depths:number[]=[];
+    const preview=rows.slice(0,60).map(({text,parent},i)=>{
+      const level=depths[i]=parent===undefined?0:depths[parent]+1;
+      return "  ".repeat(level)+"• "+text.replace(/\n/g," ↵ ");
+    });
+    if(preview.length<rows.length)preview.push("…");
+    const {map,ref}=outlineTarget;
+    outlinePreview.textContent="粘为「"+map!.topics[ref.topicId].text.slice(0,32)+"」的下级大纲 · "+rows.length+" 个主题\n"+preview.join("\n");
+  }catch(error){outlinePreview.textContent=error instanceof Error?error.message:"无法识别大纲";}
+  outlinePreview.hidden=false;
+}
+listen(outlineText,"input",previewOutlinePaste);
+function openMindOutline(ref?:TopicRef,initial=""){
   if(lockControlsBusy()||textOverlay.active||outlineDialog.open||ref&&(editor.isLocked(ref.mapId)||editor.isHidden(ref.mapId)))return;
-  outlineTarget={ref,generation:editor.generation};outlineText.value="";ui.patch("mind-outline-status",{caption:""});
+  const map=ref&&getMap(editor,ref.mapId);
+  if(ref&&(!map||!Object.hasOwn(map.topics,ref.topicId)))return;
+  outlineTarget={ref,generation:editor.generation,map};outlineText.value=initial;ui.patch("mind-outline-status",{caption:""});
+  required("mind-outline-submit").textContent=initial?"粘为下级大纲":"导入";
+  previewOutlinePaste();
   formatBar.close();outlineDialog.showModal();outlineText.focus();
 }
 listen(outlineDialog,"close",()=>{
   if(outlineDialog.open)return;
-  const target=outlineTarget;outlineTarget=undefined;
+  const target=outlineTarget;outlineTarget=undefined;outlinePreview.textContent="";outlineText.value="";
   if(target?.generation!==editor.generation)return;
   if(outlineEditor.active)outlineEditor.focus();else canvas.focus({preventScroll:true});
 });
@@ -4822,6 +4897,9 @@ listen(required("mind-outline-form"),"submit",event=>{
   event.preventDefault();
   if(!outlineTarget||outlineTarget.generation!==editor.generation||lockControlsBusy())return;
   const {ref}=outlineTarget;
+  if(ref&&outlineTarget.map!==getMap(editor,ref.mapId)){
+    ui.patch("mind-outline-status",{caption:"脑图已变化，请重新选择粘贴位置。"});return;
+  }
   try{
     const imported=importTopicOutline(editor,outlineText.value,screenToWorld({x:unobstructedWidth()/2,y:height/2},editor.camera),ref);
     if(!imported){ui.patch("mind-outline-status",{caption:"当前节点无法导入主题。"});return;}
@@ -5092,20 +5170,14 @@ function changeTopicCompletion(ref:TopicRef,complete:boolean){
 }
 function deleteFocusedTopic(current=mind.selected){
   if(!current||lockControlsBusy())return;
+  if(outlineEditor.active){outlineEditor.remove();return;}
   const map=getMap(editor,current.mapId);
   if(map?.rootId===current.topicId){
     if(editor.selectedIds.length===1&&editor.selection===map.id)deleteBoardSelection(editor);
     return;
   }
-  const body=ui.mindOutline.read()?.body;
-  const row=body?.rows[body.position];
-  const next=body&&row&&row.topic.id===current.topicId?
-    body.rows.find(candidate=>candidate.start>=row.end)??body.rows[body.position-1]:undefined;
   const parent=deleteTopic(editor,current);
-  if(parent){
-    if(body)outlineEditor.select(next?.topic.id??parent);
-    else{mind.focus(current.mapId,parent);refreshMind();}
-  }
+  if(parent){mind.focus(current.mapId,parent);refreshMind();}
 }
 function navigateTopic(key:string):boolean{
   const focused=singleTopicSelection();

@@ -29,8 +29,8 @@ export function shortcutCommands(platform:ShortcutPlatform){
   ],tools);
   add("编辑",[
     ["undo","撤销","Ctrl+Z",all],["redo","重做","Ctrl+Y Ctrl+Shift+Z",all],
-    ["cut","剪切","Ctrl+X"],["copy","复制","Ctrl+C"],["paste","粘贴","Ctrl+V"],
-    ["duplicate","创建副本","Ctrl+D"],["delete","删除选区或清空单元格","Delete Backspace"],
+    ["cut","剪切","Ctrl+X",board|outline],["copy","复制","Ctrl+C",board|outline],["paste","粘贴","Ctrl+V",board|outline],
+    ["duplicate","创建副本","Ctrl+D"],["delete","删除选区或清空单元格","Delete Backspace",board|outline],
     ["select-all","全选","Ctrl+A"],["edit","编辑所选对象","F2 Enter",canvas|shape|cells],
     ["cancel","取消操作或退出组内编辑","Escape",board&~mind],
     ["board-notes","查看全部画板备注"],["add-text","在指针处添加文字"],["add-section","在指针处添加区域框"],
@@ -90,6 +90,8 @@ export function shortcutCommands(platform:ShortcutPlatform){
     ["outline-close","退出大纲","Escape",outline],["outline-locate","定位到脑图",undefined,outline],
     ["outline-complete","大纲中切换完成状态","Space",outline],
     ["outline-find","查找脑图主题和备注","Ctrl+F",outline],
+    ["outline-indent","降级为上一项的子主题","Alt+ArrowRight",outline],["outline-outdent","提升一级","Alt+ArrowLeft",outline],
+    ["outline-extend-up","向上扩选主题","Shift+ArrowUp",outline],["outline-extend-down","向下扩选主题","Shift+ArrowDown",outline],
     ["outline-first","大纲第一项","Home",outline],["outline-last","大纲最后一项","End",outline],
     ["topic-align-left","节点文字左对齐",undefined,mind],["topic-align-center","节点文字居中",undefined,mind],
     ["topic-align-right","节点文字右对齐",undefined,mind],

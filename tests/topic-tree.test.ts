@@ -2,6 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {TopicOutline,TOPIC_PAGE_SIZE} from "../app/topic-outline.ts";
+import {branchSelection,branchKeyDrop,branchMove,prepareBranchDeletion} from "../features/mindmap-branches.ts";
+import {topicProgress,withBranchesCompleted} from "../features/mindmap-completion.ts";
+import {parseTopicOutline} from "../features/mindmap.ts";
+import {decodeClipboard,pasteTopicClipboard} from "../features/clipboard.ts";
 import {layerQuery} from "../app/layer-search.ts";
 import {MindMapInput} from "../features/mindmap-input.ts";
 import {deleteTopic,finishTopicDraft,foldTopic,getMap,moveTopic,parentIndex,revealTopicPath,topicDraft} from "../features/mindmap.ts";
@@ -10,7 +14,7 @@ import {EditorSession} from "../session/editor.ts";
 import {decodeProject,encodeProject} from "../platform/project.ts";
 import {AssetVault} from "../features/image-assets.ts";
 import {captureClipboard,encodeClipboard} from "../features/clipboard.ts";
-import type {MindMap,Topic} from "../core/document.ts";
+import type {Connector,MindMap,Topic} from "../core/document.ts";
 const bytes=readFileSync(new URL("../docs/fixtures/M5AI-Topic-Tree.mgcanvas",import.meta.url),"utf8"),doc=decodeProject(bytes).document;
 const map=doc.objects["booking-map"] as MindMap,vault=new AssetVault(),ref=(topicId:string)=>({mapId:map.id,topicId});
 function init(){
@@ -18,6 +22,105 @@ function init(){
   e.listen(()=>mind.sync());e.markSaved(e.generation,0);
   return {e,mind,source:()=>getMap(e,map.id)!};
 }
+test("branch actions include folded descendants once in preorder and reject stale or protected roots",()=>{
+  const group=branchSelection(map,new Set(["dup-b","dup-same","desk","dup-a"]))!;
+  assert.deepEqual(group.roots,["desk","dup-b"]);
+  assert.deepEqual([...group.all],["desk","dup-a","dup-same","dup-b"]);
+  assert.equal(branchSelection(map,new Set(["desk","missing"])),undefined);
+  assert.equal(branchSelection(map,new Set()),undefined);
+  assert.deepEqual(branchSelection(map,new Set(["desk","root"]))!.roots,["root"]);
+  assert.equal(branchMove(map,group.roots,{target:"dup-a",place:"after"}),undefined);
+  const {e,source}=init(),before=e.history,original=source();
+  e.select(map.id);
+  assert.equal(prepareBranchDeletion(e,original,new Set(["root","desk"])),undefined);
+  assert.equal(prepareBranchDeletion(e,original,new Set(["desk","gone"])),undefined);
+  assert.equal(e.history,before);
+  const clip=captureClipboard(e.doc,[map.id],vault,e.hiddenIds,new Map([[map.id,group.all]]))!;
+  const copy=decodeClipboard(encodeClipboard(clip))!;
+  assert.equal(copy.document.order.length,2);
+  assert(prepareBranchDeletion(e,original,group.all)?.commit());
+  assert.deepEqual(source().topics.booking.childIds,["calendar"]);
+  assert.deepEqual(source().topics.archive.childIds,["cafe"]);
+  assert.equal(e.history.past.length,1);
+  assert.equal(prepareBranchDeletion(e,original,new Set(["cafe"])),undefined);
+  e.undo();assert.deepEqual(source(),map);
+  e.redo();assert(!source().topics["dup-a"]);
+  const pasted=pasteTopicClipboard(e,copy,ref("archive"))!;
+  const items=source().topics;
+  assert.deepEqual(items.archive.childIds.map(id=>items[id].text),[map.topics.cafe.text,"现场","复核"]);
+  assert.equal(items[pasted.topicId].childIds.length,2);
+  assert(items[pasted.topicId].collapsed);
+  assert.deepEqual(decodeProject(encodeProject(e.doc,vault)).document,structuredClone(e.doc));
+});
+test("a pending branch cut cannot remove anything after locking, a concurrent edit or opening a new board",()=>{
+  const {e,source}=init(),ids=new Set(["desk","dup-b"]);
+  e.select(map.id);
+  const prepare=()=>prepareBranchDeletion(e,source(),ids);
+  const initial=prepare()!;
+  e.setLayerLocks([map.id],true);
+  assert.equal(prepare(),undefined);
+  e.setLayerLocks([map.id],false);
+  assert.equal(initial.commit(),false);
+  const stale=prepare()!;
+  assert(foldTopic(e,ref("archive")));
+  assert.equal(stale.commit(),false);
+  assert.equal(e.history.past.length,1);
+  const replaced=prepare()!;
+  e.open(doc,true);e.select(map.id);
+  assert.equal(replaced.commit(),false);
+  assert.deepEqual(source(),map);
+  assert.equal(e.history.past.length,0);
+});
+test("a moved branch keeps its endpoints and topic details, deletion detaches only removed ends and undo restores them",()=>{
+  const wire:Connector={id:"wire",kind:"connector",routing:"orthogonal",waypoints:[],label:"关联",arrow:"end",stroke:"#357fb3",
+    from:{kind:"anchor",objectId:map.id,topicId:"dup-a",portId:"east"},
+    to:{kind:"anchor",objectId:map.id,topicId:"cafe",portId:"west"}};
+  const detail={...map.topics["dup-a"],note:"审核",date:"2026-12-01",endDate:"2026-12-04",appearance:{fill:"#fafafa"}};
+  const original={...map,topics:{...map.topics,"dup-a":detail}};
+  const e=new EditorSession({...doc,objects:{...doc.objects,[map.id]:original,wire},order:[...doc.order,wire.id]},{zoom:1,offset:{x:0,y:0}});
+  const source=()=>getMap(e,map.id)!,connector=()=>e.doc.objects.wire as Connector;
+  e.select(map.id);
+  const moved=branchMove(source(),["desk","dup-b"],{target:"closed-other",place:"child"})!;
+  assert(e.commitEdit({label:"移动",patches:[{op:"putObject",value:moved}]},e.generation,[map.id]));
+  assert.deepEqual(source().topics["dup-a"],detail);
+  assert.deepEqual(connector(),wire);
+  assert.deepEqual(decodeProject(encodeProject(e.doc,vault)).document,structuredClone(e.doc));
+  assert(prepareBranchDeletion(e,source(),new Set(["desk","dup-b"]))?.commit());
+  assert.equal(connector().from.kind,"free");assert.deepEqual(connector().to,wire.to);
+  e.undo();assert.deepEqual(connector(),wire);assert.deepEqual(source(),moved);
+  e.undo();assert.deepEqual(source(),original);
+  e.redo();assert.deepEqual(source(),moved);assert.deepEqual(connector(),wire);
+});
+test("keyboard indent and outdent move complete branches in one step without changing unrelated sides",()=>{
+  const source:MindMap={...map,layout:"balanced"};
+  for(const [ids,action] of [[["root"],"indent"],[["booking"],"indent"],[["booking"],"outdent"],
+      [["desk","archive"],"outdent"],[["dup-a"],"up"],[["cafe"],"down"]] as const)
+    assert.equal(branchKeyDrop(source,ids,action),undefined);
+  const pair=["dup-b","cafe"];
+  const lifted=branchMove(source,pair,branchKeyDrop(source,pair,"outdent")!)!;
+  assert.deepEqual(lifted.topics.root.childIds,["booking","archive",...pair,"closed-other"]);
+  assert.equal(lifted.topics["dup-b"].side,"left");
+  const nested=branchMove(lifted,pair,branchKeyDrop(lifted,pair,"indent")!)!;
+  assert.deepEqual(nested.topics.archive.childIds,pair);
+  assert.equal(nested.topics["dup-b"].side,undefined);
+  const moved=branchMove(source,["archive","closed-other"],{target:"booking",place:"before"})!;
+  assert.deepEqual(moved.topics.root.childIds,["archive","closed-other","booking"]);
+  assert.deepEqual(moved.topics.root.childIds.map(id=>moved.topics[id].side),["left","right","right"]);
+  assert.equal(branchMove(source,["cafe"],{target:"archive",place:"child"}),undefined);
+});
+test("partial progress counts leaves, including hidden ones, and batch changes preserve scheduling and notes",()=>{
+  const topics={...map.topics,"dup-a":{...map.topics["dup-a"],completed:true as const,note:"审核",date:"2026-12-01",endDate:"2026-12-04"}};
+  const partial={...map,topics};
+  assert.deepEqual(topicProgress(partial).get("desk"),{done:1,total:2});
+  const changed=withBranchesCompleted(partial,["desk","archive"],true);
+  assert.deepEqual(topicProgress(changed).get("desk"),{done:2,total:2});
+  assert.deepEqual(topicProgress(changed).get("booking"),{done:2,total:3});
+  assert.equal(changed.topics["dup-a"],topics["dup-a"]);
+  assert.equal(withBranchesCompleted(changed,["desk"],true),changed);
+  assert.deepEqual(topicProgress(withBranchesCompleted(changed,["desk"],false)).get("desk"),{done:0,total:2});
+  const rows=parseTopicOutline("计划\n  - 交付\n    - 复核\n  - 完成");
+  assert.deepEqual(rows.map(r=>r.parent),[undefined,0,1,0]);
+});
 test("sidebar preorder, local branch state, full-depth normalized search and same-name identities are independent of saved folds",()=>{
   const outline=new TopicOutline(map),folds=new Map<string,boolean>();
   const ids=(query="")=>outline.list(layerQuery(query),folds).map(r=>r.topic.id);

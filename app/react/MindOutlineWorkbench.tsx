@@ -1,5 +1,5 @@
 import {createPortal} from "react-dom";
-import {useRef} from "react";
+import {useRef,useLayoutEffect} from "react";
 import type {MindOutlineEditor,OutlineBody} from "../mind-outline-editor.ts";
 import {Control,useView,useWorkspace} from "./Controls.tsx";
 import {HeaderGlyph} from "./GlyphLibrary.tsx";
@@ -61,7 +61,39 @@ function Navigation({commands,body}:Props){
     </label>
     <button type="button" className="mind-outline-tasks" aria-label="显示任务勾选框" aria-pressed={body.checks}
       title={body.checks?"隐藏任务勾选框":"显示任务勾选框"} onClick={()=>commands.toggleChecks()}><HeaderGlyph name="check"/><span>任务</span></button>
+    <button type="button" className="mind-outline-filter" aria-label="只看未完成" aria-pressed={body.unfinished}
+      title={body.unfinished?"显示全部任务":"只看未完成"} onClick={()=>commands.toggleUnfinished()}>
+      <svg className="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18l-7 8v5l-4 2v-7Z"/></svg><span>未完成</span>
+    </button>
   </div>;
+}
+
+function Selection({commands,body}:Props){
+  const selected=body.selected!,locked=body.locked,allDone=[...selected].every(id=>body.completed.has(id));
+  return <div className="mind-outline-nav mind-outline-selection" role="group" aria-label="批量操作">
+    <strong aria-live="polite">已选 {selected.size} 行</strong>
+    <span>含所选分支的全部后代</span>
+    <button type="button" disabled={locked} title="应用到所选分支的所有任务，含隐藏项"
+      onClick={()=>commands.complete(body.cursor,true)}>{allDone?"全部重开":"全部完成"}</button>
+    <button type="button" onClick={()=>void commands.clipboard("copy")}>复制</button>
+    <button type="button" disabled={locked||selected.has(body.map.rootId)} onClick={()=>commands.remove()}>删除</button>
+    <button type="button" aria-label="结束多选" title="结束多选（Esc）" onClick={()=>commands.toggleMulti()}><HeaderGlyph name="close"/></button>
+  </div>;
+}
+
+function DeleteDialog({commands,body}:Props){
+  const dialog=useRef<HTMLDialogElement>(null);
+  const {roots,all}=body.removal!;
+  useLayoutEffect(()=>{dialog.current!.showModal();},[]);
+  return <dialog ref={dialog} className="workspace-dialog outline-dialog outline-delete" aria-labelledby="outline-delete-title"
+    onKeyDown={e=>e.stopPropagation()} onCancel={e=>{e.preventDefault();commands.confirmRemoval(false);}}>
+    <h2 id="outline-delete-title">删除{roots.length>1?"所选分支":"此分支"}？</h2>
+    <p>{roots.length===1?"「"+body.map.topics[roots[0]].text.slice(0,64)+"」":roots.length+" 个分支"}及其后代，共 {all.size} 个主题，含已折叠或隐藏的主题。关联连线会解除对应的端点绑定。可撤销。</p>
+    <div className="workspace-dialog-actions">
+      <button className="button" type="button" onClick={()=>commands.confirmRemoval(false)}>取消</button>
+      <button className="button" type="button" onClick={()=>commands.confirmRemoval(true)}>删除 {all.size} 个主题</button>
+    </div>
+  </dialog>;
 }
 
 export function MindOutlineWorkbench({desktop=false}:{desktop?:boolean}){
@@ -74,6 +106,7 @@ export function MindOutlineWorkbench({desktop=false}:{desktop?:boolean}){
     {body?<HeaderGlyph name="sliders"/>:<>整图属性<HeaderGlyph name="chevron"/></>}
   </Control>;
   const id=body?.cursor;
+  const batch=!!body&&(body.multi||(body.selected?.size??0)>1)&&!body.search;
   const hint=(action:string,label:string)=>shortcuts.label(action)?label+"（"+shortcuts.label(action)+"）":label;
   return <section id="mind-workbench" ref={workbench} aria-label="脑图视图" hidden={!view} data-open={body?"":undefined}
     onKeyDown={e=>commands?.workbenchKey(e.nativeEvent)}
@@ -88,17 +121,17 @@ export function MindOutlineWorkbench({desktop=false}:{desktop?:boolean}){
       {!body&&dock&&createPortal(properties,dock)}
       {body&&id&&<div className="format-strip mind-outline-commands">
         <div className="format-group" role="group" aria-label="主题编辑">
-          <button type="button" aria-label="子主题" title={hint("mind-child","新增子主题")} disabled={body.locked}
+          <button type="button" aria-label="子主题" title={hint("mind-child","新增子主题")} disabled={body.locked||batch}
             onClick={()=>commands.edit(id,"child")}><HeaderGlyph name="child"/><span>子主题</span></button>
           <button type="button" aria-label="同级主题" title={hint("mind-sibling","新增同级主题")}
-            disabled={body.locked||id===body.map.rootId} onClick={()=>commands.edit(id,"sibling")}><HeaderGlyph name="sibling"/><span>同级主题</span></button>
+            disabled={body.locked||batch||id===body.map.rootId} onClick={()=>commands.edit(id,"sibling")}><HeaderGlyph name="sibling"/><span>同级主题</span></button>
         </div>
         <div className="format-group" role="group" aria-label="大纲操作">
           {!desktop&&<>
             <button className="outline-secondary" type="button" aria-label="撤销" title={hint("undo","撤销")} disabled={!body.canUndo} onClick={()=>commands.history(false)}><HeaderGlyph name="undo"/></button>
             <button className="outline-secondary" type="button" aria-label="重做" title={hint("redo","重做")} disabled={!body.canRedo} onClick={()=>commands.history(true)}><HeaderGlyph name="redo"/></button>
           </>}
-          <button className="outline-secondary" type="button" aria-haspopup="menu" onClick={e=>commands.menu(e.currentTarget,id,"markdown")}>Markdown<HeaderGlyph name="chevron"/></button>
+          <button className="outline-secondary" type="button" disabled={batch} aria-haspopup="menu" onClick={e=>commands.menu(e.currentTarget,id,"markdown")}>Markdown<HeaderGlyph name="chevron"/></button>
           <button type="button" aria-label="查找" title={hint("outline-find","查找主题和备注")} aria-pressed={!!body.search}
             onClick={()=>body.search?commands.endSearch():commands.find()}><HeaderGlyph name="search"/><span>查找</span></button>
           <button type="button" aria-label="更多" title="更多" aria-haspopup="menu"
@@ -107,14 +140,23 @@ export function MindOutlineWorkbench({desktop=false}:{desktop?:boolean}){
       </div>}
     </div>}
     {commands&&body&&<>
-      {body.search?<Search commands={commands} body={body}/>:<Navigation commands={commands} body={body}/>}
+      {body.search?<Search commands={commands} body={body}/>:batch?<Selection commands={commands} body={body}/>:<Navigation commands={commands} body={body}/>}
+      {body.unfinished&&!body.search&&<div className="mind-outline-filter-info" role="status">
+        {body.completed.has(body.rows[0].topic.id)?"当前范围的任务已全部完成":"仅显示未完成任务 · 整支操作包含隐藏项，排序和拖放已暂停"}
+        <button type="button" onClick={()=>commands.toggleUnfinished()}>显示全部</button>
+      </div>}
       <div className="mind-outline-scroll">
         <Control as="output" id="mind-workbench-status" role="status" aria-live="polite" hidden/>
-        <div className="mind-outline-document" role="tree" aria-label="脑图大纲主题" aria-readonly={body.locked}
+        <div className="mind-outline-document" role="tree" aria-label="脑图大纲主题" aria-readonly={body.locked} aria-multiselectable="true"
+          onPaste={e=>{
+            if(!(e.target instanceof HTMLElement&&e.target.dataset.outlineTopic))return;
+            e.preventDefault();void commands.clipboard("paste",{text:e.clipboardData.getData("text/plain"),html:e.clipboardData.getData("text/html")});
+          }}
           aria-description={shortcuts.count?"按键可在快捷键设置中查看。":"方向键选择主题，F2 改字，Enter 新增同级，Tab 新增子主题，空格切换完成。"}>
           <MindOutlineRows commands={commands} body={body}/>
         </div>
       </div>
+      {body.removal&&<DeleteDialog commands={commands} body={body}/>}
     </>}
   </section>;
 }
