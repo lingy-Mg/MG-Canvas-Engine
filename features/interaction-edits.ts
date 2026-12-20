@@ -190,9 +190,11 @@ export function controlWrites(get:Lookup,id:Id,input?:string):Write[]{
   return [{target,field,value}];
 }
 
-type Rule={id:Id;ref:Reference;field:Field;config:Interaction;signature:string;effects:NonNullable<Interaction["effects"]>};
+import type {Activation} from "./interaction-programs.ts";
+export type Activity={id:Id;field:Field;count:number;elapsed:number};
+type Rule={program?:Activation;id:Id;ref:Reference;field:Field;config:Interaction;signature:string;effects:NonNullable<Interaction["effects"]>};
 function signature(c:Interaction){
-  return JSON.stringify([c.disabled,c.kind,c.field,c.target,c.effects]);
+  return JSON.stringify([c.disabled,c.kind,c.field,c.target,c.effects,c.script,c.aliases,c.trigger,c.parameters,c.template]);
 }
 function dependencyKey(ref:Reference,field:Field){
   const group=["completed","count","progress","status"].includes(field)?"completed":
@@ -207,7 +209,7 @@ function checkRuleGraph(index:Map<Id,Rule[]>){
     if(!incoming.has(from))incoming.set(from,0);
     let children=edges.get(from);
     if(!children)edges.set(from,children=new Set());
-    for(const effect of rule.effects){
+    for(const effect of [...rule.effects,...rule.program?.outputs??[]]){
       const to=dependencyKey(effect.target,effect.field);
       if(children.has(to))continue;
       children.add(to);incoming.set(to,(incoming.get(to)??0)+1);
@@ -222,20 +224,22 @@ function checkRuleGraph(index:Map<Id,Rule[]>){
   if(ready.length!==incoming.size)for(const [key,count] of incoming)if(count)fail("自动联动存在回路，请检查 "+key);
 }
 /** The snapshot includes only definitions that the user actually enabled. Changes require reactivation. */
-export function watchRules(doc:BoardDocument){
+export function watchRules(doc:BoardDocument,programs?:ReadonlyMap<Id,Activation>){
   const index=new Map<Id,Rule[]>();
   for(const id of doc.order){
     const c=doc.objects[id].interaction;
-    if(!c?.effects?.length||c.disabled)continue;
+    const program=programs?.get(id);
+    if(!c||c.disabled||!c.effects?.length&&!program)continue;
+    if(program&&(program.config!==c||c.trigger!=="change"))fail("脚本配置已更新，请重新启用");
     const ref=controlSource(id,c),field=controlField(c);
     if(readField(lookup(doc),ref,field)===undefined)fail("规则来源失效 · "+id);
     let rows=index.get(ref.id);
     if(!rows)index.set(ref.id,rows=[]);
-    rows.push({id,ref,field,config:c,signature:signature(c),effects:c.effects});
+    rows.push({id,ref,field,config:c,signature:signature(c),effects:c.effects??[],program});
   }
   if(!index.size)return;
   checkRuleGraph(index);
-  return (before:BoardDocument,transaction:Transaction,available:(id:Id)=>boolean=()=>true):Transaction=>{
+  return (before:BoardDocument,transaction:Transaction,available:(id:Id)=>boolean=()=>true,trace?:(info:Activity)=>void):Transaction=>{
     if(!transaction.patches.some(p=>p.op==="putObject"&&index.has(p.value.id)))return transaction;
     const draft=new Map<Id,BoardObject>(),removed=new Set<Id>(),base=lookup(before);
     for(const patch of transaction.patches){
@@ -245,7 +249,7 @@ export function watchRules(doc:BoardDocument){
     const get:Lookup=id=>removed.has(id)?undefined:draft.get(id)??base(id);
     let dirty=new Set(draft.keys());
     const executed=new Set<Id>(),affected=new Set<Id>(),seen=new Map<string,string>();
-    let work=0;
+    let work=0,cost=0;
     for(let depth=0;dirty.size;depth++){
       if(depth>16)fail("联动层数超过 16");
       const writes:Write[]=[];
@@ -262,18 +266,24 @@ export function watchRules(doc:BoardDocument){
         if(old===undefined||next===undefined||old===next)continue;
         executed.add(rule.id);
         if(!available(rule.id)||!available(id))fail("规则来源已锁定或隐藏");
+        const start=trace?performance.now():0;
+        if(rule.program&&(cost+=rule.program.cost)>8192)fail("单次自动脚本执行预算不足");
+        const actions=rule.program?.evaluate(get,available,field,old,next)??[];
         for(const effect of rule.effects){
-          const {target,field}=effect;
           const value=effect.equals===undefined||effect.equals===next?effect.value:effect.otherwise;
-          if(value===undefined)continue;
+          if(value!==undefined)actions.push({target:effect.target,field:effect.field,value});
+        }
+        let count=0;
+        for(const {target,field,value} of actions){
           if(!available(target.id))fail("联动目标已锁定或隐藏");
           const key=keyOf(target)+"/"+field;
           const current=readField(get,target,field);
           if(current===value)continue;
           if(seen.has(key)||current!==readField(base,target,field))fail("联动回路或冲突 · "+target.id+" · "+field);
           if(writes.length>=256||seen.size>=256)fail("联动写入超过上限");
-          writes.push({target,field,value});
+          count++;writes.push({target,field,value});
         }
+        trace?.({id:rule.id,field,count,elapsed:performance.now()-start});
       }
       if(!writes.length)break;
       for(const w of writes)seen.set(keyOf(w.target)+"/"+w.field,w.value);

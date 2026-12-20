@@ -5,7 +5,8 @@ import {createTable,cellRange,editTableAxis,pasteCells} from "../features/table.
 import {moveTableBands,sortTableRows} from "../features/table-arrange.ts";
 import {bindCell} from "../core/binding-keys.ts";
 import type {TableObject} from "../core/table.ts";
-import {runScript} from "../features/interaction-script.ts";
+import {activateProgram,contextFor} from "../features/interaction-programs.ts";
+import {compileScript,runScript} from "../features/interaction-script.ts";
 import {scriptInputs} from "../app/interaction-runner.ts";
 import {previewDependencies,setPredecessor,scheduleEntry} from "../features/task-dependencies.ts";
 import {encodeProjectArchive,readProjectInput} from "../platform/project-archive.ts";
@@ -35,6 +36,32 @@ const editor=(doc=board)=>new EditorSession(doc,{offset:{x:0,y:0},zoom:1});
 const write=(field:Field,value:string,ref:Reference=target)=>({target:ref,field,value});
 const read=(e:EditorSession,field:Field,ref:Reference=target)=>readField(lookup(e.doc),ref,field);
 const send=(e:EditorSession,...writes:ReturnType<typeof write>[])=>e.commitEdit(transactionFor(lookup(e.doc),writes),e.generation);
+
+test("change scripts need local consent, run with old and new values, and share native undo without replay",()=>{
+  const config:Interaction={...interaction,trigger:"change",effects:[],aliases:{note},parameters:{message:"盖章"},
+    script:'if event.value && !event.old { content.set(note, param.message) } else { content.set(note,"等待") }'};
+  const e=editor({...board,objects:{...objects,box:{...objects.box,interaction:config}}});
+  const c=e.doc.objects.box.interaction!;
+  const permit=(value:Interaction)=>activateProgram(value,compileScript(value.script!,contextFor(value,lookup(e.doc))));
+  assert.equal(watchRules(e.doc),undefined);
+  const plan=watchRules(e.doc,new Map([["box",permit(c)]]))!;
+  let count=0;
+  e.prepareInteraction=tx=>plan(e.doc,tx,()=>true,info=>{count++;assert.equal(info.count,1);});
+  assert(setTopicCompletion(e,{mapId:target.id,topicId:target.topicId},true));
+  assert.equal(read(e,"text",note),"盖章");
+  e.undo();assert.equal(read(e,"text",note),"独立文字");e.redo();assert.equal(count,1);
+  assert(send(e,write("completed","false")));assert.equal(read(e,"text",note),"等待");
+  const before=e.doc;
+  assert.throws(()=>plan(before,transactionFor(lookup(before),[write("completed","true")]),id=>id!=="note"),/锁定/);
+  const updated={...c,parameters:{message:"已修改"}};
+  assert(e.commitEdit({label:"修改定义",patches:[{op:"putObject",value:{...e.doc.objects.box,interaction:updated}}]},e.generation));
+  assert(send(e,write("completed","true")));assert.equal(read(e,"text",note),"等待");
+  assert.throws(()=>watchRules(e.doc,new Map([["box",permit(c)]])),/已更新/);
+  const circular={...config,script:"if false { task.reopen(target) }"};
+  assert.throws(()=>watchRules({...board,objects:{...objects,box:{...objects.box,interaction:circular}}},
+    new Map([["box",permit(circular)]])),/回路/);
+  assert.equal(validateDocument({...board,objects:{...objects,box:{...objects.box,interaction:{...config,parameters:{bad:Infinity}}}}}).length,1);
+});
 
 test("linked cells survive sort, move, paste, insert, save, undo, copying and deleting then recreating a row",()=>{
   const grid={...createTable({x:100,y:100}),id:"grid",cells:[[{text:"z"},{text:"first"}],[{text:"a"},{text:"second"}]]};

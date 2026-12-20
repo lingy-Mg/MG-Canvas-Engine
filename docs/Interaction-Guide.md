@@ -59,10 +59,11 @@ content.set(note, concat("当前进度 ", next, "%"))
 
 - 支持条件、布尔运算、比较、四则运算、`concat`、`trim`、`contains`、`length`、`round`、`min`、`max`、`abs`、`clamp`、`coalesce`、`addDays` 和 `daysBetween`。用双引号写字符串。
 - 还可使用 `task.reopen`、`task.toggle`、`task.status`、`task.start`、`task.end`、`task.duration`、`task.shift`、`task.owner`、`content.append`、`note.set`、`value.set` 和 `field.set`。字段和控件目录见[核心定义](../core/interactions.ts)。
-- 手写脚本仅在手动操作时运行。保存时在独立线程检查语法，执行前展示预演。单段脚本最多 16 KiB、2,048 个词法单元、64 项写入，工作线程超时 1 秒终止。没有任意 JavaScript、循环、网络、文件或系统调用。相同目标字段冲突时整批取消。
+- 按钮脚本由工作线程预演，确认后写入。勾选「字段变化时运行脚本」则监听绑定字段，先选择引用并「试算草稿」。例如给复选框添加引用 `note` 和参数 `{"message":"可以交付"}`，输入 `if event.value && !event.old { content.set(note, param.message) }`。布尔试算模拟切换，其他字段用当前值。试算不会写入工程。
+- 开启自动联动时可以只启用普通动作，也可展开逐项审核后授权本次自动脚本。工作线程编译通过后，仅在真实字段变更时随事务同步计算，单次事务脚本总预算为 8,192 个词法单元。参数或规则变更需重新开启。暂停、退出或切换画板会清除授权，撤销和重做不重复运行。单段脚本最多 16 KiB、2,048 个词法单元、64 项写入，工作线程超时 1 秒终止。没有任意 JavaScript、循环、网络、文件或系统调用。相同目标字段冲突时整批取消。
 
 ## 范围与兼容
 
 没有控件或扩展任务数据时沿用原格式。添加控件、点击动作或任务扩展后，工程需要支持 v9 的工作台。浏览器本地保存使用独立副本。旧程序无法打开 v9，请保留原件。静态导出仅展示当时的内容，脚本随可编辑工程保存，切勿写入密钥。
 
-当前采用单板绑定、条件写入和手动脚本。甘特视图在工作台内打开。自动脚本、模板版本管理和跨板联动等未提供。详细目标与实测范围见[设计方案](Interactions.md)和[性能说明](Interaction-Engine.md)。
+当前采用单板绑定。甘特视图在工作台内打开。详细目标与实测范围见[设计方案](Interactions.md)和[性能说明](Interaction-Engine.md)。

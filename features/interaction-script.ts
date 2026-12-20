@@ -5,8 +5,20 @@ import type {Field} from "../core/interactions.ts";
 export type Scalar=string|boolean|number|null;
 export type Inputs=Record<string,Record<string,Scalar>>;
 export type Intent={alias:string;field:Field;value:string};
-type Expr=()=>Scalar;
-type Step=()=>void;
+type Expr=
+  |{op:"literal";value:Scalar}
+  |{op:"variable";name:string}
+  |{op:"read";alias:string;key:string}
+  |{op:"unary";sign:string;arg:Expr}
+  |{op:"binary";sign:string;a:Expr;b:Expr}
+  |{op:"call";name:string;params:Expr[]};
+type Step={line:number}&(
+  |{op:"if";test:Expr;yes:Step[];no:Step[]}
+  |{op:"let";name:string;value:Expr}
+  |{op:"require";test:Expr;msg:Expr}
+  |{op:"write";alias:string;field:Field;name:string;value?:Expr}
+);
+export type Program={steps:Step[];outputs:{alias:string;field:Field}[];reads:{alias:string;key:string}[];cost:number};
 const precedence:Record<string,number>={"||":1,"&&":2,"==":3,"!=":3,"<":4,"<=":4,">":4,">=":4,"+":5,"-":5,"*":6,"/":6,"%":6};
 const commands:Record<string,Field>={
   "task.complete":"completed","task.reopen":"completed","task.toggle":"completed","task.status":"status","task.progress":"progress",
@@ -59,139 +71,177 @@ function binary(op:string,a:Scalar,right:Expr):Scalar{
 
 function tokenize(source:string){
   if(new TextEncoder().encode(source).length>16384)bad("脚本超过 16 KiB");
-  const tokens:{s:string;line:number}[]=[];
+  const tokens:{s:string;line:number;column:number}[]=[];
   const pattern=/\s+|\/\/[^\n]*|"(?:[^"\\\r\n]|\\[^\r\n])*"|[a-zA-Z][a-zA-Z0-9_]*|\d+(?:\.\d+)?|==|!=|>=|<=|&&|\|\||[.{}(),!=<>+*/%;-]/y;
   for(let i=0,line=1;i<source.length;){
     pattern.lastIndex=i;
     const s=pattern.exec(source)?.[0]??bad("第 "+line+" 行存在无法识别的字符");
     i+=s.length;
     if(/^\s/.test(s))line+=s.split("\n").length-1;
-    else if(!s.startsWith("//"))tokens.push({s,line});
+    else if(!s.startsWith("//"))tokens.push({s,line,column:i-s.length-source.lastIndexOf("\n",i-s.length-1)});
     if(tokens.length>2048)bad("脚本过长，最多 2048 个词法单元");
   }
   return tokens;
 }
 
-/** Compile the entire program, including dead branches. No host objects enter the language. */
-export function runScript(source:string,inputs:Inputs,checkOnly=false){
-  const tokens=tokenize(source),locals=new Map<string,Scalar>(),declared=new Set<string>(),intents:Intent[]=[];
-  let pos=0,budget=4096,total=0;
+/** Only a local worker compiles source. The document can never supply executable instructions. */
+export function compileScript(source:string,inputs:Inputs):Program{
+  const tokens=tokenize(source),declared=new Set<string>(),reads:Program["reads"]=[],outputs:Program["outputs"]=[];
+  let pos=0;
   const peek=()=>tokens[pos]?.s??"";
-  const error=(msg:string):never=>bad("第 "+(tokens[pos]?.line??tokens.at(-1)?.line??1)+" 行 · "+msg);
+  const error=(msg:string):never=>bad("第 "+(tokens[pos]?.line??tokens.at(-1)?.line??1)+" 行，第 "+(tokens[pos]?.column??1)+" 列 · "+msg);
   const take=()=>tokens[pos++]?.s??error("意外结束");
   const eat=(s:string)=>peek()===s?(pos++,true):false;
   const need=(s:string)=>{if(!eat(s))error("缺少 "+s);};
   const ident=()=>/^[a-zA-Z]/.test(peek())?take():error("需要名称");
-  const tick=()=>{if(--budget<0)bad("执行超过上限");};
   const known=(name:string)=>Object.hasOwn(inputs,name)&&!Object.hasOwn(Object.prototype,name);
-  const read=(alias:string,key:string)=>known(alias)&&Object.hasOwn(inputs[alias],key)?inputs[alias][key]:bad("未提供 "+alias+"."+key);
-  function args(depth:number):Expr[]{
-    const list:Expr[]=[];
-    if(eat(")"))return list;
-    do {
-      if(list.length>=32)error("参数过多");
-      list.push(expr(1,depth+1));
-    }while(eat(","));
-    need(")");return list;
-  }
+  const record=(alias:string,key:string)=>{
+    if(!known(alias)||!Object.hasOwn(inputs[alias],key))error("未知输入 "+alias+"."+key);
+    reads.push({alias,key});
+  };
   function atom(depth:number):Expr{
     if(depth>32)error("表达式嵌套超过 32 层");
     if(eat("(")){const sub=expr(1,depth+1);need(")");return sub;}
-    if(eat("!")){const sub=atom(depth+1);return ()=>!bool(sub());}
-    if(eat("-")){const sub=atom(depth+1);return ()=>-num(sub());}
+    if(peek()==="!"||peek()==="-")return {op:"unary",sign:take(),arg:atom(depth+1)};
     const word=take();
-    if(word.startsWith('"')){const value=checked(JSON.parse(word));return ()=>value;}
-    if(/^\d/.test(word)){const n=num(Number(word));return ()=>n;}
-    if(["true","false","null"].includes(word))return ()=>word==="null"?null:word==="true";
+    if(word.startsWith('"'))return {op:"literal",value:checked(JSON.parse(word))};
+    if(/^\d/.test(word))return {op:"literal",value:num(Number(word))};
+    if(["true","false","null"].includes(word))return {op:"literal",value:word==="null"?null:word==="true"};
     if(eat("(")){
       if(!pure.includes(word))error("不支持函数 "+word);
-      const params=args(depth);
-      return ()=>{tick();return checked(call(word,params.map(fn=>fn())));};
+      const params:Expr[]=[];
+      if(!eat(")")){
+        do{if(params.length>=32)error("参数过多");params.push(expr(1,depth+1));}while(eat(","));
+        need(")");
+      }
+      return {op:"call",name:word,params};
     }
     if(eat(".")){
       const key=ident();
-      if(!known(word)||!Object.hasOwn(inputs[word],key)||![...fields,"doneCount","leafCount"].includes(key))error("未知输入 "+word+"."+key);
-      return ()=>read(word,key);
+      if(Object.hasOwn(Object.prototype,key))error("保留字段");
+      record(word,key);
+      return {op:"read",alias:word,key};
     }
     if(!declared.has(word))error("未知变量 "+word);
-    return ()=>locals.has(word)?locals.get(word)!:bad("变量未赋值 "+word);
+    return {op:"variable",name:word};
   }
   function expr(min=1,depth=0):Expr{
-    let left=atom(depth);
+    let left=atom(depth),ops=0;
     while(Object.hasOwn(precedence,peek())&&precedence[peek()]>=min){
-      const op=take(),a=left,b=expr(precedence[op]+1,depth+1);
-      left=()=>{tick();return checked(binary(op,a(),b));};
+      if(++ops>64)error("请拆分长表达式");
+      const sign=take();
+      left={op:"binary",sign,a:left,b:expr(precedence[sign]+1,depth+1)};
     }
     return left;
   }
-
-  function emit(alias:string,field:Field,val:Scalar){
-    const value=String(checked(val)??"");
-    if(intents.length>=64||(total+=value.length)>64000)bad("脚本写入超过限额");
-    intents.push({alias,field,value});
-  }
   function statement(depth:number):Step{
     if(depth>16)error("条件嵌套超过 16 层");
+    const line=tokens[pos].line;
     if(eat("if")){
       const test=expr();need("{");const yes=block(depth+1);
-      let no:Step|undefined;
+      let no:Step[]=[];
       if(eat("else")){
-        if(peek()==="if")no=statement(depth+1);
+        if(peek()==="if")no=[statement(depth+1)];
         else {need("{");no=block(depth+1);}
       }
-      return ()=>bool(test())?yes():no?.();
+      return {op:"if",line,test,yes,no};
     }
     if(eat("let")){
       const name=ident();
       if(known(name)||declared.has(name)||["true","false","null","if","else","let"].includes(name))error("名称重复或保留");
       need("=");const value=expr();declared.add(name);
-      return ()=>{locals.set(name,value());};
+      return {op:"let",line,name,value};
     }
     const group=ident();
     if(group==="require"){
       need("(");const test=expr();need(",");const msg=expr();need(")");
-      return ()=>{if(!bool(test()))bad(str(msg()).slice(0,240));};
+      return {op:"require",line,test,msg};
     }
     need(".");const name=group+"."+ident();need("(");const alias=ident();
-    if(!known(alias))error("未知目标 "+alias);
+    if(!known(alias)||alias==="event"||alias==="param")error("未知或只读目标 "+alias);
     const custom=name==="field.set"||name==="style.set";
     if(!custom&&!Object.hasOwn(commands,name))error("未知命令 "+name);
-    let key=commands[name];
+    let field=commands[name];
     if(custom){
       need(",");const literal=take();
       if(!literal.startsWith('"'))error("字段名应为固定字符串");
-      key=JSON.parse(literal);
-      if(!fields.includes(key)||key==="count"||name==="style.set"&&!(["color","stroke","fill"] as Field[]).includes(key))error("不支持的写入字段");
+      field=JSON.parse(literal);
+      if(!fields.includes(field)||field==="count"||name==="style.set"&&!(["color","stroke","fill"] as Field[]).includes(field))error("不支持的写入字段");
     }
-    if(!Object.hasOwn(inputs[alias],key))error("目标不支持字段 "+key);
-    if(["task.complete","task.reopen","task.toggle"].includes(name)){
-      need(")");return ()=>emit(alias,key,name==="task.toggle"?!bool(read(alias,key)):name==="task.complete");
-    }
-    need(",");const value=expr();need(")");
-    return ()=>{
-      const x=value();
-      if(name==="task.shift"){
-        for(const key of ["date","endDate"] as const){
-          const v=read(alias,key);
-          if(v||key==="date")emit(alias,key,offsetCalendarDate(str(v),num(x))??bad("无法平移日期"));
-        }
-      }else if(name==="content.append")emit(alias,key,str(read(alias,key))+str(x));
-      else emit(alias,key,x);
-    };
+    if(!Object.hasOwn(inputs[alias],field))error("目标不支持字段 "+field);
+    if(outputs.length>=64)error("超过 64 项写入");
+    outputs.push({alias,field});
+    if(name==="task.shift"){record(alias,"date");record(alias,"endDate");outputs.push({alias,field:"endDate"});}
+    if(name==="task.toggle"||name==="content.append")record(alias,field);
+    let value:Expr|undefined;
+    if(!["task.complete","task.reopen","task.toggle"].includes(name)){need(",");value=expr();}
+    need(")");return {op:"write",line,name,alias,field,value};
   }
-  function block(depth:number):Step{
+  function block(depth:number):Step[]{
     const steps:Step[]=[],outer=new Set(declared);
-    while(peek()&&peek()!=="}"){
-      const line=tokens[pos].line,step=statement(depth);
-      steps.push(()=>{tick();try{step();}catch(e){bad("第 "+line+" 行 · "+(e as Error).message);}});
-      eat(";");
-    }
+    while(peek()&&peek()!=="}"){steps.push(statement(depth));eat(";");}
     if(depth)need("}");
     for(const name of declared)if(!outer.has(name))declared.delete(name);
-    return ()=>{for(const step of steps)step();};
+    return steps;
   }
-  const program=block(0);
+  const steps=block(0);
   if(peek())error("多余的 }");
-  if(!checkOnly)program();
+  return {steps,outputs,reads,cost:tokens.length};
+}
+
+/** Bounded, pure data plan. No eval, host callbacks, timers, loops or dynamic names. */
+export function runProgram(program:Program,inputs:Inputs){
+  const locals=new Map<string,Scalar>(),intents:Intent[]=[];
+  let budget=4096,total=0,strings=0;
+  const tick=()=>{if(--budget<0)bad("执行超过上限");};
+  const read=(alias:string,key:string)=>Object.hasOwn(inputs,alias)&&Object.hasOwn(inputs[alias],key)?inputs[alias][key]:bad("未提供 "+alias+"."+key);
+  const limit=(value:Scalar)=>{
+    if(typeof value==="string"&&(strings+=value.length)>128000)bad("字符串计算超过上限");
+    return checked(value);
+  };
+  function evalExpr(e:Expr):Scalar{
+    tick();
+    switch(e.op){
+      case "literal":return e.value;
+      case "read":return limit(read(e.alias,e.key));
+      case "variable":return locals.has(e.name)?locals.get(e.name)!:bad("变量未赋值 "+e.name);
+      case "unary":return e.sign==="!"?!bool(evalExpr(e.arg)):-num(evalExpr(e.arg));
+      case "call":return limit(call(e.name,e.params.map(evalExpr)));
+      case "binary":return limit(binary(e.sign,evalExpr(e.a),()=>evalExpr(e.b)));
+    }
+  }
+  function emit(alias:string,field:Field,val:Scalar){
+    const value=String(checked(val)??"");
+    if(intents.length>=64||(total+=value.length)>64000)bad("脚本写入超过限额");
+    intents.push({alias,field,value});
+  }
+  function sequence(steps:Step[]){
+    for(const step of steps){
+      tick();
+      try{
+        switch(step.op){
+          case "if":sequence(bool(evalExpr(step.test))?step.yes:step.no);break;
+          case "let":locals.set(step.name,evalExpr(step.value));break;
+          case "require":if(!bool(evalExpr(step.test)))bad(str(evalExpr(step.msg)).slice(0,240));break;
+          case "write":{
+            const {name,alias,field,value}=step;
+            const x=value?evalExpr(value):name==="task.toggle"?!bool(read(alias,field)):name==="task.complete";
+            if(name==="task.shift"){
+              for(const key of ["date","endDate"] as const){
+                const v=read(alias,key);
+                if(v||key==="date")emit(alias,key,offsetCalendarDate(str(v),num(x))??bad("无法平移日期"));
+              }
+            }else if(name==="content.append")emit(alias,field,str(read(alias,field))+str(x));
+            else emit(alias,field,x);
+          }
+        }
+      }catch(e){bad("第 "+step.line+" 行 · "+(e as Error).message);}
+    }
+  }
+  sequence(program.steps);
   return intents;
+}
+export function runScript(source:string,inputs:Inputs,checkOnly=false){
+  const program=compileScript(source,inputs);
+  return checkOnly?[]:runProgram(program,inputs);
 }

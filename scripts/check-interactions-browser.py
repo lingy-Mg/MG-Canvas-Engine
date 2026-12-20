@@ -127,6 +127,32 @@ def check(browser, url, inline=False):
         button("确认应用").click()
         assert task()["completed"]
         assert len(workers) >= cold_workers+2
+        button("退出交互").click()
+        config()
+        d.get_by_label("控件类型").select_option("checkbox")
+        d.get_by_text("字段变化时运行脚本").locator("..").locator("input").check()
+        aliases = d.get_by_label("脚本引用")
+        aliases.select_option(index=next(i for i, text in enumerate(aliases.locator("option").all_text_contents()) if "待验收" in text))
+        d.get_by_placeholder("例如 note").fill("note")
+        button("添加引用").click()
+        d.get_by_label("轻量脚本").fill('if event.old && !event.value { content.set(note, param.label) }')
+        d.get_by_label("参数 JSON", exact=False).fill('{"label":"已重开"}')
+        button("试算草稿").click()
+        expect(d.locator("pre").last).to_contain_text("已重开")
+        assert objects()["note"]["label"] == "待验收"
+        d.get_by_role("checkbox").last.check()
+        button("保存并交互").click()
+        button("取消").click()
+        page.mouse.click(x, y)
+        assert objects()["note"]["label"] == "待验收"
+        page.mouse.click(x, y)
+        button("开启自动联动").click()
+        button("授权本次自动脚本").click()
+        expect(button("暂停自动联动")).to_be_visible()
+        page.mouse.click(x, y)
+        assert objects()["note"]["label"] == "已重开" and not task().get("completed")
+        page.keyboard.press("Control+z")
+        assert objects()["note"]["label"] == "待验收" and task()["completed"], (objects()["note"], task(), page.evaluate("document.activeElement.tagName"))
         assert not errors, errors
         print("OK", "standalone" if inline else "desktop CSP" if "/desktop/" in url else "HTTP",
               "lazy requests", len(requests), "script workers", len(workers)-cold_workers)

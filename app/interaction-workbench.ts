@@ -2,10 +2,10 @@ import {fields} from "../core/interactions.ts";
 import type {Interaction,Reference} from "../core/interactions.ts";
 import {controlField,controlSource,readField,statusNames,commandKind} from "../features/interaction-values.ts";
 import {transactionFor,controlWrites,lookup,watchRules} from "../features/interaction-edits.ts";
-import type {Write} from "../features/interaction-edits.ts";
+import type {Activity,Write} from "../features/interaction-edits.ts";
 import {configure} from "./interaction-config.ts";
 import {openGantt} from "./interaction-gantt.ts";
-import {evaluateScript} from "./interaction-runner.ts";
+import {authorizeScripts,evaluateScript} from "./interaction-runner.ts";
 import {btn,choose,dialog,el,input,kinds,labelled,names,row} from "./interaction-ui.ts";
 import type {Apply,Host,Request} from "./interaction-ui.ts";
 
@@ -66,7 +66,9 @@ function mount(host:Host){
   const report=(message:string)=>host.notify(message,true);
   const available=(id:string)=>!!e.doc.objects[id]&&!e.isHidden(id)&&!e.isLocked(id);
   let active:AbortController|undefined,request:Request,reason="";
+  const traces=new Map<string,Activity>();
   const stop=()=>{
+    traces.clear();
     active?.abort();active=undefined;e.prepareInteraction=undefined;
   };
   signal.addEventListener("abort",stop,{once:true});
@@ -156,11 +158,43 @@ function mount(host:Host){
       else startRules();
     });
     function startRules(){
+      const doc=e.doc,items:[string,Interaction][]=[];
+      for(const id of doc.order){
+        const c=doc.objects[id].interaction;
+        if(c?.trigger&&!c.disabled)items.push([id,c]);
+      }
+      if(!items.length){install(doc);return;}
+      const d=dialog(host,"审核自动脚本");
+      d.body.append(el("p","共 "+items.length+" 项。仅在本次交互中响应字段变化，退出或暂停后失效。"));
+      for(const [id,c] of items){
+        const detail=el("details");
+        detail.append(el("summary",(readField(lookup(doc),{id},"text")||id)+" · "+names[controlField(c)]),
+          el("pre",c.script),el("pre",JSON.stringify({target:c.target,...c.aliases,param:c.parameters},null,2)));
+        d.body.append(detail);
+      }
+      const accept=btn("授权本次自动脚本",async()=>{
+        try{
+          accept.disabled=true;
+          const programs=await authorizeScripts(items,lookup(doc),d.signal);
+          if(scope.signal.aborted||!d.panel.open)return;
+          if(doc!==e.doc)throw new Error("画板已更新，请重新审核");
+          d.close();install(doc,programs);
+        }catch(err){d.error(err);accept.disabled=false;}
+      },"primary");
+      d.foot.append(btn("取消",d.close),btn("仅启用普通动作",()=>{d.close();install(doc);}),accept);
+    }
+    function install(doc:typeof e.doc,programs?:Awaited<ReturnType<typeof authorizeScripts>>){
+      if(doc!==e.doc||scope.signal.aborted)return;
       try{
-        const plan=watchRules(e.doc);
+        const plan=watchRules(doc,programs);
         if(!plan){report("当前画板没有启用的自动动作");return;}
         e.prepareInteraction=tx=>{
-          try{return plan(e.doc,tx,available);}
+          try{
+            const events:Activity[]=[];
+            const prepared=plan(e.doc,tx,available,info=>events.push(info));
+            for(const entry of events)traces.set(entry.id,entry);
+            return prepared;
+          }
           catch(error){reason=(error as Error).message;report(reason+"，可暂停自动联动后重试");}
         };
         rules.textContent="暂停自动联动";
@@ -171,7 +205,7 @@ function mount(host:Host){
     document.body.append(bar);
     const unsub=e.listen(()=>{if(e.generation!==generation||e.doc.schemaVersion!==9)stop();});
     const previous=canvas.style.cursor;canvas.style.cursor="pointer";
-    let press:{ref:Reference;pointer:number;x:number;y:number;doc:typeof e.doc;cancelled:boolean}|undefined;
+    let press:{ref:Reference;pointer:number;time:number;x:number;y:number;doc:typeof e.doc;cancelled:boolean}|undefined;
     function cancel(){
       if(press&&canvas.hasPointerCapture(press.pointer))canvas.releasePointerCapture(press.pointer);
       press=undefined;
@@ -182,13 +216,18 @@ function mount(host:Host){
         event.stopImmediatePropagation();event.preventDefault();stop();
       }
     },opts);
+    window.addEventListener("blur",cancel,opts);
+    window.addEventListener("pointerdown",event=>{
+      if(press&&press.pointer!==event.pointerId)press.cancelled=true;
+    },opts);
     canvas.addEventListener("pointerdown",event=>{
       if(press){press.cancelled=true;event.stopImmediatePropagation();return;}
       if(event.button!==0||!event.isPrimary||e.busy||event.altKey||event.ctrlKey||event.metaKey)return;
       const ref=host.hit(event),c=ref&&e.doc.objects[ref.id]?.interaction;
       if(!ref||!c||c.sourceTopic&&ref.topicId!==c.sourceTopic)return;
       event.stopImmediatePropagation();event.preventDefault();
-      press={ref,pointer:event.pointerId,x:event.clientX,y:event.clientY,doc:e.doc,cancelled:false};
+      canvas.focus({preventScroll:true});
+      press={ref,time:event.timeStamp,pointer:event.pointerId,x:event.clientX,y:event.clientY,doc:e.doc,cancelled:false};
       canvas.setPointerCapture(event.pointerId);
     },opts);
     canvas.addEventListener("pointermove",event=>{
@@ -200,7 +239,7 @@ function mount(host:Host){
       if(!press||event.pointerId!==press.pointer)return;
       event.stopImmediatePropagation();event.preventDefault();
       const start=press;cancel();
-      if(start.cancelled||start.doc!==e.doc||Math.hypot(event.clientX-start.x,event.clientY-start.y)>7)return;
+      if(start.cancelled||event.timeStamp-start.time>550||start.doc!==e.doc||Math.hypot(event.clientX-start.x,event.clientY-start.y)>7)return;
       const end=host.hit(event);
       if(end?.id===start.ref.id&&end.topicId===start.ref.topicId)void run(end.id);
     },opts);

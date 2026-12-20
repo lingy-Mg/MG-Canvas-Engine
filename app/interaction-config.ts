@@ -1,10 +1,10 @@
 import {bindCell,address} from "../core/binding-keys.ts";
 import {allocateId} from "../core/id.ts";
-import {validInteraction} from "../core/interactions.ts";
+import {fields,validInteraction} from "../core/interactions.ts";
 import type {Interaction,Reference,ControlKind,Effect,Field} from "../core/interactions.ts";
 import type {BoardDocument,BoardObject} from "../core/document.ts";
 import {readField,controlField,commandKind,statusNames} from "../features/interaction-values.ts";
-import {lookup} from "../features/interaction-edits.ts";
+import {lookup,transactionFor} from "../features/interaction-edits.ts";
 import {btn,choose,dialog,el,input,kinds,labelled,names,row} from "./interaction-ui.ts";
 import type {Host,Request} from "./interaction-ui.ts";
 import {evaluateScript} from "./interaction-runner.ts";
@@ -116,6 +116,9 @@ export function configure({host,request,enable,gantt,run,newTask}:Options){
   for(const effect of existing?.effects??[])addEffect(effect);
   effects.append(effectSummary,el("p","勾选值为 true 或 false。需要在交互模式中开启自动联动。"),effectRows,btn("＋ 添加动作",()=>addEffect()));
   const aliases=new Map(Object.entries(existing?.aliases??{}));
+  const automatic=input("","checkbox");automatic.checked=existing?.trigger==="change";
+  const autoLine=row(automatic,el("span","字段变化时运行脚本"));
+  const params=el("textarea");params.rows=2;params.value=JSON.stringify(existing?.parameters??{});
   const script=el("textarea");script.rows=6;script.spellcheck=false;
   script.value=existing?.script??'require(target.status != "blocked", "请先解除阻塞")\ntask.complete(target)';
   const scripting=el("div","","mi-block"),aliasRows=el("div","","mi-block");
@@ -130,10 +133,24 @@ export function configure({host,request,enable,gantt,run,newTask}:Options){
   scripting.append(el("p","上方绑定目标名为 target。可添加其他引用，例如 note，再用 content.set(note, \"交付\") 更新内容。点击执行前会展示预演。"),
     labelled("轻量脚本",script),aliasRows,aliasPicker.box,row(alias,btn("添加引用",()=>{
       const name=alias.value.trim(),ref=aliasPicker.read();
-      if(!ref||!/^[a-zA-Z][a-zA-Z0-9_]{0,47}$/.test(name)||name==="target"||aliases.has(name))return d.error("请填写唯一的英文别名并选择目标");
+      if(!ref||!/^[a-zA-Z][a-zA-Z0-9_]{0,47}$/.test(name)||["target","param","event"].includes(name)||aliases.has(name))return d.error("请填写唯一的英文别名并选择目标");
       aliases.set(name,ref);alias.value="";renderAliases();d.message.textContent="";
     })));
-  d.body.append(row(labelled("控件类型",control),labelRow),target.box,row(cmdLabel,fieldRow),valueRow,optionsRow,range,scripting,effects,settings,example);
+  const trial=el("pre"),suggest=el("select");
+  const refreshFields=()=>{
+    const refs=Object.fromEntries(aliases),main=target.read();
+    if(main)refs.target=main;
+    suggest.replaceChildren(new Option("插入字段…",""));
+    for(const [name,ref] of Object.entries(refs))for(const f of fields)
+      if(readField(lookup(doc),ref,f)!==undefined)suggest.add(new Option(name+" · "+names[f],name+"."+f));
+    if(automatic.checked)for(const key of ["value","old","field"])suggest.add(new Option("event."+key,"event."+key));
+    try{for(const k of Object.keys(JSON.parse(params.value)))suggest.add(new Option("param."+k,"param."+k));}catch{}
+  };
+  suggest.onfocus=refreshFields;
+  suggest.onchange=()=>{script.setRangeText(suggest.value,script.selectionStart,script.selectionEnd,"end");script.focus();};
+  scripting.append(labelled("参数 JSON · 用 param.名称 取值",params),row(suggest,btn("试算草稿",()=>void save(false,true))),
+    el("small","自动脚本可读 event.old 和 event.value。试算时使用当前值，布尔值模拟切换。"),trial);
+  d.body.append(row(labelled("控件类型",control),labelRow),target.box,row(cmdLabel,fieldRow),valueRow,optionsRow,range,autoLine,scripting,effects,settings,example);
 
   function render(reset=false){
     const k=control.value as ControlKind,button=k==="button"||k==="hotspot",check=k==="checkbox"||k==="switch"||k==="task";
@@ -150,15 +167,20 @@ export function configure({host,request,enable,gantt,run,newTask}:Options){
     toggle(cmdLabel,button);toggle(fieldRow,k!=="task"&&(!button||!["complete","reopen","toggle","shift","script"].includes(command.value)));
     toggle(range,k==="range"||k==="number");toggle(optionsRow,["select","radio","multi"].includes(k));
     toggle(valueRow,button?["set","append","add","shift"].includes(command.value):!target.read()&&!check&&k!=="display"&&k!=="progress");
-    toggle(scripting,isScript);toggle(effects,!isScript);
+    toggle(autoLine,!isScript&&k!=="task");toggle(scripting,isScript||!autoLine.hidden&&automatic.checked);toggle(effects,!isScript);
     d.message.textContent="";
   }
+  automatic.onchange=()=>{
+    if(automatic.checked&&!existing?.script&&!script.value.includes("event."))
+      script.value='if event.value == true { content.set(note, "已完成") } else { content.set(note, "等待") }';
+    render();
+  };
   control.onchange=()=>render(true);command.onchange=()=>render();
   target.select.addEventListener("change",()=>render());
   render();
   const auto=input("","checkbox");auto.checked=false;
   const consent=row(auto,el("span","本次启用画板自动联动"));
-  const total=doc.order.filter(id=>doc.objects[id].interaction?.effects?.length).length;
+  const total=doc.order.filter(id=>doc.objects[id].interaction?.effects?.length||doc.objects[id].interaction?.trigger).length;
   consent.title="响应画板上已保存的字段变化规则，关闭交互模式即暂停";
   d.body.append(consent);
   if(total)consent.append(el("small","已有 "+total+" 个控件包含自动动作"));
@@ -171,7 +193,7 @@ export function configure({host,request,enable,gantt,run,newTask}:Options){
     else d.error("未能解除，请检查锁定状态");
   })));
   let busy=false;
-  const save=async(play:boolean)=>{
+  const save=async(play:boolean,preview=false)=>{
     if(busy)return;
     busy=true;
     try{
@@ -179,7 +201,10 @@ export function configure({host,request,enable,gantt,run,newTask}:Options){
       const button=kind==="button"||kind==="hotspot",check=kind==="checkbox"||kind==="switch"||kind==="task";
       const f=(kind==="task"?"completed":ref?field.value:"value") as Field;
       const cmd=(button?command.value:check?"toggle":"set") as Interaction["command"];
-      const isScript=cmd==="script";
+      const isScript=cmd==="script",onChange=!autoLine.hidden&&automatic.checked;
+      if(onChange&&!ref)throw new Error("请选择要监听的目标和字段");
+      const parameters=isScript||onChange?JSON.parse(params.value.trim()||"{}"):{};
+      if(!parameters||typeof parameters!=="object"||Array.isArray(parameters))throw new Error("参数应为 JSON 对象");
       if(!ref&&button&&!isScript)throw new Error("请先选择操作目标");
       if(!isScript&&ref&&readField(lookup(doc),ref,f)===undefined)throw new Error("该目标不支持所选字段，请检查绑定");
       if(check&&ref&&f!=="completed"&&f!=="value")throw new Error("复选框和开关需要绑定完成状态或开关值");
@@ -194,10 +219,21 @@ export function configure({host,request,enable,gantt,run,newTask}:Options){
         ...(!valueRow.hidden?{value:value.value}:!ref&&check&&kind!=="task"?{value:existing?.value??"false"}:{}),
         ...(!optionsRow.hidden?{options:options.value.split("\n").map(s=>s.trim()).filter(Boolean)}:{}),
         ...(!range.hidden?{min:Number(min.value),max:Number(max.value),step:Number(step.value)}:{}),
-        ...(isScript?{script:script.value,aliases:Object.fromEntries(aliases)}:{}),...(actions.length?{effects:actions}:{})};
+        ...(existing?.template?{template:existing.template}:{}),
+        ...(isScript||onChange?{script:script.value,aliases:Object.fromEntries(aliases),
+          ...(onChange?{trigger:"change" as const}:{}),...(Object.keys(parameters).length?{parameters}:{})}:{}),...(actions.length?{effects:actions}:{})};
       if(config.options&&!config.options.length)throw new Error("请填写可选项");
       if(!validInteraction(config))throw new Error("检查选项是否重复、数值范围、脚本长度和引用名称");
-      if(isScript)await evaluateScript(config,lookup(doc),id=>!e.isHidden(id)&&!e.isLocked(id),d.signal,true);
+      if(isScript||onChange){
+        trial.textContent="";d.message.textContent="";
+        const writes=await evaluateScript(config,lookup(doc),id=>!e.isHidden(id)&&!e.isLocked(id),d.signal,!preview);
+        if(preview){
+          transactionFor(lookup(doc),writes);
+          trial.textContent=writes.map(w=>(w.target.topicId??w.target.id)+" · "+names[w.field]+"　"+
+            (readField(lookup(doc),w.target,w.field)??"").slice(0,80)+" → "+w.value.slice(0,160)).join("\n")||"没有写入";
+          return;
+        }
+      }
       if(doc!==e.doc||d.signal.aborted)throw new Error("画板已更新，请重新打开联动面板");
       const id=item?.id??allocateId("control");
       const next:BoardObject=item?{...item,...(item.kind==="shape"&&kind!=="hotspot"?{label:label.value}:{}),interaction:config}:

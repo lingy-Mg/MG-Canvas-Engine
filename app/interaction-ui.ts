@@ -55,7 +55,10 @@ export function dialog(host:Host,title:string,kind=""){
   const lifetime=new AbortController();
   host.signal.addEventListener("abort",close,{once:true});
   panel.onclose=()=>{unlisten();lifetime.abort();host.signal.removeEventListener("abort",close);panel.remove();};
-  panel.onkeydown=e=>{if(e.key!=="Escape")e.stopPropagation();};
+  panel.onkeydown=e=>{
+    if(e.key!=="Escape"||e.isComposing)e.stopPropagation();
+    if(e.repeat&&e.target instanceof HTMLButtonElement&&(e.key==="Enter"||e.key===" "))e.preventDefault();
+  };
   document.body.append(panel);panel.showModal();
   const error=(e:unknown)=>{message.textContent=e instanceof Error?e.message:String(e);};
   return {panel,body,foot,close,error,signal:lifetime.signal,message,header};

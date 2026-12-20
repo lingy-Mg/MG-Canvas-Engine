@@ -16,7 +16,8 @@ export type Effect=Readonly<{target:Reference;field:Field;value:string;otherwise
 export type Interaction=Readonly<{
   version:1;kind:ControlKind;target?:Reference;field?:Field;command?:typeof commands[number];value?:string;
   options?:readonly string[];min?:number;max?:number;step?:number;disabled?:true;sourceTopic?:Id;
-  aliases?:Readonly<Record<string,Reference>>;script?:string;effects?:readonly Effect[];task?:TaskRecord;
+  aliases?:Readonly<Record<string,Reference>>;script?:string;trigger?:"change";
+  parameters?:Readonly<Record<string,string|boolean|number>>;template?:Readonly<{id:string;name:string;version:number}>;effects?:readonly Effect[];task?:TaskRecord;
 }>;
 const row=(x:unknown,keys:readonly string[]):x is Record<string,unknown>=>typeof x==="object"&&x!==null&&!Array.isArray(x)&&
   (Object.getPrototypeOf(x)===Object.prototype||Object.getPrototypeOf(x)===null)&&Object.keys(x).every(k=>keys.includes(k)&&Reflect.get(x,k)!==undefined);
@@ -41,17 +42,27 @@ function effect(e:unknown){
     (!("equals" in e)||string(e.equals))&&(!("otherwise" in e)||string(e.otherwise));
 }
 export function validInteraction(x:unknown):x is Interaction{
-  if(!row(x,["version","kind","target","field","command","value","options","min","max","step","disabled","aliases","script","effects","task","sourceTopic"])||
+  if(!row(x,["version","kind","target","field","command","value","options","min","max","step","disabled","aliases","script","effects","task","sourceTopic","trigger","parameters","template"])||
      x.version!==1||!listed(controls,x.kind)||"target" in x&&!reference(x.target)||"field" in x&&!listed(fields,x.field)||
      "command" in x&&!listed(commands,x.command)||"value" in x&&!string(x.value)||"disabled" in x&&x.disabled!==true||
      "sourceTopic" in x&&!isId(x.sourceTopic)||"script" in x&&(!string(x.script,16384)||new TextEncoder().encode(x.script as string).length>16384))return false;
+  if("trigger" in x&&(x.trigger!=="change"||!x.script||x.command==="script"||!x.target))return false;
+  if("template" in x){
+    const t=x.template;
+    if(!row(t,["id","name","version"])||!isId(t.id)||!string(t.name,100)||!t.name||typeof t.version!=="number"||!Number.isSafeInteger(t.version)||t.version<1)return false;
+  }
+  if("parameters" in x){
+    const p=x.parameters;
+    if(!p||typeof p!=="object"||Array.isArray(p)||Object.keys(p).length>32||
+      !Object.entries(p).every(([k,v])=>/^[a-zA-Z][a-zA-Z0-9_]{0,47}$/.test(k)&&isId(k)&&(string(v,1024)||typeof v==="boolean"||Number.isFinite(v))))return false;
+  }
   if(x.kind==="task"?!validWork(x.task,true):"task" in x)return false;
   if("effects" in x&&(!Array.isArray(x.effects)||x.effects.length>32||!x.effects.every(effect)))return false;
   if("options" in x&&(!Array.isArray(x.options)||x.options.length>256||!x.options.every(o=>string(o,160))||new Set(x.options).size!==x.options.length))return false;
   if("aliases" in x){
     const a=x.aliases;
     if(!a||typeof a!=="object"||Array.isArray(a)||Object.keys(a).length>32||
-      !Object.entries(a).every(([name,r])=>/^[a-zA-Z][a-zA-Z0-9_]{0,47}$/.test(name)&&isId(name)&&reference(r)))return false;
+      !Object.entries(a).every(([name,r])=>/^[a-zA-Z][a-zA-Z0-9_]{0,47}$/.test(name)&&isId(name)&&!["event","param","target"].includes(name)&&reference(r)))return false;
   }
   return ["min","max","step"].every(k=>!(k in x)||Number.isFinite(x[k]))&&
     (typeof x.step!=="number"||x.step>0)&&(typeof x.min!=="number"||typeof x.max!=="number"||x.min<=x.max);
