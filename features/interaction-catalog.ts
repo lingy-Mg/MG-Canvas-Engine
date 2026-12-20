@@ -145,7 +145,7 @@ export const catalog={
   "range.unique":spec("@范围,分隔符?","去重并拼接","value"),
   "view.locate":spec("@元素","定位到对象"),
   "view.select":spec("@元素,@元素?,@元素?,@元素?,@元素?,@元素?,@元素?,@元素?","选中 1 至 8 个元素"),
-  "view.outline":spec("@主题","打开大纲"),
+  "view.outline":spec("@主题,关键词?","打开大纲，可搜索标题与备注"),
   "view.gantt":spec("@任务","打开甘特图")
 } as const;
 export type Operation=keyof typeof catalog;

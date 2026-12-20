@@ -8,15 +8,15 @@
 
 另增 2 至 8 个元素的分组、排列和分布、逐层调整、区域框、自由连线、端口与拐点、分支布局、主题查找、配色、图片节点及路径编辑。可直接运行[排列、连线与分组示例](Scripting.md#示例七排列连线与分组)。
 
-[文档与脑图示例](Scripting.md#示例八从文档生成脑图)涵盖大纲导入与分支转换。可对选定 Markdown 源文设置段落和行内格式。表格用 `view.range` 选中连续区域。工作台另支持保存、桌面文件、剪切、复制分支、脑图导出、区域内容、时间点、后续排列预览和恢复隐藏图层。文档转换保留原件，时间点和后续排列仍需用户确认。
+[文档与脑图示例](Scripting.md#示例八从文档生成脑图)涵盖大纲导入与分支转换。可对选定 Markdown 源文设置段落和行内格式。表格用 `view.range` 选中连续区域。工作台另支持保存、桌面文件、剪切、复制分支、脑图导出、区域内容、时间点、后续排列预览和恢复隐藏图层。可选择生成文档副本或单独确认原位转换。时间点和后续排列仍需用户确认。
 
 ## 怎么读
 
 | 分类 | 桌面命令 ID | 四种配置去重后的 ID | 判断依据 |
 | --- | ---: | ---: | --- |
-| 脚本 | 167 | 170 | 给定明确目标、参数和权限，已有对应的领域操作。批量规模和字段按手册限制 |
-| 工作台 | 56 | 58 | 脚本可以发起独立请求，平台处理实际操作，用户仍可取消 |
-| 部分 | 8 | 8 | 能实现部分效果，目标类型、批量、选区或参数存在差距 |
+| 脚本 | 168 | 171 | 给定明确目标、参数和权限，已有对应的领域操作。批量规模和字段按手册限制 |
+| 工作台 | 60 | 62 | 脚本可以发起独立请求，平台处理实际操作，用户仍可取消 |
+| 部分 | 3 | 3 | 能实现部分效果，目标类型、批量、选区或参数存在差距 |
 | 待补 | 0 | 0 | 尚无直接等价操作，按使用场景决定补领域命令或工作台请求 |
 | 手动 | 57 | 61 | 保留人工控制，含导航、工具会话、保护和窗口操作 |
 | 合计 | 288 | 297 | `desktop` 288、`web` 283、`native` 275、`android` 283 个 ID |
@@ -34,10 +34,11 @@
 | 工作台 | `fit zoom-in zoom-out zoom-reset tool-select tool-hand tool-connect tool-mind tool-document tool-sticky tool-table tool-section tool-path tool-ink tool-image` | 视图与工具入口。切换工具后仍需用户操作。 |
 | 脚本 | `shape-process shape-decision shape-triangle add-node add-text add-section` | `shape.create` 的三种形状、`text.create`、`section.create`，按给定世界坐标创建。 |
 | 工作台 | `tool-text tool-element-notes board-notes` | 分别用 `tool.text`、`notes.selection`、`notes.panel`。`note.set` 可以直接写支持备注的目标。 |
-| 部分 | `duplicate delete edit` | `element.duplicate` 复制有位置的元素，默认复制外观，可选保留简单绑定。`element.remove`、`topic.remove`、`range.clear` 和字段编辑各有目标范围。不能复制授权。 |
+| 工作台 | `duplicate edit` | `selection.duplicate` 复制工作台选区，`selection.edit` 打开所选对象或表格的编辑入口。按坐标复制单个元素用 `element.duplicate`。 |
+| 部分 | `delete` | `element.remove`、`topic.remove`、`range.clear` 和 `link.unpin` 分别处理明确目标。禁止直接删除当前入口，不提供不区分目标的删除选区请求。 |
 | 脚本 | `shape-line shape-arrow wrap-section` | `line.create` 指定端点和箭头。`section.wrap` 包围指定的有尺寸对象。 |
 | 工作台 | `select-section-contents` | `view.section` 选中当前区域内对象。 |
-| 部分 | `convert-text convert-markdown` | `card.paper` 切换纸色。`card.fromText`、`map.fromDocument`、`document.fromBranch` 生成副本并保留原件。 |
+| 工作台 | `convert-text convert-markdown` | `selection.convertText`、`selection.convertMarkdown` 原位转换。用 `card.fromText`、`map.fromDocument`、`document.fromBranch` 可生成副本并保留原件。 |
 | 工作台 | `cut copy-markdown save desktop-open desktop-save-as mind-export-svg mind-export-pdf mind-export-pptx` | `clipboard.cut`、`clipboard.branch`、`file.save`、`desktop.open`、`desktop.saveAs` 与 `export.*` 均须单独确认。 |
 | 手动 | `tool-multi tool-shapes select-all cancel context-menu desktop-file project-new desktop-export desktop-legacy-open practice-start window-close desktop-minimize desktop-maximize` | 保留工具面板、全选、浏览文件、练习、窗口和工程生命周期控制。后续可单独评估可撤销的选区操作。 |
 | 手动 | `pan drag-snap toggle-mind-properties theme-toggle theme-system frame-debug settings shortcut-settings connect-snap` | 窗口偏好、调试、吸附和手势继续由用户决定。 |
@@ -53,7 +54,7 @@
 | 脚本 | `mind-sibling mind-before mind-up mind-down mind-whole outline-indent outline-outdent` | 用 `topic.create`、`topic.parent`、`topic.sibling`、`topic.move` 在同级前后或父子级之间调整。`view.select` 可选整图。 |
 | 部分 | `outline-toggle outline-locate` | `view.outline` 打开指定主题，`view.locate` 定位。退出大纲仍由操作者决定。 |
 | 脚本 | `mind-outline topic-align-* branch-layout-* map-skin-* map-theme-*` | `topic.import` 接受缩进大纲。`topic.align`、`branch.layout`、`map.skin`、`map.theme` 设置外观与布局。 |
-| 部分 | `outline-find` | `topic.find` 在分支内按标题或备注精确查找，匹配多项则中止。 |
+| 脚本 | `outline-find` | `view.outline(topic, "关键词")` 打开大纲并搜索标题和备注。`topic.find` 取分支内精确匹配的唯一主题。 |
 | 工作台 | `mind-add-time` | `timeline.add` 打开所选时间轴的时间点编辑。 |
 | 手动 | `mind-done outline-close outline-extend-up outline-extend-down outline-first outline-last` | 退出编辑和大纲光标导航。 |
 | 脚本 | `format-bold format-italic format-underline format-strike format-left format-center format-right format-larger format-smaller` | `document.format` 切换局部强调，`range.format` 设表格格式。`text.style` 调整文字和卡片，`fontDelta` 增减字号。具体支持的属性按目标类型区分。 |

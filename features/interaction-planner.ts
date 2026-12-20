@@ -29,7 +29,7 @@ import {TaskLinks} from "./interaction-links.ts";
 import {referenceKey} from "./interaction-dependencies.ts";
 import {catalog,isCreation,isQuery,checkScope} from "./interaction-catalog.ts";
 export type BoardPlanner=(prior:Transaction,operations:readonly unknown[])=>Transaction;
-export type ViewIntent={name:string;ref:Reference;ids?:string[];range?:ReturnType<typeof bounds>};
+export type ViewIntent={name:string;ref:Reference;ids?:string[];query?:string;range?:ReturnType<typeof bounds>};
 export type ScriptPlan={request?:HostRequest;tx:Transaction;generated:CellLink[];writes:Write[];rangeWrites:Write[];details:string[];views:ViewIntent[];units:number;reads:number;fields:number};
 const fail=(msg:string):never=>{throw new Error(msg);};
 const safeNum=(x:CommandArg)=>typeof x==="number"&&Number.isSafeInteger(x)?x:fail("需要整数");
@@ -157,6 +157,7 @@ export function planCommands(doc:BoardDocument,key:string,c:Interaction,program:
       if(name==="view.focus"&&(!item.interaction||!["form","select","radio","multi","text","textarea","number","range","date","dates","variable"].includes(item.interaction.kind)))fail("请选择输入控件");
       if(name==="view.outline"&&!ref.topicId)fail("请选择脑图主题");
       const intent:ViewIntent={ref,name};
+      if(name==="view.outline"&&a.size>1)intent.query=a.str(1);
       if(name==="view.select"&&a.size>1)intent.ids=Array.from({length:a.size},(_,i)=>a.handle(i).ref.id);
       if(name==="view.range")selections.set(intent,first);
       views.push(intent);return;

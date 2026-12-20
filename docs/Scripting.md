@@ -181,7 +181,7 @@ cell.set(record, total)
 | 行列 | `table.append(grid)`、`table.insert(grid, 2)`、`column.append(grid)`、`column.insert(grid, 2)` 返回新增行或列。`row.move(row, -1)`、`column.move(col, 1)` 前移或后移，`row.remove(row)`、`column.remove(col)` 删除。用 `table.sort(column, "asc", true)` 升序，desc 降序，默认保留表头。用 `table.fit(grid)` 适应内容 |
 | 区块 | 范围可取整表、一行、一列、一格或两格间的矩形。`range.fill(block, "待办")`、`range.clear(block)` 修改内容，`range.copy(block, start)` 复制到指定表格的粘贴起点，`range.format(block, "color", "#112233")` 修改格式，`style.reset(block)` 恢复继承 |
 | 统计 | `range.sum(block)`、`range.min(block)`、`range.max(block)` 统计数值。`range.count(block)` 统计非空，第二个参数可指定匹配值。`range.unique(block, "、")` 去重后拼接 |
-| 视图 | `view.locate(x)`、`view.select(x, y)`（选中 1 至 8 个对象）、`view.outline(topic)`、`view.gantt(task)` 在确认完成后执行，视图本身不写入文档历史 |
+| 视图 | `view.locate(x)`、`view.select(x, y)`（选中 1 至 8 个对象）、`view.outline(topic, "关键词")`（省略关键词只打开大纲）、`view.gantt(task)` 在确认完成后执行，视图本身不写入文档历史 |
 
 ### 表格映射与记录
 
@@ -237,7 +237,7 @@ table.connect(pending)
 
 ### 工作台请求
 
-这类命令必须手动单独运行。预演只展示请求，确认后退出交互，交给当前工作台处理。文件选择、平台权限和共享范围仍由用户控制。示例 `board.request("export.png")` 打开 PNG 导出窗口，取消不产生文件。脚本无法读取文件内容、路径或剪贴板返回值。
+这类命令必须手动单独运行。预演只展示请求，确认后交给当前工作台处理。`selection.edit` 保留当前交互状态，便于手动编辑单元格时继续双向同步。其余请求会退出交互。文件选择、平台权限和共享范围仍由用户控制。示例 `board.request("export.png")` 打开 PNG 导出窗口，取消不产生文件。脚本无法读取文件内容、路径或剪贴板返回值。
 
 | 用途 | 可选操作 |
 | --- | --- |
@@ -299,3 +299,5 @@ let report = document.fromBranch(root, 920, 20)
 - 单篇文本上限 12,000 字，文档操作累计处理上限 48,000 字，导入的每个新主题都占用结构操作额度。原文超限时先选择较小的分支。
 - `view.range(block)` 在确认后选中连续的单元格、行或列，按本次批次编辑后的坐标定位。筛选结果不连续时拒绝选中，避免误选中间行。
 - 单独运行 `board.request("file.save")` 保存当前画板。桌面版可用 desktop.open、desktop.saveAs、export.svg、export.pdf、export.pptx，后三项导出脑图。clipboard.cut 剪切选区，clipboard.branch 复制为 Markdown。view.showAll 显示全部图层，view.section 选择当前区域内对象，layout.downstream 打开后续节点排列预览，timeline.add 打开时间点编辑，notes.panel 打开画板备注，notes.selection 打开所选元素的备注，tool.text 切换到无底色便签。手写工具可请求 ink.pen、ink.thin、ink.thick 或工具栏预设颜色，例如 `board.request("ink.e34935")` 选朱红。选区相关操作使用工作台的当前选择。
+- 用 `board.request("selection.duplicate")` 复制所选对象，`selection.edit` 打开单元格、文字、节点或标签的编辑入口。`selection.convertText` 将独立文字转为便签或切换便签底色。`selection.convertMarkdown` 原位转换脑图和 Markdown 文档。需要保留原件时用上面的副本命令。
+- 选区请求会在预演中列出目标。对象、主题或表格选区发生变化时，先重新预演。删除使用明确的元素、主题或范围命令。

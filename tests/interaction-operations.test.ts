@@ -672,3 +672,14 @@ task.complete(next)`,{retain:"reuse"});
   configure(e,"let prev = topic.sibling(first, -1)",{aliases:{first:out.a}});
   assert.throws(()=>plan(e),/没有匹配/);
 });
+
+test("a native selection request stays isolated and outline search is a deferred view",()=>{
+  const e=demo();
+  configure(e,'board.request("selection.convertMarkdown")');
+  const request=plan(e);assert.equal(request.request?.action,"convert-markdown");assert.equal(request.tx.patches.length,0);
+  configure(e,'view.outline(task, "交付")');
+  const search=plan(e);
+  assert.equal(search.views[0].query,"交付");assert.equal(search.tx.patches.length,0);
+  configure(e,'board.request("selection.duplicate")\nview.select(grid)');
+  assert.throws(()=>plan(e),/单独运行/);
+});

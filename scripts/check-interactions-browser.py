@@ -689,7 +689,7 @@ def reconcile_table(browser, url):
     print("OK reconcile offline cell and task with one undo")
 
 
-def table_bindings(browser, url, cleanup=False):
+def table_bindings(browser, url, cleanup=False, native_edit=False):
     page = browser.new_page(viewport={"width": 1420, "height": 900})
     page.set_default_timeout(5000)
     errors, workers = [], []
@@ -707,6 +707,11 @@ def table_bindings(browser, url, cleanup=False):
     script = objects["handover"]["interaction"]
     script.update(version=2, retain="reuse", script='let node = shape.create("回执", 120, 620)\n'
                   'cell.set(cell, "已完成")\ncontent.set(node, "已送审")')
+    if native_edit:
+        for entry, code in [("handover", "let cell = table.cell(grid, 1, 2)\nview.range(cell)"),
+                            ("again", 'board.request("selection.edit")')]:
+            objects[entry]["interaction"] = dict(version=2, kind="button", command="script",
+                                                  aliases={"grid": {"id": "report"}}, script=code)
     if cleanup:
         for entry, code in [("handover", "table.append(grid)\nlet first = table.cell(grid, 1, 1)\ntable.nodes(first, 800, 620, 1)"),
                             ("again", "let first = table.row(grid, 1)\nrow.remove(first)")]:
@@ -772,6 +777,26 @@ def table_bindings(browser, url, cleanup=False):
     panel.get_by_role("button", name="应用并开启自动联动").click()
     panel.get_by_role("button", name="仅启用普通动作").click()
     expect(page.locator(".mi-bar")).to_contain_text("暂停自动联动")
+    if native_edit:
+        click("handover")
+        panel.get_by_role("button", name="确认应用").click()
+        click("again")
+        expect(panel).to_contain_text("R1C2")
+        assert value() == "进行中"
+        panel.get_by_role("button", name="确认编辑所选文字、节点或单元格").click()
+        cell = page.locator("textarea:visible").last
+        expect(cell).to_have_value("进行中")
+        cell.fill("阻塞")
+        cell.press("Enter")
+        assert value() == "阻塞"
+        assert item("project")["topics"]["acceptance"]["work"]["stage"] == "blocked"
+        page.keyboard.press("Control+z")
+        assert value() == "进行中"
+        assert item("project")["topics"]["acceptance"]["work"]["stage"] == "active"
+        assert not errors, errors
+        page.close()
+        print("OK confirmed selection starts native edit on the previewed cell and supports undo")
+        return
     click("accept")
     assert value() == "已完成"
     page.keyboard.press("Control+z")
@@ -841,6 +866,7 @@ if __name__ == "__main__":
         demo(browser, url)
         table_bindings(browser, url)
         table_bindings(browser, url, cleanup=True)
+        table_bindings(browser, url, native_edit=True)
         table_example(browser, url)
         table_example(browser, url, unlink=True)
         reconcile_table(browser, url)

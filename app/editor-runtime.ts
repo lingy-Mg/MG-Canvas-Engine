@@ -3287,16 +3287,11 @@ function openInteractions(point:Point,id?:Id,topicId?:Id,gantt=false,hotspot=fal
     if(lifetime.signal.aborted||generation!==editor.generation||lockControlsBusy())return;
     activateSelectionTool();
     openWorkbench({editor,canvas,tables,ui,desktop,sharing:__DESKTOP_SHARING__,
-      blocked:()=>desktopMenuBlock()||reopening||closingDesktop,canExport:()=>!importsBusy()&&canUseMindMapFile(),
-      clipboard:runDesktopCanvasCommand,download:downloadAttachment,shortcut:selectionShortcut,locate:locateInteraction,
+      blocked:()=>!!desktopMenuBlock()||reopening||closingDesktop,canExport:()=>!importsBusy()&&canUseMindMapFile(),
+      command:runDesktopCanvasCommand,download:downloadAttachment,shortcut:selectionShortcut,locate:locateInteraction,
       text:()=>{placement.choose("transparent");armText(true,"sticky");},
       native:(tx,ops)=>planBoardOperations(editor,tx,ops),signal:lifetime.signal,notify:clipboardStatus,
-      outline:ref=>{
-        if(!ref.topicId)return;
-        locateInteraction(ref.id,ref.topicId);
-        if(!outlineEditor.active)outlineEditor.open();
-        focusOutlineTopic({mapId:ref.id,topicId:ref.topicId});
-      },
+      outlineEditor,focusOutlineTopic,selectedTopic:singleTopicSelection,editCaption,
       mask:hidden=>{
         if(interactionMask===hidden)return;
         interactionMask=hidden;priorPaint=undefined;lastPick=undefined;projector.setHidden(hidden??editor.hiddenIds);invalidate();
@@ -3913,6 +3908,13 @@ function keyboardScope():ShortcutScope{
 function controlShortcut(id:string,event:KeyboardEvent){
   if(!ui.control(id).read().disabled)ui.dispatch(id,"click",event);
 }
+function editCaption(item:BoardObject){
+  if(item.kind==="calendar")openCalendarDay(item.id);
+  else if(item.kind==="section")editSection(item);
+  else if(item.kind==="shape")startFlowLabel(item);
+  else if(item.kind==="text")startText(item);
+  else if(item.kind==="connector")formatBar.openObjectSection("label");
+}
 function selectionShortcut(action:string,event:KeyboardEvent){
   const item=editor.selectedIds.length===1&&editor.selection?editor.doc.objects[editor.selection]:undefined;
   switch(action){
@@ -4268,11 +4270,7 @@ listen(document,"keydown",event=>{
       }
       if(action==="edit"&&item){
         event.preventDefault();if(event.repeat||editor.selectionLocked)return;
-        if(item.kind==="calendar")openCalendarDay(item.id);
-        else if(item.kind==="section")editSection(item);
-        else if(item.kind==="shape")startFlowLabel(item);
-        else if(item.kind==="text")startText(item);
-        else if(item.kind==="connector")formatBar.openObjectSection("label");
+        editCaption(item);
         return;
       }
       if(item?.kind==="shape"&&action==="downstream"&&!isCard(item)){

@@ -12,10 +12,11 @@ function fixture(){
   let range:CellRange|undefined;
   const source:WorkbenchSource={
     editor,canvas:{} as HTMLCanvasElement,signal:new AbortController().signal,desktop:false,sharing:false,
-    tables:{table:{id:"report"},get range(){return range;},select(next){range=next;}},
+    tables:{table:{id:"report"},startEdit:()=>events.push("table"),get range(){return range;},select(next){range=next;}},
     ui:{control:id=>({read:()=>({disabled:id==="undo",hidden:id==="mind-add-time"})}),dispatch:id=>events.push(id)},
-    hit:()=>undefined,mask:()=>{},outline:()=>{},native:tx=>tx,notify:()=>{},locate:id=>events.push(id),
-    blocked:()=>false,canExport:()=>true,clipboard:name=>events.push(name),download:id=>events.push(id),
+    hit:()=>undefined,mask:()=>{},outlineEditor:{active:false,open:()=>events.push("outline"),find:()=>events.push("find"),query:s=>events.push(s)},
+    focusOutlineTopic:()=>true,selectedTopic:()=>undefined,editCaption:item=>events.push("edit "+item.id),native:tx=>tx,notify:()=>{},locate:id=>events.push(id),
+    blocked:()=>false,canExport:()=>true,command:name=>events.push(name),download:id=>events.push(id),
     shortcut:name=>events.push(name),text:()=>events.push("text")
   };
   return {editor,source,host:workbenchHost(source),events};
@@ -52,4 +53,27 @@ test("host locates the right table and adds a timeline point using a normal edit
   const map=editor.doc.objects.project;
   assert.ok(map.kind==="mindmap"&&Object.values(map.topics).some(t=>t.text==="评审"&&t.date==="2026-06-18"&&t.endDate==="2026-06-19"));
   editor.undo();assert.equal(editor.doc,before);
+});
+
+test("workbench preview rejects selection changes even with no history revision",()=>{
+  const {host,editor,source,events}=fixture();
+  assert.equal(host.guard("save"),undefined);
+  assert.equal(host.request("duplicate"),false);
+  editor.select("report");source.tables.select({anchor:{row:1,col:0},focus:{row:2,col:1}});
+  const revision=editor.history.revision,cut=host.guard("cut")!;
+  assert.match(cut.summary,/R2C1 → R3C2/);cut.check();
+  assert.ok(host.request("edit"));assert.deepEqual(events,["table"]);
+  source.tables.select({anchor:{row:0,col:0},focus:{row:2,col:1}});
+  assert.throws(cut.check,/选区已变化/);
+  const copy=host.guard("duplicate")!;
+  editor.select("result");assert.throws(copy.check,/选区已变化/);
+  assert.ok(host.request("duplicate"));
+  editor.select("project");
+  source.selectedTopic=()=>({mapId:"project",topicId:"acceptance"});
+  const branch=host.guard("copy-markdown")!;
+  source.selectedTopic=()=>undefined;assert.throws(branch.check,/选区已变化/);
+  assert.equal(editor.history.revision,revision);
+  assert.equal(host.request("convert-text"),false);
+  host.outline({id:"project",topicId:"acceptance"},"交付");
+  assert.deepEqual(events.slice(-4),["project","outline","find","交付"]);
 });

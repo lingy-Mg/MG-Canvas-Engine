@@ -146,6 +146,8 @@ function mount(host:Host){
             }
             const {plan,other}=predict(staged.tx,preview),confirmed=e.prepareConfirmation(plan);
             const {change,after,losses}=confirmed;
+            const guard=staged.request&&host.guard(staged.request.action);
+            if(guard)d.body.append(el("p",guard.summary));
             d.body.append(el("p","新增 "+change.added.length+" · 修改 "+change.updated.length+" · 移除 "+change.removed.length));
             for(const line of staged.details)d.body.append(el("div",line,"mi-block"));
             for(const [desc,ids] of [["新增",change.added],["移除",change.removed],["失效引用",losses??[]]] as const)
@@ -153,6 +155,7 @@ function mount(host:Host){
             show(d.body,plan,[...staged.writes,...staged.rangeWrites],other);
             if(!preview)d.foot.append(btn(staged.request?"确认"+staged.request.caption:"确认应用",()=>{
               try{
+                guard?.check();
                 if(liveLinks)for(const id of [...change.added,...change.updated,...change.removed]){
                   const next=after.objects[id]?.interaction;
                   if(next?.links!==doc.objects[id]?.interaction?.links)liveLinks.approve(id,next);
@@ -162,16 +165,17 @@ function mount(host:Host){
                 d.close();
                 if(staged.request){
                   const {action,attachment}=staged.request;
-                  stop();
+                  // Native text entry stays in the current session so the edit and its bindings undo together.
+                  if(action!=="edit")stop();
                   if(!host.request(action,attachment))report("工作台操作在当前平台不可用，或请先结束正在进行的编辑");
                   return;
                 }
-                for(const {name,ref,range,ids} of staged.views){
+                for(const {name,ref,range,ids,query} of staged.views){
                   if(ids)e.selectObjects(ids);
                   else if(name==="view.select")e.select(ref.id);
                   else if(name==="view.hide")e.setLayerVisibility([ref.id],false);
                   else if(name==="view.focus")void run(ref.id);
-                  else if(name==="view.outline")host.outline(ref);
+                  else if(name==="view.outline")host.outline(ref,query);
                   else if(name==="view.gantt")gantt({...c,kind:"gantt",target:ref,aliases:{}});
                   else host.locate(ref,range);
                 }
