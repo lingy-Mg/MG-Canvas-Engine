@@ -1,0 +1,93 @@
+import type {BoardObject,Id,MindMap} from "../core/document.ts";
+import type {Field,Interaction,Reference,TaskRecord} from "../core/interactions.ts";
+import {calendarDay} from "../core/calendar-date.ts";
+
+export type Lookup=(id:Id)=>BoardObject|undefined;
+export const statusNames={todo:"待办",active:"进行中",blocked:"阻塞",done:"已完成"};
+export const controlField=(c:Interaction):Field=>c.field??(c.kind==="task"?"completed":c.target?"text":"value");
+export const controlSource=(id:Id,c:Interaction):Reference=>c.target??{id};
+export const commandKind=(c:Interaction)=>c.command??(c.kind==="button"||c.kind==="hotspot"||c.kind==="task"?"toggle":"set");
+
+type Summary={done:number;total:number;percent:number;blocked:number};
+const summaries=new WeakMap<MindMap["topics"],Map<Id,Summary>>();
+function leaf(t:TaskRecord):Summary{
+  return {done:t.completed?1:0,total:1,percent:t.completed?100:t.progress??0,blocked:!t.completed&&t.stage==="blocked"?1:0};
+}
+/** Only task readers request summaries. Never traverse descendants for a leaf. */
+export function taskSummary(map:MindMap,id:Id):Summary{
+  const topic=map.topics[id];
+  if(!topic.childIds.length)return leaf({...topic.work,completed:topic.completed});
+  let cache=summaries.get(map.topics);
+  if(!cache)summaries.set(map.topics,cache=new Map());
+  const pending=[id];
+  while(pending.length){
+    const key=pending.at(-1)!;
+    if(cache.has(key)){pending.pop();continue;}
+    const row=map.topics[key];
+    if(!row.childIds.length){
+      cache.set(key,leaf({...row.work,completed:row.completed}));pending.pop();continue;
+    }
+    const start=pending.length;
+    for(const child of row.childIds)if(!cache.has(child))pending.push(child);
+    if(pending.length!==start)continue;
+    const sum={done:0,total:0,percent:0,blocked:0};
+    for(const child of row.childIds){
+      const v=cache.get(child)!;
+      sum.done+=v.done;sum.total+=v.total;sum.percent+=v.percent;sum.blocked+=v.blocked;
+    }
+    cache.set(key,sum);pending.pop();
+  }
+  return cache.get(id)!;
+}
+
+export function readField(get:Lookup,ref:Reference,field:Field):string|undefined{
+  const item=!ref.lost&&get(ref.id);
+  if(!item)return;
+  if(ref.row!==undefined){
+    const cell=item.kind==="table"?item.cells[ref.row]?.[ref.col!]:undefined;
+    if(cell)return field==="text"?cell.text:field==="fill"?cell.style?.background??"":field==="color"?cell.style?.color??"":undefined;
+    return;
+  }
+  const topic=ref.topicId&&item.kind==="mindmap"?item.topics[ref.topicId]:undefined;
+  if(ref.topicId&&!topic)return;
+  if(field==="text")return topic?.text??(item.kind==="text"?item.text:item.kind==="section"?item.title:
+    item.kind==="shape"||item.kind==="connector"?item.label:undefined);
+  if(field==="note")return topic?topic.note??"":(item.kind==="shape"&&!item.content||item.kind==="connector")?item.note??"":undefined;
+  if(field==="value")return item.interaction&&!topic&&!item.interaction.target?item.interaction.value??"":undefined;
+  if(field==="color"||field==="fill"||field==="stroke"){
+    if(topic)return topic.appearance?.[field==="color"?"textColor":field]??"";
+    if(field==="color")return item.kind==="text"?item.color:item.kind==="shape"&&!item.content?item.nodeStyle?.textColor??"":undefined;
+    if(item.kind==="shape"&&!item.content||item.kind==="path")return item[field]??"";
+    if(item.kind==="connector"&&field==="stroke")return item.stroke;
+    if(item.kind==="text"&&field==="fill")return item.background??"";
+    return;
+  }
+  const task=topic??item.interaction?.task;
+  if(!task)return;
+  const work=topic?topic.work:item.interaction?.task;
+  if(field==="date"||field==="endDate")return task[field]??"";
+  if(field==="duration")return task.date?String(calendarDay(task.endDate??task.date)!-calendarDay(task.date)!+1):"";
+  if(field==="owner"||field==="priority"||field==="tags")return work?.[field]??"";
+  const sum=topic&&item.kind==="mindmap"?taskSummary(item,topic.id):leaf(task);
+  const done=sum.done===sum.total;
+  if(field==="completed")return String(done);
+  if(field==="progress")return String(done?100:Math.min(99,Math.round(sum.percent/sum.total)));
+  if(field==="count")return sum.done+"/"+sum.total;
+  if(field==="status")return done?"done":sum.blocked?"blocked":topic?.childIds.length?(sum.percent?"active":"todo"):work?.stage??"todo";
+}
+
+export function controlLabel(id:Id,label:string,c:Interaction,get:Lookup){
+  if(c.kind==="hotspot")return label;
+  const ref=controlSource(id,c),field=controlField(c);
+  const value=readField(get,ref,field);
+  const prefix=c.disabled?"⏸ ":c.target&&(value===undefined||c.target.lost)?"⚠ ":"";
+  if(c.kind==="button")return prefix+label;
+  if(value===undefined)return prefix+(label||"目标已失效");
+  if(c.kind==="checkbox"||c.kind==="switch"||c.kind==="task"){
+    const count=field==="completed"&&value!=="true"&&readField(get,ref,"count");
+    return prefix+(value==="true"?"☑ ":count&&!count.startsWith("0/")?"◩ ":"☐ ")+label;
+  }
+  const visible=field==="status"?statusNames[value as keyof typeof statusNames]:
+    field==="progress"?value+"%":field==="completed"?value==="true"?"已完成":"未完成":value;
+  return prefix+(label?label+"  ":"")+(visible||"—")+(["select","radio","multi"].includes(c.kind)?" ▾":"");
+}

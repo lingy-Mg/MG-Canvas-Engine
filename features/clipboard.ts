@@ -1,5 +1,6 @@
 import { assertDocument, contentVersion, freezeData, objectAssetId, organization } from "../core/document.ts";
 import {groupUnit,selectionGroupOf} from "../core/flow-groups.ts";
+import {mapReferences} from "../core/interactions.ts";
 import {getMap,planTopicPaste,selectedTopicTrees,withoutSelectedTopics} from "./mindmap.ts";
 import type {TopicRef} from "./mindmap.ts";
 import {detachEndpoints,missingTopic} from "./flow-ports.ts";
@@ -99,6 +100,17 @@ function selectionDocument(doc:BoardDocument,selected:readonly Id[],hidden?:Read
     const next=detachEndpoints(doc,item,end=>!owner(end)),from=remap(next.from),to=remap(next.to);
     objects[id]=from===next.from&&to===next.to?next:{...next,from,to};
   }
+  if(doc.schemaVersion===9)for(const id of order){
+    const item=objects[id];
+    if(!item.interaction)continue;
+    const interaction=mapReferences(item.interaction,r=>{
+      if(r.lost)return r;
+      const host=r.topicId&&copiedTopics.has(r.id)?copiedTopics.get(r.id)!.get(r.topicId):r.id;
+      if(!host||!objects[host])return {...r,lost:true};
+      return host===r.id?r:{...r,id:host};
+    });
+    if(interaction!==item.interaction)objects[id]={...item,interaction};
+  }
   const baseVersion=contentVersion(Object.values(objects));
   return {
     ...organization(baseVersion,objects,members),id:"clipboard-fragment",theme:doc.theme,order,objects,assets,
@@ -193,7 +205,17 @@ function cloneFragment(before:BoardDocument,source:BoardDocument,assetIds:Readon
     const item=source.objects[old];
     if(item.kind==="mindmap")mapTopics.set(old,new Map(Object.keys(item.topics).map(topicId=>[topicId,allocateId("topic")])));
   }
-  for(const [old,id] of ids)objects.set(id,remapObject(source.objects[old],id,ids,assetIds,mapTopics,delta));
+  for(const [old,id] of ids){
+    const copy=remapObject(source.objects[old],id,ids,assetIds,mapTopics,delta);
+    if(!copy.interaction){objects.set(id,copy);continue;}
+    const interaction=mapReferences(copy.interaction,r=>{
+      const host=ids.get(r.id),topicId=r.topicId&&mapTopics.get(r.id)?.get(r.topicId);
+      if(r.lost||!host||r.topicId&&!topicId)return {...r,lost:true};
+      return {...r,id:host,...(topicId?{topicId}:{})};
+    });
+    const sourceTopic=interaction.sourceTopic&&mapTopics.get(old)?.get(interaction.sourceTopic);
+    objects.set(id,{...copy,interaction:sourceTopic?{...interaction,sourceTopic}:interaction});
+  }
   const copies={objects,ids:[...ids.values()]};
   if(!source.flowGroups)return copies;
   const members={...before.flowGroups?.members};

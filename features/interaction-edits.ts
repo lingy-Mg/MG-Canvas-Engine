@@ -1,0 +1,254 @@
+import type {BoardDocument,BoardObject,Id,Topic} from "../core/document.ts";
+import type {Field,Interaction,Reference,TaskRecord} from "../core/interactions.ts";
+import type {Transaction} from "../core/history.ts";
+import {offsetCalendarDate,validDateRange} from "../core/calendar-date.ts";
+import {fields,validWork} from "../core/interactions.ts";
+import {commandKind,controlField,controlSource,readField,statusNames} from "./interaction-values.ts";
+import type {Lookup} from "./interaction-values.ts";
+import {withTopicCompletion} from "./mindmap-completion.ts";
+
+export type Write=Readonly<{target:Reference;field:Field;value:string}>;
+const keyOf=(r:Reference)=>JSON.stringify([r.id,r.topicId,r.row,r.col]);
+const fail=(message:string):never=>{throw new Error(message);};
+export const lookup=(doc:BoardDocument):Lookup=>id=>Object.hasOwn(doc.objects,id)?doc.objects[id]:undefined;
+const integer=(value:string,min:number,max:number)=>{
+  if(!/^-?\d+$/.test(value)||Number(value)<min||Number(value)>max)fail("需要 "+min+" 至 "+max+" 的整数");
+  return Number(value);
+};
+function offset(start:string,days:number){
+  return offsetCalendarDate(start,days)??fail("日期超出范围");
+}
+export function shiftDates(get:Lookup,target:Reference,days:number):Write[]{
+  const start=readField(get,target,"date"),end=readField(get,target,"endDate");
+  if(!start)throw new Error("请先设置开始日");
+  return [{target,field:"date",value:offset(start,days)},...(end?[{target,field:"endDate" as const,value:offset(end,days)}]:[])];
+}
+type Values=Partial<Record<Field,string>>;
+function updateTask(task:TaskRecord,v:Values):TaskRecord{
+  const result={...task};
+  let done:boolean|undefined;
+  if(v.completed!==undefined){
+    if(!["true","false"].includes(v.completed))fail("完成状态应为 true 或 false");
+    done=v.completed==="true";
+  }
+  const progress=v.progress===undefined?undefined:integer(v.progress,0,100);
+  const status=v.status;
+  if(status!==undefined&&!Object.hasOwn(statusNames,status))fail("无效的任务状态");
+  if([done,status===undefined?undefined:status==="done",progress===undefined?undefined:progress===100]
+    .filter(x=>x!==undefined).some((x,_,all)=>x!==all[0])||status==="todo"&&progress)fail("完成、状态与进度冲突");
+  done??=status!==undefined?status==="done":progress===undefined?undefined:progress===100;
+  if(done===true)result.completed=true;
+  if(done===false){
+    delete result.completed;
+    if(status==="todo"||status==="active"||status==="blocked")result.stage=status;
+    else if(progress!==undefined&&result.stage!=="blocked")result.stage=progress?"active":"todo";
+    if(status==="todo")delete result.progress;
+    else if(progress!==undefined)result.progress=progress;
+  }
+  for(const key of ["owner","priority","tags"] as const){
+    if(v[key]!==undefined){if(v[key])result[key]=v[key];else delete result[key];}
+  }
+  if(v.date!==undefined){
+    if(v.date)result.date=v.date;
+    else {delete result.date;delete result.endDate;}
+  }
+  if(v.endDate!==undefined){
+    if(v.endDate)result.endDate=v.endDate;else delete result.endDate;
+  }
+  if(v.duration!==undefined){
+    if(!result.date||v.endDate!==undefined)throw new Error("设置工期需要开始日，且不能同时设置结束日");
+    result.endDate=offset(result.date,integer(v.duration,1,3652059)-1);
+  }
+  if(!validDateRange(result.date,result.endDate)||!validWork(result,true))fail("请检查日期范围和任务字段长度");
+  return result;
+}
+
+function applyValues(item:BoardObject,r:Reference,v:Values,topics?:Record<Id,Topic>):BoardObject{
+  const {text,note,fill,stroke,color,value,...task}=v;
+  for(const paint of [fill,stroke,color])if(paint!==undefined&&!/^#[a-fA-F0-9]{6}$/.test(paint))fail("请用 #RRGGBB 颜色");
+  if(r.row!==undefined&&item.kind==="table"){
+    const cells=item.cells.slice(),row=cells[r.row].slice(),cell=row[r.col!];
+    row[r.col!]={...cell,...(text!==undefined?{text}:{}),...(color||fill?{style:{...cell.style,...(color&&{color}),...(fill&&{background:fill})}}:{})};
+    cells[r.row]=row;
+    return {...item,cells};
+  }
+  if(r.topicId&&item.kind==="mindmap"){
+    const topic=item.topics[r.topicId];
+    if(topic.childIds.length&&(v.progress!==undefined||v.status!==undefined))fail("分支进度与状态由末级任务汇总，请使用完成或重开");
+    const current={...topic.work,...(topic.completed?{completed:true}:{}),...(topic.date?{date:topic.date}:{}),...(topic.endDate?{endDate:topic.endDate}:{})};
+    const {completed,date,endDate,...work}=updateTask(current,task);
+    const next=topic.childIds.length&&v.completed!==undefined?withTopicCompletion(item,topic,!!completed):item;
+    if(Object.keys(v).length===1&&v.completed!==undefined&&topic.childIds.length)return next;
+    const row={...next.topics[topic.id]};
+    if(!topic.childIds.length){
+      if(completed)row.completed=true;else delete row.completed;
+    }
+    if(date)row.date=date;else delete row.date;
+    if(endDate)row.endDate=endDate;else delete row.endDate;
+    if(Object.keys(work).length)row.work=work;else delete row.work;
+    if(text!==undefined)row.text=text;
+    if(note!==undefined){if(note)row.note=note;else delete row.note;}
+    if(color||stroke||fill)row.appearance={...topic.appearance,...(color&&{textColor:color}),...(stroke&&{stroke}),...(fill&&{fill})};
+    const table=next===item&&topics?topics:{...next.topics};
+    table[topic.id]=row;
+    return {...next,topics:table};
+  }
+  if(value!==undefined&&item.interaction)item={...item,interaction:{...item.interaction,value}};
+  if(Object.keys(task).length&&item.interaction?.task)item={...item,interaction:{...item.interaction,task:updateTask(item.interaction.task,task)}};
+  if(item.kind==="shape"||item.kind==="connector"){
+    const out={...item};
+    if(text!==undefined)out.label=text;
+    if(note!==undefined){if(note)out.note=note;else delete out.note;}
+    if(stroke)out.stroke=stroke;
+    if(out.kind==="shape"){
+      if(fill)out.fill=fill;
+      if(color)out.nodeStyle={...out.nodeStyle,textColor:color};
+    }
+    return out;
+  }
+  if(item.kind==="text")return {...item,...(text!==undefined?{text}:{}),...(color&&{color,colorMode:"custom"}),...(fill&&{background:fill})};
+  if(item.kind==="section"&&text!==undefined)return {...item,title:text};
+  if(item.kind==="path")return {...item,...(fill&&{fill}),...(stroke&&{stroke})};
+  return item;
+}
+
+/** Collect intent first. A group sees one snapshot and produces at most one put per object. */
+export function applyWrites(get:Lookup,writes:readonly Write[]):Map<Id,BoardObject>{
+  if(writes.length>256)fail("一次操作最多写入 256 项");
+  const entries=new Map<string,{r:Reference;v:Values}>();
+  for(const {target:r,field,value} of writes){
+    if(!fields.includes(field)||field==="count"||typeof value!=="string"||value.length>12000)fail("字段只读或内容过长");
+    const before=readField(get,r,field);
+    if(before===undefined)fail("目标已失效或不支持字段 "+r.id+" · "+field);
+    const key=keyOf(r);
+    let entry=entries.get(key);
+    if(!entry)entries.set(key,entry={r,v:{}});
+    if(entry.v[field]!==undefined&&entry.v[field]!==value)fail("同一字段存在冲突写入 · "+field);
+    entry.v[field]=value;
+  }
+  const updated=new Map<Id,BoardObject>(),owned=new Map<Id,Record<Id,Topic>>();
+  const touched=new Map<Id,Set<Id>>();
+  for(const {r,v} of entries.values()){
+    const item=get(r.id)!;
+    if(item.kind!=="mindmap"||!r.topicId||v.completed===undefined&&v.progress===undefined&&v.status===undefined)continue;
+    let seen=touched.get(r.id);
+    if(!seen)touched.set(r.id,seen=new Set());
+    const pending=[r.topicId];
+    while(pending.length){
+      const row=item.topics[pending.pop()!];
+      if(seen.has(row.id))fail("同次操作包含重叠的分支和子任务");
+      seen.add(row.id);
+      for(const child of row.childIds)pending.push(child);
+    }
+  }
+  for(const {r,v} of entries.values()){
+    if(Object.entries(v).every(([k,value])=>readField(get,r,k as Field)===value)){
+      // Explicitly reopening a partially completed branch must also clear completed leaves.
+      const original=get(r.id)!;
+      if(v.completed!=="false"||original.kind!=="mindmap"||!r.topicId||!original.topics[r.topicId].childIds.length)continue;
+    }
+    const item=updated.get(r.id)??get(r.id)!;
+    if(item.kind==="mindmap"&&!owned.has(item.id))owned.set(item.id,{...item.topics});
+    const result=applyValues(item,r,v,owned.get(r.id));
+    if(result===item)continue;
+    if(result.kind==="mindmap")owned.set(item.id,result.topics as Record<Id,Topic>);
+    updated.set(r.id,result);
+  }
+  return updated;
+}
+export function transactionFor(get:Lookup,writes:readonly Write[],label="控件联动"):Transaction{
+  return {label,patches:Array.from(applyWrites(get,writes).values(),value=>({op:"putObject" as const,value}))};
+}
+
+export function controlWrites(get:Lookup,id:Id,input?:string):Write[]{
+  const c=get(id)?.interaction;
+  if(!c||c.disabled||c.kind==="display"||c.kind==="progress")throw new Error("控件未启用或只读");
+  const target=controlSource(id,c),command=commandKind(c);
+  if(command==="script")throw new Error("请在脚本工作线程中预演");
+  if(command==="complete"||command==="reopen")return [{target,field:"completed",value:String(command==="complete")}];
+  const field=controlField(c),before=readField(get,target,field);
+  if(before===undefined)throw new Error("找不到目标字段");
+  let value=input??c.value??"";
+  switch(command){
+    case "toggle":value=String(before!=="true");break;
+    case "append":value=before+value;break;
+    case "add":{
+      if(!value.trim()||!Number.isFinite(Number(before)+Number(value)))fail("请填写有效数值");
+      value=String(Number(before)+Number(value));break;
+    }
+    case "shift":return shiftDates(get,target,integer(value,-3652059,3652059));
+    case "clear":value="";break;
+  }
+  if(c.kind==="number"||c.kind==="range"){
+    const n=Number(value);
+    if(!value.trim()||!Number.isFinite(n)||n<(c.min??-Infinity)||n>(c.max??Infinity)||
+      c.step&&Math.abs((n-(c.min??0))/c.step-Math.round((n-(c.min??0))/c.step))>1e-7)fail("数值超出范围或步长不匹配");
+  }
+  if((c.kind==="select"||c.kind==="radio")&&c.options?.length&&!c.options.includes(value))fail("不在选项中");
+  return [{target,field,value}];
+}
+
+type Rule={id:Id;ref:Reference;field:Field;signature:string;effects:NonNullable<Interaction["effects"]>};
+function signature(c:Interaction){
+  return JSON.stringify([c.disabled,c.kind,c.field,c.target,c.effects]);
+}
+/** The snapshot includes only definitions that the user actually enabled. Changes require reactivation. */
+export function watchRules(doc:BoardDocument){
+  const index=new Map<Id,Rule[]>();
+  for(const id of doc.order){
+    const c=doc.objects[id].interaction;
+    if(!c?.effects?.length||c.disabled)continue;
+    const ref=controlSource(id,c),field=controlField(c);
+    if(readField(lookup(doc),ref,field)===undefined)fail("规则来源失效 · "+id);
+    let rows=index.get(ref.id);
+    if(!rows)index.set(ref.id,rows=[]);
+    rows.push({id,ref,field,signature:signature(c),effects:c.effects});
+  }
+  if(!index.size)return;
+  return (before:BoardDocument,transaction:Transaction,available:(id:Id)=>boolean=()=>true):Transaction=>{
+    if(!transaction.patches.some(p=>p.op==="putObject"&&index.has(p.value.id)))return transaction;
+    const draft=new Map<Id,BoardObject>(),removed=new Set<Id>(),base=lookup(before);
+    for(const patch of transaction.patches){
+      if(patch.op==="putObject")draft.set(patch.value.id,patch.value);
+      if(patch.op==="removeObject")removed.add(patch.id);
+    }
+    const get:Lookup=id=>removed.has(id)?undefined:draft.get(id)??base(id);
+    let dirty=new Set(draft.keys());
+    const executed=new Set<Id>(),affected=new Set<Id>(),seen=new Map<string,string>();
+    let work=0;
+    for(let depth=0;dirty.size;depth++){
+      if(depth>16)fail("联动层数超过 16");
+      const writes:Write[]=[];
+      for(const id of dirty)for(const rule of index.get(id)??[]){
+        if(++work>2048)fail("本次规则检查超过上限");
+        const c=get(rule.id)?.interaction;
+        if(!c||signature(c)!==rule.signature||!get(id))continue;
+        const {ref,field}=rule,old=readField(base,ref,field),next=readField(get,ref,field);
+        if(old===undefined||next===undefined||old===next||executed.has(rule.id))continue;
+        executed.add(rule.id);
+        if(!available(rule.id)||!available(id))fail("规则来源已锁定或隐藏");
+        for(const effect of rule.effects){
+          const {target,field}=effect;
+          const value=effect.equals===undefined||effect.equals===next?effect.value:effect.otherwise;
+          if(value===undefined)continue;
+          if(!available(target.id))fail("联动目标已锁定或隐藏");
+          const key=keyOf(target)+"/"+field;
+          const current=readField(get,target,field);
+          if(current===value)continue;
+          if(seen.has(key)||current!==readField(base,target,field))fail("联动回路或冲突 · "+target.id+" · "+field);
+          if(writes.length>=256||seen.size>=256)fail("联动写入超过上限");
+          writes.push({target,field,value});
+        }
+      }
+      if(!writes.length)break;
+      for(const w of writes)seen.set(keyOf(w.target)+"/"+w.field,w.value);
+      const updates=applyWrites(get,writes);
+      dirty=new Set(updates.keys());
+      for(const [id,value] of updates){draft.set(id,value);affected.add(id);}
+    }
+    if(!affected.size)return transaction;
+    const patches=transaction.patches.filter(p=>p.op!=="putObject"||!affected.has(p.value.id));
+    for(const id of affected)patches.push({op:"putObject",value:draft.get(id)!});
+    return {...transaction,patches};
+  };
+}

@@ -145,7 +145,7 @@ export function dispatch(state: History, transaction: Transaction): HistoryResul
   const { doc } = state;
   if(only&&only.op==="putObject"&&only.value?.kind==="mindmap"&&isValidatedHistoryDocument(doc)){
     const id=only.value.id,prior=objectById(doc,id);
-    const map=prior?.kind==="mindmap"&&taskEdit(prior,only.value);
+    const map=prior?.kind==="mindmap"&&taskEdit(prior,only.value,doc.schemaVersion===9);
     if(map){
       if(map===prior)return {state,changeSet:unchanged};
       const next=withGeometry(doc,[map]);

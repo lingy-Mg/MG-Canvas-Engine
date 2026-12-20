@@ -8,6 +8,8 @@ import {calendarDay,validDateRange} from "./calendar-date.ts";
 import {isMindStructureData,isMindStructureOptions} from "./mind-structure.ts";
 import type {MindStructureData,MindStructureOptions} from "./mind-structure.ts";
 import {isId} from "./id.ts";
+import {validWork,validInteraction} from "./interactions.ts";
+import type {Work,Interaction} from "./interactions.ts";
 export {isId} from "./id.ts";
 import {MAX_CARD_TEXT,validCardStyle} from "./card.ts";
 import type {CardStyle} from "./card.ts";
@@ -74,7 +76,7 @@ export const DEFAULT_CONNECTOR_STROKE=1.65;
 export const MAX_CONNECTOR_STROKE=64;
 export const MIN_TOPIC_WIDTH=52, MAX_TOPIC_WIDTH=196, MAX_TOPIC_STROKE=8;
 export type TopicAppearance = Readonly<{fill?:string;textColor?:string;align?:TextObject["align"];stroke?:string;strokeWidth?:number;width?:number}>;
-export type Topic = ElementNote & Readonly<{ id: Id; text: string; childIds: readonly Id[]; collapsed: boolean; side?: "left" | "right"; appearance?:TopicAppearance; completed?:boolean; date?:string; endDate?:string; structureData?:MindStructureData; branchStructure?:MindBranchStructure }>;
+export type Topic = ElementNote & Readonly<{ id: Id; text: string; childIds: readonly Id[]; collapsed: boolean; side?: "left" | "right"; appearance?:TopicAppearance; completed?:boolean; date?:string; endDate?:string; work?:Work; structureData?:MindStructureData; branchStructure?:MindBranchStructure }>;
 export type MindSkin="rounded"|"square"|"capsule";
 export const DIRECTIONAL_MIND_LAYOUTS=["left","right","balanced"] as const;
 export const STRUCTURED_MIND_LAYOUTS=["tree","logic","org","bracket","tree-table","grid","fishbone","timeline","matrix"] as const;
@@ -101,11 +103,11 @@ export type CubicHandles=Readonly<{out:Point;in:Point}>;
 export type VectorPath = Readonly<{kind:"path";id:Id;at:Point;vertices:readonly Point[];closed:boolean;stroke:string;strokeWidth:number;fill?:string;curves?:Readonly<Record<string,CubicHandles>>}>;
 export const MAX_PATH_VERTICES=4096, MAX_BOARD_PATH_VERTICES=200_000, MAX_PATH_STROKE=64;
 export const MAX_BOARD_INK_SAMPLES = 200_000;
-export type BoardObject = ShapeObject | TextObject | ImageObject | AttachmentObject | Connector | MindMap | InkObject | VectorPath | TableObject | SectionObject;
+export type BoardObject = (ShapeObject | TextObject | ImageObject | AttachmentObject | Connector | MindMap | InkObject | VectorPath | TableObject | SectionObject)&Readonly<{interaction?:Interaction}>;
 export function objectAssetId(item:BoardObject|undefined):Id|undefined{
   return item?.kind==="shape"||item?.kind==="image"||item?.kind==="attachment"?item.assetId:undefined;
 }
-export const DOCUMENT_SCHEMA_VERSIONS=[1,2,3,4,5,6,7,8] as const;
+export const DOCUMENT_SCHEMA_VERSIONS=[1,2,3,4,5,6,7,8,9] as const;
 export type ObjectVersion=Exclude<typeof DOCUMENT_SCHEMA_VERSIONS[number],5|8>;
 export type GroupMembers=Readonly<Record<Id,readonly Id[]>>;
 export type FlowGroups=Readonly<{baseVersion:ObjectVersion;members:GroupMembers}>;
@@ -115,12 +117,22 @@ export type BoardDocument = Readonly<{
   assets: Readonly<Record<Id, BoardAsset>>; order: readonly Id[];
 }>;
 
+const workTrees=new WeakMap<MindMap["topics"],boolean>();
+function hasWork(topics:MindMap["topics"]){
+  if(!topics||typeof topics!=="object")return false;
+  const known=workTrees.get(topics);
+  if(known!==undefined)return known;
+  const present=Object.values(topics).some(t=>t?.work!==undefined);
+  if(Object.isFrozen(topics))workTrees.set(topics,present);
+  return present;
+}
 /** Minimum schema for this set of objects, including isolated clipboard selections. */
 export function contentVersion(objects:Iterable<BoardObject>):ObjectVersion{
   let version:ObjectVersion=1;
   for(const item of objects){
-    if(item.kind==="section")return 7;
-    if(item.kind==="table")version=6;
+    if(item.interaction||item.kind==="mindmap"&&hasWork(item.topics))return 9;
+    if(item.kind==="section")version=7;
+    if(item.kind==="table"&&version<6)version=6;
     else if(item.kind==="path"&&version<6){if(item.curves)version=4;else if(version<3)version=3;}
     else if(item.kind==="ink"&&version===1)version=2;
   }
@@ -135,7 +147,7 @@ export function organization(base:ObjectVersion,objects:BoardDocument["objects"]
   const grouped=members&&Object.keys(members).length>0;
   const extended=Boolean(locks?.length)||grouped&&Object.values(members).some(row=>
     !Array.isArray(row)||row.some(id=>!isId(id)||objects[id]?.kind!=="shape"));
-  return {schemaVersion:extended?8 as const:schemaForContent(base,Boolean(grouped)),
+  return {schemaVersion:extended&&base!==9?8 as const:schemaForContent(base,Boolean(grouped)),
     ...(grouped?{flowGroups:{baseVersion:base,members}}:{}),
     ...(locks?.length?{layerLocks:{baseVersion:base,ids:locks}}:{})};
 }
@@ -323,7 +335,7 @@ export function validateOrganization(input:RecordValue,base:ObjectVersion,add:Ad
       }
     }
   }
-  if(extended!==(schemaVersion===8))add("schemaVersion","混合分组、嵌套分组和工程锁定使用版本 8");
+  if(schemaVersion!==9&&extended!==(schemaVersion===8))add("schemaVersion","混合分组、嵌套分组和工程锁定使用版本 8");
 }
 function validateStructure(input: unknown): readonly ValidationIssue[] {
   const errors: ValidationIssue[] = [];
@@ -331,7 +343,7 @@ function validateStructure(input: unknown): readonly ValidationIssue[] {
   if (!isRecord(input)) return [{ path: "$", message: "expected document object" }];
   if (!inList(input.schemaVersion,DOCUMENT_SCHEMA_VERSIONS)) return [{ path: "schemaVersion", message: "unsupported format version" }];
   if (!isId(input.id)) add("id", "invalid id");
-  if (!allowedKeys(input, ["schemaVersion", "id", "theme", "objects", "assets", "order",...(input.schemaVersion>=5?["flowGroups"]:[]),...(input.schemaVersion===8?["layerLocks"]:[])])) add("$", "unexpected document fields");
+  if (!allowedKeys(input, ["schemaVersion", "id", "theme", "objects", "assets", "order",...(input.schemaVersion>=5?["flowGroups"]:[]),...(input.schemaVersion>=8?["layerLocks"]:[])])) add("$", "unexpected document fields");
   if (typeof input.theme !== "string") add("theme", "expected theme token");
   if (!isRecord(input.objects) || !isRecord(input.assets) || !Array.isArray(input.order)) {
     add("$", "expected objects, assets and order collections");
@@ -358,10 +370,19 @@ function validateStructure(input: unknown): readonly ValidationIssue[] {
     }
   }
   let inkSamples=0,pathVertices=0,hasCurves=false,hasTable=false,hasSection=false;
-  for (const [id, obj] of Object.entries(objects)) {
+  let interactions=0,scriptBytes=0,work=false;
+  for (const [id, raw] of Object.entries(objects)) {
     const path = "objects." + id;
     if (!ordered.has(id)) add(path, "object absent from order");
-    if (!isId(id) || !isRecord(obj) || obj.id !== id) { add(path, "invalid or mismatched object id"); continue; }
+    if (!isId(id) || !isRecord(raw) || raw.id !== id) { add(path, "invalid or mismatched object id"); continue; }
+    let obj=raw;
+    if("interaction" in raw){
+      const {interaction,...base}=raw;obj=base;
+      if(!validInteraction(interaction)||interaction.kind!=="hotspot"&&(raw.kind!=="shape"||"content" in raw))
+        add(path+".interaction","控件或联动配置无效");
+      else if(interaction.script)scriptBytes+=new TextEncoder().encode(interaction.script).length;
+      interactions++;
+    }
     if (obj.kind === "shape") {
       const count=errors.length;
       validateShape(obj,path,add,imageRef);
@@ -413,14 +434,16 @@ function validateStructure(input: unknown): readonly ValidationIssue[] {
         obj.structureOptions!==undefined&&!isMindStructureOptions(obj.structureOptions)||
         obj.spacing!==undefined&&!inRange(obj.spacing,4,80)||obj.scale!==undefined&&!inRange(obj.scale,.5,2)||
         obj.skin!==undefined&&!inList(obj.skin,["rounded","square","capsule"])) add(path, "invalid mind map origin, layout or style");
-      validateTree(obj, path, add);
+      if(validateTree(obj, path, add))work=true;
     } else {
       add(path, "unknown object kind");
     }
   }
   if(input.schemaVersion===6&&!hasTable)add("schemaVersion","版本 6 需要包含表格");
   if(input.schemaVersion===7&&!hasSection)add("schemaVersion","版本 7 需要包含区域框");
-  if(input.schemaVersion>=5)validateOrganization(input,hasSection?7:hasTable?6:hasCurves?4:pathVertices?3:inkSamples?2:1,add);
+  if((work||Boolean(interactions))!==(input.schemaVersion===9)||interactions>10000||scriptBytes>2*1024*1024)
+    add("schemaVersion","联动使用版本 9，每板最多一万个控件和 2 MiB 脚本");
+  if(input.schemaVersion>=5)validateOrganization(input,work||interactions?9:hasSection?7:hasTable?6:hasCurves?4:pathVertices?3:inkSamples?2:1,add);
   if(input.schemaVersion===4&&!hasCurves)add("schemaVersion","版本 4 必须含有三次贝塞尔段");
   if(input.schemaVersion===3&&pathVertices===0)add("schemaVersion","version 3 requires a vector path");
   if(pathVertices>MAX_BOARD_PATH_VERTICES)add("objects","path vertex budget exceeded");
@@ -511,7 +534,8 @@ export function zeroLengthConnector(from:Point,to:Point,route:Connector["routing
 export function isBranchColors(value:unknown,count:number):value is readonly number[]{
   return Array.isArray(value)&&value.length===count&&value.every(n=>Number.isSafeInteger(n)&&n>=0)&&new Set(value).size===count;
 }
-function validateTree(map: RecordValue, path: string, add: (path: string, msg: string) => void): void {
+function validateTree(map: RecordValue, path: string, add: (path: string, msg: string) => void) {
+  let work=false;
   const { topics, rootId } = map;
   if (!isRecord(topics) || !isId(rootId) || !has(topics, rootId)) {
     add(path, "missing tree root");
@@ -528,7 +552,8 @@ function validateTree(map: RecordValue, path: string, add: (path: string, msg: s
       add(topicPath, "invalid topic");
       continue;
     }
-    reportUnknownFields(info,["id","text","childIds","collapsed","side","appearance","completed","date","endDate","structureData","branchStructure","note"],topicPath,add);
+    reportUnknownFields(info,["id","text","childIds","collapsed","side","appearance","completed","date","endDate","work","structureData","branchStructure","note"],topicPath,add);
+    if("work" in info){work=true;if(!validWork(info.work))add(topicPath+".work","任务阶段或进度无效");}
     if ("appearance" in info && !isTopicAppearance(info.appearance)) add(topicPath+".appearance", "invalid topic appearance");
     if ("completed" in info && typeof info.completed !== "boolean") add(topicPath+".completed", "invalid topic completion");
     if ("date" in info && calendarDay(info.date)===undefined) add(topicPath+".date", "invalid topic date");
@@ -571,6 +596,8 @@ function validateTree(map: RecordValue, path: string, add: (path: string, msg: s
     if (!reachable.has(id)) add(path + ".topics." + id, "topic unreachable from root");
     if (isRecord(info) && info.side !== undefined && parent.get(id) !== rootId) add(path + ".topics." + id, "side applies only to first-level branches");
   }
+  if(Object.isFrozen(topics))workTrees.set(topics as MindMap["topics"],work);
+  return work;
 }
 
 export function validateDocument(input: unknown): readonly ValidationIssue[] {

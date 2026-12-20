@@ -433,6 +433,7 @@ export class EditorSession {
   }
   private switchBoard(state:History,saved:boolean):void{
     this.resetPointers();
+    this.prepareInteraction=undefined;
     this.state=state;this.groupScope=undefined;this.visibility.clear();this.temporaryLocks.clear();this.lockCache=undefined;this.groupCache=undefined;this.locksRevision++;this.historyAccess=undefined;
     this.savedRevision = saved ? 0 : -1;
     this.sessionId = Symbol("board session");
@@ -497,8 +498,14 @@ export class EditorSession {
     if(before||this.groupTransform)this.frameHistory.set(result.changeSet,{before,after});
     this.state=result.state;return result.changeSet;
   }
+  /** Installed only for explicitly enabled, board-local change rules. Never called on history replay. */
+  prepareInteraction?:(transaction:Transaction)=>Transaction|undefined;
   commitEdit(transaction:Transaction, generation: symbol, selected?: readonly Id[],placement?:History,series?:{start:History;head:History}):boolean {
     if(this.busy||this.generation!==generation||series&&series.head!==this.state)return false;
+    if(this.prepareInteraction&&!series){
+      const planned=this.prepareInteraction(transaction);if(!planned)return false;
+      transaction=planned;
+    }
     const previous=this.state;
     const r=this.apply(transaction);
     if(!r)return false;
@@ -513,6 +520,11 @@ export class EditorSession {
   /** Stage the validated result once. Publish resource bytes before notifying document observers. */
   commitBatchEdit(transaction:Transaction,generation:symbol,stageAssets:()=>void):"unchanged"|"conflict"|"committed" {
     const previous=this.state;
+    if(this.prepareInteraction){
+      if(this.busy||this.generation!==generation)return "conflict";
+      const planned=this.prepareInteraction(transaction);if(!planned)return "conflict";
+      transaction=planned;
+    }
     const result=dispatch(previous,transaction);
     if(result.state===previous)return "unchanged";
     if(this.busy||this.generation!==generation||!this.accepts(result,true))return "conflict";

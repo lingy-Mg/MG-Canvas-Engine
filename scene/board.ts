@@ -167,6 +167,7 @@ export function buildScene(doc:BoardDocument,preview?:Preview,ids?:readonly Id[]
   }
   return sectionsBehind(layoutSceneLabels(projectGeometry(doc,preview,ids)));
 }
+import {controlLabel} from "../features/interaction-values.ts";
 export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly Id[]):Scene {
   const lookup = (id:Id) => preview?.objects.get(id) ?? doc.objects[id];
   const topicRows=preview?.topicLayouts&&((id:Id)=>preview.topicLayouts?.get(id));
@@ -174,8 +175,14 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
   const groups: DrawGroup[] = [];
   const ordered=ids ?? (preview?.extra?.length ? [...doc.order,...preview.extra] : doc.order);
   for (const id of ordered) {
-    const source=lookup(id);
+    let source=lookup(id);
     if(!source)continue;
+    const action=source.interaction;
+    if(action){
+      // Static scenes and exported geometry must never carry executable definitions.
+      const {interaction:_,...visual}=source;
+      source=visual;
+    }
     // Lay out cells and file controls once in their own axes. Preserve the
     // local geometry for rendering, and expose projected bounds for queries.
     const oriented=(source.kind==="table"||source.kind==="attachment")&&source.rotation!==0;
@@ -219,7 +226,8 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
         box(object,object.shape,object.cornerRadius,object.fill,object.stroke,object.strokeWidth,undefined,dark);
         const asset=object.assetId&&doc.assets[object.assetId];
         if(asset&&isImageAsset(asset))items.push({kind:"image",box:flowImageBox(object,asset),assetId:asset.id,shadow:false});
-        if(object.label)items.push({kind:"nodeLabel",box:flowLabelBox(object),text:object.label,
+        const caption=action?controlLabel(id,object.label,action,lookup):object.label;
+        if(caption)items.push({kind:"nodeLabel",box:flowLabelBox(object),text:caption,
           fontSize:object.labelFontSize??flowLabelDefaults.shape.size,weight:object.labelFontWeight??flowLabelDefaults.shape.weight,
           color:object.nodeStyle?.textColor??diagramInk(object.fill,"light"),
           ...(object.nodeStyle?.align&&{align:object.nodeStyle.align}),

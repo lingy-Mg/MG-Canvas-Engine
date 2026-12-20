@@ -1,0 +1,119 @@
+import assert from "node:assert/strict";
+import {test} from "node:test";
+import type {BoardDocument,BoardObject,MindMap} from "../core/document.ts";
+import {validateDocument} from "../core/document.ts";
+import type {Field,Interaction,Reference} from "../core/interactions.ts";
+import {captureClipboard,decodeClipboard,encodeClipboard,pasteClipboard} from "../features/clipboard.ts";
+import {AssetVault} from "../features/image-assets.ts";
+import {setTopicCompletion} from "../features/mindmap.ts";
+import {applyWrites,controlWrites,lookup,shiftDates,transactionFor,watchRules} from "../features/interaction-edits.ts";
+import {readField} from "../features/interaction-values.ts";
+import {decodeProject,encodeProject} from "../platform/project.ts";
+import {buildScene} from "../scene/board.ts";
+import {SceneProjection} from "../scene/projector.ts";
+import {EditorSession} from "../session/editor.ts";
+import {mixed} from "./fixtures/mixed.ts";
+
+const target={id:"map-a",topicId:"child-a"},parent={id:"map-a",topicId:"root-a"},note={id:"note"};
+const interaction:Interaction={version:1,kind:"checkbox",target,field:"completed",command:"toggle",
+  aliases:{task:target},effects:[{target:note,field:"text",equals:"true",value:"交付",otherwise:"等待"}]};
+const objects:Record<string,BoardObject>={"map-a":mixed.objects["map-a"],note:mixed.objects.note,
+  box:{...mixed.objects["shape-start"],id:"box",interaction}};
+const board:BoardDocument={...mixed,order:Object.keys(objects),objects,assets:{},schemaVersion:9};
+const editor=(doc=board)=>new EditorSession(doc,{offset:{x:0,y:0},zoom:1});
+const write=(field:Field,value:string,ref:Reference=target)=>({target:ref,field,value});
+const read=(e:EditorSession,field:Field,ref:Reference=target)=>readField(lookup(e.doc),ref,field);
+const send=(e:EditorSession,...writes:ReturnType<typeof write>[])=>e.commitEdit(transactionFor(lookup(e.doc),writes),e.generation);
+
+test("shared task state keeps partial progress, native completion and projections in sync",()=>{
+  const e=editor(),scene=new SceneProjection(e.doc);
+  const unchanged=scene.group("note");
+  e.listen(change=>{if(change)scene.update(e.doc,change);});
+  assert(send(e,write("progress","60")));
+  assert.equal(read(e,"status"),"active");assert.equal(read(e,"progress",parent),"30");
+  assert(send(e,...controlWrites(lookup(e.doc),"box")));
+  assert.equal(read(e,"progress"),"100");assert.equal(read(e,"count",parent),"1/2");
+  assert.equal(read(e,"text",note),"独立文字");
+  assert.deepEqual(scene.group("box"),buildScene(e.doc).find(g=>g.id==="box"));
+  assert.match(JSON.stringify(scene.group("box")),/☑/);
+  assert.equal(scene.group("note"),unchanged);
+  assert(setTopicCompletion(e,{mapId:target.id,topicId:target.topicId},false));
+  assert.equal(read(e,"progress"),"60");
+  assert.match(JSON.stringify(scene.group("box")),/☐/);
+  e.undo();assert.match(JSON.stringify(scene.group("box")),/☑/);
+  e.redo();assert.equal(read(e,"status"),"active");
+  assert(send(e,write("completed","false",parent))===false);
+  assert.throws(()=>send(e,write("completed","true",parent),write("status","blocked")));
+  assert.throws(()=>send(e,write("progress","33",parent)));
+});
+
+test("dates are validated together, leap days and inclusive durations, stages and conflicting writes",()=>{
+  const e=editor();
+  assert(send(e,write("date","2028-02-28"),write("duration","3"),write("progress","35"),write("status","blocked")));
+  assert.equal(read(e,"endDate"),"2028-03-01");
+  assert(send(e,...shiftDates(lookup(e.doc),target,10)));
+  assert.equal(read(e,"date"),"2028-03-09");
+  assert.equal(read(e,"duration"),"3");assert.equal(read(e,"status"),"blocked");
+  assert.throws(()=>send(e,write("date","2029-02-29")));
+  assert.throws(()=>send(e,write("status","todo"),write("progress","70")));
+  assert.throws(()=>send(e,write("owner","A"),write("owner","B")));
+  assert(send(e,write("date","")));assert.equal(read(e,"endDate"),"");
+  assert.deepEqual(validateDocument(e.doc),[]);
+});
+
+test("one session commit includes native changes and enabled rules, with no replay or partial writes",()=>{
+  const e=editor(),hook=watchRules(e.doc)!;
+  let calls=0;
+  e.prepareInteraction=tx=>{calls++;return hook(e.doc,tx);};
+  assert(setTopicCompletion(e,{mapId:target.id,topicId:target.topicId},true));
+  assert.equal(read(e,"text",note),"交付");assert.equal(e.history.past.length,1);
+  e.undo();assert.equal(read(e,"text",note),"独立文字");e.redo();assert.equal(calls,1);
+  e.setLayerVisibility(["note"],false);
+  const before=e.doc;
+  assert.equal(send(e,write("completed","false")),false);assert.equal(e.doc,before);
+  assert.equal(read(e,"completed"),"true");
+});
+
+test("bounded change rules reject cycles and conflicting destinations",()=>{
+  const make=(id:string,other:string,value:string):BoardObject=>({...objects.box,id,interaction:{version:1,kind:"text",value:"0",
+    effects:[{target:{id:other},field:"value",value}]}});
+  const doc={...board,objects:{a:make("a","b","1"),b:make("b","a","2")},order:["a","b"]};
+  const rule=watchRules(doc)!;
+  assert.throws(()=>rule(doc,transactionFor(lookup(doc),[write("value","1",{id:"a"})])),/回路/);
+  assert.throws(()=>applyWrites(lookup(doc),Array(257).fill(write("text","a",{id:"b"}))));
+});
+
+test("v9 is sparse, both project encodings, locked copies and clipboard retain explicit references",()=>{
+  const e=editor(),vault=new AssetVault();
+  assert.deepEqual(validateDocument(board),[]);
+  assert.ok(validateDocument({...board,schemaVersion:1}).length);
+  assert.equal(watchRules(mixed),undefined);
+  for(const encoding of ["editable","legacy"] as const){
+    const saved=decodeProject(encodeProject(e.doc,vault,{encoding})).document;
+    assert.deepEqual(saved.objects.box.interaction,interaction);
+  }
+  const duplicate=(ids:string[])=>pasteClipboard(e,vault,decodeClipboard(encodeClipboard(captureClipboard(e.doc,ids,vault)!))!);
+  assert(duplicate(["box"]));
+  assert.equal(e.doc.objects[e.selection!].interaction!.target!.lost,true);
+  assert(duplicate(["box","map-a","note"]));
+  const items=e.selectedIds.map(id=>e.doc.objects[id]),copy=items.find(item=>item.interaction)!.interaction!;
+  const map=items.find(item=>item.kind==="mindmap") as MindMap;
+  assert.equal(copy.target!.id,map.id);assert.equal(copy.aliases!.task.topicId,copy.target!.topicId);
+  assert.ok(map.topics[copy.target!.topicId!]);assert.notEqual(copy.target!.topicId,target.topicId);
+  assert.equal(copy.effects![0].target.id,items.find(item=>item.kind==="text")!.id);
+  assert(e.commitEdit({label:"锁定",patches:[{op:"setLocks",ids:["box"]}]},e.generation));
+  assert.equal(e.doc.layerLocks?.baseVersion,9);
+  assert.deepEqual(validateDocument(e.doc),[]);
+});
+
+test("work-only maps upgrade once, validate metadata and keep the normal schema otherwise",()=>{
+  const e=editor({...board,objects:{"map-a":objects["map-a"]},order:["map-a"],schemaVersion:1});
+  assert(send(e,write("completed","true")));assert.equal(e.doc.schemaVersion,1);
+  assert(send(e,write("progress","42")));assert.equal(e.doc.schemaVersion,9);
+  assert.deepEqual(validateDocument(e.doc),[]);
+  assert(send(e,write("progress","46")));
+  assert(Object.isFrozen((e.doc.objects["map-a"] as MindMap).topics["child-a"].work));
+  assert.ok(validateDocument({...e.doc,schemaVersion:1}).length);
+  assert.ok(validateDocument({...board,objects:{...objects,box:{...objects.box,interaction:{...interaction,script:"x".repeat(16385)}}}}).length);
+  e.undo();e.undo();assert.equal(e.doc.schemaVersion,1);
+});

@@ -1,0 +1,65 @@
+import {isId} from "./id.ts";
+import {validDateRange} from "./calendar-date.ts";
+import type {Id} from "./document.ts";
+
+/** Only inert, versioned data crosses the file/clipboard/peer boundary. */
+export const controls=["button","checkbox","switch","select","radio","multi","text","textarea","number","range","date","progress","display","hotspot","task"] as const;
+export const fields=["completed","status","progress","date","endDate","duration","owner","priority","tags","text","note","fill","stroke","color","value","count"] as const;
+export const commands=["complete","reopen","toggle","set","append","add","shift","clear","script"] as const;
+export type Field=typeof fields[number];
+export type ControlKind=typeof controls[number];
+export type Reference=Readonly<{id:Id;topicId?:Id;row?:number;col?:number;lost?:true}>;
+export type Work=Readonly<{stage?:"todo"|"active"|"blocked";progress?:number;owner?:string;priority?:string;tags?:string}>;
+export type TaskRecord=Work&Readonly<{completed?:boolean;date?:string;endDate?:string}>;
+export type Effect=Readonly<{target:Reference;field:Field;value:string;otherwise?:string;equals?:string}>;
+export type Interaction=Readonly<{
+  version:1;kind:ControlKind;target?:Reference;field?:Field;command?:typeof commands[number];value?:string;
+  options?:readonly string[];min?:number;max?:number;step?:number;disabled?:true;sourceTopic?:Id;
+  aliases?:Readonly<Record<string,Reference>>;script?:string;effects?:readonly Effect[];task?:TaskRecord;
+}>;
+const row=(x:unknown,keys:readonly string[]):x is Record<string,unknown>=>typeof x==="object"&&x!==null&&!Array.isArray(x)&&
+  (Object.getPrototypeOf(x)===Object.prototype||Object.getPrototypeOf(x)===null)&&Object.keys(x).every(k=>keys.includes(k)&&Reflect.get(x,k)!==undefined);
+const string=(v:unknown,limit=12000)=>typeof v==="string"&&v.length<=limit;
+const listed=(choices:readonly string[],v:unknown)=>typeof v==="string"&&choices.includes(v);
+function reference(r:unknown):r is Reference{
+  if(!row(r,["id","topicId","row","col","lost"])||!isId(r.id)||"lost" in r&&r.lost!==true)return false;
+  if("topicId" in r)return isId(r.topicId)&&!("row" in r||"col" in r);
+  return !("row" in r||"col" in r)||[r.row,r.col].every(n=>typeof n==="number"&&Number.isInteger(n)&&n>=0&&n<256);
+}
+export function validWork(w:unknown,standalone=false):w is Work{
+  return row(w,["stage","progress","owner","priority","tags",...(standalone?["completed","date","endDate"]:[])])&&
+    (!("stage" in w)||listed(["todo","active","blocked"],w.stage))&&
+    (!("progress" in w)||typeof w.progress==="number"&&Number.isInteger(w.progress)&&w.progress>=0&&w.progress<100&&(!w.progress||w.stage==="active"||w.stage==="blocked"))&&
+    ["owner","priority","tags"].every(k=>!(k in w)||string(w[k],160))&&
+    (!standalone||(!("completed" in w)||typeof w.completed==="boolean")&&validDateRange(w.date,w.endDate));
+}
+function effect(e:unknown){
+  return row(e,["target","field","value","equals","otherwise"])&&reference(e.target)&&listed(fields,e.field)&&string(e.value)&&
+    (!("equals" in e)||string(e.equals))&&(!("otherwise" in e)||string(e.otherwise));
+}
+export function validInteraction(x:unknown):x is Interaction{
+  if(!row(x,["version","kind","target","field","command","value","options","min","max","step","disabled","aliases","script","effects","task","sourceTopic"])||
+     x.version!==1||!listed(controls,x.kind)||"target" in x&&!reference(x.target)||"field" in x&&!listed(fields,x.field)||
+     "command" in x&&!listed(commands,x.command)||"value" in x&&!string(x.value)||"disabled" in x&&x.disabled!==true||
+     "sourceTopic" in x&&!isId(x.sourceTopic)||"script" in x&&(!string(x.script,16384)||new TextEncoder().encode(x.script as string).length>16384))return false;
+  if(x.kind==="task"?!validWork(x.task,true):"task" in x)return false;
+  if("effects" in x&&(!Array.isArray(x.effects)||x.effects.length>32||!x.effects.every(effect)))return false;
+  if("options" in x&&(!Array.isArray(x.options)||x.options.length>256||!x.options.every(o=>string(o,160))||new Set(x.options).size!==x.options.length))return false;
+  if("aliases" in x){
+    const a=x.aliases;
+    if(!a||typeof a!=="object"||Array.isArray(a)||Object.keys(a).length>32||
+      !Object.entries(a).every(([name,r])=>/^[a-zA-Z][a-zA-Z0-9_]{0,47}$/.test(name)&&isId(name)&&reference(r)))return false;
+  }
+  return ["min","max","step"].every(k=>!(k in x)||Number.isFinite(x[k]))&&
+    (typeof x.step!=="number"||x.step>0)&&(typeof x.min!=="number"||typeof x.max!=="number"||x.min<=x.max);
+}
+
+/** Rewire explicit references, including those hidden inside named script inputs. */
+export function mapReferences(value:Interaction,remap:(ref:Reference)=>Reference):Interaction{
+  let changed=false;
+  const update=(ref:Reference)=>{const next=remap(ref);if(ref!==next)changed=true;return next;};
+  const next={...value,...(value.target?{target:update(value.target)}:{}),
+    ...(value.aliases?{aliases:Object.fromEntries(Object.entries(value.aliases).map(([key,r])=>[key,update(r)]))}:{}),
+    ...(value.effects?{effects:value.effects.map(e=>({...e,target:update(e.target)}))}:{})};
+  return changed?next:value;
+}

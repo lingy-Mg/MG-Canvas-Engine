@@ -32,6 +32,13 @@ export class SceneProjection {
   private doc:BoardDocument;
   private ordered:Scene|undefined;
   private adjacency=new Map<Id,Set<Id>>();
+  private controls?:Map<Id,Set<Id>>;
+  private indexControl(id:Id,target?:Id){
+    if(!target||!this.controls)return;
+    let readers=this.controls.get(target);
+    if(!readers)this.controls.set(target,readers=new Set());
+    readers.add(id);
+  }
   private hidden:ReadonlySet<Id>=new Set();
   private grid=new SceneGrid();
   private visibleLabels=0;
@@ -41,12 +48,13 @@ export class SceneProjection {
   constructor(doc:BoardDocument, empty=false){this.doc=doc;if(!empty)this.reset(doc);}
   private snapshot(){
     const {doc,identity,ordered,adjacency,hidden,grid,visibleLabels,rank}=this;
-    return {doc,identity,ordered,adjacency,hidden,grid,visibleLabels,rank};
+    return {doc,identity,ordered,adjacency,hidden,grid,visibleLabels,rank,controls:this.controls};
   }
   private restore(state:ReturnType<SceneProjection["snapshot"]>):void{
     this.doc=state.doc;this.identity=state.identity;this.ordered=state.ordered;
     this.adjacency=state.adjacency;this.grid=state.grid;this.visibleLabels=state.visibleLabels;this.rank=state.rank;
     this.hidden=state.hidden;
+    this.controls=state.controls;
   }
   usePrepared(prepared:SceneProjection,doc:BoardDocument):void{
     if(prepared.doc!==doc)throw new Error("Prepared projection is for a different document");
@@ -71,6 +79,7 @@ export class SceneProjection {
   }
   private *build():Generator<void,number>{
     const {doc}=this,next:DrawGroup[]=[];
+    this.controls=doc.schemaVersion===9?new Map():undefined;
     for(let offset=0;offset<doc.order.length;offset+=192){
       const ids=doc.order.slice(offset,offset+192);
       for(const group of projectGeometry(doc,undefined,ids)){
@@ -80,6 +89,7 @@ export class SceneProjection {
       ids.forEach((id,index)=>{
         this.rank.set(id,offset+index);
         const object=doc.objects[id];
+        if(this.controls)this.indexControl(id,object.interaction?.target?.id);
         if(object.kind==="connector")this.registerEdge(object);
       });
       if(offset+ids.length<doc.order.length)yield;
@@ -217,6 +227,16 @@ export class SceneProjection {
     if(doc.schemaVersion!==this.doc.schemaVersion||change.themeChanged)return this.reset(doc);
     const direct=new Set([...change.added,...change.updated,...change.removed]);
     const dirty=new Set([...direct,...change.invalidatedMaps,...change.invalidatedConnectors]);
+    if(this.controls)for(const id of direct){
+      const before=this.doc.objects[id],after=doc.objects[id];
+      const old=before?.interaction?.target?.id,next=after?.interaction?.target?.id;
+      if(old!==next){
+        if(old){const set=this.controls.get(old);set?.delete(id);if(!set?.size)this.controls.delete(old);}
+        this.indexControl(id,next);
+      }
+      if(before?.kind==="mindmap"&&after?.kind==="mindmap"&&before.topics===after.topics)continue;
+      for(const reader of this.controls.get(id)??[])dirty.add(reader);
+    }
     if(dirty.size>Math.max(512,doc.order.length*.22))return this.reset(doc);
     for(const id of direct){
       const before=this.doc.objects[id],after=doc.objects[id];
