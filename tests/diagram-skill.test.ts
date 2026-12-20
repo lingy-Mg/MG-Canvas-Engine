@@ -183,7 +183,9 @@ test("report example round-trips exact table data, page boundaries and layout ch
   t.after(()=>rmSync(folder,{recursive:true,force:true}));
   const path=join(folder,"报告.mgcanvas"),batch=join(folder,"ops.json");
   const guide=readFileSync(join(examples,"../references/reports.md"),"utf8");
-  const operations=JSON.parse(guide.split("```json")[1].split("```")[0]);
+  const example=guide.split("## 可直接创建的操作数组")[1]?.split("\n## ")[0];
+  assert.ok(example,"Missing self-contained table example");
+  const operations=JSON.parse(example.split("```json")[1].split("```")[0]);
   const invoke=(...args:string[])=>{
     const p=run("mgcanvas.py","--repo",join(examples,"../../.."),...args);
     assert.equal(p.status,0,p.stderr);
