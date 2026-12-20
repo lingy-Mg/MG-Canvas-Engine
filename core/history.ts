@@ -1,4 +1,5 @@
 import {incident,incidentConnectorIds,reuseConnections} from "./connection-index.ts";
+import {taskEdit} from "./task-edits.ts";
 export {incidentConnectorIds} from "./connection-index.ts";
 import {pruneGroups,reuseGroupIndex} from "./flow-groups.ts";
 import { assertDocument, DocumentValidationError,isRecord,contentVersion, freezeData, has, isBox,isPoint,objectById,readDocument,resolveEndpoint,organization,validateOrganization,baseSchema,validBoardTransform,validPathGeometry,validSectionBox,zeroLengthConnector } from "./document.ts";
@@ -142,6 +143,21 @@ export function dispatch(state: History, transaction: Transaction): HistoryResul
   const fast=geometryDispatch(state,transaction);
   if(fast)return fast;
   const { doc } = state;
+  if(only&&only.op==="putObject"&&only.value?.kind==="mindmap"&&isValidatedHistoryDocument(doc)){
+    const id=only.value.id,prior=objectById(doc,id);
+    const map=prior?.kind==="mindmap"&&taskEdit(prior,only.value);
+    if(map){
+      if(map===prior)return {state,changeSet:unchanged};
+      const next=withGeometry(doc,[map]);
+      const links=new Set(incidentConnectorIds(doc,id));
+      for(const link of links)for(const other of incidentConnectorIds(doc,link))links.add(other);
+      reuseConnections(doc,next);
+      checkedDocuments.add(next);
+      const changeSet=freezeData<ChangeSet>({...unchanged,updated:[id],invalidatedMaps:[id],invalidatedConnectors:[...links]});
+      const past=appendCapped(state.past,frame(transaction.label,doc,changeSet));
+      return {state:asState(next,state.revision+1,past,[]),changeSet};
+    }
+  }
   let objects: Record<Id, BoardObject> | undefined;
   let assets: Record<Id, BoardAsset> | undefined;
   let order = doc.order;

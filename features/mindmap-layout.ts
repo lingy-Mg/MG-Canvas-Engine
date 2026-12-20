@@ -1,4 +1,5 @@
 import {similarity} from "../core/similarity.ts";
+import {previousTaskTopics} from "../core/task-edits.ts";
 import {MAX_TOPIC_LENGTH} from "./plain-text.ts";
 import {estimatedTextWidth,graphemePrefix,normalizeBreaks,textRows} from "./text-layout.ts";
 import {inkWidth,nodeFont,topicMeasureContext} from "../platform/text-metrics.ts";
@@ -24,6 +25,8 @@ export type TopicSize=Readonly<{width:number;height:number;lines:readonly string
   timelineDateHeight?:number;branchCenterY?:number}>;
 const layouts=new WeakMap<MindMap["topics"],{context?:CanvasRenderingContext2D;entries:Map<string,readonly LocalTopic[]>}>();
 const MAX_LAYOUT_VARIANTS=4;
+const reusedRows=new WeakMap<readonly LocalTopic[],WeakRef<readonly LocalTopic[]>>();
+export const previousTaskLayout=(rows:readonly LocalTopic[])=>reusedRows.get(rows)?.deref();
 // Immutable topics survive sibling style edits. Reflow the visible tree, but measure only changed topics.
 const measurements=new WeakMap<Topic,{context?:CanvasRenderingContext2D;tiers:TopicSize[]}>();
 export const DEFAULT_TOPIC_GAP=17;
@@ -132,11 +135,48 @@ export function layoutMap(map:MindMap):readonly LocalTopic[]{
     return isDirectionalMindLayout(view.layout)?directionalLayout(view,view.layout,measureTopic,scale,spacing):
       structuredLayout(view,view.layout,measureTopic,scale,spacing,map);
   }
+  const prior=previousTaskTopics(map.topics);
+  if(prior){
+    inheritTopicParents(prior,map.topics);
+    const source=layouts.get(prior);
+    const rows=source?.context===context?source?.entries.get(key):undefined;
+    if(rows&&isDirectionalMindLayout(map.layout)&&!mixedLayoutGroups(rows)){
+      const next=refreshTaskRows(map,rows,completed,measure);
+      if(next){
+        if(next!==rows)reusedRows.set(next,new WeakRef(rows));
+        cache.set(key,next);
+        if(cache.size>MAX_LAYOUT_VARIANTS)cache.delete(cache.keys().next().value!);
+        return next;
+      }
+    }
+  }
   const hasBranches=Object.values(map.topics).some(topic=>topic.id!==map.rootId&&topic.branchStructure);
   const output=hasBranches?mixedLayout(map,place):place(map);
   cache.set(key,output);
   if(cache.size>MAX_LAYOUT_VARIANTS)cache.delete(cache.keys().next().value!);
   return output;
+}
+
+/** Directional leaves grow away from the branch. Only reuse a layout if its
+ * stack heights, branch endpoints and parent origins are exactly unchanged. */
+function refreshTaskRows(map:MindMap,rows:readonly LocalTopic[],completed:ReadonlySet<Id>,
+    measure:(topic:Topic,depth:number,layout:MindMap["layout"])=>TopicSize){
+  let next:LocalTopic[]|undefined;
+  for(let i=0;i<rows.length;i++){
+    const row=rows[i],topic=map.topics[row.topic.id];
+    if(row.topic===topic&&completed.has(topic.id)===(row.checkLabelWidth!==undefined))continue;
+    const size=measure(topic,row.depth,map.layout);
+    let box=row.box;
+    if(size.height!==box.height)return;
+    if(size.width!==box.width){
+      if(!row.depth||!topic.collapsed&&topic.childIds.length)return;
+      const edge=box.at.x+box.width,x=row.side==="right"?box.at.x:edge-size.width;
+      if(row.side==="left"&&x+size.width!==edge)return;
+      box={...box,width:size.width,at:{x,y:box.at.y}};
+    }
+    (next??=rows.slice())[i]={...row,box,topic,lines:size.lines,checkLabelWidth:size.checkLabelWidth};
+  }
+  return next??rows;
 }
 
 export function layoutGroups(map:MindMap,rows:readonly LocalTopic[]):readonly MindLayoutGroup[]{

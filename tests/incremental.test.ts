@@ -8,6 +8,8 @@ import {rectBetween} from "../core/geometry.ts";
 import {buildScene,hitTest,marqueeHit} from "../scene/board.ts";
 import {SceneProjection} from "../scene/projector.ts";
 import {layoutMap} from "../features/mindmap-layout.ts";
+import {withTopicCompletion} from "../features/mindmap-completion.ts";
+import {withTopicDate} from "../features/mindmap.ts";
 import {largeBoard} from "./fixtures/large-board.ts";
 import {mixed} from "./fixtures/mixed.ts";
 
@@ -191,6 +193,34 @@ test("a broad delete can swap its previous index on undo and redo without stale 
   assert(!idx.group("s-0"));
   idx.setHidden(new Set());
   assert.deepEqual(idx.query(area),near);
+});
+
+test("task-only history reuses immutable branches and matches fresh layouts, connectors, picks and undo",()=>{
+  const fixture=largeBoard(20).document;
+  for(const layout of ["left","right","balanced","timeline","grid"] as const){
+    const tree=map(fixture.objects["m-9"]);
+    const wire={...line(fixture.objects["l-6"]),from:{kind:"anchor" as const,objectId:tree.id,topicId:"d-9",portId:"east" as const}};
+    let history=createHistory({...fixture,objects:{...fixture.objects,[wire.id]:wire,[tree.id]:{...tree,layout}}});
+    const scene=new SceneProjection(history.doc);
+    for(const [i,id] of ["d-9","b-9","r-9","c-9","d-9","d-9"].entries()){
+      const before=map(history.doc.objects[tree.id]);
+      const value=i===3?withTopicDate(before,id,"2026-03-01","2026-03-02")!:withTopicCompletion(before,before.topics[id],i!==2&&i!==5);
+      const edited=dispatch(history,{label:"任务",patches:[{op:"putObject",value}]});
+      const after=map(edited.state.doc.objects[tree.id]);
+      if(i===0)assert.strictEqual(before.topics["b-9"],after.topics["b-9"]);
+      assert.deepEqual(edited.changeSet,diffDocuments(history.doc,edited.state.doc));
+      scene.update(edited.state.doc,edited.changeSet);
+      assert.deepEqual(scene.all(),new SceneProjection(structuredClone(edited.state.doc)).all());
+      assert.deepEqual(layoutMap(after),layoutMap(structuredClone(after)));
+      assert.strictEqual(undo(edited.state).state.doc,history.doc);
+      history=edited.state;
+    }
+    const before=map(history.doc.objects[tree.id]),id="d-9";
+    for(const fields of [{completed:42},{date:"2026-02-30"},{endDate:"2026-04-01"},{unexpected:true},{childIds:[id]}]){
+      const value={...before,topics:{...before.topics,[id]:{...before.topics[id],...fields}}} as MindMap;
+      assert.throws(()=>dispatch(history,{label:"bad",patches:[{op:"putObject",value}]}),DocumentValidationError);
+    }
+  }
 });
 
 test("sliced projection preserves connector label placement and cancels before adoption",async()=>{

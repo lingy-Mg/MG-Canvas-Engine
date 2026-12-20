@@ -27,7 +27,7 @@ import {automaticTextColor} from "../core/text-style.ts";
 import { plainTextWidth,textBoxWithSize,textFrame,wrapPlainText } from "../features/plain-text.ts";
 import { flowLabelAnchor } from "../features/flow.ts";
 import {connectorRoutes} from "../features/flow-ports.ts";
-import { layoutGroups,layoutIndex,layoutMap,topicCornerRadius,topicHorizontalPadding,topicTableSource,topicTextAlign,topicTier,topicUnderlined,TOPIC_CHECK_SPACE } from "../features/mindmap-layout.ts";
+import { layoutGroups,layoutIndex,layoutMap,previousTaskLayout,topicCornerRadius,topicHorizontalPadding,topicTableSource,topicTextAlign,topicTier,topicUnderlined,TOPIC_CHECK_SPACE } from "../features/mindmap-layout.ts";
 import type {LocalTopic} from "../features/mindmap-layout.ts";
 import {TIMELINE_TICK_FONT,timelineCaption} from "../features/mindmap-timeline.ts";
 import {timelineDecoration} from "./timeline-decoration.ts";
@@ -68,7 +68,7 @@ export function sectionsBehind(scene:Scene):Scene{
   return [...scene.filter(group=>group.section),...scene.filter(group=>!group.section)];
 }
 const point = (x:number,y:number):Point => ({ x,y });
-const topicGeometry=new WeakMap<ReturnType<typeof layoutMap>,{id:Id;theme:MindMap["theme"];skin:MindMap["skin"];colors:MindMap["branchColors"];group:DrawGroup}>();
+const topicGeometry=new WeakMap<ReturnType<typeof layoutMap>,{id:Id;theme:MindMap["theme"];skin:MindMap["skin"];colors:MindMap["branchColors"];group:DrawGroup;branchCount:number;branchBounds?:Bounds}>();
 const monochromeLayouts=new Set<MindMap["layout"]>(["tree","org","bracket","fishbone","timeline"]);
 const makeBox = (at:Point,width:number,height:number):Box => ({ at,width,height,rotation:0 });
 
@@ -247,9 +247,15 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
       const local:readonly PaintedTopic[]=preview?.topicLayouts?.get(id)??layoutMap(object),cached=topicGeometry.get(local);
       if(cached?.id===id&&cached.theme===object.theme&&cached.skin===object.skin&&cached.colors===object.branchColors){groups.push(placeTopics(cached.group,object.origin,object.boardTransform));continue;}
       const light=mindPalette(object.theme),dark=mindPalette(object.theme,"dark");
+      const prior=previousTaskLayout(local),geometry=prior&&topicGeometry.get(prior);
+      const reuse=geometry?.id===id&&geometry.theme===object.theme&&geometry.skin===object.skin&&geometry.colors===object.branchColors?geometry:undefined;
+      if(reuse){
+        for(let i=0;i<reuse.branchCount;i++)items.push(reuse.group.items[i]);
+        bounds=reuse.branchBounds;
+      }
       const matrixScopes:{rootId:Id;layout:MatrixLayout;offset:Point}[]=[];
       const tracks:TimelineTrack[]=[],dateBoxes=new Map<Id,Box>();
-      for(const scope of layoutGroups(object,local)){
+      if(!reuse)for(const scope of layoutGroups(object,local)){
         const {view,rows,offset,attachments}=scope;
         const shift=({x,y}:Point)=>point(x+offset.x,y+offset.y);
         const shiftBox=(box:Box):Box=>offset.x||offset.y?{...box,at:shift(box.at)}:box;
@@ -307,8 +313,22 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
         }
       }
       const topicIds:Id[]=[];
-      let topicCount=0;
+      const branchCount=items.length,branchBounds=bounds;
+      let topicCount=0,previousIndex=branchCount;
       for (const node of local) {
+        if(reuse&&prior){
+          // Directional layouts have one box/label pair and optional check and fold marks.
+          const row=prior[topicCount],start=previousIndex;
+          previousIndex+=2+Number(row.checkLabelWidth!==undefined)+Number(row.topic.collapsed&&row.topic.childIds.length>0);
+          const item=reuse.group.items[start];
+          if(node===row&&row.checkLabelWidth===undefined&&item.kind==="box"&&
+            (item.strokeWidth??0)<=DEFAULT_SHAPE_STROKE){
+            for(let i=start;i<previousIndex;i++)items.push(reuse.group.items[i]);
+            picks.push(reuse.group.picks[topicCount++]);
+            topicIds.push(node.topic.id);bounds=mergeBounds(bounds,boxBounds(node.box));
+            continue;
+          }
+        }
         const at=node.box.at;
         const left=node.side==="left";
         const first=items.length,paint=topicPaint(node.retiring??object,node.topic,node);
@@ -353,7 +373,7 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
         const group={id,items,picks,bounds,topicCount,topicIds};
         if(matrixScopes.length)registerMatrixPicks(group,matrixScopes);
         if(tracks.length)registerTimelinePicks(group,tracks,dateBoxes);
-        topicGeometry.set(local,{id,theme:object.theme,skin:object.skin,colors:object.branchColors,group});groups.push(placeTopics(group,object.origin,object.boardTransform));
+        topicGeometry.set(local,{id,theme:object.theme,skin:object.skin,colors:object.branchColors,group,branchCount,branchBounds});groups.push(placeTopics(group,object.origin,object.boardTransform));
       }
       continue;
     } else if (object.kind === "table") {
