@@ -1,7 +1,8 @@
 import {calendarDay,offsetCalendarDate} from "../core/calendar-date.ts";
 import type {Reference,Field} from "../core/interactions.ts";
 import type {BoardDocument} from "../core/document.ts";
-import {lookup,shiftDates} from "../features/interaction-edits.ts";
+import {applyWrites,lookup,shiftDates} from "../features/interaction-edits.ts";
+import {scheduleEntry,previewDependencies,setPredecessor} from "../features/task-dependencies.ts";
 import type {Write} from "../features/interaction-edits.ts";
 import {readField,statusNames} from "../features/interaction-values.ts";
 import {dialog,el,btn,choose,input,row,labelled} from "./interaction-ui.ts";
@@ -34,13 +35,67 @@ function taskDetails(host:Host,t:Task,apply:Apply){
     const edit=input(readField(get,t.ref,field));
     editors.set(field,edit);d.body.append(labelled(label,edit));
   }
+  const info=scheduleEntry(get,t.ref)!,all=tasks(doc,e.hiddenIds,new Set());
+  const query=input("","search","按名称筛选前置任务"),select=el("select"),gap=input(String(info.gap??0),"number");
+  gap.min="0";gap.max="36500";
+  let current=info.after;
+  function options(){
+    const match=query.value.trim().toLowerCase();
+    const list=[new Option("无前置任务","")];
+    let selected="";
+    for(let i=0;i<all.length;i++){
+      const {name,ref}=all[i];
+      if(ref.id===t.ref.id&&ref.topicId===t.ref.topicId)continue;
+      const chosen=current&&!current.lost&&ref.id===current.id&&ref.topicId===current.topicId;
+      if(!chosen&&(list.length>100||match&&!name.toLowerCase().includes(match)))continue;
+      if(chosen)selected=String(i);
+      list.push(new Option(name.slice(0,65)+" · "+(ref.topicId??ref.id),String(i)));
+    }
+    if(current&&!selected){selected="lost";list.push(new Option("前置任务不可用","lost"));}
+    select.replaceChildren(...list);select.value=selected;
+  }
+  query.oninput=options;options();
+  select.onchange=()=>{current=select.value===""?undefined:select.value==="lost"?info.after:all[Number(select.value)]?.ref;};
+  d.body.append(query,row(labelled("前置任务",select),labelled("间隔天数",gap)),
+    el("p","间隔为 0 时，最早从前置任务结束次日开始。点击「检查依赖」后可预演顺延。"));
   d.foot.append(btn("取消",d.close),btn("保存",()=>{
     try{
       if(e.doc!==doc)throw new Error("任务已更新，请重新打开");
       const changes=Array.from(editors,([field,edit])=>({target:t.ref,field,value:edit.value}));
-      apply(changes,"编辑任务详情");d.close();
+      const days=current?Number(gap.value):0;
+      if(current?.id===info.after?.id&&current?.topicId===info.after?.topicId&&current?.lost===info.after?.lost&&days===(info.gap??0))
+        apply(changes,"编辑任务详情");
+      else{
+        const draft=applyWrites(get,changes);
+        const value=setPredecessor(id=>draft.get(id)??get(id),t.ref,current,days);
+        if(!e.commitEdit({label:"编辑任务与前置关系",patches:[{op:"putObject",value}]},e.generation))
+          throw new Error("未能更新，请检查任务内容、自动联动和锁定状态");
+      }
+      d.close();
     }catch(err){d.error(err);}
   },"primary"));
+}
+
+function reviewSchedule(host:Host,apply:Apply){
+  const e=host.editor,doc=e.doc,revision=e.history.revision,hidden=e.visibilityRevision;
+  const d=dialog(host,"检查依赖与预演顺延"),get=lookup(doc);
+  d.foot.append(btn("取消",d.close));
+  try{
+    const all=tasks(doc,e.hiddenIds,new Set());
+    const plan=previewDependencies(get,all.map(t=>t.ref));
+    d.body.append(el("p","检查整板可见任务，包含折叠项，保持原工期。共 "+plan.changes.length+" 项需要顺延。"),
+      el("p","前置任务失效或不可见 "+plan.missing+" 项，未排期关系 "+plan.unscheduled+" 条。"));
+    for(const change of plan.changes){
+      const label=readField(get,change.target,"text")??"任务";
+      d.body.append(el("div",label+"　"+change.from+" → "+change.to+(change.end?" 至 "+change.end:""),"mi-block"));
+    }
+    if(plan.writes.length)d.foot.append(btn("确认顺延",()=>{
+      try{
+        if(e.doc!==doc||e.history.revision!==revision||e.visibilityRevision!==hidden)throw new Error("画板已更新，请重新检查依赖");
+        apply(plan.writes,"按依赖顺延任务");d.close();
+      }catch(error){d.error(error);}
+    },"primary"));
+  }catch(err){d.error(err);}
 }
 
 export function openGantt(host:Host,apply:Apply,create:()=>void,focus?:Reference){
@@ -51,7 +106,7 @@ export function openGantt(host:Host,apply:Apply,create:()=>void,focus?:Reference
   let page=0,doc=e.doc,source=tasks(doc,e.hiddenIds,collapsed),view:Task[]=[],first=0,span=1;
   if(focus)page=Math.max(0,Math.floor(source.findIndex(t=>t.ref.id===focus.id&&t.ref.topicId===focus.topicId)/pageSize));
   const prev=btn("上一页",()=>{page--;draw();}),next=btn("下一页",()=>{page++;draw();});
-  d.body.append(row(search,filter,sort,btn("新增独立任务",()=>{d.close();create();})),
+  d.body.append(row(search,filter,sort,btn("检查依赖",()=>reviewSchedule(host,apply)),btn("新增独立任务",()=>{d.close();create();})),
     el("p","点击名称编辑负责人和标签。拖动条形改期，拖两端调整起止日。仅有开始日表示里程碑。"),grid);
   d.foot.append(count,prev,next,btn("撤销",()=>e.undo()),btn("重做",()=>e.redo()),btn("关闭",d.close,"primary"));
   const update=(writes:Write[])=>{

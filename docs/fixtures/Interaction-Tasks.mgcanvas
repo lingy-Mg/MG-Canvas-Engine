@@ -9,8 +9,8 @@
     {"id":"project","kind":"mindmap","origin":{"x":100,"y":234},"layout":"right","topics":[
       {"id":"root","text":"门禁交付"},
       {"id":"cable","parentId":"root","text":"布线检查","date":"2026-12-14","endDate":"2026-12-15","completed":true},
-      {"id":"device","parentId":"root","text":"设备联调","date":"2026-12-16","endDate":"2026-12-18","completed":true},
-      {"id":"acceptance","parentId":"root","text":"现场验收","date":"2026-12-19","endDate":"2026-12-21","work":{"stage":"active","progress":60,"owner":"现场组"}}
+      {"id":"device","parentId":"root","text":"设备联调","date":"2026-12-16","endDate":"2026-12-18","completed":true,"work":{"after":{"id":"project","topicId":"cable"}}},
+      {"id":"acceptance","parentId":"root","text":"现场验收","date":"2026-12-19","endDate":"2026-12-21","work":{"stage":"active","progress":60,"owner":"现场组","after":{"id":"project","topicId":"device"}}}
     ]},
     {"id":"result","kind":"shape","at":{"x":0,"y":383},"width":188,"height":55,"fill":"#FFF0D5","stroke":"#D1A967","label":"等待验收"},
     {"id":"report","kind":"table","at":{"x":210,"y":382},"width":296,"height":56,"cells":[["验收记录","尚未签收"]]},

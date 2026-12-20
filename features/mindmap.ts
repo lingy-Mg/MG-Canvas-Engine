@@ -245,7 +245,10 @@ export function planTopicPaste(map:MindMap,targetId:Id,trees:readonly MindMap[])
     childIds.push(rootId);
     for(const {side:_side,...source} of Object.values(tree.topics)){
       const id=ids.get(source.id)!;
+      const after=source.work?.after;
+      const previous=after&&!after.lost&&after.id===tree.id&&after.topicId?ids.get(after.topicId):undefined;
       topics[id]={...source,id,childIds:source.childIds.map(child=>ids.get(child)!),
+        ...(after?{work:{...source.work,after:previous?{id:map.id,topicId:previous}:{...after,lost:true as const}}}:{}),
         collapsed:source.collapsed&&source.childIds.length>0,...(id===rootId&&side?{side}:{})};
     }
   }

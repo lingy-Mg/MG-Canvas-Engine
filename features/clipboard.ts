@@ -1,6 +1,7 @@
 import { assertDocument, contentVersion, freezeData, objectAssetId, organization } from "../core/document.ts";
 import {groupUnit,selectionGroupOf} from "../core/flow-groups.ts";
 import {mapReferences} from "../core/interactions.ts";
+import type {Reference} from "../core/interactions.ts";
 import {getMap,planTopicPaste,selectedTopicTrees,withoutSelectedTopics} from "./mindmap.ts";
 import type {TopicRef} from "./mindmap.ts";
 import {detachEndpoints,missingTopic} from "./flow-ports.ts";
@@ -45,6 +46,20 @@ function checkedAssets(fragment:ClipboardFragment):Map<Id,AssetPayload>{
 }
 
 /** Both in-board duplication and the portable clipboard use this selection in paint order. */
+function rewire(item:BoardObject,remap:(r:Reference)=>Reference):BoardObject{
+  if(item.kind==="mindmap"){
+    let topics:Record<Id,Topic>|undefined;
+    for(const t of Object.values(item.topics)){
+      if(!t.work?.after)continue;
+      const after=remap(t.work.after);
+      if(after!==t.work.after)(topics??={...item.topics})[t.id]={...t,work:{...t.work,after}};
+    }
+    if(topics)item={...item,topics};
+  }
+  if(!item.interaction)return item;
+  const interaction=mapReferences(item.interaction,remap);
+  return interaction===item.interaction?item:{...item,interaction};
+}
 function selectionDocument(doc:BoardDocument,selected:readonly Id[],hidden?:ReadonlySet<Id>,ranges?:ReadonlyMap<Id,ReadonlySet<Id>>):BoardDocument|undefined{
   const ids=new Set(hidden?.size?selected.filter(id=>!hidden.has(id)):selected),members:Record<Id,readonly Id[]>=Object.create(null);
   if(doc.flowGroups){
@@ -102,14 +117,12 @@ function selectionDocument(doc:BoardDocument,selected:readonly Id[],hidden?:Read
   }
   if(doc.schemaVersion===9)for(const id of order){
     const item=objects[id];
-    if(!item.interaction)continue;
-    const interaction=mapReferences(item.interaction,r=>{
+    objects[id]=rewire(item,r=>{
       if(r.lost)return r;
       const host=r.topicId&&copiedTopics.has(r.id)?copiedTopics.get(r.id)!.get(r.topicId):r.id;
       if(!host||!objects[host])return {...r,lost:true};
       return host===r.id?r:{...r,id:host};
     });
-    if(interaction!==item.interaction)objects[id]={...item,interaction};
   }
   const baseVersion=contentVersion(Object.values(objects));
   return {
@@ -207,14 +220,15 @@ function cloneFragment(before:BoardDocument,source:BoardDocument,assetIds:Readon
   }
   for(const [old,id] of ids){
     const copy=remapObject(source.objects[old],id,ids,assetIds,mapTopics,delta);
-    if(!copy.interaction){objects.set(id,copy);continue;}
-    const interaction=mapReferences(copy.interaction,r=>{
+    if(source.schemaVersion!==9){objects.set(id,copy);continue;}
+    const next=rewire(copy,r=>{
       const host=ids.get(r.id),topicId=r.topicId&&mapTopics.get(r.id)?.get(r.topicId);
       if(r.lost||!host||r.topicId&&!topicId)return {...r,lost:true};
       return {...r,id:host,...(topicId?{topicId}:{})};
     });
-    const sourceTopic=interaction.sourceTopic&&mapTopics.get(old)?.get(interaction.sourceTopic);
-    objects.set(id,{...copy,interaction:sourceTopic?{...interaction,sourceTopic}:interaction});
+    const interaction=next.interaction;
+    const sourceTopic=interaction?.sourceTopic&&mapTopics.get(old)?.get(interaction.sourceTopic);
+    objects.set(id,sourceTopic&&interaction?{...next,interaction:{...interaction,sourceTopic}}:next);
   }
   const copies={objects,ids:[...ids.values()]};
   if(!source.flowGroups)return copies;

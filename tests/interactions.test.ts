@@ -3,6 +3,7 @@ import {test} from "node:test";
 import {readFileSync} from "node:fs";
 import {runScript} from "../features/interaction-script.ts";
 import {scriptInputs} from "../app/interaction-runner.ts";
+import {previewDependencies,setPredecessor,scheduleEntry} from "../features/task-dependencies.ts";
 import {encodeProjectArchive,readProjectInput} from "../platform/project-archive.ts";
 import {applyRevision,revisionBetween} from "../core/revision.ts";
 import {diffDocuments} from "../core/history.ts";
@@ -164,4 +165,34 @@ test("unrelated leaf bindings preserve draw groups, local variables and narrow t
   const before=e.doc;
   assert.equal(e.commitEdit({label:"非法",patches:[{op:"putObject",value:{...before.objects.box,interaction:{...interaction,options:["a","a"]}}}]},e.generation),false);
   assert.equal(e.doc,before);
+});
+
+test("Gantt dependencies cross maps, detect cycles and only shift on approval, preserving duration and history",()=>{
+  const e=editor(),second={id:"map-b",topicId:"root-b"},third={id:"solo"};
+  const task={...objects.box,id:third.id,interaction:{version:1 as const,kind:"task" as const,task:{}}};
+  assert(e.commitEdit({label:"新增任务",patches:[{op:"putObject",value:mixed.objects["map-b"]},{op:"putObject",value:task}]},e.generation));
+  assert(send(e,write("date","2028-02-27"),write("endDate","2028-02-29"),
+    write("date","2028-02-28",second),write("duration","2",second),write("date","2028-03-01",third)));
+  const link=(item:Reference,previous:Reference,gap=0)=>e.commitEdit({label:"设置前置",
+    patches:[{op:"putObject",value:setPredecessor(lookup(e.doc),item,previous,gap)}]},e.generation);
+  assert(link(second,target,1));assert(link(third,second));
+  assert.throws(()=>link(target,third),/循环/);
+  assert.throws(()=>link(target,target),/循环/);
+  assert.throws(()=>link(third,second,-2),/间隔/);
+  assert(Object.isFrozen(scheduleEntry(lookup(e.doc),second)!.after));
+  const before=e.doc,plan=previewDependencies(lookup(e.doc),[third,target,second]);
+  assert.equal(plan.changes.length,2);assert.equal(e.doc,before);
+  assert.equal(previewDependencies(lookup(e.doc),[second]).missing,1);
+  assert(send(e,...plan.writes));
+  assert.equal(read(e,"date",second),"2028-03-02");
+  assert.equal(read(e,"endDate",second),"2028-03-03");
+  assert.equal(read(e,"date",third),"2028-03-04");assert.equal(read(e,"endDate",third),"");
+  assert.equal(previewDependencies(lookup(e.doc),[target,second,third]).changes.length,0);
+  e.undo();assert.equal(e.doc,before);
+  const vault=new AssetVault(),copy=captureClipboard(e.doc,[second.id,third.id],vault)!;
+  assert(pasteClipboard(e,vault,copy));
+  const rows=e.selectedIds.map(id=>e.doc.objects[id]),map=rows.find(row=>row.kind==="mindmap") as MindMap;
+  assert.equal(map.topics[map.rootId].work?.after?.lost,true);
+  const after=rows.find(row=>row.kind==="shape")!.interaction!.task!.after;
+  assert.deepEqual(after,{id:map.id,topicId:map.rootId});
 });

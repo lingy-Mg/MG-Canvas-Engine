@@ -185,6 +185,15 @@ def demo(browser, url):
     page.keyboard.press("Control+z")
     assert objects()["report"]["cells"][0][1]["text"] == "尚未签收"
     assert objects()["result"]["label"] == "等待验收"
+    page.locator(".mi-bar").get_by_role("button", name="甘特图").click()
+    panel.get_by_label("设备联调 · 结束日").fill("2026-12-20")
+    assert objects()["project"]["topics"]["acceptance"]["date"] == "2026-12-19"
+    panel.get_by_role("button", name="检查依赖").click()
+    expect(panel).to_contain_text("2026-12-21 至 2026-12-23")
+    panel.get_by_role("button", name="确认顺延").click()
+    assert objects()["project"]["topics"]["acceptance"]["date"] == "2026-12-21"
+    panel.get_by_role("button", name="撤销").click()
+    assert objects()["project"]["topics"]["acceptance"]["date"] == "2026-12-19"
     page.close()
     print("OK example with dropdown, conditional writes, script guard, table and atomic undo")
 

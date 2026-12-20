@@ -34,7 +34,7 @@ export function taskEdit(before:MindMap,input:MindMap,extended=false):MindMap|un
     if(old.completed===completed&&old.date===date&&old.endDate===endDate&&old.work===work)continue;
     const {completed:_done,date:_start,endDate:_end,...base}=old;
     (result??={...before.topics})[id]=Object.freeze({...base,...(completed===undefined?{}:{completed}),
-      ...(work?{work:old.work===work?work:Object.freeze({...work})}:{}),
+      ...(work?{work:old.work===work?work:Object.freeze({...work,...(work.after?{after:Object.freeze({...work.after})}:{})})}:{}),
       ...(date===undefined?{}:{date}),...(endDate===undefined?{}:{endDate})});
   }
   if(!result)return before;
