@@ -7,6 +7,10 @@ import type {Lookup} from "./interaction-values.ts";
 import type {Write} from "./interaction-edits.ts";
 import {entry,replaceEntry} from "./interaction-entries.ts";
 
+export function describeLinks(get:Lookup,links:readonly CellLink[]){
+  const tasks=new Set(links.map(l=>readField(get,l.task,"text")?.slice(0,60)||l.task.topicId||l.task.id));
+  return links.map(l=>cellLocation(get,l.cell)).join("、")+" · "+[...tasks].join("、");
+}
 export type MappedField=CellLink["field"];
 export function linkField(name:string):MappedField{
   const field=mappedFields.find(f=>f===name);
@@ -131,11 +135,11 @@ export class TaskLinks{
       let parsed:string;
       try{parsed=parseCell(link,text);}
       catch(error){throw new Error(cellLocation(get,cell)+" · "+(error as Error).message);}
-      if(value!==readField(base,task,field)&&parsed!==value)throw new Error("单元格和任务字段同时修改且结果冲突 · "+field);
+      if(value!==readField(base,task,field)&&parsed!==value)throw new Error("单元格和任务字段同时修改且结果冲突 · "+field+" · "+describeLinks(get,[link]));
       if(!available(task.id)||!available(cell.id))throw new Error("表格绑定目标已锁定或隐藏");
       edited.add(reader);
       const key=referenceKey(task)+"/"+field,other=incoming.get(key);
-      if(other&&other.value!==parsed)throw new Error("同一字段存在冲突写入 · "+field);
+      if(other&&other.value!==parsed)throw new Error("同一字段存在冲突写入 · "+field+" · "+describeLinks(get,[...edited].filter(r=>r.link.field===field&&referenceKey(r.link.task)===referenceKey(task)).slice(-8).map(r=>r.link)));
       if(value!==parsed)incoming.set(key,{target:task,field,value:parsed});
       if(incoming.size>256)throw new Error("整次联动写入超过 256 个字段上限");
     };
@@ -143,7 +147,7 @@ export class TaskLinks{
     if(incoming.size){
       try{apply([...incoming.values()]);}
       catch(error){
-        throw new Error((error as Error).message+" · "+[...edited].slice(0,8).map(r=>cellLocation(get,r.link.cell)).join("、"));
+        throw new Error((error as Error).message+" · "+describeLinks(get,[...edited].slice(0,8).map(r=>r.link)));
       }
       for(const w of incoming.values())dirty.add(w.target.id);
     }

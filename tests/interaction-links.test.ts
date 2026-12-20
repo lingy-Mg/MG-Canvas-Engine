@@ -196,6 +196,6 @@ test("conflicting completion and progress show both cell addresses without publi
   const e=open(),progress={...cell,col:0};bind(e);bind(e,{cell:progress,field:"progress"});
   run(e,{target:cell,field:"text",value:"已完成"},{target:progress,field:"text",value:"30"});
   const before=e.doc;
-  assert.throws(()=>reconcile(lookup(e.doc),()=>true,new Map(grid(e).interaction!.links!.map(l=>[l,"cell"]))),/冲突.*B1.*A1/);
+  assert.throws(()=>reconcile(lookup(e.doc),()=>true,new Map(grid(e).interaction!.links!.map(l=>[l,"cell"]))),/冲突.*B1.*A1.*现场验收/);
   assert.equal(e.doc,before);
 });

@@ -101,6 +101,8 @@ export const catalog={
   "table.find":spec("@列,内容","按唯一值查找行","ref"),
   "table.sort":spec("@列,方向,保留表头?","整行排序 asc 或 desc"),
   "table.bind":spec("@单元格,@任务,字段,双向?","绑定单元格与任务字段"),
+  "table.pull":spec("@范围","用绑定任务刷新范围内的差异"),
+  "table.push":spec("@范围","用范围内的差异回写任务，只接受双向绑定"),
   "table.unbind":spec("@单元格,还原?","解除绑定，可还原原文"),
   "table.tasks":spec("@起始格,@父主题,末行?","按标题列生成缺少的子任务"),
   "table.generate":spec("@起始格,@样板图形,x,y,末行?","按行套用图形样式"),

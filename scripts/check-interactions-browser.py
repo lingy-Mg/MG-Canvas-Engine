@@ -689,7 +689,7 @@ def reconcile_table(browser, url):
     print("OK reconcile offline cell and task with one undo")
 
 
-def table_bindings(browser, url):
+def table_bindings(browser, url, cleanup=False):
     page = browser.new_page(viewport={"width": 1420, "height": 900})
     page.set_default_timeout(5000)
     errors, workers = [], []
@@ -707,6 +707,11 @@ def table_bindings(browser, url):
     script = objects["handover"]["interaction"]
     script.update(version=2, retain="reuse", script='let node = shape.create("回执", 120, 620)\n'
                   'cell.set(cell, "已完成")\ncontent.set(node, "已送审")')
+    if cleanup:
+        for entry, code in [("handover", "table.append(grid)\nlet first = table.cell(grid, 1, 1)\ntable.nodes(first, 800, 620, 1)"),
+                            ("again", "let first = table.row(grid, 1)\nrow.remove(first)")]:
+            objects[entry]["interaction"] = dict(version=2,kind="button",command="script",
+                                                  aliases={"grid":{"id":"report"}},script=code)
     page.locator("#project-picker").set_input_files({
         "name": "bindings.mgcanvas", "mimeType": "application/json", "buffer": json.dumps(seed).encode(),
     })
@@ -731,6 +736,28 @@ def table_bindings(browser, url):
 
     cold = len(workers)
     page.locator("#tool-interactions").click()
+    if cleanup:
+        panel.get_by_role("button", name="进入交互", exact=True).click()
+        for entry in ("handover", "again"):
+            click(entry)
+            panel.get_by_role("button", name="确认应用").click()
+        assert item("report")["interaction"]["links"][0]["cell"]["lost"]
+        page.locator(".mi-bar").get_by_role("button", name="退出交互").click()
+        page.locator("#tool-interactions").click()
+        panel.get_by_role("button", name="表格绑定", exact=True).click()
+        panel.get_by_role("button", name="清理失效绑定").click()
+        option = panel.get_by_role("checkbox", name="同时移除", exact=False)
+        expect(option).not_to_be_checked()
+        option.check()
+        panel.get_by_role("button", name="确认清理").click()
+        expect(panel).to_have_count(0)
+        assert not item("report").get("interaction", {}).get("links")
+        page.keyboard.press("Control+z")
+        assert item("report")["interaction"]["links"][0]["cell"]["lost"]
+        assert not errors, errors
+        page.close()
+        print("OK explicit generated node cleanup and undo")
+        return
     panel.get_by_role("button", name="脚本手册", exact=True).click()
     panel.get_by_text("阅读完整离线手册").click()
     expect(panel.locator(".mi-manual")).to_contain_text("扩展脚本")
@@ -813,6 +840,7 @@ if __name__ == "__main__":
         large_gantt(browser, url)
         demo(browser, url)
         table_bindings(browser, url)
+        table_bindings(browser, url, cleanup=True)
         table_example(browser, url)
         table_example(browser, url, unlink=True)
         reconcile_table(browser, url)

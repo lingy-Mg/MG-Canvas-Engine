@@ -5,7 +5,7 @@ import {address,bindCell} from "../core/binding-keys.ts";
 import {referenceKey} from "./interaction-dependencies.ts";
 import {readField,cellLocation} from "./interaction-values.ts";
 import type {Lookup} from "./interaction-values.ts";
-import {linkField,mapping,parseCell,display,withMappings} from "./interaction-links.ts";
+import {describeLinks,linkField,mapping,parseCell,display,withMappings} from "./interaction-links.ts";
 import type {MappedField} from "./interaction-links.ts";
 import {applyWrites} from "./interaction-edits.ts";
 import type {Write} from "./interaction-edits.ts";
@@ -26,7 +26,8 @@ export function planRecords(base:Lookup,available:(id:string)=>boolean,request:R
   const table=owner.kind==="table"?owner:undefined,pos=table&&address(table,cell);
   const previous=owner.interaction?.links??[],links=new Map(previous.map(l=>[referenceKey(l.cell),l]));
   const both=mode==="both"||mode==="push",temporary=mode==="import"||mode==="export";
-  let units=0,reads=0;
+  let units=0,reads=0,reused=0,empty=0,changed=0;
+  const generated:CellLink[]=[];
   const budget=(n=1)=>{if((units+=n)>64)bad("单次最多生成 64 条记录，请缩小范围");};
   function bind(ref:Reference,target:Reference,f:MappedField){
     if(changes.length>=256)bad("单次最多绑定 256 格，请缩小范围");
@@ -79,7 +80,7 @@ export function planRecords(base:Lookup,available:(id:string)=>boolean,request:R
       const children=map.topics[target.topicId].childIds;
       if(children.length>10000)bad("检查任务超过 10000 项");
       const missing=children.map(topicId=>({id:map.id,topicId})).filter(r=>!existing.has(referenceKey(r)));
-      reads=children.length;
+      reads=children.length;reused=children.length-missing.length;
       if(missing.length){
         budget(missing.length);
         const t=editTableAxis(table,"row",table.cells.length,false,missing.length)??bad("追加后超出表格上限");
@@ -104,6 +105,8 @@ export function planRecords(base:Lookup,available:(id:string)=>boolean,request:R
       const rows=request.rows??Array.from({length:end-pos.row+1},(_,i)=>pos.row+i);
       if(!rows.length||rows.length>table.cells.length||new Set(rows).size!==rows.length||rows.some(r=>!Number.isInteger(r)||!table.cells[r]))
         bad("无效的表格记录范围");
+      const children=action==="tasks"&&map?.kind==="mindmap"&&target?.topicId?map.topics[target.topicId]?.childIds:undefined;
+      let childSet:Set<string>|undefined;
       for(const [offset,i] of rows.entries()){
         const ref=bindCell(table,i,pos.col),text=table.cells[i][pos.col].text,prior=links.get(referenceKey(ref));
         reads++;
@@ -121,11 +124,21 @@ export function planRecords(base:Lookup,available:(id:string)=>boolean,request:R
           if(!source||source.lost)throw new Error("第 "+(i+1)+" 行的任务未绑定、缺失或重名");
           bind(ref,source,field);continue;
         }
-        if(!text.trim())continue;
         if(prior){
-          if(prior.task.lost||prior.cell.lost)bad("请先修复第 "+(i+1)+" 行的绑定");
+          const value=readField(get,prior.task,"text");
+          if(prior.task.lost||prior.cell.lost||value===undefined)throw new Error("请先修复第 "+(i+1)+" 行的绑定");
+          if(children&&!childSet){
+            if((reads+=children.length)>10000)bad("检查任务超过 10000 项");
+            childSet=new Set(children);
+          }
+          if(prior.field!=="text"||(action==="nodes"?get(prior.task.id)?.kind!=="shape":
+            prior.task.id!==target?.id||!prior.task.topicId||!childSet?.has(prior.task.topicId)))
+            bad("第 "+(i+1)+" 行已有其他用途的绑定，请先核对或改绑");
+          reused++;
+          if(text!==value)changed++;
           continue;
         }
+        if(!text.trim()){empty++;continue;}
         budget();
         if(action==="nodes"){
           const sample=request.template,origin=sample&&get(sample.id);
@@ -144,13 +157,14 @@ export function planRecords(base:Lookup,available:(id:string)=>boolean,request:R
           staged.set(current.id,withTopicInput(plan.map,topicId,text,true));created.push(topicId);
           bind(ref,{id:current.id,topicId},"text");
         }
+        if(!temporary)generated.push(changes.at(-1)!);
       }
     }
   }
   if(reads>10000)bad("检查记录超过 10000 项");
   for(const [id,item] of applyWrites(get,writes))staged.set(id,item);
   if(!temporary&&changes.length&&action!=="refresh")staged.set(cell.id,withMappings(get(cell.id)!,[...links.values()]));
-  return {staged,writes,changes,units,reads,created};
+  return {staged,writes,changes,units,reads,created,reused,empty,changed,generated};
 }
 
 export function recordRequest(name:import("./interaction-catalog.ts").Operation,a:import("./interaction-table.ts").ScriptArgs):RecordRequest|undefined{
@@ -207,7 +221,7 @@ export function reconcile(get:Lookup,available:(id:string)=>boolean,choices:Read
   }
   let staged:Map<string,BoardObject>;
   try{staged=applyWrites(get,inputs);}
-  catch(error){throw new Error((error as Error).message+" · "+selected.filter(([,c])=>c==="cell").slice(0,10).map(([l])=>cellLocation(get,l.cell)).join("、"));}
+  catch(error){throw new Error((error as Error).message+" · "+describeLinks(get,selected.filter(([,c])=>c==="cell").slice(0,10).map(([l])=>l)));}
   const after:Lookup=id=>staged.get(id)??get(id);
   for(const [l,choice] of selected){
     const value=readField(after,l.task,l.field)??bad("目标字段失效");
@@ -218,5 +232,5 @@ export function reconcile(get:Lookup,available:(id:string)=>boolean,choices:Read
   }
   if(inputs.length+outputs.length>256)bad("核对结果超过 256 个字段，请缩小范围");
   for(const [id,item] of applyWrites(after,outputs))staged.set(id,item);
-  return {staged,changes,units:0};
+  return {staged,changes,units:0,fields:inputs.length+outputs.length,inputs};
 }

@@ -248,6 +248,9 @@ table.connect(pending)
 
 ### 表格校验、选项与尺寸
 
+- `table.pull(block)` 按任务当前值刷新范围内的绑定格。`table.push(block)` 把差异写回任务，只接受双向绑定。两者使用实际成员，可以传单格、行、列、选区或筛选结果。遇到失效目标、受保护的目标或状态与进度矛盾，整笔操作会停止。字段写入在脚本结束时生效。要先改表再推送，请使用 `range.fill`。
+- 重复生成时，已有标题绑定只在目标类型和父任务匹配时复用。预演会列出复用数、值不同的数量和跳过的空行。不同的旧标题不会被自动覆盖，可以在「表格绑定」核对差异。失效项须另行清理。
+
 - `table.matchBy(status, root, 1, "note", "status", true)` 用第一列工单号匹配直接子主题的整条备注。也可用 `id`、`text`、`tags`。保留前导零，空键或重复键会中止。只有在界面中明确勾选时才会允许多行匹配同一任务。
 - 将同一列的多个单元格保存为命名引用，`range.pick(first, third)` 可反复取同一组固定成员，支持 1 至 8 格。动态矩形用 `range.between`，本次草稿内固定任意一块选区用 `range.fixed`。
 - `range.check(block, "unique")` 检查非空且唯一。还可用 required、integer、number、progress、date、status、boolean。枚举写成 `range.check(block, "enum", "待办|验收")`。检查发生在调用处，失败显示行列并中止整笔操作。

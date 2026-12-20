@@ -1,3 +1,4 @@
+import {cleanup,rememberGenerated,staleMapping} from "../features/interaction-cleanup.ts";
 import {bindCell} from "../core/binding-keys.ts";
 import {rangeEdges} from "../features/table.ts";
 import {display} from "../features/interaction-links.ts";
@@ -71,7 +72,39 @@ export function tableLinks(host:Host,enable:(auto:boolean)=>void,origin?:Referen
     }
   }
   const available=(id:string)=>!e.isLocked(id)&&!e.isHidden(id);
-  if(saved.length){render();d.body.append(row(btn("核对表格与任务差异",compare),counter,back,next),rows);}
+  if(saved.length){render();d.body.append(row(btn("核对表格与任务差异",compare),btn("清理失效绑定",reviewBroken),counter,back,next),rows);}
+  function reviewBroken(){
+    if(doc!==e.doc)return d.error("画板已更新，请重新打开");
+    try{
+      const broken:CellLink[]=[];
+      for(const l of saved){
+        if(available(l.cell.id)&&staleMapping(doc,l))broken.push(l);
+        if(broken.length===20)break;
+      }
+      if(!broken.length)return d.error("没有可清理的失效绑定");
+      const review=cleanup(doc,broken,available),selected=new Set<CellLink>();
+      const p=dialog(host,"清理失效绑定"),labels=el("div","","mi-block"),summary=el("p");
+      const refresh=()=>{summary.textContent="解除 "+broken.length+" 个失效绑定 · 同时移除 "+selected.size+" 个生成结果";};
+      for(const l of broken){
+        const title=cellLocation(get,l.cell)+" · "+names[l.field]+" · "+caption(l.task);
+        if(review.eligible.includes(l)){
+          const check=input("","checkbox");
+          check.onchange=()=>{if(check.checked)selected.add(l);else selected.delete(l);refresh();};
+          labels.append(labelled("同时移除 "+title,check));
+        }else labels.append(el("div",title+" · 只解除绑定"));
+      }
+      refresh();
+      p.body.append(el("p","每次列出最多 20 个失效绑定。默认保留原有内容。仅本次打开后生成、未修改且无连线的结果提供移除选项。"),labels,summary);
+      p.foot.append(btn("取消",p.close),btn("确认清理",()=>{
+        try{
+          if(doc!==e.doc)throw new Error("画板已更新，请重新预演");
+          const plan=e.prepareConfirmation(review.plan(host.native,selected));
+          if(plan.losses?.length)throw new Error("仍有其他绑定使用这些对象，请仅解除失效绑定");
+          plan.commit();p.close();d.close();host.notify("已清理失效绑定，可一次撤销");
+        }catch(error){p.error(error);}
+      },"primary"));
+    }catch(error){d.error(error);}
+  }
   function compare(){
     if(doc!==e.doc)return d.error("画板已更新，请重新打开");
     const conflicts=differences(get,saved.filter(l=>!e.isHidden(l.task.id)));
@@ -112,10 +145,13 @@ export function tableLinks(host:Host,enable:(auto:boolean)=>void,origin?:Referen
   function preview(request:RecordRequest){
     try{
       if(doc!==e.doc)throw new Error("画板已更新，请重新打开");
-      showPlan(planRecords(get,available,request));
+      const result=planRecords(get,available,request);
+      if(!result.staged.size&&(result.reused||result.empty))
+        return d.error("没有新增 · 复用 "+result.reused+" · 值不同 "+result.changed+" · 跳过空行 "+result.empty+"。有差异时可核对表格与任务。");
+      showPlan(result);
     }catch(error){d.error(error);}
   }
-  function showPlan(result:ReturnType<typeof reconcile>,close?:()=>void){
+  function showPlan(result:ReturnType<typeof reconcile>|ReturnType<typeof planRecords>,close?:()=>void){
       const patches=Array.from(result.staged.values(),value=>({op:"putObject" as const,value}));
       if(!patches.length)throw new Error("没有需要更新的记录");
       const prepared=e.prepareConfirmation({label:"表格绑定",patches});
@@ -136,9 +172,14 @@ export function tableLinks(host:Host,enable:(auto:boolean)=>void,origin?:Referen
         }
       }
       show();
-      p.body.append(el("p",result.changes.length+" 个单元格 · 新增 "+result.units+" 项"),items,row(prev,more));
+      const detail="reused" in result&&(result.reused||result.empty)?" · 复用 "+result.reused+" · 值不同 "+result.changed+" · 跳过空行 "+result.empty:"";
+      p.body.append(el("p",result.changes.length+" 个单元格 · 新增 "+result.units+" 项"+detail),items,row(prev,more));
       const confirm=(start:boolean)=>{
-        try{prepared.commit();p.close();close?.();d.close();if(start)enable(true);else host.notify("已应用表格绑定");}
+        try{
+          prepared.commit();
+          if("generated" in result&&result.generated.length)rememberGenerated(doc,prepared.after,result.generated);
+          p.close();close?.();d.close();if(start)enable(true);else host.notify("已应用表格绑定");
+        }
         catch(error){p.error(error);}
       };
       p.foot.append(btn("返回",p.close),btn("确认应用",()=>confirm(false)),btn("应用并开启自动联动",()=>confirm(true),"primary"));

@@ -7,9 +7,10 @@ import {decodeProject,encodeProject} from "../platform/project.ts";
 import {encodeProjectArchive,readProjectInput} from "../platform/project-archive.ts";
 import {planBoardOperations} from "../features/board-commands.ts";
 import {compileScript} from "../features/interaction-script.ts";
-import {activateProgram,contextFor} from "../features/interaction-programs.ts";
+import {activateProgram,contextFor,scriptInputs} from "../features/interaction-programs.ts";
 import {transactionFor,watchRules,lookup,choices,controlWrites} from "../features/interaction-edits.ts";
 import type {PlanningOptions} from "../features/interaction-planner.ts";
+import {cleanup,rememberGenerated,staleMapping} from "../features/interaction-cleanup.ts";
 import {planCommands} from "../features/interaction-planner.ts";
 import type {Interaction} from "../core/interactions.ts";
 
@@ -567,4 +568,66 @@ let b = table.cell(t, 3, 2)
 let pick = range.pick(a, b)
 view.range(pick)`);
   assert.throws(()=>plan(e),/连续/);
+});
+
+test("cleanup only owns unchanged local creations, never a saved or imported ID",()=>{
+  for(const nodes of [true,false]){
+    const e=demo();
+    configure(e,"table.append(grid)\n"+(nodes?"table.nodes(record, 600, 40, 1)":"table.tasks(record, root, 1)"),
+      {aliases:{record,grid,root:{id:"project",topicId:"root"}}});
+    const initial=e.doc,created=plan(e);created.commit();
+    assert.equal(created.generated.length,1);
+    rememberGenerated(initial,e.doc,created.generated);
+    const original=created.generated[0].task;
+    configure(e,'let r = table.row(grid, 1)\nrow.remove(r)');
+    plan(e).commit();
+    const before=e.doc,links=before.objects.report.interaction!.links!;
+    assert.ok(staleMapping(before,links[0]));
+    const review=cleanup(before,links,()=>true);
+    assert.equal(review.eligible.length,1);
+    assert.throws(()=>cleanup(before,links,()=>false),/锁定/);
+    const restored=decodeProject(encodeProject(before,new AssetVault())).document;
+    assert.equal(cleanup(restored,restored.objects.report.interaction!.links!,()=>true).eligible.length,0);
+    const native=(tx:Parameters<typeof planBoardOperations>[1],ops:readonly unknown[])=>planBoardOperations(e,tx,ops);
+    const only=e.prepareConfirmation(review.plan(native,new Set()));
+    assert.ok(only.after.objects[original.id]);assert.equal(only.after.objects.report.interaction?.links,undefined);
+    const run=e.prepareConfirmation(review.plan(native,new Set(review.eligible)));
+    assert.equal(e.doc,before);assert.equal(run.losses,undefined);
+    run.commit();
+    if(nodes)assert.equal(e.doc.objects[original.id],undefined);
+    else{
+      const map=e.doc.objects.project;
+      assert.ok(map.kind==="mindmap"&&!map.topics[original.topicId!]);
+    }
+    e.undo();assert.equal(e.doc,before);
+    const changed=transactionFor(lookup(before),[{target:original,field:"text",value:"手动修改"}]);
+    assert.ok(e.commitEdit(changed,e.generation));
+    assert.equal(cleanup(e.doc,e.doc.objects.report.interaction!.links!,()=>true).eligible.length,0);
+  }
+});
+
+test("bound range pull and push are explicit, reject read-only input, and preserve untouched cells",()=>{
+  const e=demo();
+  configure(e,'table.bind(record, task, "status", true)');plan(e).commit();
+  configure(e,'range.fill(record, "阻塞")\ntable.push(record)');
+  const before=e.doc,push=plan(e);assert.equal(e.doc,before);push.commit();
+  assert.equal(scriptInputs(lookup(e.doc),{task}).task.status,"blocked");
+  e.undo();assert.equal(e.doc,before);
+  configure(e,'table.bind(record, task, "status", false)');plan(e).commit();
+  configure(e,'range.fill(record, "已完成")\ntable.push(record)');
+  assert.throws(()=>plan(e),/只读/);
+  configure(e,'range.fill(grid, "离线")\ntable.pull(record)');plan(e).commit();
+  const sheet=e.doc.objects.report;
+  assert.ok(sheet.kind==="table"&&sheet.cells[0][1].text==="进行中"&&sheet.cells[0][0].text==="离线");
+});
+
+test("batch generation distinguishes reusable titles and rejects unrelated bindings",()=>{
+  const e=demo();
+  configure(e,'table.nodes(record, 400, 200)');plan(e).commit();
+  const preview=plan(e);
+  assert.ok(preview.details.some(line=>line.includes("复用 1")));
+  assert.equal(preview.generated.length,0);
+  configure(e,'table.bind(record, task, "status", true)');plan(e).commit();
+  configure(e,'table.nodes(record, 400, 200)');
+  assert.throws(()=>plan(e),/其他用途/);
 });

@@ -3,6 +3,7 @@ import {compileExtended} from "./interaction-runner.ts";
 import {planCommands} from "../features/interaction-planner.ts";
 import {cellLocation} from "../features/interaction-values.ts";
 import {address} from "../core/binding-keys.ts";
+import {rememberGenerated} from "../features/interaction-cleanup.ts";
 import {TaskLinks} from "../features/interaction-links.ts";
 import {Dependencies} from "../features/interaction-dependencies.ts";
 import type {Transaction} from "../core/history.ts";
@@ -155,7 +156,9 @@ function mount(host:Host){
                   const next=after.objects[id]?.interaction;
                   if(next?.links!==doc.objects[id]?.interaction?.links)liveLinks.approve(id,next);
                 }
-                confirmed.commit();d.close();
+                confirmed.commit();
+                if(staged.generated.length)rememberGenerated(doc,after,staged.generated);
+                d.close();
                 if(staged.request){
                   const {action,attachment}=staged.request;
                   stop();

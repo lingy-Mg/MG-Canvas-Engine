@@ -7,7 +7,7 @@ import {allocateId} from "../core/id.ts";
 import type {BoardDocument,BoardObject,Connector} from "../core/document.ts";
 import {flowGroupOf,groupUnit} from "../core/flow-groups.ts";
 import type {Transaction} from "../core/history.ts";
-import type {Interaction,Reference} from "../core/interactions.ts";
+import type {CellLink,Interaction,Reference} from "../core/interactions.ts";
 import {drawingEdit,port,wrapSection} from "./interaction-drawing.ts";
 import {shapePreset,newConnector,withFlowNodeLabel,free,DEFAULT_FLOW_ROUTE} from "./flow.ts";
 import {documentEdit,fromDocument,toCard} from "./interaction-document.ts";
@@ -22,15 +22,15 @@ import {entry,ownerId,replaceEntry,topicOf} from "./interaction-entries.ts";
 import {scriptInputs,bindingsOf,contextFor} from "./interaction-programs.ts";
 import {runProgram} from "./interaction-script.ts";
 import type {Program,Inputs,CommandArg,Scalar,Runtime} from "./interaction-script.ts";
-import {blankTable,gridCommand,recordRows,bounds} from "./interaction-table.ts";
+import {blankTable,gridCommand,recordRows,bounds,members} from "./interaction-table.ts";
 import type {Handle,ScriptArgs} from "./interaction-table.ts";
-import {planRecords,recordRequest} from "./interaction-records.ts";
+import {planRecords,recordRequest,reconcile,differences} from "./interaction-records.ts";
 import {TaskLinks} from "./interaction-links.ts";
 import {referenceKey} from "./interaction-dependencies.ts";
 import {catalog,isCreation,isQuery,checkScope} from "./interaction-catalog.ts";
 export type BoardPlanner=(prior:Transaction,operations:readonly unknown[])=>Transaction;
 export type ViewIntent={name:string;ref:Reference;range?:ReturnType<typeof bounds>};
-export type ScriptPlan={request?:HostRequest;tx:Transaction;writes:Write[];rangeWrites:Write[];details:string[];views:ViewIntent[];units:number;reads:number;fields:number};
+export type ScriptPlan={request?:HostRequest;tx:Transaction;generated:CellLink[];writes:Write[];rangeWrites:Write[];details:string[];views:ViewIntent[];units:number;reads:number;fields:number};
 const fail=(msg:string):never=>{throw new Error(msg);};
 const safeNum=(x:CommandArg)=>typeof x==="number"&&Number.isSafeInteger(x)?x:fail("需要整数");
 function params(args:CommandArg[],handles:Map<string,Handle>):ScriptArgs{
@@ -79,7 +79,7 @@ export function planCommands(doc:BoardDocument,key:string,c:Interaction,program:
   const items=new Map<string,BoardObject>(),removed=new Set<string>(),created=new Set<string>();
   const get=(id:string)=>removed.has(id)?undefined:items.get(id)??base(id);
   const handles=new Map<string,Handle>(),outputs={...c.outputs},views:ViewIntent[]=[],details:string[]=[],ops:unknown[]=[];
-  const writes:Write[]=[],touched=new Set<string>();
+  const generated:CellLink[]=[],reconciled:Write[]=[],writes:Write[]=[],touched=new Set<string>();
   let reads=0,fields=0,units=0,changedOutput=false;
   let currentLine=0;
   const rangeEdits=new Map<string,{ref:Reference;line:number}>(),writeLines=new Map<Write,number>();
@@ -228,6 +228,21 @@ export function planCommands(doc:BoardDocument,key:string,c:Interaction,program:
       if(!target)throw new Error("单元格没有绑定目标");
       access(target);return {ref:target};
     }
+    if(name==="table.pull"||name==="table.push"){
+      if(item.kind!=="table")throw new Error("请选择表格区域");
+      const scope=members(item,first),rows=new Set(scope.rows.map(i=>item.bindingKeys?.rows[i]??i));
+      const cols=new Set(scope.cols.map(i=>item.bindingKeys?.cols[i]??i)),links=item.interaction?.links??[];
+      touch(links.length);
+      const selected=links.filter(l=>rows.has(l.cell.row!)&&cols.has(l.cell.col!));
+      if(selected.some(l=>l.cell.lost||l.task.lost||!created.has(l.task.id)&&!available(l.task.id)))fail("请先修复范围内失效、隐藏或锁定的绑定");
+      const dirty=differences(get,selected);
+      const batch=reconcile(get,id=>created.has(id)||available(id),new Map(dirty.map(l=>[l,name==="table.pull"?"task":"cell"])));
+      touch(0,batch.fields);reconciled.push(...batch.inputs);
+      for(const l of dirty)record(l.cell);
+      for(const value of batch.staged.values())put(value);
+      details.push("范围内 "+selected.length+" 个绑定 · 核对 "+dirty.length+" 个差异");
+      return;
+    }
     const requestForRecords=recordRequest(name,a);
     if(requestForRecords){
       if(item.kind==="table"&&["tasks","nodes","column","match"].includes(requestForRecords.action)){
@@ -243,7 +258,9 @@ export function planCommands(doc:BoardDocument,key:string,c:Interaction,program:
       if(!refs)bindings.set(id,refs=new Set());
       for(const change of op.changes)refs.add(referenceKey(change.cell));
       for(const row of op.staged.values())if(!get(row.id))create(row);else put(row);
-      details.push("涉及 "+op.changes.length+" 个单元格 · 新增 "+op.units+" 项");
+      generated.push(...op.generated);
+      details.push("涉及 "+op.changes.length+" 个单元格 · 新增 "+op.units+" 项"+
+        (op.reused||op.empty?" · 复用 "+op.reused+" · 值不同 "+op.changed+" · 跳过空行 "+op.empty:""));
       return;
     }
     if(tableOp.test(name)){
@@ -484,10 +501,10 @@ export function planCommands(doc:BoardDocument,key:string,c:Interaction,program:
   if(tx.patches.length>256||units>(automatic?8:64))throw new Error("本次操作影响的对象过多");
   if(!automatic)countWrites(tx,writes,fields-writes.length);
   // For preview only. These edits are already in the private draft and must never be replayed as writes.
-  const rangeWrites:Write[]=[];
+  const rangeWrites:Write[]=[...reconciled];
   for(const {ref} of rangeEdits.values()){
     const value=readField(get,ref,"text");
     if(value!==undefined&&value!==readField(base,ref,"text"))rangeWrites.push({target:ref,field:"text",value});
   }
-  return {tx,writes,rangeWrites,details,views,units,reads,fields,request};
+  return {tx,generated,writes,rangeWrites,details,views,units,reads,fields,request};
 }
