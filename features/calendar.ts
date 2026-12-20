@@ -1,6 +1,6 @@
 import {calendarDate,calendarDay} from "../core/calendar-date.ts";
 import {MAX_DAY_TEXT,validMonth,type CalendarObject} from "../core/calendar.ts";
-import {gridPoint,worldToLocal,type Point} from "../core/geometry.ts";
+import {gridPoint,worldToLocal,localToWorld,type Point} from "../core/geometry.ts";
 import {allocateId} from "../core/id.ts";
 
 export const initialCalendarBox={width:840,height:620};
@@ -44,13 +44,17 @@ export function calendarGrid(item:CalendarObject){
   });
   return {lead,count,rows,unit,head,top,cw,rh,step,start,title,cells};
 }
+export function calendarCell(item:CalendarObject,day:string){
+  const {cw,rh,cells}=calendarGrid(item),cell=cells.find(c=>c.day===day);
+  if(cell)return {at:localToWorld(cell,item),width:cw,height:rh,rotation:item.rotation};
+}
 export function calendarHit(item:CalendarObject,point:Point){
   const {x,y}=worldToLocal(point,item);
   if(x<0||y<0||x>=item.width||y>=item.height)return;
   const {head,top,step,start,cw,rh,cells,lead}=calendarGrid(item);
   if(y<head&&x>=start){
-    const target=x<start+step*1.6?localDay().slice(0,7):shiftMonth(item.month,x<start+step*2.6?-1:1);
-    return {month:target};
+    if(x<start+step*1.6)return {month:localDay().slice(0,7),today:true};
+    return {month:shiftMonth(item.month,x<start+step*2.6?-1:1)};
   }
   if(y<top)return;
   const cell=cells[Math.floor((y-top)/rh)*7+Math.floor(x/cw)-lead];

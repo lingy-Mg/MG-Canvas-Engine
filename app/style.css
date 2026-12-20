@@ -1407,20 +1407,44 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
   background:var(--soft);color:var(--accent-ink)
 }
 #calendar-editor{
-  z-index:20;box-sizing:border-box;width:min(308px,calc(100vw - 16px));padding:14px;overflow:auto;overscroll-behavior:contain
+  z-index:20;box-sizing:border-box;width:min(376px,calc(100vw - 16px));padding:12px;overflow:auto;overscroll-behavior:contain;
+  font-size:13px
 }
-#calendar-editor h3{margin:0 0 10px;color:var(--head);font-size:15px}
-#calendar-editor textarea{
+#calendar-editor h3{margin:0;min-width:0;font-size:14px}
+#calendar-editor :is(textarea,input:not([type=checkbox]),select){
   width:100%;box-sizing:border-box;display:block;padding:8px 10px;border:1px solid var(--line);border-radius:6px;
-  background:var(--well);color:var(--text);font:inherit;font-size:14px;line-height:1.6;resize:none;user-select:text
+  min-width:0;background:var(--well);color:var(--text);font:inherit;font-size:14px;line-height:1.6;resize:none;user-select:text
 }
-#calendar-editor>div{display:flex;gap:6px;align-items:center;margin-top:10px}
-#calendar-editor output{margin-right:auto;color:var(--muted);font-size:12px}
-#calendar-editor button{flex:none}
+#calendar-editor>div,.day-transfer>div{display:flex;gap:5px;align-items:center;margin-top:10px}
+#calendar-editor .day-heading{margin:0;justify-content:space-between}
+#calendar-editor .day-heading>button{font:22px/1 Arial;width:34px}
+#calendar-editor #calendar-edit-day{font-weight:600;padding:5px;color:var(--head);gap:6px}
+#calendar-edit-day::after{content:"";width:5px;height:5px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg)}
+#calendar-editor .day-modes{background:var(--well);border-radius:8px;padding:3px;margin:8px 0 10px}
+#calendar-editor .day-modes button{flex:1;padding:6px 2px;color:var(--muted);font-weight:500}
+#calendar-editor .day-modes button[aria-pressed=true]{color:var(--accent-ink);background:var(--surface);box-shadow:0 1px 4px #0002}
+#calendar-editor .day-list,.day-results{max-height:min(310px,40vh);overflow:auto;overscroll-behavior:contain}
+.day-list>div{display:grid;grid-template-columns:minmax(0,1fr) 77px auto;align-items:center;gap:4px;padding:5px 0}
+.day-list>div+div,.day-results button+button{border-top:1px solid var(--line)}
+.day-list label{display:flex;align-items:flex-start;gap:7px;cursor:pointer;line-height:1.6;overflow-wrap:anywhere;padding:6px 0}
+.day-list input{flex:none;accent-color:var(--brand);width:16px;height:16px;margin:2px 0}
+.day-list input:checked+span{color:var(--muted);text-decoration:line-through}
+#calendar-editor .day-list select{font-size:12px;padding:6px 2px;cursor:pointer}
+#calendar-editor :is(.day-list,.day-transfer) button{padding-inline:7px;color:var(--accent-ink)}
+.day-transfer strong{display:block;max-height:72px;overflow:auto;overflow-wrap:anywhere;margin-bottom:8px}
+.day-transfer button:first-child,.day-footer span{margin-right:auto}
+.day-results{margin-top:6px;color:var(--muted)}
+#calendar-editor .day-results button{display:block;width:100%;text-align:left;overflow-wrap:anywhere;white-space:normal}
+.day-results small{display:block;color:var(--muted);margin-bottom:3px}
+#calendar-editor output{display:block;color:var(--accent-ink);margin-top:8px;line-height:1.5}
+.day-footer span{font-size:12px;color:var(--muted)}
+#calendar-editor button{flex:none;justify-content:center;cursor:pointer;min-height:34px}
+#calendar-editor button:disabled{opacity:.4;cursor:default}
 #calendar-editor button[data-save]{background:var(--brand);color:var(--on-brand);font-weight:600}
 #calendar-editor button[data-save]:hover{background:var(--brand-hover)}
 @media(pointer:coarse){
-  #calendar-editor textarea{font-size:16px}
+  #calendar-editor :is(textarea,input:not([type=checkbox])){font-size:16px}
+  #calendar-editor .day-list select{min-height:44px}
   #calendar-editor button,#table-options button{min-height:44px}
   #table-picker{min-width:32px}
 }

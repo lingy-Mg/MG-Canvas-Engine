@@ -83,6 +83,55 @@ def verify_calendar(context, url):
     field.fill("取消编辑")
     page.locator("#calendar-editor [data-cancel]").click()
     assert current()["entries"] == entries
+    panel = page.locator("#calendar-editor")
+    page.get_by_role("button", name="编辑日程", exact=True).click()
+    expect(field).to_have_value(entries["2024-02-29"])
+    panel.locator("[data-next]").click()
+    expect(page.locator("#calendar-edit-day")).to_contain_text("3月1日")
+    field.fill("已有日程")
+    panel.locator("[data-prev]").click()
+    field.press("Control+Home")
+    page.keyboard.insert_text("甲" * 4001)
+    expect(field).to_have_value(entries["2024-02-29"])
+    expect(panel.locator("output")).to_contain_text("已保留原文")
+    field.evaluate("""field => {
+      field.dispatchEvent(new CompositionEvent('compositionstart', {bubbles:true}));
+      field.value += '乙'.repeat(4001);
+      field.dispatchEvent(new InputEvent('input', {bubbles:true, isComposing:true}));
+      field.dispatchEvent(new KeyboardEvent('keydown', {bubbles:true, key:'Escape', isComposing:true}));
+      field.dispatchEvent(new CompositionEvent('compositionend', {bubbles:true}));
+    }""")
+    expect(field).to_be_focused()
+    expect(field).to_have_value(entries["2024-02-29"])
+    panel.locator('[data-mode="list"]').click()
+    panel.locator('input[type=checkbox]').first.check()
+    panel.locator("select").first.select_option("🔵")
+    panel.locator(".day-list button").first.click()
+    panel.locator("[data-move]").click()
+    panel.locator("[data-save]").click()
+    marked = "✓ 🔵 上午评审"
+    assert current()["entries"] == {"2024-02-29":"核对名单\n打印桌签","2024-03-01":"已有日程\n" + marked}
+    page.keyboard.press("Control+z")
+    assert current()["entries"] == {**entries,"2024-03-01":"已有日程"}
+    # Open the overflow caption and copy just one line.
+    page.mouse.click(day[0], y + cal["height"] - 27)
+    expect(panel.locator(".day-list")).to_be_visible()
+    panel.locator(".day-list button").last.click()
+    panel.locator("[data-copy]").click()
+    panel.locator('[data-mode="search"]').click()
+    panel.locator('input[type=search]').fill("打印")
+    expect(panel.locator(".day-results button")).to_have_count(2)
+    panel.locator(".day-results button").first.click()
+    expect(field).to_have_value(entries["2024-02-29"])
+    assert field.evaluate("f=>f.value.slice(f.selectionStart,f.selectionEnd)") == "打印桌签"
+    panel.locator("#calendar-edit-day").click()
+    panel.locator(".day-jump input").fill("2024-03-01")
+    panel.locator("[data-go]").click()
+    expect(field).to_have_value("已有日程\n打印桌签")
+    field.fill("")
+    panel.locator("[data-prev]").click()
+    panel.locator("[data-save]").click()
+    assert current()["entries"] == entries
     page.mouse.click(*day)
     field.fill("现场复核")
     page.mouse.click(1150, 510)
@@ -105,6 +154,22 @@ def verify_calendar(context, url):
     page.locator("#toggle-creation").click()
     page.locator("#tool-calendar-compact").click()
     expect(page.locator("#tool-calendar-compact")).to_have_attribute("aria-pressed", "true")
+    page.mouse.click(110, 235)
+    page.keyboard.press("F2")
+    expect(field).to_be_focused()
+    field.fill("尚未确认的日程")
+    expect(page.locator("#status")).to_contain_text("日程草稿已暂存")
+    page.reload()
+    expect(field).to_have_value("尚未确认的日程")
+    assert panel.evaluate("e=>e.scrollWidth<=e.clientWidth")
+    field.press("Control+End")
+    page.keyboard.insert_text("，立即刷新")
+    page.reload()
+    expect(field).to_have_value("尚未确认的日程，立即刷新")
+    panel.locator("[data-cancel]").click()
+    page.reload()
+    expect(page.locator("#status")).to_have_attribute("data-workspace", "saved")
+    expect(panel).to_be_hidden()
     assert not errors, errors
     page.close()
 
@@ -2523,6 +2588,7 @@ def verify_desktop_bridge(context, url):
     assert project["document"] == expected["document"] and project["assets"] == expected["assets"]
     assert {item["kind"] for item in read()["objects"]} == {"shape", "connector", "mindmap", "image"}
     verify_auto_named_desktop(page, invoke_on)
+    verify_calendar_desktop(context, url)
     verify_new_desktop_project(page, invoke_on)
     verify_editable_desktop_save(context, url, invoke_on)
     assert snapshot() == (revision, project)
@@ -3573,6 +3639,30 @@ def verify_mindmap_completion(page, invoke):
     assert panel.evaluate("e => e.scrollWidth <= e.clientWidth")
     canvas.press("Control+z")
     expect(panel.locator(f'input[name="mindLayout"][value="{layouts[-2]}"]')).to_be_checked()
+
+
+def verify_calendar_desktop(context, url):
+    page = context.new_page()
+    page.goto(url)
+    encoded = json.dumps({"format":"mg-canvas.project","version":3,"id":"desk-cal","objects":[
+        {"kind":"calendar","id":"schedule","at":{"x":0,"y":0},"month":"2027-01","entries":{"2027-01-01":"原文"}}]})
+    draft = {"target":{"kind":"calendar","id":"schedule","day":"2027-01-01","before":"原文"},
+             "value":"原文\n草稿","start":3,"end":5}
+    page.evaluate("args=>{window.resumeCalendar=desktopTest(['open',args])}", {
+        "fileName":"calendar.mgcanvas","fileId":"cal-file","encoded":encoded,
+        "recovery":{"encoded":encoded,"copyOnly":False,"draft":draft}})
+    page.get_by_role("dialog", name="发现工程恢复文件").get_by_role("button", name="恢复编辑").click()
+    assert page.evaluate("resumeCalendar")["ok"]
+    field = page.locator("#calendar-editor textarea")
+    expect(field).to_have_value(draft["value"])
+    assert field.evaluate("f=>[f.selectionStart,f.selectionEnd]") == [3, 5]
+    field.fill("明年安排")
+    page.wait_for_function("()=>desktopTestFiles.checkpoints.at(-1)?.draft?.value==='明年安排'")
+    assert page.evaluate("desktopTestFiles.checkpoints.at(-1).draft.target") == draft["target"]
+    expect(page.locator("#status")).to_contain_text("日程草稿已暂存")
+    field.press("Escape")
+    page.wait_for_function("()=>!desktopTestFiles.checkpoints.at(-1).draft")
+    page.close()
 
 
 def verify_auto_named_desktop(main, invoke):

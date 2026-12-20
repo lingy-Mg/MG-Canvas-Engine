@@ -32,7 +32,11 @@ export class LayerSearch {
   private ids:readonly Id[]=[];
   private matches(item:BoardObject,query:string):boolean{
     let name=this.names.get(item);
-    if(name===undefined){name=layerQuery(layerName(item));this.names.set(item,name);}
+    if(name===undefined){
+      const notes=item.kind==="calendar"?Object.entries(item.entries).map(([day,value])=>"\n"+day+"\n"+value).join(""):"";
+      name=layerQuery(layerName(item)+notes);
+      this.names.set(item,name);
+    }
     return name.includes(query);
   }
   /** Keep document stacking order. Only the visible page is reversed for the sidebar. */

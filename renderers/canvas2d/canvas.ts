@@ -247,7 +247,7 @@ export class CanvasView {
     if (this.canvas.width!==w) this.canvas.width=w;
     if (this.canvas.height!==h) this.canvas.height=h;
   }
-  draw(scene:Scene,camera:Camera,selected:readonly string[]=[],marquee?:Rect,bitmap?:BitmapLookup,editing?:{objectId:string;topicId?:string;cell?:CellAddress;card?:boolean},flow?:FlowDecor,mind?:MindDecor,resize?:Box & {kind?:string;outline?:Box},draft?:InkGeometry|readonly InkGeometry[],vector?:PathDecor,guides?:readonly AlignmentGuide[],motion?:ReadonlyMap<string,MotionPaint>,reuse?:{damage?:Rect;append?:boolean;objects?:OffscreenCanvas;zooming?:boolean;selectionCamera?:Camera;outlineGroup?:(id:string)=>string|undefined;content?:(context:CanvasRenderingContext2D)=>Scene}) {
+  draw(scene:Scene,camera:Camera,selected:readonly string[]=[],marquee?:Rect,bitmap?:BitmapLookup,editing?:{objectId:string;topicId?:string;cell?:CellAddress;card?:boolean},flow?:FlowDecor,mind?:MindDecor,resize?:Box & {kind?:string;outline?:Box},draft?:InkGeometry|readonly InkGeometry[],vector?:PathDecor,guides?:readonly AlignmentGuide[],motion?:ReadonlyMap<string,MotionPaint>,reuse?:{calendarCell?:Box;damage?:Rect;append?:boolean;objects?:OffscreenCanvas;zooming?:boolean;selectionCamera?:Camera;outlineGroup?:(id:string)=>string|undefined;content?:(context:CanvasRenderingContext2D)=>Scene}) {
     const c=this.ctx,r=this.ratio,w=this.width,h=this.height,z=camera.zoom,o=camera.offset,palette=canvasThemes[this.theme];
     this.pixelsPerUnit=z*r;this.pixelOriginX=o.x*r;this.pixelOriginY=o.y*r;
     this.zooming=Boolean(reuse?.zooming);
@@ -399,6 +399,13 @@ export class CanvasView {
     if(selected.length||marquee||multiple){
       c.setTransform(r,0,0,r,0,0);c.setLineDash([]);c.lineWidth=1.25;
       const selectionCamera=reuse?.selectionCamera??camera;
+      if(reuse?.calendarCell){
+        const cell=reuse.calendarCell,origin=worldToScreen(cell.at,selectionCamera);
+        c.save();c.translate(origin.x,origin.y);c.rotate(cell.rotation);
+        c.strokeStyle=palette.accent;c.lineWidth=2;
+        c.strokeRect(1,1,Math.max(0,cell.width*z-2),Math.max(0,cell.height*z-2));
+        c.restore();
+      }
       const batch=(reuse?.selectionCamera||reuse?.objects)&&!resize&&!marquee&&!reuse.outlineGroup&&selected.length>1&&
         selected.length===scene.length&&typeof Path2D!=="undefined"?this.dragOutline(scene,z):undefined;
       const ids=resize||batch?undefined:new Set(selected);

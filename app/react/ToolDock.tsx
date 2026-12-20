@@ -262,9 +262,33 @@ export function ToolDock({phoneMenus=false}:{phoneMenus?:boolean}){
       <Control as="button" id="tool-calendar" type="button"><HeaderGlyph name="calendar"/>日历</Control>
     </div>
     <div id="calendar-editor" role="dialog" aria-labelledby="calendar-edit-day" hidden>
-      <h3 id="calendar-edit-day"/>
+      <div className="day-heading">
+        <button type="button" data-prev="" aria-label="上一天" title="上一天">‹</button>
+        <h3><button type="button" id="calendar-edit-day" aria-label="跳转日期" title="选择日期" aria-expanded="false"/></h3>
+        <button type="button" data-next="" aria-label="下一天" title="下一天">›</button>
+      </div>
+      <div className="day-jump" hidden>
+        <input type="date" min="0001-01-01" max="9999-12-31" aria-label="跳转到日期"/>
+        <button type="button" data-today="">今天</button><button type="button" data-go="">前往</button>
+      </div>
+      <div className="day-modes" role="group" aria-label="日程视图">
+        <button type="button" data-mode="write">写日程</button>
+        <button type="button" data-mode="list">清单</button>
+        <button type="button" data-mode="search">搜索</button>
+      </div>
       <textarea aria-label="当天日程" placeholder="写下当天安排，每行一条" rows={5}/>
-      <div><output/><button type="button" data-cancel="">取消</button><button type="button" data-save="">完成</button></div>
+      <section className="day-list" aria-label="当天清单" hidden/>
+      <section className="day-transfer" hidden>
+        <strong/><input type="date" min="0001-01-01" max="9999-12-31" aria-label="目标日期"/>
+        <div><button type="button" data-back="">返回</button><button type="button" data-copy="">复制到该日</button>
+          <button type="button" data-move="">移到该日</button></div>
+      </section>
+      <section className="day-search" hidden>
+        <input type="search" aria-label="搜索日程" placeholder="搜索所有月份的日程或日期"/>
+        <div className="day-results"/>
+      </section>
+      <output aria-live="polite"/>
+      <div className="day-footer"><span/><button type="button" data-cancel="">取消</button><button type="button" data-save="">完成</button></div>
     </div>
 </>
   );

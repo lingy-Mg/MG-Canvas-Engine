@@ -1,5 +1,8 @@
 import type {CalendarObject} from "../core/calendar.ts";
 import {calendarGrid,localDay} from "../features/calendar.ts";
+import {calendarHoliday} from "../features/calendar-holidays.ts";
+import {calendarNote} from "../features/calendar-notes.ts";
+import {worldToLocal,type Point} from "../core/geometry.ts";
 import {textRows} from "../features/text-layout.ts";
 import {contrastInk,mixHexColor,paintWithContrast} from "../platform/theme.ts";
 import type {Primitive} from "./board.ts";
@@ -9,29 +12,53 @@ function palette(item:CalendarObject,dark:boolean){
   const ink=item.color??mixHexColor(paper,base,.88);
   const tag=mixHexColor(paper,item.accent,dark ? .2 : .12);
   return {paper,ink,tag,accent:item.accent,onAccent:contrastInk(item.accent),
+    rest:paintWithContrast("#168455",paper),work:paintWithContrast("#b96423",paper),
     edge:mixHexColor(paper,base,.15),weekend:mixHexColor(paper,base,.04),
     muted:paintWithContrast(mixHexColor(paper,base,.54),paper),
     label:item.color??paintWithContrast(mixHexColor(ink,item.accent,.35),tag)};
 }
 type Paint=keyof ReturnType<typeof palette>;
 
+function preview(grid:ReturnType<typeof calendarGrid>,zoom:number,lines:number){
+  const {cw,rh,unit}=grid;
+  const scale=Math.min(unit,cw/82,rh/78);
+  const level=scale*zoom<.68||cw*zoom<64||rh*zoom<50?0:Number.isFinite(zoom)&&scale*zoom>=1.45?2:1;
+  const pitch=(level===2?16:21)*scale;
+  const space=rh-34*scale;
+  const capacity=Math.min(lines+(level===2?2:0),Math.floor(space/pitch));
+  const visible=(total:number)=>!level?0:total<=capacity?total:Math.min(capacity,Math.floor((space-15*scale)/pitch));
+  return {level,scale,pitch,visible};
+}
+
+/** Only a tap on the overflow caption switches directly to the complete checklist. */
+export function calendarOverflow(item:CalendarObject,day:string,point:Point,zoom:number){
+  const grid=calendarGrid(item),cell=grid.cells.find(c=>c.day===day);
+  if(!cell||!item.entries[day])return false;
+  const total=item.entries[day].split("\n").length;
+  const {level,scale,pitch,visible}=preview(grid,zoom,item.lines),shown=visible(total);
+  const local=worldToLocal(point,item);
+  return level!==0&&shown<total&&local.x>=cell.x&&local.x<cell.x+grid.cw&&
+    Math.abs(local.y-cell.y-40*scale-shown*pitch)<=9*scale;
+}
+
 /** Keep only the visible month in exported primitives. Zoom never changes the document or hit boxes. */
 export function calendarLayout(item:CalendarObject){
   const {width:w,height:h,at,weekStart}=item;
-  const {cw,rh,rows,head,top,unit:u,step,start,cells,title}=calendarGrid(item);
+  const grid=calendarGrid(item);
+  const {cw,rh,rows,head,top,unit:u,step,start,cells,title}=grid;
   const light=palette(item,false),dark=palette(item,true);
   const cache=new Map<number,Primitive[]>();
   let date="";
   return (zoom=Infinity,today=localDay())=>{
     if(date!==today){cache.clear();date=today;}
-    const level=cw*u<67||rh<60*u||zoom*u<.68?0:Number.isFinite(zoom)&&zoom>=1.5?2:1;
+    const {level,scale,pitch,visible}=preview(grid,zoom,item.lines);
     const prior=cache.get(level);
     if(prior)return prior;
     const items:Primitive[]=[];
     const pos=(x:number,y:number)=>({x:at.x+x,y:at.y+y});
-    function rect(x:number,y:number,width:number,height:number,tone:Paint,radius=0,border=false){
+    function rect(x:number,y:number,width:number,height:number,tone:Paint,radius=0,border=false,ink?:string,darkInk=ink){
       items.push({kind:"box",box:{at:pos(x,y),width,height,rotation:0},shape:"rect",radius:radius*u,
-        fill:light[tone],darkFill:dark[tone],stroke:border?light.edge:"transparent",darkStroke:border?dark.edge:"transparent",
+        fill:ink??light[tone],darkFill:darkInk??dark[tone],stroke:border?light.edge:"transparent",darkStroke:border?dark.edge:"transparent",
         strokeWidth:border?u:0,decoration:true});
     }
     function label(text:string,x:number,y:number,size:number,tone:Paint="ink",weight=500,align:"left"|"center"="left",maxWidth?:number){
@@ -50,34 +77,43 @@ export function calendarLayout(item:CalendarObject){
       const dow=(i+weekStart)%7,x=i*cw;
       if(item.weekends&&(dow===0||dow===6))rect(x+u,top,cw-2*u,h-top-2*u,"weekend",3);
       if(i)rect(x-.5*u,top,u,h-top,"edge");
-      label("日一二三四五六"[dow],x+(level?18*u:cw/2),(head+top)/2,13,"muted",500,"center");
+      label("日一二三四五六"[dow],x+(level?18*scale:cw/2),(head+top)/2,13,"muted",500,"center");
     }
     for(let row=0;row<rows;row++)rect(0,top+rh*row,w,u,"edge");
     for(const {day,number,x,y} of cells){
-      const cx=x+(level?18*u:cw/2),cy=y+(level?17:14)*u;
-      if(today===day)rect(cx-12*u,cy-12*u,24*u,24*u,"accent",12);
-      label(String(number),cx,cy,14,today===day?"onAccent":"ink",today===day?700:500,"center");
+      const s=level?scale:u;
+      const holiday=item.weekends?calendarHoliday(day):undefined;
+      const cx=x+(level?18*s:cw/2),cy=y+(level?17:14)*s;
+      if(today===day)rect(cx-12*s,cy-12*s,24*s,24*s,"accent",12*s/u);
+      label(String(number),cx,cy,14*s/u,today===day?"onAccent":holiday?holiday.work?"work":"rest":"ink",today===day?700:500,"center");
+      if(holiday&&level){
+        const text=holiday.work?"班":cw>=100*s?holiday.name+" 休":"休";
+        label(text,x+cw-((text.length*5)+8)*s,cy,11*s/u,holiday.work?"work":"rest",500,"center",cw-38*s);
+      }
       const notes=item.entries[day]?.split("\n");
       if(!notes)continue;
       if(!level){
         const count=Math.min(3,notes.length);
-        for(let i=0;i<count;i++)rect(cx+((i-(count-1)/2)*8-2.5)*u,y+27*u,5*u,5*u,"accent",3);
+        for(let i=0;i<count;i++){
+          const note=calendarNote(notes[i]);
+          rect(cx+((i-(count-1)/2)*8-2.5)*u,y+27*u,5*u,5*u,note.done?"muted":"accent",3,false,
+            !note.done&&"ink" in note.color?note.color.ink:undefined);
+        }
         continue;
       }
-      const pitch=(level===2?17:21)*u;
-      const available=rh-34*u,limit=item.lines+(level===2?2:0);
-      const capacity=Math.min(limit,Math.floor(available/pitch));
-      const shown=notes.length>capacity?Math.min(capacity,Math.floor((available-15*u)/pitch)):notes.length;
-      const size=level===2?11:13;
+      const shown=visible(notes.length),size=(level===2?11:13)*s;
       for(let i=0;i<shown;i++){
-        const row=y+32*u+i*pitch;
-        rect(x+6*u,row,cw-12*u,pitch-2*u,"tag",3);
-        rect(x+6*u,row,2*u,pitch-2*u,"accent",1);
-        const max=cw-23*u;
-        const [text]=textRows(notes[i],max,size*u,{maxLines:1});
-        label(text,x+12*u,row+pitch/2-u,size,"label",400,"left",max);
+        const row=y+32*s+i*pitch,note=calendarNote(notes[i]);
+        const ink="ink" in note.color?note.color.ink:undefined;
+        const tint=note.done?undefined:ink;
+        rect(x+6*s,row,cw-12*s,pitch-2*s,note.done?"weekend":"tag",3*s/u,false,
+          tint&&mixHexColor(light.paper,tint,.12),tint&&mixHexColor(dark.paper,tint,.2));
+        rect(x+6*s,row,3*s,pitch-2*s,note.done?"muted":"accent",s/u,false,ink);
+        const max=cw-23*s;
+        const [text]=textRows((note.done?"✓ ":"")+note.text,max,size,{maxLines:1});
+        label(text,x+13*s,row+pitch/2-s,size/u,note.done?"muted":tint?"ink":"label",400,"left",max);
       }
-      if(shown<notes.length)label("另 "+(notes.length-shown)+" 条",x+9*u,y+40*u+shown*pitch,11,"muted",500,"left",cw-16*u);
+      if(shown<notes.length)label("另 "+(notes.length-shown)+" 条",x+9*s,y+40*s+shown*pitch,11*s/u,"muted",500,"left",cw-16*s);
     }
     cache.set(level,items);
     return items;

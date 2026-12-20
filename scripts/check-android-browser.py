@@ -566,7 +566,27 @@ def check_gestures(page, phone):
     cdp.detach()
 
 
-def check(browser, width, height, pen_only=False, gestures=False):
+def check_phone_calendar(page):
+    page.locator("#toggle-creation").tap()
+    page.locator("#tool-calendar-compact").tap()
+    page.touchscreen.tap(30, 130)
+    # Second week, well inside the month regardless of weekday alignment.
+    page.touchscreen.tap(210, 360)
+    panel = page.locator("#calendar-editor")
+    field = panel.locator("textarea")
+    field.fill("当天安排")
+    panel.locator("[data-mode=list]").tap()
+    panel.locator("input[type=checkbox]").tap()
+    assert panel.evaluate("e=>e.scrollWidth<=e.clientWidth")
+    panel.locator(".day-list button").tap()
+    panel.locator("[data-copy]").tap()
+    panel.locator("[data-mode=write]").tap()
+    expect(field).to_have_value("✓ 当天安排")
+    assert page.evaluate("() => window.__MGCANVAS_ANDROID_BACK__()")
+    expect(panel).to_be_hidden()
+
+
+def check(browser, width, height, pen_only=False, gestures=False, calendar=False):
     config = json.loads((ROOT / "src-tauri/tauri.android.conf.json").read_text("utf-8"))
     csp = config["app"]["security"]["csp"]
     paths = {"/index.html": "text/html", "/app/main.js": "text/javascript",
@@ -591,6 +611,10 @@ def check(browser, width, height, pen_only=False, gestures=False):
         page.goto(ORIGIN + "/index.html")
         expect(page.locator("#workspace")).to_have_class("android-workspace")
         expect(page.locator("#project-title")).to_have_text("未命名")
+        if calendar:
+            check_phone_calendar(page)
+            assert not errors, errors
+            return
         if gestures:
             check_gestures(page, width <= 720 or height <= 500)
             assert not errors, errors
@@ -987,6 +1011,9 @@ if __name__ == "__main__":
             for viewport in viewports:
                 check(browser, *viewport, pen_only=args.pen_only)
         if not args.pen_only:
+            if not args.gestures_only:
+                for viewport in ((280, 650), (390, 844)):
+                    check(browser, *viewport, calendar=True)
             for viewport in ((390, 844), (1024, 768)):
                 check(browser, *viewport, gestures=True)
             print("Touch selection, draft handoff, Back, capture failure, WebKit scales and wheel modes verified.")

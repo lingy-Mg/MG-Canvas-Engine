@@ -63,7 +63,8 @@ import {inkProperties} from "./ink-properties.ts";
 import {textProperties} from "./text-properties.ts";
 import {shapeProperties} from "./shape-properties.ts";
 import {calendarEditor,calendarProperties} from "./calendar-editor.ts";
-import {calendarHit,calendarMonth,createCalendar,localDay} from "../features/calendar.ts";
+import {calendarCell,calendarHit,calendarMonth,createCalendar,localDay} from "../features/calendar.ts";
+import {calendarOverflow} from "../scene/calendar-layout.ts";
 import {sectionProperties} from "./section-properties.ts";
 import type {MovePlan} from "../session/transform.ts";
 import {mindProperties} from "./topic-properties.ts";
@@ -353,8 +354,11 @@ let cardArmed:CardKind|undefined;
 let textPointer:{ id:number; type:string; start:Point; current:Point; moved?:boolean }|undefined;
 let nodeTap:{id:number;start:Point;finish:(release:PointerEvent)=>void}|undefined;
 let vault=new AssetVault();
-const dayEditor=calendarEditor(editor,required("calendar-editor"),canvas,lifetime.signal);
+const dayEditor=calendarEditor(editor,required("calendar-editor"),canvas,lifetime.signal,
+  ()=>{if(desktop)desktopEdited();else recovery?.changed();updateStatus();},
+  ()=>{updateStatus();invalidate();});
 const textOverlay=new TextOverlay(viewport,copyCode,placeOverlay);
+const activeDraft=()=>dayEditor.recoverable??textOverlay.recoverable;
 const canvasCodeCopies=new CanvasCodeCopies(viewport,source=>canvasCodeCopiesActive()?copyCode(source):Promise.resolve(false));
 const elementNoteBubbles=new ElementNoteBubbles(viewport,{
   shortcuts,
@@ -384,7 +388,7 @@ function setDesktopFileId(fileId:string|undefined){
   syncProjectWatch();
 }
 function desktopEdited(){if(desktopAutosave){desktopChanged=true;desktopAutosave.changed();}}
-const hasUnsavedDesktopContent=()=>editor.dirty||Boolean(textOverlay.recoverable);
+const hasUnsavedDesktopContent=()=>editor.dirty||Boolean(activeDraft());
 const stickyPalette=required("sticky-palette");
 const placement=new PlacementPreview(required("placement-preview"),ui,()=>canvas.focus({preventScroll:true}));
 let recovery:WorkspaceRecovery|undefined;
@@ -1289,15 +1293,17 @@ function updateStatus() {
   const desktopStatus=desktopSaveError??diskNotice??(journal?.error?"自动保存失败 · "+journal.error:journal?.writing||journal?.pending?"正在自动保存…":
     journal?.fallback?"已保存在恢复副本 · "+journal.fallback:desktopRenameHint??(desktopFileId&&!desktopChanged?"已保存到工程文件":
     desktopChanged?"已自动保存恢复文件":desktopFileId?"已保存到工程文件":"新建画板"));
+  const calendarStatus=dayEditor.recoverable?
+    (desktop?journal&&!journal.pending&&!journal.writing&&!journal.error:recovery?.state==="saved")?"日程草稿已暂存":"日程编辑中…":undefined;
   const caption=saving?"保存中…":
     reopening?"正在打开…":importBusy?pictureBackpressure?"正在导入… · "+pictureQueueMessage:"正在导入…":desktop?
-    (savedHint?desktopStatus+" · "+savedHint:desktopStatus):(saveConflict?"另一标签页已更新本地副本。请先导出当前修改，再重开。":
+    (calendarStatus&&!desktopSaveError&&!diskNotice&&!journal?.error?calendarStatus:savedHint?desktopStatus+" · "+savedHint:desktopStatus):(saveConflict?"另一标签页已更新本地副本。请先导出当前修改，再重开。":
     recovery?.state==="conflict"?"另一标签页已更新现场，请先导出当前修改，再刷新。":
     recovery?.state==="startup-edited"?"读取上次现场时已有新编辑，请先导出当前修改，再刷新恢复。":
     recovery?.state==="quota"?"本地存储空间不足，当前修改尚未保存。请导出工程。":
     recovery?.state==="failed"?"自动保存失败，正在重试。可导出工程备份。":
     recovery?.state==="unavailable"?(manualLockHint??"现场存储不可用，可手动保存或导出工程。"):undefined) ??
-    (savedHint&&auto?savedHint+" · "+auto:savedHint) ?? manualLockHint ?? (
+    calendarStatus ?? (savedHint&&auto?savedHint+" · "+auto:savedHint) ?? manualLockHint ?? (
     bridgePage?(editor.dirty?"CLI 会话 · 磁盘有待保存的修改":"CLI 会话 · 已从磁盘同步"):
     storageRead==="checking"?"正在检查本地画板…":
     !hasStorage?(android?"无法保存在此设备，请导出项目":"浏览器无法持久保存，请导出项目"):
@@ -2048,8 +2054,11 @@ function displayFrame(timestamp:number,firstFrame=false){
       view.size(width,height,scale);
     }
     const traceQuery=debug?performance.now():0;
+    const calendar=outlined.length===1&&!editor.busy?editor.doc.objects[outlined[0]]:undefined;
+    const selectedDay=calendar?.kind==="calendar"?dayEditor.selectedDay(calendar):undefined;
     const frame=view.draw(displayed,camera,downstream.scope??outlined,editor.marquee,sampleBitmap,editing,passive?undefined:flowDecor,
       mindDecor,resize,ink.preview,paths.decor(),editor.alignmentGuides,motion.active?motion.paint:undefined,{content,objects,zooming,damage,selectionCamera,
+        calendarCell:calendar?.kind==="calendar"&&selectedDay?calendarCell(calendar,selectedDay):undefined,
         outlineGroup:!resize&&!downstream.scope&&editor.doc.flowGroups?id=>editor.outlineGroup(id):undefined});
     const traceCanvas=debug?performance.now():0;
     if(partialAnimation){
@@ -2815,10 +2824,11 @@ function startCanvasPointer(event:PointerEvent,finishedText:boolean){
     const hit=targetAt(p,touch),item=hit?editor.doc.objects[hit]:undefined;
     if(item?.kind==="calendar"&&renameOnTap&&!mind.armed&&!flow.mode&&!editor.groupAt(item.id)&&!editor.isLocked(item.id)&&
       (editor.selectedIds.length<=1||!editor.selectedIds.includes(item.id))){
-      const action=calendarHit(item,screenToWorld(p,editor.camera));
+      const point=screenToWorld(p,editor.camera),action=calendarHit(item,point);
       if(action)nodeTap={id:event.pointerId,start:p,finish:release=>{
         if(editor.doc.objects[item.id]!==item||editor.selection!==item.id||editor.busy||reopening)return;
-        if(action.day)dayEditor.open(item,action.day,release.clientX,release.clientY);
+        if(action.today)dayEditor.today(item.id);
+        if(action.day)dayEditor.open(item,action.day,release.clientX,release.clientY,calendarOverflow(item,action.day,point,editor.camera.zoom));
         else if(action.month&&action.month!==item.month)editor.commitEdit({label:"切换日历月份",
           patches:[{op:"putObject",value:calendarMonth(item,action.month)}]},editor.generation);
       }};
@@ -4408,7 +4418,7 @@ function placeCalendar({at,...size}:{at:Point;width?:number;height?:number}){
 function openCalendarDay(id:Id){
   const item=editor.doc.objects[id];
   if(item?.kind!=="calendar"||editor.isLocked(id)||editor.isHidden(id))return;
-  const today=localDay(),day=today.startsWith(item.month)?today:item.month+"-01";
+  const today=localDay(),day=dayEditor.selectedDay(item)??(today.startsWith(item.month)?today:item.month+"-01");
   const area=canvas.getBoundingClientRect();
   dayEditor.open(item,day,area.left+unobstructedWidth()/2,area.top+area.height/2);
 }
@@ -5332,7 +5342,7 @@ function acceptDesktopSave(result:DesktopSavedProject,generation:symbol,revision
   }
   projectNames={...projectNames,fileName:result.fileName};
   desktopSaveError=undefined;
-  if(revision===editor.history.revision&&!textOverlay.recoverable){
+  if(revision===editor.history.revision&&!activeDraft()){
     desktopChanged=false;savedHint=undefined;
     if(practice){
       practice.savedDocument=editor.doc;
@@ -5362,7 +5372,7 @@ function publishDesktopCheckpoint(){
 async function writeDesktopCheckpoint():Promise<string|null>{
   const preview=thumbnails;
   const generation=editor.generation,revision=editor.history.revision,doc=editor.doc;
-  const fileId=desktopFileId,draftId=desktopDraftId,draft=textOverlay.recoverable;
+  const fileId=desktopFileId,draftId=desktopDraftId,draft=activeDraft();
   const names=projectNames,assets=vault;
   const resources=savedResources(doc,assets);
   function acceptCheckpoint(result:Awaited<ReturnType<typeof checkpointDesktop>>){
@@ -5558,6 +5568,15 @@ for(const [index,button] of alternateButtons.entries())ui.on(button,"click",()=>
 });
 function restoreTextDraft(draft:TextDraft){
   const t=draft.target;
+  if(t.kind==="calendar"){
+    const item=objectById(editor.doc,t.id);
+    if(item?.kind==="calendar"&&item.month===t.day.slice(0,7)&&(item.entries[t.day]??"")===t.before&&
+      !editor.isLocked(t.id)&&!editor.isHidden(t.id)){
+      editor.select(t.id);
+      dayEditor.open(item,t.day,unobstructedWidth()/2,innerHeight/2,false,draft);
+    }
+    return;
+  }
   if(t.kind==="text"){
     const item=objectById(editor.doc,t.id);
     if(item?.kind==="text")startText(item,Boolean(t.at&&!item.text));
@@ -5600,7 +5619,7 @@ async function startBrowserWorkspace(){
   if(path){
     const entry=embeddedProject||newNativeWindow?path+"#"+editor.doc.id:path;
     const prepared=prepareBrowserRecovery(window,entry,()=>({
-      doc:editor.doc,vault,camera:editor.camera,draft:textOverlay.recoverable,names:projectNames,
+      doc:editor.doc,vault,camera:editor.camera,draft:activeDraft(),names:projectNames,
       lineage:importedVersion??copyVersion(activeCopy),
     }),updateStatus,()=>ink.drawing||editor.draggingObjects||editor.transforming||Boolean(paths.pointer||flow.pointer||mind.pointer));
     recovery=prepared.recovery;
@@ -5609,8 +5628,8 @@ async function startBrowserWorkspace(){
   }
   const [copies,stored]=await Promise.all([inspectCopies(true).catch(()=>undefined),readyRecovery]);
   if(lifetime.signal.aborted)return;
-  const edited=editor.generation!==generation||editor.history.revision!==0||Boolean(textOverlay.recoverable);
-  const canRestore=!edited&&!textOverlay.active&&(!editor.busy||editor.navigating)&&!reopening&&!paths.mode&&!ink.drawing&&!importsBusy();
+  const edited=editor.generation!==generation||editor.history.revision!==0||Boolean(activeDraft());
+  const canRestore=!edited&&!textOverlay.active&&!dayEditor.active&&(!editor.busy||editor.navigating)&&!reopening&&!paths.mode&&!ink.drawing&&!importsBusy();
   storageRead=copies?"ready":"failed";
   let manual:ProjectPackage|undefined;
   if(copies&&defaultCopy&&!requireChoice){
@@ -5638,7 +5657,7 @@ async function startBrowserWorkspace(){
 }
 
 function canReplace(message:string):boolean {
-  return (!(editor.dirty&&editor.history.revision>0)&&!textOverlay.active)||window.confirm(message);
+  return (!(editor.dirty&&editor.history.revision>0)&&!textOverlay.active&&!dayEditor.recoverable)||window.confirm(message);
 }
 function adopt(project:ProjectPackage,saved:boolean,names:ProjectNames=project,draft?:TextDraft,fileId?:string,draftId?:string,
     install?:(saved:boolean)=>void,refreshAssets?:AssetVault){
@@ -5653,7 +5672,7 @@ function adopt(project:ProjectPackage,saved:boolean,names:ProjectNames=project,d
   dismissArrange();
   timelineDialog.close();
   applyInkActions(ink.interrupt(true));setInkMode(false);
-  textOverlay.close();armText(false);setFlowMode();exitMind();animations.retain();animationDamage=undefined;imageCache.reset();
+  dayEditor.reset();textOverlay.close();armText(false);setFlowMode();exitMind();animations.retain();animationDamage=undefined;imageCache.reset();
   filesOnCanvas.clear();
   importedVersion=saved?undefined:project.document.schemaVersion;
   projectEncoding=project.encoding??"legacy";
@@ -6578,6 +6597,7 @@ async function prepareProjectView(project:OpenProjectPackage,check:()=>void,prev
 }
 async function importProject(fileName:string,read:()=>ProjectInput|undefined|Promise<ProjectInput>,native?:DesktopImport):Promise<CanvasToolPayload>{
   if(reopening||desktop&&(saving||importsBusy()||closingDesktop))return {ok:false,code:"BUSY",message:"文件操作正在进行。"};
+  if(desktop&&!dayEditor.finish())return {ok:false,code:"BUSY",message:"请先完成日程编辑。"};
   const field=native?.fileId?textOverlay.field:undefined;
   if(desktop&&!native?.fileId){
     textOverlay.finishOutside(null);
@@ -7160,7 +7180,7 @@ function canvasBlockers(){
   if(ink.drawing)reasons.push("INK_STROKE");
   if(flow.working)reasons.push("FLOW_EDIT");
   if(paths.mode)reasons.push(paths.points.length||paths.preview?"PATH_DRAFT":"PATH_TOOL");
-  if(textOverlay.active||document.activeElement?.id==="desktop-filename")reasons.push("TEXT_EDITOR");
+  if(textOverlay.active||dayEditor.active||document.activeElement?.id==="desktop-filename")reasons.push("TEXT_EDITOR");
   if(mindDraft||outlineDialog.open||timelineDialog.open)reasons.push("MIND_TOPIC_DRAFT");
   if(editor.preview)reasons.push("PROPERTY_PREVIEW");
   const inspectorReason=inspectorBlocker()??mindPanelBlocker();

@@ -15,6 +15,11 @@ import {encodeProjectArchive,readProjectArchive} from "../platform/project-archi
 import {buildScene} from "../scene/board.ts";
 import {EditorSession} from "../session/editor.ts";
 import {resizeObject} from "../session/resize.ts";
+import {calendarNote,markNote,noteLines,searchCalendar,transferNote} from "../features/calendar-notes.ts";
+import {calendarHoliday} from "../features/calendar-holidays.ts";
+import {calendarLayout,calendarOverflow} from "../scene/calendar-layout.ts";
+import {checkedHead} from "../platform/workspace-store.ts";
+import {LayerSearch} from "../app/layer-search.ts";
 
 const camera={zoom:1,offset:{x:0,y:0}};
 const calendar=()=>createCalendar({x:32,y:-11},"2024-02");
@@ -128,4 +133,89 @@ test("placement, resizing, zoom detail, visible-month images and complete Markdo
   assert.ok(texts(g.calendar!(2)).includes("完成"));
   assert.ok(texts(g.calendar!(.5)).includes("29"));
   assert.match(encodeBoardMarkdown(doc,"计划"),/2024-02-29.*开会.*整理反馈.*完成[\s\S]*2024-03-01.*跨月条目/);
+});
+
+test("day drafts validate date, original text, length and selection before recovery",()=>{
+  const target={kind:"calendar",id:"cal",day:leap,before:"原有内容"};
+  const draft={target,value:"原有内容\n草稿",start:3,end:6};
+  const head={version:1,token:"token",camera,draft};
+  assert.deepEqual(checkedHead(head).draft,draft);
+  for(const patch of [{target:{...target,day:"2023-02-29"}},{target:{...target,before:1}},
+    {value:"x".repeat(MAX_DAY_TEXT+1)},{value:"不规范\r换行内容"},{end:999}]){
+    assert.throws(()=>checkedHead({...head,draft:{...draft,...patch}}));
+  }
+});
+
+test("checklist markers preserve distinct lines, color and completion through v11 and Markdown",()=>{
+  const raw="\n碰头\n碰头\n  ";
+  assert.deepEqual(noteLines(raw).map(r=>r.index),[1,2]);
+  const marked=markNote(markNote(raw,2,{done:true}),2,{mark:"🔵"});
+  assert.equal(marked,"\n碰头\n✓ 🔵 碰头\n  ");
+  assert.equal(markNote(marked,2,{done:false,mark:""}),raw);
+  assert.equal(calendarNote("✓没有空格").done,false);
+  assert.throws(()=>markNote(raw,1,{mark:"invalid"}));
+  assert.throws(()=>markNote("a".repeat(MAX_DAY_TEXT),0,{done:true}));
+  const doc=board(editDay(calendar(),leap,marked));
+  assertDocument(doc);
+  const reopened=decodeProject(encodeProject(doc,new AssetVault(),{encoding:"editable"}));
+  assert.deepEqual(reopened.document,structuredClone(doc));
+  assert.ok(encodeBoardMarkdown(doc,"日历").includes("✓ 🔵 碰头"));
+  const painted=buildScene(doc)[0].items;
+  assert.ok(painted.some(p=>p.kind==="text"&&p.text==="✓ 碰头"));
+  assert.ok(painted.some(p=>p.kind==="box"&&p.fill==="#3982e6"));
+});
+
+test("rescheduling and copying append across months atomically, including duplicates and full destinations",()=>{
+  const to="2025-01-01";
+  const cal=editDay(editDay(calendar(),leap,"出差\n✓ 🔵 订票"),to,"元旦");
+  const e=new EditorSession(board(cal),camera);
+  const copy=transferNote(cal,leap,cal.entries[leap],1,to,true);
+  assert.equal(copy.entries[leap],cal.entries[leap]);
+  assert.equal(copy.entries[to],"元旦\n✓ 🔵 订票");
+  const moved=transferNote(cal,leap,cal.entries[leap],1,to,false);
+  assert.equal(moved.month,"2025-01");
+  assert.deepEqual(moved.entries,{[leap]:"出差",[to]:"元旦\n✓ 🔵 订票"});
+  assert.ok(put(e,moved));e.undo();assert.deepEqual(e.doc.objects[cal.id],cal);
+  e.redo();assert.deepEqual(e.doc.objects[cal.id],moved);
+  assert.equal(transferNote(moved,leap,"出差",0,to,false).entries[leap],undefined);
+  const full=editDay(cal,to,"a".repeat(MAX_DAY_TEXT));
+  for(const date of [leap,"2024-13-01",to]){
+    assert.throws(()=>transferNote(full,leap,cal.entries[leap],0,date,false));
+  }
+  assert.equal(full.entries[leap],cal.entries[leap]);
+});
+
+test("calendar and layer searches include other months and only the current version of a draft",()=>{
+  const cal=editDay(editDay(calendar(),"2027-01-01","✓ 🔴 QA 交付"),leap,"旧版");
+  const results=(key:string)=>[...searchCalendar(cal,key,leap,"\nqa 准备")];
+  assert.deepEqual(results("QA").map(m=>[m.date,m.index]),[[leap,1],["2027-01-01",0]]);
+  assert.deepEqual(results("旧版"),[]);
+  assert.equal(results("2027-01").length,1);
+  const layers=new LayerSearch();
+  assert.deepEqual(layers.list(board(cal),"交付"),[cal.id]);
+  assert.deepEqual(layers.list(board(cal),"2027-01-01"),[cal.id]);
+});
+
+test("compact cells reveal legible text on zoom, overflow opens checklist and holiday labels follow the weekend switch",()=>{
+  const item=editDay(calendar(),leap,"开会\n审核\n归档\n提交");
+  for(const size of [{width:420,height:420},{width:294,height:276}]){
+    const paint=calendarLayout({...item,...size});
+    assert.ok(!paint(1).some(p=>p.kind==="text"&&p.text==="开会"));
+    assert.ok(paint(4).some(p=>p.kind==="text"&&p.text==="开会"));
+  }
+  const overflow=calendarLayout(item)(1).find(p=>p.kind==="text"&&p.text==="另 2 条");
+  assert.ok(overflow?.kind==="text");
+  assert.ok(calendarOverflow(item,leap,overflow.at,1));
+  assert.ok(!calendarOverflow(item,leap,overflow.at,2));
+  assert.equal(calendarHoliday("2024-02-18")?.work,true);
+  assert.equal(calendarHoliday("2025-02-04")?.name,"春节");
+  assert.equal(calendarHoliday("2025-02-05"),undefined);
+  assert.equal(calendarHoliday("2026-02-14")?.work,true);
+  assert.equal(calendarHoliday("2026-10-01")?.name,"国庆");
+  assert.equal(calendarHoliday("2027-02-13")?.name,"春节");
+  assert.equal(calendarHoliday("2027-02-14")?.work,true);
+  assert.equal(calendarHoliday("2028-02-14"),undefined);
+  const labels=(weekends:boolean)=>calendarLayout({...item,weekends})().flatMap(p=>p.kind==="text"?[p.text]:[]);
+  assert.ok(labels(true).includes("春节 休")&&labels(true).includes("班"));
+  assert.ok(!labels(false).includes("春节 休")&&!labels(false).includes("班"));
 });

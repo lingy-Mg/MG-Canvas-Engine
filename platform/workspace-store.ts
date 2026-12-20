@@ -1,6 +1,8 @@
 import {DOCUMENT_SCHEMA_VERSIONS,isId,isPoint,isRecord,readDocument} from "../core/document.ts";
 import type {BoardDocument} from "../core/document.ts";
 import {validCellStyle} from "../core/table.ts";
+import {calendarDay} from "../core/calendar-date.ts";
+import {MAX_DAY_TEXT} from "../core/calendar.ts";
 import type {CellStyle} from "../core/table.ts";
 import {validCardStyle} from "../core/card.ts";
 import type {CardStyle} from "../core/card.ts";
@@ -15,6 +17,7 @@ import type {ProjectNames,ProjectPackage} from "./project.ts";
 export type DraftTarget =
   | {kind:"text";id:string;at?:Point}
   | {kind:"label";id:string}
+  | {kind:"calendar";id:string;day:string;before:string}
   | {kind:"card";id:string;at:Point;content:CardStyle;fill:string;sourceMode?:boolean}
   | {kind:"cell";id:string;row:number;col:number;style?:CellStyle}
   | {kind:"matrix-cell";id:string;mapId:string;rootId:string;columnId:string;rowSlot:number}
@@ -36,6 +39,7 @@ export interface WorkspaceStore {
 function validTarget(t:unknown):t is DraftTarget {
   if(!isRecord(t)||!isId(t.id))return false;
   if(t.kind==="label")return true;
+  if(t.kind==="calendar")return calendarDay(t.day)!==undefined&&typeof t.before==="string"&&t.before.length<=MAX_DAY_TEXT;
   if(t.kind==="card")return isPoint(t.at)&&onGrid(t.at)&&validCardStyle(t.content)&&typeof t.fill==="string"&&
     (t.sourceMode===undefined||typeof t.sourceMode==="boolean");
   if(t.kind==="cell")return Number.isSafeInteger(t.row)&&Number(t.row)>=0&&Number.isSafeInteger(t.col)&&Number(t.col)>=0&&
@@ -53,6 +57,7 @@ export function checkedHead(value:unknown):WorkspaceHead {
     value.lineage!==undefined&&(typeof value.lineage!=="number"||!DOCUMENT_SCHEMA_VERSIONS.some(version=>version===value.lineage)))throw new Error("自动保存的现场信息无效。");
   const draft=value.draft;
   if(draft!==undefined&&(!isRecord(draft)||!validTarget(draft.target)||typeof draft.value!=="string"||
+    draft.target.kind==="calendar"&&(draft.value.length>MAX_DAY_TEXT||draft.value.includes("\r"))||
     !Number.isSafeInteger(draft.start)||!Number.isSafeInteger(draft.end)||Number(draft.start)<0||
     Number(draft.end)<Number(draft.start)||Number(draft.end)>draft.value.length))throw new Error("文字草稿无效。");
   const head=value as WorkspaceHead;
