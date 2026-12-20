@@ -6,7 +6,7 @@ import {captureClipboard,pasteClipboard} from "../features/clipboard.ts";
 import {AssetVault} from "../features/image-assets.ts";
 import {decodeProject,encodeProject} from "../platform/project.ts";
 import {TaskLinks} from "../features/interaction-links.ts";
-import {planRecords} from "../features/interaction-records.ts";
+import {planRecords,differences,reconcile} from "../features/interaction-records.ts";
 import type {RecordRequest} from "../features/interaction-records.ts";
 import {lookup,transactionFor,watchRules} from "../features/interaction-edits.ts";
 import type {Write} from "../features/interaction-edits.ts";
@@ -172,4 +172,30 @@ test("session mapping refresh restores only approved links and drops readers on 
   reader.refresh("report");assert.equal(reader.size,0);assert.equal(reader.has("report"),false);
   reader.approve("report",changed);reader.refresh("report",changed);
   assert.equal(reader.lookup(cell,changed.links),unexpected);
+});
+
+test("offline conflicts can be resolved in either direction, one undo, no implicit writes to skipped cells",()=>{
+  const e=open(),progress={...cell,col:0};
+  bind(e);bind(e,{cell:progress,field:"progress"});
+  run(e,{target:cell,field:"text",value:"阻塞"},{target:progress,field:"text",value:"33%"});
+  const before=e.doc,get=lookup(e.doc),links=differences(get,grid(e).interaction!.links!);
+  assert.equal(links.length,2);
+  const selected=new Map(links.map(l=>[l,"cell" as const]));
+  assert.throws(()=>reconcile(get,id=>id!=="project",selected),/锁定/);
+  const staged=reconcile(get,()=>true,selected).staged;
+  assert.equal(e.doc,before);put(e,...staged.values());
+  assert.equal(read(e,task,"status"),"blocked");assert.equal(read(e,task,"progress"),"33");
+  assert.equal(read(e,progress),"33");
+  e.undo();assert.equal(e.doc,before);
+  const refresh=reconcile(get,()=>true,new Map([[links[0],"task"],[links[1],"skip"]]));
+  put(e,...refresh.staged.values());assert.equal(read(e),"进行中");assert.equal(read(e,progress),"33%");
+  bind(e,{mode:"read"});const l=grid(e).interaction!.links![0];
+  assert.throws(()=>reconcile(lookup(e.doc),()=>true,new Map([[l,"cell"]])),/只读/);
+});
+test("conflicting completion and progress show both cell addresses without publishing partial writes",()=>{
+  const e=open(),progress={...cell,col:0};bind(e);bind(e,{cell:progress,field:"progress"});
+  run(e,{target:cell,field:"text",value:"已完成"},{target:progress,field:"text",value:"30"});
+  const before=e.doc;
+  assert.throws(()=>reconcile(lookup(e.doc),()=>true,new Map(grid(e).interaction!.links!.map(l=>[l,"cell"]))),/冲突.*B1.*A1/);
+  assert.equal(e.doc,before);
 });

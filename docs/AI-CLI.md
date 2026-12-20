@@ -570,6 +570,8 @@ python -B scripts/check-ai-browser.py --png --arrange --out (Join-Path $env:TEMP
 
 ### 联动与任务控件
 
+新版工作台脚本可在 v10 中使用命名引用 `actionColumn` 限制表格的点击列，选择控件的 `optionsFrom` 指向选项起始格。两者都使用稳定单元格键。差异核对、动态选项和脚本执行由工作台处理。磁盘批次只保存配置。
+
 磁盘批次和实时工具都能对已有对象操作。先 `inspectInteraction` 查询并校验一个入口，结果含 `slots`、`valid` 和 `issues`。主题入口同时提供 `id` 与 `topicId`，组内成员带 `group`。新建或替换普通控件使用 `configureInteraction` 和完整无脚本配置，如 `{"op":"configureInteraction","id":"box","config":{"version":1,"kind":"checkbox","target":{"id":"map","topicId":"task"},"field":"completed"}}`。
 
 - `previewInteraction` 计算普通控件影响，不写文档。可传字符串 `input`、日期范围的 `end` 及 `rules:true` 模拟普通自动动作。磁盘上使用临时副本或新输出文件。实时只读预演用 `canvas_plan`，保留完整结果。

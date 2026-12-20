@@ -2,7 +2,7 @@ import type {BoardObject,Id} from "../core/document.ts";
 import type {CellLink,Interaction,Reference} from "../core/interactions.ts";
 import {mappedFields} from "../core/interactions.ts";
 import {Dependencies,referenceKey} from "./interaction-dependencies.ts";
-import {readField,statusNames} from "./interaction-values.ts";
+import {readField,statusNames,cellLocation} from "./interaction-values.ts";
 import type {Lookup} from "./interaction-values.ts";
 import type {Write} from "./interaction-edits.ts";
 import {entry,replaceEntry} from "./interaction-entries.ts";
@@ -128,7 +128,9 @@ export class TaskLinks{
       const value=readField(get,task,field);
       if(value===undefined||display(link,value)===text)return;
       if(!link.both)throw new Error("绑定格只读，请修改来源或解除绑定");
-      const parsed=parseCell(link,text);
+      let parsed:string;
+      try{parsed=parseCell(link,text);}
+      catch(error){throw new Error(cellLocation(get,cell)+" · "+(error as Error).message);}
       if(value!==readField(base,task,field)&&parsed!==value)throw new Error("单元格和任务字段同时修改且结果冲突 · "+field);
       if(!available(task.id)||!available(cell.id))throw new Error("表格绑定目标已锁定或隐藏");
       edited.add(reader);
@@ -139,7 +141,10 @@ export class TaskLinks{
     };
     for(const id of dirty)this.cells.changes(id,base,get,input);
     if(incoming.size){
-      apply([...incoming.values()]);
+      try{apply([...incoming.values()]);}
+      catch(error){
+        throw new Error((error as Error).message+" · "+[...edited].slice(0,8).map(r=>cellLocation(get,r.link.cell)).join("、"));
+      }
       for(const w of incoming.values())dirty.add(w.target.id);
     }
     const project=(reader:Reader)=>{

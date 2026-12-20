@@ -4,6 +4,7 @@ import {compileExtended} from "./interaction-runner.ts";
 import {planCommands} from "../features/interaction-planner.ts";
 import {contextFor,scriptInputs,activateProgram} from "../features/interaction-programs.ts";
 import {cellLocation} from "../features/interaction-values.ts";
+import {columnOptions} from "../features/interaction-edits.ts";
 import {entry,entryKey,entries,replaceEntry} from "../features/interaction-entries.ts";
 import {targets,picker} from "./interaction-targets.ts";
 import {allocateId} from "../core/id.ts";
@@ -55,6 +56,9 @@ export function configure(optionsIn:Options){
   const example=el("p","绑定后，控件直接显示目标的当前值。交互模式中点击可修改，退出后可移动和编辑控件。");
   const effects=el("details"),effectSummary=el("summary","值改变时联动其他元素"),effectRows=el("div","","mi-block");
   const aliases=new Map(Object.entries(existing?.aliases??{}));
+  const sourceOptions=picker(list.filter(t=>t.ref.row!==undefined),existing?.version===2?aliases.get("optionsFrom"):undefined,
+    "选项来源 · 起始格至列末","使用上面的固定选项",host);
+  if(existing?.version===2&&["select","multi","radio"].includes(existing.kind))aliases.delete("optionsFrom");
   function references(){
     const values=Object.fromEntries(aliases),main=target.read();
     if(main)values.target=main;
@@ -126,6 +130,7 @@ export function configure(optionsIn:Options){
       if(!ref||!/^[a-zA-Z][a-zA-Z0-9_]{0,47}$/.test(name)||["target","param","event"].includes(name)||aliases.has(name))return d.error("请填写唯一的英文别名并选择目标");
       aliases.set(name,ref);alias.value="";renderAliases();d.message.textContent="";
     })));
+  if(item?.kind==="table")scripting.append(el("small","把操作列的第一个数据格命名为 actionColumn，只有该列从此处开始响应点击。其他格仍可编辑。"));
   const refs=el("details");
   refs.append(el("summary","命名引用 · 脚本、动态文本、条件和甘特范围"),aliasRows,aliasPicker.box,alias.parentElement!);
   const trial=el("pre"),suggest=el("select");
@@ -185,7 +190,7 @@ export function configure(optionsIn:Options){
     if(!item)label.value=title;
     render();
   };
-  d.body.append(row(labelled("控件类型",control),labelRow),target.box,presets,row(cmdLabel,fieldRow),valueRow,optionsRow,range,prefs.box,autoLine,scripting,refs,effects,settings,example);
+  d.body.append(row(labelled("控件类型",control),labelRow),target.box,presets,row(cmdLabel,fieldRow),valueRow,optionsRow,sourceOptions.box,range,prefs.box,autoLine,scripting,refs,effects,settings,example);
 
   function render(reset=false){
     const k=control.value as ControlKind,button=k==="button"||k==="hotspot",check=k==="checkbox"||k==="switch"||k==="task";
@@ -213,7 +218,7 @@ export function configure(optionsIn:Options){
       compatible(field,target.read(),k!=="display",check?["completed","value"]:undefined);
     toggle(target.box,!["form","task","variable"].includes(k));toggle(labelRow,k!=="hotspot");
     toggle(cmdLabel,button);toggle(fieldRow,!["task","dates","variable","form","gantt"].includes(k)&&(!button||!["complete","reopen","toggle","shift","script","focus","outline","filter","child","gantt","locate","reset","cycle","milestone"].includes(command.value)));
-    toggle(range,k==="range"||k==="number");toggle(optionsRow,["select","radio","multi"].includes(k));
+    toggle(range,k==="range"||k==="number");toggle(optionsRow,["select","radio","multi"].includes(k));toggle(sourceOptions.box,!optionsRow.hidden);
     toggle(valueRow,button?["set","append","add","shift","replace","filter"].includes(command.value):(!target.read()||k==="variable")&&!check&&!["display","progress","dates","form","gantt"].includes(k));
     toggle(autoLine,!isScript&&!["task","form","variable","gantt"].includes(k));toggle(scripting,isScript||!autoLine.hidden&&automatic.checked);toggle(effects,!isScript&&k!=="gantt");
     refs.open=isScript||automatic.checked||k==="display"||k==="gantt"||aliases.size>0;
@@ -288,12 +293,14 @@ export function configure(optionsIn:Options){
       if(item?.interaction?.task&&kind!=="task"&&!window.confirm("切换类型会移除这项独立任务的排期与进度，继续吗？"))return;
 
       const actions=isScript?[]:Array.from(effectRows.children,node=>rows.get(node)!());
-      const entries=optionsRow.hidden?[]:options.value.split("\n").map(s=>s.trim()).filter(Boolean).map(s=>s.split("|").map(x=>x.trim()));
+      const liveOptions=optionsRow.hidden?undefined:sourceOptions.read();
+      if(liveOptions&&(onChange||isScript||e.isLocked(liveOptions.id)||e.isHidden(liveOptions.id)))throw new Error("动态选项需要可用的表格和无脚本选择控件");
+      const entries=liveOptions?columnOptions(lookup(doc),liveOptions,kind==="multi").map(v=>[v]):optionsRow.hidden?[]:options.value.split("\n").map(s=>s.trim()).filter(Boolean).map(s=>s.split("|").map(x=>x.trim()));
       if(entries.some(([k])=>!k||kind==="multi"&&k.includes("、")))throw new Error("请检查选项编号，多选编号不能包含顿号");
       const prefsValue={...settings,...(branches.size?{branches:[...branches]}:{}),...(entries.some(r=>r[1])?{labels:entries.map(r=>r[1]??"")} :{}),
         ...(entries.some(r=>r[2])?{match:entries.map(r=>r[2]??"")}:{})};
       if(kind==="form"&&actions.some(a=>!a.click))throw new Error("表单动作请选择「本控件提交」");
-      const useV2=!!existing?.links||(isScript||onChange)&&(extended.checked||!!retain.value||usesOperations(script.value));
+      const useV2=!!liveOptions||!!existing?.links||(isScript||onChange)&&(extended.checked||!!retain.value||usesOperations(script.value));
       const config:Interaction={kind,version:useV2?2:1,field:f,command:cmd,
         ...(existing?.links?{links:existing.links}:{}),
         ...(useV2&&retain.value&&(isScript||onChange)?{retain:retain.value as "reuse"|"stop",
@@ -304,13 +311,16 @@ export function configure(optionsIn:Options){
         ...(disabled.checked?{disabled:true}:{}),
         ...(!valueRow.hidden?{value:value.value}:!ref&&check&&kind!=="task"?{value:existing?.value??"false"}:{}),
         ...(!optionsRow.hidden?{options:entries.map(r=>r[0])}:{}),
-        ...(Object.keys(prefsValue).length?{settings:prefsValue}:{}),...(aliases.size?{aliases:Object.fromEntries(aliases)}:{}),
+        ...(Object.keys(prefsValue).length?{settings:prefsValue}:{}),...(aliases.size||liveOptions?{aliases:{...Object.fromEntries(aliases),...(liveOptions?{optionsFrom:liveOptions}:{})}}:{}),
         ...(!range.hidden?{min:Number(min.value),max:Number(max.value),step:Number(step.value)}:{}),
         ...(existing?.template?{template:existing.template}:{}),
         ...(isScript||onChange?{script:script.value,aliases:Object.fromEntries(aliases),
           ...(onChange?{trigger:"change" as const}:{}),...(Object.keys(parameters).length?{parameters}:{})}:{}),...(actions.length?{effects:actions}:{})};
       if(config.options&&config.value&&!ref&&config.value.split("、").some(v=>!config.options!.includes(v)))throw new Error("当前值已不在选项中，请映射或清空");
       if(config.options&&!config.options.length)throw new Error("请填写可选项");
+      const actionColumn=config.aliases?.actionColumn;
+      if(item?.kind==="table"&&isScript&&actionColumn&&(actionColumn.id!==item.id||actionColumn.row===undefined||actionColumn.lost))
+        throw new Error("actionColumn 请使用本表操作列的起始格");
       if(!validInteraction(config))throw new Error("检查选项是否重复、数值范围、脚本长度和引用名称");
       if(isScript||onChange){
         trial.textContent="";d.message.textContent="";

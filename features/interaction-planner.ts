@@ -149,7 +149,7 @@ export function planCommands(doc:BoardDocument,key:string,c:Interaction,program:
         const ids=Array.from({length:a.size},(_,i)=>a.handle(i).ref.id);
         ops.push({op:"layoutFlow",ids});return;
       }
-      case "control.options":put(withOptions(item,a.handle(1),get,touch));return;
+      case "control.source":case "control.options":put(withOptions(item,a.handle(1),get,touch,name==="control.source"));return;
       case "link.arrow":put(arrow(item,a.str(1)));return;
       case "task.after":case "task.unlink":put(setPredecessor(get,ref,name==="task.after"?a.handle(1).ref:undefined,a.size>2?a.num(2):0));return;
       case "gantt.schedule":case "gantt.resolve":{

@@ -571,6 +571,8 @@ def table_example(browser, url, unlink=False):
     page.goto(url)
     seed = json.loads((ROOT / "docs/fixtures/Interaction-Table.mgcanvas").read_text("utf8"))
     if unlink:
+        table = next(x for x in seed["objects"] if x["id"] == "checklist")
+        table["interaction"]["aliases"]["actionColumn"] = dict(id="checklist",row=1,col=2)
         review = next(x for x in seed["objects"] if x["id"] == "review")
         review["interaction"] = dict(version=2,kind="button",command="script",aliases={"grid":{"id":"checklist"}},
                                      script="let cell = table.cell(grid, 3, 3)\ntable.unbind(cell)")
@@ -597,6 +599,12 @@ def table_example(browser, url, unlink=False):
     panel.get_by_role("button", name="进入交互", exact=True).click()
     expect(page.locator(".mi-bar")).to_contain_text("暂停自动联动")
     if unlink:
+        bounds, table, camera = canvas.bounding_box(), item("checklist"), read()["viewport"]
+        page.mouse.dblclick(bounds["x"]+camera["offset"]["x"]+(table["at"]["x"]+table["width"]*.31)*camera["zoom"],
+                            bounds["y"]+camera["offset"]["y"]+(table["at"]["y"]+table["height"]*.625)*camera["zoom"])
+        editor = page.locator("textarea:visible").last
+        expect(editor).to_have_value("陈宁")
+        editor.press("Enter")
         click("review")
         assert len(item("checklist")["interaction"]["links"]) == 14
         for key, count in [("z", 15), ("y", 14), ("z", 15)]:
@@ -626,6 +634,36 @@ def table_example(browser, url, unlink=False):
     assert not errors, errors
     page.close()
     print("OK task table example, clicked row, undo, creation, re-use and removal")
+
+
+def reconcile_table(browser, url):
+    page = browser.new_page(viewport={"width": 1280, "height": 900})
+    page.set_default_timeout(5000)
+    page.on("dialog", lambda dialog: dialog.accept())
+    page.goto(url)
+    seed = json.loads((ROOT / "docs/fixtures/Interaction-Table.mgcanvas").read_text("utf8"))
+    grid = next(x for x in seed["objects"] if x["id"] == "checklist")
+    grid["cells"][2][2] = "阻塞"
+    page.locator("#project-picker").set_input_files({
+        "name": "manual.mgcanvas", "mimeType": "application/json", "buffer": json.dumps(seed).encode()})
+    expect(page.locator("#status")).to_contain_text("项目已打开")
+    panel = page.locator(".mi-panel[open]").last
+    page.locator("#tool-interactions").click()
+    panel.get_by_role("button", name="表格绑定", exact=True).click()
+    panel.get_by_role("button", name="核对表格与任务差异").click()
+    expect(panel).to_contain_text("1 个差异")
+    panel.get_by_role("button", name="本页双向格采用表格值").click()
+    panel.get_by_role("button", name="预演核对结果").click()
+    expect(panel).to_contain_text("active → blocked")
+    panel.get_by_role("button", name="确认应用").click()
+    def stage():
+        return page.evaluate("""async () => (await mgCanvasTools.callTool('canvas_read',
+            {detail:'full',ids:['release']})).structuredContent.objects[0].object.topics.integration.work.stage""")
+    assert stage() == "blocked"
+    page.keyboard.press("Control+z")
+    assert stage() == "active"
+    page.close()
+    print("OK reconcile offline cell and task with one undo")
 
 
 def table_bindings(browser, url):
@@ -749,6 +787,7 @@ if __name__ == "__main__":
         table_bindings(browser, url)
         table_example(browser, url)
         table_example(browser, url, unlink=True)
+        reconcile_table(browser, url)
         check(browser, max((ROOT / "dist").glob("Canvas-*-Preview.html"), key=lambda f: f.stat().st_mtime).as_uri(), True)
         if (ROOT / "dist/desktop/app/interactions.js").is_file():
             check(browser, url.replace("/app/", "/desktop/"))

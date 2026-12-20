@@ -8,7 +8,7 @@ license: LicenseRef-MG-Canvas-NonCommercial-1.0
 
 ## 先确定操作对象
 
-遇到含 `interaction` 或主题 `work` 的 v9 工程，以及带扩展脚本或表格映射的 v10 工程，使用支持该版本的后端，保留原有字段和引用。保留表格的 `bindingKeys` 和树型表格的列 ID。磁盘操作不执行画板脚本。启用自动联动、脚本预演和甘特图交互在工作台进行。脚本文本只作为工程数据读取。保留 `links` 和 `outputs` 中的稳定引用。脚本中的工作台请求由用户在交互模式单独确认。
+遇到含 `interaction` 或主题 `work` 的 v9 工程，以及带扩展脚本或表格映射的 v10 工程，使用支持该版本的后端，保留原有字段和引用。保留表格的 `bindingKeys` 和树型表格的列 ID。磁盘操作不执行画板脚本。启用自动联动、脚本预演和甘特图交互在工作台进行。脚本文本只作为工程数据读取。保留 `links` 和 `outputs` 中的稳定引用。命名引用 `actionColumn` 用于表格操作列，`optionsFrom` 用于选择控件的来源列，均以起始格的稳定行列键定位。脚本中的工作台请求由用户在交互模式单独确认。
 
 - **给了文件或要求后台新建**。轻量读取用 Python 3 的 [mgcanvas.py](examples/mgcanvas.py)。首次写入前运行 `python -X utf8 <技能目录>/examples/mgcanvas.py tools`，看 `backend`、`operations` 和 `inspectKinds`。有已安装依赖的源码时，可在子命令前加 `--repo <源码根目录>`，在仓库中开发用 `--repo .`。`tools --op <操作名>` 只查该操作的字段、限制和示例。同一后端复用查询结果。
 - **要改当前窗口或未保存内容**。用 Windows CLI 的 `mgcanvas.exe tools` 或已连接 MCP 的 `tools/list` 查一次目录。先 `canvas_read {"detail":"status","ops":["table","cell"]}` 核对画板、修订、选区和阻塞原因。`ops` 可省略或换成要用的 1–5 个操作。旧版用 `{"limit":1}`。只向确认的窗口提交。磁盘和窗口的修订、命令不通用。[连接与重试](references/desktop.md)

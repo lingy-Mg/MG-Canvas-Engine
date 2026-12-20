@@ -2,6 +2,7 @@ import {entries,entryKey,entry,getEntry,topicOf,ownerId} from "../features/inter
 import {compileExtended} from "./interaction-runner.ts";
 import {planCommands} from "../features/interaction-planner.ts";
 import {cellLocation} from "../features/interaction-values.ts";
+import {address} from "../core/binding-keys.ts";
 import {TaskLinks} from "../features/interaction-links.ts";
 import {Dependencies} from "../features/interaction-dependencies.ts";
 import type {Transaction} from "../core/history.ts";
@@ -351,7 +352,14 @@ function mount(host:Host){
         report(readField(lookup(e.doc),ref,"text")||focused);return;
       }
       if(focused&&event.target===canvas&&(event.key==="Enter"||event.key===" ")){
-        event.stopImmediatePropagation();event.preventDefault();if(!event.repeat)void run(focused);return;
+        event.stopImmediatePropagation();event.preventDefault();
+        if(!event.repeat){
+          const id=ownerId(focused),cell=host.selection(id)?.focus;
+          const ref={id,...cell};
+          if(e.doc.objects[id]?.kind==="table"&&!clicked(ref))report("请先选中操作列的数据格");
+          else void run(focused,false,cell?ref:undefined);
+        }
+        return;
       }
       if(event.key==="Escape"&&!event.isComposing&&!document.querySelector("dialog[open]")){
         event.stopImmediatePropagation();event.preventDefault();stop();
@@ -365,6 +373,12 @@ function mount(host:Host){
     function clicked(ref:Reference){
       const c=e.doc.objects[ref.id]?.interaction;
       const found=entry(c,ref.topicId)??entry(c);
+      const origin=found?.version===2&&found.command==="script"&&found.aliases?.actionColumn;
+      if(origin){
+        const table=e.doc.objects[ref.id];
+        const pos=table?.kind==="table"&&origin.id===table.id&&address(table,origin);
+        if(!pos||ref.col!==pos.col||ref.row===undefined||ref.row<pos.row)return;
+      }
       // A binding by itself must leave native table and topic editing available.
       return found?.links&&!found.command?undefined:found;
     }

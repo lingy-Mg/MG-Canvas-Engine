@@ -230,7 +230,25 @@ export function effectWrite(effect:Effect,old:string,next:string,get?:Lookup,c?:
   const value=passed?effect.from==="next"?next:effect.from==="old"?old:effect.value:effect.otherwise;
   if(value!==undefined)return {target:effect.target,field:effect.field,value};
 }
+/** Resolve a saved column only when opening, cycling or validating a choice. */
+export function columnOptions(get:Lookup,ref:Reference,multi=false):string[]{
+  const table=get(ref.id);
+  if(table?.kind!=="table"||ref.lost)throw new Error("选项来源表格已失效，请重新绑定");
+  const pos=address(table,ref);
+  if(!pos)throw new Error("选项起点已失效，请重新绑定");
+  const values=new Set<string>();
+  for(let i=pos.row;i<table.cells.length;i++){
+    const text=table.cells[i][pos.col].text.trim();
+    if(!text)continue;
+    if(text.length>160||multi&&text.includes("、"))throw new Error("第 "+(i+1)+" 行选项过长或含多选分隔符");
+    values.add(text);
+  }
+  if(!values.size)throw new Error("选项来源列为空");
+  return [...values];
+}
 export function choices(get:Lookup,c:Interaction,gate?:string){
+  if(c.version===2&&c.aliases?.optionsFrom&&["select","radio","multi"].includes(c.kind))
+    return columnOptions(get,c.aliases.optionsFrom,c.kind==="multi");
   const ref=c.aliases?.gate;
   const active=gate??(ref&&gateValue(get,ref));
   return (c.options??[]).filter((_,i)=>!c.settings?.match?.[i]||c.settings.match[i]===active);

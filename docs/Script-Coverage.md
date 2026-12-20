@@ -2,6 +2,10 @@
 
 这份清单对应 `87bca8d9` 的[快捷命令目录](../app/shortcut-commands.ts)、[脚本命令目录](../features/interaction-catalog.ts)和[工作台请求](../features/interaction-host.ts)。按最终能完成的编辑归类。修复顺序和具体复现见[联动复查与下一轮计划](Interaction-Review.md)，当前能用的语法见[脚本手册](Scripting.md)。
 
+### 基线以后的补充
+
+表格逐轴适应和均分用 `row.fit`、`column.fit`、`row.even`、`column.even`。按首行或首列填充用 `range.down`、`range.right`。下方对照数量保留原复查的口径。
+
 ## 怎么读
 
 | 分类 | 桌面命令 ID | 四种配置去重后的 ID | 判断依据 |

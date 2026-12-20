@@ -10,6 +10,7 @@ import {readField} from "./interaction-values.ts";
 import type {Lookup} from "./interaction-values.ts";
 import {scheduleRows,reschedule} from "./mindmap-schedule.ts";
 import {previewDependencies} from "./task-dependencies.ts";
+import {columnOptions} from "./interaction-edits.ts";
 import type {Write} from "./interaction-edits.ts";
 import {referenceKey} from "./interaction-dependencies.ts";
 import {validInkGeometry} from "./ink.ts";
@@ -53,11 +54,12 @@ export function bindControl(item:BoardObject,target:Reference,key:string,get:Loo
   if(!field||readField(get,target,field)===undefined||!acceptsField(c.kind,field))throw new Error("该目标不支持控件字段");
   return {...item,interaction:{...c,target,field}};
 }
-export function withOptions(item:BoardObject,handle:Handle,get:Lookup,touch:Touch):BoardObject{
+export function withOptions(item:BoardObject,handle:Handle,get:Lookup,touch:Touch,live=false):BoardObject{
   const c=item.interaction,t=get(handle.ref.id);
   if(!c||!["multi","select","radio"].includes(c.kind)||t?.kind!=="table")throw new Error("请选择下拉框或选择组和普通表格");
+  if(live&&(c.script||c.trigger))throw new Error("动态选项请选择没有脚本的选择控件");
   const {rows,cols}=members(t,handle);
-  touch(rows.length*cols.length,1);
+  touch(live?t.cells.length-rows[0]:rows.length*cols.length,1);
   const values=new Set<string>();
   for(const r of rows)for(const col of cols){
     const v=t.cells[r][col].text.trim();
@@ -65,9 +67,13 @@ export function withOptions(item:BoardObject,handle:Handle,get:Lookup,touch:Touc
     if(values.size>256)throw new Error("选项超过 256 个");
   }
   const {labels,match,...settings}=c.settings??{};
-  const options=[...values],interaction={...c,options,settings};
+  const options=live?columnOptions(get,handle.ref,c.kind==="multi"):[...values];
+  const aliases={...c.aliases};
+  if(live)aliases.optionsFrom=handle.ref;
+  else delete aliases.optionsFrom;
+  const interaction={...c,version:live?2 as const:c.version,aliases,options,settings};
   const current=c.target?readField(get,c.target,c.field??"text"):c.value;
-  if(current&&(c.kind==="multi"?current.split("、"):[current]).some(v=>!values.has(v)))throw new Error("当前选项不在新区块中");
+  if(current&&(c.kind==="multi"?current.split("、"):[current]).some(v=>!options.includes(v)))throw new Error("当前选项不在新区块中");
   if(!options.length||!validInteraction(interaction))throw new Error("请检查选项长度和数量");
   return {...item,interaction};
 }

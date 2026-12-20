@@ -8,7 +8,7 @@ import {encodeProjectArchive,readProjectInput} from "../platform/project-archive
 import {planBoardOperations} from "../features/board-commands.ts";
 import {compileScript} from "../features/interaction-script.ts";
 import {activateProgram,contextFor} from "../features/interaction-programs.ts";
-import {transactionFor,watchRules,lookup} from "../features/interaction-edits.ts";
+import {transactionFor,watchRules,lookup,choices,controlWrites} from "../features/interaction-edits.ts";
 import type {PlanningOptions} from "../features/interaction-planner.ts";
 import {planCommands} from "../features/interaction-planner.ts";
 import type {Interaction} from "../core/interactions.ts";
@@ -375,4 +375,63 @@ test("overlapping snapshot writes identify the winning field at its stable addre
   const result=plan(e);
   assert.ok(result.details.some(line=>line.includes("重叠写入")&&line.includes("B1")&&line.includes("甲")));
   result.commit();const t=e.doc.objects.report;assert.ok(t.kind==="table");assert.equal(t.cells[0][1].text,"甲");
+});
+
+test("persistent named members, column checks and single-axis sizing use the ordinary table model",()=>{
+  const e=demo();
+  configure(e,`let t = table.create(3, 3, 200, 100)
+let first = table.cell(t, 1, 1)
+let last = table.cell(t, 3, 1)
+range.fill(first, "0012")
+range.fill(last, "0013")
+let keys = range.pick(first, last)
+range.check(keys, "unique")
+range.check(keys, "integer")
+range.check(keys, "enum", "0012|0013")
+row.height(t, 50)
+column.width(t, 120)
+row.fit(t)
+column.fit(t)
+row.even(t)
+column.even(t)
+range.right(t)
+let c = table.column(t, 3)
+range.down(c)`);
+  plan(e).commit();
+  const t=e.doc.objects[e.doc.order.at(-1)!];assert.ok(t.kind==="table");
+  assert.deepEqual(t.cells.map(r=>r.map(c=>c.text)),[["0012","0012","0012"],["","","0012"],["0013","0013","0012"]]);
+  for(const [value,type] of [["","required"],["101%","progress"],["2027-02-29","date"],["no","boolean"],["Infinity","number"]]){
+    configure(e,`range.fill(record, "${value}")\nrange.check(record, "${type}")`);
+    const before=e.doc;assert.throws(()=>plan(e),/第 1 行第 2 列/);assert.equal(e.doc,before);
+  }
+});
+test("strict task matching checks duplicates in the input, and saves stable topic references",()=>{
+  const e=demo(),aliases={grid,root:{id:"project",topicId:"root"}};
+  const match=`let first = table.cell(grid, 1, 1)
+let status = table.cell(grid, 1, 2)
+range.fill(first, "acceptance")
+table.matchBy(status, root, 1, "id", "status", true)`;
+  configure(e,match.replace("table.matchBy","let r = table.row(grid, 1)\nrow.duplicate(r)\ntable.matchBy"),{aliases});
+  assert.throws(()=>plan(e),/键重复/);
+  configure(e,match,{aliases});plan(e).commit();
+  const t=e.doc.objects.report;assert.ok(t.kind==="table");assert.equal(t.cells[0][1].text,"进行中");
+  assert.deepEqual(t.interaction!.links![0].task,task);
+});
+test("a dropdown resolves the current column on demand after appending rows and reopening",()=>{
+  const e=demo();configure(e,`let first = table.cell(grid, 1, 1)
+let list = control.create("select","负责人",0,0,task,"owner","初始")
+control.source(list,first)
+let r = table.append(grid)
+let col = table.column(grid, 1)
+let second = row.cell(r,col)
+cell.set(second,"陈宁")`,{retain:"reuse"});
+  const map=e.doc.objects.project;assert.ok(map.kind==="mindmap");
+  const owner=map.topics.acceptance.work?.owner;
+  if(owner)e.commitEdit(transactionFor(lookup(e.doc),[{target:task,field:"owner",value:""}]),e.generation);
+  plan(e).commit();
+  const doc=decodeProject(encodeProject(e.doc,new AssetVault())).document,get=lookup(doc);
+  const list=doc.objects.handover.interaction!.outputs!.list.id;
+  assert.deepEqual(choices(get,doc.objects[list].interaction!),["验收记录","陈宁"]);
+  assert.equal(controlWrites(get,list,"陈宁")[0].value,"陈宁");
+  assert.throws(()=>controlWrites(get,list,"初始"),/选项/);
 });

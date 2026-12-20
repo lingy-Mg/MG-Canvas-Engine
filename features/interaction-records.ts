@@ -3,7 +3,7 @@ import type {CellLink,Reference} from "../core/interactions.ts";
 import {allocateId} from "../core/id.ts";
 import {address,bindCell} from "../core/binding-keys.ts";
 import {referenceKey} from "./interaction-dependencies.ts";
-import {readField} from "./interaction-values.ts";
+import {readField,cellLocation} from "./interaction-values.ts";
 import type {Lookup} from "./interaction-values.ts";
 import {linkField,mapping,parseCell,display,withMappings} from "./interaction-links.ts";
 import type {MappedField} from "./interaction-links.ts";
@@ -16,7 +16,7 @@ import {editTableAxis} from "./table.ts";
 export type LinkMode="both"|"read"|"import"|"export"|"push";
 export type RecordRequest={cell:Reference;task?:Reference;field:MappedField;labels?:readonly string[];
   action:"bind"|"tasks"|"records"|"nodes"|"match"|"column"|"tree"|"unlink"|"restore"|"refresh";
-  mode:LinkMode;rows?:readonly number[];keyCol?:number;end?:number;x?:number;y?:number;template?:Reference};
+  mode:LinkMode;matchBy?:string;mirrors?:boolean;rows?:readonly number[];keyCol?:number;end?:number;x?:number;y?:number;template?:Reference};
 const bad=(message:string):never=>{throw new Error(message);};
 export function planRecords(base:Lookup,available:(id:string)=>boolean,request:RecordRequest){
   const {cell,action,mode,labels,field}=request;
@@ -89,11 +89,15 @@ export function planRecords(base:Lookup,available:(id:string)=>boolean,request:R
     }else{
       if(!Number.isInteger(end)||end<pos.row||end>=table.cells.length)bad("最后一行超出范围");
       const matches=new Map<string,Reference|null>();
+      const matchBy=request.matchBy??"text",matched=new Map<string,number>();
       if(action==="match"){
+        if(!["id","note","tags","text"].includes(matchBy))throw new Error("匹配字段应为 id、note、tags 或 text");
         if(!target?.topicId||map?.kind!=="mindmap")throw new Error("请选择父主题");
         for(const topicId of map.topics[target.topicId].childIds){
           if(++reads>10000)bad("任务数量超过限制");
-          const key=map.topics[topicId].text.trim();
+          const t=map.topics[topicId];
+          const key=(matchBy==="id"?topicId:matchBy==="note"?t.note:matchBy==="tags"?t.work?.tags:t.text)?.trim();
+          if(!key)continue;
           matches.set(key,matches.has(key)?null:{id:map.id,topicId});
         }
       }
@@ -107,6 +111,11 @@ export function planRecords(base:Lookup,available:(id:string)=>boolean,request:R
           const col=request.keyCol??0,key=bindCell(table,i,col);
           if(key.lost)bad("标题列无效");
           const label=table.cells[i][col].text.trim();
+          if(action==="match"){
+            if(!label&&request.matchBy)bad("第 "+(i+1)+" 行缺少匹配键");
+            if(label&&!request.mirrors&&matched.has(label))bad("第 "+(i+1)+" 行与第 "+matched.get(label)+" 行匹配键重复");
+            matched.set(label,i+1);
+          }
           if(!label)continue;
           const source=action==="column"?links.get(referenceKey(key))?.task:matches.get(label);
           if(!source||source.lost)throw new Error("第 "+(i+1)+" 行的任务未绑定、缺失或重名");
@@ -160,8 +169,54 @@ export function recordRequest(name:import("./interaction-catalog.ts").Operation,
     case "table.generate":return {...initial,action:"nodes",template:a.handle(1).ref,x:a.coord(2),y:a.coord(3),end:end(4)};
     case "table.nodes":return {...initial,action:"nodes",x:a.coord(1),y:a.coord(2),end:end(3)};
     case "table.map":return {...initial,action:"column",keyCol:a.num(1)-1,field:linkField(a.str(2)),mode:mode(3),end:end(4)};
+    case "table.matchBy":return {...initial,action:"match",task:a.handle(1).ref,keyCol:a.num(2)-1,matchBy:a.str(3),field:linkField(a.str(4)),mode:mode(5),end:end(6)};
     case "table.match":return {...initial,action:"match",task:a.handle(1).ref,keyCol:a.num(2)-1,field:linkField(a.str(3)),mode:mode(4),end:end(5)};
     case "table.tasks":return {...initial,action:"tasks",task:a.handle(1).ref,end:end(2)};
     case "table.records":return {...initial,action:"records",task:a.handle(1).ref};
   }
+}
+
+export type Choice="task"|"cell"|"skip";
+export function differences(get:Lookup,links:readonly CellLink[]){
+  return links.filter(link=>{
+    if(link.cell.lost||link.task.lost)return false;
+    const value=readField(get,link.task,link.field),text=readField(get,link.cell,"text");
+    return text!==undefined&&value!==undefined&&text!==display(link,value);
+  });
+}
+
+/** Order-independent reconciliation. Only explicitly chosen cells participate. */
+export function reconcile(get:Lookup,available:(id:string)=>boolean,choices:ReadonlyMap<CellLink,Choice>){
+  const selected=[...choices].filter(([,choice])=>choice!=="skip");
+  if(selected.length>256)bad("一次最多核对 256 个差异，请缩小范围");
+  const changes:CellLink[]=[],inputs:Write[]=[],outputs:Write[]=[];
+  const owners=new Map<string,Set<CellLink>>();
+  for(const [l,choice] of selected){
+    const {task,cell,field}=l;
+    let owned=owners.get(cell.id);
+    if(!owned)owners.set(cell.id,owned=new Set(get(cell.id)?.interaction?.links));
+    if(!owned.has(l)||cell.lost||task.lost||!available(cell.id)||!available(task.id))bad("目标失效、锁定或隐藏");
+    if(readField(get,task,field)===undefined)bad("请先修复失效的映射");
+    if(choice==="cell"){
+      if(!l.both)bad("只读格不能回写任务");
+      const text=readField(get,cell,"text")??bad("单元格失效");
+      try{inputs.push({target:task,field,value:parseCell(l,text)});}
+      catch(error){throw new Error(cellLocation(get,cell)+" · "+(error as Error).message);}
+    }
+    changes.push(l);
+  }
+  let staged:Map<string,BoardObject>;
+  try{staged=applyWrites(get,inputs);}
+  catch(error){throw new Error((error as Error).message+" · "+selected.filter(([,c])=>c==="cell").slice(0,10).map(([l])=>cellLocation(get,l.cell)).join("、"));}
+  const after:Lookup=id=>staged.get(id)??get(id);
+  for(const [l,choice] of selected){
+    const value=readField(after,l.task,l.field)??bad("目标字段失效");
+    const text=readField(after,l.cell,"text")??bad("单元格失效");
+    if(choice==="cell"&&parseCell(l,text)!==value)bad(cellLocation(get,l.cell)+" 与任务派生值冲突");
+    const shown=display(l,value);
+    if(text!==shown)outputs.push({target:l.cell,field:"text",value:shown});
+  }
+  if(inputs.length+outputs.length>256)bad("核对结果超过 256 个字段，请缩小范围");
+  for(const [id,item] of applyWrites(after,outputs))staged.set(id,item);
+  return {staged,changes,units:0};
 }

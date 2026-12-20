@@ -239,3 +239,12 @@ table.connect(pending)
 | 剪贴板与共享 | `clipboard.copy`、`clipboard.paste`、`clipboard.markdown`。桌面版的 `share.panel` 仅打开共享面板 |
 | 历史与视图 | `history.undo`、`history.redo`、`view.fit`、`view.reset`、`view.in`、`view.out` |
 | 切换工具 | `tool.select`、`tool.pan`、`tool.link`、`tool.path`、`tool.ink`、`tool.map`、`tool.table`、`tool.section`、`tool.sticky`、`tool.document` |
+
+### 表格校验、选项与尺寸
+
+- `table.matchBy(status, root, 1, "note", "status", true)` 用第一列工单号匹配直接子主题的整条备注。也可用 `id`、`text`、`tags`。保留前导零，空键或重复键会中止。只有在界面中明确勾选时才会允许多行匹配同一任务。
+- 将同一列的多个单元格保存为命名引用，`range.pick(first, third)` 可反复取同一组固定成员，支持 1 至 8 格。动态矩形用 `range.between`，本次草稿内固定任意一块选区用 `range.fixed`。
+- `range.check(block, "unique")` 检查非空且唯一。还可用 required、integer、number、progress、date、status、boolean。枚举写成 `range.check(block, "enum", "待办|验收")`。检查发生在调用处，失败显示行列并中止整笔操作。
+- `row.fit(block)`、`column.fit(block)` 单独适应行高或列宽，`row.even(block)`、`column.even(block)` 均分连续行列，也可用 `row.height(block, 40)`、`column.width(block, 160)`。用 `range.down(block)` 按首行向下填充文字，用 `range.right(block)` 按首列向右填充文字。
+- `control.source(list, first)` 从指定单元格至列末持续提供选项，打开或校验时读取。预设的显示名和上级条件会清除。选择控件的 `optionsFrom` 引用保留给该来源。用 `control.options(list, block)` 可切回固定列表。
+- 将表格点击脚本的命名引用 `actionColumn` 指向本表操作列第一个数据格，其余位置保留原生编辑。键盘聚焦后按回车使用当前选区焦点格。

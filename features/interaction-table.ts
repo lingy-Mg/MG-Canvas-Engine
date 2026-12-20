@@ -1,4 +1,6 @@
 import type {BoardObject} from "../core/document.ts";
+import {calendarDay} from "../core/calendar-date.ts";
+import {sizeTableBands} from "./table-geometry.ts";
 import {address,bindCell} from "../core/binding-keys.ts";
 import {fitsTable,validCellStyle} from "../core/table.ts";
 import type {TableObject,TableCell} from "../core/table.ts";
@@ -85,6 +87,58 @@ export function gridCommand(name:Operation,t:TableObject&BoardObject,a:ScriptArg
     ctx.put(next);
   }
   switch(name){
+    case "range.pick":{
+      const refs=Array.from({length:a.size},(_,i)=>a.handle(i).ref);
+      if(refs.some(r=>r.id!==t.id||r.col!==here.ref.col||!address(t,r)))throw new Error("固定成员应是本表同一列的有效格");
+      const keys=refs.map(r=>r.row!);
+      if(new Set(keys).size!==keys.length)throw new Error("固定成员重复");
+      return {ref:here.ref,members:{rows:keys,cols:[here.ref.col!]}};
+    }
+    case "range.check":{
+      const check=a.str(1),allowed=new Set(a.size>2?a.str(2).split("|"):[]);
+      if(check==="enum"&&!allowed.size)throw new Error("请提供以 | 分隔的选项");
+      const seen=new Map<string,string>();
+      ctx.touch(count);
+      for(const r of scope.rows)for(const c of scope.cols){
+        const v=t.cells[r][c].text.trim(),pos="第 "+(r+1)+" 行第 "+(c+1)+" 列";
+        if(check==="unique"&&seen.has(v))throw new Error(pos+" 与 "+seen.get(v)+" 键重复");
+        if(check==="unique")seen.set(v,pos);
+        const valid=check==="required"||check==="unique"?!!v:
+          check==="integer"?/^-?\d+$/.test(v):
+          check==="number"?/^-?\d+(?:\.\d+)?$/.test(v)&&Number.isFinite(Number(v)):
+          check==="progress"?/^\d{1,3}%?$/.test(v)&&parseInt(v,10)<=100:
+          check==="date"?calendarDay(v)!==undefined:
+          check==="boolean"?["true","false","未完成","已完成"].includes(v):
+          check==="status"?["待办","进行中","阻塞","已完成","todo","active","blocked","done"].includes(v):
+          check==="enum"?allowed.has(v):undefined;
+        if(valid===undefined)throw new Error("不支持的校验类型 · "+check);
+        if(!valid)throw new Error(pos+" 未通过校验 · "+check);
+      }
+      return;
+    }
+    case "range.down":case "range.right":{
+      const down=name==="range.down";
+      ctx.touch(count,count-(down?scope.cols.length:scope.rows.length));
+      const affectedRows=new Set(scope.rows),affectedCols=new Set(scope.cols);
+      save(changeCells(t,range,(cell,r,c)=>{
+        if(!affectedRows.has(r)||!affectedCols.has(c))return cell;
+        const text=t.cells[down?scope.rows[0]:r][down?c:scope.cols[0]].text;
+        return cell.text===text?cell:{...cell,text};
+      }));return;
+    }
+    case "row.fit":case "column.fit":case "row.even":case "column.even":case "row.height":case "column.width":{
+      const row=name.startsWith("row."),axis=row?"row":"col",bands=row?scope.rows:scope.cols;
+      const first=Math.min(...bands),last=Math.max(...bands);
+      if(last-first+1!==bands.length)throw new Error("调整尺寸需要连续行列");
+      ctx.touch(name.endsWith(".fit")?bands.length*(row?cols:rows):0,bands.length);
+      if(name.endsWith(".fit"))save(fitTableBands(t,axis,range));
+      else{
+        const size=a.size>1?a.num(1):undefined;
+        if(size!==undefined&&(size<1||size>10000))throw new Error("行高或列宽应在 1 至 10000 之间");
+        save(sizeTableBands(t,axis,first,last,size===undefined?undefined:()=>size));
+      }
+      return;
+    }
     case "range.fixed":case "range.filter":{
       let rows=scope.rows;
       if(name==="range.filter"){

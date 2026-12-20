@@ -16,6 +16,7 @@ export const catalog={
   "task.create":spec("标题,x,y","创建独立任务","ref"),
   "control.create":spec("类型,名称,x,y,@目标?,字段?,选项?","创建控件并绑定字段","ref"),
   "control.bind":spec("@控件,@目标,字段","改绑基础控件的目标"),
+  "control.source":spec("@控件,@单元格","持续读取起始格到列末作为选项"),
   "control.options":spec("@控件,@区块","从单元格更新去重选项"),
   "task.after":spec("@任务,@前置,间隔?","设定前置任务"),
   "task.unlink":spec("@任务","移除前置关系"),
@@ -70,6 +71,7 @@ export const catalog={
   "table.nodes":spec("@起始格,x,y,末行?","按标题列生成缺少的流程节点"),
   "table.records":spec("@单元格,@父主题","追加缺少的任务行"),
   "table.map":spec("@起始格,标题列号,字段,双向?,末行?","沿用标题列绑定的任务"),
+  "table.matchBy":spec("@起始格,@父主题,键列号,任务键,字段,双向?,末行?","用 id、note、tags 或 text 唯一匹配子任务"),
   "table.match":spec("@起始格,@父主题,标题列号,字段,双向?,末行?","按唯一标题匹配子任务"),
   "tree.bind":spec("@树型单元格,字段,双向?","按树型表格列绑定末级任务"),
   "table.fit":spec("@表格","适应内容"),
@@ -81,6 +83,16 @@ export const catalog={
   "row.remove":spec("@行","移除行"),
   "row.move":spec("@行,偏移","移动行"),
   "range.between":spec("@起点,@终点","选矩形区域","ref"),
+  "range.check":spec("@范围,类型,候选值?","校验 required、unique、number、integer、date、progress、status、boolean 或 enum"),
+  "range.pick":spec("@单元格,@单元格?,@单元格?,@单元格?,@单元格?,@单元格?,@单元格?,@单元格?","按已命名的同列格引用取固定成员","ref"),
+  "range.down":spec("@范围","按首行向下填充"),
+  "range.right":spec("@范围","按首列向右填充"),
+  "row.fit":spec("@范围","单独适应行高"),
+  "column.fit":spec("@范围","单独适应列宽"),
+  "row.even":spec("@范围","均分行高"),
+  "column.even":spec("@范围","均分列宽"),
+  "row.height":spec("@范围,高度","设置行高"),
+  "column.width":spec("@范围,宽度","设置列宽"),
   "range.fill":spec("@范围,内容","填充文字"),
   "range.clear":spec("@范围","清空内容"),
   "range.copy":spec("@范围,@左上角","复制内容和格式"),
@@ -102,7 +114,7 @@ export const usesOperations=(code:string)=>/\b[a-zA-Z]\w*\s*\.\s*[a-zA-Z]\w*\s*\
   [...code.matchAll(/\b([a-zA-Z]\w*)\s*\.\s*([a-zA-Z]\w*)\s*\(/g)].some(([,a,b])=>operation(a+"."+b));
 
 export const isCreation=(name:Operation)=>name.endsWith(".create")||name==="element.duplicate"||name==="table.append"||name==="column.append";
-export const isQuery=(name:Operation)=>catalog[name].result==="value"||["table.cell","table.column","table.row","row.cell","range.between","table.find","range.filter","range.fixed"].includes(name);
+export const isQuery=(name:Operation)=>catalog[name].result==="value"||["table.cell","table.column","table.row","row.cell","range.between","table.find","range.filter","range.fixed","range.pick","range.check"].includes(name);
 
 /** Both compiler and planner check the same reference contracts. */
 export type Scope="table"|"row"|"col"|"cell"|"range"|"object";
@@ -110,7 +122,7 @@ const results:Partial<Record<Operation,Scope>>={
   "table.create":"table","table.row":"row","table.find":"row","table.insert":"row","table.append":"row","row.duplicate":"row",
   "table.column":"col","column.insert":"col","column.append":"col","column.duplicate":"col",
   "table.cell":"cell","row.cell":"cell","table.clicked":"cell","table.selection":"range",
-  "range.fixed":"range","range.between":"range","range.filter":"range"
+  "range.pick":"range","range.fixed":"range","range.between":"range","range.filter":"range"
 };
 export const resultScope=(name:Operation)=>results[name];
 export function checkScope(name:Operation,i:number,scope:Scope|undefined){
@@ -119,6 +131,6 @@ export function checkScope(name:Operation,i:number,scope:Scope|undefined){
   if(param==="@表格"&&scope!=="table")return "需要整张表格引用";
   if(param==="@行"&&scope!=="row"&&!(name==="row.cell"&&scope==="cell"))return "需要行引用，请先用 table.row 取行";
   if(["@列","@筛选列"].includes(param)&&scope!=="col")return "需要列引用，请先用 table.column 取列";
-  if((param==="@单元格"||param==="@左上角"||name==="range.between")&&scope!=="cell")return "需要单元格引用";
+  if((param.replace(/\?$/,"")==="@单元格"||param==="@左上角"||name==="range.between")&&scope!=="cell")return "需要单元格引用";
   if(param==="@元素"&&["cell","row","col","range"].includes(scope))return "需要元素本身";
 }

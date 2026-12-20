@@ -16,6 +16,13 @@ export function editInputs(host:Host,id:string,c:Interaction,submit:(writes:Writ
   }).sort((a,b)=>(get(a)?.interaction?.settings?.order??Infinity)-(get(b)?.interaction?.settings?.order??Infinity)):[id];
   if(!ids.length||ids.length>128)throw new Error("请为表单指定同组的 1 至 128 个输入控件");
   if(ids.some(key=>e.isHidden(key)||e.isLocked(key)))throw new Error("表单含隐藏或锁定的控件");
+  const dynamic=new Map<string,string[]>();
+  for(const key of ids){
+    const a=get(key)!.interaction!,ref=a.aliases?.optionsFrom;
+    if(a.version!==2||!ref||!["radio","select","multi"].includes(a.kind))continue;
+    if(e.isHidden(ref.id)||e.isLocked(ref.id))throw new Error("选项来源已隐藏或锁定");
+    dynamic.set(key,choices(get,a));
+  }
   const d=dialog(host,title(id),form?"":"mi-small");
   type InputReader=()=>Write[];
   const readers:InputReader[]=[];
@@ -60,7 +67,7 @@ export function editInputs(host:Host,id:string,c:Interaction,submit:(writes:Writ
         block.append(labelled(label,check));
         read=()=>String(check.checked);
       }else if(["radio","select","multi"].includes(a.kind)){
-        const list=a.options??[];
+        const list=dynamic.get(key)??a.options??[];
         const entries=list.map((k,i)=>[k,p?.labels?.[i]||(field==="status"?statusNames[k as keyof typeof statusNames]:undefined)||k]);
         const search=input("","search","查找选项");
         if(list.length>6)block.append(search);
