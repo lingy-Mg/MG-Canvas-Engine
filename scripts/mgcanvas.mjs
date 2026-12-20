@@ -1,8 +1,8 @@
 import { open, readFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { animatedAssetIds, AssetVault } from "../features/image-assets.ts";
-import {diskOperations,diskOperationDetails,readAssetOperations} from "../platform/disk-operations.ts";
-import { executeBatch, CommandError, readBoard, reject } from "../features/board-commands.ts";
+import {diskOperations,diskOperationDetails} from "../platform/disk-operations.ts";
+import { CommandError, readBoard, reject } from "../features/board-commands.ts";
 import { CONTEXT_FORMAT, readBoardContext } from "../features/board-context.ts";
 import {readBoardOutline} from "../features/board-outline.ts";
 import {auditDocument} from "../features/canvas-audit.ts";
@@ -11,14 +11,14 @@ import { validateToolInput } from "../platform/canvas-tool-input.ts";
 import { encodeProject } from "../platform/project.ts";
 import {encodeProjectArchive,readProjectInput} from "../platform/project-archive.ts";
 import { canvasThemes } from "../platform/theme.ts";
-import { EditorSession } from "../session/editor.ts";
+import {checkCreatedBoard,runDiskBatch} from "../platform/disk-batch.ts";
 import { startBridge, sessionCall } from "./ai/bridge.mjs";
 import { newOutput, openOutline, openProject, preview, saveProject } from "./ai/files.mjs";
 import { pack, verifyArchive } from "./ai/archive.mjs";
 import { renderPng } from "./ai/png.mjs";
 
 const flags={
-  help:[], capabilities:[], new:["out","id","format"], serve:["file","session","port"],
+  help:[], capabilities:[], new:["out","id","format","ops"], serve:["file","session","port"],
   audit:["file","session","id","gap","min-font-px","zoom","offset","limit","rev"],
   inspect:["file","session","id","map","kind"], context:["file","session","id","kind","query","offset","limit","rev"], status:["file","session"],
   outline:["file","session","map","branch","depth","ids","offset","limit","rev"],
@@ -30,6 +30,7 @@ const flags={
 const exits={USAGE:2,INVALID:2,NOT_FOUND:2,TOO_LARGE:2,STALE:3,CONFLICT:3,ID_CONFLICT:3,BUSY:3,EXISTS:3,
   IO:4,OFFLINE:4,FORBIDDEN:4,RENDER_DEPENDENCY:4,BROWSER_UNAVAILABLE:4,RENDER_FAILED:4,UNKNOWN_OUTCOME:5};
 const help={protocol:"mgcanvas-cli/1",usage:"node scripts/mgcanvas.mjs COMMAND --file PATH | --session DESCRIPTOR [options]",
+  newWithOperations:"new --out PATH --ops FILE|- builds from one operations array, verifies the serialized project and audits layout. Does not overwrite.",
   commands:flags,operations:diskOperations,read:canvasReadSchema,audit:diskAuditSchema,objectKinds:["shape","connector","mindmap","text","image","attachment","ink","path","table","section"],
   outline:"Board directory by default. --map ID|TITLE reads one level; --branch ID|TITLE reads a subtree. --depth N|all, --ids true, --limit N, --offset N, --rev REV. Markdown is in the markdown field.",
   operationDetails:{
@@ -70,11 +71,14 @@ function parse(argv) {
   return {command,opts};
 }
 function required(opts,key){return opts[key]??reject("USAGE","Missing --"+key);}
-async function batchData(path) {
+async function jsonInput(path) {
   let raw;
   if(path==="-"){const chunks=[];for await(const c of process.stdin)chunks.push(c);raw=Buffer.concat(chunks).toString("utf8");}
   else raw=await readFile(path,"utf8");
-  const b=JSON.parse(raw.replace(/^\uFEFF/,""));
+  return JSON.parse(raw.replace(/^\uFEFF/,""));
+}
+async function batchData(path) {
+  const b=await jsonInput(path);
   if(!b || typeof b!=="object" || Array.isArray(b) || typeof b.baseRevision!=="string" ||
     typeof b.operationId!=="string"||!/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/.test(b.operationId)||
     !Array.isArray(b.operations)||b.label!==undefined&&typeof b.label!=="string"||
@@ -100,6 +104,11 @@ async function localAsset(_index,path,limit){
     return bytes.subarray(0,size);
   }finally{await handle.close();}
 }
+async function runOperations(document,assets,raw,label){
+  if(Array.isArray(raw)&&raw.some(op=>op?.op==="card"&&op.kind==="markdown"))await import("../platform/cli-formulas.ts");
+  return runDiskBatch(document,assets,raw,localAsset,label);
+}
+
 async function main() {
   const {command,opts}=parse(process.argv.slice(2));
   const format=opts.format;
@@ -108,9 +117,13 @@ async function main() {
   if(command==="new"){
     const document={schemaVersion:1,id:opts.id??"board-"+randomUUID(),theme:"paper",order:[],objects:{},assets:{}};
     const path=required(opts,"out");
-    const output=await newOutput(path,format===undefined||format==="archive"?await archiveBytes(document,new AssetVault()):
-      encodeProject(document,new AssetVault(),undefined,format));
-    print({source:"disk",...output,revision:(await openProject(path)).revision});return;
+    const initial=opts.ops!==undefined?await runOperations(document,[],await jsonInput(opts.ops),"Create board"):undefined;
+    const doc=initial?.editor.doc??document,vault=initial?.vault??new AssetVault();
+    const encoded=format===undefined||format==="archive"?await archiveBytes(doc,vault):
+      encodeProject(doc,vault,undefined,format);
+    const review=initial?await checkCreatedBoard(encoded,doc,vault):{};
+    const output=await newOutput(path,encoded);
+    print({source:"disk",...output,revision:(await openOutline(path)).revision,...review});return;
   }
   if(command==="serve"){
     const bridge=await startBridge(required(opts,"file"),required(opts,"session"),Number(opts.port??0));
@@ -169,10 +182,7 @@ async function main() {
     const batch=await batchData(required(opts,"batch"));
     if(!disk){print(await call("apply",batch));return;}
     if(batch.baseRevision!==revision)reject("STALE","Disk revision has changed");
-    if(batch.operations.some(op=>op?.op==="card"&&op.kind==="markdown"))await import("../platform/cli-formulas.ts");
-    const editor=new EditorSession(project.document,{offset:{x:0,y:0},zoom:1}),vault=new AssetVault(project.assets);
-    const {operations,assetFiles}=await readAssetOperations(batch.operations,localAsset);
-    const {changed,results}=executeBatch(editor,vault,operations,batch.label,{assetFiles});
+    const {editor,vault,changed,results}=await runOperations(project.document,project.assets,batch.operations,batch.label);
     const encoded=changed?(disk.archive?await archiveBytes(editor.doc,vault,project):encodeProject(editor.doc,vault,project,project.encoding)):disk.bytes;
     const next=await saveProject(disk.path,revision,encoded);
     print({source,revision:next,appliedRevision:next,operationId:batch.operationId,changed,results});return;

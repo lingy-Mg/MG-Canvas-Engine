@@ -7055,7 +7055,7 @@ function currentLocalCommands(){
   return localCommands;
 }
 const canvasTools=createCanvasTools({editor,vault:()=>vault,scene:projector,focusedTopic:()=>mind.selected,
-  display:{canvas,animations,files:filesOnCanvas},
+  display:{canvas,animations,files:filesOnCanvas,transitioning:()=>motion.active||zoomMotion.active||cameraSettle!==undefined||sharpenNext},
   boardTitle:currentBoardTitle,
   size:action=>{
     // A tool can navigate immediately after a CSS resize, before ResizeObserver runs.

@@ -135,12 +135,24 @@ const reviewFields={
 const auditFields={...revision,...reviewFields,offset:index};
 export const diskAuditSchema=schemaObject({...auditFields,detail:{const:"audit"}},["detail"]);
 const operations={type:"array",minItems:1,maxItems:1000,items:editOperation} satisfies ToolSchema;
+const brief={type:"boolean",description:"Return counts and concise findings instead of bounds and repeated hints."} satisfies ToolSchema;
+const statusReadSchema=schemaObject({...canvasReadSchema.properties,
+  detail:choice("summary","full","context","outline","status"),
+  ops:{type:"array",items:stableId,minItems:1,maxItems:5,uniqueItems:true,
+    description:"With detail:status request full schemas for 1–5 edit operations, e.g. ['table','cell']."},
+});
+export function operationSchema(name:string){
+  return editOperation.oneOf!.find(s=>s.properties!.op.const===name);
+}
+
 export const canvasToolDefinitions=[
-  {name:"canvas_read",description:"Use detail:outline for a board directory or Markdown tree. Set map and optional branch by exact title or ID, depth relative to that root, includeIds for editing. Default map depth is one, branch depth is unlimited. Page using nextOffset and baseRevision. Use detail:context to search topics (effective completed, date, hasNote), endpoints or cells; full returns up to ten native objects.",
-    inputSchema:canvasReadSchema,
+  {name:"canvas_read",description:"Start with detail:status for board identity, revision, blockers, selection and optional ops schemas without reading objects. Use detail:outline for a board directory or Markdown tree. Set map and optional branch by exact title or ID, depth relative to that root, includeIds for editing. Default map depth is one, branch depth is unlimited. Page using nextOffset and baseRevision. Use detail:context to search topics (effective completed, date, hasNote), endpoints or cells; full returns up to ten native objects.",
+    inputSchema:statusReadSchema,
     annotations:{readOnlyHint:true}},
   {name:"canvas_edit",description:"Atomically edit by stable ID. Create cards, nodes, edges, maps and native objects. Import small images and attachments by Base64. Edit topics, dates, notes, cells and layouts. Arrange, group or lock objects. Supply the immediate group for member edits. Submit setLocked or setGroupLocked alone. One successful batch is one undo step.",
-    inputSchema:schemaObject({...write,label:text(160),operations},["baseRevision","operationId","operations"])},
+    inputSchema:schemaObject({...write,label:text(160),operations,
+      brief:{type:"boolean",description:"Only return counts and receipt. Omit when generated IDs or per-operation results are needed."},
+      planId:{...stableId,description:"Instead of operations, commit an explicitly retained canvas_plan batch at its original revision."}},["baseRevision","operationId"])},
   {name:"canvas_draw_flow",description:"Add a laid-out flowchart in one undo step. Supply exactly one of graph (unused document IDs and optional groups) or mermaid (local IDs; one level of subgraph). Returns editable node/edge ID maps and groups with actual id, titleId and nodeIds.",
     inputSchema:schemaObject({...write,graph,mermaid:text(100000),origin:point},["baseRevision","operationId"])},
   {name:"canvas_history",description:"Undo or redo one accessible edit in the open board's shared history. Retry with the original request ID and revision.",
@@ -155,14 +167,29 @@ export const canvasToolDefinitions=[
   {name:"canvas_media",description:"Read live animation frame, playback state, file decoder status and current page. Does not activate readers or change playback. Page with nextOffset and baseRevision.",
     inputSchema:schemaObject({...revision,ids,offset:index,limit:{type:"integer",minimum:1,maximum:100}}),annotations:{readOnlyHint:true}},
   {name:"canvas_audit",description:"Check visible board objects for overlap, close spacing, text overflow, small type and compact preview frames. IDs focus the review but include collisions with neighbors. Text overflow and collisions first. Page with nextOffset and baseRevision. Confirm visually. Optionally include media and group summaries.",
-    inputSchema:schemaObject({...auditFields,includeMedia:{type:"boolean"},includeGroups:{type:"boolean"}}),annotations:{readOnlyHint:true}},
+    inputSchema:schemaObject({...auditFields,brief,includeMedia:{type:"boolean"},includeGroups:{type:"boolean"}}),annotations:{readOnlyHint:true}},
   {name:"canvas_plan",description:"Dry-run canvas_edit on an isolated copy with current locks. Supply operations OR repairIds for conservative layout suggestions. Compare before/after and review unresolved issues. Never commits. Submit approved operations separately via canvas_edit with the original revision and a new operationId.",
-    inputSchema:schemaObject({...revision,...reviewFields,operations,repairIds:{...ids,description:"Explicit movable IDs. Suggest translations or larger frames only. No automatic unlock or deletion."}},["baseRevision"]),annotations:{readOnlyHint:true}},
+    inputSchema:schemaObject({...revision,...reviewFields,brief,retain:{type:"boolean",description:"Keep this batch for 5 minutes. Use the returned planId in canvas_edit to avoid repeating operations."},operations,repairIds:{...ids,description:"Explicit movable IDs. Suggest translations or larger frames only. No automatic unlock or deletion."}},["baseRevision"]),annotations:{readOnlyHint:true}},
 ] satisfies {name:string;description:string;inputSchema:ToolSchema;annotations?:{readOnlyHint:boolean}}[];
+
+// Keep strict per-operation validation on the host. Advertise signatures once and let
+// clients request the few full schemas they need in their initial board status read.
+const signatures=editOperation.oneOf!.map(schema=>{
+  const {op,...fields}=schema.properties!;
+  return op.const+"("+Object.keys(fields).map(k=>k+(schema.required!.includes(k)?"":"?")).join(",")+")";
+}).join(" ");
+const names=editOperation.oneOf!.map(s=>s.properties!.op.const!);
+export const canvasToolDirectory=canvasToolDefinitions.map(tool=>{
+  if(tool.name!=="canvas_edit"&&tool.name!=="canvas_plan")return tool;
+  const concise={...operations,items:{type:"object",properties:{op:choice(...names)},required:["op"]},
+    description:tool.name==="canvas_plan"?"Same operations as canvas_edit. Use canvas_read detail:status ops for schemas.":
+      "Supply operations OR planId. Objects have op plus named fields. ? optional. Get exact fields with canvas_read detail:status ops. "+signatures};
+  return {...tool,inputSchema:schemaObject({...tool.inputSchema.properties,operations:concise},[...tool.inputSchema.required??[]])};
+});
 
 export type CanvasToolPayload=Record<string,unknown>&{ok:boolean};
 export type CanvasToolResult={content:{type:"text";text:string}[];structuredContent:CanvasToolPayload;isError?:boolean};
 export interface CanvasTools {
-  listTools():typeof canvasToolDefinitions;
+  listTools():typeof canvasToolDirectory;
   callTool(name:string,args?:unknown,signal?:AbortSignal):Promise<CanvasToolResult>;
 }

@@ -1,13 +1,13 @@
 # 从任务找到画板操作
 
-先查所用构建。磁盘用 `mgcanvas.py tools --op 操作名` 查看 `details.required`、`optional`、`example` 和限制。旧构建可能只列字段。实时用 `tools/list` 查看 Schema。下表列出当前源码的能力。操作不存在时，改用明确支持它的后端、独立副本或工作台入口。不要在原件上试写。
+先查所用构建。磁盘用 `mgcanvas.py tools --op 操作名` 查看 `details.required`、`optional`、`example` 和限制。旧构建可能只列字段。实时用 `tools/list` 查操作名与参数简表，`canvas_read {"detail":"status","ops":["table"]}` 按需查完整 Schema。下表列出当前源码的能力。操作不存在时，改用明确支持它的后端、独立副本或工作台入口。不要在原件上试写。
 
 ## 选择入口
 
 | 任务 | 磁盘文件 | 打开的 Windows 窗口 |
 | --- | --- | --- |
 | 查目录、分支、原生对象 | `read` 只读、`inspect` 带修订 | `canvas_read` 的 `outline`、`context`、`full`。默认摘要还给出选区、视口、锁定和隐藏状态 |
-| 新建和改动 | `new --ops` 或 `apply --rev … --ops …` 接收数组 | `canvas_edit` 传 `baseRevision`、`operationId`、`operations` 数组。一次成功修改可撤销一次 |
+| 新建和改动 | `new --ops … --check` 或 `apply --rev … --ops …` 接收数组。Python 可用 `tableFile` 读 CSV/TSV | `canvas_edit` 传 `baseRevision`、`operationId`、`operations` 数组或预演返回的 `planId`。一次成功修改可撤销一次 |
 | 排流程 | `flowchart` 传 `mermaid` 或 `graph`，非空画板指定 `origin` | `canvas_draw_flow`，省略原点时自动选空位。手工建图可用 `node`、`edge` |
 | 导入资源 | `addImageFile`、`addAttachmentFile` 读取本地路径 | 只接收 `addImage`、`addAttachment` 的原始 Base64。桌面参数总计最多 1 MiB。大文件用磁盘副本或工作台拖放 |
 | 预演与验收 | `audit` 检查排版，`read --tables` 逐表取文字，静态图看局部，`verify` 校验工程 | `canvas_audit` 检查排版，`canvas_plan` 预演并比较问题，`canvas_media` 返回播放或分页状态，`canvas_snapshot` 获取实际画布像素。详见[设计和复查](review.md) |

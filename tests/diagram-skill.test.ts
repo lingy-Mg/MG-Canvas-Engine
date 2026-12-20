@@ -214,6 +214,51 @@ test("report example round-trips exact table data, page boundaries and layout ch
   assert.deepEqual(invoke("read",path,"--tables","--offset","1").tables,{extra:[["next"]]});
 });
 
+test("Windows disk new --ops reopens the new archive with verified cell text and media",async()=>{
+  const {report}=await runDiskTool("tools",{},new Uint8Array());
+  assert.equal(report.newWithOperations,true);
+  const table={op:"table",id:"report",width:420,x:0,y:0,cells:[["编号","复现"],["01","重试"]]};
+  const image={op:"addImageFile",path:"a.gif",assetId:"gif",value:{kind:"image",assetId:"gif",id:"photo",
+    at:{x:600,y:0},width:200,height:120,rotation:0}};
+  const bytes=Buffer.from(animatedGif,"base64");
+  const created=await runDiskTool("new",{arguments:{id:"checked",operations:[table,image]}},new Uint8Array(),
+    async index=>{assert.equal(index,1);return bytes;});
+  assert.equal(created.report.verified,true);assert.equal(created.report.checkedCells,4);
+  assert.deepEqual(created.report.animatedAssetIds,["gif"]);
+  assert.deepEqual(Buffer.from((await readProjectInput(created.output!)).assets[0].bytes),bytes);
+  await assert.rejects(runDiskTool("new",{arguments:{operations:[]}},new Uint8Array()),/1–1000/);
+});
+
+test("checked creation expands CSV/TSV once, preserves literal text, and rejects ambiguous or ragged input",async t=>{
+  const folder=mkdtempSync(join(tmpdir(),"mg-tablefile-"));
+  t.after(()=>rmSync(folder,{recursive:true,force:true}));
+  const path=join(folder,"table.mgcanvas"),batch=join(folder,"ops.json"),csv=join(folder,"report.csv"),tsv=join(folder,"report.tsv");
+  const table={op:"tableFile",id:"report",x:0,y:0,width:500,path:csv};
+  const tool=(...args:string[])=>run("mgcanvas.py","--repo",join(examples,"../../.."),...args);
+  const create=()=>tool("new",path,"--ops",batch,"--check");
+  writeFileSync(csv,'\uFEFF编号,说明\r\n001,"第一,行\n第二行"');
+  writeFileSync(tsv,"=1+1\t001");
+  writeFileSync(batch,JSON.stringify([table,{...table,id:"second",x:600,path:tsv}]));
+  const result=create();assert.equal(result.status,0,result.stderr);
+  const checked=JSON.parse(result.stdout);
+  assert.equal(checked.checkedCells,6);assert.equal(checked.verified,true);
+  assert.equal(checked.audit.total,0);assert.ok(!result.stdout.includes("第二行"));
+  const doc=(await readProjectInput(readFileSync(path))).document;
+  for(const [id,expected] of [["report",[["编号","说明"],["001","第一,行\n第二行"]]],["second",[["=1+1","001"]]]] as const){
+    const item=doc.objects[id];assert.ok(item.kind==="table");
+    assert.deepEqual(item.cells.map(row=>row.map(c=>c.text)),expected);
+  }
+  const meta=JSON.parse(tool("tools","--op","tableFile").stdout);
+  assert.ok(meta.details.required.includes("path")&&!meta.operations.tableFile.includes("cells"));
+  const output=join(folder,"bad.mgcanvas");
+  writeFileSync(csv,"a,b\nc");
+  for(const op of [table,{...table,cells:[["x"]]},{...table,path:batch}]){
+    writeFileSync(batch,JSON.stringify([op]));
+    const failure=tool("new",output,"--ops",batch,"--check");
+    assert.notEqual(failure.status,0);assert.match(failure.stderr,/operations\[0\].tableFile/);assert.equal(existsSync(output),false);
+  }
+});
+
 test("live review refuses new collisions, different cells and partial audits even when totals drop",()=>{
   const check=runPython("-c",`
 import runpy,sys

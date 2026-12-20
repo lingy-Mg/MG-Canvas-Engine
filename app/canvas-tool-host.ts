@@ -14,11 +14,11 @@ import type {AssetVault} from "../features/image-assets.ts";
 import type {DrawGroup} from "../scene/board.ts";
 import {fitCanvas} from "./canvas-fit.ts";
 import type {CanvasViewport} from "./canvas-fit.ts";
-import {auditCanvas,proposeRepairs,type ReviewOptions} from "../features/canvas-audit.ts";
+import {auditCanvas,briefReview,proposeRepairs,type ReviewOptions} from "../features/canvas-audit.ts";
 import {captureCanvas,mediaSummary,type CanvasDisplay} from "./canvas-observation.ts";
 import {SceneProjection} from "../scene/projector.ts";
 import type {EditorSession} from "../session/editor.ts";
-import {canvasToolDefinitions} from "../platform/canvas-tools.ts";
+import {canvasToolDefinitions,canvasToolDirectory,operationSchema} from "../platform/canvas-tools.ts";
 import type {CanvasToolPayload,CanvasToolResult,CanvasTools} from "../platform/canvas-tools.ts";
 import {validateToolInput} from "../platform/canvas-tool-input.ts";
 import type {createLiveCommands} from "../platform/live-commands.ts";
@@ -63,6 +63,19 @@ function screenText(groups:readonly DrawGroup[],zoom:number){
 function read(h:Hooks,args:Args,live:Live){
   const {editor:e,scene}=h,doc=e.doc,selected=e.selectedIds,status=live.status();
   if(args.baseRevision!==undefined&&args.baseRevision!==status.revision)reject("STALE","Document changed. Read the first page again.");
+  if(args.detail==="status"){
+    if(Object.keys(args).some(k=>!["detail","ops","baseRevision"].includes(k)))reject("INVALID","status takes only ops and baseRevision");
+    const ops=args.ops as string[]|undefined;
+    const schemas=ops&&Object.fromEntries(ops.map(name=>{
+      const schema=operationSchema(name);
+      if(!schema)reject("INVALID","Unknown canvas_edit operation: "+name);
+      return [name,schema];
+    }));
+    return {...status,board:{id:doc.id,title:h.boardTitle?.(),objectCount:doc.order.length},blockingReasons:live.blockers(),
+      selection:{count:selected.length,ids:selected.slice(0,10),focusedTopic:h.focusedTopic?.()??null},
+      zoom:e.camera.zoom,...(schemas?{schemas}:{})};
+  }
+  if(args.ops)reject("INVALID","ops requires detail:status");
   if(args.detail==="outline"){
     if(args.kind||args.query!==undefined||args.ids||args.scope&&args.scope!=="board")reject("INVALID","Use map and branch to filter an outline");
     return {...status,...readBoardOutline(doc,args,h.boardTitle?.())};
@@ -152,10 +165,13 @@ function view(h:Hooks,args:Args,live:Live){
 }
 function audit(h:Hooks,args:Args){
   const review=auditCanvas(h.editor,h.scene,args as ReviewOptions);
-  return {...review,...(args.includeMedia?{media:mediaSummary(h.editor,h.vault(),h.display,args.ids as string[]|undefined)}:{}),
+  return {...(args.brief?briefReview(review):review),...(args.includeMedia?{media:mediaSummary(h.editor,h.vault(),h.display,args.ids as string[]|undefined)}:{}),
     ...(args.includeGroups?{groups:readBoardContext(h.editor.doc,{kind:"group",limit:40})}:{})};
 }
-function plan(h:Hooks,args:Args){
+function editCounts(edit:ReturnType<typeof applyCanvasEdits>){
+  return {changed:edit.changed,added:edit.addedIds.length,updated:edit.updatedIds.length,removed:edit.removedIds.length};
+}
+function plan(h:Hooks,args:Args,retain:(ops:readonly CanvasEdit[])=>string){
   const supplied=args.operations as CanvasEdit[]|undefined,repairIds=args.repairIds as string[]|undefined;
   if(Boolean(supplied)===Boolean(repairIds))reject("INVALID","Supply exactly one of operations or repairIds");
   if(repairIds&&args.ids)reject("INVALID","Use repairIds alone to select repair targets");
@@ -163,13 +179,16 @@ function plan(h:Hooks,args:Args){
   const before=auditCanvas(h.editor,h.scene,options);
   const suggested=repairIds?proposeRepairs(h.editor,h.scene,repairIds,before):undefined;
   const operations=suggested?.operations??supplied!;
-  if(!operations.length)return {dryRun:true,changed:false,before,after:before,...suggested};
+  const summarize=(audit:ReturnType<typeof auditCanvas>)=>args.brief?briefReview(audit):audit;
+  if(!operations.length)return {dryRun:true,changed:false,before:summarize(before),after:summarize(before),...suggested};
   const fork=h.editor.forkForPlan();
   const preview=applyCanvasEdits(fork,h.vault().forkForPlan(),operations,"AI 预演");
   const scene=new SceneProjection(fork.doc);
   scene.setHidden(fork.hiddenIds);
   const after=auditCanvas(fork,scene,{...options,ids:options.ids?.filter(id=>objectById(fork.doc,id))});
-  return {dryRun:true,...preview,...suggested,before,after};
+  const outcome=args.brief?editCounts(preview):preview;
+  return {dryRun:true,...outcome,...suggested,before:summarize(before),after:summarize(after),
+    ...(args.retain&&preview.changed?{planId:retain(operations)}:{})};
 }
 function recovery(code:string){
   switch(code){
@@ -185,8 +204,27 @@ function result(payload:CanvasToolPayload):CanvasToolResult{
   return {content:[{type:"text",text}],structuredContent:JSON.parse(text),...(!payload.ok?{isError:true}:{})};
 }
 export function createCanvasTools(h:Hooks):CanvasTools{
+  // Retain only validated inputs, never a fork or uncommitted assets. Applying still
+  // goes through the original revision/lock checks, transaction and receipt log.
+  const plans=new WeakMap<Live,Map<string,{state:string;expires:number;json:string}>>();
+  const state=(live:Live)=>[live.status().revision,h.editor.lockRevision,h.editor.visibilityRevision].join("/");
+  function retained(live:Live){
+    let entries=plans.get(live);
+    if(!entries){entries=new Map();plans.set(live,entries);}
+    const current=state(live),now=Date.now();
+    for(const [key,value] of entries)if(value.state!==current||value.expires<=now)entries.delete(key);
+    return entries;
+  }
+  function remember(live:Live,ops:readonly CanvasEdit[]){
+    const json=JSON.stringify(ops);
+    if(new TextEncoder().encode(json).byteLength>1024*1024)reject("TOO_LARGE","Retained batch exceeds 1 MiB of JSON text. Use a smaller batch.");
+    const entries=retained(live),id=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,"0")).join("");
+    if(entries.size>=4)entries.delete(entries.keys().next().value!);
+    entries.set(id,{state:state(live),expires:Date.now()+300000,json});
+    return id;
+  }
   return {
-    listTools:()=>structuredClone(canvasToolDefinitions),
+    listTools:()=>structuredClone(canvasToolDirectory),
     async callTool(name,raw={},signal){
       let live:Live|undefined;
       try{
@@ -210,21 +248,31 @@ export function createCanvasTools(h:Hooks):CanvasTools{
           if(name==="canvas_view")data=view(h,args,live);
           else if(name==="canvas_snapshot"){
             if(!h.display)reject("UNSUPPORTED","No live canvas surface");
-            const image=await captureCanvas(h.display.canvas,args,check);
+            const image=await captureCanvas(h.display,args,check);
             data={...image,viewport:viewport(h)};
           }else if(name==="canvas_media")data=mediaSummary(h.editor,h.vault(),h.display,args.ids as string[]|undefined,
             args.offset as number|undefined,args.limit as number|undefined);
           else if(name==="canvas_audit")data=audit(h,args);
-          else data=plan(h,args);
+          else data=plan(h,args,ops=>remember(live!,ops));
           data={...data,revision,boardId};
         }
         else data=await live.mutate(name,args,()=>{
+          if(h.live()!==live)reject("STALE","Workbench changed. Read the board again.");
           if(name==="canvas_history")return live!.stepHistory(args.action as "undo"|"redo");
           if(name==="canvas_draw_flow"){
             const {width,height,usableWidth=width}=h.size("placement");
             return drawCanvasFlow(h.editor,h.vault(),args,{scene:h.scene,width:usableWidth,height,camera:h.editor.camera});
           }
-          return applyCanvasEdits(h.editor,h.vault(),args.operations as CanvasEdit[],args.label as string|undefined);
+          if(Boolean(args.operations)===Boolean(args.planId))reject("INVALID","Supply exactly one of operations or planId");
+          let operations=args.operations as CanvasEdit[];
+          if(args.planId){
+            const plan=retained(live!).get(args.planId as string);
+            if(!plan)reject("STALE","Plan expired or the board or layer state changed. Inspect and plan again.");
+            operations=JSON.parse(plan.json);
+          }
+          const outcome=applyCanvasEdits(h.editor,h.vault(),operations,args.label as string|undefined);
+          if(outcome.changed)plans.delete(live!);
+          return args.brief?editCounts(outcome):outcome;
         },signal);
         return result({ok:true,...data});
       }catch(error){

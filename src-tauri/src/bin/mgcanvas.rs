@@ -30,7 +30,7 @@ mod cli {
         "mgcanvas disk-tools",
         "mgcanvas read [--args-file PATH | --stdin]",
         "mgcanvas read --file PATH [--args-file PATH | --stdin]",
-        "mgcanvas new --out PATH [--id BOARD_ID]",
+        "mgcanvas new --out PATH [--id BOARD_ID] [--ops PATH|-]",
         "mgcanvas apply --file PATH --batch PATH|-",
         "mgcanvas verify --file PATH",
         "mgcanvas call canvas_TOOL [--args-file PATH | --stdin]",
@@ -188,13 +188,29 @@ mod cli {
 
         match command {
             "new" => {
-                let mut opts = flags(args, &["--out", "--id"], &[])?;
+                let mut opts = flags(args, &["--out", "--id", "--ops"], &[])?;
                 let path = absolute(required_path(&mut opts, "--out")?)?;
                 let mut arguments = json!({});
                 if let Some(id) = opts.remove("--id") {
                     arguments["id"] = json!(id
                         .to_str()
                         .ok_or_else(|| invalid("Expected a Unicode board ID"))?);
+                }
+                if let Some(source) = opts.remove("--ops") {
+                    let input = if source == "-" {
+                        read_utf8(io::stdin().lock(), ARGUMENT_LIMIT)?
+                    } else {
+                        read_utf8(open_input(Path::new(&source))?, ARGUMENT_LIMIT)?
+                    };
+                    let ops: Value =
+                        serde_json::from_str(&input).map_err(|error| invalid(error.to_string()))?;
+                    if !ops
+                        .as_array()
+                        .is_some_and(|a| (1..=1000).contains(&a.len()))
+                    {
+                        return Err(invalid("Expected a JSON array of 1–1000 operations"));
+                    }
+                    arguments["operations"] = ops;
                 }
                 Ok(Command::Disk {
                     tool: "new",
@@ -532,7 +548,7 @@ mod cli {
                 "Read the current disk revision before editing or paging",
             ));
         }
-        let assets = if tool == "apply" {
+        let assets = if tool == "apply" || tool == "new" {
             match local_asset_inputs(&arguments) {
                 Ok(assets) => assets,
                 Err((index, error)) => {
@@ -668,6 +684,33 @@ mod cli {
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        #[test]
+        fn new_accepts_only_nonempty_operation_arrays() {
+            let dir = tempfile::tempdir().unwrap();
+            let source = dir.path().join("ops.json");
+            let parse_new = || {
+                parse(
+                    [
+                        "new".into(),
+                        "--out".into(),
+                        "test.mgcanvas".into(),
+                        "--ops".into(),
+                        source.as_os_str().to_owned(),
+                    ]
+                    .into_iter(),
+                )
+            };
+            for bad in ["{}", "[]", "null"] {
+                std::fs::write(&source, bad).unwrap();
+                assert!(parse_new().is_err());
+            }
+            std::fs::write(&source, r#"[{"op":"theme","theme":"paper"}]"#).unwrap();
+            let Ok(Command::Disk { arguments, .. }) = parse_new() else {
+                panic!("Expected a disk batch")
+            };
+            assert_eq!(arguments["operations"][0]["op"], "theme");
+        }
 
         #[test]
         fn disk_assets_preserve_operation_indices_and_limit_only_images_to_eight_mib() {

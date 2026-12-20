@@ -123,6 +123,9 @@ export function auditDocument(doc:BoardDocument,options:ReviewOptions&{offset?:n
 }
 
 type Review=ReturnType<typeof auditCanvas>;
+export function briefReview(review:Review){
+  return {...review,issues:review.issues.map(({bounds,hint,...issue})=>issue)};
+}
 /** Only suggest changes to explicitly named, independent objects. A new position must clear every content obstacle. */
 export function proposeRepairs(editor:EditorSession,scene:SceneProjection,ids:readonly Id[],report:Review){
   const operations:({op:"update";id:string;fields:Record<string,unknown>}|{op:"fitTableRows";id:string})[]=[],skipped:{id:string;reason:string}[]=[];

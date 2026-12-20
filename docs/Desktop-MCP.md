@@ -33,6 +33,28 @@
 
 [画布工具参数与示例](AI-CLI.md#页面画布工具)
 
+## 减少实时调用和传输量
+
+同一工作台复用连接和 `tools/list`。目录中 `canvas_edit` 列出操作名与签名，`?` 是可选字段。宿主逐项校验完整 Schema。初次核对画板时，可顺便查 1–5 个操作的完整字段。只查状态可以省略 `ops`，不能与对象过滤或分页参数混用。旧版缺少 `status` 时用 `{"limit":1}`。
+
+```json
+{"name":"canvas_read","arguments":{"detail":"status","ops":["table","cell"]}}
+```
+
+状态含画板 ID、对象总数、修订、阻塞、倍率、选区总数和前十个选中 ID。修改前按需定位目标。下例按顺序预演与提交，替换示例 ID 和修订。需先审查返回的问题和目标范围。
+
+```json
+{"name":"canvas_plan","arguments":{"baseRevision":"实际修订","operations":[{"op":"cell","id":"report","row":1,"col":0,"text":"已复核"}],"retain":true,"brief":true,"zoom":1}}
+```
+
+```json
+{"name":"canvas_edit","arguments":{"baseRevision":"实际修订","operationId":"review-001","planId":"预演返回的编号","brief":true}}
+```
+
+- `retain:true` 在有改动时暂存操作参数，返回 `planId`。每个工作台会话只保留最近四批，每批最多 1 MiB，五分钟内可提交。提交仍校验修订、锁和事务，不会直接替换文档。切换画板、变更内容、锁或可见性后重新读取并预演。过期返回 `STALE`。重试原请求须保持所有参数一致。
+- `canvas_edit` 在 `operations` 和 `planId` 中二选一。旧版没有 `retain` 时传原数组。`brief:true` 只回传收据和变更数量，省略逐项结果。需要自动 ID、表格实际高度时用完整回执，引用对象时优先指定稳定 ID。
+- `canvas_audit` 和 `canvas_plan` 的 `brief:true` 省去问题边界和重复提示，保留问题类型、对象、单元格和分页信息。核对 `incomplete`、`truncated` 和新旧问题集合，不能只看总数。`canvas_snapshot` 会等待对象移动和缩放过渡结束，仍然捕获 GIF 当前帧。画面未就绪时返回 `BUSY`。
+
 ## 看当前画面并检查排版
 
 先确认画板 ID 和修订。下面是独立的 `tools/call` 参数示例，需替换修订和对象 ID。要查看全图可先调用 `canvas_view` 适配，适配会改变窗口视口。

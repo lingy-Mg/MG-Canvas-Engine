@@ -6,6 +6,16 @@
 - 先看 `tools` 的 `backend`、`operations`、`audit`。实时看 `tools/list` 中 `canvas_edit` 和 `canvas_view` 的字段。磁盘和当前窗口可能是不同版本。后端没有 `table` 时用[原生 create 示例](operations.md)配完整对象。不要猜字段或直接拼写 ZIP。
 - 先做一张含最长标题、中文换行和长文件名的样表，核对实际高度再批量布局。主表保留判断所需列。几千条明细按章节拆表或附原始 CSV。Excel 文件框供预览和下载，编辑数据用原生表格。
 
+## 已有 CSV 或 TSV
+
+在技能目录中把下面数组保存为 `ops.json`，`检查.csv` 放在运行目录。用 `python -X utf8 examples/mgcanvas.py new 报告.mgcanvas --ops ops.json --check`。相同数组也适用于 Python 的 `apply --ops`。仅在 `tools` 列出 `tableFile` 时使用。
+
+```json
+[{"op":"tableFile","path":"检查.csv","id":"issues","x":32,"y":32,"width":760,"headerStyle":{"background":"#17324D","color":"#FFFFFF","fontWeight":700}}]
+```
+
+`tableFile` 在本机将 `path` 转为 `table.cells`，不能同时写 `cells`。支持带或不带 BOM 的 UTF-8，按扩展名选逗号或制表符。保留表头、前导零、引号内换行及公式原文。每行列数须一致，文件至多 8 MiB，展开后还受表格与后端批次限制。路径相对进程工作目录。原生 CLI 和实时 MCP 只接受展开的 `table`。预览原文件用 `addAttachmentFile`。
+
 ## 可直接创建的操作数组
 
 ```json
@@ -31,7 +41,7 @@
 
 ## 修改和逐格验收
 
-1. 用 `read 文件 --tables` 输出 JSON。`tables` 按表格 ID 给出完整文字矩阵，不截断单元格。`--offset`、`--limit` 按表分页，默认 80 张。用源矩阵逐表逐行比较，检查总数和关联编号。需样式或精确尺寸用 `inspect 文件 --id 表格ID`。轻量读取不能代替 `verify` 或写入前的修订检查。
+1. 用 `read 文件 --tables` 输出 JSON。`tables` 按表格 ID 给出完整文字矩阵，不截断单元格。`--offset`、`--limit` 按表分页，默认 80 张。需要内容对照时，在本机将结果和源矩阵逐表逐行比较，只把差异行号和关联编号交给模型。需样式或精确尺寸用 `inspect 文件 --id 表格ID`。轻量读取不能代替 `verify` 或写入前的修订检查。
 2. 单格改字用 `{"op":"cell","id":"issues","row":1,"col":1,"text":"窄屏，打开详情后返回"}`。一批改完再追加 `{"op":"fitTableRows","id":"issues"}`，只增高不足的行。组内两步均带直接父组 `group`。确认增高后没有盖住下一个区块。已有空白、列宽和样式保留。该操作不会持续监听未来的输入。
 3. `audit 文件 --zoom 1 --gap 0` 先查相交和文字问题，再以设计间距查全板。`--id` 可重复。`nextOffset` 非空时固定 `--rev`、阈值与范围续页。`incomplete` 时分区。实时用 `canvas_audit`。按 `issues[].cell` 的零基行列定位。仅在确认是错误后移动，不能把密集的标题和截图一律拉开。
 4. 大画板缩小时，工作台可能省略小字。看到空表先用 `canvas_read` 的 `detail:"context",kind:"cell"` 验证数据。对单张表使用 `canvas_view {"action":"fit","ids":["issues"],"cells":{"row":0,"col":1,"endRow":2,"endCol":2}}`，再 `canvas_snapshot`。首尾均包含在内，省略终点即单格。未支持局部查看的版本先适配整张表。磁盘可用 `png --id` 或世界坐标 `--region` 检查局部。Node 环境的字体测量可能与工作台存在差异。

@@ -6,7 +6,7 @@ import type {EditorSession} from "../session/editor.ts";
 import type {CanvasAnimations} from "./canvas-animations.ts";
 import type {FilePreviews} from "./file-previews.ts";
 
-export type CanvasDisplay={canvas:HTMLCanvasElement;animations:Pick<CanvasAnimations,"status">;files:Pick<FilePreviews,"status">};
+export type CanvasDisplay={canvas:HTMLCanvasElement;transitioning?:()=>boolean;animations:Pick<CanvasAnimations,"status">;files:Pick<FilePreviews,"status">};
 export function mediaSummary(editor:EditorSession,vault:AssetVault,display?:CanvasDisplay,ids?:readonly Id[],offset=0,limit=40){
   const entries:Record<string,unknown>[]=[];
   let skipped=0;
@@ -32,11 +32,15 @@ export function mediaSummary(editor:EditorSession,vault:AssetVault,display?:Canv
 }
 
 /** Sample the workbench surface, never the desktop or any other WebView. */
-export async function captureCanvas(canvas:HTMLCanvasElement,args:Record<string,unknown>,check:()=>void){
+export async function captureCanvas({canvas,transitioning}:CanvasDisplay,args:Record<string,unknown>,check:()=>void){
   if(document.hidden||!canvas.isConnected)reject("BUSY","Show the canvas before taking a snapshot");
-  // Allow a pending camera change and the following paint to finish. A background tab can suspend rAF.
+  // Wait for object and camera transitions, independently of continuous GIF playback.
   await new Promise<void>((resolve,fail)=>{
-    let handle=requestAnimationFrame(()=>{handle=requestAnimationFrame(()=>{clearTimeout(timer);resolve();});});
+    function painted(){
+      if(transitioning?.()){handle=requestAnimationFrame(painted);return;}
+      clearTimeout(timer);resolve();
+    }
+    let handle=requestAnimationFrame(()=>{handle=requestAnimationFrame(painted);});
     const timer=setTimeout(()=>{
       cancelAnimationFrame(handle);
       fail(new CommandError("BUSY","Canvas has not painted. Show the workbench and retry."));

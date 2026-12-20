@@ -39,6 +39,66 @@ const edge=(id:string,from:string,to:string)=>({op:"edge",id,from,to});
 const update=(id:string,fields:Record<string,unknown>)=>({op:"update",id,fields});
 const batch=(baseRevision:string,operationId:string,operations:unknown[])=>({baseRevision,operationId,operations});
 
+test("compact discovery still exposes exact targeted schemas and enforces them before dry run or write",async()=>{
+  const b=board(),catalog=b.tools.listTools(),baseRevision=b.revision();
+  assert.ok(JSON.stringify(catalog).length<JSON.stringify(canvasToolDefinitions).length/3);
+  const strict=canvasToolDefinitions.find(t=>t.name==="canvas_edit")!.inputSchema.properties!.operations.items!.oneOf!;
+  for(const name of ["canvas_edit","canvas_plan"]){
+    const operations=catalog.find(t=>t.name===name)!.inputSchema.properties!.operations;
+    assert.deepEqual(operations.items!.properties!.op.enum,strict.map(s=>s.properties!.op.const));
+  }
+  const info=await b.call("canvas_read",{detail:"status",ops:["table","cell"]});
+  assert.equal(info.revision,baseRevision);assert.ok(!("objects" in info));
+  assert.deepEqual(info.schemas,Object.fromEntries(["table","cell"].map(op=>[op,strict.find(s=>s.properties!.op.const===op)])));
+  for(const args of [{ops:["table"]},{detail:"status",ids:["x"]},{detail:"status",ops:["tableFile"]},
+    {detail:"status",ops:["a","b","c","d","e","f"]}])await b.call("canvas_read",args,"INVALID");
+  const operations=[{...node("test"),typo:1}];
+  for(const name of ["canvas_plan","canvas_edit"]){
+    const error=await b.call(name,{baseRevision,operations,...(name==="canvas_edit"?{operationId:"bad"}:{})},"INVALID");
+    assert.equal(error.path,"arguments.operations[0].typo");
+  }
+  assert.equal(b.revision(),baseRevision);
+});
+
+test("retained preview is isolated, committed once with a compact receipt and safe to replay after undo",async()=>{
+  const b=board(),baseRevision=b.revision(),operations=[node("a"),node("b",50)];
+  const preview=await b.call("canvas_plan",{baseRevision,operations,brief:true,retain:true});
+  assert.equal(preview.added,2);assert.ok(!("addedIds" in preview));
+  assert.equal(typeof preview.planId,"string");
+  const after=preview.after as {issues:object[]};
+  assert.ok(after.issues.length&&!Object.hasOwn(after.issues[0],"hint"));
+  assert.deepEqual(b.editor.doc.order,[]);
+  const write={baseRevision,operationId:"once",planId:preview.planId,brief:true};
+  await board().call("canvas_edit",write,"STALE");
+  await b.call("canvas_edit",{...write,operations},"INVALID");
+  operations[0].id="changed";
+  const receipt=await b.call("canvas_edit",write);
+  assert.deepEqual(b.editor.doc.order,["a","b"]);
+  assert.equal(receipt.added,2);assert.equal(receipt.replayed,false);assert.ok(!("results" in receipt));
+  const audit=await b.call("canvas_audit",{brief:true});
+  assert.deepEqual(audit.issues,after.issues);
+  await b.call("canvas_edit",{...write,planId:"other"},"ID_CONFLICT");
+  b.editor.undo();
+  assert.equal((await b.call("canvas_edit",write)).replayed,true);
+  assert.deepEqual(b.editor.doc.order,[]);
+});
+
+test("plans expire on layer changes, retention limit and timeout, without mutating the board",async t=>{
+  const b=board();
+  await b.call("canvas_edit",batch(b.revision(),"seed",[node("a")]));
+  const baseRevision=b.revision();
+  const retain=async()=> (await b.call("canvas_plan",{baseRevision,operations:[node("b",220)],retain:true})).planId;
+  const stale=(planId:unknown)=>b.call("canvas_edit",{baseRevision,operationId:"commit",planId},"STALE");
+  const locked=await retain();b.editor.setLayerLocks(["a"],true);await stale(locked);
+  const hidden=await retain();b.editor.setLayerVisibility(["a"],false);await stale(hidden);
+  const first=await retain();for(let i=0;i<4;i++)await retain();await stale(first);
+  const last=await retain(),now=Date.now();
+  t.mock.method(Date,"now",()=>now+300001);
+  await stale(last);
+  assert.equal(b.revision(),baseRevision);
+  assert.deepEqual(b.editor.doc.order,["a"]);
+});
+
 test("audit focuses neighboring content, ignores background plates and proposes a verified repair without a write",async()=>{
   const b=board();
   const items=[node("a"),node("b",70),node("bg",-50),update("bg",{width:600,height:300,label:""})];

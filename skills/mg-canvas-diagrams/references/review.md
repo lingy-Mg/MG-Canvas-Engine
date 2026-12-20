@@ -14,6 +14,12 @@
 4. 只选可移动的冲突一方。将 ID 交给 `canvas_plan` 的 `repairIds`，检查 `skipped` 与 `operations`。表格裁字可预演 `fitTableRows` 并[定位单元格](reports.md#修改和逐格验收)。它可平移、增高或放大预览框，跳过隐藏、锁定、编组、已绑定等目标。无合适位置时重排整个区域，保留内容、连接和字号。不要自动解锁、删字或移出分区。
 5. 把候选 `operations` 原样交给 `canvas_plan` 再预演一次，省略 `ids` 复查整板。核对 `before` 和 `after` 中的问题类型、对象和单元格。`canvas_audit` 优先返回裁字与相交。按 `nextOffset` 和原修订续页，`truncated` 或 `incomplete` 时分区复核，不能据此自动提交。确认改善、没有新问题且符合任务后，`canvas_edit` 用新 `operationId` 一次提交。重新读取、检查和看图。若没有改善，保留现场并说明原因，不循环移动或自动回滚别人的修改。
 
+### 批量预演和复用
+
+整板预演可加 `retain:true,brief:true`，有改动时取 `planId`。确认内容和影响后传 `{"baseRevision":"原修订","operationId":"edit-01","planId":"实际返回值"}` 给 `canvas_edit`。不要再传 `operations`。仅临时保存原始操作，最多四批，每批至多 1 MiB，五分钟内有效。换板、内容修订或图层锁定和可见性改变后要重新确认。需要比较自动分配的 ID、尺寸、逐项结果时用完整回执，最终以提交结果为准。
+
+`canvas_audit`、`canvas_plan` 的 `brief:true` 省去每条重复提示和边界，保留问题 ID、格坐标、计数和完整性标记。`canvas_edit` 的 `brief:true` 只返回收据和变更数量。截图会等待布局与缩放过渡结束，不等待动画播放完毕或文件解码。
+
 ## 实测媒体
 
 `canvas_media` 用画板对象 ID。将素材移入视口后等待读取完成，短暂间隔再次查询。动画看 `animated`、`state`、从 0 开始的 `frameIndex`，两次同帧可能是循环。附件看 `state:"ready"`、从 1 开始的 `page` 和 `pageCount`。截图核对实际内容。`inactive` 或 `loading` 时先定位再有限重试，`compact` 时检查框大小，`unsupported` 或 `failed` 时保留原件、报告限制。暂停、滚动仍在工作台操作。工程重开后重新确认，不承诺保存播放进度或滚动位置。
@@ -26,10 +32,10 @@
 $cli = 'C:\工具\mgcanvas.exe'
 $review = '.\examples\review-live.py'
 $boardId = '替换为刚读到的画板ID'
-python -X utf8 $review --cli $cli --board-id $boardId --out .\检查 --repair-id plan --zoom 1
+python -X utf8 $review --cli $cli --board-id $boardId --out .\检查 --repair-id plan --zoom 1 --brief
 ```
 
-默认只读。检查 `before.png` 和 `review.json`，确认目标和修改范围。只有允许修改时，才可在同一窗口运行下列命令。可重复 `--repair-id`。脚本会重新读取和预演，仅当整板问题集合严格缩小、没有新问题、检测完整且仅更新指定对象的位置或尺寸时提交。
+脚本在一次连接中完成复查，`--brief` 仅精简终端回显，`--out` 仍保存完整证据。默认只读。检查 `before.png` 和 `review.json`，确认目标和修改范围。只有允许修改时，才可在同一窗口运行下列命令。可重复 `--repair-id`。脚本会重新读取和预演，仅当整板问题集合严格缩小、没有新问题、检测完整且仅更新指定对象的位置或尺寸时提交。
 
 ```powershell
 python -X utf8 $review --cli $cli --board-id $boardId --out .\修正 --repair-id plan --zoom 1 --apply

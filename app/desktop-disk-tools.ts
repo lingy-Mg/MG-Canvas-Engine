@@ -1,12 +1,12 @@
 import {DOCUMENT_SCHEMA_VERSIONS,isId,isRecord} from "../core/document.ts";
 import type {BoardDocument} from "../core/document.ts";
-import {executeBatch,readBoard,reject} from "../features/board-commands.ts";
+import {readBoard,reject} from "../features/board-commands.ts";
 import {readBoardOutline} from "../features/board-outline.ts";
 import {readBoardContext} from "../features/board-context.ts";
 import type {ContextQuery} from "../features/board-context.ts";
 import {animatedAssetIds,AssetVault} from "../features/image-assets.ts";
-import {diskOperations,diskOperationDetails,readAssetOperations} from "../platform/disk-operations.ts";
-import {EditorSession} from "../session/editor.ts";
+import {diskOperations,diskOperationDetails} from "../platform/disk-operations.ts";
+import {checkCreatedBoard,runDiskBatch} from "../platform/disk-batch.ts";
 import {encodeProject} from "../platform/project.ts";
 import {encodeProjectArchive,isProjectArchive,readProjectInput,readProjectStructure} from "../platform/project-archive.ts";
 import {auditDocument} from "../features/canvas-audit.ts";
@@ -36,13 +36,16 @@ export async function runDiskTool(command:string,options:Record<string,unknown>,
   readAssetFile?: (index:number)=>Promise<Uint8Array>):Promise<{report:Record<string,unknown>;output?:Blob}>{
   const args=options.arguments??{};
   if(!isRecord(args))reject("INVALID","Expected an argument object");
-  if(command==="tools")return {report:{operations:diskOperations,read:diskReadSchema,audit:diskAuditSchema,
+  if(command==="tools")return {report:{operations:diskOperations,newWithOperations:true,read:diskReadSchema,audit:diskAuditSchema,
     operationDetails:diskOperationDetails,project:projectCapabilities,png:{region:true}}};
   if(command==="new"){
     const id=args.id??"board-"+crypto.randomUUID();
     if(!isId(id))reject("INVALID","Invalid board ID");
     const document:BoardDocument={schemaVersion:1,id,theme:"paper",order:[],objects:{},assets:{}};
-    return {report:{documentId:id},output:await encodeProjectArchive(document,new AssetVault())};
+    if(args.operations===undefined)return {report:{documentId:id},output:await encodeProjectArchive(document,new AssetVault())};
+    const {editor,vault}=await runDiskBatch(document,[],args.operations,readAssetFile,"Create board");
+    const output=await encodeProjectArchive(editor.doc,vault);
+    return {report:await checkCreatedBoard(output,editor.doc,vault),output};
   }
   if(command==="read"){
     validateToolInput(args.detail==="audit"?diskAuditSchema:diskReadSchema,args);
@@ -66,9 +69,7 @@ export async function runDiskTool(command:string,options:Record<string,unknown>,
   if(command!=="apply")reject("INVALID","Unknown disk tool");
   if(!isId(args.operationId)||typeof args.baseRevision!=="string"||args.label!==undefined&&typeof args.label!=="string"||
     Object.keys(args).some(key=>!["baseRevision","operationId","operations","label"].includes(key)))reject("INVALID","Expected a revision-checked edit batch");
-  const editor=new EditorSession(doc,{offset:{x:0,y:0},zoom:1}),vault=new AssetVault(project.assets);
-  const {operations,assetFiles}=await readAssetOperations(args.operations,readAssetFile);
-  const {changed,results}=executeBatch(editor,vault,operations,args.label as string|undefined,{assetFiles});
+  const {editor,vault,changed,results}=await runDiskBatch(doc,project.assets,args.operations,readAssetFile,args.label as string|undefined);
   const report={changed,results,operationId:args.operationId};
   if(!changed)return {report};
   const output=isProjectArchive(input)?await encodeProjectArchive(editor.doc,vault,project):

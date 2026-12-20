@@ -30,6 +30,29 @@ function run(args:string[],expected=0,input?:object) {
 const update=(label:string)=>({op:"update",id:"flow-submit",fields:{label}});
 const topic=(text:string)=>({op:"topic",id:"mind-booking",topicId:"topic-root",fields:{text}});
 const batch=(revision:string,operations:unknown[],operationId="first")=>({baseRevision:revision,operationId,operations});
+test("new --ops verifies serialized tables and original asset bytes before publishing a new board",async t=>{
+  const dir=temp(t),file=join(dir,"checked.mgcanvas"),source=join(dir,"data.csv");
+  const args=["new","--out",file,"--ops","-"];
+  const table={op:"table",id:"report",width:420,x:0,y:0,cells:[["编号","复现"],["01","重试"]]};
+  assert.equal(run(args,3,[table,table]).code,"CONFLICT");
+  assert.deepEqual(readdirSync(dir),[]);
+  writeFileSync(source,"编号,复现\n01,重试");
+  const ops=[table,{op:"addAttachmentFile",assetId:"data",path:source,
+    value:{kind:"attachment",id:"file",assetId:"data",name:"data.csv",width:320,height:200,at:{x:0,y:400}}}];
+  for(const format of ["archive","legacy","editable"]){
+    const created=run([...args,"--format",format],0,ops);
+    assert.deepEqual([created.verified,created.checkedCells,created.objectCount,created.assetCount],[true,4,2,1]);
+    assert.deepEqual(created.audit.counts,{SMALL_TEXT:1});
+    assert.deepEqual(created.audit.issues[0].ids,["file"]);
+    assert.equal(run(["verify","--file",file]).revision,created.revision);
+    const saved=readFileSync(file);
+    assert.deepEqual(Buffer.from((await readProjectInput(saved)).assets[0].bytes),readFileSync(source));
+    assert.equal(run(args,3,[table]).code,"EXISTS");
+    assert.deepEqual(readFileSync(file),saved);
+    unlinkSync(file);
+  }
+});
+
 test("disk audit is read-only, catches wrapped cells and checks revisions across repairs",t=>{
   const file=join(temp(t),"report.mgcanvas"),start=run(["new","--out",file]);
   const table={op:"table",id:"items",width:480,x:0,y:0,cells:[["编号","复现条件"],["TV","焦点"]],columnWeights:[1,3]};

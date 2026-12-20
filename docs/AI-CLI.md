@@ -4,6 +4,18 @@
 
 优先用[任务与操作速查](../skills/mg-canvas-diagrams/references/operations.md)选择对象和入口。当前源码的 `mgcanvas.py tools` 返回磁盘后端路径、支持的操作、可读类型 `inspectKinds`、图片与附件导入方式。`tools --op 操作名` 给出必填、可选字段和 `details.example` 示例。旧后端可能缺少这些能力。个人安装的技能可[指定本机源码](../skills/mg-canvas-diagrams/references/project.md#默认工作流)作为磁盘后端。Windows 实时工具以 `mgcanvas.exe tools` 或 MCP 的 `tools/list` 为准。
 
+## 批量建图与校验
+
+用 `python -X utf8 examples/mgcanvas.py tools` 查询当前技能后端。`newCheck:true` 时可在技能目录运行下面的命令，`ops.json` 是 1–1000 项的操作数组。已有 CSV 或 TSV 时可直接使用 [tableFile 示例](../skills/mg-canvas-diagrams/references/reports.md#已有-csv-或-tsv)。
+
+```powershell
+python -X utf8 examples/mgcanvas.py new 报告.mgcanvas --ops ops.json --check
+```
+
+`--check` 也支持 `--markdown` 和 `--mermaid`。原生 Windows 和 Node CLI 直接用 `new --out 报告.mgcanvas --ops ops.json`，标准输入用 `--ops -`。Windows 批次 UTF-8 上限 1 MiB。原生 CLI 与 MCP 不读取 `tableFile`，它由 Python 在本机展开成 `table`。旧后端用普通 `new`，再 `verify` 和按能力 `audit`。
+
+批次出错不会输出半成品，不覆盖既有文件。发布前重新解析工程，核对对象 ID、顺序、类型、最终表格文字和资源字节。`verified` 是工程校验结果，`checkedCells` 是已核对的单元格总数。`audit` 按倍率 1 扫描，附计数和前五条简要提示。排版提示不阻止生成。按 `nextOffset`、`incomplete` 继续分页或分区复查。与原始资料的一致性和实际可读性仍需单独确认。需要逐项结果时省略 `--check`。
+
 ## Python 与原生 CLI
 
 0.2.20 安装目录提供 `ai-tools/mgcanvas.py`。轻量读取在本机用 Python 标准库完成。需要建图、校验或更新工程时调用同目录安装的原生 CLI，PNG 一律由软件渲染器生成。下面的命令在安装目录执行。
@@ -239,8 +251,8 @@ WebMCP 和本地 MCP 共用页面工具目录、当前工程和撤销历史。�
 
 | 工具 | 用法 |
 | --- | --- |
-| `canvas_read` | 用 `ids` 精确读取，用 `query` 搜索 ID 或标签，用 `scope:"selection"` 或 `"viewport"` 限定范围。返回选择、视口、修订和一页对象，按 `nextOffset` 翻页。摘要默认 20 个，原生对象详情每页最多 10 个。 |
-| `canvas_edit` | `operations` 按顺序处理节点、连线、卡片、表格和脑图。节点和卡片使用左上角整数世界坐标。边用 `from`、`to` 指定节点 ID，可显式指定端口。更新只提交改动字段。分组成员使用读取结果中的 `group`。 |
+| `canvas_read` | `detail:"status"` 只取状态和可选的 `ops` 参数定义。用 `ids` 精确读取，用 `query` 搜索 ID 或标签，用 `scope:"selection"` 或 `"viewport"` 限定范围。返回选择、视口、修订和一页对象，按 `nextOffset` 翻页。摘要默认 20 个，原生对象详情每页最多 10 个。 |
+| `canvas_edit` | 可用 [planId 提交已预演的操作](Desktop-MCP.md#减少实时调用和传输量)。`operations` 按顺序处理节点、连线、卡片、表格和脑图。节点和卡片使用左上角整数世界坐标。边用 `from`、`to` 指定节点 ID，可显式指定端口。更新只提交改动字段。分组成员使用读取结果中的 `group`。 |
 | `canvas_draw_flow` | 传入 `mermaid` 源码，或含 `nodes`、`edges` 和可选 `direction`、`groups` 的 `graph`。可用 `origin:{x,y}` 指定位置。省略时结合当前视口和已有空位选择摆放位置，并返回实际 `origin`。Mermaid 名字在每张图内有效，通过 `nodeIdMap`、`edgeIdMap` 取得文档 ID。单层 `subgraph` 成为原生流程组，返回的 `groups` 含实际组 ID、标题 ID 和成员节点 ID。 |
 | `canvas_history` | 用 `action:"undo"` 或 `"redo"` 操作页面的共享历史。一个批次或一张新图对应一次撤销。 |
 | `canvas_view` | `action:"fit"` 适配全图或指定 `ids`；`action:"locate"` 保持倍率并居中指定对象。用 `measureIds` 可以适配整张图并只测量关键标签。 |
@@ -460,7 +472,7 @@ node scripts/mgcanvas.mjs png --file $board --id flow-submit --scale 2 --out "$o
 
 ## 多表报告
 
-用 `mgcanvas.py tools --op table` 查看字段和操作示例。新建用 `table`，修改用 `cell`。批量改字后追加 `fitTableRows`，按当前列宽和换行只增高不足的行。表格可直接用二维字符串或带 `text,style` 的单元格。表头填在首行，`headerStyle` 覆盖表级样式，格内样式优先。`columnWeights` 是列宽比例，`rowHeights` 是各行最低高度，与统一的 `minRowHeight` 二选一。回执的 `height` 为实际总高度。底层保存原生表格，无新工程格式。详见[可直接运行的示例](../skills/mg-canvas-diagrams/references/reports.md)。
+用 `mgcanvas.py tools --op table` 查看字段和操作示例。新建用 `table`，Python 的 `new/apply --ops` 还可用 `tableFile` 导入 CSV 或 TSV。修改用 `cell`。批量改字后追加 `fitTableRows`，按当前列宽和换行只增高不足的行。表格可直接用二维字符串或带 `text,style` 的单元格。表头填在首行，`headerStyle` 覆盖表级样式，格内样式优先。`columnWeights` 是列宽比例，`rowHeights` 是各行最低高度，与统一的 `minRowHeight` 二选一。回执的 `height` 为实际总高度。底层保存原生表格，无新工程格式。详见[可直接运行的示例](../skills/mg-canvas-diagrams/references/reports.md)。
 
 ```powershell
 python -X utf8 $tool --repo . read 报告.mgcanvas --tables

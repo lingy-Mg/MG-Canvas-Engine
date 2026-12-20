@@ -1,6 +1,7 @@
 """Read, create, edit, verify and render Map It Out boards."""
 
 import argparse
+import csv
 from base64 import b64encode
 from functools import cache
 import hashlib
@@ -71,7 +72,7 @@ def installed_cli():
 
 
 def json_bytes(data):
-    return json.dumps(data, separators=(",", ":")).encode()
+    return json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode()
 
 
 def invoke(command, data=None, *, error_fields=None):
@@ -181,9 +182,41 @@ def operation_catalog(engine, native):
     return capabilities(engine, native)["operations"]
 
 
+def load_operations(path):
+    operations = json.loads(markdown_text(path))
+    if not isinstance(operations, list) or not 1 <= len(operations) <= 1000:
+        raise ValueError("--ops expects a JSON array of 1–1000 operations")
+    # Local-only shortcut. Never expose a path reader to the workbench or MCP.
+    for index, op in enumerate(operations):
+        if not isinstance(op, dict) or op.get("op") != "tableFile":
+            continue
+        prefix = f"operations[{index}].tableFile"
+        if not isinstance(op.get("path"), str) or "cells" in op:
+            raise ValueError(f"{prefix}: supply path instead of cells")
+        source = Path(op.pop("path"))
+        suffix = source.suffix.lower()
+        if suffix not in (".csv", ".tsv") or not source.is_file():
+            raise ValueError(f"{prefix}: expected a local CSV or TSV file")
+        if source.stat().st_size > 8 * 1024 * 1024:
+            raise ValueError(f"{prefix}: source exceeds 8 MiB")
+        rows = []
+        with source.open(encoding="utf-8-sig", newline="") as stream:
+            try:
+                for row in csv.reader(stream, delimiter="," if suffix == ".csv" else "\t", strict=True):
+                    if not row or rows and len(row) != len(rows[0]):
+                        raise ValueError(f"{prefix}: inconsistent column count at row {len(rows) + 1}")
+                    if len(rows) >= 256 or len(row) > 256 or (len(rows) + 1) * len(row) > 10000:
+                        raise ValueError(f"{prefix}: split the table (256 per axis, 10000 cells)")
+                    rows.append(row)
+            except csv.Error as error:
+                raise ValueError(f"{prefix}: {error}") from error
+        if not rows:
+            raise ValueError(f"{prefix}: empty table")
+        op.update(op="table", cells=rows)
+    return operations
+
+
 def apply_operations(engine, native, path, revision, operations):
-    if not isinstance(operations, list) or not operations:
-        raise ValueError("--ops expects a non-empty JSON array")
     batch, image_import = image_batch(engine, native,
         {"baseRevision":revision, "operationId":str(uuid.uuid4()), "operations":operations})
     report = invoke([*engine, "apply", "--file", path, "--batch", "-"], batch)
@@ -281,6 +314,7 @@ def main():
     content.add_argument("--markdown", help="UTF-8 Markdown path or - for stdin")
     content.add_argument("--mermaid", help="UTF-8 Mermaid flowchart path or - for stdin")
     content.add_argument("--ops", help="Initial JSON operations array, UTF-8 file or - for stdin")
+    new.add_argument("--check", action="store_true", help="Create, verify and audit in one request. Return a short report.")
     new.add_argument("--map-id", default="mindmap")
     new.add_argument("--layout", default="balanced")
     audit = sub.add_parser("audit", help="Review layout without modifying a saved board")
@@ -356,6 +390,8 @@ def main():
             image_import = "path" if "addImageFile" in catalog else "base64" if "addImage" in catalog else None
             if image_import == "base64":
                 catalog = {**catalog, "addImageFile": FILE_IMAGE_FIELDS}
+            if "table" in catalog:
+                catalog = {**catalog, "tableFile": ["path" if f == "cells" else f for f in catalog["table"]]}
             if args.op and args.op not in catalog:
                 parser.error("Unknown operation: " + args.op)
             report = {"operations": {args.op:catalog[args.op]} if args.op else list(catalog),
@@ -363,22 +399,37 @@ def main():
                       "attachmentImport":"path" if "addAttachmentFile" in catalog else "base64" if "addAttachment" in catalog else None}
             if not args.op:
                 report["audit"] = "audit" in info
+                report["newCheck"] = bool(info.get("newWithOperations"))
                 report["inspectKinds"] = info.get("read", {}).get("properties", {}).get("kind", {}).get("enum")
-            if args.op and args.op in info.get("operationDetails", {}):
+            if args.op == "tableFile":
+                meta = info.get("operationDetails", {}).get("table", {})
+                report["details"] = {"required":["id","x","y","width","path"], "optional":meta.get("optional", []),
+                    "limits":"Python helper only. UTF-8 CSV/TSV in the current working directory. All rows are text, including the header. No cells field.",
+                    "example":{"op":"tableFile","path":"report.csv","id":"report","x":0,"y":0,"width":800,
+                               "headerStyle":{"background":"#17324D","color":"#FFFFFF","fontWeight":700}}}
+            elif args.op and args.op in info.get("operationDetails", {}):
                 report["details"] = info["operationDetails"][args.op]
         elif args.command == "new":
             if args.file.suffix.lower() != ".mgcanvas":
                 parser.error("Expected a .mgcanvas project path")
+            ops = None
+            if args.markdown:
+                ops = [{"op":"mindmap", "id":args.map_id, "x":0, "y":0, "markdown":markdown_text(args.markdown), "layout":args.layout}]
+            elif args.mermaid:
+                ops = [{"op":"flowchart", "mermaid":markdown_text(args.mermaid)}]
+            elif args.ops:
+                ops = load_operations(args.ops)
+            if args.check and not ops:
+                parser.error("--check requires --ops, --markdown or --mermaid")
             with new_output(args.file) as staged:
-                report = invoke([*engine, "new", "--out", staged])
-                if args.markdown or args.mermaid or args.ops:
-                    if args.markdown:
-                        ops = [{"op":"mindmap", "id":args.map_id, "x":0, "y":0, "markdown":markdown_text(args.markdown), "layout":args.layout}]
-                    elif args.mermaid:
-                        ops = [{"op":"flowchart", "mermaid":markdown_text(args.mermaid)}]
-                    else:
-                        ops = json.loads(markdown_text(args.ops))
-                    report = apply_operations(engine, native, staged, report["revision"], ops)
+                if args.check:
+                    if native and not any(line.startswith("mgcanvas new ") and "--ops " in line for line in cli_usage(str(engine[0]))):
+                        parser.error("This CLI lacks new --ops. Use --repo with current source or create and verify separately.")
+                    report = invoke([*engine, "new", "--out", staged, "--ops", "-"], ops)
+                else:
+                    report = invoke([*engine, "new", "--out", staged])
+                    if ops:
+                        report = apply_operations(engine, native, staged, report["revision"], ops)
             report["path"] = str(args.file.resolve())
         elif args.command == "audit":
             if "audit" not in capabilities(engine, native):
@@ -437,11 +488,11 @@ def main():
                 print(json.dumps({"ok":False,"code":"STALE","message":"Read the first page again."}), file=sys.stderr)
                 return 3
         elif args.command == "apply":
-            report = apply_operations(engine, native, args.file, args.rev, json.loads(markdown_text(args.ops)))
+            report = apply_operations(engine, native, args.file, args.rev, load_operations(args.ops))
         else:
             desktop_cli = None if args.cli or args.repo else next(desktop_cli_candidates(), None)
             report = verify_file(engine, args.file, desktop_cli)
-    print(json.dumps(report, ensure_ascii=False))
+    print(json.dumps(report, ensure_ascii=False, separators=(",", ":")))
     return 0
 
 

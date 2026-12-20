@@ -108,13 +108,29 @@ async def verify(session, page):
     table = {"op": "table", "id": "report", "x": 10000, "y": 0, "width": 460, "columnWeights": [1, 3],
              "headerStyle": {"background": "#17324D", "color": "#FFFFFF"},
              "cells": [["ID", "Steps"], ["M01", {"text": "One\nTwo", "style": {"fontWeight": 700}}]]}
-    created = await call("canvas_edit", {"baseRevision": drawn["revision"], "operationId": "report-create",
-                                         "operations": [table]})
+    status = await call("canvas_read", {"detail": "status", "ops": ["table", "cell"]})
+    assert "objects" not in status and "cells" in status["schemas"]["table"]["required"]
+    plan = await call("canvas_plan", {"baseRevision": drawn["revision"], "operations": [table], "brief": True, "retain": True})
+    assert plan["added"] == 1 and "addedIds" not in plan
+    commit = {"baseRevision": drawn["revision"], "operationId": "report-create", "planId": plan["planId"]}
+    created = await call("canvas_edit", commit)
+    assert (await call("canvas_edit", commit))["replayed"]
     assert created["results"][0]["height"] > 64
     focus = await call("canvas_view", {"action": "fit", "ids": ["report"], "cells": {"row": 1, "col": 1}})
     assert focus["cellBounds"]["min"]["x"] == 10115
     review = await call("canvas_audit", {"baseRevision": created["revision"], "ids": ["report"], "zoom": 1})
     assert review["total"] == 0
+    moved = await call("canvas_edit", {"baseRevision": created["revision"], "operationId": "move-table", "brief": True,
+                                       "operations": [{"op": "update", "id": "report", "fields": {"at": {"x": 10040, "y": 15}}}]})
+    assert moved["updated"] == 1 and "updatedIds" not in moved
+    # An immediate image must show the settled layout, even during a visual transition.
+    async def capture():
+        image = await session.call_tool("canvas_snapshot", {"baseRevision": moved["revision"], "maxEdge": 640})
+        assert not image.isError
+        return image.content[1].data
+    immediate = await capture()
+    await asyncio.sleep(0.4)
+    assert immediate == await capture(), "Captured a transient layout instead of the final edit"
     return {"protocol": initialized.model_dump(by_alias=True)["protocolVersion"], "tools": len(catalog), "calls": calls,
             "passed": calls - 1, "expectedErrors": 1, "staleCode": stale["code"],
             "drawnNodes": len(node_ids), "drawnEdges": len(edge_ids),
