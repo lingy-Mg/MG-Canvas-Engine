@@ -19,16 +19,16 @@ type Options={host:Host;request:Request;enable:(auto:boolean)=>void;gantt:()=>vo
 export function configure(optionsIn:Options){
   const {host,request,enable,gantt,run,newTask,seed,list:manage}=optionsIn;
   const e=host.editor,doc=e.doc,generation=e.generation;
-  const item=request.id&&!request.topicId&&!newTask?doc.objects[request.id]:undefined;
+  const item=request.id&&(!request.topicId||request.hotspot)&&!newTask?doc.objects[request.id]:undefined;
   const existing=seed??item?.interaction,topic=request.id&&request.topicId?{id:request.id,topicId:request.topicId}:undefined;
   const d=dialog(host,item?"编辑控件与联动":"控件与联动"),list=targets(doc,e.hiddenIds);
   const create=!item,onlyHotspot=item&&(item.kind!=="shape"||!!item.content);
-  const preset=existing?.kind??(newTask?"task":topic?"checkbox":item?"hotspot":"button");
+  const preset=existing?.kind??(newTask?"task":request.hotspot?"hotspot":topic?"checkbox":item?"hotspot":"button");
   const control=choose(onlyHotspot?{hotspot:kinds.hotspot}:Object.fromEntries(Object.entries(kinds).filter(([k])=>!create||k!=="hotspot")),preset);
   const label=input(item?.kind==="shape"?item.label:topic?"完成任务":newTask?"新任务":"确认完成");
   const labelRow=labelled("显示名称",label);
   const command=choose(commands,existing?commandKind(existing):"complete");
-  const target=picker(list,existing?.target??topic,"绑定目标","不绑定，使用控件自身的值");
+  const target=picker(list,existing?.target??topic,"绑定目标","不绑定，使用控件自身的值",host);
   const field=choose(names,existing?controlField(existing):"completed");
   const value=el("textarea");value.rows=2;value.value=existing?.value??"";
   const prefs=preferences(existing?.settings);
@@ -46,7 +46,7 @@ export function configure(optionsIn:Options){
   const effects=el("details"),effectSummary=el("summary","值改变时联动其他元素"),effectRows=el("div","","mi-block");
   const rows=new Map<Element,()=>Effect>();
   const addEffect=(action?:Effect)=>{
-    const pick=picker(list,action?.target,"修改目标","请选择元素");
+    const pick=picker(list,action?.target,"修改目标","请选择元素",host);
     const key=choose(Object.fromEntries(Object.entries(names).filter(([k])=>k!=="count")),action?.field??"text");
     const trigger=choose({change:"字段改变",click:"本控件提交"},action?.click?"click":"change");
     const op=choose({eq:"等于",ne:"不等于",contains:"包含",empty:"为空",gt:"大于",ge:"大于等于",lt:"小于",le:"小于等于",entered:"进入",left:"离开"},action?.op);
@@ -79,7 +79,7 @@ export function configure(optionsIn:Options){
   const script=el("textarea");script.rows=6;script.spellcheck=false;
   script.value=existing?.script??'require(target.status != "blocked", "请先解除阻塞")\ntask.complete(target)';
   const scripting=el("div","","mi-block"),aliasRows=el("div","","mi-block");
-  const alias=input("","text","例如 note"),aliasPicker=picker(list,undefined,"脚本引用","选择引用元素");
+  const alias=input("","text","例如 note"),aliasPicker=picker(list,undefined,"脚本引用","选择引用元素",host);
   const renderAliases=()=>{
     aliasRows.replaceChildren();
     for(const [name,ref] of aliases)aliasRows.append(row(el("span",name+" → "+(ref.topicId??ref.id)+" "+(readField(lookup(doc),ref,"text")??"").slice(0,25),"mi-side"),
@@ -193,6 +193,7 @@ export function configure(optionsIn:Options){
       if(f==="count"&&kind!=="display")throw new Error("完成数只能用于动态文本");
       if(kind==="task"&&!label.value.trim())throw new Error("请填写任务名");
       if(item?.interaction?.task&&kind!=="task"&&!window.confirm("切换类型会移除这项独立任务的排期与进度，继续吗？"))return;
+      if(request.hotspot&&existing&&existing.sourceTopic!==request.topicId&&!window.confirm("这张脑图已有点击动作。继续会把点击入口移动到当前主题。"))return;
       const actions=isScript?[]:Array.from(effectRows.children,node=>rows.get(node)!());
       const entries=optionsRow.hidden?[]:options.value.split("\n").map(s=>s.trim()).filter(Boolean).map(s=>s.split("|").map(x=>x.trim()));
       if(entries.some(([k])=>!k||kind==="multi"&&k.includes("、")))throw new Error("请检查选项编号，多选编号不能包含顿号");
@@ -200,7 +201,7 @@ export function configure(optionsIn:Options){
         ...(entries.some(r=>r[2])?{match:entries.map(r=>r[2]??"")}:{})};
       const config:Interaction={kind,version:1,field:f,command:cmd,...(ref?{target:ref}:{}),
         ...(kind==="task"?{task:existing?.task??{}}:{}),
-        ...(kind==="hotspot"&&existing?.sourceTopic?{sourceTopic:existing.sourceTopic}:{}),
+        ...(kind==="hotspot"&&(request.hotspot||existing?.sourceTopic)?{sourceTopic:request.hotspot?request.topicId:existing?.sourceTopic}:{}),
         ...(disabled.checked?{disabled:true}:{}),
         ...(!valueRow.hidden?{value:value.value}:!ref&&check&&kind!=="task"?{value:existing?.value??"false"}:{}),
         ...(!optionsRow.hidden?{options:entries.map(r=>r[0])}:{}),

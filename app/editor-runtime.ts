@@ -674,6 +674,11 @@ let savedHint:string|undefined;
 let temporaryNotice:string|undefined,noticeTimer:ReturnType<typeof setTimeout>|undefined;
 let outlineNoticeTimer:ReturnType<typeof setTimeout>|undefined;
 cleanups.push(()=>{clearTimeout(noticeTimer);clearTimeout(outlineNoticeTimer);});
+editor.confirmLostBindings=ids=>window.confirm("这次修改会使 "+ids.length+" 个对象的联动或前置关系失效。\n"+
+  ids.slice(0,8).map(id=>{
+    const item=editor.doc.objects[id];
+    return (item?.kind==="shape"?item.label:item?.kind==="mindmap"?item.topics[item.rootId].text:"")||id;
+  }).join("、")+"\n继续修改？可以撤销恢复。");
 editor.onHiddenEdit=()=>{savedHint="本次操作会修改隐藏图层，先显示相关图层即可继续。";updateStatus();};
 editor.onLockedEdit=()=>{savedHint="本次操作涉及锁定对象，请先选中并解锁。";updateStatus();};
 let storageRead:"checking"|"ready"|"failed"="checking";
@@ -3251,7 +3256,7 @@ function copySelectionItem(label:string):MenuEntry{
       void copyCanvasSelection();
   }};
 }
-function openInteractions(point:Point,id?:Id,topicId?:Id,gantt=false){
+function openInteractions(point:Point,id?:Id,topicId?:Id,gantt=false,hotspot=false){
   const generation=editor.generation;
   void import("./interaction-workbench.ts").then(({openWorkbench})=>{
     if(lifetime.signal.aborted||generation!==editor.generation||lockControlsBusy())return;
@@ -3266,8 +3271,12 @@ function openInteractions(point:Point,id?:Id,topicId?:Id,gantt=false){
         return !!draft&&(date?finishTimelineDraft(editor,draft,date,name,end||undefined):!end&&finishTopicDraft(editor,draft,name));
       },
       hit:event=>{const hit=pickArea(local(event),event.pointerType==="touch").hit;
-        if(hit)return {id:hit.group.id,topicId:hit.topicId};}},
-      {point,id,topicId,gantt});
+        if(hit){
+          const id=hit.group.id,item=editor.doc.objects[id];
+          if(item?.kind==="table")return {id,...cellAt(item,screenToWorld(local(event),editor.camera))};
+          return {id,topicId:hit.topicId};
+        }}},
+      {point,id,topicId,gantt,hotspot});
   }).catch(error=>clipboardStatus("未能打开控件与联动 · "+error.message,true));
 }
 function openTopicMenu(ref:TopicRef,client:Point):boolean{
@@ -3303,6 +3312,7 @@ function openTopicMenu(ref:TopicRef,client:Point):boolean{
   items.push({key:"layer-separator",separator:true,label:copyRange?"所选脑图的图层顺序":"整张脑图的图层顺序"},...arrangeItems(layerArrangeGroup));
   const rect=canvas.getBoundingClientRect(),point=screenToWorld(clientToScreen(client,{x:rect.left,y:rect.top}),editor.camera);
   items.push({key:"interactions",label:"绑定任务控件…",run:runOnTopic(()=>openInteractions(point,ref.mapId,ref.topicId))},
+    {key:"topic-interactions",label:"设置主题点击动作…",run:runOnTopic(()=>openInteractions(point,ref.mapId,ref.topicId,false,true))},
     {key:"gantt",label:"任务甘特图…",run:runOnTopic(()=>openInteractions(point,ref.mapId,ref.topicId,true))});
   showArrange(canvas,items,"脑图节点操作",client);
   return true;
@@ -4352,6 +4362,7 @@ ui.on("tool-sticky","click",()=>{
   if(active)placement.choose(fill);
   armText(active,"sticky");canvas.focus({preventScroll:true});
 });
+ui.on("tool-interactions","click",()=>openInteractions(screenToWorld({x:unobstructedWidth(viewport.clientWidth)/2,y:viewport.clientHeight/2},editor.camera)));
 ui.on("tool-table","click",()=>{armText(!tableArmed,"table");canvas.focus({preventScroll:true});});
 ui.on("tool-section","click",()=>{armText(!sectionArmed,"section");canvas.focus({preventScroll:true});});
 function armText(active:boolean,kind?:"table"|"section"|CardKind){

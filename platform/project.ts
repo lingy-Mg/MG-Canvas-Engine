@@ -1,3 +1,4 @@
+import {isValidatedHistoryDocument} from "../core/history.ts";
 import { assertDocument, connectorHeads, connectorPatterns, freezeData, isBranchColors, isCard, isFlowLabelDirection, isMindBranchStructure, isRecord, isStructuredMindLayout, isTextAlign, objectById, readDocument, validElementNote, validFlowLabelSize } from "../core/document.ts";
 import type { BoardDocument, BoardObject, Connector, Id, MindBranchStructure, MindMap, StructuredMindLayout, TextObject, Topic, ValidatedDocument } from "../core/document.ts";
 import {calendarDay,validDateRange} from "../core/calendar-date.ts";
@@ -220,7 +221,7 @@ function fitsProjectBytes(text:string):boolean{
 }
 export function encodeProject(doc:BoardDocument,vault:AssetVault,names?:ProjectNames&{encoding?:ProjectEncoding},
     encoding:ProjectEncoding=names?.encoding??"legacy"):string {
-  assertDocument(doc);
+  if(!isValidatedHistoryDocument(doc))assertDocument(doc);
   return encodeSnapshot(doc,vault.capture(doc),names,encoding);
 }
 

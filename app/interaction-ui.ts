@@ -5,7 +5,7 @@ import type {Write} from "../features/interaction-edits.ts";
 export type Host={editor:EditorSession;canvas:HTMLCanvasElement;signal:AbortSignal;
   child:(ref:Reference,name:string,date:string,end:string)=>boolean;mask:(hidden?:ReadonlySet<string>)=>void;
   locate:(ref:Reference)=>void;hit:(event:PointerEvent)=>Reference|undefined;notify:(message:string,announce?:boolean)=>void};
-export type Request={point:Point;id?:string;topicId?:string;gantt?:boolean};
+export type Request={point:Point;id?:string;topicId?:string;gantt?:boolean;hotspot?:boolean};
 export type Apply=(writes:Write[],label?:string)=>boolean;
 export const kinds:Record<ControlKind,string>={
   button:"按钮",checkbox:"复选框",switch:"开关",select:"下拉框",radio:"单选组",multi:"多选组",

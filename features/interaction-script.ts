@@ -55,7 +55,7 @@ function call(name:string,args:Scalar[]):Scalar{
   }
   return bad("未知函数");
 }
-function binary(op:string,a:Scalar,right:Expr):Scalar{
+function binary(op:string,a:Scalar,right:()=>Scalar):Scalar{
   if(op==="&&")return bool(a)&&bool(right());
   if(op==="||")return bool(a)||bool(right());
   const b=right();

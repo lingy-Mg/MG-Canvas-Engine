@@ -16,6 +16,7 @@ const shared={
   "./app/react/workspace-ui.ts":"ViewState",
   "./app/react/HeaderCanvasActions.tsx":"HeaderGlyph",
   "./app/image-cache.ts":"decodeBrowserImage,releaseBitmap",
+  "./core/binding-keys.ts":"stabilize",
   "./core/id.ts":"allocateId",
   "./core/history.ts":"diffDocuments,validatedGeometry,validatedOrganization",
   "./core/document.ts":"assertDocument,baseSchema,contentVersion,freezeData,isId,isImageAsset,isRecord,objectById,organization,readDocument",

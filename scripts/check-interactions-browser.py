@@ -87,6 +87,15 @@ def check(browser, url, inline=False):
             page.screenshot(path=out / (name + ".png"))
 
     try:
+        page.locator("#tool-interactions").click()
+        expect(d).to_be_visible()
+        d.get_by_role("button", name="画布点选").first.click()
+        v = read()["viewport"]
+        note = objects()["note"]
+        page.mouse.click(bounds["x"]+v["offset"]["x"]+(note["at"]["x"]+note["width"]/2)*v["zoom"],
+                         bounds["y"]+v["offset"]["y"]+(note["at"]["y"]+note["height"]/2)*v["zoom"])
+        expect(d.locator('select[aria-label="绑定目标"] option:checked')).to_contain_text("待验收")
+        d.get_by_role("button", name="关闭", exact=True).click()
         config()
         d.get_by_label("控件类型").select_option("checkbox")
         bind()
@@ -189,6 +198,62 @@ def check(browser, url, inline=False):
         raise
     finally:
         page.close()
+
+
+def launch_example(browser, url):
+    page = browser.new_page(viewport={"width": 1220, "height": 840}, has_touch=True)
+    page.set_default_timeout(5500)
+    errors, workers = [], []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.on("worker", lambda worker: workers.append(worker.url))
+    page.on("dialog", lambda d: d.accept())
+    page.goto(url)
+    page.locator("#project-picker").set_input_files(ROOT / "docs/fixtures/Interaction-Launch.mgcanvas")
+    expect(page.locator("#status")).to_contain_text("项目已打开")
+    panel = page.locator(".mi-panel[open]").last
+    bar = page.locator(".mi-bar")
+    bounds = page.locator("#canvas").bounding_box()
+
+    def read():
+        data = page.evaluate("""async () => (await mgCanvasTools.callTool('canvas_read',
+            {detail:'full',ids:['plan','complete','lane','memo','send']})).structuredContent""")
+        return {r["object"]["id"]: r["object"] for r in data["objects"]}, data["viewport"]
+
+    def tap(key):
+        objs, v = read()
+        item = objs[key]
+        page.touchscreen.tap(bounds["x"]+v["offset"]["x"]+(item["at"]["x"]+item["width"]/2)*v["zoom"],
+                             bounds["y"]+v["offset"]["y"]+(item["at"]["y"]+item["height"]/2)*v["zoom"])
+
+    initial = len(workers)
+    page.locator("#tool-interactions").tap()
+    panel.get_by_role("checkbox").last.check()
+    panel.get_by_role("button", name="进入交互").tap()
+    expect(panel.get_by_label("授权 complete")).to_be_checked()
+    assert len(workers) == initial
+    panel.get_by_role("button", name="授权本次自动脚本").tap()
+    expect(bar.get_by_role("button", name="暂停自动联动")).to_be_visible()
+    page.screenshot(path=ROOT / "dist/qa/interactions/launch.png")
+    tap("complete")
+    assert read()[0]["memo"]["label"] == "已培训，可以上岗"
+    tap("lane")
+    expect(panel.get_by_label("展厅培训 · 完成")).to_be_checked()
+    panel.get_by_label("展厅培训 · 完成").uncheck()
+    assert read()[0]["memo"]["label"] == "等待培训"
+    panel.get_by_role("button", name="关闭", exact=True).last.click()
+    bar.get_by_role("button", name="退出交互").click()
+    page.set_viewport_size({"width": 390, "height": 800})
+    page.locator("#toggle-creation").tap()
+    page.locator("#tool-interactions").tap()
+    expect(panel).to_be_visible()
+    assert panel.evaluate("p => p.scrollWidth <= p.clientWidth + 1")
+    panel.get_by_role("button", name="进入交互").tap()
+    expect(bar).to_have_count(1)
+    bar.get_by_role("button", name="退出交互").tap()
+    expect(bar).to_have_count(0)
+    assert not errors, errors
+    page.close()
+    print("OK embedded Gantt, explicit authorization, touch, narrow layout and scope cleanup")
 
 
 def forms(browser, url):
@@ -309,6 +374,7 @@ def demo(browser, url):
 if __name__ == "__main__":
     with sync_playwright() as pw, pw.chromium.launch(channel="chrome") as browser, serve() as url:
         check(browser, url)
+        launch_example(browser, url)
         forms(browser, url)
         demo(browser, url)
         check(browser, max((ROOT / "dist").glob("Canvas-*-Preview.html"), key=lambda f: f.stat().st_mtime).as_uri(), True)

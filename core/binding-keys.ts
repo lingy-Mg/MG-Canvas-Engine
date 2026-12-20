@@ -29,7 +29,7 @@ export function bindCell(table:TableObject,row:number,col:number):Reference{
 }
 type Objects=Readonly<Record<Id,BoardObject>>;
 /** Run on a validated v9 import or on a structural transaction, never on a frame. */
-export function stabilize(objects:Objects,before?:Objects):Objects{
+export function stabilize(objects:Objects,before?:Objects,onLost?:(owner:Id)=>void):Objects{
   let draft:Record<Id,BoardObject>|undefined;
   const put=(item:BoardObject)=>{(draft??=Object.assign(Object.create(null),objects))[item.id]=item;};
   function remap(r:Reference):Reference{
@@ -49,15 +49,23 @@ export function stabilize(objects:Objects,before?:Objects):Objects{
   for(const id of Object.keys(objects)){
     const item=(draft??objects)[id];
     if(item.interaction){
-      const interaction=mapReferences(item.interaction,remap);
-      if(interaction!==item.interaction)put({...((draft??objects)[id]),interaction});
+      let interaction=mapReferences(item.interaction,remap);
+      if(interaction.sourceTopic&&item.kind==="mindmap"&&!item.topics[interaction.sourceTopic]&&!interaction.disabled)
+        interaction={...interaction,disabled:true};
+      if(interaction!==item.interaction){
+        if(before?.[id]?.interaction)onLost?.(id);
+        put({...((draft??objects)[id]),interaction});
+      }
     }
     if(item.kind==="mindmap"){
       let topics:Record<Id,Topic>|undefined;
       for(const topic of Object.values(item.topics)){
         if(!topic.work?.after)continue;
         const after=remap(topic.work.after);
-        if(after!==topic.work.after)(topics??={...item.topics})[topic.id]={...topic,work:{...topic.work,after}};
+        if(after!==topic.work.after){
+          if(before?.[id])onLost?.(id);
+          (topics??={...item.topics})[topic.id]={...topic,work:{...topic.work,after}};
+        }
       }
       if(topics)put({...item,...((draft??objects)[id].interaction?{interaction:(draft??objects)[id].interaction}:{}),topics});
     }

@@ -660,7 +660,7 @@ def check(browser, width, height, pen_only=False, gestures=False):
             expect(panel).to_be_hidden()
 
         dock = page.locator("#main-tools")
-        default_tools, all_tools = {280: (5, 5), 320: (5, 6), 390: (5, 7), 844: (5, 7)}.get(width, (14, 15 if width < 810 else 16))
+        default_tools, all_tools = {280: (5, 5), 320: (5, 6), 390: (5, 7), 844: (5, 7)}.get(width, (15, 16 if width < 810 else 17))
 
         def check_dock(count):
             visible_tools = dock.locator("button.tool:visible")
@@ -817,6 +817,7 @@ def check(browser, width, height, pen_only=False, gestures=False):
             expect(page.locator("#layers-panel")).to_be_hidden()
             page.locator("#toggle-creation").tap()
             expect(page.locator("#creation-tools")).to_be_visible()
+            expect(page.locator("#creation-tools #tool-interactions")).to_be_visible()
             expect(page.locator("#creation-tools #tool-image")).to_be_visible()
             expect(page.locator("#creation-tools #tool-ink")).to_be_visible()
             expect(history).to_be_hidden()
@@ -834,10 +835,10 @@ def check(browser, width, height, pen_only=False, gestures=False):
             check_dock(all_tools)
             page.locator("#compact-multi").tap()
             expect(page.locator("#tool-multi")).to_have_attribute("aria-pressed", "true")
-            for resized, count in ((809, 15), (810, 16), (721, 15)):
+            for resized, count in ((809, 16), (810, 17), (721, 16)):
                 page.set_viewport_size({"width": resized, "height": height})
                 check_dock(count)
-                expect(page.locator("#compact-multi")).to_be_visible(visible=count == 15)
+                expect(page.locator("#compact-multi")).to_be_visible(visible=count == 16)
             page.locator("#compact-multi").tap()
             expect(page.locator("#tool-multi")).to_have_attribute("aria-pressed", "false")
         if phone:

@@ -4,9 +4,8 @@ import {SceneGrid} from "./spatial-grid.ts";
 import {connectorArrows} from "./connector-arrows.ts";
 import {layoutSceneLabels,registerConnectorLabel} from "./connector-labels.ts";
 import {isCard,isImageAsset} from "../core/document.ts";
-import {taskWindow,scopeOf} from "../features/task-view.ts";
-import {calendarDay} from "../core/calendar-date.ts";
-import {controlField,enabled,controlLabel,controlSource,readField} from "../features/interaction-values.ts";
+import {controlLayout} from "./control-layout.ts";
+import {enabled} from "../features/interaction-values.ts";
 import type {AttachmentObject,CardObject,Connector} from "../core/document.ts";
 import {FILE_HEADER,filePreview} from "../features/file-preview.ts";
 import {attachmentSizeLabel} from "../features/attachments.ts";
@@ -175,17 +174,20 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
   const topicRows=preview?.topicLayouts&&((id:Id)=>preview.topicLayouts?.get(id));
   const route=connectorRoutes(lookup,topicRows);
   const groups: DrawGroup[] = [];
+  const linked=doc.schemaVersion===9;
   const ordered=ids ?? (preview?.extra?.length ? [...doc.order,...preview.extra] : doc.order);
   for (const id of ordered) {
-    let source=lookup(id);
-    if(!source)continue;
-    const action=source.interaction;
+    const raw=lookup(id);
+    if(!raw)continue;
+    const action=linked?raw.interaction:undefined;
+    let visualObject=raw;
     if(action){
       // Static scenes and exported geometry must never carry executable definitions.
-      const {interaction:_,...visual}=source;
+      const {interaction:_,...visual}=raw;
       const accent=action.settings?.accent;
-      source=accent&&visual.kind==="shape"&&/^#[0-9a-f]{6}$/i.test(accent)&&enabled(lookup,id,action)?{...visual,fill:accent}:visual;
+      visualObject=accent&&visual.kind==="shape"&&/^#[0-9a-f]{6}$/i.test(accent)&&enabled(lookup,id,action)?{...visual,fill:accent}:visual;
     }
+    const source:BoardObject=visualObject;
     // Lay out cells and file controls once in their own axes. Preserve the
     // local geometry for rendering, and expose projected bounds for queries.
     const oriented=(source.kind==="table"||source.kind==="attachment")&&source.rotation!==0;
@@ -229,37 +231,8 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
         box(object,object.shape,object.cornerRadius,object.fill,object.stroke,object.strokeWidth,undefined,dark);
         const asset=object.assetId&&doc.assets[object.assetId];
         if(asset&&isImageAsset(asset))items.push({kind:"image",box:flowImageBox(object,asset),assetId:asset.id,shadow:false});
-        const caption=action?controlLabel(id,object.label,action,lookup):object.label;
-        if(action?.kind==="progress"&&object.shape==="rect"&&object.width>=44&&object.height>=26){
-          const value=Number(readField(lookup,controlSource(id,action),controlField(action)));
-          if(Number.isFinite(value)){
-            const at=(x:number)=>localToWorld(point(x,object.height-7),object);
-            line([at(12),at(object.width-12)],"#C1CDDC",3,undefined,false,false);
-            if(value>0)line([at(12),at(12+(object.width-24)*Math.min(100,value)/100)],"#238566",3,undefined,false,false);
-          }
-        }
-        if(action?.kind==="gantt"&&object.rotation===0&&object.width>=200&&object.height>=70){
-          const {roots,fixed}=scopeOf(action);
-          const rows=taskWindow(lookup,roots,fixed,Math.min(24,Math.floor((object.height-36)/24)));
-          const x=object.at.x,y=object.at.y,w=object.width;
-          const label=(text:string,dx:number,dy:number,maxWidth:number,weight=500)=>items.push({kind:"text",text,
-            at:point(x+dx,y+dy),size:12,color:"#243751",darkColor:"#DCEBFF",align:"left",weight,maxWidth});
-          label(caption+"  ↗",12,17,w-24,700);
-          const days=rows.flatMap(t=>t.date?[calendarDay(t.date)!,calendarDay(t.endDate??t.date)!]:[]);
-          const first=Math.min(...days),span=Math.max(...days)-first+1;
-          if(!rows.length)label("请检查任务引用",12,44,w-24);
-          for(const [i,t] of rows.entries()){
-            const pct=Number(readField(lookup,t.ref,"progress")),top=43+i*24,left=x+w*.52,right=x+w-14;
-            label((pct===100?"☑ ":"☐ ")+t.name,12+Math.min(20,t.depth*8),top,w*.36-22);
-            label(pct+"%",w*.39,top,w*.13);
-            line([point(left,y+top),point(right,y+top)],"#CAD2DE",2,undefined,false,false);
-            if(!t.date)continue;
-            const a=left+(calendarDay(t.date)!-first)*(right-left)/span;
-            const b=left+(calendarDay(t.endDate??t.date)!-first+1)*(right-left)/span;
-            const draw=(end:number,color:string)=>line([point(a,y+top),point(end,y+top)],color,8,undefined,false,false);
-            draw(t.endDate?b:a+2,"#87A7DD");if(pct)draw(t.endDate?a+(b-a)*pct/100:a+2,"#238566");
-          }
-        }else if(caption)items.push({kind:"nodeLabel",box:flowLabelBox(object),text:caption,
+        const caption=action?controlLayout(id,object,action,lookup,items,line):object.label;
+        if(caption)items.push({kind:"nodeLabel",box:flowLabelBox(object),text:caption,
           fontSize:object.labelFontSize??flowLabelDefaults.shape.size,weight:object.labelFontWeight??flowLabelDefaults.shape.weight,
           color:object.nodeStyle?.textColor??diagramInk(object.fill,"light"),
           ...(object.nodeStyle?.align&&{align:object.nodeStyle.align}),

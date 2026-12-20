@@ -265,7 +265,7 @@ export class AssetVault {
     }
     if(this.data.has(item.meta.id))throw invalid("重复的图片资产 ID。");
     if(this.bytes+item.bytes.length>MAX_TOTAL_ASSET_BYTES)throw new AssetCapacityError();
-    const meta=Object.freeze({...item.meta});
+    const meta:T=Object.freeze({...item.meta});
     if(header?.animated)this.animated.add(meta.id);
     const {buffer,byteLength}=item.bytes;
     const bytes=consume&&buffer instanceof ArrayBuffer&&byteLength===buffer.byteLength&&typeof buffer.transfer==="function"?

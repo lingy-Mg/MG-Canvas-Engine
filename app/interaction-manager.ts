@@ -31,7 +31,7 @@ export function manage(host:Host,traces:ReadonlyMap<string,Activity>,edit:(id?:s
     const bad=problems(c,get);
     const key=[title,id,c.template?.name,...Object.keys(c.aliases??{}),...refs.flatMap(r=>[r.topicId,r.id,readField(get,r,"text")?.slice(0,60)])].join(" ").toLowerCase();
     return [{id,title,c,refs,bad,key}];
-  });
+  }).sort((a,b)=>(a.c.settings?.order??Infinity)-(b.c.settings?.order??Infinity));
   let page=0;
   const size=30,count=el("span"),pages=el("span");
   const prev=btn("上一页",()=>{page--;draw();}),next=btn("下一页",()=>{page++;draw();});

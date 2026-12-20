@@ -94,6 +94,15 @@ test("ordered click actions, conditional transitions, typed fields and date rang
   assert.equal(effectWrite({...effect,op:"left",from:"old"},"10","20")?.value,"10");
   assert.equal(effectWrite({...effect,op:"entered"},"9","10")?.value,"触发");
 });
+test("an interactive destructive edit can be declined before a broken binding reaches history",()=>{
+  const e=editor(),start=e.history;
+  const tx={label:"删除",patches:[{op:"removeObject" as const,id:note.id}]};
+  e.confirmLostBindings=keys=>{assert.deepEqual(keys,["box"]);return false;};
+  assert(!e.commitEdit(tx,e.generation));assert.equal(e.history,start);
+  e.confirmLostBindings=()=>true;
+  assert(e.commitEdit(tx,e.generation));assert(e.doc.objects.box.interaction?.effects?.[0].target.lost);
+  e.undo();assert.equal(e.doc,start.doc);
+});
 test("linked cells survive sort, move, paste, insert, save, undo, copying and deleting then recreating a row",()=>{
   const grid={...createTable({x:100,y:100}),id:"grid",cells:[[{text:"z"},{text:"first"}],[{text:"a"},{text:"second"}]]};
   const ref={id:"grid",row:0,col:1};
@@ -238,6 +247,31 @@ test("work-only maps upgrade once, validate metadata and keep the normal schema 
   e.undo();e.undo();assert.equal(e.doc.schemaVersion,1);
 });
 
+test("only published snapshots may reuse validation when saving, including ordinary and linked boards",async()=>{
+  const plain:BoardDocument={...board,order:["note"],objects:{note:objects.note},schemaVersion:1};
+  assert(validateDocument({...board,schemaVersion:1}).length);
+  for(const doc of [plain,board]){
+    const e=editor(doc),vault=new AssetVault();
+    const bad={...e.doc,order:[]};
+    assert.throws(()=>encodeProject(bad,vault));
+    assert.throws(()=>encodeProjectArchive(bad,vault));
+    assert.deepEqual(decodeProject(encodeProject(e.doc,vault)).document.order,e.doc.order);
+    assert.deepEqual((await readProjectInput(await encodeProjectArchive(e.doc,vault))).document.order,e.doc.order);
+  }
+});
+test("launch example can reopen and the automatic script is inert until approved",()=>{
+  const doc=decodeProject(readFileSync(new URL("../docs/fixtures/Interaction-Launch.mgcanvas",import.meta.url),"utf8")).document;
+  const e=editor(doc),get=lookup(e.doc),c=e.doc.objects.complete.interaction!;
+  assert.equal(watchRules(e.doc),undefined);
+  const activation=activateProgram(c,compileScript(c.script!,contextFor(c,get)));
+  const hook=watchRules(e.doc,new Map([["complete",activation]]))!;
+  e.prepareInteraction=tx=>hook(e.doc,tx);
+  assert(send(e,...controlWrites(get,"complete")));
+  assert.equal(read(e,"text",{id:"memo"}),"已培训，可以上岗");
+  assert(!JSON.stringify(buildScene(e.doc)).includes("param.ready"));
+  const copy=decodeProject(encodeProject(e.doc,new AssetVault())).document;
+  assert.deepEqual(copy.objects.complete.interaction,c);assert.equal(watchRules(copy),undefined);
+});
 test("the shipped demo completes a task, updates its badge and table in one revision and round-trips ZIP",async()=>{
   const doc=decodeProject(readFileSync(new URL("../docs/fixtures/Interaction-Tasks.mgcanvas",import.meta.url),"utf8")).document;
   const e=editor(doc),base=e.doc,c=doc.objects.handover.interaction!;

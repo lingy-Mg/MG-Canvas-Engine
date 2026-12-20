@@ -1,0 +1,24 @@
+{
+  "format": "mg-canvas.project",
+  "version": 3,
+  "id": "launch-brief",
+  "title": "展览开幕 · 表单与甘特联动",
+  "objects": [
+    {"id":"heading","kind":"text","at":{"x":0,"y":0},"width":940,"height":48,"text":"展览开幕  /  志愿者排班","fontSize":32,"fontWeight":700,"colorMode":"auto"},
+    {"id":"intro","kind":"text","at":{"x":0,"y":53},"width":960,"height":36,"text":"点「控件」→ 勾选自动联动 → 进入交互。审核脚本后试试填写排班表，再勾选培训任务。","fontSize":16,"colorMode":"auto"},
+    {"id":"plan","kind":"mindmap","origin":{"x":83,"y":196},"layout":"right","topics":[
+      {"id":"root","text":"开幕筹备"},
+      {"id":"recruit","parentId":"root","text":"志愿者招募","completed":true,"date":"2027-03-01","endDate":"2027-03-05"},
+      {"id":"training","parentId":"root","text":"展厅培训","date":"2027-03-08","endDate":"2027-03-10","work":{"owner":"陈雨","stage":"active","progress":30,"after":{"id":"plan","topicId":"recruit"}}},
+      {"id":"opening","parentId":"root","text":"开幕日","date":"2027-03-11","work":{"after":{"id":"plan","topicId":"training"}}}
+    ]},
+    {"id":"lane","kind":"shape","at":{"x":445,"y":100},"width":443,"height":179,"label":"筹备排期 · 点击展开","fill":"#F4F8FB","stroke":"#8CAAC2","interaction":{"kind":"gantt","version":1,"field":"date","target":{"id":"plan","topicId":"root"},"settings":{"scale":"day"}}},
+    {"id":"person","kind":"shape","at":{"x":0,"y":317},"width":178,"height":55,"label":"负责人","interaction":{"kind":"text","version":1,"field":"owner","target":{"id":"plan","topicId":"training"},"settings":{"group":"安排","required":true,"limit":12,"order":1}}},
+    {"id":"place","kind":"shape","at":{"x":192,"y":317},"width":190,"height":55,"label":"培训场地","interaction":{"kind":"select","version":1,"field":"value","value":"a","options":["a","b","c"],"settings":{"group":"安排","required":true,"labels":["东厅","西厅","中庭"],"defaultValue":"a","order":2}}},
+    {"id":"dates","kind":"shape","at":{"x":396,"y":317},"width":300,"height":55,"label":"培训","interaction":{"kind":"dates","version":1,"field":"date","target":{"id":"plan","topicId":"training"},"settings":{"group":"安排","required":true,"order":3}}},
+    {"id":"send","kind":"shape","at":{"x":710,"y":317},"width":178,"height":55,"label":"填写排班表","fill":"#FFE6CE","stroke":"#CC753C","interaction":{"kind":"form","version":1,"settings":{"group":"安排"}}},
+    {"id":"complete","kind":"shape","at":{"x":0,"y":386},"width":178,"height":58,"label":"培训完成","fill":"#DBF3EF","stroke":"#4B9186","interaction":{"kind":"checkbox","version":1,"field":"completed","target":{"id":"plan","topicId":"training"},"command":"toggle","aliases":{"memo":{"id":"memo"}},"trigger":"change","parameters":{"ready":"已培训，可以上岗"},"script":"if event.value { content.set(memo, param.ready) } else { content.set(memo, \"等待培训\") }"}},
+    {"id":"summary","kind":"shape","at":{"x":192,"y":386},"width":320,"height":58,"label":"进度","interaction":{"kind":"display","version":1,"field":"progress","target":{"id":"plan","topicId":"training"},"settings":{"format":"{target.owner} · {target.text} {target.progress}%"}}},
+    {"id":"memo","kind":"shape","at":{"x":526,"y":386},"width":362,"height":58,"label":"等待培训","fill":"#FFF1D7","stroke":"#C99946"}
+  ]
+}

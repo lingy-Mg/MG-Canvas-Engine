@@ -139,7 +139,7 @@ export function contentVersion(objects:Iterable<BoardObject>):ObjectVersion{
   }
   return version;
 }
-export const schemaForContent=(base:ObjectVersion,grouped:boolean)=>grouped&&base<6?5:base;
+export const schemaForContent=(base:ObjectVersion,grouped:boolean):ObjectVersion|5=>grouped&&base<6?5:base;
 export const MAX_GROUP_DEPTH=32;
 export const baseSchema=(doc:BoardDocument)=>doc.flowGroups?.baseVersion??doc.layerLocks?.baseVersion??doc.schemaVersion as ObjectVersion;
 
@@ -247,10 +247,10 @@ export function validPathGeometry(path:VectorPath):boolean{
 function isPositive(x: unknown): x is number {
   return typeof x === "number" && Number.isFinite(x) && x > 0;
 }
-function inList<T>(x: unknown, values: readonly T[]): x is T {
+function inList<const T>(x: unknown, values: readonly T[]): x is T {
   return values.some(value => value === x);
 }
-export function isBox(x: unknown): x is Box {
+export function isBox(x: unknown): x is Box & RecordValue {
   return isRecord(x) && isPoint(x.at) && isPositive(x.width) && isPositive(x.height) && Number.isFinite(x.rotation);
 }
 export function validSectionBox(value:unknown):boolean{
@@ -371,13 +371,14 @@ function validateStructure(input: unknown): readonly ValidationIssue[] {
     }
   }
   let inkSamples=0,pathVertices=0,hasCurves=false,hasTable=false,hasSection=false;
+  const linked=input.schemaVersion===9;
   let interactions=0,scriptBytes=0,work=false;
   for (const [id, raw] of Object.entries(objects)) {
     const path = "objects." + id;
     if (!ordered.has(id)) add(path, "object absent from order");
     if (!isId(id) || !isRecord(raw) || raw.id !== id) { add(path, "invalid or mismatched object id"); continue; }
     let obj=raw;
-    if("interaction" in raw){
+    if(linked&&"interaction" in raw){
       const {interaction,...base}=raw;obj=base;
       if(!validInteraction(interaction)||interaction.kind!=="hotspot"&&(raw.kind!=="shape"||"content" in raw))
         add(path+".interaction","控件或联动配置无效");
@@ -415,8 +416,8 @@ function validateStructure(input: unknown): readonly ValidationIssue[] {
       if (!isBox(obj) || ("lockAspect" in obj && obj.lockAspect!==false) || ("shadow" in obj && obj.shadow!==false) || !imageRef(obj.assetId)) add(path, "invalid image geometry or missing asset");
     } else if(obj.kind==="attachment"){
       reportUnknownFields(obj,["id","kind","at","width","height","rotation","assetId","name"],path,add);
-      if(!isBox(obj)||!validAttachmentName(obj.name)||!isId(obj.assetId)||!has(assets,obj.assetId)||
-        !isRecord(assets[obj.assetId])||assets[obj.assetId].mime!==FILE_ASSET_MIME)add(path,"invalid attachment or missing file asset");
+      const file=isId(obj.assetId)&&has(assets,obj.assetId)&&assets[obj.assetId];
+      if(!isBox(obj)||!validAttachmentName(obj.name)||!isRecord(file)||file.mime!==FILE_ASSET_MIME)add(path,"invalid attachment or missing file asset");
     } else if(obj.kind==="path"){
       reportUnknownFields(obj,["id","kind","at","vertices","closed","stroke","strokeWidth","fill","curves"],path,add);
       if(input.schemaVersion<3||!isPoint(obj.at)||typeof obj.closed!=="boolean"||!isHexPaint(obj.stroke)||!inRange(obj.strokeWidth,.25,MAX_PATH_STROKE)||

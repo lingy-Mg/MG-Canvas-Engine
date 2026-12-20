@@ -112,7 +112,8 @@ function reviewSchedule(host:Host,apply:Apply){
 
 export function openGantt(host:Host,apply:Apply,create:()=>void,focus?:Reference,control?:Interaction){
   const e=host.editor,d=dialog(host,"任务甘特图","mi-wide");
-  const current=new Date(),today=Date.UTC(current.getFullYear(),current.getMonth(),current.getDate())/86400000;
+  const localDay=(date:Date)=>Date.UTC(date.getFullYear(),date.getMonth(),date.getDate())/86400000;
+  let today=localDay(new Date()),timer=0,markers:number[]=[];
   const search=input("","search","搜索任务、负责人、标签"),filter=choose({all:"全部状态",...statusNames,unscheduled:"未排期",late:"逾期"});
   const scale=choose({auto:"自动刻度",day:"按日",week:"按周",month:"按月"},control?.settings?.scale);
   const selected=new Set<string>(),selectedCount=el("span");
@@ -175,6 +176,9 @@ export function openGantt(host:Host,apply:Apply,create:()=>void,focus?:Reference
   };
   function track(task:Task,progress:string,done:boolean){
     const lane=el("div","","mi-track");
+    for(const percent of markers){
+      const line=el("i","","mi-tick");line.style.left=percent+"%";lane.append(line);
+    }
     if(today>=first&&today<first+span){
       const todayMark=el("i","","mi-today");todayMark.style.left=100*(today-first)/span+"%";todayMark.title="今天";lane.append(todayMark);
     }
@@ -237,6 +241,7 @@ export function openGantt(host:Host,apply:Apply,create:()=>void,focus?:Reference
     for(const label of ["任务","状态","进度 %","开始日","结束日",first||span>1?
       new Date(first*86400000).toISOString().slice(0,10)+"　—　"+new Date((first+span-1)*86400000).toISOString().slice(0,10):"日历"])head.append(el("strong",label));
     const ticks=head.lastElementChild as HTMLElement;
+    markers=[];
     if(view.length&&span>=1){
       const mode=scale.value==="auto"?span>100?"month":span>20?"week":"day":scale.value;
       const every=mode==="day"?1:mode==="week"?7:30;
@@ -245,8 +250,15 @@ export function openGantt(host:Host,apply:Apply,create:()=>void,focus?:Reference
       ticks.title=ticks.textContent??"";ticks.className="mi-ticks";
       if(first||span>1){
         ticks.replaceChildren();
-        for(let n=first;n<first+span;n+=step){
-          const tick=el("span",mode==="month"?stamp(n).slice(0,7):stamp(n).slice(5));tick.style.left=100*(n-first)/span+"%";ticks.append(tick);
+        const monthStep=Math.max(1,Math.ceil(span/30/6));
+        for(let n=first;n<first+span;){
+          const tick=el("span",mode==="month"?stamp(n).slice(0,7):stamp(n).slice(5));
+          const pos=100*(n-first)/span;
+          markers.push(pos);tick.style.left=pos+"%";ticks.append(tick);
+          if(mode==="month"){
+            const date=new Date(n*86400000);
+            date.setUTCMonth(date.getUTCMonth()+monthStep,1);n=date.getTime()/86400000;
+          }else n+=step;
         }
       }
     }
@@ -306,5 +318,13 @@ export function openGantt(host:Host,apply:Apply,create:()=>void,focus?:Reference
     if(!d.panel.open||e.doc===doc&&locks===e.lockRevision&&visibility===e.visibilityRevision)return;
     locks=e.lockRevision;visibility=e.visibilityRevision;refresh();
   });
-  d.signal.addEventListener("abort",unsub,{once:true});filterRows();
+  function checkDay(){
+    clearTimeout(timer);
+    const now=new Date(),next=localDay(now);
+    if(next!==today){today=next;filterRows();}
+    now.setHours(24,0,0,50);timer=window.setTimeout(checkDay,Math.max(1000,now.getTime()-Date.now()));
+  }
+  d.signal.addEventListener("abort",()=>{unsub();clearTimeout(timer);},{once:true});
+  window.addEventListener("focus",checkDay,{signal:d.signal});
+  filterRows();checkDay();
 }

@@ -37,6 +37,28 @@ function room(realtime=false){
   return {host,guest,main,remote,a,b,same};
 }
 
+test("shared linked boards reject stale reads, keep an uninterrupted local chain and never re-run incoming effects",()=>{
+  const {main,host,a:{id:a},b:{id:b}}=room();
+  const control={...main.editor.doc.objects[a],interaction:{kind:"button" as const,version:1 as const,
+    command:"script" as const,script:'content.set(target, "结果")',target:{id:b}}};
+  assert(main.editor.commitEdit({label:"控件",patches:[{op:"putObject",value:control}]},main.editor.generation));
+  host.local();const snapshot=wire(host.snapshot()),remote=session(openSnapshot(snapshot));
+  const guest=new GuestBoard(remote,1,snapshot.seq,true);
+  const write=(e:EditorSession,id:string,label:string)=>assert(e.commitEdit({label:"写入",patches:[
+    {op:"putObject",value:{...e.doc.objects[id],label}}]},e.generation));
+  write(remote.editor,b,"用旧值计算");
+  const stale=guest.local()!;
+  write(main.editor,a,"已改规则来源");const update=host.local()!;
+  guest.receive(wire(update));
+  const reject=host.receive(1,wire(stale),true);
+  assert.equal(reject.kind,"reject");assert(guest.receive(reject).conflict);
+  assert.deepEqual(wire(remote.editor.doc),wire(main.editor.doc));
+  main.editor.prepareInteraction=()=>{throw new Error("不得在接收端重放");};
+  write(remote.editor,b,"第一次");const first=guest.local()!;
+  write(remote.editor,b,"第二次");const second=guest.local()!;
+  guest.receive(accept(host,first));guest.receive(accept(host,second));
+  assert.deepEqual(wire(remote.editor.doc),wire(main.editor.doc));
+});
 function accept(host:HostBoard,edit:Proposal):Ack{
   const result=host.receive(1,wire(edit),true);
   assert.equal(result.kind,"commit");

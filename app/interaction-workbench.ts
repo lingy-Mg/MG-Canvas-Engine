@@ -146,17 +146,32 @@ function mount(host:Host){
       }
       if(!items.length){install(doc);return;}
       const d=dialog(host,"审核自动脚本");
-      d.body.append(el("p","共 "+items.length+" 项。仅在本次交互中响应字段变化，退出或暂停后失效。"));
-      for(const [id,c] of items){
-        const detail=el("details");
-        detail.append(el("summary",(readField(lookup(doc),{id},"text")||id)+" · "+names[controlField(c)]),
-          el("pre",c.script),el("pre",JSON.stringify({target:c.target,...c.aliases,param:c.parameters},null,2)));
-        d.body.append(detail);
+      const pageSize=24,chosen=new Set(items.length<=128?items.map(([id])=>id):[]),rows=el("div","","mi-block"),total=el("span");
+      let page=0;
+      const back=btn("上一页",()=>{page--;show();}),next=btn("下一页",()=>{page++;show();});
+      const count=()=>total.textContent="已选 "+chosen.size+" / "+items.length+" · 第 "+(page+1)+" 页";
+      function show(){
+        rows.replaceChildren();back.disabled=!page;next.disabled=(page+1)*pageSize>=items.length;count();
+        for(const [id,c] of items.slice(page*pageSize,(page+1)*pageSize)){
+          const detail=el("details"),check=input("","checkbox");
+          check.checked=chosen.has(id);check.setAttribute("aria-label","授权 "+id);
+          check.onchange=()=>{if(check.checked)chosen.add(id);else chosen.delete(id);count();};
+          detail.append(el("summary",(readField(lookup(doc),{id},"text")||id).slice(0,48)+" · "+names[controlField(c)]),
+            el("pre",c.script),el("pre",JSON.stringify({target:c.target,...c.aliases,param:c.parameters},null,2)));
+          rows.append(row(check,detail));
+        }
       }
+      show();
+      d.body.append(el("p","仅授权勾选项。每次最多 128 项，在本次交互中响应字段变化，退出或暂停后失效。"),
+        row(total,back,next,btn("清空选择",()=>{chosen.clear();show();})),rows);
       const accept=btn("授权本次自动脚本",async()=>{
         try{
+          if(!chosen.size||chosen.size>128)throw new Error("一次请选择 1 至 128 个脚本");
+          const selected=items.filter(([id])=>chosen.has(id));
+          if(selected.some(([id])=>!available(id)))throw new Error("勾选了已锁定或隐藏的脚本");
           accept.disabled=true;
-          const programs=await authorizeScripts(items,lookup(doc),d.signal);
+          const programs=await authorizeScripts(selected,lookup(doc),d.signal);
+          if(selected.length!==chosen.size||selected.some(([id])=>!chosen.has(id)))throw new Error("勾选已变化，请重新授权");
           if(scope.signal.aborted||!d.panel.open)return;
           if(doc!==e.doc)throw new Error("画板已更新，请重新审核");
           d.close();install(doc,programs);

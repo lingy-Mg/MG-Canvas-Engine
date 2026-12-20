@@ -1,5 +1,6 @@
 import {BlobReader,Reader,Uint8ArrayReader,ZipReader,ZipWriter} from "@zip.js/zip.js/lib/zip-core-custom.js";
 import type {FileEntry} from "@zip.js/zip.js";
+import {isValidatedHistoryDocument} from "../core/history.ts";
 import {assertDocument,isRecord,readDocument} from "../core/document.ts";
 import type {BoardDocument,Id,ValidatedDocument} from "../core/document.ts";
 import {assertAsset,assetByteLimit,MAX_TOTAL_ASSET_BYTES} from "../features/image-assets.ts";
@@ -69,7 +70,7 @@ async function writeArchive(doc:BoardDocument,assets:ReadonlyMap<Id,Uint8Array>|
 }
 
 export function encodeProjectArchive(doc:BoardDocument,vault:AssetVault,names?:ProjectNames){
-  assertDocument(doc);
+  if(!isValidatedHistoryDocument(doc))assertDocument(doc);
   return writeProjectArchive(doc,vault.capture(doc),names);
 }
 

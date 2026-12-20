@@ -1,7 +1,8 @@
 import {bindCell,address} from "../core/binding-keys.ts";
 import type {Reference} from "../core/interactions.ts";
 import type {BoardDocument} from "../core/document.ts";
-import {el,input,kinds,labelled,row} from "./interaction-ui.ts";
+import type {Host} from "./interaction-ui.ts";
+import {btn,el,input,kinds,labelled,row} from "./interaction-ui.ts";
 type Target={ref:Reference;name:string;table?:import("../core/table.ts").TableObject};
 export function targets(doc:BoardDocument,hidden:ReadonlySet<string>){
   const list:Target[]=[];
@@ -22,7 +23,7 @@ export function targets(doc:BoardDocument,hidden:ReadonlySet<string>){
   }
   return list;
 }
-export function picker(list:Target[],initial:Reference|undefined,label:string,empty:string){
+export function picker(list:Target[],initial:Reference|undefined,label:string,empty:string,host?:Host){
   const search=input("","search","输入名称或 ID 查找目标"),select=el("select"),cell=row();
   const r=input(String((initial?.row??0)+1),"number"),c=input(String((initial?.col??0)+1),"number");
   r.min=c.min="1";r.max=c.max="256";cell.append(labelled("行",r),labelled("列",c));
@@ -50,6 +51,29 @@ export function picker(list:Target[],initial:Reference|undefined,label:string,em
     }
     select.replaceChildren(...options);select.value=selected;cell.hidden=current?.row===undefined;
   }
+  if(host)box.append(btn("画布点选",()=>{
+    const panel=box.closest("dialog");
+    if(!panel)return;
+    const scope=new AbortController(),opts={signal:scope.signal,capture:true};
+    panel.classList.add("mi-picking");
+    const done=()=>{scope.abort();panel.classList.remove("mi-picking");};
+    panel.addEventListener("close",done,opts);
+    window.addEventListener("blur",done,opts);
+    window.addEventListener("keydown",e=>{
+      e.stopImmediatePropagation();e.preventDefault();if(e.key==="Escape")done();
+    },opts);
+    window.addEventListener("pointerdown",e=>{e.stopImmediatePropagation();e.preventDefault();},opts);
+    window.addEventListener("pointercancel",done,opts);
+    window.addEventListener("pointerup",e=>{
+      e.stopImmediatePropagation();e.preventDefault();done();
+      const hit=host.hit(e);
+      const index=hit&&list.findIndex(t=>t.ref.id===hit.id&&t.ref.topicId===hit.topicId);
+      if(e.button!==0||!hit||index===undefined||index<0)return;
+      current=list[index].ref;search.value="";render();
+      select.dispatchEvent(new Event("change"));
+      if(hit.row!==undefined){r.value=String(hit.row+1);c.value=String(hit.col!+1);}
+    },opts);
+  }));
   search.oninput=render;
   select.onchange=()=>{
     current=select.value===""?undefined:list[Number(select.value)]?.ref;

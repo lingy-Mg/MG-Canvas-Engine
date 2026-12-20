@@ -130,7 +130,8 @@ export class HostBoard {
   private seq=0;
   private modified=new Map<string,{seq:number;author:number}>();
   private previousOrderAuthorSeq=0;
-  private accepted=new Map<number,{ticket:number;base:number}>();
+  private linkedRevision=0;
+  private accepted=new Map<number,{ticket:number;base:number;seq:number}>();
   constructor(board:SharedEditor){this.board=board;this.head=board.editor.doc;}
   get document(){return this.head;}
   leave(member:number){this.accepted.delete(member);}
@@ -148,6 +149,7 @@ export class HostBoard {
       if(previousOrder&&previousOrder.author!==author)this.previousOrderAuthorSeq=previousOrder.seq;
       this.modified.set("order",stamp);
     }
+    if(this.head.schemaVersion===9||doc.schemaVersion===9)this.linkedRevision=seq;
     this.head=doc;
     return {kind:"commit",seq,author,...edit};
   }
@@ -177,7 +179,12 @@ export class HostBoard {
         return last&&last.seq>base&&(after===undefined||last.author!==author||
           key==="order"&&this.previousOrderAuthorSeq>base);
       }))return reject;
+      // A script may read a different object than it writes. Without a complete read set,
+      // accept only the current snapshot or an uninterrupted chain from that author.
+      const stale=base<this.seq&&(after===undefined||previous?.seq!==this.seq);
+      if(stale&&(this.head.schemaVersion===9||base<this.linkedRevision))return reject;
       next=applyRevision(this.head,delta);
+      if(stale&&next.schemaVersion===9)return reject;
       if(this.head.layerLocks&&!preservesLayerLocks(this.head,next,diffDocuments(this.head,next),new Set(this.head.layerLocks.ids)))return reject;
       assets=takeAssets(proposal);
       integrate(this.board,next,assets);
@@ -185,7 +192,7 @@ export class HostBoard {
     const doc=this.board.editor.doc;
     const edit=change(this.head,doc,this.board.vault(),proposal.files);
     if(!edit)return reject;
-    if(ticket)this.accepted.set(author,{ticket,base});
+    if(ticket)this.accepted.set(author,{ticket,base,seq:this.seq+1});
     return this.accept(doc,edit,author);
   }
 }
@@ -286,7 +293,8 @@ export class GuestBoard {
       const subsequent=revisionBetween(sent,local,diffDocuments(sent,local));
       const other=revisionBetween(sent,visible,diffDocuments(sent,visible));
       const touched=new Set(revisionKeys(other));
-      if(revisionKeys(subsequent).some(key=>touched.has(key)))conflict=true;
+      if(touched.size&&(local.schemaVersion===9||sent.schemaVersion===9||visible.schemaVersion===9)||
+        revisionKeys(subsequent).some(key=>touched.has(key)))conflict=true;
       else try{visible=applyRevision(visible,subsequent);}catch{conflict=true;}
       sent=local;
     }

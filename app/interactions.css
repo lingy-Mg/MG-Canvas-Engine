@@ -1,6 +1,8 @@
 .mi-panel,.mi-bar{font:13px/1.5 var(--workspace-font,system-ui,sans-serif);color:var(--text);background:var(--surface);border:1px solid var(--line);border-radius:16px;box-shadow:0 14px 56px #17161430;box-sizing:border-box}
 .mi-panel{padding:0;width:min(650px,96vw);max-width:96vw;max-height:90dvh;margin:auto;overflow:hidden}
 .mi-panel[open]{display:flex;flex-direction:column}
+.mi-panel.mi-picking{opacity:0;cursor:crosshair}
+.mi-panel.mi-picking::backdrop{background:transparent;cursor:crosshair}
 .mi-panel::backdrop{background:#16161b45}
 .mi-panel :is(header,footer),.mi-row,.mi-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .mi-panel :is(header,footer){padding:13px 20px}
@@ -41,7 +43,8 @@
 .mi-line .mi-task{display:flex;align-items:center;gap:4px;position:sticky;left:0;background:var(--surface);z-index:1;min-height:38px;overflow:hidden}
 .mi-task button{border:0;text-overflow:ellipsis;overflow:hidden;flex:1}
 .mi-task button:not(:last-child){flex:none}
-.mi-line .mi-track{position:relative;height:34px;background:repeating-linear-gradient(90deg,var(--line) 0 1px,transparent 1px 10%)}
+.mi-line .mi-track{position:relative;height:34px}
+.mi-track .mi-tick{position:absolute;height:100%;border-left:1px solid var(--line)}
 .mi-line .mi-span{position:absolute;top:5px;min-width:16px;height:24px;display:flex;justify-content:space-between;align-items:center;gap:1px;color:var(--accent-ink);background:var(--soft);border:1px solid var(--accent-line);border-radius:5px;font-size:11px;cursor:grab;user-select:none;touch-action:none;white-space:nowrap}
 .mi-track .mi-span[data-done=false]{background:linear-gradient(90deg,color-mix(in srgb,var(--brand) 26%,var(--surface)) var(--progress),var(--well) var(--progress))}
 .mi-line .mi-span[data-late=true]{border-color:var(--danger);color:var(--danger)}

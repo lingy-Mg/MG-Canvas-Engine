@@ -48,7 +48,7 @@ type Gesture = GroupTransform
       shift:boolean; tapSelect:boolean; moved:boolean; copy?:boolean; bypass?:boolean; centersOnly?:boolean;
       dragIds?:readonly Id[]; drag?:DragSetup; delta?:Point; resize?:ResizeOptions&{item:Resizable|TextObject|VectorPath} }
   | { kind: "pinch"; ids: [number, number] }
-  | { kind: "rotate"; id:number; item:Resizable; pivot:Point; start:Point; rawAngle:number; moved:boolean }
+  | { kind: "rotate"; id:number; item:Extract<Resizable,{kind:"shape"|"image"}>; pivot:Point; start:Point; rawAngle:number; moved:boolean }
   | { kind:"pathTransform"; id:number; item:VectorPath; frame:PathFrame; box:Box; pivot:Point; start:Point;
       axis?:Point; moved:boolean; rawAngle:number; angle:number; scale:number }
   | { kind:"textWidth"; id:number; item:TextObject; edge:TextEdge; start:Point; moved:boolean }
@@ -89,6 +89,7 @@ export class EditorSession {
   isDirectlyHidden(id:Id):boolean{return this.visibility.isDirectlyHidden(id);}
   hasHiddenEndpoint(id:Id):boolean{return this.visibility.hasHiddenEndpoint(this.doc,id);}
   onHiddenEdit?:()=>void;
+  confirmLostBindings?:(ids:readonly Id[])=>boolean;
   setLayerVisibility(ids:readonly Id[],visible:boolean):boolean{
     if(this.busy||!this.visibility.set(this.doc,ids,visible))return false;
     if(!visible){
@@ -484,6 +485,7 @@ export class EditorSession {
   permitsEdit(transaction:Transaction):boolean{return !this.busy&&(!this.locked.size&&!this.hiddenIds.size||Boolean(this.proposal(transaction)));}
   private apply(transaction:Transaction,translation?:Point):ChangeSet|undefined{
     const result=this.proposal(transaction,true);if(!result)return;
+    if(result.lostBindings&&this.confirmLostBindings&&!this.confirmLostBindings(result.lostBindings))return;
     const before=this.frames.get(this.doc),next=result.state.doc;
     let after:Map<Id,Box>|undefined;
     if(before&&next.objects===this.doc.objects&&!result.changeSet.groupsChanged)after=before;

@@ -34,7 +34,7 @@ type Frame = Readonly<{label:string;forward:ChangeSet;assets:BoardDocument["asse
   {kind:"geometry";source:WeakRef<BoardDocument>;objects:readonly BoardObject[]}
 )>;
 export type History = Readonly<{ doc: BoardDocument; revision: number; past: readonly Frame[]; future: readonly Frame[] }>;
-export type HistoryResult = Readonly<{ state: History; changeSet: ChangeSet }>;
+export type HistoryResult = Readonly<{ state: History; changeSet: ChangeSet; lostBindings?:readonly Id[] }>;
 
 const HISTORY_LIMIT = 100;
 const checkedDocuments=new WeakSet<BoardDocument>();
@@ -237,7 +237,7 @@ export function dispatch(state: History, transaction: Transaction): HistoryResul
     else freezeData(metadata.flowGroups);
   }
   if(metadata.layerLocks)metadata.layerLocks=base===previous?layerLocks!:Object.freeze(metadata.layerLocks);
-  const next = {
+  let next:BoardDocument = {
     ...ordinary,...metadata,
     objects: objects ? Object.freeze(objects) : doc.objects,
     assets: assets ? Object.freeze(assets) : doc.assets,
@@ -245,11 +245,12 @@ export function dispatch(state: History, transaction: Transaction): HistoryResul
     theme,
   };
   assertDocument(next); // Preserve atomicity: publish nothing until the entire result validates.
+  let losses:Set<Id>|undefined;
   if(objects&&next.schemaVersion===9){
-    const bound=stabilize(objects,doc.objects);
+    const bound=stabilize(objects,doc.objects,id=>(losses??=new Set()).add(id));
     if(bound!==objects){
       for(const [id,item] of Object.entries(bound))if(objects[id]!==item)freezeData(item);
-      next.objects=Object.freeze(bound);
+      next={...next,objects:Object.freeze(bound)};
       assertDocument(next);
     }
   }
@@ -258,7 +259,7 @@ export function dispatch(state: History, transaction: Transaction): HistoryResul
   if (!hasChanges(changeSet)) return { state, changeSet: unchanged };
   return {
     state: asState(Object.freeze(next), state.revision + 1, appendCapped(state.past, frame(transaction.label, doc, changeSet)), []),
-    changeSet,
+    changeSet,...(losses?{lostBindings:[...losses]}:{}),
   };
 }
 /** An isolated label or task update cannot change document membership, schema,
@@ -500,7 +501,8 @@ export function validatedGeometry(doc:BoardDocument,patches:readonly Patch[]):{d
       continue;
     }
     if(width===old.width&&height===old.height&&rotation===old.rotation&&equal(at,old.at))continue;
-    updates.set(id,Object.freeze({...old,at:Object.freeze(at),width,height,rotation}));
+    updates.set(id,Object.freeze(old.kind==="section"?{...old,at:Object.freeze(at),width,height}:
+      {...old,at:Object.freeze(at),width,height,rotation}));
   }
   if(!updates.size)return {doc,changeSet:unchanged};
   const next=withGeometry(doc,updates.values());

@@ -262,7 +262,7 @@ import type {Activation} from "./interaction-programs.ts";
 export type Activity={id:Id;field:Field;count:number;elapsed:number};
 type Rule={program?:Activation;id:Id;ref:Reference;field:Field;config:Interaction;signature:string;effects:NonNullable<Interaction["effects"]>};
 function signature(c:Interaction){
-  return JSON.stringify([c.disabled,c.kind,c.field,c.target,c.effects,c.script,c.aliases,c.trigger,c.parameters,c.template]);
+  return JSON.stringify([c.disabled,c.kind,c.field,c.target,c.effects,c.script,c.aliases,c.trigger,c.parameters,c.template,c.settings,c.command]);
 }
 function dependencyKey(ref:Reference,field:Field){
   const group=["completed","count","progress","status"].includes(field)?"completed":
