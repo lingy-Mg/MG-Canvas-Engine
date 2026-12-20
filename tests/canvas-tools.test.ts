@@ -685,7 +685,8 @@ test("native partitions retain existing groups, editable titles, bound crossing 
   assert.equal(b.editor.doc,original);
   await b.call("canvas_history",{baseRevision:b.revision(),operationId:"redo-group",action:"redo"});
   await b.call("canvas_edit",batch(b.revision(),"rename-title",[{...update(ui.titleId,{label:"客户端"}),group:ui.id}]));
-  assert.equal(b.editor.doc.objects[ui.titleId].label,"客户端");
+  const title=b.editor.doc.objects[ui.titleId];
+  assert(title.kind==="shape");assert.equal(title.label,"客户端");
   const graph={nodes:[{id:"new-a"}],edges:[],groups:[{id:"fresh-group",label:"附注",nodeIds:["new-a"]}]};
   const other=await b.call("canvas_draw_flow",{baseRevision:b.revision(),operationId:"grouped-json",graph});
   const [g]=other.groups as MappedGroup[];
@@ -712,7 +713,8 @@ test("automatic placement uses an interior gap, respects explicit world coordina
   assert.ok(b.scene.group("two")!.bounds.min.x>b.scene.group("one")!.bounds.max.x);
   const origin={x:-900,y:0},drawn=await b.call("canvas_draw_flow",{baseRevision:b.revision(),operationId:"manual",
     graph:{nodes:[{id:"specific"}],edges:[]},origin});
-  assert.deepEqual(drawn.origin,origin);assert.deepEqual(b.editor.doc.objects.specific.at,origin);
+  const specific=b.editor.doc.objects.specific;
+  assert(specific.kind==="shape");assert.deepEqual(drawn.origin,origin);assert.deepEqual(specific.at,origin);
 });
 
 test("document WebMCP discovery and the local fallback execute the shared tools; disposal respects bfcache",async()=>{
@@ -765,6 +767,7 @@ test("interaction tools query, preview and rebind stable slots in an atomic repl
   await b.call("canvas_edit",batch(start,"create",[node("a"),node("b",250),node(id,500),{op:"configureInteraction",id,config}]));
   const baseRevision=b.revision(),before=b.editor.doc;
   const info=await b.call("canvas_plan",{baseRevision,operations:[{op:"inspectInteraction",id},{op:"previewInteraction",id}]});
+  assert(Array.isArray(info.results)&&info.results.length===2);
   assert.equal(info.results[0].slots.primary.id,"a");assert.equal(info.results[1].changes[0].to,"完成");
   assert.equal(b.editor.doc,before);assert.equal(b.revision(),baseRevision);
   const rebind={op:"rebindInteraction",id,slot:"primary",target:{id:"b"}};
@@ -776,4 +779,30 @@ test("interaction tools query, preview and rebind stable slots in an atomic repl
   assert.equal(Reflect.get(b.editor.doc.objects.a,"label"),"a");
   assert(b.editor.doc.objects.box.interaction?.disabled);
   b.editor.undo();assert.equal(b.editor.doc,before);
+});
+
+test("a task board can stage object creation, linking, updates, a cell write and removal as one protected edit",async()=>{
+  const b=board(fixture("Interaction-Tasks")),baseRevision=b.revision(),initial=b.editor.doc;
+  const operations=[
+    {...node("review",370,530),label:"复核"},edge("next","result","review"),
+    update("result",{label:"已提交"}),{op:"cell",id:"report",row:0,col:1,text:"复核中"},{op:"remove",id:"again"}
+  ];
+  const preview=await b.call("canvas_plan",{baseRevision,operations,retain:true});
+  assert.equal(b.editor.doc,initial);assert.equal(b.editor.history.past.length,0);
+  const submit={baseRevision,operationId:"review-batch",planId:preview.planId};
+  await b.call("canvas_edit",submit);
+  const doc=b.editor.doc,link=doc.objects.next,grid=doc.objects.report,status=doc.objects.result;
+  assert(link.kind==="connector"&&link.to.kind==="anchor"&&link.to.objectId==="review");
+  assert(grid.kind==="table"&&grid.cells[0][1].text==="复核中");
+  assert(status.kind==="shape"&&status.label==="已提交");
+  assert(!doc.objects.again);assert.equal(b.editor.history.past.length,1);
+  assert.equal((await b.call("canvas_edit",submit)).replayed,true);
+  assert.equal(b.editor.doc,doc);
+  b.editor.undo();assert.deepEqual(b.editor.doc,initial);
+  b.editor.redo();assert.deepEqual(b.editor.doc,doc);
+  b.editor.undo();b.editor.setLayerLocks(["again"],true);
+  const before=b.editor.history;
+  await b.call("canvas_plan",{baseRevision:b.revision(),operations},"CONFLICT");
+  await b.call("canvas_edit",batch(b.revision(),"blocked-batch",operations),"CONFLICT");
+  assert.equal(b.editor.history,before);
 });

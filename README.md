@@ -8,7 +8,7 @@
 
 左上角的橙色笑脸可以打开最近画板。工作台默认使用炭黑画布，亮橙色标出当前工具，橙色轮廓标出画布选区。Windows 版点画布右下角的太阳或月亮切换明暗，也可以在右上角「设置 → 画布 → 外观」选择「跟随系统」。
 
-当前源码支持[控件与联动](docs/Interaction-Guide.md)。打开[展览排班示例](docs/fixtures/Interaction-Launch.mgcanvas?raw=true)，点工具栏的「控件」进入交互，可用表单修改排班，或从甘特图和脑图勾选同一项任务。自动动作和脚本需本次开启。
+当前源码支持[控件与联动](docs/Interaction-Guide.md)。[画板脚本使用手册](docs/Scripting.md)提供可以在示例工程里运行的按钮、表格和自动联动脚本。打开[展览排班示例](docs/fixtures/Interaction-Launch.mgcanvas?raw=true)，点工具栏的「控件」进入交互，可用表单修改排班，或从甘特图和脑图勾选同一项任务。自动动作和脚本需本次开启。
 
 ## 用一张图筹备社区换书日
 
