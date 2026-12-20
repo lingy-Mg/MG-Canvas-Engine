@@ -20,12 +20,12 @@ function appendMarks(path:CanvasPath,cols:number,rows:number,step:number,cross:b
   for(let i=0;i<cols;i++)for(let j=0;j<rows;j++)mark(path,i*step,j*step,cross);
 }
 
-// Draw each family of parallel lines in one path. Reduce the offset before
+// Draw the intersecting grid lines in one path. Reduce the offset before
 // applying the slope so the diagonals stay aligned even far from the origin.
-function lines(ctx:CanvasRenderingContext2D,w:number,h:number,step:number,offset:Point,
-  pattern:"lines"|"grid"|"isometric"){
+function strokeGrid(ctx:CanvasRenderingContext2D,w:number,h:number,step:number,offset:Point,
+  pattern:"grid"|"isometric"){
   ctx.beginPath();
-  if(pattern!=="lines")for(let x=phase(offset.x,step);x<w;x+=step){
+  for(let x=phase(offset.x,step);x<w;x+=step){
     ctx.moveTo(x,0);ctx.lineTo(x,h);
   }
   if(pattern==="isometric"){
@@ -77,13 +77,22 @@ export class BackgroundPainter {
     }
     // A wide, intersecting stroke can dominate a software-rendered high-DPI frame.
     // Keep one device pixel and compensate for the thinner line with opacity.
-    const density=Math.max(1,ratio);
+    const density=Math.max(1,ratio),thickness=1/density;
     ctx.save();
-    ctx.lineWidth=1/density;
-    ctx.strokeStyle=color;
     ctx.globalAlpha=Math.min(1,density*opacity[pattern]);
-    if(pattern==="cross")this.marks(ctx,width,height,ratio,step,offset,true);
-    else lines(ctx,width,height,step,offset,pattern);
+    if(pattern==="lines"){
+      // Fill disjoint, axis-aligned rules together. This avoids both hairline
+      // stroking across the viewport and a separate draw call for every row.
+      ctx.fillStyle=color;
+      ctx.beginPath();
+      for(let y=phase(offset.y,step);y<height;y+=step)ctx.rect(0,y-thickness/2,width,thickness);
+      ctx.fill();
+    }else{
+      ctx.lineWidth=thickness;
+      ctx.strokeStyle=color;
+      if(pattern==="cross")this.marks(ctx,width,height,ratio,step,offset,true);
+      else strokeGrid(ctx,width,height,step,offset,pattern);
+    }
     ctx.restore();
   }
 

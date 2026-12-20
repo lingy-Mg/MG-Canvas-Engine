@@ -136,20 +136,32 @@ test("crosses use hairline strokes without Path2D and on sparse boards",()=>{
   }
 });
 
-test("dense high-DPI line backgrounds stay at one device pixel and bound the isometric density",()=>{
-  for(const pattern of ["lines","grid","isometric"] as const)for(const dpr of [1,1.25,1.5,2,3]){
+test("horizontal rules batch one-device-pixel rows in one fill and keep subpixel phase",()=>{
+  const grid=painter(false);
+  for(const dpr of [1,1.25,1.5,2,3]){
+    const rows:number[][]=[];
+    let fills=0;
+    const ctx={save(){},restore(){},beginPath(){rows.length=0;},rect(...box:number[]){rows.push(box);},fill(){fills++;}};
+    grid.draw(ctx as unknown as CanvasRenderingContext2D,100,80,dpr,1,{x:17.5,y:-12.75},"lines","#aaa");
+    assert.equal(fills,1);
+    assert.deepEqual(rows,[9.25,31.25,53.25,75.25].map(y=>[0,y-.5/dpr,100,1/dpr]));
+  }
+});
+
+test("dense high-DPI grids stay at one device pixel and bound the isometric density",()=>{
+  for(const pattern of ["grid","isometric"] as const)for(const dpr of [1,1.25,1.5,2,3]){
     const output=new Drawing();
     output.setTransform(dpr,0,0,dpr,0,0);
     painter(false).draw(output as unknown as CanvasRenderingContext2D,1920,1080,dpr,.64,{x:0,y:0},pattern,"#aaa");
     assert.deepEqual(output.strokeWidths,[1]);
     const verticals=output.lines.filter(([x,,x2])=>x===x2);
-    assert.equal(verticals.length,pattern==="lines"?0:Math.ceil(1920/(22*.64*(pattern==="isometric"?2:1))));
+    assert.equal(verticals.length,Math.ceil(1920/(22*.64*(pattern==="isometric"?2:1))));
   }
 });
 
-test("ruled, square and isometric lines follow the camera through one batched stroke",()=>{
+test("square and isometric grids follow the camera through one batched stroke",()=>{
   const grid=painter(false);
-  for(const pattern of ["lines","grid","isometric"] as const){
+  for(const pattern of ["grid","isometric"] as const){
     const segments:number[][]=[];
     let strokes=0,start:number[]=[];
     const ctx={save(){},restore(){},beginPath(){},moveTo(...a:number[]){start=a;},
@@ -157,9 +169,9 @@ test("ruled, square and isometric lines follow the camera through one batched st
     grid.draw(ctx as unknown as CanvasRenderingContext2D,100,80,2,1,{x:17.5,y:9.25},pattern,"#aaa");
     assert.equal(strokes,1);
     const vertical=segments.filter(([x,,x2])=>x===x2);
-    assert.deepEqual(vertical.map(([x])=>x),pattern==="lines"?[]:[17.5,39.5,61.5,83.5]);
+    assert.deepEqual(vertical.map(([x])=>x),[17.5,39.5,61.5,83.5]);
     const other=segments.filter(([x,,x2])=>x!==x2);
-    if(pattern!=="isometric"){
+    if(pattern==="grid"){
       assert.deepEqual(other, [9.25,31.25,53.25,75.25].map(y=>[0,y,100,y]));
     }else{
       for(const sign of [-1,1]){
