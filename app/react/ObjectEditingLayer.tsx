@@ -66,8 +66,11 @@ function TableControls({views}:{views:Channels}){
     {handles.map(([action,label,caption])=><button type="button" key={action} className={"table-control table-"+action} data-table-action={action}
       title={label} aria-label={label} aria-expanded={action==="col"||action==="row"?false:undefined}
       onClick={()=>views.tableAction?.(action)}>{caption}</button>)}
-    <div className="table-axis-menu" role="group" hidden>{menu.map(choice=><button type="button" key={choice.label}
-      title={choice.label} aria-label={choice.label} disabled={choice.disabled} onClick={choice.run}>{choice.label}</button>)}</div>
+    <div className="table-axis-menu" role="group" hidden>{menu.map(choice=><React.Fragment key={choice.id}>
+      {choice.heading&&<span className="table-menu-heading">{choice.heading}</span>}
+      <button type="button" title={choice.label} aria-label={choice.label} data-action={choice.destructive?"delete":undefined}
+        disabled={choice.disabled} onClick={choice.run}>{choice.label}</button>
+    </React.Fragment>)}</div>
   </div>;
 }
 const fieldLabels={text:"独立文字内容",cell:"表格单元格内容",topic:"脑图主题内容",label:"流程节点名称"};

@@ -5,7 +5,7 @@ import { allocateId } from "../core/id.ts";
 import { fitsTable, MAX_CELL_TEXT, validCellStyle, validTableCells } from "../core/table.ts";
 import type { CellStyle, TableCell, TableObject } from "../core/table.ts";
 import { DEFAULT_TEXT_COLOR } from "../core/text-style.ts";
-import {bandAt,spliceBandSizes,tableGrid} from "./table-geometry.ts";
+import {bandAt,resizedTable,spliceBandSizes,tableGrid} from "./table-geometry.ts";
 import type {TableAxis} from "./table-geometry.ts";
 
 export type CellAddress=Readonly<{row:number; col:number}>;
@@ -14,7 +14,8 @@ export type {TableAxis} from "./table-geometry.ts";
 export const firstCell:CellAddress={row:0,col:0};
 export const cellRange=(focus:CellAddress,anchor=focus):CellRange=>({anchor,focus});
 const blank=():TableCell=>({text:""});
-const defaults:Required<CellStyle>={fontFamily:"system",fontSize:16,fontWeight:400,italic:false,strike:false,underline:false,
+export const defaultCellFontSize=16;
+const defaults:Required<CellStyle>={fontFamily:"system",fontSize:defaultCellFontSize,fontWeight:400,italic:false,strike:false,underline:false,
   align:"left",color:"auto",background:"transparent"};
 export const initialTableBox=Object.freeze({width:288,height:96});
 export function createTable(at:Point):TableObject{
@@ -63,6 +64,7 @@ export function rangeFormatting(table:TableObject,range?:CellRange){
   const keys=Object.keys(shared) as (keyof CellStyle)[];
   for(let r=top;r<=bottom;r++)for(let c=left;c<=right;c++){
     const style=table.cells[r][c].style;
+    if(style===first.style)continue;
     for(const key of keys){
       if(shared[key]===undefined)continue;
       const value=style?.[key]??inherited[key];
@@ -80,31 +82,36 @@ export function rangeFormatting(table:TableObject,range?:CellRange){
 export function rangeAppearance(table:TableObject,range?:CellRange){
   return rangeFormatting(table,range).appearance;
 }
-export function editTableAxis(table:TableObject,axis:TableAxis,index:number,remove=false):TableObject|undefined{
-  const {rows,cols}=tableLimits(table),length=axis==="row"?rows:cols,delta=remove?-1:1;
-  if(!Number.isInteger(index)||index<0||index>length-(remove?1:0)||
+export function editTableAxis(table:TableObject,axis:TableAxis,index:number,remove=false,count=1):TableObject|undefined{
+  const {rows,cols}=tableLimits(table),length=axis==="row"?rows:cols,delta=remove?-count:count;
+  if(!Number.isInteger(count)||count<1||!Number.isInteger(index)||index<0||index>length-(remove?count:0)||
     !fitsTable(rows+(axis==="row"?delta:0),cols+(axis==="col"?delta:0)))return;
-  const geometry=spliceBandSizes(table,axis,index,Number(remove),Number(!remove));
+  const removed=remove?count:0,added=remove?0:count;
+  const sized=resizedTable(table,spliceBandSizes(table,axis,index,removed,added));
   if(axis==="row"){
     const cells=table.cells.slice();
-    cells.splice(index,remove?1:0,...(remove?[]:[Array.from({length:cols},blank)]));
-    return {...table,cells,...geometry};
+    cells.splice(index,removed,...Array.from({length:added},()=>Array.from({length:cols},blank)));
+    return {...sized,cells};
   }
   const cells=table.cells.map(row=>{
-    const next=row.slice();next.splice(index,remove?1:0,...(remove?[]:[blank()]));return next;
+    const next=row.slice();next.splice(index,removed,...Array.from({length:added},blank));return next;
   });
-  return {...table,cells,...geometry};
+  return {...sized,cells};
 }
-export function changeCells(table:TableObject,range:CellRange|undefined,change:(cell:TableCell)=>TableCell):TableObject{
+export function changeCells(table:TableObject,range:CellRange|undefined,change:(cell:TableCell,row:number,col:number)=>TableCell):TableObject{
+  if(range&&(!withinTable(table,range.anchor)||!withinTable(table,range.focus)))return table;
   const {top,bottom,left,right}=rangeEdges(table,range);
-  let changed=false;
-  const cells=table.cells.map((row,r)=>{
-    if(r<top||r>bottom)return row;
-    const next=row.map((cell,c)=>c<left||c>right?cell:change(cell));
-    if(next.every((cell,c)=>cell===row[c]))return row;
-    changed=true;return next;
-  });
-  return changed?{...table,cells}:table;
+  let cells:(readonly TableCell[])[]|undefined;
+  for(let r=top;r<=bottom;r++){
+    const row=table.cells[r];
+    let next:TableCell[]|undefined;
+    for(let c=left;c<=right;c++){
+      const value=change(row[c],r,c);
+      if(value!==row[c])(next??=row.slice())[c]=value;
+    }
+    if(next)(cells??=table.cells.slice())[r]=next;
+  }
+  return cells?{...table,cells}:table;
 }
 export function formatCells(table:TableObject,range:CellRange|undefined,patch:CellStyle):TableObject{
   if(!validCellStyle(patch))return table;
@@ -166,11 +173,21 @@ export function pasteCells(table:TableObject,at:CellAddress,plain:string,formatt
   input??=readTsv(plain);
   if(!input)return;
   const source=input,{rows,cols}=tableLimits(table);
-  const height=Math.max(rows,at.row+source.length),width=Math.max(cols,at.col+Math.max(...source.map(row=>row.length)));
+  const end={row:at.row+source.length-1,col:at.col+Math.max(...source.map(row=>row.length))-1};
+  const height=Math.max(rows,end.row+1),width=Math.max(cols,end.col+1);
   if(!fitsTable(height,width))return;
-  const cells=Array.from({length:height},(_,r)=>Array.from({length:width},(_,c)=>{
-    const before=table.cells[r]?.[c]??blank(),next=source[r-at.row]?.[c-at.col];
-    return next?next.style?next:{...before,text:next.text}:before;
-  }));
-  return {...table,cells,...spliceBandSizes(table,"row",rows,0,height-rows),...spliceBandSizes(table,"col",cols,0,width-cols)};
+  let target=table;
+  if(height!==rows||width!==cols){
+    const cells=Array.from({length:height},(_,r)=>{
+      const row=table.cells[r]??[];
+      return row.length===width?row:row.concat(Array.from({length:width-row.length},blank));
+    });
+    target={...resizedTable(table,{...spliceBandSizes(table,"row",rows,0,height-rows),
+      ...spliceBandSizes(table,"col",cols,0,width-cols)}),cells};
+  }
+  return changeCells(target,cellRange(end,at),(before,r,c)=>{
+    const next=source[r-at.row][c-at.col];
+    if(!next||next.style)return next??before;
+    return next.text===before.text?before:{...before,text:next.text};
+  });
 }

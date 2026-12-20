@@ -1,26 +1,44 @@
-import type { Box } from "../core/geometry.ts";
+import type { Box,Rect } from "../core/geometry.ts";
 import type { TableObject } from "../core/table.ts";
-import { cellAppearance, cellRange, rangeBox } from "../features/table.ts";
-import {tableGrid} from "../features/table-geometry.ts";
-import { wrapPlainText } from "../features/plain-text.ts";
+import { cellAppearance, cellRange, defaultCellFontSize, rangeBox } from "../features/table.ts";
+import {bandAt,tableGrid} from "../features/table-geometry.ts";
+import {cellLineHeight,cellLines,cellPaddingX,cellPaddingY} from "../features/table-text.ts";
 import type { Primitive } from "./board.ts";
 
 export function cellTextBox(cell:Box,fontSize:number,lines:number):Box {
-  const padX=Math.min(8,cell.width/6),padY=Math.min(4,cell.height/6);
-  const top=Math.max(padY,(cell.height-lines*fontSize*1.4)/2);
+  const padX=cellPaddingX(cell.width),padY=cellPaddingY(cell.height);
+  const top=Math.max(padY,(cell.height-lines*cellLineHeight(fontSize))/2);
   return {at:{x:cell.at.x+padX,y:cell.at.y+top},width:cell.width-2*padX,height:cell.height-top-padY,rotation:0};
 }
-export function tablePrimitives(table:TableObject):Primitive[]{
+/** The viewport is in the unrotated table's world axes. Exports omit it.
+ * Always stroke the original grid, even where a cell is only partially visible. */
+export function tablePrimitives(table:TableObject,view?:Rect,minFontSize=0):Primitive[]{
+  const {rowEdges,columnEdges}=tableGrid(table);
+  const top=view?bandAt(rowEdges,view.min.y-table.at.y):0;
+  const bottom=view?bandAt(rowEdges,view.max.y-table.at.y):rowEdges.length-2;
+  const left=view?bandAt(columnEdges,view.min.x-table.at.x):0;
+  const right=view?bandAt(columnEdges,view.max.x-table.at.x):columnEdges.length-2;
   const backgrounds:{box:Box;color:string}[]=[],text:Primitive[]=[];
-  table.cells.forEach((row,r)=>row.forEach((cell,c)=>{
-    if(!cell.text&&!cell.style?.background&&!table.style?.background)return;
-    const style=cellAppearance(table,cell),address={row:r,col:c},box=rangeBox(table,cellRange(address));
-    if(style.background)backgrounds.push({box,color:style.background});
-    if(!cell.text)return;
-    const inner=cellTextBox(box,style.fontSize,1);
-    const lines=wrapPlainText(cell.text,inner.width,style.fontSize,style);
-    text.push({...style,kind:"textBlock",box:cellTextBox(box,style.fontSize,lines.length),lines,textAlign:style.align,
-      clip:true,cell:address});
-  }));
-  return [{kind:"tableGrid",box:table,...tableGrid(table),backgrounds},...text];
+  for(let r=top;r<=bottom;r++){
+    const row=table.cells[r];
+    // A continuous color band needs just one fill under the grid. An explicit
+    // transparent cell breaks the band even if the whole table has a fill.
+    for(let c=left;c<=right;){
+      const color=row[c].style?.background??table.style?.background;
+      const start=c++;
+      if(!color||color==="transparent")continue;
+      while(c<=right&&(row[c].style?.background??table.style?.background)===color)c++;
+      const box=rangeBox(table,cellRange({row:r,col:start},{row:r,col:c-1}));
+      backgrounds.push({box,color});
+    }
+    for(let c=left;c<=right;c++){
+      const cell=row[c];
+      if(!cell.text||(cell.style?.fontSize??table.style?.fontSize??defaultCellFontSize)<minFontSize)continue;
+      const style=cellAppearance(table,cell),address={row:r,col:c},box=rangeBox(table,cellRange(address));
+      const lines=cellLines(cell,box.width,style);
+      text.push({...style,kind:"textBlock",box:cellTextBox(box,style.fontSize,lines.length),lines,textAlign:style.align,
+        clip:true,cell:address});
+    }
+  }
+  return [{kind:"tableGrid",box:table,rowEdges,columnEdges,backgrounds},...text];
 }

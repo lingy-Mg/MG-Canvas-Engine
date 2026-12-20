@@ -116,12 +116,21 @@ export function shortcutCommands(platform:ShortcutPlatform){
       ["topic-"+direction,"向"+label+"切换主题",key,mind|outline],
       ["cell-"+direction,"向"+label+"选择单元格",key,cells],
       ["extend-"+direction,"向"+label+"扩展单元格选区","Shift+"+key,cells],
+      ["cell-"+direction+"-edge","向"+label+"跳到表格边缘","Ctrl+"+key,cells],
+      ["extend-"+direction+"-edge","向"+label+"选到表格边缘","Ctrl+Shift+"+key,cells],
     ] as const;
   }));
   add("表格",[
     ["cell-next","下一单元格","Tab",cells],["cell-previous","上一单元格","Shift+Tab",cells],
     ["row-select","选择整行"],["row-before","在上方插入行"],["row-after","在下方插入行"],["row-delete","删除行"],
     ["col-select","选择整列"],["col-before","在左侧插入列"],["col-after","在右侧插入列"],["col-delete","删除列"],
+    ["row-back","上移一行",undefined,cells],["row-forward","下移一行",undefined,cells],
+    ["col-back","左移一列",undefined,cells],["col-forward","右移一列",undefined,cells],
+    ["row-fit","适应行高"],["row-even","均分行高"],["col-fit","适应列宽"],["col-even","均分列宽"],
+    ["col-asc","按列升序，保留首行"],["col-desc","按列降序，保留首行"],
+    ["col-asc-all","按列升序，包含首行"],["col-desc-all","按列降序，包含首行"],
+    ["table-fill-down","向下填充",undefined,cells],["table-fill-right","向右填充",undefined,cells],
+    ["table-fit-both","适应表格内容"],["table-reset","清除表格格式"],
   ]);
   add("路径",[
     ["path-edit","编辑顶点",undefined,board],["path-insert","插入顶点","I Insert"],["path-convert","切换直线与曲线"],

@@ -11,6 +11,7 @@ import {graphemePrefix} from "../features/text-layout.ts";
 import {cardLayout} from "../features/card-content.ts";
 import type {CardLayout} from "../features/card-content.ts";
 import {tablePrimitives} from "./table-layout.ts";
+import type {TableObject} from "../core/table.ts";
 import type {CellAddress} from "../features/table.ts";
 import type {ConnectorArrows} from "./connector-arrows.ts";
 import { canvasThemes,diagramInk,paintWithContrast } from "../platform/theme.ts";
@@ -60,7 +61,7 @@ export type ScenePick = Readonly<{ shape:ShapeKind; box:Box; radius?:number } | 
 type Pick=ScenePick;
 const outlineRadii=new WeakMap<Box,number>();
 export function outlineRadius(box:Box){return outlineRadii.get(box)??0;}
-export type DrawGroup = Readonly<{ id:Id; items:readonly Primitive[]; picks:readonly Pick[]; bounds:Bounds; filePreview?:Box; section?:SectionOverview; topicCount?:number; topicIds?:readonly Id[] }>;
+export type DrawGroup = Readonly<{ id:Id; items:readonly Primitive[]; picks:readonly Pick[]; bounds:Bounds; table?:TableObject; filePreview?:Box; section?:SectionOverview; topicCount?:number; topicIds?:readonly Id[] }>;
 export type Scene = readonly DrawGroup[];
 export function sectionsBehind(scene:Scene):Scene{
   if(!scene.some(group=>group.section))return scene;
@@ -356,8 +357,13 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
       }
       continue;
     } else if (object.kind === "table") {
-      items.push(...tablePrimitives(object));
-      picks.push({box:object,shape:"rect"});bounds=boxBounds(object);
+      // Bounds and hit testing do not need cell text. Only materialize a complete
+      // item list on demand, for example for SVG or full-board inspection.
+      let full:Primitive[]|undefined;
+      const group:DrawGroup={id,table:object,bounds:boxBounds(object),picks:[{box:object,shape:"rect"}],
+        get items(){return full??=tablePrimitives(object);}};
+      groups.push(oriented?placeTopics(group,center(source),{rotation:source.rotation,scale:1},center(source)):group);
+      continue;
     } else if (object.kind === "text") {
       const fixed=object.heightMode==="fixed";
       const lines=wrapPlainText(object.text,object.width,object.fontSize,object);

@@ -6,7 +6,10 @@ import type {BoardDocument} from "../core/document.ts";
 import {MAX_CELL_TEXT} from "../core/table.ts";
 import type {TableObject} from "../core/table.ts";
 import {cellAppearance,cellAt,cellRange,changeCells,copyCells,createTable,editTableAxis,formatCells,pasteCells,rangeAppearance,rangeBox} from "../features/table.ts";
-import {hitTableDivider,resizeTableBand,tableGrid} from "../features/table-geometry.ts";
+import {hitTableDivider,resizeTableBand,sizeTableBands,tableGrid} from "../features/table-geometry.ts";
+import {clearTableFormatting,fillTableRange,fitTableBands,moveTableBands,sortTableRows} from "../features/table-arrange.ts";
+import {localToWorld} from "../core/geometry.ts";
+import {CanvasView} from "../renderers/canvas2d/canvas.ts";
 import {captureClipboard,decodeClipboard,encodeClipboard,pasteClipboard} from "../features/clipboard.ts";
 import {AssetVault} from "../features/image-assets.ts";
 import {decodeProject,encodeProject} from "../platform/project.ts";
@@ -21,6 +24,149 @@ const fresh=()=>createTable({x:10.2,y:20.8});
 const native=(table:TableObject):BoardDocument=>({...empty,schemaVersion:6,objects:{[table.id]:table},order:[table.id]});
 const asTable=(e:EditorSession,id:string)=>e.doc.objects[id] as TableObject;
 const put=(e:EditorSession,t:TableObject)=>e.commitEdit({label:"表格",patches:[{op:"putObject",value:t}]},e.generation,[t.id]);
+
+test("sorting uses numeric values and natural text order, preserving records, weights, ties and optional headers",()=>{
+  const original=pasteCells(fresh(),a,"任务\t数量\n项目10\t2\n待定\t \n项目3\t-3.5\n项目2\t02\n项目9\t10")!;
+  const table={...formatCells(original,cellRange(b),{background:"#ffeedd"}),rowWeights:[1,2,3,4,5,6]};
+  const sorted=sortTableRows(table,1,"asc",true);
+  assert.deepEqual(sorted.rowWeights,[1,4,2,5,6,3]);
+  assert.deepEqual(sorted.cells,[0,3,1,4,5,2].map(i=>table.cells[i]));
+  assert.equal(sorted.cells[2],table.cells[1]);
+  assert.equal(sortTableRows(sorted,1,"asc",true),sorted);
+  assert.deepEqual(sortTableRows(sorted,1,"desc",true).rowWeights,[1,6,2,5,4,3]);
+  assert.deepEqual(sortTableRows(table,1,"asc",false).rowWeights,[4,2,5,6,1,3]);
+  assert.deepEqual(sortTableRows(table,0,"asc",true).cells.map(r=>r[0].text).filter(v=>v.startsWith("项目")),
+    ["项目2","项目3","项目9","项目10"]);
+  assert.equal(sortTableRows(table,2,"asc",true),table);
+  const e=new EditorSession(native(table),camera);
+  assert.ok(put(e,sorted));assert.equal(e.history.past.length,1);
+  assert.ok(!put(e,sorted));assert.equal(e.history.past.length,1);
+  assert.deepEqual(decodeProject(encodeProject(e.doc,new AssetVault())).document,native(sorted));
+  e.undo();assert.deepEqual(asTable(e,table.id),table);
+  e.redo();assert.deepEqual(asTable(e,table.id),sorted);
+});
+
+test("batch axis operations respect reversed selections, dimensions and table limits",()=>{
+  const t={...exampleGrid(),rowWeights:[34,46,48,56],columnWeights:[95,100,129]};
+  const selected=cellRange(a,b);
+  const rows=moveTableBands(t,"row",selected,1);
+  assert.deepEqual(rows.rowWeights,[48,34,46,56]);
+  assert.deepEqual(rows.cells,[t.cells[2],t.cells[0],t.cells[1],t.cells[3]]);
+  const cols=moveTableBands(t,"col",selected,1);
+  assert.deepEqual(cols.columnWeights,[129,95,100]);assert.equal(cols.cells[1][2],t.cells[1][1]);
+  assert.deepEqual(moveTableBands(cols,"col",cellRange({row:1,col:2},b),-1),t);
+  assert.equal(moveTableBands(t,"row",selected,-1),t);
+  for(const axis of ["row","col"] as const){
+    const added=editTableAxis(t,axis,1,false,2)!;
+    assert.deepEqual(editTableAxis(added,axis,1,true,2),t);
+    for(const count of [0,-1,1.5,256])assert.equal(editTableAxis(t,axis,0,false,count),undefined);
+    assert.equal(editTableAxis(t,axis,0,true,axis==="row"?4:3),undefined);
+  }
+  const equal=sizeTableBands(t,"row",1,2);
+  assert.deepEqual(equal.rowWeights,[34,47,47,56]);assert.equal(equal.height,t.height);
+  assert.equal(sizeTableBands(equal,"row",1,2),equal);
+  assert.equal(sizeTableBands(t,"col",0,8),t);
+  assert.equal(sizeTableBands(t,"row",0,1,()=>NaN),t);
+});
+
+test("fill and formatting reset keep independent destination styles and table defaults",()=>{
+  const source=pasteCells(fresh(),a,"甲\t乙\n丙\t丁")!;
+  const table=formatCells({...source,style:{italic:true}},cellRange(b),{fontSize:32});
+  const down=fillTableRange(table,cellRange(a,b),"row");
+  assert.deepEqual(down.cells[1],[{text:"甲"},{text:"乙",style:{fontSize:32}}]);
+  assert.equal(down.cells[0],table.cells[0]);assert.equal(fillTableRange(down,cellRange(b,a),"row"),down);
+  const right=fillTableRange(table,cellRange(b,a),"col");
+  assert.equal(right.cells[1][1].text,"丙");assert.equal(right.cells[1][1].style,table.cells[1][1].style);
+  assert.equal(fillTableRange(table,cellRange(b),"row"),table);
+  assert.deepEqual(clearTableFormatting(table,cellRange(b)),{...source,style:table.style});
+  assert.deepEqual(clearTableFormatting(table),source);
+  assert.equal(clearTableFormatting(source),source);
+});
+
+test("auto-fit follows wrapped text, explicit lines and inherited fonts, holding the rotated grid origin",()=>{
+  const source=pasteCells(fresh(),a,'列名\t备注\n"第一行\n第二行"\t'+"长".repeat(48))!;
+  const table={...formatCells(source,cellRange(b),{fontSize:30}),rotation:Math.PI/3};
+  const wider=fitTableBands(table,"col",cellRange(b));
+  assert.deepEqual(wider.columnWeights,[144,640]);
+  assert.equal(wider.cells,table.cells);assert.equal(fitTableBands(wider,"col",cellRange(b)),wider);
+  const fitted=fitTableBands(wider,"row");
+  assert.equal(fitted.rowWeights![0],32);
+  assert.ok(fitted.rowWeights![1]>=3*30*1.4+8);
+  assert.equal(fitTableBands(fitted,"row"),fitted);
+  for(const next of [wider,editTableAxis(table,"row",1,false,2)!,pasteCells(table,b,"1\t2\n3\t4")!]){
+    const before=localToWorld({x:0,y:0},table),after=localToWorld({x:0,y:0},next);
+    assert.ok(Math.abs(before.x-after.x)<=.51&&Math.abs(before.y-after.y)<=.51);
+    assertDocument(native(next));
+  }
+  const inherited=fitTableBands({...source,style:{fontSize:20}},"row",cellRange(a));
+  assert.deepEqual(inherited.rowWeights,[36,48]);
+  const fractional=fitTableBands({...source,width:289},"col",cellRange(a));
+  assert.equal(fractional.columnWeights![1],144.5);
+  assert.equal(fitTableBands(fractional,"col",cellRange(a)),fractional);
+});
+
+test("small pastes and history share owned rows only, including during a column resize",()=>{
+  const original=pasteCells(fresh(),a,"甲\t乙\n丙\t丁\n戊\t己")!,e=new EditorSession(native(original),camera);
+  const t=asTable(e,original.id),next=pasteCells(t,b,"新值")!;
+  assert.equal(next.cells[0],t.cells[0]);assert.equal(next.cells[2],t.cells[2]);
+  assert.equal(pasteCells(next,b,"新值"),next);
+  assert.ok(put(e,next));
+  const saved=asTable(e,t.id);
+  assert.equal(saved.cells[0],t.cells[0]);assert.equal(saved.cells[2],t.cells[2]);
+  assert.notEqual(saved.cells[1],next.cells[1]);assert.ok(Object.isFrozen(saved.cells[1][1]));
+  const injected={text:"外部输入",style:{fontSize:18}};
+  const cells=[Object.freeze([injected,t.cells[0][1]]),...saved.cells.slice(1)];
+  assert.ok(put(e,{...saved,cells}));injected.style.fontSize=100;
+  const safe=asTable(e,t.id);
+  assert.equal(safe.cells[0][0].style!.fontSize,18);
+  assert.ok(!put(e,{...safe,cells:[...safe.cells,[{text:""}]]}));
+  assert.equal(asTable(e,t.id),safe);
+  const resized=resizeTableBand(safe,{axis:"col",index:1},24);
+  assert.ok(put(e,resized));assert.equal(asTable(e,t.id).cells,safe.cells);
+  e.undo();e.undo();assert.equal(asTable(e,t.id),saved);
+});
+
+test("a clipped, rotated table lays out only visible cells and still exports all cells",()=>{
+  let reads=0;
+  const cells=Array.from({length:100},(_,r)=>Array.from({length:100},(_,c)=>({
+    get text(){reads++;return r+"-"+c;},style:{background:"#fedcba"}
+  })));
+  const table={...fresh(),width:10000,height:5000,rotation:Math.PI/2,cells};
+  const scene=buildScene(native(table));
+  const at=localToWorld({x:7050,y:1125},table);
+  assert.equal(hitTest(scene,at,0),table.id);assert.equal(reads,0);
+  const labels:string[]=[],fills:string[]=[];
+  const methods={fillStyle:"",fillText(text:string){labels.push(text);},fillRect(){fills.push(this.fillStyle);},
+    measureText(){return {width:24};}};
+  const ctx=new Proxy(methods,{get:(target,key)=>Reflect.get(target,key)??(()=>{})});
+  const view=new CanvasView({getContext:()=>ctx} as unknown as HTMLCanvasElement,{transparentBackground:true,overviewDetail:true});
+  view.size(120,150,2);
+  const pose={offset:{x:60-at.x,y:75-at.y},zoom:1};
+  view.draw(scene,pose);
+  assert.ok(labels.includes("22-70"));assert.ok(labels.length<=12&&reads<50);
+  assert.equal(fills.filter(fill=>fill==="#fedcba").length,3);
+  labels.length=0;
+  view.draw(scene,pose,[],undefined,undefined,{objectId:table.id,cell:{row:22,col:70}});
+  assert.ok(!labels.includes("22-70")&&labels.includes("22-71"));
+  const full=scene[0].items;
+  assert.equal(full.length,10001);assert.equal(scene[0].items,full);
+  assert.ok(full[0].kind==="tableGrid"&&full[0].backgrounds.length===100);
+});
+
+test("merged background runs honor transparent overrides and wrapping follows font and width changes",()=>{
+  const table=formatCells(exampleGrid(),undefined,{background:"#334455"});
+  const gap=formatCells(table,cellRange(b),{background:"transparent"});
+  const [grid]=tablePrimitives(gap);
+  assert.ok(grid.kind==="tableGrid");
+  assert.deepEqual(grid.backgrounds.map(fill=>fill.box.width),[324,108,108,324,324]);
+  const first=(t:TableObject)=>{
+    const item=tablePrimitives(t)[1];assert.ok(item.kind==="textBlock");return item.lines;
+  };
+  const lines=first(table);
+  assert.equal(first({...table,at:{x:234,y:52}}),lines);
+  assert.notEqual(first({...table,width:42}),lines);
+  assert.ok(first(formatCells(table,undefined,{fontSize:128})).length>lines.length);
+});
 
 function exampleGrid(){
   const texts=[["123","123","123"],["123","123",""],["","","651321"],["","","123123123"]];

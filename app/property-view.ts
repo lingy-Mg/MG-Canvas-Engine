@@ -2,6 +2,7 @@ import type {EditorSession} from "../session/editor.ts";
 import type {TextFamily} from "../core/text-style.ts";
 
 export type PropertyWidget=
+  | {kind:"actions";actions:readonly {label:string;disabled?:boolean;destructive?:boolean;run:()=>void}[]}
   | {kind:"number";name:string;caption:string;value?:number;min?:number;max?:number;increment?:number}
   | {kind:"faces"}
   | {kind:"radio";name:string;caption:string;values:readonly (readonly [string,string])[];initial:string;change:(el:HTMLInputElement)=>void}

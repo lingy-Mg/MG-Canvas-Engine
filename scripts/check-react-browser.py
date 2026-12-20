@@ -3054,6 +3054,16 @@ def verify_mixed_tools(page, invoke):
     assert pasted[1][0]["text"] == "小张" and cells[1][0]["style"].items() <= pasted[1][0]["style"].items(), pasted
     assert pasted[0] == cells[0] and pasted[2] == cells[2] and pasted[1][1] == cells[1][1]
     panel.locator('[data-scope="structure"]').click()
+    expect(panel.get_by_role("heading", name="按第 1 列排序")).to_be_visible()
+    assert panel.locator("#mind-panel-fields").evaluate("e => e.scrollWidth <= e.clientWidth")
+    panel.get_by_role("button", name="升序 · 保留首行").click()
+    assert item("grid")["cells"] == [pasted[0], pasted[2], pasted[1]]
+    canvas.press("Control+z")
+    assert item("grid")["cells"] == pasted
+    panel.get_by_role("button", name="适应列宽").click()
+    assert item("grid")["width"] < grid["width"]
+    canvas.press("Control+z")
+    assert item("grid")["width"] == grid["width"]
     panel.get_by_role("button", name="在下方插入行").click()
     assert len(item("grid")["cells"]) == 4
     canvas.press("Control+z")

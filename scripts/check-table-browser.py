@@ -275,6 +275,51 @@ def check_dividers(page, canvas, chrome, bar, open_bytes, export, shots):
     print(f"Verified middle and last dividers at {zoom_before:.0%} and {zoom_after:.0%}, live layout, undo/redo and project round trip.")
 
 
+def check_large_table(page, canvas, chrome, open_bytes, shots):
+    cells = [[{"text": f"格{r}-{c}"} for c in range(100)] for r in range(100)]
+    table = dict(id="large", kind="table", at={"x": 0, "y": 0}, width=14400, height=4800, rotation=0, cells=cells)
+    doc = dict(schemaVersion=6, id="large-board", theme="paper", objects={"large": table}, order=["large"], assets={})
+    open_bytes(json.dumps(doc).encode())
+    page.locator("#fit").click()
+    for _ in range(12):
+        page.locator("#zoom-in").click()
+    select_table_layer(page)
+    page.evaluate(r"""() => {
+      window.tableLabels = new Set();
+      for (const context of [CanvasRenderingContext2D, OffscreenCanvasRenderingContext2D]) {
+        const paint=context.prototype.fillText;
+        context.prototype.fillText=function(text,...args) {
+          if (/^格\d+-\d+$/.test(text)) tableLabels.add(text);
+          return paint.call(this,text,...args);
+        };
+      }
+    }""")
+    rect = chrome.bounding_box()
+    page.mouse.click(rect["x"] + rect["width"] * .505, rect["y"] + rect["height"] * .505)
+    expect(chrome).to_have_accessible_name("表格操作，单元格，第 51 行第 51 列")
+    canvas.press("Control+ArrowRight")
+    expect(chrome).to_have_accessible_name("表格操作，单元格，第 51 行第 100 列")
+    page.wait_for_function("tableLabels.has('格50-99')")
+    count = page.evaluate("tableLabels.size")
+    assert 0 < count < 1000, count
+    for axis in ("row", "col"):
+        handle = chrome.locator(f'[data-table-action="{axis}"]')
+        expect(handle).to_be_in_viewport()
+        handle.click()
+        expect(chrome.locator(".table-axis-menu")).to_be_visible()
+        page.keyboard.press("Escape")
+        expect(canvas).to_be_focused()
+    canvas.press("Control+Shift+ArrowDown")
+    expect(chrome).to_have_accessible_name("表格操作，单元格区域，第 51 行第 100 列至第 100 行第 100 列")
+    canvas.press("Control+ArrowLeft")
+    canvas.press("Control+ArrowUp")
+    expect(chrome).to_have_accessible_name("表格操作，单元格，第 1 行第 1 列")
+    expect(chrome.locator(".table-selection")).to_be_in_viewport(ratio=1)
+    if shots:
+        page.screenshot(path=shots / "table-large.png")
+    print(f"Verified navigation and viewport painting in 10,000 cells ({count} distinct labels during the jump).")
+
+
 def check(page, context, preview, shots):
     page.set_default_timeout(6000)
     # A unique test origin serves the offline bundle without touching any open editor.
@@ -329,6 +374,73 @@ def check(page, context, preview, shots):
     open_bytes(json.dumps(empty).encode())
     check_placement(page, canvas, chrome, export, empty, shots)
     check_dividers(page, canvas, chrome, bar, open_bytes, export, shots)
+    values = [["任务", "数量", "说明"], ["整理", "10", "分两批\n再复核"], ["登记", "2", ""],
+              ["校对", "2", "保留格式"], ["待定", "", ""]]
+    cells = [[{"text": value} for value in row] for row in values]
+    cells[3][2]["style"] = {"background": "#e2f6ff"}
+    sample = dict(kind="table", id="records", at={"x": 0, "y": 0}, width=432, height=240, rotation=0, cells=cells)
+    open_bytes(json.dumps(dict(empty, schemaVersion=6, objects={"records": sample}, order=["records"])).encode())
+    select_table_layer(page)
+    menu = chrome.locator(".table-axis-menu")
+
+    def region(start, end=None):
+        action("whole")
+        cell(*start, 5, 3)
+        if end:
+            page.keyboard.down("Shift")
+            cell(*end, 5, 3)
+            page.keyboard.up("Shift")
+
+    def command(axis, name):
+        action(axis)
+        menu.get_by_role("button", name=name, exact=True).click()
+        expect(menu).to_be_hidden()
+        expect(canvas).to_be_focused()
+        return tables()[0]
+
+    def revert():
+        canvas.press("Control+z")
+        assert tables()[0] == sample
+
+    region((2, 1))
+    action("col")
+    expect(menu).to_contain_text("按第 2 列排序")
+    if shots:
+        page.screenshot(path=shots / "table-sort.png")
+    page.keyboard.press("Escape")
+    expect(canvas).to_be_focused()
+    ordered = command("col", "升序 · 保留首行")
+    assert ordered["cells"] == [cells[i] for i in [0, 2, 3, 1, 4]]
+    revert()
+    region((3, 2), (1, 1))
+    filled = command("row", "向下填充")
+    assert filled["cells"][3][2] == dict(cells[3][2], text=values[1][2])
+    assert filled["cells"][2][1]["text"] == "10" and filled["cells"][2][0] == cells[2][0]
+    revert()
+    region((1, 0), (2, 1))
+    moved = command("row", "下移一行")
+    assert moved["cells"] == [cells[i] for i in [0, 3, 1, 2, 4]]
+    expect(chrome).to_have_accessible_name("表格操作，单元格区域，第 3 行第 1 列至第 4 行第 2 列")
+    revert()
+    region((1, 0), (2, 1))
+    inserted = command("col", "在右侧插入2列")
+    assert len(inserted["cells"][0]) == 5 and inserted["cells"][3][4] == cells[3][2]
+    revert()
+    region((2, 1), (1, 0))
+    assert command("row", "删除所选2行")["cells"] == [cells[i] for i in [0, 3, 4]]
+    revert()
+    action("whole")
+    fitted = command("row", "适应整表内容")
+    assert fitted["cells"] == cells and fitted["width"] < sample["width"]
+    assert fitted["rowWeights"][1] > fitted["rowWeights"][0]
+    assert len(set(command("row", "均分行高")["rowWeights"])) == 1
+    canvas.press("Control+z")
+    assert tables()[0] == fitted
+    revert()
+    region((3, 2))
+    assert "style" not in command("col", "清除格式")["cells"][3][2]
+    revert()
+    print("Verified sorting, multi-band edits, fill, fitting, distribution, clear formatting and single-step undo.")
     open_bytes(json.dumps(empty).encode())
     page.locator("#tool-table").click()
     canvas.click(position={"x": 250, "y": 220})
@@ -650,6 +762,7 @@ def check(page, context, preview, shots):
     page.locator("#undo").click()
     assert export() == saved
 
+    check_large_table(page, canvas, chrome, open_bytes, shots)
     page.set_viewport_size({"width": 390, "height": 740})
     open_bytes(json.dumps(empty).encode())
     driver.send("Emulation.setTouchEmulationEnabled", {"enabled": True, "maxTouchPoints": 2})
@@ -681,6 +794,16 @@ def check(page, context, preview, shots):
     field.fill("触屏单元格")
     page.keyboard.press("Enter")
     assert text(tables()[0])[0][0] == "触屏单元格"
+    chrome.locator('[data-table-action="col"]').click()
+    expect(menu).to_be_visible()
+    box = menu.bounding_box()
+    assert box["x"] >= 0 and box["x"] + box["width"] <= 391
+    assert box["y"] >= 0 and box["y"] + box["height"] <= 741
+    if shots:
+        page.screenshot(path=shots / "table-narrow.png")
+    menu.get_by_role("button", name="适应列宽", exact=True).click()
+    expect(canvas).to_be_focused()
+    assert tables()[0]["width"] < 288
     assert not errors, errors
     print("Verified Chromium hover placement, grid lines, cancellation, zoom/pan, zero preview writes, "
           "table-top formatting of whole tables, single cells and partially visible ranges, grid controls, "

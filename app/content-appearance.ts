@@ -15,6 +15,7 @@ import type {LiveProperties} from "./property-draft.ts";
 import {propertyWidget} from "./property-view.ts";
 import {tableStyleChange} from "./table-editor.ts";
 import type {CanvasTables} from "./table-editor.ts";
+import type {TableMenuChoice} from "./object-editing-view.ts";
 import type {FormatChange} from "./text-format-bar.ts";
 import {paperSwatches} from "./text-placement.ts";
 
@@ -26,19 +27,18 @@ export function tableScope(table:TableObject,range?:CellRange){
 
 export function tableStructure(table:TableObject,live:LiveProperties,tables:CanvasTables){
   const range=tables.range;
-  const parts:HTMLElement[]=[];
-  for(const axis of ["row","col"] as const){
-    const index=range?.focus[axis]??0;
-    const grid=propertySection(live.form,"第 "+(index+1)+(axis==="row"?" 行":" 列"));
-    grid.classList.add("table-commands");
-    parts.push(grid.parentElement!);
-    for(const action of tables.axisCommands(table,axis)){
-      const command=propertyWidget(grid,{kind:"action",label:action.label,disabled:action.disabled,
-        run:()=>{if(live.current()&&tables.range===range)action.run();}});
-      if(action.destructive)command.dataset.action="delete";
-    }
+  const sections:{heading:string;actions:TableMenuChoice[]}[]=[];
+  for(const action of [...tables.axisCommands(table,"row"),...tables.axisCommands(table,"col"),...tables.rangeCommands(table)]){
+    if(action.heading)sections.push({heading:action.heading,actions:[]});
+    sections.at(-1)!.actions.push({...action,
+      run:()=>{if(live.current()&&tables.range===range)action.run();}});
   }
-  return parts;
+  return sections.map(({heading,actions})=>{
+    const grid=propertySection(live.form,heading);
+    grid.classList.add("table-commands");
+    propertyWidget(grid,{kind:"actions",actions});
+    return grid.parentElement!;
+  });
 }
 
 export function contentAppearance(editor:EditorSession,item:CardObject|TableObject,live:LiveProperties,tables:CanvasTables,theme:WorkspaceTheme){

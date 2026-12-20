@@ -234,7 +234,8 @@ export class SceneProjection {
     if(this.markdownRevision===formulaRevision)return;
     this.markdownRevision=formulaRevision;
     this.previous=undefined;
-    const ids=this.doc.order.filter(id=>this.identity.get(id)?.items.some(item=>item.kind==="cardText"&&item.layout.hasMath));
+    const ids=this.doc.order.filter(id=>this.doc.objects[id].kind==="shape"&&
+      this.identity.get(id)?.items.some(item=>item.kind==="cardText"&&item.layout.hasMath));
     if(!ids.length)return;
     this.ordered=undefined;
     this.reproject(ids);

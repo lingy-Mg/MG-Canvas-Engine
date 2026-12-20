@@ -141,6 +141,8 @@ export const PropertyField=memo(function PropertyField({field:f}:{field:Property
       {Object.entries(f.values).map(([v,title])=><label key={v}><input type="radio" name={f.name} value={v}/><span className="mind-choice-card">
         {f.setting==="theme"?<MindSwatches theme={v}/>:f.setting==="layout"?<MindLayoutGlyph layout={v}/>:
           <span className="mind-skin-icon" data-skin={v} aria-hidden="true"/>}<span>{title}</span></span></label>)}</div></fieldset>;
+    case "actions":return <>{f.actions.map(action=><button key={action.label} type="button" className="button"
+      data-action={action.destructive?"delete":undefined} disabled={action.disabled} onClick={action.run}>{action.label}</button>)}</>;
     case "action":return <button type="button" className={f.className??"button"} disabled={f.disabled} title={f.title} aria-label={f.title} onClick={f.run}>
       {f.glyph&&<HeaderGlyph name={f.glyph}/>}{f.label}
     </button>;

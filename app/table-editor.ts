@@ -1,5 +1,5 @@
 import {objectEditingView} from "./object-editing-view.ts";
-import type {ObjectEditingView,TableAction} from "./object-editing-view.ts";
+import type {ObjectEditingView,TableAction,TableMenuChoice} from "./object-editing-view.ts";
 import type { TextObject } from "../core/document.ts";
 import { boxBounds,worldToLocal,worldToScreen } from "../core/geometry.ts";
 import { fitsTable } from "../core/table.ts";
@@ -7,6 +7,8 @@ import type { CellStyle, TableObject } from "../core/table.ts";
 import { cellAppearance, cellRange, changeCells, copyCells, editTableAxis, firstCell, formatCells, pasteCells,
   rangeFormatting, rangeBox, unrotatedRange, rangeEdges, tableLimits, withinTable, CELL_CLIPBOARD } from "../features/table.ts";
 import type { CellAddress, CellRange, TableAxis } from "../features/table.ts";
+import {clearTableFormatting,fillTableRange,fitTableBands,moveTableBands,sortTableRows,tableBands} from "../features/table-arrange.ts";
+import {sizeTableBands} from "../features/table-geometry.ts";
 import { standaloneInk } from "../platform/theme.ts";
 import type { WorkspaceTheme } from "../platform/theme.ts";
 import type { EditorSession } from "../session/editor.ts";
@@ -51,6 +53,8 @@ export class CanvasTables{
   private menu:HTMLElement;
   private controls:Record<TableAction,HTMLButtonElement>;
   private menuAxis?:TableAxis;
+  private menuTable?:TableObject;
+  private area?:ScreenArea;
   private nativeWrite?:import("./native-clipboard.ts").NativeWrite;
 
   constructor(editor:EditorSession,overlay:TextOverlay,canvas:HTMLCanvasElement,mount:HTMLElement,refresh:()=>void,report:(message:string)=>void,nativeWrite?:import("./native-clipboard.ts").NativeWrite){
@@ -90,12 +94,13 @@ export class CanvasTables{
   }
   get editing(){return this.edit?.at;}
   sync(){
+    if(this.menuTable&&this.menuTable!==this.table)this.closeMenu();
     if(this.selection&&!this.range){this.selection=undefined;this.closeMenu();}
   }
   private focusCanvas(){this.canvas.focus({preventScroll:true});}
   private closeMenu(){
     if(this.menuAxis)this.controls[this.menuAxis].setAttribute("aria-expanded","false");
-    this.menuAxis=undefined;this.menu.hidden=true;
+    this.menuAxis=undefined;this.menuTable=undefined;this.menu.hidden=true;
   }
   select(range?:CellRange){
     const table=this.table;
@@ -111,14 +116,15 @@ export class CanvasTables{
     if(this.table===next)return false;
     return this.editor.commitEdit({label,patches:[{op:"putObject",value:next}]},this.editor.generation,undefined,undefined,formatSeries(gesture,this.editor.history));
   }
-  private changeAxis(axis:TableAxis,index:number,remove=false){
-    const table=this.table;if(!table||this.editor.isLocked(table.id))return;
-    const next=editTableAxis(table,axis,index,remove);if(!next)return;
+  private changeAxis(axis:TableAxis,index:number,remove=false,count=1){
+    const table=this.table;if(!table||this.editor.busy||this.editor.isLocked(table.id))return;
+    const next=editTableAxis(table,axis,index,remove,count);if(!next)return;
     const focused=this.range;
     if(!this.commit(next,(remove?"删除":"插入")+"表格"+(axis==="row"?"行":"列")))return;
     if(focused){
       const last=(axis==="row"?next.cells.length:next.cells[0].length)-1;
-      const shift=(p:CellAddress)=>({...p,[axis]:Math.min(last,p[axis]+(p[axis]<index?0:remove?p[axis]>index?-1:0:1))});
+      const shift=(p:CellAddress)=>({...p,[axis]:Math.min(last,p[axis]<index?p[axis]:
+        remove?Math.max(index,p[axis]-count):p[axis]+count)});
       this.select(cellRange(shift(focused.focus),shift(focused.anchor)));
     }
     this.closeMenu();this.focusCanvas();
@@ -129,21 +135,73 @@ export class CanvasTables{
   private toggleMenu(axis:TableAxis){
     const table=this.table;if(!table)return;
     if(this.menuAxis===axis){this.closeMenu();return;}
-    this.closeMenu();this.menuAxis=axis;this.controls[axis].setAttribute("aria-expanded","true");
-    this.view.tableMenu(this.axisCommands(table,axis));
+    this.closeMenu();this.menuAxis=axis;this.menuTable=table;this.controls[axis].setAttribute("aria-expanded","true");
+    this.view.tableMenu([...this.axisCommands(table,axis),...this.rangeCommands(table)]);
+    this.menu.scrollTop=0;
     this.menu.hidden=false;this.refresh();this.menu.querySelector("button")?.focus({preventScroll:true});
   }
-  axisCommands(table:TableObject,axis:TableAxis){
-    const at=this.range?.focus??firstCell,{rows,cols}=tableLimits(table),row=axis==="row",name=row?"行":"列";
-    const index=at[axis],length=row?rows:cols;
+  private operation(table:TableObject,label:string,plan:(current:TableObject)=>TableObject,selection?:CellRange){
+    const range=this.range,generation=this.editor.generation;
+    return ()=>{
+      const current=this.table;
+      if(!current||current.id!==table.id||this.editor.generation!==generation||this.range!==range||
+        this.editor.busy||this.overlay.active||this.editor.isLocked(current.id))return;
+      this.closeMenu();
+      if(this.commit(plan(current),label)&&selection)this.select(selection);
+      this.focusCanvas();
+    };
+  }
+  axisCommands(table:TableObject,axis:TableAxis):TableMenuChoice[]{
+    const range=this.range,active=range??cellRange(firstCell),{rows,cols}=tableLimits(table);
+    const row=axis==="row",name=row?"行":"列",size=row?"行高":"列宽",length=row?rows:cols;
+    const {first,last,count}=tableBands(table,axis,active),sized=tableBands(table,axis,range);
+    const heading="第 "+(first+1)+(count>1?"–"+(last+1):"")+" "+name;
     const choose=()=>{
+      const index=active.focus[axis];
       this.select(row?cellRange({row:index,col:cols-1},{row:index,col:0}):cellRange({row:rows-1,col:index},{row:0,col:index}));
       this.focusCanvas();
     };
-    const insert=(after:boolean)=>({id:after?"after":"before",label:(row?(after?"在下方":"在上方"):(after?"在右侧":"在左侧"))+"插入"+name,
-      disabled:!fitsTable(rows+Number(row),cols+Number(!row)),run:()=>this.changeAxis(axis,index+Number(after))});
-    return [{id:"select",label:"选择整"+name,disabled:false,run:choose},insert(false),insert(true),
-      {id:"delete",label:"删除此"+name,destructive:true,disabled:length<=1,run:()=>this.changeAxis(axis,index,true)}];
+    const insert=(after:boolean)=>({id:after?"after":"before",
+      label:(row?(after?"在下方":"在上方"):(after?"在右侧":"在左侧"))+"插入"+(count>1?count:"")+name,
+      disabled:!fitsTable(rows+(row?count:0),cols+(row?0:count)),run:()=>this.changeAxis(axis,after?last+1:first,false,count)});
+    const move=(step:-1|1)=>{
+      const label=(row?(step<0?"上移":"下移"):(step<0?"左移":"右移"))+"一"+name;
+      const shift=(p:CellAddress)=>({...p,[axis]:p[axis]+step});
+      return {id:step<0?"back":"forward",label,disabled:step<0?first===0:last===length-1,
+        run:this.operation(table,label,t=>moveTableBands(t,axis,active,step),cellRange(shift(active.focus),shift(active.anchor)))};
+    };
+    const commands:TableMenuChoice[]=[
+      {id:"select",heading,label:"选择整"+name,run:choose},
+      {id:"delete",label:"删除"+(count>1?"所选"+count:"此")+name,destructive:true,disabled:count>=length,
+        run:()=>this.changeAxis(axis,first,true,count)},
+      insert(false),insert(true),move(-1),move(1),
+      {id:"fit",label:"适应"+size,run:this.operation(table,"按内容调整"+size,t=>fitTableBands(t,axis,range))},
+      {id:"even",label:"均分"+size,disabled:sized.count<2,run:this.operation(table,"均分"+size,
+        t=>sizeTableBands(t,axis,sized.first,sized.last))},
+    ];
+    if(!row){
+      const col=active.focus.col;
+      for(const keep of [true,false])for(const direction of ["asc","desc"] as const){
+        const label=(direction==="asc"?"升序":"降序")+" · "+(keep?"保留首行":"全部行");
+        commands.push({id:direction+(keep?"":"-all"),label,disabled:rows-Number(keep)<2,
+          heading:keep&&direction==="asc"?"按第 "+(col+1)+" 列排序":undefined,
+          run:this.operation(table,label,t=>sortTableRows(t,col,direction,keep))});
+      }
+    }
+    return commands;
+  }
+  rangeCommands(table:TableObject):TableMenuChoice[]{
+    const range=this.range,{top,bottom,left,right}=rangeEdges(table,range);
+    const commands:TableMenuChoice[]=[
+      {id:"fit-both",heading:range?"选区 · "+(bottom-top+1)+" 行 × "+(right-left+1)+" 列":"整表",
+        label:range?"适应选区内容":"适应整表内容",
+        run:this.operation(table,"按内容调整表格",t=>fitTableBands(fitTableBands(t,"col",range),"row",range))},
+      {id:"reset",label:range?"清除格式":"清除整表格式",run:this.operation(table,"清除表格格式",t=>clearTableFormatting(t,range))},
+    ];
+    if(range&&(top!==bottom||left!==right))commands.push(
+      {id:"fill-down",label:"向下填充",disabled:top===bottom,run:this.operation(table,"向下填充",t=>fillTableRange(t,range,"row"))},
+      {id:"fill-right",label:"向右填充",disabled:left===right,run:this.operation(table,"向右填充",t=>fillTableRange(t,range,"col"))});
+    return commands;
   }
   private textFor(table:TableObject,at:CellAddress,patch:CellStyle={}):TextObject & CellStyle{
     const cell=table.cells[at.row][at.col],style=cellAppearance(table,{...cell,style:{...cell.style,...patch}});
@@ -173,7 +231,7 @@ export class CanvasTables{
   private decorateField(style:CellStyle){
     if(this.overlay.field)this.overlay.field.style.textDecorationLine=[style.underline?"underline":"",style.strike?"line-through":""].filter(Boolean).join(" ")||"none";
   }
-  navigate(key:string,shift=false){
+  navigate(key:string,shift=false,edge=false){
     const table=this.table;if(!table)return;
     const range=this.range,at=range?.focus??firstCell,{rows,cols}=tableLimits(table);
     let {row,col}=at;
@@ -181,10 +239,23 @@ export class CanvasTables{
       const index=Math.max(0,Math.min(rows*cols-1,row*cols+col+(shift?-1:1)));
       row=Math.floor(index/cols);col=index%cols;
     }else{
-      if(key==="ArrowUp")row--;if(key==="ArrowDown")row++;if(key==="ArrowLeft")col--;if(key==="ArrowRight")col++;
+      if(key==="ArrowUp")row=edge?0:row-1;
+      if(key==="ArrowDown")row=edge?rows-1:row+1;
+      if(key==="ArrowLeft")col=edge?0:col-1;
+      if(key==="ArrowRight")col=edge?cols-1:col+1;
       row=Math.max(0,Math.min(rows-1,row));col=Math.max(0,Math.min(cols-1,col));
     }
-    this.select(cellRange({row,col},shift&&key!=="Tab"?range?.anchor:undefined));
+    const next=cellRange({row,col},shift&&key!=="Tab"?range?.anchor:undefined);
+    if(this.area){
+      const {min,max}=boxBounds(rangeBox(table,cellRange(next.focus))),camera=this.editor.camera;
+      const a=worldToScreen(min,camera),b=worldToScreen(max,camera),area=this.area;
+      const shiftIntoView=(start:number,end:number,near:number,far:number)=>
+        start<near?near-start:end>far?Math.max(near-start,far-end):0;
+      const x=shiftIntoView(a.x,b.x,area.left+56,area.right-24);
+      const y=shiftIntoView(a.y,b.y,area.top+96,area.bottom-92);
+      if(x||y)this.editor.pan({x,y});
+    }
+    this.select(next);
   }
   clearCells(){
     const table=this.table,range=this.range;
@@ -237,6 +308,7 @@ export class CanvasTables{
   }
   hide(){if(!this.root.hidden){this.root.hidden=true;this.closeMenu();this.formatSnapshot=undefined;}}
   place(table:TableObject,area:ScreenArea,theme:WorkspaceTheme){
+    this.area=area;
     const camera=this.editor.camera,z=camera.zoom,at=worldToScreen(table.at,camera);
     const w=table.width*z,h=table.height*z,{rows,cols}=tableLimits(table),range=this.range;
     const focus=range?.focus??firstCell;
@@ -259,9 +331,19 @@ export class CanvasTables{
     const cell=unrotatedRange(table,cellRange(focus)),point=worldToScreen(cell.at,camera);
     const colX=point.x-at.x+cell.width*z/2,rowY=point.y-at.y+cell.height*z/2;
     this.controls.col.style.left=colX+"px";this.controls.row.style.top=rowY+"px";
+    // Keep the active band's handle reachable when its table edge is off screen.
+    const pinRow=Boolean(range&&!table.rotation&&at.x<area.left+24);
+    const pinCol=Boolean(range&&!table.rotation&&at.y<area.top+24);
+    this.controls.row.toggleAttribute("data-pinned",pinRow);
+    this.controls.col.toggleAttribute("data-pinned",pinCol);
+    this.controls.row.style.left=pinRow?area.left+6-at.x+"px":"";
+    this.controls.col.style.top=pinCol?area.top+54-at.y+"px":"";
     this.controls.addRow.disabled=!fitsTable(rows+1,cols);this.controls.addCol.disabled=!fitsTable(rows,cols+1);
     if(this.menuAxis){
-      const left=this.menuAxis==="row"?at.x-24:at.x+colX,top=this.menuAxis==="row"?at.y+rowY:at.y;
+      this.menu.style.maxHeight=Math.max(80,area.bottom-area.top-12)+"px";
+      this.menu.style.maxWidth=Math.max(120,area.right-area.left-12)+"px";
+      const left=this.menuAxis==="row"?(pinRow?area.left+36:at.x-24):at.x+colX;
+      const top=this.menuAxis==="row"?at.y+rowY:(pinCol?area.top+84:at.y);
       const x=Math.max(area.left+4,Math.min(left,area.right-this.menu.offsetWidth-4));
       const y=Math.max(area.top+4,Math.min(top,area.bottom-this.menu.offsetHeight-4));
       const offset=worldToLocal({x,y},{at,width:w,height:h,rotation:table.rotation});

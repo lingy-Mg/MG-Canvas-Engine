@@ -2396,8 +2396,10 @@ function sweepEraser(points:readonly Point[],radius:number){
       max:{x:Math.max(from.x,to.x)+radius,y:Math.max(from.y,to.y)+radius}};
     for(const group of projector.query(bounds)){
       if(erasedInk.has(group.id)||editor.isLocked(group.id)||editor.groupAt(group.id))continue;
-      const shape=group.items[0],item=objectById(editor.doc,group.id);
-      if(shape?.kind==="ink"&&item?.kind==="ink"&&eraserHitsInk(shape.points,from,to,radius))erasedInk.set(group.id,item);
+      const item=objectById(editor.doc,group.id);
+      if(item?.kind!=="ink")continue;
+      const shape=group.items[0];
+      if(shape?.kind==="ink"&&eraserHitsInk(shape.points,from,to,radius))erasedInk.set(group.id,item);
     }
   }
 }
@@ -3791,10 +3793,11 @@ function selectionShortcut(action:string,event:KeyboardEvent){
     if(action.startsWith("connect-")&&flow.mode!=="connect")setFlowMode("connect");
     controlShortcut(action,event);return;
   }
-  if(action.startsWith("row-")||action.startsWith("col-")){
+  if(action.startsWith("row-")||action.startsWith("col-")||action.startsWith("table-")){
     if(!tables.table||editor.selectionLocked||!wholePathMode())return;
-    const axis=action.startsWith("row-")?"row":"col";
-    const command=tables.axisCommands(tables.table,axis).find(c=>c.id===action.slice(4));
+    const commands=action.startsWith("table-")?tables.rangeCommands(tables.table):
+      tables.axisCommands(tables.table,action.startsWith("row-")?"row":"col");
+    const command=commands.find(c=>c.id===action.slice(action.indexOf("-")+1));
     if(command&&!command.disabled)command.run();
     return;
   }
@@ -3938,7 +3941,8 @@ listen(document,"keydown",event=>{
     if(range&&action==="delete"){event.preventDefault();if(!event.repeat)tables.clearCells();return;}
     if(range&&(action?.startsWith("cell-")||action?.startsWith("extend-"))){
       const tab=action==="cell-next"||action==="cell-previous";
-      event.preventDefault();tables.navigate(tab?"Tab":"Arrow"+action.split("-")[1],action==="cell-previous"||action.startsWith("extend-"));return;
+      event.preventDefault();tables.navigate(tab?"Tab":"Arrow"+action.split("-")[1],
+        action==="cell-previous"||action.startsWith("extend-"),action.endsWith("-edge"));return;
     }
     if(action==="edit"){event.preventDefault();if(!event.repeat)tables.startEdit();return;}
     // In a range a plain printable key starts typing, including default tool letters.

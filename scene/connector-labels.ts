@@ -70,7 +70,7 @@ function boxClearance(a:Rect,b:Rect):number{
 function obstacleClearance(other:DrawGroup,box:Rect):number{
   const gap=boxClearance(box,other.bounds);
   if(gap>clearance+1)return gap;
-  const item=other.topicCount===undefined?other.items[0]:undefined;
+  const item=other.topicCount===undefined&&!other.table?other.items[0]:undefined;
   if(item?.kind==="path"&&item.arrow!==undefined)return routeClearance(item,box,clearance);
   if(item?.kind==="box"){
     const pad=(item.strokeWidth??DEFAULT_SHAPE_STROKE)/2;

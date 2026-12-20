@@ -1,10 +1,8 @@
 import {isRecord} from "../core/document.ts";
-import {localToWorld} from "../core/geometry.ts";
 import {fitsTable,MAX_CELL_TEXT,validCellStyle,validTableWeights} from "../core/table.ts";
 import type {CellStyle,TableCell,TableObject} from "../core/table.ts";
-import {tablePrimitives} from "../scene/table-layout.ts";
+import {fitRowHeights} from "./table-arrange.ts";
 import {CommandError} from "./command-error.ts";
-import {tableGrid} from "./table-geometry.ts";
 
 function invalid(message:string):never{throw new CommandError("INVALID",message);}
 function style(value:unknown,path:string):CellStyle|undefined{
@@ -50,17 +48,5 @@ export function reportTable(id:string,op:Record<string,unknown>):TableObject{
 /** Match the full export layout, including line breaks, per-cell fonts and vertical padding.
  * Preserve existing space, column widths, and the top-left corner even on a rotated table. */
 export function fitTableRows(table:TableObject):TableObject{
-  const {rowEdges}=tableGrid(table);
-  const heights=table.cells.map((_,i)=>rowEdges[i+1]-rowEdges[i]);
-  let grew=false;
-  for(const p of tablePrimitives(table)){
-    if(p.kind!=="textBlock"||!p.cell)continue;
-    const row=p.cell.row,needed=Math.ceil(p.lines.length*p.fontSize*1.4+8);
-    if(needed>heights[row]+1e-6){heights[row]=needed;grew=true;}
-  }
-  if(!grew)return table;
-  const height=heights.reduce((sum,n)=>sum+n,0);
-  const center=localToWorld({x:table.width/2,y:height/2},table);
-  const at=table.rotation?{x:center.x-table.width/2,y:center.y-height/2}:table.at;
-  return {...table,at,height,rowWeights:heights};
+  return fitRowHeights(table,0,table.cells.length-1,"grow");
 }

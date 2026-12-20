@@ -12,6 +12,7 @@ import {MIN_INDEXED_TOPICS,TopicViewport} from "./topic-viewport.ts";
 import { BackgroundPainter } from "./background.ts";
 import {drawFileFrame,type FileFrameLookup} from "./file-frame.ts";
 import {topicPlacement} from "../../scene/topic-placement.ts";
+import {tablePrimitives} from "../../scene/table-layout.ts";
 import {topicBranchProfile,traceBranchTaper} from "../topic-branch.ts";
 import {paintConnector} from "./connector.ts";
 import {paintFlowDraft,paintFlowMarkers} from "./flow-decor.ts";
@@ -294,6 +295,16 @@ export class CanvasView {
       if(transform&&placement){
         c.save();c.transform(...transform.matrix);
         this.detailScale*=transform.scale;
+      }
+      if(group.table){
+        const local=placement?.local??group;
+        if(left>=0&&top>=0&&right<=w&&bottom<=h&&6*this.detailScale>=readableText)items=local.items;
+        else{
+          const pad=4/r;
+          topicWindow??={min:{x:(-o.x-pad)/z,y:(-o.y-pad)/z},max:{x:(w-o.x+pad)/z,y:(h-o.y+pad)/z}};
+          items=tablePrimitives(group.table,transform?transform.bounds(topicWindow,true):topicWindow,readableText/this.detailScale);
+        }
+      }else if(transform&&placement){
         const local=placement.local;
         if((local.topicCount??0)>=MIN_INDEXED_TOPICS&&(left<0||top<0||right>w||bottom>h)){
           const pad=4/r;
@@ -631,7 +642,7 @@ export class CanvasView {
         c.drawImage(previewPhoto(img,w*this.pixelsPerUnit,h*this.pixelsPerUnit),b.at.x,b.at.y,w,h);return;
       }
       const detail=item.kind==="textBlock"&&item.fontSize*this.detailScale>=readableText;
-      if(item.kind==="textBlock"&&!detail&&item.cell&&!item.background)return;
+      if(item.kind==="textBlock"&&!detail&&item.cell)return;
       c.save();c.translate(b.at.x+w/2,b.at.y+h/2);c.rotate(b.rotation);c.translate(-w/2,-h/2);
       if(item.kind==="image"){
         // Cast from the whole frame, clipping the caster out of the image interior.
@@ -649,7 +660,8 @@ export class CanvasView {
         }
       }else{
         if(item.clip){c.beginPath();c.rect(0,0,w,h);c.clip();}
-        if(item.background){c.fillStyle=item.background;c.fillRect(0,0,w,h);}
+        // A cell's full background is already under the grid. Keep its color for ink contrast.
+        if(item.background&&!item.cell){c.fillStyle=item.background;c.fillRect(0,0,w,h);}
         if(!detail){
           if(!item.cell){
             c.fillStyle=standaloneInk(item,this.theme);c.globalAlpha*=.45;

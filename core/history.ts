@@ -5,6 +5,7 @@ import { assertDocument, DocumentValidationError,isRecord,contentVersion, freeze
 import {MAX_CONNECTOR_STROKE,MAX_PATH_STROKE,MAX_SHAPE_STROKE,validFlowLabelSize} from "./document.ts";
 import {validCardStyle} from "./card.ts";
 import {validCellStyle,validTableCells} from "./table.ts";
+import type {TableObject} from "./table.ts";
 import { hasIntegerGeometry } from "./document-grid.ts";
 import { onGrid } from "./geometry.ts";
 import { validInkGeometry } from "../features/ink.ts";
@@ -118,6 +119,16 @@ export function validatedOrganization(doc:BoardDocument,patch:Extract<Patch,{op:
   return next as ValidatedDocument;
 }
 
+/** Only share rows owned by the last immutable snapshot. New rows, including
+ * caller-frozen ones, still need a defensive copy and full document validation. */
+function copyTable(previous:TableObject,value:TableObject):TableObject{
+  const {cells,...fields}=value;
+  const owned=new Set(previous.cells);
+  const rows=cells===previous.cells?cells:Object.freeze(Array.from(cells,row=>
+    owned.has(row)?row:freezeData(structuredClone(row))));
+  return Object.freeze({...freezeData(structuredClone(fields)),cells:rows});
+}
+
 export function dispatch(state: History, transaction: Transaction): HistoryResult {
   if (!transaction.patches.length) return { state, changeSet: unchanged };
   const only=transaction.patches.length===1&&transaction.patches[0];
@@ -148,6 +159,13 @@ export function dispatch(state: History, transaction: Transaction): HistoryResul
         const id = patch.value.id;
         if (!has(next, id)) appendedToOrder.add(id);
         const previous = has(next,id) ? next[id] : undefined;
+        if(patch.value.kind==="table"&&Array.isArray(patch.value.cells)){
+          const original=objectById(doc,id);
+          if(original?.kind==="table"){
+            next[id]=copyTable(original,patch.value);
+            break;
+          }
+        }
         let copy = structuredClone(patch.value);
         // A committed edit stays recorded even if a later edit restores all visible properties.
         // Removing an adjacent node can detach a binding without the user editing the line.
@@ -422,7 +440,8 @@ export function validatedGeometry(doc:BoardDocument,patches:readonly Patch[]):{d
     if(old.kind==="section"&&!validSectionBox(candidate))return;
     const at={x:candidate.at.x,y:candidate.at.y},width=candidate.width,height=candidate.height,rotation=candidate.rotation;
     if(scaled){
-      if(!equal(old,candidate))updates.set(id,freezeData(structuredClone(candidate)));
+      if(!equal(old,candidate))updates.set(id,old.kind==="table"&&candidate.kind==="table"?
+        copyTable(old,candidate):freezeData(structuredClone(candidate)));
       continue;
     }
     if(width===old.width&&height===old.height&&rotation===old.rotation&&equal(at,old.at))continue;

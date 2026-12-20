@@ -104,7 +104,7 @@ export class CanvasAnimations {
     const view={min:screenToWorld({x:0,y:0},camera),max:screenToWorld({x:width,y:height},camera)};
     let pixels=0,bytes=0,active=0,starts=0,waiting=false;
     for(const group of scene){
-      if(group.topicCount)continue;
+      if(group.topicCount||group.table)continue;
       const item=group.items.find(item=>item.kind==="image");
       if(!item||!vault.isAnimated(item.assetId))continue;
       if(!boxIntersectsRect(item.box,view))continue;

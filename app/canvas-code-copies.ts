@@ -21,6 +21,7 @@ export class CanvasCodeCopies{
   place(groups:Scene,camera:Camera,width:number,height:number,theme:WorkspaceTheme,near:(bounds:Rect)=>Scene){
     const next=new Map<Id,Map<number,Control>>(),z=camera.zoom;
     for(const group of groups){
+      if(group.table||group.topicCount)continue;
       const card=group.items.find(item=>item.kind==="cardText");
       if(!card)continue;
       const {box,layout}=card;

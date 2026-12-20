@@ -67,6 +67,10 @@ test("changing shared keys respects the current editor and retains unrelated ali
   assert.equal(defaults.lookup("Tab",scope.mind),"mind-child");
   assert.equal(defaults.lookup("Tab",scope.shape),"downstream");
   assert.equal(defaults.lookup("Tab",scope.cells),"cell-next");
+  assert.equal(defaults.lookup("Ctrl+ArrowRight",scope.cells),"cell-Right-edge");
+  assert.equal(defaults.lookup("Ctrl+Shift+ArrowUp",scope.cells),"extend-Up-edge");
+  assert.equal(defaults.lookup("Ctrl+ArrowRight",scope.canvas),undefined);
+  assert.equal(defaults.withKeys("table-fill-down",["Ctrl+F9"]).lookup("Ctrl+F9",scope.cells),"table-fill-down");
   assert.equal(defaults.lookup("Enter",scope.path),"path-finish");
   assert.equal(defaults.lookup("Enter",scope.multiple),"enter");
   const changed=defaults.withKeys("mind-child",["F8"]).withKeys("tool-sticky",["Ctrl+Y"]);
