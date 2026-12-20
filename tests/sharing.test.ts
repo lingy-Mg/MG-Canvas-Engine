@@ -1,5 +1,8 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+import {watchRules,transactionFor,lookup} from "../features/interaction-edits.ts";
+import {bindCell} from "../core/binding-keys.ts";
 import {EditorSession} from "../session/editor.ts";
 import {AssetVault} from "../features/image-assets.ts";
 import {compactChange,GuestBoard,HostBoard,openSnapshot,probeChange} from "../platform/shared-board.ts";
@@ -582,4 +585,28 @@ test("the geometry fast path rejects malformed attachment angles and invalid dim
   const rotated={...attachment,rotation:Math.PI/4};
   accept(host,{kind:"edit",ticket:2,base:current.seq,delta:{put:[rotated],remove:[],drop:[],assets:[]},files:{}});
   assert.deepEqual(main.editor.doc.objects[attachment.id],rotated);
+});
+
+test("shared v10 table edits exchange the single committed task result without replaying scripts",()=>{
+  const main=session(decodeProject(readFileSync("docs/fixtures/Interaction-Table.mgcanvas","utf8")));
+  const host=new HostBoard(main),snapshot=wire(host.snapshot()),remote=session(openSnapshot(snapshot));
+  const guest=new GuestBoard(remote,1,snapshot.seq,true);
+  const source=main.editor,dest=remote.editor,task={id:"release",topicId:"integration"};
+  const forbidden=()=>{throw new Error("remote interaction replay");};
+  const edit=watchRules(source.doc)!;
+  source.prepareInteraction=tx=>edit(source.doc,tx);
+  dest.prepareInteraction=forbidden;
+  assert.ok(source.commitEdit(transactionFor(lookup(source.doc),[{target:task,field:"completed",value:"true"}]),source.generation));
+  guest.receive(wire(host.local()!));
+  assert.deepEqual(wire(dest.doc),wire(source.doc));
+  const grid=dest.doc.objects.checklist;
+  assert.ok(grid.kind==="table"&&grid.cells[2][2].text==="已完成"&&grid.cells[2][3].text==="100");
+  source.prepareInteraction=forbidden;
+  const back=watchRules(dest.doc)!;
+  dest.prepareInteraction=tx=>back(dest.doc,tx);
+  assert.ok(dest.commitEdit(transactionFor(lookup(dest.doc),[{target:bindCell(grid,2,2),field:"text",value:"进行中"}]),dest.generation));
+  guest.receive(accept(host,guest.local()!));
+  const map=source.doc.objects.release;
+  assert.ok(map.kind==="mindmap"&&!map.topics.integration.completed);
+  assert.deepEqual(wire(dest.doc),wire(source.doc));
 });

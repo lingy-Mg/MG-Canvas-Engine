@@ -1,3 +1,4 @@
+import {workbenchHost,type WorkbenchSource} from "./interaction-host.ts";
 import {entries,entryKey,entry,getEntry,topicOf,ownerId} from "../features/interaction-entries.ts";
 import {compileExtended} from "./interaction-runner.ts";
 import {planCommands} from "../features/interaction-planner.ts";
@@ -24,15 +25,15 @@ export {interactionOperation} from "../features/interaction-commands.ts";
 declare const __INTERACTION_STYLES__:string;
 let installed=false;
 const workbenches=new WeakMap<Host["editor"],ReturnType<typeof mount>>();
-export function openWorkbench(host:Host,request:Request){
+export function openWorkbench(source:WorkbenchSource,request:Request){
   if(!installed){
     const sheet=new CSSStyleSheet();
     sheet.replaceSync(__INTERACTION_STYLES__);
     document.adoptedStyleSheets=[...document.adoptedStyleSheets,sheet];
     installed=true;
   }
-  let workbench=workbenches.get(host.editor);
-  if(!workbench)workbenches.set(host.editor,workbench=mount(host));
+  let workbench=workbenches.get(source.editor);
+  if(!workbench)workbenches.set(source.editor,workbench=mount(workbenchHost(source)));
   workbench.open(request);
 }
 
