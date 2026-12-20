@@ -7,6 +7,12 @@ const fields=["assetId","path","value"];
 export const diskOperations={...operationFields,addImageFile:fields,addAttachmentFile:fields};
 const details={
   ...contentOperationDetails,
+  configureInteraction:{"required":["id","config"],"optional":["topicId","group"],"limits":"Set one complete, inert, script-free control on a compatible object. A topic hotspot needs matching topicId and config.sourceTopic.","example":{"op":"configureInteraction","id":"box","config":{"version":1,"kind":"checkbox","field":"completed","target":{"id":"map","topicId":"task"}}}},
+  inspectInteraction:{"required":["id"],"optional":["topicId","group"],"limits":"Inspect binding slots and validate references. No writes or script execution.","example":{"op":"inspectInteraction","id":"box"}},
+  previewInteraction:{"required":["id"],"optional":["input","end","rules","topicId","group"],"limits":"Read planned changes without applying. Optional rules simulates ordinary field actions. No scripts.","example":{"op":"previewInteraction","id":"box","rules":true}},
+  rebindInteraction:{"required":["id","slot","target"],"optional":["topicId","group"],"limits":"Use primary, after, alias.NAME or action.ID from inspectInteraction. Use stable axis keys for table cells.","example":{"op":"rebindInteraction","id":"box","slot":"primary","target":{"id":"map","topicId":"prep"}}},
+  triggerInteraction:{"required":["id"],"optional":["input","end","topicId","group"],"limits":"Apply one ordinary control. No script or window commands. Disk does not run automatic rules.","example":{"op":"triggerInteraction","id":"box"}},
+  setInteractionEnabled:{"required":["id","enabled"],"optional":["topicId","group"],"limits":"Persist a control's enabled flag. Does not grant script consent.","example":{"op":"setInteractionEnabled","id":"box","enabled":false}},
   mindmap:{required:["x","y","markdown"],optional:["id","rootId","layout"],layout:MIND_LAYOUTS,limits:"Integer world coordinates for the root. Supply id and rootId when adding topics in the same batch."},
   flowchart:{required:[],optional:["mermaid","graph","origin"],limits:"Exactly one of mermaid or graph. Specify origin on a nonempty board. Use the returned nodeIdMap and edgeIdMap."},
   create:{required:["value"],limits:"Complete native object with unused ID. Reuse an existing asset by its assetId. Use inspect --id to see full fields."},

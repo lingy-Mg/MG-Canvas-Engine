@@ -567,3 +567,11 @@ python -B scripts/check-ai-browser.py --png --arrange --out (Join-Path $env:TEMP
 `--arrange` 用 Pillow 在磁盘和真实页面的两种缩放下独立定位负坐标色标，按同版 `inspect` 确认 ID，再用捕获版本改文字、顶边对齐、横向等距和置顶。它核对屏上几何、一次撤销与重做、保护图层引发的整批回滚及两端导出的工程字节。页面更新后旧 PNG 请求得到 `STALE`。关桥后还会在断网 HTML 中重开排列结果并核对原图资源。`arrange/` 内保留编辑前后 PNG、初始与结果工程及记录坐标、版本和返回 ID 的 `verification.json`。
 
 浏览器验收使用本机 Python Playwright 和 Chrome 或 Edge 的独立无界面配置。可用 `--browser EXE` 指定浏览器，用 `--out 新目录` 保留工程、HTML、ZIP、实际离线页面截图和验证记录。测试从真实页面的几何输入框和主题树读取布局坐标及后代层级，并核对一次撤销、重做和离线重开。测试还会在页面批次生效后切断调用方连接，随后真实编辑页面并核验回执。两个写入者交换保存顺序，另有两个独立 CLI 进程争用同一修订的回归。结构编辑验收分别从磁盘和浏览器会话加载含图工程，检查根分支误删整批回滚、新建和删除 ID、一次页面撤销与重做，以及回执重读。关闭桥接后，两份 HTML 均在断网 Chromium 中展示，再导入两份导出工程并重新导出，比对全部结构和原图字节。保留结果时，根目录存会话样例，`disk/` 存独立磁盘样例。
+
+### 联动与任务控件
+
+磁盘批次和实时工具都能对已有对象操作。先 `inspectInteraction` 查询并校验一个入口，结果含 `slots`、`valid` 和 `issues`。主题入口同时提供 `id` 与 `topicId`，组内成员带 `group`。新建或替换普通控件使用 `configureInteraction` 和完整无脚本配置，如 `{"op":"configureInteraction","id":"box","config":{"version":1,"kind":"checkbox","target":{"id":"map","topicId":"task"},"field":"completed"}}`。
+
+- `previewInteraction` 计算普通控件影响，不写文档。可传字符串 `input`、日期范围的 `end` 及 `rules:true` 模拟普通自动动作。磁盘上使用临时副本或新输出文件。实时只读预演用 `canvas_plan`，保留完整结果。
+- `rebindInteraction` 的 `slot` 使用查询返回的 `primary`、`after`、`alias.名字` 或 `action.编号`。新 `target` 采用工程内稳定引用，表格轴键从已有绑定或 `bindingKeys` 读取。`setInteractionEnabled` 用布尔值 `enabled` 启停入口。
+- 需要实际触发普通控件时使用 `triggerInteraction`。磁盘仅写直接动作。实时写入用 `canvas_edit` 及原修订号、新操作编号，遵守当前会话的自动联动和权限。磁盘不执行脚本，实时工具不能授予脚本权限。表单、脚本试算和窗口切换使用界面。

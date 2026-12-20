@@ -100,6 +100,13 @@ const editOperation:ToolSchema={oneOf:[
   op("moveTopic",{id:stableId,topicId:stableId,group,targetId:stableId,place:choice("child","before","after"),side:choice("left","right")},["id","topicId","targetId","place"]),
   op("setMapLayout",{id:stableId,group,layout:choice(...MIND_LAYOUTS)},["id","layout"]),
   op("setBranchSide",{id:stableId,topicId:stableId,group,side:choice("left","right")},["id","topicId","side"]),
+  op("configureInteraction",{id:stableId,topicId:stableId,group,config:{type:"object",required:["version","kind"]}},["id","config"]),
+  op("inspectInteraction",{id:stableId,topicId:stableId,group},["id"]),
+  op("previewInteraction",{id:stableId,topicId:stableId,group,input:text(12000),end:text(10),rules:{type:"boolean"}},["id"]),
+  op("triggerInteraction",{id:stableId,topicId:stableId,group,input:text(12000),end:text(10)},["id"]),
+  op("setInteractionEnabled",{id:stableId,topicId:stableId,group,enabled:{type:"boolean"}},["id","enabled"]),
+  op("rebindInteraction",{id:stableId,topicId:stableId,group,slot:text(140),target:schemaObject({
+    id:stableId,topicId:stableId,row:index,col:index,treeRoot:stableId,columnId:stableId},["id"])},["id","slot","target"]),
   op("setTopicCompletion",{id:stableId,topicId:stableId,group,completed:{type:"boolean",
     description:"Complete (true) or reopen (false) the entire branch including folded descendants. Root affects the whole map."}},["id","topicId","completed"]),
   op("node",{...nodeFields,x:integer,y:integer},["id","x","y"]),

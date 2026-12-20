@@ -1,0 +1,76 @@
+import type {BoardDocument,BoardObject} from "../core/document.ts";
+import type {Interaction,Reference} from "../core/interactions.ts";
+import {validInteraction,mapReferences} from "../core/interactions.ts";
+import {isId} from "../core/id.ts";
+import {entry,replaceEntry,single} from "./interaction-entries.ts";
+import {problems} from "./interaction-templates.ts";
+import {controlWrites,impacts,lookup,transactionFor,watchRules} from "./interaction-edits.ts";
+import type {Write} from "./interaction-edits.ts";
+import {controlField} from "./interaction-values.ts";
+
+export function rebind(c:Interaction,slot:string,r:Reference){
+  if(slot==="primary"&&c.target)return {...c,target:r};
+  if(slot==="after"&&c.task?.after)return {...c,task:{...c.task,after:r}};
+  if(slot.startsWith("alias.")&&Object.hasOwn(c.aliases??{},slot.slice(6)))return {...c,aliases:{...c.aliases,[slot.slice(6)]:r}};
+  if(slot.startsWith("action.")&&c.effects){
+    const n=c.effects.findIndex((a,i)=>"action."+(a.slot??i)===slot);
+    if(n>=0)return {...c,effects:c.effects.map((a,i)=>i===n?{...a,target:r}:a)};
+  }
+  throw new Error("找不到目标槽 · "+slot);
+}
+
+export function interactionOperation(doc:BoardDocument,op:Record<string,unknown>,put:(value:BoardObject)=>void,available:(id:string)=>boolean){
+  const {id,topicId,config,target,input,end}=op;
+  if(!isId(id)||topicId!==undefined&&!isId(topicId))throw new Error("无效的控件或主题编号");
+  const get=lookup(doc),owner=get(id);
+  if(!owner||!available(id))throw new Error("控件缺失、锁定或隐藏 · "+id);
+  if(topicId&&(owner.kind!=="mindmap"||!owner.topics[topicId]))throw new Error("主题不存在");
+  const raw=entry(owner.interaction,topicId),c=raw&&single(raw);
+  const basic={id,...(topicId?{topicId}:{})};
+  function write(next:Interaction){
+    if(!validInteraction(next)||next.hotspots||next.sourceTopic!==topicId||topicId&&next.kind!=="hotspot")
+      throw new Error("配置或主题入口无效");
+    const errors=problems(next,get);
+    if(errors.length&&!(next.disabled&&op.op==="setInteractionEnabled"))throw new Error(errors.join("、"));
+    const item=replaceEntry(owner!,topicId as string|undefined,next);
+    put(item);
+    return {...basic,kind:next.kind,enabled:!next.disabled};
+  }
+  if(op.op==="configureInteraction"){
+    if(!validInteraction(config)||config.script||config.hotspots)throw new Error("需要无脚本的单项配置");
+    mapReferences(config,r=>{if(r.lost||!available(r.id)||!get(r.id))throw new Error("目标不可用 · "+r.id);return r;});
+    return write(config);
+  }
+  if(!c)throw new Error("未找到联动入口");
+  if(op.op==="inspectInteraction"){
+    const slots:Record<string,Reference>={};
+    if(c.target)slots.primary=c.target;
+    if(c.task?.after)slots.after=c.task.after;
+    for(const [name,r] of Object.entries(c.aliases??{}))slots["alias."+name]=r;
+    c.effects?.forEach((a,i)=>slots["action."+(a.slot??i)]=a.target);
+    const issues=problems(c,get);
+    return {...basic,kind:c.kind,field:controlField(c),enabled:!c.disabled,script:!!c.script,slots,issues,valid:!issues.length};
+  }
+  if(op.op==="setInteractionEnabled"){
+    if(typeof op.enabled!=="boolean")throw new Error("enabled 应为布尔值");
+    const {disabled,...rest}=c;
+    return write(op.enabled?rest:{...rest,disabled:true});
+  }
+  if(op.op==="rebindInteraction"){
+    if(typeof op.slot!=="string"||!validInteraction({version:1,kind:"display",target}))throw new Error("目标槽或引用无效");
+    const ref=target as Reference;
+    if(ref.lost||!get(ref.id)||!available(ref.id))throw new Error("目标不可用 · "+ref.id);
+    return {...write(rebind(c,op.slot,ref)),slot:op.slot,target:ref};
+  }
+  if(!["previewInteraction","triggerInteraction"].includes(String(op.op))||c.script||c.kind==="form"||c.kind==="gantt"||
+    ["focus","outline","filter","gantt","child","script","locate"].includes(c.command??""))
+    throw new Error("仅支持无脚本的普通控件，表单与窗口操作请在界面中执行");
+  if(input!==undefined&&typeof input!=="string"||end!==undefined&&typeof end!=="string"||
+    op.rules!==undefined&&typeof op.rules!=="boolean")throw new Error("控件输入参数无效");
+  mapReferences(c,r=>{if(r.lost||!available(r.id))throw new Error("目标不可用 · "+r.id);return r;});
+  const direct=controlWrites(get,id,input,end,undefined,c),tx=transactionFor(get,direct),extra:Write[]=[];
+  const plan=op.rules?watchRules(doc)?.(doc,tx,available,(a,all)=>{if(a.count)extra.push(...all.slice(-a.count));})??tx:tx;
+  const changes=impacts(get,plan,[...direct,...extra]);
+  if(op.op==="triggerInteraction")for(const patch of plan.patches)if(patch.op==="putObject")put(patch.value);
+  return {...basic,preview:op.op==="previewInteraction",changes,objects:plan.patches.length,limit:256};
+}

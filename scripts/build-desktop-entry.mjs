@@ -56,7 +56,7 @@ export async function buildDesktopEntry(outdir,options,exportPlugin,deferred){
   }
   const external=["./sharing.js",latexEntry,...deferred];
   const imports=Object.values(main.metafile.outputs).flatMap(entry=>entry.imports);
-  if(imports.length!==external.length||!external.every(name=>imports.some(i=>i.kind==="dynamic-import"&&i.external&&i.path===name)))
+  if(new Set(imports.map(i=>i.path)).size!==external.length||imports.some(i=>i.kind!=="dynamic-import"||!i.external||!external.includes(i.path)))
     throw new Error("Desktop entry must only import optional features on demand");
   return [main.outputFiles[0],sharing.outputFiles[0]];
 }

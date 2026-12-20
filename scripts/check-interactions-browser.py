@@ -55,6 +55,18 @@ def check(browser, url, inline=False):
     bounds = canvas.bounding_box()
     assert not requests
     cold_workers = len(workers)
+    if "/desktop/" in url or inline:
+        plan = page.evaluate("""async () => {
+          const rev=(await mgCanvasTools.callTool('canvas_read',{detail:'status'})).structuredContent.revision;
+          const draft={version:1,kind:'checkbox',target:{id:'map',topicId:'test'},field:'completed'};
+          return (await mgCanvasTools.callTool('canvas_plan',{baseRevision:rev,operations:[
+            {op:'configureInteraction',id:'note',config:draft},
+            {op:'inspectInteraction',id:'note'},{op:'previewInteraction',id:'note'}
+          ]})).structuredContent;
+        }""")
+        assert plan.get("ok") and plan["results"][2]["changes"][0]["to"] == "true", plan
+        assert not page.locator(".mi-panel").count()
+        assert len(workers) == cold_workers
 
     def button(name):
         return page.get_by_role("button", name=name, exact=True).last

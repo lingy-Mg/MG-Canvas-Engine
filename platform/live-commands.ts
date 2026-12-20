@@ -1,4 +1,5 @@
 import type { EditorSession } from "../session/editor.ts";
+import {loadInteractionCommands} from "../features/board-commands.ts";
 import type { AssetVault } from "../features/image-assets.ts";
 import { executeBatch, readBoard, reject } from "../features/board-commands.ts";
 import { encodeProject } from "./project.ts";
@@ -138,6 +139,7 @@ export function createLiveCommands({editor,vault,epoch,busy,focusedTopic,save,na
       case "apply": {
         if (Object.keys(args).some(k=>!["operationId","baseRevision","operations","label"].includes(k)) ||
           args.label!==undefined && typeof args.label!=="string") reject("INVALID","Invalid batch fields");
+        await loadInteractionCommands(args.operations);
         return mutate("apply",args,()=>executeBatch(editor,vault,args.operations,args.label as string|undefined),signal);
       }
       case "undo": case "redo": {

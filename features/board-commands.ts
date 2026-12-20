@@ -61,6 +61,20 @@ function string(input: unknown, name: string): string {
 function keys(input: Record<string, unknown>, allowed: string[]) {
   for (const key of Object.keys(input)) if (!allowed.includes(key)) reject("INVALID", "Unexpected field: " + key);
 }
+const interactionFields={
+  configureInteraction:["id","config","topicId","group"],
+  inspectInteraction:["id","topicId","group"],
+  previewInteraction:["id","input","end","rules","topicId","group"],
+  rebindInteraction:["id","slot","target","topicId","group"],
+  triggerInteraction:["id","input","end","topicId","group"],
+  setInteractionEnabled:["id","enabled","topicId","group"],
+};
+let interactionPlan:typeof import("./interaction-commands.ts").interactionOperation|undefined;
+/** Only tool calls using the interaction directory need the deferred module. */
+export function loadInteractionCommands(raw:unknown){
+  if(interactionPlan||!Array.isArray(raw)||!raw.some(x=>typeof x?.op==="string"&&Object.hasOwn(interactionFields,x.op)))return;
+  return import("./interaction-commands.ts").then(api=>{interactionPlan=api.interactionOperation;});
+}
 const structureFields = {
   addTopic:["id","topicId","relation","newId","text","group"], deleteTopic:["id","topicId","group"],
   setMapLayout:["id","layout","group"], setBranchSide:["id","topicId","side","group"],
@@ -68,7 +82,7 @@ const structureFields = {
   addDownstream:["id","nodeId","connectorId","group"],
 };
 type StructureOperation = keyof typeof structureFields;
-type OperationResult = {index:number;op:StructureOperation|"arrange"|"mindmap"|"flowchart"|"card"|"table"|"fitTableRows"|"transformGroup"} & Record<string,unknown>;
+type OperationResult = {index:number;op:StructureOperation|keyof typeof interactionFields|"arrange"|"mindmap"|"flowchart"|"card"|"table"|"fitTableRows"|"transformGroup"} & Record<string,unknown>;
 function newId(value:unknown,prefix:string,exists:(id:string)=>boolean):string {
   if(value!==undefined){
     if(!isId(value))reject("INVALID","Invalid new " + prefix + " ID");
@@ -175,6 +189,7 @@ export const contentOperationDetails={
     example:{op:"setTopicCompletion",id:"map",topicId:"task",completed:true}},
 };
 export const operationFields = {
+  ...interactionFields,
   ...structureFields,
   table:[...contentOperationDetails.table.required,...contentOperationDetails.table.optional],
   fitTableRows:["id","group"],
@@ -236,6 +251,7 @@ function planSelectedFlow(editor:EditorSession, doc:BoardDocument, op:Record<str
 function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boolean,assetFiles?:ReadonlyMap<number,Uint8Array>) {
   const doc = editor.doc;
   if (!Array.isArray(input) || !input.length || input.length > 1000) reject("INVALID", "A batch requires 1–1000 operations");
+  const operationCount=input.length;
   const objects = new Map(Object.entries(doc.objects));
   const patches: Patch[] = [], assets: AssetPayload[] = [];
   let remainingBytes=MAX_TOTAL_ASSET_BYTES;
@@ -264,9 +280,16 @@ function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boole
     const op = record(raw), name = string(op.op, "op") as keyof typeof operationFields;
     if (!Object.hasOwn(operationFields, name)) reject("INVALID", "Unknown operation: " + name);
     keys(op, ["op", ...operationFields[name]]);
-    if(["update","remove","topic","cell","fitTableRows","moveTopic"].includes(name)||Object.hasOwn(structureFields,name)){
+    if(Object.hasOwn(interactionFields,name)||["update","remove","topic","cell","fitTableRows","moveTopic"].includes(name)||Object.hasOwn(structureFields,name)){
       const group=flowGroupOf(pendingGroups?stagedDocument():staged.doc,string(op.id,"object ID"));
       if(group!==op.group)reject("CONFLICT","Member edits require the current group ID: "+(group??"(none)"));
+    }
+    if(Object.hasOwn(interactionFields,name)){
+      if(!interactionPlan)reject("INVALID","Interaction tools have not loaded");
+      const current=stagedDocument(),hidden=editor.hiddenIdsFor(current);
+      const result=interactionPlan(current,op,put,id=>!!objectById(current,id)&&!hidden.has(id)&&!editor.isLocked(id));
+      results.push({index,op:name as keyof typeof interactionFields,...result});
+      return;
     }
     if(name==="groupObjects"||name==="ungroup"||name==="transformGroup"){
       const current=stagedDocument(),rows=current.flowGroups?.members??{},groupId=string(op.groupId,"group ID");
@@ -309,7 +332,7 @@ function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boole
       results.push({index,op:name,groupId,changedIds:[...changed.keys()]});return;
     }
     if(name==="setLocked"||name==="setGroupLocked"){
-      if(input.length!==1||typeof op.locked!=="boolean")reject("INVALID","Submit "+name+" alone with a boolean locked");
+      if(operationCount!==1||typeof op.locked!=="boolean")reject("INVALID","Submit "+name+" alone with a boolean locked");
       const group=name==="setGroupLocked"?string(op.groupId,"group ID"):undefined;
       if(group!==undefined&&!Object.hasOwn(doc.flowGroups?.members??{},group))reject("NOT_FOUND","Unknown group: "+group);
       const ids=group===undefined?selectedObjectIds(doc,op).ids:groupUnit(doc,group),next=new Set(doc.layerLocks?.ids);

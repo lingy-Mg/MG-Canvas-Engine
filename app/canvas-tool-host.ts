@@ -1,3 +1,4 @@
+import {loadInteractionCommands} from "../features/board-commands.ts";
 import {isRecord,objectById} from "../core/document.ts";
 import type {BoardObject} from "../core/document.ts";
 import {flowGroupOf} from "../core/flow-groups.ts";
@@ -234,6 +235,7 @@ export function createCanvasTools(h:Hooks):CanvasTools{
         const args=structuredClone(raw);
         validateToolInput(tool.inputSchema,args);
         if(!isRecord(args))reject("INVALID","Expected an object");
+        if(name==="canvas_edit"||name==="canvas_plan")await loadInteractionCommands(args.operations);
         let data:Record<string,unknown>;
         if(name==="canvas_read")data=read(h,args,live);
         else if(name==="canvas_view"||name==="canvas_snapshot"||name==="canvas_media"||name==="canvas_audit"||name==="canvas_plan"){

@@ -96,7 +96,7 @@ async function buildEditor(outfile,plugins=[],deferredImports=[]){
   const testInput=[...built,...inputs].find(path=>path.startsWith("tests/"));
   if(testInput)throw new Error("Production entry imports a test file: "+testInput);
   const imports=Object.values(editor.metafile.outputs).flatMap(file=>file.imports);
-  if(editor.outputFiles.length!==1||imports.length!==deferredImports.length||
+  if(editor.outputFiles.length!==1||new Set(imports.map(m=>m.path)).size!==deferredImports.length||
     imports.some(({path,kind,external})=>kind!=="dynamic-import"||!external||!deferredImports.includes(path))||
     !["react","react-dom"].every(name=>inputs.some(path=>path.startsWith(`node_modules/${name}/`)))){
     throw new Error("The editor must bundle React and React DOM with only the specified deferred imports: "+outfile);
@@ -107,7 +107,7 @@ const latex=await buildLatex(browserModuleOptions);
 await latex.write("dist/app/latex");
 const interactionEntry="./interactions.js";
 const deferInteractions={name:"defer-interactions",setup({onResolve}){
-  onResolve({filter:/^\.\/interaction-workbench\.ts$/},({kind})=>{
+  onResolve({filter:/^\.\/interaction-(workbench|commands)\.ts$/},({kind})=>{
     if(kind==="dynamic-import")return {path:interactionEntry,external:true};
   });
 }};
@@ -165,7 +165,7 @@ if(process.argv.includes("--desktop")){
     name:"desktop-export-modules",
     setup({onResolve}){
       onResolve({filter:/.*/},({kind,path})=>{
-        if(kind==="dynamic-import"&&path==="./interaction-workbench.ts")return {path:interactionEntry,external:true};
+        if(kind==="dynamic-import"&&(path==="./interaction-workbench.ts"||path==="./interaction-commands.ts"))return {path:interactionEntry,external:true};
         if(kind==="dynamic-import"&&Object.hasOwn(exportModules,path))return {path:`./${exportModules[path].file}`,external:true};
       });
     },

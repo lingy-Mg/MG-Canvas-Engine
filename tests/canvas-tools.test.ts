@@ -758,3 +758,22 @@ test("a replaced viewport cancels old page calls and in-flight edits and release
   assert.equal((await replacement.callTool("canvas_read",{},caller.signal)).structuredContent.code,"CANCELLED");
   newLife.abort();assert.equal(host.mgCanvasTools,undefined);
 });
+
+test("interaction tools query, preview and rebind stable slots in an atomic replayable batch",async()=>{
+  const b=board(),start=b.revision(),id="box";
+  const config={version:1,kind:"button",command:"set",field:"text",value:"完成",target:{id:"a"}};
+  await b.call("canvas_edit",batch(start,"create",[node("a"),node("b",250),node(id,500),{op:"configureInteraction",id,config}]));
+  const baseRevision=b.revision(),before=b.editor.doc;
+  const info=await b.call("canvas_plan",{baseRevision,operations:[{op:"inspectInteraction",id},{op:"previewInteraction",id}]});
+  assert.equal(info.results[0].slots.primary.id,"a");assert.equal(info.results[1].changes[0].to,"完成");
+  assert.equal(b.editor.doc,before);assert.equal(b.revision(),baseRevision);
+  const rebind={op:"rebindInteraction",id,slot:"primary",target:{id:"b"}};
+  await b.call("canvas_edit",batch(baseRevision,"bad",[rebind,{...rebind,slot:"action.missing"}]),"INVALID");
+  assert.equal(b.editor.doc,before);
+  const input=batch(baseRevision,"fire",[rebind,{op:"triggerInteraction",id},{op:"setInteractionEnabled",id,enabled:false}]);
+  await b.call("canvas_edit",input);await b.call("canvas_edit",input);
+  assert.equal(Reflect.get(b.editor.doc.objects.b,"label"),"完成");
+  assert.equal(Reflect.get(b.editor.doc.objects.a,"label"),"a");
+  assert(b.editor.doc.objects.box.interaction?.disabled);
+  b.editor.undo();assert.equal(b.editor.doc,before);
+});

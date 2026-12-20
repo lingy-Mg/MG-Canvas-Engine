@@ -70,6 +70,7 @@ test("every advertised disk example runs against its prerequisite objects and su
   await apply(["setLocked"],cards);
   const map=await apply(["mindmap","addTopic",{...details.addTopic.example,newId:"prep",text:"准备"},
     "moveTopic","topic","setBranchSide","setTopicCompletion","setMapLayout"]);
+  await apply([{op:"create",value:shapePreset("process",{x:0,y:0},"box")},"configureInteraction","inspectInteraction","previewInteraction","rebindInteraction","triggerInteraction","setInteractionEnabled"],map);
   await apply(["deleteTopic"],map);
   await apply(["flowchart"]);
   await apply(["table","fitTableRows"]);

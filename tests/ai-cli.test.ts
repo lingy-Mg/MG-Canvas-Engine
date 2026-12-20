@@ -550,3 +550,15 @@ test("project transfer fallback keeps immutable document, BOM input, encoding an
   const abort=new AbortController();abort.abort();
   await assert.rejects(readProjectForOpen(initial,abort.signal),{name:"AbortError"});
 });
+
+test("live interaction inspection and preview stay read-only and reject script execution",async()=>{
+  const {document,assets}=decodeProject(fixture("Interaction-Launch"));
+  const editor=new EditorSession(document,{offset:{x:0,y:0},zoom:1}),vault=new AssetVault(assets);
+  const live=createLiveCommands({editor,vault,epoch:"links",busy:()=>false,save:async()=>({diskRevision:"saved"})});
+  const baseRevision=live.status().revision,before=editor.doc;
+  const data=await live.request("apply",{baseRevision,operationId:"inspect",operations:[{op:"inspectInteraction",id:"complete"}]});
+  assert.equal(data.changed,false);
+  assert.equal((data.results as {script:boolean}[])[0].script,true);
+  await assert.rejects(live.request("apply",{baseRevision,operationId:"try",operations:[{op:"triggerInteraction",id:"complete"}]}),/脚本/);
+  assert.equal(editor.doc,before);assert.equal(live.status().revision,baseRevision);
+});

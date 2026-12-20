@@ -12,7 +12,7 @@ type EdgeOp={op:"edge";id:string;from:string;to:string;fromPort?:PortId;toPort?:
 export type CanvasEdit=NodeOp|EdgeOp|{op:"update";id:string;group?:string;fields:Record<string,unknown>}|{op:"remove";id:string;group?:string}|
   {op:"create"|"addImage"|"addAttachment";value:{id:string;kind:string};[field:string]:unknown}|
   {op:"groups"|"groupObjects"|"ungroup"|"transformGroup"|"setGroupLocked"|"setLocked"|"arrange"|"layoutFlow"|"order"|"theme";[field:string]:unknown}|
-  {op:"table"|"fitTableRows"|"card"|"mindmap"|"addTopic"|"deleteTopic"|"moveTopic"|"setMapLayout"|"setBranchSide"|"setTopicCompletion"|"addDownstream";id:string;[field:string]:unknown}|
+  {op:"configureInteraction"|"inspectInteraction"|"previewInteraction"|"rebindInteraction"|"triggerInteraction"|"setInteractionEnabled"|"table"|"fitTableRows"|"card"|"mindmap"|"addTopic"|"deleteTopic"|"moveTopic"|"setMapLayout"|"setBranchSide"|"setTopicCompletion"|"addDownstream";id:string;[field:string]:unknown}|
   {op:"topic";id:string;group?:string;topicId:string;fields:Record<string,unknown>}|{op:"cell";id:string;group?:string;row:number;col:number;text:string};
 function fail(index:number,id:string,message:string,code="INVALID"):never{
   const error=new CommandError(code,message+" ("+id+")");error.operationIndex=index;error.path="arguments.operations["+index+"]";throw error;

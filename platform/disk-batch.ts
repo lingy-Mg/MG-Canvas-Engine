@@ -1,5 +1,5 @@
 import type {BoardDocument} from "../core/document.ts";
-import {executeBatch,reject} from "../features/board-commands.ts";
+import {executeBatch,reject,loadInteractionCommands} from "../features/board-commands.ts";
 import {auditDocument,briefReview} from "../features/canvas-audit.ts";
 import {animatedAssetIds,AssetVault,type AssetPayload} from "../features/image-assets.ts";
 import {EditorSession} from "../session/editor.ts";
@@ -11,6 +11,7 @@ export async function runDiskBatch(document:BoardDocument,assets:readonly AssetP
   if(!Array.isArray(raw)||!raw.length||raw.length>1000)reject("INVALID","A batch requires 1–1000 operations");
   const editor=new EditorSession(document,{offset:{x:0,y:0},zoom:1}),vault=new AssetVault(assets);
   const {operations,assetFiles}=await readAssetOperations(raw,readFile);
+  await loadInteractionCommands(operations);
   const {changed,results}=executeBatch(editor,vault,operations,label,{assetFiles});
   return {editor,vault,changed,results};
 }

@@ -63,3 +63,11 @@
 - **Windows 文件与启动**。顶栏可改文件名。已有路径的工程停止编辑 5 秒后自动写回。设置的「工程与启动」可关闭默认开启的外部文件监听。外部写入后核对目标窗口和修订，有未保存内容时保留副本。后台预热、开机自动预热和托盘只管理进程，实时工具仍需可用的画板窗口。
 - **协作**。工作台「共享」可发起或加入，可选仅本机、局域网、路由器端口映射或手动 frp。核对成员名称和版本。邀请含地址和临时密钥，只交给指定成员。成员栏可跟随或指定主持，平移、缩放或 Esc 可退出跟随。共享翻页位置属于会话。磁盘编辑无法管理成员或发起共享。
 - **交付**。选区右键复制或导出 PNG、SVG，单图 Ctrl+C 可复制原图。CLI 区域 PNG 会包含区域里其他对象。整板可在工作台导出 PNG、离线只读 HTML 或 Markdown。Markdown 可能包含隐藏层和折叠分支。Windows 可将指定脑图导出 SVG、单页 PDF 或单张 PowerPoint。保留动态原件、附件下载、备注和可编辑性时一起交付工程。详见[交付核对](desktop.md#交付与复查工作台快照)。
+
+### 联动与任务控件
+
+磁盘批次和实时工具都能对已有对象操作。先 `inspectInteraction` 查询并校验一个入口，结果含 `slots`、`valid` 和 `issues`。主题入口同时提供 `id` 与 `topicId`，组内成员带 `group`。新建或替换普通控件使用 `configureInteraction` 和完整无脚本配置，如 `{"op":"configureInteraction","id":"box","config":{"version":1,"kind":"checkbox","target":{"id":"map","topicId":"task"},"field":"completed"}}`。
+
+- `previewInteraction` 计算普通控件影响，不写文档。可传字符串 `input`、日期范围的 `end` 及 `rules:true` 模拟普通自动动作。磁盘上使用临时副本或新输出文件。实时只读预演用 `canvas_plan`，保留完整结果。
+- `rebindInteraction` 的 `slot` 使用查询返回的 `primary`、`after`、`alias.名字` 或 `action.编号`。新 `target` 采用工程内稳定引用，表格轴键从已有绑定或 `bindingKeys` 读取。`setInteractionEnabled` 用布尔值 `enabled` 启停入口。
+- 需要实际触发普通控件时使用 `triggerInteraction`。磁盘仅写直接动作。实时写入用 `canvas_edit` 及原修订号、新操作编号，遵守当前会话的自动联动和权限。磁盘不执行脚本，实时工具不能授予脚本权限。表单、脚本试算和窗口切换使用界面。
