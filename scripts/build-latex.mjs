@@ -14,6 +14,9 @@ export const deferLatex={
 export function checkEditorInputs(inputs){
   if(inputs.some(path=>path.startsWith("node_modules/@mathjax/")||path.startsWith("node_modules/mhchemparser/")))
     throw Error("The editor entry must not include MathJax or extension dependencies");
+  if(inputs.some(path=>path.startsWith("app/interaction-")||
+      ["features/interaction-script.ts","features/interaction-edits.ts","features/task-dependencies.ts"].includes(path)))
+    throw Error("The editor entry must defer rule execution, Gantt, control UI and the script interpreter");
 }
 
 export async function buildLatex(options){

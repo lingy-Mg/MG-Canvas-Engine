@@ -85,9 +85,22 @@ test("bounded change rules reject cycles and conflicting destinations",()=>{
   const make=(id:string,other:string,value:string):BoardObject=>({...objects.box,id,interaction:{version:1,kind:"text",value:"0",
     effects:[{target:{id:other},field:"value",value}]}});
   const doc={...board,objects:{a:make("a","b","1"),b:make("b","a","2")},order:["a","b"]};
-  const rule=watchRules(doc)!;
-  assert.throws(()=>rule(doc,transactionFor(lookup(doc),[write("value","1",{id:"a"})])),/回路/);
+  assert.throws(()=>watchRules(doc),/回路/);
+  const loop={...board,objects:{...objects,box:{...objects.box,interaction:{...interaction,target:parent,
+    effects:[{target,field:"completed" as const,value:"false"}]}}}};
+  const guarded=watchRules(loop)!;
+  assert.throws(()=>guarded(loop,transactionFor(lookup(loop),[write("completed","true",parent)])),/回路|冲突/);
   assert.throws(()=>applyWrites(lookup(doc),Array(257).fill(write("text","a",{id:"b"}))));
+});
+
+test("enabled rules ignore invalidated definitions and cannot hang on cyclic native drafts",()=>{
+  const hook=watchRules(board)!;
+  const next={...board,objects:{...objects,box:{...objects.box,interaction:{...interaction,effects:[]}}}};
+  const tx=transactionFor(lookup(next),[write("completed","true")]);
+  assert.equal(hook(next,tx),tx);
+  const map=board.objects["map-a"] as MindMap;
+  const bad={...map,topics:{...map.topics,[target.topicId]:{...map.topics[target.topicId],childIds:[target.topicId]}}};
+  assert.throws(()=>hook(board,{label:"无效草稿",patches:[{op:"putObject",value:bad}]}),/循环/);
 });
 
 test("v9 is sparse, both project encodings, locked copies and clipboard retain explicit references",()=>{

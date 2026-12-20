@@ -169,7 +169,7 @@ function mount(host:Host){
     if(auto)startRules();
     bar.append(el("strong","交互中"),btn("控件列表",list),btn("甘特图",gantt),rules,btn("退出交互",stop,"primary"));
     document.body.append(bar);
-    const unsub=e.listen(()=>{if(e.generation!==generation)stop();});
+    const unsub=e.listen(()=>{if(e.generation!==generation||e.doc.schemaVersion!==9)stop();});
     const previous=canvas.style.cursor;canvas.style.cursor="pointer";
     let press:{ref:Reference;pointer:number;x:number;y:number;doc:typeof e.doc;cancelled:boolean}|undefined;
     function cancel(){
@@ -208,7 +208,8 @@ function mount(host:Host){
       if(event.pointerId===press?.pointer)cancel();
     },opts);
     canvas.addEventListener("dblclick",event=>{
-      if(host.hit(event as PointerEvent)?.id&&e.doc.objects[host.hit(event as PointerEvent)!.id]?.interaction){
+      const ref=host.hit(event as PointerEvent);
+      if(ref&&e.doc.objects[ref.id]?.interaction){
         event.preventDefault();event.stopImmediatePropagation();
       }
     },opts);

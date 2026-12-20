@@ -9,7 +9,7 @@ export const controlSource=(id:Id,c:Interaction):Reference=>c.target??{id};
 export const commandKind=(c:Interaction)=>c.command??(["button","hotspot","task","checkbox","switch"].includes(c.kind)?"toggle":"set");
 
 type Summary={done:number;total:number;percent:number;blocked:number};
-const summaries=new WeakMap<MindMap["topics"],Map<Id,Summary>>();
+let summaries:WeakMap<MindMap["topics"],Map<Id,Summary>>|undefined;
 function leaf(t:TaskRecord):Summary{
   return {done:t.completed?1:0,total:1,percent:t.completed?100:t.progress??0,blocked:!t.completed&&t.stage==="blocked"?1:0};
 }
@@ -17,18 +17,26 @@ function leaf(t:TaskRecord):Summary{
 export function taskSummary(map:MindMap,id:Id):Summary{
   const topic=map.topics[id];
   if(!topic.childIds.length)return leaf({...topic.work,completed:topic.completed});
+  summaries??=new WeakMap();
   let cache=summaries.get(map.topics);
   if(!cache)summaries.set(map.topics,cache=new Map());
-  const pending=[id];
+  const known=cache.get(id);
+  if(known)return known;
+  // A native batch may still be a draft, before structural validation.
+  const pending=[id],seen=new Set(pending);
   while(pending.length){
     const key=pending.at(-1)!;
     if(cache.has(key)){pending.pop();continue;}
     const row=map.topics[key];
+    if(!row||!Array.isArray(row.childIds))throw new Error("无法汇总无效主题");
     if(!row.childIds.length){
       cache.set(key,leaf({...row.work,completed:row.completed}));pending.pop();continue;
     }
     const start=pending.length;
-    for(const child of row.childIds)if(!cache.has(child))pending.push(child);
+    for(const child of row.childIds)if(!cache.has(child)){
+      if(seen.has(child))throw new Error("主题结构重复或存在循环");
+      seen.add(child);pending.push(child);
+    }
     if(pending.length!==start)continue;
     const sum={done:0,total:0,percent:0,blocked:0};
     for(const child of row.childIds){

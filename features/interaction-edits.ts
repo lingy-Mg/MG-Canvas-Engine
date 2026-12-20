@@ -192,6 +192,33 @@ type Rule={id:Id;ref:Reference;field:Field;config:Interaction;signature:string;e
 function signature(c:Interaction){
   return JSON.stringify([c.disabled,c.kind,c.field,c.target,c.effects]);
 }
+function dependencyKey(ref:Reference,field:Field){
+  const group=["completed","count","progress","status"].includes(field)?"completed":
+    ["date","endDate","duration"].includes(field)?"date":field;
+  return keyOf(ref)+"/"+group;
+}
+/** Only active automatic actions form edges. Bidirectional controls are one shared field. */
+function checkRuleGraph(index:Map<Id,Rule[]>){
+  const edges=new Map<string,Set<string>>(),incoming=new Map<string,number>();
+  for(const rules of index.values())for(const rule of rules){
+    const from=dependencyKey(rule.ref,rule.field);
+    if(!incoming.has(from))incoming.set(from,0);
+    let children=edges.get(from);
+    if(!children)edges.set(from,children=new Set());
+    for(const effect of rule.effects){
+      const to=dependencyKey(effect.target,effect.field);
+      if(children.has(to))continue;
+      children.add(to);incoming.set(to,(incoming.get(to)??0)+1);
+    }
+  }
+  const ready:string[]=[];
+  for(const [key,count] of incoming)if(!count)ready.push(key);
+  for(let i=0;i<ready.length;i++)for(const child of edges.get(ready[i])??[]){
+    const count=incoming.get(child)!-1;
+    incoming.set(child,count);if(!count)ready.push(child);
+  }
+  if(ready.length!==incoming.size)for(const [key,count] of incoming)if(count)fail("自动联动存在回路，请检查 "+key);
+}
 /** The snapshot includes only definitions that the user actually enabled. Changes require reactivation. */
 export function watchRules(doc:BoardDocument){
   const index=new Map<Id,Rule[]>();
@@ -205,6 +232,7 @@ export function watchRules(doc:BoardDocument){
     rows.push({id,ref,field,config:c,signature:signature(c),effects:c.effects});
   }
   if(!index.size)return;
+  checkRuleGraph(index);
   return (before:BoardDocument,transaction:Transaction,available:(id:Id)=>boolean=()=>true):Transaction=>{
     if(!transaction.patches.some(p=>p.op==="putObject"&&index.has(p.value.id)))return transaction;
     const draft=new Map<Id,BoardObject>(),removed=new Set<Id>(),base=lookup(before);
@@ -248,6 +276,13 @@ export function watchRules(doc:BoardDocument){
       if(!writes.length)break;
       for(const w of writes)seen.set(keyOf(w.target)+"/"+w.field,w.value);
       const updates=applyWrites(get,writes);
+      for(const id of executed){
+        const c=get(id)?.interaction;
+        if(!c)continue;
+        const ref=controlSource(id,c),field=controlField(c);
+        if(updates.has(ref.id)&&readField(get,ref,field)!==readField(key=>updates.get(key)??get(key),ref,field))
+          fail("联动回路或上下级任务冲突 · "+id);
+      }
       dirty=new Set(updates.keys());
       for(const [id,value] of updates){draft.set(id,value);affected.add(id);}
     }

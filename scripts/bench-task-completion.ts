@@ -33,6 +33,8 @@ function board(n:number,other:number,fold:boolean,controls:number):BoardDocument
 
 const count=Number(process.argv[2]??60);
 const controls=Number(process.argv[3]??0);
+const paired=process.argv[4]==="paired";
+assert(!paired||controls>0,"paired mode needs controls");
 assert(Number.isInteger(controls)&&controls>=0&&controls<=10000);
 assert(Number.isInteger(count)&&count>0);
 console.log("Node",process.version,"milliseconds [p50, p95], samples",count,"excluding drawing and I/O");
@@ -41,13 +43,17 @@ for(const [n,other,fold] of [[100,0,false],[1000,0,false],[5000,0,false],[5000,0
   let state=createHistory(board(n,other,fold,controls));
   const rules=controls?watchRules(state.doc):undefined;
   const scene=new SceneProjection(state.doc);
-  const rows:Record<string,number[]>={plan:[],dispatch:[],project:[],total:[]};
+  const timings=():Record<string,number[]>=>({plan:[],dispatch:[],project:[],total:[]});
+  const linked=timings(),native=timings();
   const id="t"+(n-1);
-  for(let i=0;i<count+10;i++){
+  // ABBA alternates both input paths on the same snapshot stream with identical downstream writes.
+  for(let i=0;i<(count+10)*(paired?2:1);i++){
     const map=state.doc.objects.tasks as MindMap,done=i%2===0;
+    const viaControl=controls>0&&(!paired||i%4===0||i%4===3);
     const a=performance.now();
-    const tx=rules?rules(state.doc,transactionFor(lookup(state.doc),controlWrites(lookup(state.doc),"control-0"))):
+    const input=viaControl?transactionFor(lookup(state.doc),controlWrites(lookup(state.doc),"control-0")):
       {label:"完成",patches:[{op:"putObject" as const,value:withTopicCompletion(map,map.topics[id],done)}]};
+    const tx=rules?rules(state.doc,input):input;
     const b=performance.now();
     const edit=dispatch(state,tx);
     const c=performance.now();
@@ -57,9 +63,14 @@ for(const [n,other,fold] of [[100,0,false],[1000,0,false],[5000,0,false],[5000,0
     assert.equal(edit.state.revision,state.revision+1);
     assert.equal(completedTopicIds(edit.state.doc.objects.tasks as MindMap).has(id),done);
     state=edit.state;
-    if(i>=10){
+    if(i>=(paired?20:10)){
+      const rows=viaControl?linked:native;
       rows.plan.push(b-a);rows.dispatch.push(c-b);rows.project.push(d-c);rows.total.push(d-a);
     }
   }
-  console.log(JSON.stringify({topics:n,other,fold,controls,stats:Object.fromEntries(Object.entries(rows).map(([k,v])=>[k,stats(v)]))}));
+  for(const [source,rows] of [["native",native],["control",linked]] as const){
+    if(!rows.total.length)continue;
+    assert.equal(rows.total.length,count);
+    console.log(JSON.stringify({topics:n,other,fold,controls,source,stats:Object.fromEntries(Object.entries(rows).map(([k,v])=>[k,stats(v)]))}));
+  }
 }
