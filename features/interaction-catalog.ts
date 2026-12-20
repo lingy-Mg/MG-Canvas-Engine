@@ -37,6 +37,14 @@ export const catalog={
   "table.cell":spec("@表格,行号,列号","取格子，行列从 1 开始","ref"),
   "table.find":spec("@列,内容","按唯一值查找行","ref"),
   "table.sort":spec("@列,方向,保留表头?","整行排序 asc 或 desc"),
+  "table.bind":spec("@单元格,@任务,字段,双向?","绑定单元格与任务字段"),
+  "table.unbind":spec("@单元格,还原?","解除绑定，可还原原文"),
+  "table.tasks":spec("@起始格,@父主题,末行?","按标题列生成缺少的子任务"),
+  "table.nodes":spec("@起始格,x,y,末行?","按标题列生成缺少的流程节点"),
+  "table.records":spec("@单元格,@父主题","追加缺少的任务行"),
+  "table.map":spec("@起始格,标题列号,字段,双向?,末行?","沿用标题列绑定的任务"),
+  "table.match":spec("@起始格,@父主题,标题列号,字段,双向?,末行?","按唯一标题匹配子任务"),
+  "tree.bind":spec("@树型单元格,字段,双向?","按树型表格列绑定末级任务"),
   "table.fit":spec("@表格","适应内容"),
   "column.insert":spec("@表格,列号","插入列","ref"),
   "column.append":spec("@表格","追加一列","ref"),
@@ -65,3 +73,6 @@ export type Operation=keyof typeof catalog;
 export const operation=(key:string)=>Object.hasOwn(catalog,key)?catalog[key as Operation]:undefined;
 export const usesOperations=(code:string)=>/\b[a-zA-Z]\w*\s*\.\s*[a-zA-Z]\w*\s*\(/.test(code)&&
   [...code.matchAll(/\b([a-zA-Z]\w*)\s*\.\s*([a-zA-Z]\w*)\s*\(/g)].some(([,a,b])=>operation(a+"."+b));
+
+export const isCreation=(name:Operation)=>name.endsWith(".create")||name==="element.duplicate"||name==="table.append"||name==="column.append";
+export const isQuery=(name:Operation)=>catalog[name].result==="value"||["table.cell","table.column","table.row","row.cell","range.between","table.find"].includes(name);

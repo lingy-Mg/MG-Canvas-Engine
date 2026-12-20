@@ -10,6 +10,7 @@ import {editInputs} from "./interaction-input.ts";
 import {impacts,transactionFor,controlWrites,lookup,watchRules} from "../features/interaction-edits.ts";
 import type {Activity,Write} from "../features/interaction-edits.ts";
 import {manage} from "./interaction-manager.ts";
+import {tableLinks} from "./interaction-table-links.ts";
 import {configure} from "./interaction-config.ts";
 import {openGantt} from "./interaction-gantt.ts";
 import {authorizeScripts,evaluateScript} from "./interaction-runner.ts";
@@ -78,6 +79,7 @@ function mount(host:Host){
     const doc=e.doc,id=ownerId(key),c=getEntry(doc,key);
     try{
       if(!c||!available(id)||c.disabled)throw new Error("控件未启用、已锁定或隐藏");
+      if(c.links&&!c.command){stop();tableLinks(host,enable,c.links[0]?.cell);return;}
       if(["progress","display"].includes(c.kind))return;
       const get=lookup(doc);
       if(!enabled(get,id,c)||c.settings?.readOnly)throw new Error("控件只读或条件不满足");
@@ -219,7 +221,7 @@ function mount(host:Host){
           check.checked=chosen.has(id);check.setAttribute("aria-label","授权 "+id);
           check.onchange=()=>{if(check.checked)chosen.add(id);else chosen.delete(id);count();};
           detail.append(el("summary",(readField(lookup(doc),{id:ownerId(id),topicId:topicOf(id)},"text")||id).slice(0,48)+" · "+names[controlField(c)]),
-            el("pre",c.script),el("pre",JSON.stringify({target:c.target,...c.aliases,param:c.parameters},null,2)));
+            el("pre",c.script),el("pre",JSON.stringify({target:c.target,...c.aliases,param:c.parameters,retain:c.retain,outputs:c.outputs},null,2)));
           rows.append(row(check,detail));
         }
       }
@@ -338,7 +340,9 @@ function mount(host:Host){
     },opts);
     function clicked(ref:Reference){
       const c=e.doc.objects[ref.id]?.interaction;
-      return entry(c,ref.topicId)??entry(c);
+      const found=entry(c,ref.topicId)??entry(c);
+      // A binding by itself must leave native table and topic editing available.
+      return found?.links&&!found.command?undefined:found;
     }
     canvas.addEventListener("pointerdown",event=>{
       if(press){press.cancelled=true;event.stopImmediatePropagation();return;}

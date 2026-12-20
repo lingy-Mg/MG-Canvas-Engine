@@ -7,8 +7,8 @@ import {decodeProject,encodeProject} from "../platform/project.ts";
 import {encodeProjectArchive,readProjectInput} from "../platform/project-archive.ts";
 import {planBoardOperations} from "../features/board-commands.ts";
 import {compileScript} from "../features/interaction-script.ts";
-import {contextFor} from "../features/interaction-programs.ts";
-import {lookup} from "../features/interaction-edits.ts";
+import {activateProgram,contextFor} from "../features/interaction-programs.ts";
+import {transactionFor,watchRules,lookup} from "../features/interaction-edits.ts";
 import {planCommands} from "../features/interaction-planner.ts";
 import type {Interaction} from "../core/interactions.ts";
 
@@ -122,4 +122,41 @@ test("bad operations fail closed in a private draft",()=>{
     assert.throws(()=>plan(e),undefined,script);
     assert.equal(e.doc,before);
   }
+});
+
+test("automatic scripts create once under explicit activation, and only reuse their named result",()=>{
+  const e=demo();
+  configure(e,'let badge = shape.create("状态", 40, 20)\ncontent.set(badge, event.value)',{
+    command:"set",trigger:"change",kind:"display",field:"status",target:task,retain:"reuse"});
+  const c=e.doc.objects.handover.interaction!;
+  const program=compileScript(c.script!,contextFor(c,lookup(e.doc)),true);
+  const programs=new Map([["handover",activateProgram(c,program)]]);
+  const rule=watchRules(e.doc,programs)!;
+  e.prepareInteraction=tx=>rule(e.doc,tx,id=>!!e.doc.objects[id]);
+  const fire=(value:string)=>e.commitEdit(transactionFor(lookup(e.doc),[{target:task,field:"status",value}]),e.generation);
+  const before=e.doc;
+  assert.ok(fire("done"));
+  const id=e.doc.objects.handover.interaction!.outputs!.badge.id;
+  const result=()=>e.doc.objects[id] as {label:string};
+  assert.equal(result().label,"done");
+  assert.ok(fire("blocked"));
+  assert.equal(result().label,"blocked");
+  assert.equal(e.doc.order.length,before.order.length+1);
+  e.undo();e.undo();assert.equal(e.doc,before);
+  assert.throws(()=>activateProgram({...c,retain:undefined},program),/复用/);
+  const removed=compileScript("element.remove(source)",contextFor(c,lookup(e.doc)),true);
+  assert.throws(()=>activateProgram(c,removed),/命名/);
+});
+test("script records, column mappings and field writes remain in the same document transaction",()=>{
+  const e=demo();
+  configure(e,`let first = table.cell(grid, 1, 1)
+table.records(first, root)
+let status = table.cell(grid, 2, 2)
+table.map(status, 1, "status", true)`,{aliases:{grid,root:{id:"project",topicId:"root"}}});
+  const before=e.doc;
+  plan(e).commit();
+  const report=e.doc.objects.report;
+  assert.ok(report.kind==="table");
+  assert.equal(report.interaction?.links?.length,(report.cells.length-1)*2);
+  e.undo();assert.equal(e.doc,before);
 });

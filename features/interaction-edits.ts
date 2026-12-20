@@ -307,11 +307,14 @@ export function validateValue(c:Interaction,value:string,list:readonly string[],
   }
 }
 
+import {TaskLinks} from "./interaction-links.ts";
+import {contextFor,scalar} from "./interaction-programs.ts";
+import {planCommands} from "./interaction-planner.ts";
 import type {Activation} from "./interaction-programs.ts";
 export type Activity={id:Id;field:Field;count:number;elapsed:number};
 type Rule={program?:Activation;id:Id;key:string;ref:Reference;field:Field;config:Interaction;signature:string;effects:NonNullable<Interaction["effects"]>};
 function signature(c:Interaction){
-  return JSON.stringify([c.disabled,c.kind,c.field,c.target,c.effects,c.script,c.aliases,c.trigger,c.parameters,c.template,c.settings,c.command]);
+  return JSON.stringify([c.version,c.retain,c.disabled,c.kind,c.field,c.target,c.effects,c.script,c.aliases,c.trigger,c.parameters,c.template,c.settings,c.command]);
 }
 function dependencyKey(ref:Reference,field:Field){
   const group=["completed","count","progress","status"].includes(field)?"completed":
@@ -355,9 +358,11 @@ function checkRuleGraph(index:Map<Id,Rule[]>){
 /** The snapshot includes only definitions that the user actually enabled. Changes require reactivation. */
 export function watchRules(doc:BoardDocument,programs?:ReadonlyMap<Id,Activation>){
   const index=new Map<Id,Rule[]>(),dependencies=new Dependencies<Rule>();
+  let links:TaskLinks|undefined;
   for(const [key,c] of entries(doc)){
     const id=ownerId(key),program=programs?.get(key);
     if(!c||c.disabled)continue;
+    if(c.links)(links??=new TaskLinks()).add(c);
     const effects=c.effects?.filter(a=>!a.click);
     if(!effects?.length&&!program)continue;
     if(program&&(program.config!==c||c.trigger!=="change"))fail("脚本配置已更新，请重新启用");
@@ -368,10 +373,10 @@ export function watchRules(doc:BoardDocument,programs?:ReadonlyMap<Id,Activation
     const rule={id,key,ref,field,config:c,signature:signature(c),effects:effects??[],program};
     rows.push(rule);dependencies.track(rule,ref,field);
   }
-  if(!index.size)return;
+  if(!index.size&&!links)return;
   checkRuleGraph(index);
   return (before:BoardDocument,transaction:Transaction,available:(id:Id)=>boolean=()=>true,trace?:(info:Activity,writes:readonly Write[])=>void):Transaction=>{
-    if(!transaction.patches.some(p=>p.op==="putObject"&&index.has(p.value.id)))return transaction;
+    if(!transaction.patches.some(p=>p.op==="putObject"&&(index.has(p.value.id)||links?.has(p.value.id))))return transaction;
     const draft=new Map<Id,BoardObject>(),removed=new Set<Id>(),base=lookup(before);
     for(const patch of transaction.patches){
       if(patch.op==="putObject")draft.set(patch.value.id,patch.value);
@@ -381,10 +386,20 @@ export function watchRules(doc:BoardDocument,programs?:ReadonlyMap<Id,Activation
     let dirty=new Set(draft.keys());
     const executed=new Set<Id>(),affected=new Set<Id>(),seen=new Map<string,string>();
     const budget=new Set(initiatingWrites.get(transaction)?.map(writeKey));
-    let work=0,cost=0;
+    let work=0,cost=0,structures=0,scanned=0,extra=0;
     for(let depth=0;dirty.size;depth++){
       if(depth>16)fail("联动层数超过 16");
       const writes:Write[]=[];
+      links?.sync(dirty,base,get,available,batch=>{
+        for(const w of batch){
+          const key=writeKey(w);
+          if(seen.has(key)&&seen.get(key)!==w.value)fail("表格联动回路或冲突");
+          budget.add(key);seen.set(key,w.value);
+        }
+        if(budget.size+extra>256)fail("整次联动写入超过 256 个字段上限");
+        for(const [id,value] of applyWrites(get,batch)){draft.set(id,value);affected.add(id);dirty.add(id);}
+        trace?.({id:batch[0].target.id,field:batch[0].field,count:batch.length,elapsed:0},batch);
+      });
       const candidates:Rule[]=[],pending=new Map<string,string>();
       for(const id of dirty)dependencies.changes(id,base,get,rule=>{
         if(!executed.has(rule.key))candidates.push(rule);
@@ -406,14 +421,31 @@ export function watchRules(doc:BoardDocument,programs?:ReadonlyMap<Id,Activation
         if(!available(rule.id)||!available(id))fail("规则来源已锁定或隐藏 · "+rule.id+" → "+id);
         const start=trace?performance.now():0;
         if(rule.program&&(cost+=rule.program.cost)>8192)fail("单次自动脚本执行预算不足");
-        const actions=rule.program?.evaluate(get,available,field,old,next)??[];
+        let actions:Write[];
+        if(rule.program?.extended){
+          const inputs=contextFor(c,get);
+          inputs.event={field,old:scalar(field,old),value:scalar(field,next)};
+          const planned=planCommands(before,rule.key,c,rule.program.extended,available,(tx,ops)=>{
+            if(ops.length)throw new Error("该结构修改需要手动确认");
+            return tx;
+          },inputs,true,get,true);
+          structures+=planned.units;scanned+=planned.reads;extra+=planned.fields-planned.writes.length;
+          if(structures>8||scanned>10000||budget.size+extra>256)fail("自动结构操作超过本次预算");
+          for(const p of planned.tx.patches){
+            if(p.op!=="putObject")throw new Error("只能自动创建或写入");
+            const item=p.value;
+            if(removed.has(item.id))fail("不能恢复已删除的元素");
+            draft.set(item.id,item);affected.add(item.id);
+          }
+          actions=planned.writes;
+        }else actions=rule.program?.evaluate(get,available,field,old,next)??[];
         for(const effect of rule.effects){
           const w=effectWrite(effect,old,next,get,c,available);
           if(w)actions.push(w);
         }
         let count=0;
         for(const {target,field,value} of actions){
-          if(!available(target.id))fail("联动目标已锁定或隐藏 · "+rule.id+" → "+target.id+"."+field);
+          if(!available(target.id)&&!(affected.has(target.id)&&!base(target.id)))fail("联动目标已锁定或隐藏 · "+rule.id+" → "+target.id+"."+field);
           const key=keyOf(target)+"/"+field;
           const current=readField(get,target,field);
           const obj=get(target.id);
@@ -424,9 +456,9 @@ export function watchRules(doc:BoardDocument,programs?:ReadonlyMap<Id,Activation
             continue;
           }
           if(current===value&&!reopen)continue;
-          if(seen.has(key)||current!==readField(base,target,field))fail("联动回路或冲突 · "+target.id+" · "+field);
+          if(seen.has(key)||current!==readField(base,target,field)&&!(rule.program?.extended&&readField(base,target,field)===undefined))fail("联动回路或冲突 · "+target.id+" · "+field);
           budget.add(key);
-          if(budget.size>256)fail("整次联动写入超过 256 个字段上限");
+          if(budget.size+extra>256)fail("整次联动写入超过 256 个字段上限");
           pending.set(key,value);
           count++;writes.push({target,field,value});
         }

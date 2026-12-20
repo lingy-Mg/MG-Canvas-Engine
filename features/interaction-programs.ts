@@ -4,6 +4,7 @@ import {readField} from "./interaction-values.ts";
 import type {Lookup} from "./interaction-values.ts";
 import {runProgram} from "./interaction-script.ts";
 import type {Program,Inputs,Scalar,Intent} from "./interaction-script.ts";
+import {isCreation,isQuery} from "./interaction-catalog.ts";
 import type {Write} from "./interaction-edits.ts";
 
 export const bindingsOf=(c:Interaction):Record<string,Reference>=>({...c.aliases,...(c.target?{target:c.target}:{})});
@@ -52,7 +53,18 @@ export function resolveWrites(items:Intent[],bindings:Record<string,Reference>,i
 }
 export function activateProgram(c:Interaction,program:Program){
   const bindings=bindingsOf(c);
-  const outputs=program.outputs.map(({alias,field})=>{
+  if(c.version===2&&c.trigger){
+    function verify(steps:Program["steps"]){
+      for(const step of steps){
+        if(step.op==="if"){verify(step.yes);verify(step.no);}
+        if(step.op==="command"&&!isQuery(step.name)&&
+          (!isCreation(step.name)||!step.out||c.retain!=="reuse"||step.name==="group.create"))
+          throw new Error("自动结构命令必须命名且选择复用结果 · "+step.name);
+      }
+    }
+    verify(program.steps);
+  }
+  const outputs=program.outputs.filter(o=>c.version!==2||Object.hasOwn(bindings,o.alias)).map(({alias,field})=>{
     if(!Object.hasOwn(bindings,alias)||!fields.includes(field))throw new Error("自动脚本输出目标无效");
     return {target:bindings[alias],field};
   });
@@ -73,6 +85,6 @@ export function activateProgram(c:Interaction,program:Program){
     }
     return resolveWrites(runProgram(program,inputs),bindings);
   }
-  return {outputs,evaluate,cost:program.cost,config:c};
+  return {outputs,evaluate,cost:program.cost,config:c,extended:c.version===2?program:undefined};
 }
 export type Activation=ReturnType<typeof activateProgram>;

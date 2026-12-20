@@ -407,7 +407,8 @@ function validateStructure(input: unknown,owned=false): readonly ValidationIssue
         add(path+".interaction","控件或联动配置无效");
       else{
         if(interaction.version===2)extendedScripts=true;
-        if(interaction.links&&(raw.kind!=="table"||interaction.links.some(link=>link.cell.id!==id)))add(path,"绑定单元格应属于当前表格");
+        if(interaction.links&&interaction.links.some(({cell})=>cell.id!==id||(cell.columnId?raw.kind!=="mindmap":raw.kind!=="table")))
+          add(path,"绑定单元格应属于当前表格");
         if(interaction.script)scriptBytes+=new TextEncoder().encode(interaction.script).length;
         if(interaction.hotspots){
           if(raw.kind!=="mindmap")add(path+".interaction","多个主题动作只能用于脑图");

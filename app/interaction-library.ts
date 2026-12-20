@@ -5,7 +5,8 @@ import type {Interaction} from "../core/interactions.ts";
 import {lookup,controlWrites,impacts,transactionFor} from "../features/interaction-edits.ts";
 import {btn,choose,dialog,el,input,kinds,labelled,row} from "./interaction-ui.ts";
 import type {Host} from "./interaction-ui.ts";
-import {authorizeScripts,evaluateScript} from "./interaction-runner.ts";
+import {planCommands} from "../features/interaction-planner.ts";
+import {authorizeScripts,evaluateScript,compileExtended} from "./interaction-runner.ts";
 
 /** Only ever opened on explicit request. Instances are complete without this local catalog. */
 export function templates(host:Host,ids:string[],use?:(seed:Interaction)=>void,done?:()=>void){
@@ -75,6 +76,15 @@ export function templates(host:Host,ids:string[],use?:(seed:Interaction)=>void,d
                   if(!c.script&&(!["button","hotspot","checkbox","task","switch"].includes(c.kind)||
                       ["gantt","focus","outline","filter","child","locate"].includes(c.command??"")))
                     throw new Error("仅校验配置，实际输入或窗口操作请在控件内试用");
+                  if(c.script&&c.version===2){
+                    const program=await compileExtended(c,get,d.signal);
+                    if(doc!==e.doc||d.signal.aborted)return;
+                    const staged=planCommands(doc,ids[i],c,program,available,host.native,undefined,!!c.trigger);
+                    const plan=e.prepareConfirmation(staged.tx);
+                    results.append(el("p",ids[i]+" · 新增 "+plan.change.added.length+" · 修改 "+plan.change.updated.length+" · 移除 "+plan.change.removed.length),
+                      el("pre",staged.details.join("\n")));
+                    continue;
+                  }
                   const writes=c.script?await evaluateScript(c,get,available,d.signal):controlWrites(get,id,undefined,undefined,undefined,c);
                   if(writes.some(w=>!available(w.target.id)))throw new Error("写入目标已锁定或隐藏");
                   const plan=transactionFor(get,writes);

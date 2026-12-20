@@ -23,6 +23,7 @@ const commands={complete:"完成任务",reopen:"重开任务",toggle:"切换完�
   replace:"替换文字",cycle:"下一选项",reset:"恢复默认值",milestone:"设为里程碑",locate:"定位目标",outline:"切换至主题大纲",focus:"聚焦输入控件",filter:"打开并筛选甘特图",gantt:"打开甘特图",child:"新增子任务",add:"数值增加",shift:"平移天数",clear:"清空",script:"运行脚本…"};
 const toggle=(node:HTMLElement,visible:boolean)=>{node.hidden=!visible;};
 type Options={host:Host;request:Request;enable:(auto:boolean)=>void;gantt:()=>void;run:(id:string,preview?:boolean)=>void;newTask?:boolean;seed?:Interaction;list:()=>void};
+import {tableLinks} from "./interaction-table-links.ts";
 export function configure(optionsIn:Options){
   const {host,request,enable,gantt,run,newTask,seed,list:manage}=optionsIn;
   const e=host.editor,doc=e.doc,generation=e.generation;
@@ -227,7 +228,7 @@ export function configure(optionsIn:Options){
   render();
   const auto=input("","checkbox");auto.checked=false;
   const consent=row(auto,el("span","本次启用画板自动联动"));
-  const total=Array.from(entries(doc)).filter(([,c])=>c.effects?.length||c.trigger).length;
+  const total=Array.from(entries(doc)).filter(([,c])=>c.effects?.length||c.trigger||c.links).length;
   consent.title="响应画板上已保存的字段变化规则，关闭交互模式即暂停";
   d.body.append(consent);
   if(total)consent.append(el("small","已有 "+total+" 个控件包含自动动作"));
@@ -235,7 +236,10 @@ export function configure(optionsIn:Options){
     if((onlyHotspot&&value.kind!=="hotspot")||!item&&value.kind==="hotspot")return d.error("请在兼容的元素上套用此模板");
     d.close();configure({...optionsIn,seed:value});
   },d.close));
-  d.body.append(row(btn("管理联动",()=>{d.close();manage();}),library,
+  d.body.append(row(btn("管理联动",()=>{d.close();manage();}),btn("表格绑定",()=>{
+    const origin=list.find(t=>t.ref.id===request.id&&(t.ref.row!==undefined||t.tree&&t.ref.topicId===request.topicId))?.ref;
+    d.close();tableLinks(host,enable,origin);
+  }),library,
     el("small",existing?.template?existing.template.name+" · v"+existing.template.version:"")));
   const saved=savedConfig?btn("试用已保存控件",()=>{d.close();run(key);}):undefined;
   if(saved)d.body.append(row(saved,btn("预演已保存控件",()=>{d.close();run(key,true);}),btn("解除联动",()=>{

@@ -131,11 +131,16 @@ export function validatedOrganization(doc:BoardDocument,patch:Extract<Patch,{op:
 
 /** Only share rows owned by the last immutable snapshot. New rows, including
  * caller-frozen ones, still need a defensive copy and full document validation. */
-function copyTable(previous:TableObject,value:TableObject):TableObject{
+function copyTable(previous:TableObject&BoardObject,value:TableObject&BoardObject,unchangedMeta=false):TableObject{
   const {cells,...fields}=value;
   const owned=new Set(previous.cells);
   const rows=cells===previous.cells?cells:Object.freeze(Array.from(cells,row=>
     owned.has(row)?row:freezeData(structuredClone(row))));
+  if(unchangedMeta)return Object.freeze({...previous,cells:rows});
+  if(value.interaction&&value.interaction===previous.interaction){
+    const {interaction,...rest}=fields;
+    return Object.freeze({...freezeData(structuredClone(rest)),interaction,cells:rows});
+  }
   return Object.freeze({...freezeData(structuredClone(fields)),cells:rows});
 }
 
@@ -282,6 +287,22 @@ function taskDispatch(state:History,transaction:Transaction):HistoryResult|undef
     const input=patch.value,id=input.id,prior=objectById(doc,id);
     if(!prior||seen.has(id))return;
     seen.add(id);
+    if(input.kind==="table"&&prior.kind==="table"){
+      const {cells,...meta}=input,{cells:old,...priorMeta}=prior;
+      if(!Array.isArray(cells)||cells.length!==old.length||Object.keys(meta).length!==Object.keys(priorMeta).length||
+        !Object.keys(meta).every(key=>has(priorMeta,key)&&Reflect.get(meta,key)===Reflect.get(priorMeta,key)))return;
+      // Only immutable rows of this exact document are trusted. Axis or binding
+      // changes, unlike a text edit, need the full reference stabilization pass.
+      let changed=false;
+      for(let i=0;i<cells.length;i++){
+        const row=cells[i];
+        if(row===old[i])continue;
+        if(!validTableCells([row])||row.length!==old[i].length)return;
+        if(!equal(row,old[i]))changed=true;
+      }
+      if(changed)edits.push(copyTable(prior,input,true));
+      continue;
+    }
     if(input.kind==="mindmap"&&prior.kind==="mindmap"){
       const map=taskEdit(prior,input,doc.schemaVersion>=9);
       if(!map)return;

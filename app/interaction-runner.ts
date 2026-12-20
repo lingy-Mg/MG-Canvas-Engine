@@ -52,8 +52,8 @@ export async function authorizeScripts(items:[string,Interaction][],get:Lookup,s
   const slots=items.map(([,c])=>{
     const inputs=contextFor(c,get);
     for(const row of Object.values(inputs))for(const key of Object.keys(row))row[key]=null;
-    const source=c.script!,key=JSON.stringify([source,inputs]);
-    if(!indices.has(key)){indices.set(key,jobs.length);jobs.push({source,inputs});}
+    const source=c.script!,extended=c.version===2,key=JSON.stringify([source,inputs,extended]);
+    if(!indices.has(key)){indices.set(key,jobs.length);jobs.push({source,inputs,extended});}
     return indices.get(key)!;
   });
   const {plans}=await request({programs:jobs},signal);

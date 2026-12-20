@@ -70,12 +70,12 @@ export function validInteraction(x:unknown):x is Interaction{
     if("links" in x){
       const links=x.links;
       if(x.kind!=="hotspot"||x.sourceTopic||!Array.isArray(links)||links.length>10000||!links.length||
-        !links.every(l=>row(l,["cell","task","field","both","labels","original"])&&reference(l.cell)&&l.cell.row!==undefined&&
+        !links.every(l=>row(l,["cell","task","field","both","labels","original"])&&reference(l.cell)&&(l.cell.row!==undefined||!!l.cell.columnId)&&
           reference(l.task)&&l.task.row===undefined&&!l.task.columnId&&listed(mappedFields,l.field)&&
           (!("both" in l)||l.both===true)&&(!("original" in l)||string(l.original))&&
           (!("labels" in l)||Array.isArray(l.labels)&&l.labels.length===(l.field==="completed"?2:l.field==="status"?4:0)&&
             new Set(l.labels).size===l.labels.length&&l.labels.every(s=>string(s,80)&&s.length>0)))||
-          new Set(links.map(l=>l.cell.row+"/"+l.cell.col)).size!==links.length)return false;
+          new Set(links.map(l=>l.cell.columnId?l.cell.topicId+"/"+l.cell.treeRoot+"/"+l.cell.columnId:l.cell.row+"/"+l.cell.col)).size!==links.length)return false;
     }
     if("retain" in x&&(!x.script||x.retain!=="reuse"&&x.retain!=="stop"))return false;
     if("outputs" in x&&(!x.retain||!x.outputs||typeof x.outputs!=="object"||Array.isArray(x.outputs)||
@@ -132,7 +132,10 @@ export function mapReferences(value:Interaction,remap:(ref:Reference,field?:Fiel
   const update=(ref:Reference,field?:Field,name?:string)=>{const next=remap(ref,field,value,name);if(ref!==next)changed=true;return next;};
   const next={...value,...(value.target?{target:update(value.target,value.kind==="gantt"||value.command==="gantt"||value.command==="filter"?"date":
       value.command==="complete"||value.command==="reopen"?"completed":value.field??"text","target")}:{}),
-    ...(value.links?{links:value.links.map(l=>({...l,cell:update(l.cell,"text"),task:update(l.task,"completed")}))}:{}),
+    ...(value.links?{links:value.links.map(l=>{
+      const cell=update(l.cell,"text"),task=update(l.task,"completed");
+      return cell===l.cell&&task===l.task?l:{...l,cell,task};
+    })}:{}),
     ...(value.outputs?{outputs:Object.fromEntries(Object.entries(value.outputs).map(([key,r])=>[key,update(r,"text")]))}:{}),
     ...(value.task?.after?{task:{...value.task,after:update(value.task.after,"date")}}:{}),
     ...(value.aliases?{aliases:Object.fromEntries(Object.entries(value.aliases).map(([key,r])=>[key,update(r,undefined,key)]))}:{}),

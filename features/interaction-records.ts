@@ -1,0 +1,138 @@
+import type {BoardObject} from "../core/document.ts";
+import type {CellLink,Reference} from "../core/interactions.ts";
+import {allocateId} from "../core/id.ts";
+import {address,bindCell} from "../core/binding-keys.ts";
+import {referenceKey} from "./interaction-dependencies.ts";
+import {readField} from "./interaction-values.ts";
+import type {Lookup} from "./interaction-values.ts";
+import {mapping,parseCell,display,withMappings} from "./interaction-links.ts";
+import type {MappedField} from "./interaction-links.ts";
+import {applyWrites} from "./interaction-edits.ts";
+import type {Write} from "./interaction-edits.ts";
+import {planTopicAddition,withTopicInput} from "./mindmap.ts";
+import {shapePreset,withFlowNodeLabel} from "./flow.ts";
+import {editTableAxis} from "./table.ts";
+
+export type LinkMode="both"|"read"|"import"|"export"|"push";
+export type RecordRequest={cell:Reference;task?:Reference;field:MappedField;labels?:readonly string[];
+  action:"bind"|"tasks"|"records"|"nodes"|"match"|"column"|"tree"|"unlink"|"restore"|"refresh";
+  mode:LinkMode;keyCol?:number;end?:number;x?:number;y?:number};
+const bad=(message:string):never=>{throw new Error(message);};
+export function planRecords(base:Lookup,available:(id:string)=>boolean,request:RecordRequest){
+  const {cell,action,mode,labels,field}=request;
+  const staged=new Map<string,BoardObject>(),writes:Write[]=[],changes:CellLink[]=[],created:string[]=[];
+  const get:Lookup=id=>staged.get(id)??base(id);
+  const owner=base(cell.id)??bad("表格已移除");
+  const table=owner.kind==="table"?owner:undefined,pos=table&&address(table,cell);
+  const previous=owner.interaction?.links??[],links=new Map(previous.map(l=>[referenceKey(l.cell),l]));
+  const both=mode==="both"||mode==="push",temporary=mode==="import"||mode==="export";
+  let units=0,reads=0;
+  const budget=(n=1)=>{if((units+=n)>64)bad("单次最多生成 64 条记录，请缩小范围");};
+  function bind(ref:Reference,target:Reference,f:MappedField){
+    if(changes.length>=256)bad("单次最多绑定 256 格，请缩小范围");
+    if(!available(target.id)&&!staged.has(target.id))bad("目标已锁定或隐藏");
+    const link=mapping(get,ref,target,f,both,f===field?labels:undefined);
+    const key=referenceKey(ref),prior=links.get(key);
+    if(!temporary)links.set(key,prior?{...link,original:prior.original??link.original}:link);
+    changes.push(link);
+    if(mode==="push"||mode==="import"){
+      const value=parseCell(link,link.original!);
+      if(value!==readField(get,target,f))writes.push({target,field:f,value});
+    }else{
+      const value=display(link,readField(get,target,f)!);
+      if(value!==link.original)writes.push({target:ref,field:"text",value});
+    }
+  }
+  if(!available(cell.id))bad("表格已锁定或隐藏");
+  const target=request.task;
+  if(action==="unlink"||action==="restore"||action==="refresh"){
+    const key=referenceKey(cell),link=links.get(key)??bad("绑定已移除");
+    if(action==="refresh"){
+      const value=readField(get,link.task,link.field);
+      if(value===undefined||!available(link.task.id))throw new Error("请重新绑定有效目标");
+      writes.push({target:cell,field:"text",value:display(link,value)});
+    }else{
+      links.delete(key);
+      if(action==="restore")writes.push({target:cell,field:"text",value:link.original??""});
+    }
+    changes.push(link);
+  }else if(action==="tree"){
+    if(owner.kind!=="mindmap"||!cell.treeRoot||!cell.columnId)throw new Error("请选择树型表格列");
+    const root=owner.topics[cell.treeRoot],pending=[...root.childIds];
+    for(let i=0;i<pending.length;i++){
+      if(pending.length>256)bad("子树超过 256 个主题");
+      const topicId=pending[i],topic=owner.topics[topicId];
+      pending.push(...topic.childIds);
+      if(!topic.childIds.length)bind({...cell,topicId},{id:owner.id,topicId},field);
+    }
+    reads=pending.length;
+  }else if(action==="bind"){
+    bind(cell,target??bad("请选择绑定目标"),field);
+  }else{
+    if(!table||!pos)throw new Error("请指定普通表格的起始格");
+    const end=request.end??table.cells.length-1;
+    const map=target?.topicId?base(target.id):undefined;
+    if(target&&!available(target.id))bad("目标已锁定或隐藏");
+    if(action==="records"){
+      if(!target?.topicId||map?.kind!=="mindmap")throw new Error("请选择父主题");
+      const existing=new Set(previous.filter(l=>l.cell.col===cell.col&&!l.task.lost&&!l.cell.lost).map(l=>referenceKey(l.task)));
+      const children=map.topics[target.topicId].childIds;
+      if(children.length>10000)bad("检查任务超过 10000 项");
+      const missing=children.map(topicId=>({id:map.id,topicId})).filter(r=>!existing.has(referenceKey(r)));
+      reads=children.length;
+      if(missing.length){
+        budget(missing.length);
+        const t=editTableAxis(table,"row",table.cells.length,false,missing.length)??bad("追加后超出表格上限");
+        staged.set(t.id,t);
+        missing.forEach((r,i)=>bind(bindCell(t,table.cells.length+i,pos.col),r,"text"));
+      }
+    }else{
+      if(!Number.isInteger(end)||end<pos.row||end>=table.cells.length)bad("最后一行超出范围");
+      const matches=new Map<string,Reference|null>();
+      if(action==="match"){
+        if(!target?.topicId||map?.kind!=="mindmap")throw new Error("请选择父主题");
+        for(const topicId of map.topics[target.topicId].childIds){
+          if(++reads>10000)bad("任务数量超过限制");
+          const key=map.topics[topicId].text.trim();
+          matches.set(key,matches.has(key)?null:{id:map.id,topicId});
+        }
+      }
+      for(let i=pos.row;i<=end;i++){
+        const ref=bindCell(table,i,pos.col),text=table.cells[i][pos.col].text,prior=links.get(referenceKey(ref));
+        reads++;
+        if(action==="column"||action==="match"){
+          const col=request.keyCol??0,key=bindCell(table,i,col);
+          if(key.lost)bad("标题列无效");
+          const label=table.cells[i][col].text.trim();
+          if(!label)continue;
+          const source=action==="column"?links.get(referenceKey(key))?.task:matches.get(label);
+          if(!source||source.lost)throw new Error("第 "+(i+1)+" 行的任务未绑定、缺失或重名");
+          bind(ref,source,field);continue;
+        }
+        if(!text.trim())continue;
+        if(prior){
+          if(prior.task.lost||prior.cell.lost)bad("请先修复第 "+(i+1)+" 行的绑定");
+          continue;
+        }
+        budget();
+        if(action==="nodes"){
+          const at={x:request.x??table.at.x+table.width+80,y:(request.y??table.at.y)+(i-pos.row)*100};
+          const node={...withFlowNodeLabel(shapePreset("process",at),text),at};
+          staged.set(node.id,node);created.push(node.id);
+          bind(ref,{id:node.id},"text");
+        }else{
+          const current=target&&get(target.id);
+          if(!target?.topicId||current?.kind!=="mindmap")throw new Error("请选择父主题");
+          const topicId=allocateId("topic");
+          const plan=planTopicAddition(current,target.topicId,"child",topicId)??bad("无法增加主题");
+          staged.set(current.id,withTopicInput(plan.map,topicId,text,true));created.push(topicId);
+          bind(ref,{id:current.id,topicId},"text");
+        }
+      }
+    }
+  }
+  if(reads>10000)bad("检查记录超过 10000 项");
+  for(const [id,item] of applyWrites(get,writes))staged.set(id,item);
+  if(!temporary&&changes.length&&action!=="refresh")staged.set(cell.id,withMappings(get(cell.id)!,[...links.values()]));
+  return {staged,writes,changes,units,reads,created};
+}

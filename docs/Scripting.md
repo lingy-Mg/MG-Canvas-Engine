@@ -176,3 +176,18 @@ cell.set(record, total)
 | 区块 | 范围可取整表、一行、一列、一格或两格间的矩形。`range.fill(block, "待办")`、`range.clear(block)` 修改内容，`range.copy(block, start)` 复制到同表左上角，`range.format(block, "color", "#112233")` 修改格式，`style.reset(block)` 恢复继承 |
 | 统计 | `range.sum(block)`、`range.min(block)`、`range.max(block)` 统计数值。`range.count(block)` 统计非空，第二个参数可指定匹配值。`range.unique(block, "、")` 去重后拼接 |
 | 视图 | `view.locate(x)`、`view.select(x)`、`view.outline(topic)`、`view.gantt(task)` 在确认完成后执行，视图本身不写入文档历史 |
+
+### 表格映射与记录
+
+先在「命名引用」中选好起始格和父主题。按标题创建子任务后，第二列可沿用第一列建立的引用。下例从第二行开始，跳过表头，最后一行可用额外的数字参数限制。
+
+```text
+let title = table.cell(grid, 2, 1)
+let status = table.cell(grid, 2, 2)
+table.tasks(title, parent)
+table.map(status, 1, "status", true)
+```
+
+- `table.bind(cell, task, "progress", true)` 建双向绑定，传 false 只从任务更新单元格。`table.unbind(cell, true)` 解除并还原原文，省略 true 保留当前文本。用 `tree.bind(treeCell, "owner", true)` 把树型表格这一列绑定到末级任务的负责人。
+- `table.match(status, parent, 1, "status", true)` 按第一列标题匹配直接子任务，重名或缺失时报错。`table.records(title, parent)` 追加缺少的记录。`table.nodes(title, 800, 100)` 生成缺少的流程节点。更多选项见[表格绑定](Interaction-Guide.md#表格绑定)。
+- 自动脚本可使用查询和命名创建结果。选择「复用命名结果」，本次单独授权后才会执行。例如 `let badge = shape.create("状态", 40, 20)` 后接 `content.set(badge, event.value)`。首次触发建图，以后只更新内容。一次自动联动最多 8 项结构操作，移除和改绑需要手动预演。

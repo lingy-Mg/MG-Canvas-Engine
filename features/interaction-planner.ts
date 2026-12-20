@@ -7,6 +7,7 @@ import {shapePreset,newConnector,withFlowNodeLabel} from "./flow.ts";
 import {newCard} from "./card-content.ts";
 import {createSection} from "./sections.ts";
 import {initialMindMap,planTopicAddition,planTopicMove,withMindLayout,withTopicInput} from "./mindmap.ts";
+import type {Lookup} from "./interaction-values.ts";
 import {applyWrites,lookup} from "./interaction-edits.ts";
 import type {Write} from "./interaction-edits.ts";
 import {ownerId,replaceEntry,topicOf} from "./interaction-entries.ts";
@@ -15,10 +16,12 @@ import {runProgram} from "./interaction-script.ts";
 import type {Program,Inputs,CommandArg,Scalar,Runtime} from "./interaction-script.ts";
 import {blankTable,gridCommand} from "./interaction-table.ts";
 import type {Handle,ScriptArgs} from "./interaction-table.ts";
-import {catalog} from "./interaction-catalog.ts";
+import {planRecords} from "./interaction-records.ts";
+import {linkField} from "./interaction-links.ts";
+import {catalog,isCreation,isQuery} from "./interaction-catalog.ts";
 export type BoardPlanner=(prior:Transaction,operations:readonly unknown[])=>Transaction;
 export type ViewIntent={name:string;ref:Reference};
-export type ScriptPlan={tx:Transaction;writes:Write[];details:string[];views:ViewIntent[];units:number};
+export type ScriptPlan={tx:Transaction;writes:Write[];details:string[];views:ViewIntent[];units:number;reads:number;fields:number};
 const fail=(msg:string):never=>{throw new Error(msg);};
 const safeNum=(x:CommandArg)=>typeof x==="number"&&Number.isSafeInteger(x)?x:fail("需要整数");
 function params(args:CommandArg[],handles:Map<string,Handle>):ScriptArgs{
@@ -46,8 +49,8 @@ function route(v:string):Connector["routing"]{
 /** Evaluate a worker-compiled, bounded program against a private object overlay.
  * No editor or resources are exposed to the language. */
 export function planCommands(doc:BoardDocument,key:string,c:Interaction,program:Program,available:(id:string)=>boolean,
-  native:BoardPlanner,inputs:Inputs=contextFor(c,lookup(doc)),automatic=false):ScriptPlan{
-  const base=lookup(doc),items=new Map<string,BoardObject>(),removed=new Set<string>(),created=new Set<string>();
+  native:BoardPlanner,inputs:Inputs=contextFor(c,lookup(doc)),automatic=false,base:Lookup=lookup(doc),deferWrites=false):ScriptPlan{
+  const items=new Map<string,BoardObject>(),removed=new Set<string>(),created=new Set<string>();
   const get=(id:string)=>removed.has(id)?undefined:items.get(id)??base(id);
   const handles=new Map<string,Handle>(),outputs={...c.outputs},views:ViewIntent[]=[],details:string[]=[],ops:unknown[]=[];
   const writes:Write[]=[],touched=new Set<string>();
@@ -103,6 +106,23 @@ export function planCommands(doc:BoardDocument,key:string,c:Interaction,program:
     }
     const first=a.handle(0),ref=first.ref,item=access(ref),id=item.id;
     if(name.startsWith("view.")){views.push({ref,name});return;}
+    if(["table.bind","table.unbind","table.tasks","table.nodes","table.records","table.map","table.match","tree.bind"].includes(name)){
+      const flag=(i:number)=>a.size<=i||a.value(i)===true?true:a.value(i)===false?false:fail("请用布尔值指定是否双向");
+      const end=(i:number)=>a.size>i?a.num(i)-1:undefined;
+      const initial={cell:ref,field:"text" as const,mode:"both" as const};
+      const op=planRecords(get,id=>created.has(id)||available(id),name==="table.bind"?
+        {...initial,action:"bind",task:a.handle(1).ref,field:linkField(a.str(2)),mode:flag(3)?"both":"read"}:
+        name==="table.unbind"?{...initial,action:a.size>1&&flag(1)?"restore":"unlink"}:
+        name==="tree.bind"?{...initial,action:"tree",field:linkField(a.str(1)),mode:flag(2)?"both":"read"}:
+        name==="table.nodes"?{...initial,action:"nodes",x:a.coord(1),y:a.coord(2),end:end(3)}:
+        name==="table.map"?{...initial,action:"column",keyCol:a.num(1)-1,field:linkField(a.str(2)),mode:flag(3)?"both":"read",end:end(4)}:
+        name==="table.match"?{...initial,action:"match",task:a.handle(1).ref,keyCol:a.num(2)-1,field:linkField(a.str(3)),mode:flag(4)?"both":"read",end:end(5)}:
+        {...initial,action:name==="table.tasks"?"tasks":"records",task:a.handle(1).ref,end:end(2)});
+      touch(op.reads,op.changes.length);units+=Math.max(0,op.units-1);
+      for(const row of op.staged.values())if(!get(row.id))create(row);else put(row);
+      details.push("涉及 "+op.changes.length+" 个单元格 · 新增 "+op.units+" 项");
+      return;
+    }
     if(tableOp.test(name)){
       if(item.kind!=="table")throw new Error("目标不是表格");
       return gridCommand(name,item,a,{touch,put});
@@ -193,8 +213,7 @@ export function planCommands(doc:BoardDocument,key:string,c:Interaction,program:
   }
   const runtime:Runtime={
     call(name,args,out){
-      const creating=name.endsWith(".create")||name==="element.duplicate"||name==="table.append"||name==="column.append";
-      const readonly=catalog[name].result==="value"||["table.cell","table.column","table.row","row.cell","range.between","table.find"].includes(name);
+      const creating=isCreation(name),readonly=isQuery(name);
       if(!readonly&&++units>(automatic?8:64))fail("结构操作超出上限");
       if(automatic&&!readonly&&(!creating||c.retain!=="reuse"||!out||name==="group.create"))
         fail("自动操作仅支持命名、可复用的创建结果");
@@ -235,12 +254,12 @@ export function planCommands(doc:BoardDocument,key:string,c:Interaction,program:
     }
   };
   runProgram(program,inputs,runtime);
-  for(const value of applyWrites(get,writes).values())put(value);
+  if(!deferWrites)for(const value of applyWrites(get,writes).values())put(value);
   if(changedOutput){
     const item=get(ownerId(key));
     if(item)put(replaceEntry(item,topicOf(key),{...c,outputs}));
   }
   const tx=native({label:"执行画板脚本",patches:Array.from(items.values(),value=>({op:"putObject" as const,value}))},ops);
   if(tx.patches.length>256||units>(automatic?8:64))throw new Error("本次操作影响的对象过多");
-  return {tx,writes,details,views,units};
+  return {tx,writes,details,views,units,reads,fields};
 }

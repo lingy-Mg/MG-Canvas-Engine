@@ -562,6 +562,78 @@ def large_gantt(browser, url):
           dict(filter=round(filter_ms,2), edit=round(change_ms,2), dependencies=round(dependency_ms,2)))
 
 
+def table_bindings(browser, url):
+    page = browser.new_page(viewport={"width": 1420, "height": 900})
+    page.set_default_timeout(5000)
+    errors, workers = [], []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.on("worker", lambda worker: workers.append(worker.url))
+    page.on("dialog", lambda dialog: dialog.accept())
+    page.goto(url)
+    seed = json.loads((ROOT / "docs/fixtures/Interaction-Tasks.mgcanvas").read_text("utf8"))
+    objects = {item["id"]: item for item in seed["objects"]}
+    script = objects["handover"]["interaction"]
+    script.update(version=2, retain="reuse", script='let node = shape.create("回执", 120, 620)\n'
+                  'cell.set(cell, "已完成")\ncontent.set(node, "已送审")')
+    page.locator("#project-picker").set_input_files({
+        "name": "bindings.mgcanvas", "mimeType": "application/json", "buffer": json.dumps(seed).encode(),
+    })
+    expect(page.locator("#status")).to_contain_text("项目已打开")
+    panel = page.locator(".mi-panel[open]").last
+
+    def read():
+        return page.evaluate("""async () => (await mgCanvasTools.callTool('canvas_read',
+            {detail:'full',ids:['project','report','handover','accept']})).structuredContent""")
+
+    def item(name):
+        return next(r["object"] for r in read()["objects"] if r["object"]["id"] == name)
+
+    def click(name):
+        bounds = page.locator("#canvas").bounding_box()
+        obj, camera = item(name), read()["viewport"]
+        page.mouse.click(bounds["x"]+camera["offset"]["x"]+(obj["at"]["x"]+obj["width"]/2)*camera["zoom"],
+                         bounds["y"]+camera["offset"]["y"]+(obj["at"]["y"]+obj["height"]/2)*camera["zoom"])
+
+    def value():
+        return item("report")["cells"][0][1]["text"]
+
+    cold = len(workers)
+    page.locator("#tool-interactions").click()
+    panel.get_by_role("button", name="表格绑定", exact=True).click()
+    panel.get_by_role("spinbutton", name="列", exact=True).fill("2")
+    tasks = panel.get_by_label("任务、父主题或标题来源")
+    tasks.select_option(index=next(i for i, t in enumerate(tasks.locator("option").all_text_contents()) if "acceptance" in t))
+    panel.get_by_role("button", name="预演绑定").click()
+    expect(panel).to_contain_text("尚未签收 → 进行中")
+    assert value() == "尚未签收"
+    panel.get_by_role("button", name="应用并开启自动联动").click()
+    expect(page.locator(".mi-bar")).to_contain_text("暂停自动联动")
+    click("accept")
+    assert value() == "已完成"
+    page.keyboard.press("Control+z")
+    assert value() == "进行中"
+    assert len(workers) == cold
+    click("handover")
+    expect(panel).to_contain_text("新增 1")
+    assert value() == "进行中"
+    panel.get_by_role("button", name="确认应用").click()
+    assert value() == "已完成"
+    assert item("project")["topics"]["acceptance"]["completed"]
+    created = item("handover")["interaction"]["outputs"]["node"]["id"]
+    click("handover")
+    expect(panel).to_contain_text("复用")
+    panel.get_by_role("button", name="取消").click()
+    page.locator(".mi-bar").get_by_role("button", name="甘特图").click()
+    panel.get_by_label("现场验收 · 完成").uncheck()
+    assert value() != "已完成"
+    panel.get_by_role("button", name="撤销").click()
+    assert value() == "已完成"
+    assert item("handover")["interaction"]["outputs"]["node"]["id"] == created
+    assert not errors, errors
+    page.close()
+    print("OK table binding, checkbox and Gantt, structural script preview and reuse")
+
+
 if __name__ == "__main__":
     with sync_playwright() as pw, pw.chromium.launch(channel="chrome") as browser, serve() as url:
         check(browser, url)
@@ -571,6 +643,7 @@ if __name__ == "__main__":
         independent_topics(browser, url)
         large_gantt(browser, url)
         demo(browser, url)
+        table_bindings(browser, url)
         check(browser, max((ROOT / "dist").glob("Canvas-*-Preview.html"), key=lambda f: f.stat().st_mtime).as_uri(), True)
         if (ROOT / "dist/desktop/app/interactions.js").is_file():
             check(browser, url.replace("/app/", "/desktop/"))
