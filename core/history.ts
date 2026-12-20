@@ -147,6 +147,22 @@ function copyTable(previous:TableObject&BoardObject,value:TableObject&BoardObjec
 export function dispatch(state: History, transaction: Transaction): HistoryResult {
   if (!transaction.patches.length) return { state, changeSet: unchanged };
   const only=transaction.patches.length===1&&transaction.patches[0];
+  if(only&&only.op==="setOrder"&&isValidatedHistoryDocument(state.doc)&&Array.isArray(only.ids)){
+    // A permutation cannot change object, binding or asset validity. Own the
+    // array and leave malformed input to the full validator for diagnostics.
+    const order=[...only.ids],prior=state.doc.order;
+    if(order.length===prior.length){
+      if(order.every((id,i)=>prior[i]===id))return {state,changeSet:unchanged};
+      const ids=new Set(order);
+      if(ids.size===prior.length&&prior.every(id=>ids.has(id))){
+        const next=Object.freeze({...state.doc,order:Object.freeze(order)});
+        checkedDocuments.set(next,"published");
+        const changeSet=Object.freeze({...unchanged,orderChanged:true});
+        const past=appendCapped(state.past,frame(transaction.label,state.doc,changeSet));
+        return {state:asState(next,state.revision+1,past,[]),changeSet};
+      }
+    }
+  }
   const organized=only&&(only.op==="setFlowGroups"||only.op==="setLocks")&&validatedOrganization(state.doc,only);
   if(organized){
     const changeSet=diffDocuments(state.doc,organized);

@@ -308,3 +308,71 @@ test("deleting a branch rejects later uses, and control rebinding keeps task ide
   plan(e).commit();assert.equal(e.doc.objects.slider.interaction?.target?.topicId,"cable");
   e.undo();assert.equal(e.doc,before);
 });
+
+test("table structural commands require the right axis and never infer row 1 from the table",()=>{
+  for(const script of ["column.remove(grid)","let c = table.column(grid, 1)\nrow.remove(c)",
+    "let r = table.row(grid, 1)\ncolumn.move(r, 1)","row.duplicate(record)","column.remove(record)"]){
+    const e=demo();configure(e,script);const before=e.doc;
+    assert.throws(()=>plan(e),/行引用|列引用/);
+    assert.equal(e.doc,before);
+  }
+  for(const [axis,other] of [["row","column"],["column","row"]]){
+    const e=demo();configure(e,`let t = table.create(2, 2, 0, 0)
+let keep = table.${axis}(t, 2)
+let drop = table.${other}(t, 1)
+${other}.remove(drop)
+range.fill(keep, "原轴")`);
+    const prepared=plan(e);
+    assert.ok(prepared.details.some(d=>d.includes("删除第 1")&&d.includes("格")));
+    prepared.commit();
+    const t=e.doc.objects[e.doc.order.at(-1)!];assert.ok(t.kind==="table");
+    assert.deepEqual(t.cells.flat().map(c=>c.text),["","原轴"]);
+  }
+});
+test("record generation, mapping and connections use exactly the filtered members",()=>{
+  for(const tasks of [true,false]){
+    const e=demo();
+    configure(e,`let t = table.create(3, 3, 0, 0)
+let a = table.column(t, 1)
+let b = table.column(t, 2)
+let c = table.column(t, 3)
+range.fill(a, "复核")
+range.fill(b, "保留")
+let skip = table.cell(t, 2, 2)
+range.fill(skip, "跳过")
+let list = range.filter(a, b, "保留")
+${tasks?'table.tasks(list, root)\nlet dest = range.filter(c, b, "保留")\ntable.map(dest, 1, "status", true)':'table.nodes(list, 60, 40)\ntable.nodes(list, 60, 40)\ntable.connect(list)'}`,{aliases:{root:{id:"project",topicId:"root"}}});
+    const before=e.doc,prepared=plan(e);prepared.commit();
+    const t=e.doc.objects[prepared.change.added[0]];assert.ok(t.kind==="table");
+    const links=t.interaction!.links!;
+    assert.deepEqual(links.map(l=>l.cell.row),tasks?[0,2,0,2]:[0,2]);
+    if(!tasks)assert.equal(prepared.change.added.length,4);
+    e.undo();assert.equal(e.doc,before);e.redo();
+    assert.equal(e.doc.objects[t.id].interaction!.links!.length,links.length);
+  }
+});
+
+test("a layer-only change validates a complete immutable permutation, undo and stale selection boundaries",()=>{
+  const e=demo();
+  configure(e,'element.order(source, "front")');
+  const before=e.doc;
+  const result=plan(e);
+  assert.equal(result.after.order.at(-1),"result");
+  assert.equal(result.after.objects,before.objects);
+  assert.ok(Object.isFrozen(result.after.order));
+  result.commit();
+  const unchanged=e.doc;
+  plan(e).commit();assert.equal(e.doc,unchanged);
+  e.undo();assert.equal(e.doc,before);
+  for(const ids of [[...before.order.slice(1),before.order[1]],before.order.slice(1),[...before.order.slice(1),"not_here"]]){
+    assert.throws(()=>e.prepareConfirmation({label:"bad order",patches:[{op:"setOrder",ids}]}));
+    assert.equal(e.doc,before);
+  }
+});
+
+test("overlapping snapshot writes identify the winning field at its stable address",()=>{
+  const e=demo();configure(e,'cell.set(record,"甲")\nrange.fill(record,"乙")');
+  const result=plan(e);
+  assert.ok(result.details.some(line=>line.includes("重叠写入")&&line.includes("B1")&&line.includes("甲")));
+  result.commit();const t=e.doc.objects.report;assert.ok(t.kind==="table");assert.equal(t.cells[0][1].text,"甲");
+});

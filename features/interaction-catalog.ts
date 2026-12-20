@@ -103,3 +103,22 @@ export const usesOperations=(code:string)=>/\b[a-zA-Z]\w*\s*\.\s*[a-zA-Z]\w*\s*\
 
 export const isCreation=(name:Operation)=>name.endsWith(".create")||name==="element.duplicate"||name==="table.append"||name==="column.append";
 export const isQuery=(name:Operation)=>catalog[name].result==="value"||["table.cell","table.column","table.row","row.cell","range.between","table.find","range.filter","range.fixed"].includes(name);
+
+/** Both compiler and planner check the same reference contracts. */
+export type Scope="table"|"row"|"col"|"cell"|"range"|"object";
+const results:Partial<Record<Operation,Scope>>={
+  "table.create":"table","table.row":"row","table.find":"row","table.insert":"row","table.append":"row","row.duplicate":"row",
+  "table.column":"col","column.insert":"col","column.append":"col","column.duplicate":"col",
+  "table.cell":"cell","row.cell":"cell","table.clicked":"cell","table.selection":"range",
+  "range.fixed":"range","range.between":"range","range.filter":"range"
+};
+export const resultScope=(name:Operation)=>results[name];
+export function checkScope(name:Operation,i:number,scope:Scope|undefined){
+  if(!scope)return;
+  const param=catalog[name].params[i];
+  if(param==="@表格"&&scope!=="table")return "需要整张表格引用";
+  if(param==="@行"&&scope!=="row"&&!(name==="row.cell"&&scope==="cell"))return "需要行引用，请先用 table.row 取行";
+  if(["@列","@筛选列"].includes(param)&&scope!=="col")return "需要列引用，请先用 table.column 取列";
+  if((param==="@单元格"||param==="@左上角"||name==="range.between")&&scope!=="cell")return "需要单元格引用";
+  if(param==="@元素"&&["cell","row","col","range"].includes(scope))return "需要元素本身";
+}

@@ -45,6 +45,23 @@ export function arrangeLayerOrder(order:readonly Id[],selected:readonly Id[],com
 function arrangeBoardLayers(doc:BoardDocument,selected:readonly Id[],command:LayerCommand){
   if(doc.schemaVersion<7)return arrangeLayerOrder(doc.order,selected,command);
   const section=(id:Id)=>doc.objects[id].kind==="section";
+  if(selected.length===1){
+    // Preserve section slots. Shift only peers of the selected layer and
+    // return immediately for a one-step change or an unchanged boundary.
+    const id=selected[0],start=doc.order.indexOf(id);
+    if(start<0)return doc.order;
+    const kind=section(id),step=command==="front"||command==="forward"?1:-1;
+    let next:Id[]|undefined,previous=start;
+    for(let i=start+step;i>=0&&i<doc.order.length;i+=step){
+      const peer=doc.order[i];
+      if(section(peer)!==kind)continue;
+      next??=doc.order.slice();
+      next[previous]=peer;previous=i;
+      if(command==="forward"||command==="backward")break;
+    }
+    if(!next)return doc.order;
+    next[previous]=id;return next;
+  }
   const background=arrangeLayerOrder(doc.order.filter(section),selected,command);
   const foreground=arrangeLayerOrder(doc.order.filter(id=>!section(id)),selected,command);
   let back=0,front=0;

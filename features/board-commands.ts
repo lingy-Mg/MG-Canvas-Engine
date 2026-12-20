@@ -261,7 +261,19 @@ function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boole
   const doc = seed.doc;
   if (!Array.isArray(input) || !input.length || input.length > 1000) reject("INVALID", "A batch requires 1–1000 operations");
   const operationCount=input.length;
-  const objects = new Map(Object.entries(doc.objects));
+  // Only retain this batch's writes and tombstones. A one-item arrangement
+  // should not allocate an entry for every unrelated object on the board.
+  const overlay=new Map<string,BoardObject|undefined>();
+  const objects={
+    get:(id:string)=>overlay.has(id)?overlay.get(id):objectById(doc,id),
+    has:(id:string)=>overlay.has(id)?!!overlay.get(id):Object.hasOwn(doc.objects,id),
+    set:(id:string,item:BoardObject)=>overlay.set(id,item),
+    delete:(id:string)=>overlay.set(id,undefined),
+    *values(){
+      for(const id of doc.order)if(!overlay.has(id))yield doc.objects[id];
+      for(const item of overlay.values())if(item)yield item;
+    }
+  };
   const patches: Patch[] = [], assets: AssetPayload[] = [];
   let remainingBytes=MAX_TOTAL_ASSET_BYTES;
   const released = new Set<string>();

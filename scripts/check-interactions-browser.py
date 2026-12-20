@@ -562,14 +562,20 @@ def large_gantt(browser, url):
           dict(filter=round(filter_ms,2), edit=round(change_ms,2), dependencies=round(dependency_ms,2)))
 
 
-def table_example(browser, url):
+def table_example(browser, url, unlink=False):
     page = browser.new_page(viewport={"width": 1440, "height": 960})
     page.set_default_timeout(5000)
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.on("dialog", lambda dialog: dialog.accept())
     page.goto(url)
-    page.locator("#project-picker").set_input_files(ROOT / "docs/fixtures/Interaction-Table.mgcanvas")
+    seed = json.loads((ROOT / "docs/fixtures/Interaction-Table.mgcanvas").read_text("utf8"))
+    if unlink:
+        review = next(x for x in seed["objects"] if x["id"] == "review")
+        review["interaction"] = dict(version=2,kind="button",command="script",aliases={"grid":{"id":"checklist"}},
+                                     script="let cell = table.cell(grid, 3, 3)\ntable.unbind(cell)")
+    page.locator("#project-picker").set_input_files({
+        "name": "table.mgcanvas", "mimeType": "application/json", "buffer": json.dumps(seed).encode()})
     expect(page.locator("#status")).to_contain_text("项目已打开")
     panel, canvas = page.locator(".mi-panel[open]").last, page.locator("#canvas")
 
@@ -590,9 +596,21 @@ def table_example(browser, url):
     panel.get_by_role("checkbox").last.check()
     panel.get_by_role("button", name="进入交互", exact=True).click()
     expect(page.locator(".mi-bar")).to_contain_text("暂停自动联动")
+    if unlink:
+        click("review")
+        assert len(item("checklist")["interaction"]["links"]) == 14
+        for key, count in [("z", 15), ("y", 14), ("z", 15)]:
+            page.keyboard.press("Control+" + key)
+            assert len(item("checklist")["interaction"]["links"]) == count
     click("checklist", .625)
     assert item("release")["topics"]["integration"]["completed"]
     assert item("checklist")["cells"][2][3]["text"] == "100"
+    assert item("checklist")["cells"][2][2]["text"] == "已完成"
+    if unlink:
+        assert not errors, errors
+        page.close()
+        print("OK table link index follows undo, redo and next task toggle")
+        return
     page.keyboard.press("Control+z")
     assert item("checklist")["cells"][2][3]["text"] == "60"
     click("review")
@@ -730,6 +748,7 @@ if __name__ == "__main__":
         demo(browser, url)
         table_bindings(browser, url)
         table_example(browser, url)
+        table_example(browser, url, unlink=True)
         check(browser, max((ROOT / "dist").glob("Canvas-*-Preview.html"), key=lambda f: f.stat().st_mtime).as_uri(), True)
         if (ROOT / "dist/desktop/app/interactions.js").is_file():
             check(browser, url.replace("/app/", "/desktop/"))

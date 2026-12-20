@@ -127,7 +127,14 @@ function mount(host:Host){
             if(!d.panel.open)return;
             if(doc!==e.doc||activation!==e.prepareInteraction||locks!==e.lockRevision||visibility!==e.visibilityRevision)
               throw new Error("画板或权限已变化，请重新预演");
-            const staged=planCommands(doc,key,c,program,available,host.native,{selection:host.selection,clicked});
+            const staged=planCommands(doc,key,c,program,available,host.native,{linkReader:liveLinks,selection:host.selection,clicked});
+            // Yield between native planning and history validation on large boards.
+            if(doc.order.length>=10000&&staged.tx.patches.length){
+              await new Promise(resolve=>setTimeout(resolve,0));
+              if(!d.panel.open||d.signal.aborted)return;
+              if(doc!==e.doc||activation!==e.prepareInteraction||locks!==e.lockRevision||visibility!==e.visibilityRevision||revision!==e.history.revision)
+                throw new Error("画板或权限已变化，请重新预演");
+            }
             const {plan,other}=predict(staged.tx,preview),confirmed=e.prepareConfirmation(plan);
             const {change,after,losses}=confirmed;
             d.body.append(el("p","新增 "+change.added.length+" · 修改 "+change.updated.length+" · 移除 "+change.removed.length));
@@ -137,11 +144,11 @@ function mount(host:Host){
             show(d.body,plan,staged.writes,other);
             if(!preview)d.foot.append(btn(staged.request?"确认"+staged.request.caption:"确认应用",()=>{
               try{
-                confirmed.commit();d.close();
                 if(liveLinks)for(const id of [...change.added,...change.updated,...change.removed]){
                   const next=after.objects[id]?.interaction;
-                  if(next?.links!==doc.objects[id]?.interaction?.links)liveLinks.refresh(id,next);
+                  if(next?.links!==doc.objects[id]?.interaction?.links)liveLinks.approve(id,next);
                 }
+                confirmed.commit();d.close();
                 if(staged.request){
                   const {action,attachment}=staged.request;
                   stop();
@@ -312,6 +319,7 @@ function mount(host:Host){
         gates.changes(id,base,get,key=>affected.add(key));
         const before=base(id)?.interaction,after=get(id)?.interaction;
         if(before===after)continue;
+        if(liveLinks&&(before?.links!==after?.links||before?.disabled!==after?.disabled))liveLinks.refresh(id,after);
         if(before)register(id,before,true);
         if(after)register(id,after);
         affected.add(id);

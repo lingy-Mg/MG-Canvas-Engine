@@ -434,7 +434,7 @@ export function watchRules(doc:BoardDocument,programs?:ReadonlyMap<Id,Activation
           const planned=planCommands(before,rule.key,c,rule.program.extended,available,(tx,ops)=>{
             if(ops.length)throw new Error("该结构修改需要手动确认");
             return tx;
-          },{inputs,automatic:true,base:get,deferWrites:true});
+          },{inputs,automatic:true,base:get,deferWrites:true,linkReader:links});
           structures+=planned.units;scanned+=planned.reads;extra+=planned.fields-planned.writes.length;
           if(structures>8||scanned>10000||budget.size+extra>256)fail("自动结构操作超过本次预算");
           for(const p of planned.tx.patches){

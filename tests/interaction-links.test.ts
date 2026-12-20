@@ -5,6 +5,7 @@ import {EditorSession} from "../session/editor.ts";
 import {captureClipboard,pasteClipboard} from "../features/clipboard.ts";
 import {AssetVault} from "../features/image-assets.ts";
 import {decodeProject,encodeProject} from "../platform/project.ts";
+import {TaskLinks} from "../features/interaction-links.ts";
 import {planRecords} from "../features/interaction-records.ts";
 import type {RecordRequest} from "../features/interaction-records.ts";
 import {lookup,transactionFor,watchRules} from "../features/interaction-edits.ts";
@@ -156,4 +157,19 @@ test("editing a bound row shares immutable metadata but never trusts caller-owne
   const old=e.doc;
   assert.equal(e.commitEdit({label:"非法格",patches:[{op:"putObject",value:{...grid(e),cells:[[{text:"a"},{text:"b",style:{fontSize:0}}]]}}]},e.generation),false);
   assert.equal(e.doc,old);
+});
+
+test("session mapping refresh restores only approved links and drops readers on last removal",()=>{
+  const e=open();bind(e);
+  const config=grid(e).interaction!,reader=new TaskLinks();
+  reader.add(config);
+  const prior=config.links![0],unexpected={...prior,task:{id:"project",topicId:"device"}};
+  const changed={...config,links:[unexpected]};
+  reader.refresh("report",changed);
+  assert.equal(reader.size,0);assert.equal(reader.has("project"),false);
+  reader.refresh("report",config);
+  assert.equal(reader.lookup(cell,config.links!),prior);
+  reader.refresh("report");assert.equal(reader.size,0);assert.equal(reader.has("report"),false);
+  reader.approve("report",changed);reader.refresh("report",changed);
+  assert.equal(reader.lookup(cell,changed.links),unexpected);
 });

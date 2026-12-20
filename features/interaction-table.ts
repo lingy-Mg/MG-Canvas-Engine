@@ -32,7 +32,9 @@ export function bounds(t:TableObject,h:Handle){
   }
   const last={row:t.cells.length-1,col:t.cells[0].length-1},start={row:0,col:0};
   if(ref.row===undefined)return cellRange(start,last);
-  const p=address(t,ref);
+  // One axis survives deletion of any member of the other axis.
+  const p=address(t,axis==="row"?{...ref,col:t.bindingKeys?.cols[0]??0}:
+    axis==="col"?{...ref,row:t.bindingKeys?.rows[0]??0}:ref);
   if(!p)throw new Error("行列已删除");
   if(axis==="row")return cellRange({row:p.row,col:0},{row:p.row,col:last.col});
   if(axis==="col")return cellRange({row:0,col:p.col},{row:last.row,col:p.col});
@@ -51,8 +53,20 @@ export function members(t:TableObject,h:Handle){
   const {top,bottom,left,right}=rangeEdges(t,bounds(t,h));
   return {rows:sequence(top,bottom),cols:sequence(left,right)};
 }
-type GridContext={get:(id:string)=>BoardObject|undefined;put:(value:BoardObject)=>void;touch:(reads:number,writes?:number)=>void};
-export function gridCommand(name:Operation,t:TableObject,a:ScriptArgs,ctx:GridContext):Handle|Scalar|undefined{
+export function recordRows(t:TableObject,h:Handle,end?:number){
+  if(h.axis==="row"||h.group||h.ref.row===undefined)throw new Error("请选择起始格或单列范围");
+  const {rows,cols}=members(t,h);
+  if(cols.length!==1)throw new Error("批量记录只接受单列范围");
+  if(h.members||h.end||h.axis){
+    if(end!==undefined)throw new Error("已指定范围，请勿再填写末行");
+    return {rows,col:cols[0]};
+  }
+  const last=end??t.cells.length-1;
+  if(last<rows[0]||last>=t.cells.length)throw new Error("最后一行超出范围");
+  return {rows:sequence(rows[0],last),col:cols[0]};
+}
+type GridContext={details:string[];get:(id:string)=>BoardObject|undefined;put:(value:BoardObject)=>void;touch:(reads:number,writes?:number)=>void};
+export function gridCommand(name:Operation,t:TableObject&BoardObject,a:ScriptArgs,ctx:GridContext):Handle|Scalar|undefined{
   const here=a.handle(0),range=bounds(t,here),{top,left}=rangeEdges(t,range);
   const scope=members(t,here),count=scope.rows.length*scope.cols.length,rows=t.cells.length,cols=t.cells[0].length;
   function modify(change:(cell:TableCell)=>TableCell){
@@ -109,7 +123,10 @@ export function gridCommand(name:Operation,t:TableObject,a:ScriptArgs,ctx:GridCo
     }
     case "row.remove":case "column.remove":{
       const row=name==="row.remove";ctx.touch(0,row?cols:rows);
-      save(editTableAxis(numbered(t),row?"row":"col",row?top:left,true));return;
+      const index=row?top:left;
+      const losses=t.interaction?.links?.filter(l=>!l.cell.lost&&address(t,l.cell)?.[row?"row":"col"]===index).length??0;
+      ctx.details.push(t.id+" · 删除第 "+(index+1)+(row?" 行":" 列")+" · "+(row?cols:rows)+" 格 · "+losses+" 个绑定将失效，保留关联任务");
+      save(editTableAxis(numbered(t),row?"row":"col",index,true));return;
     }
     case "row.move":case "column.move":{
       const offset=a.num(1),row=name==="row.move",dest=(row?top:left)+offset;

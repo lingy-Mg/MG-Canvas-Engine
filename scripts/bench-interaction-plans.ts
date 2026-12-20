@@ -62,13 +62,8 @@ function mirrors(){
   assert.equal(one().views[0].ref.topicId,"device");
   measure("table.linked last of 10,000",one);
   const two=prepare(e,aliases,read+'\nlet first = table.cell(grid, 1, 1)\nlet other = table.linked(first)\nview.locate(other)');
-  try{
-    assert.equal(two().views[1].ref.topicId,"acceptance");
-    measure("table.linked twice",two);
-  }catch(error){
-    if(!(error instanceof Error&&error.message.includes("10000 格")))throw error;
-    console.log("table.linked twice refused:",error.message);
-  }
+  assert.equal(two().views[1].ref.topicId,"acceptance");
+  measure("table.linked twice",two);
   assert.equal(e.doc,doc);
 }
 function layers(count:number){
@@ -82,6 +77,10 @@ function layers(count:number){
     const plan=prepare(e,{box:{id:ids[1]}},script);
     assert.ok(plan().tx.patches.length);
     measure(count+" shapes · "+script,plan);
+    if(script.startsWith("element.order")){
+      const {tx}=plan();
+      measure(count+" shapes · validate order",()=>e.prepareConfirmation(tx));
+    }
   }
   assert.equal(e.doc,doc);
 }

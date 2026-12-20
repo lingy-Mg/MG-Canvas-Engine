@@ -114,20 +114,17 @@ export function schedule(map:MindMap,root:string,get:Lookup,a:ScriptArgs,resolve
   }
   return writes;
 }
-export function chain(t:BoardObject,ref:Reference,end:number|undefined,edges:Iterable<BoardObject>,touch:Touch){
+export function chain(t:BoardObject,rows:readonly number[],col:number,edges:Iterable<BoardObject>,touch:Touch){
   if(t.kind!=="table")throw new Error("请选择生成节点的标题列");
-  const start=t.bindingKeys?.rows.indexOf(ref.row!)??ref.row!,col=t.bindingKeys?.cols.indexOf(ref.col!)??ref.col!;
-  const stop=end??t.cells.length;
-  if(start===undefined||start<0||col===undefined||col<0||stop<=start||stop>t.cells.length)throw new Error("请检查起始单元格和末行");
   const connected=new Set<string>(),links=new Map(t.interaction?.links?.map(l=>[referenceKey(l.cell),l.task]));
-  touch(stop-start);
+  touch(rows.length);
   for(const item of edges){
     if(item.kind==="connector"&&item.from.kind==="anchor"&&item.to.kind==="anchor")
       connected.add(item.from.objectId+"/"+item.to.objectId);
   }
   const pairs:[Reference,Reference][]=[];
   let previous:Reference|undefined;
-  for(let i=start;i<stop;i++){
+  for(const i of rows){
     if(!t.cells[i][col].text.trim())continue;
     const node=links.get(referenceKey(bindCell(t,i,col)));
     if(!node||node.lost||node.topicId)throw new Error("第 "+(i+1)+" 行没有关联的流程节点");

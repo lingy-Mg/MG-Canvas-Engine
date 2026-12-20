@@ -1,5 +1,5 @@
 import {calendarDay,offsetCalendarDate} from "../core/calendar-date.ts";
-import {operation} from "./interaction-catalog.ts";
+import {operation,checkScope,resultScope} from "./interaction-catalog.ts";
 import type {Operation} from "./interaction-catalog.ts";
 import {fields} from "../core/interactions.ts";
 import type {Field} from "../core/interactions.ts";
@@ -103,7 +103,7 @@ export function compileScript(source:string,inputs:Inputs,extended=false):Progra
   const eat=(s:string)=>peek()===s?(pos++,true):false;
   const need=(s:string)=>{if(!eat(s))error("缺少 "+s);};
   const ident=()=>/^[a-zA-Z]/.test(peek())?take():error("需要名称");
-  const refs=new Set<string>();
+  const refs=new Set<string>(),scopes=new Map<string,ReturnType<typeof resultScope>>();
   const known=(name:string)=>refs.has(name)||Object.hasOwn(inputs,name)&&!Object.hasOwn(Object.prototype,name);
   const record=(alias:string,key:string)=>{
     if(refs.has(alias))return;
@@ -158,13 +158,17 @@ export function compileScript(source:string,inputs:Inputs,extended=false):Progra
       if(param.startsWith("@")){
         const alias=ident();
         if(!known(alias)||alias==="param"||alias==="event")error("未知引用 "+alias);
+        const input=inputs[alias];
+        const scope=scopes.get(alias)??(input&&Object.hasOwn(input,"rows")?"table":undefined);
+        const issue=checkScope(name,args.length,scope);
+        if(issue)error(issue);
         args.push(alias);
       }else args.push(expr());
     }
     need(")");
     if(out){
       declared.add(out);
-      if(def.result==="ref")refs.add(out);
+      if(def.result==="ref"){refs.add(out);scopes.set(out,resultScope(name));}
     }
     return {line,op:"command",name,args,out};
   }
@@ -217,7 +221,7 @@ export function compileScript(source:string,inputs:Inputs,extended=false):Progra
     const steps:Step[]=[],outer=new Set(declared);
     while(peek()&&peek()!=="}"){steps.push(statement(depth));eat(";");}
     if(depth)need("}");
-    for(const name of declared)if(!outer.has(name)){declared.delete(name);refs.delete(name);}
+    for(const name of declared)if(!outer.has(name)){declared.delete(name);refs.delete(name);scopes.delete(name);}
     return steps;
   }
   const steps=block(0);

@@ -13,18 +13,19 @@ import {newCard} from "./card-content.ts";
 import {createSection} from "./sections.ts";
 import {initialMindMap,planTopicAddition,planTopicMove,withMindLayout,withTopicInput} from "./mindmap.ts";
 import type {Lookup} from "./interaction-values.ts";
+import {cellLocation,readField} from "./interaction-values.ts";
 import {applyWrites,countWrites,lookup} from "./interaction-edits.ts";
 import type {Write} from "./interaction-edits.ts";
 import {entry,ownerId,replaceEntry,topicOf} from "./interaction-entries.ts";
 import {scriptInputs,bindingsOf,contextFor} from "./interaction-programs.ts";
 import {runProgram} from "./interaction-script.ts";
 import type {Program,Inputs,CommandArg,Scalar,Runtime} from "./interaction-script.ts";
-import {blankTable,gridCommand} from "./interaction-table.ts";
+import {blankTable,gridCommand,recordRows} from "./interaction-table.ts";
 import type {Handle,ScriptArgs} from "./interaction-table.ts";
 import {planRecords,recordRequest} from "./interaction-records.ts";
 import {TaskLinks} from "./interaction-links.ts";
 import {referenceKey} from "./interaction-dependencies.ts";
-import {catalog,isCreation,isQuery} from "./interaction-catalog.ts";
+import {catalog,isCreation,isQuery,checkScope} from "./interaction-catalog.ts";
 export type BoardPlanner=(prior:Transaction,operations:readonly unknown[])=>Transaction;
 export type ViewIntent={name:string;ref:Reference};
 export type ScriptPlan={request?:HostRequest;tx:Transaction;writes:Write[];details:string[];views:ViewIntent[];units:number;reads:number;fields:number};
@@ -53,7 +54,7 @@ function route(v:string):Connector["routing"]{
 }
 
 export type PlanningOptions={
-  inputs?:Inputs;automatic?:boolean;base?:Lookup;deferWrites?:boolean;
+  linkReader?:TaskLinks;inputs?:Inputs;automatic?:boolean;base?:Lookup;deferWrites?:boolean;
   clicked?:Reference;selection?:(id:string)=>import("./table.ts").CellRange|undefined;
 };
 /** Evaluate a worker-compiled, bounded program against a private object overlay.
@@ -70,6 +71,8 @@ export function planCommands(doc:BoardDocument,key:string,c:Interaction,program:
     }
     for(const id of created)yield get(id)!;
   }
+  const indexed=new Map<NonNullable<Interaction["links"]>,Map<number,Map<number,Reference>>>();
+  let indexedCells=0;
   const removedTopics=new Set<string>();
   const items=new Map<string,BoardObject>(),removed=new Set<string>(),created=new Set<string>();
   const get=(id:string)=>removed.has(id)?undefined:items.get(id)??base(id);
@@ -155,7 +158,9 @@ export function planCommands(doc:BoardDocument,key:string,c:Interaction,program:
         touch(0,batch.length);writes.push(...batch);touched.add(id);return;
       }
       case "table.connect":{
-        const pairs=chain(item,ref,a.size>1?a.num(1):undefined,objects(),touch);
+        if(item.kind!=="table")throw new Error("请选择生成节点的标题列");
+        const {rows,col}=recordRows(item,first,a.size>1?a.num(1)-1:undefined);
+        const pairs=chain(item,rows,col,objects(),touch);
         units+=Math.max(0,pairs.length-1);
         if(units>64)fail("连线操作超过 64 项");
         for(const [from,to] of pairs)create(newConnector(endpoint(access(from),"east"),endpoint(access(to),"west"),"orthogonal"));
@@ -175,14 +180,33 @@ export function planCommands(doc:BoardDocument,key:string,c:Interaction,program:
     }
     if(name==="table.linked"){
       const links=item.interaction?.links;
-      const key=referenceKey(ref);
-      touch(links?.length??0);
-      const match=links?.find(link=>!link.cell.lost&&referenceKey(link.cell)===key);
-      if(!match)throw new Error("单元格没有绑定目标");
-      access(match.task);return {ref:match.task};
+      touch(1);
+      if(!links)throw new Error("单元格没有绑定目标");
+      let target=options.linkReader?.lookup(ref,links)?.task;
+      if(!target){
+        let index=indexed.get(links);
+        if(!index){
+          if((indexedCells+=links.length)>10000)fail("单次脚本最多建立 10000 个映射索引");
+          indexed.set(links,index=new Map());
+          for(const l of links)if(!l.cell.lost&&l.cell.row!==undefined){
+            let cols=index.get(l.cell.row);
+            if(!cols)index.set(l.cell.row,cols=new Map());
+            cols.set(l.cell.col!,l.task);
+          }
+        }
+        target=index.get(ref.row!)?.get(ref.col!);
+      }
+      if(!target)throw new Error("单元格没有绑定目标");
+      access(target);return {ref:target};
     }
     const requestForRecords=recordRequest(name,a);
     if(requestForRecords){
+      if(item.kind==="table"&&["tasks","nodes","column","match"].includes(requestForRecords.action)){
+        const {rows,col}=recordRows(item,first,requestForRecords.end);
+        requestForRecords.cell=bindCell(item,rows[0],col);
+        requestForRecords.rows=rows;
+        details.push(item.id+" · 第 "+(col+1)+" 列 · 处理行 "+rows.map(r=>r+1).join("、"));
+      }
       const op=planRecords(get,id=>created.has(id)||available(id),requestForRecords);
       touch(op.reads,op.changes.length);units+=Math.max(0,op.units-1);
       bindings??=new Map();
@@ -195,7 +219,7 @@ export function planCommands(doc:BoardDocument,key:string,c:Interaction,program:
     }
     if(tableOp.test(name)){
       if(item.kind!=="table")throw new Error("目标不是表格");
-      return gridCommand(name,item,a,{touch,put,get});
+      return gridCommand(name,item,a,{touch,put,get,details});
     }
     if(name.startsWith("topic.")||name==="map.layout"){
       if(item.kind!=="mindmap"||!ref.topicId||ref.columnId)throw new Error("请选择脑图主题");
@@ -299,7 +323,12 @@ export function planCommands(doc:BoardDocument,key:string,c:Interaction,program:
       if(automatic&&!readonly&&(!creating||c.retain!=="reuse"||!out||name==="group.create"))
         fail("自动操作仅支持命名、可复用的创建结果");
       const a=params(args,handles);
-      for(const arg of args)if(arg&&typeof arg==="object")access(handles.get(arg.ref)!.ref);
+      args.forEach((arg,i)=>{
+        if(!arg||typeof arg!=="object")return;
+        const h=a.handle(i),obj=access(h.ref);
+        const issue=checkScope(name,i,h.axis??(h.members||h.end?"range":h.ref.row!==undefined?"cell":obj.kind==="table"?"table":"object"));
+        if(issue)fail(issue);
+      });
       const prior=out&&creating&&Object.hasOwn(outputs,out)?outputs[out]:undefined;
       if(prior&&c.retain==="stop")fail("输出已存在 · "+out);
       let result:Handle|Scalar|undefined;
@@ -337,6 +366,12 @@ export function planCommands(doc:BoardDocument,key:string,c:Interaction,program:
   runProgram(program,inputs,runtime);
   if(request&&(units!==1||writes.length||views.length))fail("工作台操作需单独运行，请勿与文档修改混用");
   if(!deferWrites){
+    for(const {target,field,value} of writes){
+      if(target.row===undefined||!items.has(target.id))continue;
+      const before=readField(base,target,field),draft=readField(get,target,field);
+      if(before!==undefined&&before!==draft&&draft!==value)
+        details.push("重叠写入 · "+cellLocation(get,target)+" · "+field+" · 区块值 "+(draft??"").slice(0,60)+"，最终按字段写入 "+value.slice(0,60));
+    }
     const prior=bindings&&writes.length?new Map(items):undefined;
     for(const value of applyWrites(get,writes).values())put(value);
     if(bindings&&prior){

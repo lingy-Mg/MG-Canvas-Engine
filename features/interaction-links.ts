@@ -50,73 +50,112 @@ export function withMappings(item:BoardObject,links:readonly CellLink[]):BoardOb
   if(!links.length&&Object.keys(rest).every(k=>k==="version"||k==="kind"))return replaceEntry(item,undefined);
   return replaceEntry(item,undefined,{...rest,version:2,...(links.length?{links}:{})});
 }
-type Reader={link:CellLink;index:number};
+type Reader={link:CellLink;source:readonly CellLink[]};
+const sameLink=(a:CellLink,b:CellLink)=>a===b||a.field===b.field&&a.both===b.both&&
+  !a.cell.lost&&!a.task.lost&&referenceKey(a.cell)===referenceKey(b.cell)&&
+  referenceKey(a.task)===referenceKey(b.task)&&JSON.stringify(a.labels)===JSON.stringify(b.labels);
+export const linkIndex=(links:readonly CellLink[])=>new Map(links.map(l=>[referenceKey(l.cell),l]));
 /** Only explicit session activation constructs this index. The two phases use the
  * final task value for every mirror, including progress and ancestor rollups. */
 export class TaskLinks{
-  private dependencies=new Dependencies<Reader>();
-  private byOwner=new Map<Id,Reader[]>();
+  private cells=new Dependencies<Reader>();
+  private tasks=new Dependencies<Reader>();
+  private byOwner=new Map<Id,Map<string,Reader>>();
+  private approved=new WeakMap<readonly CellLink[],Id>();
+  approve(id:Id,config?:Interaction){
+    if(config?.links&&!config.disabled)this.approved.set(config.links,id);
+  }
+  /** Undo/redo restores immutable snapshots. Never grant new mappings during replay. */
   refresh(id:Id,config?:Interaction){
-    for(const reader of this.byOwner.get(id)??[]){
+    const previous=this.byOwner.get(id);
+    if(previous)for(const reader of previous.values()){
       const {link}=reader;
-      this.dependencies.track(reader,link.cell,"text",true);
-      this.dependencies.track(reader,link.task,link.field,true);
+      this.cells.track(reader,link.cell,"text",true);
+      this.tasks.track(reader,link.task,link.field,true);
     }
     this.byOwner.delete(id);
-    if(config?.links&&!config.disabled)this.add(config);
+    if(!config?.links||config.disabled)return;
+    if(this.approved.get(config.links)===id)this.add(config);
+    else if(previous){
+      const kept=new Set<string>();
+      for(const link of config.links){
+        const key=referenceKey(link.cell),old=previous.get(key);
+        if(old&&sameLink(link,old.link))kept.add(key);
+      }
+      this.add(config,kept);
+    }
   }
   add(config:Interaction,selected?:ReadonlySet<string>){
-    const readers:Reader[]=[];
-    config.links?.forEach((link,index)=>{
-      if(link.cell.lost||link.task.lost||selected&&!selected.has(referenceKey(link.cell)))return;
-      const reader={link,index};readers.push(reader);
-      this.dependencies.track(reader,link.cell,"text");
-      this.dependencies.track(reader,link.task,link.field);
-    });
-    if(readers.length)this.byOwner.set(readers[0].link.cell.id,readers);
+    const source=config.links;
+    if(!source?.length)return;
+    const id=source[0].cell.id,readers=new Map<string,Reader>();
+    if(!selected)this.approve(id,config);
+    for(const link of source){
+      if(link.cell.lost||link.task.lost)continue;
+      const key=referenceKey(link.cell);
+      if(selected&&!selected.has(key))continue;
+      const reader={link,source};readers.set(key,reader);
+      this.cells.track(reader,link.cell,"text");
+      this.tasks.track(reader,link.task,link.field);
+    }
+    if(readers.size)this.byOwner.set(id,readers);
   }
   get size(){return this.byOwner.size;}
-  has(id:Id){return this.dependencies.has(id);}
+  has(id:Id){return this.cells.has(id)||this.tasks.has(id);}
+  lookup(ref:Reference,source:readonly CellLink[]){
+    const reader=this.byOwner.get(ref.id)?.get(referenceKey(ref));
+    return reader?.source===source?reader.link:undefined;
+  }
   sync(dirty:Set<Id>,base:Lookup,get:Lookup,available:(id:string)=>boolean,apply:(writes:Write[])=>void){
-    const candidates=new Set<Reader>();
-    const collect=(id:Id)=>this.dependencies.changes(id,base,get,r=>candidates.add(r));
-    for(const id of dirty)collect(id);
-    if(!candidates.size)return;
-    const current=({link,index}:Reader)=>{
+    const changed=new Map<readonly CellLink[],ReturnType<typeof linkIndex>>();
+    const current=({link,source}:Reader)=>{
       const c=entry(get(link.cell.id)?.interaction);
-      const now=c?.links?.[index];
-      return !c?.disabled&&!!now&&(now===link||now.field===link.field&&now.both===link.both&&
-        !now.cell.lost&&!now.task.lost&&referenceKey(now.cell)===referenceKey(link.cell)&&
-        referenceKey(now.task)===referenceKey(link.task)&&JSON.stringify(now.labels)===JSON.stringify(link.labels));
+      if(!c?.links||c.disabled)return false;
+      if(c.links===source)return true;
+      let index=changed.get(c.links);
+      if(!index)changed.set(c.links,index=linkIndex(c.links));
+      const now=index.get(referenceKey(link.cell));
+      return !!now&&sameLink(now,link);
     };
-    const incoming:Write[]=[],outgoing:Write[]=[],edited=new Set<string>();
-    for(const reader of candidates){
-      if(!current(reader))continue;
+    // Read edited cells first. Never allocate a candidate list proportional to
+    // task fan-out. A task is projected only after all cell edits have merged.
+    const incoming=new Map<string,Write>(),outgoing:Write[]=[],edited=new Set<Reader>();
+    const input=(reader:Reader)=>{
+      if(!current(reader))return;
       const link=reader.link,{cell,task,field}=link;
-      const text=readField(get,cell,"text"),before=readField(base,cell,"text");
-      if(text===undefined||before===undefined||before===text)continue;
+      const text=readField(get,cell,"text");
+      if(text===undefined||readField(base,cell,"text")===undefined)return;
       const value=readField(get,task,field);
-      if(value===undefined||display(link,value)===text)continue;
+      if(value===undefined||display(link,value)===text)return;
       if(!link.both)throw new Error("绑定格只读，请修改来源或解除绑定");
       const parsed=parseCell(link,text);
       if(value!==readField(base,task,field)&&parsed!==value)throw new Error("单元格和任务字段同时修改且结果冲突 · "+field);
       if(!available(task.id)||!available(cell.id))throw new Error("表格绑定目标已锁定或隐藏");
-      edited.add(referenceKey(cell));
-      if(value!==parsed)incoming.push({target:task,field,value:parsed});
+      edited.add(reader);
+      const key=referenceKey(task)+"/"+field,other=incoming.get(key);
+      if(other&&other.value!==parsed)throw new Error("同一字段存在冲突写入 · "+field);
+      if(value!==parsed)incoming.set(key,{target:task,field,value:parsed});
+      if(incoming.size>256)throw new Error("整次联动写入超过 256 个字段上限");
+    };
+    for(const id of dirty)this.cells.changes(id,base,get,input);
+    if(incoming.size){
+      apply([...incoming.values()]);
+      for(const w of incoming.values())dirty.add(w.target.id);
     }
-    if(incoming.length){
-      apply(incoming);
-      for(const id of new Set(incoming.map(w=>w.target.id)))collect(id);
-    }
-    for(const reader of candidates){
-      if(!current(reader))continue;
+    const project=(reader:Reader)=>{
+      if(!current(reader))return;
       const link=reader.link,{cell,task,field}=link;
       const text=readField(get,cell,"text"),next=readField(get,task,field);
-      if(text===undefined||next===undefined||text===display(link,next))continue;
+      if(text===undefined||next===undefined||text===display(link,next))return;
       if(!available(task.id)||!available(cell.id))throw new Error("表格绑定目标已锁定或隐藏");
-      if(edited.has(referenceKey(cell))&&parseCell(link,text)!==next)throw new Error("任务派生值与单元格冲突 · "+field);
+      if(edited.has(reader)&&parseCell(link,text)!==next)throw new Error("任务派生值与单元格冲突 · "+field);
+      if(outgoing.length>=256)throw new Error("整次联动写入超过 256 个字段上限");
       outgoing.push({target:cell,field:"text",value:display(link,next)});
-    }
+    };
+    for(const id of dirty)this.tasks.changes(id,base,get,reader=>{
+      project(reader);edited.delete(reader);
+    });
+    for(const reader of edited)project(reader);
     if(outgoing.length)apply(outgoing);
   }
 }

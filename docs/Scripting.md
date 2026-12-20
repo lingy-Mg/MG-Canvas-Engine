@@ -206,6 +206,18 @@ task.toggle(job)
 
 `table.selection(grid)` 在手动预演时使用当前选区。`range.between(a, b)` 取两格之间的矩形，插入中间行时一起扩展。`range.fixed(block)` 在本次脚本里记住此时的成员，后续插入不会扩大范围。用 `range.filter(block, column, "待办")` 固定匹配行，再做格式、填充、统计或复制。无匹配会终止。复制筛选结果时只粘贴匹配行。用 `row.duplicate(row)`、`column.duplicate(col)` 把一行或一列的内容和格式复制到相邻新行列，新格不会继承绑定。
 
+生成任务、绘制节点、沿用标题映射、匹配和连线时，可以用单列范围代替起始格。范围已经确定成员时请省略末行参数。下面只生成状态为「待办」的行，再将这些行顺次连接。
+
+```text
+let titles = table.column(grid, 1)
+let states = table.column(grid, 3)
+let pending = range.filter(titles, states, "待办")
+table.nodes(pending, 800, 40)
+table.connect(pending)
+```
+
+已绑定任务的标题格请另选空闲列存放流程节点。删行必须先用 `table.row` 等取得行引用，删列同理。区块与字段写入同一格时，预演提示最后采用的字段值。撤销绑定修改后可直接继续交互。
+
 ### 控件、任务与图形
 
 - `control.bind(check, job, "completed")` 为没有脚本和附加动作的基础控件更换绑定目标。

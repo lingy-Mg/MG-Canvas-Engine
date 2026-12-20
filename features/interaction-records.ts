@@ -16,7 +16,7 @@ import {editTableAxis} from "./table.ts";
 export type LinkMode="both"|"read"|"import"|"export"|"push";
 export type RecordRequest={cell:Reference;task?:Reference;field:MappedField;labels?:readonly string[];
   action:"bind"|"tasks"|"records"|"nodes"|"match"|"column"|"tree"|"unlink"|"restore"|"refresh";
-  mode:LinkMode;keyCol?:number;end?:number;x?:number;y?:number;template?:Reference};
+  mode:LinkMode;rows?:readonly number[];keyCol?:number;end?:number;x?:number;y?:number;template?:Reference};
 const bad=(message:string):never=>{throw new Error(message);};
 export function planRecords(base:Lookup,available:(id:string)=>boolean,request:RecordRequest){
   const {cell,action,mode,labels,field}=request;
@@ -97,7 +97,10 @@ export function planRecords(base:Lookup,available:(id:string)=>boolean,request:R
           matches.set(key,matches.has(key)?null:{id:map.id,topicId});
         }
       }
-      for(let i=pos.row;i<=end;i++){
+      const rows=request.rows??Array.from({length:end-pos.row+1},(_,i)=>pos.row+i);
+      if(!rows.length||rows.length>table.cells.length||new Set(rows).size!==rows.length||rows.some(r=>!Number.isInteger(r)||!table.cells[r]))
+        bad("无效的表格记录范围");
+      for(const [offset,i] of rows.entries()){
         const ref=bindCell(table,i,pos.col),text=table.cells[i][pos.col].text,prior=links.get(referenceKey(ref));
         reads++;
         if(action==="column"||action==="match"){
@@ -120,7 +123,7 @@ export function planRecords(base:Lookup,available:(id:string)=>boolean,request:R
           if(sample&&(sample.lost||!available(sample.id)||origin?.kind!=="shape"))throw new Error("样板图形不可用");
           const x=request.x??table.at.x+table.width+80;
           const {interaction,...plain}=origin?.kind==="shape"?origin:{...shapePreset("process",{x,y:0}),interaction:undefined};
-          const at={x,y:(request.y??table.at.y)+(i-pos.row)*(plain.height+36)};
+          const at={x,y:(request.y??table.at.y)+offset*(plain.height+36)};
           const node={...withFlowNodeLabel(plain,text),id:allocateId("node"),at};
           staged.set(node.id,node);created.push(node.id);
           bind(ref,{id:node.id},"text");
