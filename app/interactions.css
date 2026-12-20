@@ -64,3 +64,8 @@
 .mi-manual details{margin:8px 0}
 .mi-manual pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:48dvh;overflow:auto;line-height:1.7}
 .mi-panel textarea[aria-label="轻量脚本"]{font:14px/1.6 Consolas,monospace;tab-size:2}
+
+.mi-panel .mi-completions{display:grid;position:relative;min-width:0;max-height:min(200px,28dvh);overflow:auto;overscroll-behavior:contain;border:1px solid var(--line);background:var(--surface);border-radius:8px}
+.mi-panel .mi-completions button{display:flex;gap:8px;align-items:baseline;justify-content:space-between;flex-wrap:wrap;border:0;border-radius:0;font-family:Consolas,monospace;overflow-wrap:anywhere;white-space:normal}
+.mi-panel .mi-completions small{font:12px/1.5 var(--workspace-font,system-ui,sans-serif)}
+.mi-panel .mi-completions [aria-selected=true]{color:var(--on-brand);background:var(--brand)}

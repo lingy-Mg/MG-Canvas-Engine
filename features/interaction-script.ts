@@ -16,6 +16,7 @@ type Expr=
   |{op:"call";name:string;params:Expr[]};
 export type CommandArg=Scalar|{ref:string};
 export type Runtime={
+  at?:(line:number)=>void;
   call:(name:Operation,args:CommandArg[],out?:string)=>Scalar|Inputs[string]|undefined;
   write:(intent:Intent)=>void;
 };
@@ -34,6 +35,7 @@ const commands:Record<string,Field>={
   "content.set":"text","content.append":"text","note.set":"note","cell.set":"text","value.set":"value"
 };
 const pure=["number","concat","trim","contains","length","round","min","max","clamp","abs","coalesce","addDays","daysBetween"];
+export {commands as basicWrites,pure as pureFunctions};
 const bad=(message:string):never=>{throw new Error(message);};
 const bool=(v:Scalar)=>typeof v==="boolean"?v:bad("条件必须是布尔值");
 const num=(v:Scalar)=>typeof v==="number"&&Number.isFinite(v)?v:bad("需要有限数字");
@@ -84,7 +86,7 @@ function tokenize(source:string){
   const pattern=/\s+|\/\/[^\n]*|"(?:[^"\\\r\n]|\\[^\r\n])*"|[a-zA-Z][a-zA-Z0-9_]*|\d+(?:\.\d+)?|==|!=|>=|<=|&&|\|\||[.{}(),!=<>+*/%;-]/y;
   for(let i=0,line=1;i<source.length;){
     pattern.lastIndex=i;
-    const s=pattern.exec(source)?.[0]??bad("第 "+line+" 行存在无法识别的字符");
+    const s=pattern.exec(source)?.[0]??bad("第 "+line+" 行，第 "+(i-source.lastIndexOf("\n",i-1))+" 列 · 存在无法识别的字符");
     i+=s.length;
     if(/^\s/.test(s))line+=s.split("\n").length-1;
     else if(!s.startsWith("//"))tokens.push({s,line,offset:i-s.length,column:i-s.length-source.lastIndexOf("\n",i-s.length-1)});
@@ -258,7 +260,7 @@ export function runProgram(program:Program,inputs:Inputs,runtime?:Runtime){
   }
   function sequence(steps:Step[]){
     for(const step of steps){
-      tick();
+      tick();runtime?.at?.(step.line);
       try{
         switch(step.op){
           case "command":{

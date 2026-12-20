@@ -71,11 +71,17 @@ function mount(host:Host){
     }finally{capture=undefined;}
   }
   function show(body:HTMLElement,plan:Transaction,direct:Write[],other:Write[]){
-    const get=lookup(e.doc);
+    const doc=e.doc,get=lookup(doc);
     for(const entries of [direct,other])for(const {target,field,from,to,leaves} of impacts(get,plan,entries)){
       const name=cellLocation(get,target)||readField(get,target,"text")?.slice(0,40)||target.topicId||target.id;
       const line=el("div",(entries===other?"自动联动 · ":"")+name+" · "+names[field]+"　"+
         (from||"（空）")+" → "+(to||"（空）")+(leaves?" · 影响 "+leaves+" 个末级任务":""),"mi-block");
+      const item=doc.objects[target.id],cell=item?.kind==="table"&&target.row!==undefined?address(item,target):undefined;
+      if(available(target.id)&&(target.row===undefined||cell))line.append(btn("定位",()=>{
+        if(e.doc!==doc||!available(target.id))return report("画板已变化，请重新预演");
+        body.closest("dialog")?.close();
+        host.locate(target,cell?{anchor:cell,focus:cell}:undefined);
+      }));
       body.append(line);
     }
   }
@@ -142,7 +148,7 @@ function mount(host:Host){
             for(const line of staged.details)d.body.append(el("div",line,"mi-block"));
             for(const [desc,ids] of [["新增",change.added],["移除",change.removed],["失效引用",losses??[]]] as const)
               for(const key of ids)d.body.append(el("div",desc+" · "+(readField(lookup(desc==="移除"?doc:after),{id:key},"text")||key)));
-            show(d.body,plan,staged.writes,other);
+            show(d.body,plan,[...staged.writes,...staged.rangeWrites],other);
             if(!preview)d.foot.append(btn(staged.request?"确认"+staged.request.caption:"确认应用",()=>{
               try{
                 if(liveLinks)for(const id of [...change.added,...change.updated,...change.removed]){

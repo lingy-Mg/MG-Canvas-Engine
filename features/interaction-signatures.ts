@@ -1,0 +1,63 @@
+import {basicWrites,pureFunctions} from "./interaction-script.ts";
+import {catalog,isCreation,isQuery} from "./interaction-catalog.ts";
+import type {Operation} from "./interaction-catalog.ts";
+import {hostActions} from "./interaction-host.ts";
+
+export type Signature={name:string;usage:string;help:string;code:string;extended:boolean;policy:string;field?:string};
+const short:Record<string,[string,string?]>={
+  "task.complete":["完成任务"],"task.reopen":["重开任务"],"task.toggle":["切换完成"],
+  "task.status":["设置状态",'"active"'],"task.progress":["更新进度","50"],"task.shift":["整体改期","1"],
+  "task.start":["设置开始日",'"2026-06-16"'],"task.end":["设置结束日",'"2026-06-17"'],
+  "task.duration":["设置天数","2"],"task.owner":["设置负责人",'"林工"'],
+  "content.set":["设置正文",'"完成"'],"content.append":["追加文字",'"已确认"'], "note.set":["设置备注",'"已复核"'],
+  "cell.set":["写入单元格",'"已签收"'],"value.set":["设置控件值",'"待办"'],
+  "field.set":["设置字段",'"owner", "林工"'], "style.set":["设置样式",'"fill", "#D8EFE9"']
+};
+const functions:Record<string,[string,string]>={
+  number:["转为数值",'"12"'],concat:["拼接文字",'"进度 ", 50, "%"'],trim:["去掉首尾空白",'" 交付 "'],
+  contains:["包含文字",'"已签收", "签收"'],length:["文本长度",'"交付"'],round:["取整","1.5"],
+  min:["最小值","2, 4"],max:["最大值","2, 4"],clamp:["限制范围","75, 0, 100"],abs:["绝对值","-2"],
+  coalesce:["首个非空值",'null, "待定"'],addDays:["增减日期",'"2026-06-16", 1'],daysBetween:["相隔天数",'"2026-06-16", "2026-06-17"']
+};
+const examples:Record<string,string|boolean|number>={
+  标题:"复核",正文:"交付记录",x:200,y:160,dx:20,dy:40,宽:240,高:160,偏移:1,序号:1,行数:3,列数:2,行号:1,列号:1,
+  标题列号:1,键列号:1,角度:30,段号:1,层级:"front",线型:"dashed",形状:"open",路线:"auto",哪端:"to",端口:"east",
+  起点x:20,起点y:40,终点x:220,终点y:40,布局:"right",折叠:true,曲线:true,闭合:true,锁定:true,显示:true,
+  主题名:"mint",外形:"capsule",间距:24,对齐:"center",宽度:160,高度:40,颜色:"#336699",排列:"left",开始日:"2026-06-16",
+  类型:"checkbox",名称:"已确认",字段:"status",任务键:"note",样式:"bold",链接:"https://example.org",缩进大纲:"交付\n  复核",
+  属性:"fontSize",值:16,关键词:"复核",内容:"签收",等于:"完成"
+};
+function sample(name:string,p:string,i:number){
+  if(p.startsWith("@"))return i?"other":"target";
+  if(p==="方向")return JSON.stringify(name==="link.arrow"?"end":name==="table.sort"?"asc":"left");
+  if(name==="range.check"&&p==="类型")return '"required"';
+  if(name==="ink.style"&&p==="宽度")return "3";
+  return JSON.stringify(examples[p]??p);
+}
+/** Built once, only for the open editor. Names, parameters and permissions follow the interpreter. */
+let directory:Signature[]|undefined;
+export function signatures():readonly Signature[]{
+  if(directory)return directory;
+  const list:Signature[]=[];
+  for(const name of [...Object.keys(basicWrites),"field.set","style.set"]){
+    const [help,args]=short[name]??[name,"0"],code=name+"(target"+(args?", "+args:"")+")";
+    list.push({name,help,usage:code,code,field:basicWrites[name],extended:false,policy:"写入字段"});
+  }
+  for(const name of pureFunctions){
+    const [help,args]=functions[name]??[name,"1"],usage=name+"("+args+")";
+    list.push({name,help,usage,code:"let result = "+usage,extended:false,policy:"计算值"});
+  }
+  for(const name of Object.keys(catalog) as Operation[]){
+    if(name==="board.request")continue;
+    const {params,result,help}=catalog[name],args=params.filter(p=>!p.endsWith("?")).map((p,i)=>sample(name,p,i));
+    const usage=name+"("+params.join(", ")+")"+(result==="ref"?" → 引用":result==="value"?" → 值":"");
+    const policy=isQuery(name)?"只读":isCreation(name)&&name!=="group.create"?"自动时须命名并复用":"手动确认";
+    list.push({name,usage,help,code:(result==="void"?"":"let result = ")+name+"("+args.join(", ")+")",extended:true,policy});
+  }
+  for(const [key,[,help]] of Object.entries(hostActions)){
+    if(key==="attachment.save")continue;
+    const code="board.request("+JSON.stringify(key)+")";
+    list.push({name:"board.request",usage:code,help,code,extended:true,policy:"单独确认"});
+  }
+  return directory=list;
+}

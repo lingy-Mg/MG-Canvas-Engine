@@ -30,7 +30,7 @@ import {referenceKey} from "./interaction-dependencies.ts";
 import {catalog,isCreation,isQuery,checkScope} from "./interaction-catalog.ts";
 export type BoardPlanner=(prior:Transaction,operations:readonly unknown[])=>Transaction;
 export type ViewIntent={name:string;ref:Reference;range?:ReturnType<typeof bounds>};
-export type ScriptPlan={request?:HostRequest;tx:Transaction;writes:Write[];details:string[];views:ViewIntent[];units:number;reads:number;fields:number};
+export type ScriptPlan={request?:HostRequest;tx:Transaction;writes:Write[];rangeWrites:Write[];details:string[];views:ViewIntent[];units:number;reads:number;fields:number};
 const fail=(msg:string):never=>{throw new Error(msg);};
 const safeNum=(x:CommandArg)=>typeof x==="number"&&Number.isSafeInteger(x)?x:fail("需要整数");
 function params(args:CommandArg[],handles:Map<string,Handle>):ScriptArgs{
@@ -81,6 +81,9 @@ export function planCommands(doc:BoardDocument,key:string,c:Interaction,program:
   const handles=new Map<string,Handle>(),outputs={...c.outputs},views:ViewIntent[]=[],details:string[]=[],ops:unknown[]=[];
   const writes:Write[]=[],touched=new Set<string>();
   let reads=0,fields=0,units=0,changedOutput=false;
+  let currentLine=0;
+  const rangeEdits=new Map<string,{ref:Reference;line:number}>(),writeLines=new Map<Write,number>();
+  function record(ref:Reference){rangeEdits.set(referenceKey(ref),{ref,line:currentLine});}
   let characters=0;
   function documentBudget(chars:number,additional=0){
     if(chars>12000||(characters+=chars)>48000)fail("单篇文档最多 12000 字，一次脚本累计处理 48000 字");
@@ -245,7 +248,7 @@ export function planCommands(doc:BoardDocument,key:string,c:Interaction,program:
     }
     if(tableOp.test(name)){
       if(item.kind!=="table")throw new Error("目标不是表格");
-      return gridCommand(name,item,a,{touch,put,get,details});
+      return gridCommand(name,item,a,{touch,put,get,details,record:automatic?undefined:record});
     }
     if(name==="link.create"||name==="link.reconnect"){
       const i=name==="link.create"?0:1,from=a.handle(i).ref,to=a.handle(i+1).ref;
@@ -383,6 +386,7 @@ export function planCommands(doc:BoardDocument,key:string,c:Interaction,program:
     return fail("命令不适用于当前对象 · "+name);
   }
   const runtime:Runtime={
+    at(line){currentLine=line;},
     call(name,args,out){
       const creating=isCreation(name),readonly=isQuery(name);
       if(!readonly&&++units>(automatic?8:64))fail("结构操作超出上限");
@@ -409,7 +413,7 @@ export function planCommands(doc:BoardDocument,key:string,c:Interaction,program:
           fail("保存的创建结果与当前命令不匹配 · "+out);
         result={ref:prior,axis};
       }else result=run(name,a);
-      details.push(catalog[name].help+" · "+name+"("+args.map(x=>x&&typeof x==="object"?x.ref:String(x??"").slice(0,60)).join(", ")+")"+(prior?" · 复用":""));
+      details.push("第 "+currentLine+" 行 · "+catalog[name].help+" · "+name+"("+args.map(x=>x&&typeof x==="object"?x.ref:String(x??"").slice(0,60)).join(", ")+")"+(prior?" · 复用":""));
       if(result&&typeof result==="object"){
         if(out){
           handles.set(out,result);
@@ -426,17 +430,22 @@ export function planCommands(doc:BoardDocument,key:string,c:Interaction,program:
       const handle=handles.get(intent.alias);
       if(!handle||handle.axis||handle.end||handle.group||handle.members)throw new Error("写入需要明确的元素或单元格");
       const {ref}=handle;access(ref);touch(0,1);touched.add(ref.id);
-      writes.push({target:ref,field:intent.field,value:intent.value});
+      const write={target:ref,field:intent.field,value:intent.value};
+      if(!automatic&&ref.row!==undefined)writeLines.set(write,currentLine);
+      writes.push(write);
     }
   };
   runProgram(program,inputs,runtime);
   if(request&&(units!==1||writes.length||views.length))fail("工作台操作需单独运行，请勿与文档修改混用");
   if(!deferWrites){
-    for(const {target,field,value} of writes){
+    for(const write of writes){
+      const {target,field,value}=write;
       if(target.row===undefined||!items.has(target.id))continue;
       const before=readField(base,target,field),draft=readField(get,target,field);
+      const line=rangeEdits.get(referenceKey(target))?.line,fieldLine=writeLines.get(write);
       if(before!==undefined&&before!==draft&&draft!==value)
-        details.push("重叠写入 · "+cellLocation(get,target)+" · "+field+" · 区块值 "+(draft??"").slice(0,60)+"，最终按字段写入 "+value.slice(0,60));
+        details.push("重叠写入 · "+cellLocation(get,target)+" · "+field+" · "+(line?"第 "+line+" 行":"")+"区块值 "+(draft??"").slice(0,60)+
+          "，最终按"+(fieldLine?"第 "+fieldLine+" 行":"")+"字段写入 "+value.slice(0,60));
     }
     const prior=bindings&&writes.length?new Map(items):undefined;
     for(const value of applyWrites(get,writes).values())put(value);
@@ -474,5 +483,11 @@ export function planCommands(doc:BoardDocument,key:string,c:Interaction,program:
   const tx:Transaction=locks?{...planned,patches:[...planned.patches,{op:"setLocks",ids:[...locks]}]}:planned;
   if(tx.patches.length>256||units>(automatic?8:64))throw new Error("本次操作影响的对象过多");
   if(!automatic)countWrites(tx,writes,fields-writes.length);
-  return {tx,writes,details,views,units,reads,fields,request};
+  // For preview only. These edits are already in the private draft and must never be replayed as writes.
+  const rangeWrites:Write[]=[];
+  for(const {ref} of rangeEdits.values()){
+    const value=readField(get,ref,"text");
+    if(value!==undefined&&value!==readField(base,ref,"text"))rangeWrites.push({target:ref,field:"text",value});
+  }
+  return {tx,writes,rangeWrites,details,views,units,reads,fields,request};
 }

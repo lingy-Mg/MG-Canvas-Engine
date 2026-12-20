@@ -67,7 +67,7 @@ export function recordRows(t:TableObject,h:Handle,end?:number){
   if(last<rows[0]||last>=t.cells.length)throw new Error("最后一行超出范围");
   return {rows:sequence(rows[0],last),col:cols[0]};
 }
-type GridContext={details:string[];get:(id:string)=>BoardObject|undefined;put:(value:BoardObject)=>void;touch:(reads:number,writes?:number)=>void};
+type GridContext={record?:(ref:Reference)=>void;details:string[];get:(id:string)=>BoardObject|undefined;put:(value:BoardObject)=>void;touch:(reads:number,writes?:number)=>void};
 export function gridCommand(name:Operation,t:TableObject&BoardObject,a:ScriptArgs,ctx:GridContext):Handle|Scalar|undefined{
   const here=a.handle(0),range=bounds(t,here),{top,left}=rangeEdges(t,range);
   const scope=members(t,here),count=scope.rows.length*scope.cols.length,rows=t.cells.length,cols=t.cells[0].length;
@@ -84,6 +84,10 @@ export function gridCommand(name:Operation,t:TableObject&BoardObject,a:ScriptArg
   }
   function save(next:TableObject|undefined){
     if(!next)throw new Error("超出表格边界或不能删除最后一行或列");
+    if(ctx.record&&next!==t&&name.startsWith("range.")&&name!=="range.copy"){
+      for(const r of scope.rows)for(const c of scope.cols)
+        if(t.cells[r][c].text!==next.cells[r][c].text)ctx.record(bindCell(t,r,c));
+    }
     ctx.put(next);
   }
   switch(name){
@@ -207,7 +211,11 @@ export function gridCommand(name:Operation,t:TableObject&BoardObject,a:ScriptArg
       const end={row:row+scope.rows.length-1,col:col+scope.cols.length-1};
       if(end.row>=grid.cells.length||end.col>=grid.cells[0].length)throw new Error("复制超出表格范围");
       ctx.touch(count,count);
-      save(changeCells(grid,cellRange({row,col},end),(_,r,c)=>t.cells[scope.rows[r-row]][scope.cols[c-col]]));return;
+      save(changeCells(grid,cellRange({row,col},end),(cell,r,c)=>{
+        const source=t.cells[scope.rows[r-row]][scope.cols[c-col]];
+        if(ctx.record&&cell.text!==source.text)ctx.record(bindCell(grid,r,c));
+        return source;
+      }));return;
     }
     case "range.fill":case "range.clear":{
       const text=name==="range.fill"?String(a.value(1)??""):"";

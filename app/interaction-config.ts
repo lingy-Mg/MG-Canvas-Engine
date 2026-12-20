@@ -1,3 +1,4 @@
+import {scriptEditor} from "./interaction-script-editor.ts";
 import {scriptHelp} from "./interaction-help.ts";
 import {usesOperations} from "../features/interaction-catalog.ts";
 import {compileExtended} from "./interaction-runner.ts";
@@ -137,6 +138,21 @@ export function configure(optionsIn:Options){
   const retain=choose({"":"每次新建",reuse:"复用命名结果",stop:"已有结果时停止"},existing?.retain??"");
   const extended=input("","checkbox");extended.checked=existing?.version===2;
   const forget=input("","checkbox");
+  const assistant=scriptEditor(host,key,script,params,()=>{
+    const inputs:ReturnType<typeof scriptInputs>=Object.create(null),refs=Object.fromEntries(aliases),main=target.read();
+    if(main)refs.target=main;
+    for(const [name,ref] of Object.entries(refs)){
+      try{inputs[name]=scriptInputs(lookup(doc),{ref},true).ref;}catch{/* Preserve other valid suggestions. */}
+    }
+    if(automatic.checked)inputs.event={field:field.value,value:null,old:null};
+    try{
+      const values=JSON.parse(params.value);
+      if(values&&typeof values==="object"&&!Array.isArray(values))inputs.param=values;
+    }catch{/* An incomplete parameter draft is allowed while typing. */}
+    return inputs;
+  },extended,text=>{d.message.textContent=text;});
+  script.parentElement!.after(assistant.menu);
+  scripting.append(assistant.tools,el("small","输入命令前缀或引用名加点，按 ↑ ↓ 选择、Tab 插入、Esc 关闭。Ctrl + 空格补全，F1 打开手册。"));
   const help=()=>scriptHelp(host,(text,v2)=>{
     script.setRangeText(text,script.selectionStart,script.selectionEnd,"end");
     if(v2)extended.checked=true;
@@ -156,7 +172,7 @@ export function configure(optionsIn:Options){
     scripting.append(results);
   }
   script.addEventListener("keydown",event=>{if(!event.isComposing&&event.key==="F1"){event.preventDefault();help();}});
-  script.addEventListener("input",()=>{if(usesOperations(script.value))extended.checked=true;});
+  script.addEventListener("input",()=>{trial.textContent="";if(usesOperations(script.value))extended.checked=true;});
   const refreshFields=()=>{
     const refs=Object.fromEntries(aliases),main=target.read();
     if(main)refs.target=main;
@@ -335,7 +351,7 @@ export function configure(optionsIn:Options){
             }
             const staged=planCommands(doc,key,config,program,id=>!e.isHidden(id)&&!e.isLocked(id),host.native,{inputs,automatic:!!config.trigger,selection:host.selection});
             const result=e.prepareConfirmation(staged.tx);
-            trial.textContent=[...staged.details,...staged.writes.map(w=>(cellLocation(lookup(result.after),w.target)??w.target.topicId??w.target.id)+" · "+names[w.field]+" → "+w.value.slice(0,160)),
+            trial.textContent=[...staged.details,...[...staged.writes,...staged.rangeWrites].map(w=>(cellLocation(lookup(result.after),w.target)??w.target.topicId??w.target.id)+" · "+names[w.field]+" → "+w.value.slice(0,160)),
               "新增 "+result.change.added.length+" · 修改 "+result.change.updated.length+" · 移除 "+result.change.removed.length].join("\n");
             return;
           }
@@ -358,7 +374,7 @@ export function configure(optionsIn:Options){
       const committed=e.commitEdit({label:"配置控件与联动",patches:[{op:"putObject",value:next}]},generation,[id]);
       if(!committed&&JSON.stringify(next)!==JSON.stringify(item))throw new Error("未能保存，请检查锁定、隐藏或字段限制");
       d.close();if(play)enable(auto.checked);
-    }catch(error){d.error(error);}
+    }catch(error){d.error(error);if(!scripting.hidden)assistant.error(error);}
     finally{busy=false;}
   };
   const enter=btn("进入交互",()=>{d.close();enable(auto.checked);});

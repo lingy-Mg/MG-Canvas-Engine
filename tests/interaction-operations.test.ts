@@ -373,7 +373,8 @@ test("a layer-only change validates a complete immutable permutation, undo and s
 test("overlapping snapshot writes identify the winning field at its stable address",()=>{
   const e=demo();configure(e,'cell.set(record,"甲")\nrange.fill(record,"乙")');
   const result=plan(e);
-  assert.ok(result.details.some(line=>line.includes("重叠写入")&&line.includes("B1")&&line.includes("甲")));
+  assert.ok(result.details.some(line=>line.includes("重叠写入")&&line.includes("B1")&&line.includes("甲")&&line.includes("第 1 行")&&line.includes("第 2 行")));
+  assert.equal(result.rangeWrites[0].value,"甲");
   result.commit();const t=e.doc.objects.report;assert.ok(t.kind==="table");assert.equal(t.cells[0][1].text,"甲");
 });
 
