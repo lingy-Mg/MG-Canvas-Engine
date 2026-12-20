@@ -116,6 +116,13 @@ def check(browser, url, inline=False):
         d.get_by_label("现场验收 · 进度").press("Enter")
         d.get_by_label("现场验收 · 进度").blur()
         assert task()["work"]["progress"] == 60 and not task().get("completed")
+        # Change the revision while a number is still in its input phase, without moving focus.
+        d.get_by_label("现场验收 · 进度").fill("45")
+        d.get_by_role("button", name="撤销").evaluate("(button) => button.click()")
+        expect(d.get_by_label("草稿 · 进度 %")).to_have_value("45")
+        assert task()["completed"]
+        d.get_by_role("button", name="应用草稿").click()
+        assert task()["work"]["progress"] == 45
         d.get_by_label("现场验收 · 开始日").fill("2028-02-28")
         d.get_by_label("现场验收 · 结束日").fill("2028-03-01")
         assert task()["endDate"] == "2028-03-01"
@@ -374,11 +381,53 @@ def demo(browser, url):
     print("OK example with dropdown, conditional writes, script guard, table and atomic undo")
 
 
+def large_gantt(browser, url):
+    page = browser.new_page(viewport={"width": 1280, "height": 860})
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.goto(url)
+    topics = [{"id": "root", "text": "项目", "collapsed": True}]
+    topics.extend({"id": f"row-{n}", "text": f"任务 {n:04}", "parentId": "root"} for n in range(1, 10000))
+    seed = {"format": "mg-canvas.project", "version": 3, "id": "many", "objects": [
+        {"id": "map", "kind": "mindmap", "origin": {"x": 100, "y": 200}, "layout": "right", "topics": topics},
+    ]}
+    page.locator("#project-picker").set_input_files({
+        "name": "many.mgcanvas", "mimeType": "application/json", "buffer": json.dumps(seed).encode(),
+    })
+    expect(page.locator("#status")).to_contain_text("项目已打开", timeout=15000)
+    page.locator("#tool-interactions").click()
+    panel = page.locator(".mi-panel[open]").last
+    panel.get_by_role("button", name="甘特图", exact=True).click()
+    expect(panel).to_contain_text("10000 项")
+    rows = panel.locator(".mi-gantt .mi-task")
+    expect(rows).to_have_count(36)
+    panel.get_by_role("button", name="下一页").click()
+    expect(rows).to_have_count(36)
+    expect(rows.first).to_contain_text("任务 0036")
+    panel.get_by_role("button", name="批量调整").click()
+    panel.get_by_role("button", name="确认批量调整").click()
+    expect(panel.locator("output")).to_contain_text("超过 256")
+    panel.get_by_role("button", name="取消").click()
+    search = panel.get_by_placeholder("搜索任务、负责人、标签")
+    search.fill("任务 9999")
+    expect(rows).to_have_count(1)
+    last = panel.get_by_label("任务 9999 · 完成")
+    expect(last).not_to_be_checked()
+    last.check()
+    expect(last).to_be_checked()
+    panel.get_by_role("button", name="撤销").click()
+    expect(last).not_to_be_checked()
+    assert not errors, errors
+    page.close()
+    print("OK 10,000 tasks, at most 36 Gantt rows, bounded batch, search, edit and undo")
+
+
 if __name__ == "__main__":
     with sync_playwright() as pw, pw.chromium.launch(channel="chrome") as browser, serve() as url:
         check(browser, url)
         launch_example(browser, url)
         forms(browser, url)
+        large_gantt(browser, url)
         demo(browser, url)
         check(browser, max((ROOT / "dist").glob("Canvas-*-Preview.html"), key=lambda f: f.stat().st_mtime).as_uri(), True)
         if (ROOT / "dist/desktop/app/interactions.js").is_file():

@@ -5,7 +5,7 @@ import {applyWrites,lookup,shiftDates} from "../features/interaction-edits.ts";
 import {scheduleEntry,previewDependencies,setPredecessor} from "../features/task-dependencies.ts";
 import type {Write} from "../features/interaction-edits.ts";
 import {readField,statusNames} from "../features/interaction-values.ts";
-import {dialog,el,btn,choose,input,row,labelled} from "./interaction-ui.ts";
+import {dialog,el,btn,choose,input,row,labelled,names} from "./interaction-ui.ts";
 import type {Apply,Host} from "./interaction-ui.ts";
 
 import {taskWindow,scopeOf,taskKey} from "../features/task-view.ts";
@@ -88,6 +88,35 @@ function taskDetails(host:Host,t:Task,apply:Apply){
   },"primary"));
 }
 
+/** The grid is redrawn when a collaborator edits the board. Preserve the pending
+ * input separately, and only apply the reviewed value to the latest revision. */
+function reviewDraft(host:Host,apply:Apply,write:Write,name:string){
+  const e=host.editor,{target,field,value}=write,d=dialog(host,"核对未提交的修改","mi-small");
+  const latest=el("p"),edit=input(value,field==="progress"?"number":"date"),title=names[field];
+  const confirm=btn("应用草稿",()=>{
+    try{
+      if(refresh())throw new Error("画板再次更新，请核对最新值");
+      if(confirm.disabled)throw new Error("任务已失效、锁定或隐藏");
+      apply([{target,field,value:edit.value}],"核对甘特任务");
+      d.close();
+    }catch(err){d.error(err);}
+  },"primary");
+  let revision=-1,visibility=-1,locks=-1;
+  function refresh(){
+    if(revision===e.history.revision&&visibility===e.visibilityRevision&&locks===e.lockRevision)return false;
+    revision=e.history.revision;visibility=e.visibilityRevision;locks=e.lockRevision;
+    const get=lookup(e.doc),current=e.isHidden(target.id)?undefined:readField(get,target,field);
+    latest.textContent=current===undefined?"任务已失效或隐藏":(readField(get,target,"text")||name)+" · 最新"+title+"　"+(current||"空");
+    confirm.disabled=current===undefined||e.isLocked(target.id);
+    return true;
+  }
+  d.body.append(el("p","编辑期间画板发生变化，草稿尚未写入。"),latest,labelled("草稿 · "+title,edit));
+  d.foot.append(btn("放弃草稿",d.close),confirm);
+  refresh();
+  const unsub=e.listen(refresh);
+  d.signal.addEventListener("abort",unsub,{once:true});
+}
+
 function reviewSchedule(host:Host,apply:Apply){
   const e=host.editor,doc=e.doc,revision=e.history.revision,hidden=e.visibilityRevision;
   const d=dialog(host,"检查依赖与预演顺延"),get=lookup(doc);
@@ -122,7 +151,8 @@ export function openGantt(host:Host,apply:Apply,create:()=>void,focus?:Reference
   const isLate=(t:Task)=>!!t.date&&calendarDay(t.endDate??t.date)!<today&&readField(lookup(doc),t.ref,"completed")!=="true";
   const sort=choose({tree:"脑图顺序",date:"开始日排序"}),count=el("span","","mi-side"),grid=el("div","","mi-gantt");
   const pageSize=36,collapsed=new Set<string>();
-  let page=0,doc=e.doc,source=tasks(doc,e.hiddenIds,collapsed,control),view:Task[]=[],first=0,span=1;
+  let editing:{write:Write;name:string}|undefined;
+  let renderRevision=0,page=0,doc=e.doc,source=tasks(doc,e.hiddenIds,collapsed,control),view:Task[]=[],first=0,span=1;
   if(focus)page=Math.max(0,Math.floor(source.findIndex(t=>t.ref.id===focus.id&&t.ref.topicId===focus.topicId)/pageSize));
   const prev=btn("上一页",()=>{page--;draw();}),next=btn("下一页",()=>{page++;draw();});
   function batch(){
@@ -232,6 +262,7 @@ export function openGantt(host:Host,apply:Apply,create:()=>void,focus?:Reference
     return lane;
   }
   function draw(){
+    const rendered=++renderRevision;
     const get=lookup(doc),top=grid.scrollTop,x=grid.scrollLeft;
     const pages=Math.max(1,Math.ceil(view.length/pageSize));page=Math.max(0,Math.min(page,pages-1));
     selectedCount.textContent="已选 "+selected.size;
@@ -289,8 +320,17 @@ export function openGantt(host:Host,apply:Apply,create:()=>void,focus?:Reference
       start.disabled=locked;end.disabled=locked||!task.date;
       for(const [label,control] of [["完成",done],["状态",status],["进度",progress],["开始日",start],["结束日",end]] as const)
         control.setAttribute("aria-label",task.name+" · "+label);
-      status.onchange=()=>write("status",status.value);progress.onchange=()=>write("progress",progress.value);
-      start.onchange=()=>write("date",start.value);end.onchange=()=>write("endDate",end.value);
+      status.onchange=()=>write("status",status.value);
+      for(const [field,edit] of [["progress",progress],["date",start],["endDate",end]] as const){
+        const initial=edit.value;
+        edit.oninput=()=>{editing=edit.value===initial?undefined:{write:{target,field,value:edit.value},name:task.name};};
+        edit.onchange=()=>{
+          // Replacing a focused input can fire change synchronously before the node detaches.
+          if(rendered!==renderRevision||!edit.isConnected)return;
+          editing=undefined;
+          write(field,edit.value);
+        };
+      }
       item.append(title,status,progress,start,end,track(task,progress.value,done.checked));grid.append(item);
     }
     grid.scrollTo(x,top);
@@ -316,12 +356,14 @@ export function openGantt(host:Host,apply:Apply,create:()=>void,focus?:Reference
   let locks=e.lockRevision,visibility=e.visibilityRevision;
   const unsub=e.listen(()=>{
     if(!d.panel.open||e.doc===doc&&locks===e.lockRevision&&visibility===e.visibilityRevision)return;
+    const pending=editing;editing=undefined;
     locks=e.lockRevision;visibility=e.visibilityRevision;refresh();
+    if(pending)reviewDraft(host,apply,pending.write,pending.name);
   });
   function checkDay(){
     clearTimeout(timer);
     const now=new Date(),next=localDay(now);
-    if(next!==today){today=next;filterRows();}
+    if(next!==today&&!editing){today=next;filterRows();}
     now.setHours(24,0,0,50);timer=window.setTimeout(checkDay,Math.max(1000,now.getTime()-Date.now()));
   }
   d.signal.addEventListener("abort",()=>{unsub();clearTimeout(timer);},{once:true});
