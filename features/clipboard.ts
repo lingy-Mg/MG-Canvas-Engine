@@ -120,7 +120,7 @@ function selectionDocument(doc:BoardDocument,selected:readonly Id[],hidden?:Read
     objects[id]=rewire(item,r=>{
       if(r.lost)return r;
       const host=r.topicId&&copiedTopics.has(r.id)?copiedTopics.get(r.id)!.get(r.topicId):r.id;
-      if(!host||!objects[host])return {...r,lost:true};
+      if(!host||!objects[host]||r.treeRoot&&copiedTopics.has(r.id)&&copiedTopics.get(r.id)!.get(r.treeRoot)!==host)return {...r,lost:true};
       return host===r.id?r:{...r,id:host};
     });
   }
@@ -223,8 +223,9 @@ function cloneFragment(before:BoardDocument,source:BoardDocument,assetIds:Readon
     if(source.schemaVersion!==9){objects.set(id,copy);continue;}
     const next=rewire(copy,r=>{
       const host=ids.get(r.id),topicId=r.topicId&&mapTopics.get(r.id)?.get(r.topicId);
-      if(r.lost||!host||r.topicId&&!topicId)return {...r,lost:true};
-      return {...r,id:host,...(topicId?{topicId}:{})};
+      const treeRoot=r.treeRoot&&mapTopics.get(r.id)?.get(r.treeRoot);
+      if(r.lost||!host||r.topicId&&!topicId||r.treeRoot&&!treeRoot)return {...r,lost:true};
+      return {...r,id:host,...(topicId?{topicId}:{}),...(treeRoot?{treeRoot}:{})};
     });
     const interaction=next.interaction;
     const sourceTopic=interaction?.sourceTopic&&mapTopics.get(old)?.get(interaction.sourceTopic);

@@ -296,6 +296,9 @@ def forms(browser, url):
     d.get_by_label("结束日").fill("2028-02-29")
     d.get_by_role("button", name="提交表单").click()
     assert read()[0]["note"]["label"] == "note"
+    d.get_by_role("button", name="取消").click()
+    expect(d.get_by_label("title *")).to_have_value("已交付")
+    d.get_by_role("button", name="提交表单").click()
     d.get_by_role("button", name="确认应用").click()
     items, _ = read()
     assert items["note"]["label"] == "已交付" and items["task"]["interaction"]["task"]["endDate"] == "2028-02-29"

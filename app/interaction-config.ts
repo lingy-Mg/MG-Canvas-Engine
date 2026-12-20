@@ -48,7 +48,7 @@ export function configure(optionsIn:Options){
   const addEffect=(action?:Effect)=>{
     const pick=picker(list,action?.target,"修改目标","请选择元素",host);
     const key=choose(Object.fromEntries(Object.entries(names).filter(([k])=>k!=="count")),action?.field??"text");
-    const trigger=choose({change:"字段改变",click:"本控件提交"},action?.click?"click":"change");
+    const trigger=choose({change:"字段改变",click:"本控件提交"},action?.click||control.value==="form"?"click":"change");
     const op=choose({eq:"等于",ne:"不等于",contains:"包含",empty:"为空",gt:"大于",ge:"大于等于",lt:"小于",le:"小于等于",entered:"进入",left:"离开"},action?.op);
     const from=choose({constant:"固定值",next:"新值",old:"原值"},action?.from);
     const equals=input(action?action.equals??"":"true","text","空白表示每次变化");
@@ -187,7 +187,9 @@ export function configure(optionsIn:Options){
       if(!parameters||typeof parameters!=="object"||Array.isArray(parameters))throw new Error("参数应为 JSON 对象");
       if(ref?.lost)throw new Error("请重新指定失效的绑定目标");
       if(!ref&&button&&!isScript)throw new Error("请先选择操作目标");
-      if(cmd==="child"&&!ref?.topicId)throw new Error("请选择父主题");
+      if((kind==="gantt"||cmd==="gantt")&&[...(ref?[ref]:[]),...aliases.values()].some(t=>readField(lookup(doc),t,"date")===undefined))
+        throw new Error("甘特图只能引用脑图任务或独立任务");
+      if(cmd==="child"&&(!ref?.topicId||ref.columnId))throw new Error("请选择父主题");
       if(!isScript&&cmd!=="locate"&&ref&&readField(lookup(doc),ref,f)===undefined)throw new Error("该目标不支持所选字段，请检查绑定");
       if(check&&ref&&f!=="completed"&&f!=="value")throw new Error("复选框和开关需要绑定完成状态或开关值");
       if(f==="count"&&kind!=="display")throw new Error("完成数只能用于动态文本");
@@ -199,6 +201,7 @@ export function configure(optionsIn:Options){
       if(entries.some(([k])=>!k||kind==="multi"&&k.includes("、")))throw new Error("请检查选项编号，多选编号不能包含顿号");
       const prefsValue={...settings,...(entries.some(r=>r[1])?{labels:entries.map(r=>r[1]??"")} :{}),
         ...(entries.some(r=>r[2])?{match:entries.map(r=>r[2]??"")}:{})};
+      if(kind==="form"&&actions.some(a=>!a.click))throw new Error("表单动作请选择「本控件提交」");
       const config:Interaction={kind,version:1,field:f,command:cmd,...(ref?{target:ref}:{}),
         ...(kind==="task"?{task:existing?.task??{}}:{}),
         ...(kind==="hotspot"&&(request.hotspot||existing?.sourceTopic)?{sourceTopic:request.hotspot?request.topicId:existing?.sourceTopic}:{}),

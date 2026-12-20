@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
 import {readFileSync} from "node:fs";
+import {changeTreeTableColumn} from "../features/mindmap-table-data.ts";
 import {createTable,cellRange,editTableAxis,pasteCells} from "../features/table.ts";
 import {moveTableBands,sortTableRows} from "../features/table-arrange.ts";
 import {bindCell} from "../core/binding-keys.ts";
@@ -73,7 +74,8 @@ test("ordered click actions, conditional transitions, typed fields and date rang
     gate:{version:1,kind:"variable",value:"sales"},
     region:{version:1,kind:"multi",options:["n","s"],settings:{labels:["北","南"],match:["sales","tech"]},aliases:{gate:{id:"gate"}}},
     display:{version:1,kind:"display",target,field:"text",settings:{format:"{target.owner} {memo.text}"},aliases:{memo:note}},
-    form:{version:1,kind:"form",settings:{group:"F"}}};
+    form:{version:1,kind:"form",settings:{group:"F"},effects:[
+      {target,field:"tags",click:true,equals:"true",value:"已提交"}]}};
   const extra=Object.fromEntries(Object.entries(controls).map(([id,interaction])=>[id,{...objects.box,id,interaction}]));
   const e=editor({...board,objects:{...objects,...extra},order:[...board.order,...Object.keys(extra)]}),get=lookup(e.doc);
   assert.throws(()=>controlWrites(get,"text",""),/必填/);
@@ -82,9 +84,9 @@ test("ordered click actions, conditional transitions, typed fields and date rang
   assert.deepEqual(choices(get,controls.region),["n"]);
   assert.throws(()=>controlWrites(get,"region","n、s"),/选项/);
   const scene=new SceneProjection(e.doc);e.listen(change=>{if(change)scene.update(e.doc,change);});
-  const edits=[...controlWrites(get,"text","王宇"),...controlWrites(get,"dates","2028-02-28","2028-02-29")];
+  const edits=[...controlWrites(get,"text","王宇"),...controlWrites(get,"dates","2028-02-28","2028-02-29"),...controlWrites(get,"form")];
   assert(e.commitEdit(transactionFor(get,edits),e.generation));
-  assert.equal(read(e,"text",note),"王宇");assert.equal(read(e,"owner"),"王宇");assert.equal(read(e,"duration"),"2");
+  assert.equal(read(e,"tags"),"已提交");assert.equal(read(e,"text",note),"王宇");assert.equal(read(e,"owner"),"王宇");assert.equal(read(e,"duration"),"2");
   assert.match(JSON.stringify(scene.group("display")),/王宇 王宇/);
   assert(send(e,write("text","变更",note)));
   assert.match(JSON.stringify(scene.group("display")),/王宇 变更/);
@@ -102,6 +104,29 @@ test("an interactive destructive edit can be declined before a broken binding re
   e.confirmLostBindings=()=>true;
   assert(e.commitEdit(tx,e.generation));assert(e.doc.objects.box.interaction?.effects?.[0].target.lost);
   e.undo();assert.equal(e.doc,start.doc);
+});
+test("tree-table bindings follow stable columns and remap the owning root and row on copy",()=>{
+  const original=board.objects[target.id] as MindMap;
+  const map=changeTreeTableColumn(changeTreeTableColumn(original,parent.topicId,"add"),parent.topicId,"add");
+  const columnId=map.topics[parent.topicId].structureData!.columns![0].id;
+  const ref={...target,treeRoot:parent.topicId,columnId},display:Interaction={version:1,kind:"display",field:"text",target:ref};
+  const e=editor({...board,objects:{...objects,[map.id]:map,box:{...objects.box,interaction:display}}});
+  const move=(action:"right"|"remove")=>e.commitEdit({label:"改列",patches:[{op:"putObject",
+    value:changeTreeTableColumn(e.doc.objects[map.id] as MindMap,parent.topicId,action,columnId)}]},e.generation);
+  const before=read(e,"text");
+  assert.deepEqual(taskWindow(lookup(e.doc),[ref],[],5),[]);
+  assert.equal(scheduleEntry(lookup(e.doc),ref),undefined);
+  assert.throws(()=>setPredecessor(lookup(e.doc),ref,target),/失效/);
+  assert.throws(()=>send(e,write("completed","true",ref)));
+  assert(send(e,write("text","跟进",ref)));assert.equal(read(e,"text"),before);
+  assert(move("right"));assert.equal(read(e,"text",ref),"跟进");
+  assert.throws(()=>send(e,write("text","x".repeat(401),ref)),/400/);
+  const vault=new AssetVault(),copy=captureClipboard(e.doc,[target.id,"box"],vault)!;
+  assert(pasteClipboard(e,vault,copy));
+  const clone=e.selectedIds.map(id=>e.doc.objects[id]).find(item=>item.interaction)!.interaction!.target!;
+  assert.notEqual(clone.treeRoot,ref.treeRoot);assert.equal(read(e,"text",clone),"跟进");
+  assert(move("remove"));assert(e.doc.objects.box.interaction?.target?.lost);
+  e.undo();assert.equal(read(e,"text",ref),"跟进");
 });
 test("linked cells survive sort, move, paste, insert, save, undo, copying and deleting then recreating a row",()=>{
   const grid={...createTable({x:100,y:100}),id:"grid",cells:[[{text:"z"},{text:"first"}],[{text:"a"},{text:"second"}]]};

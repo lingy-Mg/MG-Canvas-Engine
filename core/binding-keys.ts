@@ -32,10 +32,25 @@ type Objects=Readonly<Record<Id,BoardObject>>;
 export function stabilize(objects:Objects,before?:Objects,onLost?:(owner:Id)=>void):Objects{
   let draft:Record<Id,BoardObject>|undefined;
   const put=(item:BoardObject)=>{(draft??=Object.assign(Object.create(null),objects))[item.id]=item;};
+  let parents:Map<Id,Map<Id,Id>>|undefined;
   function remap(r:Reference):Reference{
     if(r.lost)return r;
     const item=(draft??objects)[r.id],old=before?.[r.id];
     if(!item||old&&item.kind!==old.kind||r.topicId&&(item.kind!=="mindmap"||!item.topics[r.topicId]))return {...r,lost:true};
+    if(r.treeRoot&&item.kind==="mindmap"){
+      if(!item.topics[r.treeRoot]?.structureData?.columns?.some(col=>col.id===r.columnId))return {...r,lost:true};
+      if(r.treeRoot!==item.rootId){
+        let index=parents?.get(item.id);
+        if(!index){
+          index=new Map();
+          for(const row of Object.values(item.topics))for(const id of row.childIds)index.set(id,row.id);
+          (parents??=new Map()).set(item.id,index);
+        }
+        let cursor=r.topicId,remaining=index.size;
+        while(cursor&&cursor!==r.treeRoot&&remaining-->0)cursor=index.get(cursor);
+        if(cursor!==r.treeRoot)return {...r,lost:true};
+      }
+    }
     if(r.row!==undefined){
       if(item.kind!=="table"||!address(item,r))return {...r,lost:true};
       if(!item.bindingKeys){

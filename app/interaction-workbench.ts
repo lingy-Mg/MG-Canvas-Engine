@@ -57,7 +57,8 @@ function mount(host:Host){
         if(preview){report("仅预演 · "+(cmd==="locate"?"定位":"child"===cmd?"新增子任务":"打开甘特图"));return;}
         if(c.target?.lost)throw new Error("目标已失效");
         if(cmd==="locate"&&c.target)host.locate(c.target);
-        else if(cmd==="child"&&c.target?.topicId){
+        else if(cmd==="child"){
+          if(!c.target?.topicId||c.target.columnId)throw new Error("请选择父主题");
           const ref=c.target,d=dialog(host,"新增子任务","mi-small"),name=input(""),date=input("","date"),end=input("","date");
           d.body.append(el("p","父项 · "+readField(get,ref,"text")),labelled("任务名",name),row(labelled("开始日",date),labelled("结束日",end)));
           d.foot.append(btn("取消",d.close),btn("确认创建",()=>{
@@ -97,13 +98,14 @@ function mount(host:Host){
         }catch(err){d.error(err);}
         return;
       }
-      const send=(writes:Write[])=>{
+      const send=(writes:Write[],done?:()=>void)=>{
         if(!available(id)||doc!==e.doc)throw new Error("画板已变化，请重试");
         const commit=()=>{
           if(!available(id)||doc!==e.doc)throw new Error("画板已变化，请重试");
           if(!apply(writes,"操作"+kinds[c.kind]))report("当前值没有变化");
         };
-        if(!preview&&!c.settings?.confirm&&c.kind!=="form"){commit();return;}
+        if(!preview&&!c.settings?.confirm&&c.kind!=="form"){commit();done?.();return;}
+        const locks=e.lockRevision,visibility=e.visibilityRevision,revision=e.history.revision;
         const tx=transactionFor(get,writes),events:Activity[]=[];
         const plan=preview?watchRules(doc)?.(doc,tx,available,v=>events.push(v))??tx:e.prepareInteraction?e.prepareInteraction(tx):tx;
         if(!plan||!e.permitsEdit(plan))throw new Error(reason||"包含锁定或隐藏目标");
@@ -115,7 +117,11 @@ function mount(host:Host){
         if(preview)d.body.append(el("p","仅模拟普通动作。未授权的自动脚本不运行。"));
         d.foot.append(btn("取消",d.close));
         if(!preview)d.foot.append(btn("确认应用",()=>{
-          try{commit();d.close();}catch(error){d.error(error);}
+          try{
+            if(locks!==e.lockRevision||visibility!==e.visibilityRevision||revision!==e.history.revision)
+              throw new Error("画板或权限已更新，请返回检查输入");
+            commit();d.close();done?.();
+          }catch(error){d.error(error);}
         },"primary"));
       };
       if(["checkbox","switch","task","hotspot","button"].includes(c.kind))send(controlWrites(get,id));

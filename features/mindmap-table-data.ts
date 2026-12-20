@@ -55,11 +55,18 @@ export function changeTreeTableColumn(map:MindMap,rootId:Id,action:"add"|"rename
 
 export function withTreeTableValue(map:MindMap,rootId:Id,topicId:Id,columnId:Id,value:string):MindMap{
   if(!validMindCellValue(value)||!map.topics[rootId].structureData?.columns?.some(column=>column.id===columnId))return map;
-  const cells=map.topics[topicId].structureData?.cells;
-  if((cells?.[columnId]??"")===value)return map;
+  const topic=map.topics[topicId],next=withTreeCell(topic,columnId,value);
+  if(next===topic)return map;
+  return {...map,topics:{...map.topics,[topic.id]:next}};
+}
+/** The caller resolves the column against its owning table before staging a row. */
+export function withTreeCell(topic:Topic,columnId:Id,value:string):Topic{
+  if(!validMindCellValue(value))throw new Error("树型表格单元格最多 400 个字符");
+  const cells=topic.structureData?.cells;
+  if((cells?.[columnId]??"")===value)return topic;
   const next={...cells};
   if(value)next[columnId]=value;else delete next[columnId];
-  return mapData(map,topicId,"cells",Object.keys(next).length?next:undefined);
+  return topicData(topic,"cells",Object.keys(next).length?next:undefined);
 }
 
 type MatrixBand={id?:Id;title:string};

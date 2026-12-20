@@ -6,10 +6,11 @@ import {fields,validWork} from "../core/interactions.ts";
 import {enabled,commandKind,controlField,controlSource,readField,statusNames} from "./interaction-values.ts";
 import type {Lookup} from "./interaction-values.ts";
 import {address} from "../core/binding-keys.ts";
+import {withTreeCell} from "./mindmap-table-data.ts";
 import {withTopicCompletion} from "./mindmap-completion.ts";
 
 export type Write=Readonly<{target:Reference;field:Field;value:string}>;
-const keyOf=(r:Reference)=>JSON.stringify([r.id,r.topicId,r.row,r.col]);
+const keyOf=(r:Reference)=>JSON.stringify([r.id,r.topicId,r.row,r.col,r.treeRoot,r.columnId]);
 const fail=(message:string):never=>{throw new Error(message);};
 export const lookup=(doc:BoardDocument):Lookup=>id=>Object.hasOwn(doc.objects,id)?doc.objects[id]:undefined;
 const integer=(value:string,min:number,max:number)=>{
@@ -80,6 +81,11 @@ function applyValues(item:BoardObject,r:Reference,v:Values,topics?:Record<Id,Top
   }
   if(r.topicId&&item.kind==="mindmap"){
     const topic=item.topics[r.topicId];
+    if(r.columnId&&text!==undefined){
+      const table=topics??{...item.topics};
+      table[r.topicId]=withTreeCell(topic,r.columnId,text);
+      return {...item,topics:table};
+    }
     if(topic.childIds.length&&(v.progress!==undefined||v.status!==undefined))fail("分支进度与状态由末级任务汇总，请使用完成或重开");
     const current={...topic.work,...(topic.completed?{completed:true}:{}),...(topic.date?{date:topic.date}:{}),...(topic.endDate?{endDate:topic.endDate}:{})};
     const {completed,date,endDate,...work}=updateTask(current,task);
@@ -198,11 +204,14 @@ export function choices(get:Lookup,c:Interaction){
   return (c.options??[]).filter((_,i)=>!c.settings?.match?.[i]||c.settings.match[i]===active);
 }
 export function controlWrites(get:Lookup,id:Id,input?:string,end?:string):Write[]{
-  const writes=primaryWrites(get,id,input,end),c=get(id)!.interaction!;
+  const c=get(id)?.interaction;
+  if(!c||c.disabled||c.settings?.readOnly||!enabled(get,id,c))throw new Error("控件未启用或只读");
+  const writes=c.kind==="form"?[]:primaryWrites(get,id,input,end);
   if(c.effects?.some(a=>a.click)){
-    const old=readField(get,controlSource(id,c),controlField(c))??"";
+    const old=c.kind==="form"?"false":readField(get,controlSource(id,c),controlField(c))??"";
+    const value=c.kind==="form"?"true":writes[0]?.value??old;
     for(const a of c.effects)if(a.click){
-      const w=effectWrite(a,old,writes[0]?.value??old);
+      const w=effectWrite(a,old,value);
       if(w)writes.push(w);
     }
   }
@@ -210,7 +219,7 @@ export function controlWrites(get:Lookup,id:Id,input?:string,end?:string):Write[
 }
 function primaryWrites(get:Lookup,id:Id,input?:string,end?:string):Write[]{
   const c=get(id)?.interaction;
-  if(!c||c.disabled||c.settings?.readOnly||!enabled(get,id,c)||c.kind==="display"||c.kind==="progress")throw new Error("控件未启用或只读");
+  if(!c||c.kind==="display"||c.kind==="progress")throw new Error("控件未启用或只读");
   const target=controlSource(id,c),command=commandKind(c);
   if(command==="script")throw new Error("请在脚本工作线程中预演");
   if(command==="complete"||command==="reopen")return [{target,field:"completed",value:String(command==="complete")}];
@@ -235,7 +244,13 @@ function primaryWrites(get:Lookup,id:Id,input?:string,end?:string):Write[]{
       value=options[(options.indexOf(before)+1)%options.length];break;
     }
     case "reset":value=get(target.id)?.interaction?.settings?.defaultValue??"";break;
-    case "toggle":value=String(before!=="true");break;
+    case "toggle":{
+      if(input!==undefined&&["checkbox","switch"].includes(c.kind)){
+        if(!["false","true"].includes(input))fail("需要有效的勾选状态");
+        value=input;
+      }else value=String(before!=="true");
+      break;
+    }
     case "append":value=before+value;break;
     case "add":{
       if(!value.trim()||!Number.isFinite(Number(before)+Number(value)))fail("请填写有效数值");
@@ -244,7 +259,7 @@ function primaryWrites(get:Lookup,id:Id,input?:string,end?:string):Write[]{
     case "shift":return shiftDates(get,target,integer(value,-3652059,3652059));
     case "clear":value="";break;
   }
-  if(c.settings?.required&&(!value.trim()||(["checkbox","switch"].includes(c.kind)&&value!=="true")))fail("请填写必填项");
+  if(c.settings?.required&&(!value.trim()||input!==undefined&&["checkbox","switch"].includes(c.kind)&&value!=="true"))fail("请填写必填项");
   if(c.settings?.limit&&Array.from(value).length>c.settings.limit)fail("超过最大字数 "+c.settings.limit);
   if(c.kind==="range"||c.kind==="number"&&value!==""){
     const n=Number(value);

@@ -7,7 +7,7 @@ export const taskKey=(r:Reference)=>r.id+"/"+(r.topicId??"");
 export function taskWindow(get:Lookup,roots:readonly Reference[],fixed:readonly Reference[],limit:number,collapsed?:ReadonlySet<string>){
   const rows:TaskRow[]=[],visited=new Set<string>();
   function visit(r:Reference,expand:boolean){
-    if(r.lost||rows.length>=limit)return;
+    if(r.lost||r.columnId||r.row!==undefined||rows.length>=limit)return;
     const item=get(r.id);
     if(item?.kind==="mindmap"){
       const stack=[{topicId:r.topicId??item.rootId,depth:0}];

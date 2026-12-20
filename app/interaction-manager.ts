@@ -103,7 +103,7 @@ export function manage(host:Host,traces:ReadonlyMap<string,Activity>,edit:(id?:s
           }
           info.append(links);
         }
-        if(c.kind!=="hotspot")info.append(btn("复制到当前插入点",()=>{d.close();edit(undefined,c.task?{...c,task:{}}:c);}));
+        if(c.kind!=="hotspot")info.append(btn("复制并继续使用原目标",()=>{d.close();edit(undefined,c.task?{...c,task:{}}:c);}));
         info.append(el("pre",JSON.stringify(c,null,2)));
       };
       items.append(row(check,use,btn("定位",()=>locate({id})),btn("配置",()=>{d.close();edit(id);})),info);

@@ -6,7 +6,7 @@ import {btn,choose,dialog,el,input,kinds,labelled,names,row} from "./interaction
 import type {Host} from "./interaction-ui.ts";
 
 /** Form drafts live only in the dialog. Build every write before applying any of them. */
-export function editInputs(host:Host,id:string,c:Interaction,submit:(writes:Write[])=>void){
+export function editInputs(host:Host,id:string,c:Interaction,submit:(writes:Write[],done:()=>void)=>void){
   const e=host.editor,doc=e.doc,get=lookup(doc),form=c.kind==="form";
   const title=(key:string)=>readField(get,{id:key},"text")||kinds[doc.objects[key].interaction!.kind];
   const ids=form?doc.order.filter(key=>{
@@ -76,12 +76,7 @@ export function editInputs(host:Host,id:string,c:Interaction,submit:(writes:Writ
       d.body.append(block);
       readers.push(()=>{
         try{
-          const v=read();
-          if(form&&["checkbox","switch"].includes(a.kind)){
-            if(p?.required&&v!=="true")throw new Error("需要勾选");
-            return [{target:ref,field,value:v}];
-          }
-          return controlWrites(get,key,v,last?.());
+          return controlWrites(get,key,read(),last?.());
         }catch(error){
           block.querySelector<HTMLElement>("input,select,textarea")?.focus();
           throw new Error(label+" · "+(error as Error).message);
@@ -94,8 +89,9 @@ export function editInputs(host:Host,id:string,c:Interaction,submit:(writes:Writ
     try{
       if(e.doc!==doc||ids.some(key=>e.isLocked(key)||e.isHidden(key)))throw new Error("画板或权限已更新，请重新输入");
       const writes=readers.flatMap(read=>read());
+      if(form)writes.push(...controlWrites(get,id));
       transactionFor(get,writes);
-      submit(writes);d.close();
+      submit(writes,d.close);
     }catch(error){d.error(error);}
   };
   d.body.onkeydown=event=>{
