@@ -8,28 +8,40 @@ import {readField,statusNames} from "../features/interaction-values.ts";
 import {dialog,el,btn,choose,input,row,labelled} from "./interaction-ui.ts";
 import type {Apply,Host} from "./interaction-ui.ts";
 
-type Task={ref:Reference;name:string;depth:number;branch:boolean;date?:string;endDate?:string};
-function tasks(doc:BoardDocument,hidden:ReadonlySet<string>,collapsed:Set<string>):Task[]{
-  const out:Task[]=[];
-  for(const id of doc.order){
-    if(hidden.has(id))continue;
-    const item=doc.objects[id];
-    if(item.kind==="mindmap"){
-      const pending=[{topicId:item.rootId,depth:0}];
-      while(pending.length){
-        const {topicId,depth}=pending.pop()!,t=item.topics[topicId];
-        out.push({ref:{id,topicId},name:t.text,depth,branch:!!t.childIds.length,date:t.date,endDate:t.endDate});
-        if(!collapsed.has(id+"/"+topicId))for(let i=t.childIds.length-1;i>=0;i--)pending.push({topicId:t.childIds[i],depth:depth+1});
-      }
-    }else if(item.kind==="shape"&&item.interaction?.task){
-      const {date,endDate}=item.interaction.task;
-      out.push({ref:{id},name:item.label,depth:0,branch:false,date,endDate});
+import {taskWindow,scopeOf,taskKey} from "../features/task-view.ts";
+import type {TaskRow as Task} from "../features/task-view.ts";
+import {reviewMerge} from "./interaction-merge.ts";
+
+function tasks(doc:BoardDocument,hidden:ReadonlySet<string>,collapsed:Set<string>,control?:Interaction){
+  const {roots,fixed}=scopeOf(control);
+  const get=(id:string)=>hidden.has(id)?undefined:doc.objects[id];
+  const all=taskWindow(get,roots.length||fixed.length?roots:doc.order.flatMap(id=>{
+    const item=get(id);
+    return item?.kind==="mindmap"||item?.interaction?.task?[{id}]:[];
+  }),fixed,Infinity);
+  const parents:Task[]=[],out:Task[]=[];
+  let skip=Infinity;
+  for(const row of all){
+    if(row.depth<=skip){
+      out.push(row);
+      skip=collapsed.has(taskKey(row.ref))?row.depth:Infinity;
     }
+    while(parents.length>row.depth)roll(parents.pop()!);
+    if(row.branch)parents.push(row);
+    else if(row.date){row.earliest=row.date;row.latest=row.endDate??row.date;roll(row);}
+  }
+  while(parents.length)roll(parents.pop()!);
+  function roll(t:Task){
+    const p=parents.at(-1);
+    if(!p||!t.earliest)return;
+    if(!p.earliest||p.earliest>t.earliest)p.earliest=t.earliest;
+    if(!p.latest||p.latest<t.latest!)p.latest=t.latest;
   }
   return out;
 }
 function taskDetails(host:Host,t:Task,apply:Apply){
   const e=host.editor,doc=e.doc,get=lookup(doc),d=dialog(host,"任务详情","mi-small");
+  if(!t.ref.topicId)d.body.append(btn("绑定到已有脑图任务",()=>reviewMerge(host,t.ref.id,d.close)));
   const editors=new Map<Field,HTMLInputElement>();
   for(const [field,label] of [["text","名称"],["owner","负责人"],["priority","优先级"],["tags","标签"]] as const){
     const edit=input(readField(get,t.ref,field));
@@ -100,13 +112,58 @@ function reviewSchedule(host:Host,apply:Apply){
 
 export function openGantt(host:Host,apply:Apply,create:()=>void,focus?:Reference,control?:Interaction){
   const e=host.editor,d=dialog(host,"任务甘特图","mi-wide");
-  const search=input("","search","搜索任务"),filter=choose({all:"全部状态",...statusNames,unscheduled:"未排期"});
+  const current=new Date(),today=Date.UTC(current.getFullYear(),current.getMonth(),current.getDate())/86400000;
+  const search=input("","search","搜索任务、负责人、标签"),filter=choose({all:"全部状态",...statusNames,unscheduled:"未排期",late:"逾期"});
+  const scale=choose({auto:"自动刻度",day:"按日",week:"按周",month:"按月"},control?.settings?.scale);
+  const selected=new Set<string>(),selectedCount=el("span");
+  const range=choose({scope:"当前范围",board:"全画板"});
+  range.hidden=!control;
+  const isLate=(t:Task)=>!!t.date&&calendarDay(t.endDate??t.date)!<today&&readField(lookup(doc),t.ref,"completed")!=="true";
   const sort=choose({tree:"脑图顺序",date:"开始日排序"}),count=el("span","","mi-side"),grid=el("div","","mi-gantt");
   const pageSize=36,collapsed=new Set<string>();
-  let page=0,doc=e.doc,source=tasks(doc,e.hiddenIds,collapsed),view:Task[]=[],first=0,span=1;
+  let page=0,doc=e.doc,source=tasks(doc,e.hiddenIds,collapsed,control),view:Task[]=[],first=0,span=1;
   if(focus)page=Math.max(0,Math.floor(source.findIndex(t=>t.ref.id===focus.id&&t.ref.topicId===focus.topicId)/pageSize));
   const prev=btn("上一页",()=>{page--;draw();}),next=btn("下一页",()=>{page++;draw();});
-  d.body.append(row(search,filter,sort,btn("检查依赖",()=>reviewSchedule(host,apply)),btn("新增独立任务",()=>{d.close();create();})),
+  function batch(){
+    const members=view.filter(t=>!t.branch&&(!selected.size||selected.has(taskKey(t.ref))));
+    if(!members.length)return d.error("没有可操作的末级任务");
+    const confirm=dialog(host,"批量调整任务"),snapshot=doc;
+    const action=choose({done:"完成",open:"重开",shift:"平移天数",duration:"统一工期",sequence:"按显示顺序排期",clear:"清除排期"});
+    const days=input("1","number"),begin=input("","date"),weekends=input("","checkbox"),summary=el("div","","mi-block");
+    const preview=()=>{
+      const skip=members.filter(t=>!t.date&&["shift","duration"].includes(action.value)).length;
+      summary.replaceChildren(el("p","范围 · "+(selected.size?"筛选中已选":"当前筛选")+"的末级任务 "+members.length+" 项，跳过未排期 "+skip+" 项。"));
+      for(const t of members.slice(0,40))summary.append(el("small",t.name+"　"+(t.date??"未排期")));
+      if(members.length>40)summary.append(el("p","另有 "+(members.length-40)+" 项"));
+    };
+    action.onchange=preview;preview();
+    confirm.body.append(row(action,labelled("调整天数或工期",days)),row(labelled("顺排开始日",begin),labelled("起始日避开周末",weekends)),summary);
+    confirm.foot.append(btn("取消",confirm.close),btn("确认批量调整",()=>{
+      try{
+        if(e.doc!==snapshot)throw new Error("画板已更新，请重新确认");
+        const writes:Write[]=[],n=Number(days.value);
+        let date=begin.value;
+        for(const t of members){
+          const target=t.ref;
+          if(action.value==="shift"){if(t.date)writes.push(...shiftDates(lookup(doc),target,n));}
+          else if(action.value==="duration"){if(t.date)writes.push({target,field:"duration",value:days.value});}
+          else if(action.value==="sequence"){
+            if(calendarDay(date)===undefined||!Number.isInteger(n)||n<1)throw new Error("请检查顺排开始日和工期");
+            const dow=new Date(date+"T00:00:00Z").getUTCDay();
+            if(weekends.checked&&(dow===0||dow===6))date=offsetCalendarDate(date,dow===6?2:1)??"";
+            if(!date)throw new Error("日期超出范围");
+            writes.push({target,field:"date",value:date},{target,field:"duration",value:String(n)});
+            date=offsetCalendarDate(date,n)??"";
+          }else if(action.value==="clear")writes.push({target,field:"date",value:""});
+          else writes.push({target,field:"completed",value:String(action.value==="done")});
+          if(writes.length>256)throw new Error("写入超过 256 个字段，请缩小范围");
+        }
+        if(!writes.length)throw new Error("没有可调整的任务");
+        apply(writes,"批量调整甘特任务");confirm.close();
+      }catch(error){confirm.error(error);}
+    },"primary"));
+  }
+  d.body.append(row(search,filter,sort,range,scale,selectedCount,btn("批量调整",batch),btn("清空选择",()=>{selected.clear();draw();}),btn("检查依赖",()=>reviewSchedule(host,apply)),btn("新增独立任务",()=>{d.close();create();})),
     el("p","点击名称编辑负责人和标签。拖动条形改期，拖两端调整起止日。仅有开始日表示里程碑。"),grid);
   d.foot.append(count,prev,next,btn("撤销",()=>e.undo()),btn("重做",()=>e.redo()),btn("关闭",d.close,"primary"));
   const update=(writes:Write[])=>{
@@ -118,6 +175,14 @@ export function openGantt(host:Host,apply:Apply,create:()=>void,focus?:Reference
   };
   function track(task:Task,progress:string,done:boolean){
     const lane=el("div","","mi-track");
+    if(today>=first&&today<first+span){
+      const todayMark=el("i","","mi-today");todayMark.style.left=100*(today-first)/span+"%";todayMark.title="今天";lane.append(todayMark);
+    }
+    if(task.branch&&task.earliest){
+      const summary=el("div","","mi-summary"),a=calendarDay(task.earliest)!,b=calendarDay(task.latest)!;
+      summary.style.left=100*(a-first)/span+"%";summary.style.width=100*(b-a+1)/span+"%";
+      summary.title="分支汇总 · "+task.earliest+" 至 "+task.latest;lane.append(summary);
+    }
     if(!task.date)return lane;
     const start=calendarDay(task.date)!,end=calendarDay(task.endDate??task.date)!;
     const bar=el("div","","mi-span"),left=el("i"),right=el("i");
@@ -126,6 +191,8 @@ export function openGantt(host:Host,apply:Apply,create:()=>void,focus?:Reference
       bar.style.width="max(16px,"+(100*(b-a+1)/span)+"%)";
     };
     place(start,end);bar.dataset.done=String(done);
+    bar.style.setProperty("--progress",progress+"%");
+    if(isLate(task))bar.dataset.late="true";
     bar.title=task.name+" · "+task.date+(task.endDate?" — "+task.endDate:"")+" · "+progress+"%";
     bar.append(left,el("span",!task.endDate?"◆":(end-start+1)/span>.12?progress+"%":""),right);lane.append(bar);
     bar.onpointerdown=event=>{
@@ -163,17 +230,36 @@ export function openGantt(host:Host,apply:Apply,create:()=>void,focus?:Reference
   function draw(){
     const get=lookup(doc),top=grid.scrollTop,x=grid.scrollLeft;
     const pages=Math.max(1,Math.ceil(view.length/pageSize));page=Math.max(0,Math.min(page,pages-1));
+    selectedCount.textContent="已选 "+selected.size;
     count.textContent=view.length+" 项　"+(page+1)+" / "+pages+" 页";
     prev.disabled=!page;next.disabled=page>=pages-1;
     const head=el("div","","mi-line");
     for(const label of ["任务","状态","进度 %","开始日","结束日",first||span>1?
       new Date(first*86400000).toISOString().slice(0,10)+"　—　"+new Date((first+span-1)*86400000).toISOString().slice(0,10):"日历"])head.append(el("strong",label));
+    const ticks=head.lastElementChild as HTMLElement;
+    if(view.length&&span>=1){
+      const mode=scale.value==="auto"?span>100?"month":span>20?"week":"day":scale.value;
+      const every=mode==="day"?1:mode==="week"?7:30;
+      const step=Math.max(1,Math.ceil(span/every/6))*every;
+      const stamp=(n:number)=>new Date(n*86400000).toISOString().slice(0,10);
+      ticks.title=ticks.textContent??"";ticks.className="mi-ticks";
+      if(first||span>1){
+        ticks.replaceChildren();
+        for(let n=first;n<first+span;n+=step){
+          const tick=el("span",mode==="month"?stamp(n).slice(0,7):stamp(n).slice(5));tick.style.left=100*(n-first)/span+"%";ticks.append(tick);
+        }
+      }
+    }
     grid.replaceChildren(head);
     if(!view.length)grid.append(el("p","没有匹配任务。可新增独立任务，或在画布中创建脑图。"));
     for(const task of view.slice(page*pageSize,page*pageSize+pageSize)){
-      const target=task.ref,key=target.id+"/"+target.topicId,locked=e.isLocked(target.id);
+      const target=task.ref,key=taskKey(target),locked=e.isLocked(target.id);
       const item=el("div","","mi-line"),title=el("div","","mi-task");
       const done=input("","checkbox"),name=btn(task.name||"未命名",()=>taskDetails(host,task,apply));
+      const select=input("","checkbox");
+      select.disabled=task.branch;select.checked=selected.has(key);select.setAttribute("aria-label",task.name+" · 选中行");
+      select.onchange=()=>{if(select.checked)selected.add(key);else selected.delete(key);selectedCount.textContent="已选 "+selected.size;};
+      title.append(select);
       const write=(field:Field,value:string)=>update([{target,field,value}]);
       title.style.paddingLeft=Math.min(56,task.depth*12)+"px";name.title=task.name;
       if(task.branch)title.append(btn(collapsed.has(key)?"▸":"▾",()=>{
@@ -182,6 +268,9 @@ export function openGantt(host:Host,apply:Apply,create:()=>void,focus?:Reference
       done.checked=readField(get,target,"completed")==="true";done.disabled=locked;
       done.indeterminate=task.branch&&!done.checked&&!readField(get,target,"count")!.startsWith("0/");
       done.onchange=()=>write("completed",String(done.checked));title.append(done,name);
+      const locate=btn("↗",()=>{d.close();host.locate(target);},"mi-locate");
+      locate.setAttribute("aria-label","定位 "+task.name);title.append(locate);
+      if(isLate(task))name.textContent="逾期 · "+task.name;
       const status=choose(statusNames,readField(get,target,"status")),progress=input(readField(get,target,"progress"),"number");
       const start=input(task.date,"date"),end=input(task.endDate,"date");
       status.disabled=progress.disabled=task.branch||locked;progress.min="0";progress.max="100";
@@ -195,18 +284,22 @@ export function openGantt(host:Host,apply:Apply,create:()=>void,focus?:Reference
     grid.scrollTo(x,top);
   }
   function refresh(){
-    doc=e.doc;source=tasks(doc,e.hiddenIds,collapsed);filterRows();
+    doc=e.doc;source=tasks(doc,e.hiddenIds,collapsed,range.value==="board"?undefined:control);filterRows();
   }
   function filterRows(){
     const get=lookup(doc),query=search.value.toLowerCase();
-    view=source.filter(t=>(!query||t.name.toLowerCase().includes(query))&&
-      (filter.value==="all"||(filter.value==="unscheduled"?!t.date:readField(get,t.ref,"status")===filter.value)));
+    view=source.filter(t=>(!query||[t.name,readField(get,t.ref,"owner"),readField(get,t.ref,"priority"),readField(get,t.ref,"tags")].join(" ").toLowerCase().includes(query))&&
+      (filter.value==="all"||(filter.value==="late"?isLate(t):filter.value==="unscheduled"?!t.date:readField(get,t.ref,"status")===filter.value)));
     if(sort.value==="date")view.sort((a,b)=>(a.date??"~").localeCompare(b.date??"~"));
     let lo=Infinity,hi=-Infinity;
-    for(const t of view)if(t.date){lo=Math.min(lo,calendarDay(t.date)!);hi=Math.max(hi,calendarDay(t.endDate??t.date)!);}
+    for(const t of view){
+      if(t.date){lo=Math.min(lo,calendarDay(t.date)!);hi=Math.max(hi,calendarDay(t.endDate??t.date)!);}
+      if(t.earliest){lo=Math.min(lo,calendarDay(t.earliest)!);hi=Math.max(hi,calendarDay(t.latest)!);}
+    }
     first=Number.isFinite(lo)?lo:0;span=Math.max(1,hi-lo+1);
     draw();
   }
+  scale.onchange=draw;range.onchange=()=>{page=0;selected.clear();refresh();};
   search.oninput=filter.onchange=sort.onchange=()=>{page=0;filterRows();};
   let locks=e.lockRevision,visibility=e.visibilityRevision;
   const unsub=e.listen(()=>{

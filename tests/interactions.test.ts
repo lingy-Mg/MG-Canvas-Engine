@@ -8,6 +8,8 @@ import type {TableObject} from "../core/table.ts";
 import {activateProgram,contextFor} from "../features/interaction-programs.ts";
 import {compileScript,runScript} from "../features/interaction-script.ts";
 import {scriptInputs} from "../app/interaction-runner.ts";
+import {mergeTask,detachTask} from "../features/task-merge.ts";
+import {taskWindow} from "../features/task-view.ts";
 import {previewDependencies,setPredecessor,scheduleEntry} from "../features/task-dependencies.ts";
 import {encodeProjectArchive,readProjectInput} from "../platform/project-archive.ts";
 import {applyRevision,revisionBetween} from "../core/revision.ts";
@@ -276,6 +278,39 @@ test("unrelated leaf bindings preserve draw groups, local variables and narrow t
   const before=e.doc;
   assert.equal(e.commitEdit({label:"非法",patches:[{op:"putObject",value:{...before.objects.box,interaction:{...interaction,options:["a","a"]}}}]},e.generation),false);
   assert.equal(e.doc,before);
+});
+
+test("embedded task ranges are bounded, reproject with referenced leaves and follow a reversible merge",()=>{
+  const e=editor(),solo={id:"solo"},after={id:"after"},get=()=>lookup(e.doc);
+  const add=(id:string,interaction:Interaction)=>({op:"putObject" as const,value:{...mixed.objects["shape-start"],
+    width:420,height:160,rotation:0,id,interaction}});
+  assert(e.commitEdit({label:"新增",patches:[
+    add(solo.id,{kind:"task",version:1,task:{date:"2028-02-29",completed:true,stage:"active",progress:40,owner:"杨"}}),
+    add(after.id,{kind:"task",version:1,task:{after:solo}}),
+    add("reader",{kind:"display",version:1,field:"owner",target:solo,aliases:{current:solo}}),
+    add("chart",{kind:"gantt",version:1,field:"date",target:parent,aliases:{current:solo,a:target}})
+  ]},e.generation));
+  const scene=new SceneProjection(e.doc);
+  e.listen(change=>{if(change)scene.update(e.doc,change);});
+  const before=e.doc;
+  assert.equal(taskWindow(get(),[parent],[target,solo],1).length,1);
+  const rows=taskWindow(get(),[parent],[target,solo],8);
+  assert.equal(rows.filter(r=>r.ref.topicId===target.topicId).length,1);
+  assert.match(JSON.stringify(scene.group("chart")),/100%/);
+  assert.throws(()=>mergeTask(e.doc,solo.id,parent,new Set()),/末级/);
+  assert(e.commitEdit(mergeTask(e.doc,solo.id,target,new Set(["date","owner","completed","stage"])),e.generation));
+  assert.deepEqual(e.doc.objects.reader.interaction?.aliases?.current,target);
+  assert.deepEqual(e.doc.objects.reader.interaction?.target,target);
+  assert.deepEqual(e.doc.objects.after.interaction?.task?.after,target);
+  assert.equal(read(e,"date"),"2028-02-29");assert.equal(read(e,"owner"),"杨");
+  assert.equal(e.doc.objects.solo.interaction?.kind,"checkbox");
+  assert(send(e,...controlWrites(get(),solo.id)));assert.equal(read(e,"progress"),"40");
+  assert.match(JSON.stringify(scene.group("chart")),/40%/);
+  assert(e.commitEdit(detachTask(e.doc,solo.id),e.generation));
+  assert.equal(e.doc.objects.solo.interaction?.task?.progress,40);
+  e.undo();e.undo();e.undo();assert.equal(e.doc,before);
+  assert(e.commitEdit({label:"依赖",patches:[{op:"putObject",value:setPredecessor(get(),target,after)}]},e.generation));
+  assert.throws(()=>mergeTask(e.doc,solo.id,target,new Set()),/循环/);
 });
 
 test("Gantt dependencies cross maps, detect cycles and only shift on approval, preserving duration and history",()=>{

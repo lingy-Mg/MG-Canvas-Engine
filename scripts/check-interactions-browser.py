@@ -296,6 +296,12 @@ def demo(browser, url):
     assert objects()["project"]["topics"]["acceptance"]["date"] == "2026-12-21"
     panel.get_by_role("button", name="撤销").click()
     assert objects()["project"]["topics"]["acceptance"]["date"] == "2026-12-19"
+    panel.get_by_label("现场验收 · 选中行").check()
+    panel.get_by_role("button", name="批量调整").click()
+    panel.get_by_role("button", name="确认批量调整").click()
+    expect(panel.get_by_label("现场验收 · 完成")).to_be_checked()
+    panel.get_by_role("button", name="撤销").click()
+    expect(panel.get_by_label("现场验收 · 完成")).not_to_be_checked()
     page.close()
     print("OK example with dropdown, conditional writes, script guard, table and atomic undo")
 

@@ -7,6 +7,7 @@ import {readField,controlField,commandKind,statusNames} from "../features/intera
 import {lookup,transactionFor} from "../features/interaction-edits.ts";
 import {btn,choose,dialog,el,input,kinds,labelled,names,row} from "./interaction-ui.ts";
 import type {Host,Request} from "./interaction-ui.ts";
+import {detachTask} from "../features/task-merge.ts";
 import {preferences} from "./interaction-preferences.ts";
 import {templates} from "./interaction-library.ts";
 import {evaluateScript} from "./interaction-runner.ts";
@@ -159,6 +160,14 @@ export function configure(optionsIn:Options){
     if(e.commitEdit({label:"解除联动",patches:[{op:"putObject",value:next}]},generation))d.close();
     else d.error("未能解除，请检查锁定状态");
   })));
+  if(item?.interaction?.kind==="checkbox"&&item.interaction.target?.topicId)d.body.append(btn("复制为独立任务",()=>{
+    try{
+      if(e.doc!==doc)throw new Error("画板已更新");
+      if(!window.confirm("将此复选框换成主题任务副本，现有指向原主题的控件保持不变。"))return;
+      if(!e.commitEdit(detachTask(doc,item.id),generation))throw new Error("请检查锁定状态");
+      d.close();
+    }catch(error){d.error(error);}
+  }));
   let busy=false;
   const save=async(play:boolean,preview=false)=>{
     if(busy)return;
@@ -167,6 +176,7 @@ export function configure(optionsIn:Options){
       const kind=control.value as ControlKind,ref=target.box.hidden?undefined:target.read();
       const settings=prefs.read();
       if(kind==="form"&&!settings.group)throw new Error("请为表单和成员填写相同的表单组名");
+      if(kind==="gantt"&&!ref&&!aliases.size)throw new Error("请指定一个任务分支或添加任务引用");
       if(kind==="dates"&&!ref)throw new Error("请选择日期范围对应的任务");
       const button=kind==="button"||kind==="hotspot",check=kind==="checkbox"||kind==="switch"||kind==="task";
       const f=(kind==="task"?"completed":ref?field.value:"value") as Field;

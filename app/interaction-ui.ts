@@ -24,7 +24,7 @@ export function el<K extends keyof HTMLElementTagNameMap>(tag:K,text="",classNam
   return node;
 }
 export function btn(label:string,run:()=>void,className=""){
-  const node=el("button",label,className);node.type="button";node.onclick=run;return node;
+  const node=el("button",label,className);node.type="button";node.onclick=()=>run();return node;
 }
 export function input(value="",type="text",placeholder=""){
   const node=el("input");node.type=type;node.value=value;node.placeholder=placeholder;
