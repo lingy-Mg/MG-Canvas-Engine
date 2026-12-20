@@ -190,6 +190,6 @@ export function readEditableBoard(data:Row){
   const document={id:data.id,theme:data.theme===undefined?"paper":data.theme,objects,order,assets,
     ...organization(baseVersion,objects,data.groups as Record<Id,Id[]>|undefined,data.lockedIds as Id[]|undefined)};
   assertDocument(document);
-  const linked=document.schemaVersion===9?stabilize(document.objects):document.objects;
+  const linked=document.schemaVersion>=9?stabilize(document.objects):document.objects;
   return {document:freezeData(linked===document.objects?document:{...document,objects:linked}),payload};
 }

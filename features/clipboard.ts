@@ -115,7 +115,7 @@ function selectionDocument(doc:BoardDocument,selected:readonly Id[],hidden?:Read
     const next=detachEndpoints(doc,item,end=>!owner(end)),from=remap(next.from),to=remap(next.to);
     objects[id]=from===next.from&&to===next.to?next:{...next,from,to};
   }
-  if(doc.schemaVersion===9)for(const id of order){
+  if(doc.schemaVersion>=9)for(const id of order){
     const item=objects[id];
     objects[id]=rewire(item,r=>{
       if(r.lost)return r;
@@ -220,7 +220,7 @@ function cloneFragment(before:BoardDocument,source:BoardDocument,assetIds:Readon
   }
   for(const [old,id] of ids){
     const copy=remapObject(source.objects[old],id,ids,assetIds,mapTopics,delta);
-    if(source.schemaVersion!==9){objects.set(id,copy);continue;}
+    if(source.schemaVersion<9){objects.set(id,copy);continue;}
     const next=rewire(copy,r=>{
       const host=ids.get(r.id),topicId=r.topicId&&mapTopics.get(r.id)?.get(r.topicId);
       const treeRoot=r.treeRoot&&mapTopics.get(r.id)?.get(r.treeRoot);

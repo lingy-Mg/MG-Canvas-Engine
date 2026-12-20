@@ -152,7 +152,7 @@ export function dispatch(state: History, transaction: Transaction): HistoryResul
   const fast=geometryDispatch(state,transaction);
   if(fast)return fast;
   const { doc } = state;
-  if(doc.schemaVersion===9||only&&only.op==="putObject"&&only.value?.kind==="mindmap"){
+  if(doc.schemaVersion>=9||only&&only.op==="putObject"&&only.value?.kind==="mindmap"){
     const result=taskDispatch(state,transaction);
     if(result)return result;
   }
@@ -254,7 +254,7 @@ export function dispatch(state: History, transaction: Transaction): HistoryResul
   };
   assertDocument(next); // Preserve atomicity: publish nothing until the entire result validates.
   let losses:Set<Id>|undefined;
-  if(objects&&next.schemaVersion===9){
+  if(objects&&next.schemaVersion>=9){
     const bound=stabilize(objects,doc.objects,id=>(losses??=new Set()).add(id));
     if(bound!==objects){
       for(const [id,item] of Object.entries(bound))if(objects[id]!==item)freezeData(item);
@@ -283,12 +283,12 @@ function taskDispatch(state:History,transaction:Transaction):HistoryResult|undef
     if(!prior||seen.has(id))return;
     seen.add(id);
     if(input.kind==="mindmap"&&prior.kind==="mindmap"){
-      const map=taskEdit(prior,input,doc.schemaVersion===9);
+      const map=taskEdit(prior,input,doc.schemaVersion>=9);
       if(!map)return;
       if(map!==prior){edits.push(map);maps.push(id);}
       continue;
     }
-    if(doc.schemaVersion!==9||input.kind!=="shape"&&input.kind!=="text"||prior.kind!==input.kind||
+    if(doc.schemaVersion<9||input.kind!=="shape"&&input.kind!=="text"||prior.kind!==input.kind||
         input.kind==="shape"&&(input.assetId||prior.kind==="shape"&&prior.assetId))return;
     const copy=structuredClone(input);
     if(copy.interaction&&prior.interaction){
@@ -299,7 +299,7 @@ function taskDispatch(state:History,transaction:Transaction):HistoryResult|undef
     if(!equal(copy.at,prior.at)||copy.rotation!==prior.rotation||copy.width!==prior.width||copy.height!==prior.height||
       copy.kind==="shape"&&prior.kind==="shape"&&(copy.shape!==prior.shape||copy.cornerRadius!==prior.cornerRadius)||
       Boolean(copy.interaction)!==Boolean(prior.interaction)||copy.interaction?.script!==prior.interaction?.script)return;
-    assertDocument({id:doc.id,theme:doc.theme,assets:{},objects:{[id]:copy},order:[id],schemaVersion:copy.interaction?9:1});
+    assertDocument({id:doc.id,theme:doc.theme,assets:{},objects:{[id]:copy},order:[id],schemaVersion:copy.interaction?contentVersion([copy]):1});
     if(!equal(copy,prior))edits.push(freezeData(copy));
   }
   if(!edits.length)return {state,changeSet:unchanged};

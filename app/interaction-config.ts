@@ -1,3 +1,7 @@
+import {catalog,usesOperations} from "../features/interaction-catalog.ts";
+import {compileExtended} from "./interaction-runner.ts";
+import {planCommands} from "../features/interaction-planner.ts";
+import {contextFor} from "../features/interaction-programs.ts";
 import {cellLocation} from "../features/interaction-values.ts";
 import {entry,entryKey,entries,replaceEntry} from "../features/interaction-entries.ts";
 import {targets,picker} from "./interaction-targets.ts";
@@ -123,6 +127,36 @@ export function configure(optionsIn:Options){
   const refs=el("details");
   refs.append(el("summary","命名引用 · 脚本、动态文本、条件和甘特范围"),aliasRows,aliasPicker.box,alias.parentElement!);
   const trial=el("pre"),suggest=el("select");
+  const retain=choose({"":"每次新建",reuse:"复用命名结果",stop:"已有结果时停止"},existing?.retain??"");
+  const extended=input("","checkbox");extended.checked=existing?.version===2;
+  const help=()=>{
+    const page=dialog(host,"脚本说明"),search=input("","search","按操作、命令或参数搜索"),list=el("div","","mi-block");
+    const examples=["let review = shape.create(\"复核\", 200, 160)","style.set(review, \"fill\", \"#D8EFE9\")","link.create(target, review)"];
+    page.body.append(el("p","用 let 保存计算结果，if 选择分支，require 检查条件。引用由本面板点选，不能用对象编号代替。"),
+      el("pre",examples.join("\n")),el("p","扩展命令使用新版工程。行列从 1 开始，整表请选「整张表格」。@ 表示引用，? 表示可省略。"),
+      el("p","常用写入　task.complete(target)　content.set(note, \"完成\")　cell.set(record, \"已签收\")"),search,list);
+    function renderHelp(){
+      const q=search.value.toLowerCase();
+      list.replaceChildren();
+      for(const [name,def] of Object.entries(catalog)){
+        const usage=name+"("+def.params.join(", ")+")";
+        if(!(usage+def.help).toLowerCase().includes(q))continue;
+        list.append(row(el("span",def.help+" · "+usage),btn("插入",()=>{
+          const args=def.params.filter(p=>!p.endsWith("?")).map((p,i)=>p.startsWith("@")?i?"other":"target":
+            ["x","y","宽","高","行数","列数","行号","列号","角度","偏移","dx","dy"].includes(p)?"1":JSON.stringify(p));
+          const text=(def.result!=="void"?"let result = ":"")+name+"("+args.join(", ")+")";
+          script.setRangeText(text,script.selectionStart,script.selectionEnd,"end");extended.checked=true;
+          page.close();script.focus();
+        })));
+      }
+    }
+    search.oninput=renderHelp;renderHelp();page.foot.append(btn("返回编辑",page.close));search.focus();
+  };
+  scripting.append(row(btn("脚本说明",help),btn("展开编辑",()=>{script.rows=script.rows===6?20:6;script.focus();}),
+    labelled("扩展脚本（v10）",extended),labelled("创建结果",retain)),
+    el("small","使用扩展命令或持久输出后保存为 v10，旧版本无法打开。变量名用于识别创建结果。"));
+  script.addEventListener("keydown",event=>{if(!event.isComposing&&event.key==="F1"){event.preventDefault();help();}});
+  script.addEventListener("input",()=>{if(usesOperations(script.value))extended.checked=true;});
   const refreshFields=()=>{
     const refs=Object.fromEntries(aliases),main=target.read();
     if(main)refs.target=main;
@@ -254,7 +288,12 @@ export function configure(optionsIn:Options){
       const prefsValue={...settings,...(branches.size?{branches:[...branches]}:{}),...(entries.some(r=>r[1])?{labels:entries.map(r=>r[1]??"")} :{}),
         ...(entries.some(r=>r[2])?{match:entries.map(r=>r[2]??"")}:{})};
       if(kind==="form"&&actions.some(a=>!a.click))throw new Error("表单动作请选择「本控件提交」");
-      const config:Interaction={kind,version:1,field:f,command:cmd,...(ref?{target:ref}:{}),
+      const useV2=!!existing?.links||(isScript||onChange)&&(extended.checked||!!retain.value||usesOperations(script.value));
+      const config:Interaction={kind,version:useV2?2:1,field:f,command:cmd,
+        ...(existing?.links?{links:existing.links}:{}),
+        ...(useV2&&retain.value&&(isScript||onChange)?{retain:retain.value as "reuse"|"stop",
+          ...(existing?.outputs&&existing.script===script.value&&JSON.stringify(existing.target)===JSON.stringify(ref)&&
+            JSON.stringify(existing.aliases??{})===JSON.stringify(Object.fromEntries(aliases))?{outputs:existing.outputs}:{})}:{}),...(ref?{target:ref}:{}),
         ...(kind==="task"?{task:existing?.task??{}}:{}),
         ...(kind==="hotspot"&&(request.hotspot||existing?.sourceTopic)?{sourceTopic:request.hotspot?request.topicId:existing?.sourceTopic}:{}),
         ...(disabled.checked?{disabled:true}:{}),
@@ -270,12 +309,28 @@ export function configure(optionsIn:Options){
       if(!validInteraction(config))throw new Error("检查选项是否重复、数值范围、脚本长度和引用名称");
       if(isScript||onChange){
         trial.textContent="";d.message.textContent="";
+        if(config.version===2){
+          const program=await compileExtended(config,lookup(doc),d.signal);
+          if(preview){
+            const inputs=contextFor(config,lookup(doc));
+            if(config.trigger){
+              const current=inputs.target[f];
+              inputs.event={old:current,value:typeof current==="boolean"?!current:current,field:f};
+            }
+            const staged=planCommands(doc,key,config,program,id=>!e.isHidden(id)&&!e.isLocked(id),host.native,inputs,!!config.trigger);
+            const result=e.prepareConfirmation(staged.tx);
+            trial.textContent=[...staged.details,...staged.writes.map(w=>(cellLocation(lookup(result.after),w.target)??w.target.topicId??w.target.id)+" · "+names[w.field]+" → "+w.value.slice(0,160)),
+              "新增 "+result.change.added.length+" · 修改 "+result.change.updated.length+" · 移除 "+result.change.removed.length].join("\n");
+            return;
+          }
+        }else{
         const writes=await evaluateScript(config,lookup(doc),id=>!e.isHidden(id)&&!e.isLocked(id),d.signal,!preview);
         if(preview){
           transactionFor(lookup(doc),writes);
           trial.textContent=writes.map(w=>(cellLocation(lookup(doc),w.target)??w.target.topicId??w.target.id)+" · "+names[w.field]+"　"+
             (readField(lookup(doc),w.target,w.field)??"").slice(0,80)+" → "+w.value.slice(0,160)).join("\n")||"没有写入";
           return;
+        }
         }
       }
       if(doc!==e.doc||d.signal.aborted)throw new Error("画板已更新，请重新打开联动面板");
@@ -291,6 +346,6 @@ export function configure(optionsIn:Options){
     finally{busy=false;}
   };
   const enter=btn("进入交互",()=>{d.close();enable(auto.checked);});
-  enter.disabled=doc.schemaVersion!==9;
+  enter.disabled=doc.schemaVersion<9;
   d.foot.append(btn("甘特图",()=>{d.close();gantt();},"mi-side"),enter,btn("保存",()=>void save(false)),btn("保存并交互",()=>void save(true),"primary"));
 }

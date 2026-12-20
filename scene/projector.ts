@@ -76,7 +76,7 @@ export class SceneProjection {
   private *build():Generator<void,number>{
     const {doc}=this,next:DrawGroup[]=[];
     this.controls=undefined;
-    const linked=doc.schemaVersion===9;
+    const linked=doc.schemaVersion>=9;
     for(let offset=0;offset<doc.order.length;offset+=192){
       const ids=doc.order.slice(offset,offset+192);
       for(const group of projectGeometry(doc,undefined,ids)){
@@ -225,7 +225,7 @@ export class SceneProjection {
     if(doc.schemaVersion!==this.doc.schemaVersion||change.themeChanged)return this.reset(doc);
     const direct=new Set([...change.added,...change.updated,...change.removed]);
     const dirty=new Set([...direct,...change.invalidatedMaps,...change.invalidatedConnectors]);
-    if(doc.schemaVersion===9&&(this.controls||change.added.some(id=>doc.objects[id]?.interaction)||
+    if(doc.schemaVersion>=9&&(this.controls||change.added.some(id=>doc.objects[id]?.interaction)||
         change.updated.some(id=>doc.objects[id]?.interaction))){
       const base=(id:Id)=>this.doc.objects[id],get=(id:Id)=>doc.objects[id];
       for(const id of direct){

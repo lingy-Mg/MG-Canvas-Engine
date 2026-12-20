@@ -21,7 +21,7 @@ import { cellRange, changeCells, withinTable } from "./table.ts";
 import { planDownstream } from "./flow-keyboard.ts";
 import { allocateId } from "../core/id.ts";
 import { dispatch } from "../core/history.ts";
-import type { Patch } from "../core/history.ts";
+import type { Patch,Transaction } from "../core/history.ts";
 import type { EditorSession } from "../session/editor.ts";
 import { AssetVault, inspectImage, MAX_IMAGE_BYTES, MAX_TOTAL_ASSET_BYTES } from "./image-assets.ts";
 import {fileFrame} from "./file-preview.ts";
@@ -248,8 +248,17 @@ function planSelectedFlow(editor:EditorSession, doc:BoardDocument, op:Record<str
   if (plan.state === "refused") reject("CONFLICT",plan.message);
   return plan.state === "planned" ? plan.nodes : [];
 }
-function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boolean,assetFiles?:ReadonlyMap<number,Uint8Array>) {
-  const doc = editor.doc;
+/** Native planning for a script only accepts operations constructed by the host.
+ * Staged changes are private until the caller confirms the complete transaction. */
+export function planBoardOperations(editor:EditorSession,prior:Transaction,operations:readonly unknown[]):Transaction{
+  if(!operations.length)return prior;
+  const seed=prior.patches.length?dispatch(editor.history,prior).state:editor.history;
+  const {patches,assets}=prepare(editor,operations,true,undefined,seed);
+  if(assets.length)throw new Error("资源导入需要单独确认");
+  return {...prior,patches:[...prior.patches,...patches]};
+}
+function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boolean,assetFiles?:ReadonlyMap<number,Uint8Array>,seed=editor.history) {
+  const doc = seed.doc;
   if (!Array.isArray(input) || !input.length || input.length > 1000) reject("INVALID", "A batch requires 1–1000 operations");
   const operationCount=input.length;
   const objects = new Map(Object.entries(doc.objects));
@@ -258,7 +267,7 @@ function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boole
   const released = new Set<string>();
   const results:OperationResult[]=[];
   // Derived operations read a validated, private snapshot of all prior operations in this batch.
-  let staged = editor.history, stagedCount = 0, pendingGroups=false;
+  let staged = seed, stagedCount = 0, pendingGroups=false;
   function setGroups(members:GroupMembers){
     patches.push({op:"setFlowGroups",members});
     pendingGroups=true;

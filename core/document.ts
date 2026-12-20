@@ -108,7 +108,7 @@ export type BoardObject = (ShapeObject | TextObject | ImageObject | AttachmentOb
 export function objectAssetId(item:BoardObject|undefined):Id|undefined{
   return item?.kind==="shape"||item?.kind==="image"||item?.kind==="attachment"?item.assetId:undefined;
 }
-export const DOCUMENT_SCHEMA_VERSIONS=[1,2,3,4,5,6,7,8,9] as const;
+export const DOCUMENT_SCHEMA_VERSIONS=[1,2,3,4,5,6,7,8,9,10] as const;
 export type ObjectVersion=Exclude<typeof DOCUMENT_SCHEMA_VERSIONS[number],5|8>;
 export type GroupMembers=Readonly<Record<Id,readonly Id[]>>;
 export type FlowGroups=Readonly<{baseVersion:ObjectVersion;members:GroupMembers}>;
@@ -131,7 +131,12 @@ function hasWork(topics:MindMap["topics"]){
 export function contentVersion(objects:Iterable<BoardObject>):ObjectVersion{
   let version:ObjectVersion=1;
   for(const item of objects){
-    if(item.interaction||item.kind==="table"&&item.bindingKeys||item.kind==="mindmap"&&hasWork(item.topics))return 9;
+    if(item.interaction){
+      if(item.interaction.version===2||Array.isArray(item.interaction.hotspots)&&item.interaction.hotspots.some(c=>c?.version===2))return 10;
+      version=9;
+    }
+    if(version===9)continue;
+    if(item.kind==="table"&&item.bindingKeys||item.kind==="mindmap"&&hasWork(item.topics)){version=9;continue;}
     if(item.kind==="section")version=7;
     if(item.kind==="table"&&version<6)version=6;
     else if(item.kind==="path"&&version<6){if(item.curves)version=4;else if(version<3)version=3;}
@@ -148,7 +153,7 @@ export function organization(base:ObjectVersion,objects:BoardDocument["objects"]
   const grouped=members&&Object.keys(members).length>0;
   const extended=Boolean(locks?.length)||grouped&&Object.values(members).some(row=>
     !Array.isArray(row)||row.some(id=>!isId(id)||objects[id]?.kind!=="shape"));
-  return {schemaVersion:extended&&base!==9?8 as const:schemaForContent(base,Boolean(grouped)),
+  return {schemaVersion:extended&&base<9?8 as const:schemaForContent(base,Boolean(grouped)),
     ...(grouped?{flowGroups:{baseVersion:base,members}}:{}),
     ...(locks?.length?{layerLocks:{baseVersion:base,ids:locks}}:{})};
 }
@@ -336,7 +341,7 @@ export function validateOrganization(input:RecordValue,base:ObjectVersion,add:Ad
       }
     }
   }
-  if(schemaVersion!==9&&extended!==(schemaVersion===8))add("schemaVersion","混合分组、嵌套分组和工程锁定使用版本 8");
+  if(schemaVersion!==9&&schemaVersion!==10&&extended!==(schemaVersion===8))add("schemaVersion","混合分组、嵌套分组和工程锁定使用版本 8");
 }
 // Geometry revisions retain dictionary enumeration order, which can differ
 // from stacking order. Only reuse a verified match from an owned snapshot.
@@ -386,7 +391,8 @@ function validateStructure(input: unknown,owned=false): readonly ValidationIssue
     }
   }
   let inkSamples=0,pathVertices=0,hasCurves=false,hasTable=false,hasSection=false;
-  const linked=input.schemaVersion===9;
+  const linked=input.schemaVersion>=9;
+  let extendedScripts=false;
   let interactions=0,scriptBytes=0,work=false;
   const keys=Object.keys(objects);
   for (const id of keys) {
@@ -400,10 +406,13 @@ function validateStructure(input: unknown,owned=false): readonly ValidationIssue
       if(!validInteraction(interaction)||interaction.kind!=="hotspot"&&(raw.kind!=="shape"||"content" in raw))
         add(path+".interaction","控件或联动配置无效");
       else{
+        if(interaction.version===2)extendedScripts=true;
+        if(interaction.links&&(raw.kind!=="table"||interaction.links.some(link=>link.cell.id!==id)))add(path,"绑定单元格应属于当前表格");
         if(interaction.script)scriptBytes+=new TextEncoder().encode(interaction.script).length;
         if(interaction.hotspots){
           if(raw.kind!=="mindmap")add(path+".interaction","多个主题动作只能用于脑图");
           for(const c of interaction.hotspots){
+            if(c.version===2)extendedScripts=true;
             interactions++;
             if(c.script)scriptBytes+=new TextEncoder().encode(c.script).length;
           }
@@ -471,9 +480,9 @@ function validateStructure(input: unknown,owned=false): readonly ValidationIssue
   }
   if(input.schemaVersion===6&&!hasTable)add("schemaVersion","版本 6 需要包含表格");
   if(input.schemaVersion===7&&!hasSection)add("schemaVersion","版本 7 需要包含区域框");
-  if((work||Boolean(interactions))!==(input.schemaVersion===9)||interactions>10000||scriptBytes>2*1024*1024)
-    add("schemaVersion","联动使用版本 9，每板最多一万个控件和 2 MiB 脚本");
-  if(input.schemaVersion>=5)validateOrganization(input,work||interactions?9:hasSection?7:hasTable?6:hasCurves?4:pathVertices?3:inkSamples?2:1,add);
+  if((work||Boolean(interactions))!==linked||extendedScripts!==(input.schemaVersion===10)||interactions>10000||scriptBytes>2*1024*1024)
+    add("schemaVersion","联动使用版本 9，扩展脚本与表格映射使用版本 10，每板最多一万个控件和 2 MiB 脚本");
+  if(input.schemaVersion>=5)validateOrganization(input,extendedScripts?10:work||interactions?9:hasSection?7:hasTable?6:hasCurves?4:pathVertices?3:inkSamples?2:1,add);
   if(input.schemaVersion===4&&!hasCurves)add("schemaVersion","版本 4 必须含有三次贝塞尔段");
   if(input.schemaVersion===3&&pathVertices===0)add("schemaVersion","version 3 requires a vector path");
   if(pathVertices>MAX_BOARD_PATH_VERTICES)add("objects","path vertex budget exceeded");
@@ -662,7 +671,7 @@ export function readDocument(input: unknown): ValidatedDocument {
     objects ??= { ...doc.objects };
     objects[item.id] = migrateObjectGeometry(item);
   }
-  if(doc.schemaVersion===9){
+  if(doc.schemaVersion>=9){
     const linked=stabilize(objects??doc.objects);
     if(linked!==doc.objects)objects=linked;
   }

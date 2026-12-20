@@ -6,7 +6,7 @@ import type {Write} from "../features/interaction-edits.ts";
 export {scriptInputs} from "../features/interaction-programs.ts";
 declare const __INTERACTION_WORKER__:string;
 
-type Job={source:string;inputs:Inputs};
+type Job={source:string;inputs:Inputs;extended?:boolean};
 async function request(payload:{programs:Job[]}|Job&{checkOnly:boolean},signal:AbortSignal){
   signal.throwIfAborted();
   const url=URL.createObjectURL(new Blob([__INTERACTION_WORKER__],{type:"text/javascript"}));
@@ -25,6 +25,13 @@ async function request(payload:{programs:Job[]}|Job&{checkOnly:boolean},signal:A
     if(abort)signal.removeEventListener("abort",abort);
     worker?.terminate();window.clearTimeout(timer);URL.revokeObjectURL(url);
   }
+}
+export async function compileExtended(c:Interaction,get:Lookup,signal:AbortSignal){
+  if(!c.script?.trim())throw new Error("请先填写脚本");
+  const inputs=contextFor(c,get);
+  for(const row of Object.values(inputs))for(const key of Object.keys(row))row[key]=null;
+  const {plans}=await request({programs:[{source:c.script,inputs,extended:true}]},signal);
+  return plans[0];
 }
 export async function evaluateScript(c:Interaction,get:Lookup,available:(id:string)=>boolean,signal:AbortSignal,checkOnly=false):Promise<Write[]>{
   if(!c.script?.trim())throw new Error("请先填写脚本");

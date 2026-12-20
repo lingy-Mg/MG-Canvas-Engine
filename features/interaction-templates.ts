@@ -17,7 +17,8 @@ export function createVersion(versions:readonly Template[],source:Interaction,na
   const id=append&&source.template?source.template.id:allocateId("template");
   const version=versions.reduce((n,c)=>c.template.id===id?Math.max(n,c.template.version):n,0)+1;
   const template={id,version,name:name.trim()};
-  const {task,sourceTopic,disabled,hotspots,...base}=source;
+  if(source.links)throw new Error("表格映射请在绑定面板中管理");
+  const {task,sourceTopic,disabled,hotspots,outputs,...base}=source;
   if(base.effects)base.effects=base.effects.map(a=>a.slot?a:{...a,slot:allocateId("action")});
   const values=Object.keys(slots(base));
   let i=0;
@@ -27,7 +28,7 @@ export function createVersion(versions:readonly Template[],source:Interaction,na
   return out;
 }
 export function isTemplate(value:unknown):value is Template{
-  if(!validInteraction(value)||!value.template||value.sourceTopic||value.hotspots||value.disabled||Object.keys(value.task??{}).length)return false;
+  if(!validInteraction(value)||value.outputs||value.links||!value.template||value.sourceTopic||value.hotspots||value.disabled||Object.keys(value.task??{}).length)return false;
   return Object.entries(slots(value)).every(([id,r])=>r.lost&&r.id===id&&!r.topicId&&r.row===undefined);
 }
 export function instantiate(definition:Template,instance?:Interaction):Interaction{

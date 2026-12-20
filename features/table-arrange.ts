@@ -61,8 +61,8 @@ function reorder(table:TableObject,axis:TableAxis,order:number[]):TableObject{
     ...(table.columnWeights?{columnWeights:permute(table.columnWeights)}:{})};
 }
 
-export function moveTableBands(table:TableObject,axis:TableAxis,range:CellRange,step:-1|1):TableObject{
-  if(!withinTable(table,range.anchor)||!withinTable(table,range.focus))return table;
+export function moveTableBands(table:TableObject,axis:TableAxis,range:CellRange,step:number):TableObject{
+  if(!Number.isSafeInteger(step)||!withinTable(table,range.anchor)||!withinTable(table,range.focus))return table;
   const {first,last,count}=tableBands(table,axis,range),{rows,cols}=tableLimits(table);
   const length=axis==="row"?rows:cols;
   if(first+step<0||last+step>=length)return table;

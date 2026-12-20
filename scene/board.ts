@@ -174,7 +174,7 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
   const topicRows=preview?.topicLayouts&&((id:Id)=>preview.topicLayouts?.get(id));
   const route=connectorRoutes(lookup,topicRows);
   const groups: DrawGroup[] = [];
-  const linked=doc.schemaVersion===9;
+  const linked=doc.schemaVersion>=9;
   const ordered=ids ?? (preview?.extra?.length ? [...doc.order,...preview.extra] : doc.order);
   for (const id of ordered) {
     const raw=lookup(id);

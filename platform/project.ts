@@ -263,7 +263,7 @@ function encodeSnapshot(doc:BoardDocument,captured:ReadonlyMap<Id,Uint8Array>,na
   const mindStructureOptions:Record<Id,MindStructureOptions>=Object.create(null);
   // v9 requires a v9 reader. Keep columns with their topics so references resolve
   // before the compatibility fields of older projects are unpacked.
-  const document=doc.schemaVersion===9?doc:projectObjects(doc,object=>{
+  const document=doc.schemaVersion>=9?doc:projectObjects(doc,object=>{
     let item=object;
     if((item.kind==="shape"||item.kind==="connector")&&item.labelFontSize!==undefined){
       const {labelFontSize,...rest}=item;flowLabelSizes[item.id]=labelFontSize;item=rest;

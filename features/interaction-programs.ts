@@ -9,11 +9,22 @@ import type {Write} from "./interaction-edits.ts";
 export const bindingsOf=(c:Interaction):Record<string,Reference>=>({...c.aliases,...(c.target?{target:c.target}:{})});
 export const scalar=(field:string,value:string):Scalar=>["completed","strike","disabled"].includes(field)?value==="true":
   field==="progress"||field==="duration"||field==="strokeWidth"?value?Number(value):null:value;
-export function scriptInputs(get:Lookup,bindings:Record<string,Reference>):Inputs{
+export function scriptInputs(get:Lookup,bindings:Record<string,Reference>,extended=false):Inputs{
   const inputs:Inputs=Object.create(null);
   let size=0;
   for(const [name,ref] of Object.entries(bindings)){
     const row:Inputs[string]=inputs[name]=Object.create(null);
+    if(extended){
+      const obj=get(ref.id);
+      if(!obj||ref.lost||ref.topicId&&!(obj.kind==="mindmap"&&obj.topics[ref.topicId]))throw new Error("引用失效 · "+name);
+      if(ref.row===undefined&&!ref.columnId){
+        row.kind=obj.kind;
+        if("at" in obj){row.x=obj.at.x;row.y=obj.at.y;}
+        if("width" in obj){row.width=obj.width;row.height=obj.height;}
+        if("rotation" in obj)row.rotation=obj.rotation*180/Math.PI;
+        if(obj.kind==="table"){row.rows=obj.cells.length;row.columns=obj.cells[0].length;}
+      }
+    }
     for(const field of fields){
       const value=readField(get,ref,field);
       if(value===undefined)continue;
@@ -26,7 +37,7 @@ export function scriptInputs(get:Lookup,bindings:Record<string,Reference>):Input
   return inputs;
 }
 export function contextFor(c:Interaction,get:Lookup){
-  const inputs=scriptInputs(get,bindingsOf(c));
+  const inputs=scriptInputs(get,bindingsOf(c),c.version===2);
   if(c.trigger)inputs.event={old:null,value:null,field:c.field??"text"};
   if(c.parameters)inputs.param={...c.parameters};
   return inputs;

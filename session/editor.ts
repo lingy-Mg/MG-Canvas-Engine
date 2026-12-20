@@ -519,6 +519,22 @@ export class EditorSession {
     }
     this.keep(selected??this.picked);this.emit(r);return true;
   }
+  /** Confirm a fully planned preview without running its automatic rules twice. */
+  prepareConfirmation(transaction:Transaction){
+    const base=this.state,generation=this.generation,locks=this.lockRevision,visibility=this.visibilityRevision,rule=this.prepareInteraction;
+    const result=dispatch(base,transaction);
+    if(!this.accepts(result,false))throw new Error("受保护的目标不能修改");
+    let used=false;
+    return {change:result.changeSet,after:result.state.doc,losses:result.lostBindings,commit:()=>{
+      if(used||this.busy||this.state!==base||this.generation!==generation||this.lockRevision!==locks||
+        this.visibilityRevision!==visibility||this.prepareInteraction!==rule||!this.accepts(result,true))
+        throw new Error("画板或授权已变化，请重新预演");
+      used=true;
+      if(result.state===base)return;
+      this.state=result.state;
+      this.keep(this.picked);this.emit(result.changeSet);
+    }};
+  }
   /** Stage the validated result once. Publish resource bytes before notifying document observers. */
   commitBatchEdit(transaction:Transaction,generation:symbol,stageAssets:()=>void):"unchanged"|"conflict"|"committed" {
     const previous=this.state;

@@ -21,6 +21,7 @@ export function targets(doc:BoardDocument,hidden:ReadonlySet<string>){
       }
     }else if(item.kind==="table"){
       list.push({table:item,ref:bindCell(item,0,0),name:"表格 · "+(item.cells[0][0].text||id)});
+      list.push({table:item,ref:{id},name:"整张表格 · "+(item.cells[0][0].text||id)});
     }else if(["text","shape","connector","section","path"].includes(item.kind)){
       const title=item.kind==="text"?item.text:item.kind==="section"?item.title:"label" in item?item.label:"路径";
       const type=item.interaction?kinds[item.interaction.kind]:item.kind==="text"?"文字":item.kind==="section"?"区域":"元素";

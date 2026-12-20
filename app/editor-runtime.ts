@@ -169,7 +169,7 @@ import {fitCanvas} from "./canvas-fit.ts";
 import type {CanvasControl,CanvasInsets,CanvasViewport} from "./canvas-fit.ts";
 import {exposeCanvasTools} from "./canvas-webmcp.ts";
 import {createLiveCommands} from "../platform/live-commands.ts";
-import {reject} from "../features/board-commands.ts";
+import {reject,planBoardOperations} from "../features/board-commands.ts";
 import type { BlockReason } from "../platform/live-commands.ts";
 
 import {flushSync} from "react-dom";
@@ -683,7 +683,7 @@ editor.onHiddenEdit=()=>{savedHint="本次操作会修改隐藏图层，先显�
 editor.onLockedEdit=()=>{savedHint="本次操作涉及锁定对象，请先选中并解锁。";updateStatus();};
 let storageRead:"checking"|"ready"|"failed"="checking";
 let unopenedLocalBoard=false;
-const copyLabels={interactions:"联动副本",objects:"分组与锁定副本",section:"区域框副本",table:"表格副本",group:"流程组副本",curve:"曲线副本",path:"路径副本",ink:"手写副本",protected:"当前副本",indexed:"旧主副本",fallback:"旧备用"};
+const copyLabels={scripted:"脚本与表格映射副本",interactions:"联动副本",objects:"分组与锁定副本",section:"区域框副本",table:"表格副本",group:"流程组副本",curve:"曲线副本",path:"路径副本",ink:"手写副本",protected:"当前副本",indexed:"旧主副本",fallback:"旧备用"};
 let activeCopy:CopySlot|undefined, defaultCopy:CopySlot|undefined;
 let importedVersion:BoardDocument["schemaVersion"]|undefined;
 let hasStorage=false, requireChoice=false, unreadableCopy=false;
@@ -1297,8 +1297,8 @@ function updateStatus() {
     requireChoice&&!activeCopy?(unreadableCopy?"有本地副本无法核对，请选择打开":"发现不同的本地副本，请选择打开"):
     auto?auto:
     unopenedLocalBoard?"已有本地画板，覆盖前会询问":
-    (editor.doc.schemaVersion===9||importedVersion===9)&&!localCopies?.hasIndexed()?"浏览器不能保存联动副本，请导出项目":
-    activeCopy&&target==="interactions"&&activeCopy!==target?(localCopies!.vacant("interactions")?"首次保存会另建联动副本，保留原件":"联动副本已有数据或无法核对，请重开或导出"):
+    (editor.doc.schemaVersion>=9||(importedVersion??0)>=9)&&!localCopies?.hasIndexed()?"浏览器不能保存联动副本，请导出项目":
+    activeCopy&&(target==="interactions"||target==="scripted")&&activeCopy!==target?(localCopies!.vacant(target)?"首次保存会另建联动副本，保留原件":"联动副本已有数据或无法核对，请重开或导出"):
     (editor.doc.schemaVersion===8||importedVersion===8)&&!localCopies?.hasIndexed()?"浏览器不能保存分组与锁定副本，请导出项目":
     activeCopy&&target==="objects"&&activeCopy!==target?(localCopies!.vacant("objects")?"首次保存会另建分组与锁定副本，保留原件":"分组与锁定副本已有数据或无法核对，请重开或导出"):
     (editor.doc.schemaVersion===7||importedVersion===7)&&!localCopies?.hasIndexed()?"浏览器不能保存区域框副本，请导出项目":
@@ -3261,7 +3261,7 @@ function openInteractions(point:Point,id?:Id,topicId?:Id,gantt=false,hotspot=fal
   void import("./interaction-workbench.ts").then(({openWorkbench})=>{
     if(lifetime.signal.aborted||generation!==editor.generation||lockControlsBusy())return;
     activateSelectionTool();
-    openWorkbench({editor,canvas,signal:lifetime.signal,notify:clipboardStatus,locate:ref=>locateInteraction(ref.id,ref.topicId),
+    openWorkbench({editor,canvas,native:(tx,ops)=>planBoardOperations(editor,tx,ops),signal:lifetime.signal,notify:clipboardStatus,locate:ref=>locateInteraction(ref.id,ref.topicId),
       outline:ref=>{
         if(!ref.topicId)return;
         locateInteraction(ref.id,ref.topicId);

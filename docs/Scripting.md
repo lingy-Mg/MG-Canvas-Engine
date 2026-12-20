@@ -1,6 +1,6 @@
 # 画板脚本使用手册
 
-用脚本把一次点击或一次字段变化变成一组可以一起撤销的修改。适用于当前工作台的脚本和 v9 工程。脚本只访问本画板中选给它的目标，支持修改文字、任务、单元格、控件值和部分外观。**当前没有创建、移动、复制、连线、删除对象或增删表格行列的脚本命令。** 这些操作见[下一版设计稿](Script-Design.md)，请勿把设计稿里的代码粘到当前编辑器。
+用脚本把一次点击或一次字段变化变成一组可以一起撤销的修改。旧脚本沿用 v9。在「控件与联动」选择「运行脚本…」，点「脚本说明」或在脚本框按 F1 可查找和插入命令。使用扩展操作、持久结果或表格映射后保存为 v10，旧版程序无法打开。首次使用前请保留旧工程。
 
 [从签收按钮开始](#从签收按钮开始) · [引用和字段](#引用和字段) · [写法](#写法) · [命令](#命令) · [自动脚本](#自动脚本) · [出错时](#出错时)
 
@@ -69,7 +69,7 @@ cell.set(record, concat("新开始日 ", addDays(target.date, 1)))
 - 一行一条语句。`//` 后是注释。字符串用双引号，换行写 `\n`，双引号写 `\"`。支持整数、小数、布尔值 `true`、`false` 和空值 `null`。
 - `let n = 10` 声明局部值。分支使用 `if 条件 { … } else if 条件 { … } else { … }`。条件须为布尔值。变量没有重新赋值语法，分支里的名字只在该分支内可用。
 - 从高到低依次是括号、`!` 与负号、`* / %`、`+ -`、`< <= > >=`、`== !=`、`&&`、`||`。逻辑运算短路。比较相等时区分类型，`"1"` 和 `1` 不相等。大小比较限于两个数字或两段文字。
-- 数学运算只接收有限数字，除数不能为零。拼接用 `concat`。读到单元格文字时先按文字判断。当前没有通用的文字转数字函数。
+- 数学运算只接收有限数字，除数不能为零。拼接用 `concat`。读到单元格文字时先按文字判断。用 `number(record.text)` 把十进制文字转成数字，空串或带单位的内容会报错。
 - 字段与命令名称必须写明。`field.set(target, "owner", "林工")` 可用。不能拼出对象 ID、动态取字段或调用任意 JavaScript。
 
 | 函数 | 结果 |
@@ -130,3 +130,49 @@ if event.value {
 单段源码最多 16 KiB（UTF-8），2,048 个词法单元，最多 32 个命名引用和 32 个参数，每次执行最多输出 64 项写入。一次联动另受 256 个字段的预算限制。自动脚本每次最多授权 128 项。手动预演及自动编译的工作线程超时为 1 秒。没有循环、定时器、文件、网络或系统调用。工程会保存脚本文本和参数，请勿填入密钥。
 
 [控件与联动操作手册](Interaction-Guide.md) · [运行时与性能说明](Interaction-Engine.md) · [示例回归](../tests/interaction-script.test.ts)
+
+## 扩展脚本
+
+### 示例五　创建复核节点
+
+把 `source` 绑定到流程图形，`record` 绑定到验收记录那一格，`placeholder` 绑定到可以移除的占位元素。首次试用请在副本上运行，或去掉删除那一行。选择「试算草稿」先查看影响。确认时会再检查当前画板、锁定和授权。
+
+```text
+let review = shape.create("复核", source.x + source.width + 80, source.y)
+style.set(review, "fill", "#99BBFF")
+link.create(source, review, "送审")
+content.set(source, "已送审")
+cell.set(record, "复核中")
+element.remove(placeholder)
+view.locate(review)
+```
+
+`let` 可以保存引用，也能保存普通数值。引用只能来自面板选择的目标或命令结果。字段读取用执行开始或得到引用时的值。普通字段写入统一在末尾校验，不能靠再读同一个字段取到新值。表格结构和区块命令按书写顺序作用于草稿。已有引用在排序、插入和移动时跟随原单元格。
+
+创建结果默认每次新建。选择「复用命名结果」后，以 `let` 的名字认领创建的元素、主题或追加的行列。再次点击返回相同引用，不重写创建参数，后面的修改照常执行。想复用连线也要命名，例如 `let edge = link.create(source, review)`。分组和插入命令不保存结果。改写脚本或改绑输入时重新登记。选「已有结果时停止」可防止再次执行。删除引用目标后先改绑。扩展命令每次最多 64 项结构操作，累计检查 10,000 格，批量修改计入 256 个字段限制。
+
+### 示例六　求和后标出结果
+
+给 `grid` 选择「整张表格」，`record` 选结果格。下例对第二行到第四行的第二列求和，空格跳过。行列从 1 开始。文字中有单位时会指出位置。
+
+```text
+let first = table.cell(grid, 2, 2)
+let last = table.cell(grid, 4, 2)
+let block = range.between(first, last)
+let total = range.sum(block)
+range.format(block, "fill", "#D8EFE9")
+cell.set(record, total)
+```
+
+| 操作 | 写法和范围 |
+| --- | --- |
+| 位置 | 元素按类型提供 `kind`、`x`、`y`、`width`、`height`、`rotation`，表格另有 `rows`、`columns`。坐标为画板世界坐标，旋转用度 |
+| 创建 | `shape.create("说明", x, y, "diamond")` 的形状可省略，支持 rect、diamond、triangle。文字、便签、区域分别用 `text.create("正文", x, y)`、`card.create("正文", x, y)`、`section.create("名称", x, y, 宽, 高)` |
+| 修改 | `element.move(x, 100, 80)` 移到指定位置，`element.resize(x, 200, 60)`、`element.rotate(x, 30)` 调整尺寸和角度，`element.duplicate(x, 40, 60)` 按偏移复制，`element.order(x, "front")` 置顶，back 置底。用 `element.remove(x)` 删除 |
+| 流程与组合 | `link.reconnect(edge, a, b)`、`link.route(edge, "orthogonal")` 支持 straight、orthogonal、curve。用 `group.create(a, b)` 组合，`group.move(team, dx, dy)` 平移，`group.release(team)` 解组，`layout.arrange(a, b, "left")` 左对齐 |
+| 脑图 | `map.create("交付", x, y)` 返回根主题。`topic.create(root, "验收")` 添加子主题，`topic.move(child, parent)` 换父级，`topic.fold(child, true)` 折叠，`topic.remove(child)` 移除整个分支，`map.layout(root, "right")` 切换布局 |
+| 建表与定位 | `table.create(4, 3, x, y)`、`table.row(grid, 2)`、`table.column(grid, 1)`、`row.cell(row, column)`。用 `table.find(column, "单号")` 按唯一内容找行，重复和缺失都会中止 |
+| 行列 | `table.append(grid)`、`table.insert(grid, 2)`、`column.append(grid)`、`column.insert(grid, 2)` 返回新增行或列。`row.move(row, -1)`、`column.move(col, 1)` 前移或后移，`row.remove(row)`、`column.remove(col)` 删除。用 `table.sort(column, "asc", true)` 升序，desc 降序，默认保留表头。用 `table.fit(grid)` 适应内容 |
+| 区块 | 范围可取整表、一行、一列、一格或两格间的矩形。`range.fill(block, "待办")`、`range.clear(block)` 修改内容，`range.copy(block, start)` 复制到同表左上角，`range.format(block, "color", "#112233")` 修改格式，`style.reset(block)` 恢复继承 |
+| 统计 | `range.sum(block)`、`range.min(block)`、`range.max(block)` 统计数值。`range.count(block)` 统计非空，第二个参数可指定匹配值。`range.unique(block, "、")` 去重后拼接 |
+| 视图 | `view.locate(x)`、`view.select(x)`、`view.outline(topic)`、`view.gantt(task)` 在确认完成后执行，视图本身不写入文档历史 |

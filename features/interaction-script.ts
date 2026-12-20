@@ -1,4 +1,6 @@
 import {calendarDay,offsetCalendarDate} from "../core/calendar-date.ts";
+import {operation} from "./interaction-catalog.ts";
+import type {Operation} from "./interaction-catalog.ts";
 import {fields} from "../core/interactions.ts";
 import type {Field} from "../core/interactions.ts";
 
@@ -12,7 +14,13 @@ type Expr=
   |{op:"unary";sign:string;arg:Expr}
   |{op:"binary";sign:string;a:Expr;b:Expr}
   |{op:"call";name:string;params:Expr[]};
+export type CommandArg=Scalar|{ref:string};
+export type Runtime={
+  call:(name:Operation,args:CommandArg[],out?:string)=>Scalar|Inputs[string]|undefined;
+  write:(intent:Intent)=>void;
+};
 type Step={line:number}&(
+  |{op:"command";name:Operation;out?:string;args:(string|Expr)[]}
   |{op:"if";test:Expr;yes:Step[];no:Step[]}
   |{op:"let";name:string;value:Expr}
   |{op:"require";test:Expr;msg:Expr}
@@ -25,7 +33,7 @@ const commands:Record<string,Field>={
   "task.start":"date","task.end":"endDate","task.duration":"duration","task.owner":"owner","task.shift":"date",
   "content.set":"text","content.append":"text","note.set":"note","cell.set":"text","value.set":"value"
 };
-const pure=["concat","trim","contains","length","round","min","max","clamp","abs","coalesce","addDays","daysBetween"];
+const pure=["number","concat","trim","contains","length","round","min","max","clamp","abs","coalesce","addDays","daysBetween"];
 const bad=(message:string):never=>{throw new Error(message);};
 const bool=(v:Scalar)=>typeof v==="boolean"?v:bad("条件必须是布尔值");
 const num=(v:Scalar)=>typeof v==="number"&&Number.isFinite(v)?v:bad("需要有限数字");
@@ -37,9 +45,10 @@ function checked(v:Scalar){
 }
 function call(name:string,args:Scalar[]):Scalar{
   const [a,b,c]=args;
-  const arity=({trim:1,length:1,round:1,abs:1,contains:2,addDays:2,daysBetween:2,clamp:3} as Record<string,number>)[name];
+  const arity=({number:1,trim:1,length:1,round:1,abs:1,contains:2,addDays:2,daysBetween:2,clamp:3} as Record<string,number>)[name];
   if(arity!==undefined&&args.length!==arity||!args.length)bad(name+" 参数数量有误");
   switch(name){
+    case "number":return typeof a==="number"?num(a):typeof a==="string"&&/^-?\d+(?:\.\d+)?$/.test(a.trim())?num(Number(a)):bad("无法转换为数字");
     case "concat":return args.map(v=>String(v??"")).join("");
     case "trim":return str(a).trim();
     case "contains":return str(a).includes(str(b));
@@ -85,7 +94,7 @@ function tokenize(source:string){
 }
 
 /** Only a local worker compiles source. The document can never supply executable instructions. */
-export function compileScript(source:string,inputs:Inputs):Program{
+export function compileScript(source:string,inputs:Inputs,extended=false):Program{
   const tokens=tokenize(source),declared=new Set<string>(),reads:Program["reads"]=[],outputs:Program["outputs"]=[];
   let pos=0;
   const peek=()=>tokens[pos]?.s??"";
@@ -94,8 +103,10 @@ export function compileScript(source:string,inputs:Inputs):Program{
   const eat=(s:string)=>peek()===s?(pos++,true):false;
   const need=(s:string)=>{if(!eat(s))error("缺少 "+s);};
   const ident=()=>/^[a-zA-Z]/.test(peek())?take():error("需要名称");
-  const known=(name:string)=>Object.hasOwn(inputs,name)&&!Object.hasOwn(Object.prototype,name);
+  const refs=new Set<string>();
+  const known=(name:string)=>refs.has(name)||Object.hasOwn(inputs,name)&&!Object.hasOwn(Object.prototype,name);
   const record=(alias:string,key:string)=>{
+    if(refs.has(alias))return;
     if(!known(alias)||!Object.hasOwn(inputs[alias],key))error("未知输入 "+alias+"."+key);
     reads.push({alias,key});
   };
@@ -134,6 +145,29 @@ export function compileScript(source:string,inputs:Inputs):Program{
     }
     return left;
   }
+  const isCommand=()=>extended&&tokens[pos+1]?.s==="."&&tokens[pos+3]?.s==="("&&operation(peek()+"."+tokens[pos+2]?.s);
+  function command(line:number,out?:string):Step{
+    const group=ident();need(".");
+    const name=(group+"."+ident()) as Operation,def=operation(name)!;
+    if(out&&def.result==="void")error(name+" 没有返回值");
+    const args:(string|Expr)[]=[];
+    need("(");
+    for(const param of def.params){
+      if(peek()===")"&&param.endsWith("?"))break;
+      if(args.length)need(",");
+      if(param.startsWith("@")){
+        const alias=ident();
+        if(!known(alias)||alias==="param"||alias==="event")error("未知引用 "+alias);
+        args.push(alias);
+      }else args.push(expr());
+    }
+    need(")");
+    if(out){
+      declared.add(out);
+      if(def.result==="ref")refs.add(out);
+    }
+    return {line,op:"command",name,args,out};
+  }
   function statement(depth:number):Step{
     if(depth>16)error("条件嵌套超过 16 层");
     const line=tokens[pos].line;
@@ -148,10 +182,12 @@ export function compileScript(source:string,inputs:Inputs):Program{
     }
     if(eat("let")){
       const name=ident();
-      if(known(name)||declared.has(name)||["true","false","null","if","else","let"].includes(name))error("名称重复或保留");
-      need("=");const value=expr();declared.add(name);
+      if(Object.hasOwn(Object.prototype,name)||known(name)||declared.has(name)||["true","false","null","if","else","let"].includes(name))error("名称重复或保留");
+      need("=");if(isCommand())return command(line,name);
+      const value=expr();declared.add(name);
       return {op:"let",line,name,value};
     }
+    if(isCommand())return command(line);
     const group=ident();
     if(group==="require"){
       need("(");const test=expr();need(",");const msg=expr();need(")");
@@ -168,8 +204,8 @@ export function compileScript(source:string,inputs:Inputs):Program{
       field=JSON.parse(literal);
       if(!fields.includes(field)||field==="count"||name==="style.set"&&!(["color","stroke","fill","strike","strokeWidth"] as Field[]).includes(field))error("不支持的写入字段");
     }
-    if(!Object.hasOwn(inputs[alias],field))error("目标不支持字段 "+field);
-    if(outputs.length>=64)error("超过 64 项写入");
+    if(!refs.has(alias)&&!Object.hasOwn(inputs[alias],field))error("目标不支持字段 "+field);
+    if(outputs.length+(name==="task.shift"?2:1)>64)error("超过 64 项写入");
     outputs.push({alias,field});
     if(name==="task.shift"){record(alias,"date");record(alias,"endDate");outputs.push({alias,field:"endDate"});}
     if(name==="task.toggle"||name==="content.append")record(alias,field);
@@ -181,7 +217,7 @@ export function compileScript(source:string,inputs:Inputs):Program{
     const steps:Step[]=[],outer=new Set(declared);
     while(peek()&&peek()!=="}"){steps.push(statement(depth));eat(";");}
     if(depth)need("}");
-    for(const name of declared)if(!outer.has(name))declared.delete(name);
+    for(const name of declared)if(!outer.has(name)){declared.delete(name);refs.delete(name);}
     return steps;
   }
   const steps=block(0);
@@ -190,7 +226,8 @@ export function compileScript(source:string,inputs:Inputs):Program{
 }
 
 /** Bounded, pure data plan. No eval, host callbacks, timers, loops or dynamic names. */
-export function runProgram(program:Program,inputs:Inputs){
+export function runProgram(program:Program,inputs:Inputs,runtime?:Runtime){
+  if(runtime)inputs=Object.assign(Object.create(null),inputs);
   const locals=new Map<string,Scalar>(),intents:Intent[]=[];
   let budget=4096,total=0,strings=0;
   const tick=()=>{if(--budget<0)bad("执行超过上限");};
@@ -213,13 +250,23 @@ export function runProgram(program:Program,inputs:Inputs){
   function emit(alias:string,field:Field,val:Scalar){
     const value=String(checked(val)??"");
     if(intents.length>=64||(total+=value.length)>64000)bad("脚本写入超过限额");
-    intents.push({alias,field,value});
+    const intent={alias,field,value};runtime?.write(intent);intents.push(intent);
   }
   function sequence(steps:Step[]){
     for(const step of steps){
       tick();
       try{
         switch(step.op){
+          case "command":{
+            if(!runtime)throw new Error("结构命令需要工作台预演");
+            const result=runtime.call(step.name,step.args.map(arg=>typeof arg==="string"?{ref:arg}:evalExpr(arg)),step.out);
+            if(step.out){
+              if(result===undefined)throw new Error("命令未返回结果");
+              if(result&&typeof result==="object")inputs[step.out]=result;
+              else locals.set(step.out,limit(result));
+            }
+            break;
+          }
           case "if":sequence(bool(evalExpr(step.test))?step.yes:step.no);break;
           case "let":locals.set(step.name,evalExpr(step.value));break;
           case "require":if(!bool(evalExpr(step.test)))bad(str(evalExpr(step.msg)).slice(0,240));break;
@@ -254,7 +301,8 @@ export function renameScriptReference(source:string,from:string,to:string){
   for(const [i,{s,offset}] of tokens.entries()){
     if(s!==from)continue;
     const read=tokens[i+1]?.s==="."&&tokens[i+3]?.s!=="(";
-    const receiver=tokens[i-1]?.s==="("&&tokens[i-3]?.s===".";
+    const receiver=(tokens[i-1]?.s==="("&&tokens[i-3]?.s==="."||tokens[i-1]?.s===",")&&tokens[i+1]?.s!==".";
+
     if(!read&&!receiver)continue;
     out+=source.slice(cursor,offset)+to;cursor=offset+s.length;
   }

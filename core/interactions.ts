@@ -20,8 +20,10 @@ export type Preferences=Readonly<{group?:string;unit?:string;help?:string;confir
 export type Condition=Readonly<{alias:string;field:Field;op:Exclude<typeof comparisons[number],"entered"|"left">;
   equals?:string;other?:string;otherField?:Field}>;
 export type Effect=Readonly<{conditions?:readonly Condition[];any?:true;slot?:Id;target:Reference;field:Field;value:string;otherwise?:string;equals?:string;op?:typeof comparisons[number];from?:"next"|"old";click?:true}>;
+export const mappedFields=["text","completed","status","progress","owner","priority","tags","date","endDate","duration"] as const;
+export type CellLink=Readonly<{cell:Reference;task:Reference;field:typeof mappedFields[number];both?:true;labels?:readonly string[];original?:string}>;
 export type Interaction=Readonly<{
-  version:1;kind:ControlKind;settings?:Preferences;target?:Reference;field?:Field;command?:typeof commands[number];value?:string;
+  version:1|2;links?:readonly CellLink[];outputs?:Readonly<Record<string,Reference>>;retain?:"reuse"|"stop";kind:ControlKind;settings?:Preferences;target?:Reference;field?:Field;command?:typeof commands[number];value?:string;
   options?:readonly string[];min?:number;max?:number;step?:number;disabled?:true;sourceTopic?:Id;hotspots?:readonly Interaction[];
   aliases?:Readonly<Record<string,Reference>>;script?:string;trigger?:"change";
   parameters?:Readonly<Record<string,string|boolean|number>>;template?:Readonly<{id:string;name:string;version:number}>;effects?:readonly Effect[];task?:TaskRecord;
@@ -59,10 +61,26 @@ function effect(e:unknown){
     (!("equals" in e)||string(e.equals))&&(!("otherwise" in e)||string(e.otherwise));
 }
 export function validInteraction(x:unknown):x is Interaction{
-  if(!row(x,["version","kind","target","field","command","value","options","min","max","step","disabled","aliases","script","effects","task","sourceTopic","hotspots","trigger","parameters","template","settings"])||
-     x.version!==1||!listed(controls,x.kind)||"target" in x&&!reference(x.target)||"field" in x&&!listed(fields,x.field)||
+  if(!row(x,["version","links","outputs","retain","kind","target","field","command","value","options","min","max","step","disabled","aliases","script","effects","task","sourceTopic","hotspots","trigger","parameters","template","settings"])||
+     x.version!==1&&x.version!==2||!listed(controls,x.kind)||"target" in x&&!reference(x.target)||"field" in x&&!listed(fields,x.field)||
      "command" in x&&!listed(commands,x.command)||"value" in x&&!string(x.value)||"disabled" in x&&x.disabled!==true||
      "sourceTopic" in x&&!isId(x.sourceTopic)||"script" in x&&(!string(x.script,16384)||new TextEncoder().encode(x.script as string).length>16384))return false;
+  if("links" in x||"outputs" in x||"retain" in x){
+    if(x.version!==2)return false;
+    if("links" in x){
+      const links=x.links;
+      if(x.kind!=="hotspot"||x.sourceTopic||!Array.isArray(links)||links.length>10000||!links.length||
+        !links.every(l=>row(l,["cell","task","field","both","labels","original"])&&reference(l.cell)&&l.cell.row!==undefined&&
+          reference(l.task)&&l.task.row===undefined&&!l.task.columnId&&listed(mappedFields,l.field)&&
+          (!("both" in l)||l.both===true)&&(!("original" in l)||string(l.original))&&
+          (!("labels" in l)||Array.isArray(l.labels)&&l.labels.length===(l.field==="completed"?2:l.field==="status"?4:0)&&
+            new Set(l.labels).size===l.labels.length&&l.labels.every(s=>string(s,80)&&s.length>0)))||
+          new Set(links.map(l=>l.cell.row+"/"+l.cell.col)).size!==links.length)return false;
+    }
+    if("retain" in x&&(!x.script||x.retain!=="reuse"&&x.retain!=="stop"))return false;
+    if("outputs" in x&&(!x.retain||!x.outputs||typeof x.outputs!=="object"||Array.isArray(x.outputs)||
+      Object.keys(x.outputs).length>64||!Object.entries(x.outputs).every(([key,r])=>isId(key)&&reference(r))))return false;
+  }
   if("hotspots" in x){
     const more=x.hotspots;
     if(x.kind!=="hotspot"||!Array.isArray(more)||!more.length||more.length>127||
@@ -114,6 +132,8 @@ export function mapReferences(value:Interaction,remap:(ref:Reference,field?:Fiel
   const update=(ref:Reference,field?:Field,name?:string)=>{const next=remap(ref,field,value,name);if(ref!==next)changed=true;return next;};
   const next={...value,...(value.target?{target:update(value.target,value.kind==="gantt"||value.command==="gantt"||value.command==="filter"?"date":
       value.command==="complete"||value.command==="reopen"?"completed":value.field??"text","target")}:{}),
+    ...(value.links?{links:value.links.map(l=>({...l,cell:update(l.cell,"text"),task:update(l.task,"completed")}))}:{}),
+    ...(value.outputs?{outputs:Object.fromEntries(Object.entries(value.outputs).map(([key,r])=>[key,update(r,"text")]))}:{}),
     ...(value.task?.after?{task:{...value.task,after:update(value.task.after,"date")}}:{}),
     ...(value.aliases?{aliases:Object.fromEntries(Object.entries(value.aliases).map(([key,r])=>[key,update(r,undefined,key)]))}:{}),
     ...(value.effects?{effects:value.effects.map(e=>({...e,target:update(e.target,e.field)}))}:{})};

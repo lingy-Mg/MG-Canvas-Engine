@@ -1,4 +1,6 @@
 import {entries,entryKey,entry,getEntry,topicOf,ownerId} from "../features/interaction-entries.ts";
+import {compileExtended} from "./interaction-runner.ts";
+import {planCommands} from "../features/interaction-planner.ts";
 import {cellLocation} from "../features/interaction-values.ts";
 import {Dependencies} from "../features/interaction-dependencies.ts";
 import type {Transaction} from "../core/history.ts";
@@ -115,6 +117,32 @@ function mount(host:Host){
         d.body.append(code,el("p","只会在确认后应用本次改动。"));
         d.foot.append(btn("取消",d.close));
         try{
+          if(c.version===2){
+            const program=await compileExtended(c,get,d.signal);
+            if(!d.panel.open)return;
+            if(doc!==e.doc||activation!==e.prepareInteraction||locks!==e.lockRevision||visibility!==e.visibilityRevision)
+              throw new Error("画板或权限已变化，请重新预演");
+            const staged=planCommands(doc,key,c,program,available,host.native);
+            const {plan,other}=predict(staged.tx,preview),confirmed=e.prepareConfirmation(plan);
+            const {change,after,losses}=confirmed;
+            d.body.append(el("p","新增 "+change.added.length+" · 修改 "+change.updated.length+" · 移除 "+change.removed.length));
+            for(const line of staged.details)d.body.append(el("div",line,"mi-block"));
+            for(const [desc,ids] of [["新增",change.added],["移除",change.removed],["失效引用",losses??[]]] as const)
+              for(const key of ids)d.body.append(el("div",desc+" · "+(readField(lookup(desc==="移除"?doc:after),{id:key},"text")||key)));
+            show(d.body,plan,staged.writes,other);
+            if(!preview)d.foot.append(btn("确认应用",()=>{
+              try{
+                confirmed.commit();d.close();
+                for(const {name,ref} of staged.views){
+                  if(name==="view.select")e.select(ref.id);
+                  else if(name==="view.outline")host.outline(ref);
+                  else if(name==="view.gantt")gantt({...c,kind:"gantt",target:ref,aliases:{}});
+                  else host.locate(ref);
+                }
+              }catch(error){d.error(error);}
+            },"primary"));
+            return;
+          }
           const writes=await evaluateScript(c,get,available,d.signal);
           if(!d.panel.open)return;
           const tx=transactionFor(get,writes,"脚本联动");
@@ -255,7 +283,7 @@ function mount(host:Host){
     }
     if(gates.size)refresh(doc.order);
     const unsub=e.listen(change=>{
-      if(e.generation!==generation||e.doc.schemaVersion!==9)return stop();
+      if(e.generation!==generation||e.doc.schemaVersion<9)return stop();
       const visible=visibility!==e.visibilityRevision;
       if(visible||locks!==e.lockRevision){keys=undefined;visibility=e.visibilityRevision;locks=e.lockRevision;}
       if(doc===e.doc){if(visible&&masked.size)refresh([],true);return;}

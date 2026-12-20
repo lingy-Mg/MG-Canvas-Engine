@@ -95,7 +95,7 @@ export function applyRevision(doc:BoardDocument,revision:Revision):ValidatedDocu
     order:order??(remove.length||added.length?[...doc.order.filter(id=>objects[id]),...added]:doc.order),
   };
   assertDocument(next);
-  if(next.schemaVersion===9&&stabilize(objects,doc.objects)!==objects)invalid();
+  if(next.schemaVersion>=9&&stabilize(objects,doc.objects)!==objects)invalid();
   for(const item of put)freezeData(item);
   for(const asset of assets)freezeData(asset);
   if(next.flowGroups)freezeData(next.flowGroups);
