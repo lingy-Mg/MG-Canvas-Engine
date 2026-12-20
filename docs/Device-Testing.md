@@ -97,6 +97,19 @@ python -B scripts/bench-overview.py dist/Canvas-M5BE-Preview.html --mixed --pen 
 
 绘制回调耗时不含 GPU 完成合成和屏幕呈现的时间。比较时保持分辨率、像素比、画板和操作顺序一致，分别记录连续输入和停稳阶段。大画板全部入镜且对象可整体平移时可以复用透明对象层。另测选区超出视口、有连线或有动态附件的画板，检查回退绘制、快速反向和中途取消是否正确。
 
+### 六种背景的连续平移和缩放
+
+保留优化前构建的独立预览，另行构建待测版本。使用同一台电脑、同一版 Chrome，分别在默认图形设置和关闭 Canvas 2D 加速的环境下运行。
+
+```powershell
+python -B scripts/bench-background.py before.html dist/Canvas-M5BE-Preview.html --output dist/qa/background-performance/default.json
+python -B scripts/bench-background.py before.html dist/Canvas-M5BE-Preview.html --software --strict --output dist/qa/background-performance/software.json
+```
+
+脚本按轮交换两个版本的先后顺序。每项预热 16 帧，再统计连续动画回调的间隔，按中位数和 P95 输出毫秒数。原始文件另存预热耗时和逐帧像素尺寸。加 `--strict` 后，任一项增加都会返回失败，便于逐项复查。用 `--objects 1920` 复查大画板，用 `--screens 1080p` 检查 1 倍像素比。
+
+手机尺寸也使用滚轮序列，以便前后两版精确复现相同的相机移动。另在手机上单指平移、双指缩放，检查切换方向、松手和中途切换应用。高分屏连续出现调度延迟时允许临时降低移动画面的分辨率，停止后应恢复原生尺寸和清晰度。正常帧率、短促操作和单次卡顿不应触发这一调整。每种背景都要检查画面确实更新、图案跟随画板、笔迹和选框对齐。
+
 ### 平滑缩放全程往返
 
 在含有密集中文脑图和流程图的本地画板上开启平滑缩放，从 5% 到 1600% 再回到 5%。下面的命令按相同的缩放中心跑四次往返。把工程路径换成本机文件，脚本只读取工程内容。
@@ -108,4 +121,4 @@ python -B scripts/bench-zoom-cycle.py "画板.mgcanvas" dist/Canvas-M5BE-Preview
 - `--x`、`--y` 是起始总览中相对画布宽高的比例。把指针分别放在文字密集区和留白处，观察各次 `worst` 中慢帧前一帧的缩放百分比、绘制耗时和更新间隔。用 `--delta 120 --spacing 1` 模拟每帧都有滚轮输入，用 `--theme light` 复测亮色。
 - 对照时在新版路径前添加旧版 HTML 路径，用 `--runs 2` 交替运行。可用 `--trace` 将逐帧计时写入 `dist/qa/` 下已有目录中的 `.jsonl` 文件。
 - 仅测新版时，选用少于 120 个顶层对象、直接绘制的画板。在 60% 可见脑图或流程图文字且没有播放中动图的区域，加 `--check-sharp` 检查缩放中使用文字预览，停稳后恢复正常绘制，并与同一视角重新绘制的像素比较。
-- 用默认窗口配合 `--dpr 3 --check-sharp` 测试超过 1000 万像素的画布。动画期间临时降低分辨率，停稳或中途失焦后应恢复原像素尺寸。再用 `--dpr 2` 检查普通画布在整个过程中保持原尺寸。
+- 用默认窗口配合 `--dpr 3 --check-sharp` 测试超过 1000 万像素的画布。动画期间临时降低分辨率，停稳或中途失焦后应恢复原像素尺寸。再用 `--dpr 2` 检查普通画布在动画首帧和停稳后保持原尺寸。

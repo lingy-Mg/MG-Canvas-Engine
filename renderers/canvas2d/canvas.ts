@@ -738,8 +738,7 @@ export class CanvasView {
       c.save(); c.translate(b.at.x+w/2,b.at.y+h/2); c.rotate(b.rotation);c.translate(-w/2,-h/2);
       c.fillStyle=fill;c.strokeStyle=stroke;
       // Rounded stroke joins keep the visual bounds within a half-stroke of the shape path.
-      if(strokeWidth!==undefined&&outline>0){c.lineWidth=outline;c.lineJoin="round";}
-      else if(outline>0)c.lineWidth=outline;
+      if(outline>0){c.lineWidth=outline;c.lineJoin="round";}
       const path=this.detailScale<.25&&b.rotation===0&&this.cacheOverviewPaths?
         this.overviewBoxPath(item):undefined;
       if(!path){c.beginPath();traceShape(c,s,w,h,item.radius);}

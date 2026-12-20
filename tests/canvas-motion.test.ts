@@ -1,6 +1,7 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {SmoothZoom} from "../app/smooth-zoom.ts";
+import {CameraResolution} from "../app/camera-resolution.ts";
 import {screenToWorld,zoomAt,ZOOM,type Camera} from "../core/geometry.ts";
 import type {BoardObject,BoardDocument} from "../core/document.ts";
 import {CameraRaster,rasterRatio} from "../renderers/canvas2d/camera-raster.ts";
@@ -9,6 +10,51 @@ import {SceneProjection} from "../scene/projector.ts";
 import {box} from "./fixtures/viewport-access.ts";
 
 const origin:Camera={zoom:1,offset:{x:38,y:-42}},point={x:277.5,y:61.25};
+test("camera resolution ignores steady clocks, isolated stalls and short gestures",()=>{
+  for(const hz of [30,60,120,170]){
+    const resolution=new CameraResolution();
+    for(const [i,delay] of [3,3.1,3,3,.5,14,.3,.6,3,5,2].entries()){
+      const at=i*1000/hz;
+      assert.equal(resolution.scale(1920*1024,2,true,false,at,at+delay),2);
+    }
+    assert.equal(resolution.scale(1920*1024,2,true,false,700,706),2);
+  }
+});
+test("late camera bursts use one temporary display scale and immediately restore native detail",()=>{
+  for(const [area,dpr] of [[1920*1024,2],[390*783,3],[2560*1440,1.5]]){
+    const resolution=new CameraResolution();
+    let at=0;
+    const frame=(delay:number,moving=true)=>resolution.scale(area,dpr,moving,false,at+=16,at+delay);
+    for(const delay of [2,4,.5])assert.equal(frame(delay),dpr);
+    const preview=frame(3);
+    assert(preview>=1&&preview<dpr&&preview*preview*area<=5_000_001);
+    for(let i=0;i<18;i++)assert.equal(frame(.2),preview);
+    assert.equal(frame(0,false),dpr);
+    assert.equal(frame(3),dpr);
+  }
+});
+test("repeated camera motion can reuse recent pressure, without extending it or crossing a screen change",()=>{
+  const area=1920*1024;
+  for(const next of [area,area/2]){
+    const resolution=new CameraResolution();
+    for(const [i,delay] of [2,4,.5,3].entries())resolution.scale(area,2,true,false,i*16,i*16+delay);
+    assert.equal(resolution.scale(area,2,false,false,500,500),2);
+    assert.equal(resolution.scale(next,2,true,false,2400,2401),2);
+    assert.equal(resolution.scale(next,2,true,false,2416,2417)<2,next===area);
+    assert.equal(resolution.scale(area,2,false,false,2500,2501),2);
+    for(let i=0;i<5;i++)assert.equal(resolution.scale(area,2,true,false,3200+i*16,3201+i*16),2);
+  }
+});
+test("camera pressure leaves low-density and small surfaces intact, preserving very large smooth zooms",()=>{
+  const resolution=new CameraResolution();
+  for(const [area,dpr] of [[3840*2160,1],[1920*1080,1.25],[480*320,3]]){
+    for(let i=0;i<8;i++)assert.equal(resolution.scale(area,dpr,true,false,i*16,i*16+3+i%3),dpr);
+  }
+  const area=2560*1440;
+  for(let i=0;i<8;i++)assert.equal(resolution.scale(area,2,true,true,i*16,i*16+3+i%3),Math.sqrt(6_000_000/area));
+  assert.equal(resolution.scale(area,2,false,false,150,151),2);
+});
+
 test("smooth zoom keeps a CSS anchor fixed at any frame rate and lands exactly after a stall",()=>{
   for(const hz of [30,60,120,170]){
     const motion=new SmoothZoom(),world=screenToWorld(point,origin);

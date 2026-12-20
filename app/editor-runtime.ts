@@ -45,6 +45,7 @@ import { objectById } from "../core/document.ts";
 import type { ChangeSet } from "../core/history.ts";
 import type { BoardDocument,BoardObject,Connector,Id,ImageObject,MindMap,ShapeObject,TextObject } from "../core/document.ts";
 import {SmoothZoom} from "./smooth-zoom.ts";
+import {CameraResolution} from "./camera-resolution.ts";
 import {wheelZoomFactor} from "../session/navigation.ts";
 import {wheelPreference,wheelIntent,webkitPinch} from "./canvas-navigation.ts";
 import { boxBounds,boxIntersectsRect,clientToScreen,normalizeWheel,portWorld,PORT_IDS,rectBetween,screenToWorld,worldToScreen } from "../core/geometry.ts";
@@ -326,7 +327,8 @@ const inkTools=inkToolbar(ui,focusCanvas=>{updateChrome();if(focusCanvas)canvas.
 const erasedInk=new Map<Id,BoardObject>();
 let mindDraft:TopicDraft|undefined;
 let committingTopic:MindMap|undefined;
-let width=0,height=0,ratio=1;
+const cameraResolution=new CameraResolution();
+let width=0,height=0,ratio=1,displayRatio=1;
 let fitPending=true;
 type WorkspacePanel="layers";
 const compactPanels=window.matchMedia?.("(max-width: 760px)");
@@ -1738,7 +1740,7 @@ function displayFrame(timestamp:number,firstFrame=false){
       if(viewportPaused)return;
       if(debug&&!debug.pace.ready(Number.isFinite(timestamp)?timestamp:performance.now())){requestDisplay();return;}
     }
-    const traceStart=debug?performance.now():0;
+    const traceStart=performance.now();
     const animatingZoom=zoomMotion.active;
     flushingPreview=true;
     try{
@@ -1754,13 +1756,19 @@ function displayFrame(timestamp:number,firstFrame=false){
       getMap(editor,map.id)===map&&!editor.isLocked(map.id)&&!editor.isHidden(map.id)&&!editor.groupAt(map.id));
     const frameRequest=debug?.meter.started();
     const large=editor.doc.order.length>=120;
-    // Large scenes already use the camera raster. For direct smooth zoom, bound
-    // the backing store on very dense screens, including frames with only grid dots.
-    const nativeRatio=window.devicePixelRatio||1,area=width*height;
-    const dpr=zoomMotion.active&&!large&&nativeRatio>1&&area*nativeRatio*nativeRatio>10_000_000?
-      Math.max(1,Math.sqrt(6_000_000/area)):nativeRatio;
+    // Keep the document caches, input and overlays at native scale. Only the
+    // main display surface may use a temporary resolution during navigation.
+    const dpr=window.devicePixelRatio||1;
+    const navigating=!!priorPaint&&priorPaint.camera!==editor.camera&&priorPaint.doc===editor.doc&&
+      priorPaint.width===width&&priorPaint.height===height&&dpr===ratio&&!firstFrame&&
+      !ink.drawing&&!editor.preview&&(!editor.busy||editor.navigating);
+    // A smooth flight has an exact final sample. Restore it without waiting for wheel idle.
+    const landed=animatingZoom&&!zoomMotion.active;
+    const scale=cameraResolution.scale(width*height,dpr,navigating&&!landed,zoomMotion.active&&!large,
+      timestamp,traceStart);
+    const scaledPreview=scale!==dpr;
     // Cancelling the flight can leave only a pointer update queued.
-    if(dpr!==ratio)repaintMain=true;
+    if(dpr!==ratio||scale!==displayRatio)repaintMain=true;
     const frameDamage=repaintMain?undefined:animationDamage;
     animationDamage=undefined;
     if(!repaintMain&&!frameDamage){
@@ -1775,7 +1783,7 @@ function displayFrame(timestamp:number,firstFrame=false){
     const sharpen=sharpenNext;
     sharpenNext=false;
     if(motion.active&&motion.tick(Number.isFinite(timestamp)?timestamp:performance.now()))scenePatchDirty=true;
-    if(width&&height&&dpr!==ratio){ratio=dpr;view.size(width,height,dpr);}
+    ratio=dpr;
     const translation=editor.dragTranslation;
     if(!translation)translationCandidates=undefined;
     // Hit tests and commits still use live geometry. Rigid layers can instead
@@ -1908,7 +1916,7 @@ function displayFrame(timestamp:number,firstFrame=false){
     // Defer opening readers until motion stops, including a pan from a blank area.
     if(moving&&!content&&!movingFiles)movingFiles=filesOnCanvas.hasVisible(visible,fileView,camera.zoom*ratio);
     const zooming=moving&&zoomMotion.active&&!content&&simpleContent&&!scenePatch.size;
-    if(moving&&(content||movingFiles||zooming)){
+    if(scaledPreview||moving&&(content||movingFiles||zooming)){
       clearTimeout(cameraSettle);
       cameraSettle=setTimeout(()=>{
         cameraSettle=undefined;sharpenNext=true;repaintMain=true;requestDisplay();
@@ -1921,11 +1929,11 @@ function displayFrame(timestamp:number,firstFrame=false){
     // At overview scale the entire board may fit on screen. Keep its exact
     // pixels separate from the grid so even an immediate Select All + drag
     // needs no geometry replay. Never shift a clipped or animated snapshot.
-    let objects=!content&&!damage&&!editor.preview?whole?.pixels:undefined;
+    let objects=!scaledPreview&&!content&&!damage&&!editor.preview?whole?.pixels:undefined;
     if(objects&&whole)for(const id of whole.assets)paintedImages.add(id);
-    if(!objects&&large&&!firstFrame&&!content&&!damage&&!moving&&canDamage&&
+    if(!scaledPreview&&!objects&&large&&!firstFrame&&!content&&!damage&&!moving&&canDamage&&
       !editor.preview&&!scenePatch.size&&!vault.hasAnimations&&!filesOnCanvas.hasFrames&&
-      typeof OffscreenCanvas!=="undefined"&&canvas.width*canvas.height<=10_000_000&&
+      typeof OffscreenCanvas!=="undefined"&&Math.ceil(width*ratio)*Math.ceil(height*ratio)<=10_000_000&&
       displayed.length===editor.doc.order.length&&displayed.every(({id,bounds:{min,max}})=>{
         const item=editor.doc.objects[id];
         return (item.kind==="image"||item.kind==="attachment"||item.kind==="ink"||
@@ -1950,6 +1958,12 @@ function displayFrame(timestamp:number,firstFrame=false){
       }
       objects=job.canvas;
     }
+    // Resizing clears the surface. Retain the last frame until the new one
+    // is ready, including when sharpObjects yields during a large redraw.
+    if(width&&height&&scale!==displayRatio){
+      displayRatio=scale;
+      view.size(width,height,scale);
+    }
     const traceQuery=debug?performance.now():0;
     const frame=view.draw(displayed,camera,downstream.scope??outlined,editor.marquee,sampleBitmap,editing,passive?undefined:flowDecor,
       mindDecor,resize,ink.preview,paths.decor(),editor.alignmentGuides,motion.active?motion.paint:undefined,{content,objects,zooming,damage,selectionCamera,
@@ -1963,8 +1977,8 @@ function displayFrame(timestamp:number,firstFrame=false){
     priorPaint={camera,doc:editor.doc,patch:scenePatch,visibility:editor.visibilityRevision,selection:editor.selectedIds,
       topics:editor.selectedTopics,selectionFrame:editor.marquee||editor.preview||downstream.scope?undefined:frame,
       snapshot:objects?{pixels:objects,camera,assets:paintedImages}:moving||editor.preview?snapshot:whole,
-      width,height,ratio,theme:activeTheme,assets:paintedImages,drag,canDamage:canDamage&&!content,
-      clean:large&&canDamage&&!content&&!damage&&!scenePatch.size&&!editor.preview&&!resize&&!selected.length&&
+      width,height,ratio,theme:activeTheme,assets:paintedImages,drag,canDamage:!scaledPreview&&canDamage&&!content,
+      clean:!scaledPreview&&large&&canDamage&&!content&&!damage&&!scenePatch.size&&!editor.preview&&!resize&&!selected.length&&
         !mindDecor?.selected&&!ink.preview&&!vault.hasAnimations&&!filesOnCanvas.hasFrames&&!visible.some(group=>group.section)};
     // A hidden WebView may not run rAF. Visibility changes also request a fresh paint.
     if(firstFrame){
@@ -2271,7 +2285,7 @@ function size(){
     zoomMotion.cancel();
     if(resized&&hasContact())interruptCanvas(false);
     const shift={x:(w-width)/2,y:(h-height)/2};
-    width=w;height=h;ratio=dpr;
+    width=w;height=h;ratio=displayRatio=dpr;
     view.size(w,h,dpr);
     if(resized&&!fitPending)editor.pan(shift);
     else invalidate();

@@ -88,6 +88,10 @@ export class BackgroundPainter {
       for(let y=phase(offset.y,step);y<height;y+=step)ctx.rect(0,y-thickness/2,width,thickness);
       ctx.fill();
     }else{
+      // Each segment stands alone. A previous connector may have left round
+      // caps behind, while a resized canvas starts with butt caps.
+      ctx.lineCap="butt";
+      ctx.lineJoin="miter";
       ctx.lineWidth=thickness;
       ctx.strokeStyle=color;
       if(pattern==="cross")this.marks(ctx,width,height,ratio,step,offset,true);

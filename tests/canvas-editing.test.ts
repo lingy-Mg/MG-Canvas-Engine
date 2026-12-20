@@ -23,12 +23,13 @@ import {topicBox,topicTier} from "../features/mindmap-layout.ts";
 function recorded(scene:Scene,editing?:{objectId:string;topicId?:string},theme:"light"|"dark"="light",cardPlaceholders=false,overviewZoom?:number){
   const texts=new Set<string>(),textColors=new Map<string,string>(),fills=new Set<string>(),triangles:Point[][]=[];
   const captions:{text:string;x:number;y:number;font:string;align:string}[]=[];
-  const strokes:{color:string;cap:string;points:Point[];width:number}[]=[];
+  const strokes:{color:string;cap:string;join:string;points:Point[];width:number}[]=[];
   const paints:{color:string;path?:Path2D}[]=[];
   let path:Point[]=[];
   const arcs=new Map<string,number>();
   const methods={beginPath:()=>{path=[];},moveTo:(x:number,y:number)=>path.push({x,y}),lineTo:(x:number,y:number)=>path.push({x,y}),
-    strokeStyle:"",lineCap:"",lineWidth:0,stroke(){strokes.push({color:this.strokeStyle,cap:this.lineCap,points:path,width:this.lineWidth});},
+    strokeStyle:"",lineCap:"",lineJoin:"miter",lineWidth:0,
+    stroke(){strokes.push({color:this.strokeStyle,cap:this.lineCap,join:this.lineJoin,points:path,width:this.lineWidth});},
     fillStyle:"",fill(outline?:Path2D){fills.add(this.fillStyle);paints.push({color:this.fillStyle,path:outline});if(path.length===3)triangles.push(path);},
     arc(){arcs.set(this.fillStyle,(arcs.get(this.fillStyle)??0)+1);},
     font:"",textAlign:"",fillText(text:string,x:number,y:number){
@@ -40,6 +41,12 @@ function recorded(scene:Scene,editing?:{objectId:string;topicId?:string},theme:"
   view.setTheme(theme);view.size(800,550,1);view.draw(scene,camera,[],undefined,undefined,editing);
   return {texts,textColors,fills,triangles,strokes,arcs,paints,captions};
 }
+test("diamonds without an explicit stroke width retain round corners on a fresh canvas",()=>{
+  const original=demo.objects["flow-decision"];assert(original.kind==="shape");
+  const shape={...original,shape:"diamond" as const,strokeWidth:undefined};
+  const scene=buildScene({...demo,order:[shape.id],objects:{[shape.id]:shape}});
+  assert.equal(recorded(scene).strokes[0].join,"round");
+});
 test("zoomed-out section names stay centered and visible over contents in both themes",()=>{
   const region={...createSection({at:{x:0,y:0},width:540,height:330}),title:"审批流程",description:"用途说明"};
   const shape={...shapePreset("process",{x:270,y:165}),label:"确认"};

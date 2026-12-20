@@ -148,6 +148,17 @@ test("horizontal rules batch one-device-pixel rows in one fill and keep subpixel
   }
 });
 
+test("background strokes ignore round connector caps and joins left by a previous frame",()=>{
+  for(const mode of ["grid","cross","isometric"] as const){
+    const ctx=Object.assign(new Drawing(),{lineCap:"round",lineJoin:"round"});
+    const strokes:string[][]=[];
+    ctx.stroke=()=>strokes.push([ctx.lineCap,ctx.lineJoin]);
+    painter(false).draw(ctx as unknown as CanvasRenderingContext2D,320,240,2,.64,{x:15,y:3},mode,"#aaa");
+    assert(strokes.length>0);
+    for(const state of strokes)assert.deepEqual(state,["butt","miter"]);
+  }
+});
+
 test("dense high-DPI grids stay at one device pixel and bound the isometric density",()=>{
   for(const pattern of ["grid","isometric"] as const)for(const dpr of [1,1.25,1.5,2,3]){
     const output=new Drawing();
