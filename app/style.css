@@ -1374,6 +1374,60 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
   border-radius:inherit;border-bottom-left-radius:0;border-bottom-right-radius:0;
   background:color-mix(in srgb,var(--focus) 12%,transparent);border-bottom:1px solid color-mix(in srgb,var(--focus) 60%,transparent)
 }
+.table-tool-group{display:flex;align-items:center}
+#table-picker{
+  align-self:stretch;min-width:20px;padding:0 2px;border:0;border-radius:6px;background:transparent;color:var(--secondary);cursor:pointer
+}
+#table-picker svg{width:15px;height:15px;stroke:currentColor;stroke-width:1.7;fill:none}
+#table-picker:hover,#table-picker.calendar-armed{
+  background:var(--soft);color:var(--accent-ink)
+}
+#table-options,#calendar-editor{
+  position:fixed;inset:auto;margin:0;border:1px solid var(--line);background:var(--surface);
+  border-radius:12px;color:var(--text);box-shadow:var(--toolbar-shadow)
+}
+#table-options{padding:5px;width:148px}
+#table-options button,#calendar-editor button{
+  display:flex;align-items:center;gap:9px;padding:7px 12px;font:inherit;border:0;cursor:pointer;border-radius:7px;background:transparent;color:var(--text)
+}
+#table-options button{width:100%;min-height:40px}
+#table-options button:hover,#calendar-editor button:hover{background:var(--hover)}
+#table-options svg{height:18px;width:18px}
+#main-tools #tool-calendar-compact{display:none}
+@media(max-width:800px){
+  #workspace:not(.android-workspace) #main-tools #tool-calendar-compact{display:flex}
+  #workspace:not(.android-workspace) .table-tool-group{display:contents}
+  #workspace:not(.android-workspace) #table-picker{display:none}
+}
+.android-workspace[data-phone] #main-tools #tool-calendar-compact{display:flex}
+.android-workspace .table-tool-group{display:contents}
+.android-workspace #table-picker{display:none}
+.android-workspace:not([data-phone]) #tool-table>span::after{content:"⌃";margin-inline-start:2px}
+.android-workspace:not([data-phone]) #main-tools:has(#tool-calendar-compact[aria-pressed=true]) #tool-table{
+  background:var(--soft);color:var(--accent-ink)
+}
+#calendar-editor{
+  z-index:20;box-sizing:border-box;width:min(308px,calc(100vw - 16px));padding:14px;overflow:auto;overscroll-behavior:contain
+}
+#calendar-editor h3{margin:0 0 10px;color:var(--head);font-size:15px}
+#calendar-editor textarea{
+  width:100%;box-sizing:border-box;display:block;padding:8px 10px;border:1px solid var(--line);border-radius:6px;
+  background:var(--well);color:var(--text);font:inherit;font-size:14px;line-height:1.6;resize:none;user-select:text
+}
+#calendar-editor>div{display:flex;gap:6px;align-items:center;margin-top:10px}
+#calendar-editor output{margin-right:auto;color:var(--muted);font-size:12px}
+#calendar-editor button{flex:none}
+#calendar-editor button[data-save]{background:var(--brand);color:var(--on-brand);font-weight:600}
+#calendar-editor button[data-save]:hover{background:var(--brand-hover)}
+@media(pointer:coarse){
+  #calendar-editor textarea{font-size:16px}
+  #calendar-editor button,#table-options button{min-height:44px}
+  #table-picker{min-width:32px}
+}
+#placement-preview[data-kind=calendar]{
+  background-image:linear-gradient(to right,var(--line) 1px,transparent 1px),linear-gradient(var(--line) 1px,transparent 1px);
+  background-size:calc(100% / 7) 100%,100% calc(100% / 6)
+}
 #placement-preview[data-kind=table]{
   background-image:linear-gradient(var(--focus),var(--focus)),linear-gradient(var(--focus),var(--focus));
   background-size:1.5px 100%,100% 1.5px;background-position:center;background-repeat:no-repeat
@@ -2765,11 +2819,11 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
 .windows-workspace #mind-panel-fields .transform-fields>.mind-cell-input{
   display:grid;grid-template-columns:1fr;gap:5px;grid-column:1/-1;background:none;border:0;padding:0;outline:none
 }
-.windows-workspace #mind-panel-fields :is(input.flat-input,.mind-cell-input textarea,select,.topic-field-control>label input,.transform-fields.appearance-fields>label input){
+.windows-workspace #mind-panel-fields :is(input.flat-input,.mind-cell-input textarea,select,.topic-field-control>label input,.transform-fields.appearance-fields>label:not(.property-switch) input){
   background:var(--well);min-height:var(--row);text-align:left;padding:6px 10px;color:var(--head);
   border:1px solid transparent;border-radius:var(--radius-control);font-weight:400;font-size:13px
 }
-.windows-workspace #mind-panel-fields :is(.flat-input,.mind-cell-input textarea,select,.topic-field-control>label input,.transform-fields.appearance-fields>label input):focus{
+.windows-workspace #mind-panel-fields :is(.flat-input,.mind-cell-input textarea,select,.topic-field-control>label input,.transform-fields.appearance-fields>label:not(.property-switch) input):focus{
   outline:2px solid var(--focus);outline-offset:-1px
 }
 .windows-workspace #mind-panel-fields select{cursor:pointer}

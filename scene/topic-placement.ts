@@ -41,6 +41,7 @@ export function placeTopics(local:DrawGroup,offset:Point,pose?:Similarity,pivot?
   }
   let items:DrawGroup["items"]|undefined,picks:DrawGroup["picks"]|undefined;
   const group:DrawGroup={id:local.id,topicCount:local.topicCount,
+    ...(local.calendar?{calendar:local.calendar}:{}),
     ...(local.table?{table:local.table}:{}),
     bounds:transform?transform.bounds(local.bounds):{min:shift(local.bounds.min,origin),max:shift(local.bounds.max,origin)},
     ...(local.filePreview?{filePreview:box(local.filePreview)}:{}),

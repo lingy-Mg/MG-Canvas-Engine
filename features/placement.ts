@@ -4,11 +4,12 @@ import {initialDocumentBox,initialPlainStickyBox,initialStickyBox,minimumCardWid
 import {flowPresets,isFlowPreset} from "./flow.ts";
 import {initialMindMap} from "./mindmap.ts";
 import {layoutMap,topicCornerRadius,topicTier} from "./mindmap-layout.ts";
+import {initialCalendarBox,minimumCalendarBox} from "./calendar.ts";
 import {initialTableBox} from "./table.ts";
 import {initialSectionBox} from "./sections.ts";
 import {SECTION_MAX_SIZE,SECTION_MIN} from "../core/section.ts";
 
-const initialBoxes={sticky:initialStickyBox,markdown:initialDocumentBox,text:initialPlainStickyBox,table:initialTableBox,section:initialSectionBox,...flowPresets};
+const initialBoxes={sticky:initialStickyBox,markdown:initialDocumentBox,text:initialPlainStickyBox,table:initialTableBox,calendar:initialCalendarBox,section:initialSectionBox,...flowPresets};
 export type PlacementTool=keyof typeof initialBoxes|"mind";
 
 // Measure the same single root as a new draft, without allocating a document ID on hover.
@@ -33,12 +34,12 @@ export function placementBox(tool:PlacementTool,screen:Point,camera:Camera,dragS
   }
   const {width,height}=initialBoxes[tool];
   const flow=isFlowPreset(tool),sticky=tool==="sticky"||tool==="text";
-  if(!dragStart||!flow&&!sticky&&tool!=="section"){
+  if(!dragStart||!flow&&!sticky&&tool!=="section"&&tool!=="calendar"){
     const at=flow?{x:world.x-width/2,y:world.y-height/2}:world;
     return {at:gridPoint(at),width,height};
   }
   const start=gridPoint(screenToWorld(dragStart,camera)),end=gridPoint(world);
-  const min=tool==="section"?SECTION_MIN:sticky?{width:minimumCardWidth("sticky"),height:initialPlainStickyBox.height}:{width:8,height:8};
+  const min=tool==="calendar"?minimumCalendarBox:tool==="section"?SECTION_MIN:sticky?{width:minimumCardWidth("sticky"),height:initialPlainStickyBox.height}:{width:8,height:8};
   const span=(n:number,minimum:number)=>Math.min(SECTION_MAX_SIZE,Math.max(minimum,Math.abs(n)));
   const w=span(end.x-start.x,min.width),h=span(end.y-start.y,min.height);
   return {at:{x:end.x<start.x?start.x-w:start.x,y:end.y<start.y?start.y-h:start.y},width:w,height:h};

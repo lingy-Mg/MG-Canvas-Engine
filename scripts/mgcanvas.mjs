@@ -31,7 +31,7 @@ const exits={USAGE:2,INVALID:2,NOT_FOUND:2,TOO_LARGE:2,STALE:3,CONFLICT:3,ID_CON
   IO:4,OFFLINE:4,FORBIDDEN:4,RENDER_DEPENDENCY:4,BROWSER_UNAVAILABLE:4,RENDER_FAILED:4,UNKNOWN_OUTCOME:5};
 const help={protocol:"mgcanvas-cli/1",usage:"node scripts/mgcanvas.mjs COMMAND --file PATH | --session DESCRIPTOR [options]",
   newWithOperations:"new --out PATH --ops FILE|- builds from one operations array, verifies the serialized project and audits layout. Does not overwrite.",
-  commands:flags,operations:diskOperations,read:canvasReadSchema,audit:diskAuditSchema,objectKinds:["shape","connector","mindmap","text","image","attachment","ink","path","table","section"],
+  commands:flags,operations:diskOperations,read:canvasReadSchema,audit:diskAuditSchema,objectKinds:["shape","connector","mindmap","text","image","attachment","ink","path","table","calendar","section"],
   outline:"Board directory by default. --map ID|TITLE reads one level; --branch ID|TITLE reads a subtree. --depth N|all, --ids true, --limit N, --offset N, --rev REV. Markdown is in the markdown field.",
   operationDetails:{
     ...diskOperationDetails,

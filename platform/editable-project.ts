@@ -30,6 +30,7 @@ function objectDefaults(item:Row):Row{
     case "text":return {width:240,height:24,rotation:0,text:"",fontSize:16,color:"#243854",align:"left"};
     case "connector":return {routing:"orthogonal",label:"",arrow:"end",stroke:"#617797"};
     case "mindmap":return {layout:"balanced"};
+    case "calendar":return {width:840,height:620,rotation:0,weekStart:1,weekends:true,lines:2,accent:"#ff6000"};
     case "table":return {width:288,height:96,rotation:0};
     case "section":return {rotation:0,title:DEFAULT_SECTION_TITLE,description:"",color:"blue"};
     case "image":return {rotation:0};

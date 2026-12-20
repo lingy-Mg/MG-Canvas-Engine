@@ -296,7 +296,9 @@ export class CanvasView {
         c.save();c.transform(...transform.matrix);
         this.detailScale*=transform.scale;
       }
-      if(group.table){
+      if(group.calendar){
+        items=group.calendar(this.detailScale);
+      }else if(group.table){
         const local=placement?.local??group;
         if(left>=0&&top>=0&&right<=w&&bottom<=h&&6*this.detailScale>=readableText)items=local.items;
         else{
@@ -492,7 +494,7 @@ export class CanvasView {
       else{
         c.fillStyle=palette.handle;
         for(const corner of corners){const p=worldToScreen(cornerPoint(resize,corner),camera);c.fillRect(p.x-4.5,p.y-4.5,9,9);c.strokeRect(p.x-4.5,p.y-4.5,9,9);}
-        if(resize.kind!=="table"&&resize.kind!=="section"&&resize.kind!=="attachment"){
+        if(resize.kind!=="table"&&resize.kind!=="calendar"&&resize.kind!=="section"&&resize.kind!=="attachment"){
           const {base,knob}=rotationHandle(resize,camera);
           c.beginPath();c.moveTo(base.x,base.y);c.lineTo(knob.x,knob.y);c.stroke();
           c.beginPath();c.arc(knob.x,knob.y,5.5,0,2*Math.PI);c.fill();c.stroke();

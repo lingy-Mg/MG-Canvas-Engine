@@ -6,6 +6,14 @@
 
 ## 批量建图与校验
 
+画布日历使用文档版本 11。点日期编辑和缩放预览在工作台进行。磁盘批次和实时 `canvas_edit` 可用已有的 `create` 和 `update`。磁盘先用 `inspect 文件 --kind calendar` 找到 ID，再用 `inspect 文件 --id 对象ID` 读完整对象。实时用 `canvas_read` 并指定 `detail:"full"` 和 `kind:"calendar"`。更新 `fields.entries` 时合并保留所有月份的其他日期，清空某天时删除该日期键。只翻月就只改 `fields.month`。参见[工程字段](Project-Format.md#对象写法)。
+
+```json
+[
+  {"op":"create","value":{"id":"schedule","kind":"calendar","at":{"x":0,"y":0},"width":840,"height":620,"rotation":0,"month":"2026-12","weekStart":1,"weekends":true,"lines":2,"accent":"#ff6000","entries":{"2026-12-09":"取样书\n确认场地"}}}
+]
+```
+
 带控件、任务扩展或基础脚本的工程使用文档版本 9。扩展脚本和表格映射使用版本 10。保留 `outputs` 和 `links` 内的稳定引用。先用当前源码或支持该版本的后端回读。交互模式、表格绑定面板、甘特图操作、本机模板库、授权自动动作、脚本预演和 `board.request` 都是工作台功能。磁盘与实时工具未增加运行脚本的入口。表格绑定中的行列编号由 `bindingKeys` 维护，树型表格引用使用主题、所属根主题和列 ID。修改内容时保留这些字段。磁盘批次只修改数据，不运行画板脚本。实时编辑要留意当前窗口是否已启用自动联动。复制控件、目标和命名引用时应整体复制，避免引用失效。见[控件与联动](Interaction-Guide.md)。
 
 用 `python -X utf8 examples/mgcanvas.py tools` 查询当前技能后端。`newCheck:true` 时可在技能目录运行下面的命令，`ops.json` 是 1–1000 项的操作数组。已有 CSV 或 TSV 时可直接使用 [tableFile 示例](../skills/mg-canvas-diagrams/references/reports.md#已有-csv-或-tsv)。

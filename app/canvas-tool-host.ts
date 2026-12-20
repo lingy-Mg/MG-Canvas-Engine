@@ -35,6 +35,7 @@ function title(item:BoardObject):string{
     case "shape":case "connector":return item.label;
     case "text":return item.text;
     case "mindmap":return item.topics[item.rootId].text;
+    case "calendar":return "日历 "+item.month;
     case "table":return item.cells[0]?.[0]?.text??"";
     case "section":return item.title.trim()||DEFAULT_SECTION_TITLE;
     case "image":return item.assetId;

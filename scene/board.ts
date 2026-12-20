@@ -12,6 +12,7 @@ import {attachmentSizeLabel} from "../features/attachments.ts";
 import {graphemePrefix} from "../features/text-layout.ts";
 import {cardLayout} from "../features/card-content.ts";
 import type {CardLayout} from "../features/card-content.ts";
+import {calendarLayout} from "./calendar-layout.ts";
 import {tablePrimitives} from "./table-layout.ts";
 import type {TableObject} from "../core/table.ts";
 import type {CellAddress} from "../features/table.ts";
@@ -63,7 +64,7 @@ export type ScenePick = Readonly<{ shape:ShapeKind; box:Box; radius?:number } | 
 type Pick=ScenePick;
 const outlineRadii=new WeakMap<Box,number>();
 export function outlineRadius(box:Box){return outlineRadii.get(box)??0;}
-export type DrawGroup = Readonly<{ id:Id; items:readonly Primitive[]; picks:readonly Pick[]; bounds:Bounds; table?:TableObject; filePreview?:Box; section?:SectionOverview; topicCount?:number; topicIds?:readonly Id[] }>;
+export type DrawGroup = Readonly<{ id:Id; items:readonly Primitive[]; picks:readonly Pick[]; bounds:Bounds; table?:TableObject; calendar?:ReturnType<typeof calendarLayout>; filePreview?:Box; section?:SectionOverview; topicCount?:number; topicIds?:readonly Id[] }>;
 export type Scene = readonly DrawGroup[];
 export function sectionsBehind(scene:Scene):Scene{
   if(!scene.some(group=>group.section))return scene;
@@ -190,7 +191,7 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
     const source:BoardObject=visualObject;
     // Lay out cells and file controls once in their own axes. Preserve the
     // local geometry for rendering, and expose projected bounds for queries.
-    const oriented=(source.kind==="table"||source.kind==="attachment")&&source.rotation!==0;
+    const oriented=(source.kind==="table"||source.kind==="calendar"||source.kind==="attachment")&&source.rotation!==0;
     const object=oriented?{...source,rotation:0}:source;
     const items: Primitive[] = [], picks: Pick[] = [];
     let bounds: Bounds|undefined;
@@ -388,6 +389,12 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
         if(tracks.length)registerTimelinePicks(group,tracks,dateBoxes);
         topicGeometry.set(local,{id,theme:object.theme,skin:object.skin,colors:object.branchColors,group,branchCount,branchBounds});groups.push(placeTopics(group,object.origin,object.boardTransform));
       }
+      continue;
+    } else if (object.kind === "calendar") {
+      const calendar=calendarLayout(object);
+      const range=makeBox(object.at,object.width,object.height);
+      const group:DrawGroup={id,calendar,bounds:boxBounds(range),picks:[{box:range,shape:"rect"}],get items(){return calendar();}};
+      groups.push(oriented?placeTopics(group,center(source),{rotation:source.rotation,scale:1},center(source)):group);
       continue;
     } else if (object.kind === "table") {
       // Bounds and hit testing do not need cell text. Only materialize a complete

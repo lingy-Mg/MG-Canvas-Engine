@@ -678,6 +678,13 @@ def check(browser, width, height, pen_only=False, gestures=False):
                 assert control.locator("span").evaluate("label => label.getBoundingClientRect().height >= 12")
 
         check_dock(default_tools)
+        if not phone:
+            page.locator("#tool-table").tap()
+            expect(page.locator("#tool-calendar")).to_be_in_viewport(ratio=1)
+            page.locator("#tool-calendar").tap()
+            expect(page.locator("#tool-calendar-compact")).to_have_attribute("aria-pressed", "true")
+            page.locator("#tool-select").evaluate("el => el.click()")
+            check_dock(default_tools)
         expect(dock.locator("#tool-element-notes")).to_be_visible(visible=not phone)
         expect(page.locator("#tool-select")).to_be_hidden()
         expect(page.locator("#tool-hand")).to_be_hidden()
@@ -818,6 +825,7 @@ def check(browser, width, height, pen_only=False, gestures=False):
             page.locator("#toggle-creation").tap()
             expect(page.locator("#creation-tools")).to_be_visible()
             expect(page.locator("#creation-tools #tool-interactions")).to_be_visible()
+            expect(page.locator("#tool-calendar-compact")).to_be_visible()
             expect(page.locator("#creation-tools #tool-image")).to_be_visible()
             expect(page.locator("#creation-tools #tool-ink")).to_be_visible()
             expect(history).to_be_hidden()

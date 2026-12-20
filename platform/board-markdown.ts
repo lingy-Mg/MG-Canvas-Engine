@@ -70,6 +70,7 @@ function flowSection(doc:BoardDocument,shapes:readonly ShapeObject[],links:reado
         case "section":return "区域框「"+inline(item.title||DEFAULT_SECTION_TITLE)+"」";
         case "connector":return "连线「"+inline(item.label||item.id)+"」";
         case "image":return "图片「"+inline(item.id)+"」";
+        case "calendar":return "日历「"+item.month+"」";
         case "table":return "表格「"+inline(item.id)+"」";
         case "path":return "路径「"+inline(item.id)+"」";
         case "ink":return "笔迹「"+inline(item.id)+"」";
@@ -151,6 +152,8 @@ export function encodeBoardMarkdown(doc:BoardDocument,title:string,media?:Markdo
     if(item.content.kind==="sticky")return ["### 便签\n\n"+(plainMarkdown(item.label)||"（空白）")];
     return ["### Markdown 文档\n\n"+(item.label.trim()?quoteMarkdown(item.label):"（空白）")];
   }));
+  section("日历",positioned.filter(item=>item.kind==="calendar").map(({month,entries})=>
+    ["### "+month,...Object.keys(entries).sort().map(day=>"- "+day+"  "+entries[day].split("\n").map(inline).join("、"))].join("\n")));
   section("表格",positioned.filter(item=>item.kind==="table").map(({cells})=>{
     const [header,...body]=cells.map(row=>"| "+row.map(cell=>inline(cell.text)).join(" | ")+" |");
     return [header,"| "+cells[0].map(()=>"---").join(" | ")+" |",...body].join("\n");

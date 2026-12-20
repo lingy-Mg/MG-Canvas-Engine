@@ -62,6 +62,8 @@ import {imageProperties} from "./image-properties.ts";
 import {inkProperties} from "./ink-properties.ts";
 import {textProperties} from "./text-properties.ts";
 import {shapeProperties} from "./shape-properties.ts";
+import {calendarEditor,calendarProperties} from "./calendar-editor.ts";
+import {calendarHit,calendarMonth,createCalendar,localDay} from "../features/calendar.ts";
 import {sectionProperties} from "./section-properties.ts";
 import type {MovePlan} from "../session/transform.ts";
 import {mindProperties} from "./topic-properties.ts";
@@ -207,6 +209,7 @@ const required = <T extends HTMLElement>(id:string):T => {
 const {canvas,viewport}=hosts;
 const headerPopovers=root.querySelectorAll<HTMLElement>(".header-popover");
 const desktopMenus=Array.from(root.querySelectorAll<HTMLDetailsElement>("[data-desktop-menu]"));
+const tableOptions=required("table-options"),tablePicker=required("table-picker");
 const mainDock=required("main-tools"),creationTools=required("creation-tools"),creationToggle=required("toggle-creation");
 const phoneView=isAndroidApp()?window.matchMedia("(max-width: 720px), (max-height: 500px)"):undefined;
 const compactTools=phoneView??window.matchMedia("(max-width: 800px)");
@@ -344,12 +347,13 @@ const pictureImports=new PictureImports(()=>reopening,()=>{
   updateStatus();
 });
 const importsBusy=()=>Boolean(importing||pictureImports.busy);
-let tableArmed=false;
+let tableArmed=false,calendarArmed=false;
 let sectionArmed=false;
 let cardArmed:CardKind|undefined;
 let textPointer:{ id:number; type:string; start:Point; current:Point; moved?:boolean }|undefined;
 let nodeTap:{id:number;start:Point;finish:(release:PointerEvent)=>void}|undefined;
 let vault=new AssetVault();
+const dayEditor=calendarEditor(editor,required("calendar-editor"),canvas,lifetime.signal);
 const textOverlay=new TextOverlay(viewport,copyCode,placeOverlay);
 const canvasCodeCopies=new CanvasCodeCopies(viewport,source=>canvasCodeCopiesActive()?copyCode(source):Promise.resolve(false));
 const elementNoteBubbles=new ElementNoteBubbles(viewport,{
@@ -683,7 +687,7 @@ editor.onHiddenEdit=()=>{savedHint="本次操作会修改隐藏图层，先显�
 editor.onLockedEdit=()=>{savedHint="本次操作涉及锁定对象，请先选中并解锁。";updateStatus();};
 let storageRead:"checking"|"ready"|"failed"="checking";
 let unopenedLocalBoard=false;
-const copyLabels={scripted:"脚本与表格映射副本",interactions:"联动副本",objects:"分组与锁定副本",section:"区域框副本",table:"表格副本",group:"流程组副本",curve:"曲线副本",path:"路径副本",ink:"手写副本",protected:"当前副本",indexed:"旧主副本",fallback:"旧备用"};
+const copyLabels={calendar:"日历副本",scripted:"脚本与表格映射副本",interactions:"联动副本",objects:"分组与锁定副本",section:"区域框副本",table:"表格副本",group:"流程组副本",curve:"曲线副本",path:"路径副本",ink:"手写副本",protected:"当前副本",indexed:"旧主副本",fallback:"旧备用"};
 let activeCopy:CopySlot|undefined, defaultCopy:CopySlot|undefined;
 let importedVersion:BoardDocument["schemaVersion"]|undefined;
 let hasStorage=false, requireChoice=false, unreadableCopy=false;
@@ -711,7 +715,7 @@ function canSaveLocally():boolean{
   return activeCopy===target||localCopies!.vacant(target);
 }
 
-const glyphs: Record<BoardObject["kind"],string> = { shape:"□",connector:"↗",mindmap:"⤳",text:"T",image:"▧",attachment:"↓",ink:"✎",path:"⌁",table:"⊞",section:"▤" };
+const glyphs: Record<BoardObject["kind"],string> = { shape:"□",connector:"↗",mindmap:"⤳",text:"T",image:"▧",attachment:"↓",ink:"✎",path:"⌁",table:"⊞",calendar:"▦",section:"▤" };
 function node<K extends keyof HTMLElementTagNameMap>(tag:K,text?:string,cls?:string):HTMLElementTagNameMap[K] {
   const e=document.createElement(tag);
   if (text!==undefined) e.textContent=text;
@@ -1041,6 +1045,10 @@ function updateSelectionControls(change?:ChangeSet) {
           const value=editor.doc.objects[item.id];if(isCard(value))startCard(value);
         });
       }
+    }else if(item.kind==="calendar"){
+      inspectorDraft=calendarProperties(editor,item,enabled);
+      add("calendar","日历",inspectorDraft.form);
+      shortcut("calendar","编辑日程",()=>openCalendarDay(item.id));
     }else if(item.kind==="section"){
       inspectorDraft=sectionProperties(editor,item,enabled);
       add("section","区域框",inspectorDraft.form);
@@ -1298,6 +1306,7 @@ function updateStatus() {
     auto?auto:
     unopenedLocalBoard?"已有本地画板，覆盖前会询问":
     (editor.doc.schemaVersion>=9||(importedVersion??0)>=9)&&!localCopies?.hasIndexed()?"浏览器不能保存联动副本，请导出项目":
+    activeCopy&&target==="calendar"&&activeCopy!==target?(localCopies!.vacant(target)?"首次保存会另建日历副本，保留原件":"日历副本已有数据或无法核对，请重开或导出"):
     activeCopy&&(target==="interactions"||target==="scripted")&&activeCopy!==target?(localCopies!.vacant(target)?"首次保存会另建联动副本，保留原件":"联动副本已有数据或无法核对，请重开或导出"):
     (editor.doc.schemaVersion===8||importedVersion===8)&&!localCopies?.hasIndexed()?"浏览器不能保存分组与锁定副本，请导出项目":
     activeCopy&&target==="objects"&&activeCopy!==target?(localCopies!.vacant("objects")?"首次保存会另建分组与锁定副本，保留原件":"分组与锁定副本已有数据或无法核对，请重开或导出"):
@@ -1387,7 +1396,7 @@ function updateChrome() {
     ui.onboarding.set(practice.step(editor.doc,singleTopicSelection(),writing));
   }
   if(mind.armed)placement.arm("mind");
-  else if(textArmed)placement.arm(sectionArmed?"section":tableArmed?"table":cardArmed);
+  else if(textArmed)placement.arm(sectionArmed?"section":calendarArmed?"calendar":tableArmed?"table":cardArmed);
   else if(inkArmed&&!inkTools.eraser)placement.arm("ink",inkTools.brush());
   else if(paths.mode==="draw"&&!paths.points.length)placement.arm("path");
   else placement.arm(flow.shapeTool??(flow.mode==="connect"&&!flow.working?"connector":undefined));
@@ -1503,7 +1512,9 @@ function updateChrome() {
     sectionArmed?"拖出区域大小，或点一下放置"+keyHint("cancel","取消"):
     cardArmed==="sticky"?"单击放置便签，或拖出便签大小"+keyHint("cancel","取消"):
     cardArmed?"点画布放置"+cardName(cardArmed):
+    calendarArmed?"点画布放置日历，或拖出日历大小"+keyHint("cancel","取消"):
     tableArmed?"点画布放置表格":
+    box?.kind==="calendar"?"点日期写日程 · 拖动日历移动 · 拖边柄或四角缩放":
     box?.kind==="table"?(tables.range?"直接输入编辑 · Shift 点选范围 · 拖格线调行高列宽":"拖格线调行高列宽 · 拖表体移动 · 拖四角缩放"):
     box?.kind==="section"?"双击标题编辑"+keyHint("edit","编辑区域")+" · 拖边框移动 · 拖边柄或四角改大小":
     box?.kind==="text"?"直接输入或双击编辑 · 左右调行宽 · 上下固定高度":
@@ -1522,10 +1533,12 @@ function updateChrome() {
   setPressed("tool-sticky",cardArmed==="sticky");
   ui.patch("document-tools",{hidden:cardArmed!=="markdown"});
   setPressed("tool-table",tableArmed);
+  setPressed("tool-calendar-compact",calendarArmed);
+  tablePicker.classList.toggle("calendar-armed",calendarArmed);
   setPressed("tool-section",sectionArmed);
   ui.patch("layers-panel",{inert:ink.drawing});
   const tableAxis=editor.resizingTableAxis;
-  canvas.style.cursor=tableAxis?(tableAxis==="row"?"row-resize":"col-resize"):rightPress?.lastPanPoint||ink.panning?"grabbing":editor.draggingCopies?"copy":paths.mode?(paths.pointer&&editingAnchors&&!paths.inserting?"grabbing":"crosshair"):editor.resizingText&&box?.kind==="text"?textWidthCursor(box.rotation):editor.transforming?"grabbing":inkArmed?inkTools.cursor:sectionArmed?"crosshair":textArmed?"text":mind.armed||flow.mode||flow.pointer?"crosshair":editor.preview?"move":editor.tool==="hand"||space?"grab":"default";
+  canvas.style.cursor=tableAxis?(tableAxis==="row"?"row-resize":"col-resize"):rightPress?.lastPanPoint||ink.panning?"grabbing":editor.draggingCopies?"copy":paths.mode?(paths.pointer&&editingAnchors&&!paths.inserting?"grabbing":"crosshair"):editor.resizingText&&box?.kind==="text"?textWidthCursor(box.rotation):editor.transforming?"grabbing":inkArmed?inkTools.cursor:sectionArmed||calendarArmed?"crosshair":textArmed?"text":mind.armed||flow.mode||flow.pointer?"crosshair":editor.preview?"move":editor.tool==="hand"||space?"grab":"default";
   const undoDisabled=!editor.canUndo&&!textOverlay.active,redoDisabled=!editor.canRedo||textOverlay.active;
   ui.patch("undo",{disabled:undoDisabled,title:undoDisabled&&editor.history.past.length?"解锁相关图层后可撤销":"撤销"});
   const redoHint=textOverlay.active?"文字编辑期间请在输入框内重做":"解锁相关图层后可重做";
@@ -1726,7 +1739,7 @@ function boxHandleAt(screen:Point,touch=false,shift=false,allowDivider=true):Box
     const textEdge=hitTextWidthGrip(item,editor.camera,screen,touch,{width,height});
     if(textEdge)return {id:item.id,textEdge};
   }else if(item){
-    if(item.kind!=="table"&&item.kind!=="section"&&item.kind!=="attachment"&&hitRotationHandle(item,editor.camera,screen,touch))return {id:item.id,rotate:true};
+    if(item.kind!=="table"&&item.kind!=="calendar"&&item.kind!=="section"&&item.kind!=="attachment"&&hitRotationHandle(item,editor.camera,screen,touch))return {id:item.id,rotate:true};
     const corner=hitResizeHandle(item,editor.camera,screen,touch);
     if(corner)return {id:item.id,corner,lockRatio:shift||(item.kind==="image"&&item.lockAspect!==false)};
   }
@@ -2277,7 +2290,7 @@ function placeFormattingOverlay(previewingConnection=false){
     bounds??=projector.selectedBounds(editor.selectedIds,displayPatch());
     if(bounds&&formatBar.hasTools){
       const a=worldToScreen(bounds.min,camera),b=worldToScreen(bounds.max,camera);
-      const box=selectionBox(),handles=box&&box.kind!=="table"&&box.kind!=="section"?[rotationHandle(box,camera).knob]:[];
+      const box=selectionBox(),handles=box&&box.kind!=="table"&&box.kind!=="calendar"&&box.kind!=="section"?[rotationHandle(box,camera).knob]:[];
       const mapGroup=topic&&projector.group(topic.mapId,displayPatch());
       const overlapsTopic=mapGroup?(area:ScreenArea)=>marqueeHit([mapGroup],{
         min:screenToWorld({x:area.left,y:area.top},camera),max:screenToWorld({x:area.right,y:area.bottom},camera),
@@ -2800,6 +2813,16 @@ function startCanvasPointer(event:PointerEvent,finishedText:boolean){
     updateChrome();invalidate();
   }else{
     const hit=targetAt(p,touch),item=hit?editor.doc.objects[hit]:undefined;
+    if(item?.kind==="calendar"&&renameOnTap&&!mind.armed&&!flow.mode&&!editor.groupAt(item.id)&&!editor.isLocked(item.id)&&
+      (editor.selectedIds.length<=1||!editor.selectedIds.includes(item.id))){
+      const action=calendarHit(item,screenToWorld(p,editor.camera));
+      if(action)nodeTap={id:event.pointerId,start:p,finish:release=>{
+        if(editor.doc.objects[item.id]!==item||editor.selection!==item.id||editor.busy||reopening)return;
+        if(action.day)dayEditor.open(item,action.day,release.clientX,release.clientY);
+        else if(action.month&&action.month!==item.month)editor.commitEdit({label:"切换日历月份",
+          patches:[{op:"putObject",value:calendarMonth(item,action.month)}]},editor.generation);
+      }};
+    }
     const extendTable=Boolean(item&&item.kind==="table"&&event.shiftKey&&tables.table?.id===item.id&&tables.range);
     if(item&&item.kind==="table"&&!editor.groupAt(item.id)&&mindPress&&!event.ctrlKey&&!event.metaKey&&!event.altKey&&(!event.shiftKey||extendTable)&&
       !editor.isLocked(item.id)&&(editor.selectedIds.length<=1||!editor.selectedIds.includes(item.id))){
@@ -2945,11 +2968,13 @@ listen(canvas,"pointerup",event=>{
     const pending=textPointer;
     if(pending?.id!==event.pointerId)return;
     textPointer=undefined;
-    if(sectionArmed||cardArmed==="sticky"){
+    if(sectionArmed||calendarArmed||cardArmed==="sticky"){
       if(!reopening&&event.button===0&&document.elementFromPoint(event.clientX,event.clientY)===canvas){
         const dragged=pending.moved||placementDragged(pending.start,p);
-        const box=placementBox(sectionArmed?"section":placement.stickyTool,p,editor.camera,dragged?pending.start:undefined);
-        if(sectionArmed)placeSection(box);
+        const box=placementBox(sectionArmed?"section":calendarArmed?"calendar":placement.stickyTool,p,editor.camera,dragged?pending.start:undefined);
+        if(calendarArmed){
+          placeCalendar(box);
+        }else if(sectionArmed)placeSection(box);
         else placeCard("sticky",box.at,placement.color,box);
       }else paintPlacement();
       return;
@@ -3352,6 +3377,7 @@ function openArrange(id:Id|undefined,client:Point,source:HTMLElement,pinIndex?:n
     showArrange(source,[
       item("node","添加流程节点",()=>{activateSelectionTool();createFlowNode(editor,"process",point);}),
       item("picture-node","添加图片流程节点…",()=>{activateSelectionTool();openPicturePicker({kind:"new-node",at:point});}),
+      item("calendar","添加日历",()=>placeCalendar({at:point})),
       item("text","添加文字",()=>{activateSelectionTool();placeCard("sticky",point,"transparent");}),
       item("section","添加区域框",()=>{const size=placementBox("section",worldToScreen(point,editor.camera),editor.camera);placeSection(size);}),
       item("interactions","控件与联动…",()=>openInteractions(point)),
@@ -3667,6 +3693,11 @@ listen(document,"keydown",event=>{
   }
   if(command==="toggle-mind-properties"&&event.target===textOverlay.field&&(openMindPanel()||formatBar.focus())){
     event.preventDefault();event.stopPropagation();return;
+  }
+  if(dayEditor.active&&command==="save"){
+    event.preventDefault();event.stopPropagation();
+    if(!event.repeat&&dayEditor.finish(true,true))void save();
+    return;
   }
   if(command!=="save"&&(!desktop||!desktopFileKeys.has(command)))return;
   if(event.target instanceof Element&&event.target.closest("dialog:not(#desktop-file-center)"))return;
@@ -4249,7 +4280,8 @@ listen(document,"keydown",event=>{
       }
       if(action==="edit"&&item){
         event.preventDefault();if(event.repeat||editor.selectionLocked)return;
-        if(item.kind==="section")editSection(item);
+        if(item.kind==="calendar")openCalendarDay(item.id);
+        else if(item.kind==="section")editSection(item);
         else if(item.kind==="shape")startFlowLabel(item);
         else if(item.kind==="text")startText(item);
         else if(item.kind==="connector")formatBar.openObjectSection("label");
@@ -4381,13 +4413,39 @@ ui.on("tool-sticky","click",()=>{
   armText(active,"sticky");canvas.focus({preventScroll:true});
 });
 ui.on("tool-interactions","click",()=>openInteractions(screenToWorld({x:unobstructedWidth(viewport.clientWidth)/2,y:viewport.clientHeight/2},editor.camera)));
-ui.on("tool-table","click",()=>{armText(!tableArmed,"table");canvas.focus({preventScroll:true});});
+function placeCalendar({at,...size}:{at:Point;width?:number;height?:number}){
+  const value={...createCalendar(at),...size};
+  activateSelectionTool();
+  editor.commitEdit({label:"插入日历",patches:[{op:"putObject",value}]},editor.generation,[value.id]);
+  canvas.focus({preventScroll:true});
+}
+function openCalendarDay(id:Id){
+  const item=editor.doc.objects[id];
+  if(item?.kind!=="calendar"||editor.isLocked(id)||editor.isHidden(id))return;
+  const today=localDay(),day=today.startsWith(item.month)?today:item.month+"-01";
+  const area=canvas.getBoundingClientRect();
+  dayEditor.open(item,day,area.left+unobstructedWidth()/2,area.top+area.height/2);
+}
+listen(tableOptions,"beforetoggle",()=>{
+  const anchor=(android?required("tool-table"):tablePicker).getBoundingClientRect();
+  tableOptions.style.left=Math.max(8,Math.min(innerWidth-158,anchor.right-110))+"px";
+  tableOptions.style.bottom=innerHeight-anchor.top+10+"px";
+});
+ui.on("place-table","click",()=>{tableOptions.hidePopover();armText(true,"table");canvas.focus({preventScroll:true});});
+for(const id of ["tool-calendar","tool-calendar-compact"])ui.on(id,"click",()=>{
+  tableOptions.hidePopover();armText(!calendarArmed,"calendar");canvas.focus({preventScroll:true});
+});
+ui.on("tool-table","click",()=>{
+  armText(!tableArmed,"table");canvas.focus({preventScroll:true});
+  // Keep the full tablet button available for a direct placement, even at the narrowest dock width.
+  if(android&&!compactTools.matches&&tableArmed)tableOptions.showPopover();
+});
 ui.on("tool-section","click",()=>{armText(!sectionArmed,"section");canvas.focus({preventScroll:true});});
-function armText(active:boolean,kind?:"table"|"section"|CardKind){
+function armText(active:boolean,kind?:"table"|"calendar"|"section"|CardKind){
   if(active){paths.cancel();setInkMode(false);}
   if(active&&textOverlay.active)textOverlay.close();
   if(active){editor.cancel();flow.cancel(true);mind.reset();}
-  tableArmed=active&&kind==="table";sectionArmed=active&&kind==="section";
+  tableArmed=active&&kind==="table";calendarArmed=active&&kind==="calendar";sectionArmed=active&&kind==="section";
   cardArmed=active&&(kind==="sticky"||kind==="markdown")?kind:undefined;
   textArmed=active;textPointer=undefined;
   updateChrome();invalidate();
@@ -4810,6 +4868,7 @@ listen(document,"pointerdown",event=>{
   }
 });
 listen(compactTools,"change",()=>{
+  tableOptions.hidePopover();
   setCreationTools(false,compactTools.matches&&creationTools.contains(document.activeElement));
 });
 
@@ -5435,7 +5494,7 @@ async function save(){
   if(reopening||textOverlay.active||ink.drawing||!canSaveLocally())return;
   const target=writeSlot();if(!target)return;
   const seed=target!=="fallback"&&activeCopy!==target;
-  const seedMessage=target==="objects"?"另建分组与锁定副本？原有画板会保留。":target==="section"?"另建区域框副本？原有画板会保留。":target==="table"?"另建表格副本？原有画板会保留。":target==="group"?"另建流程组副本？原有画板会保留。":target==="curve"?"另建曲线副本？直线路径、手写和普通画板会保留。":target==="path"?"另建路径副本？旧版画板和手写副本将保留。":target==="ink"?"另建手写副本？旧版画板将保留。":"从旧副本另建当前副本？原来的旧副本会保留。";
+  const seedMessage=target==="calendar"?"另建日历副本？原有画板会保留。":target==="objects"?"另建分组与锁定副本？原有画板会保留。":target==="section"?"另建区域框副本？原有画板会保留。":target==="table"?"另建表格副本？原有画板会保留。":target==="group"?"另建流程组副本？原有画板会保留。":target==="curve"?"另建曲线副本？直线路径、手写和普通画板会保留。":target==="path"?"另建路径副本？旧版画板和手写副本将保留。":target==="ink"?"另建手写副本？旧版画板将保留。":"从旧副本另建当前副本？原来的旧副本会保留。";
   if(seed&&(saving||!window.confirm(seedMessage)))return;
   if(!seed&&unopenedLocalBoard&&(saving||!window.confirm("保存当前画板会覆盖尚未打开的本地画板。仍要覆盖吗？")))return;
   saving++;savedHint=undefined;updateStatus();
@@ -6057,7 +6116,7 @@ async function topicClipboardAction(action:"cut"|"copy"|"paste",ref:TopicRef){
 let pastePointer:{point:Point;generation:symbol}|undefined;
 function paintPlacement(portFeedback=false){
   if(!placement.active)return;
-  const pointer=sectionArmed||cardArmed==="sticky"?textPointer:undefined;
+  const pointer=sectionArmed||calendarArmed||cardArmed==="sticky"?textPointer:undefined;
   const suspended=portFeedback||space||editor.busy||reopening||ink.drawing||!!rightPress||textOverlay.active||
     !!paths.pointer||!!mind.pointer?.moving||(!pointer&&!!textPointer?.moved);
   placement.paint(editor.camera,suspended,pointer?{...pointer,dragged:Boolean(pointer.moved)}:flow.shapePointer);
@@ -6395,6 +6454,7 @@ async function requestDesktopClose(fromTray=false){
   const workspace=required("workspace");
   try{
     desktopFileCenter?.close();
+    if(!dayEditor.finish())return;
     if(elementNoteDirty()&&await chooseDialog(required<HTMLDialogElement>("desktop-close-note"),lifetime.signal)!=="discard")return;
     if(notesDialog.open)notesDialog.close();
     if(root.querySelector<HTMLDialogElement>("#mind-timeline-dialog")?.open&&
@@ -7016,6 +7076,8 @@ if(phoneView){
       if(arrangeSubmenuTrigger)dismissArrangeSubmenu(true);else dismissArrange(true);
       return true;
     }
+    if(dayEditor.active){dayEditor.finish(true,true);return true;}
+    if(tableOptions.matches(":popover-open")){tableOptions.hidePopover();return true;}
     if(creationOpen()){setCreationTools(false,true);return true;}
     if(hasContact()){interruptCanvas(false);return true;}
     if(multiSelect){activateSelectionTool();return true;}

@@ -8,6 +8,7 @@
 | --- | --- | --- |
 | 查目录、分支、原生对象 | `read` 只读、`inspect` 带修订 | `canvas_read` 的 `outline`、`context`、`full`。默认摘要还给出选区、视口、锁定和隐藏状态 |
 | 新建和改动 | `new --ops … --check` 或 `apply --rev … --ops …` 接收数组。Python 可用 `tableFile` 读 CSV/TSV | `canvas_edit` 传 `baseRevision`、`operationId`、`operations` 数组或预演返回的 `planId`。一次成功修改可撤销一次 |
+| 画布日历 | `inspect 文件 --kind calendar` 找 ID，`inspect 文件 --id 对象ID` 读全文，用 `create` 或 `update` 写 v11 对象 | `canvas_read` 用 `detail:"full"` 和 `kind:"calendar"`，再用 `canvas_edit`。只翻月改 `month`，日程按 `YYYY-MM-DD` 合并后写回完整 `entries` |
 | 排流程 | `flowchart` 传 `mermaid` 或 `graph`，非空画板指定 `origin` | `canvas_draw_flow`，省略原点时自动选空位。手工建图可用 `node`、`edge` |
 | 导入资源 | `addImageFile`、`addAttachmentFile` 读取本地路径 | 只接收 `addImage`、`addAttachment` 的原始 Base64。桌面参数总计最多 1 MiB。大文件用磁盘副本或工作台拖放 |
 | 预演与验收 | `audit` 检查排版，`read --tables` 逐表取文字，静态图看局部，`verify` 校验工程 | `canvas_audit` 检查排版，`canvas_plan` 预演并比较问题，`canvas_media` 返回播放或分页状态，`canvas_snapshot` 获取实际画布像素。详见[设计和复查](review.md) |

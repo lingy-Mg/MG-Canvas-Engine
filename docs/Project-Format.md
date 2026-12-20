@@ -67,11 +67,14 @@ Windows 磁盘路径可用 `cargo test --release --offline --locked --manifest-p
 | `connector` | 写 `from`、`to`。纯 ID 分别使用东侧出口和西侧入口。自选端口写 `{"kind":"anchor","objectId":"request","portId":"south"}`，自由端写 `{"kind":"free","point":{"x":0,"y":0}}`。默认直角路由 `orthogonal`、末端箭头 `end` 和空拐点列表。说明文字写入 `label`，手动拐点写入 `waypoints`。 |
 | `mindmap` | 写 `origin` 和 `topics` 数组。根主题写 `id` 和 `text`，子主题增加 `parentId`。同一父主题下的顺序由数组顺序决定。主题可直接带 `collapsed`、`side`、`appearance` 和 `date`。`date` 是 `YYYY-MM-DD` 格式的日历日期。脑图的 `layout` 默认 `balanced`。 |
 | `text` | 写 `at` 和 `text`。默认宽高 `240 × 24`、字号 16、左对齐。可直接写其他尺寸和文字样式。 |
+| `calendar` | 写 `at`、`month`（如 `"2026-12"`）和 `entries`（如 `{"2026-12-09":"会议\n取件"}`）。默认宽高 `840 × 620`，`rotation` 为 0。 |
 | `table` | 写 `at` 和等宽的二维 `cells`。普通单元格直接写字符串，单独设置样式时用 `{"text":"待办","style":{"fontWeight":700}}`。默认宽高 `288 × 96`。 |
 | `section` | 写 `at`、`width`、`height`。宽高最小为 `96 × 80`，各自最大为 `1000000`。`title` 为单行标题，最多 120 个 UTF-16 代码单元，默认「未命名区域」。`description` 默认为空，最多 400 个 UTF-16 代码单元。`color` 可写 `slate`、`blue`、`teal`、`amber` 或 `violet`，默认 `blue`。 |
 | `image` | 写 `at`、`assetId`、`width` 和 `height`。图片的 `shadow:false` 等属性直接写在对象上。 |
 | `attachment` | 写 `at`、`assetId` 和 `name`。`name` 是下载时使用的文件名。直接编写易读 JSON 时默认宽高为 `272 × 54`。支持预览的文件框至少需要 `228 × 174`，正文由工作台解码。磁盘批次 `addAttachmentFile` 可按扩展名自动选择[预览尺寸](../skills/mg-canvas-diagrams/references/media-groups.md#动图与文件框验收)。 |
 | `path`、`ink` | 沿用原生路径顶点、曲柄和笔压采样字段。可以先导出已有对象作为精确编写模板。 |
+
+含 `calendar` 的画板使用内部文档 v11，包括同时含有分组、锁定或脚本的画板。移除最后一个日历后按剩余对象选择版本。日程按公历日期 `YYYY-MM-DD` 保存，年份范围 0001–9999，不作时区转换。`month` 为当前显示月份，`entries` 保存所有月份，空日省略。每个值最多 4000 个 UTF-16 代码单元，用 LF 分行，各行非空且无首尾空白。`weekStart` 为 1（默认周一）或 0（周日），`weekends` 默认 true，`lines` 为 1–6 的整数，默认 2。`accent` 默认 `#ff6000`，`background`、`color` 可省略，三者均用 `#RRGGBB`。
 
 `section` 推导出内部文档 v7，可与现有表格和流程组共存。区域框始终画在普通对象下方。其范围由自身坐标和尺寸决定，框内各对象仍是独立记录。
 

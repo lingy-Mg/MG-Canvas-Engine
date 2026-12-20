@@ -30,6 +30,85 @@ def png_size(data):
     return struct.unpack_from(">II", data, 16)
 
 
+def verify_calendar(context, url):
+    page = context.new_page()
+    page.set_viewport_size({"width": 1500, "height": 960})
+    page.on("dialog", lambda d: d.accept())
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.goto(url)
+
+    def reopen(data):
+        page.locator("#project-picker").set_input_files({
+            "name": "calendar.mgcanvas", "mimeType": "application/octet-stream", "buffer": data})
+        expect(page.locator("#status")).to_contain_text("项目已打开")
+
+    def current():
+        result = page.evaluate("""async () => (await mgCanvasTools.callTool('canvas_read',
+            {detail:'full', kind:'calendar'})).structuredContent""")
+        return result["objects"][0]["object"]
+
+    reopen(json.dumps({"format": "mg-canvas.project", "version": 3, "id": "calendar-qa", "objects": []}).encode())
+    page.locator("#table-picker").click()
+    page.locator("#tool-calendar").click()
+    x, y = 235, 160
+    page.mouse.click(x, y)
+    page.get_by_role("button", name="日历", exact=True).first.click()
+    page.locator('[name="calendar-month"]').fill("2024-02")
+    page.locator('[name="calendar-week-start"]').select_option("0")
+    page.locator('[name="calendar-weekends"]').click()
+    page.locator('[name="calendar-accent"]').fill("#507dcf")
+    page.mouse.click(1150, 510)
+    cal = current()
+    assert cal["month"] == "2024-02" and cal["weekStart"] == 0 and not cal["weekends"]
+    assert cal["accent"] == "#507dcf"
+    # Sunday first, February 29 falls on Thursday in row five.
+    day = (x + round(cal["width"] * 4.5 / 7), y + cal["height"] - 56)
+    page.mouse.click(*day)
+    field = page.locator("#calendar-editor textarea")
+    expect(field).to_be_focused()
+    expect(page.locator("#calendar-edit-day")).to_contain_text("2月29日")
+    field.fill("上午评审\n核对名单\n打印桌签")
+    field.press("Escape")
+    entries = {"2024-02-29": "上午评审\n核对名单\n打印桌签"}
+    assert current()["entries"] == entries
+    page.keyboard.press("Control+z")
+    assert not current()["entries"]
+    page.keyboard.press("Control+y")
+    page.mouse.click(x + cal["width"] - 20, y + 24)
+    assert current()["month"] == "2024-03"
+    page.mouse.click(x + cal["width"] - 60, y + 24)
+    page.mouse.click(*day)
+    expect(field).to_have_value(entries["2024-02-29"])
+    field.fill("取消编辑")
+    page.locator("#calendar-editor [data-cancel]").click()
+    assert current()["entries"] == entries
+    page.mouse.click(*day)
+    field.fill("现场复核")
+    page.mouse.click(1150, 510)
+    before = current()
+    assert before["entries"] == {"2024-02-29": "现场复核"}
+    open_header_disclosure(page, "file-history")
+    with page.expect_download() as exported:
+        page.locator("#project-export").click()
+    reopen(exported.value.path().read_bytes())
+    assert current() == before
+    open_header_disclosure(page, "file-history")
+    page.locator("#project-export-png").click()
+    dialog = page.get_by_role("dialog", name="导出画板为 PNG")
+    dialog.get_by_role("combobox", name="导出倍率").select_option("1")
+    with page.expect_download() as png:
+        dialog.get_by_role("button", name="导出…").click()
+    w, h = png_size(png.value.path().read_bytes())
+    assert w >= cal["width"] and h >= cal["height"]
+    page.set_viewport_size({"width": 420, "height": 735})
+    page.locator("#toggle-creation").click()
+    page.locator("#tool-calendar-compact").click()
+    expect(page.locator("#tool-calendar-compact")).to_have_attribute("aria-pressed", "true")
+    assert not errors, errors
+    page.close()
+
+
 def verify_element_notes(context, url):
     page = context.new_page()
     page.on("dialog", lambda dialog: dialog.accept())
@@ -3934,6 +4013,8 @@ def verify_web(browser):
                 verify_object_snap(context, address)
             with browser.new_context(accept_downloads=True, reduced_motion="reduce") as context:
                 verify_element_notes(context, address)
+            with browser.new_context(accept_downloads=True, reduced_motion="reduce") as context:
+                verify_calendar(context, address)
         finally:
             server.terminate()
     with browser.new_context(offline=True, accept_downloads=True) as context:

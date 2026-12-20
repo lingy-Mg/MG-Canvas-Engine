@@ -10,7 +10,7 @@ export type PropertyWidget=
   | {kind:"paint-presets";paint:"fill"|"stroke"|"text";caption:string;prefix:string;colors:readonly (readonly [string,string])[]}
   | {kind:"font";initial:TextFamily}
   | {kind:"switch";name:string;caption:string}
-  | {kind:"input";name:string;label:string;caption?:string;placeholder?:string;className?:string;inputMode?:"numeric";type?:"range"|"date";min?:number|string;max?:number|string}
+  | {kind:"input";name:string;label:string;caption?:string;placeholder?:string;className?:string;inputMode?:"numeric";type?:"range"|"date"|"month";min?:number|string;max?:number|string}
   | {kind:"select";name:string;caption:string;values:readonly (readonly [string,string])[]}
   | {kind:"textarea";name:string;caption:string;maxLength?:number}
   | {kind:"stepper";name:string;caption:string;min:number;max:number}

@@ -209,9 +209,17 @@ export function ToolDock({phoneMenus=false}:{phoneMenus?:boolean}){
           <HeaderGlyph name="sticky"/>
           <span>便签</span>
         </Control>
-        <Control as="button" id="tool-table" className="tool" type="button" title="放置表格" aria-pressed="false">
-          <HeaderGlyph name="table"/>
-          <span>表格</span>
+        <div className="table-tool-group">
+          <Control as="button" id="tool-table" className="tool" type="button" title="放置表格" aria-pressed="false">
+            <HeaderGlyph name="table"/>
+            <span>表格</span>
+          </Control>
+          <button type="button" id="table-picker" popoverTarget="table-options" aria-label="表格与日历" title="表格与日历">
+            <svg aria-hidden="true" viewBox="0 0 16 16"><path d="m4 10 4-4 4 4"/></svg>
+          </button>
+        </div>
+        <Control as="button" id="tool-calendar-compact" className="tool" type="button" title="放置日历" aria-pressed="false">
+          <HeaderGlyph name="calendar"/><span>日历</span>
         </Control>
         <Control as="button" id="tool-interactions" className="tool" type="button" title="控件与联动" aria-haspopup="dialog">
           <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="6"/><circle cx="15" cy="12" r="3" fill="currentColor"/></svg>
@@ -249,6 +257,15 @@ export function ToolDock({phoneMenus=false}:{phoneMenus?:boolean}){
         </Control>
       </div>
     </DockRail>
+    <div id="table-options" popover="auto" role="group" aria-label="放置到画布">
+      <Control as="button" id="place-table" type="button"><HeaderGlyph name="table"/>表格</Control>
+      <Control as="button" id="tool-calendar" type="button"><HeaderGlyph name="calendar"/>日历</Control>
+    </div>
+    <div id="calendar-editor" role="dialog" aria-labelledby="calendar-edit-day" hidden>
+      <h3 id="calendar-edit-day"/>
+      <textarea aria-label="当天日程" placeholder="写下当天安排，每行一条" rows={5}/>
+      <div><output/><button type="button" data-cancel="">取消</button><button type="button" data-save="">完成</button></div>
+    </div>
 </>
   );
 }

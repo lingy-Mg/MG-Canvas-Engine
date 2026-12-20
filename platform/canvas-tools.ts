@@ -50,7 +50,7 @@ const updateFields:ToolSchema={type:"object",properties:{at:point,origin:point,w
   description:"Changed native fields only, e.g. {label}, {at:{x,y}} or {text}. To rewire a connector, set from or to to {kind:'anchor',objectId,portId}. For a mind-map port, use the map as objectId, add topicId, and choose east or west. Use canvas_read detail full to inspect other fields."};
 const group={...stableId,description:"Immediate parent group ID from context. Required for a grouped object."};
 const nativeObject:ToolSchema={type:"object",required:["id","kind"],properties:{id:stableId,
-  kind:choice("shape","connector","text","mindmap","ink","image","attachment","path","table","section")},
+  kind:choice("shape","connector","text","mindmap","ink","image","attachment","path","table","calendar","section")},
   description:"Complete native object. Inspect a similar object with detail:full. Supply a fresh id and preserve required geometry and references."};
 const assetFields={assetId:stableId,base64:{type:"string",description:"Original Base64 without data URL prefix. Desktop arguments are limited to 1 MiB. Use disk file operations for large inputs."}};
 const objectIds:ToolSchema={type:"array",items:stableId,minItems:1,uniqueItems:true};
@@ -127,7 +127,7 @@ const graph=schemaObject({
 },["nodes","edges"]);
 export const outlineFields={map:text(MAX_TOPIC_LENGTH),branch:text(MAX_TOPIC_LENGTH),depth:index,includeIds:{type:"boolean"}};
 export const canvasReadSchema=schemaObject({scope:choice("board","selection","viewport"),ids,...outlineFields,
-  kind:{...choice("shape","connector","text","mindmap","ink","image","attachment","path","table","section","topic","cell","group"),description:"topic, cell and group require detail:context. Read group at board scope for direct members, expanded objectIds and saved lockedIds. Attachment previewFrame checks format and geometry only."},
+  kind:{...choice("shape","connector","text","mindmap","ink","image","attachment","path","table","calendar","section","topic","cell","group"),description:"topic, cell and group require detail:context. Read group at board scope for direct members, expanded objectIds and saved lockedIds. Attachment previewFrame checks format and geometry only."},
   query:text(256),detail:choice("summary","full","context","outline"),offset:index,limit:{type:"integer",minimum:1,maximum:100},
   baseRevision:{...write.baseRevision,description:"Optional exact document revision from the previous page. A changed document returns STALE."},
 });
