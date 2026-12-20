@@ -6,6 +6,7 @@ import {fields,validWork} from "../core/interactions.ts";
 import {enabled,gateValue,commandKind,controlField,controlSource,readField,statusNames} from "./interaction-values.ts";
 import type {Lookup} from "./interaction-values.ts";
 import {address} from "../core/binding-keys.ts";
+import type {TableCell} from "../core/table.ts";
 import {withTreeCell} from "./mindmap-table-data.ts";
 import {withTopicCompletion} from "./mindmap-completion.ts";
 
@@ -66,7 +67,8 @@ function updateTask(task:TaskRecord,v:Values):TaskRecord{
   return result;
 }
 
-function applyValues(item:BoardObject,r:Reference,v:Values,topics?:Record<Id,Topic>):BoardObject{
+type GridDraft={cells:(readonly TableCell[])[];rows:Map<number,TableCell[]>};
+function applyValues(item:BoardObject,r:Reference,v:Values,topics?:Record<Id,Topic>,grids?:Map<Id,GridDraft>):BoardObject{
   const {text,note,fill,stroke,color,value,description,disabled,strike,strokeWidth,...task}=v;
   if([disabled,strike].some(x=>x!==undefined&&x!=="true"&&x!=="false"))fail("布尔值应为 true 或 false");
   if(strokeWidth!==undefined&&(!strokeWidth.trim()||!Number.isFinite(Number(strokeWidth))||Number(strokeWidth)<0))fail("请填写有效线宽");
@@ -75,10 +77,15 @@ function applyValues(item:BoardObject,r:Reference,v:Values,topics?:Record<Id,Top
   for(const paint of [fill,stroke,color])if(paint!==undefined&&!/^#[a-fA-F0-9]{6}$/.test(paint))fail("请用 #RRGGBB 颜色");
   if(r.row!==undefined&&item.kind==="table"){
     const pos=address(item,r)??fail("单元格已删除");
-    const cells=item.cells.slice(),row=cells[pos.row].slice(),cell=row[pos.col];
+    let draft=grids!.get(item.id);
+    if(!draft)grids!.set(item.id,draft={cells:item.cells.slice(),rows:new Map()});
+    const {cells,rows}=draft;
+    let row=rows.get(pos.row);
+    if(!row)rows.set(pos.row,row=cells[pos.row].slice());
+    const cell=row[pos.col];
     row[pos.col]={...cell,...(text!==undefined?{text}:{}),...(color||fill||strike!==undefined?{style:{...cell.style,...struck,...(color&&{color}),...(fill&&{background:fill})}}:{})};
     cells[pos.row]=row;
-    return {...item,cells};
+    return cells===item.cells?item:{...item,cells};
   }
   if(r.topicId&&item.kind==="mindmap"){
     const topic=item.topics[r.topicId];
@@ -145,6 +152,7 @@ export function applyWrites(get:Lookup,writes:readonly Write[]):Map<Id,BoardObje
     entry.v[field]=value;
   }
   const updated=new Map<Id,BoardObject>(),owned=new Map<Id,Record<Id,Topic>>();
+  let grids:Map<Id,GridDraft>|undefined;
   const touched=new Map<Id,Set<Id>>();
   for(const {r,v} of entries.values()){
     const item=get(r.id)!;
@@ -167,7 +175,8 @@ export function applyWrites(get:Lookup,writes:readonly Write[]):Map<Id,BoardObje
     }
     const item=updated.get(r.id)??get(r.id)!;
     if(item.kind==="mindmap"&&!owned.has(item.id))owned.set(item.id,{...item.topics});
-    const result=applyValues(item,r,v,owned.get(r.id));
+    if(item.kind==="table")grids??=new Map();
+    const result=applyValues(item,r,v,owned.get(r.id),grids);
     if(result===item)continue;
     if(result.kind==="mindmap")owned.set(item.id,result.topics as Record<Id,Topic>);
     updated.set(r.id,result);

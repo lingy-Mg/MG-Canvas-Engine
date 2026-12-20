@@ -1,4 +1,5 @@
 import {entries,entryKey,entry,getEntry,topicOf,ownerId} from "../features/interaction-entries.ts";
+import {cellLocation} from "../features/interaction-values.ts";
 import {Dependencies} from "../features/interaction-dependencies.ts";
 import type {Transaction} from "../core/history.ts";
 import type {Interaction,Reference} from "../core/interactions.ts";
@@ -65,7 +66,7 @@ function mount(host:Host){
   function show(body:HTMLElement,plan:Transaction,direct:Write[],other:Write[]){
     const get=lookup(e.doc);
     for(const entries of [direct,other])for(const {target,field,from,to,leaves} of impacts(get,plan,entries)){
-      const name=readField(get,target,"text")?.slice(0,40)||target.topicId||target.id;
+      const name=cellLocation(get,target)||readField(get,target,"text")?.slice(0,40)||target.topicId||target.id;
       const line=el("div",(entries===other?"自动联动 · ":"")+name+" · "+names[field]+"　"+
         (from||"（空）")+" → "+(to||"（空）")+(leaves?" · 影响 "+leaves+" 个末级任务":""),"mi-block");
       body.append(line);

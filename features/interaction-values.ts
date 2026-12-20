@@ -55,7 +55,8 @@ export function readField(get:Lookup,ref:Reference,field:Field):string|undefined
   if(ref.row!==undefined){
     if(item.kind!=="table")return;
     const pos=address(item,ref),cell=pos&&item.cells[pos.row][pos.col];
-    if(cell)return field==="text"?cell.text:field==="strike"?String(!!cell.style?.strike):field==="fill"?cell.style?.background??"":field==="color"?cell.style?.color??"":undefined;
+    if(cell)return field==="text"?cell.text:field==="strike"?String(cell.style?.strike??item.style?.strike??false):
+      field==="fill"?cell.style?.background??item.style?.background??"":field==="color"?cell.style?.color??item.style?.color??"":undefined;
     return;
   }
   const topic=ref.topicId&&item.kind==="mindmap"?item.topics[ref.topicId]:undefined;
@@ -135,4 +136,14 @@ export function enabled(get:Lookup,id:Id,c:Interaction){
   const gate=c.aliases?.gate;
   return (gate?gateValue(get,gate):
     readField(get,controlSource(id,c),controlField(c)))===when;
+}
+
+export function cellLocation(get:Lookup,ref:Reference){
+  if(ref.columnId)return ref.id+" · "+ref.topicId+" / "+ref.columnId;
+  if(ref.row===undefined)return;
+  const table=get(ref.id),pos=table?.kind==="table"&&address(table,ref);
+  if(!pos)return ref.id+" · 已失效";
+  let column="";
+  for(let n=pos.col+1;n;n=Math.floor((n-1)/26))column=String.fromCharCode(65+(n-1)%26)+column;
+  return ref.id+" · "+column+(pos.row+1);
 }

@@ -38,6 +38,7 @@ function compare(distinct:number,readers:number){
     index.changes(table.id,before,after,visit);
     const elapsed=performance.now()-start;
     assert.equal(hits,change==="edit"?readers/distinct:0);
+    assert(lookups<=4,"Unrelated cells should not be read");
     return {elapsed,lookups,hits};
   };
 }

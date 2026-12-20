@@ -1,3 +1,4 @@
+import {cellLocation} from "../features/interaction-values.ts";
 import {entry,entryKey,entries,replaceEntry} from "../features/interaction-entries.ts";
 import {targets,picker} from "./interaction-targets.ts";
 import {allocateId} from "../core/id.ts";
@@ -272,7 +273,7 @@ export function configure(optionsIn:Options){
         const writes=await evaluateScript(config,lookup(doc),id=>!e.isHidden(id)&&!e.isLocked(id),d.signal,!preview);
         if(preview){
           transactionFor(lookup(doc),writes);
-          trial.textContent=writes.map(w=>(w.target.topicId??w.target.id)+" · "+names[w.field]+"　"+
+          trial.textContent=writes.map(w=>(cellLocation(lookup(doc),w.target)??w.target.topicId??w.target.id)+" · "+names[w.field]+"　"+
             (readField(lookup(doc),w.target,w.field)??"").slice(0,80)+" → "+w.value.slice(0,160)).join("\n")||"没有写入";
           return;
         }

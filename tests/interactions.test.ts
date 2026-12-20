@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import {test} from "node:test";
 import {readFileSync} from "node:fs";
 import {changeTreeTableColumn} from "../features/mindmap-table-data.ts";
-import {createTable,cellRange,editTableAxis,pasteCells} from "../features/table.ts";
+import {Dependencies} from "../features/interaction-dependencies.ts";
+import {createTable,cellRange,editTableAxis,pasteCells,formatCells,cellAppearance} from "../features/table.ts";
 import {moveTableBands,sortTableRows} from "../features/table-arrange.ts";
 import {bindCell} from "../core/binding-keys.ts";
 import type {TableObject} from "../core/table.ts";
@@ -23,7 +24,7 @@ import {captureClipboard,decodeClipboard,encodeClipboard,pasteClipboard} from ".
 import {AssetVault} from "../features/image-assets.ts";
 import {setTopicCompletion} from "../features/mindmap.ts";
 import {impacts,applyWrites,effectWrite,choices,controlWrites,lookup,shiftDates,transactionFor,watchRules} from "../features/interaction-edits.ts";
-import {readField} from "../features/interaction-values.ts";
+import {cellLocation,readField} from "../features/interaction-values.ts";
 import {decodeProject,encodeProject} from "../platform/project.ts";
 import {buildScene,hitTest} from "../scene/board.ts";
 import {SceneProjection} from "../scene/projector.ts";
@@ -660,4 +661,34 @@ test("only the first history can consume a checked decoder snapshot without a se
   assert.notEqual(editor(copied).doc,copied);
   assert.throws(()=>editor(Object.freeze({...snapshot,order:[]})));
   assert.throws(()=>editor({...snapshot,objects:{...snapshot.objects,box:{...snapshot.objects.box,width:-1} as BoardObject}}));
+});
+
+test("table readers skip geometry and untouched cells, preserve overrides and follow row identities",()=>{
+  const keys=Array.from({length:30},(_,i)=>i);
+  const grid={...createTable({x:0,y:0}),id:"g",bindingKeys:{rows:keys,cols:keys,next:30},
+    cells:keys.map(()=>keys.map(()=>({text:""})))};
+  const before=formatCells(grid,undefined,{strike:true,color:"#123456",background:"#AABBCC"});
+  const get=()=>before,ref=bindCell(before,0,27),last=bindCell(before,0,29);
+  assert.equal(cellLocation(get,ref),"g · AB1");
+  assert.deepEqual({...scriptInputs(get,{source:ref}).source},{text:"",color:"#123456",fill:"#AABBCC",strike:true});
+  const deps=new Dependencies<string>();
+  for(const field of ["text","color","fill","strike"] as const)deps.track(field,ref,field);
+  deps.track("last",last,"text");
+  const changes=(after:TableObject)=>{
+    const seen:string[]=[];
+    deps.changes("g",get,()=>after,x=>seen.push(x));return seen;
+  };
+  assert.deepEqual(changes({...before,width:900}),[]);
+  assert.deepEqual(changes(moveTableBands(before,"row",cellRange({row:0,col:0}),1)),[]);
+  assert.deepEqual(changes(moveTableBands(before,"col",cellRange({row:0,col:27}),1)),[]);
+  assert.deepEqual(changes(formatCells(before,undefined,{color:"#888888"})),["color"]);
+  const after=applyWrites(get,[write("strike","false",ref),write("text","ok",last)]).get("g") as TableObject;
+  assert.deepEqual(changes(after),["strike","last"]);
+  assert.equal(cellAppearance(after,after.cells[0][27]).strike,false);
+  assert.equal(cellAppearance(before,before.cells[0][27]).strike,true);
+  assert.equal(after.cells[1],before.cells[1]);assert.equal(after.cells[0][29].text,"ok");
+  assert.equal(applyWrites(()=>after,[write("strike","false",ref)]).size,0);
+  assert.deepEqual(changes(editTableAxis(before,"col",27,true)!),["text","color","fill","strike"]);
+  for(const field of ["text","color","fill","strike"] as const)deps.track(field,ref,field,true);
+  deps.track("last",last,"text",true);assert.equal(deps.size,0);
 });

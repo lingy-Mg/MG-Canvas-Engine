@@ -17,10 +17,31 @@ function value(get:Lookup,r:Reference,field:Source){
  * explicit Gantt range depends on the full tree, including its structure. */
 export class Dependencies<T>{
   private sources=new Map<Id,Map<string,Bucket<T>>>();
-  has(id:Id){return this.sources.has(id);}
-  get size(){return this.sources.size;}
+  private grids?:Map<Id,Map<number,Map<number,Bucket<T>[]>>>;
+  has(id:Id){return this.sources.has(id)||!!this.grids?.has(id);}
+  get size(){return this.sources.size+(this.grids?.size??0);}
   track(reader:T,ref:Reference|undefined,field:Source,remove=false){
     if(!ref||ref.lost)return;
+    if(ref.row!==undefined&&field!=="window"){
+      const {id,row,col}=ref;
+      let grid=this.grids?.get(id),line=grid?.get(row),cell=line?.get(col!);
+      let bucket=cell?.find(b=>b.field===field);
+      if(remove){
+        if(!bucket?.readers.delete(reader)||bucket.readers.size)return;
+        cell!.splice(cell!.indexOf(bucket),1);
+        if(!cell!.length)line!.delete(col!);
+        if(!line!.size)grid!.delete(row);
+        if(!grid!.size)this.grids!.delete(id);
+        if(!this.grids!.size)this.grids=undefined;
+        return;
+      }
+      if(!grid)(this.grids??=new Map()).set(id,grid=new Map());
+      if(!line)grid.set(row,line=new Map());
+      if(!cell)line.set(col!,cell=[]);
+      if(!bucket)cell.push(bucket={ref,field,readers:new Set()});
+      bucket.readers.add(reader);
+      return;
+    }
     const key=field==="window"?"window":referenceKey(ref)+"/"+field;
     let rows=this.sources.get(ref.id);
     if(remove){
@@ -35,10 +56,30 @@ export class Dependencies<T>{
     bucket.readers.add(reader);
   }
   changes(id:Id,base:Lookup,get:Lookup,visit:(reader:T)=>void){
-    const rows=this.sources.get(id);
-    if(!rows)return;
+    const rows=this.sources.get(id),grid=this.grids?.get(id);
+    if(!rows&&!grid)return;
     const before=base(id),after=get(id);
     if(before===after)return;
+    if(grid){
+      const a=before?.kind==="table"?before:undefined,b=after?.kind==="table"?after:undefined;
+      const stable=a&&b&&a.style===b.style&&a.bindingKeys?.cols===b.bindingKeys?.cols;
+      if(!stable||a.cells!==b.cells||a.bindingKeys?.rows!==b.bindingKeys?.rows){
+        for(const [r,cols] of grid){
+          const left=stable?a.cells[a.bindingKeys?.rows.indexOf(r)??r]:undefined;
+          const right=stable?b.cells[b.bindingKeys?.rows.indexOf(r)??r]:undefined;
+          if(stable&&left===right)continue;
+          for(const [col,buckets] of cols){
+            if(stable&&left&&right){
+              const c=a.bindingKeys?.cols.indexOf(col)??col;
+              if(left[c]===right[c])continue;
+            }
+            for(const {ref,field,readers} of buckets)
+              if(value(base,ref,field)!==value(get,ref,field))for(const reader of readers)visit(reader);
+          }
+        }
+      }
+    }
+    if(!rows)return;
     const maps=before?.kind==="mindmap"&&after?.kind==="mindmap";
     for(const {ref,field,readers} of rows.values()){
       const topic=ref.topicId;
