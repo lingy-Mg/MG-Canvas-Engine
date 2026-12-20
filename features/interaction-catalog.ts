@@ -35,6 +35,7 @@ export const catalog={
   "map.skin":spec("@主题,外形","设置节点外形"),
   "map.spacing":spec("@主题,间距,缩放?","设置间距和可选缩放"),
   "topic.align":spec("@主题,对齐","节点文字对齐"),
+  "topic.sibling":spec("@主题,偏移","按相对顺序取同级主题","ref"),
   "topic.parent":spec("@主题","取父主题","ref"),
   "topic.child":spec("@主题,序号","按顺序取子主题","ref"),
   "topic.find":spec("@主题,关键词,字段?","从分支中精确查找唯一的标题或备注","ref"),
@@ -73,6 +74,7 @@ export const catalog={
   "link.reconnect":spec("@连线,@起点,@终点","重新连接"),
   "link.arrow":spec("@连线,方向","修改箭头"),
   "link.route":spec("@连线,路线","修改路线"),
+  "element.shift":spec("@元素,dx,dy,@元素?,@元素?,@元素?,@元素?,@元素?,@元素?,@元素?","按偏移量平移 1 至 8 个元素"),
   "element.move":spec("@元素,x,y","移动到世界坐标"),
   "element.resize":spec("@元素,宽,高","调整尺寸"),
   "element.rotate":spec("@元素,角度","设置角度"),
@@ -142,7 +144,7 @@ export const catalog={
   "range.count":spec("@范围,内容?","计数，省略内容时统计非空格","value"),
   "range.unique":spec("@范围,分隔符?","去重并拼接","value"),
   "view.locate":spec("@元素","定位到对象"),
-  "view.select":spec("@元素","选中对象"),
+  "view.select":spec("@元素,@元素?,@元素?,@元素?,@元素?,@元素?,@元素?,@元素?","选中 1 至 8 个元素"),
   "view.outline":spec("@主题","打开大纲"),
   "view.gantt":spec("@任务","打开甘特图")
 } as const;
@@ -152,7 +154,7 @@ export const usesOperations=(code:string)=>/\b[a-zA-Z]\w*\s*\.\s*[a-zA-Z]\w*\s*\
   [...code.matchAll(/\b([a-zA-Z]\w*)\s*\.\s*([a-zA-Z]\w*)\s*\(/g)].some(([,a,b])=>operation(a+"."+b));
 
 export const isCreation=(name:Operation)=>name.endsWith(".create")||name==="map.fromDocument"||name==="document.fromBranch"||name==="card.fromText"||name==="section.wrap"||name==="element.duplicate"||name==="table.append"||name==="column.append";
-export const isQuery=(name:Operation)=>catalog[name].result==="value"||["topic.parent","topic.child","topic.find","table.cell","table.column","table.row","row.cell","range.between","table.find","range.filter","range.fixed","range.pick","range.check"].includes(name);
+export const isQuery=(name:Operation)=>catalog[name].result==="value"||["topic.parent","topic.sibling","topic.child","topic.find","table.cell","table.column","table.row","row.cell","range.between","table.find","range.filter","range.fixed","range.pick","range.check"].includes(name);
 
 /** Both compiler and planner check the same reference contracts. */
 export type Scope="table"|"row"|"col"|"cell"|"range"|"object";

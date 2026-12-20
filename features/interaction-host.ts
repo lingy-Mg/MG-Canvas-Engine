@@ -1,3 +1,5 @@
+import {inkColors} from "./ink-palette.ts";
+
 /** The document can only request a named workbench entry. The platform still
  * owns file pickers, export options, clipboard access and sharing consent. */
 export const hostActions={
@@ -13,6 +15,7 @@ export const hostActions={
   "view.section":["select-section-contents","选择当前区域内的对象"],
   "layout.downstream":["layout-downstream","预览后续节点排列"],
   "timeline.add":["mind-add-time","在所选时间轴新增时间点"],
+  "notes.selection":["tool-element-notes","打开所选元素的备注"],
   "notes.panel":["board-notes","打开画板备注"],
   "tool.text":["tool-text","无底色文字工具"],
   "export.png":["project-export-png","导出 PNG"],
@@ -40,6 +43,10 @@ export const hostActions={
   "tool.link":["tool-connect","连线工具"],
   "tool.path":["tool-path","路径工具"],
   "tool.ink":["tool-ink","手写工具"],
+  "ink.pen":["ink-pen","普通笔"],
+  "ink.thin":["ink-thin","细笔触"],
+  "ink.thick":["ink-thick","粗笔触"],
+  ...Object.fromEntries(inkColors.map(([name,hex])=>["ink."+hex.slice(1),["ink-swatch-"+hex.slice(1),"笔色 · "+name] as const])),
   "tool.map":["tool-mind","脑图工具"],
   "tool.table":["tool-table","表格工具"],
   "tool.section":["tool-section","区域工具"],

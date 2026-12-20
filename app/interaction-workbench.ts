@@ -166,8 +166,9 @@ function mount(host:Host){
                   if(!host.request(action,attachment))report("工作台操作在当前平台不可用，或请先结束正在进行的编辑");
                   return;
                 }
-                for(const {name,ref,range} of staged.views){
-                  if(name==="view.select")e.select(ref.id);
+                for(const {name,ref,range,ids} of staged.views){
+                  if(ids)e.selectObjects(ids);
+                  else if(name==="view.select")e.select(ref.id);
                   else if(name==="view.hide")e.setLayerVisibility([ref.id],false);
                   else if(name==="view.focus")void run(ref.id);
                   else if(name==="view.outline")host.outline(ref);

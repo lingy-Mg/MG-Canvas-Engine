@@ -526,7 +526,9 @@ test("Markdown conversion examples preserve source, format local ranges and reop
   const e=demo();configure(e,example("示例八")+`
 let label = text.create("甲乙丙丁", 10, 20)
 text.style(label, "fontSize", 24)
+text.style(label, "fontDelta", 2)
 let paper = card.fromText(label, 40, 40)
+text.style(paper, "fontDelta", -2)
 card.paper(paper, "transparent")
 text.style(paper, "underline", true)
 let note = document.create("甲乙丙丁", 0, 240)
@@ -630,4 +632,43 @@ test("batch generation distinguishes reusable titles and rejects unrelated bindi
   configure(e,'table.bind(record, task, "status", true)');plan(e).commit();
   configure(e,'table.nodes(record, 400, 200)');
   assert.throws(()=>plan(e),/其他用途/);
+});
+
+test("relative shifts move pinned routes once on both new and reused edges, then select the objects",()=>{
+  const e=demo();
+  configure(e,`let a = shape.create("左", 0, 0)
+let b = shape.create("右", 320, 0)
+let edge = link.create(a, b)
+link.waypoint(edge, 1, 160, 60)
+element.shift(a, 20, 40, b)
+view.select(a, b)`,{retain:"reuse"});
+  const before=e.doc,result=plan(e);result.commit();
+  const after=e.doc,out=after.objects.handover.interaction!.outputs!;
+  const a=after.objects[out.a.id],b=after.objects[out.b.id],edge=after.objects[out.edge.id];
+  assert.ok(a.kind==="shape"&&a.at.x===20&&b.kind==="shape"&&b.at.x===340);
+  assert.ok(edge.kind==="connector");assert.deepEqual(edge.waypoints,[{x:180,y:100}]);
+  assert.deepEqual(result.views[0].ids,[a.id,b.id]);
+  e.undo();assert.equal(e.doc,before);e.redo();assert.equal(e.doc,after);
+  configure(e,"element.shift(left, -20, -40, right)",{aliases:{left:out.a,right:out.b}});
+  assert.throws(()=>plan(e,id=>id!==edge.id),/锁定/);
+  plan(e).commit();
+  const moved=e.doc.objects[edge.id];assert.ok(moved.kind==="connector");
+  assert.deepEqual(moved.waypoints,[{x:160,y:60}]);
+  configure(e,"view.select(source, grid)\nelement.remove(grid)");
+  assert.throws(()=>plan(e),/删除/);
+});
+
+test("topic.sibling respects draft ordering and fails outside the same parent",()=>{
+  const e=demo();
+  configure(e,`let root = map.create("计划", 0, 0)
+let a = topic.create(root, "准备")
+let b = topic.create(root, "交付")
+let first = topic.sibling(b, -1)
+let next = topic.sibling(first, 1)
+task.complete(next)`,{retain:"reuse"});
+  plan(e).commit();
+  const out=e.doc.objects.handover.interaction!.outputs!,map=e.doc.objects[out.root.id];
+  assert.ok(map.kind==="mindmap"&&map.topics[out.b.topicId!].completed&&!map.topics[out.a.topicId!].completed);
+  configure(e,"let prev = topic.sibling(first, -1)",{aliases:{first:out.a}});
+  assert.throws(()=>plan(e),/没有匹配/);
 });

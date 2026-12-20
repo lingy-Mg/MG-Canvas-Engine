@@ -8,7 +8,7 @@ import type {BoardDocument,BoardObject,Connector} from "../core/document.ts";
 import {flowGroupOf,groupUnit} from "../core/flow-groups.ts";
 import type {Transaction} from "../core/history.ts";
 import type {CellLink,Interaction,Reference} from "../core/interactions.ts";
-import {drawingEdit,port,wrapSection} from "./interaction-drawing.ts";
+import {drawingEdit,port,shiftDrawing,wrapSection} from "./interaction-drawing.ts";
 import {shapePreset,newConnector,withFlowNodeLabel,free,DEFAULT_FLOW_ROUTE} from "./flow.ts";
 import {documentEdit,fromDocument,toCard} from "./interaction-document.ts";
 import {newCard} from "./card-content.ts";
@@ -29,7 +29,7 @@ import {TaskLinks} from "./interaction-links.ts";
 import {referenceKey} from "./interaction-dependencies.ts";
 import {catalog,isCreation,isQuery,checkScope} from "./interaction-catalog.ts";
 export type BoardPlanner=(prior:Transaction,operations:readonly unknown[])=>Transaction;
-export type ViewIntent={name:string;ref:Reference;range?:ReturnType<typeof bounds>};
+export type ViewIntent={name:string;ref:Reference;ids?:string[];range?:ReturnType<typeof bounds>};
 export type ScriptPlan={request?:HostRequest;tx:Transaction;generated:CellLink[];writes:Write[];rangeWrites:Write[];details:string[];views:ViewIntent[];units:number;reads:number;fields:number};
 const fail=(msg:string):never=>{throw new Error(msg);};
 const safeNum=(x:CommandArg)=>typeof x==="number"&&Number.isSafeInteger(x)?x:fail("需要整数");
@@ -156,7 +156,8 @@ export function planCommands(doc:BoardDocument,key:string,c:Interaction,program:
     if(name.startsWith("view.")){
       if(name==="view.focus"&&(!item.interaction||!["form","select","radio","multi","text","textarea","number","range","date","dates","variable"].includes(item.interaction.kind)))fail("请选择输入控件");
       if(name==="view.outline"&&!ref.topicId)fail("请选择脑图主题");
-      const intent={ref,name};
+      const intent:ViewIntent={ref,name};
+      if(name==="view.select"&&a.size>1)intent.ids=Array.from({length:a.size},(_,i)=>a.handle(i).ref.id);
       if(name==="view.range")selections.set(intent,first);
       views.push(intent);return;
     }
@@ -291,9 +292,14 @@ export function planCommands(doc:BoardDocument,key:string,c:Interaction,program:
           if(!plan)throw new Error("无法添加主题");
           put(withTopicInput(plan.map,child,a.str(1),true));return {ref:{id,topicId:child}};
         }
-        case "topic.parent":case "topic.child":case "topic.find":{
+        case "topic.parent":case "topic.sibling":case "topic.child":case "topic.find":{
           let hit:string|undefined;
           if(name==="topic.parent")hit=parentIndex(item).get(topicId);
+          else if(name==="topic.sibling"){
+            const parent=parentIndex(item).get(topicId),ids=parent?item.topics[parent].childIds:[];
+            touch(ids.length);
+            hit=ids[ids.indexOf(topicId)+a.num(1)];
+          }
           else if(name==="topic.child")hit=topic.childIds[a.num(1)-1];
           else{
             const field=a.size>2?a.str(2):"text",text=a.str(1);
@@ -353,6 +359,12 @@ export function planCommands(doc:BoardDocument,key:string,c:Interaction,program:
         const routing=a.str(1)==="auto"?(item.from.kind==="anchor"&&item.from.portId?DEFAULT_FLOW_ROUTE:"straight"):route(a.str(1));
         const {portCurve,unedited,...rest}=item;
         if(routing!==item.routing)put({...rest,routing,...(routing==="curve"?{portCurve:true as const}:{})});
+        return;
+      }
+      case "element.shift":{
+        const moved=shiftDrawing(doc,a,access,get,items.values(),touch);
+        units+=Math.max(0,moved.size-1);
+        for(const obj of moved.values())put(obj);
         return;
       }
       case "element.move":{
@@ -480,6 +492,7 @@ export function planCommands(doc:BoardDocument,key:string,c:Interaction,program:
     }
   }
   for(const v of views){
+    if(v.ids)for(const id of v.ids)access({id});
     const item=access(v.ref),selection=selections.get(v);
     if(!selection)continue;
     if(item.kind!=="table")throw new Error("请选择表格区域");

@@ -1,5 +1,5 @@
 import type {BoardObject,CardObject,MindMap} from "../core/document.ts";
-import {isCard,isHexPaint,isTextAlign,validFlowLabelSize} from "../core/document.ts";
+import {flowLabelDefaults,isCard,isHexPaint,isTextAlign,validFlowLabelSize} from "../core/document.ts";
 import {validCardStyle} from "../core/card.ts";
 import {isTextWeight} from "../core/text-style.ts";
 import {allocateId} from "../core/id.ts";
@@ -38,7 +38,13 @@ function editMarkdown(name:Operation,item:CardObject,a:ScriptArgs,budget:Budget)
   return next.source===source?item:fittedCard({...item,label:next.source});
 }
 function textStyle(item:BoardObject,a:ScriptArgs):BoardObject{
-  const prop=a.str(1),value=a.value(2);
+  let prop=a.str(1),value=a.value(2);
+  if(prop==="fontDelta"){
+    const size=isCard(item)?item.content.fontSize:item.kind==="text"?item.fontSize:
+      item.kind==="shape"||item.kind==="connector"?item.labelFontSize??flowLabelDefaults[item.kind].size:undefined;
+    if(size===undefined)throw new Error("对象不支持字号");
+    prop="fontSize";value=size+a.num(2);
+  }
   if(value===null||!["fontSize","fontWeight","fontFamily","italic","strike","underline","align"].includes(prop))
     throw new Error("文字样式属性无效");
   if(isCard(item)){

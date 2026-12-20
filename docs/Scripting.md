@@ -174,14 +174,14 @@ cell.set(record, total)
 | --- | --- |
 | 位置 | 元素按类型提供 `kind`、`x`、`y`、`width`、`height`、`rotation`，表格另有 `rows`、`columns`。坐标为画板世界坐标，旋转用度 |
 | 创建 | `shape.create("说明", x, y, "diamond")` 的形状可省略，支持 rect、diamond、triangle。文字、便签、区域分别用 `text.create("正文", x, y)`、`card.create("正文", x, y)`、`section.create("名称", x, y, 宽, 高)` |
-| 修改 | `element.move(x, 100, 80)` 移到指定位置，`element.resize(x, 200, 60)`、`element.rotate(x, 30)` 调整尺寸和角度，`element.duplicate(x, 40, 60)` 按偏移复制，`element.order(x, "front")` 置顶，back 置底。用 `element.remove(x)` 删除 |
+| 修改 | `element.move(x, 100, 80)` 移到指定位置，`element.resize(x, 200, 60)`、`element.rotate(x, 30)` 调整尺寸和角度，`element.shift(x, 40, 60, y)` 平移 1 至 8 个对象，两端都移动的连线拐点随行。`element.duplicate(x, 40, 60)` 按偏移复制，`element.order(x, "front")` 置顶，back 置底。用 `element.remove(x)` 删除 |
 | 流程与组合 | `link.reconnect(edge, a, b)`、`link.route(edge, "orthogonal")` 支持 straight、orthogonal、curve。用 `group.create(a, b)` 组合，`group.move(team, dx, dy)` 平移，`group.release(team)` 解组，`layout.arrange(a, b, "left")` 左对齐 |
 | 脑图 | `map.create("交付", x, y)` 返回根主题。`topic.create(root, "验收")` 添加子主题，`topic.move(child, parent)` 换父级，加第三个参数 `"before"` 或 `"after"` 可移到目标的同级前后。`topic.side(child, "left")` 切换顶层分支左右，`topic.fold(child, true)` 折叠，`topic.remove(child)` 移除整个分支，`map.layout(root, "right")` 切换布局 |
 | 建表与定位 | `table.create(4, 3, x, y)`、`table.row(grid, 2)`、`table.column(grid, 1)`、`row.cell(row, column)`。用 `table.find(column, "单号")` 按唯一内容找行，重复和缺失都会中止 |
 | 行列 | `table.append(grid)`、`table.insert(grid, 2)`、`column.append(grid)`、`column.insert(grid, 2)` 返回新增行或列。`row.move(row, -1)`、`column.move(col, 1)` 前移或后移，`row.remove(row)`、`column.remove(col)` 删除。用 `table.sort(column, "asc", true)` 升序，desc 降序，默认保留表头。用 `table.fit(grid)` 适应内容 |
 | 区块 | 范围可取整表、一行、一列、一格或两格间的矩形。`range.fill(block, "待办")`、`range.clear(block)` 修改内容，`range.copy(block, start)` 复制到指定表格的粘贴起点，`range.format(block, "color", "#112233")` 修改格式，`style.reset(block)` 恢复继承 |
 | 统计 | `range.sum(block)`、`range.min(block)`、`range.max(block)` 统计数值。`range.count(block)` 统计非空，第二个参数可指定匹配值。`range.unique(block, "、")` 去重后拼接 |
-| 视图 | `view.locate(x)`、`view.select(x)`、`view.outline(topic)`、`view.gantt(task)` 在确认完成后执行，视图本身不写入文档历史 |
+| 视图 | `view.locate(x)`、`view.select(x, y)`（选中 1 至 8 个对象）、`view.outline(topic)`、`view.gantt(task)` 在确认完成后执行，视图本身不写入文档历史 |
 
 ### 表格映射与记录
 
@@ -278,7 +278,7 @@ group.create(a, b, c)
 
 - `group.create`、`layout.arrange` 支持 2 至 8 个元素，`distribute-x`、`distribute-y` 至少需要三个。用 `element.order(a, "forward")` 上移一层，`backward` 下移。用 `element.duplicate(check, 0, 60, true)` 保留简单控件绑定。省略末项只复制外观。脚本、组合动作和复杂映射不能这样复制。
 - `line.create(0, 0, 120, 60, "end")` 创建自由箭头。用 `link.bind(edge, "from", a, "south")`、`link.free(edge, "to", 240, 80)` 或 `link.detach(edge, "from")` 连接、定位或原地分离端点。流程节点使用 north、east、south、west，脑图主题使用 east、west。切换线路保留拐点，`link.unpin(edge, 1)` 去掉第一个，省略编号清空。线型有 solid、dashed、dotted、dashDot，箭头外形有 triangle、open、stealth、diamond。
-- `topic.create(a, "验收", "after")` 添加后一个同级主题，前一个用 before。用 `topic.parent(a)`、`topic.child(root, 1)`、`topic.find(root, "工单号", "note")` 取引用。查找默认精确匹配分支内的标题，找不到或不唯一会停止。用 `branch.layout(a, "right")` 改分支布局，inherit 恢复继承。用 `topic.align(a, "center")` 对齐，`map.theme(root, "mint")`、`map.skin(root, "capsule")`、`map.spacing(root, 24, 1)` 设置整图。
+- `topic.create(a, "验收", "after")` 添加后一个同级主题，前一个用 before。用 `topic.parent(a)`、`topic.sibling(a, 1)`（下一个同级，上一项用 -1）、`topic.child(root, 1)`、`topic.find(root, "工单号", "note")` 取引用。查找默认精确匹配分支内的标题，找不到或不唯一会停止。用 `branch.layout(a, "right")` 改分支布局，inherit 恢复继承。用 `topic.align(a, "center")` 对齐，`map.theme(root, "mint")`、`map.skin(root, "capsule")`、`map.spacing(root, 24, 1)` 设置整图。
 - `node.image(a, pic)` 使用现有图片，省略图片移除配图。用 `image.restore(pic, 0.5)` 恢复原图一半尺寸、`image.ratio(pic, true)` 锁定比例、`image.shadow(pic, false)` 隐藏阴影。
 - `path.vertex(p, 1, 12, 0)` 平移首点，`path.curve(p, 1, true)` 弯曲首段，`path.insert(p, 1, 0.5)` 拆分首段，`path.close(p, true)` 闭合。用 `ink.style(ink, 3, "#1144AA")` 修改笔迹。
 
@@ -295,7 +295,7 @@ let report = document.fromBranch(root, 920, 20)
 ```
 
 - `document.format(doc, "bold", 3, 6)` 切换原文第 3 至 6 个 UTF-16 单元的粗体，首尾都计入，不能切开表情符号的代理对。每次按最新 Markdown 源文定位，省略范围表示全文。可用 bold、italic、strike、paragraph、quote、bullet、number 和 h1 至 h6。用 `document.link(doc, "https://example.org", 3, 6)` 设置链接。脚本不会打开链接。
-- `text.style(label, "fontSize", 18)`、`text.style(label, "fontWeight", 700)` 可用于文字、卡片与流程标签。文字和卡片还支持 fontFamily、italic、align，卡片支持 underline、strike。用 `card.fromText(label, 0, 180)` 复制文字为便签，`card.paper(card, "transparent")` 去掉便签底色。
+- `text.style(label, "fontSize", 18)`、`text.style(label, "fontDelta", -2)`（字号减 2）、`text.style(label, "fontWeight", 700)` 可用于文字、卡片与流程标签。文字和卡片还支持 fontFamily、italic、align，卡片支持 underline、strike。用 `card.fromText(label, 0, 180)` 复制文字为便签，`card.paper(card, "transparent")` 去掉便签底色。
 - 单篇文本上限 12,000 字，文档操作累计处理上限 48,000 字，导入的每个新主题都占用结构操作额度。原文超限时先选择较小的分支。
 - `view.range(block)` 在确认后选中连续的单元格、行或列，按本次批次编辑后的坐标定位。筛选结果不连续时拒绝选中，避免误选中间行。
-- 单独运行 `board.request("file.save")` 保存当前画板。桌面版可用 desktop.open、desktop.saveAs、export.svg、export.pdf、export.pptx，后三项导出脑图。clipboard.cut 剪切选区，clipboard.branch 复制为 Markdown。view.showAll 显示全部图层，view.section 选择当前区域内对象，layout.downstream 打开后续节点排列预览，timeline.add 打开时间点编辑，notes.panel 打开画板备注，tool.text 切换到无底色便签。选区相关操作使用工作台的当前选择。
+- 单独运行 `board.request("file.save")` 保存当前画板。桌面版可用 desktop.open、desktop.saveAs、export.svg、export.pdf、export.pptx，后三项导出脑图。clipboard.cut 剪切选区，clipboard.branch 复制为 Markdown。view.showAll 显示全部图层，view.section 选择当前区域内对象，layout.downstream 打开后续节点排列预览，timeline.add 打开时间点编辑，notes.panel 打开画板备注，notes.selection 打开所选元素的备注，tool.text 切换到无底色便签。手写工具可请求 ink.pen、ink.thin、ink.thick 或工具栏预设颜色，例如 `board.request("ink.e34935")` 选朱红。选区相关操作使用工作台的当前选择。

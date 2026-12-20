@@ -2,6 +2,8 @@ import type {BoardDocument,BoardObject,Connector,Endpoint} from "../core/documen
 import {connectorHeads,connectorPatterns,isImageAsset,isTextAlign} from "../core/document.ts";
 import {boxBounds,PORT_IDS} from "../core/geometry.ts";
 import type {Reference} from "../core/interactions.ts";
+import {incidentConnectorIds} from "../core/history.ts";
+import {moveObjects,planMove} from "../session/transform.ts";
 import {free} from "./flow.ts";
 import {endpointPoint} from "./flow-ports.ts";
 import {withBranchLayout,withMindStyle,withTopicAppearance} from "./mindmap.ts";
@@ -19,6 +21,29 @@ export function port(item:BoardObject,ref:Reference,key:string):Endpoint{
     return {kind:"anchor",objectId:item.id,topicId:ref.topicId,portId};
   if(item.kind!=="shape"||item.content)invalid("请选择流程节点或使用 east、west 的脑图主题");
   return {kind:"anchor",objectId:item.id,portId};
+}
+/** Use the drag planner on the draft and its incident edges only. */
+export function shiftDrawing(doc:BoardDocument,a:ScriptArgs,access:Access,get:(id:string)=>BoardObject|undefined,
+  draft:Iterable<BoardObject>,touch:(n:number)=>void){
+  const objects:Record<string,BoardObject>=Object.create(null),related=new Set<Connector>();
+  function* incident(id:string){
+    for(const key of incidentConnectorIds(doc,id)){
+      touch(1);
+      const edge=get(key);
+      if(edge?.kind==="connector"){objects[key]=edge;yield key;}
+    }
+  }
+  const selected=Array.from({length:a.size-2},(_,i)=>{
+    const ref=a.handle(i?i+2:0).ref,item=access(ref);
+    if(ref.topicId&&(item.kind!=="mindmap"||item.rootId!==ref.topicId))invalid("请对元素本身操作");
+    objects[item.id]=item;
+    if(item.kind==="connector")related.add(item);
+    for(const key of incident(item.id))related.add(objects[key] as Connector);
+    return item.id;
+  });
+  for(const item of draft)if(item.kind==="connector")related.add(item);
+  const plan=planMove({...doc,objects},selected,related,undefined,[],incident);
+  return moveObjects(plan,{x:a.coord(1),y:a.coord(2)});
 }
 export function wrapSection(a:ScriptArgs,access:Access){
   const boxes=Array.from({length:a.size-1},(_,i)=>{

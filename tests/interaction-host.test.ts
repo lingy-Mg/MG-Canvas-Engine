@@ -31,9 +31,13 @@ test("deferred host only forwards named, available workbench requests",()=>{
   assert.equal(host.request("mind-export-pdf"),false);
   assert.ok(host.request("tool-text"));
   assert.ok(host.request("copy"));
+  assert.ok(host.request("ink-pen"));
+  assert.ok(host.request("ink-swatch-e34935"));
+  assert.equal(host.request("ink-swatch-deadbe"),false);
+  assert.ok(host.request("tool-element-notes"));
   source.blocked=()=>true;
   assert.equal(host.request("save"),false);
-  assert.deepEqual(events,["mind-export-svg","text","copy"]);
+  assert.deepEqual(events,["mind-export-svg","text","copy","ink-pen","ink-swatch-e34935","tool-element-notes"]);
 });
 test("host locates the right table and adds a timeline point using a normal edit",()=>{
   const {host,editor}=fixture();
