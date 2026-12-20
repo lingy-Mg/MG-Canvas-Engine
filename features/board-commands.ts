@@ -10,6 +10,8 @@ import { planFlowLayout } from "./flow-layout.ts";
 import { arrangeCommands, isArrangeCommand, planArrange } from "./arrange.ts";
 import { newMindDraft, planTopicAddition, planTopicDeletion, planTopicMove, topSide, withBranchSide, withMindLayout, withTopicInput, withTopicRows } from "./mindmap.ts";
 import {markdownOutline} from "./mindmap-markdown.ts";
+import {resolveDependencies} from "./gantt.ts";
+import {withSchedule} from "./mindmap-schedule.ts";
 import {withTopicCompletion} from "./mindmap-completion.ts";
 import {minimumCardWidth,newCard} from "./card-content.ts";
 import {planCanvasFlow} from "./canvas-flow-plan.ts";
@@ -63,6 +65,7 @@ function keys(input: Record<string, unknown>, allowed: string[]) {
 const structureFields = {
   addTopic:["id","topicId","relation","newId","text","group"], deleteTopic:["id","topicId","group"],
   setMapLayout:["id","layout","group"], setBranchSide:["id","topicId","side","group"],
+  resolveTopicDependencies:["id","preview","group"],
   setTopicCompletion:["id","topicId","completed","group"],
   addDownstream:["id","nodeId","connectorId","group"],
 };
@@ -103,6 +106,17 @@ function planStructure(editor:EditorSession,doc:BoardDocument,name:StructureOper
     if(!next)reject("INVALID","Expected a mind map layout: "+MIND_LAYOUTS.join(", "));
     if(next!==item)put(next);
     return {id,layout:next.layout,changed:next!==item};
+  }
+  if(name==="resolveTopicDependencies"){
+    if(typeof op.preview!=="boolean")reject("INVALID","Expected preview to be true or false");
+    const dates=resolveDependencies(item),changes=[];
+    for(const [topicId,after] of dates){
+      const {date,endDate}=item.topics[topicId];
+      changes.push({topicId,before:{date,endDate},after});
+      if(changes.length===100)break;
+    }
+    if(!op.preview&&dates.size)put(withSchedule(item,dates)!);
+    return {id,preview:op.preview,changed:!op.preview&&dates.size>0,count:dates.size,changes,truncated:dates.size>changes.length};
   }
   const topicId=string(op.topicId,"topicId");
   if(!Object.hasOwn(item.topics,topicId))reject("NOT_FOUND","Unknown topic in this map: " + topicId);
@@ -153,7 +167,7 @@ export const contentOperationDetails={
     example:{op:"transformGroup",groupId:"media",scale:1.25,degrees:15,dx:40,dy:0}},
   addImage:{required:["assetId","base64","value"],limits:"Raw Base64, no data URL. Use a complete image or regular shape with the same assetId. GIF, animated WebP and AVIF retain original bytes. Max 8 MiB and 24 MP per image, 48 MiB total assets."},
   addAttachment:{required:["assetId","base64","value"],limits:"Raw Base64. value requires id, kind:attachment, matching assetId, at and name including extension. Omit width, height and rotation for workbench defaults. Max 48 MiB total assets."},
-  topic:{required:["id","topicId","fields"],optional:["group"],limits:"Supply the immediate group of a grouped map. Use date YYYY-MM-DD and optional endDate >= date. Use endDate:null for a milestone or date:null to clear both. Use note:null to remove a note. Nested fields replace the entire previous field."},
+  topic:{required:["id","topicId","fields"],optional:["group"],limits:"Supply the immediate group of a grouped map. Use date YYYY-MM-DD and optional endDate >= date. Use endDate:null for a milestone or date:null to clear both. Use note:null to remove a note. task:{owner (1-64 characters),progress (1-99),predecessors (1-100 distinct IDs, same map, acyclic)} replaces task details. Keys optional, task:null clears details. Use setTopicCompletion for 100% or reopening. Nested fields replace the entire previous field."},
   setGroupLocked:{required:["groupId","locked"],limits:"Submit alone. Set saved locks on every current descendant object including implicit internal connectors. Unlock only with explicit authorization.",
     example:{op:"setGroupLocked",groupId:"media",locked:true}},
   setLocked:{required:["ids","locked"],limits:"One operation per batch. Explicit object IDs only. Saved in the project, independent of temporary session locks.",
@@ -163,6 +177,10 @@ export const contentOperationDetails={
   card:{required:["id","kind","x","y","text"],optional:["width","fill"],kind:["sticky","markdown"],
     limits:"Top-left integer world coordinates. Width >= 84 for sticky or 160 for markdown. Height fits content. Use #RRGGBB or transparent (sticky only).",
     example:{op:"card",id:"reference",kind:"sticky",x:0,y:0,fill:"transparent",text:"https://example.org"}},
+  resolveTopicDependencies:{required:["id","preview"],optional:["group"],
+    limits:"Whole map, including folded branches. Delay unfinished dated tasks until after all dated predecessors finish, retaining inclusive durations. preview:true reports only this operation, preview:false applies. Other batch edits still apply.",
+    result:"count is all shifts. changes reports up to 100 topicId, before, after entries. Check truncated.",
+    example:{op:"resolveTopicDependencies",id:"map",preview:true}},
   setTopicCompletion:{required:["id","topicId","completed"],optional:["group"],
     limits:"Set a leaf, an entire branch including folded descendants, or the whole map at its root. Read effective completed via context.",
     example:{op:"setTopicCompletion",id:"map",topicId:"task",completed:true}},
@@ -440,6 +458,7 @@ function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boole
         if(fields.endDate===undefined)delete topic.endDate;
       }
       if(fields.endDate===null)delete topic.endDate;
+      if(fields.task===null)delete topic.task;
       if(fields.note===null)delete topic.note;
       put({...current, topics:{...current.topics, [topicId]:topic as Topic}});
     } else {

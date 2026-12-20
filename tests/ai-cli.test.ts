@@ -30,6 +30,26 @@ function run(args:string[],expected=0,input?:object) {
 const update=(label:string)=>({op:"update",id:"flow-submit",fields:{label}});
 const topic=(text:string)=>({op:"topic",id:"mind-booking",topicId:"topic-root",fields:{text}});
 const batch=(revision:string,operations:unknown[],operationId="first")=>({baseRevision:revision,operationId,operations});
+test("disk Gantt dependency preview is read-only and confirmed shifts share UI rules and preserve encoding",t=>{
+  const file=join(temp(t),"opening.mgcanvas"),apply=["apply","--file",file,"--batch","-"];
+  writeFileSync(file,fixture("Gantt-Opening"));
+  const start=run(["inspect","--file",file,"--id","opening"]);
+  const shift={op:"resolveTopicDependencies",id:"opening"};
+  const move={op:"topic",id:"opening",topicId:"shelves",fields:{date:"2026-12-21",endDate:"2026-12-27"}};
+  const updated=run(apply,0,batch(start.revision,[move])),before=readFileSync(file);
+  const preview=run(apply,0,batch(updated.revision,[{...shift,preview:true}],"preview"));
+  assert(!preview.changed);assert.equal(preview.revision,updated.revision);
+  assert.equal(preview.results[0].count,4);assert.equal(preview.results[0].changes.at(-1).after.date,"2027-01-05");
+  const overflow={...move,fields:{date:"9999-12-31",endDate:null}};
+  run(apply,2,batch(updated.revision,[overflow,{...shift,preview:false}],"overflow"));
+  assert.deepEqual(readFileSync(file),before);
+  const saved=run(apply,0,batch(updated.revision,[{...shift,preview:false}],"confirm"));
+  assert(saved.changed);assert.deepEqual(saved.results[0].changes,preview.results[0].changes);
+  const reopened=decodeProject(readFileSync(file,"utf8")),map=reopened.document.objects.opening;
+  assert.equal(reopened.encoding,"editable");
+  assert(map.kind==="mindmap"&&map.topics.open.date==="2027-01-05"&&map.topics.shelves.task?.progress===35);
+});
+
 test("disk commands build a mixed board from Markdown and Mermaid and keep a failed edit atomic",t=>{
   const file=join(temp(t),"mixed.mgcanvas"),start=run(["new","--out",file]);
   const ops=[{op:"mindmap",id:"ideas",x:0,y:0,markdown:"# 交付\n\n- 编制\n  - 验收"},

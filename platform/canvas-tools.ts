@@ -1,3 +1,4 @@
+import {MAX_OWNER_LENGTH,MAX_PREDECESSORS} from "../core/topic-task.ts";
 import {MAX_CELL_TEXT} from "../core/table.ts";
 import {MIND_LAYOUTS,MAX_ELEMENT_NOTE} from "../core/document.ts";
 import {MAX_CARD_TEXT} from "../core/card.ts";
@@ -82,6 +83,8 @@ const editOperation:ToolSchema={oneOf:[
   op("moveTopic",{id:stableId,topicId:stableId,group,targetId:stableId,place:choice("child","before","after"),side:choice("left","right")},["id","topicId","targetId","place"]),
   op("setMapLayout",{id:stableId,group,layout:choice(...MIND_LAYOUTS)},["id","layout"]),
   op("setBranchSide",{id:stableId,topicId:stableId,group,side:choice("left","right")},["id","topicId","side"]),
+  op("resolveTopicDependencies",{id:stableId,group,preview:{type:"boolean",
+    description:"True only reports shifts for this operation. False delays all unfinished dated tasks in this map past dated predecessors, retaining durations. Other batch edits still apply. Up to 100 shifts returned."}},["id","preview"]),
   op("setTopicCompletion",{id:stableId,topicId:stableId,group,completed:{type:"boolean",
     description:"Complete (true) or reopen (false) the entire branch including folded descendants. Root affects the whole map."}},["id","topicId","completed"]),
   op("node",{...nodeFields,x:integer,y:integer},["id","x","y"]),
@@ -90,6 +93,9 @@ const editOperation:ToolSchema={oneOf:[
   op("remove",{id:stableId,group},["id"]),
   op("topic",{id:stableId,topicId:stableId,group,fields:schemaObject({text:text(MAX_TOPIC_LENGTH),collapsed:{type:"boolean"},
     appearance:{type:"object"},branchStructure:{type:"object"},structureData:{type:"object"},note,
+    task:{...schemaObject({owner:{...text(MAX_OWNER_LENGTH),minLength:1},progress:{type:"integer",minimum:1,maximum:99},
+      predecessors:{...ids,maxItems:MAX_PREDECESSORS}}),type:["object","null"],
+      description:"Replace task details, or null to remove them. Predecessor IDs must be acyclic in this map. Leaf progress defaults to 0. Use setTopicCompletion for 100% or reopening."},
     date:{type:["string","null"],pattern:"^[0-9]{4}-[0-9]{2}-[0-9]{2}$",description:"Start date or null to clear both dates."},
     endDate:{type:["string","null"],pattern:"^[0-9]{4}-[0-9]{2}-[0-9]{2}$",description:"Inclusive end date on or after date. Null restores a milestone."}})},["id","topicId","fields"]),
   op("cell",{id:stableId,group,row:index,col:index,text:text(MAX_CELL_TEXT)},["id","row","col","text"]),
@@ -116,10 +122,10 @@ const reviewFields={
 };
 const operations={type:"array",minItems:1,maxItems:1000,items:editOperation} satisfies ToolSchema;
 export const canvasToolDefinitions=[
-  {name:"canvas_read",description:"Use detail:outline for a board directory or Markdown tree. Set map and optional branch by exact title or ID, depth relative to that root, includeIds for editing. Default map depth is one, branch depth is unlimited. Page using nextOffset and baseRevision. Use detail:context to search topics (effective completed, date, hasNote), endpoints or cells; full returns up to ten native objects.",
+  {name:"canvas_read",description:"Use detail:outline for a board directory or Markdown tree. Set map and optional branch by exact title or ID, depth relative to that root, includeIds for editing. Default map depth is one, branch depth is unlimited. Page using nextOffset and baseRevision. Use detail:context to search topics (effective completed, date, endDate, task, hasNote), endpoints or cells; full returns up to ten native objects.",
     inputSchema:canvasReadSchema,
     annotations:{readOnlyHint:true}},
-  {name:"canvas_edit",description:"Atomically edit by stable ID. Create cards, nodes, edges, maps and native objects. Import small images and attachments by Base64. Edit topics, dates, notes, cells and layouts. Arrange, group or lock objects. Supply the immediate group for member edits. Submit setLocked or setGroupLocked alone. One successful batch is one undo step.",
+  {name:"canvas_edit",description:"Atomically edit by stable ID. Create cards, nodes, edges, maps and native objects. Import small images and attachments by Base64. Edit topics, dates, notes, cells and layouts. Preview or apply Gantt dependency shifts. Arrange, group or lock objects. Supply the immediate group for member edits. Submit setLocked or setGroupLocked alone. One successful batch is one undo step.",
     inputSchema:schemaObject({...write,label:text(160),operations},["baseRevision","operationId","operations"])},
   {name:"canvas_draw_flow",description:"Add a laid-out flowchart in one undo step. Supply exactly one of graph (unused document IDs and optional groups) or mermaid (local IDs; one level of subgraph). Returns editable node/edge ID maps and groups with actual id, titleId and nodeIds.",
     inputSchema:schemaObject({...write,graph,mermaid:text(100000),origin:point},["baseRevision","operationId"])},

@@ -16,6 +16,7 @@ import type {TableObject} from "./table.ts";
 import type {TextFace,TextPaint,TextWeight} from "./text-style.ts";
 import {SECTION_COLORS,SECTION_DESCRIPTION_LIMIT,SECTION_MAX_SIZE,SECTION_MIN,SECTION_TITLE_LIMIT} from "./section.ts";
 import type {SectionObject} from "./section.ts";
+import {taskOrder,validTask,type TopicTask} from "./topic-task.ts";
 
 export type Id = string;
 export const TOPIC_PORT_IDS = ["east", "west"] as const;
@@ -74,7 +75,7 @@ export const DEFAULT_CONNECTOR_STROKE=1.65;
 export const MAX_CONNECTOR_STROKE=64;
 export const MIN_TOPIC_WIDTH=52, MAX_TOPIC_WIDTH=196, MAX_TOPIC_STROKE=8;
 export type TopicAppearance = Readonly<{fill?:string;textColor?:string;align?:TextObject["align"];stroke?:string;strokeWidth?:number;width?:number}>;
-export type Topic = ElementNote & Readonly<{ id: Id; text: string; childIds: readonly Id[]; collapsed: boolean; side?: "left" | "right"; appearance?:TopicAppearance; completed?:boolean; date?:string; endDate?:string; structureData?:MindStructureData; branchStructure?:MindBranchStructure }>;
+export type Topic = ElementNote & Readonly<{ id: Id; text: string; childIds: readonly Id[]; collapsed: boolean; side?: "left" | "right"; appearance?:TopicAppearance; completed?:boolean; date?:string; endDate?:string; task?:TopicTask; structureData?:MindStructureData; branchStructure?:MindBranchStructure }>;
 export type MindSkin="rounded"|"square"|"capsule";
 export const DIRECTIONAL_MIND_LAYOUTS=["left","right","balanced"] as const;
 export const STRUCTURED_MIND_LAYOUTS=["tree","logic","org","bracket","tree-table","grid","fishbone","timeline","matrix"] as const;
@@ -520,17 +521,23 @@ function validateTree(map: RecordValue, path: string, add: (path: string, msg: s
   const root=topics[rootId];
   if(map.branchColors!==undefined&&(!isRecord(root)||!Array.isArray(root.childIds)||!isBranchColors(map.branchColors,root.childIds.length)))
     add(path+".branchColors","invalid branch palette assignments");
+  let checkTasks=false,validTopics=true;
   const children = new Map<Id, readonly Id[]>();
   const parent = new Map<Id, Id>();
   for (const [id, info] of Object.entries(topics)) {
     const topicPath = path + ".topics." + id;
     if (!isId(id) || !isRecord(info) || info.id !== id || typeof info.text !== "string" || !Array.isArray(info.childIds) || typeof info.collapsed !== "boolean") {
-      add(topicPath, "invalid topic");
+      add(topicPath, "invalid topic");validTopics=false;
       continue;
     }
-    reportUnknownFields(info,["id","text","childIds","collapsed","side","appearance","completed","date","endDate","structureData","branchStructure","note"],topicPath,add);
+    reportUnknownFields(info,["id","text","childIds","collapsed","side","appearance","completed","date","endDate","task","structureData","branchStructure","note"],topicPath,add);
     if ("appearance" in info && !isTopicAppearance(info.appearance)) add(topicPath+".appearance", "invalid topic appearance");
     if ("completed" in info && typeof info.completed !== "boolean") add(topicPath+".completed", "invalid topic completion");
+    if ("task" in info) {
+      if(!validTask(info.task)||info.task.progress!==undefined&&info.completed===true){
+        add(topicPath+".task","invalid task data");validTopics=false;
+      }else if(info.task.predecessors)checkTasks=true;
+    }
     if ("date" in info && calendarDay(info.date)===undefined) add(topicPath+".date", "invalid topic date");
     if ("endDate" in info && (info.endDate===undefined||!validDateRange(info.date,info.endDate))) add(topicPath+".endDate", "invalid topic end date");
     if ("structureData" in info && !isMindStructureData(info.structureData)) add(topicPath+".structureData", "invalid topic structure data");
@@ -547,6 +554,7 @@ function validateTree(map: RecordValue, path: string, add: (path: string, msg: s
     }
     children.set(id, validKids);
   }
+  if(checkTasks&&validTopics&&!taskOrder(topics as Record<Id,Topic>))add(path+".topics","missing or cyclic task predecessor");
   // Iterative DFS detects cycles even in malformed disconnected components.
   const visited = new Set<Id>();
   const active = new Set<Id>();

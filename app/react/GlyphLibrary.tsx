@@ -10,6 +10,7 @@ export function GlyphLibrary(){
   <symbol id="glyph-people" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.4"/><path d="M2.5 19.5V18a6.5 5 0 0 1 13 0v1.5M16 4.8a3.4 3.4 0 0 1 0 6.4m2 2.4q3.5 1.1 3.5 5.7"/></symbol>
   <symbol id="glyph-file" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></symbol>
   <symbol id="glyph-history" viewBox="0 0 24 24"><path d="M3 5v5h5M3 10a9 9 0 1 1 2 8M12 7v5l3 2"/></symbol>
+  <symbol id="glyph-gantt" viewBox="0 0 24 24"><path d="M3 3v18h18M7 6h7m-4 5h10m-6 5h4" strokeWidth="2.5"/></symbol>
   <symbol id="glyph-calendar" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18M7 14h4m2 3h4"/></symbol>
   <symbol id="glyph-upload" viewBox="0 0 24 24"><path d="M12 16V3m-4 4 4-4 4 4M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></symbol>
   <symbol id="glyph-import" viewBox="0 0 24 24"><path d="M12 3v13m-4-4 4 4 4-4M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></symbol>

@@ -22,7 +22,7 @@
 | 单个对象 | `create` 的 `value` 用完整原生字段。`update` 的 `fields` 只传改动项，嵌套字段整体替换。`remove` 删除前查关联线，磁盘同批解除或改绑端点，实时工具会自动处理脱离。改组内对象、主题、单元格时传直接父组 `group`。先完成成员编辑再改组，或改组后重读 |
 | 标题、便签、网址、Markdown、公式 | `card` 按内容计算高度。`sticky` 放明文网址，可单击复制、Ctrl 单击打开。`markdown` 用 `$…$` 或独立两行 `$$` 包围公式。改正文用 `fields.label`。独立 `text` 对象用 `fields.text`。查看[示例与公式设置](project.md#混合画板) |
 | 流程与连线 | `addDownstream` 自动找空位创建下一节点和线。`layoutFlow` 重排相连节点并保留手动折点。实时 `edge` 接两个形状 ID。连接脑图主题、普通对象或自由点用原生 `connector`。参见[端点和样式](flow.md#端点和样式) |
-| 脑图与时间轴 | `mindmap` 从 Markdown 建树。`addTopic` 创建子项或同级，`moveTopic` 在同一棵树移动，`deleteTopic` 删除非根分支。`topic` 改文字、折叠、外观、日期、备注或子树结构。`setMapLayout` 改整图，`setBranchSide` 改一级分支左右侧。`setTopicCompletion` 影响整支，含折叠后代。[结构、日期与进度](mindmap.md) |
+| 脑图、甘特图与时间轴 | `mindmap` 从 Markdown 建树。`addTopic` 创建子项或同级，`moveTopic` 在同一棵树移动，`deleteTopic` 删除非根分支。`topic` 改文字、折叠、外观、日期、甘特图任务信息（`fields.task`）、备注或子树结构。`setMapLayout` 改整图，`setBranchSide` 改一级分支左右侧。`resolveTopicDependencies` 预览或按依赖顺延。`setTopicCompletion` 影响整支，含折叠后代。[结构、日期与进度](mindmap.md) |
 | 文件和图片 | `image` 保留原图，普通 `shape.assetId` 把图放到节点里，`attachment` 提供原件下载。`inspect --kind attachment` 核对 `previewFrame`，`verify` 查 `animatedAssetIds`。[原件和文件框](media-groups.md) |
 | 局部编组与保护 | `groupObjects` 组合同级对象或子组，`ungroup` 只解散一层，`transformGroup` 移动、等比缩放或旋转。`groups` 会覆盖全部组。`setLocked` 传对象 ID。新版 `setGroupLocked` 传 `groupId` 直接处理整组。两者均须单独成批。用 `context` 的 `kind:"group"` 查 `members`、`objectIds` 和 `lockedIds` |
 | 对齐、间距、层级 | `arrange` 的 `command` 可取 `left/center/right/top/middle/bottom`。`distribute-x/distribute-y` 默认固定首尾、至少三个单位。给 `gap:32` 则固定第一个，两个起即可。`front/back/forward/backward` 置顶、置底、上移、下移。`order` 替换整板自底向上的对象 ID 列表。`theme` 只改工程主题标识 |

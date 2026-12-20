@@ -37,6 +37,9 @@ function mindMapSection(map:MindMap,title:string){
     // Very deep trees can exhaust a Markdown parser's stack or repeat huge amounts of indentation.
     if(parentId!==null&&depth>maxListIndent+1)details.push("上级主题："+inline(labels.get(parentId)!));
     if(topic.date)details.push(topic.endDate?topic.date+" 至 "+topic.endDate:topic.date);
+    if(topic.task?.owner)details.push("负责人 "+inline(topic.task.owner));
+    if(topic.task?.progress&&!topic.childIds.length)details.push(topic.task.progress+"%");
+    if(topic.task?.predecessors)details.push("前置 "+topic.task.predecessors.map(id=>inline(labels.get(id)!)).join("、"));
     if(data?.columns?.length)details.push("列："+data.columns.map(column=>inline(column.title)).join("、"));
     if(data?.rows?.length)details.push("行："+data.rows.map(row=>inline(row.title)).join("、"));
     const row=data?.rowId&&matrixRows[depth]?.find(row=>row.id===data.rowId);

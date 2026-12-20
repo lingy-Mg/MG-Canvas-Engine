@@ -40,11 +40,16 @@ python -X utf8 $tool verify review.mgcanvas
 | --- | --- |
 | 添加网址便签、无底色文字或公式文档 | `card` 指定 `id, kind, x, y, text`。便签用 `sticky`，需要无底色再加 `fill:"transparent"`。文档用 `markdown`。两者均存为原生矩形，正文在 `label`，回执给出实际宽高。 |
 | 设置主题日期与备注 | `topic.fields.date` 用 YYYY-MM-DD，可同时设不早于起点的 `endDate`。用 `endDate:null` 改为里程碑，`date:null` 清除起止日期。`note` 是非空纯文本，`note:null` 清除备注。按 ID 取整图可读到备注全文。 |
+| 设置甘特图任务 | `topic.fields.task` 整体替换负责人、部分进度和前置 ID。例 `{"op":"topic","id":"opening","topicId":"shelves","fields":{"task":{"owner":"周然","progress":35,"predecessors":["approve"]}}}`。用 `task:null` 移除这些信息，日期与完成状态保留。[字段约束](Project-Format.md) · [示例工程](fixtures/Gantt-Opening.mgcanvas) |
 | 完成或重开分支 | `setTopicCompletion` 指定脑图 `id`、主题 `topicId` 和布尔值 `completed`，范围含折叠后代。根主题会影响整张脑图。用 `inspect --kind topic` 或 `canvas_read` 的 `detail:"context",kind:"topic"` 查看汇总后的完成状态、日期及备注标记。 |
 
 工作台默认显示 LaTeX 源文，在「设置 → 创作与输入 → LaTeX 公式」开启排版并勾选扩展包。实时 MCP 沿用当前窗口的设置。磁盘批次和独立 CLI 的 PNG 渲染沿用基础命令和 `ams`，不会读取工作台偏好。需要其他扩展的排版效果时，在开启相应扩展的工作台导出。
 
 ### 修改已有画板
+
+磁盘与实时 MCP 使用同一套任务字段，读取 `inspect --kind topic` 或 `canvas_read` 的 `detail:"context",kind:"topic"` 获取 `task`。完成和重开会清除叶子的部分进度。修改日期不会自动移动后续任务。甘特图 SVG 和 CSV 导出为界面操作。
+
+磁盘 `apply` 和实时 `canvas_edit` 都能按依赖顺延。先单独提交 `[{"op":"resolveTopicDependencies","id":"opening","preview":true}]` 看整图预览。确认后在相同修订下换新操作 ID 提交 `preview:false`。布尔字段 `preview` 必填，只控制本项操作，同一批次中先前的编辑会参与计算并照常提交。工期含首尾，未完成且有日期的后项最早从已排期前置全部结束的次日开始。折叠分支参与计算，缺日期的前置不约束起点。回执 `count` 为顺延总数，`changes` 最多列出前 100 个主题的 `topicId`、`before` 和 `after`。若 `truncated` 为真，提交后分页回读完整结果。
 
 修改时用 `inspect` 返回的 `revision` 和 ID 执行 `apply <工程> --rev <修订> --ops <操作数组.json>`。原生等效入口有 `mgcanvas.exe disk-tools`、`new --out`、`read --file`、`apply --file ... --batch ...` 和 `verify --file`，可在工作台关闭时运行。完整批次包含 `baseRevision`、`operationId` 和 `operations`。磁盘读取默认返回整板目录，`--args-file` 或 `--stdin` 可传 `{"detail":"outline","map":"后端程序","branch":"管理员密码","includeIds":true}`。定向查找用 `context`，已知 ID 时用 `{"detail":"full","ids":["对象ID"]}`。磁盘和实时窗口分别使用自身的修订。磁盘的 `apply` 在原子替换文件前再次核对修订，已有文件保持原始编码。
 

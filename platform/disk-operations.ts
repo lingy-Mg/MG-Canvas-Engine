@@ -50,7 +50,7 @@ const examples={
   mindmap:{id:"map",rootId:"root",layout:"timeline",x:0,y:0,markdown:"# 交付排期"},
   flowchart:{origin:{x:800,y:0},mermaid:"flowchart LR\nA[准备] --> B[验收]"},
   addTopic:{id:"map",topicId:"root",relation:"child",newId:"task",text:"验收"},
-  topic:{id:"map",topicId:"task",fields:{date:"2026-12-20",endDate:"2026-12-24",note:"核对原件"}},
+  topic:{id:"map",topicId:"task",fields:{date:"2026-12-20",endDate:"2026-12-24",task:{owner:"小林",progress:40},note:"核对原件"}},
   moveTopic:{id:"map",topicId:"task",targetId:"prep",place:"after"},
   deleteTopic:{id:"map",topicId:"task"},
   setMapLayout:{id:"map",layout:"timeline"},

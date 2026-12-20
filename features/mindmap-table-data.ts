@@ -1,4 +1,5 @@
 import type {Id,MindMap,Topic} from "../core/document.ts";
+import {prunePredecessors} from "./topic-task.ts";
 import {allocateId} from "../core/id.ts";
 import {MAX_MIND_DIMENSION_TITLE,MAX_MIND_TABLE_COLUMNS,validDimensionTitle,validMindCellValue} from "../core/mind-structure.ts";
 import type {MindDimension,MindStructureData} from "../core/mind-structure.ts";
@@ -177,5 +178,6 @@ export function changeMatrixRow(input:MindMap,rootId:Id,action:"add"|"rename"|"u
       delete topics[item];
     }
   }
+  prunePredecessors(topics);
   return {...map,topics};
 }

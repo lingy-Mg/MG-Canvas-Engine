@@ -1,4 +1,5 @@
 import { assertDocument, contentVersion, freezeData, objectAssetId, organization } from "../core/document.ts";
+import {remapPredecessors} from "./topic-task.ts";
 import {groupUnit,selectionGroupOf} from "../core/flow-groups.ts";
 import {getMap,planTopicPaste,selectedTopicTrees,withoutSelectedTopics} from "./mindmap.ts";
 import type {TopicRef} from "./mindmap.ts";
@@ -172,7 +173,7 @@ function remapObject(item:BoardObject,id:Id,objects:ReadonlyMap<Id,Id>,assets:Re
     const topics:Record<Id,Topic>=Object.create(null);
     for(const topic of Object.values(item.topics)){
       const id=topicIds.get(topic.id)!;
-      topics[id]={...topic,id,childIds:topic.childIds.map(child=>topicIds.get(child)!)};
+      topics[id]={...remapPredecessors(topic,topicIds),id,childIds:topic.childIds.map(child=>topicIds.get(child)!)};
     }
     return {...item,id,origin:shift(item.origin,delta),rootId:topicIds.get(item.rootId)!,topics};
   }

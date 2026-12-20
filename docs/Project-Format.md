@@ -105,4 +105,14 @@ node scripts/mgcanvas.mjs export --file readable.mgcanvas --format legacy --out 
 
 时间轴主题用 `date` 表示里程碑或任务起点，选填 `endDate` 表示结束日期，两者均为 `YYYY-MM-DD`。结束日期必须有起点且不得早于起点，工期包含首尾两天。可编辑格式直接写在主题上，兼容 JSON 分别存放在 `topicDates` 和 `topicEndDates`，按脑图 ID 和主题 ID 索引。只有 `date` 的旧工程仍按里程碑打开。旧版软件可能忽略结束日期或不识别新结构选项。[可编辑示例](fixtures/Timeline-Launch.mgcanvas)
 
+甘特图是脑图的另一种视图，沿用主题层级、`date`、`endDate` 和完成状态。新增可选的非空 `task` 对象。可编辑格式和 ZIP 文档直接保存该字段，旧式 JSON 通过顶层 `topicTasks[脑图ID][主题ID]` 保存，工程与文档版本保持不变。旧程序可能忽略扩展表，或拒绝含新字段的工程。需要交给旧版时，请保留原件。[甘特图示例](fixtures/Gantt-Opening.mgcanvas)
+
+| 字段 | 约束 |
+| --- | --- |
+| `task.owner` | 非空单行负责人名，最多 64 个 UTF-16 代码单元，不能含制表符。 |
+| `task.progress` | 1 到 99 的整数。未填为 0，完成用 `completed:true`，不能同时写入进度。父主题显示叶子进度的平均值，与完成机制一样，原叶子成为分支后自身进度暂不参与汇总。 |
+| `task.predecessors` | 同一脑图中 1 到 100 个互异的主题 ID。缺失引用、自依赖和循环依赖会使工程校验失败。排期冲突可暂时存在，以便调整。 |
+
+视图的展开、筛选、时间刻度、汇总日期与依赖连线均不写入工程。
+
 需要指定分支自身的结构时，可在子主题写 `branchStructure`，例如 `{"layout":"timeline","options":{"timelineFlow":"vertical"}}`。未指定的后代沿用上一级布局。整图的 `structureOptions` 与分支的 `options` 均可设置 `timelineScale`（默认 `calendar`，可选 `equal`）和 `timelineTicks`（默认 `auto`，可选 `day`、`week`、`month`、`quarter`、`year`）。日期等距时使用起止日期作为刻度。

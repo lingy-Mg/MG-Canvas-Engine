@@ -118,6 +118,7 @@ import {FilePreviews} from "./file-previews.ts";
 import type {ImportedFile} from "../features/attachments.ts";
 import {graphemePrefix,isTextKey,normalizeBreaks} from "../features/text-layout.ts";
 import {TopicTree} from "./topic-tree.ts";
+import {commitGantt} from "../features/gantt.ts";
 import {MindOutlineEditor} from "./mind-outline-editor.ts";
 import {kindNames as names,layerTitle as title,layerQuery,LayerSearch,LAYER_PAGE_SIZE,layerPageIds,pageOfLayer} from "./layer-search.ts";
 import { MAX_LABEL_LENGTH,MAX_TEXT_LENGTH } from "../features/plain-text.ts";
@@ -229,6 +230,7 @@ const quickAddButtons={
   sibling:required<HTMLButtonElement>("topic-quick-sibling"),
 };
 let quickAddTarget:TopicRef|undefined;
+const ganttDialog=required<HTMLDialogElement>("mind-gantt-dialog");
 const timelineDialog=required<HTMLDialogElement>("mind-timeline-dialog");
 const compactMindPanel=window.matchMedia("(max-width: 880px)");
 let mindPanelAvailable=false,selectionToolsPaused=false,compactTextEditing=false;
@@ -1465,6 +1467,7 @@ function updateChrome() {
   }
   ui.patch("zoom-read",{caption:editor.camera.zoom<.01?"<1%":Math.round(editor.camera.zoom*100)+"%"});
   outlineEditor.sync();
+  if(ganttDialog.open)syncGantt();
   if(desktop&&ui.desktopMenu.read())refreshDesktopMenu();
   updateStatus();
 }
@@ -3463,7 +3466,7 @@ listen(root,"wheel",event=>{
 // shortcuts in the focused field, and never run commands behind a modal.
 listen(document,"keydown",event=>{
   if(event.target===canvas||event.defaultPrevented||ui.shortcutDialog.read()||ui.latexDialog.read()||notesDialog.open||pngDialog.open||
-    timelineDialog.open||textOverlay.inComposition||event.isComposing||event.keyCode===229)return;
+    ganttDialog.open||timelineDialog.open||textOverlay.inComposition||event.isComposing||event.keyCode===229)return;
   if(!event.ctrlKey&&!event.metaKey&&!event.altKey&&!/^F\d+$/.test(event.key)&&
     !(outlineEditor.active&&event.target instanceof HTMLElement&&event.target.dataset.outlineTopic))return;
   const command=shortcuts().match(event);
@@ -4739,6 +4742,61 @@ listen(required("mind-outline-form"),"submit",event=>{
     enterMind(imported);
   }catch(error){ui.patch("mind-outline-status",{caption:error instanceof Error?error.message:String(error)});}
 });
+ui.on("mind-gantt","click",()=>{
+  const id=editor.selection,map=id&&getMap(editor,id);
+  if(!map||editor.selectedIds.length!==1||editor.isHidden(id)||lockControlsBusy()||textOverlay.active||closingDesktop||
+    flow.working||ganttDialog.open)return;
+  formatBar.close();dismissArrange();
+  const generation=editor.generation;
+  present(()=>ui.gantt.set({map,generation,initial:focusedMapTopic(map)?.topicId,locked:editor.isLocked(id)||!!editor.groupAt(id),
+    canUndo:editor.canUndo,canRedo:editor.canRedo,close:()=>ganttDialog.close(),
+    locate:topicId=>{
+      if(!ganttDialog.open||editor.generation!==generation||!chooseTreeTopic({mapId:id,topicId}))return false;
+      ganttDialog.close();if(outlineEditor.active)outlineEditor.close(true);
+      return true;
+    },
+    history:redo=>{if(!lockControlsBusy()&&ganttDialog.open&&editor.generation===generation)changeHistory(redo);},
+    commit:(snapshot,action)=>{
+      if(!ganttDialog.open||lockControlsBusy()||closingDesktop)throw new Error("当前无法编辑。");
+      return commitGantt(editor,snapshot,generation,action);
+    },
+    save:async()=>{
+      if(desktop)return await saveToProjectFile()?"已保存工程":desktopSaveError||"未保存工程";
+      await save();return savedHint??(editor.dirty?"未保存工程":"已保存工程");
+    },
+    download:async(format,content)=>{
+      if(choosingDesktopFile||saving||closingDesktop)throw new Error("请等待上一次文件操作完成。");
+      const current=getMap(editor,id)!;
+      const title=(exportFileStem(current.topics[current.rootId].text)||"项目")+" - 甘特图",file=title+"."+format;
+      choosingDesktopFile=true;
+      try{
+        if(desktop){
+          const bytes=new TextEncoder().encode(content);
+          return format==="csv"?await saveDesktopExport(bytes,"attachment",file):await saveDesktopExport(bytes,"svg",title);
+        }
+        return await boardDownloads.download(editor.doc,"gantt:"+id+":"+format+":"+new Date().toDateString(),
+          format==="csv"?"text/csv;charset=utf-8":"image/svg+xml",file,()=>content);
+      }finally{choosingDesktopFile=false;updateStatus();}
+    },
+    project:async()=>{await exportProjectFile("archive");return savedHint??"未导出工程";},
+  }));
+  ganttDialog.showModal();
+  ganttDialog.querySelector<HTMLElement>(".gantt-scroll")?.focus({preventScroll:true});
+});
+function syncGantt(){
+  const view=ui.gantt.read();
+  if(!view)return;
+  const id=view.map.id,map=getMap(editor,id);
+  if(!map||view.generation!==editor.generation||editor.isHidden(id)){ganttDialog.close();return;}
+  const locked=editor.isLocked(id)||!!editor.groupAt(id),{canUndo,canRedo}=editor;
+  if(map!==view.map||view.locked!==locked||canUndo!==view.canUndo||canRedo!==view.canRedo)
+    ui.gantt.set({...view,map,locked,canUndo,canRedo});
+}
+listen(ganttDialog,"close",()=>{
+  if(ganttDialog.open)return;
+  ui.gantt.set(undefined);
+  if(outlineEditor.active)outlineEditor.focus();else canvas.focus({preventScroll:true});
+});
 function openTimelineEditor(target:TimelineTarget|TopicRef&{kind:"schedule"}){
   if(lockControlsBusy()||textOverlay.active||timelineDialog.open||editor.groupAt(target.mapId)||editor.isLocked(target.mapId)||editor.isHidden(target.mapId))return;
   const draft=topicDraft(editor,target,target.kind==="add"?"child":undefined);
@@ -5362,7 +5420,7 @@ function adopt(project:ProjectPackage,saved:boolean,names:ProjectNames=project,d
   pictureImports.cancel();pictureBackpressure=false;
   elementNoteBubbles.clearSelection();
   dismissArrange();
-  timelineDialog.close();
+  timelineDialog.close();ganttDialog.close();
   applyInkActions(ink.interrupt(true));setInkMode(false);
   textOverlay.close();armText(false);setFlowMode();exitMind();animations.retain();animationDamage=undefined;imageCache.reset();
   filesOnCanvas.clear();
@@ -6149,8 +6207,10 @@ async function requestDesktopClose(fromTray=false){
     desktopFileCenter?.close();
     if(elementNoteDirty()&&await chooseDialog(required<HTMLDialogElement>("desktop-close-note"),lifetime.signal)!=="discard")return;
     if(notesDialog.open)notesDialog.close();
-    if(root.querySelector<HTMLDialogElement>("#mind-timeline-dialog")?.open&&
+    if(timelineDialog.open&&
       await chooseDialog(required<HTMLDialogElement>("desktop-close-timeline"),lifetime.signal)!=="discard")return;
+    if(ganttDialog.querySelector('[data-dirty="true"]')&&
+      await chooseDialog(required<HTMLDialogElement>("desktop-close-gantt"),lifetime.signal)!=="discard")return;
     if(lifetime.signal.aborted)return;
     pictureImports.cancel();pictureBackpressure=false;
     textOverlay.finishOutside(null);
@@ -6865,7 +6925,7 @@ function canvasBlockers(){
   if(flow.working)reasons.push("FLOW_EDIT");
   if(paths.mode)reasons.push(paths.points.length||paths.preview?"PATH_DRAFT":"PATH_TOOL");
   if(textOverlay.active||document.activeElement?.id==="desktop-filename")reasons.push("TEXT_EDITOR");
-  if(mindDraft||outlineDialog.open||timelineDialog.open)reasons.push("MIND_TOPIC_DRAFT");
+  if(mindDraft||outlineDialog.open||timelineDialog.open||ganttDialog.open)reasons.push("MIND_TOPIC_DRAFT");
   if(editor.preview)reasons.push("PROPERTY_PREVIEW");
   const inspectorReason=inspectorBlocker()??mindPanelBlocker();
   if(inspectorReason)reasons.push(inspectorReason);

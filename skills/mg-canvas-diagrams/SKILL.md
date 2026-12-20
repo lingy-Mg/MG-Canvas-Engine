@@ -21,7 +21,7 @@ license: LicenseRef-MG-Canvas-NonCommercial-1.0
 | 放 GIF、PDF、设计稿或办公文件 | 动图原件用 `addImageFile`，文件框用 `addAttachmentFile`。需要可编辑数据用 `table`。不要用截图代替原件 | [素材导入和验收](references/media-groups.md) · [示例](examples/media-ops.json) |
 | 整理、编组、缩放、锁定 | 先查 `inspect 文件 --kind group`。局部编组用 `groupObjects`，整组变换用 `transformGroup`，整组用 `setGroupLocked`，单个用 `setLocked`，锁定须单独提交 | [分组与保护](references/media-groups.md#分组与保护) |
 | 便签、网址、公式或混合画板 | `new 文件 --ops 操作数组.json`。`card` 用 `sticky` 或 `markdown`，无底色便签加 `fill:"transparent"`。要生成主题树才用 `mindmap` | [混合画板](references/project.md#混合画板) · [示例](examples/review-ops.json) |
-| 树、排期、任务进度、矩阵 | `new 文件 --markdown 提纲.md` 建原生脑图。`read 文件 --map 图名 --tasks --ids` 查日期与完成状态。用 `setTopicCompletion` 完成或重开整支 | [脑图与混排](references/mindmap.md) |
+| 树、甘特图、排期、任务进度、矩阵 | `new 文件 --markdown 提纲.md` 建原生脑图。`read 文件 --map 图名 --tasks --ids` 查日期、负责人、前置任务与进度。用 `topic.fields.task` 设甘特图任务，`setTopicCompletion` 完成或重开整支，`resolveTopicDependencies` 预览或应用顺延 | [脑图与混排](references/mindmap.md) |
 | 流程、架构、网络或自由连线 | `new 文件 --mermaid 流程.mmd` 自动排流程，精确定位用原生节点和绑定线。区域框划分空间，分组控制整体操作 | [流程与拓扑](references/flow.md) |
 | 截图标注、自由画布、样式与交付 | 保留底图，独立放置可编辑标注。用 `png --region` 查局部，按用途另交原件或静态图 | [截图标注](references/screenshot-annotation.md) · [对象和交付速查](references/operations.md) |
 

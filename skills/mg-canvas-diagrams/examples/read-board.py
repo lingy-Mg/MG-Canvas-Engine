@@ -59,6 +59,7 @@ def task_states(package, map_id, root, topics, children):
     # Legacy JSON stores dates and completion outside the topic objects.
     flags = package.get("topicCompletions", {}).get(map_id, {})
     dates = package.get("topicDates", {}).get(map_id, {})
+    tasks = package.get("topicTasks", {}).get(map_id, {})
     ends = package.get("topicEndDates", {}).get(map_id, {})
     states = {}
     # Resolve the whole branch before applying output depth or pagination.
@@ -68,7 +69,13 @@ def task_states(package, map_id, root, topics, children):
                 else topics[key].get("completed", flags.get(key)) is True)
         start = topics[key].get("date", dates.get(key))
         end = topics[key].get("endDate", ends.get(key))
-        states[key] = (done, f"{start} 至 {end}" if start and end else start)
+        task = topics[key].get("task", tasks.get(key, {}))
+        details = [f"{start} 至 {end}" if start and end else start, task.get("owner")]
+        if not child_ids and task.get("progress"):
+            details.append(str(task["progress"]) + "%")
+        if task.get("predecessors"):
+            details.append("前置 " + ", ".join(task["predecessors"]))
+        states[key] = (done, " · ".join(filter(None, details)))
     return states
 
 

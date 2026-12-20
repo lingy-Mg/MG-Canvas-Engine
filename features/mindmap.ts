@@ -1,6 +1,7 @@
 import {MAX_TOPIC_LENGTH} from "./plain-text.ts";
 import {boundedTextEdit,normalizeBreaks} from "./text-layout.ts";
 import { isDirectionalMindLayout,isMindLayout,isTextAlign,isTopicAppearance,objectById } from "../core/document.ts";
+import {prunePredecessors,remapPredecessors} from "./topic-task.ts";
 import {scheduleRows,withSchedule} from "./mindmap-schedule.ts";
 import type {ScheduledAddition,TopicDates} from "./mindmap-schedule.ts";
 import {validStructureOption} from "../core/mind-structure.ts";
@@ -102,6 +103,7 @@ export function selectedTopicTrees(map:MindMap,include:(id:Id)=>boolean):MindMap
     const box=rootId!==map.rootId?topicBox(map,rootId)?.box:undefined;
     const origin=box?gridPoint({x:box.at.x+box.width/2,y:box.at.y+box.height/2}):map.origin;
     const {branchColors:_colors,...base}=map;
+    prunePredecessors(topics);
     const tree={...base,id:i?allocateId("map"):map.id,rootId,origin,topics};
     return rootId===map.rootId?keepBranchColors(map,tree):tree;
   });
@@ -245,7 +247,7 @@ export function planTopicPaste(map:MindMap,targetId:Id,trees:readonly MindMap[])
     childIds.push(rootId);
     for(const {side:_side,...source} of Object.values(tree.topics)){
       const id=ids.get(source.id)!;
-      topics[id]={...source,id,childIds:source.childIds.map(child=>ids.get(child)!),
+      topics[id]={...remapPredecessors(source,ids),id,childIds:source.childIds.map(child=>ids.get(child)!),
         collapsed:source.collapsed&&source.childIds.length>0,...(id===rootId&&side?{side}:{})};
     }
   }
@@ -504,6 +506,7 @@ export function planTopicDeletion(map:MindMap,topicId:Id) {
     removedIds.push(id);
     delete topics[id];
   }
+  prunePredecessors(topics);
   return {map:keepBranchColors(map,{...map,topics:parentId===map.rootId?stabilizeRootSides(map,topics):topics}),parentId,removedIds};
 }
 /** A legal drop already at its destination returns the original map. */
