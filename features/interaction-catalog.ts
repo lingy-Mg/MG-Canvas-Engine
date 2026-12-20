@@ -50,6 +50,16 @@ export const catalog={
   "section.wrap":spec("标题,@元素,@元素?,@元素?,@元素?,@元素?,@元素?,@元素?,@元素?","为若干元素创建区域框","ref"),
   "shape.create":spec("标题,x,y,形状?","新建流程节点","ref"),
   "text.create":spec("正文,x,y","新建文字","ref"),
+  "document.create":spec("正文,x,y,宽度?","新建 Markdown 文档","ref"),
+  "document.format":spec("@文档,样式,首字?,末字?","设置段落格式或切换局部强调"),
+  "document.link":spec("@文档,链接,首字?,末字?","为选中的文字设置链接"),
+  "document.fromBranch":spec("@主题,x,y","将分支复制为 Markdown 文档","ref"),
+  "map.fromDocument":spec("@文档,x,y","从 Markdown 新建脑图并返回根主题","ref"),
+  "topic.import":spec("@父主题,缩进大纲","按缩进粘贴子主题"),
+  "text.style":spec("@元素,属性,值","设置文字、卡片或流程标签样式"),
+  "card.fromText":spec("@元素,x,y","复制独立文字为便签","ref"),
+  "card.paper":spec("@卡片,颜色","切换纸色，便签支持 transparent"),
+  "view.range":spec("@范围","选择连续单元格、行或列"),
   "card.create":spec("正文,x,y","新建便签","ref"),
   "section.create":spec("名称,x,y,宽,高","新建区域","ref"),
   "map.create":spec("标题,x,y","新建脑图，返回根主题","ref"),
@@ -139,7 +149,7 @@ export const operation=(key:string)=>Object.hasOwn(catalog,key)?catalog[key as O
 export const usesOperations=(code:string)=>/\b[a-zA-Z]\w*\s*\.\s*[a-zA-Z]\w*\s*\(/.test(code)&&
   [...code.matchAll(/\b([a-zA-Z]\w*)\s*\.\s*([a-zA-Z]\w*)\s*\(/g)].some(([,a,b])=>operation(a+"."+b));
 
-export const isCreation=(name:Operation)=>name.endsWith(".create")||name==="section.wrap"||name==="element.duplicate"||name==="table.append"||name==="column.append";
+export const isCreation=(name:Operation)=>name.endsWith(".create")||name==="map.fromDocument"||name==="document.fromBranch"||name==="card.fromText"||name==="section.wrap"||name==="element.duplicate"||name==="table.append"||name==="column.append";
 export const isQuery=(name:Operation)=>catalog[name].result==="value"||["topic.parent","topic.child","topic.find","table.cell","table.column","table.row","row.cell","range.between","table.find","range.filter","range.fixed","range.pick","range.check"].includes(name);
 
 /** Both compiler and planner check the same reference contracts. */

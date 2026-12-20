@@ -272,3 +272,21 @@ group.create(a, b, c)
 - `topic.create(a, "验收", "after")` 添加后一个同级主题，前一个用 before。用 `topic.parent(a)`、`topic.child(root, 1)`、`topic.find(root, "工单号", "note")` 取引用。查找默认精确匹配分支内的标题，找不到或不唯一会停止。用 `branch.layout(a, "right")` 改分支布局，inherit 恢复继承。用 `topic.align(a, "center")` 对齐，`map.theme(root, "mint")`、`map.skin(root, "capsule")`、`map.spacing(root, 24, 1)` 设置整图。
 - `node.image(a, pic)` 使用现有图片，省略图片移除配图。用 `image.restore(pic, 0.5)` 恢复原图一半尺寸、`image.ratio(pic, true)` 锁定比例、`image.shadow(pic, false)` 隐藏阴影。
 - `path.vertex(p, 1, 12, 0)` 平移首点，`path.curve(p, 1, true)` 弯曲首段，`path.insert(p, 1, 0.5)` 拆分首段，`path.close(p, true)` 闭合。用 `ink.style(ink, 3, "#1144AA")` 修改笔迹。
+
+### 示例八　从文档生成脑图
+
+这段脚本不需要绑定元素。先把第一行设为标题，再把文档复制为脑图，在根主题下添加分支。两份文档和脑图互相独立。保留原件可避免转换丢失任务、连线或交互配置。
+
+```text
+let doc = document.create("交付计划\n- 设计\n- 开发", 40, 20)
+document.format(doc, "h1", 1, 4)
+let root = map.fromDocument(doc, 500, 80)
+topic.import(root, "验收\n  核对记录")
+let report = document.fromBranch(root, 920, 20)
+```
+
+- `document.format(doc, "bold", 3, 6)` 切换原文第 3 至 6 个 UTF-16 单元的粗体，首尾都计入，不能切开表情符号的代理对。每次按最新 Markdown 源文定位，省略范围表示全文。可用 bold、italic、strike、paragraph、quote、bullet、number 和 h1 至 h6。用 `document.link(doc, "https://example.org", 3, 6)` 设置链接。脚本不会打开链接。
+- `text.style(label, "fontSize", 18)`、`text.style(label, "fontWeight", 700)` 可用于文字、卡片与流程标签。文字和卡片还支持 fontFamily、italic、align，卡片支持 underline、strike。用 `card.fromText(label, 0, 180)` 复制文字为便签，`card.paper(card, "transparent")` 去掉便签底色。
+- 单篇文本上限 12,000 字，文档操作累计处理上限 48,000 字，导入的每个新主题都占用结构操作额度。原文超限时先选择较小的分支。
+- `view.range(block)` 在确认后选中连续的单元格、行或列，按本次批次编辑后的坐标定位。筛选结果不连续时拒绝选中，避免误选中间行。
+- 单独运行 `board.request("file.save")` 保存当前画板。桌面版可用 desktop.open、desktop.saveAs、export.svg、export.pdf、export.pptx，后三项导出脑图。clipboard.cut 剪切选区，clipboard.branch 复制为 Markdown。view.showAll 显示全部图层，view.section 选择当前区域内对象，layout.downstream 打开后续节点排列预览，timeline.add 打开时间点编辑，notes.panel 打开画板备注，tool.text 切换到无底色便签。选区相关操作使用工作台的当前选择。

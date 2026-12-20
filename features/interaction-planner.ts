@@ -10,6 +10,7 @@ import type {Transaction} from "../core/history.ts";
 import type {Interaction,Reference} from "../core/interactions.ts";
 import {drawingEdit,port,wrapSection} from "./interaction-drawing.ts";
 import {shapePreset,newConnector,withFlowNodeLabel,free,DEFAULT_FLOW_ROUTE} from "./flow.ts";
+import {documentEdit,fromDocument,toCard} from "./interaction-document.ts";
 import {newCard} from "./card-content.ts";
 import {createSection} from "./sections.ts";
 import {initialMindMap,parentIndex,planTopicAddition,planTopicMove,withMindLayout,withTopicInput} from "./mindmap.ts";
@@ -21,14 +22,14 @@ import {entry,ownerId,replaceEntry,topicOf} from "./interaction-entries.ts";
 import {scriptInputs,bindingsOf,contextFor} from "./interaction-programs.ts";
 import {runProgram} from "./interaction-script.ts";
 import type {Program,Inputs,CommandArg,Scalar,Runtime} from "./interaction-script.ts";
-import {blankTable,gridCommand,recordRows} from "./interaction-table.ts";
+import {blankTable,gridCommand,recordRows,bounds} from "./interaction-table.ts";
 import type {Handle,ScriptArgs} from "./interaction-table.ts";
 import {planRecords,recordRequest} from "./interaction-records.ts";
 import {TaskLinks} from "./interaction-links.ts";
 import {referenceKey} from "./interaction-dependencies.ts";
 import {catalog,isCreation,isQuery,checkScope} from "./interaction-catalog.ts";
 export type BoardPlanner=(prior:Transaction,operations:readonly unknown[])=>Transaction;
-export type ViewIntent={name:string;ref:Reference};
+export type ViewIntent={name:string;ref:Reference;range?:ReturnType<typeof bounds>};
 export type ScriptPlan={request?:HostRequest;tx:Transaction;writes:Write[];details:string[];views:ViewIntent[];units:number;reads:number;fields:number};
 const fail=(msg:string):never=>{throw new Error(msg);};
 const safeNum=(x:CommandArg)=>typeof x==="number"&&Number.isSafeInteger(x)?x:fail("需要整数");
@@ -80,6 +81,12 @@ export function planCommands(doc:BoardDocument,key:string,c:Interaction,program:
   const handles=new Map<string,Handle>(),outputs={...c.outputs},views:ViewIntent[]=[],details:string[]=[],ops:unknown[]=[];
   const writes:Write[]=[],touched=new Set<string>();
   let reads=0,fields=0,units=0,changedOutput=false;
+  let characters=0;
+  function documentBudget(chars:number,additional=0){
+    if(chars>12000||(characters+=chars)>48000)fail("单篇文档最多 12000 字，一次脚本累计处理 48000 字");
+    if((units+=additional)>(automatic?8:64))fail("导入的主题超过操作上限");
+  }
+  const selections=new Map<ViewIntent,Handle>();
   function touch(read:number,count=0){
     if((reads+=read)>10000)fail("单次脚本最多检查 10000 格");
     if((fields+=count)>256)fail("单次操作最多写入 256 个字段");
@@ -121,6 +128,12 @@ export function planCommands(doc:BoardDocument,key:string,c:Interaction,program:
       }
       case "text.create":return create({id:allocateId("text"),kind:"text",at:{x:a.coord(1),y:a.coord(2)},text:a.str(0),
         width:208,height:44,rotation:0,fontSize:16,align:"left",color:"#334155"});
+      case "document.create":{
+        const text=a.str(0),width=a.size>3?a.coord(3):undefined;
+        if(width!==undefined&&width<1)fail("文档宽度须为正数");
+        documentBudget(text.length);
+        return create(newCard("markdown",{x:a.coord(1),y:a.coord(2)},text,undefined,width));
+      }
       case "card.create":return create(newCard("sticky",{x:a.coord(1),y:a.coord(2)},a.str(0)));
       case "section.create":return create({...createSection({at:{x:a.coord(1),y:a.coord(2)},width:a.coord(3),height:a.coord(4)}),title:a.str(0)});
       case "map.create":{
@@ -140,9 +153,16 @@ export function planCommands(doc:BoardDocument,key:string,c:Interaction,program:
     if(name.startsWith("view.")){
       if(name==="view.focus"&&(!item.interaction||!["form","select","radio","multi","text","textarea","number","range","date","dates","variable"].includes(item.interaction.kind)))fail("请选择输入控件");
       if(name==="view.outline"&&!ref.topicId)fail("请选择脑图主题");
-      views.push({ref,name});return;
+      const intent={ref,name};
+      if(name==="view.range")selections.set(intent,first);
+      views.push(intent);return;
     }
     switch(name){
+      case "document.fromBranch":case "card.fromText":return create(toCard(item,a,documentBudget,name==="card.fromText"));
+      case "map.fromDocument":{
+        const map=fromDocument(item,a,documentBudget);
+        return create(map,map.rootId);
+      }
       case "attachment.save":
         if(item.kind!=="attachment")fail("请选择附件");
         request=hostRequest("attachment.save",id);details.push(request.caption+" · "+id);return;
@@ -236,6 +256,8 @@ export function planCommands(doc:BoardDocument,key:string,c:Interaction,program:
       const {autoPorts,unedited,...rest}=item;
       put({...rest,from:start,to:end});return;
     }
+    const document=documentEdit(name,item,a,documentBudget);
+    if(document){put(document);return;}
     const drawing=drawingEdit(name,item,a,access,doc);
     if(drawing){put(drawing);return;}
     if(name.startsWith("topic.")||name==="map.layout"){
@@ -379,8 +401,8 @@ export function planCommands(doc:BoardDocument,key:string,c:Interaction,program:
       if(prior){
         const item=access(prior);
         const axis=name==="table.append"?"row":name==="column.append"?"col":undefined;
-        const expected=name==="map.create"||name==="topic.create"?"mindmap":axis?"table":
-          name==="link.create"||name==="line.create"?"connector":["card.create","task.create","control.create"].includes(name)?"shape":
+        const expected=name==="map.create"||name==="map.fromDocument"||name==="topic.create"?"mindmap":axis?"table":
+          name==="link.create"||name==="line.create"?"connector":["card.create","task.create","control.create","document.create","document.fromBranch","card.fromText"].includes(name)?"shape":
           name==="element.duplicate"?access(a.handle(0).ref).kind:name.split(".")[0];
         if(expected!==item.kind||(axis||name==="topic.create")&&prior.id!==a.handle(0).ref.id||
           Boolean(axis)!==(prior.row!==undefined)||(expected==="mindmap")!==!!prior.topicId)
@@ -430,6 +452,15 @@ export function planCommands(doc:BoardDocument,key:string,c:Interaction,program:
         writes.push(...batch);
       });
     }
+  }
+  for(const v of views){
+    const item=access(v.ref),selection=selections.get(v);
+    if(!selection)continue;
+    if(item.kind!=="table")throw new Error("请选择表格区域");
+    const area=bounds(item,selection);
+    if(selection.members&&(Math.abs(area.focus.row-area.anchor.row)+1!==selection.members.rows.length||
+        Math.abs(area.focus.col-area.anchor.col)+1!==selection.members.cols.length))fail("选区必须连续，不能包含被筛掉的行列");
+    v.range=area;
   }
   if(changedOutput){
     const item=get(ownerId(key));

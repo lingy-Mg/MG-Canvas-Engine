@@ -519,3 +519,51 @@ let plain = element.duplicate(check, 0, 120)`,{aliases:{pic:{id:"pic"},task},ret
   assert.equal(obj("plain").interaction,undefined);
   e.undo();assert.equal(e.doc,before);
 });
+
+test("Markdown conversion examples preserve source, format local ranges and reopen",()=>{
+  const e=demo();configure(e,example("示例八")+`
+let label = text.create("甲乙丙丁", 10, 20)
+text.style(label, "fontSize", 24)
+let paper = card.fromText(label, 40, 40)
+card.paper(paper, "transparent")
+text.style(paper, "underline", true)
+let note = document.create("甲乙丙丁", 0, 240)
+document.link(note, "https://example.org", 3, 4)
+document.format(note, "bold", 1, 2)`,{retain:"reuse"});
+  const before=e.doc;plan(e).commit();
+  const after=e.doc,out=after.objects.handover.interaction!.outputs!,obj=(name:string)=>after.objects[out[name].id];
+  const doc=obj("doc"),map=obj("root"),report=obj("report"),paper=obj("paper"),note=obj("note");
+  assert.ok(doc.kind==="shape"&&doc.label==="# 交付计划\n- 设计\n- 开发");
+  assert.ok(map.kind==="mindmap"&&Object.keys(map.topics).length===5);
+  assert.ok(report.kind==="shape"&&report.label.includes("核对记录"));
+  assert.ok(paper.kind==="shape"&&paper.fill==="transparent"&&paper.content?.fontSize===24&&paper.content.underline);
+  assert.ok(note.kind==="shape"&&note.label==="**甲乙**[丙丁](https://example.org)");
+  assert.deepEqual(decodeProject(encodeProject(after,new AssetVault())).document.objects[note.id],note);
+  e.undo();assert.equal(e.doc,before);e.redo();assert.equal(e.doc,after);
+});
+test("invalid document edits, oversized outlines and mixed host calls cannot publish",()=>{
+  for(const script of ['let doc = document.create("甲😀乙", 0, 0)\ndocument.format(doc, "italic", 2, 2)',
+    'let doc = document.create("标题", 0, 0)\ndocument.link(doc, "file:///")',
+    'topic.import(task, "'+"节点\\n".repeat(65)+'")','board.request("file.save")\ntask.complete(task)',
+    'board.request("export.pdf")\nboard.request("export.svg")']){
+    const e=demo();configure(e,script);const before=e.doc;
+    assert.throws(()=>plan(e));assert.equal(e.doc,before);
+  }
+  for(const name of ["file.save","export.pdf","desktop.open","clipboard.cut","view.showAll","layout.downstream","timeline.add"]){
+    const e=demo();configure(e,'board.request("'+name+'")');const preview=plan(e);
+    assert.ok(preview.request?.caption);assert.equal(preview.tx.patches.length,0);
+  }
+});
+test("table selection follows a stable row through inserts and rejects disjoint picks",()=>{
+  const e=demo();configure(e,`let t = table.create(3, 2, 0, 0)
+let r = table.row(t, 2)
+view.range(r)
+table.insert(t, 1)`);
+  const result=plan(e);assert.deepEqual(result.views[0].range,{anchor:{row:2,col:1},focus:{row:2,col:0}});
+  configure(e,`let t = table.create(3, 2, 0, 0)
+let a = table.cell(t, 1, 2)
+let b = table.cell(t, 3, 2)
+let pick = range.pick(a, b)
+view.range(pick)`);
+  assert.throws(()=>plan(e),/连续/);
+});

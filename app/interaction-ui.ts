@@ -7,7 +7,7 @@ export type Host={native:NativePlan;
   request:(action:string,attachment?:string)=>boolean;
   selection:(id:string)=>import("../features/table.ts").CellRange|undefined;editor:EditorSession;canvas:HTMLCanvasElement;signal:AbortSignal;
   outline:(ref:Reference)=>void;child:(ref:Reference,name:string,date:string,end:string)=>boolean;mask:(hidden?:ReadonlySet<string>)=>void;
-  locate:(ref:Reference)=>void;hit:(event:PointerEvent)=>Reference|undefined;notify:(message:string,announce?:boolean)=>void};
+  locate:(ref:Reference,range?:import("../features/table.ts").CellRange)=>void;hit:(event:PointerEvent)=>Reference|undefined;notify:(message:string,announce?:boolean)=>void};
 export type Request={point:Point;id?:string;topicId?:string;gantt?:boolean;hotspot?:boolean};
 export type Apply=(writes:Write[],label?:string)=>boolean;
 export const kinds:Record<ControlKind,string>={

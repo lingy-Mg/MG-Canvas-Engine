@@ -1,6 +1,20 @@
 /** The document can only request a named workbench entry. The platform still
  * owns file pickers, export options, clipboard access and sharing consent. */
 export const hostActions={
+  "file.save":["save","保存当前画板"],
+  "desktop.open":["desktop-open","在桌面打开工程文件"],
+  "desktop.saveAs":["desktop-save-as","在桌面另存为"],
+  "export.svg":["mind-export-svg","导出脑图 SVG"],
+  "export.pdf":["mind-export-pdf","导出脑图 PDF"],
+  "export.pptx":["mind-export-pptx","导出脑图 PowerPoint"],
+  "clipboard.cut":["cut","剪切当前选区"],
+  "clipboard.branch":["copy-markdown","复制所选对象或分支为 Markdown"],
+  "view.showAll":["layer-show-all","显示本窗口所有隐藏图层"],
+  "view.section":["select-section-contents","选择当前区域内的对象"],
+  "layout.downstream":["layout-downstream","预览后续节点排列"],
+  "timeline.add":["mind-add-time","在所选时间轴新增时间点"],
+  "notes.panel":["board-notes","打开画板备注"],
+  "tool.text":["tool-text","无底色文字工具"],
   "export.png":["project-export-png","导出 PNG"],
   "export.html":["project-export-html","导出 HTML"],
   "export.project":["project-export","导出工程包"],

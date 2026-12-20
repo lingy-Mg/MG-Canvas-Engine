@@ -3291,14 +3291,30 @@ function openInteractions(point:Point,id?:Id,topicId?:Id,gantt=false,hotspot=fal
       request:(action,attachment)=>{
         if(desktopMenuBlock()||reopening||closingDesktop)return false;
         if(action==="attachment"&&attachment)void downloadAttachment(attachment);
-        else if(action==="copy"||action==="paste"||action==="copy-board-markdown")runDesktopCanvasCommand(action);
+        else if(action==="cut"||action==="copy"||action==="paste"||action==="copy-board-markdown"){
+          if(action==="cut"&&(!editor.selectedIds.length||editor.selectionLocked))return false;
+          runDesktopCanvasCommand(action);
+        }else if(action==="tool-text"){
+          placement.choose("transparent");armText(true,"sticky");
+        }else if(action==="layout-downstream"||action==="copy-markdown"||action==="select-section-contents"||action==="board-notes"){
+          const item=editor.selectedIds.length===1&&editor.selection?editor.doc.objects[editor.selection]:undefined;
+          if(action==="layout-downstream"&&(item?.kind!=="shape"||editor.selectionLocked)||
+             action==="copy-markdown"&&!item||action==="select-section-contents"&&item?.kind!=="section")return false;
+          selectionShortcut(action,new KeyboardEvent("keydown"));
+        }
         else{
-          if(action==="desktop-share"&&(!desktop||!__DESKTOP_SHARING__)||ui.control(action).read().disabled)return false;
+          if((action.startsWith("desktop-")||action.startsWith("mind-export-"))&&!desktop||
+            action.startsWith("mind-export-")&&(importsBusy()||!canUseMindMapFile())||
+            action==="desktop-share"&&!__DESKTOP_SHARING__||ui.control(action).read().disabled||
+            action==="mind-add-time"&&ui.control(action).read().hidden)return false;
           ui.dispatch(action,"click",new Event("click"));
         }
         return true;
       },
-      native:(tx,ops)=>planBoardOperations(editor,tx,ops),signal:lifetime.signal,notify:clipboardStatus,locate:ref=>locateInteraction(ref.id,ref.topicId),
+      native:(tx,ops)=>planBoardOperations(editor,tx,ops),signal:lifetime.signal,notify:clipboardStatus,locate:(ref,range)=>{
+        locateInteraction(ref.id,ref.topicId);
+        if(range&&tables.table?.id===ref.id)tables.select(range);
+      },
       outline:ref=>{
         if(!ref.topicId)return;
         locateInteraction(ref.id,ref.topicId);
