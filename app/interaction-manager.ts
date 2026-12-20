@@ -1,4 +1,7 @@
 import {entries,getEntry,ownerId,topicOf,patchesFor,single} from "../features/interaction-entries.ts";
+import {repairReference,repairSlots,renameAlias} from "../features/interaction-repair.ts";
+import {referenceKey} from "../features/interaction-dependencies.ts";
+import {authorizeScripts} from "./interaction-runner.ts";
 import {mapReferences} from "../core/interactions.ts";
 import type {Interaction,Reference} from "../core/interactions.ts";
 import {readField,controlField} from "../features/interaction-values.ts";
@@ -55,21 +58,52 @@ export function manage(host:Host,traces:ReadonlyMap<string,Activity>,edit:(id?:s
       d.close();
     }catch(err){d.error(err);}
   };
-  function rebind(){
-    try{selection();}catch(err){return d.error(err);}
-    const detail=dialog(host,"批量改绑"),target=picker(targets(doc,e.hiddenIds),undefined,"新目标","请选择目标");
-    const which=input("","text","留空改主目标，或填别名");
-    detail.body.append(labelled("引用别名",which),target.box);
-    detail.foot.append(btn("检查并改绑",()=>{
-      const r=target.read(),alias=which.value.trim();
-      if(!r||r.lost)return detail.error("请选择有效目标");
-      detail.close();
-      update("批量改绑到 "+(r.topicId??r.id),c=>{
-        if(alias?!Object.hasOwn(c.aliases??{},alias):!c.target)throw new Error("所选控件缺少指定引用");
-        const value=alias?{...c,aliases:{...c.aliases,[alias]:r}}:{...c,target:r};
-        if(problems(value,get).length)throw new Error("新目标不支持当前字段或还有失效引用");
-        return value;
-      });
+  function rebind(rename=false){
+    let keys:string[];
+    try{keys=selection();}catch(err){return d.error(err);}
+    const configs=keys.map(id=>single(getEntry(doc,id)!));
+    const choices:Record<string,string>=Object.create(null);
+    for(const c of configs)for(const [slot,r] of repairSlots(c)){
+      if(rename&&!slot.startsWith("alias."))continue;
+      const label=slot==="primary"?"主目标":slot==="after"?"前置任务":slot.startsWith("action.")?"动作 "+(c.effects!.findIndex((a,i)=>slot==="action."+(a.slot??i))+1)+" · "+slot.slice(7):"引用 "+slot.slice(6);
+      choices[slot]=label;
+      if(r.lost&&!rename)choices["lost."+referenceKey(r)]="所有失效引用 · "+referenceKey(r);
+    }
+    if(!Object.keys(choices).length)return d.error("所选控件没有可修改的引用");
+    const detail=dialog(host,rename?"批量重命名引用":"批量改绑"),which=choose(choices);
+    const target=rename?undefined:picker(targets(doc,e.hiddenIds),undefined,"新目标","请选择目标",host);
+    const name=input("","text","新的英文名称"),summary=el("div","","mi-block");
+    detail.body.append(labelled("要修改的引用",which),target?.box??labelled("新名称",name),summary);
+    detail.foot.append(btn("取消",detail.close),btn("预演更改",async()=>{
+      const slot=which.value,r=target?.read(),to=name.value.trim();
+      summary.replaceChildren();detail.message.textContent="";
+      try{
+        if(!rename&&(!r||r.lost))throw new Error("请选择有效目标");
+        const changes=new Map<string,Interaction>(),scripts:[string,Interaction][]=[];
+        for(const [i,c] of configs.entries()){
+          const id=keys[i];
+          try{
+            const next=rename?renameAlias(c,slot.slice(6),to):repairReference(c,slot,r!);
+            const remaining=new Set(problems(c,get));
+            const issues=problems(next,get).filter(issue=>!remaining.has(issue)||issue==="绑定目标"&&!next.target?.lost||
+              issue.startsWith("动作 ")&&!next.effects?.[Number(issue.split(" ")[1])-1]?.target.lost||
+              !next.aliases?.[issue]?.lost&&!!next.aliases?.[issue]||issue==="前置任务"&&!next.task?.after?.lost);
+            if(issues.length)throw new Error(issues.join("、"));
+            if(next.script)scripts.push([id,next]);
+            changes.set(id,next);
+            summary.append(el("p",id+" · "+choices[slot]+" → "+(rename?to:referenceKey(r!))));
+          }catch(err){summary.append(el("p",id+" · "+String(err)));}
+        }
+        if(changes.size!==keys.length)throw new Error("部分控件无法修改，本次没有写入");
+        if(scripts.length)await authorizeScripts(scripts,get,detail.signal);
+        if(!detail.panel.open)return;
+        summary.append(btn("确认更改 "+changes.size+" 项",()=>{
+          if(doc!==e.doc||which.value!==slot||to!==name.value.trim()||JSON.stringify(target?.read())!==JSON.stringify(r))
+            return detail.error("画板或选项已变化，请重新预演");
+          if(!e.commitEdit({label:rename?"重命名引用":"改绑联动",patches:patchesFor(doc,changes)},generation))return detail.error("未能应用，请检查权限");
+          detail.close();d.close();
+        },"primary"));
+      }catch(err){detail.error(err);}
     },"primary"));
   }
   const locate=(r:Reference)=>{d.close();host.locate(r);};
@@ -100,6 +134,10 @@ export function manage(host:Host,traces:ReadonlyMap<string,Activity>,edit:(id?:s
           }
           info.append(links);
         }
+        info.append(btn("高亮关联元素",()=>{
+          const ids=new Set([ownerId(id),...refs.filter(r=>!r.lost).map(r=>r.id),...Array.from(incoming.get(ownerId(id))??[],ownerId)]);
+          d.close();e.selectObjects([...ids].filter(k=>!e.isHidden(k)&&!!get(k)));
+        }));
         if(c.kind!=="hotspot")info.append(btn("复制并继续使用原目标",()=>{d.close();edit(undefined,c.task?{...c,task:{}}:c);}));
         info.append(el("pre",JSON.stringify(c,null,2)));
       };
@@ -109,7 +147,7 @@ export function manage(host:Host,traces:ReadonlyMap<string,Activity>,edit:(id?:s
   }
   d.body.append(row(query,filter),row(toggle,btn("清空选择",()=>{selected.clear();draw();}),count,pages,prev,next),items);
   d.foot.append(btn("启用",()=>update("启用控件",({disabled,...c})=>c)),btn("停用",()=>update("停用控件",c=>({...c,disabled:true}))),
-    btn("改绑",rebind),btn("模板版本",()=>{try{templates(host,selection(),undefined,d.close);}catch(err){d.error(err);}}),
+    btn("改绑",()=>rebind()),btn("重命名引用",()=>rebind(true)),btn("模板版本",()=>{try{templates(host,selection(),undefined,d.close);}catch(err){d.error(err);}}),
     btn("脱离模板",()=>update("脱离模板",detach)),btn("解除联动",()=>update("解除联动并移除独立任务数据，保留图形",()=>undefined)));
   query.oninput=filter.onchange=()=>{page=0;draw();};draw();
 }

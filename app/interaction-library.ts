@@ -1,11 +1,11 @@
-import {getEntry,patchesFor} from "../features/interaction-entries.ts";
+import {getEntry,patchesFor,single,ownerId} from "../features/interaction-entries.ts";
 import {library} from "../platform/interaction-library.ts";
 import {createVersion,instantiate,upgrade,detach} from "../features/interaction-templates.ts";
 import type {Interaction} from "../core/interactions.ts";
-import {lookup} from "../features/interaction-edits.ts";
+import {lookup,controlWrites,impacts,transactionFor} from "../features/interaction-edits.ts";
 import {btn,choose,dialog,el,input,kinds,labelled,row} from "./interaction-ui.ts";
 import type {Host} from "./interaction-ui.ts";
-import {authorizeScripts} from "./interaction-runner.ts";
+import {authorizeScripts,evaluateScript} from "./interaction-runner.ts";
 
 /** Only ever opened on explicit request. Instances are complete without this local catalog. */
 export function templates(host:Host,ids:string[],use?:(seed:Interaction)=>void,done?:()=>void){
@@ -52,13 +52,39 @@ export function templates(host:Host,ids:string[],use?:(seed:Interaction)=>void,d
           const next=ids.map(id=>upgrade(v,getEntry(doc,id)!,lookup(doc)));
           preview.replaceChildren(el("p","共 "+ids.length+" 个实例。保留相同类型的参数、主目标、同名引用和对应编号的动作目标，请核对差异。"));
           for(const [i,id] of ids.entries()){
-            const before=getEntry(doc,id)!,after=next[i],diff=el("details");
+            const before=single(getEntry(doc,id)!),after=next[i],diff=el("details");
             const changes=Object.fromEntries([...new Set([...Object.keys(before),...Object.keys(after)])]
               .filter(k=>JSON.stringify(Reflect.get(before,k))!==JSON.stringify(Reflect.get(after,k)))
               .map(k=>[k,[Reflect.get(before,k),Reflect.get(after,k)]]));
             diff.append(el("summary",id+" · v"+before.template!.version+" → v"+v.template.version),el("pre",JSON.stringify(changes,null,2)));
+            const overrides=Object.entries(after.parameters??{}).filter(([key,vv])=>vv!==v.parameters?.[key]);
+            if(overrides.length)diff.append(el("p","保留的实例参数"),el("pre",JSON.stringify(Object.fromEntries(overrides),null,2)));
             preview.append(diff);
           }
+          const results=el("div","","mi-block");
+          const test=btn("逐项试算（含脚本）",async()=>{
+            results.replaceChildren();test.disabled=true;
+            const get=lookup(doc),available=(id:string)=>!!get(id)&&!e.isLocked(id)&&!e.isHidden(id);
+            try{
+              for(const [i,c] of next.entries()){
+                if(doc!==e.doc||d.signal.aborted||versions[Number(select.value)]!==v)return;
+                const id=ownerId(ids[i]);
+                try{
+                  if(!available(id))throw new Error("控件已锁定或隐藏");
+                  if(c.disabled)throw new Error("该实例已停用，跳过试算");
+                  if(!c.script&&(!["button","hotspot","checkbox","task","switch"].includes(c.kind)||
+                      ["gantt","focus","outline","filter","child","locate"].includes(c.command??"")))
+                    throw new Error("仅校验配置，实际输入或窗口操作请在控件内试用");
+                  const writes=c.script?await evaluateScript(c,get,available,d.signal):controlWrites(get,id,undefined,undefined,undefined,c);
+                  if(writes.some(w=>!available(w.target.id)))throw new Error("写入目标已锁定或隐藏");
+                  const plan=transactionFor(get,writes);
+                  results.append(el("p",ids[i]+" · "+plan.patches.length+" 个对象"),el("pre",JSON.stringify(impacts(get,plan,writes),null,2)));
+                }catch(error){results.append(el("p",ids[i]+" · "+String(error)));}
+                if(i%24===23)await new Promise<void>(done=>requestAnimationFrame(()=>done()));
+              }
+            }finally{test.disabled=false;}
+          });
+          preview.append(el("p","按当前画板逐项模拟直接动作，自动脚本模拟一次字段变化，结果互不写入。"),test,results);
           preview.append(btn("确认更新 "+ids.length+" 个实例",async()=>{
             try{
               const scripts:[string,Interaction][]=[];

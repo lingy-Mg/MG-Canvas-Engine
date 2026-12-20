@@ -1,5 +1,7 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
+import {referenceKey} from "../features/interaction-dependencies.ts";
+import {repairReference,renameAlias} from "../features/interaction-repair.ts";
 import {library} from "../platform/interaction-library.ts";
 import {createVersion,upgrade,detach,instantiate,isTemplate} from "../features/interaction-templates.ts";
 import {mixed} from "./fixtures/mixed.ts";
@@ -58,4 +60,21 @@ test("template actions keep their own destinations after reordering, removal and
   const legacy={...instance,effects:[a,b].map(({slot,...action})=>action)};
   assert.throws(()=>upgrade(v2,legacy,get),/动作/);
   assert(!isTemplate({...v2,effects:[v2.effects![0],v2.effects![0]]}));
+});
+
+test("batch repairs use stable action slots, preserve literal strings, and rename condition and format reads",()=>{
+  const lost={id:"old",row:2,col:8,lost:true as const},dest={id:"new",row:2,col:3};
+  const c:Interaction={version:1,kind:"button",aliases:{memo:lost},script:'// memo\ncontent.set(memo, "memo" + memo.text)',
+    settings:{format:"{memo.text} · {target.text}"},effects:[{target:lost,value:"a",field:"text",slot:"badge",
+      conditions:[{alias:"memo",field:"text",op:"ne",equals:""}]}]};
+  const fixed=repairReference(c,"lost."+referenceKey(lost),dest);
+  assert.deepEqual(fixed.effects?.[0].target,dest);
+  assert.deepEqual(fixed.aliases?.memo,dest);
+  const next=renameAlias(fixed,"memo","receipt");
+  assert.equal(next.script,'// memo\ncontent.set(receipt, "memo" + receipt.text)');
+  assert.equal(next.settings?.format,"{receipt.text} · {target.text}");
+  assert.equal(next.effects?.[0].conditions?.[0].alias,"receipt");
+  assert.throws(()=>renameAlias(next,"receipt","target"));
+  assert.throws(()=>repairReference(next,"action.1",dest));
+  assert.deepEqual(repairReference(next,"action.badge",{id:"x"}).effects?.[0].target,{id:"x"});
 });

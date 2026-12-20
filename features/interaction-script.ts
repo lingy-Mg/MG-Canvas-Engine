@@ -71,14 +71,14 @@ function binary(op:string,a:Scalar,right:()=>Scalar):Scalar{
 
 function tokenize(source:string){
   if(new TextEncoder().encode(source).length>16384)bad("脚本超过 16 KiB");
-  const tokens:{s:string;line:number;column:number}[]=[];
+  const tokens:{s:string;line:number;column:number;offset:number}[]=[];
   const pattern=/\s+|\/\/[^\n]*|"(?:[^"\\\r\n]|\\[^\r\n])*"|[a-zA-Z][a-zA-Z0-9_]*|\d+(?:\.\d+)?|==|!=|>=|<=|&&|\|\||[.{}(),!=<>+*/%;-]/y;
   for(let i=0,line=1;i<source.length;){
     pattern.lastIndex=i;
     const s=pattern.exec(source)?.[0]??bad("第 "+line+" 行存在无法识别的字符");
     i+=s.length;
     if(/^\s/.test(s))line+=s.split("\n").length-1;
-    else if(!s.startsWith("//"))tokens.push({s,line,column:i-s.length-source.lastIndexOf("\n",i-s.length-1)});
+    else if(!s.startsWith("//"))tokens.push({s,line,offset:i-s.length,column:i-s.length-source.lastIndexOf("\n",i-s.length-1)});
     if(tokens.length>2048)bad("脚本过长，最多 2048 个词法单元");
   }
   return tokens;
@@ -244,4 +244,19 @@ export function runProgram(program:Program,inputs:Inputs){
 export function runScript(source:string,inputs:Inputs,checkOnly=false){
   const program=compileScript(source,inputs);
   return checkOnly?[]:runProgram(program,inputs);
+}
+
+/** Only alias reads and the receiver of a write command can be renamed.
+ * Keep string literals, comments, property names, command groups and spacing. */
+export function renameScriptReference(source:string,from:string,to:string){
+  const tokens=tokenize(source);
+  let out="",cursor=0;
+  for(const [i,{s,offset}] of tokens.entries()){
+    if(s!==from)continue;
+    const read=tokens[i+1]?.s==="."&&tokens[i+3]?.s!=="(";
+    const receiver=tokens[i-1]?.s==="("&&tokens[i-3]?.s===".";
+    if(!read&&!receiver)continue;
+    out+=source.slice(cursor,offset)+to;cursor=offset+s.length;
+  }
+  return out+source.slice(cursor);
 }

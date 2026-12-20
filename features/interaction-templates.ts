@@ -55,7 +55,14 @@ export function problems(c:Interaction,get:Lookup){
   if(c.target&&(c.target.lost||!get(c.target.id)||commandKind(c)!=="script"&&commandKind(c)!=="locate"&&readField(get,c.target,controlField(c))===undefined))
     errors.push("绑定目标");
   for(const [name,r] of Object.entries(c.aliases??{}))if(r.lost||!get(r.id))errors.push(name);
-  for(const [i,e] of (c.effects??[]).entries())if(readField(get,e.target,e.field)===undefined)errors.push("动作 "+(i+1));
+  for(const [i,e] of (c.effects??[]).entries()){
+    if(readField(get,e.target,e.field)===undefined)errors.push("动作 "+(i+1));
+    for(const test of e.conditions??[])for(const [alias,field] of [[test.alias,test.field],[test.other,test.otherField]] as const){
+      if(!alias||!field)continue;
+      const ref=alias==="target"?c.target:c.aliases?.[alias];
+      if(!ref||readField(get,ref,field)===undefined)errors.push("动作 "+(i+1)+" 条件 "+alias+"."+field);
+    }
+  }
   if(c.task?.after&&readField(get,c.task.after,"completed")===undefined)errors.push("前置任务");
   if(c.options?.length&&["radio","select"].includes(c.kind)&&c.value&&!c.options.includes(c.value))errors.push("已选值");
   return errors;
