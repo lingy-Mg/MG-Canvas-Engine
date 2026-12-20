@@ -1,3 +1,4 @@
+import {Dependencies} from "../features/interaction-dependencies.ts";
 import type {Transaction} from "../core/history.ts";
 import type {Interaction,Reference} from "../core/interactions.ts";
 import {controlField,enabled,readField,commandKind} from "../features/interaction-values.ts";
@@ -216,20 +217,48 @@ function mount(host:Host){
     if(auto)startRules();
     bar.append(el("strong","交互中"),btn("控件列表",list),btn("甘特图",gantt),rules,btn("退出交互",stop,"primary"));
     document.body.append(bar);
-    const gated=e.doc.order.filter(id=>e.doc.objects[id].interaction?.settings?.hide);
-    let lastDoc:typeof e.doc|undefined,visibility=-1;
-    const refresh=()=>{
-      if(e.generation!==generation||e.doc.schemaVersion!==9)return stop();
-      if(!gated.length||lastDoc===e.doc&&visibility===e.visibilityRevision)return;
-      lastDoc=e.doc;visibility=e.visibilityRevision;
-      const get=lookup(e.doc),hidden=new Set(e.hiddenIds);
-      for(const id of gated){
-        const c=get(id)?.interaction;
-        if(c?.settings?.hide&&!enabled(get,id,c))hidden.add(id);
+    const gates=new Dependencies<string>(),masked=new Set<string>();
+    let doc=e.doc,visibility=e.visibilityRevision,locks=e.lockRevision,keys:string[]|undefined;
+    function register(id:string,c:Interaction,remove=false){
+      if(!c.settings?.when)return;
+      const gate=c.aliases?.gate;
+      gates.track(id,gate??c.target??{id},gate?"gate":controlField(c),remove);
+    }
+    function refresh(ids:Iterable<string>,force=false){
+      let dirty=force;
+      const get=lookup(doc);
+      for(const id of ids){
+        const c=get(id)?.interaction,hide=!!c?.settings?.hide&&!enabled(get,id,c);
+        if(hide===masked.has(id))continue;
+        if(hide)masked.add(id);else masked.delete(id);
+        dirty=true;
       }
-      host.mask(hidden);
-    };
-    const unsub=e.listen(refresh);refresh();
+      if(dirty)host.mask(masked.size?new Set([...e.hiddenIds,...masked]):undefined);
+    }
+    for(const id of doc.order){
+      const c=doc.objects[id].interaction;
+      if(c)register(id,c);
+    }
+    if(gates.size)refresh(doc.order);
+    const unsub=e.listen(change=>{
+      if(e.generation!==generation||e.doc.schemaVersion!==9)return stop();
+      const visible=visibility!==e.visibilityRevision;
+      if(visible||locks!==e.lockRevision){keys=undefined;visibility=e.visibilityRevision;locks=e.lockRevision;}
+      if(doc===e.doc){if(visible&&masked.size)refresh([],true);return;}
+      const prev=doc,base=lookup(prev),get=lookup(doc=e.doc),affected=new Set<string>();
+      if(!change||change.orderChanged)keys=undefined;
+      const changed=change?[...change.added,...change.updated,...change.removed]:new Set([...prev.order,...doc.order]);
+      for(const id of changed){
+        gates.changes(id,base,get,key=>affected.add(key));
+        const before=base(id)?.interaction,after=get(id)?.interaction;
+        if(before===after)continue;
+        if(before)register(id,before,true);
+        if(after)register(id,after);
+        affected.add(id);
+      }
+      if(affected.size)keys=undefined;
+      refresh(affected,visible&&!!masked.size);
+    });
     const previous=canvas.style.cursor;canvas.style.cursor="pointer";
     let press:{ref:Reference;pointer:number;time:number;x:number;y:number;doc:typeof e.doc;cancelled:boolean}|undefined;
     function cancel(){
@@ -241,7 +270,7 @@ function mount(host:Host){
     window.addEventListener("keydown",event=>{
       if(event.isComposing||event.keyCode===229||document.querySelector("dialog[open]")||event.target instanceof HTMLInputElement||event.target instanceof HTMLTextAreaElement)return;
       if(event.key==="Tab"&&(event.target===canvas||event.target===document.body)){
-        const keys=e.doc.order.filter(id=>{
+        keys??=e.doc.order.filter(id=>{
           const c=e.doc.objects[id].interaction;
           return c&&!c.disabled&&!c.settings?.readOnly&&available(id)&&enabled(lookup(e.doc),id,c);
         }).sort((a,b)=>(e.doc.objects[a].interaction!.settings?.order??Infinity)-(e.doc.objects[b].interaction!.settings?.order??Infinity));

@@ -81,10 +81,15 @@ export function configure(optionsIn:Options){
   script.value=existing?.script??'require(target.status != "blocked", "请先解除阻塞")\ntask.complete(target)';
   const scripting=el("div","","mi-block"),aliasRows=el("div","","mi-block");
   const alias=input("","text","例如 note"),aliasPicker=picker(list,undefined,"脚本引用","选择引用元素",host);
+  const branches=new Set(existing?.settings?.branches);
   const renderAliases=()=>{
     aliasRows.replaceChildren();
-    for(const [name,ref] of aliases)aliasRows.append(row(el("span",name+" → "+(ref.topicId??ref.id)+" "+(readField(lookup(doc),ref,"text")??"").slice(0,25),"mi-side"),
-      btn("移除",()=>{aliases.delete(name);renderAliases();})));
+    for(const [name,ref] of aliases){
+      const dynamic=input("","checkbox");dynamic.checked=branches.has(name);
+      dynamic.onchange=()=>{if(dynamic.checked)branches.add(name);else branches.delete(name);};
+      aliasRows.append(row(el("span",name+" → "+(ref.topicId??ref.id)+" "+(readField(lookup(doc),ref,"text")??"").slice(0,25),"mi-side"),
+      labelled("甘特图包含后代",dynamic),btn("移除",()=>{aliases.delete(name);branches.delete(name);renderAliases();})));
+    }
     aliasRows.hidden=!aliases.size;
   };
   renderAliases();
@@ -200,7 +205,7 @@ export function configure(optionsIn:Options){
       const actions=isScript?[]:Array.from(effectRows.children,node=>rows.get(node)!());
       const entries=optionsRow.hidden?[]:options.value.split("\n").map(s=>s.trim()).filter(Boolean).map(s=>s.split("|").map(x=>x.trim()));
       if(entries.some(([k])=>!k||kind==="multi"&&k.includes("、")))throw new Error("请检查选项编号，多选编号不能包含顿号");
-      const prefsValue={...settings,...(entries.some(r=>r[1])?{labels:entries.map(r=>r[1]??"")} :{}),
+      const prefsValue={...settings,...(branches.size?{branches:[...branches]}:{}),...(entries.some(r=>r[1])?{labels:entries.map(r=>r[1]??"")} :{}),
         ...(entries.some(r=>r[2])?{match:entries.map(r=>r[2]??"")}:{})};
       if(kind==="form"&&actions.some(a=>!a.click))throw new Error("表单动作请选择「本控件提交」");
       const config:Interaction={kind,version:1,field:f,command:cmd,...(ref?{target:ref}:{}),

@@ -10,7 +10,7 @@ import {activateProgram,contextFor} from "../features/interaction-programs.ts";
 import {compileScript,runScript} from "../features/interaction-script.ts";
 import {scriptInputs} from "../app/interaction-runner.ts";
 import {mergeTask,detachTask} from "../features/task-merge.ts";
-import {taskWindow} from "../features/task-view.ts";
+import {scopeOf,taskWindow} from "../features/task-view.ts";
 import {previewDependencies,setPredecessor,scheduleEntry} from "../features/task-dependencies.ts";
 import {encodeProjectArchive,readProjectInput,readValidatedProjectInput} from "../platform/project-archive.ts";
 import {applyRevision,revisionBetween} from "../core/revision.ts";
@@ -542,4 +542,17 @@ test("removing a task on a retained shape breaks task references, including alia
   assert(e.doc.objects.dates.interaction?.target?.lost);assert(e.doc.objects.follow.interaction?.task?.after?.lost);
   assert.deepEqual(applyRevision(before,revisionBetween(before,e.doc,diffDocuments(before,e.doc))),e.doc);
   e.undo();e.undo();assert.equal(e.doc,before);
+});
+
+test("Gantt combines dynamic roots on several maps, deduplicates fixed members and suggests dates without writing them",()=>{
+  const other=mixed.objects["map-b"] as MindMap,primary=objects[parent.id] as MindMap;
+  const c:Interaction={version:1,kind:"gantt",target:parent,aliases:{part:target,b:{id:other.id,topicId:other.rootId},also:target},
+    settings:{branches:["part","b"],columns:["tags","owner"],statusLabels:["准备","进行","暂停","完成"]}};
+  const e=editor({...board,order:[...board.order,other.id],objects:{...objects,box:{...objects.box,interaction:c},[other.id]:other}});
+  assert(send(e,write("date","2028-02-28",parent)));
+  const {roots,fixed}=scopeOf(c),rows=taskWindow(lookup(e.doc),roots,fixed,999);
+  assert.equal(rows.length,Object.keys(primary.topics).length+Object.keys(other.topics).length);
+  assert.equal(rows.find(t=>t.ref.topicId===target.topicId)?.hint,"2028-02-28");
+  assert.equal(read(e,"date",target),"");
+  assert.deepEqual(scopeOf(decodeProject(encodeProject(e.doc,new AssetVault())).document.objects.box.interaction),{roots,fixed});
 });

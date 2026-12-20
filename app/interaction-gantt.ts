@@ -92,7 +92,7 @@ function taskDetails(host:Host,t:Task,apply:Apply){
  * input separately, and only apply the reviewed value to the latest revision. */
 function reviewDraft(host:Host,apply:Apply,write:Write,name:string){
   const e=host.editor,{target,field,value}=write,d=dialog(host,"核对未提交的修改","mi-small");
-  const latest=el("p"),edit=input(value,field==="progress"?"number":"date"),title=names[field];
+  const latest=el("p"),edit=input(value,field==="progress"?"number":field==="date"||field==="endDate"?"date":"text"),title=names[field];
   const confirm=btn("应用草稿",()=>{
     try{
       if(refresh())throw new Error("画板再次更新，请核对最新值");
@@ -143,7 +143,11 @@ export function openGantt(host:Host,apply:Apply,create:()=>void,focus?:Reference
   const e=host.editor,d=dialog(host,"任务甘特图","mi-wide");
   const localDay=(date:Date)=>Date.UTC(date.getFullYear(),date.getMonth(),date.getDate())/86400000;
   let today=localDay(new Date()),timer=0,markers:number[]=[];
-  const search=input("","search","搜索任务、负责人、标签"),filter=choose({all:"全部状态",...statusNames,unscheduled:"未排期",late:"逾期"});
+  const prefs=control?.settings,states=Object.fromEntries(Object.entries(statusNames).map(([k,v],i)=>[k,prefs?.statusLabels?.[i]||v]));
+  const columns=(prefs?.columns??[]) as Field[];
+  const more=el("details"),filters=(["owner","priority","tags"] as const).map(field=>({field,box:input("","text",names[field])}));
+  more.append(el("summary","组合筛选"),row(...filters.map(({box,field})=>labelled(names[field],box))));
+  const search=input("","search","搜索任务、负责人、标签"),filter=choose({all:"全部状态",...states,unscheduled:"未排期",late:"逾期"});
   const scale=choose({auto:"自动刻度",day:"按日",week:"按周",month:"按月"},control?.settings?.scale);
   const selected=new Set<string>(),selectedCount=el("span");
   const range=choose({scope:"当前范围",board:"全画板"});
@@ -156,19 +160,24 @@ export function openGantt(host:Host,apply:Apply,create:()=>void,focus?:Reference
   if(focus)page=Math.max(0,Math.floor(source.findIndex(t=>t.ref.id===focus.id&&t.ref.topicId===focus.topicId)/pageSize));
   const prev=btn("上一页",()=>{page--;draw();}),next=btn("下一页",()=>{page++;draw();});
   function batch(){
-    const members=view.filter(t=>!t.branch&&(!selected.size||selected.has(taskKey(t.ref))));
-    if(!members.length)return d.error("没有可操作的末级任务");
     const confirm=dialog(host,"批量调整任务"),snapshot=doc;
+    const scope=choose({view:"当前筛选的末级任务",...(selected.size?{checked:"所选行中的末级任务"}:{}),whole:"范围内全部末级任务（含折叠和未匹配）"},selected.size?"checked":"view");
+    const all=tasks(doc,e.hiddenIds,new Set(),range.value==="board"?undefined:control).filter(t=>!t.branch);
+    const visible=new Set(source.map(t=>taskKey(t.ref)));
+    const folded=all.filter(t=>!visible.has(taskKey(t.ref))).length;
+    let members:Task[]=[];
     const action=choose({done:"完成",open:"重开",shift:"平移天数",duration:"统一工期",sequence:"按显示顺序排期",clear:"清除排期"});
     const days=input("1","number"),begin=input("","date"),weekends=input("","checkbox"),summary=el("div","","mi-block");
     const preview=()=>{
+      members=scope.value==="whole"?all:view.filter(t=>!t.branch&&(scope.value!=="checked"||selected.has(taskKey(t.ref))));
       const skip=members.filter(t=>!t.date&&["shift","duration"].includes(action.value)).length;
-      summary.replaceChildren(el("p","范围 · "+(selected.size?"筛选中已选":"当前筛选")+"的末级任务 "+members.length+" 项，跳过未排期 "+skip+" 项。"));
+      summary.replaceChildren(el("p","将处理 "+(members.length-skip)+" 项，跳过未排期 "+skip+" 项。范围内折叠 "+folded+" 项，"+
+        (scope.value==="whole"?"已包含":"已排除")+"。本次未选中 "+(all.length-members.length)+" 项。"));
       for(const t of members.slice(0,40))summary.append(el("small",t.name+"　"+(t.date??"未排期")));
       if(members.length>40)summary.append(el("p","另有 "+(members.length-40)+" 项"));
     };
-    action.onchange=preview;preview();
-    confirm.body.append(row(action,labelled("调整天数或工期",days)),row(labelled("顺排开始日",begin),labelled("起始日避开周末",weekends)),summary);
+    scope.onchange=action.onchange=preview;preview();
+    confirm.body.append(labelled("批量范围",scope),row(action,labelled("调整天数或工期",days)),row(labelled("顺排开始日",begin),labelled("起始日避开周末",weekends)),summary);
     confirm.foot.append(btn("取消",confirm.close),btn("确认批量调整",()=>{
       try{
         if(e.doc!==snapshot)throw new Error("画板已更新，请重新确认");
@@ -195,7 +204,7 @@ export function openGantt(host:Host,apply:Apply,create:()=>void,focus?:Reference
     },"primary"));
   }
   d.body.append(row(search,filter,sort,range,scale,selectedCount,btn("批量调整",batch),btn("清空选择",()=>{selected.clear();draw();}),btn("检查依赖",()=>reviewSchedule(host,apply)),btn("新增独立任务",()=>{d.close();create();})),
-    el("p","点击名称编辑负责人和标签。拖动条形改期，拖两端调整起止日。仅有开始日表示里程碑。"),grid);
+    more,el("p","点击名称编辑负责人和标签。拖动条形改期，拖两端调整起止日。仅有开始日表示里程碑。"),grid);
   d.foot.append(count,prev,next,btn("撤销",()=>e.undo()),btn("重做",()=>e.redo()),btn("关闭",d.close,"primary"));
   const update=(writes:Write[])=>{
     try{
@@ -216,6 +225,15 @@ export function openGantt(host:Host,apply:Apply,create:()=>void,focus?:Reference
       const summary=el("div","","mi-summary"),a=calendarDay(task.earliest)!,b=calendarDay(task.latest)!;
       summary.style.left=100*(a-first)/span+"%";summary.style.width=100*(b-a+1)/span+"%";
       summary.title="分支汇总 · "+task.earliest+" 至 "+task.latest;lane.append(summary);
+    }
+    if(!task.date&&task.hint){
+      const hint=btn("沿用 "+task.hint,()=>{
+        if(!window.confirm("将上级排期复制为独立日期，后续可单独调整。"))return;
+        update([{target:task.ref,field:"date",value:task.hint!},...(task.hintEnd?[{target:task.ref,field:"endDate" as const,value:task.hintEnd}]:[])]);
+      });
+      hint.title="参考上级日期 · "+task.hint+(task.hintEnd?" 至 "+task.hintEnd:"");
+      hint.disabled=e.isLocked(task.ref.id);
+      lane.append(hint);
     }
     if(!task.date)return lane;
     const start=calendarDay(task.date)!,end=calendarDay(task.endDate??task.date)!;
@@ -269,7 +287,13 @@ export function openGantt(host:Host,apply:Apply,create:()=>void,focus?:Reference
     count.textContent=view.length+" 项　"+(page+1)+" / "+pages+" 页";
     prev.disabled=!page;next.disabled=page>=pages-1;
     const head=el("div","","mi-line");
-    for(const label of ["任务","状态","进度 %","开始日","结束日",first||span>1?
+    function style(line:HTMLElement){
+      if(!columns.length)return;
+      line.style.gridTemplateColumns="220px 102px 72px 142px 142px "+"120px ".repeat(columns.length)+"minmax(340px,1fr)";
+      line.style.minWidth=(1070+126*columns.length)+"px";
+    }
+    style(head);
+    for(const label of ["任务","状态","进度 %","开始日","结束日",...columns.map(key=>names[key]),first||span>1?
       new Date(first*86400000).toISOString().slice(0,10)+"　—　"+new Date((first+span-1)*86400000).toISOString().slice(0,10):"日历"])head.append(el("strong",label));
     const ticks=head.lastElementChild as HTMLElement;
     markers=[];
@@ -314,7 +338,7 @@ export function openGantt(host:Host,apply:Apply,create:()=>void,focus?:Reference
       const locate=btn("↗",()=>{d.close();host.locate(target);},"mi-locate");
       locate.setAttribute("aria-label","定位 "+task.name);title.append(locate);
       if(isLate(task))name.textContent="逾期 · "+task.name;
-      const status=choose(statusNames,readField(get,target,"status")),progress=input(readField(get,target,"progress"),"number");
+      const status=choose(states,readField(get,target,"status")),progress=input(readField(get,target,"progress"),"number");
       const start=input(task.date,"date"),end=input(task.endDate,"date");
       status.disabled=progress.disabled=task.branch||locked;progress.min="0";progress.max="100";
       start.disabled=locked;end.disabled=locked||!task.date;
@@ -331,17 +355,37 @@ export function openGantt(host:Host,apply:Apply,create:()=>void,focus?:Reference
           write(field,edit.value);
         };
       }
-      item.append(title,status,progress,start,end,track(task,progress.value,done.checked));grid.append(item);
+      const color=prefs?.statusColors?.[Object.keys(states).indexOf(status.value)];
+      if(color)status.style.borderLeft="4px solid "+color;
+      style(item);
+      item.append(title,status,progress,start,end);
+      for(const field of columns){
+        const cell=input(readField(get,target,field));
+        cell.disabled=locked;cell.setAttribute("aria-label",task.name+" · "+names[field]);
+        cell.oninput=()=>{editing={write:{target,field,value:cell.value},name:task.name};};
+        cell.onchange=()=>{if(rendered===renderRevision&&cell.isConnected){editing=undefined;write(field,cell.value);}};
+        item.append(cell);
+      }
+      item.append(track(task,progress.value,done.checked));grid.append(item);
     }
     grid.scrollTo(x,top);
   }
   function refresh(){
     doc=e.doc;source=tasks(doc,e.hiddenIds,collapsed,range.value==="board"?undefined:control);filterRows();
   }
+  const terms=new WeakMap<Task,string>();
   function filterRows(){
     const get=lookup(doc),query=search.value.toLowerCase();
-    view=source.filter(t=>(!query||[t.name,readField(get,t.ref,"owner"),readField(get,t.ref,"priority"),readField(get,t.ref,"tags")].join(" ").toLowerCase().includes(query))&&
-      (filter.value==="all"||(filter.value==="late"?isLate(t):filter.value==="unscheduled"?!t.date:readField(get,t.ref,"status")===filter.value)));
+    const required=filters.filter(f=>f.box.value.trim()).map(f=>({field:f.field,term:f.box.value.trim().toLowerCase()}));
+    view=source.filter(t=>{
+      if(query){
+        let text=terms.get(t);
+        if(!text)terms.set(t,text=[t.name,...filters.map(f=>readField(get,t.ref,f.field))].join(" ").toLowerCase());
+        if(!text.includes(query))return false;
+      }
+      if(required.some(f=>!readField(get,t.ref,f.field)?.toLowerCase().includes(f.term)))return false;
+      return filter.value==="all"||(filter.value==="late"?isLate(t):filter.value==="unscheduled"?!t.date:readField(get,t.ref,"status")===filter.value);
+    });
     if(sort.value==="date")view.sort((a,b)=>(a.date??"~").localeCompare(b.date??"~"));
     let lo=Infinity,hi=-Infinity;
     for(const t of view){
@@ -353,9 +397,21 @@ export function openGantt(host:Host,apply:Apply,create:()=>void,focus?:Reference
   }
   scale.onchange=draw;range.onchange=()=>{page=0;selected.clear();refresh();};
   search.oninput=filter.onchange=sort.onchange=()=>{page=0;filterRows();};
+  for(const {box} of filters)box.oninput=()=>{page=0;filterRows();};
+  const scope=scopeOf(control),ids=new Set([...scope.roots,...scope.fixed].map(t=>t.id));
   let locks=e.lockRevision,visibility=e.visibilityRevision;
-  const unsub=e.listen(()=>{
+  const unsub=e.listen(change=>{
     if(!d.panel.open||e.doc===doc&&locks===e.lockRevision&&visibility===e.visibilityRevision)return;
+    if(change&&locks===e.lockRevision&&visibility===e.visibilityRevision&&!change.orderChanged){
+      const relevant=(id:string)=>{
+        if(ids.size&&range.value!=="board"&&!ids.has(id))return false;
+        const a=doc.objects[id],b=e.doc.objects[id];
+        return a?.kind==="mindmap"||b?.kind==="mindmap"||!!a?.interaction?.task||!!b?.interaction?.task;
+      };
+      if(!change.added.some(relevant)&&!change.updated.some(relevant)&&!change.removed.some(relevant)){
+        doc=e.doc;return;
+      }
+    }
     const pending=editing;editing=undefined;
     locks=e.lockRevision;visibility=e.visibilityRevision;refresh();
     if(pending)reviewDraft(host,apply,pending.write,pending.name);

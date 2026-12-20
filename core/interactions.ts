@@ -15,6 +15,7 @@ export type TaskRecord=Work&Readonly<{completed?:boolean;date?:string;endDate?:s
 const comparisons=["eq","ne","contains","empty","gt","lt","ge","le","entered","left"] as const;
 export type Preferences=Readonly<{group?:string;unit?:string;help?:string;confirm?:string;required?:true;readOnly?:true;
   limit?:number;order?:number;labels?:readonly string[];defaultValue?:string;format?:string;when?:string;hide?:true;
+  branches?:readonly string[];columns?:readonly string[];statusLabels?:readonly string[];statusColors?:readonly string[];
   match?:readonly string[];replace?:string;accent?:string;scale?:string}>;
 export type Effect=Readonly<{slot?:Id;target:Reference;field:Field;value:string;otherwise?:string;equals?:string;op?:typeof comparisons[number];from?:"next"|"old";click?:true}>;
 export type Interaction=Readonly<{
@@ -59,6 +60,9 @@ export function validInteraction(x:unknown):x is Interaction{
       if(["group","unit","help","confirm","defaultValue","format","when","replace","accent","scale"].includes(key))return !string(v,2048);
       if(["required","readOnly","hide"].includes(key))return v!==true;
       if(["limit","order"].includes(key))return !Number.isSafeInteger(v)||v<1||v>12000;
+      if(key==="branches")return !Array.isArray(v)||v.length>32||!v.every(s=>isId(s)&&!!x.aliases&&Object.hasOwn(x.aliases,s));
+      if(key==="columns")return !Array.isArray(v)||v.length>3||!v.every(s=>["owner","priority","tags"].includes(s));
+      if(key==="statusLabels"||key==="statusColors")return !Array.isArray(v)||v.length!==4||!v.every(s=>string(s,24)&&(key==="statusLabels"||/^#[0-9a-f]{6}$/i.test(s)));
       if(["labels","match"].includes(key))return !Array.isArray(v)||v.length>256||!v.every(s=>string(s,160));
       return true;
     }))return false;
