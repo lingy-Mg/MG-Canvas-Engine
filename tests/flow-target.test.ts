@@ -283,13 +283,38 @@ test("a two-tap new node uses the same nearly horizontal port segment in the gho
   assert.equal(editor.history.past.length,1);editor.undo();assert.equal(editor.doc,before);
 });
 
-test("the snap radius is measured in screen pixels for mouse and touch throughout the zoom range",()=>{
+test("hover and single-click use the same 280 world unit reach at every zoom",()=>{
+  for(const zoom of [.05,.1,1,4,16])for(const gap of [280,281,800]){
+    const {editor,flow,pos,point,line}=setup([box("a",0,0),box("b",100+gap,0)],zoom);
+    const from=anchor("a","east"),to=anchor("b","west"),start=pos(point(from));
+    flow.move(1,start);
+    const preview=flow.decor();
+    assert(flow.down(1,"mouse",start));
+    assert.deepEqual(flow.decor().draft,preview.draft);
+    assert(flow.up(1,start));
+    if(gap>280){
+      assert.equal(preview.draft,undefined);
+      assert.equal(editor.history.past.length,0);
+      assert(flow.pending);
+      const finish=pos(point(to));
+      assert(flow.down(2,"mouse",finish));
+      assert(flow.up(2,finish));
+    }else{
+      assert(preview.suggestion);
+      assert.deepEqual(preview.draft?.at(-1),point(to));
+    }
+    assert.deepEqual(line().from,from);
+    assert.deepEqual(line().to,to);
+    assert.equal(editor.history.past.length,1);
+  }
+});
+
+test("the drag snap radius is measured in screen pixels for mouse and touch throughout the zoom range",()=>{
   for(const zoom of [.05,1,16])for(const type of ["mouse","touch"] as const){
     const {editor,flow,pos,point,line}=setup([box("a",0,0,64/zoom,64/zoom),box("b",192/zoom,0,96/zoom,96/zoom)],zoom);
     editor.select("a");const start=pos(point(anchor("a","east"))),end=anchor("b","west");
     const edge=pos(p(192/zoom,24/zoom)),radius=type==="touch"?30:20;
     const near=p(edge.x-radius+.25,edge.y),outside=p(edge.x-radius-.25,edge.y);
-    flow.move(1,start);assert.deepEqual(flow.decor().draft?.at(-1),point(end));
     assert(flow.down(1,type,start));flow.move(1,outside,type==="touch");assert.deepEqual(active(flow),[]);
     assert.deepEqual(flow.decor().draft?.at(-1),gridPoint(screenToWorld(outside,editor.camera)));
     flow.move(1,near,type==="touch");assert.deepEqual(active(flow),[point(end)]);

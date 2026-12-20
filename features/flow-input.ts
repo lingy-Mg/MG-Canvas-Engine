@@ -32,7 +32,9 @@ export type FlowDecor=Readonly<{markers:readonly FlowMarker[];draft?:readonly Po
 /** Connectable object IDs overlapping the rectangle, in bottom-to-top order. */
 type PortCandidates=(world:Rect)=>readonly Id[];
 const PORT_TOUCH_RADIUS=17, PORT_MOUSE_RADIUS=9;
-const TARGET_MOUSE_RADIUS=20,TARGET_TOUCH_RADIUS=30,DIRECTION_RADIUS=280;
+const TARGET_MOUSE_RADIUS=20,TARGET_TOUCH_RADIUS=30;
+// Suggestions measure port-to-port distance on the board. Pointer tolerances above are CSS pixels.
+const SUGGESTION_RADIUS_WORLD=280;
 type ObjectQuery=(screen:Point,touch?:boolean)=>Id|undefined;
 const distance=(a:Point,b:Point)=>Math.hypot(a.x-b.x,a.y-b.y);
 const dragMoved=(from:Point,to:Point,type:string)=>distance(from,to)>=(type==="touch"?9:3);
@@ -163,8 +165,8 @@ export class FlowInput {
     return objectTarget(doc,this.nearby(point,radius),point,radius,edgeRadius,this.topicRows);
   }
   private directional(source:Port):Port|undefined{
-    const r=DIRECTION_RADIUS/this.editor.camera.zoom;
-    return directionalTarget(this.editor.doc,this.nearby(source.point,r),source,r,this.topicRows);
+    const ids=this.nearby(source.point,SUGGESTION_RADIUS_WORLD);
+    return directionalTarget(this.editor.doc,ids,source,SUGGESTION_RADIUS_WORLD,this.topicRows);
   }
   /** Preview and release resolve the same final screen sample, including a release
    * with no preceding move event or a change of camera during two-tap input. */
