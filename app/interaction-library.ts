@@ -49,7 +49,7 @@ export function templates(host:Host,ids:string[],use?:(seed:Interaction)=>void,d
       if(ids.length)actions.append(btn("预览升级或回退",()=>{
         try{
           const next=ids.map(id=>upgrade(v,doc.objects[id].interaction!,lookup(doc)));
-          preview.replaceChildren(el("p","共 "+ids.length+" 个实例。保留相同类型的参数、主目标、同名引用和对应顺序的动作目标，请核对差异。"));
+          preview.replaceChildren(el("p","共 "+ids.length+" 个实例。保留相同类型的参数、主目标、同名引用和对应编号的动作目标，请核对差异。"));
           for(const [i,id] of ids.entries()){
             const before=doc.objects[id].interaction!,after=next[i],diff=el("details");
             const changes=Object.fromEntries([...new Set([...Object.keys(before),...Object.keys(after)])]
@@ -66,7 +66,7 @@ export function templates(host:Host,ids:string[],use?:(seed:Interaction)=>void,d
               if(d.panel.open&&versions[Number(select.value)]===v)apply(next);
             }catch(error){report(error);}
           },"primary"));
-        }catch(error){report(error);}
+        }catch(error){report(String(error)+"。旧版多动作或新增目标请先逐项套用到配置并重新指定。");}
       }));
       actions.append(btn("删除本机版本",()=>{
         if(!window.confirm("仅删除此本机模板版本，已保存的实例仍可运行。"))return;

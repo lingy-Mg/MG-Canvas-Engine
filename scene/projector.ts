@@ -1,4 +1,5 @@
 import type { BoardDocument,BoardObject,Connector,Id } from "../core/document.ts";
+import {Dependencies} from "../features/interaction-dependencies.ts";
 import {formulaRevision} from "../platform/formulas.ts";
 import type { Rect } from "../core/geometry.ts";
 import {gridPoint} from "../core/geometry.ts";
@@ -32,21 +33,7 @@ export class SceneProjection {
   private doc:BoardDocument;
   private ordered:Scene|undefined;
   private adjacency=new Map<Id,Set<Id>>();
-  private controls?:Map<Id,Set<Id>>;
-  private readers(item?:BoardObject){
-    const c=item?.interaction;
-    if(!c)return [];
-    const ids=c.target?[c.target.id]:[];
-    if(c.aliases&&(c.kind==="display"||c.kind==="gantt"||c.settings?.accent))
-      for(const r of Object.values(c.aliases))ids.push(r.id);
-    return ids;
-  }
-  private indexControl(id:Id,target?:Id){
-    if(!target||!this.controls)return;
-    let readers=this.controls.get(target);
-    if(!readers)this.controls.set(target,readers=new Set());
-    readers.add(id);
-  }
+  private controls?:Dependencies<Id>;
   private hidden:ReadonlySet<Id>=new Set();
   private grid=new SceneGrid();
   private visibleLabels=0;
@@ -87,7 +74,7 @@ export class SceneProjection {
   }
   private *build():Generator<void,number>{
     const {doc}=this,next:DrawGroup[]=[];
-    this.controls=doc.schemaVersion===9?new Map():undefined;
+    this.controls=undefined;
     for(let offset=0;offset<doc.order.length;offset+=192){
       const ids=doc.order.slice(offset,offset+192);
       for(const group of projectGeometry(doc,undefined,ids)){
@@ -97,7 +84,7 @@ export class SceneProjection {
       ids.forEach((id,index)=>{
         this.rank.set(id,offset+index);
         const object=doc.objects[id];
-        if(this.controls&&object.interaction)for(const key of this.readers(object))this.indexControl(id,key);
+        if(doc.schemaVersion===9&&object.interaction)(this.controls??=new Dependencies()).display(id,object.interaction);
         if(object.kind==="connector")this.registerEdge(object);
       });
       if(offset+ids.length<doc.order.length)yield;
@@ -235,20 +222,17 @@ export class SceneProjection {
     if(doc.schemaVersion!==this.doc.schemaVersion||change.themeChanged)return this.reset(doc);
     const direct=new Set([...change.added,...change.updated,...change.removed]);
     const dirty=new Set([...direct,...change.invalidatedMaps,...change.invalidatedConnectors]);
-    if(this.controls)for(const id of direct){
-      const before=this.doc.objects[id],after=doc.objects[id];
-      if(before?.interaction!==after?.interaction){
-        for(const old of this.readers(before)){const set=this.controls.get(old);set?.delete(id);if(!set?.size)this.controls.delete(old);}
-        for(const key of this.readers(after))this.indexControl(id,key);
+    if(doc.schemaVersion===9){
+      const base=(id:Id)=>this.doc.objects[id],get=(id:Id)=>doc.objects[id];
+      for(const id of direct){
+        const before=base(id)?.interaction,after=get(id)?.interaction;
+        if(before!==after){
+          if(before)this.controls?.display(id,before,true);
+          if(after)(this.controls??=new Dependencies()).display(id,after);
+        }
+        this.controls?.changes(id,base,get,reader=>dirty.add(reader));
       }
-      if(before?.kind==="mindmap"&&after?.kind==="mindmap"&&before.topics===after.topics)continue;
-      for(const reader of this.controls.get(id)??[]){
-        const binding=doc.objects[reader]?.interaction;
-        const topic=binding?.kind!=="gantt"&&!(binding?.aliases&&(binding.kind==="display"||binding.settings?.accent))&&binding?.target?.topicId;
-        if(topic&&before?.kind==="mindmap"&&after?.kind==="mindmap"&&before.topics[topic]&&
-            before.topics[topic]===after.topics[topic]&&!before.topics[topic].childIds.length)continue;
-        dirty.add(reader);
-      }
+      if(!this.controls?.size)this.controls=undefined;
     }
     if(dirty.size>Math.max(512,doc.order.length*.22))return this.reset(doc);
     for(const id of direct){

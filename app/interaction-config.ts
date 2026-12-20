@@ -46,6 +46,7 @@ export function configure(optionsIn:Options){
   const effects=el("details"),effectSummary=el("summary","值改变时联动其他元素"),effectRows=el("div","","mi-block");
   const rows=new Map<Element,()=>Effect>();
   const addEffect=(action?:Effect)=>{
+    const slot=action?.slot??allocateId("action");
     const pick=picker(list,action?.target,"修改目标","请选择元素",host);
     const key=choose(Object.fromEntries(Object.entries(names).filter(([k])=>k!=="count")),action?.field??"text");
     const trigger=choose({change:"字段改变",click:"本控件提交"},action?.click||control.value==="form"?"click":"change");
@@ -57,7 +58,7 @@ export function configure(optionsIn:Options){
     const read=():Effect=>{
       const dest=pick.read();
       if(!dest||readField(lookup(doc),dest,key.value as Field)===undefined)throw new Error("请检查联动目标和字段");
-      return {target:dest,field:key.value as Field,value:yes.value,...(trigger.value==="click"?{click:true as const}:{}),
+      return {slot,target:dest,field:key.value as Field,value:yes.value,...(trigger.value==="click"?{click:true as const}:{}),
         ...(op.value==="eq"?{}:{op:op.value as Effect["op"]}),...(from.value==="constant"?{}:{from:from.value as Effect["from"]}),...(equals.value?{equals:equals.value}:{}),...(no.value?{otherwise:no.value}:{})};
     };
     rows.set(group,read);

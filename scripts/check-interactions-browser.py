@@ -316,6 +316,56 @@ def forms(browser, url):
     print("OK form validation, calendar, preview and single undo")
 
 
+def form_drafts(browser, url):
+    page = browser.new_page(viewport={"width": 1350, "height": 860})
+    page.on("dialog", lambda d: d.accept())
+    page.goto(url)
+    seed = {"format": "mg-canvas.project", "version": 3, "id": "drafts", "objects": [
+        {"id": "map", "kind": "mindmap", "origin": {"x": 180, "y": 150}, "layout": "right", "topics": [
+            {"id": "root", "text": "项目"}, {"id": "first", "text": "甲", "completed": True, "parentId": "root"},
+            {"id": "second", "text": "乙", "parentId": "root"}]}]}
+    fields = {"branch": {"kind": "checkbox", "target": {"id": "map", "topicId": "root"}, "field": "completed"},
+              "region": {"kind": "select", "value": "A", "options": ["A", "B"]},
+              "city": {"kind": "select", "value": "A1", "options": ["A1", "B1"], "aliases": {"gate": {"id": "region"}}},
+              "send": {"kind": "form"}}
+    for i, (key, c) in enumerate(fields.items()):
+        settings = {"group": "g"}
+        if key == "city":
+            settings["match"] = ["A", "B"]
+        seed["objects"].append({"id": key, "kind": "shape", "at": {"x": 630, "y": 45+90*i}, "label": key,
+                                "interaction": {"version": 1, **c, "settings": settings}})
+    page.locator("#project-picker").set_input_files({
+        "name": "drafts.mgcanvas", "mimeType": "application/json", "buffer": json.dumps(seed).encode()})
+    expect(page.locator("#status")).to_contain_text("项目已打开")
+
+    def read():
+        data = page.evaluate("""async () => (await mgCanvasTools.callTool('canvas_read',
+            {detail:'full',ids:['map','send','city']})).structuredContent""")
+        return {r["object"]["id"]:r["object"] for r in data["objects"]}, data["viewport"]
+
+    page.locator("#tool-interactions").click()
+    d = page.locator(".mi-panel[open]").last
+    d.get_by_role("button", name="进入交互").click()
+    items, v = read()
+    bounds, obj = page.locator("#canvas").bounding_box(), items["send"]
+    page.mouse.click(bounds["x"]+v["offset"]["x"]+(obj["at"]["x"]+obj["width"]/2)*v["zoom"],
+                     bounds["y"]+v["offset"]["y"]+(obj["at"]["y"]+obj["height"]/2)*v["zoom"])
+    assert d.get_by_label("branch").evaluate("n=>n.indeterminate")
+    d.get_by_label("region").select_option("B")
+    d.get_by_role("button", name="提交表单").click()
+    expect(d.locator("output")).to_contain_text("选项")
+    d.get_by_label("city").select_option("B1")
+    d.get_by_role("button", name="提交表单").click()
+    expect(d).not_to_contain_text("false → false")
+    d.get_by_role("button", name="确认应用").click()
+    items, _ = read()
+    assert items["map"]["topics"]["first"]["completed"] and items["city"]["interaction"]["value"] == "B1"
+    page.keyboard.press("Control+z")
+    assert read()[0]["city"]["interaction"]["value"] == "A1"
+    page.close()
+    print("OK partial branch preservation and dependent options in one draft")
+
+
 def demo(browser, url):
     page = browser.new_page(viewport={"width": 1420, "height": 900})
     page.set_default_timeout(4500)
@@ -427,6 +477,7 @@ if __name__ == "__main__":
         check(browser, url)
         launch_example(browser, url)
         forms(browser, url)
+        form_drafts(browser, url)
         large_gantt(browser, url)
         demo(browser, url)
         check(browser, max((ROOT / "dist").glob("Canvas-*-Preview.html"), key=lambda f: f.stat().st_mtime).as_uri(), True)

@@ -1,7 +1,7 @@
 import type {BoardDocument,BoardObject,Id,Topic} from "../core/document.ts";
 import type {Field,Interaction,Reference,TaskRecord,Effect} from "../core/interactions.ts";
 import type {Transaction} from "../core/history.ts";
-import {offsetCalendarDate,validDateRange} from "../core/calendar-date.ts";
+import {calendarDay,offsetCalendarDate,validDateRange} from "../core/calendar-date.ts";
 import {fields,validWork} from "../core/interactions.ts";
 import {enabled,commandKind,controlField,controlSource,readField,statusNames} from "./interaction-values.ts";
 import type {Lookup} from "./interaction-values.ts";
@@ -10,7 +10,7 @@ import {withTreeCell} from "./mindmap-table-data.ts";
 import {withTopicCompletion} from "./mindmap-completion.ts";
 
 export type Write=Readonly<{target:Reference;field:Field;value:string}>;
-const keyOf=(r:Reference)=>JSON.stringify([r.id,r.topicId,r.row,r.col,r.treeRoot,r.columnId]);
+import {Dependencies,referenceKey as keyOf} from "./interaction-dependencies.ts";
 const fail=(message:string):never=>{throw new Error(message);};
 export const lookup=(doc:BoardDocument):Lookup=>id=>Object.hasOwn(doc.objects,id)?doc.objects[id]:undefined;
 const integer=(value:string,min:number,max:number)=>{
@@ -171,10 +171,21 @@ export function applyWrites(get:Lookup,writes:readonly Write[]):Map<Id,BoardObje
     if(result.kind==="mindmap")owned.set(item.id,result.topics as Record<Id,Topic>);
     updated.set(r.id,result);
   }
+  // Commands and scripts may bypass the input widget. Validate against all final
+  // values, including a controlling selection changed in the same operation.
+  const final:Lookup=id=>updated.get(id)??get(id);
+  for(const {r,v} of entries.values())if(v.value!==undefined){
+    const control=final(r.id)?.interaction;
+    if(control)validateValue(control,v.value,choices(final,control));
+  }
   return updated;
 }
+const initiatingWrites=new WeakMap<Transaction,readonly Write[]>();
+const writeKey=(w:Write)=>keyOf(w.target)+"/"+w.field;
 export function transactionFor(get:Lookup,writes:readonly Write[],label="控件联动"):Transaction{
-  return {label,patches:Array.from(applyWrites(get,writes).values(),value=>({op:"putObject" as const,value}))};
+  const tx={label,patches:Array.from(applyWrites(get,writes).values(),value=>({op:"putObject" as const,value}))};
+  initiatingWrites.set(tx,writes);
+  return tx;
 }
 
 export function effectWrite(effect:Effect,old:string,next:string):Write|undefined{
@@ -198,15 +209,15 @@ export function effectWrite(effect:Effect,old:string,next:string):Write|undefine
   const value=match()?effect.from==="next"?next:effect.from==="old"?old:effect.value:effect.otherwise;
   if(value!==undefined)return {target:effect.target,field:effect.field,value};
 }
-export function choices(get:Lookup,c:Interaction){
+export function choices(get:Lookup,c:Interaction,gate?:string){
   const ref=c.aliases?.gate;
-  const active=ref&&(readField(get,ref,"value")??readField(get,ref,"status")??readField(get,ref,"text"));
+  const active=gate??(ref&&(readField(get,ref,"value")??readField(get,ref,"status")??readField(get,ref,"text")));
   return (c.options??[]).filter((_,i)=>!c.settings?.match?.[i]||c.settings.match[i]===active);
 }
-export function controlWrites(get:Lookup,id:Id,input?:string,end?:string):Write[]{
+export function controlWrites(get:Lookup,id:Id,input?:string,end?:string,gate?:string):Write[]{
   const c=get(id)?.interaction;
-  if(!c||c.disabled||c.settings?.readOnly||!enabled(get,id,c))throw new Error("控件未启用或只读");
-  const writes=c.kind==="form"?[]:primaryWrites(get,id,input,end);
+  if(!c||c.disabled||c.settings?.readOnly||(gate!==undefined&&c.settings?.when?gate!==c.settings.when:!enabled(get,id,c)))throw new Error("控件未启用或只读");
+  const writes=c.kind==="form"?[]:primaryWrites(get,id,input,end,gate);
   if(c.effects?.some(a=>a.click)){
     const old=c.kind==="form"?"false":readField(get,controlSource(id,c),controlField(c))??"";
     const value=c.kind==="form"?"true":writes[0]?.value??old;
@@ -217,7 +228,7 @@ export function controlWrites(get:Lookup,id:Id,input?:string,end?:string):Write[
   }
   return writes;
 }
-function primaryWrites(get:Lookup,id:Id,input?:string,end?:string):Write[]{
+function primaryWrites(get:Lookup,id:Id,input?:string,end?:string,gate?:string):Write[]{
   const c=get(id)?.interaction;
   if(!c||c.kind==="display"||c.kind==="progress")throw new Error("控件未启用或只读");
   const target=controlSource(id,c),command=commandKind(c);
@@ -239,7 +250,7 @@ function primaryWrites(get:Lookup,id:Id,input?:string,end?:string):Write[]{
     }
     case "milestone":return [{target,field:"endDate",value:""}];
     case "cycle":{
-      const options=get(target.id)?.interaction?.options;
+      const control=get(target.id)?.interaction,options=control&&choices(get,control);
       if(!options?.length)throw new Error("目标没有可切换选项");
       value=options[(options.indexOf(before)+1)%options.length];break;
     }
@@ -259,18 +270,25 @@ function primaryWrites(get:Lookup,id:Id,input?:string,end?:string):Write[]{
     case "shift":return shiftDates(get,target,integer(value,-3652059,3652059));
     case "clear":value="";break;
   }
-  if(c.settings?.required&&(!value.trim()||input!==undefined&&["checkbox","switch"].includes(c.kind)&&value!=="true"))fail("请填写必填项");
+  validateValue(c,value,choices(get,c,gate),input!==undefined);
+  return [{target,field,value}];
+}
+
+export function validateValue(c:Interaction,value:string,list:readonly string[],formInput=false){
+  const check=["checkbox","switch"].includes(c.kind);
+  if(c.settings?.required&&(!value.trim()||formInput&&check&&value!=="true"))fail("请填写必填项");
+  if(check&&!["true","false"].includes(value))fail("需要有效的勾选状态");
   if(c.settings?.limit&&Array.from(value).length>c.settings.limit)fail("超过最大字数 "+c.settings.limit);
+  if(c.kind==="date"&&value&&calendarDay(value)===undefined)fail("请填写有效日期");
   if(c.kind==="range"||c.kind==="number"&&value!==""){
     const n=Number(value);
     if(!value.trim()||!Number.isFinite(n)||n<(c.min??-Infinity)||n>(c.max??Infinity)||
       c.step&&Math.abs((n-(c.min??0))/c.step-Math.round((n-(c.min??0))/c.step))>1e-7)fail("数值超出范围或步长不匹配");
   }
-  if(["select","radio","multi"].includes(c.kind)&&c.options?.length&&value){
-    const list=choices(get,c);
-    if((c.kind==="multi"?value.split("、"):[value]).some(v=>!list.includes(v)))fail("不在选项中");
+  if(["select","radio","multi"].includes(c.kind)&&value){
+    const values=c.kind==="multi"?value.split("、"):[value];
+    if(values.some(v=>!list.includes(v))||new Set(values).size!==values.length)fail("不在选项中，请重新选择或清空");
   }
-  return [{target,field,value}];
 }
 
 import type {Activation} from "./interaction-programs.ts";
@@ -304,11 +322,23 @@ function checkRuleGraph(index:Map<Id,Rule[]>){
     const count=incoming.get(child)!-1;
     incoming.set(child,count);if(!count)ready.push(child);
   }
-  if(ready.length!==incoming.size)for(const [key,count] of incoming)if(count)fail("自动联动存在回路，请检查 "+key);
+  if(ready.length===incoming.size)return;
+  // Every remaining vertex has a remaining predecessor. Following these
+  // backwards finds a real cycle even when the first vertex is downstream.
+  const parent=new Map<string,string>();
+  for(const [from,children] of edges)if(incoming.get(from))for(const to of children)parent.set(to,from);
+  const path:string[]=[],at=new Map<string,number>();
+  let key=parent.keys().next().value!;
+  while(!at.has(key)){at.set(key,path.length);path.push(key);key=parent.get(key)!;}
+  const cycle=path.slice(at.get(key)).concat(key).reverse().map(k=>{
+    const [id,topic,row,col]=JSON.parse(k.slice(0,k.lastIndexOf("/")));
+    return [id,topic,row,col,k.split("/").at(-1)].filter(x=>x!=null).join(".");
+  });
+  fail("自动联动存在回路 · "+cycle.join(" → "));
 }
 /** The snapshot includes only definitions that the user actually enabled. Changes require reactivation. */
 export function watchRules(doc:BoardDocument,programs?:ReadonlyMap<Id,Activation>){
-  const index=new Map<Id,Rule[]>();
+  const index=new Map<Id,Rule[]>(),dependencies=new Dependencies<Rule>();
   for(const id of doc.order){
     const c=doc.objects[id].interaction;
     const program=programs?.get(id);
@@ -320,11 +350,12 @@ export function watchRules(doc:BoardDocument,programs?:ReadonlyMap<Id,Activation
     if(readField(lookup(doc),ref,field)===undefined)fail("规则来源失效 · "+id);
     let rows=index.get(ref.id);
     if(!rows)index.set(ref.id,rows=[]);
-    rows.push({id,ref,field,config:c,signature:signature(c),effects:effects??[],program});
+    const rule={id,ref,field,config:c,signature:signature(c),effects:effects??[],program};
+    rows.push(rule);dependencies.track(rule,ref,field);
   }
   if(!index.size)return;
   checkRuleGraph(index);
-  return (before:BoardDocument,transaction:Transaction,available:(id:Id)=>boolean=()=>true,trace?:(info:Activity)=>void):Transaction=>{
+  return (before:BoardDocument,transaction:Transaction,available:(id:Id)=>boolean=()=>true,trace?:(info:Activity,writes:readonly Write[])=>void):Transaction=>{
     if(!transaction.patches.some(p=>p.op==="putObject"&&index.has(p.value.id)))return transaction;
     const draft=new Map<Id,BoardObject>(),removed=new Set<Id>(),base=lookup(before);
     for(const patch of transaction.patches){
@@ -334,23 +365,29 @@ export function watchRules(doc:BoardDocument,programs?:ReadonlyMap<Id,Activation
     const get:Lookup=id=>removed.has(id)?undefined:draft.get(id)??base(id);
     let dirty=new Set(draft.keys());
     const executed=new Set<Id>(),affected=new Set<Id>(),seen=new Map<string,string>();
+    const budget=new Set(initiatingWrites.get(transaction)?.map(writeKey));
     let work=0,cost=0;
     for(let depth=0;dirty.size;depth++){
       if(depth>16)fail("联动层数超过 16");
       const writes:Write[]=[];
-      for(const id of dirty)for(const rule of index.get(id)??[]){
+      const candidates:Rule[]=[],pending=new Map<string,string>();
+      for(const id of dirty)dependencies.changes(id,base,get,rule=>{
+        if(!executed.has(rule.id))candidates.push(rule);
+      });
+      for(const rule of candidates){
+        const id=rule.ref.id;
         if(executed.has(rule.id))continue;
         const prior=base(id),after=get(id),topic=rule.ref.topicId;
         if(!after||!prior||prior===after)continue;
         if(topic&&prior.kind==="mindmap"&&after.kind==="mindmap"&&
           (prior.topics===after.topics||prior.topics[topic]===after.topics[topic]&&!prior.topics[topic]?.childIds.length))continue;
-        if(++work>2048)fail("本次规则检查超过上限");
         const c=get(rule.id)?.interaction;
         if(!c||c!==rule.config&&signature(c)!==rule.signature)continue;
         const {ref,field}=rule,old=readField(base,ref,field),next=readField(get,ref,field);
         if(old===undefined||next===undefined||old===next)continue;
+        if(++work>2048)fail("本次实际命中规则超过上限");
         executed.add(rule.id);
-        if(!available(rule.id)||!available(id))fail("规则来源已锁定或隐藏");
+        if(!available(rule.id)||!available(id))fail("规则来源已锁定或隐藏 · "+rule.id+" → "+id);
         const start=trace?performance.now():0;
         if(rule.program&&(cost+=rule.program.cost)>8192)fail("单次自动脚本执行预算不足");
         const actions=rule.program?.evaluate(get,available,field,old,next)??[];
@@ -360,15 +397,24 @@ export function watchRules(doc:BoardDocument,programs?:ReadonlyMap<Id,Activation
         }
         let count=0;
         for(const {target,field,value} of actions){
-          if(!available(target.id))fail("联动目标已锁定或隐藏");
+          if(!available(target.id))fail("联动目标已锁定或隐藏 · "+rule.id+" → "+target.id+"."+field);
           const key=keyOf(target)+"/"+field;
           const current=readField(get,target,field);
-          if(current===value)continue;
+          const obj=get(target.id);
+          const reopen=field==="completed"&&value==="false"&&target.topicId&&obj?.kind==="mindmap"&&
+            obj.topics[target.topicId]?.childIds.length;
+          if(pending.has(key)){
+            if(pending.get(key)!==value)fail("同一字段存在冲突写入 · "+field);
+            continue;
+          }
+          if(current===value&&!reopen)continue;
           if(seen.has(key)||current!==readField(base,target,field))fail("联动回路或冲突 · "+target.id+" · "+field);
-          if(writes.length>=256||seen.size>=256)fail("联动写入超过上限");
+          budget.add(key);
+          if(budget.size>256)fail("整次联动写入超过 256 个字段上限");
+          pending.set(key,value);
           count++;writes.push({target,field,value});
         }
-        trace?.({id:rule.id,field,count,elapsed:performance.now()-start});
+        trace?.({id:rule.id,field,count,elapsed:performance.now()-start},writes);
       }
       if(!writes.length)break;
       for(const w of writes)seen.set(keyOf(w.target)+"/"+w.field,w.value);
@@ -388,4 +434,24 @@ export function watchRules(doc:BoardDocument,programs?:ReadonlyMap<Id,Activation
     for(const id of affected)patches.push({op:"putObject",value:draft.get(id)!});
     return {...transaction,patches};
   };
+}
+
+/** Read only the actual final values. No extra traversal on ordinary commits. */
+export function impacts(get:Lookup,tx:Transaction,writes:readonly Write[]){
+  const updated=new Map<Id,BoardObject>(),seen=new Set<string>();
+  for(const patch of tx.patches)if(patch.op==="putObject")updated.set(patch.value.id,patch.value);
+  const after:Lookup=id=>updated.get(id)??get(id);
+  return writes.flatMap(w=>{
+    const {target:r,field}=w,key=writeKey(w);
+    if(seen.has(key))return [];
+    seen.add(key);
+    let from=readField(get,r,field),to=readField(after,r,field),leaves=0;
+    const map=get(r.id);
+    if(field==="completed"&&r.topicId&&map?.kind==="mindmap"&&map.topics[r.topicId]?.childIds.length){
+      from=readField(get,r,"count");to=readField(after,r,"count");
+      leaves=Math.abs(parseInt(to!)-parseInt(from!));
+    }
+    if(from===to||from===undefined||to===undefined)return [];
+    return [{target:r,field,from,to,leaves}];
+  });
 }

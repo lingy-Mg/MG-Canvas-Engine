@@ -1,5 +1,5 @@
 import type {BoardObject,Id,Topic} from "./document.ts";
-import type {Reference} from "./interactions.ts";
+import type {Reference,Field} from "./interactions.ts";
 import {mapReferences} from "./interactions.ts";
 import type {TableObject} from "./table.ts";
 
@@ -37,10 +37,12 @@ export function stabilize(objects:Objects,before?:Objects,onLost?:(owner:Id)=>vo
     draft![item.id]=item;
   };
   let parents:Map<Id,Map<Id,Id>>|undefined;
-  function remap(r:Reference):Reference{
+  function remap(r:Reference,field?:Field):Reference{
     if(r.lost)return r;
     const item=(draft??objects)[r.id],old=before?.[r.id];
     if(!item||old&&item.kind!==old.kind||r.topicId&&(item.kind!=="mindmap"||!item.topics[r.topicId]))return {...r,lost:true};
+    if(old?.interaction?.task&&!item.interaction?.task&&(!field||
+      ["date","endDate","duration","completed","count","status","progress","owner","priority","tags"].includes(field)))return {...r,lost:true};
     if(r.treeRoot&&item.kind==="mindmap"){
       if(!item.topics[r.treeRoot]?.structureData?.columns?.some(col=>col.id===r.columnId))return {...r,lost:true};
       if(r.treeRoot!==item.rootId){

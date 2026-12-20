@@ -42,3 +42,20 @@ test("local catalogs are read on demand, stale writers fail and corrupt data isn
   data="[{}]";assert.throws(()=>library(store),/无效/);
   assert.equal(data,"[{}]");
 });
+
+test("template actions keep their own destinations after reordering, removal and rollback",()=>{
+  const a={field:"text" as const,target:{id:"note"},value:"写便签",slot:"memo"};
+  const b={...a,target:{id:"shape-start"},value:"写徽标",slot:"badge"};
+  const one:Interaction={version:1,kind:"switch",effects:[a,b]};
+  const v1=createVersion([],one,"签收"),instance={...one,template:v1.template},get=(id:string)=>mixed.objects[id];
+  const v2=createVersion([v1],{...instance,effects:[b,a]},"签收",true);
+  const next=upgrade(v2,instance,get);
+  assert.deepEqual(next.effects,[b,a]);
+  assert.deepEqual(upgrade(v1,next,get).effects,[a,b]);
+  const v3=createVersion([v1,v2],{...instance,effects:[b]},"签收",true);
+  assert.deepEqual(upgrade(v3,instance,get).effects,[b]);
+  assert.throws(()=>upgrade(v2,upgrade(v3,instance,get),get),/动作 2/);
+  const legacy={...instance,effects:[a,b].map(({slot,...action})=>action)};
+  assert.throws(()=>upgrade(v2,legacy,get),/动作/);
+  assert(!isTemplate({...v2,effects:[v2.effects![0],v2.effects![0]]}));
+});

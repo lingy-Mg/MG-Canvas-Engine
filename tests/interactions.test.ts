@@ -21,7 +21,7 @@ import type {Field,Interaction,Reference} from "../core/interactions.ts";
 import {captureClipboard,decodeClipboard,encodeClipboard,pasteClipboard} from "../features/clipboard.ts";
 import {AssetVault} from "../features/image-assets.ts";
 import {setTopicCompletion} from "../features/mindmap.ts";
-import {applyWrites,effectWrite,choices,controlWrites,lookup,shiftDates,transactionFor,watchRules} from "../features/interaction-edits.ts";
+import {impacts,applyWrites,effectWrite,choices,controlWrites,lookup,shiftDates,transactionFor,watchRules} from "../features/interaction-edits.ts";
 import {readField} from "../features/interaction-values.ts";
 import {decodeProject,encodeProject} from "../platform/project.ts";
 import {buildScene,hitTest} from "../scene/board.ts";
@@ -456,4 +456,90 @@ test("Gantt dependencies cross maps, detect cycles and only shift on approval, p
   assert.equal(map.topics[map.rootId].work?.after?.lost,true);
   const after=rows.find(row=>row.kind==="shape")!.interaction!.task!.after;
   assert.deepEqual(after,{id:map.id,topicId:map.rootId});
+});
+
+test("dates subscribe to the field, including thousands of readers watching the same leaf",()=>{
+  const readers=Array.from({length:2049},(_,i)=>({...objects.box,id:"read"+i,interaction:{
+    version:1 as const,kind:"display" as const,field:"date" as const,target,
+    effects:[{target:note,field:"text" as const,value:"日期变化"}]}}));
+  const all={...objects,...Object.fromEntries(readers.map(o=>[o.id,o]))};
+  const e=editor({...board,objects:all,order:Object.keys(all)}),plan=watchRules(e.doc)!,scene=new SceneProjection(e.doc);
+  e.prepareInteraction=tx=>plan(e.doc,tx);
+  let projected=0;
+  e.listen(ch=>{if(ch)projected=scene.update(e.doc,ch).projected;});
+  for(const change of [write("progress","40"),write("text","新标题"),write("text","改名",{id:target.id,topicId:"child-b"})]){
+    assert(send(e,change));assert.equal(projected,1);assert.equal(read(e,"text",note),"独立文字");
+  }
+  e.prepareInteraction=undefined;
+  assert(send(e,write("date","2029-05-09")));
+  assert.match(JSON.stringify(scene.group("read0")),/2029-05-09/);
+  e.undo();assert.doesNotMatch(JSON.stringify(scene.group("read0")),/2029-05-09/);
+});
+
+test("explicit automatic reopening also clears half-selected branches, in one revision",()=>{
+  const flag={...objects.box,id:"flag",interaction:{version:1 as const,kind:"switch" as const,value:"false",effects:[write("completed","false",parent)]}};
+  const e=editor({...board,objects:{...objects,flag},order:[...board.order,"flag"]});
+  assert(send(e,write("completed","true")));assert.equal(read(e,"count",parent),"1/2");
+  const prior=e.doc,plan=watchRules(prior)!;e.prepareInteraction=tx=>plan(e.doc,tx);
+  const changes:ReturnType<typeof write>[]=[];
+  const tx=plan(prior,transactionFor(lookup(prior),[write("value","true",{id:"flag"})]),()=>true,
+    (info,writes)=>{if(info.count)changes.push(...writes.slice(-info.count));});
+  assert.deepEqual(impacts(lookup(prior),tx,changes).find(v=>v.field==="completed"),
+    {target:parent,field:"completed",from:"1/2",to:"0/2",leaves:1});
+  assert(send(e,write("value","true",{id:"flag"})));
+  assert.equal(read(e,"count",parent),"0/2");
+  e.undo();assert.equal(e.doc,prior);
+});
+
+test("transaction budgets count the initiating writes and every wave before publication",()=>{
+  for(const size of [255,256,257,301]){
+    const all:Record<string,BoardObject>={note:objects.note};
+    for(let i=0;i<size-1;i++){
+      const id="out"+i;all[id]={...objects.note,id};
+    }
+    for(let i=0;i<size-1;i+=30){
+      const id="trigger"+i;
+      all[id]={...objects.box,id,interaction:{version:1,kind:"display",target:i<180?note:{id:"out0"},field:"text",
+        effects:Array.from({length:Math.min(30,size-1-i)},(_,j)=>write("text","改动",{id:"out"+(j+i)}))}};
+    }
+    const e=editor({...board,objects:all,order:Object.keys(all)}),before=e.doc,plan=watchRules(before)!;
+    e.prepareInteraction=tx=>plan(e.doc,tx);
+    if(size<=256){assert(send(e,write("text","开始",note)));assert.equal(read(e,"text",{id:"out"+(size-2)}),"改动");e.undo();}
+    else assert.throws(()=>send(e,write("text","开始",note)),/上限|256/);
+    assert.equal(e.doc,before);
+  }
+});
+
+test("a choice uses its final parent value and indirect writes cannot bypass its domain",()=>{
+  const region={id:"region"},city={id:"city"};
+  const data={...objects,
+    region:{...objects.box,id:"region",interaction:{version:1 as const,kind:"select" as const,value:"A",options:["A","B"]}},
+    city:{...objects.box,id:"city",interaction:{version:1 as const,kind:"select" as const,value:"A1",options:["A1","B1"],settings:{match:["A","B"]},aliases:{gate:region}}},
+    cycle:{...objects.box,id:"cycle",interaction:{version:1 as const,kind:"button" as const,target:city,command:"cycle" as const,field:"value" as const}}};
+  const e=editor({...board,objects:data,order:Object.keys(data)}),before=e.doc;
+  assert.equal(controlWrites(lookup(e.doc),"cycle")[0].value,"A1");
+  assert.throws(()=>send(e,write("value","C",region)),/选项/);
+  assert.throws(()=>send(e,write("value","B",region),write("value","A1",city)),/选项/);
+  assert.equal(e.doc,before);
+  assert(send(e,write("value","B1",city),write("value","B",region)));
+  assert.equal(read(e,"value",city),"B1");
+  e.undo();assert.equal(e.doc,before);
+});
+
+test("removing a task on a retained shape breaks task references, including aliases and dependencies, but not text",()=>{
+  const task={id:"task"},work:BoardObject={...objects.box,...task,interaction:{kind:"task",version:1,task:{date:"2026-01-01"}}};
+  const live:Record<string,BoardObject>={...objects,task:work,
+    box:{...objects.box,interaction:{...interaction,field:"text",target:task,aliases:{old:task},effects:[write("date","",task)]}},
+    follow:{...objects.box,id:"follow",interaction:{kind:"task",version:1,task:{after:task}}},
+    dates:{...objects.box,id:"dates",interaction:{kind:"display",version:1,field:"date",target:task}}};
+  const e=editor({...board,objects:live,order:Object.keys(live)}),before=e.doc;
+  const {interaction:_,...plain}=work;
+  const put=(value:BoardObject)=>e.commitEdit({label:"任务",patches:[{op:"putObject",value}]},e.generation);
+  assert(put(plain));
+  assert(put(work));
+  const c=e.doc.objects.box.interaction!;
+  assert(!c.target?.lost);assert(c.aliases?.old.lost);assert(c.effects?.[0].target.lost);
+  assert(e.doc.objects.dates.interaction?.target?.lost);assert(e.doc.objects.follow.interaction?.task?.after?.lost);
+  assert.deepEqual(applyRevision(before,revisionBetween(before,e.doc,diffDocuments(before,e.doc))),e.doc);
+  e.undo();e.undo();assert.equal(e.doc,before);
 });

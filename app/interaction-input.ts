@@ -1,6 +1,6 @@
 import type {Interaction} from "../core/interactions.ts";
 import {controlField,enabled,controlSource,readField,statusNames} from "../features/interaction-values.ts";
-import {controlWrites,lookup,choices,transactionFor} from "../features/interaction-edits.ts";
+import {controlWrites,lookup,choices,transactionFor,validateValue} from "../features/interaction-edits.ts";
 import type {Write} from "../features/interaction-edits.ts";
 import {btn,choose,dialog,el,input,kinds,labelled,names,row} from "./interaction-ui.ts";
 import type {Host} from "./interaction-ui.ts";
@@ -12,14 +12,19 @@ export function editInputs(host:Host,id:string,c:Interaction,submit:(writes:Writ
   const ids=form?doc.order.filter(key=>{
     const a=doc.objects[key].interaction;
     return a&&a.settings?.group===c.settings?.group&&!!a.settings?.group&&!a.disabled&&!a.settings.readOnly&&
-      !["form","display","progress","task","gantt","button","hotspot"].includes(a.kind)&&enabled(get,key,a);
+      !["form","display","progress","task","gantt","button","hotspot"].includes(a.kind);
   }).sort((a,b)=>(get(a)?.interaction?.settings?.order??Infinity)-(get(b)?.interaction?.settings?.order??Infinity)):[id];
   if(!ids.length||ids.length>128)throw new Error("请为表单指定同组的 1 至 128 个输入控件");
   if(ids.some(key=>e.isHidden(key)||e.isLocked(key)))throw new Error("表单含隐藏或锁定的控件");
   const d=dialog(host,title(id),form?"":"mi-small");
   type InputReader=()=>Write[];
   const readers:InputReader[]=[];
+  const values=new Map<string,()=>string>(),refreshers:(()=>void)[]=[];
+  const refresh=()=>{for(const update of refreshers)update();};
+  d.body.addEventListener("input",refresh);
+  d.body.addEventListener("change",refresh);
   function render(reset=false){
+    values.clear();refreshers.length=0;
     readers.length=0;d.body.replaceChildren();d.message.textContent="";
     if(form)d.body.append(el("p","修改只在确认后一起写入。重置只修改本次草稿。"));
     for(const key of ids){
@@ -27,17 +32,28 @@ export function editInputs(host:Host,id:string,c:Interaction,submit:(writes:Writ
       const value=reset?p?.defaultValue??"":readField(get,ref,field)??"";
       const label=(form?title(key):names[field])+(p?.unit?" · "+p.unit:"")+(p?.required?" *":"");
       const block=el("div","","mi-block");
+      const gate=()=>form&&a.aliases?.gate&&!a.aliases.gate.lost&&!a.aliases.gate.topicId&&a.aliases.gate.row===undefined?
+        values.get(a.aliases.gate.id)?.():undefined;
+      const allowed=()=>gate()!==undefined&&p?.when?gate()===p.when:enabled(get,key,a);
+      let touched=reset;
+      block.addEventListener("input",event=>{
+        if(!(event.target instanceof HTMLInputElement&&event.target.type==="search"))touched=true;
+      });
+      if(form&&p?.when)refreshers.push(()=>{block.hidden=!allowed();});
       if(p?.help)block.append(el("p",p.help));
       let read:()=>string,last:(()=>string)|undefined;
       if(a.kind==="dates"){
         const start=input(value,"date"),end=input(reset?"":readField(get,ref,"endDate"),"date");
-        block.append(row(labelled(label+" · 开始日",start),labelled("结束日",end)),btn("设为里程碑",()=>end.value=""));
+        block.append(row(labelled(label+" · 开始日",start),labelled("结束日",end)),btn("设为里程碑",()=>{end.value="";touched=true;refresh();}));
         read=()=>start.value;last=()=>end.value;
       }else if(a.kind==="checkbox"||a.kind==="switch"){
-        const check=input("","checkbox");check.checked=value==="true";block.append(labelled(label,check));
+        const check=input("","checkbox");check.checked=value==="true";
+        if(!reset&&field==="completed"&&!check.checked){const count=readField(get,ref,"count");check.indeterminate=!!count&&!count.startsWith("0/");}
+        block.append(labelled(label,check));
         read=()=>String(check.checked);
       }else if(["radio","select","multi"].includes(a.kind)){
-        const list=choices(get,a);
+        const list=a.options??[];
+        const shown=(v:string)=>choices(get,a,gate()).includes(v);
         const entries=list.map(k=>[k,p?.labels?.[a.options!.indexOf(k)]||(field==="status"?statusNames[k as keyof typeof statusNames]:undefined)||k]);
         const search=input("","search","查找选项");
         if(list.length>6)block.append(search);
@@ -46,7 +62,15 @@ export function editInputs(host:Host,id:string,c:Interaction,submit:(writes:Writ
           if(!p?.required&&field!=="status")select.add(new Option("清空",""),0);
           if(!list.includes(value)&&value)select.add(new Option("⚠ "+value,value),0);
           select.value=value;
-          search.oninput=()=>{for(const option of select.options)option.hidden=!option.text.includes(search.value);};
+          const filter=()=>{
+            const available=new Set(choices(get,a,gate()));
+            for(const option of select.options){
+              const invalid=!!option.value&&!available.has(option.value);
+              option.disabled=invalid;
+              option.hidden=invalid||!option.text.includes(search.value);
+            }
+          };
+          search.oninput=filter;refreshers.push(filter);
           block.append(labelled(label,select));read=()=>select.value;
         }else{
           block.append(el("strong",label));
@@ -56,9 +80,19 @@ export function editInputs(host:Host,id:string,c:Interaction,submit:(writes:Writ
             const box=el("label");box.append(row(check,el("span",text)));block.append(box);
             return {check,box,text};
           });
-          search.oninput=()=>{for(const {box,text} of checks)box.hidden=!text.includes(search.value);};
-          if(a.kind==="multi")block.append(btn("全选",()=>checks.forEach(x=>x.check.checked=true)));
-          block.append(btn("清空",()=>checks.forEach(x=>x.check.checked=false)));
+          const filter=()=>{
+            const available=new Set(choices(get,a,gate()));
+            for(const {check,box,text} of checks){
+              check.disabled=!available.has(check.value);
+              box.hidden=check.disabled||!text.includes(search.value);
+            }
+          };
+          search.oninput=filter;refreshers.push(filter);
+          if(a.kind==="multi")block.append(btn("全选",()=>{
+            for(const {check} of checks)check.checked=shown(check.value);
+            touched=true;refresh();
+          }));
+          block.append(btn("清空",()=>{checks.forEach(x=>x.check.checked=false);touched=true;refresh();}));
           read=()=>checks.filter(x=>x.check.checked).map(x=>x.check.value).join("、");
         }
       }else{
@@ -73,17 +107,27 @@ export function editInputs(host:Host,id:string,c:Interaction,submit:(writes:Writ
         }
         read=()=>edit.value;
       }
+      values.set(key,read);
       d.body.append(block);
       readers.push(()=>{
+        if(form&&!allowed())return [];
         try{
-          return controlWrites(get,key,read(),last?.());
+          const v=read();
+          if(form&&!touched){
+            if(a.kind==="dates"){
+              if(p?.required&&!v)throw new Error("请选择有效的起止日");
+            }else validateValue(a,v,choices(get,a,gate()),true);
+            return [];
+          }
+          return controlWrites(get,key,v,last?.(),gate());
         }catch(error){
           block.querySelector<HTMLElement>("input,select,textarea")?.focus();
           throw new Error(label+" · "+(error as Error).message);
         }
       });
     }
-    d.body.querySelector<HTMLElement>("input,select,textarea")?.focus();
+    refresh();
+    d.body.querySelector<HTMLElement>(".mi-block:not([hidden]) :is(input,select,textarea)")?.focus();
   }
   const accept=()=>{
     try{

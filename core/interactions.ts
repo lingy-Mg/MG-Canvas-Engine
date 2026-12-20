@@ -16,7 +16,7 @@ const comparisons=["eq","ne","contains","empty","gt","lt","ge","le","entered","l
 export type Preferences=Readonly<{group?:string;unit?:string;help?:string;confirm?:string;required?:true;readOnly?:true;
   limit?:number;order?:number;labels?:readonly string[];defaultValue?:string;format?:string;when?:string;hide?:true;
   match?:readonly string[];replace?:string;accent?:string;scale?:string}>;
-export type Effect=Readonly<{target:Reference;field:Field;value:string;otherwise?:string;equals?:string;op?:typeof comparisons[number];from?:"next"|"old";click?:true}>;
+export type Effect=Readonly<{slot?:Id;target:Reference;field:Field;value:string;otherwise?:string;equals?:string;op?:typeof comparisons[number];from?:"next"|"old";click?:true}>;
 export type Interaction=Readonly<{
   version:1;kind:ControlKind;settings?:Preferences;target?:Reference;field?:Field;command?:typeof commands[number];value?:string;
   options?:readonly string[];min?:number;max?:number;step?:number;disabled?:true;sourceTopic?:Id;
@@ -43,7 +43,8 @@ export function validWork(w:unknown,standalone=false):w is Work{
     (!standalone||(!("completed" in w)||typeof w.completed==="boolean")&&validDateRange(w.date,w.endDate));
 }
 function effect(e:unknown){
-  return row(e,["target","field","value","equals","otherwise","op","from","click"])&&
+  return row(e,["slot","target","field","value","equals","otherwise","op","from","click"])&&
+    (!("slot" in e)||isId(e.slot)&&e.slot.length<=90)&&
     (!("op" in e)||listed(comparisons,e.op))&&(!("from" in e)||listed(["next","old"],e.from))&&(!("click" in e)||e.click===true)&&reference(e.target)&&listed(fields,e.field)&&string(e.value)&&
     (!("equals" in e)||string(e.equals))&&(!("otherwise" in e)||string(e.otherwise));
 }
@@ -74,6 +75,10 @@ export function validInteraction(x:unknown):x is Interaction{
   }
   if(x.kind==="task"?!validWork(x.task,true):"task" in x)return false;
   if("effects" in x&&(!Array.isArray(x.effects)||x.effects.length>32||!x.effects.every(effect)))return false;
+  if(Array.isArray(x.effects)){
+    const slots=x.effects.flatMap(e=>e.slot?[e.slot]:[]);
+    if(new Set(slots).size!==slots.length)return false;
+  }
   if("options" in x&&(!Array.isArray(x.options)||x.options.length>256||!x.options.every(o=>string(o,160))||new Set(x.options).size!==x.options.length))return false;
   if("aliases" in x){
     const a=x.aliases;
@@ -85,12 +90,12 @@ export function validInteraction(x:unknown):x is Interaction{
 }
 
 /** Rewire explicit references, including those hidden inside named script inputs. */
-export function mapReferences(value:Interaction,remap:(ref:Reference)=>Reference):Interaction{
+export function mapReferences(value:Interaction,remap:(ref:Reference,field?:Field)=>Reference):Interaction{
   let changed=false;
-  const update=(ref:Reference)=>{const next=remap(ref);if(ref!==next)changed=true;return next;};
-  const next={...value,...(value.target?{target:update(value.target)}:{}),
-    ...(value.task?.after?{task:{...value.task,after:update(value.task.after)}}:{}),
+  const update=(ref:Reference,field?:Field)=>{const next=remap(ref,field);if(ref!==next)changed=true;return next;};
+  const next={...value,...(value.target?{target:update(value.target,value.kind==="gantt"||value.command==="gantt"?"date":value.field??"text")}:{}),
+    ...(value.task?.after?{task:{...value.task,after:update(value.task.after,"date")}}:{}),
     ...(value.aliases?{aliases:Object.fromEntries(Object.entries(value.aliases).map(([key,r])=>[key,update(r)]))}:{}),
-    ...(value.effects?{effects:value.effects.map(e=>({...e,target:update(e.target)}))}:{})};
+    ...(value.effects?{effects:value.effects.map(e=>({...e,target:update(e.target,e.field)}))}:{})};
   return changed?next:value;
 }

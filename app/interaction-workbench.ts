@@ -1,8 +1,8 @@
-import {fields} from "../core/interactions.ts";
+import type {Transaction} from "../core/history.ts";
 import type {Interaction,Reference} from "../core/interactions.ts";
 import {controlField,enabled,readField,commandKind} from "../features/interaction-values.ts";
 import {editInputs} from "./interaction-input.ts";
-import {transactionFor,controlWrites,lookup,watchRules} from "../features/interaction-edits.ts";
+import {impacts,transactionFor,controlWrites,lookup,watchRules} from "../features/interaction-edits.ts";
 import type {Activity,Write} from "../features/interaction-edits.ts";
 import {manage} from "./interaction-manager.ts";
 import {configure} from "./interaction-config.ts";
@@ -45,6 +45,29 @@ function mount(host:Host){
     if(!e.commitEdit(tx,e.generation))throw new Error(reason||"画板未更新，请检查输入、锁定或隐藏状态");
     return true;
   };
+  let capture:Write[]|undefined;
+  const collect=(entry:Activity,writes:readonly Write[])=>{
+    if(capture){if(entry.count)capture.push(...writes.slice(-entry.count));}
+    else traces.set(entry.id,entry);
+  };
+  function predict(tx:Transaction,preview:boolean){
+    const other:Write[]=[];
+    capture=other;
+    try{
+      const plan=e.prepareInteraction?e.prepareInteraction(tx):preview?watchRules(e.doc)?.(e.doc,tx,available,collect)??tx:tx;
+      if(!plan||!e.permitsEdit(plan))throw new Error(reason||"包含锁定或隐藏目标");
+      return {plan,other};
+    }finally{capture=undefined;}
+  }
+  function show(body:HTMLElement,plan:Transaction,direct:Write[],other:Write[]){
+    const get=lookup(e.doc);
+    for(const entries of [direct,other])for(const {target,field,from,to,leaves} of impacts(get,plan,entries)){
+      const name=readField(get,target,"text")?.slice(0,40)||target.topicId||target.id;
+      const line=el("div",(entries===other?"自动联动 · ":"")+name+" · "+names[field]+"　"+
+        (from||"（空）")+" → "+(to||"（空）")+(leaves?" · 影响 "+leaves+" 个末级任务":""),"mi-block");
+      body.append(line);
+    }
+  }
   const run=async(id:string,preview=false)=>{
     const doc=e.doc,c=doc.objects[id]?.interaction;
     try{
@@ -52,7 +75,7 @@ function mount(host:Host){
       if(["progress","display"].includes(c.kind))return;
       const get=lookup(doc);
       if(!enabled(get,id,c)||c.settings?.readOnly)throw new Error("控件只读或条件不满足");
-      const cmd=commandKind(c);
+      const cmd=commandKind(c),activation=e.prepareInteraction;
       if(cmd==="locate"||cmd==="gantt"||c.kind==="gantt"||cmd==="child"){
         if(preview){report("仅预演 · "+(cmd==="locate"?"定位":"child"===cmd?"新增子任务":"打开甘特图"));return;}
         if(c.target?.lost)throw new Error("目标已失效");
@@ -78,19 +101,14 @@ function mount(host:Host){
           const writes=await evaluateScript(c,get,available,d.signal);
           if(!d.panel.open)return;
           const tx=transactionFor(get,writes,"脚本联动");
-          const planned=e.prepareInteraction?e.prepareInteraction(tx):tx;
-          if(!planned)throw new Error(reason||"无法预演联动");
+          if(e.doc!==doc||activation!==e.prepareInteraction)throw new Error("画板或授权已变化，请重新预演");
+          const {plan:planned,other}=predict(tx,preview);
           if(!tx.patches.length){d.error("没有变化");return;}
-          if(!e.permitsEdit(planned))throw new Error("目标已锁定或隐藏");
-          for(const {target,field,value} of writes){
-            if(!fields.includes(field))throw new Error("未知字段");
-            const name=readField(get,target,"text")?.slice(0,40)||target.topicId||target.id;
-            d.body.append(el("div",name+" · "+names[field]+"　"+(readField(get,target,field)??"").slice(0,120)+" → "+value.slice(0,160),"mi-block"));
-          }
+          show(d.body,planned,writes,other);
           d.body.append(el("p","含已启用的自动联动，共更新 "+planned.patches.length+" 个对象。"));
           if(!preview)d.foot.append(btn("确认应用",()=>{
             try{
-              if(doc!==e.doc||!available(id)||locks!==e.lockRevision||visibility!==e.visibilityRevision||revision!==e.history.revision)
+              if(doc!==e.doc||activation!==e.prepareInteraction||!available(id)||locks!==e.lockRevision||visibility!==e.visibilityRevision||revision!==e.history.revision)
                 throw new Error("画板或权限已变化，请重新预演");
               apply(writes,"执行控件脚本");d.close();
             }catch(err){d.error(err);}
@@ -106,19 +124,15 @@ function mount(host:Host){
         };
         if(!preview&&!c.settings?.confirm&&c.kind!=="form"){commit();done?.();return;}
         const locks=e.lockRevision,visibility=e.visibilityRevision,revision=e.history.revision;
-        const tx=transactionFor(get,writes),events:Activity[]=[];
-        const plan=preview?watchRules(doc)?.(doc,tx,available,v=>events.push(v))??tx:e.prepareInteraction?e.prepareInteraction(tx):tx;
-        if(!plan||!e.permitsEdit(plan))throw new Error(reason||"包含锁定或隐藏目标");
+        const {plan,other}=predict(transactionFor(get,writes),preview);
         const d=dialog(host,preview?"联动预演":"确认修改");
         d.body.append(el("p",c.settings?.confirm||"预计修改 "+plan.patches.length+" 个对象"));
-        for(const w of writes)d.body.append(el("div",(w.target.topicId??w.target.id)+" · "+names[w.field]+"　"+
-          (readField(get,w.target,w.field)??"").slice(0,120)+" → "+w.value.slice(0,160),"mi-block"));
-        for(const info of events)d.body.append(el("p","命中 "+info.id+" · "+info.count+" 项联动写入"));
-        if(preview)d.body.append(el("p","仅模拟普通动作。未授权的自动脚本不运行。"));
+        show(d.body,plan,writes,other);
+        if(preview)d.body.append(el("p","试算包含普通动作和本次已授权的自动脚本。"));
         d.foot.append(btn("取消",d.close));
         if(!preview)d.foot.append(btn("确认应用",()=>{
           try{
-            if(locks!==e.lockRevision||visibility!==e.visibilityRevision||revision!==e.history.revision)
+            if(activation!==e.prepareInteraction||locks!==e.lockRevision||visibility!==e.visibilityRevision||revision!==e.history.revision)
               throw new Error("画板或权限已更新，请返回检查输入");
             commit();d.close();done?.();
           }catch(error){d.error(error);}
@@ -192,10 +206,7 @@ function mount(host:Host){
         if(!plan){report("当前画板没有启用的自动动作");return;}
         e.prepareInteraction=tx=>{
           try{
-            const events:Activity[]=[];
-            const prepared=plan(e.doc,tx,available,info=>events.push(info));
-            for(const entry of events)traces.set(entry.id,entry);
-            return prepared;
+            return plan(e.doc,tx,available,collect);
           }
           catch(error){reason=(error as Error).message;report(reason+"，可暂停自动联动后重试");}
         };
