@@ -588,16 +588,25 @@ const topicTree=treeHost&&new TopicTree(treeHost,model=>present(()=>ui.topics.se
 const outlineEditor=new MindOutlineEditor(editor,required("mind-workbench"),model=>{
   const wasOutline=Boolean(ui.mindOutline.read()?.body);
   present(()=>ui.mindOutline.set(model));
-  if(wasOutline!==Boolean(model?.body)){
-    if(model?.body)animations.suspend();
-    updateSelectionControls();invalidate();
-  }
+  if(wasOutline===Boolean(model?.body))return;
+  if(model?.body){
+    animations.suspend();
+    // The outline can display topic properties even if the canvas was showing
+    // a floating formatter. Populate the form only when its panel is visible.
+    mindPanelAvailable=desktop||!model.body.locked;
+    outlinePropertiesPending=true;
+    syncMindPanel();
+  }else updateSelectionControls();
+  invalidate();
 },{
   ready:()=>!lockControlsBusy()&&!textOverlay.active&&!flow.working&&!closingDesktop&&!(paths.mode==="draw"&&paths.points.length),
   prepare:()=>{
     resetInspectorForCanvas();dismissArrange();dismissCanvasPanel();formatBar.close();
     ui.patch("mind-workbench-status",{hidden:true,caption:""});
-    setInkMode(false);setFlowMode();armText(false);editor.setTool("select");
+    setInkMode(false);
+    if(flow.mode||paths.mode)setFlowMode();
+    if(textArmed)armText(false);
+    if(editor.tool!=="select")editor.setTool("select");
     if(mind.armed)mind.armCreate(false);
   },
   canvas:ref=>{
@@ -610,17 +619,18 @@ const outlineEditor=new MindOutlineEditor(editor,required("mind-workbench"),mode
     canvas.focus({preventScroll:true});invalidate();
   },
   focused:focusedMapTopic,
-  select:ref=>chooseTreeTopic(ref,false),
-  edit:(ref,relation)=>{if(chooseTreeTopic(ref,false))requestTopic(relation);},
+  select:focusOutlineTopic,
+  edit:(ref,relation)=>{if(focusOutlineTopic(ref))requestTopic(relation);},
   finish:()=>{if(textOverlay.finishOutside(null))outlineEditor.focus();},
-  shortcuts,history:changeHistory,menu:openOutlineMarkdownMenu,
+  shortcuts,history:changeHistory,menu:openOutlineMenu,
   note:(ref,source)=>openElementNotes({objectId:ref.mapId,topicId:ref.topicId},source),
 });
 let layerReturn:{page:number;anchor?:Id;scroll:number;selection?:Id}|undefined;
 let layerPage=0,renderedLayerPage=-1,layerSession=editor.generation;
 let savedHint:string|undefined;
 let temporaryNotice:string|undefined,noticeTimer:ReturnType<typeof setTimeout>|undefined;
-cleanups.push(()=>clearTimeout(noticeTimer));
+let outlineNoticeTimer:ReturnType<typeof setTimeout>|undefined;
+cleanups.push(()=>{clearTimeout(noticeTimer);clearTimeout(outlineNoticeTimer);});
 editor.onHiddenEdit=()=>{savedHint="本次操作会修改隐藏图层，先显示相关图层即可继续。";updateStatus();};
 editor.onLockedEdit=()=>{savedHint="本次操作涉及锁定对象，请先选中并解锁。";updateStatus();};
 let storageRead:"checking"|"ready"|"failed"="checking";
@@ -845,12 +855,14 @@ function releaseProperties(){
   for(const release of auxiliaryProperties.splice(0))release();
 }
 function mindPanelView(){return !desktop&&ui.mindOutline.read()?.body?"outline":"canvas";}
+let outlinePropertiesPending=false;
 function syncMindPanel(){
   const view=mindPanelView();
   // Keep the user's panel preference while making room for the on-canvas input.
   compactTextEditing=desktop&&compactMindPanel.matches&&textOverlay.active;
   const available=mindPanelAvailable&&!selectionToolsPaused&&!compactTextEditing;
   const open=available&&(mindPanelPreference[view]??(view==="canvas"&&!compactMindPanel.matches));
+  if(open&&outlinePropertiesPending){updateSelectionControls();return;}
   if(mindPanel.hidden===open){
     if(desktop)formatBar.inspectorOpen=open;
     invalidate();
@@ -870,7 +882,9 @@ function openMindPanel(){
 function closeMindPanel(restoreFocus=true){
   if(mindPanel.hidden)return false;
   mindPanelPreference[mindPanelView()]=false;syncMindPanel();
-  if(restoreFocus)required("toggle-mind-properties").focus({preventScroll:true});
+  if(restoreFocus){
+    if(outlineEditor.active)outlineEditor.focus();else required("toggle-mind-properties").focus({preventScroll:true});
+  }
   return true;
 }
 ui.on("toggle-mind-properties","click",()=>{if(mindPanel.hidden)openMindPanel();else closeMindPanel();});
@@ -912,6 +926,7 @@ function syncPropertyHeading(){
   ui.patch("mind-panel-topic",{caption,title:caption,hidden:!caption||caption===kind});
 }
 function updateSelectionControls(change?:ChangeSet) {
+  outlinePropertiesPending=false;
   creation.syncSelection();
   releaseProperties();resetPropertyPanel(editor);
   imageOptions=undefined;
@@ -1044,7 +1059,10 @@ function updateSelectionControls(change?:ChangeSet) {
             if(topic)keepTopicVisible(topic.box);
           },
           copyMarkdown:ref=>void copyAsMarkdown(ref.mapId,ref.topicId),toMarkdown:id=>convertMarkdownObject(id,"markdown"),
-          selectMap:nativeWorkspace?ref=>{exitMind();editor.select(ref.mapId);canvas.focus({preventScroll:true});}:undefined});
+          selectMap:nativeWorkspace?ref=>{
+            exitMind();editor.select(ref.mapId);
+            if(outlineEditor.active)outlineEditor.focus();else canvas.focus({preventScroll:true});
+          }:undefined});
       inspectorDraft=properties;sections.push(...properties.sections);
     }
     if(inspectorDraft&&!inside.contains(inspectorDraft.form))inside.append(inspectorDraft.form);
@@ -1081,7 +1099,8 @@ function updateSelectionControls(change?:ChangeSet) {
     const focused=document.activeElement instanceof HTMLElement&&mindPanel.contains(document.activeElement)?document.activeElement:undefined;
     const map=item?.kind==="mindmap"&&!batchTopics?item:undefined;
     const topic=map&&focusedMapTopic(map);
-    const defaultScope=map&&(!topic||topic.topicId===map.rootId)?"map":undefined;
+    const retainedScope=map&&outlineEditor.active?desktopProperties.mindScope:undefined;
+    const defaultScope=retainedScope??(map&&(!topic||topic.topicId===map.rootId)?"map":undefined);
     desktopProperties.mount(owner,inside,pages,Boolean(map),defaultScope);
     syncPropertyHeading();
     mindPanelAvailable=true;syncMindPanel();
@@ -3126,7 +3145,7 @@ function arrangeItems(commands:readonly ArrangeMenuCommand[],hidden=false):MenuE
         arrangeSelection(editor,command);
     }}));
 }
-function openOutlineMarkdownMenu(source:HTMLElement,ref:TopicRef,point?:Point){
+function openOutlineMenu(source:HTMLElement,ref:TopicRef,kind:"row"|"more"|"markdown",point?:Point){
   const map=getMap(editor,ref.mapId),generation=editor.generation;
   if(!map||!outlineEditor.shows(map)||lockControlsBusy()||textOverlay.active)return;
   const bounds=source.getBoundingClientRect();
@@ -3135,12 +3154,31 @@ function openOutlineMarkdownMenu(source:HTMLElement,ref:TopicRef,point?:Point){
     if(editor.generation===generation&&outlineEditor.shows(map))action();
   };
   dismissArrange();
-  showArrange(source,[
-    ...(point?[noteMenuItem({objectId:ref.mapId,topicId:ref.topicId},map.topics[ref.topicId].note)]:[]),
+  const topic=map.topics[ref.topicId],locked=editor.isLocked(map.id);
+  const items:MenuEntry[]=[];
+  if(kind!=="markdown"){
+    const body=ui.mindOutline.read()!.body!;
+    const expanded=body.rows[body.position+1]?.parent===topic.id;
+    items.push(
+      {key:"outline-edit",label:"编辑文字",disabled:locked,shortcut:shortcutLabel("mind-edit"),run:run(()=>outlineEditor.edit(topic.id))},
+      {key:"outline-child",label:"新增子主题",disabled:locked,shortcut:shortcutLabel("mind-child"),run:run(()=>outlineEditor.edit(topic.id,"child"))},
+      {key:"outline-sibling",label:"新增同级主题",disabled:locked||topic.id===map.rootId,shortcut:shortcutLabel("mind-sibling"),run:run(()=>outlineEditor.edit(topic.id,"sibling"))},
+      noteMenuItem({objectId:ref.mapId,topicId:topic.id},topic.note),
+      {key:"outline-fold",label:expanded?"折叠分支":"展开分支",hidden:!topic.childIds.length,run:run(()=>outlineEditor.fold(topic.id))},
+      {key:"outline-focus",label:"聚焦分支",hidden:!topic.childIds.length||topic.id===map.rootId||body.branch===topic.id,
+        run:run(()=>outlineEditor.focusBranch(topic.id))},
+      {key:"outline-locate",label:"定位到脑图",run:run(()=>outlineEditor.close(true))},
+    );
+    if(kind==="more"&&!desktop)items.push(
+      {key:"outline-undo",label:"撤销",disabled:!body.canUndo,run:run(()=>outlineEditor.history(false))},
+      {key:"outline-redo",label:"重做",disabled:!body.canRedo,run:run(()=>outlineEditor.history(true))});
+    items.push({key:"outline-markdown-separator",separator:true,label:"Markdown"});
+  }
+  showArrange(source,[...items,
     {key:"outline-copy-map",label:"复制整张脑图为 Markdown",run:run(()=>void copyAsMarkdown(map.id))},
     {key:"outline-copy-branch",label:"复制此分支为 Markdown",hidden:ref.topicId===map.rootId,run:run(()=>void copyAsMarkdown(map.id,ref.topicId))},
     {key:"outline-convert",label:"转换为 Markdown 文档",disabled:editor.isLocked(map.id),run:run(()=>convertMarkdownObject(map.id,"markdown"))},
-  ],"大纲 Markdown 操作",point??{x:bounds.left,y:bounds.bottom+4});
+  ],kind==="markdown"?"大纲 Markdown 操作":"大纲主题操作",point??{x:bounds.left,y:bounds.bottom+4});
 }
 function openDropMenu(drop:ConnectionDrop){
   dismissArrange();menuDrop=drop;
@@ -4374,8 +4412,8 @@ function changeHistory(redo:boolean){
   flow.cancel();mind.cancelPointer();paths.history(redo);
   releasePathPointer(id);if(editing)canvas.focus({preventScroll:true});refreshPath();
 }
-ui.on("undo","click",()=>changeHistory(false));
-ui.on("redo","click",()=>changeHistory(true));
+ui.on("undo","click",()=>outlineEditor.active?outlineEditor.history(false):changeHistory(false));
+ui.on("redo","click",()=>outlineEditor.active?outlineEditor.history(true):changeHistory(true));
 ui.on("fit","click",fit);
 const toggleSnap=bindCanvasSwitch(ui,lifetime.signal,"settings-drag-snap",(enabled,event)=>{
   if(mounted)flushPointerPreview();
@@ -4736,6 +4774,7 @@ function exitMind(){
   mind.reset();refreshMind();
 }
 function enterMind(ref:TopicRef){
+  if(outlineEditor.active&&ref.mapId===editor.selection){outlineEditor.select(ref.topicId);return;}
   setInkMode(false);
   setFlowMode();armText(false);editor.setTool("select");
   if(mind.focus(ref.mapId,ref.topicId)){dismissCanvasPanel();refreshMind();canvas.focus({preventScroll:true});}
@@ -4772,7 +4811,12 @@ function openMindOutline(ref?:TopicRef){
   outlineTarget={ref,generation:editor.generation};outlineText.value="";ui.patch("mind-outline-status",{caption:""});
   formatBar.close();outlineDialog.showModal();outlineText.focus();
 }
-listen(outlineDialog,"close",()=>{outlineTarget=undefined;canvas.focus({preventScroll:true});});
+listen(outlineDialog,"close",()=>{
+  if(outlineDialog.open)return;
+  const target=outlineTarget;outlineTarget=undefined;
+  if(target?.generation!==editor.generation)return;
+  if(outlineEditor.active)outlineEditor.focus();else canvas.focus({preventScroll:true});
+});
 listen(required("mind-outline-form"),"submit",event=>{
   if((event.submitter as HTMLButtonElement|null)?.value==="cancel")return;
   event.preventDefault();
@@ -4783,7 +4827,7 @@ listen(required("mind-outline-form"),"submit",event=>{
     if(!imported){ui.patch("mind-outline-status",{caption:"当前节点无法导入主题。"});return;}
     outlineDialog.close();
     if(!ref)fit();
-    enterMind(imported);
+    if(outlineEditor.active)outlineEditor.select(imported.topicId);else enterMind(imported);
   }catch(error){ui.patch("mind-outline-status",{caption:error instanceof Error?error.message:String(error)});}
 });
 function openTimelineEditor(target:TimelineTarget|TopicRef&{kind:"schedule"}){
@@ -4832,16 +4876,25 @@ function openTimelineEditor(target:TimelineTarget|TopicRef&{kind:"schedule"}){
   field?.focus();field?.select();
 }
 listen(timelineDialog,"close",()=>{if(!timelineDialog.open){ui.timeline.set(undefined);canvas.focus({preventScroll:true});}});
-function chooseTreeTopic(ref:TopicRef,locate=true):boolean{
+// The outline already owns the selection tool. A cursor move need not reset the
+// canvas tools or rebuild a hidden property form for every intermediate topic.
+function focusOutlineTopic(ref:TopicRef):boolean{
+  if(!outlineEditor.active||lockControlsBusy()||editor.selection!==ref.mapId)return false;
+  if(mind.selected?.mapId===ref.mapId&&mind.selected.topicId===ref.topicId&&!editor.selectedTopics.size)return true;
+  if(!mind.focus(ref.mapId,ref.topicId,true))return false;
+  if(mindPanel.hidden)outlinePropertiesPending=true;
+  else updateSelectionControls();
+  outlineEditor.sync();
+  return true;
+}
+function chooseTreeTopic(ref:TopicRef):boolean{
   if(lockControlsBusy()||editor.selectedIds.length!==1||editor.selection!==ref.mapId||
     editor.isLocked(ref.mapId)||editor.isHidden(ref.mapId)||!Object.hasOwn(getMap(editor,ref.mapId)?.topics??{},ref.topicId))return false;
   paths.cancel();setInkMode(false);setFlowMode();armText(false);editor.setTool("select");
   if(!mind.focus(ref.mapId,ref.topicId,true))return false;
-  if(locate){
-    const map=getMap(editor,ref.mapId)!;
-    const target=topicBox(mind.displayMap(map),ref.topicId);
-    if(target)keepTopicVisible(target.box);
-  }
+  const map=getMap(editor,ref.mapId)!;
+  const target=topicBox(mind.displayMap(map),ref.topicId);
+  if(target)keepTopicVisible(target.box);
   refreshMind();return true;
 }
 function selectedNoteRef():ElementNoteRef|undefined{
@@ -4919,7 +4972,8 @@ function locateNotedElement(ref:ElementNoteRef,generation:symbol){
 listen(notesDialog,"close",()=>{
   if(notesDialog.open)return;
   ui.elementNotes.set(undefined);
-  (notesReturnFocus?.getClientRects().length?notesReturnFocus:canvas).focus({preventScroll:true});
+  if(outlineEditor.active)outlineEditor.focus();
+  else (notesReturnFocus?.getClientRects().length?notesReturnFocus:canvas).focus({preventScroll:true});
   notesReturnFocus=undefined;
 });
 ui.on("tool-element-notes","click",event=>{
@@ -4999,7 +5053,7 @@ function startTopic(draft:TopicDraft,fromTree=false){
     if(!inline&&text===undefined&&shown&&draft.before&&motionAllowed()&&!viewportPaused)
       motion.topics.transition(shown,draft.before,performance.now());
     if(!outside&&returnPanel&&draft.generation===editor.generation)setPanel("layers");
-    if(text!==undefined){
+    if(text!==undefined&&!(inline&&draft.newTopic&&!text.trim())){
       let done:boolean;committingTopic=shown;
       try{done=finishTopicDraft(editor,draft,text);}finally{committingTopic=undefined;}
       const map=getMap(editor,draft.map.id);
@@ -5034,7 +5088,7 @@ function keepTopicVisible(box:Box){
 }
 function changeTopicCompletion(ref:TopicRef,complete:boolean){
   if(lockControlsBusy()||textOverlay.active||mindDraft||!setTopicCompletion(editor,ref,complete))return;
-  formatBar.close();canvas.focus({preventScroll:true});
+  formatBar.close();if(outlineEditor.active)outlineEditor.focus();else canvas.focus({preventScroll:true});
 }
 function deleteFocusedTopic(current=mind.selected){
   if(!current||lockControlsBusy())return;
@@ -5043,8 +5097,15 @@ function deleteFocusedTopic(current=mind.selected){
     if(editor.selectedIds.length===1&&editor.selection===map.id)deleteBoardSelection(editor);
     return;
   }
+  const body=ui.mindOutline.read()?.body;
+  const row=body?.rows[body.position];
+  const next=body&&row&&row.topic.id===current.topicId?
+    body.rows.find(candidate=>candidate.start>=row.end)??body.rows[body.position-1]:undefined;
   const parent=deleteTopic(editor,current);
-  if(parent){mind.focus(current.mapId,parent);refreshMind();}
+  if(parent){
+    if(body)outlineEditor.select(next?.topic.id??parent);
+    else{mind.focus(current.mapId,parent);refreshMind();}
+  }
 }
 function navigateTopic(key:string):boolean{
   const focused=singleTopicSelection();
@@ -5610,7 +5671,11 @@ function showCanvasNotice(message:string){
 function clipboardStatus(message:string,announce=false){
   savedHint=message;
   if(announce)showCanvasNotice(message);
-  if(outlineEditor.active)ui.patch("mind-workbench-status",{hidden:false,caption:message});
+  if(outlineEditor.active){
+    clearTimeout(outlineNoticeTimer);
+    ui.patch("mind-workbench-status",{hidden:false,caption:message});
+    outlineNoticeTimer=setTimeout(()=>ui.patch("mind-workbench-status",{hidden:true,caption:""}),4000);
+  }
   updateStatus();
 }
 function clipboardFailure(message:string,error:unknown,announce=false){
@@ -6823,7 +6888,7 @@ if(phoneView){
     if(flow.pending){flow.cancel();updateChrome();invalidate();return true;}
     if(panel){dismissCanvasPanel();return true;}
     if(textOverlay.active){textOverlay.finishOutside(null);return true;}
-    if(outlineEditor.active){outlineEditor.close();return true;}
+    if(outlineEditor.active){outlineEditor.back();return true;}
     const disclosure=[...headerPopovers].find(node=>(node.parentElement as HTMLDetailsElement).open)?.parentElement as HTMLDetailsElement|undefined;
     if(disclosure){disclosure.open=false;return true;}
     return false;

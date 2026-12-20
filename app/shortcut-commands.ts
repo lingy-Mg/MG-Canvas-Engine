@@ -89,6 +89,7 @@ export function shortcutCommands(platform:ShortcutPlatform){
     ["mind-outline","粘贴导入脑图",undefined,board],["outline-toggle","切换脑图与大纲视图",undefined,board|outline],
     ["outline-close","退出大纲","Escape",outline],["outline-locate","定位到脑图",undefined,outline],
     ["outline-complete","大纲中切换完成状态","Space",outline],
+    ["outline-find","查找脑图主题和备注","Ctrl+F",outline],
     ["outline-first","大纲第一项","Home",outline],["outline-last","大纲最后一项","End",outline],
     ["topic-align-left","节点文字左对齐",undefined,mind],["topic-align-center","节点文字居中",undefined,mind],
     ["topic-align-right","节点文字右对齐",undefined,mind],

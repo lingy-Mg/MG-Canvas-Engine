@@ -1,0 +1,111 @@
+import {memo,useLayoutEffect,useRef,useState} from "react";
+import type {CSSProperties} from "react";
+import {topicCompletionLabel} from "../../features/mindmap-completion.ts";
+import {graphemePrefix} from "../../features/text-layout.ts";
+import {layerQuery} from "../layer-search.ts";
+import type {OutlineBody,MindOutlineEditor} from "../mind-outline-editor.ts";
+import type {OutlineRow} from "../topic-outline.ts";
+import {HeaderGlyph} from "./GlyphLibrary.tsx";
+
+type Props={body:OutlineBody;commands:MindOutlineEditor};
+type RowProps={
+  commands:MindOutlineEditor;row:OutlineRow;depth:number;open?:boolean;locked:boolean;selected:boolean;
+  editing:boolean;current:boolean;complete:boolean;checkLabel?:string;query:string;
+};
+
+function Highlight({text,query,excerpt=false}:{text:string;query:string;excerpt?:boolean}){
+  if(!query)return text;
+  const value=text.normalize("NFC"),i=value.toLowerCase().indexOf(query);
+  if(i<0)return text;
+  let before=value.slice(0,i),after=value.slice(i+query.length);
+  if(excerpt){
+    const first=before.length>32?graphemePrefix(before,before.length-32).length:0;
+    before=(first?"…":"")+before.slice(first).replace(/\s+/gu," ");
+    after=after.replace(/\s+/gu," ");
+    if(after.length>48)after=graphemePrefix(after,48)+"…";
+  }
+  return <>{before}<mark>{value.slice(i,i+query.length)}</mark>{after}</>;
+}
+
+const TopicRow=memo(function TopicRow({commands,row,depth,open,locked,selected,current,editing,complete,checkLabel,query}:RowProps){
+  const {topic,caption}=row,id=topic.id;
+  const interactive=(target:EventTarget|null)=>target instanceof Element&&Boolean(target.closest("button,label,input,textarea"));
+  const note=query&&topic.note&&layerQuery(topic.note).includes(query)?topic.note:undefined;
+  return <div role="treeitem" className="mind-outline-row" data-outline-topic={id}
+    data-root={depth===0?"":undefined} data-main={depth===1?"":undefined} data-editing={editing?"":undefined}
+    data-done={checkLabel&&complete?"":undefined}
+    aria-label={caption+(topic.note?" · 有备注":"")} aria-level={depth+1} aria-setsize={depth?row.siblings:1} aria-posinset={depth?row.position:1}
+    aria-selected={selected} aria-expanded={open} tabIndex={current&&!editing?0:-1}
+    style={{"--outline-indent":Math.min(12,Math.max(0,depth-1))} as CSSProperties}
+    onClick={e=>{if(!interactive(e.target))commands.select(id);}}
+    onDoubleClick={e=>{if(!interactive(e.target))commands.edit(id);}}
+    onContextMenu={e=>{
+      if(e.target instanceof HTMLTextAreaElement)return;
+      e.preventDefault();commands.menu(e.currentTarget,id,"row",{x:e.clientX,y:e.clientY});
+    }}
+    onKeyDown={e=>{if(e.target===e.currentTarget)commands.key(e.nativeEvent,id,e.currentTarget);}}>
+    {depth>1&&<span className="mind-outline-lines" aria-hidden="true"/>}
+    {open===undefined?<span className="mind-outline-spacer"/>:
+      <button type="button" className="mind-outline-caret" tabIndex={-1}
+        aria-label={(open?"折叠":"展开")+" "+caption} onClick={()=>commands.fold(id)}><HeaderGlyph name="chevron"/></button>}
+    {checkLabel&&<label className="mind-outline-check">
+      <input type="checkbox" tabIndex={-1} checked={complete} disabled={locked||editing}
+        aria-label={checkLabel+" · "+caption} onChange={()=>commands.complete(id)}/>
+    </label>}
+    {editing?<div className="mind-outline-field">
+      <textarea aria-label="大纲主题文字" defaultValue={topic.text} rows={1}/>
+      <button type="button" aria-label="完成编辑" title="完成编辑" onClick={()=>commands.finish()}><HeaderGlyph name="check"/></button>
+    </div>:<div className="mind-outline-text">
+      <span className="mind-outline-caption" dir="auto"><Highlight text={topic.text||"未命名主题"} query={query}/></span>
+      {note&&<span className="mind-outline-excerpt" dir="auto"><Highlight text={note} query={query} excerpt/></span>}
+    </div>}
+    {!editing&&open===false&&<span className="mind-outline-hidden" title="收起的主题数">{row.end-row.start-1}</span>}
+    {!editing&&topic.note&&<button type="button" className="mind-outline-note" tabIndex={-1} aria-label={"查看备注 · "+caption}
+      title="查看备注" onClick={e=>commands.note(id,e.currentTarget)}><HeaderGlyph name="note"/></button>}
+    {!editing&&<button type="button" className="mind-outline-more" tabIndex={-1} aria-haspopup="menu"
+      aria-label={"主题操作 · "+caption} title="主题操作" onClick={e=>commands.menu(e.currentTarget,id)}><HeaderGlyph name="more"/></button>}
+    {depth>0&&!locked&&!editing&&<button type="button" tabIndex={-1} className="mind-outline-grip"
+      aria-label={"拖动 "+caption} title="拖到条目上下沿排序，拖到中间设为子主题"
+      onPointerDown={e=>commands.startDrag(e.nativeEvent,id,e.currentTarget)}>⠿</button>}
+  </div>;
+});
+
+// Keep the cursor block mounted synchronously for keyboard jumps, editing and pointer capture.
+// A block keeps its measured height while offscreen, including wrapped and multiline titles.
+const blockSize=32;
+function Block({body,commands,start,virtual}:{start:number;virtual:boolean}&Props){
+  const host=useRef<HTMLDivElement>(null),height=useRef<number>(0);
+  const [visible,setVisible]=useState(false);
+  const count=Math.min(blockSize,body.rows.length-start);
+  const mounted=!virtual||visible||body.position>=start&&body.position<start+count;
+  useLayoutEffect(()=>{
+    if(!virtual)return;
+    const block=host.current!;
+    const observer=new IntersectionObserver(entries=>setVisible(entries.at(-1)!.isIntersecting),
+      {root:block.closest(".mind-outline-scroll"),rootMargin:"480px 0px"});
+    observer.observe(block);return ()=>observer.disconnect();
+  },[virtual]);
+  useLayoutEffect(()=>{
+    if(!virtual||!mounted)return;
+    const observer=new ResizeObserver(([entry])=>{if(entry.contentRect.height)height.current=entry.contentRect.height;});
+    observer.observe(host.current!);return ()=>observer.disconnect();
+  },[mounted,virtual]);
+  const query=layerQuery(body.search?.text??"");
+  return <div ref={host} data-outline-block={start} role="presentation" style={mounted?undefined:{height:height.current||"calc("+count+" * var(--outline-row-height))"}}>
+    {mounted&&body.rows.slice(start,start+count).map((row,offset)=>{
+      const {topic}=row,id=topic.id,current=body.cursor===id,editing=body.editing===id,complete=body.completed.has(id);
+      const open=topic.childIds.length?body.rows[start+offset+1]?.parent===id:undefined;
+      return <TopicRow key={id} commands={commands} row={row} depth={row.depth-body.rows[0].depth} open={open}
+        locked={body.locked} current={current} editing={editing} complete={complete} query={query}
+        selected={editing||(body.selected?.has(id)??current)}
+        checkLabel={body.checks?topicCompletionLabel(body.map,topic,!complete):undefined}/>;
+    })}
+  </div>;
+}
+
+export function MindOutlineRows({commands,body}:Props){
+  const blocks=[];
+  for(let i=0;i<body.rows.length;i+=blockSize)
+    blocks.push(<Block key={i} body={body} commands={commands} start={i} virtual={body.rows.length>blockSize*2}/>);
+  return blocks;
+}

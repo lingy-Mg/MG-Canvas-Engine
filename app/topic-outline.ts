@@ -3,7 +3,7 @@ import {graphemePrefix} from "../features/text-layout.ts";
 import {layerQuery} from "./layer-search.ts";
 
 export const TOPIC_PAGE_SIZE=64;
-export type OutlineRow={topic:Topic;caption:string;name:string;parent?:Id;depth:number;position:number;siblings:number;end:number;occurrence:number};
+export type OutlineRow={topic:Topic;caption:string;name:string;parent?:Id;depth:number;position:number;siblings:number;start:number;end:number;occurrence:number};
 export class TopicOutline {
   readonly rows:OutlineRow[]=[];
   readonly byId=new Map<Id,OutlineRow>();
@@ -14,7 +14,7 @@ export class TopicOutline {
     while(pending.length){
       const slot=pending.pop()!,topic=map.topics[slot.id],text=topic.text||"未命名主题";
       const name=layerQuery(text),occurrence=(this.counts.get(name)??0)+1;
-      const row={...slot,topic,caption:graphemePrefix(text,96),name,occurrence,end:this.rows.length+1};
+      const row={...slot,topic,caption:graphemePrefix(text,96),name,occurrence,start:this.rows.length,end:this.rows.length+1};
       this.counts.set(name,occurrence);this.byId.set(topic.id,row);this.rows.push(row);
       const kids=topic.childIds;
       for(let i=kids.length-1;i>=0;i--)pending.push({id:kids[i],parent:topic.id,depth:row.depth+1,position:i+1,siblings:kids.length});
@@ -27,10 +27,24 @@ export class TopicOutline {
   }
   list(query:string,expanded:ReadonlyMap<Id,boolean>):readonly OutlineRow[]{
     if(query)return this.rows.filter(row=>row.name.includes(query));
+    return this.visible(this.rows[0],expanded);
+  }
+  find(text:string):readonly OutlineRow[]{
+    const query=layerQuery(text);
+    return query?this.rows.filter(row=>row.name.includes(query)||row.topic.note&&layerQuery(row.topic.note).includes(query)):[];
+  }
+  path(id:Id):OutlineRow[]{
+    const path:OutlineRow[]=[];
+    for(let row=this.byId.get(id);row;row=row.parent?this.byId.get(row.parent):undefined)path.push(row);
+    return path.reverse();
+  }
+  /** Depth limits are relative to the displayed root. Explicit reveals win over a limit. */
+  visible(root:OutlineRow,expanded:ReadonlyMap<Id,boolean>,levels?:number):readonly OutlineRow[]{
     const list:OutlineRow[]=[];
-    for(let i=0;i<this.rows.length;){
+    for(let i=root.start;i<root.end;){
       const row=this.rows[i];list.push(row);
-      i=(expanded.get(row.topic.id)??!row.topic.collapsed)?i+1:row.end;
+      const open=levels===undefined?!row.topic.collapsed:row.depth-root.depth+1<levels;
+      i=(expanded.get(row.topic.id)??open)?i+1:row.end;
     }
     return list;
   }

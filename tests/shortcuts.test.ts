@@ -65,6 +65,9 @@ test("Ctrl+Enter on either keyboard toggles completion only in the mind map",()=
 test("changing shared keys respects the current editor and retains unrelated aliases",()=>{
   const defaults=new Shortcuts("desktop");
   assert.equal(defaults.lookup("Tab",scope.mind),"mind-child");
+  assert.equal(defaults.lookup("Ctrl+F",scope.outline),"outline-find");
+  assert.equal(defaults.lookup("Ctrl+F",scope.mind),undefined);
+  assert.equal(defaults.withKeys("outline-find",["F3"]).lookup("F3",scope.outline),"outline-find");
   assert.equal(defaults.lookup("Tab",scope.shape),"downstream");
   assert.equal(defaults.lookup("Tab",scope.cells),"cell-next");
   assert.equal(defaults.lookup("Ctrl+ArrowRight",scope.cells),"cell-Right-edge");

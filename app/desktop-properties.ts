@@ -40,6 +40,7 @@ export class DesktopProperties{
   private active="";
   private gap="24";
   private scroll=new Map<string,number>();
+  get mindScope(){return this.mind?this.active:undefined;}
   constructor(buttons:HTMLElement,fields:HTMLElement){
     this.buttons=buttons;this.fields=fields;
     fields.addEventListener("input",event=>{

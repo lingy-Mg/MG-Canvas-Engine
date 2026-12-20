@@ -28,6 +28,23 @@ test("sidebar preorder, local branch state, full-depth normalized search and sam
   folds.set("desk",true);assert(ids().includes("dup-same"));folds.set("booking",false);assert(!ids().includes("calendar"));
   assert.deepEqual(ids("复核"),["dup-a","dup-same","dup-b"]);assert(map.topics.desk.collapsed&&!map.topics.booking.collapsed);
 });
+test("outline searches notes and folded titles in tree order, and limits depth relative to a branch",()=>{
+  const topics={...map.topics,calendar:{...map.topics.calendar,note:"周一复核，CAFÉ"}};
+  const tree=new TopicOutline({...map,topics});
+  assert.deepEqual(tree.find(" 复核 ").map(r=>r.topic.id),["dup-a","dup-same","calendar","dup-b"]);
+  assert.deepEqual(tree.find("Cafe\u0301").map(r=>r.topic.id),["calendar","cafe"]);
+  assert.deepEqual(tree.find("  "),[]);
+  const branch=tree.byId.get("booking")!;
+  const ids=(level:number|undefined,overrides=new Map<string,boolean>())=>
+    tree.visible(branch,overrides,level).map(r=>r.topic.id);
+  assert.deepEqual(ids(1),["booking"]);
+  assert.deepEqual(ids(2),["booking","desk","calendar"]);
+  assert.deepEqual(ids(undefined),ids(2));
+  assert.deepEqual(ids(2,new Map([["desk",true]])),["booking","desk","dup-a","dup-same","calendar"]);
+  assert.deepEqual(ids(Infinity),ids(3));
+  assert.deepEqual(tree.path("dup-a").map(r=>r.topic.id),["root","booking","desk","dup-a"]);
+  assert.equal(topics.desk.collapsed,true);
+});
 test("exact sidebar selection reveals only its ancestors, remains pickable on canvas and preserves clipboard, document and history",()=>{
   const {e,mind}=init();e.select(map.id);const old=e.history,copy=()=>encodeClipboard(captureClipboard(e.doc,e.selectedIds,vault)!);
   const original=copy();assert(mind.focus(map.id,"dup-a",true));assert.equal(mind.selected?.topicId,"dup-a");
