@@ -1,4 +1,5 @@
 import {incident,incidentConnectorIds,reuseConnections} from "./connection-index.ts";
+import {stabilize} from "./binding-keys.ts";
 import {taskEdit} from "./task-edits.ts";
 export {incidentConnectorIds} from "./connection-index.ts";
 import {pruneGroups,reuseGroupIndex} from "./flow-groups.ts";
@@ -244,6 +245,14 @@ export function dispatch(state: History, transaction: Transaction): HistoryResul
     theme,
   };
   assertDocument(next); // Preserve atomicity: publish nothing until the entire result validates.
+  if(objects&&next.schemaVersion===9){
+    const bound=stabilize(objects,doc.objects);
+    if(bound!==objects){
+      for(const [id,item] of Object.entries(bound))if(objects[id]!==item)freezeData(item);
+      next.objects=Object.freeze(bound);
+      assertDocument(next);
+    }
+  }
   checkedDocuments.add(next);
   const changeSet = diffDocuments(doc, next);
   if (!hasChanges(changeSet)) return { state, changeSet: unchanged };
@@ -273,6 +282,11 @@ function taskDispatch(state:History,transaction:Transaction):HistoryResult|undef
     if(doc.schemaVersion!==9||input.kind!=="shape"&&input.kind!=="text"||prior.kind!==input.kind||
         input.kind==="shape"&&(input.assetId||prior.kind==="shape"&&prior.assetId))return;
     const copy=structuredClone(input);
+    if(copy.interaction&&prior.interaction){
+      const {task:_,value:__,...definition}=copy.interaction;
+      const {task:_task,value:_value,...previous}=prior.interaction;
+      if(!equal(definition,previous))return;
+    }
     if(!equal(copy.at,prior.at)||copy.rotation!==prior.rotation||copy.width!==prior.width||copy.height!==prior.height||
       copy.kind==="shape"&&prior.kind==="shape"&&(copy.shape!==prior.shape||copy.cornerRadius!==prior.cornerRadius)||
       Boolean(copy.interaction)!==Boolean(prior.interaction)||copy.interaction?.script!==prior.interaction?.script)return;

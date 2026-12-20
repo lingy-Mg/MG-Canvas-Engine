@@ -8,6 +8,7 @@ import {calendarDay,validDateRange} from "./calendar-date.ts";
 import {isMindStructureData,isMindStructureOptions} from "./mind-structure.ts";
 import type {MindStructureData,MindStructureOptions} from "./mind-structure.ts";
 import {isId} from "./id.ts";
+import {stabilize,validAxisKeys} from "./binding-keys.ts";
 import {validWork,validInteraction} from "./interactions.ts";
 import type {Work,Interaction} from "./interactions.ts";
 export {isId} from "./id.ts";
@@ -130,7 +131,7 @@ function hasWork(topics:MindMap["topics"]){
 export function contentVersion(objects:Iterable<BoardObject>):ObjectVersion{
   let version:ObjectVersion=1;
   for(const item of objects){
-    if(item.interaction||item.kind==="mindmap"&&hasWork(item.topics))return 9;
+    if(item.interaction||item.kind==="table"&&item.bindingKeys||item.kind==="mindmap"&&hasWork(item.topics))return 9;
     if(item.kind==="section")version=7;
     if(item.kind==="table"&&version<6)version=6;
     else if(item.kind==="path"&&version<6){if(item.curves)version=4;else if(version<3)version=3;}
@@ -394,10 +395,12 @@ function validateStructure(input: unknown): readonly ValidationIssue[] {
           ("colorMode" in obj && !inList(obj.colorMode,["auto","custom"])) || ("fontFamily" in obj && !inList(obj.fontFamily,textFamilies)) ||
           ("fontWeight" in obj && !isTextWeight(obj.fontWeight)) || ("italic" in obj && typeof obj.italic!=="boolean")) add(path,"invalid text object");
     } else if (obj.kind === "table") {
-      reportUnknownFields(obj,["kind","id","at","width","height","rotation","cells","style","rowWeights","columnWeights"],path,add);
+      reportUnknownFields(obj,["kind","id","at","width","height","rotation","cells","style","rowWeights","columnWeights","bindingKeys"],path,add);
+      if("bindingKeys" in obj)work=true;
       hasTable=true;
       if(input.schemaVersion<6||!isBox(obj)||
-        !validTableCells(obj.cells)||("rowWeights" in obj&&!validTableWeights(obj.rowWeights,obj.cells.length))||
+        !validTableCells(obj.cells)||"bindingKeys" in obj&&!validAxisKeys(obj.bindingKeys,obj.cells.length,obj.cells[0].length)||
+        ("rowWeights" in obj&&!validTableWeights(obj.rowWeights,obj.cells.length))||
         ("columnWeights" in obj&&!validTableWeights(obj.columnWeights,obj.cells[0].length))||
         ("style" in obj&&!validCellStyle(obj.style)))add(path,"表格尺寸、单元格、样式或工程版本无效");
     } else if (obj.kind === "section") {
@@ -627,6 +630,10 @@ export function readDocument(input: unknown): ValidatedDocument {
     if (hasIntegerGeometry(item)) continue;
     objects ??= { ...doc.objects };
     objects[item.id] = migrateObjectGeometry(item);
+  }
+  if(doc.schemaVersion===9){
+    const linked=stabilize(objects??doc.objects);
+    if(linked!==doc.objects)objects=linked;
   }
   if (!objects) return freezeData(doc) as ValidatedDocument;
   const next = { ...doc, objects };

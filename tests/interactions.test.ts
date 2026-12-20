@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
 import {readFileSync} from "node:fs";
+import {createTable,cellRange,editTableAxis,pasteCells} from "../features/table.ts";
+import {moveTableBands,sortTableRows} from "../features/table-arrange.ts";
+import {bindCell} from "../core/binding-keys.ts";
+import type {TableObject} from "../core/table.ts";
 import {runScript} from "../features/interaction-script.ts";
 import {scriptInputs} from "../app/interaction-runner.ts";
 import {previewDependencies,setPredecessor,scheduleEntry} from "../features/task-dependencies.ts";
@@ -31,6 +35,44 @@ const editor=(doc=board)=>new EditorSession(doc,{offset:{x:0,y:0},zoom:1});
 const write=(field:Field,value:string,ref:Reference=target)=>({target:ref,field,value});
 const read=(e:EditorSession,field:Field,ref:Reference=target)=>readField(lookup(e.doc),ref,field);
 const send=(e:EditorSession,...writes:ReturnType<typeof write>[])=>e.commitEdit(transactionFor(lookup(e.doc),writes),e.generation);
+
+test("linked cells survive sort, move, paste, insert, save, undo, copying and deleting then recreating a row",()=>{
+  const grid={...createTable({x:100,y:100}),id:"grid",cells:[[{text:"z"},{text:"first"}],[{text:"a"},{text:"second"}]]};
+  const ref={id:"grid",row:0,col:1};
+  const box={...objects.box,interaction:{...interaction,kind:"display" as const,field:"text" as const,target:ref,
+    aliases:{cell:ref},effects:[{target:ref,field:"text" as const,value:"abc"}]}};
+  const e=editor({...board,order:["box","grid"],objects:{box,grid}});
+  const table=()=>e.doc.objects.grid as TableObject;
+  const update=(value:TableObject)=>assert(e.commitEdit({label:"整理表格",patches:[{op:"putObject",value}]},e.generation));
+  assert.ok(table().bindingKeys);
+  update(sortTableRows(table(),0,"asc",false));
+  update(moveTableBands(table(),"col",cellRange({row:0,col:1}),-1));
+  update(editTableAxis(table(),"row",0)!);
+  assert.deepEqual(bindCell(table(),2,0),ref);
+  assert.equal(read(e,"text",ref),"first");
+  update(pasteCells(table(),{row:2,col:0},"内容\t另一格\t更多\n下一行")!);
+  assert.equal(read(e,"text",ref),"内容");
+  assert(send(e,write("text","更新",ref)));assert.equal(table().cells[2][0].text,"更新");
+  const vault=new AssetVault();
+  for(const encoding of ["legacy","editable"] as const){
+    const doc=decodeProject(encodeProject(e.doc,vault,{encoding})).document;
+    assert.equal(readField(lookup(doc),ref,"text"),"更新");
+  }
+  update(editTableAxis(table(),"row",2,true)!);
+  assert.equal(e.doc.objects.box.interaction?.aliases?.cell.lost,true);
+  update(editTableAxis(table(),"row",2)!);
+  assert.equal(read(e,"text",ref),undefined);
+  assert.throws(()=>send(e,write("text","不应写入",ref)));
+  e.undo();e.undo();assert.equal(read(e,"text",ref),"更新");
+  const copy=captureClipboard(e.doc,["grid","box"],vault)!;
+  assert(pasteClipboard(e,vault,copy));
+  const copied=e.selectedIds.map(id=>e.doc.objects[id]).find(item=>item.interaction)!;
+  assert.equal(read(e,"text",copied.interaction!.target!),"更新");
+  assert(e.commitEdit({label:"删除",patches:[{op:"removeObject",id:grid.id}]},e.generation));
+  assert(e.commitEdit({label:"重建",patches:[{op:"putObject",value:grid}]},e.generation));
+  assert.equal(e.doc.objects.box.interaction?.target?.lost,true);
+  assert.equal(e.doc.objects.box.interaction?.effects?.[0].target.lost,true);
+});
 
 test("shared task state keeps partial progress, native completion and projections in sync",()=>{
   const e=editor(),scene=new SceneProjection(e.doc);

@@ -1,3 +1,4 @@
+import {bindCell,address} from "../core/binding-keys.ts";
 import {allocateId} from "../core/id.ts";
 import {validInteraction} from "../core/interactions.ts";
 import type {Interaction,Reference,ControlKind,Effect,Field} from "../core/interactions.ts";
@@ -10,7 +11,7 @@ import {evaluateScript} from "./interaction-runner.ts";
 
 const commands={complete:"完成任务",reopen:"重开任务",toggle:"切换完成 / 开关",set:"设置",append:"追加文字",
   add:"数值增加",shift:"平移天数",clear:"清空",script:"运行脚本…"};
-type Target={ref:Reference;name:string};
+type Target={ref:Reference;name:string;table?:import("../core/table.ts").TableObject};
 function targets(doc:BoardDocument,hidden:ReadonlySet<string>){
   const list:Target[]=[];
   for(const id of doc.order){
@@ -21,7 +22,7 @@ function targets(doc:BoardDocument,hidden:ReadonlySet<string>){
       for(const t of Object.values(item.topics))
         list.push({ref:{id,topicId:t.id},name:"任务 · "+mapName+" / "+t.text.slice(0,48)});
     }else if(item.kind==="table"){
-      list.push({ref:{id,row:0,col:0},name:"表格 · "+(item.cells[0][0].text||id)});
+      list.push({table:item,ref:bindCell(item,0,0),name:"表格 · "+(item.cells[0][0].text||id)});
     }else if(["text","shape","connector","section","path"].includes(item.kind)){
       const title=item.kind==="text"?item.text:item.kind==="section"?item.title:"label" in item?item.label:"路径";
       const type=item.interaction?kinds[item.interaction.kind]:item.kind==="text"?"文字":item.kind==="section"?"区域":"元素";
@@ -35,6 +36,11 @@ function picker(list:Target[],initial:Reference|undefined,label:string,empty:str
   const r=input(String((initial?.row??0)+1),"number"),c=input(String((initial?.col??0)+1),"number");
   r.min=c.min="1";r.max=c.max="256";cell.append(labelled("行",r),labelled("列",c));
   let current=initial;
+  if(initial?.row!==undefined){
+    const table=list.find(t=>t.ref.id===initial.id)?.table,pos=table&&address(table,initial);
+    if(pos){r.value=String(pos.row+1);c.value=String(pos.col+1);}
+    else current={...initial,lost:true};
+  }
   const field=labelled(label,select);
   const box=el("div","","mi-block");box.append(search,field,cell);
   function render(){
@@ -59,7 +65,11 @@ function picker(list:Target[],initial:Reference|undefined,label:string,empty:str
     r.value=c.value="1";cell.hidden=current?.row===undefined;
   };
   render();
-  return {box,select,read:():Reference|undefined=>current?.row===undefined?current:{...current,row:Number(r.value)-1,col:Number(c.value)-1}};
+  return {box,select,read:():Reference|undefined=>{
+    if(current?.row===undefined||current.lost)return current;
+    const table=list.find(t=>t.ref.id===current!.id)?.table;
+    if(table)return bindCell(table,Number(r.value)-1,Number(c.value)-1);
+  }};
 }
 const toggle=(node:HTMLElement,visible:boolean)=>{node.hidden=!visible;};
 type Options={host:Host;request:Request;enable:(auto:boolean)=>void;gantt:()=>void;run:(id:string)=>void;newTask?:boolean};

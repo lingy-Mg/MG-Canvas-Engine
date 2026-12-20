@@ -8,6 +8,7 @@ export type CellStyle = TextFace & Readonly<{
 }>;
 export type TableCell = Readonly<{text:string; style?:CellStyle}>;
 export type TableObject = Box & Readonly<{
+  bindingKeys?:import("./binding-keys.ts").AxisKeys;
   kind:"table"; id:string; cells:readonly (readonly TableCell[])[]; style?:CellStyle;
   /** Proportions within the frame. Omitted axes divide the full extent equally. */
   rowWeights?:readonly number[]; columnWeights?:readonly number[];

@@ -50,6 +50,10 @@ export function fitTableBands(table:TableObject,axis:TableAxis,range?:CellRange)
 
 function reorder(table:TableObject,axis:TableAxis,order:number[]):TableObject{
   if(order.every((value,i)=>value===i))return table;
+  if(table.bindingKeys){
+    const key=axis==="row"?"rows":"cols",values=table.bindingKeys[key];
+    table={...table,bindingKeys:{...table.bindingKeys,[key]:order.map(i=>values[i])}};
+  }
   const permute=<T>(values:readonly T[])=>order.map(i=>values[i]);
   if(axis==="row")return {...table,cells:permute(table.cells),
     ...(table.rowWeights?{rowWeights:permute(table.rowWeights)}:{})};

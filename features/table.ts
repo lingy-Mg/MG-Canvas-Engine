@@ -3,6 +3,7 @@ import { gridPoint,worldToLocal } from "../core/geometry.ts";
 import type { Box, Point } from "../core/geometry.ts";
 import { allocateId } from "../core/id.ts";
 import { fitsTable, MAX_CELL_TEXT, validCellStyle, validTableCells } from "../core/table.ts";
+import {editKeys} from "../core/binding-keys.ts";
 import type { CellStyle, TableCell, TableObject } from "../core/table.ts";
 import { DEFAULT_TEXT_COLOR } from "../core/text-style.ts";
 import {bandAt,resizedTable,spliceBandSizes,tableGrid} from "./table-geometry.ts";
@@ -88,15 +89,16 @@ export function editTableAxis(table:TableObject,axis:TableAxis,index:number,remo
     !fitsTable(rows+(axis==="row"?delta:0),cols+(axis==="col"?delta:0)))return;
   const removed=remove?count:0,added=remove?0:count;
   const sized=resizedTable(table,spliceBandSizes(table,axis,index,removed,added));
+  const keys=table.bindingKeys?editKeys(table,axis,index,removed,added):undefined;
   if(axis==="row"){
     const cells=table.cells.slice();
     cells.splice(index,removed,...Array.from({length:added},()=>Array.from({length:cols},blank)));
-    return {...sized,cells};
+    return {...sized,...keys,cells};
   }
   const cells=table.cells.map(row=>{
     const next=row.slice();next.splice(index,removed,...Array.from({length:added},blank));return next;
   });
-  return {...sized,cells};
+  return {...sized,...keys,cells};
 }
 export function changeCells(table:TableObject,range:CellRange|undefined,change:(cell:TableCell,row:number,col:number)=>TableCell):TableObject{
   if(range&&(!withinTable(table,range.anchor)||!withinTable(table,range.focus)))return table;
@@ -184,6 +186,10 @@ export function pasteCells(table:TableObject,at:CellAddress,plain:string,formatt
     });
     target={...resizedTable(table,{...spliceBandSizes(table,"row",rows,0,height-rows),
       ...spliceBandSizes(table,"col",cols,0,width-cols)}),cells};
+    if(table.bindingKeys){
+      target={...target,...editKeys(table,"row",rows,0,height-rows)};
+      target={...target,...editKeys(target,"col",cols,0,width-cols)};
+    }
   }
   return changeCells(target,cellRange(end,at),(before,r,c)=>{
     const next=source[r-at.row][c-at.col];

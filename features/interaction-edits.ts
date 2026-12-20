@@ -5,6 +5,7 @@ import {offsetCalendarDate,validDateRange} from "../core/calendar-date.ts";
 import {fields,validWork} from "../core/interactions.ts";
 import {commandKind,controlField,controlSource,readField,statusNames} from "./interaction-values.ts";
 import type {Lookup} from "./interaction-values.ts";
+import {address} from "../core/binding-keys.ts";
 import {withTopicCompletion} from "./mindmap-completion.ts";
 
 export type Write=Readonly<{target:Reference;field:Field;value:string}>;
@@ -67,9 +68,10 @@ function applyValues(item:BoardObject,r:Reference,v:Values,topics?:Record<Id,Top
   const {text,note,fill,stroke,color,value,...task}=v;
   for(const paint of [fill,stroke,color])if(paint!==undefined&&!/^#[a-fA-F0-9]{6}$/.test(paint))fail("请用 #RRGGBB 颜色");
   if(r.row!==undefined&&item.kind==="table"){
-    const cells=item.cells.slice(),row=cells[r.row].slice(),cell=row[r.col!];
-    row[r.col!]={...cell,...(text!==undefined?{text}:{}),...(color||fill?{style:{...cell.style,...(color&&{color}),...(fill&&{background:fill})}}:{})};
-    cells[r.row]=row;
+    const pos=address(item,r)??fail("单元格已删除");
+    const cells=item.cells.slice(),row=cells[pos.row].slice(),cell=row[pos.col];
+    row[pos.col]={...cell,...(text!==undefined?{text}:{}),...(color||fill?{style:{...cell.style,...(color&&{color}),...(fill&&{background:fill})}}:{})};
+    cells[pos.row]=row;
     return {...item,cells};
   }
   if(r.topicId&&item.kind==="mindmap"){

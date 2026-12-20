@@ -25,7 +25,7 @@ const listed=(choices:readonly string[],v:unknown)=>typeof v==="string"&&choices
 function reference(r:unknown):r is Reference{
   if(!row(r,["id","topicId","row","col","lost"])||!isId(r.id)||"lost" in r&&r.lost!==true)return false;
   if("topicId" in r)return isId(r.topicId)&&!("row" in r||"col" in r);
-  return !("row" in r||"col" in r)||[r.row,r.col].every(n=>typeof n==="number"&&Number.isInteger(n)&&n>=0&&n<256);
+  return !("row" in r||"col" in r)||[r.row,r.col].every(n=>typeof n==="number"&&Number.isSafeInteger(n)&&n>=0);
 }
 export function validWork(w:unknown,standalone=false):w is Work{
   return row(w,["stage","progress","owner","priority","tags","after","gap",...(standalone?["completed","date","endDate"]:[])])&&

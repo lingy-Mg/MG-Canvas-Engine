@@ -1,5 +1,6 @@
 import type {BoardObject,Id,MindMap} from "../core/document.ts";
 import type {Field,Interaction,Reference,TaskRecord} from "../core/interactions.ts";
+import {address} from "../core/binding-keys.ts";
 import {calendarDay} from "../core/calendar-date.ts";
 
 export type Lookup=(id:Id)=>BoardObject|undefined;
@@ -52,7 +53,8 @@ export function readField(get:Lookup,ref:Reference,field:Field):string|undefined
   const item=!ref.lost&&get(ref.id);
   if(!item)return;
   if(ref.row!==undefined){
-    const cell=item.kind==="table"?item.cells[ref.row]?.[ref.col!]:undefined;
+    if(item.kind!=="table")return;
+    const pos=address(item,ref),cell=pos&&item.cells[pos.row][pos.col];
     if(cell)return field==="text"?cell.text:field==="fill"?cell.style?.background??"":field==="color"?cell.style?.color??"":undefined;
     return;
   }
@@ -79,7 +81,7 @@ export function readField(get:Lookup,ref:Reference,field:Field):string|undefined
   const sum=topic&&item.kind==="mindmap"?taskSummary(item,topic.id):leaf(task);
   const done=sum.done===sum.total;
   if(field==="completed")return String(done);
-  if(field==="progress")return String(done?100:Math.min(99,Math.round(sum.percent/sum.total)));
+  if(field==="progress")return String(done?100:Math.min(99,Math.floor(sum.percent/sum.total)));
   if(field==="count")return sum.done+"/"+sum.total;
   if(field==="status")return done?"done":sum.blocked?"blocked":topic?.childIds.length?(sum.percent?"active":"todo"):work?.stage??"todo";
 }
