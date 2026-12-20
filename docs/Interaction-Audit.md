@@ -1,5 +1,7 @@
 # 控件、任务与脚本的验收复查和迭代结果
 
+**v10 后续复查**　请先看[表格联动与脚本复查](Interaction-Review.md)。新增了误改范围、撤销同步、万格映射和大画板规划耗时的检查，以及[人工操作对照](Script-Coverage.md)。
+
 复查基线为 `41369550`，下文保留当时的复现过程和验收要求。参见[当前用法](Interaction-Guide.md)和[验收矩阵](Interaction-Engine.md#验收矩阵)。
 
 后续检查见[表格联动与性能实测](Table-Interactions.md)。当前使用方法见[脚本手册](Scripting.md)，创建、控制和删除元素的规划见[脚本扩展设计](Script-Design.md)。

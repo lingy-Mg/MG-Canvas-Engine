@@ -1,6 +1,6 @@
 # 画布联动、任务与轻量脚本 · 第一版设计提案
 
-**这里保留第一版设计目标。** 复查结果见[控件、任务与脚本复查](Interaction-Audit.md)。下一步见[表格联动计划](Table-Interactions.md)和[脚本扩展设计](Script-Design.md)。当前可运行的示例见[画板脚本使用手册](Scripting.md)。当前源码的入口、示例与限制见[控件与联动操作手册](Interaction-Guide.md)。原有操作见[脑图和排期管理](Editing.md#时间轴与排期管理)，开发约束和实测基线见[引擎与性能设计](Interaction-Engine.md)。
+**这里保留第一版设计目标。** 当前缺口和实施顺序见[表格联动与脚本复查](Interaction-Review.md)。已有工作见[前期复查](Interaction-Audit.md)、[表格联动计划](Table-Interactions.md)和[脚本扩展设计](Script-Design.md)。当前可运行的示例见[画板脚本使用手册](Scripting.md)。当前源码的入口、示例与限制见[控件与联动操作手册](Interaction-Guide.md)。原有操作见[脑图和排期管理](Editing.md#时间轴与排期管理)，开发约束和实测基线见[引擎与性能设计](Interaction-Engine.md)。
 
 [搭建流程](#用户怎样搭建) · [控件与动作](#控件和动作目录) · [双向规则](#任务的双向规则) · [甘特图](#甘特图) · [修改与复用](#怎样修改复用和排错) · [实施次序](#第一版实施次序)
 
