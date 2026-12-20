@@ -1,17 +1,18 @@
 import {bindCell} from "../core/binding-keys.ts";
 import {hostRequest} from "./interaction-host.ts";
 import type {HostRequest} from "./interaction-host.ts";
-import {arrow,bindControl,chain,fromCoordinates,newControl,schedule,withOptions} from "./interaction-tools.ts";
+import {arrow,flag,bindControl,chain,fromCoordinates,newControl,schedule,withOptions} from "./interaction-tools.ts";
 import {setPredecessor} from "./task-dependencies.ts";
 import {allocateId} from "../core/id.ts";
 import type {BoardDocument,BoardObject,Connector} from "../core/document.ts";
 import {flowGroupOf,groupUnit} from "../core/flow-groups.ts";
 import type {Transaction} from "../core/history.ts";
 import type {Interaction,Reference} from "../core/interactions.ts";
-import {shapePreset,newConnector,withFlowNodeLabel} from "./flow.ts";
+import {drawingEdit,port,wrapSection} from "./interaction-drawing.ts";
+import {shapePreset,newConnector,withFlowNodeLabel,free,DEFAULT_FLOW_ROUTE} from "./flow.ts";
 import {newCard} from "./card-content.ts";
 import {createSection} from "./sections.ts";
-import {initialMindMap,planTopicAddition,planTopicMove,withMindLayout,withTopicInput} from "./mindmap.ts";
+import {initialMindMap,parentIndex,planTopicAddition,planTopicMove,withMindLayout,withTopicInput} from "./mindmap.ts";
 import type {Lookup} from "./interaction-values.ts";
 import {cellLocation,readField} from "./interaction-values.ts";
 import {applyWrites,countWrites,lookup} from "./interaction-edits.ts";
@@ -107,6 +108,11 @@ export function planCommands(doc:BoardDocument,key:string,c:Interaction,program:
     switch(name){
       case "board.request":request=hostRequest(a.str(0));details.push(request.caption+" · 需要单独确认");return;
       case "task.create":case "control.create":return create(newControl(get,a,name==="task.create"));
+      case "section.wrap":return create(wrapSection(a,access));
+      case "line.create":{
+        const line=newConnector(free({x:a.coord(0),y:a.coord(1)}),free({x:a.coord(2),y:a.coord(3)}),"straight");
+        return create(a.size>4?arrow(line,a.str(4)):line);
+      }
       case "shape.create":{
         const kind=a.size>3?a.str(3):"rect";
         if(!["rect","triangle","diamond"].includes(kind))fail("图形应为 rect、diamond 或 triangle");
@@ -126,7 +132,7 @@ export function planCommands(doc:BoardDocument,key:string,c:Interaction,program:
         const table=blankTable(rows,cols,a.coord(2),a.coord(3));touch(rows*cols);return create(table);
       }
       case "group.create":{
-        const group=allocateId("group"),members=[a.handle(0).ref.id,a.handle(1).ref.id];
+        const group=allocateId("group"),members=Array.from({length:a.size},(_,i)=>a.handle(i).ref.id);
         ops.push({op:"groupObjects",groupId:group,members});return {group,ref:{id:members[0]}};
       }
     }
@@ -221,14 +227,49 @@ export function planCommands(doc:BoardDocument,key:string,c:Interaction,program:
       if(item.kind!=="table")throw new Error("目标不是表格");
       return gridCommand(name,item,a,{touch,put,get,details});
     }
+    if(name==="link.create"||name==="link.reconnect"){
+      const i=name==="link.create"?0:1,from=a.handle(i).ref,to=a.handle(i+1).ref;
+      const start=port(access(from),from,a.size>3?a.str(3):"east");
+      const end=port(access(to),to,a.size>4?a.str(4):"west");
+      if(!i)return create({...newConnector(start,end,"orthogonal"),label:a.size>=3?a.str(2):""});
+      if(item.kind!=="connector")throw new Error("请选择连线");
+      const {autoPorts,unedited,...rest}=item;
+      put({...rest,from:start,to:end});return;
+    }
+    const drawing=drawingEdit(name,item,a,access,doc);
+    if(drawing){put(drawing);return;}
     if(name.startsWith("topic.")||name==="map.layout"){
       if(item.kind!=="mindmap"||!ref.topicId||ref.columnId)throw new Error("请选择脑图主题");
       const topicId=ref.topicId,topic=item.topics[topicId];
       switch(name){
         case "topic.create":{
-          const child=allocateId("topic"),plan=planTopicAddition(item,topicId,"child",child);
+          const where=a.size>2?a.str(2):"child";
+          if(!["child","before","after"].includes(where))fail("位置应为 child、before 或 after");
+          const child=allocateId("topic"),plan=planTopicAddition(item,topicId,where==="child"?"child":where==="before"?"sibling-before":"sibling",child);
           if(!plan)throw new Error("无法添加主题");
           put(withTopicInput(plan.map,child,a.str(1),true));return {ref:{id,topicId:child}};
+        }
+        case "topic.parent":case "topic.child":case "topic.find":{
+          let hit:string|undefined;
+          if(name==="topic.parent")hit=parentIndex(item).get(topicId);
+          else if(name==="topic.child")hit=topic.childIds[a.num(1)-1];
+          else{
+            const field=a.size>2?a.str(2):"text",text=a.str(1);
+            if(field!=="text"&&field!=="note")throw new Error("可查找 text 或 note");
+            const queue=[topicId];
+            for(let i=0;i<queue.length;i++){
+              touch(1);
+              const t=item.topics[queue[i]];
+              if(t[field]===text){
+                if(hit)fail("主题匹配不唯一");
+                hit=t.id;
+              }
+              if(queue.length+t.childIds.length>10000)fail("搜索超过 10000 个主题");
+              queue.push(...t.childIds);
+            }
+          }
+          const ref={id,topicId:hit??fail("没有匹配的主题")};
+          access(ref);return {ref};
         }
         case "topic.fold":{
           const collapsed=a.value(1);
@@ -265,17 +306,12 @@ export function planCommands(doc:BoardDocument,key:string,c:Interaction,program:
     }
     if(ref.row!==undefined||ref.topicId&&!(item.kind==="mindmap"&&item.rootId===ref.topicId))fail("请对元素本身操作");
     switch(name){
-      case "link.create":{
-        const target=access(a.handle(1).ref);
-        return create({...newConnector(endpoint(item,"east"),endpoint(target,"west"),"orthogonal"),label:a.size===3?a.str(2):""});
-      }
-      case "link.reconnect":case "link.route":{
+      case "link.route":{
         if(item.kind!=="connector")throw new Error("请选择连线");
-        const from=name==="link.route"?item.from:endpoint(access(a.handle(1).ref),"east");
-        const to=name==="link.route"?item.to:endpoint(access(a.handle(2).ref),"west");
-        const routing=name==="link.route"?route(a.str(1)):item.routing;
-        const {portCurve,autoPorts,...rest}=item;
-        put({...rest,from,to,routing,waypoints:[]});return;
+        const routing=a.str(1)==="auto"?(item.from.kind==="anchor"&&item.from.portId?DEFAULT_FLOW_ROUTE:"straight"):route(a.str(1));
+        const {portCurve,unedited,...rest}=item;
+        if(routing!==item.routing)put({...rest,routing,...(routing==="curve"?{portCurve:true as const}:{})});
+        return;
       }
       case "element.move":{
         const at={x:a.coord(1),y:a.coord(2)};
@@ -295,7 +331,10 @@ export function planCommands(doc:BoardDocument,key:string,c:Interaction,program:
       case "element.duplicate":{
         if(!("at" in item))throw new Error("请选择可独立复制的元素");
         const {interaction,...data}=item;
-        return create({...data,id:allocateId(item.kind),at:{x:item.at.x+a.coord(1),y:item.at.y+a.coord(2)}});
+        const copy=flag(a,3);
+        if(copy&&(interaction?.script||interaction?.effects||interaction?.links||interaction?.hotspots||interaction?.kind==="hotspot"))
+          fail("只能保留基本控件绑定，复杂联动请在工作台复制并审核");
+        return create({...data,...(copy&&interaction?{interaction}:{}),id:allocateId(item.kind),at:{x:item.at.x+a.coord(1),y:item.at.y+a.coord(2)}});
       }
       case "element.remove":{
         if(touched.has(id)||id===ownerId(key)||flowGroupOf(doc,id))fail("不能删除当前入口、组成员或本次已修改的元素");
@@ -304,10 +343,15 @@ export function planCommands(doc:BoardDocument,key:string,c:Interaction,program:
       }
       case "element.order":{
         const where=a.str(1);
-        if(where!=="front"&&where!=="back")fail("层级应为 front 或 back");
-        ops.push({op:"arrange",command:where==="front"?"front":"back",ids:[id]});return;
+        if(!["front","back","forward","backward"].includes(where))fail("层级应为 front、back、forward 或 backward");
+        ops.push({op:"arrange",command:where,ids:[id]});return;
       }
-      case "layout.arrange":ops.push({op:"arrange",ids:[id,a.handle(1).ref.id],command:a.str(2)});return;
+      case "layout.arrange":{
+        const ids=[id,a.handle(1).ref.id,...Array.from({length:a.size-3},(_,i)=>a.handle(i+3).ref.id)];
+        const command=a.str(2);
+        if(command.startsWith("distribute-")&&ids.length<3)fail("等距分布至少需要三个元素");
+        ops.push({op:"arrange",ids,command});return;
+      }
       case "group.move":case "group.release":{
         const groupId=first.group??flowGroupOf(doc,id);
         if(!groupId||!first.group&&groupUnit(doc,groupId).some(k=>!available(k)))fail("请选择未受保护的组合");
@@ -336,7 +380,7 @@ export function planCommands(doc:BoardDocument,key:string,c:Interaction,program:
         const item=access(prior);
         const axis=name==="table.append"?"row":name==="column.append"?"col":undefined;
         const expected=name==="map.create"||name==="topic.create"?"mindmap":axis?"table":
-          name==="link.create"?"connector":["card.create","task.create","control.create"].includes(name)?"shape":
+          name==="link.create"||name==="line.create"?"connector":["card.create","task.create","control.create"].includes(name)?"shape":
           name==="element.duplicate"?access(a.handle(0).ref).kind:name.split(".")[0];
         if(expected!==item.kind||(axis||name==="topic.create")&&prior.id!==a.handle(0).ref.id||
           Boolean(axis)!==(prior.row!==undefined)||(expected==="mindmap")!==!!prior.topicId)

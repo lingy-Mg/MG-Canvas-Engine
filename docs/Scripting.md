@@ -248,3 +248,27 @@ table.connect(pending)
 - `row.fit(block)`、`column.fit(block)` 单独适应行高或列宽，`row.even(block)`、`column.even(block)` 均分连续行列，也可用 `row.height(block, 40)`、`column.width(block, 160)`。用 `range.down(block)` 按首行向下填充文字，用 `range.right(block)` 按首列向右填充文字。
 - `control.source(list, first)` 从指定单元格至列末持续提供选项，打开或校验时读取。预设的显示名和上级条件会清除。选择控件的 `optionsFrom` 引用保留给该来源。用 `control.options(list, block)` 可切回固定列表。
 - 将表格点击脚本的命名引用 `actionColumn` 指向本表操作列第一个数据格，其余位置保留原生编辑。键盘聚焦后按回车使用当前选区焦点格。
+
+### 示例七　排列、连线与分组
+
+无需事先绑定元素。把三个流程节点水平等距排列，添加带指定端口的连线，再组合三个节点。确认后只需一次撤销。组合与排列在草稿提交时按调用顺序处理，请把它们放在元素编辑之后。
+
+```text
+let a = shape.create("登记", 0, 0)
+let b = shape.create("核查", 200, 0)
+let c = shape.create("完成", 600, 0)
+let area = section.wrap("交接", a, b, c)
+let edge = link.create(a, b, "送审", "east", "west")
+link.waypoint(edge, 1, 200, 96)
+link.pattern(edge, "dashed")
+link.head(edge, "open")
+link.route(edge, "auto")
+layout.arrange(a, b, "distribute-x", c)
+group.create(a, b, c)
+```
+
+- `group.create`、`layout.arrange` 支持 2 至 8 个元素，`distribute-x`、`distribute-y` 至少需要三个。用 `element.order(a, "forward")` 上移一层，`backward` 下移。用 `element.duplicate(check, 0, 60, true)` 保留简单控件绑定。省略末项只复制外观。脚本、组合动作和复杂映射不能这样复制。
+- `line.create(0, 0, 120, 60, "end")` 创建自由箭头。用 `link.bind(edge, "from", a, "south")`、`link.free(edge, "to", 240, 80)` 或 `link.detach(edge, "from")` 连接、定位或原地分离端点。流程节点使用 north、east、south、west，脑图主题使用 east、west。切换线路保留拐点，`link.unpin(edge, 1)` 去掉第一个，省略编号清空。线型有 solid、dashed、dotted、dashDot，箭头外形有 triangle、open、stealth、diamond。
+- `topic.create(a, "验收", "after")` 添加后一个同级主题，前一个用 before。用 `topic.parent(a)`、`topic.child(root, 1)`、`topic.find(root, "工单号", "note")` 取引用。查找默认精确匹配分支内的标题，找不到或不唯一会停止。用 `branch.layout(a, "right")` 改分支布局，inherit 恢复继承。用 `topic.align(a, "center")` 对齐，`map.theme(root, "mint")`、`map.skin(root, "capsule")`、`map.spacing(root, 24, 1)` 设置整图。
+- `node.image(a, pic)` 使用现有图片，省略图片移除配图。用 `image.restore(pic, 0.5)` 恢复原图一半尺寸、`image.ratio(pic, true)` 锁定比例、`image.shadow(pic, false)` 隐藏阴影。
+- `path.vertex(p, 1, 12, 0)` 平移首点，`path.curve(p, 1, true)` 弯曲首段，`path.insert(p, 1, 0.5)` 拆分首段，`path.close(p, true)` 闭合。用 `ink.style(ink, 3, "#1144AA")` 修改笔迹。

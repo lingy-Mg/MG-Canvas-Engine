@@ -22,30 +22,56 @@ export const catalog={
   "task.unlink":spec("@任务","移除前置关系"),
   "gantt.schedule":spec("@父主题,开始日,间隔?,跳过周末?","按分支顺序排期"),
   "gantt.resolve":spec("@父主题","按分支内前置关系顺延"),
+  "line.create":spec("起点x,起点y,终点x,终点y,箭头?","创建自由直线或箭头","ref"),
+  "link.bind":spec("@连线,哪端,@元素,端口","把 from 或 to 端绑定到图形或主题"),
+  "link.free":spec("@连线,哪端,x,y","将一端移到自由坐标"),
+  "link.detach":spec("@连线,哪端","在原处解除已有端点绑定"),
+  "link.waypoint":spec("@连线,序号,x,y","设置或追加世界坐标拐点"),
+  "link.unpin":spec("@连线,序号?","移除指定拐点或全部拐点"),
+  "link.pattern":spec("@连线,线型","设置实线、虚线、点线或点划线"),
+  "link.head":spec("@连线,形状","设置箭头形状"),
+  "branch.layout":spec("@主题,布局","设置分支布局，inherit 恢复继承"),
+  "map.theme":spec("@主题,主题名","设置整图配色"),
+  "map.skin":spec("@主题,外形","设置节点外形"),
+  "map.spacing":spec("@主题,间距,缩放?","设置间距和可选缩放"),
+  "topic.align":spec("@主题,对齐","节点文字对齐"),
+  "topic.parent":spec("@主题","取父主题","ref"),
+  "topic.child":spec("@主题,序号","按顺序取子主题","ref"),
+  "topic.find":spec("@主题,关键词,字段?","从分支中精确查找唯一的标题或备注","ref"),
+  "path.vertex":spec("@路径,序号,dx,dy","平移顶点"),
+  "path.insert":spec("@路径,段号,比例?","拆分已有线段"),
+  "path.curve":spec("@路径,段号,曲线","切换曲线和直线"),
+  "path.close":spec("@路径,闭合","闭合或打开路径"),
+  "ink.style":spec("@笔迹,宽度,颜色","修改笔迹粗细及颜色"),
+  "node.image":spec("@图形,@图片?","从现有图片设置节点配图，省略则移除"),
+  "image.restore":spec("@图片,比例?","按原图像素和可选缩放恢复尺寸"),
+  "image.ratio":spec("@图片,锁定","锁定或解锁图片比例"),
+  "image.shadow":spec("@图片,显示","显示或隐藏图片阴影"),
+  "section.wrap":spec("标题,@元素,@元素?,@元素?,@元素?,@元素?,@元素?,@元素?,@元素?","为若干元素创建区域框","ref"),
   "shape.create":spec("标题,x,y,形状?","新建流程节点","ref"),
   "text.create":spec("正文,x,y","新建文字","ref"),
   "card.create":spec("正文,x,y","新建便签","ref"),
   "section.create":spec("名称,x,y,宽,高","新建区域","ref"),
   "map.create":spec("标题,x,y","新建脑图，返回根主题","ref"),
-  "topic.create":spec("@父主题,标题","添加子主题","ref"),
+  "topic.create":spec("@父主题,标题,位置?","添加子主题或同级主题","ref"),
   "topic.move":spec("@主题,@目标,位置?","移为子主题或同级前后"),
   "topic.side":spec("@主题,方向","顶层主题切换左右"),
   "topic.remove":spec("@主题","删除主题和后代"),
   "topic.fold":spec("@主题,折叠","展开或折叠"),
   "map.layout":spec("@主题,布局","切换脑图布局"),
-  "link.create":spec("@起点,@终点,标签?","连接两个节点","ref"),
+  "link.create":spec("@起点,@终点,标签?,起点端口?,终点端口?","连接两个节点","ref"),
   "link.reconnect":spec("@连线,@起点,@终点","重新连接"),
   "link.arrow":spec("@连线,方向","修改箭头"),
   "link.route":spec("@连线,路线","修改路线"),
   "element.move":spec("@元素,x,y","移动到世界坐标"),
   "element.resize":spec("@元素,宽,高","调整尺寸"),
   "element.rotate":spec("@元素,角度","设置角度"),
-  "element.duplicate":spec("@元素,dx,dy","复制并偏移","ref"),
+  "element.duplicate":spec("@元素,dx,dy,保留绑定?","复制并偏移，默认仅复制外观","ref"),
   "element.remove":spec("@元素","删除元素并检查关联"),
-  "element.order":spec("@元素,层级","置顶或置底"),
+  "element.order":spec("@元素,层级","置顶、置底、上移或下移一层"),
   "layout.flow":spec("@节点,@节点,@节点?,@节点?,@节点?,@节点?,@节点?,@节点?","排列流程图"),
-  "layout.arrange":spec("@元素,@另一元素,排列","对齐或分布"),
-  "group.create":spec("@元素,@另一元素","组合","ref"),
+  "layout.arrange":spec("@元素,@另一元素,排列,@元素?,@元素?,@元素?,@元素?,@元素?,@元素?","对齐或分布"),
+  "group.create":spec("@元素,@另一元素,@元素?,@元素?,@元素?,@元素?,@元素?,@元素?","组合","ref"),
   "group.move":spec("@组合,dx,dy","移动一组"),
   "group.release":spec("@组合","解除组合"),
   "table.create":spec("行数,列数,x,y","创建表格","ref"),
@@ -113,8 +139,8 @@ export const operation=(key:string)=>Object.hasOwn(catalog,key)?catalog[key as O
 export const usesOperations=(code:string)=>/\b[a-zA-Z]\w*\s*\.\s*[a-zA-Z]\w*\s*\(/.test(code)&&
   [...code.matchAll(/\b([a-zA-Z]\w*)\s*\.\s*([a-zA-Z]\w*)\s*\(/g)].some(([,a,b])=>operation(a+"."+b));
 
-export const isCreation=(name:Operation)=>name.endsWith(".create")||name==="element.duplicate"||name==="table.append"||name==="column.append";
-export const isQuery=(name:Operation)=>catalog[name].result==="value"||["table.cell","table.column","table.row","row.cell","range.between","table.find","range.filter","range.fixed","range.pick","range.check"].includes(name);
+export const isCreation=(name:Operation)=>name.endsWith(".create")||name==="section.wrap"||name==="element.duplicate"||name==="table.append"||name==="column.append";
+export const isQuery=(name:Operation)=>catalog[name].result==="value"||["topic.parent","topic.child","topic.find","table.cell","table.column","table.row","row.cell","range.between","table.find","range.filter","range.fixed","range.pick","range.check"].includes(name);
 
 /** Both compiler and planner check the same reference contracts. */
 export type Scope="table"|"row"|"col"|"cell"|"range"|"object";
@@ -132,5 +158,5 @@ export function checkScope(name:Operation,i:number,scope:Scope|undefined){
   if(param==="@行"&&scope!=="row"&&!(name==="row.cell"&&scope==="cell"))return "需要行引用，请先用 table.row 取行";
   if(["@列","@筛选列"].includes(param)&&scope!=="col")return "需要列引用，请先用 table.column 取列";
   if((param.replace(/\?$/,"")==="@单元格"||param==="@左上角"||name==="range.between")&&scope!=="cell")return "需要单元格引用";
-  if(param==="@元素"&&["cell","row","col","range"].includes(scope))return "需要元素本身";
+  if(param.replace(/\?$/,"")==="@元素"&&["cell","row","col","range"].includes(scope))return "需要元素本身";
 }

@@ -435,3 +435,87 @@ cell.set(second,"陈宁")`,{retain:"reuse"});
   assert.equal(controlWrites(get,list,"陈宁")[0].value,"陈宁");
   assert.throws(()=>controlWrites(get,list,"初始"),/选项/);
 });
+
+test("manual drawing recipe arranges, connects and groups as one reversible edit",()=>{
+  const e=demo();configure(e,example("示例七"),{retain:"reuse"});
+  const before=e.doc,result=plan(e);assert.equal(e.doc,before);result.commit();
+  const after=e.doc,out=after.objects.handover.interaction!.outputs!,obj=(name:string)=>after.objects[out[name].id];
+  const b=obj("b"),edge=obj("edge");
+  assert.ok(b.kind==="shape"&&b.at.x===300);
+  assert.ok(edge.kind==="connector"&&edge.routing==="curve"&&edge.arrowhead==="open"&&edge.linePattern==="dashed");
+  assert.deepEqual(edge.from,{kind:"anchor",objectId:out.a.id,portId:"east"});
+  assert.deepEqual(edge.waypoints,[{x:200,y:96}]);
+  assert.equal(obj("area").kind,"section");
+  assert.ok(Object.values(after.flowGroups!.members).some(ids=>ids.length===3));
+  e.undo();assert.equal(e.doc,before);e.redo();assert.equal(e.doc,after);
+});
+
+test("ports resolve against draft objects and branch edits respect topic scope",()=>{
+  const e=demo();configure(e,`let root = map.create("里程碑", 0, 0)
+let a = topic.create(root, "记录")
+let b = topic.create(a, "准备", "before")
+let first = topic.child(root, 1)
+let home = topic.parent(first)
+let found = topic.find(home, "准备")
+topic.align(found, "center")
+map.theme(home, "mint")
+map.skin(home, "capsule")
+map.spacing(home, 24, 1)
+branch.layout(first, "right")
+let x = shape.create("对账", 420, 150)
+let edge = line.create(0, 0, 500, 400, "end")
+link.bind(edge, "from", x, "south")
+link.detach(edge, "from")
+link.free(edge, "to", 600, 150)
+link.bind(edge, "to", found, "east")
+link.waypoint(edge, 1, 200, 300)
+link.unpin(edge, 1)`,{retain:"reuse"});
+  plan(e).commit();
+  const out=e.doc.objects.handover.interaction!.outputs!,m=e.doc.objects[out.root.id],l=e.doc.objects[out.edge.id];
+  assert.ok(m.kind==="mindmap"&&m.theme==="mint"&&m.skin==="capsule"&&m.spacing===24);
+  const topic=m.topics[out.b.topicId!];
+  assert.equal(topic.appearance?.align,"center");assert.equal(topic.branchStructure?.layout,"right");
+  assert.ok(l.kind==="connector"&&l.to.kind==="anchor"&&l.to.topicId===topic.id&&l.from.kind==="free"&&l.from.point.y>150&&!l.waypoints.length);
+});
+
+test("vector and ink edits, image reuse and explicit basic control copies preserve references",()=>{
+  const e=demo();
+  assert.ok(e.commitEdit({label:"图片",patches:[
+    {op:"putAsset",value:{id:"photo",mime:"image/png",pixelWidth:200,pixelHeight:100}},
+    {op:"putObject",value:{id:"pic",kind:"image",assetId:"photo",at:{x:0,y:0},width:30,height:50,rotation:0}}
+  ]},e.generation));
+  configure(e,`let points = table.create(3, 2, 100, 100)
+let a = table.row(points, 1)
+let b = table.row(points, 2)
+let c = table.row(points, 3)
+range.fill(a, 0)
+range.fill(b, 20)
+range.fill(c, 80)
+let p = path.create(points)
+path.vertex(p, 1, 0, 32)
+path.curve(p, 1, true)
+path.insert(p, 1)
+path.close(p, true)
+let stroke = ink.create(points)
+ink.style(stroke, 3, "#1144AA")
+image.restore(pic, 0.5)
+image.ratio(pic, false)
+image.shadow(pic, false)
+let node = shape.create("图片", 500, 600)
+node.image(node, pic)
+let check = control.create("checkbox", "已验收", 0, 160, task, "completed")
+let copy = element.duplicate(check, 0, 60, true)
+let plain = element.duplicate(check, 0, 120)`,{aliases:{pic:{id:"pic"},task},retain:"reuse"});
+  const before=e.doc;
+  assert.throws(()=>plan(e,id=>id!=="pic"),/锁定/);
+  plan(e).commit();
+  const out=e.doc.objects.handover.interaction!.outputs!,obj=(name:string)=>e.doc.objects[out[name].id];
+  const p=obj("p"),ink=obj("stroke"),pic=e.doc.objects.pic,node=obj("node");
+  assert.ok(p.kind==="path"&&p.closed&&p.vertices.length===4&&p.curves);
+  assert.ok(ink.kind==="ink"&&ink.baseWidth===3&&ink.color==="#1144AA");
+  assert.ok(pic.kind==="image"&&pic.width===100&&pic.height===50&&pic.shadow===false&&pic.lockAspect===false);
+  assert.ok(node.kind==="shape"&&node.assetId==="photo");
+  assert.deepEqual(obj("copy").interaction?.target,task);
+  assert.equal(obj("plain").interaction,undefined);
+  e.undo();assert.equal(e.doc,before);
+});
