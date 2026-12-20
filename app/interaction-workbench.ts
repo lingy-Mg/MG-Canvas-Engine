@@ -1,3 +1,4 @@
+import {entries,entryKey,entry,getEntry,topicOf,ownerId} from "../features/interaction-entries.ts";
 import {Dependencies} from "../features/interaction-dependencies.ts";
 import type {Transaction} from "../core/history.ts";
 import type {Interaction,Reference} from "../core/interactions.ts";
@@ -69,14 +70,27 @@ function mount(host:Host){
       body.append(line);
     }
   }
-  const run=async(id:string,preview=false)=>{
-    const doc=e.doc,c=doc.objects[id]?.interaction;
+  const run=async(key:string,preview=false)=>{
+    const doc=e.doc,id=ownerId(key),c=getEntry(doc,key);
     try{
       if(!c||!available(id)||c.disabled)throw new Error("控件未启用、已锁定或隐藏");
       if(["progress","display"].includes(c.kind))return;
       const get=lookup(doc);
       if(!enabled(get,id,c)||c.settings?.readOnly)throw new Error("控件只读或条件不满足");
       const cmd=commandKind(c),activation=e.prepareInteraction;
+      if(cmd==="outline"||cmd==="focus"||cmd==="filter"){
+        if(!c.target||c.target.lost||!available(c.target.id))throw new Error("目标已失效、锁定或隐藏");
+        if(preview){report("仅预演 · "+({outline:"打开主题大纲",focus:"打开输入控件",filter:"筛选甘特图"})[cmd]);return;}
+        if(cmd==="outline")host.outline(c.target);
+        else if(cmd==="filter")gantt(c);
+        else{
+          const destination=get(c.target.id)?.interaction;
+          if(!destination||destination.command&&destination.command!=="set"||!["form","select","radio","multi","text","textarea","number","range","date","dates","variable"].includes(destination.kind))
+            throw new Error("请选择有效的输入控件");
+          host.locate(c.target);await run(c.target.id);
+        }
+        return;
+      }
       if(cmd==="locate"||cmd==="gantt"||c.kind==="gantt"||cmd==="child"){
         if(preview){report("仅预演 · "+(cmd==="locate"?"定位":"child"===cmd?"新增子任务":"打开甘特图"));return;}
         if(c.target?.lost)throw new Error("目标已失效");
@@ -139,7 +153,7 @@ function mount(host:Host){
           }catch(error){d.error(error);}
         },"primary"));
       };
-      if(["checkbox","switch","task","hotspot","button"].includes(c.kind))send(controlWrites(get,id));
+      if(["checkbox","switch","task","hotspot","button"].includes(c.kind))send(controlWrites(get,id,undefined,undefined,undefined,c));
       else editInputs(host,id,c,send);
     }catch(error){report((error as Error).message);}
   };
@@ -147,7 +161,7 @@ function mount(host:Host){
     stop();configure({host,request:{point:request.point},enable,gantt,run,list,newTask:true});
   },control?.target??(request.id?{id:request.id,topicId:request.topicId}:undefined),control);
   const list=()=>manage(host,traces,(id,seed)=>{
-    stop();configure({host,request:{point:request.point,id},enable,gantt,run,newTask:false,seed,list});
+    stop();configure({host,request:{point:request.point,...(id?{id:ownerId(id),topicId:topicOf(id),hotspot:!!topicOf(id)}:{})},enable,gantt,run,newTask:false,seed,list});
   },id=>void run(id));
 
   function enable(auto:boolean){
@@ -161,10 +175,7 @@ function mount(host:Host){
     });
     function startRules(){
       const doc=e.doc,items:[string,Interaction][]=[];
-      for(const id of doc.order){
-        const c=doc.objects[id].interaction;
-        if(c?.trigger&&!c.disabled)items.push([id,c]);
-      }
+      for(const [key,c] of entries(doc))if(c.trigger&&!c.disabled)items.push([key,c]);
       if(!items.length){install(doc);return;}
       const d=dialog(host,"审核自动脚本");
       const pageSize=24,chosen=new Set(items.length<=128?items.map(([id])=>id):[]),rows=el("div","","mi-block"),total=el("span");
@@ -177,7 +188,7 @@ function mount(host:Host){
           const detail=el("details"),check=input("","checkbox");
           check.checked=chosen.has(id);check.setAttribute("aria-label","授权 "+id);
           check.onchange=()=>{if(check.checked)chosen.add(id);else chosen.delete(id);count();};
-          detail.append(el("summary",(readField(lookup(doc),{id},"text")||id).slice(0,48)+" · "+names[controlField(c)]),
+          detail.append(el("summary",(readField(lookup(doc),{id:ownerId(id),topicId:topicOf(id)},"text")||id).slice(0,48)+" · "+names[controlField(c)]),
             el("pre",c.script),el("pre",JSON.stringify({target:c.target,...c.aliases,param:c.parameters},null,2)));
           rows.append(row(check,detail));
         }
@@ -189,7 +200,7 @@ function mount(host:Host){
         try{
           if(!chosen.size||chosen.size>128)throw new Error("一次请选择 1 至 128 个脚本");
           const selected=items.filter(([id])=>chosen.has(id));
-          if(selected.some(([id])=>!available(id)))throw new Error("勾选了已锁定或隐藏的脚本");
+          if(selected.some(([id])=>!available(ownerId(id))))throw new Error("勾选了已锁定或隐藏的脚本");
           accept.disabled=true;
           const programs=await authorizeScripts(selected,lookup(doc),d.signal);
           if(selected.length!==chosen.size||selected.some(([id])=>!chosen.has(id)))throw new Error("勾选已变化，请重新授权");
@@ -220,6 +231,7 @@ function mount(host:Host){
     const gates=new Dependencies<string>(),masked=new Set<string>();
     let doc=e.doc,visibility=e.visibilityRevision,locks=e.lockRevision,keys:string[]|undefined;
     function register(id:string,c:Interaction,remove=false){
+      if(c.hotspots)for(const extra of c.hotspots)register(id,extra,remove);
       if(!c.settings?.when)return;
       const gate=c.aliases?.gate;
       gates.track(id,gate??c.target??{id},gate?"gate":controlField(c),remove);
@@ -228,7 +240,7 @@ function mount(host:Host){
       let dirty=force;
       const get=lookup(doc);
       for(const id of ids){
-        const c=get(id)?.interaction,hide=!!c?.settings?.hide&&!enabled(get,id,c);
+        const c=get(id)?.interaction,hide=!c?.sourceTopic&&!!c?.settings?.hide&&!enabled(get,id,c);
         if(hide===masked.has(id))continue;
         if(hide)masked.add(id);else masked.delete(id);
         dirty=true;
@@ -270,17 +282,17 @@ function mount(host:Host){
     window.addEventListener("keydown",event=>{
       if(event.isComposing||event.keyCode===229||document.querySelector("dialog[open]")||event.target instanceof HTMLInputElement||event.target instanceof HTMLTextAreaElement)return;
       if(event.key==="Tab"&&(event.target===canvas||event.target===document.body)){
-        keys??=e.doc.order.filter(id=>{
-          const c=e.doc.objects[id].interaction;
-          return c&&!c.disabled&&!c.settings?.readOnly&&available(id)&&enabled(lookup(e.doc),id,c);
-        }).sort((a,b)=>(e.doc.objects[a].interaction!.settings?.order??Infinity)-(e.doc.objects[b].interaction!.settings?.order??Infinity));
+        keys??=Array.from(entries(e.doc)).filter(([key,c])=>!c.disabled&&!c.settings?.readOnly&&
+          available(ownerId(key))&&enabled(lookup(e.doc),ownerId(key),c))
+          .sort(([,a],[,b])=>(a.settings?.order??Infinity)-(b.settings?.order??Infinity)).map(([key])=>key);
         if(!keys.length)return;
         const index=keys.indexOf(focused);
         if(index>=0&&(event.shiftKey?index===0:index===keys.length-1)){focused="";rules.focus();event.preventDefault();return;}
         focused=keys[index<0?(event.shiftKey?keys.length-1:0):index+(event.shiftKey?-1:1)];
         event.stopImmediatePropagation();event.preventDefault();
-        host.locate({id:focused});canvas.focus({preventScroll:true});
-        report(readField(lookup(e.doc),{id:focused},"text")||focused);return;
+        const ref={id:ownerId(focused),topicId:topicOf(focused)};
+        host.locate(ref);canvas.focus({preventScroll:true});
+        report(readField(lookup(e.doc),ref,"text")||focused);return;
       }
       if(focused&&event.target===canvas&&(event.key==="Enter"||event.key===" ")){
         event.stopImmediatePropagation();event.preventDefault();if(!event.repeat)void run(focused);return;
@@ -294,11 +306,15 @@ function mount(host:Host){
       focused="";
       if(press&&press.pointer!==event.pointerId)press.cancelled=true;
     },opts);
+    function clicked(ref:Reference){
+      const c=e.doc.objects[ref.id]?.interaction;
+      return entry(c,ref.topicId)??entry(c);
+    }
     canvas.addEventListener("pointerdown",event=>{
       if(press){press.cancelled=true;event.stopImmediatePropagation();return;}
       if(event.button!==0||!event.isPrimary||e.busy||event.altKey||event.ctrlKey||event.metaKey)return;
-      const ref=host.hit(event),c=ref&&e.doc.objects[ref.id]?.interaction;
-      if(!ref||!c||c.sourceTopic&&ref.topicId!==c.sourceTopic)return;
+      const ref=host.hit(event);
+      if(!ref||!clicked(ref))return;
       event.stopImmediatePropagation();event.preventDefault();
       canvas.focus({preventScroll:true});
       press={ref,time:event.timeStamp,pointer:event.pointerId,x:event.clientX,y:event.clientY,doc:e.doc,cancelled:false};
@@ -315,14 +331,14 @@ function mount(host:Host){
       const start=press;cancel();
       if(start.cancelled||event.timeStamp-start.time>550||start.doc!==e.doc||Math.hypot(event.clientX-start.x,event.clientY-start.y)>7)return;
       const end=host.hit(event);
-      if(end?.id===start.ref.id&&end.topicId===start.ref.topicId)void run(end.id);
+      if(end?.id===start.ref.id&&end.topicId===start.ref.topicId)void run(entryKey(end.id,clicked(end)?.sourceTopic));
     },opts);
     for(const type of ["pointercancel","lostpointercapture"] as const)canvas.addEventListener(type,event=>{
       if(event.pointerId===press?.pointer)cancel();
     },opts);
     canvas.addEventListener("dblclick",event=>{
       const ref=host.hit(event as PointerEvent);
-      if(ref&&e.doc.objects[ref.id]?.interaction){
+      if(ref&&clicked(ref)){
         event.preventDefault();event.stopImmediatePropagation();
       }
     },opts);

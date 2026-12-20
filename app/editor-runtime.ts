@@ -3262,6 +3262,12 @@ function openInteractions(point:Point,id?:Id,topicId?:Id,gantt=false,hotspot=fal
     if(lifetime.signal.aborted||generation!==editor.generation||lockControlsBusy())return;
     activateSelectionTool();
     openWorkbench({editor,canvas,signal:lifetime.signal,notify:clipboardStatus,locate:ref=>locateInteraction(ref.id,ref.topicId),
+      outline:ref=>{
+        if(!ref.topicId)return;
+        locateInteraction(ref.id,ref.topicId);
+        if(!outlineEditor.active)outlineEditor.open();
+        focusOutlineTopic({mapId:ref.id,topicId:ref.topicId});
+      },
       mask:hidden=>{
         if(interactionMask===hidden)return;
         interactionMask=hidden;priorPaint=undefined;lastPick=undefined;projector.setHidden(hidden??editor.hiddenIds);invalidate();

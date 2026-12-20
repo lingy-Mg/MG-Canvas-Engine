@@ -10,6 +10,7 @@ import {withTreeCell} from "./mindmap-table-data.ts";
 import {withTopicCompletion} from "./mindmap-completion.ts";
 
 export type Write=Readonly<{target:Reference;field:Field;value:string}>;
+import {entries,entry,ownerId,topicOf} from "./interaction-entries.ts";
 import {Dependencies,referenceKey as keyOf} from "./interaction-dependencies.ts";
 const fail=(message:string):never=>{throw new Error(message);};
 export const lookup=(doc:BoardDocument):Lookup=>id=>Object.hasOwn(doc.objects,id)?doc.objects[id]:undefined;
@@ -188,12 +189,10 @@ export function transactionFor(get:Lookup,writes:readonly Write[],label="控件�
   return tx;
 }
 
-export function effectWrite(effect:Effect,old:string,next:string):Write|undefined{
-  const test=effect.equals??"";
+function compare(op:Effect["op"],next:string,test:string,old?:string){
   const numeric=!!test.trim()&&!!next.trim()&&Number.isFinite(Number(test))&&Number.isFinite(Number(next));
   const a=numeric?Number(next):next,b=numeric?Number(test):test;
-  const match=()=>{
-    switch(effect.op){
+  switch(op){
       case "empty":return !next;
       case "ne":return next!==test;
       case "contains":return next.includes(test);
@@ -203,10 +202,20 @@ export function effectWrite(effect:Effect,old:string,next:string):Write|undefine
       case "le":return a<=b;
       case "entered":return old!==test&&next===test;
       case "left":return old===test&&next!==test;
-      default:return effect.equals===undefined||next===test;
-    }
-  };
-  const value=match()?effect.from==="next"?next:effect.from==="old"?old:effect.value:effect.otherwise;
+      default:return next===test;
+  }
+}
+export function effectWrite(effect:Effect,old:string,next:string,get?:Lookup,c?:Interaction,available?:(id:string)=>boolean):Write|undefined{
+  const match=effect.equals===undefined&&(!effect.op||effect.op==="eq")||compare(effect.op,next,effect.equals??"",old);
+  function read(alias:string,f:Field){
+    const ref=alias==="target"?c?.target:c?.aliases?.[alias];
+    const result=get&&ref&&(!available||available(ref.id))?readField(get,ref,f):undefined;
+    if(result===undefined)throw new Error("条件引用不可用 · "+alias+"."+f);
+    return result;
+  }
+  const tests=effect.conditions?.map(t=>compare(t.op,read(t.alias,t.field),t.other?read(t.other,t.otherField!):t.equals??""));
+  const passed=match&&(!tests||(effect.any?tests.some(Boolean):tests.every(Boolean)));
+  const value=passed?effect.from==="next"?next:effect.from==="old"?old:effect.value:effect.otherwise;
   if(value!==undefined)return {target:effect.target,field:effect.field,value};
 }
 export function choices(get:Lookup,c:Interaction,gate?:string){
@@ -214,22 +223,20 @@ export function choices(get:Lookup,c:Interaction,gate?:string){
   const active=gate??(ref&&(readField(get,ref,"value")??readField(get,ref,"status")??readField(get,ref,"text")));
   return (c.options??[]).filter((_,i)=>!c.settings?.match?.[i]||c.settings.match[i]===active);
 }
-export function controlWrites(get:Lookup,id:Id,input?:string,end?:string,gate?:string):Write[]{
-  const c=get(id)?.interaction;
+export function controlWrites(get:Lookup,id:Id,input?:string,end?:string,gate?:string,c=get(id)?.interaction):Write[]{
   if(!c||c.disabled||c.settings?.readOnly||(gate!==undefined&&c.settings?.when?gate!==c.settings.when:!enabled(get,id,c)))throw new Error("控件未启用或只读");
-  const writes=c.kind==="form"?[]:primaryWrites(get,id,input,end,gate);
+  const writes=c.kind==="form"?[]:primaryWrites(get,id,input,end,gate,c);
   if(c.effects?.some(a=>a.click)){
     const old=c.kind==="form"?"false":readField(get,controlSource(id,c),controlField(c))??"";
     const value=c.kind==="form"?"true":writes[0]?.value??old;
     for(const a of c.effects)if(a.click){
-      const w=effectWrite(a,old,value);
+      const w=effectWrite(a,old,value,get,c);
       if(w)writes.push(w);
     }
   }
   return writes;
 }
-function primaryWrites(get:Lookup,id:Id,input?:string,end?:string,gate?:string):Write[]{
-  const c=get(id)?.interaction;
+function primaryWrites(get:Lookup,id:Id,input?:string,end?:string,gate?:string,c=get(id)?.interaction):Write[]{
   if(!c||c.kind==="display"||c.kind==="progress")throw new Error("控件未启用或只读");
   const target=controlSource(id,c),command=commandKind(c);
   if(command==="script")throw new Error("请在脚本工作线程中预演");
@@ -293,7 +300,7 @@ export function validateValue(c:Interaction,value:string,list:readonly string[],
 
 import type {Activation} from "./interaction-programs.ts";
 export type Activity={id:Id;field:Field;count:number;elapsed:number};
-type Rule={program?:Activation;id:Id;ref:Reference;field:Field;config:Interaction;signature:string;effects:NonNullable<Interaction["effects"]>};
+type Rule={program?:Activation;id:Id;key:string;ref:Reference;field:Field;config:Interaction;signature:string;effects:NonNullable<Interaction["effects"]>};
 function signature(c:Interaction){
   return JSON.stringify([c.disabled,c.kind,c.field,c.target,c.effects,c.script,c.aliases,c.trigger,c.parameters,c.template,c.settings,c.command]);
 }
@@ -339,9 +346,8 @@ function checkRuleGraph(index:Map<Id,Rule[]>){
 /** The snapshot includes only definitions that the user actually enabled. Changes require reactivation. */
 export function watchRules(doc:BoardDocument,programs?:ReadonlyMap<Id,Activation>){
   const index=new Map<Id,Rule[]>(),dependencies=new Dependencies<Rule>();
-  for(const id of doc.order){
-    const c=doc.objects[id].interaction;
-    const program=programs?.get(id);
+  for(const [key,c] of entries(doc)){
+    const id=ownerId(key),program=programs?.get(key);
     if(!c||c.disabled)continue;
     const effects=c.effects?.filter(a=>!a.click);
     if(!effects?.length&&!program)continue;
@@ -350,7 +356,7 @@ export function watchRules(doc:BoardDocument,programs?:ReadonlyMap<Id,Activation
     if(readField(lookup(doc),ref,field)===undefined)fail("规则来源失效 · "+id);
     let rows=index.get(ref.id);
     if(!rows)index.set(ref.id,rows=[]);
-    const rule={id,ref,field,config:c,signature:signature(c),effects:effects??[],program};
+    const rule={id,key,ref,field,config:c,signature:signature(c),effects:effects??[],program};
     rows.push(rule);dependencies.track(rule,ref,field);
   }
   if(!index.size)return;
@@ -372,27 +378,28 @@ export function watchRules(doc:BoardDocument,programs?:ReadonlyMap<Id,Activation
       const writes:Write[]=[];
       const candidates:Rule[]=[],pending=new Map<string,string>();
       for(const id of dirty)dependencies.changes(id,base,get,rule=>{
-        if(!executed.has(rule.id))candidates.push(rule);
+        if(!executed.has(rule.key))candidates.push(rule);
       });
       for(const rule of candidates){
         const id=rule.ref.id;
-        if(executed.has(rule.id))continue;
+        if(executed.has(rule.key))continue;
         const prior=base(id),after=get(id),topic=rule.ref.topicId;
         if(!after||!prior||prior===after)continue;
         if(topic&&prior.kind==="mindmap"&&after.kind==="mindmap"&&
           (prior.topics===after.topics||prior.topics[topic]===after.topics[topic]&&!prior.topics[topic]?.childIds.length))continue;
-        const c=get(rule.id)?.interaction;
+        const c=entry(get(rule.id)?.interaction,topicOf(rule.key));
         if(!c||c!==rule.config&&signature(c)!==rule.signature)continue;
         const {ref,field}=rule,old=readField(base,ref,field),next=readField(get,ref,field);
         if(old===undefined||next===undefined||old===next)continue;
+        if(c.settings?.guardAuto&&(c.settings.readOnly||!enabled(get,rule.id,c)))continue;
         if(++work>2048)fail("本次实际命中规则超过上限");
-        executed.add(rule.id);
+        executed.add(rule.key);
         if(!available(rule.id)||!available(id))fail("规则来源已锁定或隐藏 · "+rule.id+" → "+id);
         const start=trace?performance.now():0;
         if(rule.program&&(cost+=rule.program.cost)>8192)fail("单次自动脚本执行预算不足");
         const actions=rule.program?.evaluate(get,available,field,old,next)??[];
         for(const effect of rule.effects){
-          const w=effectWrite(effect,old,next);
+          const w=effectWrite(effect,old,next,get,c,available);
           if(w)actions.push(w);
         }
         let count=0;
@@ -414,13 +421,13 @@ export function watchRules(doc:BoardDocument,programs?:ReadonlyMap<Id,Activation
           pending.set(key,value);
           count++;writes.push({target,field,value});
         }
-        trace?.({id:rule.id,field,count,elapsed:performance.now()-start},writes);
+        trace?.({id:rule.key,field,count,elapsed:performance.now()-start},writes);
       }
       if(!writes.length)break;
       for(const w of writes)seen.set(keyOf(w.target)+"/"+w.field,w.value);
       const updates=applyWrites(get,writes);
-      for(const id of executed){
-        const c=get(id)?.interaction;
+      for(const key of executed){
+        const id=ownerId(key),c=entry(get(id)?.interaction,topicOf(key));
         if(!c)continue;
         const ref=controlSource(id,c),field=controlField(c);
         if(updates.has(ref.id)&&readField(get,ref,field)!==readField(key=>updates.get(key)??get(key),ref,field))

@@ -73,6 +73,8 @@ export function stabilize(objects:Objects,before?:Objects,onLost?:(owner:Id)=>vo
       let interaction=mapReferences(item.interaction,remap);
       if(interaction.sourceTopic&&item.kind==="mindmap"&&!item.topics[interaction.sourceTopic]&&!interaction.disabled)
         interaction={...interaction,disabled:true};
+      if(item.kind==="mindmap"&&interaction.hotspots?.some(c=>!c.disabled&&!item.topics[c.sourceTopic!]))
+        interaction={...interaction,hotspots:interaction.hotspots.map(c=>item.topics[c.sourceTopic!]?c:{...c,disabled:true})};
       if(interaction!==item.interaction){
         if(before?.[id]?.interaction)onLost?.(id);
         put({...((draft??objects)[id]),interaction});

@@ -228,8 +228,14 @@ function cloneFragment(before:BoardDocument,source:BoardDocument,assetIds:Readon
       return {...r,id:host,...(topicId?{topicId}:{}),...(treeRoot?{treeRoot}:{})};
     });
     const interaction=next.interaction;
-    const sourceTopic=interaction?.sourceTopic&&mapTopics.get(old)?.get(interaction.sourceTopic);
-    objects.set(id,sourceTopic&&interaction?{...next,interaction:{...interaction,sourceTopic}}:next);
+    const topics=mapTopics.get(old);
+    if(!topics||!interaction){objects.set(id,next);continue;}
+    const remapSource=(c:NonNullable<typeof interaction>)=>{
+      if(!c.sourceTopic)return c;
+      const sourceTopic=topics.get(c.sourceTopic);
+      return sourceTopic?{...c,sourceTopic}:{...c,disabled:true as const};
+    };
+    objects.set(id,{...next,interaction:{...remapSource(interaction),...(interaction.hotspots?{hotspots:interaction.hotspots.map(remapSource)}:{})}});
   }
   const copies={objects,ids:[...ids.values()]};
   if(!source.flowGroups)return copies;

@@ -10,6 +10,7 @@ import {activateProgram,contextFor} from "../features/interaction-programs.ts";
 import {compileScript,runScript} from "../features/interaction-script.ts";
 import {scriptInputs} from "../app/interaction-runner.ts";
 import {mergeTask,detachTask} from "../features/task-merge.ts";
+import {entries,entry,replaceEntry,patchesFor} from "../features/interaction-entries.ts";
 import {scopeOf,taskWindow} from "../features/task-view.ts";
 import {previewDependencies,setPredecessor,scheduleEntry} from "../features/task-dependencies.ts";
 import {encodeProjectArchive,readProjectInput,readValidatedProjectInput} from "../platform/project-archive.ts";
@@ -555,4 +556,53 @@ test("Gantt combines dynamic roots on several maps, deduplicates fixed members a
   assert.equal(rows.find(t=>t.ref.topicId===target.topicId)?.hint,"2028-02-28");
   assert.equal(read(e,"date",target),"");
   assert.deepEqual(scopeOf(decodeProject(encodeProject(e.doc,new AssetVault())).document.objects.box.interaction),{roots,fixed});
+});
+
+test("independent topic actions share a map, remap copies and allow individual removal and automatic consent",()=>{
+  const make=(sourceTopic:string):Interaction=>({kind:"hotspot",version:1,sourceTopic,field:"completed",target:{id:parent.id,topicId:sourceTopic},
+    command:"toggle",effects:[write("text",sourceTopic,note)]});
+  let map=objects[parent.id];
+  for(const key of ["root-a","child-a","child-b"])map=replaceEntry(map,key,make(key));
+  const doc={...board,objects:{...objects,[parent.id]:map}};
+  const e=editor(decodeProject(encodeProject(doc,new AssetVault())).document);
+  const list=Array.from(entries(e.doc)).filter(([key])=>key.startsWith("map-a/"));
+  assert.equal(list.length,3);
+  const plan=watchRules(e.doc)!;
+  e.prepareInteraction=tx=>plan(e.doc,tx);
+  const click=(id:string)=>send(e,...controlWrites(lookup(e.doc),parent.id,undefined,undefined,undefined,entry(e.doc.objects[parent.id].interaction,id)));
+  assert(click("child-b"));assert.equal(read(e,"text",note),"child-b");assert.equal(read(e,"completed"),"false");
+  e.prepareInteraction=undefined;
+  const vault=new AssetVault(),copy=captureClipboard(e.doc,[parent.id,note.id],vault)!;
+  assert(pasteClipboard(e,vault,decodeClipboard(encodeClipboard(copy))!));
+  const clone=e.selectedIds.map(id=>e.doc.objects[id]).find(x=>x.kind==="mindmap") as MindMap;
+  for(const c of [clone.interaction!,...clone.interaction!.hotspots!]){
+    assert(clone.topics[c.sourceTopic!]);assert.equal(c.target?.topicId,c.sourceTopic);assert.equal(c.target?.id,clone.id);
+  }
+  e.undo();
+  const patches=patchesFor(e.doc,new Map([["map-a/root-a",undefined],["map-a/child-b",undefined]]));
+  assert.equal(patches.length,1);
+  assert(e.commitEdit({label:"移除",patches},e.generation));
+  assert.equal(e.doc.objects[parent.id].interaction?.sourceTopic,"child-a");
+  assert(click("child-a"));assert.equal(read(e,"completed"),"true");
+  assert(validateDocument({...doc,objects:{...doc.objects,[parent.id]:{...map,interaction:{...make("root-a"),hotspots:[make("root-a")]}}}}).length);
+});
+
+test("conditional groups compare aliases and constants, preserve explicit empty writes and guard new automatic rules",()=>{
+  const action={...write("text","签收",note),otherwise:"",conditions:[
+    {alias:"target",field:"completed" as const,op:"eq" as const,equals:"true"},
+    {alias:"target",field:"owner" as const,op:"ne" as const,equals:""},
+    {alias:"target",field:"progress" as const,op:"ge" as const,other:"task",otherField:"progress" as const}]};
+  const c:Interaction={...interaction,effects:[action],settings:{when:"false",guardAuto:true}};
+  const e=editor({...board,objects:{...objects,box:{...objects.box,interaction:c}}});
+  const original=read(e,"text",note);
+  e.prepareInteraction=tx=>watchRules(e.doc)!(e.doc,tx);
+  assert(send(e,write("completed","true")));assert.equal(read(e,"text",note),original);
+  assert.equal(effectWrite(action,"false","true",lookup(e.doc),c)?.value,"");
+  assert.equal(effectWrite({...action,any:true},"false","true",lookup(e.doc),c)?.value,"签收");
+  assert(send(e,write("owner","乙")));
+  assert.equal(effectWrite(action,"false","true",lookup(e.doc),c)?.value,"签收");
+  assert.throws(()=>effectWrite(action,"false","true",lookup(e.doc),c,()=>false),/引用不可用/);
+  const legacy=editor({...board,objects:{...objects,box:{...objects.box,interaction:{...c,settings:{when:"false"}}}}});
+  legacy.prepareInteraction=tx=>watchRules(legacy.doc)!(legacy.doc,tx);
+  assert(send(legacy,write("completed","true")));assert.equal(read(legacy,"text",note),"");
 });

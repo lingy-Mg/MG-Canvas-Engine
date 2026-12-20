@@ -383,7 +383,16 @@ function validateStructure(input: unknown): readonly ValidationIssue[] {
       const {interaction,...base}=raw;obj=base;
       if(!validInteraction(interaction)||interaction.kind!=="hotspot"&&(raw.kind!=="shape"||"content" in raw))
         add(path+".interaction","控件或联动配置无效");
-      else if(interaction.script)scriptBytes+=new TextEncoder().encode(interaction.script).length;
+      else{
+        if(interaction.script)scriptBytes+=new TextEncoder().encode(interaction.script).length;
+        if(interaction.hotspots){
+          if(raw.kind!=="mindmap")add(path+".interaction","多个主题动作只能用于脑图");
+          for(const c of interaction.hotspots){
+            interactions++;
+            if(c.script)scriptBytes+=new TextEncoder().encode(c.script).length;
+          }
+        }
+      }
       interactions++;
     }
     if (obj.kind === "shape") {

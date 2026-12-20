@@ -1,3 +1,4 @@
+import {getEntry,patchesFor} from "../features/interaction-entries.ts";
 import {library} from "../platform/interaction-library.ts";
 import {createVersion,instantiate,upgrade,detach} from "../features/interaction-templates.ts";
 import type {Interaction} from "../core/interactions.ts";
@@ -9,7 +10,7 @@ import {authorizeScripts} from "./interaction-runner.ts";
 /** Only ever opened on explicit request. Instances are complete without this local catalog. */
 export function templates(host:Host,ids:string[],use?:(seed:Interaction)=>void,done?:()=>void){
   const d=dialog(host,"本机联动模板"),e=host.editor,doc=e.doc,gen=e.generation;
-  const current=ids.length===1?doc.objects[ids[0]]?.interaction:undefined;
+  const current=ids.length===1?getEntry(doc,ids[0]):undefined;
   const title=input(current?.template?.name??"","text","例如 验收交付");
   const catalog=el("div","","mi-block");
   const report=(err:unknown)=>d.error(err);
@@ -38,7 +39,7 @@ export function templates(host:Host,ids:string[],use?:(seed:Interaction)=>void,d
     d.body.append(catalog);
     function apply(values:Interaction[]){
       if(doc!==e.doc)return report("画板已变化，请重新打开");
-      const patches=ids.map((id,i)=>({op:"putObject" as const,value:{...doc.objects[id],interaction:values[i]}}));
+      const patches=patchesFor(doc,new Map(ids.map((id,i)=>[id,values[i]])));
       if(!e.commitEdit({label:"更改联动模板",patches},gen))return report("没有改动或包含受保护的对象");
       d.close();done?.();
     }
@@ -48,10 +49,10 @@ export function templates(host:Host,ids:string[],use?:(seed:Interaction)=>void,d
       if(use)actions.append(btn("套用到配置",()=>{d.close();use(instantiate(v,current));},"primary"));
       if(ids.length)actions.append(btn("预览升级或回退",()=>{
         try{
-          const next=ids.map(id=>upgrade(v,doc.objects[id].interaction!,lookup(doc)));
+          const next=ids.map(id=>upgrade(v,getEntry(doc,id)!,lookup(doc)));
           preview.replaceChildren(el("p","共 "+ids.length+" 个实例。保留相同类型的参数、主目标、同名引用和对应编号的动作目标，请核对差异。"));
           for(const [i,id] of ids.entries()){
-            const before=doc.objects[id].interaction!,after=next[i],diff=el("details");
+            const before=getEntry(doc,id)!,after=next[i],diff=el("details");
             const changes=Object.fromEntries([...new Set([...Object.keys(before),...Object.keys(after)])]
               .filter(k=>JSON.stringify(Reflect.get(before,k))!==JSON.stringify(Reflect.get(after,k)))
               .map(k=>[k,[Reflect.get(before,k),Reflect.get(after,k)]]));

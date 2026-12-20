@@ -147,7 +147,7 @@ export function openGantt(host:Host,apply:Apply,create:()=>void,focus?:Reference
   const columns=(prefs?.columns??[]) as Field[];
   const more=el("details"),filters=(["owner","priority","tags"] as const).map(field=>({field,box:input("","text",names[field])}));
   more.append(el("summary","组合筛选"),row(...filters.map(({box,field})=>labelled(names[field],box))));
-  const search=input("","search","搜索任务、负责人、标签"),filter=choose({all:"全部状态",...states,unscheduled:"未排期",late:"逾期"});
+  const search=input(control?.command==="filter"?control.value:"","search","搜索任务、负责人、标签"),filter=choose({all:"全部状态",...states,unscheduled:"未排期",late:"逾期"});
   const scale=choose({auto:"自动刻度",day:"按日",week:"按周",month:"按月"},control?.settings?.scale);
   const selected=new Set<string>(),selectedCount=el("span");
   const range=choose({scope:"当前范围",board:"全画板"});

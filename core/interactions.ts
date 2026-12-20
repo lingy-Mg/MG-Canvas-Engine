@@ -5,7 +5,7 @@ import type {Id} from "./document.ts";
 /** Only inert, versioned data crosses the file/clipboard/peer boundary. */
 export const controls=["button","checkbox","switch","select","radio","multi","text","textarea","number","range","date","progress","display","hotspot","task","form","variable","dates","gantt"] as const;
 export const fields=["completed","status","progress","date","endDate","duration","owner","priority","tags","text","note","fill","stroke","color","value","count","description","strokeWidth","strike","disabled"] as const;
-export const commands=["complete","reopen","toggle","set","append","add","shift","clear","script","locate","gantt","milestone","cycle","reset","replace","child"] as const;
+export const commands=["complete","reopen","toggle","set","append","add","shift","clear","script","locate","outline","focus","filter","gantt","milestone","cycle","reset","replace","child"] as const;
 export type Field=typeof fields[number];
 export type ControlKind=typeof controls[number];
 export type Reference=Readonly<{id:Id;topicId?:Id;treeRoot?:Id;columnId?:Id;row?:number;col?:number;lost?:true}>;
@@ -13,14 +13,16 @@ export type Work=Readonly<{stage?:"todo"|"active"|"blocked";progress?:number;own
   after?:Reference;gap?:number}>;
 export type TaskRecord=Work&Readonly<{completed?:boolean;date?:string;endDate?:string}>;
 const comparisons=["eq","ne","contains","empty","gt","lt","ge","le","entered","left"] as const;
-export type Preferences=Readonly<{group?:string;unit?:string;help?:string;confirm?:string;required?:true;readOnly?:true;
+export type Preferences=Readonly<{group?:string;unit?:string;help?:string;confirm?:string;required?:true;readOnly?:true;guardAuto?:true;
   limit?:number;order?:number;labels?:readonly string[];defaultValue?:string;format?:string;when?:string;hide?:true;
   branches?:readonly string[];columns?:readonly string[];statusLabels?:readonly string[];statusColors?:readonly string[];
   match?:readonly string[];replace?:string;accent?:string;scale?:string}>;
-export type Effect=Readonly<{slot?:Id;target:Reference;field:Field;value:string;otherwise?:string;equals?:string;op?:typeof comparisons[number];from?:"next"|"old";click?:true}>;
+export type Condition=Readonly<{alias:string;field:Field;op:Exclude<typeof comparisons[number],"entered"|"left">;
+  equals?:string;other?:string;otherField?:Field}>;
+export type Effect=Readonly<{conditions?:readonly Condition[];any?:true;slot?:Id;target:Reference;field:Field;value:string;otherwise?:string;equals?:string;op?:typeof comparisons[number];from?:"next"|"old";click?:true}>;
 export type Interaction=Readonly<{
   version:1;kind:ControlKind;settings?:Preferences;target?:Reference;field?:Field;command?:typeof commands[number];value?:string;
-  options?:readonly string[];min?:number;max?:number;step?:number;disabled?:true;sourceTopic?:Id;
+  options?:readonly string[];min?:number;max?:number;step?:number;disabled?:true;sourceTopic?:Id;hotspots?:readonly Interaction[];
   aliases?:Readonly<Record<string,Reference>>;script?:string;trigger?:"change";
   parameters?:Readonly<Record<string,string|boolean|number>>;template?:Readonly<{id:string;name:string;version:number}>;effects?:readonly Effect[];task?:TaskRecord;
 }>;
@@ -43,22 +45,35 @@ export function validWork(w:unknown,standalone=false):w is Work{
     ["owner","priority","tags"].every(k=>!(k in w)||string(w[k],160))&&
     (!standalone||(!("completed" in w)||typeof w.completed==="boolean")&&validDateRange(w.date,w.endDate));
 }
+function condition(v:unknown){
+  return row(v,["alias","field","op","equals","other","otherField"])&&isId(v.alias)&&listed(fields,v.field)&&
+    listed(comparisons,v.op)&&v.op!=="entered"&&v.op!=="left"&&
+    ("other" in v?isId(v.other)&&listed(fields,v.otherField)&&!("equals" in v):!("otherField" in v)&&string(v.equals));
+}
 function effect(e:unknown){
-  return row(e,["slot","target","field","value","equals","otherwise","op","from","click"])&&
+  return row(e,["slot","target","field","value","equals","otherwise","op","from","click","conditions","any"])&&
+    (!("conditions" in e)||Array.isArray(e.conditions)&&e.conditions.length>0&&e.conditions.length<=16&&e.conditions.every(condition))&&
+    (!("any" in e)||e.any===true&&"conditions" in e)&&
     (!("slot" in e)||isId(e.slot)&&e.slot.length<=90)&&
     (!("op" in e)||listed(comparisons,e.op))&&(!("from" in e)||listed(["next","old"],e.from))&&(!("click" in e)||e.click===true)&&reference(e.target)&&listed(fields,e.field)&&string(e.value)&&
     (!("equals" in e)||string(e.equals))&&(!("otherwise" in e)||string(e.otherwise));
 }
 export function validInteraction(x:unknown):x is Interaction{
-  if(!row(x,["version","kind","target","field","command","value","options","min","max","step","disabled","aliases","script","effects","task","sourceTopic","trigger","parameters","template","settings"])||
+  if(!row(x,["version","kind","target","field","command","value","options","min","max","step","disabled","aliases","script","effects","task","sourceTopic","hotspots","trigger","parameters","template","settings"])||
      x.version!==1||!listed(controls,x.kind)||"target" in x&&!reference(x.target)||"field" in x&&!listed(fields,x.field)||
      "command" in x&&!listed(commands,x.command)||"value" in x&&!string(x.value)||"disabled" in x&&x.disabled!==true||
      "sourceTopic" in x&&!isId(x.sourceTopic)||"script" in x&&(!string(x.script,16384)||new TextEncoder().encode(x.script as string).length>16384))return false;
+  if("hotspots" in x){
+    const more=x.hotspots;
+    if(x.kind!=="hotspot"||!Array.isArray(more)||!more.length||more.length>127||
+      !more.every(c=>c&&typeof c==="object"&&!("hotspots" in c)&&c.kind==="hotspot"&&c.sourceTopic&&validInteraction(c))||
+      new Set([x.sourceTopic,...more.map(c=>c.sourceTopic)]).size!==more.length+1)return false;
+  }
   if("settings" in x){
     const p=x.settings;
     if(!p||typeof p!=="object"||Array.isArray(p)||Object.entries(p).some(([key,v])=>{
       if(["group","unit","help","confirm","defaultValue","format","when","replace","accent","scale"].includes(key))return !string(v,2048);
-      if(["required","readOnly","hide"].includes(key))return v!==true;
+      if(["required","readOnly","hide","guardAuto"].includes(key))return v!==true;
       if(["limit","order"].includes(key))return !Number.isSafeInteger(v)||v<1||v>12000;
       if(key==="branches")return !Array.isArray(v)||v.length>32||!v.every(s=>isId(s)&&!!x.aliases&&Object.hasOwn(x.aliases,s));
       if(key==="columns")return !Array.isArray(v)||v.length>3||!v.every(s=>["owner","priority","tags"].includes(s));
@@ -101,5 +116,9 @@ export function mapReferences(value:Interaction,remap:(ref:Reference,field?:Fiel
     ...(value.task?.after?{task:{...value.task,after:update(value.task.after,"date")}}:{}),
     ...(value.aliases?{aliases:Object.fromEntries(Object.entries(value.aliases).map(([key,r])=>[key,update(r)]))}:{}),
     ...(value.effects?{effects:value.effects.map(e=>({...e,target:update(e.target,e.field)}))}:{})};
+  if(value.hotspots){
+    const hotspots=value.hotspots.map(c=>mapReferences(c,remap));
+    if(hotspots.some((c,i)=>c!==value.hotspots![i]))return {...next,hotspots};
+  }
   return changed?next:value;
 }

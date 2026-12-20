@@ -1,3 +1,4 @@
+import {entries,getEntry,ownerId,topicOf,patchesFor,single} from "../features/interaction-entries.ts";
 import {mapReferences} from "../core/interactions.ts";
 import type {Interaction,Reference} from "../core/interactions.ts";
 import {readField,controlField} from "../features/interaction-values.ts";
@@ -14,9 +15,9 @@ export function manage(host:Host,traces:ReadonlyMap<string,Activity>,edit:(id?:s
   const d=dialog(host,"管理联动"),selected=new Set<string>(),incoming=new Map<string,Set<string>>();
   const query=input("","search","搜索名称、目标、别名、模板或编号"),items=el("div","","mi-block");
   const filter=choose({all:"全部状态",active:"已启用",disabled:"已停用",broken:"引用失效",auto:"自动动作",templates:"模板实例"});
-  const rows=doc.order.flatMap(id=>{
-    const obj=doc.objects[id],c=obj.interaction;
-    if(!c||e.isHidden(id))return [];
+  const rows=Array.from(entries(doc)).flatMap(([id,config])=>{
+    const c=single(config),owner=ownerId(id);
+    if(e.isHidden(owner))return [];
     const refs:Reference[]=[];
     mapReferences(c,r=>{
       refs.push(r);
@@ -27,7 +28,7 @@ export function manage(host:Host,traces:ReadonlyMap<string,Activity>,edit:(id?:s
       }
       return r;
     });
-    const title=kinds[c.kind]+" · "+(readField(get,{id},"text")?.slice(0,60)||id);
+    const title=kinds[c.kind]+" · "+(readField(get,{id:owner,topicId:c.sourceTopic},"text")?.slice(0,60)||id);
     const bad=problems(c,get);
     const key=[title,id,c.template?.name,...Object.keys(c.aliases??{}),...refs.flatMap(r=>[r.topicId,r.id,readField(get,r,"text")?.slice(0,60)])].join(" ").toLowerCase();
     return [{id,title,c,refs,bad,key}];
@@ -42,17 +43,13 @@ export function manage(host:Host,traces:ReadonlyMap<string,Activity>,edit:(id?:s
   const selection=()=>{
     if(!selected.size)throw new Error("请选择一个或多个控件");
     if(doc!==e.doc)throw new Error("画板已更新，请重新打开");
-    if([...selected].some(id=>e.isHidden(id)||e.isLocked(id)))throw new Error("选中项中有锁定或隐藏的控件");
+    if([...selected].some(id=>e.isHidden(ownerId(id))||e.isLocked(ownerId(id))))throw new Error("选中项中有锁定或隐藏的控件");
     return [...selected];
   };
   const update=(label:string,change:(c:Interaction)=>Interaction|undefined)=>{
     try{
       const ids=selection();
-      const patches=ids.map(id=>{
-        const {interaction,...object}=doc.objects[id];
-        const c=change(interaction!);
-        return {op:"putObject" as const,value:c?{...object,interaction:c}:object};
-      });
+      const patches=patchesFor(doc,new Map(ids.map(id=>[id,change(single(getEntry(doc,id)!))])));
       if(!window.confirm(label+"，共 "+ids.length+" 项。确认后可统一撤销。"))return;
       if(!e.commitEdit({label,patches},generation))throw new Error("没有变化或控件受保护");
       d.close();
@@ -87,7 +84,7 @@ export function manage(host:Host,traces:ReadonlyMap<string,Activity>,edit:(id?:s
       const check=input("","checkbox");check.checked=selected.has(id);check.setAttribute("aria-label","选择 "+title);
       check.onchange=()=>{if(check.checked)selected.add(id);else selected.delete(id);tally();};
       const use=btn(title,()=>{d.close();run(id);},"mi-side");
-      use.disabled=!!c.disabled||e.isLocked(id)||["progress","display"].includes(c.kind);
+      use.disabled=!!c.disabled||e.isLocked(ownerId(id))||["progress","display"].includes(c.kind);
       const info=el("details");
       info.append(el("summary",(bad.length?"⚠ "+bad.join("、"):c.disabled?"已停用":names[controlField(c)])+
         (c.template?" · "+c.template.name+" v"+c.template.version:"")+" · 关系与原始规则"));
@@ -95,7 +92,7 @@ export function manage(host:Host,traces:ReadonlyMap<string,Activity>,edit:(id?:s
         if(!info.open||info.childElementCount>1)return;
         const mark=traces.get(id);
         if(mark)info.append(el("p","最近计算 · "+names[mark.field]+" · "+mark.count+" 项写入 · "+mark.elapsed.toFixed(2)+" ms"));
-        for(const [title,keys] of [["引用了",refs],["被引用",Array.from(incoming.get(id)??[],id=>({id}))]] as const){
+        for(const [title,keys] of [["引用了",refs],["被引用",Array.from(incoming.get(ownerId(id))??[],key=>({id:ownerId(key),topicId:topicOf(key)}))]] as const){
           const links=row(el("small",title));
           for(const ref of keys as Reference[]){
             const link=btn(readField(get,ref,"text")?.slice(0,30)||ref.topicId||ref.id,()=>locate(ref));
@@ -106,7 +103,7 @@ export function manage(host:Host,traces:ReadonlyMap<string,Activity>,edit:(id?:s
         if(c.kind!=="hotspot")info.append(btn("复制并继续使用原目标",()=>{d.close();edit(undefined,c.task?{...c,task:{}}:c);}));
         info.append(el("pre",JSON.stringify(c,null,2)));
       };
-      items.append(row(check,use,btn("定位",()=>locate({id})),btn("配置",()=>{d.close();edit(id);})),info);
+      items.append(row(check,use,btn("定位",()=>locate({id:ownerId(id),topicId:topicOf(id)})),btn("配置",()=>{d.close();edit(id);})),info);
     }
     if(!visible.length)items.append(el("p","没有匹配的控件"));
   }
