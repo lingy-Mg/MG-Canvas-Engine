@@ -124,10 +124,15 @@ export function controlLabel(id:Id,label:string,c:Interaction,get:Lookup){
   return prefix+(label?label+"  ":"")+(visible||"—")+(c.settings?.unit??"")+(["select","radio","multi"].includes(c.kind)?" ▾":"");
 }
 
+/** A standalone task also has a shape. Its status takes precedence over
+ * the optional local value that ordinary input widgets expose. */
+export function gateValue(get:Lookup,ref:Reference){
+  return readField(get,ref,"status")??readField(get,ref,"value")??readField(get,ref,"text");
+}
 export function enabled(get:Lookup,id:Id,c:Interaction){
   const when=c.settings?.when;
   if(!when)return true;
   const gate=c.aliases?.gate;
-  return (gate?readField(get,gate,"value")??readField(get,gate,"status")??readField(get,gate,"text"):
+  return (gate?gateValue(get,gate):
     readField(get,controlSource(id,c),controlField(c)))===when;
 }

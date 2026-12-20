@@ -30,7 +30,7 @@ export function interactionOperation(doc:BoardDocument,op:Record<string,unknown>
   function write(next:Interaction){
     if(!validInteraction(next)||next.hotspots||next.sourceTopic!==topicId||topicId&&next.kind!=="hotspot")
       throw new Error("配置或主题入口无效");
-    const errors=problems(next,get);
+    const errors=problems(next,get,op.op==="rebindInteraction");
     if(errors.length&&!(next.disabled&&op.op==="setInteractionEnabled"))throw new Error(errors.join("、"));
     const item=replaceEntry(owner!,topicId as string|undefined,next);
     put(item);

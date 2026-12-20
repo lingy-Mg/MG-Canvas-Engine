@@ -36,7 +36,7 @@ export function applyCanvasEdits(editor:EditorSession,vault:AssetVault,operation
   }
   const native=operations.map((op,index)=>{
     if(!("id" in op))return op;
-    if(!isId(op.id))fail(index,op.id,"Invalid object ID");
+    if(!isId(op.id))fail(index,String(op.id),"Invalid object ID");
     if(op.op==="node"||op.op==="edge"){
       if(Object.hasOwn(doc.assets,op.id)||Object.hasOwn(doc.flowGroups?.members??{},op.id))fail(index,op.id,"ID is already in use","CONFLICT");
       if(op.op==="edge")for(const id of [op.from,op.to]){

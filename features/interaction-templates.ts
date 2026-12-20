@@ -50,20 +50,24 @@ export function instantiate(definition:Template,instance?:Interaction):Interacti
     ...(instance&&instance.kind===definition.kind&&!instance.target&&instance.value!==undefined&&
       !["button","hotspot","display"].includes(instance.kind)?{value:instance.value}:{})};
 }
-export function problems(c:Interaction,get:Lookup){
+export function problems(c:Interaction,get:Lookup,allowLost=false){
   const errors:string[]=[];
+  const report=(ref:Reference|undefined,message:string)=>{if(!allowLost||!ref?.lost)errors.push(message);};
   if(c.target&&(c.target.lost||!get(c.target.id)||commandKind(c)!=="script"&&commandKind(c)!=="locate"&&readField(get,c.target,controlField(c))===undefined))
-    errors.push("绑定目标");
-  for(const [name,r] of Object.entries(c.aliases??{}))if(r.lost||!get(r.id))errors.push(name);
+    report(c.target,"绑定目标");
+  for(const [name,r] of Object.entries(c.aliases??{})){
+    const key=c.kind==="gantt"||c.command==="gantt"||c.command==="filter"?"date":r.topicId||r.row!==undefined?"text":undefined;
+    if(r.lost||!get(r.id)||key&&readField(get,r,key)===undefined)report(r,name);
+  }
   for(const [i,e] of (c.effects??[]).entries()){
-    if(readField(get,e.target,e.field)===undefined)errors.push("动作 "+(i+1));
+    if(readField(get,e.target,e.field)===undefined)report(e.target,"动作 "+(i+1));
     for(const test of e.conditions??[])for(const [alias,field] of [[test.alias,test.field],[test.other,test.otherField]] as const){
       if(!alias||!field)continue;
       const ref=alias==="target"?c.target:c.aliases?.[alias];
-      if(!ref||readField(get,ref,field)===undefined)errors.push("动作 "+(i+1)+" 条件 "+alias+"."+field);
+      if(!ref||readField(get,ref,field)===undefined)report(ref,"动作 "+(i+1)+" 条件 "+alias+"."+field);
     }
   }
-  if(c.task?.after&&readField(get,c.task.after,"completed")===undefined)errors.push("前置任务");
+  if(c.task?.after&&readField(get,c.task.after,"completed")===undefined)report(c.task.after,"前置任务");
   if(c.options?.length&&["radio","select"].includes(c.kind)&&c.value&&!c.options.includes(c.value))errors.push("已选值");
   return errors;
 }

@@ -84,10 +84,7 @@ export function manage(host:Host,traces:ReadonlyMap<string,Activity>,edit:(id?:s
           const id=keys[i];
           try{
             const next=rename?renameAlias(c,slot.slice(6),to):repairReference(c,slot,r!);
-            const remaining=new Set(problems(c,get));
-            const issues=problems(next,get).filter(issue=>!remaining.has(issue)||issue==="绑定目标"&&!next.target?.lost||
-              issue.startsWith("动作 ")&&!next.effects?.[Number(issue.split(" ")[1])-1]?.target.lost||
-              !next.aliases?.[issue]?.lost&&!!next.aliases?.[issue]||issue==="前置任务"&&!next.task?.after?.lost);
+            const issues=problems(next,get,true);
             if(issues.length)throw new Error(issues.join("、"));
             if(next.script)scripts.push([id,next]);
             changes.set(id,next);

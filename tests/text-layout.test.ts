@@ -239,3 +239,18 @@ test("native text limit defers during composition and removes only a full overfl
   const over={...text(board,"accent"),text:"x".repeat(11999)+"👩‍💻"},d={...board,objects:{...board.objects,accent:over}};
   const e=editor(d);assert(!saveText(e,e.generation,text(e.doc,"accent"),over.text));assert.equal(bytes(e.doc),bytes(d));
 });
+
+test("ordinary Latin and Han runs match grapheme measurement and wrap the same at every edge",()=>{
+  const segments=new Intl.Segmenter(undefined,{granularity:"grapheme"});
+  const reference=(text:string,size:number)=>{
+    let width=0;
+    for(const {segment} of segments.segment(text))
+      width+=segment.codePointAt(0)!>255||segment.includes("\ufe0f")||segment.includes("\u20e3")?size:
+        size*(" .,:;ilI".includes(segment[0])?0.35:0.62);
+    return width;
+  };
+  for(const text of ["项目 1234，验证。ILil:9","\u3400\u4dbf\uff60","a\u0301项目","\r\n","👨‍👩‍👧‍👧验收","落\u{e0100}1️⃣"]){
+    for(const size of [12,17.5,36])assert.equal(estimatedTextWidth(text,size),reference(text,size));
+    for(const width of [8,16,33,99,238])assert.deepEqual(textRows(text,width,16),textRows(text,width,16,{measure:s=>reference(s,16)}));
+  }
+});

@@ -380,3 +380,18 @@ test("cyclic, duplicate, deep and invalid membership or locks reject without pub
   assert.throws(()=>assertDocument({...mixed,layerLocks:{baseVersion:1,ids:[note]}}));
   assert.equal(e.history,h);
 });
+
+test("first and subsequent geometry edits preserve storage order independently of stacking on large boards",()=>{
+  const original=largeBoard(1510).document,keys=Object.keys(original.objects);
+  for(const order of [original.order,[...original.order].reverse()]){
+    const e=session({...original,order});
+    for(let i=0;i<3;i++){
+      const old=e.doc.objects["s-0"];assert(old.kind==="shape");
+      const value={...old,at:{x:20+i,y:5}};
+      assert(e.commitEdit({label:"移动",patches:[{op:"putObject",value}]},e.generation));
+      assert.deepEqual(Object.keys(e.doc.objects),keys);
+      assert.deepEqual(e.doc.order,order);
+    }
+    e.undo();e.redo();assert.deepEqual(Object.keys(e.doc.objects),keys);
+  }
+});

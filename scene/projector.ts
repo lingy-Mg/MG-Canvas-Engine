@@ -72,9 +72,11 @@ export class SceneProjection {
     for(const _ of projection.build())await checkpoint();
     return projection;
   }
+  private trimControls(){if(!this.controls?.size)this.controls=undefined;}
   private *build():Generator<void,number>{
     const {doc}=this,next:DrawGroup[]=[];
     this.controls=undefined;
+    const linked=doc.schemaVersion===9;
     for(let offset=0;offset<doc.order.length;offset+=192){
       const ids=doc.order.slice(offset,offset+192);
       for(const group of projectGeometry(doc,undefined,ids)){
@@ -84,11 +86,12 @@ export class SceneProjection {
       ids.forEach((id,index)=>{
         this.rank.set(id,offset+index);
         const object=doc.objects[id];
-        if(doc.schemaVersion===9&&object.interaction)(this.controls??=new Dependencies()).display(id,object.interaction);
+        if(linked&&object.interaction)(this.controls??=new Dependencies()).display(id,object.interaction);
         if(object.kind==="connector")this.registerEdge(object);
       });
       if(offset+ids.length<doc.order.length)yield;
     }
+    this.trimControls();
     if(this.visibleLabels){
       const near=(area:Rect)=>this.labelNeighbors(area);
       const placed:DrawGroup[]=[];
@@ -222,7 +225,8 @@ export class SceneProjection {
     if(doc.schemaVersion!==this.doc.schemaVersion||change.themeChanged)return this.reset(doc);
     const direct=new Set([...change.added,...change.updated,...change.removed]);
     const dirty=new Set([...direct,...change.invalidatedMaps,...change.invalidatedConnectors]);
-    if(doc.schemaVersion===9){
+    if(doc.schemaVersion===9&&(this.controls||change.added.some(id=>doc.objects[id]?.interaction)||
+        change.updated.some(id=>doc.objects[id]?.interaction))){
       const base=(id:Id)=>this.doc.objects[id],get=(id:Id)=>doc.objects[id];
       for(const id of direct){
         const before=base(id)?.interaction,after=get(id)?.interaction;
@@ -232,7 +236,7 @@ export class SceneProjection {
         }
         this.controls?.changes(id,base,get,reader=>dirty.add(reader));
       }
-      if(!this.controls?.size)this.controls=undefined;
+      this.trimControls();
     }
     if(dirty.size>Math.max(512,doc.order.length*.22))return this.reset(doc);
     for(const id of direct){

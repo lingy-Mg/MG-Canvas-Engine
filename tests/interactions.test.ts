@@ -15,7 +15,7 @@ import {scopeOf,taskWindow} from "../features/task-view.ts";
 import {previewDependencies,setPredecessor,scheduleEntry} from "../features/task-dependencies.ts";
 import {encodeProjectArchive,readProjectInput,readValidatedProjectInput} from "../platform/project-archive.ts";
 import {applyRevision,revisionBetween} from "../core/revision.ts";
-import {diffDocuments} from "../core/history.ts";
+import {diffDocuments,isValidatedHistoryDocument} from "../core/history.ts";
 import type {BoardDocument,BoardObject,MindMap,Topic} from "../core/document.ts";
 import {validateDocument} from "../core/document.ts";
 import type {Field,Interaction,Reference} from "../core/interactions.ts";
@@ -532,6 +532,11 @@ test("removing a task on a retained shape breaks task references, including alia
   const live:Record<string,BoardObject>={...objects,task:work,
     box:{...objects.box,interaction:{...interaction,field:"text",target:task,aliases:{old:task},effects:[write("date","",task)]}},
     follow:{...objects.box,id:"follow",interaction:{kind:"task",version:1,task:{after:task}}},
+    caption:{...objects.box,id:"caption",interaction:{kind:"display",version:1,aliases:{title:task},settings:{format:"{title.text}"}}},
+    summary:{...objects.box,id:"summary",interaction:{kind:"display",version:1,target:task,field:"text",settings:{format:"{target.text} {target.progress}"}}},
+    condition:{...objects.box,id:"condition",interaction:{kind:"button",version:1,target:task,field:"text",
+      effects:[{...write("text","ok",note),conditions:[{alias:"target",field:"completed",op:"eq",equals:"true"}]}]}},
+    plainName:{...objects.box,id:"plainName",interaction:{kind:"display",version:1,target:task,field:"text",settings:{format:"{target.text}"}}},
     dates:{...objects.box,id:"dates",interaction:{kind:"display",version:1,field:"date",target:task}}};
   const e=editor({...board,objects:live,order:Object.keys(live)}),before=e.doc;
   const {interaction:_,...plain}=work;
@@ -539,6 +544,10 @@ test("removing a task on a retained shape breaks task references, including alia
   assert(put(plain));
   assert(put(work));
   const c=e.doc.objects.box.interaction!;
+  assert(!e.doc.objects.caption.interaction?.aliases?.title.lost);
+  assert(!e.doc.objects.plainName.interaction?.target?.lost);
+  assert(e.doc.objects.summary.interaction?.target?.lost);
+  assert(e.doc.objects.condition.interaction?.target?.lost);
   assert(!c.target?.lost);assert(c.aliases?.old.lost);assert(c.effects?.[0].target.lost);
   assert(e.doc.objects.dates.interaction?.target?.lost);assert(e.doc.objects.follow.interaction?.task?.after?.lost);
   assert.deepEqual(applyRevision(before,revisionBetween(before,e.doc,diffDocuments(before,e.doc))),e.doc);
@@ -605,4 +614,50 @@ test("conditional groups compare aliases and constants, preserve explicit empty 
   const legacy=editor({...board,objects:{...objects,box:{...objects.box,interaction:{...c,settings:{when:"false"}}}}});
   legacy.prepareInteraction=tx=>watchRules(legacy.doc)!(legacy.doc,tx);
   assert(send(legacy,write("completed","true")));assert.equal(read(legacy,"text",note),"");
+});
+
+test("removing the last cell reader releases its scene index but keeps the stable axes across reopen and undo",()=>{
+  const grid={...createTable({x:40,y:40}),id:"grid"};
+  const box={...objects.box,interaction:{version:1 as const,kind:"display" as const,field:"text" as const,target:{id:"grid",row:0,col:0}}};
+  const e=editor({...board,order:["grid","box"],objects:{grid,box}});
+  const scene=new SceneProjection(e.doc);
+  e.listen(ch=>scene.update(e.doc,ch));
+  assert.ok(Reflect.get(scene,"controls"));
+  const {interaction:_,...plain}=box;
+  assert(e.commitEdit({label:"移除绑定",patches:[{op:"putObject",value:plain}]},e.generation));
+  assert.equal(e.doc.schemaVersion,9);
+  assert.equal(Reflect.get(scene,"controls"),undefined);
+  const reopened=decodeProject(encodeProject(e.doc,new AssetVault())).document;
+  assert((reopened.objects.grid as TableObject).bindingKeys);
+  assert.equal(Reflect.get(new SceneProjection(reopened),"controls"),undefined);
+  assert(!watchRules(reopened));
+  e.undo();assert.ok(Reflect.get(scene,"controls"));
+  e.redo();assert.equal(Reflect.get(scene,"controls"),undefined);
+});
+
+test("independent tasks and topics expose the same gate value to dependent selectors",()=>{
+  const raw={...objects.box,id:"work",interaction:{version:1 as const,kind:"task" as const,task:{}}};
+  const e=editor({...board,objects:{...objects,work:raw},order:[...board.order,"work"]});
+  const visible=(ref:Reference)=>choices(lookup(e.doc),{version:1,kind:"select",options:["待验收","已交付"],
+    aliases:{gate:ref},settings:{match:["todo","done"]}});
+  const work={id:"work"};
+  assert.deepEqual(visible(work),["待验收"]);assert.deepEqual(visible(work),visible(target));
+  assert(send(e,write("completed","true",work),write("completed","true",target)));
+  assert.deepEqual(visible(work),["已交付"]);assert.deepEqual(visible(work),visible(target));
+});
+
+test("only the first history can consume a checked decoder snapshot without a second deep copy",()=>{
+  const raw=encodeProject(board,new AssetVault()),snapshot=decodeProject(raw).document;
+  assert(!isValidatedHistoryDocument(snapshot));
+  const first=editor(snapshot),second=editor(snapshot);
+  assert.equal(first.doc,snapshot);assert.notEqual(second.doc,snapshot);
+  assert.deepEqual(second.doc,snapshot);assert.notEqual(second.doc.objects.box,first.doc.objects.box);
+  assert(isValidatedHistoryDocument(snapshot));
+  assert(send(first,write("completed","true")));
+  assert.equal(read(second,"completed"),"false");
+  assert(!second.history.past.length);
+  const copied=structuredClone(snapshot);
+  assert.notEqual(editor(copied).doc,copied);
+  assert.throws(()=>editor(Object.freeze({...snapshot,order:[]})));
+  assert.throws(()=>editor({...snapshot,objects:{...snapshot.objects,box:{...snapshot.objects.box,width:-1} as BoardObject}}));
 });

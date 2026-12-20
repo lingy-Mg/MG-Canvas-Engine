@@ -1,5 +1,5 @@
 import type {BoardObject,Id,Topic} from "./document.ts";
-import type {Reference,Field} from "./interactions.ts";
+import type {Reference,Field,Interaction} from "./interactions.ts";
 import {mapReferences} from "./interactions.ts";
 import type {TableObject} from "./table.ts";
 
@@ -37,12 +37,31 @@ export function stabilize(objects:Objects,before?:Objects,onLost?:(owner:Id)=>vo
     draft![item.id]=item;
   };
   let parents:Map<Id,Map<Id,Id>>|undefined;
-  function remap(r:Reference,field?:Field):Reference{
+  function taskField(key:string){
+    return ["date","endDate","duration","completed","count","status","progress","owner","priority","tags"].includes(key);
+  }
+  // A target also supplies format expressions and comparisons. Keep plain
+  // shape reads, but never reconnect a task reader to a later, unrelated task.
+  function needsTask(field?:Field,owner?:Interaction,name?:string){
+    if(field&&taskField(field))return true;
+    if(!owner||!name)return !field; // Unnamed topic predecessors always need a task.
+    if(name==="gate"||owner.script||owner.command==="gantt"||owner.command==="filter"||owner.kind==="gantt")return true;
+    let known=!!field;
+    for(const [,alias,key] of owner.settings?.format?.matchAll(/\{(\w+)\.(\w+)\}/g)??[])if(alias===name){
+      if(taskField(key))return true;
+      known=true;
+    }
+    for(const effect of owner.effects??[])for(const test of effect.conditions??[]){
+      if(test.alias===name&&taskField(test.field)||test.other===name&&test.otherField&&taskField(test.otherField))return true;
+      if(test.alias===name||test.other===name)known=true;
+    }
+    return !known;
+  }
+  function remap(r:Reference,field?:Field,owner?:Interaction,name?:string):Reference{
     if(r.lost)return r;
     const item=(draft??objects)[r.id],old=before?.[r.id];
     if(!item||old&&item.kind!==old.kind||r.topicId&&(item.kind!=="mindmap"||!item.topics[r.topicId]))return {...r,lost:true};
-    if(old?.interaction?.task&&!item.interaction?.task&&(!field||
-      ["date","endDate","duration","completed","count","status","progress","owner","priority","tags"].includes(field)))return {...r,lost:true};
+    if(old?.interaction?.task&&!item.interaction?.task&&needsTask(field,owner,name))return {...r,lost:true};
     if(r.treeRoot&&item.kind==="mindmap"){
       if(!item.topics[r.treeRoot]?.structureData?.columns?.some(col=>col.id===r.columnId))return {...r,lost:true};
       if(r.treeRoot!==item.rootId){

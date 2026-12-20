@@ -3,7 +3,7 @@ import {stabilize} from "./binding-keys.ts";
 import {taskEdit} from "./task-edits.ts";
 export {incidentConnectorIds} from "./connection-index.ts";
 import {pruneGroups,reuseGroupIndex} from "./flow-groups.ts";
-import { assertDocument, DocumentValidationError,isRecord,contentVersion, freezeData, has, isBox,isPoint,objectById,readDocument,resolveEndpoint,organization,validateOrganization,baseSchema,validBoardTransform,validPathGeometry,validSectionBox,zeroLengthConnector } from "./document.ts";
+import { cloneForGeometry,assertDocument, DocumentValidationError,isRecord,contentVersion, freezeData, has, isBox,isPoint,objectById,readDocument,resolveEndpoint,organization,validateOrganization,baseSchema,validBoardTransform,validPathGeometry,validSectionBox,zeroLengthConnector } from "./document.ts";
 import {MAX_CONNECTOR_STROKE,MAX_PATH_STROKE,MAX_SHAPE_STROKE,validFlowLabelSize} from "./document.ts";
 import {validCardStyle} from "./card.ts";
 import {validCellStyle,validTableCells} from "./table.ts";
@@ -37,23 +37,31 @@ export type History = Readonly<{ doc: BoardDocument; revision: number; past: rea
 export type HistoryResult = Readonly<{ state: History; changeSet: ChangeSet; lostBindings?:readonly Id[] }>;
 
 const HISTORY_LIMIT = 100;
-const checkedDocuments=new WeakSet<BoardDocument>();
+const checkedDocuments=new WeakMap<BoardDocument,"decoded"|"published">();
+/** Fresh JSON owned by the decoder. Derived compatibility patches and worker
+ * transfers have new identities and must be validated again before editing. */
+export function readHistoryInput(input:unknown):ValidatedDocument{
+  const doc=readDocument(input);
+  if(!checkedDocuments.has(doc))checkedDocuments.set(doc,"decoded");
+  return doc;
+}
 /** Only snapshots already published by history may skip a second document validation. */
 export function isValidatedHistoryDocument(doc:BoardDocument):doc is ValidatedDocument{
-  return checkedDocuments.has(doc);
+  return checkedDocuments.get(doc)==="published";
 }
 const unchanged = freezeData<ChangeSet>({
   added: [], updated: [], removed: [], invalidatedMaps: [], invalidatedConnectors: [],
   assetsChanged: [], orderChanged: false, themeChanged: false,
 });
 export function createHistory(doc: BoardDocument): History {
-  return historyFromSnapshot(readDocument(structuredClone(doc)));
+  // Consume a decoder snapshot once. Reopening it must invalidate object-based edit drafts.
+  return historyFromSnapshot(checkedDocuments.get(doc)==="decoded"?doc:readDocument(structuredClone(doc)));
 }
 export function createValidatedHistory(doc:ValidatedDocument):History{
   return historyFromSnapshot(doc);
 }
 function historyFromSnapshot(doc:BoardDocument):History{
-  checkedDocuments.add(doc);
+  checkedDocuments.set(doc,"published");
   return asState(doc,0,[],[]);
 }
 
@@ -76,7 +84,7 @@ function restoreFrame(doc:BoardDocument, entry:Frame):BoardDocument {
   const prior=entry.source.deref();if(prior)return prior;
   const restored=withGeometry(doc,entry.objects);
   reuseConnections(doc,restored);
-  checkedDocuments.add(restored);
+  checkedDocuments.set(restored,"published");
   return restored;
 }
 function appendCapped(frames: readonly Frame[], entry: Frame): Frame[] {
@@ -116,7 +124,7 @@ export function validatedOrganization(doc:BoardDocument,patch:Extract<Patch,{op:
   else if(next.flowGroups)freezeData(next.flowGroups);
   if(layerLocks?.ids===ids&&layerLocks)next.layerLocks=layerLocks;
   else if(next.layerLocks)freezeData(next.layerLocks);
-  Object.freeze(next);checkedDocuments.add(next);
+  Object.freeze(next);checkedDocuments.set(next,"published");
   reuseGroupIndex(doc,next);reuseConnections(doc,next);
   return next as ValidatedDocument;
 }
@@ -254,7 +262,7 @@ export function dispatch(state: History, transaction: Transaction): HistoryResul
       assertDocument(next);
     }
   }
-  checkedDocuments.add(next);
+  checkedDocuments.set(next,"published");
   const changeSet = diffDocuments(doc, next);
   if (!hasChanges(changeSet)) return { state, changeSet: unchanged };
   return {
@@ -298,7 +306,7 @@ function taskDispatch(state:History,transaction:Transaction):HistoryResult|undef
   const next=withGeometry(doc,edits),links=new Set<Id>();
   for(const item of edits)for(const link of incidentConnectorIds(doc,item.id))links.add(link);
   for(const link of links)for(const other of incidentConnectorIds(doc,link))links.add(other);
-  reuseConnections(doc,next);checkedDocuments.add(next);
+  reuseConnections(doc,next);checkedDocuments.set(next,"published");
   const changeSet=freezeData<ChangeSet>({...unchanged,updated:edits.map(item=>item.id),invalidatedMaps:maps,invalidatedConnectors:[...links]});
   const past=appendCapped(state.past,frame(transaction.label,doc,changeSet));
   return {state:asState(next,state.revision+1,past,[]),changeSet};
@@ -322,7 +330,7 @@ function rebaseTop(stack:readonly Frame[],before:BoardDocument,after:BoardDocume
     // E.g. undoing an insertion would orphan another editor's connector.
     return [];
   }
-  checkedDocuments.add(target);
+  checkedDocuments.set(target,"published");
   const top=frame(entry.label,target,local,entry.kind==="geometry");
   return stack.length===1?[top]:[...stack.slice(0,-1),Object.freeze({...top,tail:entry.tail??Object.freeze({base:source,replay})})];
 }
@@ -336,7 +344,7 @@ export function integrateDocument(state:History,doc:ValidatedDocument,replay:Rep
   if(doc.id!==state.doc.id)throw new Error("画板已切换。");
   const changeSet=diffDocuments(state.doc,doc);
   if(!hasChanges(changeSet))return {state,changeSet:unchanged};
-  checkedDocuments.add(doc);
+  checkedDocuments.set(doc,"published");
   return {state:asState(doc,state.revision+1,rebaseTop(state.past,state.doc,doc,replay,changeSet),
     rebaseTop(state.future,state.doc,doc,replay,changeSet)),changeSet};
 }
@@ -404,18 +412,9 @@ function sameExceptGeometry(before:BoardObject,next:BoardObject,extra?:ReadonlyS
   return keys.length===Reflect.ownKeys(a).length&&keys.every(key=>
     typeof key==="string"&&has(a,key)&&(allowed.has(key)||a[key]===b[key]));
 }
-// Geometry keeps the same table keys, including their enumeration order. Share one
-// key list through the geometry chain without retaining any old object table.
-const geometryKeys=new WeakMap<BoardDocument,readonly Id[]>();
 function withGeometry(doc:BoardDocument,updates:Iterable<BoardObject>):BoardDocument{
-  const keys=geometryKeys.get(doc)??Object.keys(doc.objects);
-  const objects:Record<Id,BoardObject>=Object.create(null);
-  for(const id of keys)objects[id]=doc.objects[id];
-  for(const item of updates)objects[item.id]=item;
-  const next=Object.freeze({...doc,objects:Object.freeze(objects)});
+  const next=Object.freeze({...doc,objects:cloneForGeometry(doc,updates)});
   reuseGroupIndex(doc,next);
-  geometryKeys.set(doc,keys);
-  geometryKeys.set(next,keys);
   return next;
 }
 function geometryDispatch(state:History,transaction:Transaction):HistoryResult|undefined{
@@ -521,7 +520,7 @@ export function validatedGeometry(doc:BoardDocument,patches:readonly Patch[]):{d
     if(from&&to&&zeroLengthConnector(from,to,item.routing,item.waypoints))return; // authoritative full diagnostics
   }
   reuseConnections(doc,next);
-  checkedDocuments.add(next);
+  checkedDocuments.set(next,"published");
   const changeSet=freezeData<ChangeSet>({...unchanged,updated:[...updates.keys()],invalidatedConnectors:[...connectors]});
   return {doc:next as ValidatedDocument,changeSet};
 }

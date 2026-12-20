@@ -1,7 +1,7 @@
 import {BlobReader,Reader,Uint8ArrayReader,ZipReader,ZipWriter} from "@zip.js/zip.js/lib/zip-core-custom.js";
 import type {FileEntry} from "@zip.js/zip.js";
-import {isValidatedHistoryDocument} from "../core/history.ts";
-import {assertDocument,isRecord,readDocument} from "../core/document.ts";
+import {isValidatedHistoryDocument,readHistoryInput} from "../core/history.ts";
+import {assertDocument,isRecord} from "../core/document.ts";
 import type {BoardDocument,Id,ValidatedDocument} from "../core/document.ts";
 import {assertAsset,assetByteLimit,MAX_TOTAL_ASSET_BYTES} from "../features/image-assets.ts";
 import type {AssetPayload,AssetVault} from "../features/image-assets.ts";
@@ -162,7 +162,7 @@ async function readArchive(input:Blob|Uint8Array|StartupReader,loadResources:boo
     const bytes=await entryBytes(board,MAX_PROJECT_CHARS,signal);
     const data:unknown=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes));
     if(!isRecord(data)||data.format!==ARCHIVE_FORMAT||data.version!==1)throw new Error("不支持此 ZIP 工程版本。");
-    const document=readDocument(data.document);
+    const document=readHistoryInput(data.document);
     const metas=Object.values(document.assets);
     if(parts.size!==metas.length+1)throw invalid();
     let total=0;

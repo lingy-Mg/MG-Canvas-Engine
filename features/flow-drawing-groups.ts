@@ -141,7 +141,7 @@ export function layoutGroupedFlow(nodes:ShapeObject[],edges:LayoutEdge[],groups:
   const obstacles=[...placed.values()];
   function painted(line:Connector){
     const {from,to}=line;
-    if(from.kind!=="anchor"||to.kind!=="anchor")throw new Error("Flow drawing requires bound endpoints");
+    if(from.kind!=="anchor"||to.kind!=="anchor"||!from.portId||!to.portId)throw new Error("Flow drawing requires bound endpoints");
     const a=placed.get(from.objectId)!,b=placed.get(to.objectId)!;
     return ink(anchoredFlowPath(portWorld(a,a.shape,from.portId),portWorld(b,b.shape,to.portId),line.routing,line.waypoints,from,to,id=>placed.get(id),line),line.label);
   }

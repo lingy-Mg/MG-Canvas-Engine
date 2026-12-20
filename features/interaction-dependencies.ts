@@ -1,6 +1,6 @@
 import type {Id} from "../core/document.ts";
 import type {Field,Interaction,Reference} from "../core/interactions.ts";
-import {controlField,readField} from "./interaction-values.ts";
+import {controlField,gateValue,readField} from "./interaction-values.ts";
 import type {Lookup} from "./interaction-values.ts";
 
 export const referenceKey=(r:Reference)=>JSON.stringify([r.id,r.topicId,r.row,r.col,r.treeRoot,r.columnId]);
@@ -9,7 +9,7 @@ type Bucket<T>={ref:Reference;field:Source;readers:Set<T>};
 
 function value(get:Lookup,r:Reference,field:Source){
   if(field==="window")return get(r.id);
-  if(field==="gate")return readField(get,r,"value")??readField(get,r,"status")??readField(get,r,"text");
+  if(field==="gate")return gateValue(get,r);
   return readField(get,r,field);
 }
 
@@ -61,6 +61,9 @@ export class Dependencies<T>{
           this.track(reader,name==="target"?ref:c.aliases?.[name],key as Field,remove);
       }
     }
-    if(c.settings?.accent)this.track(reader,c.aliases?.gate,"gate",remove);
+    if(c.settings?.accent){
+      if(c.aliases?.gate)this.track(reader,c.aliases.gate,"gate",remove);
+      else if(c.kind==="hotspot")this.track(reader,ref,f,remove);
+    }
   }
 }

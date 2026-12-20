@@ -95,7 +95,7 @@ export function validInteraction(x:unknown):x is Interaction{
   if(x.kind==="task"?!validWork(x.task,true):"task" in x)return false;
   if("effects" in x&&(!Array.isArray(x.effects)||x.effects.length>32||!x.effects.every(effect)))return false;
   if(Array.isArray(x.effects)){
-    const slots=x.effects.flatMap(e=>e.slot?[e.slot]:[]);
+    const slots=x.effects.map((e,i)=>e.slot??String(i));
     if(new Set(slots).size!==slots.length)return false;
   }
   if("options" in x&&(!Array.isArray(x.options)||x.options.length>256||!x.options.every(o=>string(o,160))||new Set(x.options).size!==x.options.length))return false;
@@ -109,12 +109,13 @@ export function validInteraction(x:unknown):x is Interaction{
 }
 
 /** Rewire explicit references, including those hidden inside named script inputs. */
-export function mapReferences(value:Interaction,remap:(ref:Reference,field?:Field)=>Reference):Interaction{
+export function mapReferences(value:Interaction,remap:(ref:Reference,field?:Field,owner?:Interaction,name?:string)=>Reference):Interaction{
   let changed=false;
-  const update=(ref:Reference,field?:Field)=>{const next=remap(ref,field);if(ref!==next)changed=true;return next;};
-  const next={...value,...(value.target?{target:update(value.target,value.kind==="gantt"||value.command==="gantt"?"date":value.field??"text")}:{}),
+  const update=(ref:Reference,field?:Field,name?:string)=>{const next=remap(ref,field,value,name);if(ref!==next)changed=true;return next;};
+  const next={...value,...(value.target?{target:update(value.target,value.kind==="gantt"||value.command==="gantt"||value.command==="filter"?"date":
+      value.command==="complete"||value.command==="reopen"?"completed":value.field??"text","target")}:{}),
     ...(value.task?.after?{task:{...value.task,after:update(value.task.after,"date")}}:{}),
-    ...(value.aliases?{aliases:Object.fromEntries(Object.entries(value.aliases).map(([key,r])=>[key,update(r)]))}:{}),
+    ...(value.aliases?{aliases:Object.fromEntries(Object.entries(value.aliases).map(([key,r])=>[key,update(r,undefined,key)]))}:{}),
     ...(value.effects?{effects:value.effects.map(e=>({...e,target:update(e.target,e.field)}))}:{})};
   if(value.hotspots){
     const hotspots=value.hotspots.map(c=>mapReferences(c,remap));

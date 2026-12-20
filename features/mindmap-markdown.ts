@@ -22,7 +22,7 @@ function inlineText(tokens:readonly Token[]):string{
       case "html":return /^<br\s*\/?>$/i.test(token.raw)?"\n":"";
       case "escape":case "codespan":return token.text;
       case "text":return token.tokens?inlineText(token.tokens):inlineLabel(token.text);
-      case "link":case "image":case "strong":case "em":case "del":return inlineText(token.tokens);
+      case "link":case "image":case "strong":case "em":case "del":return token.tokens?inlineText(token.tokens):inlineLabel(token.text);
       default:return "";
     }
   }).join("");

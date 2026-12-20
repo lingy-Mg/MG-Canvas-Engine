@@ -455,6 +455,47 @@ def demo(browser, url):
     print("OK example with dropdown, conditional writes, script guard, table and atomic undo")
 
 
+def independent_topics(browser, url):
+    page = browser.new_page(viewport={"width": 1350, "height": 860})
+    page.set_default_timeout(5500)
+    page.on("dialog", lambda d: d.accept())
+    page.goto(url)
+    seed = {"format": "mg-canvas.project", "version": 3, "id": "topics", "objects": [
+        {"id": "map", "kind": "mindmap", "origin": {"x": 200, "y": 200}, "layout": "right", "topics": [
+            {"id": "root", "text": "项目"}, {"id": "a", "text": "任务甲", "parentId": "root"},
+            {"id": "b", "text": "任务乙", "parentId": "root"}]},
+        {"id": "note", "kind": "shape", "at": {"x": 600, "y": 360}, "label": "原值"}]}
+    page.locator("#project-picker").set_input_files({
+        "name": "topics.mgcanvas", "mimeType": "application/json", "buffer": json.dumps(seed).encode()})
+    expect(page.locator("#status")).to_contain_text("项目已打开")
+    result = page.evaluate("""async () => {
+       const baseRevision=(await mgCanvasTools.callTool("canvas_read",{detail:"status"})).structuredContent.revision;
+       const operations=["root","a","b"].map((topicId,i)=>({op:"configureInteraction",id:"map",topicId,
+         config:{version:1,kind:"hotspot",sourceTopic:topicId,command:"set",target:{id:"note"},field:"text",
+            value:topicId,settings:{order:i+1}}}));
+       return (await mgCanvasTools.callTool("canvas_edit",{operationId:"install",baseRevision,operations})).structuredContent;
+    }""")
+    assert result.get("ok"), result
+    panel = page.locator(".mi-panel[open]").last
+    page.locator("#tool-interactions").click()
+    panel.get_by_role("button", name="进入交互").click()
+    page.locator("#canvas").focus()
+    def note():
+        return page.evaluate("""async () => (await mgCanvasTools.callTool("canvas_read",
+          {detail:"full",ids:["note"]})).structuredContent.objects[0].object.label""")
+    for topic in ["root", "a", "b"]:
+        page.keyboard.press("Tab")
+        page.keyboard.press("Enter")
+        assert note() == topic, (topic, note())
+    page.locator(".mi-bar").get_by_role("button",name="控件列表").click()
+    panel.get_by_role("button",name="点击现有元素 · 任务甲").click()
+    assert note() == "a"
+    page.keyboard.press("Control+z")
+    assert note() == "b"
+    page.close()
+    print("OK three independent topic actions via keyboard and manager, one-step undo")
+
+
 def large_gantt(browser, url):
     page = browser.new_page(viewport={"width": 1280, "height": 860})
     errors = []
@@ -462,6 +503,8 @@ def large_gantt(browser, url):
     page.goto(url)
     topics = [{"id": "root", "text": "项目", "collapsed": True}]
     topics.extend({"id": f"row-{n}", "text": f"任务 {n:04}", "parentId": "root"} for n in range(1, 10000))
+    topics[1]["date"] = "2027-05-08"
+    topics[2].update(date="2027-05-01", work={"after": {"id": "map", "topicId": "row-1"}})
     seed = {"format": "mg-canvas.project", "version": 3, "id": "many", "objects": [
         {"id": "map", "kind": "mindmap", "origin": {"x": 100, "y": 200}, "layout": "right", "topics": topics},
     ]}
@@ -497,17 +540,26 @@ def large_gantt(browser, url):
     expect(panel.locator("output")).to_contain_text("超过 256")
     panel.get_by_role("button", name="取消").click()
     search = panel.get_by_placeholder("搜索任务、负责人、标签")
-    search.fill("任务 9999")
+    measure = "(node)=>{const t=performance.now();node.click();return performance.now()-t}"
+    dependency_ms = panel.get_by_role("button", name="检查依赖", exact=True).evaluate(measure)
+    expect(panel).to_contain_text("1 项需要顺延")
+    panel.get_by_role("button", name="确认顺延").click()
+    expect(panel.get_by_label("任务 0002 · 开始日")).to_have_value("2027-05-09")
+    panel.get_by_role("button", name="撤销").click()
+    expect(panel.get_by_label("任务 0002 · 开始日")).to_have_value("2027-05-01")
+    filter_ms = search.evaluate("""(el)=>{const t=performance.now();el.value="任务 9999";
+        el.dispatchEvent(new Event("input",{bubbles:true}));return performance.now()-t}""")
     expect(rows).to_have_count(1)
     last = panel.get_by_label("任务 9999 · 完成")
     expect(last).not_to_be_checked()
-    last.check()
+    change_ms = last.evaluate(measure)
     expect(last).to_be_checked()
     panel.get_by_role("button", name="撤销").click()
     expect(last).not_to_be_checked()
     assert not errors, errors
     page.close()
-    print("OK 10,000 tasks, at most 36 Gantt rows, bounded batch, search, edit and undo")
+    print("OK 10,000 tasks, 36 rows, bounded batch and undo. Sync ms",
+          dict(filter=round(filter_ms,2), edit=round(change_ms,2), dependencies=round(dependency_ms,2)))
 
 
 if __name__ == "__main__":
@@ -516,6 +568,7 @@ if __name__ == "__main__":
         launch_example(browser, url)
         forms(browser, url)
         form_drafts(browser, url)
+        independent_topics(browser, url)
         large_gantt(browser, url)
         demo(browser, url)
         check(browser, max((ROOT / "dist").glob("Canvas-*-Preview.html"), key=lambda f: f.stat().st_mtime).as_uri(), True)

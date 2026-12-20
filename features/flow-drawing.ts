@@ -70,7 +70,7 @@ export function compileFlowDrawing(input:FlowDrawingInput):FlowDrawingPlan{
   const lookup=new Map(nodes.map(n=>[n.id,n])),points=nodes.map(n=>n.at);
   for(const l of lines){
     const {from,to}=l;
-    if(from.kind!=="anchor"||to.kind!=="anchor")throw new Error("Flow drawing requires bound endpoints");
+    if(from.kind!=="anchor"||to.kind!=="anchor"||!from.portId||!to.portId)throw new Error("Flow drawing requires bound endpoints");
     const a=lookup.get(from.objectId)!,b=lookup.get(to.objectId)!;
     points.push(...anchoredFlowPath(portWorld(a,a.shape,from.portId),portWorld(b,b.shape,to.portId),l.routing,l.waypoints,from,to,id=>lookup.get(id),l));
   }

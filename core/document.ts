@@ -338,7 +338,22 @@ export function validateOrganization(input:RecordValue,base:ObjectVersion,add:Ad
   }
   if(schemaVersion!==9&&extended!==(schemaVersion===8))add("schemaVersion","混合分组、嵌套分组和工程锁定使用版本 8");
 }
-function validateStructure(input: unknown): readonly ValidationIssue[] {
+// Geometry revisions retain dictionary enumeration order, which can differ
+// from stacking order. Only reuse a verified match from an owned snapshot.
+const geometryKeys=new WeakMap<BoardDocument["objects"],readonly Id[]>();
+export function cloneForGeometry(doc:BoardDocument,updates:Iterable<BoardObject>){
+  const source=doc.objects,keys=geometryKeys.get(source)??Object.keys(source);
+  const copy:Record<Id,BoardObject>=Object.create(null);
+  for(let i=0;i<keys.length;i++){const key=keys[i];copy[key]=source[key];}
+  for(const item of updates){
+    if(!Object.hasOwn(copy,item.id))throw new Error("Geometry cannot insert objects");
+    copy[item.id]=item;
+  }
+  if(Object.isFrozen(source))geometryKeys.set(source,keys);
+  geometryKeys.set(copy,keys);
+  return Object.freeze(copy);
+}
+function validateStructure(input: unknown,owned=false): readonly ValidationIssue[] {
   const errors: ValidationIssue[] = [];
   const add = (path: string, message: string) => { errors.push({ path, message }); };
   if (!isRecord(input)) return [{ path: "$", message: "expected document object" }];
@@ -373,7 +388,8 @@ function validateStructure(input: unknown): readonly ValidationIssue[] {
   let inkSamples=0,pathVertices=0,hasCurves=false,hasTable=false,hasSection=false;
   const linked=input.schemaVersion===9;
   let interactions=0,scriptBytes=0,work=false;
-  for (const id of Object.keys(objects)) {
+  const keys=Object.keys(objects);
+  for (const id of keys) {
     const raw=objects[id];
     const path = "objects." + id;
     if (!ordered.has(id)) add(path, "object absent from order");
@@ -538,6 +554,8 @@ function validateStructure(input: unknown): readonly ValidationIssue[] {
     }
     if(lineParents.size)add("objects."+lineParents.keys().next().value,"cyclic connector binding");
   }
+  if(owned&&!errors.length&&keys.length>=1024&&keys.length===order.length&&keys.every((k,i)=>k===order[i]))
+    geometryKeys.set(objects as BoardDocument["objects"],order);
   return errors;
 }
 
@@ -634,7 +652,7 @@ export function assertDocument(input: unknown): asserts input is BoardDocument {
 }
 /** Load an owned snapshot (freshly parsed or cloned). Validate old data before converting it. */
 export function readDocument(input: unknown): ValidatedDocument {
-  const errors = validateStructure(input);
+  const errors = validateStructure(input,true);
   if (errors.length) throw new DocumentValidationError(errors);
   const doc = input as BoardDocument;
   let objects: Record<Id, BoardObject> | undefined;

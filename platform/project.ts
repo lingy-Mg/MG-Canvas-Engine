@@ -1,5 +1,5 @@
-import {isValidatedHistoryDocument} from "../core/history.ts";
-import { assertDocument, connectorHeads, connectorPatterns, freezeData, isBranchColors, isCard, isFlowLabelDirection, isMindBranchStructure, isRecord, isStructuredMindLayout, isTextAlign, objectById, readDocument, validElementNote, validFlowLabelSize } from "../core/document.ts";
+import {isValidatedHistoryDocument,readHistoryInput} from "../core/history.ts";
+import { assertDocument, connectorHeads, connectorPatterns, freezeData, isBranchColors, isCard, isFlowLabelDirection, isMindBranchStructure, isRecord, isStructuredMindLayout, isTextAlign, objectById, validElementNote, validFlowLabelSize } from "../core/document.ts";
 import type { BoardDocument, BoardObject, Connector, Id, MindBranchStructure, MindMap, StructuredMindLayout, TextObject, Topic, ValidatedDocument } from "../core/document.ts";
 import {calendarDay,validDateRange} from "../core/calendar-date.ts";
 import {isMindStructureData,isMindStructureOptions} from "../core/mind-structure.ts";
@@ -164,7 +164,7 @@ function objectIds(doc:BoardDocument,input:unknown,kind:"image"|"connector",erro
   return seen;
 }
 function readProjectDocument(input:unknown,uneditedIds:unknown=[],shadowlessIds:unknown=[],portCurveIds:unknown=[],autoFromIds:unknown=[],autoToIds:unknown=[],labelSizes?:unknown):BoardDocument{
-  const doc=readDocument(input);
+  const doc=readHistoryInput(input);
   const unedited=objectIds(doc,uneditedIds,"connector","工程中的连线编辑记录无效。");
   const shadowless=objectIds(doc,shadowlessIds,"image","工程中的图片阴影设置无效。");
   const portCurves=objectIds(doc,portCurveIds,"connector","工程中的端口曲线记录无效。");

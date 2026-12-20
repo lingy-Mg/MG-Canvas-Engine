@@ -56,14 +56,22 @@ export function boundedTextEdit(previous:string,next:string,budget:number):strin
   const patch=overflowEdit(previous,next,budget);
   return patch?next.slice(0,patch.start)+patch.text+next.slice(patch.end):next;
 }
+// Every code unit in this subset is one complete grapheme. A single mark,
+// surrogate, line break or joiner routes the whole run through Intl.Segmenter.
+const simpleRun=/^[\x20-\x7e\u3400-\u4dbf\u4e00-\u9fff\uff01-\uff60\u3001\u3002]*$/;
+function simpleAdvance(glyph:string,size:number){
+  return glyph.charCodeAt(0)>255?size:size*(" .,:;ilI".includes(glyph[0])?0.35:0.62);
+}
 function advance(glyph:string,size:number):number{
   const first=glyph.codePointAt(0)!;
   if(first>255||glyph.includes("\ufe0f")||glyph.includes("\u20e3"))return size;
-  return size*(" .,:;ilI".includes(glyph[0]) ? 0.35 : 0.62);
+  return simpleAdvance(glyph,size);
 }
 export function estimatedTextWidth(text:string,size:number):number{
   let width=0;
-  for(const {segment} of segmenter.segment(text))width+=advance(segment,size);
+  if(simpleRun.test(text)){
+    for(let i=0;i<text.length;i++)width+=simpleAdvance(text[i],size);
+  }else for(const {segment} of segmenter.segment(text))width+=advance(segment,size);
   return width;
 }
 export type MeasureWidth=(text:string)=>number;
@@ -116,7 +124,12 @@ export function textRows(input:string,width:number,fontSize:number,options:RowOp
   const rows:string[]=[],paragraphs=normalizeBreaks(input).split("\n");
   for(let i=0;i<paragraphs.length;i++){
     const paragraph=paragraphs[i],glyphs:string[]=[],offsets=[0],advances=[0];
-    for(const {index,segment} of segmenter.segment(paragraph)){
+    if(simpleRun.test(paragraph)){
+      for(let k=0;k<paragraph.length;k++){
+        glyphs.push(paragraph[k]);offsets.push(k+1);
+        if(!measure)advances.push(advances[k]+simpleAdvance(paragraph[k],fontSize));
+      }
+    }else for(const {index,segment} of segmenter.segment(paragraph)){
       glyphs.push(segment);offsets.push(index+segment.length);
       if(!measure)advances.push(advances.at(-1)!+advance(segment,fontSize));
     }

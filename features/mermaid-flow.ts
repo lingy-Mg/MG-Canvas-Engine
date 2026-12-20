@@ -125,7 +125,7 @@ export function parseMermaidFlow(source:string):CompactFlowGraph{
       if(p.take(";"))continue;
       if(!direction){
         const where=p.at(),head=/^(?:flowchart|graph)\b/.exec(line.slice(p.pos));
-        if(!head)p.error("以 flowchart TD 或 graph LR 等流程图声明开头");
+        if(!head)return p.error("以 flowchart TD 或 graph LR 等流程图声明开头");
         p.pos+=head[0].length;p.space();
         const dir=/^[A-Za-z]+/.exec(line.slice(p.pos));
         if(dir&&!flowDirections.some(d=>d===dir[0]))p.error("方向应为 TD、TB、BT、LR 或 RL");

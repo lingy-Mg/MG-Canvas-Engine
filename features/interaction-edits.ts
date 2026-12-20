@@ -3,7 +3,7 @@ import type {Field,Interaction,Reference,TaskRecord,Effect} from "../core/intera
 import type {Transaction} from "../core/history.ts";
 import {calendarDay,offsetCalendarDate,validDateRange} from "../core/calendar-date.ts";
 import {fields,validWork} from "../core/interactions.ts";
-import {enabled,commandKind,controlField,controlSource,readField,statusNames} from "./interaction-values.ts";
+import {enabled,gateValue,commandKind,controlField,controlSource,readField,statusNames} from "./interaction-values.ts";
 import type {Lookup} from "./interaction-values.ts";
 import {address} from "../core/binding-keys.ts";
 import {withTreeCell} from "./mindmap-table-data.ts";
@@ -220,7 +220,7 @@ export function effectWrite(effect:Effect,old:string,next:string,get?:Lookup,c?:
 }
 export function choices(get:Lookup,c:Interaction,gate?:string){
   const ref=c.aliases?.gate;
-  const active=gate??(ref&&(readField(get,ref,"value")??readField(get,ref,"status")??readField(get,ref,"text")));
+  const active=gate??(ref&&gateValue(get,ref));
   return (c.options??[]).filter((_,i)=>!c.settings?.match?.[i]||c.settings.match[i]===active);
 }
 export function controlWrites(get:Lookup,id:Id,input?:string,end?:string,gate?:string,c=get(id)?.interaction):Write[]{

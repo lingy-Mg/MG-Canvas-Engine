@@ -19,12 +19,13 @@ export function editInputs(host:Host,id:string,c:Interaction,submit:(writes:Writ
   const d=dialog(host,title(id),form?"":"mi-small");
   type InputReader=()=>Write[];
   const readers:InputReader[]=[];
-  const values=new Map<string,()=>string>(),refreshers:(()=>void)[]=[];
-  const refresh=()=>{for(const update of refreshers)update();};
-  d.body.addEventListener("input",refresh);
-  d.body.addEventListener("change",refresh);
+  const values=new Map<string,()=>string>(),refreshers=new Map<string,(()=>void)[]>();
+  function refresh(key?:string){
+    if(key){for(const fn of refreshers.get(key)??[])fn();return;}
+    for(const group of refreshers.values())for(const fn of group)fn();
+  }
   function render(reset=false){
-    values.clear();refreshers.length=0;
+    values.clear();refreshers.clear();
     readers.length=0;d.body.replaceChildren();d.message.textContent="";
     if(form)d.body.append(el("p","修改只在确认后一起写入。重置只修改本次草稿。"));
     for(const key of ids){
@@ -35,16 +36,23 @@ export function editInputs(host:Host,id:string,c:Interaction,submit:(writes:Writ
       const gate=()=>form&&a.aliases?.gate&&!a.aliases.gate.lost&&!a.aliases.gate.topicId&&a.aliases.gate.row===undefined?
         values.get(a.aliases.gate.id)?.():undefined;
       const allowed=()=>gate()!==undefined&&p?.when?gate()===p.when:enabled(get,key,a);
+      function onGate(fn:()=>void){
+        const id=a.aliases?.gate?.id??"";
+        let listeners=refreshers.get(id);
+        if(!listeners)refreshers.set(id,listeners=[]);
+        listeners.push(fn);
+      }
       let touched=reset;
       block.addEventListener("input",event=>{
-        if(!(event.target instanceof HTMLInputElement&&event.target.type==="search"))touched=true;
+        if(event.target instanceof HTMLInputElement&&event.target.type==="search")return;
+        touched=true;refresh(key);
       });
-      if(form&&p?.when)refreshers.push(()=>{block.hidden=!allowed();});
+      if(form&&p?.when)onGate(()=>{block.hidden=!allowed();});
       if(p?.help)block.append(el("p",p.help));
       let read:()=>string,last:(()=>string)|undefined;
       if(a.kind==="dates"){
         const start=input(value,"date"),end=input(reset?"":readField(get,ref,"endDate"),"date");
-        block.append(row(labelled(label+" · 开始日",start),labelled("结束日",end)),btn("设为里程碑",()=>{end.value="";touched=true;refresh();}));
+        block.append(row(labelled(label+" · 开始日",start),labelled("结束日",end)),btn("设为里程碑",()=>{end.value="";touched=true;refresh(key);}));
         read=()=>start.value;last=()=>end.value;
       }else if(a.kind==="checkbox"||a.kind==="switch"){
         const check=input("","checkbox");check.checked=value==="true";
@@ -53,8 +61,7 @@ export function editInputs(host:Host,id:string,c:Interaction,submit:(writes:Writ
         read=()=>String(check.checked);
       }else if(["radio","select","multi"].includes(a.kind)){
         const list=a.options??[];
-        const shown=(v:string)=>choices(get,a,gate()).includes(v);
-        const entries=list.map(k=>[k,p?.labels?.[a.options!.indexOf(k)]||(field==="status"?statusNames[k as keyof typeof statusNames]:undefined)||k]);
+        const entries=list.map((k,i)=>[k,p?.labels?.[i]||(field==="status"?statusNames[k as keyof typeof statusNames]:undefined)||k]);
         const search=input("","search","查找选项");
         if(list.length>6)block.append(search);
         if(a.kind==="select"){
@@ -70,7 +77,7 @@ export function editInputs(host:Host,id:string,c:Interaction,submit:(writes:Writ
               option.hidden=invalid||!option.text.includes(search.value);
             }
           };
-          search.oninput=filter;refreshers.push(filter);
+          search.oninput=filter;onGate(filter);
           block.append(labelled(label,select));read=()=>select.value;
         }else{
           block.append(el("strong",label));
@@ -87,12 +94,13 @@ export function editInputs(host:Host,id:string,c:Interaction,submit:(writes:Writ
               box.hidden=check.disabled||!text.includes(search.value);
             }
           };
-          search.oninput=filter;refreshers.push(filter);
+          search.oninput=filter;onGate(filter);
           if(a.kind==="multi")block.append(btn("全选",()=>{
-            for(const {check} of checks)check.checked=shown(check.value);
-            touched=true;refresh();
+            const shown=new Set(choices(get,a,gate()));
+            for(const {check} of checks)check.checked=shown.has(check.value);
+            touched=true;refresh(key);
           }));
-          block.append(btn("清空",()=>{checks.forEach(x=>x.check.checked=false);touched=true;refresh();}));
+          block.append(btn("清空",()=>{checks.forEach(x=>x.check.checked=false);touched=true;refresh(key);}));
           read=()=>checks.filter(x=>x.check.checked).map(x=>x.check.value).join("、");
         }
       }else{

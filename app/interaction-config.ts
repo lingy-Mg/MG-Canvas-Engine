@@ -137,7 +137,7 @@ export function configure(optionsIn:Options){
     el("small","自动脚本可读 event.old 和 event.value。试算时使用当前值，布尔值模拟切换。"),trial);
   const presetAction=el("select"),presets=labelled("常用动作",presetAction);
   const common:[string,string,Field,string][]=[
-    ["确认完成","complete","completed",""],["重新打开","reopen","completed",""],["开始工作","set","status","active"],
+    ["切换开关","toggle","value",""],["确认完成","complete","completed",""],["重新打开","reopen","completed",""],["开始工作","set","status","active"],
     ["标记阻塞","set","status","blocked"],["进度增加 10%","add","progress","10"],["延期一天","shift","date","1"],
     ["签收并写入文字","set","text","已签收"],["追加完成标记","append","text"," ✓"],["填充绿色","set","fill","#D9FBE6"],
     ["切换选项","cycle","value",""],["打开任务大纲","outline","text",""]];
@@ -163,10 +163,11 @@ export function configure(optionsIn:Options){
     if(!presets.hidden&&dest){
       presetAction.replaceChildren(new Option("按目标选择…",""));
       for(const [i,[title,cmd,key]] of common.entries())if(readField(lookup(doc),dest,key)!==undefined&&
-        (cmd!=="outline"||dest.topicId&&!dest.columnId)&&(cmd!=="cycle"||!!doc.objects[dest.id].interaction?.options))
+        (cmd!=="outline"||dest.topicId&&!dest.columnId)&&(cmd!=="toggle"||["checkbox","switch"].includes(doc.objects[dest.id].interaction?.kind??""))&&(cmd!=="cycle"||!!doc.objects[dest.id].interaction?.options))
         presetAction.add(new Option(title,String(i)));
     }
-    if(button&&["complete","reopen","toggle"].includes(command.value))field.value="completed";
+    if(button&&["complete","reopen","toggle"].includes(command.value))field.value=command.value==="toggle"&&dest&&
+      readField(lookup(doc),dest,"completed")===undefined?"value":"completed";
     if(k==="dates"||k==="gantt"||button&&["shift","milestone"].includes(command.value))field.value="date";
     if(button&&["cycle","reset"].includes(command.value))field.value="value";
     if(button&&["locate","child","gantt","outline","focus","filter"].includes(command.value))field.value="text";
@@ -236,7 +237,7 @@ export function configure(optionsIn:Options){
       if(!parameters||typeof parameters!=="object"||Array.isArray(parameters))throw new Error("参数应为 JSON 对象");
       if(ref?.lost)throw new Error("请重新指定失效的绑定目标");
       if(!ref&&button&&!isScript)throw new Error("请先选择操作目标");
-      if((kind==="gantt"||cmd==="gantt")&&[...(ref?[ref]:[]),...aliases.values()].some(t=>readField(lookup(doc),t,"date")===undefined))
+      if((kind==="gantt"||cmd==="gantt"||cmd==="filter")&&[...(ref?[ref]:[]),...aliases.values()].some(t=>readField(lookup(doc),t,"date")===undefined))
         throw new Error("甘特图只能引用脑图任务或独立任务");
       if(cmd==="focus"&&(!ref||!doc.objects[ref.id].interaction))throw new Error("请选择输入控件");
       if((cmd==="child"||cmd==="outline")&&(!ref?.topicId||ref.columnId))throw new Error("请选择父主题");
