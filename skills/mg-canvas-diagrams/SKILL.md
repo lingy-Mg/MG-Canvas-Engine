@@ -1,6 +1,6 @@
 ---
 name: mg-canvas-diagrams
-description: 用图个明白（Map It Out）创建、读取、修改和验收 .mgcanvas 工程或当前 Windows 画板。适用于 AI 制图、截图标注、流程与拓扑、思维导图、时间轴、矩阵、便签与公式、表格、GIF 动图、PDF 和办公附件预览、分组锁定、排列与导出、实时 MCP 截图、排版检查和预演修正。
+description: 用图个明白（Map It Out）创建、读取、修改和验收 .mgcanvas 工程或当前 Windows 画板。适用于 AI 制图、截图标注、流程与拓扑、思维导图、时间轴、矩阵、便签与公式、多表报告、单元格排版、GIF 动图、PDF 和办公附件预览、分组锁定、排列与导出、实时 MCP 截图、排版检查和预演修正。
 license: LicenseRef-MG-Canvas-NonCommercial-1.0
 ---
 
@@ -16,6 +16,7 @@ license: LicenseRef-MG-Canvas-NonCommercial-1.0
 
 | 用户意图 | 先做什么 | 按需展开 |
 | --- | --- | --- |
+| 多张表、检测报告、截图证据 | 用 `table` 创建可编辑表头和正文。`read 文件 --tables` 比对源数据，`audit 文件` 查裁字。按 `canvas_view.cells` 放大局部 | [报告与验收示例](references/reports.md) |
 | 设计综合画板、验收或修正遮挡 | 先定阅读顺序和间距。用 `canvas_snapshot` 看当前画面，`canvas_media` 查播放和分页，`canvas_audit` 找问题，`canvas_plan` 预演 | [设计和复查](references/review.md) · [自动复查脚本](examples/review-live.py) |
 | 看全板、查资料、找目标 | `read 文件` 看目录，`--notes` 查备注，`--assets` 查资源，`--layers` 看显式分组与保存锁。修改前用 `inspect` 取 ID 和修订 | [工程读写](references/project.md) |
 | 放 GIF、PDF、设计稿或办公文件 | 动图原件用 `addImageFile`，文件框用 `addAttachmentFile`。需要可编辑数据用 `table`。不要用截图代替原件 | [素材导入和验收](references/media-groups.md) · [示例](examples/media-ops.json) |

@@ -1,4 +1,5 @@
-import {MAX_CELL_TEXT} from "../core/table.ts";
+import {MAX_CELL_TEXT,MAX_TABLE_AXIS} from "../core/table.ts";
+import {textFamilies} from "../core/text-style.ts";
 import {MIND_LAYOUTS,MAX_ELEMENT_NOTE} from "../core/document.ts";
 import {MAX_CARD_TEXT} from "../core/card.ts";
 import {drawingShapes,flowDirections} from "../features/flow-drawing-model.ts";
@@ -53,6 +54,14 @@ const nativeObject:ToolSchema={type:"object",required:["id","kind"],properties:{
   description:"Complete native object. Inspect a similar object with detail:full. Supply a fresh id and preserve required geometry and references."};
 const assetFields={assetId:stableId,base64:{type:"string",description:"Original Base64 without data URL prefix. Desktop arguments are limited to 1 MiB. Use disk file operations for large inputs."}};
 const objectIds:ToolSchema={type:"array",items:stableId,minItems:1,uniqueItems:true};
+const cellStyle=schemaObject({
+  fontFamily:choice(...textFamilies),fontSize:{type:"number",minimum:6,maximum:160},
+  fontWeight:{type:"integer",description:"400, 500, 600 or 700"},align:choice("left","center","right"),
+  color:{type:"string",pattern:"^(auto|#[0-9a-fA-F]{6})$"},background:{type:"string",pattern:"^(transparent|#[0-9a-fA-F]{6})$"},
+  italic:{type:"boolean"},strike:{type:"boolean"},underline:{type:"boolean"},
+});
+const tableCell:ToolSchema={...schemaObject({text:text(MAX_CELL_TEXT),style:cellStyle},["text"]),
+  type:["string","object"],maxLength:MAX_CELL_TEXT,description:"String or {text,style}. Per-cell style overrides header and table style."};
 const editOperation:ToolSchema={oneOf:[
   op("create",{value:nativeObject},["value"]),
   op("addImage",{...assetFields,value:{...nativeObject,description:"Native image or ordinary shape, with matching assetId. Preserve original animated bytes."}},["assetId","base64","value"]),
@@ -71,6 +80,15 @@ const editOperation:ToolSchema={oneOf:[
   op("addDownstream",{id:stableId,nodeId:stableId,connectorId:stableId,group},["id"]),
   op("order",{ids:{type:"array",items:stableId,uniqueItems:true,description:"All object IDs in bottom-to-top order."}},["ids"]),
   op("theme",{theme:{type:"string",minLength:1}},["theme"]),
+  op("table",{id:stableId,x:integer,y:integer,width:size,
+    cells:{type:"array",minItems:1,maxItems:MAX_TABLE_AXIS,description:"Native table. Equal row lengths, 10000 cells total. Rows grow to fit.",
+      items:{type:"array",minItems:1,maxItems:MAX_TABLE_AXIS,items:tableCell}},
+    style:cellStyle,headerStyle:{...cellStyle,description:"Style the first supplied row. No separate header shapes."},
+    minRowHeight:{...size,description:"Minimum row height before wrapping, default 32."},
+    rowHeights:{type:"array",minItems:1,maxItems:MAX_TABLE_AXIS,items:size,description:"Instead of minRowHeight, set a minimum per row including the header."},
+    columnWeights:{type:"array",minItems:1,maxItems:MAX_TABLE_AXIS,items:{type:"number"},description:"Positive proportions, one per column."}},
+    ["id","x","y","width","cells"]),
+  op("fitTableRows",{id:{...stableId,description:"Grow existing rows to fit wrapped cell text. Check for collisions below."},group},["id"]),
   op("card",{id:stableId,x:integer,y:integer,kind:choice("sticky","markdown"),text:{...text(MAX_CARD_TEXT),
     description:"Literal sticky text (including URLs) or Markdown with optional LaTeX. Height fits content."},
     width:{...size,minimum:84,description:"World width. Minimum 84 for sticky, 160 for markdown."},
@@ -114,6 +132,8 @@ const reviewFields={
   zoom:{type:"number",minimum:0.01,maximum:100,description:"Readability zoom, defaults to current viewport zoom."},
   limit:{type:"integer",minimum:1,maximum:100,description:"Maximum issues to return. Default 40."},
 };
+const auditFields={...revision,...reviewFields,offset:index};
+export const diskAuditSchema=schemaObject({...auditFields,detail:{const:"audit"}},["detail"]);
 const operations={type:"array",minItems:1,maxItems:1000,items:editOperation} satisfies ToolSchema;
 export const canvasToolDefinitions=[
   {name:"canvas_read",description:"Use detail:outline for a board directory or Markdown tree. Set map and optional branch by exact title or ID, depth relative to that root, includeIds for editing. Default map depth is one, branch depth is unlimited. Page using nextOffset and baseRevision. Use detail:context to search topics (effective completed, date, hasNote), endpoints or cells; full returns up to ten native objects.",
@@ -125,15 +145,17 @@ export const canvasToolDefinitions=[
     inputSchema:schemaObject({...write,graph,mermaid:text(100000),origin:point},["baseRevision","operationId"])},
   {name:"canvas_history",description:"Undo or redo one accessible edit in the open board's shared history. Retry with the original request ID and revision.",
     inputSchema:schemaObject({...write,action:choice("undo","redo")},["baseRevision","operationId","action"])},
-  {name:"canvas_view",description:"Fit the board or selected ids clear of the visible toolbars. Locate centers ids at the current zoom. Returns actual CSS viewport, toolbar rectangles, final zoom and screen font sizes for ids or measureIds. Only moves the camera.",
-    inputSchema:schemaObject({...revision,action:choice("fit","locate"),ids,measureIds:ids},["action"])},
-  {name:"canvas_snapshot",description:"Capture the painted viewport after a frame, including currently displayed animation and file pages. Canvas pixels only. No desktop, menus or DOM controls. Fit or locate first. MCP returns an image block.",
+  {name:"canvas_view",description:"Fit the board, selected ids or a cell range of one native table clear of the visible toolbars. Locate centers ids at the current zoom. Returns actual CSS viewport, toolbar rectangles, final zoom and screen font sizes for ids or measureIds. Only moves the camera.",
+    inputSchema:schemaObject({...revision,action:choice("fit","locate"),ids,measureIds:ids,
+      cells:{...schemaObject({row:index,col:index,endRow:index,endCol:index},["row","col"]),
+        description:"Use with ids:[tableId] and no measureIds. Zero-based inclusive corners. Omit endRow/endCol for a single cell. No selection change."}},["action"])},
+  {name:"canvas_snapshot",description:"Capture the painted viewport after a frame, including currently displayed animation and file pages. Canvas pixels only. No desktop, menus or DOM controls. Overview zoom can omit small text. Use canvas_view with ids and optional cells before inspecting tables. MCP returns an image block.",
     inputSchema:schemaObject({...revision,maxEdge:{type:"integer",minimum:128,maximum:2048},
       region:{...schemaObject({x:index,y:index,width:size,height:size},["x","y","width","height"]),description:"Optional rectangle inside the current canvas in CSS pixels."}}),annotations:{readOnlyHint:true}},
   {name:"canvas_media",description:"Read live animation frame, playback state, file decoder status and current page. Does not activate readers or change playback. Page with nextOffset and baseRevision.",
     inputSchema:schemaObject({...revision,ids,offset:index,limit:{type:"integer",minimum:1,maximum:100}}),annotations:{readOnlyHint:true}},
-  {name:"canvas_audit",description:"Check visible board objects for overlap, close spacing, text overflow, small type and compact preview frames. IDs focus the review but include collisions with neighbors. Heuristics, not visual proof. Optionally include media and group summaries.",
-    inputSchema:schemaObject({...revision,...reviewFields,includeMedia:{type:"boolean"},includeGroups:{type:"boolean"}}),annotations:{readOnlyHint:true}},
+  {name:"canvas_audit",description:"Check visible board objects for overlap, close spacing, text overflow, small type and compact preview frames. IDs focus the review but include collisions with neighbors. Text overflow and collisions first. Page with nextOffset and baseRevision. Confirm visually. Optionally include media and group summaries.",
+    inputSchema:schemaObject({...auditFields,includeMedia:{type:"boolean"},includeGroups:{type:"boolean"}}),annotations:{readOnlyHint:true}},
   {name:"canvas_plan",description:"Dry-run canvas_edit on an isolated copy with current locks. Supply operations OR repairIds for conservative layout suggestions. Compare before/after and review unresolved issues. Never commits. Submit approved operations separately via canvas_edit with the original revision and a new operationId.",
     inputSchema:schemaObject({...revision,...reviewFields,operations,repairIds:{...ids,description:"Explicit movable IDs. Suggest translations or larger frames only. No automatic unlock or deletion."}},["baseRevision"]),annotations:{readOnlyHint:true}},
 ] satisfies {name:string;description:string;inputSchema:ToolSchema;annotations?:{readOnlyHint:boolean}}[];

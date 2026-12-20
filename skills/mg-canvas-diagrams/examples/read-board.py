@@ -1,6 +1,7 @@
 """Print a board directory, a Markdown topic tree, element notes, or an asset inventory."""
 
 import argparse
+import json
 from collections import Counter, defaultdict
 from heapq import nlargest
 from itertools import islice
@@ -172,6 +173,7 @@ def main():
     parser.add_argument("file", type=Path)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--map", help="Map object ID or exact root title")
+    mode.add_argument("--tables", action="store_true", help="JSON matrices of exact native table text in layer order. Page by table.")
     mode.add_argument("--assets", action="store_true", help="List media metadata and references")
     mode.add_argument("--layers", action="store_true", help="Direct group membership then layers bottom to top with saved locks")
     mode.add_argument("--asset", help="Export one resource by ID, using --out")
@@ -204,6 +206,16 @@ def main():
             objects = document["objects"]
             if isinstance(objects, dict):
                 objects = [objects[key] for key in document["order"]]
+            if args.tables:
+                tables = [item for item in objects if item["kind"] == "table"]
+                page = tables[args.offset:args.offset + args.limit]
+                values = {item["id"]: [[cell if isinstance(cell, str) else cell["text"] for cell in row]
+                                       for row in item["cells"]] for item in page}
+                end = args.offset + len(page)
+                print(json.dumps({"boardId": document["id"], "tables": values, "total": len(tables),
+                                  "offset": args.offset, "nextOffset": end if end < len(tables) else None},
+                                 ensure_ascii=False))
+                return
             if args.assets:
                 if not document.get("assets"):
                     print("没有图片或附件。")

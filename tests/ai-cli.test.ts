@@ -30,6 +30,23 @@ function run(args:string[],expected=0,input?:object) {
 const update=(label:string)=>({op:"update",id:"flow-submit",fields:{label}});
 const topic=(text:string)=>({op:"topic",id:"mind-booking",topicId:"topic-root",fields:{text}});
 const batch=(revision:string,operations:unknown[],operationId="first")=>({baseRevision:revision,operationId,operations});
+test("disk audit is read-only, catches wrapped cells and checks revisions across repairs",t=>{
+  const file=join(temp(t),"report.mgcanvas"),start=run(["new","--out",file]);
+  const table={op:"table",id:"items",width:480,x:0,y:0,cells:[["编号","复现条件"],["TV","焦点"]],columnWeights:[1,3]};
+  const edit={op:"cell",id:"items",row:1,col:1,text:"第一行\n第二行\n第三行"};
+  const written=run(["apply","--file",file,"--batch","-"],0,batch(start.revision,[table,edit]));
+  const args=["audit","--file",file,"--gap","0","--id","items","--zoom","1","--min-font-px","12"];
+  const bytes=readFileSync(file);
+  const review=run([...args,"--rev",written.revision]);
+  assert.deepEqual(review.counts,{TEXT_OVERFLOW:1});
+  assert.deepEqual(review.issues[0].cell,{row:1,col:1});
+  assert.deepEqual(readFileSync(file),bytes);
+  run(["apply","--file",file,"--batch","-"],0,batch(review.revision,[{op:"fitTableRows",id:"items"}]));
+  assert.equal(run([...args,"--rev",written.revision],3).code,"STALE");
+  assert.equal(run(args).total,0);
+  assert.equal(run([...args,"--offset","-1"],2).code,"INVALID");
+});
+
 test("disk commands build a mixed board from Markdown and Mermaid and keep a failed edit atomic",t=>{
   const file=join(temp(t),"mixed.mgcanvas"),start=run(["new","--out",file]);
   const ops=[{op:"mindmap",id:"ideas",x:0,y:0,markdown:"# 交付\n\n- 编制\n  - 验收"},

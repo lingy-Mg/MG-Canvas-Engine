@@ -15,6 +15,7 @@ import {minimumCardWidth,newCard} from "./card-content.ts";
 import {planCanvasFlow} from "./canvas-flow-plan.ts";
 import {CommandError} from "./command-error.ts";
 export {CommandError} from "./command-error.ts";
+import {fitTableRows,reportTable} from "./report-table.ts";
 import { MAX_CELL_TEXT } from "../core/table.ts";
 import { cellRange, changeCells, withinTable } from "./table.ts";
 import { planDownstream } from "./flow-keyboard.ts";
@@ -67,7 +68,7 @@ const structureFields = {
   addDownstream:["id","nodeId","connectorId","group"],
 };
 type StructureOperation = keyof typeof structureFields;
-type OperationResult = {index:number;op:StructureOperation|"arrange"|"mindmap"|"flowchart"|"card"|"transformGroup"} & Record<string,unknown>;
+type OperationResult = {index:number;op:StructureOperation|"arrange"|"mindmap"|"flowchart"|"card"|"table"|"fitTableRows"|"transformGroup"} & Record<string,unknown>;
 function newId(value:unknown,prefix:string,exists:(id:string)=>boolean):string {
   if(value!==undefined){
     if(!isId(value))reject("INVALID","Invalid new " + prefix + " ID");
@@ -160,6 +161,12 @@ export const contentOperationDetails={
     example:{op:"setLocked",ids:["reference"],locked:true}},
   groups:{required:["members"],limits:"Replace all groups. Each row contains at least two objects or subgroups. A member has at most one parent. Bound lines are implicit. Sections stay separate.",
     example:{op:"groups",members:{pair:["reference","picture"]}}},
+  table:{required:["id","x","y","width","cells"],optional:["columnWeights","minRowHeight","rowHeights","style","headerStyle"],
+    limits:"Native editable table. Rectangular cells of strings or {text,style}. Up to 256 per axis, 10000 cells. Positive relative columnWeights. Rows grow to fit. Choose minRowHeight (default 32) or rowHeights (per-row minimums including header). First row uses headerStyle, cell style wins. Use background/color (#RRGGBB), align, fontSize (6-160), fontWeight (400/500/600/700).",
+    example:{op:"table",id:"report",x:0,y:0,width:560,columnWeights:[1,3],minRowHeight:40,style:{fontSize:16},
+      headerStyle:{background:"#17324D",color:"#FFFFFF",fontWeight:700},cells:[["编号","复现条件"],["M01","手机 · 默认字号"]]}},
+  fitTableRows:{required:["id"],optional:["group"],limits:"Grow rows to fit current content. Preserve widths and styles. Preview with canvas_plan to check neighbors.",
+    example:{op:"fitTableRows",id:"report"}},
   card:{required:["id","kind","x","y","text"],optional:["width","fill"],kind:["sticky","markdown"],
     limits:"Top-left integer world coordinates. Width >= 84 for sticky or 160 for markdown. Height fits content. Use #RRGGBB or transparent (sticky only).",
     example:{op:"card",id:"reference",kind:"sticky",x:0,y:0,fill:"transparent",text:"https://example.org"}},
@@ -169,6 +176,8 @@ export const contentOperationDetails={
 };
 export const operationFields = {
   ...structureFields,
+  table:[...contentOperationDetails.table.required,...contentOperationDetails.table.optional],
+  fitTableRows:["id","group"],
   card:[...contentOperationDetails.card.required,...contentOperationDetails.card.optional],
   mindmap:["id","x","y","markdown","rootId","layout"],
   flowchart:["origin","mermaid","graph"],
@@ -255,7 +264,7 @@ function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boole
     const op = record(raw), name = string(op.op, "op") as keyof typeof operationFields;
     if (!Object.hasOwn(operationFields, name)) reject("INVALID", "Unknown operation: " + name);
     keys(op, ["op", ...operationFields[name]]);
-    if(["update","remove","topic","cell","moveTopic"].includes(name)||Object.hasOwn(structureFields,name)){
+    if(["update","remove","topic","cell","fitTableRows","moveTopic"].includes(name)||Object.hasOwn(structureFields,name)){
       const group=flowGroupOf(pendingGroups?stagedDocument():staged.doc,string(op.id,"object ID"));
       if(group!==op.group)reject("CONFLICT","Member edits require the current group ID: "+(group??"(none)"));
     }
@@ -306,6 +315,14 @@ function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boole
       const ids=group===undefined?selectedObjectIds(doc,op).ids:groupUnit(doc,group),next=new Set(doc.layerLocks?.ids);
       for(const id of ids)if(op.locked)next.add(id);else next.delete(id);
       patches.push({op:"setLocks",ids:[...next]});return;
+    }
+    if(name==="table"){
+      const id=newId(string(op.id,"table ID"),"table",key=>objects.has(key)||Object.hasOwn(doc.assets,key)||
+        assets.some(asset=>asset.meta.id===key)||Object.hasOwn(doc.flowGroups?.members??{},key));
+      const table=reportTable(id,op);
+      put(table);
+      results.push({index,op:name,id,width:table.width,height:table.height,rows:table.cells.length,cols:table.cells[0].length});
+      return;
     }
     if(name==="card"){
       const {kind,x,y,width,fill,text}=op;
@@ -418,6 +435,16 @@ function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boole
       }
       const asset=objectAssetId(current);if(asset)released.add(asset);
       objects.delete(id); patches.push({op:"removeObject", id}); return;
+    }
+    if(name==="fitTableRows"){
+      if(current.kind!=="table")reject("INVALID","Expected a table: "+id);
+      // Validate any earlier raw cell or geometry changes before measuring them.
+      const table=stagedDocument().objects[id];
+      if(table.kind!=="table")reject("INVALID","Expected a table: "+id);
+      const next=fitTableRows(table);
+      if(next!==table)put(next);
+      results.push({index,op:name,id,width:next.width,height:next.height,previousHeight:table.height});
+      return;
     }
     if (name === "cell") {
       const {row,col,text}=op;

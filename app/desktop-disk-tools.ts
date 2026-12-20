@@ -9,7 +9,8 @@ import {diskOperations,diskOperationDetails,readAssetOperations} from "../platfo
 import {EditorSession} from "../session/editor.ts";
 import {encodeProject} from "../platform/project.ts";
 import {encodeProjectArchive,isProjectArchive,readProjectInput,readProjectStructure} from "../platform/project-archive.ts";
-import {diskReadSchema} from "../platform/canvas-tools.ts";
+import {auditDocument} from "../features/canvas-audit.ts";
+import {diskAuditSchema,diskReadSchema} from "../platform/canvas-tools.ts";
 import {validateToolInput} from "../platform/canvas-tool-input.ts";
 
 const projectCapabilities={
@@ -35,7 +36,7 @@ export async function runDiskTool(command:string,options:Record<string,unknown>,
   readAssetFile?: (index:number)=>Promise<Uint8Array>):Promise<{report:Record<string,unknown>;output?:Blob}>{
   const args=options.arguments??{};
   if(!isRecord(args))reject("INVALID","Expected an argument object");
-  if(command==="tools")return {report:{operations:diskOperations,read:diskReadSchema,
+  if(command==="tools")return {report:{operations:diskOperations,read:diskReadSchema,audit:diskAuditSchema,
     operationDetails:diskOperationDetails,project:projectCapabilities,png:{region:true}}};
   if(command==="new"){
     const id=args.id??"board-"+crypto.randomUUID();
@@ -44,10 +45,11 @@ export async function runDiskTool(command:string,options:Record<string,unknown>,
     return {report:{documentId:id},output:await encodeProjectArchive(document,new AssetVault())};
   }
   if(command==="read"){
-    validateToolInput(diskReadSchema,args);
+    validateToolInput(args.detail==="audit"?diskAuditSchema:diskReadSchema,args);
     const outline=args.detail===undefined||args.detail==="outline";
     if(!outline&&["map","branch","depth","includeIds"].some(key=>Object.hasOwn(args,key)))reject("INVALID","Use detail:outline for outline options");
     const {document,title,fileName}=await readProjectStructure(input);
+    if(args.detail==="audit")return {report:auditDocument(document,args)};
     if(args.detail==="full"){
       if(!Array.isArray(args.ids)||args.ids.length>10||args.kind||args.query!==undefined||args.offset!==undefined||args.limit!==undefined)
         reject("INVALID","Full disk reads require 1–10 object IDs");

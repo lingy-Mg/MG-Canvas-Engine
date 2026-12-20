@@ -72,8 +72,10 @@ def review(opts):
         if ops:
             trial = tool("canvas_plan", baseRevision=rev, operations=ops, **criteria)
             result["predicted"] = trial["after"]
-            safe = (all(o["op"] == "update" and o["id"] in opts.repair_id and
-                        set(o["fields"]) <= {"at", "origin", "height", "width"} for o in ops)
+            safe = (all(o["id"] in opts.repair_id and
+                        (o == {"op": "fitTableRows", "id": o["id"]} or
+                         o["op"] == "update" and set(o["fields"]) <= {"at", "origin", "height", "width"})
+                        for o in ops)
                     and safe_improvement(trial["before"], trial["after"]))
             result["improves"] = safe
             if opts.apply and safe:

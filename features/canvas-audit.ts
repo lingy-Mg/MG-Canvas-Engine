@@ -2,9 +2,10 @@ import {objectById,type BoardObject,type Id} from "../core/document.ts";
 import {incidentConnectorIds} from "../core/connection-index.ts";
 import {flowGroupOf} from "../core/flow-groups.ts";
 import {boxBounds,type Rect} from "../core/geometry.ts";
-import type {SceneProjection} from "../scene/projector.ts";
+import {SceneProjection} from "../scene/projector.ts";
 import type {DrawGroup} from "../scene/board.ts";
-import type {EditorSession} from "../session/editor.ts";
+import {EditorSession} from "../session/editor.ts";
+import type {BoardDocument} from "../core/document.ts";
 import {CommandError} from "./command-error.ts";
 import {fileFrame,filePreview,previewFormat} from "./file-preview.ts";
 import {textRows} from "./text-layout.ts";
@@ -34,7 +35,7 @@ function inspectContent(item:BoardObject,g:DrawGroup,zoom:number,minFontPx:numbe
       smallest=Math.min(smallest,p.fontSize);
       const height=Math.ceil(p.lines.length*p.fontSize*1.4);
       if(p.clip&&height>p.box.height+1)emit({...base,code:"TEXT_OVERFLOW",cell:p.cell,
-        ...(!p.cell?{requiredHeight:height}:{}),hint:p.cell?"Increase this row's height or adjust the column width.":"Increase the fixed text height."});
+        ...(!p.cell?{requiredHeight:height}:{}),hint:p.cell?"Preview fitTableRows for this table, then check the objects below it.":"Increase the fixed text height."});
     }
     if(p.kind==="nodeLabel"&&p.text){
       smallest=Math.min(smallest,p.fontSize);
@@ -50,14 +51,10 @@ function inspectContent(item:BoardObject,g:DrawGroup,zoom:number,minFontPx:numbe
 
 /** Inspect painted bounds. Title plates, empty backdrops, freehand marks and wires are not content obstacles.
  * Mind maps have large empty spaces, so use individual topic boxes in the narrow phase. */
-export function auditCanvas(editor:EditorSession,scene:SceneProjection,options:ReviewOptions={}){
-  const {minGap=12,minFontPx=12,zoom=editor.camera.zoom,limit=40}=options;
+function scanCanvas(editor:EditorSession,scene:SceneProjection,options:ReviewOptions,emit:(issue:Finding)=>void){
+  const {minGap=12,minFontPx=12,zoom=editor.camera.zoom}=options;
   const focus=options.ids&&new Set(options.ids);
-  const doc=editor.doc,issues:Finding[]=[],counts:Record<string,number>={};
-  const emit=(issue:Finding)=>{
-    counts[issue.code]=(counts[issue.code]??0)+1;
-    if(issues.length<limit)issues.push(issue);
-  };
+  const doc=editor.doc;
   let scanned=0,comparisons=0,incomplete=false;
   const boxes=new Map<Id,Rect[]>();
   const parts=(g:DrawGroup)=>{
@@ -91,14 +88,44 @@ export function auditCanvas(editor:EditorSession,scene:SceneProjection,options:R
         hint:"Check intentional layering. Preview a repair for the movable object only."});
     }
   }
+  return {scanned,zoom,minGap,minFontPx,incomplete};
+}
+
+// Dense layouts often have many adjoining cells or captions. Never let early spacing hints
+// displace later clipping errors. Keep at most one page per category, even at a large offset.
+const priority:Finding["code"][]=["TEXT_OVERFLOW","OVERLAP","COMPACT_PREVIEW","SMALL_TEXT","TIGHT_GAP"];
+export function auditCanvas(editor:EditorSession,scene:SceneProjection,options:ReviewOptions&{offset?:number}={}){
+  const {limit=40,offset=0}=options,counts:Record<string,number>={};
+  const pages=new Map<Finding["code"],Finding[]>(priority.map(code=>[code,[]]));
+  const skip:Record<string,number>={};
+  if(offset){
+    const totals:Record<string,number>={};
+    scanCanvas(editor,scene,options,({code})=>{totals[code]=(totals[code]??0)+1;});
+    let left=offset;
+    for(const code of priority){
+      skip[code]=Math.min(left,totals[code]??0);
+      left-=skip[code];
+    }
+  }
+  const scan=scanCanvas(editor,scene,options,issue=>{
+    const code=issue.code,page=pages.get(code)!;
+    counts[code]=(counts[code]??0)+1;
+    if(counts[code]>(skip[code]??0)&&page.length<limit)page.push(issue);
+  });
   const total=Object.values(counts).reduce((a,b)=>a+b,0);
-  return {scanned,zoom,minGap,minFontPx,counts,total,issues,truncated:total>issues.length,incomplete};
+  const issues=priority.flatMap(code=>pages.get(code)!).slice(0,limit);
+  return {...scan,counts,total,issues,truncated:total>issues.length,offset,nextOffset:offset+issues.length<total?offset+issues.length:null};
+}
+
+export function auditDocument(doc:BoardDocument,options:ReviewOptions&{offset?:number}){
+  const editor=new EditorSession(doc,{offset:{x:0,y:0},zoom:1});
+  return {boardId:doc.id,...auditCanvas(editor,new SceneProjection(doc),options)};
 }
 
 type Review=ReturnType<typeof auditCanvas>;
 /** Only suggest changes to explicitly named, independent objects. A new position must clear every content obstacle. */
 export function proposeRepairs(editor:EditorSession,scene:SceneProjection,ids:readonly Id[],report:Review){
-  const operations:{op:"update";id:string;fields:Record<string,unknown>}[]=[],skipped:{id:string;reason:string}[]=[];
+  const operations:({op:"update";id:string;fields:Record<string,unknown>}|{op:"fitTableRows";id:string})[]=[],skipped:{id:string;reason:string}[]=[];
   const gap=report.minGap,doc=editor.doc;
   const reserved=new Map<Id,Rect>();
   for(const id of ids){
@@ -112,6 +139,9 @@ export function proposeRepairs(editor:EditorSession,scene:SceneProjection,ids:re
     if(report.incomplete){skip("INCOMPLETE_REVIEW");continue;}
     const hits=report.issues.filter(f=>f.ids.includes(id));
     if(!hits.length){skip(report.truncated?"REVIEW_LIMIT":"NO_FINDING");continue;}
+    if(item.kind==="table"&&hits.some(f=>f.code==="TEXT_OVERFLOW")){
+      operations.push({op:"fitTableRows",id});continue;
+    }
     const fields:Record<string,unknown>={};
     const {min,max}=group.bounds;
     const end={...max};

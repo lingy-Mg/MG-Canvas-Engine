@@ -458,6 +458,18 @@ node scripts/mgcanvas.mjs png --file $board --id flow-submit --scale 2 --out "$o
 3. 在会话内用 `edit-state` 检查草稿和目标保护状态。给批次新的 `operationId`，用捕获时的 `revision` 作为 `baseRevision`。成功后重新拍图并保存或导出。返回 `STALE` 时，基于新快照重新识别和判断。响应丢失时先查原操作 ID 的 `receipt`。
 4. 实时协作前，由用户启动回环桥接、打开授权页面。遇到未提交草稿，由页面用户提交或取消。已有磁盘工程的识图、编辑、复核、导出和打包均可独立运行。
 
+## 多表报告
+
+用 `mgcanvas.py tools --op table` 查看字段和操作示例。新建用 `table`，修改用 `cell`。批量改字后追加 `fitTableRows`，按当前列宽和换行只增高不足的行。表格可直接用二维字符串或带 `text,style` 的单元格。表头填在首行，`headerStyle` 覆盖表级样式，格内样式优先。`columnWeights` 是列宽比例，`rowHeights` 是各行最低高度，与统一的 `minRowHeight` 二选一。回执的 `height` 为实际总高度。底层保存原生表格，无新工程格式。详见[可直接运行的示例](../skills/mg-canvas-diagrams/references/reports.md)。
+
+```powershell
+python -X utf8 $tool --repo . read 报告.mgcanvas --tables
+python -X utf8 $tool --repo . audit 报告.mgcanvas --zoom 1 --gap 0
+node scripts/mgcanvas.mjs audit --file 报告.mgcanvas --id issues --gap 12 --min-font-px 12
+```
+
+`read --tables` 只读工程，按表分页给出完整文字矩阵，不含资源、颜色或修订。`audit` 与实时 `canvas_audit` 复用同一检查逻辑。检查的是已保存对象，默认倍率 1，Node 无工作台字体时使用估算。`--id` 可重复（直接 Node 命令用逗号分隔），`--limit` 默认 40、最多 100，按 `nextOffset` 给 `--offset`，带 `--rev` 固定磁盘版本。改动后重新检查，不能跨修订拼接报告。桌面 CLI 用 `read --file 路径 --stdin`，输入 `{"detail":"audit","zoom":1,"minGap":12,"minFontPx":12}`。查 `disk-tools.audit` 或技能 `tools` 的 `audit` 确认支持。实时窗口见[按单元格放大](Desktop-MCP.md#长表和局部复查)。
+
 ## 分组与工程锁定
 
 `mgcanvas.py read 文件 --layers` 用 Python 查看显式分组与自底向上的图层。操作前用 `inspect 文件 --kind group` 或 `canvas_read {"detail":"context","kind":"group"}` 取修订。`members` 包含直接对象和子组，`objectIds` 递归展开对象和组内绑定线，`lockedIds` 列出已保存锁定的成员。查询单个组可传组 ID 给实时 `ids`。继续分页要保持修订。

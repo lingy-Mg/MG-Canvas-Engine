@@ -103,6 +103,89 @@ test("audit reports clipped text, small type, preview eligibility and insufficie
   await b.call("canvas_audit",{ids:["absent"]},"NOT_FOUND");
 });
 
+test("report tables fit styled cells, preserve existing space, and preview repairs without changing history",async()=>{
+  const b=board(),op={op:"table",id:"grid",x:15,y:5,width:380,columnWeights:[1,3],rowHeights:[60,32],
+    style:{align:"left",fontSize:16},headerStyle:{background:"#17324D",color:"#FFFFFF",fontWeight:700},
+    cells:[["编号",{text:"复现条件",style:{align:"center"}}],["M01","第一行\n第二行\n第三行"]]};
+  const create=await b.call("canvas_edit",batch(b.revision(),"seed",[op]));
+  const grid=b.editor.doc.objects.grid;
+  assert.ok(grid.kind==="table");
+  assert.deepEqual(grid.columnWeights,[1,3]);
+  assert.deepEqual(grid.rowWeights,[60,76]);
+  assert.deepEqual(grid.cells[0][1].style,{...op.headerStyle,align:"center"});
+  assert.equal((create.results as {height:number}[])[0].height,136);
+  assert.equal((await b.call("canvas_audit")).total,0);
+  const cell={op:"cell",id:"grid",row:1,col:1,text:"一\n二\n三\n四\n五"};
+  await b.call("canvas_edit",batch(b.revision(),"clip",[cell]));
+  const baseRevision=b.revision(),history=b.editor.history;
+  const repair=await b.call("canvas_plan",{baseRevision,repairIds:["grid"]});
+  assert.deepEqual(repair.operations,[{op:"fitTableRows",id:"grid"}]);
+  assert.equal((repair.after as {total:number}).total,0);
+  assert.equal(b.editor.history,history);
+  const resized=await b.call("canvas_edit",batch(baseRevision,"fix",repair.operations as object[]));
+  assert.equal((resized.results as {height:number}[])[0].height,180);
+  const noop=await b.call("canvas_edit",batch(b.revision(),"again",repair.operations as object[]));
+  assert.equal(noop.changed,false);
+  b.editor.undo();
+  assert.equal((await b.call("canvas_audit")).total,1);
+  const failed=await b.call("canvas_edit",batch(b.revision(),"bad",[node("lost"),{...op,id:"invalid",cells:[["ok"],["a","b"]]}]),"INVALID");
+  assert.equal(failed.operationIndex,1);
+  assert.equal(b.editor.doc.objects.lost,undefined);
+  for(const [i,bad] of [{columnWeights:[1,0]},{rowHeights:[42]},{minRowHeight:10},{style:{fill:"#FFFFFF"}},
+      {cells:[[{text:"x",fontWeight:700}]]},{cells:[[123]]}].entries())
+    await b.call("canvas_edit",batch(b.revision(),"invalid"+i,[{...op,id:"invalid",...bad}]),"INVALID");
+  await b.call("canvas_edit",batch(b.revision(),"group",[node("tag",500),{op:"groupObjects",groupId:"pair",members:["grid","tag"]}]));
+  const fit={op:"fitTableRows",id:"grid"};
+  await b.call("canvas_plan",{baseRevision:b.revision(),operations:[fit]},"CONFLICT");
+  const scoped={...fit,group:"pair"};
+  await b.call("canvas_edit",batch(b.revision(),"scope",[scoped]));
+  b.editor.setLayerLocks(["grid"],true);
+  await b.call("canvas_plan",{baseRevision:b.revision(),operations:[scoped]},"CONFLICT");
+});
+
+test("cell range fit uses weighted, rotated geometry and leaves selection and document alone",async()=>{
+  const b=board(),table={op:"table",id:"scores",x:20,y:10,columnWeights:[1,3],width:800,rowHeights:[80,120],
+    cells:[["A","B"],["C",{text:"D",style:{fontSize:24}}]]};
+  await b.call("canvas_edit",batch(b.revision(),"start",[table,update("scores",{rotation:Math.PI/2})]));
+  const baseRevision=b.revision(),selection=b.editor.selectedIds;
+  const args={baseRevision,action:"fit",ids:["scores"],cells:{row:1,col:1}};
+  const fit=await b.call("canvas_view",args);
+  const {min,max}=fit.cellBounds as {min:{x:number;y:number};max:{x:number;y:number}};
+  assert.ok(Math.abs(max.x-min.x-120)<1e-6&&Math.abs(max.y-min.y-600)<1e-6);
+  const px=Math.round(24*b.editor.camera.zoom*100)/100;
+  assert.deepEqual(fit.screenText,[{id:"scores",minFontPx:px,maxFontPx:px}]);
+  const zoom=b.editor.camera.zoom;
+  const located=await b.call("canvas_view",{...args,action:"locate",cells:{row:1,col:1,endRow:0,endCol:0}});
+  assert.equal(b.editor.camera.zoom,zoom);
+  assert.ok((located.screenText as {minFontPx:number}[])[0].minFontPx<px);
+  const camera=b.editor.camera;
+  for(const invalid of [{cells:{row:2,col:0}},{ids:undefined},{measureIds:["scores"]}]){
+    await b.call("canvas_view",JSON.parse(JSON.stringify({...args,...invalid})),"INVALID");
+    assert.equal(b.editor.camera,camera);
+  }
+  assert.deepEqual(b.editor.selectedIds,selection);
+  assert.equal(b.revision(),baseRevision);
+});
+
+test("audit pages surface late clipping ahead of dense header gaps and reject stale reads",async()=>{
+  const b=board(),headers=Array.from({length:6},(_,i)=>({...node("h"+i,i*102),width:100,height:45}));
+  const table={op:"create",value:{id:"late",kind:"table",at:{x:0,y:100},width:340,height:20,rotation:0,cells:[[{text:"一\n二\n三"}]]}};
+  await b.call("canvas_edit",batch(b.revision(),"make",[...headers,table]));
+  const baseRevision=b.revision(),first=await b.call("canvas_audit",{limit:2,baseRevision});
+  assert.deepEqual(first.counts,{TEXT_OVERFLOW:1,TIGHT_GAP:5});
+  assert.equal((first.issues as {code:string}[])[0].code,"TEXT_OVERFLOW");
+  const issues=[...first.issues as object[]];
+  let offset=first.nextOffset;
+  while(offset!==null){
+    const page=await b.call("canvas_audit",{limit:2,baseRevision,offset});
+    issues.push(...page.issues as object[]);
+    offset=page.nextOffset;
+  }
+  assert.deepEqual(issues,(await b.call("canvas_audit")).issues);
+  await b.call("canvas_edit",batch(baseRevision,"change",[{op:"fitTableRows",id:"late"}]));
+  await b.call("canvas_audit",{baseRevision,offset:first.nextOffset},"STALE");
+});
+
 test("setGroupLocked expands descendants and implicit connectors and remains one history step",async()=>{
   const b=board(),edit=(id:string,ops:object[],error?:string)=>b.call("canvas_edit",batch(b.revision(),id,ops),error);
   await edit("seed",[node("a"),node("b",220),node("c",430),edge("wire","a","b"),

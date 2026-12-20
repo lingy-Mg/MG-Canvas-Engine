@@ -2,7 +2,8 @@ import {isRecord,objectById} from "../core/document.ts";
 import type {BoardObject} from "../core/document.ts";
 import {flowGroupOf} from "../core/flow-groups.ts";
 import {DEFAULT_SECTION_TITLE} from "../core/section.ts";
-import {screenToWorld} from "../core/geometry.ts";
+import {cellAppearance,rangeBox,rangeEdges,withinTable} from "../features/table.ts";
+import {boxBounds,screenToWorld} from "../core/geometry.ts";
 import {CommandError,reject} from "../features/board-commands.ts";
 import {readBoardContext} from "../features/board-context.ts";
 import {readBoardOutline} from "../features/board-outline.ts";
@@ -107,6 +108,24 @@ function read(h:Hooks,args:Args,live:Live){
     blockingReasons:live.blockers(),viewport:view,total:pool.length,offset,nextOffset:offset+page.length<pool.length?offset+page.length:null,objects,
     ...(args.ids||query||args.scope==="viewport"||args.scope==="selection"?{screenText:screenText(page.flatMap(id=>scene.group(id)??[]),view.zoom)}:{})};
 }
+function tableFocus(h:Hooks,ids:string[]|undefined,args:Args){
+  if(ids?.length!==1||args.measureIds)reject("INVALID","cells requires one table ID and no measureIds");
+  const table=objectById(h.editor.doc,ids[0]);
+  if(!table||table.kind!=="table")reject("INVALID","Expected a native table");
+  const {row,col,endRow=row,endCol=col}=args.cells as {row:number;col:number;endRow?:number;endCol?:number};
+  const range={anchor:{row,col},focus:{row:endRow,col:endCol}};
+  if(!withinTable(table,range.anchor)||!withinTable(table,range.focus))reject("INVALID","Cell range outside table. Row and col start at zero.");
+  const bounds=boxBounds(rangeBox(table,range));
+  const {top,bottom,left,right}=rangeEdges(table,range);
+  let min=Infinity,max=0;
+  for(let r=top;r<=bottom;r++)for(let c=left;c<=right;c++){
+    const cell=table.cells[r][c];
+    if(!cell.text)continue;
+    const {fontSize}=cellAppearance(table,cell);
+    min=Math.min(min,fontSize);max=Math.max(max,fontSize);
+  }
+  return {bounds,measure:(zoom:number)=>max?[{id:table.id,minFontPx:Math.round(min*zoom*100)/100,maxFontPx:Math.round(max*zoom*100)/100}]:[]};
+}
 function view(h:Hooks,args:Args,live:Live){
   const reasons=live.blockers();if(reasons.length)reject("BUSY","Finish the active edit first: "+reasons.join(", "));
   const ids=args.ids as string[]|undefined;
@@ -116,17 +135,20 @@ function view(h:Hooks,args:Args,live:Live){
     if(!group)reject("NOT_FOUND","Object is missing or hidden: "+id);
     return group;
   };
+  const focus=args.cells?tableFocus(h,ids,args):undefined;
   const groups=ids?ids.map(findGroup):h.scene.all();
   const measured=args.measureIds?(args.measureIds as string[]).map(findGroup):ids?groups:[];
   const area=h.size("view"),{width,height,usableWidth=width,occlusions=[]}=area;
-  if(args.action==="fit")h.editor.setCamera(fitCanvas(groups,area));
+  if(args.action==="fit")h.editor.setCamera(focus?fitCanvas([],area,focus.bounds):fitCanvas(groups,area));
   else{
-    const bounds=h.scene.selectedBounds(ids!)!,zoom=h.editor.camera.zoom;
+    const bounds=focus?.bounds??h.scene.selectedBounds(ids!)!,zoom=h.editor.camera.zoom;
     const top=Math.max(0,...occlusions.filter(c=>c.edge==="top").map(c=>c.bottom));
     const bottom=Math.min(height,...occlusions.filter(c=>c.edge==="bottom").map(c=>c.top));
     h.editor.setCamera({zoom,offset:{x:usableWidth/2-(bounds.min.x+bounds.max.x)*zoom/2,y:(top+bottom)/2-(bounds.min.y+bounds.max.y)*zoom/2}});
   }
-  return {revision:live.status().revision,viewport:viewport(h,area),screenText:screenText(measured,h.editor.camera.zoom)};
+  const zoom=h.editor.camera.zoom;
+  return {revision:live.status().revision,viewport:viewport(h,area),
+    ...(focus?{cellBounds:focus.bounds,screenText:focus.measure(zoom)}:{screenText:screenText(measured,zoom)})};
 }
 function audit(h:Hooks,args:Args){
   const review=auditCanvas(h.editor,h.scene,args as ReviewOptions);

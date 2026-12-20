@@ -105,6 +105,16 @@ async def verify(session, page):
     assert [node["label"] for node in nodes] == ["QA start", "QA finish"]
     assert [edge[end]["objectId"] for end in ("from", "to")] == node_ids
     await wait_for(page, "names => names.every(name => qaPainted.has(name))", ["QA start", "QA finish"])
+    table = {"op": "table", "id": "report", "x": 10000, "y": 0, "width": 460, "columnWeights": [1, 3],
+             "headerStyle": {"background": "#17324D", "color": "#FFFFFF"},
+             "cells": [["ID", "Steps"], ["M01", {"text": "One\nTwo", "style": {"fontWeight": 700}}]]}
+    created = await call("canvas_edit", {"baseRevision": drawn["revision"], "operationId": "report-create",
+                                         "operations": [table]})
+    assert created["results"][0]["height"] > 64
+    focus = await call("canvas_view", {"action": "fit", "ids": ["report"], "cells": {"row": 1, "col": 1}})
+    assert focus["cellBounds"]["min"]["x"] == 10115
+    review = await call("canvas_audit", {"baseRevision": created["revision"], "ids": ["report"], "zoom": 1})
+    assert review["total"] == 0
     return {"protocol": initialized.model_dump(by_alias=True)["protocolVersion"], "tools": len(catalog), "calls": calls,
             "passed": calls - 1, "expectedErrors": 1, "staleCode": stale["code"],
             "drawnNodes": len(node_ids), "drawnEdges": len(edge_ids),

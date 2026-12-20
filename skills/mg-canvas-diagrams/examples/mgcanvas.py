@@ -283,6 +283,15 @@ def main():
     content.add_argument("--ops", help="Initial JSON operations array, UTF-8 file or - for stdin")
     new.add_argument("--map-id", default="mindmap")
     new.add_argument("--layout", default="balanced")
+    audit = sub.add_parser("audit", help="Review layout without modifying a saved board")
+    audit.add_argument("file", type=Path)
+    audit.add_argument("--id", action="append", help="Focus object ID, repeat for multiple targets")
+    audit.add_argument("--rev", help="Exact disk revision for subsequent pages")
+    audit.add_argument("--gap", type=int, default=12)
+    audit.add_argument("--min-font-px", type=float, default=12)
+    audit.add_argument("--zoom", type=float, default=1)
+    audit.add_argument("--offset", type=int, default=0)
+    audit.add_argument("--limit", type=int, default=40)
     inspect = sub.add_parser("inspect", help="Read a revision and editable IDs for a board or branch")
     inspect.add_argument("file", type=Path)
     lookup = inspect.add_mutually_exclusive_group()
@@ -353,6 +362,7 @@ def main():
                       "backend":str(engine[-1]), "imageImport": image_import, "pngRegion": region_mode(cli),
                       "attachmentImport":"path" if "addAttachmentFile" in catalog else "base64" if "addAttachment" in catalog else None}
             if not args.op:
+                report["audit"] = "audit" in info
                 report["inspectKinds"] = info.get("read", {}).get("properties", {}).get("kind", {}).get("enum")
             if args.op and args.op in info.get("operationDetails", {}):
                 report["details"] = info["operationDetails"][args.op]
@@ -370,6 +380,28 @@ def main():
                         ops = json.loads(markdown_text(args.ops))
                     report = apply_operations(engine, native, staged, report["revision"], ops)
             report["path"] = str(args.file.resolve())
+        elif args.command == "audit":
+            if "audit" not in capabilities(engine, native):
+                parser.error("This backend lacks audit. Use a matching new CLI or --repo with updated source.")
+            if native:
+                payload = dict(detail="audit", minGap=args.gap, minFontPx=args.min_font_px, zoom=args.zoom,
+                               offset=args.offset, limit=args.limit)
+                if args.id:
+                    payload["ids"] = args.id
+                if args.rev is not None:
+                    payload["baseRevision"] = args.rev
+                report = invoke([*engine, "read", "--file", args.file, "--stdin"], payload)
+            else:
+                command = [*engine, "audit", "--file", args.file, "--gap", str(args.gap),
+                           "--min-font-px", str(args.min_font_px), "--zoom", str(args.zoom),
+                           "--offset", str(args.offset), "--limit", str(args.limit)]
+                if args.id:
+                    if any("," in key for key in args.id):
+                        parser.error("Repeat --id, one object ID per flag")
+                    command.extend(["--id", ",".join(args.id)])
+                if args.rev is not None:
+                    command.extend(["--rev", args.rev])
+                report = invoke(command)
         elif args.command == "inspect":
             if args.offset < 0 or not 1 <= args.limit <= 100:
                 parser.error("--offset must be nonnegative and --limit must be 1–100")

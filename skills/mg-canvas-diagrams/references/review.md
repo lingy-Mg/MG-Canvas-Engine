@@ -11,8 +11,8 @@
 1. `tools/list` 查能力，`canvas_read` 确认 `board.id`、`revision`、目标、选区和阻塞原因。画板切换或 `STALE` 时从头确认。预演和写入使用同一修订。旧版缺工具时退回[静态验收](desktop.md#交付与复查工作台快照)，标明未验证的状态。
 2. 若任务允许改变视口，先 `canvas_view {"action":"fit"}` 查全图，再用 `ids` 适配重点区域。`canvas_snapshot` 只取当前画布。看真实图片，按阅读顺序核对层级、裁字、指向、间距、框内页码和整体平衡。浮栏遮挡另看 `occlusions`。不能从 JSON 尺寸推断画面已经通过。
 3. `canvas_audit` 的 `minGap` 用世界单位，`minFontPx` 用目标倍率下的 CSS 像素。省略 `zoom` 检查当前视图。大图另在目标阅读倍率检查，避免为消除全图缩小导致的 `SMALL_TEXT` 放大所有正文。`OVERLAP`、`TIGHT_GAP` 是包围框提示，允许有意叠放。`TEXT_OVERFLOW` 查换行和高度，`COMPACT_PREVIEW` 查附件是否需要展开。装饰底板、连线穿字、色彩对比和内容逻辑仍需看图判断。
-4. 只选可移动的冲突一方。将 ID 交给 `canvas_plan` 的 `repairIds`，检查 `skipped` 与 `operations`。它可平移、增高或放大预览框，跳过隐藏、锁定、编组、已绑定等目标。无合适位置时重排整个区域，保留内容、连接和字号。不要自动解锁、删字或移出分区。
-5. 把候选 `operations` 原样交给 `canvas_plan` 再预演一次，省略 `ids` 复查整板。核对 `before` 和 `after` 中的问题类型、对象和单元格。`truncated` 或 `incomplete` 时分区复核，不能据此自动提交。确认改善、没有新问题且符合任务后，`canvas_edit` 用新 `operationId` 一次提交。重新读取、检查和看图。若没有改善，保留现场并说明原因，不循环移动或自动回滚别人的修改。
+4. 只选可移动的冲突一方。将 ID 交给 `canvas_plan` 的 `repairIds`，检查 `skipped` 与 `operations`。表格裁字可预演 `fitTableRows` 并[定位单元格](reports.md#修改和逐格验收)。它可平移、增高或放大预览框，跳过隐藏、锁定、编组、已绑定等目标。无合适位置时重排整个区域，保留内容、连接和字号。不要自动解锁、删字或移出分区。
+5. 把候选 `operations` 原样交给 `canvas_plan` 再预演一次，省略 `ids` 复查整板。核对 `before` 和 `after` 中的问题类型、对象和单元格。`canvas_audit` 优先返回裁字与相交。按 `nextOffset` 和原修订续页，`truncated` 或 `incomplete` 时分区复核，不能据此自动提交。确认改善、没有新问题且符合任务后，`canvas_edit` 用新 `operationId` 一次提交。重新读取、检查和看图。若没有改善，保留现场并说明原因，不循环移动或自动回滚别人的修改。
 
 ## 实测媒体
 

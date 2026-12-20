@@ -72,6 +72,7 @@ test("every advertised disk example runs against its prerequisite objects and su
     "moveTopic","topic","setBranchSide","setTopicCompletion","setMapLayout"]);
   await apply(["deleteTopic"],map);
   await apply(["flowchart"]);
+  await apply(["table","fitTableRows"]);
   await apply([{op:"create",value:shapePreset("process",{x:0,y:0},"start")},"addDownstream","arrange","layoutFlow"]);
   await apply([{op:"create",value:{id:"table",kind:"table",at:{x:0,y:0},width:300,height:60,rotation:0,
     cells:[[{text:"任务"},{text:"状态"}]]}},"cell"]);
@@ -176,6 +177,42 @@ function runPython(...args: string[]) {
   if (result.error) throw result.error;
   return result;
 }
+
+test("report example round-trips exact table data, page boundaries and layout checks across disk engines",async t=>{
+  const folder=mkdtempSync(join(tmpdir(),"mg-report-"));
+  t.after(()=>rmSync(folder,{recursive:true,force:true}));
+  const path=join(folder,"报告.mgcanvas"),batch=join(folder,"ops.json");
+  const guide=readFileSync(join(examples,"../references/reports.md"),"utf8");
+  const operations=JSON.parse(guide.split("```json")[1].split("```")[0]);
+  const invoke=(...args:string[])=>{
+    const p=run("mgcanvas.py","--repo",join(examples,"../../.."),...args);
+    assert.equal(p.status,0,p.stderr);
+    return JSON.parse(p.stdout);
+  };
+  writeFileSync(batch,JSON.stringify(operations));
+  invoke("new",path,"--ops",batch);
+  const tables=invoke("read",path,"--tables");
+  assert.deepEqual(tables.tables.issues,[["编号","复现条件","处理建议"],["M01","窄屏\n默认字号","允许标题换行"],["T01","遥控器返回","恢复原焦点"]]);
+  assert.equal(invoke("tools").audit,true);
+  const audit=invoke("audit",path,"--id","issues","--gap","0");
+  assert.equal(audit.total,0);
+  const bytes=readFileSync(path);
+  const local=await runDiskTool("read",{arguments:{detail:"audit",ids:["issues"],minGap:0}},bytes);
+  assert.deepEqual(local.report.issues,audit.issues);
+  assert.equal(local.report.scanned,1);
+  assert.equal(local.output,undefined);
+  for(const format of ["editable","legacy"]){
+    const out=join(folder,format+".mgcanvas");
+    const p=spawnSync(process.execPath,["scripts/mgcanvas.mjs","export","--file",path,"--format",format,"--out",out],{encoding:"utf8",windowsHide:true});
+    assert.equal(p.status,0,p.stdout+p.stderr);
+    assert.deepEqual(invoke("read",out,"--tables"),tables);
+  }
+  const extra={op:"table",id:"extra",width:200,x:0,y:900,cells:[["next"]]};
+  writeFileSync(batch,JSON.stringify([extra]));
+  invoke("apply",path,"--rev",audit.revision,"--ops",batch);
+  assert.equal(invoke("read",path,"--tables","--limit","1").nextOffset,1);
+  assert.deepEqual(invoke("read",path,"--tables","--offset","1").tables,{extra:[["next"]]});
+});
 
 test("live review refuses new collisions, different cells and partial audits even when totals drop",()=>{
   const check=runPython("-c",`

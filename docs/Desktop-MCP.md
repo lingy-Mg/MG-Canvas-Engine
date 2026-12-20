@@ -57,6 +57,16 @@
 
 `canvas_plan` 必填 `baseRevision`，二选一传 `repairIds` 或 `operations`。前者不可与 `ids` 混用，返回 `operations` 和 `skipped`。后者沿用 `canvas_edit` 的操作格式。两者均返回 `before` 和 `after`，保留原件、历史和修订。建议只处理独立对象的位置或尺寸。用候选操作再对整板预演，检查有无新冲突。在授权范围内用原修订和新 `operationId` 将同一批操作交给 `canvas_edit`，再用新修订复查。详见[可运行的自动复查示例](../skills/mg-canvas-diagrams/references/review.md#可运行的复查示例)。
 
+## 长表和局部复查
+
+`canvas_plan` 和 `canvas_edit` 都支持 [table 和 fitTableRows](AI-CLI.md#多表报告)。大图适配全板时可能省略小字。`canvas_audit` 先列文字溢出和相交，带同一 `baseRevision` 和 `offset:上次的nextOffset` 续读，保持范围、倍率和阈值一致。`TEXT_OVERFLOW` 的 `cell` 给出零基行列。下例查看第 1 至 3 行、第 2 至 3 列，然后调用 `canvas_snapshot`。
+
+```json
+{"name":"canvas_view","arguments":{"action":"fit","ids":["issues"],"cells":{"row":0,"col":1,"endRow":2,"endCol":2}}}
+```
+
+`cells` 只配一个表格 ID，不与 `measureIds` 同传。首尾都包含在内，省略终点对应的行或列时沿用起点。`fit` 适配范围，`locate` 保持倍率并居中。响应的 `cellBounds` 是世界坐标包围框，`screenText` 只度量范围内非空格的字号。视口改变不改选区和文档历史。
+
 ## 分组、锁定和资源
 
 在当前窗口的 `tools/list` 中核对操作。新版 `canvas_read` 用 `{"detail":"context","kind":"group"}` 查看直接成员 `members`、含内部绑定线的 `objectIds` 和已有工程锁 `lockedIds`。局部编组、解散、变换用 `groupObjects`、`ungroup`、`transformGroup`。锁定整组时单独提交 `{"op":"setGroupLocked","groupId":"materials","locked":true}`。旧版读取目标的 `objectIds` 填到 `setLocked.ids`。已锁定的成员不可随整组移动。[分组批次示例](AI-CLI.md#分组与工程锁定)

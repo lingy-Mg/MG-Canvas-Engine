@@ -22,7 +22,7 @@ function objectEntry(doc:BoardDocument,item:BoardObject):Entry{
     case "connector":return {...base,text:item.label,from:item.from,to:item.to,arrow:item.arrow};
     case "mindmap":return {...base,rootId:item.rootId,layout:item.layout,text:item.topics[item.rootId].text};
     case "text":return {...base,text:item.text};
-    case "table":return {...base,rows:item.cells.length,cols:item.cells[0].length};
+    case "table":return {...base,at:item.at,width:item.width,height:item.height,rotation:item.rotation,rows:item.cells.length,cols:item.cells[0].length};
     case "section":return {...base,text:item.title.trim()||DEFAULT_SECTION_TITLE,description:item.description,color:item.color};
     case "image":{
       const asset=doc.assets[item.assetId];
