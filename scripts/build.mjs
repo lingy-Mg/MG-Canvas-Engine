@@ -155,6 +155,7 @@ if(process.argv.includes("--desktop")){
   const target="dist/desktop";
   // Keep the single-file web preview self-contained and defer the native export libraries.
   const exportModules={
+    "../announcements.json":{file:"announcements.js",exportName:"default"},
     "../platform/design-preview.ts":{file:"design-preview.js",exportName:"openDesignPreview"},
     "pdf-lib":{file:"mindmap-pdf.js",exportName:"PDFDocument"},
     "pptxgenjs":{file:"mindmap-pptx.js",exportName:"default"},
@@ -174,7 +175,7 @@ if(process.argv.includes("--desktop")){
   const exportAssets=await Promise.all(Object.entries(exportModules).map(async ([library,{file,exportName}])=>{
     const module=await build({
       ...browserModuleOptions,outfile:`${target}/app/${file}`,define:library==="../platform/design-preview.ts"?designData:editorOptions.define,
-      stdin:{contents:`export {${exportName}} from ${JSON.stringify(library)};`,resolveDir:root+"app"},
+      stdin:{contents:`export {${exportName}} from ${JSON.stringify(library==="../announcements.json"?"./announcements.json":library)};`,resolveDir:root+"app"},
     });
     if(module.outputFiles.length!==1||Object.keys(module.metafile.inputs).some(path=>path.startsWith("tests/"))||
       Object.values(module.metafile.outputs).some(output=>output.imports.length)){

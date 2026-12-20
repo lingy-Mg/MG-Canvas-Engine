@@ -1,6 +1,6 @@
-import {useState} from "react";
+import {useEffect,useState} from "react";
 import {openDesktopLink} from "../desktop-bridge.ts";
-import announcements from "../announcements.json";
+import type announcements from "../announcements.json";
 import links from "../desktop-links.json";
 import {HeaderGlyph} from "./HeaderCanvasActions.tsx";
 import {QqGroupCode} from "./QqGroupCode.tsx";
@@ -12,12 +12,15 @@ const resources=[
   ["guide","使用指南","document"],
 ] as const;
 
-const updates=[
-  ...(announcements.pending.length?[{version:"",title:"近期改动",changes:announcements.pending}]:[]),
-  ...announcements.history,
-];
-
 function UpdateLog(){
+  const [data,setData]=useState<typeof announcements|null>();
+  useEffect(()=>{
+    let mounted=true;
+    void import("../announcements.json").then(({default:next})=>{if(mounted)setData(next);},()=>{if(mounted)setData(null);});
+    return ()=>{mounted=false;};
+  },[]);
+  if(!data)return <p role="status">{data===null?"更新日志未能加载，请重新打开公告":"正在加载更新日志…"}</p>;
+  const updates=data.pending.length?[{version:"",title:"近期改动",changes:data.pending},...data.history]:data.history;
   return <section className="announcement-log" aria-labelledby="announcement-log-title">
     <h3 id="announcement-log-title"><HeaderGlyph name="history"/>更新日志</h3>
     <div className="announcement-entries">

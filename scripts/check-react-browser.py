@@ -3878,7 +3878,7 @@ def verify_desktop(browser):
         "/index.html": "text/html", "/brand-icon.png": "image/png", "/app/style.css": "text/css",
         "/app/main.js": "text/javascript", "/app/board-html.js": "text/javascript",
         "/app/mindmap-pdf.js": "text/javascript", "/app/mindmap-pptx.js": "text/javascript",
-        "/app/design-preview.js": "text/javascript", "/app/interactions.js": "text/javascript",
+        "/app/announcements.js": "text/javascript", "/app/design-preview.js": "text/javascript", "/app/interactions.js": "text/javascript",
         "/app/sharing.js": "text/javascript", "/app/share.css": "text/css",
     }
 
