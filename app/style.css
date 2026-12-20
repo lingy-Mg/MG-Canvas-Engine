@@ -743,7 +743,10 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
 .timeline-quick button{font-size:12px;border-color:var(--line)}
 .timeline-error:not(:empty){margin-block-start:8px;color:var(--warning)}
 .schedule-dialog{width:min(900px,calc(100vw - 28px))}
-.schedule-editor{display:flex;flex-direction:column;gap:14px}
+.schedule-dialog[open]{display:flex;flex-direction:column}
+.schedule-editor{display:flex;flex-direction:column;gap:14px;min-height:0}
+.schedule-editor>:not(.schedule-list){flex-shrink:0}
+.schedule-editor .schedule-list{min-height:134px}
 .schedule-dialog .workspace-dialog-heading{margin:0}
 .schedule-dialog .workspace-dialog-heading h2{flex:none}
 .schedule-name,.schedule-title :is(button,small){overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
@@ -779,6 +782,8 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
 .schedule-pages{justify-content:center}
 .schedule-batch{flex-wrap:wrap;gap:7px 12px}
 .schedule-batch input[type=number]{width:72px}
+.schedule-weekdays{display:flex;align-items:center;gap:5px}
+.schedule-weekdays input[type=checkbox]{margin:0;accent-color:var(--brand)}
 .schedule-batch small{flex-basis:100%}
 .schedule-paste textarea{width:100%;resize:vertical;min-height:146px;height:30dvh;font-size:14px;line-height:1.8}
 .schedule-editor .workspace-dialog-actions{margin:0;align-items:center}
@@ -1141,6 +1146,24 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
 #canvas{-webkit-touch-callout:none;-webkit-user-select:none;display:block;position:absolute;inset:0;width:100%;height:100%;touch-action:none;user-select:none;overscroll-behavior:none}
 #canvas:focus-visible{outline:none}
 #pointer-feedback{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+#timeline-preview{position:absolute;inset:0;z-index:2;pointer-events:none;overflow:hidden}
+.timeline-guide{position:absolute;left:0;top:-3px;height:6px;transform-origin:left center;border-radius:3px}
+#timeline-preview[data-moving=true] .timeline-guide{background:var(--brand);box-shadow:0 0 0 2px var(--canvas)}
+.timeline-guide::before,.timeline-guide[data-ends=true]::after{
+  content:"";position:absolute;top:50%;left:0;transform:translate(-50%,-50%);
+  width:9px;height:9px;box-sizing:border-box;background:var(--surface);border:2px solid var(--focus);
+  box-shadow:0 0 0 1px var(--surface);border-radius:50%
+}
+.timeline-guide[data-ends=true]::after{left:100%}
+#timeline-preview[data-mode=start] .timeline-guide::before,#timeline-preview[data-mode=end] .timeline-guide::after{
+  width:13px;height:13px;background:var(--brand);border-color:var(--surface)
+}
+.timeline-tip{position:absolute;width:min(250px,calc(100% - 16px));padding:9px 12px;border-radius:12px;
+  color:var(--head);background:var(--surface);border:1px solid var(--line);box-shadow:var(--toolbar-shadow)}
+.timeline-tip div{display:flex;align-items:center;gap:8px;justify-content:space-between}
+.timeline-tip strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.timeline-tip span{white-space:nowrap;font-size:11px;color:var(--focus);font-weight:650}
+.timeline-tip small{display:block;color:var(--secondary);font-size:12px;font-variant-numeric:tabular-nums;margin-top:3px}
 .topic-quick-add{
   position:absolute;z-index:1;display:grid;place-items:center;padding:0;border:0;border-radius:50%;
   background:transparent;touch-action:manipulation

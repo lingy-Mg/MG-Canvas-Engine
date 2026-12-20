@@ -30,7 +30,8 @@ export function timelineDecoration(map:MindMap,rows:readonly LocalTopic[],track:
     const mid=cross-(18+lane*TIMELINE_LANE)*scale;
     const box=frame(offset+(start+end)/2,mid,end-start+8*scale,8*scale);
     badge(box,topicId,true);
-    track.bars.push({topicId,box:frame(offset+(start+end)/2,mid,box[vertical?"height":"width"]+2*scale,12*scale)});
+    track.bars.push({topicId,start:offset+start,end:offset+end,
+      box:frame(offset+(start+end)/2,mid,box[vertical?"height":"width"]+2*scale,12*scale)});
   }
   const counts=new Map<number,number>();
   for(const {at} of marks)counts.set(at,(counts.get(at)??0)+1);

@@ -23,11 +23,27 @@ export function timelineCaption(topic:Topic):string{
 export const branchLane=(branch:number)=>branch%2===0?-1:1;
 export const timelineSide=(flow:MindStructureOptions["timelineFlow"],branch:number)=>flow==="horizontal"?-1:branchLane(branch);
 
-export function timelineDateAt(axis:TimelineAxis,coordinate:number):string{
-  const fraction=Math.max(0,Math.min(1,(coordinate-axis.start)/(axis.end-axis.start)));
+/** Extrapolate the first/last interval during drags. A click stays on the printed ruler. */
+export function timelineDayAt(axis:TimelineAxis,coordinate:number):number{
+  const fraction=(coordinate-axis.start)/(axis.end-axis.start);
   const stops=axis.stops??[axis.firstDay,axis.lastDay],position=fraction*(stops.length-1);
-  const i=Math.min(stops.length-2,Math.floor(position));
-  const day=stops[i]+Math.round((position-i)*(stops[i+1]-stops[i]));
+  const i=Math.max(0,Math.min(stops.length-2,Math.floor(position)));
+  return stops[i]+Math.round((position-i)*(stops[i+1]-stops[i]));
+}
+
+export function timelineCoordinate(axis:TimelineAxis,day:number):number{
+  const stops=axis.stops??[axis.firstDay,axis.lastDay];
+  let lo=0,hi=stops.length-1;
+  while(hi-lo>1){
+    const mid=(lo+hi)>>1;
+    if(stops[mid]<=day)lo=mid;else hi=mid;
+  }
+  const position=lo+(day-stops[lo])/Math.max(1,stops[hi]-stops[lo]);
+  return axis.start+(axis.end-axis.start)*position/(stops.length-1);
+}
+
+export function timelineDateAt(axis:TimelineAxis,coordinate:number):string{
+  const day=timelineDayAt(axis,Math.max(axis.start,Math.min(axis.end,coordinate)));
   return calendarDate(day).toISOString().slice(0,10);
 }
 

@@ -8,7 +8,15 @@ import {HeaderGlyph} from "./GlyphLibrary.tsx";
 import type {ScheduleView} from "./TimelineDialog.tsx";
 
 const pageSize=60;
-const modes=[["shift","整体平移"],["sequence","按大纲排期"],["clear","清除排期"]] as const;
+const modes={
+  shift:["整体平移","负数可提前，跳过未排期主题。"],
+  sequence:["按大纲排期","按大纲先后安排开始日期，保留工期。"],
+  chain:["按工期顺排","按大纲顺序，上一项结束后再排下一项。工期含周末，里程碑占 1 天。"],
+  duration:["统一工期","保留开始日期，跳过未排期主题。工期包含首尾两天。"],
+  milestone:["改为里程碑","保留开始日期，移除结束日期。"],
+  clear:["清除排期","清除开始和结束日期，保留主题。"],
+} as const;
+const days=(value:string)=>value.trim()===""?NaN:Number(value);
 const missed="当前时间轴已变化，请关闭后重试。";
 
 export function ScheduleEditor({view,today,status}:{view:ScheduleView;today:string;status:(message:string)=>void}){
@@ -18,6 +26,7 @@ export function ScheduleEditor({view,today,status}:{view:ScheduleView;today:stri
   const [draft,setDraft]=useState(new Map<Id,TopicDates>()),[pane,setPane]=useState<"list"|"paste">("list");
   const [action,setAction]=useState<ScheduleAction["kind"]>("shift"),[shift,setShift]=useState("7");
   const [start,setStart]=useState(today),[interval,setInterval]=useState("1"),[paste,setPaste]=useState("");
+  const [gap,setGap]=useState("0"),[weekdayStart,setWeekdayStart]=useState(false),[duration,setDuration]=useState("3");
   const preview=useMemo(()=>{
     try{return {entries:parseSchedule(paste)};}
     catch(error){return {error:error instanceof Error?error.message:String(error)};}
@@ -51,10 +60,15 @@ export function ScheduleEditor({view,today,status}:{view:ScheduleView;today:stri
     setDraft(new Map(draft).set(id,dates));status("");
   }
   function batch(){
-    const command:ScheduleAction=action==="clear"?{kind:action}:action==="sequence"?
-      {kind:action,start,days:interval===""?NaN:Number(interval)}:{kind:action,days:shift===""?NaN:Number(shift)};
-    if(action==="shift"&&!rows.some(row=>selected.has(row.topic.id)&&current(row).date)){
+    const command:ScheduleAction=action==="clear"||action==="milestone"?{kind:action}:
+      action==="chain"?{kind:action,start,days:days(gap),weekdayStart}:
+      action==="sequence"?{kind:action,start,days:days(interval)}:
+      {kind:action,days:days(action==="shift"?shift:duration)};
+    if((action==="shift"||action==="duration"||action==="milestone")&&!rows.some(row=>selected.has(row.topic.id)&&current(row).date)){
       status("所选主题都没有日期，请先按大纲排期。");return;
+    }
+    if(command.kind==="duration"&&(!Number.isSafeInteger(command.days)||command.days<1)){
+      status("工期至少为 1 天，请填写整数。");return;
     }
     const result=reschedule(rows,draft,selected,command);
     if(!result){status("无法批量修改。请检查日期和天数，排期需在 0001 至 9999 年内。");return;}
@@ -128,16 +142,19 @@ export function ScheduleEditor({view,today,status}:{view:ScheduleView;today:stri
       </div>}
       {selected.size?<div className="schedule-batch">
         <strong>已选 {selected.size} 项</strong>
-        <select value={action} aria-label="批量操作" onChange={e=>setAction(e.target.value as ScheduleAction["kind"])}>
-          {modes.map(([value,label])=><option key={value} value={value}>{label}</option>)}
+        <select value={action} aria-label="批量操作" onChange={e=>{setAction(e.target.value as ScheduleAction["kind"]);status("");}}>
+          {Object.entries(modes).map(([value,[label]])=><option key={value} value={value}>{label}</option>)}
         </select>
         {action==="shift"&&<label>平移 <input type="number" aria-label="平移天数" value={shift} onChange={e=>setShift(e.target.value)}/> 天</label>}
-        {action==="sequence"&&<>
+        {action==="duration"&&<label>工期 <input type="number" min={1} aria-label="工期天数" value={duration} onChange={e=>setDuration(e.target.value)}/> 天</label>}
+        {(action==="sequence"||action==="chain")&&<>
           <input type="date" aria-label="首项日期" value={start} min={MIN_CALENDAR_DATE} max={MAX_CALENDAR_DATE} onChange={e=>setStart(e.target.value)}/>
-          <label>间隔 <input type="number" min={0} aria-label="间隔天数" value={interval} onChange={e=>setInterval(e.target.value)}/> 天</label>
+          {action==="sequence"?<label>间隔 <input type="number" min={0} aria-label="间隔天数" value={interval} onChange={e=>setInterval(e.target.value)}/> 天</label>:
+            <><label>留空 <input type="number" min={0} aria-label="任务间隔天数" value={gap} onChange={e=>setGap(e.target.value)}/> 天</label>
+              <label className="schedule-weekdays"><input type="checkbox" checked={weekdayStart} onChange={e=>setWeekdayStart(e.target.checked)}/>开始日避开周末</label></>}
         </>}
         <button type="button" className="button" onClick={batch}>应用到所选</button>
-        <small>{action==="shift"?"负数可提前，跳过未排期主题。":action==="sequence"?"按大纲先后安排开始日期，保留工期。":"清除开始和结束日期，保留主题。"}</small>
+        <small>{modes[action][1]}</small>
       </div>:<small className="schedule-help">含折叠的子主题。点击主题定位，勾选后可批量排期。筛选和排序按打开时的日期。</small>}
     </>:<div className="schedule-paste">
       <p>每行填写开始日期、可选的结束日期和主题，用空格或制表符分隔。也可直接粘贴表格中的两列或三列。</p>

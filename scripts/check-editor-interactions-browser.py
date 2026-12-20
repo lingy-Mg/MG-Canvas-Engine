@@ -636,6 +636,31 @@ def timeline_schedule(board):
     schedule.get_by_label("筛选排期").select_option(label="时间段")
     expect(schedule.locator(".schedule-title")).to_have_count(4)
     schedule.get_by_label("全选筛选结果").check()
+    action=schedule.get_by_label("批量操作")
+    apply=schedule.get_by_text("应用到所选")
+    action.select_option(label="按工期顺排")
+    schedule.get_by_label("首项日期").fill("2027-03-02")
+    schedule.get_by_label("开始日避开周末").check()
+    apply.click()
+    expect(schedule.get_by_label("主视觉设计 开始日期")).to_have_value("2027-03-08")
+    expect(schedule.get_by_label("主视觉设计 结束日期")).to_have_value("2027-03-18")
+    p.set_viewport_size(dict(width=390,height=780))
+    board.frame()
+    expect(schedule.get_by_text("确定",exact=True)).to_be_in_viewport(ratio=1)
+    assert schedule.evaluate("e=>e.scrollWidth<=e.clientWidth && e.scrollHeight<=e.clientHeight+1")
+    p.set_viewport_size(dict(width=1440,height=900))
+    action.select_option(label="统一工期")
+    schedule.get_by_label("工期天数").fill("0")
+    apply.click()
+    expect(schedule.get_by_role("status")).to_contain_text("至少为 1 天")
+    schedule.get_by_label("工期天数").fill("2")
+    apply.click()
+    expect(schedule.get_by_label("主视觉设计 结束日期")).to_have_value("2027-03-09")
+    action.select_option(label="改为里程碑")
+    apply.click()
+    expect(schedule.get_by_label("主视觉设计 结束日期")).to_have_value("")
+    schedule.get_by_text("重置",exact=True).click()
+    action.select_option(label="整体平移")
     schedule.get_by_label("平移天数").fill("-1")
     schedule.get_by_text("应用到所选").click()
     expect(schedule.get_by_label("场地勘察 开始日期")).to_have_value("2027-03-02")
@@ -703,6 +728,91 @@ def timeline_schedule(board):
     assert "endDate" not in topics[topics["root"]["childIds"][-1]]
     assert not errors, errors
     return {"batchShift":4,"pasted":2,"undo":True,"exports":["svg","pdf","pptx"],"vertical":True}
+
+
+def timeline_drag(board):
+    p = board.p
+    errors = []
+    p.on("pageerror",lambda error:errors.append(str(error)))
+    board.open(json.loads((ROOT/"docs/fixtures/Timeline-Launch.mgcanvas").read_bytes()))
+    preview = p.locator("#timeline-preview")
+    original = board.objects()["launch"]
+
+    def at(day,lane=0):
+        first,last=p.evaluate("[paintedLabels['2027-03-08'][0],paintedLabels['2027-03-22'][0]]")
+        return first+(day-8)*(last-first)/14,board.at((0,-lane))[1]
+
+    def during():
+        expect(preview).to_contain_text("2027-03-08 至 2027-03-18 · 11 天")
+        expect(preview).to_contain_text("推后 3 天")
+        assert board.objects()["launch"]==original
+
+    def undo():
+        board.key("Control+z")
+        assert board.objects()["launch"]==original
+
+    def cancel():
+        expect(preview).to_be_visible()
+        p.keyboard.press("Escape")
+        expect(preview).to_be_hidden()
+
+    # The poster overlaps the venue task, so its bar is one lane further from the ruler.
+    p.mouse.move(*at(5,32))
+    expect(board.canvas).to_have_css("cursor","ew-resize")
+    board.drag(at(10,32),at(13,32),before_release=during)
+    expect(preview).to_be_hidden()
+    assert board.objects()["launch"]["topics"]["poster"]["date"]=="2027-03-08"
+    undo()
+    board.key("Control+y")
+    assert board.objects()["launch"]["topics"]["poster"]["endDate"]=="2027-03-18"
+    undo()
+    board.drag(at(5,32),at(7,32))
+    assert board.objects()["launch"]["topics"]["poster"]["date"]=="2027-03-07"
+    undo()
+    board.drag(at(15,32),at(12,32))
+    assert board.objects()["launch"]["topics"]["poster"]["endDate"]=="2027-03-12"
+    undo()
+    board.drag(at(15),at(17))
+    assert board.objects()["launch"]["topics"]["invite"]["date"]=="2027-03-17"
+    undo()
+    board.drag(at(10,32),at(13,32),before_release=cancel)
+    board.drag(at(10,32),at(13,32),before_release=lambda:p.evaluate("window.dispatchEvent(new Event('blur'))"))
+    expect(preview).to_be_hidden()
+    assert board.objects()["launch"]==original
+    board.drag(at(12),at(8))
+    add=p.get_by_role("dialog",name="新增时间点")
+    expect(add.get_by_label("开始日期",exact=True)).to_have_value("2027-03-08")
+    expect(add.get_by_label("结束日期",exact=True)).to_have_value("2027-03-12")
+    add.get_by_label("主题",exact=True).fill("试装")
+    add.get_by_text("确定",exact=True).click()
+    added=board.objects()["launch"]["topics"]
+    assert added[added["root"]["childIds"][-1]]["endDate"]=="2027-03-12"
+    undo()
+    assert board.read()["selection"]["focusedTopic"]["mapId"]=="launch"
+    session=p.context.new_cdp_session(p)
+    session.send("Emulation.setTouchEmulationEnabled",{"enabled":True,"maxTouchPoints":5})
+    def contact(kind,*points):
+        session.send("Input.dispatchTouchEvent",{"type":kind,"touchPoints":[
+            {"x":x,"y":y,"id":n+1} for n,(x,y) in enumerate(points)]})
+        board.frame()
+
+    before=board.read()["viewport"]["zoom"]
+    x,y=at(10,32)
+    for pinch in (False,True):
+        contact("touchStart",(x,y))
+        contact("touchMove",(x+50,y))
+        expect(preview).to_be_visible()
+        if pinch:
+            contact("touchStart",(x+50,y),(x+170,y))
+            contact("touchMove",(x,y),(x+210,y))
+            contact("touchEnd")
+            assert board.read()["viewport"]["zoom"]>before
+        else:
+            contact("touchCancel")
+        expect(preview).to_be_hidden()
+        assert board.objects()["launch"]==original
+    assert not errors,errors
+    return {"move":True,"resize":True,"milestone":True,"backwardRange":True,"cancel":True,"pinch":True}
 
 
 def timeline_dates(board):
@@ -1423,8 +1533,9 @@ CASES = {
     "select-all-focus":select_all_focus, "select-all-fields":select_all_fields,
     "select-all-number":select_all_number, "select-all-ime":select_all_ime,
     "select-all-timeline":select_all_timeline,"timeline-schedule":timeline_schedule,"timeline-dates":timeline_dates,
+    "timeline-drag":timeline_drag,
 }
-DESKTOP_CASES = {"timeline-close","mind-export-notice","select-all-timeline","timeline-schedule","timeline-dates","desktop-shortcuts"}
+DESKTOP_CASES = {"timeline-close","mind-export-notice","select-all-timeline","timeline-schedule","timeline-dates","timeline-drag","desktop-shortcuts"}
 
 
 if __name__ == "__main__":

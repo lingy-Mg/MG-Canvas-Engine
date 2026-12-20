@@ -77,7 +77,8 @@ import type { DrawGroup,SceneHit } from "../scene/board.ts";
 import {buildScene,groupBounds} from "../scene/board.ts";
 import {hitMatrix} from "../scene/matrix-picks.ts";
 import type {MatrixTarget} from "../scene/matrix-picks.ts";
-import {hitTimeline} from "../scene/timeline-picks.ts";
+import {pickTimeline} from "../scene/timeline-picks.ts";
+import {TimelineFeedback,timelineCursor} from "./timeline-feedback.ts";
 import type {TimelineTarget} from "../scene/timeline-picks.ts";
 import { SceneProjection } from "../scene/projector.ts";
 import {SceneMotion} from "../scene/motion.ts";
@@ -276,6 +277,7 @@ function assetPaintChanged(){cameraRaster.clear();clearInteractionRaster();prior
 const filesOnCanvas=new FilePreviews(assetPaintChanged);
 const view = new CanvasView(canvas,{cardPlaceholders:true,overviewDetail:true,fileFrame:filesOnCanvas.frame});
 const pointerFeedback=new PointerFeedback(hosts.feedback);
+const timelineFeedback=new TimelineFeedback(required("timeline-preview"));
 const motion=new SceneMotion(),motionPreference=window.matchMedia?.("(prefers-reduced-motion: no-preference)");
 const zoomMotion=new SmoothZoom();
 let smoothZoom=false,reduceMotion=false;
@@ -1403,7 +1405,7 @@ function updateChrome() {
       ui.inkPressure.read().mode==="fixed"?"等宽书写，可在设置中调整压感":"压感随轻重，普通输入使用所选线宽")+" · 中键平移 · "+(fingerInk?"单指书写，双指缩放":"手指平移/缩放"):
     mind.armed?"点画布放置脑图，或粘贴导入缩进文本":
     scope?.layout==="matrix"?"点空单元格输入 · 点行标题改名"+keyHint("mind-edit","修改主题"):
-    timeline?"点轴线新增时间点 · 点日期或工期条修改 · 在排期管理中批量调整":
+    timeline?"点轴线新增时间点，拖出时间段 · 拖动圆点或工期条改期，拖两端调整工期":
     mind.active&&topic?.id===map?.rootId?"点 + 添加分支 · 直接输入改名 · 拖动根节点移动整图":
     grid?"拖到另一行的同级卡片重排 · 左右缘插入":
     mind.active?"点 + 添加子主题或同级主题 · 直接输入改名 · 拖到节点中部改挂，上下缘排序":
@@ -1748,6 +1750,8 @@ function displayFrame(timestamp:number,firstFrame=false){
       }
     }finally{flushingPreview=false;}
     if(refreshCameraChrome){refreshCameraChrome=false;updateChrome();}
+    timelineFeedback.draw(mind.pointer,hoverPoint,editor.camera,mind.pointer?.timeline?unobstructedWidth():width,height,map=>!reopening&&
+      getMap(editor,map.id)===map&&!editor.isLocked(map.id)&&!editor.isHidden(map.id)&&!editor.groupAt(map.id));
     const frameRequest=debug?.meter.started();
     const large=editor.doc.order.length>=120;
     // Large scenes already use the camera raster. For direct smooth zoom, bound
@@ -2379,8 +2383,10 @@ function matrixAt(screen:Point,touch=false){
 }
 function timelineAt(screen:Point,touch=false){
   const {near,point,tolerance,hit}=pickArea(screen,touch);
-  const target=hitTimeline(near,point,tolerance,hit,mind.selected);
-  if(target&&!editor.groupAt(target.mapId)&&!editor.isLocked(target.mapId)&&!editor.isHidden(target.mapId))return target;
+  const pick=pickTimeline(near,point,tolerance,hit,mind.selected);
+  if(!pick)return;
+  const {mapId}=pick.target;
+  if(!editor.groupAt(mapId)&&!editor.isLocked(mapId)&&!editor.isHidden(mapId))return pick;
 }
 function sweepEraser(points:readonly Point[],radius:number){
   updateScene();
@@ -2656,7 +2662,8 @@ function startCanvasPointer(event:PointerEvent,finishedText:boolean){
     captureCanvas(event);return;
   }
   const sameTopic=topic&&mind.selected?.mapId===topic.mapId&&mind.selected.topicId===topic.topicId;
-  const dateTarget=renameOnTap&&!mind.armed&&!flow.mode&&!handle?timelineAt(p,touch):undefined;
+  const datePick=renameOnTap&&!mind.armed&&!flow.mode&&!handle?timelineAt(p,touch):undefined;
+  const dateTarget=datePick?.target;
   const matrixTarget=renameOnTap&&!mind.armed&&!flow.mode&&!handle&&!dateTarget?matrixAt(p,touch):undefined;
   const matrixSource=matrixTarget&&getMap(editor,matrixTarget.mapId);
   const generation=editor.generation;
@@ -2682,6 +2689,10 @@ function startCanvasPointer(event:PointerEvent,finishedText:boolean){
       if(getMap(editor,matrixTarget.mapId)===matrixSource)startMatrixEdit(matrixTarget);
     }};
     editor.down(event.pointerId,event.pointerType,p,undefined,false);
+  }else if(dateTarget&&datePick?.grip&&(!touch||mind.selected?.mapId===dateTarget.mapId)&&
+      mind.downTimeline(event.pointerId,event.pointerType,p,dateTarget,datePick.grip,dateTarget.kind==="add"?dateTarget.date:undefined,
+        dates=>openTimelineEditor(dateTarget.kind==="add"?{...dateTarget,...dates}:dateTarget))){
+    touchMenuPress=undefined;flow.clearHover();requestPointerFeedback();
   }else if(timelineTap&&topic?.mapId!==dateTarget?.mapId){
     nodeTap=timelineTap;editor.down(event.pointerId,event.pointerType,p,undefined,false);
   }else if(touch&&topic&&!flow.mode&&!sameTopic&&!editor.selectedTopics.get(topic.mapId)?.has(topic.topicId)&&
@@ -2773,7 +2784,14 @@ function moveOnCanvas(event:PointerEvent,p:Point,bounds:DOMRect){
     if(placementDragged(textPointer.start,p))textPointer.moved=true;
   }
   if(nodeTap?.id===event.pointerId&&Math.hypot(p.x-nodeTap.start.x,p.y-nodeTap.start.y)>=(event.pointerType==="touch"?8:3))nodeTap=undefined;
-  if(mind.move(event.pointerId,p)){invalidate();return;}
+  if(mind.move(event.pointerId,p)){
+    const press=mind.pointer;
+    if(press?.timeline&&press.map){
+      canvas.style.cursor=timelineCursor(press.map,press.timeline.drag.grip,true);
+      requestPointerFeedback();
+    }else invalidate();
+    return;
+  }
   const id=event.pointerId,snap=event.shiftKey,bypass=bypassAlignment(event);
   if(editor.previewsOnFrame(id)){
     if(viewportPaused)return;
@@ -2795,10 +2813,13 @@ function moveOnCanvas(event:PointerEvent,p:Point,bounds:DOMRect){
       const canPoint=hoverPoint&&!flow.mode&&!flow.working&&!handle&&!event.shiftKey&&!event.altKey;
       const canEdit=canPoint&&!event.ctrlKey&&!event.metaKey;
       const link=canPoint&&noteLinkAt(p);
+      const timeline=canEdit&&!link?timelineAt(p):undefined;
+      const map=timeline&&getMap(editor,timeline.target.mapId);
       const hint=link?"单击复制链接 · Ctrl + 单击打开链接\n"+link:"";
       if(canvas.title!==hint)canvas.title=hint;
       canvas.style.cursor=handle?handleCursor(handle):flow.mode?"crosshair":link||canEdit&&fileScrollAt(p)?.track?"pointer":
-        canEdit&&(timelineAt(p)||attachmentDownloadAt(p))?"pointer":canEdit&&matrixAt(p)?"text":"default";
+        timeline&&map?timelineFeedback.track(timeline,map,p,editor.camera):
+        canEdit&&attachmentDownloadAt(p)?"pointer":canEdit&&matrixAt(p)?"text":"default";
     }
   }
   requestPointerFeedback();
@@ -2874,6 +2895,10 @@ listen(canvas,"pointerup",event=>{
   const tap=nodeTap?.id===event.pointerId?nodeTap:undefined;
   if(tap)nodeTap=undefined;
   const finishTap=tap&&Math.hypot(p.x-tap.start.x,p.y-tap.start.y)<(event.pointerType==="touch"?8:3)?tap.finish:undefined;
+  if(mind.pointer?.id===event.pointerId&&mind.pointer.timeline){
+    canvas.style.cursor="default";
+    if(document.elementFromPoint(event.clientX,event.clientY)!==canvas){mind.cancelPointer();refreshMind();return;}
+  }
   if(mind.pointer?.id===event.pointerId&&(p.x<0||p.y<0||p.x>=width||p.y>=height)){
     mind.cancelPointer();refreshMind();return;
   }
@@ -3814,6 +3839,10 @@ listen(document,"keydown",event=>{
   if(ui.shortcutDialog.read()||ui.latexDialog.read()||pngDialog.open||desktopFileCenter?.open||notesDialog.open)return;
   if(event.defaultPrevented||textOverlay.active||!arrangeMenu.hidden)return;
   const onCanvas=event.target===canvas;
+  if(onCanvas&&mind.pointer?.timeline){
+    if(event.key==="Escape"||shortcuts().match(event)==="cancel")interruptCanvas(false);
+    event.preventDefault();return;
+  }
   if(onCanvas&&(event.key==="Process"||event.key==="Dead"||event.keyCode===229&&(event.key==="Unidentified"||isTextKey(event.key)))){
     // Focus the field before the IME delivers its first character. Leave the event to the IME.
     typeIntoSelection();return;
@@ -4767,7 +4796,8 @@ function openTimelineEditor(target:TimelineTarget|TopicRef&{kind:"schedule"}){
       const scope=topic.date&&layoutGroups(map,layoutMap(map)).find(group=>group.view.layout==="timeline"&&
         group.rows.some(row=>row.topic.id===topicId&&row.timelineMark!==undefined));
       const peers=scope?scope.rows.filter(row=>row.topic.date===topic.date).map(row=>row.topic):[];
-      ui.timeline.set({kind:target.kind,topicId,peers,title:topic.text,date:target.kind==="add"?target.date:topic.date,endDate:topic.endDate,close,
+      ui.timeline.set({kind:target.kind,topicId,peers,title:topic.text,date:target.kind==="add"?target.date:topic.date,
+        endDate:target.kind==="add"?target.endDate:topic.endDate,close,
         save:(selected,date,endDate,text)=>{
           if(!current()||getMap(editor,map.id)!==draft.before)return false;
           const entry=selected===topicId?draft:peers.some(item=>item.id===selected)&&topicDraft(editor,{mapId:map.id,topicId:selected});

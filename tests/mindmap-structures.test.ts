@@ -12,14 +12,16 @@ import {addMatrixColumn,commitMindTableChange,finishTimelineDraft,finishTopicDra
   withBranchLayout,withBranchOption,withFishboneDirection,withMindLayout,withMindStructureOption,withTopicDate,withTopicInput,withTopicSide} from "../features/mindmap.ts";
 import {finishSchedule,matrixCellDraft} from "../features/mindmap.ts";
 import {durationDays,parseSchedule,reschedule,scheduleOverview,scheduleRows,scheduleStatus,withSchedule} from "../features/mindmap-schedule.ts";
-import {timelineCaption,timelineDateAt} from "../features/mindmap-timeline.ts";
+import {timelineCaption,timelineDateAt,timelineDayAt,timelineCoordinate} from "../features/mindmap-timeline.ts";
+import {beginTimelineDrag,previewTimelineDrag} from "../features/timeline-drag.ts";
+import {calendarDay} from "../core/calendar-date.ts";
 import {changeMatrixRow,changeTreeTableColumn,materializeMatrixRows,renameMatrixRowAt,withTreeTableValue} from "../features/mindmap-table-data.ts";
 import {decodeProject,encodeProject} from "../platform/project.ts";
 import {buildScene,hitDetail,hitTest} from "../scene/board.ts";
 import type {DrawGroup} from "../scene/board.ts";
 import {SceneProjection} from "../scene/projector.ts";
 import {hitMatrix} from "../scene/matrix-picks.ts";
-import {hitTimeline} from "../scene/timeline-picks.ts";
+import {hitTimeline,pickTimeline} from "../scene/timeline-picks.ts";
 import {EditorSession} from "../session/editor.ts";
 import {mindViewportBoard} from "./fixtures/mind-viewport.ts";
 import {mixed} from "./fixtures/mixed.ts";
@@ -760,6 +762,60 @@ test("different timeline directions pack simultaneous cards and route overlappin
   }
 });
 
+test("timeline bar drags use the painted horizontal or vertical ruler and commit only once",()=>{
+  for(const embedded of [false,true])for(const vertical of [false,true]){
+    const rootId=embedded?"a":"root",id=embedded?"a1":"a",last=embedded?"a2":"b",flow=vertical?"vertical":"off-axis";
+    const base=embedded?withBranchOption(withBranchLayout(source,rootId,"timeline")!,rootId,"timelineFlow",flow)!:
+      withMindStructureOption({...source,layout:"timeline"},"timelineFlow",flow)!;
+    const map=withSchedule(base,new Map([[id,{date:"2028-02-26",endDate:"2028-03-03"}],[last,{date:"2028-03-14"}]]))!;
+    const {editor,mind,projection}=setup({...board,objects:{map},order:["map"]}),before=editor.doc;
+    const scene=projection.all(),bar=scene[0].items.find(i=>i.kind==="box"&&i.decoration&&i.strokeWidth===0);
+    assert(bar?.kind==="box");
+    const along=vertical?"y":"x",mid=center(bar.box),pick=pickTimeline(scene,mid,5,hitDetail(scene,mid));
+    assert(pick?.grip?.bar);assert.equal(pick.grip.mode,"move");assert.equal(pick.target.topicId,id);
+    const grip=pick.grip,{axis}=grip,day=(axis.end-axis.start)/(axis.lastDay-axis.firstDay);
+    const at=(days:number)=>({...mid,[along]:mid[along]+days*day});
+    for(const [offset,mode] of [[-3,"start"],[3,"end"]] as const){
+      const p=at(offset),edge=pickTimeline(scene,p,5,hitDetail(scene,p));
+      assert.equal(edge?.grip?.mode,mode);
+    }
+    const press=()=>mind.downTimeline(10,"mouse",mid,ref(id),grip,undefined,()=>assert.fail("unexpected click"));
+    assert(press());assert(mind.move(10,at(3)));
+    assert.equal(mind.pointer!.timeline!.preview.date,"2028-02-29");
+    assert.equal(mind.pointer!.timeline!.preview.endDate,"2028-03-06");
+    assert.strictEqual(editor.doc,before);mind.cancelPointer();assert(!mind.up(10,at(3)));
+    assert(press());mind.move(10,at(-3));mind.up(10,mid);
+    assert.strictEqual(editor.doc,before);assert.equal(editor.history.past.length,0);
+    assert(press());mind.move(10,at(2));mind.up(10,at(3));
+    assert.equal(getMap(editor,"map")!.topics[id].date,"2028-02-29");
+    assert.equal(mind.selected?.topicId,id);assert.equal(editor.history.past.length,1);
+    editor.undo();assert.strictEqual(editor.doc,before);
+    assert(press());assert(foldTopic(editor,ref("a")));const latest=editor.doc;
+    mind.up(10,at(1));assert.strictEqual(editor.doc,latest);
+  }
+});
+
+test("equal date grips snap to calendar days, preserve duration and constrain reversed or out-of-range drags",()=>{
+  const map=withSchedule({...source,layout:"timeline",structureOptions:{timelineScale:"equal"}},new Map([
+    ["a",{date:"2028-02-28",endDate:"2028-03-01"}],["b",{date:"2029-03-01"}],["c",{date:"2028-02-28"}],
+  ]))!;
+  const axis=layoutMap(map)[0].timelineAxis!,p={x:axis.start,y:0},step=(axis.end-axis.start)/2;
+  for(const date of ["2028-02-27","2028-02-29","2028-06-01","2030-03-01"]){
+    const day=calendarDay(date)!;
+    assert.equal(timelineDayAt(axis,timelineCoordinate(axis,day)),day);
+  }
+  const grip={axis,along:"x" as const,offset:0,cross:0};
+  const preview=(mode:"start"|"end"|"move"|"create",distance:number)=>
+    previewTimelineDrag(beginTimelineDrag({...grip,mode},map.topics.a,p,"2028-03-01")!,distance);
+  assert.equal(preview("move",step/2).date,"2028-02-29");assert.equal(preview("move",step/2).days,3);
+  assert.equal(preview("end",-step*2).days,1);assert.equal(preview("start",2*step).days,1);
+  assert.equal(preview("move",1e12).endDate,"9999-12-31");assert.equal(preview("move",-1e12).date,"0001-01-01");
+  assert.equal(preview("create",-step).date,"2028-02-28");assert.equal(preview("create",-step).endDate,"2028-03-01");
+  const scene=buildScene({...board,objects:{map},order:["map"]}),at={x:map.origin.x+axis.start,y:map.origin.y};
+  assert.equal(pickTimeline(scene,at,5,undefined)?.grip,undefined);
+  assert.equal(pickTimeline(scene,at,5,undefined,ref("c"))?.grip?.mode,"move");
+});
+
 test("calendar cadence stays bounded across millennia, equal spacing maps each segment back to real days",()=>{
   const map=withSchedule({...source,layout:"timeline"},new Map([
     ["a",{date:"0001-01-01",endDate:"0001-01-11"}],["b",{date:"0001-01-12"}],["c",{date:"9999-12-31"}],
@@ -815,6 +871,29 @@ test("scheduling respects nested layouts and folds, shifts across leap day, impo
   assert.strictEqual(editor.doc.objects.wire,before.objects.wire);
   assert(!finishSchedule(editor,base,plan,additions));
   editor.undo();assert.strictEqual(editor.doc,before);editor.redo();assert.strictEqual(getMap(editor,"map"),after);
+});
+
+test("chain schedules honor inclusive durations, calendar gaps, weekends, fixed durations and calendar bounds",()=>{
+  const map=withTopicDate({...source,layout:"timeline"},"a","2027-03-02","2027-03-05")!;
+  const rows=scheduleRows(map,"root"),ids=new Set(["hidden","b","a"]),empty=new Map();
+  const chain={kind:"chain",start:"2027-03-02",days:0,weekdayStart:true} as const;
+  const plan=reschedule(rows,empty,ids,chain)!;
+  assert.equal(plan.get("a")!.endDate,"2027-03-05");
+  assert.equal(plan.get("b")!.date,"2027-03-08");
+  assert.equal(plan.get("hidden")!.date,"2027-03-09");
+  assert.equal(reschedule(rows,empty,ids,{...chain,weekdayStart:false})!.get("b")!.date,"2027-03-06");
+  const gap=reschedule(rows,empty,ids,{...chain,start:"2027-03-06",days:2})!;
+  assert.equal(gap.get("a")!.date,"2027-03-08");assert.equal(gap.get("a")!.endDate,"2027-03-11");
+  assert.equal(gap.get("b")!.date,"2027-03-15");
+  const fixed=reschedule(rows,plan,ids,{kind:"duration",days:2})!;
+  assert.equal(fixed.get("b")!.endDate,"2027-03-09");
+  assert.equal(reschedule(rows,empty,ids,{kind:"duration",days:2})!.size,1);
+  assert.deepEqual(reschedule(rows,fixed,ids,{kind:"milestone"})!.get("a"),{date:"2027-03-02"});
+  assert(!reschedule(rows,plan,ids,{kind:"duration",days:0}));
+  assert(!reschedule(rows,plan,ids,{...chain,days:-1}));
+  assert(!reschedule(rows,plan,ids,{...chain,start:"9999-12-28"}));
+  assert(!reschedule(rows,plan,ids,{...chain,start:"2027-02-29"}));
+  assert.equal(plan.get("a")!.endDate,"2027-03-05");assert.equal(empty.size,0);
 });
 
 const matrixMap:MindMap={...source,layout:"matrix",topics:{...source.topics,

@@ -3,12 +3,15 @@ import {isDirectionalMindLayout} from "../core/document.ts";
 import type { Box,Point } from "../core/geometry.ts";
 import type { Id,MindMap } from "../core/document.ts";
 import type { EditorSession } from "../session/editor.ts";
-import { getMap,newMindDraft,parentIndex,planPrimaryDrop,planTopicMoves,revealTopicPath,selectedBranchRoots,visibleTopic } from "./mindmap.ts";
+import { finishTimelineDraft,getMap,newMindDraft,parentIndex,planPrimaryDrop,planTopicMoves,revealTopicPath,selectedBranchRoots,topicDraft,visibleTopic } from "./mindmap.ts";
 import type { TopicDraft,TopicDrop,TopicRef } from "./mindmap.ts";
+import {beginTimelineDrag,previewTimelineDrag,type TimelineDrag,type TimelineGrip,type TimelinePreview} from "./timeline-drag.ts";
+import type {TopicDates} from "./mindmap-schedule.ts";
 import { DEFAULT_TOPIC_GAP,layoutIndex,layoutMap,mapLocalPoint,topicAt,topicBox,topicStructureView } from "./mindmap-layout.ts";
 import type {LocalTopic} from "./mindmap-layout.ts";
 
-type Pointer={id:number;type:string;start:Point;current:Point;generation:symbol;ref?:TopicRef;map?:MindMap;branches?:readonly Id[];moving:boolean;additive?:boolean};
+type TimelinePress={drag:TimelineDrag;start:Point;preview:TimelinePreview;review:(dates?:TopicDates)=>void};
+type Pointer={id:number;type:string;start:Point;current:Point;generation:symbol;ref?:TopicRef;map?:MindMap;branches?:readonly Id[];moving:boolean;additive?:boolean;timeline?:TimelinePress};
 type DropAxis="x"|"y";
 type DropPreview=Readonly<{box:Box;drop:TopicDrop;axis:DropAxis;valid:boolean}>;
 export type MindDecor=Readonly<{selected?:Box;range?:readonly Box[];drop?:DropPreview}>;
@@ -233,6 +236,17 @@ export class MindMapInput {
     const hit=topicAt(this.paintedMap(map),screenToWorld(screen,this.editor.camera),0,this.displayedRows?.(map.id));
     if(hit)return {mapId:map.id,topicId:hit.topicId,...(hit.columnId?{columnId:hit.columnId}:{})};
   }
+  downTimeline(id:number,type:string,screen:Point,ref:TopicRef,grip:TimelineGrip,addDate:string|undefined,review:TimelinePress["review"]):boolean{
+    const map=getMap(this.editor,ref.mapId);
+    if(!map||!Object.hasOwn(map.topics,ref.topicId)||this.pointer||this.armed||this.editor.busy||
+      this.editor.groupAt(map.id)||this.editor.isLocked(map.id)||this.editor.isHidden(map.id))return false;
+    const start=mapLocalPoint(map,screenToWorld(screen,this.editor.camera));
+    const drag=beginTimelineDrag(grip,map.topics[ref.topicId],start,addDate);
+    if(!drag)return false;
+    this.pointer={id,type,start:screen,current:screen,generation:this.editor.generation,ref,map,moving:false,
+      timeline:{drag,start,preview:previewTimelineDrag(drag,0),review}};
+    return true;
+  }
   down(id:number,type:string,screen:Point,additive=false):boolean{
     if(this.pointer)return false;
     const generation=this.editor.generation;
@@ -254,6 +268,12 @@ export class MindMapInput {
     pointer.current=screen;
     if(!pointer.moving&&distance(pointer.start,screen)<(pointer.type==="touch"?10:5))return true;
     pointer.moving=true;
+    if(pointer.timeline&&pointer.map){
+      const {drag,start}=pointer.timeline,along=drag.grip.along;
+      const here=mapLocalPoint(pointer.map,screenToWorld(screen,this.editor.camera));
+      pointer.timeline.preview=previewTimelineDrag(drag,here[along]-start[along]);
+      return true;
+    }
     if(!pointer.ref||!pointer.map||!pointer.branches?.length||pointer.ref.topicId===pointer.map.rootId)return true;
     const map=pointer.map, zoom=this.editor.camera.zoom, world=screenToWorld(screen,this.editor.camera);
     const under=this.hit(screen,pointer.type==="touch");
@@ -283,6 +303,18 @@ export class MindMapInput {
     const next=this.proposed;
     this.cancelPointer();
     if(p.generation!==this.editor.generation)return true;
+    if(p.timeline&&p.ref&&p.map){
+      const {drag,preview,review}=p.timeline,map=p.map;
+      if(this.editor.busy||getMap(this.editor,map.id)!==map||this.editor.groupAt(map.id)||
+        this.editor.isHidden(map.id)||this.editor.isLocked(map.id))return true;
+      if(!p.moving)review();
+      else if(drag.grip.mode==="create")review({date:preview.date,endDate:preview.endDate});
+      else if(preview.delta){
+        const draft=topicDraft(this.editor,p.ref);
+        if(draft&&finishTimelineDraft(this.editor,draft,preview.date,"",preview.endDate))this.focus(map.id,p.ref.topicId);
+      }
+      return true;
+    }
     if(!p.ref){
       if(!p.moving){
         this.armed=false;

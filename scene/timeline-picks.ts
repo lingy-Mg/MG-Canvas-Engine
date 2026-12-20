@@ -3,14 +3,16 @@ import type {Box,Point} from "../core/geometry.ts";
 import type {TopicRef} from "../features/mindmap.ts";
 import {timelineDateAt} from "../features/mindmap-timeline.ts";
 import type {TimelineAxis} from "../features/mindmap-timeline.ts";
+import type {TimelineGrip} from "../features/timeline-drag.ts";
 import type {DrawGroup,Scene,SceneHit} from "./board.ts";
 import {localPoint,topicPlacement} from "./topic-placement.ts";
 
-export type TimelineTarget=TopicRef&({kind:"edit"}|{kind:"add";date?:string});
+export type TimelineTarget=TopicRef&({kind:"edit"}|{kind:"add";date?:string;endDate?:string});
+export type TimelinePick={target:TimelineTarget;grip?:TimelineGrip};
 export type TimelineTrack={
   rootId:Id;along:"x"|"y";cross:number;offset:number;scale:number;axis?:TimelineAxis;
   rails:{start:number;end:number}[];marks:{at:number;topicId:Id;radius?:number}[];ticks:{at:number;box:Box}[];
-  bars:{box:Box;topicId:Id}[];
+  bars:{box:Box;topicId:Id;start:number;end:number}[];
 };
 const picks=new WeakMap<DrawGroup,{tracks:readonly TimelineTrack[];dates:ReadonlyMap<Id,Box>}>();
 
@@ -22,9 +24,15 @@ function inside({x,y}:Point,{at,width,height}:Box){
   return x>=at.x&&x<=at.x+width&&y>=at.y&&y<=at.y+height;
 }
 
-function hitTrack(track:TimelineTrack,point:Point,tolerance:number,mapId:Id,preferred?:Id):TimelineTarget|undefined{
+function hitTrack(track:TimelineTrack,point:Point,tolerance:number,mapId:Id,preferred?:Id):TimelinePick|undefined{
   const {along,cross,scale,axis,offset}=track,position=point[along];
-  for(const bar of track.bars)if(inside(point,bar.box))return {kind:"edit",mapId,topicId:bar.topicId};
+  if(axis)for(const {box,topicId,start,end} of track.bars){
+    if(!inside(point,box))continue;
+    const edge=tolerance*1.5,resizable=end-start>=3*edge;
+    const mode=!resizable?"move":position<=start+edge?"start":position>=end-edge?"end":"move";
+    const middle=along==="x"?box.at.y+box.height/2:box.at.x+box.width/2;
+    return {target:{kind:"edit",mapId,topicId},grip:{axis,along,offset,cross:middle,bar:true,resizable,mode}};
+  }
   const across=Math.abs(point[along==="x"?"y":"x"]-cross);
   // A printed tick is an exact target even when a nearby marker's screen tolerance reaches it.
   let tick:number|undefined;
@@ -41,30 +49,42 @@ function hitTrack(track:TimelineTrack,point:Point,tolerance:number,mapId:Id,pref
       topicId=mark.topicId;best=distance;
     }
   }
-  if(topicId)return {kind:"edit",mapId,topicId};
+  if(topicId){
+    const target:TimelineTarget={kind:"edit",mapId,topicId};
+    // A shared marker must never silently reschedule an arbitrary sibling.
+    if(tick!==undefined||!axis)return {target};
+    const chosen=track.marks.find(mark=>mark.topicId===topicId)!;
+    if(preferred!==topicId&&track.marks.some(mark=>mark!==chosen&&mark.at===chosen.at))return {target};
+    return {target,grip:{axis,along,offset,cross,mode:"move"}};
+  }
   if(tick===undefined&&across>tolerance+1.2*scale)return;
   const rail=track.rails.findIndex(({start,end})=>at>=start&&at<=end);
-  if(rail>=0)return {kind:"add",mapId,topicId:track.rootId,
-    date:rail===0&&axis?timelineDateAt(axis,at-offset):undefined};
+  if(rail>=0)return {target:{kind:"add",mapId,topicId:track.rootId,
+    date:rail===0&&axis?timelineDateAt(axis,at-offset):undefined},
+    grip:rail===0&&axis&&tick===undefined?{axis,along,offset,cross,mode:"create"}:undefined};
 }
 
 /** Timeline controls share the painted order without expanding ordinary object and marquee hits. */
-export function hitTimeline(scene:Scene,world:Point,tolerance:number,front:SceneHit|undefined,focused?:TopicRef):TimelineTarget|undefined{
+export function pickTimeline(scene:Scene,world:Point,tolerance:number,front:SceneHit|undefined,focused?:TopicRef):TimelinePick|undefined{
   for(let i=scene.length-1;i>=0;i--){
     const group=scene[i],pose=topicPlacement(group),source=pose?.local??group,timeline=picks.get(source);
     if(timeline){
       const point=pose?localPoint(world,pose.origin):world;
       if(group===front?.group){
         const topicId=front.topicId,box=topicId&&timeline.dates.get(topicId);
-        if(box&&inside(point,box))return {kind:"edit",mapId:group.id,topicId};
+        if(box&&inside(point,box))return {target:{kind:"edit",mapId:group.id,topicId}};
       }else{
         const preferred=focused?.mapId===group.id?focused.topicId:undefined;
         for(let j=timeline.tracks.length-1;j>=0;j--){
-          const target=hitTrack(timeline.tracks[j],point,tolerance,group.id,preferred);
+          const target=hitTrack(timeline.tracks[j],point,tolerance/(pose?.origin.transform?.scale??1),group.id,preferred);
           if(target)return target;
         }
       }
     }
     if(group===front?.group)return;
   }
+}
+
+export function hitTimeline(...args:Parameters<typeof pickTimeline>):TimelineTarget|undefined{
+  return pickTimeline(...args)?.target;
 }
