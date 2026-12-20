@@ -79,7 +79,7 @@ export function templates(host:Host,ids:string[],use?:(seed:Interaction)=>void,d
                   if(c.script&&c.version===2){
                     const program=await compileExtended(c,get,d.signal);
                     if(doc!==e.doc||d.signal.aborted)return;
-                    const staged=planCommands(doc,ids[i],c,program,available,host.native,undefined,!!c.trigger);
+                    const staged=planCommands(doc,ids[i],c,program,available,host.native,{automatic:!!c.trigger,selection:host.selection});
                     const plan=e.prepareConfirmation(staged.tx);
                     results.append(el("p",ids[i]+" · 新增 "+plan.change.added.length+" · 修改 "+plan.change.updated.length+" · 移除 "+plan.change.removed.length),
                       el("pre",staged.details.join("\n")));

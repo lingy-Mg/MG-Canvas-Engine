@@ -55,14 +55,27 @@ type Reader={link:CellLink;index:number};
  * final task value for every mirror, including progress and ancestor rollups. */
 export class TaskLinks{
   private dependencies=new Dependencies<Reader>();
-  add(config:Interaction){
+  private byOwner=new Map<Id,Reader[]>();
+  refresh(id:Id,config?:Interaction){
+    for(const reader of this.byOwner.get(id)??[]){
+      const {link}=reader;
+      this.dependencies.track(reader,link.cell,"text",true);
+      this.dependencies.track(reader,link.task,link.field,true);
+    }
+    this.byOwner.delete(id);
+    if(config?.links&&!config.disabled)this.add(config);
+  }
+  add(config:Interaction,selected?:ReadonlySet<string>){
+    const readers:Reader[]=[];
     config.links?.forEach((link,index)=>{
-      if(link.cell.lost||link.task.lost)return;
-      const reader={link,index};
+      if(link.cell.lost||link.task.lost||selected&&!selected.has(referenceKey(link.cell)))return;
+      const reader={link,index};readers.push(reader);
       this.dependencies.track(reader,link.cell,"text");
       this.dependencies.track(reader,link.task,link.field);
     });
+    if(readers.length)this.byOwner.set(readers[0].link.cell.id,readers);
   }
+  get size(){return this.byOwner.size;}
   has(id:Id){return this.dependencies.has(id);}
   sync(dirty:Set<Id>,base:Lookup,get:Lookup,available:(id:string)=>boolean,apply:(writes:Write[])=>void){
     const candidates=new Set<Reader>();

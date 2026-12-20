@@ -22,7 +22,18 @@ export function manage(host:Host,traces:ReadonlyMap<string,Activity>,edit:(id?:s
     const c=single(config),owner=ownerId(id);
     if(e.isHidden(owner))return [];
     const refs:Reference[]=[];
-    mapReferences(c,r=>{
+    // Many cells can point into one map. Show each mapping in the paginated
+    // binding panel, retaining just the destination objects in this graph.
+    const {links,...other}=c;
+    const owners=new Set<string>();
+    for(const {task} of links??[]){
+      if(task.lost||owners.has(task.id))continue;
+      owners.add(task.id);refs.push(task);
+      let src=incoming.get(task.id);
+      if(!src)incoming.set(task.id,src=new Set());
+      src.add(id);
+    }
+    mapReferences(other,r=>{
       refs.push(r);
       if(!r.lost){
         let src=incoming.get(r.id);
@@ -42,7 +53,7 @@ export function manage(host:Host,traces:ReadonlyMap<string,Activity>,edit:(id?:s
   const toggle=btn("选择筛选结果",()=>{for(const r of matches())selected.add(r.id);draw();});
   const matches=()=>rows.filter(({key,c,bad})=>key.includes(query.value.trim().toLowerCase())&&
       (filter.value==="all"||filter.value==="active"&&!c.disabled||filter.value==="disabled"&&c.disabled||
-        filter.value==="broken"&&bad.length||filter.value==="templates"&&c.template||filter.value==="auto"&&(c.trigger||c.effects?.length)));
+        filter.value==="broken"&&bad.length||filter.value==="templates"&&c.template||filter.value==="auto"&&(c.trigger||c.effects?.length||c.links?.length)));
   const selection=()=>{
     if(!selected.size)throw new Error("请选择一个或多个控件");
     if(doc!==e.doc)throw new Error("画板已更新，请重新打开");
@@ -125,10 +136,11 @@ export function manage(host:Host,traces:ReadonlyMap<string,Activity>,edit:(id?:s
         if(mark)info.append(el("p","最近计算 · "+names[mark.field]+" · "+mark.count+" 项写入 · "+mark.elapsed.toFixed(2)+" ms"));
         for(const [title,keys] of [["引用了",refs],["被引用",Array.from(incoming.get(ownerId(id))??[],key=>({id:ownerId(key),topicId:topicOf(key)}))]] as const){
           const links=row(el("small",title));
-          for(const ref of keys as Reference[]){
+          for(const ref of keys.slice(0,100) as Reference[]){
             const link=btn(readField(get,ref,"text")?.slice(0,30)||ref.topicId||ref.id,()=>locate(ref));
             link.disabled=!!ref.lost||e.isHidden(ref.id);links.append(link);
           }
+          if(keys.length>100)links.append(el("small","仅显示前 100 项，共 "+keys.length+" 项"));
           info.append(links);
         }
         info.append(btn("高亮关联元素",()=>{
@@ -136,7 +148,8 @@ export function manage(host:Host,traces:ReadonlyMap<string,Activity>,edit:(id?:s
           d.close();e.selectObjects([...ids].filter(k=>!e.isHidden(k)&&!!get(k)));
         }));
         if(c.kind!=="hotspot")info.append(btn("复制并继续使用原目标",()=>{d.close();edit(undefined,c.task?{...c,task:{}}:c);}));
-        info.append(el("pre",JSON.stringify(c,null,2)));
+        if(c.links)info.append(el("p","表格绑定 "+c.links.length+" 项，在「表格绑定」中逐页查看或改绑。"));
+        info.append(el("pre",JSON.stringify(c.links?{...c,links:undefined}:c,null,2)));
       };
       items.append(row(check,use,btn("定位",()=>locate({id:ownerId(id),topicId:topicOf(id)})),btn("配置",()=>{d.close();edit(id);})),info);
     }

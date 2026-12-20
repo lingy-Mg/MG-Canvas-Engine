@@ -114,6 +114,7 @@ const deferInteractions={name:"defer-interactions",setup({onResolve}){
 const interpreter=await build({...browserModuleOptions,entryPoints:["app/interaction-worker.ts"],format:"iife"});
 const workbench=await build({...browserModuleOptions,entryPoints:["app/interaction-workbench.ts"],
   define:{__INTERACTION_WORKER__:JSON.stringify(interpreter.outputFiles[0].text),
+    __INTERACTION_HELP__:JSON.stringify(await readFile("docs/Scripting.md","utf8")),
     __INTERACTION_STYLES__:JSON.stringify(await readFile("app/interactions.css","utf8"))}});
 for(const part of [interpreter,workbench]){
   if(part.outputFiles.length!==1||Object.values(part.metafile.outputs).some(output=>output.imports.length)||

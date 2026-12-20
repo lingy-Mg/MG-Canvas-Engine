@@ -2,6 +2,7 @@ import {test} from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {EditorSession} from "../session/editor.ts";
+import {captureClipboard,pasteClipboard} from "../features/clipboard.ts";
 import {AssetVault} from "../features/image-assets.ts";
 import {decodeProject,encodeProject} from "../platform/project.ts";
 import {planRecords} from "../features/interaction-records.ts";
@@ -123,4 +124,36 @@ test("tree-table cells share stable task fields on the same map and detach on co
   put(e,changeTreeTableColumn(m,root.topicId,"remove",columnId));
   assert.ok(e.doc.objects.project.interaction?.links?.[0].cell.lost);
   e.undo();assert.equal(e.doc,before);
+});
+
+test("v10 clipboard rewires row scripts, task mappings and dangling cells without reviving anything",()=>{
+  const doc=decodeProject(readFileSync("docs/fixtures/Interaction-Table.mgcanvas","utf8")).document;
+  const e=new EditorSession(doc,{zoom:1,offset:{x:0,y:0}}),vault=new AssetVault();
+  const copy=(ids:string[])=>{
+    assert.ok(pasteClipboard(e,vault,captureClipboard(e.doc,ids,vault)!));
+    const table=e.selectedIds.map(id=>e.doc.objects[id]).find(v=>v.kind==="table");
+    assert.ok(table?.interaction?.links);
+    assert.equal(table.interaction.aliases?.grid.id,table.id);
+    assert.ok(table.interaction.links.every(l=>l.cell.id===table.id));
+    return table.interaction.links;
+  };
+  const together=copy(["release","checklist"]);
+  assert.ok(together.every(l=>!l.task.lost&&l.task.id!=="release"&&e.selectedIds.includes(l.task.id)));
+  assert.ok(copy(["checklist"]).every(l=>l.task.lost));
+  const original=e.doc.objects.checklist;assert.ok(original.kind==="table");
+  put(e,editTableAxis(original,"row",1,true)!);
+  const lost=copy(["release","checklist"]);
+  assert.equal(lost.filter(l=>l.cell.lost).length,5);
+});
+test("editing a bound row shares immutable metadata but never trusts caller-owned cells",()=>{
+  const e=open();bind(e);const before=grid(e);
+  const input={text:"拷贝前"},row=[input,before.cells[0][1]];
+  put(e,{...before,cells:[row]});
+  input.text="拷贝后";
+  assert.equal(grid(e).cells[0][0].text,"拷贝前");
+  assert.equal(grid(e).interaction,before.interaction);
+  assert.equal(grid(e).bindingKeys,before.bindingKeys);
+  const old=e.doc;
+  assert.equal(e.commitEdit({label:"非法格",patches:[{op:"putObject",value:{...grid(e),cells:[[{text:"a"},{text:"b",style:{fontSize:0}}]]}}]},e.generation),false);
+  assert.equal(e.doc,old);
 });

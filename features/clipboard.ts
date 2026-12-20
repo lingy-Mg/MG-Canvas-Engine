@@ -188,8 +188,8 @@ function remapObject(item:BoardObject,id:Id,objects:ReadonlyMap<Id,Id>,assets:Re
   mapTopics:ReadonlyMap<Id,ReadonlyMap<Id,Id>>,delta:Point):BoardObject{
   if(item.kind==="connector"){
     const endpoint=(end:Endpoint):Endpoint=>end.kind==="free"?{kind:"free",point:shift(end.point,delta)}:
-      {...end,objectId:objects.get(end.objectId)!,
-        ...(end.topicId===undefined?{}:{topicId:mapTopics.get(end.objectId)!.get(end.topicId)!})};
+      end.topicId===undefined?{...end,objectId:objects.get(end.objectId)!}:
+        {...end,objectId:objects.get(end.objectId)!,topicId:mapTopics.get(end.objectId)!.get(end.topicId)!};
     return {...item,id,from:endpoint(item.from),to:endpoint(item.to),waypoints:item.waypoints.map(point=>shift(point,delta))};
   }
   if(item.kind==="mindmap"){
@@ -224,7 +224,9 @@ function cloneFragment(before:BoardDocument,source:BoardDocument,assetIds:Readon
     const next=rewire(copy,r=>{
       const host=ids.get(r.id),topicId=r.topicId&&mapTopics.get(r.id)?.get(r.topicId);
       const treeRoot=r.treeRoot&&mapTopics.get(r.id)?.get(r.treeRoot);
-      if(r.lost||!host||r.topicId&&!topicId||r.treeRoot&&!treeRoot)return {...r,lost:true};
+      // A dangling row is still owned by the copied table. Preserve the lost
+      // marker and remap its owner even when the old row or topic is gone.
+      if(!host||r.topicId&&!topicId||r.treeRoot&&!treeRoot)return {...r,id:host??r.id,lost:true};
       return {...r,id:host,...(topicId?{topicId}:{}),...(treeRoot?{treeRoot}:{})};
     });
     const interaction=next.interaction;

@@ -127,7 +127,7 @@ if event.value {
 | 同一字段存在冲突写入、自动联动存在回路 | 合并重复写入。检查直接动作、脚本和间接规则是否写到同一处。暂停自动联动可单独排查 |
 | 超限或超时 | 减少引用和长文字，合并重复计算。遇到超限整次不会部分应用 |
 
-单段源码最多 16 KiB（UTF-8），2,048 个词法单元，最多 32 个命名引用和 32 个参数，每次执行最多输出 64 项写入。一次联动另受 256 个字段的预算限制。自动脚本每次最多授权 128 项。手动预演及自动编译的工作线程超时为 1 秒。没有循环、定时器、文件、网络或系统调用。工程会保存脚本文本和参数，请勿填入密钥。
+单段源码最多 16 KiB（UTF-8），2,048 个词法单元，最多 32 个命名引用和 32 个参数，每次执行最多输出 64 项写入。一次联动另受 256 个字段的预算限制。自动脚本每次最多授权 128 项。手动预演及自动编译的工作线程超时为 1 秒。没有循环、定时器和直接读写文件、网络或操作系统的接口。导入、导出等工作台操作需要单独确认。工程会保存脚本文本和参数，请勿填入密钥。
 
 [控件与联动操作手册](Interaction-Guide.md) · [运行时与性能说明](Interaction-Engine.md) · [示例回归](../tests/interaction-script.test.ts)
 
@@ -170,10 +170,10 @@ cell.set(record, total)
 | 创建 | `shape.create("说明", x, y, "diamond")` 的形状可省略，支持 rect、diamond、triangle。文字、便签、区域分别用 `text.create("正文", x, y)`、`card.create("正文", x, y)`、`section.create("名称", x, y, 宽, 高)` |
 | 修改 | `element.move(x, 100, 80)` 移到指定位置，`element.resize(x, 200, 60)`、`element.rotate(x, 30)` 调整尺寸和角度，`element.duplicate(x, 40, 60)` 按偏移复制，`element.order(x, "front")` 置顶，back 置底。用 `element.remove(x)` 删除 |
 | 流程与组合 | `link.reconnect(edge, a, b)`、`link.route(edge, "orthogonal")` 支持 straight、orthogonal、curve。用 `group.create(a, b)` 组合，`group.move(team, dx, dy)` 平移，`group.release(team)` 解组，`layout.arrange(a, b, "left")` 左对齐 |
-| 脑图 | `map.create("交付", x, y)` 返回根主题。`topic.create(root, "验收")` 添加子主题，`topic.move(child, parent)` 换父级，`topic.fold(child, true)` 折叠，`topic.remove(child)` 移除整个分支，`map.layout(root, "right")` 切换布局 |
+| 脑图 | `map.create("交付", x, y)` 返回根主题。`topic.create(root, "验收")` 添加子主题，`topic.move(child, parent)` 换父级，加第三个参数 `"before"` 或 `"after"` 可移到目标的同级前后。`topic.side(child, "left")` 切换顶层分支左右，`topic.fold(child, true)` 折叠，`topic.remove(child)` 移除整个分支，`map.layout(root, "right")` 切换布局 |
 | 建表与定位 | `table.create(4, 3, x, y)`、`table.row(grid, 2)`、`table.column(grid, 1)`、`row.cell(row, column)`。用 `table.find(column, "单号")` 按唯一内容找行，重复和缺失都会中止 |
 | 行列 | `table.append(grid)`、`table.insert(grid, 2)`、`column.append(grid)`、`column.insert(grid, 2)` 返回新增行或列。`row.move(row, -1)`、`column.move(col, 1)` 前移或后移，`row.remove(row)`、`column.remove(col)` 删除。用 `table.sort(column, "asc", true)` 升序，desc 降序，默认保留表头。用 `table.fit(grid)` 适应内容 |
-| 区块 | 范围可取整表、一行、一列、一格或两格间的矩形。`range.fill(block, "待办")`、`range.clear(block)` 修改内容，`range.copy(block, start)` 复制到同表左上角，`range.format(block, "color", "#112233")` 修改格式，`style.reset(block)` 恢复继承 |
+| 区块 | 范围可取整表、一行、一列、一格或两格间的矩形。`range.fill(block, "待办")`、`range.clear(block)` 修改内容，`range.copy(block, start)` 复制到指定表格的粘贴起点，`range.format(block, "color", "#112233")` 修改格式，`style.reset(block)` 恢复继承 |
 | 统计 | `range.sum(block)`、`range.min(block)`、`range.max(block)` 统计数值。`range.count(block)` 统计非空，第二个参数可指定匹配值。`range.unique(block, "、")` 去重后拼接 |
 | 视图 | `view.locate(x)`、`view.select(x)`、`view.outline(topic)`、`view.gantt(task)` 在确认完成后执行，视图本身不写入文档历史 |
 
@@ -191,3 +191,39 @@ table.map(status, 1, "status", true)
 - `table.bind(cell, task, "progress", true)` 建双向绑定，传 false 只从任务更新单元格。`table.unbind(cell, true)` 解除并还原原文，省略 true 保留当前文本。用 `tree.bind(treeCell, "owner", true)` 把树型表格这一列绑定到末级任务的负责人。
 - `table.match(status, parent, 1, "status", true)` 按第一列标题匹配直接子任务，重名或缺失时报错。`table.records(title, parent)` 追加缺少的记录。`table.nodes(title, 800, 100)` 生成缺少的流程节点。更多选项见[表格绑定](Interaction-Guide.md#表格绑定)。
 - 自动脚本可使用查询和命名创建结果。选择「复用命名结果」，本次单独授权后才会执行。例如 `let badge = shape.create("状态", 40, 20)` 后接 `content.set(badge, event.value)`。首次触发建图，以后只更新内容。一次自动联动最多 8 项结构操作，移除和改绑需要手动预演。
+
+### 行按钮和筛选
+
+给表格本身配置点击脚本，将「整张表格」命名为 `grid`。假设第二列已与任务绑定，在交互模式点击这一行任意单元格，下面的脚本会切换该任务。若该行没有绑定，预演会指出原因。表格仅配置数据绑定时仍保留普通的格子编辑操作。
+
+```text
+let hit = table.clicked(grid)
+let column = table.column(grid, 2)
+let cell = row.cell(hit, column)
+let job = table.linked(cell)
+task.toggle(job)
+```
+
+`table.selection(grid)` 在手动预演时使用当前选区。`range.between(a, b)` 取两格之间的矩形，插入中间行时一起扩展。`range.fixed(block)` 在本次脚本里记住此时的成员，后续插入不会扩大范围。用 `range.filter(block, column, "待办")` 固定匹配行，再做格式、填充、统计或复制。无匹配会终止。复制筛选结果时只粘贴匹配行。用 `row.duplicate(row)`、`column.duplicate(col)` 把一行或一列的内容和格式复制到相邻新行列，新格不会继承绑定。
+
+### 控件、任务与图形
+
+- `control.bind(check, job, "completed")` 为没有脚本和附加动作的基础控件更换绑定目标。
+- `control.create("checkbox", "已验收", 40, 120, job, "completed")` 创建绑定的复选框。`control.create("select", "状态", 40, 200, job, "status", "todo|active|blocked|done")` 创建下拉框。`control.options(list, block)` 从区域提取非空、不重复的选项，替换旧选项、显示名和匹配条件。现有值不在新列表中时取消。
+- 用 `task.create("复核", 100, 100)` 创建独立任务。`task.after(job, prior, 2)` 设置前置任务和间隔天数，`task.unlink(job)` 清除前置。用 `gantt.schedule(parent, "2027-05-01", 0, true)` 按分支顺序安排末级任务，最后两项为间隔天数和开始日是否避开周末。用 `gantt.resolve(parent)` 根据分支内的依赖顺延。
+- `table.generate(title, sample, 800, 100, 12)` 套用样板图形的外观，按行创建节点。不会复制样板的脚本和控件配置。`layout.flow(a, b, c)` 对 2 到 8 个节点应用流程布局。
+- `table.connect(title, 12)` 从标题起始格到第 12 行，顺次连接已生成的图形，跳过已存在的同向连线。用 `link.arrow(edge, "both")` 改箭头，可选 start、end、both、none。
+- 对不含表头的两列 X 和 Y 坐标，使用 `path.create(block, true)` 画闭合路径，省略 true 画开放路径。`ink.create(block, 3, "#1144AA")` 建笔迹，第三列可以提供 0 到 1 的压力。
+- 单独执行 `element.lock(x)` 锁定对象。解锁需要用户在画板中操作。`view.hide(x)` 仅在当前窗口隐藏，`view.focus(x)` 进入输入控件。
+- 在「已登记的创建结果」可查看每个输出，选择「保存时清除登记」后，下次执行将重新生成，原有对象仍保留。
+
+### 工作台请求
+
+这类命令必须手动单独运行。预演只展示请求，确认后退出交互，交给当前工作台处理。文件选择、平台权限和共享范围仍由用户控制。示例 `board.request("export.png")` 打开 PNG 导出窗口，取消不产生文件。脚本无法读取文件内容、路径或剪贴板返回值。
+
+| 用途 | 可选操作 |
+| --- | --- |
+| 导出与导入 | `export.png`、`export.html`、`export.project`、`export.editable`、`export.markdown`、`import.project`、`import.mindmap`、`import.markdown`、`import.image`。另存附件直接使用 `attachment.save(file)` |
+| 剪贴板与共享 | `clipboard.copy`、`clipboard.paste`、`clipboard.markdown`。桌面版的 `share.panel` 仅打开共享面板 |
+| 历史与视图 | `history.undo`、`history.redo`、`view.fit`、`view.reset`、`view.in`、`view.out` |
+| 切换工具 | `tool.select`、`tool.pan`、`tool.link`、`tool.path`、`tool.ink`、`tool.map`、`tool.table`、`tool.section`、`tool.sticky`、`tool.document` |

@@ -2,6 +2,7 @@ import {entries,entryKey,entry,getEntry,topicOf,ownerId} from "../features/inter
 import {compileExtended} from "./interaction-runner.ts";
 import {planCommands} from "../features/interaction-planner.ts";
 import {cellLocation} from "../features/interaction-values.ts";
+import {TaskLinks} from "../features/interaction-links.ts";
 import {Dependencies} from "../features/interaction-dependencies.ts";
 import type {Transaction} from "../core/history.ts";
 import type {Interaction,Reference} from "../core/interactions.ts";
@@ -39,7 +40,9 @@ function mount(host:Host){
   const available=(id:string)=>!!e.doc.objects[id]&&!e.isHidden(id)&&!e.isLocked(id);
   let active:AbortController|undefined,request:Request,reason="";
   const traces=new Map<string,Activity>();
+  let liveLinks:TaskLinks|undefined;
   const stop=()=>{
+    liveLinks=undefined;
     traces.clear();host.mask();
     active?.abort();active=undefined;e.prepareInteraction=undefined;
   };
@@ -62,7 +65,7 @@ function mount(host:Host){
     capture=other;
     try{
       const plan=e.prepareInteraction?e.prepareInteraction(tx):preview?watchRules(e.doc)?.(e.doc,tx,available,collect)??tx:tx;
-      if(!plan||!e.permitsEdit(plan))throw new Error(reason||"包含锁定或隐藏目标");
+      if(!plan||plan.patches.length&&!e.permitsEdit(plan))throw new Error(reason||"包含锁定或隐藏目标");
       return {plan,other};
     }finally{capture=undefined;}
   }
@@ -75,7 +78,7 @@ function mount(host:Host){
       body.append(line);
     }
   }
-  const run=async(key:string,preview=false)=>{
+  const run=async(key:string,preview=false,clicked?:Reference)=>{
     const doc=e.doc,id=ownerId(key),c=getEntry(doc,key);
     try{
       if(!c||!available(id)||c.disabled)throw new Error("控件未启用、已锁定或隐藏");
@@ -124,7 +127,7 @@ function mount(host:Host){
             if(!d.panel.open)return;
             if(doc!==e.doc||activation!==e.prepareInteraction||locks!==e.lockRevision||visibility!==e.visibilityRevision)
               throw new Error("画板或权限已变化，请重新预演");
-            const staged=planCommands(doc,key,c,program,available,host.native);
+            const staged=planCommands(doc,key,c,program,available,host.native,{selection:host.selection,clicked});
             const {plan,other}=predict(staged.tx,preview),confirmed=e.prepareConfirmation(plan);
             const {change,after,losses}=confirmed;
             d.body.append(el("p","新增 "+change.added.length+" · 修改 "+change.updated.length+" · 移除 "+change.removed.length));
@@ -132,11 +135,23 @@ function mount(host:Host){
             for(const [desc,ids] of [["新增",change.added],["移除",change.removed],["失效引用",losses??[]]] as const)
               for(const key of ids)d.body.append(el("div",desc+" · "+(readField(lookup(desc==="移除"?doc:after),{id:key},"text")||key)));
             show(d.body,plan,staged.writes,other);
-            if(!preview)d.foot.append(btn("确认应用",()=>{
+            if(!preview)d.foot.append(btn(staged.request?"确认"+staged.request.caption:"确认应用",()=>{
               try{
                 confirmed.commit();d.close();
+                if(liveLinks)for(const id of [...change.added,...change.updated,...change.removed]){
+                  const next=after.objects[id]?.interaction;
+                  if(next?.links!==doc.objects[id]?.interaction?.links)liveLinks.refresh(id,next);
+                }
+                if(staged.request){
+                  const {action,attachment}=staged.request;
+                  stop();
+                  if(!host.request(action,attachment))report("工作台操作在当前平台不可用，或请先结束正在进行的编辑");
+                  return;
+                }
                 for(const {name,ref} of staged.views){
                   if(name==="view.select")e.select(ref.id);
+                  else if(name==="view.hide")e.setLayerVisibility([ref.id],false);
+                  else if(name==="view.focus")void run(ref.id);
                   else if(name==="view.outline")host.outline(ref);
                   else if(name==="view.gantt")gantt({...c,kind:"gantt",target:ref,aliases:{}});
                   else host.locate(ref);
@@ -202,7 +217,7 @@ function mount(host:Host){
     const opts={capture:true,signal:scope.signal};
     const bar=el("div","","mi-bar");
     const rules=btn("开启自动联动",()=>{
-      if(e.prepareInteraction){e.prepareInteraction=undefined;rules.textContent="开启自动联动";}
+      if(e.prepareInteraction){e.prepareInteraction=undefined;liveLinks=undefined;rules.textContent="开启自动联动";}
       else startRules();
     });
     function startRules(){
@@ -246,8 +261,9 @@ function mount(host:Host){
     function install(doc:typeof e.doc,programs?:Awaited<ReturnType<typeof authorizeScripts>>){
       if(doc!==e.doc||scope.signal.aborted)return;
       try{
-        const plan=watchRules(doc,programs);
+        const nextLinks=new TaskLinks(),plan=watchRules(doc,programs,nextLinks);
         if(!plan){report("当前画板没有启用的自动动作");return;}
+        liveLinks=nextLinks;
         e.prepareInteraction=tx=>{
           try{
             return plan(e.doc,tx,available,collect);
@@ -365,7 +381,8 @@ function mount(host:Host){
       const start=press;cancel();
       if(start.cancelled||event.timeStamp-start.time>550||start.doc!==e.doc||Math.hypot(event.clientX-start.x,event.clientY-start.y)>7)return;
       const end=host.hit(event);
-      if(end?.id===start.ref.id&&end.topicId===start.ref.topicId)void run(entryKey(end.id,clicked(end)?.sourceTopic));
+      if(end?.id===start.ref.id&&end.topicId===start.ref.topicId&&end.row===start.ref.row&&end.col===start.ref.col)
+        void run(entryKey(end.id,clicked(end)?.sourceTopic),false,end);
     },opts);
     for(const type of ["pointercancel","lostpointercapture"] as const)canvas.addEventListener(type,event=>{
       if(event.pointerId===press?.pointer)cancel();

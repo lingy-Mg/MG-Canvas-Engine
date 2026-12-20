@@ -1,23 +1,40 @@
 /** Small, serializable signatures shared by the parser and the command palette.
  * @ arguments are capabilities, not strings supplied by the document. */
-type Result="ref"|"value"|"void";
-function spec(args:string,help:string,result:Result="void"){
+export type CommandResult="ref"|"value"|"void";
+function spec(args:string,help:string,result:CommandResult="void"){
   const params=args?args.split(","):[];
   return {params,help,result};
 }
 export const catalog={
+  "board.request":spec("操作","打开工作台操作，需单独确认"),
+  "attachment.save":spec("@附件","另存附件，需单独确认"),
+  "view.hide":spec("@元素","在本窗口隐藏"),
+  "view.focus":spec("@控件","打开控件"),
+  "element.lock":spec("@元素","单独锁定元素"),
+  "path.create":spec("@坐标区块,闭合?","按 X、Y 两列生成路径","ref"),
+  "ink.create":spec("@坐标区块,宽度?,颜色?","按 X、Y 和可选压力生成笔迹","ref"),
+  "task.create":spec("标题,x,y","创建独立任务","ref"),
+  "control.create":spec("类型,名称,x,y,@目标?,字段?,选项?","创建控件并绑定字段","ref"),
+  "control.bind":spec("@控件,@目标,字段","改绑基础控件的目标"),
+  "control.options":spec("@控件,@区块","从单元格更新去重选项"),
+  "task.after":spec("@任务,@前置,间隔?","设定前置任务"),
+  "task.unlink":spec("@任务","移除前置关系"),
+  "gantt.schedule":spec("@父主题,开始日,间隔?,跳过周末?","按分支顺序排期"),
+  "gantt.resolve":spec("@父主题","按分支内前置关系顺延"),
   "shape.create":spec("标题,x,y,形状?","新建流程节点","ref"),
   "text.create":spec("正文,x,y","新建文字","ref"),
   "card.create":spec("正文,x,y","新建便签","ref"),
   "section.create":spec("名称,x,y,宽,高","新建区域","ref"),
   "map.create":spec("标题,x,y","新建脑图，返回根主题","ref"),
   "topic.create":spec("@父主题,标题","添加子主题","ref"),
-  "topic.move":spec("@主题,@父主题","移动到另一主题下"),
+  "topic.move":spec("@主题,@目标,位置?","移为子主题或同级前后"),
+  "topic.side":spec("@主题,方向","顶层主题切换左右"),
   "topic.remove":spec("@主题","删除主题和后代"),
   "topic.fold":spec("@主题,折叠","展开或折叠"),
   "map.layout":spec("@主题,布局","切换脑图布局"),
   "link.create":spec("@起点,@终点,标签?","连接两个节点","ref"),
   "link.reconnect":spec("@连线,@起点,@终点","重新连接"),
+  "link.arrow":spec("@连线,方向","修改箭头"),
   "link.route":spec("@连线,路线","修改路线"),
   "element.move":spec("@元素,x,y","移动到世界坐标"),
   "element.resize":spec("@元素,宽,高","调整尺寸"),
@@ -25,6 +42,7 @@ export const catalog={
   "element.duplicate":spec("@元素,dx,dy","复制并偏移","ref"),
   "element.remove":spec("@元素","删除元素并检查关联"),
   "element.order":spec("@元素,层级","置顶或置底"),
+  "layout.flow":spec("@节点,@节点,@节点?,@节点?,@节点?,@节点?,@节点?,@节点?","排列流程图"),
   "layout.arrange":spec("@元素,@另一元素,排列","对齐或分布"),
   "group.create":spec("@元素,@另一元素","组合","ref"),
   "group.move":spec("@组合,dx,dy","移动一组"),
@@ -35,11 +53,20 @@ export const catalog={
   "table.column":spec("@表格,列号","按位置取列","ref"),
   "table.row":spec("@表格,行号","按位置取行","ref"),
   "table.cell":spec("@表格,行号,列号","取格子，行列从 1 开始","ref"),
+  "table.linked":spec("@单元格","取已绑定的任务或流程节点","ref"),
+  "table.clicked":spec("@表格","本次点击的单元格","ref"),
+  "table.selection":spec("@表格","当前选中的范围","ref"),
+  "table.connect":spec("@标题列起始格,末行?","按行连接已生成的流程节点"),
+  "range.filter":spec("@范围,@筛选列,等于","取匹配行","ref"),
+  "range.fixed":spec("@范围","固定当前范围的行列成员","ref"),
+  "row.duplicate":spec("@行","复制一行到下一行","ref"),
+  "column.duplicate":spec("@列","复制一列到下一列","ref"),
   "table.find":spec("@列,内容","按唯一值查找行","ref"),
   "table.sort":spec("@列,方向,保留表头?","整行排序 asc 或 desc"),
   "table.bind":spec("@单元格,@任务,字段,双向?","绑定单元格与任务字段"),
   "table.unbind":spec("@单元格,还原?","解除绑定，可还原原文"),
   "table.tasks":spec("@起始格,@父主题,末行?","按标题列生成缺少的子任务"),
+  "table.generate":spec("@起始格,@样板图形,x,y,末行?","按行套用图形样式"),
   "table.nodes":spec("@起始格,x,y,末行?","按标题列生成缺少的流程节点"),
   "table.records":spec("@单元格,@父主题","追加缺少的任务行"),
   "table.map":spec("@起始格,标题列号,字段,双向?,末行?","沿用标题列绑定的任务"),
@@ -75,4 +102,4 @@ export const usesOperations=(code:string)=>/\b[a-zA-Z]\w*\s*\.\s*[a-zA-Z]\w*\s*\
   [...code.matchAll(/\b([a-zA-Z]\w*)\s*\.\s*([a-zA-Z]\w*)\s*\(/g)].some(([,a,b])=>operation(a+"."+b));
 
 export const isCreation=(name:Operation)=>name.endsWith(".create")||name==="element.duplicate"||name==="table.append"||name==="column.append";
-export const isQuery=(name:Operation)=>catalog[name].result==="value"||["table.cell","table.column","table.row","row.cell","range.between","table.find"].includes(name);
+export const isQuery=(name:Operation)=>catalog[name].result==="value"||["table.cell","table.column","table.row","row.cell","range.between","table.find","range.filter","range.fixed"].includes(name);

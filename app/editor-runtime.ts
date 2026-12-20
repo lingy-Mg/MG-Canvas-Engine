@@ -3261,7 +3261,19 @@ function openInteractions(point:Point,id?:Id,topicId?:Id,gantt=false,hotspot=fal
   void import("./interaction-workbench.ts").then(({openWorkbench})=>{
     if(lifetime.signal.aborted||generation!==editor.generation||lockControlsBusy())return;
     activateSelectionTool();
-    openWorkbench({editor,canvas,native:(tx,ops)=>planBoardOperations(editor,tx,ops),signal:lifetime.signal,notify:clipboardStatus,locate:ref=>locateInteraction(ref.id,ref.topicId),
+    openWorkbench({editor,canvas,
+      selection:id=>tables.table?.id===id?tables.range:undefined,
+      request:(action,attachment)=>{
+        if(desktopMenuBlock()||reopening||closingDesktop)return false;
+        if(action==="attachment"&&attachment)void downloadAttachment(attachment);
+        else if(action==="copy"||action==="paste"||action==="copy-board-markdown")runDesktopCanvasCommand(action);
+        else{
+          if(action==="desktop-share"&&(!desktop||!__DESKTOP_SHARING__)||ui.control(action).read().disabled)return false;
+          ui.dispatch(action,"click",new Event("click"));
+        }
+        return true;
+      },
+      native:(tx,ops)=>planBoardOperations(editor,tx,ops),signal:lifetime.signal,notify:clipboardStatus,locate:ref=>locateInteraction(ref.id,ref.topicId),
       outline:ref=>{
         if(!ref.topicId)return;
         locateInteraction(ref.id,ref.topicId);

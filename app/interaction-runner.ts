@@ -26,11 +26,18 @@ async function request(payload:{programs:Job[]}|Job&{checkOnly:boolean},signal:A
     worker?.terminate();window.clearTimeout(timer);URL.revokeObjectURL(url);
   }
 }
+// Cache only the program and the names of readable fields. The WeakMap releases
+// a program with its configuration. Runtime values always come from a new snapshot.
+const compiled=new WeakMap<Interaction,{shape:string;program:Program}>();
 export async function compileExtended(c:Interaction,get:Lookup,signal:AbortSignal){
   if(!c.script?.trim())throw new Error("请先填写脚本");
   const inputs=contextFor(c,get);
   for(const row of Object.values(inputs))for(const key of Object.keys(row))row[key]=null;
+  signal.throwIfAborted();
+  const shape=JSON.stringify(inputs),saved=compiled.get(c);
+  if(saved?.shape===shape)return saved.program;
   const {plans}=await request({programs:[{source:c.script,inputs,extended:true}]},signal);
+  compiled.set(c,{shape,program:plans[0]});
   return plans[0];
 }
 export async function evaluateScript(c:Interaction,get:Lookup,available:(id:string)=>boolean,signal:AbortSignal,checkOnly=false):Promise<Write[]>{

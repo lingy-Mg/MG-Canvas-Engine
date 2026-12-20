@@ -1,8 +1,17 @@
 # 让脚本操作整张画板
 
-**本页记录设计目标。** 已实现扩展脚本、表格范围操作和对象结构命令。设计示例可能使用计划中的语法。 今天可以直接使用的语法在[画板脚本使用手册](Scripting.md)。表格实测和绑定方案见[表格联动检查](Table-Interactions.md)。
+**本页保留原始验收目标。** 已实现扩展脚本、表格范围操作、双向任务映射、对象结构命令和单独确认的工作台请求。实际语法以[画板脚本使用手册](Scripting.md)为准。表格实测和绑定方案见[表格联动检查](Table-Interactions.md)。
 
 目标是让脚本能表达用户在编辑器里能完成的每一种操作。写脚本的人只学四种写法。以后增加一种元素、字段或编辑动作，主要工作是给已有领域命令补上类型、权限、预演和测试。
+
+## 实现位置和扩展步骤
+
+1. 在 [命令目录](../features/interaction-catalog.ts) 登记参数、返回类型和说明。引用参数写 `@`，可选参数写 `?`。目录同时驱动解析和[离线帮助](../app/interaction-help.ts)。基础字段命令继续使用原执行器。
+2. 在[规划器](../features/interaction-planner.ts) 接入领域操作。表格范围用 [interaction-table](../features/interaction-table.ts)，记录生成用 [interaction-records](../features/interaction-records.ts)，双向传播用 [interaction-links](../features/interaction-links.ts)，控件、流程和排期用 [interaction-tools](../features/interaction-tools.ts)。查询、字段写入、创建、其他结构变更和工作台请求按各自权限检查。
+3. 更新文档前先在草稿上确认锁定、隐藏、计量和引用。已有批次命令通过工作台的 `native` 入口复用。工作台请求集中在[许可目录](../features/interaction-host.ts)，不接受任意 DOM 选择器、路径或可执行脚本。文件选择和共享由平台接手，脚本不能读取结果。
+4. 为手册增加可运行的示例。覆盖[作用域和提交](../tests/interaction-operations.test.ts)、[任务映射](../tests/interaction-links.test.ts)以及[浏览器检查](../scripts/check-interactions-browser.py)。普通画板和大表分别量测，避免用规则查找时间代替完整编辑时间。
+
+当前范围有明确边界。扩展脚本由工作线程编译，结构规划和提交在主线程有界执行，预演列出操作、前后值与影响数量。自动结构操作只开放可复用的命名创建。删除、改绑、批量生成需要手动确认。命令按领域维护，编辑器内全部按钮、原生文件选择器和设备手势没有一一映射成脚本。Windows WebView2、触控笔和 Android 真机仍需单独验收。
 
 ## 先看一次完整操作
 

@@ -68,6 +68,12 @@ export function problems(c:Interaction,get:Lookup,allowLost=false){
       if(!ref||readField(get,ref,field)===undefined)report(ref,"动作 "+(i+1)+" 条件 "+alias+"."+field);
     }
   }
+  if(c.links){
+    let missing=0;
+    for(const {cell,task} of c.links)if(cell.lost||task.lost)missing++;
+    if(missing&&!allowLost)errors.push("失效表格绑定 "+missing+" 项");
+  }
+  for(const [name,ref] of Object.entries(c.outputs??{}))if(ref.lost||!get(ref.id))report(ref,"创建结果 "+name);
   if(c.task?.after&&readField(get,c.task.after,"completed")===undefined)report(c.task.after,"前置任务");
   if(c.options?.length&&["radio","select"].includes(c.kind)&&c.value&&!c.options.includes(c.value))errors.push("已选值");
   return errors;

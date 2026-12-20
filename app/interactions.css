@@ -58,3 +58,9 @@
 .mi-span i{width:9px;align-self:stretch;cursor:ew-resize;flex:none}
 .mi-span[data-done=true]{background:color-mix(in srgb,var(--success) 16%,var(--surface));color:var(--success);border-color:var(--success)}
 @media(max-width:600px){.mi-panel .mi-body{padding:12px}.mi-panel :is(header,footer){padding:10px}.mi-panel label{min-width:120px}.mi-bar{top:60px}.mi-line{grid-template-columns:142px 96px 68px 140px 140px minmax(320px,1fr)}}
+
+.mi-panel.mi-expanded{width:min(980px,96vw)}
+.mi-expanded textarea[aria-label="轻量脚本"]{min-height:42dvh}
+.mi-manual details{margin:8px 0}
+.mi-manual pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:48dvh;overflow:auto;line-height:1.7}
+.mi-panel textarea[aria-label="轻量脚本"]{font:14px/1.6 Consolas,monospace;tab-size:2}

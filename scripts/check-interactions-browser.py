@@ -562,6 +562,54 @@ def large_gantt(browser, url):
           dict(filter=round(filter_ms,2), edit=round(change_ms,2), dependencies=round(dependency_ms,2)))
 
 
+def table_example(browser, url):
+    page = browser.new_page(viewport={"width": 1440, "height": 960})
+    page.set_default_timeout(5000)
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.on("dialog", lambda dialog: dialog.accept())
+    page.goto(url)
+    page.locator("#project-picker").set_input_files(ROOT / "docs/fixtures/Interaction-Table.mgcanvas")
+    expect(page.locator("#status")).to_contain_text("项目已打开")
+    panel, canvas = page.locator(".mi-panel[open]").last, page.locator("#canvas")
+
+    def read():
+        return page.evaluate("""async () => (await mgCanvasTools.callTool('canvas_read',
+            {detail:'full',ids:['release','checklist','review','remove']})).structuredContent""")
+
+    def item(name):
+        return next(r["object"] for r in read()["objects"] if r["object"]["id"] == name)
+
+    def click(name, height=.5):
+        bounds, obj, camera = canvas.bounding_box(), item(name), read()["viewport"]
+        page.mouse.click(bounds["x"]+camera["offset"]["x"]+(obj["at"]["x"]+obj["width"]/2)*camera["zoom"],
+                         bounds["y"]+camera["offset"]["y"]+(obj["at"]["y"]+obj["height"]*height)*camera["zoom"])
+        panel.get_by_role("button", name="确认应用").click()
+
+    page.locator("#tool-interactions").click()
+    panel.get_by_role("checkbox").last.check()
+    panel.get_by_role("button", name="进入交互", exact=True).click()
+    expect(page.locator(".mi-bar")).to_contain_text("暂停自动联动")
+    click("checklist", .625)
+    assert item("release")["topics"]["integration"]["completed"]
+    assert item("checklist")["cells"][2][3]["text"] == "100"
+    page.keyboard.press("Control+z")
+    assert item("checklist")["cells"][2][3]["text"] == "60"
+    click("review")
+    assert item("checklist")["cells"][3][2]["text"] == "进行中"
+    outputs = item("review")["interaction"]["outputs"]
+    click("review")
+    assert item("review")["interaction"]["outputs"] == outputs
+    page.screenshot(path=ROOT / "dist/qa/interactions/table-example.png")
+    click("remove")
+    assert item("remove")["interaction"]["aliases"]["note"]["lost"]
+    page.keyboard.press("Control+z")
+    assert "lost" not in item("remove")["interaction"]["aliases"]["note"]
+    assert not errors, errors
+    page.close()
+    print("OK task table example, clicked row, undo, creation, re-use and removal")
+
+
 def table_bindings(browser, url):
     page = browser.new_page(viewport={"width": 1420, "height": 900})
     page.set_default_timeout(5000)
@@ -572,6 +620,11 @@ def table_bindings(browser, url):
     page.goto(url)
     seed = json.loads((ROOT / "docs/fixtures/Interaction-Tasks.mgcanvas").read_text("utf8"))
     objects = {item["id"]: item for item in seed["objects"]}
+    objects["again"]["interaction"] = {"version": 2, "kind": "button", "command": "script",
+                                          "script": 'board.request("export.png")'}
+    objects["count"]["interaction"].update(version=2, trigger="change", field="status", retain="reuse",
+        target={"id": "project", "topicId": "acceptance"},
+        script='let badge = shape.create("进度", 450, 650)\ncontent.set(badge, event.value)')
     script = objects["handover"]["interaction"]
     script.update(version=2, retain="reuse", script='let node = shape.create("回执", 120, 620)\n'
                   'cell.set(cell, "已完成")\ncontent.set(node, "已送审")')
@@ -583,7 +636,7 @@ def table_bindings(browser, url):
 
     def read():
         return page.evaluate("""async () => (await mgCanvasTools.callTool('canvas_read',
-            {detail:'full',ids:['project','report','handover','accept']})).structuredContent""")
+            {detail:'full',ids:['project','report','handover','accept','again','count']})).structuredContent""")
 
     def item(name):
         return next(r["object"] for r in read()["objects"] if r["object"]["id"] == name)
@@ -599,6 +652,10 @@ def table_bindings(browser, url):
 
     cold = len(workers)
     page.locator("#tool-interactions").click()
+    panel.get_by_role("button", name="脚本手册", exact=True).click()
+    panel.get_by_text("阅读完整离线手册").click()
+    expect(panel.locator(".mi-manual")).to_contain_text("扩展脚本")
+    panel.get_by_role("button", name="返回编辑").click()
     panel.get_by_role("button", name="表格绑定", exact=True).click()
     panel.get_by_role("spinbutton", name="列", exact=True).fill("2")
     tasks = panel.get_by_label("任务、父主题或标题来源")
@@ -607,9 +664,21 @@ def table_bindings(browser, url):
     expect(panel).to_contain_text("尚未签收 → 进行中")
     assert value() == "尚未签收"
     panel.get_by_role("button", name="应用并开启自动联动").click()
+    panel.get_by_role("button", name="仅启用普通动作").click()
     expect(page.locator(".mi-bar")).to_contain_text("暂停自动联动")
     click("accept")
     assert value() == "已完成"
+    page.keyboard.press("Control+z")
+    assert value() == "进行中"
+    table, camera, bounds = item("report"), read()["viewport"], page.locator("#canvas").bounding_box()
+    page.mouse.dblclick(bounds["x"]+camera["offset"]["x"]+(table["at"]["x"]+table["width"]*.75)*camera["zoom"],
+                        bounds["y"]+camera["offset"]["y"]+(table["at"]["y"]+table["height"]*.5)*camera["zoom"])
+    native = page.locator("textarea:visible").last
+    expect(native).to_have_value("进行中")
+    native.fill("阻塞")
+    native.press("Enter")
+    assert value() == "阻塞"
+    assert item("project")["topics"]["acceptance"]["work"]["stage"] == "blocked"
     page.keyboard.press("Control+z")
     assert value() == "进行中"
     assert len(workers) == cold
@@ -629,6 +698,22 @@ def table_bindings(browser, url):
     panel.get_by_role("button", name="撤销").click()
     assert value() == "已完成"
     assert item("handover")["interaction"]["outputs"]["node"]["id"] == created
+    assert "outputs" not in item("count")["interaction"]
+    panel.get_by_role("button", name="关闭", exact=True).first.click()
+    bar = page.locator(".mi-bar")
+    bar.get_by_role("button", name="暂停自动联动").click()
+    bar.get_by_role("button", name="开启自动联动").click()
+    panel.get_by_role("button", name="授权本次自动脚本").click()
+    expect(bar).to_contain_text("暂停自动联动")
+    click("accept")
+    badge = item("count")["interaction"]["outputs"]["badge"]
+    click("accept")
+    assert item("count")["interaction"]["outputs"]["badge"] == badge
+    click("again")
+    expect(page.locator("#png-export-dialog")).not_to_be_visible()
+    panel.get_by_role("button", name="确认导出 PNG").click()
+    expect(page.locator("#png-export-dialog")).to_be_visible()
+    page.locator("#png-export-cancel").click()
     assert not errors, errors
     page.close()
     print("OK table binding, checkbox and Gantt, structural script preview and reuse")
@@ -644,6 +729,7 @@ if __name__ == "__main__":
         large_gantt(browser, url)
         demo(browser, url)
         table_bindings(browser, url)
+        table_example(browser, url)
         check(browser, max((ROOT / "dist").glob("Canvas-*-Preview.html"), key=lambda f: f.stat().st_mtime).as_uri(), True)
         if (ROOT / "dist/desktop/app/interactions.js").is_file():
             check(browser, url.replace("/app/", "/desktop/"))

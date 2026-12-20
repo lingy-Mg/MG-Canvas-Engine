@@ -5,7 +5,7 @@ import {address,bindCell} from "../core/binding-keys.ts";
 import {referenceKey} from "./interaction-dependencies.ts";
 import {readField} from "./interaction-values.ts";
 import type {Lookup} from "./interaction-values.ts";
-import {mapping,parseCell,display,withMappings} from "./interaction-links.ts";
+import {linkField,mapping,parseCell,display,withMappings} from "./interaction-links.ts";
 import type {MappedField} from "./interaction-links.ts";
 import {applyWrites} from "./interaction-edits.ts";
 import type {Write} from "./interaction-edits.ts";
@@ -16,7 +16,7 @@ import {editTableAxis} from "./table.ts";
 export type LinkMode="both"|"read"|"import"|"export"|"push";
 export type RecordRequest={cell:Reference;task?:Reference;field:MappedField;labels?:readonly string[];
   action:"bind"|"tasks"|"records"|"nodes"|"match"|"column"|"tree"|"unlink"|"restore"|"refresh";
-  mode:LinkMode;keyCol?:number;end?:number;x?:number;y?:number};
+  mode:LinkMode;keyCol?:number;end?:number;x?:number;y?:number;template?:Reference};
 const bad=(message:string):never=>{throw new Error(message);};
 export function planRecords(base:Lookup,available:(id:string)=>boolean,request:RecordRequest){
   const {cell,action,mode,labels,field}=request;
@@ -116,8 +116,12 @@ export function planRecords(base:Lookup,available:(id:string)=>boolean,request:R
         }
         budget();
         if(action==="nodes"){
-          const at={x:request.x??table.at.x+table.width+80,y:(request.y??table.at.y)+(i-pos.row)*100};
-          const node={...withFlowNodeLabel(shapePreset("process",at),text),at};
+          const sample=request.template,origin=sample&&get(sample.id);
+          if(sample&&(sample.lost||!available(sample.id)||origin?.kind!=="shape"))throw new Error("样板图形不可用");
+          const x=request.x??table.at.x+table.width+80;
+          const {interaction,...plain}=origin?.kind==="shape"?origin:{...shapePreset("process",{x,y:0}),interaction:undefined};
+          const at={x,y:(request.y??table.at.y)+(i-pos.row)*(plain.height+36)};
+          const node={...withFlowNodeLabel(plain,text),id:allocateId("node"),at};
           staged.set(node.id,node);created.push(node.id);
           bind(ref,{id:node.id},"text");
         }else{
@@ -135,4 +139,26 @@ export function planRecords(base:Lookup,available:(id:string)=>boolean,request:R
   for(const [id,item] of applyWrites(get,writes))staged.set(id,item);
   if(!temporary&&changes.length&&action!=="refresh")staged.set(cell.id,withMappings(get(cell.id)!,[...links.values()]));
   return {staged,writes,changes,units,reads,created};
+}
+
+export function recordRequest(name:import("./interaction-catalog.ts").Operation,a:import("./interaction-table.ts").ScriptArgs):RecordRequest|undefined{
+  const cell=a.handle(0).ref;
+  const mode=(i:number):LinkMode=>{
+    if(a.size<=i||a.value(i)===true)return "both";
+    if(a.value(i)===false)return "read";
+    return bad("请用布尔值指定是否双向");
+  };
+  const end=(i:number)=>a.size>i?a.num(i)-1:undefined;
+  const initial={cell,field:"text" as const,mode:"both" as const};
+  switch(name){
+    case "table.bind":return {...initial,action:"bind",task:a.handle(1).ref,field:linkField(a.str(2)),mode:mode(3)};
+    case "table.unbind":return {...initial,action:a.size>1&&mode(1)==="both"?"restore":"unlink"};
+    case "tree.bind":return {...initial,action:"tree",field:linkField(a.str(1)),mode:mode(2)};
+    case "table.generate":return {...initial,action:"nodes",template:a.handle(1).ref,x:a.coord(2),y:a.coord(3),end:end(4)};
+    case "table.nodes":return {...initial,action:"nodes",x:a.coord(1),y:a.coord(2),end:end(3)};
+    case "table.map":return {...initial,action:"column",keyCol:a.num(1)-1,field:linkField(a.str(2)),mode:mode(3),end:end(4)};
+    case "table.match":return {...initial,action:"match",task:a.handle(1).ref,keyCol:a.num(2)-1,field:linkField(a.str(3)),mode:mode(4),end:end(5)};
+    case "table.tasks":return {...initial,action:"tasks",task:a.handle(1).ref,end:end(2)};
+    case "table.records":return {...initial,action:"records",task:a.handle(1).ref};
+  }
 }

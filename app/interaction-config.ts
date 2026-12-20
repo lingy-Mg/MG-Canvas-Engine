@@ -1,7 +1,8 @@
-import {catalog,usesOperations} from "../features/interaction-catalog.ts";
+import {scriptHelp} from "./interaction-help.ts";
+import {usesOperations} from "../features/interaction-catalog.ts";
 import {compileExtended} from "./interaction-runner.ts";
 import {planCommands} from "../features/interaction-planner.ts";
-import {contextFor} from "../features/interaction-programs.ts";
+import {contextFor,scriptInputs,activateProgram} from "../features/interaction-programs.ts";
 import {cellLocation} from "../features/interaction-values.ts";
 import {entry,entryKey,entries,replaceEntry} from "../features/interaction-entries.ts";
 import {targets,picker} from "./interaction-targets.ts";
@@ -130,32 +131,25 @@ export function configure(optionsIn:Options){
   const trial=el("pre"),suggest=el("select");
   const retain=choose({"":"每次新建",reuse:"复用命名结果",stop:"已有结果时停止"},existing?.retain??"");
   const extended=input("","checkbox");extended.checked=existing?.version===2;
-  const help=()=>{
-    const page=dialog(host,"脚本说明"),search=input("","search","按操作、命令或参数搜索"),list=el("div","","mi-block");
-    const examples=["let review = shape.create(\"复核\", 200, 160)","style.set(review, \"fill\", \"#D8EFE9\")","link.create(target, review)"];
-    page.body.append(el("p","用 let 保存计算结果，if 选择分支，require 检查条件。引用由本面板点选，不能用对象编号代替。"),
-      el("pre",examples.join("\n")),el("p","扩展命令使用新版工程。行列从 1 开始，整表请选「整张表格」。@ 表示引用，? 表示可省略。"),
-      el("p","常用写入　task.complete(target)　content.set(note, \"完成\")　cell.set(record, \"已签收\")"),search,list);
-    function renderHelp(){
-      const q=search.value.toLowerCase();
-      list.replaceChildren();
-      for(const [name,def] of Object.entries(catalog)){
-        const usage=name+"("+def.params.join(", ")+")";
-        if(!(usage+def.help).toLowerCase().includes(q))continue;
-        list.append(row(el("span",def.help+" · "+usage),btn("插入",()=>{
-          const args=def.params.filter(p=>!p.endsWith("?")).map((p,i)=>p.startsWith("@")?i?"other":"target":
-            ["x","y","宽","高","行数","列数","行号","列号","角度","偏移","dx","dy"].includes(p)?"1":JSON.stringify(p));
-          const text=(def.result!=="void"?"let result = ":"")+name+"("+args.join(", ")+")";
-          script.setRangeText(text,script.selectionStart,script.selectionEnd,"end");extended.checked=true;
-          page.close();script.focus();
-        })));
-      }
-    }
-    search.oninput=renderHelp;renderHelp();page.foot.append(btn("返回编辑",page.close));search.focus();
-  };
-  scripting.append(row(btn("脚本说明",help),btn("展开编辑",()=>{script.rows=script.rows===6?20:6;script.focus();}),
+  const forget=input("","checkbox");
+  const help=()=>scriptHelp(host,(text,v2)=>{
+    script.setRangeText(text,script.selectionStart,script.selectionEnd,"end");
+    if(v2)extended.checked=true;
+    script.focus();
+  });
+  scripting.append(row(btn("脚本说明",help),btn("展开编辑",()=>{script.rows=script.rows===6?20:6;d.panel.classList.toggle("mi-expanded",script.rows===20);script.focus();}),
     labelled("扩展脚本（v10）",extended),labelled("创建结果",retain)),
     el("small","使用扩展命令或持久输出后保存为 v10，旧版本无法打开。变量名用于识别创建结果。"));
+  if(existing?.outputs){
+    const results=el("details");
+    results.append(el("summary","已登记的创建结果 · "+Object.keys(existing.outputs).length));
+    for(const [name,ref] of Object.entries(existing.outputs)){
+      const title=ref.lost?"已失效":cellLocation(lookup(doc),ref)??readField(lookup(doc),ref,"text")?.slice(0,48)??ref.id;
+      results.append(el("div",name+" → "+title));
+    }
+    results.append(labelled("保存时清除登记，保留已创建的对象",forget));
+    scripting.append(results);
+  }
   script.addEventListener("keydown",event=>{if(!event.isComposing&&event.key==="F1"){event.preventDefault();help();}});
   script.addEventListener("input",()=>{if(usesOperations(script.value))extended.checked=true;});
   const refreshFields=()=>{
@@ -164,6 +158,13 @@ export function configure(optionsIn:Options){
     suggest.replaceChildren(new Option("插入字段…",""));
     for(const [name,ref] of Object.entries(refs))for(const f of fields)
       if(readField(lookup(doc),ref,f)!==undefined)suggest.add(new Option(name+" · "+names[f],name+"."+f));
+    if(extended.checked)for(const [name,ref] of Object.entries(refs)){
+      if(ref.lost||!doc.objects[ref.id])continue;
+      try{
+        for(const key of Object.keys(scriptInputs(lookup(doc),{ref},true).ref))
+          if(!fields.some(f=>f===key))suggest.add(new Option(name+" · "+key,name+"."+key));
+      }catch{/* An unbound draft still offers the other references. */}
+    }
     if(automatic.checked)for(const key of ["value","old","field"])suggest.add(new Option("event."+key,"event."+key));
     try{for(const [k,v] of Object.entries(JSON.parse(params.value)))suggest.add(new Option("param."+k+" · "+({number:"数值",string:"文字",boolean:"布尔"}[typeof v as "number"]??"无效"),"param."+k));}catch{}
   };
@@ -236,7 +237,7 @@ export function configure(optionsIn:Options){
     if((onlyHotspot&&value.kind!=="hotspot")||!item&&value.kind==="hotspot")return d.error("请在兼容的元素上套用此模板");
     d.close();configure({...optionsIn,seed:value});
   },d.close));
-  d.body.append(row(btn("管理联动",()=>{d.close();manage();}),btn("表格绑定",()=>{
+  d.body.append(row(btn("脚本手册",()=>scriptHelp(host)),btn("管理联动",()=>{d.close();manage();}),btn("表格绑定",()=>{
     const origin=list.find(t=>t.ref.id===request.id&&(t.ref.row!==undefined||t.tree&&t.ref.topicId===request.topicId))?.ref;
     d.close();tableLinks(host,enable,origin);
   }),library,
@@ -296,7 +297,7 @@ export function configure(optionsIn:Options){
       const config:Interaction={kind,version:useV2?2:1,field:f,command:cmd,
         ...(existing?.links?{links:existing.links}:{}),
         ...(useV2&&retain.value&&(isScript||onChange)?{retain:retain.value as "reuse"|"stop",
-          ...(existing?.outputs&&existing.script===script.value&&JSON.stringify(existing.target)===JSON.stringify(ref)&&
+          ...(!forget.checked&&existing?.outputs&&existing.script===script.value&&JSON.stringify(existing.target)===JSON.stringify(ref)&&
             JSON.stringify(existing.aliases??{})===JSON.stringify(Object.fromEntries(aliases))?{outputs:existing.outputs}:{})}:{}),...(ref?{target:ref}:{}),
         ...(kind==="task"?{task:existing?.task??{}}:{}),
         ...(kind==="hotspot"&&(request.hotspot||existing?.sourceTopic)?{sourceTopic:request.hotspot?request.topicId:existing?.sourceTopic}:{}),
@@ -315,13 +316,14 @@ export function configure(optionsIn:Options){
         trial.textContent="";d.message.textContent="";
         if(config.version===2){
           const program=await compileExtended(config,lookup(doc),d.signal);
+          if(config.trigger)activateProgram(config,program);
           if(preview){
             const inputs=contextFor(config,lookup(doc));
             if(config.trigger){
               const current=inputs.target[f];
               inputs.event={old:current,value:typeof current==="boolean"?!current:current,field:f};
             }
-            const staged=planCommands(doc,key,config,program,id=>!e.isHidden(id)&&!e.isLocked(id),host.native,inputs,!!config.trigger);
+            const staged=planCommands(doc,key,config,program,id=>!e.isHidden(id)&&!e.isLocked(id),host.native,{inputs,automatic:!!config.trigger,selection:host.selection});
             const result=e.prepareConfirmation(staged.tx);
             trial.textContent=[...staged.details,...staged.writes.map(w=>(cellLocation(lookup(result.after),w.target)??w.target.topicId??w.target.id)+" · "+names[w.field]+" → "+w.value.slice(0,160)),
               "新增 "+result.change.added.length+" · 修改 "+result.change.updated.length+" · 移除 "+result.change.removed.length].join("\n");

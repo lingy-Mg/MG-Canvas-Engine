@@ -15,6 +15,7 @@ export function tableLinks(host:Host,enable:(auto:boolean)=>void,origin?:Referen
   const tables=list.filter(t=>t.ref.row!==undefined||t.tree);
   const cell=picker(tables,origin??tables[0]?.ref,"起始单元格","选择表格或树型表格列",host);
   const task=picker(list.filter(t=>t.ref.row===undefined&&!t.table),undefined,"任务、父主题或标题来源","请选择任务",host);
+  const template=picker(list.filter(t=>get(t.ref.id)?.kind==="shape"),undefined,"样板图形","使用默认流程节点",host);
   const action=choose({bind:"绑定一格",match:"按标题匹配子任务",tasks:"按行生成子任务",records:"将子任务追加为记录",
     column:"沿用标题列的任务",nodes:"按行生成流程节点",tree:"树型表格整列绑定末级任务"});
   const field=choose(Object.fromEntries(mappedFields.map(f=>[f,names[f]])),"status");
@@ -27,13 +28,14 @@ export function tableLinks(host:Host,enable:(auto:boolean)=>void,origin?:Referen
     key.hidden=!["match","column"].includes(action.value);
     end.hidden=!["match","column","nodes","tasks"].includes(action.value);
     task.box.hidden=["tree","nodes","column"].includes(action.value);
+    template.box.hidden=action.value!=="nodes";
     fieldRow.hidden=direction.hidden=gen;
     const defaults=defaultLabels(field.value);
     custom.hidden=gen||!defaults;labels.placeholder=defaults?.join(" | ")??"";
   }
   action.onchange=update;field.onchange=()=>{labels.value="";update();};update();
   d.body.append(el("p","行列从 1 开始。生成操作用起始列作标题，跳过已有记录。绑定会将工程升级为 v10，请保留旧副本。"),
-    method,cell.box,row(key,end),task.box,row(fieldRow,direction),custom,
+    method,cell.box,row(key,end),task.box,template.box,row(fieldRow,direction),custom,
     el("small","开启自动联动后，任务、脑图和甘特图共用同一份数据。状态标签按待办、进行中、阻塞、已完成排序。退出交互后暂停。"));
   const saved=doc.order.flatMap(id=>e.isHidden(id)?[]:get(id)?.interaction?.links??[]);
   const rows=el("div","","mi-block"),counter=el("span");
@@ -88,7 +90,7 @@ export function tableLinks(host:Host,enable:(auto:boolean)=>void,origin?:Referen
   d.foot.append(btn("关闭",d.close),btn("预演绑定",()=>{
     const ref=cell.read(),generate=direction.hidden;
     if(!ref||ref.lost)return d.error("请选择有效单元格");
-    preview({cell:ref,task:task.box.hidden?undefined:task.read(),action:action.value as RecordRequest["action"],
+    preview({cell:ref,template:template.box.hidden?undefined:template.read(),task:task.box.hidden?undefined:task.read(),action:action.value as RecordRequest["action"],
       field:generate?"text":linkField(field.value),mode:generate?"both":mode.value as LinkMode,
       keyCol:Number(col.value)-1,end:last.value?Number(last.value)-1:undefined,
       labels:!custom.hidden&&labels.value?labels.value.split("|").map(s=>s.trim()):undefined});

@@ -9,9 +9,15 @@ import {planBoardOperations} from "../features/board-commands.ts";
 import {compileScript} from "../features/interaction-script.ts";
 import {activateProgram,contextFor} from "../features/interaction-programs.ts";
 import {transactionFor,watchRules,lookup} from "../features/interaction-edits.ts";
+import type {PlanningOptions} from "../features/interaction-planner.ts";
 import {planCommands} from "../features/interaction-planner.ts";
 import type {Interaction} from "../core/interactions.ts";
 
+function example(title:string){
+  const source=readFileSync("docs/Scripting.md","utf8").split(/^### /m).find(section=>section.startsWith(title));
+  const code=source?.match(/^```text\r?\n([\s\S]*?)\r?\n```/m)?.[1];
+  assert.ok(code);return code;
+}
 const demo=()=>new EditorSession(decodeProject(readFileSync("docs/fixtures/Interaction-Tasks.mgcanvas","utf8")).document,{zoom:1,offset:{x:0,y:0}});
 const source={id:"result"},record={id:"report",row:0,col:1},placeholder={id:"again"},grid={id:"report"};
 const task={id:"project",topicId:"acceptance"};
@@ -20,21 +26,15 @@ function configure(e:EditorSession,script:string,options:Partial<Interaction>={}
   assert.ok(e.commitEdit({label:"配置",patches:[{op:"putObject",value:{...e.doc.objects.handover,interaction}}]},e.generation));
   assert.equal(e.doc.schemaVersion,10);
 }
-function plan(e:EditorSession,available=(id:string)=>!e.isLocked(id)&&!e.isHidden(id)){
+function plan(e:EditorSession,available=(id:string)=>!e.isLocked(id)&&!e.isHidden(id),options:PlanningOptions={}){
   const c=e.doc.objects.handover.interaction!;
   const inputs=contextFor(c,lookup(e.doc)),program=compileScript(c.script!,inputs,true);
-  const result=planCommands(e.doc,"handover",c,program,available,(prior,ops)=>planBoardOperations(e,prior,ops));
+  const result=planCommands(e.doc,"handover",c,program,available,(prior,ops)=>planBoardOperations(e,prior,ops),options);
   return {...result,...e.prepareConfirmation(result.tx)};
 }
 test("script creates, connects, edits and removes in one confirmed history entry",async()=>{
   const e=demo();
-  configure(e,`let review = shape.create("复核", source.x + source.width + 80, source.y)
-style.set(review, "fill", "#99BBFF")
-link.create(source, review, "送审")
-content.set(source, "已送审")
-cell.set(record, "复核中")
-element.remove(placeholder)
-view.locate(review)`,{aliases:{source,record,placeholder},retain:"reuse"});
+  configure(e,example("示例五"),{aliases:{source,record,placeholder},retain:"reuse"});
   const before=e.doc;
   assert.throws(()=>plan(e,id=>id!==placeholder.id),/锁定/);
   const run=plan(e);
@@ -119,7 +119,7 @@ test("bad operations fail closed in a private draft",()=>{
     'let x = table.column(grid, 1)\ntable.find(x, "未知")','element.remove(source)\nview.locate(source)',
     'element.move("result", 0, 0)','element.remove(task)','let x = element.remove(source)']){
     const e=demo();configure(e,script);const before=e.doc;
-    assert.throws(()=>plan(e),undefined,script);
+    assert.throws(()=>plan(e),script);
     assert.equal(e.doc,before);
   }
 });
@@ -158,5 +158,153 @@ table.map(status, 1, "status", true)`,{aliases:{grid,root:{id:"project",topicId:
   const report=e.doc.objects.report;
   assert.ok(report.kind==="table");
   assert.equal(report.interaction?.links?.length,(report.cells.length-1)*2);
+  e.undo();assert.equal(e.doc,before);
+});
+
+test("bounded row operations cover current click, selected block, fixed membership, filtered rows and cross-table copy",()=>{
+  const e=demo();
+  configure(e,`let clicked = table.clicked(grid)
+let selected = table.selection(grid)
+let fixed = range.fixed(selected)
+let r = table.row(grid, 1)
+let copy = row.duplicate(r)
+let c = table.column(grid, 2)
+let full = table.column(grid, 1)
+let first = table.cell(grid, 2, 2)
+range.fill(first, "完成")
+let filtered = range.filter(full, c, "完成")
+range.format(filtered, "fill", "#AABBCC")
+let dest = table.create(2, 2, 100, 300)
+let start = table.cell(dest, 1, 1)
+range.copy(filtered, start)
+let n = range.count(fixed)
+cell.set(clicked, n)`,{retain:"reuse"});
+  assert.throws(()=>plan(e),/点击/);
+  const run=plan(e,undefined,{clicked:record,selection:()=>({anchor:{row:0,col:0},focus:{row:0,col:1}})});
+  run.commit();
+  const t=e.doc.objects.report,copy=e.doc.objects[e.doc.objects.handover.interaction!.outputs!.dest.id];
+  assert.ok(t.kind==="table"&&copy.kind==="table");
+  assert.equal(t.cells[0][1].text,"2");assert.equal(t.cells[1][1].text,"完成");
+  assert.equal(t.cells[0][0].style,undefined);assert.equal(copy.cells[0][0].style?.background,"#AABBCC");
+  assert.equal(copy.cells[0][0].text,"验收记录");
+});
+test("control, path and ink generation use typed commands and can be undone together",()=>{
+  const e=demo();
+  configure(e,`let check = control.create("checkbox", "已验收", 0, 160, task, "completed")
+let list = control.create("select", "已选", 200, 160, record, "text", "尚未签收|已签收")
+control.options(list, grid)
+let independent = task.create("核对", 50, 50)
+task.after(independent, task, 2)
+let points = table.create(3, 2, 230, 100)
+let a = table.row(points, 1)
+let b = table.row(points, 2)
+let c = table.row(points, 3)
+range.fill(a, 0)
+range.fill(b, 20)
+range.fill(c, 80)
+let line = path.create(points)
+let ink = ink.create(points, 3, "#1144AA")`,{retain:"reuse"});
+  const before=e.doc;plan(e).commit();
+  const outputs=e.doc.objects.handover.interaction!.outputs!,ref=(name:string)=>e.doc.objects[outputs[name].id];
+  assert.equal(ref("check").interaction?.field,"completed");
+  assert.deepEqual(ref("list").interaction?.options,["验收记录","尚未签收"]);
+  assert.equal(ref("independent").interaction?.task?.gap,2);
+  assert.equal(ref("line").kind,"path");
+  assert.equal(ref("ink").kind,"ink");e.undo();assert.equal(e.doc,before);
+});
+test("lock commands use their own history entry and cannot hide edits",()=>{
+  const e=demo();
+  configure(e,'element.lock(source)');
+  plan(e).commit();assert.ok(e.isLocked(source.id));e.undo();
+  configure(e,'element.move(source, 0, 10)\nelement.lock(source)');
+  assert.throws(()=>plan(e),/单独/);
+});
+test("branch scheduling respects weekdays, and predecessor cycles fail without edits",()=>{
+  const e=demo(),aliases={root:{id:"project",topicId:"root"},task,cable:{id:"project",topicId:"cable"}};
+  configure(e,'gantt.schedule(root, "2027-05-01", 0, true)',{aliases});
+  const before=e.doc;plan(e).commit();
+  const map=e.doc.objects.project;
+  assert.ok(map.kind==="mindmap");assert.equal(map.topics.cable.date,"2027-05-03");
+  assert.equal(map.topics.acceptance.date,"2027-05-10");
+  e.undo();assert.equal(e.doc,before);
+  configure(e,'task.after(cable, task)',{aliases});
+  assert.throws(()=>plan(e),/循环/);
+});
+test("workflow generation connects rows exactly once",()=>{
+  const e=demo();
+  configure(e,`let row = table.row(grid, 1)
+row.duplicate(row)
+let first = table.cell(grid, 1, 1)
+table.nodes(first, 500, 100)
+table.connect(first)
+table.connect(first)`);
+  const before=e.doc;plan(e).commit();
+  const edges=Object.values(e.doc.objects).filter(o=>o.kind==="connector");
+  assert.equal(edges.length,1);
+  e.undo();assert.equal(e.doc,before);
+});
+test("external operations are explicit, allowlisted, isolated intents without a document patch",()=>{
+  const e=demo();
+  configure(e,'board.request("export.png")');
+  const p=plan(e);assert.equal(p.request?.action,"project-export-png");assert.equal(p.tx.patches.length,0);
+  for(const script of ['board.request("export.png")\nelement.remove(source)','board.request("window-close")','board.request("attachment.save")']){
+    configure(e,script);const before=e.doc;assert.throws(()=>plan(e));assert.equal(e.doc,before);
+  }
+});
+
+test("manual range example sums numeric text and keeps the result in one entry",()=>{
+  const e=demo();
+  configure(e,`table.append(grid)
+table.append(grid)
+table.append(grid)
+let amounts = table.column(grid, 2)
+range.fill(amounts, 15)
+`+example("示例六"));
+  const before=e.doc;plan(e).commit();
+  const t=e.doc.objects.report;assert.ok(t.kind==="table");
+  assert.equal(t.cells[0][1].text,"45");
+  assert.equal(t.cells[3][1].style?.background,"#D8EFE9");
+  e.undo();assert.equal(e.doc,before);
+});
+test("clicked cells can address the task of their row, after stable row assignment",()=>{
+  const e=demo();
+  configure(e,`table.bind(record, task, "status")
+let action = table.clicked(grid)
+let column = table.column(grid, 2)
+let targetCell = row.cell(action, column)
+let job = table.linked(targetCell)
+task.complete(job)`);
+  const result=plan(e,undefined,{clicked:{...record,col:0}});result.commit();
+  const m=e.doc.objects.project;assert.ok(m.kind==="mindmap");
+  assert.equal(m.topics.acceptance.completed,true);
+  const t=e.doc.objects.report;assert.ok(t.kind==="table");assert.equal(t.cells[0][1].text,"已完成");
+});
+
+test("template generation copies only appearance and layout uses the ordinary flow engine",()=>{
+  const e=demo();
+  configure(e,`let row = table.row(grid, 1)
+row.duplicate(row)
+let first = table.cell(grid, 1, 1)
+table.generate(first, sample, 1500, 1300)
+table.connect(first)
+let second = table.cell(grid, 2, 1)
+let one = table.linked(first)
+let two = table.linked(second)
+layout.flow(one, two)`,{aliases:{grid,sample:{id:"accept"}}});
+  const before=e.doc;
+  const run=plan(e);run.commit();
+  const table=e.doc.objects.report,links=table.interaction!.links!;
+  assert.equal(links.length,2);
+  const nodes=links.map(l=>e.doc.objects[l.task.id]);
+  assert.ok(nodes.every(n=>n.kind==="shape"&&!n.interaction&&n.label==="验收记录"));
+  e.undo();assert.equal(e.doc,before);
+});
+test("deleting a branch rejects later uses, and control rebinding keeps task identity",()=>{
+  const e=demo();
+  configure(e,'topic.remove(task)\ntask.complete(task)');
+  assert.throws(()=>plan(e),/失效/);
+  configure(e,'control.bind(check, other, "progress")',{aliases:{check:{id:"slider"},other:{id:"project",topicId:"cable"}}});
+  const before=e.doc;
+  plan(e).commit();assert.equal(e.doc.objects.slider.interaction?.target?.topicId,"cable");
   e.undo();assert.equal(e.doc,before);
 });

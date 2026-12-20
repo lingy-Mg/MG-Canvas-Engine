@@ -1,14 +1,14 @@
 import type {BoardObject} from "../core/document.ts";
 import {address,bindCell} from "../core/binding-keys.ts";
 import {fitsTable,validCellStyle} from "../core/table.ts";
-import type {TableObject} from "../core/table.ts";
+import type {TableObject,TableCell} from "../core/table.ts";
 import type {Reference} from "../core/interactions.ts";
 import type {Operation} from "./interaction-catalog.ts";
 import type {Scalar} from "./interaction-script.ts";
 import {cellRange,changeCells,createTable,editTableAxis,formatCells,rangeEdges} from "./table.ts";
-import {clearTableFormatting,fitTableBands,moveTableBands,sortTableRows} from "./table-arrange.ts";
+import {fitTableBands,moveTableBands,sortTableRows} from "./table-arrange.ts";
 
-export type Handle={ref:Reference;axis?:"row"|"col";end?:Reference;group?:string};
+export type Handle={ref:Reference;axis?:"row"|"col";end?:Reference;group?:string;members?:{rows:number[];cols:number[]}};
 export type ScriptArgs={
   handle:(i:number)=>Handle;num:(i:number)=>number;coord:(i:number)=>number;str:(i:number)=>string;
   value:(i:number)=>Scalar;size:number;
@@ -26,6 +26,10 @@ function numbered(t:TableObject){
 export function bounds(t:TableObject,h:Handle){
   const {ref,axis,end}=h;
   if(ref.id!==t.id||ref.lost||ref.topicId)throw new Error("请指定同一张表");
+  if(h.members){
+    const {rows,cols}=positions(t,h.members);
+    return cellRange({row:Math.min(...rows),col:Math.min(...cols)},{row:Math.max(...rows),col:Math.max(...cols)});
+  }
   const last={row:t.cells.length-1,col:t.cells[0].length-1},start={row:0,col:0};
   if(ref.row===undefined)return cellRange(start,last);
   const p=address(t,ref);
@@ -36,10 +40,26 @@ export function bounds(t:TableObject,h:Handle){
   if(!q)throw new Error("选区终点已失效");
   return cellRange(p,q);
 }
-type GridContext={put:(value:BoardObject)=>void;touch:(reads:number,writes?:number)=>void};
+function positions(t:TableObject,m:NonNullable<Handle["members"]>){
+  const rows=m.rows.map(r=>t.bindingKeys?.rows.indexOf(r)??r),cols=m.cols.map(c=>t.bindingKeys?.cols.indexOf(c)??c);
+  if(rows.includes(-1)||cols.includes(-1))throw new Error("固定范围的成员已删除");
+  return {rows,cols};
+}
+const sequence=(a:number,b:number)=>Array.from({length:b-a+1},(_,i)=>i+a);
+export function members(t:TableObject,h:Handle){
+  if(h.members)return positions(t,h.members);
+  const {top,bottom,left,right}=rangeEdges(t,bounds(t,h));
+  return {rows:sequence(top,bottom),cols:sequence(left,right)};
+}
+type GridContext={get:(id:string)=>BoardObject|undefined;put:(value:BoardObject)=>void;touch:(reads:number,writes?:number)=>void};
 export function gridCommand(name:Operation,t:TableObject,a:ScriptArgs,ctx:GridContext):Handle|Scalar|undefined{
-  const here=a.handle(0),range=bounds(t,here),{top,left,right,bottom}=rangeEdges(t,range);
-  const count=(right-left+1)*(bottom-top+1),rows=t.cells.length,cols=t.cells[0].length;
+  const here=a.handle(0),range=bounds(t,here),{top,left}=rangeEdges(t,range);
+  const scope=members(t,here),count=scope.rows.length*scope.cols.length,rows=t.cells.length,cols=t.cells[0].length;
+  function modify(change:(cell:TableCell)=>TableCell){
+    if(!here.members)return changeCells(t,range,change);
+    const rows=new Set(scope.rows),cols=new Set(scope.cols);
+    return changeCells(t,range,(cell,r,c)=>rows.has(r)&&cols.has(c)?change(cell):cell);
+  }
   const same=(h:Handle)=>bounds(t,h).anchor;
   function at(row:number,col:number,axis?:Handle["axis"],grid=t):Handle{
     const ref=bindCell(grid,row,col);
@@ -51,6 +71,26 @@ export function gridCommand(name:Operation,t:TableObject,a:ScriptArgs,ctx:GridCo
     ctx.put(next);
   }
   switch(name){
+    case "range.fixed":case "range.filter":{
+      let rows=scope.rows;
+      if(name==="range.filter"){
+        const col=same(a.handle(1)).col,text=String(a.value(2)??"");
+        ctx.touch(rows.length);
+        rows=rows.filter(r=>t.cells[r][col].text===text);
+        if(!rows.length)throw new Error("没有符合条件的行");
+      }
+      const keys=t.bindingKeys;
+      return {ref:bindCell(t,rows[0],scope.cols[0]),members:{rows:rows.map(i=>keys?.rows[i]??i),cols:scope.cols.map(i=>keys?.cols[i]??i)}};
+    }
+    case "row.duplicate":case "column.duplicate":{
+      const row=name==="row.duplicate",index=(row?top:left)+1;
+      const grid=editTableAxis(numbered(t),row?"row":"col",index);
+      if(!grid)throw new Error("复制后超出表格范围");
+      ctx.touch(row?cols:rows,row?cols:rows);
+      const next=changeCells(grid,row?cellRange({row:index,col:0},{row:index,col:cols-1}):
+        cellRange({row:0,col:index},{row:rows-1,col:index}),(_,r,c)=>t.cells[row?top:r][row?c:left]);
+      save(next);return at(row?index:0,row?0:index,row?"row":"col",next);
+    }
     case "table.cell":return at(a.num(1)-1,a.num(2)-1);
     case "table.column":return at(0,a.num(1)-1,"col");
     case "table.row":return at(a.num(1)-1,0,"row");
@@ -90,27 +130,30 @@ export function gridCommand(name:Operation,t:TableObject,a:ScriptArgs,ctx:GridCo
       return at(matches[0],left,"row");
     }
     case "range.copy":{
-      const {row,col}=same(a.handle(1));
-      if(row+bottom-top>=rows||col+right-left>=cols)throw new Error("复制超出表格范围");
+      const dest=a.handle(1),grid=ctx.get(dest.ref.id);
+      if(!grid||grid.kind!=="table"||dest.ref.row===undefined)throw new Error("请选择粘贴起点");
+      const {row,col}=bounds(grid,dest).anchor;
+      const end={row:row+scope.rows.length-1,col:col+scope.cols.length-1};
+      if(end.row>=grid.cells.length||end.col>=grid.cells[0].length)throw new Error("复制超出表格范围");
       ctx.touch(count,count);
-      save(changeCells(t,cellRange({row,col},{row:row+bottom-top,col:col+right-left}),(_,r,c)=>t.cells[top+r-row][left+c-col]));return;
+      save(changeCells(grid,cellRange({row,col},end),(_,r,c)=>t.cells[scope.rows[r-row]][scope.cols[c-col]]));return;
     }
     case "range.fill":case "range.clear":{
       const text=name==="range.fill"?String(a.value(1)??""):"";
       ctx.touch(0,count);
-      save(changeCells(t,range,c=>c.text===text?c:{...c,text}));return;
+      save(modify(c=>c.text===text?c:{...c,text}));return;
     }
     case "range.format":{
       const prop=a.str(1),style={[prop==="fill"?"background":prop]:a.value(2)};
       if(!validCellStyle(style))throw new Error("无效的表格格式 · "+prop);
-      ctx.touch(0,count);save(formatCells(t,range,style));return;
+      ctx.touch(0,count);save(here.members?modify(c=>({...c,style:{...c.style,...style}})):formatCells(t,range,style));return;
     }
-    case "style.reset":ctx.touch(0,count);save(clearTableFormatting(t,range));return;
+    case "style.reset":ctx.touch(0,count);save(modify(c=>c.style?{text:c.text}:c));return;
     case "range.min":case "range.max":case "range.sum":case "range.count":case "range.unique":{
       ctx.touch(count);
       const values:string[]=[],nums:number[]=[];
       let matches=0,total=0;
-      for(let r=top;r<=bottom;r++)for(let c=left;c<=right;c++){
+      for(const r of scope.rows)for(const c of scope.cols){
         const v=t.cells[r][c].text;
         if(name==="range.count"){if(a.size===2?v===String(a.value(1)):v!=="")matches++;continue;}
         if(!v.trim())continue;

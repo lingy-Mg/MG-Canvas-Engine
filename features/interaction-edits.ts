@@ -190,11 +190,14 @@ export function applyWrites(get:Lookup,writes:readonly Write[]):Map<Id,BoardObje
   }
   return updated;
 }
-const initiatingWrites=new WeakMap<Transaction,readonly Write[]>();
+const initiatingWrites=new WeakMap<Transaction,{writes:readonly Write[];extra:number}>();
+export function countWrites(tx:Transaction,writes:readonly Write[],extra=0){
+  initiatingWrites.set(tx,{writes,extra});
+}
 const writeKey=(w:Write)=>keyOf(w.target)+"/"+w.field;
 export function transactionFor(get:Lookup,writes:readonly Write[],label="控件联动"):Transaction{
   const tx={label,patches:Array.from(applyWrites(get,writes).values(),value=>({op:"putObject" as const,value}))};
-  initiatingWrites.set(tx,writes);
+  countWrites(tx,writes);
   return tx;
 }
 
@@ -312,7 +315,7 @@ import {contextFor,scalar} from "./interaction-programs.ts";
 import {planCommands} from "./interaction-planner.ts";
 import type {Activation} from "./interaction-programs.ts";
 export type Activity={id:Id;field:Field;count:number;elapsed:number};
-type Rule={program?:Activation;id:Id;key:string;ref:Reference;field:Field;config:Interaction;signature:string;effects:NonNullable<Interaction["effects"]>};
+type Rule={trusted?:Set<string>;program?:Activation;id:Id;key:string;ref:Reference;field:Field;config:Interaction;signature:string;effects:NonNullable<Interaction["effects"]>};
 function signature(c:Interaction){
   return JSON.stringify([c.version,c.retain,c.disabled,c.kind,c.field,c.target,c.effects,c.script,c.aliases,c.trigger,c.parameters,c.template,c.settings,c.command]);
 }
@@ -356,9 +359,9 @@ function checkRuleGraph(index:Map<Id,Rule[]>){
   fail("自动联动存在回路 · "+cycle.join(" → "));
 }
 /** The snapshot includes only definitions that the user actually enabled. Changes require reactivation. */
-export function watchRules(doc:BoardDocument,programs?:ReadonlyMap<Id,Activation>){
+export function watchRules(doc:BoardDocument,programs?:ReadonlyMap<Id,Activation>,active?:TaskLinks){
   const index=new Map<Id,Rule[]>(),dependencies=new Dependencies<Rule>();
-  let links:TaskLinks|undefined;
+  let links:TaskLinks|undefined=active;
   for(const [key,c] of entries(doc)){
     const id=ownerId(key),program=programs?.get(key);
     if(!c||c.disabled)continue;
@@ -370,10 +373,11 @@ export function watchRules(doc:BoardDocument,programs?:ReadonlyMap<Id,Activation
     if(readField(lookup(doc),ref,field)===undefined)fail("规则来源失效 · "+id);
     let rows=index.get(ref.id);
     if(!rows)index.set(ref.id,rows=[]);
-    const rule={id,key,ref,field,config:c,signature:signature(c),effects:effects??[],program};
+    const rule:Rule={id,key,ref,field,config:c,signature:signature(c),effects:effects??[],program};
+    if(program?.extended)rule.trusted=new Set([JSON.stringify(c.outputs??{})]);
     rows.push(rule);dependencies.track(rule,ref,field);
   }
-  if(!index.size&&!links)return;
+  if(!index.size&&!links?.size)return;
   checkRuleGraph(index);
   return (before:BoardDocument,transaction:Transaction,available:(id:Id)=>boolean=()=>true,trace?:(info:Activity,writes:readonly Write[])=>void):Transaction=>{
     if(!transaction.patches.some(p=>p.op==="putObject"&&(index.has(p.value.id)||links?.has(p.value.id))))return transaction;
@@ -385,8 +389,9 @@ export function watchRules(doc:BoardDocument,programs?:ReadonlyMap<Id,Activation
     const get:Lookup=id=>removed.has(id)?undefined:draft.get(id)??base(id);
     let dirty=new Set(draft.keys());
     const executed=new Set<Id>(),affected=new Set<Id>(),seen=new Map<string,string>();
-    const budget=new Set(initiatingWrites.get(transaction)?.map(writeKey));
-    let work=0,cost=0,structures=0,scanned=0,extra=0;
+    const initial=initiatingWrites.get(transaction);
+    const budget=new Set(initial?.writes.map(writeKey));
+    let work=0,cost=0,structures=0,scanned=0,extra=initial?.extra??0;
     for(let depth=0;dirty.size;depth++){
       if(depth>16)fail("联动层数超过 16");
       const writes:Write[]=[];
@@ -423,17 +428,25 @@ export function watchRules(doc:BoardDocument,programs?:ReadonlyMap<Id,Activation
         if(rule.program&&(cost+=rule.program.cost)>8192)fail("单次自动脚本执行预算不足");
         let actions:Write[];
         if(rule.program?.extended){
+          if(!rule.trusted?.has(JSON.stringify(c.outputs??{})))fail("自动脚本的输出范围已变化，请重新授权");
           const inputs=contextFor(c,get);
           inputs.event={field,old:scalar(field,old),value:scalar(field,next)};
           const planned=planCommands(before,rule.key,c,rule.program.extended,available,(tx,ops)=>{
             if(ops.length)throw new Error("该结构修改需要手动确认");
             return tx;
-          },inputs,true,get,true);
+          },{inputs,automatic:true,base:get,deferWrites:true});
           structures+=planned.units;scanned+=planned.reads;extra+=planned.fields-planned.writes.length;
           if(structures>8||scanned>10000||budget.size+extra>256)fail("自动结构操作超过本次预算");
           for(const p of planned.tx.patches){
             if(p.op!=="putObject")throw new Error("只能自动创建或写入");
             const item=p.value;
+            if(item.id===rule.id&&rule.trusted){
+              const outputs=entry(item.interaction,topicOf(rule.key))?.outputs;
+              if(outputs){
+                if(rule.trusted.size>=32&&!rule.trusted.has(JSON.stringify(outputs)))fail("请重新审核自动创建结果");
+                rule.trusted.add(JSON.stringify(outputs));
+              }
+            }
             if(removed.has(item.id))fail("不能恢复已删除的元素");
             draft.set(item.id,item);affected.add(item.id);
           }

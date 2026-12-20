@@ -1,3 +1,8 @@
+import {bindCell} from "../core/binding-keys.ts";
+import {hostRequest} from "./interaction-host.ts";
+import type {HostRequest} from "./interaction-host.ts";
+import {arrow,bindControl,chain,fromCoordinates,newControl,schedule,withOptions} from "./interaction-tools.ts";
+import {setPredecessor} from "./task-dependencies.ts";
 import {allocateId} from "../core/id.ts";
 import type {BoardDocument,BoardObject,Connector} from "../core/document.ts";
 import {flowGroupOf,groupUnit} from "../core/flow-groups.ts";
@@ -8,20 +13,21 @@ import {newCard} from "./card-content.ts";
 import {createSection} from "./sections.ts";
 import {initialMindMap,planTopicAddition,planTopicMove,withMindLayout,withTopicInput} from "./mindmap.ts";
 import type {Lookup} from "./interaction-values.ts";
-import {applyWrites,lookup} from "./interaction-edits.ts";
+import {applyWrites,countWrites,lookup} from "./interaction-edits.ts";
 import type {Write} from "./interaction-edits.ts";
-import {ownerId,replaceEntry,topicOf} from "./interaction-entries.ts";
+import {entry,ownerId,replaceEntry,topicOf} from "./interaction-entries.ts";
 import {scriptInputs,bindingsOf,contextFor} from "./interaction-programs.ts";
 import {runProgram} from "./interaction-script.ts";
 import type {Program,Inputs,CommandArg,Scalar,Runtime} from "./interaction-script.ts";
 import {blankTable,gridCommand} from "./interaction-table.ts";
 import type {Handle,ScriptArgs} from "./interaction-table.ts";
-import {planRecords} from "./interaction-records.ts";
-import {linkField} from "./interaction-links.ts";
+import {planRecords,recordRequest} from "./interaction-records.ts";
+import {TaskLinks} from "./interaction-links.ts";
+import {referenceKey} from "./interaction-dependencies.ts";
 import {catalog,isCreation,isQuery} from "./interaction-catalog.ts";
 export type BoardPlanner=(prior:Transaction,operations:readonly unknown[])=>Transaction;
 export type ViewIntent={name:string;ref:Reference};
-export type ScriptPlan={tx:Transaction;writes:Write[];details:string[];views:ViewIntent[];units:number;reads:number;fields:number};
+export type ScriptPlan={request?:HostRequest;tx:Transaction;writes:Write[];details:string[];views:ViewIntent[];units:number;reads:number;fields:number};
 const fail=(msg:string):never=>{throw new Error(msg);};
 const safeNum=(x:CommandArg)=>typeof x==="number"&&Number.isSafeInteger(x)?x:fail("需要整数");
 function params(args:CommandArg[],handles:Map<string,Handle>):ScriptArgs{
@@ -46,10 +52,25 @@ function route(v:string):Connector["routing"]{
   return v==="straight"||v==="orthogonal"||v==="curve"?v:fail("无效连线路线");
 }
 
+export type PlanningOptions={
+  inputs?:Inputs;automatic?:boolean;base?:Lookup;deferWrites?:boolean;
+  clicked?:Reference;selection?:(id:string)=>import("./table.ts").CellRange|undefined;
+};
 /** Evaluate a worker-compiled, bounded program against a private object overlay.
  * No editor or resources are exposed to the language. */
 export function planCommands(doc:BoardDocument,key:string,c:Interaction,program:Program,available:(id:string)=>boolean,
-  native:BoardPlanner,inputs:Inputs=contextFor(c,lookup(doc)),automatic=false,base:Lookup=lookup(doc),deferWrites=false):ScriptPlan{
+  native:BoardPlanner,options:PlanningOptions={}):ScriptPlan{
+  const {automatic,base=lookup(doc),deferWrites,clicked,selection}=options;
+  const inputs=options.inputs??contextFor(c,base);
+  let request:HostRequest|undefined,locks:Set<string>|undefined,bindings:Map<string,Set<string>>|undefined;
+  function* objects(){
+    for(const id of doc.order){
+      const item=get(id);
+      if(item)yield item;
+    }
+    for(const id of created)yield get(id)!;
+  }
+  const removedTopics=new Set<string>();
   const items=new Map<string,BoardObject>(),removed=new Set<string>(),created=new Set<string>();
   const get=(id:string)=>removed.has(id)?undefined:items.get(id)??base(id);
   const handles=new Map<string,Handle>(),outputs={...c.outputs},views:ViewIntent[]=[],details:string[]=[],ops:unknown[]=[];
@@ -62,7 +83,7 @@ export function planCommands(doc:BoardDocument,key:string,c:Interaction,program:
   const access=(r:Reference)=>{
     const obj=get(r.id);
     if(!obj||r.lost||!created.has(r.id)&&!available(r.id))throw new Error("引用已删除、锁定或隐藏 · "+r.id);
-    if(r.topicId&&(obj.kind!=="mindmap"||!obj.topics[r.topicId]))fail("主题引用已失效");
+    if(r.topicId&&(obj.kind!=="mindmap"||!obj.topics[r.topicId]||removedTopics.has(r.id+"/"+r.topicId)))fail("主题引用已失效");
     return obj;
   };
   for(const [name,ref] of Object.entries(bindingsOf(c))){access(ref);handles.set(name,{ref});}
@@ -81,6 +102,8 @@ export function planCommands(doc:BoardDocument,key:string,c:Interaction,program:
   }
   function run(name:Parameters<Runtime["call"]>[0],a:ScriptArgs):Handle|Scalar|undefined{
     switch(name){
+      case "board.request":request=hostRequest(a.str(0));details.push(request.caption+" · 需要单独确认");return;
+      case "task.create":case "control.create":return create(newControl(get,a,name==="task.create"));
       case "shape.create":{
         const kind=a.size>3?a.str(3):"rect";
         if(!["rect","triangle","diamond"].includes(kind))fail("图形应为 rect、diamond 或 triangle");
@@ -105,27 +128,74 @@ export function planCommands(doc:BoardDocument,key:string,c:Interaction,program:
       }
     }
     const first=a.handle(0),ref=first.ref,item=access(ref),id=item.id;
-    if(name.startsWith("view.")){views.push({ref,name});return;}
-    if(["table.bind","table.unbind","table.tasks","table.nodes","table.records","table.map","table.match","tree.bind"].includes(name)){
-      const flag=(i:number)=>a.size<=i||a.value(i)===true?true:a.value(i)===false?false:fail("请用布尔值指定是否双向");
-      const end=(i:number)=>a.size>i?a.num(i)-1:undefined;
-      const initial={cell:ref,field:"text" as const,mode:"both" as const};
-      const op=planRecords(get,id=>created.has(id)||available(id),name==="table.bind"?
-        {...initial,action:"bind",task:a.handle(1).ref,field:linkField(a.str(2)),mode:flag(3)?"both":"read"}:
-        name==="table.unbind"?{...initial,action:a.size>1&&flag(1)?"restore":"unlink"}:
-        name==="tree.bind"?{...initial,action:"tree",field:linkField(a.str(1)),mode:flag(2)?"both":"read"}:
-        name==="table.nodes"?{...initial,action:"nodes",x:a.coord(1),y:a.coord(2),end:end(3)}:
-        name==="table.map"?{...initial,action:"column",keyCol:a.num(1)-1,field:linkField(a.str(2)),mode:flag(3)?"both":"read",end:end(4)}:
-        name==="table.match"?{...initial,action:"match",task:a.handle(1).ref,keyCol:a.num(2)-1,field:linkField(a.str(3)),mode:flag(4)?"both":"read",end:end(5)}:
-        {...initial,action:name==="table.tasks"?"tasks":"records",task:a.handle(1).ref,end:end(2)});
+    if(name.startsWith("view.")){
+      if(name==="view.focus"&&(!item.interaction||!["form","select","radio","multi","text","textarea","number","range","date","dates","variable"].includes(item.interaction.kind)))fail("请选择输入控件");
+      if(name==="view.outline"&&!ref.topicId)fail("请选择脑图主题");
+      views.push({ref,name});return;
+    }
+    switch(name){
+      case "attachment.save":
+        if(item.kind!=="attachment")fail("请选择附件");
+        request=hostRequest("attachment.save",id);details.push(request.caption+" · "+id);return;
+      case "element.lock":
+        if(ref.row!==undefined||ref.topicId||flowGroupOf(doc,id))fail("请选择独立元素");
+        (locks??=new Set(doc.layerLocks?.ids)).add(id);return;
+      case "path.create":case "ink.create":return create(fromCoordinates(item,first,a,name==="ink.create",touch));
+      case "control.bind":put(bindControl(item,a.handle(1).ref,a.str(2),get));return;
+      case "layout.flow":{
+        const ids=Array.from({length:a.size},(_,i)=>a.handle(i).ref.id);
+        ops.push({op:"layoutFlow",ids});return;
+      }
+      case "control.options":put(withOptions(item,a.handle(1),get,touch));return;
+      case "link.arrow":put(arrow(item,a.str(1)));return;
+      case "task.after":case "task.unlink":put(setPredecessor(get,ref,name==="task.after"?a.handle(1).ref:undefined,a.size>2?a.num(2):0));return;
+      case "gantt.schedule":case "gantt.resolve":{
+        if(item.kind!=="mindmap"||!ref.topicId||ref.columnId)throw new Error("请选择脑图分支");
+        const batch=schedule(item,ref.topicId,get,a,name==="gantt.resolve");
+        touch(0,batch.length);writes.push(...batch);touched.add(id);return;
+      }
+      case "table.connect":{
+        const pairs=chain(item,ref,a.size>1?a.num(1):undefined,objects(),touch);
+        units+=Math.max(0,pairs.length-1);
+        if(units>64)fail("连线操作超过 64 项");
+        for(const [from,to] of pairs)create(newConnector(endpoint(access(from),"east"),endpoint(access(to),"west"),"orthogonal"));
+        return;
+      }
+      case "table.clicked":case "table.selection":{
+        const t=base(id);
+        if(t?.kind!=="table")throw new Error("请选择表格");
+        if(name==="table.clicked"){
+          if(clicked?.id!==id||clicked.row===undefined||clicked.col===undefined)throw new Error("请点击本表格中的单元格");
+          return {ref:bindCell(t,clicked.row,clicked.col)};
+        }
+        const range=selection?.(id);
+        if(!range)throw new Error("请先选中本表格的范围");
+        return {ref:bindCell(t,range.anchor.row,range.anchor.col),end:bindCell(t,range.focus.row,range.focus.col)};
+      }
+    }
+    if(name==="table.linked"){
+      const links=item.interaction?.links;
+      const key=referenceKey(ref);
+      touch(links?.length??0);
+      const match=links?.find(link=>!link.cell.lost&&referenceKey(link.cell)===key);
+      if(!match)throw new Error("单元格没有绑定目标");
+      access(match.task);return {ref:match.task};
+    }
+    const requestForRecords=recordRequest(name,a);
+    if(requestForRecords){
+      const op=planRecords(get,id=>created.has(id)||available(id),requestForRecords);
       touch(op.reads,op.changes.length);units+=Math.max(0,op.units-1);
+      bindings??=new Map();
+      let refs=bindings.get(id);
+      if(!refs)bindings.set(id,refs=new Set());
+      for(const change of op.changes)refs.add(referenceKey(change.cell));
       for(const row of op.staged.values())if(!get(row.id))create(row);else put(row);
       details.push("涉及 "+op.changes.length+" 个单元格 · 新增 "+op.units+" 项");
       return;
     }
     if(tableOp.test(name)){
       if(item.kind!=="table")throw new Error("目标不是表格");
-      return gridCommand(name,item,a,{touch,put});
+      return gridCommand(name,item,a,{touch,put,get});
     }
     if(name.startsWith("topic.")||name==="map.layout"){
       if(item.kind!=="mindmap"||!ref.topicId||ref.columnId)throw new Error("请选择脑图主题");
@@ -141,16 +211,26 @@ export function planCommands(doc:BoardDocument,key:string,c:Interaction,program:
           if(typeof collapsed!=="boolean")throw new Error("折叠需要布尔值");
           put({...item,topics:{...item.topics,[topicId]:{...topic,collapsed}}});return;
         }
+        case "topic.side":ops.push({op:"setBranchSide",id,topicId,side:a.str(1)});return;
         case "topic.move":{
           const parent=a.handle(1).ref;
           if(parent.id!==id||!parent.topicId)throw new Error("请选择同一张图内的父主题");
-          put(planTopicMove(item,topicId,{target:parent.topicId,place:"child"})??fail("不能移入自身或后代"));return;
+          const place=a.size>2?a.str(2):"child";
+          if(place!=="before"&&place!=="after"&&place!=="child")throw new Error("位置应为 child、before 或 after");
+          put(planTopicMove(item,topicId,{target:parent.topicId,place})??fail("不能移入自身或后代"));return;
         }
         case "topic.remove":{
           const pending=[topicId];
           for(let i=0;i<pending.length;i++){
             if(pending.length>64)fail("子树超过删除上限");
             pending.push(...item.topics[pending[i]].childIds);
+          }
+          const original=base(id);
+          for(const child of pending){
+            const topicKey=id+"/"+child;
+            if(key===topicKey||removedTopics.has(topicKey)||original?.kind!=="mindmap"||!original.topics[child]||
+              writes.some(w=>w.target.id===id&&w.target.topicId===child))fail("不能删除当前入口、本次新增、已删除或已更新的主题");
+            removedTopics.add(topicKey);
           }
           units+=pending.length-1;
           details.push("将删除 "+pending.length+" 个主题");
@@ -195,6 +275,7 @@ export function planCommands(doc:BoardDocument,key:string,c:Interaction,program:
       }
       case "element.remove":{
         if(touched.has(id)||id===ownerId(key)||flowGroupOf(doc,id))fail("不能删除当前入口、组成员或本次已修改的元素");
+        if(item.kind==="mindmap")units+=Object.keys(item.topics).length-1;
         removed.add(id);ops.push({op:"remove",id});return;
       }
       case "element.order":{
@@ -226,7 +307,7 @@ export function planCommands(doc:BoardDocument,key:string,c:Interaction,program:
         const item=access(prior);
         const axis=name==="table.append"?"row":name==="column.append"?"col":undefined;
         const expected=name==="map.create"||name==="topic.create"?"mindmap":axis?"table":
-          name==="link.create"?"connector":name==="card.create"?"shape":
+          name==="link.create"?"connector":["card.create","task.create","control.create"].includes(name)?"shape":
           name==="element.duplicate"?access(a.handle(0).ref).kind:name.split(".")[0];
         if(expected!==item.kind||(axis||name==="topic.create")&&prior.id!==a.handle(0).ref.id||
           Boolean(axis)!==(prior.row!==undefined)||(expected==="mindmap")!==!!prior.topicId)
@@ -248,18 +329,40 @@ export function planCommands(doc:BoardDocument,key:string,c:Interaction,program:
     },
     write(intent){
       const handle=handles.get(intent.alias);
-      if(!handle||handle.axis||handle.end||handle.group)throw new Error("写入需要明确的元素或单元格");
+      if(!handle||handle.axis||handle.end||handle.group||handle.members)throw new Error("写入需要明确的元素或单元格");
       const {ref}=handle;access(ref);touch(0,1);touched.add(ref.id);
       writes.push({target:ref,field:intent.field,value:intent.value});
     }
   };
   runProgram(program,inputs,runtime);
-  if(!deferWrites)for(const value of applyWrites(get,writes).values())put(value);
+  if(request&&(units!==1||writes.length||views.length))fail("工作台操作需单独运行，请勿与文档修改混用");
+  if(!deferWrites){
+    const prior=bindings&&writes.length?new Map(items):undefined;
+    for(const value of applyWrites(get,writes).values())put(value);
+    if(bindings&&prior){
+      const links=new TaskLinks();
+      for(const [id,selected] of bindings){
+        const config=get(id)?.interaction;
+        if(config?.links)links.add(config,selected);
+      }
+      links.sync(new Set(writes.map(w=>w.target.id)),id=>prior.get(id)??base(id),get,id=>created.has(id)||available(id),batch=>{
+        touch(0,batch.length);
+        for(const value of applyWrites(get,batch).values())put(value);
+        writes.push(...batch);
+      });
+    }
+  }
   if(changedOutput){
     const item=get(ownerId(key));
-    if(item)put(replaceEntry(item,topicOf(key),{...c,outputs}));
+    if(item){
+      const topic=topicOf(key),current=entry(item.interaction,topic);
+      put(replaceEntry(item,topic,{...(current&&current.script===c.script?current:c),outputs}));
+    }
   }
-  const tx=native({label:"执行画板脚本",patches:Array.from(items.values(),value=>({op:"putObject" as const,value}))},ops);
+  const planned=native({label:"执行画板脚本",patches:Array.from(items.values(),value=>({op:"putObject" as const,value}))},ops);
+  if(locks&&planned.patches.length)fail("请单独运行锁定操作");
+  const tx:Transaction=locks?{...planned,patches:[...planned.patches,{op:"setLocks",ids:[...locks]}]}:planned;
   if(tx.patches.length>256||units>(automatic?8:64))throw new Error("本次操作影响的对象过多");
-  return {tx,writes,details,views,units,reads,fields};
+  if(!automatic)countWrites(tx,writes,fields-writes.length);
+  return {tx,writes,details,views,units,reads,fields,request};
 }
