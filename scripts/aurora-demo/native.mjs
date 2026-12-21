@@ -1,5 +1,5 @@
 // Build plain MG operations. All motion, state and branching live in the button's editable script.
-import {mkdir,writeFile} from "node:fs/promises";
+import {mkdir,writeFile,readFile} from "node:fs/promises";
 const output=new URL("../../dist/qa/native-launch/",import.meta.url);
 await mkdir(output,{recursive:true});
 const ops=[],groups=[],aliases={};
@@ -51,44 +51,53 @@ function control(id,x,y,w,h,label,kind,extra={},color){
 const ref=id=>{aliases[id]={id};};
 const stripe="#273949";
 group("panel",0,0,()=>{
-  rect(0,0,1420,766,"#0A121D");
-  rect(12,78,373,672,"#111F2C");
+  rect(0,0,1420,906,"#081421");
+  rect(12,78,373,676,"#111F2C");
   rect(400,78,1008,676,"#10202F");
+  rect(12,768,1396,124,"#111F2C");
+  rect(12,768,5,124,cyan);
   path([23,53,49,15,46,34,34,53],orange);
   path([40,53,54,30,70,53,58,53,54,47,50,53],"#FF7033");
   line(23,56,72,36,white,2);
-  for(const y of [205,362,535])line(35,y,360,y,stripe,1);
-  line(420,624,1386,624,stripe);
+  for(const y of [205,362,535])rect(35,y,325,1,stripe);
+  rect(420,624,966,1,stripe);
 },false);
 text("heading",83,15,166,"凌霄一号",32,white,700);
-text("subtitle",270,26,566,"可回收导弹  /  双级发射与回收模拟",19,muted);
-text("brand",960,27,421,"LX–01     •     画板动画     /     模拟数据",16,mint,600,"right");
+text("subtitle",270,26,566,"双级发射与回收   /   任务控制台",20,muted);
+text("brand",911,24,463,"LX–01    /    原生交互演示    •    模拟数据",18,mint,600,"right");
 text("clockTitle",35,97,110,"任务时钟",17,muted);
 text("phase",164,97,193,"准备就绪",17,mint,700,"right");ref("phase");
-text("timer",33,133,337,"T−00:06.0",40,white,700);ref("timer");
+text("timer",33,137,337,"T−00:06.0",40,white,700);ref("timer");
 text("sensors",35,221,321,"飞行遥测     /     高度与垂直速度",16,muted);
 for(const [i,color] of [[0,cyan],[1,orange]]){
   const y=261+i*46,id=i?"upperData":"baseData";
   text("caption"+i,35,y,50,i?"二级":"一级",19,color,700);
   text(id,102,y,251,"0 m   ·   0 m/s",18,white,600,"right");ref(id);
 }
-text("fuelTitle",35,376,318,"分段燃料",17,muted);
-control("fuelA",21,412,344,51,"一级余量","progress",{value:"100",settings:{variant:"segments"}},"#43B7F4");
-control("fuelB",21,470,344,51,"二级余量","progress",{value:"100",settings:{variant:"segments"}},"#FF803F");
+text("fuelTitle",35,373,318,"分段燃料",17,muted);
+control("fuelA",21,411,344,47,"一级余量","progress",{value:"100",settings:{variant:"segments"}},"#43B7F4");
+control("fuelB",21,472,344,47,"二级余量","progress",{value:"100",settings:{variant:"segments"}},"#FF803F");
 ref("fuelA");ref("fuelB");
-control("scenario",21,551,344,55,"情景","select",{options:["标准任务","低燃料返航","遥测中断"],value:"标准任务",settings:{required:true}});
+control("scenario",21,550,344,54,"任务","select",{options:["标准任务","低燃料返航","遥测中断","手动开伞"],value:"标准任务",settings:{required:true}});
 ref("scenario");
-control("speed",21,617,188,52,"倍速","select",{options:["0.5","1","2","4"],value:"1",settings:{required:true,labels:["0.5×","1×","2×","4×"]}});
+control("speed",21,617,177,52,"倍速","select",{options:["0.5","1","2","4"],value:"1",settings:{required:true,labels:["0.5×","1×","2×","4×"]}});
 control("loop",212,617,153,52,"循环","switch",{value:"false"});
-control("reset",241,687,125,53,"复位","button",{settings:{variant:"outline"}},"#61BCE9");
+control("reset",246,687,119,53,"复位","button",{settings:{variant:"outline"}},"#61BCE9");
 control("seek",409,683,981,56,"时间轴","range",{min:0,max:48,step:.1,value:"0",settings:{unit:" 秒"}});
 for(const id of ["speed","loop","seek","reset"])ref(id);
 text("eventMark",427,642,96,"任务日志",17,orange,700);
-text("note",545,640,829,"点击「启动发射」开始。播放中可拖时间轴，按 Esc 复位。",18,white,500);ref("note");
+text("note",545,640,829,"点「启动发射」，或拖动时间轴查看任意时刻。",18,white,500);ref("note");
+text("markerLabel",36,791,122,"现场标记",18,cyan,700);
+text("marker",171,790,626,"可在任意时刻记录两级剩余燃料",18,white);ref("marker");
+text("archiveLabel",36,841,122,"已存记录",18,mint,700);
+text("archive",171,840,626,"尚未写入画板",18,muted);ref("archive");
+for(const [id,label,x,w,color] of [["deploy","手动开伞",814,179,"#FF8747"],["mark","标记此刻",1009,172,"#79D7FF"],["logbook","写入画板",1197,190,"#6CE2B9"]]){
+  control(id,x,791,w,70,label,"button",id==="mark"?{}:{settings:{variant:"outline"}},color);ref(id);
+}
 // All artwork consists of editable vector paths and text. No raster layers or file attachments.
 group("horizon",400,78,()=>{
   for(const [top,bottom,a,b] of [[78,312,"#102441","#457495"],[312,454,"#457495","#F9BB87"],[454,530,"#ECA57B","#3B627E"]]){
-    for(let y=top;y<bottom;y+=6)rect(400,y,1008,Math.min(7,bottom-y),tint(a,b,(y-top)/(bottom-top)));
+    for(let y=top;y<bottom;y+=3)rect(400,y,1008,Math.min(4,bottom-y),tint(a,b,(y-top)/(bottom-top)));
   }
   for(let i=0;i<44;i++){
     const x=405+rnd()*990,y=85+rnd()*205;
@@ -111,8 +120,11 @@ group("horizon",400,78,()=>{
     const y=510-rnd()*30;
     rect(x,y,26,534-y,"#253850");rect(x+4,y+4,13,3,"#FDA471");
   }
-  for(const y of [537,542,553,570,594,617])line(400,y,1408,y,"#354459",1);
-  for(let x=423;x<1400;x+=77)line(905+(x-905)*.36,531,x,621,"#384356");
+  for(const y of [537,542,553,570,594,617])rect(400,y,1008,1,"#354459");
+  for(let x=423;x<1400;x+=77){
+    const top=905+(x-905)*.36;
+    path([top,531,top+1,531,x+1,621,x,621],"#384356");
+  }
 },false);
 group("pads",900,539,()=>{
   for(const x of [632,918,1195]){
@@ -205,79 +217,23 @@ function shell(y,h,upper){
 }
 group("booster",918,543,()=>shell(543,119,false));
 group("orbiter",918,424,()=>shell(424,88,true));
-const script=`timeline(48, seek=seek, reset=reset, rate=speed, loop=loop)
-// 时间与情景。进度、燃料和镜头共享当前秒数。
-let t = event.time
-let low = scenario.value == "低燃料返航"
-let lost = scenario.value == "遥测中断" && t >= 21 && t < 24
-let rise = ease(6, 16, t)
-let backA = ease(19, 40, t)
-let backB = ease(25, 47, t)
-let xA = -286 * ease(15, 25, t)
-let xB = 277 * ease(15, 27, t)
-let high = pick(low, 120, 152)
-let yA = high * (backA - rise)
-let yB = high * (backB - rise) - 30 * ease(15, 24, t) + 149 * backB
-let tiltA = -12 * sin(3.14159 * ease(15, 33, t))
-let tiltB = 10 * sin(3.14159 * ease(15, 32, t))
-// 每组用一个成员作为轴心，位移均相对设计稿。
-frame.group(arms, -55 * ease(1, 3, t), 0)
-frame.group(booster, xA, yA, 1, tiltA)
-frame.group(orbiter, xB, yB, 1, tiltB)
-let pulse = 7.2 + 0.9 * sin(t * 41) + 0.5 * sin(t * 71)
-let burn = ease(5.4, 6, t) * (0.12 + 0.88 * ease(6, 12, t)) * (1 - ease(14.5, 15, t))
-let brake = ease(31, 33, t) * (1 - ease(33, 40, t))
-let next = ease(17, 17.8, t) * (1 - ease(23, 25, t))
-// 尾焰、支腿和伞随各自的弹体移动。只需给出局部偏移和展开比例。
-frame.follow(fireA, booster, 0, 34, pulse * (burn + brake * 0.58))
-frame.follow(fireB, orbiter, 0, 30, pulse * next)
-frame.follow(legs, booster, 0, -19, 8 * ease(33, 36, t))
-frame.follow(chute, orbiter, 0, -22, 9 * ease(32, 34, t) * (1 - ease(47, 48, t)))
-// 飞行仪表使用展演数据。每次拖动都从头计算当前帧。
-let gain = pick(low, 0.74, 1)
-let a = gain * keys(t, 0,0, 6,0, 9,270, 15,4840, 20,7400, 28,3310, 35,292, 38,24, 40,0)
-let b = gain * keys(t, 0,0, 6,0, 9,270, 15,4840, 19,10800, 25,16200, 30,8650, 33,2570, 35,490, 37,219, 44,18, 47,0)
-let va = gain * keys(t, 0,0, 6,0, 9,240, 15,1080, 20,0, 28,-606, 35,-133, 38,-30, 40,0)
-let vb = gain * keys(t, 0,0, 6,0, 9,240, 15,1080, 19,1570, 25,0, 30,-1920, 33,-1590, 35,-332, 37,-44, 44,-12, 47,0)
-let fuel1 = keys(t, 0,100, 5.4,100, 15,36, 20,36, 22,30, 33,30, 40,12)
-let fuel2 = keys(t, 0,100, 17,100, 24.5,19, 26,19, 27,15)
-frame.value(fuelA, fuel1 - pick(low, 17 - 7 * ease(33, 40, t), 0))
-frame.value(fuelB, fuel2)
-frame.text(timer, concat("T",clock(t-6)))
-frame.visible(counter, t >= 3 && t < 6)
-frame.text(counter, pick(t < 4, "3", pick(t < 5, "2", "1")))
-frame.text(baseData, pick(lost, "信号中断", concat(round(a), " m   ·   ",round(va)," m/s")))
-frame.text(upperData, pick(lost, "信号中断", concat(round(b), " m   ·   ",round(vb)," m/s")))
-let temp = keys(t, 0,21, 6,21, 15,85, 24,211, 31,391, 47,38)
-frame.text(temperature, pick(lost,"等待遥测恢复",concat("外壳 ",round(temp)," °C      供电 ",round(100-13*t/48),"%")))
-frame.text(view, pick(t<6,"01    /    发射台全景",pick(t<15,"02    /    上升",pick(t<25,"03    /    分离追踪","04    /    双区回收"))))
-if t < 3 {
- frame.text(phase,"系统自检")
- frame.text(note,pick(low,"一级余量偏低，启用低空演示","遥测链路在线，检查两级连接并收回支撑臂。"))
-} else if t < 6 {
- frame.text(phase,"倒计时")
- frame.text(note,"支撑臂已撤离，等待点火。")
-} else if t < 15 {
- frame.text(phase,"点火升空")
- frame.text(note,"组合体离开发射平台，一级燃料持续消耗。")
-} else if t < 25 {
- frame.text(phase,pick(lost,"信号中断","两级分离"))
- frame.text(note,pick(lost,"视频追踪正常，等待遥测恢复。","一级滑向左侧回收区，二级继续爬升。"))
-} else if t < 33 {
- frame.text(phase,"返航下降")
- frame.text(note,"二级到达最高点，向右侧回收区下降。")
-} else if t < 40 {
- frame.text(phase,"双区回收")
- frame.text(note,pick(low,"一级燃料偏低，正在减速。二级降落伞已打开。","一级展开支腿，二级在降落伞下减速。"))
-} else if t < 47 {
- frame.text(phase,"一级已着陆")
- frame.text(note,"一级着陆，二级接近右侧回收平台。")
-} else {
- frame.text(phase,"回收完成")
- frame.text(note,concat("两级均已回收。最高高度 ",fixed(16.2*gain,2)," km    ·    飞行时间 41 秒"))
-}`;
+const script=(await readFile(new URL("launch.mgs",import.meta.url),"utf8")).trim();
 ops.push(...groups);
-control("run",20,687,217,53,"启动发射","button",{command:"script",aliases,script},"#FF7639");
-ops.push({op:"previewScript",id:"run"});
-await writeFile(new URL("native.json",output),JSON.stringify(ops));
+control("run",20,687,210,53,"启动发射","button",{command:"script",aliases,script},"#FF7639");
+const basic={op:"previewScript",id:"run"};
+const smoke={...basic,watch:["phase","marker","deploy"],steps:[
+  {event:"scenario",value:"手动开伞"},
+  {event:"press",time:0},
+  {time:31,expect:{objects:{deploy:{disabled:false}}}},
+  {event:"deploy",expect:{state:{opened:31},objects:{deploy:{disabled:true}}}},
+  {event:"mark",time:36},
+  {event:"logbook",time:37,expect:{state:{saved:true}}},
+  {time:48,expect:{objects:{phase:{text:"回收完成"}}}},
+  {event:"reset",expect:{state:{opened:-1,saved:false}}},
+  {event:"scenario",value:"遥测中断",time:22,expect:{objects:{phase:{text:"信号中断"}}}},
+  {time:24,expect:{objects:{phase:{text:"两级分离"}}}}
+]};
+await writeFile(new URL("native.json",output),JSON.stringify([...ops,basic]));
+await writeFile(new URL("flight-replay.json",output),JSON.stringify([smoke],null,2));
+await writeFile(new URL("flight-checks.json",output),JSON.stringify([{...basic,checksOnly:true,steps:smoke.steps}],null,2));
 console.log(ops.length+" operations · "+Object.keys(aliases).length+" references");

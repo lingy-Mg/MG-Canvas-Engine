@@ -322,6 +322,46 @@ test("Windows disk new --ops reopens the new archive with verified cell text and
   await assert.rejects(runDiskTool("new",{arguments:{operations:[]}},new Uint8Array()),/1–1000/);
 });
 
+test("runtime example runs on the native disk bridge and Python CLI with identical read-only outcomes",async t=>{
+  const folder=mkdtempSync(join(tmpdir(),"mg-runtime-"));
+  t.after(()=>rmSync(folder,{recursive:true,force:true}));
+  const path=join(folder,"计数.mgcanvas"),ops=join(examples,"runtime-ops.json"),testFile=join(examples,"runtime-replay.json");
+  const execute=(...args:string[])=>run("mgcanvas.py","--repo",join(examples,"../../.."),...args);
+  const invoke=(...args:string[])=>{
+    const result=execute(...args);
+    assert.equal(result.status,0,result.stderr);return JSON.parse(result.stdout);
+  };
+  assert.equal(invoke("tools").replay,true);
+  assert.ok(invoke("tools","--script","app").script["app.replay"]);
+  const created=invoke("new",path,"--ops",ops,"--check");
+  assert.equal(created.scriptTrials[0].frames[0].state.count,1);
+  const input=readFileSync(path);
+  const replay=invoke("replay",path,"--rev",created.revision,"--ops",testFile);
+  assert.equal(replay.changed,false);assert.equal(replay.trialCount,1);assert.equal(replay.revision,created.revision);
+  const [trial]=replay.scriptTrials;
+  assert.equal(trial.plannedWrites,1);assert.equal(trial.writes,0);assert.equal(trial.frames[3].watch.record.text,"未提交");
+  const directory=await runDiskTool("tools",{},new Uint8Array());
+  assert.ok(directory.report.scriptCommands["app.replay"]);
+  const native=await runDiskTool("apply",{arguments:{operationId:"test",baseRevision:created.revision,
+    operations:JSON.parse(readFileSync(testFile,"utf8"))}},input);
+  assert.equal(native.output,undefined);assert.equal(native.report.changed,false);
+  assert.deepEqual(native.report.results[0].frames,trial.frames);
+  assert.equal(native.report.results[0].plannedWrites,trial.plannedWrites);
+  const checks=join(folder,"checks.json");
+  const operations=JSON.parse(readFileSync(testFile,"utf8"));
+  delete operations[0].watch;operations[0].checksOnly=true;
+  writeFileSync(checks,JSON.stringify(operations));
+  const compact=invoke("replay",path,"--ops",checks);
+  assert.deepEqual(compact.scriptTrials,[{id:"counter",added:0,updated:0,removed:0,writes:0,checkedSteps:5,plannedWrites:1}]);
+  const result=await runDiskTool("apply",{arguments:{operationId:"checks",baseRevision:created.revision,operations}},input);
+  assert.equal(result.output,undefined);assert.equal(result.report.results[0].checkedSteps,5);
+  assert.ok(!("frames" in result.report.results[0]));
+  assert.match(execute("replay",path,"--rev","old","--ops",testFile).stderr,/STALE/);
+  assert.match(execute("replay",path,"--ops",ops).stderr,/previewScript/);
+  assert.equal(invoke("verify",path).revision,created.revision);
+  assert.deepEqual(readFileSync(path),input);
+});
+
 test("the interactive skill example reopens with all bindings, reports simulated writes and discovers only the requested commands",async t=>{
   const folder=mkdtempSync(join(tmpdir(),"mg-linked-"));
   t.after(()=>rmSync(folder,{recursive:true,force:true}));

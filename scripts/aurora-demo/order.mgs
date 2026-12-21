@@ -1,0 +1,45 @@
+app(reset=clear)
+// 两个工作台使用这一份脚本，单价和可订数量取自各自的表格。
+state units = 1
+state sku = product.value
+state rebate = false
+state posted = false
+fn first() = sku == "台灯"
+fn cost(n) = n * number(pick(first(), price.text, priceB.text)) * pick(rebate, 0.9, 1)
+fn ceilingQty() = number(pick(first(), capacity.text, capacityB.text))
+action adjust(delta) {
+  set units = clamp(units + delta, 1, ceilingQty())
+  set posted = false
+}
+on press { adjust(1) }
+on minus { adjust(-1) }
+on product {
+  set sku = event.value
+  set units = 1
+  set posted = false
+}
+on member {
+  set rebate = event.value == "true"
+  set posted = false
+}
+on submit {
+  require(units >= 1 && units <= ceilingQty(), "请检查表格中的可订数量")
+  let tier = pick(rebate, "会员", "标准")
+  if first() {
+    save(qtyOut.text, units)
+    save(offerOut.text, tier)
+    save(amountOut.text, fixed(cost(units), 2))
+  } else {
+    save(qtyOutB.text, units)
+    save(offerOutB.text, tier)
+    save(amountOutB.text, fixed(cost(units), 2))
+  }
+  set posted = true
+}
+frame.disabled(minus, units <= 1)
+let matches = pick(first(), qtyOut.text, qtyOutB.text) == concat("",units) && pick(first(), amountOut.text, amountOutB.text) == fixed(cost(units), 2)
+frame.disabled(submit, units > ceilingQty() || (posted && matches))
+frame.text(qty, concat(units, " 件"))
+frame.text(amount, concat("¥ ", fixed(cost(units), 2)))
+frame.value(ratio, units / ceilingQty() * 100)
+frame.text(status, pick(posted && matches, "已写入下方表格", pick(units >= ceilingQty(), "已达可订上限", "试算中")))

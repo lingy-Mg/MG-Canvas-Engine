@@ -8,6 +8,7 @@ import {btn,dialog,el,input,labelled,row,type Host} from "./interaction-ui.ts";
 import {compileExtended} from "./interaction-runner.ts";
 import {scriptHelp} from "./interaction-help.ts";
 import type {ComponentActions} from "./component-panel.ts";
+import {attachRuntimeAuthoring} from "./runtime-authoring.ts";
 
 /** Text-only references for older templates. No canvas picking or eager cell list. */
 export function codeReference(host:Host,initial:Reference|undefined,label:string){
@@ -78,8 +79,8 @@ export function codeSection(host:Host,item:Component,actions:ComponentActions){
     c.kind==="form"||c.kind==="task"?'content.set(object("便签01"), "已更新")':'bind(object("便签01").text)';
   code.placeholder=sample;
   const save=btn("保存脚本",()=>void commit(),"mc-link");
-  const hint=el("p",timelineScript(c)?"点击播放或暂停，Esc 复位。动画仅改变画面。":
-    c.kind==="button"?"写入先预演。以 timeline(秒数) 开头可用 frame 命令播放动画。":
+  const hint=el("p",timelineScript(c)?"点击组件触发事件。展开「运行状态」可查看变量、最近事件或复位。":
+    c.kind==="button"?"用 app() 组织状态和事件，或用 timeline(秒数) 播放动画。":
     ["progress","display","gantt"].includes(c.kind)?"点击动作会先预演。":"值提交后运行，可用 event.old 和 event.value。");
   const intro=el("p","首行用 bind 共享一个字段。对象可写编号或名称。");
   let original="",ready=false;
@@ -87,12 +88,24 @@ export function codeSection(host:Host,item:Component,actions:ComponentActions){
     save.textContent=!code.value.trim()?"清除脚本与绑定":!["button","progress","display","gantt"].includes(c.kind)&&code.value.split("\n").some(line=>line.trim()&&!line.trim().startsWith("bind("))?"保存并启用":"保存";
     save.disabled=code.value===original;
   }
-  box.ontoggle=()=>{
+  function loadSource(){
     if(!box.open||ready)return;
     ready=true;
     try{code.value=original=componentSource(e.doc,c);refresh();}
     catch(error){status.textContent=String(error);save.disabled=true;}
-  };
+  }
+  box.ontoggle=loadSource;
+  function goToLine(line:number){
+    box.open=true;
+    loadSource();
+    if(code.value!==original){
+      status.textContent="脚本有未保存的修改，事件行号对应上次保存的版本。";
+      status.scrollIntoView({block:"nearest"});
+      return;
+    }
+    code.dispatchEvent(new CustomEvent("script-error",{detail:"第 "+line+" 行"}));
+    code.scrollIntoView({block:"center"});
+  }
   async function commit(){
     const doc=e.doc,text=code.value;
     if(text===original||doc.objects[id]!==item)return;
@@ -107,7 +120,10 @@ export function codeSection(host:Host,item:Component,actions:ComponentActions){
         throw new Error("未能保存，请检查对象是否锁定");
       if(plan&&next.trigger)actions.activate(id,plan);
       host.notify(next.trigger?"已保存并在本次打开期间启用":"已保存组件脚本");
-    }catch(error){status.textContent=(error as Error).message;refresh();}
+    }catch(error){
+      status.textContent=(error as Error).message;refresh();
+      code.dispatchEvent(new CustomEvent('script-error',{detail:error}));
+    }
   }
   code.oninput=refresh;
   code.onkeydown=ev=>{
@@ -117,6 +133,6 @@ export function codeSection(host:Host,item:Component,actions:ComponentActions){
   };
   box.append(heading);
   if(!["task","form","button"].includes(c.kind))box.append(intro);
-  box.append(hint,code,row(btn("对象编号",actions.objects),btn("语法",()=>scriptHelp(host)),save),status);
-  return box;
+  box.append(hint,attachRuntimeAuthoring(code,host,item),row(btn("对象编号",actions.objects),btn("语法",()=>scriptHelp(host)),save),status);
+  return Object.assign(box,{goToLine});
 }

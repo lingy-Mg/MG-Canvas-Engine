@@ -18,6 +18,11 @@ export type CommandArg=Scalar|{ref:string};
 export type Runtime={
   at?:(line:number)=>void;
   frame?:(method:FrameMethod,alias:string,args:Scalar[],parent?:string)=>void;
+  app?:{
+    phase:"init"|"event"|"render";
+    state:Readonly<Record<string,Scalar>>;
+    set?:(name:string,value:Scalar,line:number)=>void;
+  };
   call:(name:Operation,args:CommandArg[],out?:string)=>Scalar|Inputs[string]|undefined;
   write:(intent:Intent)=>void;
 };
@@ -26,13 +31,24 @@ type Step={line:number}&(
   |{op:"command";name:Operation;out?:string;args:(string|Expr)[]}
   |{op:"if";test:Expr;yes:Step[];no:Step[]}
   |{op:"let";name:string;value:Expr}
+  |{op:"set";name:string;value:Expr}
+  |{op:"save";alias:string;field:Field;value:Expr}
+  |{op:"action";name:string;args:Expr[]}
   |{op:"require";test:Expr;msg:Expr}
   |{op:"write";alias:string;field:Field;name:string;value?:Expr}
 );
-const frameArgs={move:[2,2],group:[2,4],pose:[2,4],follow:[0,4],visible:[1,1],text:[1,1],fill:[1,1],size:[2,2],value:[1,1]} as const;
+const frameArgs={move:[2,2],group:[2,4],pose:[2,4],follow:[0,4],visible:[1,1],text:[1,1],fill:[1,1],size:[2,2],value:[1,1],disabled:[1,1]} as const;
 export type FrameMethod=keyof typeof frameArgs;
-export type Timeline={duration:number;seek?:string;reset?:string;rate?:string;loop?:string};
-export type Program={steps:Step[];outputs:{alias:string;field:Field}[];reads:{alias:string;key:string}[];cost:number;timeline?:Timeline};
+export type Timeline={duration:number;app?:true;seek?:string;reset?:string;rate?:string;loop?:string};
+type Routine<T>={line:number;params:string[];body:T};
+type Application={
+  hasDisabled?:true;
+  initial:Step[];
+  functions:Map<string,Routine<Expr>>;
+  actions:Map<string,Routine<Step[]>>;
+  handlers:Map<string,Step[]>;
+};
+export type Program={steps:Step[];outputs:{alias:string;field:Field}[];reads:{alias:string;key:string}[];cost:number;timeline?:Timeline;app?:Application};
 export const timelineFunctions=["sin","cos","ease","keys","fixed","clock","pick","mix"];
 const precedence:Record<string,number>={"||":1,"&&":2,"==":3,"!=":3,"<":4,"<=":4,">":4,">=":4,"+":5,"-":5,"*":6,"/":6,"%":6};
 const commands:Record<string,Field>={
@@ -136,22 +152,43 @@ export function tokenize(source:string){
 
 /** The UI can discover a slider without compiling or executing a program on board load. */
 export function timelineHeader(tokens:ReturnType<typeof tokenize>,known:(name:string)=>boolean){
-  if(tokens[0]?.s!=="timeline"||tokens[1]?.s!=="(")return;
-  const duration=Number(tokens[2]?.s);
-  let pos=3;
+  const app=tokens[0]?.s==="app";
+  if(!app&&tokens[0]?.s!=="timeline"||tokens[1]?.s!=="(")return;
+  const timed=!app||/^\d/.test(tokens[2]?.s);
+  const duration=timed?Number(tokens[2]?.s):0;
+  let pos=timed?3:2;
   const error=(message:string)=>bad("第 "+(tokens[pos]?.line??1)+" 行 · "+message);
-  if(!Number.isFinite(duration)||duration<.1||duration>3600)error("时间轴需要 0.1 到 3600 秒");
-  const timeline:Timeline={duration},used=new Set<string>();
-  while(tokens[pos]?.s===","){
-    const key=tokens[++pos]?.s as Exclude<keyof Timeline,"duration">;
+  if(timed&&(!Number.isFinite(duration)||duration<.1||duration>3600))error("时间轴需要 0.1 到 3600 秒");
+  const timeline:Timeline={duration,...(app&&{app:true as const})},used=new Set<string>();
+  while(tokens[pos]?.s!==")"){
+    if((timed||used.size)&&tokens[pos++]?.s!==",")error("缺少 , 或 )");
+    const key=tokens[pos]?.s as "seek"|"reset"|"rate"|"loop";
     if(!["seek","reset","rate","loop"].includes(key)||timeline[key])error("时间轴参数需为 seek、reset、rate 或 loop，不能重复");
+    if(!timed&&key!=="reset")error("无时钟应用只能指定 reset");
     if(tokens[++pos]?.s!=="=")error("请使用 参数名=控件 的写法");
     const alias=tokens[++pos]?.s;
     if(!alias||!known(alias)||["event","param","target"].includes(alias)||used.has(alias))error("时间轴控件缺失或重复");
+    if(app&&(key==="rate"||key==="loop")&&(alias==="press"||alias==="reset"))error("倍速、循环控件不能与内置事件同名");
     timeline[key]=alias;used.add(alias);pos++;
   }
-  if(tokens[pos]?.s!==")")error("缺少 )");
   return {timeline,end:pos+1};
+}
+
+/** Discover input routes without running a saved script or reading any user values. */
+export function runtimeSubscriptions(tokens:ReturnType<typeof tokenize>,known:(name:string)=>boolean){
+  const result:string[]=[];
+  if(tokens[0]?.s!=="app")return result;
+  let depth=0;
+  for(let i=0;i<tokens.length;i++){
+    const s=tokens[i].s;
+    if(s==="{")depth++;
+    else if(s==="}")depth--;
+    else if(!depth&&s==="on"&&tokens[i+2]?.s==="{"){
+      const name=tokens[i+1].s;
+      if(name!=="press"&&name!=="reset"&&known(name))result.push(name);
+    }
+  }
+  return result;
 }
 
 /** Only a local worker compiles source. The document can never supply executable instructions. */
@@ -168,9 +205,12 @@ export function compileScript(source:string,inputs:Inputs,extended=false):Progra
   const known=(name:string)=>refs.has(name)||Object.hasOwn(inputs,name)&&!Object.hasOwn(Object.prototype,name);
   let frameCount=0;
   const header=extended?timelineHeader(tokens,known):undefined,timeline=header?.timeline;
+  const app:Application|undefined=timeline?.app?{initial:[],functions:new Map(),actions:new Map(),handlers:new Map()}:undefined;
+  const states=new Set<string>();
+  let inEvent=false;
   if(header){
     pos=header.end;eat(";");
-    inputs={...inputs,event:{time:0,duration:header.timeline.duration,playing:false}};
+    inputs={...inputs,event:{time:0,duration:header.timeline.duration,playing:false,...(app&&{value:"",source:"",old:""})}};
   }
   const record=(alias:string,key:string)=>{
     if(refs.has(alias))return;
@@ -186,12 +226,14 @@ export function compileScript(source:string,inputs:Inputs,extended=false):Progra
     if(/^\d/.test(word))return {op:"literal",value:num(Number(word))};
     if(["true","false","null"].includes(word))return {op:"literal",value:word==="null"?null:word==="true"};
     if(eat("(")){
-      if(!pure.includes(word)&&!(timeline&&timelineFunctions.includes(word)))error("不支持函数 "+word);
+      const fn=app?.functions.get(word);
+      if(!fn&&!pure.includes(word)&&!(timeline&&timelineFunctions.includes(word)))error("不支持函数 "+word);
       const params:Expr[]=[];
       if(!eat(")")){
         do{if(params.length>=32)error("参数过多");params.push(expr(1,depth+1));}while(eat(","));
         need(")");
       }
+      if(fn&&fn.params.length!==params.length)error(word+" 参数数量有误");
       return {op:"call",name:word,params};
     }
     if(eat(".")){
@@ -200,7 +242,7 @@ export function compileScript(source:string,inputs:Inputs,extended=false):Progra
       record(word,key);
       return {op:"read",alias:word,key};
     }
-    if(!declared.has(word))error("未知变量 "+word);
+    if(!declared.has(word)&&!states.has(word))error("未知变量 "+word);
     return {op:"variable",name:word};
   }
   function expr(min=1,depth=0):Expr{
@@ -213,6 +255,14 @@ export function compileScript(source:string,inputs:Inputs,extended=false):Progra
     return left;
   }
   const isCommand=()=>extended&&!timeline&&tokens[pos+1]?.s==="."&&tokens[pos+3]?.s==="("&&operation(peek()+"."+tokens[pos+2]?.s);
+  function freshName(){
+    const name=ident();
+    if(Object.hasOwn(Object.prototype,name)||known(name)||declared.has(name)||["true","false","null","if","else","let"].includes(name)||
+        app&&(name.length>48||states.has(name)||app.functions.has(name)||app.actions.has(name)||pure.includes(name)||timelineFunctions.includes(name)||
+          ["frame","state","fn","action","on","set","save","require","object","cell","bind","app","timeline"].includes(name)))
+      error("名称重复或保留 · "+name);
+    return name;
+  }
   function command(line:number,out?:string):Step{
     const group=ident();need(".");
     const name=(group+"."+ident()) as Operation,def=operation(name)!;
@@ -252,8 +302,7 @@ export function compileScript(source:string,inputs:Inputs,extended=false):Progra
       return {op:"if",line,test,yes,no};
     }
     if(eat("let")){
-      const name=ident();
-      if(Object.hasOwn(Object.prototype,name)||known(name)||declared.has(name)||["true","false","null","if","else","let"].includes(name))error("名称重复或保留");
+      const name=freshName();
       need("=");if(isCommand())return command(line,name);
       const value=expr();declared.add(name);
       return {op:"let",line,name,value};
@@ -264,10 +313,38 @@ export function compileScript(source:string,inputs:Inputs,extended=false):Progra
       need("(");const test=expr();need(",");const msg=expr();need(")");
       return {op:"require",line,test,msg};
     }
+    if(app&&inEvent){
+      if(group==="set"){
+        const name=ident();
+        if(!states.has(name))error("只能修改已声明的状态 · "+name);
+        need("=");
+        return {op:"set",line,name,value:expr()};
+      }
+      if(group==="save"){
+        need("(");const alias=ident();need(".");const field=ident() as Field;
+        if(["param","event"].includes(alias)||!fields.includes(field)||field==="count")error("不支持的保存字段");
+        if(field==="disabled")error("临时停用控件请使用 frame.disabled");
+        record(alias,field);
+        need(",");const value=expr();need(")");
+        return {op:"save",line,alias,field,value};
+      }
+      const action=app.actions.get(group);
+      if(!action)error("事件中只能 set、save 或调用已声明的动作 · "+group);
+      need("(");
+      const args:Expr[]=[];
+      if(!eat(")")){
+        do{args.push(expr());}while(eat(","));
+        need(")");
+      }
+      if(action!.params.length!==args.length)error(group+" 参数数量有误");
+      return {op:"action",line,name:group,args};
+    }
     if(timeline){
       if(group!=="frame")error("时间轴只允许 frame 画面命令，不能写入画板");
       need(".");const method=ident() as FrameMethod;
       if(!Object.hasOwn(frameArgs,method))error("未知画面命令 "+method);
+      if(method==="disabled"&&!app)error("frame.disabled 只允许在 app 内使用");
+      if(method==="disabled"&&app)app.hasDisabled=true;
       need("(");const alias=ident();
       if(!known(alias)||["event","param"].includes(alias))error("请指定画板对象");
       let parent:string|undefined;
@@ -309,32 +386,92 @@ export function compileScript(source:string,inputs:Inputs,extended=false):Progra
     for(const name of declared)if(!outer.has(name)){declared.delete(name);refs.delete(name);scopes.delete(name);}
     return steps;
   }
+  // Declarations come before the frame body. A routine becomes callable only
+  // after its body is checked, so references form an acyclic graph by construction.
+  while(app&&["state","fn","action","on"].includes(peek())){
+    const line=tokens[pos].line,kind=take();
+    if(kind==="on"){
+      const name=ident();
+      if(!["press","reset"].includes(name)&&(!known(name)||["event","param","target"].includes(name)))error("请指定独立组件作为事件源 · "+name);
+      if(app.handlers.has(name))error("事件重复 · "+name);
+      need("{");inEvent=true;
+      app.handlers.set(name,block(1));inEvent=false;
+    }else{
+      const name=freshName();
+      if(kind==="state"){
+        if(states.size>=32)error("应用最多 32 个状态");
+        need("=");
+        app.initial.push({op:"set",line,name,value:expr()});
+        states.add(name);
+      }else{
+        if(app.functions.size+app.actions.size>=32)error("函数和动作最多 32 个");
+        need("(");
+        const params:string[]=[];
+        if(!eat(")")){
+          do{
+            if(params.length>=16)error("函数或动作最多 16 个参数");
+            const param=freshName();
+            if(param===name)error("参数与函数或动作同名");
+            declared.add(param);params.push(param);
+          }while(eat(","));
+          need(")");
+        }
+        if(kind==="fn"){
+          need("=");
+          app.functions.set(name,{line,params,body:expr()});
+        }else{
+          need("{");inEvent=true;
+          app.actions.set(name,{line,params,body:block(1)});inEvent=false;
+        }
+        declared.clear();
+      }
+    }
+    eat(";");
+  }
   const steps=block(0);
   if(peek())error("多余的 }");
-  if(timeline&&!frameCount)error("时间轴至少需要一条 frame 命令");
-  return {steps,outputs,reads,cost:tokens.length,...(timeline&&{timeline})};
+  if(timeline&&!frameCount&&!app?.handlers.size)error("时间轴至少需要一条 frame 命令或应用事件");
+  return {steps,outputs,reads,cost:tokens.length,...(timeline&&{timeline}),...(app&&{app})};
 }
 
 /** Bounded, pure data plan. No eval, host callbacks, timers, loops or dynamic names. */
 export function runProgram(program:Program,inputs:Inputs,runtime?:Runtime){
-  if(program.timeline&&!runtime?.frame)bad("请在画板中点击时间轴按钮");
-  if(runtime)inputs=Object.assign(Object.create(null),inputs);
-  const locals=new Map<string,Scalar>(),intents:Intent[]=[];
-  let budget=4096,total=0,strings=0;
+  const app=program.app,instance=runtime?.app;
+  if(program.timeline&&(!runtime?.frame||app&&!instance))bad("请在画板中点击时间轴按钮");
+  // Only structural commands add output references. Frames and app events
+  // never write to this dictionary, even when reusing a compiled program.
+  if(runtime&&!program.timeline)inputs=Object.assign(Object.create(null),inputs);
+  let locals=new Map<string,Scalar>();
+  const intents:Intent[]=[];
+  let budget=4096,total=0,strings=0,calls=0;
   const tick=()=>{if(--budget<0)bad("执行超过上限");};
   const read=(alias:string,key:string)=>Object.hasOwn(inputs,alias)&&Object.hasOwn(inputs[alias],key)?inputs[alias][key]:bad("未提供 "+alias+"."+key);
   const limit=(value:Scalar)=>{
     if(typeof value==="string"&&(strings+=value.length)>128000)bad("字符串计算超过上限");
     return checked(value);
   };
+  function invoke<T,U>(routine:Routine<T>,args:Scalar[],evaluate:(body:T)=>U):U{
+    if(++calls>16)bad("函数或动作调用超过 16 层");
+    const parent=locals;
+    locals=new Map(routine.params.map((name,i)=>[name,args[i]]));
+    try{return evaluate(routine.body);}
+    catch(e){return bad("第 "+routine.line+" 行 · "+(e as Error).message);}
+    finally{calls--;locals=parent;}
+  }
   function evalExpr(e:Expr):Scalar{
     tick();
     switch(e.op){
       case "literal":return e.value;
       case "read":return limit(read(e.alias,e.key));
-      case "variable":return locals.has(e.name)?locals.get(e.name)!:bad("变量未赋值 "+e.name);
+      case "variable":return locals.has(e.name)?locals.get(e.name)!:
+        instance&&Object.hasOwn(instance.state,e.name)?limit(instance.state[e.name]):bad("变量未赋值 "+e.name);
       case "unary":return e.sign==="!"?!bool(evalExpr(e.arg)):-num(evalExpr(e.arg));
-      case "call":return limit(call(e.name,e.params.map(evalExpr)));
+      case "call":{
+        const fn=app?.functions.get(e.name);
+        if(app&&e.name==="pick"&&e.params.length===3)return evalExpr(e.params[bool(evalExpr(e.params[0]))?1:2]);
+        const args=e.params.map(evalExpr);
+        return limit(fn?invoke(fn,args,evalExpr):call(e.name,args));
+      }
       case "binary":return limit(binary(e.sign,evalExpr(e.a),()=>evalExpr(e.b)));
     }
   }
@@ -361,6 +498,21 @@ export function runProgram(program:Program,inputs:Inputs,runtime?:Runtime){
           }
           case "if":sequence(bool(evalExpr(step.test))?step.yes:step.no);break;
           case "let":locals.set(step.name,evalExpr(step.value));break;
+          case "set":{
+            if(!instance?.set||instance.phase==="render")bad("状态只能由应用事件修改");
+            instance!.set!(step.name,evalExpr(step.value),step.line);
+            break;
+          }
+          case "action":{
+            if(instance?.phase!=="event")bad("动作只允许在应用事件中运行");
+            invoke(app!.actions.get(step.name)!,step.args.map(evalExpr),sequence);
+            break;
+          }
+          case "save":{
+            if(instance?.phase!=="event")bad("保存只允许在按钮事件中运行");
+            emit(step.alias,step.field,evalExpr(step.value));
+            break;
+          }
           case "require":if(!bool(evalExpr(step.test)))bad(str(evalExpr(step.msg)).slice(0,240));break;
           case "write":{
             const {name,alias,field,value}=step;
@@ -377,7 +529,9 @@ export function runProgram(program:Program,inputs:Inputs,runtime?:Runtime){
       }catch(e){bad("第 "+step.line+" 行 · "+(e as Error).message);}
     }
   }
-  sequence(program.steps);
+  if(app&&instance?.phase==="init")sequence(app.initial);
+  else if(app&&instance?.phase==="event")sequence(app.handlers.get(str(inputs.event.source))??[]);
+  else sequence(program.steps);
   return intents;
 }
 export function runScript(source:string,inputs:Inputs,checkOnly=false){
@@ -395,7 +549,9 @@ export function renameScriptReference(source:string,from:string,to:string){
     const read=tokens[i+1]?.s==="."&&tokens[i+3]?.s!=="(";
     const receiver=(tokens[i-1]?.s==="("&&tokens[i-3]?.s==="."||tokens[i-1]?.s===",")&&tokens[i+1]?.s!==".";
 
-    if(!read&&!receiver)continue;
+    const event=tokens[i-1]?.s==="on"&&tokens[i+1]?.s==="{"&&from!=="press"&&from!=="reset";
+    const header=tokens[i-1]?.s==="="&&["seek","rate","loop","reset"].includes(tokens[i-2]?.s)&&[",",")"].includes(tokens[i+1]?.s);
+    if(!read&&!receiver&&!event&&!header)continue;
     out+=source.slice(cursor,offset)+to;cursor=offset+s.length;
   }
   return out+source.slice(cursor);

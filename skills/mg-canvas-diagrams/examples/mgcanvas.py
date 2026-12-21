@@ -343,6 +343,10 @@ def main():
     apply.add_argument("file", type=Path)
     apply.add_argument("--rev", required=True)
     apply.add_argument("--ops", required=True, help="JSON operations array, UTF-8 file or - for stdin")
+    replay = sub.add_parser("replay", help="Run isolated previewScript trials on a saved board without applying writes")
+    replay.add_argument("file", type=Path)
+    replay.add_argument("--ops", required=True, help="JSON array of 1–8 previewScript trials, UTF-8 file or - for stdin")
+    replay.add_argument("--rev", help="Require a known disk revision")
     verify = sub.add_parser("verify", help="Verify native objects and resources, also with the installed desktop CLI when found")
     verify.add_argument("file", type=Path)
     png = sub.add_parser("png", help="Render a new PNG with the desktop software")
@@ -417,6 +421,7 @@ def main():
             if not args.op:
                 report["audit"] = "audit" in info
                 report["newCheck"] = bool(info.get("newWithOperations"))
+                report["replay"] = "steps" in catalog.get("previewScript", [])
                 report["inspectKinds"] = info.get("read", {}).get("properties", {}).get("kind", {}).get("enum")
             if args.op == "tableFile":
                 meta = info.get("operationDetails", {}).get("table", {})
@@ -426,6 +431,29 @@ def main():
                                "headerStyle":{"background":"#17324D","color":"#FFFFFF","fontWeight":700}}}
             elif args.op and args.op in info.get("operationDetails", {}):
                 report["details"] = info["operationDetails"][args.op]
+        elif args.command == "replay":
+            # Reject all non-trials before resolving any asset or table paths.
+            ops = json.loads(markdown_text(args.ops))
+            if not isinstance(ops, list) or not 1 <= len(ops) <= 8 or any(
+                    not isinstance(op, dict) or op.get("op") != "previewScript" for op in ops):
+                parser.error("replay requires an array of 1–8 previewScript operations only")
+            if native:
+                if "steps" not in capabilities(engine, native)["operations"].get("previewScript", []):
+                    parser.error("This desktop CLI lacks replay support. Use current source via --repo.")
+                rev = args.rev or invoke([*engine, "read", "--file", args.file, "--stdin"],
+                                         {"detail": "context", "limit": 1})["revision"]
+                # Native apply with preview-only operations produces no output file.
+                trial = apply_operations(engine, native, args.file, rev, ops)
+                if trial.get("changed") or len(trial.get("results", [])) != len(ops):
+                    raise ValueError("Unexpected preview response from desktop CLI")
+                fields = ("id", "topicId", "added", "updated", "removed", "writes", "requiresConfirmation", "frames", "plannedWrites", "checkedSteps")
+                report = {"ok": True, "source": "disk", "revision": rev, "changed": False, "trialCount": len(ops),
+                          "scriptTrials": [{k: r[k] for k in fields if k in r} for r in trial["results"]]}
+            else:
+                command = [*engine, "replay", "--file", args.file, "--ops", "-"]
+                if args.rev is not None:
+                    command.extend(["--rev", args.rev])
+                report = invoke(command, ops)
         elif args.command == "new":
             if args.file.suffix.lower() != ".mgcanvas":
                 parser.error("Expected a .mgcanvas project path")

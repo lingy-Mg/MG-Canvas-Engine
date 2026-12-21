@@ -599,11 +599,65 @@ def run(browser, work, out, png=False, arrange=False):
                          "root-delete-rollback", "structure-batch-page-undo", "generated-id-loss-and-replay"]}
 
 
+def check_runtime(browser, work):
+    """Compare an isolated plan with real, local control interactions through the CLI bridge."""
+    examples = ROOT / "skills" / "mg-canvas-diagrams" / "examples"
+    file, descriptor = work / "runtime.mgcanvas", work / "runtime-session.json"
+    disk, session = ["--file", file], ["--session", descriptor]
+    cli("new", "--out", file, "--ops", examples / "runtime-ops.json")
+    original = file.read_bytes()
+    operations = json.loads((examples / "runtime-replay.json").read_text(encoding="utf-8"))
+    proc = subprocess.Popen(["node", str(ENTRY), "serve", *disk, *session], cwd=ROOT,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8")
+    ctx = browser.new_context(viewport={"width": 1440, "height": 850})
+    page = ctx.new_page()
+    page.set_default_timeout(8000)
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    try:
+        line = proc.stdout.readline()
+        assert line, proc.stderr.read()
+        page.goto(json.loads(line)["url"])
+        buttons = page.locator('body:not([inert]) [data-kind="button"] button.mc-action')
+        buttons.filter(has_text="验收一件").wait_for()
+        revision = cli("status", *session)["revision"]
+
+        def read():
+            return cli("runtime", *session, "--id", "counter", "--rev", revision)["instances"]
+
+        assert read() == []
+        result = page.evaluate('''async args =>
+            (await window.mgCanvasTools.callTool("canvas_plan", args)).structuredContent''',
+            {"operations": operations, "trialsOnly": True, "baseRevision": revision})
+        assert result["ok"] and not result["changed"] and result["trialCount"] == 1, result
+        assert result["scriptTrials"][0]["plannedWrites"] == 1 and read() == []
+        buttons.filter(has_text="验收一件").click()
+        assert read()[0]["state"]["count"] == 1
+        amount = page.locator('[data-kind="number"] input')
+        amount.fill("5")
+        amount.press("Enter")
+        assert read()[0]["state"]["count"] == 5
+        buttons.filter(has_text="清空计数").click()
+        final = read()[0]
+        assert final["state"]["count"] == 0
+        events = [entry["event"] for entry in final["trace"]]
+        assert events == ["press", "qty", "reset"], events
+        assert not cli("status", *session)["dirty"] and file.read_bytes() == original
+        assert not errors, errors
+        return {"checks": ["isolated-plan", "runtime-read", "control-input", "reset", "unchanged-project"],
+                "events": events}
+    finally:
+        proc.terminate()
+        proc.wait(timeout=10)
+        ctx.close()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, help="new directory to keep the real output files")
     parser.add_argument("--png",action="store_true",help="also verify static PNG pixels and session edit controls; requires Pillow")
     parser.add_argument("--arrange",action="store_true",help="verify pixel-guided disk/session arrangement, one undo and stale image rejection; requires Pillow")
+    parser.add_argument("--runtime",action="store_true",help="run only the native app control and CLI runtime test")
     parser.add_argument("--browser", help="local Chrome or Edge executable")
     args = parser.parse_args()
     exe = args.browser or next((str(p) for p in [
@@ -617,7 +671,7 @@ def main():
             os.environ["MGCANVAS_BROWSER"]=str(Path(args.browser).resolve())
         browser = pw.chromium.launch(executable_path=exe, headless=True)
         try:
-            report = run(browser, work, out, args.png, args.arrange)
+            report = check_runtime(browser, work) if args.runtime else run(browser, work, out, args.png, args.arrange)
         finally:
             browser.close()
         (out / "verification.json").write_text(json.dumps(report, indent=2), encoding="utf-8")

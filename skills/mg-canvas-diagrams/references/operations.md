@@ -72,6 +72,10 @@
 
 [交互画板](interactions.md)可用 `control` 新建控件，`configureScript` 编译并保存脚本，`previewScript` 隔离试算，`mapRecords` 批量绑定或生成表格记录，`reviewRecords` 查差异并按选择核对。用 `inspect 文件 --kind interaction` 查入口。
 
+[多控件应用](interactions.md#多控件应用与回放)用 `previewScript` 的 `steps` 顺序派发事件、采样和断言，`watch` 按需返回局部对象。磁盘用 `replay 文件 --ops 操作数组.json`。实时只调试脚本用 `canvas_plan` 并传 `trialsOnly:true`。用 `canvas_read` 的 `detail:"runtime"` 看已经运行的实例。
+
+只需要检查通过与否时，给应用或时间轴的 `previewScript` 指定 `steps` 和 `checksOnly:true`，省略 `watch`。成功只返回 `checkedSteps`、`plannedWrites` 等统计，单批最多 128 步。
+
 磁盘批次和实时工具都能对已有对象操作。先 `inspectInteraction` 查询并校验一个入口，结果含 `slots`、`valid` 和 `issues`。旧主题入口仅供兼容检查，组内成员带 `group`。新建独立组件用 `control`，替换已有组件设置用 `configureInteraction` 和完整无脚本配置，如 `{"op":"configureInteraction","id":"box","config":{"version":1,"kind":"checkbox","target":{"id":"map","topicId":"task"},"field":"completed"}}`。
 
 - `previewInteraction` 计算普通控件影响，不写文档。可传字符串 `input`、日期范围的 `end` 及 `rules:true` 模拟普通自动动作。磁盘上使用临时副本或新输出文件。实时只读预演用 `canvas_plan`，保留完整结果。

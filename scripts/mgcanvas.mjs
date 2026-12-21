@@ -2,11 +2,11 @@ import { open, readFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { animatedAssetIds, AssetVault } from "../features/image-assets.ts";
 import {diskOperations,diskOperationDetails} from "../platform/disk-operations.ts";
-import { CommandError, readBoard, reject } from "../features/board-commands.ts";
+import { CommandError, readBoard, reject, scriptTrials } from "../features/board-commands.ts";
 import { CONTEXT_FORMAT, readBoardContext } from "../features/board-context.ts";
 import {readBoardOutline} from "../features/board-outline.ts";
 import {auditDocument} from "../features/canvas-audit.ts";
-import { canvasReadSchema,diskAuditSchema } from "../platform/canvas-tools.ts";
+import { canvasReadSchema,diskAuditSchema,statusReadSchema } from "../platform/canvas-tools.ts";
 import { validateToolInput } from "../platform/canvas-tool-input.ts";
 import { encodeProject } from "../platform/project.ts";
 import {encodeProjectArchive,readProjectInput} from "../platform/project-archive.ts";
@@ -20,6 +20,7 @@ import { renderPng } from "./ai/png.mjs";
 const flags={
   help:[], capabilities:["script"], new:["out","id","format","ops"], serve:["file","session","port"],
   audit:["file","session","id","gap","min-font-px","zoom","offset","limit","rev"],
+  runtime:["session","id","offset","limit","rev"],replay:["file","ops","rev"],
   inspect:["file","session","id","map","kind"], context:["file","session","id","kind","query","offset","limit","rev"], status:["file","session"],
   outline:["file","session","map","branch","depth","ids","offset","limit","rev"],
   "edit-state":["session","id"], "set-layer":["session","id","rev","locked","visible"],
@@ -31,6 +32,7 @@ const exits={USAGE:2,INVALID:2,NOT_FOUND:2,TOO_LARGE:2,STALE:3,CONFLICT:3,ID_CON
   IO:4,OFFLINE:4,FORBIDDEN:4,RENDER_DEPENDENCY:4,BROWSER_UNAVAILABLE:4,RENDER_FAILED:4,UNKNOWN_OUTCOME:5};
 const help={protocol:"mgcanvas-cli/1",usage:"node scripts/mgcanvas.mjs COMMAND --file PATH | --session DESCRIPTOR [options]",
   newWithOperations:"new --out PATH --ops FILE|- builds from one operations array, verifies the serialized project and audits layout. Does not overwrite.",
+  replay:"replay --file PATH --ops FILE|- [--rev REV] isolates 1–8 previewScript operations. runtime --session DESCRIPTOR [--id OWNER] reads active state and recent events. Discover syntax with capabilities --script app.",
   commands:flags,operations:diskOperations,read:canvasReadSchema,audit:diskAuditSchema,objectKinds:["shape","connector","mindmap","text","image","attachment","ink","path","table","calendar","section"],
   outline:"Board directory by default. --map ID|TITLE reads one level; --branch ID|TITLE reads a subtree. --depth N|all, --ids true, --limit N, --offset N, --rev REV. Markdown is in the markdown field.",
   operationDetails:{
@@ -145,6 +147,14 @@ async function main() {
   const disk=opts.file?await (command==="outline"||command==="audit"?openOutline:openProject)(opts.file):undefined, project=disk?.project;
   const source=disk?"disk":"session", revision=disk?.revision;
   const call=(name,args={})=>sessionCall(required(opts,"session"),name,args);
+  if(command==="replay"){
+    if(opts.rev!==undefined&&opts.rev!==revision)reject("STALE","Disk revision has changed");
+    const operations=await jsonInput(required(opts,"ops"));
+    if(!Array.isArray(operations)||!operations.length||operations.length>8||operations.some(op=>op?.op!=="previewScript"))
+      reject("INVALID","replay requires an array of 1–8 previewScript operations only");
+    const {results}=await runOperations(project.document,project.assets,operations);
+    print({source,revision,changed:false,...scriptTrials(results)});return;
+  }
   if(command==="status"){
     print(disk?{source,revision,documentId:project.document.id,schemaVersion:project.document.schemaVersion,objectCount:project.document.order.length,assetCount:project.assets.length}:await call("status"));return;
   }
@@ -158,7 +168,7 @@ async function main() {
     const {id,map,kind}=opts, query=Object.fromEntries(Object.entries({id,map,kind}).filter(([,v])=>v!==undefined));
     print(disk?{source,revision,data:readBoard(project.document,query)}:await call("inspect",query));return;
   }
-  if(command==="context"||command==="outline"||command==="audit"){
+  if(command==="context"||command==="outline"||command==="audit"||command==="runtime"){
     const {id,kind,query,offset,limit,rev,map,branch,depth}=opts;
     if(opts.ids!==undefined&&!["true","false"].includes(opts.ids))reject("USAGE","Expected --ids true or false");
     const args=Object.fromEntries(Object.entries({detail:command,ids:id===undefined?undefined:command==="audit"?id.split(","):[id],kind,query,map,branch,
@@ -166,7 +176,7 @@ async function main() {
       zoom:opts.zoom===undefined?undefined:Number(opts.zoom),
       depth:depth==="all"?Number.MAX_SAFE_INTEGER:depth===undefined?undefined:Number(depth),includeIds:opts.ids===undefined?undefined:opts.ids==="true",baseRevision:rev,
       offset:offset===undefined?undefined:Number(offset),limit:limit===undefined?undefined:Number(limit)}).filter(([,value])=>value!==undefined));
-    validateToolInput(command==="audit"?diskAuditSchema:canvasReadSchema,args);
+    validateToolInput(command==="audit"?diskAuditSchema:command==="runtime"?statusReadSchema:canvasReadSchema,args);
     if(disk){
       if(rev!==undefined&&rev!==revision){
         const error=new CommandError("STALE","Disk revision has changed. Read the first page again.");error.revision=revision;throw error;

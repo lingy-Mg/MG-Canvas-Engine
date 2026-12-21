@@ -148,7 +148,9 @@ function progress({box,title,value,named}:FaceContext,dashboard:boolean){
   const needle=arc.firstElementChild!.cloneNode() as SVGPathElement;
   needle.setAttribute("pathLength","100");
   needle.setAttribute("stroke-dasharray",bar.value+" 100");
-  if(bar.value)arc.append(needle);
+  // A live progress value can start at zero and rise without rebuilding the gauge.
+  if(!bar.value)needle.style.visibility="hidden";
+  arc.append(needle);
   gauge.append(arc,amount);box.append(gauge);
 }
 

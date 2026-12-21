@@ -553,6 +553,23 @@ let flushingPreview=false;
 let interactionMask:ReadonlySet<Id>|undefined;
 let nativeFaces:ReadonlySet<Id>=new Set();
 let scriptedFrame:import("../features/interaction-animation.ts").AnimationFrame|undefined;
+let scriptedCanvas:typeof scriptedFrame;
+// Native controls paint in their DOM layer. Keep their projections for snapshots,
+// but avoid projecting geometry or repainting the board for a control-only app.
+function presentScriptedFrame(frame:typeof scriptedFrame){
+  const previous=scriptedCanvas;
+  scriptedFrame=frame;
+  scriptedCanvas=frame;
+  if(frame&&nativeFaces.size){
+    const objects=new Map<Id,BoardObject>();
+    for(const [id,value] of frame.objects)if(!nativeFaces.has(id))objects.set(id,value);
+    scriptedCanvas=objects.size?{...frame,objects}:undefined;
+  }
+  if(previous||scriptedCanvas){
+    scenePatchDirty=true;priorPaint=undefined;lastPick=undefined;invalidate();
+  }
+}
+let readRuntime:ReturnType<typeof import("./interaction-workbench.ts").openWorkbench>|undefined;
 let priorPaint:{camera:Camera;doc:BoardDocument;patch:ReadonlyMap<Id,DrawGroup>;visibility:number;selection:readonly Id[];
   topics:typeof editor.selectedTopics;selectionFrame?:Rect;
   snapshot?:{pixels:OffscreenCanvas;camera:Camera;assets:Set<Id>};
@@ -1716,7 +1733,9 @@ function updateScene(){
   const windowed=editor.groupTransform&&preview&&preview.ids.length>=64&&!motion.active;
   if(windowed&&(previewWindow?.camera!==editor.camera||previewWindow.width!==width||previewWindow.height!==height))scenePatchDirty=true;
   if(changed||scenePatchDirty||scenePreview!==preview||lastSceneDraft!==mindDraft||lastRevealed!==revealed){
-    const playback=scriptedFrame&&!preview&&!editor.busy?scriptedFrame:undefined;
+    // Keep paused projections visible during navigation and ordinary edits. A
+    // large lazy translation still takes precedence over materializing its objects.
+    const playback=!preview||preview.ids.length<64?scriptedCanvas:undefined;
     const objects=motion.objects.size||playback?new Map([...motion.objects,...(playback?.objects??[]),...(preview?.objects??[])]):preview?.objects;
     const moving=revealed&&objects?.get(revealed.id);
     const shown=mindDraft?mind.displayMap(mindDraft.map,mindDraft.topicId):moving?.kind==="mindmap"?mind.displayMap(moving):revealed;
@@ -1729,6 +1748,7 @@ function updateScene(){
     if(playback?.hidden.size){
       const filtered=new Map(scenePatch);
       for(const id of playback.hidden){
+        if(preview?.objects.has(id))continue;
         const group=filtered.get(id);
         if(group)filtered.set(id,{...group,items:[],picks:[]});
       }
@@ -3438,16 +3458,16 @@ function openInteractions(palette=false){
   void import("./interaction-workbench.ts").then(({openWorkbench})=>{
     if(lifetime.signal.aborted||generation!==editor.generation||palette&&lockControlsBusy())return;
     if(palette)activateSelectionTool();
-    openWorkbench({editor,canvas,tables,ui,desktop,sharing:__DESKTOP_SHARING__,
+    readRuntime=openWorkbench({editor,canvas,tables,ui,desktop,sharing:__DESKTOP_SHARING__,
       ready:()=>!multiSelect&&!space&&!inkArmed&&!textArmed&&!mind.armed&&!paths.mode&&!flow.mode&&!tableTool&&!sectionArmed&&
         !textOverlay.active&&!outlineEditor.active&&editor.tool==="select"&&!lockControlsBusy(),
       nativeFaces:ids=>{
         if(ids.size===nativeFaces.size&&Array.from(ids).every(id=>nativeFaces.has(id)))return;
-        nativeFaces=ids;priorPaint=undefined;invalidate();
+        nativeFaces=ids;
+        if(scriptedFrame)presentScriptedFrame(scriptedFrame);
+        priorPaint=undefined;invalidate();
       },
-      animation:frame=>{
-        scriptedFrame=frame;scenePatchDirty=true;priorPaint=undefined;lastPick=undefined;invalidate();
-      },
+      animation:presentScriptedFrame,
       covered:id=>interactionMask?.has(id)??false,
       componentGeometry:(enabled,locate)=>geometryProperties(editor,enabled,locate),
       componentMenu:(id,client)=>openArrange(id,client,canvas),
@@ -7512,6 +7532,7 @@ function currentLocalCommands(){
   return localCommands;
 }
 const canvasTools=createCanvasTools({editor,vault:()=>vault,scene:projector,focusedTopic:()=>mind.selected,
+  runtime:ids=>readRuntime?.(ids)??[],
   display:{canvas,animations,files:filesOnCanvas,transitioning:()=>motion.active||zoomMotion.active||cameraSettle!==undefined||sharpenNext,
     controls:(target,x,y,scale)=>{
       if(!nativeFaces.size)return;

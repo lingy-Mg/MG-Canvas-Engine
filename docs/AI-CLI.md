@@ -591,6 +591,7 @@ npm run check:ui-smoke
 npm run check:storage-smoke
 npm run check:clipboard-smoke
 python scripts/check-ai-browser.py
+python scripts/check-ai-browser.py --runtime
 python scripts/check-ai-browser.py --png
 python -B scripts/check-ai-browser.py --png --arrange --out (Join-Path $env:TEMP ('mg-arrange-proof-' + [guid]::NewGuid()))
 ```
@@ -601,13 +602,15 @@ python -B scripts/check-ai-browser.py --png --arrange --out (Join-Path $env:TEMP
 
 浏览器验收使用本机 Python Playwright 和 Chrome 或 Edge 的独立无界面配置。可用 `--browser EXE` 指定浏览器，用 `--out 新目录` 保留工程、HTML、ZIP、实际离线页面截图和验证记录。测试从真实页面的几何输入框和主题树读取布局坐标及后代层级，并核对一次撤销、重做和离线重开。测试还会在页面批次生效后切断调用方连接，随后真实编辑页面并核验回执。两个写入者交换保存顺序，另有两个独立 CLI 进程争用同一修订的回归。结构编辑验收分别从磁盘和浏览器会话加载含图工程，检查根分支误删整批回滚、新建和删除 ID、一次页面撤销与重做，以及回执重读。关闭桥接后，两份 HTML 均在断网 Chromium 中展示，再导入两份导出工程并重新导出，比对全部结构和原图字节。保留结果时，根目录存会话样例，`disk/` 存独立磁盘样例。
 
+`--runtime` 单独创建临时计数器工程。检查脚本预演没有激活应用，再在浏览器点击验收、输入数字和复位。通过 CLI 会话核对实际状态及事件次序，确认工作台与原工程都没有待保存的编辑。
+
 ### 联动与任务控件
 
 只在独立组件上触发动作。脑图主题、流程节点、表格等可作为 `target`。用 `control` 新建，`configureInteraction` 和 `configureScript` 仅编辑已有组件。见[原生控件示例](../skills/mg-canvas-diagrams/examples/components.json)。纯前端调试见[带工程预览](Device-Testing.md#纯前端与画板数据)。
 
 用 `tools --script variants` 查看各类型的样式，或用 `tools --script variants.select` 只读选择类。实时调用 `canvas_read` 时传 `{"detail":"status","script":"variants.select"}`。可在 [体验走查批次](../skills/mg-canvas-diagrams/examples/review-controls.json) 中查看评分、标签页、穿梭框与单元格双向同步。控件的 `config.kind` 表示数据类型，`config.settings.variant` 选择具体功能或样式。相同用途只创建一个对象，改样式时保留原值、选项、绑定和脚本。普通单行输入用 `kind:"text"`，下划线用 `settings:{variant:"line"}`。邮箱保留 `variant:"email"`，用 `fieldStyle:"line"` 叠加下划线。只显示结果用 `display`，只读输入用 `settings.readOnly:true`。新建不再接受 `variable`。旧引擎不认识新增字段时，先换用更新的引擎。
 
-例如 `{"op":"control","id":"rating","label":"体验","x":80,"y":100,"config":{"version":1,"kind":"number","min":0,"max":5,"step":1,"value":"4","settings":{"variant":"rating","feedback":"success","feedbackText":"已记录"}}}`。可省略宽高采用该样式的起始尺寸。给长标题和大字号留出额外空间。`canvas_snapshot` 只含画布像素，浏览器界面截图才能看到原生控件和弹层。详见[组件指南](Interaction-Guide.md#查找组件与调整状态)。
+例如 `{"op":"control","id":"rating","label":"体验","x":80,"y":100,"config":{"version":1,"kind":"number","min":0,"max":5,"step":1,"value":"4","settings":{"variant":"rating","feedback":"success","feedbackText":"已记录"}}}`。可省略宽高采用该样式的起始尺寸。给长标题和大字号留出额外空间。`canvas_snapshot` 用矢量表示可见控件，核对原生外观和弹层需看工作台界面。详见[组件指南](Interaction-Guide.md#查找组件与调整状态)。
 
 [双向同步示例](../skills/mg-canvas-diagrams/examples/component-code.json)展示了 `config.version:2` 的对象语法。`config.script` 可直接写 `bind(object("主题01").completed)` 或 `bind(cell("表格01", 2, 1).text)`。先创建被引用对象，名称重复时用编程编号。保存后立即解析为稳定内部引用。仅含 `bind` 时无需脚本授权，调用 `inspectInteraction` 查看 `source`。输入类组件的变化脚本可监听自身，按钮脚本只预演。可用 `tools --script object`、`tools --script bind`、`tools --script cell` 查询语法。
 
@@ -632,3 +635,27 @@ python -X utf8 $tool --repo . inspect 发布验收台.mgcanvas --kind binding --
 - `previewInteraction` 计算普通控件影响，不写文档。可传字符串 `input`、日期范围的 `end` 及 `rules:true` 模拟普通自动动作。磁盘上使用临时副本或新输出文件。实时只读预演用 `canvas_plan`，保留完整结果。
 - `rebindInteraction` 的 `slot` 使用查询返回的 `primary`、`after`、`alias.名字` 或 `action.编号`。新 `target` 采用工程内稳定引用，表格轴键从已有绑定或 `bindingKeys` 读取。`setInteractionEnabled` 用布尔值 `enabled` 启停入口。
 - 需要实际触发普通控件时使用 `triggerInteraction`。磁盘仅写直接动作。实时写入用 `canvas_edit` 及原修订号、新操作编号，遵守当前会话的自动联动和权限。脚本只用 `previewScript` 试算。表单提交、实际触发脚本、授权和窗口切换在工作台进行。
+
+### 应用脚本与可重复验收
+
+多控件协作时，用一个独立的版本 2 脚本按钮声明 `app()` 或 `app(时长)`，把普通组件按别名接入。先声明 `state`、`fn`、`action` 和 `on`，再用 `frame.*` 表达当前画面。临时状态随实例结束清空，按钮事件中的 `save` 可以显式提交。详见[创建与回放示例](../skills/mg-canvas-diagrams/references/interactions.md#多控件应用与回放)。
+
+以下命令在仓库根目录运行。已安装的 Windows CLI 由技能封装时可省略 `--repo .`，先查 `tools` 是否返回 `replay:true`。旧版不支持时请使用当前源码。Windows 通过原有的只读预演批次执行，不需要新增原生命令。
+
+```powershell
+$examples = "skills/mg-canvas-diagrams/examples"
+python -X utf8 "$examples/mgcanvas.py" --repo . tools --script app
+python -X utf8 "$examples/mgcanvas.py" --repo . new 验收计数.mgcanvas --ops "$examples/runtime-ops.json" --check
+python -X utf8 "$examples/mgcanvas.py" --repo . replay 验收计数.mgcanvas --ops "$examples/runtime-replay.json"
+node scripts/mgcanvas.mjs replay --file 验收计数.mgcanvas --ops "$examples/runtime-replay.json"
+```
+
+`replay` 接受 UTF-8 数组文件或 `--ops -` 的标准输入，可用 `--rev` 核对磁盘修订。只接受 1 至 8 条 `previewScript`，保留原来的单条和混合批次写法。每条打开独立实例，返回 `scriptTrials`。无时钟应用默认采样 0 秒，有时钟应用与 `timeline` 默认采样起点、中点和终点。不会自动点击主按钮。
+
+- `steps` 在同一实例中依次执行 1 至 32 步，批次最多显式指定 128 步，采样结果总量上限 512 KiB。每步先派发可选事件，再采样和断言。时间以秒为单位，未填沿用上一步，初始为 0。主按钮的 `press` 在时钟启动前执行，复位后归零并暂停。时钟默认 `playing:true`，暂停时显式给 `false`。无时钟只能用 0 秒、非播放状态。
+- `event` 仅限 `app`，填 `press`、`reset`、订阅别名或控件 ID。输入控件的 `value` 是字符串。每步只表示显式输入，不模拟真实时间流逝、浏览器焦点或确认弹窗。
+- 应用或时间轴批量验收用 `{"op":"previewScript","id":"counter","checksOnly":true,"steps":[{"event":"press","expect":{"state":{"count":1}}}]}`。必须显式给 `steps`，不能同时传 `watch`。每步照常采样和校验，成功仅返回 `checkedSteps`、`plannedWrites` 等统计，不输出帧、状态或对象。断言不符仍报告 `steps[n]`、字段、预期与实际值。整批仍限 128 步。
+- 用 `expect.state` 和 `expect.objects` 断言部分状态与对象字段，数值误差小于 0.000001 视作相等。对象键优先匹配真实 ID，无匹配时使用指向完整对象的脚本别名。`watch` 同样支持别名和 ID，返回的键保持原样。主题和单元格别名不能用于观察整图或整表。失败时报告操作及步骤下标。排查偏差时可加 `watch` 返回最多 8 个对象的简要属性。位置和尺寸用世界坐标，旋转用度，进度用数字，展示值用字符串。无需回读完整对象。
+- 应用的 `plannedWrites` 给出 `save` 意图数量，按步骤和整条预演返回。用 `expect.plannedWrites` 核对本步。预演校验目标和事务，不提交，也不把假设写入的值传给下一步。真实效果由用户在工作台操作后核对。
+
+源码会话已连接工作台时可用 `node scripts/mgcanvas.mjs runtime --session 会话描述文件 --id 主按钮ID` 查询实际状态。该命令只读，支持 `--rev`、`--limit` 和 `--offset`。桌面 MCP 用 [canvas_read 与 canvas_plan](Desktop-MCP.md#检查运行中的应用)。

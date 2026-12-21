@@ -1,181 +1,379 @@
 import type {Interaction} from "../core/interactions.ts";
-import {prepareTimeline,timelineScript,type AnimationFrame} from "../features/interaction-animation.ts";
+import {prepareTimeline,timelineRoutes,timelineScript,type AnimationFrame} from "../features/interaction-animation.ts";
 import {lookup} from "../features/interaction-edits.ts";
 import {enabled} from "../features/interaction-values.ts";
-import {timelineHeader,tokenize,type Program} from "../features/interaction-script.ts";
+import type {Program,Intent} from "../features/interaction-script.ts";
+import {runtimeCommit} from "../features/runtime-commit.ts";
+import {isComponent} from "../features/components.ts";
 import {compileExtended} from "./interaction-runner.ts";
-import type {Host} from "./interaction-ui.ts";
+import {refreshReadout} from "./component-face.ts";
+import {btn,dialog,el,type Host} from "./interaction-ui.ts";
 
-/** One transient preview per workbench. The player owns no document objects or history entries. */
-export function componentPlayback(host:Host,face:(id:string)=>HTMLElement|undefined,refresh:()=>void,controls:ReadonlySet<string>){
+type Track=ReturnType<typeof prepareTimeline>;
+type Instance={
+  id:string;config:Interaction;program:Program;track:Track;
+  time:number;playing:boolean;started:boolean;frame?:AnimationFrame;last:number;
+  generation:symbol;doc:Host["editor"]["doc"];
+};
+type Action={key:string;kind:"press"|"reset"|"seek"|"event";value?:string};
+type Route={id:string;kind:Action["kind"]};
+type Opening={doc:Instance["doc"];queue:Action[]};
+const MAX_ACTIVE=32;
+const caption=(p:Instance)=>p.playing?"暂停":p.time>=p.track.duration?"重新播放":"继续";
+const errorText=(err:unknown)=>err instanceof Error?err.message:String(err);
+
+/** An instance is owned by the primary button's stable id. Only a deliberate save
+ * from a button event can leave this workspace and enter the document's history. */
+export function componentPlayback(host:Host,face:(id:string)=>HTMLElement|undefined,redraw:(id:string)=>void,
+                                  controls:ReadonlySet<string>,inspect:()=>void){
   const {editor:e,signal}=host;
-  type Playback={id:string;config:Interaction;program:Program;track:ReturnType<typeof prepareTimeline>;
-    time:number;playing:boolean;frame?:AnimationFrame;last:number;generation:number;doc:typeof e.doc};
-  let current:Playback|undefined,raf=0,sequence=0;
-  let pending:{seek:string;value:string;reset?:string}|undefined;
+  const active=new Map<string,Instance>(),opening=new Map<string,Opening>();
+  const errors=new Map<string,string>(),routes=new WeakMap<Interaction,ReturnType<typeof timelineRoutes>>();
+  let routed:Map<string,Route[]>|undefined,merged:AnimationFrame|undefined,raf=0,recent:string|undefined;
   const available=(id:string)=>!!e.doc.objects[id]&&!e.isLocked(id)&&!e.isHidden(id)&&!host.covered(id);
-  const usable=(id:string,c:Interaction)=>available(id)&&!c.disabled&&!c.settings?.readOnly&&
+  const usable=(id:string,c?:Interaction)=>!!c&&available(id)&&!c.disabled&&!c.settings?.readOnly&&
     c.settings?.feedback!=="loading"&&enabled(lookup(e.doc),id,c);
-  function clear(){
-    sequence++;pending=undefined;
-    if(!current)return;
-    cancelAnimationFrame(raf);raf=0;current=undefined;
-    host.animation();if(!signal.aborted)refresh();
+  const title=(id:string)=>{
+    const item=e.doc.objects[id];
+    return item?.kind==="shape"&&item.label||id;
+  };
+  function fail(id:string,err:unknown){
+    const message=errorText(err);
+    if(errors.size>=MAX_ACTIVE)errors.delete(errors.keys().next().value!);
+    errors.set(id,message);
+    host.notify(title(id)+" · "+message,true);inspect();
   }
-  function fail(err:unknown){
-    clear();host.notify((err as Error).message||"动画预演失败",true);
+  function read(ids?:readonly string[]){
+    const wanted=ids&&new Set(ids);
+    return [...active.values()].filter(p=>!wanted||wanted.has(p.id)).map(({id,track,time,playing})=>({
+      id,time:Number(time.toFixed(3)),duration:track.duration,playing,state:{...track.state},
+      trace:track.trace.slice(-8).map(({event,time,changes})=>({
+        event,time:Number(time.toFixed(3)),changed:[...new Set(changes.map(c=>c.name))]
+      }))
+    }));
   }
-  function syncControls(previous?:AnimationFrame){
-    const p=current;
-    if(!p)return;
-    const button=face(p.id)?.querySelector<HTMLButtonElement>(".mc-action");
-    const caption=p.playing?"暂停":p.time>=p.track.duration?"重新播放":"继续";
-    if(button&&button.textContent!==caption){
-      button.textContent=caption;button.setAttribute("aria-label",caption);
+  function join(){
+    const frames=[...active.values()].flatMap(p=>p.frame?[p.frame]:[]);
+    if(frames.length<2)return frames[0];
+    const result:AnimationFrame={objects:new Map(),hidden:new Set(),values:new Map(),displays:new Map(),disabled:new Set()};
+    for(const frame of frames){
+      for(const [id,value] of frame.objects)result.objects.set(id,value);
+      for(const [id,value] of frame.values)result.values.set(id,value);
+      for(const [id,value] of frame.displays)result.displays.set(id,value);
+      for(const id of frame.hidden)result.hidden.add(id);
+      for(const id of frame.disabled)result.disabled.add(id);
     }
-    if(p.track.seek){
+    return result;
+  }
+  function sample(p:Instance){
+    const frame=p.track.sample(p.time,p.playing),button=e.doc.objects[p.id];
+    if(p.started&&p.track.duration&&button.kind==="shape")frame.objects.set(p.id,{...button,label:caption(p)});
+    // Reject a conflicting frame before publishing any part of it. A conditional
+    // branch may begin drawing a shared object well after startup.
+    for(const other of active.values()){
+      if(other===p||!other.frame)continue;
+      for(const key of frame.objects.keys())if(other.frame.objects.has(key)){
+        throw new Error("「"+title(other.id)+"」正在使用 "+title(key)+"，请先结束它或改用独立对象");
+      }
+    }
+    return frame;
+  }
+  function schedule(){
+    if(!raf&&!document.hidden&&[...active.values()].some(p=>p.playing))raf=requestAnimationFrame(tick);
+  }
+  function syncControls(){
+    for(const p of active.values()){
+      if(p.started&&p.track.duration){
+        const button=face(p.id)?.querySelector<HTMLButtonElement>(".mc-action"),text=caption(p);
+        if(button&&button.textContent!==text){
+          button.textContent=text;button.setAttribute("aria-label",text);
+        }
+      }
+      if(!p.track.seek)continue;
       const node=face(p.track.seek),range=node?.querySelector<HTMLInputElement>('input[type="range"]');
       if(range){
         const min=Number(range.min||0),max=Number(range.max||100);
         range.value=String(min+(max-min)*p.time/p.track.duration);
         const output=node?.querySelector("output");
         const text=range.value+(e.doc.objects[p.track.seek]?.interaction?.settings?.unit??"");
-        if(output)output.value=text;
-        range.setAttribute("aria-valuetext",text);
+        if(output&&output.value!==text)output.value=text;
+        if(range.getAttribute("aria-valuetext")!==text)range.setAttribute("aria-valuetext",text);
       }
     }
-    if(p.frame)for(const id of new Set([...p.frame.values.keys(),...previous?.values.keys()??[]])){
-      const value=p.frame.values.get(id)??(Number(e.doc.objects[id]?.interaction?.value)||0);
+    if(!merged)return;
+    for(const [id,value] of merged.values){
       const node=face(id),bar=node?.querySelector("progress");
       if(!node||!bar)continue;
+      if(bar.value===value)continue;
       bar.value=value;
       const amount=node.querySelector<HTMLElement>(".mc-amount"),text=Math.round(value)+"%";
       if(amount){
         const content=amount.querySelector("span")??amount;
         if(content.textContent!==text)content.textContent=text;
-        amount.style.setProperty("--mc-ratio",text);
+        if(amount.style.getPropertyValue("--mc-ratio")&&amount.style.getPropertyValue("--mc-ratio")!==text)
+          amount.style.setProperty("--mc-ratio",text);
       }
-      node.querySelector(".mc-gauge path[pathLength]")?.setAttribute("stroke-dasharray",value+" 100");
+      const needle=node.querySelector<SVGPathElement>(".mc-gauge path[pathLength]");
+      if(needle){
+        needle.setAttribute("stroke-dasharray",value+" 100");
+        needle.style.visibility=value?"":"hidden";
+      }
     }
   }
-  function paint(){
-    const p=current;if(!p)return;
-    try{
-      const previous=p.frame;
-      p.frame=p.track.sample(p.time,p.playing);
-      const button=e.doc.objects[p.id];
-      if(button.kind==="shape")p.frame.objects.set(p.id,{...button,label:p.playing?"暂停":p.time>=p.track.duration?"重新播放":"继续"});
-      host.animation(p.frame);
-      syncControls(previous);
-      if(p.playing&&!raf&&!document.hidden)raf=requestAnimationFrame(tick);
-    }catch(err){fail(err);}
+  function publish(){
+    const prev=merged;
+    merged=join();host.animation(merged);
+    if(signal.aborted)return;
+    // Restore controls that left the projection. Ordinary inputs, display variants
+    // and disabled states only rebuild when their projected values really change.
+    if(prev)for(const [key,o] of prev.objects)
+      if(o.interaction&&!merged?.objects.has(key))redraw(key);
+    if(merged)for(const [key,o] of merged.objects){
+      const next=o.interaction;
+      if(!next||next.kind==="progress")continue;
+      const old=(prev?.objects.get(key)??e.doc.objects[key])?.interaction;
+      if(old?.disabled!==next.disabled){redraw(key);continue;}
+      if(old?.value===next.value)continue;
+      const node=face(key);
+      if(!node)continue;
+      if(next.kind==="display"&&isComponent(o)&&refreshReadout(node,o))continue;
+      if(next.kind==="range"){
+        const field=node.querySelector<HTMLInputElement>('input[type="range"]');
+        if(field&&next.value!==undefined&&field.value!==next.value){
+          field.value=next.value;
+          field.oninput?.call(field,new Event("input"));
+        }
+      }else redraw(key);
+    }
+    syncControls();inspect();schedule();
+  }
+  function finish(id:string){
+    opening.delete(id);errors.delete(id);
+    if(active.delete(id))publish();
+    else inspect();
+  }
+  function clear(){
+    opening.clear();errors.clear();routed=undefined;recent=undefined;
+    cancelAnimationFrame(raf);raf=0;
+    if(!active.size)return;
+    active.clear();publish();
   }
   function tick(now:number){
-    raf=0;
-    const p=current;
-    if(!p?.playing||document.hidden)return;
-    // Never catch up a background tab or accumulate time spent editing the canvas.
-    const dt=Math.min(.25,Math.max(0,now-p.last)/1000);
-    if(e.busy){p.last=now;raf=requestAnimationFrame(tick);return;}
-    if(dt<1/36){raf=requestAnimationFrame(tick);return;}
-    p.last=now;
-    p.time+=dt*p.track.speed;
-    if(p.time>=p.track.duration){
-      if(p.track.repeat)p.time%=p.track.duration;
-      else {p.time=p.track.duration;p.playing=false;}
+    raf=0;if(document.hidden)return;
+    let changed=false;
+    for(const p of active.values()){
+      if(!p.playing)continue;
+      if(e.busy){p.last=now;continue;}
+      const dt=Math.min(.25,Math.max(0,now-p.last)/1000);
+      if(dt<1/36)continue;
+      const before=p.time;
+      p.last=now;p.time+=dt*p.track.speed;
+      if(p.time>=p.track.duration){
+        if(p.track.repeat)p.time%=p.track.duration;
+        else{p.time=p.track.duration;p.playing=false;}
+      }
+      try{p.frame=sample(p);}
+      catch(err){
+        p.time=before;p.playing=false;
+        try{p.frame=sample(p);}catch{/* Keep the last valid frame if the pause branch also failed. */}
+        fail(p.id,err);
+      }
+      changed=true;
     }
-    paint();
+    if(changed)publish();else schedule();
   }
-  function reconcile(){
-    const p=current;if(!p)return;
-    if(e.generation!==p.generation||e.doc.objects[p.id]?.interaction!==p.config||!usable(p.id,p.config)){
-      clear();return;
-    }
-    if(e.doc!==p.doc){
-      // Editing geometry should resume at the authored positions. Changes of plain input
-      // controls (speed, switches, choices…) can be sampled at the current time.
-      if(e.doc.flowGroups?.members!==p.doc.flowGroups?.members||
-        Object.values(p.config.aliases??{}).some(ref=>{
-          const before=p.doc.objects[ref.id],after=e.doc.objects[ref.id];
-          return before!==after&&(!before?.interaction||!after?.interaction);
-        })){clear();return;}
-      try{p.track=prepareTimeline(e.doc,p.config,p.program,available);p.doc=e.doc;paint();}
-      catch(err){fail(err);}
-    }
-  }
-  async function play(id:string,c:Interaction,preview:boolean,fromSlider=false){
-    if(!timelineScript(c)||!usable(id,c))throw new Error("时间轴按钮不可用");
-    if(current?.id===id&&!preview){
-      const p=current;
-      if(p.time>=p.track.duration)p.time=0;
-      p.playing=!p.playing;p.last=performance.now();paint();return;
-    }
-    const seq=++sequence,doc=e.doc;
-    const program=await compileExtended(c,lookup(doc),signal);
-    if(seq!==sequence||doc!==e.doc||signal.aborted||!usable(id,c))return;
-    const track=prepareTimeline(doc,c,program,available);
-    track.sample(0);track.sample(track.duration);
-    if(preview){host.notify("已检查 "+track.duration+" 秒的动画，点击画布按钮播放",true);return;}
-    const seek=fromSlider?pending:undefined;
-    clear();
-    current={id,config:c,program,track,time:0,playing:!seek,generation:e.generation,doc,last:performance.now()};
-    if(seek){intercept(seek.seek,seek.value);return;}
-    paint();
-  }
-  // Resolve exclusively owned transport controls on first use. No evaluation on document load.
-  function ownerOf(id:string){
-    const input=e.doc.objects[id]?.interaction;
-    if(!input||!["range","button"].includes(input.kind)||input.target||input.script||input.command||input.effects?.length||input.settings?.confirm)return;
-    let match:{id:string;c:Interaction;seek?:string;reset?:string}|undefined;
-    for(const key of controls){
-      const c=e.doc.objects[key]?.interaction;
-      if(!c||!timelineScript(c)||!Object.values(c.aliases??{}).some(ref=>ref.id===id)||!usable(key,c))continue;
+  function reconcile(permissions=false){
+    routed=undefined;
+    let changed=false;
+    for(const id of errors.keys())if(!timelineScript(e.doc.objects[id]?.interaction))errors.delete(id);
+    for(const p of active.values()){
+      if(e.generation!==p.generation||e.doc.objects[p.id]?.interaction!==p.config||!usable(p.id,p.config)){
+        active.delete(p.id);changed=true;continue;
+      }
+      if(!permissions&&p.doc===e.doc)continue;
+      const groupChange=p.doc.flowGroups?.members!==e.doc.flowGroups?.members;
+      const touched=permissions||groupChange||[...p.frame?.objects.keys()??[]].some(id=>p.doc.objects[id]!==e.doc.objects[id])||
+        Object.values(p.config.aliases??{}).some(ref=>p.doc.objects[ref.id]!==e.doc.objects[ref.id]);
+      p.doc=e.doc;
+      if(!touched)continue;
       try{
-        const header=timelineHeader(tokenize(c.script!),alias=>Object.hasOwn(c.aliases!,alias));
-        if(!header)continue;
-        const {seek,reset}=header.timeline;
-        const refs={seek:seek&&c.aliases?.[seek]?.id,reset:reset&&c.aliases?.[reset]?.id};
-        if(refs.seek!==id&&refs.reset!==id)continue;
-        if(match)return;
-        match={id:key,c,...refs};
-      }catch{/* A malformed script is diagnosed by its own play button. */}
+        const next=prepareTimeline(e.doc,p.config,p.program,available);
+        if(next.app)next.restore(p.track.state,p.track.trace,p.track.inputs);
+        p.track=next;p.frame=sample(p);
+      }catch(err){active.delete(p.id);fail(p.id,err);}
+      changed=true;
     }
-    return match;
+    if(changed)publish();
   }
-  function intercept(id:string,value?:string){
-    const p=current;
-    if(!p){
-      if(pending?.reset===id){clear();refresh();return true;}
-      if(pending?.seek===id&&value!==undefined){pending.value=value;return true;}
-      const owner=ownerOf(id);
-      if(!owner)return false;
-      if(owner.reset===id)return true;
-      if(owner.seek!==id||value===undefined)return false;
-      const request=pending={seek:id,value,reset:owner.reset};
-      void play(owner.id,owner.c,false,true).catch(fail).finally(()=>{
-        if(pending===request){pending=undefined;refresh();}
-      });
-      return true;
+  function submit(p:Instance,a:Action){
+    const {id,track}=p,control=e.doc.objects[a.key]?.interaction;
+    if(!usable(id,p.config)||!usable(a.key,control)||p.frame?.disabled.has(a.key))throw new Error("控件暂不可用");
+    // No script runs on file open. A first click may reveal an initially
+    // disabled control. Publish that frame without running its event handler.
+    if(a.kind==="event"&&!p.frame&&p.program.app?.hasDisabled){
+      const initial=sample(p);
+      if(initial.disabled.has(a.key)){
+        p.frame=initial;recent=id;errors.delete(id);
+        publish();
+        host.notify("「"+title(a.key)+"」当前不可用，请先满足应用设置的条件",true);
+        return;
+      }
     }
-    if(id===p.track.reset){clear();return true;}
-    if(id!==p.track.seek||value===undefined)return false;
+    if(a.kind==="reset"&&!track.app){finish(id);return;}
+    const old={time:p.time,started:p.started,playing:p.playing,last:p.last,frame:p.frame};
+    const prior={state:track.state,trace:track.trace,inputs:track.inputs};
+    let intents:readonly Intent[]=[];
+    try{
+      if(a.kind==="seek"){
+        if(track.seek!==a.key)throw new Error("请检查时间轴滑块");
+        const min=control?.min??0,max=control?.max??100;
+        if(!(max>min)||!Number.isFinite(Number(a.value)))throw new Error("时间轴范围无效");
+        p.time=Math.min(1,Math.max(0,(Number(a.value)-min)/(max-min)))*track.duration;
+        p.playing=false;p.started=true;
+      }else if(a.kind==="reset"){
+        p.time=0;p.playing=p.started=false;track.dispatch("reset");
+      }else if(a.kind==="press"){
+        const begin=!p.started||!track.duration||p.time>=track.duration;
+        if(begin)p.time=0;
+        if(begin&&track.app)intents=track.dispatch("press","",p.time).writes??[];
+        if(track.duration){p.started=true;p.playing=!p.playing;p.last=performance.now();}
+      }else{
+        const alias=track.events.get(a.key);
+        if(!alias)throw new Error("事件入口已变化");
+        intents=track.dispatch(alias,a.value??"",p.time,p.playing).writes??[];
+      }
+      p.frame=sample(p);
+      if(intents.length){
+        if(a.kind==="seek"||a.kind==="reset"||control?.kind!=="button")throw new Error("仅按钮可保存数据");
+        const tx=runtimeCommit(e.doc,p.config,intents,available);
+        if(tx&&!e.commitEdit(tx,p.generation))throw new Error("未能保存数据，请检查当前编辑、锁定或隐藏状态");
+      }
+      recent=id;errors.delete(id);
+    }catch(err){
+      Object.assign(p,old);
+      if(track.app)track.restore(prior.state,prior.trace,prior.inputs);
+      throw err;
+    }
+    publish();
+  }
+  function invoke(id:string,a:Action){
     const c=e.doc.objects[id]?.interaction;
-    const min=c?.min??0,max=c?.max??100;
-    if(max>min){
-      p.time=Math.min(1,Math.max(0,(Number(value)-min)/(max-min)))*p.track.duration;
-      p.playing=false;paint();
+    if(!c||!timelineScript(c)||!usable(id,c)){redraw(a.key);return;}
+    const reject=(err:unknown)=>{fail(id,err);redraw(a.key);};
+    const send=(p:Instance,event:Action)=>{
+      try{submit(p,event);}
+      catch(err){
+        if(!p.frame)active.delete(id);
+        fail(id,err);redraw(event.key);
+      }
+    };
+    const instance=active.get(id);
+    if(instance){send(instance,a);return;}
+    const prev=opening.get(id);
+    if(prev&&prev.doc===e.doc){
+      // Preserve discrete taps, coalesce a slider drag during worker startup.
+      if(a.kind==="seek"&&prev.queue.at(-1)?.kind==="seek")prev.queue.pop();
+      if(prev.queue.length>=64){reject("操作过快，请稍候重试");return;}
+      prev.queue.push(a);return;
     }
-    return true;
+    if(a.kind==="reset")return;
+    if(active.size+opening.size>=MAX_ACTIVE){reject("当前应用较多，请先结束部分应用");return;}
+    const doc=e.doc,generation=e.generation,request={doc,queue:[a]};
+    opening.set(id,request);
+    void compileExtended(c,lookup(doc),signal).then(program=>{
+      if(opening.get(id)!==request||signal.aborted||generation!==e.generation)return;
+      if(doc!==e.doc||!usable(id,c))throw new Error("画板已更新，请重试");
+      const track=prepareTimeline(doc,c,program,available);
+      const p:Instance={id,config:c,program,track,time:0,playing:false,started:false,last:performance.now(),generation,doc};
+      active.set(id,p);
+      for(const event of request.queue){
+        if(active.get(id)!==p)break;
+        send(p,event);
+      }
+    }).catch(err=>{
+      if(opening.get(id)===request&&!signal.aborted){
+        reject(err);
+        for(const event of request.queue)if(event.key!==a.key)redraw(event.key);
+      }
+    }).finally(()=>{if(opening.get(id)===request)opening.delete(id);});
+  }
+  function request(id:string,a:Action){
+    const control=e.doc.objects[a.key]?.interaction;
+    const confirm=control?.kind==="button"&&a.kind!=="reset"&&(control.settings?.confirm||e.doc.objects[id]?.interaction?.settings?.confirm);
+    if(!confirm){invoke(id,a);return;}
+    const d=dialog(host,"确认操作"),doc=e.doc,generation=e.generation;
+    d.body.append(el("p",confirm));d.foot.append(btn("取消",d.close),btn("确定",()=>{
+      if(doc!==e.doc||generation!==e.generation)return d.error("画板已更新，请重试");
+      d.close();invoke(id,a);
+    },"primary"));
+  }
+  async function play(id:string,c:Interaction,preview:boolean){
+    if(!timelineScript(c)||!usable(id,c))throw new Error("应用按钮不可用");
+    if(!preview){request(id,{key:id,kind:"press"});return;}
+    const doc=e.doc,program=await compileExtended(c,lookup(doc),signal);
+    if(doc!==e.doc||signal.aborted)return;
+    const track=prepareTimeline(doc,c,program,available);
+    track.sample(0);if(track.duration)track.sample(track.duration);
+    host.notify(track.duration?"已检查 "+track.duration+" 秒的动画，点击画布按钮播放":"已检查应用初始画面，点击画布组件运行",true);
+  }
+  function index(){
+    // Index declared routes on first use. Opening a board never executes an app.
+    const map=new Map<string,Route[]>();
+    for(const id of controls){
+      const c=e.doc.objects[id]?.interaction;
+      if(!c||!timelineScript(c)||!c.aliases)continue;
+      let r=routes.get(c);
+      if(!r){
+        try{r=timelineRoutes(c);}
+        catch{continue;}
+        if(!r)continue;
+        routes.set(c,r);
+      }
+      function add(key:string,kind:Action["kind"]){
+        const list=map.get(key)??[];
+        list.push({id,kind});map.set(key,list);
+      }
+      if(r.seek)add(r.seek,"seek");
+      if(r.reset)add(r.reset,"reset");
+      for(const key of r.events.keys())add(key,"event");
+    }
+    return map;
+  }
+  function intercept(key:string,value?:string,continuous=false){
+    const c=e.doc.objects[key]?.interaction;
+    if(!c||c.target||c.script||c.command||c.effects?.length||c.trigger)return false;
+    const found=(routed??=index()).get(key);
+    if(!found?.length)return false;
+    if(continuous&&!found.some(r=>r.kind==="seek"))return false;
+    const running=found.filter(r=>active.has(r.id));
+    const candidates=running.length?running:found.filter(r=>usable(r.id,e.doc.objects[r.id]?.interaction));
+    if(candidates.length!==1){
+      host.notify(candidates.length?"此控件关联多个应用，请先运行其中一个或改用独立控件":"关联应用不可用",true);
+      redraw(key);return true;
+    }
+    const {id,kind}=candidates[0];
+    if(kind==="seek"&&value===undefined)return true;
+    request(id,{key,kind,value});return true;
+  }
+  function info(id:string){
+    const p=active.get(id);
+    return {track:p?.track,time:p?.time??0,playing:p?.playing??false,error:errors.get(id)};
   }
   signal.addEventListener("abort",clear,{once:true});
   document.addEventListener("visibilitychange",()=>{
-    if(!current)return;
-    cancelAnimationFrame(raf);raf=0;current.last=performance.now();
-    if(!document.hidden)paint();
+    cancelAnimationFrame(raf);raf=0;
+    for(const p of active.values())p.last=performance.now();
+    schedule();
   },{signal});
   window.addEventListener("keydown",ev=>{
-    if(ev.key==="Escape"&&current&&!ev.isComposing&&!e.busy&&!document.querySelector("dialog[open]")&&
-      !(ev.target as Element)?.closest?.("textarea,input:not([type=range]),[contenteditable=true]"))clear();
+    if(ev.key!=="Escape"||ev.isComposing||e.busy||document.querySelector("dialog[open]")||
+      (ev.target as Element)?.closest?.("textarea,input:not([type=range]),[contenteditable=true]"))return;
+    const id=recent&&active.has(recent)?recent:[...active.keys()].at(-1);
+    if(id)finish(id);
   },{signal});
-  return {play,intercept,syncControls,reconcile,clear};
+  return {play,intercept,syncControls,reconcile,clear,read,info,finish,
+    projection:(id:string)=>merged?.objects.get(id),
+    reset:(id:string)=>invoke(id,{kind:"reset",key:id})};
 }
+
+export type ComponentPlayback=ReturnType<typeof componentPlayback>;

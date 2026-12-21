@@ -21,8 +21,28 @@ export type FaceContext={
   submit:(next?:string,end?:string)=>void;
   bindInput:(entry:HTMLInputElement|HTMLTextAreaElement)=>void;
 };
+
+/** Plain live readouts can change on every frame. Keep their DOM, focus and
+ * inspector affordances intact. Rich layouts still use their regular renderer. */
+export function refreshReadout(root:HTMLElement,item:Component){
+  const {id,interaction:c}=item;
+  if(c.kind!=="display"||c.target||c.settings?.format||c.command)return false;
+  const variant=c.settings?.variant;
+  if(variant==="avatar"||variant==="statistic")return false;
+  const content=root.querySelector<HTMLElement>(".mc-value,.mc-indicator-text");
+  if(!content)return false;
+  const label=content.classList.contains("mc-value")&&!c.settings?.hideLabel?item.label:"";
+  const text=controlLabel(id,label,c,key=>key===id?item:undefined);
+  if(content.textContent!==text)content.textContent=text;
+  const line=content.closest<HTMLElement>(".mc-indicator");
+  if(line&&line.title!==text)line.title=text;
+  return true;
+}
+
 export function drawFace(root:HTMLElement,item:Component,host:Host,actions:ComponentActions,edit:()=>void){
-  const {editor:e}=host,{id,label,interaction:c}=item,{kind,settings:p}=c,get=lookup(e.doc);
+  const {editor:e}=host,{id,label}=item,projected=actions.runtime?.projection(id);
+  const c=projected?.interaction??item.interaction,{kind,settings:p}=c,read=lookup(e.doc);
+  const get=projected?(key:string)=>key===id?projected:read(key):read;
   const source=controlSource(id,c),field=controlField(c),raw=readField(get,source,field),value=raw??"";
   const locked=(key:string)=>e.isLocked(key)||e.isHidden(key)||!get(key);
   const invalid=!!c.target&&(source.lost||locked(source.id)||raw===undefined&&c.command!=="locate"&&c.command!=="script");
@@ -42,7 +62,8 @@ export function drawFace(root:HTMLElement,item:Component,host:Host,actions:Compo
   root.dataset.size=p?.size??"default";
   root.dataset.feedback=p?.feedback??"";
   box.setAttribute("aria-busy",String(loading));
-  root.title=invalid?"目标不可用，请检查脚本中的对象":p?.help||caption;
+  root.title=invalid?"目标不可用，请检查脚本中的对象":c.disabled&&!item.interaction.disabled?
+    caption+" · 当前条件下不可用":p?.help||caption;
   root.style.borderRadius=(item.cornerRadius??10)+"px";
   const accent=active&&p?.accent&&/^#[0-9a-f]{6}$/i.test(p.accent)?p.accent:undefined;
   const fill=accent??item.fill;
@@ -117,7 +138,7 @@ export function drawFace(root:HTMLElement,item:Component,host:Host,actions:Compo
     // Specialized faces share submission, focus, availability, and the editor below.
   }else if(kind==="button"||kind==="form"||kind==="gantt"){
     const button=btn(label,()=>submit(),"mc-action");
-    if(kind==="button"&&commandKind(c)==="toggle")button.setAttribute("aria-pressed",String(value==="true"));
+    if(kind==="button"&&commandKind(c)==="toggle"&&c.target)button.setAttribute("aria-pressed",String(value==="true"));
     if(kind==="gantt"){
       button.textContent="打开甘特图";
       const header=el("div","","mc-schedule-head"),rows=el("div","","mc-schedule");

@@ -1,0 +1,10 @@
+[
+  {"op":"control","id":"meter","label":"验收进度","x":236,"y":0,"width":214,"height":68,"config":{"version":2,"kind":"progress","value":"0","settings":{"variant":"segments"}}},
+  {"op":"control","id":"badge","label":"已验收","x":0,"y":0,"width":214,"height":68,"config":{"version":2,"kind":"display","value":"0 / 5","settings":{"variant":"metric"}}},
+  {"op":"control","id":"amount","label":"调整数量","x":0,"y":94,"width":214,"height":68,"config":{"version":2,"kind":"number","value":"0","min":0,"max":5,"step":1,"settings":{"variant":"stepper"}}},
+  {"op":"control","id":"clear","label":"清空计数","x":472,"y":94,"width":214,"height":68,"config":{"version":2,"kind":"button"}},
+  {"op":"control","id":"publish","label":"保存至记录","x":472,"y":0,"width":214,"height":68,"config":{"version":2,"kind":"button"}},
+  {"op":"create","value":{"kind":"shape","shape":"rect","id":"record","rotation":0,"at":{"x":472,"y":196},"width":214,"height":62,"cornerRadius":12,"label":"未提交","labelFontSize":20,"labelFontWeight":600,"fill":"#dbccfa","stroke":"#aa96d2"}},
+  {"op":"control","id":"counter","label":"验收一件","x":236,"y":94,"width":214,"height":68,"config":{"version":2,"kind":"button","command":"script","aliases":{"meter":{"id":"meter"},"badge":{"id":"badge"},"qty":{"id":"amount"},"clear":{"id":"clear"},"publish":{"id":"publish"},"record":{"id":"record"}},"script":"app(reset=clear)\nstate count = 0\nfn percent(n) = n * 20\naction inc(n) { set count = min(5, count + n) }\non press { inc(1) }\non qty { set count = number(event.value) }\non publish { save(record.text, concat(count, \" / 5\")) }\nframe.value(meter, percent(count))\nframe.value(badge, concat(count, \" / 5\"))\nframe.disabled(publish, count == 0)"}},
+  {"op":"previewScript","id":"counter","steps":[{"event":"press","expect":{"state":{"count":1},"objects":{"meter":{"value":20}}}}]}
+]

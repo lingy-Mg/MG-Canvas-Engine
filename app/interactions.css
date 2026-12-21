@@ -156,7 +156,8 @@
 .mc-widget:not([data-state=ready]) .mc-face *{pointer-events:none}
 .mc-widget[data-state=readonly] .mc-face [readonly]{pointer-events:auto;cursor:text;border-style:dashed}
 .mc-widget[data-state=readonly]:has([readonly]) .mc-face{opacity:1}
-.mc-widget[data-state=disabled] .mc-face{opacity:.42}
+.mc-widget[data-state=disabled] .mc-face{opacity:.78;filter:saturate(.35)}
+.mc-widget:is([data-state=disabled],[data-state=readonly]) .mc-action:disabled{opacity:1}
 .mc-widget[data-state=invalid]{outline:1px dashed var(--danger)}
 .mc-layer[inert] .mc-widget *{pointer-events:none}
 .mc-panel,.mc-shelf,.mc-tip,.mc-more>div{border:1px solid var(--line);background:var(--surface);border-radius:var(--radius-panel);box-shadow:var(--toolbar-shadow);position:absolute;z-index:8}
@@ -189,6 +190,20 @@
 .mc-panel .mc-code button{font-size:12px;white-space:nowrap}
 .mc-panel .mc-code .mc-link{background:var(--brand);color:#161413}
 .mc-panel .mc-code .mc-link:disabled{opacity:.55;cursor:default}
+.mc-panel .mc-runtime{font-size:12px;line-height:1.55;padding:10px 12px;border:1px solid var(--line);border-radius:10px}
+.mc-panel .mc-runtime summary{font-weight:600;color:var(--text)}
+.mc-runtime summary span{float:right;color:var(--muted);font-weight:400;font-variant-numeric:tabular-nums}
+.mc-runtime .mi-row button{font-size:12px;flex:1;white-space:nowrap}
+.mc-runtime .mi-row button:disabled{opacity:.5;cursor:default}
+.mc-runtime dl{display:grid;grid-template-columns:1fr 1.4fr;gap:4px 8px;overflow-wrap:anywhere}
+.mc-runtime dd{font-variant-numeric:tabular-nums;text-align:right;margin:0}
+.mc-runtime small,.mc-runtime dt{color:var(--muted)}
+.mc-runtime small{display:block;font-size:12px}
+.mc-runtime ol{max-height:152px;overflow:auto;list-style:none;padding:0;margin:6px 0 10px;overflow-wrap:anywhere}
+.mc-runtime li+li{border-top:1px solid var(--line);margin-top:5px;padding-top:5px}
+.mc-panel .mc-runtime p.mc-runtime-error{color:var(--danger);margin-bottom:6px}
+.mc-runtime :is(dl,ol,p):empty{display:none}
+.mc-runtime dl:empty+strong+ol+p{margin-top:8px}
 .mc-directory-rows{display:grid;gap:6px}
 .mc-directory-rows code{width:106px;user-select:text}
 .mc-directory-rows input{flex:1}

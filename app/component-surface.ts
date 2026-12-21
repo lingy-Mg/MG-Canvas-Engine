@@ -51,7 +51,16 @@ export function componentSurface(host:Host,actions:ComponentActions){
   canvas.after(layer);
   view.append(shelf,ghost,message);shelf.hidden=ghost.hidden=message.hidden=true;
   let pending:LibraryItem|undefined,previewItem:Component|undefined;
-  const panel=componentPanel(host,actions),arrange=document.getElementById("arrange-menu");
+  const cells=new Map<string,{node:HTMLElement;item:Component}>();
+  const controls=new Set(e.doc.order.filter(id=>isComponent(e.doc.objects[id])));
+  const playback=componentPlayback(host,id=>cells.get(id)?.node,redraw,controls,()=>panel.inspect());
+  const faceActions={...actions,intercept:playback.intercept,runtime:playback};
+  const panel=componentPanel(host,faceActions),arrange=document.getElementById("arrange-menu");
+  function redraw(id:string){
+    const cell=cells.get(id),item=e.doc.objects[id];
+    if(!cell||!isComponent(item)||cell.item!==item)return;
+    drawFace(cell.node,item,host,faceActions,()=>{if(!e.isLocked(id)){e.select(id);panel.show(item,true);}});
+  }
   componentGestures(host,layer,item=>panel.show(item,true));
   function tip(text:string){
     message.replaceChildren(el("span",text),btn("取消",cancel));message.hidden=false;
@@ -246,15 +255,11 @@ export function componentSurface(host:Host,actions:ComponentActions){
   canvas.addEventListener("pointermove",ev=>preview(local(ev)),{signal});
   canvas.addEventListener("pointerleave",()=>{ghost.hidden=true;},{signal});
   canvas.addEventListener("pointercancel",cancel,{signal});
-  const cells=new Map<string,{node:HTMLElement;item:Component}>();
-  const controls=new Set(e.doc.order.filter(id=>isComponent(e.doc.objects[id])));
-  const playback=componentPlayback(host,id=>cells.get(id)?.node,()=>{dirty=true;schedule();},controls);
-  const faceActions={...actions,intercept:playback.intercept};
   layer.addEventListener("input",event=>{
     const field=event.target;
     if(field instanceof HTMLInputElement&&field.type==="range"&&!field.disabled&&host.ready()){
       const id=field.closest<HTMLElement>(".mc-widget")?.dataset.id;
-      if(id)playback.intercept(id,field.value);
+      if(id)playback.intercept(id,field.value,true);
     }
   },{signal});
   let generation=e.generation,doc=e.doc,frame=0,dirty=true,locks=e.lockRevision,visibility=e.visibilityRevision;
@@ -311,8 +316,9 @@ export function componentSurface(host:Host,actions:ComponentActions){
   }
   function schedule(){if(!frame)frame=requestAnimationFrame(sync);}
   const unsub=e.listen(change=>{
-    if(locks!==e.lockRevision||visibility!==e.visibilityRevision||generation!==e.generation)playback.clear();
-    else if(doc!==e.doc)playback.reconcile();
+    if(generation!==e.generation)playback.clear();
+    else if(doc!==e.doc||locks!==e.lockRevision||visibility!==e.visibilityRevision)
+      playback.reconcile(locks!==e.lockRevision||visibility!==e.visibilityRevision);
     if(generation!==e.generation||doc!==e.doc&&!change){
       dirty=true;generation=e.generation;controls.clear();hideShelf();panel.hide();
       for(const id of e.doc.order)if(isComponent(e.doc.objects[id]))controls.add(id);

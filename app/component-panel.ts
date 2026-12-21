@@ -8,9 +8,13 @@ import {lookup,validateValue} from "../features/interaction-edits.ts";
 import {scriptObjects} from "../features/script-objects.ts";
 import type {Program} from "../features/interaction-script.ts";
 import {codeSection} from "./component-code.ts";
+import {timelineScript} from "../features/interaction-animation.ts";
+import {runtimeInspector} from "./runtime-inspector.ts";
+import type {ComponentPlayback} from "./component-playback.ts";
 import {btn,choose,el,input,labelled,row,type Host} from "./interaction-ui.ts";
 
 export type ComponentActions={
+  runtime?:ComponentPlayback;
   intercept?:(id:string,value?:string)=>boolean;
   objects:()=>void;check:(item:Component,plan:Program)=>void;activate:(id:string,plan:Program)=>void;
   advanced:(id:string,seed?:Interaction)=>void;run:(id:string,value?:string,end?:string)=>void;
@@ -25,10 +29,12 @@ export function componentPanel(host:Host,actions:ComponentActions){
   root.setAttribute("aria-label","组件属性");root.hidden=true;
   view.append(root);
   let current:Component|undefined,closed:string|undefined;
+  let debug:ReturnType<typeof runtimeInspector>|undefined;
   let geometry:ReturnType<NonNullable<Host["componentGeometry"]>>;
   host.signal.addEventListener("abort",()=>geometry?.dispose(),{once:true});
   let moved:{before:typeof e.camera;after:typeof e.camera}|undefined;
   const hide=(restore=false)=>{
+    debug=undefined;
     geometry?.dispose();geometry=undefined;
     closed=current?.id;root.hidden=true;current=undefined;
     if(restore&&moved&&e.camera===moved.after&&!e.busy)e.setCamera(moved.before);
@@ -97,6 +103,9 @@ export function componentPanel(host:Host,actions:ComponentActions){
     }
     function section(title:string){body.append(el("h3",title));}
     const name=field("标题",label,v=>put({...item,label:v.trim()}));
+    const source=codeSection(host,item,actions);
+    debug=timelineScript(c)&&actions.runtime?runtimeInspector(item,actions.runtime,source.goToLine):undefined;
+    if(debug)body.append(debug.root);
     name.placeholder="可留空";
     if(!["button","form"].includes(kind)){
       const title=input("","checkbox");
@@ -255,7 +264,7 @@ export function componentPanel(host:Host,actions:ComponentActions){
       hint.placeholder=feedbackLabels[p.feedback];hint.maxLength=160;
       if(p.feedback==="loading")body.append(el("p","加载中暂停操作。完成后将反馈改回“无”。"));
     }
-    body.append(codeSection(host,item,actions));
+    body.append(source);
     if(c.trigger)body.append(btn(actions.authorized(id)?"撤销本次自动脚本授权":"审核自动脚本",()=>actions.authorized(id)?actions.revoke():actions.authorize()));
     root.scrollTop=force||opening?0:oldScroll;
     // Keep the selection in sight. Moving the camera here never writes the board.
@@ -284,5 +293,5 @@ export function componentPanel(host:Host,actions:ComponentActions){
     if(isComponent(item)&&!e.isHidden(item.id)&&!e.isLocked(item.id)){show(item);return;}
     hide();closed=undefined;
   }
-  return {root,hide,show,sync};
+  return {root,hide,show,sync,inspect:()=>debug?.refresh()};
 }

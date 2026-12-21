@@ -59,6 +59,31 @@
 - `canvas_edit` 在 `operations` 和 `planId` 中二选一。旧版没有 `retain` 时传原数组。`brief:true` 只回传收据和变更数量，省略逐项结果。需要自动 ID、表格实际高度时用完整回执，引用对象时优先指定稳定 ID。
 - `canvas_audit` 和 `canvas_plan` 的 `brief:true` 省去问题边界和重复提示，保留问题类型、对象、单元格和分页信息。核对 `incomplete`、`truncated` 和新旧问题集合，不能只看总数。`canvas_snapshot` 会等待对象移动和缩放过渡结束，仍然捕获 GIF 当前帧。画面未就绪时返回 `BUSY`。
 
+## 检查运行中的应用
+
+先用 `canvas_read` 传 `{"detail":"status","script":"app","ops":["previewScript"]}` 查支持的脚本、字段和修订号。在 `tools/list` 里确认有 `canvas_plan.trialsOnly` 和 `canvas_read` 的 `runtime`。旧版仅支持普通预演时请更新工作台。
+
+**预演事件。** 已有程序可用 `canvas_plan` 的 `trialsOnly:true` 跳过前后两次排版检查，直接取 `scriptTrials`。只接受 1 至 8 条 `previewScript`，不能保留计划或夹带编辑。下例配合[原生验收计数器](../skills/mg-canvas-diagrams/examples/runtime-ops.json)使用。
+
+```json
+{
+  "baseRevision":"替换为刚读取的 revision",
+  "trialsOnly":true,
+  "operations":[{"op":"previewScript","id":"counter","checksOnly":true,"steps":[
+    {"event":"press","expect":{"state":{"count":1}}},
+    {"event":"qty","value":"5","expect":{"objects":{"meter":{"value":100}}}},
+    {"event":"publish","expect":{"plannedWrites":1}},
+    {"event":"reset","expect":{"state":{"count":0}}}
+  ]}]
+}
+```
+
+每条从初始状态开始。上例中 `checksOnly:true` 要求显式提供 `steps`，成功返回 `checkedSteps:4` 和 `plannedWrites:1` 等统计，省略全部帧。失败仍定位到具体步骤、字段和差异。需要画面细节时去掉 `checksOnly` 再加 `watch`。可用 `time` 和 `playing` 指定采样点。
+
+预演没有实际保存，不访问已运行实例，也不创建工作台会话。先改脚本再试算时改用普通 `canvas_plan`，同一批按顺序放 `configureScript`、`previewScript`，通过后再提交。详细字段见[命令手册](AI-CLI.md#应用脚本与可重复验收)。
+
+**看工作台实际状态。** 用户操作后，用 `canvas_read` 传 `{"detail":"runtime","ids":["counter"]}`。按主按钮 ID 查询，不传 ID 时列出当前可见的活动实例。每页最多 8 个，返回 `instances`、`offset` 和 `nextOffset`。每个实例含 `id`、`time`、`duration`、`playing`、`state`，以及 `trace` 中最近 8 个事件的名称、时间和改变的状态名。未启动的程序不返回实例。查询不会启动、暂停或重置程序。文档修订能防止读错版本，但临时状态和时钟可以在同一修订内变化。配合 `canvas_snapshot` 核对当前画面。
+
 ## 看当前画面并检查排版
 
 先确认画板 ID 和修订。下面是独立的 `tools/call` 参数示例，需替换修订和对象 ID。要查看全图可先调用 `canvas_view` 适配，适配会改变窗口视口。

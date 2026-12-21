@@ -1,0 +1,9 @@
+[
+  {"op":"previewScript","id":"counter","watch":["meter","badge","publish","record"],"steps":[
+    {"expect":{"state":{"count":0},"objects":{"publish":{"disabled":true}}}},
+    {"event":"press","expect":{"state":{"count":1},"objects":{"meter":{"value":20},"publish":{"disabled":false}}}},
+    {"event":"amount","value":"5","expect":{"state":{"count":5},"objects":{"badge":{"value":"5 / 5"}}}},
+    {"event":"publish","expect":{"plannedWrites":1,"objects":{"record":{"text":"未提交"}}}},
+    {"event":"reset","expect":{"state":{"count":0},"objects":{"meter":{"value":0},"record":{"text":"未提交"}}}}
+  ]}
+]

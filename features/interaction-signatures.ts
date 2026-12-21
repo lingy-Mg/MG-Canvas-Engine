@@ -47,6 +47,21 @@ export function signatures():readonly Signature[]{
     const [help,args]=functions[name]??[name,"1"],usage=name+"("+args+")";
     list.push({name,help,usage,code:"let result = "+usage,extended:false,policy:"计算值"});
   }
+  const counter="state count = 0\non press { set count = count + 1 }\nframe.text(target, count)";
+  const appExamples=[
+    ["app","应用入口。可填总秒数和播放控件，也可以不计时",counter],
+    ["state","实例状态。复位后重新取初值",counter],
+    ["set","事件中修改状态",counter],
+    ["fn","定义可复用的计算","fn double(x) = x * 2\nframe.text(target, double(3))"],
+    ["action","定义可复用的动作","state count = 0\naction add(n) { set count = count + n }\non press { add(1) }\nframe.text(target, count)"],
+    ["on","响应另一个控件。press 表示主按钮，reset 表示复位",'state note = ""\non other { set note = event.value }\nframe.text(target, note)'],
+    ["save","仅按钮事件可显式写回。一次事件可一起撤销",'state count = 0\non press { set count = count + 1\n save(target.text, count) }\nframe.text(other, count)'],
+    ["frame.disabled","临时停用事件控件","state busy = false\non other { set busy = true }\nframe.disabled(other, busy)"]
+  ];
+  for(const [name,help,body] of appExamples){
+    const code="app()\n"+body;
+    list.push({name,help,usage:code.split("\n").find(line=>line.includes(name))!.trim(),code,extended:true,policy:"应用脚本"});
+  }
   const motion=[
     ["timeline","播放时间轴，可选 seek、reset、rate、loop 命名参数","frame.move(target, 40 * event.time, 0)"],
     ["frame.move","沿画布平移","frame.move(target, 40 * event.time, 0)"],
@@ -57,7 +72,7 @@ export function signatures():readonly Signature[]{
     ["frame.text","更新文字","frame.text(target, clock(event.time))"],
     ["frame.size","改变图形宽高","frame.size(target, 100, 50)"],
     ["frame.fill","调整颜色",'frame.fill(target, "#FF7639")'],
-    ["frame.value","进度条百分比","frame.value(target, keys(event.time, 0, 0, 5, 100))"]
+    ["frame.value","更新进度条百分比或展示值","frame.value(target, keys(event.time, 0, 0, 5, 100))"]
   ];
   for(const [name,help,body] of motion){
     const code="timeline(5)\n"+body;

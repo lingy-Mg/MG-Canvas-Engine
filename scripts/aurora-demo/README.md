@@ -1,15 +1,30 @@
-# 凌霄一号 · 原生画板
+# 画板应用演示
 
-打开[示例工程](../../docs/fixtures/Native-Launch.mgcanvas)。车间背景、塔架、两段弹体、尾焰、支腿、降落伞和文字都是工程对象。播放逻辑保存在「启动发射」按钮的脚本中。情景、倍速、循环、播放、复位、时间轴和两条余量显示都用标准画板控件。数值是演示用关键帧。
+[凌霄一号](../../docs/fixtures/Launch-Console.mgcanvas)的塔架、两段弹体、尾焰、支腿、降落伞、场景和仪表均为可编辑的原生对象。时间、速度、燃料等数值为展演数据。选「手动开伞」，启动或拖到第 31 秒，点「手动开伞」。拖到第 36 秒，点「标记此刻」和「写入画板」。任务时钟在第 6 秒归零。选中「启动发射」按 F2 可看[完整脚本](launch.mgs)，从「运行状态」点事件行号查看赋值。
 
-在仓库根目录运行以下命令。第二条命令的目标文件须为新路径。生成器仅用于首次排版，播放不依赖它。
+[双店订货](../../docs/fixtures/Order-Workbench.mgcanvas)的两个「+ 1」主按钮使用[同一脚本](order.mgs)，每组有自己的控件和报价表。点商品、会员或数量就能试算，点「提交订单」只更新对应商品一行的三个单元格。切换另一家门店不会清空上一家的试算。
+
+## 生成与复验
+
+在仓库根目录运行。生成器仅用于首次排版。运行时直接用工程里的控件、脚本与图形。请给 `new` 指定未用过的路径。
 
 ```powershell
+$demo = "dist/qa/native-launch"
+$cli = "skills/mg-canvas-diagrams/examples/mgcanvas.py"
 node scripts/aurora-demo/native.mjs
-python -X utf8 skills/mg-canvas-diagrams/examples/mgcanvas.py --repo . new dist/qa/native-launch/demo.mgcanvas --ops dist/qa/native-launch/native.json --check
-node --test tests/aurora-demo.test.ts
+node scripts/aurora-demo/orders.mjs
+python -X utf8 $cli --repo . new "$demo/demo.mgcanvas" --ops "$demo/native.json" --check
+python -X utf8 $cli --repo . new "$demo/shop.mgcanvas" --ops "$demo/orders.json" --check
+python -X utf8 $cli --repo . replay "$demo/demo.mgcanvas" --ops "$demo/flight-checks.json"
+python -X utf8 $cli --repo . replay "$demo/demo.mgcanvas" --ops "$demo/flight-replay.json"
+python -X utf8 $cli --repo . replay "$demo/shop.mgcanvas" --ops "$demo/orders-replay.json"
+node --test tests/board-apps.test.ts tests/runtime-engine.test.ts tests/aurora-demo.test.ts
 npm run build
-python -X utf8 scripts/aurora-demo/check-native.py dist/qa/native-launch/demo.mgcanvas
+python -X utf8 scripts/aurora-demo/check-apps.py "$demo/demo.mgcanvas" "$demo/shop.mgcanvas"
+python -X utf8 scripts/check-runtime-workbench.py
+python -X utf8 scripts/check-ai-browser.py --runtime
 ```
 
-不传文件参数时，浏览器检查读取仓库中的示例工程。检查在本机 Chrome 中运行完整工作台，覆盖拖动、回放、情景、循环、复位、途中导出和新会话重开。截图与导出结果在 `dist/qa/native-launch/`。
+`flight-checks.json` 核对 10 步，只返回统计。查对象细节时用 `flight-replay.json`。两个请求使用相同步骤。一次实测中，含三个观察对象、去掉观察对象、开启 `checksOnly` 时的 CLI 标准输出依次为 6726、2459、291 字节。该数字包含修订号和换行，随工程标识和环境有变化。字节数只衡量响应体积。
+
+`check-apps.py` 不传参数时使用仓库两份工程。浏览器测试覆盖实际输入、播放、联动、MCP 读数及预演、快照、保存、撤销、重开与调试。输出在 `dist/qa/native-launch/`。纯前端修改重新构建网页即可。旧版单时间轴[工程](../../docs/fixtures/Native-Launch.mgcanvas)保留作兼容回归，用 `python -X utf8 scripts/aurora-demo/check-native.py` 验证。

@@ -7,8 +7,7 @@ type Draft={source:string;parameters:string};
 const sessions=new WeakMap<Host["editor"],{generation:symbol;byKey:Map<string,Draft>}>();
 
 /** Exists only while editing a script. No global keyboard, document or timer hooks. */
-export function scriptEditor(host:Host,key:string,script:HTMLTextAreaElement,params:HTMLTextAreaElement,
-  context:()=>Inputs,extended:HTMLInputElement,notice:(message:string)=>void){
+export function scriptSuggestions(script:HTMLTextAreaElement,context:()=>Inputs,extended?:HTMLInputElement){
   const menu=el("div","","mi-completions");
   menu.hidden=true;menu.setAttribute("role","listbox");menu.setAttribute("aria-label","脚本补全");
   script.setAttribute("aria-autocomplete","list");
@@ -18,7 +17,14 @@ export function scriptEditor(host:Host,key:string,script:HTMLTextAreaElement,par
     if(!model)return;
     const {insert,extended:v2}=model.results[i];
     script.setRangeText(insert,model.start,model.end,"end");
-    if(v2)extended.checked=true;
+    if(!extended){
+      const placeholder=/\b(target|other)\b/.exec(insert);
+      if(placeholder&&!Object.hasOwn(cached??{},placeholder[0])){
+        const at=model.start+placeholder.index;
+        script.setSelectionRange(at,at+placeholder[0].length);
+      }
+    }
+    if(v2&&extended)extended.checked=true;
     close();script.focus();
     script.dispatchEvent(new Event("input",{bubbles:true}));
     close();
@@ -66,6 +72,18 @@ export function scriptEditor(host:Host,key:string,script:HTMLTextAreaElement,par
     }
     if(key.length>1)close();
   });
+  return {menu,error(error:unknown){
+    const range=errorSelection(script.value,error instanceof Error?error.message:String(error));
+    if(!range)return;
+    close();script.focus();script.setSelectionRange(range.start,range.end);
+    const line=script.value.slice(0,range.start).split("\n").length;
+    script.scrollTop=Math.max(0,(line-2)*parseFloat(getComputedStyle(script).lineHeight));
+  },close};
+}
+
+export function scriptEditor(host:Host,key:string,script:HTMLTextAreaElement,params:HTMLTextAreaElement,
+  context:()=>Inputs,extended:HTMLInputElement,notice:(message:string)=>void){
+  const {menu,error,close}=scriptSuggestions(script,context,extended);
   const e=host.editor;
   let session=sessions.get(e);
   if(!session||session.generation!==e.generation){
@@ -88,11 +106,5 @@ export function scriptEditor(host:Host,key:string,script:HTMLTextAreaElement,par
     if(drafts.size>8)drafts.delete(drafts.keys().next().value!);
     restore.disabled=false;notice("脚本和参数已暂存在当前画板窗口，关闭或切换工程后清除。");
   });
-  return {menu,tools:row(save,restore),error(error:unknown){
-    const range=errorSelection(script.value,error instanceof Error?error.message:String(error));
-    if(!range)return;
-    close();script.focus();script.setSelectionRange(range.start,range.end);
-    const line=script.value.slice(0,range.start).split("\n").length;
-    script.scrollTop=Math.max(0,(line-2)*parseFloat(getComputedStyle(script).lineHeight));
-  }};
+  return {menu,tools:row(save,restore),error};
 }

@@ -14,6 +14,7 @@ import {catalog} from "./interaction-catalog.ts";
 import {hostActions} from "./interaction-host.ts";
 import {compileScript,scriptBasics} from "./interaction-script.ts";
 import {prepareTimeline,timelineScript} from "./interaction-animation.ts";
+import {replayFrames} from "./interaction-replay.ts";
 import {activateProgram,contextFor} from "./interaction-programs.ts";
 import {planCommands,type BoardPlanner} from "./interaction-planner.ts";
 import {entryKey} from "./interaction-entries.ts";
@@ -38,6 +39,13 @@ export function scriptDirectory(){
   output["object"]='("ID 或唯一名称") → 元素或主题，保存时固定对象';
   output["cell"]='("表格编号或名称",行,列) → 单元格，行列从 1 开始';
   output["bind"]='(object("主题01").completed) → 放在首行，共享一个字段';
+  output["app"]='独立 v2 脚本按钮。app() 无时钟，app(48,seek=slider,reset=clear,rate=speed,loop=repeat) 带时钟，命名参数可选。先声明状态、函数、动作和事件，再写每次渲染共用的 let、if 和 frame.*。';
+  output["app.state"]='state count = 0 声明实例状态。on press { set count = count + 1 }，frame.text(caption,concat("数量 ",count))。状态随复位或重新打开清空。';
+  output["app.fn"]='fn total(n) = n * 12 定义纯函数。action add(n) { set count = count + n } 定义可在事件中调用的动作。先声明再使用。';
+  output["app.on"]='on press 响应主按钮，on reset 响应复位。on quantity { set count = number(event.value) } 使用别名绑定独立控件。event.value 为字符串，event.source 为来源别名。';
+  output["app.save"]='仅按钮事件可用 save(record.text,total(count)) 规划持久写入。previewScript 只校验，返回 plannedWrites，不实际提交。';
+  output["app.replay"]='previewScript 示例 {"op":"previewScript","id":"run","watch":["label"],"steps":[{"event":"press","expect":{"state":{"count":1}}},{"event":"reset"}]}。支持 time、playing、value、expect.objects 和 expect.plannedWrites，最多 32 步、8 个对象。watch 与 expect.objects 可用对象 ID 或脚本别名，ID 优先。实时 canvas_read 传 {"detail":"runtime","ids":["run"]} 读取活动状态和最近事件。';
+  output["app.checks"]='批量验收用 {"op":"previewScript","id":"run","checksOnly":true,"steps":[{"event":"press","expect":{"state":{"count":1}}}]}。与 watch 互斥。成功返回 checkedSteps、plannedWrites 等统计，省略帧数据。';
   output["timeline"]='按钮脚本首行 timeline(秒数, seek=滑块, reset=复位按钮, rate=倍速选择, loop=循环开关)，命名参数可省。只读 event.time、event.duration、event.playing。查 frame 了解画面命令。';
   output["frame.follow"]="(@成员,@已变换对象,dx?,dy?,缩放?,角度?) 自身或所在组跟随目标，偏移使用目标局部坐标";
   output["frame.visible"]="(@成员,条件) 显示或隐藏对象或所在组";
@@ -46,7 +54,8 @@ export function scriptDirectory(){
   output["frame.move"]="(@单个对象,dx,dy)";
   output["frame.text"]="(@文字或图形,文字)";
   output["frame.fill"]="(@文字或图形或路径,六位颜色)";
-  output["frame.value"]="(@进度条,0到100)";
+  output["frame.value"]="(@进度条,0到100) 或 (@展示组件,文字)";
+  output["frame.disabled"]="(@已订阅控件,条件) 临时禁用，不会解除原稿的禁用";
   output["frame.size"]="(@图形,宽,高)";
   output["frame.functions"]="keys(t,t0,v0,t1,v1,...), ease(start,end,t), pick(bool,a,b), mix(a,b,u), fixed(n,digits), sin(x), cos(x), clock(t)";
   output["field.set"]="(@目标,字段名,值)";
@@ -112,14 +121,13 @@ export function trialProgram(doc:BoardDocument,id:string,c:Interaction,op:Args,a
   const get=lookup(doc);
   const {inputs,program}=checkProgram(c,get);
   if(program.timeline){
+    if(op.clicked!==undefined||op.selection!==undefined)bad("应用与时间轴预演不接受表格点击或选区");
     const player=prepareTimeline(doc,c,program,available);
-    const frames=[0,player.duration/2,player.duration].map(time=>{
-      const shot=player.sample(time,true);
-      return {time,objects:shot.objects.size,hidden:shot.hidden.size,values:Object.fromEntries(shot.values)};
-    });
+    const trial=replayFrames(doc,c,player,op,available,validate);
     return {preview:true,applied:false,automatic:false,added:0,updated:0,removed:0,writes:0,changes:[],
-      details:["时间轴预演，不修改工程"],views:[],truncated:false,frames};
+      details:["隔离预演，保存意图只做校验，不修改工程"],views:[],truncated:false,...trial};
   }
+  if(op.steps!==undefined||op.watch!==undefined||op.checksOnly!==undefined)bad("steps、watch 和 checksOnly 仅用于应用或时间轴预演");
   const clicked=op.clicked===undefined?undefined:point(get,op.clicked,available);
   const selection=op.selection;
   const start=selection===undefined?undefined:point(get,selection,available);

@@ -21,12 +21,13 @@ import {EditorSession} from "../session/editor.ts";
 
 const blank:BoardDocument={schemaVersion:1,id:"qa",theme:"paper",order:[],objects:{},assets:{}};
 const fixture=(name:string)=>decodeProject(readFileSync(new URL("../docs/fixtures/"+name+".mgcanvas",import.meta.url),"utf8"));
-function board(project={document:blank,assets:[] as ReturnType<typeof decodeProject>["assets"]}){
+function board(project={document:blank,assets:[] as ReturnType<typeof decodeProject>["assets"]},
+               runtime?:Parameters<typeof createCanvasTools>[0]["runtime"]){
   const editor=new EditorSession(project.document,{offset:{x:0,y:0},zoom:1}),vault=new AssetVault(project.assets);
   const scene=new SceneProjection(editor.doc),reasons:BlockReason[]=[];
   editor.listen(change=>{scene.update(editor.doc,change);scene.setHidden(editor.hiddenIds);});
   const live=createLiveCommands({editor,vault,epoch:"qa",busy:()=>reasons});
-  const tools=createCanvasTools({editor,vault:()=>vault,live:()=>live,scene,
+  const tools=createCanvasTools({editor,vault:()=>vault,live:()=>live,scene,runtime,
     size:()=>({width:650,height:872,usableWidth:650,windowWidth:650,windowHeight:950})});
   async function call(name:string,args:Record<string,unknown>={},error?:string){
     const reply=await tools.callTool(name,args),data=reply.structuredContent;
@@ -41,6 +42,104 @@ const node=(id:string,x=0,y=0)=>({op:"node",id,x,y,label:id});
 const edge=(id:string,from:string,to:string)=>({op:"edge",id,from,to});
 const update=(id:string,fields:Record<string,unknown>)=>({op:"update",id,fields});
 const batch=(baseRevision:string,operationId:string,operations:unknown[])=>({baseRevision,operationId,operations});
+
+const runtimeExample=(name:string)=>JSON.parse(readFileSync(new URL("../skills/mg-canvas-diagrams/examples/runtime-"+name+".json",import.meta.url),"utf8"));
+test("app trials replay native controls and validate saves without writing, activating or retaining anything",async()=>{
+  const b=board();
+  const discovered=await b.call("canvas_read",{detail:"status",ops:["previewScript"],script:"app"});
+  assert.ok(discovered.schemas.previewScript.properties.steps&&discovered.script["app.save"]);
+  await b.call("canvas_edit",batch(b.revision(),"example",runtimeExample("ops")));
+  const baseRevision=b.revision(),original=b.editor.doc;
+  const plan={baseRevision,trialsOnly:true,operations:runtimeExample("replay")};
+  const trial=await b.call("canvas_plan",plan);
+  assert.equal(trial.dryRun,true);assert.equal(trial.changed,false);
+  assert.ok(!("before" in trial)&&!("after" in trial)&&!("planId" in trial));
+  const [result]=trial.scriptTrials;
+  assert.equal(result.writes,0);assert.equal(result.plannedWrites,1);
+  assert.deepEqual(result.frames.map(f=>f.state.count),[0,1,5,5,0]);
+  assert.equal(result.frames[2].event,"qty");assert.equal(result.frames[3].watch.record.text,"未提交");
+  assert.equal(result.frames[4].watch.publish.disabled,true);
+  assert.equal(discovered.schemas.previewScript.properties.checksOnly.type,"boolean");
+  const compact={op:"previewScript",id:"counter",checksOnly:true,steps:plan.operations[0].steps};
+  const checks=(await b.call("canvas_plan",{...plan,operations:[compact]})).scriptTrials;
+  assert.deepEqual(checks,[{id:"counter",added:0,updated:0,removed:0,writes:0,plannedWrites:1,checkedSteps:5}]);
+  for(const operation of [{...compact,watch:["qty"]},{op:"previewScript",id:"counter",checksOnly:true},
+    {...compact,checksOnly:"true"}])await b.call("canvas_plan",{...plan,operations:[operation]},"INVALID");
+  const broken={...compact,steps:[{event:"press"},{event:"press",expect:{state:{count:7}}}]};
+  const failure=await b.call("canvas_plan",{...plan,operations:[broken]},"INVALID");
+  assert.match(failure.message,/steps\[1\].*state.count.*预期 7.*实际 2/);
+  const replay=(steps:unknown[])=>({...plan,operations:[{op:"previewScript",id:"counter",steps}]});
+  const mismatch=await b.call("canvas_plan",replay([{event:"press"},{event:"press",expect:{state:{count:1}}}]),"INVALID");
+  assert.match(mismatch.message,/steps\[1\].*state.count/);
+  for(const request of [replay([{event:"publish"}]),replay([{event:"qty",value:"8"}]),replay([{event:"missing"}]),
+    replay([{time:1}]),replay([{event:"press",bogus:true}]),replay([{playing:true}]),replay([{value:"5"}]),
+    {...plan,retain:true},{...plan,operations:[node("intruder")]},{...plan,operations:Array(9).fill(plan.operations[0])}])
+    await b.call("canvas_plan",request,"INVALID");
+  const long=replay(Array(32).fill({event:"press"}));
+  await b.call("canvas_plan",{...long,operations:Array(5).fill({...long.operations[0],checksOnly:true})},"TOO_LARGE");
+  await b.call("canvas_read",{detail:"runtime"},"UNSUPPORTED");
+  assert.equal(b.editor.doc,original);assert.equal(b.revision(),baseRevision);
+});
+
+test("timed replay resolves aliases, rejects partial references and samples reset in paused state",async()=>{
+  const b=board();
+  const source=runtimeExample("ops").slice(0,-1),owner=source.at(-1);
+  const script=`app(4, reset=clear)
+state started = false
+on press { set started = event.playing }
+on qty { set started = event.playing }
+frame.move(mark, event.time * 10, 0)
+if event.playing { frame.text(mark,"播放") } else { frame.text(mark,"暂停") }`;
+  owner.config={...owner.config,aliases:{mark:{id:"record"},clear:{id:"clear"},qty:{id:"amount"},
+    badge:{id:"meter"},item:{id:"sheet",row:0,col:0}},script};
+  const operations=[{op:"table",id:"sheet",x:480,y:288,width:200,cells:[["清单"]]},...source];
+  await b.call("canvas_edit",batch(b.revision(),"timer",operations));
+  const check={op:"previewScript",id:"counter",watch:["mark","qty","badge"],steps:[
+    {event:"press",expect:{state:{started:false},objects:{mark:{x:472,text:"播放"}}}},
+    {time:2,event:"amount",value:"3",expect:{state:{started:true},objects:{mark:{x:492},qty:{value:"3"}}}},
+    {time:1,playing:false,expect:{objects:{record:{x:482,text:"暂停"}}}},
+    {event:"clear",expect:{state:{started:false},objects:{mark:{x:472,text:"暂停"},badge:{value:"0 / 5"}}}}
+  ]};
+  const dry={baseRevision:b.revision(),trialsOnly:true};
+  const result=await b.call("canvas_plan",{...dry,operations:[check]});
+  const frames=result.scriptTrials[0].frames;
+  assert.equal(frames[3].time,0);assert.equal(frames[3].event,"reset");
+  assert.deepEqual(Object.keys(frames[1].watch),["mark","qty","badge"]);
+  const partial=await b.call("canvas_plan",{...dry,operations:[{...check,watch:["item"]}]},"INVALID");
+  assert.match(partial.message,/单元格/);
+  const legacy={op:"configureScript",id:"counter",config:{...owner.config,script:"timeline(4) frame.move(mark, event.time * 10, 0)"}};
+  await b.call("canvas_edit",batch(b.revision(),"legacy",[legacy]));
+  const trial={op:"previewScript",id:"counter",watch:["mark"]};
+  const plan={baseRevision:b.revision(),trialsOnly:true,operations:[trial]};
+  const old=await b.call("canvas_plan",plan);
+  assert.deepEqual(old.scriptTrials[0].frames.map(f=>f.watch.mark.x),[472,492,512]);
+  const brief=await b.call("canvas_plan",{...plan,operations:[{op:"previewScript",id:"counter",checksOnly:true,
+    steps:[{time:2,expect:{objects:{mark:{x:492}}}}]}]});
+  assert.equal(brief.scriptTrials[0].checkedSteps,1);assert.ok(!("frames" in brief.scriptTrials[0]));
+  await b.call("canvas_plan",{...plan,operations:[check]},"INVALID");
+});
+
+test("runtime is paged live state, never the last preview or a saved document value",async()=>{
+  let count=7,reads=0;
+  const b=board(undefined,ids=>{
+    reads++;
+    return (ids??["counter","clear"]).map(id=>({id,time:0,duration:0,playing:false,state:{count},
+      trace:Array.from({length:10},(_,i)=>({event:"press",time:i,changed:["count"]}))}));
+  });
+  await b.call("canvas_edit",batch(b.revision(),"example",runtimeExample("ops")));
+  const baseRevision=b.revision(),query={detail:"runtime",baseRevision};
+  const first=await b.call("canvas_read",{...query,limit:1});
+  assert.equal(first.nextOffset,1);assert.equal(first.instances[0].state.count,7);
+  assert.equal(first.instances[0].trace.length,8);assert.equal(first.instances[0].trace[0].time,2);
+  assert.equal((await b.call("canvas_read",{...query,offset:1})).instances[0].id,"clear");
+  count++;
+  const last=await b.call("canvas_read",{...query,ids:["counter"]});
+  assert.equal(last.instances.length,1);assert.equal(last.instances[0].state.count,8);
+  await b.call("canvas_read",{...query,ids:["missing"]},"NOT_FOUND");
+  await b.call("canvas_read",{...query,kind:"interaction"},"INVALID");
+  await b.call("canvas_read",{...query,baseRevision:"old"},"STALE");
+  assert.equal(reads,3);assert.equal(b.revision(),baseRevision);
+});
 
 test("compact discovery still exposes exact targeted schemas and enforces them before dry run or write",async()=>{
   const b=board(),catalog=b.tools.listTools(),baseRevision=b.revision();
@@ -795,6 +894,8 @@ test("AI authors a linked report, rehearses a script without running it and comm
   const write={baseRevision,operationId:"interactive",planId:draft.planId};
   await b.call("canvas_edit",write);
   assert.equal((await b.call("canvas_edit",write)).replayed,true);
+  await b.call("canvas_plan",{baseRevision:b.revision(),trialsOnly:true,
+    operations:[{op:"previewScript",id:"sign",checksOnly:true,steps:[{}]}]},"INVALID");
   const doc=b.editor.doc;
   assert.equal(doc.schemaVersion,10);assert.equal(doc.order.length,10);
   const map=doc.objects.release;

@@ -42,6 +42,7 @@ export function openWorkbench(source:WorkbenchSource,request:Request){
   let workbench=workbenches.get(source.editor);
   if(!workbench)workbenches.set(source.editor,workbench=mount(workbenchHost(source)));
   workbench.open(request);
+  return workbench.read;
 }
 
 function mount(host:Host){
@@ -380,5 +381,5 @@ function mount(host:Host){
     request=next;
     if(request.palette)surface.toggle();
   }
-  return {open};
+  return {open,read:surface.playback.read};
 }

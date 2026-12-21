@@ -28,7 +28,13 @@ import {FlowDrawingError} from "../features/flow-drawing.ts";
 
 type Args=Record<string,unknown>;
 type Live=ReturnType<typeof createLiveCommands>;
+type ActiveInstance=Readonly<{
+  id:string;time:number;duration:number;playing:boolean;
+  state:Readonly<Record<string,string|number|boolean|null>>;
+  trace:readonly {event:string;time:number;changed:readonly string[]}[];
+}>;
 type Hooks={display?:CanvasDisplay;editor:EditorSession;live:()=>Live;vault:()=>AssetVault;scene:SceneProjection;boardTitle?:()=>string;
+  runtime?:(ids?:readonly string[])=>readonly ActiveInstance[];
   size:(action?:"view"|"placement")=>CanvasViewport;focusedTopic?:()=>{mapId:string;topicId:string}|undefined};
 function title(item:BoardObject):string{
   switch(item.kind){
@@ -78,6 +84,19 @@ function read(h:Hooks,args:Args,live:Live){
       zoom:e.camera.zoom,...(schemas?{schemas}:{})};
   }
   if(args.ops||args.script!==undefined)reject("INVALID","ops and script require detail:status");
+  if(args.detail==="runtime"){
+    if(Object.keys(args).some(k=>!["detail","ids","offset","limit","baseRevision"].includes(k)))
+      reject("INVALID","runtime takes only owner ids, offset, limit and baseRevision");
+    if(!h.runtime)reject("UNSUPPORTED","This viewer does not expose application state");
+    const ids=args.ids as string[]|undefined;
+    for(const id of ids??[])if(!objectById(doc,id))reject("NOT_FOUND","Unknown object ID: "+id);
+    // Runtime state can change without a document revision. Never start programs on read.
+    const rows=h.runtime(ids).filter(({id})=>objectById(doc,id)&&!e.isHidden(id)&&(!ids||ids.includes(id)));
+    const offset=(args.offset as number|undefined)??0,limit=Math.min((args.limit as number|undefined)??8,8);
+    const instances=rows.slice(offset,offset+limit).map(({id,time,duration,playing,state,trace})=>
+      ({id,time,duration,playing,state,trace:trace.slice(-8)}));
+    return {...status,boardId:doc.id,instances,offset,nextOffset:offset+limit<rows.length?offset+limit:null};
+  }
   if(args.detail==="outline"){
     if(args.kind||args.query!==undefined||args.ids||args.scope&&args.scope!=="board")reject("INVALID","Use map and branch to filter an outline");
     return {...status,...readBoardOutline(doc,args,h.boardTitle?.())};
@@ -176,6 +195,13 @@ function editCounts(edit:ReturnType<typeof applyCanvasEdits>){
 function plan(h:Hooks,args:Args,retain:(ops:readonly CanvasEdit[])=>string){
   const supplied=args.operations as CanvasEdit[]|undefined,repairIds=args.repairIds as string[]|undefined;
   if(Boolean(supplied)===Boolean(repairIds))reject("INVALID","Supply exactly one of operations or repairIds");
+  if(args.trialsOnly){
+    if(!supplied?.length||supplied.length>8||supplied.some(operation=>operation.op!=="previewScript")||
+        Object.keys(args).some(key=>!["baseRevision","trialsOnly","operations","brief"].includes(key)))
+      reject("INVALID","trialsOnly requires 1–8 previewScript operations without layout or retain options");
+    const trial=applyCanvasEdits(h.editor.forkForPlan(),h.vault().forkForPlan(),supplied,"AI 脚本预演");
+    return {dryRun:true,...editCounts(trial)};
+  }
   if(repairIds&&args.ids)reject("INVALID","Use repairIds alone to select repair targets");
   const options={...args as ReviewOptions,...(repairIds?{ids:repairIds}:{})};
   const before=auditCanvas(h.editor,h.scene,options);

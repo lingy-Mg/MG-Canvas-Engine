@@ -65,7 +65,7 @@ function keys(input: Record<string, unknown>, allowed: string[]) {
 const interactionFields={
   control:["id","x","y","label","width","height","config"],
   configureScript:["id","config","group"],
-  previewScript:["id","group","clicked","selection"],
+  previewScript:["id","group","clicked","selection","steps","watch","checksOnly"],
   reviewRecords:["id","group","offset","limit","choices"],
   mapRecords:["id","action","matchBy","row","col","rows","topicId","treeRoot","columnId","task","field","mode","end","keyCol","x","y","template","labels","group","taskGroup"],
   configureInteraction:["id","config","group"],
@@ -96,8 +96,10 @@ type OperationResult = {index:number;op:StructureOperation|keyof typeof interact
 export function scriptTrials(results:readonly OperationResult[]=[]){
   const trials=results.filter(r=>r.op==="previewScript");
   if(!trials.length)return {};
-  return {scriptTrials:trials.slice(0,8).map(({id,topicId,added,updated,removed,writes,requiresConfirmation,frames})=>
-    ({id,topicId,added,updated,removed,writes,requiresConfirmation,...(frames?{frames}:{})})),trialCount:trials.length};
+  return {scriptTrials:trials.slice(0,8).map(({id,topicId,added,updated,removed,writes,requiresConfirmation,frames,plannedWrites,checkedSteps})=>
+    ({id,topicId,added,updated,removed,writes,requiresConfirmation,...(frames?{frames}:{}),
+      ...(checkedSteps!==undefined?{checkedSteps}:{}),
+      ...(plannedWrites!==undefined?{plannedWrites}:{})})),trialCount:trials.length};
 }
 function newId(value:unknown,prefix:string,exists:(id:string)=>boolean):string {
   if(value!==undefined){
@@ -291,7 +293,7 @@ function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boole
     }
   };
   const patches: Patch[] = [], assets: AssetPayload[] = [];
-  let remainingBytes=MAX_TOTAL_ASSET_BYTES;
+  let remainingBytes=MAX_TOTAL_ASSET_BYTES,replaySteps=0,replayBytes=0;
   const released = new Set<string>();
   const results:OperationResult[]=[];
   // Derived operations read a validated, private snapshot of all prior operations in this batch.
@@ -323,10 +325,15 @@ function prepare(editor: EditorSession, input: unknown,detachEdgesOnRemove:boole
     }
     if(Object.hasOwn(interactionFields,name)){
       if(!interactionPlan)reject("INVALID","Interaction tools have not loaded");
+      if(name==="previewScript"&&Array.isArray(op.steps)&&(replaySteps+=op.steps.length)>128)
+        reject("TOO_LARGE","A batch supports up to 128 replay steps. Split the trials.");
       const current=stagedDocument(),hidden=editor.hiddenIdsFor(current);
       if(name==="control")newId(string(op.id,"id"),"control",key=>objects.has(key)||Object.hasOwn(current.assets,key)||Object.hasOwn(current.flowGroups?.members??{},key));
       const result=interactionPlan(current,op,put,id=>!!objectById(current,id)&&!hidden.has(id)&&!editor.isLocked(id),
         (prior,ops)=>planBoardOperations(editor,prior,ops,staged),tx=>dispatch(staged,tx).changeSet);
+      if(name==="previewScript"&&"frames" in result&&
+        (replayBytes+=new TextEncoder().encode(JSON.stringify(result.frames)).length)>512*1024)
+        reject("TOO_LARGE","Replay output exceeds 512 KiB. Reduce steps or watch fewer objects.");
       results.push({index,op:name as keyof typeof interactionFields,...result});
       return;
     }

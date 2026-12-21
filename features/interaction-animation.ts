@@ -2,16 +2,33 @@ import type {BoardDocument,BoardObject} from "../core/document.ts";
 import type {Interaction} from "../core/interactions.ts";
 import {flowGroupOf,groupUnit} from "../core/flow-groups.ts";
 import {contextFor} from "./interaction-programs.ts";
-import {runProgram,type Program,type Scalar} from "./interaction-script.ts";
+import {runProgram,runtimeSubscriptions,timelineHeader,tokenize,type Inputs,type Program,type Scalar} from "./interaction-script.ts";
 import {lookup} from "./interaction-edits.ts";
+import {runtimeInstance,type AppState} from "./interaction-runtime.ts";
 
 export type AnimationFrame={
   objects:Map<string,BoardObject>;
   hidden:Set<string>;
   values:Map<string,number>;
+  displays:Map<string,string>;
+  disabled:Set<string>;
 };
 export const timelineScript=(c?:Interaction)=>c?.version===2&&c.kind==="button"&&c.command==="script"&&
-  !!c.script&&/^(?:\s|\/\/[^\n]*\n)*timeline\s*\(/.test(c.script);
+  !!c.script&&/^(?:\s|\/\/[^\n]*\n)*(?:timeline|app)(?:\s|\/\/[^\n]*\n)*\(/.test(c.script);
+
+/** Header inspection alone cannot start an app. Full validation happens at prepare time. */
+export function timelineRoutes(c:Interaction){
+  const events=new Map<string,string>();
+  if(!timelineScript(c))return {seek:undefined,reset:undefined,events};
+  const tokens=tokenize(c.script!),known=(alias:string)=>Object.hasOwn(c.aliases??{},alias);
+  const spec=timelineHeader(tokens,known)?.timeline;
+  const id=(alias?:string)=>alias&&!c.aliases?.[alias]?.lost?c.aliases?.[alias]?.id:undefined;
+  if(spec?.app)for(const alias of [spec.rate,spec.loop,...runtimeSubscriptions(tokens,known)]){
+    const key=id(alias);
+    if(key&&alias)events.set(key,alias);
+  }
+  return {seek:id(spec?.seek),reset:id(spec?.reset),events};
+}
 
 function finite(value:Scalar,limit=100000){
   if(typeof value!=="number"||!Number.isFinite(value)||Math.abs(value)>limit)throw new Error("画面参数超出范围");
@@ -44,7 +61,12 @@ export function prepareTimeline(doc:BoardDocument,c:Interaction,program:Program,
   const spec=program.timeline;
   if(!spec||!timelineScript(c)||c.trigger||c.effects?.length||c.target||c.retain||c.outputs)
     throw new Error("时间轴只用于独立按钮，不可混合绑定、动作或自动脚本");
-  const get=lookup(doc),inputs=contextFor(c,get);
+  const get=lookup(doc),base=contextFor(c,get);
+  if(program.app)for(const {alias} of program.reads){
+    if(alias==="event"||alias==="param")continue;
+    const ref=c.aliases?.[alias];
+    if(!ref||ref.lost||!available(ref.id))throw new Error("应用输入不可用 · "+alias);
+  }
   const item=(alias:string)=>{
     const ref=c.aliases?.[alias];
     if(!ref||ref.lost||ref.topicId||ref.row!==undefined||!get(ref.id)||!available(ref.id))
@@ -61,26 +83,36 @@ export function prepareTimeline(doc:BoardDocument,c:Interaction,program:Program,
   };
   const seek=control(spec.seek,["range"]),reset=control(spec.reset,["button"]);
   const rate=control(spec.rate,["select","radio","number"]),loop=control(spec.loop,["switch","checkbox"]);
-  const speed=rate?Number(get(rate)?.interaction?.value):1;
-  if(!Number.isFinite(speed)||speed<.1||speed>8)throw new Error("播放倍速请选择 0.1 到 8 的数字");
-  const repeat=loop?get(loop)?.interaction?.value==="true":false;
   const groups=new Map<string,readonly string[]>();
   const duration=spec.duration;
-  function sample(seconds:number,playing=false):AnimationFrame{
+  const track=runtimeInstance(c,program,base,get,available,{seek,reset,rate,loop},render);
+  function render(inputs:Inputs,state:AppState,time:number,playing:boolean):AnimationFrame{
     const objects=new Map<string,BoardObject>(),hidden=new Set<string>(),values=new Map<string,number>();
-    const time=Math.min(duration,Math.max(0,finite(seconds)));
+    const displays=new Map<string,string>(),disabled=new Set<string>();
     const poses=new Map<string,{pivot:Point;dx:number;dy:number;scale:number;angle:number}>();
     let count=0,vertices=0;
-    inputs.event={time,duration,playing};
-    runProgram(program,inputs,{
+    runProgram(program,{...inputs,event:{time,duration,playing,value:"",old:"",source:""}},{
+      app:program.app?{phase:"render",state}:undefined,
       call(){throw new Error("时间轴不支持结构操作");},
       write(){throw new Error("时间轴不写入文档");},
       frame(method,alias,[a,b,s=1,r=0],parent){
         const source=item(alias),{id}=source;
         const o=objects.get(id)??source;
         if(method==="value"){
-          if(o.interaction?.kind!=="progress")throw new Error("frame.value 需要进度条");
+          if(o.interaction?.kind==="display"&&!o.interaction.target&&!o.interaction.settings?.format){
+            const value=String(a??"");
+            if(value.length>512)throw new Error("展示值不能超过 512 个字符");
+            displays.set(id,value);
+            objects.set(id,{...o,interaction:{...o.interaction,value}});
+            return;
+          }
+          if(o.interaction?.kind!=="progress")throw new Error("frame.value 需要进度条或独立展示组件");
           values.set(id,Math.max(0,Math.min(100,finite(a))));
+          return;
+        }
+        if(method==="disabled"){
+          if(!track.events.has(id)||typeof a!=="boolean")throw new Error("frame.disabled 需要应用的事件组件和布尔值");
+          if(a)disabled.add(id);else disabled.delete(id);
           return;
         }
         if(!("at" in o)||o.interaction)throw new Error("请指定非控件的画板图形");
@@ -152,12 +184,18 @@ export function prepareTimeline(doc:BoardDocument,c:Interaction,program:Program,
       const o=doc.objects[id];
       objects.set(id,{...o,interaction:{...o.interaction!,value:String(Math.round(value))}});
     }
+    for(const [id,alias] of track.events){
+      const o=doc.objects[id],config=o.interaction!;
+      if(config.kind==="button"&&!disabled.has(id))continue;
+      objects.set(id,{...o,interaction:{...config,...(config.kind!=="button"&&{value:String(inputs[alias].value??"")}),
+        ...(disabled.has(id)&&{disabled:true as const})}});
+    }
     if(seek){
       const o=doc.objects[seek],config=o.interaction!;
       const min=config.min??0,max=config.max??100;
       objects.set(seek,{...o,interaction:{...config,value:String(Number((min+(max-min)*time/duration).toFixed(2)))}});
     }
-    return {objects,hidden,values};
+    return {objects,hidden,values,displays,disabled};
   }
-  return {duration,seek,reset,speed,repeat,sample};
+  return track;
 }

@@ -59,6 +59,17 @@ const configFields:ToolSchema={type:"object",required:["version","kind"],
   description:"Native Interaction. v1 basic, v2 extended scripts. Standalone components only. V2 script accepts object(name), cell(table,1,1), or first-line bind(object(name).field) with quoted names. Change can watch own value. Use settings.variant, layout, hideLabel, size, feedback. Optional settings.fieldStyle (line/filled/stacked) combines with input variants such as email. Discover styles with canvas_read detail:status script:variants or variants.text."};
 const recordTarget=schemaObject({id:stableId,topicId:stableId},["id"]);
 const cellPoint={id:stableId,row:index,col:index};
+const scalar:ToolSchema={type:["string","number","boolean","null"],maxLength:16384};
+const assertions=schemaObject({
+  state:{type:"object",additionalProperties:scalar,description:"Subset of the current application's state, compared after the event."},
+  objects:{type:"object",additionalProperties:{type:"object",additionalProperties:scalar},
+    description:"Object ID or whole-object script alias to expected fields, e.g. {caption:{text:'2'},button:{disabled:true}}. ID wins. Also accepts visible, value, x, y, width, height, rotation and fill."},
+  plannedWrites:index
+});
+const trialSteps:ToolSchema={type:"array",minItems:1,maxItems:32,
+  description:"App or timeline. Ordered samples from a fresh instance. Event before sample. Failed expectations reject the batch. No saved edits.",
+  items:schemaObject({time:{type:"number",minimum:0,maximum:3600,description:"Seconds. Default previous time or zero."},
+    playing:{type:"boolean"},event:{...stableId,description:"app only: press, reset, subscribed control ID or alias."},value:text(12000),expect:assertions})};
 const assetFields={assetId:stableId,base64:{type:"string",description:"Original Base64 without data URL prefix. Desktop arguments are limited to 1 MiB. Use disk file operations for large inputs."}};
 const objectIds:ToolSchema={type:"array",items:stableId,minItems:1,uniqueItems:true};
 const cellStyle=schemaObject({
@@ -109,7 +120,9 @@ const editOperation:ToolSchema={oneOf:[
   op("setBranchSide",{id:stableId,topicId:stableId,group,side:choice("left","right")},["id","topicId","side"]),
   op("control",{id:stableId,x:integer,y:integer,width:size,height:size,label,config:configFields},["id","x","y","label","config"]),
   op("configureScript",{id:stableId,group,config:{...configFields,required:["version","kind","script"]}},["id","config"]),
-  op("previewScript",{id:stableId,group,clicked:schemaObject(cellPoint,["id","row","col"]),
+  op("previewScript",{id:stableId,group,steps:trialSteps,
+    checksOnly:{type:"boolean",description:"App or timeline with explicit steps and no watch. Return checkedSteps and plannedWrites without frames. Failed checks still identify the step and field."},
+    watch:{...ids,maxItems:8,description:"Object IDs or whole-object script aliases to inspect in each frame. IDs take precedence. Preserves keys."},clicked:schemaObject(cellPoint,["id","row","col"]),
     selection:schemaObject({...cellPoint,endRow:index,endCol:index},["id","row","col","endRow","endCol"])},["id"]),
   op("reviewRecords",{id:stableId,group,offset:index,limit:{type:"integer",minimum:1,maximum:100},
     choices:{type:"array",minItems:1,maxItems:256,description:"Omit to list differences. Reuse stable cell references at the same revision. use=task refreshes the cell, use=cell updates a task from a two-way cell.",
@@ -163,9 +176,9 @@ const auditFields={...revision,...reviewFields,offset:index};
 export const diskAuditSchema=schemaObject({...auditFields,detail:{const:"audit"}},["detail"]);
 const operations={type:"array",minItems:1,maxItems:1000,items:editOperation} satisfies ToolSchema;
 const brief={type:"boolean",description:"Return counts and concise findings instead of bounds and repeated hints."} satisfies ToolSchema;
-const statusReadSchema=schemaObject({...canvasReadSchema.properties,
-  detail:choice("summary","full","context","outline","status"),
-  script:{...text(64),description:"With status, look up script signatures by family or name (index, variants, variants.select, controls, table, task.complete)."},
+export const statusReadSchema=schemaObject({...canvasReadSchema.properties,
+  detail:choice("summary","full","context","outline","status","runtime"),
+  script:{...text(64),description:"With status, look up script signatures by family or name (index, app, frame, variants.select, table, task.complete)."},
   ops:{type:"array",items:stableId,minItems:1,maxItems:5,uniqueItems:true,
     description:"With detail:status request full schemas for 1–5 edit operations, e.g. ['table','cell']."},
 });
@@ -174,7 +187,7 @@ export function operationSchema(name:string){
 }
 
 export const canvasToolDefinitions=[
-  {name:"canvas_read",description:"Start with detail:status for board identity, revision, blockers, selection and optional ops schemas without reading objects. Use detail:outline for a board directory or Markdown tree. Set map and optional branch by exact title or ID, depth relative to that root, includeIds for editing. Default map depth is one, branch depth is unlimited. Page using nextOffset and baseRevision. Use detail:context to search topics (effective completed, date, hasNote), endpoints or cells; full returns up to ten native objects.",
+  {name:"canvas_read",description:"Start with detail:status for board identity, revision, blockers, selection and optional ops schemas. Use detail:runtime for active app state and recent events by owner ids, without running code. Use detail:outline for a board directory or Markdown tree. Set map and optional branch by exact title or ID, depth relative to that root, includeIds for editing. Default map depth is one, branch depth is unlimited. Page using nextOffset and baseRevision. Use detail:context to search topics, endpoints or cells; full returns up to ten native objects.",
     inputSchema:statusReadSchema,
     annotations:{readOnlyHint:true}},
   {name:"canvas_edit",description:"Atomically edit by stable ID. Create interactive controls, bind records or compile scripts. previewScript only simulates. Create cards, nodes, edges, maps and native objects. Import small images and attachments by Base64. Edit topics, dates, notes, cells and layouts. Arrange, group or lock objects. Supply the immediate group for member edits. Submit setLocked or setGroupLocked alone. One successful batch is one undo step.",
@@ -189,7 +202,7 @@ export const canvasToolDefinitions=[
     inputSchema:schemaObject({...revision,action:choice("fit","locate"),ids,measureIds:ids,
       cells:{...schemaObject({row:index,col:index,endRow:index,endCol:index},["row","col"]),
         description:"Use with ids:[tableId] and no measureIds. Zero-based inclusive corners. Omit endRow/endCol for a single cell. No selection change."}},["action"])},
-  {name:"canvas_snapshot",description:"Capture the painted viewport after a frame, including currently displayed animation and file pages. Canvas pixels only. No desktop, menus or DOM controls. Overview zoom can omit small text. Use canvas_view with ids and optional cells before inspecting tables. MCP returns an image block.",
+  {name:"canvas_snapshot",description:"Capture the painted viewport including animation, file pages and vector views of controls. No desktop, menus or DOM capture. Overview zoom can omit small text. Use canvas_view with ids and optional cells before inspecting tables. MCP returns an image block.",
     inputSchema:schemaObject({...revision,maxEdge:{type:"integer",minimum:128,maximum:2048},
       region:{...schemaObject({x:index,y:index,width:size,height:size},["x","y","width","height"]),description:"Optional rectangle inside the current canvas in CSS pixels."}}),annotations:{readOnlyHint:true}},
   {name:"canvas_media",description:"Read live animation frame, playback state, file decoder status and current page. Does not activate readers or change playback. Page with nextOffset and baseRevision.",
@@ -197,7 +210,9 @@ export const canvasToolDefinitions=[
   {name:"canvas_audit",description:"Check visible board objects for overlap, close spacing, text overflow, small type and compact preview frames. IDs focus the review but include collisions with neighbors. Text overflow and collisions first. Page with nextOffset and baseRevision. Confirm visually. Optionally include media and group summaries.",
     inputSchema:schemaObject({...auditFields,brief,includeMedia:{type:"boolean"},includeGroups:{type:"boolean"}}),annotations:{readOnlyHint:true}},
   {name:"canvas_plan",description:"Dry-run canvas_edit on an isolated copy with current locks. Supply operations OR repairIds for conservative layout suggestions. Compare before/after and review unresolved issues. Never commits. Submit approved operations separately via canvas_edit with the original revision and a new operationId.",
-    inputSchema:schemaObject({...revision,...reviewFields,brief,retain:{type:"boolean",description:"Keep this batch for 5 minutes. Use the returned planId in canvas_edit to avoid repeating operations."},operations,repairIds:{...ids,description:"Explicit movable IDs. Suggest translations or larger frames only. No automatic unlock or deletion."}},["baseRevision"]),annotations:{readOnlyHint:true}},
+    inputSchema:schemaObject({...revision,...reviewFields,brief,
+      trialsOnly:{type:"boolean",description:"Run 1–8 previewScript operations with no layout audits or retention. Returns scriptTrials. Use with baseRevision and operations only."},
+      retain:{type:"boolean",description:"Keep this batch for 5 minutes. Use the returned planId in canvas_edit to avoid repeating operations."},operations,repairIds:{...ids,description:"Explicit movable IDs. Suggest translations or larger frames only. No automatic unlock or deletion."}},["baseRevision"]),annotations:{readOnlyHint:true}},
 ] satisfies {name:string;description:string;inputSchema:ToolSchema;annotations?:{readOnlyHint:boolean}}[];
 
 // Keep strict per-operation validation on the host. Advertise signatures once and let

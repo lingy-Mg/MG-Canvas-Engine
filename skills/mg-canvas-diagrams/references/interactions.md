@@ -4,6 +4,38 @@
 
 先确认后端有 `control`、`configureScript`、`previewScript`、`mapRecords` 和 `reviewRecords`。基本控件与任务需要支持 v9 工程，扩展脚本和表格映射需要 v10 或更新的后端。配置内的 `version` 是控件版本，与工程版本分开。
 
+## 多控件应用与回放
+
+只同步一个字段优先用 `bind`。纯时钟动画用 `timeline`。多个输入需要共同改变界面、记住状态、控制播放或显式保存时用 `app`。用工作台内置组件和脚本完成，不需要外部网页或视频。
+
+1. 查能力。磁盘的 `tools` 要有 `replay:true`，再查 `tools --script app` 和 `tools --script frame`。实时用 `canvas_read` 一次传 `{"detail":"status","script":"app","ops":["control","previewScript"]}`，从工具目录确认 `trialsOnly` 和 `runtime`。旧版没有这些字段就换当前源码或新版工作台。
+2. 先创建独立输入、普通按钮、展示和画面对象，再创建一个 `version:2,kind:"button",command:"script"` 主按钮。把脚本中的控件别名列进主按钮的 `aliases`，如 `{"qty":{"id":"amount"}}`。只给主按钮编写程序。不要给输入源另挂脚本、触发器或双向绑定。复位按钮用 `reset=clear` 接入。
+3. 先定义初值、纯函数、动作和事件处理，再写基于当前状态计算的画面。事件通过 `set` 更新状态，输入值 `event.value` 是字符串。读取数字用 `number(event.value)`。无时钟入口用 `app()`，带时钟用 `app(30)`，可选 `seek`、`reset`、`rate`、`loop`。脚本例子见[验收计数器](../examples/runtime-ops.json)。
+
+```text
+app(reset=clear)
+state count = 0
+fn percent(n) = n * 20
+action inc(n) { set count = min(5, count + n) }
+on press { inc(1) }
+on qty { set count = number(event.value) }
+on publish { save(record.text, concat(count, " / 5")) }
+frame.value(meter, percent(count))
+frame.value(badge, concat(count, " / 5"))
+frame.disabled(publish, count == 0)
+```
+
+每帧由当前状态和原稿计算。进度条接受 0 到 100，独立展示组件接受文本。`frame.disabled` 临时停用已订阅的组件。状态和临时输入不会写入工程，重新打开从初始值开始。需要持久保存时在按钮事件中明确调用 `save`。预演逐步校验保存意图，只报告 `plannedWrites`，后续步骤不会读到假设已保存的内容。
+
+**最少调用的验收流程**
+
+- 预期明确时优先用 `{"op":"previewScript","id":"counter","checksOnly":true,"steps":[{"event":"press","expect":{"state":{"count":1}}}]}`。仅限应用、时间轴，必须提供 `steps`。成功看 `checkedSteps` 和 `plannedWrites`，省略全部帧。失败仍返回步骤、字段与差异。需要诊断对象时去掉 `checksOnly` 再加 `watch`。
+- [建图操作](../examples/runtime-ops.json)末尾已有一条 `previewScript`。首次配置跟创建放在同一批次，断言不通过可按报错步骤修复。无需反复读取整板。
+- 用[回放数组](../examples/runtime-replay.json)验证连续操作。磁盘运行 `mgcanvas.py replay 工程.mgcanvas --ops runtime-replay.json --rev 修订号`。实时传 `canvas_plan` 的 `baseRevision`、`trialsOnly:true` 和 `operations`，直接读 `scriptTrials`，跳过两次布局检查。两者只接受 1 至 8 条 `previewScript`，每条从新实例开始。
+- `steps` 按数组顺序执行，单条最多 32 步，整批最多 128 步。每步可给 `time` 秒、`playing`、`event` 和字符串 `value`。不派事件就采样。事件用 `press`、`reset`、已订阅的别名或组件 ID。省略时间沿用上一步，初始为零。主按钮在时钟启动前接收事件，复位时归零暂停。为暂停态显式传 `playing:false`。旧时间轴仅支持采样。
+- 先用 `expect.state`、`expect.objects`、`expect.plannedWrites` 核对必要字段。例 `{"event":"qty","value":"5","expect":{"state":{"count":5},"objects":{"meter":{"value":100}}}}`。失败会指出步骤下标和字段。定位偏差时才给操作加 `watch`，最多 8 个对象。`watch` 与 `expect.objects` 优先匹配真实 ID，也支持指向完整对象的脚本别名，响应保留请求中的键名。不可使用主题或单元格别名。可查文字、值、显隐、禁用、坐标、尺寸、旋转角度和填充，按对象类型提供。
+- 用户在工作台实际操作后，`canvas_read` 传 `{"detail":"runtime","ids":["counter"]}` 看主按钮的活动状态和最近 8 条事件。空列表表示当前没有匹配的活动实例。临时状态可变而文档修订不变。用 `canvas_snapshot` 确认画面，原生弹层和键盘输入在工作台里实测。
+
 ## 最短路径
 
 在技能目录运行。开发仓库的命令在子命令前加 `--repo <仓库根目录>`。输出选新路径。
