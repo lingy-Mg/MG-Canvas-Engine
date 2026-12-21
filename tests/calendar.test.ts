@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {assertDocument,contentVersion,type BoardDocument,type BoardObject} from "../core/document.ts";
 import {MAX_DAY_TEXT,type CalendarObject} from "../core/calendar.ts";
+import {offsetCalendarDate} from "../core/calendar-date.ts";
 import {localToWorld} from "../core/geometry.ts";
 import {calendarGrid,calendarHit,calendarMonth,createCalendar,editDay,localDay,shiftMonth} from "../features/calendar.ts";
 import {readBoard,executeBatch} from "../features/board-commands.ts";
@@ -194,6 +195,37 @@ test("calendar and layer searches include other months and only the current vers
   const layers=new LayerSearch();
   assert.deepEqual(layers.list(board(cal),"交付"),[cal.id]);
   assert.deepEqual(layers.list(board(cal),"2027-01-01"),[cal.id]);
+});
+
+test("mainland calendar marks each festival once in Beijing time, skipping leap lunar months",()=>{
+  // Independently check against lunar month starts and the Qingming solar term
+  // in the Chinese almanacs linked from docs/Editing.md. ICU versions disagree
+  // on the new moon near midnight in February 2027 and February 2030.
+  const almanac=[
+    // year, 正月初一, 清明, 五月初一, 八月初一
+    [2022,"02-01","04-05","05-30","08-27"],
+    [2023,"01-22","04-05","06-18","09-15"],
+    [2024,"02-10","04-04","06-06","09-03"],
+    [2025,"01-29","04-04","05-27","09-22"],
+    [2026,"02-17","04-05","06-15","09-11"],
+    [2027,"02-06","04-05","06-05","09-01"],
+    [2028,"01-26","04-04","05-24","09-19"],
+    [2029,"02-13","04-04","06-12","09-08"],
+    [2030,"02-03","04-05","06-01","08-29"],
+  ] as const;
+  for(const [year,spring,qingming,fifth,eighth] of almanac){
+    const date=(md:string)=>year+"-"+md;
+    const expected=new Map([[date("01-01"),"元旦"],[date(spring),"春节"],[date(qingming),"清明节"],
+      [date("05-01"),"劳动节"],[offsetCalendarDate(date(fifth),4)!,"端午节"],
+      [offsetCalendarDate(date(eighth),14)!,"中秋节"],[date("10-01"),"国庆节"]]);
+    const actual=new Map<string,string>();
+    for(let day:string|undefined=date("01-01");day?.startsWith(year+"-");day=offsetCalendarDate(day,1)){
+      const name=calendarHoliday(day);
+      if(name)actual.set(day,name);
+    }
+    assert.deepEqual(actual,expected,String(year));
+  }
+  assert.equal(calendarHoliday("2028-06-27"),""); // 闰五月初五
 });
 
 test("compact cells reveal legible text on zoom, overflow opens checklist and holiday names are independent of weekends",()=>{
