@@ -441,7 +441,7 @@ function validateStructure(input: unknown,owned=false): readonly ValidationIssue
       hasCalendar=true;
       if("holidays" in obj)hasHolidayNames=true;
       reportUnknownFields(obj,["kind","id","at","width","height","rotation","month","weekStart","weekends","lines","accent","background","color","entries","holidays"],path,add);
-      if(!isBox(obj)||!validCalendar(obj))add(path,"日历尺寸、月份、日程、节日名称或外观无效");
+      if(!isBox(obj)||!validCalendar(obj))add(path,"日历尺寸、月份、日程、日期标注或外观无效");
     } else if (obj.kind === "table") {
       reportUnknownFields(obj,["kind","id","at","width","height","rotation","cells","style","rowWeights","columnWeights","bindingKeys"],path,add);
       if("bindingKeys" in obj)work=true;
@@ -493,7 +493,7 @@ function validateStructure(input: unknown,owned=false): readonly ValidationIssue
   if(input.schemaVersion===6&&!hasTable)add("schemaVersion","版本 6 需要包含表格");
   if(input.schemaVersion===7&&!hasSection)add("schemaVersion","版本 7 需要包含区域框");
   if(hasCalendar!==(input.schemaVersion>=11)||hasHolidayNames!==(input.schemaVersion===12))
-    add("schemaVersion","日历使用版本 11，自定义节日名称使用版本 12");
+    add("schemaVersion","日历使用版本 11，日期标注使用版本 12");
   if((!hasCalendar&&((work||Boolean(interactions))!==linked||extendedScripts!==(input.schemaVersion===10)))||interactions>10000||scriptBytes>2*1024*1024)
     add("schemaVersion","联动使用版本 9，扩展脚本与表格映射使用版本 10，每板最多一万个控件和 2 MiB 脚本");
   if(input.schemaVersion>=5)validateOrganization(input,hasHolidayNames?12:hasCalendar?11:extendedScripts?10:work||interactions?9:hasSection?7:hasTable?6:hasCurves?4:pathVertices?3:inkSamples?2:1,add);

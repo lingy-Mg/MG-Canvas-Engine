@@ -6,7 +6,7 @@ import type {Id} from "./document.ts";
 export type CalendarObject=Box & Readonly<{
   kind:"calendar";id:Id;month:string;weekStart:0|1;weekends:boolean;lines:number;
   accent:string;background?:string;color?:string;entries:Readonly<Record<string,string>>;
-  /** An empty string hides the built-in name for this date. */
+  /** User-entered date labels. Keep the v12 field name and accept legacy empty values. */
   holidays?:Readonly<Record<string,string>>;
 }>;
 export const MAX_DAY_TEXT=4000;

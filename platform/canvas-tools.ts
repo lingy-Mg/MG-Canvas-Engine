@@ -48,7 +48,7 @@ const endpoint:ToolSchema={oneOf:[
 ]};
 const note:ToolSchema={type:["string","null"],maxLength:MAX_ELEMENT_NOTE,minLength:1,description:"Nonblank note or null to clear."};
 const holidays:ToolSchema={type:"object",additionalProperties:{type:["string","null"],maxLength:MAX_HOLIDAY_NAME},
-  description:"Calendar only. Merge YYYY-MM-DD keys independently of schedules. Set a single-line label, empty string to hide, or null to restore that date's default."};
+  description:"Calendar only. Merge date labels by YYYY-MM-DD independently of schedules. Set a single-line label or clear it with an empty string or null."};
 const updateFields:ToolSchema={type:"object",properties:{at:point,origin:point,width:size,height:size,labelFontSize,labelDirection,from:endpoint,to:endpoint,note,holidays},
   description:"Changed native fields only, e.g. {label}, {at:{x,y}} or {text}. To rewire a connector, set from or to to {kind:'anchor',objectId,portId}. For a mind-map port, use the map as objectId, add topicId, and choose east or west. Use canvas_read detail full to inspect other fields."};
 const group={...stableId,description:"Immediate parent group ID from context. Required for a grouped object."};

@@ -112,17 +112,17 @@ export function calendarEditor(editor:EditorSession,panel:HTMLElement,canvas:HTM
     if(!draft||composing)return;
     const next=holiday.value.trim();
     if(!validHolidayName(next)){
-      holiday.value=name;message("节日名称限 "+MAX_HOLIDAY_NAME+" 字且须为单行，已保留原文。");return;
+      holiday.value=name;message("日期标注限 "+MAX_HOLIDAY_NAME+" 字且须为单行，已保留原文。");return;
     }
     if(name===next)return;
-    name=next;resetHoliday.disabled=name===calendarHoliday(draft.day);message();changed();
+    name=next;resetHoliday.disabled=!name;message();changed();
   }
   holiday.addEventListener("compositionstart",()=>{composing=true;},{signal});
   holiday.addEventListener("compositionend",()=>{composing=false;acceptHoliday();},{signal});
   holiday.addEventListener("input",e=>{if(!(e as InputEvent).isComposing)acceptHoliday();},{signal});
   resetHoliday.addEventListener("click",()=>{
     if(!draft)return;
-    holiday.value=calendarHoliday(draft.day);acceptHoliday();holiday.focus();
+    holiday.value="";acceptHoliday();holiday.focus();
   },{signal});
 
   function apply(to?:string,copy?:boolean){
@@ -138,7 +138,7 @@ export function calendarEditor(editor:EditorSession,panel:HTMLElement,canvas:HTM
       const value=copy!==undefined?transferNote(item,day,accepted,moving,to!,copy):
         calendarMonth(editDay(item,day,accepted),to?.slice(0,7)??item.month);
       const label=copy!==undefined?(copy?"复制日程":"移动日程"):accepted!==before?"修改 "+day+" 日程":
-        name!==beforeHoliday?"修改 "+day+" 节日名称":"切换日历月份";
+        name!==beforeHoliday?"修改 "+day+" 日期标注":"切换日历月份";
       if(value!==currentItem&&!editor.commitEdit({label,patches:[{op:"putObject",value}]},generation)){
         message("未能保存，请复制内容后取消。");return;
       }
@@ -253,7 +253,7 @@ export function calendarEditor(editor:EditorSession,panel:HTMLElement,canvas:HTM
     const beforeHoliday=calendarHoliday(day,item);
     draft={id:item.id,day,before,beforeHoliday,generation:editor.generation,x,y};
     holiday.value=name=restore?.target.kind==="calendar"?restore.target.holiday??beforeHoliday:beforeHoliday;
-    resetHoliday.disabled=name===calendarHoliday(day);
+    resetHoliday.disabled=!name;
     selected.set(item.id,day);
     const weekday=calendarDate(calendarDay(day)!).getUTCDay();
     heading.textContent=Number(day.slice(0,4))+"年"+Number(day.slice(5,7))+"月"+Number(day.slice(8))+"日 周"+"日一二三四五六"[weekday];

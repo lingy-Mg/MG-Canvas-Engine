@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {assertDocument,contentVersion,type BoardDocument,type BoardObject} from "../core/document.ts";
 import {MAX_DAY_TEXT,type CalendarObject} from "../core/calendar.ts";
-import {offsetCalendarDate} from "../core/calendar-date.ts";
 import {localToWorld} from "../core/geometry.ts";
 import {calendarGrid,calendarHit,calendarMonth,createCalendar,editDay,localDay,shiftMonth} from "../features/calendar.ts";
 import {readBoard,executeBatch} from "../features/board-commands.ts";
@@ -197,38 +196,21 @@ test("calendar and layer searches include other months and only the current vers
   assert.deepEqual(layers.list(board(cal),"2027-01-01"),[cal.id]);
 });
 
-test("mainland calendar marks each festival once in Beijing time, skipping leap lunar months",()=>{
-  // Independently check against lunar month starts and the Qingming solar term
-  // in the Chinese almanacs linked from docs/Editing.md. ICU versions disagree
-  // on the new moon near midnight in February 2027 and February 2030.
-  const almanac=[
-    // year, 正月初一, 清明, 五月初一, 八月初一
-    [2022,"02-01","04-05","05-30","08-27"],
-    [2023,"01-22","04-05","06-18","09-15"],
-    [2024,"02-10","04-04","06-06","09-03"],
-    [2025,"01-29","04-04","05-27","09-22"],
-    [2026,"02-17","04-05","06-15","09-11"],
-    [2027,"02-06","04-05","06-05","09-01"],
-    [2028,"01-26","04-04","05-24","09-19"],
-    [2029,"02-13","04-04","06-12","09-08"],
-    [2030,"02-03","04-05","06-01","08-29"],
-  ] as const;
-  for(const [year,spring,qingming,fifth,eighth] of almanac){
-    const date=(md:string)=>year+"-"+md;
-    const expected=new Map([[date("01-01"),"元旦"],[date(spring),"春节"],[date(qingming),"清明节"],
-      [date("05-01"),"劳动节"],[offsetCalendarDate(date(fifth),4)!,"端午节"],
-      [offsetCalendarDate(date(eighth),14)!,"中秋节"],[date("10-01"),"国庆节"]]);
-    const actual=new Map<string,string>();
-    for(let day:string|undefined=date("01-01");day?.startsWith(year+"-");day=offsetCalendarDate(day,1)){
-      const name=calendarHoliday(day);
-      if(name)actual.set(day,name);
+test("dates stay unlabelled across months and years, including schedules on former holidays",()=>{
+  assert.equal(calendarHoliday("2026-01-01"),"");
+  const item=editDay(calendar(),"2026-01-01","取件");
+  for(const year of [2022,2024,2026,2027,2028,2030,2126]){
+    for(let i=1;i<=12;i++){
+      const month=calendarMonth(item,year+"-"+String(i).padStart(2,"0"));
+      for(const {day} of calendarGrid(month).cells)assert.equal(calendarHoliday(day,month),"",day);
     }
-    assert.deepEqual(actual,expected,String(year));
   }
-  assert.equal(calendarHoliday("2028-06-27"),""); // 闰五月初五
+  const markdown=encodeBoardMarkdown(board(item),"日历");
+  assert.match(markdown,/2026-01-01 +取件/);
+  assert.doesNotMatch(markdown,/元旦/);
 });
 
-test("compact cells reveal legible text on zoom, overflow opens checklist and holiday names are independent of weekends",()=>{
+test("compact cells reveal legible text on zoom, overflow opens checklist and date labels are independent of weekends",()=>{
   const item=editDay(calendar(),leap,"开会\n审核\n归档\n提交");
   for(const size of [{width:420,height:420},{width:294,height:276}]){
     const paint=calendarLayout({...item,...size});
@@ -239,28 +221,33 @@ test("compact cells reveal legible text on zoom, overflow opens checklist and ho
   assert.ok(overflow?.kind==="text");
   assert.equal(calendarDayView(item,leap,overflow.at,1),"list");
   assert.equal(calendarDayView(item,leap,overflow.at,2),"write");
-  for(const day of ["2024-02-18","2024-02-11","2025-02-04","2026-02-14","2026-10-02","2027-02-13","2027-02-14"])
-    assert.equal(calendarHoliday(day),"");
-  assert.equal(calendarHoliday("2025-10-06"),"中秋节");
-  assert.equal(calendarHoliday("2026-02-17"),"春节");
-  assert.equal(calendarHoliday("2026-04-05"),"清明节");
-  assert.equal(calendarHoliday("2027-06-09"),"端午节");
-  assert.equal(calendarHoliday("2028-01-26"),"春节");
-  assert.equal(calendarHoliday("2032-10-01"),"国庆节");
   const labels=(weekends:boolean)=>calendarLayout({...item,weekends})().flatMap(p=>p.kind==="text"?[p.text]:[]);
   assert.deepEqual(labels(true),labels(false));
-  assert.deepEqual(labels(true).filter(s=>/春节|休|班/.test(s)),["春节"]);
-  const label=calendarLayout(item)().find(p=>p.kind==="text"&&p.text==="春节");
+  assert.deepEqual(labels(true).filter(s=>/春节|休|班/.test(s)),[]);
+  const named=editHolidays(item,{"2024-02-10":"春节"});
+  const label=calendarLayout(named)().find(p=>p.kind==="text"&&p.text==="春节");
   assert.ok(label?.kind==="text");
-  assert.equal(calendarDayView(item,"2024-02-10",label.at,1),"holiday");
+  assert.equal(calendarDayView(item,"2024-02-10",label.at,1),"write");
+  assert.equal(calendarDayView(named,"2024-02-10",label.at,1),"holiday");
 });
 
-test("holiday overrides never edit schedules, can hide or reset a festival and round-trip as v12",async()=>{
+test("legacy empty labels and custom names reopen without generating defaults",()=>{
+  const item={...calendar(),holidays:{"2024-02-10":"","2024-02-29":"纪念日"}};
+  const doc={...board(item),schemaVersion:12} as const;
+  assertDocument(doc);
+  const reopened=decodeProject(encodeProject(doc,new AssetVault())).document.objects[item.id] as CalendarObject;
+  assert.equal(calendarHoliday("2024-02-10",reopened),"");
+  assert.equal(calendarHoliday(leap,reopened),"纪念日");
+  assert.deepEqual(editHolidays(reopened,{"2024-02-10":null}).holidays,{[leap]:"纪念日"});
+  assert.equal(editHolidays(reopened,{[leap]:""}).holidays,undefined);
+});
+
+test("manual date labels round-trip as v12 and clearing them preserves schedules",async()=>{
   const day="2024-02-10",cal=editDay(calendar(),day,"✓ 🔵 见朋友\n取件");
   const e=new EditorSession(board(cal),camera),vault=new AssetVault();
   const current=()=>e.doc.objects[cal.id] as CalendarObject;
   const patch=(holidays:unknown)=>executeBatch(e,vault,[{op:"update",id:cal.id,fields:{holidays}}]);
-  assert.equal(editHolidays(cal,{[day]:"春节"}),cal);
+  assert.equal(editHolidays(cal,{[day]:""}),cal);
   patch({[day]:"新年", [leap]:"纪念日"});
   assert.equal(e.doc.schemaVersion,12);
   assert.equal(contentVersion([cal,current()]),12);
@@ -277,6 +264,7 @@ test("holiday overrides never edit schedules, can hide or reset a festival and r
     assert.throws(()=>assertDocument({...e.doc,objects:{[cal.id]:{...current(),holidays:holiday}}}));
   }
   patch({[day]:""});
+  assert.deepEqual(current().holidays,{[leap]:"纪念日"});
   assert.equal(calendarHoliday(day,current()),"");
   assert.equal(calendarHoliday(leap,current()),"纪念日");
   assert.deepEqual(current().entries,cal.entries);
@@ -287,9 +275,11 @@ test("holiday overrides never edit schedules, can hide or reset a festival and r
   assert.ok(pasteClipboard(e,vault,decodeClipboard(encodeClipboard(clip))!));
   assert.deepEqual((e.doc.objects[e.selection!] as CalendarObject).holidays,current().holidays);
   e.undo();
+  patch({[day]:"春节"});
+  assert.equal(current().holidays?.[day],"春节");
   patch({[day]:null,[leap]:null});
   assert.equal(e.doc.schemaVersion,11);
   assert.deepEqual(current(),cal);
-  e.undo();assert.equal(calendarHoliday(day,current()),"");
-  e.redo();assert.equal(calendarHoliday(day,current()),"春节");
+  e.undo();assert.equal(calendarHoliday(day,current()),"春节");
+  e.redo();assert.equal(calendarHoliday(day,current()),"");
 });

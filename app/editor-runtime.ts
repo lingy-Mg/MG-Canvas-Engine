@@ -65,7 +65,6 @@ import {shapeProperties} from "./shape-properties.ts";
 import {calendarEditor,calendarProperties} from "./calendar-editor.ts";
 import {calendarCell,calendarHit,calendarMonth,createCalendar,localDay} from "../features/calendar.ts";
 import {calendarDayView} from "../scene/calendar-layout.ts";
-import {calendarHoliday} from "../features/calendar-holidays.ts";
 import {sectionProperties} from "./section-properties.ts";
 import type {MovePlan} from "../session/transform.ts";
 import {mindProperties} from "./topic-properties.ts";
@@ -693,7 +692,7 @@ editor.onHiddenEdit=()=>{savedHint="本次操作会修改隐藏图层，先显�
 editor.onLockedEdit=()=>{savedHint="本次操作涉及锁定对象，请先选中并解锁。";updateStatus();};
 let storageRead:"checking"|"ready"|"failed"="checking";
 let unopenedLocalBoard=false;
-const copyLabels={holidays:"自定义节日副本",calendar:"日历副本",scripted:"脚本与表格映射副本",interactions:"联动副本",objects:"分组与锁定副本",section:"区域框副本",table:"表格副本",group:"流程组副本",curve:"曲线副本",path:"路径副本",ink:"手写副本",protected:"当前副本",indexed:"旧主副本",fallback:"旧备用"};
+const copyLabels={holidays:"日期标注副本",calendar:"日历副本",scripted:"脚本与表格映射副本",interactions:"联动副本",objects:"分组与锁定副本",section:"区域框副本",table:"表格副本",group:"流程组副本",curve:"曲线副本",path:"路径副本",ink:"手写副本",protected:"当前副本",indexed:"旧主副本",fallback:"旧备用"};
 let activeCopy:CopySlot|undefined, defaultCopy:CopySlot|undefined;
 let importedVersion:BoardDocument["schemaVersion"]|undefined;
 let hasStorage=false, requireChoice=false, unreadableCopy=false;
@@ -5590,7 +5589,8 @@ function restoreTextDraft(draft:TextDraft){
   if(t.kind==="calendar"){
     const item=objectById(editor.doc,t.id);
     if(item?.kind==="calendar"&&item.month===t.day.slice(0,7)&&(item.entries[t.day]??"")===t.before&&
-      (t.beforeHoliday===undefined||calendarHoliday(t.day,item)===t.beforeHoliday)&&
+      // Older drafts could start from a generated label that was never in the project.
+      (t.beforeHoliday===undefined||item.holidays?.[t.day]===undefined||item.holidays[t.day]===t.beforeHoliday)&&
       !editor.isLocked(t.id)&&!editor.isHidden(t.id)){
       editor.select(t.id);
       dayEditor.open(item,t.day,unobstructedWidth()/2,innerHeight/2,"write",draft);

@@ -277,9 +277,9 @@ export function ToolDock({phoneMenus=false}:{phoneMenus?:boolean}){
         <button type="button" data-mode="search">搜索</button>
       </div>
       <div className="day-holiday">
-        <label htmlFor="calendar-holiday">节日</label>
-        <input id="calendar-holiday" type="text" aria-label="节日名称" placeholder="可选，显示在日期右侧" autoComplete="off"/>
-        <button type="button" data-reset-holiday="" title="恢复当天默认节日名称">恢复默认</button>
+        <label htmlFor="calendar-holiday">标注</label>
+        <input id="calendar-holiday" type="text" aria-label="日期标注" placeholder="可选，显示在日期右侧" autoComplete="off"/>
+        <button type="button" data-reset-holiday="" title="清空日期标注">清空</button>
       </div>
       <textarea aria-label="当天日程" placeholder="写下当天安排，每行一条" rows={5}/>
       <section className="day-list" aria-label="当天清单" hidden/>

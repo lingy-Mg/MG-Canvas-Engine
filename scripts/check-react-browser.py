@@ -137,21 +137,26 @@ def verify_calendar(context, url):
     page.mouse.click(1150, 510)
     before = current()
     assert before["entries"] == {"2024-02-29": "现场复核"}
-    # Sunday-first February 10 is in column seven, row two. Click the label itself.
-    festival = (x + cal["width"] - 21, y + 200)
-    page.mouse.click(*festival)
-    holiday = panel.locator("#calendar-holiday")
-    expect(holiday).to_be_focused()
-    expect(holiday).to_have_value("春节")
+    # The same spot opens the schedule until a date label has been entered.
+    label_pos = (x + cal["width"] - 21, y + 200)
+    page.mouse.click(*label_pos)
+    holiday = panel.get_by_role("textbox", name="日期标注")
+    clear_label = panel.locator("[data-reset-holiday]")
+    expect(field).to_be_focused()
+    expect(holiday).to_have_value("")
+    expect(clear_label).to_be_disabled()
     holiday.fill("新春")
     panel.locator("[data-save]").click()
     assert current()["holidays"] == {"2024-02-10":"新春"}
-    page.mouse.click(*festival)
-    panel.locator("[data-reset-holiday]").click()
-    expect(holiday).to_have_value("春节")
-    holiday.fill("")
+    page.mouse.click(*label_pos)
+    expect(holiday).to_be_focused()
+    expect(holiday).to_have_value("新春")
+    clear_label.click()
+    expect(holiday).to_have_value("")
+    expect(clear_label).to_be_disabled()
     panel.locator("[data-save]").click()
-    assert current()["holidays"] == {"2024-02-10":""}
+    assert "holidays" not in current()
+    assert current()["entries"] == before["entries"]
     page.keyboard.press("Control+z")
     assert current()["holidays"] == {"2024-02-10":"新春"}
     updated = page.evaluate("""async id => {
@@ -189,17 +194,17 @@ def verify_calendar(context, url):
     page.keyboard.press("F2")
     expect(field).to_be_focused()
     field.fill("尚未确认的日程")
-    holiday.fill("节日草稿")
+    holiday.fill("标注草稿")
     expect(page.locator("#status")).to_contain_text("日程草稿已暂存")
     page.reload()
     expect(field).to_have_value("尚未确认的日程")
-    expect(holiday).to_have_value("节日草稿")
+    expect(holiday).to_have_value("标注草稿")
     assert panel.evaluate("e=>e.scrollWidth<=e.clientWidth")
     field.press("Control+End")
     page.keyboard.insert_text("，立即刷新")
     page.reload()
     expect(field).to_have_value("尚未确认的日程，立即刷新")
-    expect(holiday).to_have_value("节日草稿")
+    expect(holiday).to_have_value("标注草稿")
     panel.locator("[data-cancel]").click()
     page.reload()
     expect(page.locator("#status")).to_have_attribute("data-workspace", "saved")
@@ -3680,7 +3685,9 @@ def verify_calendar_desktop(context, url):
     page.goto(url)
     encoded = json.dumps({"format":"mg-canvas.project","version":3,"id":"desk-cal","objects":[
         {"kind":"calendar","id":"schedule","at":{"x":0,"y":0},"month":"2027-01","entries":{"2027-01-01":"原文"}}]})
-    draft = {"target":{"kind":"calendar","id":"schedule","day":"2027-01-01","before":"原文"},
+    # A previous release filled a default label without storing it in the project.
+    draft = {"target":{"kind":"calendar","id":"schedule","day":"2027-01-01","before":"原文",
+                       "beforeHoliday":"元旦","holiday":"家庭聚会"},
              "value":"原文\n草稿","start":3,"end":5}
     page.evaluate("args=>{window.resumeCalendar=desktopTest(['open',args])}", {
         "fileName":"calendar.mgcanvas","fileId":"cal-file","encoded":encoded,
@@ -3689,10 +3696,11 @@ def verify_calendar_desktop(context, url):
     assert page.evaluate("resumeCalendar")["ok"]
     field = page.locator("#calendar-editor textarea")
     expect(field).to_have_value(draft["value"])
+    expect(page.get_by_role("textbox", name="日期标注")).to_have_value("家庭聚会")
     assert field.evaluate("f=>[f.selectionStart,f.selectionEnd]") == [3, 5]
     field.fill("明年安排")
     page.wait_for_function("()=>desktopTestFiles.checkpoints.at(-1)?.draft?.value==='明年安排'")
-    assert page.evaluate("desktopTestFiles.checkpoints.at(-1).draft.target") == draft["target"]
+    assert page.evaluate("desktopTestFiles.checkpoints.at(-1).draft.target") == {**draft["target"], "beforeHoliday":""}
     expect(page.locator("#status")).to_contain_text("日程草稿已暂存")
     field.press("Escape")
     page.wait_for_function("()=>!desktopTestFiles.checkpoints.at(-1).draft")

@@ -6,11 +6,11 @@
 
 ## 批量建图与校验
 
-普通日历使用文档版本 11，自定义节日名称使用版本 12。点日期编辑和缩放预览在工作台进行。磁盘批次和实时 `canvas_edit` 可用已有的 `create` 和 `update`。磁盘先用 `inspect 文件 --kind calendar` 找到 ID，再用 `inspect 文件 --id 对象ID` 读完整对象。实时用 `canvas_read` 并指定 `detail:"full"` 和 `kind:"calendar"`。更新 `fields.entries` 时合并保留所有月份的其他日期，清空某天时删除该日期键。只翻月就只改 `fields.month`。参见[工程字段](Project-Format.md#对象写法)。
+普通日历使用文档版本 11，日期标注使用版本 12。点日期编辑和缩放预览在工作台进行。磁盘批次和实时 `canvas_edit` 可用已有的 `create` 和 `update`。磁盘先用 `inspect 文件 --kind calendar` 找到 ID，再用 `inspect 文件 --id 对象ID` 读完整对象。实时用 `canvas_read` 并指定 `detail:"full"` 和 `kind:"calendar"`。更新 `fields.entries` 时合并保留所有月份的其他日期，清空某天时删除该日期键。只翻月就只改 `fields.month`。参见[工程字段](Project-Format.md#对象写法)。
 
 日程清单的勾选和颜色以行首文字保存，如 `✓ 🔵 核对名单`。改期时带着标记移动整行，合并两天的结果后用一次 `update` 写回完整的 `entries`。日期跳转、清单按钮、跨月搜索和编辑草稿仅在工作台使用。
 
-**只改节日名称**　磁盘和实时工具都可提交 `{"op":"update","id":"schedule","fields":{"holidays":{"2026-12-09":"读书节","2027-01-01":"","2026-10-01":null}}}`。`holidays` 按日期合并。这里把 12 月 9 日标为读书节，隐藏下一年元旦，恢复国庆节默认名称。名称限单行 32 个 UTF-16 代码单元。无需传 `entries`，所有日程和其他日期的标注保留。`null` 仅用于更新时恢复默认。
+**只改日期标注**　磁盘和实时工具都可提交 `{"op":"update","id":"schedule","fields":{"holidays":{"2026-12-09":"读书节","2027-01-01":"","2026-10-01":null}}}`。`holidays` 按日期合并。这里把 12 月 9 日标为读书节，清空 2027 年 1 月 1 日和 2026 年 10 月 1 日的标注。标注限单行 32 个 UTF-16 代码单元。更新时用空字符串或 `null` 清空标注。无需传 `entries`，所有日程和其他日期的标注保留。
 
 ```json
 [
