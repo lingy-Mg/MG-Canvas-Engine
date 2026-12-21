@@ -10,6 +10,9 @@ import {captureClipboard,pasteClipboard} from "../features/clipboard.ts";
 import {decodeProject,encodeProject} from "../platform/project.ts";
 import {encodeProjectArchive,readProjectArchive} from "../platform/project-archive.ts";
 import {setTopicCompletion} from "../features/mindmap.ts";
+import {calendarLayout} from "../scene/calendar-layout.ts";
+import {LayerSearch} from "../app/layer-search.ts";
+import {appointments,searchCalendar} from "../features/calendar-notes.ts";
 import {taskTree,taskTrail} from "../features/task-finder.ts";
 import {transactionFor,lookup} from "../features/interaction-edits.ts";
 import {readField} from "../features/interaction-values.ts";
@@ -137,6 +140,90 @@ test("older standalone v9 charts reopen on the calendar-aware document schema",(
   data.document.schemaVersion=9;
   const restored=decodeProject(JSON.stringify(data)).document;
   assert.equal(restored.schemaVersion,13);assert.deepEqual(restored.objects,original.objects);
+});
+
+test("a cross-map aggregate cycle is refused before a normal leaf edit can be trapped",()=>{
+  const raw=JSON.parse(readFileSync(new URL("../docs/fixtures/Task-Links.mgcanvas",import.meta.url),"utf8"));
+  raw.objects=["left","right"].map((id,i)=>({kind:"mindmap",id,origin:{x:450*i,y:0},
+    topics:[{id:"r",text:"分支"+i},{id:"a",parentId:"r",text:"任务 A"},{id:"b",parentId:"r",text:"任务 B"}]}));
+  const ed=new EditorSession(decodeProject(JSON.stringify(raw)).document,{zoom:1,offset:{x:0,y:0}});
+  const link=(a:string,b:string)=>ed.commitEdit(bindTask(ed.doc,{id:a,key:"r"},
+    {kind:"existing",id:b,key:"a",keep:"source"}),ed.generation);
+  let message="";ed.onTaskLinkError=m=>message=m;
+  assert(link("left","right"));
+  const before=ed.history;
+  assert(!link("right","left"));
+  assert.equal(ed.history,before);assert.match(message,/循环依赖/);
+  assert(setTopicCompletion(ed,{mapId:"left",topicId:"b"},true));
+  assert.equal(requireTask(ed.doc.objects.right,"a").progress,50);
+  ed.undo();assert.deepEqual(ed.doc,before.doc);
+
+  // Recover a previously saved cyclic board without dropping data or blocking unlink.
+  for(const [i,o] of raw.objects.entries()){
+    o.topics[1].text=raw.objects[1-i].topics[0].text;
+    o.taskLinks=[{key:"r",group:"g"+i},{key:"a",group:"g"+(1-i)}];
+  }
+  const restored=new EditorSession(decodeProject(JSON.stringify(raw)).document,{zoom:1,offset:{x:0,y:0}});
+  assert(restored.commitEdit(detachTask(restored.doc,{id:"right",key:"r"}),restored.generation));
+  assert(setTopicCompletion(restored,{mapId:"left",topicId:"b"},true));
+  assert.equal(requireTask(restored.doc.objects.right,"a").progress,50);
+});
+
+test("bulk completion updates all linked rows once and deleting both charts retains independent dated entries",()=>{
+  const raw=JSON.parse(readFileSync(new URL("../docs/fixtures/Task-Links.mgcanvas",import.meta.url),"utf8"));
+  const entries=Array.from({length:384},(_,i)=>({key:"t"+i,group:"g"+i}));
+  const values=entries.map(({key},i)=>({id:key,text:"验收"+i,date:"2026-12-15",owner:"林溪"}));
+  const calendar=raw.objects.find((o:BoardObject)=>o.kind==="calendar");
+  const chart=raw.objects.find((o:BoardObject)=>o.kind==="gantt");
+  raw.objects=[
+    {id:"tree",kind:"mindmap",origin:{x:0,y:0},taskLinks:entries,topics:[{id:"root",text:"项目",collapsed:true},
+      ...values.map(({owner,...v})=>({...v,parentId:"root",task:{owner}}))]},
+    {...chart,taskLinks:entries,tasks:values},
+    {...calendar,taskLinks:values.map(({id,text,date,owner},i)=>({key:id,group:entries[i].group,text,date,owner,progress:0}))}
+  ];
+  const ed=new EditorSession(decodeProject(JSON.stringify(raw)).document,{zoom:1,offset:{x:0,y:0}});
+  const before=ed.doc;
+  assert(setTopicCompletion(ed,{mapId:"tree",topicId:"root"},true));
+  const after=ed.doc,plan=after.objects.schedule,month=after.objects.month;
+  assert(plan.kind==="gantt"&&month.kind==="calendar");
+  assert(plan.tasks.every(t=>t.progress===100&&t.owner==="林溪"));
+  assert(appointments(month,"2026-12-15").every(t=>t.progress===100));
+  assert.equal(ed.history.past.length,1);
+  ed.undo();assert.deepEqual(ed.doc,before);ed.redo();assert.deepEqual(ed.doc,after);
+  assert(ed.commitEdit({label:"移除图表",patches:[{op:"removeObject",id:"tree"},{op:"removeObject",id:"schedule"}]},ed.generation));
+  const kept=ed.doc.objects.month;
+  assert(kept.kind==="calendar"&&kept.taskLinks?.length===entries.length);
+  assert(kept.taskLinks.every(t=>t.progress===100&&!t.group));
+  const found=[...searchCalendar(kept,"林溪","2026-12-15","")];
+  assert.equal(found.length,entries.length);assert.equal(found[0].key,"t0");
+  assert.deepEqual(new LayerSearch().list(ed.doc,"验收383"),["month"]);
+  ed.undo();assert.deepEqual(ed.doc,after);
+});
+
+test("calendar checkmarks in task names never override the shared progress or read hidden task titles",()=>{
+  const o=sample.objects.month;assert(o.kind==="calendar");
+  const date="2026-12-15",label="✓ 交付";
+  const tasks=[{key:"first",text:label,date,progress:0},...Array.from({length:100},(_,i)=>({
+    date,key:"entry"+i,progress:0,get text(){if(i>10)throw new Error("read outside preview");return "验收";}
+  }))];
+  const render=calendarLayout({...o,entries:{},taskLinks:tasks});
+  const shown=render(1,"2026-12-01");
+  const name=shown.find(p=>p.kind==="text"&&p.text===label);
+  assert(name?.kind==="text");
+  assert(shown.some(p=>p.kind==="text"&&p.text==="☐"&&p.at.y===name.at.y));
+  const ordinary=calendarLayout({...o,entries:{},taskLinks:[{...tasks[0],text:"交付"}]})(1,"2026-12-01");
+  assert(ordinary.some(p=>p.kind==="text"&&p.text==="交付"&&p.color===name.color));
+  assert(shown.some(p=>p.kind==="text"&&/^另 \d+ 条$/.test(p.text)));
+  assert(render(.1,"2026-12-01").length<shown.length);
+});
+
+test("searching calendar entries includes linked tasks by owner and date alongside ordinary drafts in date order",()=>{
+  const o=sample.objects.month;assert(o.kind==="calendar");
+  const matches=[...searchCalendar(o,"林溪","2026-12-14","林溪准备资料")];
+  assert.equal(matches[0].line,"林溪准备资料");assert.equal(matches[0].index,0);
+  assert.equal(matches[1].key,calendar.key);
+  assert.equal([...searchCalendar(o,"2026-12-17","2026-12-14","")][0].key,calendar.key);
+  assert.deepEqual([...new LayerSearch().list(sample,"林溪")].sort(),["month","schedule"]);
 });
 
 test("partial clipboard strips bindings, full copies get independent group and topic IDs and project round trips",async()=>{

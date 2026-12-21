@@ -15,7 +15,7 @@ type Build={capture:Capture;scene:Scene;next:number};
 // A batch may start a fresh CanvasView pass only if it doesn't depend on the
 // backdrop bounds tracked by earlier groups. Section titles are painted last.
 function independentBatches(scene:Scene,theme:WorkspaceTheme){
-  return scene.every(group=>group.table||!group.section&&!group.topicCount&&group.items.every(item=>
+  return scene.every(group=>group.table||group.gantt||!group.section&&!group.topicCount&&group.items.every(item=>
     item.kind!=="box"||(theme==="dark"?item.darkFill??item.fill:item.fill)!=="transparent"));
 }
 

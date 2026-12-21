@@ -337,6 +337,10 @@ export class CanvasView {
       }
       if(group.calendar){
         items=group.calendar(this.detailScale);
+      }else if(group.gantt){
+        const pad=4/r;
+        topicWindow??={min:{x:(-o.x-pad)/z,y:(-o.y-pad)/z},max:{x:(w-o.x+pad)/z,y:(h-o.y+pad)/z}};
+        items=group.gantt(transform?transform.bounds(topicWindow,true):topicWindow,this.detailScale);
       }else if(group.table){
         const local=placement?.local??group;
         if(left>=0&&top>=0&&right<=w&&bottom<=h&&6*this.detailScale>=readableText)items=local.items;

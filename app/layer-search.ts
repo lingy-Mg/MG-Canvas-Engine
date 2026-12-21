@@ -36,7 +36,9 @@ export class LayerSearch {
     if(name===undefined){
       const notes=item.kind==="calendar"?[...Object.entries(item.entries),...Object.entries(item.holidays??{}).filter(([,name])=>name)]
         .map(([day,value])=>"\n"+day+"\n"+value).join(""):"";
-      name=layerQuery(layerName(item)+notes);
+      const rows=item.kind==="gantt"?item.tasks:item.kind==="calendar"?item.taskLinks:undefined;
+      const tasks=rows?.map(t=>[t.text,t.owner,t.date,t.endDate].join("\n")).join("\n");
+      name=layerQuery(layerName(item)+notes+(tasks?"\n"+tasks:""));
       this.names.set(item,name);
     }
     return name.includes(query);

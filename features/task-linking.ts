@@ -13,7 +13,6 @@ export type Destination=
   | {kind:"gantt";id:string}
   | {kind:"existing";id:string;key:string;keep:"source"|"target"}
   | {kind:"note";id:string;day:string;index:number;keep:"source"|"target"};
-export const appointments=(o:BoardObject,day:string)=>o.taskLinks?.filter(m=>m.date===day)??[];
 export function linkedPoints(doc:BoardDocument,point:TaskPoint){
   const group=memberOf(doc.objects[point.id],point.key)?.group;
   return group?taskGroups(doc.objects).get(group)??[]:[];

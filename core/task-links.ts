@@ -102,17 +102,20 @@ export function taskBranch(o:BoardObject,key:string){
   return (o.kind==="mindmap"||o.kind==="gantt")&&!!outline(o).children.get(key)?.length;
 }
 export function taskValue(o:BoardObject,key:string):TaskValue|undefined{
+  const tree=o.kind==="mindmap"||o.kind==="gantt"?outline(o):undefined;
+  return valueAt(o,key,tree,tree?undefined:memberOf(o,key));
+}
+function valueAt(o:BoardObject,key:string,tree:Outline|undefined,r:TaskMember|undefined):TaskValue|undefined{
   if(o.kind==="mindmap"){
     const t=o.topics[key];
     if(!t)return;
-    return {text:t.text,date:t.date,endDate:t.endDate,owner:t.task?.owner??t.work?.owner,progress:outline(o).progress.get(key)!};
+    return {text:t.text,date:t.date,endDate:t.endDate,owner:t.task?.owner??t.work?.owner,progress:tree!.progress.get(key)!};
   }
   if(o.kind==="gantt"){
-    const index=outline(o),t=o.tasks[index.positions.get(key)!];
+    const index=tree!,t=o.tasks[index.positions.get(key)!];
     if(t)return {text:t.text,date:t.date,endDate:t.endDate,owner:t.owner,progress:index.progress.get(key)!};
     return;
   }
-  const r=memberOf(o,key);
   if(o.kind==="calendar"&&r||realFlow(o)&&key===flowKey)
     return {text:o.kind==="shape"?o.label:r!.text!,progress:r?.progress??0,date:r?.date,endDate:r?.endDate,owner:r?.owner};
 }
@@ -144,58 +147,89 @@ function writeTopic(t:Topic,progress:number|undefined,value?:TaskValue):Topic{
     ...(done?{completed:true}:{}),...(Object.keys(next).length?{task:next}:{}),...(fields?{work:fields}:{})};
 }
 
-/** Leaves store progress. A branch may be completed/reopened as a unit, never assigned an arbitrary percentage. */
-export function writeTask(o:BoardObject,key:string,value:TaskValue):BoardObject{
-  const old=taskValue(o,key);
-  if(!old)throw new Error("任务已经移除");
-  const {text,progress}=value;
-  if(!text.trim()||text.length>2000)throw new Error("请先填写任务名称，最多 2000 字");
-  if(!Number.isInteger(progress)||progress<0||progress>100||!validDateRange(value.date,value.endDate))throw new Error("进度或日期无效");
-  if(o.kind==="calendar"&&!value.date)throw new Error("已绑定日历，请保留开始日期或先解除绑定");
-  if(taskFields.every(field=>old[field]===value[field]))return o;
+/** Build one index per owner per pass, including for unfrozen imports and transaction drafts. */
+function reader(o:BoardObject){
+  const tree=o.kind==="mindmap"||o.kind==="gantt"?outline(o):undefined;
+  const members=o.taskLinks&&!Object.isFrozen(o.taskLinks)?new Map(o.taskLinks.map(m=>[m.key,m])):undefined;
+  const member=(key:string)=>members?members.get(key):memberOf(o,key);
+  const value=(key:string)=>valueAt(o,key,tree,tree?undefined:member(key));
+  return {tree,member,value};
+}
+type Reader=ReturnType<typeof reader>;
+
+/** Multiple peers may write the same host. Read one snapshot and copy its rows only once. */
+function writeValues(o:BoardObject,changes:Map<string,TaskValue>,source:Reader):BoardObject{
+  for(const [key,value] of changes){
+    const old=source.value(key),{text,progress}=value;
+    if(!old)throw new Error("任务已经移除");
+    if(!text.trim()||text.length>2000)throw new Error("请先填写任务名称，最多 2000 字");
+    if(!Number.isInteger(progress)||progress<0||progress>100||!validDateRange(value.date,value.endDate))throw new Error("进度或日期无效");
+    if(o.kind==="calendar"&&!value.date)throw new Error("已绑定日历，请保留开始日期或先解除绑定");
+    if(taskFields.every(field=>old[field]===value[field]))changes.delete(key);
+  }
+  if(!changes.size)return o;
   if(o.kind==="mindmap"||o.kind==="gantt"){
-    const {children,positions}=outline(o),ids=[key],change=old.progress!==progress;
-    if(change&&children.get(key)?.length){
-      if(progress!==0&&progress!==100)throw new Error("分支进度由子任务汇总，请修改子任务进度");
-      for(let i=0;i<ids.length;i++)for(const child of children.get(ids[i])!)ids.push(child);
+    const {children,positions,progress}=source.tree!;
+    const affected=new Set(changes.keys()),cascade=new Map<string,number>();
+    for(const [key,value] of changes){
+      if(value.progress===progress.get(key))continue;
+      if(children.get(key)!.length&&value.progress!==0&&value.progress!==100)
+        throw new Error("分支进度由子任务汇总，请修改子任务进度");
+      cascade.set(key,value.progress);
     }
-    const percent=(id:string)=>change&&!children.get(id)!.length?progress:undefined;
+    // Descendant writes may overlap. Never resolve contradictory commands by iteration order.
+    for(const [key,pct] of cascade)for(const id of children.get(key)!){
+      if(cascade.has(id)&&cascade.get(id)!==pct)throw new Error("分支与子任务的完成状态冲突");
+      cascade.set(id,pct);
+      if(!children.get(id)!.length)affected.add(id);
+    }
+    const percent=(id:string)=>children.get(id)!.length?undefined:cascade.get(id);
     if(o.kind==="mindmap"){
       const topics={...o.topics};
-      for(const id of ids)topics[id]=writeTopic(topics[id],percent(id),id===key?value:undefined);
+      for(const id of affected)topics[id]=writeTopic(topics[id],percent(id),changes.get(id));
       return {...o,topics};
     }
     const tasks=o.tasks.slice();
-    for(const id of ids){
-      const index=positions.get(id)!,{progress:p,...base}=tasks[index];
+    for(const id of affected){
+      const index=positions.get(id)!,{progress:p,...base}=tasks[index],value=changes.get(id);
       const task={...base,...pct(percent(id)??p??0)};
-      if(id!==key){tasks[index]=task;continue;}
+      if(!value){tasks[index]=task;continue;}
       const {date,endDate,owner,...other}=task;
-      tasks[index]={...other,text,...dates(value),...ownerOf(value)};
+      tasks[index]={...other,text:value.text,...dates(value),...ownerOf(value)};
     }
     return {...o,tasks};
   }
-  const data={key,...dates(value),...ownerOf(value),progress,...(o.kind==="calendar"?{text}:{})};
-  const source=memberOf(o,key)?o:assignGroup(o,key);
-  const links=source.taskLinks!.map(m=>m.key!==key?m:{...data,...(m.group?{group:m.group}:{})});
-  return setMembers(source.kind==="shape"?{...source,label:text}:source,links);
+  const members:readonly TaskMember[]=o.taskLinks??[{key:flowKey}];
+  const links=members.map(m=>{
+    const value=changes.get(m.key);
+    if(!value)return m;
+    return {key:m.key,...dates(value),...ownerOf(value),progress:value.progress,
+      ...(o.kind==="calendar"?{text:value.text}:{}),...(m.group?{group:m.group}:{})};
+  });
+  return setMembers(o.kind==="shape"?{...o,label:changes.get(flowKey)!.text}:o,links);
+}
+
+export function writeTask(o:BoardObject,key:string,value:TaskValue):BoardObject{
+  return writeValues(o,new Map([[key,value]]),reader(o));
 }
 
 export function checkLinks(objects:Objects){
-  for(const members of taskGroups(objects).values()){
-    if(members.length<2)throw new Error("绑定目标不存在");
-    let previous:TaskValue|undefined,branch=false;
-    for(const {id,key} of members){
-      const o=objects[id],value=taskValue(o,key);
+  const seen=new Map<string,{value:TaskValue;count:number;branch:boolean}>();
+  for(const o of Object.values(objects)){
+    if(!o.taskLinks)continue;
+    const source=reader(o);
+    for(const {key,group} of o.taskLinks){
+      if(!group)continue;
+      const value=source.value(key);
       if(!value)throw new Error("绑定的任务已不存在");
-      if(taskBranch(o,key)){
-        if(branch)throw new Error("同一任务只能包含一个汇总分支");
-        branch=true;
-      }
-      if(previous&&taskFields.some(k=>previous![k]!==value[k]))throw new Error("绑定任务数据不一致");
-      previous=value;
+      const branch=!!source.tree?.children.get(key)?.length,prior=seen.get(group);
+      if(!prior){seen.set(group,{value,count:1,branch});continue;}
+      if(prior.branch&&branch)throw new Error("同一任务只能包含一个汇总分支");
+      if(taskFields.some(k=>prior.value[k]!==value[k]))throw new Error("绑定任务数据不一致");
+      prior.count++;prior.branch||=branch;
     }
   }
+  for(const entry of seen.values())if(entry.count<2)throw new Error("绑定目标不存在");
 }
 
 /** Mutation is confined to an unpublished transaction or an owned clipboard dictionary. */
@@ -203,47 +237,109 @@ export function pruneLinks(objects:Record<string,BoardObject>){
   for(const o of Object.values(objects)){
     if(!o.taskLinks)continue;
     if(!validTaskMembers(o))throw new Error("无效的任务绑定");
-    const keep=o.taskLinks.filter(m=>taskValue(o,m.key)!==undefined);
+    if(o.kind!=="mindmap"&&o.kind!=="gantt")continue;
+    const ids=o.kind==="gantt"?new Set(o.tasks.map(t=>t.id)):undefined;
+    const keep=o.taskLinks.filter(m=>o.kind==="mindmap"?Object.hasOwn(o.topics,m.key):ids!.has(m.key));
     if(keep.length!==o.taskLinks.length)objects[o.id]=setMembers(o,keep);
   }
-  const groups=taskGroups(objects);
+  const groups=taskGroups(objects),orphans=new Set<string>();
   for(const [group,points] of groups){
     if(points.length>1)continue;
-    const {id,key}=points[0];
-    objects[id]=assignGroup(objects[id],key);
-    groups.delete(group);
+    orphans.add(points[0].id);groups.delete(group);
+  }
+  for(const id of orphans){
+    const o=objects[id],keep:TaskMember[]=[];
+    for(const m of o.taskLinks!){
+      if(!m.group||groups.has(m.group))keep.push(m);
+      else if(o.kind==="calendar"||o.kind==="shape"){
+        const {group,...independent}=m;
+        keep.push(independent);
+      }
+    }
+    objects[id]=setMembers(o,keep);
   }
   return groups;
+}
+
+/** A linked ancestor consumes the progress of its linked descendants. Only connect
+ * the nearest such pair. Using the outline order keeps deeply nested maps linear. */
+function summaryEdges(objects:Objects,read:(o:BoardObject)=>Reader){
+  const edges=new Map<string,Set<string>>();
+  for(const o of Object.values(objects)){
+    if((o.kind!=="mindmap"&&o.kind!=="gantt")||!o.taskLinks||o.taskLinks.length<2)continue;
+    const {tree,member}=read(o);
+    if(!o.taskLinks.some(m=>tree!.children.get(m.key)?.length))continue;
+    const nearest=new Map<string,string>();
+    for(const [key,children] of tree!.children){
+      const parent=nearest.get(key),own=member(key)?.group;
+      if(parent&&own){
+        let next=edges.get(parent);
+        if(!next)edges.set(parent,next=new Set());
+        next.add(own);
+      }
+      const group=own??parent;
+      if(group)for(const id of children)nearest.set(id,group);
+    }
+  }
+  return edges;
+}
+
+function guardSummaryCycles(objects:Objects,before:Objects,read:(o:BoardObject)=>Reader){
+  const edges=summaryEdges(objects,read);
+  if(!edges.size)return;
+  const incoming=new Map<string,number>(),ready:string[]=[];
+  for(const next of edges.values())for(const to of next)incoming.set(to,(incoming.get(to)??0)+1);
+  for(const from of edges.keys())if(!incoming.has(from))ready.push(from);
+  for(let i=0;i<ready.length;i++)for(const to of edges.get(ready[i])??[]){
+    const count=incoming.get(to)!-1;
+    if(count)incoming.set(to,count);
+    else{incoming.delete(to);ready.push(to);}
+  }
+  if(!incoming.size)return;
+  // Older projects can contain cycles. They must still open and allow detaching one end at a time.
+  const previous=summaryEdges(before,read);
+  for(const [from,next] of edges)if(incoming.has(from))for(const to of next){
+    if(!previous.get(from)?.has(to))throw new Error("这会让分支进度循环依赖，请改选其他任务或先解除关联");
+  }
 }
 
 /** Resolve changes field by field, including indirect completion of a parent.
  * Contradictory writes and non-convergent hierarchies abort the entire transaction. */
 export function syncTaskLinks(objects:Record<string,BoardObject>,before:Objects){
-  const groups=pruneLinks(objects);
+  const groups=pruneLinks(objects),readers=new WeakMap<BoardObject,Reader>();
+  function read(o:BoardObject){
+    let result=readers.get(o);
+    if(!result)readers.set(o,result=reader(o));
+    return result;
+  }
+  if(groups.size>1)guardSummaryCycles(objects,before,read);
   let prior=before;
   for(let pass=0;pass<=groups.size+1;pass++){
-    const writes:{point:TaskPoint;value:TaskValue}[]=[];
+    const writes=new Map<string,Map<string,TaskValue>>();
     for(const [group,points] of groups){
       if(!points.some(p=>objects[p.id]!==prior[p.id]))continue;
       const changed=new Map<keyof TaskValue,string|number|undefined>();
       for(const {id,key} of points){
-        if(!prior[id]||prior[id]===objects[id]||memberOf(prior[id],key)?.group!==group)continue;
-        const old=taskValue(prior[id],key)!,next=taskValue(objects[id],key)!;
+        if(!prior[id]||prior[id]===objects[id]||read(prior[id]).member(key)?.group!==group)continue;
+        const old=read(prior[id]).value(key)!,next=read(objects[id]).value(key)!;
         for(const field of taskFields)if(old[field]!==next[field]){
           if(changed.has(field)&&changed.get(field)!==next[field])throw new Error("同一任务出现冲突修改，请只修改一处");
           changed.set(field,next[field]);
         }
       }
       if(!changed.size)continue;
-      for(const point of points){
-        const current=taskValue(objects[point.id],point.key)!;
-        if([...changed].some(([key,v])=>v!==current[key]))
-          writes.push({point,value:{...current,...Object.fromEntries(changed)}});
+      const delta=Object.fromEntries(changed);
+      for(const {id,key} of points){
+        const current=read(objects[id]).value(key)!;
+        if(!taskFields.some(k=>changed.has(k)&&changed.get(k)!==current[k]))continue;
+        let updates=writes.get(id);
+        if(!updates)writes.set(id,updates=new Map());
+        updates.set(key,{...current,...delta});
       }
     }
-    if(!writes.length)return;
+    if(!writes.size)return;
     prior={...objects};
-    for(const {point:{id,key},value} of writes)objects[id]=writeTask(objects[id],key,value);
+    for(const [id,updates] of writes)objects[id]=writeValues(objects[id],updates,read(objects[id]));
   }
   throw new Error("存在循环的分支绑定，请检查任务层级");
 }

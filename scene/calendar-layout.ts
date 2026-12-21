@@ -1,8 +1,8 @@
+import {memberOf} from "../core/task-links.ts";
 import type {CalendarObject} from "../core/calendar.ts";
 import {calendarGrid,localDay} from "../features/calendar.ts";
 import {calendarHoliday} from "../features/calendar-holidays.ts";
-import {appointments} from "../features/task-linking.ts";
-import {calendarNote} from "../features/calendar-notes.ts";
+import {appointments,calendarNote,noteColors} from "../features/calendar-notes.ts";
 import {worldToLocal,localToWorld,type Point} from "../core/geometry.ts";
 import {textRows} from "../features/text-layout.ts";
 import {contrastInk,mixHexColor,paintWithContrast} from "../platform/theme.ts";
@@ -32,13 +32,15 @@ function preview(grid:ReturnType<typeof calendarGrid>,zoom:number,lines:number){
 }
 
 export function calendarTaskBox(item:CalendarObject,key:string,zoom:number){
-  const day=item.taskLinks?.find(m=>m.key===key)?.date;
+  const day=memberOf(item,key)?.date;
   if(!day||!day.startsWith(item.month))return;
   const grid=calendarGrid(item),cell=grid.cells.find(c=>c.day===day);
   if(!cell)return;
-  const tasks=appointments(item,day),index=tasks.findIndex(t=>t.key===key);
+  const tasks=appointments(item,day);
   const {scale,pitch,visible}=preview(grid,zoom,item.lines);
-  if(index<0||index>=visible(tasks.length+(item.entries[day]?.split("\n").length??0)))return;
+  const shown=visible(tasks.length+(item.entries[day]?.split("\n").length??0));
+  const index=tasks.slice(0,shown).findIndex(t=>t.key===key);
+  if(index<0)return;
   return {at:localToWorld({x:cell.x+6*scale,y:cell.y+32*scale+index*pitch},item),
     width:grid.cw-12*scale,height:pitch-2*scale,rotation:item.rotation};
 }
@@ -112,21 +114,24 @@ export function calendarLayout(item:CalendarObject){
         const labelWidth=Math.min(max,Array.from(text).length*11*s);
         label(text,x+cw-7*s-labelWidth/2,cy,11*s/u,"holiday",500,"center",labelWidth);
       }
-      const tasks=appointments(item,day);
-      const notes=[...tasks.map(t=>(t.progress===100?"✓ ":"")+t.text),...(item.entries[day]?.split("\n")??[])];
-      if(!notes.length)continue;
+      const tasks=appointments(item,day),notes=item.entries[day]?.split("\n")??[];
+      const total=tasks.length+notes.length;
+      if(!total)continue;
+      // Checkmarks and color prefixes only encode state for plain notes, never for task names.
+      const noteAt=(i:number)=>i<tasks.length?{done:tasks[i].progress===100,text:tasks[i].text!,color:noteColors[0]}:
+        calendarNote(notes[i-tasks.length]);
       if(!level){
-        const count=Math.min(3,notes.length);
+        const count=Math.min(3,total);
         for(let i=0;i<count;i++){
-          const note=calendarNote(notes[i]);
+          const note=noteAt(i);
           rect(cx+((i-(count-1)/2)*8-2.5)*s,cy+13*s,5*s,5*s,note.done?"muted":"accent",3*s/u,false,
             !note.done&&"ink" in note.color?note.color.ink:undefined);
         }
         continue;
       }
-      const shown=visible(notes.length),size=(level===2?11:13)*s;
+      const shown=visible(total),size=(level===2?11:13)*s;
       for(let i=0;i<shown;i++){
-        const row=y+32*s+i*pitch,note=calendarNote(notes[i]);
+        const row=y+32*s+i*pitch,note=noteAt(i);
         const task=tasks[i];
         const ink=task?"#168778":"ink" in note.color?note.color.ink:undefined;
         const tint=note.done?undefined:ink;
@@ -138,7 +143,7 @@ export function calendarLayout(item:CalendarObject){
         const [text]=textRows(task?task.text!.replace(/[\r\n]/g," "):(note.done?"✓ ":"")+note.text,max,size,{maxLines:1});
         label(text,x+(task?31:13)*s,row+pitch/2-s,size/u,note.done?"muted":tint?"ink":"label",task?600:400,"left",max);
       }
-      if(shown<notes.length)label("另 "+(notes.length-shown)+" 条",x+9*s,y+40*s+shown*pitch,11*s/u,"muted",500,"left",cw-16*s);
+      if(shown<total)label("另 "+(total-shown)+" 条",x+9*s,y+40*s+shown*pitch,11*s/u,"muted",500,"left",cw-16*s);
     }
     cache.set(level,items);
     return items;

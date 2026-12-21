@@ -3,6 +3,7 @@ import {isImageAsset,objectAssetId} from "../core/document.ts";
 import {flowGroupOf} from "../core/flow-groups.ts";
 import type {MindStructureData} from "../core/mind-structure.ts";
 import {walkTopics} from "../core/topic-tree.ts";
+import {appointments} from "../features/calendar-notes.ts";
 import {ganttPlan} from "../features/gantt.ts";
 import {localToday} from "../features/gantt-chart.ts";
 import {completedTopicIds} from "../features/mindmap-completion.ts";
@@ -164,7 +165,7 @@ export function encodeBoardMarkdown(doc:BoardDocument,title:string,media?:Markdo
     for(const t of item.taskLinks??[])if(t.date)days.add(t.date);
     for(const [day,name] of Object.entries(item.holidays??{}))if(name)days.add(day);
     return ["### "+item.month,...[...days].sort().map(day=>{
-      const holiday=calendarHoliday(day,item),notes=[...(item.taskLinks??[]).filter(t=>t.date===day)
+      const holiday=calendarHoliday(day,item),notes=[...appointments(item,day)
         .map(t=>(t.progress===100?"✓ ":t.progress+"% ")+t.text),item.entries[day]].filter(Boolean).join("\n");
       return "- "+day+(holiday?" 【"+inline(holiday)+"】":"")+(notes?"  "+notes.split("\n").map(inline).join("、"):"");
     })].join("\n");

@@ -1,3 +1,4 @@
+import type {Rect} from "../core/geometry.ts";
 import type {GanttObject} from "../core/gantt.ts";
 import {calendarDay} from "../core/calendar-date.ts";
 import {branchColors,calendarTicks,tickGroups} from "../features/gantt-calendar.ts";
@@ -14,8 +15,28 @@ const paleBars=["#e2ebff","#d5f2ee","#eee6ff","#feebd9","#ffe2eb","#d8f2fc"];
 const dimBars=["#334870","#234d4e","#44385f","#57402f","#5e3448","#234961"];
 type Tone=readonly string[];
 
-export function ganttPrimitives(item:GanttObject,source?:GanttObject){
-  const {plan,width,height,sx,sy,axis,bars}=chartLayout(item,source?.tasks!==item.tasks?source:undefined);
+/** Build a sliding band of tasks for the canvas. The default call keeps every row for exports. */
+export function ganttLayout(item:GanttObject,source?:GanttObject){
+  const layout=chartLayout(item,source?.tasks!==item.tasks?source:undefined);
+  const {row,top}=ganttFrame,n=layout.plan.rows.length;
+  let full:Primitive[]|undefined,prior:{first:number;last:number;compact:boolean;items:Primitive[]}|undefined;
+  return (area?:Rect,zoom=Infinity)=>{
+    if(!area||n<=64)return full??=draw(item,source,layout,0,n,false);
+    const y=(world:number)=>((world-item.at.y)/layout.sy-top)/row;
+    // Include a guard row for separators and the date tooltip shown during a drag.
+    const first=Math.max(0,Math.floor((y(area.min.y)-2)/16)*16);
+    const last=Math.min(n,Math.ceil((y(area.max.y)+2)/16)*16);
+    const compact=zoom*row*layout.sy<3;
+    if(!compact&&first===0&&last===n)return full??=draw(item,source,layout,0,n,false);
+    if(prior&&prior.first===first&&prior.last===last&&prior.compact===compact)return prior.items;
+    const items=draw(item,source,layout,first,last,compact);
+    prior={first,last,compact,items};
+    return items;
+  };
+}
+
+function draw(item:GanttObject,source:GanttObject|undefined,layout:ReturnType<typeof chartLayout>,first:number,last:number,compact:boolean){
+  const {plan,width,height,sx,sy,axis,bars}=layout;
   const {top,row,left,footer,pad}=ganttFrame,right=width-pad,bottom=height-footer;
   const k=Math.min(sx,sy),out:Primitive[]=[];
   function controls(count:number){
@@ -78,9 +99,14 @@ export function ganttPrimitives(item:GanttObject,source?:GanttObject){
     line([[x,top],[x,bottom]],["#f28b3a","#f5a355"],1.3);
     box(x-2.5,top-2.5,5,5,["#f28b3a","#f5a355"],2.5);
   }
-  for(const [i,r] of plan.rows.entries()){
-    const y=yAt(i),branch=!!r.topic.childIds.length,done=r.progress===100,n=r.branch%branchColors.length;
+  for(let i=first;i<last;i++){
+    const r=plan.rows[i],y=yAt(i),branch=!!r.topic.childIds.length,done=r.progress===100,n=r.branch%branchColors.length;
     const color=[branchColors[n],darkBars[n]];
+    if(compact){
+      box(1,y-row/2,6,row,color);
+      box(14,y-5,Math.min(146,12*r.topic.text.length),10,done?green:muted);
+      continue;
+    }
     if(branch)box(1,y-row/2,left-1,row,heading);
     box(1,y-row/2+4,3,row-8,color,1);
     box(14,y-7,14,14,done?green:paper,3,done?green:["#a6b3c3","#65778f"]);
@@ -97,12 +123,13 @@ export function ganttPrimitives(item:GanttObject,source?:GanttObject){
     line([[1,y+row/2],[width-1,y+row/2]],light);
   }
   line([[left,56],[left,bottom]],border,1.2);
-  for(const [i,r] of plan.rows.entries()){
+  // A dependency can pass through this band even when both tasks are off screen.
+  if(!compact)for(const [i,r] of plan.rows.entries()){
     const b=bars[i];
     if(!b)continue;
     for(const id of r.topic.task?.predecessors??[]){
       const j=plan.byId.get(id)!.number-1,a=bars[j];
-      if(!a)continue;
+      if(!a||i<first&&j<first||i>=last&&j>=last)continue;
       const x=a.x+a.width,y=yAt(j),end=b.x,to=yAt(i),mid=y+Math.sign(i-j)*row/2;
       const color=r.conflicts.includes(id)?alert:["#94a4ba","#72839a"];
       const bend=Math.min(x+12,(x+end)/2);
@@ -111,11 +138,12 @@ export function ganttPrimitives(item:GanttObject,source?:GanttObject){
       line([[end-4,to-3],[end,to],[end-4,to+3]],color,1.4);
     }
   }
-  for(const [i,r] of plan.rows.entries()){
-    const bar=bars[i];
+  for(let i=first;i<last;i++){
+    const bar=bars[i],r=plan.rows[i];
     if(!bar)continue;
     const y=yAt(i),{x,width:w,milestone}=bar,n=r.branch%branchColors.length;
     const tone=[branchColors[n],darkBars[n]],fill=[paleBars[n],dimBars[n]],edge=r.conflicts.length?alert:tone;
+    if(compact){box(x,y-10,w,20,tone);continue;}
     if(milestone)box(x,y-8,16,16,tone,0,edge,"diamond");
     else if(r.summary){
       box(x,y-4,w,5,tone,2);box(x,y-2,4,8,tone,1);box(x+w-4,y-2,4,8,tone,1);

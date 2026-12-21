@@ -103,7 +103,7 @@ python -X utf8 $tool verify review.mgcanvas
 
 用 `inspect 文件 --kind taskLink` 或 `canvas_read` 的 `{"detail":"context","kind":"taskLink"}` 读回各处的 `id`、`key`、`host`、`linkId` 与当前任务值。独立的流程任务或日程可没有 `linkId`。脑图和甘特图的键是主题或任务 ID，流程节点用 `node`，日历用读回的日程键。选择未分组、可见且解锁的对象。不要直接改写 `taskLinks`。
 
-- `bind` 需 `targetId`、`targetKey` 和 `keep`，用 `source` 或 `target` 指定保留的一边。先核对已有绑定，避免改动其他关联。
+- `bind` 需 `targetId`、`targetKey` 和 `keep`，用 `source` 或 `target` 指定保留的一边。先核对已有绑定，避免改动其他关联。不能让分支通过关联的子任务循环汇总进度。遇到循环提示时，改选其他目标或先用 `detach` 解除一处。
 - `calendar` 需 `targetId` 与 ISO 日期 `day`，`gantt` 只需目标图 `targetId`，会新增任务行。
 - `complete` 需布尔值 `completed`，`false` 为重开。`detach` 解除一处并保留各处数据。更多例子见[技能指引](../skills/mg-canvas-diagrams/references/gantt.md#任务绑定)。
 

@@ -58,6 +58,36 @@ def check(board):
     expect(page.locator(".tl-layer>svg path")).to_have_count(3)
     expect(page.locator(".tl-layer>svg rect")).to_have_count(4)
     shot("connections")
+    # Edits made in this dialog determine the duration, including switching to a milestone.
+    badge("design", "node").click()
+    action("编辑任务")
+    start, end = dialog.get_by_label("开始日期"), dialog.get_by_label("结束日期")
+    end.fill("2026-12-20")
+    start.fill("2026-12-16")
+    expect(end).to_have_value("2026-12-21")
+    start.fill("9999-12-31")
+    expect(end).to_have_value("2026-12-21")
+    action("保存修改")
+    expect(dialog.locator("output")).to_contain_text("有效范围")
+    assert board.objects() == original
+    start.fill("2026-12-17")
+    expect(end).to_have_value("2026-12-22")
+    action("保存修改")
+    changed = board.objects()
+    for value in (changed["plan"]["topics"]["design"], changed["design"]["taskLinks"][0],
+                  changed["schedule"]["tasks"][2], changed["month"]["taskLinks"][1]):
+        assert (value["date"], value["endDate"]) == ("2026-12-17", "2026-12-22")
+    board.key("Control+z")
+    assert board.objects() == original
+    badge("design", "node").click()
+    action("编辑任务")
+    end.fill("")
+    start.fill("2026-12-16")
+    expect(end).to_have_value("")
+    action("保存修改")
+    assert "endDate" not in board.objects()["month"]["taskLinks"][1]
+    board.key("Control+z")
+    assert board.objects() == original
     tap(1205, 385)  # calendar checkbox
     check_values(100)
     board.key("Control+z")
@@ -250,29 +280,157 @@ def crowded(board):
     assert board.objects() == original
 
 
+def day_list(board):
+    """Unsaved blank lines must never shift the binding to a neighboring note."""
+    page = board.p
+    page.set_viewport_size(dict(width=1980, height=960))
+    source = json.loads((ROOT / "docs/fixtures/Task-Links.mgcanvas").read_text(encoding="utf-8"))
+    board.open(source)
+    page.locator("#desktop-theme-toggle").click()
+    board.frame()
+    page.mouse.click(*board.at((1218, 446)))
+    panel = page.locator("#calendar-editor")
+    panel.locator("[data-mode=write]").click()
+    panel.locator("textarea").fill("原有日记\n\n需要绑定这条\n保留资料")
+    panel.locator("[data-mode=list]").click()
+    panel.get_by_role("button", name="绑定日程 · 需要绑定这条").click()
+    dialog = page.locator("#task-connections")
+    dialog.get_by_label("搜索任务").fill("嘉宾邀请")
+    dialog.get_by_role("button", name="甘特图", exact=True).click()
+    dialog.locator(".tl-target").click()
+    expect(dialog.locator(".tl-choice").last).to_contain_text("需要绑定这条")
+    dialog.locator(".tl-choice").last.click()
+    dialog.get_by_role("button", name="确认绑定", exact=True).click()
+    board.frame()
+    result = board.objects()
+    day = "2026-12-15"
+    assert result["month"]["entries"][day] == "原有日记\n保留资料"
+    assert result["month"]["taskLinks"][-1]["text"] == result["schedule"]["tasks"][1]["text"] == "需要绑定这条"
+    board.key("Control+z")
+    assert board.objects()["month"]["entries"][day] == "原有日记\n需要绑定这条\n保留资料"
+
+    # Make sure adding, checking, searching and jumping between pages work with a crowded day.
+    month = next(o for o in source["objects"] if o["id"] == "month")
+    month["taskLinks"].extend(dict(key=f"check{i}", text=f"验收 {i}", date=day, progress=0) for i in range(120))
+    # Move the actual linked entry to the end and put its namesake on page one.
+    actual = month["taskLinks"].pop(1)
+    month["taskLinks"][4]["text"] = actual["text"]
+    month["taskLinks"].append(actual)
+    (QA / "Task-Links-121.mgcanvas").write_text(json.dumps(source, ensure_ascii=False, indent=2), encoding="utf-8")
+    board.open(source)
+    original = board.objects()
+    page.locator('[data-object="schedule"][data-key="design"] .tl-link').click()
+    dialog.get_by_title("定位到 日历").click()
+    days = panel.locator(".day-list")
+    expect(days.locator(".day-pagination")).to_contain_text("101–121")
+    located = days.locator(".day-task .day-subject:focus")
+    expect(located).to_contain_text("主视觉定稿")
+    expect(located).to_contain_text("林溪")
+    expect(located).to_be_in_viewport()
+    assert original == board.objects()
+    page.screenshot(path=QA / "locate-calendar.png")
+    days.get_by_text("上一页", exact=True).click()
+    days.get_by_text("上一页", exact=True).click()
+    expect(days.locator(".day-task")).to_have_count(50)
+    days.get_by_text("下一页", exact=True).click()
+    days.get_by_label("完成 · 验收 55", exact=True).check()
+    expect(days.get_by_label("完成 · 验收 55", exact=True)).to_be_checked()
+    expect(days.locator(".day-pagination")).to_contain_text("51–100")
+    days.get_by_text("下一页", exact=True).click()
+    expect(days.locator(".day-task")).to_have_count(21)
+    panel.locator("[data-mode=search]").click()
+    panel.get_by_label("搜索日程").fill("验收")
+    expect(panel.locator(".day-results button")).to_have_count(41)
+    panel.get_by_text("更多结果", exact=True).click()
+    expect(panel.locator(".day-results button")).to_have_count(81)
+    panel.locator("[data-mode=list]").click()
+    page.set_viewport_size(dict(width=390, height=820))
+    expect(panel.locator(".day-month .has-notes").filter(has_text="15")).to_have_count(1)
+    board.frame()
+    assert panel.evaluate("""d => [...d.querySelectorAll('.day-heading button, .day-month header button, .day-pagination button, [data-add-note]')].every(b => {
+          const r = b.getBoundingClientRect();
+          return b.contains(document.elementFromPoint(r.x+r.width/2, r.y+r.height/2));
+        })""")
+    days.get_by_text("上一页", exact=True).click()
+    page.screenshot(path=QA / "calendar-page.png")
+    panel.locator("[data-add-note]").click()
+    panel.get_by_label("单条日程").fill("追加记录")
+    panel.locator("[data-submit-note]").click()
+    expect(days.locator(".day-pagination")).to_contain_text("101–122")
+    expect(days.get_by_label("编辑 · 追加记录")).to_be_in_viewport()
+
+
+def pan(board):
+    """Measure a real pointer drag. Assert bounded handle churn, not machine-dependent frame times."""
+    page = board.p
+    page.set_viewport_size(dict(width=1650, height=930))
+    n = 2000
+    source = json.loads((ROOT / "docs/fixtures/Task-Links.mgcanvas").read_text(encoding="utf-8"))
+    chart = next(o for o in source["objects"] if o["kind"] == "gantt")
+    month = next(o for o in source["objects"] if o["kind"] == "calendar")
+    links = [dict(key=f"leaf{i}", group=f"g{i}") for i in range(n)]
+    date = "2026-12-15"
+    tasks = [dict(id=m["key"], text=f"任务{i}", date=date) for i, m in enumerate(links)]
+    chart.update(tasks=tasks, taskLinks=links, height=152+38*n, at=dict(x=100, y=0))
+    topics = [dict(id="root", text="验收任务")] + [dict(**t, parentId="root") for t in tasks]
+    plan = dict(kind="mindmap", origin=dict(x=-450, y=38*n//2), id="plan", layout="right", topics=topics, taskLinks=links)
+    entries = [dict(**m, text=t["text"], date=date, progress=0) for m, t in zip(links, tasks)]
+    month.update(taskLinks=entries, at=dict(x=-1400, y=38*n//2-330))
+    source["objects"] = [chart, plan, month]
+    (QA / "Task-Links-2000.mgcanvas").write_text(json.dumps(source, ensure_ascii=False), encoding="utf-8")
+    board.open(source)
+    page.locator("#zoom-reset").click()
+    page.wait_for_timeout(500)
+    badges = page.locator(".tl-badge")
+    before = badges.count()
+    assert 0 < before < 100 and page.locator(".tl-badge[data-object=plan]").count() > 0
+    page.evaluate("""() => {
+        window.modifications = 0;
+        const observer = new MutationObserver(list => window.modifications += list.length);
+        observer.observe(document.querySelector('.tl-handles'), {attributes:true, subtree:true, childList:true});
+    }""")
+    page.mouse.move(775, 500)
+    page.mouse.down(button="middle")
+    page.evaluate("""() => {
+        window.deltas = [];
+        let t = performance.now();
+        window.run = true;
+        function frame() {
+            const x = performance.now();
+            deltas.push(x-t);
+            t = x;
+            if (window.run) requestAnimationFrame(frame);
+        }
+        requestAnimationFrame(frame);
+    }""")
+    page.mouse.move(990, 560, steps=45)
+    page.mouse.up(button="middle")
+    result = page.evaluate("""() => {
+        window.run = false;
+        deltas.sort((a,b) => a-b);
+        const quantile = p => +deltas[Math.floor(deltas.length*p)].toFixed(2);
+        return {frames:deltas.length, medianMs:quantile(.5), p95Ms:quantile(.95), changes:window.modifications};
+    }""")
+    result.update(tasks=n, before=before, after=badges.count())
+    assert 0 < result["after"] < 100 and 0 < result["changes"] < 500, result
+    print("45-step pan", result)
+    (QA / "pan.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
+    page.screenshot(path=QA / "pan.png")
+
+
 if __name__ == "__main__":
     QA.mkdir(exist_ok=True, parents=True)
     with sync_playwright() as pw, pw.chromium.launch(channel="chrome", headless=True) as browser:
-        with helpers["desktop_context"](browser, ROOT / "dist/desktop") as context:
-            errors = []
-            context.on("weberror", lambda error: errors.append(str(error.error)))
-            board = helpers["desktop_page"](context)
-            try:
-                check(board)
-                assert not errors, errors
-            except Exception:
-                print(errors)
-                board.p.screenshot(path=QA / "failure.png")
-                raise
-            print("Task links passed", browser.version)
-        with helpers["desktop_context"](browser, ROOT / "dist/desktop") as context:
-            context.on("weberror", lambda error: errors.append(str(error.error)))
-            board = helpers["desktop_page"](context)
-            try:
-                crowded(board)
-                assert not errors, errors
-            except Exception:
-                print(errors)
-                board.p.screenshot(path=QA / "large-failure.png")
-                raise
-            print("1,285 topics, branch search, isolation, undo and canvas targeting passed", browser.version)
+        for case in (check, crowded, day_list, pan):
+            with helpers["desktop_context"](browser, ROOT / "dist/desktop") as context:
+                errors = []
+                context.on("weberror", lambda error: errors.append(str(error.error)))
+                board = helpers["desktop_page"](context)
+                try:
+                    case(board)
+                    assert not errors, errors
+                except Exception:
+                    print(errors)
+                    board.p.screenshot(path=QA / f"{case.__name__}-failure.png")
+                    raise
+                print("Task links passed", case.__name__, browser.version)

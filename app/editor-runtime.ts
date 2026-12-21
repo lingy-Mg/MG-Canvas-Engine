@@ -376,13 +376,14 @@ const taskLinks=taskOverlay(editor,viewport,canvas,lifetime.signal,(message,bad)
   activateSelectionTool();
   if(o.kind==="mindmap")mind.focus(o.id,ref.key,true);
   else editor.select(o.id);
-  if(o.kind==="calendar"){
-    const day=memberOf(o,ref.key)?.date;
-    if(day&&!day.startsWith(o.month))editor.commitEdit({label:"查看绑定日程",patches:[{op:"putObject",value:calendarMonth(o,day.slice(0,7))}]},editor.generation);
-  }
+  const day=o.kind==="calendar"?memberOf(o,ref.key)?.date:undefined;
+  if(o.kind==="calendar"&&day&&!day.startsWith(o.month))editor.commitEdit({label:"查看绑定日程",
+    patches:[{op:"putObject",value:calendarMonth(o,day.slice(0,7))}]},editor.generation);
   const bounds=o.kind==="mindmap"?topicBox(mind.displayMap(o),ref.key)?.box:taskLinks.rect(ref);
   if(bounds)revealCanvasBox(bounds);
   updateChrome();invalidate();
+  const current=editor.doc.objects[ref.id];
+  if(day&&current?.kind==="calendar"&&day.startsWith(current.month))dayEditor.locateTask(current,day,ref.key);
 },()=>{hoverPoint=undefined;updateChrome();invalidate();},map=>mind.displayMap(map));
 const dayEditor=calendarEditor(editor,required("calendar-editor"),canvas,lifetime.signal,
   ()=>{if(desktop)desktopEdited();else recovery?.changed();updateStatus();},
@@ -729,7 +730,7 @@ editor.confirmLostBindings=ids=>window.confirm("这次修改会使 "+ids.length+
     const item=editor.doc.objects[id];
     return (item?.kind==="shape"?item.label:item?.kind==="mindmap"?item.topics[item.rootId].text:"")||id;
   }).join("、")+"\n继续修改？可以撤销恢复。");
-editor.onTaskLinkError=message=>clipboardStatus(message,true);
+editor.onTaskLinkError=taskLinks.inspector.problem;
 editor.onHiddenEdit=()=>{savedHint="本次操作会修改隐藏图层，先显示相关图层即可继续。";updateStatus();};
 editor.onLockedEdit=()=>{savedHint="本次操作涉及锁定对象，请先选中并解锁。";updateStatus();};
 let storageRead:"checking"|"ready"|"failed"="checking";

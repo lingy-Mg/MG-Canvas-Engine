@@ -9,10 +9,9 @@ import {propertySection} from "./property-choices.ts";
 import {liveProperties} from "./property-draft.ts";
 import {propertyWidget} from "./property-view.ts";
 import {calendarHoliday,editHolidays} from "../features/calendar-holidays.ts";
-import {calendarNote,markNote,noteColors,noteLines,searchCalendar,transferNote,writeNote} from "../features/calendar-notes.ts";
+import {appointments,calendarNote,markNote,noteColors,noteLines,searchCalendar,transferNote,writeNote} from "../features/calendar-notes.ts";
 import type {TextDraft} from "../platform/workspace-store.ts";
 
-import {appointments} from "../features/task-linking.ts";
 import type {taskInspector} from "./task-inspector.ts";
 
 export function calendarProperties(editor:EditorSession,item:CalendarObject,enabled:()=>boolean){
@@ -78,7 +77,7 @@ export function calendarEditor(editor:EditorSession,panel:HTMLElement,canvas:HTM
     const left=view?.offsetLeft??0,top=view?.offsetTop??0;
     const bounds=canvas.getBoundingClientRect(),item=current();
     const right=Math.min(left+w,bounds.right);
-    const y=compact.matches?top+8:Math.max(top+8,bounds.top+12);
+    const y=Math.max(top+8,bounds.top+(compact.matches?8:12));
     panel.style.maxHeight=Math.max(110,top+h-y-10)+"px";
     let x=left+6;
     panel.style.width="";
@@ -199,7 +198,7 @@ export function calendarEditor(editor:EditorSession,panel:HTMLElement,canvas:HTM
     const item=apply(to,copy);
     if(!item)return;
     const rawIndex=line===undefined?undefined:day===to?noteLines(accepted).findIndex(row=>row.index===line):line;
-    show(item,to,rawIndex!==undefined||mode==="write"?"write":"list");
+    show(item,to,rawIndex!==undefined||mode==="write"?"write":"list",undefined,copy===undefined?0:"last");
     if(dirty)changed();
     if(rawIndex!==undefined){
       const lines=accepted.split("\n");
@@ -261,7 +260,10 @@ export function calendarEditor(editor:EditorSession,panel:HTMLElement,canvas:HTM
     const item=apply();
     if(!item)return;
     const result=editing===undefined?"已添加日程":previous.trim()?"已保存修改":"已删除日程";
-    show(item,day,"list");changed();
+    const adding=editing===undefined,scroll=list.scrollTop;
+    show(item,day,"list",undefined,adding?"last":pageStart);
+    list.scrollTop=adding?list.scrollHeight:scroll;
+    changed();
     if(again)editLine();
     if(history!==editor.history)confirmChange(day,result);
   }
@@ -312,27 +314,47 @@ export function calendarEditor(editor:EditorSession,panel:HTMLElement,canvas:HTM
     for(const {number,day} of grid.cells){
       const b=button(String(number),()=>select(day));
       if(number===1)b.style.gridColumnStart=String(grid.lead+1);
-      b.setAttribute("aria-label",shortDate(day)+(item.entries[day]?"，有日程":""));
+      const hasItems=!!item.entries[day]||appointments(item,day).length>0;
+      b.setAttribute("aria-label",shortDate(day)+(hasItems?"，有日程":""));
       b.setAttribute("aria-pressed",String(active===day));
       if(day===today)b.setAttribute("aria-current","date");
-      if(item.entries[day])b.classList.add("has-notes");
+      if(hasItems)b.classList.add("has-notes");
       month.append(b);
     }
   }
+  const pageSize=50;
+  const lastPage=(total:number)=>Math.max(0,Math.floor((total-1)/pageSize)*pageSize);
+  let pageStart=0;
   function renderList(){
     const rows=noteLines(accepted);
     list.replaceChildren();
     const o=current(),day=draft!.day;
     if(!o)return;
-    for(const task of appointments(o,day)){
+    const tasks=appointments(o,day),total=tasks.length+rows.length;
+    pageStart=Math.min(pageStart,lastPage(total));
+    if(total>pageSize){
+      const nav=document.createElement("nav"),range=document.createElement("span");
+      nav.className="day-pagination";nav.setAttribute("aria-label","日程分页");
+      const turn=(step:number)=>{pageStart+=step;renderList();list.scrollTop=0;};
+      const prev=button("上一页",()=>turn(-pageSize)),next=button("下一页",()=>turn(pageSize));
+      prev.disabled=!pageStart;next.disabled=pageStart+pageSize>=total;
+      range.textContent=(pageStart+1)+"–"+Math.min(total,pageStart+pageSize)+" / "+total;
+      nav.append(prev,range,next);list.append(nav);
+    }
+    for(const task of tasks.slice(pageStart,pageStart+pageSize)){
       const ref={id:o.id,key:task.key},row=document.createElement("div"),label=document.createElement("label");
       const check=document.createElement("input");
       check.type="checkbox";check.checked=task.progress===100;check.setAttribute("aria-label","完成 · "+task.text);
       label.append(check);
       check.onchange=()=>{
+        const scroll=list.scrollTop,start=pageStart;
         if(!finish()){check.checked=!check.checked;return;}
         links.toggle(ref);
-        const next=editor.doc.objects[o.id];if(next?.kind==="calendar")open(next,day);
+        const next=editor.doc.objects[o.id];
+        if(next?.kind==="calendar"){
+          show(next,day,"list",undefined,start);
+          list.scrollTop=scroll;
+        }
       };
       const name=button(task.text!,()=>{if(finish())links.overview(ref);});
       name.className="day-subject";
@@ -344,7 +366,7 @@ export function calendarEditor(editor:EditorSession,panel:HTMLElement,canvas:HTM
       const edit=button("编辑",()=>{if(finish())links.form(ref);});
       row.className="day-task";row.append(label,name,manage,edit);list.append(row);
     }
-    for(const {line,index} of rows){
+    for(const {line,index} of rows.slice(Math.max(0,pageStart-tasks.length),Math.max(0,pageStart+pageSize-tasks.length))){
       const row=document.createElement("div"),label=document.createElement("label");
       const check=document.createElement("input"),color=document.createElement("select");
       const note=calendarNote(line);
@@ -385,7 +407,11 @@ export function calendarEditor(editor:EditorSession,panel:HTMLElement,canvas:HTM
         chooseTarget(offsetCalendarDate(draft!.day,1)??offsetCalendarDate(draft!.day,-1)!);
       });
       edit.title="移动或复制到其他日期";edit.className="day-reschedule";
-      const link=button("绑定",()=>{if(finish())links.calendar(o.id,day,index);});
+      const link=button("绑定",()=>{
+        // Saving strips blank lines. Convert the draft's physical line to its saved ordinal first.
+        const saved=noteLines(accepted).findIndex(r=>r.index===index);
+        if(saved>=0&&finish())links.calendar(o.id,day,saved);
+      });
       link.setAttribute("aria-label","绑定日程 · "+note.text);link.className="day-link";
       row.className="day-note";row.append(label,text,swatch,edit,link);list.append(row);
     }
@@ -395,17 +421,13 @@ export function calendarEditor(editor:EditorSession,panel:HTMLElement,canvas:HTM
     const item=current();
     results.replaceChildren();
     if(!item||!draft)return;
-    for(const t of item.taskLinks??[]){
-      if(![t.text,t.date,t.owner].some(s=>s?.toLowerCase().includes(keyword.value.trim().toLowerCase())))continue;
-      const result=button(t.date+" · "+t.text,()=>{if(finish())links.overview({id:item.id,key:t.key});});
-      results.append(result);
-    }
     const matches=searchCalendar(item,keyword.value,draft.day,accepted);
     let hit=matches.next();
     function more(){
       for(let i=0;i<40&&!hit.done;i++){
-        const {date,line,index}=hit.value;
-        const b=button(line,()=>go(date,undefined,index)),stamp=document.createElement("small");
+        const {date,line,index,key}=hit.value;
+        const b=button(line,key?()=>{if(finish())links.overview({id:item.id,key});}:()=>go(date,undefined,index));
+        const stamp=document.createElement("small");
         stamp.textContent=date;b.prepend(stamp);results.append(b);
         hit=matches.next();
       }
@@ -440,8 +462,10 @@ export function calendarEditor(editor:EditorSession,panel:HTMLElement,canvas:HTM
     field.focus({preventScroll:true});
     if(leavingTransfer)refresh();
   }
-  function show(item:CalendarObject,day:string,view:Mode,restore?:TextDraft){
+  function show(item:CalendarObject,day:string,view:Mode,restore?:TextDraft,startPage:number|"last"=0){
+    list.scrollTop=0;
     const before=item.entries[day]??"";
+    pageStart=startPage==="last"?lastPage(appointments(item,day).length+noteLines(before).length):startPage;
     const beforeHoliday=calendarHoliday(day,item);
     draft={id:item.id,day,before,beforeHoliday,generation:editor.generation};
     lastChange=undefined;
@@ -532,7 +556,16 @@ export function calendarEditor(editor:EditorSession,panel:HTMLElement,canvas:HTM
   compact.addEventListener("change",()=>{if(draft){renderMonth();place();}},{signal});
   window.visualViewport?.addEventListener("resize",place,{signal});
   window.visualViewport?.addEventListener("scroll",place,{signal});
-  return {open,finish,guardTap,reset(){close();selected.clear();},
+  function locateTask(item:CalendarObject,day:string,key:string){
+    if(editor.isLocked(item.id)||editor.isHidden(item.id)||editor.groupAt(item.id)||!finish())return;
+    const index=appointments(item,day).findIndex(t=>t.key===key);
+    if(index<0||item!==editor.doc.objects[item.id])return;
+    show(item,day,"list",undefined,Math.floor(index/pageSize)*pageSize);
+    const subject=list.querySelectorAll<HTMLButtonElement>(".day-task .day-subject")[index-pageStart];
+    subject.focus({preventScroll:true});
+    subject.scrollIntoView({block:"center",inline:"nearest"});
+  }
+  return {open,finish,guardTap,locateTask,reset(){close();selected.clear();},
     drop(item:CalendarObject,day:string,index:number,to:string){
       if(!finish()||item!==editor.doc.objects[item.id])return;
       show(item,day,"list");moving=index;go(to,false);

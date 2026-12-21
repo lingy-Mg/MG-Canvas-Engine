@@ -43,7 +43,7 @@ import {registerMatrixPicks} from "./matrix-picks.ts";
 import type {MatrixLayout} from "../features/mindmap-matrix.ts";
 import {registerTimelinePicks} from "./timeline-picks.ts";
 import type {TimelineTrack} from "./timeline-picks.ts";
-import {ganttPrimitives} from "./gantt-layout.ts";
+import {ganttLayout} from "./gantt-layout.ts";
 import {compactSection,projectSection,type SectionOverview} from "./section-layout.ts";
 export { layoutMap } from "../features/mindmap-layout.ts";
 import type { Box, Camera, Point, Rect, ShapeKind } from "../core/geometry.ts";
@@ -65,7 +65,7 @@ export type ScenePick = Readonly<{ shape:ShapeKind; box:Box; radius?:number } | 
 type Pick=ScenePick;
 const outlineRadii=new WeakMap<Box,number>();
 export function outlineRadius(box:Box){return outlineRadii.get(box)??0;}
-export type DrawGroup = Readonly<{ id:Id; items:readonly Primitive[]; picks:readonly Pick[]; bounds:Bounds; table?:TableObject; calendar?:ReturnType<typeof calendarLayout>; filePreview?:Box; section?:SectionOverview; topicCount?:number; topicIds?:readonly Id[] }>;
+export type DrawGroup = Readonly<{ id:Id; items:readonly Primitive[]; picks:readonly Pick[]; bounds:Bounds; table?:TableObject; calendar?:ReturnType<typeof calendarLayout>; gantt?:ReturnType<typeof ganttLayout>; filePreview?:Box; section?:SectionOverview; topicCount?:number; topicIds?:readonly Id[] }>;
 export type Scene = readonly DrawGroup[];
 export function sectionsBehind(scene:Scene):Scene{
   if(!scene.some(group=>group.section))return scene;
@@ -399,8 +399,10 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
       continue;
     } else if (object.kind === "gantt") {
       const original=doc.objects[id];
-      for(const part of ganttPrimitives(object,original?.kind==="gantt"?original:undefined))items.push(part);
-      picks.push({box:object,shape:"rect"});bounds=boxBounds(object);
+      const gantt=ganttLayout(object,original?.kind==="gantt"?original:undefined);
+      const group:DrawGroup={id,gantt,bounds:boxBounds(object),picks:[{box:object,shape:"rect"}],get items(){return gantt();}};
+      groups.push(oriented?placeTopics(group,center(source),{rotation:source.rotation,scale:1},center(source)):group);
+      continue;
     } else if (object.kind === "table") {
       // Bounds and hit testing do not need cell text. Only materialize a complete
       // item list on demand, for example for SVG or full-board inspection.

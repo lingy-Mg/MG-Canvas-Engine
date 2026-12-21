@@ -1527,8 +1527,10 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
 #calendar-editor button:is([data-save],[data-move],[data-submit-note]):not(:disabled):hover{background:var(--brand-hover)}
 @media(max-width:720px){
   #calendar-editor{width:min(480px,calc(100vw - 12px));padding:10px 12px 12px}
-  #calendar-editor .day-heading{position:sticky;top:-10px;background:var(--surface);z-index:1}
-  #calendar-editor .day-footer{position:sticky;bottom:-12px;padding-bottom:6px;z-index:1;background:var(--surface)}
+  #calendar-editor .day-heading{position:sticky;top:-10px;background:var(--surface);z-index:2}
+  #calendar-editor .day-month:not([hidden])~.day-list{max-height:clamp(156px,100dvh - 640px,310px)}
+  .windows-workspace:has(#calendar-editor:not([hidden])) #toggle-mind-properties{display:none}
+  #calendar-editor .day-footer{position:sticky;bottom:-12px;padding-bottom:6px;z-index:2;background:var(--surface)}
 }
 @media(pointer:coarse){
   #calendar-editor :is(textarea,input:not([type=checkbox]),#calendar-holiday){font-size:16px}
@@ -3567,8 +3569,12 @@ input.desktop-file-name{width:280px;user-select:text;background:var(--surface);b
 }
 .tl-fields{display:grid;gap:12px;grid-template-columns:repeat(2,minmax(0,1fr));margin-top:12px}
 .tl-field{display:grid;gap:5px;color:var(--secondary);font-weight:600;min-width:0}
+#calendar-editor .day-pagination{display:flex;position:sticky;top:0;z-index:1;justify-content:space-between;align-items:center;
+  background:var(--surface);padding:4px 0;border-bottom:1px solid var(--line);color:var(--muted);font-size:12px}
 #calendar-editor .day-list .day-note{grid-template-columns:30px minmax(0,1fr) 32px auto auto}
 #calendar-editor .day-list .day-task{grid-template-columns:30px minmax(0,1fr) auto auto}
+#calendar-editor .day-list:has(.day-pagination){scroll-padding-block-start:52px}
+#calendar-editor .day-task:focus-within{background:var(--soft);border-radius:8px;box-shadow:inset 3px 0 var(--brand)}
 #calendar-editor .day-link{padding-inline:5px}
 #calendar-editor .day-bind{width:100%;margin:7px 0 2px}
 @media(max-width:480px){

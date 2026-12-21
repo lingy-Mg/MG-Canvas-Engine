@@ -1,10 +1,10 @@
 import {boxBounds,screenToWorld,worldToLocal,worldToScreen,localToWorld,type Box,type Point} from "../core/geometry.ts";
-import type {MindMap} from "../core/document.ts";
+import type {BoardObject,MindMap} from "../core/document.ts";
 import {flowKey,memberOf,taskHost,taskValue,type TaskPoint} from "../core/task-links.ts";
 import {calendarTaskBox} from "../scene/calendar-layout.ts";
 import {calendarCell,calendarHit} from "../features/calendar.ts";
 import {chartLayout,ganttFrame} from "../features/gantt-geometry.ts";
-import {topicAt,topicBox} from "../features/mindmap-layout.ts";
+import {layoutMap,topicAt,topicBox} from "../features/mindmap-layout.ts";
 import {linkedPoints,type Destination} from "../features/task-linking.ts";
 import type {EditorSession} from "../session/editor.ts";
 import {taskPick} from "./task-pick.ts";
@@ -27,6 +27,9 @@ export function taskOverlay(editor:EditorSession,viewport:HTMLElement,canvas:HTM
   const tag=element("div","tl-tag");
   layer.append(wires,handles,glow,hint,tag);viewport.append(layer);glow.hidden=hint.hidden=tag.hidden=true;
   const badges=new Map<string,HTMLDivElement>();
+  const badgeSources=new WeakMap<HTMLDivElement,BoardObject>();
+  const maps=new WeakMap<MindMap,{rows:ReturnType<typeof layoutMap>;boxes:{ref:TaskPoint;box:Box}[]}>();
+  let pan={x:0,y:0};
   let drag:Drag|undefined,hover:TaskPoint|undefined,lastDoc:typeof editor.doc|undefined;
   let charts:string[]=[],hasCalendar=false,linked:string[]=[],holding=false;
   const locked=(id:string)=>editor.isLocked(id)||editor.isHidden(id)||!!editor.groupAt(id);
@@ -116,36 +119,45 @@ export function taskOverlay(editor:EditorSession,viewport:HTMLElement,canvas:HTM
     if(pick.active){pick.update();return;}
     if(editor.doc.schemaVersion<11&&!selected&&!badges.size)return;
     refresh();
-    handles.hidden=hide||!!drag?.moved;
-    if(handles.hidden)return;
+    const hidden=hide||!!drag?.moved;
+    if(handles.hidden!==hidden)handles.hidden=hidden;
+    if(hidden)return;
     const keep=new Set<string>(),w=canvas.clientWidth,h=canvas.clientHeight;
-    function place(ref:TaskPoint){
+    // Move the overlay in one operation during a pan, keeping coordinates near the viewport.
+    const {offset}=editor.camera;
+    if(!badges.size||Math.abs(offset.x-pan.x)>4096||Math.abs(offset.y-pan.y)>4096)pan=offset;
+    const dx=Math.round(offset.x-pan.x),dy=Math.round(offset.y-pan.y);
+    handles.style.transform="translate("+dx+"px,"+dy+"px)";
+    function place(ref:TaskPoint,known?:Box){
       const o=editor.doc.objects[ref.id],chart=o.kind==="gantt";
       const key=ref.id+"/"+ref.key;
       if(keep.has(key)||locked(ref.id))return;
-      const box=rect(ref);if(!box)return;
+      const box=known??rect(ref);if(!box)return;
       const b=screen(box),leaf=o.kind==="mindmap"&&!o.topics[ref.key].childIds.length;
       const left=o.kind==="mindmap"&&box.at.x<o.origin.x;
       const x=chart?b.x-14:leaf?(left?b.x-36:b.x+b.w+36):b.x+b.w-14;
       const y=chart||leaf?b.y+b.h/2:o.kind==="mindmap"?b.y-9:b.y;
       if(x<0||x>w||y<0||y>h||b.h<18)return;
-      const linked=!!memberOf(o,ref.key)?.group,value=taskValue(o,ref.key);
-      if(!value)return;
       const div=badges.get(key)??badge(ref,chart);
-      badges.set(key,div);keep.add(key);
-      div.classList.toggle("is-linked",linked);
-      div.classList.toggle("is-row",chart);
-      const link=div.lastElementChild as HTMLButtonElement;
-      link.setAttribute("aria-label","绑定任务 · "+value.text);
-      if(!chart){
-        const toggle=div.firstElementChild as HTMLButtonElement;
-        toggle.hidden=!memberOf(o,ref.key);
-        toggle.textContent=value.progress===100?"✓":value.progress?value.progress+"%":"";
-        toggle.title=value.progress===100?"重新打开":"标记完成";
-        toggle.setAttribute("aria-label",toggle.title+" · "+value.text);
-        toggle.setAttribute("aria-pressed",String(value.progress===100));
+      if(badgeSources.get(div)!==o){
+        const linked=!!memberOf(o,ref.key)?.group,value=taskValue(o,ref.key);
+        if(!value){div.remove();return;}
+        badgeSources.set(div,o);
+        div.classList.toggle("is-linked",linked);
+        div.classList.toggle("is-row",chart);
+        const link=div.lastElementChild as HTMLButtonElement;
+        link.setAttribute("aria-label","绑定任务 · "+value.text);
+        if(!chart){
+          const toggle=div.firstElementChild as HTMLButtonElement;
+          toggle.hidden=!memberOf(o,ref.key);
+          toggle.textContent=value.progress===100?"✓":value.progress?value.progress+"%":"";
+          toggle.title=value.progress===100?"重新打开":"标记完成";
+          toggle.setAttribute("aria-label",toggle.title+" · "+value.text);
+          toggle.setAttribute("aria-pressed",String(value.progress===100));
+        }
       }
-      div.style.transform="translate("+Math.round(x)+"px,"+Math.round(y)+"px) translate(-50%,-50%)";
+      badges.set(key,div);keep.add(key);
+      div.style.transform="translate("+Math.round(x-offset.x+pan.x)+"px,"+Math.round(y-offset.y+pan.y)+"px) translate(-50%,-50%)";
     }
     const chosen=editor.selectedIds.length===1?editor.doc.objects[editor.selection??""]:undefined;
     function rows(id:string,all:boolean){
@@ -164,7 +176,24 @@ export function taskOverlay(editor:EditorSession,viewport:HTMLElement,canvas:HTM
     if(editor.doc.schemaVersion===13&&editor.camera.zoom>=.38)for(const id of linked){
       const o=editor.doc.objects[id];
       if(o.kind==="gantt"){if(o!==chosen)rows(id,false);}
-      else if(o.kind!=="calendar")for(const {key} of o.taskLinks!)place({id,key});
+      else if(o.kind==="mindmap"){
+        if(locked(id))continue;
+        const map=displayMap(o),rows=layoutMap(map);
+        let cache=maps.get(map);
+        if(cache?.rows!==rows){
+          cache={rows,boxes:[]};
+          for(const {key} of o.taskLinks!){
+            const box=topicBox(map,key,rows)?.box;
+            if(box)cache.boxes.push({ref:{id,key},box});
+          }
+          maps.set(map,cache);
+        }
+        const min=screenToWorld({x:-80,y:-40},editor.camera),max=screenToWorld({x:w+80,y:h+40},editor.camera);
+        for(const {ref,box} of cache.boxes){
+          if(!box.rotation&&(box.at.x>max.x||box.at.y>max.y||box.at.x+box.width<min.x||box.at.y+box.height<min.y))continue;
+          place(ref,box);
+        }
+      }else if(o.kind!=="calendar")for(const {key} of o.taskLinks!)place({id,key});
     }
     if(selected)place(selected);
     if(chosen?.kind==="gantt")rows(chosen.id,true);
@@ -245,7 +274,10 @@ export function taskOverlay(editor:EditorSession,viewport:HTMLElement,canvas:HTM
     else inspector.connect(d.ref,drop.to);
     return true;
   }
-  const reset=()=>{pick.cancel();cancel();inspector.dialog.close();};
+  const reset=()=>{
+    pick.cancel();cancel();inspector.dialog.close();
+    handles.replaceChildren();badges.clear();lastDoc=undefined;
+  };
   window.addEventListener("blur",cancel,{signal});
   window.addEventListener("keydown",e=>{if(e.key==="Escape"&&drag)cancel();},{signal,capture:true});
   signal.addEventListener("abort",()=>layer.remove(),{once:true});

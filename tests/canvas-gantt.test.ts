@@ -27,6 +27,29 @@ const current=(e:EditorSession)=>e.doc.objects.schedule as GanttObject;
 const edit=(e:EditorSession,a:ChartAction)=>commitChart(e,current(e),e.generation,a);
 const empty:BoardDocument={id:"board",schemaVersion:1,theme:"paper",assets:{},order:[],objects:{}};
 
+test("large canvas charts cull offscreen rows without cutting crossing dependencies or changing exports",()=>{
+  const n=1000;
+  const tasks=Array.from({length:n},(_,i)=>({id:"t"+i,text:"第"+i+"项",date:i?"2026-12-24":"2026-12-10",
+    ...(i===n-1?{predecessors:["t0"]}:{})}));
+  const large={...chart,at:{x:0,y:0},height:152+n*38,tasks};
+  const doc:BoardDocument={...empty,schemaVersion:13,order:["schedule"],objects:{schedule:large}};
+  assertDocument(doc);
+  const start=108+500*38,area={min:{x:0,y:start},max:{x:1000,y:start+400}};
+  const group=buildScene(doc)[0],visible=group.gantt!(area,1);
+  assert(visible.length<900);
+  assert(visible.some(p=>p.kind==="text"&&p.text==="第505项"));
+  assert(!visible.some(p=>p.kind==="text"&&p.text==="第0项"));
+  assert(visible.some(p=>p.kind==="path"&&p.color==="#94a4ba"&&p.points[0].y<area.min.y&&p.points.at(-1)!.y>area.max.y));
+  assert.equal(group.gantt!(area,1),visible);
+  const small=group.gantt!({min:area.min,max:{x:1000,y:large.height}},.03);
+  assert(!small.some(p=>p.kind==="text"&&p.text==="第505项"));
+  assert(group.items.some(p=>p.kind==="text"&&p.text==="第0项"));
+  assert(group.items.some(p=>p.kind==="text"&&p.text==="第999项"));
+  const rotated=buildScene({...doc,objects:{schedule:{...large,rotation:.35}}})[0];
+  assert(rotated.gantt!(area,1).some(p=>p.kind==="text"&&p.text==="第505项"));
+  assert(rotated.items.some(p=>p.kind==="text"&&p.text==="第999项"));
+});
+
 test("canvas Gantt is a single selectable object with its own hierarchy, progress and attached endpoint",()=>{
   assert.equal(doc.schemaVersion,13);
   assert(!Object.values(doc.objects).some(o=>o.kind==="mindmap"));

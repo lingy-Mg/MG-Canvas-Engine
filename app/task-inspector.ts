@@ -1,3 +1,4 @@
+import {MIN_CALENDAR_DATE,MAX_CALENDAR_DATE,validDateRange} from "../core/calendar-date.ts";
 import type {PickRequest} from "./task-pick.ts";
 import {taskTrail,taskTree} from "../features/task-finder.ts";
 import type {BoardObject} from "../core/document.ts";
@@ -63,15 +64,23 @@ export function taskInspector(editor:EditorSession,viewport:HTMLElement,signal:A
     dialog.classList.remove("tl-finding");
     title.textContent=label;body.replaceChildren();body.scrollTop=0;foot.replaceChildren();warning.textContent="";
   }
+  let failure="";
+  function problem(text:string){
+    failure=text;
+    if(dialog.open)warning.textContent=text;else inform(text,true);
+  }
   function commit(make:()=>Transaction,success:string){
+    failure="";
     try{
       if(dialog.open&&(snapshot!==editor.doc||generation!==editor.generation))throw new Error("画板已变化，请关闭后重新选择");
       const t=make();
-      if(!editor.commitEdit(t,editor.generation))throw new Error("未更新，请检查任务是否已锁定、隐藏或内容相同");
+      if(!editor.commitEdit(t,editor.generation)){
+        if(!failure)problem("未更新，请检查任务是否已锁定、隐藏或内容相同");
+        return false;
+      }
       dialog.close();inform(success);return true;
     }catch(e){
-      const text=e instanceof Error?e.message:String(e);
-      if(dialog.open)warning.textContent=text;else inform(text,true);
+      problem(e instanceof Error?e.message:String(e));
       return false;
     }
   }
@@ -129,12 +138,24 @@ export function taskInspector(editor:EditorSession,viewport:HTMLElement,signal:A
         date=input("开始日期",v.date??"","date"),end=input("结束日期",v.endDate??"","date");
     progress.min="0";progress.max="100";owner.maxLength=64;name.maxLength=2000;
     progress.disabled=[ref,...linkedPoints(snapshot,ref)].some(p=>taskBranch(snapshot.objects[p.id],p.key));
-    date.onchange=()=>{if(date.value)try{end.value=atDay(v,date.value).endDate??"";}catch{end.value="";}};
+    date.min=end.min=MIN_CALENDAR_DATE;date.max=end.max=MAX_CALENDAR_DATE;
+    let previous=date.value,overflow=false;
+    date.onchange=()=>{
+      warning.textContent="";overflow=false;
+      if(date.value&&end.value&&previous&&validDateRange(previous,end.value)){
+        try{end.value=atDay({...v,date:previous,endDate:end.value},date.value).endDate!;}
+        catch{overflow=true;warning.textContent="结束日期超出范围，请调整开始日或结束日";return;}
+      }
+      previous=date.value;
+    };
+    end.onchange=()=>{previous=date.value;overflow=false;warning.textContent="";};
     grid.append(field("负责人",owner),field(progress.disabled?"进度 · 由子任务汇总":"进度 %",progress),field("开始日期",date),field("结束日期",end));
     body.append(field("任务名称",name),grid,element("p","tl-help","结束日期留空表示里程碑。修改会同时保存到所有关联位置。"));
-    foot.append(button("返回",()=>overview(ref)),button("保存修改",()=>commit(()=>reviseTask(snapshot,ref,{
-      text:name.value.trim(),owner:owner.value.trim()||undefined,progress:progress.valueAsNumber,
-      date:date.value||undefined,endDate:end.value||undefined}),"任务已更新"),"tl-primary"));
+    foot.append(button("返回",()=>overview(ref)),button("保存修改",()=>commit(()=>{
+      if(overflow||date.validity.badInput||end.validity.badInput)throw new Error("请检查开始日与结束日是否完整且在有效范围内");
+      return reviseTask(snapshot,ref,{text:name.value.trim(),owner:owner.value.trim()||undefined,progress:progress.valueAsNumber,
+        date:date.value||undefined,endDate:end.value||undefined});
+    },"任务已更新"),"tl-primary"));
     name.focus();name.select();
   }
   function compare(from:TaskPoint,to:Extract<Destination,{kind:"existing"|"note"}>){
@@ -259,7 +280,7 @@ export function taskInspector(editor:EditorSession,viewport:HTMLElement,signal:A
         }
         for(const key of candidates(o)){
           const value=taskValue(o,key);
-          if(!value||!available({id,key})||query&&!terms.every(t=>[value.text,value.owner,value.date,taskLabel(o)].some(s=>s?.toLowerCase().includes(t))))continue;
+          if(!value||!available({id,key})||query&&!terms.every(t=>[value.text,value.owner,value.date,value.endDate,taskLabel(o)].some(s=>s?.toLowerCase().includes(t))))continue;
           targets.push({id,key});
         }
       }
@@ -299,5 +320,5 @@ export function taskInspector(editor:EditorSession,viewport:HTMLElement,signal:A
     render();foot.append(button(ref?"返回":"取消",()=>ref?overview(ref):dialog.close()));search.focus();
   }
   dialog.addEventListener("keydown",event=>event.stopPropagation());
-  return {overview,form,compare,connect,move,toggle,picker,dialog,calendar:(id:string,day:string,index?:number)=>picker(undefined,{id,day,index})};
+  return {overview,form,compare,connect,move,toggle,picker,dialog,problem,calendar:(id:string,day:string,index?:number)=>picker(undefined,{id,day,index})};
 }
