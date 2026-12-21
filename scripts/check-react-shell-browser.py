@@ -239,7 +239,7 @@ def check_compact(page, entry, screenshots):
     expect(toggle).to_have_attribute("aria-expanded", "true")
     expect(page.locator("#tool-shapes")).to_be_focused()
     for id in ("tool-shapes", "tool-connect", "tool-mind", "tool-document",
-               "tool-sticky", "tool-table", "tool-path", "tool-ink", "tool-image"):
+               "tool-sticky", "tool-table", "tool-gantt", "tool-path", "tool-ink", "tool-image"):
         assert hit_test(page.locator("#" + id)), id
     if screenshots:
         page.screenshot(path=screenshots / "workbench-400x420-tools.png")

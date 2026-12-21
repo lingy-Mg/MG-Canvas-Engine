@@ -1,4 +1,4 @@
-import type {Id,Topic} from "./document.ts";
+import type {Id} from "./document.ts";
 import {isId} from "./id.ts";
 
 /** 0% is implicit and 100% uses the existing completion flag. */
@@ -17,7 +17,8 @@ export function validTask(value:unknown):value is TopicTask{
 }
 
 /** In dependency order, independent of outline order. Missing edges and cycles fail closed. */
-export function taskOrder(topics:Readonly<Record<Id,Topic>>):Id[]|undefined{
+export type DependencyNode=Readonly<{id:Id;task?:Pick<TopicTask,"predecessors">}>;
+export function taskOrder(topics:Readonly<Record<Id,DependencyNode>>):Id[]|undefined{
   const followers=new Map<Id,Id[]>(),pending=new Map<Id,number>(),order:Id[]=[];
   for(const topic of Object.values(topics)){
     const ids=topic.task?.predecessors;

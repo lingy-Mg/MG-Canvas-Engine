@@ -67,6 +67,7 @@ Windows 磁盘路径可用 `cargo test --release --offline --locked --manifest-p
 | `connector` | 写 `from`、`to`。纯 ID 分别使用东侧出口和西侧入口。自选端口写 `{"kind":"anchor","objectId":"request","portId":"south"}`，自由端写 `{"kind":"free","point":{"x":0,"y":0}}`。默认直角路由 `orthogonal`、末端箭头 `end` 和空拐点列表。说明文字写入 `label`，手动拐点写入 `waypoints`。 |
 | `mindmap` | 写 `origin` 和 `topics` 数组。根主题写 `id` 和 `text`，子主题增加 `parentId`。同一父主题下的顺序由数组顺序决定。主题可直接带 `collapsed`、`side`、`appearance` 和 `date`。`date` 是 `YYYY-MM-DD` 格式的日历日期。脑图的 `layout` 默认 `balanced`。 |
 | `text` | 写 `at` 和 `text`。默认宽高 `240 × 24`、字号 16、左对齐。可直接写其他尺寸和文字样式。 |
+| `gantt` | 独立甘特图，写 `at`、`width`、`height`、`title` 和有序的 `tasks` 数组。[示例](fixtures/Canvas-Gantt.mgcanvas) |
 | `table` | 写 `at` 和等宽的二维 `cells`。普通单元格直接写字符串，单独设置样式时用 `{"text":"待办","style":{"fontWeight":700}}`。默认宽高 `288 × 96`。 |
 | `section` | 写 `at`、`width`、`height`。宽高最小为 `96 × 80`，各自最大为 `1000000`。`title` 为单行标题，最多 120 个 UTF-16 代码单元，默认「未命名区域」。`description` 默认为空，最多 400 个 UTF-16 代码单元。`color` 可写 `slate`、`blue`、`teal`、`amber` 或 `violet`，默认 `blue`。 |
 | `image` | 写 `at`、`assetId`、`width` 和 `height`。图片的 `shadow:false` 等属性直接写在对象上。 |
@@ -105,7 +106,19 @@ node scripts/mgcanvas.mjs export --file readable.mgcanvas --format legacy --out 
 
 时间轴主题用 `date` 表示里程碑或任务起点，选填 `endDate` 表示结束日期，两者均为 `YYYY-MM-DD`。结束日期必须有起点且不得早于起点，工期包含首尾两天。可编辑格式直接写在主题上，兼容 JSON 分别存放在 `topicDates` 和 `topicEndDates`，按脑图 ID 和主题 ID 索引。只有 `date` 的旧工程仍按里程碑打开。旧版软件可能忽略结束日期或不识别新结构选项。[可编辑示例](fixtures/Timeline-Launch.mgcanvas)
 
-甘特图是脑图的另一种视图，沿用主题层级、`date`、`endDate` 和完成状态。新增可选的非空 `task` 对象。可编辑格式和 ZIP 文档直接保存该字段，旧式 JSON 通过顶层 `topicTasks[脑图ID][主题ID]` 保存，工程与文档版本保持不变。旧程序可能忽略扩展表，或拒绝含新字段的工程。需要交给旧版时，请保留原件。[甘特图示例](fixtures/Gantt-Opening.mgcanvas)
+### 独立甘特图
+
+含独立 `gantt` 的文档使用 `schemaVersion:9`，混合分组和锁定的 `baseVersion` 同为 9。移除最后一张甘特图后，文档按剩余内容确定版本。易读工程外层仍为版本 3，桌面 ZIP 和旧式 JSON 均可保存。浏览器手动保存使用独立的甘特图副本。旧版软件可能拒绝此对象，请保留原件。
+
+标题为非空单行，最多 160 个 UTF-16 代码单元。每图至多 5000 项任务。任务有本图唯一的 `id` 和非空 `text`（最多 2000 个 UTF-16 代码单元），子任务以 `parentId` 指向前面的父任务，各分支按深度优先顺序连续排列。允许没有任务的空图。
+
+- `date` 和 `endDate` 格式为 YYYY-MM-DD。只写起点表示里程碑，写起止两天表示含首尾的工期，都不写表示未排期。
+- `owner` 为 1 到 64 个 UTF-16 代码单元的单行名称。`progress` 为 0 至 100 的整数，缺省为 0。分支按叶子任务汇总。`predecessors` 是 1 到 100 个不同的本图任务 ID，不能自引、成环或引用缺失任务。
+- 可选 `range` 是日历栏的首末日期数组。拖动首尾任务时保留原刻度，排期超出范围时自动适配。任务与画板其他对象的 ID 空间独立，复制整图会保留内部关系。
+
+### 脑图甘特图视图
+
+脑图的甘特图视图沿用主题层级、`date`、`endDate` 和完成状态。新增可选的非空 `task` 对象。可编辑格式和 ZIP 文档直接保存该字段，旧式 JSON 通过顶层 `topicTasks[脑图ID][主题ID]` 保存，工程与文档版本保持不变。旧程序可能忽略扩展表，或拒绝含新字段的工程。需要交给旧版时，请保留原件。[甘特图示例](fixtures/Gantt-Opening.mgcanvas)
 
 | 字段 | 约束 |
 | --- | --- |

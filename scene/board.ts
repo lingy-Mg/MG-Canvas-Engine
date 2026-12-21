@@ -39,6 +39,7 @@ import {registerMatrixPicks} from "./matrix-picks.ts";
 import type {MatrixLayout} from "../features/mindmap-matrix.ts";
 import {registerTimelinePicks} from "./timeline-picks.ts";
 import type {TimelineTrack} from "./timeline-picks.ts";
+import {ganttPrimitives} from "./gantt-layout.ts";
 import {compactSection,projectSection,type SectionOverview} from "./section-layout.ts";
 export { layoutMap } from "../features/mindmap-layout.ts";
 import type { Box, Camera, Point, Rect, ShapeKind } from "../core/geometry.ts";
@@ -46,7 +47,7 @@ import type { BoardDocument, BoardObject, Id, ImageAsset, MindMap, ShapeObject, 
 
 export type Bounds = Rect;
 type Underline="joined"|"left"|"right";
-export type Primitive = Readonly<{topicAlpha?:number}>&(
+export type Primitive = Readonly<{topicAlpha?:number;editorOnly?:true}>&(
   | Readonly<{kind:"cardText";box:CardObject;layout:CardLayout}>
   | Readonly<{kind:"tableGrid";box:Box;rowEdges:readonly number[];columnEdges:readonly number[];backgrounds:readonly {box:Box;color:string}[]}>
   | Readonly<{ kind:"box"; box:Box; shape:ShapeKind; radius:number; fill:string; darkFill?:string; stroke:string; darkStroke?:string; strokeWidth?:number; darkStrokeWidth?:number; underline?:Underline; decoration?:true }>
@@ -177,7 +178,7 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
     if(!source)continue;
     // Lay out cells and file controls once in their own axes. Preserve the
     // local geometry for rendering, and expose projected bounds for queries.
-    const oriented=(source.kind==="table"||source.kind==="attachment")&&source.rotation!==0;
+    const oriented=(source.kind==="table"||source.kind==="gantt"||source.kind==="attachment")&&source.rotation!==0;
     const object=oriented?{...source,rotation:0}:source;
     const items: Primitive[] = [], picks: Pick[] = [];
     let bounds: Bounds|undefined;
@@ -355,6 +356,10 @@ export function projectGeometry(doc:BoardDocument,preview?:Preview,ids?:readonly
         topicGeometry.set(local,{id,theme:object.theme,skin:object.skin,colors:object.branchColors,group});groups.push(placeTopics(group,object.origin,object.boardTransform));
       }
       continue;
+    } else if (object.kind === "gantt") {
+      const original=doc.objects[id];
+      for(const part of ganttPrimitives(object,original?.kind==="gantt"?original:undefined))items.push(part);
+      picks.push({box:object,shape:"rect"});bounds=boxBounds(object);
     } else if (object.kind === "table") {
       items.push(...tablePrimitives(object));
       picks.push({box:object,shape:"rect"});bounds=boxBounds(object);

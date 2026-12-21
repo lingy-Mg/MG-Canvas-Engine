@@ -1,6 +1,7 @@
 import {useEffect,useLayoutEffect,useMemo,useRef,useState} from "react";
 import {calendarDay,MAX_CALENDAR_DATE,MIN_CALENDAR_DATE} from "../../core/calendar-date.ts";
-import type {MindMap} from "../../core/document.ts";
+import {localToday} from "../../features/gantt-chart.ts";
+import type {GanttSource} from "../../features/gantt.ts";
 import {ganttFilters,ganttPlan,resolveDependencies,visibleGanttRows,type GanttAction,type GanttFilter,type GanttRow} from "../../features/gantt.ts";
 import {ganttScales,type GanttScale} from "../../features/gantt-calendar.ts";
 import {ganttCsv,ganttSvg} from "../../platform/gantt-export.ts";
@@ -10,21 +11,20 @@ import {GanttTaskDialog,type EditTarget} from "./GanttTaskDialog.tsx";
 import {HeaderGlyph} from "./GlyphLibrary.tsx";
 
 export type GanttView={
-  map:MindMap;generation:symbol;initial?:string;locked:boolean;canUndo:boolean;canRedo:boolean;
-  locate:(id:string)=>boolean;close:()=>void;history:(redo:boolean)=>void;commit:(map:MindMap,action:GanttAction)=>string;
+  map:GanttSource;resolve?:boolean;generation:symbol;initial?:string;locked:boolean;canUndo:boolean;canRedo:boolean;
+  locate:(id:string)=>boolean;close:()=>void;history:(redo:boolean)=>void;commit:(map:GanttSource,action:GanttAction)=>string;
   save:()=>Promise<string>;project:()=>Promise<string>;download:(format:"svg"|"csv",content:string)=>Promise<string|null>;
 };
 
 export function GanttDialog(){
-  const view=useView(useWorkspace().gantt);
-  return <dialog id="mind-gantt-dialog" className="workspace-dialog gantt-dialog" aria-labelledby="gantt-heading">
+  const ui=useWorkspace(),view=useView(ui.gantt),task=useView(ui.chartTask);
+  return <>
+    <input id="gantt-cell-editor" spellCheck={false} hidden/>
+    {task&&<GanttTaskDialog {...task}/>}
+    <dialog id="mind-gantt-dialog" className="workspace-dialog gantt-dialog" aria-labelledby="gantt-heading">
     {view&&<Gantt view={view}/>}
-  </dialog>;
-}
-
-function localToday(){
-  const now=new Date();
-  return new Date(now.getTime()-now.getTimezoneOffset()*60000).toISOString().slice(0,10);
+    </dialog>
+  </>;
 }
 
 function Gantt({view}:{view:GanttView}){
@@ -36,7 +36,7 @@ function Gantt({view}:{view:GanttView}){
   const [filter,setFilter]=useState<GanttFilter>("全部任务"),[query,setQuery]=useState("");
   const [focus,setFocus]=useState<{day:number;id?:string}>({day:calendarDay(plan.first||today)!,id:view.initial});
   const [task,setTask]=useState<EditTarget>(),[message,setMessage]=useState(""),[busy,setBusy]=useState(false);
-  const [resolving,setResolving]=useState(false);
+  const [resolving,setResolving]=useState(!!view.resolve);
   const search=useRef<HTMLInputElement>(null),container=useRef<HTMLDivElement>(null);
   // Removing a preview or a filtered-out row can leave focus on the inert document body.
   useLayoutEffect(()=>{
@@ -97,7 +97,7 @@ function Gantt({view}:{view:GanttView}){
     finally{setBusy(false);}
   }
   function history(redo:boolean){setResolving(false);setMessage("");view.history(redo);}
-  const title=map.topics[map.rootId].text||"未命名项目";
+  const title=plan.title||"未命名项目";
   return <div className="gantt" ref={container} onKeyDown={e=>{
     if(e.nativeEvent.isComposing||e.keyCode===229||task||e.altKey)return;
     const input=e.target instanceof HTMLInputElement||e.target instanceof HTMLTextAreaElement;
@@ -145,7 +145,7 @@ function Gantt({view}:{view:GanttView}){
       </div>
     </header>
     <div className="gantt-tools">
-      <button className="gantt-add" disabled={locked} onClick={()=>setTask({id:map.rootId,add:true})}><HeaderGlyph name="plus"/>新增任务</button>
+      <button className="gantt-add" disabled={locked} onClick={()=>setTask({id:plan.rootId,add:true})}><HeaderGlyph name="plus"/>新增任务</button>
       <label className="gantt-search"><HeaderGlyph name="search"/><input type="search" placeholder="任务、负责人或日期" aria-label="搜索任务" ref={search}
         value={query} onChange={e=>setQuery(e.target.value)}/></label>
       <select aria-label="筛选任务" value={filter} onChange={e=>setFilter(e.target.value as GanttFilter)}>
@@ -174,7 +174,7 @@ function Gantt({view}:{view:GanttView}){
     {resolving&&changes&&<div className="gantt-resolve">
       {typeof changes==="string"?changes:changes.size?<div>
         <strong>将顺延 {changes.size} 项，保留原工期。已完成和缺少日期的任务保持原样。</strong>
-        {[...changes].map(([id,dates])=><span key={id}>{map.topics[id].text}　{map.topics[id].date} → {dates.date}{dates.endDate?" 至 "+dates.endDate:""}</span>)}
+        {[...changes].map(([id,dates])=><span key={id}>{plan.topics[id].text}　{plan.topics[id].date} → {dates.date}{dates.endDate?" 至 "+dates.endDate:""}</span>)}
       </div>:"没有可顺延的未完成任务。"}
       <button onClick={()=>setResolving(false)}>取消</button>
       {typeof changes!=="string"&&changes.size>0&&<button className="gantt-add" onClick={()=>apply({kind:"resolve"})}>确认顺延</button>}
@@ -183,10 +183,10 @@ function Gantt({view}:{view:GanttView}){
     <footer className="gantt-footer">
       <span>{rows.length} / {plan.rows.length} 行</span>
       <span className="gantt-legend"><i/>任务 <b/>里程碑 <em/>汇总</span>
-      <output role="status">{message||(locked?"当前脑图为只读":selected?
+      <output role="status">{message||(locked?"当前项目为只读":selected?
         [selected.topic.text,selected.topic.task?.owner,selected.start,selected.finish!==selected.start&&selected.finish,selected.status,selected.progress+"%"].filter(Boolean).join(" · "):
         "点击名称编辑，拖动任务条改期，拖动两端调整工期")}</output>
-      {selected&&!locked&&<button className="gantt-locate" onClick={()=>{
+      {map.kind==="mindmap"&&selected&&!locked&&<button className="gantt-locate" onClick={()=>{
         if(!view.locate(selected.topic.id))setMessage("任务当前无法定位。");
       }}>定位到脑图</button>}
     </footer>

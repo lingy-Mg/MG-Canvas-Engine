@@ -3,6 +3,8 @@ import {isImageAsset,objectAssetId} from "../core/document.ts";
 import {flowGroupOf} from "../core/flow-groups.ts";
 import type {MindStructureData} from "../core/mind-structure.ts";
 import {walkTopics} from "../core/topic-tree.ts";
+import {ganttPlan} from "../features/gantt.ts";
+import {localToday} from "../features/gantt-chart.ts";
 import {completedTopicIds} from "../features/mindmap-completion.ts";
 import {escapeMarkdownLine} from "../features/mindmap-markdown.ts";
 import {normalizeBreaks} from "../features/text-layout.ts";
@@ -73,6 +75,7 @@ function flowSection(doc:BoardDocument,shapes:readonly ShapeObject[],links:reado
         case "section":return "区域框「"+inline(item.title||DEFAULT_SECTION_TITLE)+"」";
         case "connector":return "连线「"+inline(item.label||item.id)+"」";
         case "image":return "图片「"+inline(item.id)+"」";
+        case "gantt":return "甘特图「"+inline(item.title)+"」";
         case "table":return "表格「"+inline(item.id)+"」";
         case "path":return "路径「"+inline(item.id)+"」";
         case "ink":return "笔迹「"+inline(item.id)+"」";
@@ -153,6 +156,16 @@ export function encodeBoardMarkdown(doc:BoardDocument,title:string,media?:Markdo
     if(item.kind!=="shape"||!item.content)return [];
     if(item.content.kind==="sticky")return ["### 便签\n\n"+(plainMarkdown(item.label)||"（空白）")];
     return ["### Markdown 文档\n\n"+(item.label.trim()?quoteMarkdown(item.label):"（空白）")];
+  }));
+  section("甘特图",positioned.filter(item=>item.kind==="gantt").map(chart=>{
+    const plan=ganttPlan(chart,localToday());
+    return ["### "+inline(chart.title),"","| 任务 | 负责人 | 开始 | 结束 | 进度 | 前置任务 |","| --- | --- | --- | --- | --- | --- |",
+      ...plan.rows.map(row=>{
+        const {topic,start,finish,progress,depth}=row;
+        const previous=topic.task?.predecessors?.map(id=>inline(plan.topics[id].text)).join("、")??"";
+        return "| "+"　".repeat(Math.min(depth,12))+inline(topic.text)+" | "+inline(topic.task?.owner??"")+" | "+
+          (start??"")+" | "+(row.summary?finish:topic.endDate??(start?"里程碑":""))+" | "+progress+"% | "+previous+" |";
+      })].join("\n");
   }));
   section("表格",positioned.filter(item=>item.kind==="table").map(({cells})=>{
     const [header,...body]=cells.map(row=>"| "+row.map(cell=>inline(cell.text)).join(" | ")+" |");

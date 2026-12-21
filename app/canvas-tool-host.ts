@@ -33,6 +33,7 @@ function title(item:BoardObject):string{
     case "shape":case "connector":return item.label;
     case "text":return item.text;
     case "mindmap":return item.topics[item.rootId].text;
+    case "gantt":return item.title;
     case "table":return item.cells[0]?.[0]?.text??"";
     case "section":return item.title.trim()||DEFAULT_SECTION_TITLE;
     case "image":return item.assetId;
@@ -81,7 +82,7 @@ function read(h:Hooks,args:Args,live:Live){
     }
     return {...status,blockingReasons:live.blockers(),...page};
   }
-  if(args.kind==="topic"||args.kind==="cell"||args.kind==="group")reject("INVALID","Use detail:context to read topics, cells or groups");
+  if(args.kind==="topic"||args.kind==="ganttTask"||args.kind==="cell"||args.kind==="group")reject("INVALID","Use detail:context to read topics, Gantt tasks, cells or groups");
   pool??=doc.order;
   if(args.ids!==undefined)for(const id of pool)if(!objectById(doc,id))reject("NOT_FOUND","Unknown object ID: "+id);
   view??=viewport(h);

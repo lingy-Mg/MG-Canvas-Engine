@@ -71,6 +71,9 @@ test("every advertised disk example runs against its prerequisite objects and su
   const map=await apply(["mindmap","addTopic",{...details.addTopic.example,newId:"prep",text:"准备"},
     "moveTopic","topic","setBranchSide","setTopicCompletion","setMapLayout","resolveTopicDependencies"]);
   await apply(["deleteTopic"],map);
+  await apply([{op:"create",value:{id:"schedule",kind:"gantt",title:"交付安排",at:{x:0,y:0},width:1040,height:228,rotation:0,
+    tasks:[{id:"shelves",text:"书架制作与进场"},{id:"check",text:"验收",date:"2026-12-26",predecessors:["shelves"]}]}},
+    "ganttTask","resolveGanttDependencies"]);
   await apply(["flowchart"]);
   await apply([{op:"create",value:shapePreset("process",{x:0,y:0},"start")},"addDownstream","arrange","layoutFlow"]);
   await apply([{op:"create",value:{id:"table",kind:"table",at:{x:0,y:0},width:300,height:60,rotation:0,

@@ -28,7 +28,7 @@ function short(s:string,n:number){
 
 /** Render the entire outline, not just virtualized rows. Use a bounded time axis for long schedules. */
 export function ganttSvg(plan:GanttPlan){
-  const {map,rows,first,last,today}=plan,title=map.topics[map.rootId].text;
+  const {title,rows,first,last,today}=plan;
   const start=calendarDay(first||today)!,end=calendarDay(last||today)!,days=end-start+1;
   const chart=Math.min(3200,Math.max(920,days*32)),zoom=Math.min(44,chart/days);
   const axis={start,end,zoom,width:chart};

@@ -29,7 +29,7 @@
 
 | 手头有什么 | 可以怎么用 |
 | --- | --- |
-| 一份项目计划 | 选中脑图，点上方「甘特图」。拖任务条改期，跟踪进度，按前置任务顺延冲突排期。[试用开馆计划](docs/fixtures/Gantt-Opening.mgcanvas?raw=true) · [甘特图操作](docs/Editing.md#甘特图) |
+| 一份项目计划 | 点工具栏「甘特图」直接放到画布。点单元格编辑，拖任务条改期，按依赖顺延。已有脑图也可切换到甘特图视图。[试用开馆计划](docs/fixtures/Canvas-Gantt.mgcanvas?raw=true) · [甘特图操作](docs/Editing.md#甘特图) |
 | 一份会议提纲 | 从 Markdown、OPML 或 Word（`.docx`）导入脑图。用「大纲」逐条编辑，切回「脑图」查看自动排好的分支。 |
 | 几张参考图和零散笔记 | 把图片、便签、Markdown 文档和表格放在一起，用压感笔圈出重点，也可以把脑图主题直接连到流程节点。 |
 | 一张要分享的画板 | 导出整板 PNG 或可缩放的[只读 HTML](docs/Editing.md#导出画板为-html)，或将整板复制为 Markdown 粘贴到文档或 AI 对话。把 `.mgcanvas` 工程发给对方，连同内嵌图片和可下载附件一起交接。 |

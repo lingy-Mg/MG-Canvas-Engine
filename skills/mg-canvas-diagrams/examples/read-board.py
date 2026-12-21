@@ -103,6 +103,8 @@ def overview(objects, maps, show_ids):
             if len(branches) > 6:
                 labels.append(f"另 {len(branches) - 6} 支")
             yield "- " + short(topics[root]["text"]) + suffix + ((" · " + " / ".join(labels)) if labels else "")
+        elif item["kind"] == "gantt":
+            yield "- 甘特图 · " + short(item["title"]) + suffix + f" · {len(item['tasks'])} 行"
         elif item["kind"] == "section":
             yield "- 区域 · " + short(item.get("title", "未命名区域")) + suffix
     # Older free-form boards often draw headings as text rather than section objects.

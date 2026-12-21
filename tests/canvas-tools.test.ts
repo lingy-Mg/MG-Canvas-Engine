@@ -177,6 +177,18 @@ test("live grouped topic and cell edits expose the parent, clear dates and notes
   b.editor.undo();assert.deepEqual(b.editor.doc,before);
 });
 
+test("live charts can be created without maps, inspected by task, patched and rescheduled in one undo",async()=>{
+  const b=board(),edit=(id:string,ops:unknown[],error?:string)=>b.call("canvas_edit",batch(b.revision(),id,ops),error);
+  await edit("new-gantt",[{op:"create",value:{id:"delivery",kind:"gantt",title:"项目进度",at:{x:20,y:10},width:1080,height:228,rotation:0,
+    tasks:[{id:"prepare",text:"准备",date:"2027-01-02"},{id:"run",text:"发布",date:"2027-01-03",predecessors:["prepare"]}]}}]);
+  const before=b.editor.doc,patch={op:"ganttTask",id:"delivery",taskId:"prepare",fields:{progress:50,endDate:"2027-01-04"}};
+  await edit("bad-gantt",[patch,{...patch,fields:{predecessors:["run"]}}],"INVALID");assert.equal(b.editor.doc,before);
+  await edit("shift-gantt",[patch,{op:"resolveGanttDependencies",id:"delivery",preview:false}]);
+  const rows=(await b.call("canvas_read",{detail:"context",kind:"ganttTask",ids:["delivery"]})).entries as Record<string,unknown>[];
+  assert.equal(rows[0].progress,50);assert.equal(rows[1].date,"2027-01-05");
+  b.editor.undo();assert.deepEqual(b.editor.doc,before);
+});
+
 test("Gantt task data is visible in context, validated in batches, and cleared separately from dates",async()=>{
   const b=board(),edit=(id:string,ops:unknown[],error?:string)=>b.call("canvas_edit",batch(b.revision(),id,ops),error);
   const topic=(topicId:string,task:unknown)=>({op:"topic",id:"plan",topicId,fields:{task}});

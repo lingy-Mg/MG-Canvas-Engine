@@ -12,6 +12,7 @@ export {isId} from "./id.ts";
 import {MAX_CARD_TEXT,validCardStyle} from "./card.ts";
 import type {CardStyle} from "./card.ts";
 import {validCellStyle,validTableCells,validTableWeights} from "./table.ts";
+import {validGanttRange,validGanttTasks,validGanttTitle,type GanttObject} from "./gantt.ts";
 import type {TableObject} from "./table.ts";
 import type {TextFace,TextPaint,TextWeight} from "./text-style.ts";
 import {SECTION_COLORS,SECTION_DESCRIPTION_LIMIT,SECTION_MAX_SIZE,SECTION_MIN,SECTION_TITLE_LIMIT} from "./section.ts";
@@ -102,11 +103,11 @@ export type CubicHandles=Readonly<{out:Point;in:Point}>;
 export type VectorPath = Readonly<{kind:"path";id:Id;at:Point;vertices:readonly Point[];closed:boolean;stroke:string;strokeWidth:number;fill?:string;curves?:Readonly<Record<string,CubicHandles>>}>;
 export const MAX_PATH_VERTICES=4096, MAX_BOARD_PATH_VERTICES=200_000, MAX_PATH_STROKE=64;
 export const MAX_BOARD_INK_SAMPLES = 200_000;
-export type BoardObject = ShapeObject | TextObject | ImageObject | AttachmentObject | Connector | MindMap | InkObject | VectorPath | TableObject | SectionObject;
+export type BoardObject = ShapeObject | TextObject | ImageObject | AttachmentObject | Connector | MindMap | InkObject | VectorPath | TableObject | GanttObject | SectionObject;
 export function objectAssetId(item:BoardObject|undefined):Id|undefined{
   return item?.kind==="shape"||item?.kind==="image"||item?.kind==="attachment"?item.assetId:undefined;
 }
-export const DOCUMENT_SCHEMA_VERSIONS=[1,2,3,4,5,6,7,8] as const;
+export const DOCUMENT_SCHEMA_VERSIONS=[1,2,3,4,5,6,7,8,9] as const;
 export type ObjectVersion=Exclude<typeof DOCUMENT_SCHEMA_VERSIONS[number],5|8>;
 export type GroupMembers=Readonly<Record<Id,readonly Id[]>>;
 export type FlowGroups=Readonly<{baseVersion:ObjectVersion;members:GroupMembers}>;
@@ -120,8 +121,9 @@ export type BoardDocument = Readonly<{
 export function contentVersion(objects:Iterable<BoardObject>):ObjectVersion{
   let version:ObjectVersion=1;
   for(const item of objects){
-    if(item.kind==="section")return 7;
-    if(item.kind==="table")version=6;
+    if(item.kind==="gantt")return 9;
+    if(item.kind==="section")version=7;
+    else if(item.kind==="table"&&version<6)version=6;
     else if(item.kind==="path"&&version<6){if(item.curves)version=4;else if(version<3)version=3;}
     else if(item.kind==="ink"&&version===1)version=2;
   }
@@ -136,7 +138,7 @@ export function organization(base:ObjectVersion,objects:BoardDocument["objects"]
   const grouped=members&&Object.keys(members).length>0;
   const extended=Boolean(locks?.length)||grouped&&Object.values(members).some(row=>
     !Array.isArray(row)||row.some(id=>!isId(id)||objects[id]?.kind!=="shape"));
-  return {schemaVersion:extended?8 as const:schemaForContent(base,Boolean(grouped)),
+  return {schemaVersion:base===9?9 as const:extended?8 as const:schemaForContent(base,Boolean(grouped)),
     ...(grouped?{flowGroups:{baseVersion:base,members}}:{}),
     ...(locks?.length?{layerLocks:{baseVersion:base,ids:locks}}:{})};
 }
@@ -324,7 +326,7 @@ export function validateOrganization(input:RecordValue,base:ObjectVersion,add:Ad
       }
     }
   }
-  if(extended!==(schemaVersion===8))add("schemaVersion","混合分组、嵌套分组和工程锁定使用版本 8");
+  if(base!==9&&extended!==(schemaVersion===8))add("schemaVersion","混合分组、嵌套分组和工程锁定使用版本 8");
 }
 function validateStructure(input: unknown): readonly ValidationIssue[] {
   const errors: ValidationIssue[] = [];
@@ -332,7 +334,7 @@ function validateStructure(input: unknown): readonly ValidationIssue[] {
   if (!isRecord(input)) return [{ path: "$", message: "expected document object" }];
   if (!inList(input.schemaVersion,DOCUMENT_SCHEMA_VERSIONS)) return [{ path: "schemaVersion", message: "unsupported format version" }];
   if (!isId(input.id)) add("id", "invalid id");
-  if (!allowedKeys(input, ["schemaVersion", "id", "theme", "objects", "assets", "order",...(input.schemaVersion>=5?["flowGroups"]:[]),...(input.schemaVersion===8?["layerLocks"]:[])])) add("$", "unexpected document fields");
+  if (!allowedKeys(input, ["schemaVersion", "id", "theme", "objects", "assets", "order",...(input.schemaVersion>=5?["flowGroups"]:[]),...(input.schemaVersion>=8?["layerLocks"]:[])])) add("$", "unexpected document fields");
   if (typeof input.theme !== "string") add("theme", "expected theme token");
   if (!isRecord(input.objects) || !isRecord(input.assets) || !Array.isArray(input.order)) {
     add("$", "expected objects, assets and order collections");
@@ -358,7 +360,7 @@ function validateStructure(input: unknown): readonly ValidationIssue[] {
       add("assets." + key, "invalid asset metadata");
     }
   }
-  let inkSamples=0,pathVertices=0,hasCurves=false,hasTable=false,hasSection=false;
+  let inkSamples=0,pathVertices=0,hasCurves=false,hasTable=false,hasSection=false,hasGantt=false;
   for (const [id, obj] of Object.entries(objects)) {
     const path = "objects." + id;
     if (!ordered.has(id)) add(path, "object absent from order");
@@ -373,6 +375,12 @@ function validateStructure(input: unknown): readonly ValidationIssue[] {
           ("heightMode" in obj && obj.heightMode!=="fixed") || ("background" in obj && !isHexPaint(obj.background)) ||
           ("colorMode" in obj && !inList(obj.colorMode,["auto","custom"])) || ("fontFamily" in obj && !inList(obj.fontFamily,textFamilies)) ||
           ("fontWeight" in obj && !isTextWeight(obj.fontWeight)) || ("italic" in obj && typeof obj.italic!=="boolean")) add(path,"invalid text object");
+    } else if (obj.kind === "gantt") {
+      reportUnknownFields(obj,["kind","id","at","width","height","rotation","title","tasks","range"],path,add);
+      hasGantt=true;
+      if(input.schemaVersion!==9||!isBox(obj)||!validGanttTitle(obj.title)||!validGanttTasks(obj.tasks)||
+        "range" in obj&&!validGanttRange(obj.range))
+        add(path,"甘特图标题、日期、任务层级、依赖或文档版本无效");
     } else if (obj.kind === "table") {
       reportUnknownFields(obj,["kind","id","at","width","height","rotation","cells","style","rowWeights","columnWeights"],path,add);
       hasTable=true;
@@ -421,7 +429,8 @@ function validateStructure(input: unknown): readonly ValidationIssue[] {
   }
   if(input.schemaVersion===6&&!hasTable)add("schemaVersion","版本 6 需要包含表格");
   if(input.schemaVersion===7&&!hasSection)add("schemaVersion","版本 7 需要包含区域框");
-  if(input.schemaVersion>=5)validateOrganization(input,hasSection?7:hasTable?6:hasCurves?4:pathVertices?3:inkSamples?2:1,add);
+  if(input.schemaVersion===9&&!hasGantt)add("schemaVersion","版本 9 需要包含甘特图");
+  if(input.schemaVersion>=5)validateOrganization(input,hasGantt?9:hasSection?7:hasTable?6:hasCurves?4:pathVertices?3:inkSamples?2:1,add);
   if(input.schemaVersion===4&&!hasCurves)add("schemaVersion","版本 4 必须含有三次贝塞尔段");
   if(input.schemaVersion===3&&pathVertices===0)add("schemaVersion","version 3 requires a vector path");
   if(pathVertices>MAX_BOARD_PATH_VERTICES)add("objects","path vertex budget exceeded");

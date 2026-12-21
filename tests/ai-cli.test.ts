@@ -30,6 +30,24 @@ function run(args:string[],expected=0,input?:object) {
 const update=(label:string)=>({op:"update",id:"flow-submit",fields:{label}});
 const topic=(text:string)=>({op:"topic",id:"mind-booking",topicId:"topic-root",fields:{text}});
 const batch=(revision:string,operations:unknown[],operationId="first")=>({baseRevision:revision,operationId,operations});
+test("disk edits a standalone chart by local task ID, previews the cascade and keeps failed batches atomic",t=>{
+  const file=join(temp(t),"schedule.mgcanvas"),apply=["apply","--file",file,"--batch","-"];
+  writeFileSync(file,fixture("Canvas-Gantt"));
+  const context=run(["context","--file",file,"--kind","ganttTask","--query","书架"]);
+  assert.equal(context.entries[0].taskId,"shelves");
+  const shift={op:"resolveGanttDependencies",id:"schedule"};
+  const move={op:"ganttTask",id:"schedule",taskId:"shelves",fields:{date:"2026-12-21",endDate:"2026-12-27"}};
+  const updated=run(apply,0,batch(context.revision,[move])),before=readFileSync(file);
+  const preview=run(apply,0,batch(updated.revision,[{...shift,preview:true}],"preview"));
+  assert(!preview.changed);assert.equal(preview.results[0].count,4);
+  run(apply,2,batch(updated.revision,[{...shift,preview:false},{...move,fields:{predecessors:["stock"]}}],"invalid"));
+  assert.deepEqual(readFileSync(file),before);
+  const saved=run(apply,0,batch(updated.revision,[{...shift,preview:false}],"confirm"));
+  assert(saved.changed);assert.deepEqual(saved.results[0].changes,preview.results[0].changes);
+  const chart=decodeProject(readFileSync(file,"utf8")).document.objects.schedule;
+  assert(chart.kind==="gantt"&&chart.tasks.find(t=>t.id==="open")!.date==="2027-01-05");
+});
+
 test("disk Gantt dependency preview is read-only and confirmed shifts share UI rules and preserve encoding",t=>{
   const file=join(temp(t),"opening.mgcanvas"),apply=["apply","--file",file,"--batch","-"];
   writeFileSync(file,fixture("Gantt-Opening"));

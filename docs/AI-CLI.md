@@ -40,14 +40,27 @@ python -X utf8 $tool verify review.mgcanvas
 | --- | --- |
 | 添加网址便签、无底色文字或公式文档 | `card` 指定 `id, kind, x, y, text`。便签用 `sticky`，需要无底色再加 `fill:"transparent"`。文档用 `markdown`。两者均存为原生矩形，正文在 `label`，回执给出实际宽高。 |
 | 设置主题日期与备注 | `topic.fields.date` 用 YYYY-MM-DD，可同时设不早于起点的 `endDate`。用 `endDate:null` 改为里程碑，`date:null` 清除起止日期。`note` 是非空纯文本，`note:null` 清除备注。按 ID 取整图可读到备注全文。 |
-| 设置甘特图任务 | `topic.fields.task` 整体替换负责人、部分进度和前置 ID。例 `{"op":"topic","id":"opening","topicId":"shelves","fields":{"task":{"owner":"周然","progress":35,"predecessors":["approve"]}}}`。用 `task:null` 移除这些信息，日期与完成状态保留。[字段约束](Project-Format.md) · [示例工程](fixtures/Gantt-Opening.mgcanvas) |
+| 设置脑图甘特图任务 | `topic.fields.task` 整体替换负责人、部分进度和前置 ID。例 `{"op":"topic","id":"opening","topicId":"shelves","fields":{"task":{"owner":"周然","progress":35,"predecessors":["approve"]}}}`。用 `task:null` 移除这些信息，日期与完成状态保留。[字段约束](Project-Format.md) · [示例工程](fixtures/Gantt-Opening.mgcanvas) |
 | 完成或重开分支 | `setTopicCompletion` 指定脑图 `id`、主题 `topicId` 和布尔值 `completed`，范围含折叠后代。根主题会影响整张脑图。用 `inspect --kind topic` 或 `canvas_read` 的 `detail:"context",kind:"topic"` 查看汇总后的完成状态、日期及备注标记。 |
 
 工作台默认显示 LaTeX 源文，在「设置 → 创作与输入 → LaTeX 公式」开启排版并勾选扩展包。实时 MCP 沿用当前窗口的设置。磁盘批次和独立 CLI 的 PNG 渲染沿用基础命令和 `ams`，不会读取工作台偏好。需要其他扩展的排版效果时，在开启相应扩展的工作台导出。
 
 ### 修改已有画板
 
-磁盘与实时 MCP 使用同一套任务字段，读取 `inspect --kind topic` 或 `canvas_read` 的 `detail:"context",kind:"topic"` 获取 `task`。完成和重开会清除叶子的部分进度。修改日期不会自动移动后续任务。甘特图 SVG 和 CSV 导出为界面操作。
+**画布上的独立甘特图** 可通过 `create` 插入，无需先创建脑图。磁盘批次和实时 MCP 共用以下操作。[查看画布工程](fixtures/Canvas-Gantt.mgcanvas) · [任务格式](Project-Format.md#独立甘特图)
+
+```json
+[
+  {"op":"create","value":{"id":"schedule","kind":"gantt","at":{"x":0,"y":0},"width":1040,"height":228,"rotation":0,"title":"交付计划","tasks":[
+    {"id":"work","text":"制作","date":"2026-12-20","endDate":"2026-12-24","owner":"周然","progress":35},
+    {"id":"check","text":"验收","date":"2026-12-25","predecessors":["work"]}
+  ]}}
+]
+```
+
+用 `inspect 文件 --kind ganttTask` 或 `canvas_read` 的 `detail:"context",kind:"ganttTask"` 取得 `id`、`taskId`、进度、日期和冲突。用 `{"op":"ganttTask","id":"schedule","taskId":"work","fields":{"endDate":"2026-12-26","progress":55}}` 修改指定行。可选字段可用 `null` 清除。单独提交 `{"op":"resolveGanttDependencies","id":"schedule","preview":true}` 查看顺延，再用相同修订和新操作 ID 将 `preview` 改为 `false` 确认。回执包含总数和最多 100 条变动。增删行先回读完整对象，用 `update` 整体替换 `tasks`，调整图高并清理失效的前置引用。分组成员提供直接父组 `group`。
+
+**脑图甘特图视图** 的磁盘与实时 MCP 使用同一套任务字段，读取 `inspect --kind topic` 或 `canvas_read` 的 `detail:"context",kind:"topic"` 获取 `task`。完成和重开会清除叶子的部分进度。修改日期不会自动移动后续任务。甘特图 SVG 和 CSV 导出为界面操作。
 
 磁盘 `apply` 和实时 `canvas_edit` 都能按依赖顺延。先单独提交 `[{"op":"resolveTopicDependencies","id":"opening","preview":true}]` 看整图预览。确认后在相同修订下换新操作 ID 提交 `preview:false`。布尔字段 `preview` 必填，只控制本项操作，同一批次中先前的编辑会参与计算并照常提交。工期含首尾，未完成且有日期的后项最早从已排期前置全部结束的次日开始。折叠分支参与计算，缺日期的前置不约束起点。回执 `count` 为顺延总数，`changes` 最多列出前 100 个主题的 `topicId`、`before` 和 `after`。若 `truncated` 为真，提交后分页回读完整结果。
 

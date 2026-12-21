@@ -213,6 +213,10 @@ export function ToolDock({phoneMenus=false}:{phoneMenus?:boolean}){
           <HeaderGlyph name="table"/>
           <span>表格</span>
         </Control>
+        <Control as="button" id="tool-gantt" className="tool" type="button" title="放置甘特图" aria-pressed="false">
+          <HeaderGlyph name="gantt"/>
+          <span>甘特图</span>
+        </Control>
         <Control as="button" id="tool-section" className="tool" type="button" title="绘制区域框" aria-pressed="false">
           <HeaderGlyph name="section"/>
           <span>区域框</span>

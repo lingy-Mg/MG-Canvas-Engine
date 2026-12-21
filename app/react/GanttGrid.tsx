@@ -21,7 +21,7 @@ const shortDate=(value:string)=>value.slice(5).replace("-","/");
 const name=(row:GanttRow)=>row.topic.text||"未命名任务";
 function tooltip(row:GanttRow,plan:GanttPlan){
   const dates=row.start?row.start+(row.finish!==row.start?" 至 "+row.finish:""):"";
-  const list=(ids:readonly string[])=>ids.map(id=>plan.map.topics[id].text).join("、");
+  const list=(ids:readonly string[])=>ids.map(id=>plan.topics[id].text).join("、");
   return [name(row),row.topic.task?.owner,dates,row.status,row.progress+"%",
     row.topic.task?.predecessors&&"前置 "+list(row.topic.task.predecessors),
     row.conflicts.length?"日期冲突 "+list(row.conflicts):"",row.waiting.length?"待补日期 "+list(row.waiting):""].filter(Boolean).join(" · ");

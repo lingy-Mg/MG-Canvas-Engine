@@ -1,16 +1,17 @@
 import {useLayoutEffect,useRef,useState} from "react";
 import {calendarDay,MAX_CALENDAR_DATE,MIN_CALENDAR_DATE,offsetCalendarDate,validDateRange} from "../../core/calendar-date.ts";
+import {GANTT_TEXT_LIMIT} from "../../core/gantt.ts";
 import {MAX_OWNER_LENGTH,MAX_PREDECESSORS} from "../../core/topic-task.ts";
 import type {GanttAction,GanttPlan} from "../../features/gantt.ts";
 import {durationDays} from "../../features/mindmap-schedule.ts";
 import {MAX_TOPIC_LENGTH} from "../../features/plain-text.ts";
 
 export type EditTarget={id:string;add?:boolean;date?:string};
-type Props={plan:GanttPlan;target:EditTarget;close:()=>void;commit:(action:GanttAction)=>void};
+export type GanttTaskProps={plan:GanttPlan;target:EditTarget;close:()=>void;commit:(action:GanttAction)=>void};
 
-export function GanttTaskDialog({plan,target,close,commit}:Props){
+export function GanttTaskDialog({plan,target,close,commit}:GanttTaskProps){
   const original=useRef(plan);
-  const {id,add}=target,{map}=original.current,topic=add?undefined:map.topics[id],row=!add?original.current.byId.get(id):undefined;
+  const {id,add}=target,{map,rootId,topics}=original.current,topic=add?undefined:topics[id],row=!add?original.current.byId.get(id):undefined;
   const [parent,setParent]=useState(id),[text,setText]=useState(topic?.text??""),[owner,setOwner]=useState(topic?.task?.owner??"");
   const [date,setDate]=useState(target.date??topic?.date??(add?plan.today:""));
   const [end,setEnd]=useState(target.date??topic?.endDate??(add?plan.today:""));
@@ -52,10 +53,10 @@ export function GanttTaskDialog({plan,target,close,commit}:Props){
     <form noValidate onSubmit={e=>{e.preventDefault();submit();}} onChange={e=>{if((e.target as HTMLInputElement).type!=="search")setDirty(true);setError("");}}>
       <h2 id="gantt-form-title">{add?"新增任务":removing?"删除任务":branch?"编辑分支":"编辑任务"}</h2>
       {removing?<p>将删除「{text}」{branch?"及其所有子任务":""}，同时移除相关前置关系。</p>:<>
-        <label>任务名称<textarea ref={title} rows={2} value={text} maxLength={MAX_TOPIC_LENGTH} onChange={e=>setText(e.target.value)}/></label>
+        <label>任务名称<textarea ref={title} rows={2} value={text} maxLength={map.kind==="gantt"?GANTT_TEXT_LIMIT:MAX_TOPIC_LENGTH} onChange={e=>setText(e.target.value)}/></label>
         {add&&<label>所属分支<select value={parent} onChange={e=>setParent(e.target.value)}>
-          <option value={map.rootId}>项目顶层</option>
-          {original.current.rows.filter(r=>r.topic.id!==map.rootId).map(r=><option key={r.topic.id} value={r.topic.id}>{r.number}. {r.topic.text}</option>)}
+          <option value={rootId}>项目顶层</option>
+          {original.current.rows.filter(r=>r.topic.id!==rootId).map(r=><option key={r.topic.id} value={r.topic.id}>{r.number}. {r.topic.text}</option>)}
         </select></label>}
         <div className="gantt-fields">
           <label>负责人<input maxLength={MAX_OWNER_LENGTH} value={owner} placeholder="未分配" list="gantt-owners" onChange={e=>setOwner(e.target.value)}/></label>
@@ -95,7 +96,7 @@ export function GanttTaskDialog({plan,target,close,commit}:Props){
       </>}
       {error&&<div role="alert" className="gantt-warning">{error}</div>}
       <div className="workspace-dialog-actions">
-        {topic&&id!==map.rootId&&!removing&&<button type="button" className="button gantt-remove" onClick={()=>setRemoving(true)}>删除任务</button>}
+        {topic&&id!==rootId&&!removing&&<button type="button" className="button gantt-remove" onClick={()=>setRemoving(true)}>删除任务</button>}
         <button type="button" className="button" onClick={()=>removing?setRemoving(false):close()}>{removing?"返回":"取消"}</button>
         <button type="submit" className="button primary">{removing?"确认删除":add?"添加":"应用"}</button>
       </div>

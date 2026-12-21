@@ -14,8 +14,10 @@ function invalid(path:string,message:string):never{
 export function validateToolInput(schema:ToolSchema,value:unknown,path="arguments"):void{
   if(Array.isArray(schema.type)){
     if(value===null&&schema.type.includes("null"))return;
-    if(!schema.type.includes(typeof value))invalid(path,"must be "+schema.type.join(" or "));
-    return validateToolInput({...schema,type:typeof value},value,path);
+    const type=Array.isArray(value)?"array":typeof value==="number"&&schema.type.includes("integer")&&
+      !schema.type.includes("number")?"integer":typeof value;
+    if(!schema.type.includes(type))invalid(path,"must be "+schema.type.join(" or "));
+    return validateToolInput({...schema,type},value,path);
   }
   if(schema.const!==undefined&&value!==schema.const)invalid(path,"must be "+schema.const);
   if(schema.enum&&!schema.enum.some(item=>item===value))invalid(path,"must be one of "+schema.enum.join(", "));

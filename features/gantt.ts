@@ -1,5 +1,7 @@
 import {calendarDay,offsetCalendarDate,validDateRange} from "../core/calendar-date.ts";
 import type {Id,MindMap,Topic} from "../core/document.ts";
+import type {GanttObject} from "../core/gantt.ts";
+import {chartOutline,changeChart,localToday,type ChartAction} from "./gantt-chart.ts";
 import {allocateId} from "../core/id.ts";
 import {taskOrder,validTask} from "../core/topic-task.ts";
 import {walkTopics} from "../core/topic-tree.ts";
@@ -10,8 +12,10 @@ import {durationDays,scheduleStatus,withSchedule,type TopicDates} from "./mindma
 import {MAX_TOPIC_LENGTH} from "./plain-text.ts";
 import {withTask} from "./topic-task.ts";
 
+export type GanttSource=MindMap|GanttObject;
+export type ScheduleTask=Pick<Topic,"id"|"text"|"date"|"endDate"|"completed"|"childIds"|"task">;
 export type GanttRow={
-  topic:Topic;depth:number;parentId:Id|null;number:number;branch:number;
+  topic:ScheduleTask;depth:number;parentId:Id|null;number:number;branch:number;
   start?:string;finish?:string;summary:boolean;progress:number;leaves:number;done:number;
   status:string;conflicts:Id[];waiting:Id[];
 };
@@ -19,14 +23,20 @@ export type GanttPlan=ReturnType<typeof ganttPlan>;
 
 /** A parent without its own dates shows the extent of its dated descendants.
  * Derived spans never act as explicit constraints and never enter the document. */
-export function ganttPlan(map:MindMap,today:string){
-  const tree=[...walkTopics(map)],completed=completedTopicIds(map),byId=new Map<Id,GanttRow>();
+function scheduleSource(map:GanttSource){
+  if(map.kind==="gantt")return chartOutline(map);
+  const tree=[...walkTopics(map)],completed=completedTopicIds(map);
   const root=map.topics[map.rootId],includeRoot=!!(root.date||root.task||tree.some(({topic})=>topic.task?.predecessors?.includes(map.rootId)));
+  return {tree,completed,rootId:map.rootId,topics:map.topics,title:root.text,includeRoot};
+}
+
+export function ganttPlan<T extends GanttSource>(map:T,today:string){
+  const {tree,topics,completed,rootId,title,includeRoot}=scheduleSource(map),byId=new Map<Id,GanttRow>();
   let first="",last="",total=0,done=0,sum=0,overdue=0,conflicts=0,branch=0;
   const rows:GanttRow[]=[];
   for(const {topic,parentId,depth,position} of tree){
     if(!depth&&!includeRoot)continue;
-    if(depth===1)branch=map.branchColors?.[position]??position;
+    if(depth===1)branch=map.kind==="mindmap"?map.branchColors?.[position]??position:position;
     const {date,endDate,task,id}=topic,finish=endDate??date,complete=completed.has(id);
     const status=scheduleStatus(topic,complete,today),progress=complete?100:task?.progress??0;
     if(date&&(!first||date<first))first=date;
@@ -36,7 +46,7 @@ export function ganttPlan(map:MindMap,today:string){
     const row:GanttRow={topic,depth:includeRoot?depth:depth-1,parentId,number:rows.length+1,branch,
       start:date,finish,summary:false,progress,leaves:topic.childIds.length?0:1,done:complete?1:0,status,conflicts:[],waiting:[]};
     for(const previous of task?.predecessors??[]){
-      const before=map.topics[previous],end=before.endDate??before.date;
+      const before=topics[previous],end=before.endDate??before.date;
       if(!end||!date)row.waiting.push(previous);
       else if(end>=date)row.conflicts.push(previous);
     }
@@ -63,7 +73,7 @@ export function ganttPlan(map:MindMap,today:string){
     }
     totals.set(topic.id,{sum:value,start,finish});
   }
-  return {map,rows,byId,first,last,progress:percent(sum,total),total,done,overdue,conflicts,today};
+  return {map,rootId,topics,title,rows,byId,first,last,progress:percent(sum,total),total,done,overdue,conflicts,today};
 }
 function percent(sum:number,count:number){
   return count===0?0:sum===count*100?100:Math.min(99,Math.round(sum/count));
@@ -108,14 +118,14 @@ export function dragDates({date,endDate}:TopicDates,mode:DragMode,days:number):T
 }
 
 /** One forward pass. Never pull a task earlier, invent missing dates or move completed work. */
-export function resolveDependencies(map:MindMap){
-  const changes=new Map<Id,TopicDates>(),completed=completedTopicIds(map);
-  for(const id of taskOrder(map.topics)!){
-    const topic=map.topics[id];
+export function resolveDependencies(map:GanttSource){
+  const changes=new Map<Id,TopicDates>(),{completed,topics}=scheduleSource(map);
+  for(const id of taskOrder(topics)!){
+    const topic=topics[id];
     if(!topic.date||completed.has(id))continue;
     let last="";
     for(const previous of topic.task?.predecessors??[]){
-      const before=changes.get(previous)??map.topics[previous],finish=before.endDate??before.date;
+      const before=changes.get(previous)??topics[previous],finish=before.endDate??before.date;
       if(finish&&finish>last)last=finish;
     }
     if(last<topic.date)continue;
@@ -146,6 +156,19 @@ export function editTask(map:MindMap,id:Id,input:TaskInput){
   const topics={...next.topics,[id]:topic};
   if(!taskOrder(topics))throw new Error("前置任务不存在或形成循环依赖，请重新选择。");
   return {...next,topics};
+}
+
+export function commitChart(editor:EditorSession,chart:GanttObject,generation:symbol,action:ChartAction){
+  if(editor.busy||editor.generation!==generation||editor.doc.objects[chart.id]!==chart||editor.isLocked(chart.id)||
+    editor.isHidden(chart.id)||editor.groupAt(chart.id))throw new Error("甘特图已更改或当前不可编辑。");
+  const plan=ganttPlan(chart,localToday());
+  const next=changeChart(chart,action,plan,action.kind==="resolve"?resolveDependencies(chart):undefined);
+  const label=action.kind==="resolve"?"按依赖顺延":action.kind==="delete"?"删除甘特图任务":
+    action.kind==="save"&&action.add?"新增甘特图任务":"编辑甘特图";
+  if(next!==chart&&!editor.commitEdit({label,patches:[{op:"putObject",value:next}]},generation,[chart.id]))
+    throw new Error("当前无法编辑甘特图。");
+  if(action.kind==="save"&&action.add)return next.tasks.find(t=>!plan.byId.has(t.id))!.id;
+  return action.kind==="title"||action.kind==="resolve"?"":action.kind==="delete"?plan.byId.get(action.id)?.parentId??"":action.id;
 }
 
 /** All commands use the map snapshot that the user saw, including after pointer capture. */

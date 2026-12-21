@@ -3,6 +3,8 @@ import type {BoardDocument,BoardObject,Id} from "../core/document.ts";
 import {flowGroupOf,groupUnit} from "../core/flow-groups.ts";
 import {filePreview,previewFormat} from "./file-preview.ts";
 import {walkTopics} from "../core/topic-tree.ts";
+import {ganttPlan} from "./gantt.ts";
+import {localToday} from "./gantt-chart.ts";
 import {completedTopicIds} from "./mindmap-completion.ts";
 import {reject} from "./board-commands.ts";
 import {graphemePrefix} from "./text-layout.ts";
@@ -10,7 +12,7 @@ import {DEFAULT_SECTION_TITLE} from "../core/section.ts";
 
 export const CONTEXT_FORMAT="mgcanvas-context/1";
 const TEXT_LIMIT=512;
-export type ContextKind=BoardObject["kind"]|"topic"|"cell"|"group";
+export type ContextKind=BoardObject["kind"]|"topic"|"cell"|"ganttTask"|"group";
 export type ContextQuery={ids?:readonly Id[];kind?:ContextKind;query?:string;offset?:number;limit?:number};
 type Entry={kind:ContextKind;id:Id;topicId?:Id;text?:string}&Record<string,unknown>;
 
@@ -22,6 +24,7 @@ function objectEntry(doc:BoardDocument,item:BoardObject):Entry{
     case "connector":return {...base,text:item.label,from:item.from,to:item.to,arrow:item.arrow};
     case "mindmap":return {...base,rootId:item.rootId,layout:item.layout,text:item.topics[item.rootId].text};
     case "text":return {...base,text:item.text};
+    case "gantt":return {...base,text:item.title,rows:item.tasks.length};
     case "table":return {...base,rows:item.cells.length,cols:item.cells[0].length};
     case "section":return {...base,text:item.title.trim()||DEFAULT_SECTION_TITLE,description:item.description,color:item.color};
     case "image":{
@@ -58,6 +61,13 @@ function* contextEntries(doc:BoardDocument,ids:readonly Id[],kind:ContextKind|un
           ...(topic.task?{task:topic.task}:{}),childCount:topic.childIds.length,text:topic.text};
       }
     }
+    if(item.kind==="gantt"&&(!kind||kind==="ganttTask")){
+      for(const row of ganttPlan(item,localToday()).rows){
+        const {topic,progress,parentId,depth,summary,conflicts}=row;
+        yield {kind:"ganttTask",id,taskId:topic.id,text:topic.text,parentId,depth,progress,summary,
+          date:row.start,endDate:summary?row.finish:topic.endDate,owner:topic.task?.owner,predecessors:topic.task?.predecessors,conflicts};
+      }
+    }
     if(item.kind==="table"&&(!kind||kind==="cell")){
       for(const [row,cells] of item.cells.entries())for(const [col,cell] of cells.entries()){
         yield {kind:"cell",id,row,col,text:cell.text};
@@ -79,7 +89,7 @@ export function readBoardContext(doc:BoardDocument,{ids,kind,query,offset=0,limi
   for(const entry of contextEntries(doc,ids??doc.order,kind)){
     const source=(pattern?entry.text?.normalize("NFC"):entry.text)??"";
     const match=pattern?pattern.exec(source):null;
-    if(pattern&&!match&&!pattern.test(entry.topicId??entry.id))continue;
+    if(pattern&&!match&&!pattern.test(entry.topicId??String(entry.taskId??entry.id)))continue;
     if(skipped<offset){skipped++;continue;}
     if(entries.length===limit){nextOffset=offset+entries.length;break;}
     if(entry.text!==undefined&&entry.text.length>TEXT_LIMIT){
@@ -92,7 +102,7 @@ export function readBoardContext(doc:BoardDocument,{ids,kind,query,offset=0,limi
     for(const entry of entries)if(locked.has(entry.id))entry.savedLock=true;
   }
   if(doc.flowGroups)for(const entry of entries){
-    if(entry.kind!=="topic"&&entry.kind!=="cell")continue;
+    if(entry.kind!=="topic"&&entry.kind!=="cell"&&entry.kind!=="ganttTask")continue;
     const group=flowGroupOf(doc,entry.id);
     if(group)entry.group=group;
   }

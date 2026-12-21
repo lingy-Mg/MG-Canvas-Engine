@@ -10,6 +10,7 @@ import { planFlowLayout } from "./flow-layout.ts";
 import { arrangeCommands, isArrangeCommand, planArrange } from "./arrange.ts";
 import { newMindDraft, planTopicAddition, planTopicDeletion, planTopicMove, topSide, withBranchSide, withMindLayout, withTopicInput, withTopicRows } from "./mindmap.ts";
 import {markdownOutline} from "./mindmap-markdown.ts";
+import {datedTask} from "./gantt-chart.ts";
 import {resolveDependencies} from "./gantt.ts";
 import {withSchedule} from "./mindmap-schedule.ts";
 import {withTopicCompletion} from "./mindmap-completion.ts";
@@ -65,6 +66,7 @@ function keys(input: Record<string, unknown>, allowed: string[]) {
 const structureFields = {
   addTopic:["id","topicId","relation","newId","text","group"], deleteTopic:["id","topicId","group"],
   setMapLayout:["id","layout","group"], setBranchSide:["id","topicId","side","group"],
+  resolveGanttDependencies:["id","preview","group"],ganttTask:["id","taskId","fields","group"],
   resolveTopicDependencies:["id","preview","group"],
   setTopicCompletion:["id","topicId","completed","group"],
   addDownstream:["id","nodeId","connectorId","group"],
@@ -99,6 +101,30 @@ function planStructure(editor:EditorSession,doc:BoardDocument,name:StructureOper
     if(!plan)reject("CONFLICT","No legal downstream position was found");
     put(plan.node);put(plan.line);
     return {id,nodeId,connectorId,at:plan.node.at,from:plan.line.from,to:plan.line.to};
+  }
+  if(name==="ganttTask"||name==="resolveGanttDependencies"){
+    if(item.kind!=="gantt")reject("INVALID","Expected a canvas Gantt chart: "+id);
+    if(name==="ganttTask"){
+      const taskId=string(op.taskId,"taskId"),fields=record(op.fields),tasks=item.tasks.slice();
+      const i=tasks.findIndex(t=>t.id===taskId);
+      if(i<0)reject("NOT_FOUND","Unknown task in this chart: "+taskId);
+      keys(fields,["text","date","endDate","owner","progress","predecessors"]);
+      const next:Record<string,unknown>={...tasks[i],...fields};
+      for(const key of ["date","endDate","owner","progress","predecessors"])if(next[key]===null)delete next[key];
+      if(fields.date===null&&fields.endDate===undefined)delete next.endDate;
+      tasks[i]=next as typeof tasks[number];
+      put({...item,tasks});
+      return {id,taskId};
+    }
+    if(typeof op.preview!=="boolean")reject("INVALID","Expected preview to be true or false");
+    const dates=resolveDependencies(item),changes=[];
+    for(const {id:taskId,date,endDate} of item.tasks){
+      const after=dates.get(taskId);
+      if(after)changes.push({taskId,before:{date,endDate},after});
+      if(changes.length===100)break;
+    }
+    if(!op.preview&&dates.size)put({...item,tasks:item.tasks.map(t=>dates.has(t.id)?datedTask(t,dates.get(t.id)!):t)});
+    return {id,preview:op.preview,changed:!op.preview&&dates.size>0,count:dates.size,changes,truncated:dates.size>changes.length};
   }
   if(item.kind!=="mindmap")reject("INVALID","Expected a mind map: " + id);
   if(name==="setMapLayout"){
@@ -177,6 +203,13 @@ export const contentOperationDetails={
   card:{required:["id","kind","x","y","text"],optional:["width","fill"],kind:["sticky","markdown"],
     limits:"Top-left integer world coordinates. Width >= 84 for sticky or 160 for markdown. Height fits content. Use #RRGGBB or transparent (sticky only).",
     example:{op:"card",id:"reference",kind:"sticky",x:0,y:0,fill:"transparent",text:"https://example.org"}},
+  ganttTask:{required:["id","taskId","fields"],optional:["group"],
+    limits:"Patch one task by local ID on a standalone gantt. Fields: text, date, endDate, owner, progress (integer 0–100), predecessors (distinct local task IDs). Null clears an optional field. date:null clears the whole range. Create a chart with create, inspect --kind ganttTask for row IDs.",
+    example:{op:"ganttTask",id:"schedule",taskId:"shelves",fields:{date:"2026-12-21",endDate:"2026-12-27",progress:55}}},
+  resolveGanttDependencies:{required:["id","preview"],optional:["group"],
+    limits:"Standalone gantt only. True reports shifts without applying this operation. False delays dated unfinished tasks past their predecessors. Other batch edits still apply.",
+    result:"count and up to 100 taskId, before, after entries. Check truncated.",
+    example:{op:"resolveGanttDependencies",id:"schedule",preview:true}},
   resolveTopicDependencies:{required:["id","preview"],optional:["group"],
     limits:"Whole map, including folded branches. Delay unfinished dated tasks until after all dated predecessors finish, retaining inclusive durations. preview:true reports only this operation, preview:false applies. Other batch edits still apply.",
     result:"count is all shifts. changes reports up to 100 topicId, before, after entries. Check truncated.",
@@ -485,7 +518,7 @@ export function readBoard(doc: BoardDocument, query: Record<string, unknown> = {
   if (Object.keys(query).length > 1) reject("INVALID", "Choose one inspect filter");
   if (query.id !== undefined) return objectById(doc, string(query.id,"id")) ?? reject("NOT_FOUND","Unknown object");
   if (query.kind !== undefined) {
-    if (!["shape","connector","mindmap","text","image","attachment","ink","path","table","section"].includes(string(query.kind,"kind"))) reject("INVALID","Unknown object kind");
+    if (!["shape","connector","mindmap","text","image","attachment","ink","path","table","gantt","section"].includes(string(query.kind,"kind"))) reject("INVALID","Unknown object kind");
     return doc.order.map(id => doc.objects[id]).filter(item => item.kind === query.kind);
   }
   if (query.map === undefined) return doc;

@@ -9,7 +9,7 @@ const details={
   ...contentOperationDetails,
   mindmap:{required:["x","y","markdown"],optional:["id","rootId","layout"],layout:MIND_LAYOUTS,limits:"Integer world coordinates for the root. Supply id and rootId when adding topics in the same batch."},
   flowchart:{required:[],optional:["mermaid","graph","origin"],limits:"Exactly one of mermaid or graph. Specify origin on a nonempty board. Use the returned nodeIdMap and edgeIdMap."},
-  create:{required:["value"],limits:"Complete native object with unused ID. Reuse an existing asset by its assetId. Use inspect --id to see full fields."},
+  create:{required:["value"],limits:"Complete native object with unused ID. A gantt needs at, width, height, rotation, title, tasks in outline order. Each task needs id and text, optional parentId, date, endDate, progress (0–100), owner, predecessors. Reuse an existing asset by its assetId. Use inspect --id to see full fields."},
   update:{required:["id","fields"],optional:["group"],limits:"Supply only changed native fields. Nested fields replace the whole old field. Use note:null to remove a note. Grouped objects need the immediate group ID."},
   remove:{required:["id"],optional:["group"],limits:"Supply the direct parent group ID for members. On disk, explicitly remove or rebind incident connectors in the same batch."},
   cell:{required:["id","row","col","text"],optional:["group"],limits:"Zero-based row and column of a native table. Keeps the cell style. Supply the direct group ID for a grouped table."},
